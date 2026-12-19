@@ -1,0 +1,98 @@
+import { describe, expect, test } from 'bun:test'
+import type { FetchLike } from '@/foundation/http'
+import { createLogicalModelAdapter, type LogicalModelAdapter } from './adapter'
+import type { UserGroupWire } from './contracts'
+
+interface Call {
+  input: string
+  init: RequestInit
+}
+
+function fakeFetch(handler: (input: string, init: RequestInit) => Response) {
+  const calls: Call[] = []
+  const fetchImpl = (async (input: string, init: RequestInit) => {
+    calls.push({ input, init })
+    return handler(input, init)
+  }) as unknown as FetchLike
+  return { fetchImpl, calls }
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function makeAdapter(fetchImpl: FetchLike, baseUrl = ''): LogicalModelAdapter {
+  return createLogicalModelAdapter({ baseUrl, fetchImpl })
+}
+
+const GROUP_WIRE: UserGroupWire = {
+  id: 'g1',
+  code: 'default',
+  name: '默认分组',
+  description: 'default group',
+  badge_label: 'Default',
+  badge_style: 'solid',
+  sort_order: 0,
+  ratio_basis_points: 10000,
+  points_per_usd: 1,
+  points_per_cny: 100,
+  all_channels: true,
+  model_overrides_json: '',
+  created_at: '2026-12-19T00:00:00Z',
+  updated_at: '2026-12-19T00:00:00Z',
+}
+
+describe('capabilities/logicalmodel adapter', () => {
+  test('listGroups 请求 /admin/user-groups 并把 wire 投影为 camelCase 分组', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [GROUP_WIRE]))
+    const adapter = makeAdapter(fetchImpl)
+
+    const groups = await adapter.listGroups()
+
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).toMatchObject({
+      id: 'g1',
+      code: 'default',
+      name: '默认分组',
+      badgeLabel: 'Default',
+      badgeStyle: 'solid',
+      sortOrder: 0,
+      ratioBasisPoints: 10000,
+      pointsPerUsd: 1,
+      pointsPerCny: 100,
+      allChannels: true,
+      createdAt: '2026-12-19T00:00:00Z',
+    })
+    expect(calls[0]?.input).toBe('/admin/user-groups')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('空目录返回空数组；baseUrl 拼接端点；AbortSignal 透传', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, []))
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const groups = await adapter.listGroups(controller.signal)
+    expect(groups).toEqual([])
+    expect(calls[0]?.input).toBe('/api/admin/user-groups')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('403 分类为 forbidden；网络失败归一为 network', async () => {
+    const { fetchImpl: forbiddenFetch } = fakeFetch(() =>
+      jsonResponse(403, { code: 'logicalmodel.forbidden', message: 'denied' }),
+    )
+    const forbidden = makeAdapter(forbiddenFetch)
+    await expect(forbidden.listGroups()).rejects.toMatchObject({ kind: 'forbidden', status: 403 })
+
+    const networkFetch = (async () => {
+      throw new Error('network down')
+    }) as unknown as FetchLike
+    const network = makeAdapter(networkFetch)
+    await expect(network.listGroups()).rejects.toMatchObject({ kind: 'network' })
+  })
+})

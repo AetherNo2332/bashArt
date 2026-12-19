@@ -16,6 +16,14 @@ import type {
  * 后端合同未对齐的能力，端口返回 null / 空数组 / 不可用结果，页面据此渲染外壳与空态；
  * 不造本地假成功提交链路。
  */
+/**
+ * 自助写操作分类结果：`ok=true` 表示成功；`ok=false` 携带机器可读 kind 与后端 message。
+ * 不用 boolean / null 含糊表达失败。
+ */
+export type AccountWriteResult =
+  | { ok: true }
+  | { ok: false; kind: string; message: string }
+
 export interface AccountPorts {
   /** 功能开关快照（policysettings）。 */
   getFeatureFlags(): Promise<AccountFeatureFlags>
@@ -36,4 +44,30 @@ export interface AccountPorts {
     description: string,
     window: DiagnosticWindow,
   ): Promise<{ bundleId: string } | null>
+
+  // ── 自助写面（identity 凭据 / 验证码 / 头像 / 联邦重绑定）───────────────────
+
+  /**
+   * 修改当前账号密码。成功后后端吊销旧会话并下发本设备新会话；
+   * 失败返回分类化 `kind` 与后端 message，不伪造成功回执。
+   */
+  changePassword(currentPassword: string, newPassword: string): Promise<AccountWriteResult>
+
+  /** 请求改邮箱验证码（带当前密码重认证）；成功返回倒计时秒数。 */
+  requestEmailCode(
+    email: string,
+    currentPassword: string,
+  ): Promise<{ ok: true; retryAfter: number } | { ok: false; kind: string; message: string }>
+
+  /** 修改账号邮箱（新邮箱 + 验证码 + 当前密码）。 */
+  changeEmail(email: string, code: string, currentPassword: string): Promise<AccountWriteResult>
+
+  /** 上传头像 PNG 字节；成功返回刷新后的资料投影，未接入返回 null。 */
+  updateAvatar(bytes: Uint8Array): Promise<AccountProfile | null>
+
+  /**
+   * 发起第三方重绑定；成功后由装配层跳转提供商授权页。未绑定账号的“首次绑定”流程
+   * 待后端合同明确后接入，本轮不造假链路。
+   */
+  beginOAuthRebind(provider: string): Promise<AccountWriteResult>
 }

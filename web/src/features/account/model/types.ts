@@ -25,6 +25,7 @@ export const UNAVAILABLE_FEATURE_FLAGS: AccountFeatureFlags = {
 export interface AccountProfile {
   displayName: string
   email: string
+  emailVerified: boolean
   avatarUrl: string | null
   /** 第三方登录提供方标识（如 oauth provider），未绑定为 null。 */
   oauthProvider: string | null

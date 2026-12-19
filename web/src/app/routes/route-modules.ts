@@ -81,16 +81,28 @@ export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('a
   return () => createElement(module.ReferralPage, { ports })
 })
 
-// admin（需要 policysettings / assets / affiliate / payment / billing 能力适配器提供真实端口）
+// admin（需要 policysettings / assets / affiliate / payment / billing / identity / audit / logicalmodel 能力适配器提供真实端口）
 export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
-  const [policySettings, assets, affiliateRuntime, paymentRuntime, billingRuntime] = await Promise.all([
+  const [
+    policySettings,
+    assets,
+    affiliateRuntime,
+    paymentRuntime,
+    billingRuntime,
+    identityRuntime,
+    auditRuntime,
+    logicalModelRuntime,
+  ] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
     import('../adapters/affiliate-runtime'),
     import('../adapters/payment-runtime'),
     import('../adapters/billing-runtime'),
+    import('../adapters/identity-runtime'),
+    import('../adapters/audit-runtime'),
+    import('../adapters/logicalmodel-runtime'),
   ])
-  // 组合链：policysettings / assets / affiliate → payment → billing → 未接通回退。
+  // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate → payment → billing → 未接通回退。
   const billingPorts = createBillingAdminPorts(
     billingRuntime.appBillingAdapter,
     module.createUnavailableAdminPorts(),
@@ -98,6 +110,9 @@ export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', 
   const paymentPorts = createPaymentAdminPorts(paymentRuntime.appPaymentAdapter, billingPorts)
   const ports = createAdminCapabilityPorts(
     policySettings.appPolicySettingsAdapter,
+    identityRuntime.appIdentityAdapter,
+    auditRuntime.appAuditAdapter,
+    logicalModelRuntime.appLogicalModelAdapter,
     assets.appAssetsAdapter,
     affiliateRuntime.appAffiliateAdapter,
     paymentPorts,

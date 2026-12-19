@@ -38,6 +38,11 @@ export interface ConfigField {
   min?: number
   max?: number
   options?: readonly FieldOption[]
+  /**
+   * 后端设置键（policysettings 写入 / 读取用）。缺省回退到 `key`；
+   * 形如 `linuxdo_oauth.client_id` 的嵌套键由适配器拆进对应 JSON 对象。
+   */
+  policyKey?: string
 }
 
 export interface ConfigColumn {
@@ -107,6 +112,29 @@ export interface AnalyticsLogQuery {
   status: string | null
   model: string | null
   user: string | null
+}
+
+/** 用户目录筛选（search 模糊匹配用户名 / 邮箱 / 显示名；空字段不下发）。 */
+export interface AdminUserQuery {
+  search?: string
+  role?: string
+  status?: string
+  group?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 登录日志筛选（复用 audit 台账；method/result 取自 metadata）。 */
+export interface AdminLoginLogQuery {
+  actorUserId?: string
+  action?: string
+  method?: string
+  result?: string
+  ip?: string
+  from?: string
+  to?: string
+  page?: number
+  pageSize?: number
 }
 
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'

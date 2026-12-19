@@ -46,6 +46,21 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async exportDiagnostics() {
         return null
       },
+      async changePassword() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
+      async requestEmailCode() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
+      async changeEmail() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
+      async updateAvatar() {
+        return null
+      },
+      async beginOAuthRebind() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
     }
   }
   return instance

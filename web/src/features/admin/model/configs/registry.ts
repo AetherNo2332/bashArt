@@ -24,6 +24,7 @@ const COL_MODEL: ConfigColumn = { key: 'model', labelKey: 'admin.column.model' }
 const COL_USER: ConfigColumn = { key: 'user', labelKey: 'admin.column.user' }
 const COL_KIND: ConfigColumn = { key: 'kind', labelKey: 'admin.column.kind' }
 const COL_GROUP: ConfigColumn = { key: 'group', labelKey: 'admin.column.group' }
+const COL_ROLE: ConfigColumn = { key: 'role', labelKey: 'admin.column.role' }
 const COL_RATE: ConfigColumn = { key: 'rate', labelKey: 'admin.column.rate' }
 const COL_CURRENCY: ConfigColumn = { key: 'currency', labelKey: 'admin.column.currency' }
 const COL_DEVICE: ConfigColumn = { key: 'device', labelKey: 'admin.column.device' }
@@ -90,11 +91,43 @@ const AGENT_FIELDS: readonly ConfigField[] = [
   { key: 'defaultSkills', labelKey: 'admin.field.defaultSkills', kind: 'text', placeholderKey: 'admin.field.defaultSkills.placeholder' },
 ]
 
+/**
+ * 访问设置字段，对齐 policysettings 键目录：
+ * - 标量键：`sms_email_registration` / `require_email_on_register` /
+ *   `require_verification_on_register` / `login_mode` / `agreement_title` /
+ *   `agreement_content` / `linuxdo_enabled` / `email_domain_whitelist`；
+ * - Linux.do 连接对象：`linuxdo_oauth`（嵌套字段经 `linuxdo_oauth.<field>` 声明）；
+ * - 客户端 secret 只存后端、不回显；前端表单不出现 secret 字段。
+ */
 const ACCESS_FIELDS: readonly ConfigField[] = [
-  { key: 'registrationEnabled', labelKey: 'admin.field.registrationEnabled', kind: 'switch' },
-  { key: 'linuxdoEnabled', labelKey: 'admin.field.linuxdoEnabled', kind: 'switch' },
-  { key: 'agreementText', labelKey: 'admin.field.agreementText', kind: 'textarea', placeholderKey: 'admin.field.agreementText.placeholder' },
-  { key: 'allowedDomains', labelKey: 'admin.field.allowedDomains', kind: 'text', placeholderKey: 'admin.field.allowedDomains.placeholder' },
+  { key: 'registrationEnabled', labelKey: 'admin.field.registrationEnabled', kind: 'switch', policyKey: 'sms_email_registration' },
+  { key: 'requireEmail', labelKey: 'admin.field.requireEmail', kind: 'switch', policyKey: 'require_email_on_register' },
+  { key: 'requireVerification', labelKey: 'admin.field.requireVerification', kind: 'switch', policyKey: 'require_verification_on_register' },
+  {
+    key: 'loginMode',
+    labelKey: 'admin.field.loginMode',
+    kind: 'select',
+    policyKey: 'login_mode',
+    options: [
+      { value: 'modal', labelKey: 'admin.field.loginMode.modal' },
+      { value: 'page', labelKey: 'admin.field.loginMode.page' },
+    ],
+  },
+  { key: 'agreementTitle', labelKey: 'admin.field.agreementTitle', kind: 'text', policyKey: 'agreement_title' },
+  { key: 'agreementContent', labelKey: 'admin.field.agreementContent', kind: 'textarea', policyKey: 'agreement_content' },
+  { key: 'linuxdoEnabled', labelKey: 'admin.field.linuxdoEnabled', kind: 'switch', policyKey: 'linuxdo_enabled' },
+  { key: 'linuxdoClientId', labelKey: 'admin.field.linuxdoClientId', kind: 'text', policyKey: 'linuxdo_oauth.client_id' },
+  { key: 'linuxdoAuthorizationUrl', labelKey: 'admin.field.linuxdoAuthorizationUrl', kind: 'text', policyKey: 'linuxdo_oauth.authorization_url' },
+  { key: 'linuxdoTokenUrl', labelKey: 'admin.field.linuxdoTokenUrl', kind: 'text', policyKey: 'linuxdo_oauth.token_url' },
+  { key: 'linuxdoUserInfoUrl', labelKey: 'admin.field.linuxdoUserInfoUrl', kind: 'text', policyKey: 'linuxdo_oauth.user_info_url' },
+  { key: 'linuxdoRedirectUrl', labelKey: 'admin.field.linuxdoRedirectUrl', kind: 'text', policyKey: 'linuxdo_oauth.redirect_url' },
+  { key: 'linuxdoScopes', labelKey: 'admin.field.linuxdoScopes', kind: 'text', policyKey: 'linuxdo_oauth.scopes' },
+  { key: 'linuxdoSubjectField', labelKey: 'admin.field.linuxdoSubjectField', kind: 'text', policyKey: 'linuxdo_oauth.subject_field' },
+  { key: 'linuxdoUsernameField', labelKey: 'admin.field.linuxdoUsernameField', kind: 'text', policyKey: 'linuxdo_oauth.username_field' },
+  { key: 'linuxdoDisplayNameField', labelKey: 'admin.field.linuxdoDisplayNameField', kind: 'text', policyKey: 'linuxdo_oauth.display_name_field' },
+  { key: 'linuxdoEmailField', labelKey: 'admin.field.linuxdoEmailField', kind: 'text', policyKey: 'linuxdo_oauth.email_field' },
+  { key: 'linuxdoAvatarField', labelKey: 'admin.field.linuxdoAvatarField', kind: 'text', policyKey: 'linuxdo_oauth.avatar_field' },
+  { key: 'allowedDomains', labelKey: 'admin.field.allowedDomains', kind: 'text', policyKey: 'email_domain_whitelist' },
 ]
 
 const EMAIL_FIELDS: readonly ConfigField[] = [
@@ -184,10 +217,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'listUsers',
-    columns: [COL_NAME, COL_STATUS, COL_GROUP, COL_TIME],
+    columns: [COL_NAME, COL_ROLE, COL_STATUS, COL_GROUP, COL_TIME],
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
-      { key: 'adjust', labelKey: 'admin.action.adjustCredit', variant: 'outline', disabled: true },
+      { key: 'disable', labelKey: 'admin.action.disable', variant: 'danger', disabled: true },
+      { key: 'bulkDisable', labelKey: 'admin.action.bulkDisable', variant: 'ghost', disabled: true },
     ],
   },
   {
@@ -561,11 +595,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.access.title',
     descriptionKey: 'admin.config.access.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
     fields: ACCESS_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'email',

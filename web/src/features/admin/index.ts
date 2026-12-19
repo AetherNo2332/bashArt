@@ -30,6 +30,8 @@ export type {
   AdminRow,
   AdminListPage,
   AdminDataStatus,
+  AdminUserQuery,
+  AdminLoginLogQuery,
   AnalyticsOverview,
   AnalyticsLogQuery,
   GroupId,

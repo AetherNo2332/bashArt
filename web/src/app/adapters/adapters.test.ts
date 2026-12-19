@@ -373,7 +373,7 @@ describe('identity → auth-scene 端口翻译', () => {
 })
 
 describe('identity → account 端口翻译', () => {
-  test('getProfile 映射 displayName/email，未提供字段保持 null，其余沿用 fallback', async () => {
+  test('getProfile 映射 displayName/email/emailVerified，未提供字段保持 null，其余沿用 fallback', async () => {
     const fallback = createUnavailableAccountPorts()
     const ports = createAccountCapabilityPorts(
       {
@@ -389,8 +389,27 @@ describe('identity → account 端口翻译', () => {
             avatar_mode: 'none',
             avatar_preset: '',
             avatar_version: 0,
+            identity_provider: 'linuxdo',
             created_at: '2026-12-17T00:00:00Z',
           }
+        },
+        async getAvatar() {
+          throw new Error('unused')
+        },
+        async updateAvatar() {
+          throw new Error('unused')
+        },
+        async requestCode() {
+          throw new Error('unused')
+        },
+        async changePassword() {
+          throw new Error('unused')
+        },
+        async changeEmail() {
+          throw new Error('unused')
+        },
+        async begin() {
+          throw new Error('unused')
         },
       },
       fallback,
@@ -399,8 +418,9 @@ describe('identity → account 端口翻译', () => {
     expect(await ports.getProfile()).toEqual({
       displayName: 'Alice',
       email: 'alice@example.com',
+      emailVerified: true,
       avatarUrl: null,
-      oauthProvider: null,
+      oauthProvider: 'linuxdo',
     })
     expect(await ports.getFeatureFlags()).toEqual(await fallback.getFeatureFlags())
     expect(await ports.getPreferences()).toBeNull()
@@ -563,6 +583,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
   const affiliateAdmin = {
     commissions: async () => ({ commissions: [], total: 0, page: 1, page_size: 20 }),
   }
+  const unusedIdentity = { async listUsers() { throw new Error('unused') } }
+  const unusedAudit = { async list() { throw new Error('unused') } }
+  const unusedGroups = { async listGroups() { throw new Error('unused') } }
 
   function resource(overrides: Partial<AdminResource>): AdminResource {
     return {
@@ -610,6 +633,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     }
     const ports = createAdminCapabilityPorts(
       policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources() {
           throw new Error('unused')
@@ -646,6 +672,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     }
     const ports = createAdminCapabilityPorts(
       policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources() {
           throw new Error('unused')
@@ -689,6 +718,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     }
     const failingPorts = createAdminCapabilityPorts(
       failing,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources() {
           throw new Error('unused')
@@ -720,6 +752,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
       },
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
       {
         async listResources(query) {
           expect(query).toEqual({ user_id: 'u1', keyword: 'cat', kind: 'image', location: 'local', page: 1, page_size: 20 })

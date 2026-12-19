@@ -6,7 +6,7 @@
 export { SettingsPage } from './ui/settings-page'
 export { createUnavailableAccountPorts } from './api/unavailable'
 
-export type { AccountPorts } from './model/ports'
+export type { AccountPorts, AccountWriteResult } from './model/ports'
 export type {
   AccountFeatureFlags,
   AccountPreferences,

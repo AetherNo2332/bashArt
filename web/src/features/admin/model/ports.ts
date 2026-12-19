@@ -1,6 +1,8 @@
 import type {
   AdminListPage,
+  AdminLoginLogQuery,
   AdminRow,
+  AdminUserQuery,
   AnalyticsLogQuery,
   AnalyticsOverview,
 } from './types'
@@ -43,9 +45,9 @@ export interface AdminDeleteSummary {
 
 export interface AdminPorts {
   // ── A 用户 / 权限 ────────────────────────────────────────────────────────
-  listUsers(): Promise<AdminListPage<AdminRow> | null>
+  listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow> | null>
   listUserGroups(): Promise<AdminListPage<AdminRow> | null>
-  listLoginLogs(): Promise<AdminListPage<AdminRow> | null>
+  listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null>
   listEmailLogs(): Promise<AdminListPage<AdminRow> | null>
   listFeedbacks(): Promise<AdminListPage<AdminRow> | null>
 
