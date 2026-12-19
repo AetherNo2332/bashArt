@@ -15,6 +15,8 @@ import type {
   AnalyticsOverview,
   AnnouncementWriteInput,
   BannerWriteInput,
+  ChannelModelWriteInput,
+  ChannelWriteInput,
 } from './types'
 
 /**
@@ -108,6 +110,18 @@ export interface AdminPorts {
   ): Promise<AdminWriteResult>
   /** 探测一个渠道模型的上游连通性；未接通返回 null，探测失败保留原因。 */
   probeChannelModel(id: string): Promise<ProbeRow | null>
+  /** 创建一个系统渠道；回执 revision 来自服务端返回实体。 */
+  createChannel(input: ChannelWriteInput): Promise<AdminWriteResult>
+  /** 更新一个系统渠道；密钥留空保留旧凭证。 */
+  updateChannel(id: string, input: ChannelWriteInput): Promise<AdminWriteResult>
+  /** 删除一个系统渠道；无实体版本，回执 revision 为 null。 */
+  deleteChannel(id: string): Promise<AdminWriteResult>
+  /** 创建或 upsert 一个渠道模型；回执 revision 来自服务端返回实体。 */
+  createChannelModel(input: ChannelModelWriteInput): Promise<AdminWriteResult>
+  /** 更新一个渠道模型。 */
+  updateChannelModel(id: string, input: ChannelModelWriteInput): Promise<AdminWriteResult>
+  /** 删除一个渠道模型；无实体版本，回执 revision 为 null。 */
+  deleteChannelModel(id: string): Promise<AdminWriteResult>
 
   // ── C 支付 / 额度 ───────────────────────────────────────────────────────
   listPayments(): Promise<AdminListPage<AdminRow> | null>

@@ -28,6 +28,7 @@ type Channel struct {
 	ModelsJSON        string    `json:"models_json,omitempty"`
 	RetiredModelsJSON string    `json:"retired_models_json,omitempty"`
 	CatalogProviderID string    `json:"catalog_provider_id,omitempty"`
+	Revision          int64     `json:"revision"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
 }
@@ -55,6 +56,7 @@ type ChannelWrite struct {
 	RetiredModelsJSON string    `json:"retired_models_json,omitempty"`
 	HeadersJSON       string    `json:"headers_json,omitempty"`
 	CatalogProviderID string    `json:"catalog_provider_id,omitempty"`
+	Revision          int64     `json:"revision,omitempty"`
 	CreatedAt         time.Time `json:"-"`
 	UpdatedAt         time.Time `json:"-"`
 }
@@ -98,6 +100,7 @@ type ChannelModel struct {
 	CapabilityVersion                int64     `json:"capability_version"`
 	CatalogModelKey                  string    `json:"catalog_model_key,omitempty"`
 	ReferenceVideoBilling            string    `json:"reference_video_billing,omitempty"`
+	Revision                         int64     `json:"revision"`
 	CreatedAt                        time.Time `json:"created_at"`
 	UpdatedAt                        time.Time `json:"updated_at"`
 }
@@ -206,19 +209,35 @@ type CallLogPage struct {
 }
 
 // ChannelModelRow is the cross-channel aggregate projection for the admin
-// channel directory. It never exposes channel credentials or secrets.
+// channel directory. It never exposes channel credentials or secrets. The
+// price / capability / label fields are the projection needed to prefill the
+// admin model editor without a second per-model read.
 type ChannelModelRow struct {
-	ChannelID      string    `json:"channel_id"`
-	ChannelName    string    `json:"channel_name"`
-	ChannelEnabled bool      `json:"channel_enabled"`
-	ChannelModelID string    `json:"channel_model_id"`
-	ModelKey       string    `json:"model_key"`
-	DisplayName    string    `json:"display_name"`
-	Capability     string    `json:"capability"`
-	Protocol       string    `json:"protocol"`
-	Enabled        bool      `json:"enabled"`
-	SortOrder      int       `json:"sort_order"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ChannelID                        string    `json:"channel_id"`
+	ChannelName                      string    `json:"channel_name"`
+	ChannelEnabled                   bool      `json:"channel_enabled"`
+	ChannelModelID                   string    `json:"channel_model_id"`
+	ModelKey                         string    `json:"model_key"`
+	ProviderModelKey                 string    `json:"provider_model_key"`
+	DisplayName                      string    `json:"display_name"`
+	ChannelLabel                     string    `json:"channel_label"`
+	TagsJSON                         string    `json:"tags_json,omitempty"`
+	Description                      string    `json:"description,omitempty"`
+	Icon                             string    `json:"icon,omitempty"`
+	Capability                       string    `json:"capability"`
+	Protocol                         string    `json:"protocol"`
+	BillingMode                      string    `json:"billing_mode"`
+	UnitPriceMicrocredits            int64     `json:"unit_price_microcredits"`
+	InputTokenPriceMicrocredits      int64     `json:"input_token_price_microcredits"`
+	OutputTokenPriceMicrocredits     int64     `json:"output_token_price_microcredits"`
+	CachedTokenPriceMicrocredits     int64     `json:"cached_token_price_microcredits"`
+	CacheWriteTokenPriceMicrocredits int64     `json:"cache_write_token_price_microcredits"`
+	PriceConfigured                  bool      `json:"price_configured"`
+	CapabilityConfigJSON              string    `json:"capability_config_json,omitempty"`
+	Enabled                          bool      `json:"enabled"`
+	SortOrder                        int       `json:"sort_order"`
+	Revision                         int64     `json:"revision"`
+	UpdatedAt                        time.Time `json:"updated_at"`
 }
 
 // RecentCallFailure is one recent failure entry attached to a channel health

@@ -6,6 +6,8 @@ import type {
   CallLogQuery,
   CallLogRecord,
   CallLogStats,
+  ChannelModelWriteDTO,
+  ChannelWriteDTO,
   ProbeResultDTO,
   UpstreamCandidateDTO,
 } from './contracts'
@@ -40,6 +42,19 @@ export interface ChannelAdminPort {
   ): Promise<AdminChannelModelDTO[]>
   /** 探测一个渠道模型的上游连通性。 */
   probeChannelModel(id: string): Promise<ProbeResultDTO>
+
+  /** 创建一个系统渠道，返回带真实 revision 的展示实体。 */
+  createChannel(input: ChannelWriteDTO): Promise<AdminChannelDTO>
+  /** 更新一个系统渠道；密钥留空保留旧值。返回带真实 revision 的实体。 */
+  updateChannel(id: string, input: ChannelWriteDTO): Promise<AdminChannelDTO>
+  /** 删除一个系统渠道（软删除）。 */
+  deleteChannel(id: string): Promise<void>
+  /** 创建或 upsert 一个渠道模型，返回带真实 revision 的实体。 */
+  createChannelModel(input: ChannelModelWriteDTO): Promise<AdminChannelModelDTO>
+  /** 更新一个渠道模型，返回带真实 revision 的实体。 */
+  updateChannelModel(id: string, input: ChannelModelWriteDTO): Promise<AdminChannelModelDTO>
+  /** 删除一个渠道模型（软删除）。 */
+  deleteChannelModel(id: string): Promise<void>
 }
 
 /** 调用日志管理员读轴：分页列表、详情、聚合统计与 CSV 导出（非管理员 403）。 */

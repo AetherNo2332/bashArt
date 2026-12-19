@@ -53,6 +53,8 @@ export type {
   AdminActionIntent,
   AnnouncementWriteInput,
   BannerWriteInput,
+  ChannelModelWriteInput,
+  ChannelWriteInput,
   GapId,
   AdminStorageProbe,
   AdminStorageResourceStats,

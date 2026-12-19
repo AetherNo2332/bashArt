@@ -15,6 +15,8 @@ import { StatusBadge } from './controls/status-badge'
 import { BannerDialog } from './dialogs/banner-dialog'
 import { GroupDialog } from './dialogs/group-dialog'
 import { AnnouncementDialog } from './dialogs/announcement-dialog'
+import { ChannelDialog } from './dialogs/channel-dialog'
+import { ChannelModelDialog } from './dialogs/channel-model-dialog'
 import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 import { UpstreamImportDialog } from './upstream-import-dialog'
 
@@ -45,7 +47,7 @@ function rowActionLabel(actionKey: string, row: AdminRow): MessageKey {
   return 'admin.action.enable'
 }
 
-/** 直接确认弹窗标题：按 intent 取对应文案（关闭公告 / 删除横幅 / 删除用户分组）。 */
+/** 删除 / 关闭确认弹窗标题：按 intent 取对应文案。 */
 function confirmTitle(intent: AdminActionIntent): MessageKey {
   switch (intent) {
     case 'closeAnnouncement':
@@ -54,12 +56,16 @@ function confirmTitle(intent: AdminActionIntent): MessageKey {
       return 'admin.dialog.banner.confirmDeleteTitle'
     case 'deleteUserGroup':
       return 'admin.dialog.group.confirmDeleteTitle'
+    case 'deleteChannel':
+      return 'admin.dialog.channel.confirmDeleteTitle'
+    case 'deleteChannelModel':
+      return 'admin.dialog.channelModel.confirmDeleteTitle'
     default:
       return 'admin.common.delete'
   }
 }
 
-/** 直接确认弹窗正文：按 intent 取对应文案。 */
+/** 删除 / 关闭确认弹窗正文：按 intent 取对应文案。 */
 function confirmDescription(intent: AdminActionIntent): MessageKey {
   switch (intent) {
     case 'closeAnnouncement':
@@ -68,6 +74,10 @@ function confirmDescription(intent: AdminActionIntent): MessageKey {
       return 'admin.dialog.banner.confirmDeleteBody'
     case 'deleteUserGroup':
       return 'admin.dialog.group.confirmDeleteBody'
+    case 'deleteChannel':
+      return 'admin.dialog.channel.confirmDeleteBody'
+    case 'deleteChannelModel':
+      return 'admin.dialog.channelModel.confirmDeleteBody'
     default:
       return 'admin.dialog.banner.confirmDeleteBody'
   }
@@ -196,7 +206,7 @@ export function ConfigList(props: {
         onCancel={actionApi.cancelDialog}
       />
 
-      <GroupDialog
+<GroupDialog
         open={actionApi.groupDialog !== null}
         initial={actionApi.groupDialog?.row ?? null}
         submitting={actionApi.groupDialog?.submitting ?? false}
@@ -204,11 +214,28 @@ export function ConfigList(props: {
         onCancel={actionApi.cancelDialog}
       />
 
+      <ChannelDialog
+        open={actionApi.channelDialog !== null}
+        initial={actionApi.channelDialog?.row ?? null}
+        submitting={actionApi.channelDialog?.submitting ?? false}
+        onSubmit={actionApi.submitChannel}
+        onCancel={actionApi.cancelDialog}
+      />
+
+      <ChannelModelDialog
+        open={actionApi.channelModelDialog !== null}
+        initial={actionApi.channelModelDialog?.row ?? null}
+        submitting={actionApi.channelModelDialog?.submitting ?? false}
+        ports={props.ports}
+        onSubmit={actionApi.submitChannelModel}
+        onCancel={actionApi.cancelDialog}
+      />
+
       {actionApi.confirmState ? (
         <ConfirmDialog
           open
           title={confirmTitle(actionApi.confirmState.intent)}
-          description={confirmDescription(actionApi.confirmState.intent)}
+description={confirmDescription(actionApi.confirmState.intent)}
           confirmLabel={
             actionApi.confirmState.intent === 'closeAnnouncement'
               ? t('admin.common.close')

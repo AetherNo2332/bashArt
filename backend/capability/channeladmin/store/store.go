@@ -74,11 +74,11 @@ func (s *S) CreateChannel(ctx context.Context, ch api.ChannelWrite) (api.Channel
 	_, err := s.exec(ctx, `INSERT INTO model_channels
 		(id, user_id, scope, enabled, name, sort_order, base_url, api_key, secret_key, api_format,
 		 concurrency_limit, proxy_url, models_json, retired_models_json, headers_json, catalog_provider_id,
-		 created_at, updated_at, deleted_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+		 revision, created_at, updated_at, deleted_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 		ch.ID, ch.UserID, ch.Scope, ch.Enabled, ch.Name, ch.SortOrder, ch.BaseURL, ch.APIKey, ch.SecretKey,
 		ch.APIFormat, ch.ConcurrencyLimit, ch.ProxyURL, ch.ModelsJSON, ch.RetiredModelsJSON, ch.HeadersJSON,
-		ch.CatalogProviderID, ts(ch.CreatedAt), ts(ch.UpdatedAt))
+		ch.CatalogProviderID, int64(1), ts(ch.CreatedAt), ts(ch.UpdatedAt))
 	if err != nil {
 		return api.Channel{}, err
 	}
@@ -114,14 +114,18 @@ func (s *S) UpdateChannel(ctx context.Context, ch api.ChannelWrite) (api.Channel
 	if ch.UpdatedAt.IsZero() {
 		ch.UpdatedAt = time.Now().UTC()
 	}
+	ch.Revision = old.Revision + 1
+	if ch.Revision < 1 {
+		ch.Revision = 1
+	}
 	_, err = s.exec(ctx, `UPDATE model_channels SET
 		user_id=?, enabled=?, name=?, sort_order=?, base_url=?, api_key=?, secret_key=?, api_format=?,
 		concurrency_limit=?, proxy_url=?, models_json=?, retired_models_json=?, headers_json=?,
-		catalog_provider_id=?, created_at=?, updated_at=?
+		catalog_provider_id=?, revision=?, created_at=?, updated_at=?
 		WHERE id=? AND deleted_at IS NULL`,
 		ch.UserID, ch.Enabled, ch.Name, ch.SortOrder, ch.BaseURL, ch.APIKey, ch.SecretKey, ch.APIFormat,
 		ch.ConcurrencyLimit, ch.ProxyURL, ch.ModelsJSON, ch.RetiredModelsJSON, ch.HeadersJSON,
-		ch.CatalogProviderID, ts(ch.CreatedAt), ts(ch.UpdatedAt), ch.ID)
+		ch.CatalogProviderID, ch.Revision, ts(ch.CreatedAt), ts(ch.UpdatedAt), ch.ID)
 	if err != nil {
 		return api.Channel{}, err
 	}
@@ -184,7 +188,7 @@ func (s *S) Channel(ctx context.Context, id string) (api.Channel, error) {
 }
 
 const channelSelect = `SELECT id, user_id, scope, enabled, name, sort_order, base_url, api_format,
-	concurrency_limit, proxy_url, models_json, retired_models_json, catalog_provider_id, created_at, updated_at
+	concurrency_limit, proxy_url, models_json, retired_models_json, catalog_provider_id, revision, created_at, updated_at
 	FROM model_channels`
 
 // Channels lists live channels in scope.
@@ -217,7 +221,7 @@ func scanChannels(rows tx.Rows) ([]api.Channel, error) {
 			err        error
 		)
 		if err := rows.Scan(&c.ID, &c.UserID, &c.Scope, &enabledRaw, &c.Name, &c.SortOrder, &c.BaseURL, &c.APIFormat,
-			&c.ConcurrencyLimit, &c.ProxyURL, &c.ModelsJSON, &c.RetiredModelsJSON, &c.CatalogProviderID, &created, &upd); err != nil {
+			&c.ConcurrencyLimit, &c.ProxyURL, &c.ModelsJSON, &c.RetiredModelsJSON, &c.CatalogProviderID, &c.Revision, &created, &upd); err != nil {
 			return nil, err
 		}
 		if c.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
@@ -231,7 +235,7 @@ func scanChannels(rows tx.Rows) ([]api.Channel, error) {
 
 // UpdateChannelEnabled toggles one channel.
 func (s *S) UpdateChannelEnabled(ctx context.Context, id string, enabled bool, now time.Time) (api.Channel, error) {
-	affected, err := s.exec(ctx, `UPDATE model_channels SET enabled=?, updated_at=? WHERE id=? AND deleted_at IS NULL`, s.boolArg(enabled), ts(now), id)
+	affected, err := s.exec(ctx, `UPDATE model_channels SET enabled=?, revision=revision+1, updated_at=? WHERE id=? AND deleted_at IS NULL`, s.boolArg(enabled), ts(now), id)
 	if err != nil {
 		return api.Channel{}, err
 	}
@@ -243,7 +247,7 @@ func (s *S) UpdateChannelEnabled(ctx context.Context, id string, enabled bool, n
 
 // UpdateConcurrencyLimit updates concurrency_limit.
 func (s *S) UpdateConcurrencyLimit(ctx context.Context, id string, limit int, now time.Time) (api.Channel, error) {
-	affected, err := s.exec(ctx, `UPDATE model_channels SET concurrency_limit=?, updated_at=? WHERE id=? AND deleted_at IS NULL`, limit, ts(now), id)
+	affected, err := s.exec(ctx, `UPDATE model_channels SET concurrency_limit=?, revision=revision+1, updated_at=? WHERE id=? AND deleted_at IS NULL`, limit, ts(now), id)
 	if err != nil {
 		return api.Channel{}, err
 	}
@@ -277,7 +281,8 @@ const channelModelColumns = `id, channel_id, model_key, provider_model_key, disp
 	description, sort_order, icon, capability, protocol, billing_mode, unit_price_microcredits,
 	input_token_price_microcredits, output_token_price_microcredits, cached_token_price_microcredits,
 	cache_write_token_price_microcredits, price_configured, enabled, price_version, price_currency,
-	capability_config_json, capability_version, catalog_model_key, reference_video_billing, created_at, updated_at`
+	capability_config_json, capability_version, catalog_model_key, reference_video_billing, revision,
+	created_at, updated_at`
 
 // SaveChannelModel inserts or updates the active (channel_id, model_key) row.
 func (s *S) SaveChannelModel(ctx context.Context, model api.ChannelModel) (api.ChannelModel, error) {
@@ -285,8 +290,12 @@ func (s *S) SaveChannelModel(ctx context.Context, model api.ChannelModel) (api.C
 	if err == nil {
 		model.ID = existing.ID
 		model.CreatedAt = existing.CreatedAt
+		model.Revision = existing.Revision + 1
 	} else if !errors.Is(err, api.ErrNotFound) {
 		return api.ChannelModel{}, err
+	}
+	if model.Revision < 1 {
+		model.Revision = 1
 	}
 	if model.CreatedAt.IsZero() {
 		model.CreatedAt = time.Now().UTC()
@@ -300,28 +309,28 @@ func (s *S) SaveChannelModel(ctx context.Context, model api.ChannelModel) (api.C
 			capability=?, protocol=?, billing_mode=?, unit_price_microcredits=?, input_token_price_microcredits=?,
 			output_token_price_microcredits=?, cached_token_price_microcredits=?, cache_write_token_price_microcredits=?,
 			price_configured=?, enabled=?, price_version=?, price_currency=?, capability_config_json=?,
-			capability_version=?, catalog_model_key=?, reference_video_billing=?, updated_at=?
+			capability_version=?, catalog_model_key=?, reference_video_billing=?, revision=?, updated_at=?
 			WHERE id=? AND deleted_at IS NULL`,
 			model.ProviderModelKey, model.DisplayName, model.ChannelLabel, model.TagsJSON, model.Description, model.SortOrder,
 			model.Icon, model.Capability, model.Protocol, model.BillingMode, model.UnitPriceMicrocredits,
 			model.InputTokenPriceMicrocredits, model.OutputTokenPriceMicrocredits, model.CachedTokenPriceMicrocredits,
 			model.CacheWriteTokenPriceMicrocredits, s.boolArg(model.PriceConfigured), s.boolArg(model.Enabled), model.PriceVersion,
 			model.PriceCurrency, model.CapabilityConfigJSON, model.CapabilityVersion, model.CatalogModelKey,
-			model.ReferenceVideoBilling, ts(model.UpdatedAt), model.ID)
+			model.ReferenceVideoBilling, model.Revision, ts(model.UpdatedAt), model.ID)
 	} else {
 		_, err = s.exec(ctx, `INSERT INTO channel_models
 			(id, channel_id, model_key, provider_model_key, display_name, channel_label, tags_json, description, sort_order,
 			 icon, capability, protocol, billing_mode, unit_price_microcredits, input_token_price_microcredits,
 			 output_token_price_microcredits, cached_token_price_microcredits, cache_write_token_price_microcredits,
 			 price_configured, enabled, price_version, price_currency, capability_config_json, capability_version,
-			 catalog_model_key, reference_video_billing, created_at, updated_at, deleted_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+			 catalog_model_key, reference_video_billing, revision, created_at, updated_at, deleted_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 			model.ID, model.ChannelID, model.ModelKey, model.ProviderModelKey, model.DisplayName, model.ChannelLabel,
 			model.TagsJSON, model.Description, model.SortOrder, model.Icon, model.Capability, model.Protocol,
 			model.BillingMode, model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits,
 			model.OutputTokenPriceMicrocredits, model.CachedTokenPriceMicrocredits, model.CacheWriteTokenPriceMicrocredits,
 			s.boolArg(model.PriceConfigured), s.boolArg(model.Enabled), model.PriceVersion, model.PriceCurrency, model.CapabilityConfigJSON,
-			model.CapabilityVersion, model.CatalogModelKey, model.ReferenceVideoBilling, ts(model.CreatedAt), ts(model.UpdatedAt))
+			model.CapabilityVersion, model.CatalogModelKey, model.ReferenceVideoBilling, model.Revision, ts(model.CreatedAt), ts(model.UpdatedAt))
 	}
 	if err != nil {
 		return api.ChannelModel{}, err
@@ -390,7 +399,7 @@ func scanChannelModels(rows tx.Rows) ([]api.ChannelModel, error) {
 			&m.UnitPriceMicrocredits, &m.InputTokenPriceMicrocredits, &m.OutputTokenPriceMicrocredits,
 			&m.CachedTokenPriceMicrocredits, &m.CacheWriteTokenPriceMicrocredits, &priceConfiguredRaw, &enabledRaw,
 			&m.PriceVersion, &m.PriceCurrency, &m.CapabilityConfigJSON, &m.CapabilityVersion,
-			&m.CatalogModelKey, &m.ReferenceVideoBilling, &created, &updated); err != nil {
+			&m.CatalogModelKey, &m.ReferenceVideoBilling, &m.Revision, &created, &updated); err != nil {
 			return nil, err
 		}
 		if m.PriceConfigured, err = sqldb.BoolDecode(priceConfiguredRaw); err != nil {
@@ -582,8 +591,11 @@ func (s *S) InsertCallLog(ctx context.Context, log api.ApiCallLog) error {
 // ChannelModelSnapshot returns the cross-channel aggregate projection. It
 // joins live channels with their live models and never selects secret columns.
 func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]api.ChannelModelRow, error) {
-	statement := `SELECT c.id, c.name, c.enabled, m.id, m.model_key, m.display_name, m.capability, m.protocol,
-		m.enabled, m.sort_order, m.updated_at
+	statement := `SELECT c.id, c.name, c.enabled, m.id, m.model_key, m.provider_model_key, m.display_name,
+		m.channel_label, m.tags_json, m.description, m.icon, m.capability, m.protocol, m.billing_mode,
+		m.unit_price_microcredits, m.input_token_price_microcredits, m.output_token_price_microcredits,
+		m.cached_token_price_microcredits, m.cache_write_token_price_microcredits, m.price_configured,
+		m.capability_config_json, m.enabled, m.sort_order, m.revision, m.updated_at
 		FROM model_channels c
 		JOIN channel_models m ON m.channel_id = c.id AND m.deleted_at IS NULL
 		WHERE c.deleted_at IS NULL`
@@ -602,16 +614,23 @@ func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]a
 	for rows.Next() {
 		var row api.ChannelModelRow
 		var updated string
-		var channelEnabledRaw, enabledRaw any
+		var channelEnabledRaw, enabledRaw, priceConfiguredRaw any
 		var err error
 		if err := rows.Scan(&row.ChannelID, &row.ChannelName, &channelEnabledRaw, &row.ChannelModelID,
-			&row.ModelKey, &row.DisplayName, &row.Capability, &row.Protocol, &enabledRaw, &row.SortOrder, &updated); err != nil {
+			&row.ModelKey, &row.ProviderModelKey, &row.DisplayName, &row.ChannelLabel, &row.TagsJSON, &row.Description,
+			&row.Icon, &row.Capability, &row.Protocol, &row.BillingMode, &row.UnitPriceMicrocredits,
+			&row.InputTokenPriceMicrocredits, &row.OutputTokenPriceMicrocredits, &row.CachedTokenPriceMicrocredits,
+			&row.CacheWriteTokenPriceMicrocredits, &priceConfiguredRaw, &row.CapabilityConfigJSON, &enabledRaw,
+			&row.SortOrder, &row.Revision, &updated); err != nil {
 			return nil, err
 		}
 		if row.ChannelEnabled, err = sqldb.BoolDecode(channelEnabledRaw); err != nil {
 			return nil, err
 		}
 		if row.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
+			return nil, err
+		}
+		if row.PriceConfigured, err = sqldb.BoolDecode(priceConfiguredRaw); err != nil {
 			return nil, err
 		}
 		row.UpdatedAt = parseTS(updated)
@@ -709,7 +728,7 @@ func callSuccess(status string, httpStatus int) bool {
 
 // ToggleChannelModelEnabled flips the enabled flag of one live model row.
 func (s *S) ToggleChannelModelEnabled(ctx context.Context, id string, enabled bool, now time.Time) (api.ChannelModel, error) {
-	affected, err := s.exec(ctx, `UPDATE channel_models SET enabled=?, updated_at=? WHERE id=? AND deleted_at IS NULL`,
+	affected, err := s.exec(ctx, `UPDATE channel_models SET enabled=?, revision=revision+1, updated_at=? WHERE id=? AND deleted_at IS NULL`,
 		s.boolArg(enabled), ts(now), id)
 	if err != nil {
 		return api.ChannelModel{}, err
@@ -751,7 +770,7 @@ func (s *S) ReorderChannels(ctx context.Context, ids []string, now time.Time) er
 			}
 		}
 		for index, id := range ids {
-			if _, err := txn.Exec(ctx, `UPDATE model_channels SET sort_order=?, updated_at=? WHERE id=?`,
+			if _, err := txn.Exec(ctx, `UPDATE model_channels SET sort_order=?, revision=revision+1, updated_at=? WHERE id=?`,
 				index, stamp, id); err != nil {
 				return err
 			}
@@ -790,7 +809,7 @@ func (s *S) ReorderChannelModels(ctx context.Context, channelID string, ids []st
 			}
 		}
 		for index, id := range ids {
-			if _, err := txn.Exec(ctx, `UPDATE channel_models SET sort_order=?, updated_at=? WHERE id=?`,
+			if _, err := txn.Exec(ctx, `UPDATE channel_models SET sort_order=?, revision=revision+1, updated_at=? WHERE id=?`,
 				index, stamp, id); err != nil {
 				return err
 			}

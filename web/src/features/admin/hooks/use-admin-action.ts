@@ -23,6 +23,8 @@ import type {
   AdminUserGroupDraft,
   AnnouncementWriteInput,
   BannerWriteInput,
+  ChannelModelWriteInput,
+  ChannelWriteInput,
   ConfigAction,
   ConfigRowAction,
 } from '../model/types'
@@ -76,9 +78,23 @@ export interface GroupDialogState {
   submitting: boolean
 }
 
-/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组）。 */
+/** 渠道编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
+export interface ChannelDialogState {
+  intent: 'createChannel' | 'editChannel'
+  row: AdminRow | null
+  submitting: boolean
+}
+
+/** 渠道模型编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
+export interface ChannelModelDialogState {
+  intent: 'createChannelModel' | 'editChannelModel'
+  row: AdminRow | null
+  submitting: boolean
+}
+
+/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型）。 */
 export interface ConfirmState {
-  intent: 'closeAnnouncement' | 'deleteBanner' | 'deleteUserGroup'
+  intent: 'closeAnnouncement' | 'deleteBanner' | 'deleteUserGroup' | 'deleteChannel' | 'deleteChannelModel'
   row: AdminRow
   submitting: boolean
 }
@@ -104,7 +120,9 @@ export interface AdminActionController {
   importDialog: ImportDialogState | null
   announcementDialog: AnnouncementDialogState | null
   bannerDialog: BannerDialogState | null
-  groupDialog: GroupDialogState | null
+groupDialog: GroupDialogState | null
+  channelDialog: ChannelDialogState | null
+  channelModelDialog: ChannelModelDialogState | null
   confirmState: ConfirmState | null
   notice: AdminActionNotice | null
   triggerAction: (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => void
@@ -118,7 +136,9 @@ export interface AdminActionController {
   cancelImport: () => void
   submitAnnouncement: (input: AnnouncementWriteInput) => Promise<void>
   submitBanner: (input: BannerWriteInput) => Promise<void>
-  submitGroup: (input: AdminUserGroupDraft) => Promise<void>
+submitGroup: (input: AdminUserGroupDraft) => Promise<void>
+  submitChannel: (input: ChannelWriteInput) => Promise<void>
+  submitChannelModel: (input: ChannelModelWriteInput) => Promise<void>
   confirmRowAction: () => Promise<void>
   dismissNotice: () => void
   /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
@@ -150,6 +170,14 @@ function doneKeyForIntent(intent: AdminActionIntent): MessageKey {
     case 'editBanner':
     case 'deleteBanner':
       return BANNER_DONE_KEY
+    case 'createChannel':
+    case 'editChannel':
+    case 'deleteChannel':
+      return 'admin.channel.notice.done'
+    case 'createChannelModel':
+    case 'editChannelModel':
+    case 'deleteChannelModel':
+      return 'admin.channelModel.notice.done'
     default:
       return ANNOUNCEMENT_DONE_KEY
   }
@@ -166,7 +194,9 @@ export function useAdminAction(
   const [importDialog, setImportDialog] = useState<ImportDialogState | null>(null)
   const [announcementDialog, setAnnouncementDialog] = useState<AnnouncementDialogState | null>(null)
   const [bannerDialog, setBannerDialog] = useState<BannerDialogState | null>(null)
-  const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
+const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
+  const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(null)
+  const [channelModelDialog, setChannelModelDialog] = useState<ChannelModelDialogState | null>(null)
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
@@ -187,7 +217,9 @@ export function useAdminAction(
     setImportDialog(null)
     setAnnouncementDialog(null)
     setBannerDialog(null)
-    setGroupDialog(null)
+setGroupDialog(null)
+    setChannelDialog(null)
+    setChannelModelDialog(null)
     setConfirmState(null)
     setNotice(null)
   }, [])
@@ -302,14 +334,26 @@ export function useAdminAction(
           clearTransient()
           setBannerDialog({ intent, row, submitting: false })
           return
-        case 'createUserGroup':
+case 'createUserGroup':
         case 'editUserGroup':
           clearTransient()
           setGroupDialog({ intent, row, submitting: false })
           return
+        case 'createChannel':
+        case 'editChannel':
+          clearTransient()
+          setChannelDialog({ intent, row, submitting: false })
+          return
+        case 'createChannelModel':
+        case 'editChannelModel':
+          clearTransient()
+          setChannelModelDialog({ intent, row, submitting: false })
+          return
         case 'closeAnnouncement':
         case 'deleteBanner':
         case 'deleteUserGroup':
+        case 'deleteChannel':
+        case 'deleteChannelModel':
           if (row === null) return
           clearTransient()
           setConfirmState({ intent, row, submitting: false })
@@ -348,7 +392,9 @@ export function useAdminAction(
     setImportDialog(null)
     setAnnouncementDialog(null)
     setBannerDialog(null)
-    setGroupDialog(null)
+setGroupDialog(null)
+    setChannelDialog(null)
+    setChannelModelDialog(null)
     setConfirmState(null)
   }, [])
 
@@ -468,11 +514,17 @@ export function useAdminAction(
         case 'fetchUpstream':
           void runFetch(row)
           return
+        case 'editChannel':
+        case 'editChannelModel':
+        case 'deleteChannel':
+        case 'deleteChannelModel':
+          openIntent(action.intent, row)
+          return
         default:
           return
       }
     },
-    [runToggle, runProbe, runReorder, runFetch],
+    [runToggle, runProbe, runReorder, runFetch, openIntent],
   )
 
   const confirmImport = useCallback(async () => {
@@ -559,10 +611,10 @@ export function useAdminAction(
     [bannerDialog, ports, resolveWriteResult],
   )
 
-  const submitGroup = useCallback(
+const submitGroup = useCallback(
     async (input: AdminUserGroupDraft) => {
       if (groupDialog === null) return
-      const { intent, row } = groupDialog
+      const { intent: _intent, row } = groupDialog
       setGroupDialog({ ...groupDialog, submitting: true })
       let result: AdminActionResult
       try {
@@ -585,6 +637,48 @@ export function useAdminAction(
       setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
     },
     [groupDialog, ports, onReload],
+  )
+
+  const submitChannel = useCallback(
+    async (input: ChannelWriteInput) => {
+      if (channelDialog === null) return
+      const { intent, row } = channelDialog
+      setChannelDialog({ ...channelDialog, submitting: true })
+      let result: AdminWriteResult
+      try {
+        result =
+          row === null
+            ? await ports.createChannel(input)
+            : await ports.updateChannel(String(row.id), input)
+      } catch {
+        setChannelDialog({ ...channelDialog, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      resolveWriteResult(intent, result, () => setChannelDialog(null))
+    },
+    [channelDialog, ports, resolveWriteResult],
+  )
+
+  const submitChannelModel = useCallback(
+    async (input: ChannelModelWriteInput) => {
+      if (channelModelDialog === null) return
+      const { intent, row } = channelModelDialog
+      setChannelModelDialog({ ...channelModelDialog, submitting: true })
+      let result: AdminWriteResult
+      try {
+        result =
+          row === null
+            ? await ports.createChannelModel(input)
+            : await ports.updateChannelModel(String(row.id), input)
+      } catch {
+        setChannelModelDialog({ ...channelModelDialog, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      resolveWriteResult(intent, result, () => setChannelModelDialog(null))
+    },
+    [channelModelDialog, ports, resolveWriteResult],
   )
 
   const confirmRowAction = useCallback(async () => {
@@ -612,10 +706,20 @@ export function useAdminAction(
     }
     let result: AdminWriteResult
     try {
-      result =
-        intent === 'closeAnnouncement'
-          ? await ports.closeAnnouncement(String(row.id))
-          : await ports.deleteBanner(String(row.id))
+      switch (intent) {
+        case 'closeAnnouncement':
+          result = await ports.closeAnnouncement(String(row.id))
+          break
+        case 'deleteBanner':
+          result = await ports.deleteBanner(String(row.id))
+          break
+        case 'deleteChannel':
+          result = await ports.deleteChannel(String(row.id))
+          break
+        case 'deleteChannelModel':
+          result = await ports.deleteChannelModel(String(row.id))
+          break
+      }
     } catch {
       setConfirmState({ ...confirmState, submitting: false })
       setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
@@ -786,7 +890,9 @@ export function useAdminAction(
     importDialog,
     announcementDialog,
     bannerDialog,
-    groupDialog,
+groupDialog,
+    channelDialog,
+    channelModelDialog,
     confirmState,
     notice,
     triggerAction,
@@ -800,7 +906,9 @@ export function useAdminAction(
     cancelImport,
     submitAnnouncement,
     submitBanner,
-    submitGroup,
+submitGroup,
+    submitChannel,
+    submitChannelModel,
     confirmRowAction,
     dismissNotice,
     exportItems,
