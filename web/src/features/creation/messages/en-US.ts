@@ -47,6 +47,7 @@ const messages = {
   'creation.footer.docs': 'Docs',
   'creation.footer.github': 'Repository',
   'creation.footer.privacy': 'Privacy',
+  'creation.footer.purchase': 'Purchase / Subscribe',
 
   'creation.thread.new': 'New session',
   'creation.thread.history': 'History',

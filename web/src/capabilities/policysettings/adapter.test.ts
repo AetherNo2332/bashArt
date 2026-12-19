@@ -125,6 +125,113 @@ describe('capabilities/policysettings adapter', () => {
     await expect(makeAdapter(failedFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
   })
 
+  test('getPublicAppearance 投影 snake_case 外观 wire；失败 / 缺行返回安全空外观', async () => {
+    const wire = {
+      brand_name: 'Demo',
+      login_title: '欢迎登录',
+      login_description: '演示站点',
+      login_video: 'media://login.mp4',
+      login_poster: 'media://poster.jpg',
+      login_autoplay: true,
+      seo_title: 'Demo SEO',
+      seo_description: '演示描述',
+      seo_keywords: 'demo,art',
+      footer_copyright: '© 2026 Demo',
+      icp_enabled: true,
+      icp_number: '沪ICP备123456号',
+      purchase_link: 'https://example.com/buy',
+    }
+    const okFetch = fakeFetch(() => jsonResponse(200, wire))
+    const adapter = makeAdapter(okFetch.fetchImpl)
+
+    await expect(adapter.getPublicAppearance()).resolves.toEqual({
+      brandName: 'Demo',
+      brandSlug: '',
+      loginTitle: '欢迎登录',
+      loginDescription: '演示站点',
+      logoLight: '',
+      logoDark: '',
+      loginVideo: 'media://login.mp4',
+      loginPoster: 'media://poster.jpg',
+      loginAutoplay: true,
+      seoTitle: 'Demo SEO',
+      seoDescription: '演示描述',
+      seoKeywords: 'demo,art',
+      footerCopyright: '© 2026 Demo',
+      icpEnabled: true,
+      icpNumber: '沪ICP备123456号',
+      purchaseLink: 'https://example.com/buy',
+    })
+    expect(okFetch.calls[0]?.input).toBe('/public/appearance')
+
+    const brokenFetch = fakeFetch(() => {
+      throw new Error('network down')
+    })
+    const broken = await makeAdapter(brokenFetch.fetchImpl).getPublicAppearance()
+    expect(broken).toMatchObject({ brandName: '', loginTitle: '', footerCopyright: '', loginAutoplay: false })
+
+    const failedFetch = fakeFetch(() => jsonResponse(503, { code: 'policysettings.unavailable', message: 'm' }))
+    const failed = await makeAdapter(failedFetch.fetchImpl).getPublicAppearance()
+    expect(failed.brandName).toBe('')
+    expect(failed.icpEnabled).toBe(false)
+  })
+
+  test('getFeatures 投影开关；缺省 / 非布尔按 false，失败返回 configured=false 全关闭', async () => {
+    const wire = {
+      configured: true,
+      features: {
+        welcomeEnabled: true,
+        creditsEnabled: true,
+        taskCenterEnabled: true,
+        pluginCenterEnabled: true,
+        frontendModelsEnabled: true,
+        customChannelsEnabled: false,
+        shortDramaEnabled: true,
+        notABoolean: 'yes',
+      },
+    }
+    const okFetch = fakeFetch(() => jsonResponse(200, wire))
+    const projection = await makeAdapter(okFetch.fetchImpl).getFeatures()
+    expect(projection.configured).toBe(true)
+    expect(projection.features).toMatchObject({
+      welcomeEnabled: true,
+      creditsEnabled: true,
+      taskCenterEnabled: true,
+      pluginCenterEnabled: true,
+      frontendModelsEnabled: true,
+      customChannelsEnabled: false,
+      shortDramaEnabled: true,
+      systemPluginsVisibleToUsers: false,
+      ecommerceEnabled: false,
+    })
+    expect(okFetch.calls[0]?.input).toBe('/features')
+
+    const brokenFetch = fakeFetch(() => {
+      throw new Error('network down')
+    })
+    const failed = await makeAdapter(brokenFetch.fetchImpl).getFeatures()
+    expect(failed).toEqual({
+      configured: false,
+      features: {
+        welcomeEnabled: false,
+        creditsEnabled: false,
+        customChannelsEnabled: false,
+        frontendModelsEnabled: false,
+        taskCenterEnabled: false,
+        pluginCenterEnabled: false,
+        systemPluginsVisibleToUsers: false,
+        inspirationSourcesVisible: false,
+        timelineTranscriptionEnabled: false,
+        shortDramaEnabled: false,
+        shortplayEnabled: false,
+        imageWorkbenchEnabled: false,
+        videoWorkbenchEnabled: false,
+        ecommerceEnabled: false,
+        ecommerceVideoEnabled: false,
+      },
+    })
+  })
+
   test('AbortSignal 透传；credentials include；baseUrl 拼接端点', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {

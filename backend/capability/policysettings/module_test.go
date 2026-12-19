@@ -352,8 +352,8 @@ func TestSettings_CustomKeyDefinitionAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 16 {
-		t.Fatalf("seeded %d rows, want the sixteen built-in defaults (upload_limit already exists)", inserted)
+	if inserted != 15 {
+		t.Fatalf("seeded %d rows, want the fifteen built-in defaults (upload_limit already exists)", inserted)
 	}
 	if _, ok, _ := module.Get(ctx, "workbench.concurrency"); ok {
 		t.Fatal("custom key without a default was seeded")
@@ -407,8 +407,8 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 19 {
-		t.Fatalf("seeded %d rows, want the sixteen built-in defaults plus three S2 defaults", inserted)
+	if inserted != 18 {
+		t.Fatalf("seeded %d rows, want the fifteen built-in defaults plus three S2 defaults", inserted)
 	}
 	for _, key := range []string{api.KeyWorkbenchImageEnabled, api.KeyWorkbenchVideoEnabled} {
 		enabled, err := module.Feature(ctx, key)
@@ -642,6 +642,34 @@ func TestFeatureAvailability_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
 	}
 }
 
+func TestWelcomeEnabled_ReadsFeatureAvailabilityAsSingleSource(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+
+	// No feature row: fail closed to disabled, never true.
+	if enabled, err := module.WelcomeEnabled(ctx); err != nil || enabled {
+		t.Fatalf("unset welcome = %v, %v; want false, nil", enabled, err)
+	}
+
+	// Corrupt feature row: fail closed to disabled.
+	memory.Plant(api.KeyFeatureAvailability, json.RawMessage(`"yes"`))
+	if enabled, err := module.WelcomeEnabled(ctx); err != nil || enabled {
+		t.Fatalf("corrupt welcome = %v, %v; want false, nil", enabled, err)
+	}
+
+	// The single source is feature_availability.welcomeEnabled: true surfaces.
+	memory.Plant(api.KeyFeatureAvailability, json.RawMessage(`{"welcomeEnabled":true}`))
+	if enabled, err := module.WelcomeEnabled(ctx); err != nil || !enabled {
+		t.Fatalf("enabled welcome = %v, %v; want true, nil", enabled, err)
+	}
+
+	// Explicit false stays disabled.
+	memory.Plant(api.KeyFeatureAvailability, json.RawMessage(`{"welcomeEnabled":false}`))
+	if enabled, err := module.WelcomeEnabled(ctx); err != nil || enabled {
+		t.Fatalf("disabled welcome = %v, %v; want false, nil", enabled, err)
+	}
+}
+
 func TestFeature_ReadsTheTableEveryCall(t *testing.T) {
 	module, memory := newModule(t)
 	ctx := context.Background()
@@ -870,8 +898,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 16 {
-		t.Fatalf("inserted = %d, want 16", inserted)
+	if inserted != 15 {
+		t.Fatalf("inserted = %d, want 15", inserted)
 	}
 	for key, want := range map[string]string{
 		api.KeyAutoRefundEnabled:             `false`,
@@ -885,7 +913,6 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		api.KeyAgreementTitle:                `""`,
 		api.KeyAgreementContent:              `""`,
 		api.KeyLinuxDOEnabled:                `false`,
-		api.KeyWelcomeEnabled:                `false`,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {

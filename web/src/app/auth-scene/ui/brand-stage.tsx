@@ -3,6 +3,7 @@ import { useT } from '@/i18n/react'
 import { MediaImage } from '@/shared/ui/media-image'
 import { MediaVideo } from '@/shared/ui/media-video'
 import { cn } from '@/shared/ui/cn'
+import { usePublicAppearance } from '../../providers/public-settings-provider'
 
 export type BrandStageVariant = 'scene' | 'dialog'
 
@@ -11,16 +12,26 @@ export interface BrandStageProps {
   /** 品牌影片地址；缺省回退海报，再缺省回退纯色块。 */
   videoSrc?: string
   posterSrc?: string
+  /** 品牌主标题；缺省回退外观投影，再回退 i18n 默认文案。 */
+  title?: string
+  /** 品牌描述；缺省回退外观投影，再回退 i18n 默认文案。 */
+  description?: string
 }
 
 /**
  * 左侧品牌舞台：页面双栏与登录弹窗共用。
  * 影片三级回退（视频 → 海报 → 纯色块）；不自动播放，手动播放按钮在无视频时 disabled；
  * reduced-motion 下不启任何动画（CSS 全局降级，组件不判断媒体查询）。
+ * 品牌名 / 标题 / 描述 / 媒体取自公开外观投影；未配置时回退安全默认文案，不伪造素材。
  */
-export function BrandStage({ variant, videoSrc, posterSrc }: BrandStageProps) {
+export function BrandStage({ variant, videoSrc, posterSrc, title, description }: BrandStageProps) {
   const t = useT()
-  const hasVideo = Boolean(videoSrc)
+  const appearance = usePublicAppearance()
+  const mediaVideo = videoSrc ?? appearance.loginVideo
+  const mediaPoster = posterSrc ?? appearance.loginPoster
+  const heading = title?.trim() || appearance.loginTitle || t('auth.brand.title')
+  const copy = description?.trim() || appearance.loginDescription || t('auth.brand.description')
+  const hasVideo = Boolean(mediaVideo)
 
   return (
     <section
@@ -32,11 +43,11 @@ export function BrandStage({ variant, videoSrc, posterSrc }: BrandStageProps) {
     >
       <div className="relative flex min-h-40 items-center justify-center rounded-lg border border-line bg-sunken">
         {hasVideo ? (
-          <MediaVideo src={videoSrc} poster={posterSrc} className="h-full w-full object-cover" />
-        ) : posterSrc ? (
+          <MediaVideo src={mediaVideo} poster={mediaPoster} className="h-full w-full object-cover" />
+        ) : mediaPoster ? (
           <MediaImage
             priority={variant === 'scene' ? 'hero' : 'lazy'}
-            src={posterSrc}
+            src={mediaPoster}
             alt={t('auth.brand.posterAlt')}
             className="h-full w-full object-cover"
           />
@@ -53,9 +64,9 @@ export function BrandStage({ variant, videoSrc, posterSrc }: BrandStageProps) {
 
       <div className="min-w-0">
         <h1 className="text-title font-semibold leading-[var(--lh-heading)] tracking-[var(--ls-title)] text-fg">
-          {t('auth.brand.title')}
+          {heading}
         </h1>
-        <p className="mt-2 text-body leading-[var(--lh-body)] text-muted">{t('auth.brand.description')}</p>
+        <p className="mt-2 text-body leading-[var(--lh-body)] text-muted">{copy}</p>
 
         {variant === 'dialog' ? (
           <ul className="mt-5 grid grid-cols-2 gap-3">

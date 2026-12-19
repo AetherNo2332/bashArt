@@ -1,8 +1,12 @@
-import { Suspense, useCallback } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Suspense, useCallback, useEffect, useState } from 'react'
+import { Navigate, useLocation } from 'react-router-dom'
+import { createUnavailableCreationPorts } from '@/features/creation'
 import { useAuthDialogStore } from '../auth-scene'
+import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
+import { appPolicySettingsAdapter } from '../adapters/policysettings-runtime'
 import { RouteLoadingFallback } from '../layout/route-loading-fallback'
 import { useIdentitySessionGate } from '../providers/identity-session'
+import { usePublicAppearance } from '../providers/public-settings-provider'
 import { CreationHomePage, CreationSessionPage, WelcomePage } from './route-modules'
 
 /** creation 路由：只经 `@/features/creation` 门面懒加载。 */
@@ -27,9 +31,10 @@ function useCreationSubmitGate(): () => Promise<boolean> {
 
 export function CreationHomeRoute() {
   const onRequireAuth = useCreationSubmitGate()
+  const appearance = usePublicAppearance()
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
-      <CreationHomePage onRequireAuth={onRequireAuth} />
+      <CreationHomePage onRequireAuth={onRequireAuth} appearance={appearance} />
     </Suspense>
   )
 }
@@ -43,8 +48,38 @@ export function CreationSessionRoute() {
   )
 }
 
+type WelcomeGateState = 'loading' | 'open' | 'closed'
+
+/**
+ * 欢迎页门禁：经 creation 端口读 `/public/welcome` 投影；未接通 / 失败 / 缺行一律
+ * fail-closed 为 closed（重定向回首页），不保留“未接通先按可渲染”的回退。
+ */
+function useWelcomeGate(): WelcomeGateState {
+  const [state, setState] = useState<WelcomeGateState>('loading')
+
+  useEffect(() => {
+    let alive = true
+    const ports = createCreationCapabilityPorts(appPolicySettingsAdapter, createUnavailableCreationPorts())
+    void ports
+      .welcomeEnabled()
+      .then((enabled) => {
+        if (alive) setState(enabled ? 'open' : 'closed')
+      })
+      .catch(() => {
+        if (alive) setState('closed')
+      })
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  return state
+}
+
 /** `/welcome` 是工作区外壳之外的公开独立页，页面自带整页布局，fallback 整屏覆盖。 */
 export function WelcomeRoute() {
+  const gate = useWelcomeGate()
+  if (gate === 'closed') return <Navigate to="/" replace />
   return (
     <Suspense fallback={<RouteLoadingFallback variant="page" />}>
       <WelcomePage />
