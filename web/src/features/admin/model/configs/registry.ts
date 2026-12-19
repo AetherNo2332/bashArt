@@ -62,23 +62,42 @@ const APPEARANCE_FIELDS: readonly ConfigField[] = [
 ]
 
 const DRAWING_ENGINE_FIELDS: readonly ConfigField[] = [
-  { key: 'defaultModel', labelKey: 'admin.field.defaultModel', kind: 'select', options: [] },
-  { key: 'concurrency', labelKey: 'admin.field.concurrency', kind: 'number', min: 1, max: 64 },
-  { key: 'engineFlags', labelKey: 'admin.field.engineFlags', kind: 'json', placeholderKey: 'admin.field.engineFlags.placeholder' },
+  {
+    key: 'defaultEngine',
+    labelKey: 'admin.field.defaultEngine',
+    kind: 'select',
+    options: [
+      { value: 'excalidraw', labelKey: 'admin.field.engine.excalidraw' },
+      { value: 'tldraw', labelKey: 'admin.field.engine.tldraw' },
+    ],
+  },
 ]
 
 const RUNTIME_POLICY_FIELDS: readonly ConfigField[] = [
-  { key: 'maxConcurrent', labelKey: 'admin.field.maxConcurrent', kind: 'number', min: 1, max: 512 },
-  { key: 'rateLimit', labelKey: 'admin.field.rateLimit', kind: 'number', min: 0, max: 100000 },
-  { key: 'workerCount', labelKey: 'admin.field.workerCount', kind: 'number', min: 0, max: 128 },
-  { key: 'selfPolicy', labelKey: 'admin.field.selfPolicy', kind: 'switch' },
+  {
+    key: 'policy',
+    labelKey: 'admin.field.runtimePolicy',
+    kind: 'json',
+    placeholderKey: 'admin.field.runtimePolicy.placeholder',
+  },
 ]
 
 const FEATURES_FIELDS: readonly ConfigField[] = [
+  { key: 'welcomeEnabled', labelKey: 'admin.field.welcomeEnabled', kind: 'switch' },
   { key: 'shortDramaEnabled', labelKey: 'admin.field.shortDramaEnabled', kind: 'switch' },
+  { key: 'shortplayEnabled', labelKey: 'admin.field.shortplayEnabled', kind: 'switch' },
+  { key: 'taskCenterEnabled', labelKey: 'admin.field.taskCenterEnabled', kind: 'switch' },
+  { key: 'creditsEnabled', labelKey: 'admin.field.creditsEnabled', kind: 'switch' },
+  { key: 'customChannelsEnabled', labelKey: 'admin.field.customChannelsEnabled', kind: 'switch' },
   { key: 'frontendModelsEnabled', labelKey: 'admin.field.frontendModelsEnabled', kind: 'switch' },
-  { key: 'ecommerceEnabled', labelKey: 'admin.field.ecommerceEnabled', kind: 'switch' },
   { key: 'pluginCenterEnabled', labelKey: 'admin.field.pluginCenterEnabled', kind: 'switch' },
+  { key: 'systemPluginsVisibleToUsers', labelKey: 'admin.field.systemPluginsVisibleToUsers', kind: 'switch' },
+  { key: 'inspirationSourcesVisible', labelKey: 'admin.field.inspirationSourcesVisible', kind: 'switch' },
+  { key: 'timelineTranscriptionEnabled', labelKey: 'admin.field.timelineTranscriptionEnabled', kind: 'switch' },
+  { key: 'imageWorkbenchEnabled', labelKey: 'admin.field.imageWorkbenchEnabled', kind: 'switch' },
+  { key: 'videoWorkbenchEnabled', labelKey: 'admin.field.videoWorkbenchEnabled', kind: 'switch' },
+  { key: 'ecommerceEnabled', labelKey: 'admin.field.ecommerceEnabled', kind: 'switch' },
+  { key: 'ecommerceVideoEnabled', labelKey: 'admin.field.ecommerceVideoEnabled', kind: 'switch' },
 ]
 
 const AGENT_FIELDS: readonly ConfigField[] = [
@@ -125,12 +144,11 @@ const ARK_FIELDS: readonly ConfigField[] = [
 
 const INTERCEPTION_FIELDS: readonly ConfigField[] = [
   { key: 'interceptEnabled', labelKey: 'admin.field.interceptEnabled', kind: 'switch' },
-  { key: 'rules', labelKey: 'admin.field.rules', kind: 'textarea', placeholderKey: 'admin.field.rules.placeholder' },
+  { key: 'rules', labelKey: 'admin.field.rules', kind: 'json', placeholderKey: 'admin.field.rules.placeholder' },
 ]
 
 const THIRD_PARTY_FIELDS: readonly ConfigField[] = [
-  { key: 'libtvEndpoint', labelKey: 'admin.field.libtvEndpoint', kind: 'text', placeholderKey: 'admin.field.libtvEndpoint.placeholder' },
-  { key: 'libtvKey', labelKey: 'admin.field.libtvKey', kind: 'text', placeholderKey: 'admin.field.libtvKey.placeholder' },
+  { key: 'enabled', labelKey: 'admin.field.libtvEnabled', kind: 'switch' },
 ]
 
 const SYSTEM_UPDATE_FIELDS: readonly ConfigField[] = [
@@ -509,11 +527,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.drawing-engine.title',
     descriptionKey: 'admin.config.drawing-engine.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'drawing_engine',
     fields: DRAWING_ENGINE_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'runtime-policy',
@@ -525,8 +544,9 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'runtime_policy',
     fields: RUNTIME_POLICY_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'features',
@@ -538,8 +558,9 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'feature_availability',
     fields: FEATURES_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'agent',
@@ -621,11 +642,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.response-interception.title',
     descriptionKey: 'admin.config.response-interception.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'response_interception',
     fields: INTERCEPTION_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'third-party',
@@ -634,11 +656,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.third-party.title',
     descriptionKey: 'admin.config.third-party.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'libtv',
     fields: THIRD_PARTY_FIELDS,
-    actions: [{ key: 'probe', labelKey: 'admin.action.probe', variant: 'outline', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'system-update',

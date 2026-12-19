@@ -1,6 +1,7 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
 import type { AdminResource, AdminResourceFilter, AssetAdminPort } from '@/capabilities/assets'
 import type {
+  PolicySetting,
   PolicySettingsAdminPort,
   PolicySettingsError,
 } from '@/capabilities/policysettings'
@@ -18,39 +19,118 @@ import type {
  *
  * 只做 DTO ↔ 域形状映射，不重写后端规则：不判权限、不校验取值形状、不造默认值。
  * 本轮接通：
- * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（storage.system）；
+ * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（storage.system 与
+ *   policy-runtime 复合键：feature_availability / drawing_engine /
+ *   response_interception / libtv / runtime_policy）；
  * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
  * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`。
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
 
-/** 后端设置值 `{bucket, endpoint?, cdn_base_url?}` → 表单草稿行。 */
-function settingToRow(setting: {
-  value: unknown
-  revision: number
-}): AdminRow {
-  const raw =
-    typeof setting.value === 'object' && setting.value !== null && !Array.isArray(setting.value)
-      ? (setting.value as Record<string, unknown>)
-      : {}
-  return {
-    bucket: typeof raw.bucket === 'string' ? raw.bucket : '',
-    endpoint: typeof raw.endpoint === 'string' ? raw.endpoint : '',
-    cdnBaseUrl: typeof raw.cdn_base_url === 'string' ? raw.cdn_base_url : '',
-    revision: setting.revision,
+/** 一个 policyKey 的行 ↔ wire 值翻译器；适配器只做形状搬运，不写后端规则。 */
+interface PolicyMapper {
+  toRow(setting: PolicySetting): AdminRow
+  toValue(draft: AdminRow): Record<string, unknown>
+}
+
+function recordOf(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function stripRevision(draft: AdminRow): Record<string, unknown> {
+  const value: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(draft)) {
+    if (key === 'revision') continue
+    value[key] = entry
+  }
+  return value
+}
+
+/** 扁平布尔 / 字符串复合键：wire 字段与草稿行同名，逐键搬运。 */
+const PASSTHROUGH_MAPPER: PolicyMapper = {
+  toRow: (setting) => ({ ...recordOf(setting.value), revision: setting.revision }),
+  toValue: (draft) => stripRevision(draft),
+}
+
+/** storage.system `{bucket, endpoint?, cdn_base_url?}` ↔ 表单草稿行。 */
+const STORAGE_MAPPER: PolicyMapper = {
+  toRow: (setting) => {
+    const raw = recordOf(setting.value)
+    return {
+      bucket: typeof raw.bucket === 'string' ? raw.bucket : '',
+      endpoint: typeof raw.endpoint === 'string' ? raw.endpoint : '',
+      cdnBaseUrl: typeof raw.cdn_base_url === 'string' ? raw.cdn_base_url : '',
+      revision: setting.revision,
+    }
+  },
+  toValue: (draft) => {
+    const value: Record<string, string> = {}
+    const bucket = typeof draft.bucket === 'string' ? draft.bucket.trim() : ''
+    const endpoint = typeof draft.endpoint === 'string' ? draft.endpoint.trim() : ''
+    const cdnBaseUrl = typeof draft.cdnBaseUrl === 'string' ? draft.cdnBaseUrl.trim() : ''
+    if (bucket) value.bucket = bucket
+    if (endpoint) value.endpoint = endpoint
+    if (cdnBaseUrl) value.cdn_base_url = cdnBaseUrl
+    return value
+  },
+}
+
+function parseRuleList(text: unknown): unknown[] {
+  if (typeof text !== 'string' || text.trim() === '') return []
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
   }
 }
 
-/** 表单草稿行 → 后端设置值；空可选字段不下发，bucket 由表单校验必填。 */
-function rowToSettingValue(draft: AdminRow): Record<string, string> {
-  const value: Record<string, string> = {}
-  const bucket = typeof draft.bucket === 'string' ? draft.bucket.trim() : ''
-  const endpoint = typeof draft.endpoint === 'string' ? draft.endpoint.trim() : ''
-  const cdnBaseUrl = typeof draft.cdnBaseUrl === 'string' ? draft.cdnBaseUrl.trim() : ''
-  if (bucket) value.bucket = bucket
-  if (endpoint) value.endpoint = endpoint
-  if (cdnBaseUrl) value.cdn_base_url = cdnBaseUrl
-  return value
+/** response_interception：开关 + 规则数组；规则在表单里以 JSON 文本编辑。 */
+const INTERCEPTION_MAPPER: PolicyMapper = {
+  toRow: (setting) => {
+    const raw = recordOf(setting.value)
+    const rules = Array.isArray(raw.rules) ? raw.rules : []
+    return {
+      interceptEnabled: raw.enabled === true,
+      rules: JSON.stringify(rules),
+      revision: setting.revision,
+    }
+  },
+  toValue: (draft) => ({
+    enabled: draft.interceptEnabled === true,
+    rules: parseRuleList(draft.rules),
+  }),
+}
+
+/** runtime_policy：整份复合对象在表单里以 JSON 文本编辑。 */
+const RUNTIME_POLICY_MAPPER: PolicyMapper = {
+  toRow: (setting) => ({
+    policy: JSON.stringify(recordOf(setting.value)),
+    revision: setting.revision,
+  }),
+  toValue: (draft) => {
+    if (typeof draft.policy !== 'string' || draft.policy.trim() === '') return {}
+    try {
+      return recordOf(JSON.parse(draft.policy))
+    } catch {
+      return {}
+    }
+  },
+}
+
+function mapperFor(scope: string): PolicyMapper {
+  switch (scope) {
+    case 'storage.system':
+      return STORAGE_MAPPER
+    case 'response_interception':
+      return INTERCEPTION_MAPPER
+    case 'runtime_policy':
+      return RUNTIME_POLICY_MAPPER
+    default:
+      return PASSTHROUGH_MAPPER
+  }
 }
 
 /** 管理面资源行 → AdminRow；列键与注册表声明一一对应。 */
@@ -93,7 +173,7 @@ export function createAdminCapabilityPorts(
 
     async getPolicySetting(scope: string): Promise<AdminRow | null> {
       const setting = await policySettings.get(scope)
-      return setting === null ? null : settingToRow(setting)
+      return setting === null ? null : mapperFor(scope).toRow(setting)
     },
 
     async savePolicySetting(
@@ -102,7 +182,7 @@ export function createAdminCapabilityPorts(
       expectedRevision?: number,
     ): Promise<AdminWriteResult> {
       try {
-        const stored = await policySettings.set(scope, rowToSettingValue(draft), expectedRevision)
+        const stored = await policySettings.set(scope, mapperFor(scope).toValue(draft), expectedRevision)
         return { ok: true, key: stored.key, revision: stored.revision }
       } catch (err) {
         const classified = err as Partial<PolicySettingsError>

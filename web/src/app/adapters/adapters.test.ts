@@ -710,6 +710,175 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     })
   })
 
+  test('policy-runtime 扁平复合键：features / drawing_engine / libtv 同名搬运并保留 revision', async () => {
+    const policySettings = {
+      async get(scope: string) {
+        if (scope === 'feature_availability') {
+          return {
+            key: scope,
+            value: { welcomeEnabled: true, imageWorkbenchEnabled: true },
+            updatedBy: 'admin',
+            createdAt: '',
+            updatedAt: '',
+            revision: 2,
+          }
+        }
+        if (scope === 'drawing_engine') {
+          return {
+            key: scope,
+            value: { defaultEngine: 'tldraw' },
+            updatedBy: 'admin',
+            createdAt: '',
+            updatedAt: '',
+            revision: 5,
+          }
+        }
+        return {
+          key: scope,
+          value: { enabled: true },
+          updatedBy: 'admin',
+          createdAt: '',
+          updatedAt: '',
+          revision: 7,
+        }
+      },
+      async set() {
+        throw new Error('unused')
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      policySettings,
+      {
+        async listResources() {
+          throw new Error('unused')
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources() {
+          throw new Error('unused')
+        },
+      },
+      affiliateAdmin,
+      createUnavailableAdminPorts(),
+    )
+
+    await expect(ports.getPolicySetting('feature_availability')).resolves.toEqual({
+      welcomeEnabled: true,
+      imageWorkbenchEnabled: true,
+      revision: 2,
+    })
+    await expect(ports.getPolicySetting('drawing_engine')).resolves.toEqual({
+      defaultEngine: 'tldraw',
+      revision: 5,
+    })
+    await expect(ports.getPolicySetting('libtv')).resolves.toEqual({
+      enabled: true,
+      revision: 7,
+    })
+  })
+
+  test('response_interception：开关 + 规则数组在表单 JSON 文本与 wire 之间互转', async () => {
+    const calls: Array<{ scope: string; value: unknown; revision?: number }> = []
+    const policySettings = {
+      async get() {
+        return {
+          key: 'response_interception',
+          value: { enabled: true, rules: [{ contains: 'timeout', replace: 'busy' }] },
+          updatedBy: 'admin',
+          createdAt: '',
+          updatedAt: '',
+          revision: 3,
+        }
+      },
+      async set(scope: string, value: unknown, expectedRevision?: number) {
+        calls.push({ scope, value, revision: expectedRevision })
+        return { key: scope, revision: 4 }
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      policySettings,
+      {
+        async listResources() {
+          throw new Error('unused')
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources() {
+          throw new Error('unused')
+        },
+      },
+      affiliateAdmin,
+      createUnavailableAdminPorts(),
+    )
+
+    const row = await ports.getPolicySetting('response_interception')
+    expect(row).toEqual({
+      interceptEnabled: true,
+      rules: '[{"contains":"timeout","replace":"busy"}]',
+      revision: 3,
+    })
+
+    const saved = await ports.savePolicySetting(
+      'response_interception',
+      { interceptEnabled: false, rules: '[{"contains":"limit","replace":"slow"}]', revision: 3 },
+      3,
+    )
+    expect(saved).toEqual({ ok: true, key: 'response_interception', revision: 4 })
+    expect(calls[0]).toEqual({
+      scope: 'response_interception',
+      value: { enabled: false, rules: [{ contains: 'limit', replace: 'slow' }] },
+      revision: 3,
+    })
+  })
+
+  test('runtime_policy：整份复合对象在表单 JSON 文本与 wire 对象之间互转', async () => {
+    const calls: Array<{ scope: string; value: unknown }> = []
+    const policySettings = {
+      async get() {
+        return {
+          key: 'runtime_policy',
+          value: { resource: { uploadMB: 10 }, task: { concurrency: 8 } },
+          updatedBy: 'admin',
+          createdAt: '',
+          updatedAt: '',
+          revision: 1,
+        }
+      },
+      async set(scope: string, value: unknown) {
+        calls.push({ scope, value })
+        return { key: scope, revision: 2 }
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      policySettings,
+      {
+        async listResources() {
+          throw new Error('unused')
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources() {
+          throw new Error('unused')
+        },
+      },
+      affiliateAdmin,
+      createUnavailableAdminPorts(),
+    )
+
+    const row = await ports.getPolicySetting('runtime_policy')
+    expect(row).toEqual({
+      policy: '{"resource":{"uploadMB":10},"task":{"concurrency":8}}',
+      revision: 1,
+    })
+
+    await ports.savePolicySetting('runtime_policy', { policy: '{"resource":{"uploadMB":20}}', revision: 1 })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.value).toEqual({ resource: { uploadMB: 20 } })
+  })
+
   test('listStorageResources / deleteStorageResources 映射为域行与仲裁摘要', async () => {
     const ports = createAdminCapabilityPorts(
       {
