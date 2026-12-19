@@ -122,6 +122,8 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`)},
 		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig},
+		{Key: api.KeySiteAppearance, Kind: kindJSON, Validate: validateAppearance},
+		{Key: api.KeyWelcomeEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: storageSystemKey, Kind: kindStorage},
 		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage},
 	}
@@ -433,6 +435,37 @@ func (m *Module) FeatureAvailability(ctx context.Context) (policy.FeatureAvailab
 	return m.policy.DecodeFeatureAvailability(setting.Value)
 }
 
+// PublicAppearance projects the site_appearance package onto the public-safe
+// DTO. A missing row is an empty appearance, not a failure; a malformed row is
+// ErrInvalidValue so a second instance never serves a half-decoded brand.
+func (m *Module) PublicAppearance(ctx context.Context) (api.PublicAppearance, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeySiteAppearance)
+	if err != nil {
+		return api.PublicAppearance{}, storeError(err)
+	}
+	if !ok {
+		return api.PublicAppearance{}, nil
+	}
+	var value api.PublicAppearance
+	if err := json.Unmarshal(setting.Value, &value); err != nil {
+		return api.PublicAppearance{}, fmt.Errorf("%w: appearance is not a valid object", api.ErrInvalidValue)
+	}
+	return value, nil
+}
+
+// WelcomeEnabled reads the welcome-page gate. An unset or malformed row fails
+// closed (disabled) instead of reading as true; a store failure still surfaces.
+func (m *Module) WelcomeEnabled(ctx context.Context) (bool, error) {
+	enabled, err := m.Feature(ctx, api.KeyWelcomeEnabled)
+	if errors.Is(err, api.ErrMissingKey) || errors.Is(err, api.ErrInvalidValue) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return enabled, nil
+}
+
 // rawValues reads one key and shapes it as the snapshot input. A missing row
 // yields an empty map, which the typed readers turn into ErrMissingKey.
 func (m *Module) rawValues(ctx context.Context, key string) (map[string]json.RawMessage, error) {
@@ -640,6 +673,32 @@ func validateLinuxDOConfig(raw json.RawMessage) error {
 	} {
 		if strings.TrimSpace(name) == "" {
 			return fmt.Errorf("%s is required", field)
+		}
+	}
+	return nil
+}
+
+// maxAppearanceTextLength bounds one free-form appearance string field.
+const maxAppearanceTextLength = 500
+
+// validateAppearance gates the site_appearance JSON shape: an object whose
+// known string fields fit the length ceiling; booleans stay booleans. Unknown
+// fields are refused so an appearance write cannot silently drop a typo.
+func validateAppearance(raw json.RawMessage) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var value api.PublicAppearance
+	if err := dec.Decode(&value); err != nil {
+		return fmt.Errorf("must be an appearance object: %v", err)
+	}
+	for _, text := range []string{
+		value.BrandName, value.BrandSlug, value.LoginTitle, value.LoginDescription,
+		value.LogoLight, value.LogoDark, value.LoginVideo, value.LoginPoster,
+		value.SeoTitle, value.SeoDescription, value.SeoKeywords, value.FooterCopyright,
+		value.IcpNumber, value.PurchaseLink,
+	} {
+		if len(text) > maxAppearanceTextLength {
+			return fmt.Errorf("text fields are at most %d characters", maxAppearanceTextLength)
 		}
 	}
 	return nil

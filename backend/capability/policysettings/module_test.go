@@ -352,8 +352,8 @@ func TestSettings_CustomKeyDefinitionAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 15 {
-		t.Fatalf("seeded %d rows, want the fifteen built-in defaults (upload_limit already exists)", inserted)
+	if inserted != 16 {
+		t.Fatalf("seeded %d rows, want the sixteen built-in defaults (upload_limit already exists)", inserted)
 	}
 	if _, ok, _ := module.Get(ctx, "workbench.concurrency"); ok {
 		t.Fatal("custom key without a default was seeded")
@@ -407,8 +407,8 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 18 {
-		t.Fatalf("seeded %d rows, want the fifteen built-in defaults plus three S2 defaults", inserted)
+	if inserted != 19 {
+		t.Fatalf("seeded %d rows, want the sixteen built-in defaults plus three S2 defaults", inserted)
 	}
 	for _, key := range []string{api.KeyWorkbenchImageEnabled, api.KeyWorkbenchVideoEnabled} {
 		enabled, err := module.Feature(ctx, key)
@@ -870,21 +870,22 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 15 {
-		t.Fatalf("inserted = %d, want 15", inserted)
+	if inserted != 16 {
+		t.Fatalf("inserted = %d, want 16", inserted)
 	}
 	for key, want := range map[string]string{
-		api.KeyAutoRefundEnabled:           `false`,
-		api.KeyEmailDomainWhitelist:        `[]`,
-		api.KeyAllowUserS3:                 `false`,
-		api.KeySMSEmailRegistration:         `false`,
-		api.KeyWorkbenchEnabled:            `false`,
-		api.KeyRequireEmailOnRegister:       `false`,
+		api.KeyAutoRefundEnabled:             `false`,
+		api.KeyEmailDomainWhitelist:          `[]`,
+		api.KeyAllowUserS3:                   `false`,
+		api.KeySMSEmailRegistration:          `false`,
+		api.KeyWorkbenchEnabled:              `false`,
+		api.KeyRequireEmailOnRegister:        `false`,
 		api.KeyRequireVerificationOnRegister: `false`,
-		api.KeyLoginMode:                    `"modal"`,
-		api.KeyAgreementTitle:               `""`,
+		api.KeyLoginMode:                     `"modal"`,
+		api.KeyAgreementTitle:                `""`,
 		api.KeyAgreementContent:              `""`,
-		api.KeyLinuxDOEnabled:               `false`,
+		api.KeyLinuxDOEnabled:                `false`,
+		api.KeyWelcomeEnabled:                `false`,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {

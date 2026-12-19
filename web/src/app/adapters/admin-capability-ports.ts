@@ -7,6 +7,12 @@ import type {
   AssetAdminPort,
 } from '@/capabilities/assets'
 import type { AuditLogPort } from '@/capabilities/audit'
+import type {
+  AnnouncementDTO,
+  AnnouncementsAdminPort,
+  AnnouncementsError,
+  BannerDTO,
+} from '@/capabilities/announcements'
 import type { GroupDirectoryPort, UserGroup } from '@/capabilities/logicalmodel'
 import type { AdminDirectoryPort, AdminUserDetailWire } from '@/capabilities/identity'
 import type {
@@ -43,6 +49,8 @@ import type {
   AdminUserQuery,
   AdminUserUpdateDraft,
   AdminWriteResult,
+  AnnouncementWriteInput,
+  BannerWriteInput,
   ProbeRow,
   UpstreamCandidateRow,
 } from '@/features/admin'
@@ -228,6 +236,40 @@ const STORAGE_MAPPER: PolicyMapper = {
   },
 }
 
+/** 表单草稿行键 ↔ 后端 site_appearance JSON 键（camelCase ↔ snake_case）。 */
+const APPEARANCE_ROW_FIELDS = [
+  ['brandName', 'brand_name'],
+  ['brandSlug', 'brand_slug'],
+  ['loginTitle', 'login_title'],
+  ['loginDescription', 'login_description'],
+  ['loginVideo', 'login_video'],
+  ['loginPoster', 'login_poster'],
+  ['seoTitle', 'seo_title'],
+  ['seoDescription', 'seo_description'],
+  ['footerCopyright', 'footer_copyright'],
+  ['purchaseLink', 'purchase_link'],
+] as const
+
+/** `site_appearance` 整包：品牌文案 / 引用 / SEO 投影，空可选字段不下发。 */
+const APPEARANCE_MAPPER: PolicyMapper = {
+  toRow: (setting) => {
+    const raw = recordOf(setting.value)
+    const row: AdminRow = { revision: setting.revision }
+    for (const [rowKey, wireKey] of APPEARANCE_ROW_FIELDS) {
+      row[rowKey] = typeof raw[wireKey] === 'string' ? raw[wireKey] : ''
+    }
+    return row
+  },
+  toValue: (draft) => {
+    const value: Record<string, string> = {}
+    for (const [rowKey, wireKey] of APPEARANCE_ROW_FIELDS) {
+      const v = typeof draft[rowKey] === 'string' ? (draft[rowKey] as string).trim() : ''
+      if (v) value[wireKey] = v
+    }
+    return value
+  },
+}
+
 /** `allow_user_s3` 内置键在 policysettings 中是标量 bool，与 `storage.system` 对象形状分开。 */
 const ALLOW_USER_S3_MAPPER: PolicyMapper = {
   toRow: (setting) => ({ allowUserS3: setting.value === true, revision: setting.revision }),
@@ -287,6 +329,8 @@ function mapperFor(scope: string): PolicyMapper {
       return INTERCEPTION_MAPPER
     case 'runtime_policy':
       return RUNTIME_POLICY_MAPPER
+    case 'site_appearance':
+      return APPEARANCE_MAPPER
     default:
       return PASSTHROUGH_MAPPER
   }
@@ -301,6 +345,76 @@ function resourceToRow(item: AdminResource): AdminRow {
     storageLocation: item.StorageLocation,
     size: item.StoredBytes,
     time: item.CreatedAt,
+  }
+}
+
+/** 公告 wire 行 → AdminRow；列键与编辑器预填字段一一对应。 */
+function announcementToRow(item: AnnouncementDTO): AdminRow {
+  return {
+    id: item.id,
+    title: item.title,
+    status: item.status,
+    time: item.published_at,
+    level: item.level,
+    pinned: item.pinned,
+    content: item.content,
+    imageResourceId: item.image_resource_id,
+  }
+}
+
+/** 横幅 wire 行 → AdminRow；列键与编辑器预填字段一一对应。 */
+function bannerToRow(item: BannerDTO): AdminRow {
+  return {
+    id: item.id,
+    title: item.title,
+    status: item.status,
+    time: item.created_at,
+    noticeType: item.notice_type,
+    link: item.link,
+    sortOrder: item.sort_order,
+    startsAt: item.starts_at,
+    endsAt: item.ends_at,
+  }
+}
+
+/** admin 域公告写表单 → wire snake_case 载荷。 */
+function announcementToWire(input: AnnouncementWriteInput) {
+  return {
+    title: input.title.trim(),
+    content: input.content.trim(),
+    image_resource_id: input.imageResourceId.trim(),
+    level: input.level,
+    pinned: input.pinned,
+  }
+}
+
+/** admin 域横幅写表单 → wire snake_case 载荷。 */
+function bannerToWire(input: BannerWriteInput) {
+  return {
+    title: input.title.trim(),
+    title_runs: input.titleRuns.map((run) => ({
+      text: run.text,
+      font_size: 0,
+      font_weight: '',
+      font_family: '',
+      color: '',
+    })),
+    notice_type: input.noticeType,
+    link: input.link.trim(),
+    status: input.status,
+    sort_order: input.sortOrder,
+    starts_at: input.startsAt,
+    ends_at: input.endsAt,
+  }
+}
+
+/** 能力包分类错误 → admin 域写结果；不解析字符串、不吞失败。 */
+function announcementsErrorToResult(err: unknown): AdminWriteResult {
+  const classified = err as Partial<AnnouncementsError>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
   }
 }
 
@@ -551,6 +665,7 @@ export function createAdminCapabilityPorts(
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
   channelAdmin: ChannelAdminPort & Pick<CallLogAdminReadPort, 'listLogs' | 'logDetail' | 'logStats' | 'exportLogsCsv'>,
+  announcements: AnnouncementsAdminPort,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
@@ -857,6 +972,70 @@ export function createAdminCapabilityPorts(
         time: record.created_at,
       }))
       return { rows, total: result.total, page: result.page }
+    },
+
+    async listAnnouncements(): Promise<AdminListPage<AdminRow> | null> {
+      const page = await announcements.listAnnouncements({ page: 1, page_size: 20 })
+      return { rows: page.items.map(announcementToRow), total: page.total, page: page.page }
+    },
+
+    async listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null> {
+      const page = await announcements.listBanners({ page: 1, page_size: 20 })
+      return { rows: page.items.map(bannerToRow), total: page.total, page: page.page }
+    },
+
+    async createAnnouncement(input: AnnouncementWriteInput): Promise<AdminWriteResult> {
+      try {
+        const created = await announcements.createAnnouncement(announcementToWire(input))
+        return { ok: true, key: created.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult> {
+      try {
+        const updated = await announcements.updateAnnouncement(id, announcementToWire(input))
+        return { ok: true, key: updated.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async closeAnnouncement(id: string): Promise<AdminWriteResult> {
+      try {
+        const closed = await announcements.closeAnnouncement(id)
+        return { ok: true, key: closed.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async createBanner(input: BannerWriteInput): Promise<AdminWriteResult> {
+      try {
+        const created = await announcements.createBanner(bannerToWire(input))
+        return { ok: true, key: created.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult> {
+      try {
+        const updated = await announcements.updateBanner(id, bannerToWire(input))
+        return { ok: true, key: updated.id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
+    },
+
+    async deleteBanner(id: string): Promise<AdminWriteResult> {
+      try {
+        await announcements.deleteBanner(id)
+        return { ok: true, key: id, revision: 0 }
+      } catch (err) {
+        return announcementsErrorToResult(err)
+      }
     },
 
     async listAnalyticsLogs(query: AnalyticsLogQuery): Promise<AdminListPage<AdminRow> | null> {

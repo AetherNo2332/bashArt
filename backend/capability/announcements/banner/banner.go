@@ -1,0 +1,243 @@
+// Package banner owns the persistent banner notification invariant: admin
+// create/update/delete/list and the public active-axis projection. It holds no
+// persistence of its own; the banner store port is injected by the capability
+// root.
+package banner
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"bashart/backend/capability/announcements/api"
+	"bashart/backend/capability/announcements/banner/internal"
+	"bashart/backend/foundation/audit"
+	"bashart/backend/foundation/tx"
+)
+
+// store is the banner subpackage's own narrow persistence port.
+type store interface {
+	CreateBanner(ctx context.Context, banner api.BannerAnnouncement, then func(tx.Tx) error) (api.BannerAnnouncement, error)
+	UpdateBanner(ctx context.Context, banner api.BannerAnnouncement, then func(tx.Tx) error) (api.BannerAnnouncement, error)
+	DeleteBanner(ctx context.Context, id string, then func(tx.Tx) error) error
+	PageBanners(ctx context.Context, query api.AdminBannerQuery) ([]api.BannerAnnouncement, int64, error)
+	ActiveBanners(ctx context.Context, now time.Time) ([]api.BannerAnnouncement, error)
+	GetBanner(ctx context.Context, id string) (api.BannerAnnouncement, bool, error)
+}
+
+// Deps is the banner invariant's dependency statement.
+type Deps struct {
+	Store store
+	Audit audit.Sink
+	Now   func() time.Time
+	NewID func() (string, error)
+}
+
+// T is the banner facade. All fields are immutable references.
+type T struct {
+	store store
+	audit audit.Sink
+	now   func() time.Time
+	newID func() (string, error)
+}
+
+// New validates the ports and freezes them.
+func New(deps Deps) (*T, error) {
+	switch {
+	case deps.Store == nil:
+		return nil, internal.Invalid("banner: Deps.Store is required")
+	case deps.Audit == nil:
+		return nil, internal.Invalid("banner: Deps.Audit is required")
+	case deps.Now == nil || deps.NewID == nil:
+		return nil, internal.Invalid("banner: Deps.Now and Deps.NewID are required")
+	}
+	return &T{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID}, nil
+}
+
+// Create inserts one banner under the administrator actor.
+func (t *T) Create(ctx context.Context, actor string, in api.CreateBannerInput) (api.BannerAnnouncement, error) {
+	if err := internal.ValidateCreate(in); err != nil {
+		return api.BannerAnnouncement{}, err
+	}
+	id, err := t.newID()
+	if err != nil {
+		return api.BannerAnnouncement{}, err
+	}
+	now := t.now().UTC()
+	banner := api.BannerAnnouncement{
+		ID:         id,
+		Title:      strings.TrimSpace(in.Title),
+		TitleRuns:  normalizeRuns(in.TitleRuns),
+		NoticeType: internal.NormalizeNoticeType(in.NoticeType),
+		Link:       strings.TrimSpace(in.Link),
+		Status:     internal.NormalizeStatus(in.Status),
+		SortOrder:  in.SortOrder,
+		StartsAt:   in.StartsAt,
+		EndsAt:     in.EndsAt,
+		CreatedBy:  actor,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	}
+	then := func(txn tx.Tx) error {
+		return t.audit.AppendTx(ctx, txn, audit.Entry{
+			ActorUserID: actor,
+			Action:      "banner.create",
+			TargetType:  "banner",
+			TargetID:    banner.ID,
+			Summary:     "create banner",
+		})
+	}
+	created, err := t.store.CreateBanner(ctx, banner, then)
+	if err != nil {
+		return api.BannerAnnouncement{}, storeErr(err)
+	}
+	return created, nil
+}
+
+// Update merges a partial update onto the existing banner.
+func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateBannerInput) (api.BannerAnnouncement, error) {
+	if err := internal.ValidateUpdate(in); err != nil {
+		return api.BannerAnnouncement{}, err
+	}
+	existing, ok, err := t.store.GetBanner(ctx, id)
+	if err != nil {
+		return api.BannerAnnouncement{}, storeErr(err)
+	}
+	if !ok {
+		return api.BannerAnnouncement{}, api.ErrNotFound
+	}
+	if in.Title != nil {
+		existing.Title = strings.TrimSpace(*in.Title)
+	}
+	if in.TitleRuns != nil {
+		existing.TitleRuns = normalizeRuns(in.TitleRuns)
+	}
+	if in.NoticeType != nil {
+		existing.NoticeType = internal.NormalizeNoticeType(*in.NoticeType)
+	}
+	if in.Link != nil {
+		existing.Link = strings.TrimSpace(*in.Link)
+	}
+	if in.Status != nil {
+		existing.Status = internal.NormalizeStatus(*in.Status)
+	}
+	if in.SortOrder != nil {
+		existing.SortOrder = *in.SortOrder
+	}
+	if in.StartsAt != nil {
+		existing.StartsAt = in.StartsAt
+	}
+	if in.EndsAt != nil {
+		existing.EndsAt = in.EndsAt
+	}
+	if err := internal.ValidateWindowTimes(existing.StartsAt, existing.EndsAt); err != nil {
+		return api.BannerAnnouncement{}, err
+	}
+	existing.UpdatedAt = t.now().UTC()
+	then := func(txn tx.Tx) error {
+		return t.audit.AppendTx(ctx, txn, audit.Entry{
+			ActorUserID: actor,
+			Action:      "banner.update",
+			TargetType:  "banner",
+			TargetID:    existing.ID,
+			Summary:     "update banner",
+		})
+	}
+	updated, err := t.store.UpdateBanner(ctx, existing, then)
+	if err != nil {
+		return api.BannerAnnouncement{}, storeErr(err)
+	}
+	return updated, nil
+}
+
+// Delete removes one banner. The caller is the administrator actor recorded in
+// the audit entry.
+func (t *T) Delete(ctx context.Context, actor, id string) error {
+	existing, ok, err := t.store.GetBanner(ctx, id)
+	if err != nil {
+		return storeErr(err)
+	}
+	if !ok {
+		return api.ErrNotFound
+	}
+	then := func(txn tx.Tx) error {
+		return t.audit.AppendTx(ctx, txn, audit.Entry{
+			ActorUserID: actor,
+			Action:      "banner.delete",
+			TargetType:  "banner",
+			TargetID:    existing.ID,
+			Summary:     "delete banner",
+		})
+	}
+	if err := t.store.DeleteBanner(ctx, id, then); err != nil {
+		return storeErr(err)
+	}
+	return nil
+}
+
+// Page returns one admin banner page.
+func (t *T) Page(ctx context.Context, query api.AdminBannerQuery) (api.AdminBannerPage, error) {
+	page, pageSize := normalizeQuery(query.Page, query.PageSize)
+	rows, total, err := t.store.PageBanners(ctx, api.AdminBannerQuery{
+		Page: page, PageSize: pageSize, Keyword: strings.TrimSpace(query.Keyword), Status: strings.TrimSpace(query.Status),
+	})
+	if err != nil {
+		return api.AdminBannerPage{}, storeErr(err)
+	}
+	if rows == nil {
+		rows = []api.BannerAnnouncement{}
+	}
+	return api.AdminBannerPage{Items: rows, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// Active returns the banners projected onto the public active axis: active
+// status, within the configured display window, ordered by sort order then
+// creation time.
+func (t *T) Active(ctx context.Context) ([]api.BannerAnnouncement, error) {
+	rows, err := t.store.ActiveBanners(ctx, t.now().UTC())
+	if err != nil {
+		return nil, storeErr(err)
+	}
+	if rows == nil {
+		rows = []api.BannerAnnouncement{}
+	}
+	return rows, nil
+}
+
+func storeErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return api.ErrNotFound
+	}
+	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
+}
+
+func normalizeRuns(runs []api.BannerTitleRun) []api.BannerTitleRun {
+	if len(runs) == 0 {
+		return nil
+	}
+	out := make([]api.BannerTitleRun, 0, len(runs))
+	for _, run := range runs {
+		run.Text = strings.TrimSpace(run.Text)
+		out = append(out, run)
+	}
+	return out
+}
+
+func normalizeQuery(page, pageSize int) (int, int) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = api.DefaultPageSize
+	}
+	if pageSize > api.MaxPageSize {
+		pageSize = api.MaxPageSize
+	}
+	return page, pageSize
+}

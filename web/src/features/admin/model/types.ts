@@ -68,6 +68,12 @@ export type AdminActionIntent =
   | 'exportPaymentOrders'
   | 'exportPaymentRuns'
   | 'exportPaymentItems'
+  | 'createAnnouncement'
+  | 'editAnnouncement'
+  | 'closeAnnouncement'
+  | 'createBanner'
+  | 'editBanner'
+  | 'deleteBanner'
 
 export interface ConfigAction {
   key: string
@@ -77,6 +83,16 @@ export interface ConfigAction {
   disabled?: boolean
   /** 动作意图：有值才允许绑定执行；缺省即不可执行的声明占位。 */
   intent?: AdminActionIntent
+}
+
+/** 行内动作声明（公告/横幅每行的编辑、关闭、删除）。 */
+export interface ConfigRowAction {
+  key: string
+  labelKey: string
+  intent: AdminActionIntent
+  variant?: 'default' | 'outline' | 'ghost' | 'subtle' | 'danger'
+  /** 行状态命中时隐藏该动作（如已关闭公告不再展示“关闭”）。 */
+  hideWhenStatus?: string
 }
 
 /** 一个后台配置对象的声明（路由 / 组 / 文案 key / 字段 / 动作 / 缺口）。 */
@@ -99,7 +115,7 @@ export interface AdminConfig {
   columns?: readonly ConfigColumn[]
   actions?: readonly ConfigAction[]
   /** 行内动作（按行触发）；与工具栏 `actions` 分开声明。 */
-  rowActions?: readonly ConfigAction[]
+  rowActions?: readonly ConfigRowAction[]
   /** 行次级抽屉（明细 / 单码列表）；缺省即纯列表。 */
   detail?: ConfigDetail
 }
@@ -247,6 +263,32 @@ export interface AdminUserDetailView {
 export interface AdminBulkDisableResult {
   disabled: string[]
   skipped: string[]
+}
+
+/** 公告写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface AnnouncementWriteInput {
+  title: string
+  content: string
+  imageResourceId: string
+  level: string
+  pinned: boolean
+}
+
+/** 横幅标题分段写表单（admin 域；分段样式字段后置，见 lane 报告 D5）。 */
+export interface BannerTitleRunWrite {
+  text: string
+}
+
+/** 横幅写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface BannerWriteInput {
+  title: string
+  titleRuns: BannerTitleRunWrite[]
+  noticeType: string
+  link: string
+  status: string
+  sortOrder: number
+  startsAt: string | null
+  endsAt: string | null
 }
 
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'

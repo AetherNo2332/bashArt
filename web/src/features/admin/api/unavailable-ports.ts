@@ -112,6 +112,12 @@ listAffiliateCommissions: emptyPage,
 
     listAnnouncements: emptyPage,
     listBannerAnnouncements: emptyPage,
+    createAnnouncement: async () => UNAVAILABLE_WRITE,
+    updateAnnouncement: async () => UNAVAILABLE_WRITE,
+    closeAnnouncement: async () => UNAVAILABLE_WRITE,
+    createBanner: async () => UNAVAILABLE_WRITE,
+    updateBanner: async () => UNAVAILABLE_WRITE,
+    deleteBanner: async () => UNAVAILABLE_WRITE,
     listAgentLessons: emptyPage,
 
     getAnalyticsOverview: async () => UNAVAILABLE_OVERVIEW,

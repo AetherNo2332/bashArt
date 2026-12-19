@@ -10,7 +10,14 @@ import {
   type TestRecipientError,
 } from '../model/action'
 import type { AdminPorts, AdminWriteResult, ProbeRow, UpstreamCandidateRow } from '../model/ports'
-import type { AdminActionIntent, AdminRow, ConfigAction } from '../model/types'
+import type {
+  AdminActionIntent,
+  AdminRow,
+  AnnouncementWriteInput,
+  BannerWriteInput,
+  ConfigAction,
+  ConfigRowAction,
+} from '../model/types'
 
 /**
  * admin 声明驱动动作的唯一 intent → 处理逻辑策略表。
@@ -18,9 +25,11 @@ import type { AdminActionIntent, AdminRow, ConfigAction } from '../model/types'
  * - 消费方（`ui/config-list.tsx`）只按声明的 `intent` 触发；不按 `action.key` 分发文案或控件。
  * - `exportPaymentReconciliation`：打开日期对话框（默认昨天 T+1）→ 校验 `YYYY-MM-DD` →
  *   带 `AbortSignal` 调 `ports.exportPaymentReconciliationCsv(day, signal)` → 非空 Blob 经
- *   `foundation/device` 的 `DownloadPort` 触发下载；`null` / 异常落 Notice 提示，不落假文件。
+ *   `foundation/device` 的 DownloadPort 触发下载；`null` / 异常落 Notice 提示，不落假文件。
  * - 渠道 / 模型写轴：启停、排序、上游拉取 / 导入、探测；结果经分类化写回执落 Notice，
  *   成功后回调 `onReload` 重读列表；失败保留后端 reason，不造假成功。
+ * - 公告 / 横幅写链路：表单弹窗提交 → 调对应写端口 → 分类结果（成功 / 不可用 / 失败）落 Notice，
+ *   成功后经注入的 `onReload` 重读列表；不造本地假成功回执。
  * - 重复确认与组件卸载都会 abort 上一次未完成请求；提示以消息 key 返回，译文在渲染期求值。
  */
 
@@ -35,6 +44,27 @@ export interface ExportReconciliationDialogState {
   dayError: ExportDayError | null
   recipient: string
   recipientError: TestRecipientError | null
+  submitting: boolean
+}
+
+/** 公告编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
+export interface AnnouncementDialogState {
+  intent: 'createAnnouncement' | 'editAnnouncement'
+  row: AdminRow | null
+  submitting: boolean
+}
+
+/** 横幅编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
+export interface BannerDialogState {
+  intent: 'createBanner' | 'editBanner'
+  row: AdminRow | null
+  submitting: boolean
+}
+
+/** 直接行内确认态（关闭公告 / 删除横幅）。 */
+export interface ConfirmState {
+  intent: 'closeAnnouncement' | 'deleteBanner'
+  row: AdminRow
   submitting: boolean
 }
 
@@ -57,8 +87,11 @@ export interface AdminActionNotice {
 export interface AdminActionController {
   dialog: ExportReconciliationDialogState | null
   importDialog: ImportDialogState | null
+  announcementDialog: AnnouncementDialogState | null
+  bannerDialog: BannerDialogState | null
+  confirmState: ConfirmState | null
   notice: AdminActionNotice | null
-  triggerAction: (action: ConfigAction) => void
+  triggerAction: (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => void
   triggerRowAction: (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => void
   setDialogDay: (day: string) => void
   setDialogRecipient: (recipient: string) => void
@@ -67,6 +100,9 @@ export interface AdminActionController {
   toggleCandidate: (modelKey: string) => void
   confirmImport: () => void
   cancelImport: () => void
+  submitAnnouncement: (input: AnnouncementWriteInput) => Promise<void>
+  submitBanner: (input: BannerWriteInput) => Promise<void>
+  confirmRowAction: () => Promise<void>
   dismissNotice: () => void
   /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
   exportItems: (runId: string) => void
@@ -83,6 +119,20 @@ export interface AdminActionOptions {
   onReload?: () => void
 }
 
+const ANNOUNCEMENT_DONE_KEY: MessageKey = 'admin.announcement.notice.done'
+const BANNER_DONE_KEY: MessageKey = 'admin.banner.notice.done'
+
+function doneKeyForIntent(intent: AdminActionIntent): MessageKey {
+  switch (intent) {
+    case 'createBanner':
+    case 'editBanner':
+    case 'deleteBanner':
+      return BANNER_DONE_KEY
+    default:
+      return ANNOUNCEMENT_DONE_KEY
+  }
+}
+
 export function useAdminAction(
   ports: AdminPorts,
   options: AdminActionOptions = {},
@@ -92,6 +142,9 @@ export function useAdminAction(
   const onReload = options.onReload
   const [dialog, setDialog] = useState<ExportReconciliationDialogState | null>(null)
   const [importDialog, setImportDialog] = useState<ImportDialogState | null>(null)
+  const [announcementDialog, setAnnouncementDialog] = useState<AnnouncementDialogState | null>(null)
+  const [bannerDialog, setBannerDialog] = useState<BannerDialogState | null>(null)
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
@@ -103,6 +156,17 @@ export function useAdminAction(
     },
     [],
   )
+
+  const clearTransient = useCallback(() => {
+    abortRef.current?.abort()
+    abortRef.current = null
+    setDialog(null)
+    setImportDialog(null)
+    setAnnouncementDialog(null)
+    setBannerDialog(null)
+    setConfirmState(null)
+    setNotice(null)
+  }, [])
 
   // 直接导出（无日期对话框）：订单 / 批次列表按当前筛选拉 CSV，非空 Blob 经设备下载，
   // null / 异常落 Notice；在途请求随卸载或重复触发 abort。
@@ -161,7 +225,7 @@ export function useAdminAction(
   )
 
   const openIntent = useCallback(
-    (intent: ExportReconciliationDialogState['intent']) => {
+    (intent: AdminActionIntent, row: AdminRow | null) => {
       switch (intent) {
         case 'exportPaymentReconciliation': {
           abortRef.current?.abort()
@@ -204,21 +268,33 @@ export function useAdminAction(
           setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
           return
         }
-        default: {
-          const exhaustive: never = intent
-          return exhaustive
-        }
+        case 'createAnnouncement':
+        case 'editAnnouncement':
+          clearTransient()
+          setAnnouncementDialog({ intent, row, submitting: false })
+          return
+        case 'createBanner':
+        case 'editBanner':
+          clearTransient()
+          setBannerDialog({ intent, row, submitting: false })
+          return
+        case 'closeAnnouncement':
+        case 'deleteBanner':
+          if (row === null) return
+          clearTransient()
+          setConfirmState({ intent, row, submitting: false })
+          return
+        default:
+          return
       }
     },
-    [now, ports, runDirectExport],
+    [clearTransient, now, ports, runDirectExport],
   )
 
   const triggerAction = useCallback(
-    (action: ConfigAction) => {
-      if (action.disabled === true || action.intent === undefined) return
-      if (action.intent === 'exportPaymentReconciliation' || action.intent === 'sendTestEmail') {
-        openIntent(action.intent)
-      }
+    (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => {
+      if (('disabled' in action && action.disabled === true) || action.intent === undefined) return
+      openIntent(action.intent, row ?? null)
     },
     [openIntent],
   )
@@ -239,6 +315,10 @@ export function useAdminAction(
     abortRef.current?.abort()
     abortRef.current = null
     setDialog(null)
+    setImportDialog(null)
+    setAnnouncementDialog(null)
+    setBannerDialog(null)
+    setConfirmState(null)
   }, [])
 
   const cancelImport = useCallback(() => {
@@ -340,7 +420,7 @@ export function useAdminAction(
 
   const triggerRowAction = useCallback(
     (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => {
-      if (action.disabled === true || action.intent === undefined) return
+      if (('disabled' in action && action.disabled === true) || action.intent === undefined) return
       switch (action.intent) {
         case 'toggleChannelModel':
           void runToggle(row)
@@ -383,6 +463,88 @@ export function useAdminAction(
       )
     }
   }, [importDialog, ports, onReload])
+
+  // ── 公告 / 横幅写轴 ──────────────────────────────────────────────────────
+
+  /** 写结果 → Notice；成功后重读列表。 */
+  const resolveWriteResult = useCallback(
+    (intent: AdminActionIntent, result: AdminWriteResult, closeDialog: () => void) => {
+      if (result.ok) {
+        closeDialog()
+        setNotice({ tone: 'info', messageKey: doneKeyForIntent(intent) })
+        onReload?.()
+        return
+      }
+      setNotice({
+        tone: result.kind === 'unavailable' ? 'warning' : 'danger',
+        messageKey:
+          result.kind === 'unavailable'
+            ? 'admin.action.notice.unavailable'
+            : 'admin.action.notice.failed',
+      })
+    },
+    [onReload],
+  )
+
+  const submitAnnouncement = useCallback(
+    async (input: AnnouncementWriteInput) => {
+      if (announcementDialog === null) return
+      const { intent, row } = announcementDialog
+      setAnnouncementDialog({ ...announcementDialog, submitting: true })
+      let result: AdminWriteResult
+      try {
+        result =
+          row === null
+            ? await ports.createAnnouncement(input)
+            : await ports.updateAnnouncement(String(row.id), input)
+      } catch {
+        setAnnouncementDialog({ ...announcementDialog, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      resolveWriteResult(intent, result, () => setAnnouncementDialog(null))
+    },
+    [announcementDialog, ports, resolveWriteResult],
+  )
+
+  const submitBanner = useCallback(
+    async (input: BannerWriteInput) => {
+      if (bannerDialog === null) return
+      const { intent, row } = bannerDialog
+      setBannerDialog({ ...bannerDialog, submitting: true })
+      let result: AdminWriteResult
+      try {
+        result =
+          row === null
+            ? await ports.createBanner(input)
+            : await ports.updateBanner(String(row.id), input)
+      } catch {
+        setBannerDialog({ ...bannerDialog, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      resolveWriteResult(intent, result, () => setBannerDialog(null))
+    },
+    [bannerDialog, ports, resolveWriteResult],
+  )
+
+  const confirmRowAction = useCallback(async () => {
+    if (confirmState === null) return
+    const { intent, row } = confirmState
+    setConfirmState({ ...confirmState, submitting: true })
+    let result: AdminWriteResult
+    try {
+      result =
+        intent === 'closeAnnouncement'
+          ? await ports.closeAnnouncement(String(row.id))
+          : await ports.deleteBanner(String(row.id))
+    } catch {
+      setConfirmState({ ...confirmState, submitting: false })
+      setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+      return
+    }
+    resolveWriteResult(intent, result, () => setConfirmState(null))
+  }, [confirmState, ports, resolveWriteResult])
 
   const confirmExportReconciliation = useCallback(
     async (dayInput: string) => {
@@ -536,6 +698,9 @@ export function useAdminAction(
   return {
     dialog,
     importDialog,
+    announcementDialog,
+    bannerDialog,
+    confirmState,
     notice,
     triggerAction,
     triggerRowAction,
@@ -546,6 +711,9 @@ export function useAdminAction(
     toggleCandidate,
     confirmImport,
     cancelImport,
+    submitAnnouncement,
+    submitBanner,
+    confirmRowAction,
     dismissNotice,
     exportItems,
     disableBatch,

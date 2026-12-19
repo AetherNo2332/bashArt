@@ -25,6 +25,8 @@ export interface AdminConfigData {
   reload?: () => void
 }
 
+export type AdminConfigDataController = AdminConfigData & { reload: () => void }
+
 const INITIAL: AdminConfigData = {
   status: 'loading',
   rows: [],
@@ -68,7 +70,7 @@ export function useAdminConfigData(
   config: AdminConfig | undefined,
   ports: AdminPorts,
   query: AnalyticsLogQuery = { page: 1, status: null, model: null, user: null },
-): AdminConfigData {
+): AdminConfigDataController {
   const [data, setData] = useState<AdminConfigData>(INITIAL)
   const [reloadKey, setReloadKey] = useState(0)
 

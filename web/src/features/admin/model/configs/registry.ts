@@ -56,12 +56,21 @@ const ECOMMERCE_AGENT_FIELDS: readonly ConfigField[] = [
   { key: 'checklist', labelKey: 'admin.field.checklist', kind: 'textarea', placeholderKey: 'admin.field.checklist.placeholder' },
 ]
 
+/**
+ * 站点外观字段，对齐后端 `site_appearance` 公开安全投影形状；主题态只归 theme-provider，
+ * 本表单不暴露任何皮肤主题选项（主题纪律：token 只在 styles.css）。
+ */
 const APPEARANCE_FIELDS: readonly ConfigField[] = [
   { key: 'brandName', labelKey: 'admin.field.brandName', kind: 'text', placeholderKey: 'admin.field.brandName.placeholder' },
+  { key: 'brandSlug', labelKey: 'admin.field.brandSlug', kind: 'text', placeholderKey: 'admin.field.brandSlug.placeholder' },
   { key: 'loginTitle', labelKey: 'admin.field.loginTitle', kind: 'text', placeholderKey: 'admin.field.loginTitle.placeholder' },
+  { key: 'loginDescription', labelKey: 'admin.field.loginDescription', kind: 'textarea', placeholderKey: 'admin.field.loginDescription.placeholder' },
   { key: 'loginVideo', labelKey: 'admin.field.loginVideo', kind: 'text', placeholderKey: 'admin.field.loginVideo.placeholder' },
-  { key: 'seo', labelKey: 'admin.field.seo', kind: 'textarea', placeholderKey: 'admin.field.seo.placeholder' },
-  { key: 'skinTheme', labelKey: 'admin.field.skinTheme', kind: 'select', options: [] },
+  { key: 'loginPoster', labelKey: 'admin.field.loginPoster', kind: 'text', placeholderKey: 'admin.field.loginPoster.placeholder' },
+  { key: 'seoTitle', labelKey: 'admin.field.seoTitle', kind: 'text', placeholderKey: 'admin.field.seoTitle.placeholder' },
+  { key: 'seoDescription', labelKey: 'admin.field.seoDescription', kind: 'textarea', placeholderKey: 'admin.field.seoDescription.placeholder' },
+  { key: 'footerCopyright', labelKey: 'admin.field.footerCopyright', kind: 'text', placeholderKey: 'admin.field.footerCopyright.placeholder' },
+  { key: 'purchaseLink', labelKey: 'admin.field.purchaseLink', kind: 'text', placeholderKey: 'admin.field.purchaseLink.placeholder' },
 ]
 
 const DRAWING_ENGINE_FIELDS: readonly ConfigField[] = [
@@ -616,11 +625,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.appearance.title',
     descriptionKey: 'admin.config.appearance.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'site_appearance',
     fields: APPEARANCE_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'drawing-engine',
@@ -817,11 +827,23 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.announcements.title',
     descriptionKey: 'admin.config.announcements.description',
     kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
-    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createAnnouncement' },
+    ],
+    rowActions: [
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editAnnouncement' },
+      {
+        key: 'close',
+        labelKey: 'admin.common.close',
+        variant: 'outline',
+        intent: 'closeAnnouncement',
+        hideWhenStatus: 'closed',
+      },
+    ],
   },
   {
     id: 'banner-announcements',
@@ -830,10 +852,22 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.banner-announcements.title',
     descriptionKey: 'admin.config.banner-announcements.description',
     kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listBannerAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createBanner' },
+    ],
+    rowActions: [
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editBanner' },
+      {
+        key: 'delete',
+        labelKey: 'admin.common.delete',
+        variant: 'danger',
+        intent: 'deleteBanner',
+      },
+    ],
   },
   {
     id: 'agent-lessons',

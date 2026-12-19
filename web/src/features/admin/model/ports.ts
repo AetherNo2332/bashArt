@@ -12,6 +12,8 @@ import type {
   AnalyticsLogQuery,
   AnalyticsLogStats,
   AnalyticsOverview,
+  AnnouncementWriteInput,
+  BannerWriteInput,
 } from './types'
 
 /**
@@ -168,6 +170,18 @@ export interface AdminPorts {
   // ── G 公告 / 资源 / 记忆 ────────────────────────────────────────────────
   listAnnouncements(): Promise<AdminListPage<AdminRow> | null>
   listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null>
+  /** 发布一条公告；返回分类化写结果，不用 boolean/null 掩盖失败。 */
+  createAnnouncement(input: AnnouncementWriteInput): Promise<AdminWriteResult>
+  /** 局部更新一条公告。 */
+  updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult>
+  /** 关闭一条公告。 */
+  closeAnnouncement(id: string): Promise<AdminWriteResult>
+  /** 新建一条常驻横幅。 */
+  createBanner(input: BannerWriteInput): Promise<AdminWriteResult>
+  /** 更新一条常驻横幅。 */
+  updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult>
+  /** 删除一条常驻横幅。 */
+  deleteBanner(id: string): Promise<AdminWriteResult>
   listAgentLessons(): Promise<AdminListPage<AdminRow> | null>
 
   // ── H 分析看板（B-06；明细恢复 B-04）─────────────────────────────────────

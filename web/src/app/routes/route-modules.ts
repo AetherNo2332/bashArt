@@ -4,7 +4,9 @@ import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
 import { createAuthCapabilityPorts } from '../adapters/identity-auth-ports'
 import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
+import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
 import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
+import type { CreationPorts } from '@/features/creation'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
 import type { FeatureKey } from './route-paths'
@@ -23,9 +25,23 @@ function componentFrom<K extends FeatureKey, P extends object>(
   return preloadableLazy(async () => ({ default: await loadFeature(key).then(resolve) }))
 }
 
+/** creation 页面注入 props：端口由装配层注入，发送门禁由路由侧注入。 */
+type CreationPageProps = {
+  ports?: CreationPorts
+  onRequireAuth?: () => boolean | Promise<boolean>
+}
+
 // creation
-export const CreationHomePage = componentFrom('creation', (module) => module.HomePage)
-export const CreationSessionPage = componentFrom('creation', (module) => module.CreatePage)
+export const CreationHomePage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
+  const runtime = await import('../adapters/policysettings-runtime')
+  const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
+  return () => createElement(module.HomePage, { ports })
+})
+export const CreationSessionPage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
+  const runtime = await import('../adapters/policysettings-runtime')
+  const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
+  return () => createElement(module.CreatePage, { ports })
+})
 export const WelcomePage = componentFrom('creation', (module) => module.WelcomePage)
 
 // canvas
@@ -98,6 +114,7 @@ export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', 
     policySettings,
     assets,
     affiliateRuntime,
+    announcementsRuntime,
     paymentRuntime,
     billingRuntime,
     identityRuntime,
@@ -109,6 +126,7 @@ export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', 
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
     import('../adapters/affiliate-runtime'),
+    import('../adapters/announcements-runtime'),
     import('../adapters/payment-runtime'),
     import('../adapters/billing-runtime'),
     import('../adapters/identity-runtime'),
@@ -117,7 +135,7 @@ export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', 
     import('../adapters/mail-runtime'),
     import('../adapters/channeladmin-runtime'),
   ])
-  // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin → payment → billing → 未接通回退。
+  // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin / announcements → payment → billing → 未接通回退。
   const billingPorts = createBillingAdminPorts(
     billingRuntime.appBillingAdapter,
     module.createUnavailableAdminPorts(),
@@ -132,6 +150,7 @@ export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', 
     affiliateRuntime.appAffiliateAdapter,
     mailRuntime.appMailAdapter,
     channelAdminRuntime.appChannelAdminAdapter,
+    announcementsRuntime.appAnnouncementsAdapter,
     paymentPorts,
   )
   return () => createElement(module.AdminPage, { ports })
