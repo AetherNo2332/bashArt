@@ -6,8 +6,8 @@ import { cn } from './cn'
  * 通用浮层外壳（Radix Popover 薄封装），供 canvas 节点面板的「生成设置」等场景复用。
  * 本文件只负责浮层的位置 / 外观 / 开合外壳，不塞业务动作；内容一律由调用方声明。
  *
- * 外观对齐老项目设置面板的 popover：不透明实底 bg-elevated（老 `--popover`，light #fff / dark #222226）、1px line 描边、
- * radius --r-md、shadow-lg、无 backdrop-filter；内边距 12px（p-3）。
+ * 外观对齐老项目 quiet popover：raised 实底、16px 圆角、无边框无投影，
+ * 无 backdrop-filter；内边距 12px（p-3）。
  * 颜色全部走语义 token，不写裸色值 / Tailwind 调色板类。
  *
  * 关于「无箭头」：Radix Popover 的 Content 没有 `arrow` prop（对应老项目 `arrow={false}`），
@@ -44,7 +44,7 @@ export function Popover(props: {
           sideOffset={props.sideOffset ?? 6}
           aria-label={props.ariaLabel}
           className={cn(
-            'z-modal bc-popup rounded-lg border border-line-subtle bg-elevated p-3 text-ui text-fg',
+            'z-modal bc-quiet rounded-2xl bg-raised p-3 text-ui text-fg',
             props.className,
           )}
           style={{

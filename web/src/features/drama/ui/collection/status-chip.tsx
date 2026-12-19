@@ -1,0 +1,52 @@
+import { useT } from '@/i18n/react'
+import { cn } from '@/shared/ui/cn'
+import { projectStatusKey } from '../../model/rules'
+import type { DramaProjectStatus } from '../../model/types'
+
+const BADGE_CLASS: Record<DramaProjectStatus, string> = {
+  running: 'bg-control-surface-hover text-fg',
+  paused: 'bg-warning-soft text-warning',
+  completed: 'bg-success-soft text-success',
+  draft: 'bg-tag-bg text-muted',
+}
+
+const DOT_CLASS: Record<DramaProjectStatus, string> = {
+  running: 'bg-fg',
+  paused: 'bg-warning',
+  completed: 'bg-success',
+  draft: 'bg-faint',
+}
+
+export function statusDotClass(status: DramaProjectStatus): string {
+  return DOT_CLASS[status]
+}
+
+/** 作品状态 chip：对齐 legacy 22px 胶囊、11px 字重与呼吸圆点语义色。 */
+export function StatusChip({
+  status,
+  className,
+}: {
+  status: DramaProjectStatus
+  className?: string
+}) {
+  const t = useT()
+  return (
+    <span
+      className={cn(
+        'inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full px-2 text-label font-medium',
+        BADGE_CLASS[status],
+        className,
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'size-[7px] shrink-0 rounded-full',
+          DOT_CLASS[status],
+          status === 'running' && 'animate-drama-dot',
+        )}
+      />
+      {t(projectStatusKey(status))}
+    </span>
+  )
+}

@@ -79,7 +79,7 @@ const messages = {
   'drama.list.delete.confirm': 'Delete',
   'drama.list.delete.cancel': 'Cancel',
   'drama.list.empty.title': 'No drama projects yet',
-  'drama.list.empty.hint': 'Drop a novel or paste text to follow the five-step pipeline.',
+  'drama.list.empty.hint': 'Paste a novel or script and follow the five-step pipeline to adapt and produce it.',
   'drama.list.pipeline.step1.title': 'Source setup',
   'drama.list.pipeline.step1.desc': 'Upload a novel, script or storyboard and choose how to split episodes.',
   'drama.list.pipeline.step2.title': 'Script adaptation',
@@ -96,6 +96,9 @@ const messages = {
   'drama.list.loadFailed': 'Couldn’t load projects',
   'drama.list.retry': 'Retry',
   'drama.list.stale': 'Showing cached projects',
+  'drama.list.noResults.title': 'No matching dramas',
+  'drama.list.noResults.hint': 'Try another keyword or clear the status filter.',
+  'drama.list.noResults.clear': 'Clear filters',
 
   'drama.create.title': 'New Drama',
   'drama.create.draftTitle': 'Edit draft',
@@ -142,7 +145,7 @@ const messages = {
   'drama.create.model.unavailable': 'The model catalog is not connected yet',
   'drama.create.action.start': 'Adapt script and storyboard',
   'drama.create.action.autoStart': 'Start automatic production',
-  'drama.create.action.disabledHint': 'Fill in the name and source text, and pick an available model to start.',
+  'drama.create.action.disabledHint': 'Enter a project name and source text, then check the split settings to create.',
   'drama.create.issue.titleEmpty': 'Enter a project name',
   'drama.create.issue.sourceEmpty': 'Paste the source text',
 
