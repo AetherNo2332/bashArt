@@ -7,7 +7,7 @@
  * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
  */
 
-import type { PolicySetting, PolicySettingStored } from './contracts'
+import type { DrawingEngine, PolicySetting, PolicySettingStored } from './contracts'
 
 /**
  * 管理面轴：后台读写系统设置（`/admin/settings`）。
@@ -36,4 +36,10 @@ export interface PolicySettingsAdminPort {
 export interface PolicySettingsPublicPort {
   /** 欢迎页是否启用；不可用 / 缺行按未启用（fail-closed）处理。 */
   welcomeEnabled(signal?: AbortSignal): Promise<boolean>
+
+  /**
+   * 默认画布引擎；不可用 / 缺行 / 坏值按 `excalidraw`（fail-closed）处理。
+   * 消费方据此选择画布编辑器实现，不在本地猜测其它默认值。
+   */
+  drawingEngine(signal?: AbortSignal): Promise<DrawingEngine>
 }

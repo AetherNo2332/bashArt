@@ -177,6 +177,7 @@ const messages = {
   'canvas.node.empty.submap': 'Sub-canvas container',
   'canvas.node.media.ready': 'Output ready, media preview pending',
   'canvas.node.draw.strokes': '{count} strokes',
+  'canvas.node.draw.engine.tldrawPending': 'tldraw editor pending integration',
   'canvas.node.frame.children': '{count} nodes',
   'canvas.node.submap.children': '{count} nodes',
   'canvas.node.submap.pending': 'Sub-canvas content pending',

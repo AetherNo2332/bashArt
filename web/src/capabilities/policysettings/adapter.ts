@@ -9,11 +9,13 @@
  */
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
-import type {
-  PolicySetting,
-  PolicySettingsError,
-  PolicySettingsErrorCode,
-  PolicySettingStored,
+import {
+  normalizeDrawingEngine,
+  type DrawingEngine,
+  type PolicySetting,
+  type PolicySettingsError,
+  type PolicySettingsErrorCode,
+  type PolicySettingStored,
 } from './contracts'
 import type { PolicySettingsAdminPort, PolicySettingsPublicPort } from './ports'
 
@@ -184,6 +186,20 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
       } catch {
         // fail-closed：缺行 / 不可用按未启用处理，不默认放行。
         return false
+      }
+    },
+
+    async drawingEngine(signal) {
+      try {
+        const body = await requestJson<{ default_engine: string }>(
+          joinUrl(baseUrl, '/public/drawing-engine'),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return normalizeDrawingEngine(body.default_engine)
+      } catch {
+        // fail-closed：缺行 / 不可用 / 坏值回退 excalidraw，不猜测其它引擎。
+        return normalizeDrawingEngine(null)
       }
     },
   }

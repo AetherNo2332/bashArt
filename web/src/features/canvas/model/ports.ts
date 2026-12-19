@@ -73,6 +73,12 @@ export interface CanvasLibraryPorts {
   command: CanvasLibraryCommandPort
 }
 
+/**
+ * 画布编辑器引擎选择。与 policysettings 公开读轴返回的 `DrawingEngine` 对齐；
+ * 本域只持有窄字面量，归一化 / fail-closed 回退在装配层完成。
+ */
+export type CanvasDrawingEngine = 'excalidraw' | 'tldraw'
+
 export interface CanvasSessionPorts {
   transport: CanvasTransport
   clock: CanvasClock
@@ -80,6 +86,11 @@ export interface CanvasSessionPorts {
   viewportPreference: CanvasViewportPreferenceStore
   /** 账号 scope：本机偏好按账号隔离。 */
   accountScope: string
+  /**
+   * 默认画布编辑器引擎，由公开策略读轴解析；fail-closed 为 `excalidraw`。
+   * 编辑器实现按此分支选择；未打包的引擎以占位回退呈现，不改变已有笔画数据。
+   */
+  drawingEngine: CanvasDrawingEngine
   /** 画布目录（列表页）端口；未接入时由页面缺省回退未接入占位。 */
   library?: CanvasLibraryPorts
 }

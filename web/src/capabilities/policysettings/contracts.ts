@@ -35,6 +35,23 @@ export interface PolicySettingStored {
 }
 
 // ---------------------------------------------------------------------------
+// 画布默认引擎（`drawing_engine` 公开读轴）
+// ---------------------------------------------------------------------------
+
+/** 受支持的画布编辑器引擎枚举；与后端 `policy.Engine*` 常量对齐。 */
+export const DRAWING_ENGINES = ['excalidraw', 'tldraw'] as const
+
+export type DrawingEngine = (typeof DRAWING_ENGINES)[number]
+
+/** fail-closed 默认引擎：缺行 / 坏值 / 未知值一律回退 excalidraw。 */
+export const DEFAULT_DRAWING_ENGINE: DrawingEngine = 'excalidraw'
+
+/** 归一化 wire 上的引擎字符串；非枚举值回退默认引擎。 */
+export function normalizeDrawingEngine(value: unknown): DrawingEngine {
+  return DRAWING_ENGINES.includes(value as DrawingEngine) ? (value as DrawingEngine) : DEFAULT_DRAWING_ENGINE
+}
+
+// ---------------------------------------------------------------------------
 // 错误分类
 // ---------------------------------------------------------------------------
 
