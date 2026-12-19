@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"bashart/backend/capability/policysettings/api"
 )
@@ -163,5 +164,77 @@ func TestProjectMapsPublicFeatures(t *testing.T) {
 	}
 	if public.EcommerceVideoEnabled {
 		t.Fatal("projection carried a zero value as true")
+	}
+}
+
+func TestApplyInterception_DisabledAndNoMatchLeaveRaw(t *testing.T) {
+	disabled := InterceptionSetting{Enabled: false, Rules: []InterceptionRule{{Contains: "error", Replace: "busy"}}}
+	if got := ApplyInterception(disabled, "upstream error 500"); got != "upstream error 500" {
+		t.Fatalf("disabled switch must not rewrite: %q", got)
+	}
+	enabled := InterceptionSetting{Enabled: true, Rules: []InterceptionRule{
+		{Contains: "TIMEOUT", Replace: "service busy, please retry"},
+		{Contains: "error", Replace: "generic failure"},
+	}}
+	if got := ApplyInterception(enabled, "everything ok"); got != "everything ok" {
+		t.Fatalf("no match: %q", got)
+	}
+	if got := ApplyInterception(enabled, ""); got != "" {
+		t.Fatalf("empty text: %q", got)
+	}
+}
+
+func TestApplyInterception_FirstMatchWinsCaseInsensitiveWholeReplacement(t *testing.T) {
+	enabled := InterceptionSetting{Enabled: true, Rules: []InterceptionRule{
+		{Contains: "TIMEOUT", Replace: "service busy, please retry"},
+		{Contains: "error", Replace: "generic failure"},
+	}}
+	// First rule wins; match is case-insensitive on the raw text.
+	if got := ApplyInterception(enabled, "upstream TIMEOUT while waiting"); got != "service busy, please retry" {
+		t.Fatalf("first match case-insensitive: %q", got)
+	}
+	// Second rule matches when the first does not.
+	if got := ApplyInterception(enabled, "upstream error: 400"); got != "generic failure" {
+		t.Fatalf("second rule: %q", got)
+	}
+	// Whole replacement: the matched substring is not spliced back into the text.
+	if got := ApplyInterception(enabled, "system error: detail"); got != "generic failure" {
+		t.Fatalf("whole replacement: %q", got)
+	}
+}
+
+func TestDecodeRuntimePolicy_ClampsAndDefaults(t *testing.T) {
+	p := newPolicy(t)
+
+	// Out-of-bound low value falls back to the minimum.
+	view, err := p.DecodeRuntimePolicy(json.RawMessage(`{"request":{"upstream_request_timeout_seconds":2}}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if view.UpstreamRequestTimeoutSeconds != MinUpstreamRequestTimeoutSeconds {
+		t.Fatalf("floored timeout = %d, want %d", view.UpstreamRequestTimeoutSeconds, MinUpstreamRequestTimeoutSeconds)
+	}
+
+	// Out-of-bound high value falls back to the maximum.
+	view, err = p.DecodeRuntimePolicy(json.RawMessage(`{"request":{"upstream_request_timeout_seconds":99999}}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if view.UpstreamRequestTimeoutSeconds != MaxUpstreamRequestTimeoutSeconds {
+		t.Fatalf("capped timeout = %d, want %d", view.UpstreamRequestTimeoutSeconds, MaxUpstreamRequestTimeoutSeconds)
+	}
+
+	// In-bound value translates to a duration.
+	view, err = p.DecodeRuntimePolicy(json.RawMessage(`{"request":{"upstream_request_timeout_seconds":120}}`))
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if view.UpstreamRequestTimeout() != 120*time.Second {
+		t.Fatalf("duration = %s, want 120s", view.UpstreamRequestTimeout())
+	}
+
+	// Corrupt shape fails closed as ErrInvalidValue.
+	if _, err := p.DecodeRuntimePolicy(json.RawMessage(`"yes"`)); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("corrupt = %v, want ErrInvalidValue", err)
 	}
 }
