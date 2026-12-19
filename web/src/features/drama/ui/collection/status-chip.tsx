@@ -4,10 +4,10 @@ import { projectStatusKey } from '../../model/rules'
 import type { DramaProjectStatus } from '../../model/types'
 
 const BADGE_CLASS: Record<DramaProjectStatus, string> = {
-  running: 'bg-control-surface-hover text-fg',
+  running: 'bg-accent-soft text-fg',
   paused: 'bg-warning-soft text-warning',
   completed: 'bg-success-soft text-success',
-  draft: 'bg-tag-bg text-muted',
+  draft: 'bg-glass text-muted backdrop-blur-[10px]',
 }
 
 const DOT_CLASS: Record<DramaProjectStatus, string> = {
@@ -24,16 +24,19 @@ export function statusDotClass(status: DramaProjectStatus): string {
 /** 作品状态 chip：对齐 legacy 22px 胶囊、11px 字重与呼吸圆点语义色。 */
 export function StatusChip({
   status,
+  size = 'card',
   className,
 }: {
   status: DramaProjectStatus
+  size?: 'card' | 'bar'
   className?: string
 }) {
   const t = useT()
   return (
     <span
       className={cn(
-        'inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-full px-2 text-label font-medium',
+        'inline-flex shrink-0 items-center gap-2 rounded-full px-2 text-label font-medium',
+        size === 'bar' ? 'h-6' : 'h-[22px]',
         BADGE_CLASS[status],
         className,
       )}

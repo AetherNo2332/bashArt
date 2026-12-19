@@ -17,14 +17,14 @@ describe('i18n 文案按域按需加载', () => {
     expect(t('drama.list.title')).toBe('drama.list.title')
 
     await ensureLocaleAreas(['drama'])
-    expect(t('drama.list.title')).toBe('短剧项目')
+    expect(t('drama.list.title')).toBe('短剧')
 
     // 已请求域 = app / creation / drama；admin 不在其中，不应被整包加载。
     const switched = await changeLocale('en-US')
     expect(switched).toEqual({ ok: true })
     expect(t('app.nav.creation')).toBe('Create')
     expect(t('creation.home.greeting')).toBe('What do you want to create today?')
-    expect(t('drama.list.title')).toBe('Drama Projects')
+    expect(t('drama.list.title')).toBe('Drama')
     expect(t('admin.group.users')).toBe('admin.group.users')
   })
 })

@@ -72,13 +72,11 @@ export function DramaStudio({
               onSearch={s.setEpisodeSearch}
               onSelect={(id) =>
                 onNavigate
-                  ? onNavigate(
-                      '/projects/' + encodeURIComponent(projectId) + '/e/' + encodeURIComponent(id),
-                    )
+                  ? onNavigate('/projects/' + encodeURIComponent(projectId) + '/e/' + encodeURIComponent(id))
                   : s.selectEpisode(id)
               }
             />
-            <div className="min-w-0 flex-1 overflow-auto bg-app p-5">
+            <div className="min-w-0 flex-1 overflow-auto bg-app">
               {s.activeEpisodeId ? <EpisodeViews studio={s} /> : <Recovery studio={s} />}
             </div>
           </div>

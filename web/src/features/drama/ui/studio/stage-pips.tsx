@@ -11,16 +11,16 @@ const TONE_CLASS: Record<StageTone, string> = {
   ready: 'bg-accent',
 }
 
-/** 剧集六段进度点：剧本 → 提示词 → 确认 → 视频 → 合成 → 完成。 */
+/** 四段进度点（剧本 / 段提示词 / 视频 / 成片），把内部确认与完成态折叠进对应段。 */
 export function StagePips({ episode }: { episode: DramaEpisode }) {
   const tones = episodeStageTones(episode)
+  const at = (index: number): StageTone => tones[index] ?? 'idle'
+  const renderTone = at(4)
+  const segments: StageTone[] = [at(0), at(1), at(3), renderTone === 'idle' ? at(5) : renderTone]
   return (
     <span className="inline-flex items-center gap-1" aria-hidden>
-      {tones.map((tone, index) => (
-        <span
-          key={index}
-          className={cn('h-1 w-3.5 rounded-full', TONE_CLASS[tone])}
-        />
+      {segments.map((tone, index) => (
+        <span key={index} className={cn('h-1 w-3.5 rounded-full md:h-[5px] md:w-[22px]', TONE_CLASS[tone])} />
       ))}
     </span>
   )

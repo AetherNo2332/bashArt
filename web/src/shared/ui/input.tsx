@@ -10,8 +10,8 @@ import { cn } from './cn'
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   /** React 19 ref 作为普通 prop。 */
   ref?: Ref<HTMLInputElement>
-  /** 控件底色：默认透明叠层；sunken 用于放在 raised 表面上的内嵌搜索框。 */
-  surface?: 'control' | 'sunken'
+  /** 控件底色：默认叠层；sunken 用于 raised 表面；bare 对齐 legacy 透明搜索框。 */
+  surface?: 'control' | 'sunken' | 'bare'
 }
 
 export function Input({ className, surface = 'control', ...rest }: InputProps) {
@@ -21,7 +21,9 @@ export function Input({ className, surface = 'control', ...rest }: InputProps) {
         'h-control w-full rounded-md bc-field border px-3 text-ui text-fg placeholder:text-faint',
         surface === 'sunken'
           ? 'bg-surface shadow-none hover:bg-surface-hover focus:bg-sunken disabled:bg-surface disabled:hover:bg-surface disabled:focus:bg-surface'
-          : 'bg-control-surface hover:bg-control-surface-hover focus:bg-control-surface-active disabled:bg-control-surface-disabled disabled:hover:bg-control-surface-disabled disabled:focus:bg-control-surface-disabled',
+          : surface === 'bare'
+            ? 'bg-transparent shadow-none hover:bg-control-surface focus:bg-surface disabled:bg-control-surface-disabled disabled:hover:bg-control-surface-disabled disabled:focus:bg-control-surface-disabled'
+            : 'bg-control-surface hover:bg-control-surface-hover focus:bg-control-surface-active disabled:bg-control-surface-disabled disabled:hover:bg-control-surface-disabled disabled:focus:bg-control-surface-disabled',
         'disabled:text-muted disabled:cursor-not-allowed',
         className,
       )}

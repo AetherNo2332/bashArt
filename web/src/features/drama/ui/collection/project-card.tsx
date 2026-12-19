@@ -1,8 +1,7 @@
 import { Clapperboard } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
-import { workModeKeys } from '../../model/labels'
-import { projectProgress } from '../../model/rules'
+import { projectProgress, projectStatusKey } from '../../model/rules'
 import type { DramaProject } from '../../model/types'
 import { StatusChip } from './status-chip'
 
@@ -13,7 +12,7 @@ interface ProjectCardProps {
 
 const PROGRESS_FILL: Record<DramaProject['status'], string> = {
   draft: 'bg-line-strong',
-  running: 'bg-info',
+  running: 'bg-accent',
   paused: 'bg-warning',
   completed: 'bg-success',
 }
@@ -23,34 +22,32 @@ export function ProjectCard({ project, onOpen }: ProjectCardProps) {
   const t = useT()
   const coverLetter = project.title.trim().charAt(0) || '?'
   const progress = projectProgress(project)
-  const modeKey = project.settings ? workModeKeys[project.settings.mode] : undefined
+  const progressLabel =
+    progress === null
+      ? null
+      : t('drama.list.card.episodes', {
+          done: project.doneEpisodes ?? 0,
+          total: project.totalEpisodes ?? 0,
+        })
 
   return (
-    <article className="group relative flex min-w-0 flex-col rounded-2xl bg-surface p-2 transition-colors duration-[var(--motion-dur-base)] ease-out-soft hover:bg-surface-hover">
+    <article className="group relative flex min-w-0 flex-col rounded-2xl bg-surface p-2 transition-colors duration-[180ms] ease-out-soft hover:bg-surface-hover">
       <button
         type="button"
-        className="bc-drama-cover relative aspect-[16/10] w-full overflow-hidden rounded-lg"
+        className="absolute inset-0 z-10 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         onClick={() => onOpen?.(project.id)}
         aria-label={project.title}
-      >
-        <span
-          aria-hidden
-          className="relative z-10 flex h-full items-center justify-center text-display font-semibold leading-none text-fg/15"
-        >
+      />
+      <div className="bc-drama-cover relative aspect-[16/10] w-full overflow-hidden rounded-lg" aria-hidden="true">
+        <span className="relative z-10 flex h-full items-center justify-center text-display font-semibold leading-none text-fg/15">
           {coverLetter}
         </span>
-        <Clapperboard
-          aria-hidden
-          className="absolute bottom-3.5 right-3.5 z-10 size-[18px] text-fg/30"
-        />
-      </button>
-      <StatusChip status={project.status} className="absolute left-4 top-4 z-20 shadow-xs" />
+        <Clapperboard aria-hidden className="absolute bottom-3.5 right-3.5 z-10 size-[18px] text-fg/30" />
+      </div>
+      <StatusChip status={project.status} className="pointer-events-none absolute left-4 top-4 z-20" />
 
       <div className="flex flex-col gap-2 px-2 pb-2 pt-2">
-        <h3
-          title={project.title}
-          className="truncate text-body font-semibold leading-[1.4] text-fg"
-        >
+        <h3 title={project.title} className="truncate text-body font-semibold leading-[1.4] text-fg">
           {project.title}
         </h3>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-caption text-muted">
@@ -63,32 +60,25 @@ export function ProjectCard({ project, onOpen }: ProjectCardProps) {
               <span>{project.settings.language}</span>
             </>
           ) : null}
-          {modeKey ? (
-            <>
-              <span aria-hidden className="text-line">
-                ·
-              </span>
-              <span className="truncate">{t(modeKey)}</span>
-            </>
-          ) : null}
         </div>
 
-        {progress !== null ? (
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pt-0.5">
-            <span className="h-1 overflow-hidden rounded-full bg-sunken">
+        <div className="grid min-h-[18px] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 pt-0.5">
+          <span className="h-1 overflow-hidden rounded-full bg-sunken">
+            {progress !== null ? (
               <span
                 className={cn('block h-full rounded-full', PROGRESS_FILL[project.status])}
                 style={{ width: `${progress}%` }}
               />
-            </span>
-            <span className="text-label font-medium tabular-nums text-muted">
-              {t('drama.list.card.episodes', {
-                done: project.doneEpisodes ?? 0,
-                total: project.totalEpisodes ?? 0,
-              })}
-            </span>
-          </div>
-        ) : null}
+            ) : null}
+          </span>
+          <span className="text-label font-medium tabular-nums text-muted">
+            {progressLabel !== null ? (
+              progressLabel
+            ) : (
+              <b className="font-semibold text-fg">{t(projectStatusKey(project.status))}</b>
+            )}
+          </span>
+        </div>
       </div>
     </article>
   )
