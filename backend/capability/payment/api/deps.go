@@ -79,6 +79,15 @@ type Payments interface {
 	ListReconciliations(ctx context.Context, query ReconciliationQuery) (ReconciliationPage, error)
 	// ListReconciliationItems returns one page of the item rows of one run.
 	ListReconciliationItems(ctx context.Context, query ReconciliationItemQuery) (ReconciliationItemPage, error)
+	// ExportOrders returns the matching orders for CSV export, bounded by
+	// MaxExportRows and ordered like the paged list.
+	ExportOrders(ctx context.Context, query OrderQuery) ([]PaymentOrder, error)
+	// ExportReconciliations returns the matching runs for CSV export, bounded by
+	// MaxExportRows.
+	ExportReconciliations(ctx context.Context, query ReconciliationQuery) ([]ReconciliationRun, error)
+	// ExportItems returns the matching item rows for CSV export, bounded by
+	// MaxExportRows.
+	ExportItems(ctx context.Context, query ReconciliationItemQuery) ([]ReconciliationItem, error)
 }
 
 // ShopProduct reads the top-up product catalogue.

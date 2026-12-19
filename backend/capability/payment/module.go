@@ -29,6 +29,7 @@ var (
 	_ api.Maintenance = (*Module)(nil)
 	_ api.AdminRead   = (*Module)(nil)
 	_ api.AdminWrite  = (*Module)(nil)
+	_ api.AdminExport = (*Module)(nil)
 )
 
 // New is the only constructor of the payment capability. It wires the api.Deps
@@ -109,6 +110,21 @@ func (m *Module) ListReconciliations(ctx context.Context, query api.Reconciliati
 // ListReconciliationItems returns one page of the item rows of one run.
 func (m *Module) ListReconciliationItems(ctx context.Context, query api.ReconciliationItemQuery) (api.ReconciliationItemPage, error) {
 	return m.records.ListReconciliationItems(ctx, query)
+}
+
+// ExportOrdersCSV renders the matching payment orders as CSV for export.
+func (m *Module) ExportOrdersCSV(ctx context.Context, query api.OrderQuery) ([]byte, error) {
+	return m.records.ExportOrdersCSV(ctx, query)
+}
+
+// ExportReconciliationsCSV renders the matching reconciliation runs as CSV.
+func (m *Module) ExportReconciliationsCSV(ctx context.Context, query api.ReconciliationQuery) ([]byte, error) {
+	return m.records.ExportReconciliationsCSV(ctx, query)
+}
+
+// ExportItemsCSV renders the matching reconciliation item rows as CSV.
+func (m *Module) ExportItemsCSV(ctx context.Context, query api.ReconciliationItemQuery) ([]byte, error) {
+	return m.records.ExportItemsCSV(ctx, query)
 }
 
 // RunReconciliation is the audited administrator reconciliation of one day.

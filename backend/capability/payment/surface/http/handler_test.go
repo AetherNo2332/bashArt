@@ -107,6 +107,24 @@ func (f *fakeAdminWrite) CloseOrder(_ context.Context, actorUserID, orderID stri
 	return f.order, f.err
 }
 
+// fakeAdminExport is the zero-IO export axis stub for the handler tests.
+type fakeAdminExport struct {
+	err  error
+	body []byte
+}
+
+func (f *fakeAdminExport) ExportOrdersCSV(_ context.Context, _ api.OrderQuery) ([]byte, error) {
+	return f.body, f.err
+}
+
+func (f *fakeAdminExport) ExportReconciliationsCSV(_ context.Context, _ api.ReconciliationQuery) ([]byte, error) {
+	return f.body, f.err
+}
+
+func (f *fakeAdminExport) ExportItemsCSV(_ context.Context, _ api.ReconciliationItemQuery) ([]byte, error) {
+	return f.body, f.err
+}
+
 func newHandler(t *testing.T, pay api.Pay, admin api.AdminRead, adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
 	return newHandlerWithWrite(t, pay, admin, &fakeAdminWrite{}, adminActor)
@@ -115,11 +133,12 @@ func newHandler(t *testing.T, pay api.Pay, admin api.AdminRead, adminActor func(
 func newHandlerWithWrite(t *testing.T, pay api.Pay, admin api.AdminRead, write api.AdminWrite, adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
-		Pay:        pay,
-		Admin:      admin,
-		AdminWrite: write,
-		UserID:     func(*http.Request) (string, bool) { return "u1", true },
-		AdminActor: adminActor,
+		Pay:         pay,
+		Admin:       admin,
+		AdminWrite:  write,
+		AdminExport: &fakeAdminExport{},
+		UserID:      func(*http.Request) (string, bool) { return "u1", true },
+		AdminActor:  adminActor,
 	})
 	if err != nil {
 		t.Fatalf("new: %v", err)

@@ -58,6 +58,19 @@ type AdminRead interface {
 	ListReconciliationItems(ctx context.Context, query ReconciliationItemQuery) (ReconciliationItemPage, error)
 }
 
+// AdminExport is the administrator CSV export axis: the unbounded order, run and
+// item rows behind the same filters as the paged AdminRead, capped at
+// MaxExportRows and rendered formula-injection safe. The export is a read-only
+// projection: it changes no order and writes no audit entry.
+type AdminExport interface {
+	// ExportOrdersCSV renders the matching payment orders for CSV export.
+	ExportOrdersCSV(ctx context.Context, query OrderQuery) ([]byte, error)
+	// ExportReconciliationsCSV renders the matching reconciliation runs for CSV export.
+	ExportReconciliationsCSV(ctx context.Context, query ReconciliationQuery) ([]byte, error)
+	// ExportItemsCSV renders the matching reconciliation item rows for CSV export.
+	ExportItemsCSV(ctx context.Context, query ReconciliationItemQuery) ([]byte, error)
+}
+
 // AdminWrite is the administrator write axis of the payment capability: run the
 // reconciliation of one day by hand, ask the provider for the current state of
 // one order, and close one unpaid order. It is a separate axis from AdminRead
