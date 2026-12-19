@@ -189,3 +189,50 @@ describe('Switch / Segmented / Tag', () => {
     await view.cleanup()
   })
 })
+
+describe('Notice / EmptyState / FieldRow 收敛件', () => {
+  test('Notice 按 tone 命中 soft token，radius 档显式可配', async () => {
+    const { Notice } = await import('./notice')
+    const { createElement } = await import('react')
+    const view = await render(
+      createElement('div', null, [
+        createElement(Notice, { key: 'w', tone: 'warning', children: 'w' }),
+        createElement(Notice, { key: 'd', tone: 'danger', radius: 'lg', children: 'd' }),
+      ]),
+    )
+    const notes = view.container.querySelectorAll('[role="status"]')
+    expect(notes.length).toBe(2)
+    expect(notes[0]?.className).toContain('border-warning-soft')
+    expect(notes[0]?.className).toContain('rounded-md')
+    expect(notes[1]?.className).toContain('border-danger-soft')
+    expect(notes[1]?.className).toContain('rounded-lg')
+    await view.cleanup()
+  })
+
+  test('EmptyState 两档：muted 虚线弱提示，prominent 实线标题档', async () => {
+    const { EmptyState } = await import('./empty-state')
+    const { createElement } = await import('react')
+    const view = await render(
+      createElement('div', null, [
+        createElement(EmptyState, { key: 'm', title: 't', description: 'd' }),
+        createElement(EmptyState, { key: 'p', title: 't', variant: 'prominent' }),
+      ]),
+    )
+    const boxes = view.container.querySelectorAll('div.flex-col')
+    expect(boxes.length).toBe(2)
+    expect(boxes[0]?.className).toContain('border-dashed')
+    expect(boxes[0]?.querySelector('p.max-w-md')?.className).toContain('text-caption')
+    expect(boxes[1]?.className).toContain('border-line')
+    expect(boxes[1]?.querySelector('p')?.className).toContain('text-heading')
+    await view.cleanup()
+  })
+
+  test('FieldRow 渲染标签、控件与提示文案', async () => {
+    const { FieldRow } = await import('./field-row')
+    const { createElement } = await import('react')
+    const view = await render(createElement(FieldRow, { label: 'L', hint: 'H', children: 'child' }))
+    expect(view.container.querySelector('label')?.textContent).toBe('L')
+    expect(view.container.querySelector('p')?.textContent).toBe('H')
+    await view.cleanup()
+  })
+})

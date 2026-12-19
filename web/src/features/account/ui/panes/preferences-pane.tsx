@@ -5,8 +5,8 @@ import { InputNumber } from '@/shared/ui/input-number'
 import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import { clampInt } from '../../model/validation'
-import { FieldRow } from '../controls/field-row'
-import { Notice } from '../controls/notice'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Notice } from '@/shared/ui/notice'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -56,7 +56,7 @@ export function PreferencesPane({ data }: PaneProps) {
             aria-label={t('account.preferences.language')}
           />
         </FieldRow>
-        <Notice tone="info">{t('account.preferences.themeHint')}</Notice>
+        <Notice radius="lg" tone="info">{t('account.preferences.themeHint')}</Notice>
       </SettingsCard>
 
       <SettingsCard title={t('account.preferences.notifications')}>
@@ -132,7 +132,7 @@ export function PreferencesPane({ data }: PaneProps) {
             />
           </FieldRow>
         </div>
-        <Notice tone="warning">{t('account.preferences.unavailable')}</Notice>
+        <Notice radius="lg" tone="warning">{t('account.preferences.unavailable')}</Notice>
       </SettingsCard>
     </div>
   )

@@ -12,7 +12,7 @@
  * （FE713-03）：wire 在此翻译为 `PublicAuthSettings` DTO，非法登录方式按白名单过滤。
  */
 
-import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
+import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
   AdminUserCreateRequest,
   AdminUserDetailWire,
@@ -64,11 +64,6 @@ export interface IdentityAdapter
     OAuthPort,
     PublicSettingsPort,
     AdminDirectoryPort {}
-
-function joinUrl(baseUrl: string, path: string): string {
-  const base = baseUrl.replace(/\/$/, '')
-  return `${base}${path}`
-}
 
 /** 登录方式白名单：后端下发非法值一律过滤，空集兜底 password。 */
 const LOGIN_METHOD_WHITELIST: readonly string[] = ['password', 'sms', 'email', 'dual']

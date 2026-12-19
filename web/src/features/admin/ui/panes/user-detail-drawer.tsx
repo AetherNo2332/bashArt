@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useEffect, useState } from 'react'
 import { useT } from '@/i18n/react'
-import { Notice } from '../controls/notice'
+import { Notice } from '@/shared/ui/notice'
 import type { AdminPorts } from '../../model/ports'
 import type { AdminUserDetailView } from '../../model/types'
 

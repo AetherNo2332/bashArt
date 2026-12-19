@@ -2,7 +2,7 @@ import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
 import type { AdminConfig } from '../../model/types'
-import { EmptyState } from '../controls/empty-state'
+import { EmptyState } from '@/shared/ui/empty-state'
 import { StatCard } from '../controls/stat-card'
 
 /**
@@ -15,7 +15,7 @@ export function OverviewPane(props: { config: AdminConfig; data: AdminConfigData
 
   if (overview === null) {
     return (
-      <EmptyState
+      <EmptyState variant="prominent"
         title={t('admin.overview.emptyTitle')}
         description={t('admin.overview.emptyHint')}
       />

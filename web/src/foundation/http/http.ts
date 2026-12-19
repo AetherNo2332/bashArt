@@ -24,6 +24,14 @@ export class HttpError extends Error {
 
 export type FetchLike = typeof fetch
 
+/**
+ * 拼接 baseUrl 与相对路径：去掉 base 末尾斜杠后直接拼接。
+ * 不做 URL 规范化 / 编码（路径参数由调用方负责 encodeURIComponent）。
+ */
+export function joinUrl(baseUrl: string, path: string): string {
+  return baseUrl.replace(/\/$/, '') + path
+}
+
 interface ErrorBody {
   code?: unknown
   reason?: unknown

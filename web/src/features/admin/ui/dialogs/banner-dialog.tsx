@@ -6,7 +6,7 @@ import { Input } from '@/shared/ui/input'
 import { InputNumber } from '@/shared/ui/input-number'
 import { Select } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
-import { FieldRow } from '../controls/field-row'
+import { FieldRow } from '@/shared/ui/field-row'
 import type { AdminRow, BannerWriteInput } from '../../model/types'
 
 /**

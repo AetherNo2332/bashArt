@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { HttpError, requestJson, type FetchLike } from './http'
+import { HttpError, joinUrl, requestJson, type FetchLike } from './http'
 
 function fetchReturning(
   status: number,
@@ -91,5 +91,13 @@ describe('foundation/http', () => {
 
     const emptyBody = await requestJson<null>('/x', {}, fetchReturning(200, ''))
     expect(emptyBody).toBeNull()
+  })
+})
+
+describe('joinUrl', () => {
+  test('去掉 base 末尾斜杠后直接拼接相对路径', () => {
+    expect(joinUrl('https://api.example.com', '/x')).toBe('https://api.example.com/x')
+    expect(joinUrl('https://api.example.com/', '/x')).toBe('https://api.example.com/x')
+    expect(joinUrl('', '/x')).toBe('/x')
   })
 })

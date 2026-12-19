@@ -9,7 +9,7 @@
  * - 日志只拉元数据与脱敏摘要，不请求 / 不持久化请求响应报文。
  */
 
-import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
+import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
@@ -113,11 +113,6 @@ function normalize(err: unknown): ChannelAdminError {
   }
   const message = err instanceof Error ? err.message : String(err)
   return { kind: 'network', status: 0, code: '', message }
-}
-
-function joinUrl(baseUrl: string, path: string): string {
-  const base = baseUrl.replace(/\/$/, '')
-  return `${base}${path}`
 }
 
 /** 把可选查询对象编码为 URLSearchParams；空值 / 未定义 / 空串省略不下发。 */

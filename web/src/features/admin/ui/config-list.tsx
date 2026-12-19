@@ -9,8 +9,8 @@ import { actionDisabled } from '../model/action'
 import type { AdminPorts } from '../model/ports'
 import type { AdminActionIntent, AdminConfig, AdminRow } from '../model/types'
 import { DetailDrawer } from './detail-drawer'
-import { EmptyState } from './controls/empty-state'
-import { Notice } from './controls/notice'
+import { EmptyState } from '@/shared/ui/empty-state'
+import { Notice } from '@/shared/ui/notice'
 import { StatusBadge } from './controls/status-badge'
 import { BannerDialog } from './dialogs/banner-dialog'
 import { AnnouncementDialog } from './dialogs/announcement-dialog'
@@ -193,7 +193,7 @@ export function ConfigList(props: {
       ) : null}
 
       {rows.length === 0 ? (
-        <EmptyState
+        <EmptyState variant="prominent"
           title={t('admin.common.emptyTitle')}
           description={t('admin.common.emptyHint')}
         />

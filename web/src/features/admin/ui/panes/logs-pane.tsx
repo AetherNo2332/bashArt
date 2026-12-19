@@ -12,8 +12,8 @@ import type {
   AnalyticsLogQuery,
   AnalyticsLogStats,
 } from '../../model/types'
-import { EmptyState } from '../controls/empty-state'
-import { Notice } from '../controls/notice'
+import { EmptyState } from '@/shared/ui/empty-state'
+import { Notice } from '@/shared/ui/notice'
 import { StatCard } from '../controls/stat-card'
 import { StatusBadge } from '../controls/status-badge'
 
@@ -161,7 +161,7 @@ export function LogsPane(props: { config: AdminConfig; data: AdminConfigData; po
       {notice ? <Notice tone={notice.tone}>{t(notice.messageKey)}</Notice> : null}
 
       {data.rows.length === 0 ? (
-        <EmptyState
+        <EmptyState variant="prominent"
           title={t('admin.common.emptyTitle')}
           description={t('admin.common.emptyHint')}
         />

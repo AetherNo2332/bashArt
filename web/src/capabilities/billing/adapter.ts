@@ -8,7 +8,7 @@
  * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
  */
 
-import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
+import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
   BillingError,
   BillingErrorCode,
@@ -47,11 +47,6 @@ export interface BillingAdapter
     BillingAdminOrderReadPort,
     BillingAdminWritePort,
     BillingSelfReadPort {}
-
-function joinUrl(baseUrl: string, path: string): string {
-  const base = baseUrl.replace(/\/$/, '')
-  return `${base}${path}`
-}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): BillingError {

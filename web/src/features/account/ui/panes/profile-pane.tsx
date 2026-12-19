@@ -3,8 +3,8 @@ import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Switch } from '@/shared/ui/switch'
-import { FieldRow } from '../controls/field-row'
-import { Notice } from '../controls/notice'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Notice } from '@/shared/ui/notice'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -111,7 +111,7 @@ export function ProfilePane({ ports, data }: PaneProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
+      {notice ? <Notice radius="lg" tone={notice.tone}>{notice.text}</Notice> : null}
 
       <SettingsCard title={t('account.profile.title')} description={t('account.profile.description')}>
         <div className="flex items-center gap-4">
@@ -266,7 +266,7 @@ export function ProfilePane({ ports, data }: PaneProps) {
             {t('account.profile.rebind')}
           </Button>
         </div>
-        <Notice tone="warning">{t('account.profile.oauthRebindNote')}</Notice>
+        <Notice radius="lg" tone="warning">{t('account.profile.oauthRebindNote')}</Notice>
       </SettingsCard>
     </div>
   )

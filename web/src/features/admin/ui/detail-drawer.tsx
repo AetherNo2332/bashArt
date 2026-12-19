@@ -7,7 +7,7 @@ import { Input } from '@/shared/ui/input'
 import type { AdminActionController } from '../hooks/use-admin-action'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminListPage, AdminRow } from '../model/types'
-import { EmptyState } from './controls/empty-state'
+import { EmptyState } from '@/shared/ui/empty-state'
 import { StatusBadge } from './controls/status-badge'
 
 type SecondaryListPort = (id: string) => Promise<AdminListPage<AdminRow> | null>
@@ -119,14 +119,14 @@ export function DetailDrawer(props: {
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {status === 'loading' ? (
-            <EmptyState title={t('admin.common.loading')} />
+            <EmptyState variant="prominent" title={t('admin.common.loading')} />
           ) : status === 'unavailable' ? (
-            <EmptyState
+            <EmptyState variant="prominent"
               title={t('admin.detail.unavailable.title')}
               description={t('admin.detail.unavailable.hint')}
             />
           ) : rows.length === 0 ? (
-            <EmptyState
+            <EmptyState variant="prominent"
               title={t('admin.detail.empty.title')}
               description={t('admin.detail.empty.hint')}
             />

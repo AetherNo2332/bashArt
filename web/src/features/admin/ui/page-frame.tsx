@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import type { AdminConfig } from '../model/types'
-import { Notice } from './controls/notice'
+import { Notice } from '@/shared/ui/notice'
 
 /**
  * 配置对象页外壳：标题 + 描述 + 操作位 + 缺口说明 + 内容槽位。

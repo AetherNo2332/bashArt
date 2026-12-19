@@ -12,8 +12,8 @@ import { useAdminAction } from '../hooks/use-admin-action'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminRow, ConfigField } from '../model/types'
 import { validateDraft, type FieldErrorCode } from '../model/validation'
-import { FieldRow } from './controls/field-row'
-import { Notice, type NoticeTone } from './controls/notice'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Notice, type NoticeTone } from '@/shared/ui/notice'
 import { TestEmailDialog } from './test-email-dialog'
 
 /**

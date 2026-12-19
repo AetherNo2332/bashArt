@@ -6,8 +6,8 @@ import { Input } from '@/shared/ui/input'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
 import type { AdminPorts, AdminActionResult } from '../../model/ports'
 import type { AdminConfig, AdminRow } from '../../model/types'
-import { EmptyState } from '../controls/empty-state'
-import { Notice } from '../controls/notice'
+import { EmptyState } from '@/shared/ui/empty-state'
+import { Notice } from '@/shared/ui/notice'
 import { StatusBadge } from '../controls/status-badge'
 import { UserDetailDrawer } from './user-detail-drawer'
 import { UsersFormDialog, type UserFormDraft } from './users-form-dialog'
@@ -184,7 +184,7 @@ export function UsersPane(props: {
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
 
       {rows.length === 0 && !loading ? (
-        <EmptyState title={t('admin.common.emptyTitle')} description={t('admin.common.emptyHint')} />
+        <EmptyState variant="prominent" title={t('admin.common.emptyTitle')} description={t('admin.common.emptyHint')} />
       ) : (
         <div className="overflow-x-auto rounded-md border border-line bg-surface">
           <table className="w-full border-collapse text-ui">

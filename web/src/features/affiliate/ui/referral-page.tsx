@@ -8,8 +8,8 @@ import { useReferral } from '../hooks/use-referral'
 import { formatMoney, formatPercent, formatRecordTime } from '../model/format'
 import type { AffiliatePorts } from '../model/ports'
 import type { ReferralRecordKind } from '../model/types'
-import { EmptyState } from './controls/empty-state'
-import { Notice } from './controls/notice'
+import { EmptyState } from '@/shared/ui/empty-state'
+import { Notice } from '@/shared/ui/notice'
 
 /**
  * 推广中心：推广链接 / 推广码复制、返佣比例、四项统计、邀请 / 返佣双 Tab 记录分页。
@@ -75,7 +75,7 @@ export function ReferralPage({ ports }: { ports?: AffiliatePorts }) {
         </div>
       </div>
 
-      <Notice tone="info">
+      <Notice radius="lg" tone="info">
         {t('affiliate.referral.commissionRate', { rate: formatPercent(overview.commissionRate) })}
       </Notice>
 

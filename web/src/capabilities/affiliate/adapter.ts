@@ -8,7 +8,7 @@
  * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
  */
 
-import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
+import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
   AffiliateBindRequest,
   AffiliateBindResult,
@@ -40,11 +40,6 @@ export interface AffiliateAdapter
     AffiliateSettingsPort,
     AffiliateAdminPort,
     AffiliateOverviewReaderPort {}
-
-function joinUrl(baseUrl: string, path: string): string {
-  const base = baseUrl.replace(/\/$/, '')
-  return `${base}${path}`
-}
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
 function readErrorBody(status: number, text: string): { code: string; message: string } {

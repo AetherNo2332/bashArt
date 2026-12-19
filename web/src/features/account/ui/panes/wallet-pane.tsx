@@ -1,7 +1,7 @@
 import { useT } from '@/i18n/react'
 import { Tag } from '@/shared/ui/tag'
 import { formatMoney, formatRecordTime } from '../../model/format'
-import { EmptyState } from '../controls/empty-state'
+import { EmptyState } from '@/shared/ui/empty-state'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 

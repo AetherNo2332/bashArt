@@ -3,8 +3,8 @@ import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Textarea } from '@/shared/ui/textarea'
-import { FieldRow } from '../controls/field-row'
-import { Notice } from '../controls/notice'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Notice } from '@/shared/ui/notice'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -65,7 +65,7 @@ export function RunningHubPane(_props: PaneProps) {
           {t('account.runninghub.save')}
         </Button>
       </div>
-      <Notice tone="warning">{t('account.runninghub.unavailable')}</Notice>
+      <Notice radius="lg" tone="warning">{t('account.runninghub.unavailable')}</Notice>
     </SettingsCard>
   )
 }

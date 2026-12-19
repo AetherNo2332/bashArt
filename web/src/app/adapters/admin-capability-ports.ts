@@ -1,4 +1,5 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
+import { toFiniteNumber } from '@/foundation/normalize'
 import type {
   AdminResource,
   AdminResourceFilter,
@@ -510,11 +511,6 @@ function probeToSummary(probe: AdminStorageProbe): AdminProbeSummary {
     digest: probe.Digest,
     bytes: probe.Bytes,
   }
-}
-
-function toFiniteNumber(value: number | string | boolean | null | undefined): number {
-  const parsed = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(parsed) ? parsed : 0
 }
 
 /** mail 分类错误归一为写操作失败结果；不伪造成功回执。 */

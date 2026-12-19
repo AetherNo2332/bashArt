@@ -7,8 +7,8 @@ import { MediaImage } from '@/shared/ui/media-image'
 import { MediaVideo } from '@/shared/ui/media-video'
 import { Select } from '@/shared/ui/select'
 import { useResourcePreview } from '../hooks/use-resource-preview'
-import { EmptyState } from './controls/empty-state'
-import { Notice } from './controls/notice'
+import { EmptyState } from '@/shared/ui/empty-state'
+import { Notice } from '@/shared/ui/notice'
 import { StatCard } from './controls/stat-card'
 import { formatBytes } from '../model/format'
 import type { AdminPorts } from '../model/ports'
@@ -223,7 +223,7 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
 
       {rows.length === 0 && !loading ? (
-        <EmptyState
+        <EmptyState variant="prominent"
           title={t('admin.common.emptyTitle')}
           description={t('admin.common.emptyHint')}
         />

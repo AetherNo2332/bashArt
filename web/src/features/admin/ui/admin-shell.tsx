@@ -13,7 +13,7 @@ import type { AdminPorts } from '../model/ports'
 import type { AdminConfig } from '../model/types'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
-import { EmptyState } from './controls/empty-state'
+import { EmptyState } from '@/shared/ui/empty-state'
 import { LogsPane } from './panes/logs-pane'
 import { OverviewPane } from './panes/overview-pane'
 import { UsersPane } from './panes/users-pane'
@@ -85,7 +85,7 @@ export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) 
       <ConfigBody config={props.route.config} data={data} ports={resolvedPorts} onReload={reload} />
     </PageFrame>
   ) : (
-    <EmptyState title={t('admin.notFound.title')} description={t('admin.notFound.body')} />
+    <EmptyState variant="prominent" title={t('admin.notFound.title')} description={t('admin.notFound.body')} />
   )
 
   return (

@@ -6,7 +6,7 @@ import { Input } from '@/shared/ui/input'
 import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
-import { FieldRow } from '../controls/field-row'
+import { FieldRow } from '@/shared/ui/field-row'
 import type { AdminRow, AnnouncementWriteInput } from '../../model/types'
 
 /**

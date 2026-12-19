@@ -3,6 +3,7 @@ import type {
   BillingAdminReadPort,
   BillingAdminWritePort,
 } from '@/capabilities/billing'
+import { toFiniteNumber } from '@/foundation/normalize'
 import type { AdminListPage, AdminPorts, AdminRow, AdminWriteResult } from '@/features/admin'
 
 /**
@@ -23,12 +24,6 @@ export type BillingAdminCapability = Pick<
 > &
   Pick<BillingAdminOrderReadPort, 'listOrders'> &
   BillingAdminWritePort
-
-/** big.Int 兼容形状（number | string）归一为有限数；无法解析时归 0，不做金额换算。 */
-function toFiniteNumber(value: number | string): number {
-  const parsed = typeof value === 'number' ? value : Number(value)
-  return Number.isFinite(parsed) ? parsed : 0
-}
 
 /** 分类化写失败归一为 AdminWriteResult；成功回执携带对象 id，revision 由后端账本快照承担。 */
 function writeResult(ok: boolean, id: string, kind: string, message: string): AdminWriteResult {
