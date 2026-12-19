@@ -2,19 +2,24 @@ import type { AffiliateAdminPort } from '@/capabilities/affiliate'
 import type { AdminResource, AdminResourceFilter, AssetAdminPort } from '@/capabilities/assets'
 import type { AuditLogPort } from '@/capabilities/audit'
 import type { GroupDirectoryPort, UserGroup } from '@/capabilities/logicalmodel'
-import type { AdminDirectoryPort } from '@/capabilities/identity'
+import type { AdminDirectoryPort, AdminUserDetailWire } from '@/capabilities/identity'
 import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
 } from '@/capabilities/policysettings'
 import type {
+  AdminActionResult,
+  AdminBulkDisableResult,
   AdminDeleteSummary,
   AdminListPage,
   AdminLoginLogQuery,
   AdminPorts,
   AdminRow,
   AdminStorageResourceQuery,
+  AdminUserDetailView,
+  AdminUserDraft,
   AdminUserQuery,
+  AdminUserUpdateDraft,
   AdminWriteResult,
 } from '@/features/admin'
 
@@ -254,9 +259,51 @@ function auditToRow(entry: {
 
 const DEFAULT_PAGE_SIZE = 20
 
+/** 能力包分类化错误归一为域动作结果；不吞成假成功。 */
+function classifiedAction(err: unknown): AdminActionResult {
+  const classified = err as Partial<{ kind: string; message: string }>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
+  }
+}
+
+/** 详情 wire → 域投影；绑定提供方 / 用户名 / 头像透传，不补默认值。 */
+function detailFromWire(wire: AdminUserDetailWire): AdminUserDetailView {
+  return {
+    userId: wire.user_id,
+    username: wire.username,
+    email: wire.email,
+    displayName: wire.display_name,
+    role: wire.role,
+    status: wire.status,
+    userGroup: wire.user_group,
+    isPromoter: wire.is_promoter,
+    emailVerified: wire.email_verified,
+    phone: wire.phone,
+    createdAt: wire.created_at,
+    lastLoginAt: wire.last_login_at ?? '',
+    identities: (wire.identities ?? []).map((binding) => ({
+      provider: binding.provider,
+      subject: binding.subject,
+      providerUsername: binding.provider_username ?? '',
+      avatarUrl: binding.avatar_url ?? '',
+    })),
+  }
+}
+
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort,
-  identityAdmin: Pick<AdminDirectoryPort, 'listUsers'>,
+  identityAdmin: Pick<
+    AdminDirectoryPort,
+    | 'listUsers'
+    | 'getUserDetail'
+    | 'createUser'
+    | 'updateUser'
+    | 'disableUser'
+    | 'bulkDisableUsers'
+  >,
   audit: Pick<AuditLogPort, 'list'>,
   groups: Pick<GroupDirectoryPort, 'listGroups'>,
   assetsAdmin: AssetAdminPort,
@@ -285,6 +332,58 @@ export function createAdminCapabilityPorts(
         total: page.total,
         page: page.page,
       }
+    },
+
+    async getUserDetail(userId: string): Promise<AdminUserDetailView | null> {
+      const wire = await identityAdmin.getUserDetail(userId)
+      return detailFromWire(wire)
+    },
+
+    async createUser(req: AdminUserDraft): Promise<AdminActionResult> {
+      try {
+        await identityAdmin.createUser({
+          username: req.username.trim(),
+          email: req.email.trim(),
+          phone: req.phone.trim(),
+          password: req.password,
+          display_name: req.displayName.trim(),
+          role: req.role,
+          user_group: req.userGroup.trim(),
+          is_promoter: req.isPromoter,
+        })
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
+      }
+    },
+
+    async updateUser(userId: string, req: AdminUserUpdateDraft): Promise<AdminActionResult> {
+      try {
+        await identityAdmin.updateUser(userId, {
+          display_name: req.displayName.trim(),
+          role: req.role,
+          status: req.status,
+          user_group: req.userGroup.trim(),
+          is_promoter: req.isPromoter,
+        })
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
+      }
+    },
+
+    async disableUser(userId: string): Promise<AdminActionResult> {
+      try {
+        await identityAdmin.disableUser(userId)
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
+      }
+    },
+
+    async bulkDisableUsers(userIds: string[]): Promise<AdminBulkDisableResult> {
+      const result = await identityAdmin.bulkDisableUsers(userIds)
+      return { disabled: result.disabled, skipped: result.skipped }
     },
 
     async listUserGroups(): Promise<AdminListPage<AdminRow> | null> {

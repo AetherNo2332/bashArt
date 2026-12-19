@@ -20,6 +20,7 @@ export {
 
 export type { AdminPorts } from './model/ports'
 export type {
+  AdminActionResult,
   AdminWriteResult,
   AdminStorageResourceQuery,
   AdminDeleteSummary,
@@ -32,6 +33,11 @@ export type {
   AdminDataStatus,
   AdminUserQuery,
   AdminLoginLogQuery,
+  AdminUserDraft,
+  AdminUserUpdateDraft,
+  AdminUserDetailView,
+  AdminUserIdentityBinding,
+  AdminBulkDisableResult,
   AnalyticsOverview,
   AnalyticsLogQuery,
   GroupId,

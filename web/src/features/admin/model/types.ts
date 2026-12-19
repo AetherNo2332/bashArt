@@ -137,4 +137,56 @@ export interface AdminLoginLogQuery {
   pageSize?: number
 }
 
+/** 新建用户草稿（管理员表单；凭据由后台创建，不经过自助注册链路）。 */
+export interface AdminUserDraft {
+  username: string
+  email: string
+  phone: string
+  password: string
+  displayName: string
+  role: string
+  userGroup: string
+  isPromoter: boolean
+}
+
+/** 编辑用户草稿（目录字段；密码 / 邮箱改密改邮箱走自助链路，不在此表单）。 */
+export interface AdminUserUpdateDraft {
+  displayName: string
+  role: string
+  status: string
+  userGroup: string
+  isPromoter: boolean
+}
+
+/** 联邦绑定展示项（用户详情抽屉）。 */
+export interface AdminUserIdentityBinding {
+  provider: string
+  subject: string
+  providerUsername: string
+  avatarUrl: string
+}
+
+/** 用户详情投影（概览 + 联邦绑定；不含账本 / 存储内部字段）。 */
+export interface AdminUserDetailView {
+  userId: string
+  username: string
+  email: string
+  displayName: string
+  role: string
+  status: string
+  userGroup: string
+  isPromoter: boolean
+  emailVerified: boolean
+  phone: string
+  createdAt: string
+  lastLoginAt: string
+  identities: AdminUserIdentityBinding[]
+}
+
+/** 批量停用回执：成功停用与被跳过（自身 / 已停用等）的用户 id。 */
+export interface AdminBulkDisableResult {
+  disabled: string[]
+  skipped: string[]
+}
+
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'
