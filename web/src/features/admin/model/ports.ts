@@ -28,11 +28,12 @@ import type {
  *  F policysettings/assets，其余 B-06；G assets/audit，其余 B-06；H 聚合看板（B-06，明细恢复 B-04）。
  */
 /**
- * 写操作分类结果：`ok=true` 携带存储后的 key 与新 revision；`ok=false` 携带机器可读
- * kind 与后端 message。不用 boolean / null 含糊表达失败。
+ * 写操作分类结果：`ok=true` 携带存储后的 key 与存储层返回/回读的 revision；
+ * 实体确有版本字段时为真实数字，动作型/无版本实体必须显式返回 `null`，不得伪造 0。
+ * `ok=false` 携带机器可读 kind 与后端 message。不用 boolean / null 含糊表达失败。
  */
 export type AdminWriteResult =
-  | { ok: true; key: string; revision: number }
+  | { ok: true; key: string; revision: number | null }
   | { ok: false; kind: string; message: string }
 
 /** 存储资源查询筛选（对齐 assets 管理面端口）。 */
