@@ -670,10 +670,34 @@ func (m *Module) Log(ctx context.Context, entry api.ApiCallLog) error {
 	return m.store.InsertCallLog(ctx, sanitized)
 }
 
+// CallLogs returns one filtered page of upstream call logs.
+func (m *Module) CallLogs(ctx context.Context, filter api.CallLogFilter) (api.CallLogPage, error) {
+	items, total, err := m.store.CallLogs(ctx, filter)
+	if err != nil {
+		return api.CallLogPage{}, err
+	}
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	return api.CallLogPage{Items: items, Total: total, Page: page}, nil
+}
+
+// CallLogByID returns one call log by id.
+func (m *Module) CallLogByID(ctx context.Context, id string) (api.ApiCallLog, error) {
+	return m.store.CallLogByID(ctx, id)
+}
+
+// CallLogStats aggregates the filtered call log.
+func (m *Module) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
+	return m.store.CallLogStats(ctx, filter)
+}
+
 var (
 	_ api.Directory        = (*Module)(nil)
 	_ api.Admin            = (*Module)(nil)
 	_ api.CallLogger       = (*Module)(nil)
+	_ api.CallLogReader    = (*Module)(nil)
 	_ api.CredentialReader = (*Module)(nil)
 	_ api.AccessReader     = (*Module)(nil)
 )

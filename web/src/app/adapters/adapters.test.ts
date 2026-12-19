@@ -8,7 +8,7 @@ import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { PaymentAdminReadPort, PaymentReconciliationPort } from '@/capabilities/payment'
 import type { BillingAdminReadPort } from '@/capabilities/billing'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
-import type { ChannelAdminPort, AdminChannelModelDTO } from '@/capabilities/channeladmin'
+import type { ChannelAdminAdapter, AdminChannelModelDTO } from '@/capabilities/channeladmin'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAssetsCapabilityPorts } from './assets-capability-ports'
@@ -591,7 +591,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     sort_order: 0,
     updated_at: '2026-12-19T00:00:00Z',
   }
-  const channelAdmin: ChannelAdminPort = {
+  const channelAdmin: ChannelAdminAdapter = {
     listChannels: async () => [],
     listChannelModels: async () => [],
     listChannelHealth: async () => [],
@@ -601,6 +601,18 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     fetchUpstreamModels: async () => [],
     importUpstreamModels: async () => [],
     probeChannelModel: async () => ({ ok: true, detail: '', probed_at: '2026-12-19T00:00:00Z' }),
+    async listLogs() {
+      throw new Error('unused')
+    },
+    async logDetail() {
+      throw new Error('unused')
+    },
+    async logStats() {
+      throw new Error('unused')
+    },
+    async exportLogsCsv() {
+      throw new Error('unused')
+    },
   }
 
   function resource(overrides: Partial<AdminResource>): AdminResource {

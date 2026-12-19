@@ -259,6 +259,12 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
+	callLogHandler, err := channelsurface.NewCallLogHandler(channelsurface.CallLogDeps{
+		Reader: channelModule, Authorize: adminHook,
+	})
+	if err != nil {
+		return nil, err
+	}
 	logicalHandler, err := logicalsurface.New(logicalsurface.Deps{
 		Directory: logicalModule, Admin: logicalModule, Groups: logicalModule, Authorize: adminHook,
 	})
@@ -277,6 +283,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/channel-models/", channelHandler)
 	out.Routes.Handle("/admin/price-tiers", channelHandler)
 	out.Routes.Handle("/admin/price-tiers/", channelHandler)
+	out.Routes.Handle("/admin/api-logs", callLogHandler)
+	out.Routes.Handle("/admin/api-logs/", callLogHandler)
 	out.Routes.Handle("/admin/logical-models", logicalHandler)
 	out.Routes.Handle("/admin/logical-models/", logicalHandler)
 	out.Routes.Handle("/admin/logical-routes", logicalHandler)

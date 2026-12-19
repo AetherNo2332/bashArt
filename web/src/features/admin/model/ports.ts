@@ -4,6 +4,7 @@ import type {
   AdminStorageProbe,
   AdminStorageResourceStats,
   AnalyticsLogQuery,
+  AnalyticsLogStats,
   AnalyticsOverview,
 } from './types'
 
@@ -142,4 +143,10 @@ export interface AdminPorts {
   // ── H 分析看板（B-06；明细恢复 B-04）─────────────────────────────────────
   getAnalyticsOverview(): Promise<AnalyticsOverview | null>
   listAnalyticsLogs(query: AnalyticsLogQuery): Promise<AdminListPage<AdminRow> | null>
+  /** 调用日志详情（按 id 拉取单条脱敏记录）。 */
+  getCallLogDetail(id: string): Promise<AdminRow | null>
+  /** 调用日志聚合统计（总数 / 成功 / 失败 / 平均时延）。 */
+  getCallLogStats(query: AnalyticsLogQuery): Promise<AnalyticsLogStats | null>
+  /** 导出当前筛选的调用日志 CSV；未接通 / 分类化失败归一为 null，不造假文件。 */
+  exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | null>
 }

@@ -44,6 +44,7 @@ const messages = {
   'admin.common.emptyHint': 'Records will appear here once the backend contract is connected.',
   'admin.common.filteredTitle': 'No matches',
   'admin.common.filteredHint': 'Adjust the filters and try again.',
+  'admin.common.loading': 'Loading…',
 
   // ── Form validation ─────────────────────────────────────────────────────
   'admin.error.empty': 'This field is required',
@@ -66,12 +67,37 @@ const messages = {
   'admin.overview.stat.cost': 'Total cost',
   'admin.overview.stat.costHint': 'Credits consumed in the period',
 
+  // ── Call logs ─────────────────────────────────────────────────────────────
+  'admin.logs.stat.total': 'Total calls',
+  'admin.logs.stat.succeeded': 'Succeeded',
+  'admin.logs.stat.failed': 'Failed',
+  'admin.logs.stat.avgLatency': 'Avg latency (ms)',
+  'admin.logs.detail.title': 'Call log detail',
+  'admin.logs.detail.unavailable': 'Detail is unavailable; check the backend integration status.',
+  'admin.logs.detail.field.time': 'Time',
+  'admin.logs.detail.field.user': 'User',
+  'admin.logs.detail.field.channel': 'Channel',
+  'admin.logs.detail.field.model': 'Model',
+  'admin.logs.detail.field.protocol': 'Protocol',
+  'admin.logs.detail.field.operation': 'Operation',
+  'admin.logs.detail.field.method': 'Method',
+  'admin.logs.detail.field.path': 'Path',
+  'admin.logs.detail.field.status': 'Status',
+  'admin.logs.detail.field.httpStatus': 'HTTP status',
+  'admin.logs.detail.field.latency': 'Latency (ms)',
+  'admin.logs.detail.field.taskId': 'Task ID',
+  'admin.logs.detail.field.providerRequestId': 'Provider request ID',
+  'admin.logs.detail.field.errorSummary': 'Error summary',
+  'admin.logs.notice.done': 'Logs CSV download started.',
+  'admin.logs.notice.unavailable': 'Logs export is unavailable; check the backend integration status.',
+
   // ── Not found ───────────────────────────────────────────────────────────
   'admin.notFound.title': 'Configuration not found',
   'admin.notFound.body': 'This address is not in the admin registry. Enter from the sidebar navigation.',
 
   // ── Actions ─────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': 'Export reconciliation CSV',
+  'admin.action.exportLogsCsv': 'Export logs CSV',
   'admin.action.adjustCredit': 'Adjust credits',
   'admin.action.import': 'Import',
   'admin.action.export': 'Export',
@@ -103,6 +129,7 @@ const messages = {
   'admin.column.currency': 'Currency',
   'admin.column.device': 'Device',
   'admin.column.protocol': 'Protocol',
+  'admin.column.channel': 'Channel',
   'admin.column.scope': 'Scope',
   'admin.column.order': 'Order',
   'admin.column.amount': 'Amount',

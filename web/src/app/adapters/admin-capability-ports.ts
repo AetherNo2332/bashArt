@@ -6,8 +6,12 @@ import type {
   AdminStorageStats,
   AssetAdminPort,
 } from '@/capabilities/assets'
-import type { ChannelAdminPort, ChannelAdminError } from '@/capabilities/channeladmin'
 import type {
+  ChannelAdminPort,
+  ChannelAdminError,
+  CallLogAdminReadPort,
+  CallLogQuery,
+  CallLogRecord,
   AdminChannelDTO,
   AdminChannelModelDTO,
   UpstreamCandidateDTO,
@@ -26,6 +30,8 @@ import type {
   AdminStorageProbe as AdminProbeSummary,
   AdminStorageResourceQuery,
   AdminStorageResourceStats,
+  AnalyticsLogQuery,
+  AnalyticsLogStats,
   AdminWriteResult,
   ProbeRow,
   UpstreamCandidateRow,
@@ -280,12 +286,43 @@ function mailWriteFailure(err: unknown): AdminWriteResult {
   }
 }
 
+/** 域筛选查询 → 能力包查询；空值省略不下发。 */
+function toCallLogQuery(query: AnalyticsLogQuery): CallLogQuery {
+  return {
+    page: query.page,
+    status: query.status ?? undefined,
+    model: query.model ?? undefined,
+    user_id: query.user ?? undefined,
+  }
+}
+
+/** 后端调用日志记录 → AdminRow；列键与注册表声明一一对应。 */
+function callLogToRow(record: CallLogRecord): AdminRow {
+  return {
+    id: record.id,
+    time: record.created_at,
+    model: record.model,
+    user: record.user_id,
+    channel: record.channel_id,
+    protocol: record.protocol,
+    status: record.status,
+    kind: record.operation,
+    httpStatus: record.http_status,
+    latencyMs: record.latency_ms,
+    taskId: record.task_id,
+    providerRequestId: record.provider_request_id,
+    method: record.method,
+    endpointPath: record.endpoint_path,
+    errorSummary: record.error_summary,
+  }
+}
+
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort,
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
-  channelAdmin: ChannelAdminPort,
+  channelAdmin: ChannelAdminPort & Pick<CallLogAdminReadPort, 'listLogs' | 'logDetail' | 'logStats' | 'exportLogsCsv'>,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
@@ -492,6 +529,35 @@ export function createAdminCapabilityPorts(
         time: record.created_at,
       }))
       return { rows, total: result.total, page: result.page }
+    },
+
+    async listAnalyticsLogs(query: AnalyticsLogQuery): Promise<AdminListPage<AdminRow> | null> {
+      const page = await channelAdmin.listLogs(toCallLogQuery(query))
+      return { rows: page.items.map(callLogToRow), total: page.total, page: page.page }
+    },
+
+    async getCallLogDetail(id: string): Promise<AdminRow | null> {
+      const record = await channelAdmin.logDetail(id)
+      return callLogToRow(record)
+    },
+
+    async getCallLogStats(query: AnalyticsLogQuery): Promise<AnalyticsLogStats | null> {
+      const stats = await channelAdmin.logStats(toCallLogQuery(query))
+      return {
+        total: stats.total,
+        succeeded: stats.succeeded,
+        failed: stats.failed,
+        avgLatencyMs: stats.avg_latency_ms,
+      }
+    },
+
+    async exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | null> {
+      try {
+        return await channelAdmin.exportLogsCsv(toCallLogQuery(query), signal)
+      } catch {
+        // 分类化失败（含 forbidden / 网络 / abort）归一为不可用，不吞成假文件。
+        return null
+      }
     },
   }
 }

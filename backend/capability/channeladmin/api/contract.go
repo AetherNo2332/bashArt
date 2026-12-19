@@ -150,21 +150,59 @@ type PriceTierSelector struct {
 
 // ApiCallLog is one redacted upstream call record. It has no headers, cookies
 // or URL query field; ErrorSummary is sanitized before insert.
+//
+// The record deliberately never persists request/response bodies: they may
+// carry secrets or personal data. Only metadata and a sanitized error summary
+// are retained (see migrations/00062_channeladmin.sql).
 type ApiCallLog struct {
-	ID           string    `json:"id"`
-	UserID       string    `json:"user_id,omitempty"`
-	TraceID      string    `json:"trace_id,omitempty"`
-	RequestID    string    `json:"request_id,omitempty"`
-	ChannelID    string    `json:"channel_id,omitempty"`
-	TaskID       string    `json:"task_id,omitempty"`
-	Capability   string    `json:"capability,omitempty"`
-	Protocol     string    `json:"protocol,omitempty"`
-	Model        string    `json:"model,omitempty"`
-	Status       string    `json:"status"`
-	HTTPStatus   int       `json:"http_status"`
-	LatencyMS    int64     `json:"latency_ms"`
-	ErrorSummary string    `json:"error_summary,omitempty"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID                string    `json:"id"`
+	UserID            string    `json:"user_id,omitempty"`
+	TraceID           string    `json:"trace_id,omitempty"`
+	RequestID         string    `json:"request_id,omitempty"`
+	ChannelID         string    `json:"channel_id,omitempty"`
+	TaskID            string    `json:"task_id,omitempty"`
+	ProviderRequestID string    `json:"provider_request_id,omitempty"`
+	Capability        string    `json:"capability,omitempty"`
+	Protocol          string    `json:"protocol,omitempty"`
+	Model             string    `json:"model,omitempty"`
+	Operation         string    `json:"operation,omitempty"`
+	Method            string    `json:"method,omitempty"`
+	EndpointPath      string    `json:"endpoint_path,omitempty"`
+	Status            string    `json:"status"`
+	HTTPStatus        int       `json:"http_status"`
+	LatencyMS         int64     `json:"latency_ms"`
+	ErrorSummary      string    `json:"error_summary,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+// CallLogFilter is the admin read-axis filter for upstream call logs. Every
+// field is optional; an empty filter lists all logs newest-first.
+type CallLogFilter struct {
+	UserID     string
+	ChannelID  string
+	Model      string
+	Capability string
+	Status     string
+	Keyword    string
+	From       time.Time
+	To         time.Time
+	Page       int
+	PageSize   int
+}
+
+// CallLogStats is the aggregate summary of the filtered call log.
+type CallLogStats struct {
+	Total       int64 `json:"total"`
+	Succeeded   int64 `json:"succeeded"`
+	Failed      int64 `json:"failed"`
+	AvgLatencyMS int64 `json:"avg_latency_ms"`
+}
+
+// CallLogPage is one filtered page of call logs plus the total row count.
+type CallLogPage struct {
+	Items []ApiCallLog `json:"items"`
+	Total int64        `json:"total"`
+	Page  int          `json:"page"`
 }
 
 // ChannelModelRow is the cross-channel aggregate projection for the admin
@@ -277,6 +315,13 @@ type CallLogger interface {
 	Log(ctx context.Context, log ApiCallLog) error
 }
 
+// CallLogReader is the admin read axis for upstream call logs.
+type CallLogReader interface {
+	CallLogs(ctx context.Context, filter CallLogFilter) (CallLogPage, error)
+	CallLogByID(ctx context.Context, id string) (ApiCallLog, error)
+	CallLogStats(ctx context.Context, filter CallLogFilter) (CallLogStats, error)
+}
+
 // CredentialReader is the only credential-returning port. It is consumed by the
 // trusted assembly execution adapter, never by a display or HTTP projection.
 type CredentialReader interface {
@@ -308,6 +353,9 @@ type Store interface {
 	PriceTiers(ctx context.Context, channelModelID string, includeDisabled bool) ([]PriceTier, error)
 	DeletePriceTier(ctx context.Context, id string, now time.Time) error
 	InsertCallLog(ctx context.Context, log ApiCallLog) error
+	CallLogs(ctx context.Context, filter CallLogFilter) ([]ApiCallLog, int64, error)
+	CallLogByID(ctx context.Context, id string) (ApiCallLog, error)
+	CallLogStats(ctx context.Context, filter CallLogFilter) (CallLogStats, error)
 }
 
 // Audit is the narrow audit sink adapted by assembly to audit.Recorder.

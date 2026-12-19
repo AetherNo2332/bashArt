@@ -3,7 +3,13 @@
  *
  * 这里只声明线上 JSON 形状，不含业务规则；适配器负责 DTO ↔ 端口类型翻译。
  * 字段名对齐后端 Go json tag，后端补 tag / 改名时需同步本文件。
+ *
+ * 安全口径：日志只持久化元数据与脱敏后的错误摘要，前端不接收、不展示请求 / 响应报文。
  */
+
+// ---------------------------------------------------------------------------
+// 渠道 / 模型 / 健康 / 上游候选
+// ---------------------------------------------------------------------------
 
 /** 后台渠道行（`GET /admin/channels`），不含凭证字段。 */
 export interface AdminChannelDTO {
@@ -75,4 +81,82 @@ export interface ProbeResultDTO {
   ok: boolean
   detail: string
   probed_at: string
+}
+
+// ---------------------------------------------------------------------------
+// 调用日志读轴 DTO
+// ---------------------------------------------------------------------------
+
+/** 一条脱敏后的上游调用记录（后端 `ApiCallLog`）。 */
+export interface CallLogRecord {
+  id: string
+  user_id: string
+  trace_id: string
+  request_id: string
+  channel_id: string
+  task_id: string
+  provider_request_id: string
+  capability: string
+  protocol: string
+  model: string
+  operation: string
+  method: string
+  endpoint_path: string
+  status: string
+  http_status: number
+  latency_ms: number
+  error_summary: string
+  created_at: string
+}
+
+/** 分页回执（后端 `CallLogPage`）。 */
+export interface CallLogPage {
+  items: CallLogRecord[]
+  total: number
+  page: number
+}
+
+/** 聚合统计（后端 `CallLogStats`）。 */
+export interface CallLogStats {
+  total: number
+  succeeded: number
+  failed: number
+  avg_latency_ms: number
+}
+
+/** 调用日志读轴筛选；空值 / 未定义 / 空串省略不下发。 */
+export interface CallLogQuery {
+  page?: number
+  page_size?: number
+  user_id?: string
+  channel_id?: string
+  model?: string
+  capability?: string
+  status?: string
+  keyword?: string
+}
+
+// ---------------------------------------------------------------------------
+// 错误分类
+// ---------------------------------------------------------------------------
+
+export type ChannelAdminErrorCode =
+  | 'invalid'
+  | 'unauthenticated'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'unavailable'
+  | 'route'
+  | 'method'
+  | 'aborted'
+  | 'network'
+  | 'unknown'
+
+/** 能力包分类化失败：保留 HTTP 状态与后端原始 code，不解析 message 做分支。 */
+export interface ChannelAdminError {
+  kind: ChannelAdminErrorCode
+  status: number
+  code: string
+  message: string
 }

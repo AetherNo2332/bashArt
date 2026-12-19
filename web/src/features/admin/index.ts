@@ -34,6 +34,7 @@ export type {
   AdminDataStatus,
   AnalyticsOverview,
   AnalyticsLogQuery,
+  AnalyticsLogStats,
   GroupId,
   ConfigKind,
   ConfigField,

@@ -568,11 +568,12 @@ func (s *S) DeletePriceTier(ctx context.Context, id string, now time.Time) error
 // InsertCallLog appends one already-sanitized call log.
 func (s *S) InsertCallLog(ctx context.Context, log api.ApiCallLog) error {
 	_, err := s.exec(ctx, `INSERT INTO api_call_logs
-		(id, user_id, trace_id, request_id, channel_id, task_id, capability, protocol, model, status, http_status,
-		 latency_ms, error_summary, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		log.ID, log.UserID, log.TraceID, log.RequestID, log.ChannelID, log.TaskID, log.Capability, log.Protocol,
-		log.Model, log.Status, log.HTTPStatus, log.LatencyMS, log.ErrorSummary, ts(log.CreatedAt))
+		(id, user_id, trace_id, request_id, channel_id, task_id, provider_request_id, capability, protocol,
+		 model, operation, method, endpoint_path, status, http_status, latency_ms, error_summary, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		log.ID, log.UserID, log.TraceID, log.RequestID, log.ChannelID, log.TaskID, log.ProviderRequestID,
+		log.Capability, log.Protocol, log.Model, log.Operation, log.Method, log.EndpointPath,
+		log.Status, log.HTTPStatus, log.LatencyMS, log.ErrorSummary, ts(log.CreatedAt))
 	return err
 }
 

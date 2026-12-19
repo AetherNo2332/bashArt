@@ -441,6 +441,98 @@ func (m *Memory) InsertCallLog(_ context.Context, log api.ApiCallLog) error {
 	return nil
 }
 
+// CallLogs implements api.Store. The double applies the same equality filters
+// and newest-first order as the SQL store, without SQL dialect behavior.
+func (m *Memory) CallLogs(_ context.Context, filter api.CallLogFilter) ([]api.ApiCallLog, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var matched []api.ApiCallLog
+	for _, log := range m.logs {
+		if filter.UserID != "" && log.UserID != filter.UserID {
+			continue
+		}
+		if filter.ChannelID != "" && log.ChannelID != filter.ChannelID {
+			continue
+		}
+		if filter.Model != "" && log.Model != filter.Model {
+			continue
+		}
+		if filter.Capability != "" && log.Capability != filter.Capability {
+			continue
+		}
+		if filter.Status != "" && log.Status != filter.Status {
+			continue
+		}
+		matched = append(matched, log)
+	}
+	page, pageSize := filter.Page, filter.PageSize
+	if page < 1 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	total := int64(len(matched))
+	start := (page - 1) * pageSize
+	if start > len(matched) {
+		start = len(matched)
+	}
+	end := start + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return matched[start:end], total, nil
+}
+
+// CallLogByID implements api.Store.
+func (m *Memory) CallLogByID(_ context.Context, id string) (api.ApiCallLog, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, log := range m.logs {
+		if log.ID == id {
+			return log, nil
+		}
+	}
+	return api.ApiCallLog{}, api.ErrNotFound
+}
+
+// CallLogStats implements api.Store.
+func (m *Memory) CallLogStats(_ context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	stats := api.CallLogStats{}
+	var latencySum int64
+	for _, log := range m.logs {
+		if filter.UserID != "" && log.UserID != filter.UserID {
+			continue
+		}
+		if filter.ChannelID != "" && log.ChannelID != filter.ChannelID {
+			continue
+		}
+		if filter.Model != "" && log.Model != filter.Model {
+			continue
+		}
+		if filter.Capability != "" && log.Capability != filter.Capability {
+			continue
+		}
+		if filter.Status != "" && log.Status != filter.Status {
+			continue
+		}
+		stats.Total++
+		switch log.Status {
+		case "succeeded":
+			stats.Succeeded++
+		case "failed":
+			stats.Failed++
+		}
+		latencySum += log.LatencyMS
+	}
+	if stats.Total > 0 {
+		stats.AvgLatencyMS = latencySum / stats.Total
+	}
+	return stats, nil
+}
+
 // Logs returns a copy of the stored call logs.
 func (m *Memory) Logs() []api.ApiCallLog {
 	m.mu.Lock()

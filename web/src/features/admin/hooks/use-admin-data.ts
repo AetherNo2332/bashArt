@@ -20,6 +20,7 @@ export interface AdminConfigData {
   rows: AdminRow[]
   record: AdminRow | null
   overview: AnalyticsOverview | null
+  page: number
 }
 
 const INITIAL: AdminConfigData = {
@@ -27,6 +28,7 @@ const INITIAL: AdminConfigData = {
   rows: [],
   record: null,
   overview: null,
+  page: 1,
 }
 
 type PortResult =
@@ -71,7 +73,7 @@ export function useAdminConfigData(
   useEffect(() => {
     let alive = true
     if (config === undefined) {
-      setData({ status: 'unavailable', rows: [], record: null, overview: null })
+      setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1 })
       return () => {
         alive = false
       }
@@ -88,7 +90,7 @@ export function useAdminConfigData(
       if (!alive) return
 
       if (result === null) {
-        setData({ status: 'unavailable', rows: [], record: null, overview: null })
+        setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1 })
         return
       }
       if (result.kind === 'list') {
@@ -97,6 +99,7 @@ export function useAdminConfigData(
           rows: result.page?.rows ?? [],
           record: null,
           overview: null,
+          page: result.page?.page ?? 1,
         })
         return
       }
@@ -106,6 +109,7 @@ export function useAdminConfigData(
           rows: [],
           record: result.row,
           overview: null,
+          page: 1,
         })
         return
       }
@@ -114,6 +118,7 @@ export function useAdminConfigData(
         rows: [],
         record: null,
         overview: result.overview,
+        page: 1,
       })
     })()
 

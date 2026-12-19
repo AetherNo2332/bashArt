@@ -4,6 +4,7 @@ import type {
   AdminRow,
   AdminStorageProbe,
   AdminStorageResourceStats,
+  AnalyticsLogStats,
   AnalyticsOverview,
 } from '../model/types'
 
@@ -92,6 +93,9 @@ listAffiliateCommissions: emptyPage,
 
     getAnalyticsOverview: async () => UNAVAILABLE_OVERVIEW,
     listAnalyticsLogs: emptyPage,
+    getCallLogDetail: nullRow,
+    getCallLogStats: async (): Promise<AnalyticsLogStats | null> => null,
+    exportCallLogsCsv: nullBlob,
   }
   return instance
 }

@@ -5,7 +5,8 @@
  * - 调后端 `/admin/*` 端点，做 wire DTO ↔ 端口类型翻译；
  * - 不重写后端规则：不判权限、不算额度、不复制探测 / 目录规则；
  * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
- * - 失败保留 HTTP 状态与机器可读 code，分类为 `ChannelAdminError`，不解析文案。
+ * - 失败保留 HTTP 状态与机器可读 code，分类为 `ChannelAdminError`，不解析文案；
+ * - 日志只拉元数据与脱敏摘要，不请求 / 不持久化请求响应报文。
  */
 
 import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
@@ -13,10 +14,16 @@ import type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
+  ChannelAdminError,
+  ChannelAdminErrorCode,
+  CallLogPage,
+  CallLogQuery,
+  CallLogRecord,
+  CallLogStats,
   ProbeResultDTO,
   UpstreamCandidateDTO,
 } from './contracts'
-import type { ChannelAdminPort } from './ports'
+import type { CallLogAdminReadPort, ChannelAdminPort } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
 export interface ChannelAdminAdapterDeps {
@@ -24,29 +31,16 @@ export interface ChannelAdminAdapterDeps {
   fetchImpl: FetchLike
 }
 
-export type ChannelAdminErrorCode =
-  | 'invalid'
-  | 'unauthenticated'
-  | 'forbidden'
-  | 'not_found'
-  | 'conflict'
-  | 'unavailable'
-  | 'network'
-  | 'aborted'
-  | 'unknown'
-
-export interface ChannelAdminError {
-  kind: ChannelAdminErrorCode
-  status: number
-  code: string
-  message: string
-}
+/** 适配器聚合渠道 / 模型写轴与调用日志读轴；app 可按需取其中任一轴注入。 */
+export interface ChannelAdminAdapter extends ChannelAdminPort, CallLogAdminReadPort {}
 
 function classify(code: string, status: number, message: string): ChannelAdminError {
   let kind: ChannelAdminErrorCode
   switch (code) {
     case 'channeladmin.invalid_input':
     case 'channeladmin.invalid_request':
+    case 'channeladmin.invalid':
+    case 'channeladmin.query':
       kind = 'invalid'
       break
     case 'channeladmin.unauthenticated':
@@ -60,6 +54,12 @@ function classify(code: string, status: number, message: string): ChannelAdminEr
       break
     case 'channeladmin.conflict':
       kind = 'conflict'
+      break
+    case 'channeladmin.route':
+      kind = 'route'
+      break
+    case 'channeladmin.method':
+      kind = 'method'
       break
     case 'channeladmin.unavailable':
       kind = 'unavailable'
@@ -76,7 +76,10 @@ function classify(code: string, status: number, message: string): ChannelAdminEr
           kind = 'forbidden'
           break
         case 404:
-          kind = 'not_found'
+          kind = 'route'
+          break
+        case 405:
+          kind = 'method'
           break
         case 409:
           kind = 'conflict'
@@ -112,7 +115,27 @@ function normalize(err: unknown): ChannelAdminError {
   return { kind: 'network', status: 0, code: '', message }
 }
 
-export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): ChannelAdminPort {
+function joinUrl(baseUrl: string, path: string): string {
+  const base = baseUrl.replace(/\/$/, '')
+  return `${base}${path}`
+}
+
+/** 把可选查询对象编码为 URLSearchParams；空值 / 未定义 / 空串省略不下发。 */
+function buildParams(query: CallLogQuery): URLSearchParams {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === '') continue
+    params.set(key, String(value))
+  }
+  return params
+}
+
+function suffix(query: CallLogQuery): string {
+  const params = buildParams(query)
+  return params.size > 0 ? `?${params.toString()}` : ''
+}
+
+export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): ChannelAdminAdapter {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
 
@@ -198,6 +221,57 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
       return run(() =>
         postJson<ProbeResultDTO>(`/admin/channel-models/${encodeURIComponent(id)}/probe`, {}),
       )
+    },
+
+    async listLogs(query, signal) {
+      return run(() =>
+        requestJson<CallLogPage>(
+          joinUrl(baseUrl, `/admin/api-logs${suffix(query ?? {})}`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        ),
+      )
+    },
+    async logDetail(id, signal) {
+      return run(() =>
+        requestJson<CallLogRecord>(
+          joinUrl(baseUrl, `/admin/api-logs/${encodeURIComponent(id)}`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        ),
+      )
+    },
+    async logStats(query, signal) {
+      return run(() =>
+        requestJson<CallLogStats>(
+          joinUrl(baseUrl, `/admin/api-logs/stats${suffix(query ?? {})}`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        ),
+      )
+    },
+    async exportLogsCsv(query, signal) {
+      return run(async () => {
+        const response = await fetchImpl(
+          joinUrl(baseUrl, `/admin/api-logs/export.csv${suffix(query ?? {})}`),
+          { method: 'GET', credentials: 'include', signal },
+        )
+        if (!response.ok) {
+          const text = await response.text()
+          let code = ''
+          let message = `HTTP ${response.status}`
+          try {
+            const body = JSON.parse(text) as { code?: unknown; message?: unknown }
+            code = typeof body.code === 'string' ? body.code : ''
+            message = typeof body.message === 'string' ? body.message : message
+          } catch {
+            // 非 JSON 错误体保留裸文本，分类落到 HTTP status。
+          }
+          throw classify(code, response.status, message)
+        }
+        const bytes = await response.arrayBuffer()
+        return new Blob([bytes], { type: 'text/csv; charset=utf-8' })
+      })
     },
   }
 }
