@@ -10,37 +10,27 @@ import (
 	"strings"
 	"time"
 
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/modules/workbench/api"
 )
 
-// Dialect is the shared pure foundation/sqltext vocabulary, aliased here so
-// this store's Deps surface keeps its package-local name.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
-)
-
 // Deps is the workbench store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
-	Now     func() time.Time
-	NewID   func() (string, error)
+	DB    tx.DB
+	Now   func() time.Time
+	NewID func() (string, error)
 }
 
 // S is the workbench SQL store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
-	now     func() time.Time
-	newID   func() (string, error)
+	db    tx.DB
+	now   func() time.Time
+	newID func() (string, error)
 }
 
-// New validates the store dependencies.
+// New validates the store dependencies. Dialect selection and rejection are
+// owned by sqldb.Open; this constructor performs no dialect whitelist check.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, errors.New("workbench/store: DB is required")
@@ -48,25 +38,14 @@ func New(deps Deps) (*S, error) {
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, errors.New("workbench/store: Now and NewID are required")
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, errors.New("workbench/store: dialect must be postgres or sqlite")
-	}
-	return &S{db: deps.DB, dialect: dialect, now: deps.Now, newID: deps.NewID}, nil
-}
-
-func (s *S) sql(statement string) string {
-	return sqltext.Rebind(statement, string(s.dialect))
+	return &S{db: deps.DB, now: deps.Now, newID: deps.NewID}, nil
 }
 
 // one runs a single-row query through the neutral store port and scans the
 // first row. It returns sql.ErrNoRows when the query yields no row; callers
 // translate that sentinel through errors.Is.
 func (s *S) one(ctx context.Context, statement string, scan func(tx.Rows) error, args ...any) error {
-	rows, err := s.db.Query(ctx, s.sql(statement), args...)
+	rows, err := s.db.Query(ctx, statement, args...)
 	if err != nil {
 		return err
 	}
@@ -80,25 +59,18 @@ func (s *S) one(ctx context.Context, statement string, scan func(tx.Rows) error,
 	return scan(rows)
 }
 
-func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
-
-func parseStamp(raw string) (time.Time, error) {
-	if strings.TrimSpace(raw) == "" {
-		return time.Time{}, nil
-	}
-	return time.Parse(time.RFC3339Nano, raw)
-}
-
 // ListTools returns enabled tools, or all tools, in recommendation order.
 func (s *S) ListTools(ctx context.Context, includeDisabled bool) ([]api.Tool, error) {
 	query := `SELECT id, kind, category_id, name, subtitle, description, icon_resource_id, cover_resource_id,
  sort_order, capability_json, guide_json, enabled, version, created_by, updated_by, created_at, updated_at
 FROM workbench_tools`
+	args := []any{}
 	if !includeDisabled {
-		query += ` WHERE enabled = ` + s.boolTrue()
+		query += ` WHERE enabled = ?`
+		args = append(args, sqldb.BoolArg(true, sqldb.DialectOf(s.db)))
 	}
 	query += ` ORDER BY sort_order ASC, created_at ASC`
-	rows, err := s.db.Query(ctx, s.sql(query))
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("workbench/store: list tools: %w", err)
 	}
@@ -137,19 +109,23 @@ func (s *S) Tool(ctx context.Context, id string) (api.Tool, error) {
 func scanTool(scanner interface{ Scan(...any) error }) (api.Tool, error) {
 	var (
 		tool                   api.Tool
+		enabledRaw             any
 		createdRaw, updatedRaw string
 	)
 	if err := scanner.Scan(&tool.ID, &tool.Kind, &tool.CategoryID, &tool.Name, &tool.Subtitle,
 		&tool.Description, &tool.IconResourceID, &tool.CoverResourceID, &tool.SortOrder,
-		&tool.CapabilityJSON, &tool.GuideJSON, &tool.Enabled, &tool.Version, &tool.CreatedBy,
+		&tool.CapabilityJSON, &tool.GuideJSON, &enabledRaw, &tool.Version, &tool.CreatedBy,
 		&tool.UpdatedBy, &createdRaw, &updatedRaw); err != nil {
 		return api.Tool{}, err
 	}
 	var err error
-	if tool.CreatedAt, err = parseStamp(createdRaw); err != nil {
+	if tool.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 		return api.Tool{}, err
 	}
-	if tool.UpdatedAt, err = parseStamp(updatedRaw); err != nil {
+	if tool.CreatedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
+		return api.Tool{}, err
+	}
+	if tool.UpdatedAt, err = sqldb.ParseTimeText(updatedRaw); err != nil {
 		return api.Tool{}, err
 	}
 	return tool, nil
@@ -166,7 +142,7 @@ func (s *S) SaveTool(ctx context.Context, tool api.Tool, now time.Time) (api.Too
 	if tool.UpdatedAt.IsZero() {
 		tool.UpdatedAt = now
 	}
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO workbench_tools
+	_, err := s.db.Exec(ctx, `INSERT INTO workbench_tools
 (id, kind, category_id, name, subtitle, description, icon_resource_id, cover_resource_id, sort_order,
  capability_json, guide_json, enabled, version, created_by, updated_by, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -176,10 +152,11 @@ ON CONFLICT (id) DO UPDATE SET
  icon_resource_id = excluded.icon_resource_id, cover_resource_id = excluded.cover_resource_id,
  sort_order = excluded.sort_order, capability_json = excluded.capability_json, guide_json = excluded.guide_json,
  enabled = excluded.enabled, version = excluded.version, created_by = excluded.created_by,
- updated_by = excluded.updated_by, updated_at = excluded.updated_at`),
+ updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
 		tool.ID, tool.Kind, tool.CategoryID, tool.Name, tool.Subtitle, tool.Description,
 		tool.IconResourceID, tool.CoverResourceID, tool.SortOrder, tool.CapabilityJSON, tool.GuideJSON,
-		tool.Enabled, tool.Version, tool.CreatedBy, tool.UpdatedBy, stamp(tool.CreatedAt), stamp(tool.UpdatedAt))
+		sqldb.BoolArg(tool.Enabled, sqldb.DialectOf(s.db)), tool.Version, tool.CreatedBy, tool.UpdatedBy,
+		sqldb.TimeText(tool.CreatedAt), sqldb.TimeText(tool.UpdatedAt))
 	if err != nil {
 		return api.Tool{}, fmt.Errorf("workbench/store: save tool: %w", err)
 	}
@@ -190,10 +167,10 @@ ON CONFLICT (id) DO UPDATE SET
 // reported as ErrNotFound so the HTTP layer can stay honest.
 func (s *S) DeleteTool(ctx context.Context, id string) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		if _, err := txn.Exec(ctx, s.sql(`DELETE FROM workbench_presets WHERE tool_id = ?`), id); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM workbench_presets WHERE tool_id = ?`, id); err != nil {
 			return err
 		}
-		affected, err := txn.Exec(ctx, s.sql(`DELETE FROM workbench_tools WHERE id = ?`), id)
+		affected, err := txn.Exec(ctx, `DELETE FROM workbench_tools WHERE id = ?`, id)
 		if err != nil {
 			return err
 		}
@@ -214,10 +191,11 @@ func (s *S) ListPresets(ctx context.Context, toolID string, includeDisabled bool
 		args = append(args, toolID)
 	}
 	if !includeDisabled {
-		query += ` AND enabled = ` + s.boolTrue()
+		query += ` AND enabled = ?`
+		args = append(args, sqldb.BoolArg(true, sqldb.DialectOf(s.db)))
 	}
 	query += ` ORDER BY sort_order ASC, created_at ASC`
-	rows, err := s.db.Query(ctx, s.sql(query), args...)
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("workbench/store: list presets: %w", err)
 	}
@@ -256,18 +234,22 @@ func (s *S) Preset(ctx context.Context, id string) (api.Preset, error) {
 func scanPreset(scanner interface{ Scan(...any) error }) (api.Preset, error) {
 	var (
 		preset                 api.Preset
+		enabledRaw             any
 		createdRaw, updatedRaw string
 	)
 	if err := scanner.Scan(&preset.ID, &preset.ToolID, &preset.Name, &preset.Summary,
-		&preset.PromptTemplate, &preset.DefaultParamsJSON, &preset.SortOrder, &preset.Enabled,
+		&preset.PromptTemplate, &preset.DefaultParamsJSON, &preset.SortOrder, &enabledRaw,
 		&preset.Version, &preset.CreatedBy, &preset.UpdatedBy, &createdRaw, &updatedRaw); err != nil {
 		return api.Preset{}, err
 	}
 	var err error
-	if preset.CreatedAt, err = parseStamp(createdRaw); err != nil {
+	if preset.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
 		return api.Preset{}, err
 	}
-	if preset.UpdatedAt, err = parseStamp(updatedRaw); err != nil {
+	if preset.CreatedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
+		return api.Preset{}, err
+	}
+	if preset.UpdatedAt, err = sqldb.ParseTimeText(updatedRaw); err != nil {
 		return api.Preset{}, err
 	}
 	return preset, nil
@@ -284,7 +266,7 @@ func (s *S) SavePreset(ctx context.Context, preset api.Preset, now time.Time) (a
 	if preset.UpdatedAt.IsZero() {
 		preset.UpdatedAt = now
 	}
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO workbench_presets
+	_, err := s.db.Exec(ctx, `INSERT INTO workbench_presets
 (id, tool_id, name, summary, prompt_template, default_params_json, sort_order, enabled, version,
  created_by, updated_by, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -292,10 +274,11 @@ ON CONFLICT (id) DO UPDATE SET
  tool_id = excluded.tool_id, name = excluded.name, summary = excluded.summary,
  prompt_template = excluded.prompt_template, default_params_json = excluded.default_params_json,
  sort_order = excluded.sort_order, enabled = excluded.enabled, version = excluded.version,
- created_by = excluded.created_by, updated_by = excluded.updated_by, updated_at = excluded.updated_at`),
+ created_by = excluded.created_by, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
 		preset.ID, preset.ToolID, preset.Name, preset.Summary, preset.PromptTemplate,
-		preset.DefaultParamsJSON, preset.SortOrder, preset.Enabled, preset.Version, preset.CreatedBy,
-		preset.UpdatedBy, stamp(preset.CreatedAt), stamp(preset.UpdatedAt))
+		preset.DefaultParamsJSON, preset.SortOrder, sqldb.BoolArg(preset.Enabled, sqldb.DialectOf(s.db)),
+		preset.Version, preset.CreatedBy, preset.UpdatedBy,
+		sqldb.TimeText(preset.CreatedAt), sqldb.TimeText(preset.UpdatedAt))
 	if err != nil {
 		return api.Preset{}, fmt.Errorf("workbench/store: save preset: %w", err)
 	}
@@ -304,7 +287,7 @@ ON CONFLICT (id) DO UPDATE SET
 
 // DeletePreset removes one preset.
 func (s *S) DeletePreset(ctx context.Context, id string) error {
-	affected, err := s.db.Exec(ctx, s.sql(`DELETE FROM workbench_presets WHERE id = ?`), id)
+	affected, err := s.db.Exec(ctx, `DELETE FROM workbench_presets WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -347,7 +330,7 @@ func scanSubmission(scanner interface{ Scan(...any) error }) (api.Submission, er
 		&submission.PresetID, &submission.RequestHash, &createdRaw); err != nil {
 		return api.Submission{}, err
 	}
-	t, err := parseStamp(createdRaw)
+	t, err := sqldb.ParseTimeText(createdRaw)
 	if err != nil {
 		return api.Submission{}, err
 	}
@@ -362,11 +345,11 @@ func (s *S) SaveSubmission(ctx context.Context, submission api.Submission) (api.
 		strings.TrimSpace(submission.TaskID) == "" {
 		return api.Submission{}, false, fmt.Errorf("%w: submission id, user id and task id are required", api.ErrInvalid)
 	}
-	affected, err := s.db.Exec(ctx, s.sql(`INSERT INTO workbench_submissions
+	affected, err := s.db.Exec(ctx, `INSERT INTO workbench_submissions
 (id, user_id, batch_id, batch_index, batch_count, task_id, tool_id, preset_id, request_hash, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`),
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 		submission.ID, submission.UserID, submission.BatchID, submission.BatchIndex, submission.BatchCount,
-		submission.TaskID, submission.ToolID, submission.PresetID, submission.RequestHash, stamp(submission.CreatedAt))
+		submission.TaskID, submission.ToolID, submission.PresetID, submission.RequestHash, sqldb.TimeText(submission.CreatedAt))
 	if err != nil {
 		return api.Submission{}, false, fmt.Errorf("workbench/store: save submission: %w", err)
 	}
@@ -404,9 +387,9 @@ func (s *S) ListSubmissions(ctx context.Context, userID string, limit, offset in
 	if err != nil {
 		return nil, 0, fmt.Errorf("workbench/store: count submissions: %w", err)
 	}
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, user_id, batch_id, batch_index, batch_count,
+	rows, err := s.db.Query(ctx, `SELECT id, user_id, batch_id, batch_index, batch_count,
  task_id, tool_id, preset_id, request_hash, created_at FROM workbench_submissions
- WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`), userID, limit, offset)
+ WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`, userID, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("workbench/store: list submissions: %w", err)
 	}
@@ -421,64 +404,3 @@ func (s *S) ListSubmissions(ctx context.Context, userID string, limit, offset in
 	}
 	return out, total, rows.Err()
 }
-
-func (s *S) boolTrue() string {
-	if s.dialect == Postgres {
-		return "TRUE"
-	}
-	return "1"
-}
-
-// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
-// foundation may not import database/sql, so each store owns this small
-// adapter (see backend/ARCHITECTURE.md).
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction: commit only when fn returns nil,
-// rollback otherwise. The closure receives the neutral transaction view.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx is the transactional handle satisfied by *sql.Tx.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-var (
-	_ tx.Tx = (*sqlTx)(nil)
-	_ tx.DB = (*sqlDB)(nil)
-)

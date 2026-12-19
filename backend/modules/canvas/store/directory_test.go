@@ -34,10 +34,10 @@ func TestCanvasStore_DirectoryLifecycle(t *testing.T) {
 	}
 
 	// 节点计数只统计未软删节点。
-	if _, err := s.db.Exec(ctx, s.bind(nodeUpsertSQL), scope, "c1", "n1", "text", 1, 0); err != nil {
+	if _, err := s.db.Exec(ctx, nodeUpsertSQL, scope, "c1", "n1", "text", 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(ctx, s.bind(nodeUpsertSQL), scope, "c1", "n2", "text", 2, 1); err != nil {
+	if _, err := s.db.Exec(ctx, nodeUpsertSQL, scope, "c1", "n2", "text", 2, 1); err != nil {
 		t.Fatal(err)
 	}
 

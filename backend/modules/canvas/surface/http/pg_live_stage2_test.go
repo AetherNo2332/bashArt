@@ -26,6 +26,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"bashart/backend/foundation/identity"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/canvas"
 	"bashart/backend/modules/canvas/api"
@@ -51,7 +52,11 @@ func TestPG_Live_Stage2SubscribeSubmitWriteback(t *testing.T) {
 	if err := migrations.ApplyDialect(ctx, db, "postgres"); err != nil {
 		t.Fatalf("apply migrations (postgres): %v", err)
 	}
-	store, err := canvasstore.New(canvasstore.Deps{DB: canvasstore.WrapSQL(db), Dialect: canvasstore.Postgres})
+	d, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := canvasstore.New(canvasstore.Deps{DB: d})
 	if err != nil {
 		t.Fatal(err)
 	}
