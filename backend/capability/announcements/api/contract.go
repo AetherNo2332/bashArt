@@ -56,6 +56,7 @@ type Announcement struct {
 	Pinned          bool       `json:"pinned"`
 	Status          string     `json:"status"`
 	CreatedBy       string     `json:"created_by"`
+	Revision        int64      `json:"revision"`
 	PublishedAt     time.Time  `json:"published_at"`
 	ClosedAt        *time.Time `json:"closed_at,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
@@ -131,6 +132,7 @@ type BannerAnnouncement struct {
 	StartsAt   *time.Time      `json:"starts_at,omitempty"`
 	EndsAt     *time.Time      `json:"ends_at,omitempty"`
 	CreatedBy  string          `json:"created_by"`
+	Revision   int64           `json:"revision"`
 	CreatedAt  time.Time       `json:"created_at"`
 	UpdatedAt  time.Time       `json:"updated_at"`
 }

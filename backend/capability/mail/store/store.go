@@ -70,9 +70,10 @@ func (s *S) GetConfig(ctx context.Context) (api.ConfigRow, bool, error) {
 	}
 	var enabled int64
 	var portInt int
+	var revision int64
 	var host, username, password, encryption, fromEmail, fromName, updatedBy, created, updated string
 	if err := rows.Scan(&enabled, &host, &portInt, &username, &password, &encryption,
-		&fromEmail, &fromName, &updatedBy, &created, &updated); err != nil {
+		&fromEmail, &fromName, &updatedBy, &revision, &created, &updated); err != nil {
 		return api.ConfigRow{}, false, err
 	}
 	createdAt, err := parseTimestamp(created)
@@ -93,17 +94,19 @@ func (s *S) GetConfig(ctx context.Context) (api.ConfigRow, bool, error) {
 		FromEmail:  fromEmail,
 		FromName:   fromName,
 		UpdatedBy:  updatedBy,
+		Revision:   revision,
 		CreatedAt:  createdAt,
 		UpdatedAt:  updatedAt,
 	}
 	return row, true, rows.Err()
 }
 
-// SaveConfig upserts the single admin config row.
+// SaveConfig upserts the single admin config row. The revision is persisted
+// verbatim: the capability root owns the create-vs-update increment decision.
 func (s *S) SaveConfig(ctx context.Context, row api.ConfigRow) error {
 	_, err := s.db.Exec(ctx, upsertConfigSQL,
 		configRowID, boolInt(row.Enabled), row.Host, row.Port, row.Username, row.Password,
-		row.Encryption, row.FromEmail, row.FromName, row.UpdatedBy,
+		row.Encryption, row.FromEmail, row.FromName, row.UpdatedBy, row.Revision,
 		timestamp(row.CreatedAt), timestamp(row.UpdatedAt))
 	return err
 }
@@ -248,12 +251,12 @@ const (
 
 	purgeSQL = `DELETE FROM email_logs WHERE created_at < ?`
 
-	getConfigSQL = `SELECT enabled, host, port, username, password, encryption, from_email, from_name, updated_by, created_at, updated_at
+	getConfigSQL = `SELECT enabled, host, port, username, password, encryption, from_email, from_name, updated_by, revision, created_at, updated_at
 	FROM mail_config WHERE id = ?`
 
 	upsertConfigSQL = `INSERT INTO mail_config
-	(id, enabled, host, port, username, password, encryption, from_email, from_name, updated_by, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	(id, enabled, host, port, username, password, encryption, from_email, from_name, updated_by, revision, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT (id) DO UPDATE SET
 		enabled = excluded.enabled,
 		host = excluded.host,
@@ -264,6 +267,7 @@ const (
 		from_email = excluded.from_email,
 		from_name = excluded.from_name,
 		updated_by = excluded.updated_by,
+		revision = excluded.revision,
 		created_at = excluded.created_at,
 		updated_at = excluded.updated_at`
 

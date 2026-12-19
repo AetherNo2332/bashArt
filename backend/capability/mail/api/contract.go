@@ -35,7 +35,8 @@ type EmailLog struct {
 
 // ConfigRow is the persisted mail transport configuration row. It is the
 // internal persistence shape: the password rides along here only, never onto
-// the public AdminConfig projection.
+// the public AdminConfig projection. Revision is the optimistic-version
+// counter: 1 on the first upsert, bumped by one on every later update.
 type ConfigRow struct {
 	Enabled    bool
 	Host       string
@@ -46,12 +47,14 @@ type ConfigRow struct {
 	FromEmail  string
 	FromName   string
 	UpdatedBy  string
+	Revision   int64
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
 
 // AdminConfig is the secret-free projection of the mail transport configuration.
 // Password never appears: HasPassword reports whether a credential is stored.
+// Revision echoes the persisted version for the admin write receipt.
 type AdminConfig struct {
 	Enabled     bool
 	Host        string
@@ -62,6 +65,7 @@ type AdminConfig struct {
 	FromName    string
 	HasPassword bool
 	UpdatedBy   string
+	Revision    int64
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }
