@@ -24,11 +24,15 @@ import type {
   RedeemCodeQuery,
   ResolveBatchResult,
   ResolveItem,
+  SelfLedgerPage,
+  SelfLedgerQuery,
+  WalletAccount,
 } from './contracts'
 import type {
   BillingAdminOrderReadPort,
   BillingAdminReadPort,
   BillingAdminWritePort,
+  BillingSelfReadPort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
@@ -37,11 +41,12 @@ export interface BillingAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合管理员读轴、订单读轴与写轴；app 可按需取任一轴注入。 */
+/** 适配器聚合管理员读轴、订单读轴、写轴与本人读轴；app 可按需取任一轴注入。 */
 export interface BillingAdapter
   extends BillingAdminReadPort,
     BillingAdminOrderReadPort,
-    BillingAdminWritePort {}
+    BillingAdminWritePort,
+    BillingSelfReadPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   const base = baseUrl.replace(/\/$/, '')
@@ -213,6 +218,24 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     return envelope.code
   }
 
+  async function account(signal?: AbortSignal): Promise<WalletAccount> {
+    const envelope = await requestJson<{ account?: WalletAccount }>(
+      joinUrl(baseUrl, '/billing/account'),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+    if (!envelope.account) throw normalize(new Error('billing account envelope missing'))
+    return envelope.account
+  }
+
+  async function ledger(query: SelfLedgerQuery = {}, signal?: AbortSignal): Promise<SelfLedgerPage> {
+    return requestJson<SelfLedgerPage>(
+      joinUrl(baseUrl, `/billing/ledger${suffix(query)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
   async function disableBatch(
     batchId: string,
     note?: string,
@@ -284,5 +307,7 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     disableBatch: (batchId, note, signal) => run(() => disableBatch(batchId, note, signal)),
     disableCode: (codeId, note, signal) => run(() => disableCode(codeId, note, signal)),
     resolveBatch: (items, signal) => run(() => resolveBatch(items, signal)),
+    account: (signal) => run(() => account(signal)),
+    ledger: (query, signal) => run(() => ledger(query, signal)),
   }
 }

@@ -23,6 +23,9 @@ import type {
   RedeemCodeQuery,
   ResolveBatchResult,
   ResolveItem,
+  SelfLedgerPage,
+  SelfLedgerQuery,
+  WalletAccount,
 } from './contracts'
 
 /** 管理员读轴：分页查看跨用户账本流水、兑换码批次与批次内兑换码（非管理员 403）。 */
@@ -50,4 +53,10 @@ export interface BillingAdminWritePort {
   disableBatch(batchId: string, note?: string, signal?: AbortSignal): Promise<RedeemBatch>
   disableCode(codeId: string, note?: string, signal?: AbortSignal): Promise<RedeemCode>
   resolveBatch(items: ResolveItem[], signal?: AbortSignal): Promise<ResolveBatchResult>
+}
+
+/** 本人读轴：当前会话账户余额与本人账本流水（非管理员 403）。 */
+export interface BillingSelfReadPort {
+  account(signal?: AbortSignal): Promise<WalletAccount>
+  ledger(query?: SelfLedgerQuery, signal?: AbortSignal): Promise<SelfLedgerPage>
 }

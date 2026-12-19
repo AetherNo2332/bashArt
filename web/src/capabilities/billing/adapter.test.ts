@@ -209,6 +209,60 @@ describe('capabilities/billing adapter', () => {
     )
   })
 
+  test('account 解包 {account} 信封，映射本人余额快照', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        account: {
+          UserID: 'u1',
+          AvailableMicrocredits: 2_000_000,
+          ReservedMicrocredits: 500_000,
+          Version: 3,
+        },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const account = await adapter.account()
+    expect(account.UserID).toBe('u1')
+    expect(account.AvailableMicrocredits).toBe(2_000_000)
+    expect(account.ReservedMicrocredits).toBe(500_000)
+    expect(account.Version).toBe(3)
+    expect(calls[0]?.input).toBe('/billing/account')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('ledger 编码 limit/offset 并解码小写 {entries,total} 信封', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        entries: [
+          {
+            ID: 'e1',
+            UserID: 'u1',
+            EntryType: 'income',
+            AmountMicrocredits: 1_000_000,
+            AvailableAfterMicrocredits: 2_000_000,
+            ReservedAfterMicrocredits: 0,
+            AvailableDeltaMicrocredits: 1_000_000,
+            ReservedDeltaMicrocredits: 0,
+            ReferenceKey: 'redeem:e1',
+            OrderID: '',
+            ActorUserID: 'u1',
+            Memo: 'top up',
+            CreatedAt: '2026-12-18T00:00:00Z',
+          },
+        ],
+        total: 1,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const page = await adapter.ledger({ entry_type: 'income', limit: 20, offset: 0 })
+    expect(page.total).toBe(1)
+    expect(page.entries?.[0]?.ID).toBe('e1')
+    expect(calls[0]?.input).toBe('/billing/ledger?entry_type=income&limit=20&offset=0')
+  })
+
   test('AbortSignal 透传；baseUrl 拼接端点', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, { Entries: [], Total: 0, Page: 0, PageSize: 0 }),

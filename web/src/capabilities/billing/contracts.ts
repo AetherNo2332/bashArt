@@ -225,3 +225,28 @@ export interface ResolveBatchResult {
   Failed: number
   Skipped: number
 }
+
+// ---------------------------------------------------------------------------
+// 本人读面 DTO（`/billing/account`、`/billing/ledger`；调用者来自会话，不传 user_id）
+// ---------------------------------------------------------------------------
+
+/** 本人账户余额快照（后端 `api.Account`；金额单位微积分，前端不换算）。 */
+export interface WalletAccount {
+  UserID: string
+  AvailableMicrocredits: number | string
+  ReservedMicrocredits: number | string
+  Version: number
+}
+
+/** 本人账本流水查询（`limit` / `offset`；wire query key 为 snake_case）。 */
+export interface SelfLedgerQuery {
+  entry_type?: string
+  limit?: number
+  offset?: number
+}
+
+/** 一页本人账本流水（后端 `/billing/ledger` 信封 `{ entries, total }`，key 为小写）。 */
+export interface SelfLedgerPage {
+  entries: LedgerEntry[] | null
+  total: number
+}
