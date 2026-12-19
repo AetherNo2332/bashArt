@@ -49,6 +49,30 @@
 | GET/POST | `/admin/audit` | admin | 审计读取/追加（actor 由 session 覆盖） |
 | GET/PUT | `/admin/settings`、`/admin/settings/{key}` | admin | 策略设置读/写（PUT body 为原始 JSON 值） |
 | GET/POST/DELETE | `/assets/**` | self（`/assets/admin/**` 为 admin） | quota、upload/chunk、resolve、delete、catalog、admin quota/grant/sweeps；详见 §6 |
+| GET | `/features` | 无 | 公开可用性布尔开关投影（policysettings 公开读轴） |
+| GET | `/public/appearance` | 无 | 公开站点外观投影（品牌/登录媒体/SEO/页尾/ICP；不含内部字段） |
+| GET | `/public/welcome` | 无 | 欢迎页开关投影 `{welcome_enabled: boolean}`，缺行/畸形 fail-closed false |
+| GET/PATCH | `/admin/settings/email` | admin | SMTP 配置读/写（密码不回显） |
+| POST | `/admin/settings/email/test` | admin | 发送测试邮件（限流 10 次/10 分钟，进程内） |
+| GET | `/admin/email-logs` | admin | 投递日志分页/筛选/统计 |
+| POST | `/assets/admin/storage/test` | admin | 存储平台连接自检（local/s3 驱动能力往返） |
+| GET | `/assets/admin/resources/{id}/file` | admin | 跨用户取资源字节（octet-stream / inline） |
+| GET | `/admin/channels`、`/admin/channel-models/snapshot`、`/admin/channel-health` | admin | 渠道聚合列表/模型快照/健康汇总 |
+| PUT | `/admin/channels/reorder`、`/admin/channel-models/reorder` | admin | 渠道/模型排序（id 集合不匹配 409） |
+| POST | `/admin/channels/{id}/upstream-fetch`、`/upstream-import` | admin | 上游候选拉取 / 勾选导入 |
+| POST | `/admin/channel-models/{id}/toggle`、`/probe` | admin | 模型启停；探测（出站未接时 503） |
+| GET | `/admin/logical-models` | admin | 后台模型投影读面（活跃模型窄视图） |
+| GET | `/admin/user-groups` | admin | 用户分组读轴 |
+| GET | `/admin/api-logs`、`/admin/api-logs/stats`、`/admin/api-logs/export.csv`、`/admin/api-logs/{id}` | admin | 调用日志列表/统计/CSV 导出/详情 |
+| GET/POST | `/admin/users`；`GET/PATCH/POST` `/admin/users/{id}`[`/disable`]；`POST /admin/users/bulk-disable` | admin | 用户目录列表/详情/新建/更新/停用/批量停用 |
+| GET | `/billing/admin/orders`、`/billing/admin/redeem-codes/{id}` | admin | 订单 admin 读 / 单码读 |
+| POST | `/billing/admin/redeem-batches/{id}/disable`、`/billing/admin/redeem-codes/{id}/disable`、`/billing/admin/orders/resolve-batch` | admin | 批次/单码禁用；批量核对 |
+| GET | `/payment/admin/orders/export`、`/runs/export`、`/items/export?run_id=&result=` | admin | 订单/批次/明细三条 CSV 导出（10000 上限） |
+| GET | `/affiliate/overview`、`/affiliate/invitees`、`/affiliate/commissions` | self | 本人概览/邀请人/返佣读面（调用者来自会话） |
+| GET | `/announcements`、`/announcements/read` | self（登录） | 公告列表 / 标记已读 |
+| GET | `/banner-announcements` | 无 | 公开常驻横幅列表 |
+| GET/POST | `/admin/announcements`；`PATCH`/`POST` `/admin/announcements/{id}`[`/close`] | admin | 公告列表/新建/编辑/关闭 |
+| GET/POST | `/admin/banner-announcements`；`PUT`/`DELETE` `/admin/banner-announcements/{id}` | admin | 横幅列表/新建/编辑/删除 |
 
 ## 3. Billing
 
@@ -120,6 +144,60 @@ Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,aut
 - **GET `/admin/settings?key=...`** 或 `GET /admin/settings/{key}` — 读取一条 setting（返回内容带 `revision`）；**PUT `/admin/settings/{key}?expected_revision=N`** — body 为原始 JSON 值。`expected_revision` 省略/0 表示**仅新建**（行已存在则 409 `policysettings.conflict`），`>0` 表示**仅在当前 revision 相等时更新**（0 行→409）；200 `{"status":"stored","key":"...","revision":N}`。未知 key/非法类型 400，修改需要 live admin。
 - `/admin/settings` 的目录（启动时 seed，只插入缺行、不覆盖管理员值）：`auto_refund_enabled=false`、`email_domain_whitelist=[]`、`allow_user_s3=false`、`sms_email_registration=false`、`workbench.enabled=false`；另有 `storage.system` 与 `storage.setting.<id>` 前缀族（**不 seed**，只在管理员写后存在）。`email_domain_whitelist=[]` 表示不限制；**缺 key 或非法值会让邮箱策略失败关闭（503 identity.unavailable）**。`Get` 读已 seed 的键应有 revision ≥1；首次 PUT 需带当前 revision（或 0 建新键）。
 - W5 追加的 S2 key（经构造期 `Deps.Keys` 注入，不改变内置 7 条）：`workbench.image.enabled=false`、`workbench.video.enabled=false`（bool）；`task.max_concurrency=8`（int，1..999）；`task.execution_timeout_seconds`（int，≥1，**无 default、不 seed**，由消费方按需设置）。这些 key 同样走 `expected_revision`/revision CAS 和审计。
+
+### 5.1 2026-12-19 admin-settings-gap 批次新增端点
+
+> 鉴权口径：`admin` 路由取当前 live admin session（actor 不来自请求体）；`self` 路由调用者来自会话；`无` 为公开只读。错误响应形状沿用 §1；写操作返回分类化结果（成功/不可用/失败），不解析字符串。
+
+**policysettings 公开读轴**
+
+- `GET /features` —— 无鉴权；投影公开安全布尔开关（15 个可用性布尔），无 actor/时间戳/密钥；坏行 fail-closed。非 GET 405。
+- `GET /public/appearance` —— 公开站点外观投影；字段为品牌标识（`brand_name/brand_slug`）、登录媒体（`login_title/login_description/login_video/login_poster`）、SEO（`seo_title/seo_description`）、页尾（`footer_copyright`、`purchase_link`）；缺行返空外观，畸形行 `ErrInvalidValue`。
+- `GET /public/welcome` —— 返回 `{"welcome_enabled": boolean}`；缺行/畸形 fail-closed `false`，store 错误上抛。
+
+**mail（`/admin/settings/email`、`/admin/email-logs`）**
+
+- `GET /admin/settings/email` —— 配置脱敏投影（密码不回显）；`PATCH` 合并写（空密码保留凭证；启用态校验 host/端口/发件邮箱，用户名密码成对），body 上限 16KB。
+- `POST /admin/settings/email/test` —— body `{"recipient": "..."}`；经当前已装配 transport 投递并写日志；缺 transport 503；测试信限流 10 次/10 分钟（进程内 map）。
+- `GET /admin/email-logs` —— query `keyword`（to_address/subject/user_id）、`purpose`、`status`、`from`、`to`、`page`、`page_size`（分页 clamp 1..100）；返回日志页 + 24h 计数统计。
+
+**assets admin 自检/预览**
+
+- `POST /assets/admin/storage/test` —— 驱动能力往返自检（local/s3 `Verify`）；返回自检结果；配置不一致 fail-closed。
+- `GET /assets/admin/resources/{id}/file` —— 跨用户取资源字节；`octet-stream`/`inline`；缺失/他人按 404/403 口径。
+
+**channeladmin / logicalmodel 管理面**
+
+- `GET /admin/channels` —— 渠道聚合列表（含最近失败/健康快照）。
+- `GET /admin/channel-models/snapshot` —— 跨渠道模型快照；`GET /admin/channel-health` —— 读时健康聚合（24h/7d 计数，无轮询）。
+- `PUT /admin/channels/reorder`、`PUT /admin/channel-models/reorder` —— body 为 id 有序集合；id 集合不匹配 `ErrConflict`（409），不做部分重排。
+- `POST /admin/channels/{id}/upstream-fetch` —— 拉取上游候选模型；`POST /admin/channels/{id}/upstream-import` —— body 勾选候选键集合导入；上游出站未接 503。
+- `POST /admin/channel-models/{id}/toggle` —— body `{"enabled": bool}`；`POST /admin/channel-models/{id}/probe` —— 探测；`UpstreamProbe` 未接时 `ErrOutboundUnavailable`（503）。
+- `GET /admin/logical-models` —— 后台模型投影（活跃模型窄视图，不含归档行/原始 revision 载荷）。
+- `GET /admin/user-groups` —— 分组读轴。
+
+**调用日志（`/admin/api-logs`）**
+
+- `GET /admin/api-logs` —— 列表（筛选/分页）；`GET /admin/api-logs/stats` —— 窗口内按状态分组统计；`GET /admin/api-logs/export.csv` —— CSV 导出；`GET /admin/api-logs/{id}` —— 详情。写链路 best-effort 同步记录（不阻断执行、不轮询、不重试）。
+
+**identity 管理目录（`/admin/users`）**
+
+- `GET /admin/users` —— query `search`、`role`、`status`、`group`、`page`、`page_size`（默认 20、上限 100）；`POST /admin/users` —— 新建（密码 `passwords.Hash`；角色/状态白名单；admin 动作写 audit 台账）。
+- `GET /admin/users/{id}` —— 详情；`PATCH/PUT /admin/users/{id}` —— 更新；`POST /admin/users/{id}/disable` —— 停用；`POST /admin/users/bulk-disable` —— body 批量停用；管理员自检（禁改/停自己）。
+
+**billing / payment / affiliate**
+
+- `GET /billing/admin/orders` —— 订单 admin 读（`OrderQuery` 筛选）；`GET /billing/admin/redeem-codes/{id}` —— 单码读。
+- `POST /billing/admin/redeem-batches/{id}/disable`、`POST /billing/admin/redeem-codes/{id}/disable` —— 批次/单码禁用（已兑换/已禁用零命中；审计与状态变更同事务）；`POST /billing/admin/orders/resolve-batch` —— 批量核对。
+- `GET /payment/admin/orders/export`、`GET /payment/admin/runs/export`、`GET /payment/admin/items/export?run_id=&result=` —— 三条 CSV 导出；受 `MaxExportRows=10000` 上限约束；CSV 字段防公式注入。既有 `GET /payment/admin/reconciliations/export?day=` 保留。
+- `GET /affiliate/overview`、`GET /affiliate/invitees`、`GET /affiliate/commissions` —— 本人概览/邀请人/返佣；调用者来自会话，不传 `user_id`。
+
+**announcements（公告 / 横幅）**
+
+- `GET /announcements` —— 登录用户公告列表；`POST /announcements/read` —— 标记已读。
+- `GET /banner-announcements` —— 公开常驻横幅列表。
+- `GET/POST /admin/announcements` —— 公告列表/新建；`PATCH /admin/announcements/{id}` —— 编辑；`POST /admin/announcements/{id}/close` —— 关闭（记录 `closed_at`，后台记录保留）。
+- `GET/POST /admin/banner-announcements` —— 横幅列表/新建；`PUT /admin/banner-announcements/{id}` —— 编辑；`DELETE /admin/banner-announcements/{id}` —— 删除。
 
 ## 6. Assets HTTP
 

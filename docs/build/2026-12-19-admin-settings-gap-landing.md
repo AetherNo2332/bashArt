@@ -218,3 +218,24 @@
 - `docs/build/recon/2026-12-19-admin-settings-gap/08-policy-runtime-ops.md`
 - `docs/build/recon/2026-12-19-admin-settings-gap/09-skills-tools-extensions.md`
 - `docs/build/recon/2026-12-19-admin-settings-gap/10-analytics-logs-feedback.md`
+
+---
+
+## 8. 开发落地（2026-12-19，集成于 `feat/canvas-greenfield-capability-wiring`）
+
+8 个并行 lane 已合并进主分支，集成收口报告（每 lane 状态/合并提交/改动摘要/测试证据/遗留债务/共享文件冲突处理/未做项）见：
+
+- `docs/build/impl/2026-12-19-admin-settings-gap/README.md`
+- 各 lane 原始报告与共同简报同目录：`policy-runtime.md`、`mail.md`、`storage.md`、`channels-models.md`、`logs-feedback.md`、`identity-access.md`、`payment-billing.md`、`appearance-announcements.md`、`_common-brief.md`
+
+**本轮已收口（P0/P1 范围内）**：policy-runtime 五复合键目录/校验/公开 `/features`；mail SMTP 配置读写/测试信/日志读轴；storage 自检/资源预览/双源校验与资源面板；channels-models 渠道聚合/健康/启停/排序/上游拉取导入与模型投影；logs-feedback 调用日志写链路落库与管理读面/统计/CSV；identity-access 访问键/用户目录分组/审计筛选与登录事件/account 写面；payment-billing 兑换码禁用/订单读/批量核对/三条 CSV/affiliate 读面/钱包抽屉；appearance-announcements 站点外观/欢迎开关/公告横幅管理与公开读轴。
+
+**验收证据（集成后实跑）**：`go build ./...` 0 错；`go run ./scripts/arch --quiet` 0 findings；域级窄测与 `assembly/...`、`migrations/...` 全部 `ok`；前端 `i18n:check`（2504 keys × 2 locales）、`typecheck`、`lint`、窄测 190 pass / 0 fail、`build` 通过。明细见集成报告 §2。
+
+**仍开债务（未关闭）**：
+
+- **PG 实库未验证**：本机 `BASHART_TEST_PG_DSN` 未设置，所有 SQL/store/迁移仅 SQLite 实库覆盖；`pg_live` 用例可编译未跑，需在带 PG DSN 环境回归。
+- 各 lane 域级细项债务见集成报告 §3 与对应 lane 报告（存储 S-01~S-08、mail D1~D8、channels D1~D6、logs DEBT-FB/DIAG/ANALYTICS/RECOVERY/MEDIA/FILTER/PG、identity D-IA-01/03~10、payment 4.1~4.5、appearance D1~D7）。
+- 范围排除/后置：agent/skill 与提示词/记忆、ARK 私域素材、灵感上新、analytics 大看板/diagnostics/feedback/失败恢复、providercatalog 向导/模拟/报价、运维面（system-update/performance/RunningHub）、用户自带 OSS 与容量账本、兑换码批次新建与商品目录管理、分组编辑器与详情跨域子页签、公告素材选择器与分段样式。
+
+**基线既有失败（非本轮引入，归属对应 owner）**：`cmd/export-agent-tool-schema` 生成物 stale、`modules/canvas/node` 声明生成物过期；`assembly/pg_live_notify_retry_test.go` 的 `pg_live` 编译缺口（payment/assembly）。
