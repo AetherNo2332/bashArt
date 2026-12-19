@@ -17,41 +17,9 @@ import (
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
 	agentcontextapi "bashart/backend/foundation/turncontext"
-	critiqueapi "bashart/backend/modules/critique/api"
-	critiqueagent "bashart/backend/modules/critique/surface/agent"
 	dramaapi "bashart/backend/modules/drama/api"
 	dramaagent "bashart/backend/modules/drama/surface/agent"
 )
-
-// agentWorkerFakeCritiqueService satisfies the Critique agent tool/context
-// provider seam with empty results. Catalog/profile profile tests only need
-// the real provider declarations, not domain data.
-type agentWorkerFakeCritiqueService struct{}
-
-func (agentWorkerFakeCritiqueService) GetReview(context.Context, critiqueapi.Caller, string) (critiqueapi.ReviewView, error) {
-	return critiqueapi.ReviewView{}, nil
-}
-func (agentWorkerFakeCritiqueService) StartReview(context.Context, critiqueapi.Caller, critiqueapi.StartReviewRequest) (critiqueapi.ReviewView, error) {
-	return critiqueapi.ReviewView{}, nil
-}
-func (agentWorkerFakeCritiqueService) CancelReview(context.Context, critiqueapi.Caller, string) (critiqueapi.ReviewView, error) {
-	return critiqueapi.ReviewView{}, nil
-}
-func (agentWorkerFakeCritiqueService) RetryReview(context.Context, critiqueapi.Caller, string) (critiqueapi.ReviewView, error) {
-	return critiqueapi.ReviewView{}, nil
-}
-func (agentWorkerFakeCritiqueService) Rereview(context.Context, critiqueapi.Caller, string, string) (critiqueapi.ReviewView, error) {
-	return critiqueapi.ReviewView{}, nil
-}
-func (agentWorkerFakeCritiqueService) ListReviews(context.Context, critiqueapi.Caller, critiqueapi.SourceRef) ([]critiqueapi.ReviewJob, error) {
-	return nil, nil
-}
-func (agentWorkerFakeCritiqueService) GetReport(context.Context, critiqueapi.Caller, string) (critiqueapi.ReportView, error) {
-	return critiqueapi.ReportView{}, nil
-}
-func (agentWorkerFakeCritiqueService) ListReports(context.Context, critiqueapi.Caller, critiqueapi.SourceRef) ([]critiqueapi.ReportView, error) {
-	return nil, nil
-}
 
 type agentWorkerFakeDramaReader struct{}
 
@@ -65,20 +33,15 @@ func (agentWorkerFakeDramaReader) EpisodeContext(context.Context, dramaapi.Calle
 	return dramaapi.EpisodeContext{}, nil
 }
 
-// agentWorkerRealCatalog builds the 12-tool catalog from the real Critique and
-// Drama agent providers (8 Critique + 4 Drama), independent of the offline
-// export helper and of the old Go agent files.
+// agentWorkerRealCatalog builds the 4-tool catalog from the real Drama agent
+// provider, independent of the offline export helper.
 func agentWorkerRealCatalog(t *testing.T) *route.T {
 	t.Helper()
-	critiqueProvider, err := critiqueagent.New(agentWorkerFakeCritiqueService{})
-	if err != nil {
-		t.Fatalf("critique agent provider: %v", err)
-	}
 	dramaProvider, err := dramaagent.New(dramaagent.Deps{Reader: agentWorkerFakeDramaReader{}})
 	if err != nil {
 		t.Fatalf("drama agent provider: %v", err)
 	}
-	catalog, err := route.New(route.Deps{Providers: []toolapi.Provider{critiqueProvider, dramaProvider}})
+	catalog, err := route.New(route.Deps{Providers: []toolapi.Provider{dramaProvider}})
 	if err != nil {
 		t.Fatalf("route.New: %v", err)
 	}
@@ -155,8 +118,8 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 	if err := json.Unmarshal(offlineBody, &offline); err != nil {
 		t.Fatalf("decode offline schema: %v", err)
 	}
-	if len(offline.Tools) != 12 {
-		t.Fatalf("offline schema tools = %d, want 12", len(offline.Tools))
+	if len(offline.Tools) != 4 {
+		t.Fatalf("offline schema tools = %d, want 4", len(offline.Tools))
 	}
 	offlineByName := map[string]int{}
 	for i, tool := range offline.Tools {
@@ -167,8 +130,8 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 	}
 
 	catalog := agentWorkerRealCatalog(t)
-	if got := len(catalog.Catalog()); got != 12 {
-		t.Fatalf("live catalog size = %d, want 12", got)
+	if got := len(catalog.Catalog()); got != 4 {
+		t.Fatalf("live catalog size = %d, want 4", got)
 	}
 	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{catalog: catalog})
 
@@ -226,60 +189,29 @@ func TestAgentWorkerProfile_ToolCatalogParityWithOfflineSchema(t *testing.T) {
 		return wire
 	}
 
-	critiqueNames := []string{
-		"critique.report.read", "critique.report.suggestions", "critique.review.cancel", "critique.review.context",
-		"critique.review.rereview", "critique.review.retry", "critique.review.start", "critique.review.status",
-	}
 	dramaNames := []string{"drama.episode.list", "drama.episode.read", "drama.shot.list", "drama.work.list"}
-	allNames := append(append([]string{}, critiqueNames...), dramaNames...)
-	sort.Strings(allNames)
-	sort.Strings(critiqueNames)
+	sort.Strings(dramaNames)
 
-	t.Run("asset_scope_is_exactly_the_eight_critique_tools", func(t *testing.T) {
-		wire := checkTools(t, "asset", critiqueNames)
+	t.Run("asset_scope_discloses_no_drama_tools", func(t *testing.T) {
+		checkTools(t, "asset", nil)
+	})
+	t.Run("drama_scope_is_exactly_all_four_tools", func(t *testing.T) {
+		wire := checkTools(t, "drama", dramaNames)
 		for _, tool := range wire.Tools {
-			// Cross-scope critique tools are reported as scoped to the
-			// requested effective scope (the B02 asset example shape).
-			if !reflect.DeepEqual(tool.Scopes, []string{"asset"}) {
-				t.Fatalf("cross-scope critique tool %s scopes = %v, want [asset]", tool.Name, tool.Scopes)
-			}
-		}
-		// No Drama tool is ever disclosed under asset scope.
-		for _, tool := range wire.Tools {
-			if tool.Name[:5] == "drama" {
-				t.Fatalf("asset profile disclosed drama tool %s", tool.Name)
+			if !reflect.DeepEqual(tool.Scopes, []string{"drama", "drama_episode"}) {
+				t.Fatalf("drama tool %s scopes = %v", tool.Name, tool.Scopes)
 			}
 		}
 	})
-	t.Run("drama_scope_is_exactly_all_twelve_tools", func(t *testing.T) {
-		wire := checkTools(t, "drama", allNames)
+	t.Run("drama_episode_scope_is_exactly_all_four_tools", func(t *testing.T) {
+		wire := checkTools(t, "drama_episode", dramaNames)
 		for _, tool := range wire.Tools {
-			if len(tool.Name) >= 6 && tool.Name[:6] == "drama." {
-				if !reflect.DeepEqual(tool.Scopes, []string{"drama", "drama_episode"}) {
-					t.Fatalf("drama tool %s scopes = %v", tool.Name, tool.Scopes)
-				}
-				continue
-			}
-			if !reflect.DeepEqual(tool.Scopes, []string{"drama"}) {
-				t.Fatalf("cross-scope critique tool %s scopes in drama profile = %v, want [drama]", tool.Name, tool.Scopes)
+			if !reflect.DeepEqual(tool.Scopes, []string{"drama", "drama_episode"}) {
+				t.Fatalf("drama tool %s scopes = %v", tool.Name, tool.Scopes)
 			}
 		}
 	})
-	t.Run("drama_episode_scope_is_exactly_all_twelve_tools", func(t *testing.T) {
-		wire := checkTools(t, "drama_episode", allNames)
-		for _, tool := range wire.Tools {
-			if len(tool.Name) >= 6 && tool.Name[:6] == "drama." {
-				if !reflect.DeepEqual(tool.Scopes, []string{"drama", "drama_episode"}) {
-					t.Fatalf("drama tool %s scopes = %v", tool.Name, tool.Scopes)
-				}
-				continue
-			}
-			if !reflect.DeepEqual(tool.Scopes, []string{"drama_episode"}) {
-				t.Fatalf("cross-scope critique tool %s scopes in drama_episode profile = %v, want [drama_episode]", tool.Name, tool.Scopes)
-			}
-		}
-	})
-	t.Run("profile_is_deterministic_and_has_only_the_twelve_registered_tools", func(t *testing.T) {
+	t.Run("profile_is_deterministic_and_has_only_the_four_registered_tools", func(t *testing.T) {
 		firstBody := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
 			map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "drama", "id": "work-1"}})
 		secondBody := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),

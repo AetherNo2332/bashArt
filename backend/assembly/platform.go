@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	assetsstore "bashart/backend/capability/assets/store"
 	"bashart/backend/capability/task/delivery"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/toolapi"
@@ -16,10 +15,6 @@ import (
 	turncontext "bashart/backend/foundation/turncontext"
 	canvasapi "bashart/backend/modules/canvas/api"
 	canvashttp "bashart/backend/modules/canvas/surface/http"
-	"bashart/backend/modules/critique"
-	critiqueapi "bashart/backend/modules/critique/api"
-	critiquestore "bashart/backend/modules/critique/store"
-	critiquehttp "bashart/backend/modules/critique/surface/http"
 	"bashart/backend/modules/drama"
 	dramaapi "bashart/backend/modules/drama/api"
 	dramastore "bashart/backend/modules/drama/store"
@@ -35,8 +30,7 @@ import (
 // database, identity, assets, billing, policy and HTTP mux without a second
 // runtime or a Host object.
 type PlatformDeps struct {
-	Workbench     WorkbenchDeps
-	CritiqueModel string
+	Workbench WorkbenchDeps
 	// DramaModels optionally pins a logical model per generation capability
 	// (text/image/video). Missing capabilities use the first enabled catalog
 	// model in deterministic order; an explicit TaskSubmission model still wins.
@@ -52,9 +46,8 @@ type PlatformDeps struct {
 // Workbench so callers keep using Routes/Worker/Slice1/Maintenance unchanged.
 type Platform struct {
 	*Workbench
-	Project  *project.Module
-	Critique *critique.Module
-	Drama    *drama.Module
+	Project *project.Module
+	Drama   *drama.Module
 
 	extraWorkers     []*WorkerRuntime
 	taskSinks        *delivery.Router
@@ -63,8 +56,8 @@ type Platform struct {
 	toolCatalog      *route.T
 }
 
-// BuildPlatform constructs the local M1 entry: Workbench plus Project,
-// Critique and Drama, their production ports, and the surface routes. Agent
+// BuildPlatform constructs the local M1 entry: Workbench plus Project and
+// Drama, their production ports, and the surface routes. Agent
 // wiring is owned by S4's assembly/agent*.go and attaches to this same graph.
 func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	if deps.Workbench.TaskSinks == nil {
@@ -100,15 +93,6 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	}
 	slice1 := wb.Slice1
 
-	// The assets store is also the read-only version catalog for the Critique
-	// adapter. This separate stateless handle touches only assets' owned rows.
-	assetVersions, err := assetsstore.New(assetsstore.Deps{
-		DB: assetsstore.WrapSQL(db), Dialect: assetsstore.Dialect(dialect), Now: now,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("platform: assets catalog reader: %w", err)
-	}
-
 	projectSQL, err := projectstore.New(projectstore.Deps{
 		DB: projectstore.WrapSQL(db), Dialect: projectstore.Dialect(dialect),
 	})
@@ -131,35 +115,6 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform: project HTTP: %w", err)
-	}
-
-	critiqueSQL, err := critiquestore.New(critiquestore.Deps{
-		DB: critiquestore.WrapSQL(db), Dialect: critiquestore.Dialect(dialect), Now: now,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("platform: critique store: %w", err)
-	}
-	critiqueModule, err := critique.New(critiqueapi.Deps{
-		Store:      critiqueSQL,
-		Source:     &platformCritiqueSource{assets: slice1.Assets, versions: assetVersions},
-		Authorizer: &platformCritiqueAuthorizer{identity: slice1.Identity},
-		Steps: &platformCritiqueStepTasks{
-			identity: slice1.Identity, tasks: wb.Task, assets: slice1.Assets,
-			versions: assetVersions, models: wb.LogicalModel, preferredModel: deps.CritiqueModel,
-		},
-		Now: now, NewID: newID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("platform: critique: %w", err)
-	}
-	if err := critiqueModule.EnsureDefaultRubric(context.Background()); err != nil {
-		return nil, fmt.Errorf("platform: critique rubric seed: %w", err)
-	}
-	critiqueHandler, err := critiquehttp.New(critiquehttp.Deps{
-		Service: critiqueModule, Principal: critiquePrincipalResolver(slice1.Identity),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("platform: critique HTTP: %w", err)
 	}
 
 	dramaSQL, err := dramastore.New(dramastore.Deps{
@@ -206,7 +161,6 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	wb.Routes.Handle("/api/projects", projectHandler)
 	wb.Routes.Handle("/api/projects/", projectHandler)
 	wb.Routes.Handle("/api/admin/projects/summary", projectHandler)
-	wb.Routes.Handle("/api/critique/", critiqueHandler)
 	wb.Routes.Handle("/api/drama/", dramaHandler)
 
 	// Canvas submission reaches the task control plane from the canvas HTTP
@@ -230,18 +184,13 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 		return nil, fmt.Errorf("platform: register canvas task sink: %w", err)
 	}
 
-	if err := taskSinks.Register("critique", &platformCritiqueDeliverySink{
-		identity: slice1.Identity, critique: critiqueModule,
-	}); err != nil {
-		return nil, fmt.Errorf("platform: register critique task sink: %w", err)
-	}
 	if err := taskSinks.Register("drama", &platformDramaDeliverySink{
 		identity: slice1.Identity, drama: dramaModule,
 	}); err != nil {
 		return nil, fmt.Errorf("platform: register drama task sink: %w", err)
 	}
 	p := &Platform{
-		Workbench: wb, Project: projectModule, Critique: critiqueModule, Drama: dramaModule,
+		Workbench: wb, Project: projectModule, Drama: dramaModule,
 		taskSinks: taskSinks,
 	}
 	if err := wirePlatformAgentProviders(p); err != nil {
@@ -250,7 +199,6 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	if wb.Worker != nil {
 		p.extraWorkers = []*WorkerRuntime{
 			newConsumerWorker(wb.Worker, "canvas", wb.Worker.workerID+"-canvas"),
-			newConsumerWorker(wb.Worker, "critique", wb.Worker.workerID+"-critique"),
 			newConsumerWorker(wb.Worker, "drama", wb.Worker.workerID+"-drama"),
 		}
 	}
@@ -259,7 +207,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 
 // RegisterTaskSink adds another explicitly assembled consumer to the durable
 // Task delivery router. BuildPlatform itself registers only the production
-// consumers it owns: workbench, critique and drama. There is no implicit
+// consumers it owns: workbench, canvas and drama. There is no implicit
 // "agent" registration here: Agent control leases are claimed through the
 // scoped Task control plane and do not use a result sink unless a caller
 // explicitly registers one. The shared *delivery.Router is the same instance
@@ -286,7 +234,7 @@ func newConsumerWorker(base *WorkerRuntime, consumerKind, workerID string) *Work
 	}
 }
 
-// RunAdditionalWorkers runs the non-Workbench consumer workers for Critique
+// RunAdditionalWorkers runs the non-Workbench consumer workers for Canvas
 // and Drama. Refund scanning stays with the primary Workbench worker's Run.
 func (p *Platform) RunAdditionalWorkers(ctx context.Context, idle time.Duration) {
 	if idle <= 0 {

@@ -128,7 +128,7 @@ func run() error {
 				},
 				Identity: assembly.IdentityDeps{
 					Providers:         providers,
-					Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings,workbench,project,critique,drama,agent,canvas")),
+					Scopes:            splitList(valueOr(os.Getenv("BASHART_AUTHZ_SCOPES"), "user,asset,audit,settings,workbench,project,drama,agent,canvas")),
 					GrantKeys:         grantKeys("BASHART_GRANT_KEYS"),
 					AcceptedGrantKeys: grantKeys("BASHART_ACCEPTED_GRANT_KEYS"),
 					Outbound:          outboundClient,

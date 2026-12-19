@@ -17,8 +17,6 @@ import type drama_zhCN from '@/features/drama/messages/zh-CN'
 import type drama_enUS from '@/features/drama/messages/en-US'
 import type ecommerce_zhCN from '@/features/ecommerce/messages/zh-CN'
 import type ecommerce_enUS from '@/features/ecommerce/messages/en-US'
-import type shortplay_zhCN from '@/features/shortplay/messages/zh-CN'
-import type shortplay_enUS from '@/features/shortplay/messages/en-US'
 import type skills_zhCN from '@/features/skills/messages/zh-CN'
 import type skills_enUS from '@/features/skills/messages/en-US'
 import type tasks_zhCN from '@/features/tasks/messages/zh-CN'
@@ -31,15 +29,15 @@ import type auth_zhCN from '@/app/auth-scene/messages/zh-CN'
 import type auth_enUS from '@/app/auth-scene/messages/en-US'
 
 /** 全应用唯一的 key 联合类型（源语言推导）。 */
-export type MessageKey = keyof (typeof account_zhCN & typeof admin_zhCN & typeof agent_zhCN & typeof assets_zhCN & typeof canvas_zhCN & typeof creation_zhCN & typeof drama_zhCN & typeof ecommerce_zhCN & typeof shortplay_zhCN & typeof skills_zhCN & typeof tasks_zhCN & typeof workbench_zhCN & typeof app_zhCN & typeof auth_zhCN)
+export type MessageKey = keyof (typeof account_zhCN & typeof admin_zhCN & typeof agent_zhCN & typeof assets_zhCN & typeof canvas_zhCN & typeof creation_zhCN & typeof drama_zhCN & typeof ecommerce_zhCN & typeof skills_zhCN & typeof tasks_zhCN & typeof workbench_zhCN & typeof app_zhCN & typeof auth_zhCN)
 
 /** 一份完整语言表的形状。 */
 export type Messages = Record<MessageKey, string>
 
 /** 文案域（源名 = key 前缀）：首屏只加载当前路由域，其余域随路由按需加载。 */
-export type LocaleArea = 'account' | 'admin' | 'agent' | 'assets' | 'canvas' | 'creation' | 'drama' | 'ecommerce' | 'shortplay' | 'skills' | 'tasks' | 'workbench' | 'app' | 'auth'
+export type LocaleArea = 'account' | 'admin' | 'agent' | 'assets' | 'canvas' | 'creation' | 'drama' | 'ecommerce' | 'skills' | 'tasks' | 'workbench' | 'app' | 'auth'
 
-export const LOCALE_AREAS: readonly LocaleArea[] = ['account', 'admin', 'agent', 'assets', 'canvas', 'creation', 'drama', 'ecommerce', 'shortplay', 'skills', 'tasks', 'workbench', 'app', 'auth']
+export const LOCALE_AREAS: readonly LocaleArea[] = ['account', 'admin', 'agent', 'assets', 'canvas', 'creation', 'drama', 'ecommerce', 'skills', 'tasks', 'workbench', 'app', 'auth']
 
 /**
  * 语言 → 文案域 → 该域的 chunk 加载器（构建期生成，运行期只加载当前语言）。
@@ -55,7 +53,6 @@ export const localeChunks: Record<Locale, Record<LocaleArea, () => Promise<{ def
     'creation': () => import('@/features/creation/messages/zh-CN'),
     'drama': () => import('@/features/drama/messages/zh-CN'),
     'ecommerce': () => import('@/features/ecommerce/messages/zh-CN'),
-    'shortplay': () => import('@/features/shortplay/messages/zh-CN'),
     'skills': () => import('@/features/skills/messages/zh-CN'),
     'tasks': () => import('@/features/tasks/messages/zh-CN'),
     'workbench': () => import('@/features/workbench/messages/zh-CN'),
@@ -71,7 +68,6 @@ export const localeChunks: Record<Locale, Record<LocaleArea, () => Promise<{ def
     'creation': () => import('@/features/creation/messages/en-US'),
     'drama': () => import('@/features/drama/messages/en-US'),
     'ecommerce': () => import('@/features/ecommerce/messages/en-US'),
-    'shortplay': () => import('@/features/shortplay/messages/en-US'),
     'skills': () => import('@/features/skills/messages/en-US'),
     'tasks': () => import('@/features/tasks/messages/en-US'),
     'workbench': () => import('@/features/workbench/messages/en-US'),
@@ -1923,78 +1919,6 @@ export const MESSAGE_KEYS = [
   'ecommerce.summary.ratio',
   'ecommerce.summary.references',
   'ecommerce.summary.scene',
-  'shortplay.common.back',
-  'shortplay.common.cancel',
-  'shortplay.common.close',
-  'shortplay.common.confirm',
-  'shortplay.common.retry',
-  'shortplay.create.addEpisode',
-  'shortplay.create.aspectLabel',
-  'shortplay.create.episodeIndex',
-  'shortplay.create.episodeTitlePlaceholder',
-  'shortplay.create.episodesLabel',
-  'shortplay.create.languageLabel',
-  'shortplay.create.nameLabel',
-  'shortplay.create.namePlaceholder',
-  'shortplay.create.removeEpisode',
-  'shortplay.create.scriptCount',
-  'shortplay.create.scriptOverLimit',
-  'shortplay.create.scriptPlaceholder',
-  'shortplay.create.styleLabel',
-  'shortplay.create.submit',
-  'shortplay.create.submitDisabledHint',
-  'shortplay.create.submitting',
-  'shortplay.create.subtitle',
-  'shortplay.create.title',
-  'shortplay.create.vocabUnavailable',
-  'shortplay.detail.asset.emptyTitle',
-  'shortplay.detail.asset.extract',
-  'shortplay.detail.asset.group.character',
-  'shortplay.detail.asset.group.prop',
-  'shortplay.detail.asset.group.scene',
-  'shortplay.detail.asset.lock',
-  'shortplay.detail.asset.requestAudio',
-  'shortplay.detail.asset.requestImage',
-  'shortplay.detail.asset.retry',
-  'shortplay.detail.asset.status.cancelled',
-  'shortplay.detail.asset.status.failed',
-  'shortplay.detail.asset.status.queued',
-  'shortplay.detail.asset.status.running',
-  'shortplay.detail.asset.status.succeeded',
-  'shortplay.detail.asset.unlock',
-  'shortplay.detail.episodeAssetCount',
-  'shortplay.detail.episodeEmptyTitle',
-  'shortplay.detail.episodeIndex',
-  'shortplay.detail.episodeWordCount',
-  'shortplay.detail.noScript',
-  'shortplay.detail.openCanvas',
-  'shortplay.detail.openCanvasGap',
-  'shortplay.detail.settings.aspectLabel',
-  'shortplay.detail.settings.gapNotice',
-  'shortplay.detail.settings.languageLabel',
-  'shortplay.detail.settings.modelSlot',
-  'shortplay.detail.settings.modelSlotUnavailable',
-  'shortplay.detail.settings.modelSlotsLabel',
-  'shortplay.detail.settings.referenceSchemeLabel',
-  'shortplay.detail.settings.reset',
-  'shortplay.detail.settings.save',
-  'shortplay.detail.settings.styleLabel',
-  'shortplay.detail.tab.assets',
-  'shortplay.detail.tab.episodes',
-  'shortplay.detail.tab.settings',
-  'shortplay.gap.generationUnavailable',
-  'shortplay.list.deleteBody',
-  'shortplay.list.deleteConfirm',
-  'shortplay.list.deleteTitle',
-  'shortplay.list.emptyHint',
-  'shortplay.list.emptyTitle',
-  'shortplay.list.episodeCount',
-  'shortplay.list.new',
-  'shortplay.list.subtitle',
-  'shortplay.list.tag',
-  'shortplay.list.title',
-  'shortplay.list.unavailableNotice',
-  'shortplay.list.updatedAt',
   'skills.card.add',
   'skills.card.added',
   'skills.card.author',

@@ -84,7 +84,7 @@ buildGenerationSubmission(node, context) -> Submission {
 
 - agent 写 prompt / ratio 时，暴露面看到的是**扁平业务字段**：`prompt`、`ratio`、`count`、`references`，最多一层浅嵌套。
 - patch key 到内部域的翻译在**代码侧**完成：`prompt` → `writeNodeContent`（内容域）；`ratio` / `size` / `modelSelection` → `writeGenerationSetting`（设定域）。协议层不暴露两层路径，也不要求 agent 知道字段属于哪个域。
-- agent 工具合同（`agent/harness/`、`backend/cmd/export-agent-tool-schema`）按此重生成，暴露面字段清单保持扁平。
+- agent 工具合同（`agent/harness/`、`backend/scripts/export-agent-tool-schema`）按此重生成，暴露面字段清单保持扁平。
 
 ### 6.2 前端 capability manifest
 
