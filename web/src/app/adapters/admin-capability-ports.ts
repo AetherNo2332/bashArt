@@ -1,5 +1,11 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
-import type { AdminResource, AdminResourceFilter, AssetAdminPort } from '@/capabilities/assets'
+import type {
+  AdminResource,
+  AdminResourceFilter,
+  AdminStorageProbe,
+  AdminStorageStats,
+  AssetAdminPort,
+} from '@/capabilities/assets'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
 import type {
   PolicySetting,
@@ -11,7 +17,9 @@ import type {
   AdminListPage,
   AdminPorts,
   AdminRow,
+  AdminStorageProbe as AdminProbeSummary,
   AdminStorageResourceQuery,
+  AdminStorageResourceStats,
   AdminWriteResult,
 } from '@/features/admin'
 
@@ -20,8 +28,8 @@ import type {
  *
  * 只做 DTO ↔ 域形状映射，不重写后端规则：不判权限、不校验取值形状、不造默认值。
  * 本轮接通：
- * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（storage.system 与
- *   policy-runtime 复合键：feature_availability / drawing_engine /
+ * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（storage.system /
+ *   allow_user_s3 与 policy-runtime 复合键：feature_availability / drawing_engine /
  *   response_interception / libtv / runtime_policy）；
  * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
  * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`；
@@ -79,6 +87,12 @@ const STORAGE_MAPPER: PolicyMapper = {
   },
 }
 
+/** `allow_user_s3` 内置键在 policysettings 中是标量 bool，与 `storage.system` 对象形状分开。 */
+const ALLOW_USER_S3_MAPPER: PolicyMapper = {
+  toRow: (setting) => ({ allowUserS3: setting.value === true, revision: setting.revision }),
+  toValue: (draft) => ({ allowUserS3: draft.allowUserS3 === true }),
+}
+
 function parseRuleList(text: unknown): unknown[] {
   if (typeof text !== 'string' || text.trim() === '') return []
   try {
@@ -126,6 +140,8 @@ function mapperFor(scope: string): PolicyMapper {
   switch (scope) {
     case 'storage.system':
       return STORAGE_MAPPER
+    case 'allow_user_s3':
+      return ALLOW_USER_S3_MAPPER
     case 'response_interception':
       return INTERCEPTION_MAPPER
     case 'runtime_policy':
@@ -156,6 +172,34 @@ function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | unde
     location: query.location,
     page: query.page,
     page_size: query.pageSize,
+  }
+}
+
+/** 资产能力包统计 DTO → 后台域统计摘要。 */
+function statsToSummary(stats: AdminStorageStats): AdminStorageResourceStats {
+  const toStat = (stat: { Key: string; Resources: number; StoredBytes: number }) => ({
+    key: stat.Key,
+    resources: stat.Resources,
+    storedBytes: stat.StoredBytes,
+  })
+  return {
+    totalResources: stats.TotalResources,
+    totalStoredBytes: stats.TotalStoredBytes,
+    byKind: (stats.ByKind ?? []).map(toStat),
+    byLocation: (stats.ByLocation ?? []).map(toStat),
+    pendingOffload: stats.PendingOffload,
+    failedDeletion: stats.FailedDeletion,
+  }
+}
+
+/** 探测 DTO → 后台域结论；后端故障由调用方归一为 null。 */
+function probeToSummary(probe: AdminStorageProbe): AdminProbeSummary {
+  return {
+    ok: probe.OK,
+    message: probe.Message,
+    testedAt: probe.TestedAt,
+    digest: probe.Digest,
+    bytes: probe.Bytes,
   }
 }
 
@@ -277,6 +321,31 @@ export function createAdminCapabilityPorts(
         deleted: result.Deleted,
         failed: result.Failed,
         referenced: result.Referenced,
+      }
+    },
+
+    async testStorageConnection(): Promise<AdminProbeSummary | null> {
+      try {
+        const probe = await assetsAdmin.testPlatformStorage()
+        return probeToSummary(probe)
+      } catch {
+        return null
+      }
+    },
+
+    async storageStats(): Promise<AdminStorageResourceStats | null> {
+      try {
+        return statsToSummary(await assetsAdmin.storageStats())
+      } catch {
+        return null
+      }
+    },
+
+    async readStorageResourceFile(id: string): Promise<Blob | null> {
+      try {
+        return await assetsAdmin.readResourceFile(id)
+      } catch {
+        return null
       }
     },
 

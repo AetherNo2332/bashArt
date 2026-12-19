@@ -1,7 +1,10 @@
 package assembly
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -61,6 +64,19 @@ func (m *memoryObjects) ReadHead(_ context.Context, key string, limit int64) ([]
 		body = body[:limit]
 	}
 	return body, nil
+}
+
+// Verify runs the write → read-back → delete round-trip probe over the in-memory
+// blobs and reports the verdict.
+func (m *memoryObjects) Verify(_ context.Context, key string, sample []byte) (bool, string, int64, error) {
+	digest := sha256.Sum256(sample)
+	hexDigest := hex.EncodeToString(digest[:])
+	size := int64(len(sample))
+	m.blobs[key] = append([]byte(nil), sample...)
+	readBack, ok := m.blobs[key]
+	ok = ok && bytes.Equal(readBack, sample)
+	delete(m.blobs, key)
+	return ok, hexDigest, size, nil
 }
 
 // TestAvatarStore_WiresTheIdentitySurfaceToTheObjectStore is the wiring the

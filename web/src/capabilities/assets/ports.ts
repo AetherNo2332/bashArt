@@ -18,6 +18,7 @@ import type {
   AdminDeleteResult,
   AdminResourceFilter,
   AdminResourcePage,
+  AdminStorageProbe,
   AdminStorageStats,
   AssetsAsset,
   AssetsAssetFolder,
@@ -108,4 +109,11 @@ export interface AssetAdminPort {
   storageStats(signal?: AbortSignal): Promise<AdminStorageStats>
   /** 按 ID 批量删除（走既有删除仲裁；被引用归 `Referenced`，失败归 `Failed`）。 */
   deleteResources(ids: string[], signal?: AbortSignal): Promise<AdminDeleteResult>
+  /**
+   * 平台存储连接自检：对当前活动驱动跑一轮写 → 读回 → 删，返回结论；
+   * 探测对象与结论不持久化。读回不匹配以 `OK=false` 上报，后端故障抛分类错误。
+   */
+  testPlatformStorage(signal?: AbortSignal): Promise<AdminStorageProbe>
+  /** 跨用户读取一个资源的原始字节，供后台预览 / 下载；缺失资源抛 not_found。 */
+  readResourceFile(resourceId: string, signal?: AbortSignal): Promise<Blob>
 }

@@ -634,6 +634,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         async deleteResources() {
           throw new Error('unused')
         },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
+          throw new Error('unused')
+        },
       },
       affiliateAdmin,
       mailAdmin,
@@ -669,6 +675,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
         async deleteResources() {
+          throw new Error('unused')
+        },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
           throw new Error('unused')
         },
       },
@@ -713,6 +725,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
         async deleteResources() {
+          throw new Error('unused')
+        },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
           throw new Error('unused')
         },
       },
@@ -775,6 +793,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         async deleteResources() {
           throw new Error('unused')
         },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
+          throw new Error('unused')
+        },
       },
       affiliateAdmin,
       mailAdmin,
@@ -824,6 +848,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
         async deleteResources() {
+          throw new Error('unused')
+        },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
           throw new Error('unused')
         },
       },
@@ -882,6 +912,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         async deleteResources() {
           throw new Error('unused')
         },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
+          throw new Error('unused')
+        },
       },
       affiliateAdmin,
       mailAdmin,
@@ -925,6 +961,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         async deleteResources(ids) {
           expect(ids).toEqual(['res1'])
           return { Deleted: ['res1'], Failed: [], Referenced: [] }
+        },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
+          throw new Error('unused')
         },
       },
       affiliateAdmin,

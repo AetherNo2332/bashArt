@@ -3,6 +3,8 @@ package infra
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -373,5 +375,36 @@ func TestNewS3Store_RejectsIncompleteConfig(t *testing.T) {
 		if _, err := NewS3Store(cfg); !errors.Is(err, ErrInvalidConfig) {
 			t.Fatalf("cfg %+v: err = %v, want ErrInvalidConfig", cfg, err)
 		}
+	}
+}
+
+// TestS3Store_VerifyRoundTrip proves the S3 self-check writes a probe, reads it
+// back byte-for-byte, removes the probe object and reports the sample digest.
+func TestS3Store_VerifyRoundTrip(t *testing.T) {
+	fake, endpoint := newFakeS3(t)
+	store := newTestS3Store(t, endpoint)
+	ctx := context.Background()
+	sample := []byte("s3 self-check probe")
+	digest := sha256.Sum256(sample)
+	wantDigest := hex.EncodeToString(digest[:])
+
+	ok, gotDigest, gotBytes, err := store.Verify(ctx, "probe/round-trip", sample)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !ok {
+		t.Fatal("Verify reported a read-back mismatch")
+	}
+	if gotDigest != wantDigest {
+		t.Fatalf("digest = %q, want %q", gotDigest, wantDigest)
+	}
+	if gotBytes != int64(len(sample)) {
+		t.Fatalf("bytes = %d, want %d", gotBytes, len(sample))
+	}
+	fake.mu.Lock()
+	_, probeStillPresent := fake.objects["test-bucket/probe/round-trip"]
+	fake.mu.Unlock()
+	if probeStillPresent {
+		t.Fatal("probe object was not removed after Verify")
 	}
 }

@@ -17,6 +17,7 @@ import { EmptyState } from './controls/empty-state'
 import { LogsPane } from './panes/logs-pane'
 import { OverviewPane } from './panes/overview-pane'
 import { PageFrame } from './page-frame'
+import { StorageResourcesPanel } from './storage-resources-panel'
 
 /**
  * 后台外壳：左侧八组导航 + 全局搜索，主区按注册表解析结果渲染。
@@ -55,6 +56,7 @@ function ConfigBody(props: {
   data: AdminConfigData
   ports: AdminPorts
 }) {
+  if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.kind === 'overview') return <OverviewPane config={props.config} data={props.data} />
   if (props.config.kind === 'logs') return <LogsPane config={props.config} data={props.data} ports={props.ports} />
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />

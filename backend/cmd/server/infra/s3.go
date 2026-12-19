@@ -3,6 +3,8 @@ package infra
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -197,6 +199,29 @@ func (s *S3Store) ReadHead(ctx context.Context, key string, limit int64) ([]byte
 		return nil, fmt.Errorf("%w: read head %q: %v", ErrObjectStorage, key, err)
 	}
 	return data, nil
+}
+
+// Verify writes the probe sample, reads it back, compares the bytes and drops
+// the probe object. A read-back mismatch reports ok=false; a backing-store
+// failure is returned as a classified error. The probe object is removed on
+// every path so the bucket holds no test residue.
+func (s *S3Store) Verify(ctx context.Context, key string, sample []byte) (bool, string, int64, error) {
+	digest := sha256.Sum256(sample)
+	hexDigest := hex.EncodeToString(digest[:])
+	size := int64(len(sample))
+	if err := s.Put(ctx, key, sample); err != nil {
+		return false, hexDigest, size, err
+	}
+	readBack, err := s.Read(ctx, key)
+	if err != nil {
+		_ = s.Delete(ctx, key)
+		return false, hexDigest, size, err
+	}
+	ok := bytes.Equal(readBack, sample)
+	if err := s.Delete(ctx, key); err != nil {
+		return ok, hexDigest, size, err
+	}
+	return ok, hexDigest, size, nil
 }
 
 // joinedPartsReader streams part bodies in order, concatenated without

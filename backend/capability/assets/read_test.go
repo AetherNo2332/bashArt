@@ -1,7 +1,10 @@
 package assets
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"testing"
 
@@ -59,6 +62,24 @@ func (s *readSpyObjects) Join(ctx context.Context, destKey string, partKeys []st
 // ReadHead delegates the bounded head read so the spy stays a full api.Objects.
 func (s *readSpyObjects) ReadHead(ctx context.Context, key string, limit int64) ([]byte, error) {
 	return s.inner.ReadHead(ctx, key, limit)
+}
+
+// Verify runs the round-trip probe over the inner port and reports the verdict.
+func (s *readSpyObjects) Verify(ctx context.Context, key string, sample []byte) (bool, string, int64, error) {
+	digest := sha256.Sum256(sample)
+	hexDigest := hex.EncodeToString(digest[:])
+	size := int64(len(sample))
+	if err := s.inner.Put(ctx, key, sample); err != nil {
+		return false, hexDigest, size, err
+	}
+	readBack, err := s.inner.Read(ctx, key)
+	if err != nil {
+		_ = s.inner.Delete(ctx, key)
+		return false, hexDigest, size, err
+	}
+	ok := bytes.Equal(readBack, sample)
+	_ = s.inner.Delete(ctx, key)
+	return ok, hexDigest, size, nil
 }
 
 // readSpyLocal counts local-port reads for the same reason.

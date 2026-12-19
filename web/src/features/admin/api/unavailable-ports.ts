@@ -1,5 +1,11 @@
 import type { AdminDeleteSummary, AdminPorts, AdminWriteResult } from '../model/ports'
-import type { AdminListPage, AdminRow, AnalyticsOverview } from '../model/types'
+import type {
+  AdminListPage,
+  AdminRow,
+  AdminStorageProbe,
+  AdminStorageResourceStats,
+  AnalyticsOverview,
+} from '../model/types'
 
 /**
  * 未接入回退端口：后端合同未对齐的能力一律返回明确的空 / 不可用结果。
@@ -21,6 +27,9 @@ const UNAVAILABLE_OVERVIEW: AnalyticsOverview = {
   queueSize: null,
   cost: null,
 }
+
+const NULL_PROBE: Promise<AdminStorageProbe | null> = Promise.resolve(null)
+const NULL_STATS: Promise<AdminStorageResourceStats | null> = Promise.resolve(null)
 
 let instance: AdminPorts | null = null
 
@@ -67,6 +76,9 @@ listAffiliateCommissions: emptyPage,
     sendTestEmail: async () => UNAVAILABLE_WRITE,
     listStorageResources: emptyPage,
     deleteStorageResources: async () => EMPTY_DELETE_SUMMARY,
+    testStorageConnection: () => NULL_PROBE,
+    storageStats: () => NULL_STATS,
+    readStorageResourceFile: nullBlob,
 
     listAnnouncements: emptyPage,
     listBannerAnnouncements: emptyPage,

@@ -5,8 +5,11 @@
 package contracttest
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"sort"
@@ -243,6 +246,25 @@ func (o fakeObjects) ReadHead(_ context.Context, key string, limit int64) ([]byt
 		data = data[:limit]
 	}
 	return append([]byte(nil), data...), nil
+}
+
+// Verify runs one write → read-back → delete cycle over the sample and reports
+// the digest, mirroring the real drivers' round-trip self-check.
+func (o fakeObjects) Verify(ctx context.Context, key string, sample []byte) (bool, string, int64, error) {
+	digest := sha256.Sum256(sample)
+	hexDigest := hex.EncodeToString(digest[:])
+	size := int64(len(sample))
+	if err := o.Put(ctx, key, sample); err != nil {
+		return false, hexDigest, size, err
+	}
+	readBack, err := o.Read(ctx, key)
+	if err != nil {
+		_ = o.Delete(ctx, key)
+		return false, hexDigest, size, err
+	}
+	ok := bytes.Equal(readBack, sample)
+	_ = o.Delete(ctx, key)
+	return ok, hexDigest, size, nil
 }
 
 // sealKey is a deterministic 32-byte test key.

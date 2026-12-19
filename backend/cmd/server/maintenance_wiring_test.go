@@ -7,7 +7,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -164,6 +166,21 @@ func (o *maintenanceObjectsStub) Remove(_ context.Context, path string) error {
 	defer o.mu.Unlock()
 	delete(o.blobs, path)
 	return nil
+}
+
+// Verify runs the write → read-back → delete round-trip probe over the stub
+// blobs and reports the verdict.
+func (o *maintenanceObjectsStub) Verify(_ context.Context, key string, sample []byte) (bool, string, int64, error) {
+	digest := sha256.Sum256(sample)
+	hexDigest := hex.EncodeToString(digest[:])
+	size := int64(len(sample))
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.blobs[key] = append([]byte(nil), sample...)
+	readBack, ok := o.blobs[key]
+	ok = ok && bytes.Equal(readBack, sample)
+	delete(o.blobs, key)
+	return ok, hexDigest, size, nil
 }
 
 // buildMaintenanceWiringGraph builds the real composition root over a migrated

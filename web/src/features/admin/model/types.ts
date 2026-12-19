@@ -94,6 +94,32 @@ export interface AdminListPage<T> {
   page: number
 }
 
+/** 平台存储连接自检结论（经装配层从资产能力包 DTO 归一为域形状）。 */
+export interface AdminStorageProbe {
+  ok: boolean
+  message: string
+  testedAt: string
+  digest: string
+  bytes: number
+}
+
+/** 一条按 kind / location 聚合的资源统计。 */
+export interface AdminResourceStat {
+  key: string
+  resources: number
+  storedBytes: number
+}
+
+/** 存储容量与分布统计（后台资源面板头部指标）。 */
+export interface AdminStorageResourceStats {
+  totalResources: number
+  totalStoredBytes: number
+  byKind: AdminResourceStat[]
+  byLocation: AdminResourceStat[]
+  pendingOffload: number
+  failedDeletion: number
+}
+
 /** 分析总览占位指标（未接入时各值为 null）。 */
 export interface AnalyticsOverview {
   quality: number | null

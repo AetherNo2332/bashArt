@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -61,6 +62,8 @@ type AdminResources interface {
 	ListResources(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error)
 	StorageStats(ctx context.Context) (api.AdminStorageStats, error)
 	DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (api.DeleteResult, error)
+	TestPlatformStorage(ctx context.Context) (api.StorageProbeResult, error)
+	ReadResourceAsAdmin(ctx context.Context, resourceID string) (api.Resource, []byte, error)
 }
 
 // Deps is the surface's complete dependency statement.
@@ -185,20 +188,20 @@ func (h *Handler) ServeAdminHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "assets.forbidden", "administrator authorization is required")
 		return
 	}
-	switch r.URL.Path {
-	case "/assets/admin/quota":
+	switch path := r.URL.Path; {
+	case path == "/assets/admin/quota":
 		h.serveAdmin(w, r, http.MethodGet, h.adminQuota)
-	case "/assets/admin/grants":
+	case path == "/assets/admin/grants":
 		h.serveAdmin(w, r, http.MethodPost, h.adminGrant)
-	case "/assets/admin/deletions/retry":
+	case path == "/assets/admin/deletions/retry":
 		h.serveAdmin(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			h.adminSweep(w, r, actor, "deletions", h.maintenance.RetryDeletions)
 		})
-	case "/assets/admin/offload/drain":
+	case path == "/assets/admin/offload/drain":
 		h.serveAdmin(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			h.adminSweep(w, r, actor, "offload", h.maintenance.DrainOffloads)
 		})
-	case "/assets/admin/probe/backfill":
+	case path == "/assets/admin/probe/backfill":
 		h.serveAdmin(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			processed, err := h.maintenance.BackfillProbe(r.Context(), actor)
 			if err != nil {
@@ -207,12 +210,16 @@ func (h *Handler) ServeAdminHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"processed": processed})
 		})
-	case "/assets/admin/resources":
+	case path == "/assets/admin/resources":
 		h.serveAdmin(w, r, http.MethodGet, h.adminListResources)
-	case "/assets/admin/resources/stats":
+	case path == "/assets/admin/resources/stats":
 		h.serveAdmin(w, r, http.MethodGet, h.adminStorageStats)
-	case "/assets/admin/resources/delete":
+	case path == "/assets/admin/resources/delete":
 		h.serveAdmin(w, r, http.MethodPost, h.adminDeleteResources)
+	case path == "/assets/admin/storage/test":
+		h.serveAdmin(w, r, http.MethodPost, h.adminStorageProbe)
+	case strings.HasPrefix(path, "/assets/admin/resources/"):
+		h.serveAdminResourceFile(w, r)
 	default:
 		h.routeNotFound(w)
 	}
@@ -766,6 +773,48 @@ func (h *Handler) adminDeleteResources(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
+// adminStorageProbe runs the backing-store write → read-back → delete self-check
+// and reports the verdict. The probe object is removed by the capability, so no
+// test residue persists in the store. A backing-store failure is classified and
+// mapped by WriteClassified; a read-back mismatch arrives as OK=false.
+func (h *Handler) adminStorageProbe(w http.ResponseWriter, r *http.Request) {
+	probe, err := h.admin.TestPlatformStorage(r.Context())
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"probe": probe})
+}
+
+// serveAdminResourceFile serves the stored bytes of one resource across users
+// for the admin preview: GET /assets/admin/resources/{id}/file. The resource
+// row and bytes come from ReadResourceAsAdmin; the surface only sets the
+// octet-stream content type and length.
+func (h *Handler) serveAdminResourceFile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	remainder := strings.TrimPrefix(r.URL.Path, "/assets/admin/resources/")
+	parts := strings.Split(remainder, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] != "file" {
+		h.routeNotFound(w)
+		return
+	}
+	resource, data, err := h.admin.ReadResourceAsAdmin(r.Context(), parts[0])
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	// inline disposition lets the browser preview image/video resources without
+	// forcing a download; the resource id names the fallback file.
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, resource.ID))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 // parseAdminPagination parses the optional page and page_size query integers.

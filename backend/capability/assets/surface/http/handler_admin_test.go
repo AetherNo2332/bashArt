@@ -50,6 +50,20 @@ func (f *fakeAdminServices) DeleteResourcesAsAdmin(_ context.Context, resourceID
 	return f.result, nil
 }
 
+func (f *fakeAdminServices) TestPlatformStorage(_ context.Context) (api.StorageProbeResult, error) {
+	if f.err != nil {
+		return api.StorageProbeResult{}, f.err
+	}
+	return api.StorageProbeResult{OK: true}, nil
+}
+
+func (f *fakeAdminServices) ReadResourceAsAdmin(_ context.Context, resourceID string) (api.Resource, []byte, error) {
+	if f.err != nil {
+		return api.Resource{}, nil, f.err
+	}
+	return api.Resource{}, nil, api.ErrNotFound
+}
+
 // ResourceManager (zero stubs; the admin routes never call these).
 
 func (f *fakeAdminServices) ReserveUpload(context.Context, api.UploadRequest) (api.Reservation, error) {
