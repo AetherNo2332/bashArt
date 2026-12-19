@@ -311,6 +311,52 @@ const messages = {
   'admin.field.rules.placeholder': '按规则描述响应拦截条件',
   'admin.field.libtvEndpoint.placeholder': '第三方接口地址',
   'admin.field.libtvKey.placeholder': '第三方接入密钥',
+
+  // ── 动作回执 ─────────────────────────────────────────────────────────────
+  'admin.action.notice.unavailable': '对应能力暂不可用，请核对后端接入状态。',
+  'admin.action.notice.failed': '操作失败，请稍后重试。',
+  'admin.announcement.notice.done': '公告已保存。',
+  'admin.banner.notice.done': '常驻通知已保存。',
+
+  // ── 公告 / 横幅弹窗 ──────────────────────────────────────────────────────
+  'admin.dialog.submitting': '正在提交…',
+  'admin.dialog.announcement.createTitle': '发布公告',
+  'admin.dialog.announcement.editTitle': '编辑公告',
+  'admin.dialog.announcement.confirmCloseTitle': '关闭公告',
+  'admin.dialog.announcement.confirmCloseBody': '关闭后不再出现在登录用户公告列表，后台记录仍保留。',
+  'admin.dialog.banner.createTitle': '新建常驻通知',
+  'admin.dialog.banner.editTitle': '编辑常驻通知',
+  'admin.dialog.banner.confirmDeleteTitle': '删除常驻通知',
+  'admin.dialog.banner.confirmDeleteBody': '删除后该横幅不再展示，此操作不可撤销。',
+
+  // ── 公告 / 横幅字段 ───────────────────────────────────────────────────────
+  'admin.field.title': '标题',
+  'admin.field.title.placeholder': '请输入标题',
+  'admin.field.content': '正文',
+  'admin.field.content.placeholder': '请输入公告正文',
+  'admin.field.imageResourceId': '素材标识',
+  'admin.field.imageResourceId.placeholder': '素材资源 ID（可选）',
+  'admin.field.level': '级别',
+  'admin.field.level.info': '提示',
+  'admin.field.level.success': '成功',
+  'admin.field.level.warning': '警告',
+  'admin.field.level.critical': '重要',
+  'admin.field.pinned': '置顶',
+  'admin.field.noticeType': '通知类型',
+  'admin.field.noticeType.notice': '通知',
+  'admin.field.noticeType.activity': '活动',
+  'admin.field.noticeType.update': '更新',
+  'admin.field.noticeType.warning': '警示',
+  'admin.field.status': '状态',
+  'admin.status.active': '启用',
+  'admin.status.inactive': '停用',
+  'admin.field.link': '跳转链接',
+  'admin.field.link.placeholder': 'https:// 开头的链接（可选）',
+  'admin.field.sortOrder': '排序',
+  'admin.field.startsAt': '生效时间',
+  'admin.field.endsAt': '失效时间',
+  'admin.field.windowHint': 'RFC3339 时间戳（可选）',
+  'admin.column.actions': '操作',
 }
 
 export default messages

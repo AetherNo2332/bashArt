@@ -311,6 +311,52 @@ const messages = {
   'admin.field.rules.placeholder': 'Describe interception conditions',
   'admin.field.libtvEndpoint.placeholder': 'Third-party endpoint',
   'admin.field.libtvKey.placeholder': 'Third-party access key',
+
+  // ── Action receipts ────────────────────────────────────────────────────
+  'admin.action.notice.unavailable': 'The capability is unavailable; check backend integration.',
+  'admin.action.notice.failed': 'Action failed, please try again later.',
+  'admin.announcement.notice.done': 'Announcement saved.',
+  'admin.banner.notice.done': 'Banner saved.',
+
+  // ── Announcement / banner dialogs ───────────────────────────────────────
+  'admin.dialog.submitting': 'Submitting…',
+  'admin.dialog.announcement.createTitle': 'Publish announcement',
+  'admin.dialog.announcement.editTitle': 'Edit announcement',
+  'admin.dialog.announcement.confirmCloseTitle': 'Close announcement',
+  'admin.dialog.announcement.confirmCloseBody': 'Once closed it disappears from the visitor feed; the admin record stays.',
+  'admin.dialog.banner.createTitle': 'New banner',
+  'admin.dialog.banner.editTitle': 'Edit banner',
+  'admin.dialog.banner.confirmDeleteTitle': 'Delete banner',
+  'admin.dialog.banner.confirmDeleteBody': 'The banner will stop showing; this action cannot be undone.',
+
+  // ── Announcement / banner fields ────────────────────────────────────────
+  'admin.field.title': 'Title',
+  'admin.field.title.placeholder': 'Enter a title',
+  'admin.field.content': 'Body',
+  'admin.field.content.placeholder': 'Enter the announcement body',
+  'admin.field.imageResourceId': 'Asset identifier',
+  'admin.field.imageResourceId.placeholder': 'Asset resource ID (optional)',
+  'admin.field.level': 'Level',
+  'admin.field.level.info': 'Info',
+  'admin.field.level.success': 'Success',
+  'admin.field.level.warning': 'Warning',
+  'admin.field.level.critical': 'Critical',
+  'admin.field.pinned': 'Pinned',
+  'admin.field.noticeType': 'Notice type',
+  'admin.field.noticeType.notice': 'Notice',
+  'admin.field.noticeType.activity': 'Activity',
+  'admin.field.noticeType.update': 'Update',
+  'admin.field.noticeType.warning': 'Warning',
+  'admin.field.status': 'Status',
+  'admin.status.active': 'Active',
+  'admin.status.inactive': 'Inactive',
+  'admin.field.link': 'Link',
+  'admin.field.link.placeholder': 'https:// link (optional)',
+  'admin.field.sortOrder': 'Sort order',
+  'admin.field.startsAt': 'Starts at',
+  'admin.field.endsAt': 'Ends at',
+  'admin.field.windowHint': 'RFC3339 timestamp (optional)',
+  'admin.column.actions': 'Actions',
 }
 
 export default messages

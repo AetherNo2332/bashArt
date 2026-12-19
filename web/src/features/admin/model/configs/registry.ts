@@ -688,11 +688,23 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.announcements.title',
     descriptionKey: 'admin.config.announcements.description',
     kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
-    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createAnnouncement' },
+    ],
+    rowActions: [
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editAnnouncement' },
+      {
+        key: 'close',
+        labelKey: 'admin.common.close',
+        variant: 'outline',
+        intent: 'closeAnnouncement',
+        hideWhenStatus: 'closed',
+      },
+    ],
   },
   {
     id: 'banner-announcements',
@@ -701,10 +713,22 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.banner-announcements.title',
     descriptionKey: 'admin.config.banner-announcements.description',
     kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listBannerAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createBanner' },
+    ],
+    rowActions: [
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editBanner' },
+      {
+        key: 'delete',
+        labelKey: 'admin.common.delete',
+        variant: 'danger',
+        intent: 'deleteBanner',
+      },
+    ],
   },
   {
     id: 'agent-lessons',

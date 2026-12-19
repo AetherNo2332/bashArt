@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { AdminPorts } from '../model/ports'
 import type {
   AdminConfig,
@@ -20,6 +20,11 @@ export interface AdminConfigData {
   rows: AdminRow[]
   record: AdminRow | null
   overview: AnalyticsOverview | null
+}
+
+export interface AdminConfigDataController {
+  data: AdminConfigData
+  reload: () => void
 }
 
 const INITIAL: AdminConfigData = {
@@ -62,8 +67,9 @@ export function useAdminConfigData(
   config: AdminConfig | undefined,
   ports: AdminPorts,
   query: AnalyticsLogQuery = { page: 1, status: null, model: null, user: null },
-): AdminConfigData {
+): AdminConfigDataController {
   const [data, setData] = useState<AdminConfigData>(INITIAL)
+  const [reloadTick, setReloadTick] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -117,7 +123,11 @@ export function useAdminConfigData(
     return () => {
       alive = false
     }
-  }, [config, ports, query.page, query.status, query.model, query.user])
+  }, [config, ports, query.page, query.status, query.model, query.user, reloadTick])
 
-  return data
+  const reload = useCallback(() => {
+    setReloadTick((tick) => tick + 1)
+  }, [])
+
+  return { data, reload }
 }

@@ -1,6 +1,7 @@
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
+import { ConfirmDialog } from '@/shared/ui/dialog'
 import type { AdminConfigData } from '../hooks/use-admin-data'
 import { useAdminAction } from '../hooks/use-admin-action'
 import { actionDisabled } from '../model/action'
@@ -9,6 +10,8 @@ import type { AdminConfig, AdminRow } from '../model/types'
 import { EmptyState } from './controls/empty-state'
 import { Notice } from './controls/notice'
 import { StatusBadge } from './controls/status-badge'
+import { BannerDialog } from './dialogs/banner-dialog'
+import { AnnouncementDialog } from './dialogs/announcement-dialog'
 import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 
 /**
@@ -25,15 +28,16 @@ export function ConfigList(props: {
   config: AdminConfig
   data: AdminConfigData
   ports: AdminPorts
+  reload: () => void
   now?: () => number
 }) {
   const t = useT()
   const columns = props.config.columns ?? []
   const rows = props.data.rows
   const unavailable = props.data.status === 'unavailable'
-  const actionApi = useAdminAction(props.ports, { now: props.now })
+  const actionApi = useAdminAction(props.ports, { now: props.now, reload: props.reload })
 
-  const actions = (props.config.actions ?? []).map((action) => {
+  const headerActions = (props.config.actions ?? []).map((action) => {
     const disabled = actionDisabled(action, unavailable)
     const intent = action.intent
     return (
@@ -51,9 +55,28 @@ export function ConfigList(props: {
     )
   })
 
+  const rowActions = props.config.rowActions ?? []
+
+  const renderRowActions = (row: AdminRow) =>
+    rowActions
+      .filter((action) => action.hideWhenStatus !== row.status)
+      .map((action) => (
+        <Button
+          key={action.key}
+          variant={action.variant ?? 'outline'}
+          size="sm"
+          disabled={unavailable}
+          onClick={() => actionApi.triggerAction(action, row)}
+        >
+          {t(action.labelKey as MessageKey)}
+        </Button>
+      ))
+
   return (
     <div className="flex flex-col gap-3">
-      {actions.length > 0 ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {headerActions.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">{headerActions}</div>
+      ) : null}
 
       {actionApi.notice ? (
         <Notice tone={actionApi.notice.tone}>{t(actionApi.notice.messageKey)}</Notice>
@@ -66,6 +89,47 @@ export function ConfigList(props: {
           submitting={actionApi.dialog.submitting}
           onDayChange={actionApi.setDialogDay}
           onConfirm={actionApi.confirmDialog}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      <AnnouncementDialog
+        open={actionApi.announcementDialog !== null}
+        initial={actionApi.announcementDialog?.row ?? null}
+        submitting={actionApi.announcementDialog?.submitting ?? false}
+        onSubmit={actionApi.submitAnnouncement}
+        onCancel={actionApi.cancelDialog}
+      />
+
+      <BannerDialog
+        open={actionApi.bannerDialog !== null}
+        initial={actionApi.bannerDialog?.row ?? null}
+        submitting={actionApi.bannerDialog?.submitting ?? false}
+        onSubmit={actionApi.submitBanner}
+        onCancel={actionApi.cancelDialog}
+      />
+
+      {actionApi.confirmState ? (
+        <ConfirmDialog
+          open
+          title={
+            actionApi.confirmState.intent === 'closeAnnouncement'
+              ? t('admin.dialog.announcement.confirmCloseTitle')
+              : t('admin.dialog.banner.confirmDeleteTitle')
+          }
+          description={
+            actionApi.confirmState.intent === 'closeAnnouncement'
+              ? t('admin.dialog.announcement.confirmCloseBody')
+              : t('admin.dialog.banner.confirmDeleteBody')
+          }
+          confirmLabel={
+            actionApi.confirmState.intent === 'closeAnnouncement'
+              ? t('admin.common.close')
+              : t('admin.common.delete')
+          }
+          cancelLabel={t('admin.common.cancel')}
+          danger
+          onConfirm={actionApi.confirmRowAction}
           onCancel={actionApi.cancelDialog}
         />
       ) : null}
@@ -88,6 +152,11 @@ export function ConfigList(props: {
                     {t(column.labelKey as MessageKey)}
                   </th>
                 ))}
+                {rowActions.length > 0 ? (
+                  <th className="px-3 py-2 text-right text-caption font-semibold text-muted">
+                    {t('admin.column.actions')}
+                  </th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -102,6 +171,11 @@ export function ConfigList(props: {
                       </td>
                     )
                   })}
+                  {rowActions.length > 0 ? (
+                    <td className="px-3 py-2">
+                      <div className="flex justify-end gap-2">{renderRowActions(row)}</div>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>

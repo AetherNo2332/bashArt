@@ -91,6 +91,7 @@ async function mount(
     data: options.data ?? READY_DATA,
     ports,
     now: FIXED_NOW,
+    reload: () => undefined,
   })
   await _act(async () => {
     root.render(_createElement(DeviceProvider, { ports: device }, element))

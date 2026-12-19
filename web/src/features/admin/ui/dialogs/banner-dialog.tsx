@@ -1,0 +1,156 @@
+import { useState } from 'react'
+import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n'
+import { ConfirmDialog } from '@/shared/ui/dialog'
+import { Input } from '@/shared/ui/input'
+import { InputNumber } from '@/shared/ui/input-number'
+import { Select } from '@/shared/ui/select'
+import { Textarea } from '@/shared/ui/textarea'
+import { FieldRow } from '../controls/field-row'
+import type { AdminRow, BannerWriteInput } from '../../model/types'
+
+/**
+ * 常驻横幅编辑器弹窗（新建 / 编辑共用）。纯展示 + 回调；不直接发 IO，提交态与端口调用由 hook 注入。
+ * 标题分段样式编辑（字号 / 字重 / 颜色）不在本弹窗范围，当前按单段标题提交（见 lane 报告后置项）。
+ */
+
+const NOTICE_TYPE_OPTIONS: ReadonlyArray<{ value: string; labelKey: MessageKey }> = [
+  { value: 'notice', labelKey: 'admin.field.noticeType.notice' },
+  { value: 'activity', labelKey: 'admin.field.noticeType.activity' },
+  { value: 'update', labelKey: 'admin.field.noticeType.update' },
+  { value: 'warning', labelKey: 'admin.field.noticeType.warning' },
+]
+
+const STATUS_OPTIONS: ReadonlyArray<{ value: string; labelKey: MessageKey }> = [
+  { value: 'active', labelKey: 'admin.status.active' },
+  { value: 'inactive', labelKey: 'admin.status.inactive' },
+]
+
+function rowString(row: AdminRow | null, key: string): string {
+  const value = row?.[key]
+  return typeof value === 'string' ? value : value === null || value === undefined ? '' : String(value)
+}
+
+function rowNumber(row: AdminRow | null, key: string, fallback: number): number {
+  const value = row?.[key]
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+export function BannerDialog(props: {
+  open: boolean
+  initial: AdminRow | null
+  submitting: boolean
+  onSubmit: (input: BannerWriteInput) => void
+  onCancel: () => void
+}) {
+  const t = useT()
+  const [title, setTitle] = useState(() => rowString(props.initial, 'title'))
+  const [noticeType, setNoticeType] = useState(() => rowString(props.initial, 'noticeType') || 'notice')
+  const [link, setLink] = useState(() => rowString(props.initial, 'link'))
+  const [status, setStatus] = useState(() => rowString(props.initial, 'status') || 'active')
+  const [sortOrder, setSortOrder] = useState<number | null>(() => rowNumber(props.initial, 'sortOrder', 0))
+  const [startsAt, setStartsAt] = useState(() => rowString(props.initial, 'startsAt'))
+  const [endsAt, setEndsAt] = useState(() => rowString(props.initial, 'endsAt'))
+  const [error, setError] = useState<MessageKey | null>(null)
+
+  if (!props.open) return null
+
+  const handleConfirm = () => {
+    if (title.trim() === '') {
+      setError('admin.error.empty')
+      return
+    }
+    setError(null)
+    const titleRun = { text: title.trim() }
+    props.onSubmit({
+      title: title.trim(),
+      titleRuns: [titleRun],
+      noticeType,
+      link: link.trim(),
+      status,
+      sortOrder: typeof sortOrder === 'number' && Number.isFinite(sortOrder) ? sortOrder : 0,
+      startsAt: startsAt.trim() === '' ? null : startsAt.trim(),
+      endsAt: endsAt.trim() === '' ? null : endsAt.trim(),
+    })
+  }
+
+  const editing = props.initial !== null
+  return (
+    <ConfirmDialog
+      open
+      title={editing ? t('admin.dialog.banner.editTitle') : t('admin.dialog.banner.createTitle')}
+      confirmLabel={t('admin.common.save')}
+      cancelLabel={t('admin.common.cancel')}
+      onConfirm={handleConfirm}
+      onCancel={props.onCancel}
+    >
+      <div className="flex flex-col gap-3 px-4 pb-2">
+        <FieldRow label={t('admin.field.title')} htmlFor="banner-title">
+          <Textarea
+            id="banner-title"
+            rows={2}
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder={t('admin.field.title.placeholder')}
+          />
+        </FieldRow>
+        <div className="grid grid-cols-2 gap-3">
+          <FieldRow label={t('admin.field.noticeType')}>
+            <Select
+              value={noticeType}
+              options={NOTICE_TYPE_OPTIONS.map((option) => ({
+                value: option.value,
+                label: t(option.labelKey),
+              }))}
+              onValueChange={setNoticeType}
+            />
+          </FieldRow>
+          <FieldRow label={t('admin.field.status')}>
+            <Select
+              value={status}
+              options={STATUS_OPTIONS.map((option) => ({
+                value: option.value,
+                label: t(option.labelKey),
+              }))}
+              onValueChange={setStatus}
+            />
+          </FieldRow>
+        </div>
+        <FieldRow label={t('admin.field.link')} htmlFor="banner-link">
+          <Input
+            id="banner-link"
+            value={link}
+            onChange={(event) => setLink(event.target.value)}
+            placeholder={t('admin.field.link.placeholder')}
+          />
+        </FieldRow>
+        <div className="grid grid-cols-2 gap-3">
+          <FieldRow label={t('admin.field.sortOrder')}>
+            <InputNumber value={sortOrder} min={0} onChange={setSortOrder} />
+          </FieldRow>
+          <FieldRow label={t('admin.field.endsAt')} hint={t('admin.field.windowHint')}>
+            <div className="grid grid-cols-2 gap-2">
+              <Input
+                aria-label={t('admin.field.startsAt')}
+                value={startsAt}
+                onChange={(event) => setStartsAt(event.target.value)}
+                placeholder="2026-12-19T00:00:00Z"
+              />
+              <Input
+                aria-label={t('admin.field.endsAt')}
+                value={endsAt}
+                onChange={(event) => setEndsAt(event.target.value)}
+                placeholder="2026-12-19T23:59:59Z"
+              />
+            </div>
+          </FieldRow>
+        </div>
+        {error !== null ? <p className="text-caption text-danger">{t(error)}</p> : null}
+        {props.submitting ? (
+          <p className="text-caption text-muted">{t('admin.dialog.submitting')}</p>
+        ) : null}
+      </div>
+    </ConfirmDialog>
+  )
+}
