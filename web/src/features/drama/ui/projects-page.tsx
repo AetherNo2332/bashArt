@@ -1,13 +1,10 @@
-import { useState } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
-import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Select } from '@/shared/ui/select'
 import { Segmented } from '@/shared/ui/segmented'
 import type {
-  DramaProjectCommandPort,
   DramaProjectReadPort,
 } from '../model/ports'
 import { useDramaList } from '../hooks/use-drama-list'
@@ -18,29 +15,26 @@ import { ProjectCard } from './collection/project-card'
 export interface ProjectsPageProps {
   /** 项目读轴；缺省即不可用，列表渲染空态与 disabled 占位。 */
   projectRead?: DramaProjectReadPort
-  /** 项目命令轴；缺省时删除动作不可用。 */
-  projectCommand?: DramaProjectCommandPort
   /** 装配层路由跳转；缺省时入口按钮仅作占位。 */
   onNavigate?: (to: string) => void
 }
 
 const STATUS_FILTERS: readonly { value: DramaProjectStatus | 'all'; key: MessageKey }[] = [
   { value: 'all', key: 'drama.list.filter.all' },
-  { value: 'inProgress', key: 'drama.status.inProgress' },
+  { value: 'running', key: 'drama.status.running' },
   { value: 'paused', key: 'drama.status.paused' },
   { value: 'completed', key: 'drama.status.completed' },
-  { value: 'notStarted', key: 'drama.status.notStarted' },
-  { value: 'needsAttention', key: 'drama.status.needsAttention' },
+  { value: 'draft', key: 'drama.status.draft' },
 ]
 
 /** 短剧列表（`/projects`）：搜索 / 状态筛选 / 分页 / 卡片 / 删除确认 / 空态流水线。 */
-export function ProjectsPage({ projectRead, projectCommand, onNavigate }: ProjectsPageProps) {
+export function ProjectsPage({ projectRead, onNavigate }: ProjectsPageProps) {
   const t = useT()
-  const list = useDramaList(projectRead, projectCommand)
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null)
+  const list = useDramaList(projectRead)
 
   const showLoading = list.loading && list.projects.length === 0
-  const showError = list.error !== null && list.projects.length === 0
+  const showFeatureDisabled = list.featureDisabled && list.projects.length === 0
+  const showError = list.error !== null && !showFeatureDisabled && list.projects.length === 0
   const showStale = list.error !== null && list.stale
 
   const statusOptions = STATUS_FILTERS.map((entry) => ({
@@ -109,6 +103,10 @@ export function ProjectsPage({ projectRead, projectCommand, onNavigate }: Projec
         >
           {t('drama.list.loading')}
         </div>
+      ) : showFeatureDisabled ? (
+        <div role="status" className="flex flex-col items-center gap-3 rounded-md border border-line bg-surface p-8 text-center">
+          <p className="text-body text-muted">{t('drama.list.featureDisabled')}</p>
+        </div>
       ) : showError ? (
         <div
           role="alert"
@@ -141,26 +139,12 @@ export function ProjectsPage({ projectRead, projectCommand, onNavigate }: Projec
                 key={project.id}
                 project={project}
                 onOpen={(id) => onNavigate?.(`/projects/${id}`)}
-                onDelete={list.commandAvailable ? setPendingDelete : undefined}
               />
             ))}
           </div>
         </div>
       )}
 
-      <ConfirmDialog
-        open={pendingDelete !== null}
-        title={t('drama.list.delete.title')}
-        description={t('drama.list.delete.description')}
-        confirmLabel={t('drama.list.delete.confirm')}
-        cancelLabel={t('drama.list.delete.cancel')}
-        danger
-        onConfirm={() => {
-          if (pendingDelete) void list.deleteProject(pendingDelete)
-          setPendingDelete(null)
-        }}
-        onCancel={() => setPendingDelete(null)}
-      />
     </div>
   )
 }

@@ -16,20 +16,20 @@ const VARIANTS: Record<ButtonVariant, string> = {
   // 主实心：实底 → hover → active；fg 固定反色；质感阴影取老 button-tokens.css。
   // 禁用保留墨色实底 + 反色字，只整体降透明度并去阴影（老 primary-buttons.css:25-31）。
   default:
-    'bg-accent text-accent-fg hover:bg-accent-hover active:bg-accent-active shadow-button-primary active:shadow-button-primary-active disabled:bg-accent disabled:text-accent-fg disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:shadow-none disabled:hover:bg-accent disabled:active:bg-accent',
+    'bg-accent text-accent-fg hover:bg-accent-hover active:bg-accent-active shadow-button-primary active:shadow-button-primary-active disabled:bg-control-surface-disabled disabled:text-muted disabled:opacity-100 disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled',
   // 次/描边：实体键，1px 边缘；hover/active/fg 对齐老 button-tokens.css 次要按钮一组；
   // 禁用保留实体键底色/边缘/字色，只降透明度（老 unified-buttons.css:57-64）。
   outline:
-    'bg-button-secondary text-button-secondary-fg border border-button-secondary-border hover:border-button-secondary-border-hover hover:bg-button-secondary-hover active:bg-button-secondary-active shadow-button-secondary active:shadow-none disabled:bg-button-secondary disabled:text-button-secondary-fg disabled:border-button-secondary-border disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:shadow-none disabled:hover:bg-button-secondary disabled:hover:border-button-secondary-border disabled:active:bg-button-secondary',
+    'bg-button-secondary text-button-secondary-fg border border-button-secondary-border hover:border-button-secondary-border-hover hover:bg-button-secondary-hover active:bg-button-secondary-active shadow-button-secondary active:shadow-none disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line disabled:opacity-100 disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:hover:border-line disabled:active:bg-control-surface-disabled',
   // 幽灵：透明底，只在 hover/active 出现底色；禁用保留原字色并整体降透明度（老 unified-buttons.css:66-69）。
   ghost:
-    'bg-transparent text-button-ghost-fg border border-transparent hover:bg-button-ghost-hover-bg hover:text-button-ghost-hover-fg active:bg-button-ghost-active-bg active:text-button-ghost-hover-fg disabled:bg-transparent disabled:text-button-ghost-fg disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:hover:bg-transparent disabled:hover:text-button-ghost-fg disabled:active:bg-transparent',
+    'bg-transparent text-button-ghost-fg border border-transparent hover:bg-button-ghost-hover-bg hover:text-button-ghost-hover-fg active:bg-button-ghost-active-bg active:text-button-ghost-hover-fg disabled:bg-transparent disabled:text-muted disabled:opacity-100 disabled:hover:bg-transparent disabled:hover:text-muted disabled:active:bg-transparent',
   // 浅底（tonal）：放在已有表面里的触发器，不画边，只用一层浅底
   subtle:
-    'bg-button-tonal text-fg border border-transparent hover:bg-button-tonal-hover-bg active:bg-control-surface-active disabled:bg-button-tonal disabled:text-fg disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:hover:bg-button-tonal disabled:active:bg-button-tonal',
+    'bg-button-tonal text-fg border border-transparent hover:bg-button-tonal-hover-bg active:bg-control-surface-active disabled:bg-control-surface-disabled disabled:text-muted disabled:opacity-100 disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled',
   // 危险：独立红阶（老 button-tokens.css / primary-buttons.css 实心危险档）；禁用保留红底白字降透明度
   danger:
-    'bg-danger-solid text-danger-solid-fg border border-transparent hover:bg-danger-solid-hover active:bg-danger-solid-active shadow-button-danger active:shadow-none disabled:bg-danger-solid disabled:text-danger-solid-fg disabled:opacity-[var(--bc-button-disabled-opacity)] disabled:shadow-none disabled:hover:bg-danger-solid disabled:active:bg-danger-solid',
+    'bg-danger-solid text-danger-solid-fg border border-transparent hover:bg-danger-solid-hover active:bg-danger-solid-active shadow-button-danger active:shadow-none disabled:bg-control-surface-disabled disabled:text-muted disabled:opacity-100 disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled',
 }
 
 const SIZES: Record<ButtonSize, string> = {

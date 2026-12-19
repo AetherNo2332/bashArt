@@ -9,15 +9,10 @@
  */
 
 /** 项目状态：全部 / 制作中 / 已暂停 / 已完成 / 未开始 / 需要处理。 */
-export type DramaProjectStatus =
-  | 'inProgress'
-  | 'paused'
-  | 'completed'
-  | 'notStarted'
-  | 'needsAttention'
+export type DramaProjectStatus = 'draft' | 'running' | 'paused' | 'completed'
 
 /** 剧集四段进度点：剧本 → 提示词 → 视频 → 成片。 */
-export type StageKey = 'script' | 'prompt' | 'video' | 'final'
+export type StageKey = 'script' | 'prompt' | 'confirm' | 'video' | 'render' | 'done'
 
 /** 单段进度点色调：未开始 / 进行中 / 已完成 / 待审阅 / 错误 / 就绪。 */
 export type StageTone = 'idle' | 'active' | 'done' | 'review' | 'error' | 'ready'
@@ -49,7 +44,7 @@ export interface DramaEpisode {
 }
 
 /** 设定条目分组：角色 / 道具 / 场景 / 造型 / 音色。 */
-export type CastKind = 'character' | 'prop' | 'scene' | 'look' | 'voice'
+export type CastKind = 'character' | 'prop' | 'scene' | 'look'
 
 export interface CastItem {
   id: string
@@ -139,7 +134,7 @@ export interface DramaCanvasFocus {
 export const RATIO_OPTIONS: readonly Ratio[] = ['9:16', '16:9', '1:1']
 
 /** 四段进度点顺序（剧本 → 提示词 → 视频 → 成片）。 */
-export const STAGE_KEYS: readonly StageKey[] = ['script', 'prompt', 'video', 'final']
+export const STAGE_KEYS: readonly StageKey[] = ['script', 'prompt', 'confirm', 'video', 'render', 'done']
 
 /** 设定面板分组顺序。 */
-export const CAST_KINDS: readonly CastKind[] = ['character', 'prop', 'scene', 'look', 'voice']
+export const CAST_KINDS: readonly CastKind[] = ['character', 'prop', 'scene', 'look']

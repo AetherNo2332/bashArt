@@ -11,7 +11,7 @@ const TONE_CLASS: Record<StageTone, string> = {
   ready: 'bg-info',
 }
 
-/** 剧集四段进度点：剧本 → 提示词 → 视频 → 成片。 */
+/** 剧集六段进度点：剧本 → 提示词 → 确认 → 视频 → 合成 → 完成。 */
 export function StagePips({ episode }: { episode: DramaEpisode }) {
   const tones = episodeStageTones(episode)
   return (

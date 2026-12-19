@@ -69,7 +69,7 @@ function project(id: string, title: string): DramaProject {
   return {
     id,
     title,
-    status: 'inProgress',
+    status: 'running',
     ratio: '9:16',
     style: '',
     updatedAt: 0,

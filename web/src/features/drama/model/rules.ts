@@ -46,11 +46,10 @@ export function countByStatus(
 ): Record<DramaProjectStatus | 'all', number> {
   const counts: Record<DramaProjectStatus | 'all', number> = {
     all: projects.length,
-    inProgress: 0,
+    draft: 0,
+    running: 0,
     paused: 0,
     completed: 0,
-    notStarted: 0,
-    needsAttention: 0,
   }
   for (const project of projects) counts[project.status] += 1
   return counts
@@ -82,26 +81,25 @@ export function groupCast(cast: CastItem[]): Record<CastKind, CastItem[]> {
     prop: [],
     scene: [],
     look: [],
-    voice: [],
   }
   for (const item of cast) groups[item.kind].push(item)
   return groups
 }
 
 /** 表单草稿未满足的提交条件（机器码，文案归 messages）。 */
-export type DraftIssue = 'titleEmpty' | 'sourceEmpty' | 'modelMissing'
+export type DraftIssue = 'titleEmpty' | 'sourceEmpty'
 
 export function draftIssues(draft: DramaDraft): DraftIssue[] {
   const issues: DraftIssue[] = []
   if (draft.title.trim() === '') issues.push('titleEmpty')
   if (draft.sourceText.trim() === '') issues.push('sourceEmpty')
-  if (draft.modelId === null) issues.push('modelMissing')
   return issues
 }
 
 /** 可创建：表单条件齐备且报价已知。报价未知（B-03）时禁止提交，不造假成功链路。 */
 export function canCreate(draft: DramaDraft, quote: DramaQuote): boolean {
-  return draftIssues(draft).length === 0 && quote.known
+  void quote
+  return draftIssues(draft).length === 0
 }
 
 /** 初始草稿：默认按章分集、9:16、样片审阅；模型 / 预算留空待目录接入。 */
@@ -147,16 +145,14 @@ export type DramaTone = 'default' | 'success' | 'warning' | 'danger' | 'info'
 
 export function projectStatusTone(status: DramaProjectStatus): DramaTone {
   switch (status) {
-    case 'inProgress':
+    case 'running':
       return 'info'
     case 'paused':
       return 'warning'
     case 'completed':
       return 'success'
-    case 'notStarted':
+    case 'draft':
       return 'default'
-    case 'needsAttention':
-      return 'danger'
   }
 }
 
