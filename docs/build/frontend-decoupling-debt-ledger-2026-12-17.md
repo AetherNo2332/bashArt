@@ -148,3 +148,21 @@
 **全量验证（web 目录）**：`bun run typecheck` 通过；`bun test src/app/routes/route-guards.test.tsx --isolate` 12 pass / 0 fail；`bun test --isolate` **1001 pass / 0 fail**（基线 997 + 本批 4 条）；`bun run lint`（guard.mjs）通过（822 文件，仅既有 advisory，无新增命中）；`bun run i18n:check` 注册表一致（2244 keys × 2 locales）。未执行 `git commit` / `git push`。
 
 **残留**：`FE713-03` 共享画布摘要端点仍缺（分享数据仍走 unavailable fallback，登录后 reload 只重发请求）；`FE713-04` 注册仍复用 `login`（未在本批授权范围）。本批无新增残留。未改 `AGENTS.md`，未改 `route-guards.tsx` / `identity-session.tsx` / `auth-dialog-host.tsx` / `auth-scene.tsx` / `safe-next.ts` / `route-modules.ts` / `app.tsx` / `app-providers.tsx` / `query-client.ts` / i18n / 后端。
+
+## 8. 门禁范围修正：游客白名单 + 纯弹框（2026-12-19，对齐 pr3 边界）
+
+**背景**：用户对照 pr3 指出——首页不拦、只有 scope 到账号的页面才拦；且拦截时应直接弹登录框，不显示文字占位。审计确认属实：新项目此前 `RequireAuth` 挂 `path:'/'` 父路由，首页 `/`（`home-page.tsx` 用 `createUnavailableCreationPorts`，不读账号数据）被误拦；未登录渲染「请先登录以继续。」文字占位。
+
+**方案（白名单派生，router.tsx 结构不动）**：
+- `route-paths.ts`（零依赖纯函数，声明单一真源）：新增 `isGuestWorkspacePath(pathname)`，白名单精确为 `/` 与 `/create`（去尾斜杠精确匹配，非前缀，避免 `/create/xxx` 误放行）。游客落地/创作入口无需账号 scope，`/create` 用 unavailable ports 游客放行安全。
+- `route-guards.tsx` `RequireAuth`：`guest` 优先于.loading/auth 门禁直接放行（profile pending 不阻塞首页/创作页）；非白名单保留 fail-closed dialog 模式——loading→null、未登录→effect 内 `openDialog('login', next)` + `return null`（**删除文字占位**，只弹框）；已登录→children。删除 `useT` import 与 `app.auth.required` 文案引用。
+- 文案清理：`app/messages/{zh-CN,en-US}.ts` 删除 `app.auth.required`（上一轮为裸 key 修复新增，本轮占位文字取消后成孤儿）；`bun run i18n:gen` 重生成 registry（2245 → 2244 keys）。
+- `requireRole` / `RequireFeature` / 登录成功闭环（批次 B）/ router 挂载（批次 C）/ 分享页 reload 均未动。
+
+**为何不用路由分层方案**：把首页移出受保护父路由需重排 `path:'/'` 路由结构 + 首页自带整页布局容器（脱离 AppShell 的 `h-full`），改动面大且动 admin/auth 交互；白名单方案只改守卫与声明，语义与 pr3 的 `allowAnonymous` 同构。
+
+**改动文件清单**：`web/src/app/routes/{route-paths.ts,route-paths.test.ts,route-guards.tsx,route-guards.test.tsx}`（批次 A，子 agent）+ `web/src/app/messages/{zh-CN.ts,en-US.ts}` + `web/src/i18n/generated/registry.ts`（批次 B，集成者）+ 本台账。
+
+**全量验证（web 目录，集成者亲自重跑）**：`bun run typecheck` 通过；`bun test --isolate` **1011 pass / 0 fail**（1005 基线 + 白名单/去文字窄测）；`bun run lint` guard 通过（822 文件，仅既有 G22a/G24 advisory）；`bun run i18n:check` 一致（2244 keys × 2 locales）；`bun run build` ✓（674ms）。
+
+**残留**：pr3 的「游客起草、提交产生账号数据时才弹登录」新项目未接（`/create` 写操作当前经 unavailable ports 返回 null，不弹框）——属后续功能增强，不在本批。未 git commit / push（含上轮 `vite.config.ts` rewrite 修复一并待提交）。

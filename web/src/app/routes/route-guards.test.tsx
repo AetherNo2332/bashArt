@@ -98,7 +98,13 @@ async function mountAdminRoute(loadProfile: ProfileLoader, wrapWithAuth = false)
  * Auth gate uses the global login dialog, not a /login redirect: the dialog store is the
  * observable side effect, and the session profile is injected through the same loader seam.
  */
-async function mountAuthRoute(loadProfile: ProfileLoader) {
+async function mountAuthRoute(
+  loadProfile: ProfileLoader,
+  options: { path?: string; entry?: string; childText?: string } = {},
+) {
+  const guardedPath = options.path ?? '/workspace'
+  const entry = options.entry ?? '/workspace?from=nav'
+  const childText = options.childText ?? 'AUTH_VIEW'
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
@@ -108,17 +114,17 @@ async function mountAuthRoute(loadProfile: ProfileLoader) {
   const { useAuthDialogStore } = await import('@/app/auth-scene')
 
   useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+  const guardedRoute = {
+    path: guardedPath,
+    element: createElement(RequireAuth, {
+      children: createElement('div', null, childText),
+    }),
+  }
   const router = createMemoryRouter(
-    [
-      { path: '/', element: createElement('div', null, 'HOME_VIEW') },
-      {
-        path: '/workspace',
-        element: createElement(RequireAuth, {
-          children: createElement('div', null, 'AUTH_VIEW'),
-        }),
-      },
-    ],
-    { initialEntries: ['/workspace?from=nav'] },
+    guardedPath === '/'
+      ? [guardedRoute]
+      : [{ path: '/', element: createElement('div', null, 'HOME_VIEW') }, guardedRoute],
+    { initialEntries: [entry] },
   )
 
   const host = win.document.createElement('div')
@@ -189,6 +195,66 @@ describe('RequireAuth dialog gate', () => {
       await h.settle()
       expect(h.text()).toContain('AUTH_VIEW')
       expect(h.dialog().open).toBe(false)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  // Fail-closed is dialog-only now: no text placeholder is rendered at all, so neither a
+  // translated message nor a bare key can appear. The login dialog is the whole UX.
+  test('no session renders no placeholder text (no message, no bare key), only the dialog', async () => {
+    const h = await mountAuthRoute(async () => null)
+    try {
+      await h.settle()
+      const text = h.text()
+      expect(h.dialog().open).toBe(true)
+      expect(text).not.toContain('请先登录')
+      expect(text).not.toContain('app.auth.required')
+      expect(text).not.toContain('auth.login.subtitle')
+      expect(text.length).toBe(0)
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
+
+describe('RequireAuth guest workspace whitelist', () => {
+  for (const guestPath of ['/', '/create']) {
+    test(`guest path ${guestPath} renders children and stays dialog-free with an anonymous session`, async () => {
+      const h = await mountAuthRoute(async () => null, { path: guestPath, entry: guestPath })
+      try {
+        await h.settle()
+        expect(h.text()).toContain('AUTH_VIEW')
+        expect(h.dialog().open).toBe(false)
+        expect(h.router.state.location.pathname).toBe(guestPath)
+      } finally {
+        await h.cleanup()
+      }
+    })
+
+    test(`guest path ${guestPath} is not blocked by a pending profile`, async () => {
+      const pending = new Promise<IdentityProfile | null>(() => undefined)
+      const h = await mountAuthRoute(() => pending, { path: guestPath, entry: guestPath })
+      try {
+        // isLoading is true here; whitelist is checked before the loading gate.
+        expect(h.text()).toContain('AUTH_VIEW')
+        expect(h.dialog().open).toBe(false)
+      } finally {
+        await h.cleanup()
+      }
+    })
+  }
+
+  test('non-whitelist child path /create/xxx still fails closed (no prefix bypass)', async () => {
+    const h = await mountAuthRoute(async () => null, {
+      path: '/create/xxx',
+      entry: '/create/xxx',
+    })
+    try {
+      await h.settle()
+      await h.settle()
+      expect(h.dialog().open).toBe(true)
+      expect(h.text()).not.toContain('AUTH_VIEW')
     } finally {
       await h.cleanup()
     }

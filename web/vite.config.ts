@@ -99,7 +99,13 @@ export default defineConfig({
   server: {
     port: 5273,
     proxy: {
-      '/api': { target: apiTarget, changeOrigin: true },
+      // 前端能力包 baseUrl='/api'，后端路由挂在根路径（如 /identity/profile），
+      // 故转发时必须剥掉 /api 前缀，否则后端收到 /api/identity/* → 404。
+      '/api': {
+        target: apiTarget,
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/api/, ''),
+      },
     },
   },
 })

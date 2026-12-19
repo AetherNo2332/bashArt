@@ -1,40 +1,36 @@
 import { useEffect, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuthDialogStore } from '@/app/auth-scene'
-import { useT } from '@/i18n/react'
 import { useIdentitySession } from '../providers/identity-session'
+import { isGuestWorkspacePath } from './route-paths'
 
 /**
  * Route guard slots for the workspace route table.
  *
- * `RequireAuth` is implemented in dialog mode (fail-closed): while the session profile is
- * pending it renders nothing; when the single identity session reports no profile it opens
- * the global login dialog (no /login redirect and no second navigation mechanism) and renders
- * a lightweight in-place placeholder. `RequireFeature` stays pass-through: enabling it is an
- * independent decision, not a side effect of the auth gate. `RequireRole` keeps the admin gate
- * at the route layer so the page component never has to intercept access itself.
+ * `RequireAuth` passes through the guest-workspace whitelist (`isGuestWorkspacePath`: `/` and
+ * `/create`) before any gate — those pages scope to no account and render immediately, even
+ * while the profile is pending, and never open the login dialog. Every other path is
+ * fail-closed in dialog mode: pending renders nothing, no profile opens the global login
+ * dialog (no /login redirect, no second navigation mechanism) and renders no text placeholder.
+ * `RequireFeature` stays pass-through; `RequireRole` keeps the admin gate at the route layer.
  */
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated, isLoading } = useIdentitySession()
-  const t = useT()
   const location = useLocation()
   const openDialog = useAuthDialogStore((state) => state.openDialog)
   const next = location.pathname + location.search
+  const guest = isGuestWorkspacePath(location.pathname)
 
-  // Dialog state is an effect: never call openDialog during render. The selector returns a
-  // stable store function, so the primitive `next` string keeps the dependency list stable.
+  // Dialog state is an effect: never call openDialog during render. Whitelist paths never
+  // open the dialog; the selector returns a stable store function and `next` is a primitive.
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) openDialog('login', next)
-  }, [isLoading, isAuthenticated, openDialog, next])
+    if (!guest && !isLoading && !isAuthenticated) openDialog('login', next)
+  }, [guest, isLoading, isAuthenticated, openDialog, next])
 
+  // Whitelist first: guests bypass the loading/auth gates entirely, no render-phase setState.
+  if (guest) return <>{children}</>
   if (isLoading) return null
-  if (!isAuthenticated) {
-    return (
-      <div className="grid h-full place-items-center p-6" data-auth-required="true">
-        <p className="text-body text-muted">{t('auth.login.subtitle')}</p>
-      </div>
-    )
-  }
+  if (!isAuthenticated) return null
   return <>{children}</>
 }
 
