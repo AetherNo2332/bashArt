@@ -1,6 +1,10 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
 import type { AdminResource, AdminResourceFilter, AssetAdminPort } from '@/capabilities/assets'
 import type {
+  MailAdminPort,
+  MailError,
+} from '@/capabilities/mail'
+import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
 } from '@/capabilities/policysettings'
@@ -20,7 +24,8 @@ import type {
  * 本轮接通：
  * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（storage.system）；
  * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
- * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`。
+ * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`；
+ * - `getEmailConfig` / `saveEmailConfig` / `sendTestEmail` / `listEmailLogs` ← mail 能力包。
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
 
@@ -77,15 +82,26 @@ function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | unde
   }
 }
 
-function toFiniteNumber(value: number | string): number {
+function toFiniteNumber(value: number | string | boolean | null | undefined): number {
   const parsed = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(parsed) ? parsed : 0
+}
+
+/** mail 分类错误归一为写操作失败结果；不伪造成功回执。 */
+function mailWriteFailure(err: unknown): AdminWriteResult {
+  const classified = err as Partial<MailError>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
+  }
 }
 
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort,
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
+  mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
@@ -112,6 +128,65 @@ export function createAdminCapabilityPorts(
           message: typeof classified.message === 'string' ? classified.message : '',
         }
       }
+    },
+
+    async getEmailConfig(): Promise<AdminRow | null> {
+      const config = await mail.getConfig()
+      if (config === null) return null
+      return {
+        enabled: config.enabled,
+        host: config.host,
+        port: config.port,
+        username: config.username,
+        encryption: config.encryption,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        hasPassword: config.hasPassword,
+        updatedBy: config.updatedBy,
+        createdAt: config.createdAt,
+        updatedAt: config.updatedAt,
+      }
+    },
+
+    async saveEmailConfig(draft: AdminRow): Promise<AdminWriteResult> {
+      try {
+        await mail.saveConfig({
+          enabled: draft.enabled === true,
+          host: String(draft.host ?? ''),
+          port: toFiniteNumber(draft.port),
+          username: String(draft.username ?? ''),
+          password: String(draft.password ?? ''),
+          encryption: String(draft.encryption ?? ''),
+          fromEmail: String(draft.fromEmail ?? ''),
+          fromName: String(draft.fromName ?? ''),
+        })
+        return { ok: true, key: 'email', revision: 0 }
+      } catch (err) {
+        return mailWriteFailure(err)
+      }
+    },
+
+    async sendTestEmail(recipient: string, signal?: AbortSignal): Promise<AdminWriteResult> {
+      try {
+        await mail.sendTestEmail(recipient, signal)
+        return { ok: true, key: 'test', revision: 0 }
+      } catch (err) {
+        return mailWriteFailure(err)
+      }
+    },
+
+    async listEmailLogs(): Promise<AdminListPage<AdminRow> | null> {
+      const page = await mail.listLogs({ page: 1, pageSize: 20 })
+      const rows: AdminRow[] = page.logs.map((log) => ({
+        id: log.id,
+        recipient: log.toAddress,
+        kind: log.purpose,
+        status: log.status,
+        subject: log.subject,
+        time: log.createdAt,
+        error: log.error,
+      }))
+      return { rows, total: page.total, page: page.page }
     },
 
     async listStorageResources(query?: AdminStorageResourceQuery) {

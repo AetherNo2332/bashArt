@@ -34,6 +34,7 @@ const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount
 const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
 const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
 const COL_ID: ConfigColumn = { key: 'id', labelKey: 'admin.column.id' }
+const COL_RECIPIENT: ConfigColumn = { key: 'recipient', labelKey: 'admin.column.recipient' }
 const COL_LOCATION: ConfigColumn = { key: 'storageLocation', labelKey: 'admin.column.location' }
 const COL_DAY: ConfigColumn = { key: 'day', labelKey: 'admin.column.day' }
 const COL_CHECKED: ConfigColumn = { key: 'checked', labelKey: 'admin.column.checked' }
@@ -98,11 +99,23 @@ const ACCESS_FIELDS: readonly ConfigField[] = [
 ]
 
 const EMAIL_FIELDS: readonly ConfigField[] = [
-  { key: 'smtpHost', labelKey: 'admin.field.smtpHost', kind: 'text', placeholderKey: 'admin.field.smtpHost.placeholder' },
-  { key: 'smtpPort', labelKey: 'admin.field.smtpPort', kind: 'number', min: 1, max: 65535 },
-  { key: 'sender', labelKey: 'admin.field.sender', kind: 'text', placeholderKey: 'admin.field.sender.placeholder' },
-  { key: 'smtpUser', labelKey: 'admin.field.smtpUser', kind: 'text', placeholderKey: 'admin.field.smtpUser.placeholder' },
-  { key: 'smtpPassword', labelKey: 'admin.field.smtpPassword', kind: 'text', placeholderKey: 'admin.field.smtpPassword.placeholder' },
+  { key: 'enabled', labelKey: 'admin.field.mailEnabled', kind: 'switch' },
+  { key: 'host', labelKey: 'admin.field.smtpHost', kind: 'text', required: true, placeholderKey: 'admin.field.smtpHost.placeholder' },
+  { key: 'port', labelKey: 'admin.field.smtpPort', kind: 'number', min: 1, max: 65535 },
+  { key: 'username', labelKey: 'admin.field.smtpUser', kind: 'text', placeholderKey: 'admin.field.smtpUser.placeholder' },
+  { key: 'password', labelKey: 'admin.field.smtpPassword', kind: 'text', placeholderKey: 'admin.field.smtpPassword.placeholder' },
+  {
+    key: 'encryption',
+    labelKey: 'admin.field.mailEncryption',
+    kind: 'select',
+    options: [
+      { value: 'none', labelKey: 'admin.mail.encryption.none' },
+      { value: 'starttls', labelKey: 'admin.mail.encryption.starttls' },
+      { value: 'tls', labelKey: 'admin.mail.encryption.tls' },
+    ],
+  },
+  { key: 'fromEmail', labelKey: 'admin.field.sender', kind: 'text', placeholderKey: 'admin.field.sender.placeholder' },
+  { key: 'fromName', labelKey: 'admin.field.mailFromName', kind: 'text', placeholderKey: 'admin.field.mailFromName.placeholder' },
 ]
 
 /**
@@ -222,10 +235,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.email-logs.title',
     descriptionKey: 'admin.config.email-logs.description',
     kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listEmailLogs',
-    columns: [COL_USER, COL_KIND, COL_STATUS, COL_TIME],
+    columns: [COL_RECIPIENT, COL_KIND, COL_STATUS, COL_TIME],
   },
   {
     id: 'feedbacks',
@@ -574,13 +587,13 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.email.title',
     descriptionKey: 'admin.config.email.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'getPolicySetting',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'getEmailConfig',
     fields: EMAIL_FIELDS,
     actions: [
-      { key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true },
-      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', disabled: true },
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', intent: 'sendTestEmail' },
     ],
   },
   {

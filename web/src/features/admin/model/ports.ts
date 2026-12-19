@@ -88,6 +88,12 @@ export interface AdminPorts {
     draft: AdminRow,
     expectedRevision?: number,
   ): Promise<AdminWriteResult>
+  /** 读取后台 SMTP 配置（mail 能力包管理面轴）。 */
+  getEmailConfig(): Promise<AdminRow | null>
+  /** 保存后台 SMTP 配置；草稿中 password 留空表示保留已存凭证。 */
+  saveEmailConfig(draft: AdminRow): Promise<AdminWriteResult>
+  /** 向指定收件人发送一封测试邮件；经真实 transport 投递并记录日志。 */
+  sendTestEmail(recipient: string, signal?: AbortSignal): Promise<AdminWriteResult>
   listStorageResources(query?: AdminStorageResourceQuery): Promise<AdminListPage<AdminRow> | null>
   deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary>
 

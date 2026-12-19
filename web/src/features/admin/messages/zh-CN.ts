@@ -89,6 +89,7 @@ const messages = {
   'admin.column.description': '描述',
   'admin.column.model': '模型',
   'admin.column.user': '用户',
+  'admin.column.recipient': '收件人',
   'admin.column.kind': '类型',
   'admin.column.group': '用户组',
   'admin.column.rate': '倍率',
@@ -257,6 +258,9 @@ const messages = {
   'admin.field.sender': '发件人',
   'admin.field.smtpUser': 'SMTP 用户名',
   'admin.field.smtpPassword': 'SMTP 密码',
+  'admin.field.mailEnabled': '启用邮件',
+  'admin.field.mailEncryption': '加密方式',
+  'admin.field.mailFromName': '发件人名称',
   'admin.field.endpoint': 'Endpoint',
   'admin.field.bucket': 'Bucket',
   'admin.field.cdnBaseUrl': 'CDN 地址',
@@ -292,6 +296,7 @@ const messages = {
   'admin.field.sender.placeholder': 'noreply@example.com',
   'admin.field.smtpUser.placeholder': 'SMTP 登录用户名',
   'admin.field.smtpPassword.placeholder': 'SMTP 登录密码',
+  'admin.field.mailFromName.placeholder': '收件人看到的发件人名称',
   'admin.field.endpoint.placeholder': '对象存储接口地址',
   'admin.field.bucket.placeholder': '存储桶名称',
   'admin.field.cdnBaseUrl.placeholder': 'https://cdn.example.com',
@@ -300,6 +305,20 @@ const messages = {
   'admin.field.rules.placeholder': '按规则描述响应拦截条件',
   'admin.field.libtvEndpoint.placeholder': '第三方接口地址',
   'admin.field.libtvKey.placeholder': '第三方接入密钥',
+
+  // ── 邮件：加密选项 / 测试邮件对话框 / 通知 ──────────────────────────────────
+  'admin.mail.encryption.none': '不加密',
+  'admin.mail.encryption.starttls': 'STARTTLS',
+  'admin.mail.encryption.tls': 'TLS',
+  'admin.mail.testDialog.title': '发送测试邮件',
+  'admin.mail.testDialog.description': '将通过当前 SMTP 配置向指定地址发送一封测试邮件。',
+  'admin.mail.testDialog.recipientLabel': '收件人地址',
+  'admin.mail.testDialog.recipientPlaceholder': 'recipient@example.com',
+  'admin.mail.testDialog.recipientEmpty': '请输入收件人地址',
+  'admin.mail.testDialog.confirm': '发送',
+  'admin.mail.testDialog.submitting': '正在发送，请稍候…',
+  'admin.mail.notice.testDone': '测试邮件已发送',
+  'admin.mail.notice.testFailed': '测试邮件发送失败，请检查 SMTP 配置后重试',
 }
 
 export default messages

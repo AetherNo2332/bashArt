@@ -8,11 +8,13 @@ import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
 import type { AdminConfigData } from '../hooks/use-admin-data'
+import { useAdminAction } from '../hooks/use-admin-action'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AdminRow, ConfigField } from '../model/types'
 import { validateDraft, type FieldErrorCode } from '../model/validation'
 import { FieldRow } from './controls/field-row'
 import { Notice, type NoticeTone } from './controls/notice'
+import { TestEmailDialog } from './test-email-dialog'
 
 /**
  * 声明驱动的配置表单：字段 / 控件 / 动作全部从注册表声明派生。
@@ -113,6 +115,7 @@ export function ConfigForm(props: {
   const errors = validateDraft(fields, draft)
   const unavailable = props.data.status === 'unavailable'
   const locked = unavailable || saving
+  const actionApi = useAdminAction(props.ports)
 
   const scope = props.config.policyKey ?? props.config.id
   const expectedRevision =
@@ -137,7 +140,10 @@ export function ConfigForm(props: {
     if (locked || Object.keys(errors).length > 0) return
     setSaving(true)
     setNotice(null)
-    const result = await props.ports.savePolicySetting(scope, draft, expectedRevision)
+    const result =
+      props.config.port === 'getEmailConfig'
+        ? await props.ports.saveEmailConfig(draft)
+        : await props.ports.savePolicySetting(scope, draft, expectedRevision)
     setSaving(false)
     if (result.ok) {
       setNotice({ tone: 'info', text: t('admin.form.saveSuccess') })
@@ -155,7 +161,13 @@ export function ConfigForm(props: {
         variant={action.variant ?? 'outline'}
         size="sm"
         disabled={disabled}
-        onClick={isSave ? () => void handleSave() : undefined}
+        onClick={
+          isSave
+            ? () => void handleSave()
+            : action.intent !== undefined
+              ? () => actionApi.triggerAction(action)
+              : undefined
+        }
       >
         {t(action.labelKey as MessageKey)}
       </Button>
@@ -187,7 +199,20 @@ export function ConfigForm(props: {
         })}
       </div>
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
+      {actionApi.notice ? (
+        <Notice tone={actionApi.notice.tone}>{t(actionApi.notice.messageKey)}</Notice>
+      ) : null}
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {actionApi.dialog?.intent === 'sendTestEmail' ? (
+        <TestEmailDialog
+          recipient={actionApi.dialog.recipient}
+          recipientError={actionApi.dialog.recipientError}
+          submitting={actionApi.dialog.submitting}
+          onRecipientChange={actionApi.setDialogRecipient}
+          onConfirm={actionApi.confirmDialog}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
     </div>
   )
 }

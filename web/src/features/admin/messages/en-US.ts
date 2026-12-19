@@ -89,6 +89,7 @@ const messages = {
   'admin.column.description': 'Description',
   'admin.column.model': 'Model',
   'admin.column.user': 'User',
+  'admin.column.recipient': 'Recipient',
   'admin.column.kind': 'Type',
   'admin.column.group': 'Group',
   'admin.column.rate': 'Rate',
@@ -257,6 +258,9 @@ const messages = {
   'admin.field.sender': 'Sender',
   'admin.field.smtpUser': 'SMTP username',
   'admin.field.smtpPassword': 'SMTP password',
+  'admin.field.mailEnabled': 'Enable mail',
+  'admin.field.mailEncryption': 'Encryption',
+  'admin.field.mailFromName': 'Sender name',
   'admin.field.endpoint': 'Endpoint',
   'admin.field.bucket': 'Bucket',
   'admin.field.cdnBaseUrl': 'CDN base URL',
@@ -292,6 +296,7 @@ const messages = {
   'admin.field.sender.placeholder': 'noreply@example.com',
   'admin.field.smtpUser.placeholder': 'SMTP username',
   'admin.field.smtpPassword.placeholder': 'SMTP password',
+  'admin.field.mailFromName.placeholder': 'Sender name shown to recipients',
   'admin.field.endpoint.placeholder': 'Object storage endpoint',
   'admin.field.bucket.placeholder': 'Bucket name',
   'admin.field.cdnBaseUrl.placeholder': 'https://cdn.example.com',
@@ -300,6 +305,20 @@ const messages = {
   'admin.field.rules.placeholder': 'Describe interception conditions',
   'admin.field.libtvEndpoint.placeholder': 'Third-party endpoint',
   'admin.field.libtvKey.placeholder': 'Third-party access key',
+
+  // ── Mail: encryption options / test email dialog / notices ────────────────
+  'admin.mail.encryption.none': 'None',
+  'admin.mail.encryption.starttls': 'STARTTLS',
+  'admin.mail.encryption.tls': 'TLS',
+  'admin.mail.testDialog.title': 'Send test email',
+  'admin.mail.testDialog.description': 'Send a test message to the address below using the current SMTP configuration.',
+  'admin.mail.testDialog.recipientLabel': 'Recipient address',
+  'admin.mail.testDialog.recipientPlaceholder': 'recipient@example.com',
+  'admin.mail.testDialog.recipientEmpty': 'Enter a recipient address',
+  'admin.mail.testDialog.confirm': 'Send',
+  'admin.mail.testDialog.submitting': 'Sending, please wait…',
+  'admin.mail.notice.testDone': 'Test email sent',
+  'admin.mail.notice.testFailed': 'Test email failed; check the SMTP configuration and retry',
 }
 
 export default messages

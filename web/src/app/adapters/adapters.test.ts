@@ -563,6 +563,20 @@ describe('policysettings / assets → admin 域端口翻译', () => {
   const affiliateAdmin = {
     commissions: async () => ({ commissions: [], total: 0, page: 1, page_size: 20 }),
   }
+  const mailAdmin = {
+    async getConfig() {
+      throw new Error('unused')
+    },
+    async saveConfig() {
+      throw new Error('unused')
+    },
+    async sendTestEmail() {
+      throw new Error('unused')
+    },
+    async listLogs() {
+      throw new Error('unused')
+    },
+  }
 
   function resource(overrides: Partial<AdminResource>): AdminResource {
     return {
@@ -622,6 +636,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      mailAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -658,6 +673,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      mailAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -701,6 +717,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      mailAdmin,
       createUnavailableAdminPorts(),
     )
     await expect(failingPorts.savePolicySetting('storage.system', { bucket: 'x' })).resolves.toEqual({
@@ -739,6 +756,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      mailAdmin,
       createUnavailableAdminPorts(),
     )
 
