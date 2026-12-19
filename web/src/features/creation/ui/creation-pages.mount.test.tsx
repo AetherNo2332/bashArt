@@ -258,8 +258,10 @@ describe('creation 游客起草发送门禁', () => {
         const textarea = host.querySelector('textarea') as HTMLTextAreaElement | null
         expect(textarea).not.toBeNull()
         const findSend = () =>
-          Array.from(host.querySelectorAll('button')).find((button) =>
-            sendLabels.includes((button.textContent ?? '').trim()),
+          Array.from(host.querySelectorAll('button')).find(
+            (button) =>
+              sendLabels.includes((button.textContent ?? '').trim()) ||
+              sendLabels.includes(button.getAttribute('aria-label') ?? ''),
           ) as HTMLButtonElement | undefined
 
         const initial = findSend()

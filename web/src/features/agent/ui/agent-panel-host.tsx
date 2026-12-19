@@ -67,13 +67,13 @@ export function AgentPanelHost(props: AgentPanelHostProps) {
           onClick={surface.toggle}
           aria-label={t('agent.host.launcher')}
           title={approvalPresent ? t('agent.host.launcherApproval') : t('agent.host.launcher')}
-          className="fixed bottom-4 right-4 z-panel-floating grid size-16 place-items-center rounded-full border-0 bg-transparent shadow-xl transition-transform duration-[var(--motion-dur-base)] ease-out-soft hover:scale-[1.035] active:scale-95"
+          className="fixed bottom-14 right-5 z-panel-floating grid size-12 place-items-center rounded-full border-0 bg-transparent shadow-xl transition-transform duration-[var(--motion-dur-base)] ease-out-soft hover:scale-[1.035] active:scale-95"
         >
-          <span aria-hidden className="absolute inset-3 rounded-full border border-line-subtle bg-raised/82 shadow-sm backdrop-blur-md" />
-          <Sparkles className="relative z-10 size-6 text-fg" />
+          <span aria-hidden className="absolute inset-0 rounded-full border border-line bg-raised/90 shadow-md backdrop-blur-md" />
+          <Sparkles className="relative z-10 size-5 text-fg" />
           <span
             className={cn(
-              'absolute right-1.5 top-1.5 size-2.5 rounded-full border-2 border-raised',
+              'absolute right-0.5 top-0.5 size-2.5 rounded-full border-2 border-raised',
               approvalPresent ? 'bg-warning ring-4 ring-warning/20' : 'bg-success',
             )}
             aria-hidden
@@ -83,7 +83,7 @@ export function AgentPanelHost(props: AgentPanelHostProps) {
               {t('agent.host.approvalBadge')}
             </span>
           ) : null}
-          <span className="absolute -bottom-[17px] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-line-subtle bg-raised/92 px-1.5 py-0.5 text-label font-semibold leading-none text-muted backdrop-blur">
+          <span className="absolute -bottom-4 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full border border-line-subtle bg-raised/92 px-1.5 py-0.5 text-label font-semibold leading-none text-muted backdrop-blur">
             {t('agent.host.launcherShort')}
           </span>
         </button>

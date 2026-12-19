@@ -22,20 +22,38 @@ export function StudioTopbar({ studio: s, back }: { studio: Studio; back: () => 
   const ActionIcon = action === 'pause' ? Pause : Play
 
   return (
-    <header className="flex min-h-14 flex-wrap items-center gap-3 border-b border-line-subtle bg-app px-4 py-2.5">
-      <Button variant="ghost" size="sm" onClick={back}>
+    <header className="flex h-14 min-h-14 shrink-0 flex-nowrap items-center gap-3 border-b border-line bg-app px-2 pr-4 py-0">
+      <Button variant="ghost" size="icon" aria-label={t('drama.studio.back')} onClick={back}>
         <ArrowLeft />
-        {t('drama.list.title')}
       </Button>
       {p ? (
         <>
           <h1 className="min-w-0 truncate text-heading font-semibold text-fg">{p.title}</h1>
-          <StatusChip status={p.status} />
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <StatusChip status={p.status} size="bar" />
+          {p.doneEpisodes !== undefined && p.totalEpisodes !== undefined && p.totalEpisodes > 0 ? (
+            <div className="hidden min-w-0 items-center gap-2 whitespace-nowrap text-label text-muted xl:flex">
+              <span className="h-[5px] w-[120px] overflow-hidden rounded-full bg-line-strong">
+                <span
+                  className="bc-drama-meter-fill block h-full rounded-full"
+                  style={{
+                    width: `${Math.min(100, Math.round((p.doneEpisodes / p.totalEpisodes) * 100))}%`,
+                  }}
+                />
+              </span>
+              <span className="truncate">
+                {t('drama.studio.progress', {
+                  done: p.doneEpisodes,
+                  total: p.totalEpisodes,
+                  chapters: p.chapters?.length ?? 0,
+                })}
+              </span>
+            </div>
+          ) : null}
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             {p.settings && s.workCommand && p.revision !== undefined ? (
               <Dialog.Root open={open} onOpenChange={setOpen}>
                 <Dialog.Trigger asChild>
-                  <Button variant="outline" disabled={s.busy}>
+                  <Button variant="outline" size="sm" disabled={s.busy}>
                     <Settings2 />
                     {t('drama.edit')}
                   </Button>
@@ -46,15 +64,8 @@ export function StudioTopbar({ studio: s, back }: { studio: Studio; back: () => 
                     aria-describedby={undefined}
                     className="fixed left-1/2 top-1/2 z-modal max-h-[calc(100dvh-2rem)] w-[min(var(--modal-width-compact),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto bc-dialog rounded-2xl border border-line bg-raised p-5"
                   >
-                    <Dialog.Title className="mb-4 text-heading font-semibold text-fg">
-                      {t('drama.edit')}
-                    </Dialog.Title>
-                    <SettingsForm
-                      key={p.revision}
-                      initial={p.settings}
-                      studio={s}
-                      close={() => setOpen(false)}
-                    />
+                    <Dialog.Title className="mb-4 text-heading font-semibold text-fg">{t('drama.edit')}</Dialog.Title>
+                    <SettingsForm key={p.revision} initial={p.settings} studio={s} close={() => setOpen(false)} />
                   </Dialog.Content>
                 </Dialog.Portal>
               </Dialog.Root>
@@ -76,15 +87,7 @@ export function StudioTopbar({ studio: s, back }: { studio: Studio; back: () => 
   )
 }
 
-function SettingsForm({
-  initial,
-  studio: s,
-  close,
-}: {
-  initial: Settings
-  studio: Studio
-  close: () => void
-}) {
+function SettingsForm({ initial, studio: s, close }: { initial: Settings; studio: Studio; close: () => void }) {
   const t = useT()
   const [value, set] = useState(initial)
   const p = s.project!
@@ -100,11 +103,7 @@ function SettingsForm({
       <div className="grid grid-cols-2 gap-3">
         <label className={`${FIELD_CLASS} col-span-2`}>
           {t('drama.create.settings.name')}
-          <Input
-            required
-            value={value.title}
-            onChange={(event) => set({ ...value, title: event.target.value })}
-          />
+          <Input required value={value.title} onChange={(event) => set({ ...value, title: event.target.value })} />
         </label>
         <label className={FIELD_CLASS}>
           {t('drama.create.settings.ratio')}
@@ -127,7 +126,10 @@ function SettingsForm({
           <Select
             aria-label={t('drama.mode')}
             value={value.mode}
-            options={MODES.map((mode) => ({ value: mode, label: t(workModeKeys[mode]) }))}
+            options={MODES.map((mode) => ({
+              value: mode,
+              label: t(workModeKeys[mode]),
+            }))}
             onValueChange={(mode) => set({ ...value, mode: mode as Settings['mode'] })}
           />
         </label>
@@ -150,9 +152,7 @@ function SettingsForm({
             min={limits.minPromptChars}
             max={limits.maxPromptMax}
             value={value.prompt_max_chars || ''}
-            onChange={(event) =>
-              set({ ...value, prompt_max_chars: Number(event.target.value) })
-            }
+            onChange={(event) => set({ ...value, prompt_max_chars: Number(event.target.value) })}
           />
         </label>
       </div>

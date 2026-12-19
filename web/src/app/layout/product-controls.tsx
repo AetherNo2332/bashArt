@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
-import { Check, Languages, Monitor, Moon, Sun } from 'lucide-react'
+import { Check, ChevronDown, Languages, Monitor, Moon, Sun } from 'lucide-react'
 import { useTheme, type ThemeMode } from '@/app/providers/theme-provider'
+import { AnimatedThemeToggler } from '@/shared/ui/animated-theme-toggler'
 import { Button } from '@/shared/ui/button'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { Tooltip } from '@/shared/ui/tooltip'
@@ -19,36 +20,44 @@ const THEME_ITEMS: Array<{
   { mode: 'system', icon: Monitor, labelKey: 'app.theme.system' },
 ]
 
-function ThemeIcon({ mode }: { mode: ThemeMode }) {
-  const Icon = mode === 'light' ? Sun : mode === 'dark' ? Moon : Monitor
-  return <Icon className="h-4 w-4" />
-}
-
 function ThemeControls() {
   const t = useT()
-  const { mode, setTheme } = useTheme()
+  const { mode, resolved, setTheme, toggleTheme } = useTheme()
 
   return (
-    <Tooltip label={t('app.theme.label')}>
-      <Dropdown
-        align="end"
-        trigger={
-          <Button variant="ghost" size="icon" aria-label={t('app.theme.label')}>
-            <ThemeIcon mode={mode} />
-          </Button>
-        }
-      >
-        {THEME_ITEMS.map(({ mode: item, icon: Icon, labelKey }) => (
-          <DropdownItem key={item} onSelect={() => setTheme(item)}>
-            <span className="flex min-w-0 items-center gap-2">
-              <Icon className="h-3.5 w-3.5 text-faint" />
-              <span className="truncate">{t(labelKey)}</span>
-              {item === mode ? <Check className="ml-auto h-3.5 w-3.5 text-accent" /> : null}
-            </span>
-          </DropdownItem>
-        ))}
-      </Dropdown>
-    </Tooltip>
+    <div className="app-theme-control">
+      <AnimatedThemeToggler
+        theme={resolved}
+        label={t('app.theme.toggle')}
+        className="studio-navigation-icon"
+        onToggle={(request) => toggleTheme(request)}
+      />
+      <Tooltip label={t('app.theme.modes')}>
+        <Dropdown
+          align="end"
+          trigger={
+            <Button
+              variant="ghost"
+              size="icon"
+              className="studio-navigation-icon app-theme-mode-trigger"
+              aria-label={t('app.theme.label')}
+            >
+              <ChevronDown aria-hidden className="app-theme-mode-chevron" />
+            </Button>
+          }
+        >
+          {THEME_ITEMS.map(({ mode: item, icon: Icon, labelKey }) => (
+            <DropdownItem key={item} onSelect={() => setTheme(item)} selected={item === mode}>
+              <span className="flex min-w-0 items-center gap-2">
+                <Icon className="h-3.5 w-3.5 text-faint" />
+                <span className="truncate">{t(labelKey)}</span>
+                {item === mode ? <Check className="ml-auto h-3.5 w-3.5 text-accent" /> : null}
+              </span>
+            </DropdownItem>
+          ))}
+        </Dropdown>
+      </Tooltip>
+    </div>
   )
 }
 
@@ -61,8 +70,10 @@ function LanguageControls() {
       <Dropdown
         align="end"
         trigger={
-          <Button variant="ghost" size="icon" aria-label={t('app.language.label')}>
-            <Languages className="h-4 w-4" />
+          <Button variant="ghost" size="sm" className="studio-navigation-language" aria-label={t('app.language.label')}>
+            <Languages aria-hidden className="size-4" />
+            <span className="language-menu-label">{LOCALE_LABELS[locale]}</span>
+            <ChevronDown aria-hidden className="language-menu-chevron size-3" />
           </Button>
         }
       >

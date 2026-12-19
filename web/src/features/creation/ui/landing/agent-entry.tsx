@@ -7,13 +7,15 @@ import { Button } from '@/shared/ui/button'
 export function AgentEntry() {
   const t = useT()
   return (
-    <div className="flex flex-col items-center gap-2 rounded-2xl bg-surface p-7">
-      <Button variant="subtle" size="lg" disabled>
-        {t('creation.agentEntry.title')}
-      </Button>
-      <p className="max-w-md text-center text-ui leading-[var(--lh-body)] text-muted">
-        {t('creation.agentEntry.hint')}
-      </p>
+    <div className="mx-auto mb-12 w-full max-w-[1264px] px-6">
+      <div className="flex flex-col items-center gap-2 rounded-2xl border border-line bg-surface p-7">
+        <Button variant="subtle" size="lg" disabled>
+          {t('creation.agentEntry.title')}
+        </Button>
+        <p className="max-w-md text-center text-ui leading-[var(--lh-body)] text-muted">
+          {t('creation.agentEntry.hint')}
+        </p>
+      </div>
     </div>
   )
 }
