@@ -203,6 +203,19 @@ type OrderManager interface {
 	// (AdminResolve owns the derivation), so repeating the same operator
 	// request is idempotent.
 	AdminResolve(ctx context.Context, actorUserID, orderID, action string, amountMicrocredits big.Int, note string) (Order, error)
+	// AdminResolveBatch applies AdminResolve to a batch of orders, one outcome
+	// per item. Each successful settle/refund appends its own audit entry in the
+	// same transaction as its order write; a failed item is recorded as a failed
+	// outcome and does not roll back the other items. The batch never returns a
+	// wholesale error for per-item business failures.
+	AdminResolveBatch(ctx context.Context, actorUserID string, items []ResolveItem) (ResolveBatchResult, error)
+	// DisableRedeemBatch disables one unredeemed batch and every still
+	// unredeemed code in it, audited in the same transaction. A redeemed or
+	// already-disabled batch is a no-op that writes no audit entry.
+	DisableRedeemBatch(ctx context.Context, actorUserID, batchID, note string) (RedeemBatch, error)
+	// DisableRedeemCode disables one unredeemed code, audited in the same
+	// transaction. A redeemed or already-disabled code is refused / no-op.
+	DisableRedeemCode(ctx context.Context, actorUserID, codeID, note string) (RedeemCode, error)
 }
 
 // Wallet exposes the balance, the ledger and the three credit-granting writes.
@@ -232,6 +245,61 @@ type AdminRead interface {
 	// on the derived code status ("redeemed" | "unredeemed", empty means all).
 	// An unknown batchID yields an empty page, never fabricated rows.
 	ListRedeemCodes(ctx context.Context, batchID string, query RedeemCodeQuery) (RedeemCodePage, error)
+	// GetRedeemCode reads one code by its identity; an unknown id is
+	// ErrNotFound. It is the single-code detail behind the administrator view.
+	GetRedeemCode(ctx context.Context, codeID string) (RedeemCode, error)
+	// ListBillingOrders pages the administrator billing order list. Status,
+	// Capability and UserID are exact matches; Keyword is a substring match on
+	// id or idempotency_key; From/To are inclusive YYYY-MM-DD created_at bounds.
+	ListBillingOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
+}
+
+// OrderQuery filters the administrator billing order list.
+type OrderQuery struct {
+	UserID     string
+	Capability string
+	Status     string
+	Keyword    string
+	From       string
+	To         string
+	Page       int
+	PageSize   int
+}
+
+// OrderPage is one page of billing orders.
+type OrderPage struct {
+	Orders   []Order
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// ResolveItem is one order to settle or refund in a batch resolve.
+type ResolveItem struct {
+	OrderID           string
+	Action            string
+	AmountMicrocredits big.Int
+	Note              string
+}
+
+// ResolveOutcome is the per-order result of a batch resolve. Status is
+// "settled", "refunded", "skipped" or "failed"; Message carries the classified
+// failure detail for failed items.
+type ResolveOutcome struct {
+	OrderID            string
+	Action             string
+	Status             string
+	AmountMicrocredits big.Int
+	Message            string
+}
+
+// ResolveBatchResult is the batch resolve summary with one outcome per item.
+type ResolveBatchResult struct {
+	Outcomes  []ResolveOutcome
+	Settled   int
+	Refunded  int
+	Failed    int
+	Skipped   int
 }
 
 // LedgerQuery is the administrator cross-user ledger query.
@@ -293,8 +361,11 @@ type RedeemCode struct {
 	Code               string
 	AmountMicrocredits big.Int
 	Status             string
+	Disabled           bool
 	RedeemedBy         string
 	RedeemedAt         time.Time
+	DisabledAt         time.Time
+	DisabledBy         string
 	CreatedAt          time.Time
 }
 
@@ -660,9 +731,12 @@ type RedeemBatch struct {
 	Count         int
 	RedeemedCount int
 	Status        string
+	Disabled      bool
 	Microcredits  big.Int
 	Note          string
 	CreatedAt     time.Time
+	DisabledAt    time.Time
+	DisabledBy    string
 	Codes         []string
 }
 

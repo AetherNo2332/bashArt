@@ -178,6 +178,21 @@ func (f *fakeOrders) AdminResolve(_ context.Context, actorUserID, orderID, actio
 	return f.order, f.err
 }
 
+func (f *fakeOrders) AdminResolveBatch(_ context.Context, actorUserID string, items []api.ResolveItem) (api.ResolveBatchResult, error) {
+	f.calls = append(f.calls, orderCall{action: "resolve_batch", actor: actorUserID})
+	return api.ResolveBatchResult{}, f.err
+}
+
+func (f *fakeOrders) DisableRedeemBatch(_ context.Context, actorUserID, batchID, note string) (api.RedeemBatch, error) {
+	f.calls = append(f.calls, orderCall{action: "disable_batch", actor: actorUserID, orderID: batchID, note: note})
+	return api.RedeemBatch{}, f.err
+}
+
+func (f *fakeOrders) DisableRedeemCode(_ context.Context, actorUserID, codeID, note string) (api.RedeemCode, error) {
+	f.calls = append(f.calls, orderCall{action: "disable_code", actor: actorUserID, orderID: codeID, note: note})
+	return api.RedeemCode{}, f.err
+}
+
 // fakeAdmin is the administrator read port spy: it records the exact query
 // the handler projected and returns a canned page.
 type fakeAdmin struct {
@@ -209,6 +224,18 @@ func (f *fakeAdmin) ListRedeemCodes(_ context.Context, batchID string, query api
 	f.codeBatchID = batchID
 	f.codeQuery = query
 	return f.codePage, f.err
+}
+
+func (f *fakeAdmin) GetRedeemCode(_ context.Context, codeID string) (api.RedeemCode, error) {
+	f.calls++
+	_ = codeID
+	return api.RedeemCode{}, f.err
+}
+
+func (f *fakeAdmin) ListBillingOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+	f.calls++
+	_ = query
+	return api.OrderPage{}, f.err
 }
 
 func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handler {

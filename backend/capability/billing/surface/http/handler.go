@@ -87,6 +87,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.adminLedger(w, r)
 	case "/billing/admin/redeem-batches":
 		h.adminRedeemBatches(w, r)
+	case "/billing/admin/orders":
+		h.adminOrders(w, r)
+	case "/billing/admin/orders/resolve-batch":
+		h.adminResolveBatch(w, r)
 	case "/billing/orders":
 		h.order(w, r)
 	default:
@@ -98,8 +102,201 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.adminRedeemBatchCodes(w, r, batchID)
 			return
 		}
+		if batchID, ok := redeemBatchDisablePath(r.URL.Path); ok {
+			h.adminDisableBatch(w, r, batchID)
+			return
+		}
+		if codeID, ok := redeemCodeDetailPath(r.URL.Path); ok {
+			h.adminRedeemCode(w, r, codeID)
+			return
+		}
+		if codeID, ok := redeemCodeDisablePath(r.URL.Path); ok {
+			h.adminDisableCode(w, r, codeID)
+			return
+		}
 		writeError(w, http.StatusNotFound, "billing.route", "unknown billing route")
 	}
+}
+
+// adminOrders pages the administrator billing order list.
+func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	params := r.URL.Query()
+	page, pageSize, err := pageParams(params)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	result, err := h.admin.ListBillingOrders(r.Context(), api.OrderQuery{
+		UserID:     params.Get("user_id"),
+		Capability: params.Get("capability"),
+		Status:     params.Get("status"),
+		Keyword:    params.Get("keyword"),
+		From:       params.Get("from"),
+		To:         params.Get("to"),
+		Page:       page,
+		PageSize:   pageSize,
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, &result)
+}
+
+// resolveBatchItem is one wire item of a batch resolve request.
+type resolveBatchItem struct {
+	OrderID           string `json:"order_id"`
+	Action            string `json:"action"`
+	AmountMicrocredits int64 `json:"amount_microcredits"`
+	Note              string `json:"note"`
+}
+
+// adminResolveBatch applies AdminResolve to a batch of orders, one outcome per
+// item. The actor is always the resolved administrator session.
+func (h *Handler) adminResolveBatch(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	var body struct {
+		Items []resolveBatchItem `json:"items"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	items := make([]api.ResolveItem, 0, len(body.Items))
+	for _, item := range body.Items {
+		items = append(items, api.ResolveItem{
+			OrderID:            strings.TrimSpace(item.OrderID),
+			Action:             strings.TrimSpace(item.Action),
+			AmountMicrocredits: amountOf(item.AmountMicrocredits),
+			Note:               item.Note,
+		})
+	}
+	result, err := h.orders.AdminResolveBatch(r.Context(), actor, items)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, &result)
+}
+
+// adminDisableBatch disables one unredeemed batch and its unredeemed codes.
+func (h *Handler) adminDisableBatch(w http.ResponseWriter, r *http.Request, batchID string) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	var body struct {
+		Note string `json:"note"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	batch, err := h.orders.DisableRedeemBatch(r.Context(), actor, batchID, body.Note)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"batch": &batch})
+}
+
+// adminRedeemCode reads one code detail for the administrator surface.
+func (h *Handler) adminRedeemCode(w http.ResponseWriter, r *http.Request, codeID string) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	code, err := h.admin.GetRedeemCode(r.Context(), codeID)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"code": &code})
+}
+
+// adminDisableCode disables one unredeemed code.
+func (h *Handler) adminDisableCode(w http.ResponseWriter, r *http.Request, codeID string) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	var body struct {
+		Note string `json:"note"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	code, err := h.orders.DisableRedeemCode(r.Context(), actor, codeID, body.Note)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"code": &code})
+}
+
+// redeemBatchDisablePath extracts {id} from
+// /billing/admin/redeem-batches/{id}/disable.
+func redeemBatchDisablePath(path string) (string, bool) {
+	const prefix = "/billing/admin/redeem-batches/"
+	const suffix = "/disable"
+	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, suffix) {
+		return "", false
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(path, prefix), suffix)
+	if id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
+}
+
+// redeemCodeDetailPath extracts {id} from /billing/admin/redeem-codes/{id}.
+func redeemCodeDetailPath(path string) (string, bool) {
+	const prefix = "/billing/admin/redeem-codes/"
+	if !strings.HasPrefix(path, prefix) {
+		return "", false
+	}
+	id := strings.Trim(strings.TrimPrefix(path, prefix), "/")
+	if id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
+}
+
+// redeemCodeDisablePath extracts {id} from /billing/admin/redeem-codes/{id}/disable.
+func redeemCodeDisablePath(path string) (string, bool) {
+	const prefix = "/billing/admin/redeem-codes/"
+	const suffix = "/disable"
+	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, suffix) {
+		return "", false
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(path, prefix), suffix)
+	if id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
 }
 
 // account returns the authenticated caller's own balance snapshot. A

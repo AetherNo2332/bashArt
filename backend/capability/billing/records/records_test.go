@@ -55,6 +55,15 @@ func (s *shopSpy) ListRedeemCodes(_ context.Context, batchID, status string, lim
 	return s.codes, s.codeTotal, s.err
 }
 
+func (s *shopSpy) GetRedeemCode(_ context.Context, _ string) (api.RedeemCode, error) {
+	s.calls++
+	return api.RedeemCode{}, s.err
+}
+
+func (s *shopSpy) ListOrders(_ context.Context, _ api.OrderFilter, _, _ int) ([]api.Order, int64, error) {
+	return nil, 0, s.err
+}
+
 func newRecords(t *testing.T) (*T, *ledgerSpy, *shopSpy) {
 	t.Helper()
 	ledger := &ledgerSpy{}
@@ -62,6 +71,7 @@ func newRecords(t *testing.T) (*T, *ledgerSpy, *shopSpy) {
 	inner, err := New(Deps{
 		Ledger: ledger,
 		Shop:   shop,
+		Orders: shop,
 		ResolveFilter: func(entryType string) []string {
 			if entryType == "income" {
 				return []string{"redeem", "admin_grant"}

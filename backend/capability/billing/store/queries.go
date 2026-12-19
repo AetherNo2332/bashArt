@@ -14,6 +14,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/store/internal/query"
+	"bashart/backend/foundation/tx"
 )
 
 // fixedUTCFormat is the fixed-width bound layout of the created_at TEXT
@@ -22,9 +23,10 @@ import (
 const fixedUTCFormat = "2006-01-02T15:04:05.000000000Z"
 
 const redeemBatchSelectSQL = `SELECT b.id, b.created_by, b.code_count, b.amount_microcredits, b.note, b.created_at,
-	COALESCE(SUM(CASE WHEN c.redeemed_by <> '' THEN 1 ELSE 0 END), 0) AS redeemed_count
+	COALESCE(SUM(CASE WHEN c.redeemed_by <> '' THEN 1 ELSE 0 END), 0) AS redeemed_count,
+	COALESCE(b.disabled, FALSE), COALESCE(b.disabled_at, ''), COALESCE(b.disabled_by, '')
 	FROM redeem_batches b LEFT JOIN redeem_codes c ON c.batch_id = b.id
-	GROUP BY b.id, b.created_by, b.code_count, b.amount_microcredits, b.note, b.created_at`
+	GROUP BY b.id, b.created_by, b.code_count, b.amount_microcredits, b.note, b.created_at, b.disabled, b.disabled_at, b.disabled_by`
 
 const redeemBatchRedeemedExpr = `COALESCE(SUM(CASE WHEN c.redeemed_by <> '' THEN 1 ELSE 0 END), 0)`
 
@@ -159,7 +161,8 @@ func (s *S) ListRedeemCodes(ctx context.Context, batchID, status string, limit, 
 		return nil, 0, err
 	}
 	pageArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, batch_id, code, amount_microcredits, redeemed_by, COALESCE(redeemed_at, ''), created_at
+	rows, err := s.db.Query(ctx, s.sql(`SELECT id, batch_id, code, amount_microcredits, redeemed_by, COALESCE(redeemed_at, ''), created_at,
+	COALESCE(disabled, FALSE), COALESCE(disabled_at, ''), COALESCE(disabled_by, '')
 	FROM redeem_codes`+where+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"), pageArgs...)
 	if err != nil {
 		return nil, 0, err
@@ -235,6 +238,213 @@ func whereSQL(conditions []string) string {
 	return " WHERE " + strings.Join(conditions, " AND ")
 }
 
+// ListOrders pages the administrator billing order list newest first by
+// created_at then id, filtered by the normalized OrderFilter.
+func (s *S) ListOrders(ctx context.Context, filter api.OrderFilter, limit, offset int) ([]api.Order, int64, error) {
+	limit, offset, err := normalizeAdminLimit(limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	conditions := make([]string, 0, 5)
+	args := make([]any, 0, 8)
+	if userID := strings.TrimSpace(filter.UserID); userID != "" {
+		conditions = append(conditions, "user_id = ?")
+		args = append(args, userID)
+	}
+	if capability := strings.TrimSpace(filter.Capability); capability != "" {
+		conditions = append(conditions, "capability = ?")
+		args = append(args, capability)
+	}
+	if status := strings.TrimSpace(filter.Status); status != "" {
+		conditions = append(conditions, "status = ?")
+		args = append(args, status)
+	}
+	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
+		conditions = append(conditions, "(id LIKE ? OR idempotency_key LIKE ?)")
+		like := "%" + keyword + "%"
+		args = append(args, like, like)
+	}
+	if from := strings.TrimSpace(filter.FromDay); from != "" {
+		lower, lowerSet, err := s.dayBound(from)
+		if err != nil {
+			return nil, 0, err
+		}
+		if lowerSet {
+			conditions = append(conditions, "created_at >= ?")
+			args = append(args, lower)
+		}
+	}
+	if to := strings.TrimSpace(filter.ToDay); to != "" {
+		upper, upperSet, err := s.dayBound(nextDay(to))
+		if err != nil {
+			return nil, 0, err
+		}
+		if upperSet {
+			conditions = append(conditions, "created_at < ?")
+			args = append(args, upper)
+		}
+	}
+	where := whereSQL(conditions)
+	total, err := s.count(ctx, s.sql("SELECT COUNT(*) FROM billing_orders"+where), args)
+	if err != nil {
+		return nil, 0, err
+	}
+	pageArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := s.db.Query(ctx, s.sql(selectOrderSQL+where+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"), pageArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := make([]api.Order, 0, limit)
+	for rows.Next() {
+		order, scanErr := scanOrderRow(rows)
+		if scanErr != nil {
+			return nil, 0, scanErr
+		}
+		out = append(out, order)
+	}
+	return out, total, rows.Err()
+}
+
+// GetRedeemCode reads one code by identity; an unknown id is ErrNotFound.
+func (s *S) GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCode, error) {
+	codeID = strings.TrimSpace(codeID)
+	if codeID == "" {
+		return api.RedeemCode{}, fmt.Errorf("%w: code id is required", api.ErrInvalidRequest)
+	}
+	rows, err := s.db.Query(ctx, s.sql(`SELECT id, batch_id, code, amount_microcredits, redeemed_by, COALESCE(redeemed_at, ''), created_at,
+	COALESCE(disabled, FALSE), COALESCE(disabled_at, ''), COALESCE(disabled_by, '')
+	FROM redeem_codes WHERE id = ?`), codeID)
+	if err != nil {
+		return api.RedeemCode{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return api.RedeemCode{}, api.ErrNotFound
+	}
+	code, err := scanRedeemCodeRow(rows)
+	return code, err
+}
+
+// DisableBatchThen flags one unredeemed batch and its unredeemed codes disabled,
+// then runs the audit callback in the same transaction.
+func (s *S) DisableBatchThen(ctx context.Context, batchID, actor, note string, at time.Time, then func(tx.Tx) error) (api.RedeemBatch, error) {
+	batchID = strings.TrimSpace(batchID)
+	if batchID == "" {
+		return api.RedeemBatch{}, fmt.Errorf("%w: batch_id is required", api.ErrInvalidRequest)
+	}
+	var batch api.RedeemBatch
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		existing, err := s.readBatchTx(ctx, txn, batchID)
+		if err != nil {
+			return err
+		}
+		if existing.Disabled {
+			return api.ErrIllegalTransition
+		}
+		stamp := query.Time(at)
+		affected, err := txn.Exec(ctx, s.sql(`UPDATE redeem_batches SET disabled = TRUE, disabled_at = ?, disabled_by = ?
+			WHERE id = ? AND disabled = FALSE`), stamp, actor, batchID)
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return api.ErrIllegalTransition
+		}
+		if _, err := txn.Exec(ctx, s.sql(`UPDATE redeem_codes SET disabled = TRUE, disabled_at = ?, disabled_by = ?
+			WHERE batch_id = ? AND redeemed_by = '' AND disabled = FALSE`), stamp, actor, batchID); err != nil {
+			return err
+		}
+		batch, err = s.readBatchTx(ctx, txn, batchID)
+		if err != nil {
+			return err
+		}
+		if then != nil {
+			return then(txn)
+		}
+		return nil
+	})
+	if err != nil {
+		return api.RedeemBatch{}, err
+	}
+	return batch, nil
+}
+
+// DisableCodeThen flags one unredeemed code disabled, then runs the audit
+// callback in the same transaction.
+func (s *S) DisableCodeThen(ctx context.Context, codeID, actor, note string, at time.Time, then func(tx.Tx) error) (api.RedeemCode, error) {
+	codeID = strings.TrimSpace(codeID)
+	if codeID == "" {
+		return api.RedeemCode{}, fmt.Errorf("%w: code id is required", api.ErrInvalidRequest)
+	}
+	var code api.RedeemCode
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		existing, err := s.readCodeTx(ctx, txn, codeID)
+		if err != nil {
+			return err
+		}
+		if existing.RedeemedBy != "" || existing.Disabled {
+			return api.ErrIllegalTransition
+		}
+		stamp := query.Time(at)
+		affected, err := txn.Exec(ctx, s.sql(`UPDATE redeem_codes SET disabled = TRUE, disabled_at = ?, disabled_by = ?
+			WHERE id = ? AND redeemed_by = '' AND disabled = FALSE`), stamp, actor, codeID)
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return api.ErrIllegalTransition
+		}
+		code, err = s.readCodeTx(ctx, txn, codeID)
+		if err != nil {
+			return err
+		}
+		if then != nil {
+			return then(txn)
+		}
+		return nil
+	})
+	if err != nil {
+		return api.RedeemCode{}, err
+	}
+	return code, nil
+}
+
+// selectBatchByIDSQL reads one batch by id with a scalar redeemed count; unlike
+// redeemBatchSelectSQL it carries no GROUP BY, so a WHERE id = ? clause is valid.
+const selectBatchByIDSQL = `SELECT b.id, b.created_by, b.code_count, b.amount_microcredits, b.note, b.created_at,
+	COALESCE((SELECT COUNT(*) FROM redeem_codes c WHERE c.batch_id = b.id AND c.redeemed_by <> ''), 0),
+	COALESCE(b.disabled, FALSE), COALESCE(b.disabled_at, ''), COALESCE(b.disabled_by, '')
+	FROM redeem_batches b WHERE b.id = ?`
+
+// readBatchTx reads one batch through the open transaction handle.
+func (s *S) readBatchTx(ctx context.Context, txn tx.Tx, batchID string) (api.RedeemBatch, error) {
+	rows, err := txn.Query(ctx, s.sql(selectBatchByIDSQL), batchID)
+	if err != nil {
+		return api.RedeemBatch{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return api.RedeemBatch{}, api.ErrNotFound
+	}
+	return scanRedeemBatchRow(rows)
+}
+
+// readCodeTx reads one code through the open transaction handle.
+func (s *S) readCodeTx(ctx context.Context, txn tx.Tx, codeID string) (api.RedeemCode, error) {
+	rows, err := txn.Query(ctx, s.sql(`SELECT id, batch_id, code, amount_microcredits, redeemed_by, COALESCE(redeemed_at, ''), created_at,
+	COALESCE(disabled, FALSE), COALESCE(disabled_at, ''), COALESCE(disabled_by, '')
+	FROM redeem_codes WHERE id = ?`), codeID)
+	if err != nil {
+		return api.RedeemCode{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return api.RedeemCode{}, api.ErrNotFound
+	}
+	return scanRedeemCodeRow(rows)
+}
+
 func scanLedgerEntryRow(rows Rows) (api.LedgerEntry, error) {
 	var (
 		entry                    api.LedgerEntry
@@ -262,12 +472,16 @@ func scanLedgerEntryRow(rows Rows) (api.LedgerEntry, error) {
 
 func scanRedeemBatchRow(rows Rows) (api.RedeemBatch, error) {
 	var (
-		batch    api.RedeemBatch
-		amount   int64
-		created  string
-		redeemed int64
+		batch      api.RedeemBatch
+		amount     int64
+		created    string
+		redeemed   int64
+		disabled   bool
+		disabledAt string
+		disabledBy string
 	)
-	if err := rows.Scan(&batch.ID, &batch.CreatedBy, &batch.Count, &amount, &batch.Note, &created, &redeemed); err != nil {
+	if err := rows.Scan(&batch.ID, &batch.CreatedBy, &batch.Count, &amount, &batch.Note, &created, &redeemed,
+		&disabled, &disabledAt, &disabledBy); err != nil {
 		return api.RedeemBatch{}, err
 	}
 	batch.Microcredits = query.FromInt64(amount)
@@ -277,6 +491,13 @@ func scanRedeemBatchRow(rows Rows) (api.RedeemBatch, error) {
 	}
 	batch.CreatedAt = parsed
 	batch.RedeemedCount = int(redeemed)
+	batch.Disabled = disabled
+	disabledAtParsed, err := query.ParseTime(disabledAt)
+	if err != nil {
+		return api.RedeemBatch{}, err
+	}
+	batch.DisabledAt = disabledAtParsed
+	batch.DisabledBy = disabledBy
 	batch.Status = api.RedeemBatchActive
 	if batch.RedeemedCount == batch.Count {
 		batch.Status = api.RedeemBatchRedeemed
@@ -286,12 +507,16 @@ func scanRedeemBatchRow(rows Rows) (api.RedeemBatch, error) {
 
 func scanRedeemCodeRow(rows Rows) (api.RedeemCode, error) {
 	var (
-		code       api.RedeemCode
-		amount     int64
-		redeemedAt string
-		created    string
+		code        api.RedeemCode
+		amount      int64
+		redeemedAt  string
+		created     string
+		disabled    bool
+		disabledAt  string
+		disabledBy  string
 	)
-	if err := rows.Scan(&code.ID, &code.BatchID, &code.Code, &amount, &code.RedeemedBy, &redeemedAt, &created); err != nil {
+	if err := rows.Scan(&code.ID, &code.BatchID, &code.Code, &amount, &code.RedeemedBy, &redeemedAt, &created,
+		&disabled, &disabledAt, &disabledBy); err != nil {
 		return api.RedeemCode{}, err
 	}
 	code.AmountMicrocredits = query.FromInt64(amount)
@@ -305,6 +530,13 @@ func scanRedeemCodeRow(rows Rows) (api.RedeemCode, error) {
 		return api.RedeemCode{}, err
 	}
 	code.CreatedAt = parsedCreated
+	code.Disabled = disabled
+	parsedDisabledAt, err := query.ParseTime(disabledAt)
+	if err != nil {
+		return api.RedeemCode{}, err
+	}
+	code.DisabledAt = parsedDisabledAt
+	code.DisabledBy = disabledBy
 	code.Status = api.RedeemCodeUnredeemed
 	if code.RedeemedBy != "" {
 		code.Status = api.RedeemCodeRedeemed

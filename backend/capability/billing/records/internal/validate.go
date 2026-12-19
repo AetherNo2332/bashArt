@@ -77,6 +77,26 @@ func NormalizeBatchID(batchID string) (string, error) {
 	return trimmed, nil
 }
 
+// NormalizeOrderQuery trims the order list filters, validates the inclusive
+// from/to day range and fills the pagination defaults.
+func NormalizeOrderQuery(query api.OrderQuery) (api.OrderQuery, error) {
+	query.UserID = strings.TrimSpace(query.UserID)
+	query.Capability = strings.TrimSpace(query.Capability)
+	query.Status = strings.TrimSpace(query.Status)
+	query.Keyword = strings.TrimSpace(query.Keyword)
+	from, to, err := normalizeRange(query.From, query.To)
+	if err != nil {
+		return api.OrderQuery{}, err
+	}
+	query.From, query.To = from, to
+	page, pageSize, err := normalizePage(query.Page, query.PageSize)
+	if err != nil {
+		return api.OrderQuery{}, err
+	}
+	query.Page, query.PageSize = page, pageSize
+	return query, nil
+}
+
 func normalizePage(page, pageSize int) (int, int, error) {
 	if page < 0 {
 		return 0, 0, Invalid("billing: page must be positive")

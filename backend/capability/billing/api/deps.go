@@ -83,6 +83,21 @@ type Orders interface {
 	// CommitTransitionThen is CommitTransition with a callback run as the last
 	// step of the same transaction. A callback error rolls the transition back.
 	CommitTransitionThen(ctx context.Context, currentStatus string, order Order, entries []LedgerEntry, then func(tx.Tx) error) (Order, error)
+	// ListOrders pages orders matching the normalized administrator filter,
+	// newest first by created_at then id.
+	ListOrders(ctx context.Context, filter OrderFilter, limit, offset int) ([]Order, int64, error)
+}
+
+// OrderFilter is the normalized administrator order list filter the records
+// subpackage hands to the persistence port. FromDay/ToDay are inclusive
+// YYYY-MM-DD created_at bounds (empty means unbounded).
+type OrderFilter struct {
+	UserID     string
+	Capability string
+	Status     string
+	Keyword    string
+	FromDay    string
+	ToDay      string
 }
 
 // Patrol is the operational reporting seam: the patrol and refund scans read
@@ -135,6 +150,16 @@ type Shop interface {
 	// then id. status is "" (all), "redeemed" or "unredeemed". An unknown
 	// batch yields an empty page with total 0.
 	ListRedeemCodes(ctx context.Context, batchID, status string, limit, offset int) ([]RedeemCode, int64, error)
+	// GetRedeemCode reads one code by identity; an unknown id is ErrNotFound.
+	GetRedeemCode(ctx context.Context, codeID string) (RedeemCode, error)
+	// DisableBatchThen flags one unredeemed batch and its unredeemed codes
+	// disabled, then runs the audit callback in the same transaction. A redeemed
+	// or already-disabled batch matches no row and returns ErrNotFound /
+	// ErrIllegalTransition per the store rule.
+	DisableBatchThen(ctx context.Context, batchID, actor, note string, at time.Time, then func(tx.Tx) error) (RedeemBatch, error)
+	// DisableCodeThen flags one unredeemed code disabled, then runs the audit
+	// callback in the same transaction. A redeemed or disabled code matches no row.
+	DisableCodeThen(ctx context.Context, codeID, actor, note string, at time.Time, then func(tx.Tx) error) (RedeemCode, error)
 }
 
 // Deps is the complete dependency statement of the billing capability: the
