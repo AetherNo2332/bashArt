@@ -9,7 +9,13 @@ import {
   type ExportDayError,
   type TestRecipientError,
 } from '../model/action'
-import type { AdminPorts, AdminWriteResult, ProbeRow, UpstreamCandidateRow } from '../model/ports'
+import type {
+  AdminDeleteSummary,
+  AdminPorts,
+  AdminWriteResult,
+  ProbeRow,
+  UpstreamCandidateRow,
+} from '../model/ports'
 import type {
   AdminActionIntent,
   AdminRow,
@@ -110,6 +116,11 @@ export interface AdminActionController {
   disableBatch: (id: string, note?: string) => Promise<boolean>
   /** 禁用单条兑换码；返回是否成功。 */
   disableCode: (id: string, note?: string) => Promise<boolean>
+  /**
+   * 批量删除后台存储资源；透传后端 deleted / failed / referenced 仲裁摘要。
+   * 分类化错误向上抛出，由调用方如实展示，不在此伪造成功回执。
+   */
+  deleteResources: (ids: string[]) => Promise<AdminDeleteSummary>
 }
 
 export interface AdminActionOptions {
@@ -695,6 +706,14 @@ export function useAdminAction(
     [ports, runWrite],
   )
 
+  const deleteResources = useCallback(
+    async (ids: string[]): Promise<AdminDeleteSummary> => {
+      if (ids.length === 0) return { deleted: [], failed: [], referenced: [] }
+      return ports.deleteStorageResources(ids)
+    },
+    [ports],
+  )
+
   return {
     dialog,
     importDialog,
@@ -718,5 +737,6 @@ export function useAdminAction(
     exportItems,
     disableBatch,
     disableCode,
+    deleteResources,
   }
 }

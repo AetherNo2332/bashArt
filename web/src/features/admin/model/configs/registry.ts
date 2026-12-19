@@ -893,8 +893,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listStorageResources',
     // 列键与端口投影出的 AdminRow 键一一对应（id / user / kind / storageLocation / size / time）。
     columns: [COL_ID, COL_USER, COL_KIND, COL_LOCATION, COL_SIZE, COL_TIME],
-    // 债务：当前列表无勾选 / 行选择机制，批量删除待选择 UI 落地后启用；端口已接
-    // `deleteStorageResources`，不在此造假删除链路。
-    actions: [{ key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', disabled: true }],
+    // 端口已接 `deleteStorageResources`；行选择 / 全选 / 半选 / 二次确认与
+    // deleted / failed / referenced 仲裁摘要在 `storage-resources-panel` 内完成，
+    // 动作 intent 供声明驱动动作框架识别；未选择时按钮保持禁用，不造假删除链路。
+    actions: [
+      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteStorageResources' },
+    ],
   },
 ]

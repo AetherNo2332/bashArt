@@ -368,12 +368,14 @@ const messages = {
   'admin.resources.action.deleteSelected': 'Delete selected ({count})',
   'admin.resources.action.selectPage': 'Select this page',
   'admin.resources.action.selectRow': 'Select resource {id}',
+  'admin.resources.action.clearSelection': 'Clear selection',
   'admin.resources.pagination.page': 'Page {page} / {total}, {totalItems} items',
   'admin.resources.pagination.prev': 'Previous',
   'admin.resources.pagination.next': 'Next',
   'admin.resources.delete.confirmTitle': 'Delete selected resources',
   'admin.resources.delete.confirmDescription': 'Delete {count} resources; referenced or locked resources are kept.',
   'admin.resources.delete.done': 'Deleted {deleted}, failed {failed}, referenced {referenced}',
+  'admin.resources.delete.requestFailed': 'Delete request failed; selected resources were not removed',
   'admin.resources.preview.unavailable': 'File preview unavailable, verify the backend wiring',
 
   // ── Form fields: labels ─────────────────────────────────────────────────

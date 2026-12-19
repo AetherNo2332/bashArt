@@ -74,6 +74,7 @@ export type AdminActionIntent =
   | 'createBanner'
   | 'editBanner'
   | 'deleteBanner'
+  | 'deleteStorageResources'
 
 export interface ConfigAction {
   key: string
