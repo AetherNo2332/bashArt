@@ -77,7 +77,7 @@ export function NewProjectPage({
       </header>
 
       {landing ? (
-        <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
+        <div className="flex min-h-0 flex-1 flex-col px-4 pb-20">
           <div
             className="mx-auto mb-3 grid w-full max-w-[860px] grid-cols-1 gap-2 sm:grid-cols-3"
             role="radiogroup"
@@ -91,7 +91,7 @@ export function NewProjectPage({
                 aria-disabled={!format.available}
                 className={
                   format.available
-                    ? 'grid min-h-16 grid-cols-[18px_minmax(0,1fr)] items-start gap-2 rounded-xl border border-accent bg-accent-soft p-4 text-left'
+                    ? 'grid min-h-16 grid-cols-[18px_minmax(0,1fr)] items-start gap-2 rounded-xl border border-line-strong bg-raised p-4 text-left'
                     : 'grid min-h-16 grid-cols-[18px_minmax(0,1fr)] items-start gap-2 rounded-xl border border-line bg-surface p-4 text-left text-muted'
                 }
               >
@@ -99,11 +99,11 @@ export function NewProjectPage({
                   aria-hidden
                   className={
                     format.available
-                      ? 'mt-0.5 grid size-[18px] place-items-center rounded-full border border-accent'
+                      ? 'mt-0.5 grid size-[18px] place-items-center rounded-full border border-fg'
                       : 'mt-0.5 grid size-[18px] place-items-center rounded-full border border-line-strong'
                   }
                 >
-                  {format.available ? <span className="size-2 rounded-full bg-accent" /> : null}
+                  {format.available ? <span className="size-2 rounded-full bg-fg" /> : null}
                 </span>
                 <span className="flex min-w-0 flex-col gap-1">
                   <span className="text-label font-semibold text-fg">{t(format.key)}</span>
@@ -149,7 +149,7 @@ export function NewProjectPage({
       ) : null}
 
       <form
-        className="flex min-h-0 flex-1 flex-col px-4 pb-4"
+        className="flex min-h-0 flex-1 flex-col px-4 pb-20"
         hidden={landing}
         onSubmit={(event) => {
           event.preventDefault()

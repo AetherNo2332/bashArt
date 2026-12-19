@@ -1,11 +1,11 @@
 import { CheckCircle2, Clapperboard, Film, ListChecks, Play, ScrollText, type LucideIcon } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
-import { cn } from '@/shared/ui/cn'
 import { Tag } from '@/shared/ui/tag'
 import type { Studio } from '../../hooks/use-drama-studio'
 import { actionKeys, confirmKeys, stageKeys as stageLabelKeys } from '../../model/labels'
 import { promptText } from '../../model/rules'
+import { StagePips } from './stage-pips'
 
 export function EpisodeViews({ studio: s }: { studio: Studio }) {
   const t = useT()
@@ -31,13 +31,14 @@ export function EpisodeViews({ studio: s }: { studio: Studio }) {
 
   return (
     <section className="flex min-h-full w-full flex-col gap-0">
-      <header className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+      <header className="flex flex-wrap items-center gap-3 border-b border-line px-5 pb-3 pt-4">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="min-w-0 truncate text-heading font-semibold text-fg">{data.episode.title}</h2>
             <Tag>{t(stageLabelKeys[data.episode.stage])}</Tag>
+            <StagePips stage={data.episode.stage} />
           </div>
-          {titleIsNumber ? null : <p className="mt-1.5 text-caption text-muted">{episodeNumberLabel}</p>}
+          {titleIsNumber ? null : <p className="mt-1 text-caption text-muted">{episodeNumberLabel}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {scope ? (
@@ -55,9 +56,9 @@ export function EpisodeViews({ studio: s }: { studio: Studio }) {
         </div>
       </header>
 
-      <div className="flex flex-col gap-4 px-5 py-4">
+      <div className="flex flex-col gap-4 px-5 pb-20 pt-4">
         <div className="grid gap-4 lg:grid-cols-2">
-          <section className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+          <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
             <PanelTitle icon={Clapperboard} title={t('drama.shots')} count={shots.length} />
             {shots.length === 0 ? (
               <EmptyHint label={t('drama.empty')} />
@@ -84,7 +85,7 @@ export function EpisodeViews({ studio: s }: { studio: Studio }) {
             )}
           </section>
 
-          <section className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+          <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
             <PanelTitle icon={Film} title={t('drama.cuts')} count={cuts.length} />
             {cuts.length === 0 ? (
               <EmptyHint label={t('drama.empty')} />
@@ -107,7 +108,7 @@ export function EpisodeViews({ studio: s }: { studio: Studio }) {
           </section>
         </div>
 
-        <section className="flex flex-col gap-3 rounded-lg border border-line bg-surface p-4">
+        <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
           <PanelTitle icon={ScrollText} title={t('drama.prompts')} count={prompts.length} />
           {prompts.length === 0 ? (
             <EmptyHint label={t('drama.empty')} />
@@ -153,7 +154,7 @@ function PanelTitle({ icon: Icon, title, count }: { icon: LucideIcon; title: str
 
 function EmptyHint({ label }: { label: string }) {
   return (
-    <p className="flex min-h-24 items-center justify-center rounded-lg border border-dashed border-line-subtle bg-sunken px-3 py-6 text-caption text-muted">
+    <p className="flex min-h-20 items-center justify-center rounded-lg border border-dashed border-line-subtle bg-sunken/60 px-3 py-5 text-caption text-muted">
       {label}
     </p>
   )

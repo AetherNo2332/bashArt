@@ -31,7 +31,7 @@ export function ProjectCard({ project, onOpen }: ProjectCardProps) {
         })
 
   return (
-    <article className="group relative flex min-w-0 flex-col rounded-2xl bg-surface p-2 transition-colors duration-[180ms] ease-out-soft hover:bg-surface-hover">
+    <article className="group relative flex min-w-0 flex-col rounded-2xl border border-transparent bg-surface p-2 transition-colors duration-[180ms] ease-out-soft hover:border-line hover:bg-surface-hover">
       <button
         type="button"
         className="absolute inset-0 z-10 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"

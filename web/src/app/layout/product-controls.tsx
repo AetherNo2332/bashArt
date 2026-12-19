@@ -20,17 +20,12 @@ const THEME_ITEMS: Array<{
   { mode: 'system', icon: Monitor, labelKey: 'app.theme.system' },
 ]
 
-function ThemeIcon({ mode }: { mode: ThemeMode }) {
-  const Icon = mode === 'light' ? Sun : mode === 'dark' ? Moon : Monitor
-  return <Icon className="h-4 w-4" />
-}
-
 function ThemeControls() {
   const t = useT()
   const { mode, resolved, setTheme, toggleTheme } = useTheme()
 
   return (
-    <div className="inline-flex items-center gap-0.5">
+    <div className="app-theme-control">
       <AnimatedThemeToggler
         theme={resolved}
         label={t('app.theme.toggle')}
@@ -47,8 +42,7 @@ function ThemeControls() {
               className="studio-navigation-icon app-theme-mode-trigger"
               aria-label={t('app.theme.label')}
             >
-              <ThemeIcon mode={mode} />
-              <ChevronDown aria-hidden className="app-theme-mode-chevron size-2.5" />
+              <ChevronDown aria-hidden className="app-theme-mode-chevron" />
             </Button>
           }
         >

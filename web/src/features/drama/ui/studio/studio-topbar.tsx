@@ -22,7 +22,7 @@ export function StudioTopbar({ studio: s, back }: { studio: Studio; back: () => 
   const ActionIcon = action === 'pause' ? Pause : Play
 
   return (
-    <header className="flex h-14 min-h-14 shrink-0 flex-nowrap items-center gap-3 border-b border-line-subtle bg-app px-2 pr-4 py-0">
+    <header className="flex h-14 min-h-14 shrink-0 flex-nowrap items-center gap-3 border-b border-line bg-app px-2 pr-4 py-0">
       <Button variant="ghost" size="icon" aria-label={t('drama.studio.back')} onClick={back}>
         <ArrowLeft />
       </Button>
@@ -34,7 +34,7 @@ export function StudioTopbar({ studio: s, back }: { studio: Studio; back: () => 
             <div className="hidden min-w-0 items-center gap-2 whitespace-nowrap text-label text-muted xl:flex">
               <span className="h-[5px] w-[120px] overflow-hidden rounded-full bg-line-strong">
                 <span
-                  className="block h-full rounded-full bg-accent"
+                  className="bc-drama-meter-fill block h-full rounded-full"
                   style={{
                     width: `${Math.min(100, Math.round((p.doneEpisodes / p.totalEpisodes) * 100))}%`,
                   }}
@@ -53,7 +53,7 @@ export function StudioTopbar({ studio: s, back }: { studio: Studio; back: () => 
             {p.settings && s.workCommand && p.revision !== undefined ? (
               <Dialog.Root open={open} onOpenChange={setOpen}>
                 <Dialog.Trigger asChild>
-                  <Button variant="ghost" size="sm" disabled={s.busy}>
+                  <Button variant="outline" size="sm" disabled={s.busy}>
                     <Settings2 />
                     {t('drama.edit')}
                   </Button>
