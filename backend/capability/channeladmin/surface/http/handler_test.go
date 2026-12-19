@@ -45,7 +45,12 @@ func (f *fakeDirectory) ChannelHealth(context.Context) ([]api.ChannelHealthSnaps
 	return nil, nil
 }
 
-type fakeAdmin struct{ createCalls int }
+type fakeAdmin struct {
+	createCalls   int
+	toggleActor   string
+	toggleID      string
+	toggleEnabled bool
+}
 
 func (f *fakeAdmin) CreateChannel(context.Context, string, api.ChannelWrite) (api.Channel, error) {
 	f.createCalls++
@@ -69,7 +74,10 @@ func (f *fakeAdmin) SavePriceTier(context.Context, string, api.PriceTier) (api.P
 	return api.PriceTier{}, nil
 }
 func (f *fakeAdmin) DeletePriceTier(context.Context, string, string) error { return nil }
-func (f *fakeAdmin) ToggleChannelModel(context.Context, string, string, bool) (api.ChannelModel, error) {
+func (f *fakeAdmin) ToggleChannelModel(_ context.Context, actor, id string, enabled bool) (api.ChannelModel, error) {
+	f.toggleActor = actor
+	f.toggleID = id
+	f.toggleEnabled = enabled
 	return api.ChannelModel{}, nil
 }
 func (f *fakeAdmin) ReorderChannels(context.Context, string, []string) error { return nil }
@@ -145,8 +153,8 @@ func (a *actorCheckingAdmin) SavePriceTier(context.Context, string, api.PriceTie
 	return api.PriceTier{}, nil
 }
 func (a *actorCheckingAdmin) DeletePriceTier(context.Context, string, string) error { return nil }
-func (a *actorCheckingAdmin) ToggleChannelModel(context.Context, string, string, bool) (api.ChannelModel, error) {
-	return api.ChannelModel{}, nil
+func (a *actorCheckingAdmin) ToggleChannelModel(ctx context.Context, actor, id string, enabled bool) (api.ChannelModel, error) {
+	return a.inner.ToggleChannelModel(ctx, actor, id, enabled)
 }
 func (a *actorCheckingAdmin) ReorderChannels(context.Context, string, []string) error { return nil }
 func (a *actorCheckingAdmin) ReorderChannelModels(context.Context, string, string, []string) error { return nil }
@@ -192,5 +200,23 @@ func TestServeHTTPDeleteRejectsExtraPathSegments(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestServeHTTPToggleChannelModelUsesActorAndEnabledBody(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, err := New(Deps{Directory: &fakeDirectory{}, Admin: &actorCheckingAdmin{inner: admin, got: new(string)}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channel-models/m1/toggle", strings.NewReader(`{"enabled":false}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if admin.toggleActor != "admin-1" || admin.toggleID != "m1" || admin.toggleEnabled != false {
+		t.Fatalf("actor=%q id=%q enabled=%v", admin.toggleActor, admin.toggleID, admin.toggleEnabled)
 	}
 }

@@ -125,6 +125,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		id := segment(path, "/admin/channel-models/", "/probe")
 		result, err := h.admin.TestChannelModel(r.Context(), actor, id)
 		writeResult(w, result, err)
+	case strings.HasPrefix(path, "/admin/channel-models/") && strings.HasSuffix(path, "/toggle") && r.Method == http.MethodPost:
+		id := segment(path, "/admin/channel-models/", "/toggle")
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		item, err := h.admin.ToggleChannelModel(r.Context(), actor, id, body.Enabled)
+		writeResult(w, item, err)
 	case path == "/admin/channel-models" && r.Method == http.MethodPost:
 		var body api.ChannelModel
 		if !decode(w, r, &body) {
