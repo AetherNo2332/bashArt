@@ -36,6 +36,7 @@ export type {
   AdminUserQuery,
   AdminLoginLogQuery,
   AdminUserDraft,
+  AdminUserGroupDraft,
   AdminUserUpdateDraft,
   AdminUserDetailView,
   AdminUserIdentityBinding,

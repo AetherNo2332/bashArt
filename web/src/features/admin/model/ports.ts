@@ -7,6 +7,7 @@ import type {
   AdminStorageResourceStats,
   AdminUserDetailView,
   AdminUserDraft,
+  AdminUserGroupDraft,
   AdminUserQuery,
   AdminUserUpdateDraft,
   AnalyticsLogQuery,
@@ -79,6 +80,12 @@ export interface AdminPorts {
   disableUser(userId: string): Promise<AdminActionResult>
   bulkDisableUsers(userIds: string[]): Promise<AdminBulkDisableResult>
   listUserGroups(): Promise<AdminListPage<AdminRow> | null>
+  /** 新建用户分组；分类化回执，不用 boolean/null 掩盖失败。 */
+  createUserGroup(input: AdminUserGroupDraft): Promise<AdminActionResult>
+  /** 按 id 编辑用户分组；`default` 分组受后端保护。 */
+  updateUserGroup(id: string, input: AdminUserGroupDraft): Promise<AdminActionResult>
+  /** 按 id 删除用户分组；`default` 分组受后端保护。 */
+  deleteUserGroup(id: string): Promise<AdminActionResult>
   listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null>
   listEmailLogs(): Promise<AdminListPage<AdminRow> | null>
   listFeedbacks(): Promise<AdminListPage<AdminRow> | null>
@@ -151,7 +158,7 @@ export interface AdminPorts {
   savePolicySetting(
     scope: string,
     draft: AdminRow,
-    expectedRevision?: number,
+    expectedRevision?: number | Record<string, number>,
   ): Promise<AdminWriteResult>
   /** 读取后台 SMTP 配置（mail 能力包管理面轴）。 */
   getEmailConfig(): Promise<AdminRow | null>

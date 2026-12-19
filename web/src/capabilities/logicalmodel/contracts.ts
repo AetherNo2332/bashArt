@@ -38,6 +38,20 @@ export interface UserGroupWire {
   updated_at: string
 }
 
+/** 新建 / 编辑用户分组的写表单（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface UserGroupWriteInput {
+  code: string
+  name: string
+  description: string
+  badgeLabel: string
+  badgeStyle: string
+  sortOrder: number
+  ratioBasisPoints: number
+  pointsPerUsd: number
+  pointsPerCny: number
+  allChannels: boolean
+}
+
 /** 一个用户分组在前端的投影。 */
 export interface UserGroup {
   id: string
@@ -62,6 +76,7 @@ export type LogicalModelErrorCode =
   | 'forbidden'
   | 'route'
   | 'method'
+  | 'conflict'
   | 'unavailable'
   | 'aborted'
   | 'network'

@@ -74,6 +74,9 @@ export type AdminActionIntent =
   | 'createBanner'
   | 'editBanner'
   | 'deleteBanner'
+  | 'createUserGroup'
+  | 'editUserGroup'
+  | 'deleteUserGroup'
 
 export interface ConfigAction {
   key: string
@@ -131,8 +134,8 @@ export interface ConfigDetail {
   columns: readonly ConfigColumn[]
 }
 
-/** 列表行的宽松值类型：真实 wire 适配后再收窄为具名 DTO。 */
-export type AdminRowValue = string | number | boolean | null
+/** 列表行的宽松值类型：真实 wire 适配后再收窄为具名 DTO。内部映射（如每键 revision 基线）以嵌套对象存放，不进表单草稿字段。 */
+export type AdminRowValue = string | number | boolean | null | Record<string, unknown>
 export type AdminRow = Record<string, AdminRowValue>
 
 export interface AdminListPage<T> {
@@ -211,6 +214,17 @@ export interface AdminLoginLogQuery {
   to?: string
   page?: number
   pageSize?: number
+}
+
+/** 新建 / 编辑用户分组草稿（管理员表单；camelCase，适配器翻译成 wire snake_case）。 */
+export interface AdminUserGroupDraft {
+  code: string
+  name: string
+  description: string
+  ratioBasisPoints: number
+  pointsPerUsd: number
+  pointsPerCny: number
+  allChannels: boolean
 }
 
 /** 新建用户草稿（管理员表单；凭据由后台创建，不经过自助注册链路）。 */

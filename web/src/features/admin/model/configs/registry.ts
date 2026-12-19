@@ -146,6 +146,16 @@ const ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'agreementTitle', labelKey: 'admin.field.agreementTitle', kind: 'text', policyKey: 'agreement_title' },
   { key: 'agreementContent', labelKey: 'admin.field.agreementContent', kind: 'textarea', policyKey: 'agreement_content' },
   { key: 'linuxdoEnabled', labelKey: 'admin.field.linuxdoEnabled', kind: 'switch', policyKey: 'linuxdo_enabled' },
+  {
+    key: 'linuxdoClientAuthMethod',
+    labelKey: 'admin.field.linuxdoClientAuthMethod',
+    kind: 'select',
+    policyKey: 'linuxdo_oauth.client_auth_method',
+    options: [
+      { value: 'client_secret_post', labelKey: 'admin.field.linuxdoClientAuthMethod.client_secret_post' },
+      { value: 'client_secret_basic', labelKey: 'admin.field.linuxdoClientAuthMethod.client_secret_basic' },
+    ],
+  },
   { key: 'linuxdoClientId', labelKey: 'admin.field.linuxdoClientId', kind: 'text', policyKey: 'linuxdo_oauth.client_id' },
   { key: 'linuxdoAuthorizationUrl', labelKey: 'admin.field.linuxdoAuthorizationUrl', kind: 'text', policyKey: 'linuxdo_oauth.authorization_url' },
   { key: 'linuxdoTokenUrl', labelKey: 'admin.field.linuxdoTokenUrl', kind: 'text', policyKey: 'linuxdo_oauth.token_url' },
@@ -284,7 +294,13 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.capability',
     port: 'listUserGroups',
     columns: [COL_NAME, COL_RATE, COL_CURRENCY],
-    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createUserGroup' },
+    ],
+    rowActions: [
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editUserGroup' },
+      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteUserGroup' },
+    ],
   },
   {
     id: 'login-logs',
