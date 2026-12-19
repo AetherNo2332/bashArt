@@ -5,9 +5,7 @@
 package http
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -15,6 +13,7 @@ import (
 
 	"bashart/backend/capability/affiliate/api"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/httpx"
 )
 
 const maxJSONBody = 1 << 20
@@ -71,7 +70,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/affiliate/admin/commissions":
 		h.adminCommissions(w, r)
 	default:
-		writeError(w, http.StatusNotFound, "affiliate.route", "unknown affiliate route")
+		httpx.WriteError(w, http.StatusNotFound, "affiliate.route", "unknown affiliate route")
 	}
 }
 
@@ -86,7 +85,7 @@ type bindRequest struct {
 func (h *Handler) bind(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.userID(r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
+		httpx.WriteError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -95,7 +94,7 @@ func (h *Handler) bind(w http.ResponseWriter, r *http.Request) {
 	}
 	var body bindRequest
 	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "affiliate.body", "request body must be a JSON object with code")
+		httpx.WriteError(w, http.StatusBadRequest, "affiliate.body", "request body must be a JSON object with code")
 		return
 	}
 	promoter, err := h.binder.Bind(r.Context(), api.BindRequest{Code: body.Code, ReferredUserID: caller})
@@ -103,7 +102,7 @@ func (h *Handler) bind(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"promoter_user_id": promoter})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"promoter_user_id": promoter})
 }
 
 // readSettings returns the policysettings-backed affiliate policy snapshot.
@@ -117,13 +116,13 @@ func (h *Handler) readSettings(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, settings)
+	httpx.WriteJSON(w, http.StatusOK, settings)
 }
 
 // adminCommissions pages commission records for administrators.
 func (h *Handler) adminCommissions(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.adminActor(r); err != nil {
-		writeError(w, http.StatusForbidden, "affiliate.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "affiliate.forbidden", "administrator authorization is required")
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -140,14 +139,14 @@ func (h *Handler) adminCommissions(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 // overview returns the caller's promoter profile, policy snapshot and stats.
 func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.userID(r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
+		httpx.WriteError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -159,14 +158,14 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, overview)
+	httpx.WriteJSON(w, http.StatusOK, overview)
 }
 
 // invitees pages the users bound under the caller's code.
 func (h *Handler) invitees(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.userID(r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
+		httpx.WriteError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -182,14 +181,14 @@ func (h *Handler) invitees(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 // ownCommissions pages the caller's own commission records.
 func (h *Handler) ownCommissions(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.userID(r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
+		httpx.WriteError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -205,55 +204,46 @@ func (h *Handler) ownCommissions(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, result)
+	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
 // parsePaging reads the page and page_size query parameters, rejecting a
 // missing/non-positive page and an out-of-range page_size.
 func (h *Handler) parsePaging(w http.ResponseWriter, params url.Values) (int, int, bool) {
-	page := 1
-	if raw := strings.TrimSpace(params.Get("page")); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 {
-			writeError(w, http.StatusBadRequest, "affiliate.page", "page must be a positive integer")
-			return 0, 0, false
+	page, pageSize, ok := httpx.ParsePageParams(params.Get("page"), params.Get("page_size"), 1, api.DefaultPageSize)
+	if !ok {
+		if _, err := strconv.Atoi(strings.TrimSpace(params.Get("page"))); err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, "affiliate.page", "page must be a positive integer")
+		} else {
+			httpx.WriteError(w, http.StatusBadRequest, "affiliate.page_size", "page_size must be between 1 and "+strconv.Itoa(api.MaxPageSize))
 		}
-		page = parsed
+		return 0, 0, false
 	}
-	pageSize := api.DefaultPageSize
-	if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 || parsed > api.MaxPageSize {
-			writeError(w, http.StatusBadRequest, "affiliate.page_size", "page_size must be between 1 and "+strconv.Itoa(api.MaxPageSize))
-			return 0, 0, false
-		}
-		pageSize = parsed
+	if page < 1 {
+		httpx.WriteError(w, http.StatusBadRequest, "affiliate.page", "page must be a positive integer")
+		return 0, 0, false
+	}
+	if pageSize < 1 || pageSize > api.MaxPageSize {
+		httpx.WriteError(w, http.StatusBadRequest, "affiliate.page_size", "page_size must be between 1 and "+strconv.Itoa(api.MaxPageSize))
+		return 0, 0, false
 	}
 	return page, pageSize, true
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	decoder := json.NewDecoder(io.LimitReader(r.Body, maxJSONBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
-		return err
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("trailing data after JSON body")
-	}
-	return nil
+	return httpx.DecodeJSON(w, r, dst, maxJSONBody)
 }
 
 func methodNotAllowed(w http.ResponseWriter, allow string) {
 	w.Header().Set("Allow", allow)
-	writeError(w, http.StatusMethodNotAllowed, "affiliate.method", "method not allowed")
+	httpx.WriteError(w, http.StatusMethodNotAllowed, "affiliate.method", "method not allowed")
 }
 
 // writeClassified maps the capability's sentinels onto errclass classes and
 // then onto statuses through Class.HTTPStatus.
 func writeClassified(w http.ResponseWriter, err error) {
 	class, code, message := classify(err)
-	writeError(w, class.HTTPStatus(), code, message)
+	httpx.WriteError(w, class.HTTPStatus(), code, message)
 }
 
 func classify(err error) (errclass.Class, string, string) {
@@ -269,14 +259,4 @@ func classify(err error) (errclass.Class, string, string) {
 		return errclass.ClassOf(err), code, "affiliate request failed"
 	}
 	return errclass.ClassOf(err), "affiliate.internal", "affiliate request failed"
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"code": code, "message": message})
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }

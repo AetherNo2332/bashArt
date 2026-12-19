@@ -17,11 +17,11 @@ import (
 // routes. The other ports are zero stubs: the admin surface only forwards the
 // management calls, it never re-implements the capability rules.
 type fakeAdminServices struct {
-	page       api.AdminResourcePage
-	stats      api.AdminStorageStats
-	result     api.DeleteResult
-	err        error
-	listCalls  []api.AdminResourceFilter
+	page        api.AdminResourcePage
+	stats       api.AdminStorageStats
+	result      api.DeleteResult
+	err         error
+	listCalls   []api.AdminResourceFilter
 	deleteCalls [][]string
 }
 
@@ -100,7 +100,7 @@ func (f *fakeAdminServices) ResolveURL(context.Context, string, string, string) 
 func (f *fakeAdminServices) Status(context.Context, string) (api.QuotaStatus, error) {
 	return api.QuotaStatus{}, nil
 }
-func (f *fakeAdminServices) CanWrite(context.Context, string, int64) error { return nil }
+func (f *fakeAdminServices) CanWrite(context.Context, string, int64) error     { return nil }
 func (f *fakeAdminServices) GrantStorage(context.Context, string, int64) error { return nil }
 
 // AssetCatalog.
@@ -132,7 +132,7 @@ func (f *fakeAdminServices) Probe([]byte) (api.ProbeInfo, error) { return api.Pr
 
 func (f *fakeAdminServices) RetryDeletions(context.Context, string, int) (int, error) { return 0, nil }
 func (f *fakeAdminServices) DrainOffloads(context.Context, string, int) (int, error)  { return 0, nil }
-func (f *fakeAdminServices) BackfillProbe(context.Context, string) (int, error)        { return 0, nil }
+func (f *fakeAdminServices) BackfillProbe(context.Context, string) (int, error)       { return 0, nil }
 
 // ReadTokens.
 
@@ -332,6 +332,26 @@ func TestAdmin_DeleteMergesResultAndRejectsEmptyList(t *testing.T) {
 	}
 	if len(services.deleteCalls) != 1 {
 		t.Fatalf("empty delete reached the port: %d calls", len(services.deleteCalls))
+	}
+}
+
+func TestAdmin_RejectsTrailingAndMalformedDeleteBody(t *testing.T) {
+	services := &fakeAdminServices{}
+	handler := newAdminHandler(t, services)
+
+	for _, body := range [][]byte{
+		[]byte(`{"resource_ids":["r1"]} {}`),
+		[]byte("{"),
+	} {
+		req := adminRequest(http.MethodPost, "/assets/admin/resources/delete", body)
+		rec := httptest.NewRecorder()
+		handler.ServeAdminHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %s: status = %d, want 400", body, rec.Code)
+		}
+	}
+	if len(services.deleteCalls) != 0 {
+		t.Fatalf("invalid body reached the port: %d calls", len(services.deleteCalls))
 	}
 }
 

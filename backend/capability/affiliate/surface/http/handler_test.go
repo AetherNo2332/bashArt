@@ -22,15 +22,15 @@ type fakeSurface struct {
 	pageErr      error
 	lastQuery    api.CommissionQuery
 
-	overview     api.ReferralOverview
-	overviewErr  error
-	invitees     api.ReferralInviteePage
-	inviteesErr  error
-	own          api.CommissionPage
-	ownErr       error
-	lastInvitee  api.ReferralInviteeQuery
-	lastOwn      api.CommissionQuery
-	lastUser     string
+	overview    api.ReferralOverview
+	overviewErr error
+	invitees    api.ReferralInviteePage
+	inviteesErr error
+	own         api.CommissionPage
+	ownErr      error
+	lastInvitee api.ReferralInviteeQuery
+	lastOwn     api.CommissionQuery
+	lastUser    string
 }
 
 func (f *fakeSurface) Bind(_ context.Context, req api.BindRequest) (string, error) {
@@ -119,6 +119,27 @@ func TestBindRequiresAuthAndRejectsUnknownField(t *testing.T) {
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/affiliate/bind", strings.NewReader(`{"code":"promo","referred_user_id":"u2"}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field status = %d, want 400", rec.Code)
+	}
+}
+
+func TestBindRejectsTrailingAndMalformedBody(t *testing.T) {
+	for _, body := range []string{
+		`{"code":"promo"} {}`,
+		"{",
+		`{"code":"promo"}`,
+	} {
+		handler := newHandler(t, &fakeSurface{}, "u1", false)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/affiliate/bind", strings.NewReader(body)))
+		if body == `{"code":"promo"}` {
+			if rec.Code != http.StatusOK {
+				t.Fatalf("well-formed body status = %d, want 200", rec.Code)
+			}
+			continue
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body %q status = %d, want 400", body, rec.Code)
+		}
 	}
 }
 

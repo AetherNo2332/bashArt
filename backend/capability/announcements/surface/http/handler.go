@@ -5,26 +5,24 @@
 package http
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"bashart/backend/capability/announcements/api"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/httpx"
 )
 
 const maxJSONBody = 1 << 20
 
 // Deps is the surface's complete dependency statement.
 type Deps struct {
-	Announcements api.AnnouncementAdmin
+	Announcements      api.AnnouncementAdmin
 	AnnouncementReader api.AnnouncementReader
-	Banners       api.BannerAdmin
-	BannerReader  api.BannerReader
+	Banners            api.BannerAdmin
+	BannerReader       api.BannerReader
 	// UserID resolves the live session caller; ok=false fails closed with 401.
 	UserID func(*http.Request) (string, bool)
 	// AdminActor resolves a live administrator actor; any error fails closed.
@@ -33,12 +31,12 @@ type Deps struct {
 
 // Handler serves the announcements and banner routes.
 type Handler struct {
-	announcements     api.AnnouncementAdmin
-	announcementRead  api.AnnouncementReader
-	banners           api.BannerAdmin
-	bannerReader      api.BannerReader
-	userID            func(*http.Request) (string, bool)
-	adminActor        func(*http.Request) (string, error)
+	announcements    api.AnnouncementAdmin
+	announcementRead api.AnnouncementReader
+	banners          api.BannerAdmin
+	bannerReader     api.BannerReader
+	userID           func(*http.Request) (string, bool)
+	adminActor       func(*http.Request) (string, error)
 }
 
 // New validates the ports.
@@ -74,7 +72,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/admin/banner-announcements/"):
 		h.adminBannerByID(w, r)
 	default:
-		writeError(w, http.StatusNotFound, "announcements.route", "unknown announcements route")
+		httpx.WriteError(w, http.StatusNotFound, "announcements.route", "unknown announcements route")
 	}
 }
 
@@ -85,7 +83,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) userFeed(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.userID(r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "announcements.unauthenticated", "authentication is required")
+		httpx.WriteError(w, http.StatusUnauthorized, "announcements.unauthenticated", "authentication is required")
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -97,13 +95,13 @@ func (h *Handler) userFeed(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, feed)
+	httpx.WriteJSON(w, http.StatusOK, feed)
 }
 
 func (h *Handler) userMarkRead(w http.ResponseWriter, r *http.Request) {
 	caller, ok := h.userID(r)
 	if !ok {
-		writeError(w, http.StatusUnauthorized, "announcements.unauthenticated", "authentication is required")
+		httpx.WriteError(w, http.StatusUnauthorized, "announcements.unauthenticated", "authentication is required")
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -114,14 +112,14 @@ func (h *Handler) userMarkRead(w http.ResponseWriter, r *http.Request) {
 		AnnouncementIDs []string `json:"announcement_ids"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON object with announcement_ids")
+		httpx.WriteError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON object with announcement_ids")
 		return
 	}
 	if err := h.announcementRead.MarkRead(r.Context(), caller, body.AnnouncementIDs); err != nil {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"marked_read": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"marked_read": true})
 }
 
 // ---------------------------------------------------------------------------
@@ -130,7 +128,7 @@ func (h *Handler) userMarkRead(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) adminAnnouncements(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.adminActor(r); err != nil {
-		writeError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
 		return
 	}
 	switch r.Method {
@@ -150,13 +148,13 @@ func (h *Handler) adminAnnouncementPage(w http.ResponseWriter, r *http.Request) 
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, page)
+	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
 func (h *Handler) adminAnnouncementCreate(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.adminActor(r)
 	if err != nil {
-		writeError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
 		return
 	}
 	var body struct {
@@ -167,7 +165,7 @@ func (h *Handler) adminAnnouncementCreate(w http.ResponseWriter, r *http.Request
 		Pinned          bool   `json:"pinned"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON announcement object")
+		httpx.WriteError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON announcement object")
 		return
 	}
 	created, err := h.announcements.CreateAnnouncement(r.Context(), actor, api.CreateAnnouncementInput{
@@ -178,7 +176,7 @@ func (h *Handler) adminAnnouncementCreate(w http.ResponseWriter, r *http.Request
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, created)
+	httpx.WriteJSON(w, http.StatusCreated, created)
 }
 
 func (h *Handler) adminAnnouncementByID(w http.ResponseWriter, r *http.Request) {
@@ -192,13 +190,13 @@ func (h *Handler) adminAnnouncementByID(w http.ResponseWriter, r *http.Request) 
 		h.adminAnnouncementClose(w, r, parts[0])
 		return
 	}
-	writeError(w, http.StatusNotFound, "announcements.route", "unknown announcement route")
+	httpx.WriteError(w, http.StatusNotFound, "announcements.route", "unknown announcement route")
 }
 
 func (h *Handler) adminAnnouncementUpdate(w http.ResponseWriter, r *http.Request, id string) {
 	actor, err := h.adminActor(r)
 	if err != nil {
-		writeError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
 		return
 	}
 	if r.Method != http.MethodPatch {
@@ -213,7 +211,7 @@ func (h *Handler) adminAnnouncementUpdate(w http.ResponseWriter, r *http.Request
 		Pinned          *bool   `json:"pinned"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON announcement patch")
+		httpx.WriteError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON announcement patch")
 		return
 	}
 	updated, err := h.announcements.UpdateAnnouncement(r.Context(), actor, id, api.UpdateAnnouncementInput{
@@ -224,13 +222,13 @@ func (h *Handler) adminAnnouncementUpdate(w http.ResponseWriter, r *http.Request
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, updated)
+	httpx.WriteJSON(w, http.StatusOK, updated)
 }
 
 func (h *Handler) adminAnnouncementClose(w http.ResponseWriter, r *http.Request, id string) {
 	actor, err := h.adminActor(r)
 	if err != nil {
-		writeError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -242,7 +240,7 @@ func (h *Handler) adminAnnouncementClose(w http.ResponseWriter, r *http.Request,
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, closed)
+	httpx.WriteJSON(w, http.StatusOK, closed)
 }
 
 // ---------------------------------------------------------------------------
@@ -259,12 +257,12 @@ func (h *Handler) publicBanners(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": banners})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": banners})
 }
 
 func (h *Handler) adminBanners(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.adminActor(r); err != nil {
-		writeError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
 		return
 	}
 	switch r.Method {
@@ -284,32 +282,32 @@ func (h *Handler) adminBannerPage(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, page)
+	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
 func (h *Handler) adminBannerCreate(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.adminActor(r)
 	if err != nil {
-		writeError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
 		return
 	}
 	var body struct {
-		Title      string                 `json:"title"`
-		TitleRuns  []api.BannerTitleRun   `json:"title_runs"`
-		NoticeType string                 `json:"notice_type"`
-		Link       string                 `json:"link"`
-		Status     string                 `json:"status"`
-		SortOrder  int                    `json:"sort_order"`
-		StartsAt   *string                `json:"starts_at"`
-		EndsAt     *string                `json:"ends_at"`
+		Title      string               `json:"title"`
+		TitleRuns  []api.BannerTitleRun `json:"title_runs"`
+		NoticeType string               `json:"notice_type"`
+		Link       string               `json:"link"`
+		Status     string               `json:"status"`
+		SortOrder  int                  `json:"sort_order"`
+		StartsAt   *string              `json:"starts_at"`
+		EndsAt     *string              `json:"ends_at"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON banner object")
+		httpx.WriteError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON banner object")
 		return
 	}
 	startsAt, endsAt, err := parseOptionalWindow(body.StartsAt, body.EndsAt)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "announcements.time", "starts_at and ends_at must be RFC3339 timestamps")
+		httpx.WriteError(w, http.StatusBadRequest, "announcements.time", "starts_at and ends_at must be RFC3339 timestamps")
 		return
 	}
 	created, err := h.banners.CreateBanner(r.Context(), actor, api.CreateBannerInput{
@@ -320,14 +318,14 @@ func (h *Handler) adminBannerCreate(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, created)
+	httpx.WriteJSON(w, http.StatusCreated, created)
 }
 
 func (h *Handler) adminBannerByID(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/admin/banner-announcements/")
 	id := strings.Trim(rest, "/")
 	if id == "" || strings.Contains(id, "/") {
-		writeError(w, http.StatusNotFound, "announcements.route", "unknown banner route")
+		httpx.WriteError(w, http.StatusNotFound, "announcements.route", "unknown banner route")
 		return
 	}
 	switch r.Method {
@@ -343,28 +341,28 @@ func (h *Handler) adminBannerByID(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) adminBannerUpdate(w http.ResponseWriter, r *http.Request, id string) {
 	actor, err := h.adminActor(r)
 	if err != nil {
-		writeError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
 		return
 	}
 	var body struct {
-		Title      *string               `json:"title"`
-		TitleRuns  []api.BannerTitleRun  `json:"title_runs"`
-		NoticeType *string               `json:"notice_type"`
-		Link       *string               `json:"link"`
-		Status     *string               `json:"status"`
-		SortOrder  *int                  `json:"sort_order"`
-		StartsAt   *string               `json:"starts_at"`
-		EndsAt     *string               `json:"ends_at"`
+		Title      *string              `json:"title"`
+		TitleRuns  []api.BannerTitleRun `json:"title_runs"`
+		NoticeType *string              `json:"notice_type"`
+		Link       *string              `json:"link"`
+		Status     *string              `json:"status"`
+		SortOrder  *int                 `json:"sort_order"`
+		StartsAt   *string              `json:"starts_at"`
+		EndsAt     *string              `json:"ends_at"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
-		writeError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON banner patch")
+		httpx.WriteError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON banner patch")
 		return
 	}
 	var startsAt, endsAt *time.Time
 	if body.StartsAt != nil || body.EndsAt != nil {
 		startsAt, endsAt, err = parseOptionalWindow(body.StartsAt, body.EndsAt)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "announcements.time", "starts_at and ends_at must be RFC3339 timestamps")
+			httpx.WriteError(w, http.StatusBadRequest, "announcements.time", "starts_at and ends_at must be RFC3339 timestamps")
 			return
 		}
 	}
@@ -376,20 +374,20 @@ func (h *Handler) adminBannerUpdate(w http.ResponseWriter, r *http.Request, id s
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, updated)
+	httpx.WriteJSON(w, http.StatusOK, updated)
 }
 
 func (h *Handler) adminBannerDelete(w http.ResponseWriter, r *http.Request, id string) {
 	actor, err := h.adminActor(r)
 	if err != nil {
-		writeError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "announcements.forbidden", "administrator authorization is required")
 		return
 	}
 	if err := h.banners.DeleteBanner(r.Context(), actor, id); err != nil {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 // ---------------------------------------------------------------------------
@@ -400,12 +398,12 @@ func parseAdminAnnouncementQuery(r *http.Request) api.AdminAnnouncementQuery {
 	params := r.URL.Query()
 	query := api.AdminAnnouncementQuery{Page: 1, PageSize: api.DefaultPageSize}
 	if raw := strings.TrimSpace(params.Get("page")); raw != "" {
-		if page, err := strconv.Atoi(raw); err == nil && page > 0 {
+		if page := httpx.ParseIntDefault(raw, 1); page > 0 {
 			query.Page = page
 		}
 	}
 	if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
-		if pageSize, err := strconv.Atoi(raw); err == nil && pageSize > 0 {
+		if pageSize := httpx.ParseIntDefault(raw, api.DefaultPageSize); pageSize > 0 {
 			query.PageSize = pageSize
 		}
 	}
@@ -418,12 +416,12 @@ func parseAdminBannerQuery(r *http.Request) api.AdminBannerQuery {
 	params := r.URL.Query()
 	query := api.AdminBannerQuery{Page: 1, PageSize: api.DefaultPageSize}
 	if raw := strings.TrimSpace(params.Get("page")); raw != "" {
-		if page, err := strconv.Atoi(raw); err == nil && page > 0 {
+		if page := httpx.ParseIntDefault(raw, 1); page > 0 {
 			query.Page = page
 		}
 	}
 	if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
-		if pageSize, err := strconv.Atoi(raw); err == nil && pageSize > 0 {
+		if pageSize := httpx.ParseIntDefault(raw, api.DefaultPageSize); pageSize > 0 {
 			query.PageSize = pageSize
 		}
 	}
@@ -452,25 +450,17 @@ func parseOptionalWindow(startsAt, endsAt *string) (*time.Time, *time.Time, erro
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	decoder := json.NewDecoder(io.LimitReader(r.Body, maxJSONBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
-		return err
-	}
-	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("trailing data after JSON body")
-	}
-	return nil
+	return httpx.DecodeJSON(w, r, dst, maxJSONBody)
 }
 
 func methodNotAllowed(w http.ResponseWriter, allow string) {
 	w.Header().Set("Allow", allow)
-	writeError(w, http.StatusMethodNotAllowed, "announcements.method", "method not allowed")
+	httpx.WriteError(w, http.StatusMethodNotAllowed, "announcements.method", "method not allowed")
 }
 
 func writeClassified(w http.ResponseWriter, err error) {
 	class, code, message := classify(err)
-	writeError(w, class.HTTPStatus(), code, message)
+	httpx.WriteError(w, class.HTTPStatus(), code, message)
 }
 
 func classify(err error) (errclass.Class, string, string) {
@@ -486,14 +476,4 @@ func classify(err error) (errclass.Class, string, string) {
 		return errclass.ClassOf(err), code, "announcements request failed"
 	}
 	return errclass.ClassOf(err), "announcements.internal", "announcements request failed"
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"code": code, "message": message})
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }

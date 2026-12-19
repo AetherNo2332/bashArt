@@ -5,9 +5,7 @@ package http
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,6 +13,7 @@ import (
 
 	"bashart/backend/capability/audit/api"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/httpx"
 )
 
 const maxRequestBody = 1 << 20
@@ -49,7 +48,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	actor, err := h.authorize(r.Context(), r)
 	actor = strings.TrimSpace(actor)
 	if err != nil || actor == "" {
-		writeError(w, http.StatusForbidden, "audit.forbidden", "administrator authorization is required")
+		httpx.WriteError(w, http.StatusForbidden, "audit.forbidden", "administrator authorization is required")
 		return
 	}
 	switch r.Method {
@@ -59,7 +58,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.append(w, r, actor)
 	default:
 		w.Header().Set("Allow", "GET, POST")
-		writeError(w, http.StatusMethodNotAllowed, "audit.method", "method not allowed")
+		httpx.WriteError(w, http.StatusMethodNotAllowed, "audit.method", "method not allowed")
 	}
 }
 
@@ -79,7 +78,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if raw := query.Get("from"); raw != "" {
 		from, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "audit.from", "from must be RFC3339")
+			httpx.WriteError(w, http.StatusBadRequest, "audit.from", "from must be RFC3339")
 			return
 		}
 		filter.From = from
@@ -87,7 +86,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if raw := query.Get("to"); raw != "" {
 		to, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "audit.to", "to must be RFC3339")
+			httpx.WriteError(w, http.StatusBadRequest, "audit.to", "to must be RFC3339")
 			return
 		}
 		filter.To = to
@@ -95,7 +94,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if raw := query.Get("limit"); raw != "" {
 		limit, err := strconv.Atoi(raw)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "audit.limit", "limit must be an integer")
+			httpx.WriteError(w, http.StatusBadRequest, "audit.limit", "limit must be an integer")
 			return
 		}
 		filter.Limit = limit
@@ -103,7 +102,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if raw := query.Get("offset"); raw != "" {
 		offset, err := strconv.Atoi(raw)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "audit.offset", "offset must be an integer")
+			httpx.WriteError(w, http.StatusBadRequest, "audit.offset", "offset must be an integer")
 			return
 		}
 		filter.Offset = offset
@@ -113,19 +112,17 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entries": entries, "total": total})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"entries": entries, "total": total})
 }
 
 func (h *Handler) append(w http.ResponseWriter, r *http.Request, actor string) {
 	var entry api.Entry
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBody))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&entry); err != nil {
-		writeError(w, http.StatusBadRequest, "audit.body", "invalid JSON body")
-		return
-	}
-	if err := dec.Decode(new(struct{})); err != io.EOF {
-		writeError(w, http.StatusBadRequest, "audit.body", "trailing content after JSON body")
+	if err := httpx.DecodeJSON(w, r, &entry, maxRequestBody); err != nil {
+		if errors.Is(err, httpx.ErrTrailingData) {
+			httpx.WriteError(w, http.StatusBadRequest, "audit.body", "trailing content after JSON body")
+		} else {
+			httpx.WriteError(w, http.StatusBadRequest, "audit.body", "invalid JSON body")
+		}
 		return
 	}
 	// The authorized administrator is the only actor this endpoint can attest;
@@ -138,7 +135,7 @@ func (h *Handler) append(w http.ResponseWriter, r *http.Request, actor string) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"status": "recorded"})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]string{"status": "recorded"})
 }
 
 // writeClassified maps a classified error onto its status code and a fixed,
@@ -147,29 +144,10 @@ func (h *Handler) append(w http.ResponseWriter, r *http.Request, actor string) {
 func writeClassified(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, api.ErrInvalidEntry), errors.Is(err, api.ErrLimitOutOfRange):
-		writeError(w, http.StatusBadRequest, classifiedCode(err, "audit.invalid_request"), "audit request rejected")
+		httpx.WriteError(w, http.StatusBadRequest, httpx.ClassifiedCode(err, "audit.invalid_request"), "audit request rejected")
 	case errors.Is(err, api.ErrStoreUnavailable):
-		writeError(w, http.StatusServiceUnavailable, classifiedCode(err, "audit.unavailable"), "audit store unavailable")
+		httpx.WriteError(w, http.StatusServiceUnavailable, httpx.ClassifiedCode(err, "audit.unavailable"), "audit store unavailable")
 	default:
-		writeError(w, errclass.ClassOf(err).HTTPStatus(), classifiedCode(err, "audit.internal"), "audit request failed")
+		httpx.WriteError(w, errclass.ClassOf(err).HTTPStatus(), httpx.ClassifiedCode(err, "audit.internal"), "audit request failed")
 	}
-}
-
-// classifiedCode keeps the stable code of a classified error and falls back to
-// the capability's own code when the error carries none.
-func classifiedCode(err error, fallback string) string {
-	if code := errclass.Code(err); code != "" {
-		return code
-	}
-	return fallback
-}
-
-func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"code": code, "message": message})
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }
