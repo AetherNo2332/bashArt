@@ -3,24 +3,28 @@ package mail
 import (
 	"context"
 	"fmt"
+	"net/mail"
 	"time"
 
 	"bashart/backend/capability/mail/api"
+	"bashart/backend/capability/mail/config"
 	"bashart/backend/capability/mail/delivery"
 	"bashart/backend/capability/mail/policy"
 	"bashart/backend/capability/mail/retention"
 	"bashart/backend/foundation/errclass"
 )
 
-// Module is the mail capability aggregate. It composes three invariants:
-// delivery (send once + durable log row), policy (recipient domain admission)
-// and retention (90-day log purge under a shared lease). It holds only
-// immutable references.
+// Module is the mail capability aggregate. It composes the delivery invariant
+// (send once + durable log row), the policy invariant (recipient domain
+// admission), the retention invariant (90-day log purge under a shared lease)
+// and the admin-config invariant (validate, keep-credential, project). It holds
+// only immutable references.
 type Module struct {
 	deps      api.Deps
 	delivery  *delivery.T
 	policy    *policy.T
 	retention *retention.T
+	config    *config.T
 }
 
 var _ api.Mail = (*Module)(nil)
@@ -59,7 +63,17 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{deps: deps, delivery: inner, policy: admission, retention: sweeper}, nil
+	configFacade, err := config.New(config.Deps{})
+	if err != nil {
+		return nil, err
+	}
+	return &Module{
+		deps:      deps,
+		delivery:  inner,
+		policy:    admission,
+		retention: sweeper,
+		config:    configFacade,
+	}, nil
 }
 
 // Deliver is the single outbound path: it sends through the configured
@@ -84,6 +98,78 @@ func (m *Module) Sweep(ctx context.Context, now time.Time) (deleted int64, skipp
 		return 0, false, err
 	}
 	return swept.Deleted, swept.Skipped, nil
+}
+
+// GetAdminConfig returns the secret-free projection of the persisted mail
+// transport configuration. An unsaved config projects as the zero value.
+func (m *Module) GetAdminConfig(ctx context.Context) (api.AdminConfig, error) {
+	row, ok, err := m.deps.Store.GetConfig(ctx)
+	if err != nil {
+		return api.AdminConfig{}, fmt.Errorf("%w: mail config read failed", api.ErrUnavailable)
+	}
+	if !ok {
+		return api.AdminConfig{}, nil
+	}
+	return m.config.Project(row), nil
+}
+
+// UpdateAdminConfig validates the request, keeps the stored credential when the
+// request leaves the password empty, persists the merged row and returns the
+// secret-free projection.
+func (m *Module) UpdateAdminConfig(ctx context.Context, actorID string, req api.AdminConfigRequest) (api.AdminConfig, error) {
+	current, _, err := m.deps.Store.GetConfig(ctx)
+	if err != nil {
+		return api.AdminConfig{}, fmt.Errorf("%w: mail config read failed", api.ErrUnavailable)
+	}
+	merged, err := m.config.Merge(current, req, actorID, m.deps.Now())
+	if err != nil {
+		return api.AdminConfig{}, err
+	}
+	if err := m.deps.Store.SaveConfig(ctx, merged); err != nil {
+		return api.AdminConfig{}, fmt.Errorf("%w: mail config write failed", api.ErrUnavailable)
+	}
+	return m.config.Project(merged), nil
+}
+
+// SendTestEmail renders and delivers one test message through the configured
+// transport and records the outcome in the delivery log. A malformed recipient
+// is rejected before the transport is touched; a missing transport fails closed.
+func (m *Module) SendTestEmail(ctx context.Context, actorID, recipient string) error {
+	if m.deps.Sender == nil {
+		return fmt.Errorf("%w: mail transport is not wired", api.ErrUnavailable)
+	}
+	addr, err := mail.ParseAddress(recipient)
+	if err != nil {
+		return fmt.Errorf("%w: recipient is not a valid email address", api.ErrInvalid)
+	}
+	return m.delivery.Deliver(ctx, api.Delivery{
+		UserID:   actorID,
+		Channel:  "email",
+		To:       addr.Address,
+		Template: "test",
+		Subject:  "Test mail",
+		Body:     "This is a test mail sent from the admin panel.",
+	})
+}
+
+// EmailLogs applies the admin filter and pagination and returns the page plus
+// the last-24h status counts.
+func (m *Module) EmailLogs(ctx context.Context, query api.EmailLogQuery) (api.EmailLogPage, error) {
+	logs, total, err := m.deps.Store.ListLogs(ctx, query)
+	if err != nil {
+		return api.EmailLogPage{}, fmt.Errorf("%w: delivery log read failed", api.ErrUnavailable)
+	}
+	stats, err := m.deps.Store.LogStats(ctx, m.deps.Now().Add(-24*time.Hour))
+	if err != nil {
+		return api.EmailLogPage{}, fmt.Errorf("%w: delivery log stats failed", api.ErrUnavailable)
+	}
+	return api.EmailLogPage{
+		Logs:     logs,
+		Total:    total,
+		Page:     query.Page,
+		PageSize: query.PageSize,
+		Last24h:  stats,
+	}, nil
 }
 
 // deliveryPorts joins the log store and the transport into the one port

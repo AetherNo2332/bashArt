@@ -51,6 +51,15 @@ export function exportReconciliationFilename(day: string): string {
   return `reconciliation-${day.trim()}.csv`
 }
 
+/** 测试邮件收件人错误码：空 → empty；地址形状由后端校验。 */
+export type TestRecipientError = 'empty'
+
+/** 校验测试邮件收件人：空 → empty；非空返回 null（地址合法性由后端裁决）。 */
+export function validateTestRecipient(recipient: string): TestRecipientError | null {
+  if (recipient.trim().length === 0) return 'empty'
+  return null
+}
+
 /**
  * 动作是否禁用：未声明 intent 的存量占位动作保持禁用（消除"可点无响应"），
  * 声明禁用或端口不可用时同样禁用。

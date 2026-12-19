@@ -62,6 +62,9 @@ listAffiliateCommissions: emptyPage,
 
     getPolicySetting: nullRow,
     savePolicySetting: async () => UNAVAILABLE_WRITE,
+    getEmailConfig: nullRow,
+    saveEmailConfig: async () => UNAVAILABLE_WRITE,
+    sendTestEmail: async () => UNAVAILABLE_WRITE,
     listStorageResources: emptyPage,
     deleteStorageResources: async () => EMPTY_DELETE_SUMMARY,
 

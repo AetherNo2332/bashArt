@@ -102,18 +102,18 @@ func TestLogDelivery_WritesAllColumnsWithReboundPlaceholders(t *testing.T) {
 		t.Fatalf("execs = %d, want 1", len(db.execs))
 	}
 	if !strings.Contains(db.execs[0], "INSERT INTO email_logs") ||
-		!strings.Contains(db.execs[0], "VALUES ($1, $2, $3, $4, $5, $6, $7, $8)") {
+		!strings.Contains(db.execs[0], "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)") {
 		t.Fatalf("statement = %s", db.execs[0])
 	}
 	if strings.Contains(db.execs[0], "?") {
 		t.Fatalf("postgres statement kept ? placeholders: %s", db.execs[0])
 	}
 	args := db.execArgs[0]
-	if len(args) != 8 {
-		t.Fatalf("args = %d, want 8", len(args))
+	if len(args) != 13 {
+		t.Fatalf("args = %d, want 13", len(args))
 	}
 	if args[0] != "log-1" || args[2] != "alice@example.com" || args[5] != "failed" ||
-		args[6] != "smtp: 451" || args[7] != "2026-12-14T12:00:00.000Z" {
+		args[6] != "smtp: 451" || args[12] != "2026-12-14T12:00:00.000Z" {
 		t.Fatalf("args = %#v", args)
 	}
 }
@@ -127,7 +127,7 @@ func TestLogDelivery_SQLiteKeepsQuestionMarks(t *testing.T) {
 	if err := s.LogDelivery(context.Background(), api.EmailLog{ID: "log-1", Status: "sent", CreatedAt: now}); err != nil {
 		t.Fatalf("log delivery: %v", err)
 	}
-	if !strings.Contains(db.execs[0], "VALUES (?, ?, ?, ?, ?, ?, ?, ?)") {
+	if !strings.Contains(db.execs[0], "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)") {
 		t.Fatalf("sqlite statement = %s", db.execs[0])
 	}
 }

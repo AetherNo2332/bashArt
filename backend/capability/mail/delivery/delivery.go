@@ -55,14 +55,16 @@ func (t *T) Deliver(ctx context.Context, delivery api.Delivery) error {
 		return fmt.Errorf("%w: delivery log id: %v", api.ErrUnavailable, idErr)
 	}
 	logErr := t.ports.LogDelivery(ctx, api.EmailLog{
-		ID:        id,
-		UserID:    delivery.UserID,
-		ToAddress: delivery.To,
-		Template:  delivery.Template,
-		Subject:   delivery.Subject,
-		Status:    status,
-		Error:     errorText(sendErr),
-		CreatedAt: t.now(),
+		ID:         id,
+		UserID:     delivery.UserID,
+		ToAddress:  delivery.To,
+		Template:   delivery.Template,
+		Purpose:    delivery.Template,
+		Subject:    delivery.Subject,
+		Status:     status,
+		Error:      errorText(sendErr),
+		Reason:     errorText(sendErr),
+		CreatedAt:  t.now(),
 	})
 	if sendErr != nil {
 		return fmt.Errorf("%w: mail delivery failed: %v", api.ErrUnavailable, sendErr)

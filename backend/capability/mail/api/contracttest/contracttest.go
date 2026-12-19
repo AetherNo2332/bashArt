@@ -43,6 +43,20 @@ func (m *MemoryStore) PurgeLogs(_ context.Context, before time.Time) (int64, err
 	return m.PurgeRows, nil
 }
 
+func (m *MemoryStore) GetConfig(_ context.Context) (api.ConfigRow, bool, error) {
+	return api.ConfigRow{}, false, nil
+}
+
+func (m *MemoryStore) SaveConfig(_ context.Context, _ api.ConfigRow) error { return nil }
+
+func (m *MemoryStore) ListLogs(_ context.Context, _ api.EmailLogQuery) ([]api.EmailLog, int64, error) {
+	return m.Logs, int64(len(m.Logs)), nil
+}
+
+func (m *MemoryStore) LogStats(_ context.Context, _ time.Time) (map[string]int64, error) {
+	return map[string]int64{}, nil
+}
+
 // MemoryLease is the in-memory shared lease.
 type MemoryLease struct {
 	Held     bool

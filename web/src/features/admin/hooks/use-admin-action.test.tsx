@@ -126,6 +126,8 @@ describe('useAdminAction', () => {
         intent: 'exportPaymentReconciliation',
         day: '2026-12-17',
         dayError: null,
+        recipient: '',
+        recipientError: null,
         submitting: false,
       })
     } finally {

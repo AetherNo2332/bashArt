@@ -5,9 +5,11 @@ import {
   exportReconciliationFilename,
   previousBusinessDay,
   validateExportDay,
+  validateTestRecipient,
   type ExportDayError,
+  type TestRecipientError,
 } from '../model/action'
-import type { AdminPorts } from '../model/ports'
+import type { AdminPorts, AdminWriteResult } from '../model/ports'
 import type { AdminActionIntent, ConfigAction } from '../model/types'
 
 /**
@@ -25,6 +27,8 @@ export interface ExportReconciliationDialogState {
   intent: AdminActionIntent
   day: string
   dayError: ExportDayError | null
+  recipient: string
+  recipientError: TestRecipientError | null
   submitting: boolean
 }
 
@@ -38,6 +42,7 @@ export interface AdminActionController {
   notice: AdminActionNotice | null
   triggerAction: (action: ConfigAction) => void
   setDialogDay: (day: string) => void
+  setDialogRecipient: (recipient: string) => void
   confirmDialog: () => void
   cancelDialog: () => void
   dismissNotice: () => void
@@ -78,6 +83,22 @@ export function useAdminAction(
             intent,
             day: previousBusinessDay(now()),
             dayError: null,
+            recipient: '',
+            recipientError: null,
+            submitting: false,
+          })
+          return
+        }
+        case 'sendTestEmail': {
+          abortRef.current?.abort()
+          abortRef.current = null
+          setNotice(null)
+          setDialog({
+            intent,
+            day: '',
+            dayError: null,
+            recipient: '',
+            recipientError: null,
             submitting: false,
           })
           return
@@ -102,6 +123,12 @@ export function useAdminAction(
   const setDialogDay = useCallback((day: string) => {
     setDialog((current) =>
       current === null ? current : { ...current, day, dayError: null },
+    )
+  }, [])
+
+  const setDialogRecipient = useCallback((recipient: string) => {
+    setDialog((current) =>
+      current === null ? current : { ...current, recipient, recipientError: null },
     )
   }, [])
 
@@ -173,24 +200,74 @@ export function useAdminAction(
     [device, ports],
   )
 
+  const confirmTestEmail = useCallback(
+    async (recipientInput: string) => {
+      abortRef.current?.abort()
+      abortRef.current = null
+
+      const recipient = recipientInput.trim()
+      const recipientError = validateTestRecipient(recipient)
+      if (recipientError !== null) {
+        setDialog((current) =>
+          current === null ? current : { ...current, recipient: recipientInput, recipientError, submitting: false },
+        )
+        return
+      }
+
+      setNotice(null)
+      setDialog((current) =>
+        current === null ? current : { ...current, recipient, recipientError: null, submitting: true },
+      )
+
+      const controller = new AbortController()
+      abortRef.current = controller
+
+      let result: AdminWriteResult
+      try {
+        result = await ports.sendTestEmail(recipient, controller.signal)
+      } catch {
+        if (controller.signal.aborted) return
+        if (abortRef.current === controller) abortRef.current = null
+        setDialog(null)
+        setNotice({ tone: 'danger', messageKey: 'admin.mail.notice.testFailed' })
+        return
+      }
+      if (controller.signal.aborted) return
+      if (abortRef.current === controller) abortRef.current = null
+
+      if (!result.ok) {
+        setDialog(null)
+        setNotice({ tone: 'danger', messageKey: 'admin.mail.notice.testFailed' })
+        return
+      }
+      setDialog(null)
+      setNotice({ tone: 'info', messageKey: 'admin.mail.notice.testDone' })
+    },
+    [ports],
+  )
+
   const confirmDialog = useCallback(() => {
     if (dialog === null) return
     switch (dialog.intent) {
       case 'exportPaymentReconciliation':
         void confirmExportReconciliation(dialog.day)
         return
+      case 'sendTestEmail':
+        void confirmTestEmail(dialog.recipient)
+        return
       default: {
         const exhaustive: never = dialog.intent
         return exhaustive
       }
     }
-  }, [confirmExportReconciliation, dialog])
+  }, [confirmExportReconciliation, confirmTestEmail, dialog])
 
   return {
     dialog,
     notice,
     triggerAction,
     setDialogDay,
+    setDialogRecipient,
     confirmDialog,
     cancelDialog,
     dismissNotice,

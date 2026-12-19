@@ -5,10 +5,15 @@ import (
 	"time"
 )
 
-// Store is the delivery-log persistence port: it owns the email_logs table.
+// Store is the persistence port: it owns the email_logs table and the single
+// mail_config row.
 type Store interface {
 	LogDelivery(ctx context.Context, entry EmailLog) error
 	PurgeLogs(ctx context.Context, before time.Time) (int64, error)
+	GetConfig(ctx context.Context) (ConfigRow, bool, error)
+	SaveConfig(ctx context.Context, row ConfigRow) error
+	ListLogs(ctx context.Context, query EmailLogQuery) ([]EmailLog, int64, error)
+	LogStats(ctx context.Context, since time.Time) (map[string]int64, error)
 }
 
 // Sender is the outbound transport port: one Send call delivers one plain-text
@@ -26,7 +31,8 @@ type Lease interface {
 
 // Deps is the complete dependency statement of the mail capability.
 type Deps struct {
-	// Store is the delivery-log table (repository adapter in assembly).
+	// Store is the delivery-log table and the admin config row (repository
+	// adapter in assembly).
 	Store Store
 	// Lease is the shared KV lease used by retention.
 	Lease Lease
