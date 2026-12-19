@@ -16,7 +16,7 @@ export function HomePage({
   onRequireAuth,
 }: {
   ports?: CreationPorts
-  onRequireAuth?: () => boolean
+  onRequireAuth?: () => boolean | Promise<boolean>
 }) {
   const resolved = ports ?? createUnavailableCreationPorts()
   const session = useCreationSession(resolved, onRequireAuth)

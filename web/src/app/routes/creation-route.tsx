@@ -2,7 +2,7 @@ import { Suspense, useCallback } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useAuthDialogStore } from '../auth-scene'
 import { RouteLoadingFallback } from '../layout/route-loading-fallback'
-import { useIdentitySession } from '../providers/identity-session'
+import { useIdentitySessionGate } from '../providers/identity-session'
 import { CreationHomePage, CreationSessionPage, WelcomePage } from './route-modules'
 
 /** creation 路由：只经 `@/features/creation` 门面懒加载。 */
@@ -12,19 +12,17 @@ import { CreationHomePage, CreationSessionPage, WelcomePage } from './route-modu
  * 未登录时打开全局登录弹窗并中止本次提交；弹窗成功后原地恢复，草稿作为页面 state 保留。
  * 回调是装配层注入给 feature 的，feature 不反向依赖 app / auth-scene。
  */
-function useCreationSubmitGate(): () => boolean {
-  const { isAuthenticated } = useIdentitySession()
+function useCreationSubmitGate(): () => Promise<boolean> {
+  const ensureSession = useIdentitySessionGate()
   const openDialog = useAuthDialogStore((state) => state.openDialog)
   const location = useLocation()
   const next = location.pathname + location.search
 
-  return useCallback(() => {
-    if (!isAuthenticated) {
-      openDialog('login', next)
-      return false
-    }
-    return true
-  }, [isAuthenticated, openDialog, next])
+  return useCallback(async () => {
+    if (await ensureSession()) return true
+    openDialog('login', next)
+    return false
+  }, [ensureSession, openDialog, next])
 }
 
 export function CreationHomeRoute() {

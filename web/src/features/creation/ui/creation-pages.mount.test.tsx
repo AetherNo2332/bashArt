@@ -97,12 +97,14 @@ interface SessionHandle {
   session: () => CreationSessionApi
   setDraft: (text: string) => Promise<void>
   submit: () => Promise<boolean>
+  /** 不经 act 包装地触发 submit，便于在 gate 挂起时检查“ resolve 前不调端口”。 */
+  submitRaw: () => Promise<boolean>
   cleanup: () => Promise<void>
 }
 
 async function mountSession(
   ports: CreationPorts,
-  onRequireAuth?: () => boolean,
+  onRequireAuth?: () => boolean | Promise<boolean>,
 ): Promise<SessionHandle> {
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
@@ -136,6 +138,7 @@ async function mountSession(
       })
       return result
     },
+    submitRaw: () => current.submit(),
     async cleanup() {
       await act(async () => {
         root.unmount()
@@ -197,6 +200,41 @@ describe('creation 游客起草发送门禁', () => {
       expect(calls).toBe(1)
     } finally {
       await handle.cleanup()
+    }
+  })
+
+  test('异步 gate：resolve 前不调端口，resolve 后 true 继续 / false 中止', async () => {
+    const { act } = await import('react')
+    for (const gateResult of [true, false]) {
+      let calls = 0
+      let resolveGate!: (value: boolean) => void
+      const gatePromise = new Promise<boolean>((resolve) => {
+        resolveGate = resolve
+      })
+      const ports = gateTestPorts(() => {
+        calls += 1
+        return Promise.resolve({ taskId: 'async-task' })
+      })
+      const handle = await mountSession(ports, () => gatePromise)
+      try {
+        await handle.setDraft('异步草稿')
+        // gate 仍 pending：submit 挂起，不触碰提交端口，也不伪造消息。
+        const waiting = handle.submitRaw()
+        await Promise.resolve()
+        expect(calls).toBe(0)
+        expect(handle.session().messages).toHaveLength(0)
+
+        let result = false
+        await act(async () => {
+          resolveGate(gateResult)
+          result = await waiting
+        })
+        expect(result).toBe(gateResult)
+        expect(calls).toBe(gateResult ? 1 : 0)
+        expect(handle.session().messages).toHaveLength(0)
+      } finally {
+        await handle.cleanup()
+      }
     }
   })
 

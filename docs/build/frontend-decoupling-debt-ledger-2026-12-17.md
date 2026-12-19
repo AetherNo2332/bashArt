@@ -183,3 +183,19 @@
 **全量验证（集成者重跑）**：`bun run typecheck` ✓；`bun test --isolate` **1015 pass / 0 fail**（1011 + 本批 4）；`bun run lint` guard ✓（822 文件，仅既有 advisory）；`bun run i18n:check` 一致（2244 keys × 2 locales）；`bun run build` ✓（558ms）。无新增 i18n key。
 
 **残留**：① profile 加载中 `isAuthenticated=false`，极早点击会弹框；登录后需再次点发送（草稿保留）——按拍板契约未引入 `isLoading` 判定；② generation 后端链路（B-03/B-04）仍未接，已登录点发送走 unavailable 返回 null，属既定缺口。
+
+## 10. profile 加载中等待门禁（2026-12-19，补齐 §9 残留①）
+
+**目标**：消除「profile 加载中 `isAuthenticated=false` 导致极早点击误弹框」。做到**等待 profile 稳定后一次点击搞定**——已登录自动继续提交，确未登录才弹框；不是静默中止让用户二次点击。
+
+**可行性取证（集成者）**：`bun test` 探针验证 `queryClient.fetchQuery({queryKey: 已在途的 key})` 会等待在途 query 完成并返回稳定结果，不产生第二真源。TanStack Query 5.108.7。
+
+**改动（子 agent `profile-gate-async`，集成者复核）**：
+- `providers/identity-session.tsx`：新增 `useIdentitySessionGate(): () => Promise<boolean>`——await `fetchQuery({queryKey: IDENTITY_PROFILE_QUERY_KEY})`（省略 queryFn，复用 Provider 已注册的同 key 查询），按 `profile !== null` 判定；查询未注册抛错时 catch 返回 false（fail-closed → 弹框）。与 `useIdentitySession` 的即时快照区分，是「等待会话稳定」的唯一入口。
+- `app/routes/creation-route.tsx`：`useCreationSubmitGate()` 改 async，await `ensureSession()` 后再判，契约 `() => Promise<boolean>`；未登录才 `openDialog`。
+- `hooks/use-creation-session.ts`：`onRequireAuth` 放宽为 `() => boolean | Promise<boolean>`，submit 内 `await onRequireAuth()`；闸门顺序不变。create-page/home-page prop 类型同步放宽。
+- 测试：`identity-session.test.tsx` +2 例（pending→已登录 true / pending→null false，断言 `loadCalls()===1` 证复用不二次取数）；`creation-pages.mount.test.tsx` +1 例异步 gate（resolve 前不调端口不造假消息，true 继续 / false 中止）。
+
+**全量验证（集成者重跑）**：`bun run typecheck` ✓；`bun test --isolate` **1018 pass / 0 fail**（1015 + 本批 3）；`bun run lint` guard ✓（822 文件，仅既有 advisory）；`bun run i18n:check` 一致（2244 keys × 2 locales）；`bun run build` ✓（838ms）。无新增 i18n key。
+
+**残留**：仅剩 §9 残留②——generation 后端链路（B-03/B-04）未接，已登录点发送走 unavailable 返回 null，属既定缺口。并发 session 产物 `docs/build/recon/2026-12-19-admin-settings-gap/` 非本批写域，未触碰。

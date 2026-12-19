@@ -81,6 +81,62 @@ async function mountSession(loadProfile: ProfileLoader): Promise<Harness> {
   }
 }
 
+interface GateHarness {
+  gate: () => Promise<boolean>
+  resolveProfile: (value: IdentityProfile | null) => void
+  loadCalls: () => number
+  cleanup: () => Promise<void>
+}
+
+/** 挂载一个 profile 仍在 pending 的 Provider，暴露 useIdentitySessionGate 的等待函数。 */
+async function mountPendingGate(): Promise<GateHarness> {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+  const { IdentitySessionProvider, useIdentitySessionGate } = await import('./identity-session')
+
+  let calls = 0
+  let resolveProfile!: (value: IdentityProfile | null) => void
+  const pending = new Promise<IdentityProfile | null>((resolve) => {
+    resolveProfile = resolve
+  })
+  const loadProfile = () => {
+    calls += 1
+    return pending
+  }
+
+  let gate!: () => Promise<boolean>
+  function Probe() {
+    gate = useIdentitySessionGate()
+    return createElement('span', null, 'probe')
+  }
+
+  const host = win.document.createElement('div')
+  win.document.body.appendChild(host)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const root = createRoot(host as unknown as HTMLDivElement)
+  await act(async () => {
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(IdentitySessionProvider, { loadProfile, children: createElement(Probe) }),
+      ),
+    )
+  })
+
+  return {
+    gate: () => gate(),
+    resolveProfile: (value) => resolveProfile(value),
+    loadCalls: () => calls,
+    cleanup: async () => {
+      await act(async () => root.unmount())
+      host.remove()
+      client.clear()
+    },
+  }
+}
+
 describe('IdentitySessionProvider role source', () => {
   test('admin profile yields isAdmin=true from the profile role', async () => {
     const h = await mountSession(async () => profile('admin'))
@@ -138,6 +194,52 @@ describe('IdentitySessionProvider role source', () => {
       expect(h.read()?.isLoading).toBe(false)
       expect(h.read()?.isAuthenticated).toBe(true)
       expect(h.read()?.isAdmin).toBe(true)
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
+
+describe('useIdentitySessionGate 等待会话稳定', () => {
+  test('pending profile resolve 为已登录时 gate 返回 true，且不产生第二次取数', async () => {
+    const { act } = await import('react')
+    const h = await mountPendingGate()
+    try {
+      let settled: boolean | null = null
+      const waiting = h.gate().then((result) => {
+        settled = result
+        return result
+      })
+      await Promise.resolve()
+      // profile 未稳定前不提前判定；fetchQuery 复用在途查询，不重复调用 loadProfile。
+      expect(settled).toBeNull()
+      expect(h.loadCalls()).toBe(1)
+      await act(async () => {
+        h.resolveProfile(profile('viewer'))
+      })
+      expect(await waiting).toBe(true)
+      expect(h.loadCalls()).toBe(1)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('pending profile resolve 为 null 时 gate 返回 false（fail-closed）', async () => {
+    const { act } = await import('react')
+    const h = await mountPendingGate()
+    try {
+      let settled: boolean | null = null
+      const waiting = h.gate().then((result) => {
+        settled = result
+        return result
+      })
+      await Promise.resolve()
+      expect(settled).toBeNull()
+      await act(async () => {
+        h.resolveProfile(null)
+      })
+      expect(await waiting).toBe(false)
+      expect(h.loadCalls()).toBe(1)
     } finally {
       await h.cleanup()
     }

@@ -90,3 +90,26 @@ export function useRefreshIdentitySession(): () => Promise<void> {
     [queryClient],
   )
 }
+
+/**
+ * 「等待会话稳定」的唯一入口，与 `useIdentitySession` 的即时快照区分。
+ *
+ * `useIdentitySession().isAuthenticated` 是渲染期快照：profile 仍在加载时 fail-closed 为 false，
+ * 极早点击发送会误判为未登录。本 gate 改为 await 同一 `IDENTITY_PROFILE_QUERY_KEY` 查询：
+ * Provider 已用该 key 注册 `loadProfile`，`fetchQuery` 复用在途 promise / 缓存，不产生第二真源，
+ * 也不引入 localStorage / cookie。拿到稳定结果后按 `profile !== null` 判定；
+ * 若查询尚未注册（装配缺失）导致 fetchQuery 抛错，同样 fail-closed 为 false（等同未登录 → 弹框）。
+ */
+export function useIdentitySessionGate(): () => Promise<boolean> {
+  const queryClient = useQueryClient()
+  return useCallback(async () => {
+    try {
+      const profile = await queryClient.fetchQuery<IdentityProfile | null>({
+        queryKey: IDENTITY_PROFILE_QUERY_KEY,
+      })
+      return profile !== null
+    } catch {
+      return false
+    }
+  }, [queryClient])
+}
