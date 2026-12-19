@@ -8,6 +8,7 @@ import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { PaymentAdminReadPort, PaymentReconciliationPort } from '@/capabilities/payment'
 import type { BillingAdminReadPort } from '@/capabilities/billing'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
+import type { ChannelAdminAdapter } from '@/capabilities/channeladmin'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAssetsCapabilityPorts } from './assets-capability-ports'
@@ -40,6 +41,16 @@ function assetsError(kind: 'referenced' | 'not_found' | 'unavailable'): {
   message: string
 } {
   return { kind, status: 409, code: `assets.${kind}`, message: kind }
+}
+
+const channelAdminStub: Pick<
+  ChannelAdminAdapter,
+  'listLogs' | 'logDetail' | 'logStats' | 'exportLogsCsv'
+> = {
+  async listLogs() { throw new Error('unused') },
+  async logDetail() { throw new Error('unused') },
+  async logStats() { throw new Error('unused') },
+  async exportLogsCsv() { throw new Error('unused') },
 }
 
 describe('identity → auth-scene 端口翻译', () => {
@@ -622,6 +633,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      channelAdminStub,
       createUnavailableAdminPorts(),
     )
 
@@ -658,6 +670,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      channelAdminStub,
       createUnavailableAdminPorts(),
     )
 
@@ -701,6 +714,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      channelAdminStub,
       createUnavailableAdminPorts(),
     )
     await expect(failingPorts.savePolicySetting('storage.system', { bucket: 'x' })).resolves.toEqual({
@@ -739,6 +753,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      channelAdminStub,
       createUnavailableAdminPorts(),
     )
 

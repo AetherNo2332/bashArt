@@ -28,6 +28,7 @@ const COL_RATE: ConfigColumn = { key: 'rate', labelKey: 'admin.column.rate' }
 const COL_CURRENCY: ConfigColumn = { key: 'currency', labelKey: 'admin.column.currency' }
 const COL_DEVICE: ConfigColumn = { key: 'device', labelKey: 'admin.column.device' }
 const COL_PROTOCOL: ConfigColumn = { key: 'protocol', labelKey: 'admin.column.protocol' }
+const COL_CHANNEL: ConfigColumn = { key: 'channel', labelKey: 'admin.column.channel' }
 const COL_MODEL_SCOPE: ConfigColumn = { key: 'scope', labelKey: 'admin.column.scope' }
 const COL_ORDER: ConfigColumn = { key: 'order', labelKey: 'admin.column.order' }
 const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount' }
@@ -167,10 +168,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.logs.title',
     descriptionKey: 'admin.config.logs.description',
     kind: 'logs',
-    gap: 'B-04',
-    gapLabelKey: 'admin.gap.B-04',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listAnalyticsLogs',
-    columns: [COL_TIME, COL_MODEL, COL_USER, COL_STATUS, COL_KIND],
+    columns: [COL_TIME, COL_MODEL, COL_USER, COL_CHANNEL, COL_KIND, COL_STATUS],
   },
 
   // ── A 用户 / 权限 ─────────────────────────────────────────────────────────

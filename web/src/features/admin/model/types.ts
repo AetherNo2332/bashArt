@@ -109,4 +109,12 @@ export interface AnalyticsLogQuery {
   user: string | null
 }
 
+/** 调用日志聚合统计（后端 `CallLogStats` 的域投影）。 */
+export interface AnalyticsLogStats {
+  total: number
+  succeeded: number
+  failed: number
+  avgLatencyMs: number
+}
+
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'

@@ -1,5 +1,5 @@
 import type { AdminDeleteSummary, AdminPorts, AdminWriteResult } from '../model/ports'
-import type { AdminListPage, AdminRow, AnalyticsOverview } from '../model/types'
+import type { AdminListPage, AdminRow, AnalyticsLogStats, AnalyticsOverview } from '../model/types'
 
 /**
  * 未接入回退端口：后端合同未对齐的能力一律返回明确的空 / 不可用结果。
@@ -71,6 +71,9 @@ listAffiliateCommissions: emptyPage,
 
     getAnalyticsOverview: async () => UNAVAILABLE_OVERVIEW,
     listAnalyticsLogs: emptyPage,
+    getCallLogDetail: nullRow,
+    getCallLogStats: async (): Promise<AnalyticsLogStats | null> => null,
+    exportCallLogsCsv: nullBlob,
   }
   return instance
 }

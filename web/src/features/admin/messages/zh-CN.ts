@@ -44,6 +44,7 @@ const messages = {
   'admin.common.emptyHint': '后端合同接入后，这里会展示对应记录。',
   'admin.common.filteredTitle': '无匹配结果',
   'admin.common.filteredHint': '调整筛选条件后重试。',
+  'admin.common.loading': '加载中…',
 
   // ── 表单校验 ────────────────────────────────────────────────────────────
   'admin.error.empty': '必填项不能为空',
@@ -63,12 +64,37 @@ const messages = {
   'admin.overview.stat.cost': '累计成本',
   'admin.overview.stat.costHint': '周期内消耗积分',
 
+  // ── 调用日志 ────────────────────────────────────────────────────────────
+  'admin.logs.stat.total': '总调用',
+  'admin.logs.stat.succeeded': '成功',
+  'admin.logs.stat.failed': '失败',
+  'admin.logs.stat.avgLatency': '平均时延（ms）',
+  'admin.logs.detail.title': '调用日志详情',
+  'admin.logs.detail.unavailable': '详情暂不可用，请核对后端接入状态。',
+  'admin.logs.detail.field.time': '时间',
+  'admin.logs.detail.field.user': '用户',
+  'admin.logs.detail.field.channel': '渠道',
+  'admin.logs.detail.field.model': '模型',
+  'admin.logs.detail.field.protocol': '协议',
+  'admin.logs.detail.field.operation': '操作',
+  'admin.logs.detail.field.method': '方法',
+  'admin.logs.detail.field.path': '路径',
+  'admin.logs.detail.field.status': '状态',
+  'admin.logs.detail.field.httpStatus': 'HTTP 状态',
+  'admin.logs.detail.field.latency': '时延（ms）',
+  'admin.logs.detail.field.taskId': '任务 ID',
+  'admin.logs.detail.field.providerRequestId': '供应商请求 ID',
+  'admin.logs.detail.field.errorSummary': '错误摘要',
+  'admin.logs.notice.done': '日志 CSV 已开始下载。',
+  'admin.logs.notice.unavailable': '日志导出暂不可用，请核对后端接入状态。',
+
   // ── 未命中 ──────────────────────────────────────────────────────────────
   'admin.notFound.title': '未找到该配置对象',
   'admin.notFound.body': '当前地址不在后台注册表中，请从左侧导航进入。',
 
   // ── 动作 ────────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': '导出对账 CSV',
+  'admin.action.exportLogsCsv': '导出日志 CSV',
   'admin.action.adjustCredit': '人工调账',
   'admin.action.import': '导入',
   'admin.action.export': '导出',
@@ -95,6 +121,7 @@ const messages = {
   'admin.column.currency': '币种',
   'admin.column.device': '设备',
   'admin.column.protocol': '协议',
+  'admin.column.channel': '渠道',
   'admin.column.scope': '范围',
   'admin.column.order': '订单',
   'admin.column.amount': '金额',

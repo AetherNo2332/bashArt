@@ -74,7 +74,7 @@ beforeAll(async () => {
 
 const FIXED_NOW = () => new Date(2026, 11, 18, 10, 0, 0).getTime()
 
-const READY_DATA: AdminConfigData = { status: 'ready', rows: [], record: null, overview: null }
+const READY_DATA: AdminConfigData = { status: 'ready', rows: [], record: null, overview: null, page: 1 }
 
 async function mount(
   config: AdminConfig,
@@ -245,6 +245,7 @@ describe('ConfigList 声明驱动动作', () => {
           ],
           record: null,
           overview: null,
+          page: 1,
         },
       },
     )
