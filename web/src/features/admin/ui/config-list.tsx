@@ -17,6 +17,10 @@ import { GroupDialog } from './dialogs/group-dialog'
 import { AnnouncementDialog } from './dialogs/announcement-dialog'
 import { ChannelDialog } from './dialogs/channel-dialog'
 import { ChannelModelDialog } from './dialogs/channel-model-dialog'
+import { RedeemBatchDialog } from './dialogs/redeem-batch-dialog'
+import { ResolveDialog } from './dialogs/resolve-dialog'
+import { BulkResolveDialog } from './dialogs/bulk-resolve-dialog'
+import { GrantDialog } from './dialogs/grant-dialog'
 import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 import { UpstreamImportDialog } from './upstream-import-dialog'
 
@@ -230,6 +234,40 @@ export function ConfigList(props: {
         onSubmit={actionApi.submitChannelModel}
         onCancel={actionApi.cancelDialog}
       />
+
+      {actionApi.createBatchDialog ? (
+        <RedeemBatchDialog
+          state={actionApi.createBatchDialog}
+          onSubmit={actionApi.submitCreateBatch}
+          onCancel={actionApi.cancelDialog}
+          onDismissResult={actionApi.dismissCreateBatchResult}
+        />
+      ) : null}
+
+      {actionApi.resolveDialog ? (
+        <ResolveDialog
+          state={actionApi.resolveDialog}
+          onSubmit={actionApi.submitResolve}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      {actionApi.bulkDialog ? (
+        <BulkResolveDialog
+          state={actionApi.bulkDialog}
+          rows={rows}
+          onSubmit={actionApi.submitBulk}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      {actionApi.grantDialog ? (
+        <GrantDialog
+          state={actionApi.grantDialog}
+          onSubmit={actionApi.submitGrant}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
 
       {actionApi.confirmState ? (
         <ConfirmDialog

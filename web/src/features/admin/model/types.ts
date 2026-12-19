@@ -84,6 +84,10 @@ export type AdminActionIntent =
   | 'createChannelModel'
   | 'editChannelModel'
   | 'deleteChannelModel'
+  | 'createRedeemBatch'
+  | 'resolveBillingOrder'
+  | 'resolveBillingOrdersBatch'
+  | 'grantCredits'
 
 export interface ConfigAction {
   key: string
@@ -351,3 +355,39 @@ export interface ChannelModelWriteInput {
 }
 
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'
+
+/** 单订单核对草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface BillingResolveDraft {
+  orderId: string
+  action: 'settle' | 'refund'
+  amountMicrocredits: number
+  note?: string
+}
+
+/** 批量核对逐条失败项（域投影；失败原因如实展示，不掩盖）。 */
+export interface BillingBulkResolveFailure {
+  orderId: string
+  message: string
+}
+
+/** 批量核对汇总（域投影：成功 / 分类计数 / 逐条失败原因）。 */
+export interface BillingBulkResolveResult {
+  resolved: number
+  settled: number
+  refunded: number
+  failedCount: number
+  skipped: number
+  failed: BillingBulkResolveFailure[]
+}
+
+/** 新建兑换码批次草稿（管理员表单；有效期为 P1 债务，本轮不暴露）。 */
+export interface RedeemBatchDraft {
+  microcredits: number
+  count: number
+  note?: string
+}
+
+/** 新建批次写回执：成功携带一次性明文码清单（关闭后不可回显、不落列表）。 */
+export type RedeemBatchCreateResult =
+  | { ok: true; key: string; revision: number | null; codes: string[] }
+  | { ok: false; kind: string; message: string }

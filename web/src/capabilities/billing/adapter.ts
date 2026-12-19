@@ -12,8 +12,11 @@ import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/ht
 import type {
   BillingError,
   BillingErrorCode,
+  CreateRedeemBatchInput,
+  GrantCreditsInput,
   LedgerPage,
   LedgerQuery,
+  Order,
   OrderPage,
   OrderQuery,
   RedeemBatch,
@@ -24,6 +27,7 @@ import type {
   RedeemCodeQuery,
   ResolveBatchResult,
   ResolveItem,
+  ResolveOrderInput,
   SelfLedgerPage,
   SelfLedgerQuery,
   WalletAccount,
@@ -271,7 +275,50 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     return envelope.code
   }
 
-  async function resolveBatch(
+  async function createRedeemBatch(
+    input: CreateRedeemBatchInput,
+    signal?: AbortSignal,
+  ): Promise<RedeemBatch> {
+    const envelope = await requestJson<{ batch?: RedeemBatch }>(
+      joinUrl(baseUrl, '/billing/admin/redeem-batches'),
+      {
+        method: 'POST',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          microcredits: input.microcredits,
+          count: input.count,
+          note: input.note ?? '',
+        }),
+      },
+      fetchImpl,
+    )
+    if (!envelope.batch) throw normalize(new Error('billing batch envelope missing'))
+    return envelope.batch
+  }
+
+  async function resolveOrder(input: ResolveOrderInput, signal?: AbortSignal): Promise<Order> {
+    return requestJson<Order>(
+      joinUrl(baseUrl, '/billing/orders'),
+      {
+        method: 'POST',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'resolve',
+          order_id: input.orderId,
+          admin_action: input.action,
+          microcredits: input.amountMicrocredits,
+          note: input.note ?? '',
+        }),
+      },
+      fetchImpl,
+    )
+  }
+
+  async function resolveOrdersBatch(
     items: ResolveItem[],
     signal?: AbortSignal,
   ): Promise<ResolveBatchResult> {
@@ -288,6 +335,29 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     )
   }
 
+  async function grantCredits(
+    input: GrantCreditsInput,
+    signal?: AbortSignal,
+  ): Promise<WalletAccount> {
+    const envelope = await requestJson<{ account?: WalletAccount }>(
+      joinUrl(baseUrl, '/billing/admin/grant'),
+      {
+        method: 'POST',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: input.userId,
+          microcredits: input.amountMicrocredits,
+          memo: input.memo ?? '',
+        }),
+      },
+      fetchImpl,
+    )
+    if (!envelope.account) throw normalize(new Error('billing account envelope missing'))
+    return envelope.account
+  }
+
   const run = <T>(fn: () => Promise<T>): Promise<T> =>
     fn().catch((err) => {
       throw normalize(err)
@@ -299,9 +369,12 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     redeemCodes: (batchId, query, signal) => run(() => redeemCodes(batchId, query, signal)),
     listOrders: (query, signal) => run(() => listOrders(query, signal)),
     getRedeemCode: (codeId, signal) => run(() => getRedeemCode(codeId, signal)),
+    createRedeemBatch: (input, signal) => run(() => createRedeemBatch(input, signal)),
+    resolveOrder: (input, signal) => run(() => resolveOrder(input, signal)),
+    resolveOrdersBatch: (items, signal) => run(() => resolveOrdersBatch(items, signal)),
+    grantCredits: (input, signal) => run(() => grantCredits(input, signal)),
     disableBatch: (batchId, note, signal) => run(() => disableBatch(batchId, note, signal)),
     disableCode: (codeId, note, signal) => run(() => disableCode(codeId, note, signal)),
-    resolveBatch: (items, signal) => run(() => resolveBatch(items, signal)),
     account: (signal) => run(() => account(signal)),
     ledger: (query, signal) => run(() => ledger(query, signal)),
   }

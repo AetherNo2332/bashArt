@@ -1542,8 +1542,34 @@ describe('billing → admin 端口翻译', () => {
           DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z',
         }
       },
-      async resolveBatch() {
-        return { Outcomes: [], Settled: 0, Refunded: 0, Failed: 0, Skipped: 0 }
+      async createRedeemBatch(input) {
+        return {
+          ID: 'b1', CreatedBy: 'admin-1', Count: input.count, RedeemedCount: 0, Status: 'active',
+          Microcredits: input.microcredits, Note: input.note ?? '', CreatedAt: '2026-12-18T00:00:00Z',
+          Disabled: false, DisabledAt: '', DisabledBy: '', Codes: ['CODE-1', 'CODE-2'],
+        }
+      },
+      async resolveOrder(input) {
+        return {
+          ID: input.orderId, UserID: 'u1', Capability: 'text', Status: input.action === 'refund' ? 'refunded' : 'settled',
+          BillingMode: 'token', ReservedMicrocredits: 1000, ActualMicrocredits: 800, RefundedMicrocredits: 0,
+          ProviderReqID: '', IdempotencyKey: 'idem-1', UncertainReason: '',
+          CreatedAt: '2026-12-18T00:00:00Z', UpdatedAt: '2026-12-18T00:01:00Z',
+        }
+      },
+      async resolveOrdersBatch() {
+        return {
+          Outcomes: [
+            { OrderID: 'o1', Action: 'settle', Status: 'settled', AmountMicrocredits: 800, Message: '' },
+            { OrderID: 'o2', Action: 'refund', Status: 'failed', AmountMicrocredits: 0, Message: 'illegal transition' },
+          ],
+          Settled: 1, Refunded: 0, Failed: 1, Skipped: 0,
+        }
+      },
+      async grantCredits(input) {
+        return {
+          UserID: input.userId, AvailableMicrocredits: 2_500_000, ReservedMicrocredits: 500_000, Version: 7,
+        }
       },
     }
   }
@@ -1591,6 +1617,68 @@ describe('billing → admin 端口翻译', () => {
 
     await expect(ports.listPayments()).resolves.toEqual(await fallback.listPayments())
     await expect(ports.listPaymentReconciliations()).resolves.toEqual(await fallback.listPaymentReconciliations())
+
+    // 新建批次：一次性明文码随成功回执返回；批次实体无版本列，revision 显式 null。
+    const created = await ports.createRedeemBatch({ microcredits: 500, count: 2, note: 'campaign' })
+    expect(created).toEqual({ ok: true, key: 'b1', revision: null, codes: ['CODE-1', 'CODE-2'] })
+
+    // 单订单核对：成功回执 key 为订单 id，revision null（订单无版本列）。
+    const resolved = await ports.resolveBillingOrder({
+      orderId: 'o1',
+      action: 'settle',
+      amountMicrocredits: 800,
+    })
+    expect(resolved).toEqual({ ok: true, key: 'o1', revision: null })
+
+    // 批量核对：逐条失败原因如实投影；成功 / 分类计数来自后端汇总。
+    const bulk = await ports.resolveBillingOrdersBatch([
+      { orderId: 'o1', action: 'settle', amountMicrocredits: 800 },
+      { orderId: 'o2', action: 'refund', amountMicrocredits: 0 },
+    ])
+    expect(bulk).toEqual({
+      resolved: 1,
+      settled: 1,
+      refunded: 0,
+      failedCount: 1,
+      skipped: 0,
+      failed: [{ orderId: 'o2', message: 'illegal transition' }],
+    })
+
+    // 手工调额：回执版本取自后端 Account 快照（真实 CAS 版本）。
+    const granted = await ports.grantCredits('u1', 500_000, 'bonus')
+    expect(granted).toEqual({ ok: true, key: 'u1', revision: 7 })
+  })
+
+  test('billing 写轴分类化失败归一为失败回执，不伪造成功 / revision', async () => {
+    const fallback = createUnavailableAdminPorts()
+    const classified = { kind: 'forbidden', status: 403, code: 'billing.forbidden', message: 'denied' }
+    const failing: BillingAdminCapability = {
+      ...makeBilling(),
+      async createRedeemBatch() { throw classified },
+      async resolveOrder() { throw classified },
+      async grantCredits() { throw classified },
+      async resolveOrdersBatch() { throw classified },
+    }
+    const ports = createBillingAdminPorts(failing, fallback)
+
+    await expect(ports.createRedeemBatch({ microcredits: 100, count: 1 })).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
+    await expect(ports.resolveBillingOrder({ orderId: 'o1', action: 'refund', amountMicrocredits: 0 })).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
+    await expect(ports.grantCredits('u1', 100)).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
+    const bulk = await ports.resolveBillingOrdersBatch([{ orderId: 'o1', action: 'refund', amountMicrocredits: 0 }])
+    expect(bulk.failedCount).toBe(1)
+    expect(bulk.resolved).toBe(0)
   })
 })
 
