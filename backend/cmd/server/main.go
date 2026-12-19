@@ -176,6 +176,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// S-03: the process env storage block and the persisted system storage
+	// descriptor must not disagree. A mismatch fails closed at startup rather
+	// than silently drifting; an absent persisted row leaves env as the source.
+	if err := checkStorageConsistency(ctx, graph, cfg.Storage); err != nil {
+		return err
+	}
 	// The Node-owned Agent worker is the only Agent writer. Go mounts the
 	// authenticated public gateway, owner check and the Task/Billing/model/
 	// tool/context platform ports; it has no Agent scheduler or legacy loop.
@@ -268,6 +274,39 @@ func requireStableKeys(lookup func(string) string) error {
 	key, err := hex.DecodeString(rawDescriptor)
 	if err != nil || len(key) != 32 {
 		return fmt.Errorf("%w: BASHART_DESCRIPTOR_KEY must be 64 hex characters", infra.ErrInvalidConfig)
+	}
+	return nil
+}
+
+// checkStorageConsistency compares the process env storage block against the
+// persisted storage.system descriptor. The two sources must not disagree: a
+// mismatch is a fail-closed startup conflict, not a silent runtime drift. An
+// absent persisted row leaves env as the source; only a non-empty persisted
+// descriptor is compared.
+func checkStorageConsistency(ctx context.Context, graph *assembly.Platform, env infra.StorageConfig) error {
+	policyBucket, policyEndpoint, _, ok, err := graph.Slice1.SystemStorageSetting(ctx)
+	if err != nil {
+		return fmt.Errorf("storage consistency: read storage.system: %w", err)
+	}
+	if !ok {
+		return nil
+	}
+	envBucket := strings.TrimSpace(env.S3.Bucket)
+	envEndpoint := strings.TrimSpace(env.S3.Endpoint)
+	policyBucket = strings.TrimSpace(policyBucket)
+	policyEndpoint = strings.TrimSpace(policyEndpoint)
+	switch env.Driver {
+	case "local":
+		if policyBucket != "" || policyEndpoint != "" {
+			return fmt.Errorf("%w: storage.system declares remote bucket/endpoint but BASHART_STORAGE_DRIVER=local", infra.ErrInvalidConfig)
+		}
+	default: // "s3" — LoadConfig already whitelisted the driver.
+		if envBucket != "" && policyBucket != "" && envBucket != policyBucket {
+			return fmt.Errorf("%w: storage.system bucket %q disagrees with BASHART_STORAGE_S3_BUCKET %q", infra.ErrInvalidConfig, policyBucket, envBucket)
+		}
+		if envEndpoint != "" && policyEndpoint != "" && envEndpoint != policyEndpoint {
+			return fmt.Errorf("%w: storage.system endpoint %q disagrees with BASHART_STORAGE_S3_ENDPOINT %q", infra.ErrInvalidConfig, policyEndpoint, envEndpoint)
+		}
 	}
 	return nil
 }

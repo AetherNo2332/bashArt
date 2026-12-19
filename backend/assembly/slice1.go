@@ -1065,3 +1065,14 @@ func systemLookup(policy *policysettings.Module) func(ctx context.Context) (stri
 		return storageSettingByKey(ctx, policy, "storage.system")
 	}
 }
+
+// SystemStorageSetting reads the persisted system-level storage descriptor
+// (storage.system) for the startup env↔policy consistency check. An absent row
+// reports ok=false; assembly owns this read so capability code never imports
+// policysettings.
+func (s *Slice1) SystemStorageSetting(ctx context.Context) (bucket, endpoint, cdnBaseURL string, ok bool, err error) {
+	if s.Policy == nil {
+		return "", "", "", false, nil
+	}
+	return storageSettingByKey(ctx, s.Policy, "storage.system")
+}

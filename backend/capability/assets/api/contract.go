@@ -149,6 +149,29 @@ type AdminResources interface {
 	// physically undeletable resource lands in Result.Failed. An empty input is
 	// ErrInvalidInput.
 	DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (DeleteResult, error)
+	// TestPlatformStorage exercises one write → read-back → delete cycle over
+	// the active backing store and reports the probe verdict. The probe object
+	// and its verdict are not persisted; the verdict only reports round-trip
+	// health. A backing-store failure surfaces as a classified error.
+	TestPlatformStorage(ctx context.Context) (StorageProbeResult, error)
+	// ReadResourceAsAdmin returns one resource across users and its stored bytes.
+	// The location rule mirrors ResourceReader: "local" reads through the local
+	// port, "object_storage" through the object-storage port; an unknown location
+	// or a failed backing read is ErrStoreUnavailable. A missing resource is
+	// ErrNotFound.
+	ReadResourceAsAdmin(ctx context.Context, resourceID string) (Resource, []byte, error)
+}
+
+// StorageProbeResult is the admin-facing connection self-check verdict.
+// TestedAt stamps the check; Message carries a human-readable verdict when OK
+// is false. The probe object is removed on every path, so no test residue
+// persists in the backing store.
+type StorageProbeResult struct {
+	OK       bool
+	Message  string
+	TestedAt time.Time
+	Digest   string
+	Bytes    int64
 }
 
 // AdminResourceFilter narrows the admin resource listing. Empty fields match

@@ -14,6 +14,12 @@ type ObjectStore interface {
 	Join(ctx context.Context, destKey string, partKeys []string) error
 	Read(ctx context.Context, key string) ([]byte, error)
 	ReadHead(ctx context.Context, key string, limit int64) ([]byte, error)
+	// Verify exercises one write → read-back → delete cycle over a small probe
+	// sample and reports the round-trip verdict: ok means the read-back bytes
+	// matched, digest is the SHA-256 hex of the sample, bytes its length. The
+	// probe object is removed on every path; the verdict is not persisted. A
+	// backing-store failure surfaces as a classified error, not a false OK.
+	Verify(ctx context.Context, key string, sample []byte) (ok bool, digest string, bytes int64, err error)
 }
 
 // Compile-time assertions: both backends satisfy the ObjectStore port.

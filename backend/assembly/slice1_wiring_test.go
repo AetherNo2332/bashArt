@@ -3,8 +3,10 @@ package assembly_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"database/sql/driver"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -192,6 +194,21 @@ func (m *memObjects) ReadHead(_ context.Context, path string, limit int64) ([]by
 
 func (m *memObjects) Remove(_ context.Context, path string) error {
 	return m.Delete(context.Background(), path)
+}
+
+// Verify runs the write → read-back → delete round-trip probe over the in-memory
+// blobs and reports the verdict.
+func (m *memObjects) Verify(_ context.Context, key string, sample []byte) (bool, string, int64, error) {
+	digest := sha256.Sum256(sample)
+	hexDigest := hex.EncodeToString(digest[:])
+	size := int64(len(sample))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.blobs[key] = append([]byte(nil), sample...)
+	readBack, ok := m.blobs[key]
+	ok = ok && bytes.Equal(readBack, sample)
+	delete(m.blobs, key)
+	return ok, hexDigest, size, nil
 }
 
 // testOutbound is the injected egress. identity.New only stores it, so tests that
