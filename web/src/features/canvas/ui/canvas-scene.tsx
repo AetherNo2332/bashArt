@@ -43,6 +43,7 @@ export const CanvasScene = memo(function CanvasScene(props: {
   guideYRef: RefObject<HTMLDivElement | null>
   onSelect(nodeId: string, mode: 'single' | 'toggle' | 'subtract'): void
   onOpenPanel(nodeId: string): void
+  onOpenTextEditor(nodeId: string): void
   onContextMenu(nodeId: string, clientX: number, clientY: number): void
   onCommitField(nodeId: string, path: string, value: FieldValue): void
   onDeleteNode?(nodeId: string): void
@@ -62,6 +63,7 @@ export const CanvasScene = memo(function CanvasScene(props: {
     guideYRef,
     onSelect,
     onOpenPanel,
+    onOpenTextEditor,
     onContextMenu,
     onCommitField,
     onDeleteNode,
@@ -123,6 +125,7 @@ export const CanvasScene = memo(function CanvasScene(props: {
         connection={chrome}
         onSelect={onSelect}
         onOpenPanel={onOpenPanel}
+        onOpenTextEditor={onOpenTextEditor}
         onContextMenu={onContextMenu}
         onCommitField={onCommitField}
         onDeleteNode={onDeleteNode}

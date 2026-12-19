@@ -36,8 +36,10 @@ type Rows interface {
 // as a DB (if any) must make Atomic join the enclosing transaction; the
 // canonical adapter here only hands Tx to the closure.
 //
-// The concrete WrapSQL adapter deliberately stays inside each store: foundation
-// cannot import database/sql (G2). This interface is the only shared shape.
+// The concrete dialect-aware adapter is foundation/sqldb (the only foundation
+// package allowed to import database/sql, G2 whitelist); stores receive a
+// tx.DB handle opened by assembly and never define a local adapter. This
+// interface is the only shared shape.
 type DB interface {
 	Exec(ctx context.Context, statement string, args ...any) (int64, error)
 	Query(ctx context.Context, statement string, args ...any) (Rows, error)

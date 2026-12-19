@@ -17,6 +17,7 @@ import (
 	auditapi "bashart/backend/capability/audit/api"
 	"bashart/backend/capability/billing"
 	billingapi "bashart/backend/capability/billing/api"
+	channeladminapi "bashart/backend/capability/channeladmin/api"
 	identityapi "bashart/backend/capability/identity/api"
 	identitysession "bashart/backend/capability/identity/session"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
@@ -104,6 +105,87 @@ func (f providerFetch) Do(ctx context.Context, request providerapi.FetchRequest)
 		headers[key] = strings.Join(values, ", ")
 	}
 	return providerapi.FetchResponse{Status: response.Status, Headers: headers, Body: response.Body}, nil
+}
+
+// channelUpstreamFetch lists upstream models for a channel through the
+// hardened outbound client. SSRF checks, timeout and body caps stay in
+// foundation/outbound; the vendor-neutral candidate mapping lives here at the
+// implementation edge so channeladmin's contract stays vendor-agnostic.
+type channelUpstreamFetch struct{ client *outbound.Client }
+
+// FetchModelList resolves the channel's credentials, calls the upstream
+// `/models` endpoint through the outbound client and projects the result into
+// neutral candidates. An unwired client fails closed.
+func (f channelUpstreamFetch) FetchModelList(ctx context.Context, creds channeladminapi.ChannelCredentials) ([]channeladminapi.UpstreamModelCandidate, error) {
+	if f.client == nil {
+		return nil, errclassInternal("assembly.channeladmin.fetch", "outbound client is not wired")
+	}
+	base := strings.TrimSuffix(strings.TrimSpace(creds.BaseURL), "/")
+	if base == "" {
+		return nil, fmt.Errorf("%w: base URL is required", channeladminapi.ErrInvalidChannel)
+	}
+	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(creds.APIKey) != "" {
+		httpRequest.Header.Set("Authorization", "Bearer "+strings.TrimSpace(creds.APIKey))
+	}
+	var headers map[string]string
+	if strings.TrimSpace(creds.HeadersJSON) != "" {
+		_ = json.Unmarshal([]byte(creds.HeadersJSON), &headers)
+	}
+	for key, value := range headers {
+		httpRequest.Header.Set(key, value)
+	}
+	response, err := f.client.Do(ctx, httpRequest)
+	if err != nil {
+		return nil, err
+	}
+	if response.Status < 200 || response.Status >= 300 {
+		return nil, fmt.Errorf("channeladmin: upstream returned status %d", response.Status)
+	}
+	return parseUpstreamModelCandidates(response.Body, creds.APIFormat), nil
+}
+
+// parseUpstreamModelCandidates accepts the two common upstream model listing
+// shapes (`{"data":[...]}` and `{"models":[...]}`) and projects each entry into
+// a neutral candidate. Unknown entries are skipped rather than guessed.
+func parseUpstreamModelCandidates(body []byte, protocol string) []channeladminapi.UpstreamModelCandidate {
+	var envelope struct {
+		Data    []map[string]any `json:"data"`
+		Models  []map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil
+	}
+	entries := envelope.Data
+	if len(entries) == 0 {
+		entries = envelope.Models
+	}
+	out := make([]channeladminapi.UpstreamModelCandidate, 0, len(entries))
+	for _, entry := range entries {
+		modelKey := firstString(entry, "id", "model", "model_key", "name")
+		if strings.TrimSpace(modelKey) == "" {
+			continue
+		}
+		out = append(out, channeladminapi.UpstreamModelCandidate{
+			ModelKey:    modelKey,
+			DisplayName: firstString(entry, "name", "display_name", "label"),
+			Capability:  firstString(entry, "capability", "type"),
+			Protocol:    protocol,
+		})
+	}
+	return out
+}
+
+func firstString(entry map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := entry[key].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }
 
 // taskBillingAdapter projects the billing capability into task's narrow billing port.

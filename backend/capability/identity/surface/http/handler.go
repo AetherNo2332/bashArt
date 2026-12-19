@@ -8,7 +8,6 @@ package http
 import (
 	"context"
 	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +19,7 @@ import (
 	"bashart/backend/capability/identity/api"
 	"bashart/backend/capability/identity/session"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/httpx"
 )
 
 const (
@@ -46,12 +46,29 @@ type AvatarStore interface {
 	Load(ctx context.Context, userID string) ([]byte, bool, error)
 }
 
+// PublicSettingsSource is the surface's own port for the public login
+// configuration. The capability owns every policy fact; this surface only
+// projects the snapshot onto the wire and maps classified failures.
+type PublicSettingsSource interface {
+	PublicSettings(ctx context.Context) (api.PublicAuthSettings, error)
+}
+
 // Deps is the surface's complete dependency statement.
 type Deps struct {
 	Auth   api.Authenticator
 	Issuer api.PrincipalIssuer
 	// Avatars is required for the avatar endpoints only.
 	Avatars AvatarStore
+	// PublicSettings projects GET /identity/settings and is required: a missing
+	// port must fail wiring instead of serving an invented configuration.
+	PublicSettings PublicSettingsSource
+	// Admin is the administrator directory port. Required for the /admin/users
+	// routes; a missing port fails wiring.
+	Admin api.AdminDirectory
+	// Authorize resolves the live session behind the admin gate and releases the
+	// acting account id. It is injected by assembly; a request field can never name
+	// the actor.
+	Authorize func(ctx context.Context, r *http.Request) (string, error)
 	// Now is the clock used for the OAuth state-cookie expiry check; nil means
 	// time.Now. It exists so the cookie lifetime is judged by the same clock as
 	// the state row (the module's injected Now).
@@ -60,27 +77,36 @@ type Deps struct {
 
 // Handler serves the /identity routes.
 type Handler struct {
-	auth    api.Authenticator
-	issuer  api.PrincipalIssuer
-	avatars AvatarStore
-	now     func() time.Time
+	auth           api.Authenticator
+	issuer         api.PrincipalIssuer
+	avatars        AvatarStore
+	settingsSource PublicSettingsSource
+	admin          api.AdminDirectory
+	authorize      func(ctx context.Context, r *http.Request) (string, error)
+	now            func() time.Time
 }
 
 // New validates the ports.
 func New(deps Deps) (*Handler, error) {
-	if deps.Auth == nil || deps.Issuer == nil {
-		return nil, errors.New("identity/http: Deps.Auth and Deps.Issuer are required")
+	if deps.Auth == nil || deps.Issuer == nil || deps.PublicSettings == nil {
+		return nil, errors.New("identity/http: Deps.Auth, Deps.Issuer and Deps.PublicSettings are required")
+	}
+	if deps.Admin == nil || deps.Authorize == nil {
+		return nil, errors.New("identity/http: Deps.Admin and Deps.Authorize are required for the admin directory")
 	}
 	now := deps.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &Handler{auth: deps.Auth, issuer: deps.Issuer, avatars: deps.Avatars, now: now}, nil
+	return &Handler{auth: deps.Auth, issuer: deps.Issuer, avatars: deps.Avatars,
+		settingsSource: deps.PublicSettings, admin: deps.Admin, authorize: deps.Authorize, now: now}, nil
 }
 
 // ServeHTTP routes one identity request.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
+	case "/identity/settings":
+		h.serve(w, r, http.MethodGet, h.publicSettings)
 	case "/identity/register":
 		h.post(w, r, h.register)
 	case "/identity/login":
@@ -115,6 +141,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/identity/oauth/complete":
 		h.post(w, r, h.completeOAuth)
 	default:
+		if strings.HasPrefix(r.URL.Path, adminUsersPrefix) {
+			h.adminRoutes(w, r)
+			return
+		}
 		writeError(w, http.StatusNotFound, "identity.route", "unknown identity route")
 	}
 }
@@ -133,6 +163,19 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, method string, h
 	}
 }
 
+// publicSettings serves the unauthenticated login configuration. No session is
+// resolved: the snapshot is deliberately public, and every fact comes from the
+// injected port. A classified port failure maps through writeClassified, so a
+// resource error becomes 503 identity.unavailable.
+func (h *Handler) publicSettings(w http.ResponseWriter, r *http.Request) error {
+	settings, err := h.settingsSource.PublicSettings(r.Context())
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, settings)
+	return nil
+}
+
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) error {
 	var body struct {
 		Username      string `json:"username"`
@@ -141,12 +184,13 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) error {
 		DisplayName   string `json:"display_name"`
 		EmailCode     string `json:"email_code"`
 		AcceptedTerms bool   `json:"accepted_terms"`
+		ReferralCode  string `json:"referral_code"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
 	}
-	account, err := h.auth.RegisterVerified(r.Context(), body.Username, body.Email, body.Password,
-		body.DisplayName, body.EmailCode, body.AcceptedTerms)
+	account, err := h.auth.RegisterVerifiedWithReferral(r.Context(), body.Username, body.Email, body.Password,
+		body.DisplayName, body.EmailCode, body.AcceptedTerms, body.ReferralCode)
 	if err != nil {
 		return err
 	}
@@ -541,13 +585,11 @@ func clearSessionCookie(w http.ResponseWriter) {
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, into any) error {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(into); err != nil {
+	if err := httpx.DecodeJSON(w, r, into, maxJSONBody); err != nil {
+		if errors.Is(err, httpx.ErrTrailingData) {
+			return fmt.Errorf("%w: trailing content after JSON body", api.ErrInvalid)
+		}
 		return fmt.Errorf("%w: invalid JSON body", api.ErrInvalid)
-	}
-	if err := decoder.Decode(new(struct{})); err != io.EOF {
-		return fmt.Errorf("%w: trailing content after JSON body", api.ErrInvalid)
 	}
 	return nil
 }
@@ -616,11 +658,9 @@ func classifiedMessage(status int) string {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"code": code, "message": message})
+	httpx.WriteError(w, status, code, message)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	httpx.WriteJSON(w, status, body)
 }

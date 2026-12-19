@@ -16,8 +16,8 @@ import (
 
 	"bashart/backend/capability/agentgateway"
 	"bashart/backend/capability/agentgateway/operations"
-	opsstore "bashart/backend/capability/agentgateway/operations/store"
 	identityapi "bashart/backend/capability/identity/api"
+	"bashart/backend/foundation/sqldb"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
@@ -219,8 +219,12 @@ func newAgentWorkerTestEnv(t *testing.T, cfg agentWorkerTestConfig) *agentWorker
 		fixed := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 		clock = &fixed
 	}
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	journal, err := operations.New(operations.Deps{
-		DB: opsstore.WrapSQL(db), Dialect: operations.SQLite,
+		DB:  handle,
 		Now: func() time.Time { return *clock },
 	})
 	if err != nil {

@@ -18,6 +18,7 @@ const GROUP_LABELS: Record<SectionGroupId, MessageKey> = {
 
 const SECTION_LABELS: Record<SettingSectionId, MessageKey> = {
   profile: 'account.section.profile',
+  wallet: 'account.section.wallet',
   preferences: 'account.section.preferences',
   models: 'account.section.models',
   prompts: 'account.section.prompts',

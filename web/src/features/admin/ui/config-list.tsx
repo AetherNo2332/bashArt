@@ -1,43 +1,199 @@
+import { useState } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
+import { ConfirmDialog } from '@/shared/ui/dialog'
 import type { AdminConfigData } from '../hooks/use-admin-data'
-import type { AdminConfig, AdminRow } from '../model/types'
-import { EmptyState } from './controls/empty-state'
+import { useAdminAction } from '../hooks/use-admin-action'
+import { actionDisabled } from '../model/action'
+import type { AdminPorts } from '../model/ports'
+import type { AdminActionIntent, AdminConfig, AdminRow } from '../model/types'
+import { DetailDrawer } from './detail-drawer'
+import { EmptyState } from '@/shared/ui/empty-state'
+import { Notice } from '@/shared/ui/notice'
 import { StatusBadge } from './controls/status-badge'
+import { BannerDialog } from './dialogs/banner-dialog'
+import { AnnouncementDialog } from './dialogs/announcement-dialog'
+import { ExportReconciliationDialog } from './export-reconciliation-dialog'
+import { UpstreamImportDialog } from './upstream-import-dialog'
 
 /**
  * 声明驱动的配置列表：列定义 / 动作从注册表声明派生。
- * 未接入时渲染统一空态；动作按声明禁用，不调用写端口。
+ * 未接入时渲染统一空态；动作按声明禁用，只有声明了 `intent` 且可用的动作才绑定执行，
+ * 执行逻辑全部走 `use-admin-action`（视图不发 IO、不碰下载 API）。
  */
+
+/** 渠道 / 模型行内写轴意图（走 triggerRowAction；其余行内意图走 triggerAction）。 */
+const CHANNEL_MODEL_ROW_INTENTS: readonly AdminActionIntent[] = [
+  'toggleChannelModel',
+  'probeChannelModel',
+  'reorderChannelUp',
+  'reorderChannelDown',
+  'fetchUpstream',
+]
 
 function cellValue(row: AdminRow, columnKey: string): AdminRow[string] {
   return row[columnKey] ?? null
 }
 
-export function ConfigList(props: { config: AdminConfig; data: AdminConfigData }) {
+/** 行内动作按钮文案：启停按当前状态切换启用 / 禁用标签。 */
+function rowActionLabel(actionKey: string, row: AdminRow): MessageKey {
+  if (actionKey === 'toggle') {
+    return row.status === true ? 'admin.action.disable' : 'admin.action.enable'
+  }
+  return 'admin.action.enable'
+}
+
+export function ConfigList(props: {
+  config: AdminConfig
+  data: AdminConfigData
+  ports: AdminPorts
+  reload?: () => void
+  now?: () => number
+  onReload?: () => void
+}) {
   const t = useT()
   const columns = props.config.columns ?? []
   const rows = props.data.rows
   const unavailable = props.data.status === 'unavailable'
+  const target: 'channel' | 'model' = props.config.port === 'listChannels' ? 'channel' : 'model'
+  const onReload = props.onReload ?? props.reload
+  const actionApi = useAdminAction(props.ports, { now: props.now, onReload })
+  const [selected, setSelected] = useState<AdminRow | null>(null)
+  const hasDetail = props.config.detail !== undefined
 
-  const actions = (props.config.actions ?? []).map((action) => (
-    <Button
-      key={action.key}
-      variant={action.variant ?? 'outline'}
-      size="sm"
-      disabled={action.disabled ?? unavailable}
-    >
-      {t(action.labelKey as MessageKey)}
-    </Button>
-  ))
+  const toolbarActions = (props.config.actions ?? []).map((action) => {
+    const disabled = actionDisabled(action, unavailable)
+    const intent = action.intent
+    return (
+      <Button
+        key={action.key}
+        variant={action.variant ?? 'outline'}
+        size="sm"
+        disabled={disabled}
+        onClick={
+          intent !== undefined && !disabled ? () => actionApi.triggerAction(action) : undefined
+        }
+      >
+        {t(action.labelKey as MessageKey)}
+      </Button>
+    )
+  })
+
+  const rowActions = props.config.rowActions ?? []
+  const hasRowActions = rowActions.length > 0
+
+  const renderRowActions = (row: AdminRow) =>
+    rowActions
+      .filter((action) => action.hideWhenStatus !== row.status)
+      .map((action) => {
+        const disabled = actionDisabled(action, unavailable)
+        const intent = action.intent
+        const labelKey = CHANNEL_MODEL_ROW_INTENTS.includes(intent)
+          ? rowActionLabel(action.key, row)
+          : action.labelKey
+        return (
+          <Button
+            key={action.key}
+            variant={action.variant ?? 'outline'}
+            size="sm"
+            disabled={disabled}
+            onClick={
+              intent !== undefined && !disabled
+                ? () => {
+                    if (CHANNEL_MODEL_ROW_INTENTS.includes(intent)) {
+                      actionApi.triggerRowAction(action, row, rows, target)
+                    } else {
+                      actionApi.triggerAction(action, row)
+                    }
+                  }
+                : undefined
+            }
+          >
+            {t(labelKey as MessageKey)}
+          </Button>
+        )
+      })
 
   return (
     <div className="flex flex-col gap-3">
-      {actions.length > 0 ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {toolbarActions.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">{toolbarActions}</div>
+      ) : null}
+
+      {actionApi.notice ? (
+        <Notice tone={actionApi.notice.tone}>
+          {t(actionApi.notice.messageKey)}
+          {actionApi.notice.detail ? `: ${actionApi.notice.detail}` : ''}
+        </Notice>
+      ) : null}
+
+      {actionApi.dialog ? (
+        <ExportReconciliationDialog
+          day={actionApi.dialog.day}
+          dayError={actionApi.dialog.dayError}
+          submitting={actionApi.dialog.submitting}
+          onDayChange={actionApi.setDialogDay}
+          onConfirm={actionApi.confirmDialog}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      {actionApi.importDialog ? (
+        <UpstreamImportDialog
+          candidates={actionApi.importDialog.candidates}
+          selected={actionApi.importDialog.selected}
+          submitting={actionApi.importDialog.submitting}
+          error={actionApi.importDialog.error}
+          onToggle={actionApi.toggleCandidate}
+          onConfirm={actionApi.confirmImport}
+          onCancel={actionApi.cancelImport}
+        />
+      ) : null}
+
+      <AnnouncementDialog
+        open={actionApi.announcementDialog !== null}
+        initial={actionApi.announcementDialog?.row ?? null}
+        submitting={actionApi.announcementDialog?.submitting ?? false}
+        onSubmit={actionApi.submitAnnouncement}
+        onCancel={actionApi.cancelDialog}
+      />
+
+      <BannerDialog
+        open={actionApi.bannerDialog !== null}
+        initial={actionApi.bannerDialog?.row ?? null}
+        submitting={actionApi.bannerDialog?.submitting ?? false}
+        onSubmit={actionApi.submitBanner}
+        onCancel={actionApi.cancelDialog}
+      />
+
+      {actionApi.confirmState ? (
+        <ConfirmDialog
+          open
+          title={
+            actionApi.confirmState.intent === 'closeAnnouncement'
+              ? t('admin.dialog.announcement.confirmCloseTitle')
+              : t('admin.dialog.banner.confirmDeleteTitle')
+          }
+          description={
+            actionApi.confirmState.intent === 'closeAnnouncement'
+              ? t('admin.dialog.announcement.confirmCloseBody')
+              : t('admin.dialog.banner.confirmDeleteBody')
+          }
+          confirmLabel={
+            actionApi.confirmState.intent === 'closeAnnouncement'
+              ? t('admin.common.close')
+              : t('admin.common.delete')
+          }
+          cancelLabel={t('admin.common.cancel')}
+          danger
+          onConfirm={actionApi.confirmRowAction}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
 
       {rows.length === 0 ? (
-        <EmptyState
+        <EmptyState variant="prominent"
           title={t('admin.common.emptyTitle')}
           description={t('admin.common.emptyHint')}
         />
@@ -54,11 +210,22 @@ export function ConfigList(props: { config: AdminConfig; data: AdminConfigData }
                     {t(column.labelKey as MessageKey)}
                   </th>
                 ))}
+                {hasRowActions ? (
+                  <th className="px-3 py-2 text-right text-caption font-semibold text-muted">
+                    {t('admin.column.actions')}
+                  </th>
+                ) : null}
+                {hasDetail ? (
+                  <th className="px-3 py-2 text-right text-caption font-semibold text-muted"> </th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
               {rows.map((row, rowIndex) => (
-                <tr key={rowIndex} className="border-b border-line last:border-b-0 hover:bg-raised">
+                <tr
+                  key={String(row.id ?? rowIndex)}
+                  className="border-b border-line last:border-b-0 hover:bg-raised"
+                >
                   {columns.map((column) => {
                     const value = cellValue(row, column.key)
                     const text = value === null ? '' : String(value)
@@ -68,12 +235,35 @@ export function ConfigList(props: { config: AdminConfig; data: AdminConfigData }
                       </td>
                     )
                   })}
+                  {hasRowActions ? (
+                    <td className="px-3 py-2">
+                      <div className="flex justify-end gap-1.5">{renderRowActions(row)}</div>
+                    </td>
+                  ) : null}
+                  {hasDetail ? (
+                    <td className="px-3 py-2 text-right">
+                      <Button variant="ghost" size="sm" onClick={() => setSelected(row)}>
+                        {t('admin.detail.view')}
+                      </Button>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+
+      {hasDetail && selected !== null ? (
+        <DetailDrawer
+          config={props.config}
+          parentRow={selected}
+          ports={props.ports}
+          action={actionApi}
+          onClose={() => setSelected(null)}
+          onChanged={() => props.data.reload?.()}
+        />
+      ) : null}
     </div>
   )
 }

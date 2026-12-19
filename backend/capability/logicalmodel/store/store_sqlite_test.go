@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -28,14 +29,24 @@ func openSQLite(t *testing.T) *sql.DB {
 	return db
 }
 
+func newStore(t *testing.T, db *sql.DB) *S {
+	t.Helper()
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	s, err := New(Deps{DB: handle})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	return s
+}
+
 func TestStore_RevisionPublishRouteJoinAndGroup(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newStore(t, db)
 	model, err := s.SaveModel(ctx, api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video",
 		Enabled: true, LegacyModelIDsJSON: `["legacy-video"]`, CreatedAt: now, UpdatedAt: now})
 	if err != nil {
@@ -102,7 +113,7 @@ func TestStore_PartialUniqueIndexesAndAttemptReplay(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	s, _ := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	s := newStore(t, db)
 	model := api.LogicalModel{ID: "m1", Code: "same", Name: "M", Capability: "image", Enabled: true, LegacyModelIDsJSON: "[]", CreatedAt: now, UpdatedAt: now}
 	if _, err := s.SaveModel(ctx, model); err != nil {
 		t.Fatal(err)
@@ -165,21 +176,11 @@ func TestStore_PartialUniqueIndexesAndAttemptReplay(t *testing.T) {
 	}
 }
 
-func TestStore_RebindsPostgresPlaceholders(t *testing.T) {
-	s, _ := New(Deps{DB: WrapSQL(openSQLite(t)), Dialect: Postgres})
-	if got := s.rebind("SELECT * FROM x WHERE a=? AND b=?"); got != "SELECT * FROM x WHERE a=$1 AND b=$2" {
-		t.Fatalf("rebind = %q", got)
-	}
-}
-
 func TestStore_PublishRevisionRollsBackOnUpdateFailure(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newStore(t, db)
 	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video",
 		Enabled: true, LegacyModelIDsJSON: "[]", CreatedAt: now, UpdatedAt: now}
 	if _, err := s.SaveModel(ctx, model); err != nil {
@@ -227,10 +228,7 @@ func TestStore_GroupTransactionsRollBackOnFailure(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newStore(t, db)
 	group, err := s.SaveGroup(ctx, api.UserGroup{ID: "g1", Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
 		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, ModelOverridesJSON: "[]", CreatedAt: now, UpdatedAt: now})
 	if err != nil {

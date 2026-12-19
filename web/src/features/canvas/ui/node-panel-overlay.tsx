@@ -9,14 +9,17 @@ import {
   type PanelAnchorRect,
 } from '../model/panel-geometry'
 import { panelFieldsForSection } from '../model/panel-sections'
-import { useCanvasStore } from '../model/store'
-import type { FieldValue } from '../model/types'
+import { descriptorFor } from '../model/registry'
+import type { CanvasNode, FieldValue } from '../model/types'
 import { NodePanelFooter } from './node-panel-footer'
 import { NodePanelHeader } from './node-panel-header'
 import { NodePromptPanel } from './node-prompt-panel'
 
 /**
- * 浮动节点面板（老 composer 的新落点；本面板是唯一提示词 / 设置输入面，不建第二个 composer）。
+ * 浮动节点面板（单击节点唤出的 `data-node-panel`；文本 / 图片 / 视频 / 音频共用同一形态）。
+ *
+ * 文本节点的居中编辑弹窗是另一个独立组件（`TextNodeEditorModal`，双击文本节点出现），
+ * 不走本文件、也不挂 `data-node-panel`——这里只负责老 composer 的贴节点浮动面板。
  *
  * **宽度只有一个来源**：`model/panel-geometry.ts` 的 `panelWidthFor`
  * （= `clamp(节点屏宽 × 1.5, 680, 920)`，窄视口退化为 `视口宽 − 2×GAP`）；
@@ -28,14 +31,9 @@ import { NodePromptPanel } from './node-prompt-panel'
  * **材质照老 `.canvas-node-composer`**：与节点同底（`bg-node`）、只靠 `--canvas-node-shadow`
  * 分层（无描边、无 backdrop 模糊）、圆角 `--r-lg`、内边距 `--space-3`、无入场动画——
  * 老面板是"立刻出现在节点旁边的一张卡片"，不是带位移缩放的浮层。
- *
- * **几何不进面板**：`x` / `y` / `width` / `height` / `locked` 在画布上拖、在 toolbar 上锁；
- * 面板正文只有 editor（正文），setting 参数字段移到 footer 的「生成设置」浮层
- * （老 composer 的 `canvas-settings-popover` 形态），字段全部来自声明派生。
- * 头部是拖动句柄（老 `.canvas-node-composer-header` 的 `cursor-grab`）：按住标题拖节点。
  */
 export function NodePanelOverlay(props: {
-  nodeId: string
+  node: CanvasNode
   /** 绑定节点的屏幕矩形（容器内坐标，已含拖拽偏移 / 缩放预览）。 */
   anchor: PanelAnchorRect
   /** 面板所在容器的尺寸（= 面板绝对定位的包含块）。 */
@@ -47,10 +45,8 @@ export function NodePanelOverlay(props: {
   onHeaderPointerDown?(event: ReactPointerEvent<HTMLElement>): void
 }): ReactElement | null {
   const t = useT()
-  const node = useCanvasStore((state) => state.document.nodes[props.nodeId])
+  const { node } = props
   const { ref: panelRef, size } = useElementSize<HTMLDivElement>()
-
-  if (!node) return null
 
   const width = panelWidthFor({
     nodeScreenWidth: props.anchor.width,
@@ -64,8 +60,10 @@ export function NodePanelOverlay(props: {
     viewport: props.viewportSize,
   })
 
-  // 生成区只从声明派生：该类型有设定域字段 = 它是可生成的媒体节点。
-  const generatable = panelHasDomain(node.type, 'setting')
+  // 生成区只从声明派生：该类型有设定域字段 = 它是可生成的媒体节点；
+  // 可编辑内容节点（文本节点）按老「文本生成」composer 也保留底栏（模型 / 文本|列表 / 份数 / 发送占位）。
+  const generatable =
+    panelHasDomain(node.type, 'setting') || descriptorFor(node.type)?.editableContent === true
   const paramsFields = panelFieldsForSection(node.type, 'params')
 
   return (

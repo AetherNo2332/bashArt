@@ -30,6 +30,15 @@ export function formatMoney(value: number): string {
   return groupedNumber.format(value)
 }
 
+/** 一积分 = 1_000_000 微积分（后端 `pricing.CreditScale`）；不做金额精度换算。 */
+const MICROCREDITS_PER_CREDIT = 1_000_000
+
+/** 后端微积分 → 积分有限数；无法解析归 0，前端不持有 big.Int 运算。 */
+export function microcreditsToCredits(value: number | string): number {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(parsed) ? parsed / MICROCREDITS_PER_CREDIT : 0
+}
+
 /** 返佣比例：入参为百分比数值（0–100）。 */
 export function formatPercent(rate: number): string {
   const rounded = Math.round(rate * 100) / 100

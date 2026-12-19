@@ -23,6 +23,7 @@ import (
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	channeladmincontract "bashart/backend/capability/channeladmin/api/contracttest"
 	channeladminstore "bashart/backend/capability/channeladmin/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"
 	generationcontract "bashart/backend/capability/generation/api/contracttest"
@@ -169,11 +170,15 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 		t.Fatalf("assets quota adapter: %v", err)
 	}
 
-	channelStore, err := channeladminstore.New(channeladminstore.Deps{DB: channeladminstore.WrapSQL(db), Dialect: channeladminstore.SQLite})
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
+	channelStore, err := channeladminstore.New(channeladminstore.Deps{DB: handle})
 	if err != nil {
 		t.Fatal(err)
 	}
-	logicalStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: logicalmodelstore.WrapSQL(db), Dialect: logicalmodelstore.SQLite})
+	logicalStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: handle})
 	if err != nil {
 		t.Fatal(err)
 	}

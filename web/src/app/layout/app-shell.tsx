@@ -1,25 +1,13 @@
-import { type ComponentType } from 'react'
 import { NavLink, Outlet, useMatch } from 'react-router-dom'
-import {
-  Blocks,
-  Clapperboard,
-  Frame,
-  Images,
-  ListChecks,
-  Settings,
-  ShieldCheck,
-  ShoppingBag,
-  Sparkles,
-  Wrench,
-} from 'lucide-react'
 import type { AgentPanelDeclaration } from '@/features/agent'
-import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
+import { useIdentitySession } from '../providers/identity-session'
 import { preloadFeature } from '../routes/route-modules'
 import { resolveRouteFeature } from '../routes/route-paths'
 import { AgentPanelMount } from './agent-panel-mount'
 import { ProductControls } from './product-controls'
+import { PRIMARY_NAV, selectSecondaryNav, type NavItem } from './workspace-nav'
 
 /** 页面级 agent 声明：非画布页面用平台助手；画布路由绑定当前画布作用域。 */
 const PLATFORM_DECLARATION: AgentPanelDeclaration = {
@@ -39,29 +27,6 @@ function canvasDeclaration(canvasId: string): AgentPanelDeclaration {
     enabled: true,
   }
 }
-
-interface NavItem {
-  to: string
-  labelKey: MessageKey
-  icon: ComponentType<{ className?: string }>
-  end?: boolean
-}
-
-const PRIMARY_NAV: readonly NavItem[] = [
-  { to: '/', labelKey: 'app.nav.creation', icon: Sparkles, end: true },
-  { to: '/canvas', labelKey: 'app.nav.canvas', icon: Frame },
-  { to: '/assets', labelKey: 'app.nav.assets', icon: Images },
-  { to: '/tasks', labelKey: 'app.nav.tasks', icon: ListChecks },
-  { to: '/toolbox/image', labelKey: 'app.nav.workbench', icon: Wrench },
-  { to: '/projects', labelKey: 'app.nav.drama', icon: Clapperboard },
-  { to: '/ecommerce', labelKey: 'app.nav.ecommerce', icon: ShoppingBag },
-  { to: '/skills', labelKey: 'app.nav.skills', icon: Blocks },
-]
-
-const SECONDARY_NAV: readonly NavItem[] = [
-  { to: '/settings', labelKey: 'app.nav.settings', icon: Settings },
-  { to: '/admin', labelKey: 'app.nav.admin', icon: ShieldCheck },
-]
 
 function NavItemLink({ item }: { item: NavItem }) {
   const t = useT()
@@ -101,6 +66,7 @@ function NavItemLink({ item }: { item: NavItem }) {
  */
 export function AppShell() {
   const t = useT()
+  const { isAdmin } = useIdentitySession()
   const canvasMatch = useMatch('/canvas/:canvasId')
   const isCanvas = canvasMatch !== null
   const declaration = canvasMatch ? canvasDeclaration(canvasMatch.params.canvasId ?? '') : PLATFORM_DECLARATION
@@ -130,7 +96,7 @@ export function AppShell() {
             <NavItemLink key={item.to} item={item} />
           ))}
           <div className="my-2 h-px bg-line-subtle" role="presentation" />
-          {SECONDARY_NAV.map((item) => (
+          {selectSecondaryNav(isAdmin).map((item) => (
             <NavItemLink key={item.to} item={item} />
           ))}
         </nav>

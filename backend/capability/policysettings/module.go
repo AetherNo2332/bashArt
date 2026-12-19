@@ -11,6 +11,7 @@ import (
 
 	auditapi "bashart/backend/capability/audit/api"
 	"bashart/backend/capability/policysettings/api"
+	"bashart/backend/capability/policysettings/policy"
 	"bashart/backend/capability/policysettings/snapshot"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/tx"
@@ -44,6 +45,7 @@ const (
 	kindInt     = "int"
 	kindJSON    = "json"
 	kindStorage = "storage"
+	kindString  = "string"
 )
 
 // seedActor is recorded as updated_by on a default row: a seed is a system
@@ -94,18 +96,34 @@ func (c keyCatalog) seedable() []api.KeySpec {
 	return specs
 }
 
-// builtinKeySpecs is the immutable built-in catalogue: five product switches,
-// the system storage bucket and the storage profile prefix family. Keys the
-// composition root supplies through Deps.Keys — including the S2 workbench
-// image/video switches and the task limits — are not built in and become usable
-// only when a Module is constructed with those specs.
-func builtinKeySpecs() []api.KeySpec {
+// builtinKeySpecs is the immutable built-in catalogue: the five product
+// switches, the runtime-policy composites (feature availability, drawing
+// engine, response interception, LibTV, runtime policy), the system storage
+// bucket and the storage profile prefix family. Keys the composition root
+// supplies through Deps.Keys — including the S2 workbench image/video switches
+// and the task limits — are not built in and become usable only when a Module
+// is constructed with those specs.
+func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 	return []api.KeySpec{
 		{Key: api.KeyAutoRefundEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyEmailDomainWhitelist, Kind: kindStrings, Default: json.RawMessage(`[]`)},
 		{Key: api.KeyAllowUserS3, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeySMSEmailRegistration, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyWorkbenchEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyFeatureAvailability, Kind: kindJSON, Default: p.DefaultFeatureAvailability(), Validate: p.ValidateFeatureAvailability},
+		{Key: api.KeyDrawingEngine, Kind: kindJSON, Default: p.DefaultDrawingEngine(), Validate: p.ValidateDrawingEngine},
+		{Key: api.KeyResponseInterception, Kind: kindJSON, Default: p.DefaultInterception(), Validate: p.ValidateInterception},
+		{Key: api.KeyLibTV, Kind: kindJSON, Default: p.DefaultLibTV(), Validate: p.ValidateLibTV},
+		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Validate: p.ValidateRuntimePolicy},
+		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyRequireVerificationOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode},
+		{Key: api.KeyAgreementTitle, Kind: kindString, Default: json.RawMessage(`""`)},
+		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`)},
+		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig},
+		{Key: api.KeySiteAppearance, Kind: kindJSON, Validate: validateAppearance},
+		{Key: api.KeyWelcomeEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: storageSystemKey, Kind: kindStorage},
 		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage},
 	}
@@ -113,9 +131,9 @@ func builtinKeySpecs() []api.KeySpec {
 
 // buildCatalog merges the built-in definitions with the caller's extra keys and
 // validates every entry once, at construction.
-func buildCatalog(custom []api.KeySpec) (keyCatalog, error) {
+func buildCatalog(custom []api.KeySpec, p *policy.Policy) (keyCatalog, error) {
 	catalog := keyCatalog{exact: map[string]api.KeySpec{}}
-	for _, spec := range builtinKeySpecs() {
+	for _, spec := range builtinKeySpecs(p) {
 		if err := validateSpecShape(spec, true); err != nil {
 			return keyCatalog{}, fmt.Errorf("policysettings: built-in key %q: %w", spec.Key, err)
 		}
@@ -189,7 +207,7 @@ func validateDefault(spec api.KeySpec) error {
 
 func isKnownKind(kind string) bool {
 	switch kind {
-	case kindBool, kindStrings, kindInt, kindJSON, kindStorage:
+	case kindBool, kindStrings, kindInt, kindJSON, kindStorage, kindString:
 		return true
 	}
 	return false
@@ -202,6 +220,7 @@ func isKnownKind(kind string) bool {
 type Module struct {
 	deps    api.Deps
 	catalog keyCatalog
+	policy  *policy.Policy
 }
 
 // New is the only constructor of the capability.
@@ -220,11 +239,15 @@ func New(deps api.Deps) (*Module, error) {
 	if deps.Audit == nil {
 		return nil, errclass.NewError(errclass.ClassInternal, "policysettings.wiring", "api.Deps.Audit is required")
 	}
-	catalog, err := buildCatalog(deps.Keys)
+	policyFacade, err := policy.New(policy.Deps{})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "policysettings.wiring", "policy composites wiring failed", err)
+	}
+	catalog, err := buildCatalog(deps.Keys, policyFacade)
 	if err != nil {
 		return nil, errclass.Wrap(errclass.ClassInternal, "policysettings.wiring", "invalid key catalogue", err)
 	}
-	return &Module{deps: deps, catalog: catalog}, nil
+	return &Module{deps: deps, catalog: catalog, policy: policyFacade}, nil
 }
 
 // Get reads one setting exactly as stored.
@@ -398,6 +421,51 @@ func (m *Module) Limit(ctx context.Context, key string) (int64, error) {
 	return snap.Int64(key)
 }
 
+// FeatureAvailability reads the composite surface switches. A missing row
+// fails closed (ErrMissingKey), and a corrupt row fails closed as
+// ErrInvalidValue — never a zero "all disabled" struct.
+func (m *Module) FeatureAvailability(ctx context.Context) (policy.FeatureAvailability, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyFeatureAvailability)
+	if err != nil {
+		return policy.FeatureAvailability{}, storeError(err)
+	}
+	if !ok {
+		return policy.FeatureAvailability{}, fmt.Errorf("%w: %s has no row", api.ErrMissingKey, api.KeyFeatureAvailability)
+	}
+	return m.policy.DecodeFeatureAvailability(setting.Value)
+}
+
+// PublicAppearance projects the site_appearance package onto the public-safe
+// DTO. A missing row is an empty appearance, not a failure; a malformed row is
+// ErrInvalidValue so a second instance never serves a half-decoded brand.
+func (m *Module) PublicAppearance(ctx context.Context) (api.PublicAppearance, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeySiteAppearance)
+	if err != nil {
+		return api.PublicAppearance{}, storeError(err)
+	}
+	if !ok {
+		return api.PublicAppearance{}, nil
+	}
+	var value api.PublicAppearance
+	if err := json.Unmarshal(setting.Value, &value); err != nil {
+		return api.PublicAppearance{}, fmt.Errorf("%w: appearance is not a valid object", api.ErrInvalidValue)
+	}
+	return value, nil
+}
+
+// WelcomeEnabled reads the welcome-page gate. An unset or malformed row fails
+// closed (disabled) instead of reading as true; a store failure still surfaces.
+func (m *Module) WelcomeEnabled(ctx context.Context) (bool, error) {
+	enabled, err := m.Feature(ctx, api.KeyWelcomeEnabled)
+	if errors.Is(err, api.ErrMissingKey) || errors.Is(err, api.ErrInvalidValue) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return enabled, nil
+}
+
 // rawValues reads one key and shapes it as the snapshot input. A missing row
 // yields an empty map, which the typed readers turn into ErrMissingKey.
 func (m *Module) rawValues(ctx context.Context, key string) (map[string]json.RawMessage, error) {
@@ -521,6 +589,12 @@ func validateKind(kind string, raw json.RawMessage) error {
 		return nil
 	case kindStorage:
 		return validateStorage(raw)
+	case kindString:
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return errors.New("must be a JSON string")
+		}
+		return nil
 	default:
 		return fmt.Errorf("has unknown kind %q", kind)
 	}
@@ -547,6 +621,175 @@ func validateStorage(raw json.RawMessage) error {
 		return errors.New("bucket is required")
 	}
 	return nil
+}
+
+// validateLoginMode accepts the two supported login entry modes.
+func validateLoginMode(raw json.RawMessage) error {
+	var mode string
+	if err := json.Unmarshal(raw, &mode); err != nil {
+		return errors.New("must be a JSON string")
+	}
+	switch mode {
+	case api.LoginModeModal, api.LoginModePage:
+		return nil
+	default:
+		return fmt.Errorf("login mode must be %q or %q", api.LoginModeModal, api.LoginModePage)
+	}
+}
+
+// linuxDOConfigValue is the decoded Linux.do connection row. The client secret
+// is read to decide "configured" but never projected back onto the public snapshot.
+type linuxDOConfigValue struct {
+	ClientAuthMethod string `json:"client_auth_method"`
+	ClientID         string `json:"client_id"`
+	ClientSecret     string `json:"client_secret"`
+	AuthorizationURL string `json:"authorization_url"`
+	TokenURL         string `json:"token_url"`
+	UserInfoURL      string `json:"user_info_url"`
+	RedirectURL      string `json:"redirect_url"`
+	Scopes           string `json:"scopes"`
+	SubjectField     string `json:"subject_field"`
+	UsernameField    string `json:"username_field"`
+	DisplayNameField string `json:"display_name_field"`
+	EmailField       string `json:"email_field"`
+	AvatarField      string `json:"avatar_field"`
+}
+
+// validateLinuxDOConfig accepts exactly the Linux.do connection fields assembly
+// can read: the upstream URLs are required, an unknown field is refused, and the
+// secret may be empty until an operator configures it.
+func validateLinuxDOConfig(raw json.RawMessage) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var value linuxDOConfigValue
+	if err := dec.Decode(&value); err != nil {
+		return fmt.Errorf("must be a Linux.do connection object: %v", err)
+	}
+	for field, name := range map[string]string{
+		"authorization_url": value.AuthorizationURL,
+		"token_url":         value.TokenURL,
+		"user_info_url":     value.UserInfoURL,
+		"redirect_url":      value.RedirectURL,
+	} {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("%s is required", field)
+		}
+	}
+	return nil
+}
+
+// maxAppearanceTextLength bounds one free-form appearance string field.
+const maxAppearanceTextLength = 500
+
+// validateAppearance gates the site_appearance JSON shape: an object whose
+// known string fields fit the length ceiling; booleans stay booleans. Unknown
+// fields are refused so an appearance write cannot silently drop a typo.
+func validateAppearance(raw json.RawMessage) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var value api.PublicAppearance
+	if err := dec.Decode(&value); err != nil {
+		return fmt.Errorf("must be an appearance object: %v", err)
+	}
+	for _, text := range []string{
+		value.BrandName, value.BrandSlug, value.LoginTitle, value.LoginDescription,
+		value.LogoLight, value.LogoDark, value.LoginVideo, value.LoginPoster,
+		value.SeoTitle, value.SeoDescription, value.SeoKeywords, value.FooterCopyright,
+		value.IcpNumber, value.PurchaseLink,
+	} {
+		if len(text) > maxAppearanceTextLength {
+			return fmt.Errorf("text fields are at most %d characters", maxAppearanceTextLength)
+		}
+	}
+	return nil
+}
+
+// RegistrationPolicy reads the registration access policy fail-closed. An unset
+// or malformed row fails closed instead of projecting a zero value.
+func (m *Module) RegistrationPolicy(ctx context.Context) (api.RegistrationPolicy, error) {
+	keys := []string{
+		api.KeyRequireEmailOnRegister,
+		api.KeyRequireVerificationOnRegister,
+		api.KeyLoginMode,
+		api.KeyAgreementTitle,
+		api.KeyAgreementContent,
+		api.KeyLinuxDOEnabled,
+	}
+	rows, err := m.deps.Values.Snapshot(ctx, keys)
+	if err != nil {
+		return api.RegistrationPolicy{}, storeError(err)
+	}
+	raw := make(map[string]json.RawMessage, len(rows))
+	for key, row := range rows {
+		raw[key] = row.Value
+	}
+	snap, err := snapshot.New(snapshot.Deps{Raw: raw})
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	requireEmail, err := snap.Bool(api.KeyRequireEmailOnRegister)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	requireVerification, err := snap.Bool(api.KeyRequireVerificationOnRegister)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	loginMode, err := snap.String(api.KeyLoginMode)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	agreementTitle, err := snap.String(api.KeyAgreementTitle)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	agreementContent, err := snap.String(api.KeyAgreementContent)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	linuxDOEnabled, err := snap.Bool(api.KeyLinuxDOEnabled)
+	if err != nil {
+		return api.RegistrationPolicy{}, err
+	}
+	return api.RegistrationPolicy{
+		RequireEmail:        requireEmail,
+		RequireVerification: requireVerification,
+		LoginMode:           loginMode,
+		AgreementTitle:      agreementTitle,
+		AgreementContent:    agreementContent,
+		LinuxDOEnabled:      linuxDOEnabled,
+	}, nil
+}
+
+// LinuxDOConfig reads the administrator-safe Linux.do projection. The client
+// secret is never projected: only HasClientSecret reports whether one is set.
+func (m *Module) LinuxDOConfig(ctx context.Context) (api.LinuxDOConfig, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyLinuxDOConfig)
+	if err != nil {
+		return api.LinuxDOConfig{}, storeError(err)
+	}
+	if !ok {
+		return api.LinuxDOConfig{}, fmt.Errorf("%w: %s has no row", api.ErrMissingKey, api.KeyLinuxDOConfig)
+	}
+	var value linuxDOConfigValue
+	if err := json.Unmarshal(setting.Value, &value); err != nil {
+		return api.LinuxDOConfig{}, fmt.Errorf("%w: %s is not a Linux.do connection object", api.ErrInvalidValue, api.KeyLinuxDOConfig)
+	}
+	return api.LinuxDOConfig{
+		ClientAuthMethod: value.ClientAuthMethod,
+		ClientID:         value.ClientID,
+		HasClientSecret:  strings.TrimSpace(value.ClientSecret) != "",
+		AuthorizationURL: value.AuthorizationURL,
+		TokenURL:         value.TokenURL,
+		UserInfoURL:      value.UserInfoURL,
+		RedirectURL:      value.RedirectURL,
+		Scopes:           value.Scopes,
+		SubjectField:     value.SubjectField,
+		UsernameField:    value.UsernameField,
+		DisplayNameField: value.DisplayNameField,
+		EmailField:       value.EmailField,
+		AvatarField:      value.AvatarField,
+	}, nil
 }
 
 // normaliseSnapshotKeys trims, de-duplicates and caps the key list.

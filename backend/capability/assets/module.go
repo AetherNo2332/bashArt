@@ -20,7 +20,8 @@ import (
 
 // Module is the assets aggregate. It holds the seven invariant subpackages and
 // implements api.ResourceManager, api.ResourceReader, api.QuotaChecker,
-// api.AssetCatalog and api.MediaProber. It has no state of its own: every
+// api.AssetCatalog, api.MediaProber and api.AdminResources. It has no state of
+// its own: every
 // mutable fact is behind an injected port, so a second Module over the same
 // ports is the same capability.
 type Module struct {
@@ -148,10 +149,10 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	probeT, err := probe.New(probe.Deps{
-		Lease: kvLease{kv: deps.KV},
-		Rows:  deps.Store,
-		Local: deps.Local,
-		Now:   deps.Clock.Now,
+		Lease:   kvLease{kv: deps.KV},
+		Rows:    deps.Store,
+		Objects: deps.Objects,
+		Now:     deps.Clock.Now,
 		Limits: probe.Limits{
 			Timeout:           ProbeTimeout,
 			MaxDimension:      MaxDimension,
@@ -324,6 +325,134 @@ func (m *Module) PutBytes(ctx context.Context, req api.UploadRequest, data []byt
 // DeleteResources arbitrates references and deletes physical objects first.
 func (m *Module) DeleteResources(ctx context.Context, userID string, resourceIDs []string) (api.DeleteResult, error) {
 	return m.deletion.Delete(ctx, userID, resourceIDs)
+}
+
+// ListResources applies the admin filter and returns one ordered page of
+// resources across users.
+func (m *Module) ListResources(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
+	page, err := m.store.ListResourcesAdmin(ctx, filter)
+	if err != nil {
+		return api.AdminResourcePage{}, storeError(err)
+	}
+	return page, nil
+}
+
+// StorageStats returns the aggregate resource and outbox counters.
+func (m *Module) StorageStats(ctx context.Context) (api.AdminStorageStats, error) {
+	stats, err := m.store.AdminStorageStats(ctx)
+	if err != nil {
+		return api.AdminStorageStats{}, storeError(err)
+	}
+	return stats, nil
+}
+
+// DeleteResourcesAsAdmin resolves each ID across users and runs the existing
+// deletion arbitration per owner. A missing resource is reported in Failed; a
+// referenced resource stays in Referenced; a physically undeletable resource
+// lands in Failed after the outbox records the retry. The arbitration itself
+// (reference checks, seal, physical delete, row reclaim) belongs to the
+// deletion invariant and is never re-implemented here.
+func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (api.DeleteResult, error) {
+	seen := make(map[string]bool, len(resourceIDs))
+	for _, id := range resourceIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			seen[id] = true
+		}
+	}
+	if len(seen) == 0 {
+		return api.DeleteResult{}, fmt.Errorf("%w: at least one resource_id is required", api.ErrInvalidInput)
+	}
+	var result api.DeleteResult
+	for id := range seen {
+		resource, err := m.store.ResourceByID(ctx, id)
+		if errors.Is(err, api.ErrNotFound) {
+			result.Failed = append(result.Failed, id)
+			continue
+		}
+		if err != nil {
+			return api.DeleteResult{}, storeError(err)
+		}
+		owned, err := m.deletion.Delete(ctx, resource.UserID, []string{id})
+		if err != nil {
+			return result, err
+		}
+		result.Deleted = append(result.Deleted, owned.Deleted...)
+		result.Failed = append(result.Failed, owned.Failed...)
+		result.Referenced = append(result.Referenced, owned.Referenced...)
+	}
+	return result, nil
+}
+
+// TestPlatformStorage exercises one write → read-back → delete cycle over the
+// active backing store. The probe key and sample are minted here; the verdict
+// carries the digest and round-trip byte count, stamped with the current time.
+// A backing-store failure is classified by the Objects port; a read-back
+// mismatch reports OK=false rather than an error. The probe object is removed
+// on every path, so no test residue persists.
+func (m *Module) TestPlatformStorage(ctx context.Context) (api.StorageProbeResult, error) {
+	if m.objects == nil {
+		return api.StorageProbeResult{}, fmt.Errorf("%w: object storage is not wired", api.ErrStoreUnavailable)
+	}
+	id, err := m.newID()
+	if err != nil {
+		return api.StorageProbeResult{}, err
+	}
+	sample := []byte("bashart storage self-check probe")
+	ok, digest, size, err := m.objects.Verify(ctx, "probe/"+id, sample)
+	if err != nil {
+		return api.StorageProbeResult{}, storeError(err)
+	}
+	result := api.StorageProbeResult{
+		OK:       ok,
+		TestedAt: m.now(),
+		Digest:   digest,
+		Bytes:    size,
+	}
+	if !ok {
+		result.Message = "read-back mismatch: probe object bytes did not match the sample"
+	}
+	return result, nil
+}
+
+// ReadResourceAsAdmin returns one resource across users and its stored bytes.
+// The location rule mirrors ReadResource: local reads through the local port,
+// object_storage through the object-storage port; an unknown location or a
+// failed backing read is ErrStoreUnavailable. A missing resource is ErrNotFound.
+func (m *Module) ReadResourceAsAdmin(ctx context.Context, resourceID string) (api.Resource, []byte, error) {
+	resourceID = strings.TrimSpace(resourceID)
+	if resourceID == "" {
+		return api.Resource{}, nil, fmt.Errorf("%w: resource_id is required", api.ErrInvalidInput)
+	}
+	resource, err := m.store.ResourceByID(ctx, resourceID)
+	if errors.Is(err, api.ErrNotFound) {
+		return api.Resource{}, nil, fmt.Errorf("%w: resource %s", api.ErrNotFound, resourceID)
+	}
+	if err != nil {
+		return api.Resource{}, nil, storeError(err)
+	}
+	switch resource.StorageLocation {
+	case "", StorageLocationLocal:
+		if m.local == nil {
+			return api.Resource{}, nil, fmt.Errorf("%w: local store is not wired for resource %s", api.ErrStoreUnavailable, resourceID)
+		}
+		data, err := m.local.Read(ctx, resource.ObjectKey)
+		if err != nil {
+			return api.Resource{}, nil, fmt.Errorf("%w: read local resource %s: %w", api.ErrStoreUnavailable, resourceID, err)
+		}
+		return resource, data, nil
+	case StorageLocationObjectStorage:
+		if m.objects == nil {
+			return api.Resource{}, nil, fmt.Errorf("%w: object storage is not wired for resource %s", api.ErrStoreUnavailable, resourceID)
+		}
+		data, err := m.objects.Read(ctx, resource.ObjectKey)
+		if err != nil {
+			return api.Resource{}, nil, fmt.Errorf("%w: read object-storage resource %s: %w", api.ErrStoreUnavailable, resourceID, err)
+		}
+		return resource, data, nil
+	default:
+		return api.Resource{}, nil, fmt.Errorf("%w: resource %s has unknown storage location %q",
+			api.ErrStoreUnavailable, resourceID, resource.StorageLocation)
+	}
 }
 
 // AcquireAssetReference records one durable consumer binding before that

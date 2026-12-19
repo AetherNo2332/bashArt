@@ -30,8 +30,10 @@ import (
 	"bashart/backend/capability/task/authorization"
 	"bashart/backend/capability/task/delivery"
 	taskstore "bashart/backend/capability/task/store"
+	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/workbench"
 	workbenchapi "bashart/backend/modules/workbench/api"
@@ -133,6 +135,10 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if dialect == "" {
 		dialect = "postgres"
 	}
+	handle, err := sqldb.Open(deps.Slice1.DB, dialect)
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.workbench", "workbench database handle wiring failed", err)
+	}
 
 	// Billing's refund scan asks for task facts at call time. The closure holder
 	// is a local pointer assigned after the task capability exists; there is no
@@ -146,12 +152,22 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out := &Workbench{Slice1: slice1, Routes: slice1.Routes}
 
 	auditSink := auditSink{recorder: slice1.Audit}
-	channelStore, err := channeladminstore.New(channeladminstore.Deps{DB: channeladminstore.WrapSQL(deps.Slice1.DB), Dialect: channeladminstore.Dialect(dialect)})
+
+	outboundClient := selectProviderOutbound(deps)
+	if outboundClient == nil {
+		return nil, errclassInternal("assembly.workbench", "ProviderOutbound or IdentityDeps.Outbound is required for provider execution")
+	}
+
+	channelStore, err := channeladminstore.New(channeladminstore.Deps{DB: handle})
 	if err != nil {
 		return nil, err
 	}
+	// Probe stays unwired this round: the upstream probe reuses the neutral
+	// provider/protocol execution transport and is registered as follow-up debt.
+	// Fetch lists upstream models through the hardened outbound client.
 	channelModule, err := channeladmin.New(channeladminapi.Deps{
 		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
+		Fetch: channelUpstreamFetch{client: outboundClient},
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
 	})
 	if err != nil {
@@ -159,7 +175,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.ChannelAdmin = channelModule
 
-	logicalStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: logicalmodelstore.WrapSQL(deps.Slice1.DB), Dialect: logicalmodelstore.Dialect(dialect)})
+	logicalStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: handle})
 	if err != nil {
 		return nil, err
 	}
@@ -171,10 +187,6 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.LogicalModel = logicalModule
 
-	outboundClient := selectProviderOutbound(deps)
-	if outboundClient == nil {
-		return nil, errclassInternal("assembly.workbench", "ProviderOutbound or IdentityDeps.Outbound is required for provider execution")
-	}
 	providerModule, err := provider.New(providerapi.Deps{Fetch: providerFetch{client: outboundClient}})
 	if err != nil {
 		return nil, err
@@ -192,7 +204,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Generation = generationModule
 
 	taskSQL, err := taskstore.New(taskstore.Deps{
-		DB: taskstore.WrapSQL(deps.Slice1.DB), Dialect: taskstore.Dialect(dialect), Now: now, NewID: newID,
+		DB: handle, Now: now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
@@ -226,7 +238,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	facts.task = taskModule
 
 	workbenchSQL, err := workbenchstore.New(workbenchstore.Deps{
-		DB: workbenchstore.WrapSQL(deps.Slice1.DB), Dialect: workbenchstore.Dialect(dialect), Now: now, NewID: newID,
+		DB: handle, Now: now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
@@ -253,6 +265,12 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
+	callLogHandler, err := channelsurface.NewCallLogHandler(channelsurface.CallLogDeps{
+		Reader: channelModule, Authorize: adminHook,
+	})
+	if err != nil {
+		return nil, err
+	}
 	logicalHandler, err := logicalsurface.New(logicalsurface.Deps{
 		Directory: logicalModule, Admin: logicalModule, Groups: logicalModule, Authorize: adminHook,
 	})
@@ -271,6 +289,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/channel-models/", channelHandler)
 	out.Routes.Handle("/admin/price-tiers", channelHandler)
 	out.Routes.Handle("/admin/price-tiers/", channelHandler)
+	out.Routes.Handle("/admin/api-logs", callLogHandler)
+	out.Routes.Handle("/admin/api-logs/", callLogHandler)
 	out.Routes.Handle("/admin/logical-models", logicalHandler)
 	out.Routes.Handle("/admin/logical-models/", logicalHandler)
 	out.Routes.Handle("/admin/logical-routes", logicalHandler)

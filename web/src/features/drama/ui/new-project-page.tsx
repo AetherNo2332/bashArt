@@ -33,10 +33,6 @@ export function NewProjectPage({
     })
   }
 
-  const onSaveDraft = () => {
-    void draft.saveDraft()
-  }
-
   return (
     <div className="flex h-full flex-col gap-4 p-4">
       <header className="flex flex-col gap-1">
@@ -58,7 +54,6 @@ export function NewProjectPage({
         setModel={draft.setModel}
         toggleChapter={draft.toggleChapter}
         onSubmit={onSubmit}
-        onSaveDraft={onSaveDraft}
       />
     </div>
   )

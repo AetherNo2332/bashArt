@@ -19,18 +19,41 @@ export {
 } from './model/route'
 
 export type { AdminPorts } from './model/ports'
+export type {
+  AdminActionResult,
+  AdminWriteResult,
+  AdminStorageResourceQuery,
+  AdminDeleteSummary,
+  ProbeRow,
+  UpstreamCandidateRow,
+} from './model/ports'
 export type { AdminConfigData } from './hooks/use-admin-data'
 export type {
   AdminConfig,
   AdminRow,
   AdminListPage,
   AdminDataStatus,
+  AdminUserQuery,
+  AdminLoginLogQuery,
+  AdminUserDraft,
+  AdminUserUpdateDraft,
+  AdminUserDetailView,
+  AdminUserIdentityBinding,
+  AdminBulkDisableResult,
   AnalyticsOverview,
   AnalyticsLogQuery,
+  AnalyticsLogStats,
   GroupId,
   ConfigKind,
   ConfigField,
   ConfigColumn,
   ConfigAction,
+  ConfigRowAction,
+  AdminActionIntent,
+  AnnouncementWriteInput,
+  BannerWriteInput,
   GapId,
+  AdminStorageProbe,
+  AdminStorageResourceStats,
+  AdminResourceStat,
 } from './model/types'

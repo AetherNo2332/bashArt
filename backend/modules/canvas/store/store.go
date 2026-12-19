@@ -12,66 +12,39 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 
-	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/modules/canvas/api"
 )
 
-// Dialect is the shared pure SQL vocabulary, aliased to keep this store's
-// dependency surface local.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
-)
-
-// Deps is the store's complete dependency statement: one DB port plus the
-// dialect that selects placeholder rebinding.
+// Deps is the store's complete dependency statement: one DB port. The dialect
+// is frozen inside the injected sqldb handle; this store holds no dialect field.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
+	DB tx.DB
 }
 
-// S is the canvas store. Its only state is the injected port and the frozen
-// dialect, so a single value serves every request concurrently.
+// S is the canvas store. Its only state is the injected port, so a single
+// value serves every request concurrently.
 type S struct {
-	db      tx.DB
-	dialect Dialect
+	db tx.DB
 }
 
 var (
 	ErrMissingDB                 = errors.New("canvas/store: Deps.DB is required")
 	ErrEmptyOwnerScope           = errors.New("canvas/store: ownerScope 不得为空（fail-closed）")
 	_                  api.Store = (*S)(nil)
-	_                  tx.DB     = (*sqlDB)(nil)
-	_                  tx.Tx     = (*sqlTx)(nil)
 )
 
-// New validates the port and freezes the dialect.
+// New validates the port. Dialect selection and rejection are owned by
+// sqldb.Open, so this constructor performs no dialect whitelist check.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, fmt.Errorf("%w: unsupported dialect %q", ErrMissingDB, dialect)
-	}
-	return &S{db: deps.DB, dialect: dialect}, nil
-}
-
-// bind rewrites portable `?` markers for the configured dialect. It is the
-// only place that touches sqltext: no local Rebind/Dialect copy lives here.
-func (s *S) bind(statement string) string {
-	return sqltext.Rebind(statement, string(s.dialect))
+	return &S{db: deps.DB}, nil
 }
 
 // Snapshot reads the canvas row, all node rows (including soft-deleted ones)
@@ -88,7 +61,7 @@ func (s *S) Snapshot(ctx context.Context, ownerScope, canvasID string) (api.Snap
 	}
 	var snap api.Snapshot
 	err := s.db.Atomic(ctx, func(q tx.Tx) error {
-		rows, err := q.Query(ctx, s.bind(canvasRowSQL), ownerScope, canvasID)
+		rows, err := q.Query(ctx, canvasRowSQL, ownerScope, canvasID)
 		if err != nil {
 			return err
 		}
@@ -110,7 +83,7 @@ func (s *S) Snapshot(ctx context.Context, ownerScope, canvasID string) (api.Snap
 		}
 		snap.Canvas = canvas
 
-		rows, err = q.Query(ctx, s.bind(nodesByCanvasSQL), ownerScope, canvasID)
+		rows, err = q.Query(ctx, nodesByCanvasSQL, ownerScope, canvasID)
 		if err != nil {
 			return err
 		}
@@ -134,7 +107,7 @@ func (s *S) Snapshot(ctx context.Context, ownerScope, canvasID string) (api.Snap
 			return err
 		}
 
-		rows, err = q.Query(ctx, s.bind(fieldsByCanvasSQL), ownerScope, canvasID)
+		rows, err = q.Query(ctx, fieldsByCanvasSQL, ownerScope, canvasID)
 		if err != nil {
 			return err
 		}
@@ -183,7 +156,7 @@ func (s *S) Commit(ctx context.Context, ownerScope string, write api.Tx) error {
 		return fmt.Errorf("canvas/store: 序列化回执失败: %w", err)
 	}
 	return s.db.Atomic(ctx, func(q tx.Tx) error {
-		rows, err := q.Query(ctx, s.bind(revisionByKeySQL), ownerScope, write.CanvasID)
+		rows, err := q.Query(ctx, revisionByKeySQL, ownerScope, write.CanvasID)
 		if err != nil {
 			return err
 		}
@@ -207,7 +180,7 @@ func (s *S) Commit(ctx context.Context, ownerScope string, write api.Tx) error {
 			return api.ErrStaleRevision
 		}
 
-		rows, err = q.Query(ctx, s.bind(commandExistsSQL), ownerScope, write.CanvasID, write.OpID)
+		rows, err = q.Query(ctx, commandExistsSQL, ownerScope, write.CanvasID, write.OpID)
 		if err != nil {
 			return err
 		}
@@ -229,26 +202,26 @@ func (s *S) Commit(ctx context.Context, ownerScope string, write api.Tx) error {
 			if n.Deleted {
 				deleted = 1
 			}
-			if _, err := q.Exec(ctx, s.bind(nodeUpsertSQL),
+			if _, err := q.Exec(ctx, nodeUpsertSQL,
 				ownerScope, write.CanvasID, n.ID, n.Type, n.Version, deleted); err != nil {
 				return err
 			}
 		}
 		for _, f := range write.Fields {
 			if f.Unset {
-				if _, err := q.Exec(ctx, s.bind(fieldDeleteSQL),
+				if _, err := q.Exec(ctx, fieldDeleteSQL,
 					ownerScope, write.CanvasID, f.NodeID, f.Path); err != nil {
 					return err
 				}
 				continue
 			}
-			if _, err := q.Exec(ctx, s.bind(fieldUpsertSQL),
+			if _, err := q.Exec(ctx, fieldUpsertSQL,
 				ownerScope, write.CanvasID, f.NodeID, f.Path, string(f.Value), f.Version); err != nil {
 				return err
 			}
 		}
 
-		affected, err := q.Exec(ctx, s.bind(revisionAdvanceSQL),
+		affected, err := q.Exec(ctx, revisionAdvanceSQL,
 			next, ownerScope, write.CanvasID, write.BaseRevision)
 		if err != nil {
 			return err
@@ -260,7 +233,7 @@ func (s *S) Commit(ctx context.Context, ownerScope string, write api.Tx) error {
 		// DO NOTHING closes the concurrent op_id race: a contender that slipped
 		// past the read above affects zero rows and reports ErrOpIDTaken, which
 		// the write core retries as an idempotent re-read.
-		inserted, err := q.Exec(ctx, s.bind(commandInsertSQL),
+		inserted, err := q.Exec(ctx, commandInsertSQL,
 			ownerScope, write.CanvasID, write.OpID, next, write.BodyHash, string(receipt), string(write.Surface))
 		if err != nil {
 			return err
@@ -281,7 +254,7 @@ func (s *S) Command(ctx context.Context, ownerScope, canvasID, opID string) (api
 	if ownerScope == "" {
 		return api.CommandRecord{}, false, ErrEmptyOwnerScope
 	}
-	rows, err := s.db.Query(ctx, s.bind(commandReadSQL), ownerScope, canvasID, opID)
+	rows, err := s.db.Query(ctx, commandReadSQL, ownerScope, canvasID, opID)
 	if err != nil {
 		return api.CommandRecord{}, false, err
 	}
@@ -329,7 +302,7 @@ func (s *S) History(ctx context.Context, ownerScope, canvasID string, cur api.Cu
 	}
 	page := api.Page{Items: []api.HistoryItem{}}
 	err = s.db.Atomic(ctx, func(q tx.Tx) error {
-		rows, err := q.Query(ctx, s.bind(revisionByKeySQL), ownerScope, canvasID)
+		rows, err := q.Query(ctx, revisionByKeySQL, ownerScope, canvasID)
 		if err != nil {
 			return err
 		}
@@ -349,7 +322,7 @@ func (s *S) History(ctx context.Context, ownerScope, canvasID string, cur api.Cu
 			return err
 		}
 
-		rows, err = q.Query(ctx, s.bind(historySQL), ownerScope, canvasID, after, limit+1)
+		rows, err = q.Query(ctx, historySQL, ownerScope, canvasID, after, limit+1)
 		if err != nil {
 			return err
 		}
@@ -448,49 +421,3 @@ const (
 	ORDER BY revision ASC
 	LIMIT ?`
 )
-
-// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
-// foundation may not import database/sql, so each store owns this small
-// adapter (see backend/ARCHITECTURE.md).
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}

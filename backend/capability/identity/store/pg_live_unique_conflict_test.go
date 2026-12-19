@@ -20,6 +20,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"bashart/backend/capability/identity/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -50,7 +51,11 @@ func TestPG_Live_IdentityUniqueConflictClassification(t *testing.T) {
 	if err := migrations.ApplyDialect(ctx, db, "postgres"); err != nil {
 		t.Fatalf("apply migrations on postgres: %v", err)
 	}
-	store, err := New(Deps{DB: WrapSQL(db), Dialect: Postgres})
+	handle, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("open sqldb: %v", err)
+	}
+	store, err := New(Deps{DB: handle})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)
 	}

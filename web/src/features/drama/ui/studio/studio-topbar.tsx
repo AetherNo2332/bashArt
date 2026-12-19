@@ -30,11 +30,10 @@ const VIEW_KEYS: Record<StudioView, MessageKey> = {
 }
 
 const STATUS_KEYS: Record<DramaProjectStatus, MessageKey> = {
-  inProgress: 'drama.status.inProgress',
+  draft: 'drama.status.draft',
+  running: 'drama.status.running',
   paused: 'drama.status.paused',
   completed: 'drama.status.completed',
-  notStarted: 'drama.status.notStarted',
-  needsAttention: 'drama.status.needsAttention',
 }
 
 /** 制作台顶栏：返回 + 剧名状态 + 四视图导航 + 全局操作（生成 / 暂停 / 资产包 / 画布联动）。 */

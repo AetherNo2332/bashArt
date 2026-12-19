@@ -5,8 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
  * 重新输入时回到自动测量。测量与监听归 hook；textarea 只接 ref 与 onInput（G16）。
  */
 
-const MIN_HEIGHT = 60
-const MAX_HEIGHT = 240
+export const COMPOSER_MIN_HEIGHT = 60
+export const COMPOSER_MAX_HEIGHT = 240
 
 export interface ComposerHeight {
   ref: React.RefObject<HTMLTextAreaElement | null>
@@ -17,12 +17,12 @@ export interface ComposerHeight {
 }
 
 function clampHeight(value: number): number {
-  return Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, value))
+  return Math.min(COMPOSER_MAX_HEIGHT, Math.max(COMPOSER_MIN_HEIGHT, value))
 }
 
 export function useAgentComposerHeight(): ComposerHeight {
   const ref = useRef<HTMLTextAreaElement | null>(null)
-  const [height, setHeight] = useState(MIN_HEIGHT)
+  const [height, setHeight] = useState(COMPOSER_MIN_HEIGHT)
   const manualRef = useRef<number | null>(null)
 
   const measure = useCallback(() => {
@@ -53,7 +53,7 @@ export function useAgentComposerHeight(): ComposerHeight {
     (event: React.PointerEvent) => {
       event.preventDefault()
       const startY = event.clientY
-      const startHeight = ref.current ? height : MIN_HEIGHT
+      const startHeight = ref.current ? height : COMPOSER_MIN_HEIGHT
       const move = (ev: PointerEvent) => {
         const next = clampHeight(startHeight + (startY - ev.clientY))
         manualRef.current = next

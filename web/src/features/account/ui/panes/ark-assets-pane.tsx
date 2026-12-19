@@ -1,7 +1,7 @@
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
-import { EmptyState } from '../controls/empty-state'
-import { Notice } from '../controls/notice'
+import { EmptyState } from '@/shared/ui/empty-state'
+import { Notice } from '@/shared/ui/notice'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -24,7 +24,7 @@ export function ArkAssetsPane(_props: PaneProps) {
             {t('account.ark.manage')}
           </Button>
         </div>
-        <Notice tone="warning">{t('account.ark.unavailable')}</Notice>
+        <Notice radius="lg" tone="warning">{t('account.ark.unavailable')}</Notice>
       </SettingsCard>
     </div>
   )

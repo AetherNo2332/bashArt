@@ -1,8 +1,19 @@
 import type {
+  AdminBulkDisableResult,
   AdminListPage,
+  AdminLoginLogQuery,
   AdminRow,
+  AdminStorageProbe,
+  AdminStorageResourceStats,
+  AdminUserDetailView,
+  AdminUserDraft,
+  AdminUserQuery,
+  AdminUserUpdateDraft,
   AnalyticsLogQuery,
+  AnalyticsLogStats,
   AnalyticsOverview,
+  AnnouncementWriteInput,
+  BannerWriteInput,
 } from './types'
 
 /**
@@ -16,23 +27,109 @@ import type {
  *  D skills/tools（B-05/B-06）；E ecommerce module（B-06）；
  *  F policysettings/assets，其余 B-06；G assets/audit，其余 B-06；H 聚合看板（B-06，明细恢复 B-04）。
  */
+/**
+ * 写操作分类结果：`ok=true` 携带存储后的 key 与新 revision；`ok=false` 携带机器可读
+ * kind 与后端 message。不用 boolean / null 含糊表达失败。
+ */
+export type AdminWriteResult =
+  | { ok: true; key: string; revision: number }
+  | { ok: false; kind: string; message: string }
+
+/** 存储资源查询筛选（对齐 assets 管理面端口）。 */
+export interface AdminStorageResourceQuery {
+  userId?: string
+  keyword?: string
+  kind?: string
+  location?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 批量删除仲裁摘要。 */
+export interface AdminDeleteSummary {
+  deleted: string[]
+  failed: string[]
+  referenced: string[]
+}
+
+/** 上游模型候选行（admin 域纯类型，不含凭证）。 */
+export interface UpstreamCandidateRow {
+  modelKey: string
+  displayName: string
+  capability: string
+  protocol: string
+}
+
+/** 上游连接 / 模型探测结果行。 */
+export interface ProbeRow {
+  ok: boolean
+  detail: string
+}
+
+/** 管理面写动作结果（无 revision 的动作不携带存储键；失败给机器可读 kind 与 message）。 */
+export type AdminActionResult = { ok: true } | { ok: false; kind: string; message: string }
+
 export interface AdminPorts {
   // ── A 用户 / 权限 ────────────────────────────────────────────────────────
-  listUsers(): Promise<AdminListPage<AdminRow> | null>
+  listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow> | null>
+  getUserDetail(userId: string): Promise<AdminUserDetailView | null>
+  createUser(req: AdminUserDraft): Promise<AdminActionResult>
+  updateUser(userId: string, req: AdminUserUpdateDraft): Promise<AdminActionResult>
+  disableUser(userId: string): Promise<AdminActionResult>
+  bulkDisableUsers(userIds: string[]): Promise<AdminBulkDisableResult>
   listUserGroups(): Promise<AdminListPage<AdminRow> | null>
-  listLoginLogs(): Promise<AdminListPage<AdminRow> | null>
+  listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null>
   listEmailLogs(): Promise<AdminListPage<AdminRow> | null>
   listFeedbacks(): Promise<AdminListPage<AdminRow> | null>
 
   // ── B 渠道 / 模型（B-03）────────────────────────────────────────────────
   listChannels(): Promise<AdminListPage<AdminRow> | null>
   listModels(): Promise<AdminListPage<AdminRow> | null>
+  /** 启停一个渠道模型。 */
+  toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult>
+  /** 按给定 id 顺序重排全部系统渠道。 */
+  reorderChannels(ids: string[]): Promise<AdminWriteResult>
+  /** 按给定 id 顺序重排某渠道的全部模型。 */
+  reorderChannelModels(channelId: string, ids: string[]): Promise<AdminWriteResult>
+  /** 拉取上游模型候选；未接通 / 失败返回 null。 */
+  fetchUpstreamModels(channelId: string): Promise<UpstreamCandidateRow[] | null>
+  /** 导入所选上游候选为渠道模型。 */
+  importUpstreamModels(
+    channelId: string,
+    candidates: UpstreamCandidateRow[],
+  ): Promise<AdminWriteResult>
+  /** 探测一个渠道模型的上游连通性；未接通返回 null，探测失败保留原因。 */
+  probeChannelModel(id: string): Promise<ProbeRow | null>
 
   // ── C 支付 / 额度 ───────────────────────────────────────────────────────
   listPayments(): Promise<AdminListPage<AdminRow> | null>
   listCreditOperations(): Promise<AdminListPage<AdminRow> | null>
   listRedemptionCodes(): Promise<AdminListPage<AdminRow> | null>
-  getReferralOverview(): Promise<AdminRow | null>
+/** 推广佣金列表（capabilities/affiliate 后台佣金读轴）。 */
+  listAffiliateCommissions(): Promise<AdminListPage<AdminRow> | null>
+  /** payment 对账批次列表（capabilities/payment 管理员读轴）。 */
+  listPaymentReconciliations(): Promise<AdminListPage<AdminRow> | null>
+  /** payment 对账明细列表（按批次 runId；capabilities/payment 管理员读轴）。 */
+  listPaymentReconciliationItems(runId: string): Promise<AdminListPage<AdminRow> | null>
+  /** billing 单批次兑换码列表（按批次 id；capabilities/billing 管理员读轴）。 */
+  listRedeemCodes(batchId: string): Promise<AdminListPage<AdminRow> | null>
+  /** billing 账单订单列表（capabilities/billing 管理员读轴）。 */
+  listBillingOrders(): Promise<AdminListPage<AdminRow> | null>
+  /**
+   * 导出指定业务日（`YYYY-MM-DD`）的 payment 对账 CSV。未接通 / 分类化失败时
+   * 返回 null（不伪造成功回执）；能力包端口失败抛分类错误，由装配层归一为 null。
+   */
+  exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob | null>
+  /** 导出订单 CSV（复用当前读筛选；未接通 / 失败返回 null，不伪造文件）。 */
+  exportPaymentOrdersCsv(signal?: AbortSignal): Promise<Blob | null>
+  /** 导出对账批次 CSV（复用当前读筛选；未接通 / 失败返回 null，不伪造文件）。 */
+  exportPaymentRunsCsv(signal?: AbortSignal): Promise<Blob | null>
+  /** 导出指定批次对账明细 CSV（runId 必填；未接通 / 失败返回 null，不伪造文件）。 */
+  exportPaymentItemsCsv(runId: string, signal?: AbortSignal): Promise<Blob | null>
+  /** 禁用兑换码批次（含其未兑换码；能力包写轴，分类化回执归一为 AdminWriteResult）。 */
+  disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult>
+  /** 禁用单条兑换码（能力包写轴，分类化回执归一为 AdminWriteResult）。 */
+  disableRedemptionCode(id: string, note?: string): Promise<AdminWriteResult>
 
   // ── D 技能 / 扩展（B-05/B-06）───────────────────────────────────────────
   listPlugins(): Promise<AdminListPage<AdminRow> | null>
@@ -50,14 +147,50 @@ export interface AdminPorts {
 
   // ── F 系统设置 ──────────────────────────────────────────────────────────
   getPolicySetting(scope: string): Promise<AdminRow | null>
-  listStorageResources(): Promise<AdminListPage<AdminRow> | null>
+  savePolicySetting(
+    scope: string,
+    draft: AdminRow,
+    expectedRevision?: number,
+  ): Promise<AdminWriteResult>
+  /** 读取后台 SMTP 配置（mail 能力包管理面轴）。 */
+  getEmailConfig(): Promise<AdminRow | null>
+  /** 保存后台 SMTP 配置；草稿中 password 留空表示保留已存凭证。 */
+  saveEmailConfig(draft: AdminRow): Promise<AdminWriteResult>
+  /** 向指定收件人发送一封测试邮件；经真实 transport 投递并记录日志。 */
+  sendTestEmail(recipient: string, signal?: AbortSignal): Promise<AdminWriteResult>
+  listStorageResources(query?: AdminStorageResourceQuery): Promise<AdminListPage<AdminRow> | null>
+  deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary>
+  /** 平台存储连接自检结论；后端故障由装配层归一为 null / 分类结果。 */
+  testStorageConnection(): Promise<AdminStorageProbe | null>
+  /** 读取存储容量与分布统计；未接通返回 null。 */
+  storageStats(): Promise<AdminStorageResourceStats | null>
+  /** 跨用户读取一个资源原始字节，供后台预览 / 下载；未接通返回 null。 */
+  readStorageResourceFile(id: string): Promise<Blob | null>
 
   // ── G 公告 / 资源 / 记忆 ────────────────────────────────────────────────
   listAnnouncements(): Promise<AdminListPage<AdminRow> | null>
   listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null>
+  /** 发布一条公告；返回分类化写结果，不用 boolean/null 掩盖失败。 */
+  createAnnouncement(input: AnnouncementWriteInput): Promise<AdminWriteResult>
+  /** 局部更新一条公告。 */
+  updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult>
+  /** 关闭一条公告。 */
+  closeAnnouncement(id: string): Promise<AdminWriteResult>
+  /** 新建一条常驻横幅。 */
+  createBanner(input: BannerWriteInput): Promise<AdminWriteResult>
+  /** 更新一条常驻横幅。 */
+  updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult>
+  /** 删除一条常驻横幅。 */
+  deleteBanner(id: string): Promise<AdminWriteResult>
   listAgentLessons(): Promise<AdminListPage<AdminRow> | null>
 
   // ── H 分析看板（B-06；明细恢复 B-04）─────────────────────────────────────
   getAnalyticsOverview(): Promise<AnalyticsOverview | null>
   listAnalyticsLogs(query: AnalyticsLogQuery): Promise<AdminListPage<AdminRow> | null>
+  /** 调用日志详情（按 id 拉取单条脱敏记录）。 */
+  getCallLogDetail(id: string): Promise<AdminRow | null>
+  /** 调用日志聚合统计（总数 / 成功 / 失败 / 平均时延）。 */
+  getCallLogStats(query: AnalyticsLogQuery): Promise<AnalyticsLogStats | null>
+  /** 导出当前筛选的调用日志 CSV；未接通 / 分类化失败归一为 null，不造假文件。 */
+  exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | null>
 }

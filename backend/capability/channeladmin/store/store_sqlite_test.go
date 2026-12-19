@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/channeladmin/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -28,13 +29,23 @@ func openSQLite(t *testing.T) *sql.DB {
 	return db
 }
 
+func newStore(t *testing.T, db *sql.DB) *S {
+	t.Helper()
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	s, err := New(Deps{DB: handle})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	return s
+}
+
 func TestStore_ChannelCRUDAndSecretIsolation(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	created, err := s.CreateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com",
@@ -87,7 +98,7 @@ func TestStore_ChannelCRUDAndSecretIsolation(t *testing.T) {
 func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)
-	s, _ := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "P", BaseURL: "https://api.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
@@ -140,13 +151,177 @@ func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing
 	}
 }
 
-func TestStore_PlaceholderRebindAndCallLog(t *testing.T) {
-	s, _ := New(Deps{DB: WrapSQL(openSQLite(t)), Dialect: Postgres})
-	if got := s.rebind("SELECT * FROM x WHERE a=? AND b=?"); got != "SELECT * FROM x WHERE a=$1 AND b=$2" {
-		t.Fatalf("rebind = %q", got)
+func TestStore_SnapshotHealthToggleAndReorder(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	s := newStore(t, db)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: false, Name: "Backup", BaseURL: "https://backup.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	m1, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1", Capability: "video", Protocol: "acme.video.v1", Enabled: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m2, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m2", ChannelID: "c1", ModelKey: "image-1", Capability: "image", Protocol: "acme.image.v1", Enabled: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{ID: "l1", ChannelID: "c1", Model: "video-1", Status: "ok", CreatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{ID: "l2", ChannelID: "c1", Model: "image-1", Status: "failed", ErrorSummary: "boom", CreatedAt: now.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := s.ChannelModelSnapshot(ctx, true)
+	if err != nil || len(snapshot) != 2 {
+		t.Fatalf("snapshot = %+v err=%v", snapshot, err)
+	}
+
+	health, err := s.ChannelHealth(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var primary, backup *api.ChannelHealthSnapshot
+	for i := range health {
+		switch health[i].ChannelID {
+		case "c1":
+			primary = &health[i]
+		case "c2":
+			backup = &health[i]
+		}
+	}
+	if primary == nil || backup == nil {
+		t.Fatalf("health = %+v", health)
+	}
+	if primary.Calls7d != 2 || primary.Success7d != 1 || primary.Failure7d != 1 || primary.LastFailureAt.IsZero() {
+		t.Fatalf("primary health = %+v", primary)
+	}
+	if backup.Calls7d != 0 || backup.Failure7d != 0 {
+		t.Fatalf("backup health = %+v", backup)
+	}
+	if len(primary.RecentFailures) != 1 || primary.RecentFailures[0].Summary != "boom" {
+		t.Fatalf("recent failures = %+v", primary.RecentFailures)
+	}
+
+	// Disabled models are hidden from the enabled-only snapshot.
+	disabled, err := s.ToggleChannelModelEnabled(ctx, m1.ID, false, now.Add(time.Hour))
+	if err != nil || disabled.Enabled {
+		t.Fatalf("toggle = %+v err=%v", disabled, err)
+	}
+	enabledOnly, err := s.ChannelModelSnapshot(ctx, false)
+	if err != nil || len(enabledOnly) != 1 || enabledOnly[0].ChannelModelID != m2.ID {
+		t.Fatalf("enabled-only snapshot = %+v err=%v", enabledOnly, err)
+	}
+
+	// A reordered id set must match the active model set exactly.
+	if err := s.ReorderChannelModels(ctx, "c1", []string{m2.ID}, now.Add(2*time.Hour)); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("partial model reorder = %v", err)
+	}
+	if err := s.ReorderChannelModels(ctx, "c1", []string{m2.ID, m1.ID}, now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	models, _ := s.ChannelModels(ctx, "c1", true)
+	if models[0].ID != m2.ID || models[1].ID != m1.ID {
+		t.Fatalf("reordered models = %+v", models)
+	}
+	if err := s.ReorderChannels(ctx, []string{"c2", "c1"}, now.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	channels, _ := s.Channels(ctx, api.ScopeSystem, true)
+	if channels[0].ID != "c2" || channels[1].ID != "c1" {
+		t.Fatalf("reordered channels = %+v", channels)
+	}
+}
+
+func TestStore_CallLogInsert(t *testing.T) {
+	s := newStore(t, openSQLite(t))
 	ctx := context.Background()
 	if err := s.InsertCallLog(ctx, api.ApiCallLog{ID: "l1", Status: "ok", CreatedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStore_CallLogReadAxis(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	s := newStore(t, db)
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	seed := []api.ApiCallLog{
+		{ID: "cl1", UserID: "u1", ChannelID: "c1", Model: "model-a", Capability: "image", Operation: "create",
+			Status: "succeeded", HTTPStatus: 200, LatencyMS: 120, CreatedAt: base},
+		{ID: "cl2", UserID: "u1", ChannelID: "c1", Model: "model-b", Capability: "video", Operation: "poll",
+			Status: "failed", HTTPStatus: 500, LatencyMS: 300, ErrorSummary: "upstream 500", CreatedAt: base.Add(time.Hour)},
+		{ID: "cl3", UserID: "u2", ChannelID: "c2", Model: "model-a", Capability: "image", Operation: "agent",
+			Status: "succeeded", HTTPStatus: 200, LatencyMS: 80, CreatedAt: base.Add(2 * time.Hour)},
+	}
+	for _, entry := range seed {
+		if err := s.InsertCallLog(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Default list: newest-first, total counts all rows.
+	items, total, err := s.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	if err != nil || total != 3 || len(items) != 3 {
+		t.Fatalf("list = %d items total=%d err=%v", len(items), total, err)
+	}
+	if items[0].ID != "cl3" {
+		t.Fatalf("newest-first order = %q", items[0].ID)
+	}
+
+	// Equality filters narrow the set.
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Status: "succeeded", Page: 1, PageSize: 20})
+	if err != nil || total != 2 || len(items) != 2 {
+		t.Fatalf("status filter = %d total=%d err=%v", len(items), total, err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Model: "model-a", Page: 1, PageSize: 20})
+	if err != nil || total != 2 {
+		t.Fatalf("model filter total=%d err=%v", total, err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Keyword: "500", Page: 1, PageSize: 20})
+	if err != nil || total != 1 || items[0].ID != "cl2" {
+		t.Fatalf("keyword filter = %+v total=%d err=%v", items, total, err)
+	}
+
+	// Detail by id; missing id surfaces ErrNotFound.
+	detail, err := s.CallLogByID(ctx, "cl2")
+	if err != nil || detail.Operation != "poll" || detail.ErrorSummary != "upstream 500" {
+		t.Fatalf("detail = %+v err=%v", detail, err)
+	}
+	if _, err := s.CallLogByID(ctx, "missing"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing detail = %v", err)
+	}
+
+	// Stats aggregate the filtered set.
+	stats, err := s.CallLogStats(ctx, api.CallLogFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Total != 3 || stats.Succeeded != 2 || stats.Failed != 1 {
+		t.Fatalf("stats = %+v", stats)
+	}
+	if stats.AvgLatencyMS == 0 {
+		t.Fatalf("avg latency not aggregated: %+v", stats)
+	}
+	statsSucceeded, err := s.CallLogStats(ctx, api.CallLogFilter{Status: "succeeded"})
+	if err != nil || statsSucceeded.Total != 2 || statsSucceeded.Failed != 0 {
+		t.Fatalf("filtered stats = %+v err=%v", statsSucceeded, err)
+	}
+
+	// LIKE wildcards in the keyword are escaped and match literally rather than
+	// acting as wildcards; an unescaped `%` here would match every row.
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{ID: "cl4", UserID: "u1", ChannelID: "c1",
+		Model: "model_x%", Status: "succeeded", HTTPStatus: 200, LatencyMS: 90,
+		CreatedAt: base.Add(3 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Keyword: "model_x%", Page: 1, PageSize: 20})
+	if err != nil || total != 1 || items[0].ID != "cl4" {
+		t.Fatalf("escaped wildcard keyword = %+v total=%d err=%v", items, total, err)
 	}
 }

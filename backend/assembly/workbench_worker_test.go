@@ -12,6 +12,7 @@ import (
 
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"
+	policysettingsapi "bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
 	"bashart/backend/capability/provider"
@@ -395,7 +396,7 @@ func TestWorkerPoll_NonVideoDeclarativeUsesStateInterval(t *testing.T) {
 	}
 	started := time.Now()
 	outcome, err := worker.runPollLoop(ctx, state, func(ctx context.Context) pollAttempt {
-		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", plan,
+		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", "c1", "u1", "task-1", plan,
 			protocolapi.GenerationRequest{Model: plan.Model}, "task-42", nil)
 	})
 	if err != nil {
@@ -499,7 +500,7 @@ func TestWorkerPoll_ErrorClassification(t *testing.T) {
 				if tc.advance > 0 {
 					clock.Advance(tc.advance)
 				}
-				return worker.executePollAttempt(ctx, adapter, "https://api.example.com", plan,
+				return worker.executePollAttempt(ctx, adapter, "https://api.example.com", "c1", "u1", "task-1", plan,
 					protocolapi.GenerationRequest{Model: plan.Model}, "task-1", nil)
 			})
 			if err != nil {
@@ -540,7 +541,7 @@ func TestWorkerPoll_RetryableUnavailableThenSuccess(t *testing.T) {
 	plan := preparedPlan{Capability: "image", Model: "mock-image", Protocol: "test.poll"}
 	state := worker.startPollState(adapter, plan, "task-1", 30*time.Second)
 	outcome, err := worker.runPollLoop(ctx, state, func(ctx context.Context) pollAttempt {
-		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", plan,
+		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", "c1", "u1", "task-1", plan,
 			protocolapi.GenerationRequest{Model: plan.Model}, "task-1", nil)
 	})
 	if err != nil {
@@ -572,7 +573,7 @@ func TestWorkerPoll_UnsupportedPollRequestIsTerminal(t *testing.T) {
 	plan := preparedPlan{Capability: "image", Model: "mock-image"}
 	state := worker.startPollState(adapter, plan, "task-1", 30*time.Second)
 	outcome, err := worker.runPollLoop(ctx, state, func(ctx context.Context) pollAttempt {
-		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", plan,
+		return worker.executePollAttempt(ctx, adapter, "https://api.example.com", "c1", "u1", "task-1", plan,
 			protocolapi.GenerationRequest{Model: plan.Model}, "task-1", nil)
 	})
 	if err != nil {
@@ -656,6 +657,44 @@ func (p *workerTestPolicy) Limit(context.Context, string) (int64, error) {
 		return 0, p.err
 	}
 	return p.limit, nil
+}
+
+func TestWorkerTaskExecutionTimeout_MissingRowUsesConsumerDefault(t *testing.T) {
+	worker := &WorkerRuntime{policy: &workerTestPolicy{err: policysettingsapi.ErrMissingKey}}
+	got, err := worker.taskExecutionTimeout(context.Background())
+	if err != nil {
+		t.Fatalf("taskExecutionTimeout with missing row = (_, %v), want (default, nil)", err)
+	}
+	if got != defaultTaskExecutionTimeout {
+		t.Fatalf("taskExecutionTimeout = %s, want consumer default %s", got, defaultTaskExecutionTimeout)
+	}
+	if got <= 0 || got > 5*time.Minute {
+		t.Fatalf("consumer default %s must be positive and bounded", got)
+	}
+}
+
+func TestWorkerTaskExecutionTimeout_UsesStoredRowValue(t *testing.T) {
+	for _, seconds := range []int64{1, 30, 300} {
+		worker := &WorkerRuntime{policy: &workerTestPolicy{limit: seconds}}
+		got, err := worker.taskExecutionTimeout(context.Background())
+		want := time.Duration(seconds) * time.Second
+		if err != nil || got != want {
+			t.Fatalf("stored timeout %ds = (%s, %v), want (%s, nil)", seconds, got, err, want)
+		}
+	}
+}
+
+func TestWorkerTaskExecutionTimeout_OtherErrorsAreNotSwallowed(t *testing.T) {
+	for _, readErr := range []error{policysettingsapi.ErrInvalidValue, errors.New("policy store unavailable")} {
+		worker := &WorkerRuntime{policy: &workerTestPolicy{err: readErr}}
+		if _, err := worker.taskExecutionTimeout(context.Background()); !errors.Is(err, readErr) {
+			t.Fatalf("taskExecutionTimeout with %v = %v, want the original error", readErr, err)
+		}
+	}
+	worker := &WorkerRuntime{policy: &workerTestPolicy{limit: 0}}
+	if _, err := worker.taskExecutionTimeout(context.Background()); err == nil {
+		t.Fatal("non-positive stored timeout was accepted")
+	}
 }
 
 func TestWorkerConcurrencyLimit_ValidatesPolicy(t *testing.T) {

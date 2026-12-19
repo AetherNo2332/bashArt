@@ -106,6 +106,7 @@ describe('画布节点手势 → 浮动面板（对齐老项目：单击唤出�
     const node = container.querySelector('[data-node-id="n1"]') as HTMLElement | null
     const viewport = container.querySelector('[role="application"]') as HTMLElement | null
     const panel = () => container.querySelector('[data-node-panel]')
+    const editor = () => container.querySelector('[data-text-node-editor]')
 
     // 事件源是 happy-dom 的 Event，派发目标是 DOM lib 的类型：边界处统一走一层窄签名转换。
     const fire = async (target: unknown, event: Event) => {
@@ -128,6 +129,8 @@ describe('画布节点手势 → 浮动面板（对齐老项目：单击唤出�
       fire(win, new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }) as unknown as Event)
     const click = (target: unknown) =>
       fire(target, new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
+    const dblclick = (target: unknown) =>
+      fire(target, new win.MouseEvent('dblclick', { bubbles: true }) as unknown as Event)
     const selectToolButton = () => container.querySelector('[aria-label="框选"]') as HTMLElement | null
 
     const cleanup = async () => {
@@ -138,7 +141,7 @@ describe('画布节点手势 → 浮动面板（对齐老项目：单击唤出�
       host.remove()
     }
 
-    return { node, viewport, panel, press, release, move, pressEscape, click, selectToolButton, cleanup }
+    return { node, viewport, panel, editor, press, release, move, pressEscape, click, dblclick, selectToolButton, cleanup }
   }
 
   test('单击（未越过拖动阈值）即唤出面板；ESC 关闭；再点同一节点仍保持打开', async () => {
@@ -200,6 +203,29 @@ describe('画布节点手势 → 浮动面板（对齐老项目：单击唤出�
       await page.press(page.viewport!, 900, 700)
       await page.release(900, 700)
       expect(page.panel()).toBeNull()
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('文本节点：单击仍是 data-node-panel 浮动面板；双击打开独立编辑弹窗并取消节点内联编辑', async () => {
+    const page = await mountPage()
+    try {
+      // 单击：老 composer 浮动面板（data-node-panel），不是编辑弹窗。
+      await page.press(page.node!, 100, 100)
+      await page.release(100, 100)
+      expect(page.panel()).not.toBeNull()
+      expect(page.editor()).toBeNull()
+
+      // 双击：编辑弹窗出现（独立属性），浮动面板收起；节点本体不再出现内联 textarea。
+      await page.dblclick(page.node!)
+      expect(page.panel()).toBeNull()
+      expect(page.editor()).not.toBeNull()
+      expect(page.node!.querySelector('textarea')).toBeNull()
+
+      // ESC：先关编辑弹窗。
+      await page.pressEscape()
+      expect(page.editor()).toBeNull()
     } finally {
       await page.cleanup()
     }

@@ -38,6 +38,11 @@ export interface ConfigField {
   min?: number
   max?: number
   options?: readonly FieldOption[]
+  /**
+   * 后端设置键（policysettings 写入 / 读取用）。缺省回退到 `key`；
+   * 形如 `linuxdo_oauth.client_id` 的嵌套键由适配器拆进对应 JSON 对象。
+   */
+  policyKey?: string
 }
 
 export interface ConfigColumn {
@@ -47,12 +52,47 @@ export interface ConfigColumn {
   toneKey?: string
 }
 
+/**
+ * 声明期动作意图：消费方按它查唯一策略表执行（不按 `key` 分发文案或控件）。
+ * 联合类型随需扩展；未声明 intent 的存量动作在 UI 保持禁用。
+ */
+export type AdminActionIntent =
+  | 'exportPaymentReconciliation'
+  | 'sendTestEmail'
+  | 'toggleChannelModel'
+  | 'probeChannelModel'
+  | 'reorderChannelUp'
+  | 'reorderChannelDown'
+  | 'fetchUpstream'
+  | 'importUpstream'
+  | 'exportPaymentOrders'
+  | 'exportPaymentRuns'
+  | 'exportPaymentItems'
+  | 'createAnnouncement'
+  | 'editAnnouncement'
+  | 'closeAnnouncement'
+  | 'createBanner'
+  | 'editBanner'
+  | 'deleteBanner'
+
 export interface ConfigAction {
   key: string
   labelKey: string
   variant?: 'default' | 'outline' | 'ghost' | 'subtle' | 'danger'
   /** 声明期即禁用（后端合同未到位的动作）。 */
   disabled?: boolean
+  /** 动作意图：有值才允许绑定执行；缺省即不可执行的声明占位。 */
+  intent?: AdminActionIntent
+}
+
+/** 行内动作声明（公告/横幅每行的编辑、关闭、删除）。 */
+export interface ConfigRowAction {
+  key: string
+  labelKey: string
+  intent: AdminActionIntent
+  variant?: 'default' | 'outline' | 'ghost' | 'subtle' | 'danger'
+  /** 行状态命中时隐藏该动作（如已关闭公告不再展示“关闭”）。 */
+  hideWhenStatus?: string
 }
 
 /** 一个后台配置对象的声明（路由 / 组 / 文案 key / 字段 / 动作 / 缺口）。 */
@@ -69,9 +109,26 @@ export interface AdminConfig {
   gapLabelKey: string
   /** 端口方法名（对应 AdminPorts 上的一条能力轴）。 */
   port: string
+  /** 声明的后端设置 key（policysettings 写入 / 读取用）；缺省回退到 `id`。 */
+  policyKey?: string
   fields?: readonly ConfigField[]
   columns?: readonly ConfigColumn[]
   actions?: readonly ConfigAction[]
+  /** 行内动作（按行触发）；与工具栏 `actions` 分开声明。 */
+  rowActions?: readonly ConfigRowAction[]
+  /** 行次级抽屉（明细 / 单码列表）；缺省即纯列表。 */
+  detail?: ConfigDetail
+}
+
+/** 行次级抽屉声明：主表一行打开抽屉，经 `port` 按 `rowIdKey` 拉取次级列表。 */
+export interface ConfigDetail {
+  /** 次级列表端口方法名（对应 AdminPorts 上一条读轴）。 */
+  port: string
+  /** 抽屉标题文案 key。 */
+  titleKey: string
+  /** 主表行上取次级列表入参的字段名（如批次 / 运行 id）。 */
+  rowIdKey: string
+  columns: readonly ConfigColumn[]
 }
 
 /** 列表行的宽松值类型：真实 wire 适配后再收窄为具名 DTO。 */
@@ -82,6 +139,32 @@ export interface AdminListPage<T> {
   rows: T[]
   total: number
   page: number
+}
+
+/** 平台存储连接自检结论（经装配层从资产能力包 DTO 归一为域形状）。 */
+export interface AdminStorageProbe {
+  ok: boolean
+  message: string
+  testedAt: string
+  digest: string
+  bytes: number
+}
+
+/** 一条按 kind / location 聚合的资源统计。 */
+export interface AdminResourceStat {
+  key: string
+  resources: number
+  storedBytes: number
+}
+
+/** 存储容量与分布统计（后台资源面板头部指标）。 */
+export interface AdminStorageResourceStats {
+  totalResources: number
+  totalStoredBytes: number
+  byKind: AdminResourceStat[]
+  byLocation: AdminResourceStat[]
+  pendingOffload: number
+  failedDeletion: number
 }
 
 /** 分析总览占位指标（未接入时各值为 null）。 */
@@ -97,6 +180,115 @@ export interface AnalyticsLogQuery {
   status: string | null
   model: string | null
   user: string | null
+}
+
+/** 调用日志聚合统计（后端 `CallLogStats` 的域投影）。 */
+export interface AnalyticsLogStats {
+  total: number
+  succeeded: number
+  failed: number
+  avgLatencyMs: number
+}
+
+/** 用户目录筛选（search 模糊匹配用户名 / 邮箱 / 显示名；空字段不下发）。 */
+export interface AdminUserQuery {
+  search?: string
+  role?: string
+  status?: string
+  group?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 登录日志筛选（复用 audit 台账；method/result 取自 metadata）。 */
+export interface AdminLoginLogQuery {
+  actorUserId?: string
+  action?: string
+  method?: string
+  result?: string
+  ip?: string
+  from?: string
+  to?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 新建用户草稿（管理员表单；凭据由后台创建，不经过自助注册链路）。 */
+export interface AdminUserDraft {
+  username: string
+  email: string
+  phone: string
+  password: string
+  displayName: string
+  role: string
+  userGroup: string
+  isPromoter: boolean
+}
+
+/** 编辑用户草稿（目录字段；密码 / 邮箱改密改邮箱走自助链路，不在此表单）。 */
+export interface AdminUserUpdateDraft {
+  displayName: string
+  role: string
+  status: string
+  userGroup: string
+  isPromoter: boolean
+}
+
+/** 联邦绑定展示项（用户详情抽屉）。 */
+export interface AdminUserIdentityBinding {
+  provider: string
+  subject: string
+  providerUsername: string
+  avatarUrl: string
+}
+
+/** 用户详情投影（概览 + 联邦绑定；不含账本 / 存储内部字段）。 */
+export interface AdminUserDetailView {
+  userId: string
+  username: string
+  email: string
+  displayName: string
+  role: string
+  status: string
+  userGroup: string
+  isPromoter: boolean
+  emailVerified: boolean
+  phone: string
+  createdAt: string
+  lastLoginAt: string
+  identities: AdminUserIdentityBinding[]
+}
+
+/** 批量停用回执：成功停用与被跳过（自身 / 已停用等）的用户 id。 */
+export interface AdminBulkDisableResult {
+  disabled: string[]
+  skipped: string[]
+}
+
+/** 公告写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface AnnouncementWriteInput {
+  title: string
+  content: string
+  imageResourceId: string
+  level: string
+  pinned: boolean
+}
+
+/** 横幅标题分段写表单（admin 域；分段样式字段后置，见 lane 报告 D5）。 */
+export interface BannerTitleRunWrite {
+  text: string
+}
+
+/** 横幅写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface BannerWriteInput {
+  title: string
+  titleRuns: BannerTitleRunWrite[]
+  noticeType: string
+  link: string
+  status: string
+  sortOrder: number
+  startsAt: string | null
+  endsAt: string | null
 }
 
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'

@@ -1,7 +1,15 @@
 import type { JSX } from 'react'
-import { ArrowUp, Camera, Sparkles } from 'lucide-react'
+import {
+  ArrowUp,
+  Camera,
+  ChevronDown,
+  FileText,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { FieldDeclaration } from '../model/field-declarations'
+import { descriptorFor } from '../model/registry'
 import type { FieldValue, NodeType } from '../model/types'
 import { NodePanelSettingsPopover } from './node-panel-settings-popover'
 
@@ -14,8 +22,10 @@ import { NodePanelSettingsPopover } from './node-panel-settings-popover'
  *
  * 1. 模型胶囊（`Sparkles`）：disabled 占位——真实候选目录归 generation/model-catalog，未接，
  *    缺口原因收进 `title`，不再像旧实现那样占两行正文（D-B02）；
- * 2. 相机按钮：disabled 占位，同样挂 catalog 缺口 `title`；
- * 3. `NodePanelSettingsPopover`：**本批唯一真正可交互的控件**——声明派生的 setting/params
+ * 2. 媒体节点：相机按钮（disabled 占位，挂 catalog 缺口 `title`）；
+ *    文本节点（`editableContent`）：老文本 composer 的「文本」占位标签 + 份数 1 占位 +
+ *    最右智能引用（`SlidersHorizontal`）占位；全部 disabled，不写未声明的 schema 字段；
+ * 3. `NodePanelSettingsPopover`：**媒体节点唯一真正可交互的控件**——声明派生的 setting/params
  *    字段在额外浮层里由 `NodeFieldForm` 编辑（老 `canvas-settings-popover` 形态）；
  * 4. 提交圆钮（`ArrowUp`）：disabled 占位——生成提交归 generation / task 服务，未接；
  *    不显示具体积分数（billing 未接），credits 与缺口说明放进 `title`（D-B01）。
@@ -32,6 +42,7 @@ export function NodePanelFooter(props: {
 }): JSX.Element | null {
   const t = useT()
   if (!props.generatable) return null
+  const composerText = descriptorFor(props.nodeType)?.editableContent === true
 
   return (
     <footer className="mt-1 flex shrink-0 items-center gap-1 pt-2">
@@ -40,30 +51,81 @@ export function NodePanelFooter(props: {
         data-footer-model
         disabled
         title={t('canvas.nodePanel.gap.catalog')}
-        className="flex h-8 min-w-[148px] max-w-[220px] flex-1 items-center gap-1 rounded-[var(--r-md)] bg-line-subtle px-2 text-caption text-fg"
+        className={
+          composerText
+            ? 'flex h-8 w-[196px] min-w-0 shrink items-center gap-1 rounded-[var(--r-md)] bg-line-subtle px-2 text-caption text-fg'
+            : 'flex h-8 min-w-[148px] max-w-[220px] flex-1 items-center gap-1 rounded-[var(--r-md)] bg-line-subtle px-2 text-caption text-fg'
+        }
       >
         <Sparkles size={12} aria-hidden className="shrink-0" />
         <span className="min-w-0 truncate">{t('canvas.nodePanel.model')}</span>
+        {composerText ? (
+          <ChevronDown size={12} aria-hidden className="ml-auto shrink-0 text-muted" />
+        ) : null}
       </button>
 
-      <button
-        type="button"
-        data-footer-camera
-        disabled
-        aria-label={t('canvas.nodePanel.gap.catalog')}
-        title={t('canvas.nodePanel.gap.catalog')}
-        className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--r-md)] bg-line-subtle text-fg"
-      >
-        <Camera size={14} aria-hidden />
-      </button>
+      {composerText ? (
+        <>
+          <div
+            role="group"
+            data-footer-text-mode
+            aria-label={t('canvas.nodePanel.text.mode')}
+            className="inline-flex h-8 shrink-0 items-center rounded-[var(--r-md)] bg-line-subtle p-0.5"
+          >
+            <button
+              type="button"
+              disabled
+              aria-pressed="true"
+              title={t('canvas.nodePanel.gap.generation')}
+              className="inline-flex h-7 items-center justify-center gap-1 rounded-[6px] bg-node px-2 text-label font-medium text-fg"
+            >
+              <FileText size={12} aria-hidden />
+              {t('canvas.nodePanel.text.modeText')}
+            </button>
+          </div>
+          <button
+            type="button"
+            data-footer-count
+            disabled
+            aria-label={t('canvas.nodePanel.text.count')}
+            title={t('canvas.nodePanel.gap.generation')}
+            className="flex h-8 w-14 shrink-0 items-center justify-center rounded-[var(--r-md)] bg-line-subtle text-caption tabular-nums text-fg"
+          >
+            1
+          </button>
+          <button
+            type="button"
+            data-footer-reference-tools
+            disabled
+            aria-label={t('canvas.nodePanel.text.referenceTools')}
+            title={t('canvas.nodePanel.gap.tools')}
+            className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--r-md)] bg-line-subtle text-fg"
+          >
+            <SlidersHorizontal size={14} aria-hidden />
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            data-footer-camera
+            disabled
+            aria-label={t('canvas.nodePanel.gap.catalog')}
+            title={t('canvas.nodePanel.gap.catalog')}
+            className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--r-md)] bg-line-subtle text-fg"
+          >
+            <Camera size={14} aria-hidden />
+          </button>
 
-      <NodePanelSettingsPopover
-        nodeId={props.nodeId}
-        nodeType={props.nodeType}
-        fields={props.fields}
-        panelWidth={props.panelWidth}
-        onCommitField={props.onCommitField}
-      />
+          <NodePanelSettingsPopover
+            nodeId={props.nodeId}
+            nodeType={props.nodeType}
+            fields={props.fields}
+            panelWidth={props.panelWidth}
+            onCommitField={props.onCommitField}
+          />
+        </>
+      )}
 
       <button
         type="button"

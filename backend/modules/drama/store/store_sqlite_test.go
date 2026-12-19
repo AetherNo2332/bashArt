@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/drama/api"
 
@@ -28,7 +29,11 @@ func newDramaStore(t *testing.T) (*S, time.Time) {
 	}
 	now := time.Date(2026, 12, 17, 2, 0, 0, 0, time.UTC)
 	seq := 0
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite, Now: func() time.Time { return now },
+	wrapped, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Deps{DB: wrapped, Now: func() time.Time { return now },
 		NewID: func() (string, error) { seq++; return "auto-" + itoa(seq), nil }})
 	if err != nil {
 		t.Fatal(err)

@@ -1,7 +1,7 @@
 // Package store is the SQL persistence adapter of modules/drama. It owns the
-// drama_* tables only and follows the repository store template: the local
-// sqlDB/sqlTx adapter, tx.DB.Atomic for multi-statement writes, and portable
-// `?` placeholders rebound through foundation/sqltext.
+// drama_* tables only: the neutral tx.DB handle carries the frozen dialect,
+// statements use portable `?` placeholders, and Exec/Query rebind once inside
+// the foundation adapter.
 package store
 
 import (
@@ -10,36 +10,25 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/modules/drama/api"
 )
 
-// Dialect aliases the pure foundation vocabulary.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
-)
-
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
-	Now     func() time.Time
-	NewID   func() (string, error)
+	DB    tx.DB
+	Now   func() time.Time
+	NewID func() (string, error)
 }
 
 // S is the drama SQL store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
-	now     func() time.Time
-	newID   func() (string, error)
+	db    tx.DB
+	now   func() time.Time
+	newID func() (string, error)
 }
 
 // New validates store dependencies.
@@ -50,17 +39,8 @@ func New(deps Deps) (*S, error) {
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, errors.New("drama/store: Now and NewID are required")
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, errors.New("drama/store: dialect must be postgres or sqlite")
-	}
-	return &S{db: deps.DB, dialect: dialect, now: deps.Now, newID: deps.NewID}, nil
+	return &S{db: deps.DB, now: deps.Now, newID: deps.NewID}, nil
 }
-
-func (s *S) sql(statement string) string { return sqltext.Rebind(statement, string(s.dialect)) }
 
 type queryer interface {
 	Query(ctx context.Context, statement string, args ...any) (tx.Rows, error)
@@ -81,13 +61,10 @@ func oneRow(ctx context.Context, q queryer, statement string, scan func(tx.Rows)
 	return scan(rows)
 }
 
-func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+func stamp(t time.Time) string { return sqldb.TimeText(t) }
 
 func parseStamp(raw string) (time.Time, error) {
-	if strings.TrimSpace(raw) == "" {
-		return time.Time{}, nil
-	}
-	return time.Parse(time.RFC3339Nano, raw)
+	return sqldb.ParseTimeText(raw)
 }
 
 func notFound(err error) error {
@@ -99,9 +76,9 @@ func notFound(err error) error {
 
 func (s *S) Work(ctx context.Context, workID string) (api.Work, error) {
 	var w api.Work
-	err := oneRow(ctx, s.db, s.sql(`SELECT id, owner_user_id, project_id, title, aspect_ratio, language, mode,
+	err := oneRow(ctx, s.db, `SELECT id, owner_user_id, project_id, title, aspect_ratio, language, mode,
  concurrency, prompt_max_chars, status, phase, revision, created_at, updated_at
-FROM drama_works WHERE id = ?`), func(rows tx.Rows) error {
+FROM drama_works WHERE id = ?`, func(rows tx.Rows) error {
 		var concurrency, revision int
 		var created, updated string
 		if err := rows.Scan(&w.ID, &w.OwnerUserID, &w.ProjectID, &w.Settings.Title, &w.Settings.AspectRatio,
@@ -125,10 +102,10 @@ FROM drama_works WHERE id = ?`), func(rows tx.Rows) error {
 }
 
 func (s *S) CreateWork(ctx context.Context, w api.Work) error {
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO drama_works
+	_, err := s.db.Exec(ctx, `INSERT INTO drama_works
  (id, owner_user_id, project_id, title, aspect_ratio, language, mode, concurrency, prompt_max_chars,
   status, phase, revision, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), w.ID, w.OwnerUserID, w.ProjectID, w.Settings.Title,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, w.ID, w.OwnerUserID, w.ProjectID, w.Settings.Title,
 		w.Settings.AspectRatio, w.Settings.Language, w.Settings.Mode, w.Settings.Concurrency,
 		w.Settings.PromptMaxChars, w.Status, w.Phase, w.Revision, stamp(w.CreatedAt), stamp(w.UpdatedAt))
 	if err != nil {
@@ -138,7 +115,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), w.ID, w.OwnerUserID, w.Proj
 }
 
 func (s *S) ListWorks(ctx context.Context, ownerUserID string) ([]api.Work, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id FROM drama_works WHERE owner_user_id = ? ORDER BY created_at ASC, id ASC`), ownerUserID)
+	rows, err := s.db.Query(ctx, `SELECT id FROM drama_works WHERE owner_user_id = ? ORDER BY created_at ASC, id ASC`, ownerUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -168,9 +145,9 @@ func (s *S) ListWorks(ctx context.Context, ownerUserID string) ([]api.Work, erro
 }
 
 func (s *S) SaveWork(ctx context.Context, w api.Work, expectedRevision int) error {
-	res, err := s.db.Exec(ctx, s.sql(`UPDATE drama_works SET
+	res, err := s.db.Exec(ctx, `UPDATE drama_works SET
  project_id=?, title=?, aspect_ratio=?, language=?, mode=?, concurrency=?, prompt_max_chars=?,
- status=?, phase=?, revision=?, updated_at=? WHERE id = ? AND revision = ?`),
+ status=?, phase=?, revision=?, updated_at=? WHERE id = ? AND revision = ?`,
 		w.ProjectID, w.Settings.Title, w.Settings.AspectRatio, w.Settings.Language, w.Settings.Mode,
 		w.Settings.Concurrency, w.Settings.PromptMaxChars, w.Status, w.Phase, w.Revision,
 		stamp(w.UpdatedAt), w.ID, expectedRevision)
@@ -185,15 +162,15 @@ func (s *S) SaveWork(ctx context.Context, w api.Work, expectedRevision int) erro
 
 func (s *S) ReplaceChapters(ctx context.Context, workID string, chapters []api.Chapter) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		if _, err := txn.Exec(ctx, s.sql(`DELETE FROM drama_episode_chapters WHERE work_id = ?`), workID); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM drama_episode_chapters WHERE work_id = ?`, workID); err != nil {
 			return err
 		}
-		if _, err := txn.Exec(ctx, s.sql(`DELETE FROM drama_chapters WHERE work_id = ?`), workID); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM drama_chapters WHERE work_id = ?`, workID); err != nil {
 			return err
 		}
 		for _, ch := range chapters {
-			if _, err := txn.Exec(ctx, s.sql(`INSERT INTO drama_chapters (id, work_id, idx, title, content, char_count, created_at)
- VALUES (?, ?, ?, ?, ?, ?, ?)`), ch.ID, workID, ch.Index, ch.Title, ch.Content, ch.CharCount, stamp(ch.CreatedAt)); err != nil {
+			if _, err := txn.Exec(ctx, `INSERT INTO drama_chapters (id, work_id, idx, title, content, char_count, created_at)
+ VALUES (?, ?, ?, ?, ?, ?, ?)`, ch.ID, workID, ch.Index, ch.Title, ch.Content, ch.CharCount, stamp(ch.CreatedAt)); err != nil {
 				return err
 			}
 		}
@@ -213,8 +190,8 @@ func scanChapter(rows tx.Rows) (api.Chapter, error) {
 }
 
 func (s *S) Chapters(ctx context.Context, workID string) ([]api.Chapter, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, work_id, idx, title, content, char_count, created_at
-FROM drama_chapters WHERE work_id = ? ORDER BY idx ASC`), workID)
+	rows, err := s.db.Query(ctx, `SELECT id, work_id, idx, title, content, char_count, created_at
+FROM drama_chapters WHERE work_id = ? ORDER BY idx ASC`, workID)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +234,7 @@ const episodeColumns = `id, work_id, idx, title, chapter_indexes_json, char_coun
  confirmed_fingerprint, confirmed_at, prompt_fingerprint, revision, created_at, updated_at`
 
 func (s *S) Episodes(ctx context.Context, workID string) ([]api.Episode, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT `+episodeColumns+` FROM drama_episodes WHERE work_id = ? ORDER BY idx ASC`), workID)
+	rows, err := s.db.Query(ctx, `SELECT `+episodeColumns+` FROM drama_episodes WHERE work_id = ? ORDER BY idx ASC`, workID)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +252,7 @@ func (s *S) Episodes(ctx context.Context, workID string) ([]api.Episode, error) 
 
 func (s *S) Episode(ctx context.Context, episodeID string) (api.Episode, error) {
 	var e api.Episode
-	err := oneRow(ctx, s.db, s.sql(`SELECT `+episodeColumns+` FROM drama_episodes WHERE id = ?`), func(rows tx.Rows) error {
+	err := oneRow(ctx, s.db, `SELECT `+episodeColumns+` FROM drama_episodes WHERE id = ?`, func(rows tx.Rows) error {
 		var err error
 		e, err = scanEpisode(rows)
 		return err
@@ -293,17 +270,17 @@ func (s *S) CreateEpisodes(ctx context.Context, workID string, episodes []api.Ep
 			if err != nil {
 				return err
 			}
-			if _, err := txn.Exec(ctx, s.sql(`INSERT INTO drama_episodes
+			if _, err := txn.Exec(ctx, `INSERT INTO drama_episodes
  (id, work_id, idx, title, chapter_indexes_json, char_count, stage, status, confirmed_fingerprint,
   confirmed_at, prompt_fingerprint, revision, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), e.ID, workID, e.Index, e.Title, string(indexesJSON), e.CharCount,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, e.ID, workID, e.Index, e.Title, string(indexesJSON), e.CharCount,
 				e.Stage, e.Status, e.ConfirmedFingerprint, stamp(e.ConfirmedAt), e.PromptFingerprint, e.Revision,
 				stamp(e.CreatedAt), stamp(e.UpdatedAt)); err != nil {
 				return err
 			}
 			for _, idx := range e.ChapterIndexes {
-				res, err := txn.Exec(ctx, s.sql(`INSERT INTO drama_episode_chapters (episode_id, work_id, chapter_id, chapter_idx)
- SELECT ?, ?, id, idx FROM drama_chapters WHERE work_id = ? AND idx = ?`), e.ID, workID, workID, idx)
+				res, err := txn.Exec(ctx, `INSERT INTO drama_episode_chapters (episode_id, work_id, chapter_id, chapter_idx)
+ SELECT ?, ?, id, idx FROM drama_chapters WHERE work_id = ? AND idx = ?`, e.ID, workID, workID, idx)
 				if err != nil {
 					return err
 				}
@@ -317,9 +294,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), e.ID, workID, e.Index, e.Ti
 }
 
 func (s *S) SaveEpisode(ctx context.Context, e api.Episode, expectedRevision int) error {
-	res, err := s.db.Exec(ctx, s.sql(`UPDATE drama_episodes SET
+	res, err := s.db.Exec(ctx, `UPDATE drama_episodes SET
  title=?, chapter_indexes_json=?, char_count=?, stage=?, status=?, confirmed_fingerprint=?, confirmed_at=?,
- prompt_fingerprint=?, revision=?, updated_at=? WHERE id = ? AND revision = ?`),
+ prompt_fingerprint=?, revision=?, updated_at=? WHERE id = ? AND revision = ?`,
 		e.Title, mustJSON(e.ChapterIndexes), e.CharCount, e.Stage, e.Status, e.ConfirmedFingerprint, stamp(e.ConfirmedAt),
 		e.PromptFingerprint, e.Revision, stamp(e.UpdatedAt), e.ID, expectedRevision)
 	if err != nil {
@@ -338,55 +315,5 @@ func mustJSON(v any) string {
 	}
 	return string(b)
 }
-
-// ---- sql adapter (local template) ----
-
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-var (
-	_ tx.Tx = (*sqlTx)(nil)
-	_ tx.DB = (*sqlDB)(nil)
-)
 
 var _ api.Store = (*S)(nil)

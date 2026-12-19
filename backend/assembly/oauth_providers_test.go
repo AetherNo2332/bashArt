@@ -25,6 +25,8 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	identitystore "bashart/backend/capability/identity/store"
 	"bashart/backend/foundation/outbound"
+	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -232,15 +234,23 @@ type oauthTestKV struct{}
 func (oauthTestKV) Exists(context.Context, string) (bool, error)                    { return false, nil }
 func (oauthTestKV) Increment(context.Context, string, time.Duration) (int64, error) { return 1, nil }
 func (oauthTestKV) Remember(context.Context, string, time.Duration) (bool, error)   { return true, nil }
-func (oauthTestKV) TryAcquire(context.Context, string, time.Duration) (func() error, bool, error) {
-	return func() error { return nil }, true, nil
-}
 
 type oauthTestMail struct{}
 
 func (oauthTestMail) Deliver(context.Context, identityapi.Delivery) error { return nil }
 func (oauthTestMail) EmailAllowed(context.Context, string) (bool, error)  { return true, nil }
-func (oauthTestMail) PurgeLogs(context.Context, time.Time) (int64, error) { return 0, nil }
+
+// oauthTestPolicy 是测试用注册策略源：投影一组保守默认事实，不读配置。
+type oauthTestPolicy struct{}
+
+func (oauthTestPolicy) RegistrationPolicy(context.Context) (identityapi.RegistrationPolicy, error) {
+	return identityapi.RegistrationPolicy{LoginMode: "modal"}, nil
+}
+
+// oauthTestAudit 是测试用审计台账写入器：不持久化，仅满足必填依赖。
+type oauthTestAudit struct{}
+
+func (oauthTestAudit) Append(context.Context, auditmodel.Entry) error { return nil }
 
 // TestOAuthProviders_OIDCFlowSendsConfiguredClientSecret is the composition-level
 // round trip for I-1: env JSON -> assembly.OAuthProviders -> real identity.New
@@ -271,9 +281,12 @@ func TestOAuthProviders_OIDCFlowSendsConfiguredClientSecret(t *testing.T) {
 	if err := migrations.ApplyDialect(ctx, db, "sqlite"); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	st, err := identitystore.New(identitystore.Deps{
-		DB:      identitystore.WrapSQL(db),
-		Dialect: identitystore.SQLite,
+		DB: handle,
 	})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)
@@ -309,6 +322,7 @@ func TestOAuthProviders_OIDCFlowSendsConfiguredClientSecret(t *testing.T) {
 	module, err := identity.New(identityapi.Deps{
 		Directory: st, Registrar: st, Sessions: st, Identities: st, Codes: st, States: st,
 		KV: oauthTestKV{}, Mail: oauthTestMail{},
+		Policy: oauthTestPolicy{}, Audit: oauthTestAudit{}, Admin: st,
 		Now:              func() time.Time { return now },
 		NewID:            func() (string, error) { nextID++; return fmt.Sprintf("00000000-0000-7000-8000-%012d", nextID), nil },
 		Fetch:            fetch,

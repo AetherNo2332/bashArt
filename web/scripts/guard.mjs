@@ -76,6 +76,10 @@
  *  G36 文字叠透明度：同框出现字号类 + 文字色 + 基础 opacity（0.25–0.75）即红（整层压淡可读文字）。
  *  G37 禁轮询：生产代码禁 `setInterval` / `refetchInterval` / 自递归 `setTimeout`——任务与进度变化
  *      消费 eventbus / SSE 订阅，不靠定时拉取；纯本地 UI 时钟走显式 roster（写明"为什么不是轮询"）。
+ *  G38 色彩级联：`styles.css` 中未分层的元素基础规则（`button` / `input` / `*` 等）声明
+ *      color / background / font / outline / border / opacity / box-shadow 即红——它们会压过
+ *      `@layer utilities` 的 `text-*` / `bg-*` 工具类，按钮前景色退化成继承色与底色撞色；
+ *      基础重置统一放 `@layer base`。
  *
  * advisory（观测，不判红；存量清零后逐项升硬判）：
  *  G20  端口文件落点：端口声明出现在 `model/ports.ts` 之外（如 `api/ports.ts`）→ 列出文件/行。
@@ -100,7 +104,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { auditStyles, undeclaredTokenRefs, undeclaredRuntimeVars, RUNTIME_STYLE_VARS } from './design-tokens.mjs'
-import { buildVisibilityPalette, checkVisibility } from './visibility-guard.mjs'
+import { buildVisibilityPalette, checkBaseCascade, checkVisibility } from './visibility-guard.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const webRoot = resolve(here, '..')
@@ -439,6 +443,10 @@ if (existsSync(stylesFile)) {
   declaredTokens = audit.declared
   for (const name of RUNTIME_STYLE_VARS) declaredTokens.add(name)
   visibilityPalette = buildVisibilityPalette(stylesSource)
+  // G38 色彩级联：未分层的基础元素 color/background 规则会压过 Tailwind 工具类，导致按钮前景色变继承色。
+  for (const problem of checkBaseCascade(stylesSource)) {
+    report(stylesFile, problem.line, problem.rule, problem.message)
+  }
 } else {
   report(stylesFile, 0, 'G11', 'styles.css 不存在：设计系统 token 唯一真源缺失')
 }

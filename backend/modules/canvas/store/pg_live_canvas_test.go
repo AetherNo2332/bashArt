@@ -17,6 +17,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/canvas/api"
 )
@@ -58,7 +59,11 @@ func TestPG_Live_CanvasStore(t *testing.T) {
 	}
 	t.Logf("PG_LIVE_CANVAS_OK postgres=%q migrations=%d", version, migrated)
 
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: Postgres})
+	d, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Deps{DB: d})
 	if err != nil {
 		t.Fatal(err)
 	}

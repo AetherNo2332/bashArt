@@ -19,6 +19,7 @@ import (
 
 	taskapi "bashart/backend/capability/task/api"
 	taskstore "bashart/backend/capability/task/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 	workbenchapi "bashart/backend/modules/workbench/api"
@@ -70,12 +71,15 @@ func TestPG_Live_S2BStores(t *testing.T) {
 
 	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
 	newID := slice2ASeqIDs()
-	taskDB := taskstore.WrapSQL(db)
-	taskStore, err := taskstore.New(taskstore.Deps{DB: taskDB, Dialect: taskstore.Postgres, Now: func() time.Time { return now }, NewID: newID})
+	taskDB, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
+	taskStore, err := taskstore.New(taskstore.Deps{DB: taskDB, Now: func() time.Time { return now }, NewID: newID})
 	if err != nil {
 		t.Fatalf("new task store: %v", err)
 	}
-	wbStore, err := workbenchstore.New(workbenchstore.Deps{DB: workbenchstore.WrapSQL(db), Dialect: workbenchstore.Postgres, Now: func() time.Time { return now }, NewID: newID})
+	wbStore, err := workbenchstore.New(workbenchstore.Deps{DB: taskDB, Now: func() time.Time { return now }, NewID: newID})
 	if err != nil {
 		t.Fatalf("new workbench store: %v", err)
 	}

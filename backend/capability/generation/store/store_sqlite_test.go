@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/generation/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -25,7 +26,11 @@ func TestStore_ProfileCacheRoundTripAndUniqueVersion(t *testing.T) {
 	if err := migrations.Apply(ctx, db); err != nil {
 		t.Fatalf("migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	wrapped, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Deps{DB: wrapped})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,12 +64,5 @@ func TestStore_ProfileCacheRoundTripAndUniqueVersion(t *testing.T) {
 	got, _ = s.Get(ctx, "video", 1)
 	if got.SpecJSON != `{"operations":["reference_to_video"]}` {
 		t.Fatalf("replay did not update projection: %+v", got)
-	}
-}
-
-func TestStore_RebindsPostgresPlaceholders(t *testing.T) {
-	s, _ := New(Deps{DB: WrapSQL(&sql.DB{}), Dialect: Postgres})
-	if got := s.rebind("a=? b=?"); got != "a=$1 b=$2" {
-		t.Fatalf("rebind = %q", got)
 	}
 }

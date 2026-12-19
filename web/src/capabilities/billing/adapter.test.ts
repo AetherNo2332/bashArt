@@ -1,0 +1,331 @@
+import { describe, expect, test } from 'bun:test'
+import type { FetchLike } from '@/foundation/http'
+import { createBillingAdapter, type BillingAdapter } from './adapter'
+import type { BillingError, BillingErrorCode } from './contracts'
+
+interface Call {
+  input: string
+  init: RequestInit
+}
+
+function fakeFetch(handler: (input: string, init: RequestInit) => Response) {
+  const calls: Call[] = []
+  const fetchImpl = (async (input: string, init: RequestInit) => {
+    calls.push({ input, init })
+    return handler(input, init)
+  }) as unknown as FetchLike
+  return { fetchImpl, calls }
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function makeAdapter(fetchImpl: FetchLike, baseUrl = ''): BillingAdapter {
+  return createBillingAdapter({ baseUrl, fetchImpl })
+}
+
+describe('capabilities/billing adapter', () => {
+  test('adminLedger 编码筛选 / 分页参数并解码 PascalCase 流水页', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        Entries: [
+          {
+            ID: 'e1',
+            UserID: 'u1',
+            EntryType: 'admin_grant',
+            AmountMicrocredits: 500,
+            AvailableAfterMicrocredits: 500,
+            ReservedAfterMicrocredits: 0,
+            AvailableDeltaMicrocredits: 500,
+            ReservedDeltaMicrocredits: 0,
+            ReferenceKey: 'admin_grant:e1',
+            OrderID: '',
+            ActorUserID: 'admin-1',
+            Memo: 'top up',
+            CreatedAt: '2026-12-18T00:00:00Z',
+          },
+        ],
+        Total: 1,
+        Page: 2,
+        PageSize: 10,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const page = await adapter.adminLedger({
+      user_id: 'u1',
+      entry_type: 'income',
+      from: '2026-12-01',
+      to: '2026-12-18',
+      page: 2,
+      page_size: 10,
+    })
+
+    expect(page.Total).toBe(1)
+    expect(page.Page).toBe(2)
+    expect(page.PageSize).toBe(10)
+    expect(page.Entries?.[0]?.ID).toBe('e1')
+    expect(calls[0]?.input).toBe(
+      '/billing/admin/ledger?user_id=u1&entry_type=income&from=2026-12-01&to=2026-12-18&page=2&page_size=10',
+    )
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('redeemBatches 打 /billing/admin/redeem-batches 并解码批次页', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        Batches: [
+          { ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 1, Status: 'active', Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z', Codes: null },
+        ],
+        Total: 1,
+        Page: 1,
+        PageSize: 5,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const page = await adapter.redeemBatches({ status: 'active', page: 1, page_size: 5 })
+
+    expect(page.Batches?.[0]?.ID).toBe('b1')
+    expect(page.Total).toBe(1)
+    expect(calls[0]?.input).toBe('/billing/admin/redeem-batches?status=active&page=1&page_size=5')
+  })
+
+  test('redeemCodes 携带 batchId 路径段与 status 筛选', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        Codes: [
+          { ID: 'c1', BatchID: 'b1', Code: 'abc', AmountMicrocredits: 500, Status: 'unredeemed', RedeemedBy: '', RedeemedAt: '', CreatedAt: '2026-12-18T00:00:00Z' },
+        ],
+        Total: 1,
+        Page: 1,
+        PageSize: 5,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const page = await adapter.redeemCodes('b1', { status: 'unredeemed', page: 1, page_size: 5 })
+
+    expect(page.Codes?.[0]?.ID).toBe('c1')
+    expect(calls[0]?.input).toBe('/billing/admin/redeem-batches/b1/codes?status=unredeemed&page=1&page_size=5')
+  })
+
+  test('listOrders 编码订单筛选并解码订单页', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        Orders: [
+          { ID: 'o1', UserID: 'u1', Capability: 'text', Status: 'settled', BillingMode: 'token',
+            ReservedMicrocredits: 1000, ActualMicrocredits: 800, RefundedMicrocredits: 0,
+            ProviderReqID: '', IdempotencyKey: 'idem-1', UncertainReason: '',
+            CreatedAt: '2026-12-18T00:00:00Z', UpdatedAt: '2026-12-18T00:01:00Z' },
+        ],
+        Total: 1, Page: 1, PageSize: 10,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const page = await adapter.listOrders({ status: 'settled', keyword: 'o1' })
+    expect(page.Orders?.[0]?.ID).toBe('o1')
+    expect(calls[0]?.input).toBe('/billing/admin/orders?status=settled&keyword=o1')
+  })
+
+  test('getRedeemCode 解包 {code} 信封', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        code: { ID: 'c1', BatchID: 'b1', Code: 'abc', AmountMicrocredits: 500, Status: 'unredeemed',
+          Disabled: false, RedeemedBy: '', RedeemedAt: '', DisabledAt: '', DisabledBy: '',
+          CreatedAt: '2026-12-18T00:00:00Z' },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const code = await adapter.getRedeemCode('c1')
+    expect(code.ID).toBe('c1')
+    expect(calls[0]?.input).toBe('/billing/admin/redeem-codes/c1')
+  })
+
+  test('disableBatch POST 备注并解包 {batch} 信封', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        batch: { ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 0, Status: 'active',
+          Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z',
+          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', Codes: null },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const batch = await adapter.disableBatch('b1', 'revoke')
+    expect(batch.Disabled).toBe(true)
+    expect(calls[0]?.input).toBe('/billing/admin/redeem-batches/b1/disable')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ note: 'revoke' }))
+  })
+
+  test('disableCode POST 备注并解包 {code} 信封', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        code: { ID: 'c1', BatchID: 'b1', Code: 'abc', AmountMicrocredits: 500, Status: 'unredeemed',
+          Disabled: true, RedeemedBy: '', RedeemedAt: '', DisabledAt: '2026-12-18T01:00:00Z',
+          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z' },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const code = await adapter.disableCode('c1', 'revoke')
+    expect(code.Disabled).toBe(true)
+    expect(calls[0]?.input).toBe('/billing/admin/redeem-codes/c1/disable')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ note: 'revoke' }))
+  })
+
+  test('resolveBatch POST 条目并回传逐条结果汇总', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        Outcomes: [
+          { OrderID: 'o1', Action: 'settle', Status: 'settled', AmountMicrocredits: 800, Message: '' },
+          { OrderID: 'o2', Action: 'refund', Status: 'failed', AmountMicrocredits: 0, Message: 'illegal transition' },
+        ],
+        Settled: 1, Refunded: 0, Failed: 1, Skipped: 0,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const result = await adapter.resolveBatch([
+      { order_id: 'o1', action: 'settle', amount_microcredits: 800 },
+      { order_id: 'o2', action: 'refund', amount_microcredits: 0 },
+    ])
+    expect(result.Settled).toBe(1)
+    expect(result.Failed).toBe(1)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({ items: [
+        { order_id: 'o1', action: 'settle', amount_microcredits: 800 },
+        { order_id: 'o2', action: 'refund', amount_microcredits: 0 },
+      ] }),
+    )
+  })
+
+  test('account 解包 {account} 信封，映射本人余额快照', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        account: {
+          UserID: 'u1',
+          AvailableMicrocredits: 2_000_000,
+          ReservedMicrocredits: 500_000,
+          Version: 3,
+        },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const account = await adapter.account()
+    expect(account.UserID).toBe('u1')
+    expect(account.AvailableMicrocredits).toBe(2_000_000)
+    expect(account.ReservedMicrocredits).toBe(500_000)
+    expect(account.Version).toBe(3)
+    expect(calls[0]?.input).toBe('/billing/account')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('ledger 编码 limit/offset 并解码小写 {entries,total} 信封', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        entries: [
+          {
+            ID: 'e1',
+            UserID: 'u1',
+            EntryType: 'income',
+            AmountMicrocredits: 1_000_000,
+            AvailableAfterMicrocredits: 2_000_000,
+            ReservedAfterMicrocredits: 0,
+            AvailableDeltaMicrocredits: 1_000_000,
+            ReservedDeltaMicrocredits: 0,
+            ReferenceKey: 'redeem:e1',
+            OrderID: '',
+            ActorUserID: 'u1',
+            Memo: 'top up',
+            CreatedAt: '2026-12-18T00:00:00Z',
+          },
+        ],
+        total: 1,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const page = await adapter.ledger({ entry_type: 'income', limit: 20, offset: 0 })
+    expect(page.total).toBe(1)
+    expect(page.entries?.[0]?.ID).toBe('e1')
+    expect(calls[0]?.input).toBe('/billing/ledger?entry_type=income&limit=20&offset=0')
+  })
+
+  test('AbortSignal 透传；baseUrl 拼接端点', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { Entries: [], Total: 0, Page: 0, PageSize: 0 }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    await adapter.adminLedger({}, controller.signal)
+    expect(calls[0]?.input).toBe('/api/billing/admin/ledger')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('错误 code → 分类 kind 映射，保留 status 与原始 code', async () => {
+    const cases: Array<[number, string, BillingErrorCode]> = [
+      [400, 'billing.invalid_request', 'invalid'],
+      [403, 'billing.forbidden', 'forbidden'],
+      [404, 'billing.route', 'route'],
+      [405, 'billing.method', 'method'],
+      [409, 'billing.illegal_transition', 'conflict'],
+      [429, 'billing.limit_exceeded', 'too_many_requests'],
+      [402, 'billing.insufficient_credits', 'payment_required'],
+      [503, 'billing.unavailable', 'unavailable'],
+    ]
+    for (const [status, code, kind] of cases) {
+      const { fetchImpl } = fakeFetch(() => jsonResponse(status, { code, message: 'm' }))
+      const adapter = makeAdapter(fetchImpl)
+      await expect(adapter.adminLedger()).rejects.toMatchObject({
+        kind,
+        status,
+        code,
+      } satisfies Partial<BillingError>)
+    }
+  })
+
+  test('未知错误码归 unknown，原始 code 保留', async () => {
+    const { fetchImpl } = fakeFetch(() => jsonResponse(500, { code: 'billing.error', message: 'boom' }))
+    const adapter = makeAdapter(fetchImpl)
+    await expect(adapter.redeemBatches()).rejects.toMatchObject({
+      kind: 'unknown',
+      status: 500,
+      code: 'billing.error',
+    })
+  })
+
+  test('abort 与网络失败分别保留语义', async () => {
+    const aborted = fakeFetch(() => {
+      throw new DOMException('aborted', 'AbortError')
+    })
+    const abortedAdapter = makeAdapter(aborted.fetchImpl)
+    await expect(abortedAdapter.adminLedger()).rejects.toMatchObject({
+      kind: 'aborted',
+      status: 0,
+      code: '',
+    })
+
+    const offline = fakeFetch(() => {
+      throw new Error('network down')
+    })
+    const offlineAdapter = makeAdapter(offline.fetchImpl)
+    await expect(offlineAdapter.adminLedger()).rejects.toMatchObject({
+      kind: 'network',
+      status: 0,
+      code: '',
+    })
+  })
+})

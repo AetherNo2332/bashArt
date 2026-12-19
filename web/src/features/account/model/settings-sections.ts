@@ -9,6 +9,7 @@ import type { AccountFeatureFlags } from './types'
 
 export const SETTING_SECTION_IDS = [
   'profile',
+  'wallet',
   'preferences',
   'models',
   'prompts',
@@ -31,7 +32,7 @@ export interface SectionGroup {
 }
 
 export const SECTION_GROUPS: readonly SectionGroup[] = [
-  { id: 'general', sections: ['profile', 'preferences'] },
+  { id: 'general', sections: ['profile', 'wallet', 'preferences'] },
   { id: 'creation', sections: ['models', 'prompts', 'agent-memory'] },
   { id: 'integrations', sections: ['channels', 'runninghub', 'storage', 'ark-assets'] },
   { id: 'support', sections: ['feedbacks', 'diagnostics'] },

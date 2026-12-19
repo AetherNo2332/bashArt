@@ -65,25 +65,19 @@ func (f *fakeDB) Query(_ context.Context, statement string, args ...any) (Rows, 
 // this store's own writes remain single statements.
 func (f *fakeDB) Atomic(_ context.Context, fn func(tx.Tx) error) error { return fn(f) }
 
-func TestNew_ValidatesPortAndDialect(t *testing.T) {
+func TestNew_ValidatesPort(t *testing.T) {
 	if _, err := New(Deps{}); !errors.Is(err, ErrMissingDB) {
 		t.Fatalf("nil DB accepted: %v", err)
 	}
-	if _, err := New(Deps{DB: &fakeDB{}, Dialect: "oracle"}); err == nil {
-		t.Fatal("unknown dialect accepted")
-	}
 	s, err := New(Deps{DB: &fakeDB{}})
-	if err != nil || s.dialect != Postgres {
-		t.Fatalf("default dialect = %v, %v", s.dialect, err)
-	}
-	if WrapSQL(nil) == nil {
-		t.Fatal("WrapSQL returned nil")
+	if err != nil || s == nil {
+		t.Fatalf("store = %v, %v", s, err)
 	}
 }
 
-func TestInsert_UsesReboundSQLAndAllColumns(t *testing.T) {
+func TestInsert_UsesPortableSQLAndAllColumns(t *testing.T) {
 	db := &fakeDB{}
-	s, err := New(Deps{DB: db, Dialect: Postgres})
+	s, err := New(Deps{DB: db})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +94,12 @@ func TestInsert_UsesReboundSQLAndAllColumns(t *testing.T) {
 	if len(db.execs) != 1 {
 		t.Fatalf("execs = %d", len(db.execs))
 	}
-	if !strings.Contains(db.execs[0], "$11") || strings.Contains(db.execs[0], "?") {
-		t.Fatalf("statement not rebound: %s", db.execs[0])
+	statement := db.execs[0]
+	if strings.Contains(statement, "$") || !strings.Contains(statement, "?") {
+		t.Fatalf("statement should keep portable '?': %s", statement)
+	}
+	if got := strings.Count(statement, "?"); got != 11 {
+		t.Fatalf("placeholder count = %d, want 11: %s", got, statement)
 	}
 	args := db.execArgs[0]
 	if len(args) != 11 {
@@ -139,7 +137,7 @@ func TestPage_ReturnsEntriesAndTotal(t *testing.T) {
 			}}, nil
 		},
 	}}
-	s, _ := New(Deps{DB: db, Dialect: SQLite})
+	s, _ := New(Deps{DB: db})
 	entries, total, err := s.Page(context.Background(), api.Filter{ActorUserID: "admin", Limit: 10})
 	if err != nil {
 		t.Fatalf("page: %v", err)

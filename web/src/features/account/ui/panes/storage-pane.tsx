@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { FieldRow } from '../controls/field-row'
-import { Notice } from '../controls/notice'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Notice } from '@/shared/ui/notice'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -78,7 +78,7 @@ export function StoragePane(_props: PaneProps) {
           {t('account.storage.save')}
         </Button>
       </div>
-      <Notice tone="warning">{t('account.storage.unavailable')}</Notice>
+      <Notice radius="lg" tone="warning">{t('account.storage.unavailable')}</Notice>
     </SettingsCard>
   )
 }

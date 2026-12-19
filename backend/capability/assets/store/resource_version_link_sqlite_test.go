@@ -16,7 +16,7 @@ import (
 // missing resource is ErrNotFound rather than an empty version.
 func TestSQLite_AssetVersionByResourceIsOwnerScoped(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	at := sqliteBaseTime()
 	rawExec(t, s, `INSERT INTO assets (id, owner_user_id, folder_id, name, kind, status, created_at, updated_at)
 VALUES (?, ?, '', ?, 'video', 'active', ?, ?)`,

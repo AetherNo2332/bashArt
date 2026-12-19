@@ -21,7 +21,6 @@ interface SettingsColumnProps {
   setDraft: (patch: Partial<DramaDraft>) => void
   setModel: (id: string | null) => void
   onSubmit: () => void
-  onSaveDraft: () => void
 }
 
 /** 右栏：制作配置 + 报价预估 + 提交 / 存草稿操作。 */
@@ -36,7 +35,6 @@ export function SettingsColumn({
   setDraft,
   setModel,
   onSubmit,
-  onSaveDraft,
 }: SettingsColumnProps) {
   const t = useT()
   const hasIssue = (issue: DraftIssue) => issues.includes(issue)
@@ -163,9 +161,6 @@ export function SettingsColumn({
         </Button>
         <Button variant="outline" disabled={!canCreate} onClick={onSubmit}>
           {t('drama.create.action.autoStart')}
-        </Button>
-        <Button variant="ghost" disabled={unavailable} onClick={onSaveDraft}>
-          {t('drama.create.action.saveDraft')}
         </Button>
         {!canCreate ? (
           <p className="text-caption text-muted">{t('drama.create.action.disabledHint')}</p>

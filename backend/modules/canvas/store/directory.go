@@ -18,7 +18,7 @@ func (s *S) List(ctx context.Context, ownerScope string) ([]api.CanvasSummary, e
 	if ownerScope == "" {
 		return nil, ErrEmptyOwnerScope
 	}
-	rows, err := s.db.Query(ctx, s.bind(canvasListSQL), ownerScope)
+	rows, err := s.db.Query(ctx, canvasListSQL, ownerScope)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func (s *S) Create(ctx context.Context, ownerScope, canvasID, title, now string)
 	if ownerScope == "" {
 		return api.CanvasSummary{}, ErrEmptyOwnerScope
 	}
-	if _, err := s.db.Exec(ctx, s.bind(canvasInsertSQL), ownerScope, canvasID, title, now, now); err != nil {
+	if _, err := s.db.Exec(ctx, canvasInsertSQL, ownerScope, canvasID, title, now, now); err != nil {
 		return api.CanvasSummary{}, err
 	}
 	return api.CanvasSummary{ID: canvasID, Title: title, NodeCount: 0, CreatedAt: now, UpdatedAt: now}, nil
@@ -69,7 +69,7 @@ func (s *S) Rename(ctx context.Context, ownerScope, canvasID, title, now string)
 	}
 	var summary api.CanvasSummary
 	err := s.db.Atomic(ctx, func(q tx.Tx) error {
-		affected, err := q.Exec(ctx, s.bind(canvasRenameSQL), title, now, ownerScope, canvasID)
+		affected, err := q.Exec(ctx, canvasRenameSQL, title, now, ownerScope, canvasID)
 		if err != nil {
 			return err
 		}
@@ -93,7 +93,7 @@ func (s *S) Delete(ctx context.Context, ownerScope, canvasID, now string) error 
 	if ownerScope == "" {
 		return ErrEmptyOwnerScope
 	}
-	affected, err := s.db.Exec(ctx, s.bind(canvasDeleteSQL), now, now, ownerScope, canvasID)
+	affected, err := s.db.Exec(ctx, canvasDeleteSQL, now, now, ownerScope, canvasID)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (s *S) Delete(ctx context.Context, ownerScope, canvasID, now string) error 
 }
 
 func readCanvasSummaryTx(ctx context.Context, s *S, q tx.Tx, ownerScope, canvasID string, out *api.CanvasSummary) error {
-	rows, err := q.Query(ctx, s.bind(canvasSummarySQL), ownerScope, canvasID)
+	rows, err := q.Query(ctx, canvasSummarySQL, ownerScope, canvasID)
 	if err != nil {
 		return err
 	}

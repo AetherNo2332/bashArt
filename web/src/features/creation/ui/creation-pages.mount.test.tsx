@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import type { ComponentType } from 'react'
 import { Window } from 'happy-dom'
+import { createUnavailableCreationPorts } from '../api/unavailable-ports'
+import type { CreationSessionApi } from '../hooks/use-creation-session'
+import type { CreationPorts } from '../model/ports'
 
 /**
  * creation 页面外壳挂载回归：未接入回退端口下，首页 / 会话页 / 欢迎页
@@ -19,6 +22,7 @@ scope.HTMLElement = win.HTMLElement
 scope.HTMLDivElement = win.HTMLDivElement
 scope.HTMLFormElement = win.HTMLFormElement
 scope.HTMLInputElement = win.HTMLInputElement
+scope.HTMLTextAreaElement = win.HTMLTextAreaElement
 scope.HTMLButtonElement = win.HTMLButtonElement
 scope.Element = win.Element
 scope.Node = win.Node
@@ -77,5 +81,206 @@ describe('creation 页面外壳（未接入回退）', () => {
     expect(host.querySelector('a[href="/create"]')).not.toBeNull()
     expect(host.querySelector('[role="group"]')).not.toBeNull()
     host.remove()
+  })
+})
+
+/** 端口可用、提交回执可计数的窄测端口；仅测试内使用，不进生产链路。 */
+function gateTestPorts(submitGeneration: CreationPorts['submitGeneration']): CreationPorts {
+  return {
+    ...createUnavailableCreationPorts(),
+    available: true,
+    submitGeneration,
+  }
+}
+
+interface SessionHandle {
+  session: () => CreationSessionApi
+  setDraft: (text: string) => Promise<void>
+  submit: () => Promise<boolean>
+  /** 不经 act 包装地触发 submit，便于在 gate 挂起时检查“ resolve 前不调端口”。 */
+  submitRaw: () => Promise<boolean>
+  cleanup: () => Promise<void>
+}
+
+async function mountSession(
+  ports: CreationPorts,
+  onRequireAuth?: () => boolean | Promise<boolean>,
+): Promise<SessionHandle> {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { initI18n } = await import('@/i18n')
+  const { useCreationSession } = await import('../hooks/use-creation-session')
+  await initI18n()
+
+  const host = win.document.createElement('div')
+  win.document.body.appendChild(host)
+  const root = createRoot(host as unknown as HTMLDivElement)
+  let current!: CreationSessionApi
+  function Harness() {
+    current = useCreationSession(ports, onRequireAuth)
+    return null
+  }
+  await act(async () => {
+    root.render(createElement(Harness))
+  })
+
+  return {
+    session: () => current,
+    async setDraft(text) {
+      await act(async () => {
+        current.setDraft(text)
+      })
+    },
+    async submit() {
+      let result = false
+      await act(async () => {
+        result = await current.submit()
+      })
+      return result
+    },
+    submitRaw: () => current.submit(),
+    async cleanup() {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    },
+  }
+}
+
+describe('creation 游客起草发送门禁', () => {
+  test('gate 返回 false：不调用 submitGeneration，也不追加假消息', async () => {
+    let calls = 0
+    const ports = gateTestPorts(() => {
+      calls += 1
+      return Promise.resolve({ taskId: 'task-should-not-happen' })
+    })
+    const handle = await mountSession(ports, () => false)
+    try {
+      await handle.setDraft('  起草一段提示词  ')
+      expect(await handle.submit()).toBe(false)
+      expect(calls).toBe(0)
+      expect(handle.session().messages).toHaveLength(0)
+      expect(handle.session().busy).toBe(false)
+    } finally {
+      await handle.cleanup()
+    }
+  })
+
+  test('gate 返回 true：继续走到端口提交，且不伪造消息', async () => {
+    const prompts: string[] = []
+    let calls = 0
+    const ports = gateTestPorts((request) => {
+      calls += 1
+      prompts.push(request.prompt)
+      return Promise.resolve({ taskId: 'task-1' })
+    })
+    const handle = await mountSession(ports, () => true)
+    try {
+      await handle.setDraft('  起草一段提示词  ')
+      expect(await handle.submit()).toBe(true)
+      expect(calls).toBe(1)
+      expect(prompts).toEqual(['起草一段提示词'])
+      expect(handle.session().messages).toHaveLength(0)
+    } finally {
+      await handle.cleanup()
+    }
+  })
+
+  test('未注入 gate：默认视为已登录，独立 mount 场景行为不变', async () => {
+    let calls = 0
+    const ports = gateTestPorts(() => {
+      calls += 1
+      return Promise.resolve({ taskId: 'task-2' })
+    })
+    const handle = await mountSession(ports)
+    try {
+      await handle.setDraft('draft')
+      expect(await handle.submit()).toBe(true)
+      expect(calls).toBe(1)
+    } finally {
+      await handle.cleanup()
+    }
+  })
+
+  test('异步 gate：resolve 前不调端口，resolve 后 true 继续 / false 中止', async () => {
+    const { act } = await import('react')
+    for (const gateResult of [true, false]) {
+      let calls = 0
+      let resolveGate!: (value: boolean) => void
+      const gatePromise = new Promise<boolean>((resolve) => {
+        resolveGate = resolve
+      })
+      const ports = gateTestPorts(() => {
+        calls += 1
+        return Promise.resolve({ taskId: 'async-task' })
+      })
+      const handle = await mountSession(ports, () => gatePromise)
+      try {
+        await handle.setDraft('异步草稿')
+        // gate 仍 pending：submit 挂起，不触碰提交端口，也不伪造消息。
+        const waiting = handle.submitRaw()
+        await Promise.resolve()
+        expect(calls).toBe(0)
+        expect(handle.session().messages).toHaveLength(0)
+
+        let result = false
+        await act(async () => {
+          resolveGate(gateResult)
+          result = await waiting
+        })
+        expect(result).toBe(gateResult)
+        expect(calls).toBe(gateResult ? 1 : 0)
+        expect(handle.session().messages).toHaveLength(0)
+      } finally {
+        await handle.cleanup()
+      }
+    }
+  })
+
+  test('两处发送按钮 disabled 只由草稿决定：非空草稿 + 端口不可用仍可点', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { initI18n } = await import('@/i18n')
+    const { HomePage } = await import('./home-page')
+    const { CreatePage } = await import('./create-page')
+    await initI18n()
+
+    const sendLabels = ['生成', '发送', 'Generate', 'Send', 'creation.action.send', 'creation.composer.send']
+    for (const Page of [HomePage, CreatePage]) {
+      const host = win.document.createElement('div')
+      win.document.body.appendChild(host)
+      const root = createRoot(host as unknown as HTMLDivElement)
+      try {
+        await act(async () => {
+          root.render(createElement(Page))
+        })
+        const textarea = host.querySelector('textarea') as HTMLTextAreaElement | null
+        expect(textarea).not.toBeNull()
+        const findSend = () =>
+          Array.from(host.querySelectorAll('button')).find((button) =>
+            sendLabels.includes((button.textContent ?? '').trim()),
+          ) as HTMLButtonElement | undefined
+
+        const initial = findSend()
+        expect(initial).not.toBeUndefined()
+        expect(initial?.disabled).toBe(true)
+
+        const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+        await act(async () => {
+          setter.call(textarea!, 'draft text')
+          textarea!.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+        })
+
+        const unlocked = findSend()
+        expect(unlocked).not.toBeUndefined()
+        expect(unlocked?.disabled).toBe(false)
+      } finally {
+        await act(async () => {
+          root.unmount()
+        })
+        host.remove()
+      }
+    }
   })
 })

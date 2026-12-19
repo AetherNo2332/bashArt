@@ -13,12 +13,12 @@ package http
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 
 	"bashart/backend/capability/assets/api"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/httpx"
 )
 
 // Quota is the narrow port the guard needs (satisfied by api.QuotaChecker).
@@ -94,9 +94,7 @@ func isExempt(method string) bool {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message})
+	httpx.WriteError(w, status, code, message)
 }
 
 // WriteClassified maps a classified capability error to a status. Exported for
@@ -123,8 +121,5 @@ func WriteClassified(w http.ResponseWriter, err error) {
 // assetCode keeps the stable code of a classified error and falls back to the
 // capability's own code when the error is only a wrapped sentinel.
 func assetCode(err error, fallback string) string {
-	if code := errclass.Code(err); code != "" {
-		return code
-	}
-	return fallback
+	return httpx.ClassifiedCode(err, fallback)
 }

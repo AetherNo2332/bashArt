@@ -1,0 +1,39 @@
+/**
+ * policysettings 能力包客户端端口（按能力轴拆分，不打包依赖袋）。
+ *
+ * - 一条能力轴一个接口；消费方只注入自己需要的端口；
+ * - 端口参数 / 返回值只收本包自有类型（`contracts.ts`），不引用 features / app /
+ *   其它能力包类型；
+ * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
+ */
+
+import type { PolicySetting, PolicySettingStored } from './contracts'
+
+/**
+ * 管理面轴：后台读写系统设置（`/admin/settings`）。
+ *
+ * 缺省语义（与后端 `Store.Get` 一致）：key 尚无行是“数据缺失”而不是失败——
+ * `get` 在 404 / `policysettings.missing` 时解析为 `null`；其余失败抛分类化
+ * `PolicySettingsError`，不用 boolean / 含糊 null 掩盖。
+ */
+export interface PolicySettingsAdminPort {
+  /** 读取一条设置；未设置（404 / missing）返回 `null`。 */
+  get(key: string, signal?: AbortSignal): Promise<PolicySetting | null>
+
+  /**
+   * 写入一条设置；`rawJSONValue` 为原始 JSON 值，`expectedRevision` 为读到的乐观
+   * 并发令牌（缺省表示不校验）。成功返回存储后的 key 与新 revision。
+   */
+  set(
+    key: string,
+    rawJSONValue: unknown,
+    expectedRevision?: number,
+    signal?: AbortSignal,
+  ): Promise<PolicySettingStored>
+}
+
+/** 公开匿名读轴：欢迎页门禁（`/public/welcome`）。 */
+export interface PolicySettingsPublicPort {
+  /** 欢迎页是否启用；不可用 / 缺行按未启用（fail-closed）处理。 */
+  welcomeEnabled(signal?: AbortSignal): Promise<boolean>
+}

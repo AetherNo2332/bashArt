@@ -1,33 +1,118 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Switch } from '@/shared/ui/switch'
-import { FieldRow } from '../controls/field-row'
-import { Notice } from '../controls/notice'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Notice } from '@/shared/ui/notice'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
+type BusyKind = 'none' | 'emailCode' | 'email' | 'password' | 'avatar' | 'rebind'
+
+interface NoticeState {
+  tone: 'info' | 'warning' | 'danger'
+  text: string
+}
+
 /**
  * 个人资料：头像 / 改邮箱 / 改密码 / 通知 / 第三方重绑定。
- * 写链路（identity 凭据 / 验证码）合同未对齐前，表单控件与提交一律 disabled，
- * 只渲染外壳、当前快照投影与缺口说明。
+ * 写链路经 `AccountPorts` 注入 identity 凭据 / 验证码 / 头像 / 联邦轴；未接通端口
+ * 由 fallback 返回不可用结果，面板不造本地假成功提交链路。
  */
-export function ProfilePane({ data }: PaneProps) {
+export function ProfilePane({ ports, data }: PaneProps) {
   const t = useT()
   const profile = data.profile
   const prefs = data.preferences
 
+  const fileInputRef = useRef<HTMLInputElement>(null)
   const [email, setEmail] = useState('')
   const [emailCode, setEmailCode] = useState('')
+  const [emailPassword, setEmailPassword] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [busy, setBusy] = useState<BusyKind>('none')
+  const [notice, setNotice] = useState<NoticeState | null>(null)
 
   const initial = (profile?.displayName ?? profile?.email ?? '?').trim().charAt(0).toUpperCase()
 
+  const setBusySafe = (kind: BusyKind) => setBusy(kind)
+
+  async function sendEmailCode() {
+    if (!email.trim() || !emailPassword) return
+    setBusySafe('emailCode')
+    const result = await ports.requestEmailCode(email.trim(), emailPassword)
+    setBusySafe('none')
+    if (result.ok) {
+      setNotice({ tone: 'info', text: t('account.profile.emailCodeSent') })
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('account.profile.actionFailed') })
+    }
+  }
+
+  async function submitEmail() {
+    if (!email.trim() || !emailCode.trim() || !emailPassword) return
+    setBusySafe('email')
+    const result = await ports.changeEmail(email.trim(), emailCode.trim(), emailPassword)
+    setBusySafe('none')
+    if (result.ok) {
+      setNotice({ tone: 'info', text: t('account.profile.actionDone') })
+      setEmailCode('')
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('account.profile.actionFailed') })
+    }
+  }
+
+  async function submitPassword() {
+    if (!currentPassword || !newPassword) return
+    if (newPassword !== confirmPassword) {
+      setNotice({ tone: 'danger', text: t('account.profile.passwordMismatch') })
+      return
+    }
+    setBusySafe('password')
+    const result = await ports.changePassword(currentPassword, newPassword)
+    setBusySafe('none')
+    if (result.ok) {
+      setNotice({ tone: 'info', text: t('account.profile.actionDone') })
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('account.profile.actionFailed') })
+    }
+  }
+
+  async function uploadAvatar(file: File | undefined) {
+    if (!file) return
+    setBusySafe('avatar')
+    const buffer = await file.arrayBuffer()
+    const updated = await ports.updateAvatar(new Uint8Array(buffer))
+    setBusySafe('none')
+    setNotice(
+      updated
+        ? { tone: 'info', text: t('account.profile.avatarUploaded') }
+        : { tone: 'danger', text: t('account.profile.actionFailed') },
+    )
+  }
+
+  async function rebind() {
+    const provider = profile?.oauthProvider
+    if (!provider) return
+    setBusySafe('rebind')
+    const result = await ports.beginOAuthRebind(provider)
+    setBusySafe('none')
+    if (result.ok) {
+      setNotice({ tone: 'info', text: t('account.profile.oauthRebindStarted') })
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('account.profile.actionFailed') })
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
+      {notice ? <Notice radius="lg" tone={notice.tone}>{notice.text}</Notice> : null}
+
       <SettingsCard title={t('account.profile.title')} description={t('account.profile.description')}>
         <div className="flex items-center gap-4">
           <div
@@ -37,7 +122,19 @@ export function ProfilePane({ data }: PaneProps) {
             {initial}
           </div>
           <div className="flex flex-col gap-1.5">
-            <Button variant="outline" size="sm" disabled>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png"
+              className="hidden"
+              onChange={(event) => void uploadAvatar(event.target.files?.[0])}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy === 'avatar'}
+              onClick={() => fileInputRef.current?.click()}
+            >
               {t('account.profile.avatarUpload')}
             </Button>
             <p className="text-caption text-muted">{t('account.profile.avatarHint')}</p>
@@ -55,7 +152,6 @@ export function ProfilePane({ data }: PaneProps) {
           <Input
             id="account-email"
             value={email}
-            disabled
             placeholder={profile?.email ?? ''}
             onChange={(event) => setEmail(event.target.value)}
           />
@@ -65,7 +161,6 @@ export function ProfilePane({ data }: PaneProps) {
             <Input
               id="account-email-code"
               value={emailCode}
-              disabled
               onChange={(event) => setEmailCode(event.target.value)}
             />
           </FieldRow>
@@ -73,14 +168,26 @@ export function ProfilePane({ data }: PaneProps) {
             <Input
               id="account-email-password"
               type="password"
-              value={currentPassword}
-              disabled
-              onChange={(event) => setCurrentPassword(event.target.value)}
+              value={emailPassword}
+              onChange={(event) => setEmailPassword(event.target.value)}
             />
           </FieldRow>
         </div>
-        <div className="flex justify-end">
-          <Button variant="default" size="sm" disabled>
+        <div className="flex justify-end gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy === 'emailCode'}
+            onClick={() => void sendEmailCode()}
+          >
+            {t('account.profile.emailCodeSend')}
+          </Button>
+          <Button
+            variant="default"
+            size="sm"
+            disabled={busy === 'email'}
+            onClick={() => void submitEmail()}
+          >
             {t('account.profile.changeEmail')}
           </Button>
         </div>
@@ -93,7 +200,6 @@ export function ProfilePane({ data }: PaneProps) {
               id="account-current-password"
               type="password"
               value={currentPassword}
-              disabled
               onChange={(event) => setCurrentPassword(event.target.value)}
             />
           </FieldRow>
@@ -102,7 +208,6 @@ export function ProfilePane({ data }: PaneProps) {
               id="account-new-password"
               type="password"
               value={newPassword}
-              disabled
               onChange={(event) => setNewPassword(event.target.value)}
             />
           </FieldRow>
@@ -111,13 +216,17 @@ export function ProfilePane({ data }: PaneProps) {
               id="account-confirm-password"
               type="password"
               value={confirmPassword}
-              disabled
               onChange={(event) => setConfirmPassword(event.target.value)}
             />
           </FieldRow>
         </div>
         <div className="flex justify-end">
-          <Button variant="default" size="sm" disabled>
+          <Button
+            variant="default"
+            size="sm"
+            disabled={busy === 'password'}
+            onClick={() => void submitPassword()}
+          >
             {t('account.profile.changePassword')}
           </Button>
         </div>
@@ -148,11 +257,16 @@ export function ProfilePane({ data }: PaneProps) {
               {profile?.oauthProvider ?? t('account.profile.oauthNone')}
             </span>
           </div>
-          <Button variant="outline" size="sm" disabled>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!profile?.oauthProvider || busy === 'rebind'}
+            onClick={() => void rebind()}
+          >
             {t('account.profile.rebind')}
           </Button>
         </div>
-        <Notice tone="warning">{t('account.profile.unavailable')}</Notice>
+        <Notice radius="lg" tone="warning">{t('account.profile.oauthRebindNote')}</Notice>
       </SettingsCard>
     </div>
   )

@@ -1,0 +1,62 @@
+/**
+ * billing 能力包客户端端口（按能力轴拆分，不打包依赖袋）。
+ *
+ * - 一条能力轴一个接口；消费方只注入自己需要的端口；
+ * - 端口参数 / 返回值只收本包自有类型（`contracts.ts`），不引用 features / app /
+ *   其它能力包类型；
+ * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
+ *
+ * 本包只暴露管理员读轴：跨用户账本流水、兑换码批次、单批次兑换码明细；
+ * 账本写入 / 兑换 / 人工调账属后端写轴，不在前端能力包内复刻。
+ */
+
+import type {
+  LedgerPage,
+  LedgerQuery,
+  OrderPage,
+  OrderQuery,
+  RedeemBatch,
+  RedeemBatchPage,
+  RedeemBatchQuery,
+  RedeemCode,
+  RedeemCodePage,
+  RedeemCodeQuery,
+  ResolveBatchResult,
+  ResolveItem,
+  SelfLedgerPage,
+  SelfLedgerQuery,
+  WalletAccount,
+} from './contracts'
+
+/** 管理员读轴：分页查看跨用户账本流水、兑换码批次与批次内兑换码（非管理员 403）。 */
+export interface BillingAdminReadPort {
+  adminLedger(query?: LedgerQuery, signal?: AbortSignal): Promise<LedgerPage>
+  redeemBatches(query?: RedeemBatchQuery, signal?: AbortSignal): Promise<RedeemBatchPage>
+  redeemCodes(
+    batchId: string,
+    query?: RedeemCodeQuery,
+    signal?: AbortSignal,
+  ): Promise<RedeemCodePage>
+}
+
+/** 管理员账单订单读轴：订单列表与单码明细。 */
+export interface BillingAdminOrderReadPort {
+  listOrders(query?: OrderQuery, signal?: AbortSignal): Promise<OrderPage>
+  getRedeemCode(codeId: string, signal?: AbortSignal): Promise<RedeemCode>
+}
+
+/**
+ * 管理员写轴：批次 / 单码禁用、批量核对。操作者身份由后端会话解析，前端只透传
+ * 备注与订单条目，不携带 actor 字段。
+ */
+export interface BillingAdminWritePort {
+  disableBatch(batchId: string, note?: string, signal?: AbortSignal): Promise<RedeemBatch>
+  disableCode(codeId: string, note?: string, signal?: AbortSignal): Promise<RedeemCode>
+  resolveBatch(items: ResolveItem[], signal?: AbortSignal): Promise<ResolveBatchResult>
+}
+
+/** 本人读轴：当前会话账户余额与本人账本流水（非管理员 403）。 */
+export interface BillingSelfReadPort {
+  account(signal?: AbortSignal): Promise<WalletAccount>
+  ledger(query?: SelfLedgerQuery, signal?: AbortSignal): Promise<SelfLedgerPage>
+}

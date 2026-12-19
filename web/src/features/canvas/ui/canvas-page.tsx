@@ -56,6 +56,7 @@ import { ConflictBar } from './conflict-bar'
 import { CanvasContextMenu } from './context-menu'
 import { FloatingNodePanel } from './floating-node-panel'
 import { PerfHud } from './perf-hud'
+import { TextNodeEditorModal } from './text-node-editor-modal'
 
 /** 空画布提示：自己订阅节点数，页面不因文档变化重渲染。 */
 function CanvasEmptyHint() {
@@ -108,6 +109,18 @@ export function CanvasPage(props: {
   const [panMode, setPanMode] = useState<'select' | 'hand'>('hand')
   const panel = useNodePanel()
   const panelNodeId = panel.panelNodeId
+  // 文本节点居中编辑弹窗：独立于 data-node-panel，双击文本节点打开（本地投影，不入库）。
+  const [textEditorNodeId, setTextEditorNodeId] = useState<string | null>(null)
+  const openTextEditor = useCallback(
+    (nodeId: string) => {
+      const node = useCanvasStore.getState().document.nodes[nodeId]
+      if (!node || descriptorFor(node.type)?.editableContent !== true) return
+      panel.close()
+      setTextEditorNodeId(nodeId)
+    },
+    [panel.close],
+  )
+  const closeTextEditor = useCallback(() => setTextEditorNodeId(null), [])
 
   // 节点标题栏阈值：只订阅布尔标量，缩放不跨阈值时页面零提交。
   const showHeaders = useViewportCommitted(
@@ -192,6 +205,7 @@ export function CanvasPage(props: {
     commands.deleteNodes(state.selection)
     selectionApi.clear()
     panel.close()
+    setTextEditorNodeId((current) => (current !== null && state.selection.includes(current) ? null : current))
   }, [commands.deleteNodes, panel.close, selectionApi])
 
   useCanvasKeyboard({
@@ -200,10 +214,14 @@ export function CanvasPage(props: {
       commands.deleteNodes(ids)
       selectionApi.clear()
     },
-    // Escape：先关浮层（右键菜单 → 浮动节点面板），都没有才清空选中。
+    // Escape：先关浮层（右键菜单 → 文本编辑弹窗 → 浮动节点面板），都没有才清空选中。
     onEscape: () => {
       if (contextMenu.target !== null) {
         contextMenu.close()
+        return
+      }
+      if (textEditorNodeId !== null) {
+        closeTextEditor()
         return
       }
       if (panelNodeId !== null) {
@@ -329,6 +347,7 @@ export function CanvasPage(props: {
     (nodeId: string) => {
       commands.deleteNodes([nodeId])
       panel.closeIfNode(nodeId)
+      setTextEditorNodeId((current) => (current === nodeId ? null : current))
     },
     [commands.deleteNodes, panel.closeIfNode],
   )
@@ -381,6 +400,7 @@ export function CanvasPage(props: {
               guideYRef={drag.guideYRef}
               onSelect={handleSelectNode}
               onOpenPanel={panel.open}
+              onOpenTextEditor={openTextEditor}
               onContextMenu={handleNodeContextMenu}
               onCommitField={handleCommitField}
               onDeleteNode={handleDeleteNode}
@@ -446,6 +466,14 @@ export function CanvasPage(props: {
               onClose={panel.close}
               onCommitField={handleCommitField}
               onClearField={handleClearField}
+            />
+          )}
+
+          {textEditorNodeId === null ? null : (
+            <TextNodeEditorModal
+              nodeId={textEditorNodeId}
+              onClose={closeTextEditor}
+              onCommitField={handleCommitField}
             />
           )}
 

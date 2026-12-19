@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/critique/api"
 	"bashart/backend/modules/critique/review"
@@ -141,7 +142,11 @@ func newHTTPCritiqueService(t *testing.T) (*Handler, *store.S, *httpSource, *htt
 		t.Fatalf("apply migrations: %v", err)
 	}
 	now := time.Date(2026, 12, 17, 4, 0, 0, 0, time.UTC)
-	st, err := store.New(store.Deps{DB: store.WrapSQL(db), Dialect: store.SQLite, Now: func() time.Time { return now }})
+	wrapped, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.New(store.Deps{DB: wrapped, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}

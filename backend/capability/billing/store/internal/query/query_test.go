@@ -2,99 +2,8 @@ package query
 
 import (
 	"math/big"
-	"strings"
 	"testing"
-	"time"
-
-	"bashart/backend/foundation/sqltext"
 )
-
-// Test-local string aliases of the shared dialect vocabulary: the production
-// constants live only in foundation/sqltext.
-const (
-	Postgres = string(sqltext.Postgres)
-	SQLite   = string(sqltext.SQLite)
-)
-
-// TestLockRow_IsDialectAware is the row-lock table: the two critical reads of
-// the store ("account and payment order, read then conditionally updated") get
-// SELECT ... FOR UPDATE on Postgres, with $n placeholders, and nothing but the
-// bare statement on SQLite. A row lock leaking into SQLite is a syntax error on
-// a real database, which is why it is pinned here as well as asserted by the
-// real-SQLite suite.
-func TestLockRow_IsDialectAware(t *testing.T) {
-	cases := []struct {
-		name      string
-		statement string
-		dialect   string
-		want      string
-		wantLock  bool
-	}{
-		{
-			name:      "account row lock on postgres",
-			statement: "SELECT user_id, available_microcredits, reserved_microcredits, version FROM credit_accounts WHERE user_id = ?",
-			dialect:   Postgres,
-			want:      "SELECT user_id, available_microcredits, reserved_microcredits, version FROM credit_accounts WHERE user_id = $1 FOR UPDATE",
-			wantLock:  true,
-		},
-		{
-			name:      "payment order row lock on postgres",
-			statement: "SELECT id, user_id, status FROM payment_orders WHERE id = ?",
-			dialect:   Postgres,
-			want:      "SELECT id, user_id, status FROM payment_orders WHERE id = $1 FOR UPDATE",
-			wantLock:  true,
-		},
-		{
-			name:      "placeholder order survives the lock on postgres",
-			statement: "SELECT 1 FROM t WHERE a = ? AND b = ?",
-			dialect:   Postgres,
-			want:      "SELECT 1 FROM t WHERE a = $1 AND b = $2 FOR UPDATE",
-			wantLock:  true,
-		},
-		{
-			name:      "account row lock on sqlite",
-			statement: "SELECT user_id, available_microcredits, reserved_microcredits, version FROM credit_accounts WHERE user_id = ?",
-			dialect:   SQLite,
-			want:      "SELECT user_id, available_microcredits, reserved_microcredits, version FROM credit_accounts WHERE user_id = ?",
-			wantLock:  false,
-		},
-		{
-			name:      "payment order row lock on sqlite",
-			statement: "SELECT id, user_id, status FROM payment_orders WHERE id = ?",
-			dialect:   SQLite,
-			want:      "SELECT id, user_id, status FROM payment_orders WHERE id = ?",
-			wantLock:  false,
-		},
-		{
-			name:      "no placeholder on sqlite",
-			statement: "SELECT 1",
-			dialect:   SQLite,
-			want:      "SELECT 1",
-			wantLock:  false,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := LockRow(tc.statement, tc.dialect)
-			if got != tc.want {
-				t.Fatalf("LockRow(%q, %q) = %q, want %q", tc.statement, tc.dialect, got, tc.want)
-			}
-			if locked := strings.Contains(got, LockClause); locked != tc.wantLock {
-				t.Fatalf("lock clause present = %v, want %v (%q)", locked, tc.wantLock, got)
-			}
-			switch tc.dialect {
-			case SQLite:
-				if strings.Contains(got, "FOR UPDATE") || strings.Contains(got, "$") {
-					t.Fatalf("sqlite statement carries a postgres artifact: %q", got)
-				}
-			case Postgres:
-				if strings.Contains(got, "?") {
-					t.Fatalf("postgres statement kept a portable placeholder: %q", got)
-				}
-			}
-		})
-	}
-}
 
 // TestMoney_RejectsAnAmountThatDoesNotFitBIGINT is the silent-truncation guard.
 func TestMoney_RejectsAnAmountThatDoesNotFitBIGINT(t *testing.T) {
@@ -107,45 +16,6 @@ func TestMoney_RejectsAnAmountThatDoesNotFitBIGINT(t *testing.T) {
 	}
 	if _, err := Money(*big.NewInt(-42)); err != nil {
 		t.Fatalf("negative rejected: %v", err)
-	}
-}
-
-// TestTime_RoundTrips keeps the TEXT timestamp codec exact.
-func TestTime_RoundTrips(t *testing.T) {
-	at := time.Date(2026, 12, 14, 12, 30, 45, 123456789, time.UTC)
-	encoded := Time(at)
-	decoded, err := ParseTime(encoded)
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	if !decoded.Equal(at) {
-		t.Fatalf("round trip = %v, want %v", decoded, at)
-	}
-	if Time(time.Time{}) != "" {
-		t.Fatal("zero time is not empty")
-	}
-	zero, err := ParseTime("")
-	if err != nil || !zero.IsZero() {
-		t.Fatalf("empty time = %v, %v", zero, err)
-	}
-	if _, err := ParseTime("not-a-time"); err == nil {
-		t.Fatal("garbage timestamp accepted")
-	}
-}
-
-// TestBool_IsDialectAware keeps SQLite and Postgres happy.
-func TestBool_IsDialectAware(t *testing.T) {
-	if got := Bool(true, "postgres"); got != "TRUE" {
-		t.Fatalf("postgres true = %v", got)
-	}
-	if got := Bool(false, "postgres"); got != "FALSE" {
-		t.Fatalf("postgres false = %v", got)
-	}
-	if got := Bool(true, "sqlite"); got != int64(1) {
-		t.Fatalf("sqlite true = %v", got)
-	}
-	if got := Bool(false, "sqlite"); got != int64(0) {
-		t.Fatalf("sqlite false = %v", got)
 	}
 }
 

@@ -12,10 +12,15 @@
  * 适配器按该现状解析，后端补 tag 后需同步映射。
  */
 
-import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
+import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
   AddRepresentationRequest,
   AddVersionRequest,
+  AdminDeleteResult,
+  AdminResourceFilter,
+  AdminResourcePage,
+  AdminStorageProbe,
+  AdminStorageStats,
   AssetsAsset,
   AssetsAssetFolder,
   AssetsAssetRepresentation,
@@ -37,6 +42,7 @@ import type {
   ReserveUploadRequest,
 } from './contracts'
 import type {
+  AssetAdminPort,
   AssetCatalogPort,
   AssetIngestPort,
   AssetProbePort,
@@ -50,18 +56,14 @@ export interface AssetsAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合五条轴端口；app 可按需取其中任一轴注入。 */
+/** 适配器聚合六条轴端口；app 可按需取其中任一轴注入。 */
 export interface AssetsAdapter
   extends AssetQuotaPort,
     AssetResourcePort,
     AssetIngestPort,
     AssetCatalogPort,
-    AssetProbePort {}
-
-function joinUrl(baseUrl: string, path: string): string {
-  const base = baseUrl.replace(/\/$/, '')
-  return `${base}${path}`
-}
+    AssetProbePort,
+    AssetAdminPort {}
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
 function readErrorBody(status: number, text: string): { code: string; message: string } {
@@ -176,9 +178,23 @@ function normalize(err: unknown): AssetsError {
 }
 
 function query(params: Record<string, string>): string {
-  const search = new URLSearchParams(params)
+  const search = new URLSearchParams(
+    Object.entries(params).filter(([, value]) => value !== ''),
+  )
   const encoded = search.toString()
   return encoded === '' ? '' : `?${encoded}`
+}
+
+/** 管理面筛选条件 → query 参数；缺省 / 空值不带入。 */
+function filterParams(filter?: AdminResourceFilter): Record<string, string> {
+  const params: Record<string, string> = {}
+  if (filter?.user_id) params.user_id = filter.user_id
+  if (filter?.keyword) params.keyword = filter.keyword
+  if (filter?.kind) params.kind = filter.kind
+  if (filter?.location) params.location = filter.location
+  if (filter?.page !== undefined) params.page = String(filter.page)
+  if (filter?.page_size !== undefined) params.page_size = String(filter.page_size)
+  return params
 }
 
 export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
@@ -343,6 +359,50 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
     probe(body, signal) {
       return postRaw<AssetsProbeInfo>('/assets/probe', body, 'probe', signal)
     },
+
+    async listResources(filter, signal) {
+      const q = query(filterParams(filter))
+      return getJson<AdminResourcePage>(`/assets/admin/resources${q}`, signal)
+    },
+
+    async storageStats(signal) {
+      const body = await getJson<{ stats: AdminStorageStats }>(
+        '/assets/admin/resources/stats',
+        signal,
+      )
+      return body.stats
+    },
+
+    async deleteResources(ids, signal) {
+      const body = await postJson<{ result: AdminDeleteResult }>(
+        '/assets/admin/resources/delete',
+        { resource_ids: ids },
+        signal,
+      )
+      return body.result
+    },
+
+    async testPlatformStorage(signal) {
+      const body = await postJson<{ probe: AdminStorageProbe }>(
+        '/assets/admin/storage/test',
+        {},
+        signal,
+      )
+      return body.probe
+    },
+
+    async readResourceFile(resourceId, signal) {
+      const response = await fetchImpl(
+        joinUrl(baseUrl, `/assets/admin/resources/${encodeURIComponent(resourceId)}/file`),
+        { credentials: 'include', signal },
+      )
+      if (!response.ok) {
+        const text = await response.text()
+        const { code, message } = readErrorBody(response.status, text)
+        throw classify(code, response.status, message)
+      }
+      return response.blob()
+    },
   }
 
   return wrap(adapter)
@@ -377,5 +437,10 @@ function wrap(adapter: AssetsAdapter): AssetsAdapter {
     addRepresentation: (versionId, req, signal) =>
       run(() => adapter.addRepresentation(versionId, req, signal)),
     probe: (body, signal) => run(() => adapter.probe(body, signal)),
+    listResources: (filter, signal) => run(() => adapter.listResources(filter, signal)),
+    storageStats: (signal) => run(() => adapter.storageStats(signal)),
+    deleteResources: (ids, signal) => run(() => adapter.deleteResources(ids, signal)),
+    testPlatformStorage: (signal) => run(() => adapter.testPlatformStorage(signal)),
+    readResourceFile: (resourceId, signal) => run(() => adapter.readResourceFile(resourceId, signal)),
   }
 }

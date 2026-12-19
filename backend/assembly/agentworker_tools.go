@@ -17,8 +17,8 @@ import (
 
 	"bashart/backend/capability/agentgateway"
 	"bashart/backend/capability/agentgateway/operations"
-	opsstore "bashart/backend/capability/agentgateway/operations/store"
 	identityapi "bashart/backend/capability/identity/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/toolapi"
 )
 
@@ -45,16 +45,11 @@ func NewAgentWorkerOperationJournal(db *sql.DB, dialect string, now func() time.
 	if db == nil {
 		return nil, errors.New("assembly: agent platform operation journal requires a database")
 	}
-	var d operations.Dialect
-	switch strings.ToLower(strings.TrimSpace(dialect)) {
-	case "", "postgres", "postgresql", "pgx":
-		d = operations.Postgres
-	case "sqlite", "sqlite3":
-		d = operations.SQLite
-	default:
-		return nil, fmt.Errorf("assembly: unsupported agent platform operation journal dialect %q", dialect)
+	handle, err := sqldb.Open(db, dialect)
+	if err != nil {
+		return nil, fmt.Errorf("assembly: unsupported agent platform operation journal dialect: %w", err)
 	}
-	return operations.New(operations.Deps{DB: opsstore.WrapSQL(db), Dialect: d, Now: now})
+	return operations.New(operations.Deps{DB: handle, Now: now})
 }
 
 type agentWorkerApprovalInput struct {

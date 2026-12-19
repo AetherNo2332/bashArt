@@ -71,14 +71,15 @@ describe('Button 外观档', () => {
     expect(buttons[2]?.className).toContain('active:bg-button-ghost-active-bg')
     expect(buttons[3]?.className).toContain('bg-danger-solid-hover')
     expect(buttons[3]?.className).toContain('h-[42px]')
-    // 老项目禁用：保留原按钮层级（主按钮墨底、次要实体键、幽灵字色）整体降透明度 0.42，不切灰底灰字。
+// 禁用：显式禁用底 + 可读 muted 字，不用整钮 opacity 压暗（G34）。
     for (const button of buttons) {
-      expect(button.className).toContain('disabled:opacity-[var(--bc-button-disabled-opacity)]')
+      expect(button.className).not.toContain('disabled:opacity-')
       expect(button.className).toContain('ease-out-soft')
     }
-    expect(buttons[0]?.className).toContain('disabled:bg-accent')
-    expect(buttons[0]?.className).toContain('disabled:text-accent-fg')
-    expect(buttons[2]?.className).toContain('disabled:text-button-ghost-fg')
+    expect(buttons[0]?.className).toContain('disabled:bg-control-surface-disabled')
+    expect(buttons[0]?.className).toContain('disabled:text-muted')
+expect(buttons[1]?.className).toContain('disabled:bg-button-secondary')
+    expect(buttons[2]?.className).toContain('disabled:text-muted')
     await view.cleanup()
   })
 })
@@ -113,6 +114,8 @@ describe('Input / Textarea / InputNumber 输入族', () => {
         defaultValue: 1,
         step: 2,
         max: 3,
+        increaseLabel: 'increase',
+        decreaseLabel: 'decrease',
         onChange: (next: number | null) => seen.push(next),
       }),
     )
@@ -183,6 +186,53 @@ describe('Switch / Segmented / Tag', () => {
     expect(tags[0]?.className).toContain('bg-tag')
     expect(tags[1]?.className).toContain('bg-success-soft')
     expect(tags[1]?.className).toContain('text-body')
+    await view.cleanup()
+  })
+})
+
+describe('Notice / EmptyState / FieldRow 收敛件', () => {
+  test('Notice 按 tone 命中 soft token，radius 档显式可配', async () => {
+    const { Notice } = await import('./notice')
+    const { createElement } = await import('react')
+    const view = await render(
+      createElement('div', null, [
+        createElement(Notice, { key: 'w', tone: 'warning', children: 'w' }),
+        createElement(Notice, { key: 'd', tone: 'danger', radius: 'lg', children: 'd' }),
+      ]),
+    )
+    const notes = view.container.querySelectorAll('[role="status"]')
+    expect(notes.length).toBe(2)
+    expect(notes[0]?.className).toContain('border-warning-soft')
+    expect(notes[0]?.className).toContain('rounded-md')
+    expect(notes[1]?.className).toContain('border-danger-soft')
+    expect(notes[1]?.className).toContain('rounded-lg')
+    await view.cleanup()
+  })
+
+  test('EmptyState 两档：muted 虚线弱提示，prominent 实线标题档', async () => {
+    const { EmptyState } = await import('./empty-state')
+    const { createElement } = await import('react')
+    const view = await render(
+      createElement('div', null, [
+        createElement(EmptyState, { key: 'm', title: 't', description: 'd' }),
+        createElement(EmptyState, { key: 'p', title: 't', variant: 'prominent' }),
+      ]),
+    )
+    const boxes = view.container.querySelectorAll('div.flex-col')
+    expect(boxes.length).toBe(2)
+    expect(boxes[0]?.className).toContain('border-dashed')
+    expect(boxes[0]?.querySelector('p.max-w-md')?.className).toContain('text-caption')
+    expect(boxes[1]?.className).toContain('border-line')
+    expect(boxes[1]?.querySelector('p')?.className).toContain('text-heading')
+    await view.cleanup()
+  })
+
+  test('FieldRow 渲染标签、控件与提示文案', async () => {
+    const { FieldRow } = await import('./field-row')
+    const { createElement } = await import('react')
+    const view = await render(createElement(FieldRow, { label: 'L', hint: 'H', children: 'child' }))
+    expect(view.container.querySelector('label')?.textContent).toBe('L')
+    expect(view.container.querySelector('p')?.textContent).toBe('H')
     await view.cleanup()
   })
 })

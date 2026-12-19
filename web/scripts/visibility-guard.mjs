@@ -280,3 +280,118 @@ export function checkVisibility(source, palette) {
   }
   return problems.sort((a, b) => a.line - b.line)
 }
+
+const BARE_UTILITY_TARGETS = new Set(['button', 'input', 'textarea', 'select', 'a', '*'])
+const CASCADE_SENSITIVE_DECL = /(?:^|;)\s*(color|background(?:-color)?|font(?:-size|-family)?|outline(?:-color)?|border(?:-color)?|opacity|box-shadow)\s*:/i
+
+/** 找到与 `openIndex` 处 `{` 匹配的 `}` 下标（忽略字符串/注释内的花括号）。 */
+function matchBrace(source, openIndex) {
+  let depth = 0
+  let quote = ''
+  for (let i = openIndex; i < source.length; i += 1) {
+    const ch = source[i]
+    if (quote) {
+      if (ch === '\\') i += 1
+      else if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return source.length - 1
+}
+
+function isBareUtilityTarget(selector) {
+  return selector
+    .split(',')
+    .some((part) => {
+      const last = part
+        .trim()
+        .split(/[\s>+~]+/)
+        .pop()
+        ?.replace(/::?[\w-]+(?:\([^)]*\))?/g, '')
+        .trim()
+      return last !== undefined && BARE_UTILITY_TARGETS.has(last)
+    })
+}
+
+/**
+ * G38 色彩级联守卫：styles.css 中未分层的元素基础规则（`button` / `input` / `*` 等）
+ * 若声明 color / background / font / outline / border / opacity / box-shadow，会压过
+ * `@layer utilities` 里的 `text-*` / `bg-*` 工具类——按钮前景色会退化成继承色，
+ * 与按钮底色撞在一起。基础重置必须放进 `@layer base`；`@utility` / `@keyframes` /
+ * `@theme` 与嵌套在 `@media` 里的元素规则同样检查。
+ * 返回 `Array<{ line: number, rule: 'G38', message: string }>`。
+ */
+export function checkBaseCascade(source) {
+  const problems = []
+  const lineOf = (index) => source.slice(0, index).split(/\r?\n/).length
+  const cleaned = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '))
+
+  const scan = (start, end) => {
+    let i = start
+    while (i < end) {
+      // 跳过空白与非规则字符
+      while (i < end && /[\s;]/.test(cleaned[i])) i += 1
+      if (i >= end) break
+      // 读取 selector / at-rule 头
+      const headerStart = i
+      let quote = ''
+      while (i < end) {
+        const ch = cleaned[i]
+        if (quote) {
+          if (ch === '\\') i += 1
+          else if (ch === quote) quote = ''
+          i += 1
+          continue
+        }
+        if (ch === '"' || ch === "'") {
+          quote = ch
+          i += 1
+          continue
+        }
+        if (ch === '{' || ch === ';' || ch === '}') break
+        i += 1
+      }
+      const header = cleaned.slice(headerStart, i).trim()
+      if (i >= end || cleaned[i] !== '{') {
+        i += 1
+        continue
+      }
+      const close = Math.min(matchBrace(cleaned, i), end)
+      if (header.startsWith('@layer')) {
+        // @layer base { ... } 是正确落点：整块放行。
+        i = close + 1
+        continue
+      }
+      if (header.startsWith('@')) {
+        // @media / @supports / @container 等继续向内扫描；@utility / @keyframes / @theme 是声明型块，跳过。
+        if (/^@(?:media|supports|container|document)\b/i.test(header)) scan(i + 1, close)
+        i = close + 1
+        continue
+      }
+      const body = cleaned.slice(i + 1, close)
+      if (isBareUtilityTarget(header)) {
+        const decl = body.match(CASCADE_SENSITIVE_DECL)
+        if (decl) {
+          problems.push({
+            line: lineOf(headerStart),
+            rule: 'G38',
+            message: `未分层的元素基础规则 \`${header}\` 声明了 ${decl[1]}，会压过 @layer utilities 的 text-*/bg-* 工具类（按钮前景色退化成继承色）；请移入 @layer base`,
+          })
+        }
+      }
+      i = close + 1
+    }
+  }
+
+  scan(0, cleaned.length)
+  return problems.sort((a, b) => a.line - b.line)
+}

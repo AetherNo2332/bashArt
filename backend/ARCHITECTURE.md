@@ -16,9 +16,9 @@ backend/
 │   │   ├── <sub>_test.go        必须有（守卫强制）
 │   │   ├── ports.go 等          只允许导出 const / Err sentinel
 │   │   └── internal/            算法与内脏；禁 database/sql、禁起 HTTP server
-│   ├── store/                   SQL 适配（tx.DB + 本 store 的 WrapSQL 适配器）+ 真实 SQLite 实库测试
-│   └── surface/http/            对外投影（可 import net/http、可 log）
-├── foundation/                  纯类型/协议
+│   ├── store/                   SQL 适配（Deps.DB tx.DB，由 assembly 注入 foundation/sqldb 句柄）+ 真实 SQLite 实库测试
+│   └── surface/http/            对外投影（可 import net/http、可 log；纯字节层走 foundation/httpx）
+├── foundation/                  纯类型/协议/执行面：tx、sqltext、sqldb、httpx、errclass、identity、outbound…
 ├── migrations/                  migrations.go（embed + Apply）+ 00001..00005 + ownership.txt
 └── scripts/arch/                G1–G8 守卫 + 自测 + check.ps1/check.sh + dag.txt
 ```
@@ -44,10 +44,10 @@ go test -race -count=1 ./...                               # 全量（含真实 
 | 守卫 | 判定（性质白名单对所有域硬性；数量阈值对所有域一律 `arch: observe`、不判红） |
 | --- | --- |
 | G1 `export-surface` | `api/`：**种类白名单硬判**（接口/DTO/常量/错误分类；禁导出函数〔contracttest 除外〕、禁 GORM/repository）；导出数量（参考值 ≤40 符号 / ≤12 interface）仅 advisory 观测。**不变量子包：统计根目录全部非测试 .go 文件**——硬判恰好一个 `<sub>.go` 门面、`New` 恰好一个、非 `<sub>.go` 只允许导出 const 与 `Err*`；**数量（参考值 ≤10 符号 / ≤3 导出方法 / ≤1 interface）仅 advisory 观测**；`module.go` 只允许一个 `New`（硬判） |
-| G2 `import-graph` | 跨域只能 `→ 对方/api`；`capability/` 不 import `modules/`；不得 import `assembly/`、`cmd/`；`foundation/` 只 import 标准库/foundation（禁 gorm/redis/database/sql）；`cmd/` 只 import `assembly/`、`foundation/`、`migrations/`（启动时执行迁移）、自身；`assembly/` 不 import `cmd/`；**禁 dot import**；`migrations/` 作为 schema 资产允许被引用 |
+| G2 `import-graph` | 跨域只能 `→ 对方/api`；`capability/` 不 import `modules/`；不得 import `assembly/`、`cmd/`；`foundation/` 只 import 标准库/foundation（禁 gorm/redis；**`database/sql` 仅白名单 `foundation/sqldb`**，其余 foundation 包仍禁）；`cmd/` 只 import `assembly/`、`foundation/`、`migrations/`（启动时执行迁移）、自身；`assembly/` 不 import `cmd/`；**禁 dot import**；`migrations/` 作为 schema 资产允许被引用 |
 | G3 `deps-refs` | `api/deps.go` 接口只能被 `assembly/`、本域 `module.go`、本域 `api/**` 引用；子包声明自己的窄端口 |
 | G4 `no-global-state` | 禁 `init`；包级 `var` 只允许 `Err* = errors.New(...)`（modules 另见分层口径）；禁 `sync.Once/OnceFunc/OnceValue/OnceValues`、`context.WithValue` 传依赖、`SetXxx` 后置注入、`With*/Inject*/Register*` 构造钩子（surface/store 除外）——以上性质硬判；函数袋（≥5 个函数字段，含命名 func 类型）为数量近似，**仅 advisory 观测、不判红**；`New` 必须 `func New(deps Deps) (T, error)`；子包/`module.go` 禁第二个 `New*` 构造器 |
-| G5 `subpackage-discipline` | 目录黑名单；`facade.go` 零分支/零命名字段；`<sub>.go` 零兄弟 import；**结构体字段（含嵌入、`[]T`/`map[K]V`/`*T`/泛型）禁兄弟具名类型，覆盖 `internal/`**；`internal/` 只允许 标准库 + `foundation/` + `migrations/` + 本域 `api/` + 自身子树（同域门面边必须在 `scripts/arch/dag.txt` 登记），**禁 `database/sql`**，**禁 `net/http`（含仅用类型的写法）**：出口只经注入的 `Fetch` 中性端口；**事务令牌链式检测**（`t.deps.DB.Begin()` 也拦）；非 store/surface 禁 `log.`/`fmt.Print*`；`capability/`,`modules/` 禁 `os.Getenv`/`os.ReadFile`/`flag.`/`viper.`；**每个不变量子包必须有 `<sub>_test.go`**；子包测试（含 `internal/`）禁 `database/sql`、`net/http(/*)`、`httptest`、`net`、`t.Skip/Skipf/SkipNow` |
+| G5 `subpackage-discipline` | 目录黑名单；`facade.go` 零分支/零命名字段；`<sub>.go` 零兄弟 import；**结构体字段（含嵌入、`[]T`/`map[K]V`/`*T`/泛型）禁兄弟具名类型，覆盖 `internal/`**；`internal/` 只允许 标准库 + `foundation/` + `migrations/` + 本域 `api/` + 自身子树（同域门面边必须在 `scripts/arch/dag.txt` 登记），**禁 `database/sql`**，**禁 `net/http`（含仅用类型的写法）**：出口只经注入的 `Fetch` 中性端口；**事务令牌链式检测**（`t.deps.DB.Begin()` 也拦）；非 store/surface 禁 `log.`/`fmt.Print*`；`capability/`,`modules/` 禁 `os.Getenv`/`os.ReadFile`/`flag.`/`viper.`；**每个不变量子包必须有 `<sub>_test.go`**；子包测试（含 `internal/`）禁 `database/sql`、`net/http(/*)`、`httptest`、`net`、`t.Skip/Skipf/SkipNow`。**SQL 方言下沉守卫（2026-12-19，`g5_dialect_sink.go`）**：capability/modules 生产文件除 `*/store/**`（过渡豁免）与 `*/surface/**` 外禁 `database/sql`（`g5SQLOutsideAdapter`）；`G5-template` 禁在 `foundation/sqldb` 之外声明 `WrapSQL`/`sqlDB`/`sqlTx`；`G5-rebind` 禁 capability/modules 生产文件调用 `sqltext.Rebind`（仅 `foundation/sqldb` 与 `migrations/` 可用）；`G5-dialect` 禁 `*/store/**` 与 `sqldb/sqltext.Postgres/SQLite` 常量比较或 SQL 字面量裸写 `FOR UPDATE`（`sqldb.DialectOf` 传参合法；白名单仅带 `//arch:allow-dialect-branch: <reason>` 注解的分支：identity/payment 的 D4 advisory lock 与 project 行锁双路径）；另有 `g5_like_advisory.go` 的 LIKE 未转义 advisory 观测（不判红） |
 | G6 `migration-ownership` | `NNNNN_<capability|domain>.sql` → `capability/x` 或 `modules/x` 必须存在；表必须在 `migrations/ownership.txt` 登记且 owner 一致；正则在整文件上匹配 `references` / `foreign key`（跨行也能抓） |
 | G7 `isolated-build` | 逐个 `foundation/*`、`capability/*`、`modules/*` 独立 `go build` + `go test -race` |
 | G8 `no-polling` | `capability/`、`modules/` 非测试文件禁 `time.NewTicker` / `time.Tick` / `time.After` / `time.NewTimer` / `time.AfterFunc` 定时轮询循环——进度/状态变化经 `eventbus` 发布/订阅（SSE 推送），不靠定时拉取；唯一 roster：`capability/generation/polling/`（上游 provider 状态轮询机，见 `docs/greenfield/04-slice2-w1bc-spec.md §1.4`）。`foundation/`（`foundation/clock` 原语）、`assembly/`（进程级维护调度）、`migrations/`、`*_test.go`（测试超时）不在范围内 |
@@ -60,12 +60,24 @@ go test -race -count=1 ./...                               # 全量（含真实 
 - 命中能力包 `api/` 合同接口（形状同形）：提示消费端对齐该能力包契约——DTO 留在能力包 `api/`、能力不足先扩能力包合同与实现、`assembly/` 只做薄转发端口；**不再提示将 DTO 下沉 foundation**。
 - 该检查**永不产生 Finding、不改变退出码**；它是方法提示，不是准入闸门。实际判红仍是 G1–G8 的性质守卫。
 
-## Store 适配器归属与模板（2026-12-16 收口）
+## Store 适配器归属与模板（2026-12-19 收口：`foundation/sqldb`）
 
-- **共享的只有纯层**：`foundation/tx` 提供中性 `Tx`/`Rows`/`DB` 接口（`DB` = `Exec`/`Query`/`Atomic(func(Tx) error)`）；`foundation/sqltext` 提供纯 `Dialect`、`Postgres`/`SQLite`、`Rebind`、`Placeholders`。两者都不 import `database/sql`。
-- **`database/sql` 适配器只在各自 `*/store` 内部**：由本 store 实现 `tx.DB` 的 `sqlDB`/`sqlTx`、`WrapSQL(conn *sql.DB) tx.DB`（固定模板见 `docs/design/gen2/store-adapter-onboarding-2026-12-16.md`）。不跨 capability/module 共享 `WrapSQL`；**不建 `foundation/dbstorage`、`sqlkit`、`capability/sqlstore` 或通用 Repository**；G2 不放宽、不开例外。
-- **事务只有一种形状**：`Deps.DB tx.DB`，多语句写一律 `s.db.Atomic(ctx, func(tx tx.Tx) error { ... })`；不暴露 `Begin`/`InTx`/`Commit`/`Rollback`，不嵌套 `Atomic`，`tx.Tx` 不逃出回调。业务 helper 需要事务时接 `tx.Tx`。
-- **能力归属**：capability 规则与表只归对应 `capability/*` 包；`modules/*` 是业务域/消费包，只留本域业务语义与编排，不自造通用 DB/存储抽象、不复制别的 capability 规则；模块自己的 `store/` 只写本域表并遵守同一模板。缺口改对应 capability 包的 `api/` 合同与实现，再由 `assembly/` 注入端口。
+- **唯一方言感知执行面是 `foundation/sqldb`**：`sqldb.Open(conn *sql.DB, dialect string) (*DB, error)` 冻结方言（空串默认 postgres，未知方言 `ErrUnknownDialect`）；`*DB` 实现 `tx.DB`、`*Tx` 实现 `tx.Tx`，`Exec/Query` 内部自动做一次 `sqltext.Rebind`，调用方只写 `?`；`Atomic(ctx, func(tx tx.Tx) error)` 回调收到携带方言的事务句柄。纯函数 codec：`BoolArg`/`BoolDecode`、`TimeText`/`NullableTime`/`ParseTimeText`、`EscapeLike`、`LockRow`（仅返回后缀 `" FOR UPDATE"`/`""`）、`TimeAfter`/`TimeBefore`、`IsUniqueViolation`、`DialectOf(handle)`。`foundation/tx`（中性端口）与 `foundation/sqltext`（纯文本词汇/唯一约束判定）保留；`migrations/` runner 保持独立，不并入 sqldb（D5）。
+- **store 不再保留本地适配器模板**：各 store 的 `WrapSQL`/`sqlDB`/`sqlTx`、`Deps.Dialect`、方言白名单校验与本地 `Dialect/Postgres/SQLite` 别名常量已全部删除，禁止恢复（守卫 G-3/G-4/G-5 硬红）。`Deps` 只声明 `DB tx.DB`（+ 真实时钟/ID 等依赖），`New` 仅校验 DB 非空；需要方言时 `sqldb.DialectOf(s.db)`/`sqldb.DialectOf(txn)`。`sqltext.Rebind` 只允许 `foundation/sqldb` 与 `migrations/` 调用；`sqltext.Placeholders` 等纯片段构造仍可用。
+- **方言差异只经 sqldb codec 表达**：bool 参数 `sqldb.BoolArg`（PG 原生 bool、SQLite `int64(0/1)`；**DDL 为 INTEGER 的列**如 canvas `deleted`、assets `fast_start/needs_transcode`、announcements `pinned`、mail `enabled` 保留 0/1 本地桥，勿绑原生 bool）；时间读 `sqldb.ParseTimeText`；LIKE 关键字统一 `sqldb.EscapeLike` 且 SQL 带 `ESCAPE '\'`；行锁 `stmt + sqldb.LockRow(stmt, d)` 整句交句柄。
+- **历史时间列布局不动（D2）**：承重定宽写入布局（assets 定宽 9 位纳秒、project 定宽 9 位纳秒、identity 定宽 3 位毫秒、mail 定宽 3 位毫秒、audit/agentgateway operations 定宽 9 位纳秒）保留最小且注释清楚的本地写 formatter；读取统一 `sqldb.ParseTimeText`（兼容变宽 RFC3339Nano、9 位、3 位毫秒）。新列时间写 `sqldb.TimeText`。
+- **PG 专属 `pg_advisory_xact_lock` 不下沉（D4）**：仅保留在两处调用点（identity `CreateFirstAdmin`、payment `lockReconciliationDay`），必须在 `Atomic` 事务内、以 `sqldb.DialectOf(txn) == sqldb.Postgres` 门控并带 D4 特例注解；SQLite 路径绝不发出该语句。
+- **事务只有一种形状**：`Deps.DB tx.DB`，多语句写一律 `s.db.Atomic(ctx, func(tx tx.Tx) error { ... })`；不暴露 `Begin`/`InTx`/`Commit`/`Rollback`，不嵌套 `Atomic`，`tx.Tx` 不逃出回调。业务 helper 需要事务时接 `tx.Tx`（跨能力回调 `Then`/`AppendTx` 仍收到中性 `tx.Tx`，实为 `*sqldb.Tx`，不得二次 Rebind）。
+- **装配根持有句柄**：`assembly/` 在 `BuildSlice1`/`BuildWorkbench`/`BuildPlatform` 根按配置方言 `sqldb.Open(db, dialect)` 打开并共享句柄给同池 store，错误按 `errclass` 内部错误包装；store 测试夹具用 `sqldb.Open(db, "sqlite")`，`pg_live` 用 `"postgres"`。
+- **能力归属**：capability 规则与表只归对应 `capability/*` 包；`modules/*` 是业务域/消费包，只留本域业务语义与编排，不自造通用 DB/存储抽象、不复制别的 capability 规则；模块自己的 `store/` 只写本域表并遵守同一规则。缺口改对应 capability 包的 `api/` 合同与实现，再由 `assembly/` 注入端口。
+- **当前验证状态（如实登记）**：19 个 store 已全部迁移，SQLite 实库测试、各域 race 测试与 assembly 装配测试通过；**本机未配置 `BASHART_TEST_PG_DSN`，`pg_live` 仅经 `go vet -tags pg_live` 编译验证，PG 实库路径（原生 bool 绑定、`$n` Rebind、`FOR UPDATE`、advisory lock、唯一冲突 SQLSTATE 23505）尚未实跑**，需在有 DSN 环境补验后方可宣告双库验收完成。详见 `docs/build/impl/2026-12-19-foundation-sink/README.md`。
+
+## HTTP surface 纯字节层：`foundation/httpx`（2026-12-19，D3）
+
+- 16 个 `surface/http` 的重复字节规则下沉 `foundation/httpx`（无业务依赖、无 `database/sql`、仅标准库 + `foundation/errclass`）：`WriteJSON`/`WriteError`（扁平 `{"code","message"}` 信封）、`DecodeJSON`（有界 `MaxBytesReader` + `DisallowUnknownFields` + 拒尾随 `ErrTrailingData`，`IsTooLarge` 判超限）、`ParseIntDefault`/`ParsePageParams`（不做范围 clamp）、`ClassifiedCode(err, fallback)`、`SanitizeCSVField`/`RenderCSV`（公式注入净化 + 行上限 `ErrTooManyRows`）/`WriteCSV`。
+- **留调用点的业务语义**：`writeClassified` 的 sentinel→status/code/message 分支、`requireAdmin` actor 解析、分页默认/clamp/非负规则、原始 body 透传（policysettings、payment notify）、可选体 EOF 宽容分支（assets/project/critique）、嵌套错误信封与附加字段（drama `{"error":{...}}` 且 CT 无 charset；canvas 5 参 `writeError` 的 `reason`/`subcode`/`conflicts`）。
+- 已修安全缺口：channeladmin `calllogs` CSV 导出改走 `httpx.RenderCSV`，补齐公式注入净化（`= + - @` 前缀与含 `\t\r\n` 字段加单引号前缀）；payment `records`/`checkout` 两份重复 `renderCSV/csvField` 上收 httpx。
+- 已登记行为收紧：mail/logicalmodel/channeladmin/drama 原解码不校验尾随，现经 `DecodeJSON` 拒尾随（400）；affiliate/announcements 原 `io.LimitReader` 静默截断超限，现超限报错（仍映射既有 400 信封）。
 
 ## 真实数据库约定（第二轮新增）
 
@@ -78,11 +90,14 @@ sqlDB, _ := sql.Open("sqlite", ":memory:")   // blank import modernc.org/sqlite
 sqlDB.SetMaxOpenConns(1)                     // :memory: 是 per-connection
 defer sqlDB.Close()
 if err := migrations.Apply(context.Background(), sqlDB); err != nil { t.Fatal(err) }
-store, _ := New(Deps{DB: WrapSQL(sqlDB), Dialect: SQLite, Now: fixedClock})
+handle, err := sqldb.Open(sqlDB, "sqlite")   // 唯一方言感知执行面，自动 Rebind
+if err != nil { t.Fatal(err) }
+store, _ := New(Deps{DB: handle, Now: fixedClock})
 ```
 
 - **唯一索引必须是部分索引**：可空业务键（`email`、`username`、`upload_key`、`idempotency_key`、`reference_key`、`provider_event_id`、`code`）统一 `WHERE <col> <> ''`，PG 与 SQLite 都支持；空串不再互撞。
-- PG 专用语句（`FOR UPDATE`、`pg_advisory_xact_lock`）必须按 `Dialect` 门控，SQLite 路径不得出现；两条路径都要有语句级测试。
+- PG 专用语句（`FOR UPDATE` 经 `sqldb.LockRow`、`pg_advisory_xact_lock` 仅限 D4 白名单调用点）必须按 `sqldb.DialectOf(handle)` 门控，SQLite 路径不得出现；两条路径都要有语句级测试。
+- 关键字 LIKE 一律 `sqldb.EscapeLike` 并带 `ESCAPE '\'`；时间比较（可变宽列）用 `sqldb.TimeAfter/TimeBefore`，定宽承重列保留原字符串比较。
 
 ## 双数据库硬要求（SQLite + PostgreSQL，2026-12-15）
 
@@ -90,7 +105,7 @@ store, _ := New(Deps{DB: WrapSQL(sqlDB), Dialect: SQLite, Now: fixedClock})
 
 1. 任何碰 SQL、store、迁移、事务、并发、锁、唯一约束、回滚的变更，合并前必须对**真实 PostgreSQL 实例**跑通；同时保留对应 SQLite 测试。
 2. PG live 最低覆盖：`migrations.ApplyDialect(ctx, db, "postgres")` 空 schema 连续两次（幂等）；真实表 round-trip（含 BOOLEAN/BIGINT/部分唯一索引/`ON CONFLICT`）；并发唯一/条件 UPDATE 竞争（READ COMMITTED）；事务失败回滚（例如 trigger 注入中断 ledger 行）；`FOR UPDATE` / `pg_advisory_xact_lock` 路径；任何新列的 `ALTER TABLE`。当前统一用 `pg_live` build tag（`BASHART_TEST_PG_DSN` 指向专用测试库，测试自行重建 schema），并在 `F:\bashart\.superpowers\sdd\pg-live\2026-12-15-report.md` 留现场输出。
-3. **不得写 SQLite-only 兼容性捷径**：新 SQL 用 `?` 占位并走 `foundation/sqltext.Rebind`（由 store 的 dialect 传入），或显式按 Dialect 分派；布尔参数按方言传（PG 原生 bool，不要把 0/1 绑到 PG BOOLEAN）、不得把 NUL 写进 PG `TEXT`（例如 OIDC subject 用 `issuer + 0x1f + base64url(sub)`）；`LIMIT -1`、`INSERT OR IGNORE`、`datetime()` 等 SQLite 特有写法在 PG 分支禁用。
+3. **不得写 SQLite-only 兼容性捷径**：新 SQL 用 `?` 占位交 `foundation/sqldb` 句柄执行（内部 `sqltext.Rebind` 一次），或经 `sqldb` codec（`BoolArg`/`LockRow`/`TimeAfter`/`TimeBefore`/`EscapeLike`）显式表达方言差异；store 不得直调 `sqltext.Rebind` 或自写 bool/time/锁方言分支（G-4/G-5 硬红）。布尔参数走 `sqldb.BoolArg`（PG 原生 bool，不要把 0/1 绑到 PG BOOLEAN；DDL 为 INTEGER 的列保留 0/1 本地桥）、不得把 NUL 写进 PG `TEXT`（例如 OIDC subject 用 `issuer + 0x1f + base64url(sub)`）；`LIMIT -1`、`INSERT OR IGNORE`、`datetime()` 等 SQLite 特有写法在 PG 分支禁用。
 4. 每次内存/本地开发库在被旧迁移版本应用过、且迁移内容已变更时，必须**重建 schema**（迁移账本不会重放同版本）；VM `bashart_slice1_test` 的 PG 测试通过 `DROP SCHEMA public CASCADE` + Apply 重建。
 5. 验证输出必须写进任务报告（命令、PG 版本、通过的 `pg_live` 测试名与关键输出），仅说“SQLite 全绿”不合格。
 

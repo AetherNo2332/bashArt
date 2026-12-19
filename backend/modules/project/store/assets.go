@@ -37,8 +37,8 @@ func (s *S) ListAssetLinks(ctx context.Context, ownerUserID, projectID string) (
 	if _, err := s.Project(ctx, ownerUserID, projectID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, s.sql(`SELECT `+assetLinkColumns+` FROM project_asset_links
-WHERE project_id = ? AND owner_user_id = ? ORDER BY created_at ASC, id ASC`), projectID, ownerUserID)
+	rows, err := s.db.Query(ctx, `SELECT `+assetLinkColumns+` FROM project_asset_links
+WHERE project_id = ? AND owner_user_id = ? ORDER BY created_at ASC, id ASC`, projectID, ownerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("project/store: list asset links: %w", err)
 	}
@@ -72,8 +72,8 @@ func (s *S) InsertAssetLink(ctx context.Context, link api.AssetLink, event api.E
 			}
 		}
 		var existing string
-		err := queryOne(ctx, txn, s.sql(`SELECT id FROM project_asset_links
-WHERE project_id = ? AND asset_id = ? AND asset_version_id = ?`),
+		err := queryOne(ctx, txn, `SELECT id FROM project_asset_links
+WHERE project_id = ? AND asset_id = ? AND asset_version_id = ?`,
 			[]any{link.ProjectID, link.AssetID, link.AssetVersionID}, func(rows tx.Rows) error {
 				return rows.Scan(&existing)
 			})
@@ -86,9 +86,9 @@ WHERE project_id = ? AND asset_id = ? AND asset_version_id = ?`),
 		now := event.At
 		link.CreatedAt = now
 		link.UpdatedAt = now
-		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO project_asset_links
+		if _, err := txn.Exec(ctx, `INSERT INTO project_asset_links
 (id, project_id, owner_user_id, folder_id, asset_id, asset_version_id, version, resource_id, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			link.ID, link.ProjectID, link.OwnerUserID, link.FolderID, link.AssetID, link.AssetVersionID,
 			link.Version, link.ResourceID, stamp(link.CreatedAt), stamp(link.UpdatedAt)); err != nil {
 			return fmt.Errorf("project/store: insert asset link: %w", err)
@@ -128,7 +128,7 @@ func (s *S) MoveAssetLink(ctx context.Context, ownerUserID, projectID, linkID, f
 		}
 		l.FolderID = folderID
 		l.UpdatedAt = event.At
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE project_asset_links SET folder_id = ?, updated_at = ? WHERE id = ? AND project_id = ?`),
+		if _, err := txn.Exec(ctx, `UPDATE project_asset_links SET folder_id = ?, updated_at = ? WHERE id = ? AND project_id = ?`,
 			l.FolderID, stamp(l.UpdatedAt), l.ID, projectID); err != nil {
 			return fmt.Errorf("project/store: move asset link: %w", err)
 		}
@@ -150,8 +150,8 @@ func (s *S) MoveAssetLink(ctx context.Context, ownerUserID, projectID, linkID, f
 
 func (s *S) assetLinkByID(ctx context.Context, q querier, ownerUserID, projectID, linkID string) (api.AssetLink, error) {
 	var l api.AssetLink
-	err := queryOne(ctx, q, s.sql(`SELECT `+assetLinkColumns+` FROM project_asset_links
-WHERE id = ? AND project_id = ? AND owner_user_id = ?`), []any{linkID, projectID, ownerUserID}, func(rows tx.Rows) error {
+	err := queryOne(ctx, q, `SELECT `+assetLinkColumns+` FROM project_asset_links
+WHERE id = ? AND project_id = ? AND owner_user_id = ?`, []any{linkID, projectID, ownerUserID}, func(rows tx.Rows) error {
 		var scanErr error
 		l, scanErr = scanAssetLink(rows)
 		return scanErr
@@ -181,14 +181,14 @@ func (s *S) DeleteAssetLink(ctx context.Context, ownerUserID, projectID, linkID 
 		if err != nil {
 			return err
 		}
-		if _, err := txn.Exec(ctx, s.sql(`DELETE FROM project_asset_links WHERE id = ? AND project_id = ?`), linkID, projectID); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM project_asset_links WHERE id = ? AND project_id = ?`, linkID, projectID); err != nil {
 			return fmt.Errorf("project/store: delete asset link: %w", err)
 		}
 		release = api.ReleaseRecord{ID: "release:" + l.ID, ProjectID: projectID, OwnerUserID: ownerUserID,
 			RefID: l.ID, ResourceID: l.ResourceID, AssetID: l.AssetID, VersionID: l.AssetVersionID}
-		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO project_reference_releases
+		if _, err := txn.Exec(ctx, `INSERT INTO project_reference_releases
 (id, project_id, owner_user_id, ref_id, resource_id, asset_id, version_id, state, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`),
+VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
 			release.ID, release.ProjectID, release.OwnerUserID, release.RefID, release.ResourceID,
 			release.AssetID, release.VersionID, stamp(event.At)); err != nil {
 			return fmt.Errorf("project/store: enqueue reference release: %w", err)
@@ -215,8 +215,8 @@ func (s *S) PendingReleases(ctx context.Context, projectID string, limit int) ([
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, project_id, owner_user_id, ref_id, resource_id, asset_id, version_id
-FROM project_reference_releases WHERE project_id = ? AND state = 'pending' ORDER BY created_at ASC, id ASC LIMIT ?`), projectID, limit)
+	rows, err := s.db.Query(ctx, `SELECT id, project_id, owner_user_id, ref_id, resource_id, asset_id, version_id
+FROM project_reference_releases WHERE project_id = ? AND state = 'pending' ORDER BY created_at ASC, id ASC LIMIT ?`, projectID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("project/store: pending releases: %w", err)
 	}
@@ -234,7 +234,7 @@ FROM project_reference_releases WHERE project_id = ? AND state = 'pending' ORDER
 
 // MarkReferenceReleased confirms the assets ledger accepted the release.
 func (s *S) MarkReferenceReleased(ctx context.Context, releaseID string, at time.Time) error {
-	if _, err := s.db.Exec(ctx, s.sql(`UPDATE project_reference_releases SET state = 'released', released_at = ? WHERE id = ? AND state = 'pending'`), stamp(at), releaseID); err != nil {
+	if _, err := s.db.Exec(ctx, `UPDATE project_reference_releases SET state = 'released', released_at = ? WHERE id = ? AND state = 'pending'`, stamp(at), releaseID); err != nil {
 		return fmt.Errorf("project/store: mark reference released: %w", err)
 	}
 	return nil

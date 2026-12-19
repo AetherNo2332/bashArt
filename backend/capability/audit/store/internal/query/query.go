@@ -1,6 +1,6 @@
 // Package query holds the pure SQL-building helpers of the audit store: the
 // WHERE clause, the LIMIT/OFFSET window and the metadata codec. Placeholder
-// rebinding is the shared foundation/sqltext rule, not a local copy.
+// rebinding is the foundation/sqldb runtime's job, not a local copy.
 package query
 
 import (
@@ -10,11 +10,17 @@ import (
 	"strings"
 
 	"bashart/backend/capability/audit/api"
+	"bashart/backend/foundation/sqldb"
 )
 
 // ErrInvalidMetadata marks a metadata_json column that is not a JSON object.
 // A corrupt ledger row is reported, never read back as an empty map.
 var ErrInvalidMetadata = errors.New("audit/store: metadata_json is not a JSON object")
+
+// timestampLayout matches the fixed-width nine-digit layout the store writes,
+// so range bounds compare lexically against the stored text the same way the
+// ORDER BY clause does. See the timestamp comment in capability/audit/store.
+const timestampLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
 // Where builds the filter clause and its ordered arguments.
 func Where(filter api.Filter) (string, []any) {
@@ -33,6 +39,34 @@ func Where(filter api.Filter) (string, []any) {
 	add("action", filter.Action)
 	add("target_type", filter.TargetType)
 	add("target_id", filter.TargetID)
+	add("reason", filter.Reason)
+
+	// Metadata fingerprint filters match the stored JSON object with a bounded
+	// substring match; the metadata writer escapes keys and values the same way.
+	// The key/value portions are LIKE-escaped so a wildcard in a filter matches
+	// literally; the surrounding `%` wildcards are the intentional substring
+	// match. The clause carries ESCAPE '\' to pair with sqldb.EscapeLike.
+	addMetadata := func(key, value string) {
+		if value == "" {
+			return
+		}
+		clauses = append(clauses, "metadata_json LIKE ? ESCAPE '\\'")
+		args = append(args, `%"`+sqldb.EscapeLike(key)+`":"`+sqldb.EscapeLike(value)+`"%`)
+	}
+	addMetadata("result", filter.Result)
+	addMetadata("ip", filter.IP)
+	addMetadata("user_agent", filter.UserAgent)
+	addMetadata("session_ref", filter.SessionRef)
+
+	if !filter.From.IsZero() {
+		clauses = append(clauses, "created_at >= ?")
+		args = append(args, filter.From.UTC().Format(timestampLayout))
+	}
+	if !filter.To.IsZero() {
+		clauses = append(clauses, "created_at <= ?")
+		args = append(args, filter.To.UTC().Format(timestampLayout))
+	}
+
 	if len(clauses) == 0 {
 		return "", nil
 	}

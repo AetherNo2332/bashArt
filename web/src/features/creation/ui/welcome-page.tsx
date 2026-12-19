@@ -50,7 +50,7 @@ export function WelcomePage() {
           </p>
           <a
             href="/create"
-            className="inline-flex h-control-lg items-center gap-1.5 rounded-md bg-accent px-4 text-body font-medium text-accent-fg shadow-xs transition-colors duration-[var(--motion-dur-fast)] hover:bg-accent-hover"
+            className="inline-flex h-control-lg items-center gap-1.5 rounded-md bg-accent px-4 text-body font-medium text-accent-fg shadow-button-primary transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-accent-hover active:bg-accent-active active:shadow-button-primary-active"
           >
             {t('creation.welcome.ctaStart')}
             <ArrowRight />

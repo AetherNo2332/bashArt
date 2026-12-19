@@ -10,6 +10,7 @@ import (
 
 	"bashart/backend/capability/identity/api"
 	"bashart/backend/capability/identity/api/contracttest"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/outbound"
 )
 
@@ -54,6 +55,7 @@ type memoryBackend struct {
 	listByUserErr   error
 	issueSessionErr error
 	byIDErr         error
+	auditEntries    []auditmodel.Entry
 }
 
 func newBackend() *memoryBackend {
@@ -80,6 +82,9 @@ func (m *memoryBackend) deps() contracttest.Deps {
 		States:     m,
 		KV:         m,
 		Mail:       m,
+		Policy:     m,
+		Audit:      m,
+		Admin:      m,
 		Now:        func() time.Time { return m.now },
 		NewID:      m.id,
 		Fetch: func(context.Context, api.OutboundRequest) (*outbound.Response, error) {
@@ -165,6 +170,55 @@ func (m *memoryBackend) lookupCount() int {
 
 func (m *memoryBackend) HasAdmin(_ context.Context) (bool, error) {
 	return m.adminCount() > 0, nil
+}
+
+// RegistrationPolicy is the test policy source: zero policy facts.
+func (m *memoryBackend) RegistrationPolicy(_ context.Context) (api.RegistrationPolicy, error) {
+	return api.RegistrationPolicy{}, nil
+}
+
+// Append records one audit/identity event in memory.
+func (m *memoryBackend) Append(_ context.Context, entry auditmodel.Entry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.auditEntries = append(m.auditEntries, entry)
+	return nil
+}
+
+// List projects the in-memory users onto an admin directory page.
+func (m *memoryBackend) List(_ context.Context, query api.AdminUserQuery) (api.AdminUserPage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	page := api.AdminUserPage{Items: []api.AdminUserSummary{}, Total: len(m.users)}
+	for _, user := range m.users {
+		page.Items = append(page.Items, api.AdminUserSummary{
+			UserID: user.ID, Username: user.Username, Email: user.Email,
+			DisplayName: user.DisplayName, Role: user.Role, Status: user.Status,
+			UserGroup: user.UserGroup, IsPromoter: user.IsPromoter,
+			EmailVerified: !user.EmailVerifiedAt.IsZero(),
+			CreatedAt: user.CreatedAt, LastLoginAt: user.LastLoginAt,
+		})
+	}
+	return page, nil
+}
+
+// ApplyStatus writes the account status and purges its sessions in memory.
+func (m *memoryBackend) ApplyStatus(_ context.Context, userID, status string, updatedAt time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	user, ok := m.users[userID]
+	if !ok {
+		return false, nil
+	}
+	user.Status = status
+	user.UpdatedAt = updatedAt
+	m.users[userID] = user
+	for hash, session := range m.sessions {
+		if session.UserID == userID {
+			delete(m.sessions, hash)
+		}
+	}
+	return true, nil
 }
 
 func (m *memoryBackend) UserCount(_ context.Context) (int, error) {
@@ -433,8 +487,6 @@ func (m *memoryBackend) Deliver(_ context.Context, delivery api.Delivery) error 
 }
 
 func (m *memoryBackend) EmailAllowed(_ context.Context, _ string) (bool, error) { return true, nil }
-
-func (m *memoryBackend) PurgeLogs(_ context.Context, _ time.Time) (int64, error) { return 0, nil }
 
 // sequenceReader yields different bytes on every read so consecutive tokens and
 // codes never collide.

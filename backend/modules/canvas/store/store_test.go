@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/canvas"
@@ -30,7 +31,11 @@ func openTestStore(t *testing.T) (*S, error) {
 	if err := migrations.Apply(context.Background(), conn); err != nil {
 		return nil, err
 	}
-	return New(Deps{DB: WrapSQL(conn), Dialect: SQLite})
+	d, err := sqldb.Open(conn, "sqlite")
+	if err != nil {
+		return nil, err
+	}
+	return New(Deps{DB: d})
 }
 
 func mustTestStore(t *testing.T) *S {
@@ -47,7 +52,7 @@ VALUES (?, ?, ?)`
 
 func seedCanvas(t *testing.T, s *S, ownerScope, canvasID string, revision int64) {
 	t.Helper()
-	if _, err := s.db.Exec(context.Background(), s.bind(seedCanvasSQL), ownerScope, canvasID, revision); err != nil {
+	if _, err := s.db.Exec(context.Background(), seedCanvasSQL, ownerScope, canvasID, revision); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -321,7 +326,11 @@ func TestCanvasStore_CommitRollsBackOnMidWriteFailure(t *testing.T) {
 	if err := migrations.Apply(context.Background(), conn); err != nil {
 		t.Fatal(err)
 	}
-	s, err := New(Deps{DB: &failingDB{DB: WrapSQL(conn), failAt: 2}, Dialect: SQLite})
+	d, err := sqldb.Open(conn, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Deps{DB: &failingDB{DB: d, failAt: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +373,7 @@ func (c *contractStore) seedFromFake(ctx context.Context, scope, canvasID string
 	if err != nil {
 		return err // 保留 ErrNotFound：未知画布仍按不存在处理。
 	}
-	_, err = c.sql.db.Exec(ctx, c.sql.bind(seedCanvasSQL), scope, canvasID, snap.Canvas.Revision)
+	_, err = c.sql.db.Exec(ctx, seedCanvasSQL, scope, canvasID, snap.Canvas.Revision)
 	return err
 }
 

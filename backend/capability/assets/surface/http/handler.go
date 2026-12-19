@@ -17,8 +17,8 @@ package http
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -27,6 +27,7 @@ import (
 	"bashart/backend/capability/assets"
 	"bashart/backend/capability/assets/access"
 	"bashart/backend/capability/assets/api"
+	"bashart/backend/foundation/httpx"
 )
 
 const (
@@ -54,6 +55,17 @@ type ReadTokens interface {
 	DecodeReadToken(ctx context.Context, userID, token string) (access.Descriptor, error)
 }
 
+// AdminResources is the admin storage-management port (satisfied by assets.Module).
+// The surface only exposes the listing, statistics and administrator delete;
+// reference arbitration and the deletion rules stay in the capability.
+type AdminResources interface {
+	ListResources(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error)
+	StorageStats(ctx context.Context) (api.AdminStorageStats, error)
+	DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (api.DeleteResult, error)
+	TestPlatformStorage(ctx context.Context) (api.StorageProbeResult, error)
+	ReadResourceAsAdmin(ctx context.Context, resourceID string) (api.Resource, []byte, error)
+}
+
 // Deps is the surface's complete dependency statement.
 type Deps struct {
 	Resources   api.ResourceManager
@@ -62,6 +74,7 @@ type Deps struct {
 	Media       api.MediaProber
 	Maintenance Maintenance
 	ReadTokens  ReadTokens
+	Admin       AdminResources
 	// UserID resolves the authenticated caller from the request (session cookie
 	// or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -78,6 +91,7 @@ type Handler struct {
 	media       api.MediaProber
 	maintenance Maintenance
 	readTokens  ReadTokens
+	admin       AdminResources
 	userID      func(*http.Request) (string, bool)
 	adminActor  func(*http.Request) (string, error)
 }
@@ -87,8 +101,8 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Resources == nil || deps.Quota == nil || deps.Catalog == nil || deps.Media == nil {
 		return nil, errors.New("assets/http: Deps.Resources, Deps.Quota, Deps.Catalog and Deps.Media are required")
 	}
-	if deps.Maintenance == nil || deps.ReadTokens == nil {
-		return nil, errors.New("assets/http: Deps.Maintenance and Deps.ReadTokens are required")
+	if deps.Maintenance == nil || deps.ReadTokens == nil || deps.Admin == nil {
+		return nil, errors.New("assets/http: Deps.Maintenance, Deps.ReadTokens and Deps.Admin are required")
 	}
 	if deps.UserID == nil {
 		return nil, errors.New("assets/http: Deps.UserID is required")
@@ -103,6 +117,7 @@ func New(deps Deps) (*Handler, error) {
 		media:       deps.Media,
 		maintenance: deps.Maintenance,
 		readTokens:  deps.ReadTokens,
+		admin:       deps.Admin,
 		userID:      deps.UserID,
 		adminActor:  deps.AdminActor,
 	}, nil
@@ -173,28 +188,38 @@ func (h *Handler) ServeAdminHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "assets.forbidden", "administrator authorization is required")
 		return
 	}
-	switch r.URL.Path {
-	case "/assets/admin/quota":
+	switch path := r.URL.Path; {
+	case path == "/assets/admin/quota":
 		h.serveAdmin(w, r, http.MethodGet, h.adminQuota)
-	case "/assets/admin/grants":
+	case path == "/assets/admin/grants":
 		h.serveAdmin(w, r, http.MethodPost, h.adminGrant)
-	case "/assets/admin/deletions/retry":
+	case path == "/assets/admin/deletions/retry":
 		h.serveAdmin(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			h.adminSweep(w, r, actor, "deletions", h.maintenance.RetryDeletions)
 		})
-	case "/assets/admin/offload/drain":
+	case path == "/assets/admin/offload/drain":
 		h.serveAdmin(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			h.adminSweep(w, r, actor, "offload", h.maintenance.DrainOffloads)
 		})
-	case "/assets/admin/probe/backfill":
+	case path == "/assets/admin/probe/backfill":
 		h.serveAdmin(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			processed, err := h.maintenance.BackfillProbe(r.Context(), actor)
 			if err != nil {
 				WriteClassified(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"processed": processed})
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{"processed": processed})
 		})
+	case path == "/assets/admin/resources":
+		h.serveAdmin(w, r, http.MethodGet, h.adminListResources)
+	case path == "/assets/admin/resources/stats":
+		h.serveAdmin(w, r, http.MethodGet, h.adminStorageStats)
+	case path == "/assets/admin/resources/delete":
+		h.serveAdmin(w, r, http.MethodPost, h.adminDeleteResources)
+	case path == "/assets/admin/storage/test":
+		h.serveAdmin(w, r, http.MethodPost, h.adminStorageProbe)
+	case strings.HasPrefix(path, "/assets/admin/resources/"):
+		h.serveAdminResourceFile(w, r)
 	default:
 		h.routeNotFound(w)
 	}
@@ -253,7 +278,7 @@ func (h *Handler) quotaStatus(w http.ResponseWriter, r *http.Request, caller str
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"quota": status})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"quota": status})
 }
 
 // resolve serves both forms of the resolve endpoint:
@@ -278,14 +303,14 @@ func (h *Handler) resolve(w http.ResponseWriter, r *http.Request, caller string)
 			WriteClassified(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"descriptor": descriptor})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"descriptor": descriptor})
 	case resourceID != "":
 		resolved, err := h.resources.ResolveURL(r.Context(), caller, resourceID, mode)
 		if err != nil {
 			WriteClassified(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, resolved)
+		httpx.WriteJSON(w, http.StatusOK, resolved)
 	default:
 		writeError(w, http.StatusBadRequest, "assets.invalid_input", "either d or resource_id is required")
 	}
@@ -317,7 +342,7 @@ func (h *Handler) reserveUpload(w http.ResponseWriter, r *http.Request, caller s
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"reservation": reservation})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"reservation": reservation})
 }
 
 // uploadChunk receives one raw chunk. Geometry, session reuse, the per-user
@@ -360,7 +385,7 @@ func (h *Handler) uploadChunk(w http.ResponseWriter, r *http.Request, caller str
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"session": state})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"session": state})
 }
 
 type uploadCompleteRequest struct {
@@ -391,7 +416,7 @@ func (h *Handler) completeUpload(w http.ResponseWriter, r *http.Request, caller 
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"resource": resource})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"resource": resource})
 }
 
 type registerRequest struct {
@@ -437,7 +462,7 @@ func (h *Handler) registerResource(w http.ResponseWriter, r *http.Request, calle
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"resource": resource})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"resource": resource})
 }
 
 // probeMedia runs the pure-Go media parser over the request body. The body is
@@ -458,7 +483,7 @@ func (h *Handler) probeMedia(w http.ResponseWriter, r *http.Request, _ string) {
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"probe": info})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"probe": info})
 }
 
 // deleteResource deletes one resource owned by the caller. Deletion arbitrates
@@ -479,7 +504,7 @@ func (h *Handler) deleteResource(w http.ResponseWriter, r *http.Request, caller,
 	case len(result.Deleted) == 0:
 		writeError(w, http.StatusNotFound, "assets.not_found", "resource not found")
 	default:
-		writeJSON(w, http.StatusOK, map[string]any{"result": result})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"result": result})
 	}
 }
 
@@ -550,7 +575,7 @@ func (h *Handler) createFolder(w http.ResponseWriter, r *http.Request, caller st
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"folder": folder})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"folder": folder})
 }
 
 type assetCreateRequest struct {
@@ -569,7 +594,7 @@ func (h *Handler) createAsset(w http.ResponseWriter, r *http.Request, caller str
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"asset": asset})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"asset": asset})
 }
 
 func (h *Handler) getAsset(w http.ResponseWriter, r *http.Request, caller, assetID string) {
@@ -578,7 +603,7 @@ func (h *Handler) getAsset(w http.ResponseWriter, r *http.Request, caller, asset
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"asset": asset})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"asset": asset})
 }
 
 type versionCreateRequest struct {
@@ -595,7 +620,7 @@ func (h *Handler) addVersion(w http.ResponseWriter, r *http.Request, caller, ass
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"version": version})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"version": version})
 }
 
 type representationCreateRequest struct {
@@ -613,7 +638,7 @@ func (h *Handler) addRepresentation(w http.ResponseWriter, r *http.Request, call
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"representation": representation})
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"representation": representation})
 }
 
 // pinVersion is the reference-side check exposed as a read: Pin verifies the
@@ -630,7 +655,7 @@ func (h *Handler) pinVersion(w http.ResponseWriter, r *http.Request, caller, ass
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": pinned})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"version": pinned})
 }
 
 // adminQuota reads the quota of one account named by an administrator.
@@ -645,7 +670,7 @@ func (h *Handler) adminQuota(w http.ResponseWriter, r *http.Request) {
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"quota": status})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"quota": status})
 }
 
 type adminGrantRequest struct {
@@ -678,11 +703,138 @@ func (h *Handler) adminGrant(w http.ResponseWriter, r *http.Request) {
 		WriteClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"quota": status})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"quota": status})
 }
 
 type adminLimitRequest struct {
 	Limit int `json:"limit"`
+}
+
+// adminListResources returns one page of resources across users, filtered by
+// the optional query fields. page defaults to 1 and page_size to 20 (clamped
+// 1..100); a non-integer value is a 400 invalid input.
+func (h *Handler) adminListResources(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	page, pageSize, ok := parseAdminPagination(query.Get("page"), query.Get("page_size"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "page and page_size must be integers")
+		return
+	}
+	filter := api.AdminResourceFilter{
+		UserID:   strings.TrimSpace(query.Get("user_id")),
+		Keyword:  strings.TrimSpace(query.Get("keyword")),
+		Kind:     strings.TrimSpace(query.Get("kind")),
+		Location: strings.TrimSpace(query.Get("location")),
+		Page:     page,
+		PageSize: pageSize,
+	}
+	pageResult, err := h.admin.ListResources(r.Context(), filter)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"items":     pageResult.Items,
+		"total":     pageResult.Total,
+		"page":      pageResult.Page,
+		"page_size": pageResult.PageSize,
+	})
+}
+
+// adminStorageStats returns the aggregate resource and outbox counters.
+func (h *Handler) adminStorageStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := h.admin.StorageStats(r.Context())
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stats": stats})
+}
+
+type adminDeleteRequest struct {
+	ResourceIDs []string `json:"resource_ids"`
+}
+
+// adminDeleteResources resolves each resource ID across users and runs the
+// existing deletion arbitration. An empty list is a 400 invalid input; the
+// merged result reports deleted, referenced and failed resources.
+func (h *Handler) adminDeleteResources(w http.ResponseWriter, r *http.Request) {
+	var body adminDeleteRequest
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	if len(body.ResourceIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "resource_ids must not be empty")
+		return
+	}
+	result, err := h.admin.DeleteResourcesAsAdmin(r.Context(), body.ResourceIDs)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
+// adminStorageProbe runs the backing-store write → read-back → delete self-check
+// and reports the verdict. The probe object is removed by the capability, so no
+// test residue persists in the store. A backing-store failure is classified and
+// mapped by WriteClassified; a read-back mismatch arrives as OK=false.
+func (h *Handler) adminStorageProbe(w http.ResponseWriter, r *http.Request) {
+	probe, err := h.admin.TestPlatformStorage(r.Context())
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"probe": probe})
+}
+
+// serveAdminResourceFile serves the stored bytes of one resource across users
+// for the admin preview: GET /assets/admin/resources/{id}/file. The resource
+// row and bytes come from ReadResourceAsAdmin; the surface only sets the
+// octet-stream content type and length.
+func (h *Handler) serveAdminResourceFile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	remainder := strings.TrimPrefix(r.URL.Path, "/assets/admin/resources/")
+	parts := strings.Split(remainder, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] != "file" {
+		h.routeNotFound(w)
+		return
+	}
+	resource, data, err := h.admin.ReadResourceAsAdmin(r.Context(), parts[0])
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	// inline disposition lets the browser preview image/video resources without
+	// forcing a download; the resource id names the fallback file.
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, resource.ID))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// parseAdminPagination parses the optional page and page_size query integers.
+// An empty value selects the default; page is clamped to >= 1 and page_size to
+// 1..100. A non-integer value reports ok=false.
+func parseAdminPagination(rawPage, rawSize string) (int, int, bool) {
+	page, pageSize, ok := httpx.ParsePageParams(rawPage, rawSize, 1, 20)
+	if !ok {
+		return 0, 0, false
+	}
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	return page, pageSize, true
 }
 
 // adminSweep triggers one existing outbox sweep as the live administrator. The
@@ -702,7 +854,7 @@ func (h *Handler) adminSweep(w http.ResponseWriter, r *http.Request, actor, name
 		return
 	}
 	// Each sweep reports its own counter name: retried / drained / processed.
-	writeJSON(w, http.StatusOK, map[string]any{sweepCounterName(name): processed})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{sweepCounterName(name): processed})
 }
 
 func sweepCounterName(name string) string {
@@ -719,15 +871,12 @@ func sweepCounterName(name string) string {
 // decodeJSON strictly decodes one JSON value (unknown fields rejected, single
 // value, 1 MiB cap) into target.
 func decodeJSON(w http.ResponseWriter, r *http.Request, target any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		writeError(w, http.StatusBadRequest, "assets.invalid_request", "request body is not valid JSON")
-		return false
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "assets.invalid_request", "request body must contain one JSON value")
+	if err := httpx.DecodeJSON(w, r, target, maxJSONBody); err != nil {
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "assets.invalid_request", "request body must contain one JSON value")
+		} else {
+			writeError(w, http.StatusBadRequest, "assets.invalid_request", "request body is not valid JSON")
+		}
 		return false
 	}
 	return true
@@ -735,18 +884,15 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, target any) bool {
 
 // decodeOptionalJSON is decodeJSON for endpoints whose body may be omitted.
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, target any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
+	if err := httpx.DecodeJSON(w, r, target, maxJSONBody); err != nil {
 		if errors.Is(err, io.EOF) {
 			return true
 		}
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "assets.invalid_request", "request body must contain one JSON value")
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "assets.invalid_request", "request body is not valid JSON")
-		return false
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "assets.invalid_request", "request body must contain one JSON value")
 		return false
 	}
 	return true
@@ -786,10 +932,4 @@ func validUploadKey(key string) bool {
 func methodNotAllowed(w http.ResponseWriter, allow string) {
 	w.Header().Set("Allow", allow)
 	writeError(w, http.StatusMethodNotAllowed, "assets.method", "method not allowed")
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }

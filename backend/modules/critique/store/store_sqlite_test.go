@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/critique/api"
 	"bashart/backend/modules/critique/rubric"
@@ -31,7 +32,11 @@ func newSQLiteStore(t *testing.T) *S {
 	if err := migrations.Apply(context.Background(), db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite, Now: func() time.Time { return fixedNow }})
+	wrapped, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Deps{DB: wrapped, Now: func() time.Time { return fixedNow }})
 	if err != nil {
 		t.Fatal(err)
 	}

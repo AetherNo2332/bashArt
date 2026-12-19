@@ -35,6 +35,7 @@ export const NodeLayer = memo(function NodeLayer(props: {
   connection: ConnectionChrome
   onSelect(nodeId: string, mode: 'single' | 'toggle' | 'subtract'): void
   onOpenPanel(nodeId: string): void
+  onOpenTextEditor(nodeId: string): void
   onContextMenu(nodeId: string, clientX: number, clientY: number): void
   onCommitField(nodeId: string, path: string, value: FieldValue): void
   /** 工具条命令（装配层提供；缺省时对应按钮不渲染）。 */
@@ -72,6 +73,7 @@ export const NodeLayer = memo(function NodeLayer(props: {
           connection={props.connection}
           onSelect={props.onSelect}
           onOpenPanel={props.onOpenPanel}
+          onOpenTextEditor={props.onOpenTextEditor}
           onContextMenu={props.onContextMenu}
           onCommitField={props.onCommitField}
           onDeleteNode={props.onDeleteNode}

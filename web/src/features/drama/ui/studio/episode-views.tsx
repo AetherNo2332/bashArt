@@ -1,4 +1,4 @@
-import { Clapperboard, Image as ImageIcon, Mic } from 'lucide-react'
+import { Clapperboard, Image as ImageIcon } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { cn } from '@/shared/ui/cn'
@@ -72,10 +72,6 @@ export function EpisodeViews({ episode, tab, onTab, onOpenSegment, unavailable }
           <span className="inline-flex items-center gap-1 text-caption">
             <ImageIcon />
             {t('drama.studio.segment.referenceImage')}
-          </span>
-          <span className="inline-flex items-center gap-1 text-caption">
-            <Mic />
-            {t('drama.studio.segment.voice')}
           </span>
         </div>
       </div>

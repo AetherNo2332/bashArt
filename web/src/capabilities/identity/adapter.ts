@@ -8,11 +8,18 @@
  * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
  *
  * 适配器只做翻译：后端缺合同 / 端点时在 `contracts.ts` 缺口注释与最终报告列明，
- * 不前端自造不存在的端点或假成功。
+ * 不前端自造不存在的端点或假成功。公开登录配置 `GET /identity/settings` 已接通
+ * （FE713-03）：wire 在此翻译为 `PublicAuthSettings` DTO，非法登录方式按白名单过滤。
  */
 
-import { HttpError, requestJson, type FetchLike } from '@/foundation/http'
+import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
+  AdminUserCreateRequest,
+  AdminUserDetailWire,
+  AdminUserPageWire,
+  AdminUserQuery,
+  AdminUserUpdateRequest,
+  BulkDisableResultWire,
   ChangeEmailRequest,
   ChangePasswordRequest,
   IdentityAuthURL,
@@ -21,10 +28,14 @@ import type {
   IdentityErrorCode,
   IdentityProfile,
   IdentitySession,
+  LoginMethod,
   LoginRequest,
   LoginWithCodeRequest,
   OAuthBeginRequest,
   OAuthCompleteRequest,
+  OidcProvider,
+  PublicAuthSettings,
+  PublicAuthSettingsWire,
   RegisterRequest,
   RequestCodeRequest,
   ResetPasswordRequest,
@@ -32,9 +43,11 @@ import type {
 } from './contracts'
 import type {
   AccountSessionPort,
+  AdminDirectoryPort,
   CredentialPort,
   OAuthPort,
   ProfilePort,
+  PublicSettingsPort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
@@ -43,12 +56,42 @@ export interface IdentityAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合四条轴端口；app 可按需取其中任一轴注入。 */
-export interface IdentityAdapter extends AccountSessionPort, CredentialPort, ProfilePort, OAuthPort {}
+/** 适配器聚合六条轴端口；app 可按需取其中任一轴注入。 */
+export interface IdentityAdapter
+  extends AccountSessionPort,
+    CredentialPort,
+    ProfilePort,
+    OAuthPort,
+    PublicSettingsPort,
+    AdminDirectoryPort {}
 
-function joinUrl(baseUrl: string, path: string): string {
-  const base = baseUrl.replace(/\/$/, '')
-  return `${base}${path}`
+/** 登录方式白名单：后端下发非法值一律过滤，空集兜底 password。 */
+const LOGIN_METHOD_WHITELIST: readonly string[] = ['password', 'sms', 'email', 'dual']
+
+function isLoginMethod(value: unknown): value is LoginMethod {
+  return typeof value === 'string' && LOGIN_METHOD_WHITELIST.includes(value)
+}
+
+/** wire → 能力包 DTO：snake_case 逐字段翻译；列表做白名单过滤与缺省兜底。 */
+function translatePublicSettings(wire: PublicAuthSettingsWire): PublicAuthSettings {
+  const methods = (Array.isArray(wire.login_methods) ? wire.login_methods : []).filter(isLoginMethod)
+  const loginMethods: LoginMethod[] = methods.length > 0 ? methods : ['password']
+  const oidcProviders: OidcProvider[] = (Array.isArray(wire.oidc_providers) ? wire.oidc_providers : []).map(
+    (provider) => ({ id: provider.id, label: provider.label }),
+  )
+  return {
+    available: wire.available,
+    firstUser: wire.first_user,
+    allowRegister: wire.allow_register,
+    requireEmailOnRegister: wire.require_email_on_register,
+    requireVerificationOnRegister: wire.require_verification_on_register,
+    emailRecoveryEnabled: wire.email_recovery_enabled,
+    loginMethods,
+    agreementTitle: wire.agreement_title,
+    agreementContent: wire.agreement_content,
+    oidcProviders,
+    linuxDoEnabled: wire.linux_do_enabled,
+  }
 }
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
@@ -195,6 +238,41 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
     }
   }
 
+  /** 204 / 无正文写请求（PATCH / POST）：统一检查状态，不解析响应体。 */
+  async function writeNoContent(
+    method: 'PATCH' | 'POST',
+    path: string,
+    body: unknown,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const response = await fetchImpl(joinUrl(baseUrl, path), {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(body),
+      signal,
+    })
+    if (!response.ok) {
+      const text = await response.text()
+      const { code, message } = readErrorBody(response.status, text)
+      throw classify(code, response.status, message)
+    }
+  }
+
+  /** 管理目录筛选 → query 字符串；空字段不下发。 */
+  function adminUsersQuery(query?: AdminUserQuery): string {
+    if (!query) return ''
+    const params = new URLSearchParams()
+    if (query.search) params.set('search', query.search)
+    if (query.role) params.set('role', query.role)
+    if (query.status) params.set('status', query.status)
+    if (query.group) params.set('group', query.group)
+    if (typeof query.page === 'number') params.set('page', String(query.page))
+    if (typeof query.pageSize === 'number') params.set('page_size', String(query.pageSize))
+    const raw = params.toString()
+    return raw === '' ? '' : `?${raw}`
+  }
+
   const adapter: IdentityAdapter = {
     register: (req, signal) => postJson<IdentitySession>('/identity/register', req, signal),
     login: (req, signal) => postJson<IdentitySession>('/identity/login', req, signal),
@@ -246,6 +324,21 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
     },
     begin: (req, signal) => postJson<IdentityAuthURL>('/identity/oauth/begin', req, signal),
     complete: (req, signal) => postJson<IdentitySession>('/identity/oauth/complete', req, signal),
+    async getPublicSettings(signal) {
+      const wire = await getJson<PublicAuthSettingsWire>('/identity/settings', signal)
+      return translatePublicSettings(wire)
+    },
+
+    listUsers: (query, signal) =>
+      getJson<AdminUserPageWire>(`/admin/users${adminUsersQuery(query)}`, signal),
+    getUserDetail: (userId, signal) => getJson<AdminUserDetailWire>(`/admin/users/${encodeURIComponent(userId)}`, signal),
+    createUser: (req, signal) => postJson<AdminUserDetailWire>('/admin/users', req, signal),
+    updateUser: (userId, req, signal) =>
+      writeNoContent('PATCH', `/admin/users/${encodeURIComponent(userId)}`, req, signal),
+    disableUser: (userId, signal) =>
+      writeNoContent('POST', `/admin/users/${encodeURIComponent(userId)}/disable`, {}, signal),
+    bulkDisableUsers: (userIds, signal) =>
+      postJson<BulkDisableResultWire>('/admin/users/bulk-disable', { user_ids: userIds }, signal),
   }
 
   async function readBinary(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
@@ -286,5 +379,12 @@ function wrap(adapter: IdentityAdapter): IdentityAdapter {
     updateAvatar: (body, signal) => run(() => adapter.updateAvatar(body, signal)),
     begin: (req, signal) => run(() => adapter.begin(req, signal)),
     complete: (req, signal) => run(() => adapter.complete(req, signal)),
+    getPublicSettings: (signal) => run(() => adapter.getPublicSettings(signal)),
+    listUsers: (query, signal) => run(() => adapter.listUsers(query, signal)),
+    getUserDetail: (userId, signal) => run(() => adapter.getUserDetail(userId, signal)),
+    createUser: (req, signal) => run(() => adapter.createUser(req, signal)),
+    updateUser: (userId, req, signal) => run(() => adapter.updateUser(userId, req, signal)),
+    disableUser: (userId, signal) => run(() => adapter.disableUser(userId, signal)),
+    bulkDisableUsers: (userIds, signal) => run(() => adapter.bulkDisableUsers(userIds, signal)),
   }
 }

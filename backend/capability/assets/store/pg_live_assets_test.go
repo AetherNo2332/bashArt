@@ -31,6 +31,7 @@ import (
 	"bashart/backend/capability/assets/api/contracttest"
 	assetsoffload "bashart/backend/capability/assets/offload"
 	assetstore "bashart/backend/capability/assets/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -85,11 +86,11 @@ func TestPG_Live_Assets(t *testing.T) {
 	local := newDiskLocal(t)
 	fake, deps := contracttest.NewFake()
 	fake.States["u1"] = contracttest.State{Granted: 1 << 30}
-	st, err := assetstore.New(assetstore.Deps{
-		DB:      assetstore.WrapSQL(db),
-		Dialect: assetstore.Postgres,
-		Now:     fake.Now,
-	})
+	handle, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	st, err := assetstore.New(assetstore.Deps{DB: handle, Now: fake.Now})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -186,7 +187,7 @@ func TestPG_Live_Assets(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed r-video: %v", err)
 	}
-	local.write(t, "objects/u1/r-video", mp4)
+	fake.Objects["objects/u1/r-video"] = mp4
 	updated, err := module.BackfillProbe(ctx, "pg-owner")
 	if err != nil || updated != 1 {
 		t.Fatalf("backfill probe = %d, %v; want 1", updated, err)

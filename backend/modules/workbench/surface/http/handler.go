@@ -5,13 +5,12 @@ package http
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"bashart/backend/foundation/httpx"
 	"bashart/backend/modules/workbench/api"
 )
 
@@ -239,14 +238,12 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (api.Prin
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		writeError(w, http.StatusBadRequest, "workbench.json", "invalid JSON body")
-		return false
-	}
-	if err := decoder.Decode(new(struct{})); err != io.EOF {
-		writeError(w, http.StatusBadRequest, "workbench.json", "trailing content after JSON body")
+	if err := httpx.DecodeJSON(w, r, target, maxBody); err != nil {
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "workbench.json", "trailing content after JSON body")
+		} else {
+			writeError(w, http.StatusBadRequest, "workbench.json", "invalid JSON body")
+		}
 		return false
 	}
 	return true
@@ -279,11 +276,9 @@ func writeClassified(w http.ResponseWriter, err error) {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	writeJSON(w, status, map[string]string{"code": code, "message": message})
+	httpx.WriteError(w, status, code, message)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	httpx.WriteJSON(w, status, body)
 }

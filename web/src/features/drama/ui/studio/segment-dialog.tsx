@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { Image as ImageIcon, Mic, X } from 'lucide-react'
+import { Image as ImageIcon, X } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Textarea } from '@/shared/ui/textarea'
@@ -10,7 +10,7 @@ interface SegmentDialogProps {
   unavailable: boolean
 }
 
-/** 段详情弹窗：段提示词 / 参考图 / 音色 / 按段生成 / 采用画布视频 / 版本记录（占位）。 */
+/** 段详情弹窗：段提示词 / 参考图 / 按段生成 / 采用画布视频 / 版本记录（占位）。 */
 export function SegmentDialog({ open, onClose, unavailable }: SegmentDialogProps) {
   const t = useT()
 
@@ -45,10 +45,6 @@ export function SegmentDialog({ open, onClose, unavailable }: SegmentDialogProps
               <div className="flex flex-col items-center gap-2 rounded-md border border-dashed border-line-subtle bg-sunken px-3 py-6 text-center">
                 <ImageIcon className="text-faint" />
                 <p className="text-caption text-muted">{t('drama.studio.segment.referenceImage')}</p>
-              </div>
-              <div className="flex flex-col items-center gap-2 rounded-md border border-dashed border-line-subtle bg-sunken px-3 py-6 text-center">
-                <Mic className="text-faint" />
-                <p className="text-caption text-muted">{t('drama.studio.segment.voice')}</p>
               </div>
             </div>
 

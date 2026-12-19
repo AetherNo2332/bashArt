@@ -1,6 +1,8 @@
+import { useEffect, useRef } from 'react'
 import { LockKeyhole } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
+import { useIdentitySession } from '../../providers/identity-session'
 import { createUnavailableAuthPorts } from '../api/unavailable'
 import type { AuthPorts } from '../api/ports'
 import { useSharedCanvas } from '../hooks/use-shared-canvas'
@@ -21,6 +23,16 @@ export function ShareCanvasScene({ token, ports }: ShareCanvasSceneProps) {
   const resolvedPorts = ports ?? createUnavailableAuthPorts()
   const { status, share, error, reload } = useSharedCanvas(resolvedPorts, token)
   const openDialog = useAuthDialogStore((state) => state.openDialog)
+  const { isAuthenticated } = useIdentitySession()
+
+  // 登录弹窗成功后会话原地刷新（批次 B），此处只在 false→true 的跳变点补拉一次分享数据；
+  // 初始已登录由 useSharedCanvas 的挂载加载覆盖，不重复请求。
+  const wasAuthenticated = useRef(isAuthenticated)
+  useEffect(() => {
+    const previous = wasAuthenticated.current
+    wasAuthenticated.current = isAuthenticated
+    if (!previous && isAuthenticated) reload()
+  }, [isAuthenticated, reload])
 
   return (
     <div className="flex h-dvh flex-col bg-app">

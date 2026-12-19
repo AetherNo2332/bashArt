@@ -55,4 +55,35 @@ describe('admin 配置对象注册表', () => {
       }
     }
   })
+
+  test('payments 声明导出对账动作并携带 exportPaymentReconciliation intent', () => {
+    const payments = configById('payments')
+    expect(payments).toBeDefined()
+    expect(payments?.group).toBe('C')
+    expect(payments?.actions).toContainEqual({
+      key: 'exportReconciliation',
+      labelKey: 'admin.action.exportReconciliation',
+      variant: 'outline',
+      intent: 'exportPaymentReconciliation',
+    })
+  })
+
+  test('payment-reconciliations 配置对象：C 组 / list / 对账读端口 / 列声明', () => {
+    const config = configById('payment-reconciliations')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('C')
+    expect(config?.kind).toBe('list')
+    expect(config?.route).toBe('/admin/payment-reconciliations')
+    expect(config?.port).toBe('listPaymentReconciliations')
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'day',
+      'checked',
+      'mismatched',
+      'status',
+      'time',
+    ])
+    expect(config?.actions?.map((action) => action.key)).toEqual(['exportRuns'])
+    expect(config?.detail?.port).toBe('listPaymentReconciliationItems')
+    expect(config?.detail?.rowIdKey).toBe('id')
+  })
 })

@@ -8,6 +8,8 @@ import type {
   MemoryItem,
   ModelDefaultOption,
   PromptTemplate,
+  WalletBalance,
+  WalletLedgerEntry,
 } from '../model/types'
 import { UNAVAILABLE_FEATURE_FLAGS } from '../model/types'
 
@@ -22,6 +24,8 @@ export interface AccountData {
   prompts: PromptTemplate[]
   memory: MemoryItem[]
   feedbacks: FeedbackItem[]
+  wallet: WalletBalance | null
+  walletEntries: WalletLedgerEntry[]
 }
 
 const INITIAL: AccountData = {
@@ -33,6 +37,8 @@ const INITIAL: AccountData = {
   prompts: [],
   memory: [],
   feedbacks: [],
+  wallet: null,
+  walletEntries: [],
 }
 
 /**
@@ -46,7 +52,7 @@ export function useAccountData(ports: AccountPorts): AccountData {
     let alive = true
 
     void (async () => {
-      const [flags, profile, preferences, models, prompts, memory, feedbacks] =
+      const [flags, profile, preferences, models, prompts, memory, feedbacks, wallet, walletEntries] =
         await Promise.all([
           ports.getFeatureFlags().catch(() => null),
           ports.getProfile().catch(() => null),
@@ -55,6 +61,8 @@ export function useAccountData(ports: AccountPorts): AccountData {
           ports.getPromptTemplates().catch(() => []),
           ports.getAgentMemory().catch(() => []),
           ports.getFeedbacks().catch(() => []),
+          ports.getWalletBalance().catch(() => null),
+          ports.getWalletLedger({ limit: 20, offset: 0 }).catch(() => []),
         ])
       if (!alive) return
       setData({
@@ -66,6 +74,8 @@ export function useAccountData(ports: AccountPorts): AccountData {
         prompts,
         memory,
         feedbacks,
+        wallet,
+        walletEntries,
       })
     })()
 

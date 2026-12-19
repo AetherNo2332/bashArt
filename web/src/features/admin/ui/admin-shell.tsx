@@ -13,10 +13,12 @@ import type { AdminPorts } from '../model/ports'
 import type { AdminConfig } from '../model/types'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
-import { EmptyState } from './controls/empty-state'
+import { EmptyState } from '@/shared/ui/empty-state'
 import { LogsPane } from './panes/logs-pane'
 import { OverviewPane } from './panes/overview-pane'
+import { UsersPane } from './panes/users-pane'
 import { PageFrame } from './page-frame'
+import { StorageResourcesPanel } from './storage-resources-panel'
 
 /**
  * 后台外壳：左侧八组导航 + 全局搜索，主区按注册表解析结果渲染。
@@ -50,11 +52,18 @@ function NavList(props: { configs: readonly AdminConfig[]; activeId: string | nu
   )
 }
 
-function ConfigBody(props: { config: AdminConfig; data: AdminConfigData }) {
-  if (props.config.kind === 'overview') return <OverviewPane {...props} />
-  if (props.config.kind === 'logs') return <LogsPane {...props} />
-  if (props.config.kind === 'form') return <ConfigForm {...props} />
-  return <ConfigList {...props} />
+function ConfigBody(props: {
+  config: AdminConfig
+  data: AdminConfigData
+  ports: AdminPorts
+  onReload: () => void
+}) {
+  if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
+  if (props.config.kind === 'overview') return <OverviewPane config={props.config} data={props.data} />
+  if (props.config.kind === 'logs') return <LogsPane config={props.config} data={props.data} ports={props.ports} />
+  if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
+  if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />
+  return <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
 }
 
 export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) {
@@ -65,17 +74,18 @@ export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) 
   const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
   const fallback = configById('overview')
   const activeConfig = props.route.config ?? fallback
-  const data = useAdminConfigData(activeConfig, resolvedPorts)
+  const data = useAdminConfigData(activeConfig, resolvedPorts, undefined)
+  const reload = () => data.reload?.()
 
   const grouped = GROUPS.map((group) => ({ group, configs: configsByGroup(group.id) }))
   const searching = query.trim().length > 0
 
   const content: ReactNode = props.route.config ? (
     <PageFrame config={props.route.config}>
-      <ConfigBody config={props.route.config} data={data} />
+      <ConfigBody config={props.route.config} data={data} ports={resolvedPorts} onReload={reload} />
     </PageFrame>
   ) : (
-    <EmptyState title={t('admin.notFound.title')} description={t('admin.notFound.body')} />
+    <EmptyState variant="prominent" title={t('admin.notFound.title')} description={t('admin.notFound.body')} />
   )
 
   return (

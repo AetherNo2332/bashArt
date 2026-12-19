@@ -13,9 +13,15 @@ import { ThreadToolbar } from './thread/thread-toolbar'
  * 会话流态（`/create`）：工具条 + 消息流 + 底部 composer + 历史抽屉编排。
  * 无会话数据时渲染空态；生成 / 结果 / 进度链路（B-03/B-04）未接入，不造假结果。
  */
-export function CreatePage({ ports }: { ports?: CreationPorts }) {
+export function CreatePage({
+  ports,
+  onRequireAuth,
+}: {
+  ports?: CreationPorts
+  onRequireAuth?: () => boolean | Promise<boolean>
+}) {
   const resolved = ports ?? createUnavailableCreationPorts()
-  const session = useCreationSession(resolved)
+  const session = useCreationSession(resolved, onRequireAuth)
   const composer = useComposer(resolved)
   const drawer = useHistoryDrawer(resolved)
   const shots = shotRailFromMessages(session.messages)
@@ -29,7 +35,7 @@ export function CreatePage({ ports }: { ports?: CreationPorts }) {
         onContinue={() => undefined}
       />
       <MessageFlow messages={session.messages} />
-      <ThreadComposer ports={resolved} composer={composer} session={session} />
+      <ThreadComposer composer={composer} session={session} />
       <HistoryDrawer drawer={drawer} available={resolved.available} />
     </div>
   )

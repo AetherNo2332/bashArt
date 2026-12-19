@@ -1,0 +1,51 @@
+import type {
+  AdminChannelDTO,
+  AdminChannelHealthDTO,
+  AdminChannelModelDTO,
+  CallLogPage,
+  CallLogQuery,
+  CallLogRecord,
+  CallLogStats,
+  ProbeResultDTO,
+  UpstreamCandidateDTO,
+} from './contracts'
+
+/**
+ * channeladmin 后台端口（注入端口，不直连 services）。
+ *
+ * 读轴：渠道列表 / 跨渠道模型聚合 / 健康汇总 / 调用日志读面。
+ * 写轴：模型启停、渠道与渠道模型排序、上游拉取 / 导入、连接探测。
+ * 端口失败抛分类化 `ChannelAdminError`；不返回 boolean / null 含糊成功。
+ */
+export interface ChannelAdminPort {
+  /** 列出后台系统渠道（含禁用渠道）。 */
+  listChannels(): Promise<AdminChannelDTO[]>
+  /** 列出跨渠道模型聚合（含禁用渠道与模型）。 */
+  listChannelModels(): Promise<AdminChannelModelDTO[]>
+  /** 读取渠道健康汇总（读时聚合）。 */
+  listChannelHealth(): Promise<AdminChannelHealthDTO[]>
+
+  /** 启停一个渠道模型。 */
+  toggleChannelModel(id: string, enabled: boolean): Promise<AdminChannelModelDTO>
+  /** 按给定 id 顺序重排全部系统渠道。 */
+  reorderChannels(ids: string[]): Promise<void>
+  /** 按给定 id 顺序重排某渠道的全部模型。 */
+  reorderChannelModels(channelId: string, ids: string[]): Promise<void>
+  /** 拉取上游模型候选。 */
+  fetchUpstreamModels(channelId: string): Promise<UpstreamCandidateDTO[]>
+  /** 导入所选上游候选为渠道模型。 */
+  importUpstreamModels(
+    channelId: string,
+    candidates: UpstreamCandidateDTO[],
+  ): Promise<AdminChannelModelDTO[]>
+  /** 探测一个渠道模型的上游连通性。 */
+  probeChannelModel(id: string): Promise<ProbeResultDTO>
+}
+
+/** 调用日志管理员读轴：分页列表、详情、聚合统计与 CSV 导出（非管理员 403）。 */
+export interface CallLogAdminReadPort {
+  listLogs(query?: CallLogQuery, signal?: AbortSignal): Promise<CallLogPage>
+  logDetail(id: string, signal?: AbortSignal): Promise<CallLogRecord>
+  logStats(query?: CallLogQuery, signal?: AbortSignal): Promise<CallLogStats>
+  exportLogsCsv(query?: CallLogQuery, signal?: AbortSignal): Promise<Blob>
+}

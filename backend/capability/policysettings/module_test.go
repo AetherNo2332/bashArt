@@ -352,8 +352,8 @@ func TestSettings_CustomKeyDefinitionAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 5 {
-		t.Fatalf("seeded %d rows, want only the five built-in defaults (upload_limit already exists)", inserted)
+	if inserted != 16 {
+		t.Fatalf("seeded %d rows, want the sixteen built-in defaults (upload_limit already exists)", inserted)
 	}
 	if _, ok, _ := module.Get(ctx, "workbench.concurrency"); ok {
 		t.Fatal("custom key without a default was seeded")
@@ -407,8 +407,8 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 8 {
-		t.Fatalf("seeded %d rows, want the five built-in defaults plus three S2 defaults", inserted)
+	if inserted != 19 {
+		t.Fatalf("seeded %d rows, want the sixteen built-in defaults plus three S2 defaults", inserted)
 	}
 	for _, key := range []string{api.KeyWorkbenchImageEnabled, api.KeyWorkbenchVideoEnabled} {
 		enabled, err := module.Feature(ctx, key)
@@ -619,6 +619,26 @@ func TestFeature_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
 	memory.Plant(api.KeyAutoRefundEnabled, json.RawMessage(`false`))
 	if got, err := module.Feature(ctx, api.KeyAutoRefundEnabled); err != nil || got {
 		t.Fatalf("switch = %v, %v", got, err)
+	}
+}
+
+func TestFeatureAvailability_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+
+	if _, err := module.FeatureAvailability(ctx); !errors.Is(err, api.ErrMissingKey) {
+		t.Fatalf("unset: err = %v, want ErrMissingKey", err)
+	}
+
+	memory.Plant(api.KeyFeatureAvailability, json.RawMessage(`"yes"`))
+	if _, err := module.FeatureAvailability(ctx); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("corrupt: err = %v, want ErrInvalidValue", err)
+	}
+
+	memory.Plant(api.KeyFeatureAvailability, json.RawMessage(`{"welcomeEnabled":true}`))
+	feat, err := module.FeatureAvailability(ctx)
+	if err != nil || !feat.WelcomeEnabled {
+		t.Fatalf("feature = %+v, err=%v", feat, err)
 	}
 }
 
@@ -850,15 +870,22 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 5 {
-		t.Fatalf("inserted = %d, want 5", inserted)
+	if inserted != 16 {
+		t.Fatalf("inserted = %d, want 16", inserted)
 	}
 	for key, want := range map[string]string{
-		api.KeyAutoRefundEnabled:    `false`,
-		api.KeyEmailDomainWhitelist: `[]`,
-		api.KeyAllowUserS3:          `false`,
-		api.KeySMSEmailRegistration: `false`,
-		api.KeyWorkbenchEnabled:     `false`,
+		api.KeyAutoRefundEnabled:             `false`,
+		api.KeyEmailDomainWhitelist:          `[]`,
+		api.KeyAllowUserS3:                   `false`,
+		api.KeySMSEmailRegistration:          `false`,
+		api.KeyWorkbenchEnabled:              `false`,
+		api.KeyRequireEmailOnRegister:        `false`,
+		api.KeyRequireVerificationOnRegister: `false`,
+		api.KeyLoginMode:                     `"modal"`,
+		api.KeyAgreementTitle:                `""`,
+		api.KeyAgreementContent:              `""`,
+		api.KeyLinuxDOEnabled:                `false`,
+		api.KeyWelcomeEnabled:                `false`,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {
@@ -867,6 +894,23 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		if string(got.Value) != want || got.UpdatedBy != "system:seed" || got.Revision != 1 {
 			t.Fatalf("seeded row %q = %+v, want %s at revision 1", key, got, want)
 		}
+	}
+	// The four composite switches carry a seed default; the runtime policy has
+	// none and stays absent until an operator sets it.
+	for _, key := range []string{
+		api.KeyFeatureAvailability, api.KeyDrawingEngine,
+		api.KeyResponseInterception, api.KeyLibTV,
+	} {
+		got, ok := memory.Row(key)
+		if !ok {
+			t.Fatalf("seeded new key %q absent", key)
+		}
+		if got.Revision != 1 || got.UpdatedBy != "system:seed" {
+			t.Fatalf("seeded row %q = %+v", key, got)
+		}
+	}
+	if _, ok := memory.Row(api.KeyRuntimePolicy); ok {
+		t.Fatal("runtime_policy must not be seeded")
 	}
 	if _, ok := memory.Row(storageSystemKey); ok {
 		t.Fatal("storage.system must not be seeded")

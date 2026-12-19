@@ -11,8 +11,8 @@ import {
   diagnoseDescription,
   type DiagnosticWindow,
 } from '../../model/diagnostics'
-import { FieldRow } from '../controls/field-row'
-import { Notice } from '../controls/notice'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Notice } from '@/shared/ui/notice'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -83,7 +83,7 @@ export function DiagnosticsPane({ ports }: PaneProps) {
           </p>
         </FieldRow>
 
-        <Notice tone="info">{t('account.diagnostics.desensitizeHint')}</Notice>
+        <Notice radius="lg" tone="info">{t('account.diagnostics.desensitizeHint')}</Notice>
 
         <div className="flex items-center justify-between gap-2">
           {bundleId ? (
@@ -99,7 +99,7 @@ export function DiagnosticsPane({ ports }: PaneProps) {
             </Button>
           </div>
         </div>
-        <Notice tone="warning">{t('account.diagnostics.unavailable')}</Notice>
+        <Notice radius="lg" tone="warning">{t('account.diagnostics.unavailable')}</Notice>
       </SettingsCard>
     </div>
   )

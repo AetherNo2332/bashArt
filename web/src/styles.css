@@ -235,7 +235,6 @@
   --bc-button-primary-active-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
   --bc-button-secondary-shadow: 0 1px 2px rgb(24 24 27 / 0.05);
   --bc-button-danger-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 1px 2px rgb(127 29 29 / 0.22);
-  --bc-button-disabled-opacity: 0.42;
 
   /* ===== ③ 画布语义 · light ===== */
   --canvas-bg: #f0f0f0;
@@ -642,45 +641,50 @@
   background-size: var(--canvas-grid-size, 32px) var(--canvas-grid-size, 32px);
 }
 
-html,
-body,
-#root {
-  height: 100%;
-}
+/* 基础重置必须留在 @layer base：Tailwind 4 的工具类位于 @layer utilities，
+   未分层的基础规则（如 `button { color: inherit }`）优先级高于所有工具类，
+   会把 `text-accent-fg` / `text-button-secondary-fg` 等按钮前景色全部覆盖成继承色。 */
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
 
-body {
-  margin: 0;
-  background: var(--bc-bg);
-  color: var(--bc-fg);
-  font-family: var(--font-ui-stack);
-  font-size: var(--fs-body);
-  line-height: var(--lh-body);
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
+  body {
+    margin: 0;
+    background: var(--bc-bg);
+    color: var(--bc-fg);
+    font-family: var(--font-ui-stack);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
-  color: inherit;
-}
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
 
-*:focus-visible {
-  outline: 2px solid var(--bc-focus);
-  outline-offset: 2px;
-}
+  *:focus-visible {
+    outline: 2px solid var(--bc-focus);
+    outline-offset: 2px;
+  }
 
-::selection {
-  background: var(--bc-accent-soft);
-  color: var(--bc-fg);
-}
+  ::selection {
+    background: var(--bc-accent-soft);
+    color: var(--bc-fg);
+  }
 
-/* 滚动条跟随主题；不给单独的颜色表，直接复用语义变量。 */
-* {
-  scrollbar-color: var(--bc-line-strong) transparent;
-  scrollbar-width: thin;
+  /* 滚动条跟随主题；不给单独的颜色表，直接复用语义变量。 */
+  * {
+    scrollbar-color: var(--bc-line-strong) transparent;
+    scrollbar-width: thin;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -15,30 +15,19 @@ import (
 	"strings"
 	"time"
 
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/modules/project/api"
 )
 
-// Dialect is the shared pure foundation/sqltext vocabulary, aliased here so the
-// store's Deps keeps a package-local name.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
-)
-
 // Deps is the project store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
+	DB tx.DB
 }
 
 // S is the project SQL store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
+	db tx.DB
 }
 
 // New validates the store dependencies.
@@ -46,22 +35,14 @@ func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, errors.New("project/store: DB is required")
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, errors.New("project/store: dialect must be postgres or sqlite")
-	}
-	return &S{db: deps.DB, dialect: dialect}, nil
-}
-
-func (s *S) sql(statement string) string {
-	return sqltext.Rebind(statement, string(s.dialect))
+	return &S{db: deps.DB}, nil
 }
 
 // fixedStamp is a fixed-width UTC timestamp so lexical comparison in SQL and
 // keyset cursors agree with chronological order on both SQLite and PostgreSQL.
+// This fixed-width layout is a load-bearing invariant of the project store:
+// keyset cursors and event ordering rely on timestamp text sorting the same
+// way the instant does. Reads therefore stay compatible with this layout.
 const fixedStamp = "2006-01-02T15:04:05.000000000Z"
 
 func stamp(t time.Time) string {
@@ -72,10 +53,7 @@ func stamp(t time.Time) string {
 }
 
 func parseStamp(raw string) (time.Time, error) {
-	if strings.TrimSpace(raw) == "" {
-		return time.Time{}, nil
-	}
-	return time.Parse(time.RFC3339Nano, raw)
+	return sqldb.ParseTimeText(raw)
 }
 
 type querier interface {
@@ -134,9 +112,9 @@ func (s *S) CreateProject(ctx context.Context, project api.Project, createKey, f
 	var out api.Project
 	replayed := false
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, s.sql(`INSERT INTO project_projects
+		affected, err := txn.Exec(ctx, `INSERT INTO project_projects
 (id, owner_user_id, name, status, revision, write_claims, create_key, create_fingerprint, created_at, updated_at, archived_at)
-VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`),
+VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 			project.ID, project.OwnerUserID, project.Name, project.Status, project.Revision,
 			createKey, fingerprint, stamp(project.CreatedAt), stamp(project.UpdatedAt), stamp(project.ArchivedAt))
 		if err != nil {
@@ -150,7 +128,7 @@ VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`),
 			return nil
 		}
 		// A conflicting row exists: only the same owner+create_key is a replay.
-		existing, err := scanProjectRow(ctx, txn, s.sql(`SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE owner_user_id = ? AND create_key = ?`), project.OwnerUserID, createKey)
+		existing, err := scanProjectRow(ctx, txn, `SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE owner_user_id = ? AND create_key = ?`, project.OwnerUserID, createKey)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: project could not be created", api.ErrConflict)
 		}
@@ -207,7 +185,7 @@ type projectWithFingerprint struct {
 
 // Project loads one owner-scoped project. A foreign project is ErrNotFound.
 func (s *S) Project(ctx context.Context, ownerUserID, projectID string) (api.Project, error) {
-	row, err := scanProjectRow(ctx, s.db, s.sql(`SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE id = ? AND owner_user_id = ?`), projectID, ownerUserID)
+	row, err := scanProjectRow(ctx, s.db, `SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE id = ? AND owner_user_id = ?`, projectID, ownerUserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Project{}, api.ErrNotFound
 	}
@@ -221,9 +199,13 @@ func (s *S) Project(ctx context.Context, ownerUserID, projectID string) (api.Pro
 // PostgreSQL takes a row lock; SQLite serialises writers globally, so a no-op
 // UPDATE takes its write lock before the following reads (avoiding a deferred
 // read-to-write upgrade conflict).
+//
+//arch:allow-dialect-branch: PG row lock via sqldb.LockRow; SQLite has no row-level locking and takes a no-op UPDATE write lock, then reads on the same transaction.
 func (s *S) lockProject(ctx context.Context, txn tx.Tx, ownerUserID, projectID string) (api.Project, error) {
-	if s.dialect == Postgres {
-		row, err := scanProjectRow(ctx, txn, s.sql(`SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE id = ? AND owner_user_id = ? FOR UPDATE`), projectID, ownerUserID)
+	d := sqldb.DialectOf(txn)
+	stmt := `SELECT ` + projectColumns + `, create_fingerprint FROM project_projects WHERE id = ? AND owner_user_id = ?`
+	if d == sqldb.Postgres {
+		row, err := scanProjectRow(ctx, txn, stmt+sqldb.LockRow(stmt, d), projectID, ownerUserID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return api.Project{}, api.ErrNotFound
 		}
@@ -232,14 +214,14 @@ func (s *S) lockProject(ctx context.Context, txn tx.Tx, ownerUserID, projectID s
 		}
 		return row.Project, nil
 	}
-	if _, err := txn.Exec(ctx, s.sql(`UPDATE project_projects SET updated_at = updated_at WHERE id = ? AND owner_user_id = ?`), projectID, ownerUserID); err != nil {
+	if _, err := txn.Exec(ctx, `UPDATE project_projects SET updated_at = updated_at WHERE id = ? AND owner_user_id = ?`, projectID, ownerUserID); err != nil {
 		return api.Project{}, fmt.Errorf("project/store: lock project: %w", err)
 	}
 	// Stay inside the caller's transaction. s.Project borrows another pool
 	// connection, which deadlocks a SQLite pool with one connection while this
 	// write transaction still holds it (and cannot observe this txn's state in
 	// any pool size).
-	row, err := scanProjectRow(ctx, txn, s.sql(`SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE id = ? AND owner_user_id = ?`), projectID, ownerUserID)
+	row, err := scanProjectRow(ctx, txn, stmt, projectID, ownerUserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return api.Project{}, api.ErrNotFound
 	}
@@ -258,9 +240,9 @@ func (s *S) insertEvent(ctx context.Context, txn tx.Tx, projectID, ownerUserID s
 		}
 		metadata = string(encoded)
 	}
-	_, err := txn.Exec(ctx, s.sql(`INSERT INTO project_events
+	_, err := txn.Exec(ctx, `INSERT INTO project_events
 (id, project_id, owner_user_id, revision, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		ev.ID, projectID, ownerUserID, revision, ev.ActorUserID, ev.Action, ev.TargetType, ev.TargetID, ev.Summary, metadata, stamp(ev.At))
 	if err != nil {
 		return fmt.Errorf("project/store: append event: %w", err)
@@ -269,14 +251,14 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 }
 
 func (s *S) expireClaims(ctx context.Context, txn tx.Tx, projectID string, now time.Time) error {
-	if _, err := txn.Exec(ctx, s.sql(`UPDATE project_write_claims SET state = ?, closed_at = ?
-WHERE project_id = ? AND state = ? AND expires_at <= ?`),
+	if _, err := txn.Exec(ctx, `UPDATE project_write_claims SET state = ?, closed_at = ?
+WHERE project_id = ? AND state = ? AND expires_at <= ?`,
 		api.ClaimStateExpired, stamp(now), projectID, api.ClaimStateOpen, stamp(now)); err != nil {
 		return fmt.Errorf("project/store: expire write claims: %w", err)
 	}
 	// Keep the denormalised counter equal to the real count of open claims.
-	if _, err := txn.Exec(ctx, s.sql(`UPDATE project_projects SET write_claims =
-(SELECT COUNT(*) FROM project_write_claims c WHERE c.project_id = project_projects.id AND c.state = ?) WHERE id = ?`),
+	if _, err := txn.Exec(ctx, `UPDATE project_projects SET write_claims =
+(SELECT COUNT(*) FROM project_write_claims c WHERE c.project_id = project_projects.id AND c.state = ?) WHERE id = ?`,
 		api.ClaimStateOpen, projectID); err != nil {
 		return fmt.Errorf("project/store: sync write claims: %w", err)
 	}
@@ -285,7 +267,7 @@ WHERE project_id = ? AND state = ? AND expires_at <= ?`),
 
 func (s *S) openClaimCount(ctx context.Context, txn tx.Tx, projectID string) (int, error) {
 	var count int
-	err := queryOne(ctx, txn, s.sql(`SELECT COUNT(*) FROM project_write_claims WHERE project_id = ? AND state = ?`), []any{projectID, api.ClaimStateOpen}, func(rows tx.Rows) error {
+	err := queryOne(ctx, txn, `SELECT COUNT(*) FROM project_write_claims WHERE project_id = ? AND state = ?`, []any{projectID, api.ClaimStateOpen}, func(rows tx.Rows) error {
 		return rows.Scan(&count)
 	})
 	return count, err
@@ -313,7 +295,7 @@ func (s *S) ListProjects(ctx context.Context, ownerUserID string, limit int, cur
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT ?`
 	args = append(args, limit+1)
-	rows, err := s.db.Query(ctx, s.sql(query), args...)
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return api.ProjectPage{}, fmt.Errorf("project/store: list projects: %w", err)
 	}
@@ -386,7 +368,7 @@ func (s *S) RenameProject(ctx context.Context, ownerUserID, projectID, name stri
 		p.Name = name
 		p.Revision++
 		p.UpdatedAt = event.At
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE project_projects SET name = ?, revision = ?, updated_at = ? WHERE id = ?`),
+		if _, err := txn.Exec(ctx, `UPDATE project_projects SET name = ?, revision = ?, updated_at = ? WHERE id = ?`,
 			p.Name, p.Revision, stamp(p.UpdatedAt), p.ID); err != nil {
 			return fmt.Errorf("project/store: rename project: %w", err)
 		}
@@ -405,7 +387,7 @@ func (s *S) RenameProject(ctx context.Context, ownerUserID, projectID, name stri
 // denyWhileDeleting refuses a content write while a delete claim is held.
 func (s *S) denyWhileDeleting(ctx context.Context, txn tx.Tx, projectID string) error {
 	var count int
-	err := queryOne(ctx, txn, s.sql(`SELECT COUNT(*) FROM project_delete_claims WHERE project_id = ?`), []any{projectID}, func(rows tx.Rows) error {
+	err := queryOne(ctx, txn, `SELECT COUNT(*) FROM project_delete_claims WHERE project_id = ?`, []any{projectID}, func(rows tx.Rows) error {
 		return rows.Scan(&count)
 	})
 	if err != nil {
@@ -455,7 +437,7 @@ func (s *S) ArchiveProject(ctx context.Context, ownerUserID, projectID string, e
 		p.Revision++
 		p.UpdatedAt = event.At
 		p.ArchivedAt = event.At
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE project_projects SET status = ?, revision = ?, updated_at = ?, archived_at = ? WHERE id = ?`),
+		if _, err := txn.Exec(ctx, `UPDATE project_projects SET status = ?, revision = ?, updated_at = ?, archived_at = ? WHERE id = ?`,
 			p.Status, p.Revision, stamp(p.UpdatedAt), stamp(p.ArchivedAt), p.ID); err != nil {
 			return fmt.Errorf("project/store: archive project: %w", err)
 		}
@@ -497,14 +479,14 @@ func (s *S) BeginWrite(ctx context.Context, ownerUserID, projectID string, expec
 			return err
 		}
 		newRevision := p.Revision + 1
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE project_projects SET revision = ?, write_claims = write_claims + 1, updated_at = ? WHERE id = ?`),
+		if _, err := txn.Exec(ctx, `UPDATE project_projects SET revision = ?, write_claims = write_claims + 1, updated_at = ? WHERE id = ?`,
 			newRevision, stamp(now), p.ID); err != nil {
 			return fmt.Errorf("project/store: begin write: %w", err)
 		}
 		expires := now.Add(ttl).UTC()
-		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO project_write_claims
+		if _, err := txn.Exec(ctx, `INSERT INTO project_write_claims
 (id, project_id, owner_user_id, revision, kind, target_id, state, expires_at, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			claimID, projectID, ownerUserID, newRevision, kind, targetID, api.ClaimStateOpen, stamp(expires), stamp(now)); err != nil {
 			return fmt.Errorf("project/store: insert write claim: %w", err)
 		}
@@ -525,7 +507,7 @@ func (s *S) CommitWrite(ctx context.Context, ownerUserID, claimID string, event 
 	var receipt api.WriteReceipt
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		var projectID, projectOwner string
-		err := queryOne(ctx, txn, s.sql(`SELECT project_id, owner_user_id FROM project_write_claims WHERE id = ?`), []any{claimID}, func(rows tx.Rows) error {
+		err := queryOne(ctx, txn, `SELECT project_id, owner_user_id FROM project_write_claims WHERE id = ?`, []any{claimID}, func(rows tx.Rows) error {
 			return rows.Scan(&projectID, &projectOwner)
 		})
 		if errors.Is(err, sql.ErrNoRows) || projectOwner != ownerUserID {
@@ -543,7 +525,7 @@ func (s *S) CommitWrite(ctx context.Context, ownerUserID, claimID string, event 
 		}
 		var state string
 		var revision int64
-		err = queryOne(ctx, txn, s.sql(`SELECT state, revision FROM project_write_claims WHERE id = ?`), []any{claimID}, func(rows tx.Rows) error {
+		err = queryOne(ctx, txn, `SELECT state, revision FROM project_write_claims WHERE id = ?`, []any{claimID}, func(rows tx.Rows) error {
 			return rows.Scan(&state, &revision)
 		})
 		if err != nil {
@@ -565,11 +547,11 @@ func (s *S) CommitWrite(ctx context.Context, ownerUserID, claimID string, event 
 		case api.ClaimStateAborted:
 			return fmt.Errorf("%w: write claim is no longer open", api.ErrConflict)
 		}
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE project_write_claims SET state = ?, closed_at = ? WHERE id = ? AND state = ?`),
+		if _, err := txn.Exec(ctx, `UPDATE project_write_claims SET state = ?, closed_at = ? WHERE id = ? AND state = ?`,
 			api.ClaimStateCommitted, stamp(event.At), claimID, api.ClaimStateOpen); err != nil {
 			return fmt.Errorf("project/store: commit write claim: %w", err)
 		}
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE project_projects SET write_claims = (SELECT COUNT(*) FROM project_write_claims c WHERE c.project_id = project_projects.id AND c.state = ?), updated_at = ? WHERE id = ?`),
+		if _, err := txn.Exec(ctx, `UPDATE project_projects SET write_claims = (SELECT COUNT(*) FROM project_write_claims c WHERE c.project_id = project_projects.id AND c.state = ?), updated_at = ? WHERE id = ?`,
 			api.ClaimStateOpen, stamp(event.At), projectID); err != nil {
 			return fmt.Errorf("project/store: sync write claims: %w", err)
 		}
@@ -591,7 +573,7 @@ func (s *S) CommitWrite(ctx context.Context, ownerUserID, claimID string, event 
 func (s *S) AbortWrite(ctx context.Context, ownerUserID, claimID string, event api.EventRecord) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
 		var projectID, projectOwner string
-		err := queryOne(ctx, txn, s.sql(`SELECT project_id, owner_user_id FROM project_write_claims WHERE id = ?`), []any{claimID}, func(rows tx.Rows) error {
+		err := queryOne(ctx, txn, `SELECT project_id, owner_user_id FROM project_write_claims WHERE id = ?`, []any{claimID}, func(rows tx.Rows) error {
 			return rows.Scan(&projectID, &projectOwner)
 		})
 		if errors.Is(err, sql.ErrNoRows) || projectOwner != ownerUserID {
@@ -610,18 +592,18 @@ func (s *S) AbortWrite(ctx context.Context, ownerUserID, claimID string, event a
 			return err
 		}
 		var state string
-		if err := queryOne(ctx, txn, s.sql(`SELECT state FROM project_write_claims WHERE id = ?`), []any{claimID}, func(rows tx.Rows) error {
+		if err := queryOne(ctx, txn, `SELECT state FROM project_write_claims WHERE id = ?`, []any{claimID}, func(rows tx.Rows) error {
 			return rows.Scan(&state)
 		}); err != nil {
 			return fmt.Errorf("project/store: reread write claim: %w", err)
 		}
 		switch state {
 		case api.ClaimStateOpen:
-			if _, err := txn.Exec(ctx, s.sql(`UPDATE project_write_claims SET state = ?, closed_at = ? WHERE id = ?`),
+			if _, err := txn.Exec(ctx, `UPDATE project_write_claims SET state = ?, closed_at = ? WHERE id = ?`,
 				api.ClaimStateAborted, stamp(event.At), claimID); err != nil {
 				return fmt.Errorf("project/store: abort write claim: %w", err)
 			}
-			if _, err := txn.Exec(ctx, s.sql(`UPDATE project_projects SET write_claims = (SELECT COUNT(*) FROM project_write_claims c WHERE c.project_id = project_projects.id AND c.state = ?) WHERE id = ?`),
+			if _, err := txn.Exec(ctx, `UPDATE project_projects SET write_claims = (SELECT COUNT(*) FROM project_write_claims c WHERE c.project_id = project_projects.id AND c.state = ?) WHERE id = ?`,
 				api.ClaimStateOpen, projectID); err != nil {
 				return fmt.Errorf("project/store: sync write claims: %w", err)
 			}
@@ -657,7 +639,7 @@ func (s *S) BeginDelete(ctx context.Context, ownerUserID, projectID, claimID str
 			return api.ErrWriteBusy
 		}
 		var existing string
-		err = queryOne(ctx, txn, s.sql(`SELECT claim_id FROM project_delete_claims WHERE project_id = ?`), []any{projectID}, func(rows tx.Rows) error {
+		err = queryOne(ctx, txn, `SELECT claim_id FROM project_delete_claims WHERE project_id = ?`, []any{projectID}, func(rows tx.Rows) error {
 			return rows.Scan(&existing)
 		})
 		if err == nil {
@@ -666,7 +648,7 @@ func (s *S) BeginDelete(ctx context.Context, ownerUserID, projectID, claimID str
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO project_delete_claims (project_id, owner_user_id, claim_id, created_at) VALUES (?, ?, ?, ?)`),
+		if _, err := txn.Exec(ctx, `INSERT INTO project_delete_claims (project_id, owner_user_id, claim_id, created_at) VALUES (?, ?, ?, ?)`,
 			projectID, ownerUserID, claimID, stamp(now)); err != nil {
 			return fmt.Errorf("project/store: insert delete claim: %w", err)
 		}
@@ -676,7 +658,7 @@ func (s *S) BeginDelete(ctx context.Context, ownerUserID, projectID, claimID str
 
 // ReleaseDeleteClaim removes a held deletion claim (idempotent).
 func (s *S) ReleaseDeleteClaim(ctx context.Context, projectID, claimID string) error {
-	_, err := s.db.Exec(ctx, s.sql(`DELETE FROM project_delete_claims WHERE project_id = ? AND claim_id = ?`), projectID, claimID)
+	_, err := s.db.Exec(ctx, `DELETE FROM project_delete_claims WHERE project_id = ? AND claim_id = ?`, projectID, claimID)
 	if err != nil {
 		return fmt.Errorf("project/store: release delete claim: %w", err)
 	}
@@ -690,11 +672,11 @@ func (s *S) ContentCounts(ctx context.Context, ownerUserID, projectID string) (a
 		return api.ContentCounts{}, err
 	}
 	var counts api.ContentCounts
-	err := queryOne(ctx, s.db, s.sql(`SELECT
+	err := queryOne(ctx, s.db, `SELECT
  (SELECT COUNT(*) FROM project_folders WHERE project_id = ?),
  (SELECT COUNT(*) FROM project_asset_links WHERE project_id = ?),
  (SELECT COUNT(*) FROM project_reference_releases WHERE project_id = ? AND state = 'pending'),
- (SELECT COUNT(*) FROM project_events WHERE project_id = ?)`),
+ (SELECT COUNT(*) FROM project_events WHERE project_id = ?)`,
 		[]any{projectID, projectID, projectID, projectID}, func(rows tx.Rows) error {
 			return rows.Scan(&counts.Folders, &counts.AssetLinks, &counts.PendingReleases, &counts.HistoryEntries)
 		})
@@ -715,7 +697,7 @@ func (s *S) FinalizeDelete(ctx context.Context, ownerUserID, projectID, claimID 
 			return err
 		}
 		var held string
-		err = queryOne(ctx, txn, s.sql(`SELECT claim_id FROM project_delete_claims WHERE project_id = ?`), []any{projectID}, func(rows tx.Rows) error {
+		err = queryOne(ctx, txn, `SELECT claim_id FROM project_delete_claims WHERE project_id = ?`, []any{projectID}, func(rows tx.Rows) error {
 			return rows.Scan(&held)
 		})
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && held != claimID) {
@@ -735,11 +717,11 @@ func (s *S) FinalizeDelete(ctx context.Context, ownerUserID, projectID, claimID 
 			return api.ErrWriteBusy
 		}
 		var links, pending, folders, events int
-		err = queryOne(ctx, txn, s.sql(`SELECT
+		err = queryOne(ctx, txn, `SELECT
  (SELECT COUNT(*) FROM project_asset_links WHERE project_id = ?),
  (SELECT COUNT(*) FROM project_reference_releases WHERE project_id = ? AND state = 'pending'),
  (SELECT COUNT(*) FROM project_folders WHERE project_id = ?),
- (SELECT COUNT(*) FROM project_events WHERE project_id = ?)`),
+ (SELECT COUNT(*) FROM project_events WHERE project_id = ?)`,
 			[]any{projectID, projectID, projectID, projectID}, func(rows tx.Rows) error {
 				return rows.Scan(&links, &pending, &folders, &events)
 			})
@@ -767,7 +749,7 @@ func (s *S) FinalizeDelete(ctx context.Context, ownerUserID, projectID, claimID 
 			if strings.Contains(statement, "project_projects") {
 				args = []any{projectID, ownerUserID}
 			}
-			affected, err := txn.Exec(ctx, s.sql(statement), args...)
+			affected, err := txn.Exec(ctx, statement, args...)
 			if err != nil {
 				return fmt.Errorf("project/store: finalize delete: %w", err)
 			}
@@ -779,60 +761,3 @@ func (s *S) FinalizeDelete(ctx context.Context, ownerUserID, projectID, claimID 
 		return nil
 	})
 }
-
-// ---------------------------------------------------------------- transactions
-
-// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
-// foundation may not import database/sql, so each store owns this small
-// adapter (see backend/ARCHITECTURE.md).
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction: commit only when fn returns nil,
-// rollback otherwise. The closure receives the neutral transaction view.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx is the transactional handle satisfied by *sql.Tx.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-var (
-	_ tx.Tx = (*sqlTx)(nil)
-	_ tx.DB = (*sqlDB)(nil)
-	_       = api.ErrNotFound
-)

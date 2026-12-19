@@ -4,6 +4,7 @@ import { createBrowserDevicePorts } from '@/foundation/device/browser-device'
 import { DeviceProvider } from '@/shared/device/device-context'
 import { TooltipProvider } from '@/shared/ui/tooltip'
 import { CanvasSessionProvider } from './canvas-session'
+import { IdentitySessionProvider } from './identity-session'
 import { createAppQueryClient } from './query-client'
 import { ThemeProvider } from './theme-provider'
 
@@ -26,7 +27,9 @@ export function AppProviders({ children }: { children: ReactNode }) {
       <DeviceProvider ports={browserDevicePorts}>
         <TooltipProvider>
           <QueryClientProvider client={queryClient}>
-            <CanvasSessionProvider>{children}</CanvasSessionProvider>
+            <IdentitySessionProvider>
+              <CanvasSessionProvider>{children}</CanvasSessionProvider>
+            </IdentitySessionProvider>
           </QueryClientProvider>
         </TooltipProvider>
       </DeviceProvider>

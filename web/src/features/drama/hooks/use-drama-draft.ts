@@ -4,7 +4,6 @@ import type {
   DramaModelCatalogPort,
   DramaProjectCommandPort,
   DramaQuotePort,
-  SaveDraftResult,
 } from '../model/ports'
 import type { DraftIssue } from '../model/rules'
 import { canCreate, draftIssues, initialDraft, unavailableQuote } from '../model/rules'
@@ -31,7 +30,6 @@ export interface DramaDraftApi {
   setModel: (id: string | null) => void
   toggleChapter: (chapterId: string) => void
   submit: () => Promise<CreateProjectResult>
-  saveDraft: () => Promise<SaveDraftResult>
 }
 
 export function useDramaDraft(
@@ -100,15 +98,6 @@ export function useDramaDraft(
     }
   }, [projectCommand, draft])
 
-  const saveDraft = useCallback(async (): Promise<SaveDraftResult> => {
-    if (!projectCommand) return { ok: false, reason: 'unavailable' }
-    try {
-      return await projectCommand.saveDraft(draft)
-    } catch {
-      return { ok: false, reason: 'unknown' }
-    }
-  }, [projectCommand, draft])
-
   const issues = useMemo(() => draftIssues(draft), [draft])
   const ready = useMemo(() => canCreate(draft, quoteState), [draft, quoteState])
 
@@ -125,6 +114,5 @@ export function useDramaDraft(
     setModel,
     toggleChapter,
     submit,
-    saveDraft,
   }
 }

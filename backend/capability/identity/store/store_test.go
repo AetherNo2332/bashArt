@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/identity/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
 
@@ -46,10 +47,13 @@ func (f *fakeRows) Err() error   { return f.err }
 func (f *fakeRows) Close() error { return nil }
 
 type fakeTx struct {
-	db    *fakeDB
-	execs []string
-	args  [][]any
+	db      *fakeDB
+	dialect sqldb.Dialect
+	execs   []string
+	args    [][]any
 }
+
+func (t *fakeTx) Dialect() sqldb.Dialect { return t.dialect }
 
 func (t *fakeTx) Exec(_ context.Context, statement string, args ...any) (int64, error) {
 	t.execs = append(t.execs, statement)
@@ -72,9 +76,12 @@ type fakeDB struct {
 	affected    []int64
 	execErr     error
 	defaultRows int64
+	dialect     sqldb.Dialect
 	tx          *fakeTx
 	atomicCalls int
 }
+
+func (f *fakeDB) Dialect() sqldb.Dialect { return f.dialect }
 
 func (f *fakeDB) nextAffected() int64 {
 	if len(f.affected) == 0 {
@@ -110,13 +117,14 @@ func (f *fakeDB) Query(_ context.Context, statement string, args ...any) (Rows, 
 // fakeTx, matching the shared tx.DB port.
 func (f *fakeDB) Atomic(_ context.Context, fn func(tx.Tx) error) error {
 	f.atomicCalls++
-	f.tx = &fakeTx{db: f}
+	f.tx = &fakeTx{db: f, dialect: f.dialect}
 	return fn(f.tx)
 }
 
-func newStore(t *testing.T, db *fakeDB, dialect Dialect) *S {
+func newStore(t *testing.T, db *fakeDB, dialect sqldb.Dialect) *S {
 	t.Helper()
-	s, err := New(Deps{DB: db, Dialect: dialect})
+	db.dialect = dialect
+	s, err := New(Deps{DB: db})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -125,23 +133,18 @@ func newStore(t *testing.T, db *fakeDB, dialect Dialect) *S {
 
 var now = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 
-func TestNew_ValidatesPortAndDialect(t *testing.T) {
+func TestNew_ValidatesPort(t *testing.T) {
 	if _, err := New(Deps{}); !errors.Is(err, ErrMissingDB) {
 		t.Fatalf("nil DB accepted: %v", err)
 	}
-	if _, err := New(Deps{DB: &fakeDB{}, Dialect: "oracle"}); err == nil {
-		t.Fatal("unknown dialect accepted")
-	}
 	s, err := New(Deps{DB: &fakeDB{}})
-	if err != nil || s.dialect != Postgres {
-		t.Fatalf("default dialect = %v, %v", s.dialect, err)
+	if err != nil {
+		t.Fatalf("new: %v", err)
 	}
-	if WrapSQL(nil) == nil {
-		t.Fatal("WrapSQL returned nil")
-	}
+	_ = s
 }
 
-func TestUserByLogin_RebindsAndScans(t *testing.T) {
+func TestUserByLogin_ScansRow(t *testing.T) {
 	db := &fakeDB{rowsScript: []func() (Rows, error){
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{{
@@ -150,7 +153,7 @@ func TestUserByLogin_RebindsAndScans(t *testing.T) {
 			}}}, nil
 		},
 	}}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db, sqldb.Postgres)
 	user, err := s.UserByLogin(context.Background(), "alice")
 	if err != nil {
 		t.Fatalf("user by login: %v", err)
@@ -161,8 +164,8 @@ func TestUserByLogin_RebindsAndScans(t *testing.T) {
 	if !user.CreatedAt.Equal(time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)) {
 		t.Fatalf("created at = %s", user.CreatedAt)
 	}
-	if !strings.Contains(db.queries[0], "$1") || strings.Contains(db.queries[0], "?") {
-		t.Fatalf("statement not rebound: %s", db.queries[0])
+	if !strings.Contains(db.queries[0], "?") || strings.Contains(db.queries[0], "$1") {
+		t.Fatalf("statement must carry portable placeholders: %s", db.queries[0])
 	}
 	if len(db.queryArgs[0]) != 3 {
 		t.Fatalf("login args = %v", db.queryArgs[0])
@@ -170,7 +173,7 @@ func TestUserByLogin_RebindsAndScans(t *testing.T) {
 }
 
 func TestUserByID_MissingIsUnauthenticated(t *testing.T) {
-	s := newStore(t, &fakeDB{}, SQLite)
+	s := newStore(t, &fakeDB{}, sqldb.SQLite)
 	_, err := s.UserByID(context.Background(), "nobody")
 	if !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("missing account = %v", err)
@@ -180,7 +183,7 @@ func TestUserByID_MissingIsUnauthenticated(t *testing.T) {
 func TestCreateFirstAdmin_IsOneConditionalInsertUnderPostgresLock(t *testing.T) {
 	// The advisory lock statement reports 0 rows; the conditional insert reports 1.
 	db := &fakeDB{affected: []int64{0, 1}}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db, sqldb.Postgres)
 	created, err := s.CreateFirstAdmin(context.Background(), api.User{
 		ID: "u1", Username: "root", Role: "admin", Status: "active",
 		CreatedAt: now, UpdatedAt: now,
@@ -203,14 +206,11 @@ func TestCreateFirstAdmin_IsOneConditionalInsertUnderPostgresLock(t *testing.T) 
 	if !strings.Contains(db.tx.execs[1], "NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')") {
 		t.Fatalf("conditional insert missing: %s", db.tx.execs[1])
 	}
-	if !strings.Contains(db.tx.execs[1], "$19") {
-		t.Fatalf("insert is not rebound: %s", db.tx.execs[1])
-	}
 }
 
 func TestCreateFirstAdmin_LostRaceReportsFalse(t *testing.T) {
 	db := &fakeDB{affected: []int64{0}}
-	s := newStore(t, db, SQLite)
+	s := newStore(t, db, sqldb.SQLite)
 	created, err := s.CreateFirstAdmin(context.Background(), api.User{ID: "u2", Role: "admin", CreatedAt: now, UpdatedAt: now})
 	if err != nil {
 		t.Fatalf("create first admin: %v", err)
@@ -226,7 +226,7 @@ func TestCreateFirstAdmin_LostRaceReportsFalse(t *testing.T) {
 // is involved.
 func TestCreateFirstAdmin_AdvisoryLockIsPostgresOnly(t *testing.T) {
 	postgres := &fakeDB{affected: []int64{0, 1}}
-	if _, err := newStore(t, postgres, Postgres).CreateFirstAdmin(context.Background(), api.User{
+	if _, err := newStore(t, postgres, sqldb.Postgres).CreateFirstAdmin(context.Background(), api.User{
 		ID: "u1", Username: "root", Role: "admin", Status: "active", CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		t.Fatalf("postgres create first admin: %v", err)
@@ -237,18 +237,12 @@ func TestCreateFirstAdmin_AdvisoryLockIsPostgresOnly(t *testing.T) {
 	if !strings.Contains(postgres.tx.execs[0], "pg_advisory_xact_lock") {
 		t.Fatalf("postgres branch lost the advisory lock: %s", postgres.tx.execs[0])
 	}
-	if !strings.Contains(postgres.tx.execs[0], "$1") || strings.Contains(postgres.tx.execs[0], "?") {
-		t.Fatalf("postgres advisory lock is not rebound: %s", postgres.tx.execs[0])
-	}
 	if !strings.Contains(postgres.tx.execs[1], "NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')") {
 		t.Fatalf("postgres branch lost the conditional insert: %s", postgres.tx.execs[1])
 	}
-	if !strings.Contains(postgres.tx.execs[1], "$19") || strings.Contains(postgres.tx.execs[1], "?") {
-		t.Fatalf("postgres insert is not rebound: %s", postgres.tx.execs[1])
-	}
 
 	sqlite := &fakeDB{affected: []int64{1}}
-	if _, err := newStore(t, sqlite, SQLite).CreateFirstAdmin(context.Background(), api.User{
+	if _, err := newStore(t, sqlite, sqldb.SQLite).CreateFirstAdmin(context.Background(), api.User{
 		ID: "u2", Username: "root", Role: "admin", Status: "active", CreatedAt: now, UpdatedAt: now,
 	}); err != nil {
 		t.Fatalf("sqlite create first admin: %v", err)
@@ -262,14 +256,14 @@ func TestCreateFirstAdmin_AdvisoryLockIsPostgresOnly(t *testing.T) {
 	if !strings.Contains(sqlite.tx.execs[0], "NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')") {
 		t.Fatalf("sqlite branch lost the conditional insert: %s", sqlite.tx.execs[0])
 	}
-	if !strings.Contains(sqlite.tx.execs[0], "?") || strings.Contains(sqlite.tx.execs[0], "$1") {
+	if !strings.Contains(sqlite.tx.execs[0], "?") {
 		t.Fatalf("sqlite insert is not using portable placeholders: %s", sqlite.tx.execs[0])
 	}
 }
 
 func TestUpdate_RevokesSessionsInTheSameTransaction(t *testing.T) {
 	db := &fakeDB{affected: []int64{1, 3}}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db, sqldb.Postgres)
 	user := api.User{ID: "u1", Username: "alice", Role: "user", Status: "active", CreatedAt: now, UpdatedAt: now}
 	revoked, err := s.Update(context.Background(), user, user, true)
 	if err != nil {
@@ -288,7 +282,7 @@ func TestUpdate_RevokesSessionsInTheSameTransaction(t *testing.T) {
 
 func TestUpdate_WithoutRevokeLeavesSessionsAlone(t *testing.T) {
 	db := &fakeDB{affected: []int64{1}}
-	s := newStore(t, db, SQLite)
+	s := newStore(t, db, sqldb.SQLite)
 	user := api.User{ID: "u1", UpdatedAt: now}
 	revoked, err := s.Update(context.Background(), user, user, false)
 	if err != nil {
@@ -301,7 +295,7 @@ func TestUpdate_WithoutRevokeLeavesSessionsAlone(t *testing.T) {
 
 func TestUpdate_MissingAccountIsUnauthenticated(t *testing.T) {
 	db := &fakeDB{affected: []int64{0}}
-	s := newStore(t, db, SQLite)
+	s := newStore(t, db, sqldb.SQLite)
 	ghost := api.User{ID: "ghost", UpdatedAt: now}
 	if _, err := s.Update(context.Background(), ghost, ghost, true); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("missing account update = %v", err)
@@ -318,7 +312,7 @@ func TestUpdate_StaleSnapshotIsConflict(t *testing.T) {
 			func() (Rows, error) { return &fakeRows{data: [][]any{{int64(1)}}}, nil },
 		},
 	}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db, sqldb.Postgres)
 	snapshot := api.User{ID: "u1", Status: "active", Email: "alice@example.com", PasswordHash: "old"}
 	stale := snapshot
 	stale.PasswordHash = "new"
@@ -328,14 +322,14 @@ func TestUpdate_StaleSnapshotIsConflict(t *testing.T) {
 	if len(db.tx.execs) != 2 {
 		t.Fatalf("statements = %d, want the guarded UPDATE plus the existence read", len(db.tx.execs))
 	}
-	if !strings.Contains(db.tx.execs[0], "WHERE id = $18 AND status = $19 AND email = $20 AND password_hash = $21") {
+	if !strings.Contains(db.tx.execs[0], "WHERE id = ? AND status = ? AND email = ? AND password_hash = ?") {
 		t.Fatalf("update is not guarded by the credential snapshot: %s", db.tx.execs[0])
 	}
 }
 
 func TestIssue_LocksTheAccountRowBeforeInserting(t *testing.T) {
 	db := &fakeDB{affected: []int64{1, 1}}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db, sqldb.Postgres)
 	err := s.Issue(context.Background(), api.Session{
 		ID: "s1", UserID: "u1", TokenHash: "hash", ExpiresAt: now.Add(time.Hour),
 		CreatedAt: now, UpdatedAt: now,
@@ -357,7 +351,7 @@ func TestIssue_LocksTheAccountRowBeforeInserting(t *testing.T) {
 
 func TestIssue_RefusesToMintASessionForAGhost(t *testing.T) {
 	db := &fakeDB{affected: []int64{0}}
-	s := newStore(t, db, SQLite)
+	s := newStore(t, db, sqldb.SQLite)
 	err := s.Issue(context.Background(), api.Session{ID: "s1", UserID: "ghost", TokenHash: "h", CreatedAt: now, UpdatedAt: now,
 		User: api.User{Status: "active"}})
 	if !errors.Is(err, api.ErrUnauthenticated) {
@@ -377,7 +371,7 @@ func TestByTokenHash_ScansNullableReauthentication(t *testing.T) {
 			}}}, nil
 		},
 	}}
-	s := newStore(t, db, SQLite)
+	s := newStore(t, db, sqldb.SQLite)
 	session, err := s.ByTokenHash(context.Background(), "hash")
 	if err != nil {
 		t.Fatalf("by token hash: %v", err)
@@ -389,7 +383,7 @@ func TestByTokenHash_ScansNullableReauthentication(t *testing.T) {
 
 func TestUpsert_ExistingBindingIsAConflictNotARelink(t *testing.T) {
 	db := &fakeDB{affected: []int64{0}}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db, sqldb.Postgres)
 	err := s.Upsert(context.Background(), api.Identity{ID: "i1", UserID: "u1", Provider: "oidc", Subject: "s1", CreatedAt: now, UpdatedAt: now})
 	if !errors.Is(err, api.ErrConflict) {
 		t.Fatalf("existing binding = %v", err)
@@ -411,7 +405,7 @@ func TestConsumeState_IsSingleUse(t *testing.T) {
 			},
 		},
 	}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db, sqldb.Postgres)
 	state, found, err := s.ConsumeState(context.Background(), "hash", now)
 	if err != nil || !found {
 		t.Fatalf("first consume = %+v %v %v", state, found, err)
@@ -432,12 +426,12 @@ func TestConsumeState_IsSingleUse(t *testing.T) {
 
 func TestConsume_CountsTheAttemptAndGuardsTheBudget(t *testing.T) {
 	db := &fakeDB{affected: []int64{1, 0}}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db, sqldb.Postgres)
 	admitted, err := s.Consume(context.Background(), "c1", true, now)
 	if err != nil || !admitted {
 		t.Fatalf("matched consume = %v %v", admitted, err)
 	}
-	if !strings.Contains(db.execs[0], "used_at = $1") || !strings.Contains(db.execs[0], "attempts < $3") {
+	if !strings.Contains(db.execs[0], "used_at = ?") || !strings.Contains(db.execs[0], "attempts < ?") {
 		t.Fatalf("matched consume statement = %s", db.execs[0])
 	}
 	admitted, err = s.Consume(context.Background(), "c1", false, now)
@@ -458,7 +452,7 @@ func TestLatest_ReturnsTheNewestCode(t *testing.T) {
 			}}}, nil
 		},
 	}}
-	s := newStore(t, db, SQLite)
+	s := newStore(t, db, sqldb.SQLite)
 	code, found, err := s.Latest(context.Background(), "alice@example.com", "login")
 	if err != nil || !found {
 		t.Fatalf("latest = %+v %v %v", code, found, err)
@@ -469,31 +463,16 @@ func TestLatest_ReturnsTheNewestCode(t *testing.T) {
 }
 
 func TestListByUser_EmptyIsNotAnError(t *testing.T) {
-	s := newStore(t, &fakeDB{}, SQLite)
+	s := newStore(t, &fakeDB{}, sqldb.SQLite)
 	bindings, err := s.ListByUser(context.Background(), "u1")
 	if err != nil || len(bindings) != 0 {
 		t.Fatalf("bindings = %v %v", bindings, err)
 	}
 }
 
-func TestPurgeLogs_UsesTheFixedWidthCutoff(t *testing.T) {
-	db := &fakeDB{affected: []int64{7}}
-	s := newStore(t, db, Postgres)
-	deleted, err := s.PurgeLogs(context.Background(), now)
-	if err != nil || deleted != 7 {
-		t.Fatalf("purge = %d %v", deleted, err)
-	}
-	if db.execArgs[0][0] != "2026-12-14T12:00:00.000Z" {
-		t.Fatalf("cutoff arg = %v", db.execArgs[0][0])
-	}
-	if !strings.Contains(db.execs[0], "DELETE FROM email_logs WHERE created_at < $1") {
-		t.Fatalf("purge statement = %s", db.execs[0])
-	}
-}
-
 func TestCreate_UsesPlainColumnNamesNotTheProjection(t *testing.T) {
 	db := &fakeDB{affected: []int64{1}}
-	s := newStore(t, db, SQLite)
+	s := newStore(t, db, sqldb.SQLite)
 	err := s.Create(context.Background(), api.User{
 		ID: "u1", Username: "alice", Email: "alice@example.com", Role: "user", Status: "active",
 		CreatedAt: now, UpdatedAt: now,
