@@ -16,6 +16,8 @@ import type {
   AdminChannelModelDTO,
   ChannelAdminError,
   ChannelAdminErrorCode,
+  ChannelModelWriteDTO,
+  ChannelWriteDTO,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
@@ -164,6 +166,14 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
     )
   }
 
+  async function deleteJson<T>(path: string): Promise<T> {
+    return requestJson<T>(
+      `${baseUrl}${path}`,
+      { method: 'DELETE', credentials: 'include' },
+      fetchImpl,
+    )
+  }
+
   async function run<T>(fn: () => Promise<T>): Promise<T> {
     try {
       return await fn()
@@ -216,6 +226,27 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
       return run(() =>
         postJson<ProbeResultDTO>(`/admin/channel-models/${encodeURIComponent(id)}/probe`, {}),
       )
+    },
+
+    async createChannel(input) {
+      return run(() => postJson<AdminChannelDTO>('/admin/channels', input))
+    },
+    async updateChannel(id, input) {
+      return run(() => putJson<AdminChannelDTO>(`/admin/channels/${encodeURIComponent(id)}`, input))
+    },
+    async deleteChannel(id) {
+      await run(() => deleteJson<{ status: string }>(`/admin/channels/${encodeURIComponent(id)}`))
+    },
+    async createChannelModel(input) {
+      return run(() => postJson<AdminChannelModelDTO>('/admin/channel-models', input))
+    },
+    async updateChannelModel(id, input) {
+      return run(() =>
+        postJson<AdminChannelModelDTO>('/admin/channel-models', { ...input, id }),
+      )
+    },
+    async deleteChannelModel(id) {
+      await run(() => deleteJson<{ status: string }>(`/admin/channel-models/${encodeURIComponent(id)}`))
     },
 
     async listLogs(query, signal) {

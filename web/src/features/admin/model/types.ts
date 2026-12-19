@@ -74,6 +74,12 @@ export type AdminActionIntent =
   | 'createBanner'
   | 'editBanner'
   | 'deleteBanner'
+  | 'createChannel'
+  | 'editChannel'
+  | 'deleteChannel'
+  | 'createChannelModel'
+  | 'editChannelModel'
+  | 'deleteChannelModel'
 
 export interface ConfigAction {
   key: string
@@ -289,6 +295,44 @@ export interface BannerWriteInput {
   sortOrder: number
   startsAt: string | null
   endsAt: string | null
+}
+
+/** 渠道写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。
+ *  编辑时 apiKey / secretKey 留空表示保留旧凭证。 */
+export interface ChannelWriteInput {
+  name: string
+  baseUrl: string
+  apiFormat: string
+  concurrencyLimit: number
+  enabled: boolean
+  proxyUrl: string
+  modelsJson: string
+  apiKey: string
+  secretKey: string
+}
+
+/** 渠道模型写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface ChannelModelWriteInput {
+  channelId: string
+  modelKey: string
+  providerModelKey: string
+  displayName: string
+  channelLabel: string
+  tagsJson: string
+  description: string
+  sortOrder: number
+  icon: string
+  capability: string
+  protocol: string
+  billingMode: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  cacheWriteTokenPriceMicrocredits: number
+  priceConfigured: boolean
+  capabilityConfigJson: string
+  enabled: boolean
 }
 
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'

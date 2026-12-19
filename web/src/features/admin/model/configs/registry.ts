@@ -339,10 +339,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
       { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
       { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
       { key: 'fetchUpstream', labelKey: 'admin.action.fetchUpstream', variant: 'outline', intent: 'fetchUpstream' },
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editChannel' },
+      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteChannel' },
     ],
-    // 新建 / 导出未接通，保持禁用占位；导入经上游拉取弹窗完成。
+    // 新建 / 编辑 / 删除已接通；导出后端无 ExportSystemChannels 合同，保持禁用占位（P1）。
     actions: [
-      { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createChannel' },
       { key: 'export', labelKey: 'admin.action.export', variant: 'ghost', disabled: true },
     ],
   },
@@ -360,8 +362,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     rowActions: [
       { key: 'toggle', labelKey: 'admin.action.enable', variant: 'outline', intent: 'toggleChannelModel' },
       { key: 'probe', labelKey: 'admin.action.probe', variant: 'ghost', intent: 'probeChannelModel' },
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editChannelModel' },
+      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteChannelModel' },
     ],
-    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createChannelModel' }],
   },
 
   // ── C 支付 / 额度 ─────────────────────────────────────────────────────────

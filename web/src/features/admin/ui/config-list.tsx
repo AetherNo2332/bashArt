@@ -14,6 +14,8 @@ import { Notice } from '@/shared/ui/notice'
 import { StatusBadge } from './controls/status-badge'
 import { BannerDialog } from './dialogs/banner-dialog'
 import { AnnouncementDialog } from './dialogs/announcement-dialog'
+import { ChannelDialog } from './dialogs/channel-dialog'
+import { ChannelModelDialog } from './dialogs/channel-model-dialog'
 import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 import { UpstreamImportDialog } from './upstream-import-dialog'
 
@@ -42,6 +44,33 @@ function rowActionLabel(actionKey: string, row: AdminRow): MessageKey {
     return row.status === true ? 'admin.action.disable' : 'admin.action.enable'
   }
   return 'admin.action.enable'
+}
+
+/** 删除 / 关闭确认弹窗标题与正文文案 key。 */
+function confirmTitle(intent: AdminActionIntent): MessageKey {
+  switch (intent) {
+    case 'closeAnnouncement':
+      return 'admin.dialog.announcement.confirmCloseTitle'
+    case 'deleteChannel':
+      return 'admin.dialog.channel.confirmDeleteTitle'
+    case 'deleteChannelModel':
+      return 'admin.dialog.channelModel.confirmDeleteTitle'
+    default:
+      return 'admin.dialog.banner.confirmDeleteTitle'
+  }
+}
+
+function confirmBody(intent: AdminActionIntent): MessageKey {
+  switch (intent) {
+    case 'closeAnnouncement':
+      return 'admin.dialog.announcement.confirmCloseBody'
+    case 'deleteChannel':
+      return 'admin.dialog.channel.confirmDeleteBody'
+    case 'deleteChannelModel':
+      return 'admin.dialog.channelModel.confirmDeleteBody'
+    default:
+      return 'admin.dialog.banner.confirmDeleteBody'
+  }
 }
 
 export function ConfigList(props: {
@@ -167,19 +196,28 @@ export function ConfigList(props: {
         onCancel={actionApi.cancelDialog}
       />
 
+      <ChannelDialog
+        open={actionApi.channelDialog !== null}
+        initial={actionApi.channelDialog?.row ?? null}
+        submitting={actionApi.channelDialog?.submitting ?? false}
+        onSubmit={actionApi.submitChannel}
+        onCancel={actionApi.cancelDialog}
+      />
+
+      <ChannelModelDialog
+        open={actionApi.channelModelDialog !== null}
+        initial={actionApi.channelModelDialog?.row ?? null}
+        submitting={actionApi.channelModelDialog?.submitting ?? false}
+        ports={props.ports}
+        onSubmit={actionApi.submitChannelModel}
+        onCancel={actionApi.cancelDialog}
+      />
+
       {actionApi.confirmState ? (
         <ConfirmDialog
           open
-          title={
-            actionApi.confirmState.intent === 'closeAnnouncement'
-              ? t('admin.dialog.announcement.confirmCloseTitle')
-              : t('admin.dialog.banner.confirmDeleteTitle')
-          }
-          description={
-            actionApi.confirmState.intent === 'closeAnnouncement'
-              ? t('admin.dialog.announcement.confirmCloseBody')
-              : t('admin.dialog.banner.confirmDeleteBody')
-          }
+          title={confirmTitle(actionApi.confirmState.intent)}
+          description={confirmBody(actionApi.confirmState.intent)}
           confirmLabel={
             actionApi.confirmState.intent === 'closeAnnouncement'
               ? t('admin.common.close')

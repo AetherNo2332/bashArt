@@ -8,7 +8,7 @@ import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { PaymentAdminCapability } from './payment-admin-ports'
 import type { BillingAdminCapability } from './billing-admin-ports'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
-import type { ChannelAdminAdapter, AdminChannelModelDTO } from '@/capabilities/channeladmin'
+import type { ChannelAdminAdapter, AdminChannelDTO, AdminChannelModelDTO } from '@/capabilities/channeladmin'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAssetsCapabilityPorts } from './assets-capability-ports'
@@ -649,17 +649,43 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     protocol: 'openai',
     enabled: true,
     sort_order: 0,
+    unit_price_microcredits: 0,
+    input_token_price_microcredits: 0,
+    output_token_price_microcredits: 0,
+    cached_token_price_microcredits: 0,
+    cache_write_token_price_microcredits: 0,
+    price_configured: false,
+    revision: 2,
+    updated_at: '2026-12-19T00:00:00Z',
+  }
+  const channel: AdminChannelDTO = {
+    id: 'c1',
+    scope: 'system',
+    enabled: true,
+    name: 'Channel 1',
+    sort_order: 0,
+    base_url: 'https://api.example.com',
+    api_format: 'openai',
+    concurrency_limit: 4,
+    revision: 3,
+    created_at: '2026-12-19T00:00:00Z',
     updated_at: '2026-12-19T00:00:00Z',
   }
   const channelAdmin: ChannelAdminAdapter = {
-    listChannels: async () => [],
-    listChannelModels: async () => [],
+    listChannels: async () => [channel],
+    listChannelModels: async () => [channelModel],
     listChannelHealth: async () => [],
     toggleChannelModel: async () => channelModel,
     reorderChannels: async () => undefined,
     reorderChannelModels: async () => undefined,
     fetchUpstreamModels: async () => [],
-    importUpstreamModels: async () => [],
+    importUpstreamModels: async () => [channelModel],
+    createChannel: async () => channel,
+    updateChannel: async () => channel,
+    deleteChannel: async () => undefined,
+    createChannelModel: async () => channelModel,
+    updateChannelModel: async () => channelModel,
+    deleteChannelModel: async () => undefined,
     probeChannelModel: async () => ({ ok: true, detail: '', probed_at: '2026-12-19T00:00:00Z' }),
     async listLogs() {
       throw new Error('unused')
@@ -1486,6 +1512,12 @@ describe('identity admin → admin 目录写端口翻译', () => {
         async reorderChannelModels() { throw new Error('unused') },
         async fetchUpstreamModels() { return [] },
         async importUpstreamModels() { return [] },
+        async createChannel() { throw new Error('unused') },
+        async updateChannel() { throw new Error('unused') },
+        async deleteChannel() { throw new Error('unused') },
+        async createChannelModel() { throw new Error('unused') },
+        async updateChannelModel() { throw new Error('unused') },
+        async deleteChannelModel() { throw new Error('unused') },
         async probeChannelModel() { throw new Error('unused') },
         async listLogs() { throw new Error('unused') },
         async logDetail() { throw new Error('unused') },

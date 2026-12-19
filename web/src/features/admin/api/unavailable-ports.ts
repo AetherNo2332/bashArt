@@ -71,6 +71,12 @@ export function createUnavailableAdminPorts(): AdminPorts {
     fetchUpstreamModels: nullRow,
     importUpstreamModels: async () => UNAVAILABLE_WRITE,
     probeChannelModel: nullRow,
+    createChannel: async () => UNAVAILABLE_WRITE,
+    updateChannel: async () => UNAVAILABLE_WRITE,
+    deleteChannel: async () => UNAVAILABLE_WRITE,
+    createChannelModel: async () => UNAVAILABLE_WRITE,
+    updateChannelModel: async () => UNAVAILABLE_WRITE,
+    deleteChannelModel: async () => UNAVAILABLE_WRITE,
 
     listPayments: emptyPage,
     listCreditOperations: emptyPage,

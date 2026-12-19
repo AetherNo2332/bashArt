@@ -24,6 +24,8 @@ import type {
   CallLogRecord,
   AdminChannelDTO,
   AdminChannelModelDTO,
+  ChannelModelWriteDTO,
+  ChannelWriteDTO,
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
@@ -52,6 +54,8 @@ import type {
   AdminWriteResult,
   AnnouncementWriteInput,
   BannerWriteInput,
+  ChannelModelWriteInput,
+  ChannelWriteInput,
   ProbeRow,
   UpstreamCandidateRow,
 } from '@/features/admin'
@@ -419,7 +423,8 @@ function announcementsErrorToResult(err: unknown): AdminWriteResult {
   }
 }
 
-/** 后台渠道行 → AdminRow；列键与注册表声明一一对应（name / protocol / status / time）。 */
+/** 后台渠道行 → AdminRow；列键与注册表声明一一对应（name / protocol / status / time）。
+ *  编辑表单所需的连接字段随行携带；凭证不回显。 */
 function channelToRow(item: AdminChannelDTO): AdminRow {
   return {
     id: item.id,
@@ -427,10 +432,17 @@ function channelToRow(item: AdminChannelDTO): AdminRow {
     protocol: item.api_format || item.base_url,
     status: item.enabled,
     time: item.updated_at,
+    apiFormat: item.api_format,
+    baseUrl: item.base_url,
+    concurrencyLimit: item.concurrency_limit,
+    proxyUrl: item.proxy_url ?? '',
+    modelsJson: item.models_json ?? '',
+    revision: item.revision,
   }
 }
 
-/** 渠道模型快照行 → AdminRow；列键与注册表声明一一对应（name / scope / status / time）。 */
+/** 渠道模型快照行 → AdminRow；列键与注册表声明一一对应（name / scope / status / time）。
+ *  编辑表单所需的定价 / 标签字段随行携带。 */
 function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
   return {
     id: item.channel_model_id,
@@ -440,6 +452,22 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
     scope: item.capability,
     status: item.enabled,
     time: item.updated_at,
+    modelKey: item.model_key,
+    providerModelKey: item.provider_model_key ?? '',
+    channelLabel: item.channel_label ?? '',
+    tagsJson: item.tags_json ?? '',
+    description: item.description ?? '',
+    icon: item.icon ?? '',
+    billingMode: item.billing_mode ?? '',
+    unitPriceMicrocredits: item.unit_price_microcredits,
+    inputTokenPriceMicrocredits: item.input_token_price_microcredits,
+    outputTokenPriceMicrocredits: item.output_token_price_microcredits,
+    cachedTokenPriceMicrocredits: item.cached_token_price_microcredits,
+    cacheWriteTokenPriceMicrocredits: item.cache_write_token_price_microcredits,
+    priceConfigured: item.price_configured,
+    capabilityConfigJson: item.capability_config_json ?? '',
+    sortOrder: item.sort_order,
+    revision: item.revision,
   }
 }
 
@@ -460,6 +488,47 @@ function rowToCandidate(row: UpstreamCandidateRow): UpstreamCandidateDTO {
     display_name: row.displayName,
     capability: row.capability,
     protocol: row.protocol,
+  }
+}
+
+/** 渠道写草稿 → wire DTO；凭证留空不下发（后端 merge 保留旧值）。 */
+function channelInputToDto(input: ChannelWriteInput): ChannelWriteDTO {
+  return {
+    name: input.name.trim(),
+    base_url: input.baseUrl.trim(),
+    api_format: input.apiFormat,
+    concurrency_limit: input.concurrencyLimit,
+    enabled: input.enabled,
+    proxy_url: input.proxyUrl.trim() || undefined,
+    models_json: input.modelsJson.trim() || undefined,
+    api_key: input.apiKey || undefined,
+    secret_key: input.secretKey || undefined,
+  }
+}
+
+/** 模型写草稿 → wire DTO。 */
+function channelModelInputToDto(input: ChannelModelWriteInput): ChannelModelWriteDTO {
+  return {
+    channel_id: input.channelId,
+    model_key: input.modelKey.trim(),
+    provider_model_key: input.providerModelKey.trim() || undefined,
+    display_name: input.displayName.trim(),
+    channel_label: input.channelLabel.trim() || undefined,
+    tags_json: input.tagsJson.trim() || undefined,
+    description: input.description.trim() || undefined,
+    sort_order: input.sortOrder,
+    icon: input.icon.trim() || undefined,
+    capability: input.capability,
+    protocol: input.protocol,
+    billing_mode: input.billingMode || undefined,
+    unit_price_microcredits: input.unitPriceMicrocredits,
+    input_token_price_microcredits: input.inputTokenPriceMicrocredits,
+    output_token_price_microcredits: input.outputTokenPriceMicrocredits,
+    cached_token_price_microcredits: input.cachedTokenPriceMicrocredits,
+    cache_write_token_price_microcredits: input.cacheWriteTokenPriceMicrocredits,
+    price_configured: input.priceConfigured,
+    capability_config_json: input.capabilityConfigJson.trim() || undefined,
+    enabled: input.enabled,
   }
 }
 
@@ -778,7 +847,7 @@ export function createAdminCapabilityPorts(
     async toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult> {
       try {
         const model = await channelAdmin.toggleChannelModel(id, enabled)
-        return { ok: true, key: model.channel_model_id, revision: 0 }
+        return { ok: true, key: model.channel_model_id, revision: model.revision }
       } catch (err) {
         return writeResultFromError(err)
       }
@@ -787,7 +856,10 @@ export function createAdminCapabilityPorts(
     async reorderChannels(ids: string[]): Promise<AdminWriteResult> {
       try {
         await channelAdmin.reorderChannels(ids)
-        return { ok: true, key: '', revision: 0 }
+        // 排序接口只回状态；写后回读列表取受影响行的真实 revision。
+        const list = await channelAdmin.listChannels()
+        const first = list.find((c) => ids.includes(c.id)) ?? list[0]
+        return { ok: true, key: first?.id ?? '', revision: first?.revision ?? null }
       } catch (err) {
         return writeResultFromError(err)
       }
@@ -796,7 +868,10 @@ export function createAdminCapabilityPorts(
     async reorderChannelModels(channelId: string, ids: string[]): Promise<AdminWriteResult> {
       try {
         await channelAdmin.reorderChannelModels(channelId, ids)
-        return { ok: true, key: '', revision: 0 }
+        const list = await channelAdmin.listChannelModels()
+        const first =
+          list.find((m) => ids.includes(m.channel_model_id)) ?? list[0]
+        return { ok: true, key: first?.channel_model_id ?? '', revision: first?.revision ?? null }
       } catch (err) {
         return writeResultFromError(err)
       }
@@ -816,8 +891,63 @@ export function createAdminCapabilityPorts(
       candidates: UpstreamCandidateRow[],
     ): Promise<AdminWriteResult> {
       try {
-        await channelAdmin.importUpstreamModels(channelId, candidates.map(rowToCandidate))
-        return { ok: true, key: '', revision: 0 }
+        const models = await channelAdmin.importUpstreamModels(channelId, candidates.map(rowToCandidate))
+        const first = models[0]
+        return { ok: true, key: first?.channel_model_id ?? '', revision: first?.revision ?? null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async createChannel(input: ChannelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const channel = await channelAdmin.createChannel(channelInputToDto(input))
+        return { ok: true, key: channel.id, revision: channel.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async updateChannel(id: string, input: ChannelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const channel = await channelAdmin.updateChannel(id, channelInputToDto(input))
+        return { ok: true, key: channel.id, revision: channel.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteChannel(id: string): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.deleteChannel(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async createChannelModel(input: ChannelModelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const model = await channelAdmin.createChannelModel(channelModelInputToDto(input))
+        return { ok: true, key: model.channel_model_id, revision: model.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async updateChannelModel(id: string, input: ChannelModelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const model = await channelAdmin.updateChannelModel(id, channelModelInputToDto(input))
+        return { ok: true, key: model.channel_model_id, revision: model.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteChannelModel(id: string): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.deleteChannelModel(id)
+        return { ok: true, key: id, revision: null }
       } catch (err) {
         return writeResultFromError(err)
       }
