@@ -7,6 +7,7 @@ import (
 
 	"bashart/backend/capability/identity/api"
 	"bashart/backend/capability/identity/store/internal/query"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
 
@@ -33,7 +34,7 @@ func (s *S) List(ctx context.Context, q api.AdminUserQuery) (api.AdminUserPage, 
 	}
 
 	where, args := adminWhere(q)
-	countRows, err := s.query(ctx, s.rebind("SELECT COUNT(*) FROM users"+where), args...)
+	countRows, err := s.query(ctx, "SELECT COUNT(*) FROM users"+where, args...)
 	if err != nil {
 		return api.AdminUserPage{}, err
 	}
@@ -50,7 +51,7 @@ func (s *S) List(ctx context.Context, q api.AdminUserQuery) (api.AdminUserPage, 
 
 	offset := (page - 1) * pageSize
 	listArgs := append(append([]any{}, args...), pageSize, offset)
-	rows, err := s.query(ctx, s.rebind(selectUserSQL+" WHERE "+adminOrderBy(where)+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"), listArgs...)
+	rows, err := s.query(ctx, selectUserSQL+" WHERE "+adminOrderBy(where)+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?", listArgs...)
 	if err != nil {
 		return api.AdminUserPage{}, err
 	}
@@ -77,15 +78,15 @@ func (s *S) List(ctx context.Context, q api.AdminUserQuery) (api.AdminUserPage, 
 func (s *S) ApplyStatus(ctx context.Context, userID, status string, updatedAt time.Time) (bool, error) {
 	changed := false
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, s.rebind(
-			"UPDATE users SET status = ?, updated_at = ? WHERE id = ?"),
+		affected, err := txn.Exec(ctx,
+			"UPDATE users SET status = ?, updated_at = ? WHERE id = ?",
 			status, query.Time(updatedAt), userID)
 		if err != nil {
 			return conflictOrUnavailable(err)
 		}
 		changed = affected > 0
 		if changed {
-			if _, err := txn.Exec(ctx, s.rebind("DELETE FROM auth_sessions WHERE user_id = ?"), userID); err != nil {
+			if _, err := txn.Exec(ctx, "DELETE FROM auth_sessions WHERE user_id = ?", userID); err != nil {
 				return err
 			}
 		}
@@ -103,8 +104,8 @@ func adminWhere(q api.AdminUserQuery) (string, []any) {
 	var clauses []string
 	var args []any
 	if search := strings.TrimSpace(q.Search); search != "" {
-		like := "%" + search + "%"
-		clauses = append(clauses, "(username LIKE ? OR email LIKE ? OR phone LIKE ?)")
+		like := "%" + sqldb.EscapeLike(search) + "%"
+		clauses = append(clauses, "(username LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\')")
 		args = append(args, like, like, like)
 	}
 	if role := strings.TrimSpace(q.Role); role != "" {

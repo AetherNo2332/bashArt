@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -30,7 +31,11 @@ func newControlSQLite(t *testing.T) (*S, *sql.DB, *testClock) {
 	}
 	clock := &testClock{now: time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)}
 	seq := 0
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite, Now: clock.Now, NewID: func() (string, error) {
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Deps{DB: handle, Now: clock.Now, NewID: func() (string, error) {
 		seq++
 		return "idem-" + fmt.Sprint(seq), nil
 	}})

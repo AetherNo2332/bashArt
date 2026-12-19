@@ -11,26 +11,14 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
 
 	"bashart/backend/capability/identity/api"
 	"bashart/backend/capability/identity/store/internal/query"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects the placeholder style and the locking statement. It is the
-// shared pure foundation/sqltext vocabulary, aliased here so this store's Deps
-// surface keeps its package-local name.
-type Dialect = sqltext.Dialect
-
-// The supported dialects.
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // maxCodeAttempts mirrors the verification policy: a store-level guard so even a
@@ -40,34 +28,27 @@ const maxCodeAttempts = 5
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
 type Rows = tx.Rows
 
-// Deps is the store's complete dependency statement.
+// Deps is the store's complete dependency statement. The dialect is frozen by
+// the injected sqldb handle (foundation/sqldb.Open), not stored here.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
+	DB tx.DB
 }
 
 // S is the identity store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
+	db tx.DB
 }
 
 // ErrMissingDB is returned when the store is built without a database port.
 var ErrMissingDB = errors.New("identity/store: Deps.DB is required")
 
-// New validates the port and freezes the dialect.
+// New validates the port. The dialect is carried by the injected handle; no
+// dialect default or whitelist check lives in the store.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, ErrMissingDB
-	}
-	return &S{db: deps.DB, dialect: dialect}, nil
+	return &S{db: deps.DB}, nil
 }
 
 // UserByID reads one account.
@@ -124,7 +105,7 @@ func (s *S) UserCount(ctx context.Context) (int, error) {
 // api.ErrConflict and any other failure as api.ErrUnavailable, so the capability
 // can answer 409 vs 503 without reading driver text.
 func (s *S) Create(ctx context.Context, user api.User) error {
-	if _, err := s.exec(ctx, insertUserSQL, insertUserArgs(user, string(s.dialect))...); err != nil {
+	if _, err := s.exec(ctx, insertUserSQL, insertUserArgs(user, sqldb.DialectOf(s.db))...); err != nil {
 		return conflictOrUnavailable(err)
 	}
 	return nil
@@ -137,17 +118,19 @@ func (s *S) Create(ctx context.Context, user api.User) error {
 func (s *S) CreateFirstAdmin(ctx context.Context, user api.User) (bool, error) {
 	inserted := false
 	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
-		if s.dialect == Postgres {
+		dialect := sqldb.DialectOf(tx)
+		if dialect == sqldb.Postgres {
+			// 特例：PG 专属咨询锁原语不下沉（D4）。
 			// A transaction-scoped advisory lock makes the check-then-insert
 			// serializable across instances without a table-wide lock.
-			if _, err := tx.Exec(ctx, s.rebind("SELECT pg_advisory_xact_lock(?)"), int64(7301)); err != nil {
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(?)", int64(7301)); err != nil {
 				return err
 			}
 		}
-		args := insertUserArgs(user, string(s.dialect))
-		statement := s.rebind(`INSERT INTO users (` + userColumnNames + `)
+		args := insertUserArgs(user, dialect)
+		statement := `INSERT INTO users (` + userColumnNames + `)
 			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-			WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')`)
+			WHERE NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin')`
 		affected, err := tx.Exec(ctx, statement, args...)
 		if err != nil {
 			return err
@@ -170,12 +153,12 @@ func (s *S) CreateFirstAdmin(ctx context.Context, user api.User) (bool, error) {
 func (s *S) Update(ctx context.Context, user, snapshot api.User, revokeSessions bool) (int64, error) {
 	revoked := int64(0)
 	err := s.db.Atomic(ctx, func(tx tx.Tx) error {
-		statement := s.rebind(`UPDATE users SET username = ?, email = ?, phone = ?,
+		statement := `UPDATE users SET username = ?, email = ?, phone = ?,
 			email_verified_at = ?, phone_verified_at = ?, display_name = ?, avatar_mode = ?,
 			avatar_preset = ?, avatar_version = ?, avatar_object_key = ?, role = ?, status = ?,
 			is_promoter = ?, user_group = ?, password_hash = ?, last_login_at = ?, updated_at = ?
-			WHERE id = ? AND status = ? AND email = ? AND password_hash = ?`)
-		args := append(updateUserArgs(user, string(s.dialect)),
+			WHERE id = ? AND status = ? AND email = ? AND password_hash = ?`
+		args := append(updateUserArgs(user, sqldb.DialectOf(tx)),
 			snapshot.Status, snapshot.Email, snapshot.PasswordHash)
 		affected, err := tx.Exec(ctx, statement, args...)
 		if err != nil {
@@ -186,7 +169,7 @@ func (s *S) Update(ctx context.Context, user, snapshot api.User, revokeSessions 
 		if affected == 0 {
 			// Distinguish a vanished account from a lost CAS race: both write
 			// nothing, but only one means "read the row again and retry".
-			exists, err := rowExists(ctx, tx, s.rebind("SELECT COUNT(*) FROM users WHERE id = ?"), user.ID)
+			exists, err := rowExists(ctx, tx, "SELECT COUNT(*) FROM users WHERE id = ?", user.ID)
 			if err != nil {
 				return err
 			}
@@ -198,7 +181,7 @@ func (s *S) Update(ctx context.Context, user, snapshot api.User, revokeSessions 
 		if !revokeSessions {
 			return nil
 		}
-		count, err := tx.Exec(ctx, s.rebind("DELETE FROM auth_sessions WHERE user_id = ?"), user.ID)
+		count, err := tx.Exec(ctx, "DELETE FROM auth_sessions WHERE user_id = ?", user.ID)
 		if err != nil {
 			return err
 		}
@@ -229,8 +212,8 @@ func (s *S) Issue(ctx context.Context, session api.Session) error {
 			// hold a session even when the row still equals the snapshot.
 			return fmt.Errorf("%w: account %q cannot hold a session for this credential snapshot", api.ErrUnauthenticated, session.UserID)
 		}
-		locked, err := tx.Exec(ctx, s.rebind(
-			"UPDATE users SET updated_at = ? WHERE id = ? AND status = 'active' AND email = ? AND password_hash = ?"),
+		locked, err := tx.Exec(ctx,
+			"UPDATE users SET updated_at = ? WHERE id = ? AND status = 'active' AND email = ? AND password_hash = ?",
 			query.Time(session.UpdatedAt), session.UserID, expected.Email, expected.PasswordHash)
 		if err != nil {
 			return err
@@ -238,9 +221,9 @@ func (s *S) Issue(ctx context.Context, session api.Session) error {
 		if locked == 0 {
 			return fmt.Errorf("%w: account %q cannot hold a session for this credential snapshot", api.ErrUnauthenticated, session.UserID)
 		}
-		_, err = tx.Exec(ctx, s.rebind(`INSERT INTO auth_sessions
+		_, err = tx.Exec(ctx, `INSERT INTO auth_sessions
 			(id, user_id, token_hash, reauthenticated_at, expires_at, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)`),
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			session.ID, session.UserID, session.TokenHash,
 			query.NullableTime(session.ReauthenticatedAt),
 			query.Time(session.ExpiresAt), query.Time(session.CreatedAt), query.Time(session.UpdatedAt))
@@ -263,7 +246,7 @@ func (s *S) ByID(ctx context.Context, sessionID string) (api.Session, error) {
 
 func (s *S) sessionBy(ctx context.Context, statement, arg string) (api.Session, error) {
 	var session api.Session
-	rows, err := s.query(ctx, s.rebind(statement), arg)
+	rows, err := s.query(ctx, statement, arg)
 	if err != nil {
 		return api.Session{}, err
 	}
@@ -288,13 +271,13 @@ func (s *S) sessionBy(ctx context.Context, statement, arg string) (api.Session, 
 
 // RevokeForUser deletes every session of one account and returns how many.
 func (s *S) RevokeForUser(ctx context.Context, userID string) (int64, error) {
-	return s.exec(ctx, s.rebind("DELETE FROM auth_sessions WHERE user_id = ?"), userID)
+	return s.exec(ctx, "DELETE FROM auth_sessions WHERE user_id = ?", userID)
 }
 
 // FindByProvider reads the binding of (provider, subject).
 func (s *S) FindByProvider(ctx context.Context, provider, subject string) (api.Identity, bool, error) {
-	rows, err := s.query(ctx, s.rebind(`SELECT id, user_id, provider, subject, provider_username,
-		avatar_url, created_at, updated_at FROM user_identities WHERE provider = ? AND subject = ?`), provider, subject)
+	rows, err := s.query(ctx, `SELECT id, user_id, provider, subject, provider_username,
+		avatar_url, created_at, updated_at FROM user_identities WHERE provider = ? AND subject = ?`, provider, subject)
 	if err != nil {
 		return api.Identity{}, false, err
 	}
@@ -318,10 +301,10 @@ func (s *S) FindByProvider(ctx context.Context, provider, subject string) (api.I
 // (provider, subject) is partial (only non-empty subjects), and both Postgres and
 // SQLite refuse to infer a partial index from a bare column list.
 func (s *S) Upsert(ctx context.Context, identity api.Identity) error {
-	affected, err := s.exec(ctx, s.rebind(`INSERT INTO user_identities
+	affected, err := s.exec(ctx, `INSERT INTO user_identities
 		(id, user_id, provider, subject, provider_username, avatar_url, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (provider, subject) WHERE subject <> '' DO NOTHING`),
+		ON CONFLICT (provider, subject) WHERE subject <> '' DO NOTHING`,
 		identity.ID, identity.UserID, identity.Provider, identity.Subject,
 		identity.ProviderUsername, identity.AvatarURL,
 		query.Time(identity.CreatedAt), query.Time(identity.UpdatedAt))
@@ -340,8 +323,8 @@ func (s *S) Upsert(ctx context.Context, identity api.Identity) error {
 
 // ListByUser reads every binding of one account, oldest first.
 func (s *S) ListByUser(ctx context.Context, userID string) ([]api.Identity, error) {
-	rows, err := s.query(ctx, s.rebind(`SELECT id, user_id, provider, subject, provider_username,
-		avatar_url, created_at, updated_at FROM user_identities WHERE user_id = ? ORDER BY created_at ASC, id ASC`), userID)
+	rows, err := s.query(ctx, `SELECT id, user_id, provider, subject, provider_username,
+		avatar_url, created_at, updated_at FROM user_identities WHERE user_id = ? ORDER BY created_at ASC, id ASC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -362,10 +345,10 @@ func (s *S) ListByUser(ctx context.Context, userID string) ([]api.Identity, erro
 
 // Save stores one verification code.
 func (s *S) Save(ctx context.Context, code api.Code) error {
-	_, err := s.exec(ctx, s.rebind(`INSERT INTO verification_codes
+	_, err := s.exec(ctx, `INSERT INTO verification_codes
 		(id, user_id, session_id, target, channel, purpose, code_hash, credential_hash,
 		 attempts, expires_at, used_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		code.ID, code.UserID, code.SessionID, code.Target, code.Channel, code.Purpose,
 		code.CodeHash, code.CredentialHash, int64(code.Attempts),
 		query.Time(code.ExpiresAt), query.NullableTime(code.UsedAt), query.Time(code.CreatedAt))
@@ -374,9 +357,9 @@ func (s *S) Save(ctx context.Context, code api.Code) error {
 
 // Latest reads the newest live code of one target+purpose pair.
 func (s *S) Latest(ctx context.Context, target, purpose string) (api.Code, bool, error) {
-	rows, err := s.query(ctx, s.rebind(`SELECT `+codeColumns+`
+	rows, err := s.query(ctx, `SELECT `+codeColumns+`
 		FROM verification_codes WHERE target = ? AND purpose = ?
-		ORDER BY created_at DESC, id DESC LIMIT 1`), target, purpose)
+		ORDER BY created_at DESC, id DESC LIMIT 1`, target, purpose)
 	if err != nil {
 		return api.Code{}, false, err
 	}
@@ -411,7 +394,7 @@ func (s *S) Consume(ctx context.Context, id string, matched bool, usedAt time.Ti
 			WHERE id = ? AND used_at IS NULL AND attempts < ?`
 		args = []any{id, maxCodeAttempts}
 	}
-	affected, err := s.exec(ctx, s.rebind(statement), args...)
+	affected, err := s.exec(ctx, statement, args...)
 	if err != nil {
 		return false, err
 	}
@@ -420,13 +403,13 @@ func (s *S) Consume(ctx context.Context, id string, matched bool, usedAt time.Ti
 
 // SaveState stores one one-shot OAuth state row.
 func (s *S) SaveState(ctx context.Context, state api.OAuthState) error {
-	_, err := s.exec(ctx, s.rebind(`INSERT INTO oauth_states
+	_, err := s.exec(ctx, `INSERT INTO oauth_states
 		(id, provider, state_hash, code_verifier, nonce, reauth_user_id, reauth_session_id,
 		 next_path, accepted_terms, expires_at, used_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		state.ID, state.Provider, state.StateHash, state.CodeVerifier, state.Nonce,
 		state.ReauthUserID, state.ReauthSessionID, state.NextPath,
-		query.BoolParam(state.AcceptedTerms, string(s.dialect)), query.Time(state.ExpiresAt),
+		sqldb.BoolArg(state.AcceptedTerms, sqldb.DialectOf(s.db)), query.Time(state.ExpiresAt),
 		query.NullableTime(state.UsedAt), query.Time(state.CreatedAt))
 	return err
 }
@@ -434,8 +417,8 @@ func (s *S) SaveState(ctx context.Context, state api.OAuthState) error {
 // ConsumeState marks one state row used in a single conditional statement and
 // returns it. The second caller gets found=false: the state is one-shot.
 func (s *S) ConsumeState(ctx context.Context, stateHash string, usedAt time.Time) (api.OAuthState, bool, error) {
-	affected, err := s.exec(ctx, s.rebind(
-		"UPDATE oauth_states SET used_at = ? WHERE state_hash = ? AND used_at IS NULL"),
+	affected, err := s.exec(ctx,
+		"UPDATE oauth_states SET used_at = ? WHERE state_hash = ? AND used_at IS NULL",
 		query.Time(usedAt), stateHash)
 	if err != nil {
 		return api.OAuthState{}, false, err
@@ -451,7 +434,7 @@ func (s *S) ConsumeState(ctx context.Context, stateHash string, usedAt time.Time
 }
 
 func (s *S) userBy(ctx context.Context, statement string, args ...any) (api.User, error) {
-	rows, err := s.query(ctx, s.rebind(statement), args...)
+	rows, err := s.query(ctx, statement, args...)
 	if err != nil {
 		return api.User{}, err
 	}
@@ -488,10 +471,10 @@ func rowExists(ctx context.Context, tx tx.Tx, statement string, args ...any) (bo
 }
 
 func (s *S) stateByHash(ctx context.Context, stateHash string) (api.OAuthState, error) {
-	rows, err := s.query(ctx, s.rebind(`SELECT id, provider, state_hash, code_verifier, nonce,
+	rows, err := s.query(ctx, `SELECT id, provider, state_hash, code_verifier, nonce,
 		reauth_user_id, reauth_session_id, next_path,
 		CASE WHEN accepted_terms THEN 1 ELSE 0 END, expires_at, COALESCE(used_at, ''), created_at
-		FROM oauth_states WHERE state_hash = ?`), stateHash)
+		FROM oauth_states WHERE state_hash = ?`, stateHash)
 	if err != nil {
 		return api.OAuthState{}, err
 	}
@@ -511,7 +494,7 @@ func (s *S) stateByHash(ctx context.Context, stateHash string) (api.OAuthState, 
 		&state.ReauthUserID, &state.ReauthSessionID, &state.NextPath, &accepted, &expires, &used, &createdAt); err != nil {
 		return api.OAuthState{}, err
 	}
-	flag, err := query.Bool(accepted)
+	flag, err := sqldb.BoolDecode(accepted)
 	if err != nil {
 		return api.OAuthState{}, err
 	}
@@ -535,7 +518,7 @@ func scanUser(rows Rows) (api.User, error) {
 		&lastLogin, &created, &updated); err != nil {
 		return api.User{}, err
 	}
-	flag, err := query.Bool(promoter)
+	flag, err := sqldb.BoolDecode(promoter)
 	if err != nil {
 		return api.User{}, err
 	}
@@ -600,34 +583,32 @@ func assignTimes(pairs ...any) error {
 	return nil
 }
 
-func insertUserArgs(user api.User, dialect string) []any {
+func insertUserArgs(user api.User, dialect sqldb.Dialect) []any {
 	return []any{
 		user.ID, user.Username, user.Email, user.Phone,
 		query.NullableTime(user.EmailVerifiedAt), query.NullableTime(user.PhoneVerifiedAt),
 		user.DisplayName, user.AvatarMode, user.AvatarPreset, user.AvatarVersion, user.AvatarObjectKey,
-		user.Role, user.Status, query.BoolParam(user.IsPromoter, dialect), user.UserGroup, user.PasswordHash,
+		user.Role, user.Status, sqldb.BoolArg(user.IsPromoter, dialect), user.UserGroup, user.PasswordHash,
 		query.NullableTime(user.LastLoginAt), query.Time(user.CreatedAt), query.Time(user.UpdatedAt),
 	}
 }
 
-func updateUserArgs(user api.User, dialect string) []any {
+func updateUserArgs(user api.User, dialect sqldb.Dialect) []any {
 	return []any{
 		user.Username, user.Email, user.Phone,
 		query.NullableTime(user.EmailVerifiedAt), query.NullableTime(user.PhoneVerifiedAt),
 		user.DisplayName, user.AvatarMode, user.AvatarPreset, user.AvatarVersion, user.AvatarObjectKey,
-		user.Role, user.Status, query.BoolParam(user.IsPromoter, dialect), user.UserGroup, user.PasswordHash,
+		user.Role, user.Status, sqldb.BoolArg(user.IsPromoter, dialect), user.UserGroup, user.PasswordHash,
 		query.NullableTime(user.LastLoginAt), query.Time(user.UpdatedAt), user.ID,
 	}
 }
 
-func (s *S) rebind(statement string) string { return sqltext.Rebind(statement, string(s.dialect)) }
-
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	return s.db.Exec(ctx, s.rebind(statement), args...)
+	return s.db.Exec(ctx, statement, args...)
 }
 
 func (s *S) query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.db.Query(ctx, s.rebind(statement), args...)
+	return s.db.Query(ctx, statement, args...)
 }
 
 // userColumnNames is the writable column list: plain identifiers only, because
@@ -651,67 +632,12 @@ const insertUserSQL = `INSERT INTO users (` + userColumnNames + `)
 const codeColumns = `id, user_id, session_id, target, channel, purpose, code_hash,
 	credential_hash, attempts, expires_at, COALESCE(used_at, ''), created_at`
 
-// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
-// foundation may not import database/sql, so each store owns this small
-// adapter (see backend/ARCHITECTURE.md). Drivers are registered by cmd/, never here.
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction: commit only when fn returns nil,
-// rollback otherwise. The closure receives the neutral transaction view, so
-// identity's writes and any caller then-hook share one unit of work.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx is the transactional handle satisfied by *sql.Tx.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-var (
-	_ tx.Tx = (*sqlTx)(nil)
-	_ tx.DB = (*sqlDB)(nil)
-)
-
 // conflictOrUnavailable classifies a write failure from the driver's structured
 // error code: a uniqueness violation is a conflict (the caller answered 409);
 // anything else, including NOT NULL / CHECK / FOREIGN KEY failures, is an
 // unavailable store (the caller answered 503). Text is never inspected.
 func conflictOrUnavailable(err error) error {
-	if sqltext.IsUniqueViolation(err) {
+	if sqldb.IsUniqueViolation(err) {
 		return fmt.Errorf("%w: %v", api.ErrConflict, err)
 	}
 	return fmt.Errorf("%w: %v", api.ErrUnavailable, err)

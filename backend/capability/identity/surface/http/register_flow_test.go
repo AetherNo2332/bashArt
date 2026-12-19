@@ -30,6 +30,7 @@ import (
 	identityhttp "bashart/backend/capability/identity/surface/http"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -92,9 +93,12 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 	if err := migrations.Apply(ctx, conn); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
+	handle, err := sqldb.Open(conn, "sqlite")
+	if err != nil {
+		t.Fatalf("open sqldb: %v", err)
+	}
 	st, err := identitystore.New(identitystore.Deps{
-		DB:      identitystore.WrapSQL(conn),
-		Dialect: identitystore.SQLite,
+		DB: handle,
 	})
 	if err != nil {
 		t.Fatalf("new store: %v", err)

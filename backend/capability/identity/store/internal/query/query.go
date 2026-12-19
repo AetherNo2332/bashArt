@@ -1,17 +1,23 @@
-// Package query holds the pure SQL helpers of the identity store: the
-// fixed-width timestamp codec and the boolean decoder. Placeholder rebinding is
-// the shared foundation/sqltext rule, not a local copy.
+// Package query holds the pure timestamp codec of the identity store.
+// Placeholder rebinding and the boolean codec live in foundation/sqldb; this
+// package keeps only the write-layout formatter, because the on-disk timestamp
+// layout here is a load-bearing ordering invariant.
 package query
 
 import (
-	"fmt"
-	"strings"
 	"time"
+
+	"bashart/backend/foundation/sqldb"
 )
 
 // Layout is the fixed-width UTC timestamp format. Fixed width means
-// lexicographic order equals chronological order, so expires_at bounds can be
-// compared in SQL as text.
+// lexicographic order equals chronological order, so rows indexed or compared by
+// created_at / expires_at / used_at stay correctly ordered even when two stamps
+// fall in the same second.
+//
+// 特例（承重不变量，见迁移简报 §5）：写入必须保留这个定宽 3 位毫秒布局；
+// 读取解析统一上收到 foundation/sqldb.ParseTimeText（兼容定宽 9 位/3 位毫秒
+// 与可变宽 RFC3339Nano）。
 const Layout = "2006-01-02T15:04:05.000Z"
 
 // Time renders a timestamp for a TEXT column (zero time becomes the empty
@@ -32,56 +38,10 @@ func NullableTime(t time.Time) any {
 	return t.UTC().Format(Layout)
 }
 
-// ParseTime reads a timestamp column back. An empty value is the zero time.
+// ParseTime reads a timestamp column back. Parsing is delegated to the shared
+// foundation codec, which accepts both the fixed-width form written by Time and
+// the variable-width RFC3339Nano rows of older data. An empty value is the zero
+// time.
 func ParseTime(raw string) (time.Time, error) {
-	if strings.TrimSpace(raw) == "" {
-		return time.Time{}, nil
-	}
-	parsed, err := time.Parse(Layout, raw)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("identity/store: unparsable timestamp %q", raw)
-	}
-	return parsed.UTC(), nil
-}
-
-// Bool decodes a boolean column that may arrive as bool, integer or text.
-func Bool(value any) (bool, error) {
-	switch v := value.(type) {
-	case bool:
-		return v, nil
-	case int64:
-		return v != 0, nil
-	case int32:
-		return v != 0, nil
-	case int:
-		return v != 0, nil
-	case []byte:
-		return Bool(string(v))
-	case string:
-		switch strings.ToLower(strings.TrimSpace(v)) {
-		case "1", "t", "true":
-			return true, nil
-		case "0", "f", "false", "":
-			return false, nil
-		}
-	}
-	return false, fmt.Errorf("identity/store: unparsable boolean %v", value)
-}
-
-// BoolInt renders a boolean as 0/1 for SQLite.
-func BoolInt(value bool) int {
-	if value {
-		return 1
-	}
-	return 0
-}
-
-// BoolParam renders a boolean for the active SQL dialect. PostgreSQL boolean
-// columns reject an integer bind ("cannot find encode plan for bool"), so PG
-// receives a native bool; SQLite keeps its 0/1 affinity.
-func BoolParam(value bool, dialect string) any {
-	if dialect == "postgres" {
-		return value
-	}
-	return BoolInt(value)
+	return sqldb.ParseTimeText(raw)
 }
