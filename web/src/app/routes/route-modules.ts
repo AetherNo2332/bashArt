@@ -1,7 +1,10 @@
 import { createElement, type ComponentType } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
+import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
+import { createDramaCapabilityPorts } from '../adapters/drama-capability-ports'
 import { createAuthCapabilityPorts } from '../adapters/identity-auth-ports'
+import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
 import type { FeatureKey } from './route-paths'
@@ -29,11 +32,52 @@ export const WelcomePage = componentFrom('creation', (module) => module.WelcomeP
 export const CanvasPage = componentFrom('canvas', (module) => module.CanvasPage)
 export const CanvasLibraryPage = componentFrom('canvas', (module) => module.CanvasLibraryPage)
 
-// drama
-export const DramaProjectsPage = componentFrom('drama', (module) => module.ProjectsPage)
-export const DramaNewProjectPage = componentFrom('drama', (module) => module.NewProjectPage)
-export const DramaProjectWorkspacePage = componentFrom('drama', (module) => module.ProjectWorkspacePage)
-export const DramaEpisodeWorkspacePage = componentFrom('drama', (module) => module.EpisodeWorkspacePage)
+// drama（需要 drama / logicalmodel 能力适配器提供真实端口）
+async function loadDramaPorts(): Promise<ReturnType<typeof createDramaCapabilityPorts>> {
+  const runtime = await import('../adapters/drama-runtime')
+  return createDramaCapabilityPorts(runtime.appDramaAdapter, runtime.appDramaModelAdapter)
+}
+
+export const DramaProjectsPage = componentFrom('drama', async (module) => {
+  const ports = await loadDramaPorts()
+  return (props: { onNavigate?: (to: string) => void }) =>
+    createElement(module.ProjectsPage, {
+      ...props,
+      projectRead: ports.projectRead,
+      projectCommand: ports.projectCommand,
+    })
+})
+export const DramaNewProjectPage = componentFrom('drama', async (module) => {
+  const ports = await loadDramaPorts()
+  return (props: { onNavigate?: (to: string) => void }) =>
+    createElement(module.NewProjectPage, {
+      ...props,
+      modelCatalog: ports.modelCatalog,
+      projectCommand: ports.projectCommand,
+    })
+})
+export const DramaProjectWorkspacePage = componentFrom('drama', async (module) => {
+  const ports = await loadDramaPorts()
+  return (props: { projectId: string; onNavigate?: (to: string) => void }) =>
+    createElement(module.ProjectWorkspacePage, {
+      ...props,
+      projectRead: ports.projectRead,
+      episodeRead: ports.episodeRead,
+      episodeCommand: ports.episodeCommand,
+      modelCatalog: ports.modelCatalog,
+    })
+})
+export const DramaEpisodeWorkspacePage = componentFrom('drama', async (module) => {
+  const ports = await loadDramaPorts()
+  return (props: { projectId: string; episodeId: string; onNavigate?: (to: string) => void }) =>
+    createElement(module.EpisodeWorkspacePage, {
+      ...props,
+      projectRead: ports.projectRead,
+      episodeRead: ports.episodeRead,
+      episodeCommand: ports.episodeCommand,
+      modelCatalog: ports.modelCatalog,
+    })
+})
 
 // assets
 export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {
@@ -50,9 +94,34 @@ export const EagleSourcePage = componentFrom<'assets', Record<string, never>>('a
 // tasks
 export const TasksPage = componentFrom('tasks', (module) => module.TasksPage)
 
-// workbench
-export const ImageWorkbenchPage = componentFrom('workbench', (module) => module.ImageWorkbenchPage)
-export const VideoWorkbenchPage = componentFrom('workbench', (module) => module.VideoWorkbenchPage)
+// workbench（需要 workbench / logicalmodel 能力适配器提供真实端口）
+async function loadWorkbenchPorts(): Promise<ReturnType<typeof createWorkbenchCapabilityPorts>> {
+  const runtime = await import('../adapters/workbench-runtime')
+  return createWorkbenchCapabilityPorts(runtime.appWorkbenchAdapter, runtime.appWorkbenchModelAdapter)
+}
+
+export const ImageWorkbenchPage = componentFrom<'workbench', Record<string, never>>(
+  'workbench',
+  async (module) => {
+    const ports = await loadWorkbenchPorts()
+    return () =>
+      createElement(module.ImageWorkbenchPage, {
+        catalog: ports.catalog,
+        generation: ports.generation,
+      })
+  },
+)
+export const VideoWorkbenchPage = componentFrom<'workbench', Record<string, never>>(
+  'workbench',
+  async (module) => {
+    const ports = await loadWorkbenchPorts()
+    return () =>
+      createElement(module.VideoWorkbenchPage, {
+        catalog: ports.catalog,
+        generation: ports.generation,
+      })
+  },
+)
 
 // skills
 export const SkillsPage = componentFrom('skills', (module) => module.SkillsPage)
@@ -61,11 +130,6 @@ export const PluginsPage = componentFrom('skills', (module) => module.PluginsPag
 
 // ecommerce
 export const EcommercePage = componentFrom('ecommerce', (module) => module.EcommercePage)
-
-// shortplay
-export const ShortplaysPage = componentFrom('shortplay', (module) => module.ShortplaysPage)
-export const NewShortplayPage = componentFrom('shortplay', (module) => module.NewShortplayPage)
-export const ShortplayDetailPage = componentFrom('shortplay', (module) => module.ShortplayDetailPage)
 
 // account（需要 identity 能力适配器提供真实端口）
 export const SettingsPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
@@ -79,8 +143,21 @@ export const ReferralPage = componentFrom<'account', Record<string, never>>('acc
   return () => createElement(module.ReferralPage, { ports })
 })
 
-// admin
-export const AdminPage = componentFrom('admin', (module) => module.AdminPage)
+// admin（需要 channeladmin / logicalmodel / policysettings / audit / workbench 适配器）
+export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
+  const runtime = await import('../adapters/admin-runtime')
+  const ports = createAdminCapabilityPorts(
+    {
+      channels: runtime.appAdminChannelAdapter,
+      models: runtime.appAdminModelAdapter,
+      policy: runtime.appAdminPolicyAdapter,
+      audit: runtime.appAdminAuditAdapter,
+      workbench: runtime.appAdminWorkbenchAdapter,
+    },
+    module.createUnavailableAdminPorts(),
+  )
+  return () => createElement(module.AdminPage, { ports })
+})
 
 // agent（全局面板宿主，首屏后挂载）
 export const AgentPanelHost = componentFrom('agent', (module) => module.AgentPanelHost)
@@ -131,7 +208,6 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   workbench: [ImageWorkbenchPage, VideoWorkbenchPage],
   skills: [SkillsPage, SkillIdePage, PluginsPage],
   ecommerce: [EcommercePage],
-  shortplay: [ShortplaysPage, NewShortplayPage, ShortplayDetailPage],
   account: [SettingsPage, ReferralPage],
   admin: [AdminPage],
   agent: [AgentPanelHost],
