@@ -7,8 +7,8 @@ import {
   validateExportDay,
   type ExportDayError,
 } from '../model/action'
-import type { AdminPorts } from '../model/ports'
-import type { AdminActionIntent, ConfigAction } from '../model/types'
+import type { AdminPorts, ProbeRow, UpstreamCandidateRow } from '../model/ports'
+import type { AdminActionIntent, AdminRow, ConfigAction } from '../model/types'
 
 /**
  * admin 声明驱动动作的唯一 intent → 处理逻辑策略表。
@@ -16,36 +16,55 @@ import type { AdminActionIntent, ConfigAction } from '../model/types'
  * - 消费方（`ui/config-list.tsx`）只按声明的 `intent` 触发；不按 `action.key` 分发文案或控件。
  * - `exportPaymentReconciliation`：打开日期对话框（默认昨天 T+1）→ 校验 `YYYY-MM-DD` →
  *   带 `AbortSignal` 调 `ports.exportPaymentReconciliationCsv(day, signal)` → 非空 Blob 经
- *   `foundation/device` 的 `DownloadPort` 触发下载（`reconciliation-<day>.csv`，对象 URL 用后即 revoke）；
- *   `null` / 异常落 Notice 提示，不落假文件。
+ *   `foundation/device` 的 `DownloadPort` 触发下载；`null` / 异常落 Notice 提示，不落假文件。
+ * - 渠道 / 模型写轴：启停、排序、上游拉取 / 导入、探测；结果经分类化写回执落 Notice，
+ *   成功后回调 `onReload` 重读列表；失败保留后端 reason，不造假成功。
  * - 重复确认与组件卸载都会 abort 上一次未完成请求；提示以消息 key 返回，译文在渲染期求值。
  */
 
 export interface ExportReconciliationDialogState {
-  intent: AdminActionIntent
+  intent: 'exportPaymentReconciliation'
   day: string
   dayError: ExportDayError | null
   submitting: boolean
 }
 
+/** 上游导入对话框状态：候选与勾选键集合。 */
+export interface ImportDialogState {
+  channelId: string
+  candidates: UpstreamCandidateRow[]
+  selected: string[]
+  submitting: boolean
+  error: string | null
+}
+
 export interface AdminActionNotice {
   tone: 'info' | 'warning' | 'danger'
   messageKey: MessageKey
+  /** 分类化后端原因（可选），渲染期附在文案后。 */
+  detail?: string
 }
 
 export interface AdminActionController {
   dialog: ExportReconciliationDialogState | null
+  importDialog: ImportDialogState | null
   notice: AdminActionNotice | null
   triggerAction: (action: ConfigAction) => void
+  triggerRowAction: (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => void
   setDialogDay: (day: string) => void
   confirmDialog: () => void
   cancelDialog: () => void
+  toggleCandidate: (modelKey: string) => void
+  confirmImport: () => void
+  cancelImport: () => void
   dismissNotice: () => void
 }
 
 export interface AdminActionOptions {
   /** 当前时间（毫秒），默认 `Date.now`；测试注入固定时钟以确定默认业务日。 */
   now?: () => number
+  /** 写操作成功后重读列表的回调。 */
+  onReload?: () => void
 }
 
 export function useAdminAction(
@@ -54,7 +73,9 @@ export function useAdminAction(
 ): AdminActionController {
   const device = useDevice()
   const now = options.now ?? Date.now
+  const onReload = options.onReload
   const [dialog, setDialog] = useState<ExportReconciliationDialogState | null>(null)
+  const [importDialog, setImportDialog] = useState<ImportDialogState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
@@ -68,25 +89,16 @@ export function useAdminAction(
   )
 
   const openIntent = useCallback(
-    (intent: AdminActionIntent) => {
-      switch (intent) {
-        case 'exportPaymentReconciliation': {
-          abortRef.current?.abort()
-          abortRef.current = null
-          setNotice(null)
-          setDialog({
-            intent,
-            day: previousBusinessDay(now()),
-            dayError: null,
-            submitting: false,
-          })
-          return
-        }
-        default: {
-          const exhaustive: never = intent
-          return exhaustive
-        }
-      }
+    (intent: 'exportPaymentReconciliation') => {
+      abortRef.current?.abort()
+      abortRef.current = null
+      setNotice(null)
+      setDialog({
+        intent,
+        day: previousBusinessDay(now()),
+        dayError: null,
+        submitting: false,
+      })
     },
     [now],
   )
@@ -94,7 +106,7 @@ export function useAdminAction(
   const triggerAction = useCallback(
     (action: ConfigAction) => {
       if (action.disabled === true || action.intent === undefined) return
-      openIntent(action.intent)
+      if (action.intent === 'exportPaymentReconciliation') openIntent(action.intent)
     },
     [openIntent],
   )
@@ -111,9 +123,148 @@ export function useAdminAction(
     setDialog(null)
   }, [])
 
+  const cancelImport = useCallback(() => {
+    setImportDialog(null)
+  }, [])
+
   const dismissNotice = useCallback(() => {
     setNotice(null)
   }, [])
+
+  const toggleCandidate = useCallback((modelKey: string) => {
+    setImportDialog((current) => {
+      if (current === null) return current
+      const selected = current.selected.includes(modelKey)
+        ? current.selected.filter((key) => key !== modelKey)
+        : [...current.selected, modelKey]
+      return { ...current, selected, error: null }
+    })
+  }, [])
+
+  // ── 渠道 / 模型写轴 ──────────────────────────────────────────────────────
+
+  const runToggle = useCallback(
+    async (row: AdminRow) => {
+      const nextEnabled = row.status !== true
+      const result = await ports.toggleChannelModel(String(row.id), nextEnabled)
+      if (result.ok) {
+        setNotice({ tone: 'info', messageKey: 'admin.channel.toggle.done' })
+        onReload?.()
+      } else {
+        setNotice({ tone: 'danger', messageKey: 'admin.channel.toggle.failed', detail: result.message })
+      }
+    },
+    [ports, onReload],
+  )
+
+  const runProbe = useCallback(
+    async (row: AdminRow) => {
+      const probe: ProbeRow | null = await ports.probeChannelModel(String(row.id))
+      if (probe === null) {
+        setNotice({ tone: 'warning', messageKey: 'admin.channel.probe.unavailable' })
+        return
+      }
+      if (probe.ok) {
+        setNotice({ tone: 'info', messageKey: 'admin.channel.probe.ok', detail: probe.detail })
+      } else {
+        setNotice({ tone: 'danger', messageKey: 'admin.channel.probe.failed', detail: probe.detail })
+      }
+    },
+    [ports],
+  )
+
+  const runReorder = useCallback(
+    async (row: AdminRow, rows: AdminRow[], delta: -1 | 1, target: 'channel' | 'model') => {
+      const ids = rows.map((entry) => String(entry.id))
+      const index = ids.indexOf(String(row.id))
+      const swapIndex = index + delta
+      if (index < 0 || swapIndex < 0 || swapIndex >= ids.length) return
+      const current = ids[index]
+      const neighbor = ids[swapIndex]
+      if (current === undefined || neighbor === undefined) return
+      ids[index] = neighbor
+      ids[swapIndex] = current
+      const result =
+        target === 'channel'
+          ? await ports.reorderChannels(ids)
+          : await ports.reorderChannelModels(String(row.channelId ?? ''), ids)
+      if (result.ok) {
+        setNotice({ tone: 'info', messageKey: 'admin.channel.reorder.done' })
+        onReload?.()
+      } else {
+        setNotice({ tone: 'danger', messageKey: 'admin.channel.reorder.failed', detail: result.message })
+      }
+    },
+    [ports, onReload],
+  )
+
+  const runFetch = useCallback(
+    async (row: AdminRow) => {
+      const candidates = await ports.fetchUpstreamModels(String(row.id))
+      if (candidates === null) {
+        setNotice({ tone: 'warning', messageKey: 'admin.channel.fetch.unavailable' })
+        return
+      }
+      if (candidates.length === 0) {
+        setNotice({ tone: 'warning', messageKey: 'admin.channel.fetch.empty' })
+        return
+      }
+      setImportDialog({
+        channelId: String(row.id),
+        candidates,
+        selected: candidates.map((candidate) => candidate.modelKey),
+        submitting: false,
+        error: null,
+      })
+    },
+    [ports],
+  )
+
+  const triggerRowAction = useCallback(
+    (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => {
+      if (action.disabled === true || action.intent === undefined) return
+      switch (action.intent) {
+        case 'toggleChannelModel':
+          void runToggle(row)
+          return
+        case 'probeChannelModel':
+          void runProbe(row)
+          return
+        case 'reorderChannelUp':
+          void runReorder(row, rows, -1, target)
+          return
+        case 'reorderChannelDown':
+          void runReorder(row, rows, 1, target)
+          return
+        case 'fetchUpstream':
+          void runFetch(row)
+          return
+        default:
+          return
+      }
+    },
+    [runToggle, runProbe, runReorder, runFetch],
+  )
+
+  const confirmImport = useCallback(async () => {
+    if (importDialog === null || importDialog.selected.length === 0) return
+    const selected = importDialog.candidates.filter((candidate) =>
+      importDialog.selected.includes(candidate.modelKey),
+    )
+    setImportDialog((current) =>
+      current === null ? current : { ...current, submitting: true, error: null },
+    )
+    const result = await ports.importUpstreamModels(importDialog.channelId, selected)
+    if (result.ok) {
+      setImportDialog(null)
+      setNotice({ tone: 'info', messageKey: 'admin.channel.import.done' })
+      onReload?.()
+    } else {
+      setImportDialog((current) =>
+        current === null ? current : { ...current, submitting: false, error: result.message },
+      )
+    }
+  }, [importDialog, ports, onReload])
 
   const confirmExportReconciliation = useCallback(
     async (dayInput: string) => {
@@ -188,11 +339,16 @@ export function useAdminAction(
 
   return {
     dialog,
+    importDialog,
     notice,
     triggerAction,
+    triggerRowAction,
     setDialogDay,
     confirmDialog,
     cancelDialog,
+    toggleCandidate,
+    confirmImport,
+    cancelImport,
     dismissNotice,
   }
 }

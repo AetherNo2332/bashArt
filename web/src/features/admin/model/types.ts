@@ -51,7 +51,14 @@ export interface ConfigColumn {
  * 声明期动作意图：消费方按它查唯一策略表执行（不按 `key` 分发文案或控件）。
  * 联合类型随需扩展；未声明 intent 的存量动作在 UI 保持禁用。
  */
-export type AdminActionIntent = 'exportPaymentReconciliation'
+export type AdminActionIntent =
+  | 'exportPaymentReconciliation'
+  | 'toggleChannelModel'
+  | 'probeChannelModel'
+  | 'reorderChannelUp'
+  | 'reorderChannelDown'
+  | 'fetchUpstream'
+  | 'importUpstream'
 
 export interface ConfigAction {
   key: string
@@ -82,6 +89,8 @@ export interface AdminConfig {
   fields?: readonly ConfigField[]
   columns?: readonly ConfigColumn[]
   actions?: readonly ConfigAction[]
+  /** 行内动作（按行触发）；与工具栏 `actions` 分开声明。 */
+  rowActions?: readonly ConfigAction[]
 }
 
 /** 列表行的宽松值类型：真实 wire 适配后再收窄为具名 DTO。 */

@@ -1,9 +1,11 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
 import type { AdminResource, AdminResourceFilter, AssetAdminPort } from '@/capabilities/assets'
-import type { ChannelAdminPort } from '@/capabilities/channeladmin'
-import type { AdminChannelDTO } from '@/capabilities/channeladmin'
-import type { LogicalModelAdminPort } from '@/capabilities/logicalmodel'
-import type { AdminModelDTO } from '@/capabilities/logicalmodel'
+import type { ChannelAdminPort, ChannelAdminError } from '@/capabilities/channeladmin'
+import type {
+  AdminChannelDTO,
+  AdminChannelModelDTO,
+  UpstreamCandidateDTO,
+} from '@/capabilities/channeladmin'
 import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
@@ -15,6 +17,8 @@ import type {
   AdminRow,
   AdminStorageResourceQuery,
   AdminWriteResult,
+  ProbeRow,
+  UpstreamCandidateRow,
 } from '@/features/admin'
 
 /**
@@ -80,15 +84,46 @@ function channelToRow(item: AdminChannelDTO): AdminRow {
   }
 }
 
-/** 后台模型投影行 → AdminRow；列键与注册表声明一一对应（name / scope / status / time）。 */
-function modelToRow(item: AdminModelDTO): AdminRow {
+/** 渠道模型快照行 → AdminRow；列键与注册表声明一一对应（name / scope / status / time）。 */
+function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
   return {
-    id: item.id,
-    code: item.code,
-    name: item.name,
+    id: item.channel_model_id,
+    channelId: item.channel_id,
+    name: item.display_name || item.model_key,
+    protocol: item.protocol,
     scope: item.capability,
     status: item.enabled,
     time: item.updated_at,
+  }
+}
+
+/** 上游候选 DTO → admin 行。 */
+function candidateToRow(item: UpstreamCandidateDTO): UpstreamCandidateRow {
+  return {
+    modelKey: item.model_key,
+    displayName: item.display_name,
+    capability: item.capability,
+    protocol: item.protocol,
+  }
+}
+
+/** admin 行 → 上游候选 DTO。 */
+function rowToCandidate(row: UpstreamCandidateRow): UpstreamCandidateDTO {
+  return {
+    model_key: row.modelKey,
+    display_name: row.displayName,
+    capability: row.capability,
+    protocol: row.protocol,
+  }
+}
+
+/** 分类化适配器错误 → 写操作结果；不解析字符串判断成败。 */
+function writeResultFromError(err: unknown): AdminWriteResult {
+  const e = err as Partial<ChannelAdminError>
+  return {
+    ok: false,
+    kind: typeof e.kind === 'string' ? e.kind : 'unknown',
+    message: typeof e.message === 'string' ? e.message : '',
   }
 }
 
@@ -114,7 +149,6 @@ export function createAdminCapabilityPorts(
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   channelAdmin: ChannelAdminPort,
-  logicalModel: LogicalModelAdminPort,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
@@ -126,8 +160,68 @@ export function createAdminCapabilityPorts(
     },
 
     async listModels(): Promise<AdminListPage<AdminRow>> {
-      const items = await logicalModel.listModels()
-      return { rows: items.map(modelToRow), total: items.length, page: 1 }
+      const items = await channelAdmin.listChannelModels()
+      return { rows: items.map(channelModelToRow), total: items.length, page: 1 }
+    },
+
+    async toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult> {
+      try {
+        const model = await channelAdmin.toggleChannelModel(id, enabled)
+        return { ok: true, key: model.channel_model_id, revision: 0 }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async reorderChannels(ids: string[]): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.reorderChannels(ids)
+        return { ok: true, key: '', revision: 0 }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async reorderChannelModels(channelId: string, ids: string[]): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.reorderChannelModels(channelId, ids)
+        return { ok: true, key: '', revision: 0 }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async fetchUpstreamModels(channelId: string): Promise<UpstreamCandidateRow[] | null> {
+      try {
+        const items = await channelAdmin.fetchUpstreamModels(channelId)
+        return items.map(candidateToRow)
+      } catch {
+        return null
+      }
+    },
+
+    async importUpstreamModels(
+      channelId: string,
+      candidates: UpstreamCandidateRow[],
+    ): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.importUpstreamModels(channelId, candidates.map(rowToCandidate))
+        return { ok: true, key: '', revision: 0 }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async probeChannelModel(id: string): Promise<ProbeRow | null> {
+      try {
+        const result = await channelAdmin.probeChannelModel(id)
+        return { ok: result.ok, detail: result.detail }
+      } catch (err) {
+        const e = err as Partial<ChannelAdminError>
+        // 未接通（503/unavailable）如实返回 null；其余失败保留原因，不造假成功。
+        if (e.kind === 'unavailable') return null
+        return { ok: false, detail: typeof e.message === 'string' ? e.message : '' }
+      }
     },
 
     async getPolicySetting(scope: string): Promise<AdminRow | null> {

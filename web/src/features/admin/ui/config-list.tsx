@@ -10,6 +10,7 @@ import { EmptyState } from './controls/empty-state'
 import { Notice } from './controls/notice'
 import { StatusBadge } from './controls/status-badge'
 import { ExportReconciliationDialog } from './export-reconciliation-dialog'
+import { UpstreamImportDialog } from './upstream-import-dialog'
 
 /**
  * 声明驱动的配置列表：列定义 / 动作从注册表声明派生。
@@ -21,19 +22,29 @@ function cellValue(row: AdminRow, columnKey: string): AdminRow[string] {
   return row[columnKey] ?? null
 }
 
+/** 行内动作按钮文案：启停按当前状态切换启用 / 禁用标签。 */
+function rowActionLabel(actionKey: string, row: AdminRow): MessageKey {
+  if (actionKey === 'toggle') {
+    return row.status === true ? 'admin.action.disable' : 'admin.action.enable'
+  }
+  return 'admin.action.enable'
+}
+
 export function ConfigList(props: {
   config: AdminConfig
   data: AdminConfigData
   ports: AdminPorts
   now?: () => number
+  onReload?: () => void
 }) {
   const t = useT()
   const columns = props.config.columns ?? []
   const rows = props.data.rows
   const unavailable = props.data.status === 'unavailable'
-  const actionApi = useAdminAction(props.ports, { now: props.now })
+  const target: 'channel' | 'model' = props.config.port === 'listChannels' ? 'channel' : 'model'
+  const actionApi = useAdminAction(props.ports, { now: props.now, onReload: props.onReload })
 
-  const actions = (props.config.actions ?? []).map((action) => {
+  const toolbarActions = (props.config.actions ?? []).map((action) => {
     const disabled = actionDisabled(action, unavailable)
     const intent = action.intent
     return (
@@ -51,12 +62,20 @@ export function ConfigList(props: {
     )
   })
 
+  const rowActions = props.config.rowActions ?? []
+  const hasRowActions = rowActions.length > 0
+
   return (
     <div className="flex flex-col gap-3">
-      {actions.length > 0 ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      {toolbarActions.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">{toolbarActions}</div>
+      ) : null}
 
       {actionApi.notice ? (
-        <Notice tone={actionApi.notice.tone}>{t(actionApi.notice.messageKey)}</Notice>
+        <Notice tone={actionApi.notice.tone}>
+          {t(actionApi.notice.messageKey)}
+          {actionApi.notice.detail ? `: ${actionApi.notice.detail}` : ''}
+        </Notice>
       ) : null}
 
       {actionApi.dialog ? (
@@ -67,6 +86,18 @@ export function ConfigList(props: {
           onDayChange={actionApi.setDialogDay}
           onConfirm={actionApi.confirmDialog}
           onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      {actionApi.importDialog ? (
+        <UpstreamImportDialog
+          candidates={actionApi.importDialog.candidates}
+          selected={actionApi.importDialog.selected}
+          submitting={actionApi.importDialog.submitting}
+          error={actionApi.importDialog.error}
+          onToggle={actionApi.toggleCandidate}
+          onConfirm={actionApi.confirmImport}
+          onCancel={actionApi.cancelImport}
         />
       ) : null}
 
@@ -88,11 +119,19 @@ export function ConfigList(props: {
                     {t(column.labelKey as MessageKey)}
                   </th>
                 ))}
+                {hasRowActions ? (
+                  <th className="px-3 py-2 text-right text-caption font-semibold text-muted">
+                    {t('admin.column.actions')}
+                  </th>
+                ) : null}
               </tr>
             </thead>
             <tbody>
               {rows.map((row, rowIndex) => (
-                <tr key={rowIndex} className="border-b border-line last:border-b-0 hover:bg-raised">
+                <tr
+                  key={String(row.id ?? rowIndex)}
+                  className="border-b border-line last:border-b-0 hover:bg-raised"
+                >
                   {columns.map((column) => {
                     const value = cellValue(row, column.key)
                     const text = value === null ? '' : String(value)
@@ -102,6 +141,32 @@ export function ConfigList(props: {
                       </td>
                     )
                   })}
+                  {hasRowActions ? (
+                    <td className="px-3 py-2">
+                      <div className="flex justify-end gap-1.5">
+                        {rowActions.map((action) => {
+                          const disabled = actionDisabled(action, unavailable)
+                          const intent = action.intent
+                          const labelKey = rowActionLabel(action.key, row)
+                          return (
+                            <Button
+                              key={action.key}
+                              variant={action.variant ?? 'outline'}
+                              size="sm"
+                              disabled={disabled}
+                              onClick={
+                                intent !== undefined && !disabled
+                                  ? () => actionApi.triggerRowAction(action, row, rows, target)
+                                  : undefined
+                              }
+                            >
+                              {t(labelKey as MessageKey)}
+                            </Button>
+                          )
+                        })}
+                      </div>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>

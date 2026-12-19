@@ -62,6 +62,7 @@ export function useAdminConfigData(
   config: AdminConfig | undefined,
   ports: AdminPorts,
   query: AnalyticsLogQuery = { page: 1, status: null, model: null, user: null },
+  reloadKey = 0,
 ): AdminConfigData {
   const [data, setData] = useState<AdminConfigData>(INITIAL)
 
@@ -117,7 +118,7 @@ export function useAdminConfigData(
     return () => {
       alive = false
     }
-  }, [config, ports, query.page, query.status, query.model, query.user])
+  }, [config, ports, query.page, query.status, query.model, query.user, reloadKey])
 
   return data
 }

@@ -252,10 +252,14 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.capability',
     port: 'listChannels',
     columns: [COL_NAME, COL_PROTOCOL, COL_STATUS, COL_TIME],
-    // 写路径（新建 / 导入 / 导出 / 探测 / 排序）尚未经此列表接通，保持禁用占位。
+    rowActions: [
+      { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
+      { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
+      { key: 'fetchUpstream', labelKey: 'admin.action.fetchUpstream', variant: 'outline', intent: 'fetchUpstream' },
+    ],
+    // 新建 / 导出未接通，保持禁用占位；导入经上游拉取弹窗完成。
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
-      { key: 'import', labelKey: 'admin.action.import', variant: 'outline', disabled: true },
       { key: 'export', labelKey: 'admin.action.export', variant: 'ghost', disabled: true },
     ],
   },
@@ -270,6 +274,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.capability',
     port: 'listModels',
     columns: [COL_NAME, COL_MODEL_SCOPE, COL_STATUS, COL_TIME],
+    rowActions: [
+      { key: 'toggle', labelKey: 'admin.action.enable', variant: 'outline', intent: 'toggleChannelModel' },
+      { key: 'probe', labelKey: 'admin.action.probe', variant: 'ghost', intent: 'probeChannelModel' },
+    ],
     actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
   },
 

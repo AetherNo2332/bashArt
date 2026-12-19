@@ -83,16 +83,15 @@ export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('a
 
 // admin（需要 policysettings / assets / affiliate / payment / billing 能力适配器提供真实端口）
 export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
-  const [policySettings, assets, affiliateRuntime, paymentRuntime, billingRuntime, channelAdminRuntime, logicalModelRuntime] = await Promise.all([
+  const [policySettings, assets, affiliateRuntime, paymentRuntime, billingRuntime, channelAdminRuntime] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
     import('../adapters/affiliate-runtime'),
     import('../adapters/payment-runtime'),
     import('../adapters/billing-runtime'),
     import('../adapters/channeladmin-runtime'),
-    import('../adapters/logicalmodel-runtime'),
   ])
-  // 组合链：policysettings / assets / affiliate / channeladmin / logicalmodel → payment → billing → 未接通回退。
+  // 组合链：policysettings / assets / affiliate / channeladmin → payment → billing → 未接通回退。
   const billingPorts = createBillingAdminPorts(
     billingRuntime.appBillingAdapter,
     module.createUnavailableAdminPorts(),
@@ -103,7 +102,6 @@ export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', 
     assets.appAssetsAdapter,
     affiliateRuntime.appAffiliateAdapter,
     channelAdminRuntime.appChannelAdminAdapter,
-    logicalModelRuntime.appLogicalModelAdapter,
     paymentPorts,
   )
   return () => createElement(module.AdminPage, { ports })

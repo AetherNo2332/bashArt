@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
@@ -54,11 +54,12 @@ function ConfigBody(props: {
   config: AdminConfig
   data: AdminConfigData
   ports: AdminPorts
+  onReload: () => void
 }) {
   if (props.config.kind === 'overview') return <OverviewPane config={props.config} data={props.data} />
   if (props.config.kind === 'logs') return <LogsPane config={props.config} data={props.data} ports={props.ports} />
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
-  return <ConfigList config={props.config} data={props.data} ports={props.ports} />
+  return <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
 }
 
 export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) {
@@ -69,14 +70,16 @@ export function AdminShell(props: { route: ResolvedRoute; ports?: AdminPorts }) 
   const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
   const fallback = configById('overview')
   const activeConfig = props.route.config ?? fallback
-  const data = useAdminConfigData(activeConfig, resolvedPorts)
+  const [reloadKey, setReloadKey] = useState(0)
+  const data = useAdminConfigData(activeConfig, resolvedPorts, undefined, reloadKey)
+  const reload = useCallback(() => setReloadKey((key) => key + 1), [])
 
   const grouped = GROUPS.map((group) => ({ group, configs: configsByGroup(group.id) }))
   const searching = query.trim().length > 0
 
   const content: ReactNode = props.route.config ? (
     <PageFrame config={props.route.config}>
-      <ConfigBody config={props.route.config} data={data} ports={resolvedPorts} />
+      <ConfigBody config={props.route.config} data={data} ports={resolvedPorts} onReload={reload} />
     </PageFrame>
   ) : (
     <EmptyState title={t('admin.notFound.title')} description={t('admin.notFound.body')} />
