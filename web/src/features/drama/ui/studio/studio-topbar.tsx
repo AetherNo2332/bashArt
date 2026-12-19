@@ -1,41 +1,52 @@
-import { errorKeys, actionKeys } from '../../model/labels'
 import * as Dialog from '@radix-ui/react-dialog'
+import { ArrowLeft, Pause, Play, Settings2 } from 'lucide-react'
 import { useState } from 'react'
+import { DRAMA_LIMITS as limits } from '@/contracts/drama-limits'
+import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
-import { Tag } from '@/shared/ui/tag'
-import { useT } from '@/i18n/react'
-import { projectStatusKey, projectStatusTone } from '../../model/rules'
-import type { Studio } from '../../hooks/use-drama-studio'
+import { Select } from '@/shared/ui/select'
+import { actionKeys, errorKeys, workModeKeys } from '../../model/labels'
 import type { Settings } from '../../model/types'
-import { DRAMA_LIMITS as limits } from '@/contracts/drama-limits'
+import type { Studio } from '../../hooks/use-drama-studio'
+import { StatusChip } from '../collection/status-chip'
+
+const FIELD_CLASS = 'flex flex-col gap-2 text-caption font-medium text-muted'
+const MODES = ['sample_confirm', 'episode_confirm', 'auto'] as const
 
 export function StudioTopbar({ studio: s, back }: { studio: Studio; back: () => void }) {
-  const t = useT(),
-    [open, setOpen] = useState(false)
+  const t = useT()
+  const [open, setOpen] = useState(false)
   const p = s.project
+  const action = s.action
+  const ActionIcon = action === 'pause' ? Pause : Play
+
   return (
-    <header className="flex flex-wrap items-center gap-3 border-b border-line bg-surface px-4 py-3">
-      <Button variant="ghost" onClick={back}>
+    <header className="flex min-h-14 flex-wrap items-center gap-3 border-b border-line-subtle bg-app px-4 py-2.5">
+      <Button variant="ghost" size="sm" onClick={back}>
+        <ArrowLeft />
         {t('drama.list.title')}
       </Button>
-      {p && (
+      {p ? (
         <>
-          <h1 className="truncate text-heading font-semibold">{p.title}</h1>
-          <Tag tone={projectStatusTone(p.status)}>{t(projectStatusKey(p.status))}</Tag>
-          <div className="ml-auto flex gap-2">
-            {p.settings && s.workCommand && p.revision !== undefined && (
+          <h1 className="min-w-0 truncate text-heading font-semibold text-fg">{p.title}</h1>
+          <StatusChip status={p.status} />
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {p.settings && s.workCommand && p.revision !== undefined ? (
               <Dialog.Root open={open} onOpenChange={setOpen}>
                 <Dialog.Trigger asChild>
-                  <Button disabled={s.busy}>{t('drama.edit')}</Button>
+                  <Button variant="outline" disabled={s.busy}>
+                    <Settings2 />
+                    {t('drama.edit')}
+                  </Button>
                 </Dialog.Trigger>
                 <Dialog.Portal>
                   <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay" />
                   <Dialog.Content
                     aria-describedby={undefined}
-                    className="fixed left-1/2 top-1/2 z-modal w-full max-w-md -translate-x-1/2 -translate-y-1/2 bc-dialog max-h-dvh overflow-y-auto rounded-2xl border border-line bg-raised p-5"
+                    className="fixed left-1/2 top-1/2 z-modal max-h-[calc(100dvh-2rem)] w-[min(var(--modal-width-compact),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto bc-dialog rounded-2xl border border-line bg-raised p-5"
                   >
-                    <Dialog.Title className="mb-4 text-heading font-semibold">
+                    <Dialog.Title className="mb-4 text-heading font-semibold text-fg">
                       {t('drama.edit')}
                     </Dialog.Title>
                     <SettingsForm
@@ -47,18 +58,24 @@ export function StudioTopbar({ studio: s, back }: { studio: Studio; back: () => 
                   </Dialog.Content>
                 </Dialog.Portal>
               </Dialog.Root>
-            )}
-            {s.action && (
-              <Button variant="default" disabled={s.busy || !s.change} onClick={s.change}>
-                {t(actionKeys[s.action])}
+            ) : null}
+            {action ? (
+              <Button
+                variant={action === 'pause' ? 'outline' : 'default'}
+                disabled={s.busy || !s.change}
+                onClick={s.change}
+              >
+                <ActionIcon />
+                {t(actionKeys[action])}
               </Button>
-            )}
+            ) : null}
           </div>
         </>
-      )}
+      ) : null}
     </header>
   )
 }
+
 function SettingsForm({
   initial,
   studio: s,
@@ -68,79 +85,88 @@ function SettingsForm({
   studio: Studio
   close: () => void
 }) {
-  const t = useT(),
-    [value, set] = useState(initial)
+  const t = useT()
+  const [value, set] = useState(initial)
   const p = s.project!
+
   return (
     <form
-      className="grid gap-3 text-ui"
-      onSubmit={(e) => {
-        e.preventDefault()
+      className="grid gap-4 text-ui"
+      onSubmit={(event) => {
+        event.preventDefault()
         s.write(() => s.workCommand!.update(p.id, p.revision!, value), undefined, close)
       }}
     >
-      <label>
-        {t('drama.create.settings.name')}
-        <Input
-          required
-          value={value.title}
-          onChange={(e) => set({ ...value, title: e.target.value })}
-        />
-      </label>
-      <label>
-        {t('drama.create.settings.language')}
-        <Input
-          required
-          value={value.language}
-          onChange={(e) => set({ ...value, language: e.target.value })}
-        />
-      </label>
-      <label>
-        {t('drama.create.settings.ratio')}
-        <Input
-          required
-          value={value.aspect_ratio}
-          onChange={(e) => set({ ...value, aspect_ratio: e.target.value })}
-        />
-      </label>
-      <label>
-        {t('drama.mode')}
-        <select
-          className="bc-field h-control w-full rounded-md bg-control-surface px-3"
-          value={value.mode}
-          onChange={(e) => set({ ...value, mode: e.target.value as Settings['mode'] })}
+      <div className="grid grid-cols-2 gap-3">
+        <label className={`${FIELD_CLASS} col-span-2`}>
+          {t('drama.create.settings.name')}
+          <Input
+            required
+            value={value.title}
+            onChange={(event) => set({ ...value, title: event.target.value })}
+          />
+        </label>
+        <label className={FIELD_CLASS}>
+          {t('drama.create.settings.ratio')}
+          <Input
+            required
+            value={value.aspect_ratio}
+            onChange={(event) => set({ ...value, aspect_ratio: event.target.value })}
+          />
+        </label>
+        <label className={FIELD_CLASS}>
+          {t('drama.create.settings.language')}
+          <Input
+            required
+            value={value.language}
+            onChange={(event) => set({ ...value, language: event.target.value })}
+          />
+        </label>
+        <label className={`${FIELD_CLASS} col-span-2`}>
+          {t('drama.mode')}
+          <Select
+            aria-label={t('drama.mode')}
+            value={value.mode}
+            options={MODES.map((mode) => ({ value: mode, label: t(workModeKeys[mode]) }))}
+            onValueChange={(mode) => set({ ...value, mode: mode as Settings['mode'] })}
+          />
+        </label>
+        <label className={FIELD_CLASS}>
+          {t('drama.concurrency')}
+          <Input
+            required
+            type="number"
+            min={limits.minConcurrency}
+            max={limits.maxConcurrency}
+            value={value.concurrency || ''}
+            onChange={(event) => set({ ...value, concurrency: Number(event.target.value) })}
+          />
+        </label>
+        <label className={FIELD_CLASS}>
+          {t('drama.promptMax')}
+          <Input
+            required
+            type="number"
+            min={limits.minPromptChars}
+            max={limits.maxPromptMax}
+            value={value.prompt_max_chars || ''}
+            onChange={(event) =>
+              set({ ...value, prompt_max_chars: Number(event.target.value) })
+            }
+          />
+        </label>
+      </div>
+      {s.error ? (
+        <p
+          role="alert"
+          className="rounded-lg border border-danger-soft bg-danger-soft px-3 py-2 text-caption text-danger"
         >
-          <option value="sample_confirm">{t('drama.create.review.sample')}</option>
-          <option value="episode_confirm">{t('drama.create.review.promptPerEpisode')}</option>
-          <option value="auto">{t('drama.create.review.automatic')}</option>
-        </select>
-      </label>
-      <label>
-        {t('drama.concurrency')}
-        <Input
-          required
-          type="number"
-          min={limits.minConcurrency}
-          max={limits.maxConcurrency}
-          value={value.concurrency || ''}
-          onChange={(e) => set({ ...value, concurrency: Number(e.target.value) })}
-        />
-      </label>
-      <label>
-        {t('drama.promptMax')}
-        <Input
-          required
-          type="number"
-          min={limits.minPromptChars}
-          max={limits.maxPromptMax}
-          value={value.prompt_max_chars || ''}
-          onChange={(e) => set({ ...value, prompt_max_chars: Number(e.target.value) })}
-        />
-      </label>
-      {s.error && <p role="alert">{t(errorKeys[s.error])}</p>}
-      <div className="flex justify-end gap-2">
+          {t(errorKeys[s.error])}
+        </p>
+      ) : null}
+      <div className="flex justify-end gap-2 border-t border-line-subtle pt-3">
         <Dialog.Close asChild>
-          <Button>{t('drama.common.close')}</Button>
+          <Button variant="outline">{t('drama.common.close')}</Button>
         </Dialog.Close>
         <Button type="submit" disabled={s.busy} variant="default">
           {t('drama.save')}

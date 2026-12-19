@@ -34,6 +34,11 @@ export const reviewKeys = {
   promptPerEpisode: 'drama.create.review.promptPerEpisode',
   automatic: 'drama.create.review.automatic',
 } as const
+export const workModeKeys = {
+  sample_confirm: 'drama.create.review.sample',
+  episode_confirm: 'drama.create.review.promptPerEpisode',
+  auto: 'drama.create.review.automatic',
+} as const
 export const actionKeys = {
   clip: 'drama.clip',
   final: 'drama.final',

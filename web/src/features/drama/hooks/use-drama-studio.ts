@@ -9,7 +9,8 @@ export function useDramaStudio(ports: DramaWorkspacePorts, id: string, episodeId
   const { userScope: user = 'isolated', projectRead, episodeFlow, workCommand, dispatch } = ports
   const client = useQueryClient()
   const [episodeSearch, setEpisodeSearch] = useState('')
-  const [selected, selectEpisode] = useState(episodeId)
+  // 选中态只保存用户覆盖值：URL 的 episodeId 变化时仍能立即跟随，不会被旧 state 锁住。
+  const [selected, selectEpisode] = useState<string | undefined>(undefined)
   const [summary, setSummary] = useState<Summary>()
   const detail = useQuery({
     queryKey: keys.detail(user, id),
@@ -19,7 +20,7 @@ export function useDramaStudio(ports: DramaWorkspacePorts, id: string, episodeId
   })
   const project = detail.error ? undefined : detail.data
   const rows = project?.episodes ?? []
-  const activeEpisodeId = selected ?? rows[0]?.id
+  const activeEpisodeId = selected ?? episodeId ?? rows[0]?.id
   const context = useQuery({
     queryKey: keys.context(user, id, activeEpisodeId),
     enabled: !!episodeFlow && !!activeEpisodeId && !!project && !detail.error,

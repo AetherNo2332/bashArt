@@ -234,6 +234,21 @@ export function projectStatusKey(status: DramaProjectStatus) {
     } as const
   )[status]
 }
+
+/** 卡片进度只在作品摘要带有真实集计数时计算，不用 0 伪造未知进度。 */
+export function projectProgress(project: DramaProject): number | null {
+  if (
+    project.doneEpisodes === undefined ||
+    project.totalEpisodes === undefined ||
+    project.totalEpisodes <= 0
+  ) {
+    return null
+  }
+  return Math.max(
+    0,
+    Math.min(100, Math.round((project.doneEpisodes / project.totalEpisodes) * 100)),
+  )
+}
 const errors = {
   'drama.feature_disabled': 'featureDisabled',
   'drama.denied': 'denied',

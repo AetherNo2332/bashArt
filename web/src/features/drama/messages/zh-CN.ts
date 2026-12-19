@@ -79,7 +79,7 @@ const messages = {
   'drama.list.delete.confirm': '删除',
   'drama.list.delete.cancel': '取消',
   'drama.list.empty.title': '还没有短剧项目',
-  'drama.list.empty.hint': '拖入小说或粘贴正文，按五步流水线完成改编与制作。',
+  'drama.list.empty.hint': '粘贴小说或剧本正文，按五步流水线完成改编与制作。',
   'drama.list.pipeline.step1.title': '原文建档',
   'drama.list.pipeline.step1.desc': '上传小说、剧本或分镜，选择分集方式。',
   'drama.list.pipeline.step2.title': '剧本改编',
@@ -96,6 +96,9 @@ const messages = {
   'drama.list.loadFailed': '作品列表读取失败',
   'drama.list.retry': '重试',
   'drama.list.stale': '正在显示上次缓存的列表',
+  'drama.list.noResults.title': '没有符合条件的短剧',
+  'drama.list.noResults.hint': '换个关键词，或清除状态筛选后再试。',
+  'drama.list.noResults.clear': '清除筛选',
 
   'drama.create.title': '新建短剧',
   'drama.create.draftTitle': '编辑草稿',
@@ -142,7 +145,7 @@ const messages = {
   'drama.create.model.unavailable': '模型目录尚未接入',
   'drama.create.action.start': '开始改编剧本与分镜',
   'drama.create.action.autoStart': '开始自动制作',
-  'drama.create.action.disabledHint': '填写作品名与原文，并选择可用模型后可开始制作。',
+  'drama.create.action.disabledHint': '填写作品名与原文，并检查分集参数后即可创建。',
   'drama.create.issue.titleEmpty': '请填写作品名',
   'drama.create.issue.sourceEmpty': '请粘贴原文内容',
 
