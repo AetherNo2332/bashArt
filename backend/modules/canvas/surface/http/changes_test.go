@@ -87,7 +87,9 @@ func TestCanvasHTTP_ChangesSSEStream(t *testing.T) {
 		`{"surface":"user","opId":"op-sse-1","baseRevision":0,"creates":[{"type":"text","fields":{"content":"hi","x":0,"y":0}}]}`)
 	expectStatus(t, rec, http.StatusOK)
 
-	srv := httptest.NewServer(s.handler)
+	srv := httptest.NewUnstartedServer(s.handler)
+	srv.Config.WriteTimeout = 200 * time.Millisecond
+	srv.Start()
 	t.Cleanup(srv.Close)
 
 	// 1) after=rev:0 replays rev 1 then sends the watermark frame at head 1.
@@ -112,6 +114,7 @@ func TestCanvasHTTP_ChangesSSEStream(t *testing.T) {
 		t.Fatalf("SSE 头不完整: %v", response.Header)
 	}
 	reader := bufio.NewReader(response.Body)
+	time.Sleep(2 * srv.Config.WriteTimeout)
 	replay := readSSEFrame(t, reader)
 	if replay["id"] != "rev:1" {
 		t.Fatalf("replay id = %q, want rev:1", replay["id"])
@@ -154,4 +157,5 @@ func TestCanvasHTTP_ChangesSSEStream(t *testing.T) {
 	if first["id"] != "rev:1" || firstBody["revision"].(float64) != 1 || len(firstBody["ops"].([]any)) != 0 {
 		t.Fatalf("续读首帧应为水位帧而非重放: %v body=%v", first, firstBody)
 	}
+
 }
