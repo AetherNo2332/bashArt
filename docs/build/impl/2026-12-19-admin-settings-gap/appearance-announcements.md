@@ -235,5 +235,6 @@ backend/capability/announcements/
 | 5 | `ad970be72` | feat(admin): announcements 写端口与适配器 - 公告/横幅 CRUD 分类结果翻译 |
 | 6 | `f025d852a` | feat(admin): 公告/横幅编辑器弹窗与列表刷新 - 注册表动作启用与 i18n 补全 |
 | 7 | `3ca317a0a` | feat(creation): 欢迎页门禁接 policysettings 公开读轴 - fail-closed 口径 |
+| 8 | `f4df29c80` | docs(admin-settings-gap): 回填公告/横幅写面闭环与欢迎读轴接线证据 |
 
 > 未合并主分支 `feat/canvas-greenfield-capability-wiring`；未 push；未触碰主 worktree 或其他 lane。
