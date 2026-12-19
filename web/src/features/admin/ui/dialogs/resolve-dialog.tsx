@@ -26,9 +26,9 @@ export function ResolveDialog(props: {
   const { row, action } = state
   const isRefund = action === 'refund'
 
-  const reserved = toFiniteNumber(row.reserved)
-  const refunded = toFiniteNumber(row.refunded)
-  const actual = toFiniteNumber(row.amount)
+  const reserved = toFiniteNumber(String(row.reserved ?? ''))
+  const refunded = toFiniteNumber(String(row.refunded ?? ''))
+  const actual = toFiniteNumber(String(row.amount ?? ''))
   // 与后端 refund/logic.go 一致：remainder = Reserved − Actual − Refunded。
   const remainder = Math.max(0, reserved - actual - refunded)
 
