@@ -14,6 +14,10 @@ import type {
   AnalyticsOverview,
   AnnouncementWriteInput,
   BannerWriteInput,
+  BillingBulkResolveResult,
+  BillingResolveDraft,
+  RedeemBatchCreateResult,
+  RedeemBatchDraft,
 } from './types'
 
 /**
@@ -131,6 +135,14 @@ export interface AdminPorts {
   disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult>
   /** 禁用单条兑换码（能力包写轴，分类化回执归一为 AdminWriteResult）。 */
   disableRedemptionCode(id: string, note?: string): Promise<AdminWriteResult>
+  /** 新建兑换码批次；成功回执携带一次性明文码清单（关闭后不可回显）。 */
+  createRedeemBatch(draft: RedeemBatchDraft): Promise<RedeemBatchCreateResult>
+  /** 单订单核对（settle 声明金额 / refund 整单剩余预授权）。 */
+  resolveBillingOrder(draft: BillingResolveDraft): Promise<AdminWriteResult>
+  /** 批量核对：逐条成败结果与分类计数如实返回。 */
+  resolveBillingOrdersBatch(items: BillingResolveDraft[]): Promise<BillingBulkResolveResult>
+  /** 按用户手工调额（赠送 / 扣减；memo 备注）。 */
+  grantCredits(userId: string, amountMicrocredits: number, memo?: string): Promise<AdminWriteResult>
 
   // ── D 技能 / 扩展（B-05/B-06）───────────────────────────────────────────
   listPlugins(): Promise<AdminListPage<AdminRow> | null>

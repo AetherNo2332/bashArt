@@ -14,6 +14,10 @@ import { Notice } from '@/shared/ui/notice'
 import { StatusBadge } from './controls/status-badge'
 import { BannerDialog } from './dialogs/banner-dialog'
 import { AnnouncementDialog } from './dialogs/announcement-dialog'
+import { RedeemBatchDialog } from './dialogs/redeem-batch-dialog'
+import { ResolveDialog } from './dialogs/resolve-dialog'
+import { BulkResolveDialog } from './dialogs/bulk-resolve-dialog'
+import { GrantDialog } from './dialogs/grant-dialog'
 import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 import { UpstreamImportDialog } from './upstream-import-dialog'
 
@@ -166,6 +170,40 @@ export function ConfigList(props: {
         onSubmit={actionApi.submitBanner}
         onCancel={actionApi.cancelDialog}
       />
+
+      {actionApi.createBatchDialog ? (
+        <RedeemBatchDialog
+          state={actionApi.createBatchDialog}
+          onSubmit={actionApi.submitCreateBatch}
+          onCancel={actionApi.cancelDialog}
+          onDismissResult={actionApi.dismissCreateBatchResult}
+        />
+      ) : null}
+
+      {actionApi.resolveDialog ? (
+        <ResolveDialog
+          state={actionApi.resolveDialog}
+          onSubmit={actionApi.submitResolve}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      {actionApi.bulkDialog ? (
+        <BulkResolveDialog
+          state={actionApi.bulkDialog}
+          rows={rows}
+          onSubmit={actionApi.submitBulk}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      {actionApi.grantDialog ? (
+        <GrantDialog
+          state={actionApi.grantDialog}
+          onSubmit={actionApi.submitGrant}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
 
       {actionApi.confirmState ? (
         <ConfirmDialog

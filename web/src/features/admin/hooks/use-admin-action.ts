@@ -15,8 +15,12 @@ import type {
   AdminRow,
   AnnouncementWriteInput,
   BannerWriteInput,
+  BillingBulkResolveResult,
+  BillingResolveDraft,
   ConfigAction,
   ConfigRowAction,
+  RedeemBatchCreateResult,
+  RedeemBatchDraft,
 } from '../model/types'
 
 /**
@@ -68,6 +72,34 @@ export interface ConfirmState {
   submitting: boolean
 }
 
+/** 新建兑换码批次弹窗态：提交中 / 一次性明文码回执（成功后仅本次展示）。 */
+export interface CreateBatchDialogState {
+  submitting: boolean
+  result: RedeemBatchCreateResult | null
+}
+
+/** 单订单核对弹窗态（行内结算 / 退款；row 为订单行，action 由行动作 key 派生）。 */
+export interface ResolveDialogState {
+  row: AdminRow
+  action: 'settle' | 'refund'
+  submitting: boolean
+  error: string | null
+}
+
+/** 批量核对弹窗态：动作 / 输入订单 / 汇总结果（逐条失败原因如实展示）。 */
+export interface BulkDialogState {
+  action: 'settle' | 'refund'
+  submitting: boolean
+  result: BillingBulkResolveResult | null
+  error: string | null
+}
+
+/** 手工调额弹窗态。 */
+export interface GrantDialogState {
+  submitting: boolean
+  error: string | null
+}
+
 /** 上游导入对话框状态：候选与勾选键集合。 */
 export interface ImportDialogState {
   channelId: string
@@ -90,6 +122,10 @@ export interface AdminActionController {
   announcementDialog: AnnouncementDialogState | null
   bannerDialog: BannerDialogState | null
   confirmState: ConfirmState | null
+  createBatchDialog: CreateBatchDialogState | null
+  resolveDialog: ResolveDialogState | null
+  bulkDialog: BulkDialogState | null
+  grantDialog: GrantDialogState | null
   notice: AdminActionNotice | null
   triggerAction: (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => void
   triggerRowAction: (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => void
@@ -110,6 +146,16 @@ export interface AdminActionController {
   disableBatch: (id: string, note?: string) => Promise<boolean>
   /** 禁用单条兑换码；返回是否成功。 */
   disableCode: (id: string, note?: string) => Promise<boolean>
+  /** 提交新建兑换码批次；成功后回执携带一次性明文码清单。 */
+  submitCreateBatch: (draft: RedeemBatchDraft) => Promise<void>
+  /** 关闭一次性明文码回执（关闭后不可回显）；触发重读批次列表。 */
+  dismissCreateBatchResult: () => void
+  /** 提交单订单核对（结算 / 退款）。 */
+  submitResolve: (draft: BillingResolveDraft) => Promise<void>
+  /** 提交批量核对；入参为逐条订单草稿。 */
+  submitBulk: (items: BillingResolveDraft[]) => Promise<void>
+  /** 提交手工调额。 */
+  submitGrant: (draft: { userId: string; amountMicrocredits: number; memo?: string }) => Promise<void>
 }
 
 export interface AdminActionOptions {
@@ -145,6 +191,10 @@ export function useAdminAction(
   const [announcementDialog, setAnnouncementDialog] = useState<AnnouncementDialogState | null>(null)
   const [bannerDialog, setBannerDialog] = useState<BannerDialogState | null>(null)
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
+  const [createBatchDialog, setCreateBatchDialog] = useState<CreateBatchDialogState | null>(null)
+  const [resolveDialog, setResolveDialog] = useState<ResolveDialogState | null>(null)
+  const [bulkDialog, setBulkDialog] = useState<BulkDialogState | null>(null)
+  const [grantDialog, setGrantDialog] = useState<GrantDialogState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
@@ -165,6 +215,10 @@ export function useAdminAction(
     setAnnouncementDialog(null)
     setBannerDialog(null)
     setConfirmState(null)
+    setCreateBatchDialog(null)
+    setResolveDialog(null)
+    setBulkDialog(null)
+    setGrantDialog(null)
     setNotice(null)
   }, [])
 
@@ -225,7 +279,9 @@ export function useAdminAction(
   )
 
   const openIntent = useCallback(
-    (intent: AdminActionIntent, row: AdminRow | null) => {
+    (action: ConfigAction | ConfigRowAction, row: AdminRow | null) => {
+      const intent = action.intent
+      if (intent === undefined) return
       switch (intent) {
         case 'exportPaymentReconciliation': {
           abortRef.current?.abort()
@@ -284,6 +340,29 @@ export function useAdminAction(
           clearTransient()
           setConfirmState({ intent, row, submitting: false })
           return
+        case 'createRedeemBatch':
+          clearTransient()
+          setCreateBatchDialog({ submitting: false, result: null })
+          return
+        case 'resolveBillingOrder': {
+          if (row === null) return
+          clearTransient()
+          setResolveDialog({
+            row,
+            action: action.key === 'refund' ? 'refund' : 'settle',
+            submitting: false,
+            error: null,
+          })
+          return
+        }
+        case 'resolveBillingOrdersBatch':
+          clearTransient()
+          setBulkDialog({ action: 'settle', submitting: false, result: null, error: null })
+          return
+        case 'grantCredits':
+          clearTransient()
+          setGrantDialog({ submitting: false, error: null })
+          return
         default:
           return
       }
@@ -294,7 +373,7 @@ export function useAdminAction(
   const triggerAction = useCallback(
     (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => {
       if (('disabled' in action && action.disabled === true) || action.intent === undefined) return
-      openIntent(action.intent, row ?? null)
+      openIntent(action, row ?? null)
     },
     [openIntent],
   )
@@ -319,6 +398,10 @@ export function useAdminAction(
     setAnnouncementDialog(null)
     setBannerDialog(null)
     setConfirmState(null)
+    setCreateBatchDialog(null)
+    setResolveDialog(null)
+    setBulkDialog(null)
+    setGrantDialog(null)
   }, [])
 
   const cancelImport = useCallback(() => {
@@ -437,11 +520,14 @@ export function useAdminAction(
         case 'fetchUpstream':
           void runFetch(row)
           return
+        case 'resolveBillingOrder':
+          openIntent(action, row)
+          return
         default:
           return
       }
     },
-    [runToggle, runProbe, runReorder, runFetch],
+    [runToggle, runProbe, runReorder, runFetch, openIntent],
   )
 
   const confirmImport = useCallback(async () => {
@@ -695,12 +781,147 @@ export function useAdminAction(
     [ports, runWrite],
   )
 
+  // ── 兑换码批次 / 订单核对 / 手工调额写轴 ─────────────────────────────────────
+
+  const submitCreateBatch = useCallback(
+    async (draft: RedeemBatchDraft) => {
+      setCreateBatchDialog((current) =>
+        current === null ? current : { ...current, submitting: true, result: null },
+      )
+      let result: RedeemBatchCreateResult
+      try {
+        result = await ports.createRedeemBatch(draft)
+      } catch {
+        setCreateBatchDialog((current) =>
+          current === null ? current : { ...current, submitting: false, result: null },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        // 明文码仅在本次回执展示；关闭后不再回显、不进列表。
+        setCreateBatchDialog({ submitting: false, result })
+        onReload?.()
+      } else {
+        setCreateBatchDialog((current) =>
+          current === null ? current : { ...current, submitting: false, result },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed', detail: result.message })
+      }
+    },
+    [ports, onReload],
+  )
+
+  const dismissCreateBatchResult = useCallback(() => {
+    setCreateBatchDialog(null)
+    onReload?.()
+  }, [onReload])
+
+  const submitResolve = useCallback(
+    async (draft: BillingResolveDraft) => {
+      setResolveDialog((current) =>
+        current === null ? current : { ...current, submitting: true, error: null },
+      )
+      let result: AdminWriteResult
+      try {
+        result = await ports.resolveBillingOrder(draft)
+      } catch {
+        setResolveDialog((current) =>
+          current === null ? current : { ...current, submitting: false, error: null },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        setResolveDialog(null)
+        setNotice({
+          tone: 'info',
+          messageKey:
+            draft.action === 'refund'
+              ? 'admin.billing.notice.refundDone'
+              : 'admin.billing.notice.settleDone',
+        })
+        onReload?.()
+      } else {
+        setResolveDialog((current) =>
+          current === null ? current : { ...current, submitting: false, error: result.message },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed', detail: result.message })
+      }
+    },
+    [ports, onReload],
+  )
+
+  const submitBulk = useCallback(
+    async (items: BillingResolveDraft[]) => {
+      setBulkDialog((current) =>
+        current === null ? current : { ...current, submitting: true, result: null, error: null },
+      )
+      let result: BillingBulkResolveResult
+      try {
+        result = await ports.resolveBillingOrdersBatch(items)
+      } catch {
+        setBulkDialog((current) =>
+          current === null ? current : { ...current, submitting: false, result: null, error: null },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed' })
+        return
+      }
+      setBulkDialog((current) =>
+        current === null ? current : { ...current, submitting: false, result },
+      )
+      if (result.resolved > 0) {
+        setNotice({
+          tone: result.failedCount > 0 ? 'warning' : 'info',
+          messageKey: 'admin.billing.notice.bulkDone',
+        })
+      } else {
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.bulkFailed' })
+      }
+      onReload?.()
+    },
+    [ports, onReload],
+  )
+
+  const submitGrant = useCallback(
+    async (draft: { userId: string; amountMicrocredits: number; memo?: string }) => {
+      setGrantDialog((current) =>
+        current === null ? current : { ...current, submitting: true, error: null },
+      )
+      let result: AdminWriteResult
+      try {
+        result = await ports.grantCredits(draft.userId, draft.amountMicrocredits, draft.memo)
+      } catch {
+        setGrantDialog((current) =>
+          current === null ? current : { ...current, submitting: false, error: null },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        setGrantDialog(null)
+        setNotice({ tone: 'info', messageKey: 'admin.billing.notice.grantDone' })
+        onReload?.()
+      } else {
+        setGrantDialog((current) =>
+          current === null ? current : { ...current, submitting: false, error: result.message },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed', detail: result.message })
+      }
+    },
+    [ports, onReload],
+  )
+
   return {
     dialog,
     importDialog,
     announcementDialog,
     bannerDialog,
     confirmState,
+    createBatchDialog,
+    resolveDialog,
+    bulkDialog,
+    grantDialog,
     notice,
     triggerAction,
     triggerRowAction,
@@ -718,5 +939,10 @@ export function useAdminAction(
     exportItems,
     disableBatch,
     disableCode,
+    submitCreateBatch,
+    dismissCreateBatchResult,
+    submitResolve,
+    submitBulk,
+    submitGrant,
   }
 }

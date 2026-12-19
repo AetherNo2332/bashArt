@@ -11,6 +11,8 @@ import type {
   AdminStorageResourceStats,
   AnalyticsLogStats,
   AnalyticsOverview,
+  BillingBulkResolveResult,
+  RedeemBatchCreateResult,
 } from '../model/types'
 
 /**
@@ -32,6 +34,23 @@ const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', me
 const UNAVAILABLE_ACTION: AdminActionResult = { ok: false, kind: 'unavailable', message: '' }
 
 const EMPTY_BULK_DISABLE = { disabled: [], skipped: [] }
+
+/** 未接通新建批次：失败回执，不伪造成功与明文码。 */
+const UNAVAILABLE_BATCH_CREATE: RedeemBatchCreateResult = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+}
+
+/** 未接通批量核对：空汇总，不造假成功条目。 */
+const EMPTY_BULK_RESOLVE: BillingBulkResolveResult = {
+  resolved: 0,
+  settled: 0,
+  refunded: 0,
+  failedCount: 0,
+  skipped: 0,
+  failed: [],
+}
 
 const UNAVAILABLE_OVERVIEW: AnalyticsOverview = {
   quality: null,
@@ -86,6 +105,10 @@ listAffiliateCommissions: emptyPage,
     exportPaymentItemsCsv: nullBlob,
     disableRedemptionBatch: async () => UNAVAILABLE_WRITE,
     disableRedemptionCode: async () => UNAVAILABLE_WRITE,
+    createRedeemBatch: async () => UNAVAILABLE_BATCH_CREATE,
+    resolveBillingOrder: async () => UNAVAILABLE_WRITE,
+    resolveBillingOrdersBatch: async () => EMPTY_BULK_RESOLVE,
+    grantCredits: async () => UNAVAILABLE_WRITE,
 
     listPlugins: emptyPage,
     listWorkbenchTools: emptyPage,
