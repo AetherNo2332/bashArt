@@ -207,6 +207,6 @@ backend/capability/announcements/
 | 1 | `135c190c0` | feat(policysettings): 外观整包与欢迎页开关 - 键目录校验器与公开读轴 |
 | 2 | `3c1d9abfe` | feat(announcements): 系统公告与常驻横幅能力包 - 三表迁移装配与 HTTP 路由 |
 | 3 | `d4ae79f4a` | feat(admin): announcements 能力包与外观表单接线 - 注册表端口与 i18n 补全 |
-| 4 | 本报告 docs 提交（随分支提交） | appearance-announcements lane 落地报告 |
+| 4 | `70b0c3d30` | docs(admin-settings-gap): appearance-announcements lane 落地报告 |
 
 > 未合并主分支 `feat/canvas-greenfield-capability-wiring`；未 push；未触碰主 worktree 或其他 lane。
