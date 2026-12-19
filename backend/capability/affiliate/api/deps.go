@@ -31,6 +31,22 @@ type Commissions interface {
 	Page(ctx context.Context, query CommissionQuery) ([]CommissionRecord, int64, error)
 }
 
+// Reader answers the user-side affiliate read surface: the promoter profile
+// lookup, the aggregated referral stats, the invitee list and the caller's own
+// commission records. It is a read-only projection over the bindings and
+// commissions tables; no state change rides here.
+type Reader interface {
+	// ProfileByUserID resolves the user's promoter code and per-promoter
+	// override. A user with no profile is the zero result and no error.
+	ProfileByUserID(ctx context.Context, userID string) (code string, commissionBPS int64, err error)
+	// Stats aggregates the referral activity under referrerID.
+	Stats(ctx context.Context, referrerID string) (ReferralStats, error)
+	// Invitees pages the users bound under referrerID, newest binding first.
+	Invitees(ctx context.Context, referrerID string, limit, offset int) ([]ReferralInvitee, int64, error)
+	// OwnCommissions pages the commission rows where referrerID is the referrer.
+	OwnCommissions(ctx context.Context, referrerID string, query CommissionQuery) ([]CommissionRecord, int64, error)
+}
+
 // CreditLedger is the narrow port through which affiliate credits a commission
 // into billing's ledger. Billing is the only writer of credit_accounts and
 // credit_ledger_entries; affiliate never touches those tables. The port is
@@ -58,6 +74,7 @@ type Promoters interface {
 type Deps struct {
 	Profiles    Profiles
 	Commissions Commissions
+	Reader      Reader
 	Ledger      CreditLedger
 	Policy      Policy
 	Promoters   Promoters

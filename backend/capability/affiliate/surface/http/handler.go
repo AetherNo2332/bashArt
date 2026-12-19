@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -23,6 +24,7 @@ type Deps struct {
 	Binder      api.Binder
 	Settings    api.SettingsReader
 	Commissions api.CommissionReader
+	Overview    api.OverviewReader
 	// UserID resolves the live session caller; ok=false fails closed with 401.
 	UserID func(*http.Request) (string, bool)
 	// AdminActor resolves a live administrator actor; any error fails closed.
@@ -31,24 +33,25 @@ type Deps struct {
 
 // Handler serves the /affiliate routes.
 type Handler struct {
-	binder      api.Binder
-	settings    api.SettingsReader
-	commissions api.CommissionReader
-	userID      func(*http.Request) (string, bool)
-	adminActor  func(*http.Request) (string, error)
+	binder         api.Binder
+	settings       api.SettingsReader
+	commissions    api.CommissionReader
+	overviewReader api.OverviewReader
+	userID         func(*http.Request) (string, bool)
+	adminActor     func(*http.Request) (string, error)
 }
 
 // New validates the ports.
 func New(deps Deps) (*Handler, error) {
-	if deps.Binder == nil || deps.Settings == nil || deps.Commissions == nil {
-		return nil, errors.New("affiliate/http: Deps.Binder, Deps.Settings and Deps.Commissions are required")
+	if deps.Binder == nil || deps.Settings == nil || deps.Commissions == nil || deps.Overview == nil {
+		return nil, errors.New("affiliate/http: Deps.Binder, Deps.Settings, Deps.Commissions and Deps.Overview are required")
 	}
 	if deps.UserID == nil || deps.AdminActor == nil {
 		return nil, errors.New("affiliate/http: Deps.UserID and Deps.AdminActor are required")
 	}
 	return &Handler{
 		binder: deps.Binder, settings: deps.Settings, commissions: deps.Commissions,
-		userID: deps.UserID, adminActor: deps.AdminActor,
+		overviewReader: deps.Overview, userID: deps.UserID, adminActor: deps.AdminActor,
 	}, nil
 }
 
@@ -59,6 +62,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.bind(w, r)
 	case "/affiliate/settings":
 		h.readSettings(w, r)
+	case "/affiliate/overview":
+		h.overview(w, r)
+	case "/affiliate/invitees":
+		h.invitees(w, r)
+	case "/affiliate/commissions":
+		h.ownCommissions(w, r)
 	case "/affiliate/admin/commissions":
 		h.adminCommissions(w, r)
 	default:
@@ -121,30 +130,106 @@ func (h *Handler) adminCommissions(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w, "GET")
 		return
 	}
-	params := r.URL.Query()
-	query := api.CommissionQuery{}
-	if raw := strings.TrimSpace(params.Get("page")); raw != "" {
-		page, err := strconv.Atoi(raw)
-		if err != nil || page < 1 {
-			writeError(w, http.StatusBadRequest, "affiliate.page", "page must be a positive integer")
-			return
-		}
-		query.Page = page
+	page, pageSize, ok := h.parsePaging(w, r.URL.Query())
+	if !ok {
+		return
 	}
-	if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
-		pageSize, err := strconv.Atoi(raw)
-		if err != nil || pageSize < 1 || pageSize > api.MaxPageSize {
-			writeError(w, http.StatusBadRequest, "affiliate.page_size", "page_size must be between 1 and "+strconv.Itoa(api.MaxPageSize))
-			return
-		}
-		query.PageSize = pageSize
-	}
-	page, err := h.commissions.ListCommissions(r.Context(), query)
+	query := api.CommissionQuery{Page: page, PageSize: pageSize}
+	result, err := h.commissions.ListCommissions(r.Context(), query)
 	if err != nil {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, page)
+	writeJSON(w, http.StatusOK, result)
+}
+
+// overview returns the caller's promoter profile, policy snapshot and stats.
+func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.userID(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	overview, err := h.overviewReader.Overview(r.Context(), caller)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, overview)
+}
+
+// invitees pages the users bound under the caller's code.
+func (h *Handler) invitees(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.userID(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	page, pageSize, ok := h.parsePaging(w, r.URL.Query())
+	if !ok {
+		return
+	}
+	result, err := h.overviewReader.Invitees(r.Context(), caller, api.ReferralInviteeQuery{Page: page, PageSize: pageSize})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// ownCommissions pages the caller's own commission records.
+func (h *Handler) ownCommissions(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.userID(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "affiliate.unauthenticated", "authentication is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	page, pageSize, ok := h.parsePaging(w, r.URL.Query())
+	if !ok {
+		return
+	}
+	result, err := h.overviewReader.OwnCommissions(r.Context(), caller, api.CommissionQuery{Page: page, PageSize: pageSize})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// parsePaging reads the page and page_size query parameters, rejecting a
+// missing/non-positive page and an out-of-range page_size.
+func (h *Handler) parsePaging(w http.ResponseWriter, params url.Values) (int, int, bool) {
+	page := 1
+	if raw := strings.TrimSpace(params.Get("page")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 {
+			writeError(w, http.StatusBadRequest, "affiliate.page", "page must be a positive integer")
+			return 0, 0, false
+		}
+		page = parsed
+	}
+	pageSize := api.DefaultPageSize
+	if raw := strings.TrimSpace(params.Get("page_size")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > api.MaxPageSize {
+			writeError(w, http.StatusBadRequest, "affiliate.page_size", "page_size must be between 1 and "+strconv.Itoa(api.MaxPageSize))
+			return 0, 0, false
+		}
+		pageSize = parsed
+	}
+	return page, pageSize, true
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {

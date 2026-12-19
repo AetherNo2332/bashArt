@@ -141,6 +141,88 @@ func TestSQLite_RecordIsIdempotentAndPages(t *testing.T) {
 	}
 }
 
+// TestSQLite_OverviewInviteesAndOwnCommissions covers the user-side read seam
+// on a real migrated SQLite schema: profile lookup, referral stats
+// aggregation, the invitee list with per-invitee commission summary, and the
+// own-commission filter.
+func TestSQLite_OverviewInviteesAndOwnCommissions(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seed(t, db, `INSERT INTO affiliate_profiles (user_id, code, commission_bps, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		"promoter-1", "promo", 1500, "2026-12-18T00:00:00Z", "2026-12-18T00:00:00Z")
+	seed(t, db, `INSERT INTO affiliate_bindings (id, referrer_user_id, referred_user_id, created_at) VALUES (?, ?, ?, ?)`,
+		"b1", "promoter-1", "u1", "2026-12-18T01:00:00Z")
+	seed(t, db, `INSERT INTO affiliate_bindings (id, referrer_user_id, referred_user_id, created_at) VALUES (?, ?, ?, ?)`,
+		"b2", "promoter-1", "u2", "2026-12-18T02:00:00Z")
+
+	base := time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC)
+	commissions := []api.CommissionRecord{
+		{ID: "c1", ReferrerUserID: "promoter-1", ReferredUserID: "u1", OrderID: "order-1",
+			AmountMicrocredits: *big.NewInt(75), ReferenceKey: "referral_commission:order-1", CreatedAt: base},
+		{ID: "c2", ReferrerUserID: "promoter-1", ReferredUserID: "u2", OrderID: "order-2",
+			AmountMicrocredits: *big.NewInt(100), ReferenceKey: "referral_commission:order-2", CreatedAt: base.Add(time.Hour)},
+		{ID: "c3", ReferrerUserID: "promoter-1", ReferredUserID: "u2", OrderID: "order-3",
+			AmountMicrocredits: *big.NewInt(50), ReferenceKey: "referral_commission:order-3", CreatedAt: base.Add(2 * time.Hour)},
+	}
+	for _, record := range commissions {
+		if _, err := s.Record(ctx, record); err != nil {
+			t.Fatalf("record %s: %v", record.ID, err)
+		}
+	}
+
+	// Profile lookup: owned profile resolves, unknown user is the zero result.
+	code, bps, err := s.ProfileByUserID(ctx, "promoter-1")
+	if err != nil || code != "promo" || bps != 1500 {
+		t.Fatalf("ProfileByUserID = %q %d %v", code, bps, err)
+	}
+	if code, bps, err := s.ProfileByUserID(ctx, "nobody"); err != nil || code != "" || bps != 0 {
+		t.Fatalf("ProfileByUserID missing = %q %d %v", code, bps, err)
+	}
+
+	// Stats: two invitees, both paid, three commission rows, 225 microcredits.
+	stats, err := s.Stats(ctx, "promoter-1")
+	if err != nil {
+		t.Fatalf("Stats: %v", err)
+	}
+	if stats.ReferredCount != 2 || stats.PaidInviteeCount != 2 || stats.CommissionCount != 3 ||
+		stats.TotalCommissionMicrocredits.Int64() != 225 {
+		t.Fatalf("Stats = %+v", stats)
+	}
+	empty, err := s.Stats(ctx, "nobody")
+	if err != nil || empty.ReferredCount != 0 || empty.CommissionCount != 0 || empty.TotalCommissionMicrocredits.Int64() != 0 {
+		t.Fatalf("Stats empty = %+v, err %v", empty, err)
+	}
+
+	// Invitees: newest binding first, per-invitee count and summed amount.
+	invitees, total, err := s.Invitees(ctx, "promoter-1", 10, 0)
+	if err != nil || total != 2 || len(invitees) != 2 {
+		t.Fatalf("Invitees = %+v total %d err %v", invitees, total, err)
+	}
+	if invitees[0].ReferredUserID != "u2" || invitees[0].CommissionCount != 2 || invitees[0].CommissionMicrocredits.Int64() != 150 {
+		t.Fatalf("newest invitee = %+v, want u2/2/150", invitees[0])
+	}
+	if invitees[1].ReferredUserID != "u1" || invitees[1].CommissionCount != 1 || invitees[1].CommissionMicrocredits.Int64() != 75 {
+		t.Fatalf("older invitee = %+v, want u1/1/75", invitees[1])
+	}
+	page, total, err := s.Invitees(ctx, "promoter-1", 1, 1)
+	if err != nil || total != 2 || len(page) != 1 || page[0].ReferredUserID != "u1" {
+		t.Fatalf("invitee page 2 = %+v total %d err %v", page, total, err)
+	}
+
+	// Own commissions: only rows where the caller is the referrer.
+	own, total, err := s.OwnCommissions(ctx, "promoter-1", api.CommissionQuery{Page: 1, PageSize: 10})
+	if err != nil || total != 3 || len(own) != 3 {
+		t.Fatalf("OwnCommissions = %+v total %d err %v", own, total, err)
+	}
+	if own[0].ReferredUserID != "u2" || own[0].AmountMicrocredits.Int64() != 50 {
+		t.Fatalf("newest own commission = %+v, want c3/u2/50", own[0])
+	}
+	other, total, err := s.OwnCommissions(ctx, "nobody", api.CommissionQuery{Page: 1, PageSize: 10})
+	if err != nil || total != 0 || len(other) != 0 {
+		t.Fatalf("own commissions for nobody = %+v total %d err %v", other, total, err)
+	}
+}
+
 func TestNewValidatesDeps(t *testing.T) {
 	if _, err := New(Deps{}); err != ErrMissingDB {
 		t.Fatalf("missing db error = %v", err)

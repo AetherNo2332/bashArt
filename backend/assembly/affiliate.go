@@ -29,6 +29,7 @@ var (
 	_ affiliateapi.Commissioner     = (*affiliate.Module)(nil)
 	_ affiliateapi.SettingsReader   = (*affiliate.Module)(nil)
 	_ affiliateapi.CommissionReader = (*affiliate.Module)(nil)
+	_ affiliateapi.OverviewReader   = (*affiliate.Module)(nil)
 	_ billingapi.CommissionCreditor = (*billing.Module)(nil)
 )
 
@@ -187,6 +188,7 @@ func wireAffiliate(db *sql.DB, dialect string, now func() time.Time, newID func(
 	module, err := affiliate.New(affiliateapi.Deps{
 		Profiles:    store,
 		Commissions: store,
+		Reader:      store,
 		Ledger:      affiliateLedger{billing: billingModule},
 		Policy:      affiliatePolicy{policy: policy},
 		Promoters:   affiliatePromoters{identity: auth},
@@ -200,6 +202,7 @@ func wireAffiliate(db *sql.DB, dialect string, now func() time.Time, newID func(
 		Binder:      module,
 		Settings:    module,
 		Commissions: module,
+		Overview:    module,
 		UserID:      sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) {
 			return adminActor(auth)(r.Context(), r)

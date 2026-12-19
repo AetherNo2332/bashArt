@@ -19,6 +19,8 @@ type Module struct {
 	binding     *binding.T
 	commission  *commission.T
 	commissions api.Commissions
+	profiles    api.Profiles
+	reader      api.Reader
 	policy      api.Policy
 }
 
@@ -27,6 +29,7 @@ var (
 	_ api.Commissioner     = (*Module)(nil)
 	_ api.SettingsReader   = (*Module)(nil)
 	_ api.CommissionReader = (*Module)(nil)
+	_ api.OverviewReader   = (*Module)(nil)
 )
 
 // New is the only constructor of the affiliate capability.
@@ -36,6 +39,8 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, errclass.NewError(errclass.ClassInternal, "affiliate.wiring", "api.Deps.Profiles is required")
 	case deps.Commissions == nil:
 		return nil, errclass.NewError(errclass.ClassInternal, "affiliate.wiring", "api.Deps.Commissions is required")
+	case deps.Reader == nil:
+		return nil, errclass.NewError(errclass.ClassInternal, "affiliate.wiring", "api.Deps.Reader is required")
 	case deps.Ledger == nil:
 		return nil, errclass.NewError(errclass.ClassInternal, "affiliate.wiring", "api.Deps.Ledger is required")
 	case deps.Policy == nil:
@@ -59,7 +64,14 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{binding: bindingT, commission: commissionT, commissions: deps.Commissions, policy: deps.Policy}, nil
+	return &Module{
+		binding:     bindingT,
+		commission:  commissionT,
+		commissions: deps.Commissions,
+		profiles:    deps.Profiles,
+		reader:      deps.Reader,
+		policy:      deps.Policy,
+	}, nil
 }
 
 // Bind binds one referred user to an affiliate code and returns the promoter's
@@ -102,6 +114,78 @@ func (m *Module) ListCommissions(ctx context.Context, query api.CommissionQuery)
 	rows, total, err := m.commissions.Page(ctx, query)
 	if err != nil {
 		return api.CommissionPage{}, errclass.Wrap(errclass.ClassUnavailable, "affiliate.store", "affiliate commission listing unavailable", err)
+	}
+	if rows == nil {
+		rows = []api.CommissionRecord{}
+	}
+	return api.CommissionPage{Commissions: rows, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
+// Overview returns the caller's promoter profile, policy snapshot and referral
+// stats. The caller is the resolved session user; the profile code and incoming
+// binding are read from the affiliate tables.
+func (m *Module) Overview(ctx context.Context, userID string) (api.ReferralOverview, error) {
+	overview := api.ReferralOverview{}
+	code, bps, err := m.reader.ProfileByUserID(ctx, userID)
+	if err != nil {
+		return overview, errclass.Wrap(errclass.ClassUnavailable, "affiliate.store", "affiliate overview unavailable", err)
+	}
+	stats, err := m.reader.Stats(ctx, userID)
+	if err != nil {
+		return overview, errclass.Wrap(errclass.ClassUnavailable, "affiliate.store", "affiliate overview unavailable", err)
+	}
+	boundPromoter, _, err := m.profiles.Binding(ctx, userID)
+	if err != nil {
+		return overview, errclass.Wrap(errclass.ClassUnavailable, "affiliate.store", "affiliate overview unavailable", err)
+	}
+	settings, err := m.Settings(ctx)
+	if err != nil {
+		return overview, err
+	}
+	overview.Code = code
+	overview.RateBPS = bps
+	overview.BoundPromoter = boundPromoter
+	overview.Enabled = settings.Enabled
+	overview.Mode = settings.Mode
+	overview.Stats = stats
+	return overview, nil
+}
+
+// Invitees pages the users bound under the caller's code, newest binding first.
+func (m *Module) Invitees(ctx context.Context, userID string, query api.ReferralInviteeQuery) (api.ReferralInviteePage, error) {
+	if query.Page < 1 {
+		query.Page = 1
+	}
+	if query.PageSize < 1 {
+		query.PageSize = api.DefaultPageSize
+	}
+	if query.PageSize > api.MaxPageSize {
+		query.PageSize = api.MaxPageSize
+	}
+	rows, total, err := m.reader.Invitees(ctx, userID, query.PageSize, (query.Page-1)*query.PageSize)
+	if err != nil {
+		return api.ReferralInviteePage{}, errclass.Wrap(errclass.ClassUnavailable, "affiliate.store", "affiliate invitees unavailable", err)
+	}
+	if rows == nil {
+		rows = []api.ReferralInvitee{}
+	}
+	return api.ReferralInviteePage{Invitees: rows, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
+// OwnCommissions pages the caller's own commission records, newest first.
+func (m *Module) OwnCommissions(ctx context.Context, userID string, query api.CommissionQuery) (api.CommissionPage, error) {
+	if query.Page < 1 {
+		query.Page = 1
+	}
+	if query.PageSize < 1 {
+		query.PageSize = api.DefaultPageSize
+	}
+	if query.PageSize > api.MaxPageSize {
+		query.PageSize = api.MaxPageSize
+	}
+	rows, total, err := m.reader.OwnCommissions(ctx, userID, query)
+	if err != nil {
+		return api.CommissionPage{}, errclass.Wrap(errclass.ClassUnavailable, "affiliate.store", "affiliate commissions unavailable", err)
 	}
 	if rows == nil {
 		rows = []api.CommissionRecord{}
