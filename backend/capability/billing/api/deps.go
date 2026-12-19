@@ -88,18 +88,6 @@ type Orders interface {
 	ListOrders(ctx context.Context, filter OrderFilter, limit, offset int) ([]Order, int64, error)
 }
 
-// OrderFilter is the normalized administrator order list filter the records
-// subpackage hands to the persistence port. FromDay/ToDay are inclusive
-// YYYY-MM-DD created_at bounds (empty means unbounded).
-type OrderFilter struct {
-	UserID     string
-	Capability string
-	Status     string
-	Keyword    string
-	FromDay    string
-	ToDay      string
-}
-
 // Patrol is the operational reporting seam: the patrol and refund scans read
 // through it, and the T+1 reconciliation run is recorded through it.
 type Patrol interface {

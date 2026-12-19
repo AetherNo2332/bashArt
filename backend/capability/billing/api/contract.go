@@ -274,6 +274,18 @@ type OrderPage struct {
 	PageSize int
 }
 
+// OrderFilter is the normalized administrator order list filter the records
+// subpackage hands to the persistence port. FromDay/ToDay are inclusive
+// YYYY-MM-DD created_at bounds (empty means unbounded).
+type OrderFilter struct {
+	UserID     string
+	Capability string
+	Status     string
+	Keyword    string
+	FromDay    string
+	ToDay      string
+}
+
 // ResolveItem is one order to settle or refund in a batch resolve.
 type ResolveItem struct {
 	OrderID           string
