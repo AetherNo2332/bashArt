@@ -146,12 +146,22 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out := &Workbench{Slice1: slice1, Routes: slice1.Routes}
 
 	auditSink := auditSink{recorder: slice1.Audit}
+
+	outboundClient := selectProviderOutbound(deps)
+	if outboundClient == nil {
+		return nil, errclassInternal("assembly.workbench", "ProviderOutbound or IdentityDeps.Outbound is required for provider execution")
+	}
+
 	channelStore, err := channeladminstore.New(channeladminstore.Deps{DB: channeladminstore.WrapSQL(deps.Slice1.DB), Dialect: channeladminstore.Dialect(dialect)})
 	if err != nil {
 		return nil, err
 	}
+	// Probe stays unwired this round: the upstream probe reuses the neutral
+	// provider/protocol execution transport and is registered as follow-up debt.
+	// Fetch lists upstream models through the hardened outbound client.
 	channelModule, err := channeladmin.New(channeladminapi.Deps{
 		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
+		Fetch: channelUpstreamFetch{client: outboundClient},
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
 	})
 	if err != nil {
@@ -171,10 +181,6 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.LogicalModel = logicalModule
 
-	outboundClient := selectProviderOutbound(deps)
-	if outboundClient == nil {
-		return nil, errclassInternal("assembly.workbench", "ProviderOutbound or IdentityDeps.Outbound is required for provider execution")
-	}
 	providerModule, err := provider.New(providerapi.Deps{Fetch: providerFetch{client: outboundClient}})
 	if err != nil {
 		return nil, err
