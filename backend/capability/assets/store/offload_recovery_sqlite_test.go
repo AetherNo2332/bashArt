@@ -31,6 +31,7 @@ import (
 	"bashart/backend/capability/assets/api/contracttest"
 	assetsoffload "bashart/backend/capability/assets/offload"
 	assetstore "bashart/backend/capability/assets/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -125,11 +126,11 @@ func newSQLiteFixtureWithLocal(t *testing.T, local *diskLocal) *sqliteFixture {
 		t.Fatalf("apply migrations: %v", err)
 	}
 	fake, deps := contracttest.NewFake()
-	st, err := assetstore.New(assetstore.Deps{
-		DB:      assetstore.WrapSQL(db),
-		Dialect: assetstore.SQLite,
-		Now:     fake.Now,
-	})
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	st, err := assetstore.New(assetstore.Deps{DB: handle, Now: fake.Now})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}

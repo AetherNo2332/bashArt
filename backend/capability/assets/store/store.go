@@ -7,7 +7,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,17 +14,8 @@ import (
 
 	"bashart/backend/capability/assets/api"
 	"bashart/backend/capability/assets/store/internal/query"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects SQL placeholder and literal rules; the vocabulary is shared
-// with every capability store through foundation/sqltext.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
@@ -39,71 +29,51 @@ type Rows = tx.Rows
 
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
-	Now     func() time.Time
+	DB  tx.DB
+	Now func() time.Time
 }
 
 // S implements api.Store and api.Reservations over one DB port.
 type S struct {
-	db      tx.DB
-	dialect Dialect
-	now     func() time.Time
+	db  tx.DB
+	now func() time.Time
 }
 
 // ErrMissingDB is returned when the store is built without a database port.
 var ErrMissingDB = errors.New("assets/store: Deps.DB is required")
 
-// New validates the port and freezes the dialect.
+// New validates the port. The dialect is frozen by the injected sqldb handle
+// (foundation/sqldb.Open), not stored here.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
-		return nil, ErrMissingDB
-	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
 		return nil, ErrMissingDB
 	}
 	now := deps.Now
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &S{db: deps.DB, dialect: dialect, now: now}, nil
+	return &S{db: deps.DB, now: now}, nil
 }
 
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	return s.db.Exec(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
+	return s.db.Exec(ctx, statement, args...)
 }
 
 func (s *S) rows(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.db.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
-}
-
-// forUpdate gates the row lock clause on PostgreSQL; SQLite has no row locks
-// and single-writer transactions serialize there.
-func (s *S) forUpdate() string {
-	if s.dialect == Postgres {
-		return " FOR UPDATE"
-	}
-	return ""
+	return s.db.Query(ctx, statement, args...)
 }
 
 func (s *S) txExec(ctx context.Context, tx tx.Tx, statement string, args ...any) (int64, error) {
-	return tx.Exec(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
+	return tx.Exec(ctx, statement, args...)
 }
 
 func (s *S) txRows(ctx context.Context, tx tx.Tx, statement string, args ...any) (Rows, error) {
-	return tx.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
+	return tx.Query(ctx, statement, args...)
 }
 
 // nullableTS writes a NULL for the zero time (lease columns are nullable).
 func nullableTS(t time.Time) any {
-	if t.IsZero() {
-		return nil
-	}
-	return query.Timestamp(t)
+	return sqldb.NullableTime(t)
 }
 
 // ---------------------------------------------------------------- resources
@@ -324,8 +294,8 @@ func adminResourceWhere(filter api.AdminResourceFilter) (string, []any) {
 		args = append(args, filter.Location)
 	}
 	if filter.Keyword != "" {
-		clauses = append(clauses, "(id LIKE ? OR object_key LIKE ?)")
-		like := "%" + filter.Keyword + "%"
+		clauses = append(clauses, "(id LIKE ? ESCAPE '\\' OR object_key LIKE ? ESCAPE '\\')")
+		like := "%" + sqldb.EscapeLike(filter.Keyword) + "%"
 		args = append(args, like, like)
 	}
 	if len(clauses) == 0 {
@@ -578,7 +548,8 @@ func (s *S) CatalogReferenced(ctx context.Context, resourceID string) (bool, err
 // different target is refused.
 func (s *S) AcquireAssetReference(ctx context.Context, ownerUserID, refID, resourceID, kind, assetID, versionID string) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		rows, err := s.txRows(ctx, txn, selectDeleteSealSQL+s.forUpdate(), resourceID)
+		sealStmt := selectDeleteSealSQL + sqldb.LockRow(selectDeleteSealSQL, sqldb.DialectOf(txn))
+		rows, err := s.txRows(ctx, txn, sealStmt, resourceID)
 		if err != nil {
 			return err
 		}
@@ -655,7 +626,8 @@ func (s *S) ReleaseAssetReference(ctx context.Context, ownerUserID, refID string
 func (s *S) SealResourceForDelete(ctx context.Context, userID, resourceID string, now time.Time) (bool, bool, error) {
 	sealed, referenced := false, false
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		rows, err := s.txRows(ctx, txn, selectDeleteSealSQL+s.forUpdate(), resourceID)
+		sealStmt := selectDeleteSealSQL + sqldb.LockRow(selectDeleteSealSQL, sqldb.DialectOf(txn))
+		rows, err := s.txRows(ctx, txn, sealStmt, resourceID)
 		if err != nil {
 			return err
 		}
@@ -1289,53 +1261,3 @@ func scanResource(rows Rows) (api.Resource, error) {
 	return r, nil
 }
 
-// sqlDB adapts *sql.DB to the tx.DB port. Drivers are registered by cmd/, never here.
-type sqlDB struct {
-	conn *sql.DB
-}
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic opens one transaction on the adapted connection pool, runs fn inside
-// it and commits on success; a callback error rolls the transaction back.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx adapts *sql.Tx to the tx.Tx port; commit and rollback belong to sqlDB.Atomic.
-type sqlTx struct {
-	tx *sql.Tx
-}
-
-func (t *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := t.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (t *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return t.tx.QueryContext(ctx, statement, args...)
-}

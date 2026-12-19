@@ -14,6 +14,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/store/internal/query"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
 
@@ -260,8 +261,8 @@ func (s *S) ListOrders(ctx context.Context, filter api.OrderFilter, limit, offse
 		args = append(args, status)
 	}
 	if keyword := strings.TrimSpace(filter.Keyword); keyword != "" {
-		conditions = append(conditions, "(id LIKE ? OR idempotency_key LIKE ?)")
-		like := "%" + keyword + "%"
+		conditions = append(conditions, "(id LIKE ? ESCAPE '\\' OR idempotency_key LIKE ? ESCAPE '\\')")
+		like := "%" + sqldb.EscapeLike(keyword) + "%"
 		args = append(args, like, like)
 	}
 	if from := strings.TrimSpace(filter.FromDay); from != "" {
@@ -342,7 +343,7 @@ func (s *S) DisableBatchThen(ctx context.Context, batchID, actor, note string, a
 		if existing.Disabled {
 			return api.ErrIllegalTransition
 		}
-		stamp := query.Time(at)
+		stamp := sqldb.TimeText(at)
 		affected, err := txn.Exec(ctx, s.sql(`UPDATE redeem_batches SET disabled = TRUE, disabled_at = ?, disabled_by = ?
 			WHERE id = ? AND disabled = FALSE`), stamp, actor, batchID)
 		if err != nil {
@@ -386,7 +387,7 @@ func (s *S) DisableCodeThen(ctx context.Context, codeID, actor, note string, at 
 		if existing.RedeemedBy != "" || existing.Disabled {
 			return api.ErrIllegalTransition
 		}
-		stamp := query.Time(at)
+		stamp := sqldb.TimeText(at)
 		affected, err := txn.Exec(ctx, s.sql(`UPDATE redeem_codes SET disabled = TRUE, disabled_at = ?, disabled_by = ?
 			WHERE id = ? AND redeemed_by = '' AND disabled = FALSE`), stamp, actor, codeID)
 		if err != nil {
@@ -462,7 +463,7 @@ func scanLedgerEntryRow(rows Rows) (api.LedgerEntry, error) {
 	entry.ReservedAfterMicrocredits = query.FromInt64(res)
 	entry.AvailableDeltaMicrocredits = query.FromInt64(availableDelta)
 	entry.ReservedDeltaMicrocredits = query.FromInt64(resDelta)
-	parsed, err := query.ParseTime(created)
+	parsed, err := sqldb.ParseTimeText(created)
 	if err != nil {
 		return api.LedgerEntry{}, err
 	}
@@ -485,14 +486,14 @@ func scanRedeemBatchRow(rows Rows) (api.RedeemBatch, error) {
 		return api.RedeemBatch{}, err
 	}
 	batch.Microcredits = query.FromInt64(amount)
-	parsed, err := query.ParseTime(created)
+	parsed, err := sqldb.ParseTimeText(created)
 	if err != nil {
 		return api.RedeemBatch{}, err
 	}
 	batch.CreatedAt = parsed
 	batch.RedeemedCount = int(redeemed)
 	batch.Disabled = disabled
-	disabledAtParsed, err := query.ParseTime(disabledAt)
+	disabledAtParsed, err := sqldb.ParseTimeText(disabledAt)
 	if err != nil {
 		return api.RedeemBatch{}, err
 	}
@@ -520,18 +521,18 @@ func scanRedeemCodeRow(rows Rows) (api.RedeemCode, error) {
 		return api.RedeemCode{}, err
 	}
 	code.AmountMicrocredits = query.FromInt64(amount)
-	parsedRedeemed, err := query.ParseTime(redeemedAt)
+	parsedRedeemed, err := sqldb.ParseTimeText(redeemedAt)
 	if err != nil {
 		return api.RedeemCode{}, err
 	}
 	code.RedeemedAt = parsedRedeemed
-	parsedCreated, err := query.ParseTime(created)
+	parsedCreated, err := sqldb.ParseTimeText(created)
 	if err != nil {
 		return api.RedeemCode{}, err
 	}
 	code.CreatedAt = parsedCreated
 	code.Disabled = disabled
-	parsedDisabledAt, err := query.ParseTime(disabledAt)
+	parsedDisabledAt, err := sqldb.ParseTimeText(disabledAt)
 	if err != nil {
 		return api.RedeemCode{}, err
 	}

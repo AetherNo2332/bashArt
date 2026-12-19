@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -35,7 +36,11 @@ func openSQLite(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(sqlDB), Dialect: SQLite, Now: func() time.Time { return fixedClock }})
+	handle, err := sqldb.Open(sqlDB, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	s, err := New(Deps{DB: handle, Now: func() time.Time { return fixedClock }})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}

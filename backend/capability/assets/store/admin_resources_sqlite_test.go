@@ -24,7 +24,7 @@ func seedAdminResource(t *testing.T, s *S, ctx context.Context, row api.Resource
 
 func TestAdminResources_ListFiltersPaginatesAndOrders(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	base := sqliteBaseTime()
 
 	rows := []api.Resource{
@@ -135,7 +135,7 @@ func TestAdminResources_ListFiltersPaginatesAndOrders(t *testing.T) {
 
 func TestAdminResources_StatsAggregatesResourcesAndOutbox(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	base := sqliteBaseTime()
 
 	seedAdminResource(t, s, ctx, api.Resource{

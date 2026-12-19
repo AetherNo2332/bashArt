@@ -109,7 +109,7 @@ func deleteAuditCallback(sink *deleteAuditSink, actor, resourceID string, stored
 // trigger lets the same delete commit both the row and the audit row.
 func TestDeleteResourceRowThen_AuditFailureKeepsResourceAndUsage(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	seedDeletableResource(t, s, "res-1", 1000)
 	sink := &deleteAuditSink{}
 
@@ -155,7 +155,7 @@ func TestDeleteResourceRowThen_AuditFailureKeepsResourceAndUsage(t *testing.T) {
 // is already gone is a no-op and must not call the governance callback.
 func TestDeleteResourceRowThen_MissingRowNeverCallsAudit(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	called := false
 	if err := s.DeleteResourceRowThen(ctx, "res-missing", func(tx.Tx) error {
 		called = true
@@ -176,7 +176,7 @@ func TestDeleteResourceRowThen_MissingRowNeverCallsAudit(t *testing.T) {
 // exactly one audit row is written.
 func TestDeleteResourceRowThen_ConcurrentWinnerOwnsTheAudit(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	seedDeletableResource(t, s, "res-1", 500)
 	sink := &deleteAuditSink{}
 

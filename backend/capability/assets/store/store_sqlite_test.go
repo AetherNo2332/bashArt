@@ -21,12 +21,13 @@ import (
 
 	"bashart/backend/capability/assets/api"
 	"bashart/backend/capability/assets/store/internal/query"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
 // openSQLiteStore opens a real in-memory SQLite database, applies every embedded
 // migration through the production executor and returns a store on top of it.
-func openSQLiteStore(t *testing.T, dialect Dialect) *S {
+func openSQLiteStore(t *testing.T) *S {
 	t.Helper()
 	sqlDB, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
@@ -37,7 +38,11 @@ func openSQLiteStore(t *testing.T, dialect Dialect) *S {
 	if err := migrations.Apply(context.Background(), sqlDB); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	store, err := New(Deps{DB: WrapSQL(sqlDB), Dialect: dialect})
+	handle, err := sqldb.Open(sqlDB, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	store, err := New(Deps{DB: handle})
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
@@ -96,7 +101,7 @@ func rawInt(t *testing.T, s *S, statement string, args ...any) int64 {
 
 func TestResources_SQLiteRoundTripAndPartialUploadKeyIndex(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	at := sqliteBaseTime()
 
 	first := api.Resource{
@@ -196,7 +201,7 @@ func TestResources_SQLiteRoundTripAndPartialUploadKeyIndex(t *testing.T) {
 
 func TestReservations_SQLiteUsageAggregatesTheLiveWindow(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	now := sqliteBaseTime()
 	day := "2026-12-14"
 
@@ -242,7 +247,7 @@ func TestReservations_SQLiteUsageAggregatesTheLiveWindow(t *testing.T) {
 
 func TestCommitUsage_SQLiteSetsUsedAndTheGraceClockAtTheBreach(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	t0 := sqliteBaseTime()
 	rawExec(t, s, `INSERT INTO user_storage_grants (user_id, granted_bytes, created_at, updated_at) VALUES (?, ?, ?, ?)`,
 		"usr-1", int64(1000), query.Timestamp(t0), query.Timestamp(t0))
@@ -308,7 +313,7 @@ func TestCommitUsage_SQLiteSetsUsedAndTheGraceClockAtTheBreach(t *testing.T) {
 
 func TestSessions_SQLiteRoundTripAndLiveCount(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	now := sqliteBaseTime()
 
 	session := api.ChunkState{
@@ -410,7 +415,7 @@ func TestSessions_SQLiteRoundTripAndLiveCount(t *testing.T) {
 
 func TestSessions_SQLiteRejectsASecondRowForTheSameUploadKey(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	now := sqliteBaseTime()
 
 	open := api.ChunkState{
@@ -454,7 +459,7 @@ func TestSessions_SQLiteRejectsASecondRowForTheSameUploadKey(t *testing.T) {
 
 func TestDeletionOutbox_SQLiteClaimLeaseBackoffAndDone(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	t0 := sqliteBaseTime()
 	lease := 2 * time.Minute
 
@@ -586,7 +591,7 @@ func TestDeletionOutbox_SQLiteClaimLeaseBackoffAndDone(t *testing.T) {
 
 func TestDeletionOutbox_SQLiteDoesNotClaimASubSecondFutureAttempt(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	t0 := sqliteBaseTime()
 
 	if err := s.FailDeletionJob(ctx, api.DeletionJob{
@@ -619,7 +624,7 @@ func TestDeletionOutbox_SQLiteDoesNotClaimASubSecondFutureAttempt(t *testing.T) 
 
 func TestOffloadOutbox_SQLiteEnqueueClaimFinishAndRetention(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	t0 := sqliteBaseTime()
 	lease := 90 * time.Second
 
@@ -730,7 +735,7 @@ func TestOffloadOutbox_SQLiteEnqueueClaimFinishAndRetention(t *testing.T) {
 
 func TestAssetCatalog_SQLiteRoundTripVersionIndexAndRepresentations(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	at := sqliteBaseTime()
 
 	asset := api.Asset{
@@ -835,7 +840,7 @@ func TestAssetCatalog_SQLiteRoundTripVersionIndexAndRepresentations(t *testing.T
 
 func TestCommitUsage_SQLiteCountsEveryConcurrentCommit(t *testing.T) {
 	ctx := context.Background()
-	s := openSQLiteStore(t, SQLite)
+	s := openSQLiteStore(t)
 	now := sqliteBaseTime()
 
 	rawExec(t, s, `INSERT INTO user_storage_grants (user_id, granted_bytes, created_at, updated_at) VALUES (?, ?, ?, ?)`,

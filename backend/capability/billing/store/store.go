@@ -7,15 +7,14 @@
 // inside one transaction — never from a process mutex. Affiliate tables live in
 // capability/affiliate/store.
 //
-// Dialect text rules live in foundation/sqltext; store-specific dialect rules
-// live in store/internal/query and are asserted for both dialects, and
-// store/sqlite_test.go runs the whole port against a real migrated SQLite
-// database so a statement that only works on one engine fails the build.
+// Dialect rules (placeholder rebinding, row locks, boolean/time codec) live in
+// foundation/sqldb and are carried by the injected handle; store/sqlite_test.go
+// runs the whole port against a real migrated SQLite database so a statement
+// that only works on one engine fails the build.
 package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"math/big"
@@ -23,27 +22,16 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/store/internal/query"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects SQL placeholder and boolean rules. It is the shared
-// foundation/sqltext vocabulary, not a local copy.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
 type Rows = tx.Rows
 
 // Deps is the store's complete dependency statement. DB is the neutral
-// foundation/tx persistence port; this store's WrapSQL adapter implements it.
+// foundation/tx persistence port (injected as a foundation/sqldb handle).
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
 	// Now is the injected wall clock. Every timestamp the store mints itself
 	// (a reconciliation run and its items, a commission row) is read from it, so
 	// a test can pin those rows and a replay is byte-identical. New refuses a
@@ -52,6 +40,7 @@ type Deps struct {
 	// Location is the business-day timezone used by PaidOn. Nil means UTC, the
 	// original standalone-store meaning.
 	Location *time.Location
+	DB       tx.DB
 }
 
 // S is the billing store. It implements the ledger, order, patrol, shop and
@@ -59,7 +48,6 @@ type Deps struct {
 // injected by assembly/.
 type S struct {
 	db       tx.DB
-	dialect  Dialect
 	now      func() time.Time
 	location *time.Location
 }
@@ -71,12 +59,11 @@ var (
 	// store never falls back to time.Now, so a missing wall clock is a wiring
 	// mistake caught by New, not a nondeterministic row later.
 	ErrMissingClock = errors.New("billing/store: Deps.Now is required")
-	// ErrUnknownDialect is returned for a dialect the store cannot speak.
-	ErrUnknownDialect = errors.New("billing/store: Deps.Dialect must be postgres or sqlite")
 )
 
-// New validates the ports and freezes the dialect. It fails closed: a missing
-// database or a missing clock is an error, never a default.
+// New validates the ports. The dialect is frozen by the injected sqldb handle,
+// not stored here. It fails closed: a missing database or a missing clock is an
+// error, never a default.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
@@ -84,35 +71,19 @@ func New(deps Deps) (*S, error) {
 	if deps.Now == nil {
 		return nil, ErrMissingClock
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, ErrUnknownDialect
-	}
 	location := deps.Location
 	if location == nil {
 		location = time.UTC
 	}
-	return &S{db: deps.DB, dialect: dialect, now: deps.Now, location: location}, nil
+	return &S{db: deps.DB, now: deps.Now, location: location}, nil
 }
 
-// sql rebinds one statement for the configured dialect.
-func (s *S) sql(statement string) string { return sqltext.Rebind(statement, string(s.dialect)) }
-
-// lock renders the statement of a critical read: rebound placeholders plus, on
-// Postgres, the row-lock clause. The store's "read then conditionally update"
-// sequences use it so two writers cannot both pass the read (the financial bug
-// the old finance_billing.go account row lock and payment.go order row lock
-// prevented). SQLite never receives FOR UPDATE: it has no row locks and its
-// write transaction already serializes.
-func (s *S) lock(statement string) string {
-	return query.LockRow(statement, string(s.dialect))
-}
+// sql returns the statement unchanged: placeholder rebinding belongs to the
+// injected foundation/sqldb handle, so this store keeps no local dialect copy.
+func (s *S) sql(statement string) string { return statement }
 
 // stamp encodes one timestamp the store mints itself with the injected clock.
-func (s *S) stamp() string { return query.Time(s.now()) }
+func (s *S) stamp() string { return sqldb.TimeText(s.now()) }
 
 // Apply appends one ledger entry and moves the account in one transaction.
 func (s *S) Apply(ctx context.Context, entry api.LedgerEntry, availableDelta, reservedDelta big.Int) (api.Account, bool, error) {
@@ -215,7 +186,7 @@ func (s *S) applyEntryTx(ctx context.Context, tx tx.Tx, entry api.LedgerEntry, a
 	if _, err := tx.Exec(ctx, s.sql(insertEntrySQL),
 		entry.ID, entry.UserID, entry.EntryType, amount, account.AvailableMicrocredits.Int64(),
 		account.ReservedMicrocredits.Int64(),
-		entry.ReferenceKey, entry.OrderID, entry.ActorUserID, entry.Memo, query.Time(entry.CreatedAt),
+		entry.ReferenceKey, entry.OrderID, entry.ActorUserID, entry.Memo, sqldb.TimeText(entry.CreatedAt),
 		available, reserved, seq,
 	); err != nil {
 		return api.Account{}, false, err
@@ -258,7 +229,7 @@ func (s *S) account(ctx context.Context, db tx.Tx, userID string) (api.Account, 
 
 // lockedAccount reads and locks one account row: the critical read of Apply.
 func (s *S) lockedAccount(ctx context.Context, db tx.Tx, userID string) (api.Account, error) {
-	return s.readAccount(ctx, db, s.lock(selectAccountSQL), userID)
+	return s.readAccount(ctx, db, selectAccountSQL+sqldb.LockRow(selectAccountSQL, sqldb.DialectOf(db)), userID)
 }
 
 // readAccount decodes one account row for the given statement.
@@ -386,16 +357,16 @@ func (s *S) insertOrder(ctx context.Context, db tx.Tx, order api.Order) (int64, 
 	}
 	return db.Exec(ctx, s.sql(insertOrderSQL),
 		order.ID, order.UserID, order.Capability, order.Status,
-		order.BillingMode, query.Bool(order.UsageAvailable, string(s.dialect)),
+		order.BillingMode, sqldb.BoolArg(order.UsageAvailable, sqldb.DialectOf(s.db)),
 		order.MultiplierBPS,
-		query.Bool(order.ChargeLimitSet, string(s.dialect)), limit, reserved,
+		sqldb.BoolArg(order.ChargeLimitSet, sqldb.DialectOf(s.db)), limit, reserved,
 		order.ProviderReqID, order.IdempotencyKey, order.UncertainReason,
 		order.RefundIdempotencyKey,
 		order.PriceTierID, order.PriceTierVersion, order.UserGroup, order.PriceCurrency, currencyRate,
 		order.VideoFormulaTokens, order.ReferenceVideoDurationMillis, order.ReferenceVideoPixels,
 		inputPrice, outputPrice, cachedPrice, cacheWritePrice, unitPrice,
 		order.InputTokens, order.OutputTokens, order.CachedTokens, order.CacheWriteTokens, order.ActualDurationMillis,
-		query.Time(order.CreatedAt), query.Time(order.UpdatedAt),
+		sqldb.TimeText(order.CreatedAt), sqldb.TimeText(order.UpdatedAt),
 	)
 }
 
@@ -475,16 +446,16 @@ func (s *S) updateOrder(ctx context.Context, db tx.Tx, order api.Order, expected
 		return 0, err
 	}
 	return db.Exec(ctx, s.sql(updateOrderSQL),
-		order.Status, order.BillingMode, query.Bool(order.UsageAvailable, string(s.dialect)),
+		order.Status, order.BillingMode, sqldb.BoolArg(order.UsageAvailable, sqldb.DialectOf(s.db)),
 		actual, refunded,
 		order.InputTokens, order.OutputTokens, order.CachedTokens, order.CacheWriteTokens, order.ActualDurationMillis,
 		order.ProviderReqID, order.UncertainReason, order.RefundIdempotencyKey,
-		order.MultiplierBPS, query.Bool(order.ChargeLimitSet, string(s.dialect)), limit,
+		order.MultiplierBPS, sqldb.BoolArg(order.ChargeLimitSet, sqldb.DialectOf(s.db)), limit,
 		order.PriceTierID, order.PriceTierVersion, order.UserGroup, order.PriceCurrency, currencyRate,
 		order.VideoFormulaTokens, order.ReferenceVideoDurationMillis, order.ReferenceVideoPixels,
 		inputPrice, outputPrice, cachedPrice, cacheWritePrice, unitPrice,
-		query.Time(order.StartedAt), query.Time(order.SettledAt), query.Time(order.RefundedAt),
-		query.Time(order.UpdatedAt), order.ID, expectedStatus,
+		sqldb.TimeText(order.StartedAt), sqldb.TimeText(order.SettledAt), sqldb.TimeText(order.RefundedAt),
+		sqldb.TimeText(order.UpdatedAt), order.ID, expectedStatus,
 	)
 }
 
@@ -604,7 +575,7 @@ func (s *S) applyEntries(ctx context.Context, tx tx.Tx, order api.Order, entries
 // Scan returns in-flight orders at or before the given instant.
 func (s *S) Scan(ctx context.Context, statuses []string, updatedBefore time.Time, limit int) ([]api.Order, error) {
 	clause, _ := query.In("status", len(statuses))
-	args := append(query.AnyArgs(statuses), query.Time(updatedBefore))
+	args := append(query.AnyArgs(statuses), sqldb.TimeText(updatedBefore))
 	if limit <= 0 {
 		limit = 100
 	}
@@ -636,7 +607,7 @@ func (s *S) ScanCreatedBefore(ctx context.Context, statuses []string, beforeCrea
 	statement := selectOrderSQL + " WHERE " + clause
 	args := query.AnyArgs(statuses)
 	if !beforeCreatedAt.IsZero() {
-		stamp := query.Time(beforeCreatedAt)
+		stamp := sqldb.TimeText(beforeCreatedAt)
 		statement += " AND (created_at < ? OR (created_at = ? AND id < ?))"
 		args = append(args, stamp, stamp, beforeID)
 	}
@@ -676,12 +647,12 @@ func (s *S) PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then fu
 	}
 	return s.db.Atomic(ctx, func(tx tx.Tx) error {
 		if _, err := tx.Exec(ctx, s.sql(insertBatchSQL),
-			batch.ID, batch.CreatedBy, batch.Count, amount, batch.Note, query.Time(batch.CreatedAt)); err != nil {
+			batch.ID, batch.CreatedBy, batch.Count, amount, batch.Note, sqldb.TimeText(batch.CreatedAt)); err != nil {
 			return err
 		}
 		for _, code := range batch.Codes {
 			if _, err := tx.Exec(ctx, s.sql(insertCodeSQL),
-				batch.ID+"-"+code, batch.ID, code, amount, query.Time(batch.CreatedAt)); err != nil {
+				batch.ID+"-"+code, batch.ID, code, amount, sqldb.TimeText(batch.CreatedAt)); err != nil {
 				return err
 			}
 		}
@@ -694,7 +665,7 @@ func (s *S) PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then fu
 
 // ClaimCode marks one code redeemed; the conditional update is the atomic claim.
 func (s *S) ClaimCode(ctx context.Context, code, userID string, at time.Time) (big.Int, error) {
-	affected, err := s.db.Exec(ctx, s.sql(claimCodeSQL), userID, query.Time(at), code)
+	affected, err := s.db.Exec(ctx, s.sql(claimCodeSQL), userID, sqldb.TimeText(at), code)
 	if err != nil {
 		return big.Int{}, err
 	}
@@ -773,79 +744,31 @@ func scanOrderRow(rows Rows) (api.Order, error) {
 	order.CacheWriteTokenPriceMicrocredits = query.FromInt64(cacheWritePrice)
 	order.UnitPriceMicrocredits = query.FromInt64(unitPrice)
 	var err error
-	if order.StartedAt, err = query.ParseTime(started); err != nil {
+	if order.StartedAt, err = sqldb.ParseTimeText(started); err != nil {
 		return api.Order{}, err
 	}
-	if order.SettledAt, err = query.ParseTime(settled); err != nil {
+	if order.SettledAt, err = sqldb.ParseTimeText(settled); err != nil {
 		return api.Order{}, err
 	}
-	if order.RefundedAt, err = query.ParseTime(refundedAt); err != nil {
+	if order.RefundedAt, err = sqldb.ParseTimeText(refundedAt); err != nil {
 		return api.Order{}, err
 	}
-	if order.CreatedAt, err = query.ParseTime(created); err != nil {
+	if order.CreatedAt, err = sqldb.ParseTimeText(created); err != nil {
 		return api.Order{}, err
 	}
-	if order.UpdatedAt, err = query.ParseTime(up); err != nil {
+	if order.UpdatedAt, err = sqldb.ParseTimeText(up); err != nil {
 		return api.Order{}, err
 	}
 	return order, nil
 }
 
-// sqlDB adapts *sql.DB to the neutral tx.DB port. Drivers are registered by
-// cmd/, never here.
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction; the transaction is committed only when
-// fn returns nil. The closure receives the store's neutral transaction view,
-// never *sql.Tx.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx is the transactional handle the store hands to its own closure.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
 // The statements below are the store's whole SQL surface. Three rules apply to
 // all of them:
 //
-//  1. Placeholders are portable `?`; Rebind turns them into `$n` for Postgres.
-//  2. A row lock is added by lock(), never written into a constant: the same
-//     statement must run on SQLite, which has no FOR UPDATE.
+//  1. Placeholders are portable `?`; the injected foundation/sqldb handle owns
+//     rebinding them to `$n` for Postgres.
+//  2. A row lock is added via sqldb.LockRow, never written into a constant: the
+//     same statement must run on SQLite, which has no FOR UPDATE.
 //  3. When the arbiter of an INSERT is a PARTIAL unique index, the ON CONFLICT
 //     target must repeat that index's predicate (`WHERE <col> <> ”`). Omitting
 //     it makes Postgres guess the wrong index and makes SQLite reject the

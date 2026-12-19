@@ -105,34 +105,29 @@ func fixedClock() time.Time { return fixedAt }
 func newStore(t *testing.T) (*S, *fakeDB) {
 	t.Helper()
 	db := &fakeDB{}
-	inner, err := New(Deps{DB: db, Dialect: Postgres, Now: fixedClock})
+	inner, err := New(Deps{DB: db, Now: fixedClock})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
 	return inner, db
 }
 
-// TestNew_ValidatesPortDialectAndClock fails closed at wiring time: no port, no
-// clock and no unknown dialect is ever papered over with a default.
-func TestNew_ValidatesPortDialectAndClock(t *testing.T) {
+// TestNew_ValidatesPortAndClock fails closed at wiring time: no port and no
+// clock is ever papered over with a default. The dialect is carried by the
+// injected foundation/sqldb handle, not by this store.
+func TestNew_ValidatesPortAndClock(t *testing.T) {
 	if _, err := New(Deps{}); !errors.Is(err, ErrMissingDB) {
 		t.Fatalf("nil DB accepted: %v", err)
 	}
 	if _, err := New(Deps{DB: &fakeDB{}}); !errors.Is(err, ErrMissingClock) {
 		t.Fatalf("a missing clock fell back to time.Now: %v", err)
 	}
-	if _, err := New(Deps{DB: &fakeDB{}, Dialect: "oracle", Now: fixedClock}); !errors.Is(err, ErrUnknownDialect) {
-		t.Fatalf("unknown dialect accepted: %v", err)
-	}
 	inner, err := New(Deps{DB: &fakeDB{}, Now: fixedClock})
-	if err != nil || inner.dialect != Postgres {
-		t.Fatalf("default dialect = %v, %v", inner.dialect, err)
+	if err != nil {
+		t.Fatalf("valid DB rejected: %v", err)
 	}
 	if now := inner.now(); !now.Equal(fixedAt) {
 		t.Fatalf("clock not injected: %v", now)
-	}
-	if WrapSQL(nil) == nil {
-		t.Fatal("WrapSQL returned nil")
 	}
 }
 
@@ -172,9 +167,6 @@ func TestApply_WritesTheEntryWithTheAccountSnapshots(t *testing.T) {
 		t.Fatalf("execs = %d, want ensure + update + insert", len(db.execs))
 	}
 	for _, statement := range db.execs {
-		if strings.Contains(statement, "?") {
-			t.Fatalf("statement not rebound: %s", statement)
-		}
 		if strings.Contains(statement, "FOR UPDATE") {
 			t.Fatalf("a write statement carries a row lock: %s", statement)
 		}
@@ -232,42 +224,32 @@ func TestApply_ReplayReturnsWithoutWriting(t *testing.T) {
 	}
 }
 
-// TestApply_LocksTheAccountRowOnlyOnPostgres pins the dialect rule at the store
-// seam: SQLite must never receive FOR UPDATE (it is a syntax error there).
-func TestApply_LocksTheAccountRowOnlyOnPostgres(t *testing.T) {
-	for _, tc := range []struct {
-		dialect Dialect
-		want    bool
-	}{
-		{Postgres, true},
-		{SQLite, false},
-	} {
-		t.Run(string(tc.dialect), func(t *testing.T) {
-			db := &fakeDB{}
-			db.queryRes = []func() (Rows, error){
-				func() (Rows, error) { return &fakeRows{data: [][]any{{"u1", int64(10), int64(0), int64(1)}}}, nil },
-				func() (Rows, error) { return &fakeRows{}, nil },
-				func() (Rows, error) { return &fakeRows{data: [][]any{{int64(1)}}}, nil },
-			}
-			inner, err := New(Deps{DB: db, Dialect: tc.dialect, Now: fixedClock})
-			if err != nil {
-				t.Fatalf("new: %v", err)
-			}
-			if _, _, err := inner.Apply(context.Background(), api.LedgerEntry{
-				ID: "e1", UserID: "u1", EntryType: "redeem", ReferenceKey: "redeem:1",
-			}, bigOf(5), bigOf(0)); err != nil {
-				t.Fatalf("apply: %v", err)
-			}
-			locked := false
-			for _, statement := range append(append([]string{}, db.queryOut...), db.execs...) {
-				if strings.Contains(statement, "FOR UPDATE") {
-					locked = true
-				}
-			}
-			if locked != tc.want {
-				t.Fatalf("dialect %s rendered FOR UPDATE = %v, want %v (%v)", tc.dialect, locked, tc.want, db.queryOut)
-			}
-		})
+// TestApply_LocksTheAccountRowOnTheCriticalRead pins the seam: the account read
+// inside Apply carries the row-lock suffix for the injected handle's dialect,
+// while the reference probe does not lock a row it may not own. The SQLite
+// no-FOR-UPDATE rule is covered by the sqldb foundation tests and the real
+// SQLite suite.
+func TestApply_LocksTheAccountRowOnTheCriticalRead(t *testing.T) {
+	db := &fakeDB{}
+	db.queryRes = []func() (Rows, error){
+		func() (Rows, error) { return &fakeRows{data: [][]any{{"u1", int64(10), int64(0), int64(1)}}}, nil },
+		func() (Rows, error) { return &fakeRows{}, nil },
+		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(1)}}}, nil },
+	}
+	inner, err := New(Deps{DB: db, Now: fixedClock})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if _, _, err := inner.Apply(context.Background(), api.LedgerEntry{
+		ID: "e1", UserID: "u1", EntryType: "redeem", ReferenceKey: "redeem:1",
+	}, bigOf(5), bigOf(0)); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if !strings.Contains(db.queryOut[0], "FOR UPDATE") {
+		t.Fatalf("the locked account read carries no row lock: %s", db.queryOut[0])
+	}
+	if strings.Contains(db.queryOut[1], "FOR UPDATE") {
+		t.Fatalf("the reference probe must not lock: %s", db.queryOut[1])
 	}
 }
 
@@ -305,7 +287,7 @@ func TestEntries_FiltersByTypeList(t *testing.T) {
 	if total != 2 || len(entries) != 1 {
 		t.Fatalf("entries = %d/%d", total, len(entries))
 	}
-	if !strings.Contains(db.queryOut[1], "IN ($2, $3)") {
+	if !strings.Contains(db.queryOut[1], "IN (?, ?)") {
 		t.Fatalf("type filter missing: %s", db.queryOut[1])
 	}
 	if entries[0].EntryType != "payment_topup" || entries[0].AmountMicrocredits.Int64() != 500 {
@@ -385,7 +367,7 @@ func TestScan_UsesStatusesAndCutoff(t *testing.T) {
 		t.Fatalf("queries = %d", len(db.queryOut))
 	}
 	statement := db.queryOut[0]
-	if !strings.Contains(statement, "status IN ($1, $2)") || !strings.Contains(statement, "updated_at <= $3") {
+	if !strings.Contains(statement, "status IN (?, ?)") || !strings.Contains(statement, "updated_at <= ?") {
 		t.Fatalf("scan statement = %s", statement)
 	}
 }
@@ -422,7 +404,7 @@ func TestCommitTransition_ZeroRowsLeavesTheLedgerUntouched(t *testing.T) {
 	if len(db.queryOut) != 0 {
 		t.Fatalf("queries = %d, want 0 (no ledger work after a failed guard)", len(db.queryOut))
 	}
-	if !strings.Contains(db.execs[0], "AND status = $") {
+	if !strings.Contains(db.execs[0], "AND status = ?") {
 		t.Fatalf("update is not status-guarded: %s", db.execs[0])
 	}
 }
@@ -498,11 +480,6 @@ func TestCommitNew_AppliesOrderAndStoresEntryDeltas(t *testing.T) {
 	}
 	if len(db.execs) != 4 {
 		t.Fatalf("execs = %d, want order insert + ensure + account update + entry insert", len(db.execs))
-	}
-	for _, statement := range db.execs {
-		if strings.Contains(statement, "?") {
-			t.Fatalf("statement not rebound: %s", statement)
-		}
 	}
 	insertArgs := db.execArgs[3]
 	if insertArgs[11] != int64(-300) || insertArgs[12] != int64(300) {

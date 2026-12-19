@@ -2,10 +2,10 @@ package store
 
 // Administrator read queries of the payment store: the paginated order list,
 // the reconciliation run list and the item rows of one run. The SQL stays here
-// with parameterized placeholders and foundation/sqltext rebinding; the
-// capability's records subpackage validates the caller query and this file
-// guards the column mapping and date bounds again so an unvalidated caller
-// cannot inject a column name or a malformed date.
+// with parameterized placeholders; rebinding belongs to the injected
+// foundation/sqldb handle. The capability's records subpackage validates the
+// caller query and this file guards the column mapping and date bounds again so
+// an unvalidated caller cannot inject a column name or a malformed date.
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
-	"bashart/backend/capability/payment/store/internal/query"
+	"bashart/backend/foundation/sqldb"
 )
 
 // fixedUTCFormat is the fixed-width bound layout of the paid/created/credited
@@ -74,7 +74,7 @@ func (s *S) ordersWhere(q api.OrderQuery) ([]string, []any, error) {
 		args = append(args, provider)
 	}
 	if keyword := strings.TrimSpace(q.Keyword); keyword != "" {
-		pattern := "%" + query.EscapeLike(keyword) + "%"
+		pattern := "%" + sqldb.EscapeLike(keyword) + "%"
 		where = append(where, `(id LIKE ? ESCAPE '\' OR trade_no LIKE ? ESCAPE '\' OR provider_order_id LIKE ? ESCAPE '\' OR user_id LIKE ? ESCAPE '\')`)
 		args = append(args, pattern, pattern, pattern, pattern)
 	}
@@ -338,7 +338,7 @@ func scanReconciliationRunRow(rows Rows) (api.ReconciliationRun, error) {
 	if err := rows.Scan(&run.ID, &run.Day, &run.Status, &run.Checked, &run.Mismatched, &createdAtString); err != nil {
 		return api.ReconciliationRun{}, err
 	}
-	createdAt, err := query.ParseTime(createdAtString)
+	createdAt, err := sqldb.ParseTimeText(createdAtString)
 	if err != nil {
 		return api.ReconciliationRun{}, err
 	}
@@ -354,7 +354,7 @@ func scanReconciliationItemRow(rows Rows) (api.ReconciliationItem, error) {
 	if err := rows.Scan(&item.ID, &item.RunID, &item.PaymentOrderID, &item.Kind, &item.Detail, &createdAtString); err != nil {
 		return api.ReconciliationItem{}, err
 	}
-	createdAt, err := query.ParseTime(createdAtString)
+	createdAt, err := sqldb.ParseTimeText(createdAtString)
 	if err != nil {
 		return api.ReconciliationItem{}, err
 	}

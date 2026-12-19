@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
-	"bashart/backend/capability/payment/store/internal/query"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
 
@@ -91,7 +91,7 @@ func (s *S) RecordNotificationFailure(ctx context.Context, id string, notificati
 		at = s.now()
 	}
 	status := notificationStatusFailed
-	next := query.Time(nextAttemptAt)
+	next := sqldb.TimeText(nextAttemptAt)
 	if nextAttemptAt.IsZero() {
 		status = notificationStatusExhausted
 		next = ""
@@ -100,7 +100,7 @@ func (s *S) RecordNotificationFailure(ctx context.Context, id string, notificati
 		// Lock the existing row on Postgres so two writers for the same event
 		// serialize their updates. A missing row cannot be locked, so the
 		// insert race is handled below by retrying the whole transaction.
-		rows, err := tx.Query(ctx, s.lock(selectNotificationKeySQL), provider, eventID)
+		rows, err := tx.Query(ctx, selectNotificationKeySQL+sqldb.LockRow(selectNotificationKeySQL, sqldb.DialectOf(tx)), provider, eventID)
 		if err != nil {
 			return err
 		}
@@ -123,7 +123,7 @@ func (s *S) RecordNotificationFailure(ctx context.Context, id string, notificati
 		}
 		_, err = tx.Exec(ctx, s.sql(insertNotificationSQL),
 			id, provider, eventID, notification.ProviderOrderID, notification.Signature, string(notification.Raw),
-			status, query.Time(at), attempts, next, lastError)
+			status, sqldb.TimeText(at), attempts, next, lastError)
 		return err
 	}
 	err := s.db.Atomic(ctx, write)
@@ -151,12 +151,12 @@ func (s *S) DueNotifications(ctx context.Context, now time.Time, limit int) ([]a
 		limit = 32
 	}
 	// Stored timestamps are variable-width RFC3339Nano text: a plain
-	// next_attempt_at <= query.Time(now) would drop a due whole-second row when
+	// next_attempt_at <= sqldb.TimeText(now) would drop a due whole-second row when
 	// now carries a fractional part. The SQL bound is deliberately one whole
 	// second wider than now; the exact due comparison and the final LIMIT
 	// happen on the parsed times below.
 	bound := now.UTC().Truncate(time.Second).Add(time.Second)
-	rows, err := s.db.Query(ctx, s.sql(selectDueNotificationsSQL), notificationStatusFailed, query.Time(bound))
+	rows, err := s.db.Query(ctx, s.sql(selectDueNotificationsSQL), notificationStatusFailed, sqldb.TimeText(bound))
 	if err != nil {
 		return nil, err
 	}
@@ -230,10 +230,10 @@ func scanNotificationRow(rows Rows) (api.Notification, error) {
 	notification.Attempts = int(attempts)
 	notification.LastError = lastError
 	var err error
-	if notification.NextAttemptAt, err = query.ParseTime(nextAttemptRaw); err != nil {
+	if notification.NextAttemptAt, err = sqldb.ParseTimeText(nextAttemptRaw); err != nil {
 		return api.Notification{}, fmt.Errorf("payment/store: parse notification next_attempt_at: %w", err)
 	}
-	if notification.ReceivedAt, err = query.ParseTime(createdRaw); err != nil {
+	if notification.ReceivedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
 		return api.Notification{}, fmt.Errorf("payment/store: parse notification created_at: %w", err)
 	}
 	return notification, nil

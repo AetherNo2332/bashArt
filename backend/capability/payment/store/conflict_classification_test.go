@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
 
@@ -37,11 +38,15 @@ func (e *paymentSQLiteError) Code() int     { return e.code }
 
 // execFailTx fails the status UPDATE with the injected driver error; every
 // other statement (the row lock read, the stock release) reaches the real
-// transaction.
+// transaction. Dialect() is promoted so the store's LockRow gate sees the real
+// handle dialect instead of falling back to Postgres.
 type execFailTx struct {
 	tx.Tx
-	err error
+	err     error
+	dialect sqldb.Dialect
 }
+
+func (t execFailTx) Dialect() sqldb.Dialect { return t.dialect }
 
 func (t execFailTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
 	if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(statement)), "UPDATE") {
@@ -53,11 +58,14 @@ func (t execFailTx) Exec(ctx context.Context, statement string, args ...any) (in
 // execFailDB hands the failing transaction wrapper to the store's Atomic.
 type execFailDB struct {
 	tx.DB
-	err error
+	err     error
+	dialect sqldb.Dialect
 }
 
 func (d execFailDB) Atomic(ctx context.Context, run func(tx.Tx) error) error {
-	return d.DB.Atomic(ctx, func(t tx.Tx) error { return run(execFailTx{Tx: t, err: d.err}) })
+	return d.DB.Atomic(ctx, func(t tx.Tx) error {
+		return run(execFailTx{Tx: t, err: d.err, dialect: d.dialect})
+	})
 }
 
 func TestAdvanceThen_ClassifiesStructuredUniqueViolation(t *testing.T) {
@@ -78,10 +86,13 @@ func TestAdvanceThen_ClassifiesStructuredUniqueViolation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			seeded, sqlDB := openSQLite(t)
 			order := seedPending(t, seeded, sqlDB)
+			handle, err := sqldb.Open(sqlDB, "sqlite")
+			if err != nil {
+				t.Fatalf("sqldb open: %v", err)
+			}
 			failing, err := New(Deps{
-				DB:      execFailDB{DB: WrapSQL(sqlDB), err: tc.execErr},
-				Dialect: SQLite,
-				Now:     func() time.Time { return fixedClock },
+				DB:  execFailDB{DB: handle, err: tc.execErr, dialect: sqldb.SQLite},
+				Now: func() time.Time { return fixedClock },
 			})
 			if err != nil {
 				t.Fatalf("new store: %v", err)
