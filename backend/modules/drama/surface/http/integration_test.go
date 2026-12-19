@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	drama "bashart/backend/modules/drama"
 	"bashart/backend/modules/drama/api"
@@ -209,7 +210,11 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 	now := time.Date(2026, 12, 17, 2, 30, 0, 0, time.UTC)
 	seq := 0
-	st, err := store.New(store.Deps{DB: store.WrapSQL(db), Dialect: store.SQLite, Now: func() time.Time { return now },
+	wrapped, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.New(store.Deps{DB: wrapped, Now: func() time.Time { return now },
 		NewID: func() (string, error) { seq++; return fmt.Sprintf("id%d", seq), nil }})
 	if err != nil {
 		t.Fatal(err)

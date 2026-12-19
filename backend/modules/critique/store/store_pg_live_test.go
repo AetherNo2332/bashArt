@@ -14,6 +14,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/critique/api"
 	"bashart/backend/modules/critique/rubric"
@@ -52,7 +53,11 @@ func TestPG_Live_CritiqueStore(t *testing.T) {
 	}
 	t.Logf("pg_live critique: %s; migration 00025 name=%s", pgVersion, migrationName)
 
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: Postgres, Now: func() time.Time { return fixedNow }})
+	wrapped, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Deps{DB: wrapped, Now: func() time.Time { return fixedNow }})
 	if err != nil {
 		t.Fatal(err)
 	}

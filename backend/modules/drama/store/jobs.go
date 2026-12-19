@@ -47,9 +47,9 @@ func scanJob(rows tx.Rows) (api.Job, error) {
 }
 
 func (s *S) InsertJob(ctx context.Context, j api.Job) error {
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO drama_jobs
+	_, err := s.db.Exec(ctx, `INSERT INTO drama_jobs
  (`+jobColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), j.ID, j.WorkID, j.EpisodeID, j.ShotID,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, j.ID, j.WorkID, j.EpisodeID, j.ShotID,
 		j.Kind, j.Priority, j.State, mustJSON(j.DependsOn), mustJSON(j.PinnedRefs), j.TaskID, j.IdempotencyKey,
 		j.InputHash, j.InputJSON, j.Attempt, j.CondenseAttempts, j.FailReason, stamp(j.CreatedAt),
 		stamp(j.UpdatedAt), stamp(j.DispatchedAt), stamp(j.FinishedAt))
@@ -61,7 +61,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), j.ID, j.W
 
 func (s *S) Job(ctx context.Context, jobID string) (api.Job, error) {
 	var j api.Job
-	err := oneRow(ctx, s.db, s.sql(`SELECT `+jobColumns+` FROM drama_jobs WHERE id = ?`), func(rows tx.Rows) error {
+	err := oneRow(ctx, s.db, `SELECT `+jobColumns+` FROM drama_jobs WHERE id = ?`, func(rows tx.Rows) error {
 		var err error
 		j, err = scanJob(rows)
 		return err
@@ -73,7 +73,7 @@ func (s *S) Job(ctx context.Context, jobID string) (api.Job, error) {
 }
 
 func (s *S) queryJobs(ctx context.Context, statement string, args ...any) ([]api.Job, error) {
-	rows, err := s.db.Query(ctx, s.sql(statement), args...)
+	rows, err := s.db.Query(ctx, statement, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +106,7 @@ func (s *S) JobByIdempotencyKey(ctx context.Context, key string) (api.Job, error
 		return api.Job{}, fmt.Errorf("%w: empty idempotency key", api.ErrNotFound)
 	}
 	var j api.Job
-	err := oneRow(ctx, s.db, s.sql(`SELECT `+jobColumns+` FROM drama_jobs WHERE idempotency_key = ?`), func(rows tx.Rows) error {
+	err := oneRow(ctx, s.db, `SELECT `+jobColumns+` FROM drama_jobs WHERE idempotency_key = ?`, func(rows tx.Rows) error {
 		var err error
 		j, err = scanJob(rows)
 		return err
@@ -121,8 +121,8 @@ func (s *S) JobByIdempotencyKey(ctx context.Context, key string) (api.Job, error
 // UPDATE is the single dispatch authority: a concurrent caller gets 0 rows and
 // must not submit the job again.
 func (s *S) ClaimJob(ctx context.Context, jobID string, now time.Time) (bool, error) {
-	res, err := s.db.Exec(ctx, s.sql(`UPDATE drama_jobs SET state = ?, updated_at = ?, dispatched_at = ?
-WHERE id = ? AND state = ?`), api.JobDispatching, stamp(now), stamp(now), jobID, api.JobQueued)
+	res, err := s.db.Exec(ctx, `UPDATE drama_jobs SET state = ?, updated_at = ?, dispatched_at = ?
+WHERE id = ? AND state = ?`, api.JobDispatching, stamp(now), stamp(now), jobID, api.JobQueued)
 	if err != nil {
 		return false, err
 	}
@@ -130,10 +130,10 @@ WHERE id = ? AND state = ?`), api.JobDispatching, stamp(now), stamp(now), jobID,
 }
 
 func (s *S) SaveJob(ctx context.Context, j api.Job) error {
-	res, err := s.db.Exec(ctx, s.sql(`UPDATE drama_jobs SET
+	res, err := s.db.Exec(ctx, `UPDATE drama_jobs SET
  priority=?, state=?, depends_on_json=?, pinned_refs_json=?, task_id=?, idempotency_key=?, input_hash=?,
  input_json=?, attempt=?, condense_attempts=?, fail_reason=?, updated_at=?, dispatched_at=?, finished_at=?
-WHERE id = ?`), j.Priority, j.State, mustJSON(j.DependsOn), mustJSON(j.PinnedRefs), j.TaskID,
+WHERE id = ?`, j.Priority, j.State, mustJSON(j.DependsOn), mustJSON(j.PinnedRefs), j.TaskID,
 		j.IdempotencyKey, j.InputHash, j.InputJSON, j.Attempt, j.CondenseAttempts, j.FailReason,
 		stamp(j.UpdatedAt), stamp(j.DispatchedAt), stamp(j.FinishedAt), j.ID)
 	if err != nil {
@@ -166,9 +166,9 @@ func scanBillingItem(rows tx.Rows) (api.BillingItem, error) {
 }
 
 func (s *S) InsertBillingItem(ctx context.Context, item api.BillingItem) error {
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO drama_billing_items
+	_, err := s.db.Exec(ctx, `INSERT INTO drama_billing_items
  (`+billingItemColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), item.ID, item.WorkID, item.EpisodeID, item.ShotID,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, item.ID, item.WorkID, item.EpisodeID, item.ShotID,
 		item.JobID, item.Kind, item.TaskID, item.OrderID, item.State, item.AmountMicrocredits, item.InputHash,
 		item.Attempt, stamp(item.CreatedAt), stamp(item.UpdatedAt))
 	if err != nil {
@@ -179,7 +179,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), item.ID, item.WorkID, item.
 
 func (s *S) BillingItemByJob(ctx context.Context, jobID string) (api.BillingItem, error) {
 	var item api.BillingItem
-	err := oneRow(ctx, s.db, s.sql(`SELECT `+billingItemColumns+` FROM drama_billing_items WHERE job_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`),
+	err := oneRow(ctx, s.db, `SELECT `+billingItemColumns+` FROM drama_billing_items WHERE job_id = ? ORDER BY created_at DESC, id DESC LIMIT 1`,
 		func(rows tx.Rows) error {
 			var err error
 			item, err = scanBillingItem(rows)
@@ -192,8 +192,8 @@ func (s *S) BillingItemByJob(ctx context.Context, jobID string) (api.BillingItem
 }
 
 func (s *S) SaveBillingItem(ctx context.Context, item api.BillingItem) error {
-	res, err := s.db.Exec(ctx, s.sql(`UPDATE drama_billing_items SET
- task_id=?, order_id=?, state=?, amount_microcredits=?, input_hash=?, updated_at=? WHERE id = ?`),
+	res, err := s.db.Exec(ctx, `UPDATE drama_billing_items SET
+ task_id=?, order_id=?, state=?, amount_microcredits=?, input_hash=?, updated_at=? WHERE id = ?`,
 		item.TaskID, item.OrderID, item.State, item.AmountMicrocredits, item.InputHash, stamp(item.UpdatedAt), item.ID)
 	if err != nil {
 		return err
@@ -230,10 +230,10 @@ func (s *S) InsertReceipt(ctx context.Context, r api.Receipt) (bool, error) {
 	if r.Applied {
 		applied = 1
 	}
-	res, err := s.db.Exec(ctx, s.sql(`INSERT INTO drama_cost_receipts
+	res, err := s.db.Exec(ctx, `INSERT INTO drama_cost_receipts
  (id, work_id, job_id, billing_item_id, order_id, input_hash, observed_status, amount_microcredits, applied, created_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(job_id, input_hash, order_id) DO NOTHING`), r.ID, r.WorkID, r.JobID, r.BillingItemID, r.OrderID,
+ON CONFLICT(job_id, input_hash, order_id) DO NOTHING`, r.ID, r.WorkID, r.JobID, r.BillingItemID, r.OrderID,
 		r.InputHash, r.ObservedStatus, r.AmountMicrocredits, applied, stamp(r.CreatedAt))
 	if err != nil {
 		return false, err
@@ -242,8 +242,8 @@ ON CONFLICT(job_id, input_hash, order_id) DO NOTHING`), r.ID, r.WorkID, r.JobID,
 }
 
 func (s *S) Receipts(ctx context.Context, jobID string) ([]api.Receipt, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT `+receiptColumns+` FROM drama_cost_receipts
-WHERE job_id = ? ORDER BY created_at ASC, id ASC`), jobID)
+	rows, err := s.db.Query(ctx, `SELECT `+receiptColumns+` FROM drama_cost_receipts
+WHERE job_id = ? ORDER BY created_at ASC, id ASC`, jobID)
 	if err != nil {
 		return nil, err
 	}
@@ -283,9 +283,9 @@ func scanPackage(rows tx.Rows) (api.Package, error) {
 }
 
 func (s *S) InsertPackage(ctx context.Context, p api.Package) error {
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO drama_packages
+	_, err := s.db.Exec(ctx, `INSERT INTO drama_packages
  (`+packageColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), p.ID, p.WorkID, p.OwnerUserID, p.Direction, p.State,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.WorkID, p.OwnerUserID, p.Direction, p.State,
 		p.ManifestJSON, p.ZipBytes, p.CoverBytes, p.ErrorText, stamp(p.CreatedAt), stamp(p.UpdatedAt),
 		stamp(p.FinishedAt))
 	if err != nil {
@@ -296,7 +296,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), p.ID, p.WorkID, p.OwnerUserID, p.
 
 func (s *S) Package(ctx context.Context, packageID string) (api.Package, error) {
 	var p api.Package
-	err := oneRow(ctx, s.db, s.sql(`SELECT `+packageColumns+` FROM drama_packages WHERE id = ?`), func(rows tx.Rows) error {
+	err := oneRow(ctx, s.db, `SELECT `+packageColumns+` FROM drama_packages WHERE id = ?`, func(rows tx.Rows) error {
 		var err error
 		p, err = scanPackage(rows)
 		return err
@@ -308,8 +308,8 @@ func (s *S) Package(ctx context.Context, packageID string) (api.Package, error) 
 }
 
 func (s *S) SavePackage(ctx context.Context, p api.Package) error {
-	res, err := s.db.Exec(ctx, s.sql(`UPDATE drama_packages SET state=?, manifest_json=?, zip_bytes=?,
- cover_bytes=?, error_text=?, updated_at=?, finished_at=? WHERE id = ?`), p.State, p.ManifestJSON,
+	res, err := s.db.Exec(ctx, `UPDATE drama_packages SET state=?, manifest_json=?, zip_bytes=?,
+ cover_bytes=?, error_text=?, updated_at=?, finished_at=? WHERE id = ?`, p.State, p.ManifestJSON,
 		p.ZipBytes, p.CoverBytes, p.ErrorText, stamp(p.UpdatedAt), stamp(p.FinishedAt), p.ID)
 	if err != nil {
 		return err
@@ -321,8 +321,8 @@ func (s *S) SavePackage(ctx context.Context, p api.Package) error {
 }
 
 func (s *S) Packages(ctx context.Context, workID string) ([]api.Package, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT `+packageColumns+` FROM drama_packages
-WHERE work_id = ? ORDER BY created_at ASC, id ASC`), workID)
+	rows, err := s.db.Query(ctx, `SELECT `+packageColumns+` FROM drama_packages
+WHERE work_id = ? ORDER BY created_at ASC, id ASC`, workID)
 	if err != nil {
 		return nil, err
 	}
@@ -339,9 +339,9 @@ WHERE work_id = ? ORDER BY created_at ASC, id ASC`), workID)
 }
 
 func (s *S) InsertExportArtifact(ctx context.Context, a api.ExportArtifact) error {
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO drama_export_artifacts
+	_, err := s.db.Exec(ctx, `INSERT INTO drama_export_artifacts
  (id, work_id, package_id, episode_id, cut_id, asset_id, asset_version, resource_id, size_bytes, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), a.ID, a.WorkID, a.PackageID, a.EpisodeID, a.CutID,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, a.ID, a.WorkID, a.PackageID, a.EpisodeID, a.CutID,
 		a.AssetID, a.AssetVersion, a.ResourceID, a.SizeBytes, stamp(a.CreatedAt))
 	if err != nil {
 		return fmt.Errorf("%w: insert export artifact: %v", api.ErrConflict, err)
@@ -350,9 +350,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), a.ID, a.WorkID, a.PackageID, a.EpisodeI
 }
 
 func (s *S) ExportArtifacts(ctx context.Context, packageID string) ([]api.ExportArtifact, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, work_id, package_id, episode_id, cut_id, asset_id,
+	rows, err := s.db.Query(ctx, `SELECT id, work_id, package_id, episode_id, cut_id, asset_id,
  asset_version, resource_id, size_bytes, created_at FROM drama_export_artifacts
-WHERE package_id = ? ORDER BY created_at ASC, id ASC`), packageID)
+WHERE package_id = ? ORDER BY created_at ASC, id ASC`, packageID)
 	if err != nil {
 		return nil, err
 	}

@@ -36,14 +36,14 @@ func scanFolder(row interface{ Scan(...any) error }) (api.Folder, error) {
 // is active and no deletion claim is held.
 func (s *S) bumpRevision(ctx context.Context, txn tx.Tx, projectID string, now time.Time) (int64, error) {
 	var revision int64
-	err := queryOne(ctx, txn, s.sql(`SELECT revision FROM project_projects WHERE id = ?`), []any{projectID}, func(rows tx.Rows) error {
+	err := queryOne(ctx, txn, `SELECT revision FROM project_projects WHERE id = ?`, []any{projectID}, func(rows tx.Rows) error {
 		return rows.Scan(&revision)
 	})
 	if err != nil {
 		return 0, err
 	}
 	revision++
-	if _, err := txn.Exec(ctx, s.sql(`UPDATE project_projects SET revision = ?, updated_at = ? WHERE id = ?`), revision, stamp(now), projectID); err != nil {
+	if _, err := txn.Exec(ctx, `UPDATE project_projects SET revision = ?, updated_at = ? WHERE id = ?`, revision, stamp(now), projectID); err != nil {
 		return 0, fmt.Errorf("project/store: bump project revision: %w", err)
 	}
 	return revision, nil
@@ -70,7 +70,7 @@ func (s *S) ListFolders(ctx context.Context, ownerUserID, projectID string) ([]a
 	if _, err := s.Project(ctx, ownerUserID, projectID); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(ctx, s.sql(`SELECT `+folderColumns+` FROM project_folders WHERE project_id = ? AND owner_user_id = ? ORDER BY created_at ASC, id ASC`), projectID, ownerUserID)
+	rows, err := s.db.Query(ctx, `SELECT `+folderColumns+` FROM project_folders WHERE project_id = ? AND owner_user_id = ? ORDER BY created_at ASC, id ASC`, projectID, ownerUserID)
 	if err != nil {
 		return nil, fmt.Errorf("project/store: list folders: %w", err)
 	}
@@ -88,7 +88,7 @@ func (s *S) ListFolders(ctx context.Context, ownerUserID, projectID string) ([]a
 
 func (s *S) folderByID(ctx context.Context, q querier, ownerUserID, projectID, folderID string) (api.Folder, error) {
 	var f api.Folder
-	err := queryOne(ctx, q, s.sql(`SELECT `+folderColumns+` FROM project_folders WHERE id = ? AND project_id = ? AND owner_user_id = ?`),
+	err := queryOne(ctx, q, `SELECT `+folderColumns+` FROM project_folders WHERE id = ? AND project_id = ? AND owner_user_id = ?`,
 		[]any{folderID, projectID, ownerUserID}, func(rows tx.Rows) error {
 			var scanErr error
 			f, scanErr = scanFolder(rows)
@@ -105,8 +105,8 @@ func (s *S) folderByID(ctx context.Context, q querier, ownerUserID, projectID, f
 
 func (s *S) siblingNameTaken(ctx context.Context, txn tx.Tx, projectID, parentID, name, exceptID string) (bool, error) {
 	var count int
-	err := queryOne(ctx, txn, s.sql(`SELECT COUNT(*) FROM project_folders
-WHERE project_id = ? AND parent_id = ? AND name = ? AND id <> ?`),
+	err := queryOne(ctx, txn, `SELECT COUNT(*) FROM project_folders
+WHERE project_id = ? AND parent_id = ? AND name = ? AND id <> ?`,
 		[]any{projectID, parentID, name, exceptID}, func(rows tx.Rows) error {
 			return rows.Scan(&count)
 		})
@@ -142,8 +142,8 @@ func (s *S) CreateFolder(ctx context.Context, ownerUserID, projectID, folderID, 
 		now := event.At
 		f := api.Folder{ID: folderID, ProjectID: projectID, OwnerUserID: ownerUserID,
 			ParentID: parentID, Name: name, CreatedAt: now, UpdatedAt: now}
-		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO project_folders (id, project_id, owner_user_id, parent_id, name, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)`), f.ID, f.ProjectID, f.OwnerUserID, f.ParentID, f.Name, stamp(f.CreatedAt), stamp(f.UpdatedAt)); err != nil {
+		if _, err := txn.Exec(ctx, `INSERT INTO project_folders (id, project_id, owner_user_id, parent_id, name, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)`, f.ID, f.ProjectID, f.OwnerUserID, f.ParentID, f.Name, stamp(f.CreatedAt), stamp(f.UpdatedAt)); err != nil {
 			return fmt.Errorf("project/store: create folder: %w", err)
 		}
 		revision, err := s.bumpRevision(ctx, txn, projectID, now)
@@ -187,7 +187,7 @@ func (s *S) RenameFolder(ctx context.Context, ownerUserID, projectID, folderID, 
 		}
 		f.Name = name
 		f.UpdatedAt = event.At
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE project_folders SET name = ?, updated_at = ? WHERE id = ? AND project_id = ?`),
+		if _, err := txn.Exec(ctx, `UPDATE project_folders SET name = ?, updated_at = ? WHERE id = ? AND project_id = ?`,
 			f.Name, stamp(f.UpdatedAt), f.ID, projectID); err != nil {
 			return fmt.Errorf("project/store: rename folder: %w", err)
 		}
@@ -261,7 +261,7 @@ func (s *S) MoveFolder(ctx context.Context, ownerUserID, projectID, folderID, ne
 		}
 		f.ParentID = newParentID
 		f.UpdatedAt = event.At
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE project_folders SET parent_id = ?, updated_at = ? WHERE id = ? AND project_id = ?`),
+		if _, err := txn.Exec(ctx, `UPDATE project_folders SET parent_id = ?, updated_at = ? WHERE id = ? AND project_id = ?`,
 			f.ParentID, stamp(f.UpdatedAt), f.ID, projectID); err != nil {
 			return fmt.Errorf("project/store: move folder: %w", err)
 		}
@@ -292,9 +292,9 @@ func (s *S) DeleteFolder(ctx context.Context, ownerUserID, projectID, folderID s
 			return err
 		}
 		var children, links int
-		err := queryOne(ctx, txn, s.sql(`SELECT
+		err := queryOne(ctx, txn, `SELECT
  (SELECT COUNT(*) FROM project_folders WHERE project_id = ? AND parent_id = ?),
- (SELECT COUNT(*) FROM project_asset_links WHERE project_id = ? AND folder_id = ?)`),
+ (SELECT COUNT(*) FROM project_asset_links WHERE project_id = ? AND folder_id = ?)`,
 			[]any{projectID, folderID, projectID, folderID}, func(rows tx.Rows) error {
 				return rows.Scan(&children, &links)
 			})
@@ -304,7 +304,7 @@ func (s *S) DeleteFolder(ctx context.Context, ownerUserID, projectID, folderID s
 		if children > 0 || links > 0 {
 			return fmt.Errorf("%w: folder is not empty", api.ErrConflict)
 		}
-		if _, err := txn.Exec(ctx, s.sql(`DELETE FROM project_folders WHERE id = ? AND project_id = ?`), folderID, projectID); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM project_folders WHERE id = ? AND project_id = ?`, folderID, projectID); err != nil {
 			return fmt.Errorf("project/store: delete folder: %w", err)
 		}
 		revision, err := s.bumpRevision(ctx, txn, projectID, event.At)

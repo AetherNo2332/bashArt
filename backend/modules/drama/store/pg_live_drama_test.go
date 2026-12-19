@@ -21,6 +21,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/drama/api"
 )
@@ -65,7 +66,11 @@ func TestPG_Live_DramaStore(t *testing.T) {
 
 	now := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
 	seq := 0
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: Postgres, Now: func() time.Time { return now },
+	wrapped, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Deps{DB: wrapped, Now: func() time.Time { return now },
 		NewID: func() (string, error) { seq++; return fmt.Sprintf("pg-id-%d", seq), nil }})
 	if err != nil {
 		t.Fatal(err)

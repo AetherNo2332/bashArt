@@ -12,6 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	project "bashart/backend/modules/project"
 	"bashart/backend/modules/project/api"
@@ -184,7 +185,11 @@ func newModuleFixture(t *testing.T) *moduleFixture {
 	if err := migrations.Apply(context.Background(), db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	st, err := projstore.New(projstore.Deps{DB: projstore.WrapSQL(db), Dialect: projstore.SQLite})
+	wrapped, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("open sqldb: %v", err)
+	}
+	st, err := projstore.New(projstore.Deps{DB: wrapped})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}

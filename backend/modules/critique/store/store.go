@@ -13,31 +13,21 @@ import (
 	"strings"
 	"time"
 
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/modules/critique/api"
 )
 
-// Dialect is the shared pure foundation/sqltext vocabulary.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
-)
-
 // Deps is the critique store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
-	Now     func() time.Time
+	DB  tx.DB
+	Now func() time.Time
 }
 
 // S is the critique SQL store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
-	now     func() time.Time
+	db  tx.DB
+	now func() time.Time
 }
 
 // New validates the store dependencies.
@@ -48,22 +38,11 @@ func New(deps Deps) (*S, error) {
 	if deps.Now == nil {
 		return nil, errors.New("critique/store: Now is required")
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, errors.New("critique/store: dialect must be postgres or sqlite")
-	}
-	return &S{db: deps.DB, dialect: dialect, now: deps.Now}, nil
-}
-
-func (s *S) sql(statement string) string {
-	return sqltext.Rebind(statement, string(s.dialect))
+	return &S{db: deps.DB, now: deps.Now}, nil
 }
 
 func (s *S) one(ctx context.Context, statement string, scan func(tx.Rows) error, args ...any) error {
-	rows, err := s.db.Query(ctx, s.sql(statement), args...)
+	rows, err := s.db.Query(ctx, statement, args...)
 	if err != nil {
 		return err
 	}
@@ -77,18 +56,10 @@ func (s *S) one(ctx context.Context, statement string, scan func(tx.Rows) error,
 	return scan(rows)
 }
 
-func stamp(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339Nano)
-}
+func stamp(t time.Time) string { return sqldb.TimeText(t) }
 
 func parseStamp(raw string) (time.Time, error) {
-	if strings.TrimSpace(raw) == "" {
-		return time.Time{}, nil
-	}
-	return time.Parse(time.RFC3339Nano, raw)
+	return sqldb.ParseTimeText(raw)
 }
 
 // ---- rubrics ----
@@ -103,8 +74,8 @@ func (s *S) PutRubric(ctx context.Context, rubric api.RubricVersion) error {
 	if rubric.CreatedAt.IsZero() {
 		rubric.CreatedAt = s.now().UTC()
 	}
-	affected, err := s.db.Exec(ctx, s.sql(`INSERT INTO critique_rubrics (version, payload_json, created_at)
-VALUES (?, ?, ?) ON CONFLICT (version) DO NOTHING`), rubric.Version, string(rubric.Payload), stamp(rubric.CreatedAt))
+	affected, err := s.db.Exec(ctx, `INSERT INTO critique_rubrics (version, payload_json, created_at)
+VALUES (?, ?, ?) ON CONFLICT (version) DO NOTHING`, rubric.Version, string(rubric.Payload), stamp(rubric.CreatedAt))
 	if err != nil {
 		return fmt.Errorf("critique/store: put rubric: %w", err)
 	}
@@ -224,8 +195,8 @@ func (s *S) AppendReportVersion(ctx context.Context, report api.CritiqueReport) 
 			return fmt.Errorf("%w: report %q already exists with different content", api.ErrConflict, report.ID)
 		}
 		var maxVersion int
-		rows, err := txn.Query(ctx, s.sql(`SELECT COALESCE(MAX(version), 0) FROM critique_reports
-WHERE owner_user_id = ? AND scope_type = ? AND scope_id = ? AND source_object_id = ?`),
+		rows, err := txn.Query(ctx, `SELECT COALESCE(MAX(version), 0) FROM critique_reports
+WHERE owner_user_id = ? AND scope_type = ? AND scope_id = ? AND source_object_id = ?`,
 			report.OwnerUserID, report.Source.Scope.Type, report.Source.Scope.ID, report.Source.ObjectID)
 		if err != nil {
 			return fmt.Errorf("critique/store: next report version: %w", err)
@@ -246,14 +217,14 @@ WHERE owner_user_id = ? AND scope_type = ? AND scope_id = ? AND source_object_id
 		}
 		report.Version = next
 		report.Status = api.ReportCurrent
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE critique_reports SET status = ?
-WHERE owner_user_id = ? AND scope_type = ? AND scope_id = ? AND source_object_id = ? AND status = ?`),
+		if _, err := txn.Exec(ctx, `UPDATE critique_reports SET status = ?
+WHERE owner_user_id = ? AND scope_type = ? AND scope_id = ? AND source_object_id = ? AND status = ?`,
 			api.ReportSuperseded, report.OwnerUserID, report.Source.Scope.Type, report.Source.Scope.ID,
 			report.Source.ObjectID, api.ReportCurrent); err != nil {
 			return fmt.Errorf("critique/store: supersede report: %w", err)
 		}
-		if _, err := txn.Exec(ctx, s.sql(`INSERT INTO critique_reports (`+reportColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), report.ID, report.OwnerUserID, report.Source.Scope.Type,
+		if _, err := txn.Exec(ctx, `INSERT INTO critique_reports (`+reportColumns+`)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, report.ID, report.OwnerUserID, report.Source.Scope.Type,
 			report.Source.Scope.ID, report.Source.ObjectID, report.Source.Version, report.Source.Kind,
 			report.Version, report.InputFingerprint, report.RubricVersion, report.Status, string(report.Payload),
 			stamp(report.CreatedAt)); err != nil {
@@ -275,7 +246,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), report.ID, report.OwnerUserID,
 func getReportByID(ctx context.Context, s *S, q interface {
 	Query(context.Context, string, ...any) (tx.Rows, error)
 }, reportID string) (api.CritiqueReport, bool, error) {
-	rows, err := q.Query(ctx, s.sql(`SELECT `+reportColumns+` FROM critique_reports WHERE id = ?`), reportID)
+	rows, err := q.Query(ctx, `SELECT `+reportColumns+` FROM critique_reports WHERE id = ?`, reportID)
 	if err != nil {
 		return api.CritiqueReport{}, false, fmt.Errorf("critique/store: get report: %w", err)
 	}
@@ -336,7 +307,7 @@ WHERE owner_user_id = ? AND scope_type = ? AND scope_id = ? AND source_object_id
 		args = append(args, source.Version)
 	}
 	query += ` ORDER BY version DESC`
-	rows, err := s.db.Query(ctx, s.sql(query), args...)
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("critique/store: list reports: %w", err)
 	}
@@ -409,8 +380,8 @@ func (s *S) CreateJob(ctx context.Context, job api.ReviewJob) (api.ReviewJob, bo
 	if err != nil {
 		return api.ReviewJob{}, false, fmt.Errorf("%w: intent cannot be encoded", api.ErrInvalid)
 	}
-	affected, err := s.db.Exec(ctx, s.sql(`INSERT INTO critique_review_jobs (`+jobColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`),
+	affected, err := s.db.Exec(ctx, `INSERT INTO critique_review_jobs (`+jobColumns+`)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 		job.ID, job.OwnerUserID, job.Source.Scope.Type, job.Source.Scope.ID, job.Source.ObjectID,
 		job.Source.Version, job.Source.Kind, job.InputFingerprint, job.RubricVersion, string(intentJSON),
 		job.MaxChargeMicrocredits, job.IdempotencyKey, job.RequestHash, job.Status, job.Revision,
@@ -516,7 +487,7 @@ WHERE owner_user_id = ? AND scope_type = ? AND scope_id = ? AND source_object_id
 		args = append(args, source.Version)
 	}
 	query += ` ORDER BY created_at DESC, id DESC`
-	rows, err := s.db.Query(ctx, s.sql(query), args...)
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("critique/store: list jobs: %w", err)
 	}
@@ -545,10 +516,10 @@ func (s *S) UpdateJob(ctx context.Context, job api.ReviewJob, expectedRevision i
 	if err != nil {
 		return api.ReviewJob{}, fmt.Errorf("%w: intent cannot be encoded", api.ErrInvalid)
 	}
-	affected, err := s.db.Exec(ctx, s.sql(`UPDATE critique_review_jobs
+	affected, err := s.db.Exec(ctx, `UPDATE critique_review_jobs
 SET input_fingerprint = ?, rubric_version = ?, intent_json = ?, max_charge_microcredits = ?,
     status = ?, report_id = ?, error_code = ?, updated_at = ?, finished_at = ?, revision = revision + 1
-WHERE id = ? AND owner_user_id = ? AND revision = ?`),
+WHERE id = ? AND owner_user_id = ? AND revision = ?`,
 		job.InputFingerprint, job.RubricVersion, string(intentJSON), job.MaxChargeMicrocredits,
 		job.Status, job.ReportID, job.ErrorCode, stamp(job.UpdatedAt), stamp(job.FinishedAt),
 		job.ID, job.OwnerUserID, expectedRevision)
@@ -626,8 +597,8 @@ func (s *S) InsertSteps(ctx context.Context, steps []api.ReviewStep) error {
 			if step.UpdatedAt.IsZero() {
 				step.UpdatedAt = step.CreatedAt
 			}
-			if _, err := txn.Exec(ctx, s.sql(`INSERT INTO critique_review_steps (`+stepColumns+`)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), step.ID, step.JobID,
+			if _, err := txn.Exec(ctx, `INSERT INTO critique_review_steps (`+stepColumns+`)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, step.ID, step.JobID,
 				step.OwnerUserID, step.Seq, step.Kind, step.Dimension, step.Status, step.TaskID,
 				step.IdempotencyKey, step.InputFingerprint, step.InputJSON, step.ResultJSON,
 				step.BudgetMicrocredits, step.Attempt, step.Revision, step.ErrorCode, stamp(step.CreatedAt),
@@ -645,8 +616,8 @@ func (s *S) ListSteps(ctx context.Context, caller api.Caller, jobID string) ([]a
 	if strings.TrimSpace(caller.UserID) == "" || strings.TrimSpace(jobID) == "" {
 		return nil, fmt.Errorf("%w: caller and job id are required", api.ErrInvalid)
 	}
-	rows, err := s.db.Query(ctx, s.sql(`SELECT `+stepColumns+` FROM critique_review_steps
-WHERE job_id = ? AND owner_user_id = ? ORDER BY seq ASC, id ASC`), jobID, caller.UserID)
+	rows, err := s.db.Query(ctx, `SELECT `+stepColumns+` FROM critique_review_steps
+WHERE job_id = ? AND owner_user_id = ? ORDER BY seq ASC, id ASC`, jobID, caller.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("critique/store: list steps: %w", err)
 	}
@@ -671,10 +642,10 @@ func (s *S) UpdateStep(ctx context.Context, step api.ReviewStep, expectedRevisio
 	if step.UpdatedAt.IsZero() {
 		step.UpdatedAt = s.now().UTC()
 	}
-	affected, err := s.db.Exec(ctx, s.sql(`UPDATE critique_review_steps
+	affected, err := s.db.Exec(ctx, `UPDATE critique_review_steps
 SET status = ?, task_id = ?, idempotency_key = ?, input_fingerprint = ?, input_json = ?, result_json = ?,
     budget_microcredits = ?, attempt = ?, error_code = ?, updated_at = ?, finished_at = ?, revision = revision + 1
-WHERE id = ? AND owner_user_id = ? AND revision = ?`),
+WHERE id = ? AND owner_user_id = ? AND revision = ?`,
 		step.Status, step.TaskID, step.IdempotencyKey, step.InputFingerprint, step.InputJSON, step.ResultJSON,
 		step.BudgetMicrocredits, step.Attempt, step.ErrorCode, stamp(step.UpdatedAt), stamp(step.FinishedAt),
 		step.ID, step.OwnerUserID, expectedRevision)
@@ -697,54 +668,7 @@ WHERE id = ? AND owner_user_id = ? AND revision = ?`),
 	return step, nil
 }
 
-// ---- neutral tx adapters (local to this store) ----
-
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
 var (
-	_ tx.Tx             = (*sqlTx)(nil)
-	_ tx.DB             = (*sqlDB)(nil)
 	_ api.Store         = (*S)(nil)
 	_ api.CritiqueStore = (*S)(nil)
 )
