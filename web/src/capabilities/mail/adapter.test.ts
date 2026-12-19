@@ -38,6 +38,7 @@ const configWire = {
   from_name: 'Ops',
   has_password: true,
   updated_by: 'admin',
+  revision: 3,
   created_at: '2026-12-19T00:00:00Z',
   updated_at: '2026-12-19T01:00:00Z',
 }
@@ -58,6 +59,7 @@ describe('capabilities/mail adapter', () => {
       fromName: 'Ops',
       hasPassword: true,
       updatedBy: 'admin',
+      revision: 3,
       createdAt: '2026-12-19T00:00:00Z',
       updatedAt: '2026-12-19T01:00:00Z',
     })

@@ -44,7 +44,7 @@ func TestSQLite_AnnouncementRoundTrip(t *testing.T) {
 
 	first := api.Announcement{
 		ID: "ann-1", Title: "首条公告", Content: "内容", Level: api.LevelInfo,
-		Pinned: true, Status: api.StatusActive, CreatedBy: "admin-1",
+		Pinned: true, Status: api.StatusActive, CreatedBy: "admin-1", Revision: 1,
 		PublishedAt: now, CreatedAt: now, UpdatedAt: now,
 	}
 	created, err := s.Create(ctx, first, nil)
@@ -57,7 +57,7 @@ func TestSQLite_AnnouncementRoundTrip(t *testing.T) {
 
 	second, err := s.Create(ctx, api.Announcement{
 		ID: "ann-2", Title: "第二条", Content: "更多", Level: api.LevelWarning,
-		Status: api.StatusActive, CreatedBy: "admin-1",
+		Status: api.StatusActive, CreatedBy: "admin-1", Revision: 1,
 		PublishedAt: now, CreatedAt: now, UpdatedAt: now,
 	}, nil)
 	if err != nil {
@@ -71,6 +71,23 @@ func TestSQLite_AnnouncementRoundTrip(t *testing.T) {
 	if got.Title != "首条公告" || !got.Pinned {
 		t.Fatalf("got = %+v", got)
 	}
+	if got.Revision != 1 {
+		t.Fatalf("ann-1 revision = %d, want 1", got.Revision)
+	}
+
+	// Update bumps the persisted revision by one; the re-read must agree.
+	first.Title = "更新标题"
+	first.Revision = 2
+	if _, err := s.Update(ctx, first, nil); err != nil {
+		t.Fatalf("update ann-1: %v", err)
+	}
+	got, ok, err = s.GetAnnouncement(ctx, "ann-1")
+	if err != nil || !ok {
+		t.Fatalf("get ann-1 after update = %v %v %v", got, ok, err)
+	}
+	if got.Revision != 2 {
+		t.Fatalf("ann-1 revision after update = %d, want 2", got.Revision)
+	}
 
 	page, total, err := s.Page(ctx, api.AdminAnnouncementQuery{Page: 1, PageSize: 10})
 	if err != nil || total != 2 || len(page) != 2 {
@@ -81,7 +98,7 @@ func TestSQLite_AnnouncementRoundTrip(t *testing.T) {
 	// acting as wildcards; an unescaped `%` here would match every row.
 	if _, err := s.Create(ctx, api.Announcement{
 		ID: "ann-3", Title: "100% off _special_", Content: "x", Level: api.LevelInfo,
-		Status: api.StatusActive, CreatedBy: "admin-1",
+		Status: api.StatusActive, CreatedBy: "admin-1", Revision: 1,
 		PublishedAt: now, CreatedAt: now, UpdatedAt: now,
 	}, nil); err != nil {
 		t.Fatalf("create special: %v", err)
@@ -121,6 +138,9 @@ func TestSQLite_AnnouncementRoundTrip(t *testing.T) {
 	if err != nil || !ok || closed.Status != api.StatusClosed {
 		t.Fatalf("closed = %+v ok=%v err=%v", closed, ok, err)
 	}
+	if closed.Revision != 2 {
+		t.Fatalf("ann-2 revision after close = %d, want 2", closed.Revision)
+	}
 	_ = second
 }
 
@@ -156,7 +176,7 @@ func TestSQLite_BannerRoundTrip(t *testing.T) {
 	active, err := s.CreateBanner(ctx, api.BannerAnnouncement{
 		ID: "ban-1", Title: "进行中横幅", NoticeType: api.NoticeNotice,
 		Status: api.BannerActive, SortOrder: 1, StartsAt: &start, EndsAt: &end,
-		CreatedBy: "admin-1", CreatedAt: now, UpdatedAt: now,
+		CreatedBy: "admin-1", Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}, nil)
 	if err != nil {
 		t.Fatalf("create banner: %v", err)
@@ -164,7 +184,7 @@ func TestSQLite_BannerRoundTrip(t *testing.T) {
 
 	inactive, err := s.CreateBanner(ctx, api.BannerAnnouncement{
 		ID: "ban-2", Title: "停用横幅", NoticeType: api.NoticeActivity,
-		Status: api.BannerInactive, CreatedBy: "admin-1", CreatedAt: now, UpdatedAt: now,
+		Status: api.BannerInactive, CreatedBy: "admin-1", Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}, nil)
 	if err != nil {
 		t.Fatalf("create inactive banner: %v", err)
@@ -177,14 +197,21 @@ func TestSQLite_BannerRoundTrip(t *testing.T) {
 	if len(activeList) != 1 || activeList[0].ID != active.ID {
 		t.Fatalf("active = %+v", activeList)
 	}
+	if activeList[0].Revision != 1 {
+		t.Fatalf("active banner revision = %d, want 1", activeList[0].Revision)
+	}
 
 	active.Title = "更新横幅标题"
+	active.Revision = 2
 	updated, err := s.UpdateBanner(ctx, active, nil)
 	if err != nil {
 		t.Fatalf("update banner: %v", err)
 	}
 	if updated.Title != "更新横幅标题" {
 		t.Fatalf("updated = %+v", updated)
+	}
+	if updated.Revision != 2 {
+		t.Fatalf("updated banner revision = %d, want 2", updated.Revision)
 	}
 
 	page, total, err := s.PageBanners(ctx, api.AdminBannerQuery{Page: 1, PageSize: 10})

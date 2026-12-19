@@ -115,15 +115,20 @@ func (m *Module) GetAdminConfig(ctx context.Context) (api.AdminConfig, error) {
 
 // UpdateAdminConfig validates the request, keeps the stored credential when the
 // request leaves the password empty, persists the merged row and returns the
-// secret-free projection.
+// secret-free projection. A first save seeds revision 1; every later update
+// bumps the stored revision by one.
 func (m *Module) UpdateAdminConfig(ctx context.Context, actorID string, req api.AdminConfigRequest) (api.AdminConfig, error) {
-	current, _, err := m.deps.Store.GetConfig(ctx)
+	current, ok, err := m.deps.Store.GetConfig(ctx)
 	if err != nil {
 		return api.AdminConfig{}, fmt.Errorf("%w: mail config read failed", api.ErrUnavailable)
 	}
 	merged, err := m.config.Merge(current, req, actorID, m.deps.Now())
 	if err != nil {
 		return api.AdminConfig{}, err
+	}
+	merged.Revision = 1
+	if ok {
+		merged.Revision = current.Revision + 1
 	}
 	if err := m.deps.Store.SaveConfig(ctx, merged); err != nil {
 		return api.AdminConfig{}, fmt.Errorf("%w: mail config write failed", api.ErrUnavailable)

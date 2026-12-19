@@ -33,6 +33,8 @@ export interface AnnouncementDTO {
   pinned: boolean
   status: string
   created_by: string
+  /** 服务端持久化版本：创建为 1，每次更新 / 关闭递增；用于写回执真实回读。 */
+  revision: number
   published_at: string
   closed_at: string | null
   created_at: string
@@ -68,6 +70,8 @@ export interface BannerDTO {
   starts_at: string | null
   ends_at: string | null
   created_by: string
+  /** 服务端持久化版本：创建为 1，每次更新递增；用于写回执真实回读。 */
+  revision: number
   created_at: string
   updated_at: string
 }

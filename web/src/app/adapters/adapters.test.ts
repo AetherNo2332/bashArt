@@ -714,27 +714,27 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     listBanners: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
     createAnnouncement: async () => ({
       id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
-      pinned: false, status: 'active', created_by: 'admin', published_at: '2026-12-19T00:00:00Z',
+      pinned: false, status: 'active', created_by: 'admin', revision: 1, published_at: '2026-12-19T00:00:00Z',
       closed_at: null, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     updateAnnouncement: async () => ({
       id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
-      pinned: false, status: 'active', created_by: 'admin', published_at: '2026-12-19T00:00:00Z',
+      pinned: false, status: 'active', created_by: 'admin', revision: 2, published_at: '2026-12-19T00:00:00Z',
       closed_at: null, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     closeAnnouncement: async () => ({
       id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
-      pinned: false, status: 'closed', created_by: 'admin', published_at: '2026-12-19T00:00:00Z',
+      pinned: false, status: 'closed', created_by: 'admin', revision: 2, published_at: '2026-12-19T00:00:00Z',
       closed_at: '2026-12-19T00:00:00Z', created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     createBanner: async () => ({
       id: 'b1', title: '横幅', title_runs: [], notice_type: 'notice', link: '', status: 'active',
-      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin',
+      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin', revision: 1,
       created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     updateBanner: async () => ({
       id: 'b1', title: '横幅', title_runs: [], notice_type: 'notice', link: '', status: 'active',
-      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin',
+      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin', revision: 2,
       created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     deleteBanner: async () => undefined,
@@ -1186,6 +1186,135 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     })
   })
 })
+describe('mail / announcements 写回执真实化：实体版本来自服务端，无实体动作显式 null', () => {
+  const mailFake = {
+    async getConfig() {
+      return {
+        enabled: true, host: 'smtp.example.com', port: 587, username: 'relay',
+        encryption: 'starttls', fromEmail: 'ops@example.com', fromName: 'Ops',
+        hasPassword: true, updatedBy: 'admin', revision: 3,
+        createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T01:00:00Z',
+      }
+    },
+    async saveConfig() {
+      return {
+        enabled: true, host: 'smtp.example.com', port: 587, username: 'relay',
+        encryption: 'starttls', fromEmail: 'ops@example.com', fromName: 'Ops',
+        hasPassword: true, updatedBy: 'admin', revision: 3,
+        createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T01:00:00Z',
+      }
+    },
+    async sendTestEmail() {
+      return { sent: true as const }
+    },
+    async listLogs() {
+      throw new Error('unused')
+    },
+  }
+
+  const announcement = {
+    id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
+    pinned: false, status: 'active', created_by: 'admin', revision: 2,
+    published_at: '2026-12-19T00:00:00Z', closed_at: null,
+    created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+  }
+  const banner = {
+    id: 'b1', title: '横幅', title_runs: [], notice_type: 'notice', link: '', status: 'active',
+    sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin', revision: 2,
+    created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+  }
+  const announcementsFake = {
+    listAnnouncements: async () => ({ items: [announcement], total: 1, page: 1, page_size: 20 }),
+    listBanners: async () => ({ items: [banner], total: 1, page: 1, page_size: 20 }),
+    createAnnouncement: async () => announcement,
+    updateAnnouncement: async () => announcement,
+    closeAnnouncement: async () => announcement,
+    createBanner: async () => banner,
+    updateBanner: async () => banner,
+    deleteBanner: async () => undefined,
+  }
+
+  function portsFor() {
+    return createAdminCapabilityPorts(
+      { async get() { throw new Error('unused') }, async set() { throw new Error('unused') } },
+      {
+        async listUsers() { throw new Error('unused') },
+        async getUserDetail() { throw new Error('unused') },
+        async createUser() { throw new Error('unused') },
+        async updateUser() { throw new Error('unused') },
+        async disableUser() { throw new Error('unused') },
+        async bulkDisableUsers() { throw new Error('unused') },
+      },
+      { async list() { throw new Error('unused') } },
+      { async listGroups() { throw new Error('unused') } },
+      {
+        async listResources() { throw new Error('unused') },
+        async storageStats() { throw new Error('unused') },
+        async deleteResources() { throw new Error('unused') },
+        async testPlatformStorage() { throw new Error('unused') },
+        async readResourceFile() { throw new Error('unused') },
+      },
+      { async commissions() { throw new Error('unused') } },
+      mailFake,
+      {
+        async listChannels() { return [] },
+        async listChannelModels() { return [] },
+        async listChannelHealth() { return [] },
+        async toggleChannelModel() { throw new Error('unused') },
+        async reorderChannels() { throw new Error('unused') },
+        async reorderChannelModels() { throw new Error('unused') },
+        async fetchUpstreamModels() { return [] },
+        async importUpstreamModels() { return [] },
+        async probeChannelModel() { throw new Error('unused') },
+        async listLogs() { throw new Error('unused') },
+        async logDetail() { throw new Error('unused') },
+        async logStats() { throw new Error('unused') },
+        async exportLogsCsv() { throw new Error('unused') },
+      },
+      announcementsFake,
+      createUnavailableAdminPorts(),
+    )
+  }
+
+  test('getEmailConfig 回显 revision；saveEmailConfig 回执服务端 revision', async () => {
+    const ports = portsFor()
+    const row = await ports.getEmailConfig()
+    expect(row?.revision).toBe(3)
+    const saved = await ports.saveEmailConfig({ host: 'smtp.example.com' })
+    expect(saved).toEqual({ ok: true, key: 'email', revision: 3 })
+  })
+
+  test('sendTestEmail 成功回执 revision=null（无实体版本动作）', async () => {
+    const ports = portsFor()
+    await expect(ports.sendTestEmail('ops@example.com')).resolves.toEqual({
+      ok: true, key: 'test', revision: null,
+    })
+  })
+
+  test('公告创建/更新/关闭回执携带服务端 revision；横幅创建/更新携带 revision；删除回执 null', async () => {
+    const ports = portsFor()
+    const annInput = { title: '公告', content: '', imageResourceId: '', level: 'info', pinned: false }
+    const bannerInput = {
+      title: '横幅', titleRuns: [], noticeType: 'notice', link: '', status: 'active',
+      sortOrder: 0, startsAt: null, endsAt: null,
+    }
+    await expect(ports.createAnnouncement(annInput)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.updateAnnouncement('a1', annInput)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.closeAnnouncement('a1')).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.createBanner(bannerInput)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
+    await expect(ports.updateBanner('b1', bannerInput)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
+    await expect(ports.deleteBanner('b1')).resolves.toEqual({ ok: true, key: 'b1', revision: null })
+  })
+
+  test('公告/横幅列表行保留 revision 供后续编辑使用', async () => {
+    const ports = portsFor()
+    const ann = await ports.listAnnouncements()
+    expect(ann?.rows[0]?.revision).toBe(2)
+    const ban = await ports.listBannerAnnouncements()
+    expect(ban?.rows[0]?.revision).toBe(2)
+  })
+})
+
 describe('payment → admin 端口翻译', () => {
   const orderRow = {
     ID: 'order-1',

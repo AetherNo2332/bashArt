@@ -389,6 +389,7 @@ function announcementToRow(item: AnnouncementDTO): AdminRow {
     pinned: item.pinned,
     content: item.content,
     imageResourceId: item.image_resource_id,
+    revision: item.revision,
   }
 }
 
@@ -404,6 +405,7 @@ function bannerToRow(item: BannerDTO): AdminRow {
     sortOrder: item.sort_order,
     startsAt: item.starts_at,
     endsAt: item.ends_at,
+    revision: item.revision,
   }
 }
 
@@ -961,6 +963,7 @@ export function createAdminCapabilityPorts(
         fromName: config.fromName,
         hasPassword: config.hasPassword,
         updatedBy: config.updatedBy,
+        revision: config.revision,
         createdAt: config.createdAt,
         updatedAt: config.updatedAt,
       }
@@ -968,7 +971,7 @@ export function createAdminCapabilityPorts(
 
     async saveEmailConfig(draft: AdminRow): Promise<AdminWriteResult> {
       try {
-        await mail.saveConfig({
+        const saved = await mail.saveConfig({
           enabled: draft.enabled === true,
           host: String(draft.host ?? ''),
           port: toFiniteNumber(
@@ -980,7 +983,7 @@ export function createAdminCapabilityPorts(
           fromEmail: String(draft.fromEmail ?? ''),
           fromName: String(draft.fromName ?? ''),
         })
-        return { ok: true, key: 'email', revision: 0 }
+        return { ok: true, key: 'email', revision: saved.revision }
       } catch (err) {
         return mailWriteFailure(err)
       }
@@ -989,7 +992,8 @@ export function createAdminCapabilityPorts(
     async sendTestEmail(recipient: string, signal?: AbortSignal): Promise<AdminWriteResult> {
       try {
         await mail.sendTestEmail(recipient, signal)
-        return { ok: true, key: 'test', revision: 0 }
+        // 测试信是无实体版本的动作：成功不携带存储版本，显式回执 null。
+        return { ok: true, key: 'test', revision: null }
       } catch (err) {
         return mailWriteFailure(err)
       }
@@ -1073,7 +1077,7 @@ export function createAdminCapabilityPorts(
     async createAnnouncement(input: AnnouncementWriteInput): Promise<AdminWriteResult> {
       try {
         const created = await announcements.createAnnouncement(announcementToWire(input))
-        return { ok: true, key: created.id, revision: 0 }
+        return { ok: true, key: created.id, revision: created.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -1082,7 +1086,7 @@ export function createAdminCapabilityPorts(
     async updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult> {
       try {
         const updated = await announcements.updateAnnouncement(id, announcementToWire(input))
-        return { ok: true, key: updated.id, revision: 0 }
+        return { ok: true, key: updated.id, revision: updated.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -1091,7 +1095,7 @@ export function createAdminCapabilityPorts(
     async closeAnnouncement(id: string): Promise<AdminWriteResult> {
       try {
         const closed = await announcements.closeAnnouncement(id)
-        return { ok: true, key: closed.id, revision: 0 }
+        return { ok: true, key: closed.id, revision: closed.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -1100,7 +1104,7 @@ export function createAdminCapabilityPorts(
     async createBanner(input: BannerWriteInput): Promise<AdminWriteResult> {
       try {
         const created = await announcements.createBanner(bannerToWire(input))
-        return { ok: true, key: created.id, revision: 0 }
+        return { ok: true, key: created.id, revision: created.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -1109,7 +1113,7 @@ export function createAdminCapabilityPorts(
     async updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult> {
       try {
         const updated = await announcements.updateBanner(id, bannerToWire(input))
-        return { ok: true, key: updated.id, revision: 0 }
+        return { ok: true, key: updated.id, revision: updated.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -1118,7 +1122,8 @@ export function createAdminCapabilityPorts(
     async deleteBanner(id: string): Promise<AdminWriteResult> {
       try {
         await announcements.deleteBanner(id)
-        return { ok: true, key: id, revision: 0 }
+        // 删除是无实体版本的动作：后端只回执 deleted:true，成功不携带存储版本，显式 null。
+        return { ok: true, key: id, revision: null }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
