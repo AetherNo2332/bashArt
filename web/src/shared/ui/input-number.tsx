@@ -17,6 +17,8 @@ export interface InputNumberProps
   max?: number
   step?: number
   precision?: number
+  increaseLabel?: string
+  decreaseLabel?: string
   /** React 19 ref 作为普通 prop。 */
   ref?: Ref<HTMLInputElement>
 }
@@ -32,6 +34,8 @@ export function InputNumber({
   disabled,
   className,
   ref,
+  increaseLabel,
+  decreaseLabel,
   ...rest
 }: InputNumberProps) {
   const [inner, setInner] = useState<number | null>(defaultValue ?? null)
@@ -91,7 +95,7 @@ export function InputNumber({
           type="button"
           tabIndex={-1}
           disabled={disabled}
-          aria-label="increase"
+          aria-label={increaseLabel}
           onClick={() => stepBy(1)}
           className="flex h-1/2 items-center justify-center text-faint hover:bg-line-subtle hover:text-fg disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-faint"
         >
@@ -101,7 +105,7 @@ export function InputNumber({
           type="button"
           tabIndex={-1}
           disabled={disabled}
-          aria-label="decrease"
+          aria-label={decreaseLabel}
           onClick={() => stepBy(-1)}
           className="flex h-1/2 items-center justify-center text-faint hover:bg-line-subtle hover:text-fg disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-faint"
         >

@@ -71,14 +71,14 @@ describe('Button 外观档', () => {
     expect(buttons[2]?.className).toContain('active:bg-button-ghost-active-bg')
     expect(buttons[3]?.className).toContain('bg-danger-solid-hover')
     expect(buttons[3]?.className).toContain('h-[42px]')
-    // 禁用：显式禁用底 + 可读 muted 字，不用整钮 opacity 压暗（G34）。
+// 禁用：显式禁用底 + 可读 muted 字，不用整钮 opacity 压暗（G34）。
     for (const button of buttons) {
       expect(button.className).not.toContain('disabled:opacity-')
       expect(button.className).toContain('ease-out-soft')
     }
     expect(buttons[0]?.className).toContain('disabled:bg-control-surface-disabled')
     expect(buttons[0]?.className).toContain('disabled:text-muted')
-    expect(buttons[1]?.className).toContain('disabled:bg-button-secondary')
+expect(buttons[1]?.className).toContain('disabled:bg-button-secondary')
     expect(buttons[2]?.className).toContain('disabled:text-muted')
     await view.cleanup()
   })
@@ -114,6 +114,8 @@ describe('Input / Textarea / InputNumber 输入族', () => {
         defaultValue: 1,
         step: 2,
         max: 3,
+        increaseLabel: 'increase',
+        decreaseLabel: 'decrease',
         onChange: (next: number | null) => seen.push(next),
       }),
     )

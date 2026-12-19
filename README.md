@@ -28,6 +28,24 @@ go run ./scripts/arch
 go vet ./...
 ```
 
+### Web Drama 能力包
+
+Drama 前端通过 `web/src/capabilities/drama/` 访问后端真实接口，路由装配位于
+`web/src/app/adapters/`。请求体遵循 `backend/modules/drama/api/contract.go` 的
+snake_case 字段，并保留后端的 `draft`、`running`、`paused`、`completed` 工作状态与
+`script`、`prompt`、`confirm`、`video`、`render`、`done` 六阶段推进模型。
+
+当前已接入工作列表、工作详情、剧集列表、创建工作、设置更新和剧集推进/确认接口。
+删除工作、重命名或删除剧集、报价、音色和本地草稿保存没有对应后端契约，界面会保持
+不可用状态，不生成本地假数据。
+
+在 `web/` 目录执行前端门禁。
+
+```bash
+bun run i18n:gen
+bun run verify
+```
+
 要求：**SQLite 与 PostgreSQL 都是支持目标**。SQLite 测试是快速门禁，**不等于 PG 可用**；任何 SQL/store/迁移/事务/并发改动必须在真实 PostgreSQL 跑 `pg_live`（见下）。本分支提交前已在 VM `canvas-vm3`（PostgreSQL 17）真实跑过完整 `go test ./...`、`go test -race ./...` 与全部 `pg_live`。
 
 ### 真实 PostgreSQL live

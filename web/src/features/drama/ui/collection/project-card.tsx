@@ -1,27 +1,24 @@
-import { Clapperboard, MoreHorizontal, Trash2 } from 'lucide-react'
+import { Clapperboard } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
-import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { Tag } from '@/shared/ui/tag'
 import { projectStatusTone } from '../../model/rules'
 import type { DramaProject, DramaProjectStatus } from '../../model/types'
 
 const STATUS_KEYS: Record<DramaProjectStatus, MessageKey> = {
-  inProgress: 'drama.status.inProgress',
+  draft: 'drama.status.draft',
+  running: 'drama.status.running',
   paused: 'drama.status.paused',
   completed: 'drama.status.completed',
-  notStarted: 'drama.status.notStarted',
-  needsAttention: 'drama.status.needsAttention',
 }
 
 interface ProjectCardProps {
   project: DramaProject
   onOpen?: (id: string) => void
-  onDelete?: (id: string) => void
 }
 
 /** 项目卡片：封面占位 + 状态徽标 + 画幅 / 风格 + 成片进度 + 草稿入口。 */
-export function ProjectCard({ project, onOpen, onDelete }: ProjectCardProps) {
+export function ProjectCard({ project, onOpen }: ProjectCardProps) {
   const t = useT()
 
   const coverLetter = project.title.trim().charAt(0) || '?'
@@ -59,31 +56,6 @@ export function ProjectCard({ project, onOpen, onDelete }: ProjectCardProps) {
           {project.draft ? <Tag tone="warning">{t('drama.list.card.draft')}</Tag> : null}
         </div>
 
-        <div className="flex items-center justify-end gap-1">
-          <Dropdown
-            trigger={
-              <button
-                type="button"
-                aria-label={t('drama.list.card.menu')}
-                className="inline-flex h-control-sm w-control-sm items-center justify-center rounded-md text-faint hover:bg-line-subtle hover:text-fg"
-              >
-                <MoreHorizontal />
-              </button>
-            }
-            align="end"
-          >
-            <DropdownItem
-              destructive
-              disabled={!onDelete}
-              onSelect={() => onDelete?.(project.id)}
-            >
-              <span className="inline-flex items-center gap-2">
-                <Trash2 />
-                {t('drama.list.card.delete')}
-              </span>
-            </DropdownItem>
-          </Dropdown>
-        </div>
       </div>
     </article>
   )

@@ -16,6 +16,7 @@ export interface TagProps {
   variant?: TagVariant
   closable?: boolean
   onClose?: () => void
+  closeLabel?: string
   className?: string
   /** React 19 ref 作为普通 prop。 */
   ref?: Ref<HTMLSpanElement>
@@ -35,6 +36,7 @@ export function Tag({
   variant = 'default',
   closable = false,
   onClose,
+  closeLabel,
   className,
   ref,
 }: TagProps) {
@@ -52,7 +54,7 @@ export function Tag({
       {closable ? (
         <button
           type="button"
-          aria-label="close"
+          aria-label={closeLabel}
           onClick={onClose}
           className="inline-flex items-center justify-center rounded-xs text-tag-fg transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle [&_svg]:size-3"
         >

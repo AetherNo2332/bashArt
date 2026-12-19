@@ -21,6 +21,9 @@ import type {
 /** 写操作失败分类。`unavailable` = 该端口轴未接入；其余为业务失败。 */
 export type DramaFailureReason =
   | 'unavailable'
+  | 'unauthenticated'
+  | 'denied'
+  | 'featureDisabled'
   | 'validation'
   | 'conflict'
   | 'notFound'
@@ -36,16 +39,6 @@ export interface DramaWriteFailure {
 
 /** 项目命令写结果：成功带新项目 ID；失败按 reason 分类。 */
 export type CreateProjectResult = { ok: true; projectId: string } | DramaWriteFailure
-/** 存草稿结果。 */
-export type SaveDraftResult = { ok: true } | DramaWriteFailure
-/** 删除项目结果。 */
-export type DeleteProjectResult = { ok: true } | DramaWriteFailure
-/** 重命名剧集结果。 */
-export type RenameEpisodeResult = { ok: true } | DramaWriteFailure
-/** 插入剧集结果。 */
-export type AddEpisodeResult = { ok: true } | DramaWriteFailure
-/** 删除剧集结果。 */
-export type DeleteEpisodeResult = { ok: true } | DramaWriteFailure
 
 /** 项目读模型轴：列表 / 详情。 */
 export interface DramaProjectReadPort {
@@ -83,18 +76,9 @@ export interface DramaQuotePort {
   estimateQuote(draft: DramaDraft): Promise<DramaQuote>
 }
 
-/** 项目命令写轴：创建 / 存草稿 / 删除。 */
+/** 项目命令写轴：创建工作。 */
 export interface DramaProjectCommandPort {
   createProject(draft: DramaDraft): Promise<CreateProjectResult>
-  saveDraft(draft: DramaDraft): Promise<SaveDraftResult>
-  deleteProject(projectId: string): Promise<DeleteProjectResult>
-}
-
-/** 剧集命令写轴：重命名 / 插入 / 删除。 */
-export interface DramaEpisodeCommandPort {
-  renameEpisode(projectId: string, episodeId: string, title: string): Promise<RenameEpisodeResult>
-  addEpisode(projectId: string, afterEpisodeId: string | null): Promise<AddEpisodeResult>
-  deleteEpisode(projectId: string, episodeId: string): Promise<DeleteEpisodeResult>
 }
 
 /**
@@ -108,7 +92,6 @@ export interface DramaWorkspacePorts {
   inboxRead?: DramaInboxReadPort
   queueRead?: DramaQueueReadPort
   modelCatalog?: DramaModelCatalogPort
-  episodeCommand?: DramaEpisodeCommandPort
 }
 
 /**
