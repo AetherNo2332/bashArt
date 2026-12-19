@@ -10,7 +10,7 @@ import (
 // the email-domain whitelist. BuildSlice1 always wires the policy; this guards
 // a future composition mistake or refactor.
 func TestWireMail_RefusesMissingPolicySource(t *testing.T) {
-	_, err := wireMail(Slice1Deps{}, "sqlite", time.Now, func() (string, error) { return "id", nil }, nil)
+	_, _, err := wireMail(Slice1Deps{}, "sqlite", time.Now, func() (string, error) { return "id", nil }, nil, nil)
 	if err == nil {
 		t.Fatal("wireMail with a nil policy module returned no error (fail-open)")
 	}
