@@ -166,3 +166,20 @@
 **全量验证（web 目录，集成者亲自重跑）**：`bun run typecheck` 通过；`bun test --isolate` **1011 pass / 0 fail**（1005 基线 + 白名单/去文字窄测）；`bun run lint` guard 通过（822 文件，仅既有 G22a/G24 advisory）；`bun run i18n:check` 一致（2244 keys × 2 locales）；`bun run build` ✓（674ms）。
 
 **残留**：pr3 的「游客起草、提交产生账号数据时才弹登录」新项目未接（`/create` 写操作当前经 unavailable ports 返回 null，不弹框）——属后续功能增强，不在本批。未 git commit / push（含上轮 `vite.config.ts` rewrite 修复一并待提交）。
+
+## 9. 游客起草发送门禁（2026-12-19，补齐 §8 残留）
+
+**目标**：对齐 pr3 `openAuth({ preferDialog: true })`——游客在 `/` 与 `/create` 起草，点发送时未登录则弹全局登录框；登录后原地恢复、草稿（组件 state）保留。generation 后端链路未接是既定缺口，不造假：未登录分支不调 `submitGeneration`、不追加假消息。
+
+**架构落点（依赖方向约束）**：features 层禁止反向 import app 层；auth gate 以 callback prop `onRequireAuth?: () => boolean` 从 app 装配层注入，不塞进 `CreationPorts`（保持纯后端能力端口语义）。`AuthDialogHost` 成功时只 closeDialog + refreshIdentitySession、原地恢复（void next），草稿天然保留，未改该文件。
+
+**改动（子 agent `creation-auth-gate`，集成者复核并清死参数）**：
+- `hooks/use-creation-session.ts`：`useCreationSession(ports, onRequireAuth?)`；submit 闸门顺序 = 草稿校验 → 登录门禁 → 端口可用性 → 提交。`false` 即中止。
+- `ui/create-page.tsx` / `ui/home-page.tsx`：透传 `onRequireAuth`，未注入时默认放行（独立 mount 场景不变）。
+- `ui/thread/composer.tsx` / `ui/landing/hero-composer.tsx`：发送按钮 `disabled` 从 `!canSubmitDraft || !ports.available` 改为 `!canSubmitDraft`，使游客草稿非空可点、从而触发弹框；集成者顺手移除 `ThreadComposer` 因此变死的 `ports` prop（`LandingHero.ports` 仍用于缺口文案，保留）。
+- `app/routes/creation-route.tsx`：`useCreationSubmitGate()` 用 `useIdentitySession().isAuthenticated` + `useAuthDialogStore.openDialog` + `useLocation` 组装 gate，注入 `CreationHomeRoute` / `CreationSessionRoute` 两条懒路由；改 `router.tsx` / `route-modules.ts` 均不需要（props 类型自动推导）。
+- `ui/creation-pages.mount.test.tsx`：+4 窄测（gate false 不调端口不造假消息 / gate true 走端口 / 未注入默认放行 / 两页按钮 disabled 只由草稿决定）。
+
+**全量验证（集成者重跑）**：`bun run typecheck` ✓；`bun test --isolate` **1015 pass / 0 fail**（1011 + 本批 4）；`bun run lint` guard ✓（822 文件，仅既有 advisory）；`bun run i18n:check` 一致（2244 keys × 2 locales）；`bun run build` ✓（558ms）。无新增 i18n key。
+
+**残留**：① profile 加载中 `isAuthenticated=false`，极早点击会弹框；登录后需再次点发送（草稿保留）——按拍板契约未引入 `isLoading` 判定；② generation 后端链路（B-03/B-04）仍未接，已登录点发送走 unavailable 返回 null，属既定缺口。

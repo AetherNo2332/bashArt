@@ -6,7 +6,6 @@ import { Tag } from '@/shared/ui/tag'
 import { Textarea } from '@/shared/ui/textarea'
 import type { ComposerState } from '../../hooks/use-composer'
 import type { CreationSessionApi } from '../../hooks/use-creation-session'
-import type { CreationPorts } from '../../model/ports'
 import { canSubmitDraft } from '../../model/session'
 
 const MODE_OPTIONS: { value: ComposerState['mode']; labelKey: 'creation.mode.image' | 'creation.mode.video' | 'creation.mode.text' | 'creation.mode.agent' }[] = [
@@ -21,11 +20,9 @@ const MODE_OPTIONS: { value: ComposerState['mode']; labelKey: 'creation.mode.ima
  * 生成设置 / 参考上传 / 报价（B-03/B-05）未接入前控件禁用，只保留外壳。
  */
 export function ThreadComposer({
-  ports,
   composer,
   session,
 }: {
-  ports: CreationPorts
   composer: ComposerState
   session: CreationSessionApi
 }) {
@@ -84,7 +81,7 @@ export function ThreadComposer({
         <Button
           variant="default"
           size="md"
-          disabled={!canSubmitDraft(session.draft) || !ports.available}
+          disabled={!canSubmitDraft(session.draft)}
           onClick={() => {
             void session.submit()
           }}

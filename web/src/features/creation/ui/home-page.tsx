@@ -11,9 +11,15 @@ import { TemplateGallery } from './landing/template-gallery'
  * 创作首页（`/`）：空态着陆编排。页面自身只做布局槽位与接线，
  * 取数 / 状态 / 规则分别在 hooks 与 model；未接入端口回退空态外壳。
  */
-export function HomePage({ ports }: { ports?: CreationPorts }) {
+export function HomePage({
+  ports,
+  onRequireAuth,
+}: {
+  ports?: CreationPorts
+  onRequireAuth?: () => boolean
+}) {
   const resolved = ports ?? createUnavailableCreationPorts()
-  const session = useCreationSession(resolved)
+  const session = useCreationSession(resolved, onRequireAuth)
   const composer = useComposer(resolved)
 
   return (

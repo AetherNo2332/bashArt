@@ -14,12 +14,18 @@ export interface CreationSessionApi {
   draft: string
   busy: boolean
   setDraft: (text: string) => void
-  /** 提交门禁：草稿为空返回 false；端口不可用返回 false 并由视图展示缺口文案。 */
+  /**
+   * 提交门禁顺序：草稿校验 → 登录门禁 → 端口可用性 → 提交。
+   * onRequireAuth 返回 false 表示未登录且已由装配层弹框，本次提交中止；未注入时视为已登录。
+   */
   submit: () => Promise<boolean>
   reset: () => void
 }
 
-export function useCreationSession(ports: CreationPorts): CreationSessionApi {
+export function useCreationSession(
+  ports: CreationPorts,
+  onRequireAuth?: () => boolean,
+): CreationSessionApi {
   const [messages, setMessages] = useState<CreationMessage[]>([])
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -27,6 +33,7 @@ export function useCreationSession(ports: CreationPorts): CreationSessionApi {
   const submit = useCallback(async (): Promise<boolean> => {
     const prompt = normalizePrompt(draft)
     if (!canSubmitDraft(prompt)) return false
+    if (onRequireAuth && !onRequireAuth()) return false
     if (!ports.available) return false
     setBusy(true)
     try {
@@ -42,7 +49,7 @@ export function useCreationSession(ports: CreationPorts): CreationSessionApi {
     } finally {
       setBusy(false)
     }
-  }, [draft, ports])
+  }, [draft, ports, onRequireAuth])
 
   const reset = useCallback(() => {
     setMessages([])

@@ -86,7 +86,7 @@ export function LandingHero({
           <Button
             variant="default"
             size="md"
-            disabled={!canSubmitDraft(session.draft) || !ports.available}
+            disabled={!canSubmitDraft(session.draft)}
             onClick={() => {
               void session.submit()
             }}
