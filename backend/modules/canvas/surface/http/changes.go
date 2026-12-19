@@ -2,8 +2,10 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"bashart/backend/foundation/sseframe"
 	"bashart/backend/modules/canvas/api"
@@ -47,6 +49,10 @@ func (h *Handler) changes(w http.ResponseWriter, r *http.Request, canvasID strin
 	hdr.Set("Cache-Control", "no-cache")
 	hdr.Set("Connection", "keep-alive")
 	hdr.Set("X-Accel-Buffering", "no")
+	controller := http.NewResponseController(w)
+	if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 	for {
@@ -59,6 +65,9 @@ func (h *Handler) changes(w http.ResponseWriter, r *http.Request, canvasID strin
 			}
 			data, err := json.Marshal(change)
 			if err != nil {
+				return
+			}
+			if err := controller.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 				return
 			}
 			if err := sseframe.Write(w, sseframe.Event{ID: string(change.Cursor), Name: "change", Data: data}); err != nil {
