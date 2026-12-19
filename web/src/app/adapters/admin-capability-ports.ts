@@ -1,5 +1,9 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
 import type { AdminResource, AdminResourceFilter, AssetAdminPort } from '@/capabilities/assets'
+import type { ChannelAdminPort } from '@/capabilities/channeladmin'
+import type { AdminChannelDTO } from '@/capabilities/channeladmin'
+import type { LogicalModelAdminPort } from '@/capabilities/logicalmodel'
+import type { AdminModelDTO } from '@/capabilities/logicalmodel'
 import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
@@ -65,6 +69,29 @@ function resourceToRow(item: AdminResource): AdminRow {
   }
 }
 
+/** 后台渠道行 → AdminRow；列键与注册表声明一一对应（name / protocol / status / time）。 */
+function channelToRow(item: AdminChannelDTO): AdminRow {
+  return {
+    id: item.id,
+    name: item.name,
+    protocol: item.api_format || item.base_url,
+    status: item.enabled,
+    time: item.updated_at,
+  }
+}
+
+/** 后台模型投影行 → AdminRow；列键与注册表声明一一对应（name / scope / status / time）。 */
+function modelToRow(item: AdminModelDTO): AdminRow {
+  return {
+    id: item.id,
+    code: item.code,
+    name: item.name,
+    scope: item.capability,
+    status: item.enabled,
+    time: item.updated_at,
+  }
+}
+
 function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | undefined {
   if (!query) return undefined
   return {
@@ -86,10 +113,22 @@ export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort,
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
+  channelAdmin: ChannelAdminPort,
+  logicalModel: LogicalModelAdminPort,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
     ...fallback,
+
+    async listChannels(): Promise<AdminListPage<AdminRow>> {
+      const items = await channelAdmin.listChannels()
+      return { rows: items.map(channelToRow), total: items.length, page: 1 }
+    },
+
+    async listModels(): Promise<AdminListPage<AdminRow>> {
+      const items = await logicalModel.listModels()
+      return { rows: items.map(modelToRow), total: items.length, page: 1 }
+    },
 
     async getPolicySetting(scope: string): Promise<AdminRow | null> {
       const setting = await policySettings.get(scope)
