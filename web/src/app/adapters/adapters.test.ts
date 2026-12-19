@@ -563,6 +563,10 @@ describe('policysettings / assets → admin 域端口翻译', () => {
   const affiliateAdmin = {
     commissions: async () => ({ commissions: [], total: 0, page: 1, page_size: 20 }),
   }
+  const announcementsAdmin = {
+    listAnnouncements: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
+    listBanners: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
+  }
 
   function resource(overrides: Partial<AdminResource>): AdminResource {
     return {
@@ -622,6 +626,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      announcementsAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -658,6 +663,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      announcementsAdmin,
       createUnavailableAdminPorts(),
     )
 
@@ -701,6 +707,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      announcementsAdmin,
       createUnavailableAdminPorts(),
     )
     await expect(failingPorts.savePolicySetting('storage.system', { bucket: 'x' })).resolves.toEqual({
@@ -739,6 +746,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
       },
       affiliateAdmin,
+      announcementsAdmin,
       createUnavailableAdminPorts(),
     )
 

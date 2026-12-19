@@ -1,5 +1,10 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
-import type { AdminResource, AdminResourceFilter, AssetAdminPort } from '@/capabilities/assets'
+import type {
+  AdminResource,
+  AdminResourceFilter,
+  AssetAdminPort,
+} from '@/capabilities/assets'
+import type { AnnouncementsAdminPort } from '@/capabilities/announcements'
 import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
@@ -18,21 +23,36 @@ import type {
  *
  * 只做 DTO ↔ 域形状映射，不重写后端规则：不判权限、不校验取值形状、不造默认值。
  * 本轮接通：
- * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（storage.system）；
+ * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（storage.system / site_appearance）；
  * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
- * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`。
+ * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`；
+ * - `listAnnouncements` / `listBannerAnnouncements` ← `/admin/announcements`、`/admin/banner-announcements`。
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
 
-/** 后端设置值 `{bucket, endpoint?, cdn_base_url?}` → 表单草稿行。 */
-function settingToRow(setting: {
-  value: unknown
-  revision: number
-}): AdminRow {
-  const raw =
-    typeof setting.value === 'object' && setting.value !== null && !Array.isArray(setting.value)
-      ? (setting.value as Record<string, unknown>)
-      : {}
+/** 表单草稿行键 ↔ 后端 site_appearance JSON 键（camelCase ↔ snake_case）。 */
+const APPEARANCE_ROW_FIELDS = [
+  ['brandName', 'brand_name'],
+  ['brandSlug', 'brand_slug'],
+  ['loginTitle', 'login_title'],
+  ['loginDescription', 'login_description'],
+  ['loginVideo', 'login_video'],
+  ['loginPoster', 'login_poster'],
+  ['seoTitle', 'seo_title'],
+  ['seoDescription', 'seo_description'],
+  ['footerCopyright', 'footer_copyright'],
+  ['purchaseLink', 'purchase_link'],
+] as const
+
+function recordOrEmpty(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+/** 后端设置值 → 表单草稿行（storage.system 既有形状）。 */
+function storageToRow(setting: { value: unknown; revision: number }): AdminRow {
+  const raw = recordOrEmpty(setting.value)
   return {
     bucket: typeof raw.bucket === 'string' ? raw.bucket : '',
     endpoint: typeof raw.endpoint === 'string' ? raw.endpoint : '',
@@ -41,8 +61,8 @@ function settingToRow(setting: {
   }
 }
 
-/** 表单草稿行 → 后端设置值；空可选字段不下发，bucket 由表单校验必填。 */
-function rowToSettingValue(draft: AdminRow): Record<string, string> {
+/** 表单草稿行 → 后端 storage.system 设置值；空可选字段不下发，bucket 由表单校验必填。 */
+function rowToStorageValue(draft: AdminRow): Record<string, string> {
   const value: Record<string, string> = {}
   const bucket = typeof draft.bucket === 'string' ? draft.bucket.trim() : ''
   const endpoint = typeof draft.endpoint === 'string' ? draft.endpoint.trim() : ''
@@ -50,6 +70,26 @@ function rowToSettingValue(draft: AdminRow): Record<string, string> {
   if (bucket) value.bucket = bucket
   if (endpoint) value.endpoint = endpoint
   if (cdnBaseUrl) value.cdn_base_url = cdnBaseUrl
+  return value
+}
+
+/** 后端 site_appearance JSON → 表单草稿行。 */
+function appearanceToRow(value: unknown, revision: number): AdminRow {
+  const raw = recordOrEmpty(value)
+  const row: AdminRow = { revision }
+  for (const [rowKey, wireKey] of APPEARANCE_ROW_FIELDS) {
+    row[rowKey] = typeof raw[wireKey] === 'string' ? raw[wireKey] : ''
+  }
+  return row
+}
+
+/** 表单草稿行 → 后端 site_appearance 设置值；空可选字段不下发。 */
+function rowToAppearanceValue(draft: AdminRow): Record<string, string> {
+  const value: Record<string, string> = {}
+  for (const [rowKey, wireKey] of APPEARANCE_ROW_FIELDS) {
+    const v = typeof draft[rowKey] === 'string' ? (draft[rowKey] as string).trim() : ''
+    if (v) value[wireKey] = v
+  }
   return value
 }
 
@@ -82,10 +122,31 @@ function toFiniteNumber(value: number | string): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+/** 公告 wire 行 → AdminRow；列键与注册表声明一一对应。 */
+function announcementToRow(item: {
+  id: string
+  title: string
+  status: string
+  published_at: string
+}): AdminRow {
+  return { id: item.id, title: item.title, status: item.status, time: item.published_at }
+}
+
+/** 横幅 wire 行 → AdminRow；列键与注册表声明一一对应。 */
+function bannerToRow(item: {
+  id: string
+  title: string
+  status: string
+  created_at: string
+}): AdminRow {
+  return { id: item.id, title: item.title, status: item.status, time: item.created_at }
+}
+
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort,
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
+  announcements: Pick<AnnouncementsAdminPort, 'listAnnouncements' | 'listBanners'>,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
@@ -93,7 +154,10 @@ export function createAdminCapabilityPorts(
 
     async getPolicySetting(scope: string): Promise<AdminRow | null> {
       const setting = await policySettings.get(scope)
-      return setting === null ? null : settingToRow(setting)
+      if (setting === null) return null
+      return scope === 'site_appearance'
+        ? appearanceToRow(setting.value, setting.revision)
+        : storageToRow(setting)
     },
 
     async savePolicySetting(
@@ -102,7 +166,8 @@ export function createAdminCapabilityPorts(
       expectedRevision?: number,
     ): Promise<AdminWriteResult> {
       try {
-        const stored = await policySettings.set(scope, rowToSettingValue(draft), expectedRevision)
+        const value = scope === 'site_appearance' ? rowToAppearanceValue(draft) : rowToStorageValue(draft)
+        const stored = await policySettings.set(scope, value, expectedRevision)
         return { ok: true, key: stored.key, revision: stored.revision }
       } catch (err) {
         const classified = err as Partial<PolicySettingsError>
@@ -138,6 +203,16 @@ export function createAdminCapabilityPorts(
         time: record.created_at,
       }))
       return { rows, total: result.total, page: result.page }
+    },
+
+    async listAnnouncements(): Promise<AdminListPage<AdminRow> | null> {
+      const page = await announcements.listAnnouncements({ page: 1, page_size: 20 })
+      return { rows: page.items.map(announcementToRow), total: page.total, page: page.page }
+    },
+
+    async listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null> {
+      const page = await announcements.listBanners({ page: 1, page_size: 20 })
+      return { rows: page.items.map(bannerToRow), total: page.total, page: page.page }
     },
   }
 }
