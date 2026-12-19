@@ -39,4 +39,7 @@ export type {
   ConfigAction,
   AdminActionIntent,
   GapId,
+  AdminStorageProbe,
+  AdminStorageResourceStats,
+  AdminResourceStat,
 } from './model/types'

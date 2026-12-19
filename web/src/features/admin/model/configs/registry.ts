@@ -116,6 +116,14 @@ const STORAGE_FIELDS: readonly ConfigField[] = [
   { key: 'cdnBaseUrl', labelKey: 'admin.field.cdnBaseUrl', kind: 'text', placeholderKey: 'admin.field.cdnBaseUrl.placeholder' },
 ]
 
+/**
+ * 用户自带 S3 开关：`allow_user_s3` 是独立的 bool 内置键，与 `storage.system` 对象
+ * 形状分开；凭证仍只走环境变量，不在此表单录入。
+ */
+const STORAGE_ACCESS_FIELDS: readonly ConfigField[] = [
+  { key: 'allowUserS3', labelKey: 'admin.field.allowUserS3', kind: 'switch' },
+]
+
 const ARK_FIELDS: readonly ConfigField[] = [
   { key: 'group', labelKey: 'admin.field.group', kind: 'text', placeholderKey: 'admin.field.group.placeholder' },
   { key: 'session', labelKey: 'admin.field.session', kind: 'text', placeholderKey: 'admin.field.session.placeholder' },
@@ -597,9 +605,23 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     fields: STORAGE_FIELDS,
     actions: [
       { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
-      // 债务（storage-s3-construction §6）：后端暂无 S3 连接测试端点，probe 保持禁用。
-      { key: 'probe', labelKey: 'admin.action.probe', variant: 'outline', disabled: true },
+      // 连接自检走 `POST /assets/admin/storage/test`（写 → 读回 → 删，结论不持久化）。
+      { key: 'probe', labelKey: 'admin.action.probe', variant: 'outline' },
     ],
+  },
+  {
+    id: 'storage-access',
+    group: 'F',
+    route: '/admin/settings/storage-access',
+    titleKey: 'admin.config.storage-access.title',
+    descriptionKey: 'admin.config.storage-access.description',
+    kind: 'form',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'getPolicySetting',
+    policyKey: 'allow_user_s3',
+    fields: STORAGE_ACCESS_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'ark-private-assets',

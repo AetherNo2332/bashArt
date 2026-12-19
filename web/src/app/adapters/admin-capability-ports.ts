@@ -1,5 +1,11 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
-import type { AdminResource, AdminResourceFilter, AssetAdminPort } from '@/capabilities/assets'
+import type {
+  AdminResource,
+  AdminResourceFilter,
+  AdminStorageProbe,
+  AdminStorageStats,
+  AssetAdminPort,
+} from '@/capabilities/assets'
 import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
@@ -9,7 +15,9 @@ import type {
   AdminListPage,
   AdminPorts,
   AdminRow,
+  AdminStorageProbe as AdminProbeSummary,
   AdminStorageResourceQuery,
+  AdminStorageResourceStats,
   AdminWriteResult,
 } from '@/features/admin'
 
@@ -24,11 +32,14 @@ import type {
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
 
-/** 后端设置值 `{bucket, endpoint?, cdn_base_url?}` → 表单草稿行。 */
-function settingToRow(setting: {
-  value: unknown
-  revision: number
-}): AdminRow {
+/** `allow_user_s3` 内置键在 policysettings 中是标量 bool，与 `storage.system` 对象形状分开。 */
+const allowUserS3Key = 'allow_user_s3'
+
+/** 后端设置值 → 表单草稿行；`storage.system` 取对象字段，`allow_user_s3` 取标量 bool。 */
+function settingToRow(scope: string, setting: { value: unknown; revision: number }): AdminRow {
+  if (scope === allowUserS3Key) {
+    return { allowUserS3: setting.value === true, revision: setting.revision }
+  }
   const raw =
     typeof setting.value === 'object' && setting.value !== null && !Array.isArray(setting.value)
       ? (setting.value as Record<string, unknown>)
@@ -41,8 +52,11 @@ function settingToRow(setting: {
   }
 }
 
-/** 表单草稿行 → 后端设置值；空可选字段不下发，bucket 由表单校验必填。 */
-function rowToSettingValue(draft: AdminRow): Record<string, string> {
+/** 表单草稿行 → 后端设置值；`storage.system` 空可选字段不下发，`allow_user_s3` 下发标量 bool。 */
+function rowToSettingValue(scope: string, draft: AdminRow): unknown {
+  if (scope === allowUserS3Key) {
+    return draft.allowUserS3 === true
+  }
   const value: Record<string, string> = {}
   const bucket = typeof draft.bucket === 'string' ? draft.bucket.trim() : ''
   const endpoint = typeof draft.endpoint === 'string' ? draft.endpoint.trim() : ''
@@ -77,6 +91,34 @@ function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | unde
   }
 }
 
+/** 资产能力包统计 DTO → 后台域统计摘要。 */
+function statsToSummary(stats: AdminStorageStats): AdminStorageResourceStats {
+  const toStat = (stat: { Key: string; Resources: number; StoredBytes: number }) => ({
+    key: stat.Key,
+    resources: stat.Resources,
+    storedBytes: stat.StoredBytes,
+  })
+  return {
+    totalResources: stats.TotalResources,
+    totalStoredBytes: stats.TotalStoredBytes,
+    byKind: (stats.ByKind ?? []).map(toStat),
+    byLocation: (stats.ByLocation ?? []).map(toStat),
+    pendingOffload: stats.PendingOffload,
+    failedDeletion: stats.FailedDeletion,
+  }
+}
+
+/** 探测 DTO → 后台域结论；后端故障由调用方归一为 null。 */
+function probeToSummary(probe: AdminStorageProbe): AdminProbeSummary {
+  return {
+    ok: probe.OK,
+    message: probe.Message,
+    testedAt: probe.TestedAt,
+    digest: probe.Digest,
+    bytes: probe.Bytes,
+  }
+}
+
 function toFiniteNumber(value: number | string): number {
   const parsed = typeof value === 'number' ? value : Number(value)
   return Number.isFinite(parsed) ? parsed : 0
@@ -93,7 +135,7 @@ export function createAdminCapabilityPorts(
 
     async getPolicySetting(scope: string): Promise<AdminRow | null> {
       const setting = await policySettings.get(scope)
-      return setting === null ? null : settingToRow(setting)
+      return setting === null ? null : settingToRow(scope, setting)
     },
 
     async savePolicySetting(
@@ -102,7 +144,7 @@ export function createAdminCapabilityPorts(
       expectedRevision?: number,
     ): Promise<AdminWriteResult> {
       try {
-        const stored = await policySettings.set(scope, rowToSettingValue(draft), expectedRevision)
+        const stored = await policySettings.set(scope, rowToSettingValue(scope, draft), expectedRevision)
         return { ok: true, key: stored.key, revision: stored.revision }
       } catch (err) {
         const classified = err as Partial<PolicySettingsError>
@@ -125,6 +167,31 @@ export function createAdminCapabilityPorts(
         deleted: result.Deleted,
         failed: result.Failed,
         referenced: result.Referenced,
+      }
+    },
+
+    async testStorageConnection(): Promise<AdminProbeSummary | null> {
+      try {
+        const probe = await assetsAdmin.testPlatformStorage()
+        return probeToSummary(probe)
+      } catch {
+        return null
+      }
+    },
+
+    async storageStats(): Promise<AdminStorageResourceStats | null> {
+      try {
+        return statsToSummary(await assetsAdmin.storageStats())
+      } catch {
+        return null
+      }
+    },
+
+    async readStorageResourceFile(id: string): Promise<Blob | null> {
+      try {
+        return await assetsAdmin.readResourceFile(id)
+      } catch {
+        return null
       }
     },
 

@@ -19,6 +19,7 @@ import type {
   AdminDeleteResult,
   AdminResourceFilter,
   AdminResourcePage,
+  AdminStorageProbe,
   AdminStorageStats,
   AssetsAsset,
   AssetsAssetFolder,
@@ -385,6 +386,28 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
       )
       return body.result
     },
+
+    async testPlatformStorage(signal) {
+      const body = await postJson<{ probe: AdminStorageProbe }>(
+        '/assets/admin/storage/test',
+        {},
+        signal,
+      )
+      return body.probe
+    },
+
+    async readResourceFile(resourceId, signal) {
+      const response = await fetchImpl(
+        joinUrl(baseUrl, `/assets/admin/resources/${encodeURIComponent(resourceId)}/file`),
+        { credentials: 'include', signal },
+      )
+      if (!response.ok) {
+        const text = await response.text()
+        const { code, message } = readErrorBody(response.status, text)
+        throw classify(code, response.status, message)
+      }
+      return response.blob()
+    },
   }
 
   return wrap(adapter)
@@ -422,5 +445,7 @@ function wrap(adapter: AssetsAdapter): AssetsAdapter {
     listResources: (filter, signal) => run(() => adapter.listResources(filter, signal)),
     storageStats: (signal) => run(() => adapter.storageStats(signal)),
     deleteResources: (ids, signal) => run(() => adapter.deleteResources(ids, signal)),
+    testPlatformStorage: (signal) => run(() => adapter.testPlatformStorage(signal)),
+    readResourceFile: (resourceId, signal) => run(() => adapter.readResourceFile(resourceId, signal)),
   }
 }

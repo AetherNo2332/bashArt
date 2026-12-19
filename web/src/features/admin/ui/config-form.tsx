@@ -109,10 +109,11 @@ export function ConfigForm(props: {
   const fields = props.config.fields ?? []
   const [draft, setDraft] = useState<AdminRow>(() => initDraft(fields, props.data.record))
   const [saving, setSaving] = useState(false)
+  const [probing, setProbing] = useState(false)
   const [notice, setNotice] = useState<FormNotice>(null)
   const errors = validateDraft(fields, draft)
   const unavailable = props.data.status === 'unavailable'
-  const locked = unavailable || saving
+  const locked = unavailable || saving || probing
 
   const scope = props.config.policyKey ?? props.config.id
   const expectedRevision =
@@ -146,16 +147,38 @@ export function ConfigForm(props: {
     }
   }
 
+  const handleProbe = async () => {
+    if (locked) return
+    setProbing(true)
+    setNotice(null)
+    const probe = await props.ports.testStorageConnection()
+    setProbing(false)
+    if (probe === null) {
+      setNotice({ tone: 'danger', text: t('admin.form.probeUnavailable') })
+      return
+    }
+    if (probe.ok) {
+      setNotice({
+        tone: 'info',
+        text: t('admin.form.probeSuccess', { digest: probe.digest, bytes: probe.bytes }),
+      })
+    } else {
+      setNotice({ tone: 'danger', text: probe.message || t('admin.form.probeFailed') })
+    }
+  }
+
   const actions: ReactNode = (props.config.actions ?? []).map((action) => {
     const isSave = action.key === 'save'
-    const disabled = (action.disabled ?? unavailable) || saving
+    const isProbe = action.key === 'probe'
+    const disabled = (action.disabled ?? unavailable) || saving || probing
+    const onClick = isSave ? () => void handleSave() : isProbe ? () => void handleProbe() : undefined
     return (
       <Button
         key={action.key}
         variant={action.variant ?? 'outline'}
         size="sm"
         disabled={disabled}
-        onClick={isSave ? () => void handleSave() : undefined}
+        onClick={onClick}
       >
         {t(action.labelKey as MessageKey)}
       </Button>

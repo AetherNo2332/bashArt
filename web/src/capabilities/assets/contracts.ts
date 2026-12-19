@@ -189,6 +189,16 @@ export interface AdminStorageStats {
 /** 管理面批量删除仲裁结果；复用本人删除的 `Deleted / Failed / Referenced` 形状。 */
 export type AdminDeleteResult = AssetsDeleteResult
 
+/** `POST /assets/admin/storage/test` 连接自检结论（后端 `StorageProbeResult`）。 */
+export interface AdminStorageProbe {
+  OK: boolean
+  Message: string
+  /** RFC3339 字符串；零值时为后端时间零值。 */
+  TestedAt: string
+  Digest: string
+  Bytes: number
+}
+
 /** 媒体探测结论（后端 `ProbeInfo`）。 */
 export interface AssetsProbeInfo {
   Container: string

@@ -1,6 +1,8 @@
 import type {
   AdminListPage,
   AdminRow,
+  AdminStorageProbe,
+  AdminStorageResourceStats,
   AnalyticsLogQuery,
   AnalyticsOverview,
 } from './types'
@@ -90,6 +92,12 @@ export interface AdminPorts {
   ): Promise<AdminWriteResult>
   listStorageResources(query?: AdminStorageResourceQuery): Promise<AdminListPage<AdminRow> | null>
   deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary>
+  /** 平台存储连接自检结论；后端故障由装配层归一为 null / 分类结果。 */
+  testStorageConnection(): Promise<AdminStorageProbe | null>
+  /** 读取存储容量与分布统计；未接通返回 null。 */
+  storageStats(): Promise<AdminStorageResourceStats | null>
+  /** 跨用户读取一个资源原始字节，供后台预览 / 下载；未接通返回 null。 */
+  readStorageResourceFile(id: string): Promise<Blob | null>
 
   // ── G 公告 / 资源 / 记忆 ────────────────────────────────────────────────
   listAnnouncements(): Promise<AdminListPage<AdminRow> | null>
