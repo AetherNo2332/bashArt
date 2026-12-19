@@ -51,7 +51,11 @@ export interface ConfigColumn {
  * 声明期动作意图：消费方按它查唯一策略表执行（不按 `key` 分发文案或控件）。
  * 联合类型随需扩展；未声明 intent 的存量动作在 UI 保持禁用。
  */
-export type AdminActionIntent = 'exportPaymentReconciliation'
+export type AdminActionIntent =
+  | 'exportPaymentReconciliation'
+  | 'exportPaymentOrders'
+  | 'exportPaymentRuns'
+  | 'exportPaymentItems'
 
 export interface ConfigAction {
   key: string

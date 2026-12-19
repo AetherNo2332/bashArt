@@ -69,6 +69,9 @@ const messages = {
 
   // ── Actions ─────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': 'Export reconciliation CSV',
+  'admin.action.exportOrders': 'Export orders CSV',
+  'admin.action.exportRuns': 'Export reconciliation runs CSV',
+  'admin.action.exportItems': 'Export reconciliation items CSV',
   'admin.action.adjustCredit': 'Adjust credits',
   'admin.action.import': 'Import',
   'admin.action.export': 'Export',

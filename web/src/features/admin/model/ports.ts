@@ -61,11 +61,25 @@ export interface AdminPorts {
   listAffiliateCommissions(): Promise<AdminListPage<AdminRow> | null>
   /** payment 对账批次列表（capabilities/payment 管理员读轴）。 */
   listPaymentReconciliations(): Promise<AdminListPage<AdminRow> | null>
+  /** payment 对账明细列表（按批次 runId；capabilities/payment 管理员读轴）。 */
+  listPaymentReconciliationItems(runId: string): Promise<AdminListPage<AdminRow> | null>
+  /** billing 账单订单列表（capabilities/billing 管理员读轴）。 */
+  listBillingOrders(): Promise<AdminListPage<AdminRow> | null>
   /**
    * 导出指定业务日（`YYYY-MM-DD`）的 payment 对账 CSV。未接通 / 分类化失败时
    * 返回 null（不伪造成功回执）；能力包端口失败抛分类错误，由装配层归一为 null。
    */
   exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob | null>
+  /** 导出订单 CSV（复用当前读筛选；未接通 / 失败返回 null，不伪造文件）。 */
+  exportPaymentOrdersCsv(signal?: AbortSignal): Promise<Blob | null>
+  /** 导出对账批次 CSV（复用当前读筛选；未接通 / 失败返回 null，不伪造文件）。 */
+  exportPaymentRunsCsv(signal?: AbortSignal): Promise<Blob | null>
+  /** 导出指定批次对账明细 CSV（runId 必填；未接通 / 失败返回 null，不伪造文件）。 */
+  exportPaymentItemsCsv(runId: string, signal?: AbortSignal): Promise<Blob | null>
+  /** 禁用兑换码批次（含其未兑换码；能力包写轴，分类化回执归一为 AdminWriteResult）。 */
+  disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult>
+  /** 禁用单条兑换码（能力包写轴，分类化回执归一为 AdminWriteResult）。 */
+  disableRedemptionCode(id: string, note?: string): Promise<AdminWriteResult>
 
   // ── D 技能 / 扩展（B-05/B-06）───────────────────────────────────────────
   listPlugins(): Promise<AdminListPage<AdminRow> | null>

@@ -77,7 +77,11 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
   return () => createElement(module.SettingsPage, { ports })
 })
 export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('affiliate', async (module) => {
-  const ports = module.createUnavailableAffiliatePorts()
+  const [runtime, { createAffiliateFeaturePorts }] = await Promise.all([
+    import('../adapters/affiliate-runtime'),
+    import('../adapters/affiliate-feature-ports'),
+  ])
+  const ports = createAffiliateFeaturePorts(runtime.appAffiliateAdapter)
   return () => createElement(module.ReferralPage, { ports })
 })
 

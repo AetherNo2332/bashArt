@@ -286,6 +286,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     columns: [COL_ORDER, COL_USER, COL_AMOUNT, COL_STATUS, COL_TIME],
     actions: [
       {
+        key: 'exportOrders',
+        labelKey: 'admin.action.exportOrders',
+        variant: 'outline',
+        intent: 'exportPaymentOrders',
+      },
+      {
         key: 'exportReconciliation',
         labelKey: 'admin.action.exportReconciliation',
         variant: 'outline',
@@ -304,6 +310,8 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.capability',
     port: 'listPaymentReconciliations',
     columns: [COL_DAY, COL_CHECKED, COL_MISMATCHED, COL_STATUS, COL_TIME],
+    // 债务：批次 / 明细 CSV 导出端口与适配器已就绪，但列表缺行选择 / 明细抽屉上下文，
+    // 按钮待抽屉与选择 UI 落地后启用；不在此造假导出链路。
   },
   {
     id: 'credit-operations',

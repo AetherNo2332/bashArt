@@ -67,6 +67,41 @@ export function useAdminAction(
     [],
   )
 
+  // 直接导出（无日期对话框）：订单 / 批次列表按当前筛选拉 CSV，非空 Blob 经设备下载，
+  // null / 异常落 Notice；在途请求随卸载或重复触发 abort。
+  const runDirectExport = useCallback(
+    async (loader: (signal: AbortSignal) => Promise<Blob | null>, filename: string) => {
+      abortRef.current?.abort()
+      abortRef.current = null
+      setNotice(null)
+      const controller = new AbortController()
+      abortRef.current = controller
+      let blob: Blob | null
+      try {
+        blob = await loader(controller.signal)
+      } catch {
+        if (controller.signal.aborted) return
+        if (abortRef.current === controller) abortRef.current = null
+        setNotice({ tone: 'danger', messageKey: 'admin.exportReconciliation.notice.failed' })
+        return
+      }
+      if (controller.signal.aborted) return
+      if (abortRef.current === controller) abortRef.current = null
+      if (blob === null) {
+        setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+        return
+      }
+      const url = device.download.createObjectUrl(blob)
+      try {
+        device.download.triggerDownload(url, filename)
+      } finally {
+        device.download.revokeObjectUrl(url)
+      }
+      setNotice({ tone: 'info', messageKey: 'admin.exportReconciliation.notice.done' })
+    },
+    [device],
+  )
+
   const openIntent = useCallback(
     (intent: AdminActionIntent) => {
       switch (intent) {
@@ -82,13 +117,26 @@ export function useAdminAction(
           })
           return
         }
+        case 'exportPaymentOrders': {
+          void runDirectExport((signal) => ports.exportPaymentOrdersCsv(signal), 'payment-orders.csv')
+          return
+        }
+        case 'exportPaymentRuns': {
+          void runDirectExport((signal) => ports.exportPaymentRunsCsv(signal), 'reconciliation-runs.csv')
+          return
+        }
+        case 'exportPaymentItems': {
+          // 明细导出需要选定批次 runId；页面级动作尚无行选择上下文，回退不可用提示。
+          setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+          return
+        }
         default: {
           const exhaustive: never = intent
           return exhaustive
         }
       }
     },
-    [now],
+    [now, ports, runDirectExport],
   )
 
   const triggerAction = useCallback(
@@ -178,6 +226,11 @@ export function useAdminAction(
     switch (dialog.intent) {
       case 'exportPaymentReconciliation':
         void confirmExportReconciliation(dialog.day)
+        return
+      // 直接导出轴不打开对话框，dialog 不会携带这些 intent；分支仅为穷尽联合类型。
+      case 'exportPaymentOrders':
+      case 'exportPaymentRuns':
+      case 'exportPaymentItems':
         return
       default: {
         const exhaustive: never = dialog.intent

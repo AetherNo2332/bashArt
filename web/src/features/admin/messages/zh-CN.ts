@@ -69,6 +69,9 @@ const messages = {
 
   // ── 动作 ────────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': '导出对账 CSV',
+  'admin.action.exportOrders': '导出订单 CSV',
+  'admin.action.exportRuns': '导出对账批次 CSV',
+  'admin.action.exportItems': '导出对账明细 CSV',
   'admin.action.adjustCredit': '人工调账',
   'admin.action.import': '导入',
   'admin.action.export': '导出',
