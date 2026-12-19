@@ -14,6 +14,7 @@ oauth_states identity
 verification_codes identity
 
 email_logs mail
+mail_config mail
 
 resources assets
 resource_deletion_jobs assets

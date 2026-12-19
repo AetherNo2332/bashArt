@@ -45,6 +45,7 @@ import (
 	"bashart/backend/capability/mail"
 	mailapi "bashart/backend/capability/mail/api"
 	mailstore "bashart/backend/capability/mail/store"
+	mailsurface "bashart/backend/capability/mail/surface/http"
 	"bashart/backend/capability/payment"
 	paymentapi "bashart/backend/capability/payment/api"
 	paymentstore "bashart/backend/capability/payment/store"
@@ -209,11 +210,14 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/settings", policyHandler)
 	out.Routes.Handle("/admin/settings/", policyHandler)
 
-	mailModule, err := wireMail(deps, dialect, now, newID, policyModule)
+	mailModule, mailHandler, err := wireMail(deps, dialect, now, newID, policyModule, authorizeAdmin)
 	if err != nil {
 		return nil, err
 	}
 	out.Mail = mailModule
+	out.Routes.Handle("/admin/settings/email", mailHandler)
+	out.Routes.Handle("/admin/settings/email/test", mailHandler)
+	out.Routes.Handle("/admin/email-logs", mailHandler)
 
 	binderSlot := &affiliateRegistrationBinder{}
 	identityModule, identityHandler, err := wireIdentity(deps, dialect, now, newID, policyModule, mailModule, binderSlot)
@@ -358,16 +362,16 @@ var (
 // transport and the policy-backed domain whitelist. The whitelist closure is
 // the only seam between mail and policysettings: mail asks, policy answers,
 // and neither imports the other.
-func wireMail(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module) (*mail.Module, error) {
+func wireMail(deps Slice1Deps, dialect string, now func() time.Time, newID func() (string, error), policy *policysettings.Module, authorize func(context.Context, *http.Request) (string, error)) (*mail.Module, *mailsurface.Handler, error) {
 	if policy == nil {
-		return nil, errclass.NewError(errclass.ClassInternal, "assembly.mail", "policy module is required for the email domain whitelist")
+		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.mail", "policy module is required for the email domain whitelist")
 	}
 	store, err := mailstore.New(mailstore.Deps{
 		DB:      mailstore.WrapSQL(deps.DB),
 		Dialect: mailstore.Dialect(dialect),
 	})
 	if err != nil {
-		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.store", "mail store wiring failed", err)
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.store", "mail store wiring failed", err)
 	}
 	module, err := mail.New(mailapi.Deps{
 		Store:  store,
@@ -380,9 +384,13 @@ func wireMail(deps Slice1Deps, dialect string, now func() time.Time, newID func(
 		NewID: newID,
 	})
 	if err != nil {
-		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail", "mail module wiring failed", err)
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail", "mail module wiring failed", err)
 	}
-	return module, nil
+	handler, err := mailsurface.New(mailsurface.Deps{Ports: module, Authorize: authorize})
+	if err != nil {
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.http", "mail http surface wiring failed", err)
+	}
+	return module, handler, nil
 }
 
 // wireIdentity adapts the identity store, the shared KV, the mail capability
