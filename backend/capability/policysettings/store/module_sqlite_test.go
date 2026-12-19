@@ -429,8 +429,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 5 {
-		t.Fatalf("inserted = %d, want 5", inserted)
+	if inserted != 6 {
+		t.Fatalf("inserted = %d, want 6", inserted)
 	}
 	want := map[string]string{
 		api.KeyAutoRefundEnabled:    `false`,
@@ -438,6 +438,7 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		api.KeyAllowUserS3:          `false`,
 		api.KeySMSEmailRegistration: `false`,
 		api.KeyWorkbenchEnabled:     `false`,
+		api.KeyWelcomeEnabled:       `false`,
 	}
 	if got := f.countRows(t); got != len(want) {
 		t.Fatalf("rows = %d, want %d", got, len(want))

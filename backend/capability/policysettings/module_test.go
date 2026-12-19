@@ -352,8 +352,8 @@ func TestSettings_CustomKeyDefinitionAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 5 {
-		t.Fatalf("seeded %d rows, want only the five built-in defaults (upload_limit already exists)", inserted)
+	if inserted != 6 {
+		t.Fatalf("seeded %d rows, want only the six built-in defaults (upload_limit already exists)", inserted)
 	}
 	if _, ok, _ := module.Get(ctx, "workbench.concurrency"); ok {
 		t.Fatal("custom key without a default was seeded")
@@ -407,8 +407,8 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 8 {
-		t.Fatalf("seeded %d rows, want the five built-in defaults plus three S2 defaults", inserted)
+	if inserted != 9 {
+		t.Fatalf("seeded %d rows, want the six built-in defaults plus three S2 defaults", inserted)
 	}
 	for _, key := range []string{api.KeyWorkbenchImageEnabled, api.KeyWorkbenchVideoEnabled} {
 		enabled, err := module.Feature(ctx, key)
@@ -850,8 +850,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 5 {
-		t.Fatalf("inserted = %d, want 5", inserted)
+	if inserted != 6 {
+		t.Fatalf("inserted = %d, want 6", inserted)
 	}
 	for key, want := range map[string]string{
 		api.KeyAutoRefundEnabled:    `false`,
@@ -859,6 +859,7 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		api.KeyAllowUserS3:          `false`,
 		api.KeySMSEmailRegistration: `false`,
 		api.KeyWorkbenchEnabled:     `false`,
+		api.KeyWelcomeEnabled:       `false`,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {

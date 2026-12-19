@@ -109,4 +109,35 @@ const (
 	// through Deps.Keys by the composition root, not built into the capability;
 	// the consumer fails closed when the row is absent or malformed.
 	KeyTaskMaxConcurrency = "task.max_concurrency"
+	// KeySiteAppearance holds the whole branded appearance package as one JSON
+	// object (brand identity, login media, SEO, footer and ICP). The public read
+	// axis projects only the safe public fields; no internal-only setting lives
+	// in this key.
+	KeySiteAppearance = "site_appearance"
+	// KeyWelcomeEnabled gates the public welcome page. Missing or malformed fails
+	// closed (disabled) on the public read axis.
+	KeyWelcomeEnabled = "welcome.enabled"
 )
+
+// PublicAppearance is the public-safe projection of the site_appearance value.
+// It carries only fields an anonymous visitor may read: brand identity, login
+// media references, SEO, footer and ICP. Administrative-only secrets and
+// internal toggles are never projected onto this DTO.
+type PublicAppearance struct {
+	BrandName       string `json:"brand_name,omitempty"`
+	BrandSlug       string `json:"brand_slug,omitempty"`
+	LoginTitle      string `json:"login_title,omitempty"`
+	LoginDescription string `json:"login_description,omitempty"`
+	LogoLight       string `json:"logo_light,omitempty"`
+	LogoDark        string `json:"logo_dark,omitempty"`
+	LoginVideo      string `json:"login_video,omitempty"`
+	LoginPoster     string `json:"login_poster,omitempty"`
+	LoginAutoplay   bool   `json:"login_autoplay"`
+	SeoTitle        string `json:"seo_title,omitempty"`
+	SeoDescription  string `json:"seo_description,omitempty"`
+	SeoKeywords     string `json:"seo_keywords,omitempty"`
+	FooterCopyright string `json:"footer_copyright,omitempty"`
+	IcpEnabled      bool   `json:"icp_enabled"`
+	IcpNumber       string `json:"icp_number,omitempty"`
+	PurchaseLink    string `json:"purchase_link,omitempty"`
+}
