@@ -254,6 +254,62 @@ func TestNewSMTPSender_FailsClosedOnIncompleteTransport(t *testing.T) {
 	}
 }
 
+// The env SMTP block only seeds mail_config while no row exists. Once an admin
+// row is persisted, a later startup with different env values must leave it
+// untouched: the persisted config is the runtime source of truth.
+func TestRun_EnvBootstrapDoesNotOverridePersistedAdminConfig(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "smtp-bootstrap-once.db")
+	first := baseServerEnv(dir, dsn)
+	first["BASHART_SMTP_HOST"] = "127.0.0.1"
+	first["BASHART_SMTP_PORT"] = "2525"
+	first["BASHART_SMTP_FROM"] = "noreply@example.com"
+	applyServerEnv(t, first)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("first run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	// Simulate an admin saving a different configuration after bootstrapping.
+	if _, err := db.Exec(`UPDATE mail_config SET host = 'admin-smtp.example.com', port = 465,
+		encryption = 'tls', revision = 7 WHERE id = 'single'`); err != nil {
+		db.Close()
+		t.Fatalf("simulate admin save: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close sqlite: %v", err)
+	}
+
+	second := baseServerEnv(dir, dsn)
+	second["BASHART_SMTP_HOST"] = "127.0.0.1"
+	second["BASHART_SMTP_PORT"] = "2526"
+	second["BASHART_SMTP_FROM"] = "other@example.com"
+	applyServerEnv(t, second)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("second run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+
+	db, err = sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("reopen sqlite: %v", err)
+	}
+	defer db.Close()
+	var host, encryption, fromEmail string
+	var port, revision int
+	if err := db.QueryRow(`SELECT host, port, encryption, from_email, revision FROM mail_config WHERE id = 'single'`).
+		Scan(&host, &port, &encryption, &fromEmail, &revision); err != nil {
+		t.Fatalf("read persisted mail_config: %v", err)
+	}
+	if host != "admin-smtp.example.com" || port != 465 || encryption != "tls" ||
+		fromEmail != "noreply@example.com" || revision != 7 {
+		t.Fatalf("env bootstrap overwrote the persisted admin config: host=%q port=%d encryption=%q from=%q revision=%d",
+			host, port, encryption, fromEmail, revision)
+	}
+}
+
 // A partial BASHART_SMTP_* block stops the process at configuration time, before
 // the database is opened or a listener exists: mail cannot be half-enabled.
 func TestRun_PartialSMTPConfigFailsBeforeWiring(t *testing.T) {
