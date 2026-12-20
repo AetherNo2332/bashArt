@@ -111,6 +111,9 @@ const messages = {
   'admin.action.exportOrders': '导出订单 CSV',
   'admin.action.exportRuns': '导出对账批次 CSV',
   'admin.action.exportItems': '导出对账明细 CSV',
+  'admin.action.runReconciliation': '执行手动对账',
+  'admin.action.queryOrder': '查单',
+  'admin.action.closeOrder': '关单',
   'admin.action.adjustCredit': '人工调账',
   'admin.action.import': '导入',
   'admin.action.export': '导出',
@@ -306,6 +309,31 @@ const messages = {
   'admin.exportReconciliation.notice.done': '对账 CSV 已开始下载。',
   'admin.exportReconciliation.notice.unavailable': '对账导出暂不可用，请核对后端接入状态。',
   'admin.exportReconciliation.notice.failed': '对账导出失败，请稍后重试。',
+
+  // ── 手动对账对话框 ──────────────────────────────────────────────────────
+  'admin.reconcile.title': '手动对账',
+  'admin.reconcile.description': '选择业务日（YYYY-MM-DD），向支付渠道查询当日结算并生成或覆盖对账批次；该操作写入对账记录，不会下载文件。',
+  'admin.reconcile.dayLabel': '业务日',
+  'admin.reconcile.dayPlaceholder': 'YYYY-MM-DD',
+  'admin.reconcile.confirm': '执行对账',
+  'admin.reconcile.submitting': '正在对账…',
+  'admin.reconcile.error.empty': '请选择业务日',
+  'admin.reconcile.error.invalid': '日期格式须为 YYYY-MM-DD 且为有效日期',
+  'admin.reconcile.notice.done': '手动对账完成（{day}）：核对 {checked} 笔，差异 {mismatched} 笔，明细 {items} 条。',
+  'admin.reconcile.notice.failed': '手动对账失败，请稍后重试。',
+
+  // ── 查单 / 关单二次确认弹窗 ──────────────────────────────────────────────
+  'admin.payment.orderLabel': '订单号',
+  'admin.payment.query.confirmTitle': '查询订单状态',
+  'admin.payment.query.confirmBody': '将向支付渠道查询该订单最新状态；若渠道回传已支付凭据，将按规则补记入账。',
+  'admin.payment.query.confirm': '确认查单',
+  'admin.payment.close.confirmTitle': '关闭未支付订单',
+  'admin.payment.close.confirmBody': '将先查询支付渠道：仅当渠道确认未支付或已关闭时才会本地关单并释放占用库存；渠道不可用时拒绝关单。此操作不可撤销。',
+  'admin.payment.close.confirm': '确认关单',
+  'admin.payment.submitting': '正在处理…',
+  'admin.payment.notice.queryDone': '查单完成：订单 {order} 当前状态 {status}，实付 {paid}。',
+  'admin.payment.notice.closeDone': '关单请求已处理：订单 {order} 当前状态 {status}。',
+  'admin.payment.notice.failed': '订单操作失败，请稍后重试。',
 
   // ── 配置对象：H 分析看板 ─────────────────────────────────────────────────
   'admin.config.overview.title': '运行总览',

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { ADMIN_CONFIGS } from './registry'
 import { GROUP_IDS } from './groups'
 import { allGroupsKnown, configById, configsByGroup, routeTemplatesUnique } from '../route'
+import type { GapId } from '../types'
 
 describe('admin 配置对象注册表', () => {
   test('路由模板全局唯一', () => {
@@ -28,7 +29,13 @@ describe('admin 配置对象注册表', () => {
     for (const config of ADMIN_CONFIGS) {
       expect(config.titleKey.startsWith('admin.config.')).toBe(true)
       expect(config.descriptionKey.startsWith('admin.config.')).toBe(true)
-      expect(config.gapLabelKey.startsWith('admin.gap.')).toBe(true)
+      // gap 与 gapLabelKey 成对声明：已接通对象不声明，真缺后端对象才携带缺口提示。
+      if (config.gap !== undefined) {
+        expect(config.gapLabelKey).toBeDefined()
+        expect(config.gapLabelKey?.startsWith('admin.gap.')).toBe(true)
+      } else {
+        expect(config.gapLabelKey).toBeUndefined()
+      }
     }
   })
 
@@ -68,6 +75,107 @@ describe('admin 配置对象注册表', () => {
     })
   })
 
+  test('payments 已接通：移除过时 B-06 缺口，声明查单 / 关单行内动作', () => {
+    const payments = configById('payments')
+    expect(payments?.gap).toBeUndefined()
+    expect(payments?.gapLabelKey).toBeUndefined()
+    expect(payments?.rowActions).toEqual([
+      { key: 'queryOrder', labelKey: 'admin.action.queryOrder', variant: 'outline', intent: 'queryPaymentOrder' },
+      { key: 'closeOrder', labelKey: 'admin.action.closeOrder', variant: 'danger', intent: 'closePaymentOrder' },
+    ])
+  })
+
+  test('payment-reconciliations 声明执行手动对账动作与 legacy 导出的区分 intent', () => {
+    const config = configById('payment-reconciliations')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.actions?.map((action) => action.key)).toEqual(['runReconciliation', 'exportRuns'])
+    expect(config?.actions?.map((action) => action.intent)).toEqual([
+      'runPaymentReconciliation',
+      'exportPaymentRuns',
+    ])
+  })
+
+  test('已接通配置对象不再声明过时缺口；真缺后端 / 断链对象保留 gap', () => {
+    const wired = [
+      'logs',
+      'users',
+      'user-groups',
+      'login-logs',
+      'email-logs',
+      'channels',
+      'models',
+      'payments',
+      'payment-reconciliations',
+      'credit-operations',
+      'redemption-codes',
+      'referral',
+      'appearance',
+      'drawing-engine',
+      'features',
+      'access',
+      'email',
+      'storage',
+      'storage-access',
+      'response-interception',
+      'announcements',
+      'banner-announcements',
+      'resources',
+    ]
+    for (const id of wired) {
+      const config = configById(id)
+      expect(config).toBeDefined()
+      expect(config?.gap).toBeUndefined()
+      expect(config?.gapLabelKey).toBeUndefined()
+    }
+
+    const missing: Array<[string, GapId, string]> = [
+      ['overview', 'B-06', 'admin.gap.B-06'],
+      ['feedbacks', 'B-06', 'admin.gap.B-06'],
+      ['plugins', 'B-05', 'admin.gap.B-05'],
+      ['workbench-tools', 'B-05', 'admin.gap.B-05'],
+      ['pose-library', 'B-06', 'admin.gap.B-06'],
+      ['skills', 'B-05', 'admin.gap.B-05'],
+      ['skill-edit', 'B-05', 'admin.gap.B-05'],
+      ['skill-curation', 'B-05', 'admin.gap.B-05'],
+      ['prompt-templates', 'B-05', 'admin.gap.B-05'],
+      ['ecommerce-agent', 'B-06', 'admin.gap.B-06'],
+      ['ecommerce-library', 'B-06', 'admin.gap.B-06'],
+      ['library-skills', 'B-06', 'admin.gap.B-06'],
+      ['library-categories', 'B-06', 'admin.gap.B-06'],
+      ['runtime-policy', 'capability', 'admin.gap.capability'],
+      ['agent', 'B-05', 'admin.gap.B-05'],
+      ['ark-private-assets', 'B-06', 'admin.gap.B-06'],
+      ['system-update', 'B-06', 'admin.gap.B-06'],
+      ['system-performance', 'B-06', 'admin.gap.B-06'],
+      ['agent-lessons', 'B-06', 'admin.gap.B-06'],
+    ]
+    for (const [id, gap, labelKey] of missing) {
+      const config = configById(id)
+      expect(config).toBeDefined()
+      expect(config?.gap).toBe(gap)
+      expect(config?.gapLabelKey).toBe(labelKey)
+    }
+  })
+
+  test('真缺后端的 9 个 disabled:true 动作保持不变', () => {
+    const disabled = ADMIN_CONFIGS.flatMap((config) =>
+      (config.actions ?? [])
+        .filter((action) => action.disabled === true)
+        .map((action) => `${config.id}:${action.key}`),
+    )
+    expect(disabled).toEqual([
+      'channels:export',
+      'skill-edit:save',
+      'skill-edit:delete',
+      'ecommerce-agent:save',
+      'agent:save',
+      'ark-private-assets:save',
+      'system-update:check',
+      'system-update:rollback',
+      'system-performance:clearCache',
+    ])
+  })
+
   test('access 表单用「使用验证码」总开关，不出现旧的 requireVerification 字段', () => {
     const access = configById('access')
     const fields = access?.fields ?? []
@@ -97,7 +205,7 @@ describe('admin 配置对象注册表', () => {
       'status',
       'time',
     ])
-    expect(config?.actions?.map((action) => action.key)).toEqual(['exportRuns'])
+    expect(config?.actions?.map((action) => action.key)).toEqual(['runReconciliation', 'exportRuns'])
     expect(config?.detail?.port).toBe('listPaymentReconciliationItems')
     expect(config?.detail?.rowIdKey).toBe('id')
   })

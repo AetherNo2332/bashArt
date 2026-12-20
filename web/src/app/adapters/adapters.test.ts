@@ -1749,6 +1749,18 @@ describe('payment → admin 端口翻译', () => {
       async listReconciliationItems() {
         return { Items: [], Total: 0, Page: 1, PageSize: 20 }
       },
+      async runReconciliation(day: string) {
+        if (listOrdersError) throw listOrdersError
+        return { Day: day, RunID: 'run-1', Checked: 1, Mismatched: 0, Items: [] }
+      },
+      async queryOrder(id: string) {
+        if (listOrdersError) throw listOrdersError
+        return { ...orderRow, ID: id }
+      },
+      async closeOrder(id: string) {
+        if (listOrdersError) throw listOrdersError
+        return { ...orderRow, ID: id, Status: 'closed' }
+      },
     }
   }
 
@@ -1778,12 +1790,12 @@ describe('payment → admin 端口翻译', () => {
     await expect(ports.listAffiliateCommissions()).resolves.toEqual(await fallback.listAffiliateCommissions())
   })
 
-  test('导出分类化失败归一为 null，不吞成假文件；读轴失败不伪造空页', async () => {
+  test('导出分类化失败保留分类错误，不吞成假文件；读轴失败不伪造空页', async () => {
     const fallback = createUnavailableAdminPorts()
     const classified = { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
     const ports = createPaymentAdminPorts(makePayment(new Blob(), classified), fallback)
 
-    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).resolves.toBeNull()
+    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).rejects.toMatchObject(classified)
     await expect(ports.listPayments()).rejects.toMatchObject(classified)
   })
 })

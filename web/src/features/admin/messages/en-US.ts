@@ -111,6 +111,9 @@ const messages = {
   'admin.action.exportOrders': 'Export orders CSV',
   'admin.action.exportRuns': 'Export reconciliation runs CSV',
   'admin.action.exportItems': 'Export reconciliation items CSV',
+  'admin.action.runReconciliation': 'Run reconciliation',
+  'admin.action.queryOrder': 'Query order',
+  'admin.action.closeOrder': 'Close order',
   'admin.action.adjustCredit': 'Adjust credits',
   'admin.action.import': 'Import',
   'admin.action.export': 'Export',
@@ -306,6 +309,31 @@ const messages = {
   'admin.exportReconciliation.notice.done': 'Reconciliation CSV download started.',
   'admin.exportReconciliation.notice.unavailable': 'Reconciliation export is unavailable; check the backend integration status.',
   'admin.exportReconciliation.notice.failed': 'Reconciliation export failed, please try again later.',
+
+  // ── Manual reconciliation dialog ────────────────────────────────────────
+  'admin.reconcile.title': 'Manual reconciliation',
+  'admin.reconcile.description': 'Choose the business day (YYYY-MM-DD) to query provider settlements and create or replace the reconciliation run. This writes a reconciliation record; it does not download a file.',
+  'admin.reconcile.dayLabel': 'Business day',
+  'admin.reconcile.dayPlaceholder': 'YYYY-MM-DD',
+  'admin.reconcile.confirm': 'Run reconciliation',
+  'admin.reconcile.submitting': 'Running reconciliation…',
+  'admin.reconcile.error.empty': 'Choose a business day',
+  'admin.reconcile.error.invalid': 'Date must be a valid YYYY-MM-DD',
+  'admin.reconcile.notice.done': 'Manual reconciliation finished ({day}): {checked} checked, {mismatched} mismatched, {items} items.',
+  'admin.reconcile.notice.failed': 'Manual reconciliation failed, please try again later.',
+
+  // ── Order query / close confirmation dialog ─────────────────────────────
+  'admin.payment.orderLabel': 'Order ID',
+  'admin.payment.query.confirmTitle': 'Query order status',
+  'admin.payment.query.confirmBody': 'The payment provider will be queried for this order. If paid evidence is returned, the order is credited under the normal rules.',
+  'admin.payment.query.confirm': 'Query order',
+  'admin.payment.close.confirmTitle': 'Close unpaid order',
+  'admin.payment.close.confirmBody': 'The provider is queried first: the order is closed locally and reserved stock released only after the provider confirms it is unpaid or closed. The close is refused when the provider is unavailable. This cannot be undone.',
+  'admin.payment.close.confirm': 'Close order',
+  'admin.payment.submitting': 'Processing…',
+  'admin.payment.notice.queryDone': 'Order queried: {order} is now {status}; paid {paid}.',
+  'admin.payment.notice.closeDone': 'Close request processed: {order} is now {status}.',
+  'admin.payment.notice.failed': 'Order action failed, please try again later.',
 
   // ── Config: H Analytics ─────────────────────────────────────────────────
   'admin.config.overview.title': 'Overview',

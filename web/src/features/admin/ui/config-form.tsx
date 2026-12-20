@@ -229,7 +229,10 @@ export function ConfigForm(props: {
       </div>
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
       {actionApi.notice ? (
-        <Notice tone={actionApi.notice.tone}>{t(actionApi.notice.messageKey)}</Notice>
+        <Notice tone={actionApi.notice.tone}>
+          {t(actionApi.notice.messageKey, actionApi.notice.params)}
+          {actionApi.notice.detail ? `: ${actionApi.notice.detail}` : ''}
+        </Notice>
       ) : null}
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       {actionApi.dialog?.intent === 'sendTestEmail' ? (

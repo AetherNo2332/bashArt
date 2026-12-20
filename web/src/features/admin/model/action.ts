@@ -67,3 +67,45 @@ export function validateTestRecipient(recipient: string): TestRecipientError | n
 export function actionDisabled(action: ConfigAction, unavailable: boolean): boolean {
   return unavailable || action.disabled === true || action.intent === undefined
 }
+
+/** 归一化后的分类化失败事实（供纯展示格式化，不参与业务分支）。 */
+export interface FailureSummary {
+  kind: string
+  message: string
+  status: number
+  code: string
+}
+
+/**
+ * 把端口抛出 / 返回的分类化失败归一为可判别摘要。
+ * 只读取 `kind` / `message` / `status` / `code` 字段，不按 message 字符串猜分类。
+ */
+export function failureOf(error: unknown): FailureSummary {
+  if (typeof error === 'object' && error !== null) {
+    const record = error as Record<string, unknown>
+    const kind =
+      typeof record.kind === 'string' && record.kind.trim().length > 0
+        ? record.kind.trim()
+        : error instanceof Error && error.name === 'AbortError'
+          ? 'aborted'
+          : 'unknown'
+    const message =
+      typeof record.message === 'string'
+        ? record.message
+        : error instanceof Error
+          ? error.message
+          : ''
+    const status = typeof record.status === 'number' ? record.status : 0
+    const code = typeof record.code === 'string' ? record.code : ''
+    return { kind, message, status, code }
+  }
+  if (typeof error === 'string') return { kind: 'unknown', message: error, status: 0, code: '' }
+  return { kind: 'unknown', message: '', status: 0, code: '' }
+}
+
+/** 失败摘要 → 展示用明细（`kind: message`；无 message 时只保留 kind）。 */
+export function formatFailure(failure: { kind: string; message?: string }): string {
+  const kind = failure.kind.trim().length > 0 ? failure.kind.trim() : 'unknown'
+  const message = (failure.message ?? '').trim()
+  return message.length > 0 ? `${kind}: ${message}` : kind
+}
