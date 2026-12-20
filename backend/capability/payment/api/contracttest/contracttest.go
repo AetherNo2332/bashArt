@@ -227,6 +227,65 @@ func (m *Memory) seedOrder(id, userID, productID, status string, createdAt time.
 	return order
 }
 
+// seedExportOrders stores count paid orders directly (bypassing stock) so the
+// export row cap can be exercised cheaply; createdAt increases by one
+// millisecond per row to keep the newest-first order deterministic.
+func (m *Memory) seedExportOrders(prefix string, count int, base time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("%s-%05d", prefix, i)
+		at := base.Add(time.Duration(i) * time.Millisecond)
+		m.orders[id] = api.PaymentOrder{
+			ID: id, UserID: "export-user", ProductID: "credits-100", Provider: "testpay",
+			ProviderOrderID: "prov-" + id, AmountCents: 100, Currency: "CNY", Status: "paid",
+			CreditedMicrocredits: *big.NewInt(1000000), CreatedAt: at, UpdatedAt: at,
+		}
+	}
+}
+
+// seedExportRuns stores count done run headers directly for the run export cap.
+func (m *Memory) seedExportRuns(prefix string, count int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := 0; i < count; i++ {
+		id := fmt.Sprintf("%s-%05d", prefix, i)
+		day := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, i).Format("2006-01-02")
+		m.runs[day] = api.ReconciliationRun{ID: id, Day: day, Status: "done", Checked: 1, CreatedAt: m.now}
+	}
+}
+
+// seedExportItems stores count item rows under one done run for the item export
+// cap. The run header is stored too, so the run gate passes.
+func (m *Memory) seedExportItems(runID string, count int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.runs["1999-01-01"] = api.ReconciliationRun{ID: runID, Day: "1999-01-01", Status: "done", Checked: int64(count), CreatedAt: m.now}
+	items := make([]api.ReconciliationItem, 0, count)
+	for i := 0; i < count; i++ {
+		items = append(items, api.ReconciliationItem{
+			ID: fmt.Sprintf("%s-%05d", runID, i), RunID: runID, PaymentOrderID: fmt.Sprintf("order-%05d", i),
+			Kind: "matched", Detail: "100 cents", CreatedAt: m.now.Add(time.Duration(i) * time.Millisecond),
+		})
+	}
+	m.runItems[runID] = items
+}
+
+// setRunStatus changes one stored run's status so the export's defensive
+// non-done branch can be exercised; the model itself only writes "done".
+func (m *Memory) setRunStatus(runID, status string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for day, run := range m.runs {
+		if run.ID == runID {
+			run.Status = status
+			m.runs[day] = run
+			return true
+		}
+	}
+	return false
+}
+
 // orderKey names one checkout by (user_id, idempotency_key).
 func orderKey(userID, idempotencyKey string) string { return userID + "\x00" + idempotencyKey }
 
@@ -411,23 +470,19 @@ func (m *Memory) MarkNotificationProcessed(_ context.Context, provider, eventID 
 
 // ---- administrator read queries (api.Payments query half) ----
 
-// ListOrders mirrors the store filters over the in-memory rows: exact status /
-// provider, literal keyword substring, time_field range and offset paging.
-func (m *Memory) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
-	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
-	if err != nil {
-		return api.OrderPage{}, err
-	}
+// matchingOrders mirrors the store filters over the in-memory rows: exact
+// status / provider, literal keyword substring, time_field range, newest first.
+func (m *Memory) matchingOrders(query api.OrderQuery) ([]api.PaymentOrder, error) {
 	field := query.TimeField
 	if field == "" {
 		field = "created"
 	}
 	if field != "created" && field != "paid" && field != "credited" {
-		return api.OrderPage{}, api.ErrInvalidRequest
+		return nil, api.ErrInvalidRequest
 	}
 	from, to, err := memoryDateRange(query.From, query.To)
 	if err != nil {
-		return api.OrderPage{}, err
+		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -472,6 +527,19 @@ func (m *Memory) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderP
 		}
 		return matched[i].CreatedAt.After(matched[j].CreatedAt)
 	})
+	return matched, nil
+}
+
+// ListOrders mirrors the store filters over the in-memory rows.
+func (m *Memory) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
+	if err != nil {
+		return api.OrderPage{}, err
+	}
+	matched, err := m.matchingOrders(query)
+	if err != nil {
+		return api.OrderPage{}, err
+	}
 	total := int64(len(matched))
 	start := (page - 1) * pageSize
 	if start > len(matched) {
@@ -484,15 +552,11 @@ func (m *Memory) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderP
 	return api.OrderPage{Orders: append([]api.PaymentOrder(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
 }
 
-// ListReconciliations lists the stored runs newest day first.
-func (m *Memory) ListReconciliations(_ context.Context, query api.ReconciliationQuery) (api.ReconciliationPage, error) {
-	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
-	if err != nil {
-		return api.ReconciliationPage{}, err
-	}
+// matchingReconciliations filters the stored runs newest day first.
+func (m *Memory) matchingReconciliations(query api.ReconciliationQuery) ([]api.ReconciliationRun, error) {
 	from, to, err := memoryDateRange(query.From, query.To)
 	if err != nil {
-		return api.ReconciliationPage{}, err
+		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -512,6 +576,19 @@ func (m *Memory) ListReconciliations(_ context.Context, query api.Reconciliation
 		}
 		return runs[i].Day > runs[j].Day
 	})
+	return runs, nil
+}
+
+// ListReconciliations lists the stored runs newest day first.
+func (m *Memory) ListReconciliations(_ context.Context, query api.ReconciliationQuery) (api.ReconciliationPage, error) {
+	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
+	if err != nil {
+		return api.ReconciliationPage{}, err
+	}
+	runs, err := m.matchingReconciliations(query)
+	if err != nil {
+		return api.ReconciliationPage{}, err
+	}
 	total := int64(len(runs))
 	start := (page - 1) * pageSize
 	if start > len(runs) {
@@ -524,15 +601,11 @@ func (m *Memory) ListReconciliations(_ context.Context, query api.Reconciliation
 	return api.ReconciliationPage{Runs: append([]api.ReconciliationRun(nil), runs[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
 }
 
-// ListReconciliationItems lists the item rows of one run with an exact kind
-// filter.
-func (m *Memory) ListReconciliationItems(_ context.Context, query api.ReconciliationItemQuery) (api.ReconciliationItemPage, error) {
-	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
-	if err != nil {
-		return api.ReconciliationItemPage{}, err
-	}
+// matchingItems filters the item rows of one run with an exact kind filter, in
+// the stored run order.
+func (m *Memory) matchingItems(query api.ReconciliationItemQuery) ([]api.ReconciliationItem, error) {
 	if strings.TrimSpace(query.RunID) == "" {
-		return api.ReconciliationItemPage{}, api.ErrInvalidRequest
+		return nil, api.ErrInvalidRequest
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -542,6 +615,26 @@ func (m *Memory) ListReconciliationItems(_ context.Context, query api.Reconcilia
 			continue
 		}
 		matched = append(matched, item)
+	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		if matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+			return matched[i].ID < matched[j].ID
+		}
+		return matched[i].CreatedAt.Before(matched[j].CreatedAt)
+	})
+	return matched, nil
+}
+
+// ListReconciliationItems lists the item rows of one run with an exact kind
+// filter.
+func (m *Memory) ListReconciliationItems(_ context.Context, query api.ReconciliationItemQuery) (api.ReconciliationItemPage, error) {
+	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
+	if err != nil {
+		return api.ReconciliationItemPage{}, err
+	}
+	matched, err := m.matchingItems(query)
+	if err != nil {
+		return api.ReconciliationItemPage{}, err
 	}
 	total := int64(len(matched))
 	start := (page - 1) * pageSize
@@ -555,22 +648,62 @@ func (m *Memory) ListReconciliationItems(_ context.Context, query api.Reconcilia
 	return api.ReconciliationItemPage{Items: append([]api.ReconciliationItem(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
 }
 
-// ExportOrders mirrors ListOrders for the unbounded export axis.
-func (m *Memory) ExportOrders(ctx context.Context, query api.OrderQuery) ([]api.PaymentOrder, error) {
-	page, err := m.ListOrders(ctx, api.OrderQuery{Status: query.Status, Provider: query.Provider, Keyword: query.Keyword, TimeField: query.TimeField, From: query.From, To: query.To, Page: 1, PageSize: api.MaxPageSize})
-	return page.Orders, err
+// FindReconciliationRun resolves one run header by identity; a missing id is
+// the zero ReconciliationRun.
+func (m *Memory) FindReconciliationRun(_ context.Context, runID string) (api.ReconciliationRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, run := range m.runs {
+		if run.ID == runID {
+			return run, nil
+		}
+	}
+	return api.ReconciliationRun{}, nil
 }
 
-// ExportReconciliations mirrors ListReconciliations for the unbounded export axis.
-func (m *Memory) ExportReconciliations(ctx context.Context, query api.ReconciliationQuery) ([]api.ReconciliationRun, error) {
-	page, err := m.ListReconciliations(ctx, api.ReconciliationQuery{Status: query.Status, From: query.From, To: query.To, Page: 1, PageSize: api.MaxPageSize})
-	return page.Runs, err
+// exportMemoryLimit bounds an in-memory export query like the store's LIMIT.
+func exportMemoryLimit(limit int) int {
+	if limit <= 0 {
+		return api.MaxExportRows + 1
+	}
+	return limit
 }
 
-// ExportItems mirrors ListReconciliationItems for the unbounded export axis.
-func (m *Memory) ExportItems(ctx context.Context, query api.ReconciliationItemQuery) ([]api.ReconciliationItem, error) {
-	page, err := m.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: query.RunID, Result: query.Result, Page: 1, PageSize: api.MaxPageSize})
-	return page.Items, err
+// ExportOrders mirrors the export read: the same filters as the list, no
+// pagination and at most limit rows.
+func (m *Memory) ExportOrders(_ context.Context, query api.OrderQuery, limit int) ([]api.PaymentOrder, error) {
+	matched, err := m.matchingOrders(query)
+	if err != nil {
+		return nil, err
+	}
+	if limit = exportMemoryLimit(limit); len(matched) > limit {
+		matched = matched[:limit]
+	}
+	return matched, nil
+}
+
+// ExportReconciliations mirrors the export read for the run list.
+func (m *Memory) ExportReconciliations(_ context.Context, query api.ReconciliationQuery, limit int) ([]api.ReconciliationRun, error) {
+	matched, err := m.matchingReconciliations(query)
+	if err != nil {
+		return nil, err
+	}
+	if limit = exportMemoryLimit(limit); len(matched) > limit {
+		matched = matched[:limit]
+	}
+	return matched, nil
+}
+
+// ExportReconciliationItems mirrors the export read for the item rows.
+func (m *Memory) ExportReconciliationItems(_ context.Context, query api.ReconciliationItemQuery, limit int) ([]api.ReconciliationItem, error) {
+	matched, err := m.matchingItems(query)
+	if err != nil {
+		return nil, err
+	}
+	if limit = exportMemoryLimit(limit); len(matched) > limit {
+		matched = matched[:limit]
+	}
+	return matched, nil
 }
 
 func memoryPagination(page, pageSize int) (int, int, error) {
@@ -753,11 +886,12 @@ func (m *Memory) RecordCommission(_ context.Context, request api.CommissionReque
 
 // bundle is one wired implementation over one fake.
 type bundle struct {
-	fake  *Memory
-	pay   api.Pay
-	main  api.Maintenance
-	admin api.AdminRead
-	write api.AdminWrite
+	fake   *Memory
+	pay    api.Pay
+	main   api.Maintenance
+	admin  api.AdminRead
+	write  api.AdminWrite
+	export api.AdminExport
 }
 
 // Run exercises every contract with one positive and one decisive negative case.
@@ -788,7 +922,11 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.AdminWrite", built)
 		}
-		return &bundle{fake: fake, pay: pay, main: main, admin: admin, write: write}
+		export, ok := asAny.(api.AdminExport)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminExport", built)
+		}
+		return &bundle{fake: fake, pay: pay, main: main, admin: admin, write: write, export: export}
 	}
 	ctx := context.Background()
 
@@ -938,14 +1076,15 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			t.Fatalf("items = %q", joined)
 		}
 
-		// The CSV export carries the header and the classified rows; no formula
-		// leading character survives the CSV field sanitizer.
+		// The CSV export carries the UTF-8 BOM, the header and the classified
+		// rows with CRLF line endings; no formula leading character survives the
+		// CSV field sanitizer.
 		csv, err := b.pay.ExportCSV(ctx, "2026-12-17")
 		if err != nil {
 			t.Fatalf("export csv: %v", err)
 		}
 		text := string(csv)
-		if !strings.HasPrefix(text, "day,kind,payment_order_id,detail\n") {
+		if !strings.HasPrefix(text, "\ufeffday,kind,payment_order_id,detail\r\n") {
 			t.Fatalf("csv header = %q", text)
 		}
 		if strings.Contains(text, "=HYPERLINK") {
@@ -1253,6 +1392,166 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		}
 		if stock := b.fake.products["credits-100"].Stock; stock != stockBefore {
 			t.Fatalf("stock = %d, want %d", stock, stockBefore)
+		}
+	})
+
+	t.Run("admin_reconciliation_rerun_replaces_the_day_run_once", func(t *testing.T) {
+		b := setup(t)
+		b.fake.gateway.settlements = []api.PaymentOrder{
+			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
+		}
+		first, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		if err != nil {
+			t.Fatalf("first reconcile: %v", err)
+		}
+		second, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		if err != nil {
+			t.Fatalf("second reconcile: %v", err)
+		}
+		if first.RunID == second.RunID {
+			t.Fatalf("re-run reused run id %q", first.RunID)
+		}
+		// Same-day re-runs overwrite the day's batch: still one stored run, now the
+		// second one, with one audit entry per successful run.
+		runs, err := b.admin.ListReconciliations(ctx, api.ReconciliationQuery{})
+		if err != nil || runs.Total != 1 || runs.Runs[0].ID != second.RunID {
+			t.Fatalf("runs after re-run = %+v, err %v; want one run %q", runs, err, second.RunID)
+		}
+		items, err := b.admin.ListReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: second.RunID})
+		if err != nil || items.Total != 1 {
+			t.Fatalf("items after re-run = %+v, err %v; want one item under the new run", items, err)
+		}
+		if b.fake.audit.count() != 2 {
+			t.Fatalf("audit entries = %d, want one per successful run", b.fake.audit.count())
+		}
+	})
+
+	t.Run("admin_exports_render_bom_crlf_sanitized_and_empty_csv", func(t *testing.T) {
+		b := setup(t)
+		b.fake.seedOrder("=cmd", "+1", "@mail", "paid", b.fake.now)
+		b.fake.seedOrder("-order", "u2", "credits-100", "pending", b.fake.now.Add(-time.Hour))
+
+		// Page and page_size are ignored by the export: an out-of-range pair
+		// neither fails nor limits the rows.
+		out, err := b.export.ExportOrdersCSV(ctx, api.OrderQuery{Page: -7, PageSize: 99999})
+		if err != nil {
+			t.Fatalf("export orders: %v", err)
+		}
+		text := string(out)
+		const orderHeader = "\ufeffid,user_id,product_id,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
+		if !strings.HasPrefix(text, orderHeader) {
+			t.Fatalf("orders csv header = %q", text)
+		}
+		for _, want := range []string{"'=cmd", "'+1", "'@mail", "'-order"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("sanitized field %q missing in orders csv: %q", want, text)
+			}
+		}
+		if strings.Contains(strings.ReplaceAll(text, "\r\n", ""), "\n") {
+			t.Fatalf("orders csv carries a bare LF instead of CRLF: %q", text)
+		}
+		paid, err := b.export.ExportOrdersCSV(ctx, api.OrderQuery{Status: "paid"})
+		if err != nil {
+			t.Fatalf("export paid orders: %v", err)
+		}
+		if rows := strings.Count(string(paid), "\r\n"); rows != 2 {
+			t.Fatalf("paid export lines = %d, want header + one row (csv=%q)", rows, paid)
+		}
+
+		// Empty result sets still return the header document, never an error.
+		empty := setup(t)
+		emptyOrders, err := empty.export.ExportOrdersCSV(ctx, api.OrderQuery{})
+		if err != nil || string(emptyOrders) != orderHeader {
+			t.Fatalf("empty orders csv = %q, err %v", emptyOrders, err)
+		}
+		emptyRuns, err := empty.export.ExportReconciliationsCSV(ctx, api.ReconciliationQuery{})
+		if err != nil || string(emptyRuns) != "\ufeffid,day,status,checked,mismatched,created_at\r\n" {
+			t.Fatalf("empty runs csv = %q, err %v", emptyRuns, err)
+		}
+		report, err := empty.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		if err != nil {
+			t.Fatalf("empty run reconcile: %v", err)
+		}
+		emptyItems, err := empty.export.ExportReconciliationItemsCSV(ctx, api.ReconciliationItemQuery{RunID: report.RunID})
+		if err != nil || string(emptyItems) != "\ufeffid,run_id,payment_order_id,kind,detail,created_at\r\n" {
+			t.Fatalf("empty items csv = %q, err %v", emptyItems, err)
+		}
+	})
+
+	t.Run("admin_item_export_checks_run_state_and_honors_the_kind_filter", func(t *testing.T) {
+		b := setup(t)
+		b.fake.seedProduct("credits-100", 10, true, 1000000)
+		order := b.fake.seedOrder("order-1", "u1", "credits-100", "paid", b.fake.now)
+		b.fake.gateway.settlements = []api.PaymentOrder{
+			{Provider: "testpay", ProviderOrderID: order.ProviderOrderID, AmountCents: 100, Currency: "CNY", TradeNo: "", Status: "paid"},
+			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
+		}
+		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		if err != nil {
+			t.Fatalf("admin reconcile: %v", err)
+		}
+
+		// Runs export honors the status and day filters.
+		runs, err := b.export.ExportReconciliationsCSV(ctx, api.ReconciliationQuery{Status: "done", From: "2026-12-17", To: "2026-12-17"})
+		if err != nil {
+			t.Fatalf("export runs: %v", err)
+		}
+		if !strings.Contains(string(runs), report.RunID) || !strings.Contains(string(runs), ",done,2,1,") {
+			t.Fatalf("runs csv = %q, want the stored run row", runs)
+		}
+		if _, err := b.export.ExportReconciliationsCSV(ctx, api.ReconciliationQuery{From: "2026/12/17"}); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("bad run date err = %v, want ErrInvalidRequest", err)
+		}
+
+		// The item export honors the exact kind filter and includes the header.
+		all, err := b.export.ExportReconciliationItemsCSV(ctx, api.ReconciliationItemQuery{RunID: report.RunID})
+		if err != nil {
+			t.Fatalf("export all items: %v", err)
+		}
+		if !strings.HasPrefix(string(all), "\ufeffid,run_id,payment_order_id,kind,detail,created_at\r\n") {
+			t.Fatalf("items csv header = %q", all)
+		}
+		if !strings.Contains(string(all), ",matched,") || !strings.Contains(string(all), ",missing_order,") {
+			t.Fatalf("all items csv = %q, want matched and missing_order", all)
+		}
+		filtered, err := b.export.ExportReconciliationItemsCSV(ctx, api.ReconciliationItemQuery{RunID: report.RunID, Result: "missing_order"})
+		if err != nil {
+			t.Fatalf("export filtered items: %v", err)
+		}
+		if !strings.Contains(string(filtered), ",missing_order,") || strings.Contains(string(filtered), ",matched,") {
+			t.Fatalf("filtered items csv = %q, want only missing_order rows", filtered)
+		}
+
+		// Defensive run gates: an unknown run is not found, a run not in the done
+		// state is a conflict, and neither renders an item row.
+		if _, err := b.export.ExportReconciliationItemsCSV(ctx, api.ReconciliationItemQuery{RunID: "missing-run"}); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("missing run export err = %v, want ErrNotFound", err)
+		}
+		if !b.fake.setRunStatus(report.RunID, "running") {
+			t.Fatal("could not mark the run running")
+		}
+		if _, err := b.export.ExportReconciliationItemsCSV(ctx, api.ReconciliationItemQuery{RunID: report.RunID}); !errors.Is(err, api.ErrIllegalTransition) {
+			t.Fatalf("non-done run export err = %v, want ErrIllegalTransition", err)
+		}
+		b.fake.setRunStatus(report.RunID, "done")
+		if _, err := b.export.ExportReconciliationItemsCSV(ctx, api.ReconciliationItemQuery{RunID: report.RunID}); err != nil {
+			t.Fatalf("done run export after restore: %v", err)
+		}
+	})
+
+	t.Run("admin_exports_refuse_more_than_the_shared_row_cap", func(t *testing.T) {
+		b := setup(t)
+		b.fake.seedExportOrders("cap-order", api.MaxExportRows+1, b.fake.now)
+		if out, err := b.export.ExportOrdersCSV(ctx, api.OrderQuery{}); !errors.Is(err, api.ErrLimitExceeded) || out != nil {
+			t.Fatalf("over-cap orders export = %q, err %v, want nil + ErrLimitExceeded", out, err)
+		}
+		b.fake.seedExportRuns("cap-run", api.MaxExportRows+1)
+		if out, err := b.export.ExportReconciliationsCSV(ctx, api.ReconciliationQuery{}); !errors.Is(err, api.ErrLimitExceeded) || out != nil {
+			t.Fatalf("over-cap runs export = %q, err %v, want nil + ErrLimitExceeded", out, err)
+		}
+		b.fake.seedExportItems("cap-item-run", api.MaxExportRows+1)
+		if out, err := b.export.ExportReconciliationItemsCSV(ctx, api.ReconciliationItemQuery{RunID: "cap-item-run"}); !errors.Is(err, api.ErrLimitExceeded) || out != nil {
+			t.Fatalf("over-cap items export = %q, err %v, want nil + ErrLimitExceeded", out, err)
 		}
 	})
 

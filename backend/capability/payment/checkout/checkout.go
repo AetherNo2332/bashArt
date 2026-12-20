@@ -14,7 +14,6 @@ import (
 
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/capability/payment/checkout/internal"
-	"bashart/backend/foundation/httpx"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
@@ -719,26 +718,6 @@ func (t *T) close(ctx context.Context, order api.PaymentOrder, then func(tx.Tx) 
 		return api.PaymentOrder{}, internal.StoreError(err)
 	}
 	return stored, nil
-}
-
-// RenderCSV renders the reconciliation rows of one report as CSV: every field
-// is sanitized so a spreadsheet cannot evaluate it as a formula.
-func (t *T) RenderCSV(report api.ReconcileReport) []byte {
-	rows := make([][]string, 0, len(report.Items)+1)
-	rows = append(rows, []string{"day", "kind", "payment_order_id", "detail"})
-	for _, item := range report.Items {
-		parts := strings.SplitN(item, "|", 3)
-		row := []string{report.Day, "", "", ""}
-		for i := 0; i < len(parts) && i < 3; i++ {
-			row[i+1] = parts[i]
-		}
-		rows = append(rows, row)
-	}
-	body, err := httpx.RenderCSV(rows, 0)
-	if err != nil {
-		return nil
-	}
-	return body
 }
 
 // notifyRetryBatch is the default number of due notifications one retry sweep
