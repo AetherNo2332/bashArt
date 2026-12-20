@@ -57,6 +57,8 @@ export function NodePanelSettingsPopover(props: {
         `[data-radix-popper-content-wrapper]`，所以在浮层里点 Select/Dropdown 这类嵌套
         Radix 浮层不会触发面板 outside dismiss；Popover 自己非模态、点外面/Escape 关。
       */}
+      {/* 标题对齐老 image-settings-panel：`mb-3 text-base font-semibold`（文本不走字段名）。 */}
+      <div className="mb-3 text-heading font-semibold">{t(PARAMS_LABEL_KEY)}</div>
       <NodeFieldForm
         nodeId={props.nodeId}
         nodeType={props.nodeType}

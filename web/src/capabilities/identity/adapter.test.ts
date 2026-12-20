@@ -38,6 +38,7 @@ const PUBLIC_SETTINGS_WIRE = {
   require_verification_on_register: true,
   email_recovery_enabled: true,
   login_methods: ['password', 'email', 'sms', 'dual'],
+  login_mode: 'modal',
   agreement_title: '协议标题',
   agreement_content: '协议正文',
   oidc_providers: [
@@ -241,6 +242,7 @@ describe('capabilities/identity adapter', () => {
       requireVerificationOnRegister: true,
       emailRecoveryEnabled: true,
       loginMethods: ['password', 'email', 'sms', 'dual'],
+      loginMode: 'modal',
       agreementTitle: '协议标题',
       agreementContent: '协议正文',
       oidcProviders: [
@@ -272,6 +274,23 @@ describe('capabilities/identity adapter', () => {
       jsonResponse(200, { ...PUBLIC_SETTINGS_WIRE, login_methods: undefined }),
     )
     expect((await makeAdapter(missing.fetchImpl).getPublicSettings()).loginMethods).toEqual(['password'])
+  })
+
+  test('getPublicSettings 白名单校验 login_mode：page 透传，缺失 / 非法值回落 modal', async () => {
+    const page = fakeFetch(() => jsonResponse(200, { ...PUBLIC_SETTINGS_WIRE, login_mode: 'page' }))
+    expect((await makeAdapter(page.fetchImpl).getPublicSettings()).loginMode).toBe('page')
+
+    const missing = fakeFetch(() =>
+      jsonResponse(200, { ...PUBLIC_SETTINGS_WIRE, login_mode: undefined }),
+    )
+    expect((await makeAdapter(missing.fetchImpl).getPublicSettings()).loginMode).toBe('modal')
+
+    for (const invalid of ['desktop', 'popup', 42, '', null, true]) {
+      const bad = fakeFetch(() =>
+        jsonResponse(200, { ...PUBLIC_SETTINGS_WIRE, login_mode: invalid }),
+      )
+      expect((await makeAdapter(bad.fetchImpl).getPublicSettings()).loginMode).toBe('modal')
+    }
   })
 
   test('getPublicSettings 网络失败 / abort / HTTP 503 分类为 network / aborted / unavailable', async () => {

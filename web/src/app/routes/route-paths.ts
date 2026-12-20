@@ -41,6 +41,7 @@ const EXACT: Readonly<Record<string, FeatureKey>> = {
   '/ecommerce': 'ecommerce',
   '/admin': 'admin',
   '/login': 'auth',
+  '/auth/callback': 'auth',
   '/register': 'auth',
   '/forgot-password': 'auth',
 }

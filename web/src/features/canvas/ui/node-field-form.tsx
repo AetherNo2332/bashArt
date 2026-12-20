@@ -6,19 +6,22 @@ import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
 import type { FieldDeclaration } from '../model/field-declarations'
+import { clampGenerationCount, GENERATION_COUNT_MAX } from '../model/generation-count'
 import { fieldLabelKey } from '../model/panel-fields'
 import { descriptorFor } from '../model/registry'
 import { selectFieldValue } from '../model/selectors'
 import { useCanvasStore } from '../model/store'
 import type { FieldValue, NodeType } from '../model/types'
+import { CountStepper } from './count-stepper'
 import { NodePanelMarkdownEditor } from './node-panel-markdown-editor'
+import { RatioPicker } from './ratio-picker'
 
 /**
  * 按字段声明生成的表单。
  *
  * 三件事全部来自声明，本文件不做任何字段名判断：
  * - **渲染哪些字段**：调用方按分区从 `panelFieldsForSection` 取（可写 + `control !== 'none'`）；
- * - **用什么控件**：`field.control`（`text` / `longtext` / `number` / `select` / `switch`）；
+ * - **用什么控件**：`field.control`（`text` / `longtext` / `number` / `select` / `ratio` / `stepper` / `switch`）；
  * - **标签文案**：约定 `canvas.field.<key>`（`i18n:gen` 对照声明校验，缺则红）。
  *
  * 控件一律取 `shared/ui` 通用件（number→InputNumber、select→Select、switch→Switch，
@@ -75,6 +78,10 @@ function FieldControl(props: FieldProps) {
       return <NumberField {...props} />
     case 'select':
       return <SelectField {...props} />
+    case 'ratio':
+      return <RatioField {...props} />
+    case 'stepper':
+      return <StepperField {...props} />
     case 'switch':
       return <SwitchField {...props} />
     case 'none':
@@ -245,6 +252,51 @@ function SelectField(props: FieldProps) {
         options={options.map((option) => ({ value: option, label: option }))}
         placeholder={t(fieldLabelKey(field))}
         className="w-full"
+      />
+    </div>
+  )
+}
+
+/**
+ * 比例选择：候选仍是声明里的静态枚举 `field.values`，外观换成等比矩形图标网格（老 ImageSizePicker）。
+ * 选中即提交（与 select 同一条即时写路径，不走草稿）。
+ */
+function RatioField(props: FieldProps) {
+  const { nodeId, field, onCommitField } = props
+  const t = useT()
+  const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
+  const selected = typeof value === 'string' && value.length > 0 ? value : undefined
+
+  return (
+    <div className="block">
+      <FieldLabel field={field} />
+      <RatioPicker
+        value={selected}
+        options={field.values ?? []}
+        ariaLabel={t(fieldLabelKey(field))}
+        onValueChange={(next) => onCommitField(nodeId, field.key, next)}
+      />
+    </div>
+  )
+}
+
+/**
+ * 计数字段：快捷胶囊 + 自定义步进输入（老生成张数选择器），点击即提交。
+ * 原值可能是字符串（历史草稿）或空，统一收敛到 1..GENERATION_COUNT_MAX。
+ */
+function StepperField(props: FieldProps) {
+  const { nodeId, field, onCommitField } = props
+  const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
+  const parsed = typeof value === 'number' || typeof value === 'string' ? Number(value) : Number.NaN
+  const current = clampGenerationCount(parsed, GENERATION_COUNT_MAX)
+
+  return (
+    <div className="block">
+      <FieldLabel field={field} />
+      <CountStepper
+        value={current}
+        max={GENERATION_COUNT_MAX}
+        onValueChange={(next) => onCommitField(nodeId, field.key, next)}
       />
     </div>
   )

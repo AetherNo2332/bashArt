@@ -193,6 +193,7 @@ func configWire(config api.AdminConfig) map[string]any {
 		"from_name":  config.FromName,
 		"has_password": config.HasPassword,
 		"updated_by": config.UpdatedBy,
+		"revision":   config.Revision,
 		"created_at": config.CreatedAt.UTC().Format(time.RFC3339Nano),
 		"updated_at": config.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}

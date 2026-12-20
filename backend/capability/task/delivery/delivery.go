@@ -48,7 +48,7 @@ var (
 // Router is the single result-sink registry of capability/task. Its zero value
 // is ready to use and remains visible through delivery.T after construction:
 // assembly injects the same *Router into task.New and later calls Register for
-// Workbench/Critique/Drama/Agent consumers. Register and Deliver are safe for
+// Workbench/Canvas/Drama/Agent consumers. Register and Deliver are safe for
 // concurrent use; Deliver copies the sink under the read lock and invokes it
 // after releasing the lock, so a slow consumer cannot block registrations.
 type Router struct {

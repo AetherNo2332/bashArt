@@ -22,24 +22,31 @@ type WelcomeReader interface {
 	WelcomeEnabled(ctx context.Context) (bool, error)
 }
 
+// DrawingEngineReader reports the default canvas editor engine.
+type DrawingEngineReader interface {
+	DrawingEngine(ctx context.Context) (string, error)
+}
+
 // PublicDeps is the public surface's complete dependency statement.
 type PublicDeps struct {
-	Appearance AppearanceReader
-	Welcome    WelcomeReader
+	Appearance     AppearanceReader
+	Welcome        WelcomeReader
+	DrawingEngine  DrawingEngineReader
 }
 
 // PublicHandler serves the anonymous public routes.
 type PublicHandler struct {
-	appearance AppearanceReader
-	welcome    WelcomeReader
+	appearance    AppearanceReader
+	welcome       WelcomeReader
+	drawingEngine DrawingEngineReader
 }
 
 // NewPublic validates the ports.
 func NewPublic(deps PublicDeps) (*PublicHandler, error) {
-	if deps.Appearance == nil || deps.Welcome == nil {
-		return nil, errors.New("policysettings/http: PublicDeps.Appearance and PublicDeps.Welcome are required")
+	if deps.Appearance == nil || deps.Welcome == nil || deps.DrawingEngine == nil {
+		return nil, errors.New("policysettings/http: PublicDeps.Appearance, Welcome and DrawingEngine are required")
 	}
-	return &PublicHandler{appearance: deps.Appearance, welcome: deps.Welcome}, nil
+	return &PublicHandler{appearance: deps.Appearance, welcome: deps.Welcome, drawingEngine: deps.DrawingEngine}, nil
 }
 
 // ServeHTTP routes the public verbs and paths.
@@ -54,6 +61,8 @@ func (h *PublicHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.readAppearance(w, r)
 	case "/public/welcome":
 		h.readWelcome(w, r)
+	case "/public/drawing-engine":
+		h.readDrawingEngine(w, r)
 	default:
 		writeError(w, http.StatusNotFound, "policysettings.route", "unknown public setting route")
 	}
@@ -75,4 +84,13 @@ func (h *PublicHandler) readWelcome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"welcome_enabled": enabled})
+}
+
+func (h *PublicHandler) readDrawingEngine(w http.ResponseWriter, r *http.Request) {
+	engine, err := h.drawingEngine.DrawingEngine(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"default_engine": engine})
 }

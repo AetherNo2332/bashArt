@@ -29,6 +29,8 @@ export interface MailConfig {
   fromName: string
   hasPassword: boolean
   updatedBy: string
+  /** 服务端持久化版本：首次保存为 1，每次更新递增；用于写回执真实回读。 */
+  revision: number
   createdAt: string
   updatedAt: string
 }

@@ -55,6 +55,12 @@ type memoryBackend struct {
 	listByUserErr   error
 	issueSessionErr error
 	byIDErr         error
+	// policy is the registration policy the backend answers to the injected
+	// PolicySource. The zero value is the same relaxed default policysettings
+	// seeds (email and verification optional); tests that pin stricter admission
+	// set it explicitly.
+	policy    api.RegistrationPolicy
+	policyErr error
 	auditEntries    []auditmodel.Entry
 }
 
@@ -172,9 +178,15 @@ func (m *memoryBackend) HasAdmin(_ context.Context) (bool, error) {
 	return m.adminCount() > 0, nil
 }
 
-// RegistrationPolicy is the test policy source: zero policy facts.
+// RegistrationPolicy is the test policy source: the zero value matches the
+// relaxed policysettings seed defaults; tests can set policy or policyErr.
 func (m *memoryBackend) RegistrationPolicy(_ context.Context) (api.RegistrationPolicy, error) {
-	return api.RegistrationPolicy{}, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.policyErr != nil {
+		return api.RegistrationPolicy{}, m.policyErr
+	}
+	return m.policy, nil
 }
 
 // Append records one audit/identity event in memory.

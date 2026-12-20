@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
+import type { QueryClient } from '@tanstack/react-query'
 import { Window } from 'happy-dom'
-import type { IdentityProfile } from '@/capabilities/identity'
+import type { IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
 import type { ProfileLoader } from '../providers/identity-session'
+import { IDENTITY_PUBLIC_SETTINGS_QUERY_KEY } from './route-guards'
 
 /**
  * Route-level admin gate: only a profile whose role is admin may stay on /admin;
@@ -35,6 +37,40 @@ function profile(role: string): IdentityProfile {
   }
 }
 
+/** 最小公开配置 DTO：守卫只消费 `loginMode`，其余字段给合规缺省值。 */
+function settingsDTO(loginMode: 'modal' | 'page'): PublicAuthSettings {
+  return {
+    available: true,
+    firstUser: false,
+    allowRegister: true,
+    requireEmailOnRegister: false,
+    requireVerificationOnRegister: false,
+    emailRecoveryEnabled: false,
+    loginMethods: ['password'],
+    loginMode,
+    agreementTitle: '',
+    agreementContent: '',
+    oidcProviders: [],
+    linuxDoEnabled: false,
+  }
+}
+
+/**
+ * 预种公开配置查询：`modal` / `page` 走缓存数据；`error` 直接置为失败态，
+ * 不发起真实网络请求。守卫对失败快照 fail-closed 回落 modal。
+ */
+function seedSettings(client: QueryClient, mode: 'modal' | 'page' | 'error'): void {
+  if (mode === 'error') {
+    const query = client.getQueryCache().build(client, {
+      queryKey: IDENTITY_PUBLIC_SETTINGS_QUERY_KEY,
+      queryFn: () => Promise.reject(new Error('settings down')),
+    })
+    query.setState({ status: 'error', error: new Error('settings down'), data: undefined })
+    return
+  }
+  client.setQueryData(IDENTITY_PUBLIC_SETTINGS_QUERY_KEY, settingsDTO(mode))
+}
+
 async function mountAdminRoute(loadProfile: ProfileLoader, wrapWithAuth = false) {
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
@@ -62,6 +98,7 @@ async function mountAdminRoute(loadProfile: ProfileLoader, wrapWithAuth = false)
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  seedSettings(client, 'modal')
   const root = createRoot(host as unknown as HTMLDivElement)
   await act(async () => {
     root.render(
@@ -100,11 +137,12 @@ async function mountAdminRoute(loadProfile: ProfileLoader, wrapWithAuth = false)
  */
 async function mountAuthRoute(
   loadProfile: ProfileLoader,
-  options: { path?: string; entry?: string; childText?: string } = {},
+  options: { path?: string; entry?: string; childText?: string; loginMode?: 'modal' | 'page' | 'error' } = {},
 ) {
   const guardedPath = options.path ?? '/workspace'
   const entry = options.entry ?? '/workspace?from=nav'
   const childText = options.childText ?? 'AUTH_VIEW'
+  const settingsMode = options.loginMode ?? 'modal'
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
@@ -130,6 +168,7 @@ async function mountAuthRoute(
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  seedSettings(client, settingsMode)
   const root = createRoot(host as unknown as HTMLDivElement)
   await act(async () => {
     root.render(
@@ -212,6 +251,61 @@ describe('RequireAuth dialog gate', () => {
       expect(text).not.toContain('app.auth.required')
       expect(text).not.toContain('auth.login.subtitle')
       expect(text.length).toBe(0)
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
+
+describe('RequireAuth page vs modal login entry', () => {
+  test('page mode with no session redirects to /login?next=<encoded> and does not open the dialog', async () => {
+    const h = await mountAuthRoute(async () => null, { loginMode: 'page' })
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(false)
+      expect(h.text()).not.toContain('AUTH_VIEW')
+      expect(h.router.state.location.pathname).toBe('/login')
+      expect(h.router.state.location.search).toBe(
+        '?next=' + encodeURIComponent('/workspace?from=nav'),
+      )
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('page mode authenticated profile renders children and stays on the current route', async () => {
+    const h = await mountAuthRoute(async () => profile('viewer'), { loginMode: 'page' })
+    try {
+      await h.settle()
+      expect(h.text()).toContain('AUTH_VIEW')
+      expect(h.dialog().open).toBe(false)
+      expect(h.router.state.location.pathname).toBe('/workspace')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('settings read failure fail-closes back to modal: dialog opens, no /login redirect', async () => {
+    const h = await mountAuthRoute(async () => null, { loginMode: 'error' })
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(true)
+      expect(h.dialog().view).toBe('login')
+      expect(h.dialog().next).toBe('/workspace?from=nav')
+      expect(h.text()).not.toContain('AUTH_VIEW')
+      expect(h.router.state.location.pathname).toBe('/workspace')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('modal mode keeps the existing dialog behavior (regression anchor)', async () => {
+    const h = await mountAuthRoute(async () => null, { loginMode: 'modal' })
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(true)
+      expect(h.dialog().next).toBe('/workspace?from=nav')
+      expect(h.router.state.location.pathname).toBe('/workspace')
     } finally {
       await h.cleanup()
     }
@@ -335,7 +429,7 @@ describe('workspace auth gate wiring', () => {
     expect(elementType(workspaceElement)).toBe(RequireAuth)
     expect(elementType(workspaceElement?.props?.children)).toBe(AppShell)
 
-    for (const path of ['/login', '/register', '/forgot-password', '/welcome', '/share/canvas/:token']) {
+    for (const path of ['/login', '/auth/callback', '/register', '/forgot-password', '/welcome', '/share/canvas/:token']) {
       const publicRoute = router.routes.find((route) => route.path === path)
       expect(publicRoute).toBeDefined()
       expect(elementType(publicRoute?.element)).toBeDefined()

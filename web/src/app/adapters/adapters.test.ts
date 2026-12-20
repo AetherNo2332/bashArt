@@ -1,14 +1,14 @@
 import { describe, expect, test } from 'bun:test'
-import { createUnavailableAuthPorts } from '@/app/auth-scene'
+import { createUnavailableAuthPorts, type AuthFailureKind } from '@/app/auth-scene'
 import { createUnavailableAccountPorts } from '@/features/account'
 import { createUnavailableAdminPorts } from '@/features/admin'
 import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
-import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, PublicAuthSettings } from '@/capabilities/identity'
+import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { PaymentAdminCapability } from './payment-admin-ports'
 import type { BillingAdminCapability } from './billing-admin-ports'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
-import type { ChannelAdminAdapter, AdminChannelModelDTO } from '@/capabilities/channeladmin'
+import type { ChannelAdminAdapter, AdminChannelDTO, AdminChannelModelDTO } from '@/capabilities/channeladmin'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAssetsCapabilityPorts } from './assets-capability-ports'
@@ -20,6 +20,20 @@ function identityError(kind: IdentityError['kind'], status = 400): IdentityError
   return { kind, status, code: `identity.${kind}`, message: kind }
 }
 
+const oauthProfile: IdentityProfile = {
+  user_id: 'u4',
+  username: 'u4',
+  email: 'u4@example.com',
+  email_verified: true,
+  display_name: 'User',
+  role: 'user',
+  status: 'active',
+  avatar_mode: 'none',
+  avatar_preset: '',
+  avatar_version: 0,
+  created_at: '2026-12-18T00:00:00Z',
+}
+
 const publicSettings: PublicAuthSettings = {
   available: true,
   firstUser: false,
@@ -27,6 +41,7 @@ const publicSettings: PublicAuthSettings = {
   requireEmailOnRegister: true,
   requireVerificationOnRegister: false,
   emailRecoveryEnabled: true,
+  loginMode: 'modal',
   loginMethods: ['password', 'email'],
   agreementTitle: '协议标题',
   agreementContent: '协议正文',
@@ -77,6 +92,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw new Error('unused')
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -86,6 +107,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -124,6 +147,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw new Error('unused')
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -133,6 +162,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -173,6 +204,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         return publicSettings
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -182,6 +219,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
     const fallback = createUnavailableAuthPorts()
     const ports = createAuthCapabilityPorts(identity, fallback)
@@ -194,7 +233,7 @@ describe('identity → auth-scene 端口翻译', () => {
       ok: false,
       failure: { kind: 'rateLimited' },
     })
-    expect(await ports.startVerification({ channel: 'sms', account: '13800000000' })).toEqual({
+    expect(await ports.startVerification({ channel: 'sms', account: '13800000000' }, 'login')).toEqual({
       ok: false,
       failure: { kind: 'rateLimited' },
     })
@@ -209,6 +248,7 @@ describe('identity → auth-scene 端口翻译', () => {
       requireEmailOnRegister: true,
       requireVerificationOnRegister: false,
       emailRecoveryEnabled: true,
+      loginMode: 'modal',
       loginMethods: ['password', 'email'],
       agreementTitle: '协议标题',
       agreementContent: '协议正文',
@@ -237,6 +277,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw identityError('unavailable', 503)
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -246,6 +292,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
 
@@ -281,6 +329,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw new Error('unused')
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -290,12 +344,14 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts(), {
       now: () => Date.parse('2026-12-17T00:00:00Z'),
     })
 
-    expect(await ports.startVerification({ channel: 'email', account: 'a@example.com' })).toEqual({
+    expect(await ports.startVerification({ channel: 'email', account: 'a@example.com' }, 'login')).toEqual({
       ok: true,
       retryAfter: 300,
     })
@@ -334,6 +390,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw new Error('unused')
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -343,6 +405,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -370,6 +434,185 @@ describe('identity → auth-scene 端口翻译', () => {
       ok: true,
       session: { principalId: 'u3', displayName: 'newbie' },
     })
+  })
+
+  test('注册失败按 action 分类：conflict→accountExists，denied→registrationClosed，invalid→registrationInvalid', async () => {
+    const cases: Array<[IdentityError['kind'], AuthFailureKind, number]> = [
+      ['conflict', 'accountExists', 409],
+      ['denied', 'registrationClosed', 403],
+      ['invalid', 'registrationInvalid', 400],
+    ]
+    for (const [kind, expected, status] of cases) {
+      const identity = {
+        login() {
+          throw new Error('unused')
+        },
+        async register() {
+          throw identityError(kind, status)
+        },
+        loginWithCode() {
+          throw new Error('unused')
+        },
+        getProfile() {
+          throw new Error('unused')
+        },
+        requestCode() {
+          throw new Error('unused')
+        },
+        resetPassword() {
+          throw new Error('unused')
+        },
+        getPublicSettings() {
+          throw new Error('unused')
+        },
+        begin() {
+          throw new Error('unused')
+        },
+        complete() {
+          throw new Error('unused')
+        },
+      } satisfies Pick<
+        IdentityAdapter,
+        'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword' | 'getPublicSettings' | 'begin' | 'complete'
+      >
+      const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
+      const outcome = await ports.register({
+        account: 'a',
+        email: 'a@example.com',
+        password: 'secret123',
+        emailCode: '123456',
+        referralCode: '',
+        agreementAccepted: true,
+      })
+      expect(outcome).toEqual({ ok: false, failure: { kind: expected } })
+    }
+  })
+
+  test('注册发码 purpose=verify_email，登录仍 login', async () => {
+    const calls: unknown[] = []
+    const identity = {
+      login() {
+        throw new Error('unused')
+      },
+      register() {
+        throw new Error('unused')
+      },
+      loginWithCode() {
+        throw new Error('unused')
+      },
+      getProfile() {
+        throw new Error('unused')
+      },
+      async requestCode(req: { target: string; channel: string; purpose: string }) {
+        calls.push(req)
+        return { id: 'c1', target: req.target, channel: req.channel, purpose: req.purpose, expires_at: '2026-12-17T00:05:00Z' }
+      },
+      resetPassword() {
+        throw new Error('unused')
+      },
+      getPublicSettings() {
+        throw new Error('unused')
+      },
+      begin() {
+        throw new Error('unused')
+      },
+      complete() {
+        throw new Error('unused')
+      },
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword' | 'getPublicSettings' | 'begin' | 'complete'
+    >
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
+
+    await ports.startVerification({ channel: 'email', account: 'a@example.com' }, 'verify_email')
+    await ports.startVerification({ channel: 'email', account: 'a@example.com' }, 'login')
+
+    expect(calls).toEqual([
+      { target: 'a@example.com', channel: 'email', purpose: 'verify_email', current_password: '' },
+      { target: 'a@example.com', channel: 'email', purpose: 'login', current_password: '' },
+    ])
+  })
+
+  test('OAuth begin 跳转并回传 state/next，complete 凭 code/state 换会话', async () => {
+    const calls: unknown[] = []
+    const redirects: string[] = []
+    const identity = {
+      login() {
+        throw new Error('unused')
+      },
+      register() {
+        throw new Error('unused')
+      },
+      loginWithCode() {
+        throw new Error('unused')
+      },
+      async getProfile() {
+        return oauthProfile
+      },
+      requestCode() {
+        throw new Error('unused')
+      },
+      resetPassword() {
+        throw new Error('unused')
+      },
+      getPublicSettings() {
+        throw new Error('unused')
+      },
+      async begin(req: Parameters<IdentityAdapter['begin']>[0]) {
+        calls.push(req)
+        return { url: 'https://idp.example/auth', state: 'st-1', expires_at: '2026-12-18T00:00:00Z' }
+      },
+      async complete(req: Parameters<IdentityAdapter['complete']>[0]) {
+        calls.push(req)
+        return { user_id: 'u4', session_id: 's4', expires_at: '2026-12-18T00:00:00Z' }
+      },
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword' | 'getPublicSettings' | 'begin' | 'complete'
+    >
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts(), {
+      redirect: (url) => redirects.push(url),
+    })
+
+    const begin = await ports.beginOAuth('linuxdo', '/workbench', true)
+    expect(begin).toEqual({ ok: true, result: { url: 'https://idp.example/auth', state: 'st-1', nextPath: '/workbench' } })
+    expect(redirects).toEqual(['https://idp.example/auth'])
+    expect(calls[0]).toEqual({ provider: 'linuxdo', next_path: '/workbench', accepted_terms: true })
+
+    const complete = await ports.completeOAuth('linuxdo', 'code-1', 'st-1')
+    expect(complete).toEqual({ ok: true, session: { principalId: 'u4', displayName: 'User' } })
+    expect(calls[1]).toEqual({ provider: 'linuxdo', code: 'code-1', state: 'st-1' })
+  })
+
+  test('loadSettings 映射 loginMode，缺省 / 非法回落 modal', async () => {
+    const makePorts = (loginMode?: string) =>
+      createAuthCapabilityPorts(
+        {
+          login() { throw new Error('unused') },
+          register() { throw new Error('unused') },
+          loginWithCode() { throw new Error('unused') },
+          getProfile() { throw new Error('unused') },
+          requestCode() { throw new Error('unused') },
+          resetPassword() { throw new Error('unused') },
+          async getPublicSettings() {
+            return { ...publicSettings, loginMode } as PublicAuthSettings
+          },
+          begin() { throw new Error('unused') },
+          complete() { throw new Error('unused') },
+        } satisfies Pick<
+          IdentityAdapter,
+          'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword' | 'getPublicSettings' | 'begin' | 'complete'
+        >,
+        createUnavailableAuthPorts(),
+      )
+
+    const page = await makePorts('page').loadSettings()
+    expect(page.loginMode).toBe('page')
+    const modal = await makePorts(undefined).loadSettings()
+    expect(modal.loginMode).toBe('modal')
+    const illegal = await makePorts('magic').loadSettings()
+    expect(illegal.loginMode).toBe('modal')
   })
 })
 
@@ -437,6 +680,30 @@ describe('identity → account 端口翻译', () => {
               },
             ],
             total: 1,
+          }
+        },
+      },
+      {
+        async getFeatures() {
+          return {
+            configured: false,
+            features: {
+              welcomeEnabled: false,
+              creditsEnabled: false,
+              customChannelsEnabled: false,
+              frontendModelsEnabled: false,
+              taskCenterEnabled: false,
+              pluginCenterEnabled: false,
+              systemPluginsVisibleToUsers: false,
+              inspirationSourcesVisible: false,
+              timelineTranscriptionEnabled: false,
+              shortDramaEnabled: false,
+              shortplayEnabled: false,
+              imageWorkbenchEnabled: false,
+              videoWorkbenchEnabled: false,
+              ecommerceEnabled: false,
+              ecommerceVideoEnabled: false,
+            },
           }
         },
       },
@@ -649,17 +916,43 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     protocol: 'openai',
     enabled: true,
     sort_order: 0,
+    unit_price_microcredits: 0,
+    input_token_price_microcredits: 0,
+    output_token_price_microcredits: 0,
+    cached_token_price_microcredits: 0,
+    cache_write_token_price_microcredits: 0,
+    price_configured: false,
+    revision: 2,
+    updated_at: '2026-12-19T00:00:00Z',
+  }
+  const channel: AdminChannelDTO = {
+    id: 'c1',
+    scope: 'system',
+    enabled: true,
+    name: 'Channel 1',
+    sort_order: 0,
+    base_url: 'https://api.example.com',
+    api_format: 'openai',
+    concurrency_limit: 4,
+    revision: 3,
+    created_at: '2026-12-19T00:00:00Z',
     updated_at: '2026-12-19T00:00:00Z',
   }
   const channelAdmin: ChannelAdminAdapter = {
-    listChannels: async () => [],
-    listChannelModels: async () => [],
+    listChannels: async () => [channel],
+    listChannelModels: async () => [channelModel],
     listChannelHealth: async () => [],
     toggleChannelModel: async () => channelModel,
     reorderChannels: async () => undefined,
     reorderChannelModels: async () => undefined,
     fetchUpstreamModels: async () => [],
-    importUpstreamModels: async () => [],
+    importUpstreamModels: async () => [channelModel],
+    createChannel: async () => channel,
+    updateChannel: async () => channel,
+    deleteChannel: async () => undefined,
+    createChannelModel: async () => channelModel,
+    updateChannelModel: async () => channelModel,
+    deleteChannelModel: async () => undefined,
     probeChannelModel: async () => ({ ok: true, detail: '', probed_at: '2026-12-19T00:00:00Z' }),
     async listLogs() {
       throw new Error('unused')
@@ -695,33 +988,46 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     },
   }
   const unusedAudit = { async list() { throw new Error('unused') } }
-  const unusedGroups = { async listGroups() { throw new Error('unused') } }
+  const unusedGroups = {
+    async listGroups() {
+      throw new Error('unused')
+    },
+    async createGroup() {
+      throw new Error('unused')
+    },
+    async updateGroup() {
+      throw new Error('unused')
+    },
+    async deleteGroup() {
+      throw new Error('unused')
+    },
+  }
   const announcementsAdmin = {
     listAnnouncements: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
     listBanners: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
     createAnnouncement: async () => ({
       id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
-      pinned: false, status: 'active', created_by: 'admin', published_at: '2026-12-19T00:00:00Z',
+      pinned: false, status: 'active', created_by: 'admin', revision: 1, published_at: '2026-12-19T00:00:00Z',
       closed_at: null, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     updateAnnouncement: async () => ({
       id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
-      pinned: false, status: 'active', created_by: 'admin', published_at: '2026-12-19T00:00:00Z',
+      pinned: false, status: 'active', created_by: 'admin', revision: 2, published_at: '2026-12-19T00:00:00Z',
       closed_at: null, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     closeAnnouncement: async () => ({
       id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
-      pinned: false, status: 'closed', created_by: 'admin', published_at: '2026-12-19T00:00:00Z',
+      pinned: false, status: 'closed', created_by: 'admin', revision: 2, published_at: '2026-12-19T00:00:00Z',
       closed_at: '2026-12-19T00:00:00Z', created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     createBanner: async () => ({
       id: 'b1', title: '横幅', title_runs: [], notice_type: 'notice', link: '', status: 'active',
-      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin',
+      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin', revision: 1,
       created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     updateBanner: async () => ({
       id: 'b1', title: '横幅', title_runs: [], notice_type: 'notice', link: '', status: 'active',
-      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin',
+      sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin', revision: 2,
       created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }),
     deleteBanner: async () => undefined,
@@ -1114,6 +1420,84 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     expect(calls[0]?.value).toEqual({ resource: { uploadMB: 20 } })
   })
 
+  test('admin access：验证码总开关读写 verification_code_enabled，不再读写旧键', async () => {
+    const values: Record<string, unknown> = {
+      sms_email_registration: true,
+      require_email_on_register: true,
+      verification_code_enabled: true,
+      login_mode: 'page',
+      agreement_title: '',
+      agreement_content: '',
+      linuxdo_enabled: false,
+      linuxdo_oauth: {},
+      email_domain_whitelist: ['example.com'],
+    }
+    const gets: string[] = []
+    const sets: Array<{ scope: string; value: unknown }> = []
+    const policySettings = {
+      async get(scope: string) {
+        gets.push(scope)
+        if (!(scope in values)) return null
+        return {
+          key: scope,
+          value: values[scope],
+          updatedBy: 'admin',
+          createdAt: '',
+          updatedAt: '',
+          revision: 1,
+        }
+      },
+      async set(scope: string, value: unknown) {
+        sets.push({ scope, value })
+        return { key: scope, revision: 2 }
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
+      {
+        async listResources() {
+          throw new Error('unused')
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources() {
+          throw new Error('unused')
+        },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
+          throw new Error('unused')
+        },
+      },
+      affiliateAdmin,
+      mailAdmin,
+      channelAdmin,
+      announcementsAdmin,
+      createUnavailableAdminPorts(),
+    )
+
+    const row = await ports.getPolicySetting('access')
+    expect(row?.useVerificationCode).toBe(true)
+    expect(row?.requireVerification).toBeUndefined()
+    expect(gets).toContain('verification_code_enabled')
+    expect(gets).not.toContain('require_verification_on_register')
+
+    const saved = await ports.savePolicySetting('access', {
+      ...(row ?? {}),
+      registrationEnabled: true,
+      requireEmail: true,
+      useVerificationCode: true,
+    })
+    expect(saved).toEqual({ ok: true, key: 'access', revision: 2 })
+    expect(sets).toContainEqual({ scope: 'verification_code_enabled', value: true })
+    expect(sets.map((call) => call.scope)).not.toContain('require_verification_on_register')
+  })
+
   test('listStorageResources / deleteStorageResources 映射为域行与仲裁摘要', async () => {
     const ports = createAdminCapabilityPorts(
       {
@@ -1173,6 +1557,146 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     })
   })
 })
+describe('mail / announcements 写回执真实化：实体版本来自服务端，无实体动作显式 null', () => {
+  const mailFake = {
+    async getConfig() {
+      return {
+        enabled: true, host: 'smtp.example.com', port: 587, username: 'relay',
+        encryption: 'starttls', fromEmail: 'ops@example.com', fromName: 'Ops',
+        hasPassword: true, updatedBy: 'admin', revision: 3,
+        createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T01:00:00Z',
+      }
+    },
+    async saveConfig() {
+      return {
+        enabled: true, host: 'smtp.example.com', port: 587, username: 'relay',
+        encryption: 'starttls', fromEmail: 'ops@example.com', fromName: 'Ops',
+        hasPassword: true, updatedBy: 'admin', revision: 3,
+        createdAt: '2026-12-19T00:00:00Z', updatedAt: '2026-12-19T01:00:00Z',
+      }
+    },
+    async sendTestEmail() {
+      return { sent: true as const }
+    },
+    async listLogs() {
+      throw new Error('unused')
+    },
+  }
+
+  const announcement = {
+    id: 'a1', title: '公告', content: '', image_resource_id: '', level: 'info',
+    pinned: false, status: 'active', created_by: 'admin', revision: 2,
+    published_at: '2026-12-19T00:00:00Z', closed_at: null,
+    created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+  }
+  const banner = {
+    id: 'b1', title: '横幅', title_runs: [], notice_type: 'notice', link: '', status: 'active',
+    sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin', revision: 2,
+    created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
+  }
+  const announcementsFake = {
+    listAnnouncements: async () => ({ items: [announcement], total: 1, page: 1, page_size: 20 }),
+    listBanners: async () => ({ items: [banner], total: 1, page: 1, page_size: 20 }),
+    createAnnouncement: async () => announcement,
+    updateAnnouncement: async () => announcement,
+    closeAnnouncement: async () => announcement,
+    createBanner: async () => banner,
+    updateBanner: async () => banner,
+    deleteBanner: async () => undefined,
+  }
+
+  function portsFor() {
+    return createAdminCapabilityPorts(
+      { async get() { throw new Error('unused') }, async set() { throw new Error('unused') } },
+      {
+        async listUsers() { throw new Error('unused') },
+        async getUserDetail() { throw new Error('unused') },
+        async createUser() { throw new Error('unused') },
+        async updateUser() { throw new Error('unused') },
+        async disableUser() { throw new Error('unused') },
+        async bulkDisableUsers() { throw new Error('unused') },
+      },
+      { async list() { throw new Error('unused') } },
+      {
+        async listGroups() { throw new Error('unused') },
+        async createGroup() { throw new Error('unused') },
+        async updateGroup() { throw new Error('unused') },
+        async deleteGroup() { throw new Error('unused') },
+      },
+      {
+        async listResources() { throw new Error('unused') },
+        async storageStats() { throw new Error('unused') },
+        async deleteResources() { throw new Error('unused') },
+        async testPlatformStorage() { throw new Error('unused') },
+        async readResourceFile() { throw new Error('unused') },
+      },
+      { async commissions() { throw new Error('unused') } },
+      mailFake,
+      {
+        async listChannels() { return [] },
+        async listChannelModels() { return [] },
+        async listChannelHealth() { return [] },
+        async toggleChannelModel() { throw new Error('unused') },
+        async reorderChannels() { throw new Error('unused') },
+        async reorderChannelModels() { throw new Error('unused') },
+        async fetchUpstreamModels() { return [] },
+        async importUpstreamModels() { return [] },
+        async probeChannelModel() { throw new Error('unused') },
+        async createChannel() { throw new Error('unused') },
+        async updateChannel() { throw new Error('unused') },
+        async deleteChannel() { throw new Error('unused') },
+        async createChannelModel() { throw new Error('unused') },
+        async updateChannelModel() { throw new Error('unused') },
+        async deleteChannelModel() { throw new Error('unused') },
+        async listLogs() { throw new Error('unused') },
+        async logDetail() { throw new Error('unused') },
+        async logStats() { throw new Error('unused') },
+        async exportLogsCsv() { throw new Error('unused') },
+      },
+      announcementsFake,
+      createUnavailableAdminPorts(),
+    )
+  }
+
+  test('getEmailConfig 回显 revision；saveEmailConfig 回执服务端 revision', async () => {
+    const ports = portsFor()
+    const row = await ports.getEmailConfig()
+    expect(row?.revision).toBe(3)
+    const saved = await ports.saveEmailConfig({ host: 'smtp.example.com' })
+    expect(saved).toEqual({ ok: true, key: 'email', revision: 3 })
+  })
+
+  test('sendTestEmail 成功回执 revision=null（无实体版本动作）', async () => {
+    const ports = portsFor()
+    await expect(ports.sendTestEmail('ops@example.com')).resolves.toEqual({
+      ok: true, key: 'test', revision: null,
+    })
+  })
+
+  test('公告创建/更新/关闭回执携带服务端 revision；横幅创建/更新携带 revision；删除回执 null', async () => {
+    const ports = portsFor()
+    const annInput = { title: '公告', content: '', imageResourceId: '', level: 'info', pinned: false }
+    const bannerInput = {
+      title: '横幅', titleRuns: [], noticeType: 'notice', link: '', status: 'active',
+      sortOrder: 0, startsAt: null, endsAt: null,
+    }
+    await expect(ports.createAnnouncement(annInput)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.updateAnnouncement('a1', annInput)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.closeAnnouncement('a1')).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.createBanner(bannerInput)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
+    await expect(ports.updateBanner('b1', bannerInput)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
+    await expect(ports.deleteBanner('b1')).resolves.toEqual({ ok: true, key: 'b1', revision: null })
+  })
+
+  test('公告/横幅列表行保留 revision 供后续编辑使用', async () => {
+    const ports = portsFor()
+    const ann = await ports.listAnnouncements()
+    expect(ann?.rows[0]?.revision).toBe(2)
+    const ban = await ports.listBannerAnnouncements()
+    expect(ban?.rows[0]?.revision).toBe(2)
+  })
+})
+
 describe('payment → admin 端口翻译', () => {
   const orderRow = {
     ID: 'order-1',
@@ -1339,8 +1863,34 @@ describe('billing → admin 端口翻译', () => {
           DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z',
         }
       },
-      async resolveBatch() {
-        return { Outcomes: [], Settled: 0, Refunded: 0, Failed: 0, Skipped: 0 }
+      async createRedeemBatch(input) {
+        return {
+          ID: 'b1', CreatedBy: 'admin-1', Count: input.count, RedeemedCount: 0, Status: 'active',
+          Microcredits: input.microcredits, Note: input.note ?? '', CreatedAt: '2026-12-18T00:00:00Z',
+          Disabled: false, DisabledAt: '', DisabledBy: '', Codes: ['CODE-1', 'CODE-2'],
+        }
+      },
+      async resolveOrder(input) {
+        return {
+          ID: input.orderId, UserID: 'u1', Capability: 'text', Status: input.action === 'refund' ? 'refunded' : 'settled',
+          BillingMode: 'token', ReservedMicrocredits: 1000, ActualMicrocredits: 800, RefundedMicrocredits: 0,
+          ProviderReqID: '', IdempotencyKey: 'idem-1', UncertainReason: '',
+          CreatedAt: '2026-12-18T00:00:00Z', UpdatedAt: '2026-12-18T00:01:00Z',
+        }
+      },
+      async resolveOrdersBatch() {
+        return {
+          Outcomes: [
+            { OrderID: 'o1', Action: 'settle', Status: 'settled', AmountMicrocredits: 800, Message: '' },
+            { OrderID: 'o2', Action: 'refund', Status: 'failed', AmountMicrocredits: 0, Message: 'illegal transition' },
+          ],
+          Settled: 1, Refunded: 0, Failed: 1, Skipped: 0,
+        }
+      },
+      async grantCredits(input) {
+        return {
+          UserID: input.userId, AvailableMicrocredits: 2_500_000, ReservedMicrocredits: 500_000, Version: 7,
+        }
       },
     }
   }
@@ -1388,6 +1938,68 @@ describe('billing → admin 端口翻译', () => {
 
     await expect(ports.listPayments()).resolves.toEqual(await fallback.listPayments())
     await expect(ports.listPaymentReconciliations()).resolves.toEqual(await fallback.listPaymentReconciliations())
+
+    // 新建批次：一次性明文码随成功回执返回；批次实体无版本列，revision 显式 null。
+    const created = await ports.createRedeemBatch({ microcredits: 500, count: 2, note: 'campaign' })
+    expect(created).toEqual({ ok: true, key: 'b1', revision: null, codes: ['CODE-1', 'CODE-2'] })
+
+    // 单订单核对：成功回执 key 为订单 id，revision null（订单无版本列）。
+    const resolved = await ports.resolveBillingOrder({
+      orderId: 'o1',
+      action: 'settle',
+      amountMicrocredits: 800,
+    })
+    expect(resolved).toEqual({ ok: true, key: 'o1', revision: null })
+
+    // 批量核对：逐条失败原因如实投影；成功 / 分类计数来自后端汇总。
+    const bulk = await ports.resolveBillingOrdersBatch([
+      { orderId: 'o1', action: 'settle', amountMicrocredits: 800 },
+      { orderId: 'o2', action: 'refund', amountMicrocredits: 0 },
+    ])
+    expect(bulk).toEqual({
+      resolved: 1,
+      settled: 1,
+      refunded: 0,
+      failedCount: 1,
+      skipped: 0,
+      failed: [{ orderId: 'o2', message: 'illegal transition' }],
+    })
+
+    // 手工调额：回执版本取自后端 Account 快照（真实 CAS 版本）。
+    const granted = await ports.grantCredits('u1', 500_000, 'bonus')
+    expect(granted).toEqual({ ok: true, key: 'u1', revision: 7 })
+  })
+
+  test('billing 写轴分类化失败归一为失败回执，不伪造成功 / revision', async () => {
+    const fallback = createUnavailableAdminPorts()
+    const classified = { kind: 'forbidden', status: 403, code: 'billing.forbidden', message: 'denied' }
+    const failing: BillingAdminCapability = {
+      ...makeBilling(),
+      async createRedeemBatch() { throw classified },
+      async resolveOrder() { throw classified },
+      async grantCredits() { throw classified },
+      async resolveOrdersBatch() { throw classified },
+    }
+    const ports = createBillingAdminPorts(failing, fallback)
+
+    await expect(ports.createRedeemBatch({ microcredits: 100, count: 1 })).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
+    await expect(ports.resolveBillingOrder({ orderId: 'o1', action: 'refund', amountMicrocredits: 0 })).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
+    await expect(ports.grantCredits('u1', 100)).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
+    const bulk = await ports.resolveBillingOrdersBatch([{ orderId: 'o1', action: 'refund', amountMicrocredits: 0 }])
+    expect(bulk.failedCount).toBe(1)
+    expect(bulk.resolved).toBe(0)
   })
 })
 
@@ -1462,7 +2074,20 @@ describe('identity admin → admin 目录写端口翻译', () => {
       { async get() { throw new Error('unused') }, async set() { throw new Error('unused') } },
       identity,
       { async list() { throw new Error('unused') } },
-      { async listGroups() { throw new Error('unused') } },
+      {
+        async listGroups() {
+          throw new Error('unused')
+        },
+        async createGroup() {
+          throw new Error('unused')
+        },
+        async updateGroup() {
+          throw new Error('unused')
+        },
+        async deleteGroup() {
+          throw new Error('unused')
+        },
+      },
       {
         async listResources() { throw new Error('unused') },
         async storageStats() { throw new Error('unused') },
@@ -1486,6 +2111,12 @@ describe('identity admin → admin 目录写端口翻译', () => {
         async reorderChannelModels() { throw new Error('unused') },
         async fetchUpstreamModels() { return [] },
         async importUpstreamModels() { return [] },
+        async createChannel() { throw new Error('unused') },
+        async updateChannel() { throw new Error('unused') },
+        async deleteChannel() { throw new Error('unused') },
+        async createChannelModel() { throw new Error('unused') },
+        async updateChannelModel() { throw new Error('unused') },
+        async deleteChannelModel() { throw new Error('unused') },
         async probeChannelModel() { throw new Error('unused') },
         async listLogs() { throw new Error('unused') },
         async logDetail() { throw new Error('unused') },

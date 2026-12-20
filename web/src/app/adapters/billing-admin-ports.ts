@@ -4,7 +4,16 @@ import type {
   BillingAdminWritePort,
 } from '@/capabilities/billing'
 import { toFiniteNumber } from '@/foundation/normalize'
-import type { AdminListPage, AdminPorts, AdminRow, AdminWriteResult } from '@/features/admin'
+import type {
+  AdminListPage,
+  AdminPorts,
+  AdminRow,
+  AdminWriteResult,
+  BillingBulkResolveResult,
+  BillingResolveDraft,
+  RedeemBatchCreateResult,
+  RedeemBatchDraft,
+} from '@/features/admin'
 
 /**
  * billing 能力包 → admin 域端口翻译（装配层薄转发）。
@@ -13,6 +22,9 @@ import type { AdminListPage, AdminPorts, AdminRow, AdminWriteResult } from '@/fe
  * - `listCreditOperations` ← `GET /billing/admin/ledger`（跨用户账本流水）；
  * - `listRedemptionCodes` ← `GET /billing/admin/redeem-batches`（一行一批次）；
  * - `listBillingOrders` ← `GET /billing/admin/orders`（账单订单列表）；
+ * - `createRedeemBatch` ← `POST /billing/admin/redeem-batches`（一次性明文码回执）；
+ * - `resolveBillingOrder` / `resolveBillingOrdersBatch` ← 单订单 / 批量核对；
+ * - `grantCredits` ← `POST /billing/admin/grant`（手工调额，回执带真实 CAS 版本）；
  * - `disableRedemptionBatch` / `disableRedemptionCode` ← 批次 / 单码禁用写轴。
  *
  * 适配器只做字段改名 / 展示拼接，不重算账本规则：不算金额、不判权限、不判归属；
@@ -25,9 +37,26 @@ export type BillingAdminCapability = Pick<
   Pick<BillingAdminOrderReadPort, 'listOrders'> &
   BillingAdminWritePort
 
-/** 分类化写失败归一为 AdminWriteResult；成功回执携带对象 id，revision 由后端账本快照承担。 */
-function writeResult(ok: boolean, id: string, kind: string, message: string): AdminWriteResult {
-  return ok ? { ok: true, key: id, revision: 0 } : { ok: false, kind, message }
+/** 分类化错误归一为机器可读 kind + 后端 message；未识别归 unknown。 */
+function classifyError(err: unknown): { kind: string; message: string } {
+  const classified = err as { kind?: string; message?: string }
+  return {
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
+  }
+}
+
+/**
+ * 成功回执：revision 只来自后端真实版本字段。
+ * billing 域仅 `Account`（手工调额回执）携带 CAS 版本；订单 / 批次 / 单码实体均无版本列，
+ * 显式返回 `null`，不伪造 0。
+ */
+function writeSuccess(id: string, revision: number | null): AdminWriteResult {
+  return { ok: true, key: id, revision }
+}
+
+function writeFailure(kind: string, message: string): AdminWriteResult {
+  return { ok: false, kind, message }
 }
 
 export function createBillingAdminPorts(
@@ -95,6 +124,8 @@ export function createBillingAdminPorts(
         user: order.UserID,
         kind: order.Capability,
         amount: toFiniteNumber(order.ActualMicrocredits),
+        reserved: toFiniteNumber(order.ReservedMicrocredits),
+        refunded: toFiniteNumber(order.RefundedMicrocredits),
         status: order.Status,
         time: order.CreatedAt,
         reference: order.IdempotencyKey,
@@ -105,30 +136,104 @@ export function createBillingAdminPorts(
     async disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult> {
       try {
         const batch = await billing.disableBatch(id, note)
-        return writeResult(true, batch.ID, '', '')
+        // 批次实体无 CAS 版本列：revision 显式 null。
+        return writeSuccess(batch.ID, null)
       } catch (err) {
-        const classified = err as { kind?: string; code?: string; message?: string }
-        return writeResult(
-          false,
-          '',
-          typeof classified.kind === 'string' ? classified.kind : 'unknown',
-          typeof classified.message === 'string' ? classified.message : '',
-        )
+        const { kind, message } = classifyError(err)
+        return writeFailure(kind, message)
       }
     },
 
     async disableRedemptionCode(id: string, note?: string): Promise<AdminWriteResult> {
       try {
         const code = await billing.disableCode(id, note)
-        return writeResult(true, code.ID, '', '')
+        // 单码实体无 CAS 版本列：revision 显式 null。
+        return writeSuccess(code.ID, null)
       } catch (err) {
-        const classified = err as { kind?: string; code?: string; message?: string }
-        return writeResult(
-          false,
-          '',
-          typeof classified.kind === 'string' ? classified.kind : 'unknown',
-          typeof classified.message === 'string' ? classified.message : '',
+        const { kind, message } = classifyError(err)
+        return writeFailure(kind, message)
+      }
+    },
+
+    async createRedeemBatch(draft: RedeemBatchDraft): Promise<RedeemBatchCreateResult> {
+      try {
+        const batch = await billing.createRedeemBatch({
+          microcredits: draft.microcredits,
+          count: draft.count,
+          note: draft.note,
+        })
+        // 明文码仅在创建响应一次性返回；列表回显不再携带 Codes。
+        return { ok: true, key: batch.ID, revision: null, codes: batch.Codes ?? [] }
+      } catch (err) {
+        const { kind, message } = classifyError(err)
+        return { ok: false, kind, message }
+      }
+    },
+
+    async resolveBillingOrder(draft: BillingResolveDraft): Promise<AdminWriteResult> {
+      try {
+        const order = await billing.resolveOrder({
+          orderId: draft.orderId,
+          action: draft.action,
+          amountMicrocredits: draft.amountMicrocredits,
+          note: draft.note,
+        })
+        // 订单实体无 CAS 版本列：revision 显式 null。
+        return writeSuccess(order.ID, null)
+      } catch (err) {
+        const { kind, message } = classifyError(err)
+        return writeFailure(kind, message)
+      }
+    },
+
+    async resolveBillingOrdersBatch(
+      items: BillingResolveDraft[],
+    ): Promise<BillingBulkResolveResult> {
+      try {
+        const result = await billing.resolveOrdersBatch(
+          items.map((item) => ({
+            order_id: item.orderId,
+            action: item.action,
+            amount_microcredits: item.amountMicrocredits,
+            note: item.note,
+          })),
         )
+        const failed = result.Outcomes.filter((outcome) => outcome.Status === 'failed').map(
+          (outcome) => ({ orderId: outcome.OrderID, message: outcome.Message }),
+        )
+        return {
+          resolved: result.Settled + result.Refunded,
+          settled: result.Settled,
+          refunded: result.Refunded,
+          failedCount: result.Failed,
+          skipped: result.Skipped,
+          failed,
+        }
+      } catch {
+        // 整批请求失败（网络 / 503 / 403）：空汇总，不逐条伪造成功。
+        return {
+          resolved: 0,
+          settled: 0,
+          refunded: 0,
+          failedCount: items.length,
+          skipped: 0,
+          failed: items.map((item) => ({ orderId: item.orderId, message: '' })),
+        }
+      }
+    },
+
+    async grantCredits(
+      userId: string,
+      amountMicrocredits: number,
+      memo?: string,
+    ): Promise<AdminWriteResult> {
+      try {
+        const account = await billing.grantCredits({ userId, amountMicrocredits, memo })
+        // Account 是 billing 域唯一携带真实 CAS 版本的实体：回执版本取自后端快照。
+        return writeSuccess(account.UserID, account.Version)
+      } catch (err) {
+        const { kind, message } = classifyError(err)
+        return writeFailure(kind, message)
       }
     },
   }

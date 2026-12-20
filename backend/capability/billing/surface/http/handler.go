@@ -432,6 +432,8 @@ func (h *Handler) adminRedeemBatches(w http.ResponseWriter, r *http.Request) {
 			writeClassified(w, err)
 			return
 		}
+		// 明文码仅在本次创建响应一次性返回：禁止中间层 / 浏览器缓存，不落日志与列表回显。
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{"batch": &batch})
 	default:
 		methodNotAllowed(w, "GET, POST")

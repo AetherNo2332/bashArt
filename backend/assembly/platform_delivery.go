@@ -95,7 +95,7 @@ func (s *platformDramaDeliverySink) Deliver(ctx context.Context, taskID string, 
 		return fmt.Errorf("drama delivery owner: %w", err)
 	}
 	if _, err := s.drama.ReconcileWork(ctx, dramaapi.Caller{UserID: owner}, workID); err != nil {
-		// Like Critique, every refusal is returned to the Task outbox so the
+		// Every refusal is returned to the Task outbox so the
 		// delivery row records the failure and retries with backoff. Nothing is
 		// silently acknowledged as delivered.
 		return fmt.Errorf("drama delivery task %s: %w", taskID, err)

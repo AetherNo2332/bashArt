@@ -15,7 +15,16 @@ import (
 // policysettings would.
 func newGatedModule(t *testing.T, enabled *bool) (*Module, *memoryBackend) {
 	t.Helper()
+	return newGatedModuleWithPolicy(t, enabled, api.RegistrationPolicy{})
+}
+
+// newGatedModuleWithPolicy is newGatedModule with an explicit registration
+// policy, so one test can pin the strict email+verification admission while
+// another exercises a relaxed policy.
+func newGatedModuleWithPolicy(t *testing.T, enabled *bool, policy api.RegistrationPolicy) (*Module, *memoryBackend) {
+	t.Helper()
 	backend := newBackend()
+	backend.policy = policy
 	deps := backend.deps()
 	deps.RegistrationGate = func(context.Context) (bool, error) { return *enabled, nil }
 	module, err := New(deps)
@@ -83,7 +92,11 @@ func userCount(backend *memoryBackend) int {
 func TestRegister_RequiresEmailCodeAndTerms(t *testing.T) {
 	ctx := context.Background()
 	enabled := true
-	module, backend := newGatedModule(t, &enabled)
+	// Strict admission: both the address and a verify_email code are mandatory.
+	module, backend := newGatedModuleWithPolicy(t, &enabled, api.RegistrationPolicy{
+		RequireEmail:        true,
+		RequireVerification: true,
+	})
 
 	// The trusted in-process Register seeds the first administrator, as the
 	// composition root's bootstrap does. From here on self-registration is gated.
@@ -200,7 +213,10 @@ func TestRegister_VerifyEmailSetsTimestamp(t *testing.T) {
 		t.Fatalf("verify_email request on an already verified address = %v, want ErrInvalid", err)
 	}
 
-	// Registration path: the second account sends the code at creation.
+	// Registration path: the second account sends the code at creation. The
+	// registration verify_email code is only issued while the effective policy
+	// requires verification, so turn the switch on for this leg.
+	backend.policy = api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}
 	if _, err := module.RequestCode(ctx, "bob@example.com", "email", "verify_email"); err != nil {
 		t.Fatalf("request registration code: %v", err)
 	}
@@ -221,7 +237,10 @@ func TestRegister_VerifyEmailSetsTimestamp(t *testing.T) {
 	// immediately; a bad code stops the bootstrap before any account is created.
 	t.Run("bootstrap_with_code", func(t *testing.T) {
 		enabled := true
-		fresh, freshBackend := newGatedModule(t, &enabled)
+		fresh, freshBackend := newGatedModuleWithPolicy(t, &enabled, api.RegistrationPolicy{
+			RequireEmail:        true,
+			RequireVerification: true,
+		})
 		if _, err := fresh.RequestCode(ctx, "root@example.com", "email", "verify_email"); err != nil {
 			t.Fatalf("bootstrap code request: %v", err)
 		}
@@ -316,6 +335,7 @@ func TestRegister_RespectsRegistrationSwitch(t *testing.T) {
 			t.Fatalf("bootstrap: %v", err)
 		}
 		enabled = true
+		backend.policy = api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}
 		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); err != nil {
 			t.Fatalf("registration code after opening the switch: %v", err)
 		}

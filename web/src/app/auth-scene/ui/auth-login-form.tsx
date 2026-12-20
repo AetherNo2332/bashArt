@@ -11,11 +11,10 @@ import {
   isPasswordValid,
   isVerificationCodeValid,
   noticeToneFor,
-  registrationRequirements,
-  resolveSubmitBlock,
   scenarioForFailure,
 } from '../model/rules'
 import { normalizeReferralCode } from '../model/referral'
+import { readReferralCode } from '../model/referral-session'
 import type {
   AuthFailure,
   AuthNoticeScenario,
@@ -33,8 +32,8 @@ import { VerificationFields } from './verification-fields'
 export interface AuthLoginFormProps {
   ports: AuthPorts
   settings: AuthSettings
-  /** 初始模式：登录页 login；注册页 / 补注册 register。 */
-  initialMode: 'login' | 'register'
+  /** 登录成功后的安全回跳路径；第三方 begin 透传。 */
+  nextPath: string
   onSuccess?: (session?: AuthSession) => void
   onNavigate?: (view: AuthView) => void
 }
@@ -47,37 +46,30 @@ const METHOD_LABEL_KEY: Record<LoginMethod, string> = {
 }
 
 /**
- * 登录 / 注册一体表单：密码 + 短信/邮箱/双通道验证码 Tab；
- * 账号不存在时原地补注册（账号锁定、确认密码 / 邮箱 / 验证码 / 协议）；
- * 429 限流倒计时期间禁止提交。页面与弹窗共用这一份，不复制表单。
+ * 登录表单：密码 + 短信/邮箱/双通道验证码 Tab；429 限流倒计时期间禁止提交。
+ * 注册流程见 `AuthRegisterForm`；本表单不承载补注册分支。
  */
-export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavigate }: AuthLoginFormProps) {
+export function AuthLoginForm({ ports, settings, nextPath, onSuccess, onNavigate }: AuthLoginFormProps) {
   const t = useT()
   const methods = deriveLoginMethods(settings)
-  const requirements = registrationRequirements(settings)
   const countdown = useVerificationCountdown()
 
-  const [mode, setMode] = useState<'login' | 'register'>(initialMode)
   const [method, setMethod] = useState<LoginMethod>(methods[0] ?? 'password')
   const [account, setAccount] = useState('')
   const [password, setPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
-  const [referralCode, setReferralCode] = useState('')
+  const [referralCode, setReferralCode] = useState(() => readReferralCode())
   const [agreementAccepted, setAgreementAccepted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [failure, setFailure] = useState<AuthFailure | null>(null)
   const [agreementOpen, setAgreementOpen] = useState(false)
 
   const verificationMethod = method !== 'password'
-  const blocked = resolveSubmitBlock({
-    method,
-    hasCode: code.trim().length > 0,
-    agreementAccepted,
-    locked: failure?.kind === 'accountLocked',
-    retryAfter: countdown.remaining,
-  })
+  const blocked =
+    countdown.remaining > 0 ||
+    !agreementAccepted ||
+    (verificationMethod && code.trim().length === 0)
 
   const noticeScenario: AuthNoticeScenario | null = failure ? scenarioForFailure(failure.kind) : null
 
@@ -85,7 +77,7 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
     const channel = method === 'sms' ? 'sms' : 'email'
     const targetAccount = method === 'sms' ? account : email
     ports
-      .startVerification({ channel, account: targetAccount })
+      .startVerification({ channel, account: targetAccount }, 'login')
       .then((outcome) => {
         if (outcome.ok) {
           setFailure(null)
@@ -97,8 +89,17 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
       .catch((err: AuthFailure) => setFailure(err))
   }
 
+  const beginOAuthFlow = (provider: string) => {
+    ports
+      .beginOAuth(provider, nextPath, agreementAccepted)
+      .then((outcome) => {
+        if (!outcome.ok) setFailure(outcome.failure)
+      })
+      .catch((err: AuthFailure) => setFailure(err))
+  }
+
   const handleSubmit = () => {
-    if (submitting || blocked !== 'none') return
+    if (submitting || blocked) return
 
     // 本地形状校验：失败给分类化提示，不提交。
     if (method === 'password' && !isPasswordValid(password)) {
@@ -109,12 +110,8 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
       setFailure({ kind: 'verificationInvalid', detail: t('auth.validation.codeInvalid') })
       return
     }
-    if (requirements.email && !isEmailValid(email)) {
+    if (verificationMethod && method === 'email' && !isEmailValid(email)) {
       setFailure({ kind: 'emailInvalid', detail: t('auth.validation.emailInvalid') })
-      return
-    }
-    if (mode === 'register' && confirmPassword !== password) {
-      setFailure({ kind: 'invalidCredentials', detail: t('auth.validation.passwordMismatch') })
       return
     }
 
@@ -123,31 +120,20 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
       password,
       method,
       verificationCode: verificationMethod ? code : undefined,
-      email: requirements.email ? email : undefined,
+      email: method === 'email' ? email : undefined,
       referralCode: normalizeReferralCode(referralCode),
       agreementAccepted,
     }
 
     setSubmitting(true)
-    const submit =
-      mode === 'register'
-        ? ports.register({
-            account,
-            email: requirements.email ? email : '',
-            password,
-            emailCode: verificationMethod ? code : '',
-            referralCode: normalizeReferralCode(referralCode),
-            agreementAccepted,
-          })
-        : ports.login(input)
-    submit
+    ports
+      .login(input)
       .then((outcome) => {
         if (outcome.ok) {
           setFailure(null)
           onSuccess?.(outcome.session)
         } else {
           setFailure(outcome.failure)
-          if (outcome.failure.kind === 'accountNotRegistered') setMode('register')
           if (outcome.failure.kind === 'rateLimited') countdown.start(outcome.failure.retryAfter ?? 0)
         }
       })
@@ -174,12 +160,11 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
         <Input
           id="auth-account"
           value={account}
-          disabled={formDisabled || mode === 'register'}
+          disabled={formDisabled}
           onChange={(event) => setAccount(event.target.value)}
           placeholder={t('auth.login.accountPlaceholder')}
           autoComplete="username"
         />
-        {mode === 'register' ? <p className="text-caption text-muted">{t('auth.register.accountLocked')}</p> : null}
       </div>
 
       <Segmented
@@ -220,41 +205,6 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
         />
       )}
 
-      {mode === 'register' ? (
-        <div className="flex flex-col gap-3 rounded-md border border-line-subtle bg-sunken p-3">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="auth-confirm-password" className="text-ui text-fg">
-              {t('auth.register.confirmPasswordLabel')}
-            </label>
-            <Input
-              id="auth-confirm-password"
-              type="password"
-              value={confirmPassword}
-              disabled={formDisabled}
-              onChange={(event) => setConfirmPassword(event.target.value)}
-              placeholder={t('auth.register.confirmPasswordPlaceholder')}
-              autoComplete="new-password"
-            />
-          </div>
-          {requirements.email ? (
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="auth-register-email" className="text-ui text-fg">
-                {t('auth.register.emailLabel')}
-              </label>
-              <Input
-                id="auth-register-email"
-                type="email"
-                value={email}
-                disabled={formDisabled}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder={t('auth.register.emailPlaceholder')}
-                autoComplete="email"
-              />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
       <div className="flex flex-col gap-1.5">
         <label htmlFor="auth-referral" className="text-ui text-fg">
           {t('auth.login.referralLabel')}
@@ -293,10 +243,10 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
         type="button"
         variant="default"
         size="lg"
-        disabled={formDisabled || submitting || blocked !== 'none'}
+        disabled={formDisabled || submitting || blocked}
         onClick={handleSubmit}
       >
-        {submitting ? t('auth.login.submitting') : t(mode === 'register' ? 'auth.register.submit' : 'auth.login.submit')}
+        {submitting ? t('auth.login.submitting') : t('auth.login.submit')}
       </Button>
 
       <div className="flex flex-col gap-2">
@@ -307,12 +257,25 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
         </div>
         <div className="grid grid-cols-2 gap-2">
           {settings.oidcProviders.map((provider) => (
-            <Button key={provider.id} type="button" variant="outline" size="md" disabled title={t('auth.login.thirdPartyUnavailable')}>
+            <Button
+              key={provider.id}
+              type="button"
+              variant="outline"
+              size="md"
+              disabled={formDisabled}
+              onClick={() => beginOAuthFlow(provider.id)}
+            >
               {provider.label}
             </Button>
           ))}
           {settings.linuxDoEnabled ? (
-            <Button type="button" variant="outline" size="md" disabled title={t('auth.login.thirdPartyUnavailable')}>
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              disabled={formDisabled}
+              onClick={() => beginOAuthFlow('linuxdo')}
+            >
               {t('auth.login.linuxDoProvider')}
             </Button>
           ) : null}
@@ -331,9 +294,9 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
           <button
             type="button"
             className="text-muted hover:text-fg"
-            onClick={() => onNavigate?.(mode === 'register' ? 'login' : 'register')}
+            onClick={() => onNavigate?.('register')}
           >
-            {mode === 'register' ? t('auth.login.backToLogin') : t('auth.login.registerLink')}
+            {t('auth.login.registerLink')}
           </button>
         ) : null}
       </div>
@@ -347,4 +310,3 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
     </div>
   )
 }
-

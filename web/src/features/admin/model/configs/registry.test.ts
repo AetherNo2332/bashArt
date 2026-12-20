@@ -68,6 +68,21 @@ describe('admin 配置对象注册表', () => {
     })
   })
 
+  test('access 表单用「使用验证码」总开关，不出现旧的 requireVerification 字段', () => {
+    const access = configById('access')
+    const fields = access?.fields ?? []
+    const field = fields.find((item) => item.key === 'useVerificationCode')
+    expect(field).toEqual({
+      key: 'useVerificationCode',
+      labelKey: 'admin.field.useVerificationCode',
+      kind: 'switch',
+      policyKey: 'verification_code_enabled',
+      hintKey: 'admin.field.useVerificationCode.hint',
+    })
+    expect(fields.some((item) => item.key === 'requireVerification')).toBe(false)
+    expect(fields.some((item) => item.policyKey === 'require_verification_on_register')).toBe(false)
+  })
+
   test('payment-reconciliations 配置对象：C 组 / list / 对账读端口 / 列声明', () => {
     const config = configById('payment-reconciliations')
     expect(config).toBeDefined()

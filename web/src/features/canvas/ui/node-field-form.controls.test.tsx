@@ -81,7 +81,7 @@ const NODE: CanvasNode = {
   rawType: 'text',
   scopeId: null,
   version: 1,
-  fields: { zz_num: 2, zz_sel: 'a', zz_flag: false, zz_more: '# hi' },
+  fields: { zz_num: 2, zz_sel: 'a', zz_flag: false, zz_more: '# hi', zz_ratio: '1:1', zz_count: 2 },
   settings: {},
   runtime: {},
   slots: {},
@@ -94,11 +94,11 @@ function decl(key: string, control: FieldDeclaration['control'], values?: readon
     path: key,
     domain: 'setting',
     kind:
-      control === 'number'
+      control === 'number' || control === 'stepper'
         ? 'number'
         : control === 'switch'
           ? 'bool'
-          : control === 'select'
+          : control === 'select' || control === 'ratio'
             ? 'enum'
             : 'string',
     control,
@@ -193,6 +193,40 @@ describe('字段控件按 control 分派到 shared/ui 通用件', () => {
       expect([...host.querySelectorAll('[data-option]')].map((node) => (node as unknown as HTMLElement).dataset.option)).toEqual(['a', 'b'])
       click('[data-option="b"]')
       expect(commits).toEqual([['n1', 'zz_sel', 'b']])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  test('ratio：候选来自声明 values，当前值 aria-pressed，点击经 onCommitField 提交', async () => {
+    const commits: [string, string, unknown][] = []
+    const { host, click, cleanup } = await mount([decl('zz_ratio', 'ratio', ['1:1', '16:9'])], (nodeId, path, value) => {
+      commits.push([nodeId, path, value])
+    })
+    try {
+      const options = [...host.querySelectorAll('[data-ratio-option]')] as unknown as HTMLElement[]
+      expect(options.map((node) => node.dataset.ratioOption)).toEqual(['1:1', '16:9'])
+      expect(options[0]?.getAttribute('aria-pressed')).toBe('true')
+      expect(options[1]?.getAttribute('aria-pressed')).toBe('false')
+      click('[data-ratio-option="16:9"]')
+      expect(commits).toEqual([['n1', 'zz_ratio', '16:9']])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  test('stepper：快捷胶囊 1..3 + 自定义步进输入，点击胶囊提交数字', async () => {
+    const commits: [string, string, unknown][] = []
+    const { host, click, cleanup } = await mount([decl('zz_count', 'stepper')], (nodeId, path, value) => {
+      commits.push([nodeId, path, value])
+    })
+    try {
+      const quick = [...host.querySelectorAll('[data-count-quick]')] as unknown as HTMLElement[]
+      expect(quick.map((node) => node.dataset.countQuick)).toEqual(['1', '2', '3'])
+      expect(quick[1]?.getAttribute('aria-pressed')).toBe('true')
+      expect(host.querySelector('input[inputmode="numeric"]')).not.toBeNull()
+      click('[data-count-quick="3"]')
+      expect(commits).toEqual([['n1', 'zz_count', 3]])
     } finally {
       await cleanup()
     }

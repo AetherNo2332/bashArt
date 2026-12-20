@@ -32,9 +32,15 @@ export const PANEL_SECTION_ORDER: readonly PanelSection[] = ['editor', 'params']
  * runtime / structural / `control === 'none'` 已被 `panelFieldsFor` 滤除；
  * 返回 undefined = 不进面板（防御式，不静默塞进某个分区）。
  */
+/**
+ * 数字输入类控件：content 域里这些控件进 params（数量等生成参数），其余 content 控件进 editor。
+ * `number` 是普通数字输入，`stepper` 是「快捷胶囊 + 步进」数字选择器（生成张数）。
+ */
+const NUMERIC_CONTROLS: ReadonlySet<FieldDeclaration['control']> = new Set(['number', 'stepper'])
+
 export function sectionFor(field: FieldDeclaration): PanelSection | undefined {
   if (field.domain === 'setting') return 'params'
-  if (field.domain === 'content') return field.control === 'number' ? 'params' : 'editor'
+  if (field.domain === 'content') return NUMERIC_CONTROLS.has(field.control) ? 'params' : 'editor'
   return undefined
 }
 

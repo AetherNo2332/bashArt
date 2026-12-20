@@ -65,11 +65,17 @@ const APPEARANCE_FIELDS: readonly ConfigField[] = [
   { key: 'brandSlug', labelKey: 'admin.field.brandSlug', kind: 'text', placeholderKey: 'admin.field.brandSlug.placeholder' },
   { key: 'loginTitle', labelKey: 'admin.field.loginTitle', kind: 'text', placeholderKey: 'admin.field.loginTitle.placeholder' },
   { key: 'loginDescription', labelKey: 'admin.field.loginDescription', kind: 'textarea', placeholderKey: 'admin.field.loginDescription.placeholder' },
+  { key: 'logoLight', labelKey: 'admin.field.logoLight', kind: 'text', placeholderKey: 'admin.field.logoLight.placeholder' },
+  { key: 'logoDark', labelKey: 'admin.field.logoDark', kind: 'text', placeholderKey: 'admin.field.logoDark.placeholder' },
   { key: 'loginVideo', labelKey: 'admin.field.loginVideo', kind: 'text', placeholderKey: 'admin.field.loginVideo.placeholder' },
   { key: 'loginPoster', labelKey: 'admin.field.loginPoster', kind: 'text', placeholderKey: 'admin.field.loginPoster.placeholder' },
+  { key: 'loginAutoplay', labelKey: 'admin.field.loginAutoplay', kind: 'switch' },
   { key: 'seoTitle', labelKey: 'admin.field.seoTitle', kind: 'text', placeholderKey: 'admin.field.seoTitle.placeholder' },
   { key: 'seoDescription', labelKey: 'admin.field.seoDescription', kind: 'textarea', placeholderKey: 'admin.field.seoDescription.placeholder' },
+  { key: 'seoKeywords', labelKey: 'admin.field.seoKeywords', kind: 'text', placeholderKey: 'admin.field.seoKeywords.placeholder' },
   { key: 'footerCopyright', labelKey: 'admin.field.footerCopyright', kind: 'text', placeholderKey: 'admin.field.footerCopyright.placeholder' },
+  { key: 'icpEnabled', labelKey: 'admin.field.icpEnabled', kind: 'switch' },
+  { key: 'icpNumber', labelKey: 'admin.field.icpNumber', kind: 'text', placeholderKey: 'admin.field.icpNumber.placeholder' },
   { key: 'purchaseLink', labelKey: 'admin.field.purchaseLink', kind: 'text', placeholderKey: 'admin.field.purchaseLink.placeholder' },
 ]
 
@@ -124,7 +130,7 @@ const AGENT_FIELDS: readonly ConfigField[] = [
 /**
  * 访问设置字段，对齐 policysettings 键目录：
  * - 标量键：`sms_email_registration` / `require_email_on_register` /
- *   `require_verification_on_register` / `login_mode` / `agreement_title` /
+ *   `verification_code_enabled` / `login_mode` / `agreement_title` /
  *   `agreement_content` / `linuxdo_enabled` / `email_domain_whitelist`；
  * - Linux.do 连接对象：`linuxdo_oauth`（嵌套字段经 `linuxdo_oauth.<field>` 声明）；
  * - 客户端 secret 只存后端、不回显；前端表单不出现 secret 字段。
@@ -132,7 +138,13 @@ const AGENT_FIELDS: readonly ConfigField[] = [
 const ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'registrationEnabled', labelKey: 'admin.field.registrationEnabled', kind: 'switch', policyKey: 'sms_email_registration' },
   { key: 'requireEmail', labelKey: 'admin.field.requireEmail', kind: 'switch', policyKey: 'require_email_on_register' },
-  { key: 'requireVerification', labelKey: 'admin.field.requireVerification', kind: 'switch', policyKey: 'require_verification_on_register' },
+  {
+    key: 'useVerificationCode',
+    labelKey: 'admin.field.useVerificationCode',
+    kind: 'switch',
+    policyKey: 'verification_code_enabled',
+    hintKey: 'admin.field.useVerificationCode.hint',
+  },
   {
     key: 'loginMode',
     labelKey: 'admin.field.loginMode',
@@ -146,6 +158,16 @@ const ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'agreementTitle', labelKey: 'admin.field.agreementTitle', kind: 'text', policyKey: 'agreement_title' },
   { key: 'agreementContent', labelKey: 'admin.field.agreementContent', kind: 'textarea', policyKey: 'agreement_content' },
   { key: 'linuxdoEnabled', labelKey: 'admin.field.linuxdoEnabled', kind: 'switch', policyKey: 'linuxdo_enabled' },
+  {
+    key: 'linuxdoClientAuthMethod',
+    labelKey: 'admin.field.linuxdoClientAuthMethod',
+    kind: 'select',
+    policyKey: 'linuxdo_oauth.client_auth_method',
+    options: [
+      { value: 'client_secret_post', labelKey: 'admin.field.linuxdoClientAuthMethod.client_secret_post' },
+      { value: 'client_secret_basic', labelKey: 'admin.field.linuxdoClientAuthMethod.client_secret_basic' },
+    ],
+  },
   { key: 'linuxdoClientId', labelKey: 'admin.field.linuxdoClientId', kind: 'text', policyKey: 'linuxdo_oauth.client_id' },
   { key: 'linuxdoAuthorizationUrl', labelKey: 'admin.field.linuxdoAuthorizationUrl', kind: 'text', policyKey: 'linuxdo_oauth.authorization_url' },
   { key: 'linuxdoTokenUrl', labelKey: 'admin.field.linuxdoTokenUrl', kind: 'text', policyKey: 'linuxdo_oauth.token_url' },
@@ -284,7 +306,13 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.capability',
     port: 'listUserGroups',
     columns: [COL_NAME, COL_RATE, COL_CURRENCY],
-    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createUserGroup' },
+    ],
+    rowActions: [
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editUserGroup' },
+      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteUserGroup' },
+    ],
   },
   {
     id: 'login-logs',
@@ -339,10 +367,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
       { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
       { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
       { key: 'fetchUpstream', labelKey: 'admin.action.fetchUpstream', variant: 'outline', intent: 'fetchUpstream' },
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editChannel' },
+      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteChannel' },
     ],
-    // 新建 / 导出未接通，保持禁用占位；导入经上游拉取弹窗完成。
+    // 新建 / 编辑 / 删除已接通；导出后端无 ExportSystemChannels 合同，保持禁用占位（P1）。
     actions: [
-      { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createChannel' },
       { key: 'export', labelKey: 'admin.action.export', variant: 'ghost', disabled: true },
     ],
   },
@@ -360,8 +390,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     rowActions: [
       { key: 'toggle', labelKey: 'admin.action.enable', variant: 'outline', intent: 'toggleChannelModel' },
       { key: 'probe', labelKey: 'admin.action.probe', variant: 'ghost', intent: 'probeChannelModel' },
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editChannelModel' },
+      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteChannelModel' },
     ],
-    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createChannelModel' }],
   },
 
   // ── C 支付 / 额度 ─────────────────────────────────────────────────────────
@@ -432,9 +464,17 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'list',
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
-    port: 'listCreditOperations',
-    columns: [COL_USER, COL_KIND, COL_AMOUNT, COL_STATUS, COL_TIME],
-    actions: [{ key: 'refund', labelKey: 'admin.action.refund', variant: 'outline', disabled: true }],
+    // 订单读轴：行内结算 / 退款作用于账单订单；跨用户流水读轴 listCreditOperations 仍保留。
+    port: 'listBillingOrders',
+    columns: [COL_ORDER, COL_USER, COL_KIND, COL_AMOUNT, COL_STATUS, COL_TIME],
+    rowActions: [
+      { key: 'settle', labelKey: 'admin.action.settle', variant: 'outline', intent: 'resolveBillingOrder' },
+      { key: 'refund', labelKey: 'admin.action.refund', variant: 'danger', intent: 'resolveBillingOrder' },
+    ],
+    actions: [
+      { key: 'bulkResolve', labelKey: 'admin.action.bulkResolve', variant: 'outline', intent: 'resolveBillingOrdersBatch' },
+      { key: 'grant', labelKey: 'admin.action.adjustCredit', variant: 'default', intent: 'grantCredits' },
+    ],
   },
   {
     id: 'redemption-codes',
@@ -448,7 +488,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listRedemptionCodes',
     columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_TIME],
     actions: [
-      { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', disabled: true },
+      { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', intent: 'createRedeemBatch' },
     ],
     detail: {
       port: 'listRedeemCodes',
@@ -893,8 +933,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listStorageResources',
     // 列键与端口投影出的 AdminRow 键一一对应（id / user / kind / storageLocation / size / time）。
     columns: [COL_ID, COL_USER, COL_KIND, COL_LOCATION, COL_SIZE, COL_TIME],
-    // 债务：当前列表无勾选 / 行选择机制，批量删除待选择 UI 落地后启用；端口已接
-    // `deleteStorageResources`，不在此造假删除链路。
-    actions: [{ key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', disabled: true }],
+    // 端口已接 `deleteStorageResources`；行选择 / 全选 / 半选 / 二次确认与
+    // deleted / failed / referenced 仲裁摘要在 `storage-resources-panel` 内完成，
+    // 动作 intent 供声明驱动动作框架识别；未选择时按钮保持禁用，不造假删除链路。
+    actions: [
+      { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteStorageResources' },
+    ],
   },
 ]

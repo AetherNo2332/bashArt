@@ -79,6 +79,7 @@ const messages = {
   'auth.validation.codeInvalid': 'The code must be 6 digits.',
   'auth.validation.emailInvalid': 'Email format is not valid.',
   'auth.validation.passwordMismatch': 'The passwords do not match.',
+  'auth.validation.accountRequired': 'Please enter an account name.',
 
   'auth.notice.firstUserTitle': 'Create the first account',
   'auth.notice.firstUserBody': 'No account exists yet. You will become the first user after sign-up.',
@@ -94,6 +95,17 @@ const messages = {
   'auth.notice.rateLimitedBody': 'Too many attempts. Please try again later.',
   'auth.notice.verificationInvalidBody': 'The code is invalid or has expired.',
   'auth.notice.unavailableBody': 'Sign-in service is not connected yet. Please try again later.',
+  'auth.notice.accountExistsTitle': 'Account already exists',
+  'auth.notice.accountExistsBody': 'This account is already registered. Sign in directly or use another account.',
+  'auth.notice.registrationClosedTitle': 'Registration is closed',
+  'auth.notice.registrationClosedBody': 'Self-service sign-up is not available in this environment.',
+  'auth.notice.registrationInvalidTitle': 'Invalid sign-up details',
+  'auth.notice.registrationInvalidBody': 'Please check your account, password and email format and try again.',
+
+  'auth.oauth.loading': 'Completing third-party sign-in…',
+  'auth.oauth.callbackInvalidTitle': 'Sign-in link is invalid or expired',
+  'auth.oauth.callbackInvalidBody': 'This third-party sign-in request could not be completed. Please start again.',
+  'auth.oauth.backToLogin': 'Back to sign in',
 
   'auth.share.badge': 'Read-only share',
   'auth.share.loginEntry': 'Sign in',

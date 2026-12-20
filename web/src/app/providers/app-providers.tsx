@@ -6,6 +6,7 @@ import { DeviceProvider } from '@/shared/device/device-context'
 import { TooltipProvider } from '@/shared/ui/tooltip'
 import { CanvasSessionProvider } from './canvas-session'
 import { IdentitySessionProvider } from './identity-session'
+import { PublicSettingsProvider } from './public-settings-provider'
 import { createAppQueryClient } from './query-client'
 import { ThemeProvider } from './theme-provider'
 
@@ -33,7 +34,9 @@ export function AppProviders({ children }: { children: ReactNode }) {
             <TooltipProvider>
               <QueryClientProvider client={queryClient}>
                 <IdentitySessionProvider>
-                  <CanvasSessionProvider>{children}</CanvasSessionProvider>
+                  <PublicSettingsProvider>
+                    <CanvasSessionProvider>{children}</CanvasSessionProvider>
+                  </PublicSettingsProvider>
                 </IdentitySessionProvider>
               </QueryClientProvider>
             </TooltipProvider>

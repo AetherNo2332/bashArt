@@ -130,6 +130,7 @@ func TestSQLite_ConfigIsUpsertedAndRoundTrips(t *testing.T) {
 		FromEmail:  "ops@example.com",
 		FromName:   "Ops",
 		UpdatedBy:  "admin-1",
+		Revision:   1,
 		CreatedAt:  sqliteNow,
 		UpdatedAt:  sqliteNow,
 	}
@@ -146,8 +147,12 @@ func TestSQLite_ConfigIsUpsertedAndRoundTrips(t *testing.T) {
 	if loaded.Host != row.Host || loaded.Port != row.Port || loaded.Encryption != row.Encryption {
 		t.Fatalf("config fields = %+v", loaded)
 	}
+	if loaded.Revision != 1 {
+		t.Fatalf("first save revision = %d, want 1", loaded.Revision)
+	}
 
 	row.Username = "relay-2"
+	row.Revision = 2
 	row.UpdatedAt = sqliteNow.Add(time.Hour)
 	if err := s.SaveConfig(ctx, row); err != nil {
 		t.Fatalf("upsert config: %v", err)
@@ -158,6 +163,9 @@ func TestSQLite_ConfigIsUpsertedAndRoundTrips(t *testing.T) {
 	}
 	if loaded.Username != "relay-2" || !loaded.UpdatedAt.Equal(row.UpdatedAt) {
 		t.Fatalf("upsert did not update the row: %+v", loaded)
+	}
+	if loaded.Revision != 2 {
+		t.Fatalf("second save revision = %d, want 2", loaded.Revision)
 	}
 }
 

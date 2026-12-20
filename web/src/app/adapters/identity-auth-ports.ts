@@ -7,10 +7,13 @@ import type {
   AuthSettings,
   LoginInput,
   LoginOutcome,
+  OAuthBeginOutcome,
+  OAuthBeginResult,
   RegisterInput,
   ResetPasswordOutcome,
   VerificationOutcome,
 } from '@/app/auth-scene'
+import { clearOAuthPending, saveOAuthPending } from '@/app/auth-scene/model/oauth-pending'
 
 /**
  * identity 能力包 → auth-scene 端口翻译（装配层）。
@@ -36,9 +39,11 @@ export type IdentityAuthCapability = Pick<
   | 'requestCode'
   | 'resetPassword'
   | 'getPublicSettings'
+  | 'begin'
+  | 'complete'
 >
 
-type AuthAction = 'login' | 'verification' | 'recovery' | 'reset'
+type AuthAction = 'login' | 'verification' | 'recovery' | 'reset' | 'register' | 'oauth'
 
 function isIdentityError(value: unknown): value is IdentityError {
   return (
@@ -50,27 +55,28 @@ function isIdentityError(value: unknown): value is IdentityError {
 }
 
 function mapFailure(error: unknown, action: AuthAction): AuthFailure {
-  if (isIdentityError(error)) {
-    switch (error.kind) {
-      case 'rate_limited':
-        return { kind: 'rateLimited' }
-      case 'unavailable':
-        return { kind: 'unavailable' }
-      case 'network':
-        return { kind: 'network' }
-      case 'unauthenticated':
-        return action === 'login'
-          ? { kind: 'invalidCredentials' }
-          : { kind: 'unknown' }
-      case 'invalid':
-        if (action === 'recovery') return { kind: 'emailInvalid' }
-        if (action === 'verification' || action === 'reset') return { kind: 'verificationInvalid' }
-        return { kind: 'unknown' }
-      default:
-        return { kind: 'unknown' }
-    }
+  if (!isIdentityError(error)) return { kind: 'unknown' }
+  switch (error.kind) {
+    case 'rate_limited':
+      return { kind: 'rateLimited' }
+    case 'unavailable':
+      return { kind: 'unavailable' }
+    case 'network':
+      return { kind: 'network' }
+    case 'unauthenticated':
+      return action === 'login' ? { kind: 'invalidCredentials' } : { kind: 'unknown' }
+    case 'invalid':
+      if (action === 'recovery') return { kind: 'emailInvalid' }
+      if (action === 'verification' || action === 'reset') return { kind: 'verificationInvalid' }
+      if (action === 'register') return { kind: 'registrationInvalid' }
+      return { kind: 'unknown' }
+    case 'conflict':
+      return action === 'register' ? { kind: 'accountExists' } : { kind: 'unknown' }
+    case 'denied':
+      return action === 'register' ? { kind: 'registrationClosed' } : { kind: 'unknown' }
+    default:
+      return { kind: 'unknown' }
   }
-  return { kind: 'unknown' }
 }
 
 function retryAfterSeconds(expiresAt: string, now: () => number): number {
@@ -86,6 +92,8 @@ function toSession(principalId: string, displayName: string): AuthSession {
 export interface AuthAdapterRuntimeOptions {
   /** 时间源：仅用于从验证码 challenge 过期时间换算倒计时秒数，测试可伪造。 */
   now?: () => number
+  /** 跳转原语：OAuth begin 成功后跳转；测试可伪造，不直读 window。 */
+  redirect?: (url: string) => void
 }
 
 export function createAuthCapabilityPorts(
@@ -94,6 +102,7 @@ export function createAuthCapabilityPorts(
   options: AuthAdapterRuntimeOptions = {},
 ): AuthPorts {
   const now = options.now ?? (() => Date.now())
+  const redirect = options.redirect ?? ((url: string) => window.location.assign(url))
 
   async function resolveSession(principalId: string, fallbackName: string): Promise<AuthSession> {
     try {
@@ -108,19 +117,20 @@ export function createAuthCapabilityPorts(
   /** 公开登录配置：能力包 DTO 与 AuthSettings 同形，逐字段翻译；失败抛分类化 AuthFailure。 */
   async function loadSettings(): Promise<AuthSettings> {
     try {
-      const settings = await identity.getPublicSettings()
+      const raw = await identity.getPublicSettings()
       return {
-        available: settings.available,
-        firstUser: settings.firstUser,
-        allowRegister: settings.allowRegister,
-        requireEmailOnRegister: settings.requireEmailOnRegister,
-        requireVerificationOnRegister: settings.requireVerificationOnRegister,
-        emailRecoveryEnabled: settings.emailRecoveryEnabled,
-        loginMethods: settings.loginMethods,
-        agreementTitle: settings.agreementTitle,
-        agreementContent: settings.agreementContent,
-        oidcProviders: settings.oidcProviders,
-        linuxDoEnabled: settings.linuxDoEnabled,
+        available: raw.available,
+        firstUser: raw.firstUser,
+        allowRegister: raw.allowRegister,
+        requireEmailOnRegister: raw.requireEmailOnRegister,
+        requireVerificationOnRegister: raw.requireVerificationOnRegister,
+        emailRecoveryEnabled: raw.emailRecoveryEnabled,
+        loginMode: raw.loginMode === 'page' ? 'page' : 'modal',
+        loginMethods: raw.loginMethods,
+        agreementTitle: raw.agreementTitle,
+        agreementContent: raw.agreementContent,
+        oidcProviders: raw.oidcProviders,
+        linuxDoEnabled: raw.linuxDoEnabled,
       }
     } catch (error) {
       throw mapFailure(error, 'verification')
@@ -159,18 +169,19 @@ export function createAuthCapabilityPorts(
       })
       return { ok: true, session: await resolveSession(session.user_id, input.account) }
     } catch (error) {
-      return { ok: false, failure: mapFailure(error, 'login') }
+      return { ok: false, failure: mapFailure(error, 'register') }
     }
   }
 
   async function startVerification(
     target: { channel: 'sms' | 'email'; account: string },
+    purpose: 'login' | 'verify_email',
   ): Promise<VerificationOutcome> {
     try {
       const challenge = await identity.requestCode({
         target: target.account,
         channel: target.channel,
-        purpose: 'login',
+        purpose,
         current_password: '',
       })
       return { ok: true, retryAfter: retryAfterSeconds(challenge.expires_at, now) }
@@ -211,6 +222,36 @@ export function createAuthCapabilityPorts(
     }
   }
 
+  async function beginOAuth(
+    provider: string,
+    nextPath: string,
+    acceptedTerms: boolean,
+  ): Promise<OAuthBeginOutcome> {
+    try {
+      const authURL = await identity.begin({
+        provider,
+        next_path: nextPath,
+        accepted_terms: acceptedTerms,
+      })
+      saveOAuthPending({ provider, state: authURL.state, next: nextPath })
+      redirect(authURL.url)
+      const result: OAuthBeginResult = { url: authURL.url, state: authURL.state, nextPath }
+      return { ok: true, result }
+    } catch (error) {
+      clearOAuthPending()
+      return { ok: false, failure: mapFailure(error, 'oauth') }
+    }
+  }
+
+  async function completeOAuth(provider: string, code: string, state: string): Promise<LoginOutcome> {
+    try {
+      const session = await identity.complete({ provider, code, state })
+      return { ok: true, session: await resolveSession(session.user_id, provider) }
+    } catch (error) {
+      return { ok: false, failure: mapFailure(error, 'oauth') }
+    }
+  }
+
   return {
     loadSettings,
     login,
@@ -218,6 +259,8 @@ export function createAuthCapabilityPorts(
     startVerification,
     requestRecovery,
     resetPassword,
+    beginOAuth,
+    completeOAuth,
     loadSharedCanvas: (token) => fallback.loadSharedCanvas(token),
   }
 }

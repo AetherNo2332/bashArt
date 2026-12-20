@@ -17,8 +17,8 @@ describe('sectionFor 字段 → 分区映射', () => {
       }
       for (const field of panelFieldsForSection(type, 'params')) {
         const settingField = field.domain === 'setting'
-        const contentNumber = field.domain === 'content' && field.control === 'number'
-        expect(settingField || contentNumber, `${type}.${field.key}`).toBe(true)
+        const contentNumeric = field.domain === 'content' && (field.control === 'number' || field.control === 'stepper')
+        expect(settingField || contentNumeric, `${type}.${field.key}`).toBe(true)
       }
     }
   })
@@ -46,7 +46,9 @@ describe('sectionFor 字段 → 分区映射', () => {
         // 面板渲染谓词 = fields.length > 0，这里顺带钉住 editor 只在有正文控件时出现。
         if (section === 'editor') {
           expect(fields.length > 0).toBe(
-            panelFieldsFor(type, 'content').some((field) => field.control !== 'number'),
+            panelFieldsFor(type, 'content').some(
+              (field) => field.control !== 'number' && field.control !== 'stepper',
+            ),
           )
         }
       }

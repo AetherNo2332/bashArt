@@ -275,12 +275,12 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 }
 
 // RegisterVerified is self-service registration: the terms agreement is always
-// required and, once an account exists, so are an open registration switch and
-// the email verification code (purpose "verify_email") for the address. A
-// redeemed code marks the address verified. The very first account bootstraps
-// the administrator without a code or switch, exactly like the legacy flow; a
-// code supplied then is still redeemed so that a bootstrap admin can start with
-// a verified address.
+// required and, once an account exists, so is an open registration switch. The
+// effective registration policy (from the injected policy source; a missing
+// source fails closed to email+verification required) decides whether an email
+// address is required and whether the verify_email code must be redeemed, for
+// the first-account bootstrap as well as every later registration. A redeemed
+// code marks the address verified.
 func (m *Module) RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (api.Session, error) {
 	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, "")
 }
@@ -292,6 +292,12 @@ func (m *Module) RegisterVerifiedWithReferral(ctx context.Context, username, ema
 	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, referralCode)
 }
 
+// registerVerified is the single self-service admission path. The effective
+// registration policy decides whether the email address is required and whether
+// a verify_email code must be redeemed — for the first-account bootstrap as well
+// as every later registration. Terms, throttling, referral binding and the audit
+// event are policy independent. The registration switch still separates the
+// first account (always admitted) from later self-registrations.
 func (m *Module) registerVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
 	username = strings.TrimSpace(username)
 	email = normalizeEmail(email)
@@ -301,15 +307,26 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 	if err := m.passwords.Validate(username, password); err != nil {
 		return api.Session{}, err
 	}
-	if email == "" {
-		// users.email has a unique index, so an account without an address could
-		// never be the second one: the address is part of registration.
-		return api.Session{}, fmt.Errorf("%w: email is required", api.ErrInvalid)
-	}
-	if err := m.assertEmailAllowed(ctx, email); err != nil {
+	policy, err := m.effectiveRegistrationPolicy(ctx)
+	if err != nil {
 		return api.Session{}, err
 	}
-	if err := m.allowAttempt(ctx, "register", email, registerAttemptLimit, registerAttemptWindow); err != nil {
+	if policy.RequireEmail && email == "" {
+		return api.Session{}, fmt.Errorf("%w: email is required", api.ErrInvalid)
+	}
+	if email != "" {
+		if err := m.assertEmailAllowed(ctx, email); err != nil {
+			return api.Session{}, err
+		}
+	}
+	// The attempt budget is keyed by the presented identifier. An account
+	// registered without an email address is keyed by its username so optional
+	// email does not collapse every addressless registration into one budget.
+	subject := email
+	if subject == "" {
+		subject = username
+	}
+	if err := m.allowAttempt(ctx, "register", subject, registerAttemptLimit, registerAttemptWindow); err != nil {
 		return api.Session{}, err
 	}
 	hash, err := m.passwords.Hash(password)
@@ -339,15 +356,15 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		return api.Session{}, fmt.Errorf("%w: account count: %v", api.ErrUnavailable, err)
 	}
 	if count == 0 {
-		// Bootstrap: the first account always becomes the administrator. A code
-		// supplied alongside it is optional; when present it is redeemed before
-		// the insert so a bad code never leaves a half-created account behind.
-		if code != "" {
-			if err := m.codes.Redeem(ctx, verification.Request{
-				Target: email, Channel: verification.ChannelEmail, Purpose: purposeVerifyEmail, Code: code,
-			}); err != nil {
-				return api.Session{}, err
-			}
+		// Bootstrap: the first account always becomes the administrator. The
+		// same effective policy governs its email and verification code; a code
+		// supplied alongside it is redeemed before the insert so a bad code
+		// never leaves a half-created account behind.
+		verified, err := m.redeemRegistrationCode(ctx, email, code, policy)
+		if err != nil {
+			return api.Session{}, err
+		}
+		if verified {
 			user.EmailVerifiedAt = now
 		}
 		created, err := m.deps.Registrar.CreateFirstAdmin(ctx, user)
@@ -376,16 +393,14 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 	if !enabled {
 		return api.Session{}, fmt.Errorf("%w: self-registration is disabled", api.ErrDenied)
 	}
-	if code == "" {
-		return api.Session{}, fmt.Errorf("%w: email verification code is required", api.ErrInvalid)
-	}
-	if err := m.codes.Redeem(ctx, verification.Request{
-		Target: email, Channel: verification.ChannelEmail, Purpose: purposeVerifyEmail, Code: code,
-	}); err != nil {
+	verified, err := m.redeemRegistrationCode(ctx, email, code, policy)
+	if err != nil {
 		return api.Session{}, err
 	}
 	user.Role = roleUser
-	user.EmailVerifiedAt = now
+	if verified {
+		user.EmailVerifiedAt = now
+	}
 	if err := m.deps.Registrar.Create(ctx, user); err != nil {
 		return api.Session{}, writeError(err)
 	}
@@ -397,6 +412,50 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 	m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
 		map[string]string{"method": "password", "result": "success"})
 	return account, nil
+}
+
+// effectiveRegistrationPolicy resolves the policy that governs both admission
+// and the public settings projection, so the two can never disagree. A missing
+// policy source fails closed to the strict policy (email and verification both
+// required); a policy read failure is api.ErrUnavailable, never a guessed
+// default. Requiring verification implies requiring an email address: the
+// verify_email code is bound to that address.
+func (m *Module) effectiveRegistrationPolicy(ctx context.Context) (api.RegistrationPolicy, error) {
+	if m.deps.Policy == nil {
+		return api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}, nil
+	}
+	policy, err := m.deps.Policy.RegistrationPolicy(ctx)
+	if err != nil {
+		return api.RegistrationPolicy{}, fmt.Errorf("%w: registration policy unavailable", api.ErrUnavailable)
+	}
+	if policy.RequireVerification {
+		policy.RequireEmail = true
+	}
+	return policy, nil
+}
+
+// redeemRegistrationCode applies the verification half of the effective
+// registration policy. A policy that requires verification demands a code on a
+// non-empty address; when verification is not required an absent code is
+// accepted, while a supplied code is still redeemed (and a bad one refused) so
+// a caller that sends one is not silently misled. The boolean reports whether
+// the address was verified by a redeemed code.
+func (m *Module) redeemRegistrationCode(ctx context.Context, email, code string, policy api.RegistrationPolicy) (bool, error) {
+	if policy.RequireVerification && code == "" {
+		return false, fmt.Errorf("%w: email verification code is required", api.ErrInvalid)
+	}
+	if code == "" {
+		return false, nil
+	}
+	if email == "" {
+		return false, fmt.Errorf("%w: email is required to redeem a verification code", api.ErrInvalid)
+	}
+	if err := m.codes.Redeem(ctx, verification.Request{
+		Target: email, Channel: verification.ChannelEmail, Purpose: purposeVerifyEmail, Code: code,
+	}); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // bindPromoterBestEffort forwards the registration affiliate code to the
@@ -1000,9 +1059,12 @@ func (m *Module) PublicAuthUser(ctx context.Context, userID string) (api.PublicA
 // PublicSettings projects the public login configuration for callers that have
 // no session yet. Available is the only constant: the endpoint exists. Every
 // other fact comes from the injected deps — the account count for the bootstrap
-// state, the registration gate for the switch, and the provider table for the
-// federated login choices. A directory read failure is a persistence error so
-// the surface answers unavailable instead of publishing a guessed policy.
+// state, the registration gate for the switch, the effective registration
+// policy (the same helper admission uses, so settings and admission never
+// disagree; both the first-account bootstrap and later registrations share it)
+// and the provider table for the federated login choices. A directory read
+// failure is a persistence error so the surface answers unavailable instead of
+// publishing a guessed policy.
 func (m *Module) PublicSettings(ctx context.Context) (api.PublicAuthSettings, error) {
 	count, err := m.deps.Directory.UserCount(ctx)
 	if err != nil {
@@ -1010,35 +1072,35 @@ func (m *Module) PublicSettings(ctx context.Context) (api.PublicAuthSettings, er
 	}
 	firstUser := count == 0
 
-	// A gate error is fail-closed: report registration closed rather than
-	// guessing or leaking the policy failure. With no gate wired only the
-	// first-account bootstrap may register.
-	allowRegister := false
-	if m.deps.RegistrationGate == nil {
-		allowRegister = firstUser
-	} else if enabled, gateErr := m.deps.RegistrationGate(ctx); gateErr == nil {
-		allowRegister = enabled
+	policy, err := m.effectiveRegistrationPolicy(ctx)
+	if err != nil {
+		return api.PublicAuthSettings{}, err
+	}
+
+	// The first account is always admitted (it bootstraps the administrator
+	// without consulting the switch). After that the gate decides, and a
+	// missing or failing gate reads as closed rather than failing the public
+	// endpoint itself.
+	allowRegister := firstUser
+	if !firstUser && m.deps.RegistrationGate != nil {
+		if enabled, gateErr := m.deps.RegistrationGate(ctx); gateErr == nil {
+			allowRegister = enabled
+		}
 	}
 
 	settings := api.PublicAuthSettings{
-		Available:            true,
-		FirstUser:            firstUser,
-		AllowRegister:        allowRegister,
-		EmailRecoveryEnabled: true,
-		LoginMethods:         []string{"password"},
-		OIDCProviders:        make([]api.OidcProviderView, 0, len(m.deps.Providers)),
-	}
-	if m.deps.Policy != nil {
-		policy, err := m.deps.Policy.RegistrationPolicy(ctx)
-		if err != nil {
-			return api.PublicAuthSettings{}, err
-		}
-		settings.RequireEmailOnRegister = policy.RequireEmail
-		settings.RequireVerificationOnRegister = policy.RequireVerification
-		settings.LoginMode = policy.LoginMode
-		settings.AgreementTitle = policy.AgreementTitle
-		settings.AgreementContent = policy.AgreementContent
-		settings.LinuxDOEnabled = policy.LinuxDOEnabled
+		Available:                     true,
+		FirstUser:                     firstUser,
+		AllowRegister:                 allowRegister,
+		RequireEmailOnRegister:        policy.RequireEmail,
+		RequireVerificationOnRegister: policy.RequireVerification,
+		EmailRecoveryEnabled:          true,
+		LoginMethods:                  []string{"password"},
+		LoginMode:                     policy.LoginMode,
+		AgreementTitle:                policy.AgreementTitle,
+		AgreementContent:              policy.AgreementContent,
+		LinuxDOEnabled:                policy.LinuxDOEnabled,
+		OIDCProviders:                 make([]api.OidcProviderView, 0, len(m.deps.Providers)),
 	}
 	for _, provider := range m.deps.Providers {
 		if provider.Issuer != "" || provider.JWKSURL != "" {
@@ -1165,7 +1227,10 @@ func (m *Module) registrationEnabled(ctx context.Context) (bool, error) {
 
 // requestRegistrationCode handles the anonymous pre-registration "verify_email"
 // code. It is only issued while self-registration is possible for the address:
-// first-account bootstrap or an open switch, and an address not yet in use.
+// first-account bootstrap or an open switch, an address not yet in use, and the
+// effective registration policy actually requires a verification code. When the
+// verification-code switch is off the request fails closed with ErrDenied, so a
+// disabled system does not keep mailing registration codes.
 func (m *Module) requestRegistrationCode(ctx context.Context, target, channel string) (api.Challenge, error) {
 	if channel != verification.ChannelEmail {
 		return api.Challenge{}, fmt.Errorf("%w: registration verification is email-only", api.ErrInvalid)
@@ -1189,6 +1254,13 @@ func (m *Module) requestRegistrationCode(ctx context.Context, target, channel st
 	}
 	if err := m.assertEmailAvailable(ctx, email, ""); err != nil {
 		return api.Challenge{}, err
+	}
+	policy, err := m.effectiveRegistrationPolicy(ctx)
+	if err != nil {
+		return api.Challenge{}, err
+	}
+	if !policy.RequireVerification {
+		return api.Challenge{}, fmt.Errorf("%w: verification code is disabled", api.ErrDenied)
 	}
 	return m.codes.Issue(ctx, verification.Request{Target: email, Channel: verification.ChannelEmail, Purpose: purposeVerifyEmail})
 }

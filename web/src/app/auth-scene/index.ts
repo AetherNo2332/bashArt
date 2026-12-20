@@ -13,6 +13,8 @@ export { AuthPanel } from './ui'
 export type { AuthPanelProps } from './ui'
 export { AuthScene } from './ui'
 export type { AuthSceneProps } from './ui'
+export { OAuthCallbackPage } from './ui'
+export type { OAuthCallbackPageProps } from './ui'
 
 export {
   createUnavailableAuthPorts,
@@ -23,18 +25,21 @@ export type {
   AuthPorts,
   LoginInput,
   LoginOutcome,
+  OAuthBeginOutcome,
+  OAuthBeginResult,
   RegisterInput,
   ResetPasswordInput,
   ResetPasswordOutcome,
   SharedCanvasOutcome,
   SharedCanvasSummary,
   VerificationOutcome,
+  VerificationPurpose,
   VerificationTarget,
 } from './api'
 
 export { useAuthDialogStore } from './hooks'
 export type { AuthDialogState } from './hooks'
-export { useAuthSettings, useSharedCanvas, useVerificationCountdown } from './hooks'
+export { useAuthSettings, useSharedCanvas, useVerificationCountdown, useReferralEntry } from './hooks'
 export type { AuthSettingsState, SharedCanvasState, VerificationCountdown } from './hooks'
 
 export type {

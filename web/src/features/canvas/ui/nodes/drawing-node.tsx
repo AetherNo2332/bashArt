@@ -2,9 +2,11 @@ import type { JSX } from 'react'
 import { Pencil } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { useNodeDrawing } from '../../hooks/use-node-drawing'
+import { resolveDrawingEditor } from '../../model/engine'
 import { parseDrawing } from '../../model/drawing'
 import { labelKeyFor } from '../../model/registry'
 import { selectFieldValue } from '../../model/selectors'
+import { useCanvasPorts } from '../../hooks/use-canvas-ports'
 import { useCanvasStore } from '../../model/store'
 import type { CanvasNode, FieldValue } from '../../model/types'
 
@@ -12,6 +14,10 @@ import type { CanvasNode, FieldValue } from '../../model/types'
  * draw 节点内容体：SVG 折线 + 元素级指针落笔。
  * 指针逻辑在 `hooks/use-node-drawing.ts`，本组件只渲染 SVG、挂元素级回调；
  * 笔画经 `serializeDrawing` 存 `drawing` 字段、`parseDrawing` 读回。
+ *
+ * 默认引擎由 `drawing_engine` 策略经公开读轴注入会话端口；当前打包的自研 SVG
+ * 折线编辑器是 excalidraw 分支。tldraw 编辑器本轮尚未打包依赖，落到占位回退：
+ * 不改变已有笔画数据，仅在节点上标注待接入状态。
  */
 // D-CANVAS-05 自研 SVG 折线，无图形编辑/多页/导出；drawing JSON 形状将来要版本化；见 docs/build/canvas-node-types-batch-2026-12-15.md §10
 export function DrawingNode(props: {
@@ -20,6 +26,8 @@ export function DrawingNode(props: {
 }): JSX.Element {
   const t = useT()
   const { node, onCommitField } = props
+  const { drawingEngine } = useCanvasPorts()
+  const editorKind = resolveDrawingEditor(drawingEngine)
   const stored = useCanvasStore((state) => selectFieldValue(state, node.id, 'drawing'))
   const strokes = parseDrawing(typeof stored === 'string' ? stored : '')
   const locked = node.fields['locked'] === true
@@ -83,7 +91,9 @@ export function DrawingNode(props: {
             {t(labelKeyFor(node.type))}
           </div>
           <div className="mt-0.5 text-[length:var(--fs-label)] text-node-muted">
-            {t('canvas.node.draw.strokes', { count: strokes.length })}
+            {editorKind === 'tldraw-pending'
+              ? t('canvas.node.draw.engine.tldrawPending')
+              : t('canvas.node.draw.strokes', { count: strokes.length })}
           </div>
         </div>
         <Pencil size={14} aria-hidden className="shrink-0 text-accent" />

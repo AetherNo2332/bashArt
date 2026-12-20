@@ -3,6 +3,7 @@ import { Window } from 'happy-dom'
 import { createElement, type ReactElement } from 'react'
 import { IDENTITY_PROFILE_QUERY_KEY } from '../../providers/identity-session'
 import { useAuthDialogStore } from '../hooks/use-auth-dialog'
+import type { AuthView } from '../model/types'
 
 /**
  * 弹窗宿主的「成功之后」闭环：AuthPanel 用桩替换，点一下即触发 onSuccess，
@@ -31,9 +32,13 @@ mock.module('@radix-ui/react-dialog', () => ({
   Title: () => null,
 }))
 
+let capturedNavigate: ((view: AuthView) => void) | undefined
+
 mock.module('./auth-panel', () => ({
-  AuthPanel: ({ onSuccess }: { onSuccess?: SuccessFn }) =>
-    createElement('button', { 'data-success': 'true', onClick: () => onSuccess?.() }, 'SUCCESS'),
+  AuthPanel: ({ onSuccess, onNavigate }: { onSuccess?: SuccessFn; onNavigate?: (view: AuthView) => void }) => {
+    capturedNavigate = onNavigate
+    return createElement('button', { 'data-success': 'true', onClick: () => onSuccess?.() }, 'SUCCESS')
+  },
 }))
 
 async function mountDialog() {
@@ -65,10 +70,12 @@ async function mountDialog() {
     },
     isInvalidated: () =>
       client.getQueryCache().find({ queryKey: IDENTITY_PROFILE_QUERY_KEY })?.state.isInvalidated === true,
+    navigateTo: (view: AuthView) => capturedNavigate?.(view),
     cleanup: async () => {
       await act(async () => root.unmount())
       host.remove()
       client.clear()
+      capturedNavigate = undefined
       useAuthDialogStore.setState({ open: false, view: 'login', next: null })
     },
   }
@@ -83,6 +90,21 @@ describe('AuthDialogHost 登录成功闭环', () => {
       await h.clickSuccess()
       expect(useAuthDialogStore.getState().open).toBe(false)
       expect(h.isInvalidated()).toBe(true)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('弹窗内导航切换视图，不改开合与 next', async () => {
+    const h = await mountDialog()
+    try {
+      h.navigateTo('register')
+      expect(useAuthDialogStore.getState().view).toBe('register')
+      expect(useAuthDialogStore.getState().open).toBe(true)
+      expect(useAuthDialogStore.getState().next).toBe('/workspace?from=nav')
+
+      h.navigateTo('recovery')
+      expect(useAuthDialogStore.getState().view).toBe('recovery')
     } finally {
       await h.cleanup()
     }

@@ -11,8 +11,11 @@
  */
 
 import type {
+  CreateRedeemBatchInput,
+  GrantCreditsInput,
   LedgerPage,
   LedgerQuery,
+  Order,
   OrderPage,
   OrderQuery,
   RedeemBatch,
@@ -23,6 +26,7 @@ import type {
   RedeemCodeQuery,
   ResolveBatchResult,
   ResolveItem,
+  ResolveOrderInput,
   SelfLedgerPage,
   SelfLedgerQuery,
   WalletAccount,
@@ -46,13 +50,20 @@ export interface BillingAdminOrderReadPort {
 }
 
 /**
- * 管理员写轴：批次 / 单码禁用、批量核对。操作者身份由后端会话解析，前端只透传
- * 备注与订单条目，不携带 actor 字段。
+ * 管理员写轴：批次新建 / 禁用、单码禁用、单订单与批量核对、手工调额。
+ * 操作者身份由后端会话解析，前端只透传备注与订单条目，不携带 actor 字段。
  */
 export interface BillingAdminWritePort {
+  /** 新建兑换码批次；明文码仅在本次响应一次性返回，不落列表回显。 */
+  createRedeemBatch(input: CreateRedeemBatchInput, signal?: AbortSignal): Promise<RedeemBatch>
+  /** 单订单核对（settle 声明金额 / refund 整单剩余预授权）。 */
+  resolveOrder(input: ResolveOrderInput, signal?: AbortSignal): Promise<Order>
+  /** 批量核对：逐条成败结果 + 分类计数。 */
+  resolveOrdersBatch(items: ResolveItem[], signal?: AbortSignal): Promise<ResolveBatchResult>
+  /** 手工调额（赠送 / 扣减）；回执账户携带后端真实 CAS 版本。 */
+  grantCredits(input: GrantCreditsInput, signal?: AbortSignal): Promise<WalletAccount>
   disableBatch(batchId: string, note?: string, signal?: AbortSignal): Promise<RedeemBatch>
   disableCode(codeId: string, note?: string, signal?: AbortSignal): Promise<RedeemCode>
-  resolveBatch(items: ResolveItem[], signal?: AbortSignal): Promise<ResolveBatchResult>
 }
 
 /** 本人读轴：当前会话账户余额与本人账本流水（非管理员 403）。 */

@@ -3,14 +3,16 @@ import type { AuthPorts } from '../api/ports'
 import type { AuthSession, AuthSettings, AuthView } from '../model/types'
 import { AuthLoginForm } from './auth-login-form'
 import { AuthRecoveryForm } from './auth-recovery-form'
+import { AuthRegisterForm } from './auth-register-form'
 
 export interface AuthPanelProps {
   view: AuthView
   ports: AuthPorts
   settings: AuthSettings
+  /** 登录成功后的安全回跳路径；第三方 begin 透传。 */
+  nextPath: string
   onSuccess?: (session?: AuthSession) => void
   onNavigate?: (view: AuthView) => void
-  onClose?: () => void
 }
 
 const TITLE_KEY: Record<AuthView, string> = {
@@ -28,7 +30,7 @@ const SUBTITLE_KEY: Record<AuthView, string> = {
 /**
  * 共用认证面板：页面双栏与登录弹窗只换外壳，表单 / 协议 / 验证码逻辑只此一份。
  */
-export function AuthPanel({ view, ports, settings, onSuccess, onNavigate }: AuthPanelProps) {
+export function AuthPanel({ view, ports, settings, nextPath, onSuccess, onNavigate }: AuthPanelProps) {
   const t = useT()
 
   return (
@@ -44,11 +46,19 @@ export function AuthPanel({ view, ports, settings, onSuccess, onNavigate }: Auth
 
       {view === 'recovery' ? (
         <AuthRecoveryForm ports={ports} settings={settings} onSuccess={onSuccess} onNavigate={onNavigate} />
+      ) : view === 'register' ? (
+        <AuthRegisterForm
+          ports={ports}
+          settings={settings}
+          nextPath={nextPath}
+          onSuccess={onSuccess}
+          onNavigate={onNavigate}
+        />
       ) : (
         <AuthLoginForm
           ports={ports}
           settings={settings}
-          initialMode={view === 'register' ? 'register' : 'login'}
+          nextPath={nextPath}
           onSuccess={onSuccess}
           onNavigate={onNavigate}
         />

@@ -116,14 +116,13 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyLibTV, Kind: kindJSON, Default: p.DefaultLibTV(), Validate: p.ValidateLibTV},
 		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Validate: p.ValidateRuntimePolicy},
 		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{Key: api.KeyRequireVerificationOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyVerificationCodeEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode},
 		{Key: api.KeyAgreementTitle, Kind: kindString, Default: json.RawMessage(`""`)},
 		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`)},
 		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig},
 		{Key: api.KeySiteAppearance, Kind: kindJSON, Validate: validateAppearance},
-		{Key: api.KeyWelcomeEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: storageSystemKey, Kind: kindStorage},
 		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage},
 	}
@@ -435,6 +434,62 @@ func (m *Module) FeatureAvailability(ctx context.Context) (policy.FeatureAvailab
 	return m.policy.DecodeFeatureAvailability(setting.Value)
 }
 
+// DrawingEngine reads the default canvas editor engine. A missing or malformed
+// row fails closed to the open-source excalidraw default; a store failure still
+// surfaces so the caller never reads a silently guessed engine.
+func (m *Module) DrawingEngine(ctx context.Context) (string, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyDrawingEngine)
+	if err != nil {
+		return "", storeError(err)
+	}
+	if !ok {
+		return policy.EngineExcalidraw, nil
+	}
+	value, err := m.policy.DecodeDrawingEngine(setting.Value)
+	if err != nil {
+		return policy.EngineExcalidraw, nil
+	}
+	return value.DefaultEngine, nil
+}
+
+// Interception reads the response-text replacement rules. A missing or
+// malformed row fails closed to a disabled switch with an empty rule list, so
+// no upstream text is ever rewritten by a half-decoded configuration; a store
+// failure still surfaces.
+func (m *Module) Interception(ctx context.Context) (policy.InterceptionSetting, error) {
+	disabled := policy.InterceptionSetting{Enabled: false, Rules: []policy.InterceptionRule{}}
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyResponseInterception)
+	if err != nil {
+		return disabled, storeError(err)
+	}
+	if !ok {
+		return disabled, nil
+	}
+	value, err := m.policy.DecodeInterception(setting.Value)
+	if err != nil {
+		return disabled, nil
+	}
+	return value, nil
+}
+
+// RuntimePolicy reads the typed runtime budget. A missing or malformed row
+// resolves to the fail-closed default view; a store failure still surfaces so
+// a consumer cannot silently run on guessed limits.
+func (m *Module) RuntimePolicy(ctx context.Context) (policy.RuntimePolicyView, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyRuntimePolicy)
+	if err != nil {
+		return policy.RuntimePolicyView{}, storeError(err)
+	}
+	if !ok {
+		return policy.DefaultRuntimePolicyView(), nil
+	}
+	view, err := m.policy.DecodeRuntimePolicy(setting.Value)
+	if err != nil {
+		return policy.DefaultRuntimePolicyView(), nil
+	}
+	return view, nil
+}
+
 // PublicAppearance projects the site_appearance package onto the public-safe
 // DTO. A missing row is an empty appearance, not a failure; a malformed row is
 // ErrInvalidValue so a second instance never serves a half-decoded brand.
@@ -453,17 +508,20 @@ func (m *Module) PublicAppearance(ctx context.Context) (api.PublicAppearance, er
 	return value, nil
 }
 
-// WelcomeEnabled reads the welcome-page gate. An unset or malformed row fails
-// closed (disabled) instead of reading as true; a store failure still surfaces.
+// WelcomeEnabled reads the welcome-page gate. The single source of truth is
+// `feature_availability.welcomeEnabled`; there is no separate welcome.enabled
+// key (pre-launch, no legacy compatibility layer). A missing or malformed
+// feature row fails closed (disabled) instead of reading as true; a store
+// failure still surfaces.
 func (m *Module) WelcomeEnabled(ctx context.Context) (bool, error) {
-	enabled, err := m.Feature(ctx, api.KeyWelcomeEnabled)
+	availability, err := m.FeatureAvailability(ctx)
 	if errors.Is(err, api.ErrMissingKey) || errors.Is(err, api.ErrInvalidValue) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return enabled, nil
+	return availability.WelcomeEnabled, nil
 }
 
 // rawValues reads one key and shapes it as the snapshot input. A missing row
@@ -709,7 +767,7 @@ func validateAppearance(raw json.RawMessage) error {
 func (m *Module) RegistrationPolicy(ctx context.Context) (api.RegistrationPolicy, error) {
 	keys := []string{
 		api.KeyRequireEmailOnRegister,
-		api.KeyRequireVerificationOnRegister,
+		api.KeyVerificationCodeEnabled,
 		api.KeyLoginMode,
 		api.KeyAgreementTitle,
 		api.KeyAgreementContent,
@@ -731,7 +789,10 @@ func (m *Module) RegistrationPolicy(ctx context.Context) (api.RegistrationPolicy
 	if err != nil {
 		return api.RegistrationPolicy{}, err
 	}
-	requireVerification, err := snap.Bool(api.KeyRequireVerificationOnRegister)
+	// verification_code_enabled is the one authority for the verification-code
+	// switch; the projected field keeps its established name
+	// RegistrationPolicy.RequireVerification so consumers stay unchanged.
+	requireVerification, err := snap.Bool(api.KeyVerificationCodeEnabled)
 	if err != nil {
 		return api.RegistrationPolicy{}, err
 	}

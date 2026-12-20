@@ -24,7 +24,15 @@ export type FieldKind = 'string' | 'number' | 'bool' | 'enum' | 'json'
  * 面板控件形状（来自声明的 `control`）。前端只按它分派控件，
  * **不再用字段名字面量判断**"该用文本框还是多行"——那是第二份字段清单。
  */
-export type FieldControl = 'text' | 'longtext' | 'number' | 'select' | 'switch' | 'none'
+export type FieldControl =
+  | 'text'
+  | 'longtext'
+  | 'number'
+  | 'select'
+  | 'ratio'
+  | 'stepper'
+  | 'switch'
+  | 'none'
 
 /** 参考/关联字段约束（来自生成物 v3 的 `ref` 块）。 */
 export interface FieldRefDeclaration {

@@ -1,4 +1,4 @@
-import type { AdminModelDTO, UserGroup } from './contracts'
+import type { AdminModelDTO, UserGroup, UserGroupWriteInput } from './contracts'
 
 /**
  * logicalmodel 后台模型读轴端口（注入端口，不直连 services）。
@@ -6,11 +6,21 @@ import type { AdminModelDTO, UserGroup } from './contracts'
  * 本轮接通只读：后台模型目录投影。模型目录归属、归档、revision 写路径不在此端口。
  */
 export interface LogicalModelAdminPort {
-  /** 列出后台可见的活跃模型投影。 */
-  listModels(): Promise<AdminModelDTO[]>
+  /** 列出后台可见的活跃模型投影；signal 用于透传取消。 */
+  listModels(signal?: AbortSignal): Promise<AdminModelDTO[]>
 }
 
-/** 用户分组读轴：后台读取全量分组目录（非管理员 403，由后端会话判定）。 */
+/** 用户分组写轴：后台新建 / 编辑 / 删除分组（非管理员 403，由后端会话判定）。 */
+export interface GroupDirectoryWritePort {
+  /** 新建分组；后端校验 code 唯一、名称非空。 */
+  createGroup(input: UserGroupWriteInput, signal?: AbortSignal): Promise<UserGroup>
+  /** 按 id 更新分组；`default` code 受后端保护。 */
+  updateGroup(id: string, input: UserGroupWriteInput, signal?: AbortSignal): Promise<UserGroup>
+  /** 按 id 删除分组；`default` 分组受后端保护。 */
+  deleteGroup(id: string, signal?: AbortSignal): Promise<void>
+}
+
+/** 用户分组目录轴：后台读取全量分组目录（非管理员 403，由后端会话判定）。 */
 export interface GroupDirectoryPort {
   /**
    * 读取分组目录。
@@ -19,3 +29,6 @@ export interface GroupDirectoryPort {
    */
   listGroups(signal?: AbortSignal): Promise<UserGroup[]>
 }
+
+/** 目录读轴 + 分组写轴聚合；app 可按需取其中任一轴注入。 */
+export interface GroupDirectoryAdminPort extends GroupDirectoryPort, GroupDirectoryWritePort {}

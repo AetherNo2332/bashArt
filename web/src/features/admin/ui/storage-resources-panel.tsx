@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/dialog'
@@ -11,14 +11,16 @@ import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import { StatCard } from './controls/stat-card'
 import { formatBytes } from '../model/format'
-import type { AdminPorts } from '../model/ports'
+import { useAdminAction } from '../hooks/use-admin-action'
+import type { AdminDeleteSummary, AdminPorts } from '../model/ports'
 import type { AdminRow, AdminStorageResourceStats } from '../model/types'
 
 /**
  * 后台存储资源面板：统计卡、关键词 / 类型 / 位置筛选、分页、勾选批量删除与文件预览。
  *
  * 数据经 `AdminPorts` 注入；未接通 / 分类化失败时面板保持空态外壳，不造假回执。
- * 预览字节由 `readStorageResourceFile` 端口取回；对象 URL 生命周期收敛在预览 hook（设备下载轴）。
+ * 批量删除经 `use-admin-action` 调真实端口，如实展示 deleted / failed / referenced 仲裁摘要；
+ * 预览字节由 `readStorageResourceFile` 端口取回，对象 URL 生命周期收敛在预览 hook（设备下载轴）。
  */
 
 const PAGE_SIZE = 20
@@ -49,6 +51,7 @@ function locationOptions(t: ReturnType<typeof useT>) {
 export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   const t = useT()
   const ports = props.ports
+  const actionApi = useAdminAction(ports)
 
   const [keyword, setKeyword] = useState('')
   const [kind, setKind] = useState('')
@@ -60,9 +63,11 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   const [stats, setStats] = useState<AdminStorageResourceStats | null>(null)
   const [selected, setSelected] = useState<Record<string, true>>({})
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [notice, setNotice] = useState<PanelNotice | null>(null)
   const [refreshTick, setRefreshTick] = useState(0)
   const { preview, open: openPreview, close: closePreview } = useResourcePreview(ports)
+  const pageCheckboxRef = useRef<HTMLInputElement | null>(null)
 
   const loadList = useCallback(async () => {
     setLoading(true)
@@ -93,6 +98,7 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
     }
   }, [loadList, refreshTick])
 
+  // 删除成功 / 部分失败后重读统计；失败抛错路径不刷新，保留选择供重试。
   useEffect(() => {
     let alive = true
     void ports
@@ -106,9 +112,19 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
     return () => {
       alive = false
     }
-  }, [ports])
+  }, [ports, refreshTick])
 
   const selectedIds = useMemo(() => Object.keys(selected), [selected])
+  const selectedCount = selectedIds.length
+
+  const pageSelected = rows.length > 0 && rows.every((row) => selected[String(row.id)] === true)
+  const pageIndeterminate = !pageSelected && rows.some((row) => selected[String(row.id)] === true)
+
+  useEffect(() => {
+    if (pageCheckboxRef.current) {
+      pageCheckboxRef.current.indeterminate = pageIndeterminate
+    }
+  }, [pageIndeterminate])
 
   const applyKeyword = (value: string) => {
     setKeyword(value)
@@ -135,13 +151,12 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
     })
   }
 
-  const allSelected = rows.length > 0 && rows.every((row) => selected[String(row.id)] === true)
   const toggleSelectPage = () => {
     setSelected((current) => {
       const next = { ...current }
       for (const row of rows) {
         const id = String(row.id)
-        if (allSelected) {
+        if (pageSelected) {
           delete next[id]
         } else {
           next[id] = true
@@ -158,16 +173,29 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
 
   const confirmDeleteResources = async () => {
     const ids = selectedIds
+    if (ids.length === 0 || deleting) return
     setConfirmDelete(false)
-    if (ids.length === 0) return
-    const result = await ports.deleteStorageResources(ids)
+    setDeleting(true)
+    setNotice(null)
+    let summary: AdminDeleteSummary
+    try {
+      summary = await actionApi.deleteResources(ids)
+    } catch {
+      setDeleting(false)
+      // 端口调用失败：所选资源未被移除，保留选择以便重试，不伪造成功。
+      setNotice({ tone: 'danger', text: t('admin.resources.delete.requestFailed') })
+      return
+    }
+    setDeleting(false)
     setSelected({})
+    const failedCount = summary.failed.length
+    const referencedCount = summary.referenced.length
     setNotice({
-      tone: result.failed.length === 0 && result.referenced.length === 0 ? 'info' : 'warning',
+      tone: failedCount === 0 && referencedCount === 0 ? 'info' : 'warning',
       text: t('admin.resources.delete.done', {
-        deleted: result.deleted.length,
-        failed: result.failed.length,
-        referenced: result.referenced.length,
+        deleted: summary.deleted.length,
+        failed: failedCount,
+        referenced: referencedCount,
       }),
     })
     setRefreshTick((tick) => tick + 1)
@@ -213,11 +241,16 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
         <Button
           variant="danger"
           size="sm"
-          disabled={selectedIds.length === 0}
+          disabled={selectedCount === 0 || deleting}
           onClick={() => setConfirmDelete(true)}
         >
-          {t('admin.resources.action.deleteSelected', { count: selectedIds.length })}
+          {t('admin.resources.action.deleteSelected', { count: selectedCount })}
         </Button>
+        {selectedCount > 0 ? (
+          <Button variant="ghost" size="sm" disabled={deleting} onClick={() => setSelected({})}>
+            {t('admin.resources.action.clearSelection')}
+          </Button>
+        ) : null}
       </div>
 
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
@@ -234,9 +267,10 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
               <tr className="border-b border-line bg-raised">
                 <th className="w-10 px-3 py-2">
                   <input
+                    ref={pageCheckboxRef}
                     type="checkbox"
                     aria-label={t('admin.resources.action.selectPage')}
-                    checked={allSelected}
+                    checked={pageSelected}
                     onChange={toggleSelectPage}
                   />
                 </th>
@@ -318,7 +352,7 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
       <ConfirmDialog
         open={confirmDelete}
         title={t('admin.resources.delete.confirmTitle')}
-        description={t('admin.resources.delete.confirmDescription', { count: selectedIds.length })}
+        description={t('admin.resources.delete.confirmDescription', { count: selectedCount })}
         confirmLabel={t('admin.common.delete')}
         cancelLabel={t('admin.common.cancel')}
         danger

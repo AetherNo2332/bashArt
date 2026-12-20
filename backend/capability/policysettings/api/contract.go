@@ -128,9 +128,12 @@ const (
 	// KeyRequireEmailOnRegister gates whether self-registration requires an email
 	// address on the account.
 	KeyRequireEmailOnRegister = "require_email_on_register"
-	// KeyRequireVerificationOnRegister gates whether a registration must redeem
-	// a verification code for the address.
-	KeyRequireVerificationOnRegister = "require_verification_on_register"
+	// KeyVerificationCodeEnabled is the single authority for whether the
+	// verification-code system is used on registration: false (the default)
+	// means no verification code is required or issued for registration; true
+	// requires a verify_email code. It projects to
+	// RegistrationPolicy.RequireVerification.
+	KeyVerificationCodeEnabled = "verification_code_enabled"
 	// KeyLoginMode selects how the login entry opens: "modal" or "page".
 	KeyLoginMode = "login_mode"
 	// KeyAgreementTitle is the registration agreement title.
@@ -148,9 +151,6 @@ const (
 	// axis projects only the safe public fields; no internal-only setting lives
 	// in this key.
 	KeySiteAppearance = "site_appearance"
-	// KeyWelcomeEnabled gates the public welcome page. Missing or malformed fails
-	// closed (disabled) on the public read axis.
-	KeyWelcomeEnabled = "welcome.enabled"
 )
 
 // LoginMode constants accepted by the KeyLoginMode key.

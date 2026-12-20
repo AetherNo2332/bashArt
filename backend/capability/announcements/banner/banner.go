@@ -77,6 +77,7 @@ func (t *T) Create(ctx context.Context, actor string, in api.CreateBannerInput) 
 		StartsAt:   in.StartsAt,
 		EndsAt:     in.EndsAt,
 		CreatedBy:  actor,
+		Revision:   1,
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
@@ -136,6 +137,7 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateBannerInp
 		return api.BannerAnnouncement{}, err
 	}
 	existing.UpdatedAt = t.now().UTC()
+	existing.Revision = nextRevision(existing.Revision)
 	then := func(txn tx.Tx) error {
 		return t.audit.AppendTx(ctx, txn, audit.Entry{
 			ActorUserID: actor,
@@ -208,6 +210,16 @@ func (t *T) Active(ctx context.Context) ([]api.BannerAnnouncement, error) {
 
 // storeErr classifies a port error for the invariant layer: the store
 // translates a missing row into api.ErrNotFound, which passes through
+// nextRevision returns the next optimistic-version number. A zero or negative
+// value (a row created before the revision column existed) seeds at 1; every
+// later write bumps the stored number by one.
+func nextRevision(current int64) int64 {
+	if current < 1 {
+		return 1
+	}
+	return current + 1
+}
+
 // unchanged; every other persistence failure wraps as ErrStoreUnavailable.
 // The facade never inspects driver-level errors such as sql.ErrNoRows.
 func storeErr(err error) error {

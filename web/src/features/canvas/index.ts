@@ -21,6 +21,7 @@ export type {
 
 export type {
   CanvasClock,
+  CanvasDrawingEngine,
   CanvasFileSink,
   CanvasLibraryCommandPort,
   CanvasLibraryPorts,
@@ -30,6 +31,9 @@ export type {
   CanvasViewportPreferenceStore,
   FieldDraft,
 } from './model/ports'
+
+export { CanvasPortsProvider, useCanvasPorts } from './hooks/use-canvas-ports'
+export { resolveDrawingEditor, type CanvasDrawingEditorKind } from './model/engine'
 
 export type {
   CanvasNode,

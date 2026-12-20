@@ -82,6 +82,10 @@ const (
 	ControlNumber Control = "number"
 	// ControlSelect 是从静态枚举里选一个。
 	ControlSelect Control = "select"
+	// ControlRatio 是比例选择：把 `a:b` 枚举画成等比矩形按钮网格（对齐老 ImageSizePicker 宽高比）。
+	ControlRatio Control = "ratio"
+	// ControlStepper 是「快捷胶囊 + 自定义步进」的整数选择（生成张数这类小范围计数）。
+	ControlStepper Control = "stepper"
 	// ControlSwitch 是布尔开关。
 	ControlSwitch Control = "switch"
 	// ControlNone 表示"不在面板里编辑"：运行域回写、笔迹、归属事实。
@@ -91,7 +95,7 @@ const (
 // Valid 报告 control 是否是已声明的控件形状。
 func (c Control) Valid() bool {
 	switch c {
-	case ControlText, ControlLongText, ControlNumber, ControlSelect, ControlSwitch, ControlNone:
+	case ControlText, ControlLongText, ControlNumber, ControlSelect, ControlRatio, ControlStepper, ControlSwitch, ControlNone:
 		return true
 	}
 	return false
@@ -106,9 +110,9 @@ func (c Control) compatibleWith(k Kind) bool {
 	switch c {
 	case ControlText, ControlLongText:
 		return k == KindString
-	case ControlNumber:
+	case ControlNumber, ControlStepper:
 		return k == KindNumber
-	case ControlSelect:
+	case ControlSelect, ControlRatio:
 		return k == KindEnum
 	case ControlSwitch:
 		return k == KindBool
@@ -602,6 +606,13 @@ func contentOpaqueField(key, path string, kind Kind, def string) Field {
 	return f
 }
 
+// countField 是生成数量（内容域数字）：面板用「快捷胶囊 + 自定义步进」控件（对齐老生成张数选择器）。
+func countField() Field {
+	f := contentField(KeyCount, "content.count", KindNumber, "1")
+	f.Control = ControlStepper
+	return f
+}
+
 // referencesField 是参考/关联槽位字段：暴露 key references → 存储 slots；
 // Kind=json、Control=none，不由普通设置面板编辑。槽位内部四字段不进本表（见 slot 包）。
 func referencesField(accept, sources, roles []string, max int) Field {
@@ -652,6 +663,13 @@ func enumSetting(key, path string, values []string, def string) Field {
 		Readers:  readAll,
 		Writers:  writeAll,
 	}
+}
+
+// ratioSetting 是比例设定：枚举 + 比例图标网格控件（对齐老 ImageSizePicker 宽高比）。
+func ratioSetting(key, path string, values []string, def string) Field {
+	f := enumSetting(key, path, values, def)
+	f.Control = ControlRatio
+	return f
 }
 
 // runtimeField 是运行域字段：只由 program 面回写，人 / Agent 只读，面板一律不编辑。
@@ -751,9 +769,9 @@ var declarations = map[string][]Field{
 	"image": append(
 		[]Field{
 			promptField(),
-			contentField("count", "content.count", KindNumber, "1"),
+			countField(),
 			settingField("model", "settings.model", KindString, ""),
-			enumSetting("ratio", "settings.ratio", ratioValues, "1:1"),
+			ratioSetting("ratio", "settings.ratio", ratioValues, "1:1"),
 			settingField("size", "settings.size", KindString, ""),
 			settingField("seed", "settings.seed", KindNumber, ""),
 			referencesField([]string{"character", "media.image", "text"}, []string{"node", "literal"}, nil, 0),
@@ -764,9 +782,9 @@ var declarations = map[string][]Field{
 	"video": append(
 		[]Field{
 			promptField(),
-			contentField("count", "content.count", KindNumber, "1"),
+			countField(),
 			settingField("model", "settings.model", KindString, ""),
-			enumSetting("ratio", "settings.ratio", ratioValues, "1:1"),
+			ratioSetting("ratio", "settings.ratio", ratioValues, "1:1"),
 			settingField("seed", "settings.seed", KindNumber, ""),
 			settingField("duration", "settings.duration", KindNumber, ""),
 			settingField("size", "settings.size", KindString, ""),
@@ -783,7 +801,7 @@ var declarations = map[string][]Field{
 	"audio": append(
 		[]Field{
 			promptField(),
-			contentField("count", "content.count", KindNumber, "1"),
+			countField(),
 			settingField("model", "settings.model", KindString, ""),
 			settingField("seed", "settings.seed", KindNumber, ""),
 			settingField("duration", "settings.duration", KindNumber, ""),
