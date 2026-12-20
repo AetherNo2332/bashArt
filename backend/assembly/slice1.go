@@ -108,9 +108,13 @@ type IdentityDeps struct {
 
 // MailDeps is the process mail transport handed to capability/mail. Sender is
 // optional: nil means SMTP is not configured and the mail capability keeps its
-// fail-closed 503 path without writing a delivery-log row.
+// fail-closed 503 path without writing a delivery-log row. ConfigKey is the
+// 32-byte credential key the mail store uses to seal the persisted SMTP
+// password at rest; nil is allowed for wiring tests that never store a
+// credential, and every credential operation then fails closed.
 type MailDeps struct {
-	Sender mailapi.Sender
+	Sender    mailapi.Sender
+	ConfigKey []byte
 }
 
 // Slice1Deps is what the process shell hands to the composition root: already
@@ -411,7 +415,8 @@ func wireMail(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID fun
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.mail", "policy module is required for the email domain whitelist")
 	}
 	store, err := mailstore.New(mailstore.Deps{
-		DB: handle,
+		DB:  handle,
+		Key: deps.Mail.ConfigKey,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.store", "mail store wiring failed", err)

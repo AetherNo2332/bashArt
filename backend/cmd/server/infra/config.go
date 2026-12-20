@@ -4,11 +4,14 @@
 package infra
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"bashart/backend/foundation/credential"
 )
 
 // Config is the complete process configuration. Values arrive from the
@@ -41,6 +44,12 @@ type Config struct {
 	// endpoint). The zero value is the local backend; a partial S3 block is a
 	// configuration error, never a silently degraded object store.
 	Storage StorageConfig
+	// CredentialKey is the AES-256 key (hex, 64 characters in BASHART_CREDENTIAL_KEY)
+	// that seals persisted secrets such as the mail_config SMTP password. It is
+	// decoded here but required by the process startup (main.run), so hand-built
+	// test configurations may leave it nil; any non-empty value must be exactly
+	// 32 bytes or LoadConfig fails closed.
+	CredentialKey []byte
 }
 
 // StorageConfig selects the object-store backend and carries the S3-compatible
@@ -112,6 +121,7 @@ const (
 	envStorageS3Region          = "BASHART_STORAGE_S3_REGION"
 	envStorageS3Secure          = "BASHART_STORAGE_S3_SECURE"
 	envStorageS3PathStyle       = "BASHART_STORAGE_S3_PATH_STYLE"
+	envCredentialKey            = "BASHART_CREDENTIAL_KEY"
 )
 
 // s3EnvNames is the full BASHART_STORAGE_S3_* roster. A local driver must not
@@ -162,6 +172,11 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		// never that the provider name is optional.
 		BillingProvider: valueOr(strings.TrimSpace(lookup("BASHART_BILLING_PROVIDER")), "disabled"),
 	}
+	credentialKey, err := loadCredentialKey(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.CredentialKey = credentialKey
 	reviewStaleAfter, err := positiveDurationEnv(lookup, "BASHART_BILLING_REVIEW_STALE_AFTER", DefaultBillingReviewStaleAfter)
 	if err != nil {
 		return Config{}, err
@@ -274,7 +289,27 @@ func (c Config) Validate() error {
 	if err := validateStorageConfig(c.Storage); err != nil {
 		return err
 	}
+	if len(c.CredentialKey) != 0 && len(c.CredentialKey) != credential.KeySize {
+		return fmt.Errorf("%w: CredentialKey must be %d bytes", ErrInvalidConfig, credential.KeySize)
+	}
 	return nil
+}
+
+// loadCredentialKey reads BASHART_CREDENTIAL_KEY. Unset is returned as nil so
+// LoadConfig stays usable for tests and for callers that only inspect other
+// sections; startup (main.run) requires the key. Any present value must be
+// exactly 64 hex characters (32 bytes), otherwise LoadConfig fails closed
+// naming the variable instead of silently running without encryption.
+func loadCredentialKey(lookup func(string) string) ([]byte, error) {
+	raw := strings.TrimSpace(lookup(envCredentialKey))
+	if raw == "" {
+		return nil, nil
+	}
+	key, err := hex.DecodeString(raw)
+	if err != nil || len(key) != credential.KeySize {
+		return nil, fmt.Errorf("%w: %s must be %d hex characters (%d bytes)", ErrInvalidConfig, envCredentialKey, credential.KeySize*2, credential.KeySize)
+	}
+	return key, nil
 }
 
 func valueOr(v, fallback string) string {

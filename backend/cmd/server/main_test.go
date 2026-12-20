@@ -25,7 +25,7 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_DB_DRIVER":                  "sqlite",
 		"BASHART_DB_DSN":                     dsn,
 		"BASHART_DB_MAX_OPEN":                "",
-		"BASHART_REDIS_DRIVER":               "redis", // pin the driver so a host env cannot switch modes
+		"BASHART_REDIS_DRIVER":               "redis",       // pin the driver so a host env cannot switch modes
 		"BASHART_REDIS_ADDR":                 "127.0.0.1:1", // never dialed during wiring
 		"BASHART_REDIS_PASSWORD":             "",
 		"BASHART_REDIS_DB":                   "",
@@ -41,6 +41,7 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_GRANT_KEYS":                 strings.Repeat("ab", 32),
 		"BASHART_ACCEPTED_GRANT_KEYS":        "",
 		"BASHART_DESCRIPTOR_KEY":             strings.Repeat("cd", 32),
+		"BASHART_CREDENTIAL_KEY":             strings.Repeat("ef", 32),
 		"BASHART_SMTP_HOST":                  "",
 		"BASHART_SMTP_PORT":                  "",
 		"BASHART_SMTP_USERNAME":              "",
@@ -310,6 +311,9 @@ func TestRun_RejectsStableKeyProblemsBeforeWiring(t *testing.T) {
 		{"malformed accepted grant keys", "BASHART_ACCEPTED_GRANT_KEYS", "not-hex", "BASHART_ACCEPTED_GRANT_KEYS"},
 		{"missing descriptor key", "BASHART_DESCRIPTOR_KEY", "", "BASHART_DESCRIPTOR_KEY"},
 		{"malformed descriptor key", "BASHART_DESCRIPTOR_KEY", "abcd", "BASHART_DESCRIPTOR_KEY"},
+		{"missing credential key", "BASHART_CREDENTIAL_KEY", "", "BASHART_CREDENTIAL_KEY"},
+		{"malformed credential key", "BASHART_CREDENTIAL_KEY", "not-hex", "BASHART_CREDENTIAL_KEY"},
+		{"short credential key", "BASHART_CREDENTIAL_KEY", strings.Repeat("ab", 31), "BASHART_CREDENTIAL_KEY"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

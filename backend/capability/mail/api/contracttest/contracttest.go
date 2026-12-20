@@ -20,11 +20,16 @@ type Deps = api.Deps
 
 // MemoryStore is the in-memory delivery-log store.
 type MemoryStore struct {
-	Logs      []api.EmailLog
-	Purged    []time.Time
-	PurgeRows int64
-	LogErr    error
-	PurgeErr  error
+	Logs          []api.EmailLog
+	Purged        []time.Time
+	PurgeRows     int64
+	LogErr        error
+	PurgeErr      error
+	Config        api.ConfigRow
+	HasConfig     bool
+	ConfigErr     error
+	SaveConfigErr error
+	SavedConfigs  []api.ConfigRow
 }
 
 func (m *MemoryStore) LogDelivery(_ context.Context, entry api.EmailLog) error {
@@ -44,10 +49,21 @@ func (m *MemoryStore) PurgeLogs(_ context.Context, before time.Time) (int64, err
 }
 
 func (m *MemoryStore) GetConfig(_ context.Context) (api.ConfigRow, bool, error) {
-	return api.ConfigRow{}, false, nil
+	if m.ConfigErr != nil {
+		return api.ConfigRow{}, false, m.ConfigErr
+	}
+	return m.Config, m.HasConfig, nil
 }
 
-func (m *MemoryStore) SaveConfig(_ context.Context, _ api.ConfigRow) error { return nil }
+func (m *MemoryStore) SaveConfig(_ context.Context, row api.ConfigRow) error {
+	if m.SaveConfigErr != nil {
+		return m.SaveConfigErr
+	}
+	m.Config = row
+	m.HasConfig = true
+	m.SavedConfigs = append(m.SavedConfigs, row)
+	return nil
+}
 
 func (m *MemoryStore) ListLogs(_ context.Context, _ api.EmailLogQuery) ([]api.EmailLog, int64, error) {
 	return m.Logs, int64(len(m.Logs)), nil
