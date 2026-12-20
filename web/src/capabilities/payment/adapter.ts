@@ -83,6 +83,7 @@ function classify(code: string, status: number, message: string): PaymentError {
       kind = 'too_many_requests'
       break
     case 'payment.unavailable':
+    case 'payment.provider_unavailable':
       kind = 'unavailable'
       break
     default:
@@ -111,6 +112,7 @@ function classify(code: string, status: number, message: string): PaymentError {
         case 429:
           kind = 'too_many_requests'
           break
+        case 502:
         case 503:
           kind = 'unavailable'
           break
@@ -153,6 +155,13 @@ function buildParams(query: object): URLSearchParams {
     params.set(key, String(value))
   }
   return params
+}
+
+function withoutPagination(query: object): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...(query as Record<string, unknown>) }
+  delete copy.page
+  delete copy.page_size
+  return copy
 }
 
 function suffix(query: object): string {
@@ -215,14 +224,14 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
   }
 
   async function exportOrdersCsv(query: OrderQuery = {}, signal?: AbortSignal): Promise<Blob> {
-    return readCsv(`/payment/admin/orders/export${suffix(query)}`, signal)
+    return readCsv(`/payment/admin/orders/export.csv${suffix(withoutPagination(query))}`, signal)
   }
 
   async function exportReconciliationsCsv(
     query: ReconciliationQuery = {},
     signal?: AbortSignal,
   ): Promise<Blob> {
-    return readCsv(`/payment/admin/runs/export${suffix(query)}`, signal)
+    return readCsv(`/payment/admin/reconciliations/export.csv${suffix(withoutPagination(query))}`, signal)
   }
 
   async function exportItemsCsv(
@@ -230,8 +239,10 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     query: ReconciliationItemQuery = {},
     signal?: AbortSignal,
   ): Promise<Blob> {
-    const scoped = { ...query, run_id: runId }
-    return readCsv(`/payment/admin/items/export${suffix(scoped)}`, signal)
+    return readCsv(
+      `/payment/admin/reconciliations/${encodeURIComponent(runId)}/items/export.csv${suffix(withoutPagination(query))}`,
+      signal,
+    )
   }
 
   const run = <T>(fn: () => Promise<T>): Promise<T> =>
