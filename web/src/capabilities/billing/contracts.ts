@@ -30,6 +30,7 @@
  * | ErrNotFound | 404 | billing.not_found | not_found |
  * | 未知路由 | 404 | billing.route | route |
  * | ErrIllegalTransition / ErrRefundExceeds | 409 | billing.illegal_transition / billing.refund_exceeds | conflict |
+ * | ErrRedeemCodeExpired | 409 | billing.redeem_code_expired | code_expired |
  * | 方法不允许 | 405 | billing.method | method |
  * | ErrLimitExceeded | 429 | billing.limit_exceeded | too_many_requests |
  * | ErrInsufficientCredits | 402 | billing.insufficient_credits | payment_required |
@@ -42,6 +43,7 @@ export type BillingErrorCode =
   | 'not_found'
   | 'route'
   | 'conflict'
+  | 'code_expired'
   | 'method'
   | 'too_many_requests'
   | 'payment_required'
@@ -111,6 +113,8 @@ export interface RedeemBatch {
   Disabled: boolean
   DisabledAt: string
   DisabledBy: string
+  /** 可选批次有效期（RFC3339 UTC）；零值时间表示永不过期。 */
+  ExpiresAt: string
   Codes: string[] | null
 }
 
@@ -129,11 +133,14 @@ export interface RedeemBatchPage {
   PageSize: number
 }
 
-/** 一条兑换码（后端 `api.RedeemCode`）。 */
+/**
+ * 一条兑换码（后端 `api.RedeemCode`）。
+ * 明文全码只在创建响应 `RedeemBatch.Codes` 返回一次；本投影只带展示用后缀。
+ */
 export interface RedeemCode {
   ID: string
   BatchID: string
-  Code: string
+  CodeSuffix: string
   AmountMicrocredits: number | string
   Status: string
   Disabled: boolean
@@ -142,6 +149,8 @@ export interface RedeemCode {
   DisabledAt: string
   DisabledBy: string
   CreatedAt: string
+  /** 所属批次的有效期（RFC3339 UTC）；零值时间表示永不过期。 */
+  ExpiresAt: string
 }
 
 /** 单批次兑换码查询参数；`BatchID` 由路径段携带。 */
@@ -231,6 +240,8 @@ export interface CreateRedeemBatchInput {
   microcredits: number
   count: number
   note?: string
+  /** 可选有效期（RFC3339 UTC，ISO 字符串）；缺省表示不过期。 */
+  expiresAt?: string
 }
 
 /**

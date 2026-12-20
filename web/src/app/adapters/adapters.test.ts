@@ -1796,6 +1796,7 @@ describe('billing → admin 端口翻译', () => {
               Disabled: false,
               DisabledAt: '',
               DisabledBy: '',
+              ExpiresAt: '2027-01-01T00:00:00Z',
               Codes: null,
             },
           ],
@@ -1808,27 +1809,48 @@ describe('billing → admin 端口翻译', () => {
         return { Orders: [], Total: 0, Page: 1, PageSize: 20 }
       },
       async redeemCodes() {
-        return { Codes: [], Total: 0, Page: 1, PageSize: 20 }
+        return {
+          Codes: [
+            {
+              ID: 'c1',
+              BatchID: 'b1',
+              CodeSuffix: '000abc',
+              AmountMicrocredits: 500,
+              Status: 'unredeemed',
+              Disabled: false,
+              RedeemedBy: '',
+              RedeemedAt: '',
+              DisabledAt: '',
+              DisabledBy: '',
+              CreatedAt: '2026-12-18T00:00:00Z',
+              ExpiresAt: '2027-01-01T00:00:00Z',
+            },
+          ],
+          Total: 1,
+          Page: 1,
+          PageSize: 20,
+        }
       },
       async disableBatch(id: string) {
         return {
           ID: id, CreatedBy: 'admin-1', Count: 0, RedeemedCount: 0, Status: 'active',
           Microcredits: 0, Note: '', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', Codes: null,
+          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', ExpiresAt: '', Codes: null,
         }
       },
       async disableCode(id: string) {
         return {
-          ID: id, BatchID: 'b1', Code: 'abc', AmountMicrocredits: 0, Status: 'unredeemed',
+          ID: id, BatchID: 'b1', CodeSuffix: '000abc', AmountMicrocredits: 0, Status: 'unredeemed',
           Disabled: true, RedeemedBy: '', RedeemedAt: '', DisabledAt: '2026-12-18T01:00:00Z',
-          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z',
+          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z', ExpiresAt: '',
         }
       },
       async createRedeemBatch(input) {
         return {
           ID: 'b1', CreatedBy: 'admin-1', Count: input.count, RedeemedCount: 0, Status: 'active',
           Microcredits: input.microcredits, Note: input.note ?? '', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: false, DisabledAt: '', DisabledBy: '', Codes: ['CODE-1', 'CODE-2'],
+          Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: input.expiresAt ?? '',
+          Codes: ['CODE-1', 'CODE-2'],
         }
       },
       async resolveOrder(input) {
@@ -1891,6 +1913,7 @@ describe('billing → admin 端口翻译', () => {
           count: 2,
           redeemedCount: 1,
           disabled: false,
+          expiresAt: '2027-01-01T00:00:00Z',
         },
       ],
       total: 1,
@@ -1901,8 +1924,40 @@ describe('billing → admin 端口翻译', () => {
     await expect(ports.listPaymentReconciliations()).resolves.toEqual(await fallback.listPaymentReconciliations())
 
     // 新建批次：一次性明文码随成功回执返回；批次实体无版本列，revision 显式 null。
-    const created = await ports.createRedeemBatch({ microcredits: 500, count: 2, note: 'campaign' })
-    expect(created).toEqual({ ok: true, key: 'b1', revision: null, codes: ['CODE-1', 'CODE-2'] })
+    const created = await ports.createRedeemBatch({
+      microcredits: 500,
+      count: 2,
+      note: 'campaign',
+      expiresAt: '2027-01-01T00:00:00Z',
+    })
+    expect(created).toEqual({
+      ok: true,
+      key: 'b1',
+      revision: null,
+      codes: ['CODE-1', 'CODE-2'],
+      expiresAt: '2027-01-01T00:00:00Z',
+    })
+
+    // 单码明细：只映射后缀与有效批次有效期，不回显全码。
+    const detail = await ports.listRedeemCodes('b1')
+    expect(detail).toEqual({
+      rows: [
+        {
+          id: 'c1',
+          batchId: 'b1',
+          codeSuffix: '000abc',
+          amount: 500,
+          status: 'unredeemed',
+          disabled: false,
+          redeemedBy: '',
+          redeemedAt: '',
+          createdAt: '2026-12-18T00:00:00Z',
+          expiresAt: '2027-01-01T00:00:00Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+    })
 
     // 单订单核对：成功回执 key 为订单 id，revision null（订单无版本列）。
     const resolved = await ports.resolveBillingOrder({

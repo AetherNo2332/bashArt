@@ -411,7 +411,7 @@ func TestCreateRedeemBatch_WritesAuditInSameTx(t *testing.T) {
 	audit := &billingAuditRecorder{}
 	module := newBillingOverSQL(t, s, audit)
 
-	batch, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 2, "promo")
+	batch, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 2, "promo", time.Time{})
 	if err != nil {
 		t.Fatalf("create redeem batch: %v", err)
 	}
@@ -453,6 +453,40 @@ func TestCreateRedeemBatch_WritesAuditInSameTx(t *testing.T) {
 	}
 }
 
+// TestCreateRedeemBatch_ExpiryAuditMetadata pins that an optional batch expiry
+// is recorded as a governance instant in the same audit entry, and that the
+// audit entry carries no plaintext code.
+func TestCreateRedeemBatch_ExpiryAuditMetadata(t *testing.T) {
+	ctx := context.Background()
+	s, _ := openAtomicSQLite(t)
+	audit := &billingAuditRecorder{}
+	module := newBillingOverSQL(t, s, audit)
+
+	expiresAt := fixedAt.Add(24 * time.Hour)
+	batch, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 1, "promo", expiresAt)
+	if err != nil {
+		t.Fatalf("create redeem batch with expiry: %v", err)
+	}
+	entries := audit.Entries()
+	if len(entries) != 1 {
+		t.Fatalf("audit entries = %d, want exactly 1", len(entries))
+	}
+	entry := entries[0]
+	if got := entry.Metadata["expires_at"]; got != expiresAt.UTC().Format(time.RFC3339) {
+		t.Fatalf("audit expires_at = %q, want %q", got, expiresAt.UTC().Format(time.RFC3339))
+	}
+	for _, code := range batch.Codes {
+		if strings.Contains(entry.Summary, code) {
+			t.Fatal("audit summary leaked a redeem code")
+		}
+		for key, value := range entry.Metadata {
+			if strings.Contains(value, code) {
+				t.Fatalf("audit metadata %q leaked a redeem code", key)
+			}
+		}
+	}
+}
+
 // TestCreateRedeemBatch_AuditFailureRollsBack: a failing audit INSERT rolls the
 // batch and every generated code back; no half-published batch remains.
 func TestCreateRedeemBatch_AuditFailureRollsBack(t *testing.T) {
@@ -465,7 +499,7 @@ func TestCreateRedeemBatch_AuditFailureRollsBack(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'audit-fail'); END`); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
-	if _, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 3, "promo"); !errors.Is(err, billingapi.ErrStoreUnavailable) {
+	if _, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 3, "promo", time.Time{}); !errors.Is(err, billingapi.ErrStoreUnavailable) {
 		t.Fatalf("create batch with failing audit: err = %v, want ErrStoreUnavailable", err)
 	}
 	batches, codes, audits := countTable(t, s, "redeem_batches"), countTable(t, s, "redeem_codes"), countTable(t, s, "admin_audit_events")
@@ -476,7 +510,7 @@ func TestCreateRedeemBatch_AuditFailureRollsBack(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `DROP TRIGGER audit_fail`); err != nil {
 		t.Fatalf("drop trigger: %v", err)
 	}
-	if _, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 3, "promo"); err != nil {
+	if _, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 3, "promo", time.Time{}); err != nil {
 		t.Fatalf("create batch after trigger dropped: %v", err)
 	}
 	if got := countAuditRows(t, s); got != 1 {
@@ -501,7 +535,7 @@ func TestAdminGrant_ValidationFailureWritesNoAudit(t *testing.T) {
 	if _, err := module.AdminResolve(ctx, "admin-1", "order-x", "merge", *big.NewInt(1), "bogus action"); err == nil {
 		t.Fatal("unknown AdminResolve action accepted")
 	}
-	if _, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 0, "zero count"); err == nil {
+	if _, err := module.CreateRedeemBatch(ctx, "admin-1", *big.NewInt(100), 0, "zero count", time.Time{}); err == nil {
 		t.Fatal("zero-count redeem batch accepted")
 	}
 	if entries := audit.Entries(); len(entries) != 0 {

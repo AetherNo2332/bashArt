@@ -7,12 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/foundation/errclass"
@@ -151,10 +153,10 @@ func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
 
 // resolveBatchItem is one wire item of a batch resolve request.
 type resolveBatchItem struct {
-	OrderID           string `json:"order_id"`
-	Action            string `json:"action"`
-	AmountMicrocredits int64 `json:"amount_microcredits"`
-	Note              string `json:"note"`
+	OrderID            string `json:"order_id"`
+	Action             string `json:"action"`
+	AmountMicrocredits int64  `json:"amount_microcredits"`
+	Note               string `json:"note"`
 }
 
 // adminResolveBatch applies AdminResolve to a batch of orders, one outcome per
@@ -392,6 +394,26 @@ type redeemBatchRequest struct {
 	Microcredits int64  `json:"microcredits"`
 	Count        int    `json:"count"`
 	Note         string `json:"note"`
+	// ExpiresAt is optional: an RFC3339 timestamp in UTC; omitted or empty
+	// means the batch never expires. A past instant is refused by the wallet.
+	ExpiresAt *string `json:"expires_at"`
+}
+
+// parseRedeemExpiry parses the optional expires_at wire field. Missing/blank
+// is no expiry (zero time). The value must be RFC3339 in UTC; a non-UTC offset
+// is rejected rather than silently reinterpreted.
+func parseRedeemExpiry(raw *string) (time.Time, error) {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return time.Time{}, nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(*raw))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: expires_at must be an RFC3339 UTC timestamp", api.ErrInvalidRequest)
+	}
+	if _, offset := parsed.Zone(); offset != 0 {
+		return time.Time{}, fmt.Errorf("%w: expires_at must be in UTC", api.ErrInvalidRequest)
+	}
+	return parsed.UTC(), nil
 }
 
 // adminRedeemBatches serves the administrator redeem batch collection:
@@ -427,7 +449,12 @@ func (h *Handler) adminRedeemBatches(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &body) {
 			return
 		}
-		batch, err := h.wallet.CreateRedeemBatch(r.Context(), actor, amountOf(body.Microcredits), body.Count, body.Note)
+		expiresAt, err := parseRedeemExpiry(body.ExpiresAt)
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		batch, err := h.wallet.CreateRedeemBatch(r.Context(), actor, amountOf(body.Microcredits), body.Count, body.Note, expiresAt)
 		if err != nil {
 			writeClassified(w, err)
 			return
@@ -877,7 +904,7 @@ func writeClassified(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, errclass.Code(err), "billing request rejected")
 	case errors.Is(err, api.ErrInsufficientCredits):
 		writeError(w, http.StatusPaymentRequired, errclass.Code(err), "insufficient credits")
-	case errors.Is(err, api.ErrRefundExceeds), errors.Is(err, api.ErrIllegalTransition):
+	case errors.Is(err, api.ErrRefundExceeds), errors.Is(err, api.ErrIllegalTransition), errors.Is(err, api.ErrRedeemCodeExpired):
 		writeError(w, http.StatusConflict, errclass.Code(err), "billing state conflict")
 	case errors.Is(err, api.ErrNotFound):
 		writeError(w, http.StatusNotFound, errclass.Code(err), "billing object not found")

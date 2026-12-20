@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"testing"
+	"time"
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/api/contracttest"
@@ -80,7 +81,7 @@ func TestAdminWrites_RejectBlankActorBeforeSideEffects(t *testing.T) {
 		if _, err := module.AdminResolve(ctx, actor, order.ID, "refund", adminAmount(100), "note"); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Errorf("AdminResolve(refund) with actor %q err = %v, want ErrInvalidRequest", actor, err)
 		}
-		if _, err := module.CreateRedeemBatch(ctx, actor, adminAmount(100), 2, "promo"); !errors.Is(err, api.ErrInvalidRequest) {
+		if _, err := module.CreateRedeemBatch(ctx, actor, adminAmount(100), 2, "promo", time.Time{}); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Errorf("CreateRedeemBatch with actor %q err = %v, want ErrInvalidRequest", actor, err)
 		}
 		if _, err := module.AdminGrant(ctx, actor, "user-1", adminAmount(50), "memo"); !errors.Is(err, api.ErrInvalidRequest) {
@@ -131,7 +132,7 @@ func TestAdminWrites_TrimActorAndRecordIt(t *testing.T) {
 	if _, err := module.AdminGrant(ctx, "  admin-grant  ", "user-1", adminAmount(1000), "seed"); err != nil {
 		t.Fatalf("AdminGrant: %v", err)
 	}
-	if _, err := module.CreateRedeemBatch(ctx, "\tadmin-batch\n", adminAmount(100), 2, "promo"); err != nil {
+	if _, err := module.CreateRedeemBatch(ctx, "\tadmin-batch\n", adminAmount(100), 2, "promo", time.Time{}); err != nil {
 		t.Fatalf("CreateRedeemBatch: %v", err)
 	}
 	refundOrder, err := module.AdminReserve(ctx, " admin-reserve ", api.ReserveRequest{

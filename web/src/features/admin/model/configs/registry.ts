@@ -36,6 +36,8 @@ const COL_MODEL_SCOPE: ConfigColumn = { key: 'scope', labelKey: 'admin.column.sc
 const COL_ORDER: ConfigColumn = { key: 'order', labelKey: 'admin.column.order' }
 const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount' }
 const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
+const COL_CODE_SUFFIX: ConfigColumn = { key: 'codeSuffix', labelKey: 'admin.column.codeSuffix' }
+const COL_EXPIRES_AT: ConfigColumn = { key: 'expiresAt', labelKey: 'admin.column.expiresAt' }
 const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
 const COL_ID: ConfigColumn = { key: 'id', labelKey: 'admin.column.id' }
 const COL_RECIPIENT: ConfigColumn = { key: 'recipient', labelKey: 'admin.column.recipient' }
@@ -492,7 +494,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.redemption-codes.description',
     kind: 'list',
     port: 'listRedemptionCodes',
-    columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_TIME],
+    columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_EXPIRES_AT, COL_TIME],
     actions: [
       { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', intent: 'createRedeemBatch' },
     ],
@@ -501,10 +503,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
       titleKey: 'admin.redeem.detail.title',
       rowIdKey: 'code',
       columns: [
-        COL_CODE,
+        COL_CODE_SUFFIX,
         COL_AMOUNT,
         COL_STATUS,
         { key: 'redeemedBy', labelKey: 'admin.column.redeemedBy' },
+        COL_EXPIRES_AT,
         COL_TIME,
       ],
     },

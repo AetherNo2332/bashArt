@@ -185,6 +185,8 @@ const messages = {
   'admin.column.stage': '阶段',
   'admin.column.durationMs': '耗时（毫秒）',
   'admin.column.smtpHost': 'SMTP 主机',
+  'admin.column.codeSuffix': '兑换码后缀',
+  'admin.column.expiresAt': '有效期至',
 
   // ── 渠道 / 模型写轴 ─────────────────────────────────────────────────────
   'admin.channel.toggle.done': '渠道模型已更新。',
@@ -283,6 +285,10 @@ const messages = {
   'admin.dialog.batch.error.empty': '请填写额度与有效数量',
   'admin.dialog.batch.error.amount': '额度须为正数',
   'admin.dialog.batch.error.count': '数量须在 1–5000 之间',
+  'admin.dialog.batch.expiresLabel': '有效期至（可选）',
+  'admin.dialog.batch.expiresHint': '留空表示永不过期；按本地时间选择，提交时转为 UTC。',
+  'admin.dialog.batch.expiresValue': '有效期至（UTC）',
+  'admin.dialog.batch.error.expires': '有效期须晚于当前时间',
 
   'admin.dialog.resolve.titleSettle': '确认结算订单',
   'admin.dialog.resolve.titleRefund': '确认退回预授权',

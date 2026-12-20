@@ -489,14 +489,15 @@ export interface BillingBulkResolveResult {
   failed: BillingBulkResolveFailure[]
 }
 
-/** 新建兑换码批次草稿（管理员表单；有效期为 P1 债务，本轮不暴露）。 */
+/** 新建兑换码批次草稿（管理员表单；有效期为可选 RFC3339 UTC 字符串，缺省不过期）。 */
 export interface RedeemBatchDraft {
   microcredits: number
   count: number
   note?: string
+  expiresAt?: string
 }
 
-/** 新建批次写回执：成功携带一次性明文码清单（关闭后不可回显、不落列表）。 */
+/** 新建批次写回执：成功携带一次性明文码清单与批次有效期（关闭后不可回显、不落列表）。 */
 export type RedeemBatchCreateResult =
-  | { ok: true; key: string; revision: number | null; codes: string[] }
+  | { ok: true; key: string; revision: number | null; codes: string[]; expiresAt: string }
   | { ok: false; kind: string; message: string }

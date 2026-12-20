@@ -77,6 +77,9 @@ function classify(code: string, status: number, message: string): BillingError {
     case 'billing.refund_exceeds':
       kind = 'conflict'
       break
+    case 'billing.redeem_code_expired':
+      kind = 'code_expired'
+      break
     case 'billing.method':
       kind = 'method'
       break
@@ -290,6 +293,7 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
           microcredits: input.microcredits,
           count: input.count,
           note: input.note ?? '',
+          ...(input.expiresAt ? { expires_at: input.expiresAt } : {}),
         }),
       },
       fetchImpl,

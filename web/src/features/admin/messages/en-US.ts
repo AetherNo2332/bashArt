@@ -185,6 +185,8 @@ const messages = {
   'admin.column.stage': 'Stage',
   'admin.column.durationMs': 'Duration (ms)',
   'admin.column.smtpHost': 'SMTP host',
+  'admin.column.codeSuffix': 'Code suffix',
+  'admin.column.expiresAt': 'Expires at',
 
   // ── Channel / model write axis ───────────────────────────────────────────
   'admin.channel.toggle.done': 'Channel model updated.',
@@ -283,6 +285,10 @@ const messages = {
   'admin.dialog.batch.error.empty': 'Enter an amount and a valid count',
   'admin.dialog.batch.error.amount': 'Amount must be positive',
   'admin.dialog.batch.error.count': 'Count must be between 1 and 5000',
+  'admin.dialog.batch.expiresLabel': 'Expires at (optional)',
+  'admin.dialog.batch.expiresHint': 'Leave empty for no expiry; pick in local time, submitted as UTC.',
+  'admin.dialog.batch.expiresValue': 'Expires at (UTC)',
+  'admin.dialog.batch.error.expires': 'Expiry must be in the future',
 
   'admin.dialog.resolve.titleSettle': 'Settle order',
   'admin.dialog.resolve.titleRefund': 'Refund held credits',

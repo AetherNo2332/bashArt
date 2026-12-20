@@ -121,15 +121,19 @@ type Backoff interface {
 
 // Shop is the redeem-code and top-up product seam.
 type Shop interface {
-	// PublishBatch stores one redeem batch and its codes atomically.
+	// PublishBatch stores one redeem batch and its codes atomically. The batch
+	// carries plaintext codes only in memory for this call; the store persists
+	// their hash and display suffix, never the plaintext.
 	PublishBatch(ctx context.Context, batch RedeemBatch) error
 	// PublishBatchThen is PublishBatch with a callback run in the same
 	// transaction; its error rolls the batch and codes back.
 	PublishBatchThen(ctx context.Context, batch RedeemBatch, then func(tx.Tx) error) error
-	// ClaimCode marks code redeemed by userID at the given time and returns
-	// its value. An unknown code is ErrNotFound; an already redeemed code is
-	// ErrInvalidRequest.
-	ClaimCode(ctx context.Context, code, userID string, at time.Time) (big.Int, error)
+	// ClaimCode hashes the presented code, marks it redeemed by userID at the
+	// given time and returns the amount plus the stored hash/suffix. An unknown
+	// code is ErrNotFound; an already redeemed or disabled code is
+	// ErrInvalidRequest; a code whose batch expired at or before at is
+	// ErrRedeemCodeExpired. The expiry check is part of the conditional update.
+	ClaimCode(ctx context.Context, code, userID string, at time.Time) (RedeemClaim, error)
 	// ListRedeemBatches pages redeem batches newest first by created_at then
 	// id, with the redeemed code count and derived status filled. status is
 	// "" (all), "active" or "redeemed".
