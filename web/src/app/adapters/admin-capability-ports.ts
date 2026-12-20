@@ -142,6 +142,8 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
     linuxdoEnabled: asBoolean(linuxdoEnabled?.value),
     linuxdoClientAuthMethod: asString(cfg.client_auth_method),
     linuxdoClientId: asString(cfg.client_id),
+    // 回显只说“已配置”；已存 secret 永不进草稿行（服务端也只返回该布尔）。
+    linuxdoHasClientSecret: cfg.has_client_secret === true,
     linuxdoAuthorizationUrl: asString(cfg.authorization_url),
     linuxdoTokenUrl: asString(cfg.token_url),
     linuxdoUserInfoUrl: asString(cfg.user_info_url),
@@ -163,8 +165,12 @@ async function saveAccess(
   draft: AdminRow,
   expectedByKey?: Record<string, number>,
 ): Promise<AdminWriteResult> {
+  // secret 只存不回显：草稿里的 linuxdoClientSecret 默认空串，只有用户输入了
+  // 非空值才放进 wire 对象；留空时后端保留既有 secret。其余字段按非空值组装，
+  // 若一个 linuxdo 字段都没有，就不写 linuxdo_oauth 键（空对象会被后端 Validate 拒绝）。
   const linuxdoConfig: Record<string, string> = {}
   const linuxdoFields: ReadonlyArray<[string, string]> = [
+    ['client_secret', 'linuxdoClientSecret'],
     ['client_auth_method', 'linuxdoClientAuthMethod'],
     ['client_id', 'linuxdoClientId'],
     ['authorization_url', 'linuxdoAuthorizationUrl'],
@@ -188,7 +194,7 @@ async function saveAccess(
     .map((part) => part.trim())
     .filter(Boolean)
 
-  const writes: ReadonlyArray<[string, unknown]> = [
+  const writes: Array<[string, unknown]> = [
     ['sms_email_registration', asBoolean(draft.registrationEnabled)],
     ['require_email_on_register', asBoolean(draft.requireEmail)],
     ['verification_code_enabled', asBoolean(draft.useVerificationCode)],
@@ -196,9 +202,12 @@ async function saveAccess(
     ['agreement_title', asString(draft.agreementTitle)],
     ['agreement_content', asString(draft.agreementContent)],
     ['linuxdo_enabled', asBoolean(draft.linuxdoEnabled)],
-    ['linuxdo_oauth', linuxdoConfig],
     ['email_domain_whitelist', domainWhitelist],
   ]
+  if (Object.keys(linuxdoConfig).length > 0) {
+    // 保持 linuxdo_oauth 在 linuxdo_enabled 之后、白名单之前的既有写入顺序。
+    writes.splice(writes.length - 1, 0, ['linuxdo_oauth', linuxdoConfig])
+  }
 
   const storedRevisions: number[] = []
   for (const [key, value] of writes) {

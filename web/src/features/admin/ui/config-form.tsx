@@ -90,6 +90,18 @@ function FieldControl(props: {
       />
     )
   }
+  if (field.kind === 'password') {
+    return (
+      <Input
+        type="password"
+        autoComplete="new-password"
+        value={typeof value === 'string' ? value : ''}
+        disabled={disabled}
+        placeholder=""
+        onChange={(event) => onChange(event.target.value)}
+      />
+    )
+  }
   return (
     <Input
       value={typeof value === 'string' ? value : ''}

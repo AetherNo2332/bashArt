@@ -113,7 +113,7 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyFeatureAvailability, Kind: kindJSON, Default: p.DefaultFeatureAvailability(), Validate: p.ValidateFeatureAvailability},
 		{Key: api.KeyDrawingEngine, Kind: kindJSON, Default: p.DefaultDrawingEngine(), Validate: p.ValidateDrawingEngine},
 		{Key: api.KeyResponseInterception, Kind: kindJSON, Default: p.DefaultInterception(), Validate: p.ValidateInterception},
-		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Validate: p.ValidateRuntimePolicy},
+		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Default: p.DefaultRuntimePolicy(), Validate: p.ValidateRuntimePolicy},
 		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyVerificationCodeEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode},
@@ -283,6 +283,12 @@ func (m *Module) Set(ctx context.Context, actorID, key string, rawJSON json.RawM
 	value, err := normaliseValue(spec, rawJSON)
 	if err != nil {
 		return api.Setting{}, err
+	}
+	if settingKey == api.KeyLinuxDOConfig {
+		value, err = m.keepStoredLinuxDOSecret(ctx, value)
+		if err != nil {
+			return api.Setting{}, err
+		}
 	}
 	if expectedRevision < 0 {
 		return api.Setting{}, fmt.Errorf("%w: expected_revision must be >= 0", api.ErrInvalidValue)
@@ -733,6 +739,58 @@ func validateLinuxDOConfig(raw json.RawMessage) error {
 		}
 	}
 	return nil
+}
+
+// keepStoredLinuxDOSecret backs the "never echoed, blank keeps it" contract of
+// the administrator form. The admin read axis projects the connection only as
+// has_client_secret, so an ordinary save arrives without client_secret (or with
+// an empty one): in that case the secret already stored is carried over instead
+// of being erased. A submitted non-empty secret replaces the stored one.
+//
+// The merge happens before the revision CAS. Reading first is safe: the store
+// rejects the write as ErrRevisionConflict when the row moved between the read
+// and the write, so a concurrent secret change is never silently overwritten.
+// A store failure surfaces as ErrStoreUnavailable rather than dropping the
+// secret to keep the write going.
+func (m *Module) keepStoredLinuxDOSecret(ctx context.Context, submitted json.RawMessage) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(submitted, &fields); err != nil {
+		return nil, fmt.Errorf("%w: %s must be a JSON object", api.ErrInvalidValue, api.KeyLinuxDOConfig)
+	}
+	if requested, ok := fields["client_secret"]; ok {
+		var secret string
+		if err := json.Unmarshal(requested, &secret); err == nil && strings.TrimSpace(secret) != "" {
+			// An explicit non-empty secret replaces the stored one.
+			return submitted, nil
+		}
+	}
+	existing, ok, err := m.deps.Values.Get(ctx, api.KeyLinuxDOConfig)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	if !ok {
+		return submitted, nil
+	}
+	var stored map[string]json.RawMessage
+	if err := json.Unmarshal(existing.Value, &stored); err != nil {
+		// A corrupt row cannot lend a secret; the submitted value still passes
+		// its own validation and can repair the row under the same CAS.
+		return submitted, nil
+	}
+	secret, ok := stored["client_secret"]
+	if !ok {
+		return submitted, nil
+	}
+	var secretText string
+	if err := json.Unmarshal(secret, &secretText); err != nil || strings.TrimSpace(secretText) == "" {
+		return submitted, nil
+	}
+	fields["client_secret"] = secret
+	merged, err := json.Marshal(fields)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s could not be merged", api.ErrInvalidValue, api.KeyLinuxDOConfig)
+	}
+	return merged, nil
 }
 
 // maxAppearanceTextLength bounds one free-form appearance string field.

@@ -111,6 +111,7 @@ describe('admin 配置对象注册表', () => {
       'referral',
       'appearance',
       'drawing-engine',
+      'runtime-policy',
       'features',
       'access',
       'email',
@@ -142,7 +143,6 @@ describe('admin 配置对象注册表', () => {
       ['ecommerce-library', 'B-06', 'admin.gap.B-06'],
       ['library-skills', 'B-06', 'admin.gap.B-06'],
       ['library-categories', 'B-06', 'admin.gap.B-06'],
-      ['runtime-policy', 'capability', 'admin.gap.capability'],
       ['agent', 'B-05', 'admin.gap.B-05'],
       ['ark-private-assets', 'B-06', 'admin.gap.B-06'],
       ['system-update', 'B-06', 'admin.gap.B-06'],
@@ -210,6 +210,33 @@ describe('admin 配置对象注册表', () => {
         'icpNumber',
       ]),
     )
+  })
+
+  test('runtime-policy 已接通：无 capability 缺口，JSON 字段必填', () => {
+    const config = configById('runtime-policy')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(config?.fields).toEqual([
+      {
+        key: 'policy',
+        labelKey: 'admin.field.runtimePolicy',
+        kind: 'json',
+        required: true,
+        placeholderKey: 'admin.field.runtimePolicy.placeholder',
+      },
+    ])
+  })
+
+  test('access 表单含密码型 Client Secret 字段：留空保持不变，只在输入时下发', () => {
+    const field = configById('access')?.fields?.find((item) => item.key === 'linuxdoClientSecret')
+    expect(field).toEqual({
+      key: 'linuxdoClientSecret',
+      labelKey: 'admin.field.linuxdoClientSecret',
+      kind: 'password',
+      policyKey: 'linuxdo_oauth.client_secret',
+      placeholderKey: 'admin.field.linuxdoClientSecret.placeholder',
+      hintKey: 'admin.field.linuxdoClientSecret.hint',
+    })
   })
 
   test('payment-reconciliations 配置对象：C 组 / list / 对账读端口 / 列声明', () => {

@@ -353,8 +353,8 @@ func TestSettings_CustomKeyDefinitionAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 14 {
-		t.Fatalf("seeded %d rows, want the fourteen built-in defaults (upload_limit already exists)", inserted)
+	if inserted != 15 {
+		t.Fatalf("seeded %d rows, want the fifteen built-in defaults (upload_limit already exists)", inserted)
 	}
 	if _, ok, _ := module.Get(ctx, "workbench.concurrency"); ok {
 		t.Fatal("custom key without a default was seeded")
@@ -408,8 +408,8 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 17 {
-		t.Fatalf("seeded %d rows, want the fourteen built-in defaults plus three S2 defaults", inserted)
+	if inserted != 18 {
+		t.Fatalf("seeded %d rows, want the fifteen built-in defaults plus three S2 defaults", inserted)
 	}
 	for _, key := range []string{api.KeyWorkbenchImageEnabled, api.KeyWorkbenchVideoEnabled} {
 		enabled, err := module.Feature(ctx, key)
@@ -899,8 +899,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 14 {
-		t.Fatalf("inserted = %d, want 14", inserted)
+	if inserted != 15 {
+		t.Fatalf("inserted = %d, want 15", inserted)
 	}
 	for key, want := range map[string]string{
 		api.KeyAutoRefundEnabled:       `false`,
@@ -914,6 +914,7 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		api.KeyAgreementTitle:          `""`,
 		api.KeyAgreementContent:        `""`,
 		api.KeyLinuxDOEnabled:          `false`,
+		api.KeyRuntimePolicy:           `{"resource":{},"storage":{},"task":{},"request":{}}`,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {
@@ -923,11 +924,11 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 			t.Fatalf("seeded row %q = %+v, want %s at revision 1", key, got, want)
 		}
 	}
-	// The three composite switches carry a seed default; the runtime policy has
-	// none and stays absent until an operator sets it.
+	// The composite policy rows carry a seed default too: feature availability,
+	// drawing engine, response interception and the four-group runtime policy.
 	for _, key := range []string{
 		api.KeyFeatureAvailability, api.KeyDrawingEngine,
-		api.KeyResponseInterception,
+		api.KeyResponseInterception, api.KeyRuntimePolicy,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {
@@ -936,9 +937,6 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		if got.Revision != 1 || got.UpdatedBy != "system:seed" {
 			t.Fatalf("seeded row %q = %+v", key, got)
 		}
-	}
-	if _, ok := memory.Row(api.KeyRuntimePolicy); ok {
-		t.Fatal("runtime_policy must not be seeded")
 	}
 	if _, ok := memory.Row(storageSystemKey); ok {
 		t.Fatal("storage.system must not be seeded")
@@ -1087,5 +1085,217 @@ func TestRuntimePolicy_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
 	memory.FailGet = errors.New("store unavailable")
 	if _, err := module.RuntimePolicy(ctx); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("store failure = %v, want ErrStoreUnavailable", err)
+	}
+}
+
+// linuxdoConfigJSON is the minimal valid Linux.do connection the validator
+// accepts; tests append a client_secret (or omit one) to exercise the
+// "never echoed, blank keeps it" contract.
+const linuxdoConfigJSON = `"client_auth_method":"client_secret_post","client_id":"cid-1",` +
+	`"authorization_url":"https://connect.linux.do/oauth2/authorize",` +
+	`"token_url":"https://connect.linux.do/oauth2/token",` +
+	`"user_info_url":"https://connect.linux.do/api/user",` +
+	`"redirect_url":"https://app.example.com/identity/oauth/linuxdo/callback","scopes":"read"`
+
+func linuxdoSecretOf(t *testing.T, memory *contracttest.Memory) string {
+	t.Helper()
+	setting, ok := memory.Row(api.KeyLinuxDOConfig)
+	if !ok {
+		t.Fatal("linuxdo_oauth row is absent")
+	}
+	var stored map[string]any
+	if err := json.Unmarshal(setting.Value, &stored); err != nil {
+		t.Fatalf("stored linuxdo_oauth is not an object: %v", err)
+	}
+	secret, _ := stored["client_secret"].(string)
+	return secret
+}
+
+// TestSet_LinuxDOConfigKeepsStoredSecretWhenOmitted covers A4: an update that
+// carries no client_secret (or an empty one) must keep the stored secret, a
+// non-empty submitted secret replaces it, and neither the audit row nor the
+// admin-safe projection carries the secret.
+func TestSet_LinuxDOConfigKeepsStoredSecretWhenOmitted(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+
+	created, err := module.Set(ctx, "admin-1", api.KeyLinuxDOConfig,
+		json.RawMessage(`{`+linuxdoConfigJSON+`,"client_secret":"stored-secret"}`), 0)
+	if err != nil || created.Revision != 1 {
+		t.Fatalf("create linuxdo config = (%+v, %v), want revision 1", created, err)
+	}
+	if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
+		t.Fatalf("created secret = %q, want stored-secret", got)
+	}
+
+	projected, err := module.LinuxDOConfig(ctx)
+	if err != nil {
+		t.Fatalf("project linuxdo config: %v", err)
+	}
+	if !projected.HasClientSecret || projected.ClientID != "cid-1" || projected.ClientAuthMethod != "client_secret_post" {
+		t.Fatalf("admin-safe projection = %+v", projected)
+	}
+	projectedJSON, err := json.Marshal(projected)
+	if err != nil {
+		t.Fatalf("marshal projection: %v", err)
+	}
+	if strings.Contains(string(projectedJSON), "stored-secret") {
+		t.Fatalf("admin-safe projection leaked the secret: %s", projectedJSON)
+	}
+
+	// Saving the form back without the secret field keeps the stored value and
+	// applies the other edited fields under the revision CAS.
+	omitted, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+		json.RawMessage(`{`+linuxdoConfigJSON+`,"client_id":"cid-2"}`), created.Revision)
+	if err != nil || omitted.Revision != 2 {
+		t.Fatalf("update without secret = (%+v, %v), want revision 2", omitted, err)
+	}
+	if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
+		t.Fatalf("secret after update without client_secret = %q, want stored-secret", got)
+	}
+
+	// An explicit empty (or whitespace-only) value means "keep the stored one".
+	for i, rawSecret := range []string{`""`, `"   "`} {
+		previous, _ := memory.Row(api.KeyLinuxDOConfig)
+		updated, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+			json.RawMessage(`{`+linuxdoConfigJSON+`,"client_secret":`+rawSecret+`}`), previous.Revision)
+		if err != nil {
+			t.Fatalf("empty secret variant %d: %v", i, err)
+		}
+		if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
+			t.Fatalf("empty secret variant %d replaced the stored secret with %q", i, got)
+		}
+		if updated.Revision != previous.Revision+1 {
+			t.Fatalf("empty secret variant %d revision = %d, want %d", i, updated.Revision, previous.Revision+1)
+		}
+	}
+
+	// A non-empty submitted secret replaces the stored one.
+	replaced, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+		json.RawMessage(`{`+linuxdoConfigJSON+`,"client_secret":"new-secret"}`), 4)
+	if err != nil || replaced.Revision != 5 {
+		t.Fatalf("replace secret = (%+v, %v), want revision 5", replaced, err)
+	}
+	if got := linuxdoSecretOf(t, memory); got != "new-secret" {
+		t.Fatalf("replaced secret = %q, want new-secret", got)
+	}
+	if projected, err = module.LinuxDOConfig(ctx); err != nil || !projected.HasClientSecret {
+		t.Fatalf("projection after replace = (%+v, %v), want HasClientSecret=true", projected, err)
+	}
+
+	// The audit trail records key and revision only, never the secret value.
+	for _, entry := range memory.Audit.Entries() {
+		encoded, _ := json.Marshal(entry)
+		if strings.Contains(string(encoded), "stored-secret") || strings.Contains(string(encoded), "new-secret") {
+			t.Fatalf("audit entry leaked the client secret: %s", encoded)
+		}
+	}
+}
+
+// TestSet_LinuxDOConfigSecretRulesFailClosed covers the two failure paths of
+// the secret-preserving write: a stale revision never overwrites a stored
+// secret, an invalid payload never reaches the table, and a store read failure
+// while preserving the secret is reported instead of dropping it.
+func TestSet_LinuxDOConfigSecretRulesFailClosed(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+
+	// A row created without a secret is valid until an operator fills one in.
+	created, err := module.Set(ctx, "admin-1", api.KeyLinuxDOConfig, json.RawMessage(`{`+linuxdoConfigJSON+`}`), 0)
+	if err != nil || created.Revision != 1 {
+		t.Fatalf("create without secret = (%+v, %v)", created, err)
+	}
+	if projected, err := module.LinuxDOConfig(ctx); err != nil || projected.HasClientSecret {
+		t.Fatalf("projection without secret = (%+v, %v), want HasClientSecret=false", projected, err)
+	}
+
+	withSecret, err := module.Set(ctx, "admin-1", api.KeyLinuxDOConfig,
+		json.RawMessage(`{`+linuxdoConfigJSON+`,"client_secret":"stored-secret"}`), 1)
+	if err != nil || withSecret.Revision != 2 {
+		t.Fatalf("add secret = (%+v, %v), want revision 2", withSecret, err)
+	}
+
+	// A stale write (even one carrying a fresh secret) is a conflict and leaves
+	// the stored secret untouched.
+	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+		json.RawMessage(`{`+linuxdoConfigJSON+`,"client_secret":"stale-secret"}`), 1); !errors.Is(err, api.ErrRevisionConflict) {
+		t.Fatalf("stale write err = %v, want ErrRevisionConflict", err)
+	}
+	if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
+		t.Fatalf("stale write changed the secret to %q", got)
+	}
+
+	// A payload without the required URLs is rejected before the stored secret
+	// is read or merged.
+	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+		json.RawMessage(`{"client_secret":"new-secret"}`), 2); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("invalid linuxdo config err = %v, want ErrInvalidValue", err)
+	}
+	if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
+		t.Fatalf("invalid write changed the secret to %q", got)
+	}
+
+	// A store failure while reading the stored secret must surface instead of
+	// writing the row without its secret.
+	memory.FailGet = errors.New("store unavailable")
+	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig, json.RawMessage(`{`+linuxdoConfigJSON+`}`), 2); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("store failure err = %v, want ErrStoreUnavailable", err)
+	}
+	memory.FailGet = nil
+	if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
+		t.Fatalf("failed write changed the secret to %q", got)
+	}
+	if setting, ok := memory.Row(api.KeyLinuxDOConfig); !ok || setting.Revision != 2 {
+		t.Fatalf("failed write changed the row: %+v (ok=%v)", setting, ok)
+	}
+}
+
+// TestSeedDefaults_RuntimePolicyIsWritableFromTheAdminForm covers A13: the
+// seeded runtime_policy row is a complete four-group object, an administrator
+// can save a real policy over it with the seeded revision, and the old empty
+// draft ({}) is still rejected rather than silently stored.
+func TestSeedDefaults_RuntimePolicyIsWritableFromTheAdminForm(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+	if _, err := module.SeedDefaults(ctx); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	seeded, ok, err := module.Get(ctx, api.KeyRuntimePolicy)
+	if err != nil || !ok {
+		t.Fatalf("seeded runtime_policy: ok=%v err=%v", ok, err)
+	}
+	if string(seeded.Value) != `{"resource":{},"storage":{},"task":{},"request":{}}` {
+		t.Fatalf("seeded runtime_policy = %s, want four empty groups", seeded.Value)
+	}
+	if seeded.Revision != 1 || seeded.UpdatedBy != "system:seed" {
+		t.Fatalf("seeded runtime_policy row = %+v", seeded)
+	}
+
+	// The admin form's first save reads the seeded row and sends its revision.
+	saved, err := module.Set(ctx, "admin-1", api.KeyRuntimePolicy, json.RawMessage(`{
+		"resource":{"uploadMB":20},
+		"storage":{},
+		"task":{"concurrency":8},
+		"request":{"upstream_request_timeout_seconds":120}
+	}`), seeded.Revision)
+	if err != nil || saved.Revision != 2 {
+		t.Fatalf("first admin save = (%+v, %v), want revision 2", saved, err)
+	}
+	view, err := module.RuntimePolicy(ctx)
+	if err != nil || view.UpstreamRequestTimeoutSeconds != 120 {
+		t.Fatalf("typed view after save = (%+v, %v), want timeout 120", view, err)
+	}
+
+	// An empty object (or any object missing a group) is still refused by the
+	// validator, and the stored row stays intact.
+	for _, raw := range []string{`{}`, `{"resource":{},"storage":{},"task":{}}`} {
+		if _, err := module.Set(ctx, "admin-1", api.KeyRuntimePolicy, json.RawMessage(raw), saved.Revision); !errors.Is(err, api.ErrInvalidValue) {
+			t.Fatalf("Set(%s) err = %v, want ErrInvalidValue", raw, err)
+		}
+	}
+	after, ok := memory.Row(api.KeyRuntimePolicy)
+	if !ok || after.Revision != 2 || string(after.Value) != string(saved.Value) {
+		t.Fatalf("rejected saves changed runtime_policy: %+v (ok=%v)", after, ok)
 	}
 }

@@ -97,6 +97,7 @@ const RUNTIME_POLICY_FIELDS: readonly ConfigField[] = [
     key: 'policy',
     labelKey: 'admin.field.runtimePolicy',
     kind: 'json',
+    required: true,
     placeholderKey: 'admin.field.runtimePolicy.placeholder',
   },
 ]
@@ -133,7 +134,7 @@ const AGENT_FIELDS: readonly ConfigField[] = [
  *   `verification_code_enabled` / `login_mode` / `agreement_title` /
  *   `agreement_content` / `linuxdo_enabled` / `email_domain_whitelist`；
  * - Linux.do 连接对象：`linuxdo_oauth`（嵌套字段经 `linuxdo_oauth.<field>` 声明）；
- * - 客户端 secret 只存后端、不回显；前端表单不出现 secret 字段。
+ * - 客户端 secret 只存不回显：密码型字段留空表示保持既有 secret，仅在用户输入时下发。
  */
 const ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'registrationEnabled', labelKey: 'admin.field.registrationEnabled', kind: 'switch', policyKey: 'sms_email_registration' },
@@ -169,6 +170,14 @@ const ACCESS_FIELDS: readonly ConfigField[] = [
     ],
   },
   { key: 'linuxdoClientId', labelKey: 'admin.field.linuxdoClientId', kind: 'text', policyKey: 'linuxdo_oauth.client_id' },
+  {
+    key: 'linuxdoClientSecret',
+    labelKey: 'admin.field.linuxdoClientSecret',
+    kind: 'password',
+    policyKey: 'linuxdo_oauth.client_secret',
+    placeholderKey: 'admin.field.linuxdoClientSecret.placeholder',
+    hintKey: 'admin.field.linuxdoClientSecret.hint',
+  },
   { key: 'linuxdoAuthorizationUrl', labelKey: 'admin.field.linuxdoAuthorizationUrl', kind: 'text', policyKey: 'linuxdo_oauth.authorization_url' },
   { key: 'linuxdoTokenUrl', labelKey: 'admin.field.linuxdoTokenUrl', kind: 'text', policyKey: 'linuxdo_oauth.token_url' },
   { key: 'linuxdoUserInfoUrl', labelKey: 'admin.field.linuxdoUserInfoUrl', kind: 'text', policyKey: 'linuxdo_oauth.user_info_url' },
@@ -673,9 +682,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.runtime-policy.title',
     descriptionKey: 'admin.config.runtime-policy.description',
     kind: 'form',
-    // 真实缺口：后端 runtime_policy 不 seed 默认行且当前面板无法写入初始值，保留缺口提示。
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
+    // 后端 SeedDefaults 已写入四组空对象的合法默认行；表单读到即可编辑保存。
     port: 'getPolicySetting',
     policyKey: 'runtime_policy',
     fields: RUNTIME_POLICY_FIELDS,

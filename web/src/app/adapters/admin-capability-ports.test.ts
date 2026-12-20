@@ -288,6 +288,151 @@ describe('admin 适配器：access 多键投影', () => {
     const result = await ports.savePolicySetting('access', emptyDraft, undefined)
     expect(result.ok).toBe(true)
   })
+
+  test('读轴永不回显 secret：只投影 has_client_secret 布尔，草稿行不含密钥', async () => {
+    const store = new Map<string, StoredRow>([
+      [
+        'linuxdo_oauth',
+        {
+          // 即便旧后端把 client_secret 混进 wire，前端也只读布尔、不把密钥放进草稿。
+          value: {
+            client_id: 'cid',
+            client_secret: 'leaked-in-wire',
+            has_client_secret: true,
+          },
+          revision: 7,
+        },
+      ],
+    ])
+    const { port } = fakePolicySettings(store)
+    const ports = makePorts(port, fakeGroups().port)
+
+    const row = await ports.getPolicySetting('access')
+    expect(row?.linuxdoClientId).toBe('cid')
+    expect(row?.linuxdoHasClientSecret).toBe(true)
+    expect(row?.linuxdoClientSecret).toBeUndefined()
+    expect(JSON.stringify(row)).not.toContain('leaked-in-wire')
+
+    // 服务端未声明 has_client_secret 时按 false 投影，不猜成已配置。
+    store.set('linuxdo_oauth', { value: { client_id: 'cid' }, revision: 7 })
+    const rowWithoutFlag = await ports.getPolicySetting('access')
+    expect(rowWithoutFlag?.linuxdoHasClientSecret).toBe(false)
+  })
+
+  test('保存留空 secret 不下发 client_secret；填写新值才发送；无任何 linuxdo 字段时不写 linuxdo_oauth', async () => {
+    const stored = (): Map<string, StoredRow> =>
+      new Map<string, StoredRow>([
+        ['sms_email_registration', { value: true, revision: 3 }],
+        [
+          'linuxdo_oauth',
+          {
+            value: {
+              client_auth_method: 'client_secret_post',
+              client_id: 'cid',
+              authorization_url: 'https://auth.example.com/oauth/authorize',
+              token_url: 'https://auth.example.com/oauth/token',
+              user_info_url: 'https://auth.example.com/oauth/userinfo',
+              redirect_url: 'https://app.example.com/oauth/linuxdo',
+              has_client_secret: true,
+            },
+            revision: 7,
+          },
+        ],
+        ['email_domain_whitelist', { value: ['a.com'], revision: 2 }],
+      ])
+    const baseline = {
+      sms_email_registration: 3,
+      require_email_on_register: 3,
+      verification_code_enabled: 3,
+      login_mode: 3,
+      agreement_title: 3,
+      agreement_content: 3,
+      linuxdo_enabled: 3,
+      linuxdo_oauth: 7,
+      email_domain_whitelist: 2,
+    }
+    const linuxdoCall = (calls: SetCall[]) => calls.find((call) => call.key === 'linuxdo_oauth')
+
+    // 1) 留空 = 保持不变：wire 对象里没有 client_secret，其余字段照常回写，expectedRevision 仍是 7。
+    const kept = fakePolicySettings(stored())
+    const keptPorts = makePorts(kept.port, fakeGroups().port)
+    const keptResult = await keptPorts.savePolicySetting(
+      'access',
+      { ...ACCESS_DRAFT, linuxdoClientSecret: '' },
+      baseline,
+    )
+    expect(keptResult.ok).toBe(true)
+    const keptCall = linuxdoCall(kept.setCalls)
+    expect(keptCall).toBeDefined()
+    expect(keptCall?.expectedRevision).toBe(7)
+    expect(keptCall?.value).toMatchObject({ client_id: 'cid', client_auth_method: 'client_secret_post' })
+    expect(Object.prototype.hasOwnProperty.call(keptCall?.value, 'client_secret')).toBe(false)
+
+    // 2) 只有空白的 secret 也视为未输入，不发 client_secret。
+    const blank = fakePolicySettings(stored())
+    const blankResult = await makePorts(blank.port, fakeGroups().port).savePolicySetting(
+      'access',
+      { ...ACCESS_DRAFT, linuxdoClientSecret: '   ' },
+      baseline,
+    )
+    expect(blankResult.ok).toBe(true)
+    expect(Object.prototype.hasOwnProperty.call(linuxdoCall(blank.setCalls)?.value, 'client_secret')).toBe(false)
+
+    // 3) 用户输入了非空 secret：只在此时放进 linuxdo_oauth 的 wire 对象。
+    const replaced = fakePolicySettings(stored())
+    const replacedResult = await makePorts(replaced.port, fakeGroups().port).savePolicySetting(
+      'access',
+      { ...ACCESS_DRAFT, linuxdoClientSecret: ' new-secret ' },
+      baseline,
+    )
+    expect(replacedResult.ok).toBe(true)
+    expect(linuxdoCall(replaced.setCalls)?.value).toMatchObject({
+      client_id: 'cid',
+      client_secret: 'new-secret',
+    })
+
+    // 4) 草稿里没有任何 linuxdo 字段 / secret：不写 linuxdo_oauth（避免空对象被后端 Validate 拒绝）。
+    const emptyLinuxdoDraft: AdminRow = {
+      ...ACCESS_DRAFT,
+      linuxdoClientAuthMethod: '',
+      linuxdoClientId: '',
+      linuxdoClientSecret: '',
+      linuxdoAuthorizationUrl: '',
+      linuxdoTokenUrl: '',
+      linuxdoUserInfoUrl: '',
+      linuxdoRedirectUrl: '',
+      linuxdoScopes: '',
+      linuxdoSubjectField: '',
+      linuxdoUsernameField: '',
+      linuxdoDisplayNameField: '',
+      linuxdoEmailField: '',
+      linuxdoAvatarField: '',
+    }
+    const omitted = fakePolicySettings(stored())
+    const omittedResult = await makePorts(omitted.port, fakeGroups().port).savePolicySetting(
+      'access',
+      emptyLinuxdoDraft,
+      baseline,
+    )
+    expect(omittedResult.ok).toBe(true)
+    expect(linuxdoCall(omitted.setCalls)).toBeUndefined()
+    // 其它键照常逐键 CAS 写入。
+    expect(omitted.setCalls.some((call) => call.key === 'linuxdo_enabled')).toBe(true)
+    expect(omitted.setCalls.some((call) => call.key === 'email_domain_whitelist')).toBe(true)
+  })
+
+  test('无 linuxdo 字段时其余键首写（无基线）也不带 linuxdo_oauth', async () => {
+    const { port, setCalls } = fakePolicySettings(new Map())
+    const ports = makePorts(port, fakeGroups().port)
+    const result = await ports.savePolicySetting('access', {
+      registrationEnabled: false,
+      loginMode: 'modal',
+      allowedDomains: '',
+    })
+    expect(result.ok).toBe(true)
+    expect(setCalls.some((call) => call.key === 'linuxdo_oauth')).toBe(false)
+    expect(setCalls.find((call) => call.key === 'login_mode')?.expectedRevision).toBeUndefined()
+  })
 })
 
 describe('admin 适配器：用户分组写面', () => {

@@ -430,8 +430,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 14 {
-		t.Fatalf("inserted = %d, want 14", inserted)
+	if inserted != 15 {
+		t.Fatalf("inserted = %d, want 15", inserted)
 	}
 	want := map[string]string{
 		api.KeyAutoRefundEnabled:       `false`,
@@ -446,8 +446,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		api.KeyAgreementContent:        `""`,
 		api.KeyLinuxDOEnabled:          `false`,
 	}
-	if got := f.countRows(t); got != 14 {
-		t.Fatalf("rows = %d, want 14", got)
+	if got := f.countRows(t); got != 15 {
+		t.Fatalf("rows = %d, want 15", got)
 	}
 	for key, value := range want {
 		got, ok, err := f.s.Get(ctx, key)
@@ -470,8 +470,13 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 			t.Fatalf("seeded row %q = %+v", key, got)
 		}
 	}
-	if _, ok, err := f.s.Get(ctx, api.KeyRuntimePolicy); err != nil || ok {
-		t.Fatalf("runtime_policy must not be seeded: ok=%v err=%v", ok, err)
+	runtimePolicy, ok, err := f.s.Get(ctx, api.KeyRuntimePolicy)
+	if err != nil || !ok {
+		t.Fatalf("runtime_policy must be seeded: ok=%v err=%v", ok, err)
+	}
+	if string(runtimePolicy.Value) != `{"resource":{},"storage":{},"task":{},"request":{}}` ||
+		runtimePolicy.Revision != 1 || runtimePolicy.UpdatedBy != "system:seed" {
+		t.Fatalf("seeded runtime_policy = %+v, want four empty groups at revision 1 by system:seed", runtimePolicy)
 	}
 	for _, storageKey := range []string{"storage.system", "storage.setting.avatar"} {
 		if _, ok, _ := f.s.Get(ctx, storageKey); ok {
@@ -527,5 +532,82 @@ func TestSeedDefaults_IsIdempotentAndDoesNotOverwrite(t *testing.T) {
 	}
 	if len(audit.Entries()) != 1 {
 		t.Fatalf("audit entries = %d, want 1 (the admin Set only)", len(audit.Entries()))
+	}
+}
+
+// TestSQLiteModule_LinuxDOConfigPreservesStoredSecret: the real table round-trip
+// of the A4 contract. A save without client_secret keeps the secret already
+// stored in system_settings, a non-empty secret replaces it, and the projection
+// (what the admin surface may show) only reports whether one is configured.
+func TestSQLiteModule_LinuxDOConfigPreservesStoredSecret(t *testing.T) {
+	ctx := context.Background()
+	f := newSQLFixture(t)
+	audit := &sqlAuditRecorder{}
+	now := func() time.Time { return time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC) }
+	module := newModuleOverSQL(t, f.s, now, audit)
+
+	const base = `"client_auth_method":"client_secret_basic","client_id":"cid-1",` +
+		`"authorization_url":"https://connect.linux.do/oauth2/authorize",` +
+		`"token_url":"https://connect.linux.do/oauth2/token",` +
+		`"user_info_url":"https://connect.linux.do/api/user",` +
+		`"redirect_url":"https://app.example.com/identity/oauth/linuxdo/callback","scopes":"read"`
+
+	created, err := module.Set(ctx, "admin-1", api.KeyLinuxDOConfig,
+		json.RawMessage(`{`+base+`,"client_secret":"stored-secret"}`), 0)
+	if err != nil || created.Revision != 1 {
+		t.Fatalf("create linuxdo config = (%+v, %v), want revision 1", created, err)
+	}
+
+	// The form saves back what it read: no secret field, edited client id.
+	updated, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+		json.RawMessage(`{`+base+`,"client_id":"cid-2"}`), created.Revision)
+	if err != nil || updated.Revision != 2 {
+		t.Fatalf("update without secret = (%+v, %v), want revision 2", updated, err)
+	}
+	stored, ok, err := f.s.Get(ctx, api.KeyLinuxDOConfig)
+	if err != nil || !ok {
+		t.Fatalf("read linuxdo_oauth row: ok=%v err=%v", ok, err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(stored.Value, &fields); err != nil {
+		t.Fatalf("decode stored row: %v", err)
+	}
+	if fields["client_secret"] != "stored-secret" || fields["client_id"] != "cid-2" {
+		t.Fatalf("stored linuxdo_oauth = %v, want stored-secret kept and cid-2 applied", fields)
+	}
+	if stored.Revision != 2 {
+		t.Fatalf("stored revision = %d, want 2", stored.Revision)
+	}
+
+	projected, err := module.LinuxDOConfig(ctx)
+	if err != nil || !projected.HasClientSecret || projected.ClientID != "cid-2" || projected.ClientAuthMethod != "client_secret_basic" {
+		t.Fatalf("projection = (%+v, %v)", projected, err)
+	}
+
+	// A non-empty submitted secret replaces the stored one at the next revision.
+	replaced, err := module.Set(ctx, "admin-3", api.KeyLinuxDOConfig,
+		json.RawMessage(`{`+base+`,"client_secret":"rotated-secret"}`), updated.Revision)
+	if err != nil || replaced.Revision != 3 {
+		t.Fatalf("replace secret = (%+v, %v), want revision 3", replaced, err)
+	}
+	stored, _, _ = f.s.Get(ctx, api.KeyLinuxDOConfig)
+	fields = nil
+	if err := json.Unmarshal(stored.Value, &fields); err != nil {
+		t.Fatalf("decode replaced row: %v", err)
+	}
+	if fields["client_secret"] != "rotated-secret" {
+		t.Fatalf("stored secret after rotation = %v, want rotated-secret", fields["client_secret"])
+	}
+
+	// The stored value is on disk by design (encryption port is out of scope);
+	// the audit trail must still carry key and revision only.
+	if len(audit.Entries()) != 3 {
+		t.Fatalf("audit entries = %d, want 3", len(audit.Entries()))
+	}
+	for _, entry := range audit.Entries() {
+		encoded, _ := json.Marshal(entry)
+		if strings.Contains(string(encoded), "stored-secret") || strings.Contains(string(encoded), "rotated-secret") {
+			t.Fatalf("audit row leaked the client secret: %s", encoded)
+		}
 	}
 }

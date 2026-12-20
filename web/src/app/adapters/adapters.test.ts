@@ -1294,13 +1294,14 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     })
   })
 
-  test('runtime_policy：整份复合对象在表单 JSON 文本与 wire 对象之间互转', async () => {
+  test('runtime_policy：seed 的四组默认对象可在表单 JSON 文本与 wire 对象之间互转', async () => {
     const calls: Array<{ scope: string; value: unknown }> = []
+    const seeded = { resource: {}, storage: {}, task: {}, request: {} }
     const policySettings = {
       async get() {
         return {
           key: 'runtime_policy',
-          value: { resource: { uploadMB: 10 }, task: { concurrency: 8 } },
+          value: seeded,
           updatedBy: 'admin',
           createdAt: '',
           updatedAt: '',
@@ -1343,13 +1344,14 @@ describe('policysettings / assets → admin 域端口翻译', () => {
 
     const row = await ports.getPolicySetting('runtime_policy')
     expect(row).toEqual({
-      policy: '{"resource":{"uploadMB":10},"task":{"concurrency":8}}',
+      policy: JSON.stringify(seeded),
       revision: 1,
     })
 
-    await ports.savePolicySetting('runtime_policy', { policy: '{"resource":{"uploadMB":20}}', revision: 1 })
+    const next = { resource: { uploadMB: 20 }, storage: {}, task: { concurrency: 8 }, request: {} }
+    await ports.savePolicySetting('runtime_policy', { policy: JSON.stringify(next), revision: 1 })
     expect(calls).toHaveLength(1)
-    expect(calls[0]?.value).toEqual({ resource: { uploadMB: 20 } })
+    expect(calls[0]?.value).toEqual(next)
   })
 
   test('admin access：验证码总开关读写 verification_code_enabled，不再读写旧键', async () => {

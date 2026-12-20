@@ -14,6 +14,7 @@ export type ConfigKind = 'overview' | 'logs' | 'list' | 'form'
 /** 表单字段控件种类。 */
 export type FieldKind =
   | 'text'
+  | 'password'
   | 'number'
   | 'switch'
   | 'select'
