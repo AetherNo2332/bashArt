@@ -18,6 +18,7 @@ export function useRecentCanvases(
   ports: CanvasLibraryPorts | undefined,
   limit: number = RECENT_CANVAS_LIMIT,
 ): RecentCanvasesApi {
+  const accountScope = ports?.accountScope ?? ''
   const available = ports?.status === 'ready'
   const [canvases, setCanvases] = useState<CanvasSummary[]>([])
   const [loading, setLoading] = useState(false)
@@ -34,6 +35,8 @@ export function useRecentCanvases(
     }
     const controller = new AbortController()
     controllerRef.current = controller
+    // 账号切换 / 端口重建后先清空旧账号摘要，避免新请求返回前短暂展示上一账号画布。
+    setCanvases([])
     setLoading(true)
     setError(false)
     ports.read
@@ -50,7 +53,7 @@ export function useRecentCanvases(
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
       })
-  }, [ports, limit])
+  }, [ports, accountScope, limit])
 
   useEffect(() => {
     reload()

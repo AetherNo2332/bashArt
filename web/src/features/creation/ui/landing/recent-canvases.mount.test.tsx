@@ -73,8 +73,15 @@ describe('首页最近访问画布区', () => {
       expect(view.host.querySelector('[data-recent-canvases-unavailable]')?.textContent).toContain(
         zh['creation.recentCanvases.unavailable'],
       )
+      expect(view.host.querySelector('[data-recent-canvases-unavailable]')?.textContent).toContain(
+        zh['creation.recentCanvases.unavailableHint'],
+      )
+      expect(view.host.querySelector('[data-recent-canvases-error]')).toBeNull()
+      expect(view.host.querySelector('[role="alert"]')).toBeNull()
       expect(view.host.querySelectorAll('[data-recent-canvas-card]').length).toBe(0)
       expect(view.host.textContent).not.toContain('Canvas ')
+      expect(view.host.textContent).not.toContain(zh['creation.recentCanvases.errorTitle'])
+      expect(view.host.textContent).not.toContain(zh['creation.recentCanvases.retry'])
     } finally {
       await view.cleanup()
     }

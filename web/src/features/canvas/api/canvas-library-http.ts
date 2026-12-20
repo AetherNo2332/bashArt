@@ -31,6 +31,10 @@ function mapFailureReason(error: unknown): CanvasLibraryFailureReason {
       case 400:
       case 422:
         return 'invalid'
+      case 401:
+        return 'unauthenticated'
+      case 403:
+        return 'forbidden'
       case 404:
         return 'not_found'
       case 409:
