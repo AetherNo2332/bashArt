@@ -71,6 +71,7 @@ func rules() []Rule {
 		{"G5-dialect-string", "dialect-string-reskin: stores must not decide dialect by comparing hand-typed \"postgres\"/\"sqlite\" literals (the constant-based G5-dialect cannot see a rename)", g5DialectStringCompare},
 		{"G5-dialect-rawn", "dialect-raw-placeholder: no raw $n placeholder in production SQL literals; '?' is rebound once inside foundation/sqldb", g5RawDollarPlaceholder},
 		{"G5-rebind-reskin", "rebind-reskin: no hand-rolled ?->$n rebinding outside foundation/sqltext (a renamed Rebind copy)", g5RebindReskin},
+		{"G5-unique-sink", "unique-sink: single uniqueness-violation predicate in foundation/sqltext; no second driver-code implementation, sqldb re-export stays a pure delegate", g5UniqueSink},
 		{"G6", "migration-ownership: one owner prefix per file, no cross-domain REFERENCES/FOREIGN KEY", g6MigrationOwnership},
 		{"G6-sql-owner", "sql-owner: SQL in a domain's production code may only name tables that domain owns in migrations/ownership.txt", g6SQLOwner},
 		{"G8-error-hygiene", "error-hygiene: no string matching on *.Error(), no direct err ==/!= Err*, errclass.Code callers need errclass.* sentinels", g8ErrorHygiene},
