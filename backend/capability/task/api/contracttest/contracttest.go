@@ -389,6 +389,13 @@ func (s *memoryStore) ListDueDeliveries(context.Context, time.Time, int) ([]api.
 	return nil, nil
 }
 
+// ListTaskLogs satisfies api.Store. The contract suite does not exercise the
+// log read axis; the log facade and store have their own narrow tests and an
+// empty page is the truthful answer for the in-memory fixture.
+func (s *memoryStore) ListTaskLogs(_ context.Context, _ string, query api.TaskLogQuery) (api.TaskLogPage, error) {
+	return api.TaskLogPage{Items: []api.TaskLogEntry{}, Total: 0, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
 func (s *memoryStore) ClaimDelivery(context.Context, string, string, time.Time, time.Duration) (bool, error) {
 	return false, nil
 }

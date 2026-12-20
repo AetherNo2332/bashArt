@@ -16,7 +16,10 @@ function rejectUnavailable(port: string): Promise<never> {
 /**
  * 缺省端口：任务能力未接入 / 未登录时的回退实现。
  * 读类方法返回空 / 未接入状态；写类 / 动作类方法拒绝，由 UI 按轴标缺口。
- * 真实端口由 `app/` 装配层注入（对齐 capability/task 的 list / snapshot / cancel / retry）。
+ * 真实端口由 `app/` 装配层注入（对齐 capability/task 的 list / snapshot / logs /
+ * provider-query / cancel / retry）；日志与上游事实查询接通后，此回退仍只用于
+ * 未接线 / 未登录：logs 返回空数组（availability.logs=false 时页面显示缺口），
+ * queryProvider 诚实拒绝，不伪造本地事实。
  */
 export function createUnavailableTasksPorts(accountScope = 'unauthenticated'): TasksPorts {
   return {

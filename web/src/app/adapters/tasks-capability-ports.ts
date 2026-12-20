@@ -1,14 +1,18 @@
 import type {
   TaskAdapter,
   TaskError,
+  TaskLogEntryDTO,
+  TaskLogPageDTO,
   TaskListItemDTO,
   TaskListPageDTO,
   TaskListQueryDTO,
+  TaskProviderQueryDTO,
   TaskSnapshotDTO,
   TaskWireStatus,
 } from '@/capabilities/task'
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import {
+  TASK_LOG_PAGE_SIZE,
   TASK_PAGE_SIZE,
   TaskPortError,
   createUnavailableTasksPorts,
@@ -23,6 +27,8 @@ import {
   type TaskFilters,
   type TaskItem,
   type TaskKind,
+  type TaskLogEntry,
+  type TaskLogLevel,
   type TaskListPage,
   type TaskMedia,
   type TaskRetryGateResult,
@@ -36,6 +42,10 @@ import {
  * 真实接通的轴：
  * - `catalog.list` ← `GET /api/tasks`（owner-scoped 分页 + 精确筛选）；
  * - `catalog.get` ← `GET /api/tasks/{id}`（统一快照）；
+ * - `catalog.logs` ← `GET /api/tasks/{id}/logs?page=1&page_size=100`（owner-scoped，最新在前；
+ *   取第一页最多 100 条，不翻页）；
+ * - `actions.queryProvider` ← `GET /api/tasks/{id}/provider-query`（**只读本地任务快照**里的
+ *   provider_request_id / provider_cancel_status / 取消请求等事实，不向上游发请求、不改状态）；
  * - `actions.cancel` ← `POST /api/tasks/{id}/cancel`（可选 `{reason}`；回执区分已取消 / 已请求取消）；
  * - `actions.retry` ← `POST /api/tasks/{id}/retry`（**只调用重试授权门禁**，返回最高可扣授权额，
  *   不返回重排队任务、不刷新为“已重跑”；UI 只展示授权结果与“门禁不改状态”说明）；
@@ -46,14 +56,17 @@ import {
  * 诚实降级：
  * - `filters.status = 'active'` 后端不支持单值：分别以 `queued` / `running` 精确查询并合并当页；
  * - `filters.keyword` 后端不支持：不发送任何关键词参数，由 hook 仅对当前页本地过滤并提示；
- * - `catalog.logs` 无端点：恒返回空数组（availability.logs=false，UI 说明缺口）；
- * - `actions.recoverMedia` / `queryProvider` / `exportDiagnostics` / `sync` 无端点：沿用 fallback
+ * - `catalog.logs` 只读第一页（最多 100 条）；超过部分当前不提供翻页；
+ * - `actions.recoverMedia` / `exportDiagnostics` / `sync` 无端点：沿用 fallback
  *   的诚实拒绝 / 空态（availability 对应轴 false，UI 禁用并说明）；`available` 仅为真实接入的
  *   任务目录轴置 true，不会把缺口动作伪装成成功。
  * - 无 `accountScope`（未登录 / profile 未就绪）：直接返回不可用端口，不发任何请求。
  */
 
-export type TaskCapability = Pick<TaskAdapter, 'listTasks' | 'snapshot' | 'cancel' | 'retry'>
+export type TaskCapability = Pick<
+  TaskAdapter,
+  'listTasks' | 'snapshot' | 'logs' | 'queryProvider' | 'cancel' | 'retry'
+>
 
 export interface TasksCapabilityPortsOptions {
   /** 当前 profile 的真实 user_id；空串表示未登录，返回诚实 unavailable 且不发请求。 */
@@ -504,6 +517,72 @@ function mapRetryGateResult(authorization: {
   }
 }
 
+/** 后端日志级别词汇 → 域三级；未知值归 info，不伪造级别。 */
+function mapLogLevel(raw: unknown): TaskLogLevel {
+  const value = textOrEmpty(typeof raw === 'string' ? raw : undefined).toLowerCase()
+  switch (value) {
+    case 'warn':
+    case 'warning':
+      return 'warn'
+    case 'error':
+    case 'fatal':
+      return 'error'
+    default:
+      return 'info'
+  }
+}
+
+/**
+ * 日志页 → 域日志条目。后端已按最新在前排序；空 message 或畸形条目跳过，
+ * 载荷 / id 等额外字段不属于域读模型（详情只展示时间 / 级别 / 消息）。
+ */
+function mapTaskLogs(page: TaskLogPageDTO | null | undefined): TaskLogEntry[] {
+  const rows: TaskLogEntryDTO[] = Array.isArray(page?.items) ? page.items : []
+  const out: TaskLogEntry[] = []
+  for (const row of rows) {
+    if (typeof row !== 'object' || row === null) continue
+    const message = typeof row.message === 'string' ? row.message.trim() : ''
+    if (message === '') continue
+    out.push({
+      at: parseTime(row.created_at),
+      level: mapLogLevel(row.level),
+      message,
+    })
+  }
+  return out
+}
+
+/**
+ * 只读上游事实 → 展示用键值表。只保留服务端真实返回的非空字段与有效时间；
+ * Go 零值时间（0001-01-01）与空串不进入展示，不补造任何字段。
+ */
+function mapProviderQueryFacts(raw: TaskProviderQueryDTO): Record<string, string> {
+  const facts: Record<string, string> = {}
+  const put = (key: string, value: string | undefined): void => {
+    const text = textOrEmpty(value)
+    if (text !== '') facts[key] = text
+  }
+  const putTime = (key: string, value: string | undefined): void => {
+    if (optionalTime(value) !== null) put(key, value)
+  }
+  put('task_id', raw.task_id)
+  put('source', raw.source)
+  put('status', raw.status)
+  put('stage', raw.stage)
+  if (typeof raw.attempts === 'number' && Number.isFinite(raw.attempts)) {
+    facts.attempts = String(raw.attempts)
+  }
+  put('provider_request_id', raw.provider_request_id)
+  put('provider_cancel_status', raw.provider_cancel_status)
+  if (raw.cancel_requested === true) facts.cancel_requested = 'true'
+  putTime('cancel_requested_at', raw.cancel_requested_at)
+  put('cancel_reason', raw.cancel_reason)
+  put('error', raw.error)
+  putTime('updated_at', raw.updated_at)
+  putTime('completed_at', raw.completed_at)
+  return facts
+}
+
 function pageHasNext(dto: TaskListPageDTO, page: number, pageSize: number): boolean {
   const currentPage = typeof dto.page === 'number' && dto.page > 0 ? dto.page : page
   const currentSize = typeof dto.page_size === 'number' && dto.page_size > 0 ? dto.page_size : pageSize
@@ -699,8 +778,12 @@ export function createTasksCapabilityPorts(
       list,
       get: (taskId, signal) =>
         callPort(async () => mapSnapshot(await task.snapshot(taskId, signal))),
-      // 后端没有任务日志读端点：沿用 fallback（空数组），UI 按 availability.logs=false 说明缺口。
-      logs: (taskId, signal) => fallback.catalog.logs(taskId, signal),
+      logs: (taskId, signal) =>
+        callPort(async () =>
+          mapTaskLogs(
+            await task.logs(taskId, { page: 1, page_size: TASK_LOG_PAGE_SIZE }, signal),
+          ),
+        ),
     },
     actions: {
       retry: (taskId, signal) =>
@@ -708,7 +791,8 @@ export function createTasksCapabilityPorts(
       cancel: (taskId, req, signal) =>
         callPort(async () => mapCancelResult(await task.cancel(taskId, req, signal))),
       recoverMedia: (taskId, signal) => fallback.actions.recoverMedia(taskId, signal),
-      queryProvider: (taskId, signal) => fallback.actions.queryProvider(taskId, signal),
+      queryProvider: (taskId, signal) =>
+        callPort(async () => mapProviderQueryFacts(await task.queryProvider(taskId, signal))),
       exportDiagnostics: (taskId, signal) => fallback.actions.exportDiagnostics(taskId, signal),
     },
     // 同步轴后端不存在：沿用 fallback 的不可用空态 / 拒绝。

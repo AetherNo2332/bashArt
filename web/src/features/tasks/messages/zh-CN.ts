@@ -81,6 +81,8 @@ const messages = {
   'tasks.detail.errorTitle': '任务失败',
   'tasks.detail.exportDiagnostics': '导出诊断',
   'tasks.detail.queryProvider': '查询上游',
+  'tasks.detail.queryProviderHint': '查看本地任务快照保存的上游事实（不向上游发请求）',
+  'tasks.detail.providerFacts': '上游事实（本地快照）',
   'tasks.detail.recoverMedia': '恢复媒体',
   'tasks.detail.copyId': '复制 ID',
   'tasks.detail.gapAction': '该动作没有对应的后端任务端点',

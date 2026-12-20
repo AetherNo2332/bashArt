@@ -14,9 +14,10 @@ import type {
  *
  * 后端 task 能力包真实存在的能力轴逐一声明端口；没有后端端点的轴保留在端口上
  * 但由 `TaskAxisAvailability` 显式标 false，页面据此禁用并说明缺口，不伪造成功：
- * - 真实轴：列表读（分页 / 精确筛选）、详情快照读、取消写、重试授权门禁、
- *   模型目录读（`/api/models`）、画布目录读（`/api/canvases`）；
- * - 后端缺口：运行日志读、恢复媒体、查询上游、导出诊断、媒体云同步；
+ * - 真实轴：列表读（分页 / 精确筛选）、详情快照读、运行日志读（`/api/tasks/{id}/logs`，
+ *   最新在前）、本地上游事实只读（`/api/tasks/{id}/provider-query`，只读快照，不发上游请求）、
+ *   取消写、重试授权门禁、模型目录读（`/api/models`）、画布目录读（`/api/canvases`）；
+ * - 后端缺口：恢复媒体、导出诊断、媒体云同步；
  * - `TaskFilters.keyword` 后端不支持：只对当前已加载页做本地过滤（显式降级）；
  * - `TaskFilters.status = 'active'` 后端不支持单值查询：适配器分别查询 queued /
  *   running 后合并当页（显式降级，总数 = 两查询 total 之和）。
@@ -84,7 +85,7 @@ export interface TaskRetryGateResult {
 export interface TaskCatalogPort {
   list(filters: TaskFilters, page: TaskPageRequest, signal?: AbortSignal): Promise<TaskListPage>
   get(taskId: string, signal?: AbortSignal): Promise<TaskItem>
-  /** 后端无日志端点：当前恒为空数组，页面按 availability.logs 显示缺口说明。 */
+  /** 运行日志第一页（后端最新在前，最多 100 条）；未接线时返回空数组，页面按 availability.logs 区分缺口。 */
   logs(taskId: string, signal?: AbortSignal): Promise<TaskLogEntry[]>
 }
 
@@ -94,6 +95,7 @@ export interface TaskActionPort {
   retry(taskId: string, signal?: AbortSignal): Promise<TaskRetryGateResult>
   cancel(taskId: string, req?: TaskCancelRequest, signal?: AbortSignal): Promise<TaskCancelResult>
   recoverMedia(taskId: string, signal?: AbortSignal): Promise<TaskItem>
+  /** 只读本地任务快照里的上游事实（provider_request_id / provider_cancel_status / ...），不向上游发请求。 */
   queryProvider(taskId: string, signal?: AbortSignal): Promise<Record<string, string>>
   exportDiagnostics(taskId: string, signal?: AbortSignal): Promise<{ bundleId: string } | null>
 }
@@ -139,16 +141,16 @@ export function unavailableAxes(): TaskAxisAvailability {
   }
 }
 
-/** 已接入后端端点、保持诚实降级的轴（日志 / 同步 / 恢复媒体等仍为 false）。 */
+/** 已接入后端端点、保持诚实降级的轴（恢复媒体 / 导出诊断 / 同步仍为 false）。 */
 export function wiredTaskAxes(): TaskAxisAvailability {
   return {
     list: true,
     detail: true,
     cancel: true,
     retryGate: true,
-    logs: false,
+    logs: true,
     recoverMedia: false,
-    queryProvider: false,
+    queryProvider: true,
     exportDiagnostics: false,
     sync: false,
     models: true,

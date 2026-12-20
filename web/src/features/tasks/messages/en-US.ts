@@ -80,6 +80,8 @@ const messages = {
   'tasks.detail.errorTitle': 'Task failed',
   'tasks.detail.exportDiagnostics': 'Export diagnostics',
   'tasks.detail.queryProvider': 'Query provider',
+  'tasks.detail.queryProviderHint': 'Read provider facts saved on the local task snapshot (no upstream request)',
+  'tasks.detail.providerFacts': 'Provider facts (local snapshot)',
   'tasks.detail.recoverMedia': 'Recover media',
   'tasks.detail.copyId': 'Copy ID',
   'tasks.detail.gapAction': 'This action has no backend task endpoint',

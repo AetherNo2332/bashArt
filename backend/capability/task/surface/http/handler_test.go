@@ -13,24 +13,33 @@ import (
 )
 
 type fakeTasks struct {
-	listCalls    int
-	lastCaller   api.Principal
-	lastQuery    api.TaskListQuery
-	listPage     api.TaskListPage
-	listErr      error
-	snapshotCall int
-	snapshotID   string
-	snapshot     api.TaskSnapshot
-	snapshotErr  error
-	cancelCalls  int
-	cancelID     string
-	cancelReason string
-	cancelHandle api.Handle
-	cancelErr    error
-	retryCalls   int
-	retryID      string
-	retryAuth    api.RetryAuthorization
-	retryErr     error
+	listCalls     int
+	lastCaller    api.Principal
+	lastQuery     api.TaskListQuery
+	listPage      api.TaskListPage
+	listErr       error
+	snapshotCall  int
+	snapshotID    string
+	snapshot      api.TaskSnapshot
+	snapshotErr   error
+	logsCalls     int
+	logsID        string
+	logsQuery     api.TaskLogQuery
+	logsPage      api.TaskLogPage
+	logsErr       error
+	providerCalls int
+	providerID    string
+	provider      api.ProviderQuery
+	providerErr   error
+	cancelCalls   int
+	cancelID      string
+	cancelReason  string
+	cancelHandle  api.Handle
+	cancelErr     error
+	retryCalls    int
+	retryID       string
+	retryAuth     api.RetryAuthorization
+	retryErr      error
 }
 
 func (f *fakeTasks) ListTasks(_ context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error) {
@@ -45,6 +54,21 @@ func (f *fakeTasks) Snapshot(_ context.Context, principal api.Principal, taskID 
 	f.lastCaller = principal
 	f.snapshotID = taskID
 	return f.snapshot, f.snapshotErr
+}
+
+func (f *fakeTasks) TaskLogs(_ context.Context, principal api.Principal, taskID string, query api.TaskLogQuery) (api.TaskLogPage, error) {
+	f.logsCalls++
+	f.lastCaller = principal
+	f.logsID = taskID
+	f.logsQuery = query
+	return f.logsPage, f.logsErr
+}
+
+func (f *fakeTasks) ProviderQuery(_ context.Context, principal api.Principal, taskID string) (api.ProviderQuery, error) {
+	f.providerCalls++
+	f.lastCaller = principal
+	f.providerID = taskID
+	return f.provider, f.providerErr
 }
 
 func (f *fakeTasks) CancelTask(_ context.Context, principal api.Principal, taskID, reason string) (api.Handle, error) {
@@ -63,7 +87,7 @@ func (f *fakeTasks) RetryTask(_ context.Context, principal api.Principal, taskID
 }
 
 func (f *fakeTasks) calls() int {
-	return f.listCalls + f.snapshotCall + f.cancelCalls + f.retryCalls
+	return f.listCalls + f.snapshotCall + f.logsCalls + f.providerCalls + f.cancelCalls + f.retryCalls
 }
 
 func newTestHandler(t *testing.T, fake *fakeTasks, caller string) *Handler {
@@ -132,10 +156,14 @@ func TestRoutesAuthenticateBeforeServiceAndMethod(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/tasks"},
 		{http.MethodGet, "/api/tasks/task-1"},
+		{http.MethodGet, "/api/tasks/task-1/logs"},
+		{http.MethodGet, "/api/tasks/task-1/provider-query"},
 		{http.MethodPost, "/api/tasks/task-1/cancel"},
 		{http.MethodPost, "/api/tasks/task-1/retry"},
 		{http.MethodDelete, "/api/tasks"},
 		{http.MethodGet, "/api/tasks/task-1/cancel"},
+		{http.MethodPost, "/api/tasks/task-1/logs"},
+		{http.MethodPost, "/api/tasks/task-1/provider-query"},
 	}
 	for _, tc := range requests {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
@@ -564,5 +592,176 @@ func TestRetryRouteErrorClassificationAndMethod(t *testing.T) {
 	}
 	if env := decodeError(t, rec); env.Code != "task.method" {
 		t.Fatalf("code = %q", env.Code)
+	}
+}
+
+func TestLogsRouteReturnsOwnerScopedPagedLogs(t *testing.T) {
+	fake := &fakeTasks{logsPage: api.TaskLogPage{
+		Items: []api.TaskLogEntry{{
+			ID: "log-1", Level: "error", Message: "provider timeout",
+			Payload: json.RawMessage(`{"attempt":1}`),
+		}},
+		Total: 3, Page: 2, PageSize: 5,
+	}}
+	handler := newTestHandler(t, fake, "user-1")
+	rec := serve(handler, http.MethodGet, "/api/tasks/task-1/logs?page=2&page_size=5", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.logsCalls != 1 || fake.logsID != "task-1" ||
+		fake.lastCaller.UserID != "user-1" || fake.lastCaller.OwnerKind != "user" {
+		t.Fatalf("logs call = calls %d id %q principal %+v", fake.logsCalls, fake.logsID, fake.lastCaller)
+	}
+	if fake.logsQuery != (api.TaskLogQuery{Page: 2, PageSize: 5}) {
+		t.Fatalf("logs query = %+v", fake.logsQuery)
+	}
+	var page api.TaskLogPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("response JSON: %v body=%s", err, rec.Body.String())
+	}
+	if page.Total != 3 || page.Page != 2 || page.PageSize != 5 || len(page.Items) != 1 ||
+		page.Items[0].ID != "log-1" || page.Items[0].Level != "error" ||
+		page.Items[0].Message != "provider timeout" || string(page.Items[0].Payload) != `{"attempt":1}` {
+		t.Fatalf("logs page = %+v", page)
+	}
+
+	// Trailing slash is accepted and omitted paging stays zero so the
+	// capability applies its single default rule.
+	fake.logsCalls = 0
+	fake.logsQuery = api.TaskLogQuery{Page: 9, PageSize: 9}
+	rec = serve(handler, http.MethodGet, "/api/tasks/task-1/logs/", "")
+	if rec.Code != http.StatusOK || fake.logsCalls != 1 || fake.logsQuery != (api.TaskLogQuery{}) {
+		t.Fatalf("default logs paging status=%d calls=%d query=%+v", rec.Code, fake.logsCalls, fake.logsQuery)
+	}
+}
+
+func TestLogsRouteRejectsInvalidPagingBeforeService(t *testing.T) {
+	cases := []struct {
+		path string
+		code string
+	}{
+		{"/api/tasks/task-1/logs?page=abc", "task.page"},
+		{"/api/tasks/task-1/logs?page_size=abc", "task.page_size"},
+		{"/api/tasks/task-1/logs?page=1.5", "task.page"},
+	}
+	for _, tc := range cases {
+		fake := &fakeTasks{}
+		rec := serve(newTestHandler(t, fake, "user-1"), http.MethodGet, tc.path, "")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status = %d, want 400 body=%s", tc.path, rec.Code, rec.Body.String())
+		}
+		if env := decodeError(t, rec); env.Code != tc.code {
+			t.Fatalf("%s code = %q, want %q", tc.path, env.Code, tc.code)
+		}
+		if fake.calls() != 0 {
+			t.Fatalf("%s reached service", tc.path)
+		}
+	}
+}
+
+func TestLogsRouteDoesNotLeakExistenceAndClassifiesErrors(t *testing.T) {
+	// A foreign task (ErrNotFound from the capability) and a denied one answer
+	// the exact same not-found bytes as the detail read.
+	var bodies []string
+	for _, err := range []error{api.ErrNotFound, api.ErrDenied} {
+		fake := &fakeTasks{logsErr: err}
+		rec := serve(newTestHandler(t, fake, "user-2"), http.MethodGet, "/api/tasks/task-1/logs", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%v status = %d, want 404", err, rec.Code)
+		}
+		bodies = append(bodies, rec.Body.String())
+		if env := decodeError(t, rec); env.Code != "task.not_found" || env.Message != "task was not found" {
+			t.Fatalf("logs not-found envelope = %+v", env)
+		}
+	}
+	if len(bodies) != 2 || bodies[0] != bodies[1] {
+		t.Fatalf("missing/denied log bodies differ: %q", bodies)
+	}
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{api.ErrInvalid, http.StatusBadRequest, "task.invalid"},
+		{errors.New("database exploded"), http.StatusInternalServerError, "task.internal"},
+	}
+	for _, tc := range cases {
+		fake := &fakeTasks{logsErr: tc.err}
+		rec := serve(newTestHandler(t, fake, "user-1"), http.MethodGet, "/api/tasks/task-1/logs", "")
+		if rec.Code != tc.status {
+			t.Fatalf("err %v status = %d, want %d", tc.err, rec.Code, tc.status)
+		}
+		env := decodeError(t, rec)
+		if env.Code != tc.code {
+			t.Fatalf("err %v code = %q, want %q", tc.err, env.Code, tc.code)
+		}
+		if strings.Contains(env.Message, "database exploded") {
+			t.Fatalf("log storage detail leaked: %q", env.Message)
+		}
+	}
+	fake := &fakeTasks{}
+	rec := serve(newTestHandler(t, fake, "user-1"), http.MethodPost, "/api/tasks/task-1/logs", "")
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET" || fake.calls() != 0 {
+		t.Fatalf("logs POST status=%d allow=%q calls=%d", rec.Code, rec.Header().Get("Allow"), fake.calls())
+	}
+	if env := decodeError(t, rec); env.Code != "task.method" {
+		t.Fatalf("logs POST code = %q", env.Code)
+	}
+}
+
+func TestProviderQueryRouteReturnsLocalSnapshotFacts(t *testing.T) {
+	fake := &fakeTasks{provider: api.ProviderQuery{
+		TaskID: "task-1", Source: api.ProviderQuerySourceLocal, Status: "running", Stage: "provider_accepted",
+		Attempts: 1, ProviderRequestID: "prov-1", ProviderCancelStatus: "requested",
+		CancelRequested: true, CancelReason: "owner changed mind",
+	}}
+	handler := newTestHandler(t, fake, "user-1")
+	rec := serve(handler, http.MethodGet, "/api/tasks/task-1/provider-query", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.providerCalls != 1 || fake.providerID != "task-1" ||
+		fake.lastCaller.UserID != "user-1" || fake.lastCaller.OwnerKind != "user" {
+		t.Fatalf("provider query call = calls %d id %q principal %+v", fake.providerCalls, fake.providerID, fake.lastCaller)
+	}
+	var got api.ProviderQuery
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response JSON: %v body=%s", err, rec.Body.String())
+	}
+	if got.TaskID != "task-1" || got.Source != api.ProviderQuerySourceLocal || got.Status != "running" ||
+		got.Stage != "provider_accepted" || got.Attempts != 1 || got.ProviderRequestID != "prov-1" ||
+		got.ProviderCancelStatus != "requested" || !got.CancelRequested || got.CancelReason != "owner changed mind" {
+		t.Fatalf("provider query = %+v", got)
+	}
+}
+
+func TestProviderQueryRouteDoesNotLeakExistenceAndClassifiesErrors(t *testing.T) {
+	var bodies []string
+	for _, err := range []error{api.ErrNotFound, api.ErrDenied} {
+		fake := &fakeTasks{providerErr: err}
+		rec := serve(newTestHandler(t, fake, "user-2"), http.MethodGet, "/api/tasks/task-1/provider-query", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%v status = %d, want 404", err, rec.Code)
+		}
+		bodies = append(bodies, rec.Body.String())
+		if env := decodeError(t, rec); env.Code != "task.not_found" {
+			t.Fatalf("provider query not-found envelope = %+v", env)
+		}
+	}
+	if len(bodies) != 2 || bodies[0] != bodies[1] {
+		t.Fatalf("missing/denied provider bodies differ: %q", bodies)
+	}
+	fake := &fakeTasks{providerErr: api.ErrInvalid}
+	rec := serve(newTestHandler(t, fake, "user-1"), http.MethodGet, "/api/tasks/task-1/provider-query", "")
+	if rec.Code != http.StatusBadRequest || decodeError(t, rec).Code != "task.invalid" {
+		t.Fatalf("provider invalid status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	fake = &fakeTasks{}
+	rec = serve(newTestHandler(t, fake, "user-1"), http.MethodPost, "/api/tasks/task-1/provider-query", "")
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET" || fake.calls() != 0 {
+		t.Fatalf("provider POST status=%d allow=%q calls=%d", rec.Code, rec.Header().Get("Allow"), fake.calls())
+	}
+	if env := decodeError(t, rec); env.Code != "task.method" {
+		t.Fatalf("provider POST code = %q", env.Code)
 	}
 }

@@ -87,6 +87,12 @@ type Store interface {
 	// row by userID, never trusts an owner from the query and returns an empty,
 	// non-nil Items slice on an empty page.
 	ListTasks(ctx context.Context, userID string, query TaskListQuery) (TaskListPage, error)
+	// ListTaskLogs returns one page of one task's durable run log, newest
+	// first with the stable id tie-breaker, plus the total row count for that
+	// task. Like ReadTask it is not owner-scoped: the capability's log facade
+	// verifies the authenticated principal owns the task before calling it and
+	// never exposes another owner's rows.
+	ListTaskLogs(ctx context.Context, taskID string, query TaskLogQuery) (TaskLogPage, error)
 	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
 	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error)
 	// Durable terminal-result delivery: a terminal write enqueues the task in

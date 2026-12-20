@@ -7,9 +7,13 @@ export type {
   TaskErrorCode,
   TaskExecutionDTO,
   TaskHandleDTO,
+  TaskLogEntryDTO,
+  TaskLogPageDTO,
+  TaskLogQueryDTO,
   TaskListPageDTO,
   TaskListItemDTO,
   TaskListQueryDTO,
+  TaskProviderQueryDTO,
   TaskResourceDTO,
   TaskRetryAuthorizationDTO,
   TaskSnapshotDTO,
@@ -18,6 +22,8 @@ export type {
 export type {
   TaskCancelPort,
   TaskListReadPort,
+  TaskLogsReadPort,
+  TaskProviderQueryPort,
   TaskRetryGatePort,
   TaskSnapshotReadPort,
 } from './ports'

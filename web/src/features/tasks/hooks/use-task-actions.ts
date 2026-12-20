@@ -14,6 +14,8 @@ export interface TaskActionsApi {
   lastRetry: TaskRetryGateResult | null
   /** 取消请求的最近回执（区分已取消 / 已请求取消）。 */
   lastCancel: TaskCancelResult | null
+  /** 最近一次本地快照上游事实查询结果；null = 尚未查询。 */
+  lastProviderQuery: Record<string, string> | null
   retry: (taskId: string) => Promise<TaskRetryGateResult | null>
   cancel: (taskId: string) => Promise<TaskCancelResult | null>
   recoverMedia: (taskId: string) => Promise<TaskItem | null>
@@ -28,6 +30,7 @@ export interface TaskActionsApi {
  * 每个动作失败都归一化为分类失败（TaskFailure）；成功只记录真实回执：
  * - retry 只保存重试授权结果，不把任务状态改成“重跑成功”，也不在本地改写任务；
  * - cancel 保存 Handle 投影，页面据此区分“已取消”与“已请求取消”；
+ * - queryProvider 保存只读本地快照事实（不向上游发请求、不改任务状态）；
  * - 缺口动作（恢复媒体 / 查询上游 / 导出诊断）由端口诚实拒绝或返回空结果，
  *   这里不造本地假成功回执。
  */
@@ -36,11 +39,13 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
   const [lastError, setLastError] = useState<TaskFailure | null>(null)
   const [lastRetry, setLastRetry] = useState<TaskRetryGateResult | null>(null)
   const [lastCancel, setLastCancel] = useState<TaskCancelResult | null>(null)
+  const [lastProviderQuery, setLastProviderQuery] = useState<Record<string, string> | null>(null)
 
   const clearFeedback = useCallback(() => {
     setLastError(null)
     setLastRetry(null)
     setLastCancel(null)
+    setLastProviderQuery(null)
   }, [])
 
   const retry = useCallback(
@@ -50,6 +55,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastProviderQuery(null)
       try {
         const result = await ports.actions.retry(taskId)
         setLastRetry(result)
@@ -71,6 +77,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastProviderQuery(null)
       try {
         const result = await ports.actions.cancel(taskId)
         setLastCancel(result)
@@ -92,6 +99,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastProviderQuery(null)
       try {
         return await ports.actions.recoverMedia(taskId)
       } catch (reason: unknown) {
@@ -111,8 +119,11 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastProviderQuery(null)
       try {
-        return await ports.actions.queryProvider(taskId)
+        const facts = await ports.actions.queryProvider(taskId)
+        setLastProviderQuery(facts)
+        return facts
       } catch (reason: unknown) {
         setLastError(toTaskFailure(reason))
         return null
@@ -130,6 +141,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
       setLastError(null)
       setLastRetry(null)
       setLastCancel(null)
+      setLastProviderQuery(null)
       try {
         const bundle = await ports.actions.exportDiagnostics(taskId)
         return bundle?.bundleId ?? null
@@ -148,6 +160,7 @@ export function useTaskActions(ports: TasksPorts): TaskActionsApi {
     lastError,
     lastRetry,
     lastCancel,
+    lastProviderQuery,
     retry,
     cancel,
     recoverMedia,
