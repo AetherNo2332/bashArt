@@ -46,7 +46,6 @@ scope.ResizeObserver = StubResizeObserver
 async function renderPage(Page: ComponentType) {
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
-  const { MemoryRouter } = await import('react-router-dom')
   const { initI18n } = await import('@/i18n')
   await initI18n()
 
@@ -55,7 +54,7 @@ async function renderPage(Page: ComponentType) {
   const root = createRoot(host as unknown as HTMLDivElement)
 
   await act(async () => {
-    root.render(createElement(MemoryRouter, null, createElement(Page)))
+    root.render(createElement(Page))
   })
   return host
 }
@@ -105,7 +104,7 @@ describe('creation 页面外壳（未接入回退）', () => {
     expect(host.querySelector('[data-hero-model]')).not.toBeNull()
     expect(host.textContent).toContain('图像模型')
     expect(host.textContent).not.toContain(zh['creation.mode.agent'])
-    expect(host.querySelector('[data-suggestions-refresh]')).toBeNull()
+    expect(host.querySelector('[data-suggestions-refresh]')).not.toBeNull()
     host.remove()
   })
 
@@ -283,7 +282,6 @@ describe('creation 游客起草发送门禁', () => {
   test('两处发送按钮 disabled 只由草稿决定：非空草稿 + 端口不可用仍可点', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
-    const { MemoryRouter } = await import('react-router-dom')
     const { initI18n } = await import('@/i18n')
     const { HomePage } = await import('./home-page')
     const { CreatePage } = await import('./create-page')
@@ -296,7 +294,7 @@ describe('creation 游客起草发送门禁', () => {
       const root = createRoot(host as unknown as HTMLDivElement)
       try {
         await act(async () => {
-          root.render(createElement(MemoryRouter, null, createElement(Page)))
+          root.render(createElement(Page))
         })
         const textarea = host.querySelector('textarea') as HTMLTextAreaElement | null
         expect(textarea).not.toBeNull()

@@ -29,3 +29,25 @@ export function filterTemplates(
     return haystack.includes(normalized)
   })
 }
+
+/**
+ * 每日轮换提示词：按 dayKey 做确定性起点偏移，隔夜回前台重排；不依赖当前时间，
+ * 便于窄测。pool 为消息层提供的候选文案，本函数只负责取前 count 条。
+ */
+export function rotateSuggestions(
+  pool: readonly string[],
+  dayKey: string,
+  count: number,
+  offset = 0,
+): string[] {
+  if (pool.length === 0) return []
+  let hash = 0
+  for (const char of dayKey) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
+  const start = (((hash % pool.length) + offset) % pool.length + pool.length) % pool.length
+  const out: string[] = []
+  for (let i = 0; i < Math.min(count, pool.length); i += 1) {
+    const item = pool[(start + i) % pool.length]
+    if (item !== undefined) out.push(item)
+  }
+  return out
+}

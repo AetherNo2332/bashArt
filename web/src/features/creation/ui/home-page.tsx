@@ -19,7 +19,6 @@ export function HomePage({
   canvasLibrary,
   onOpenCanvas,
   onBrowseCanvases,
-  greetingName,
 }: {
   ports?: CreationPorts
   onRequireAuth?: () => boolean | Promise<boolean>
@@ -27,7 +26,6 @@ export function HomePage({
   canvasLibrary?: CanvasLibraryPorts
   onOpenCanvas?: (canvasId: string) => void
   onBrowseCanvases?: () => void
-  greetingName?: string
 }) {
   const resolved = ports ?? createUnavailableCreationPorts()
   const session = useCreationSession(resolved, onRequireAuth)
@@ -36,7 +34,7 @@ export function HomePage({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex-1 overflow-y-auto">
-        <LandingHero ports={resolved} session={session} composer={composer} greetingName={greetingName} />
+        <LandingHero ports={resolved} session={session} composer={composer} />
         <RecentCanvases
           ports={canvasLibrary}
           onOpenCanvas={onOpenCanvas}
