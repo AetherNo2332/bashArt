@@ -5,7 +5,8 @@
  * - 后端 api DTO **当前无 json tag**，`encoding/json` 按 Go 字段名序列化（PascalCase，
  *   如 `UsedBytes` / `ID` / `UserID`）；时间字段为 RFC3339 字符串；
  * - 响应外层包装键为 snake_case（`quota` / `reservation` / `session` / `resource` /
- *   `result` / `descriptor` / `folder` / `asset` / `version` / `representation` / `probe`）；
+ *   `result` / `descriptor` / `folder` / `asset` / `version` / `representation` / `probe` /
+ *   `scope`）；分页列表响应直接是 `{items,total,page,page_size}`，不再额外包一层。
  * - 错误体为 `{"code":"assets.xxx","message":"..."}`；
  * - 会话由 HttpOnly session cookie 维持，前端调用必须带 `credentials: 'include'`。
  *
@@ -54,6 +55,14 @@ export interface AssetsResource {
   NeedsTranscode: boolean
   ProbedAt: string
   ProbeError: string
+  /**
+   * PR#40 回收站字段（后端 `Resource.TrashedAt / DeletionPending / DeletionError`）。
+   * 零值时间为 `0001-01-01T00:00:00Z`；`DeletionPending` 表示失败的硬删除 outbox
+   * 仍持有该行，`DeletionError` 是最近一次失败原因。
+   */
+  TrashedAt: string
+  DeletionPending: boolean
+  DeletionError: string
 }
 
 /** 上传预留（后端 `Reservation`）。 */
@@ -81,11 +90,48 @@ export interface AssetsChunkState {
   ExpiresAt: string
 }
 
+/** 一次批量生命周期调用里单个资源的分类结果（后端 `ResourceOutcome`）。 */
+export interface AssetsResourceOutcome {
+  ResourceID: string
+  /** `deleted` / `trashed` / `restored` / `failed` / `referenced` / `not_found`。 */
+  Outcome: string
+  /** 稳定机器可读原因：`referenced` / `not_found` / `delete_failed` / `delete_commit_failed` /
+   *  `deletion_pending` / `already_trashed` / `already_active`；普通成功为空串。 */
+  Reason: string
+}
+
 /** 删除仲裁结果（后端 `DeleteResult`）。 */
 export interface AssetsDeleteResult {
   Deleted: string[]
   Failed: string[]
   Referenced: string[]
+  /** 缺失或不属于调用方的 ID（不确认存在性）。 */
+  NotFound: string[]
+  /** 按请求顺序逐 ID 分类。 */
+  Outcomes: AssetsResourceOutcome[]
+}
+
+/** 移入回收站的分类结果（后端 `TrashResult`）。 */
+export interface AssetsTrashResult {
+  Trashed: string[]
+  Failed: string[]
+  Referenced: string[]
+  NotFound: string[]
+  Outcomes: AssetsResourceOutcome[]
+}
+
+/** 还原的分类结果（后端 `RestoreResult`）。 */
+export interface AssetsRestoreResult {
+  Restored: string[]
+  Failed: string[]
+  NotFound: string[]
+  Outcomes: AssetsResourceOutcome[]
+}
+
+/** 资源归属作用域（后端 `ResourceScope`）；由调用域决定语义，assets 只校验 token 形状。 */
+export interface AssetsResourceScope {
+  Type: string
+  ID: string
 }
 
 /** 签出的稳定读 URL（后端 `ResolvedURL`）。 */
@@ -142,32 +188,105 @@ export interface AssetsAssetFolder {
   CreatedAt: string
 }
 
+/** 一页资源（后端 `AdminResourcePage`；调用方 `GET /assets/resources|/assets/trash` 与
+ *  管理面 `GET /assets/admin/resources` 共用同一分页形状）。 */
+export interface AssetsResourcePage {
+  items: AssetsResource[]
+  total: number
+  page: number
+  page_size: number
+}
+
+/** 一页目录文件夹（后端 `AssetFolderPage`）。 */
+export interface AssetsFolderPage {
+  items: AssetsAssetFolder[]
+  total: number
+  page: number
+  page_size: number
+}
+
+// ---------------------------------------------------------------------------
+// 列表查询（snake_case，与后端 handler 的 query 解析逐项对齐）
+// ---------------------------------------------------------------------------
+
+/**
+ * 资源列表排序白名单：以后端 store `resourceOrderSQL` 实际接受的值集合为准
+ * （`created_at_*` / `stored_bytes_*`）。`SortNameAsc/Desc` 只被文件夹排序接受，
+ * 资源列表传 name 排序会被后端判 invalid_input，故不列入。
+ */
+export const ASSETS_RESOURCE_SORTS = [
+  'created_at_desc',
+  'created_at_asc',
+  'stored_bytes_desc',
+  'stored_bytes_asc',
+] as const
+export type AssetsResourceSort = (typeof ASSETS_RESOURCE_SORTS)[number]
+
+/** 资源列表状态（后端 `ResourceState*`；`all` 仅作为 query 的 state 值）。 */
+export const ASSETS_RESOURCE_STATES = ['active', 'trashed', 'all'] as const
+export type AssetsResourceState = (typeof ASSETS_RESOURCE_STATES)[number]
+
+/** 文件夹列表排序白名单（后端 `AssetFolderFilter.Sort`）。 */
+export const ASSETS_FOLDER_SORTS = ['created_at_desc', 'created_at_asc', 'name_asc', 'name_desc'] as const
+export type AssetsFolderSort = (typeof ASSETS_FOLDER_SORTS)[number]
+
+/**
+ * 调用方资源列表查询（`GET /assets/resources`、`GET /assets/trash`）。
+ * 后端只接受这些 query 名；`state` / `trashed` 同时给出时后端按（冲突则 400）处理。
+ * `scopes` 仅管理面过滤类型使用；这里保留给共享的编码器，调用方路由不接受它。
+ */
+export interface AssetsResourceFilter {
+  keyword?: string
+  kind?: string
+  location?: string
+  /** `"" | "active" | "trashed" | "all"`；`/assets/trash` 由后端强制 trashed。 */
+  state?: AssetsResourceState | ''
+  trashed?: boolean
+  /** 等价于 Scope{Type:"project",ID}；可与其他 scope 条件同时给（AND）。 */
+  project_id?: string
+  canvas_id?: string
+  scope_type?: string
+  scope_id?: string
+  sort?: AssetsResourceSort
+  page?: number
+  page_size?: number
+}
+
+/** 目录文件夹分页查询（`GET /assets/catalog/folders`）。 */
+export interface AssetsFolderFilter {
+  /** 非空时只列该文件夹直接子级；不能与 `root=true` 同时给（后端 400）。 */
+  parent_id?: string
+  /** 仅顶层文件夹；`true`/`false` 编码为 query 布尔。 */
+  root?: boolean
+  keyword?: string
+  sort?: AssetsFolderSort
+  page?: number
+  page_size?: number
+}
+
 // ---------------------------------------------------------------------------
 // 管理面 DTO（§3.3：`/assets/admin/resources` 端点；PascalCase wire）
 // ---------------------------------------------------------------------------
 
-/** `GET /assets/admin/resources` 查询参数（snake_case，缺省由后端兜底）。 */
-export interface AdminResourceFilter {
+/**
+ * `GET /assets/admin/resources` 查询参数（snake_case，缺省由后端兜底）。
+ * 在调用方过滤字段上增加 `user_id`（管理面可省略以跨用户）。
+ *
+ * `scopes` 是 `project_id` / `canvas_id` / `scope_type+scope_id` 的结构化写法：
+ * 后端 query 只解析这三个槽位，因此适配器最多编码 project / canvas 各一个 + 一个
+ * 任意类型 scope；无法表示的组合会在客户端抛 `invalid`（不静默丢过滤条件）。
+ */
+export interface AdminResourceFilter extends AssetsResourceFilter {
   user_id?: string
-  /** 匹配资源 ID 或对象 key 子串。 */
-  keyword?: string
-  kind?: string
-  /** `"local" | "object_storage" | ""`。 */
-  location?: string
-  page?: number
-  page_size?: number
+  /** 结构化 ownership 过滤；与直接 scope 字段冲突时抛分类化 invalid。 */
+  scopes?: AssetsResourceScope[]
 }
 
 /** 一条管理面资源行；复用后端 `Resource` 形状（见上方 `AssetsResource`）。 */
 export type AdminResource = AssetsResource
 
-/** `GET /assets/admin/resources` 分页响应。 */
-export interface AdminResourcePage {
-  items: AdminResource[]
-  total: number
-  page: number
-  page_size: number
-}
+/** `GET /assets/admin/resources` 分页响应（与调用方资源页同形状）。 */
+export type AdminResourcePage = AssetsResourcePage
 
 /** 按 kind / location 聚合的一条统计（后端 `AdminResourceStat`）。 */
 export interface AdminResourceStat {
@@ -197,7 +316,14 @@ export interface AdminStorageProbe {
   TestedAt: string
   Digest: string
   Bytes: number
+  /** 机器可读结论：`ok` 或 `read_back_mismatch`（见 `ASSETS_STORAGE_PROBE_*`）。 */
+  Reason: string
 }
+
+/** `StorageProbeResult.Reason` 的成功值。 */
+export const ASSETS_STORAGE_PROBE_OK = 'ok'
+/** `StorageProbeResult.Reason` 的读回不一致值。 */
+export const ASSETS_STORAGE_PROBE_READ_BACK_MISMATCH = 'read_back_mismatch'
 
 /** 媒体探测结论（后端 `ProbeInfo`）。 */
 export interface AssetsProbeInfo {
@@ -258,6 +384,17 @@ export interface AddVersionRequest {
 export interface AddRepresentationRequest {
   kind: string
   resource_id: string
+}
+
+/** 批量生命周期请求体（trash / restore / purge / admin delete 共用）。 */
+export interface ResourceIDsRequest {
+  resource_ids: string[]
+}
+
+/** `POST /assets/resources/{id}/scopes` 绑定请求体（`DELETE` 用同名 query 参数）。 */
+export interface BindResourceScopeRequest {
+  scope_type: string
+  scope_id: string
 }
 
 // ---------------------------------------------------------------------------
