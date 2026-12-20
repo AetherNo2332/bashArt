@@ -142,7 +142,6 @@ function fromWire(wire: PolicySettingWire): PolicySetting {
 /** 公开外观 wire（snake_case，后端 `PublicAppearance`）。 */
 interface AppearanceWire {
   brand_name?: string
-  brand_slug?: string
   login_title?: string
   login_description?: string
   logo_light?: string
@@ -162,7 +161,6 @@ interface AppearanceWire {
 /** 安全空外观：失败 / 缺行时的 fail-closed 投影，不伪造品牌。 */
 const EMPTY_APPEARANCE: PublicAppearance = {
   brandName: '',
-  brandSlug: '',
   loginTitle: '',
   loginDescription: '',
   logoLight: '',
@@ -205,7 +203,6 @@ function boolFlag(value: unknown): boolean {
 function appearanceFromWire(wire: AppearanceWire): PublicAppearance {
   return {
     brandName: wire.brand_name ?? '',
-    brandSlug: wire.brand_slug ?? '',
     loginTitle: wire.login_title ?? '',
     loginDescription: wire.login_description ?? '',
     logoLight: wire.logo_light ?? '',

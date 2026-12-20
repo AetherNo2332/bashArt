@@ -23,7 +23,6 @@ interface PublicSettingsState {
 /** 安全空外观：失败 / 缺行 / 未挂 provider 时的 fail-closed 投影。 */
 const EMPTY_APPEARANCE: PublicAppearance = {
   brandName: '',
-  brandSlug: '',
   loginTitle: '',
   loginDescription: '',
   logoLight: '',
@@ -87,16 +86,23 @@ async function defaultLoader(): Promise<{ appearance: PublicAppearance; features
 /** 把站点外观写进浏览器标签页标题 / 描述 / 关键词；空字段不覆盖 HTML 默认值。 */
 function applyDocumentMeta(appearance: PublicAppearance): void {
   if (typeof document === 'undefined') return
-  const title = appearance.seoTitle || appearance.brandName
+  // 标题优先 SEO 标题；仅 seoTitle 为空时回退 brandName，二者皆空保留 HTML 默认 title。
+  const title = appearance.seoTitle.trim() || appearance.brandName.trim()
   if (title) document.title = title
 
-  const setMeta = (selector: string, content: string) => {
-    if (!content) return
-    const node = document.head.querySelector<HTMLMetaElement>(selector)
-    if (node) node.content = content
+  const setMeta = (name: string, content: string) => {
+    const value = content.trim()
+    if (!value) return
+    let node = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)
+    if (!node) {
+      node = document.createElement('meta')
+      node.setAttribute('name', name)
+      document.head.appendChild(node)
+    }
+    node.content = value
   }
-  setMeta('meta[name="description"]', appearance.seoDescription)
-  setMeta('meta[name="keywords"]', appearance.seoKeywords)
+  setMeta('description', appearance.seoDescription)
+  setMeta('keywords', appearance.seoKeywords)
 }
 
 export function PublicSettingsProvider({

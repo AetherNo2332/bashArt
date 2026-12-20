@@ -41,7 +41,13 @@ export function HomePage({
           onBrowseCanvases={onBrowseCanvases}
         />
       </div>
-      <HomeFooter copyright={appearance?.footerCopyright} purchaseLink={appearance?.purchaseLink} />
+      <HomeFooter
+        brandName={appearance?.brandName}
+        copyright={appearance?.footerCopyright}
+        purchaseLink={appearance?.purchaseLink}
+        icpEnabled={appearance?.icpEnabled}
+        icpNumber={appearance?.icpNumber}
+      />
     </div>
   )
 }

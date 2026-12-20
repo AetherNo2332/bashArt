@@ -101,4 +101,18 @@ describe('MediaVideo 加载属性', () => {
     expect(video?.getAttribute('preload')).not.toBe('auto')
     await view.cleanup()
   })
+
+  test('显式 autoPlay=true 才透传 autoplay 属性（默认仍关闭）', async () => {
+    const { MediaVideo } = await import('./media-video')
+    const { createElement } = await import('react')
+    const off = await render(createElement(MediaVideo, { src: '/clip.mp4' }))
+    expect(off.container.querySelector('video')?.hasAttribute('autoplay')).toBe(false)
+    await off.cleanup()
+
+    const on = await render(createElement(MediaVideo, { src: '/clip.mp4', autoPlay: true }))
+    const video = on.container.querySelector('video')
+    expect(video?.hasAttribute('autoplay')).toBe(true)
+    expect(video?.getAttribute('preload')).toBe('none')
+    await on.cleanup()
+  })
 })

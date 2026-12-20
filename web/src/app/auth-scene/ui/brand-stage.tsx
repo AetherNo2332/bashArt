@@ -32,6 +32,7 @@ export function BrandStage({ variant, videoSrc, posterSrc, title, description }:
   const heading = title?.trim() || appearance.loginTitle || t('auth.brand.title')
   const copy = description?.trim() || appearance.loginDescription || t('auth.brand.description')
   const hasVideo = Boolean(mediaVideo)
+  const autoplay = appearance.loginAutoplay === true
 
   return (
     <section
@@ -43,7 +44,12 @@ export function BrandStage({ variant, videoSrc, posterSrc, title, description }:
     >
       <div className="relative flex min-h-40 items-center justify-center rounded-lg border border-line bg-sunken">
         {hasVideo ? (
-          <MediaVideo src={mediaVideo} poster={mediaPoster} className="h-full w-full object-cover" />
+          <MediaVideo
+            src={mediaVideo}
+            poster={mediaPoster}
+            autoPlay={autoplay}
+            className="h-full w-full object-cover"
+          />
         ) : mediaPoster ? (
           <MediaImage
             priority={variant === 'scene' ? 'hero' : 'lazy'}

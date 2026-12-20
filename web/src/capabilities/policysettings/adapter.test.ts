@@ -146,7 +146,6 @@ describe('capabilities/policysettings adapter', () => {
 
     await expect(adapter.getPublicAppearance()).resolves.toEqual({
       brandName: 'Demo',
-      brandSlug: '',
       loginTitle: '欢迎登录',
       loginDescription: '演示站点',
       logoLight: '',

@@ -553,8 +553,6 @@ export const MESSAGE_KEYS = [
   'admin.field.billingMode.placeholder',
   'admin.field.brandName',
   'admin.field.brandName.placeholder',
-  'admin.field.brandSlug',
-  'admin.field.brandSlug.placeholder',
   'admin.field.bucket',
   'admin.field.bucket.placeholder',
   'admin.field.cacheEnabled',

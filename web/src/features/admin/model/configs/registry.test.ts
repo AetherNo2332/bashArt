@@ -191,6 +191,27 @@ describe('admin 配置对象注册表', () => {
     expect(fields.some((item) => item.policyKey === 'require_verification_on_register')).toBe(false)
   })
 
+  test('appearance 表单不保留零消费的 brandSlug 死字段，其余已消费字段仍在', () => {
+    const appearance = configById('appearance')
+    const keys = (appearance?.fields ?? []).map((field) => field.key)
+    expect(keys).not.toContain('brandSlug')
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        'brandName',
+        'logoLight',
+        'logoDark',
+        'loginVideo',
+        'loginPoster',
+        'loginAutoplay',
+        'seoTitle',
+        'seoDescription',
+        'seoKeywords',
+        'icpEnabled',
+        'icpNumber',
+      ]),
+    )
+  })
+
   test('payment-reconciliations 配置对象：C 组 / list / 对账读端口 / 列声明', () => {
     const config = configById('payment-reconciliations')
     expect(config).toBeDefined()

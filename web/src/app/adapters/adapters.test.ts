@@ -721,6 +721,97 @@ describe('identity → account 端口翻译', () => {
     expect(await ports.getFeatureFlags()).toEqual(await fallback.getFeatureFlags())
     expect(await ports.getPreferences()).toBeNull()
   })
+
+  test('getFeatureFlags：configured=false 时 fail-closed 全关闭；仅 configured=true 才投影开关', async () => {
+    const identity = {
+      getProfile: async () => {
+        throw new Error('unused')
+      },
+      getAvatar: async () => {
+        throw new Error('unused')
+      },
+      updateAvatar: async () => {
+        throw new Error('unused')
+      },
+      requestCode: async () => {
+        throw new Error('unused')
+      },
+      changePassword: async () => {
+        throw new Error('unused')
+      },
+      changeEmail: async () => {
+        throw new Error('unused')
+      },
+      begin: async () => {
+        throw new Error('unused')
+      },
+    }
+    const billing = {
+      account: async () => {
+        throw new Error('unused')
+      },
+      ledger: async () => {
+        throw new Error('unused')
+      },
+    }
+    const policy = (configured: boolean, overrides: Record<string, boolean>) => ({
+      async getFeatures() {
+        return {
+          configured,
+          features: {
+            welcomeEnabled: false,
+            creditsEnabled: false,
+            customChannelsEnabled: false,
+            frontendModelsEnabled: false,
+            taskCenterEnabled: false,
+            pluginCenterEnabled: false,
+            systemPluginsVisibleToUsers: false,
+            inspirationSourcesVisible: false,
+            timelineTranscriptionEnabled: false,
+            shortDramaEnabled: false,
+            imageWorkbenchEnabled: false,
+            videoWorkbenchEnabled: false,
+            ecommerceEnabled: false,
+            ecommerceVideoEnabled: false,
+            ...overrides,
+          },
+        }
+      },
+    })
+    const enabledOverrides = {
+      creditsEnabled: true,
+      customChannelsEnabled: true,
+      frontendModelsEnabled: true,
+    }
+
+    const unconfigured = createAccountCapabilityPorts(
+      identity,
+      billing,
+      policy(false, enabledOverrides),
+      createUnavailableAccountPorts(),
+    )
+    expect(await unconfigured.getFeatureFlags()).toEqual({
+      creditsEnabled: false,
+      customChannelsEnabled: false,
+      frontendModelsEnabled: false,
+      runningHubEnabled: false,
+      arkAssetsEnabled: false,
+    })
+
+    const configured = createAccountCapabilityPorts(
+      identity,
+      billing,
+      policy(true, enabledOverrides),
+      createUnavailableAccountPorts(),
+    )
+    expect(await configured.getFeatureFlags()).toEqual({
+      creditsEnabled: true,
+      customChannelsEnabled: true,
+      frontendModelsEnabled: true,
+      runningHubEnabled: false,
+      arkAssetsEnabled: false,
+    })
+  })
 })
 
 describe('policysettings / assets → admin 域端口翻译', () => {

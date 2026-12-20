@@ -43,7 +43,6 @@ export interface PolicySettingStored {
  */
 export interface PublicAppearance {
   brandName: string
-  brandSlug: string
   loginTitle: string
   loginDescription: string
   logoLight: string
