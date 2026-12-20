@@ -106,15 +106,31 @@ type IdentityDeps struct {
 	Outbound *outbound.Client
 }
 
-// MailDeps is the process mail transport handed to capability/mail. Sender is
-// optional: nil means SMTP is not configured and the mail capability keeps its
-// fail-closed 503 path without writing a delivery-log row. ConfigKey is the
-// 32-byte credential key the mail store uses to seal the persisted SMTP
-// password at rest; nil is allowed for wiring tests that never store a
-// credential, and every credential operation then fails closed.
+// MailBootstrapConfig is the optional env-provided SMTP default. When present
+// and no persisted mail_config row exists yet, wireMail seeds the row once;
+// later admin saves own the configuration and the env block is never consulted
+// again. From is the ready-to-validate From address (the BASHART_SMTP_FROM
+// value); Encryption is "starttls" so an env-seeded relay never silently sends
+// credentials in cleartext.
+type MailBootstrapConfig struct {
+	Host     string
+	Port     int
+	Username string
+	Password string
+	From     string
+}
+
+// MailDeps is the process mail configuration handed to capability/mail.
+// SenderFactory builds the outbound transport from the persisted mail_config
+// row on every delivery attempt; nil means no transport is wired and delivery
+// fails closed without a delivery-log row. ConfigKey is the 32-byte credential
+// key the mail store uses to seal the persisted SMTP password at rest; nil is
+// allowed for wiring tests that never store a credential, and every credential
+// operation then fails closed. Bootstrap optionally seeds the first row.
 type MailDeps struct {
-	Sender    mailapi.Sender
-	ConfigKey []byte
+	SenderFactory mailapi.SenderFactory
+	ConfigKey     []byte
+	Bootstrap     *MailBootstrapConfig
 }
 
 // Slice1Deps is what the process shell hands to the composition root: already
@@ -422,9 +438,9 @@ func wireMail(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID fun
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.store", "mail store wiring failed", err)
 	}
 	module, err := mail.New(mailapi.Deps{
-		Store:  store,
-		Lease:  mailLease{kv: deps.KV},
-		Sender: deps.Mail.Sender,
+		Store:         store,
+		Lease:         mailLease{kv: deps.KV},
+		SenderFactory: deps.Mail.SenderFactory,
 		Whitelist: func(ctx context.Context) ([]string, error) {
 			return policy.List(ctx, policysettingsapi.KeyEmailDomainWhitelist)
 		},
@@ -434,11 +450,45 @@ func wireMail(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID fun
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail", "mail module wiring failed", err)
 	}
+	if err := seedMailBootstrap(store, module, deps.Mail.Bootstrap); err != nil {
+		return nil, nil, err
+	}
 	handler, err := mailsurface.New(mailsurface.Deps{Ports: module, Authorize: authorize})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.http", "mail http surface wiring failed", err)
 	}
 	return module, handler, nil
+}
+
+// seedMailBootstrap writes the env-provided SMTP default into mail_config only
+// when no row exists yet. It runs through the capability's own admin-config
+// write so validation, revision=1 and password sealing are the same path the
+// admin panel uses. A read or write failure stops wiring; an existing row is
+// left untouched (the admin-managed config is the source of truth).
+func seedMailBootstrap(store mailapi.Store, module *mail.Module, bootstrap *MailBootstrapConfig) error {
+	if bootstrap == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, ok, err := store.GetConfig(ctx); err != nil {
+		return errclass.Wrap(errclass.ClassInternal, "assembly.mail.bootstrap", "mail bootstrap config read failed", err)
+	} else if ok {
+		return nil
+	}
+	_, err := module.UpdateAdminConfig(ctx, "env-bootstrap", mailapi.AdminConfigRequest{
+		Enabled:    true,
+		Host:       bootstrap.Host,
+		Port:       bootstrap.Port,
+		Username:   bootstrap.Username,
+		Password:   bootstrap.Password,
+		Encryption: "starttls",
+		FromEmail:  bootstrap.From,
+	})
+	if err != nil {
+		return errclass.Wrap(errclass.ClassInternal, "assembly.mail.bootstrap", "mail bootstrap config seed failed", err)
+	}
+	return nil
 }
 
 // wireIdentity adapts the identity store, the shared KV, the mail capability

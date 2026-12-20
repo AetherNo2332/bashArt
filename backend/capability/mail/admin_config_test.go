@@ -12,6 +12,10 @@ import (
 func newAdminConfigModule(t *testing.T) (*Module, *contracttest.Fixture) {
 	t.Helper()
 	fixture := contracttest.NewFixture()
+	// Start from the unsaved state: the shared delivery fixture seeds an enabled
+	// config so delivery tests can send without first saving one.
+	fixture.Store.HasConfig = false
+	fixture.Store.Config = api.ConfigRow{}
 	module, err := New(fixture.Deps())
 	if err != nil {
 		t.Fatalf("new: %v", err)

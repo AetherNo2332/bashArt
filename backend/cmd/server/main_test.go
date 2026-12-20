@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"bashart/backend/cmd/server/infra"
+	mailmodel "bashart/backend/foundation/mail"
 	"bashart/backend/migrations"
 )
 
@@ -234,22 +235,22 @@ func TestRun_MemoryRedisDriverReachesListenerWithoutAddr(t *testing.T) {
 	verifyMigratedSchema(t, ctx, db)
 }
 
-// newMailSender is the adapter between process configuration and
-// capability/mail's Sender port: unset means nil (mail keeps its 503 path),
-// complete means a real transport, partial is an error.
-func TestNewMailSender_WiresOnlyACompleteSMTPConfig(t *testing.T) {
-	sender, err := newMailSender(infra.SMTPConfig{})
-	if err != nil || sender != nil {
-		t.Fatalf("empty SMTP config = (sender nil=%t, err=%v), want (nil, nil)", sender == nil, err)
+// The SMTP factory builds a transport from the persisted mail_config shape;
+// the capability only calls it after enabling the row, so an incomplete block
+// must be an error rather than a nil sender.
+func TestNewSMTPSender_FailsClosedOnIncompleteTransport(t *testing.T) {
+	if _, err := infra.NewSMTPSender(mailmodel.TransportConfig{}); !errors.Is(err, infra.ErrInvalidConfig) {
+		t.Fatalf("empty transport config error = %v, want ErrInvalidConfig", err)
 	}
-	sender, err = newMailSender(infra.SMTPConfig{
+	if _, err := infra.NewSMTPSender(mailmodel.TransportConfig{Host: "smtp.example.com"}); !errors.Is(err, infra.ErrInvalidConfig) {
+		t.Fatalf("partial transport config error = %v, want ErrInvalidConfig", err)
+	}
+	sender, err := infra.NewSMTPSender(mailmodel.TransportConfig{
 		Host: "smtp.example.com", Port: 587, From: "noreply@example.com",
+		Encryption: "starttls",
 	})
 	if err != nil || sender == nil {
-		t.Fatalf("complete SMTP config = (sender nil=%t, err=%v), want a sender", sender == nil, err)
-	}
-	if _, err := newMailSender(infra.SMTPConfig{Host: "smtp.example.com"}); !errors.Is(err, infra.ErrInvalidConfig) {
-		t.Fatalf("partial SMTP config error = %v, want ErrInvalidConfig", err)
+		t.Fatalf("complete transport config = (sender nil=%t, err=%v), want a sender", sender == nil, err)
 	}
 }
 
@@ -277,9 +278,10 @@ func TestRun_PartialSMTPConfigFailsBeforeWiring(t *testing.T) {
 	}
 }
 
-// A complete SMTP block is only constructed at startup; nothing dials the server
-// until identity actually delivers a code. The invalid listen address still
-// fails after the whole graph is built.
+// A complete env SMTP block is a bootstrap default: startup seeds the persisted
+// mail_config row (sealed password, STARTTLS required) once, then the runtime
+// reads that row. Nothing dials the SMTP server at startup; the invalid listen
+// address still fails after the whole graph is built.
 func TestRun_ConfiguredSMTPIsBuiltWithoutDialingAtStartup(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "smtp-configured.db")
@@ -287,11 +289,34 @@ func TestRun_ConfiguredSMTPIsBuiltWithoutDialingAtStartup(t *testing.T) {
 	env["BASHART_SMTP_HOST"] = "127.0.0.1"
 	env["BASHART_SMTP_PORT"] = "2525"
 	env["BASHART_SMTP_FROM"] = "noreply@example.com"
+	env["BASHART_SMTP_USERNAME"] = "mailer"
+	env["BASHART_SMTP_PASSWORD"] = "env-smtp-secret"
 	applyServerEnv(t, env)
 
 	err := run()
 	if err == nil || !strings.Contains(err.Error(), "listen:") {
 		t.Fatalf("run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("open seeded sqlite: %v", err)
+	}
+	defer db.Close()
+	var enabled, port, revision int
+	var host, username, password, encryption, fromEmail string
+	if err := db.QueryRow(`SELECT enabled, host, port, username, password, encryption, from_email, revision
+		FROM mail_config WHERE id = 'single'`).
+		Scan(&enabled, &host, &port, &username, &password, &encryption, &fromEmail, &revision); err != nil {
+		t.Fatalf("read bootstrapped mail_config: %v", err)
+	}
+	if enabled != 1 || host != "127.0.0.1" || port != 2525 || username != "mailer" ||
+		encryption != "starttls" || fromEmail != "noreply@example.com" || revision != 1 {
+		t.Fatalf("bootstrapped mail_config = enabled:%d host:%q port:%d user:%q encryption:%q from:%q revision:%d",
+			enabled, host, port, username, encryption, fromEmail, revision)
+	}
+	if password == "env-smtp-secret" || !strings.HasPrefix(password, "enc:v1:") {
+		t.Fatalf("bootstrapped password is not sealed at rest: %q", password)
 	}
 }
 

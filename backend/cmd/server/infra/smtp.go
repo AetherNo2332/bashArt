@@ -3,6 +3,7 @@ package infra
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -12,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	mailmodel "bashart/backend/foundation/mail"
 )
 
 // Environment variable names of the outbound mail transport. They are read only
@@ -29,12 +32,18 @@ const (
 // pair (both empty means an unauthenticated relay). An entirely empty block
 // means "mail is not configured" and disables the transport instead of pretending
 // a code was sent.
+//
+// Encryption selects the wire security: "none" never upgrades, "starttls"
+// requires the server to advertise STARTTLS, "tls" dials implicit TLS, and the
+// empty value keeps the legacy best-effort upgrade when the server advertises
+// STARTTLS (used by env-loaded configs and the existing adapter tests).
 type SMTPConfig struct {
-	Host     string
-	Port     int
-	Username string
-	Password string
-	From     string
+	Host       string
+	Port       int
+	Username   string
+	Password   string
+	From       string
+	Encryption string
 }
 
 // empty reports whether no SMTP setting was supplied at all. Whitespace-only
@@ -80,6 +89,9 @@ func validateSMTPConfig(c SMTPConfig) error {
 	if strings.ContainsAny(username, "\r\n") {
 		return fmt.Errorf("%w: SMTP.Username must not contain line breaks", ErrInvalidConfig)
 	}
+	if _, err := normalizeSMTPEncryption(c.Encryption); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -89,7 +101,26 @@ func normalizedSMTPConfig(c SMTPConfig) SMTPConfig {
 	c.Host = strings.TrimSpace(c.Host)
 	c.Username = strings.TrimSpace(c.Username)
 	c.From = strings.TrimSpace(c.From)
+	encryption, _ := normalizeSMTPEncryption(c.Encryption)
+	c.Encryption = encryption
 	return c
+}
+
+// normalizeSMTPEncryption accepts the explicit transport modes plus the empty
+// legacy best-effort mode. Anything else fails closed at validation time.
+func normalizeSMTPEncryption(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", nil
+	case "none":
+		return "none", nil
+	case "starttls":
+		return "starttls", nil
+	case "tls":
+		return "tls", nil
+	default:
+		return "", fmt.Errorf("%w: SMTP.Encryption must be none, starttls or tls", ErrInvalidConfig)
+	}
 }
 
 // smtpDialTimeout bounds one connection attempt. A caller context with an
@@ -135,6 +166,38 @@ func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 	}, nil
 }
 
+// NewSMTPSender is the capability/mail SenderFactory implementation for the
+// process shell: it builds one SMTPMailer from the persisted mail_config row
+// (host/port/username/password/encryption/from) for a delivery attempt. Unlike
+// NewSMTPMailer, an empty block is an error here: the capability only calls the
+// factory after it verified the persisted row is enabled, so an empty block is
+// a broken configuration and must never turn into a nil sender that sends.
+func NewSMTPSender(cfg mailmodel.TransportConfig) (mailmodel.Sender, error) {
+	smtpCfg := SMTPConfig{
+		Host:       cfg.Host,
+		Port:       cfg.Port,
+		Username:   cfg.Username,
+		Password:   cfg.Password,
+		From:       cfg.From,
+		Encryption: cfg.Encryption,
+	}
+	if smtpCfg.empty() {
+		return nil, fmt.Errorf("%w: SMTP transport is not configured", ErrInvalidConfig)
+	}
+	mailer, err := NewSMTPMailer(smtpCfg)
+	if err != nil {
+		return nil, err
+	}
+	if mailer == nil {
+		return nil, fmt.Errorf("%w: SMTP transport is not configured", ErrInvalidConfig)
+	}
+	return mailer, nil
+}
+
+// Compile-time pin: the process SMTP factory has the exact shape capability/mail
+// declares, without infra importing the capability package.
+var _ mailmodel.SenderFactory = NewSMTPSender
+
 // Send delivers one plain-text message. It dials with the caller's context,
 // honours its deadline (the connection deadline and a cancel hook both follow
 // ctx), upgrades with STARTTLS when the server advertises it, authenticates with
@@ -142,76 +205,109 @@ func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 // No email address or subject is ever allowed to smuggle a header line.
 func (m *SMTPMailer) Send(ctx context.Context, to, subject, body string) error {
 	if m == nil || m.dial == nil {
-		return fmt.Errorf("infra.smtp: mail transport is not configured")
+		return &mailmodel.SendError{
+			Stage: mailmodel.StageSend,
+			Err:   fmt.Errorf("infra.smtp: mail transport is not configured"),
+		}
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("infra.smtp: send: %w", err)
+		return &mailmodel.SendError{Stage: mailmodel.StageConnect, Err: fmt.Errorf("infra.smtp: send: %w", err)}
 	}
 	toAddr, err := parseSMTPAddress("to", to)
 	if err != nil {
-		return err
+		return &mailmodel.SendError{Stage: mailmodel.StageValidate, Err: err}
 	}
 	if strings.ContainsAny(subject, "\r\n") {
-		return fmt.Errorf("infra.smtp: subject must not contain line breaks")
+		return &mailmodel.SendError{
+			Stage: mailmodel.StageValidate,
+			Err:   fmt.Errorf("infra.smtp: subject must not contain line breaks"),
+		}
 	}
 	message := m.message(toAddr, mime.QEncoding.Encode("utf-8", subject), body)
 
 	addr := net.JoinHostPort(m.cfg.Host, strconv.Itoa(m.cfg.Port))
-	conn, err := m.dial(ctx, "tcp", addr)
-	if err != nil {
-		return smtpSendError(ctx, "dial "+addr, err)
+	var conn net.Conn
+	if m.cfg.Encryption == "tls" {
+		raw, dialErr := m.dial(ctx, "tcp", addr)
+		if dialErr != nil {
+			return smtpSendError(ctx, mailmodel.StageConnectTLS, "dial "+addr, dialErr)
+		}
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = raw.SetDeadline(deadline)
+		}
+		stop := context.AfterFunc(ctx, func() { _ = raw.SetDeadline(time.Now()) })
+		defer stop()
+		tlsConn := tls.Client(raw, m.startTLSConfig())
+		if err := tlsConn.HandshakeContext(ctx); err != nil {
+			_ = raw.Close()
+			return smtpSendError(ctx, mailmodel.StageConnectTLS, "TLS handshake", err)
+		}
+		conn = tlsConn
+		defer func() { _ = conn.Close() }()
+	} else {
+		dialed, dialErr := m.dial(ctx, "tcp", addr)
+		if dialErr != nil {
+			return smtpSendError(ctx, mailmodel.StageConnect, "dial "+addr, dialErr)
+		}
+		conn = dialed
+		defer func() { _ = conn.Close() }()
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = conn.SetDeadline(deadline)
+		}
+		// A cancelled context cannot interrupt a blocking read by itself; moving
+		// the connection deadline to now makes the in-flight SMTP exchange return.
+		stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+		defer stop()
 	}
-	defer func() { _ = conn.Close() }()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
-	}
-	// A cancelled context cannot interrupt a blocking read by itself; moving the
-	// connection deadline to now makes the in-flight SMTP exchange return.
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
-	defer stop()
 
 	client, err := smtp.NewClient(conn, m.cfg.Host)
 	if err != nil {
-		return smtpSendError(ctx, "greeting", err)
+		return smtpSendError(ctx, mailmodel.StageGreeting, "greeting", err)
 	}
 	defer func() { _ = client.Close() }()
 
-	if ok, _ := client.Extension("STARTTLS"); ok {
-		if err := client.StartTLS(m.startTLSConfig()); err != nil {
-			return smtpSendError(ctx, "STARTTLS", err)
+	if m.cfg.Encryption != "tls" && m.cfg.Encryption != "none" {
+		if ok, _ := client.Extension("STARTTLS"); ok {
+			if err := client.StartTLS(m.startTLSConfig()); err != nil {
+				return smtpSendError(ctx, mailmodel.StageSTARTTLS, "STARTTLS", err)
+			}
+		} else if m.cfg.Encryption == "starttls" {
+			return smtpSendError(ctx, mailmodel.StageSTARTTLS, "STARTTLS",
+				errors.New("server does not advertise STARTTLS"))
 		}
 	}
 	if m.cfg.Username != "" {
 		if ok, _ := client.Extension("AUTH"); !ok {
-			return fmt.Errorf("infra.smtp: %s does not advertise AUTH", addr)
+			return smtpSendError(ctx, mailmodel.StageAuth, "AUTH",
+				fmt.Errorf("%s does not advertise AUTH", addr))
 		}
 		auth := smtp.PlainAuth("", m.cfg.Username, m.cfg.Password, m.cfg.Host)
 		if err := client.Auth(auth); err != nil {
-			return smtpSendError(ctx, "AUTH", err)
+			return smtpSendError(ctx, mailmodel.StageAuth, "AUTH", err)
 		}
 	}
 	if err := client.Mail(m.from); err != nil {
-		return smtpSendError(ctx, "MAIL FROM", err)
+		return smtpSendError(ctx, mailmodel.StageMailFrom, "MAIL FROM", err)
 	}
 	if err := client.Rcpt(toAddr); err != nil {
-		return smtpSendError(ctx, "RCPT TO", err)
+		return smtpSendError(ctx, mailmodel.StageRcptTo, "RCPT TO", err)
 	}
 	writer, err := client.Data()
 	if err != nil {
-		return smtpSendError(ctx, "DATA", err)
+		return smtpSendError(ctx, mailmodel.StageData, "DATA", err)
 	}
 	if _, err := io.WriteString(writer, message); err != nil {
 		_ = writer.Close()
-		return smtpSendError(ctx, "write message", err)
+		return smtpSendError(ctx, mailmodel.StageWriteBody, "write message", err)
 	}
 	if err := writer.Close(); err != nil {
-		return smtpSendError(ctx, "finish message", err)
+		return smtpSendError(ctx, mailmodel.StageFinishData, "finish message", err)
 	}
 	if err := client.Quit(); err != nil {
-		return smtpSendError(ctx, "QUIT", err)
+		return smtpSendError(ctx, mailmodel.StageQuit, "QUIT", err)
 	}
 	return nil
 }
@@ -260,21 +356,25 @@ func parseSMTPAddress(field, raw string) (string, error) {
 	return parsed.Address, nil
 }
 
-// smtpSendError classifies a failure. When the caller's context ended, the
-// context error is the cause worth preserving: errors.Is(err,
-// context.DeadlineExceeded) / context.Canceled keeps working for the caller even
-// though the connection deadline is what unblocked the read. The connection
-// deadline and the context timer can race by a few microseconds at the same
-// instant, so a timeout observed at or after the context deadline is reported
-// as context.DeadlineExceeded even if ctx.Err() has not been stamped yet.
-func smtpSendError(ctx context.Context, stage string, err error) error {
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return fmt.Errorf("infra.smtp: %s: %w", stage, ctxErr)
+// smtpSendError classifies a failure and tags it with the canonical delivery
+// stage the exchange reached. When the caller's context ended, the context error
+// is the cause worth preserving: errors.Is(err, context.DeadlineExceeded) /
+// context.Canceled keeps working for the caller even though the connection
+// deadline is what unblocked the read. The connection deadline and the context
+// timer can race by a few microseconds at the same instant, so a timeout
+// observed at or after the context deadline is reported as
+// context.DeadlineExceeded even if ctx.Err() has not been stamped yet.
+func smtpSendError(ctx context.Context, stage, label string, err error) error {
+	var wrapped error
+	switch {
+	case ctx.Err() != nil:
+		wrapped = fmt.Errorf("infra.smtp: %s: %w", label, ctx.Err())
+	case func() bool { deadline, ok := ctx.Deadline(); return ok && !time.Now().Before(deadline) }():
+		wrapped = fmt.Errorf("infra.smtp: %s: %w", label, context.DeadlineExceeded)
+	default:
+		wrapped = fmt.Errorf("infra.smtp: %s: %w", label, err)
 	}
-	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
-		return fmt.Errorf("infra.smtp: %s: %w", stage, context.DeadlineExceeded)
-	}
-	return fmt.Errorf("infra.smtp: %s: %w", stage, err)
+	return &mailmodel.SendError{Stage: stage, Err: wrapped}
 }
 
 // normalizeCRLF canonicalises every line ending to CRLF, which is what RFC 5322
