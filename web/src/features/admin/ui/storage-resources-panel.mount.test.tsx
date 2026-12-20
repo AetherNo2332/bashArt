@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { ReactElement } from 'react'
 import type { FakeDevicePorts } from '@/foundation/device'
-import type { AdminPorts } from '../model/ports'
+import type { AdminPorts, AdminStorageResourceQuery } from '../model/ports'
 import type { AdminRow } from '../model/types'
 
 /**
@@ -85,6 +85,7 @@ interface FakePorts {
   deleteCalls: string[][]
   deleteSummary: { deleted: string[]; failed: string[]; referenced: string[] }
   deleteShouldReject: boolean
+  queries: AdminStorageResourceQuery[]
 }
 
 async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePorts> = {}) {
@@ -95,12 +96,14 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
     deleteCalls: [],
     deleteSummary: { deleted: [], failed: [], referenced: [] },
     deleteShouldReject: false,
+    queries: [],
     ...fake,
   }
   const ports: AdminPorts = {
     ...createUnavailableAdminPorts(),
-    listStorageResources: async () => {
+    listStorageResources: async (query?: AdminStorageResourceQuery) => {
       state.listCalls += 1
+      state.queries.push(query ?? {})
       return { rows: ROWS, total: ROWS.length, page: 1 }
     },
     storageStats: async () => {
@@ -137,6 +140,15 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
   }
   const checkboxByAria = (aria: string) =>
     win.document.querySelector(`input[aria-label="${aria}"]`) as HTMLInputElement | null
+  const inputByAria = (aria: string) =>
+    win.document.querySelector(`input[aria-label="${aria}"]`) as HTMLInputElement | null
+  const setInputValue = async (input: HTMLInputElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!
+    await _act(async () => {
+      setter.call(input, value)
+      input.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+    })
+  }
   const deleteButton = () =>
     Array.from(win.document.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('删除所选'),
@@ -147,6 +159,8 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
     state,
     click,
     checkboxByAria,
+    inputByAria,
+    setInputValue,
     deleteButton,
     dialog: () => win.document.querySelector('[role="dialog"]') as HTMLElement | null,
     cleanup: async () => {
@@ -273,6 +287,109 @@ describe('StorageResourcesPanel 批量删除闭环', () => {
       expect(view.state.statsCalls).toBe(1)
     } finally {
       await view.cleanup()
+    }
+  })
+})
+
+describe('StorageResourcesPanel 筛选完整化', () => {
+  test('默认首屏只带分页；状态 / 排序下拉暴露默认项，文本筛选全量透传并回到第 1 页', async () => {
+    const view = await mount()
+    try {
+      expect(view.state.queries[0]).toEqual({ page: 1, pageSize: 20 })
+      // 状态 / 排序用 Radix Select（内容打开时才挂载），断言控件以 aria-label 暴露且可聚焦。
+      const stateTrigger = win.document.querySelector(
+        'button[aria-label="按资源状态筛选"]',
+      ) as HTMLButtonElement | null
+      const sortTrigger = win.document.querySelector(
+        'button[aria-label="排序方式"]',
+      ) as HTMLButtonElement | null
+      expect(stateTrigger).not.toBeNull()
+      expect(sortTrigger).not.toBeNull()
+      expect(stateTrigger?.disabled).toBe(false)
+      expect(sortTrigger?.disabled).toBe(false)
+
+      const userId = view.inputByAria('按用户 ID 筛选')
+      const projectId = view.inputByAria('按项目 ID 筛选')
+      const canvasId = view.inputByAria('按画布 ID 筛选')
+      const scopeType = view.inputByAria('scope 类型（如 project / canvas）')
+      const scopeId = view.inputByAria('scope ID')
+      expect(userId).not.toBeNull()
+      expect(projectId).not.toBeNull()
+      expect(canvasId).not.toBeNull()
+      expect(scopeType).not.toBeNull()
+      expect(scopeId).not.toBeNull()
+
+      await view.setInputValue(userId!, ' u1 ')
+      await view.setInputValue(projectId!, 'p1')
+      await view.setInputValue(canvasId!, 'c1')
+      await view.setInputValue(scopeType!, 'task')
+      await view.setInputValue(scopeId!, 't1')
+      await _act(async () => undefined)
+
+      const last = view.state.queries[view.state.queries.length - 1]
+      expect(last).toMatchObject({
+        userId: 'u1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        scopeType: 'task',
+        scopeId: 't1',
+        page: 1,
+        pageSize: 20,
+      })
+      expect(last?.keyword).toBeUndefined()
+      expect(last?.state).toBeUndefined()
+      expect(last?.sort).toBeUndefined()
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('scope 只填一半时不发请求并提示补齐；补齐后恢复读取', async () => {
+    const zh = await loadMessages()
+    const view = await mount()
+    try {
+      const before = view.state.queries.length
+      const scopeType = view.inputByAria('scope 类型（如 project / canvas）')!
+      const scopeId = view.inputByAria('scope ID')!
+      await view.setInputValue(scopeType, 'task')
+      await _act(async () => undefined)
+      expect(view.state.queries.length).toBe(before)
+      expect(win.document.body.textContent).toContain(zh['admin.resources.scope.incomplete'])
+
+      await view.setInputValue(scopeId, 't1')
+      await _act(async () => undefined)
+      expect(view.state.queries.length).toBe(before + 1)
+      expect(view.state.queries[view.state.queries.length - 1]).toMatchObject({
+        scopeType: 'task',
+        scopeId: 't1',
+        page: 1,
+      })
+      expect(win.document.body.textContent).not.toContain(zh['admin.resources.scope.incomplete'])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('端口抛错或返回 null 时提示读取失败，不渲染假空态', async () => {
+    const zh = await loadMessages()
+    const failed = await mount({
+      listStorageResources: async () => {
+        throw new Error('assets.invalid_input')
+      },
+    })
+    try {
+      expect(win.document.body.textContent).toContain(zh['admin.resources.loadFailed'])
+      expect(win.document.body.textContent).not.toContain(zh['admin.common.emptyTitle'])
+    } finally {
+      await failed.cleanup()
+    }
+
+    const unavailable = await mount({ listStorageResources: async () => null })
+    try {
+      expect(win.document.body.textContent).toContain(zh['admin.resources.loadFailed'])
+      expect(win.document.body.textContent).not.toContain(zh['admin.common.emptyTitle'])
+    } finally {
+      await unavailable.cleanup()
     }
   })
 })

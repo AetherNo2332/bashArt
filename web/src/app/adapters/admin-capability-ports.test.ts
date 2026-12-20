@@ -11,7 +11,8 @@ import type {
 } from '@/capabilities/logicalmodel'
 import { createPolicySettingsAdapter } from '@/capabilities/policysettings'
 import type { AuditEntry } from '@/capabilities/audit'
-import type { CallLogQuery } from '@/capabilities/channeladmin'
+import type { AdminChannelHealthDTO, CallLogQuery } from '@/capabilities/channeladmin'
+import type { WorkbenchToolDTO } from '@/capabilities/workbench'
 import type { FetchLike } from '@/foundation/http'
 import type {
   PolicySettingsAdminPort,
@@ -19,6 +20,13 @@ import type {
 } from '@/capabilities/policysettings'
 import type { MailAdminPort } from '@/capabilities/mail'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
+
+/** 未在本 describe 使用 workbench 管理员读轴时的占位依赖（真调用即抛错）。 */
+const unusedWorkbench = {
+  async listAdminTools() {
+    throw new Error('unused')
+  },
+}
 
 interface StoredRow {
   value: unknown
@@ -124,6 +132,7 @@ function makePorts(policy: PolicySettingsAdminPort, groups: GroupDirectoryAdminP
     {} as never,
     {} as never,
     {} as never,
+    unusedWorkbench,
     fallback,
   )
 }
@@ -558,6 +567,7 @@ describe('admin 适配器：用户目录 isPromoter 投影', () => {
       {} as never,
       {} as never,
       {} as never,
+      unusedWorkbench,
       {} as AdminPorts,
     )
 
@@ -732,6 +742,7 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
       {} as never,
       {} as never,
       {} as never,
+      unusedWorkbench,
       {} as AdminPorts,
     )
 
@@ -765,6 +776,7 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
       {} as never,
       {} as never,
       {} as never,
+      unusedWorkbench,
       {} as AdminPorts,
     )
 
@@ -813,6 +825,7 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
       {} as never,
       {} as never,
       {} as never,
+      unusedWorkbench,
       {} as AdminPorts,
     )
 
@@ -903,6 +916,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
       {} as never,
       fake.channelAdmin,
       {} as never,
+      unusedWorkbench,
       {} as AdminPorts,
     )
 
@@ -940,6 +954,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
       {} as never,
       fake.channelAdmin,
       {} as never,
+      unusedWorkbench,
       {} as AdminPorts,
     )
 
@@ -1011,6 +1026,7 @@ describe('admin 适配器：邮件日志观测字段', () => {
       mail,
       {} as never,
       {} as never,
+      unusedWorkbench,
       fallback,
     )
 
@@ -1034,5 +1050,274 @@ describe('admin 适配器：邮件日志观测字段', () => {
       total: 1,
       page: 1,
     })
+  })
+})
+
+describe('admin 适配器：auto_refund_enabled 标量设置', () => {
+  test('读轴回显 bool 与真实 revision；保存下发标量 bool 并透传 expectedRevision', async () => {
+    const store = new Map<string, StoredRow>([['auto_refund_enabled', { value: false, revision: 3 }]])
+    const { port, setCalls } = fakePolicySettings(store)
+    const ports = makePorts(port, {} as never)
+
+    await expect(ports.getPolicySetting('auto_refund_enabled')).resolves.toEqual({
+      autoRefundEnabled: false,
+      revision: 3,
+    })
+    await expect(
+      ports.savePolicySetting('auto_refund_enabled', { autoRefundEnabled: true }, 3),
+    ).resolves.toEqual({ ok: true, key: 'auto_refund_enabled', revision: 4 })
+    expect(setCalls).toEqual([{ key: 'auto_refund_enabled', value: true, expectedRevision: 3 }])
+  })
+})
+
+describe('admin 适配器：推广返佣设置多键投影（affiliate.*）', () => {
+  const SETTINGS: Array<[string, StoredRow]> = [
+    ['affiliate.enabled', { value: true, revision: 2 }],
+    ['affiliate.mode', { value: 'assigned', revision: 5 }],
+    ['affiliate.rate_bps', { value: 1250, revision: 4 }],
+  ]
+
+  test('读轴逐键读取并保留真实 revision；表单行只含域字段与 revisionByKey', async () => {
+    const { port } = fakePolicySettings(new Map(SETTINGS))
+    const ports = makePorts(port, {} as never)
+
+    await expect(ports.getPolicySetting('referral-settings')).resolves.toEqual({
+      affiliateEnabled: true,
+      affiliateMode: 'assigned',
+      affiliateRateBps: 1250,
+      revisionByKey: {
+        'affiliate.enabled': 2,
+        'affiliate.mode': 5,
+        'affiliate.rate_bps': 4,
+      },
+    })
+  })
+
+  test('缺行按 fail-closed 展示（disabled / all / rate 留空），不伪造返佣比例', async () => {
+    const { port } = fakePolicySettings(new Map())
+    const ports = makePorts(port, {} as never)
+
+    await expect(ports.getPolicySetting('referral-settings')).resolves.toEqual({
+      affiliateEnabled: false,
+      affiliateMode: 'all',
+      affiliateRateBps: null,
+      revisionByKey: {},
+    })
+  })
+
+  test('保存逐键带读到的 expectedRevision 做 CAS；回执 revision 取各键最大值', async () => {
+    const { port, setCalls } = fakePolicySettings(new Map(SETTINGS))
+    const ports = makePorts(port, {} as never)
+
+    const saved = await ports.savePolicySetting(
+      'referral-settings',
+      { affiliateEnabled: false, affiliateMode: 'all', affiliateRateBps: 2000 },
+      { 'affiliate.enabled': 2, 'affiliate.mode': 5, 'affiliate.rate_bps': 4 },
+    )
+    expect(saved).toEqual({ ok: true, key: 'referral-settings', revision: 6 })
+    expect(setCalls).toEqual([
+      { key: 'affiliate.enabled', value: false, expectedRevision: 2 },
+      { key: 'affiliate.mode', value: 'all', expectedRevision: 5 },
+      { key: 'affiliate.rate_bps', value: 2000, expectedRevision: 4 },
+    ])
+  })
+
+  test('任一键冲突即分类失败并标明键名，不伪造成功', async () => {
+    const { port } = fakePolicySettings(new Map(SETTINGS))
+    const ports = makePorts(port, {} as never)
+
+    const saved = await ports.savePolicySetting(
+      'referral-settings',
+      { affiliateEnabled: true, affiliateMode: 'all', affiliateRateBps: 1250 },
+      { 'affiliate.enabled': 2, 'affiliate.mode': 1, 'affiliate.rate_bps': 4 },
+    )
+    expect(saved).toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'affiliate.mode: revision conflict',
+    })
+  })
+
+  test('费率缺失或非数值时本地拒绝，不发任何设置写入', async () => {
+    const { port, setCalls } = fakePolicySettings(new Map(SETTINGS))
+    const ports = makePorts(port, {} as never)
+
+    const saved = await ports.savePolicySetting(
+      'referral-settings',
+      { affiliateEnabled: true, affiliateMode: 'all', affiliateRateBps: null },
+      {},
+    )
+    expect(saved).toEqual({
+      ok: false,
+      kind: 'invalid',
+      message: 'affiliate.rate_bps: must be a number',
+    })
+    expect(setCalls).toEqual([])
+  })
+})
+
+describe('admin 适配器：渠道健康读轴', () => {
+  const HEALTH_ROWS: AdminChannelHealthDTO[] = [
+    {
+      channel_id: 'c1',
+      channel_name: 'Primary',
+      enabled: true,
+      calls_24h: 5,
+      success_24h: 4,
+      failure_24h: 1,
+      calls_7d: 20,
+      success_7d: 18,
+      failure_7d: 2,
+      last_failure_at: '2026-12-20T10:00:00Z',
+      recent_failures: [
+        {
+          model_key: 'm1',
+          failure_code: 'timeout',
+          summary: 'upstream timeout',
+          created_at: '2026-12-20T10:00:00Z',
+        },
+      ],
+    },
+    {
+      channel_id: 'c2',
+      channel_name: 'Idle',
+      enabled: false,
+      calls_24h: 0,
+      success_24h: 0,
+      failure_24h: 0,
+      calls_7d: 0,
+      success_7d: 0,
+      failure_7d: 0,
+      last_failure_at: '0001-01-01T00:00:00Z',
+      recent_failures: [],
+    },
+  ]
+
+  function healthPorts(list: () => Promise<AdminChannelHealthDTO[]>) {
+    const channelAdmin = {
+      listChannelHealth: list,
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      {} as AdminPorts,
+    )
+  }
+
+  test('listChannelHealth 映射读时聚合字段与近期失败；零值时间归一为空串', async () => {
+    const ports = healthPorts(async () => HEALTH_ROWS)
+    await expect(ports.listChannelHealth()).resolves.toEqual([
+      {
+        channelId: 'c1',
+        channelName: 'Primary',
+        enabled: true,
+        calls24h: 5,
+        success24h: 4,
+        failure24h: 1,
+        calls7d: 20,
+        success7d: 18,
+        failure7d: 2,
+        lastFailureAt: '2026-12-20T10:00:00Z',
+        recentFailures: [
+          {
+            modelKey: 'm1',
+            failureCode: 'timeout',
+            summary: 'upstream timeout',
+            createdAt: '2026-12-20T10:00:00Z',
+          },
+        ],
+      },
+      {
+        channelId: 'c2',
+        channelName: 'Idle',
+        enabled: false,
+        calls24h: 0,
+        success24h: 0,
+        failure24h: 0,
+        calls7d: 0,
+        success7d: 0,
+        failure7d: 0,
+        lastFailureAt: '',
+        recentFailures: [],
+      },
+    ])
+  })
+
+  test('健康读轴失败返回 null（由 UI 如实展示不可用），不造假健康数据', async () => {
+    const ports = healthPorts(async () => {
+      throw { kind: 'forbidden', status: 403, code: 'channeladmin.forbidden', message: 'denied' }
+    })
+    await expect(ports.listChannelHealth()).resolves.toBeNull()
+  })
+})
+
+describe('admin 适配器：workbench 管理员工具目录', () => {
+  function tool(overrides: Partial<WorkbenchToolDTO>): WorkbenchToolDTO {
+    return {
+      id: 't1',
+      kind: 'image',
+      name: 'Tool',
+      sort_order: 0,
+      capability_json: '{}',
+      enabled: true,
+      version: 1,
+      created_at: '2026-12-20T00:00:00Z',
+      updated_at: '2026-12-20T00:00:00Z',
+      ...overrides,
+    }
+  }
+
+  function workbenchPorts(list: () => Promise<WorkbenchToolDTO[]>) {
+    const workbench = { listAdminTools: list }
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      workbench,
+      {} as AdminPorts,
+    )
+  }
+
+  test('listWorkbenchTools 映射管理员全量目录（含 disabled）为 AdminRow', async () => {
+    const ports = workbenchPorts(async () => [
+      tool({ id: 't1', name: 'Image Cutout', kind: 'image', enabled: true }),
+      tool({
+        id: 't2',
+        name: 'Video Cleanup',
+        kind: 'video',
+        enabled: false,
+        updated_at: '2026-12-20T01:00:00Z',
+      }),
+    ])
+    await expect(ports.listWorkbenchTools()).resolves.toEqual({
+      rows: [
+        { id: 't1', name: 'Image Cutout', kind: 'image', status: 'enabled', time: '2026-12-20T00:00:00Z' },
+        { id: 't2', name: 'Video Cleanup', kind: 'video', status: 'disabled', time: '2026-12-20T01:00:00Z' },
+      ],
+      total: 2,
+      page: 1,
+    })
+  })
+
+  test('管理员目录 403 分类错误向上抛出（取数 hook 落 unavailable），不伪造空目录', async () => {
+    const denied = { kind: 'denied', status: 403, code: 'workbench.denied', message: 'denied' }
+    const ports = workbenchPorts(async () => {
+      throw denied
+    })
+    await expect(ports.listWorkbenchTools()).rejects.toMatchObject(denied)
   })
 })

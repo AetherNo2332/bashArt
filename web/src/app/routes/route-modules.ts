@@ -218,6 +218,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     logicalModelRuntime,
     mailRuntime,
     channelAdminRuntime,
+    workbenchRuntime,
   ] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
@@ -230,8 +231,9 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     import('../adapters/logicalmodel-runtime'),
     import('../adapters/mail-runtime'),
     import('../adapters/channeladmin-runtime'),
+    import('../adapters/workbench-runtime'),
   ])
-  // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin / announcements → payment → billing → 未接通回退。
+  // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin / announcements → workbench / payment → billing → 未接通回退。
   const billingPorts = createBillingAdminPorts(
     billingRuntime.appBillingAdapter,
     module.createUnavailableAdminPorts(),
@@ -247,6 +249,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     mailRuntime.appMailAdapter,
     channelAdminRuntime.appChannelAdminAdapter,
     announcementsRuntime.appAnnouncementsAdapter,
+    workbenchRuntime.appWorkbenchAdapter,
     paymentPorts,
   )
   return (props) => createElement(module.AdminPage, { ports, ...props })

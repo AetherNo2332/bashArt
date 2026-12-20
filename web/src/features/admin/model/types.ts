@@ -179,6 +179,43 @@ export interface AdminResourceStat {
   storedBytes: number
 }
 
+/** 渠道健康汇总条目里的一条近期失败（脱敏后的调用日志摘要）。 */
+export interface AdminChannelRecentFailure {
+  modelKey: string
+  failureCode: string
+  summary: string
+  createdAt: string
+}
+
+/**
+ * 渠道健康汇总（`GET /admin/channel-health` 的域投影）。
+ * 后端按已存调用日志读时聚合，前端只在进入渠道页时读一次，不做轮询。
+ * `lastFailureAt` 为空串表示尚无失败记录（后端零值时间不直接展示）。
+ */
+export interface AdminChannelHealth {
+  channelId: string
+  channelName: string
+  enabled: boolean
+  calls24h: number
+  success24h: number
+  failure24h: number
+  calls7d: number
+  success7d: number
+  failure7d: number
+  lastFailureAt: string
+  recentFailures: AdminChannelRecentFailure[]
+}
+
+/** 资源列表状态筛选（对齐 assets `AdminResourceFilter.state`；`all` 等价不过滤状态）。 */
+export type AdminStorageResourceState = 'active' | 'trashed' | 'all'
+
+/** 资源列表排序白名单（对齐 assets `ASSETS_RESOURCE_SORTS`）。 */
+export type AdminStorageResourceSort =
+  | 'created_at_desc'
+  | 'created_at_asc'
+  | 'stored_bytes_desc'
+  | 'stored_bytes_asc'
+
 /** 存储容量与分布统计（后台资源面板头部指标）。 */
 export interface AdminStorageResourceStats {
   totalResources: number

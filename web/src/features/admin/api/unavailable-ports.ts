@@ -120,6 +120,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
 
     listChannels: emptyPage,
     listModels: emptyPage,
+    listChannelHealth: async () => null,
     toggleChannelModel: async () => UNAVAILABLE_WRITE,
     reorderChannels: async () => UNAVAILABLE_WRITE,
     reorderChannelModels: async () => UNAVAILABLE_WRITE,

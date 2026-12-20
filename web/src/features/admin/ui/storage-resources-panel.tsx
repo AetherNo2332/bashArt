@@ -11,6 +11,7 @@ import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import { StatCard } from './controls/stat-card'
 import { formatBytes } from '../model/format'
+import { buildStorageResourceQuery, scopeFilterIncomplete } from '../model/resource-query'
 import { useAdminAction } from '../hooks/use-admin-action'
 import type { AdminDeleteSummary, AdminPorts } from '../model/ports'
 import type { AdminRow, AdminStorageResourceStats } from '../model/types'
@@ -48,6 +49,26 @@ function locationOptions(t: ReturnType<typeof useT>) {
   ]
 }
 
+/** 资源状态选项：缺省（空）由后端管理面默认列出全部状态；active / trashed 为显式收窄。 */
+function stateOptions(t: ReturnType<typeof useT>) {
+  return [
+    { value: '', label: t('admin.resources.state.all') },
+    { value: 'active', label: t('admin.resources.state.active') },
+    { value: 'trashed', label: t('admin.resources.state.trashed') },
+  ]
+}
+
+/** 排序选项：值逐字取自后端资源排序白名单（assets ASSETS_RESOURCE_SORTS）。 */
+function sortOptions(t: ReturnType<typeof useT>) {
+  return [
+    { value: '', label: t('admin.resources.sort.default') },
+    { value: 'created_at_desc', label: t('admin.resources.sort.createdAtDesc') },
+    { value: 'created_at_asc', label: t('admin.resources.sort.createdAtAsc') },
+    { value: 'stored_bytes_desc', label: t('admin.resources.sort.sizeDesc') },
+    { value: 'stored_bytes_asc', label: t('admin.resources.sort.sizeAsc') },
+  ]
+}
+
 export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   const t = useT()
   const ports = props.ports
@@ -56,10 +77,18 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   const [keyword, setKeyword] = useState('')
   const [kind, setKind] = useState('')
   const [location, setLocation] = useState('')
+  const [stateFilter, setStateFilter] = useState('')
+  const [sort, setSort] = useState('')
+  const [userId, setUserId] = useState('')
+  const [projectId, setProjectId] = useState('')
+  const [canvasId, setCanvasId] = useState('')
+  const [scopeType, setScopeType] = useState('')
+  const [scopeId, setScopeId] = useState('')
   const [page, setPage] = useState(1)
   const [rows, setRows] = useState<AdminRow[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [stats, setStats] = useState<AdminStorageResourceStats | null>(null)
   const [selected, setSelected] = useState<Record<string, true>>({})
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -69,33 +98,71 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   const { preview, open: openPreview, close: closePreview } = useResourcePreview(ports)
   const pageCheckboxRef = useRef<HTMLInputElement | null>(null)
 
+  // 后端要求 scope_type 与 scope_id 成对出现；只填一半时不发请求，明确提示补齐。
+  const scopeIncomplete = scopeFilterIncomplete(scopeType, scopeId)
+
   const loadList = useCallback(async () => {
+    if (scopeIncomplete) {
+      setRows([])
+      setTotal(0)
+      setLoading(false)
+      setLoadFailed(false)
+      return
+    }
     setLoading(true)
-    const pageResult = await ports.listStorageResources({
-      keyword: keyword.trim() || undefined,
-      kind: kind || undefined,
-      location: location || undefined,
-      page,
-      pageSize: PAGE_SIZE,
-    })
-    setRows(pageResult?.rows ?? [])
-    setTotal(pageResult?.total ?? 0)
-    setLoading(false)
-  }, [ports, keyword, kind, location, page])
+    setLoadFailed(false)
+    try {
+      const pageResult = await ports.listStorageResources(
+        buildStorageResourceQuery({
+          keyword,
+          kind,
+          location,
+          state: stateFilter,
+          sort,
+          userId,
+          projectId,
+          canvasId,
+          scopeType,
+          scopeId,
+          page,
+          pageSize: PAGE_SIZE,
+        }),
+      )
+      if (pageResult === null) {
+        // 端口未接通 / 不可用：如实提示读取失败，不显示假空列表。
+        setRows([])
+        setTotal(0)
+        setLoadFailed(true)
+      } else {
+        setRows(pageResult.rows)
+        setTotal(pageResult.total)
+      }
+    } catch {
+      // 后端拒绝非法筛选组合（400）或网络失败：保留失败提示与空表，不伪造数据。
+      setRows([])
+      setTotal(0)
+      setLoadFailed(true)
+    } finally {
+      setLoading(false)
+    }
+  }, [
+    ports,
+    keyword,
+    kind,
+    location,
+    stateFilter,
+    sort,
+    userId,
+    projectId,
+    canvasId,
+    scopeType,
+    scopeId,
+    page,
+    scopeIncomplete,
+  ])
 
   useEffect(() => {
-    let alive = true
     void loadList()
-      .catch(() => {
-        if (alive) {
-          setRows([])
-          setTotal(0)
-          setLoading(false)
-        }
-      })
-    return () => {
-      alive = false
-    }
   }, [loadList, refreshTick])
 
   // 删除成功 / 部分失败后重读统计；失败抛错路径不刷新，保留选择供重试。
@@ -138,6 +205,12 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
     setLocation(value)
     setPage(1)
   }
+  const applyFilter = (setter: (value: string) => void, value: string) => {
+    setter(value)
+    setPage(1)
+  }
+  const applyState = (value: string) => applyFilter(setStateFilter, value)
+  const applySort = (value: string) => applyFilter(setSort, value)
 
   const toggleSelect = (id: string) => {
     setSelected((current) => {
@@ -238,6 +311,61 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
           aria-label={t('admin.resources.filter.location')}
           className="max-w-44"
         />
+        <Select
+          value={stateFilter}
+          onValueChange={applyState}
+          options={stateOptions(t)}
+          aria-label={t('admin.resources.filter.state')}
+          className="max-w-36"
+        />
+        <Select
+          value={sort}
+          onValueChange={applySort}
+          options={sortOptions(t)}
+          aria-label={t('admin.resources.filter.sort')}
+          className="max-w-40"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          value={userId}
+          onChange={(event) => applyFilter(setUserId, event.target.value)}
+          placeholder={t('admin.resources.filter.userId')}
+          aria-label={t('admin.resources.filter.userId')}
+          className="max-w-48"
+        />
+        <Input
+          value={projectId}
+          onChange={(event) => applyFilter(setProjectId, event.target.value)}
+          placeholder={t('admin.resources.filter.projectId')}
+          aria-label={t('admin.resources.filter.projectId')}
+          className="max-w-48"
+        />
+        <Input
+          value={canvasId}
+          onChange={(event) => applyFilter(setCanvasId, event.target.value)}
+          placeholder={t('admin.resources.filter.canvasId')}
+          aria-label={t('admin.resources.filter.canvasId')}
+          className="max-w-48"
+        />
+        <Input
+          value={scopeType}
+          onChange={(event) => applyFilter(setScopeType, event.target.value)}
+          placeholder={t('admin.resources.filter.scopeType')}
+          aria-label={t('admin.resources.filter.scopeType')}
+          className="max-w-56"
+        />
+        <Input
+          value={scopeId}
+          onChange={(event) => applyFilter(setScopeId, event.target.value)}
+          placeholder={t('admin.resources.filter.scopeId')}
+          aria-label={t('admin.resources.filter.scopeId')}
+          className="max-w-48"
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="danger"
           size="sm"
@@ -253,13 +381,20 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
         ) : null}
       </div>
 
+      {scopeIncomplete ? (
+        <Notice tone="warning">{t('admin.resources.scope.incomplete')}</Notice>
+      ) : loadFailed ? (
+        <Notice tone="danger">{t('admin.resources.loadFailed')}</Notice>
+      ) : null}
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
 
       {rows.length === 0 && !loading ? (
-        <EmptyState variant="prominent"
-          title={t('admin.common.emptyTitle')}
-          description={t('admin.common.emptyHint')}
-        />
+        loadFailed || scopeIncomplete ? null : (
+          <EmptyState variant="prominent"
+            title={t('admin.common.emptyTitle')}
+            description={t('admin.common.emptyHint')}
+          />
+        )
       ) : (
         <div className="overflow-x-auto rounded-md border border-line bg-surface">
           <table className="w-full border-collapse text-ui">

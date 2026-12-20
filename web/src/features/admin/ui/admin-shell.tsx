@@ -15,6 +15,7 @@ import { OverviewPane } from './panes/overview-pane'
 import { UsersPane } from './panes/users-pane'
 import { PageFrame } from './page-frame'
 import { StorageResourcesPanel } from './storage-resources-panel'
+import { ChannelHealthSummary } from './channel-health-summary'
 
 /**
  * 后台外壳：半透明顶栏（品牌 / 当前区域 / 搜索 / 分类下拉 / 更新日志 / 账户 / 返回工作台）
@@ -30,6 +31,15 @@ function ConfigBody(props: {
   onLogQueryChange: (next: AnalyticsLogQuery) => void
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
+  if (props.config.id === 'channels') {
+    // 渠道页顶部挂只读健康摘要（读时聚合，进入页面读一次，不轮询）。
+    return (
+      <div className="flex flex-col gap-4">
+        <ChannelHealthSummary ports={props.ports} />
+        <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
+      </div>
+    )
+  }
   if (props.config.kind === 'overview') return <OverviewPane config={props.config} data={props.data} />
   if (props.config.kind === 'logs') {
     return (

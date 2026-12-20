@@ -550,6 +550,84 @@ describe('ConfigList 声明驱动动作', () => {
     }
   })
 
+  test('models：moveUp / moveDown 只在同渠道行内交换并带该渠道完整 id 集合调 reorderChannelModels', async () => {
+    const zh = await loadMessages()
+    const calls: Array<{ channelId: string; ids: string[] }> = []
+    // 跨渠道快照按渠道分组：c1 的 m1/m2 后跟 c2 的 m3/m4。后端重排要求 ids 恰为该渠道全部模型。
+    const models = [
+      {
+        id: 'm1', channelId: 'c1', name: 'Model 1', protocol: 'openai', scope: 'chat',
+        status: true, time: '2026-12-20T00:00:00Z',
+      },
+      {
+        id: 'm2', channelId: 'c1', name: 'Model 2', protocol: 'openai', scope: 'chat',
+        status: true, time: '2026-12-20T01:00:00Z',
+      },
+      {
+        id: 'm3', channelId: 'c2', name: 'Model 3', protocol: 'openai', scope: 'chat',
+        status: true, time: '2026-12-20T02:00:00Z',
+      },
+      {
+        id: 'm4', channelId: 'c2', name: 'Model 4', protocol: 'openai', scope: 'chat',
+        status: true, time: '2026-12-20T03:00:00Z',
+      },
+    ]
+    const view = await mount(
+      configById('models')!,
+      {
+        reorderChannelModels: async (channelId, ids) => {
+          calls.push({ channelId, ids })
+          return { ok: true, key: ids[0] ?? '', revision: 2 }
+        },
+      },
+      {
+        data: {
+          status: 'ready', rows: models, record: null, overview: null, page: 1, total: 4,
+        },
+      },
+    )
+    try {
+      const rowButtons = (index: number) =>
+        Array.from(win.document.querySelectorAll('tbody tr')[index]!.querySelectorAll('button'))
+      const firstRowButtons = rowButtons(0)
+      // 行内动作文案按声明取（仅启停按状态切换），不再把排序 / 探测误显示为“启用”。
+      expect(firstRowButtons.map((button) => button.textContent?.trim())).toEqual([
+        zh['admin.action.moveUp'],
+        zh['admin.action.moveDown'],
+        zh['admin.action.disable'],
+        zh['admin.action.probe'],
+        zh['admin.common.edit'],
+        zh['admin.common.delete'],
+      ])
+
+      // c1 首行上移越界：不调用端口。
+      await view.click(firstRowButtons[0])
+      await _act(async () => undefined)
+      expect(calls).toEqual([])
+
+      // c1 首行下移：只交换 c1 的 m1/m2，不带入 c2 的模型。
+      await view.click(firstRowButtons[1])
+      await _act(async () => undefined)
+      expect(calls).toEqual([{ channelId: 'c1', ids: ['m2', 'm1'] }])
+
+      // c1 末行再下移越界：不能跨渠道与 c2 的 m3 交换。
+      await view.click(rowButtons(1)[1])
+      await _act(async () => undefined)
+      expect(calls).toEqual([{ channelId: 'c1', ids: ['m2', 'm1'] }])
+
+      // c2 首行下移：只交换 c2 的 m3/m4。
+      await view.click(rowButtons(2)[1])
+      await _act(async () => undefined)
+      expect(calls).toEqual([
+        { channelId: 'c1', ids: ['m2', 'm1'] },
+        { channelId: 'c2', ids: ['m4', 'm3'] },
+      ])
+      expect(win.document.body.textContent).toContain(zh['admin.channel.reorder.done'])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
   test('payment-reconciliations：手动对账失败保留对话框与真实分类错误', async () => {
     const zh = await loadMessages()
     const view = await mount(configById('payment-reconciliations')!, {

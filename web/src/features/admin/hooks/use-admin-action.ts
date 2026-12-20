@@ -626,7 +626,13 @@ setGroupDialog(null)
 
   const runReorder = useCallback(
     async (row: AdminRow, rows: AdminRow[], delta: -1 | 1, target: 'channel' | 'model') => {
-      const ids = rows.map((entry) => String(entry.id))
+      // 模型列表是跨渠道快照（按渠道排序分组）；后端重排要求传入该渠道的全部模型 id，
+      // 所以模型排序只在本行 channelId 的行内交换，不把其它渠道的行混进 ids。
+      const scopedRows =
+        target === 'channel'
+          ? rows
+          : rows.filter((entry) => String(entry.channelId ?? '') === String(row.channelId ?? ''))
+      const ids = scopedRows.map((entry) => String(entry.id))
       const index = ids.indexOf(String(row.id))
       const swapIndex = index + delta
       if (index < 0 || swapIndex < 0 || swapIndex >= ids.length) return

@@ -121,6 +121,9 @@ describe('admin 配置对象注册表', () => {
       'announcements',
       'banner-announcements',
       'resources',
+      'workbench-tools',
+      'billing-auto-refund',
+      'referral-settings',
     ]
     for (const id of wired) {
       const config = configById(id)
@@ -133,7 +136,6 @@ describe('admin 配置对象注册表', () => {
       ['overview', 'B-06', 'admin.gap.B-06'],
       ['feedbacks', 'B-06', 'admin.gap.B-06'],
       ['plugins', 'B-05', 'admin.gap.B-05'],
-      ['workbench-tools', 'B-05', 'admin.gap.B-05'],
       ['pose-library', 'B-06', 'admin.gap.B-06'],
       ['skills', 'B-05', 'admin.gap.B-05'],
       ['skill-edit', 'B-05', 'admin.gap.B-05'],
@@ -256,6 +258,79 @@ describe('admin 配置对象注册表', () => {
     expect(config?.actions?.map((action) => action.key)).toEqual(['runReconciliation', 'exportRuns'])
     expect(config?.detail?.port).toBe('listPaymentReconciliationItems')
     expect(config?.detail?.rowIdKey).toBe('id')
+  })
+
+  test('models 声明 moveUp / moveDown 行内排序动作（与 channels 同 intent，走模型排序轴）', () => {
+    const models = configById('models')
+    expect(models?.rowActions?.map((action) => action.key)).toEqual([
+      'moveUp',
+      'moveDown',
+      'toggle',
+      'probe',
+      'edit',
+      'delete',
+    ])
+    expect(models?.rowActions?.slice(0, 2)).toEqual([
+      { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
+      { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
+    ])
+  })
+
+  test('billing-auto-refund 表单映射 auto_refund_enabled 标量键并声明可保存', () => {
+    const config = configById('billing-auto-refund')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.kind).toBe('form')
+    expect(config?.route).toBe('/admin/settings/billing-auto-refund')
+    expect(config?.port).toBe('getPolicySetting')
+    expect(config?.policyKey).toBe('auto_refund_enabled')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(config?.fields).toEqual([
+      {
+        key: 'autoRefundEnabled',
+        labelKey: 'admin.field.autoRefundEnabled',
+        kind: 'switch',
+        hintKey: 'admin.field.autoRefundEnabled.hint',
+      },
+    ])
+    expect(config?.actions).toEqual([
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+    ])
+  })
+
+  test('referral-settings 表单覆盖 affiliate.enabled / mode / rate_bps 三个策略键', () => {
+    const config = configById('referral-settings')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.kind).toBe('form')
+    expect(config?.route).toBe('/admin/settings/referral')
+    expect(config?.port).toBe('getPolicySetting')
+    expect(config?.gap).toBeUndefined()
+    // 多键投影 scope（affiliate.enabled / affiliate.mode / affiliate.rate_bps）由适配器按 id 分派。
+    expect(config?.policyKey).toBeUndefined()
+    expect(config?.fields?.map((field) => field.key)).toEqual([
+      'affiliateEnabled',
+      'affiliateMode',
+      'affiliateRateBps',
+    ])
+    expect(config?.fields?.[1]?.options).toEqual([
+      { value: 'all', labelKey: 'admin.field.affiliateMode.all' },
+      { value: 'assigned', labelKey: 'admin.field.affiliateMode.assigned' },
+    ])
+    expect(config?.fields?.[2]).toMatchObject({ kind: 'number', min: 0, max: 5000 })
+    expect(config?.actions).toEqual([
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+    ])
+  })
+
+  test('workbench-tools 已接通：管理员全量目录端口与列声明，不残留 B-05 缺口', () => {
+    const config = configById('workbench-tools')
+    expect(config).toBeDefined()
+    expect(config?.port).toBe('listWorkbenchTools')
+    expect(config?.columns?.map((column) => column.key)).toEqual(['name', 'kind', 'status'])
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
   })
 
   test('email-logs 列声明含投递阶段 / 耗时 / SMTP 主机', () => {

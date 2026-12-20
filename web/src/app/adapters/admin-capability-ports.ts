@@ -23,12 +23,14 @@ import type {
   CallLogQuery,
   CallLogRecord,
   AdminChannelDTO,
+  AdminChannelHealthDTO,
   AdminChannelModelDTO,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
+import type { WorkbenchAdapter, WorkbenchToolDTO } from '@/capabilities/workbench'
 import type {
   PolicySetting,
   PolicySettingsAdminPort,
@@ -37,6 +39,7 @@ import type {
 import type {
   AdminActionResult,
   AdminBulkDisableResult,
+  AdminChannelHealth,
   AdminDeleteSummary,
   AdminListPage,
   AdminLoginLogQuery,
@@ -69,12 +72,13 @@ import type {
  * - `listUsers` ← identity 管理目录 `/admin/users`；
  * - `listUserGroups` ← logicalmodel `/admin/user-groups`；
  * - `listLoginLogs` ← audit 台账 `/admin/audit`（登录 / 登出 / 注册 / OAuth 事件复用）；
- * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（访问设置多键投影、
- *   storage.system / allow_user_s3 与 policy-runtime 复合键）；
+ * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（访问设置与推广返佣多键投影、
+ *   storage.system / allow_user_s3 / auto_refund_enabled 与 policy-runtime 复合键）；
  * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
  * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`；
  * - `getEmailConfig` / `saveEmailConfig` / `sendTestEmail` / `listEmailLogs` ← mail 能力包；
- * - 渠道 / 模型写轴与调用日志读轴 ← channeladmin 能力包。
+ * - 渠道 / 模型写轴、渠道健康读轴与调用日志读轴 ← channeladmin 能力包；
+ * - `listWorkbenchTools` ← workbench 管理员全量工具目录 `/api/workbench/admin/tools`。
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
 
@@ -94,7 +98,7 @@ const ACCESS_KEYS = [
 ] as const
 
 /** 每键真实 revision 的内部映射行键；不进表单草稿字段，写轴按它传 expectedRevision。 */
-const ACCESS_REVISION_MAP_KEY = 'revisionByKey'
+const POLICY_REVISION_MAP_KEY = 'revisionByKey'
 
 /** 后端设置值解析为普通对象；非对象 / 数组 / null 退化为空对象。 */
 function valueObject(value: unknown): Record<string, unknown> {
@@ -155,7 +159,7 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
     linuxdoEmailField: asString(cfg.email_field),
     linuxdoAvatarField: asString(cfg.avatar_field),
     allowedDomains: domainList.map(asString).filter(Boolean).join(', '),
-    [ACCESS_REVISION_MAP_KEY]: revisionByKey,
+    [POLICY_REVISION_MAP_KEY]: revisionByKey,
   }
 }
 
@@ -227,6 +231,77 @@ async function saveAccess(
   return { ok: true, key: 'access', revision }
 }
 
+// ── 推广返佣设置多键投影（affiliate.*）──────────────────────────────────────────
+
+/** affiliate.* 三键的固定顺序；key 含点号，policysettings 的 key 路由与校验均接受点号。 */
+const REFERRAL_SETTINGS_KEYS = [
+  'affiliate.enabled',
+  'affiliate.mode',
+  'affiliate.rate_bps',
+] as const
+
+const REFERRAL_SETTINGS_SCOPE = 'referral-settings'
+
+/**
+ * 推广设置读取：三个 policysettings 键投影成一张表单行，每键真实 revision 留在内部映射。
+ * 缺行时按后端 affiliate 策略的 fail-closed 口径展示（disabled / all / rate 空），不伪造默认比率。
+ */
+async function readReferralSettings(policySettings: PolicySettingsAdminPort): Promise<AdminRow> {
+  const settings = await Promise.all(REFERRAL_SETTINGS_KEYS.map((key) => policySettings.get(key)))
+  const byKey = new Map<string, PolicySetting>()
+  const revisionByKey: Record<string, number> = {}
+  for (const setting of settings) {
+    if (setting === null) continue
+    byKey.set(setting.key, setting)
+    revisionByKey[setting.key] = setting.revision
+  }
+  const rate = byKey.get('affiliate.rate_bps')?.value
+  return {
+    affiliateEnabled: asBoolean(byKey.get('affiliate.enabled')?.value),
+    affiliateMode: asString(byKey.get('affiliate.mode')?.value) || 'all',
+    // 缺行 / 非数值时留空由表单校验拦截，不把缺失比率静默当成 0。
+    affiliateRateBps: typeof rate === 'number' && Number.isFinite(rate) ? rate : null,
+    [POLICY_REVISION_MAP_KEY]: revisionByKey,
+  }
+}
+
+/**
+ * 推广设置保存：草稿行拆回三个标量键并逐键带读到的真实 revision 做 CAS。
+ * 任一键失败即返回带键名的分类结果（与 access 多键保存同口径，不伪造部分成功）。
+ */
+async function saveReferralSettings(
+  policySettings: PolicySettingsAdminPort,
+  draft: AdminRow,
+  expectedByKey?: Record<string, number>,
+): Promise<AdminWriteResult> {
+  const rate = draft.affiliateRateBps
+  if (typeof rate !== 'number' || !Number.isFinite(rate)) {
+    return { ok: false, kind: 'invalid', message: 'affiliate.rate_bps: must be a number' }
+  }
+  const writes: Array<[string, unknown]> = [
+    ['affiliate.enabled', asBoolean(draft.affiliateEnabled)],
+    ['affiliate.mode', asString(draft.affiliateMode) || 'all'],
+    ['affiliate.rate_bps', rate],
+  ]
+  const storedRevisions: number[] = []
+  for (const [key, value] of writes) {
+    try {
+      const stored = await policySettings.set(key, value, expectedByKey?.[key])
+      storedRevisions.push(stored.revision)
+    } catch (err) {
+      const classified = err as Partial<PolicySettingsError>
+      const kind = typeof classified.kind === 'string' ? classified.kind : 'unknown'
+      const message = typeof classified.message === 'string' ? classified.message : ''
+      return { ok: false, kind, message: `${key}: ${message}` }
+    }
+  }
+  return {
+    ok: true,
+    key: REFERRAL_SETTINGS_SCOPE,
+    revision: storedRevisions.length > 0 ? Math.max(...storedRevisions) : null,
+  }
+}
+
 // ── 单键复合键翻译器 ───────────────────────────────────────────────────────────
 
 /** 一个 policyKey 的行 ↔ wire 值翻译器；适配器只做形状搬运，不写后端规则。 */
@@ -287,7 +362,6 @@ const APPEARANCE_FIELDS: ReadonlyArray<{
   kind: 'string' | 'bool'
 }> = [
   { rowKey: 'brandName', wireKey: 'brand_name', kind: 'string' },
-  { rowKey: 'brandSlug', wireKey: 'brand_slug', kind: 'string' },
   { rowKey: 'loginTitle', wireKey: 'login_title', kind: 'string' },
   { rowKey: 'loginDescription', wireKey: 'login_description', kind: 'string' },
   { rowKey: 'logoLight', wireKey: 'logo_light', kind: 'string' },
@@ -340,6 +414,12 @@ const ALLOW_USER_S3_MAPPER: PolicyMapper = {
   toValue: (draft) => draft.allowUserS3 === true,
 }
 
+/** `auto_refund_enabled` 内置键是标量 bool；表单单字段 `autoRefundEnabled` ↔ wire 布尔。 */
+const AUTO_REFUND_MAPPER: PolicyMapper = {
+  toRow: (setting) => ({ autoRefundEnabled: setting.value === true, revision: setting.revision }),
+  toValue: (draft) => draft.autoRefundEnabled === true,
+}
+
 function parseRuleList(text: unknown): unknown[] {
   if (typeof text !== 'string' || text.trim() === '') return []
   try {
@@ -389,6 +469,8 @@ function mapperFor(scope: string): PolicyMapper {
       return STORAGE_MAPPER
     case 'allow_user_s3':
       return ALLOW_USER_S3_MAPPER
+    case 'auto_refund_enabled':
+      return AUTO_REFUND_MAPPER
     case 'response_interception':
       return INTERCEPTION_MAPPER
     case 'runtime_policy':
@@ -532,6 +614,44 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
   }
 }
 
+/** 后端零值时间（`0001-01-01T00:00:00Z`）表示尚无失败记录，映射为空串而不是展示假日期。 */
+function nonZeroTime(value: string): string {
+  return value.startsWith('0001-01-01') ? '' : value
+}
+
+/** 渠道健康汇总 DTO → admin 域投影；字段一一搬运，不重算聚合。 */
+function channelHealthFromDto(item: AdminChannelHealthDTO): AdminChannelHealth {
+  return {
+    channelId: item.channel_id,
+    channelName: item.channel_name,
+    enabled: item.enabled,
+    calls24h: item.calls_24h,
+    success24h: item.success_24h,
+    failure24h: item.failure_24h,
+    calls7d: item.calls_7d,
+    success7d: item.success_7d,
+    failure7d: item.failure_7d,
+    lastFailureAt: nonZeroTime(item.last_failure_at ?? ''),
+    recentFailures: (item.recent_failures ?? []).map((failure) => ({
+      modelKey: failure.model_key,
+      failureCode: failure.failure_code,
+      summary: failure.summary,
+      createdAt: failure.created_at,
+    })),
+  }
+}
+
+/** workbench 管理员工具目录行 → AdminRow；列键与注册表声明（name / kind / status）对应。 */
+function workbenchToolToRow(tool: WorkbenchToolDTO): AdminRow {
+  return {
+    id: tool.id,
+    name: tool.name,
+    kind: tool.kind,
+    status: tool.enabled ? 'enabled' : 'disabled',
+    time: tool.updated_at,
+  }
+}
+
 /** 上游候选 DTO → admin 行。 */
 function candidateToRow(item: UpstreamCandidateDTO): UpstreamCandidateRow {
   return {
@@ -610,6 +730,13 @@ function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | unde
     keyword: query.keyword,
     kind: query.kind,
     location: query.location,
+    state: query.state,
+    trashed: query.trashed,
+    sort: query.sort,
+    project_id: query.projectId,
+    canvas_id: query.canvasId,
+    scope_type: query.scopeType,
+    scope_id: query.scopeId,
     page: query.page,
     page_size: query.pageSize,
   }
@@ -884,6 +1011,7 @@ export function createAdminCapabilityPorts(
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
   channelAdmin: ChannelAdminPort & Pick<CallLogAdminReadPort, 'listLogs' | 'logDetail' | 'logStats' | 'exportLogsCsv'>,
   announcements: AnnouncementsAdminPort,
+  workbench: Pick<WorkbenchAdapter, 'listAdminTools'>,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
@@ -1077,6 +1205,22 @@ export function createAdminCapabilityPorts(
       return { rows: items.map(channelModelToRow), total: items.length, page: 1 }
     },
 
+    async listChannelHealth(): Promise<AdminChannelHealth[] | null> {
+      try {
+        const items = await channelAdmin.listChannelHealth()
+        return items.map(channelHealthFromDto)
+      } catch {
+        // 健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
+        return null
+      }
+    },
+
+    async listWorkbenchTools(): Promise<AdminListPage<AdminRow>> {
+      // 管理员全量目录（含 disabled）；失败分类错误原样抛出，由取数 hook 落 unavailable 空态。
+      const tools = await workbench.listAdminTools()
+      return { rows: tools.map(workbenchToolToRow), total: tools.length, page: 1 }
+    },
+
     async toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult> {
       try {
         const model = await channelAdmin.toggleChannelModel(id, enabled)
@@ -1200,6 +1344,7 @@ export function createAdminCapabilityPorts(
 
     async getPolicySetting(scope: string): Promise<AdminRow | null> {
       if (scope === 'access') return readAccess(policySettings)
+      if (scope === REFERRAL_SETTINGS_SCOPE) return readReferralSettings(policySettings)
       const setting = await policySettings.get(scope)
       return setting === null ? null : mapperFor(scope).toRow(setting)
     },
@@ -1213,6 +1358,11 @@ export function createAdminCapabilityPorts(
         const expectedByKey =
           typeof expectedRevision === 'object' && expectedRevision !== null ? expectedRevision : undefined
         return saveAccess(policySettings, draft, expectedByKey)
+      }
+      if (scope === REFERRAL_SETTINGS_SCOPE) {
+        const expectedByKey =
+          typeof expectedRevision === 'object' && expectedRevision !== null ? expectedRevision : undefined
+        return saveReferralSettings(policySettings, draft, expectedByKey)
       }
       try {
         const expected = typeof expectedRevision === 'number' ? expectedRevision : undefined

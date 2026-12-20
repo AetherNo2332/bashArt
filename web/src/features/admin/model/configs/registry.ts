@@ -235,6 +235,50 @@ const STORAGE_ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'allowUserS3', labelKey: 'admin.field.allowUserS3', kind: 'switch' },
 ]
 
+/**
+ * 自动退款开关：`auto_refund_enabled` 是内置 bool 标量键，billing 维护扫描每次读取；
+ * 缺行 / 畸形 / 读取失败在后端 fail-closed 为关闭。
+ */
+const AUTO_REFUND_FIELDS: readonly ConfigField[] = [
+  {
+    key: 'autoRefundEnabled',
+    labelKey: 'admin.field.autoRefundEnabled',
+    kind: 'switch',
+    hintKey: 'admin.field.autoRefundEnabled.hint',
+  },
+]
+
+/**
+ * 推广返佣设置，对齐 affiliate 注册在 policysettings 的三个键：
+ * `affiliate.enabled`（bool）、`affiliate.mode`（all | assigned）、`affiliate.rate_bps`（0–5000）。
+ * 适配器逐键 CAS 搬运；模式与上限校验由后端 KeySpec 裁决。
+ */
+const REFERRAL_SETTINGS_FIELDS: readonly ConfigField[] = [
+  {
+    key: 'affiliateEnabled',
+    labelKey: 'admin.field.affiliateEnabled',
+    kind: 'switch',
+    hintKey: 'admin.field.affiliateEnabled.hint',
+  },
+  {
+    key: 'affiliateMode',
+    labelKey: 'admin.field.affiliateMode',
+    kind: 'select',
+    options: [
+      { value: 'all', labelKey: 'admin.field.affiliateMode.all' },
+      { value: 'assigned', labelKey: 'admin.field.affiliateMode.assigned' },
+    ],
+  },
+  {
+    key: 'affiliateRateBps',
+    labelKey: 'admin.field.affiliateRateBps',
+    kind: 'number',
+    min: 0,
+    max: 5000,
+    hintKey: 'admin.field.affiliateRateBps.hint',
+  },
+]
+
 const ARK_FIELDS: readonly ConfigField[] = [
   { key: 'group', labelKey: 'admin.field.group', kind: 'text', placeholderKey: 'admin.field.group.placeholder' },
   { key: 'session', labelKey: 'admin.field.session', kind: 'text', placeholderKey: 'admin.field.session.placeholder' },
@@ -392,6 +436,8 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listModels',
     columns: [COL_NAME, COL_MODEL_SCOPE, COL_STATUS, COL_TIME],
     rowActions: [
+      { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
+      { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
       { key: 'toggle', labelKey: 'admin.action.enable', variant: 'outline', intent: 'toggleChannelModel' },
       { key: 'probe', labelKey: 'admin.action.probe', variant: 'ghost', intent: 'probeChannelModel' },
       { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editChannelModel' },
@@ -543,8 +589,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.workbench-tools.title',
     descriptionKey: 'admin.config.workbench-tools.description',
     kind: 'list',
-    gap: 'B-05',
-    gapLabelKey: 'admin.gap.B-05',
+    // 管理员全量工具目录（含 disabled）经 workbench 能力包 `/api/workbench/admin/tools` 接通。
     port: 'listWorkbenchTools',
     columns: [COL_NAME, COL_KIND, COL_STATUS],
   },
@@ -804,6 +849,30 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getPolicySetting',
     policyKey: 'response_interception',
     fields: INTERCEPTION_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'billing-auto-refund',
+    group: 'F',
+    route: '/admin/settings/billing-auto-refund',
+    titleKey: 'admin.config.billing-auto-refund.title',
+    descriptionKey: 'admin.config.billing-auto-refund.description',
+    kind: 'form',
+    port: 'getPolicySetting',
+    policyKey: 'auto_refund_enabled',
+    fields: AUTO_REFUND_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'referral-settings',
+    group: 'F',
+    route: '/admin/settings/referral',
+    titleKey: 'admin.config.referral-settings.title',
+    descriptionKey: 'admin.config.referral-settings.description',
+    kind: 'form',
+    // 多键投影（affiliate.enabled / affiliate.mode / affiliate.rate_bps）；scope 由适配器按 id 分派。
+    port: 'getPolicySetting',
+    fields: REFERRAL_SETTINGS_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
