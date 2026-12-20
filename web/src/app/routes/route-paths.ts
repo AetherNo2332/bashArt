@@ -17,7 +17,6 @@ export type FeatureKey =
   | 'workbench'
   | 'skills'
   | 'ecommerce'
-  | 'shortplay'
   | 'account'
   | 'affiliate'
   | 'admin'
@@ -39,7 +38,6 @@ const EXACT: Readonly<Record<string, FeatureKey>> = {
   '/settings': 'account',
   '/referral': 'affiliate',
   '/projects': 'drama',
-  '/shortplays': 'shortplay',
   '/ecommerce': 'ecommerce',
   '/admin': 'admin',
   '/login': 'auth',
@@ -53,7 +51,6 @@ const PREFIX: ReadonlyArray<readonly [string, FeatureKey]> = [
   ['/skills/', 'skills'],
   ['/settings/', 'account'],
   ['/projects/', 'drama'],
-  ['/shortplays/', 'shortplay'],
   ['/admin/', 'admin'],
   ['/share/canvas/', 'auth'],
 ]

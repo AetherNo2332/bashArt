@@ -6,6 +6,7 @@ import { createAuthCapabilityPorts } from '../adapters/identity-auth-ports'
 import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
 import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
 import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
+import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
 import type { CreationPorts } from '@/features/creation'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
@@ -113,9 +114,34 @@ export const EagleSourcePage = componentFrom<'assets', Record<string, never>>('a
 // tasks
 export const TasksPage = componentFrom('tasks', (module) => module.TasksPage)
 
-// workbench
-export const ImageWorkbenchPage = componentFrom('workbench', (module) => module.ImageWorkbenchPage)
-export const VideoWorkbenchPage = componentFrom('workbench', (module) => module.VideoWorkbenchPage)
+// workbench（需要 workbench / logicalmodel 能力适配器提供真实端口）
+async function loadWorkbenchPorts(): Promise<ReturnType<typeof createWorkbenchCapabilityPorts>> {
+  const runtime = await import('../adapters/workbench-runtime')
+  return createWorkbenchCapabilityPorts(runtime.appWorkbenchAdapter, runtime.appWorkbenchModelAdapter)
+}
+
+export const ImageWorkbenchPage = componentFrom<'workbench', Record<string, never>>(
+  'workbench',
+  async (module) => {
+    const ports = await loadWorkbenchPorts()
+    return () =>
+      createElement(module.ImageWorkbenchPage, {
+        catalog: ports.catalog,
+        generation: ports.generation,
+      })
+  },
+)
+export const VideoWorkbenchPage = componentFrom<'workbench', Record<string, never>>(
+  'workbench',
+  async (module) => {
+    const ports = await loadWorkbenchPorts()
+    return () =>
+      createElement(module.VideoWorkbenchPage, {
+        catalog: ports.catalog,
+        generation: ports.generation,
+      })
+  },
+)
 
 // skills
 export const SkillsPage = componentFrom('skills', (module) => module.SkillsPage)
@@ -124,11 +150,6 @@ export const PluginsPage = componentFrom('skills', (module) => module.PluginsPag
 
 // ecommerce
 export const EcommercePage = componentFrom('ecommerce', (module) => module.EcommercePage)
-
-// shortplay
-export const ShortplaysPage = componentFrom('shortplay', (module) => module.ShortplaysPage)
-export const NewShortplayPage = componentFrom('shortplay', (module) => module.NewShortplayPage)
-export const ShortplayDetailPage = componentFrom('shortplay', (module) => module.ShortplayDetailPage)
 
 // account（需要 identity / billing 能力适配器提供真实端口）
 export const SettingsPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
@@ -249,7 +270,6 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   workbench: [ImageWorkbenchPage, VideoWorkbenchPage],
   skills: [SkillsPage, SkillIdePage, PluginsPage],
   ecommerce: [EcommercePage],
-  shortplay: [ShortplaysPage, NewShortplayPage, ShortplayDetailPage],
   account: [SettingsPage],
   affiliate: [ReferralPage],
   admin: [AdminPage],

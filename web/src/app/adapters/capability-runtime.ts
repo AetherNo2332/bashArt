@@ -21,3 +21,14 @@ export function createCapabilityRuntime(): CapabilityRuntimeDeps {
     fetchImpl: globalThis.fetch,
   }
 }
+
+/**
+ * 根路径能力包运行时：供路径已自带 `/api/*` 或挂载在根路径（`/admin/*`、`/billing/*`、`/agent/*`）
+ * 的后端 HTTP 适配器使用，避免重复拼出 `/api/api/*`。
+ */
+export function createOriginCapabilityRuntime(): CapabilityRuntimeDeps {
+  return {
+    baseUrl: import.meta.env.VITE_API_ORIGIN ?? '',
+    fetchImpl: globalThis.fetch,
+  }
+}

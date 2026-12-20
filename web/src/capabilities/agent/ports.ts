@@ -1,0 +1,59 @@
+import type {
+  AgentApprovalViewDTO,
+  AgentCancelResultDTO,
+  AgentDeleteResultDTO,
+  AgentEventDTO,
+  AgentQueueDTO,
+  AgentQueuedMessageDTO,
+  AgentRunDTO,
+  AgentSendRequest,
+  AgentSendResultDTO,
+  AgentSessionDTO,
+} from './contracts'
+
+export interface AgentManagementPort {
+  sendMessage(req: AgentSendRequest, signal?: AbortSignal): Promise<AgentSendResultDTO>
+  getQueue(sessionId: string, signal?: AbortSignal): Promise<AgentQueueDTO>
+  updateQueue(
+    sessionId: string,
+    req: { expected_revision: number; paused?: boolean; promote_message_id?: string },
+    signal?: AbortSignal,
+  ): Promise<AgentQueueDTO>
+  editQueuedMessage(
+    sessionId: string,
+    messageId: string,
+    req: { expected_revision: number; text: string },
+    signal?: AbortSignal,
+  ): Promise<AgentQueuedMessageDTO>
+  deleteQueuedMessage(
+    sessionId: string,
+    messageId: string,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<AgentQueueDTO>
+  withdrawQueuedMessage(
+    sessionId: string,
+    messageId: string,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<AgentQueueDTO>
+  archiveSession(sessionId: string, signal?: AbortSignal): Promise<AgentSessionDTO>
+  deleteSession(sessionId: string, signal?: AbortSignal): Promise<AgentDeleteResultDTO>
+  listRuns(sessionId: string, signal?: AbortSignal): Promise<AgentRunDTO[]>
+  getRun(
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<{ run: AgentRunDTO; approvals: AgentApprovalViewDTO[] }>
+  cancelRun(runId: string, reason?: string, signal?: AbortSignal): Promise<AgentCancelResultDTO>
+  decideApproval(
+    approvalId: string,
+    decision: 'approve' | 'deny',
+    idempotencyKey?: string,
+    signal?: AbortSignal,
+  ): Promise<AgentApprovalViewDTO>
+  streamRunEvents(
+    runId: string,
+    afterSeq: number | null,
+    signal: AbortSignal,
+  ): AsyncIterable<AgentEventDTO>
+}
