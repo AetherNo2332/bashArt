@@ -182,7 +182,59 @@ describe('capabilities/billing adapter', () => {
     expect(calls[0]?.init.body).toBe(JSON.stringify({ note: 'revoke' }))
   })
 
-  test('resolveBatch POST 条目并回传逐条结果汇总', async () => {
+  test('createRedeemBatch POST 额度 / 数量 / 备注并解包一次性明文码清单', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        batch: {
+          ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 0, Status: 'active',
+          Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z',
+          Disabled: false, DisabledAt: '', DisabledBy: '', Codes: ['CODE-1', 'CODE-2'],
+        },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const batch = await adapter.createRedeemBatch({ microcredits: 500, count: 2, note: 'campaign' })
+    expect(batch.Codes).toEqual(['CODE-1', 'CODE-2'])
+    expect(calls[0]?.input).toBe('/billing/admin/redeem-batches')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({ microcredits: 500, count: 2, note: 'campaign' }),
+    )
+  })
+
+  test('resolveOrder POST resolve 动作并回传订单快照', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        ID: 'o1', UserID: 'u1', Capability: 'text', Status: 'settled', BillingMode: 'token',
+        ReservedMicrocredits: 1000, ActualMicrocredits: 800, RefundedMicrocredits: 0,
+        ProviderReqID: '', IdempotencyKey: 'idem-1', UncertainReason: '',
+        CreatedAt: '2026-12-18T00:00:00Z', UpdatedAt: '2026-12-18T00:01:00Z',
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const order = await adapter.resolveOrder({
+      orderId: 'o1',
+      action: 'settle',
+      amountMicrocredits: 800,
+      note: 'operator review',
+    })
+    expect(order.ID).toBe('o1')
+    expect(calls[0]?.input).toBe('/billing/orders')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({
+        action: 'resolve',
+        order_id: 'o1',
+        admin_action: 'settle',
+        microcredits: 800,
+        note: 'operator review',
+      }),
+    )
+  })
+
+  test('resolveOrdersBatch POST 条目并回传逐条结果汇总', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
         Outcomes: [
@@ -194,7 +246,7 @@ describe('capabilities/billing adapter', () => {
     )
     const adapter = makeAdapter(fetchImpl)
 
-    const result = await adapter.resolveBatch([
+    const result = await adapter.resolveOrdersBatch([
       { order_id: 'o1', action: 'settle', amount_microcredits: 800 },
       { order_id: 'o2', action: 'refund', amount_microcredits: 0 },
     ])
@@ -206,6 +258,28 @@ describe('capabilities/billing adapter', () => {
         { order_id: 'o1', action: 'settle', amount_microcredits: 800 },
         { order_id: 'o2', action: 'refund', amount_microcredits: 0 },
       ] }),
+    )
+  })
+
+  test('grantCredits POST 用户 / 金额 / 备注并解包账户快照（含真实版本）', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        account: {
+          UserID: 'u1',
+          AvailableMicrocredits: 2_500_000,
+          ReservedMicrocredits: 500_000,
+          Version: 7,
+        },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const account = await adapter.grantCredits({ userId: 'u1', amountMicrocredits: 500_000, memo: 'bonus' })
+    expect(account.Version).toBe(7)
+    expect(calls[0]?.input).toBe('/billing/admin/grant')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({ user_id: 'u1', microcredits: 500_000, memo: 'bonus' }),
     )
   })
 

@@ -21,6 +21,7 @@ import (
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	logicalmodelstore "bashart/backend/capability/logicalmodel/store"
 	logicalsurface "bashart/backend/capability/logicalmodel/surface/http"
+	"bashart/backend/capability/policysettings/policy"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
 	"bashart/backend/capability/provider"
@@ -187,7 +188,18 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.LogicalModel = logicalModule
 
-	providerModule, err := provider.New(providerapi.Deps{Fetch: providerFetch{client: outboundClient}})
+	// Upstream request timeout is policy-driven through the runtime_policy reader:
+	// a missing/corrupt row or a reader failure lets the transport fall back to
+	// its own fail-closed default. The resolver runs per Execute call, so an
+	// operator change takes effect without a process restart.
+	providerRequestTimeout := func() time.Duration {
+		view, err := slice1.Policy.RuntimePolicy(context.Background())
+		if err != nil {
+			return 0
+		}
+		return view.UpstreamRequestTimeout()
+	}
+	providerModule, err := provider.New(providerapi.Deps{Fetch: providerFetch{client: outboundClient}, RequestTimeout: providerRequestTimeout})
 	if err != nil {
 		return nil, err
 	}
@@ -303,6 +315,12 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/api/models/", logicalHandler)
 	out.Routes.Handle("/api/workbench/", workbenchHandler)
 
+	// policyTextInterceptor adapts the policysettings typed reader to the worker's
+	// textInterceptor port. A reader failure, a disabled switch or an empty rule
+	// set leaves the text unchanged (fail closed); the interceptor never touches
+	// the upstream body, the recorded call log or the audit record.
+	policyInterceptor := policyTextInterceptor{reader: slice1.Policy}
+
 	workerID := deps.WorkerID
 	if workerID == "" {
 		workerID = "w1-worker"
@@ -329,9 +347,32 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		// the workbench consumer queue.
 		consumerKind: "workbench",
 		policy:       slice1.Policy,
+		interceptor:  policyInterceptor,
 		Report: func(err error) {
 			log.Printf("assembly: worker: %v", err)
 		},
 	}
 	return out, nil
+}
+
+// policyInterceptionReader is the narrow typed-reader surface the interceptor
+// adapter needs; the full policysettings Module satisfies it.
+type policyInterceptionReader interface {
+	Interception(ctx context.Context) (policy.InterceptionSetting, error)
+}
+
+// policyTextInterceptor rewrites one user-visible error/response text through
+// the configured interception rules. A reader failure leaves the text in place
+// (fail closed).
+type policyTextInterceptor struct {
+	reader policyInterceptionReader
+}
+
+// Intercept implements the worker's textInterceptor port.
+func (a policyTextInterceptor) Intercept(ctx context.Context, text string) string {
+	setting, err := a.reader.Interception(ctx)
+	if err != nil {
+		return text
+	}
+	return policy.ApplyInterception(setting, text)
 }

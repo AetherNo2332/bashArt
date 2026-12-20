@@ -86,7 +86,8 @@ func TestGetAdminConfig_ProjectsWithoutPassword(t *testing.T) {
 	ports := &fakePorts{config: api.AdminConfig{
 		Enabled: true, Host: "smtp.example.com", Port: 587, Username: "relay",
 		Encryption: "starttls", FromEmail: "ops@example.com", FromName: "Ops", HasPassword: true,
-		UpdatedBy: "admin", CreatedAt: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC),
+		UpdatedBy: "admin", Revision: 3,
+		CreatedAt: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC),
 		UpdatedAt: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC),
 	}}
 	handler := newHandler(t, ports)
@@ -103,8 +104,33 @@ func TestGetAdminConfig_ProjectsWithoutPassword(t *testing.T) {
 	if body["has_password"] != true || body["host"] != "smtp.example.com" {
 		t.Fatalf("body = %#v", body)
 	}
+	if body["revision"] != float64(3) {
+		t.Fatalf("revision = %v, want 3", body["revision"])
+	}
 	if _, leaked := body["password"]; leaked {
 		t.Fatal("password leaked onto the projection")
+	}
+}
+
+func TestUpdateAdminConfig_EchoesPersistedRevision(t *testing.T) {
+	ports := &fakePorts{config: api.AdminConfig{
+		Enabled: true, Host: "smtp.example.com", Port: 587, FromEmail: "ops@example.com",
+		Revision: 2, UpdatedBy: "admin",
+	}}
+	handler := newHandler(t, ports)
+	body := `{"enabled": true, "host": "smtp.example.com", "port": 587, "from_email": "ops@example.com"}`
+	req := httptest.NewRequest(http.MethodPatch, "/admin/settings/email", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if decoded["revision"] != float64(2) {
+		t.Fatalf("revision = %v, want 2", decoded["revision"])
 	}
 }
 

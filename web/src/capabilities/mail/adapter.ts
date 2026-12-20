@@ -41,6 +41,7 @@ interface MailConfigWire {
   from_name: string
   has_password: boolean
   updated_by: string
+  revision: number
   created_at: string
   updated_at: string
 }
@@ -172,6 +173,7 @@ function configFromWire(wire: MailConfigWire): MailConfig {
     fromName: wire.from_name,
     hasPassword: wire.has_password,
     updatedBy: wire.updated_by,
+    revision: typeof wire.revision === 'number' ? wire.revision : 0,
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
   }

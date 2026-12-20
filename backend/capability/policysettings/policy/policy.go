@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/policy/internal"
@@ -114,6 +115,58 @@ type RuntimePolicy struct {
 	Storage  map[string]any `json:"storage"`
 	Task     map[string]any `json:"task"`
 	Request  map[string]any `json:"request"`
+}
+
+// Runtime policy bounds and defaults (fail-closed). Only the fields this lane
+// consumes are typed; unknown leaves stay in the loose maps and remain future
+// migration debt.
+const (
+	// DefaultUpstreamRequestTimeoutSeconds bounds one outbound provider/upstream
+	// request when the row is absent or corrupt.
+	DefaultUpstreamRequestTimeoutSeconds = 300
+	// MinUpstreamRequestTimeoutSeconds floors the configured timeout so a bad
+	// value cannot turn the bound into an immediate failure.
+	MinUpstreamRequestTimeoutSeconds = 10
+	// MaxUpstreamRequestTimeoutSeconds caps the configured timeout so a bad value
+	// cannot hang an upstream call for the whole process lifetime.
+	MaxUpstreamRequestTimeoutSeconds = 600
+)
+
+// RuntimePolicyView is the typed projection of the runtime_policy composite.
+// It carries only the limits this lane actually consumes; a missing or corrupt
+// row resolves to DefaultRuntimePolicyView rather than a zero value.
+type RuntimePolicyView struct {
+	UpstreamRequestTimeoutSeconds int64
+}
+
+// DefaultRuntimePolicyView returns the fail-closed runtime budget used when the
+// row is absent or malformed.
+func DefaultRuntimePolicyView() RuntimePolicyView {
+	return RuntimePolicyView{UpstreamRequestTimeoutSeconds: DefaultUpstreamRequestTimeoutSeconds}
+}
+
+// UpstreamRequestTimeout translates the configured request bound to a duration.
+func (v RuntimePolicyView) UpstreamRequestTimeout() time.Duration {
+	seconds := v.UpstreamRequestTimeoutSeconds
+	if seconds < MinUpstreamRequestTimeoutSeconds {
+		seconds = MinUpstreamRequestTimeoutSeconds
+	}
+	if seconds > MaxUpstreamRequestTimeoutSeconds {
+		seconds = MaxUpstreamRequestTimeoutSeconds
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// clampTimeoutSeconds floors and caps a configured timeout within the safe
+// bounds; a non-positive value falls back to the minimum.
+func clampTimeoutSeconds(seconds int64) int64 {
+	if seconds < MinUpstreamRequestTimeoutSeconds {
+		return MinUpstreamRequestTimeoutSeconds
+	}
+	if seconds > MaxUpstreamRequestTimeoutSeconds {
+		return MaxUpstreamRequestTimeoutSeconds
+	}
+	return seconds
 }
 
 // DefaultFeatureAvailability seeds the surface switches. Frontend models and
@@ -251,6 +304,32 @@ func (p *Policy) DecodeFeatureAvailability(raw json.RawMessage) (FeatureAvailabi
 	return internal.DecodeStrict[FeatureAvailability](raw)
 }
 
+// DecodeDrawingEngine parses one row into the engine enum.
+func (p *Policy) DecodeDrawingEngine(raw json.RawMessage) (DrawingEngine, error) {
+	return internal.DecodeStrict[DrawingEngine](raw)
+}
+
+// DecodeInterception parses one row into the interception setting.
+func (p *Policy) DecodeInterception(raw json.RawMessage) (InterceptionSetting, error) {
+	return internal.DecodeStrict[InterceptionSetting](raw)
+}
+
+// DecodeRuntimePolicy parses one row into the typed runtime view. Unknown leaves
+// stay in the loose RuntimePolicy maps and are not mirrored onto the typed
+// surface; a non-positive or out-of-bound numeric leaf is clamped to the safe
+// bounds rather than failing the whole read.
+func (p *Policy) DecodeRuntimePolicy(raw json.RawMessage) (RuntimePolicyView, error) {
+	loose, err := internal.DecodeStrict[RuntimePolicy](raw)
+	if err != nil {
+		return RuntimePolicyView{}, err
+	}
+	view := DefaultRuntimePolicyView()
+	if seconds, ok := loose.Request["upstream_request_timeout_seconds"].(float64); ok {
+		view.UpstreamRequestTimeoutSeconds = clampTimeoutSeconds(int64(seconds))
+	}
+	return view, nil
+}
+
 // Project maps the persisted switches onto the public-safe wire view.
 func (p *Policy) Project(value FeatureAvailability) PublicFeatures {
 	return PublicFeatures{
@@ -280,4 +359,28 @@ func mustMarshal(value any) json.RawMessage {
 		panic(err)
 	}
 	return encoded
+}
+
+// ApplyInterception runs the ordered replacement rules over one user-visible
+// text. The switch disabled, an empty rule list, an empty text, or no match
+// returns raw unchanged. Rules are evaluated in stored order; the first rule
+// whose match text is a case-insensitive substring wins and its whole
+// replacement text is returned (the matched substring is not spliced back).
+// The pure function never touches an upstream body, a call log or an audit
+// record: the caller applies it only to the user-visible projection.
+func ApplyInterception(setting InterceptionSetting, raw string) string {
+	if !setting.Enabled || len(setting.Rules) == 0 || raw == "" {
+		return raw
+	}
+	haystack := strings.ToLower(raw)
+	for _, rule := range setting.Rules {
+		contains := strings.TrimSpace(rule.Contains)
+		if contains == "" {
+			continue
+		}
+		if strings.Contains(haystack, strings.ToLower(contains)) {
+			return rule.Replace
+		}
+	}
+	return raw
 }

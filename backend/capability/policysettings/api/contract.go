@@ -151,9 +151,6 @@ const (
 	// axis projects only the safe public fields; no internal-only setting lives
 	// in this key.
 	KeySiteAppearance = "site_appearance"
-	// KeyWelcomeEnabled gates the public welcome page. Missing or malformed fails
-	// closed (disabled) on the public read axis.
-	KeyWelcomeEnabled = "welcome.enabled"
 )
 
 // LoginMode constants accepted by the KeyLoginMode key.

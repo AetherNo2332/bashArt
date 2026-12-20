@@ -15,6 +15,8 @@ export type {
   CallLogStats,
   ChannelAdminError,
   ChannelAdminErrorCode,
+  ChannelModelWriteDTO,
+  ChannelWriteDTO,
   ProbeResultDTO,
   UpstreamCandidateDTO,
 } from './contracts'

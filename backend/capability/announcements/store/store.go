@@ -50,7 +50,7 @@ func (s *S) Create(ctx context.Context, ann api.Announcement, then func(tx.Tx) e
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		_, err := txn.Exec(ctx, insertAnnouncementSQL,
 			ann.ID, ann.Title, ann.Content, ann.ImageResourceID, ann.Level,
-			boolInt(ann.Pinned), ann.Status, ann.CreatedBy,
+			boolInt(ann.Pinned), ann.Status, ann.CreatedBy, ann.Revision,
 			sqldb.TimeText(ann.PublishedAt), nilTime(ann.ClosedAt), sqldb.TimeText(ann.CreatedAt), sqldb.TimeText(ann.UpdatedAt),
 		)
 		if err != nil {
@@ -72,7 +72,7 @@ func (s *S) Update(ctx context.Context, ann api.Announcement, then func(tx.Tx) e
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		affected, err := txn.Exec(ctx, updateAnnouncementSQL,
 			ann.Title, ann.Content, ann.ImageResourceID, ann.Level, boolInt(ann.Pinned),
-			sqldb.TimeText(ann.UpdatedAt), ann.ID,
+			ann.Revision, sqldb.TimeText(ann.UpdatedAt), ann.ID,
 		)
 		if err != nil {
 			return err
@@ -248,7 +248,7 @@ func (s *S) CreateBanner(ctx context.Context, banner api.BannerAnnouncement, the
 		_, err := txn.Exec(ctx, insertBannerSQL,
 			banner.ID, banner.Title, string(runs), banner.NoticeType, banner.Link,
 			banner.Status, banner.SortOrder, nilTime(banner.StartsAt), nilTime(banner.EndsAt),
-			banner.CreatedBy, sqldb.TimeText(banner.CreatedAt), sqldb.TimeText(banner.UpdatedAt),
+			banner.CreatedBy, banner.Revision, sqldb.TimeText(banner.CreatedAt), sqldb.TimeText(banner.UpdatedAt),
 		)
 		if err != nil {
 			return err
@@ -274,7 +274,7 @@ func (s *S) UpdateBanner(ctx context.Context, banner api.BannerAnnouncement, the
 		affected, err := txn.Exec(ctx, updateBannerSQL,
 			banner.Title, string(runs), banner.NoticeType, banner.Link, banner.Status,
 			banner.SortOrder, nilTime(banner.StartsAt), nilTime(banner.EndsAt),
-			sqldb.TimeText(banner.UpdatedAt), banner.ID,
+			banner.Revision, sqldb.TimeText(banner.UpdatedAt), banner.ID,
 		)
 		if err != nil {
 			return err
@@ -397,7 +397,7 @@ func scanAnnouncement(rows tx.Rows) (api.Announcement, error) {
 		updatedAt   string
 	)
 	if err := rows.Scan(&ann.ID, &ann.Title, &ann.Content, &ann.ImageResourceID, &ann.Level,
-		&pinned, &ann.Status, &ann.CreatedBy, &published, &closedAtRaw, &createdAt, &updatedAt); err != nil {
+		&pinned, &ann.Status, &ann.CreatedBy, &ann.Revision, &published, &closedAtRaw, &createdAt, &updatedAt); err != nil {
 		return api.Announcement{}, err
 	}
 	var err error
@@ -432,7 +432,7 @@ func scanFeedItem(rows tx.Rows) (api.AnnouncementFeedItem, error) {
 		readAtRaw   sql.NullString
 	)
 	if err := rows.Scan(&ann.ID, &ann.Title, &ann.Content, &ann.ImageResourceID, &ann.Level,
-		&pinned, &ann.Status, &ann.CreatedBy, &published, &closedAtRaw, &createdAt, &updatedAt,
+		&pinned, &ann.Status, &ann.CreatedBy, &ann.Revision, &published, &closedAtRaw, &createdAt, &updatedAt,
 		&readAtRaw); err != nil {
 		return api.AnnouncementFeedItem{}, err
 	}
@@ -474,7 +474,7 @@ func scanBanner(rows tx.Rows) (api.BannerAnnouncement, error) {
 		updatedAt string
 	)
 	if err := rows.Scan(&banner.ID, &banner.Title, &runsRaw, &banner.NoticeType, &banner.Link,
-		&banner.Status, &banner.SortOrder, &startsRaw, &endsRaw, &banner.CreatedBy, &createdAt, &updatedAt); err != nil {
+		&banner.Status, &banner.SortOrder, &startsRaw, &endsRaw, &banner.CreatedBy, &banner.Revision, &createdAt, &updatedAt); err != nil {
 		return api.BannerAnnouncement{}, err
 	}
 	if strings.TrimSpace(runsRaw) == "" {
@@ -546,24 +546,24 @@ func bannerWhere(keyword, status string) (string, []any) {
 
 const (
 	insertAnnouncementSQL = `INSERT INTO announcements
-	(id, title, content, image_resource_id, level, pinned, status, created_by, published_at, closed_at, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	(id, title, content, image_resource_id, level, pinned, status, created_by, revision, published_at, closed_at, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	updateAnnouncementSQL = `UPDATE announcements
-	SET title = ?, content = ?, image_resource_id = ?, level = ?, pinned = ?, updated_at = ?
+	SET title = ?, content = ?, image_resource_id = ?, level = ?, pinned = ?, revision = ?, updated_at = ?
 	WHERE id = ?`
 
-	closeAnnouncementSQL = `UPDATE announcements SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'active'`
+	closeAnnouncementSQL = `UPDATE announcements SET status = 'closed', closed_at = ?, revision = revision + 1 WHERE id = ? AND status = 'active'`
 
-	getAnnouncementSQL = `SELECT id, title, content, image_resource_id, level, pinned, status, created_by,
+	getAnnouncementSQL = `SELECT id, title, content, image_resource_id, level, pinned, status, created_by, revision,
 		published_at, closed_at, created_at, updated_at FROM announcements WHERE id = ?`
 
-	selectAnnouncementsSQL = `SELECT id, title, content, image_resource_id, level, pinned, status, created_by,
+	selectAnnouncementsSQL = `SELECT id, title, content, image_resource_id, level, pinned, status, created_by, revision,
 		published_at, closed_at, created_at, updated_at FROM announcements`
 
 	countAnnouncementsSQL = `SELECT COUNT(*) FROM announcements`
 
-	feedAnnouncementsSQL = `SELECT a.id, a.title, a.content, a.image_resource_id, a.level, a.pinned, a.status, a.created_by,
+	feedAnnouncementsSQL = `SELECT a.id, a.title, a.content, a.image_resource_id, a.level, a.pinned, a.status, a.created_by, a.revision,
 		a.published_at, a.closed_at, a.created_at, a.updated_at, r.read_at
 		FROM announcements a
 		LEFT JOIN user_announcement_reads r ON r.announcement_id = a.id AND r.user_id = ?
@@ -579,25 +579,25 @@ const (
 		ON CONFLICT (announcement_id, user_id) DO UPDATE SET read_at = excluded.read_at`
 
 	insertBannerSQL = `INSERT INTO banner_announcements
-		(id, title, title_runs, notice_type, link, status, sort_order, starts_at, ends_at, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		(id, title, title_runs, notice_type, link, status, sort_order, starts_at, ends_at, created_by, revision, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	updateBannerSQL = `UPDATE banner_announcements
-		SET title = ?, title_runs = ?, notice_type = ?, link = ?, status = ?, sort_order = ?, starts_at = ?, ends_at = ?, updated_at = ?
+		SET title = ?, title_runs = ?, notice_type = ?, link = ?, status = ?, sort_order = ?, starts_at = ?, ends_at = ?, revision = ?, updated_at = ?
 		WHERE id = ?`
 
 	deleteBannerSQL = `DELETE FROM banner_announcements WHERE id = ?`
 
 	getBannerSQL = `SELECT id, title, title_runs, notice_type, link, status, sort_order, starts_at, ends_at,
-		created_by, created_at, updated_at FROM banner_announcements WHERE id = ?`
+		created_by, revision, created_at, updated_at FROM banner_announcements WHERE id = ?`
 
 	selectBannersSQL = `SELECT id, title, title_runs, notice_type, link, status, sort_order, starts_at, ends_at,
-		created_by, created_at, updated_at FROM banner_announcements`
+		created_by, revision, created_at, updated_at FROM banner_announcements`
 
 	countBannersSQL = `SELECT COUNT(*) FROM banner_announcements`
 
 	activeBannersSQL = `SELECT id, title, title_runs, notice_type, link, status, sort_order, starts_at, ends_at,
-		created_by, created_at, updated_at FROM banner_announcements
+		created_by, revision, created_at, updated_at FROM banner_announcements
 		WHERE status = 'active'
 		AND (starts_at IS NULL OR starts_at <= ?)
 		AND (ends_at IS NULL OR ends_at >= ?)

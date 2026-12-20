@@ -13,7 +13,14 @@ import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import { StatusBadge } from './controls/status-badge'
 import { BannerDialog } from './dialogs/banner-dialog'
+import { GroupDialog } from './dialogs/group-dialog'
 import { AnnouncementDialog } from './dialogs/announcement-dialog'
+import { ChannelDialog } from './dialogs/channel-dialog'
+import { ChannelModelDialog } from './dialogs/channel-model-dialog'
+import { RedeemBatchDialog } from './dialogs/redeem-batch-dialog'
+import { ResolveDialog } from './dialogs/resolve-dialog'
+import { BulkResolveDialog } from './dialogs/bulk-resolve-dialog'
+import { GrantDialog } from './dialogs/grant-dialog'
 import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 import { UpstreamImportDialog } from './upstream-import-dialog'
 
@@ -42,6 +49,42 @@ function rowActionLabel(actionKey: string, row: AdminRow): MessageKey {
     return row.status === true ? 'admin.action.disable' : 'admin.action.enable'
   }
   return 'admin.action.enable'
+}
+
+/** 删除 / 关闭确认弹窗标题：按 intent 取对应文案。 */
+function confirmTitle(intent: AdminActionIntent): MessageKey {
+  switch (intent) {
+    case 'closeAnnouncement':
+      return 'admin.dialog.announcement.confirmCloseTitle'
+    case 'deleteBanner':
+      return 'admin.dialog.banner.confirmDeleteTitle'
+    case 'deleteUserGroup':
+      return 'admin.dialog.group.confirmDeleteTitle'
+    case 'deleteChannel':
+      return 'admin.dialog.channel.confirmDeleteTitle'
+    case 'deleteChannelModel':
+      return 'admin.dialog.channelModel.confirmDeleteTitle'
+    default:
+      return 'admin.common.delete'
+  }
+}
+
+/** 删除 / 关闭确认弹窗正文：按 intent 取对应文案。 */
+function confirmDescription(intent: AdminActionIntent): MessageKey {
+  switch (intent) {
+    case 'closeAnnouncement':
+      return 'admin.dialog.announcement.confirmCloseBody'
+    case 'deleteBanner':
+      return 'admin.dialog.banner.confirmDeleteBody'
+    case 'deleteUserGroup':
+      return 'admin.dialog.group.confirmDeleteBody'
+    case 'deleteChannel':
+      return 'admin.dialog.channel.confirmDeleteBody'
+    case 'deleteChannelModel':
+      return 'admin.dialog.channelModel.confirmDeleteBody'
+    default:
+      return 'admin.dialog.banner.confirmDeleteBody'
+  }
 }
 
 export function ConfigList(props: {
@@ -167,19 +210,70 @@ export function ConfigList(props: {
         onCancel={actionApi.cancelDialog}
       />
 
+<GroupDialog
+        open={actionApi.groupDialog !== null}
+        initial={actionApi.groupDialog?.row ?? null}
+        submitting={actionApi.groupDialog?.submitting ?? false}
+        onSubmit={actionApi.submitGroup}
+        onCancel={actionApi.cancelDialog}
+      />
+
+      <ChannelDialog
+        open={actionApi.channelDialog !== null}
+        initial={actionApi.channelDialog?.row ?? null}
+        submitting={actionApi.channelDialog?.submitting ?? false}
+        onSubmit={actionApi.submitChannel}
+        onCancel={actionApi.cancelDialog}
+      />
+
+      <ChannelModelDialog
+        open={actionApi.channelModelDialog !== null}
+        initial={actionApi.channelModelDialog?.row ?? null}
+        submitting={actionApi.channelModelDialog?.submitting ?? false}
+        ports={props.ports}
+        onSubmit={actionApi.submitChannelModel}
+        onCancel={actionApi.cancelDialog}
+      />
+
+      {actionApi.createBatchDialog ? (
+        <RedeemBatchDialog
+          state={actionApi.createBatchDialog}
+          onSubmit={actionApi.submitCreateBatch}
+          onCancel={actionApi.cancelDialog}
+          onDismissResult={actionApi.dismissCreateBatchResult}
+        />
+      ) : null}
+
+      {actionApi.resolveDialog ? (
+        <ResolveDialog
+          state={actionApi.resolveDialog}
+          onSubmit={actionApi.submitResolve}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      {actionApi.bulkDialog ? (
+        <BulkResolveDialog
+          state={actionApi.bulkDialog}
+          rows={rows}
+          onSubmit={actionApi.submitBulk}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      {actionApi.grantDialog ? (
+        <GrantDialog
+          state={actionApi.grantDialog}
+          onSubmit={actionApi.submitGrant}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
       {actionApi.confirmState ? (
         <ConfirmDialog
           open
-          title={
-            actionApi.confirmState.intent === 'closeAnnouncement'
-              ? t('admin.dialog.announcement.confirmCloseTitle')
-              : t('admin.dialog.banner.confirmDeleteTitle')
-          }
-          description={
-            actionApi.confirmState.intent === 'closeAnnouncement'
-              ? t('admin.dialog.announcement.confirmCloseBody')
-              : t('admin.dialog.banner.confirmDeleteBody')
-          }
+          title={confirmTitle(actionApi.confirmState.intent)}
+description={confirmDescription(actionApi.confirmState.intent)}
           confirmLabel={
             actionApi.confirmState.intent === 'closeAnnouncement'
               ? t('admin.common.close')

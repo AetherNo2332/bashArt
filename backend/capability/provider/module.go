@@ -21,7 +21,7 @@ type Module struct {
 
 // New is the only constructor of capability/provider.
 func New(deps api.Deps) (*Module, error) {
-	exec, err := transport.New(transport.Deps{Fetch: deps.Fetch})
+	exec, err := transport.New(transport.Deps{Fetch: deps.Fetch, Timeout: deps.RequestTimeout})
 	if err != nil {
 		return nil, err
 	}

@@ -119,8 +119,12 @@ export function ConfigForm(props: {
   const actionApi = useAdminAction(props.ports)
 
   const scope = props.config.policyKey ?? props.config.id
+  const record = props.data.record
+  // 单键投影取行内 revision；多键投影（access）取每键真实 revision 映射，写轴逐键做 CAS。
   const expectedRevision =
-    typeof props.data.record?.revision === 'number' ? props.data.record.revision : undefined
+    typeof record?.revision === 'number'
+      ? record.revision
+      : (record?.revisionByKey as Record<string, number> | undefined)
 
   // 记录异步到达后，用后端真实值重置草稿；本地未提交修改不入库、不进导出。
   useEffect(() => {
@@ -147,6 +151,8 @@ export function ConfigForm(props: {
         : await props.ports.savePolicySetting(scope, draft, expectedRevision)
     setSaving(false)
     if (result.ok) {
+      // 重读后端真实值作为新基线，避免后续保存沿用旧 revision。
+      props.data.reload?.()
       setNotice({ tone: 'info', text: t('admin.form.saveSuccess') })
     } else {
       setNotice({ tone: 'danger', text: result.message || t('admin.form.saveFailed') })

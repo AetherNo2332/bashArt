@@ -226,6 +226,32 @@ export interface ResolveBatchResult {
   Skipped: number
 }
 
+/** 新建兑换码批次输入（管理员写轴；金额单位微积分，前端不换算）。 */
+export interface CreateRedeemBatchInput {
+  microcredits: number
+  count: number
+  note?: string
+}
+
+/**
+ * 单订单核对输入（管理员写轴）。
+ * `settle`：操作员声明金额（仍受 hold 与 charge-limit 上限约束，不补扣可用）；
+ * `refund`：整单剩余预授权一次性退回（金额须等于 remainder，不等被拒）。
+ */
+export interface ResolveOrderInput {
+  orderId: string
+  action: 'settle' | 'refund'
+  amountMicrocredits: number
+  note?: string
+}
+
+/** 手工调额输入（管理员写轴；正数赠送、负数扣减，后端拒绝 0）。 */
+export interface GrantCreditsInput {
+  userId: string
+  amountMicrocredits: number
+  memo?: string
+}
+
 // ---------------------------------------------------------------------------
 // 本人读面 DTO（`/billing/account`、`/billing/ledger`；调用者来自会话，不传 user_id）
 // ---------------------------------------------------------------------------
