@@ -37,6 +37,8 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated, isLoading } = useIdentitySession()
   const location = useLocation()
   const openDialog = useAuthDialogStore((state) => state.openDialog)
+  const dismissedNext = useAuthDialogStore((state) => state.dismissedNext)
+  const clearDismissed = useAuthDialogStore((state) => state.clearDismissed)
   const next = location.pathname + location.search
   const guest = isGuestWorkspacePath(location.pathname)
 
@@ -48,13 +50,20 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   })
   // Fail-closed：仅明确 `page` 跳独立登录页；默认 / 失败 / 不可用 / 配置缺失一律 modal。
   const loginMode = settingsQuery.data?.loginMode === 'page' ? 'page' : 'modal'
+  const dismissed =
+    !guest && !isLoading && !isAuthenticated && loginMode === 'modal' && dismissedNext === next
 
   // Dialog state is an effect: never call openDialog during render. Whitelist paths never
-  // open the dialog; the selector returns a stable store function and `next` is a primitive.
+  // open the dialog and reset any prior dismissal so subsequent navigation prompts again.
   useEffect(() => {
-    if (guest || isLoading || isAuthenticated || loginMode !== 'modal') return
+    if (guest) {
+      if (dismissedNext !== null) clearDismissed()
+      return
+    }
+    if (isLoading || isAuthenticated || loginMode !== 'modal') return
+    if (dismissedNext === next) return
     openDialog('login', next)
-  }, [guest, isLoading, isAuthenticated, loginMode, openDialog, next])
+  }, [guest, isLoading, isAuthenticated, loginMode, dismissedNext, next, clearDismissed, openDialog])
 
   // Whitelist first: guests bypass the loading/auth gates entirely, no render-phase setState.
   if (guest) return <>{children}</>
@@ -62,6 +71,9 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   if (!isAuthenticated) {
     if (loginMode === 'page') {
       return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />
+    }
+    if (dismissed) {
+      return <Navigate to="/" replace />
     }
     return null
   }

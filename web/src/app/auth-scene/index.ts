@@ -38,7 +38,7 @@ export type {
 } from './api'
 
 export { useAuthDialogStore } from './hooks'
-export type { AuthDialogState } from './hooks'
+export type { AuthDialogCloseReason, AuthDialogState } from './hooks'
 export { useAuthSettings, useSharedCanvas, useVerificationCountdown, useReferralEntry } from './hooks'
 export type { AuthSettingsState, SharedCanvasState, VerificationCountdown } from './hooks'
 

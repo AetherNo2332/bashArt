@@ -37,6 +37,7 @@ const messages = {
   'app.language.label': '语言',
   'app.account.label': '账号菜单',
   'app.account.login': '登录',
+  'app.account.register': '创建账号',
   'app.account.logout': '退出登录',
   'app.account.loading': '正在读取账号',
   'app.account.guest': '访客',
