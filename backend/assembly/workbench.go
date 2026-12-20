@@ -31,6 +31,7 @@ import (
 	"bashart/backend/capability/task/authorization"
 	"bashart/backend/capability/task/delivery"
 	taskstore "bashart/backend/capability/task/store"
+	taskhttp "bashart/backend/capability/task/surface/http"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
@@ -295,6 +296,12 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
+	taskHandler, err := taskhttp.New(taskhttp.Deps{
+		Tasks: taskModule, UserID: sessionUserID(slice1.Identity),
+	})
+	if err != nil {
+		return nil, err
+	}
 	out.Routes.Handle("/admin/channels", channelHandler)
 	out.Routes.Handle("/admin/channels/", channelHandler)
 	out.Routes.Handle("/admin/channel-models", channelHandler)
@@ -314,6 +321,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/api/models", logicalHandler)
 	out.Routes.Handle("/api/models/", logicalHandler)
 	out.Routes.Handle("/api/workbench/", workbenchHandler)
+	out.Routes.Handle(taskhttp.BasePath, taskHandler)
+	out.Routes.Handle(taskhttp.BasePath+"/", taskHandler)
 
 	// policyTextInterceptor adapts the policysettings typed reader to the worker's
 	// textInterceptor port. A reader failure, a disabled switch or an empty rule

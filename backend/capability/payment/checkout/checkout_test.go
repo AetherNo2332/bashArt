@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,35 @@ type fakePayments struct {
 	active      map[string]int64
 	attempts    map[string]int
 	inbox       map[string]api.Notification
+	calls       *callLog
+}
+
+// callLog records the ordered side-effect calls of one harness so a test can
+// prove the provider query happens before any local state change.
+type callLog struct {
+	mu      sync.Mutex
+	entries []string
+}
+
+func (c *callLog) add(entry string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = append(c.entries, entry)
+}
+
+func (c *callLog) snapshot() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.entries...)
+}
+
+func (c *callLog) reset() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = nil
 }
 
 func newFakePayments() *fakePayments {
@@ -81,6 +111,7 @@ func (f *fakePayments) Advance(_ context.Context, order api.PaymentOrder, expect
 // a callback failure restores the previous row and the reserved stock unit, the
 // in-memory analogue of the store's single transaction.
 func (f *fakePayments) AdvanceThen(_ context.Context, order api.PaymentOrder, expectedStatus string, then func(tx.Tx) error) (api.PaymentOrder, error) {
+	f.calls.add("payments.advance")
 	f.mu.Lock()
 	current, ok := f.orders[order.ID]
 	if !ok {
@@ -233,8 +264,10 @@ type fakeGateway struct {
 	queryErr    error
 	openErr     error
 	parseErr    error
+	afterQuery  func()
 	openCalls   int
 	queryCalls  int
+	calls       *callLog
 }
 
 func (g *fakeGateway) Open(_ context.Context, order api.PaymentOrder) (string, string, error) {
@@ -264,20 +297,26 @@ func (g *fakeGateway) Query(_ context.Context, order api.PaymentOrder) (api.Paym
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.queryCalls++
+	g.calls.add("gateway.query")
 	if g.queryErr != nil {
 		return api.PaymentOrder{}, g.queryErr
 	}
-	if g.queryOrder == nil {
-		return api.PaymentOrder{}, nil
+	var answer api.PaymentOrder
+	if g.queryOrder != nil {
+		answer = *g.queryOrder
+		if answer.ProviderOrderID == "" {
+			answer.ProviderOrderID = order.ProviderOrderID
+		}
+		if answer.Provider == "" {
+			answer.Provider = order.Provider
+		}
 	}
-	settled := *g.queryOrder
-	if settled.ProviderOrderID == "" {
-		settled.ProviderOrderID = order.ProviderOrderID
+	// afterQuery lets a test simulate another writer winning between the
+	// provider answer and the local conditional advance.
+	if g.afterQuery != nil {
+		g.afterQuery()
 	}
-	if settled.Provider == "" {
-		settled.Provider = order.Provider
-	}
-	return settled, nil
+	return answer, nil
 }
 
 // fakeAudit records the governance entries appended inside a write and can fail
@@ -390,15 +429,19 @@ type harness struct {
 	creditor   *fakeCreditor
 	commission *fakeCommission
 	audit      *fakeAudit
+	calls      *callLog
 	now        time.Time
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	now := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
+	calls := &callLog{}
 	payments := newFakePayments()
+	payments.calls = calls
 	shop := &fakeShop{products: map[string]api.Product{}}
 	gateway := &fakeGateway{}
+	gateway.calls = calls
 	patrol := &fakePatrol{payments: payments}
 	creditor := &fakeCreditor{entries: map[string]api.TopupCredit{}}
 	commission := &fakeCommission{seen: map[string]bool{}}
@@ -432,6 +475,7 @@ func newHarness(t *testing.T) *harness {
 		creditor:   creditor,
 		commission: commission,
 		audit:      audit,
+		calls:      calls,
 		now:        now,
 	}
 }
@@ -694,7 +738,7 @@ func TestCloseExpiredOrders_ReleasesStock(t *testing.T) {
 	}
 }
 
-func TestReconcile_MatchedMissingAndCSV(t *testing.T) {
+func TestReconcile_MatchedAndMissing(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	h.seedProduct(t, "credits-100", 10, true)
@@ -725,42 +769,6 @@ func TestReconcile_MatchedMissingAndCSV(t *testing.T) {
 	joined := strings.Join(report.Items, "\n")
 	if !strings.Contains(joined, "matched|order-1|") || !strings.Contains(joined, "missing_order|") {
 		t.Fatalf("items = %q", joined)
-	}
-
-	// The CSV export carries the header and the classified rows; no formula
-	// leading character survives the CSV field sanitizer.
-	csv := string(h.t.RenderCSV(report))
-	if !strings.HasPrefix(csv, "day,kind,payment_order_id,detail\n") {
-		t.Fatalf("csv header = %q", csv)
-	}
-	if strings.Contains(csv, "=HYPERLINK") {
-		t.Fatalf("csv carried an unsanitized formula: %q", csv)
-	}
-}
-
-// TestRenderCSV_SanitizesFormulaAndPaddingFields pins the formula-injection
-// defense after the CSV writer moved to foundation/httpx: = + - @ leading
-// characters, tab/CR/LF carrying fields, and whitespace/BOM-padded payloads
-// are all apostrophe-prefixed; plain text passes through unchanged.
-func TestRenderCSV_SanitizesFormulaAndPaddingFields(t *testing.T) {
-	h := newHarness(t)
-	report := api.ReconcileReport{
-		Day: "2026-12-17",
-		Items: []string{
-			"matched|=HYPERLINK(\"http://x\")|plain",
-			"matched|+1|@mail",
-			"matched|-1|a\tb",
-			"matched| \ufeff=hidden|plain\rfield",
-		},
-	}
-	text := string(h.t.RenderCSV(report))
-	for _, want := range []string{
-		"'=HYPERLINK", "'+1", "'@mail", "'-1",
-		"'a\tb", "' \ufeff=hidden", "'plain\rfield",
-	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("sanitized field %q missing in csv: %q", want, text)
-		}
 	}
 }
 
@@ -943,6 +951,7 @@ func TestAdminCloseOrder_PaidEvidenceCreditsInsteadOfClosing(t *testing.T) {
 	h.seedProduct(t, "credits-100", 10, true)
 	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
 	h.gateway.queryOrder = &api.PaymentOrder{Status: "paid", TradeNo: "t-1", PaidCents: 100, Currency: "CNY"}
+	h.calls.reset()
 
 	credited, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID)
 	if err != nil {
@@ -959,6 +968,9 @@ func TestAdminCloseOrder_PaidEvidenceCreditsInsteadOfClosing(t *testing.T) {
 	if h.creditor.calls != 1 {
 		t.Fatalf("creditor calls = %d, want 1", h.creditor.calls)
 	}
+	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query", "payments.advance"}) {
+		t.Fatalf("close call order = %v, want gateway.query before payments.advance", got)
+	}
 }
 
 // TestAdminCloseOrder_ClosesUnpaidOrderAndReleasesStock proves the explicit
@@ -973,6 +985,7 @@ func TestAdminCloseOrder_ClosesUnpaidOrderAndReleasesStock(t *testing.T) {
 	if err != nil || activeBefore != 1 {
 		t.Fatalf("active = %d, err %v, want 1", activeBefore, err)
 	}
+	h.calls.reset()
 
 	closed, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID)
 	if err != nil {
@@ -993,6 +1006,9 @@ func TestAdminCloseOrder_ClosesUnpaidOrderAndReleasesStock(t *testing.T) {
 	if h.creditor.calls != 0 {
 		t.Fatalf("creditor calls = %d, want 0", h.creditor.calls)
 	}
+	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query", "payments.advance"}) {
+		t.Fatalf("close call order = %v, want gateway.query before payments.advance", got)
+	}
 
 	// A repeated close of the now terminal order changes nothing and audits
 	// nothing.
@@ -1012,6 +1028,7 @@ func TestAdminCloseOrder_FailsClosedWhenProviderUnavailable(t *testing.T) {
 	h.seedProduct(t, "credits-100", 10, true)
 	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
 	h.gateway.queryErr = errors.New("provider timeout")
+	h.calls.reset()
 
 	if _, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID); !errors.Is(err, api.ErrGatewayUnavailable) {
 		t.Fatalf("close err = %v, want ErrGatewayUnavailable", err)
@@ -1025,6 +1042,27 @@ func TestAdminCloseOrder_FailsClosedWhenProviderUnavailable(t *testing.T) {
 	}
 	if h.audit.count() != 0 {
 		t.Fatalf("audit count = %d, want 0", h.audit.count())
+	}
+	// The provider was asked and refused to answer: no local advance ran.
+	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query"}) {
+		t.Fatalf("fail-closed call order = %v, want only gateway.query", got)
+	}
+}
+
+// TestGatewayPort_HasNoUpstreamCloseOrder pins the design decision that the
+// close action never calls an upstream CloseOrder: the provider ABI is query
+// only (Open, Parse, Settlements, Query), so no code path in checkout can close
+// a channel-side order. The local close after a "not paid / unknown" answer is
+// the whole close action.
+func TestGatewayPort_HasNoUpstreamCloseOrder(t *testing.T) {
+	typ := reflect.TypeOf((*gateway)(nil)).Elem()
+	names := make([]string, 0, typ.NumMethod())
+	for i := 0; i < typ.NumMethod(); i++ {
+		names = append(names, typ.Method(i).Name)
+	}
+	want := []string{"Open", "Parse", "Query", "Settlements"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("gateway port methods = %v, want %v (no CloseOrder)", names, want)
 	}
 }
 
@@ -1062,6 +1100,71 @@ func TestAdminCloseOrder_ClosedEvidenceCloses(t *testing.T) {
 	}
 	if h.creditor.calls != 0 || h.audit.count() != 2 {
 		t.Fatalf("creditor calls = %d audit = %d, want 0 and 2", h.creditor.calls, h.audit.count())
+	}
+}
+
+// TestAdminQueryOrder_ClosedEvidenceClosesAndAudits proves the query action's
+// closed/failed branch reuses the close rule: the order becomes closed, the
+// stock unit returns and one audit entry records the state change.
+func TestAdminQueryOrder_ClosedEvidenceClosesAndAudits(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.gateway.queryOrder = &api.PaymentOrder{Status: "closed"}
+	h.calls.reset()
+
+	closed, err := h.t.AdminQueryOrder(ctx, "admin-1", order.ID)
+	if err != nil {
+		t.Fatalf("admin query of closed order: %v", err)
+	}
+	if closed.Status != "closed" || closed.StockReserved {
+		t.Fatalf("closed = %+v", closed)
+	}
+	if h.creditor.calls != 0 {
+		t.Fatalf("creditor calls = %d, want 0", h.creditor.calls)
+	}
+	entry := h.audit.last()
+	if h.audit.count() != 1 || entry.Action != "payment.admin_order_query" ||
+		entry.TargetID != order.ID || entry.Metadata["from_status"] != "pending" ||
+		entry.Metadata["to_status"] != "closed" {
+		t.Fatalf("audit = %+v (count %d)", entry, h.audit.count())
+	}
+	if got := h.calls.snapshot(); !reflect.DeepEqual(got, []string{"gateway.query", "payments.advance"}) {
+		t.Fatalf("query call order = %v, want gateway.query before payments.advance", got)
+	}
+}
+
+// TestAdminCloseOrder_RefusesWhenAnotherWriterWonTheRace proves the conditional
+// advance is the final gate: if another path (a paid callback or query) moved
+// the order between this action's read and its write, the close returns the
+// classified conflict and writes no audit entry. The winner's paid state is not
+// overwritten.
+func TestAdminCloseOrder_RefusesWhenAnotherWriterWonTheRace(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
+	h.gateway.queryOrder = &api.PaymentOrder{Status: "closed"}
+	h.gateway.afterQuery = func() {
+		h.payments.mu.Lock()
+		defer h.payments.mu.Unlock()
+		winner := h.payments.orders[order.ID]
+		winner.Status = "paid"
+		winner.TradeNo = "t-winner"
+		winner.StockReserved = false
+		h.payments.orders[order.ID] = winner
+	}
+	h.calls.reset()
+
+	if _, err := h.t.AdminCloseOrder(ctx, "admin-1", order.ID); !errors.Is(err, api.ErrIllegalTransition) {
+		t.Fatalf("raced close err = %v, want ErrIllegalTransition", err)
+	}
+	if h.audit.count() != 0 || h.creditor.calls != 0 {
+		t.Fatalf("raced close wrote audit=%d creditor=%d, want none", h.audit.count(), h.creditor.calls)
+	}
+	if current := h.payments.orders[order.ID]; current.Status != "paid" || current.TradeNo != "t-winner" {
+		t.Fatalf("order = %+v, want the winner's paid state preserved", current)
 	}
 }
 

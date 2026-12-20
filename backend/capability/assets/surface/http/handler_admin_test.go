@@ -94,6 +94,18 @@ func (f *fakeAdminServices) DeleteResources(context.Context, string, []string) (
 func (f *fakeAdminServices) ResolveURL(context.Context, string, string, string) (api.ResolvedURL, error) {
 	return api.ResolvedURL{}, nil
 }
+func (f *fakeAdminServices) TrashResources(context.Context, string, []string) (api.TrashResult, error) {
+	return api.TrashResult{}, nil
+}
+func (f *fakeAdminServices) RestoreResources(context.Context, string, []string) (api.RestoreResult, error) {
+	return api.RestoreResult{}, nil
+}
+func (f *fakeAdminServices) BindResourceScope(context.Context, string, string, api.ResourceScope) error {
+	return nil
+}
+func (f *fakeAdminServices) UnbindResourceScope(context.Context, string, string, api.ResourceScope) error {
+	return nil
+}
 
 // QuotaChecker.
 
@@ -122,6 +134,9 @@ func (f *fakeAdminServices) AddRepresentation(context.Context, string, string, s
 }
 func (f *fakeAdminServices) Pin(context.Context, string, string, int32) (api.AssetVersion, error) {
 	return api.AssetVersion{}, nil
+}
+func (f *fakeAdminServices) ListFolders(context.Context, string, api.AssetFolderFilter) (api.AssetFolderPage, error) {
+	return api.AssetFolderPage{}, nil
 }
 
 // MediaProber.

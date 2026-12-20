@@ -754,7 +754,7 @@ func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
 	}
 
 	// Orders export: paid only, bounded, newest first.
-	orders, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"})
+	orders, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, api.MaxExportRows+1)
 	if err != nil {
 		t.Fatalf("export orders: %v", err)
 	}
@@ -767,7 +767,7 @@ func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
 
 	// Runs export: day filter, bounded.
 	day := fixedClock.Format("2006-01-02")
-	runs, err := s.ExportReconciliations(ctx, api.ReconciliationQuery{From: day, To: day})
+	runs, err := s.ExportReconciliations(ctx, api.ReconciliationQuery{From: day, To: day}, api.MaxExportRows+1)
 	if err != nil {
 		t.Fatalf("export runs: %v", err)
 	}
@@ -776,22 +776,85 @@ func TestSQLite_ExportMethodsReuseFiltersAndStayBounded(t *testing.T) {
 	}
 
 	// Items export: required run id, kind filter, bounded.
-	items, err := s.ExportItems(ctx, api.ReconciliationItemQuery{RunID: "run-today"})
+	items, err := s.ExportReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: "run-today"}, api.MaxExportRows+1)
 	if err != nil {
 		t.Fatalf("export items: %v", err)
 	}
 	if len(items) != 1 || items[0].Kind != "missing_order" || len(items) > api.MaxExportRows {
 		t.Fatalf("exported items = %+v", items)
 	}
-	filtered, err := s.ExportItems(ctx, api.ReconciliationItemQuery{RunID: "run-today", Result: "matched"})
+	filtered, err := s.ExportReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: "run-today", Result: "matched"}, api.MaxExportRows+1)
 	if err != nil {
 		t.Fatalf("export filtered items: %v", err)
 	}
 	if len(filtered) != 0 {
 		t.Fatalf("filtered items = %+v, want empty", filtered)
 	}
-	if _, err := s.ExportItems(ctx, api.ReconciliationItemQuery{RunID: " "}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := s.ExportReconciliationItems(ctx, api.ReconciliationItemQuery{RunID: " "}, api.MaxExportRows+1); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("missing run id err = %v, want ErrInvalidRequest", err)
+	}
+
+	// FindReconciliationRun resolves the header by identity and reports a missing
+	// row as the zero run.
+	run, err := s.FindReconciliationRun(ctx, "run-today")
+	if err != nil {
+		t.Fatalf("find run: %v", err)
+	}
+	if run.ID != "run-today" || run.Day != day || run.Status != "done" || run.Checked != 1 || run.Mismatched != 1 {
+		t.Fatalf("found run = %+v", run)
+	}
+	missingRun, err := s.FindReconciliationRun(ctx, "run-missing")
+	if err != nil {
+		t.Fatalf("find missing run: %v", err)
+	}
+	if missingRun.ID != "" {
+		t.Fatalf("missing run echoed id: %+v", missingRun)
+	}
+
+	// The export limit is a hard row bound: a smaller limit truncates, while the
+	// probe window still returns more than MaxExportRows rows so the records
+	// facade can refuse the over-cap export.
+	limited, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, 1)
+	if err != nil {
+		t.Fatalf("export orders with limit 1: %v", err)
+	}
+	if len(limited) != 1 || limited[0].ID != "order-2" {
+		t.Fatalf("limited orders = %+v, want only the newest paid order", limited)
+	}
+}
+
+// TestSQLite_ExportOrdersProbeWindow proves an export bounded by
+// MaxExportRows+1 rows returns the full probe window (one more than the cap) so
+// the records facade can refuse the over-cap export instead of silently
+// truncating it.
+func TestSQLite_ExportOrdersProbeWindow(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	const total = api.MaxExportRows + 1
+	at := fixedClock.Format(time.RFC3339Nano)
+	// One recursive INSERT keeps the oversized fixture cheap even under -race.
+	if _, err := db.ExecContext(ctx,
+		`WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM seq WHERE n < ?)
+		 INSERT INTO payment_orders (id, user_id, product_id, provider, amount_cents, currency, status, created_at, updated_at)
+		 SELECT printf('order-%05d', n), 'u1', 'credits-100', 'testpay', 100, 'CNY', 'paid', ?, ? FROM seq`,
+		total-1, at, at); err != nil {
+		t.Fatalf("bulk insert orders: %v", err)
+	}
+
+	orders, err := s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, api.MaxExportRows+1)
+	if err != nil {
+		t.Fatalf("export probe: %v", err)
+	}
+	if len(orders) != total {
+		t.Fatalf("probe export returned %d rows, want %d", len(orders), total)
+	}
+	// The default (non-positive) limit applies the same probe window.
+	orders, err = s.ExportOrders(ctx, api.OrderQuery{Status: "paid"}, 0)
+	if err != nil {
+		t.Fatalf("export default probe: %v", err)
+	}
+	if len(orders) != total {
+		t.Fatalf("default probe export returned %d rows, want %d", len(orders), total)
 	}
 }
 

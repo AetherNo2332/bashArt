@@ -133,3 +133,47 @@ func TestSentinels_WrapClassifiedErrors(t *testing.T) {
 		t.Fatal("StoreError(nil) must be nil")
 	}
 }
+
+// TestValidateGatewayOrder_OnlyConfirmsOrDeniesThisOrder proves a provider
+// answer may confirm or deny the exact order it was asked about (including the
+// zero "provider does not know it" answer), while an answer for another order,
+// another provider or an unknown status is a classified bad request.
+func TestValidateGatewayOrder_OnlyConfirmsOrDeniesThisOrder(t *testing.T) {
+	order := api.PaymentOrder{ID: "order-1", Provider: "testpay", ProviderOrderID: "prov-1"}
+	for _, settled := range []api.PaymentOrder{
+		{},
+		{Status: StatusPending},
+		{ProviderOrderID: "prov-1", Provider: "testpay", Status: StatusPaid},
+		{Status: StatusClosed},
+		{Status: StatusFailed},
+	} {
+		if err := ValidateGatewayOrder(order, settled); err != nil {
+			t.Fatalf("valid gateway answer %+v err = %v", settled, err)
+		}
+	}
+	for _, settled := range []api.PaymentOrder{
+		{ProviderOrderID: "prov-someone-else", Status: StatusPaid},
+		{Provider: "otherpay", Status: StatusClosed},
+		{Status: "mystery"},
+	} {
+		if err := ValidateGatewayOrder(order, settled); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("invalid gateway answer %+v err = %v, want ErrInvalidRequest", settled, err)
+		}
+	}
+}
+
+// TestGatewayUnavailable_ClassifiesProviderFailures proves a nil provider error
+// stays nil and any real provider failure (even a misclassified one) becomes
+// ErrGatewayUnavailable, never a "not paid" answer.
+func TestGatewayUnavailable_ClassifiesProviderFailures(t *testing.T) {
+	if err := GatewayUnavailable(nil); err != nil {
+		t.Fatalf("GatewayUnavailable(nil) = %v, want nil", err)
+	}
+	if err := GatewayUnavailable(errors.New("timeout")); !errors.Is(err, api.ErrGatewayUnavailable) {
+		t.Fatalf("wrapped timeout err = %v, want ErrGatewayUnavailable", err)
+	}
+	already := GatewayUnavailable(api.ErrGatewayUnavailable)
+	if !errors.Is(already, api.ErrGatewayUnavailable) {
+		t.Fatalf("already classified err = %v", already)
+	}
+}

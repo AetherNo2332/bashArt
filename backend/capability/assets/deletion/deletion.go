@@ -31,6 +31,10 @@ type rows interface {
 	// deletion after re-checking the durable reference ledger and catalog.
 	// referenced=true means a live binding exists and the resource must stay.
 	SealResourceForDelete(ctx context.Context, userID, resourceID string, now time.Time) (sealed, referenced bool, err error)
+	// RestoreResource clears the trash seal of one owned resource; a missing or
+	// foreign row is ErrNotFound, a row owned by a failed deletion job is
+	// ErrDeletionPending and an already active row is an idempotent no-op.
+	RestoreResource(ctx context.Context, ownerUserID, resourceID string) error
 }
 
 // objects is the narrow physical-delete port.
@@ -125,17 +129,32 @@ func New(deps Deps) (*T, error) {
 // Result.Referenced) and every other target still proceeds: the legacy purge
 // semantics keep only the shared resources and never touch their objects. A
 // reference-check error still fails the whole call closed before any delete.
+// Every requested id is classified in Result.Outcomes with a stable outcome
+// and reason; a physical or row-delete failure is recorded in the outbox and
+// reported Failed (never silently dropped).
 func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (api.DeleteResult, error) {
 	if userID == "" || len(resourceIDs) == 0 {
 		return api.DeleteResult{}, fmt.Errorf("%w: user_id and at least one resource_id are required", api.ErrInvalidInput)
 	}
-	targets, referenced, err := t.arbitrate(ctx, userID, resourceIDs)
+	items, err := t.arbitrate(ctx, userID, resourceIDs)
 	if err != nil {
 		return api.DeleteResult{}, err
 	}
 	now := t.now()
-	result := api.DeleteResult{Referenced: referenced}
-	for _, resource := range targets {
+	result := api.DeleteResult{}
+	for _, item := range items {
+		id := item.id
+		if item.missing {
+			result.NotFound = append(result.NotFound, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound})
+			continue
+		}
+		if item.referenced {
+			result.Referenced = append(result.Referenced, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeReferenced, Reason: api.ReasonReferenced})
+			continue
+		}
+		resource := item.resource
 		// The reference decision and the delete claim are one atomic store
 		// step: a binding acquired after arbitrate makes the seal return
 		// referenced, so the object is never touched.
@@ -144,18 +163,22 @@ func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (ap
 			return result, internal.StoreError(sealErr)
 		}
 		if referencedNow {
-			result.Referenced = append(result.Referenced, resource.ID)
+			result.Referenced = append(result.Referenced, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeReferenced, Reason: api.ReasonReferenced})
 			continue
 		}
 		if !sealed {
 			// The row vanished or another deleter owns it; nothing to delete.
+			result.NotFound = append(result.NotFound, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound})
 			continue
 		}
 		if err := t.objects.Delete(ctx, resource.ObjectKey); err != nil {
 			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
 				return result, internal.StoreError(jobErr)
 			}
-			result.Failed = append(result.Failed, resource.ID)
+			result.Failed = append(result.Failed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeleteFailed})
 			continue
 		}
 		then, entryErr := t.deleteThen(ctx, userID, resource.ID, &resource.StoredBytes)
@@ -165,7 +188,8 @@ func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (ap
 			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, entryErr)); jobErr != nil {
 				return result, internal.StoreError(jobErr)
 			}
-			result.Failed = append(result.Failed, resource.ID)
+			result.Failed = append(result.Failed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeleteCommitFailed})
 			continue
 		}
 		if err := t.rows.DeleteResourceRowThen(ctx, resource.ID, then); err != nil {
@@ -173,13 +197,123 @@ func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (ap
 			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
 				return result, internal.StoreError(jobErr)
 			}
-			result.Failed = append(result.Failed, resource.ID)
+			result.Failed = append(result.Failed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeleteCommitFailed})
 			continue
 		}
 		if err := t.jobs.DoneDeletionJob(ctx, resource.ID); err != nil {
 			return result, internal.StoreError(err)
 		}
-		result.Deleted = append(result.Deleted, resource.ID)
+		result.Deleted = append(result.Deleted, id)
+		result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeDeleted})
+	}
+	return result, nil
+}
+
+// Trash moves owned, unreferenced resources into the recycle bin (soft
+// delete). It arbitrates references with the same fail-closed rule as Delete:
+// a reference-check error aborts the whole call before any row is sealed, a
+// referenced resource is reported Referenced and stays active. Sealing the row
+// keeps its bytes and quota usage in place and refuses new references; only a
+// later hard delete (Delete/purge) reclaims usage. A resource already owned by
+// a failed deletion retry is reported Failed with reason deletion_pending.
+func (t *T) Trash(ctx context.Context, userID string, resourceIDs []string) (api.TrashResult, error) {
+	if userID == "" || len(resourceIDs) == 0 {
+		return api.TrashResult{}, fmt.Errorf("%w: user_id and at least one resource_id are required", api.ErrInvalidInput)
+	}
+	items, err := t.arbitrate(ctx, userID, resourceIDs)
+	if err != nil {
+		return api.TrashResult{}, err
+	}
+	now := t.now()
+	result := api.TrashResult{}
+	for _, item := range items {
+		id := item.id
+		if item.missing {
+			result.NotFound = append(result.NotFound, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound})
+			continue
+		}
+		if item.referenced {
+			result.Referenced = append(result.Referenced, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeReferenced, Reason: api.ReasonReferenced})
+			continue
+		}
+		resource := item.resource
+		if resource.DeletionPending {
+			result.Failed = append(result.Failed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeletionPending})
+			continue
+		}
+		if !resource.TrashedAt.IsZero() {
+			result.Trashed = append(result.Trashed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeTrashed, Reason: api.ReasonAlreadyTrashed})
+			continue
+		}
+		sealed, referencedNow, sealErr := t.rows.SealResourceForDelete(ctx, userID, resource.ID, now)
+		if sealErr != nil {
+			return result, internal.StoreError(sealErr)
+		}
+		if referencedNow {
+			result.Referenced = append(result.Referenced, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeReferenced, Reason: api.ReasonReferenced})
+			continue
+		}
+		if !sealed {
+			result.NotFound = append(result.NotFound, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound})
+			continue
+		}
+		result.Trashed = append(result.Trashed, id)
+		result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeTrashed})
+	}
+	return result, nil
+}
+
+// Restore clears the trash seal of owned resources. Restoring an already active
+// resource is an idempotent success (reason already_active); a resource whose
+// hard delete failed is still owned by the deletion outbox and is reported
+// Failed with reason deletion_pending - it must not be silently reactivated
+// while a retry could later delete its bytes.
+func (t *T) Restore(ctx context.Context, userID string, resourceIDs []string) (api.RestoreResult, error) {
+	if userID == "" || len(resourceIDs) == 0 {
+		return api.RestoreResult{}, fmt.Errorf("%w: user_id and at least one resource_id are required", api.ErrInvalidInput)
+	}
+	result := api.RestoreResult{}
+	for _, id := range uniqueResourceIDs(resourceIDs) {
+		resource, err := t.rows.Resource(ctx, userID, id)
+		if errors.Is(err, api.ErrNotFound) {
+			result.NotFound = append(result.NotFound, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound})
+			continue
+		}
+		if err != nil {
+			return result, internal.StoreError(err)
+		}
+		if resource.DeletionPending {
+			result.Failed = append(result.Failed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeletionPending})
+			continue
+		}
+		if resource.TrashedAt.IsZero() {
+			result.Restored = append(result.Restored, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeRestored, Reason: api.ReasonAlreadyActive})
+			continue
+		}
+		err = t.rows.RestoreResource(ctx, userID, id)
+		switch {
+		case err == nil:
+			result.Restored = append(result.Restored, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeRestored})
+		case errors.Is(err, api.ErrNotFound):
+			result.NotFound = append(result.NotFound, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound})
+		case errors.Is(err, api.ErrDeletionPending):
+			result.Failed = append(result.Failed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeletionPending})
+		default:
+			return result, internal.StoreError(err)
+		}
 	}
 	return result, nil
 }
@@ -308,38 +442,59 @@ func (t *T) deleteThen(ctx context.Context, actorUserID, resourceID string, stor
 	}, nil
 }
 
-// arbitrate loads every target and removes the ones still referenced from the
-// delete set. Referenced resources are returned separately so the caller can
-// report them; they are never touched. A reference-check error aborts the whole
-// call: without knowing whether a resource is shared, nothing may be deleted.
-func (t *T) arbitrate(ctx context.Context, userID string, resourceIDs []string) ([]api.Resource, []string, error) {
+// arbitration is one requested resource's pre-delete verdict: it may be
+// missing (already gone or foreign), referenced (must stay untouched) or a
+// target whose physical object and row may be claimed. The id is always kept
+// so every requested id can be classified in request order.
+type arbitration struct {
+	id         string
+	resource   api.Resource
+	referenced bool
+	missing    bool
+}
+
+// arbitrate loads every unique target and decides whether a reference still
+// points at it, before any mutation. Missing/foreign ids are kept as missing
+// verdicts; referenced resources are marked and never touched. A
+// reference-check error aborts the whole call: without knowing whether a
+// resource is shared, nothing may be deleted or trashed.
+func (t *T) arbitrate(ctx context.Context, userID string, resourceIDs []string) ([]arbitration, error) {
+	items := make([]arbitration, 0, len(resourceIDs))
+	for _, id := range uniqueResourceIDs(resourceIDs) {
+		item := arbitration{id: id}
+		resource, err := t.rows.Resource(ctx, userID, id)
+		if errors.Is(err, api.ErrNotFound) {
+			item.missing = true
+			items = append(items, item)
+			continue
+		}
+		if err != nil {
+			return nil, internal.StoreError(err)
+		}
+		item.resource = resource
+		isReferenced, err := t.refs.Referenced(ctx, id)
+		if err != nil {
+			return nil, internal.StoreError(err)
+		}
+		item.referenced = isReferenced
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// uniqueResourceIDs drops blank and duplicate ids while preserving request
+// order; the first occurrence owns the outcome of a repeated id.
+func uniqueResourceIDs(resourceIDs []string) []string {
 	seen := make(map[string]bool, len(resourceIDs))
-	targets := make([]api.Resource, 0, len(resourceIDs))
-	var referenced []string
+	out := make([]string, 0, len(resourceIDs))
 	for _, id := range resourceIDs {
 		if id == "" || seen[id] {
 			continue
 		}
 		seen[id] = true
-		resource, err := t.rows.Resource(ctx, userID, id)
-		if errors.Is(err, api.ErrNotFound) {
-			// Already gone: deleting is idempotent.
-			continue
-		}
-		if err != nil {
-			return nil, nil, internal.StoreError(err)
-		}
-		isReferenced, err := t.refs.Referenced(ctx, id)
-		if err != nil {
-			return nil, nil, internal.StoreError(err)
-		}
-		if isReferenced {
-			referenced = append(referenced, id)
-			continue
-		}
-		targets = append(targets, resource)
+		out = append(out, id)
 	}
-	return targets, referenced, nil
+	return out
 }
 
 // failedJob builds the failed outbox record of one attempt.
