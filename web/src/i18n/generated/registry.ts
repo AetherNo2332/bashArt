@@ -716,7 +716,6 @@ export const MESSAGE_KEYS = [
   'admin.field.session',
   'admin.field.session.placeholder',
   'admin.field.shortDramaEnabled',
-  'admin.field.shortplayEnabled',
   'admin.field.slotCount',
   'admin.field.smtpHost',
   'admin.field.smtpHost.placeholder',

@@ -103,7 +103,6 @@ const RUNTIME_POLICY_FIELDS: readonly ConfigField[] = [
 const FEATURES_FIELDS: readonly ConfigField[] = [
   { key: 'welcomeEnabled', labelKey: 'admin.field.welcomeEnabled', kind: 'switch' },
   { key: 'shortDramaEnabled', labelKey: 'admin.field.shortDramaEnabled', kind: 'switch' },
-  { key: 'shortplayEnabled', labelKey: 'admin.field.shortplayEnabled', kind: 'switch' },
   { key: 'taskCenterEnabled', labelKey: 'admin.field.taskCenterEnabled', kind: 'switch' },
   { key: 'creditsEnabled', labelKey: 'admin.field.creditsEnabled', kind: 'switch' },
   { key: 'customChannelsEnabled', labelKey: 'admin.field.customChannelsEnabled', kind: 'switch' },
