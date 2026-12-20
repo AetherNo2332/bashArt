@@ -107,22 +107,16 @@ describe('capabilities/policysettings adapter', () => {
     }
   })
 
-  test('welcomeEnabled 读取公开门禁；body 非 true 或请求失败均 fail-closed 返回 false', async () => {
-    const enabledFetch = fakeFetch(() => jsonResponse(200, { welcome_enabled: true }))
-    const enabledAdapter = makeAdapter(enabledFetch.fetchImpl)
-    await expect(enabledAdapter.welcomeEnabled()).resolves.toBe(true)
-    expect(enabledFetch.calls[0]?.input).toBe('/public/welcome')
-
-    const disabledFetch = fakeFetch(() => jsonResponse(200, { welcome_enabled: false }))
-    await expect(makeAdapter(disabledFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
-
-    const brokenFetch = fakeFetch(() => {
-      throw new Error('network down')
-    })
-    await expect(makeAdapter(brokenFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
-
-    const failedFetch = fakeFetch(() => jsonResponse(503, { code: 'policysettings.unavailable', message: 'm' }))
-    await expect(makeAdapter(failedFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
+  test('公开读轴不再有 /public/welcome：欢迎门禁只来自 /features', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { configured: true, features: { welcomeEnabled: true } }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+    // 独立门禁端口已删除；/features 投影是唯一公开读轴。
+    expect('welcomeEnabled' in adapter).toBe(false)
+    const projection = await adapter.getFeatures()
+    expect(projection.features.welcomeEnabled).toBe(true)
+    expect(calls.map((call) => call.input)).toEqual(['/features'])
   })
 
   test('getPublicAppearance 投影 snake_case 外观 wire；失败 / 缺行返回安全空外观', async () => {

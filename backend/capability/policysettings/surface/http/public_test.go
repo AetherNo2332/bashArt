@@ -24,16 +24,6 @@ func (f *fakeAppearanceReader) PublicAppearance(context.Context) (api.PublicAppe
 	return f.appearance, f.err
 }
 
-// fakeWelcomeReader satisfies the public WelcomeReader port for tests.
-type fakeWelcomeReader struct {
-	enabled bool
-	err     error
-}
-
-func (f *fakeWelcomeReader) WelcomeEnabled(context.Context) (bool, error) {
-	return f.enabled, f.err
-}
-
 // fakeDrawingEngineReader satisfies the DrawingEngineReader port for tests.
 type fakeDrawingEngineReader struct {
 	engine string
@@ -44,9 +34,9 @@ func (f *fakeDrawingEngineReader) DrawingEngine(context.Context) (string, error)
 	return f.engine, f.err
 }
 
-func newFakePublicHandler(t *testing.T, appearance AppearanceReader, welcome WelcomeReader, engine DrawingEngineReader) *PublicHandler {
+func newFakePublicHandler(t *testing.T, appearance AppearanceReader, engine DrawingEngineReader) *PublicHandler {
 	t.Helper()
-	handler, err := NewPublic(PublicDeps{Appearance: appearance, Welcome: welcome, DrawingEngine: engine})
+	handler, err := NewPublic(PublicDeps{Appearance: appearance, DrawingEngine: engine})
 	if err != nil {
 		t.Fatalf("new public handler: %v", err)
 	}
@@ -62,7 +52,7 @@ func newModulePublicHandler(t *testing.T) (*PublicHandler, *contracttest.Memory)
 	if err != nil {
 		t.Fatalf("new module: %v", err)
 	}
-	handler, err := NewPublic(PublicDeps{Appearance: module, Welcome: module, DrawingEngine: module})
+	handler, err := NewPublic(PublicDeps{Appearance: module, DrawingEngine: module})
 	if err != nil {
 		t.Fatalf("new public handler: %v", err)
 	}
@@ -71,18 +61,14 @@ func newModulePublicHandler(t *testing.T) (*PublicHandler, *contracttest.Memory)
 
 func TestPublicNew_RejectsPorts(t *testing.T) {
 	appearance := &fakeAppearanceReader{}
-	welcome := &fakeWelcomeReader{}
 	engine := &fakeDrawingEngineReader{}
 	if _, err := NewPublic(PublicDeps{}); err == nil {
-		t.Fatal("nil appearance/welcome/drawing engine accepted")
+		t.Fatal("nil appearance/drawing engine accepted")
 	}
-	if _, err := NewPublic(PublicDeps{Appearance: nil, Welcome: welcome, DrawingEngine: engine}); err == nil {
+	if _, err := NewPublic(PublicDeps{Appearance: nil, DrawingEngine: engine}); err == nil {
 		t.Fatal("nil appearance accepted")
 	}
-	if _, err := NewPublic(PublicDeps{Appearance: appearance, Welcome: nil, DrawingEngine: engine}); err == nil {
-		t.Fatal("nil welcome accepted")
-	}
-	if _, err := NewPublic(PublicDeps{Appearance: appearance, Welcome: welcome, DrawingEngine: nil}); err == nil {
+	if _, err := NewPublic(PublicDeps{Appearance: appearance, DrawingEngine: nil}); err == nil {
 		t.Fatal("nil drawing engine accepted")
 	}
 }
@@ -131,45 +117,26 @@ func TestPublicAppearance_ConfiguredRowIsProjected(t *testing.T) {
 	}
 }
 
-func TestPublicWelcome_MissingFeatureRowFailsClosed(t *testing.T) {
-	handler, _ := newModulePublicHandler(t)
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/public/welcome", nil))
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
-	}
-	var body struct {
-		WelcomeEnabled bool `json:"welcome_enabled"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if body.WelcomeEnabled {
-		t.Fatal("missing/corrupt feature row must fail closed to disabled")
-	}
-}
-
-func TestPublicWelcome_ProjectsFeatureAvailabilitySwitch(t *testing.T) {
+// TestPublicWelcome_RouteIsRemoved pins the single-source ruling: the welcome
+// gate is projected only through /features (feature_availability.welcomeEnabled),
+// so the old independent /public/welcome route must not read or answer.
+func TestPublicWelcome_RouteIsRemoved(t *testing.T) {
 	handler, memory := newModulePublicHandler(t)
 	memory.Plant(api.KeyFeatureAvailability, json.RawMessage(`{"welcomeEnabled":true}`))
-	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/public/welcome", nil))
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
-	}
-	var body struct {
-		WelcomeEnabled bool `json:"welcome_enabled"`
-	}
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if !body.WelcomeEnabled {
-		t.Fatal("feature_availability.welcomeEnabled=true must project enabled")
+	for _, target := range []string{"/public/welcome", "/public/welcome?welcome_enabled=true"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))
+		if response.Code != http.StatusNotFound {
+			t.Fatalf("%s: status = %d, want 404 (body=%s)", target, response.Code, response.Body.String())
+		}
+		if strings.Contains(response.Body.String(), "welcome_enabled") {
+			t.Fatalf("%s: removed route still projects the gate: %s", target, response.Body.String())
+		}
 	}
 }
 
 func TestPublicDrawingEngine_MissingRowProjectsDefault(t *testing.T) {
-	handler := newFakePublicHandler(t, &fakeAppearanceReader{}, &fakeWelcomeReader{}, &fakeDrawingEngineReader{engine: "excalidraw"})
+	handler := newFakePublicHandler(t, &fakeAppearanceReader{}, &fakeDrawingEngineReader{engine: "excalidraw"})
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/public/drawing-engine", nil))
 	if response.Code != http.StatusOK {
@@ -187,7 +154,7 @@ func TestPublicDrawingEngine_MissingRowProjectsDefault(t *testing.T) {
 }
 
 func TestPublicDrawingEngine_ConfiguredRowIsProjected(t *testing.T) {
-	handler := newFakePublicHandler(t, &fakeAppearanceReader{}, &fakeWelcomeReader{}, &fakeDrawingEngineReader{engine: "tldraw"})
+	handler := newFakePublicHandler(t, &fakeAppearanceReader{}, &fakeDrawingEngineReader{engine: "tldraw"})
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/public/drawing-engine", nil))
 	if response.Code != http.StatusOK {
@@ -205,7 +172,7 @@ func TestPublicDrawingEngine_ConfiguredRowIsProjected(t *testing.T) {
 }
 
 func TestPublicDrawingEngine_ReaderFailureIsClassified(t *testing.T) {
-	handler := newFakePublicHandler(t, &fakeAppearanceReader{}, &fakeWelcomeReader{}, &fakeDrawingEngineReader{err: errors.New("store unavailable")})
+	handler := newFakePublicHandler(t, &fakeAppearanceReader{}, &fakeDrawingEngineReader{err: errors.New("store unavailable")})
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/public/drawing-engine", nil))
 	if response.Code != http.StatusInternalServerError {
@@ -214,7 +181,7 @@ func TestPublicDrawingEngine_ReaderFailureIsClassified(t *testing.T) {
 }
 
 func TestPublicDrawingEngine_MethodNotAllowed(t *testing.T) {
-	handler := newFakePublicHandler(t, &fakeAppearanceReader{}, &fakeWelcomeReader{}, &fakeDrawingEngineReader{})
+	handler := newFakePublicHandler(t, &fakeAppearanceReader{}, &fakeDrawingEngineReader{})
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/public/drawing-engine", nil))
 	if response.Code != http.StatusMethodNotAllowed {
@@ -228,7 +195,7 @@ func TestPublicDrawingEngine_MethodNotAllowed(t *testing.T) {
 func TestPublic_MethodNotAllowedAndUnknownRoute(t *testing.T) {
 	handler, _ := newModulePublicHandler(t)
 	post := httptest.NewRecorder()
-	handler.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/public/welcome", strings.NewReader(`{}`)))
+	handler.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/public/appearance", strings.NewReader(`{}`)))
 	if post.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST status = %d", post.Code)
 	}

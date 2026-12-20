@@ -230,14 +230,12 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 
 	policyPublicHandler, err := policysurface.NewPublic(policysurface.PublicDeps{
 		Appearance:    policyModule,
-		Welcome:       policyModule,
 		DrawingEngine: policyModule,
 	})
 	if err != nil {
 		return nil, err
 	}
 	out.Routes.Handle("/public/appearance", policyPublicHandler)
-	out.Routes.Handle("/public/welcome", policyPublicHandler)
 	out.Routes.Handle("/public/drawing-engine", policyPublicHandler)
 
 	mailModule, mailHandler, err := wireMail(deps, handle, now, newID, policyModule, authorizeAdmin)

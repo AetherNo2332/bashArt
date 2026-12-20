@@ -50,13 +50,11 @@ async function loadDramaPorts() {
 
 // creation
 export const CreationHomePage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
-  const runtime = await import('../adapters/policysettings-runtime')
-  const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
+  const ports = createCreationCapabilityPorts(module.createUnavailableCreationPorts())
   return (props) => createElement(module.HomePage, { ports, ...props })
 })
 export const CreationSessionPage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
-  const runtime = await import('../adapters/policysettings-runtime')
-  const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
+  const ports = createCreationCapabilityPorts(module.createUnavailableCreationPorts())
   return (props) => createElement(module.CreatePage, { ports, ...props })
 })
 export const WelcomePage = componentFrom('creation', (module) => module.WelcomePage)

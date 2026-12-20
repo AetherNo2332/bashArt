@@ -273,21 +273,7 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
       return { key: body.key, revision: body.revision }
     },
 
-    async welcomeEnabled(signal) {
-      try {
-        const body = await requestJson<{ welcome_enabled: boolean }>(
-          joinUrl(baseUrl, '/public/welcome'),
-          { method: 'GET', credentials: 'include', signal },
-          fetchImpl,
-        )
-        return body.welcome_enabled === true
-      } catch {
-        // fail-closed：缺行 / 不可用按未启用处理，不默认放行。
-        return false
-      }
-    },
-
-async getPublicAppearance(signal) {
+    async getPublicAppearance(signal) {
       try {
         const body = await requestJson<AppearanceWire>(
           joinUrl(baseUrl, '/public/appearance'),
