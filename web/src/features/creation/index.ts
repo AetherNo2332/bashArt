@@ -27,7 +27,7 @@ export type {
   TemplateItem,
 } from './model/types'
 
-export { filterTemplates, rotateSuggestions } from './model/catalog'
+export { filterTemplates } from './model/catalog'
 export { groupHistory, searchHistory, sortHistory } from './model/history'
 export {
   canSubmitDraft,
