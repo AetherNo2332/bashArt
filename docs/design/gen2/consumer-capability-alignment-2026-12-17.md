@@ -23,8 +23,12 @@
 
 ## 3. 口径修正与能力包盘点（2026-12-17）
 
-实际落盘的能力包：assets / audit / billing / channeladmin / generation / identity /
-logicalmodel / policysettings / protocol / provider。**尚无 `task`、`eventbus` 能力包**。
+实际落盘的能力包（截至 2026-12-20 复核）：assets / audit / billing / channeladmin / generation / identity /
+logicalmodel / policysettings / protocol / provider / **task** / **eventbus**（task、eventbus 截至本次复核已落盘）；
+当前树另见 affiliate / agentgateway / announcements / mail / payment。原"尚无 `task`、`eventbus` 能力包"的口径已过时；
+`skills` / `tools` / `authz` / `storage` 仍无对应目录。
+
+> 2026-12-20 复核：上列盘点仅将 `task` / `eventbus` 由原"尚无"口径改为"已落盘"，属事实盘点更新；§1 裁决、§2 对齐优先级四档表与 §4 守卫口径维持 2026-12-17 裁决原文不变，保持可回溯。`task` / `eventbus` 的接线成熟度（canvas 侧 `ChangeSource` / 事件游标 / `Subscribe` 消费接线）本批未验证，不据此判定完全可用。
 
 | 能力包 | 与 canvas 的关系 | 现状 / 对齐要求 |
 | --- | --- | --- |
@@ -36,7 +40,7 @@ logicalmodel / policysettings / protocol / provider。**尚无 `task`、`eventbu
 | **policysettings** | 策略 / 限额 / 开关 | canvas 当前无开关与限额需求，不建端口；将来按①对齐能力包契约、必要时③薄转发，**不下沉 DTO 到 foundation** |
 | **billing** | 不相关：计价 / 扣减归 task → generation 提交编排 | canvas 不在提交写路径，**不得**为 canvas 建计费端口 |
 | **protocol / provider / channeladmin** | 生成执行 / 上游管道内部能力 | 与 canvas 无直接端口关系；由 task / generation 侧消费 |
-| **（缺失）task / eventbus** | `ChangeSink` 已声明（当前由 `assembly/canvas.go` 的 `canvasSink` 经共享 KV seam 实现）；`ChangeSource` / `Subscribe` 待 eventbus | 不造占位端口；能力包落地后按①②③对齐；canvas 的生成提交只经 task |
+| **task / eventbus（已落盘，接线成熟度待验证）** | `backend/capability/task/api/contract.go` 的 `ControlPlane` 提供 `SubmitForPrincipal` / `SubmitControlLease` / `QuoteTask` / `Snapshot` / `CancelTask` / `TypeForCapability`；`backend/capability/eventbus/api/contract.go` 的 `Bus` 提供 `Publish` / `Subscribe`。`ChangeSink` 已声明（当前由 `assembly/canvas.go` 的 `canvasSink` 经共享 KV seam 实现） | 能力包已落盘（2026-12-20 复核）；`ChangeSource` / 事件游标与 canvas 侧的接线成熟度尚未验证，不夸大为完全可用；对齐仍按①②③，canvas 的生成提交只经 task，不造占位端口 |
 
 ## 4. 守卫口径（提示方法，不判红）
 

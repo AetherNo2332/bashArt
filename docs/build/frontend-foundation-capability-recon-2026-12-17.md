@@ -580,7 +580,7 @@ web/src/capabilities/<name>/
 2. **billing 只读脚手架范围**：报价端口先接 `Quoter.Quote`，还是钱包 / 流水读先行；写订单链路确认不暴露前端。
 3. **policysettings 用户侧快照读面**：后端是否提供面向当前用户的策略投影端点；前端 featureFlags DTO 与之对齐。
 4. **缺省工厂归属**：未重构域 feature 内 `unavailable*.ts` 迁出 app 后，是删空实现还是保留"未接入"占位适配器；三域现状是不造空实现对象（台账 §2 集成裁决），其余域对齐口径。
-5. **task / eventbus / skills 后端排程**：前端占位端口保留至后端合同落地；能力包创建时点以后端面就绪为准，不提前预留抽象。
+5. **task / eventbus / skills 后端排程**：2026-12-20 复核：`task` / `eventbus` 能力包已落盘（合同见 `backend/capability/task/api/contract.go`、`backend/capability/eventbus/api/contract.go`），`skills` 仍未落盘；前端占位端口对这两包可保留至前端完成对接，后端合同已就绪、前端对接状态待前端 owner 复核（不预设已接）；`skills` 能力包创建时点以后端面就绪为准，不提前预留抽象。
 6. **canvas 清理批次**：FE712-11 / FE713-05 由 canvas owner 自排；私有观测点进 G32 IO 名册登记；G26/G27 转硬判以其清零为前提之一。
 
 ---

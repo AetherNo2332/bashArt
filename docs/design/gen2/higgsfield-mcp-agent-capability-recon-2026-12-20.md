@@ -15,7 +15,7 @@
 | 3 | 认证无 API key、按 workspace 计费；MCP/CLI 一律扣积分（网页端 Unlimited 不适用）；成本前置靠 `estimate_*` / `balance` / 技能内 preflight，**硬上限需企业后台配置，会话内预算只是提示词约束** | E1/E5/E6/E7/E12 |
 | 4 | 我们项目的等价骨架已经落盘：`foundation/toolapi`（跨语言工具契约）、`foundation/toolcatalog`（只读目录）、`foundation/turncontext`（只读上下文契约）、`assembly/agent.go` 单一注册路径；目前**只有 drama 一个域**贡献 4 个只读工具与 1 个上下文提供器 | I5（`backend/foundation/toolapi/toolapi.go:15-58`、`backend/foundation/toolcatalog/catalog.go:1-12`、`backend/assembly/agent.go:32-59`、`backend/modules/drama/surface/agent/provider.go:46-49`） |
 | 5 | 设计建议：**域包通过 `surface/agent/` 贡献具名工具与上下文提供器；能力包保有不变量（幂等/计价/权限/URL/模型事实/任务状态）；技能是 `skills` 能力包的目录制品，不在域内复制第二份清单；generation 不直连 canvas，一律经 task** | I1/I2/I3 |
-| 6 | 现状偏差需显式登记：`docs/design/gen2/consumer-capability-alignment-2026-12-17.md:26-27` 写"尚无 task、eventbus"，当前树 **已有 `backend/capability/task` 与 `eventbus`**；但**没有 `capability/skills`、`capability/tools`、`capability/authz`、`capability/storage` 目录**，`skills` 静态白名单默认空 | I2/I4（`docs/greenfield/04-r02b-agent-worker-process-migration.md:66`）；本地目录盘点 2026-12-20 |
+| 6 | 现状偏差需显式登记：`docs/design/gen2/consumer-capability-alignment-2026-12-17.md:26-27` 写"尚无 task、eventbus"，当前树 **已有 `backend/capability/task` 与 `eventbus`**；但**没有 `capability/skills`、`capability/tools`、`capability/authz`、`capability/storage` 目录**，`skills` 静态白名单默认空。（该文档 26-27 行过时口径已于 2026-12-20 本批回写更新，此处保留原陈述仅供历史对照。） | I2/I4（`docs/greenfield/04-r02b-agent-worker-process-migration.md:66`）；本地目录盘点 2026-12-20 |
 
 ---
 
