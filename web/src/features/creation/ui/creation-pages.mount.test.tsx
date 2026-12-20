@@ -24,6 +24,7 @@ scope.HTMLFormElement = win.HTMLFormElement
 scope.HTMLInputElement = win.HTMLInputElement
 scope.HTMLTextAreaElement = win.HTMLTextAreaElement
 scope.HTMLButtonElement = win.HTMLButtonElement
+scope.DocumentFragment = win.DocumentFragment
 scope.Element = win.Element
 scope.Node = win.Node
 scope.Event = win.Event
@@ -64,6 +65,46 @@ describe('creation 页面外壳（未接入回退）', () => {
     const host = await renderPage(HomePage)
     expect(host.querySelector('textarea')).not.toBeNull()
     expect(host.querySelector('button[aria-label]')).not.toBeNull()
+    host.remove()
+  })
+
+  test('首页 V2：无真实能力不显示模型/附件/语音/Agent 假交互；候选只来自 listModels', async () => {
+    const { act, createElement } = await import('react')
+    const { changeLocale } = await import('@/i18n')
+    const { HomePage } = await import('./home-page')
+    const zh = (await import('../messages/zh-CN')).default
+    await changeLocale('zh-CN')
+
+    const emptyHost = await renderPage(HomePage)
+    const controlLabels = Array.from(emptyHost.querySelectorAll('button, [role="combobox"]')).map(
+      (element) => element.getAttribute('aria-label') ?? '',
+    )
+    for (const key of ['creation.action.attachments', 'creation.action.voice'] as const) {
+      expect(controlLabels).not.toContain(zh[key])
+      expect(controlLabels).not.toContain(key)
+    }
+    expect(emptyHost.querySelector('[data-hero-mode]')).toBeNull()
+    expect(emptyHost.querySelector('[data-hero-model]')).toBeNull()
+    expect(emptyHost.textContent).not.toContain(zh['creation.agentEntry.title'])
+    expect(emptyHost.textContent).not.toContain('creation.agentEntry.title')
+    emptyHost.remove()
+
+    const ports: CreationPorts = {
+      ...createUnavailableCreationPorts(),
+      available: true,
+      listModels: async (mode) =>
+        mode === 'image' ? [{ id: 'img-1', label: '图像模型', capability: 'image' }] : [],
+    }
+    const WithPorts = () => createElement(HomePage, { ports })
+    const host = await renderPage(WithPorts)
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    })
+    expect(host.querySelector('[data-hero-mode]')).not.toBeNull()
+    expect(host.querySelector('[data-hero-model]')).not.toBeNull()
+    expect(host.textContent).toContain('图像模型')
+    expect(host.textContent).not.toContain(zh['creation.mode.agent'])
+    expect(host.querySelector('[data-suggestions-refresh]')).not.toBeNull()
     host.remove()
   })
 

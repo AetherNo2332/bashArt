@@ -72,7 +72,6 @@ export interface PublicFeatures {
   inspirationSourcesVisible: boolean
   timelineTranscriptionEnabled: boolean
   shortDramaEnabled: boolean
-  shortplayEnabled: boolean
   imageWorkbenchEnabled: boolean
   videoWorkbenchEnabled: boolean
   ecommerceEnabled: boolean

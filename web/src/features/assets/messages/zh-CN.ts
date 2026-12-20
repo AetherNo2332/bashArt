@@ -141,9 +141,6 @@ const messages = {
   'assets.trash.confirmClearBody': '将彻底删除回收站中的 {count} 个素材，此操作不可恢复。',
   'assets.trash.retentionHint': '回收站素材保留一段时间后彻底删除',
 
-  'assets.eagle.title': '外部素材源',
-  'assets.eagle.body': '接入 Eagle 等本地素材库，在创作中引用外部素材。',
-  'assets.eagle.gap': '外部素材源服务待接入，页面先以占位外壳呈现',
 } as const
 
 export default messages

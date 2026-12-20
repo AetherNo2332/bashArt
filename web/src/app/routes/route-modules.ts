@@ -1,4 +1,4 @@
-import { createElement, useMemo, type ComponentType } from 'react'
+import { createElement, useMemo, type ComponentType, type ReactNode } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
 import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
@@ -10,6 +10,7 @@ import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
 import { useIdentitySession } from '../providers/identity-session'
 import type { AgentPanelBindings, AgentPanelDeclaration, AgentPorts } from '@/features/agent'
+import type { CanvasLibraryPorts } from '@/features/canvas'
 import type { CreationPorts } from '@/features/creation'
 import type { PublicAppearance } from '@/capabilities/policysettings'
 import { loadFeature, type FeatureModule } from './route-loaders'
@@ -35,6 +36,9 @@ type CreationPageProps = {
   ports?: CreationPorts
   onRequireAuth?: () => boolean | Promise<boolean>
   appearance?: PublicAppearance
+  canvasLibrary?: CanvasLibraryPorts
+  onOpenCanvas?: (canvasId: string) => void
+  onBrowseCanvases?: () => void
 }
 
 async function loadDramaPorts() {
@@ -110,11 +114,6 @@ export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets
   const ports = createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts())
   return () => createElement(module.AssetsPage, { ports })
 })
-export const EagleSourcePage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {
-  const runtime = await import('../adapters/assets-runtime')
-  const ports = createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts())
-  return () => createElement(module.EagleSourcePage, { ports })
-})
 
 // tasks
 export const TasksPage = componentFrom('tasks', (module) => module.TasksPage)
@@ -181,7 +180,9 @@ export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('a
 })
 
 // admin（需要 policysettings / assets / affiliate / payment / billing / identity / audit / logicalmodel / mail / channeladmin / announcements 能力适配器提供真实端口）
-export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
+type AdminPageProps = { headerAccount?: ReactNode; onNavigate?: (to: string) => void }
+
+export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (module) => {
   const [
     policySettings,
     assets,
@@ -225,7 +226,7 @@ export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', 
     announcementsRuntime.appAnnouncementsAdapter,
     paymentPorts,
   )
-  return () => createElement(module.AdminPage, { ports })
+  return (props) => createElement(module.AdminPage, { ports, ...props })
 })
 
 // agent（全局面板宿主，首屏后挂载）
@@ -301,7 +302,7 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   creation: [CreationHomePage, CreationSessionPage, WelcomePage],
   canvas: [CanvasPage, CanvasLibraryPage],
   drama: [DramaProjectsPage, DramaNewProjectPage, DramaProjectWorkspacePage, DramaEpisodeWorkspacePage],
-  assets: [AssetsPage, EagleSourcePage],
+  assets: [AssetsPage],
   tasks: [TasksPage],
   workbench: [ImageWorkbenchPage, VideoWorkbenchPage],
   skills: [SkillsPage, SkillIdePage, PluginsPage],

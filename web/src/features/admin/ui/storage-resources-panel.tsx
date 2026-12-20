@@ -302,7 +302,7 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
                 const id = String(row.id)
                 const isSelected = selected[id] === true
                 return (
-                  <tr key={id} className="border-b border-line last:border-b-0 hover:bg-raised">
+                  <tr key={id} className="h-11 border-b border-line last:border-b-0 hover:bg-raised">
                     <td className="px-3 py-2">
                       <input
                         type="checkbox"

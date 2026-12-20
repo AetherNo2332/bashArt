@@ -13,6 +13,8 @@ Object.assign(scope, {
   HTMLElement: win.HTMLElement,
   HTMLDivElement: win.HTMLDivElement,
   HTMLFormElement: win.HTMLFormElement,
+  DocumentFragment: win.DocumentFragment,
+  SVGElement: win.SVGElement,
   HTMLInputElement: win.HTMLInputElement,
   HTMLButtonElement: win.HTMLButtonElement,
   Element: win.Element,

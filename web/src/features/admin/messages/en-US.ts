@@ -6,6 +6,12 @@ const messages = {
   // ── Shell ───────────────────────────────────────────────────────────────
   'admin.shell.label': 'Admin navigation',
   'admin.shell.searchPlaceholder': 'Search configuration',
+  'admin.shell.area': 'Admin',
+  'admin.shell.categories': 'Categories',
+  'admin.shell.changelog': 'Changelog',
+  'admin.shell.changelogEmpty': 'No changelog entries yet; they will appear here when the changelog capability is connected.',
+  'admin.shell.searchEmpty': 'No matching settings',
+  'admin.shell.backToWorkspace': 'Back to workspace',
 
   // ── Groups ──────────────────────────────────────────────────────────────
   'admin.group.users': 'Users & access',
@@ -97,7 +103,7 @@ const messages = {
 
   // ── Not found ───────────────────────────────────────────────────────────
   'admin.notFound.title': 'Configuration not found',
-  'admin.notFound.body': 'This address is not in the admin registry. Enter from the sidebar navigation.',
+  'admin.notFound.body': 'This address is not in the admin registry. Enter from the categories menu in the top bar.',
 
   // ── Actions ─────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': 'Export reconciliation CSV',
@@ -384,8 +390,6 @@ const messages = {
   'admin.config.ark-private-assets.description': 'ARK private groups, sessions, review and grant',
   'admin.config.response-interception.title': 'Response interception',
   'admin.config.response-interception.description': 'Response interception rules',
-  'admin.config.third-party.title': 'Third-party',
-  'admin.config.third-party.description': 'LibTV import switch and connection state',
   'admin.config.system-update.title': 'System update',
   'admin.config.system-update.description': 'Check, apply update and roll back',
   'admin.config.system-performance.title': 'System performance',
@@ -482,7 +486,6 @@ const messages = {
   'admin.field.videoWorkbenchEnabled': 'Video workbench',
   'admin.field.ecommerceEnabled': 'Ecommerce',
   'admin.field.ecommerceVideoEnabled': 'Ecommerce video',
-  'admin.field.libtvEnabled': 'LibTV import',
   'admin.field.slotCount': 'Schedule slots',
   'admin.field.residentEnabled': 'Residency',
   'admin.field.canvasLimit': 'Canvas limit',
@@ -582,8 +585,6 @@ const messages = {
   'admin.field.session.placeholder': 'Session identifier',
   'admin.field.rules.placeholder': '[{"contains":"match text","replace":"replacement"}]',
   'admin.field.runtimePolicy.placeholder': '{"resource":{},"storage":{},"task":{},"request":{}}',
-  'admin.field.libtvEndpoint.placeholder': 'Third-party endpoint',
-  'admin.field.libtvKey.placeholder': 'Third-party access key',
 
   // ── Mail: encryption options / test email dialog / notices ────────────────
   'admin.mail.encryption.none': 'None',

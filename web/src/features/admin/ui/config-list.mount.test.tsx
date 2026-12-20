@@ -269,6 +269,7 @@ describe('ConfigList 声明驱动动作', () => {
       expect(cells[1]).toBe('12')
       expect(cells[2]).toBe('1')
       expect(cells[5]).toBe(zh['admin.detail.view'])
+      expect(win.document.querySelector('tbody tr')?.classList.contains('h-11')).toBe(true)
       // 顶部导出批次 CSV + 行内明细入口两个按钮。
       expect(win.document.querySelectorAll('button')).toHaveLength(2)
     } finally {

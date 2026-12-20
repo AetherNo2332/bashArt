@@ -141,9 +141,6 @@ const messages = {
   'assets.trash.confirmClearBody': 'This permanently deletes {count} asset(s) in the recycle bin. This cannot be undone.',
   'assets.trash.retentionHint': 'Trashed assets are permanently deleted after a retention period',
 
-  'assets.eagle.title': 'External sources',
-  'assets.eagle.body': 'Connect local libraries such as Eagle and reference external assets in your work.',
-  'assets.eagle.gap': 'External source service pending; this page is a placeholder shell',
 } as const
 
 export default messages

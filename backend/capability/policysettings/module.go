@@ -98,7 +98,7 @@ func (c keyCatalog) seedable() []api.KeySpec {
 
 // builtinKeySpecs is the immutable built-in catalogue: the five product
 // switches, the runtime-policy composites (feature availability, drawing
-// engine, response interception, LibTV, runtime policy), the system storage
+// engine, response interception, runtime policy), the system storage
 // bucket and the storage profile prefix family. Keys the composition root
 // supplies through Deps.Keys — including the S2 workbench image/video switches
 // and the task limits — are not built in and become usable only when a Module
@@ -113,7 +113,6 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyFeatureAvailability, Kind: kindJSON, Default: p.DefaultFeatureAvailability(), Validate: p.ValidateFeatureAvailability},
 		{Key: api.KeyDrawingEngine, Kind: kindJSON, Default: p.DefaultDrawingEngine(), Validate: p.ValidateDrawingEngine},
 		{Key: api.KeyResponseInterception, Kind: kindJSON, Default: p.DefaultInterception(), Validate: p.ValidateInterception},
-		{Key: api.KeyLibTV, Kind: kindJSON, Default: p.DefaultLibTV(), Validate: p.ValidateLibTV},
 		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Validate: p.ValidateRuntimePolicy},
 		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyVerificationCodeEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},

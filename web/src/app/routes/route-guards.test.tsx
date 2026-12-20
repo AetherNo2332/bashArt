@@ -518,7 +518,6 @@ function disabledPublicFeatures(): PublicFeatures {
     inspirationSourcesVisible: false,
     timelineTranscriptionEnabled: false,
     shortDramaEnabled: false,
-    shortplayEnabled: false,
     imageWorkbenchEnabled: false,
     videoWorkbenchEnabled: false,
     ecommerceEnabled: false,
@@ -738,5 +737,17 @@ describe('RequireFeature route wiring', () => {
     expect(elementType(ecommerce?.element)).not.toBe(RequireFeature)
     expect(elementType(admin?.element)).toBe(RequireRole)
     expect(elementType(admin?.element)).not.toBe(RequireFeature)
+  })
+
+  test('/welcome route reuses RequireFeature with welcomeEnabled (no separate /public/welcome read)', async () => {
+    const { router } = await import('../router')
+    const { WelcomeRoute } = await import('./creation-route')
+    const { RequireFeature } = await import('./route-guards')
+    const welcome = router.routes.find((route) => route.path === '/welcome')
+    expect(welcome).toBeDefined()
+    expect(elementType(welcome?.element)).toBe(WelcomeRoute)
+    const gated = (welcome?.element as { type: () => unknown } | undefined)?.type()
+    expect(elementType(gated)).toBe(RequireFeature)
+    expect(featureProp(gated)).toBe('welcomeEnabled')
   })
 })

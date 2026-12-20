@@ -4,7 +4,6 @@
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/noto-sans-sc";
 @import "@fontsource-variable/noto-serif-sc";
-@import "@fontsource-variable/inter";
 @import "@fontsource-variable/jetbrains-mono";
 @import "./styles/legacy-visual.css";
 @import "tailwindcss" source("../src");
@@ -25,13 +24,13 @@
 :root {
   /* --- 字体（legacy studio 视觉框架自托管字体；本地打包，不请求外部字体服务）--- */
   --font-ui-stack:
-    "Geist Variable", "Noto Sans SC Variable", "Inter Variable", "PingFang SC",
+    "Geist Variable", "Noto Sans SC Variable", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   --font-serif-stack:
     "Noto Serif SC Variable", "Songti SC", SimSun, "Yu Mincho",
     "Hiragino Mincho ProN", Batang, ui-serif, Georgia, serif;
   --font-mono-stack:
-    "JetBrains Mono Variable", "JetBrains Mono", "Inter Variable", ui-monospace,
+    "JetBrains Mono Variable", "JetBrains Mono", ui-monospace,
     SFMono-Regular, Menlo, Consolas, monospace;
 
   /* --- 可配置品牌图标资源（唯一品牌源；不在代码中引第三方厂商图标库）--- */

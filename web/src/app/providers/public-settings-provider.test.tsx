@@ -48,7 +48,6 @@ function disabledFeatures(): FeaturesProjection['features'] {
     inspirationSourcesVisible: false,
     timelineTranscriptionEnabled: false,
     shortDramaEnabled: false,
-    shortplayEnabled: false,
     imageWorkbenchEnabled: false,
     videoWorkbenchEnabled: false,
     ecommerceEnabled: false,

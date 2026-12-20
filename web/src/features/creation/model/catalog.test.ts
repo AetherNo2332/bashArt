@@ -56,4 +56,12 @@ describe('rotateSuggestions', () => {
     const rotated = rotateSuggestions(pool, '2026-12-17', 4)
     for (const item of rotated) expect(pool).toContain(item)
   })
+
+  test('换一批 offset 稳定地轮换候选池而不改变成员集合', () => {
+    const larger = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    const first = rotateSuggestions(larger, '2026-12-17', 4)
+    const next = rotateSuggestions(larger, '2026-12-17', 4, 4)
+    expect(next).not.toEqual(first)
+    expect(next.every((item) => larger.includes(item))).toBe(true)
+  })
 })

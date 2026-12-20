@@ -232,10 +232,6 @@ const INTERCEPTION_FIELDS: readonly ConfigField[] = [
   { key: 'rules', labelKey: 'admin.field.rules', kind: 'json', placeholderKey: 'admin.field.rules.placeholder' },
 ]
 
-const THIRD_PARTY_FIELDS: readonly ConfigField[] = [
-  { key: 'enabled', labelKey: 'admin.field.libtvEnabled', kind: 'switch' },
-]
-
 const SYSTEM_UPDATE_FIELDS: readonly ConfigField[] = [
   { key: 'updateChannel', labelKey: 'admin.field.updateChannel', kind: 'select', options: [] },
   { key: 'autoUpdate', labelKey: 'admin.field.autoUpdate', kind: 'switch' },
@@ -812,20 +808,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getPolicySetting',
     policyKey: 'response_interception',
     fields: INTERCEPTION_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'third-party',
-    group: 'F',
-    route: '/admin/settings/third-party',
-    titleKey: 'admin.config.third-party.title',
-    descriptionKey: 'admin.config.third-party.description',
-    kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
-    port: 'getPolicySetting',
-    policyKey: 'libtv',
-    fields: THIRD_PARTY_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {

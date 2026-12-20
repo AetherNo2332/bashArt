@@ -148,7 +148,7 @@ export function DetailDrawer(props: {
                 </thead>
                 <tbody>
                   {rows.map((row, index) => (
-                    <tr key={index} className="border-b border-line last:border-b-0 hover:bg-raised">
+                    <tr key={index} className="h-11 border-b border-line last:border-b-0 hover:bg-raised">
                       {detail.columns.map((column) => {
                         const value = row[column.key] ?? null
                         const text = value === null ? '' : String(value)

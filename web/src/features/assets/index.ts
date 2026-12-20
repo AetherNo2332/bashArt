@@ -4,7 +4,6 @@
  */
 
 export { AssetsPage } from './ui/assets-page'
-export { EagleSourcePage } from './ui/eagle-source-page'
 
 export { createUnavailableAssetsPorts, UnavailablePortError } from './api/unavailable-ports'
 

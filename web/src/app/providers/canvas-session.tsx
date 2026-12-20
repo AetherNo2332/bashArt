@@ -12,6 +12,7 @@ import { useT } from '@/i18n/react'
 import { useDevice } from '@/shared/device/device-context'
 import { loaderClock } from '../layout/loader-clock'
 import { LoadingSignal } from '../layout/loading-signal'
+import { useIdentitySession } from './identity-session'
 
 const VIEWPORT_PREFERENCE_KEY = (scope: string, canvasId: string) =>
   `canvas.viewport.v1:${scope}:${canvasId}`
@@ -44,11 +45,19 @@ function createViewportPreferenceStore(): CanvasViewportPreferenceStore {
 
 export function CanvasSessionProvider({ children }: { children: ReactNode }) {
   const device = useDevice()
+  const { profile, isAuthenticated, isLoading } = useIdentitySession()
+  const accountScope =
+    isAuthenticated && typeof profile?.user_id === 'string' && profile.user_id !== ''
+      ? profile.user_id
+      : null
   const [ports, setPorts] = useState<CanvasSessionPorts | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    if (isLoading) return
     let alive = true
+    setPorts(null)
+    setError(null)
     void (async () => {
       try {
         let transport: CanvasTransport
@@ -60,12 +69,13 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           ])
           transport = createFakeCanvasTransport()
           // 列表与编辑器复用同一个 transport 实例，nodeCount 与 fake 画布同源。
-          library = createFakeCanvasLibraryPorts(transport, 'local-account')
+          if (accountScope !== null) library = createFakeCanvasLibraryPorts(transport, accountScope)
         } else {
           const { createCanvasHttpLibraryPorts, createCanvasHttpTransport } = await import('@/features/canvas')
           const baseUrl = import.meta.env.VITE_API_BASE ?? '/api'
           transport = createCanvasHttpTransport({ baseUrl })
-          library = createCanvasHttpLibraryPorts({ baseUrl, accountScope: 'local-account' })
+          // 游客不注入目录端口：首页不会在未登录时发 GET /api/canvases 并落入 401 错误态。
+          if (accountScope !== null) library = createCanvasHttpLibraryPorts({ baseUrl, accountScope })
         }
         if (!alive) return
         // 默认画布引擎走公开策略读轴；缺行 / 不可用 / 坏值在适配器内 fail-closed 回退
@@ -84,7 +94,7 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           },
           files: createFileSink(device),
           viewportPreference: createViewportPreferenceStore(),
-          accountScope: 'local-account',
+          accountScope: accountScope ?? 'unauthenticated',
           drawingEngine,
           ...(library ? { library } : {}),
         })
@@ -96,7 +106,7 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false
     }
-  }, [device])
+  }, [device, accountScope, isLoading])
 
   if (!ports) return <CanvasSessionFallback error={error} />
 

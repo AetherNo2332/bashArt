@@ -698,7 +698,6 @@ describe('identity → account 端口翻译', () => {
               inspirationSourcesVisible: false,
               timelineTranscriptionEnabled: false,
               shortDramaEnabled: false,
-              shortplayEnabled: false,
               imageWorkbenchEnabled: false,
               videoWorkbenchEnabled: false,
               ecommerceEnabled: false,
@@ -1215,7 +1214,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     })
   })
 
-  test('policy-runtime 扁平复合键：features / drawing_engine / libtv 同名搬运并保留 revision', async () => {
+  test('policy-runtime 扁平复合键：features / drawing_engine 同名搬运并保留 revision', async () => {
     const policySettings = {
       async get(scope: string) {
         if (scope === 'feature_availability') {
@@ -1288,10 +1287,6 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     await expect(ports.getPolicySetting('drawing_engine')).resolves.toEqual({
       defaultEngine: 'tldraw',
       revision: 5,
-    })
-    await expect(ports.getPolicySetting('libtv')).resolves.toEqual({
-      enabled: true,
-      revision: 7,
     })
   })
 
