@@ -738,6 +738,13 @@ func validateLinuxDOConfig(raw json.RawMessage) error {
 			return fmt.Errorf("%s is required", field)
 		}
 	}
+	// client_auth_method is optional (empty means client_secret_post); when set
+	// it must be one of the two methods the identity token exchange implements.
+	switch strings.TrimSpace(value.ClientAuthMethod) {
+	case "", "client_secret_post", "client_secret_basic":
+	default:
+		return fmt.Errorf("client_auth_method must be client_secret_post or client_secret_basic")
+	}
 	return nil
 }
 
@@ -882,31 +889,48 @@ func (m *Module) RegistrationPolicy(ctx context.Context) (api.RegistrationPolicy
 // LinuxDOConfig reads the administrator-safe Linux.do projection. The client
 // secret is never projected: only HasClientSecret reports whether one is set.
 func (m *Module) LinuxDOConfig(ctx context.Context) (api.LinuxDOConfig, error) {
+	connection, err := m.LinuxDOConnection(ctx)
+	if err != nil {
+		return api.LinuxDOConfig{}, err
+	}
+	return connection.LinuxDOConfig, nil
+}
+
+// LinuxDOConnection reads the runtime Linux.do connection including the stored
+// client secret. It exists separately from the administrator-safe projection so
+// the composition root can hand the secret to the identity runtime for token
+// endpoint client authentication without the admin read axis ever echoing it.
+// A missing row is ErrMissingKey, a malformed row ErrInvalidValue and a store
+// failure ErrStoreUnavailable; it never falls back to a partial connection.
+func (m *Module) LinuxDOConnection(ctx context.Context) (api.LinuxDOConnection, error) {
 	setting, ok, err := m.deps.Values.Get(ctx, api.KeyLinuxDOConfig)
 	if err != nil {
-		return api.LinuxDOConfig{}, storeError(err)
+		return api.LinuxDOConnection{}, storeError(err)
 	}
 	if !ok {
-		return api.LinuxDOConfig{}, fmt.Errorf("%w: %s has no row", api.ErrMissingKey, api.KeyLinuxDOConfig)
+		return api.LinuxDOConnection{}, fmt.Errorf("%w: %s has no row", api.ErrMissingKey, api.KeyLinuxDOConfig)
 	}
 	var value linuxDOConfigValue
 	if err := json.Unmarshal(setting.Value, &value); err != nil {
-		return api.LinuxDOConfig{}, fmt.Errorf("%w: %s is not a Linux.do connection object", api.ErrInvalidValue, api.KeyLinuxDOConfig)
+		return api.LinuxDOConnection{}, fmt.Errorf("%w: %s is not a Linux.do connection object", api.ErrInvalidValue, api.KeyLinuxDOConfig)
 	}
-	return api.LinuxDOConfig{
-		ClientAuthMethod: value.ClientAuthMethod,
-		ClientID:         value.ClientID,
-		HasClientSecret:  strings.TrimSpace(value.ClientSecret) != "",
-		AuthorizationURL: value.AuthorizationURL,
-		TokenURL:         value.TokenURL,
-		UserInfoURL:      value.UserInfoURL,
-		RedirectURL:      value.RedirectURL,
-		Scopes:           value.Scopes,
-		SubjectField:     value.SubjectField,
-		UsernameField:    value.UsernameField,
-		DisplayNameField: value.DisplayNameField,
-		EmailField:       value.EmailField,
-		AvatarField:      value.AvatarField,
+	return api.LinuxDOConnection{
+		LinuxDOConfig: api.LinuxDOConfig{
+			ClientAuthMethod: value.ClientAuthMethod,
+			ClientID:         value.ClientID,
+			HasClientSecret:  strings.TrimSpace(value.ClientSecret) != "",
+			AuthorizationURL: value.AuthorizationURL,
+			TokenURL:         value.TokenURL,
+			UserInfoURL:      value.UserInfoURL,
+			RedirectURL:      value.RedirectURL,
+			Scopes:           value.Scopes,
+			SubjectField:     value.SubjectField,
+			UsernameField:    value.UsernameField,
+			DisplayNameField: value.DisplayNameField,
+			EmailField:       value.EmailField,
+			AvatarField:      value.AvatarField,
+		},
+		ClientSecret: value.ClientSecret,
 	}, nil
 }
 

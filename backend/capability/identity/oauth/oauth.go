@@ -73,22 +73,28 @@ type Deps struct {
 	Fetch     func(ctx context.Context, request api.OutboundRequest) (*outbound.Response, error)
 	HasAdmin  func(ctx context.Context) (bool, error)
 	Providers []api.Provider
-	Now       func() time.Time
-	NewID     func() (string, error)
-	Rand      io.Reader
-	TTL       time.Duration
+	// ProviderSource, when set, resolves the provider table on every Start and
+	// Exchange call (policy-driven rows such as Linux.do); nil keeps Providers.
+	// A returned row that fails ValidateProvider is dropped: a broken policy row
+	// disables that provider only and never takes the static rows down with it.
+	ProviderSource func(ctx context.Context) ([]api.Provider, error)
+	Now            func() time.Time
+	NewID          func() (string, error)
+	Rand           io.Reader
+	TTL            time.Duration
 }
 
 // T is the OAuth facade. It holds no state beyond the immutable Deps.
 type T struct {
-	states    States
-	fetch     func(ctx context.Context, request api.OutboundRequest) (*outbound.Response, error)
-	hasAdmin  func(ctx context.Context) (bool, error)
-	providers []api.Provider
-	now       func() time.Time
-	newID     func() (string, error)
-	rnd       io.Reader
-	ttl       time.Duration
+	states         States
+	fetch          func(ctx context.Context, request api.OutboundRequest) (*outbound.Response, error)
+	hasAdmin       func(ctx context.Context) (bool, error)
+	providers      []api.Provider
+	providerSource func(ctx context.Context) ([]api.Provider, error)
+	now            func() time.Time
+	newID          func() (string, error)
+	rnd            io.Reader
+	ttl            time.Duration
 }
 
 // New validates the ports, the provider table and the state lifetime.
@@ -120,14 +126,42 @@ func New(deps Deps) (*T, error) {
 		return nil, fmt.Errorf("%w: state TTL %s exceeds %s", api.ErrInvalid, ttl, internal.MaxStateTTL)
 	}
 	return &T{states: deps.States, fetch: deps.Fetch, hasAdmin: deps.HasAdmin, providers: providers,
-		now: deps.Now, newID: deps.NewID, rnd: rnd, ttl: ttl}, nil
+		providerSource: deps.ProviderSource, now: deps.Now, newID: deps.NewID, rnd: rnd, ttl: ttl}, nil
+}
+
+// providersFor returns the provider table for one request. Without a source it
+// is the construction-time table; with one, the source is consulted again so a
+// policy edit takes effect on the next login. A source failure surfaces as
+// ErrUnavailable; a dynamic row that fails validation is dropped (fail-closed
+// for that provider) while the valid rows stay usable.
+func (t *T) providersFor(ctx context.Context) ([]api.Provider, error) {
+	if t.providerSource == nil {
+		return t.providers, nil
+	}
+	rows, err := t.providerSource(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: provider policy is unavailable", api.ErrUnavailable)
+	}
+	resolved := internal.NormalizeProviders(rows)
+	valid := make([]api.Provider, 0, len(resolved))
+	for _, provider := range resolved {
+		if err := internal.ValidateProvider(provider); err != nil {
+			continue
+		}
+		valid = append(valid, provider)
+	}
+	return valid, nil
 }
 
 // Start builds the provider redirect and stores the one-shot PKCE state. The
 // name is "Start" because Begin is the transaction token of the store layer:
 // only store/ (or an explicit Atomic/Tx port) may own that word.
 func (t *T) Start(ctx context.Context, request BeginRequest) (api.AuthURL, error) {
-	provider, ok := internal.FindProvider(t.providers, request.Provider)
+	providers, err := t.providersFor(ctx)
+	if err != nil {
+		return api.AuthURL{}, err
+	}
+	provider, ok := internal.FindProvider(providers, request.Provider)
 	if !ok {
 		return api.AuthURL{}, fmt.Errorf("%w: provider %q is not configured", api.ErrDenied, request.Provider)
 	}
@@ -181,7 +215,11 @@ func (t *T) Start(ctx context.Context, request BeginRequest) (api.AuthURL, error
 // Exchange consumes the one-shot state, redeems the code with the stored PKCE
 // verifier and reads the provider profile.
 func (t *T) Exchange(ctx context.Context, request ExchangeRequest) (Result, error) {
-	provider, ok := internal.FindProvider(t.providers, request.Provider)
+	providers, err := t.providersFor(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	provider, ok := internal.FindProvider(providers, request.Provider)
 	if !ok {
 		return Result{}, fmt.Errorf("%w: provider %q is not configured", api.ErrDenied, request.Provider)
 	}

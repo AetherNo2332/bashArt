@@ -188,6 +188,17 @@ type LinuxDOConfig struct {
 	AvatarField      string
 }
 
+// LinuxDOConnection is the runtime view of the Linux.do connection: the same
+// fields as LinuxDOConfig plus the stored client secret, which the identity
+// capability needs to authenticate at the token endpoint. The secret is
+// json:"-" so generic JSON encoding drops it. This value is only handed to the
+// composition root for runtime wiring; the administrator read axis never
+// returns it and uses LinuxDOConfig (has_client_secret) instead.
+type LinuxDOConnection struct {
+	LinuxDOConfig
+	ClientSecret string `json:"-"`
+}
+
 // PublicAppearance is the public-safe projection of the site_appearance value.
 // It carries only fields an anonymous visitor may read: brand identity, login
 // media references, SEO, footer and ICP. Administrative-only secrets and

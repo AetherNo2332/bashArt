@@ -3,6 +3,7 @@ package internal
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/url"
 	"strings"
@@ -38,12 +39,23 @@ func TestValidateProvider_RequiresHTTPSAndClientID(t *testing.T) {
 		{"relative_user_info", func(p *api.Provider) { p.UserInfoURL = "/userinfo" }},
 		{"no_client_id", func(p *api.Provider) { p.ClientID = "" }},
 		{"credentials_in_url", func(p *api.Provider) { p.TokenURL = "https://user:pass@idp.example.com/token" }},
+		{"unknown_client_auth_method", func(p *api.Provider) { p.ClientAuthMethod = "private_key_jwt" }},
 	}
 	for _, tc := range cases {
 		p := provider()
 		tc.mutate(&p)
 		if err := ValidateProvider(p); err == nil {
 			t.Fatalf("%s: invalid provider accepted", tc.name)
+		}
+	}
+}
+
+func TestValidateProvider_AcceptsSupportedClientAuthMethods(t *testing.T) {
+	for _, method := range []string{"", api.ClientAuthMethodPost, api.ClientAuthMethodBasic} {
+		p := provider()
+		p.ClientAuthMethod = method
+		if err := ValidateProvider(p); err != nil {
+			t.Fatalf("client_auth_method %q rejected: %v", method, err)
 		}
 	}
 }
@@ -249,5 +261,82 @@ func TestExchangeCodeSet_SendsClientSecretOnlyWhenConfigured(t *testing.T) {
 				t.Fatalf("token form = %v", form)
 			}
 		})
+	}
+}
+
+// TestExchangeCodeSet_ClientAuthMethod pins the two client authentication
+// methods the admin linuxdo_oauth.client_auth_method can select: post puts the
+// secret in the form body (the default), basic puts form-urlencoded
+// client_id:client_secret into the Authorization header and keeps the secret
+// out of the body. A public client (no secret) sends neither.
+func TestExchangeCodeSet_ClientAuthMethod(t *testing.T) {
+	cases := []struct {
+		name           string
+		method         string
+		secret         string
+		wantFormSecret bool
+		wantBasic      bool
+	}{
+		{name: "default_is_post", method: "", secret: "s3cret value", wantFormSecret: true},
+		{name: "explicit_post", method: api.ClientAuthMethodPost, secret: "s3cret value", wantFormSecret: true},
+		{name: "basic", method: api.ClientAuthMethodBasic, secret: "s3cret:value", wantBasic: true},
+		{name: "basic_public_client", method: api.ClientAuthMethodBasic, secret: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var header map[string]string
+			var form url.Values
+			fetch := func(_ context.Context, request api.OutboundRequest) (*outbound.Response, error) {
+				if !strings.HasSuffix(request.URL, "/token") {
+					return nil, errors.New("unexpected outbound request " + request.URL)
+				}
+				header = request.Header
+				parsed, err := url.ParseQuery(string(request.Body))
+				if err != nil {
+					return nil, err
+				}
+				form = parsed
+				return &outbound.Response{Status: 200, Body: []byte(`{"access_token":"tok"}`)}, nil
+			}
+			p := provider()
+			p.ClientID = "client 1"
+			p.ClientSecret = tc.secret
+			p.ClientAuthMethod = tc.method
+			if _, err := ExchangeCodeSet(context.Background(), fetch, p, "code-1", "verifier-1"); err != nil {
+				t.Fatalf("exchange: %v", err)
+			}
+			gotSecret, present := form["client_secret"]
+			if present != tc.wantFormSecret {
+				t.Fatalf("client_secret present = %v, want %v (form=%v)", present, tc.wantFormSecret, form)
+			}
+			if tc.wantFormSecret && (len(gotSecret) != 1 || gotSecret[0] != tc.secret) {
+				t.Fatalf("client_secret = %v, want [%s]", gotSecret, tc.secret)
+			}
+			authorization := header["Authorization"]
+			if tc.wantBasic {
+				// RFC 6749 §2.3.1: both values are form-urlencoded before base64.
+				raw := url.QueryEscape(p.ClientID) + ":" + url.QueryEscape(p.ClientSecret)
+				want := "Basic " + base64.StdEncoding.EncodeToString([]byte(raw))
+				if authorization != want {
+					t.Fatalf("Authorization = %q, want %q", authorization, want)
+				}
+			} else if authorization != "" {
+				t.Fatalf("Authorization = %q, want none for %s", authorization, tc.name)
+			}
+			// The method never changes the rest of the token request.
+			if form.Get("grant_type") != "authorization_code" || form.Get("code") != "code-1" ||
+				form.Get("code_verifier") != "verifier-1" || form.Get("client_id") != p.ClientID {
+				t.Fatalf("token form = %v", form)
+			}
+			if header["Content-Type"] != "application/x-www-form-urlencoded" {
+				t.Fatalf("Content-Type = %q", header["Content-Type"])
+			}
+		})
+	}
+
+	p := provider()
+	p.ClientAuthMethod = "private_key_jwt"
+	if _, err := ExchangeCodeSet(context.Background(), cannedFetcher{}.fetch, p, "code", "verifier"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("unsupported client auth method err = %v, want ErrInvalid", err)
 	}
 }

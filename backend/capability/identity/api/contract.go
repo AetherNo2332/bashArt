@@ -358,6 +358,18 @@ type OAuthState struct {
 // free of a mail/api import (G2).
 type Delivery = mailmodel.Delivery
 
+// Client authentication methods accepted at the OAuth token endpoint. They
+// only take effect when the provider row carries a client secret; a public
+// client (no secret) sends neither a secret form field nor an Authorization
+// header regardless of the declared method.
+const (
+	// ClientAuthMethodPost sends client_id/client_secret in the form body.
+	ClientAuthMethodPost = "client_secret_post"
+	// ClientAuthMethodBasic sends client_id/client_secret in the HTTP
+	// Authorization header using the Basic scheme (RFC 6749 §2.3.1).
+	ClientAuthMethodBasic = "client_secret_basic"
+)
+
 // Provider is the injected OAuth/OIDC provider table. Linux.do is one row in
 // this table, not a branch in the code.
 type Provider struct {
@@ -368,7 +380,11 @@ type Provider struct {
 	RedirectURL  string `json:"redirect_url"`
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"-"`
-	Scopes       string `json:"scopes"`
+	// ClientAuthMethod selects how the token endpoint authenticates this
+	// confidential client: ClientAuthMethodPost (the default when empty) or
+	// ClientAuthMethodBasic. Any other value fails provider validation.
+	ClientAuthMethod string `json:"client_auth_method,omitempty"`
+	Scopes           string `json:"scopes"`
 	// Issuer and JWKSURL switch the row into OIDC mode: the token endpoint's
 	// id_token is verified against this issuer's JWKS (iss/aud/nonce/exp) and
 	// the userinfo endpoint is not consulted. Both are empty for a plain OAuth2

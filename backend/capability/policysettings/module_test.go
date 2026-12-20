@@ -1299,3 +1299,69 @@ func TestSeedDefaults_RuntimePolicyIsWritableFromTheAdminForm(t *testing.T) {
 		t.Fatalf("rejected saves changed runtime_policy: %+v (ok=%v)", after, ok)
 	}
 }
+
+// TestLinuxDOConnection_RuntimeViewCarriesSecretAndFailsClosed covers the
+// runtime reader identity consumes to build the Linux.do provider: it carries
+// the stored secret (never via JSON) and the mapped fields, while missing,
+// corrupt and unavailable rows fail closed with the classified sentinels.
+func TestLinuxDOConnection_RuntimeViewCarriesSecretAndFailsClosed(t *testing.T) {
+	module, memory := newModule(t)
+	ctx := context.Background()
+
+	if _, err := module.LinuxDOConnection(ctx); !errors.Is(err, api.ErrMissingKey) {
+		t.Fatalf("missing row err = %v, want ErrMissingKey", err)
+	}
+
+	memory.Plant(api.KeyLinuxDOConfig, json.RawMessage(`{`+linuxdoConfigJSON+`,"client_secret":"stored-secret"}`))
+	connection, err := module.LinuxDOConnection(ctx)
+	if err != nil {
+		t.Fatalf("read connection: %v", err)
+	}
+	if connection.ClientSecret != "stored-secret" || !connection.HasClientSecret ||
+		connection.ClientID != "cid-1" || connection.ClientAuthMethod != "client_secret_post" ||
+		connection.TokenURL != "https://connect.linux.do/oauth2/token" || connection.Scopes != "read" {
+		t.Fatalf("connection = %+v", connection)
+	}
+	encoded, err := json.Marshal(connection)
+	if err != nil {
+		t.Fatalf("marshal connection: %v", err)
+	}
+	if strings.Contains(string(encoded), "stored-secret") {
+		t.Fatalf("runtime connection JSON leaked the client secret: %s", encoded)
+	}
+
+	memory.Plant(api.KeyLinuxDOConfig, json.RawMessage(`"not-an-object"`))
+	if _, err := module.LinuxDOConnection(ctx); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("corrupt row err = %v, want ErrInvalidValue", err)
+	}
+
+	memory.FailGet = errors.New("store unavailable")
+	if _, err := module.LinuxDOConnection(ctx); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("store failure err = %v, want ErrStoreUnavailable", err)
+	}
+}
+
+// TestSet_LinuxDOConfigRejectsUnknownClientAuthMethod pins the save-time half of
+// the client_auth_method contract: the two methods the token exchange
+// implements are accepted, any other value is refused before it reaches the
+// table (the identity runtime also validates provider rows fail-closed).
+func TestSet_LinuxDOConfigRejectsUnknownClientAuthMethod(t *testing.T) {
+	ctx := context.Background()
+	withMethod := func(method string) json.RawMessage {
+		return json.RawMessage(`{` + strings.Replace(linuxdoConfigJSON,
+			`"client_auth_method":"client_secret_post"`, `"client_auth_method":"`+method+`"`, 1) + `}`)
+	}
+	for _, method := range []string{"client_secret_post", "client_secret_basic"} {
+		module, _ := newModule(t)
+		if _, err := module.Set(ctx, "admin-1", api.KeyLinuxDOConfig, withMethod(method), 0); err != nil {
+			t.Fatalf("method %q rejected: %v", method, err)
+		}
+	}
+	module, memory := newModule(t)
+	if _, err := module.Set(ctx, "admin-1", api.KeyLinuxDOConfig, withMethod("private_key_jwt"), 0); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("unknown method err = %v, want ErrInvalidValue", err)
+	}
+	if _, ok := memory.Row(api.KeyLinuxDOConfig); ok {
+		t.Fatal("rejected client_auth_method reached the table")
+	}
+}

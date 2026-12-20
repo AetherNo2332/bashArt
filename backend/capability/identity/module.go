@@ -129,13 +129,14 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, wiringError(err)
 	}
 	if module.federation, err = oauth.New(oauth.Deps{
-		States:    deps.States,
-		Fetch:     deps.Fetch,
-		HasAdmin:  deps.Directory.HasAdmin,
-		Providers: deps.Providers,
-		Now:       now,
-		NewID:     deps.NewID,
-		Rand:      rnd,
+		States:         deps.States,
+		Fetch:          deps.Fetch,
+		HasAdmin:       deps.Directory.HasAdmin,
+		Providers:      deps.Providers,
+		ProviderSource: deps.OAuthProviderSource,
+		Now:            now,
+		NewID:          deps.NewID,
+		Rand:           rnd,
 	}); err != nil {
 		return nil, wiringError(err)
 	}

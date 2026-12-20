@@ -456,26 +456,27 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 		rnd = rand.Reader
 	}
 	module, err := identity.New(identityapi.Deps{
-		Directory:         store,
-		Registrar:         store,
-		Sessions:          store,
-		Identities:        store,
-		Codes:             store,
-		States:            store,
-		KV:                identityKV{kv: deps.KV},
-		Mail:              mailModule,
-		PromoterBinder:    promoterBinder,
-		Policy:            policySource{policy: policy},
-		Audit:             auditModule,
-		Admin:             store,
-		Now:               now,
-		NewID:             newID,
-		Fetch:             identityFetch(deps.Identity.Outbound),
-		Rand:              rnd,
-		Providers:         deps.Identity.Providers,
-		Scopes:            deps.Identity.Scopes,
-		GrantKeys:         deps.Identity.GrantKeys,
-		AcceptedGrantKeys: deps.Identity.AcceptedGrantKeys,
+		Directory:           store,
+		Registrar:           store,
+		Sessions:            store,
+		Identities:          store,
+		Codes:               store,
+		States:              store,
+		KV:                  identityKV{kv: deps.KV},
+		Mail:                mailModule,
+		PromoterBinder:      promoterBinder,
+		Policy:              policySource{policy: policy},
+		Audit:               auditModule,
+		Admin:               store,
+		Now:                 now,
+		NewID:               newID,
+		Fetch:               identityFetch(deps.Identity.Outbound),
+		Rand:                rnd,
+		Providers:           deps.Identity.Providers,
+		OAuthProviderSource: oauthProviderSource(policy, deps.Identity.Providers),
+		Scopes:              deps.Identity.Scopes,
+		GrantKeys:           deps.Identity.GrantKeys,
+		AcceptedGrantKeys:   deps.Identity.AcceptedGrantKeys,
 		RegistrationGate: func(ctx context.Context) (bool, error) {
 			enabled, err := policy.Feature(ctx, policysettingsapi.KeySMSEmailRegistration)
 			if errors.Is(err, policysettingsapi.ErrMissingKey) {
@@ -573,23 +574,27 @@ type oauthProviderConfig struct {
 	RedirectURL  string `json:"redirect_url"`
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
-	Scopes       string `json:"scopes"`
-	Issuer       string `json:"issuer"`
-	JWKSURL      string `json:"jwks_url"`
+	// ClientAuthMethod selects client_secret_post (default) or
+	// client_secret_basic at the token endpoint.
+	ClientAuthMethod string `json:"client_auth_method"`
+	Scopes           string `json:"scopes"`
+	Issuer           string `json:"issuer"`
+	JWKSURL          string `json:"jwks_url"`
 }
 
 func (c oauthProviderConfig) provider() identityapi.Provider {
 	return identityapi.Provider{
-		Name:         c.Name,
-		AuthorizeURL: c.AuthorizeURL,
-		TokenURL:     c.TokenURL,
-		UserInfoURL:  c.UserInfoURL,
-		RedirectURL:  c.RedirectURL,
-		ClientID:     c.ClientID,
-		ClientSecret: c.ClientSecret,
-		Scopes:       c.Scopes,
-		Issuer:       c.Issuer,
-		JWKSURL:      c.JWKSURL,
+		Name:             c.Name,
+		AuthorizeURL:     c.AuthorizeURL,
+		TokenURL:         c.TokenURL,
+		UserInfoURL:      c.UserInfoURL,
+		RedirectURL:      c.RedirectURL,
+		ClientID:         c.ClientID,
+		ClientSecret:     c.ClientSecret,
+		ClientAuthMethod: c.ClientAuthMethod,
+		Scopes:           c.Scopes,
+		Issuer:           c.Issuer,
+		JWKSURL:          c.JWKSURL,
 	}
 }
 
@@ -597,19 +602,20 @@ func (c oauthProviderConfig) provider() identityapi.Provider {
 // serialized, even if a config value is logged or copied as JSON.
 func (c oauthProviderConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Name         string `json:"name"`
-		AuthorizeURL string `json:"authorize_url"`
-		TokenURL     string `json:"token_url"`
-		UserInfoURL  string `json:"user_info_url"`
-		RedirectURL  string `json:"redirect_url"`
-		ClientID     string `json:"client_id"`
-		Scopes       string `json:"scopes"`
-		Issuer       string `json:"issuer"`
-		JWKSURL      string `json:"jwks_url"`
+		Name             string `json:"name"`
+		AuthorizeURL     string `json:"authorize_url"`
+		TokenURL         string `json:"token_url"`
+		UserInfoURL      string `json:"user_info_url"`
+		RedirectURL      string `json:"redirect_url"`
+		ClientID         string `json:"client_id"`
+		ClientAuthMethod string `json:"client_auth_method,omitempty"`
+		Scopes           string `json:"scopes"`
+		Issuer           string `json:"issuer"`
+		JWKSURL          string `json:"jwks_url"`
 	}{
 		Name: c.Name, AuthorizeURL: c.AuthorizeURL, TokenURL: c.TokenURL,
 		UserInfoURL: c.UserInfoURL, RedirectURL: c.RedirectURL, ClientID: c.ClientID,
-		Scopes: c.Scopes, Issuer: c.Issuer, JWKSURL: c.JWKSURL,
+		ClientAuthMethod: c.ClientAuthMethod, Scopes: c.Scopes, Issuer: c.Issuer, JWKSURL: c.JWKSURL,
 	})
 }
 
@@ -622,6 +628,7 @@ func (c oauthProviderConfig) String() string {
 		", redirect_url=" + strconv.Quote(c.RedirectURL) +
 		", client_id=" + strconv.Quote(c.ClientID) +
 		", client_secret=<redacted>" +
+		", client_auth_method=" + strconv.Quote(c.ClientAuthMethod) +
 		", scopes=" + strconv.Quote(c.Scopes) +
 		", issuer=" + strconv.Quote(c.Issuer) +
 		", jwks_url=" + strconv.Quote(c.JWKSURL) + "}"
