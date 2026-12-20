@@ -814,7 +814,7 @@ func validateAppearance(raw json.RawMessage) error {
 		return fmt.Errorf("must be an appearance object: %v", err)
 	}
 	for _, text := range []string{
-		value.BrandName, value.BrandSlug, value.LoginTitle, value.LoginDescription,
+		value.BrandName, value.LoginTitle, value.LoginDescription,
 		value.LogoLight, value.LogoDark, value.LoginVideo, value.LoginPoster,
 		value.SeoTitle, value.SeoDescription, value.SeoKeywords, value.FooterCopyright,
 		value.IcpNumber, value.PurchaseLink,

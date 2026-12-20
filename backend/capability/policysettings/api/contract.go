@@ -205,7 +205,6 @@ type LinuxDOConnection struct {
 // internal toggles are never projected onto this DTO.
 type PublicAppearance struct {
 	BrandName        string `json:"brand_name,omitempty"`
-	BrandSlug        string `json:"brand_slug,omitempty"`
 	LoginTitle       string `json:"login_title,omitempty"`
 	LoginDescription string `json:"login_description,omitempty"`
 	LogoLight        string `json:"logo_light,omitempty"`

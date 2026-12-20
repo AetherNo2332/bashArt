@@ -93,6 +93,7 @@ func TestPublicAppearance_ConfiguredRowIsProjected(t *testing.T) {
 	handler, memory := newModulePublicHandler(t)
 	memory.Plant(api.KeySiteAppearance, json.RawMessage(`{
 		"brand_name":"Demo",
+		"brand_slug":"legacy-slug",
 		"login_title":"欢迎登录",
 		"login_description":"演示站点",
 		"login_video":"media://login.mp4",
@@ -114,6 +115,11 @@ func TestPublicAppearance_ConfiguredRowIsProjected(t *testing.T) {
 	if body.BrandName != "Demo" || body.LoginTitle != "欢迎登录" || body.FooterCopyright != "© 2026 Demo" ||
 		body.PurchaseLink != "https://example.com/buy" || body.LoginVideo != "media://login.mp4" {
 		t.Fatalf("projection = %+v", body)
+	}
+	// brand_slug has no consumer; a leftover value on an old row must not be
+	// re-projected onto the public appearance read.
+	if strings.Contains(response.Body.String(), "brand_slug") {
+		t.Fatalf("public appearance must not project removed brand_slug: %s", response.Body.String())
 	}
 }
 
