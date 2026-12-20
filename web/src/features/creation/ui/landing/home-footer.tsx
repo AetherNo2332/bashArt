@@ -1,12 +1,9 @@
-import { ArrowUpRight } from 'lucide-react'
-import { Link } from 'react-router-dom'
 import { useT } from '@/i18n/react'
-
-const GITHUB_URL = 'https://github.com/AetherNo2332/bashArt'
+import { Button } from '@/shared/ui/button'
 
 /**
- * 着陆页底部：左品牌标识 + 右三列导航（产品 / 创作 / 资源）+ 底部版权行。
- * 只链接仓库真实拥有的路由（不放已退役的 shortplay 入口）；未接入的文档/政策保持弱化占位。
+ * 着陆页底部：版权文案 + 购买链接（站点外观投影）+ 文档 / 仓库 / 政策占位链接。
+ * 外观未配置时回退默认定位文案；未接入的占位链接保持 disabled，不做导航跳转。
  */
 export function HomeFooter({
   copyright,
@@ -16,85 +13,29 @@ export function HomeFooter({
   purchaseLink?: string
 }) {
   const t = useT()
-  const copy = copyright?.trim() || t('creation.footer.copyright')
-
-  const linkClass =
-    'inline-flex w-fit items-center gap-1 text-caption text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:text-fg'
-  const disabledClass = 'inline-flex w-fit cursor-default items-center text-caption text-faint'
-
+  const copy = copyright?.trim() || t('creation.footer.tagline')
   return (
-    <footer className="w-full border-t border-line-subtle bg-app">
-      <div className="mx-auto w-full max-w-[1280px] px-6 pb-10 pt-12">
-        <div className="flex flex-col gap-10 md:flex-row md:items-start md:justify-between">
-          <div className="flex flex-col gap-3">
-            <Link to="/" className="studio-navigation-brand w-fit" aria-label={t('app.brand.name')}>
-              <span className="studio-navigation-logo" aria-hidden="true">
-                <span className="studio-navigation-logo-glyph" />
-              </span>
-              <span>{t('app.brand.name')}</span>
-            </Link>
-            <p className="max-w-xs text-caption text-faint">{t('creation.footer.tagline')}</p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-x-16 gap-y-8 sm:grid-cols-3 lg:gap-x-24">
-            <div className="flex flex-col gap-3">
-              <h2 className="text-caption font-semibold text-fg">{t('creation.footer.group.product')}</h2>
-              <Link to="/" className={linkClass}>
-                {t('creation.footer.link.home')}
-              </Link>
-              <Link to="/canvas" className={linkClass}>
-                {t('creation.footer.link.canvas')}
-              </Link>
-              <Link to="/projects" className={linkClass}>
-                {t('creation.footer.link.projects')}
-              </Link>
-              <Link to="/toolbox/image" className={linkClass}>
-                {t('creation.footer.link.imageWorkbench')}
-              </Link>
-              <Link to="/toolbox/video" className={linkClass}>
-                {t('creation.footer.link.videoWorkbench')}
-              </Link>
-            </div>
-
-            <div className="flex flex-col gap-3">
-              <h2 className="text-caption font-semibold text-fg">{t('creation.footer.group.create')}</h2>
-              <Link to="/skills" className={linkClass}>
-                {t('creation.footer.link.skills')}
-              </Link>
-              <Link to="/plugins" className={linkClass}>
-                {t('creation.footer.link.plugins')}
-              </Link>
-              <Link to="/assets" className={linkClass}>
-                {t('creation.footer.link.assets')}
-              </Link>
-              <Link to="/tasks" className={linkClass}>
-                {t('creation.footer.link.tasks')}
-              </Link>
-            </div>
-
-            <div className="flex flex-col gap-3">
-              <h2 className="text-caption font-semibold text-fg">{t('creation.footer.group.resources')}</h2>
-              <span className={disabledClass} aria-disabled="true">
-                {t('creation.footer.docs')}
-              </span>
-              <a href={GITHUB_URL} target="_blank" rel="noopener noreferrer" className={linkClass}>
-                <span>{t('creation.footer.github')}</span>
-                <ArrowUpRight aria-hidden className="size-3.5 text-faint" />
-              </a>
-              {purchaseLink ? (
-                <a href={purchaseLink} target="_blank" rel="noopener noreferrer" className={linkClass}>
-                  <span>{t('creation.footer.purchase')}</span>
-                  <ArrowUpRight aria-hidden className="size-3.5 text-faint" />
-                </a>
-              ) : null}
-              <span className={disabledClass} aria-disabled="true">
-                {t('creation.footer.privacy')}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-12 text-caption text-faint">{copy}</div>
+    <footer className="mx-auto flex w-full max-w-[1264px] flex-col items-center gap-3 border-t border-line-subtle px-6 py-8">
+      <p className="text-caption text-muted">{copy}</p>
+      <div className="flex items-center gap-2">
+        {purchaseLink ? (
+          <a
+            href={purchaseLink}
+            rel="noopener noreferrer"
+            className="inline-flex h-[30px] shrink-0 select-none items-center gap-1.5 rounded-md px-2 text-caption font-medium text-button-ghost-fg transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-button-ghost-hover-bg hover:text-button-ghost-hover-fg"
+          >
+            {t('creation.footer.purchase')}
+          </a>
+        ) : null}
+        <Button variant="ghost" size="sm" disabled>
+          {t('creation.footer.docs')}
+        </Button>
+        <Button variant="ghost" size="sm" disabled>
+          {t('creation.footer.github')}
+        </Button>
+        <Button variant="ghost" size="sm" disabled>
+          {t('creation.footer.privacy')}
+        </Button>
       </div>
     </footer>
   )

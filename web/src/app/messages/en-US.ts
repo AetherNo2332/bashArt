@@ -33,7 +33,6 @@ const messages = {
   'app.language.label': 'Language',
   'app.account.label': 'Account menu',
   'app.account.login': 'Sign in',
-  'app.account.register': 'Create account',
   'app.account.logout': 'Sign out',
   'app.account.loading': 'Loading account',
   'app.account.guest': 'Guest',

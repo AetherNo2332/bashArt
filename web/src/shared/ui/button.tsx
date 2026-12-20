@@ -39,39 +39,6 @@ const SIZES: Record<ButtonSize, string> = {
   'icon-sm': 'h-control-sm w-control-sm justify-center',
 }
 
-export interface ButtonStyleOptions {
-  variant?: ButtonVariant
-  size?: ButtonSize
-  className?: string
-}
-
-/**
- * 按钮视觉样式单一真源：供 `<Button>` 与按钮外观的 `<Link>` 共用，
- * 避免各处手写圆角 / 边框 / hover 导致样式漂移。
- */
-export function buttonVariants({
-  variant = 'outline',
-  size = 'md',
-  className,
-}: ButtonStyleOptions = {}): string {
-  return cn(
-    'inline-flex shrink-0 select-none items-center font-medium transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-    // 老项目 icon 口径：16px / stroke 1.75；图标侧光学内边距 -2px（老 unified-buttons.css:89-91）。
-    '[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&>svg:first-child:not(:only-child)]:-ml-0.5',
-    // 持久选择态（老 globals.css `.ant-btn[aria-pressed="true"]`）：软选中底 + selected 前景，
-    // 不把反相主按钮色复用到普通选中态；hover/active 走 selected-hover/active。
-    'aria-pressed:border-transparent aria-pressed:bg-control-selected-bg aria-pressed:text-control-selected-fg aria-pressed:shadow-none',
-    'aria-pressed:hover:bg-control-selected-hover aria-pressed:hover:text-control-selected-fg aria-pressed:active:bg-control-selected-active aria-pressed:active:text-control-selected-fg',
-    'aria-pressed:disabled:bg-control-surface-disabled aria-pressed:disabled:text-muted',
-    // disabled：统一显式禁用配色（bg-control-surface-disabled + text-muted）与去阴影，
-    // 不再用整钮 opacity 压暗（G34）——前景色与底色各自有 token，保证可读对比。
-    'disabled:cursor-not-allowed disabled:shadow-none',
-    VARIANTS[variant],
-    SIZES[size],
-    className,
-  )
-}
-
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant
   size?: ButtonSize
@@ -87,5 +54,26 @@ export function Button({
   type = 'button',
   ...rest
 }: ButtonProps) {
-  return <button type={type} className={buttonVariants({ variant, size, className })} {...rest} />
+  return (
+    <button
+      type={type}
+      className={cn(
+        'inline-flex shrink-0 select-none items-center font-medium transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+        // 老项目 icon 口径：16px / stroke 1.75；图标侧光学内边距 -2px（老 unified-buttons.css:89-91）。
+        '[&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75] [&>svg:first-child:not(:only-child)]:-ml-0.5',
+        // 持久选择态（老 globals.css `.ant-btn[aria-pressed="true"]`）：软选中底 + selected 前景，
+        // 不把反相主按钮色复用到普通选中态；hover/active 走 selected-hover/active。
+        'aria-pressed:border-transparent aria-pressed:bg-control-selected-bg aria-pressed:text-control-selected-fg aria-pressed:shadow-none',
+        'aria-pressed:hover:bg-control-selected-hover aria-pressed:hover:text-control-selected-fg aria-pressed:active:bg-control-selected-active aria-pressed:active:text-control-selected-fg',
+        'aria-pressed:disabled:bg-control-surface-disabled aria-pressed:disabled:text-muted',
+// disabled：统一显式禁用配色（bg-control-surface-disabled + text-muted）与去阴影，
+        // 不再用整钮 opacity 压暗（G34）——前景色与底色各自有 token，保证可读对比。
+        'disabled:cursor-not-allowed disabled:shadow-none',
+        VARIANTS[variant],
+        SIZES[size],
+        className,
+      )}
+      {...rest}
+    />
+  )
 }

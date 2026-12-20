@@ -1,15 +1,14 @@
-import { Gift, LogOut, Settings, ShieldCheck, Wallet } from 'lucide-react'
+import { CircleUserRound, Gift, LogOut, Settings, ShieldCheck, Wallet } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useT } from '@/i18n/react'
 import { Avatar, AvatarFallback } from '@/shared/ui/avatar'
-import { buttonVariants } from '@/shared/ui/button'
 import { Dropdown, DropdownItem, DropdownLabel, DropdownSeparator } from '@/shared/ui/dropdown'
 import { useIdentitySession, useRefreshIdentitySession } from '../providers/identity-session'
 
 /**
  * Top-nav account entry backed by the single identity session source
- * (`IdentitySessionProvider`). Guests see Sign in / Create account links;
- * there is no fabricated user, wallet balance or notification data.
+ * (`IdentitySessionProvider`). A missing session stays a guest link; there is
+ * no fabricated user, wallet balance or notification data.
  */
 export function TopNavAccount() {
   const t = useT()
@@ -23,22 +22,14 @@ export function TopNavAccount() {
 
   if (profile === null) {
     return (
-      <div className="flex shrink-0 items-center gap-2">
-        <Link
-          to="/login"
-          aria-label={t('app.account.login')}
-          className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-8 rounded-md px-3' })}
-        >
-          {t('app.account.login')}
-        </Link>
-        <Link
-          to="/register"
-          aria-label={t('app.account.register')}
-          className={buttonVariants({ variant: 'default', size: 'sm', className: 'h-8 rounded-md px-3' })}
-        >
-          {t('app.account.register')}
-        </Link>
-      </div>
+      <Link
+        to="/login"
+        className="studio-navigation-icon studio-navigation-account-trigger"
+        aria-label={t('app.account.login')}
+        title={t('app.account.login')}
+      >
+        <CircleUserRound aria-hidden />
+      </Link>
     )
   }
 

@@ -32,15 +32,6 @@ function usePromptInput(): PromptInputContextValue {
   return context
 }
 
-/** 双层倒角输入外壳（单源 `.bc-bezel-shell`）：与内层 `PromptInput` 的 `.bc-bezel-core` 成对使用。 */
-export function InputBezel({ className, children, ...props }: ComponentProps<'div'>) {
-  return (
-    <div className={cn('bc-bezel-shell w-full motion-reduce:transition-none', className)} {...props}>
-      {children}
-    </div>
-  )
-}
-
 export interface PromptInputProps extends ComponentProps<'div'> {
   isLoading?: boolean
   value?: string
@@ -87,8 +78,8 @@ export function PromptInput({
       <div
         onClick={handleClick}
         className={cn(
-          'bc-bezel-core cursor-text p-2 transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-          disabled && 'cursor-not-allowed border-line-subtle bg-control-surface-disabled shadow-none',
+          'cursor-text rounded-3xl border border-line bg-app p-2 shadow-xs transition-colors duration-150 ease-out-soft',
+          disabled && 'cursor-not-allowed border-line-subtle bg-control-surface-disabled',
           className,
         )}
         {...props}

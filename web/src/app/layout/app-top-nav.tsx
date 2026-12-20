@@ -48,8 +48,8 @@ export function AppTopNav({
 
   return (
     <>
-      <header className="studio-navigation w-full" data-scrolled={scrolled}>
-        <div className="studio-navigation-inner mx-auto flex h-full w-full max-w-[1280px] items-center gap-5 px-6 py-3">
+      <header className="studio-navigation" data-scrolled={scrolled}>
+        <div className="studio-navigation-inner">
           <Link to="/" className="studio-navigation-brand" onMouseEnter={() => undefined}>
             <span className="studio-navigation-logo" aria-hidden="true">
               <span className="studio-navigation-logo-glyph" />
@@ -110,7 +110,7 @@ export function AppTopNav({
             </div>
           </nav>
 
-          <div className="studio-navigation-account ml-auto flex shrink-0 items-center gap-2">
+          <div className="studio-navigation-account">
             <ConnectedAnnouncementsFeed port={announcements?.feedPort} />
             <ProductControls />
             <TopNavAccount />

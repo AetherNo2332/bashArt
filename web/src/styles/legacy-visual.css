@@ -334,7 +334,7 @@ html[data-theme-switching="true"]
 }
 
 @layer components {
-@media (max-width: 767px) {
+@media (max-width: 1023px) {
   .studio-navigation-desktop {
     display: none;
   }
