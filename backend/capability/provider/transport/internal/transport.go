@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	requestTimeout   = 5 * time.Minute
-	maxResponseBytes = 64 << 20
-	maxErrorBytes    = 64 << 10
+	requestTimeoutDefault = 5 * time.Minute
+	maxResponseBytes      = 64 << 20
+	maxErrorBytes         = 64 << 10
 )
 
 // Fetch is the neutral outbound port shape used inside this invariant subpackage.
@@ -27,11 +27,15 @@ type Fetch interface {
 // Deps is the internal constructor input.
 type Deps struct {
 	Fetch Fetch
+	// Timeout resolves the per-request timeout; nil or non-positive falls back
+	// to requestTimeoutDefault.
+	Timeout func() time.Duration
 }
 
 // T executes upstream requests.
 type T struct {
-	fetch Fetch
+	fetch   Fetch
+	timeout func() time.Duration
 }
 
 // New validates the Fetch port.
@@ -39,7 +43,19 @@ func New(deps Deps) (*T, error) {
 	if deps.Fetch == nil {
 		return nil, errors.New("provider/transport: Fetch is required")
 	}
-	return &T{fetch: deps.Fetch}, nil
+	return &T{fetch: deps.Fetch, timeout: deps.Timeout}, nil
+}
+
+// requestTimeout resolves the configured per-request timeout, falling back to
+// the fail-closed default when the resolver is absent or returns a non-positive
+// duration.
+func (t *T) requestTimeout() time.Duration {
+	if t.timeout != nil {
+		if d := t.timeout(); d > 0 {
+			return d
+		}
+	}
+	return requestTimeoutDefault
 }
 
 // Execute validates, executes and bounds one upstream request.
@@ -92,7 +108,7 @@ func (t *T) Execute(ctx context.Context, request api.ExecuteRequest) (api.Execut
 	if len(spec.Files) > 0 {
 		return api.ExecuteResult{}, fmt.Errorf("%w: multipart file requests are not executable through the neutral JSON transport", api.ErrInvalidRequest)
 	}
-	callContext, cancel := context.WithTimeout(ctx, requestTimeout)
+	callContext, cancel := context.WithTimeout(ctx, t.requestTimeout())
 	defer cancel()
 	response, err := t.fetch.Do(callContext, api.FetchRequest{Method: method, URL: fullURL, Headers: headers, Body: body})
 	if err != nil {

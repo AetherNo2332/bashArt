@@ -70,6 +70,7 @@ func (t *T) Project(row api.ConfigRow) api.AdminConfig {
 		FromName:    row.FromName,
 		HasPassword: row.Password != "",
 		UpdatedBy:   row.UpdatedBy,
+		Revision:    row.Revision,
 		CreatedAt:   row.CreatedAt,
 		UpdatedAt:   row.UpdatedAt,
 	}

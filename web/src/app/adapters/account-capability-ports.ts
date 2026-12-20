@@ -1,7 +1,9 @@
 import type { BillingSelfReadPort } from '@/capabilities/billing'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
+import type { PolicySettingsPublicPort } from '@/capabilities/policysettings'
 import {
   microcreditsToCredits,
+  type AccountFeatureFlags,
   type AccountPorts,
   type AccountProfile,
   type AccountWriteResult,
@@ -37,6 +39,7 @@ export type AccountIdentityCapability = Pick<
   | 'begin'
 >
 export type AccountBillingCapability = Pick<BillingSelfReadPort, 'account' | 'ledger'>
+export type AccountPolicyCapability = Pick<PolicySettingsPublicPort, 'getFeatures'>
 
 function failure(err: unknown): { ok: false; kind: string; message: string } {
   const classified = err as Partial<IdentityError>
@@ -66,6 +69,7 @@ function projectProfile(profile: Awaited<ReturnType<IdentityAdapter['getProfile'
 export function createAccountCapabilityPorts(
   identity: AccountIdentityCapability,
   billing: AccountBillingCapability,
+  policy: AccountPolicyCapability,
   fallback: AccountPorts,
   options: { now?: () => number; redirect?: (url: string) => void } = {},
 ): AccountPorts {
@@ -76,6 +80,19 @@ export function createAccountCapabilityPorts(
 
   return {
     ...fallback,
+
+    async getFeatureFlags(): Promise<AccountFeatureFlags> {
+      const projection = await policy.getFeatures()
+      const features = projection.features
+      // runningHub / ark-assets 暂无对应 `/features` 开关：保持隐藏（fail-closed）。
+      return {
+        creditsEnabled: features.creditsEnabled,
+        customChannelsEnabled: features.customChannelsEnabled,
+        frontendModelsEnabled: features.frontendModelsEnabled,
+        runningHubEnabled: false,
+        arkAssetsEnabled: false,
+      }
+    },
 
     async getProfile(): Promise<AccountProfile | null> {
       const profile = await identity.getProfile()

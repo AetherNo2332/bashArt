@@ -9,7 +9,9 @@ import type { AccountFeatureFlags } from '../model/types'
  */
 
 const FLAGS: AccountFeatureFlags = {
+  creditsEnabled: false,
   customChannelsEnabled: false,
+  frontendModelsEnabled: false,
   runningHubEnabled: false,
   arkAssetsEnabled: false,
 }

@@ -26,6 +26,7 @@ export interface AdminChannelDTO {
   models_json?: string
   retired_models_json?: string
   catalog_provider_id?: string
+  revision: number
   created_at: string
   updated_at: string
 }
@@ -37,12 +38,67 @@ export interface AdminChannelModelDTO {
   channel_enabled: boolean
   channel_model_id: string
   model_key: string
+  provider_model_key?: string
   display_name: string
+  channel_label?: string
+  tags_json?: string
+  description?: string
+  icon?: string
   capability: string
   protocol: string
+  billing_mode?: string
+  unit_price_microcredits: number
+  input_token_price_microcredits: number
+  output_token_price_microcredits: number
+  cached_token_price_microcredits: number
+  cache_write_token_price_microcredits: number
+  price_configured: boolean
+  capability_config_json?: string
   enabled: boolean
   sort_order: number
+  revision: number
   updated_at: string
+}
+
+/**
+ * 渠道写表单 wire 形状（对齐后端 `ChannelWrite`）。
+ * 编辑时 `api_key` / `secret_key` 留空表示保留旧凭证（后端 merge 语义）；
+ * 密钥永不在展示 DTO 中回显。
+ */
+export interface ChannelWriteDTO {
+  name: string
+  base_url: string
+  api_format: string
+  concurrency_limit: number
+  enabled: boolean
+  proxy_url?: string
+  models_json?: string
+  api_key?: string
+  secret_key?: string
+}
+
+/** 模型写表单 wire 形状（对齐后端 `ChannelModel` 持久化字段）。 */
+export interface ChannelModelWriteDTO {
+  channel_id: string
+  model_key: string
+  provider_model_key?: string
+  display_name: string
+  channel_label?: string
+  tags_json?: string
+  description?: string
+  sort_order: number
+  icon?: string
+  capability: string
+  protocol: string
+  billing_mode?: string
+  unit_price_microcredits: number
+  input_token_price_microcredits: number
+  output_token_price_microcredits: number
+  cached_token_price_microcredits: number
+  cache_write_token_price_microcredits: number
+  price_configured: boolean
+  capability_config_json?: string
+  enabled: boolean
 }
 
 /** 单条近期失败记录。 */

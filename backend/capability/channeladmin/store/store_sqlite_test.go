@@ -238,6 +238,99 @@ func TestStore_SnapshotHealthToggleAndReorder(t *testing.T) {
 	}
 }
 
+func TestStore_ChannelAndModelRevisionProgression(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	s := newStore(t, db)
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+
+	// 渠道：创建 revision=1，更新 / 启停 / 改并发各递增一次。
+	created, err := s.CreateChannel(ctx, api.ChannelWrite{
+		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com",
+		APIKey: "sk-live", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if created.Revision != 1 {
+		t.Fatalf("create revision = %d, want 1", created.Revision)
+	}
+	updated, err := s.UpdateChannel(ctx, api.ChannelWrite{
+		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Renamed", BaseURL: "https://api.example.com",
+		ModelsJSON: "[]", RetiredModelsJSON: "[]", UpdatedAt: now.Add(time.Hour),
+	})
+	if err != nil || updated.Revision != 2 {
+		t.Fatalf("update = %+v err=%v", updated, err)
+	}
+	toggled, err := s.UpdateChannelEnabled(ctx, "c1", false, now.Add(2*time.Hour))
+	if err != nil || toggled.Revision != 3 {
+		t.Fatalf("enabled = %+v err=%v", toggled, err)
+	}
+	limited, err := s.UpdateConcurrencyLimit(ctx, "c1", 4, now.Add(3*time.Hour))
+	if err != nil || limited.Revision != 4 {
+		t.Fatalf("concurrency = %+v err=%v", limited, err)
+	}
+
+	// 模型：插入 revision=1，同业务键 upsert 递增，启停再递增。
+	m1, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1",
+		Capability: "video", Protocol: "acme.video.v1", Enabled: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m1.Revision != 1 {
+		t.Fatalf("model create revision = %d, want 1", m1.Revision)
+	}
+	again, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1",
+		DisplayName: "Updated", Capability: "video", Protocol: "acme.video.v1", Enabled: true})
+	if err != nil || again.Revision != 2 {
+		t.Fatalf("model upsert = %+v err=%v", again, err)
+	}
+	mt, err := s.ToggleChannelModelEnabled(ctx, m1.ID, false, now.Add(time.Hour))
+	if err != nil || mt.Revision != 3 {
+		t.Fatalf("model toggle = %+v err=%v", mt, err)
+	}
+
+	// 排序对受影响行递增 revision。
+	m2, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m2", ChannelID: "c1", ModelKey: "image-1",
+		Capability: "image", Protocol: "acme.image.v1", Enabled: true, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReorderChannelModels(ctx, "c1", []string{m2.ID, m1.ID}, now.Add(4*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	models, _ := s.ChannelModels(ctx, "c1", true)
+	for _, model := range models {
+		if model.ID == m1.ID && model.Revision != 4 {
+			t.Fatalf("reordered model %s revision = %d, want 4", model.ID, model.Revision)
+		}
+		if model.ID == m2.ID && model.Revision != 2 {
+			t.Fatalf("reordered model %s revision = %d, want 2", model.ID, model.Revision)
+		}
+	}
+	if err := s.ReorderChannels(ctx, []string{"c1"}, now.Add(5*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	channel, err := s.Channel(ctx, "c1")
+	if err != nil || channel.Revision != 5 {
+		t.Fatalf("reordered channel = %+v err=%v", channel, err)
+	}
+
+	// 迁移前已存在的旧行：revision 列由 DEFAULT 1 回填，不读取成 0。
+	if _, err := db.ExecContext(ctx, `INSERT INTO model_channels
+		(id, scope, name, base_url, created_at, updated_at) VALUES ('legacy','system','Legacy','https://legacy.example.com',?,?)`,
+		ts(now), ts(now)); err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := s.Channel(ctx, "legacy")
+	if err != nil {
+		t.Fatalf("legacy read: %v", err)
+	}
+	if legacy.Revision != 1 {
+		t.Fatalf("legacy row revision = %d, want default 1", legacy.Revision)
+	}
+}
+
 func TestStore_CallLogInsert(t *testing.T) {
 	s := newStore(t, openSQLite(t))
 	ctx := context.Background()

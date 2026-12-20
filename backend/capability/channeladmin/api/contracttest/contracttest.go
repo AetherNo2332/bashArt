@@ -78,6 +78,7 @@ func (m *Memory) CreateChannel(_ context.Context, ch api.ChannelWrite) (api.Chan
 	if _, exists := m.channels[ch.ID]; exists {
 		return api.Channel{}, api.ErrConflict
 	}
+	ch.Revision = 1
 	m.channels[ch.ID] = ch
 	return displayOf(ch), nil
 }
@@ -86,7 +87,7 @@ func displayOf(ch api.ChannelWrite) api.Channel {
 	return api.Channel{ID: ch.ID, UserID: ch.UserID, Scope: ch.Scope, Enabled: ch.Enabled, Name: ch.Name,
 		SortOrder: ch.SortOrder, BaseURL: ch.BaseURL, APIFormat: ch.APIFormat, ConcurrencyLimit: ch.ConcurrencyLimit,
 		ProxyURL: ch.ProxyURL, ModelsJSON: ch.ModelsJSON, RetiredModelsJSON: ch.RetiredModelsJSON,
-		CatalogProviderID: ch.CatalogProviderID, CreatedAt: ch.CreatedAt, UpdatedAt: ch.UpdatedAt}
+		CatalogProviderID: ch.CatalogProviderID, Revision: ch.Revision, CreatedAt: ch.CreatedAt, UpdatedAt: ch.UpdatedAt}
 }
 
 // UpdateChannel implements api.Store.
@@ -105,6 +106,10 @@ func (m *Memory) UpdateChannel(_ context.Context, ch api.ChannelWrite) (api.Chan
 	}
 	if ch.HeadersJSON == "" {
 		ch.HeadersJSON = old.HeadersJSON
+	}
+	ch.Revision = old.Revision + 1
+	if ch.Revision < 1 {
+		ch.Revision = 1
 	}
 	m.channels[ch.ID] = ch
 	return displayOf(ch), nil
@@ -155,6 +160,10 @@ func (m *Memory) UpdateChannelEnabled(ctx context.Context, id string, enabled bo
 		return api.Channel{}, api.ErrNotFound
 	}
 	ch.Enabled, ch.UpdatedAt = enabled, now
+	ch.Revision++
+	if ch.Revision < 1 {
+		ch.Revision = 1
+	}
 	m.channels[id] = ch
 	m.mu.Unlock()
 	return displayOf(ch), nil
@@ -169,6 +178,10 @@ func (m *Memory) UpdateConcurrencyLimit(ctx context.Context, id string, limit in
 		return api.Channel{}, api.ErrNotFound
 	}
 	ch.ConcurrencyLimit, ch.UpdatedAt = limit, now
+	ch.Revision++
+	if ch.Revision < 1 {
+		ch.Revision = 1
+	}
 	m.channels[id] = ch
 	m.mu.Unlock()
 	return displayOf(ch), nil
@@ -194,7 +207,11 @@ func (m *Memory) SaveChannelModel(_ context.Context, model api.ChannelModel) (ap
 		if existing.ChannelID == model.ChannelID && existing.ModelKey == model.ModelKey {
 			model.ID = existing.ID
 			model.CreatedAt = existing.CreatedAt
+			model.Revision = existing.Revision + 1
 		}
+	}
+	if model.Revision < 1 {
+		model.Revision = 1
 	}
 	m.models[model.ID] = model
 	return model, nil
@@ -268,9 +285,14 @@ func (m *Memory) ChannelModelSnapshot(_ context.Context, includeDisabled bool) (
 		}
 		out = append(out, api.ChannelModelRow{
 			ChannelID: channel.ID, ChannelName: channel.Name, ChannelEnabled: channel.Enabled,
-			ChannelModelID: model.ID, ModelKey: model.ModelKey, DisplayName: model.DisplayName,
-			Capability: model.Capability, Protocol: model.Protocol, Enabled: model.Enabled,
-			SortOrder: model.SortOrder, UpdatedAt: model.UpdatedAt,
+			ChannelModelID: model.ID, ModelKey: model.ModelKey, ProviderModelKey: model.ProviderModelKey,
+			DisplayName: model.DisplayName, ChannelLabel: model.ChannelLabel, TagsJSON: model.TagsJSON,
+			Description: model.Description, Icon: model.Icon, Capability: model.Capability, Protocol: model.Protocol,
+			BillingMode: model.BillingMode, UnitPriceMicrocredits: model.UnitPriceMicrocredits,
+			InputTokenPriceMicrocredits: model.InputTokenPriceMicrocredits, OutputTokenPriceMicrocredits: model.OutputTokenPriceMicrocredits,
+			CachedTokenPriceMicrocredits: model.CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits: model.CacheWriteTokenPriceMicrocredits,
+			PriceConfigured: model.PriceConfigured, CapabilityConfigJSON: model.CapabilityConfigJSON,
+			Enabled: model.Enabled, SortOrder: model.SortOrder, Revision: model.Revision, UpdatedAt: model.UpdatedAt,
 		})
 	}
 	return out, nil
@@ -320,6 +342,10 @@ func (m *Memory) ToggleChannelModelEnabled(_ context.Context, id string, enabled
 		return api.ChannelModel{}, api.ErrNotFound
 	}
 	model.Enabled, model.UpdatedAt = enabled, now
+	model.Revision++
+	if model.Revision < 1 {
+		model.Revision = 1
+	}
 	m.models[id] = model
 	return model, nil
 }
@@ -343,6 +369,10 @@ func (m *Memory) ReorderChannels(_ context.Context, ids []string, now time.Time)
 	for index, id := range ids {
 		ch := m.channels[id]
 		ch.SortOrder, ch.UpdatedAt = index, now
+		ch.Revision++
+		if ch.Revision < 1 {
+			ch.Revision = 1
+		}
 		m.channels[id] = ch
 	}
 	return nil
@@ -369,6 +399,10 @@ func (m *Memory) ReorderChannelModels(_ context.Context, channelID string, ids [
 	for index, id := range ids {
 		model := m.models[id]
 		model.SortOrder, model.UpdatedAt = index, now
+		model.Revision++
+		if model.Revision < 1 {
+			model.Revision = 1
+		}
 		m.models[id] = model
 	}
 	return nil

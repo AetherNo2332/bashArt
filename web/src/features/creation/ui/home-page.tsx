@@ -1,3 +1,4 @@
+import type { PublicAppearance } from '@/capabilities/policysettings'
 import { createUnavailableCreationPorts } from '../api/unavailable-ports'
 import { useComposer } from '../hooks/use-composer'
 import { useCreationSession } from '../hooks/use-creation-session'
@@ -14,9 +15,11 @@ import { TemplateGallery } from './landing/template-gallery'
 export function HomePage({
   ports,
   onRequireAuth,
+  appearance,
 }: {
   ports?: CreationPorts
   onRequireAuth?: () => boolean | Promise<boolean>
+  appearance?: PublicAppearance
 }) {
   const resolved = ports ?? createUnavailableCreationPorts()
   const session = useCreationSession(resolved, onRequireAuth)
@@ -29,7 +32,7 @@ export function HomePage({
         <TemplateGallery ports={resolved} onUseTemplate={(prompt) => session.setDraft(prompt)} />
         <AgentEntry />
       </div>
-      <HomeFooter />
+      <HomeFooter copyright={appearance?.footerCopyright} purchaseLink={appearance?.purchaseLink} />
     </div>
   )
 }

@@ -15,8 +15,9 @@ import type {
   LogicalModelErrorCode,
   UserGroup,
   UserGroupWire,
+  UserGroupWriteInput,
 } from './contracts'
-import type { GroupDirectoryPort, LogicalModelAdminPort } from './ports'
+import type { GroupDirectoryAdminPort, LogicalModelAdminPort } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
 export interface LogicalModelAdapterDeps {
@@ -24,8 +25,8 @@ export interface LogicalModelAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合模型投影读轴与分组读轴；app 可按需取其中任一轴注入。 */
-export interface LogicalModelAdapter extends LogicalModelAdminPort, GroupDirectoryPort {}
+/** 适配器聚合模型投影读轴与分组目录轴；app 可按需取其中任一轴注入。 */
+export interface LogicalModelAdapter extends LogicalModelAdminPort, GroupDirectoryAdminPort {}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): LogicalModelError {
@@ -57,6 +58,9 @@ function classify(code: string, status: number, message: string): LogicalModelEr
         case 405:
           kind = 'method'
           break
+        case 409:
+          kind = 'conflict'
+          break
         case 503:
           kind = 'unavailable'
           break
@@ -87,6 +91,26 @@ function normalize(err: unknown): LogicalModelError {
   }
   const message = err instanceof Error ? err.message : String(err)
   return { kind: 'network', status: 0, code: '', message }
+}
+
+/** 写表单 → wire snake_case 载荷；时间戳由后端加盖，前端不下发。 */
+function toWire(input: UserGroupWriteInput): UserGroupWire {
+  return {
+    id: '',
+    code: input.code.trim(),
+    name: input.name.trim(),
+    description: input.description.trim(),
+    badge_label: input.badgeLabel.trim(),
+    badge_style: input.badgeStyle.trim(),
+    sort_order: input.sortOrder,
+    ratio_basis_points: input.ratioBasisPoints,
+    points_per_usd: input.pointsPerUsd,
+    points_per_cny: input.pointsPerCny,
+    all_channels: input.allChannels,
+    model_overrides_json: '',
+    created_at: '',
+    updated_at: '',
+  }
 }
 
 function fromWire(wire: UserGroupWire): UserGroup {
@@ -128,6 +152,53 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
           fetchImpl,
         )
         return (wire ?? []).map(fromWire)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async createGroup(input, signal) {
+      try {
+        const wire = await requestJson<UserGroupWire>(
+          joinUrl(baseUrl, '/admin/user-groups'),
+          {
+            method: 'POST',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(toWire(input)),
+          },
+          fetchImpl,
+        )
+        return fromWire(wire)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async updateGroup(id, input, signal) {
+      try {
+        const wire = await requestJson<UserGroupWire>(
+          joinUrl(baseUrl, `/admin/user-groups/${id}`),
+          {
+            method: 'PUT',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(toWire(input)),
+          },
+          fetchImpl,
+        )
+        return fromWire(wire)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async deleteGroup(id, signal) {
+      try {
+        await requestJson<Record<string, never>>(
+          joinUrl(baseUrl, `/admin/user-groups/${id}`),
+          { method: 'DELETE', credentials: 'include', signal },
+          fetchImpl,
+        )
       } catch (err) {
         throw normalize(err)
       }

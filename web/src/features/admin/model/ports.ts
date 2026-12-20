@@ -7,6 +7,7 @@ import type {
   AdminStorageResourceStats,
   AdminUserDetailView,
   AdminUserDraft,
+  AdminUserGroupDraft,
   AdminUserQuery,
   AdminUserUpdateDraft,
   AnalyticsLogQuery,
@@ -14,6 +15,12 @@ import type {
   AnalyticsOverview,
   AnnouncementWriteInput,
   BannerWriteInput,
+ChannelModelWriteInput,
+  ChannelWriteInput,
+  BillingBulkResolveResult,
+  BillingResolveDraft,
+  RedeemBatchCreateResult,
+  RedeemBatchDraft,
 } from './types'
 
 /**
@@ -28,11 +35,12 @@ import type {
  *  F policysettings/assets，其余 B-06；G assets/audit，其余 B-06；H 聚合看板（B-06，明细恢复 B-04）。
  */
 /**
- * 写操作分类结果：`ok=true` 携带存储后的 key 与新 revision；`ok=false` 携带机器可读
- * kind 与后端 message。不用 boolean / null 含糊表达失败。
+ * 写操作分类结果：`ok=true` 携带存储后的 key 与存储层返回/回读的 revision；
+ * 实体确有版本字段时为真实数字，动作型/无版本实体必须显式返回 `null`，不得伪造 0。
+ * `ok=false` 携带机器可读 kind 与后端 message。不用 boolean / null 含糊表达失败。
  */
 export type AdminWriteResult =
-  | { ok: true; key: string; revision: number }
+  | { ok: true; key: string; revision: number | null }
   | { ok: false; kind: string; message: string }
 
 /** 存储资源查询筛选（对齐 assets 管理面端口）。 */
@@ -78,6 +86,12 @@ export interface AdminPorts {
   disableUser(userId: string): Promise<AdminActionResult>
   bulkDisableUsers(userIds: string[]): Promise<AdminBulkDisableResult>
   listUserGroups(): Promise<AdminListPage<AdminRow> | null>
+  /** 新建用户分组；分类化回执，不用 boolean/null 掩盖失败。 */
+  createUserGroup(input: AdminUserGroupDraft): Promise<AdminActionResult>
+  /** 按 id 编辑用户分组；`default` 分组受后端保护。 */
+  updateUserGroup(id: string, input: AdminUserGroupDraft): Promise<AdminActionResult>
+  /** 按 id 删除用户分组；`default` 分组受后端保护。 */
+  deleteUserGroup(id: string): Promise<AdminActionResult>
   listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null>
   listEmailLogs(): Promise<AdminListPage<AdminRow> | null>
   listFeedbacks(): Promise<AdminListPage<AdminRow> | null>
@@ -100,6 +114,18 @@ export interface AdminPorts {
   ): Promise<AdminWriteResult>
   /** 探测一个渠道模型的上游连通性；未接通返回 null，探测失败保留原因。 */
   probeChannelModel(id: string): Promise<ProbeRow | null>
+  /** 创建一个系统渠道；回执 revision 来自服务端返回实体。 */
+  createChannel(input: ChannelWriteInput): Promise<AdminWriteResult>
+  /** 更新一个系统渠道；密钥留空保留旧凭证。 */
+  updateChannel(id: string, input: ChannelWriteInput): Promise<AdminWriteResult>
+  /** 删除一个系统渠道；无实体版本，回执 revision 为 null。 */
+  deleteChannel(id: string): Promise<AdminWriteResult>
+  /** 创建或 upsert 一个渠道模型；回执 revision 来自服务端返回实体。 */
+  createChannelModel(input: ChannelModelWriteInput): Promise<AdminWriteResult>
+  /** 更新一个渠道模型。 */
+  updateChannelModel(id: string, input: ChannelModelWriteInput): Promise<AdminWriteResult>
+  /** 删除一个渠道模型；无实体版本，回执 revision 为 null。 */
+  deleteChannelModel(id: string): Promise<AdminWriteResult>
 
   // ── C 支付 / 额度 ───────────────────────────────────────────────────────
   listPayments(): Promise<AdminListPage<AdminRow> | null>
@@ -130,6 +156,14 @@ export interface AdminPorts {
   disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult>
   /** 禁用单条兑换码（能力包写轴，分类化回执归一为 AdminWriteResult）。 */
   disableRedemptionCode(id: string, note?: string): Promise<AdminWriteResult>
+  /** 新建兑换码批次；成功回执携带一次性明文码清单（关闭后不可回显）。 */
+  createRedeemBatch(draft: RedeemBatchDraft): Promise<RedeemBatchCreateResult>
+  /** 单订单核对（settle 声明金额 / refund 整单剩余预授权）。 */
+  resolveBillingOrder(draft: BillingResolveDraft): Promise<AdminWriteResult>
+  /** 批量核对：逐条成败结果与分类计数如实返回。 */
+  resolveBillingOrdersBatch(items: BillingResolveDraft[]): Promise<BillingBulkResolveResult>
+  /** 按用户手工调额（赠送 / 扣减；memo 备注）。 */
+  grantCredits(userId: string, amountMicrocredits: number, memo?: string): Promise<AdminWriteResult>
 
   // ── D 技能 / 扩展（B-05/B-06）───────────────────────────────────────────
   listPlugins(): Promise<AdminListPage<AdminRow> | null>
@@ -150,7 +184,7 @@ export interface AdminPorts {
   savePolicySetting(
     scope: string,
     draft: AdminRow,
-    expectedRevision?: number,
+    expectedRevision?: number | Record<string, number>,
   ): Promise<AdminWriteResult>
   /** 读取后台 SMTP 配置（mail 能力包管理面轴）。 */
   getEmailConfig(): Promise<AdminRow | null>

@@ -3,11 +3,16 @@ export {
   type LogicalModelAdapter,
   type LogicalModelAdapterDeps,
 } from './adapter'
-export type { GroupDirectoryPort, LogicalModelAdminPort } from './ports'
+export type {
+  GroupDirectoryAdminPort,
+  GroupDirectoryPort,
+  LogicalModelAdminPort,
+} from './ports'
 export type {
   AdminModelDTO,
   LogicalModelError,
   LogicalModelErrorCode,
   UserGroup,
   UserGroupWire,
+  UserGroupWriteInput,
 } from './contracts'

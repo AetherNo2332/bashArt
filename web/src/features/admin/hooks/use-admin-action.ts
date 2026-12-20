@@ -9,14 +9,28 @@ import {
   type ExportDayError,
   type TestRecipientError,
 } from '../model/action'
-import type { AdminPorts, AdminWriteResult, ProbeRow, UpstreamCandidateRow } from '../model/ports'
+import type {
+  AdminActionResult,
+  AdminDeleteSummary,
+  AdminPorts,
+  AdminWriteResult,
+  ProbeRow,
+  UpstreamCandidateRow,
+} from '../model/ports'
 import type {
   AdminActionIntent,
   AdminRow,
+  AdminUserGroupDraft,
   AnnouncementWriteInput,
   BannerWriteInput,
+ChannelModelWriteInput,
+  ChannelWriteInput,
+  BillingBulkResolveResult,
+  BillingResolveDraft,
   ConfigAction,
   ConfigRowAction,
+  RedeemBatchCreateResult,
+  RedeemBatchDraft,
 } from '../model/types'
 
 /**
@@ -61,11 +75,60 @@ export interface BannerDialogState {
   submitting: boolean
 }
 
-/** 直接行内确认态（关闭公告 / 删除横幅）。 */
+/** 用户分组编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
+export interface GroupDialogState {
+  intent: 'createUserGroup' | 'editUserGroup'
+  row: AdminRow | null
+  submitting: boolean
+}
+
+/** 渠道编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
+export interface ChannelDialogState {
+  intent: 'createChannel' | 'editChannel'
+  row: AdminRow | null
+  submitting: boolean
+}
+
+/** 渠道模型编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
+export interface ChannelModelDialogState {
+  intent: 'createChannelModel' | 'editChannelModel'
+  row: AdminRow | null
+  submitting: boolean
+}
+
+/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型）。 */
 export interface ConfirmState {
-  intent: 'closeAnnouncement' | 'deleteBanner'
+  intent: 'closeAnnouncement' | 'deleteBanner' | 'deleteUserGroup' | 'deleteChannel' | 'deleteChannelModel'
   row: AdminRow
   submitting: boolean
+}
+
+/** 新建兑换码批次弹窗态：提交中 / 一次性明文码回执（成功后仅本次展示）。 */
+export interface CreateBatchDialogState {
+  submitting: boolean
+  result: RedeemBatchCreateResult | null
+}
+
+/** 单订单核对弹窗态（行内结算 / 退款；row 为订单行，action 由行动作 key 派生）。 */
+export interface ResolveDialogState {
+  row: AdminRow
+  action: 'settle' | 'refund'
+  submitting: boolean
+  error: string | null
+}
+
+/** 批量核对弹窗态：动作 / 输入订单 / 汇总结果（逐条失败原因如实展示）。 */
+export interface BulkDialogState {
+  action: 'settle' | 'refund'
+  submitting: boolean
+  result: BillingBulkResolveResult | null
+  error: string | null
+}
+
+/** 手工调额弹窗态。 */
+export interface GrantDialogState {
+  submitting: boolean
+  error: string | null
 }
 
 /** 上游导入对话框状态：候选与勾选键集合。 */
@@ -89,7 +152,14 @@ export interface AdminActionController {
   importDialog: ImportDialogState | null
   announcementDialog: AnnouncementDialogState | null
   bannerDialog: BannerDialogState | null
+groupDialog: GroupDialogState | null
+  channelDialog: ChannelDialogState | null
+  channelModelDialog: ChannelModelDialogState | null
   confirmState: ConfirmState | null
+  createBatchDialog: CreateBatchDialogState | null
+  resolveDialog: ResolveDialogState | null
+  bulkDialog: BulkDialogState | null
+  grantDialog: GrantDialogState | null
   notice: AdminActionNotice | null
   triggerAction: (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => void
   triggerRowAction: (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => void
@@ -102,6 +172,9 @@ export interface AdminActionController {
   cancelImport: () => void
   submitAnnouncement: (input: AnnouncementWriteInput) => Promise<void>
   submitBanner: (input: BannerWriteInput) => Promise<void>
+submitGroup: (input: AdminUserGroupDraft) => Promise<void>
+  submitChannel: (input: ChannelWriteInput) => Promise<void>
+  submitChannelModel: (input: ChannelModelWriteInput) => Promise<void>
   confirmRowAction: () => Promise<void>
   dismissNotice: () => void
   /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
@@ -110,6 +183,21 @@ export interface AdminActionController {
   disableBatch: (id: string, note?: string) => Promise<boolean>
   /** 禁用单条兑换码；返回是否成功。 */
   disableCode: (id: string, note?: string) => Promise<boolean>
+/**
+   * 批量删除后台存储资源；透传后端 deleted / failed / referenced 仲裁摘要。
+   * 分类化错误向上抛出，由调用方如实展示，不在此伪造成功回执。
+   */
+  deleteResources: (ids: string[]) => Promise<AdminDeleteSummary>
+  /** 提交新建兑换码批次；成功后回执携带一次性明文码清单。 */
+  submitCreateBatch: (draft: RedeemBatchDraft) => Promise<void>
+  /** 关闭一次性明文码回执（关闭后不可回显）；触发重读批次列表。 */
+  dismissCreateBatchResult: () => void
+  /** 提交单订单核对（结算 / 退款）。 */
+  submitResolve: (draft: BillingResolveDraft) => Promise<void>
+  /** 提交批量核对；入参为逐条订单草稿。 */
+  submitBulk: (items: BillingResolveDraft[]) => Promise<void>
+  /** 提交手工调额。 */
+  submitGrant: (draft: { userId: string; amountMicrocredits: number; memo?: string }) => Promise<void>
 }
 
 export interface AdminActionOptions {
@@ -128,6 +216,14 @@ function doneKeyForIntent(intent: AdminActionIntent): MessageKey {
     case 'editBanner':
     case 'deleteBanner':
       return BANNER_DONE_KEY
+    case 'createChannel':
+    case 'editChannel':
+    case 'deleteChannel':
+      return 'admin.channel.notice.done'
+    case 'createChannelModel':
+    case 'editChannelModel':
+    case 'deleteChannelModel':
+      return 'admin.channelModel.notice.done'
     default:
       return ANNOUNCEMENT_DONE_KEY
   }
@@ -144,7 +240,14 @@ export function useAdminAction(
   const [importDialog, setImportDialog] = useState<ImportDialogState | null>(null)
   const [announcementDialog, setAnnouncementDialog] = useState<AnnouncementDialogState | null>(null)
   const [bannerDialog, setBannerDialog] = useState<BannerDialogState | null>(null)
+const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
+  const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(null)
+  const [channelModelDialog, setChannelModelDialog] = useState<ChannelModelDialogState | null>(null)
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
+  const [createBatchDialog, setCreateBatchDialog] = useState<CreateBatchDialogState | null>(null)
+  const [resolveDialog, setResolveDialog] = useState<ResolveDialogState | null>(null)
+  const [bulkDialog, setBulkDialog] = useState<BulkDialogState | null>(null)
+  const [grantDialog, setGrantDialog] = useState<GrantDialogState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
@@ -164,7 +267,14 @@ export function useAdminAction(
     setImportDialog(null)
     setAnnouncementDialog(null)
     setBannerDialog(null)
+setGroupDialog(null)
+    setChannelDialog(null)
+    setChannelModelDialog(null)
     setConfirmState(null)
+    setCreateBatchDialog(null)
+    setResolveDialog(null)
+    setBulkDialog(null)
+    setGrantDialog(null)
     setNotice(null)
   }, [])
 
@@ -225,7 +335,9 @@ export function useAdminAction(
   )
 
   const openIntent = useCallback(
-    (intent: AdminActionIntent, row: AdminRow | null) => {
+    (action: ConfigAction | ConfigRowAction, row: AdminRow | null) => {
+      const intent = action.intent
+      if (intent === undefined) return
       switch (intent) {
         case 'exportPaymentReconciliation': {
           abortRef.current?.abort()
@@ -278,11 +390,52 @@ export function useAdminAction(
           clearTransient()
           setBannerDialog({ intent, row, submitting: false })
           return
+case 'createUserGroup':
+        case 'editUserGroup':
+          clearTransient()
+          setGroupDialog({ intent, row, submitting: false })
+          return
+        case 'createChannel':
+        case 'editChannel':
+          clearTransient()
+          setChannelDialog({ intent, row, submitting: false })
+          return
+        case 'createChannelModel':
+        case 'editChannelModel':
+          clearTransient()
+          setChannelModelDialog({ intent, row, submitting: false })
+          return
         case 'closeAnnouncement':
         case 'deleteBanner':
+        case 'deleteUserGroup':
+        case 'deleteChannel':
+        case 'deleteChannelModel':
           if (row === null) return
           clearTransient()
           setConfirmState({ intent, row, submitting: false })
+          return
+        case 'createRedeemBatch':
+          clearTransient()
+          setCreateBatchDialog({ submitting: false, result: null })
+          return
+        case 'resolveBillingOrder': {
+          if (row === null) return
+          clearTransient()
+          setResolveDialog({
+            row,
+            action: action.key === 'refund' ? 'refund' : 'settle',
+            submitting: false,
+            error: null,
+          })
+          return
+        }
+        case 'resolveBillingOrdersBatch':
+          clearTransient()
+          setBulkDialog({ action: 'settle', submitting: false, result: null, error: null })
+          return
+        case 'grantCredits':
+          clearTransient()
+          setGrantDialog({ submitting: false, error: null })
           return
         default:
           return
@@ -294,7 +447,7 @@ export function useAdminAction(
   const triggerAction = useCallback(
     (action: ConfigAction | ConfigRowAction, row?: AdminRow | null) => {
       if (('disabled' in action && action.disabled === true) || action.intent === undefined) return
-      openIntent(action.intent, row ?? null)
+      openIntent(action, row ?? null)
     },
     [openIntent],
   )
@@ -318,7 +471,14 @@ export function useAdminAction(
     setImportDialog(null)
     setAnnouncementDialog(null)
     setBannerDialog(null)
+setGroupDialog(null)
+    setChannelDialog(null)
+    setChannelModelDialog(null)
     setConfirmState(null)
+    setCreateBatchDialog(null)
+    setResolveDialog(null)
+    setBulkDialog(null)
+    setGrantDialog(null)
   }, [])
 
   const cancelImport = useCallback(() => {
@@ -437,11 +597,18 @@ export function useAdminAction(
         case 'fetchUpstream':
           void runFetch(row)
           return
+case 'editChannel':
+        case 'editChannelModel':
+        case 'deleteChannel':
+        case 'deleteChannelModel':
+        case 'resolveBillingOrder':
+          openIntent(action, row)
+          return
         default:
           return
       }
     },
-    [runToggle, runProbe, runReorder, runFetch],
+    [runToggle, runProbe, runReorder, runFetch, openIntent],
   )
 
   const confirmImport = useCallback(async () => {
@@ -528,23 +695,122 @@ export function useAdminAction(
     [bannerDialog, ports, resolveWriteResult],
   )
 
+const submitGroup = useCallback(
+    async (input: AdminUserGroupDraft) => {
+      if (groupDialog === null) return
+      const { intent: _intent, row } = groupDialog
+      setGroupDialog({ ...groupDialog, submitting: true })
+      let result: AdminActionResult
+      try {
+        result =
+          row === null
+            ? await ports.createUserGroup(input)
+            : await ports.updateUserGroup(String(row.id), input)
+      } catch {
+        setGroupDialog({ ...groupDialog, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        setGroupDialog(null)
+        setNotice({ tone: 'info', messageKey: 'admin.group.notice.done' })
+        onReload?.()
+        return
+      }
+      setGroupDialog({ ...groupDialog, submitting: false })
+      setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
+    },
+    [groupDialog, ports, onReload],
+  )
+
+  const submitChannel = useCallback(
+    async (input: ChannelWriteInput) => {
+      if (channelDialog === null) return
+      const { intent, row } = channelDialog
+      setChannelDialog({ ...channelDialog, submitting: true })
+      let result: AdminWriteResult
+      try {
+        result =
+          row === null
+            ? await ports.createChannel(input)
+            : await ports.updateChannel(String(row.id), input)
+      } catch {
+        setChannelDialog({ ...channelDialog, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      resolveWriteResult(intent, result, () => setChannelDialog(null))
+    },
+    [channelDialog, ports, resolveWriteResult],
+  )
+
+  const submitChannelModel = useCallback(
+    async (input: ChannelModelWriteInput) => {
+      if (channelModelDialog === null) return
+      const { intent, row } = channelModelDialog
+      setChannelModelDialog({ ...channelModelDialog, submitting: true })
+      let result: AdminWriteResult
+      try {
+        result =
+          row === null
+            ? await ports.createChannelModel(input)
+            : await ports.updateChannelModel(String(row.id), input)
+      } catch {
+        setChannelModelDialog({ ...channelModelDialog, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      resolveWriteResult(intent, result, () => setChannelModelDialog(null))
+    },
+    [channelModelDialog, ports, resolveWriteResult],
+  )
+
   const confirmRowAction = useCallback(async () => {
     if (confirmState === null) return
     const { intent, row } = confirmState
     setConfirmState({ ...confirmState, submitting: true })
+    if (intent === 'deleteUserGroup') {
+      let result: AdminActionResult
+      try {
+        result = await ports.deleteUserGroup(String(row.id))
+      } catch {
+        setConfirmState({ ...confirmState, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        setConfirmState(null)
+        setNotice({ tone: 'info', messageKey: 'admin.group.notice.done' })
+        onReload?.()
+        return
+      }
+      setConfirmState({ ...confirmState, submitting: false })
+      setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
+      return
+    }
     let result: AdminWriteResult
     try {
-      result =
-        intent === 'closeAnnouncement'
-          ? await ports.closeAnnouncement(String(row.id))
-          : await ports.deleteBanner(String(row.id))
+      switch (intent) {
+        case 'closeAnnouncement':
+          result = await ports.closeAnnouncement(String(row.id))
+          break
+        case 'deleteBanner':
+          result = await ports.deleteBanner(String(row.id))
+          break
+        case 'deleteChannel':
+          result = await ports.deleteChannel(String(row.id))
+          break
+        case 'deleteChannelModel':
+          result = await ports.deleteChannelModel(String(row.id))
+          break
+      }
     } catch {
       setConfirmState({ ...confirmState, submitting: false })
       setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
       return
     }
     resolveWriteResult(intent, result, () => setConfirmState(null))
-  }, [confirmState, ports, resolveWriteResult])
+  }, [confirmState, ports, resolveWriteResult, onReload])
 
   const confirmExportReconciliation = useCallback(
     async (dayInput: string) => {
@@ -695,12 +961,158 @@ export function useAdminAction(
     [ports, runWrite],
   )
 
+  const deleteResources = useCallback(
+    async (ids: string[]): Promise<AdminDeleteSummary> => {
+      if (ids.length === 0) return { deleted: [], failed: [], referenced: [] }
+      return ports.deleteStorageResources(ids)
+    },
+    [ports],
+  )
+
+  // ── 兑换码批次 / 订单核对 / 手工调额写轴 ─────────────────────────────────────
+
+  const submitCreateBatch = useCallback(
+    async (draft: RedeemBatchDraft) => {
+      setCreateBatchDialog((current) =>
+        current === null ? current : { ...current, submitting: true, result: null },
+      )
+      let result: RedeemBatchCreateResult
+      try {
+        result = await ports.createRedeemBatch(draft)
+      } catch {
+        setCreateBatchDialog((current) =>
+          current === null ? current : { ...current, submitting: false, result: null },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        // 明文码仅在本次回执展示；关闭后不再回显、不进列表。
+        setCreateBatchDialog({ submitting: false, result })
+        onReload?.()
+      } else {
+        setCreateBatchDialog((current) =>
+          current === null ? current : { ...current, submitting: false, result },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed', detail: result.message })
+      }
+    },
+    [ports, onReload],
+  )
+
+  const dismissCreateBatchResult = useCallback(() => {
+    setCreateBatchDialog(null)
+    onReload?.()
+  }, [onReload])
+
+  const submitResolve = useCallback(
+    async (draft: BillingResolveDraft) => {
+      setResolveDialog((current) =>
+        current === null ? current : { ...current, submitting: true, error: null },
+      )
+      let result: AdminWriteResult
+      try {
+        result = await ports.resolveBillingOrder(draft)
+      } catch {
+        setResolveDialog((current) =>
+          current === null ? current : { ...current, submitting: false, error: null },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        setResolveDialog(null)
+        setNotice({
+          tone: 'info',
+          messageKey:
+            draft.action === 'refund'
+              ? 'admin.billing.notice.refundDone'
+              : 'admin.billing.notice.settleDone',
+        })
+        onReload?.()
+      } else {
+        setResolveDialog((current) =>
+          current === null ? current : { ...current, submitting: false, error: result.message },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed', detail: result.message })
+      }
+    },
+    [ports, onReload],
+  )
+
+  const submitBulk = useCallback(
+    async (items: BillingResolveDraft[]) => {
+      setBulkDialog((current) =>
+        current === null ? current : { ...current, submitting: true, result: null, error: null },
+      )
+      let result: BillingBulkResolveResult
+      try {
+        result = await ports.resolveBillingOrdersBatch(items)
+      } catch {
+        setBulkDialog((current) =>
+          current === null ? current : { ...current, submitting: false, result: null, error: null },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed' })
+        return
+      }
+      setBulkDialog((current) =>
+        current === null ? current : { ...current, submitting: false, result },
+      )
+      if (result.resolved > 0) {
+        setNotice({
+          tone: result.failedCount > 0 ? 'warning' : 'info',
+          messageKey: 'admin.billing.notice.bulkDone',
+        })
+      } else {
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.bulkFailed' })
+      }
+      onReload?.()
+    },
+    [ports, onReload],
+  )
+
+  const submitGrant = useCallback(
+    async (draft: { userId: string; amountMicrocredits: number; memo?: string }) => {
+      setGrantDialog((current) =>
+        current === null ? current : { ...current, submitting: true, error: null },
+      )
+      let result: AdminWriteResult
+      try {
+        result = await ports.grantCredits(draft.userId, draft.amountMicrocredits, draft.memo)
+      } catch {
+        setGrantDialog((current) =>
+          current === null ? current : { ...current, submitting: false, error: null },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed' })
+        return
+      }
+      if (result.ok) {
+        setGrantDialog(null)
+        setNotice({ tone: 'info', messageKey: 'admin.billing.notice.grantDone' })
+        onReload?.()
+      } else {
+        setGrantDialog((current) =>
+          current === null ? current : { ...current, submitting: false, error: result.message },
+        )
+        setNotice({ tone: 'danger', messageKey: 'admin.billing.notice.failed', detail: result.message })
+      }
+    },
+    [ports, onReload],
+  )
+
   return {
     dialog,
     importDialog,
     announcementDialog,
     bannerDialog,
+groupDialog,
+    channelDialog,
+    channelModelDialog,
     confirmState,
+    createBatchDialog,
+    resolveDialog,
+    bulkDialog,
+    grantDialog,
     notice,
     triggerAction,
     triggerRowAction,
@@ -713,10 +1125,19 @@ export function useAdminAction(
     cancelImport,
     submitAnnouncement,
     submitBanner,
+submitGroup,
+    submitChannel,
+    submitChannelModel,
     confirmRowAction,
     dismissNotice,
     exportItems,
     disableBatch,
     disableCode,
+    deleteResources,
+    submitCreateBatch,
+    dismissCreateBatchResult,
+    submitResolve,
+    submitBulk,
+    submitGrant,
   }
 }

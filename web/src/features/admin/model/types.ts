@@ -74,6 +74,20 @@ export type AdminActionIntent =
   | 'createBanner'
   | 'editBanner'
   | 'deleteBanner'
+| 'deleteStorageResources'
+  | 'createUserGroup'
+  | 'editUserGroup'
+  | 'deleteUserGroup'
+  | 'createChannel'
+  | 'editChannel'
+  | 'deleteChannel'
+  | 'createChannelModel'
+  | 'editChannelModel'
+  | 'deleteChannelModel'
+  | 'createRedeemBatch'
+  | 'resolveBillingOrder'
+  | 'resolveBillingOrdersBatch'
+  | 'grantCredits'
 
 export interface ConfigAction {
   key: string
@@ -131,8 +145,8 @@ export interface ConfigDetail {
   columns: readonly ConfigColumn[]
 }
 
-/** 列表行的宽松值类型：真实 wire 适配后再收窄为具名 DTO。 */
-export type AdminRowValue = string | number | boolean | null
+/** 列表行的宽松值类型：真实 wire 适配后再收窄为具名 DTO。内部映射（如每键 revision 基线）以嵌套对象存放，不进表单草稿字段。 */
+export type AdminRowValue = string | number | boolean | null | Record<string, unknown>
 export type AdminRow = Record<string, AdminRowValue>
 
 export interface AdminListPage<T> {
@@ -213,6 +227,17 @@ export interface AdminLoginLogQuery {
   pageSize?: number
 }
 
+/** 新建 / 编辑用户分组草稿（管理员表单；camelCase，适配器翻译成 wire snake_case）。 */
+export interface AdminUserGroupDraft {
+  code: string
+  name: string
+  description: string
+  ratioBasisPoints: number
+  pointsPerUsd: number
+  pointsPerCny: number
+  allChannels: boolean
+}
+
 /** 新建用户草稿（管理员表单；凭据由后台创建，不经过自助注册链路）。 */
 export interface AdminUserDraft {
   username: string
@@ -291,4 +316,78 @@ export interface BannerWriteInput {
   endsAt: string | null
 }
 
+/** 渠道写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。
+ *  编辑时 apiKey / secretKey 留空表示保留旧凭证。 */
+export interface ChannelWriteInput {
+  name: string
+  baseUrl: string
+  apiFormat: string
+  concurrencyLimit: number
+  enabled: boolean
+  proxyUrl: string
+  modelsJson: string
+  apiKey: string
+  secretKey: string
+}
+
+/** 渠道模型写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface ChannelModelWriteInput {
+  channelId: string
+  modelKey: string
+  providerModelKey: string
+  displayName: string
+  channelLabel: string
+  tagsJson: string
+  description: string
+  sortOrder: number
+  icon: string
+  capability: string
+  protocol: string
+  billingMode: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  cacheWriteTokenPriceMicrocredits: number
+  priceConfigured: boolean
+  capabilityConfigJson: string
+  enabled: boolean
+}
+
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'
+
+/** 单订单核对草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface BillingResolveDraft {
+  orderId: string
+  action: 'settle' | 'refund'
+  amountMicrocredits: number
+  note?: string
+}
+
+/** 批量核对逐条失败项（域投影；失败原因如实展示，不掩盖）。 */
+export interface BillingBulkResolveFailure {
+  orderId: string
+  message: string
+}
+
+/** 批量核对汇总（域投影：成功 / 分类计数 / 逐条失败原因）。 */
+export interface BillingBulkResolveResult {
+  resolved: number
+  settled: number
+  refunded: number
+  failedCount: number
+  skipped: number
+  failed: BillingBulkResolveFailure[]
+}
+
+/** 新建兑换码批次草稿（管理员表单；有效期为 P1 债务，本轮不暴露）。 */
+export interface RedeemBatchDraft {
+  microcredits: number
+  count: number
+  note?: string
+}
+
+/** 新建批次写回执：成功携带一次性明文码清单（关闭后不可回显、不落列表）。 */
+export type RedeemBatchCreateResult =
+  | { ok: true; key: string; revision: number | null; codes: string[] }
+  | { ok: false; kind: string; message: string }

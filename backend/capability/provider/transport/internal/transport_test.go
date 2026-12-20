@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"bashart/backend/capability/provider/api"
 	"bashart/backend/foundation/redact"
@@ -89,5 +90,34 @@ func TestExecute_RedactsURLsAndNULFromUpstreamErrors(t *testing.T) {
 	}
 	if !strings.Contains(message, "https://cdn.example.test/a.png") {
 		t.Fatalf("error lost the safe URL projection: %q", message)
+	}
+}
+
+func TestRequestTimeout_ResolverFallsBackToDefault(t *testing.T) {
+	// A nil resolver keeps the fail-closed default.
+	g, err := New(Deps{Fetch: fakeFetch{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := g.requestTimeout(); got != requestTimeoutDefault {
+		t.Fatalf("default = %s, want %s", got, requestTimeoutDefault)
+	}
+
+	// A non-positive resolver result falls back to the default as well.
+	g2, err := New(Deps{Fetch: fakeFetch{}, Timeout: func() time.Duration { return 0 }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := g2.requestTimeout(); got != requestTimeoutDefault {
+		t.Fatalf("zero fallback = %s, want %s", got, requestTimeoutDefault)
+	}
+
+	// A configured positive duration is honored.
+	g3, err := New(Deps{Fetch: fakeFetch{}, Timeout: func() time.Duration { return 90 * time.Second }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := g3.requestTimeout(); got != 90*time.Second {
+		t.Fatalf("configured = %s, want 90s", got)
 	}
 }

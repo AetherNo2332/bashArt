@@ -14,7 +14,7 @@ import type {
   AnnouncementsError,
   BannerDTO,
 } from '@/capabilities/announcements'
-import type { GroupDirectoryPort, UserGroup } from '@/capabilities/logicalmodel'
+import type { GroupDirectoryAdminPort, UserGroup } from '@/capabilities/logicalmodel'
 import type { AdminDirectoryPort, AdminUserDetailWire } from '@/capabilities/identity'
 import type {
   ChannelAdminPort,
@@ -24,6 +24,8 @@ import type {
   CallLogRecord,
   AdminChannelDTO,
   AdminChannelModelDTO,
+  ChannelModelWriteDTO,
+  ChannelWriteDTO,
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
@@ -47,11 +49,14 @@ import type {
   AnalyticsLogStats,
   AdminUserDetailView,
   AdminUserDraft,
+  AdminUserGroupDraft,
   AdminUserQuery,
   AdminUserUpdateDraft,
   AdminWriteResult,
   AnnouncementWriteInput,
   BannerWriteInput,
+  ChannelModelWriteInput,
+  ChannelWriteInput,
   ProbeRow,
   UpstreamCandidateRow,
 } from '@/features/admin'
@@ -75,6 +80,22 @@ import type {
 
 // ── 访问设置多键投影 ──────────────────────────────────────────────────────────
 
+/** access 投影涉及的后端 policysettings 键（读轴 / 写轴共用顺序）。 */
+const ACCESS_KEYS = [
+  'sms_email_registration',
+  'require_email_on_register',
+  'require_verification_on_register',
+  'login_mode',
+  'agreement_title',
+  'agreement_content',
+  'linuxdo_enabled',
+  'linuxdo_oauth',
+  'email_domain_whitelist',
+] as const
+
+/** 每键真实 revision 的内部映射行键；不进表单草稿字段，写轴按它传 expectedRevision。 */
+const ACCESS_REVISION_MAP_KEY = 'revisionByKey'
+
 /** 后端设置值解析为普通对象；非对象 / 数组 / null 退化为空对象。 */
 function valueObject(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -90,29 +111,25 @@ function asBoolean(value: unknown): boolean {
   return value === true || value === '1'
 }
 
-/** 访问设置读取：跨多个 policysettings 键投影成一张表单草稿行。 */
+/** 访问设置读取：跨多个 policysettings 键投影成一张表单草稿行；每键真实 revision 留在内部映射。 */
 async function readAccess(policySettings: PolicySettingsAdminPort): Promise<AdminRow> {
-  const [
-    registration,
-    requireEmail,
-    requireVerification,
-    loginMode,
-    agreementTitle,
-    agreementContent,
-    linuxdoEnabled,
-    linuxdoConfig,
-    domains,
-  ] = await Promise.all([
-    policySettings.get('sms_email_registration'),
-    policySettings.get('require_email_on_register'),
-    policySettings.get('require_verification_on_register'),
-    policySettings.get('login_mode'),
-    policySettings.get('agreement_title'),
-    policySettings.get('agreement_content'),
-    policySettings.get('linuxdo_enabled'),
-    policySettings.get('linuxdo_oauth'),
-    policySettings.get('email_domain_whitelist'),
-  ])
+  const settings = await Promise.all(ACCESS_KEYS.map((key) => policySettings.get(key)))
+  const byKey = new Map<string, PolicySetting>()
+  const revisionByKey: Record<string, number> = {}
+  for (const setting of settings) {
+    if (setting === null) continue
+    byKey.set(setting.key, setting)
+    revisionByKey[setting.key] = setting.revision
+  }
+  const registration = byKey.get('sms_email_registration')
+  const requireEmail = byKey.get('require_email_on_register')
+  const requireVerification = byKey.get('require_verification_on_register')
+  const loginMode = byKey.get('login_mode')
+  const agreementTitle = byKey.get('agreement_title')
+  const agreementContent = byKey.get('agreement_content')
+  const linuxdoEnabled = byKey.get('linuxdo_enabled')
+  const linuxdoConfig = byKey.get('linuxdo_oauth')
+  const domains = byKey.get('email_domain_whitelist')
   const cfg = valueObject(linuxdoConfig?.value)
   const domainList = Array.isArray(domains?.value) ? domains.value : []
   return {
@@ -123,6 +140,7 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
     agreementTitle: asString(agreementTitle?.value),
     agreementContent: asString(agreementContent?.value),
     linuxdoEnabled: asBoolean(linuxdoEnabled?.value),
+    linuxdoClientAuthMethod: asString(cfg.client_auth_method),
     linuxdoClientId: asString(cfg.client_id),
     linuxdoAuthorizationUrl: asString(cfg.authorization_url),
     linuxdoTokenUrl: asString(cfg.token_url),
@@ -135,13 +153,19 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
     linuxdoEmailField: asString(cfg.email_field),
     linuxdoAvatarField: asString(cfg.avatar_field),
     allowedDomains: domainList.map(asString).filter(Boolean).join(', '),
+    [ACCESS_REVISION_MAP_KEY]: revisionByKey,
   }
 }
 
-/** 访问设置保存：草稿行拆回标量键与 Linux.do 连接对象；空可选字段不下发。 */
-async function saveAccess(policySettings: PolicySettingsAdminPort, draft: AdminRow): Promise<AdminWriteResult> {
+/** 访问设置保存：草稿行拆回标量键与 Linux.do 连接对象；逐键带读到的真实 revision 做 CAS。 */
+async function saveAccess(
+  policySettings: PolicySettingsAdminPort,
+  draft: AdminRow,
+  expectedByKey?: Record<string, number>,
+): Promise<AdminWriteResult> {
   const linuxdoConfig: Record<string, string> = {}
   const linuxdoFields: ReadonlyArray<[string, string]> = [
+    ['client_auth_method', 'linuxdoClientAuthMethod'],
     ['client_id', 'linuxdoClientId'],
     ['authorization_url', 'linuxdoAuthorizationUrl'],
     ['token_url', 'linuxdoTokenUrl'],
@@ -164,25 +188,34 @@ async function saveAccess(policySettings: PolicySettingsAdminPort, draft: AdminR
     .map((part) => part.trim())
     .filter(Boolean)
 
-  try {
-    await policySettings.set('sms_email_registration', asBoolean(draft.registrationEnabled))
-    await policySettings.set('require_email_on_register', asBoolean(draft.requireEmail))
-    await policySettings.set('require_verification_on_register', asBoolean(draft.requireVerification))
-    await policySettings.set('login_mode', asString(draft.loginMode) || 'modal')
-    await policySettings.set('agreement_title', asString(draft.agreementTitle))
-    await policySettings.set('agreement_content', asString(draft.agreementContent))
-    await policySettings.set('linuxdo_enabled', asBoolean(draft.linuxdoEnabled))
-    await policySettings.set('linuxdo_oauth', linuxdoConfig)
-    await policySettings.set('email_domain_whitelist', domainWhitelist)
-    return { ok: true, key: 'access', revision: 0 }
-  } catch (err) {
-    const classified = err as Partial<PolicySettingsError>
-    return {
-      ok: false,
-      kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
-      message: typeof classified.message === 'string' ? classified.message : '',
+  const writes: ReadonlyArray<[string, unknown]> = [
+    ['sms_email_registration', asBoolean(draft.registrationEnabled)],
+    ['require_email_on_register', asBoolean(draft.requireEmail)],
+    ['require_verification_on_register', asBoolean(draft.requireVerification)],
+    ['login_mode', asString(draft.loginMode) || 'modal'],
+    ['agreement_title', asString(draft.agreementTitle)],
+    ['agreement_content', asString(draft.agreementContent)],
+    ['linuxdo_enabled', asBoolean(draft.linuxdoEnabled)],
+    ['linuxdo_oauth', linuxdoConfig],
+    ['email_domain_whitelist', domainWhitelist],
+  ]
+
+  const storedRevisions: number[] = []
+  for (const [key, value] of writes) {
+    try {
+      const stored = await policySettings.set(key, value, expectedByKey?.[key])
+      storedRevisions.push(stored.revision)
+    } catch (err) {
+      const classified = err as Partial<PolicySettingsError>
+      const kind = typeof classified.kind === 'string' ? classified.kind : 'unknown'
+      const message = typeof classified.message === 'string' ? classified.message : ''
+      // 标明冲突 / 失败键，便于上层定位；分类 kind 仍由后端 sentinel 决定。
+      return { ok: false, kind, message: `${key}: ${message}` }
     }
   }
+  // 回执 revision 取各键存储 revision 的最大值（多键投影约定；下次读轴刷新逐键基线）。
+  const revision = storedRevisions.length > 0 ? Math.max(...storedRevisions) : null
+  return { ok: true, key: 'access', revision }
 }
 
 // ── 单键复合键翻译器 ───────────────────────────────────────────────────────────
@@ -237,35 +270,54 @@ const STORAGE_MAPPER: PolicyMapper = {
   },
 }
 
-/** 表单草稿行键 ↔ 后端 site_appearance JSON 键（camelCase ↔ snake_case）。 */
-const APPEARANCE_ROW_FIELDS = [
-  ['brandName', 'brand_name'],
-  ['brandSlug', 'brand_slug'],
-  ['loginTitle', 'login_title'],
-  ['loginDescription', 'login_description'],
-  ['loginVideo', 'login_video'],
-  ['loginPoster', 'login_poster'],
-  ['seoTitle', 'seo_title'],
-  ['seoDescription', 'seo_description'],
-  ['footerCopyright', 'footer_copyright'],
-  ['purchaseLink', 'purchase_link'],
-] as const
+/** 表单草稿行键 ↔ 后端 site_appearance JSON 键（camelCase ↔ snake_case；字段形状分字符串 / 布尔）。 */
+const APPEARANCE_FIELDS: ReadonlyArray<{
+  rowKey: string
+  wireKey: string
+  kind: 'string' | 'bool'
+}> = [
+  { rowKey: 'brandName', wireKey: 'brand_name', kind: 'string' },
+  { rowKey: 'brandSlug', wireKey: 'brand_slug', kind: 'string' },
+  { rowKey: 'loginTitle', wireKey: 'login_title', kind: 'string' },
+  { rowKey: 'loginDescription', wireKey: 'login_description', kind: 'string' },
+  { rowKey: 'logoLight', wireKey: 'logo_light', kind: 'string' },
+  { rowKey: 'logoDark', wireKey: 'logo_dark', kind: 'string' },
+  { rowKey: 'loginVideo', wireKey: 'login_video', kind: 'string' },
+  { rowKey: 'loginPoster', wireKey: 'login_poster', kind: 'string' },
+  { rowKey: 'loginAutoplay', wireKey: 'login_autoplay', kind: 'bool' },
+  { rowKey: 'seoTitle', wireKey: 'seo_title', kind: 'string' },
+  { rowKey: 'seoDescription', wireKey: 'seo_description', kind: 'string' },
+  { rowKey: 'seoKeywords', wireKey: 'seo_keywords', kind: 'string' },
+  { rowKey: 'footerCopyright', wireKey: 'footer_copyright', kind: 'string' },
+  { rowKey: 'icpEnabled', wireKey: 'icp_enabled', kind: 'bool' },
+  { rowKey: 'icpNumber', wireKey: 'icp_number', kind: 'string' },
+  { rowKey: 'purchaseLink', wireKey: 'purchase_link', kind: 'string' },
+]
 
-/** `site_appearance` 整包：品牌文案 / 引用 / SEO 投影，空可选字段不下发。 */
+/** `site_appearance` 整包：品牌文案 / 引用 / SEO 投影；空字符串不下发，布尔原样投影。 */
 const APPEARANCE_MAPPER: PolicyMapper = {
   toRow: (setting) => {
     const raw = recordOf(setting.value)
     const row: AdminRow = { revision: setting.revision }
-    for (const [rowKey, wireKey] of APPEARANCE_ROW_FIELDS) {
-      row[rowKey] = typeof raw[wireKey] === 'string' ? raw[wireKey] : ''
+    for (const field of APPEARANCE_FIELDS) {
+      if (field.kind === 'bool') {
+        row[field.rowKey] = raw[field.wireKey] === true
+      } else {
+        row[field.rowKey] =
+          typeof raw[field.wireKey] === 'string' ? (raw[field.wireKey] as string) : ''
+      }
     }
     return row
   },
   toValue: (draft) => {
-    const value: Record<string, string> = {}
-    for (const [rowKey, wireKey] of APPEARANCE_ROW_FIELDS) {
-      const v = typeof draft[rowKey] === 'string' ? (draft[rowKey] as string).trim() : ''
-      if (v) value[wireKey] = v
+    const value: Record<string, unknown> = {}
+    for (const field of APPEARANCE_FIELDS) {
+      if (field.kind === 'bool') {
+        value[field.wireKey] = draft[field.rowKey] === true
+      } else {
+        const v = typeof draft[field.rowKey] === 'string' ? (draft[field.rowKey] as string).trim() : ''
+        if (v) value[field.wireKey] = v
+      }
     }
     return value
   },
@@ -360,6 +412,7 @@ function announcementToRow(item: AnnouncementDTO): AdminRow {
     pinned: item.pinned,
     content: item.content,
     imageResourceId: item.image_resource_id,
+    revision: item.revision,
   }
 }
 
@@ -375,6 +428,7 @@ function bannerToRow(item: BannerDTO): AdminRow {
     sortOrder: item.sort_order,
     startsAt: item.starts_at,
     endsAt: item.ends_at,
+    revision: item.revision,
   }
 }
 
@@ -419,7 +473,8 @@ function announcementsErrorToResult(err: unknown): AdminWriteResult {
   }
 }
 
-/** 后台渠道行 → AdminRow；列键与注册表声明一一对应（name / protocol / status / time）。 */
+/** 后台渠道行 → AdminRow；列键与注册表声明一一对应（name / protocol / status / time）。
+ *  编辑表单所需的连接字段随行携带；凭证不回显。 */
 function channelToRow(item: AdminChannelDTO): AdminRow {
   return {
     id: item.id,
@@ -427,10 +482,17 @@ function channelToRow(item: AdminChannelDTO): AdminRow {
     protocol: item.api_format || item.base_url,
     status: item.enabled,
     time: item.updated_at,
+    apiFormat: item.api_format,
+    baseUrl: item.base_url,
+    concurrencyLimit: item.concurrency_limit,
+    proxyUrl: item.proxy_url ?? '',
+    modelsJson: item.models_json ?? '',
+    revision: item.revision,
   }
 }
 
-/** 渠道模型快照行 → AdminRow；列键与注册表声明一一对应（name / scope / status / time）。 */
+/** 渠道模型快照行 → AdminRow；列键与注册表声明一一对应（name / scope / status / time）。
+ *  编辑表单所需的定价 / 标签字段随行携带。 */
 function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
   return {
     id: item.channel_model_id,
@@ -440,6 +502,22 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
     scope: item.capability,
     status: item.enabled,
     time: item.updated_at,
+    modelKey: item.model_key,
+    providerModelKey: item.provider_model_key ?? '',
+    channelLabel: item.channel_label ?? '',
+    tagsJson: item.tags_json ?? '',
+    description: item.description ?? '',
+    icon: item.icon ?? '',
+    billingMode: item.billing_mode ?? '',
+    unitPriceMicrocredits: item.unit_price_microcredits,
+    inputTokenPriceMicrocredits: item.input_token_price_microcredits,
+    outputTokenPriceMicrocredits: item.output_token_price_microcredits,
+    cachedTokenPriceMicrocredits: item.cached_token_price_microcredits,
+    cacheWriteTokenPriceMicrocredits: item.cache_write_token_price_microcredits,
+    priceConfigured: item.price_configured,
+    capabilityConfigJson: item.capability_config_json ?? '',
+    sortOrder: item.sort_order,
+    revision: item.revision,
   }
 }
 
@@ -460,6 +538,47 @@ function rowToCandidate(row: UpstreamCandidateRow): UpstreamCandidateDTO {
     display_name: row.displayName,
     capability: row.capability,
     protocol: row.protocol,
+  }
+}
+
+/** 渠道写草稿 → wire DTO；凭证留空不下发（后端 merge 保留旧值）。 */
+function channelInputToDto(input: ChannelWriteInput): ChannelWriteDTO {
+  return {
+    name: input.name.trim(),
+    base_url: input.baseUrl.trim(),
+    api_format: input.apiFormat,
+    concurrency_limit: input.concurrencyLimit,
+    enabled: input.enabled,
+    proxy_url: input.proxyUrl.trim() || undefined,
+    models_json: input.modelsJson.trim() || undefined,
+    api_key: input.apiKey || undefined,
+    secret_key: input.secretKey || undefined,
+  }
+}
+
+/** 模型写草稿 → wire DTO。 */
+function channelModelInputToDto(input: ChannelModelWriteInput): ChannelModelWriteDTO {
+  return {
+    channel_id: input.channelId,
+    model_key: input.modelKey.trim(),
+    provider_model_key: input.providerModelKey.trim() || undefined,
+    display_name: input.displayName.trim(),
+    channel_label: input.channelLabel.trim() || undefined,
+    tags_json: input.tagsJson.trim() || undefined,
+    description: input.description.trim() || undefined,
+    sort_order: input.sortOrder,
+    icon: input.icon.trim() || undefined,
+    capability: input.capability,
+    protocol: input.protocol,
+    billing_mode: input.billingMode || undefined,
+    unit_price_microcredits: input.unitPriceMicrocredits,
+    input_token_price_microcredits: input.inputTokenPriceMicrocredits,
+    output_token_price_microcredits: input.outputTokenPriceMicrocredits,
+    cached_token_price_microcredits: input.cachedTokenPriceMicrocredits,
+    cache_write_token_price_microcredits: input.cacheWriteTokenPriceMicrocredits,
+    price_configured: input.priceConfigured,
+    capability_config_json: input.capabilityConfigJson.trim() || undefined,
+    enabled: input.enabled,
   }
 }
 
@@ -546,13 +665,18 @@ function userToRow(item: {
   }
 }
 
-/** 分组目录行 → AdminRow；列键与注册表声明一一对应。 */
+/** 分组目录行 → AdminRow；列键与注册表声明一一对应；写表单预填字段随行携带。 */
 function groupToRow(group: UserGroup): AdminRow {
   return {
     id: group.id,
     name: group.name,
     code: group.code,
+    description: group.description,
     rate: group.ratioBasisPoints,
+    ratioBasisPoints: group.ratioBasisPoints,
+    pointsPerUsd: group.pointsPerUsd,
+    pointsPerCny: group.pointsPerCny,
+    allChannels: group.allChannels,
     currency: group.pointsPerUsd > 0 ? 'USD' : 'CNY',
   }
 }
@@ -656,7 +780,7 @@ export function createAdminCapabilityPorts(
     | 'bulkDisableUsers'
   >,
   audit: Pick<AuditLogPort, 'list'>,
-  groups: Pick<GroupDirectoryPort, 'listGroups'>,
+  groups: GroupDirectoryAdminPort,
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
@@ -745,6 +869,55 @@ export function createAdminCapabilityPorts(
       return { rows: list.map(groupToRow), total: list.length, page: 1 }
     },
 
+    async createUserGroup(input: AdminUserGroupDraft): Promise<AdminActionResult> {
+      try {
+        await groups.createGroup({
+          code: input.code,
+          name: input.name,
+          description: input.description,
+          badgeLabel: '',
+          badgeStyle: '',
+          sortOrder: 0,
+          ratioBasisPoints: input.ratioBasisPoints,
+          pointsPerUsd: input.pointsPerUsd,
+          pointsPerCny: input.pointsPerCny,
+          allChannels: input.allChannels,
+        })
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
+      }
+    },
+
+    async updateUserGroup(id: string, input: AdminUserGroupDraft): Promise<AdminActionResult> {
+      try {
+        await groups.updateGroup(id, {
+          code: input.code,
+          name: input.name,
+          description: input.description,
+          badgeLabel: '',
+          badgeStyle: '',
+          sortOrder: 0,
+          ratioBasisPoints: input.ratioBasisPoints,
+          pointsPerUsd: input.pointsPerUsd,
+          pointsPerCny: input.pointsPerCny,
+          allChannels: input.allChannels,
+        })
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
+      }
+    },
+
+    async deleteUserGroup(id: string): Promise<AdminActionResult> {
+      try {
+        await groups.deleteGroup(id)
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
+      }
+    },
+
     async listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null> {
       const pageSize = query?.pageSize ?? DEFAULT_PAGE_SIZE
       const page = query?.page ?? 1
@@ -778,7 +951,7 @@ export function createAdminCapabilityPorts(
     async toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult> {
       try {
         const model = await channelAdmin.toggleChannelModel(id, enabled)
-        return { ok: true, key: model.channel_model_id, revision: 0 }
+        return { ok: true, key: model.channel_model_id, revision: model.revision }
       } catch (err) {
         return writeResultFromError(err)
       }
@@ -787,7 +960,10 @@ export function createAdminCapabilityPorts(
     async reorderChannels(ids: string[]): Promise<AdminWriteResult> {
       try {
         await channelAdmin.reorderChannels(ids)
-        return { ok: true, key: '', revision: 0 }
+        // 排序接口只回状态；写后回读列表取受影响行的真实 revision。
+        const list = await channelAdmin.listChannels()
+        const first = list.find((c) => ids.includes(c.id)) ?? list[0]
+        return { ok: true, key: first?.id ?? '', revision: first?.revision ?? null }
       } catch (err) {
         return writeResultFromError(err)
       }
@@ -796,7 +972,10 @@ export function createAdminCapabilityPorts(
     async reorderChannelModels(channelId: string, ids: string[]): Promise<AdminWriteResult> {
       try {
         await channelAdmin.reorderChannelModels(channelId, ids)
-        return { ok: true, key: '', revision: 0 }
+        const list = await channelAdmin.listChannelModels()
+        const first =
+          list.find((m) => ids.includes(m.channel_model_id)) ?? list[0]
+        return { ok: true, key: first?.channel_model_id ?? '', revision: first?.revision ?? null }
       } catch (err) {
         return writeResultFromError(err)
       }
@@ -816,8 +995,63 @@ export function createAdminCapabilityPorts(
       candidates: UpstreamCandidateRow[],
     ): Promise<AdminWriteResult> {
       try {
-        await channelAdmin.importUpstreamModels(channelId, candidates.map(rowToCandidate))
-        return { ok: true, key: '', revision: 0 }
+        const models = await channelAdmin.importUpstreamModels(channelId, candidates.map(rowToCandidate))
+        const first = models[0]
+        return { ok: true, key: first?.channel_model_id ?? '', revision: first?.revision ?? null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async createChannel(input: ChannelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const channel = await channelAdmin.createChannel(channelInputToDto(input))
+        return { ok: true, key: channel.id, revision: channel.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async updateChannel(id: string, input: ChannelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const channel = await channelAdmin.updateChannel(id, channelInputToDto(input))
+        return { ok: true, key: channel.id, revision: channel.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteChannel(id: string): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.deleteChannel(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async createChannelModel(input: ChannelModelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const model = await channelAdmin.createChannelModel(channelModelInputToDto(input))
+        return { ok: true, key: model.channel_model_id, revision: model.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async updateChannelModel(id: string, input: ChannelModelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const model = await channelAdmin.updateChannelModel(id, channelModelInputToDto(input))
+        return { ok: true, key: model.channel_model_id, revision: model.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteChannelModel(id: string): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.deleteChannelModel(id)
+        return { ok: true, key: id, revision: null }
       } catch (err) {
         return writeResultFromError(err)
       }
@@ -844,11 +1078,16 @@ export function createAdminCapabilityPorts(
     async savePolicySetting(
       scope: string,
       draft: AdminRow,
-      expectedRevision?: number,
+      expectedRevision?: number | Record<string, number>,
     ): Promise<AdminWriteResult> {
-      if (scope === 'access') return saveAccess(policySettings, draft)
+      if (scope === 'access') {
+        const expectedByKey =
+          typeof expectedRevision === 'object' && expectedRevision !== null ? expectedRevision : undefined
+        return saveAccess(policySettings, draft, expectedByKey)
+      }
       try {
-        const stored = await policySettings.set(scope, mapperFor(scope).toValue(draft), expectedRevision)
+        const expected = typeof expectedRevision === 'number' ? expectedRevision : undefined
+        const stored = await policySettings.set(scope, mapperFor(scope).toValue(draft), expected)
         return { ok: true, key: stored.key, revision: stored.revision }
       } catch (err) {
         const classified = err as Partial<PolicySettingsError>
@@ -873,6 +1112,7 @@ export function createAdminCapabilityPorts(
         fromName: config.fromName,
         hasPassword: config.hasPassword,
         updatedBy: config.updatedBy,
+        revision: config.revision,
         createdAt: config.createdAt,
         updatedAt: config.updatedAt,
       }
@@ -880,17 +1120,19 @@ export function createAdminCapabilityPorts(
 
     async saveEmailConfig(draft: AdminRow): Promise<AdminWriteResult> {
       try {
-        await mail.saveConfig({
+        const saved = await mail.saveConfig({
           enabled: draft.enabled === true,
           host: String(draft.host ?? ''),
-          port: toFiniteNumber(draft.port),
+          port: toFiniteNumber(
+            typeof draft.port === 'number' || typeof draft.port === 'string' ? draft.port : null,
+          ),
           username: String(draft.username ?? ''),
           password: String(draft.password ?? ''),
           encryption: String(draft.encryption ?? ''),
           fromEmail: String(draft.fromEmail ?? ''),
           fromName: String(draft.fromName ?? ''),
         })
-        return { ok: true, key: 'email', revision: 0 }
+        return { ok: true, key: 'email', revision: saved.revision }
       } catch (err) {
         return mailWriteFailure(err)
       }
@@ -899,7 +1141,8 @@ export function createAdminCapabilityPorts(
     async sendTestEmail(recipient: string, signal?: AbortSignal): Promise<AdminWriteResult> {
       try {
         await mail.sendTestEmail(recipient, signal)
-        return { ok: true, key: 'test', revision: 0 }
+        // 测试信是无实体版本的动作：成功不携带存储版本，显式回执 null。
+        return { ok: true, key: 'test', revision: null }
       } catch (err) {
         return mailWriteFailure(err)
       }
@@ -983,7 +1226,7 @@ export function createAdminCapabilityPorts(
     async createAnnouncement(input: AnnouncementWriteInput): Promise<AdminWriteResult> {
       try {
         const created = await announcements.createAnnouncement(announcementToWire(input))
-        return { ok: true, key: created.id, revision: 0 }
+        return { ok: true, key: created.id, revision: created.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -992,7 +1235,7 @@ export function createAdminCapabilityPorts(
     async updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult> {
       try {
         const updated = await announcements.updateAnnouncement(id, announcementToWire(input))
-        return { ok: true, key: updated.id, revision: 0 }
+        return { ok: true, key: updated.id, revision: updated.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -1001,7 +1244,7 @@ export function createAdminCapabilityPorts(
     async closeAnnouncement(id: string): Promise<AdminWriteResult> {
       try {
         const closed = await announcements.closeAnnouncement(id)
-        return { ok: true, key: closed.id, revision: 0 }
+        return { ok: true, key: closed.id, revision: closed.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -1010,7 +1253,7 @@ export function createAdminCapabilityPorts(
     async createBanner(input: BannerWriteInput): Promise<AdminWriteResult> {
       try {
         const created = await announcements.createBanner(bannerToWire(input))
-        return { ok: true, key: created.id, revision: 0 }
+        return { ok: true, key: created.id, revision: created.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -1019,7 +1262,7 @@ export function createAdminCapabilityPorts(
     async updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult> {
       try {
         const updated = await announcements.updateBanner(id, bannerToWire(input))
-        return { ok: true, key: updated.id, revision: 0 }
+        return { ok: true, key: updated.id, revision: updated.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
@@ -1028,7 +1271,8 @@ export function createAdminCapabilityPorts(
     async deleteBanner(id: string): Promise<AdminWriteResult> {
       try {
         await announcements.deleteBanner(id)
-        return { ok: true, key: id, revision: 0 }
+        // 删除是无实体版本的动作：后端只回执 deleted:true，成功不携带存储版本，显式 null。
+        return { ok: true, key: id, revision: null }
       } catch (err) {
         return announcementsErrorToResult(err)
       }

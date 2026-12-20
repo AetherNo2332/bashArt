@@ -1,11 +1,5 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { CanvasPortsProvider } from '@/features/canvas'
 import type {
   CanvasFileSink,
   CanvasLibraryPorts,
@@ -18,8 +12,6 @@ import { useT } from '@/i18n/react'
 import { useDevice } from '@/shared/device/device-context'
 import { loaderClock } from '../layout/loader-clock'
 import { LoadingSignal } from '../layout/loading-signal'
-
-const CanvasPortsContext = createContext<CanvasSessionPorts | null>(null)
 
 const VIEWPORT_PREFERENCE_KEY = (scope: string, canvasId: string) =>
   `canvas.viewport.v1:${scope}:${canvasId}`
@@ -50,19 +42,6 @@ function createViewportPreferenceStore(): CanvasViewportPreferenceStore {
   }
 }
 
-export function useCanvasPorts(): CanvasSessionPorts {
-  const ports = useContext(CanvasPortsContext)
-  if (!ports) throw new Error('CanvasSessionProvider is missing')
-  return ports
-}
-
-/**
- * 装配层：唯一认识"真实实现 / fake 实现"的地方。
- *
- * - 开发默认 fake（`VITE_CANVAS_BACKEND !== 'http'`），生产只走 HTTP；
- * - fake 只在 DEV 分支动态 import，生产构建不含 fake chunk；
- * - 外协后端交付后，只换 transport 的实现，不动内核。
- */
 export function CanvasSessionProvider({ children }: { children: ReactNode }) {
   const device = useDevice()
   const [ports, setPorts] = useState<CanvasSessionPorts | null>(null)
@@ -89,6 +68,14 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           library = createCanvasHttpLibraryPorts({ baseUrl, accountScope: 'local-account' })
         }
         if (!alive) return
+        // 默认画布引擎走公开策略读轴；缺行 / 不可用 / 坏值在适配器内 fail-closed 回退
+        // excalidraw，这里再兜底一次，避免策略读轴异常拖垮画布会话装配。
+        // 适配器经动态 import 接入，不把策略模块静态打进画布会话 chunk。
+        const { appPolicySettingsAdapter } = await import('../adapters/policysettings-runtime')
+        const drawingEngine = await appPolicySettingsAdapter
+          .drawingEngine()
+          .catch(() => 'excalidraw' as const)
+        if (!alive) return
         setPorts({
           transport,
           clock: {
@@ -98,6 +85,7 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           files: createFileSink(device),
           viewportPreference: createViewportPreferenceStore(),
           accountScope: 'local-account',
+          drawingEngine,
           ...(library ? { library } : {}),
         })
       } catch (cause) {
@@ -112,7 +100,7 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
 
   if (!ports) return <CanvasSessionFallback error={error} />
 
-  return <CanvasPortsContext.Provider value={ports}>{children}</CanvasPortsContext.Provider>
+  return <CanvasPortsProvider value={ports}>{children}</CanvasPortsProvider>
 }
 
 /**

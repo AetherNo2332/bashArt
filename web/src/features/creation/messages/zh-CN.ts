@@ -47,6 +47,7 @@ const messages = {
   'creation.footer.docs': '文档',
   'creation.footer.github': '开源仓库',
   'creation.footer.privacy': '隐私政策',
+  'creation.footer.purchase': '购买 / 订阅',
 
   'creation.thread.new': '新建会话',
   'creation.thread.history': '历史记录',

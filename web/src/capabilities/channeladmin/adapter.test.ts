@@ -35,6 +35,7 @@ describe('capabilities/channeladmin adapter', () => {
       base_url: 'https://api.example.com',
       api_format: 'acme',
       concurrency_limit: 4,
+      revision: 1,
       created_at: '2026-12-14T12:00:00Z',
       updated_at: '2026-12-14T12:00:00Z',
     }
@@ -76,6 +77,13 @@ describe('capabilities/channeladmin adapter', () => {
       protocol: 'openai',
       enabled: false,
       sort_order: 0,
+      unit_price_microcredits: 0,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
+      price_configured: false,
+      revision: 1,
       updated_at: '2026-12-19T00:00:00Z',
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, model))
@@ -89,8 +97,14 @@ describe('capabilities/channeladmin adapter', () => {
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ enabled: false })
   })
 
-  test('reorder 渠道与渠道模型分别投递排序 id 集合', async () => {
-    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { status: 'reordered' }))
+  test('reorder 渠道与渠道模型分别投递排序 id 集合，写后回读取真实 revision', async () => {
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.includes('/reorder')) return jsonResponse(200, { status: 'reordered' })
+      if (input.includes('/snapshot')) {
+        return jsonResponse(200, [{ channel_model_id: 'm1', revision: 4 }])
+      }
+      return jsonResponse(200, [{ id: 'c1', revision: 5 }])
+    })
     const adapter = createChannelAdminAdapter({ fetchImpl })
 
     await adapter.reorderChannels(['c2', 'c1'])
@@ -151,5 +165,135 @@ describe('capabilities/channeladmin adapter', () => {
 
     const network = await adapter.probeChannelModel('m1').catch((err) => err)
     expect(network.kind).toBe('network')
+  })
+
+  test('渠道 / 模型 CRUD 走各自写端点，回执 revision 来自服务端返回实体', async () => {
+    const channel: AdminChannelDTO = {
+      id: 'c1',
+      scope: 'system',
+      enabled: true,
+      name: 'Primary',
+      sort_order: 0,
+      base_url: 'https://api.example.com',
+      api_format: 'openai',
+      concurrency_limit: 4,
+      revision: 6,
+      created_at: '2026-12-19T00:00:00Z',
+      updated_at: '2026-12-19T00:00:00Z',
+    }
+    const model: AdminChannelModelDTO = {
+      channel_id: 'c1',
+      channel_name: 'Primary',
+      channel_enabled: true,
+      channel_model_id: 'm1',
+      model_key: 'model-key',
+      display_name: 'Model 1',
+      capability: 'chat',
+      protocol: 'openai',
+      enabled: true,
+      sort_order: 0,
+      unit_price_microcredits: 0,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
+      price_configured: false,
+      revision: 7,
+      updated_at: '2026-12-19T00:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input === '/admin/channels') return jsonResponse(201, channel)
+      if (input === '/admin/channels/c1') return jsonResponse(200, channel)
+      if (input === '/admin/channel-models') return jsonResponse(201, model)
+      return jsonResponse(200, { status: 'deleted' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const createdChannel = await adapter.createChannel({
+      name: 'Primary',
+      base_url: 'https://api.example.com',
+      api_format: 'openai',
+      concurrency_limit: 4,
+      enabled: true,
+      proxy_url: '',
+      models_json: '',
+      api_key: 'sk',
+      secret_key: '',
+    })
+    expect(createdChannel.revision).toBe(6)
+    expect(calls[0]?.init.method).toBe('POST')
+
+    const updatedChannel = await adapter.updateChannel('c1', {
+      name: 'Primary',
+      base_url: 'https://api.example.com',
+      api_format: 'openai',
+      concurrency_limit: 4,
+      enabled: true,
+      proxy_url: '',
+      models_json: '',
+      api_key: '',
+      secret_key: '',
+    })
+    expect(updatedChannel.revision).toBe(6)
+    expect(calls[1]?.init.method).toBe('PUT')
+    expect(calls[1]?.input).toBe('/admin/channels/c1')
+
+    await adapter.deleteChannel('c1')
+    expect(calls[2]?.init.method).toBe('DELETE')
+    expect(calls[2]?.input).toBe('/admin/channels/c1')
+
+    const createdModel = await adapter.createChannelModel({
+      channel_id: 'c1',
+      model_key: 'model-key',
+      provider_model_key: '',
+      display_name: 'Model 1',
+      channel_label: '',
+      tags_json: '',
+      description: '',
+      sort_order: 0,
+      icon: '',
+      capability: 'chat',
+      protocol: 'openai',
+      billing_mode: '',
+      unit_price_microcredits: 0,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
+      price_configured: false,
+      capability_config_json: '',
+      enabled: true,
+    })
+    expect(createdModel.revision).toBe(7)
+    expect(calls[3]?.init.method).toBe('POST')
+
+    const updatedModel = await adapter.updateChannelModel('m1', {
+      channel_id: 'c1',
+      model_key: 'model-key',
+      provider_model_key: '',
+      display_name: 'Model 1',
+      channel_label: '',
+      tags_json: '',
+      description: '',
+      sort_order: 0,
+      icon: '',
+      capability: 'chat',
+      protocol: 'openai',
+      billing_mode: '',
+      unit_price_microcredits: 0,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
+      price_configured: false,
+      capability_config_json: '',
+      enabled: true,
+    })
+    expect(updatedModel.revision).toBe(7)
+    expect(JSON.parse(String(calls[4]?.init.body))).toMatchObject({ id: 'm1' })
+
+    await adapter.deleteChannelModel('m1')
+    expect(calls[5]?.init.method).toBe('DELETE')
+    expect(calls[5]?.input).toBe('/admin/channel-models/m1')
   })
 })

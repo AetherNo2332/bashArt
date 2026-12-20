@@ -9,6 +9,7 @@ import { createCreationCapabilityPorts } from '../adapters/creation-capability-p
 import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
 import type { CreationPorts } from '@/features/creation'
+import type { PublicAppearance } from '@/capabilities/policysettings'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
 import type { FeatureKey } from './route-paths'
@@ -27,10 +28,11 @@ function componentFrom<K extends FeatureKey, P extends object>(
   return preloadableLazy(async () => ({ default: await loadFeature(key).then(resolve) }))
 }
 
-/** creation 页面注入 props：端口由装配层注入，发送门禁由路由侧注入。 */
+/** creation 页面注入 props：端口由装配层注入，发送门禁由路由侧注入，外观投影由路由侧注入。 */
 type CreationPageProps = {
   ports?: CreationPorts
   onRequireAuth?: () => boolean | Promise<boolean>
+  appearance?: PublicAppearance
 }
 
 async function loadDramaPorts() {
@@ -43,7 +45,7 @@ async function loadDramaPorts() {
 export const CreationHomePage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
   const runtime = await import('../adapters/policysettings-runtime')
   const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
-  return () => createElement(module.HomePage, { ports })
+  return (props) => createElement(module.HomePage, { ports, ...props })
 })
 export const CreationSessionPage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
   const runtime = await import('../adapters/policysettings-runtime')
@@ -154,13 +156,15 @@ export const EcommercePage = componentFrom('ecommerce', (module) => module.Ecomm
 
 // account（需要 identity / billing / affiliate 能力适配器提供真实端口）
 export const SettingsPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
-  const [identityRuntime, billingRuntime] = await Promise.all([
+  const [identityRuntime, billingRuntime, policyRuntime] = await Promise.all([
     import('../adapters/identity-runtime'),
     import('../adapters/billing-runtime'),
+    import('../adapters/policysettings-runtime'),
   ])
   const ports = createAccountCapabilityPorts(
     identityRuntime.appIdentityAdapter,
     billingRuntime.appBillingAdapter,
+    policyRuntime.appPolicySettingsAdapter,
     module.createUnavailableAccountPorts(),
   )
   return () => createElement(module.SettingsPage, { ports })
