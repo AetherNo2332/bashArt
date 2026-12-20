@@ -40,6 +40,7 @@ type CreationPageProps = {
   canvasLibrary?: CanvasLibraryPorts
   onOpenCanvas?: (canvasId: string) => void
   onBrowseCanvases?: () => void
+  greetingName?: string
 }
 
 async function loadDramaPorts() {
@@ -52,7 +53,17 @@ async function loadDramaPorts() {
 export const CreationHomePage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
   const runtime = await import('../adapters/policysettings-runtime')
   const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
-  return (props) => createElement(module.HomePage, { ports, ...props })
+  return function CreationHomePageWithSession(props) {
+    const { profile } = useIdentitySession()
+    const displayName =
+      (typeof profile?.display_name === 'string' ? profile.display_name.trim() : '') ||
+      (typeof profile?.username === 'string' ? profile.username.trim() : '')
+    return createElement(module.HomePage, {
+      ports,
+      ...props,
+      greetingName: props.greetingName ?? (displayName || undefined),
+    })
+  }
 })
 export const CreationSessionPage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
   const runtime = await import('../adapters/policysettings-runtime')
