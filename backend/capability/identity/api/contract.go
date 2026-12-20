@@ -88,6 +88,18 @@ type WorkerGrantManager interface {
 	VerifyTaskGrant(ctx context.Context, raw string, body []byte) (Claims, error)
 }
 
+// RequestFingerprint is the transport evidence identity records on the audit
+// events of one authentication request. IP is the peer address the HTTP surface
+// observed (never a caller-supplied forwarding header); UserAgent is the
+// request's User-Agent header; SessionRef names the session the event concerns
+// when one exists. In-process callers without a transport request pass the zero
+// value.
+type RequestFingerprint struct {
+	IP         string
+	UserAgent  string
+	SessionRef string
+}
+
 // Authenticator is the account workflow contract: local registration and login,
 // verification-code login, email/password changes and resets, federated login
 // (OIDC and Linux.do share one provider table), profile and avatar.
@@ -110,9 +122,11 @@ type Authenticator interface {
 	// RegisterVerifiedWithReferral is RegisterVerified plus the affiliate code
 	// the registration carried. Binding is best-effort through the injected
 	// narrow port: an unknown code or a binding failure never fails registration.
-	RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (Session, error)
+	// fingerprint is the request evidence recorded on the registration event.
+	RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string, fingerprint RequestFingerprint) (Session, error)
 	// Login checks a password. Failures are uniform (no account enumeration).
-	Login(ctx context.Context, login, password string) (Session, error)
+	// fingerprint is the request evidence recorded on the login event.
+	Login(ctx context.Context, login, password string, fingerprint RequestFingerprint) (Session, error)
 	// RequestCode sends a one-shot verification code for target/purpose.
 	RequestCode(ctx context.Context, target, channel, purpose string) (Challenge, error)
 	// RequestAccountCode sends a code bound to the signed-in account and its
@@ -121,8 +135,9 @@ type Authenticator interface {
 	// minutes) and "verify_email" (for the account's own unverified address) are
 	// accepted; the anonymous RequestCode never mints either binding.
 	RequestAccountCode(ctx context.Context, userID, sessionID, target, channel, purpose, currentPassword string) (Challenge, error)
-	// LoginWithCode redeems a code issued for purpose "login".
-	LoginWithCode(ctx context.Context, target, channel, code string) (Session, error)
+	// LoginWithCode redeems a code issued for purpose "login". fingerprint is the
+	// request evidence recorded on the login event.
+	LoginWithCode(ctx context.Context, target, channel, code string, fingerprint RequestFingerprint) (Session, error)
 	// ChangePassword rotates the password and atomically revokes every existing
 	// session of the account; it returns a fresh session for this device.
 	ChangePassword(ctx context.Context, userID, currentPassword, newPassword string) (Session, error)
@@ -151,8 +166,10 @@ type Authenticator interface {
 	// UpdateAvatar validates and normalizes the image, bumps the avatar metadata and
 	// returns the re-encoded PNG for the storage adapter.
 	UpdateAvatar(ctx context.Context, userID string, data []byte) (Profile, error)
-	// Logout revokes every session of the account.
-	Logout(ctx context.Context, userID string) error
+	// Logout revokes every session of the account. fingerprint is the request
+	// evidence recorded on the logout event; its SessionRef names the session
+	// that requested the logout.
+	Logout(ctx context.Context, userID string, fingerprint RequestFingerprint) error
 }
 
 // Principal is the resolved authorization subject. Declared in
@@ -379,11 +396,13 @@ type AuthURL struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
-// OAuthComplete finishes a federated login.
+// OAuthComplete finishes a federated login. Fingerprint is the request evidence
+// recorded on the resulting OAuth login event.
 type OAuthComplete struct {
-	Provider string
-	Code     string
-	State    string
+	Provider    string
+	Code        string
+	State       string
+	Fingerprint RequestFingerprint
 }
 
 // PublicAuthUser is the public projection of a bound federated identity. When no
@@ -465,10 +484,10 @@ type AdminUserQuery struct {
 
 // AdminUserPage is the paginated directory result.
 type AdminUserPage struct {
-	Items     []AdminUserSummary
-	Total     int
-	Page      int
-	PageSize  int
+	Items    []AdminUserSummary
+	Total    int
+	Page     int
+	PageSize int
 }
 
 // AdminUserDetail extends the list row with the provider bindings and phone.
@@ -480,23 +499,27 @@ type AdminUserDetail struct {
 
 // AdminUserCreateRequest creates a managed account.
 type AdminUserCreateRequest struct {
-	Username   string
-	Email      string
-	Phone      string
-	Password   string
-	DisplayName string
-	Role       string
-	UserGroup  string
-	IsPromoter bool
-}
-
-// AdminUserUpdateRequest mutates a managed account.
-type AdminUserUpdateRequest struct {
+	Username    string
+	Email       string
+	Phone       string
+	Password    string
 	DisplayName string
 	Role        string
-	Status      string
 	UserGroup   string
 	IsPromoter  bool
+}
+
+// AdminUserUpdateRequest mutates a managed account. Every field is optional:
+// nil leaves the stored value unchanged. DisplayName and UserGroup accept an
+// explicit empty string to clear the stored value (a cleared DisplayName stays
+// empty; reads do not substitute the username). Role and Status must be a valid
+// non-empty value when present. IsPromoter accepts true or false.
+type AdminUserUpdateRequest struct {
+	DisplayName *string
+	Role        *string
+	Status      *string
+	UserGroup   *string
+	IsPromoter  *bool
 }
 
 // BulkDisableResult reports which targets were disabled and which were skipped.
@@ -533,21 +556,21 @@ type OutboundRequest struct {
 // PNG only right after UpdateAvatar; storing the bytes is the surface adapter's job
 // (identity owns validation, normalization and the versioned metadata).
 type Profile struct {
-	UserID        string    `json:"user_id"`
-	Username      string    `json:"username"`
-	Email         string    `json:"email"`
-	EmailVerified bool      `json:"email_verified"`
-	DisplayName   string    `json:"display_name"`
-	Role          string    `json:"role"`
-	Status        string    `json:"status"`
-	AvatarMode    string    `json:"avatar_mode"`
-	AvatarPreset  string    `json:"avatar_preset"`
-	AvatarVersion int64     `json:"avatar_version"`
-	IsPromoter    bool      `json:"is_promoter"`
+	UserID        string `json:"user_id"`
+	Username      string `json:"username"`
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	DisplayName   string `json:"display_name"`
+	Role          string `json:"role"`
+	Status        string `json:"status"`
+	AvatarMode    string `json:"avatar_mode"`
+	AvatarPreset  string `json:"avatar_preset"`
+	AvatarVersion int64  `json:"avatar_version"`
+	IsPromoter    bool   `json:"is_promoter"`
 	// IdentityProvider names the bound federated provider when one exists; empty
 	// means the account has no third-party binding.
-	IdentityProvider string `json:"identity_provider,omitempty"`
-	Avatar           []byte `json:"-"`
+	IdentityProvider string    `json:"identity_provider,omitempty"`
+	Avatar           []byte    `json:"-"`
 	CreatedAt        time.Time `json:"created_at"`
 	LastLoginAt      time.Time `json:"last_login_at,omitempty"`
 }

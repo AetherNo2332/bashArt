@@ -228,13 +228,19 @@ export interface AdminUserCreateRequest {
   is_promoter: boolean
 }
 
-/** PATCH `/admin/users/:id` 请求体。 */
+/**
+ * PATCH `/admin/users/:id` 请求体。
+ *
+ * 所有字段可选：缺省（undefined）表示保持当前值，JSON 序列化时不下发；
+ * `display_name` / `user_group` 显式 `""` 表示清空；`role` / `status` 出现时
+ * 必须是合法非空值；`is_promoter` 只有显式 `true` / `false` 才更新。
+ */
 export interface AdminUserUpdateRequest {
-  display_name: string
-  role: string
-  status: string
-  user_group: string
-  is_promoter: boolean
+  display_name?: string
+  role?: string
+  status?: string
+  user_group?: string
+  is_promoter?: boolean
 }
 
 /** POST `/admin/users/bulk-disable` 回执 wire（后端 `BulkDisableResult`）。 */

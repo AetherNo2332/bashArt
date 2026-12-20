@@ -55,7 +55,7 @@ func registerControlPrincipal(t *testing.T, module *Module, username string) (ap
 func refreshControlPrincipal(t *testing.T, module *Module, username string) (api.Session, api.Principal) {
 	t.Helper()
 	ctx := context.Background()
-	session, err := module.Login(ctx, username, controlTestPassword)
+	session, err := module.Login(ctx, username, controlTestPassword, api.RequestFingerprint{})
 	if err != nil {
 		t.Fatalf("login %s: %v", username, err)
 	}

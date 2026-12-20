@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -167,8 +168,11 @@ func TestAdminUsersRoutes_ListDetailCreatePatchAndWireShape(t *testing.T) {
 	if rec.Body.Len() != 0 {
 		t.Fatalf("patch body = %q, want empty 204", rec.Body)
 	}
-	wantUpdate := api.AdminUserUpdateRequest{DisplayName: "Robert", Role: "member", Status: "active", UserGroup: "g2", IsPromoter: true}
-	if spy.lastUpdate != wantUpdate {
+	wantUpdate := api.AdminUserUpdateRequest{
+		DisplayName: stringPointer("Robert"), Role: stringPointer("member"), Status: stringPointer("active"),
+		UserGroup: stringPointer("g2"), IsPromoter: boolPointer(true),
+	}
+	if !reflect.DeepEqual(spy.lastUpdate, wantUpdate) {
 		t.Fatalf("patch request = %+v, want %+v", spy.lastUpdate, wantUpdate)
 	}
 
@@ -190,6 +194,45 @@ func TestAdminUsersRoutes_ListDetailCreatePatchAndWireShape(t *testing.T) {
 	keys = decodeObject(t, rec.Body.Bytes())
 	if string(keys["disabled"]) != `["u2"]` || string(keys["skipped"]) != `["admin-1"]` || keys["Disabled"] != nil {
 		t.Fatalf("bulk wire = %s", rec.Body)
+	}
+}
+
+func stringPointer(value string) *string { return &value }
+func boolPointer(value bool) *bool       { return &value }
+
+// TestAdminUsersPatch_OmittedFieldsStayNilAndExplicitEmptyValuesAreForwarded
+// pins the tri-state wire contract of PATCH /admin/users/:id: a field that is
+// absent from the JSON body reaches the directory as nil (unchanged), while an
+// explicit empty string / false is a real value the directory can apply.
+func TestAdminUsersPatch_OmittedFieldsStayNilAndExplicitEmptyValuesAreForwarded(t *testing.T) {
+	spy := &adminDirectorySpy{}
+	handler := newAdminTestHandler(t, spy, allowAdmin)
+
+	// Only display_name is sent: every other field stays nil, so the capability
+	// keeps the stored promoter flag and the other directory fields.
+	rec := request(t, handler, http.MethodPatch, "/admin/users/u2", `{"display_name":"Renamed"}`, "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("partial patch status = %d body=%s", rec.Code, rec.Body)
+	}
+	if spy.lastUpdate.DisplayName == nil || *spy.lastUpdate.DisplayName != "Renamed" {
+		t.Fatalf("display_name = %v, want Renamed", spy.lastUpdate.DisplayName)
+	}
+	if spy.lastUpdate.IsPromoter != nil || spy.lastUpdate.Role != nil || spy.lastUpdate.Status != nil || spy.lastUpdate.UserGroup != nil {
+		t.Fatalf("omitted fields must stay nil: %+v", spy.lastUpdate)
+	}
+
+	// Explicit empty strings and false are values, not "not provided".
+	rec = request(t, handler, http.MethodPatch, "/admin/users/u2",
+		`{"display_name":"","role":"member","status":"active","user_group":"","is_promoter":false}`, "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("explicit empty patch status = %d body=%s", rec.Code, rec.Body)
+	}
+	want := api.AdminUserUpdateRequest{
+		DisplayName: stringPointer(""), Role: stringPointer("member"), Status: stringPointer("active"),
+		UserGroup: stringPointer(""), IsPromoter: boolPointer(false),
+	}
+	if !reflect.DeepEqual(spy.lastUpdate, want) {
+		t.Fatalf("explicit patch request = %+v, want %+v", spy.lastUpdate, want)
 	}
 }
 
