@@ -29,6 +29,13 @@ func (f *fakeDirectory) ModelByCode(_ context.Context, code string) (api.Logical
 func (f *fakeDirectory) Models(context.Context, bool) ([]api.LogicalModel, error) {
 	return f.models, nil
 }
+func (f *fakeDirectory) AdminModels(context.Context) ([]api.AdminModelView, error) {
+	out := make([]api.AdminModelView, 0, len(f.models))
+	for _, m := range f.models {
+		out = append(out, api.AdminModelView{ID: m.ID, Code: m.Code, Name: m.Name, Capability: m.Capability, Enabled: m.Enabled})
+	}
+	return out, nil
+}
 func (f *fakeDirectory) Revision(_ context.Context, id string) (api.Revision, error) {
 	if revision, ok := f.revisions[id]; ok {
 		return revision, nil

@@ -24,15 +24,23 @@ const COL_MODEL: ConfigColumn = { key: 'model', labelKey: 'admin.column.model' }
 const COL_USER: ConfigColumn = { key: 'user', labelKey: 'admin.column.user' }
 const COL_KIND: ConfigColumn = { key: 'kind', labelKey: 'admin.column.kind' }
 const COL_GROUP: ConfigColumn = { key: 'group', labelKey: 'admin.column.group' }
+const COL_ROLE: ConfigColumn = { key: 'role', labelKey: 'admin.column.role' }
 const COL_RATE: ConfigColumn = { key: 'rate', labelKey: 'admin.column.rate' }
 const COL_CURRENCY: ConfigColumn = { key: 'currency', labelKey: 'admin.column.currency' }
 const COL_DEVICE: ConfigColumn = { key: 'device', labelKey: 'admin.column.device' }
 const COL_PROTOCOL: ConfigColumn = { key: 'protocol', labelKey: 'admin.column.protocol' }
+const COL_CHANNEL: ConfigColumn = { key: 'channel', labelKey: 'admin.column.channel' }
 const COL_MODEL_SCOPE: ConfigColumn = { key: 'scope', labelKey: 'admin.column.scope' }
 const COL_ORDER: ConfigColumn = { key: 'order', labelKey: 'admin.column.order' }
 const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount' }
 const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
 const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
+const COL_ID: ConfigColumn = { key: 'id', labelKey: 'admin.column.id' }
+const COL_RECIPIENT: ConfigColumn = { key: 'recipient', labelKey: 'admin.column.recipient' }
+const COL_LOCATION: ConfigColumn = { key: 'storageLocation', labelKey: 'admin.column.location' }
+const COL_DAY: ConfigColumn = { key: 'day', labelKey: 'admin.column.day' }
+const COL_CHECKED: ConfigColumn = { key: 'checked', labelKey: 'admin.column.checked' }
+const COL_MISMATCHED: ConfigColumn = { key: 'mismatched', labelKey: 'admin.column.mismatched' }
 
 // ── 表单字段定义 ────────────────────────────────────────────────────────────
 
@@ -48,32 +56,60 @@ const ECOMMERCE_AGENT_FIELDS: readonly ConfigField[] = [
   { key: 'checklist', labelKey: 'admin.field.checklist', kind: 'textarea', placeholderKey: 'admin.field.checklist.placeholder' },
 ]
 
+/**
+ * 站点外观字段，对齐后端 `site_appearance` 公开安全投影形状；主题态只归 theme-provider，
+ * 本表单不暴露任何皮肤主题选项（主题纪律：token 只在 styles.css）。
+ */
 const APPEARANCE_FIELDS: readonly ConfigField[] = [
   { key: 'brandName', labelKey: 'admin.field.brandName', kind: 'text', placeholderKey: 'admin.field.brandName.placeholder' },
+  { key: 'brandSlug', labelKey: 'admin.field.brandSlug', kind: 'text', placeholderKey: 'admin.field.brandSlug.placeholder' },
   { key: 'loginTitle', labelKey: 'admin.field.loginTitle', kind: 'text', placeholderKey: 'admin.field.loginTitle.placeholder' },
+  { key: 'loginDescription', labelKey: 'admin.field.loginDescription', kind: 'textarea', placeholderKey: 'admin.field.loginDescription.placeholder' },
   { key: 'loginVideo', labelKey: 'admin.field.loginVideo', kind: 'text', placeholderKey: 'admin.field.loginVideo.placeholder' },
-  { key: 'seo', labelKey: 'admin.field.seo', kind: 'textarea', placeholderKey: 'admin.field.seo.placeholder' },
-  { key: 'skinTheme', labelKey: 'admin.field.skinTheme', kind: 'select', options: [] },
+  { key: 'loginPoster', labelKey: 'admin.field.loginPoster', kind: 'text', placeholderKey: 'admin.field.loginPoster.placeholder' },
+  { key: 'seoTitle', labelKey: 'admin.field.seoTitle', kind: 'text', placeholderKey: 'admin.field.seoTitle.placeholder' },
+  { key: 'seoDescription', labelKey: 'admin.field.seoDescription', kind: 'textarea', placeholderKey: 'admin.field.seoDescription.placeholder' },
+  { key: 'footerCopyright', labelKey: 'admin.field.footerCopyright', kind: 'text', placeholderKey: 'admin.field.footerCopyright.placeholder' },
+  { key: 'purchaseLink', labelKey: 'admin.field.purchaseLink', kind: 'text', placeholderKey: 'admin.field.purchaseLink.placeholder' },
 ]
 
 const DRAWING_ENGINE_FIELDS: readonly ConfigField[] = [
-  { key: 'defaultModel', labelKey: 'admin.field.defaultModel', kind: 'select', options: [] },
-  { key: 'concurrency', labelKey: 'admin.field.concurrency', kind: 'number', min: 1, max: 64 },
-  { key: 'engineFlags', labelKey: 'admin.field.engineFlags', kind: 'json', placeholderKey: 'admin.field.engineFlags.placeholder' },
+  {
+    key: 'defaultEngine',
+    labelKey: 'admin.field.defaultEngine',
+    kind: 'select',
+    options: [
+      { value: 'excalidraw', labelKey: 'admin.field.engine.excalidraw' },
+      { value: 'tldraw', labelKey: 'admin.field.engine.tldraw' },
+    ],
+  },
 ]
 
 const RUNTIME_POLICY_FIELDS: readonly ConfigField[] = [
-  { key: 'maxConcurrent', labelKey: 'admin.field.maxConcurrent', kind: 'number', min: 1, max: 512 },
-  { key: 'rateLimit', labelKey: 'admin.field.rateLimit', kind: 'number', min: 0, max: 100000 },
-  { key: 'workerCount', labelKey: 'admin.field.workerCount', kind: 'number', min: 0, max: 128 },
-  { key: 'selfPolicy', labelKey: 'admin.field.selfPolicy', kind: 'switch' },
+  {
+    key: 'policy',
+    labelKey: 'admin.field.runtimePolicy',
+    kind: 'json',
+    placeholderKey: 'admin.field.runtimePolicy.placeholder',
+  },
 ]
 
 const FEATURES_FIELDS: readonly ConfigField[] = [
+  { key: 'welcomeEnabled', labelKey: 'admin.field.welcomeEnabled', kind: 'switch' },
   { key: 'shortDramaEnabled', labelKey: 'admin.field.shortDramaEnabled', kind: 'switch' },
+  { key: 'shortplayEnabled', labelKey: 'admin.field.shortplayEnabled', kind: 'switch' },
+  { key: 'taskCenterEnabled', labelKey: 'admin.field.taskCenterEnabled', kind: 'switch' },
+  { key: 'creditsEnabled', labelKey: 'admin.field.creditsEnabled', kind: 'switch' },
+  { key: 'customChannelsEnabled', labelKey: 'admin.field.customChannelsEnabled', kind: 'switch' },
   { key: 'frontendModelsEnabled', labelKey: 'admin.field.frontendModelsEnabled', kind: 'switch' },
-  { key: 'ecommerceEnabled', labelKey: 'admin.field.ecommerceEnabled', kind: 'switch' },
   { key: 'pluginCenterEnabled', labelKey: 'admin.field.pluginCenterEnabled', kind: 'switch' },
+  { key: 'systemPluginsVisibleToUsers', labelKey: 'admin.field.systemPluginsVisibleToUsers', kind: 'switch' },
+  { key: 'inspirationSourcesVisible', labelKey: 'admin.field.inspirationSourcesVisible', kind: 'switch' },
+  { key: 'timelineTranscriptionEnabled', labelKey: 'admin.field.timelineTranscriptionEnabled', kind: 'switch' },
+  { key: 'imageWorkbenchEnabled', labelKey: 'admin.field.imageWorkbenchEnabled', kind: 'switch' },
+  { key: 'videoWorkbenchEnabled', labelKey: 'admin.field.videoWorkbenchEnabled', kind: 'switch' },
+  { key: 'ecommerceEnabled', labelKey: 'admin.field.ecommerceEnabled', kind: 'switch' },
+  { key: 'ecommerceVideoEnabled', labelKey: 'admin.field.ecommerceVideoEnabled', kind: 'switch' },
 ]
 
 const AGENT_FIELDS: readonly ConfigField[] = [
@@ -85,28 +121,82 @@ const AGENT_FIELDS: readonly ConfigField[] = [
   { key: 'defaultSkills', labelKey: 'admin.field.defaultSkills', kind: 'text', placeholderKey: 'admin.field.defaultSkills.placeholder' },
 ]
 
+/**
+ * 访问设置字段，对齐 policysettings 键目录：
+ * - 标量键：`sms_email_registration` / `require_email_on_register` /
+ *   `require_verification_on_register` / `login_mode` / `agreement_title` /
+ *   `agreement_content` / `linuxdo_enabled` / `email_domain_whitelist`；
+ * - Linux.do 连接对象：`linuxdo_oauth`（嵌套字段经 `linuxdo_oauth.<field>` 声明）；
+ * - 客户端 secret 只存后端、不回显；前端表单不出现 secret 字段。
+ */
 const ACCESS_FIELDS: readonly ConfigField[] = [
-  { key: 'registrationEnabled', labelKey: 'admin.field.registrationEnabled', kind: 'switch' },
-  { key: 'linuxdoEnabled', labelKey: 'admin.field.linuxdoEnabled', kind: 'switch' },
-  { key: 'agreementText', labelKey: 'admin.field.agreementText', kind: 'textarea', placeholderKey: 'admin.field.agreementText.placeholder' },
-  { key: 'allowedDomains', labelKey: 'admin.field.allowedDomains', kind: 'text', placeholderKey: 'admin.field.allowedDomains.placeholder' },
+  { key: 'registrationEnabled', labelKey: 'admin.field.registrationEnabled', kind: 'switch', policyKey: 'sms_email_registration' },
+  { key: 'requireEmail', labelKey: 'admin.field.requireEmail', kind: 'switch', policyKey: 'require_email_on_register' },
+  { key: 'requireVerification', labelKey: 'admin.field.requireVerification', kind: 'switch', policyKey: 'require_verification_on_register' },
+  {
+    key: 'loginMode',
+    labelKey: 'admin.field.loginMode',
+    kind: 'select',
+    policyKey: 'login_mode',
+    options: [
+      { value: 'modal', labelKey: 'admin.field.loginMode.modal' },
+      { value: 'page', labelKey: 'admin.field.loginMode.page' },
+    ],
+  },
+  { key: 'agreementTitle', labelKey: 'admin.field.agreementTitle', kind: 'text', policyKey: 'agreement_title' },
+  { key: 'agreementContent', labelKey: 'admin.field.agreementContent', kind: 'textarea', policyKey: 'agreement_content' },
+  { key: 'linuxdoEnabled', labelKey: 'admin.field.linuxdoEnabled', kind: 'switch', policyKey: 'linuxdo_enabled' },
+  { key: 'linuxdoClientId', labelKey: 'admin.field.linuxdoClientId', kind: 'text', policyKey: 'linuxdo_oauth.client_id' },
+  { key: 'linuxdoAuthorizationUrl', labelKey: 'admin.field.linuxdoAuthorizationUrl', kind: 'text', policyKey: 'linuxdo_oauth.authorization_url' },
+  { key: 'linuxdoTokenUrl', labelKey: 'admin.field.linuxdoTokenUrl', kind: 'text', policyKey: 'linuxdo_oauth.token_url' },
+  { key: 'linuxdoUserInfoUrl', labelKey: 'admin.field.linuxdoUserInfoUrl', kind: 'text', policyKey: 'linuxdo_oauth.user_info_url' },
+  { key: 'linuxdoRedirectUrl', labelKey: 'admin.field.linuxdoRedirectUrl', kind: 'text', policyKey: 'linuxdo_oauth.redirect_url' },
+  { key: 'linuxdoScopes', labelKey: 'admin.field.linuxdoScopes', kind: 'text', policyKey: 'linuxdo_oauth.scopes' },
+  { key: 'linuxdoSubjectField', labelKey: 'admin.field.linuxdoSubjectField', kind: 'text', policyKey: 'linuxdo_oauth.subject_field' },
+  { key: 'linuxdoUsernameField', labelKey: 'admin.field.linuxdoUsernameField', kind: 'text', policyKey: 'linuxdo_oauth.username_field' },
+  { key: 'linuxdoDisplayNameField', labelKey: 'admin.field.linuxdoDisplayNameField', kind: 'text', policyKey: 'linuxdo_oauth.display_name_field' },
+  { key: 'linuxdoEmailField', labelKey: 'admin.field.linuxdoEmailField', kind: 'text', policyKey: 'linuxdo_oauth.email_field' },
+  { key: 'linuxdoAvatarField', labelKey: 'admin.field.linuxdoAvatarField', kind: 'text', policyKey: 'linuxdo_oauth.avatar_field' },
+  { key: 'allowedDomains', labelKey: 'admin.field.allowedDomains', kind: 'text', policyKey: 'email_domain_whitelist' },
 ]
 
 const EMAIL_FIELDS: readonly ConfigField[] = [
-  { key: 'smtpHost', labelKey: 'admin.field.smtpHost', kind: 'text', placeholderKey: 'admin.field.smtpHost.placeholder' },
-  { key: 'smtpPort', labelKey: 'admin.field.smtpPort', kind: 'number', min: 1, max: 65535 },
-  { key: 'sender', labelKey: 'admin.field.sender', kind: 'text', placeholderKey: 'admin.field.sender.placeholder' },
-  { key: 'smtpUser', labelKey: 'admin.field.smtpUser', kind: 'text', placeholderKey: 'admin.field.smtpUser.placeholder' },
-  { key: 'smtpPassword', labelKey: 'admin.field.smtpPassword', kind: 'text', placeholderKey: 'admin.field.smtpPassword.placeholder' },
+  { key: 'enabled', labelKey: 'admin.field.mailEnabled', kind: 'switch' },
+  { key: 'host', labelKey: 'admin.field.smtpHost', kind: 'text', required: true, placeholderKey: 'admin.field.smtpHost.placeholder' },
+  { key: 'port', labelKey: 'admin.field.smtpPort', kind: 'number', min: 1, max: 65535 },
+  { key: 'username', labelKey: 'admin.field.smtpUser', kind: 'text', placeholderKey: 'admin.field.smtpUser.placeholder' },
+  { key: 'password', labelKey: 'admin.field.smtpPassword', kind: 'text', placeholderKey: 'admin.field.smtpPassword.placeholder' },
+  {
+    key: 'encryption',
+    labelKey: 'admin.field.mailEncryption',
+    kind: 'select',
+    options: [
+      { value: 'none', labelKey: 'admin.mail.encryption.none' },
+      { value: 'starttls', labelKey: 'admin.mail.encryption.starttls' },
+      { value: 'tls', labelKey: 'admin.mail.encryption.tls' },
+    ],
+  },
+  { key: 'fromEmail', labelKey: 'admin.field.sender', kind: 'text', placeholderKey: 'admin.field.sender.placeholder' },
+  { key: 'fromName', labelKey: 'admin.field.mailFromName', kind: 'text', placeholderKey: 'admin.field.mailFromName.placeholder' },
 ]
 
+/**
+ * 存储设置字段，对齐后端 `storage.system` 校验形状 `{bucket, endpoint?, cdn_base_url?}`。
+ * 凭证（AccessKey / SecretKey）只走环境变量，不进后台表单；provider / region 不属于
+ * 本设置值，已移除（见 storage-s3-construction-2026-12-18 §1 / §3）。
+ */
 const STORAGE_FIELDS: readonly ConfigField[] = [
-  { key: 'provider', labelKey: 'admin.field.provider', kind: 'select', options: [] },
+  { key: 'bucket', labelKey: 'admin.field.bucket', kind: 'text', required: true, placeholderKey: 'admin.field.bucket.placeholder' },
   { key: 'endpoint', labelKey: 'admin.field.endpoint', kind: 'text', placeholderKey: 'admin.field.endpoint.placeholder' },
-  { key: 'bucket', labelKey: 'admin.field.bucket', kind: 'text', placeholderKey: 'admin.field.bucket.placeholder' },
-  { key: 'region', labelKey: 'admin.field.region', kind: 'text', placeholderKey: 'admin.field.region.placeholder' },
-  { key: 'accessKey', labelKey: 'admin.field.accessKey', kind: 'text', placeholderKey: 'admin.field.accessKey.placeholder' },
-  { key: 'secretKey', labelKey: 'admin.field.secretKey', kind: 'text', placeholderKey: 'admin.field.secretKey.placeholder' },
+  { key: 'cdnBaseUrl', labelKey: 'admin.field.cdnBaseUrl', kind: 'text', placeholderKey: 'admin.field.cdnBaseUrl.placeholder' },
+]
+
+/**
+ * 用户自带 S3 开关：`allow_user_s3` 是独立的 bool 内置键，与 `storage.system` 对象
+ * 形状分开；凭证仍只走环境变量，不在此表单录入。
+ */
+const STORAGE_ACCESS_FIELDS: readonly ConfigField[] = [
+  { key: 'allowUserS3', labelKey: 'admin.field.allowUserS3', kind: 'switch' },
 ]
 
 const ARK_FIELDS: readonly ConfigField[] = [
@@ -118,12 +208,11 @@ const ARK_FIELDS: readonly ConfigField[] = [
 
 const INTERCEPTION_FIELDS: readonly ConfigField[] = [
   { key: 'interceptEnabled', labelKey: 'admin.field.interceptEnabled', kind: 'switch' },
-  { key: 'rules', labelKey: 'admin.field.rules', kind: 'textarea', placeholderKey: 'admin.field.rules.placeholder' },
+  { key: 'rules', labelKey: 'admin.field.rules', kind: 'json', placeholderKey: 'admin.field.rules.placeholder' },
 ]
 
 const THIRD_PARTY_FIELDS: readonly ConfigField[] = [
-  { key: 'libtvEndpoint', labelKey: 'admin.field.libtvEndpoint', kind: 'text', placeholderKey: 'admin.field.libtvEndpoint.placeholder' },
-  { key: 'libtvKey', labelKey: 'admin.field.libtvKey', kind: 'text', placeholderKey: 'admin.field.libtvKey.placeholder' },
+  { key: 'enabled', labelKey: 'admin.field.libtvEnabled', kind: 'switch' },
 ]
 
 const SYSTEM_UPDATE_FIELDS: readonly ConfigField[] = [
@@ -160,10 +249,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.logs.title',
     descriptionKey: 'admin.config.logs.description',
     kind: 'logs',
-    gap: 'B-04',
-    gapLabelKey: 'admin.gap.B-04',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listAnalyticsLogs',
-    columns: [COL_TIME, COL_MODEL, COL_USER, COL_STATUS, COL_KIND],
+    columns: [COL_TIME, COL_MODEL, COL_USER, COL_CHANNEL, COL_KIND, COL_STATUS],
   },
 
   // ── A 用户 / 权限 ─────────────────────────────────────────────────────────
@@ -177,10 +266,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'listUsers',
-    columns: [COL_NAME, COL_STATUS, COL_GROUP, COL_TIME],
+    columns: [COL_NAME, COL_ROLE, COL_STATUS, COL_GROUP, COL_TIME],
     actions: [
-      { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
-      { key: 'adjust', labelKey: 'admin.action.adjustCredit', variant: 'outline', disabled: true },
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: false },
+      { key: 'disable', labelKey: 'admin.action.disable', variant: 'danger', disabled: false },
+      { key: 'bulkDisable', labelKey: 'admin.action.bulkDisable', variant: 'ghost', disabled: false },
     ],
   },
   {
@@ -215,10 +305,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.email-logs.title',
     descriptionKey: 'admin.config.email-logs.description',
     kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listEmailLogs',
-    columns: [COL_USER, COL_KIND, COL_STATUS, COL_TIME],
+    columns: [COL_RECIPIENT, COL_KIND, COL_STATUS, COL_TIME],
   },
   {
     id: 'feedbacks',
@@ -241,13 +331,18 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.channels.title',
     descriptionKey: 'admin.config.channels.description',
     kind: 'list',
-    gap: 'B-03',
-    gapLabelKey: 'admin.gap.B-03',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listChannels',
     columns: [COL_NAME, COL_PROTOCOL, COL_STATUS, COL_TIME],
+    rowActions: [
+      { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
+      { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
+      { key: 'fetchUpstream', labelKey: 'admin.action.fetchUpstream', variant: 'outline', intent: 'fetchUpstream' },
+    ],
+    // 新建 / 导出未接通，保持禁用占位；导入经上游拉取弹窗完成。
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true },
-      { key: 'import', labelKey: 'admin.action.import', variant: 'outline', disabled: true },
       { key: 'export', labelKey: 'admin.action.export', variant: 'ghost', disabled: true },
     ],
   },
@@ -258,10 +353,14 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.models.title',
     descriptionKey: 'admin.config.models.description',
     kind: 'list',
-    gap: 'B-03',
-    gapLabelKey: 'admin.gap.B-03',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listModels',
     columns: [COL_NAME, COL_MODEL_SCOPE, COL_STATUS, COL_TIME],
+    rowActions: [
+      { key: 'toggle', labelKey: 'admin.action.enable', variant: 'outline', intent: 'toggleChannelModel' },
+      { key: 'probe', labelKey: 'admin.action.probe', variant: 'ghost', intent: 'probeChannelModel' },
+    ],
     actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
   },
 
@@ -277,6 +376,52 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.B-06',
     port: 'listPayments',
     columns: [COL_ORDER, COL_USER, COL_AMOUNT, COL_STATUS, COL_TIME],
+    actions: [
+      {
+        key: 'exportOrders',
+        labelKey: 'admin.action.exportOrders',
+        variant: 'outline',
+        intent: 'exportPaymentOrders',
+      },
+      {
+        key: 'exportReconciliation',
+        labelKey: 'admin.action.exportReconciliation',
+        variant: 'outline',
+        intent: 'exportPaymentReconciliation',
+      },
+    ],
+  },
+  {
+    id: 'payment-reconciliations',
+    group: 'C',
+    route: '/admin/payment-reconciliations',
+    titleKey: 'admin.config.payment-reconciliations.title',
+    descriptionKey: 'admin.config.payment-reconciliations.description',
+    kind: 'list',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'listPaymentReconciliations',
+    columns: [COL_DAY, COL_CHECKED, COL_MISMATCHED, COL_STATUS, COL_TIME],
+    actions: [
+      {
+        key: 'exportRuns',
+        labelKey: 'admin.action.exportRuns',
+        variant: 'outline',
+        intent: 'exportPaymentRuns',
+      },
+    ],
+    detail: {
+      port: 'listPaymentReconciliationItems',
+      titleKey: 'admin.reconciliation.detail.title',
+      rowIdKey: 'id',
+      columns: [
+        COL_ORDER,
+        COL_KIND,
+        COL_ID,
+        COL_TIME,
+        { key: 'memo', labelKey: 'admin.column.memo' },
+      ],
+    },
   },
   {
     id: 'credit-operations',
@@ -304,8 +449,19 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_TIME],
     actions: [
       { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', disabled: true },
-      { key: 'disable', labelKey: 'admin.action.disable', variant: 'ghost', disabled: true },
     ],
+    detail: {
+      port: 'listRedeemCodes',
+      titleKey: 'admin.redeem.detail.title',
+      rowIdKey: 'code',
+      columns: [
+        COL_CODE,
+        COL_AMOUNT,
+        COL_STATUS,
+        { key: 'redeemedBy', labelKey: 'admin.column.redeemedBy' },
+        COL_TIME,
+      ],
+    },
   },
   {
     id: 'referral',
@@ -316,7 +472,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'list',
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
-    port: 'getReferralOverview',
+    port: 'listAffiliateCommissions',
     columns: [COL_USER, COL_KIND, COL_AMOUNT, COL_TIME],
   },
 
@@ -469,11 +625,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.appearance.title',
     descriptionKey: 'admin.config.appearance.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'site_appearance',
     fields: APPEARANCE_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'drawing-engine',
@@ -482,11 +639,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.drawing-engine.title',
     descriptionKey: 'admin.config.drawing-engine.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'drawing_engine',
     fields: DRAWING_ENGINE_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'runtime-policy',
@@ -498,8 +656,9 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'runtime_policy',
     fields: RUNTIME_POLICY_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'features',
@@ -511,8 +670,9 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'feature_availability',
     fields: FEATURES_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'agent',
@@ -534,11 +694,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.access.title',
     descriptionKey: 'admin.config.access.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
     fields: ACCESS_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'email',
@@ -547,13 +707,13 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.email.title',
     descriptionKey: 'admin.config.email.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'getPolicySetting',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'getEmailConfig',
     fields: EMAIL_FIELDS,
     actions: [
-      { key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true },
-      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', disabled: true },
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+      { key: 'test', labelKey: 'admin.action.testMail', variant: 'outline', intent: 'sendTestEmail' },
     ],
   },
   {
@@ -566,11 +726,27 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'storage.system',
     fields: STORAGE_FIELDS,
     actions: [
-      { key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true },
-      { key: 'probe', labelKey: 'admin.action.probe', variant: 'outline', disabled: true },
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+      // 连接自检走 `POST /assets/admin/storage/test`（写 → 读回 → 删，结论不持久化）。
+      { key: 'probe', labelKey: 'admin.action.probe', variant: 'outline' },
     ],
+  },
+  {
+    id: 'storage-access',
+    group: 'F',
+    route: '/admin/settings/storage-access',
+    titleKey: 'admin.config.storage-access.title',
+    descriptionKey: 'admin.config.storage-access.description',
+    kind: 'form',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
+    port: 'getPolicySetting',
+    policyKey: 'allow_user_s3',
+    fields: STORAGE_ACCESS_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'ark-private-assets',
@@ -592,11 +768,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.response-interception.title',
     descriptionKey: 'admin.config.response-interception.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'response_interception',
     fields: INTERCEPTION_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'third-party',
@@ -605,11 +782,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.third-party.title',
     descriptionKey: 'admin.config.third-party.description',
     kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
+    policyKey: 'libtv',
     fields: THIRD_PARTY_FIELDS,
-    actions: [{ key: 'probe', labelKey: 'admin.action.probe', variant: 'outline', disabled: true }],
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'system-update',
@@ -649,11 +827,23 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.announcements.title',
     descriptionKey: 'admin.config.announcements.description',
     kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
-    actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', disabled: true }],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createAnnouncement' },
+    ],
+    rowActions: [
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editAnnouncement' },
+      {
+        key: 'close',
+        labelKey: 'admin.common.close',
+        variant: 'outline',
+        intent: 'closeAnnouncement',
+        hideWhenStatus: 'closed',
+      },
+    ],
   },
   {
     id: 'banner-announcements',
@@ -662,10 +852,22 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.banner-announcements.title',
     descriptionKey: 'admin.config.banner-announcements.description',
     kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    gap: 'capability',
+    gapLabelKey: 'admin.gap.capability',
     port: 'listBannerAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createBanner' },
+    ],
+    rowActions: [
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editBanner' },
+      {
+        key: 'delete',
+        labelKey: 'admin.common.delete',
+        variant: 'danger',
+        intent: 'deleteBanner',
+      },
+    ],
   },
   {
     id: 'agent-lessons',
@@ -689,7 +891,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'listStorageResources',
-    columns: [COL_NAME, COL_KIND, COL_SIZE, COL_TIME],
+    // 列键与端口投影出的 AdminRow 键一一对应（id / user / kind / storageLocation / size / time）。
+    columns: [COL_ID, COL_USER, COL_KIND, COL_LOCATION, COL_SIZE, COL_TIME],
+    // 债务：当前列表无勾选 / 行选择机制，批量删除待选择 UI 落地后启用；端口已接
+    // `deleteStorageResources`，不在此造假删除链路。
     actions: [{ key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', disabled: true }],
   },
 ]

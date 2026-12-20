@@ -28,6 +28,7 @@ import (
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/api/contracttest"
 	policystore "bashart/backend/capability/policysettings/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -81,10 +82,11 @@ func openPGPolicy(t *testing.T) (*policystore.S, *policysettings.Module, *contra
 	if got := pgPolicyCount(t, db, `SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'system_settings' AND column_name = 'revision'`); got != 1 {
 		t.Fatalf("system_settings.revision column present = %d, want 1", got)
 	}
-	st, err := policystore.New(policystore.Deps{
-		DB:      policystore.WrapSQL(db),
-		Dialect: policystore.Postgres,
-	})
+	wrapped, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb.Open: %v", err)
+	}
+	st, err := policystore.New(policystore.Deps{DB: wrapped})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
@@ -211,11 +213,11 @@ func TestPG_Live_PolicysettingsSeedDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 5 {
-		t.Fatalf("inserted = %d, want 5", inserted)
+	if inserted != 11 {
+		t.Fatalf("inserted = %d, want 11", inserted)
 	}
-	if n := pgPolicyCount(t, db, `SELECT COUNT(*) FROM system_settings`); n != 5 {
-		t.Fatalf("system_settings rows = %d, want 5", n)
+	if n := pgPolicyCount(t, db, `SELECT COUNT(*) FROM system_settings`); n != 11 {
+		t.Fatalf("system_settings rows = %d, want 11", n)
 	}
 	if n := pgPolicyCount(t, db, `SELECT COUNT(*) FROM system_settings WHERE key = 'storage.system' OR key LIKE 'storage.setting.%'`); n != 0 {
 		t.Fatalf("storage keys seeded = %d, want 0", n)

@@ -6,7 +6,6 @@ package assembly
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/modules/canvas"
 	canvasapi "bashart/backend/modules/canvas/api"
 	canvasstore "bashart/backend/modules/canvas/store"
@@ -92,10 +92,9 @@ func (s canvasChangeSource) Watch(ctx context.Context, canvasID string) (<-chan 
 // the generic eventbus as the wake seam for changes. The authorizer requires
 // "canvas" to be among the identity scopes registered by the process shell (see
 // IdentityDeps.Scopes).
-func wireCanvas(db *sql.DB, dialect string, identityModule *identity.Module) (*canvas.Module, http.Handler, error) {
+func wireCanvas(handle *sqldb.DB, identityModule *identity.Module) (*canvas.Module, http.Handler, error) {
 	store, err := canvasstore.New(canvasstore.Deps{
-		DB:      canvasstore.WrapSQL(db),
-		Dialect: canvasstore.Dialect(dialect),
+		DB: handle,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.canvas.store", "canvas store wiring failed", err)

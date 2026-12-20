@@ -8,9 +8,12 @@
  * - 本文件只放纯类型 + 错误分类常量，不含 IO / 浏览器 API。
  *
  * 后端缺口（不在本包自造端点，见包说明与最终报告）：
- * - 公开登录配置快照（`AuthSettings`）在 identity HTTP 面无对应端点；
  * - 共享画布摘要（按 token 只读快照）无对应端点；
  * - 偏好 / 模型默认 / 提示词模板 / Agent 记忆 / 反馈无对应合同。
+ *
+ * 已接通：公开登录配置快照 `GET /identity/settings`（wire `PublicAuthSettingsWire`
+ * → 本包 DTO `PublicAuthSettings`），对应债务 FE713-03 已消除；协议文案当前由后端
+ * 下发空串，展示侧 i18n 兜底（本包只做逐字段翻译，不改文案）。
  */
 
 // ---------------------------------------------------------------------------
@@ -39,6 +42,8 @@ export interface IdentityProfile {
   avatar_mode: string
   avatar_preset: string
   avatar_version: number
+  /** 绑定的联邦提供方；未绑定为 undefined。 */
+  identity_provider?: string
   created_at: string
   /** 后端 omitempty，缺失时为 undefined。 */
   last_login_at?: string
@@ -60,6 +65,58 @@ export interface IdentityAuthURL {
   expires_at: string
 }
 
+/**
+ * 公开登录配置快照 wire（GET `/identity/settings` 200，无需会话）。
+ * 后端 `PublicAuthSettings` / `OidcProviderView`，字段名与 JSON tag 逐字段对齐。
+ */
+export interface OidcProviderView {
+  id: string
+  label: string
+}
+
+/** GET `/identity/settings` 响应体（后端 `PublicAuthSettings`，snake_case wire）。 */
+export interface PublicAuthSettingsWire {
+  available: boolean
+  first_user: boolean
+  allow_register: boolean
+  require_email_on_register: boolean
+  require_verification_on_register: boolean
+  email_recovery_enabled: boolean
+  /** 后端下发字符串数组；非法值由适配器按白名单过滤。 */
+  login_methods: string[]
+  agreement_title: string
+  agreement_content: string
+  oidc_providers: OidcProviderView[]
+  linux_do_enabled: boolean
+}
+
+/** 登录方式词汇（能力包自有，与 auth-scene 的 `LoginMethod` 同形）。 */
+export type LoginMethod = 'password' | 'sms' | 'email' | 'dual'
+
+/** OIDC 提供商展示项（能力包自有，与 auth-scene 的 `OidcProvider` 同形）。 */
+export interface OidcProvider {
+  id: string
+  label: string
+}
+
+/**
+ * 公开登录配置快照：能力包前端 DTO（camelCase）。
+ * loginMethods / oidcProviders 用可变数组便于构造与翻译；消费侧按 readonly 使用。
+ */
+export interface PublicAuthSettings {
+  available: boolean
+  firstUser: boolean
+  allowRegister: boolean
+  requireEmailOnRegister: boolean
+  requireVerificationOnRegister: boolean
+  emailRecoveryEnabled: boolean
+  loginMethods: LoginMethod[]
+  agreementTitle: string
+  agreementContent: string
+  oidcProviders: OidcProvider[]
+  linuxDoEnabled: boolean
+}
+
 // ---------------------------------------------------------------------------
 // 请求体 DTO（wire 形状，字段名与后端 handler 解码标签一致）
 // ---------------------------------------------------------------------------
@@ -72,6 +129,8 @@ export interface RegisterRequest {
   display_name: string
   email_code: string
   accepted_terms: boolean
+  /** 注册携带的推广码（小写归一后）；空串等价未填。 */
+  referral_code?: string
 }
 
 /** POST `/identity/login` 请求体。 */
@@ -96,6 +155,86 @@ export interface ChangeEmailRequest {
 /** POST `/identity/email/verify` 请求体（204）。 */
 export interface VerifyEmailRequest {
   code: string
+}
+
+// ── 管理面目录（/admin/users）──────────────────────────────────────────────
+
+/** GET `/admin/users` 列表行 wire（后端 `AdminUserSummary`）。 */
+export interface AdminUserSummaryWire {
+  user_id: string
+  username: string
+  email: string
+  display_name: string
+  role: string
+  status: string
+  user_group: string
+  is_promoter: boolean
+  email_verified: boolean
+  created_at: string
+  last_login_at?: string
+}
+
+/** 一条联邦绑定 wire（后端 `Identity`）。 */
+export interface IdentityBindingWire {
+  id: string
+  user_id: string
+  provider: string
+  subject: string
+  provider_username?: string
+  avatar_url?: string
+  created_at: string
+  updated_at: string
+}
+
+/** GET `/admin/users/:id` 详情 wire（后端 `AdminUserDetail`）。 */
+export interface AdminUserDetailWire extends AdminUserSummaryWire {
+  phone: string
+  identities: IdentityBindingWire[]
+}
+
+/** 列表筛选条件（query 参数，空字段不下发）。 */
+export interface AdminUserQuery {
+  search?: string
+  role?: string
+  status?: string
+  group?: string
+  page?: number
+  pageSize?: number
+}
+
+/** GET `/admin/users` 分页 wire（后端 `AdminUserPage`）。 */
+export interface AdminUserPageWire {
+  items: AdminUserSummaryWire[]
+  total: number
+  page: number
+  page_size: number
+}
+
+/** POST `/admin/users` 请求体。 */
+export interface AdminUserCreateRequest {
+  username: string
+  email: string
+  phone: string
+  password: string
+  display_name: string
+  role: string
+  user_group: string
+  is_promoter: boolean
+}
+
+/** PATCH `/admin/users/:id` 请求体。 */
+export interface AdminUserUpdateRequest {
+  display_name: string
+  role: string
+  status: string
+  user_group: string
+  is_promoter: boolean
+}
+
+/** POST `/admin/users/bulk-disable` 回执 wire（后端 `BulkDisableResult`）。 */
+export interface BulkDisableResultWire {
+  disabled: string[]
+  skipped: string[]
 }
 
 /** POST `/identity/reset` 请求体（找回密码，204）。 */

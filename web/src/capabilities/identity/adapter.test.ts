@@ -30,6 +30,23 @@ function makeAdapter(fetchImpl: FetchLike, baseUrl = ''): IdentityAdapter {
 
 const SESSION = { user_id: 'u1', session_id: 's1', expires_at: '2026-12-17T00:00:00Z' }
 
+const PUBLIC_SETTINGS_WIRE = {
+  available: true,
+  first_user: true,
+  allow_register: true,
+  require_email_on_register: false,
+  require_verification_on_register: true,
+  email_recovery_enabled: true,
+  login_methods: ['password', 'email', 'sms', 'dual'],
+  agreement_title: '协议标题',
+  agreement_content: '协议正文',
+  oidc_providers: [
+    { id: 'linuxdo', label: 'LinuxDO' },
+    { id: 'github', label: 'GitHub' },
+  ],
+  linux_do_enabled: true,
+}
+
 describe('capabilities/identity adapter', () => {
   test('login 以 POST /identity/login 提交凭证，credentials include，解析会话回执', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, SESSION))
@@ -210,5 +227,81 @@ describe('capabilities/identity adapter', () => {
       '/identity/email/verify',
       '/identity/reset',
     ])
+  })
+
+  test('getPublicSettings 以 GET /identity/settings 读取并翻译 snake_case 全字段', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, PUBLIC_SETTINGS_WIRE))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    expect(await adapter.getPublicSettings()).toEqual({
+      available: true,
+      firstUser: true,
+      allowRegister: true,
+      requireEmailOnRegister: false,
+      requireVerificationOnRegister: true,
+      emailRecoveryEnabled: true,
+      loginMethods: ['password', 'email', 'sms', 'dual'],
+      agreementTitle: '协议标题',
+      agreementContent: '协议正文',
+      oidcProviders: [
+        { id: 'linuxdo', label: 'LinuxDO' },
+        { id: 'github', label: 'GitHub' },
+      ],
+      linuxDoEnabled: true,
+    })
+    expect(calls[0]?.input).toBe('/api/identity/settings')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('getPublicSettings 过滤非法 login_methods，空集 / 缺失兜底 password', async () => {
+    const mixed = fakeFetch(() =>
+      jsonResponse(200, { ...PUBLIC_SETTINGS_WIRE, login_methods: ['password', 'wechat', 42, '', 'sms', null] }),
+    )
+    expect((await makeAdapter(mixed.fetchImpl).getPublicSettings()).loginMethods).toEqual([
+      'password',
+      'sms',
+    ])
+
+    const allInvalid = fakeFetch(() =>
+      jsonResponse(200, { ...PUBLIC_SETTINGS_WIRE, login_methods: ['unknown'] }),
+    )
+    expect((await makeAdapter(allInvalid.fetchImpl).getPublicSettings()).loginMethods).toEqual(['password'])
+
+    const missing = fakeFetch(() =>
+      jsonResponse(200, { ...PUBLIC_SETTINGS_WIRE, login_methods: undefined }),
+    )
+    expect((await makeAdapter(missing.fetchImpl).getPublicSettings()).loginMethods).toEqual(['password'])
+  })
+
+  test('getPublicSettings 网络失败 / abort / HTTP 503 分类为 network / aborted / unavailable', async () => {
+    const network = fakeFetch(() => {
+      throw new Error('offline')
+    })
+    await expect(makeAdapter(network.fetchImpl).getPublicSettings()).rejects.toMatchObject({
+      kind: 'network',
+      status: 0,
+      code: '',
+    } satisfies Partial<IdentityError>)
+
+    const aborted = fakeFetch(() => {
+      const error = new Error('cancelled')
+      error.name = 'AbortError'
+      throw error
+    })
+    await expect(makeAdapter(aborted.fetchImpl).getPublicSettings()).rejects.toMatchObject({
+      kind: 'aborted',
+      status: 0,
+      code: '',
+    } satisfies Partial<IdentityError>)
+
+    const http = fakeFetch(() =>
+      jsonResponse(503, { code: 'identity.unavailable', message: 'down' }),
+    )
+    await expect(makeAdapter(http.fetchImpl).getPublicSettings()).rejects.toMatchObject({
+      kind: 'unavailable',
+      status: 503,
+      code: 'identity.unavailable',
+    } satisfies Partial<IdentityError>)
   })
 })

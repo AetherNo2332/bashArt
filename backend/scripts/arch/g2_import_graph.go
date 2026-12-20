@@ -58,10 +58,16 @@ func edgeViolation(p *Project, importerRel, importPath string) string {
 	if !inModule {
 		if importerClass == ClassFoundation {
 			lower := strings.ToLower(importPath)
-			for _, bad := range []string{"gorm.io", "go-redis", "redis", "database/sql"} {
+			for _, bad := range []string{"gorm.io", "go-redis", "redis"} {
 				if strings.Contains(lower, bad) {
 					return fmtStr(detailFoundationPure, importPath)
 				}
+			}
+			// database/sql is whitelisted for foundation/sqldb only: it is the
+			// standard-library execution face that implements the tx.DB/tx.Tx
+			// ports. Every other foundation package stays driver-free.
+			if strings.Contains(lower, "database/sql") && importerRel != "foundation/sqldb" {
+				return fmtStr(detailFoundationPure, importPath)
 			}
 		}
 		return ""

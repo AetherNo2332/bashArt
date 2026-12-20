@@ -4,8 +4,8 @@ import type { InputHTMLAttributes, Ref } from 'react'
 import { cn } from './cn'
 
 /**
- * 数字输入：老项目 InputNumber 的外观与 Input 同族（透明前景叠加、border transparent、
- * radius 8、字号 13、focus 无阴影无光圈），右侧补一对原生步进按钮。
+ * 数字输入：老项目 InputNumber 的外观与 Input 同族（单层 1px 细线 + 内高光、
+ * radius 8、字号 13），右侧补一对原生步进按钮；外壳承担全部边界，内部输入透明无边。
  * 只做输入与步进，不接任何业务状态/服务。
  */
 export interface InputNumberProps
@@ -17,6 +17,8 @@ export interface InputNumberProps
   max?: number
   step?: number
   precision?: number
+  increaseLabel?: string
+  decreaseLabel?: string
   /** React 19 ref 作为普通 prop。 */
   ref?: Ref<HTMLInputElement>
 }
@@ -32,6 +34,8 @@ export function InputNumber({
   disabled,
   className,
   ref,
+  increaseLabel,
+  decreaseLabel,
   ...rest
 }: InputNumberProps) {
   const [inner, setInner] = useState<number | null>(defaultValue ?? null)
@@ -54,11 +58,11 @@ export function InputNumber({
 
   return (
     <div
+      data-disabled={disabled ? 'true' : undefined}
       className={cn(
-        'relative inline-flex h-9 w-full items-center rounded-md border border-transparent bg-control-surface',
-        'transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
-        'hover:bg-control-surface-hover focus-within:bg-control-surface-active',
-        'disabled:bg-control-surface-disabled disabled:text-muted',
+        'relative inline-flex h-control w-full items-center rounded-md bc-field border bg-control-surface',
+        !disabled && 'hover:bg-control-surface-hover focus-within:bg-control-surface-active',
+        disabled && 'bg-control-surface-disabled text-muted',
         className,
       )}
     >
@@ -82,7 +86,7 @@ export function InputNumber({
           if (!Number.isNaN(parsed)) commit(clamp(parsed))
         }}
         className={cn(
-          'h-full w-full min-w-0 bg-transparent pl-3 pr-9 text-ui text-fg outline-none!',
+          'h-full w-full min-w-0 border-0 bg-transparent pl-3 pr-9 text-ui text-fg outline-none!',
           'placeholder:text-faint disabled:cursor-not-allowed disabled:text-muted',
         )}
       />
@@ -91,7 +95,7 @@ export function InputNumber({
           type="button"
           tabIndex={-1}
           disabled={disabled}
-          aria-label="increase"
+          aria-label={increaseLabel}
           onClick={() => stepBy(1)}
           className="flex h-1/2 items-center justify-center text-faint hover:bg-line-subtle hover:text-fg disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-faint"
         >
@@ -101,7 +105,7 @@ export function InputNumber({
           type="button"
           tabIndex={-1}
           disabled={disabled}
-          aria-label="decrease"
+          aria-label={decreaseLabel}
           onClick={() => stepBy(-1)}
           className="flex h-1/2 items-center justify-center text-faint hover:bg-line-subtle hover:text-fg disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-faint"
         >

@@ -1,7 +1,8 @@
 import { createBrowserRouter } from 'react-router-dom'
 import { AppShell } from './layout/app-shell'
 import { NotFound, RouteError } from './pages/errors'
-import { ReferralRoute, SettingsRoute } from './routes/account-route'
+import { ReferralRoute } from './routes/affiliate-route'
+import { SettingsRoute } from './routes/account-route'
 import { AdminRoute } from './routes/admin-route'
 import { AssetsRoute, EagleSourceRoute } from './routes/assets-route'
 import {
@@ -23,6 +24,8 @@ import {
   DramaWorkspaceRoute,
 } from './routes/drama-route'
 import { EcommerceRoute } from './routes/ecommerce-route'
+import { RequireAuth, RequireRole } from './routes/route-guards'
+import { ADMIN_ROLE } from './providers/identity-session'
 import {
   ShortplayDetailRoute,
   ShortplayListRoute,
@@ -36,13 +39,17 @@ import { ImageWorkbenchRoute, VideoWorkbenchRoute } from './routes/workbench-rou
  * 路由集中在 app/：页面不自建路由守卫。
  *
  * 每域路由文件只经 `@/features/<域>`（auth-scene 经 `@/app/auth-scene`）门面懒加载，
- * 页面数据/端口由 `app/` 装配层注入；独立场景路由（auth-scene / welcome / share）
- * 不套工作区外壳。
+ * 页面数据/端口由 `app/` 装配层注入；工作区外壳由 `RequireAuth` 统一门禁，
+ * 独立场景路由（auth-scene / welcome / share）不套工作区外壳与守卫。
  */
 export const router = createBrowserRouter([
   {
     path: '/',
-    element: <AppShell />,
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
     errorElement: <RouteError />,
     children: [
       { index: true, element: <CreationHomeRoute />, handle: { feature: 'creation' } },
@@ -58,7 +65,7 @@ export const router = createBrowserRouter([
       { path: 'skills/:skillId/edit', element: <SkillIdeRoute />, handle: { feature: 'skills' } },
       { path: 'plugins', element: <PluginsRoute />, handle: { feature: 'skills' } },
       { path: 'settings', element: <SettingsRoute />, handle: { feature: 'account' } },
-      { path: 'referral', element: <ReferralRoute />, handle: { feature: 'account' } },
+      { path: 'referral', element: <ReferralRoute />, handle: { feature: 'affiliate' } },
       { path: 'projects', element: <DramaListRoute />, handle: { feature: 'drama' } },
       { path: 'projects/new', element: <DramaNewRoute />, handle: { feature: 'drama' } },
       { path: 'projects/:projectId', element: <DramaWorkspaceRoute />, handle: { feature: 'drama' } },
@@ -67,7 +74,15 @@ export const router = createBrowserRouter([
       { path: 'shortplays/new', element: <ShortplayNewRoute />, handle: { feature: 'shortplay' } },
       { path: 'shortplays/:projectId', element: <ShortplayDetailRoute />, handle: { feature: 'shortplay' } },
       { path: 'ecommerce', element: <EcommerceRoute />, handle: { feature: 'ecommerce' } },
-      { path: 'admin/*', element: <AdminRoute />, handle: { feature: 'admin' } },
+      {
+        path: 'admin/*',
+        element: (
+          <RequireRole role={ADMIN_ROLE}>
+            <AdminRoute />
+          </RequireRole>
+        ),
+        handle: { feature: 'admin' },
+      },
       { path: '*', element: <NotFound /> },
     ],
   },

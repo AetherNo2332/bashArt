@@ -16,7 +16,6 @@ interface ComposePanelProps {
   setModel: (id: string | null) => void
   toggleChapter: (chapterId: string) => void
   onSubmit: () => void
-  onSaveDraft: () => void
 }
 
 /** 新建项目三栏编排：原文与选章 / 素材与分集 / 制作配置 + 报价预估 + 审阅选择。 */
@@ -31,7 +30,6 @@ export function ComposePanel({
   setDraft,
   setModel,
   onSubmit,
-  onSaveDraft,
 }: ComposePanelProps) {
   return (
     <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto xl:grid-cols-[280px_minmax(0,1fr)_300px]">
@@ -48,7 +46,6 @@ export function ComposePanel({
         setDraft={setDraft}
         setModel={setModel}
         onSubmit={onSubmit}
-        onSaveDraft={onSaveDraft}
       />
     </div>
   )

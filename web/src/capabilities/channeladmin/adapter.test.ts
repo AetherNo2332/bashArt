@@ -1,0 +1,155 @@
+import { describe, expect, test } from 'bun:test'
+import type { FetchLike } from '@/foundation/http'
+import { createChannelAdminAdapter } from './adapter'
+import type { AdminChannelDTO, AdminChannelModelDTO } from './contracts'
+
+interface Call {
+  input: string
+  init: RequestInit
+}
+
+function fakeFetch(handler: (input: string, init: RequestInit) => Response) {
+  const calls: Call[] = []
+  const fetchImpl = (async (input: string, init: RequestInit) => {
+    calls.push({ input, init })
+    return handler(input, init)
+  }) as unknown as FetchLike
+  return { fetchImpl, calls }
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+describe('capabilities/channeladmin adapter', () => {
+  test('listChannels 读取渠道行并保留 wire 字段', async () => {
+    const channel: AdminChannelDTO = {
+      id: 'c1',
+      scope: 'system',
+      enabled: true,
+      name: 'Primary',
+      sort_order: 0,
+      base_url: 'https://api.example.com',
+      api_format: 'acme',
+      concurrency_limit: 4,
+      created_at: '2026-12-14T12:00:00Z',
+      updated_at: '2026-12-14T12:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [channel]))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.listChannels()
+    expect(got).toEqual([channel])
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/channels?include_disabled=true')
+  })
+
+  test('listChannelModels 与 listChannelHealth 走各自只读端点', async () => {
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.includes('/snapshot')) return jsonResponse(200, [])
+      return jsonResponse(200, [])
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    await adapter.listChannelModels()
+    await adapter.listChannelHealth()
+
+    expect(calls.map((call) => call.input)).toEqual([
+      '/admin/channel-models/snapshot?include_disabled=true',
+      '/admin/channel-health',
+    ])
+  })
+
+  test('toggle 投递启停状态并回写渠道模型 DTO', async () => {
+    const model: AdminChannelModelDTO = {
+      channel_id: 'c1',
+      channel_name: 'Primary',
+      channel_enabled: true,
+      channel_model_id: 'm1',
+      model_key: 'model-key',
+      display_name: 'Model 1',
+      capability: 'chat',
+      protocol: 'openai',
+      enabled: false,
+      sort_order: 0,
+      updated_at: '2026-12-19T00:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, model))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.toggleChannelModel('m1', false)
+
+    expect(got).toEqual(model)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/admin/channel-models/m1/toggle')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ enabled: false })
+  })
+
+  test('reorder 渠道与渠道模型分别投递排序 id 集合', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { status: 'reordered' }))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    await adapter.reorderChannels(['c2', 'c1'])
+    await adapter.reorderChannelModels('c1', ['m2', 'm1'])
+
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.input).toBe('/admin/channels/reorder')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ ids: ['c2', 'c1'] })
+    expect(calls[1]?.init.method).toBe('PUT')
+    expect(calls[1]?.input).toBe('/admin/channel-models/reorder')
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ channel_id: 'c1', ids: ['m2', 'm1'] })
+  })
+
+  test('上游拉取 / 导入 / 探测走各自端点并保留 wire 形状', async () => {
+    const candidate = { model_key: 'k1', display_name: 'Candidate 1', capability: 'chat', protocol: 'openai' }
+    const probe = { ok: true, detail: 'reachable', probed_at: '2026-12-19T00:00:00Z' }
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.endsWith('/upstream-fetch')) return jsonResponse(200, [candidate])
+      if (input.endsWith('/upstream-import')) return jsonResponse(200, [])
+      return jsonResponse(200, probe)
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const fetched = await adapter.fetchUpstreamModels('c1')
+    const imported = await adapter.importUpstreamModels('c1', [candidate])
+    const probed = await adapter.probeChannelModel('m1')
+
+    expect(fetched).toEqual([candidate])
+    expect(imported).toEqual([])
+    expect(probed).toEqual(probe)
+    expect(calls[0]?.input).toBe('/admin/channels/c1/upstream-fetch')
+    expect(calls[1]?.input).toBe('/admin/channels/c1/upstream-import')
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ candidates: [candidate] })
+    expect(calls[2]?.input).toBe('/admin/channel-models/m1/probe')
+  })
+
+  test('失败按后端状态 / code 分类：503 归 unavailable，409 归 conflict，网络失败归 network', async () => {
+    let requestIndex = 0
+    const { fetchImpl } = fakeFetch(() => {
+      requestIndex += 1
+      if (requestIndex === 1) {
+        return jsonResponse(503, { code: 'channeladmin.error', message: 'outbound unavailable' })
+      }
+      if (requestIndex === 2) {
+        return jsonResponse(409, { code: 'channeladmin.conflict', message: 'stale order' })
+      }
+      throw new TypeError('network down')
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const unavailable = await adapter.fetchUpstreamModels('c1').catch((err) => err)
+    expect(unavailable.kind).toBe('unavailable')
+    expect(unavailable.status).toBe(503)
+
+    const conflict = await adapter.reorderChannels(['c1']).catch((err) => err)
+    expect(conflict.kind).toBe('conflict')
+    expect(conflict.status).toBe(409)
+
+    const network = await adapter.probeChannelModel('m1').catch((err) => err)
+    expect(network.kind).toBe('network')
+  })
+})

@@ -1,5 +1,17 @@
-import type { AdminPorts } from '../model/ports'
-import type { AdminListPage, AdminRow, AnalyticsOverview } from '../model/types'
+import type {
+  AdminActionResult,
+  AdminDeleteSummary,
+  AdminPorts,
+  AdminWriteResult,
+} from '../model/ports'
+import type {
+  AdminListPage,
+  AdminRow,
+  AdminStorageProbe,
+  AdminStorageResourceStats,
+  AnalyticsLogStats,
+  AnalyticsOverview,
+} from '../model/types'
 
 /**
  * 未接入回退端口：后端合同未对齐的能力一律返回明确的空 / 不可用结果。
@@ -11,11 +23,24 @@ import type { AdminListPage, AdminRow, AnalyticsOverview } from '../model/types'
 
 const EMPTY_PAGE: AdminListPage<AdminRow> = { rows: [], total: 0, page: 1 }
 
+const EMPTY_DELETE_SUMMARY: AdminDeleteSummary = { deleted: [], failed: [], referenced: [] }
+
+/** 未接入写路径：明确分类为 unavailable，不造假成功回执。 */
+const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', message: '' }
+
+/** 未接入动作结果：明确分类为 unavailable，不造假成功回执。 */
+const UNAVAILABLE_ACTION: AdminActionResult = { ok: false, kind: 'unavailable', message: '' }
+
+const EMPTY_BULK_DISABLE = { disabled: [], skipped: [] }
+
 const UNAVAILABLE_OVERVIEW: AnalyticsOverview = {
   quality: null,
   queueSize: null,
   cost: null,
 }
+
+const NULL_PROBE: Promise<AdminStorageProbe | null> = Promise.resolve(null)
+const NULL_STATS: Promise<AdminStorageResourceStats | null> = Promise.resolve(null)
 
 let instance: AdminPorts | null = null
 
@@ -24,9 +49,15 @@ export function createUnavailableAdminPorts(): AdminPorts {
 
   const emptyPage = async () => EMPTY_PAGE
   const nullRow = async () => null
+  const nullBlob = async () => null
 
   instance = {
     listUsers: emptyPage,
+    getUserDetail: async () => null,
+    createUser: async () => UNAVAILABLE_ACTION,
+    updateUser: async () => UNAVAILABLE_ACTION,
+    disableUser: async () => UNAVAILABLE_ACTION,
+    bulkDisableUsers: async () => EMPTY_BULK_DISABLE,
     listUserGroups: emptyPage,
     listLoginLogs: emptyPage,
     listEmailLogs: emptyPage,
@@ -34,11 +65,27 @@ export function createUnavailableAdminPorts(): AdminPorts {
 
     listChannels: emptyPage,
     listModels: emptyPage,
+    toggleChannelModel: async () => UNAVAILABLE_WRITE,
+    reorderChannels: async () => UNAVAILABLE_WRITE,
+    reorderChannelModels: async () => UNAVAILABLE_WRITE,
+    fetchUpstreamModels: nullRow,
+    importUpstreamModels: async () => UNAVAILABLE_WRITE,
+    probeChannelModel: nullRow,
 
     listPayments: emptyPage,
     listCreditOperations: emptyPage,
     listRedemptionCodes: emptyPage,
-    getReferralOverview: nullRow,
+listAffiliateCommissions: emptyPage,
+    listPaymentReconciliations: emptyPage,
+    listPaymentReconciliationItems: emptyPage,
+    listRedeemCodes: emptyPage,
+    listBillingOrders: emptyPage,
+    exportPaymentReconciliationCsv: nullBlob,
+    exportPaymentOrdersCsv: nullBlob,
+    exportPaymentRunsCsv: nullBlob,
+    exportPaymentItemsCsv: nullBlob,
+    disableRedemptionBatch: async () => UNAVAILABLE_WRITE,
+    disableRedemptionCode: async () => UNAVAILABLE_WRITE,
 
     listPlugins: emptyPage,
     listWorkbenchTools: emptyPage,
@@ -53,14 +100,31 @@ export function createUnavailableAdminPorts(): AdminPorts {
     listEcommerceCategories: emptyPage,
 
     getPolicySetting: nullRow,
+    savePolicySetting: async () => UNAVAILABLE_WRITE,
+    getEmailConfig: nullRow,
+    saveEmailConfig: async () => UNAVAILABLE_WRITE,
+    sendTestEmail: async () => UNAVAILABLE_WRITE,
     listStorageResources: emptyPage,
+    deleteStorageResources: async () => EMPTY_DELETE_SUMMARY,
+    testStorageConnection: () => NULL_PROBE,
+    storageStats: () => NULL_STATS,
+    readStorageResourceFile: nullBlob,
 
     listAnnouncements: emptyPage,
     listBannerAnnouncements: emptyPage,
+    createAnnouncement: async () => UNAVAILABLE_WRITE,
+    updateAnnouncement: async () => UNAVAILABLE_WRITE,
+    closeAnnouncement: async () => UNAVAILABLE_WRITE,
+    createBanner: async () => UNAVAILABLE_WRITE,
+    updateBanner: async () => UNAVAILABLE_WRITE,
+    deleteBanner: async () => UNAVAILABLE_WRITE,
     listAgentLessons: emptyPage,
 
     getAnalyticsOverview: async () => UNAVAILABLE_OVERVIEW,
     listAnalyticsLogs: emptyPage,
+    getCallLogDetail: nullRow,
+    getCallLogStats: async (): Promise<AnalyticsLogStats | null> => null,
+    exportCallLogsCsv: nullBlob,
   }
   return instance
 }

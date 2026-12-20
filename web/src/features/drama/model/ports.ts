@@ -1,4 +1,10 @@
 import type {
+  Settings,
+  Context,
+  Selection,
+  Scope,
+  Summary,
+  StageKey,
   CastItem,
   DramaCanvasFocus,
   DramaDraft,
@@ -21,9 +27,15 @@ import type {
 /** 写操作失败分类。`unavailable` = 该端口轴未接入；其余为业务失败。 */
 export type DramaFailureReason =
   | 'unavailable'
+  | 'unauthenticated'
+  | 'denied'
+  | 'featureDisabled'
   | 'validation'
   | 'conflict'
   | 'notFound'
+  | 'insufficientBalance'
+  | 'deferred'
+  | 'tooLarge'
   | 'unknown'
 
 /** 写操作失败结果（判别联合的失败分支）。 */
@@ -32,30 +44,21 @@ export interface DramaWriteFailure {
   reason: DramaFailureReason
   /** 调试用补充信息；不直接面向用户，用户文案归 messages。 */
   detail?: string
+  projectId?: string
 }
 
 /** 项目命令写结果：成功带新项目 ID；失败按 reason 分类。 */
 export type CreateProjectResult = { ok: true; projectId: string } | DramaWriteFailure
-/** 存草稿结果。 */
-export type SaveDraftResult = { ok: true } | DramaWriteFailure
-/** 删除项目结果。 */
-export type DeleteProjectResult = { ok: true } | DramaWriteFailure
-/** 重命名剧集结果。 */
-export type RenameEpisodeResult = { ok: true } | DramaWriteFailure
-/** 插入剧集结果。 */
-export type AddEpisodeResult = { ok: true } | DramaWriteFailure
-/** 删除剧集结果。 */
-export type DeleteEpisodeResult = { ok: true } | DramaWriteFailure
 
 /** 项目读模型轴：列表 / 详情。 */
 export interface DramaProjectReadPort {
-  listProjects(): Promise<DramaProject[]>
-  getProject(projectId: string): Promise<DramaProject | null>
+  listProjects(signal?: AbortSignal): Promise<DramaProject[]>
+  getProject(projectId: string, signal?: AbortSignal): Promise<DramaProject | null>
 }
 
 /** 剧集读模型轴。 */
 export interface DramaEpisodeReadPort {
-  listEpisodes(projectId: string): Promise<DramaEpisode[]>
+  listEpisodes(projectId: string, signal?: AbortSignal): Promise<DramaEpisode[]>
 }
 
 /** 设定读模型轴（角色 / 道具 / 场景 / 造型 / 音色）。 */
@@ -83,32 +86,50 @@ export interface DramaQuotePort {
   estimateQuote(draft: DramaDraft): Promise<DramaQuote>
 }
 
-/** 项目命令写轴：创建 / 存草稿 / 删除。 */
+/** 项目命令写轴：创建工作。 */
 export interface DramaProjectCommandPort {
-  createProject(draft: DramaDraft): Promise<CreateProjectResult>
-  saveDraft(draft: DramaDraft): Promise<SaveDraftResult>
-  deleteProject(projectId: string): Promise<DeleteProjectResult>
-}
-
-/** 剧集命令写轴：重命名 / 插入 / 删除。 */
-export interface DramaEpisodeCommandPort {
-  renameEpisode(projectId: string, episodeId: string, title: string): Promise<RenameEpisodeResult>
-  addEpisode(projectId: string, afterEpisodeId: string | null): Promise<AddEpisodeResult>
-  deleteEpisode(projectId: string, episodeId: string): Promise<DeleteEpisodeResult>
+  createProject(draft: DramaDraft, signal?: AbortSignal): Promise<CreateProjectResult>
 }
 
 /**
  * 制作台页面装配端口集：各读轴 / 命令轴按可选注入，缺省某轴即不可用。
  * 这是页面 DI 形状，不是新的能力轴；单轴接口仍归上面各自声明。
  */
+export interface WorkCommand {
+  start(id: string, signal?: AbortSignal): Promise<void>
+  pause(id: string, signal?: AbortSignal): Promise<void>
+  resume(id: string, signal?: AbortSignal): Promise<void>
+  update(id: string, revision: number, settings: Settings, signal?: AbortSignal): Promise<void>
+}
+export interface EpisodeFlow {
+  context(id: string, e: string, s: AbortSignal): Promise<Context>
+  advance(id: string, e: string, stage: StageKey, s?: AbortSignal): Promise<void>
+  confirm(id: string, e: string, scope: Scope, s?: AbortSignal): Promise<void>
+  split(id: string, per: number, s?: AbortSignal): Promise<void>
+  create(id: string, rows: Selection[], s?: AbortSignal): Promise<void>
+  import(
+    id: string,
+    revision: number,
+    content: string,
+    title: string,
+    s?: AbortSignal,
+  ): Promise<void>
+}
+export type Dispatch = Record<
+  'dispatch' | 'reconcile' | 'advance',
+  (id: string, s?: AbortSignal) => Promise<Summary>
+>
 export interface DramaWorkspacePorts {
+  userScope?: string
+  workCommand?: WorkCommand
+  episodeFlow?: EpisodeFlow
+  dispatch?: Dispatch
   projectRead?: DramaProjectReadPort
   episodeRead?: DramaEpisodeReadPort
   castRead?: DramaCastReadPort
   inboxRead?: DramaInboxReadPort
   queueRead?: DramaQueueReadPort
   modelCatalog?: DramaModelCatalogPort
-  episodeCommand?: DramaEpisodeCommandPort
 }
 
 /**

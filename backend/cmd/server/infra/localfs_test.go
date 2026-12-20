@@ -2,6 +2,8 @@ package infra
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -172,5 +174,32 @@ func TestNewLocalStore_RejectsBadRoot(t *testing.T) {
 	}
 	if _, err := NewLocalStore(file, 0); err == nil {
 		t.Fatal("file path accepted as root")
+	}
+}
+
+// TestLocalStore_VerifyRoundTrip proves the self-check writes a probe, reads it
+// back byte-for-byte, drops the probe object and reports the sample digest.
+func TestLocalStore_VerifyRoundTrip(t *testing.T) {
+	store := newLocal(t, 0)
+	ctx := context.Background()
+	sample := []byte("local self-check probe")
+	digest := sha256.Sum256(sample)
+	wantDigest := hex.EncodeToString(digest[:])
+
+	ok, gotDigest, gotBytes, err := store.Verify(ctx, "probe/round-trip", sample)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !ok {
+		t.Fatal("Verify reported a read-back mismatch")
+	}
+	if gotDigest != wantDigest {
+		t.Fatalf("digest = %q, want %q", gotDigest, wantDigest)
+	}
+	if gotBytes != int64(len(sample)) {
+		t.Fatalf("bytes = %d, want %d", gotBytes, len(sample))
+	}
+	if _, err := store.Read(ctx, "probe/round-trip"); err == nil {
+		t.Fatal("probe object was not removed after Verify")
 	}
 }

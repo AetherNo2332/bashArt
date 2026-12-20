@@ -12,7 +12,9 @@ auth_sessions identity
 user_identities identity
 oauth_states identity
 verification_codes identity
-email_logs identity
+
+email_logs mail
+mail_config mail
 
 resources assets
 resource_deletion_jobs assets
@@ -32,16 +34,15 @@ credit_ledger_entries billing
 billing_orders billing
 redeem_batches billing
 redeem_codes billing
-model_pricings billing
-topup_products billing
-payment_provider_configs billing
-payment_orders billing
-payment_notifications billing
-payment_reconciliation_runs billing
-payment_reconciliation_items billing
-referral_profiles billing
-referral_bindings billing
-referral_commissions billing
+affiliate_profiles affiliate
+affiliate_bindings affiliate
+affiliate_commissions affiliate
+
+topup_products payment
+payment_orders payment
+payment_notifications payment
+payment_reconciliation_runs payment
+payment_reconciliation_items payment
 
 canvas_canvases canvas
 canvas_nodes canvas
@@ -102,3 +103,7 @@ drama_packages drama
 drama_export_artifacts drama
 
 agent_platform_operations agentgateway
+
+announcements announcements
+user_announcement_reads announcements
+banner_announcements announcements

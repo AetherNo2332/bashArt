@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/workbench/api"
 
@@ -27,7 +28,11 @@ func newWorkbenchStore(t *testing.T) (*S, time.Time) {
 	}
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	seq := 0
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite, Now: func() time.Time { return now },
+	d, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(Deps{DB: d, Now: func() time.Time { return now },
 		NewID: func() (string, error) { seq++; return "id-" + string(rune('a'+seq)), nil }})
 	if err != nil {
 		t.Fatal(err)

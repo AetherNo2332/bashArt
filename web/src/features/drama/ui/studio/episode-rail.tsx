@@ -1,8 +1,9 @@
-import { Plus, ListPlus, Trash2 } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { useT } from '@/i18n/react'
-import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import { Input } from '@/shared/ui/input'
+import { stageKeys as stageLabelKeys } from '../../model/labels'
+import { episodeActiveStage } from '../../model/rules'
 import type { DramaEpisode } from '../../model/types'
 import { StagePips } from './stage-pips'
 
@@ -12,81 +13,70 @@ interface EpisodeRailProps {
   search: string
   onSearch: (query: string) => void
   onSelect: (id: string) => void
-  onAdd: () => void
-  onInsert: () => void
-  onDelete: (id: string) => void
-  unavailable: boolean
 }
 
-/** 剧集侧栏：搜索 + 剧集列表（集号 / 标题 / 四段进度点）+ 增删插操作。 */
-export function EpisodeRail({
-  episodes,
-  activeId,
-  search,
-  onSearch,
-  onSelect,
-  onAdd,
-  onInsert,
-  onDelete,
-  unavailable,
-}: EpisodeRailProps) {
+/** 剧集侧栏：搜索 + 剧集列表（集号 / 标题 / 真实阶段与四段进度点）。 */
+export function EpisodeRail({ episodes, activeId, search, onSearch, onSelect }: EpisodeRailProps) {
   const t = useT()
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col gap-3 border-r border-line bg-surface p-3">
-      <Input
-        placeholder={t('drama.studio.episode.search')}
-        aria-label={t('drama.studio.episode.search')}
-        value={search}
-        onChange={(event) => onSearch(event.target.value)}
-      />
-
-      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-        {episodes.length === 0 ? (
-          <p className="px-2 py-4 text-caption text-muted">{t('drama.studio.episode.empty')}</p>
-        ) : (
-          episodes.map((episode) => (
-            <button
-              key={episode.id}
-              type="button"
-              aria-pressed={episode.id === activeId}
-              onClick={() => onSelect(episode.id)}
-              className={cn(
-                'flex flex-col gap-1.5 rounded-md border border-transparent px-3 py-2 text-left transition-colors',
-                'hover:bg-line-subtle disabled:cursor-not-allowed disabled:bg-transparent disabled:text-muted disabled:hover:bg-transparent disabled:hover:text-muted',
-                episode.id === activeId && 'bg-control-selected-bg',
-              )}
-            >
-              <span className="flex items-center justify-between gap-2">
-                <span className="truncate text-body font-medium text-fg">{episode.title}</span>
-                <StagePips episode={episode} />
-              </span>
-              <span className="text-label text-muted">
-                {t('drama.studio.episode.numberLabel', { number: episode.number })}
-              </span>
-            </button>
-          ))
-        )}
+    <aside className="flex max-h-56 shrink-0 flex-col border-b border-line bg-raised md:max-h-none md:w-drama-rail md:border-b-0 md:border-r">
+      <div className="border-b border-line p-2">
+        <div className="relative">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute left-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-faint"
+          />
+          <Input
+            surface="bare"
+            className="h-8 pl-8! text-label"
+            placeholder={t('drama.studio.episode.search')}
+            aria-label={t('drama.studio.episode.search')}
+            value={search}
+            onChange={(event) => onSearch(event.target.value)}
+          />
+        </div>
       </div>
 
-      <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" disabled={unavailable} onClick={onAdd}>
-          <Plus />
-          {t('drama.studio.episode.add')}
-        </Button>
-        <Button variant="ghost" size="sm" disabled={unavailable} onClick={onInsert}>
-          <ListPlus />
-          {t('drama.studio.episode.insert')}
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={unavailable || activeId === null}
-          onClick={() => activeId && onDelete(activeId)}
-        >
-          <Trash2 />
-          {t('drama.studio.episode.delete')}
-        </Button>
+      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+        {episodes.length === 0 ? (
+          <p className="m-1 rounded-xl border border-dashed border-line-subtle bg-sunken px-3 py-8 text-center text-caption text-muted">
+            {t('drama.studio.episode.empty')}
+          </p>
+        ) : (
+          episodes.map((episode) => {
+            const active = episode.id === activeId
+            const activeStage = episodeActiveStage(episode)
+            return (
+              <button
+                key={episode.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onSelect(episode.id)}
+                className={cn(
+                  'grid min-h-[60px] w-full grid-cols-[38px_minmax(0,1fr)] items-center gap-2 rounded-xl border p-2 text-left text-fg transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+                  active ? 'border-line-strong bg-surface shadow-xs' : 'border-transparent hover:bg-surface-hover',
+                )}
+              >
+                <span
+                  className={cn(
+                    'grid size-[38px] place-items-center rounded-lg text-label font-semibold tabular-nums',
+                    active ? 'bg-accent-soft text-fg' : 'bg-sunken text-muted',
+                  )}
+                >
+                  {String(episode.number).padStart(2, '0')}
+                </span>
+                <span className="flex min-w-0 flex-col gap-1">
+                  <span className="truncate text-body font-medium leading-5 text-fg">{episode.title}</span>
+                  <span className="flex items-center justify-between gap-2 text-label text-faint">
+                    <span className="truncate">{t(stageLabelKeys[activeStage])}</span>
+                    <StagePips episode={episode} />
+                  </span>
+                </span>
+              </button>
+            )
+          })
+        )}
       </div>
     </aside>
   )

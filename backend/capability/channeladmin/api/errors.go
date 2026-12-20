@@ -14,4 +14,5 @@ var (
 	ErrPriceTierNotFound = errors.New("channeladmin: no matching price tier")
 	ErrInvalidCallLog    = errors.New("channeladmin: invalid call log")
 	ErrConflict          = errors.New("channeladmin: conflicting record")
+	ErrOutboundUnavailable = errors.New("channeladmin: outbound fetch/probe is not wired")
 )

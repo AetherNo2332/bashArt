@@ -11,6 +11,7 @@ import (
 	assetsstore "bashart/backend/capability/assets/store"
 	"bashart/backend/capability/task/delivery"
 	"bashart/backend/foundation/id"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
 	turncontext "bashart/backend/foundation/turncontext"
@@ -81,10 +82,13 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	if err := taskSinks.Register("workbench", platformWorkbenchDeliverySink{}); err != nil {
 		return nil, fmt.Errorf("platform: register workbench task sink: %w", err)
 	}
-	db := deps.Workbench.Slice1.DB
 	dialect := deps.Workbench.Slice1.SQLDialect
 	if dialect == "" {
 		dialect = "postgres"
+	}
+	handle, err := sqldb.Open(deps.Workbench.Slice1.DB, dialect)
+	if err != nil {
+		return nil, fmt.Errorf("platform: database handle: %w", err)
 	}
 	now := deps.Workbench.Slice1.Now
 	if now == nil {
@@ -103,14 +107,14 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	// The assets store is also the read-only version catalog for the Critique
 	// adapter. This separate stateless handle touches only assets' owned rows.
 	assetVersions, err := assetsstore.New(assetsstore.Deps{
-		DB: assetsstore.WrapSQL(db), Dialect: assetsstore.Dialect(dialect), Now: now,
+		DB: handle, Now: now,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform: assets catalog reader: %w", err)
 	}
 
 	projectSQL, err := projectstore.New(projectstore.Deps{
-		DB: projectstore.WrapSQL(db), Dialect: projectstore.Dialect(dialect),
+		DB: handle,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform: project store: %w", err)
@@ -134,7 +138,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	}
 
 	critiqueSQL, err := critiquestore.New(critiquestore.Deps{
-		DB: critiquestore.WrapSQL(db), Dialect: critiquestore.Dialect(dialect), Now: now,
+		DB: handle, Now: now,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform: critique store: %w", err)
@@ -163,7 +167,7 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	}
 
 	dramaSQL, err := dramastore.New(dramastore.Deps{
-		DB: dramastore.WrapSQL(db), Dialect: dramastore.Dialect(dialect), Now: now, NewID: newID,
+		DB: handle, Now: now, NewID: newID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform: drama store: %w", err)

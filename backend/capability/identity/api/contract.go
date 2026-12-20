@@ -2,9 +2,11 @@
 // session resolution, target authorization, worker grants and the account
 // workflows (local credentials, verification codes, federated login, profile and
 // avatar). It declares value types and four consumer-facing contracts plus the
-// ports the capability needs. It imports the standard library and exactly one
-// foundation type: the SSRF-hardened outbound client is the contract of HTTP
-// egress, so a substitution cannot silently bypass it.
+// ports the capability needs. It imports the standard library and foundation/
+// vocabulary only: shared pure values live there so this contract surface can
+// name them without an api→api import edge (G2), while the SSRF-hardened
+// outbound client is the contract of HTTP egress, so a substitution cannot
+// silently bypass it.
 package api
 
 import (
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"bashart/backend/foundation/identity"
+	mailmodel "bashart/backend/foundation/mail"
 )
 
 // Capability is the single permission axis of a principal. The four values are
@@ -102,6 +105,10 @@ type Authenticator interface {
 	// redeemed code marks the address verified. The first account bootstraps
 	// the administrator without a code or switch.
 	RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (Session, error)
+	// RegisterVerifiedWithReferral is RegisterVerified plus the affiliate code
+	// the registration carried. Binding is best-effort through the injected
+	// narrow port: an unknown code or a binding failure never fails registration.
+	RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (Session, error)
 	// Login checks a password. Failures are uniform (no account enumeration).
 	Login(ctx context.Context, login, password string) (Session, error)
 	// RequestCode sends a one-shot verification code for target/purpose.
@@ -326,15 +333,11 @@ type OAuthState struct {
 	CreatedAt       time.Time `json:"created_at"`
 }
 
-// Delivery is one outbound verification message (email or SMS).
-type Delivery struct {
-	UserID   string `json:"user_id,omitempty"`
-	Channel  string `json:"channel"`
-	To       string `json:"to"`
-	Template string `json:"template"`
-	Subject  string `json:"subject"`
-	Body     string `json:"body"`
-}
+// Delivery is one outbound verification message (email or SMS). It is the
+// business-neutral envelope aliased from foundation/mail, so capability/mail's
+// contract and this consumer port name the same type while identity stays
+// free of a mail/api import (G2).
+type Delivery = mailmodel.Delivery
 
 // Provider is the injected OAuth/OIDC provider table. Linux.do is one row in
 // this table, not a branch in the code.
@@ -390,6 +393,125 @@ type PublicAuthUser struct {
 	Subject  string `json:"subject"`
 }
 
+// PublicAuthSettings is the unauthenticated snapshot of the login configuration
+// the auth UI needs before a session exists. Every field is a policy fact: the
+// only constant is Available, which reports that the public endpoint exists.
+// The capability owns every decision; consumers only project this value.
+type PublicAuthSettings struct {
+	Available                     bool               `json:"available"`
+	FirstUser                     bool               `json:"first_user"`
+	AllowRegister                 bool               `json:"allow_register"`
+	RequireEmailOnRegister        bool               `json:"require_email_on_register"`
+	RequireVerificationOnRegister bool               `json:"require_verification_on_register"`
+	EmailRecoveryEnabled          bool               `json:"email_recovery_enabled"`
+	LoginMethods                  []string           `json:"login_methods"`
+	LoginMode                     string             `json:"login_mode"`
+	AgreementTitle                string             `json:"agreement_title"`
+	AgreementContent              string             `json:"agreement_content"`
+	OIDCProviders                 []OidcProviderView `json:"oidc_providers"`
+	LinuxDOEnabled                bool               `json:"linux_do_enabled"`
+}
+
+// RegistrationPolicy is the access registration facts this capability projects
+// onto the public login settings. It is supplied by the policy source injected by
+// assembly; identity never hardcodes a registration or login policy fact.
+type RegistrationPolicy struct {
+	RequireEmail        bool
+	RequireVerification bool
+	LoginMode           string
+	AgreementTitle      string
+	AgreementContent    string
+	LinuxDOEnabled      bool
+}
+
+// OidcProviderView is one configured OIDC provider in the public snapshot. The
+// id and label are both the provider name: the name is the only identity the
+// auth UI may send back on the begin endpoint.
+type OidcProviderView struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// AdminUserSummary is one row in the administrator user directory list.
+type AdminUserSummary struct {
+	UserID        string    `json:"user_id"`
+	Username      string    `json:"username"`
+	Email         string    `json:"email"`
+	DisplayName   string    `json:"display_name"`
+	Role          string    `json:"role"`
+	Status        string    `json:"status"`
+	UserGroup     string    `json:"user_group"`
+	IsPromoter    bool      `json:"is_promoter"`
+	EmailVerified bool      `json:"email_verified"`
+	CreatedAt     time.Time `json:"created_at"`
+	LastLoginAt   time.Time `json:"last_login_at"`
+}
+
+// AdminUserQuery filters the directory. An empty Search matches every account;
+// Page is 1-based and PageSize is bounded by the caller's validation.
+type AdminUserQuery struct {
+	Search   string
+	Role     string
+	Status   string
+	Group    string
+	Page     int
+	PageSize int
+}
+
+// AdminUserPage is the paginated directory result.
+type AdminUserPage struct {
+	Items     []AdminUserSummary
+	Total     int
+	Page      int
+	PageSize  int
+}
+
+// AdminUserDetail extends the list row with the provider bindings and phone.
+type AdminUserDetail struct {
+	AdminUserSummary
+	Phone      string
+	Identities []Identity
+}
+
+// AdminUserCreateRequest creates a managed account.
+type AdminUserCreateRequest struct {
+	Username   string
+	Email      string
+	Phone      string
+	Password   string
+	DisplayName string
+	Role       string
+	UserGroup  string
+	IsPromoter bool
+}
+
+// AdminUserUpdateRequest mutates a managed account.
+type AdminUserUpdateRequest struct {
+	DisplayName string
+	Role        string
+	Status      string
+	UserGroup   string
+	IsPromoter  bool
+}
+
+// BulkDisableResult reports which targets were disabled and which were skipped.
+type BulkDisableResult struct {
+	Disabled []string
+	Skipped  []string
+}
+
+// AdminDirectory is the administrator user directory write surface. Every method
+// takes the acting account id resolved by the admin gate; a request field can
+// never name the actor.
+type AdminDirectory interface {
+	List(ctx context.Context, query AdminUserQuery) (AdminUserPage, error)
+	Detail(ctx context.Context, userID string) (AdminUserDetail, error)
+	Create(ctx context.Context, actorID string, req AdminUserCreateRequest) (AdminUserDetail, error)
+	Update(ctx context.Context, actorID string, userID string, req AdminUserUpdateRequest) error
+	Disable(ctx context.Context, actorID string, userID string) error
+	BulkDisable(ctx context.Context, actorID string, userIDs []string) (BulkDisableResult, error)
+}
+
 // OutboundRequest is the transport-neutral egress request the capability hands to
 // the injected client: method, absolute URL, a flat header set and a bounded body.
 // The wire type belongs to the SSRF-hardened client; identity only names this
@@ -416,7 +538,11 @@ type Profile struct {
 	AvatarMode    string    `json:"avatar_mode"`
 	AvatarPreset  string    `json:"avatar_preset"`
 	AvatarVersion int64     `json:"avatar_version"`
-	Avatar        []byte    `json:"-"`
-	CreatedAt     time.Time `json:"created_at"`
-	LastLoginAt   time.Time `json:"last_login_at,omitempty"`
+	IsPromoter    bool      `json:"is_promoter"`
+	// IdentityProvider names the bound federated provider when one exists; empty
+	// means the account has no third-party binding.
+	IdentityProvider string `json:"identity_provider,omitempty"`
+	Avatar           []byte `json:"-"`
+	CreatedAt        time.Time `json:"created_at"`
+	LastLoginAt      time.Time `json:"last_login_at,omitempty"`
 }

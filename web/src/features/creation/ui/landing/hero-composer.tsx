@@ -1,8 +1,14 @@
-import { Mic, Paperclip, SendHorizonal } from 'lucide-react'
+import { ArrowUp, Clapperboard, FileText, Image as ImageIcon, Mic, Paperclip, Sparkles } from 'lucide-react'
+import { m, useReducedMotion } from 'motion/react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
+import { cn } from '@/shared/ui/cn'
+import { motionTokens } from '@/shared/ui/motion-tokens'
+import { PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
 import { Select } from '@/shared/ui/select'
-import { Textarea } from '@/shared/ui/textarea'
+import { SpotlightSurface } from '@/shared/ui/spotlight-surface'
+import { TextureButton } from '@/shared/ui/texture-button'
+import { TextureCard } from '@/shared/ui/texture-card'
 import type { ComposerState } from '../../hooks/use-composer'
 import type { CreationSessionApi } from '../../hooks/use-creation-session'
 import type { CreationPorts } from '../../model/ports'
@@ -17,8 +23,10 @@ const MODE_OPTIONS: { value: CreationMode; labelKey: Parameters<ReturnType<typeo
   { value: 'agent', labelKey: 'creation.mode.agent' },
 ]
 
+const SUGGESTION_ICONS = [Clapperboard, ImageIcon, Sparkles, FileText] as const
+
 /**
- * 着陆主输入区：提示词输入 + 模式 / 模型选择 + 素材 / 语音入口 + 快捷提示词胶囊。
+ * 着陆主输入区：对齐 legacy V0HomeLaunchpad（TextureCard 四层发丝框 + 紧凑工具栏 + TextureButton 快捷胶囊）。
  * 视图只收 hooks 投影与端口结果；提交与取数规则不在本文件。
  */
 export function LandingHero({
@@ -31,6 +39,7 @@ export function LandingHero({
   composer: ComposerState
 }) {
   const t = useT()
+  const reducedMotion = useReducedMotion()
 
   const suggestionKeys = [
     'creation.suggestion.1',
@@ -44,74 +53,127 @@ export function LandingHero({
     todayKey,
     4,
   )
+  // 发送按钮只由草稿决定是否可点；端口不可用时的拒绝由 use-creation-session.submit 负责。
+  const canSend = canSubmitDraft(session.draft)
 
   return (
-    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center gap-5 px-4 pt-16 pb-8 sm:pt-24">
-      <div className="flex flex-col items-center gap-2 text-center">
-        <h1 className="text-title text-fg">{t('creation.home.greeting')}</h1>
-        <p className="text-ui text-muted">{t('creation.home.subtitle')}</p>
+    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-8 pt-16 sm:pt-24">
+      <div className="mb-10 flex w-full flex-col items-center gap-2 text-center sm:mb-12">
+        <h1 className="v0-home-greeting w-full break-words text-display font-semibold leading-tight tracking-[-0.025em] text-fg">
+          {t('creation.home.greeting')}
+        </h1>
+        <p className="text-body text-muted">{t('creation.home.subtitle')}</p>
       </div>
 
-      <div className="flex w-full flex-col gap-3 rounded-2xl border border-line bg-raised p-3 shadow-md">
-        <Textarea
+      <SpotlightSurface className="w-full rounded-[24px]">
+        <TextureCard className="v0-home-prompt w-full transition-shadow focus-within:ring-1 focus-within:ring-line-strong motion-reduce:transition-none">
+        <PromptInput
           value={session.draft}
-          onChange={(event) => session.setDraft(event.target.value)}
-          placeholder={t('creation.home.inputPlaceholder')}
-          rows={3}
-          aria-label={t('creation.home.inputPlaceholder')}
-          className="text-body"
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            className="w-auto"
-            value={composer.mode}
-            onValueChange={(value) => composer.setMode(value as CreationMode)}
-            options={MODE_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
-            aria-label={t('creation.composer.mode')}
+          onValueChange={session.setDraft}
+          onSubmit={() => {
+            if (canSend) void session.submit()
+          }}
+          className="w-full rounded-[20px] border-0 bg-transparent p-3 shadow-none"
+        >
+          <PromptInputTextarea
+            placeholder={t('creation.home.inputPlaceholder')}
+            rows={2}
+            aria-label={t('creation.home.inputPlaceholder')}
+            className="min-h-14 px-1.5 py-1 text-heading leading-relaxed text-fg placeholder:text-faint"
           />
-          <Select
-            className="w-auto"
-            disabled
-            placeholder={t('creation.model.placeholder')}
-            options={[]}
-            aria-label={t('creation.model.placeholder')}
-          />
-          <div className="flex-1" />
-          <Button variant="ghost" size="icon-sm" disabled title={t('creation.action.attachments')}>
-            <Paperclip />
-          </Button>
-          <Button variant="ghost" size="icon-sm" disabled title={t('creation.action.voice')}>
-            <Mic />
-          </Button>
-          <Button
-            variant="default"
-            size="md"
-            disabled={!canSubmitDraft(session.draft) || !ports.available}
-            onClick={() => {
-              void session.submit()
-            }}
-          >
-            <SendHorizonal />
-            {t('creation.action.send')}
-          </Button>
-        </div>
-      </div>
 
-      <div className="flex flex-wrap items-center justify-center gap-2.5">
-        {suggestions.map((suggestion) => (
-          <button
-            key={suggestion}
-            type="button"
-            className="inline-flex h-10 items-center rounded-full border border-line bg-control-surface px-3.5 text-body font-medium text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-line-subtle hover:text-fg"
-            onClick={() => session.setDraft(suggestion)}
-          >
-            {suggestion}
-          </button>
-        ))}
+          <PromptInputActions className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-1">
+              <Select
+                className="h-7 w-auto border-0 bg-transparent px-2 text-caption font-medium text-muted shadow-none hover:bg-surface-hover hover:text-fg"
+                value={composer.mode}
+                onValueChange={(value) => composer.setMode(value as CreationMode)}
+                options={MODE_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
+                aria-label={t('creation.composer.mode')}
+              />
+              <Select
+                className="h-7 w-auto border-0 bg-transparent px-2 text-caption text-faint shadow-none"
+                disabled
+                placeholder={t('creation.model.placeholder')}
+                options={[]}
+                aria-label={t('creation.model.placeholder')}
+              />
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled
+                title={t('creation.action.attachments')}
+                aria-label={t('creation.action.attachments')}
+                className="size-7 rounded-lg text-faint"
+              >
+                <Paperclip className="size-3.5" />
+              </Button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled
+                title={t('creation.action.voice')}
+                aria-label={t('creation.action.voice')}
+                className="size-7 rounded-lg text-faint"
+              >
+                <Mic className="size-3.5" />
+              </Button>
+              <Button
+                variant={canSend ? 'default' : 'outline'}
+                size="icon-sm"
+                disabled={!canSend}
+                aria-label={t('creation.action.send')}
+                title={t('creation.action.send')}
+                className={cn(
+                  'size-7 rounded-lg transition-colors',
+                  canSend ? 'bg-accent text-accent-fg' : 'border-line bg-sunken text-muted',
+                )}
+                onClick={() => {
+                  void session.submit()
+                }}
+              >
+                <ArrowUp className="size-3.5" />
+              </Button>
+            </div>
+          </PromptInputActions>
+        </PromptInput>
+        </TextureCard>
+      </SpotlightSurface>
+
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+        {suggestions.map((suggestion, index) => {
+          const Icon = SUGGESTION_ICONS[index % SUGGESTION_ICONS.length]!
+          return (
+            <m.span
+              key={suggestion}
+              className="inline-flex"
+              initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: reducedMotion ? 0 : motionTokens.duration.state,
+                delay: reducedMotion ? 0 : index * 0.035,
+                ease: motionTokens.easing.enter,
+              }}
+            >
+              <TextureButton
+                variant="secondary"
+                className="h-10 w-auto text-muted hover:text-fg"
+                innerClassName="gap-2 px-3.5 text-body font-medium"
+                onClick={() => session.setDraft(suggestion)}
+              >
+                <Icon aria-hidden className="size-4 text-faint" />
+                <span>{suggestion}</span>
+              </TextureButton>
+            </m.span>
+          )
+        })}
       </div>
 
       {!ports.available ? (
-        <p className="max-w-md text-center text-caption leading-[var(--lh-body)] text-muted">
+        <p className="mt-4 max-w-md text-center text-caption leading-[var(--lh-body)] text-faint">
           {t('creation.generation.unavailableHint')}
         </p>
       ) : null}

@@ -7,10 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
-	"strings"
 
+	"bashart/backend/foundation/httpx"
 	"bashart/backend/modules/drama/api"
 )
 
@@ -137,19 +136,12 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 		writeError(w, http.StatusBadRequest, "drama.invalid", "request body is required")
 		return false
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "drama.invalid", "cannot read request body")
-		return false
-	}
-	if len(body) > maxBody {
-		writeError(w, http.StatusRequestEntityTooLarge, "drama.too_large", "request body is too large")
-		return false
-	}
-	dec := json.NewDecoder(strings.NewReader(string(body)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, "drama.invalid", "invalid request body: "+err.Error())
+	if err := httpx.DecodeJSON(w, r, dst, maxBody); err != nil {
+		if httpx.IsTooLarge(err) {
+			writeError(w, http.StatusRequestEntityTooLarge, "drama.too_large", "request body is too large")
+		} else {
+			writeError(w, http.StatusBadRequest, "drama.invalid", "invalid request body: "+err.Error())
+		}
 		return false
 	}
 	return true

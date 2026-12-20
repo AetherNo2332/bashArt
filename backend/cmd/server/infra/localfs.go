@@ -1,7 +1,10 @@
 package infra
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -170,6 +173,29 @@ func (s *LocalStore) ReadHead(_ context.Context, path string, limit int64) ([]by
 		return nil, fmt.Errorf("%w: read head: %w", ErrLocalStorage, err)
 	}
 	return body, nil
+}
+
+// Verify writes the probe sample, reads it back, compares the bytes and drops
+// the probe object. A read-back mismatch reports ok=false; a backing-store
+// failure is returned as a classified error. The probe object is never left
+// behind, whether the round-trip succeeded or not.
+func (s *LocalStore) Verify(ctx context.Context, key string, sample []byte) (bool, string, int64, error) {
+	digest := sha256.Sum256(sample)
+	hexDigest := hex.EncodeToString(digest[:])
+	size := int64(len(sample))
+	if err := s.Put(ctx, key, sample); err != nil {
+		return false, hexDigest, size, err
+	}
+	readBack, err := s.Read(ctx, key)
+	if err != nil {
+		_ = s.Delete(ctx, key)
+		return false, hexDigest, size, err
+	}
+	ok := bytes.Equal(readBack, sample)
+	if err := s.Delete(ctx, key); err != nil {
+		return ok, hexDigest, size, err
+	}
+	return ok, hexDigest, size, nil
 }
 
 // Remove drops a local copy (retention window expiry).

@@ -5,6 +5,7 @@ import (
 	"io"
 	"time"
 
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/outbound"
 )
 
@@ -85,9 +86,9 @@ type States interface {
 }
 
 // KV is the shared atomic primitives this capability needs from Redis: the
-// verification throttle counter, the worker-grant nonce ledger, the control
-// grant revocation markers and the retention job's distributed lease. Every one
-// of them lives outside the process so a second instance sees the same state.
+// verification throttle counter, the worker-grant nonce ledger and the control
+// grant revocation markers. Every one of them lives outside the process so a
+// second instance sees the same state.
 type KV interface {
 	// Increment bumps key and returns the new value, creating it with ttl when
 	// absent.
@@ -99,19 +100,47 @@ type KV interface {
 	// or extending its ttl. A read failure is an error, never "absent": the
 	// control-grant revocation check fails closed on it.
 	Exists(ctx context.Context, key string) (bool, error)
-	// TryAcquire takes a lease; ok is false when another instance holds it.
-	TryAcquire(ctx context.Context, key string, ttl time.Duration) (release func() error, ok bool, err error)
 }
 
-// Mail is the outbound verification channel plus its admission policy and the
-// delivery log retention. Deliver is the only way a code leaves the process.
+// Mail is the outbound delivery port of identity: verification codes leave the
+// process only through Deliver, and EmailAllowed answers the recipient-domain
+// admission policy. The method shapes match capability/mail's contract verbatim
+// over the shared foundation/mail Delivery, so capability/mail.Module satisfies
+// this port with zero adapter (assembly pins it with a compile-time assertion).
+// Delivery-log storage and retention are owned by capability/mail, not identity.
 type Mail interface {
 	Deliver(ctx context.Context, delivery Delivery) error
 	// EmailAllowed answers from the injected policy source (policysettings);
 	// identity never reads configuration itself.
 	EmailAllowed(ctx context.Context, email string) (bool, error)
-	// PurgeLogs deletes delivery log rows older than before and returns how many.
-	PurgeLogs(ctx context.Context, before time.Time) (int64, error)
+}
+
+// AuditRecorder appends one governance action or identity event to the audit
+// ledger. The actor id comes from the admin gate or the resolved session, never a
+// request field.
+type AuditRecorder interface {
+	Append(ctx context.Context, entry auditmodel.Entry) error
+}
+
+// AdminStore is the persistence port behind the administrator directory.
+type AdminStore interface {
+	List(ctx context.Context, query AdminUserQuery) (AdminUserPage, error)
+	ApplyStatus(ctx context.Context, userID, status string, updatedAt time.Time) (bool, error)
+}
+
+// PromoterBinder forwards the affiliate code a registration carried to the
+// affiliate capability. Identity never imports affiliate: assembly injects a
+// narrow adapter. The port is optional (nil = no registration-time binding) and
+// best-effort: a binding failure must never fail the registration.
+type PromoterBinder interface {
+	BindReferral(ctx context.Context, userID, code string) error
+}
+
+// PolicySource reads the access registration facts owned by policysettings. The
+// capability owns the public projection; this port only carries the policy facts
+// so identity does not hardcode an agreement, login mode or email gate.
+type PolicySource interface {
+	RegistrationPolicy(ctx context.Context) (RegistrationPolicy, error)
 }
 
 // Deps is the complete dependency statement of the identity capability: eight
@@ -127,6 +156,21 @@ type Deps struct {
 	States     States
 	KV         KV
 	Mail       Mail
+
+	// PromoterBinder binds a newly registered account to the affiliate code the
+	// registration carried. Optional; failure never fails registration.
+	PromoterBinder PromoterBinder
+
+	// Policy is the registration/login policy source. Required: a missing policy
+	// source fails closed at construction instead of projecting a hardcoded one.
+	Policy PolicySource
+
+	// Audit records administrator actions and identity events. Required: an admin
+	// write that cannot record who acted must fail closed at construction.
+	Audit AuditRecorder
+
+	// Admin is the administrator directory persistence port.
+	Admin AdminStore
 
 	// Now is injected so every timestamp decision is deterministic in tests.
 	Now func() time.Time

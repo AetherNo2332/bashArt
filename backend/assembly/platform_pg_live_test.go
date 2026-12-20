@@ -12,6 +12,7 @@ import (
 
 	assetsapi "bashart/backend/capability/assets/api"
 	assetsstore "bashart/backend/capability/assets/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -62,8 +63,12 @@ VALUES ('pg-asset-1', 'pg-owner', '', 'PG asset', 'video', 'active', $1, $1)`, s
 VALUES ('pg-assetv-1', 'pg-asset-1', 1, 'pg-res-1', $1)`, stamp); err != nil {
 		t.Fatalf("insert asset version: %v", err)
 	}
+	handle, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	catalogStore, err := assetsstore.New(assetsstore.Deps{
-		DB: assetsstore.WrapSQL(db), Dialect: assetsstore.Postgres, Now: time.Now,
+		DB: handle, Now: time.Now,
 	})
 	if err != nil {
 		t.Fatalf("assets store: %v", err)

@@ -7,12 +7,11 @@
 package http
 
 import (
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
+	"bashart/backend/foundation/httpx"
 	"bashart/backend/modules/canvas/api"
 )
 
@@ -267,16 +266,7 @@ func (h *Handler) history(w http.ResponseWriter, r *http.Request, canvasID strin
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(dst); err != nil {
-		return err
-	}
-	// Reject trailing JSON instead of silently accepting the first document.
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errors.New("trailing JSON after body")
-	}
-	return nil
+	return httpx.DecodeJSON(w, r, dst, maxBody)
 }
 
 func statusFor(reason api.Reason) int {
@@ -324,11 +314,9 @@ func writeError(w http.ResponseWriter, status int, code, reason, message string)
 	if reason != "" {
 		body["reason"] = reason
 	}
-	writeJSON(w, status, body)
+	httpx.WriteJSON(w, status, body)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	httpx.WriteJSON(w, status, body)
 }

@@ -1,2 +1,2 @@
-export { HttpError, requestJson } from './http'
+export { HttpError, joinUrl, requestJson } from './http'
 export type { FetchLike } from './http'

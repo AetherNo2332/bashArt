@@ -7,7 +7,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,34 +14,23 @@ import (
 	"time"
 
 	"bashart/backend/capability/task/api"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
 
-// Dialect selects placeholder numbering. It is the shared pure
-// foundation/sqltext vocabulary, aliased here so this store's Deps surface
-// keeps its package-local name.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
-)
-
-// Deps is the task store's complete dependency statement.
+// Deps is the task store's complete dependency statement. The dialect is frozen
+// by the injected sqldb handle (foundation/sqldb.Open), not stored here.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
-	Now     func() time.Time
-	NewID   func() (string, error)
+	DB    tx.DB
+	Now   func() time.Time
+	NewID func() (string, error)
 }
 
 // S is the task SQL store.
 type S struct {
-	db      tx.DB
-	dialect Dialect
-	now     func() time.Time
-	newID   func() (string, error)
+	db    tx.DB
+	now   func() time.Time
+	newID func() (string, error)
 }
 
 // New validates the store dependencies.
@@ -53,44 +41,14 @@ func New(deps Deps) (*S, error) {
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, errors.New("task/store: Now and NewID are required")
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, fmt.Errorf("task/store: unsupported dialect %q", dialect)
-	}
-	return &S{db: deps.DB, dialect: dialect, now: deps.Now, newID: deps.NewID}, nil
-}
-
-func (s *S) sql(statement string) string {
-	return sqltext.Rebind(statement, string(s.dialect))
-}
-
-func stamp(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339Nano)
-}
-
-func parseStamp(raw string) (time.Time, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return time.Time{}, nil
-	}
-	t, err := time.Parse(time.RFC3339Nano, raw)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return t, nil
+	return &S{db: deps.DB, now: deps.Now, newID: deps.NewID}, nil
 }
 
 // CheckIdempotency answers a replay without writing anything. A mismatched
 // fingerprint is an explicit conflict, never a silent second task.
 func (s *S) CheckIdempotency(ctx context.Context, keyHash, fingerprint string) (api.Handle, bool, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT i.fingerprint, i.task_id, t.billing_order_id, t.status
-FROM task_idempotency i JOIN tasks t ON t.id = i.task_id WHERE i.key_hash = ?`), keyHash)
+	rows, err := s.db.Query(ctx, `SELECT i.fingerprint, i.task_id, t.billing_order_id, t.status
+FROM task_idempotency i JOIN tasks t ON t.id = i.task_id WHERE i.key_hash = ?`, keyHash)
 	if err != nil {
 		return api.Handle{}, false, fmt.Errorf("task/store: check idempotency: %w", err)
 	}
@@ -188,7 +146,7 @@ func (s *S) insertTaskRows(ctx context.Context, txn tx.Tx, draft api.Draft, bill
 	}
 	maxChargeSet := billingKind != "none"
 
-	if _, err := txn.Exec(ctx, s.sql(`INSERT INTO tasks
+	if _, err := txn.Exec(ctx, `INSERT INTO tasks
 (id, owner_kind, user_id, target_kind, target_id, consumer_kind, grant_id, grant_subject, control_epoch,
  workbench_kind, application, business_ref, authorized_charge_microcredits, type, capability, model, protocol,
  status, stage, progress, operation, logical_model_id, logical_model_revision_id, route_id, channel_model_id,
@@ -196,7 +154,7 @@ func (s *S) insertTaskRows(ctx context.Context, txn tx.Tx, draft api.Draft, bill
  input_json, plan_json, result_json, error_text, poll_state_json, lease_owner, lease_expires_at, attempts,
  created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0, ?, ?, ?, ?, ?, ?, 0, ?, ?, '', '', '',
- ?, ?, '', '', '', '', NULL, 0, ?, ?)`),
+ ?, ?, '', '', '', '', NULL, 0, ?, ?)`,
 		draft.TaskID, draft.Principal.OwnerKind, draft.Principal.UserID,
 		draft.Submission.Target.Kind, draft.Submission.Target.ID, draft.Submission.ConsumerKind,
 		draft.Grant.ID, draft.Grant.Subject,
@@ -205,28 +163,28 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 'queued', 0
 		draft.Prepared.Model, draft.Prepared.Protocol, draft.Prepared.Operation,
 		draft.Prepared.LogicalModelID, draft.Prepared.LogicalModelRevisionID, draft.Prepared.RouteID,
 		draft.Prepared.ChannelModelID, draft.Prepared.ChannelID, orderID, billingKind,
-		draft.Prepared.InputJSON, draft.Prepared.PlanJSON, stamp(now), stamp(now)); err != nil {
+		draft.Prepared.InputJSON, draft.Prepared.PlanJSON, sqldb.TimeText(now), sqldb.TimeText(now)); err != nil {
 		return fmt.Errorf("task/store: insert task: %w", err)
 	}
-	if _, err := txn.Exec(ctx, s.sql(`INSERT INTO task_control_bindings
+	if _, err := txn.Exec(ctx, `INSERT INTO task_control_bindings
 (task_id, owner_kind, owner_id, target_kind, target_id, consumer_kind, grant_id, grant_subject,
  capabilities_json, epoch, grant_expires_at, idempotency_key_hash, resolution_version, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, ?, ?)`),
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, ?, ?)`,
 		draft.TaskID, draft.Principal.OwnerKind, draft.Principal.UserID,
 		draft.Submission.Target.Kind, draft.Submission.Target.ID, draft.Submission.ConsumerKind,
 		draft.Grant.ID, draft.Grant.Subject, string(capabilities),
-		stamp(draft.Grant.ExpiresAt), draft.KeyHash, stamp(now), stamp(now)); err != nil {
+		sqldb.TimeText(draft.Grant.ExpiresAt), draft.KeyHash, sqldb.TimeText(now), sqldb.TimeText(now)); err != nil {
 		return fmt.Errorf("task/store: insert binding: %w", err)
 	}
-	if _, err := txn.Exec(ctx, s.sql(`INSERT INTO task_idempotency
+	if _, err := txn.Exec(ctx, `INSERT INTO task_idempotency
 (id, key_hash, fingerprint, task_id, owner_kind, owner_id, consumer_kind, target_kind, target_id,
  actor, client_id, operation_id, application, business_ref, max_charge_set, max_charge_microcredits, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		idempotencyID, draft.KeyHash, draft.Fingerprint, draft.TaskID,
 		draft.Principal.OwnerKind, draft.Principal.UserID, draft.Submission.ConsumerKind,
 		draft.Submission.Target.Kind, draft.Submission.Target.ID, draft.Principal.Actor,
 		draft.Submission.ClientID, draft.Submission.OperationID, draft.Submission.Application,
-		draft.Submission.BusinessRef, maxChargeSet, authorized, stamp(now)); err != nil {
+		draft.Submission.BusinessRef, maxChargeSet, authorized, sqldb.TimeText(now)); err != nil {
 		return fmt.Errorf("task/store: insert idempotency: %w", err)
 	}
 	return nil
@@ -234,12 +192,12 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 
 // ReadTask returns the durable task projection; the view facade joins billing.
 func (s *S) ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, user_id, type, consumer_kind, target_kind, target_id,
+	rows, err := s.db.Query(ctx, `SELECT id, user_id, type, consumer_kind, target_kind, target_id,
  workbench_kind, application, business_ref, status, stage, progress, attempts, provider_request_id,
  error_text, result_json, billing_order_id, billing_kind, created_at, updated_at, COALESCE(completed_at, ''),
  COALESCE(cancel_requested_at, ''), cancel_reason, provider_cancel_status, delivery_state,
  delivery_attempts, delivery_last_error
-FROM tasks WHERE id = ?`), taskID)
+FROM tasks WHERE id = ?`, taskID)
 	if err != nil {
 		return api.TaskSnapshot{}, fmt.Errorf("task/store: read task: %w", err)
 	}
@@ -276,7 +234,7 @@ FROM tasks WHERE id = ?`), taskID)
 	snap.Execution.DeliveryState = deliveryState
 	snap.Execution.DeliveryAttempts = deliveryAttempts
 	snap.Execution.DeliveryLastError = deliveryLastError
-	if snap.Execution.CancelRequestedAt, err = parseStamp(cancelRaw); err != nil {
+	if snap.Execution.CancelRequestedAt, err = sqldb.ParseTimeText(cancelRaw); err != nil {
 		return api.TaskSnapshot{}, err
 	}
 	snap.Execution.CancelRequested = !snap.Execution.CancelRequestedAt.IsZero()
@@ -292,13 +250,13 @@ FROM tasks WHERE id = ?`), taskID)
 	if snap.Resources == nil {
 		snap.Resources = []api.Resource{}
 	}
-	if snap.CreatedAt, err = parseStamp(createdRaw); err != nil {
+	if snap.CreatedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
 		return api.TaskSnapshot{}, err
 	}
-	if snap.UpdatedAt, err = parseStamp(updatedRaw); err != nil {
+	if snap.UpdatedAt, err = sqldb.ParseTimeText(updatedRaw); err != nil {
 		return api.TaskSnapshot{}, err
 	}
-	if snap.CompletedAt, err = parseStamp(completedRaw); err != nil {
+	if snap.CompletedAt, err = sqldb.ParseTimeText(completedRaw); err != nil {
 		return api.TaskSnapshot{}, err
 	}
 	return snap, nil
@@ -326,13 +284,13 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 		return api.ExecutionTask{}, err
 	}
 	var err error
-	if task.GrantExpiresAt, err = parseStamp(grantExpires); err != nil {
+	if task.GrantExpiresAt, err = sqldb.ParseTimeText(grantExpires); err != nil {
 		return api.ExecutionTask{}, err
 	}
-	if task.LeaseExpiresAt, err = parseStamp(leaseExpires); err != nil {
+	if task.LeaseExpiresAt, err = sqldb.ParseTimeText(leaseExpires); err != nil {
 		return api.ExecutionTask{}, err
 	}
-	if task.CancelRequestedAt, err = parseStamp(cancelRaw); err != nil {
+	if task.CancelRequestedAt, err = sqldb.ParseTimeText(cancelRaw); err != nil {
 		return api.ExecutionTask{}, err
 	}
 	task.Unbilled = billingKind == "none"
@@ -342,24 +300,6 @@ func scanExecution(scanner interface{ Scan(...any) error }) (api.ExecutionTask, 
 // errClaimContended is an internal signal that the conditional claim update
 // lost a race; the enclosing Atomic rolls back and the loop retries.
 var errClaimContended = errors.New("task/store: claim contended")
-
-// timeAfter / timeBefore compare a stored timestamp column with one parameter.
-// Timestamps are variable-width RFC3339Nano text ("...00Z" sorts after
-// "...00.5Z" as a string), so each dialect parses them with its native
-// timestamp function. NULL expiry values never match either comparison.
-func (s *S) timeAfter(column string) string {
-	if s.dialect == Postgres {
-		return "(" + column + ")::timestamptz > (?::timestamptz)"
-	}
-	return "julianday(" + column + ") > julianday(?)"
-}
-
-func (s *S) timeBefore(column string) string {
-	if s.dialect == Postgres {
-		return "(" + column + ")::timestamptz < (?::timestamptz)"
-	}
-	return "julianday(" + column + ") < julianday(?)"
-}
 
 // ClaimNext claims a queued task or reclaims one expired running lease inside
 // the trusted execution scope supplied by assembly. The scope and every
@@ -375,13 +315,14 @@ func (s *S) ClaimNext(ctx context.Context, consumerKind, capability, taskType, w
 	}
 	capability = strings.TrimSpace(capability)
 	taskType = strings.TrimSpace(taskType)
-	nowStamp := stamp(now)
+	nowStamp := sqldb.TimeText(now)
 	for attempt := 0; attempt < 6; attempt++ {
 		var (
 			claim   api.Claim
 			claimed bool
 		)
 		err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+			dialect := sqldb.DialectOf(txn)
 			query := `SELECT ` + executionColumns + `
 FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
  AND b.owner_kind = t.owner_kind AND b.owner_id = t.user_id
@@ -391,8 +332,8 @@ WHERE t.consumer_kind = ?
  AND t.owner_kind = 'user'
  AND (t.billing_kind = 'none' OR t.billing_order_id <> '')
  AND b.epoch = t.control_epoch AND b.epoch > 0
- AND ` + s.timeAfter("b.grant_expires_at") + `
- AND (t.status = 'queued' OR (t.status = 'running' AND t.lease_expires_at IS NOT NULL AND ` + s.timeBefore("t.lease_expires_at") + `))`
+ AND ` + sqldb.TimeAfter("b.grant_expires_at", dialect) + `
+ AND (t.status = 'queued' OR (t.status = 'running' AND t.lease_expires_at IS NOT NULL AND ` + sqldb.TimeBefore("t.lease_expires_at", dialect) + `))`
 			args := []any{consumer, nowStamp, nowStamp}
 			if capability != "" {
 				query += ` AND t.capability = ?`
@@ -403,7 +344,7 @@ WHERE t.consumer_kind = ?
 				args = append(args, taskType)
 			}
 			query += ` ORDER BY t.created_at LIMIT 50`
-			rows, err := txn.Query(ctx, s.sql(query), args...)
+			rows, err := txn.Query(ctx, query, args...)
 			if err != nil {
 				return err
 			}
@@ -447,20 +388,20 @@ WHERE t.consumer_kind = ?
 			update := `UPDATE tasks SET status = 'running', stage = 'claimed',
  lease_owner = ?, lease_expires_at = ?, control_epoch = ?, attempts = attempts + 1, updated_at = ?
  WHERE id = ? AND control_epoch = ? AND status = ?`
-			updateArgs := []any{workerID, stamp(newExpiry), newEpoch, stamp(now), chosen.TaskID, chosen.TaskEpoch, chosen.Status}
+			updateArgs := []any{workerID, sqldb.TimeText(newExpiry), newEpoch, sqldb.TimeText(now), chosen.TaskID, chosen.TaskEpoch, chosen.Status}
 			if chosen.Status == "running" {
-				update += ` AND lease_expires_at IS NOT NULL AND ` + s.timeBefore("lease_expires_at")
+				update += ` AND lease_expires_at IS NOT NULL AND ` + sqldb.TimeBefore("lease_expires_at", dialect)
 				updateArgs = append(updateArgs, nowStamp)
 			}
-			affected, err := txn.Exec(ctx, s.sql(update), updateArgs...)
+			affected, err := txn.Exec(ctx, update, updateArgs...)
 			if err != nil {
 				return err
 			}
 			if affected == 0 {
 				return errClaimContended
 			}
-			if _, err := txn.Exec(ctx, s.sql(`UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`),
-				newEpoch, stamp(now), chosen.TaskID); err != nil {
+			if _, err := txn.Exec(ctx, `UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`,
+				newEpoch, sqldb.TimeText(now), chosen.TaskID); err != nil {
 				return err
 			}
 			updated := *chosen
@@ -516,9 +457,9 @@ func (s *S) RenewLease(ctx context.Context, taskID, workerID string, epoch int64
 		if newExpiry.After(task.GrantExpiresAt) {
 			newExpiry = task.GrantExpiresAt
 		}
-		affected, err := txn.Exec(ctx, s.sql(`UPDATE tasks SET lease_expires_at = ?, updated_at = ?
- WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`),
-			stamp(newExpiry), stamp(now), taskID, workerID, epoch)
+		affected, err := txn.Exec(ctx, `UPDATE tasks SET lease_expires_at = ?, updated_at = ?
+ WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`,
+			sqldb.TimeText(newExpiry), sqldb.TimeText(now), taskID, workerID, epoch)
 		if err != nil {
 			return fmt.Errorf("task/store: renew lease: %w", err)
 		}
@@ -539,7 +480,15 @@ func (s *S) RenewLease(ctx context.Context, taskID, workerID string, epoch int64
 // PostgreSQL forUpdate takes a row lock so a fenced check and the following
 // conditional write observe one state; SQLite serializes writers itself.
 func (s *S) loadExecutionTx(ctx context.Context, txn tx.Tx, taskID string, forUpdate bool) (api.ExecutionTask, error) {
-	query := s.executionSelect(forUpdate)
+	query := `SELECT ` + executionColumns + `
+FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
+ AND b.owner_kind = t.owner_kind AND b.owner_id = t.user_id
+ AND b.target_kind = t.target_kind AND b.target_id = t.target_id
+ AND b.consumer_kind = t.consumer_kind AND b.grant_id = t.grant_id
+WHERE t.id = ?`
+	if forUpdate {
+		query += sqldb.LockRow(query, sqldb.DialectOf(txn))
+	}
 	rows, err := txn.Query(ctx, query, taskID)
 	if err != nil {
 		return api.ExecutionTask{}, fmt.Errorf("task/store: load execution: %w", err)
@@ -564,23 +513,6 @@ func (s *S) loadExecutionTx(ctx context.Context, txn tx.Tx, taskID string, forUp
 	return task, nil
 }
 
-// executionSelect renders the one fenced read. The row lock is dialect-gated:
-// PostgreSQL takes FOR UPDATE so the following conditional write observes the
-// state the check saw; SQLite has no row locks and must never receive the
-// clause (its single writer already serializes transactions).
-func (s *S) executionSelect(forUpdate bool) string {
-	query := `SELECT ` + executionColumns + `
-FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
- AND b.owner_kind = t.owner_kind AND b.owner_id = t.user_id
- AND b.target_kind = t.target_kind AND b.target_id = t.target_id
- AND b.consumer_kind = t.consumer_kind AND b.grant_id = t.grant_id
-WHERE t.id = ?`
-	if forUpdate && s.dialect == Postgres {
-		query += ` FOR UPDATE`
-	}
-	return s.sql(query)
-}
-
 func leaseFromTask(task api.ExecutionTask) api.Lease {
 	return api.Lease{
 		TaskID: task.TaskID, WorkerID: task.LeaseOwner, UserID: task.UserID,
@@ -595,12 +527,12 @@ func leaseFromTask(task api.ExecutionTask) api.Lease {
 
 // LoadExecution reads the task and its binding for fencing.
 func (s *S) LoadExecution(ctx context.Context, taskID string) (api.ExecutionTask, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT `+executionColumns+`
+	rows, err := s.db.Query(ctx, `SELECT `+executionColumns+`
 FROM tasks t JOIN task_control_bindings b ON b.task_id = t.id
  AND b.owner_kind = t.owner_kind AND b.owner_id = t.user_id
  AND b.target_kind = t.target_kind AND b.target_id = t.target_id
  AND b.consumer_kind = t.consumer_kind AND b.grant_id = t.grant_id
-WHERE t.id = ?`), taskID)
+WHERE t.id = ?`, taskID)
 	if err != nil {
 		return api.ExecutionTask{}, fmt.Errorf("task/store: load execution: %w", err)
 	}
@@ -623,10 +555,10 @@ WHERE t.id = ?`), taskID)
 
 // MarkAccepted records provider acceptance under the still-live lease.
 func (s *S) MarkAccepted(ctx context.Context, taskID, workerID, providerRequestID string, epoch int64, now time.Time) error {
-	affected, err := s.db.Exec(ctx, s.sql(`UPDATE tasks SET provider_request_id = ?, stage = 'provider_accepted',
+	affected, err := s.db.Exec(ctx, `UPDATE tasks SET provider_request_id = ?, stage = 'provider_accepted',
  progress = CASE WHEN progress < 20 THEN 20 ELSE progress END, updated_at = ?
- WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`),
-		providerRequestID, stamp(now), taskID, workerID, epoch)
+ WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`,
+		providerRequestID, sqldb.TimeText(now), taskID, workerID, epoch)
 	if err != nil {
 		return fmt.Errorf("task/store: mark accepted: %w", err)
 	}
@@ -674,8 +606,8 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
  delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = ''
  WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, s.sql(query), status, stage, resultJSON, errorText,
-			stamp(now), stamp(now), providerSucceeded, resultPersistenceFailed, stamp(now), taskID, workerID, epoch)
+		affected, err := txn.Exec(ctx, query, status, stage, resultJSON, errorText,
+			sqldb.TimeText(now), sqldb.TimeText(now), providerSucceeded, resultPersistenceFailed, sqldb.TimeText(now), taskID, workerID, epoch)
 		if err != nil {
 			return fmt.Errorf("task/store: finish task: %w", err)
 		}
@@ -690,16 +622,16 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
 // epoch on both rows in one transaction.
 func (s *S) ReleaseLease(ctx context.Context, taskID, workerID string, now time.Time) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, s.sql(`UPDATE tasks SET status = 'queued', stage = 'lease_released',
+		affected, err := txn.Exec(ctx, `UPDATE tasks SET status = 'queued', stage = 'lease_released',
  lease_owner = '', lease_expires_at = NULL, control_epoch = control_epoch + 1, updated_at = ?
- WHERE id = ? AND lease_owner = ? AND status = 'running'`), stamp(now), taskID, workerID)
+ WHERE id = ? AND lease_owner = ? AND status = 'running'`, sqldb.TimeText(now), taskID, workerID)
 		if err != nil {
 			return err
 		}
 		if affected == 0 {
 			return nil
 		}
-		rows, err := txn.Query(ctx, s.sql(`SELECT control_epoch FROM tasks WHERE id = ?`), taskID)
+		rows, err := txn.Query(ctx, `SELECT control_epoch FROM tasks WHERE id = ?`, taskID)
 		if err != nil {
 			return err
 		}
@@ -717,14 +649,13 @@ func (s *S) ReleaseLease(ctx context.Context, taskID, workerID string, now time.
 			return err
 		}
 		if err := rows.Err(); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`),
-			epoch, stamp(now), taskID); err != nil {
+		if _, err := txn.Exec(ctx, `UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`,
+			epoch, sqldb.TimeText(now), taskID); err != nil {
 			return err
 		}
 		return nil
@@ -746,7 +677,7 @@ func (s *S) FinishCanceled(ctx context.Context, taskID string, epoch int64, from
 	}
 	changed := false
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, s.sql(`UPDATE tasks
+		affected, err := txn.Exec(ctx, `UPDATE tasks
 SET status = 'canceled', stage = 'canceled', completed_at = ?, updated_at = ?,
     error_text = ?, control_epoch = control_epoch + 1, lease_owner = '', lease_expires_at = NULL,
     cancel_requested_at = CASE WHEN cancel_requested_at = '' THEN ? ELSE cancel_requested_at END,
@@ -754,15 +685,15 @@ SET status = 'canceled', stage = 'canceled', completed_at = ?, updated_at = ?,
     cancel_requested_by = CASE WHEN cancel_requested_by = '' THEN ? ELSE cancel_requested_by END,
     delivery_state = 'pending', delivery_attempts = 0, delivery_next_attempt_at = ?, delivery_lease_owner = '',
     delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = ''
-WHERE id = ? AND status = ? AND control_epoch = ?`),
-			stamp(now), stamp(now), errorText, stamp(now), errorText, actor, stamp(now), taskID, fromStatus, epoch)
+WHERE id = ? AND status = ? AND control_epoch = ?`,
+			sqldb.TimeText(now), sqldb.TimeText(now), errorText, sqldb.TimeText(now), errorText, actor, sqldb.TimeText(now), taskID, fromStatus, epoch)
 		if err != nil {
 			return fmt.Errorf("task/store: finish canceled: %w", err)
 		}
 		if affected == 0 {
 			return nil
 		}
-		rows, err := txn.Query(ctx, s.sql(`SELECT control_epoch FROM tasks WHERE id = ?`), taskID)
+		rows, err := txn.Query(ctx, `SELECT control_epoch FROM tasks WHERE id = ?`, taskID)
 		if err != nil {
 			return err
 		}
@@ -780,14 +711,13 @@ WHERE id = ? AND status = ? AND control_epoch = ?`),
 			return err
 		}
 		if err := rows.Err(); err != nil {
-			_ = rows.Close()
 			return err
 		}
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		if _, err := txn.Exec(ctx, s.sql(`UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`),
-			newEpoch, stamp(now), taskID); err != nil {
+		if _, err := txn.Exec(ctx, `UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`,
+			newEpoch, sqldb.TimeText(now), taskID); err != nil {
 			return err
 		}
 		changed = true
@@ -814,13 +744,13 @@ func (s *S) RequestCancel(ctx context.Context, taskID string, epoch int64, actor
  cancel_reason = CASE WHEN cancel_reason = '' THEN ? ELSE cancel_reason END,
  cancel_requested_by = CASE WHEN cancel_requested_by = '' THEN ? ELSE cancel_requested_by END,
  updated_at = ?`
-	args := []any{stamp(now), reasonText, actor, stamp(now)}
+	args := []any{sqldb.TimeText(now), reasonText, actor, sqldb.TimeText(now)}
 	if providerAccepted {
 		set += `, provider_cancel_status = CASE WHEN provider_cancel_status = '' THEN 'requested' ELSE provider_cancel_status END`
 	}
 	args = append(args, taskID, epoch)
-	affected, err := s.db.Exec(ctx, s.sql(`UPDATE tasks SET `+set+`
-WHERE id = ? AND control_epoch = ? AND status = 'running'`), args...)
+	affected, err := s.db.Exec(ctx, `UPDATE tasks SET `+set+`
+WHERE id = ? AND control_epoch = ? AND status = 'running'`, args...)
 	if err != nil {
 		return false, fmt.Errorf("task/store: request cancel: %w", err)
 	}
@@ -829,8 +759,8 @@ WHERE id = ? AND control_epoch = ? AND status = 'running'`), args...)
 
 // LoadRetry returns the persisted retry authorization evidence.
 func (s *S) LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT i.max_charge_set, i.max_charge_microcredits, t.media_recovery_json, t.billing_order_id
-FROM task_idempotency i JOIN tasks t ON t.id = i.task_id WHERE t.id = ? AND t.user_id = ?`), taskID, userID)
+	rows, err := s.db.Query(ctx, `SELECT i.max_charge_set, i.max_charge_microcredits, t.media_recovery_json, t.billing_order_id
+FROM task_idempotency i JOIN tasks t ON t.id = i.task_id WHERE t.id = ? AND t.user_id = ?`, taskID, userID)
 	if err != nil {
 		return 0, false, false, "", false, fmt.Errorf("task/store: load retry: %w", err)
 	}
@@ -856,8 +786,8 @@ FROM task_idempotency i JOIN tasks t ON t.id = i.task_id WHERE t.id = ? AND t.us
 // whether the provider call actually succeeded and whether result persistence
 // failed.
 func (s *S) TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT status, media_recovery_json, provider_succeeded, result_persist_failed
- FROM tasks WHERE billing_order_id = ? LIMIT 1`), orderID)
+	rows, err := s.db.Query(ctx, `SELECT status, media_recovery_json, provider_succeeded, result_persist_failed
+ FROM tasks WHERE billing_order_id = ? LIMIT 1`, orderID)
 	if err != nil {
 		return "", false, false, false, false, fmt.Errorf("task/store: task fact: %w", err)
 	}
@@ -882,9 +812,9 @@ func (s *S) TaskFactForOrder(ctx context.Context, orderID string) (status string
 // one owner for one target, oldest first. It is deliberately not paged: a
 // delete gate must see the complete occupancy set, not a list's first page.
 func (s *S) ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]api.TaskSnapshot, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id FROM tasks
+	rows, err := s.db.Query(ctx, `SELECT id FROM tasks
  WHERE user_id = ? AND target_kind = ? AND target_id = ? AND status IN ('queued', 'running')
- ORDER BY created_at, id`), userID, targetKind, targetID)
+ ORDER BY created_at, id`, userID, targetKind, targetID)
 	if err != nil {
 		return nil, fmt.Errorf("task/store: list in-flight: %w", err)
 	}
@@ -922,12 +852,13 @@ func (s *S) ListDueDeliveries(ctx context.Context, now time.Time, limit int) ([]
 	if limit <= 0 {
 		limit = 10
 	}
-	nowStamp := stamp(now)
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id FROM tasks
+	dialect := sqldb.DialectOf(s.db)
+	nowStamp := sqldb.TimeText(now)
+	rows, err := s.db.Query(ctx, `SELECT id FROM tasks
  WHERE delivery_state = 'pending'
-   AND (delivery_lease_expires_at IS NULL OR delivery_lease_expires_at = '' OR `+s.timeBefore("delivery_lease_expires_at")+`)
-   AND (delivery_next_attempt_at = '' OR NOT (`+s.timeAfter("delivery_next_attempt_at")+`))
- ORDER BY delivery_next_attempt_at, id LIMIT ?`), nowStamp, nowStamp, limit)
+   AND (delivery_lease_expires_at IS NULL OR delivery_lease_expires_at = '' OR `+sqldb.TimeBefore("delivery_lease_expires_at", dialect)+`)
+   AND (delivery_next_attempt_at = '' OR NOT (`+sqldb.TimeAfter("delivery_next_attempt_at", dialect)+`))
+ ORDER BY delivery_next_attempt_at, id LIMIT ?`, nowStamp, nowStamp, limit)
 	if err != nil {
 		return nil, fmt.Errorf("task/store: list due deliveries: %w", err)
 	}
@@ -962,12 +893,13 @@ func (s *S) ListDueDeliveries(ctx context.Context, now time.Time, limit int) ([]
 // another dispatcher holding it answers false; there is no double delivery
 // claim without an expiry.
 func (s *S) ClaimDelivery(ctx context.Context, taskID, workerID string, now time.Time, lease time.Duration) (bool, error) {
-	nowStamp := stamp(now)
-	affected, err := s.db.Exec(ctx, s.sql(`UPDATE tasks
+	dialect := sqldb.DialectOf(s.db)
+	nowStamp := sqldb.TimeText(now)
+	affected, err := s.db.Exec(ctx, `UPDATE tasks
 SET delivery_lease_owner = ?, delivery_lease_expires_at = ?, updated_at = ?
 WHERE id = ? AND delivery_state = 'pending'
-  AND (delivery_lease_expires_at IS NULL OR delivery_lease_expires_at = '' OR `+s.timeBefore("delivery_lease_expires_at")+`)`),
-		workerID, stamp(now.Add(lease)), nowStamp, taskID, nowStamp)
+  AND (delivery_lease_expires_at IS NULL OR delivery_lease_expires_at = '' OR `+sqldb.TimeBefore("delivery_lease_expires_at", dialect)+`)`,
+		workerID, sqldb.TimeText(now.Add(lease)), nowStamp, taskID, nowStamp)
 	if err != nil {
 		return false, fmt.Errorf("task/store: claim delivery: %w", err)
 	}
@@ -977,11 +909,11 @@ WHERE id = ? AND delivery_state = 'pending'
 // MarkDelivered completes one delivery lease exactly once. Repeated calls or a
 // stale lease change nothing (false).
 func (s *S) MarkDelivered(ctx context.Context, taskID, workerID string, now time.Time) (bool, error) {
-	affected, err := s.db.Exec(ctx, s.sql(`UPDATE tasks
+	affected, err := s.db.Exec(ctx, `UPDATE tasks
 SET delivery_state = 'delivered', delivered_at = ?, delivery_lease_owner = '',
     delivery_lease_expires_at = NULL, delivery_last_error = '', updated_at = ?
-WHERE id = ? AND delivery_lease_owner = ? AND delivery_state = 'pending'`),
-		stamp(now), stamp(now), taskID, workerID)
+WHERE id = ? AND delivery_lease_owner = ? AND delivery_state = 'pending'`,
+		sqldb.TimeText(now), sqldb.TimeText(now), taskID, workerID)
 	if err != nil {
 		return false, fmt.Errorf("task/store: mark delivered: %w", err)
 	}
@@ -993,67 +925,13 @@ WHERE id = ? AND delivery_lease_owner = ? AND delivery_state = 'pending'`),
 // becomes "failed" so an unknown consumer or a permanently failing sink stays
 // inspectable instead of retrying forever.
 func (s *S) RecordDeliveryFailure(ctx context.Context, taskID, workerID, state, lastError string, next, now time.Time) (bool, error) {
-	affected, err := s.db.Exec(ctx, s.sql(`UPDATE tasks
+	affected, err := s.db.Exec(ctx, `UPDATE tasks
 SET delivery_state = ?, delivery_attempts = delivery_attempts + 1, delivery_next_attempt_at = ?,
     delivery_last_error = ?, delivery_lease_owner = '', delivery_lease_expires_at = NULL, updated_at = ?
-WHERE id = ? AND delivery_lease_owner = ? AND delivery_state = 'pending'`),
-		state, stamp(next), lastError, stamp(now), taskID, workerID)
+WHERE id = ? AND delivery_lease_owner = ? AND delivery_state = 'pending'`,
+		state, sqldb.TimeText(next), lastError, sqldb.TimeText(now), taskID, workerID)
 	if err != nil {
 		return false, fmt.Errorf("task/store: record delivery failure: %w", err)
 	}
 	return affected > 0, nil
 }
-
-// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
-// foundation may not import database/sql, so each store owns this small
-// adapter (see backend/ARCHITECTURE.md).
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction: commit only when fn returns nil,
-// rollback otherwise. The closure receives the neutral transaction view.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx is the transactional handle satisfied by *sql.Tx.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (tx.Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-var (
-	_ tx.Tx = (*sqlTx)(nil)
-	_ tx.DB = (*sqlDB)(nil)
-)

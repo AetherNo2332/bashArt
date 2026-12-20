@@ -25,6 +25,7 @@ export const UNAVAILABLE_FEATURE_FLAGS: AccountFeatureFlags = {
 export interface AccountProfile {
   displayName: string
   email: string
+  emailVerified: boolean
   avatarUrl: string | null
   /** 第三方登录提供方标识（如 oauth provider），未绑定为 null。 */
   oauthProvider: string | null
@@ -78,39 +79,21 @@ export interface FeedbackItem {
   createdAt: number
 }
 
-export interface ReferralStats {
-  /** 邀请注册数。 */
-  registered: number
-  /** 已充值用户数。 */
-  paidUsers: number
-  /** 邀请充值金额。 */
-  rechargeAmount: number
-  /** 累计返佣积分。 */
-  commissionCredits: number
+/** 钱包余额（积分单位；由后端微积分换算，前端不做金额换算）。 */
+export interface WalletBalance {
+  availableCredits: number
+  reservedCredits: number
 }
 
-export interface ReferralOverview {
-  /** 入口不可见 / 403 时为 false，页面渲染不可用空态。 */
-  available: boolean
-  link: string
-  code: string
-  /** 返佣比例（百分比数值，0–100）。 */
-  commissionRate: number
-  stats: ReferralStats
-}
-
-export type ReferralRecordKind = 'invite' | 'commission'
-
-export interface ReferralRecord {
+/** 一条钱包流水（积分单位；时间为 epoch 毫秒）。 */
+export interface WalletLedgerEntry {
   id: string
-  kind: ReferralRecordKind
-  description: string
-  amount: number
+  type: string
+  amountCredits: number
+  balanceAfterCredits: number
+  memo: string
+  referenceKey: string
+  orderId: string
   createdAt: number
 }
 
-export interface ReferralRecordPage {
-  records: ReferralRecord[]
-  total: number
-  page: number
-}

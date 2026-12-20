@@ -115,7 +115,7 @@ var fixedNow = time.Date(2026, 12, 17, 10, 0, 0, 123000000, time.UTC)
 
 func newFakeJournal(t *testing.T, db *fakeDB) *T {
 	t.Helper()
-	journal, err := New(Deps{DB: db, Dialect: SQLite, Now: func() time.Time { return fixedNow }})
+	journal, err := New(Deps{DB: db, Now: func() time.Time { return fixedNow }})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -144,25 +144,15 @@ func TestNew_ValidatesDeps(t *testing.T) {
 		t.Fatalf("New without DB error = %v, want ErrMissingDB", err)
 	}
 	db := &fakeDB{}
-	if _, err := New(Deps{DB: db, Dialect: "mysql"}); !errors.Is(err, ErrUnsupportedDialect) {
-		t.Fatalf("New with unknown dialect error = %v, want ErrUnsupportedDialect", err)
-	}
 	journal, err := New(Deps{DB: db})
 	if err != nil || journal == nil {
 		t.Fatalf("New with defaults: journal=%v err=%v", journal, err)
 	}
-	if journal.dialect != Postgres {
-		t.Fatalf("default dialect = %q, want postgres", journal.dialect)
-	}
 	if journal.now == nil {
 		t.Fatal("default Now is nil")
 	}
-	if got := journal.sql(selectOperationSQL); !strings.Contains(got, "$1") || strings.Contains(got, "?") {
-		t.Fatalf("postgres select SQL was not rebound: %s", got)
-	}
-	sqlite := newFakeJournal(t, db)
-	if got := sqlite.sql(selectOperationSQL); !strings.Contains(got, "?") {
-		t.Fatalf("sqlite select SQL was rebound: %s", got)
+	if !strings.Contains(selectOperationSQL, "?") || strings.Contains(selectOperationSQL, "$") {
+		t.Fatalf("select SQL should keep portable '?': %s", selectOperationSQL)
 	}
 }
 

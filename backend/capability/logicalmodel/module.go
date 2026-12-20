@@ -339,6 +339,25 @@ func (m *Module) Models(ctx context.Context, includeArchived bool) ([]api.Logica
 	return m.store.Models(ctx, includeArchived)
 }
 
+// AdminModels projects active models into the narrow admin directory view.
+// It does not change model catalog ownership or expose archived rows.
+func (m *Module) AdminModels(ctx context.Context) ([]api.AdminModelView, error) {
+	models, err := m.store.Models(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.AdminModelView, 0, len(models))
+	for _, model := range models {
+		out = append(out, api.AdminModelView{
+			ID: model.ID, Code: model.Code, Name: model.Name, Capability: model.Capability,
+			Enabled: model.Enabled, RevisionSequence: model.RevisionSequence,
+			ActiveRevisionID: model.ActiveRevisionID, SourceChannelModelID: model.SourceChannelModelID,
+			PricePolicy: model.PricePolicy, BillingMode: model.BillingMode, UpdatedAt: model.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
 // Revision returns one revision snapshot.
 func (m *Module) Revision(ctx context.Context, id string) (api.Revision, error) {
 	return m.store.Revision(ctx, id)

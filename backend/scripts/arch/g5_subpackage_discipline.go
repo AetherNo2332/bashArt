@@ -10,24 +10,25 @@ import (
 const (
 	ruleSubDiscipline = "G5"
 
-	detailBlacklistDir   = "forbidden directory %q: the target skeleton is api/ + facade.go + module.go + flat invariant subpackages + store/ + surface/, never a technical-layer or shared bucket"
-	detailFacadeBranch   = "facade.go may hold aliases, constants, embeddings and one-line forwarding only; %s is banned"
-	detailFacadeField    = "facade.go declares a named struct field %q: aggregated exports use embedding (no named fields) so the facade cannot grow state"
-	detailFacadeSib      = "%q imports sibling package %q: a subpackage facade validates Deps and forwards only; sibling capabilities move into internal/ (facade edge) or Deps (port edge)"
-	detailExtraExport    = "%q exports function %q: only <sub>.go may export functions in an invariant subpackage (everything else is internal/)"
-	detailSiblingField   = "struct %q field %q holds the named sibling type %q: neither edge may store a sibling instance in a field"
-	detailDepsSibling    = "Deps field %q uses sibling type %q: declare the narrow port locally (port edge) or use the pure value directly (facade edge)"
-	detailIOPort         = "%q is a sibling capability reached from internal/: internal/ may only import stdlib, foundation/, this domain's api/ and its own subtree (facade edges need an explicit DAG entry)"
-	detailAssertSib      = "type assertion to sibling concrete type %q: runtime penetration is banned in both edge models"
-	detailTxToken        = "transaction token %q outside store/: only store/ (or an explicit Atomic/Tx port) owns Begin/Commit/Rollback/Transaction"
-	detailORMToken       = "ORM handle %q outside store/: row-level neutrality is a store/-only privilege"
-	detailPrint          = "%s.%s outside surface/ and store/: logging goes through an injected Log port with the fixed key set"
-	detailEnvRead        = "%s.%s inside a capability/domain package: configuration arrives through Deps/policysettings, never from the process environment"
-	detailSQLInInternal  = "internal/ imports database/sql: only store/ owns SQL; internal logic receives values through Deps"
-	detailHTTPInInternal = "internal/ may not import net/http (%q): the only egress is the injected Fetch port with neutral request/response types"
-	detailTestIO         = "subpackage test uses %q: subpackage tests run on fake Deps only (no DB, HTTP, sockets or filesystem)"
-	detailTestSkip       = "t.Skip in a subpackage test: skipped invariants are not allowed; register a debt entry instead"
-	detailNoSubTest      = "invariant subpackage %q has no %q test: every subpackage proves its invariant with a fake-Deps test"
+	detailBlacklistDir      = "forbidden directory %q: the target skeleton is api/ + facade.go + module.go + flat invariant subpackages + store/ + surface/, never a technical-layer or shared bucket"
+	detailFacadeBranch      = "facade.go may hold aliases, constants, embeddings and one-line forwarding only; %s is banned"
+	detailFacadeField       = "facade.go declares a named struct field %q: aggregated exports use embedding (no named fields) so the facade cannot grow state"
+	detailFacadeSib         = "%q imports sibling package %q: a subpackage facade validates Deps and forwards only; sibling capabilities move into internal/ (facade edge) or Deps (port edge)"
+	detailExtraExport       = "%q exports function %q: only <sub>.go may export functions in an invariant subpackage (everything else is internal/)"
+	detailSiblingField      = "struct %q field %q holds the named sibling type %q: neither edge may store a sibling instance in a field"
+	detailDepsSibling       = "Deps field %q uses sibling type %q: declare the narrow port locally (port edge) or use the pure value directly (facade edge)"
+	detailIOPort            = "%q is a sibling capability reached from internal/: internal/ may only import stdlib, foundation/, this domain's api/ and its own subtree (facade edges need an explicit DAG entry)"
+	detailAssertSib         = "type assertion to sibling concrete type %q: runtime penetration is banned in both edge models"
+	detailTxToken           = "transaction token %q outside store/: only store/ (or an explicit Atomic/Tx port) owns Begin/Commit/Rollback/Transaction"
+	detailORMToken          = "ORM handle %q outside store/: row-level neutrality is a store/-only privilege"
+	detailPrint             = "%s.%s outside surface/ and store/: logging goes through an injected Log port with the fixed key set"
+	detailEnvRead           = "%s.%s inside a capability/domain package: configuration arrives through Deps/policysettings, never from the process environment"
+	detailSQLInInternal     = "internal/ imports database/sql: only store/ owns SQL; internal logic receives values through Deps"
+	detailSQLOutsideAdapter = "non-adapter package imports database/sql: only store/ and surface/ own the driver; domain code reaches it through the injected tx.DB port"
+	detailHTTPInInternal    = "internal/ may not import net/http (%q): the only egress is the injected Fetch port with neutral request/response types"
+	detailTestIO            = "subpackage test uses %q: subpackage tests run on fake Deps only (no DB, HTTP, sockets or filesystem)"
+	detailTestSkip          = "t.Skip in a subpackage test: skipped invariants are not allowed; register a debt entry instead"
+	detailNoSubTest         = "invariant subpackage %q has no %q test: every subpackage proves its invariant with a fake-Deps test"
 )
 
 // ioRoster is the explicit IO capability roster from §7.1. A sibling on this
@@ -74,6 +75,7 @@ func g5SubpackageDiscipline(p *Project) []Finding {
 			if ClassOf(pkg.Rel) == ClassCapability || ClassOf(pkg.Rel) == ClassModules {
 				out = append(out, g5TxAndLogging(pkg, sf)...)
 				out = append(out, g5EnvReads(pkg, sf)...)
+				out = append(out, g5SQLOutsideAdapter(pkg, sf)...)
 			}
 		}
 		for _, sf := range pkg.Tests {
@@ -386,6 +388,27 @@ func g5InternalImports(p *Project, sf *SourceFile) []Finding {
 		}
 		return true
 	})
+	return out
+}
+
+// g5SQLOutsideAdapter bans database/sql in capability/module production files
+// outside the store/ and surface/ adapter directories. During the store
+// transition the old stores keep database/sql (store/ exemption); surface/
+// already owns HTTP and driver wiring. Subpackage roots, facades, module/api
+// and internal/ packages reach the database only through the injected tx.DB
+// port, so a driver-level error such as sql.ErrNoRows never leaks into an
+// invariant layer.
+func g5SQLOutsideAdapter(pkg *Package, sf *SourceFile) []Finding {
+	var out []Finding
+	if InStore(sf.Rel) || InSurface(sf.Rel) {
+		return out
+	}
+	for _, imp := range imports(sf) {
+		if imp.Path == "database/sql" {
+			out = append(out, Finding{Rule: ruleSubDiscipline, Path: sf.Rel, Line: imp.Line,
+				Detail: detailSQLOutsideAdapter})
+		}
+	}
 	return out
 }
 

@@ -7,11 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"strings"
 
 	"bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/foundation/httpx"
 )
 
 const maxBody = 1 << 20
@@ -85,6 +85,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, actor string) {
 	switch {
+	case path == "/admin/logical-models" && r.Method == http.MethodGet:
+		items, err := h.directory.AdminModels(r.Context())
+		writeResultStatus(w, http.StatusOK, items, err)
 	case path == "/admin/logical-models" && r.Method == http.MethodPost:
 		var body api.LogicalModel
 		if !decode(w, r, &body) {
@@ -156,6 +159,9 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			return
 		}
 		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceSKU(r.Context(), actor, id))
+	case path == "/admin/user-groups" && r.Method == http.MethodGet:
+		groups, err := h.groups.List(r.Context())
+		writeResultStatus(w, http.StatusOK, groups, err)
 	case path == "/admin/user-groups" && r.Method == http.MethodPost:
 		var body api.UserGroup
 		if !decode(w, r, &body) {
@@ -196,14 +202,11 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
-	if err != nil || len(body) > maxBody {
-		writeError(w, http.StatusRequestEntityTooLarge, "logicalmodel.body", "request body is too large")
-		return false
-	}
-	decoder := json.NewDecoder(strings.NewReader(string(body)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
+	if err := httpx.DecodeJSON(w, r, target, maxBody); err != nil {
+		if httpx.IsTooLarge(err) {
+			writeError(w, http.StatusRequestEntityTooLarge, "logicalmodel.body", "request body is too large")
+			return false
+		}
 		writeError(w, http.StatusBadRequest, "logicalmodel.json", "invalid JSON body")
 		return false
 	}
@@ -231,13 +234,9 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 		writeError(w, code, "logicalmodel.error", err.Error())
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(value)
+	httpx.WriteJSON(w, status, value)
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message})
+	httpx.WriteError(w, status, code, message)
 }

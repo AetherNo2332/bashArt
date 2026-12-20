@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { DramaProjectReadPort } from '../model/ports'
@@ -22,7 +23,7 @@ scope.IS_REACT_ACT_ENVIRONMENT = true
 type ReactModule = typeof import('react')
 let act: ReactModule['act']
 let createElement: ReactModule['createElement']
-let createRoot: typeof import('react-dom/client')['createRoot']
+let createRoot: (typeof import('react-dom/client'))['createRoot']
 
 beforeAll(async () => {
   const react = await import('react')
@@ -70,7 +71,7 @@ function project(id: string, title: string): DramaProject {
   return {
     id,
     title,
-    status: 'inProgress',
+    status: 'running',
     ratio: '9:16',
     style: '',
     updatedAt: 0,
@@ -95,7 +96,11 @@ function mount(read?: DramaProjectReadPort): Harness {
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const root = createRoot(host as unknown as HTMLDivElement)
-  act(() => root.render(createElement(Probe)))
+  act(() =>
+    root.render(
+      createElement(QueryClientProvider, { client: new QueryClient() }, createElement(Probe)),
+    ),
+  )
   return {
     get api() {
       return api as DramaListApi
@@ -119,6 +124,7 @@ describe('useDramaList 加载 / 错误 / 陈旧态', () => {
 
       await act(async () => {
         fx.pending[0]!.resolve([project('p1', 'Demo')])
+        await Bun.sleep(10)
       })
       expect(h.api.loading).toBe(false)
       expect(h.api.projects).toHaveLength(1)
@@ -135,17 +141,20 @@ describe('useDramaList 加载 / 错误 / 陈旧态', () => {
     try {
       await act(async () => {
         fx.pending[0]!.reject(new Error('boom'))
+        await Bun.sleep(10)
       })
       expect(h.api.error).toBe('boom')
       expect(h.api.stale).toBe(false)
       expect(h.api.projects).toEqual([])
 
-      act(() => {
+      await act(async () => {
         h.api.reload()
+        await Bun.sleep(10)
       })
       expect(h.api.loading).toBe(true)
       await act(async () => {
         fx.pending[1]!.resolve([project('p2', 'Demo 2')])
+        await Bun.sleep(10)
       })
       expect(h.api.error).toBeNull()
       expect(h.api.stale).toBe(false)
@@ -161,24 +170,29 @@ describe('useDramaList 加载 / 错误 / 陈旧态', () => {
     try {
       await act(async () => {
         fx.pending[0]!.resolve([project('p1', 'A'), project('p2', 'B')])
+        await Bun.sleep(10)
       })
       expect(h.api.projects).toHaveLength(2)
 
-      act(() => {
+      await act(async () => {
         h.api.reload()
+        await Bun.sleep(10)
       })
       await act(async () => {
         fx.pending[1]!.reject(new Error('boom'))
+        await Bun.sleep(10)
       })
       expect(h.api.projects).toHaveLength(2)
       expect(h.api.error).toBe('boom')
       expect(h.api.stale).toBe(true)
 
-      act(() => {
+      await act(async () => {
         h.api.reload()
+        await Bun.sleep(10)
       })
       await act(async () => {
         fx.pending[2]!.resolve([project('p3', 'C')])
+        await Bun.sleep(10)
       })
       expect(h.api.projects).toHaveLength(1)
       expect(h.api.error).toBeNull()

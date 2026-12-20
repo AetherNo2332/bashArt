@@ -1,6 +1,6 @@
 // Package query holds the pure SQL-building helpers of the assets store:
 // the timestamp codec and the chunk-parts codec. Placeholder rebinding is the
-// shared foundation/sqltext rule, not a local copy.
+// shared foundation/sqldb handle's responsibility, not a local copy.
 package query
 
 import (
@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/assets/api"
+	"bashart/backend/foundation/sqldb"
 )
 
 // timestampLayout is RFC3339 with a fixed nine-digit fraction. The fraction is
@@ -17,6 +18,11 @@ import (
 // trailing zeros, and then "…09:00:00.5Z" sorts before "…09:00:00Z", which
 // silently breaks every `expires_at > ?` / `next_attempt_at <= ?` comparison of
 // this package inside the same second.
+//
+// 特例（承重不变量，见迁移简报 §5）：写入必须保留这个定宽 9 位纳秒布局，
+// 因为本包所有时间比较都是同秒内的字符串字典序比较；读取解析则统一上收
+// 到 foundation/sqldb.ParseTimeText（兼容定宽 9 位/3 位毫秒与可变宽
+// RFC3339Nano）。
 const timestampLayout = "2006-01-02T15:04:05.000000000Z07:00"
 
 // Timestamp renders a time for a TEXT column: UTC, fixed width, sorted
@@ -24,13 +30,11 @@ const timestampLayout = "2006-01-02T15:04:05.000000000Z07:00"
 // comparison on this exact format).
 func Timestamp(t time.Time) string { return t.UTC().Format(timestampLayout) }
 
-// ParseTimestamp reads a TEXT timestamp. It accepts both the fixed-width form
-// written by Timestamp and the variable-width RFC3339Nano rows of older data.
+// ParseTimestamp reads a TEXT timestamp. Parsing is delegated to the shared
+// foundation codec, which accepts both the fixed-width form written by
+// Timestamp and the variable-width RFC3339Nano rows of older data.
 func ParseTimestamp(raw string) (time.Time, error) {
-	if strings.TrimSpace(raw) == "" {
-		return time.Time{}, nil
-	}
-	return time.Parse(time.RFC3339Nano, raw)
+	return sqldb.ParseTimeText(raw)
 }
 
 // partsDoc is the persisted session payload. It keeps the received byte count

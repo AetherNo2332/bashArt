@@ -12,6 +12,7 @@ import (
 	"bashart/backend/capability/assets"
 	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/channeladmin"
+	channeladminapi "bashart/backend/capability/channeladmin/api"
 	"bashart/backend/capability/identity"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
@@ -380,7 +381,16 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		// dispatch by the reclaimed-attempt guard (Attempts > 1) and failed with
 		// an unknown-outcome record rather than calling the provider twice. A
 		// crash before the first dispatch is conservatively failed the same way.
+		started := time.Now()
 		wire, err := r.provider.ExecuteProtocol(ctx, credentials.BaseURL, agentSpec, extraHeaders)
+		elapsed := time.Since(started).Milliseconds()
+		recordCallLog(ctx, r.channels, channeladminapi.ApiCallLog{
+			UserID: claim.Task.UserID, TaskID: claim.Task.TaskID, ChannelID: claim.Task.ChannelID,
+			Capability: plan.Capability, Protocol: plan.Protocol, Model: plan.Model,
+			Operation: "agent", Method: agentSpec.Method, EndpointPath: agentSpec.Path,
+			Status: callLogStatus(err), HTTPStatus: wire.Status, LatencyMS: elapsed,
+			ErrorSummary: callLogErrorSummary(err),
+		})
 		if err != nil {
 			if failErr := r.failModelStep(ctx, lease, "failed",
 				"provider model request failed or its outcome is unknown; the step was not retried"); failErr != nil {
@@ -411,7 +421,16 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		if err != nil {
 			return r.failMalformedModelStep(ctx, lease, "provider create request is unsupported")
 		}
+		started := time.Now()
 		wire, err := r.provider.ExecuteProtocol(ctx, credentials.BaseURL, createSpec, extraHeaders)
+		elapsed := time.Since(started).Milliseconds()
+		recordCallLog(ctx, r.channels, channeladminapi.ApiCallLog{
+			UserID: claim.Task.UserID, TaskID: claim.Task.TaskID, ChannelID: claim.Task.ChannelID,
+			Capability: plan.Capability, Protocol: plan.Protocol, Model: plan.Model,
+			Operation: "text", Method: createSpec.Method, EndpointPath: createSpec.Path,
+			Status: callLogStatus(err), HTTPStatus: wire.Status, LatencyMS: elapsed,
+			ErrorSummary: callLogErrorSummary(err),
+		})
 		if err != nil {
 			if failErr := r.failModelStep(ctx, lease, "failed",
 				"provider model request failed or its outcome is unknown; the step was not retried"); failErr != nil {

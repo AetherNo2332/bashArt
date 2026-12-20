@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
-import { resolveRouteFeature, type FeatureKey } from './route-paths'
+import { isGuestWorkspacePath, resolveRouteFeature, type FeatureKey } from './route-paths'
 
 const win = new Window({ url: 'http://localhost/' })
 const scope = globalThis as unknown as Record<string, unknown>
@@ -58,6 +58,16 @@ describe('路由路径 → 域解析', () => {
     expect(resolveRouteFeature('/projects/')).toBe('drama')
     expect(resolveRouteFeature('/no-such-page')).toBeNull()
     expect(resolveRouteFeature('/plugins/unknown')).toBeNull()
+  })
+
+  test('游客白名单仅 / 与 /create（含尾斜杠）放行，未知/子路径一律拒绝', () => {
+    expect(isGuestWorkspacePath('/')).toBe(true)
+    expect(isGuestWorkspacePath('/create')).toBe(true)
+    expect(isGuestWorkspacePath('/create/')).toBe(true)
+    expect(isGuestWorkspacePath('/settings')).toBe(false)
+    expect(isGuestWorkspacePath('/canvas')).toBe(false)
+    expect(isGuestWorkspacePath('/create/xxx')).toBe(false)
+    expect(isGuestWorkspacePath('/no-such-page')).toBe(false)
   })
 
   test('与 router 的 handle.feature 声明逐条一致', async () => {

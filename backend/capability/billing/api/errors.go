@@ -23,14 +23,11 @@ var (
 	// ErrIllegalTransition is returned by the order state machine for any
 	// transition the matrix does not allow.
 	ErrIllegalTransition = errclass.NewError(errclass.ClassConflict, "billing.illegal_transition", "illegal order transition")
-	// ErrNotFound covers an unknown order, product, payment order or code.
+	// ErrNotFound covers an unknown order or redeem code.
 	ErrNotFound = errclass.NewError(errclass.ClassNotFound, "billing.not_found", "not found")
-	// ErrLimitExceeded covers the size and count caps: too many active
-	// payment orders, a redeem batch above 5000, a page above its limit.
+	// ErrLimitExceeded covers the size and count caps: a redeem batch above
+	// 5000, a page above its limit.
 	ErrLimitExceeded = errclass.NewError(errclass.ClassRateLimited, "billing.limit_exceeded", "limit exceeded")
-	// ErrSignatureInvalid is a provider callback whose signature does not
-	// match; it is never retried and never credited.
-	ErrSignatureInvalid = errclass.NewError(errclass.ClassInvalid, "billing.signature_invalid", "notification signature invalid")
 	// ErrStoreUnavailable wraps every persistence failure so callers never
 	// parse SQL driver strings to decide what happened.
 	ErrStoreUnavailable = errclass.NewError(errclass.ClassUnavailable, "billing.unavailable", "store unavailable")

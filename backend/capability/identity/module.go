@@ -15,7 +15,6 @@ import (
 	"bashart/backend/capability/identity/credentials"
 	"bashart/backend/capability/identity/oauth"
 	"bashart/backend/capability/identity/principal"
-	"bashart/backend/capability/identity/retention"
 	"bashart/backend/capability/identity/scopeauthz"
 	"bashart/backend/capability/identity/session"
 	"bashart/backend/capability/identity/verification"
@@ -77,7 +76,6 @@ type Module struct {
 	scopes     *scopeauthz.T
 	codes      *verification.T
 	federation *oauth.T
-	sweeper    *retention.T
 }
 
 var (
@@ -153,11 +151,6 @@ func New(deps api.Deps) (*Module, error) {
 	}); err != nil {
 		return nil, wiringError(err)
 	}
-	if module.sweeper, err = retention.New(retention.Deps{
-		Ports: retentionPorts{KV: deps.KV, Mail: deps.Mail},
-	}); err != nil {
-		return nil, wiringError(err)
-	}
 	return module, nil
 }
 
@@ -225,15 +218,6 @@ func (m *Module) VerifyTaskGrant(ctx context.Context, raw string, body []byte) (
 	return claims, nil
 }
 
-// Sweep runs the email-log retention job and reports what happened.
-func (m *Module) Sweep(ctx context.Context, now time.Time) (deleted int64, skipped bool, err error) {
-	swept, err := m.sweeper.Sweep(ctx, now)
-	if err != nil {
-		return 0, false, err
-	}
-	return swept.Deleted, swept.Skipped, nil
-}
-
 // Register is the trusted in-process registration entry kept for the
 // composition/bootstrap callers: it creates an account directly without the
 // self-service admission checks. The very first registration wins the
@@ -298,6 +282,17 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 // code supplied then is still redeemed so that a bootstrap admin can start with
 // a verified address.
 func (m *Module) RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (api.Session, error) {
+	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, "")
+}
+
+// RegisterVerifiedWithReferral is RegisterVerified plus the affiliate code the
+// registration carried. The binding is attempted after the account exists and
+// is best-effort: a binding failure never fails or rolls back the registration.
+func (m *Module) RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
+	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, referralCode)
+}
+
+func (m *Module) registerVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
 	username = strings.TrimSpace(username)
 	email = normalizeEmail(email)
 	if !acceptedTerms {
@@ -360,7 +355,14 @@ func (m *Module) RegisterVerified(ctx context.Context, username, email, password
 			return api.Session{}, writeError(err)
 		}
 		if created {
-			return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+			m.bindPromoterBestEffort(ctx, user.ID, referralCode)
+			account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+			if err != nil {
+				return api.Session{}, err
+			}
+			m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
+				map[string]string{"method": "password", "result": "success"})
+			return account, nil
 		}
 		// Another instance created the first account between the count and the
 		// conditional insert. The bootstrap code (if any) was already consumed, so
@@ -387,7 +389,25 @@ func (m *Module) RegisterVerified(ctx context.Context, username, email, password
 	if err := m.deps.Registrar.Create(ctx, user); err != nil {
 		return api.Session{}, writeError(err)
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	m.bindPromoterBestEffort(ctx, user.ID, referralCode)
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	if err != nil {
+		return api.Session{}, err
+	}
+	m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
+		map[string]string{"method": "password", "result": "success"})
+	return account, nil
+}
+
+// bindPromoterBestEffort forwards the registration affiliate code to the
+// injected narrow port. It never fails the registration: the account already
+// exists, and a failed binding can still be repaired later through the
+// authenticated bind endpoint.
+func (m *Module) bindPromoterBestEffort(ctx context.Context, userID, code string) {
+	if m.deps.PromoterBinder == nil || strings.TrimSpace(code) == "" {
+		return
+	}
+	_ = m.deps.PromoterBinder.BindReferral(ctx, userID, code)
 }
 
 // Login checks a password and issues a session. Every failure is the same
@@ -407,18 +427,26 @@ func (m *Module) Login(ctx context.Context, login, password string) (api.Session
 	if err != nil {
 		if errors.Is(err, api.ErrUnauthenticated) {
 			_ = m.passwords.Verify(dummyPasswordHash, password)
+			m.recordEvent(ctx, "", "identity.login_failure", "identity_session", "", "login failed: unknown account",
+				map[string]string{"method": "password", "result": "failure", "reason": "unknown_account"})
 			return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 		}
 		return api.Session{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
 	}
 	if user.PasswordHash == "" {
 		_ = m.passwords.Verify(dummyPasswordHash, password)
+		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: passwordless account",
+			map[string]string{"method": "password", "result": "failure", "reason": "passwordless"})
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if err := m.passwords.Verify(user.PasswordHash, password); err != nil {
+		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: bad credentials",
+			map[string]string{"method": "password", "result": "failure", "reason": "bad_credentials"})
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if user.Status != statusActive {
+		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: account suspended",
+			map[string]string{"method": "password", "result": "failure", "reason": "suspended"})
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
 	}
 	// The account row read above is the credential snapshot this login proved.
@@ -441,6 +469,8 @@ func (m *Module) Login(ctx context.Context, login, password string) (api.Session
 		}
 		return api.Session{}, err
 	}
+	m.recordEvent(ctx, user.ID, "identity.login_success", "identity_session", account.ID, "login success",
+		map[string]string{"method": "password", "result": "success"})
 	return account, nil
 }
 
@@ -802,15 +832,27 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 		if err != nil {
 			return api.Session{}, err
 		}
-		return m.sessions.Issue(ctx, session.IssueRequest{
+		account, err := m.sessions.Issue(ctx, session.IssueRequest{
 			UserID: user.ID, Snapshot: user, ReauthenticatedAt: reauthenticatedAt,
 		})
+		if err != nil {
+			return api.Session{}, err
+		}
+		m.recordEvent(ctx, user.ID, "identity.oauth_login", "identity_session", account.ID, "OAuth login success",
+			map[string]string{"method": result.Provider, "result": "success"})
+		return account, nil
 	}
 	created, err := m.createFederatedAccount(ctx, result)
 	if err != nil {
 		return api.Session{}, err
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: created.ID, Snapshot: created})
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: created.ID, Snapshot: created})
+	if err != nil {
+		return api.Session{}, err
+	}
+	m.recordEvent(ctx, created.ID, "identity.oauth_login", "identity_user", created.ID, "OAuth account registered",
+		map[string]string{"method": result.Provider, "result": "success"})
+	return account, nil
 }
 
 // reauthenticationOf returns the timestamp that opens the five-minute
@@ -955,13 +997,74 @@ func (m *Module) PublicAuthUser(ctx context.Context, userID string) (api.PublicA
 	return projection, nil
 }
 
+// PublicSettings projects the public login configuration for callers that have
+// no session yet. Available is the only constant: the endpoint exists. Every
+// other fact comes from the injected deps — the account count for the bootstrap
+// state, the registration gate for the switch, and the provider table for the
+// federated login choices. A directory read failure is a persistence error so
+// the surface answers unavailable instead of publishing a guessed policy.
+func (m *Module) PublicSettings(ctx context.Context) (api.PublicAuthSettings, error) {
+	count, err := m.deps.Directory.UserCount(ctx)
+	if err != nil {
+		return api.PublicAuthSettings{}, fmt.Errorf("%w: account count: %v", api.ErrUnavailable, err)
+	}
+	firstUser := count == 0
+
+	// A gate error is fail-closed: report registration closed rather than
+	// guessing or leaking the policy failure. With no gate wired only the
+	// first-account bootstrap may register.
+	allowRegister := false
+	if m.deps.RegistrationGate == nil {
+		allowRegister = firstUser
+	} else if enabled, gateErr := m.deps.RegistrationGate(ctx); gateErr == nil {
+		allowRegister = enabled
+	}
+
+	settings := api.PublicAuthSettings{
+		Available:            true,
+		FirstUser:            firstUser,
+		AllowRegister:        allowRegister,
+		EmailRecoveryEnabled: true,
+		LoginMethods:         []string{"password"},
+		OIDCProviders:        make([]api.OidcProviderView, 0, len(m.deps.Providers)),
+	}
+	if m.deps.Policy != nil {
+		policy, err := m.deps.Policy.RegistrationPolicy(ctx)
+		if err != nil {
+			return api.PublicAuthSettings{}, err
+		}
+		settings.RequireEmailOnRegister = policy.RequireEmail
+		settings.RequireVerificationOnRegister = policy.RequireVerification
+		settings.LoginMode = policy.LoginMode
+		settings.AgreementTitle = policy.AgreementTitle
+		settings.AgreementContent = policy.AgreementContent
+		settings.LinuxDOEnabled = policy.LinuxDOEnabled
+	}
+	for _, provider := range m.deps.Providers {
+		if provider.Issuer != "" || provider.JWKSURL != "" {
+			settings.OIDCProviders = append(settings.OIDCProviders, api.OidcProviderView{
+				ID: provider.Name, Label: provider.Name,
+			})
+		}
+	}
+	return settings, nil
+}
+
 // Profile reads the self-service account projection.
 func (m *Module) Profile(ctx context.Context, userID string) (api.Profile, error) {
 	user, err := m.deps.Directory.UserByID(ctx, strings.TrimSpace(userID))
 	if err != nil {
 		return api.Profile{}, accountReadFailure(err)
 	}
-	return m.project(user), nil
+	projection := m.project(user)
+	bindings, err := m.deps.Identities.ListByUser(ctx, user.ID)
+	if err != nil {
+		return api.Profile{}, classify(api.ErrUnavailable, err)
+	}
+	if len(bindings) > 0 {
+		projection.IdentityProvider = bindings[0].Provider
+	}
+	return projection, nil
 }
 
 // UpdateAvatar validates and normalizes the image, bumps the avatar metadata and
@@ -992,6 +1095,8 @@ func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (
 
 // Logout revokes every session of the account.
 func (m *Module) Logout(ctx context.Context, userID string) error {
+	m.recordEvent(ctx, userID, "identity.logout", "identity_session", "", "logout",
+		map[string]string{"method": "session", "result": "success"})
 	return m.sessions.RevokeAll(ctx, userID, "logout")
 }
 
@@ -1007,6 +1112,7 @@ func (m *Module) project(user api.User) api.Profile {
 		AvatarMode:    user.AvatarMode,
 		AvatarPreset:  user.AvatarPreset,
 		AvatarVersion: user.AvatarVersion,
+		IsPromoter:    user.IsPromoter,
 		CreatedAt:     user.CreatedAt,
 		LastLoginAt:   user.LastLoginAt,
 	}
@@ -1213,6 +1319,12 @@ func requireDeps(deps api.Deps) error {
 		missing = "KV"
 	case deps.Mail == nil:
 		missing = "Mail"
+	case deps.Policy == nil:
+		missing = "Policy"
+	case deps.Audit == nil:
+		missing = "Audit"
+	case deps.Admin == nil:
+		missing = "Admin"
 	case deps.Now == nil:
 		missing = "Now"
 	case deps.NewID == nil:
@@ -1357,11 +1469,6 @@ type sessionPorts struct {
 
 type verificationPorts struct {
 	api.Codes
-	api.KV
-	api.Mail
-}
-
-type retentionPorts struct {
 	api.KV
 	api.Mail
 }

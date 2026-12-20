@@ -8,7 +8,7 @@ package store
 // TEXT-affinity surprise or an upsert whose conflict target does not exist all
 // pass a fake and fail on an engine. These tests therefore open SQLite, apply the
 // migrations the production schema comes from, and assert through the same
-// WrapSQL + Dialect wiring assembly/ uses.
+// sqldb.Open wiring assembly/ uses.
 
 import (
 	"context"
@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,7 +23,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"bashart/backend/capability/policysettings/api"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 )
@@ -52,7 +51,11 @@ func newSQLFixture(t *testing.T) *sqlFixture {
 	if err := migrations.Apply(context.Background(), db); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite})
+	wrapped, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb.Open: %v", err)
+	}
+	s, err := New(Deps{DB: wrapped})
 	if err != nil {
 		t.Fatalf("new store over sqlite: %v", err)
 	}
@@ -726,25 +729,5 @@ func TestSQLiteStore_TimestampsRoundTripAndNormaliseToUTC(t *testing.T) {
 				t.Fatalf("revision column = %d, want 1", raw.revision)
 			}
 		})
-	}
-}
-
-// TestPostgresDialect_StatementsAreRebound is the statement-shape guard for the
-// new CAS statements: Postgres gets $n placeholders and SQLite keeps `?`.
-func TestPostgresDialect_StatementsAreRebound(t *testing.T) {
-	for name, statement := range map[string]string{
-		"get":        getSQL,
-		"insertOnly": insertOnlySQL,
-		"updateCAS":  updateCASSQL,
-		"seed":       seedSQL,
-	} {
-		pg := sqltext.Rebind(statement, string(Postgres))
-		if strings.Contains(pg, "?") || !strings.Contains(pg, "$1") {
-			t.Fatalf("%s: postgres statement not rebound: %s", name, pg)
-		}
-		lite := sqltext.Rebind(statement, string(SQLite))
-		if strings.Contains(lite, "$") || !strings.Contains(lite, "?") {
-			t.Fatalf("%s: sqlite statement rebound: %s", name, lite)
-		}
 	}
 }

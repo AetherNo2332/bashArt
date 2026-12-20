@@ -128,7 +128,7 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
               }))}
               onValueChange={props.onReasoningChange}
               aria-label={t('agent.control.reasoning')}
-              className="h-8 bg-transparent"
+              className="h-8! bg-transparent!"
             />
           </div>
         </section>

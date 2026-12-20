@@ -22,6 +22,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	identitystore "bashart/backend/capability/identity/store"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -56,9 +57,12 @@ func TestPG_Live_IdentityOIDCCompleteAndSubjectRoundTrip(t *testing.T) {
 	if err := migrations.ApplyDialect(ctx, db, "postgres"); err != nil {
 		t.Fatalf("apply migrations on postgres: %v", err)
 	}
+	handle, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
 	st, err := identitystore.New(identitystore.Deps{
-		DB:      identitystore.WrapSQL(db),
-		Dialect: identitystore.Postgres,
+		DB: handle,
 	})
 	if err != nil {
 		t.Fatalf("identity store: %v", err)

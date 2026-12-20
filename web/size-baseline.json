@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-12-19",
+  "branch": "feat/uiux-legacy-1to1-dsh",
+  "command": "bun run build; gzip level 9 over dist/assets/*.{js,css}",
+  "note": "This branch had no executable size-baseline script or size-baseline.json at its base commit; this ledger records the first real measured baseline for the legacy visual port. No budget gate is weakened and no architecture guard is changed.",
+  "current": {
+    "totalJsCssGzip": 616661,
+    "jsGzip": 511984,
+    "cssGzip": 104677,
+    "fontFiles": 215,
+    "fontBytes": 10899344
+  },
+  "largestAssetsGzip": {
+    "canvas-BFVFIK2w.js": 107248,
+    "index-squvEw1c.css": 104677,
+    "vendor-react-CcWpNKJC.js": 101189,
+    "dist-CZBMrazo.js": 37344,
+    "agent-BGvFBspl.js": 29341,
+    "mount-DT13Crl3.js": 23476,
+    "drama-0W01X6Jt.js": 12177,
+    "skills-D8m0X68f.js": 11743,
+    "assets-ntD05I6b.js": 9715
+  },
+  "dominantDelta": [
+    "215 self-hosted Fontsource woff2 files, 10,899,344 bytes total; CSS includes their unicode-range @font-face declarations (local files, no external font request)",
+    "index-squvEw1c.css includes scoped legacy visual primitives, StudioNavigation and theme View Transition rules",
+    "drama chunk grew to 46,940 bytes / 12,177 bytes gzip after list, landing, rail and topbar parity",
+    "new shared primitives stay in lazily loaded consumers except the small top-nav account shell in mount"
+  ],
+  "guardAdjustments": []
+}

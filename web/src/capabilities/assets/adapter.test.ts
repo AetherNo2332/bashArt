@@ -269,6 +269,81 @@ describe('capabilities/assets adapter', () => {
     }
   })
 
+  test('管理面 listResources 按筛选条件拼 query，解包分页响应', async () => {
+    const item = {
+      ID: 'res1',
+      UserID: 'u1',
+      Kind: 'image',
+      ObjectKey: 'obj-1',
+      StoredBytes: 2048,
+      IngestMode: 'direct',
+      PlaybackStatus: '',
+      PlaybackObjectKey: '',
+      UploadKey: '',
+      CreatedAt: '2026-12-18T00:00:00Z',
+      StorageLocation: 'local',
+      Container: '',
+      VideoCodec: '',
+      AudioCodec: '',
+      Width: 0,
+      Height: 0,
+      DurationMillis: 0,
+      FastStart: false,
+      NeedsTranscode: false,
+      ProbedAt: '0001-01-01T00:00:00Z',
+      ProbeError: '',
+    }
+    const page = { items: [item], total: 1, page: 1, page_size: 20 }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, page))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.listResources({ user_id: 'u1', kind: 'image', page: 1, page_size: 20 })
+    expect(got).toEqual(page)
+    expect(calls[0]?.input).toBe(
+      '/assets/admin/resources?user_id=u1&kind=image&page=1&page_size=20',
+    )
+  })
+
+  test('管理面 storageStats 解包 {stats}', async () => {
+    const stats = {
+      TotalResources: 12,
+      TotalStoredBytes: 4096,
+      ByKind: [{ Key: 'image', Resources: 10, StoredBytes: 3000 }],
+      ByLocation: [{ Key: 'local', Resources: 12, StoredBytes: 4096 }],
+      PendingOffload: 2,
+      FailedDeletion: 1,
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { stats }))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.storageStats()
+    expect(got).toEqual(stats)
+    expect(calls[0]?.input).toBe('/assets/admin/resources/stats')
+  })
+
+  test('管理面 deleteResources POST {resource_ids}，解包 {result} 仲裁结果', async () => {
+    const result = { Deleted: ['res1'], Failed: [], Referenced: ['res2'] }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { result }))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.deleteResources(['res1', 'res2'])
+    expect(got).toEqual(result)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ resource_ids: ['res1', 'res2'] }))
+  })
+
+  test('管理面删除空列表 / 非法输入按 400 invalid 分类', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(400, { code: 'assets.invalid_input', message: 'm' }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+    await expect(adapter.deleteResources([])).rejects.toMatchObject({
+      kind: 'invalid',
+      status: 400,
+      code: 'assets.invalid_input',
+    } satisfies Partial<AssetsError>)
+  })
+
   test('AbortSignal 透传；credentials include；baseUrl 拼接端点', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { quota: { UserID: 'u1' } }))
     const adapter = makeAdapter(fetchImpl, '/api')

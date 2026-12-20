@@ -52,7 +52,6 @@ type fakeWallet struct {
 	lastUserID  string
 	account     api.Account
 	batch       api.RedeemBatch
-	referrer    string
 	calls       []walletCall
 }
 
@@ -95,11 +94,6 @@ func (f *fakeWallet) CreateRedeemBatch(_ context.Context, actorUserID string, am
 func (f *fakeWallet) AdminGrant(_ context.Context, actorUserID, userID string, amount big.Int, memo string) (api.Account, error) {
 	f.calls = append(f.calls, walletCall{kind: "grant", actor: actorUserID, userID: userID, amount: amount, memo: memo})
 	return f.account, f.err
-}
-
-func (f *fakeWallet) BindReferral(_ context.Context, code, referredUserID string) (string, error) {
-	f.calls = append(f.calls, walletCall{kind: "bind", code: code, userID: referredUserID})
-	return f.referrer, f.err
 }
 
 // orderCall records one request that reached the OrderManager port. A refused
@@ -184,41 +178,72 @@ func (f *fakeOrders) AdminResolve(_ context.Context, actorUserID, orderID, actio
 	return f.order, f.err
 }
 
-type fakePay struct {
-	order        api.PaymentOrder
-	report       api.ReconcileReport
-	csv          []byte
-	err          error
-	notification api.Notification
-	notifyCalls  int
-	exportCalls  int
+func (f *fakeOrders) AdminResolveBatch(_ context.Context, actorUserID string, items []api.ResolveItem) (api.ResolveBatchResult, error) {
+	f.calls = append(f.calls, orderCall{action: "resolve_batch", actor: actorUserID})
+	return api.ResolveBatchResult{}, f.err
 }
 
-func (f *fakePay) CreateOrder(context.Context, string, string, string) (api.PaymentOrder, error) {
-	return f.order, f.err
+func (f *fakeOrders) DisableRedeemBatch(_ context.Context, actorUserID, batchID, note string) (api.RedeemBatch, error) {
+	f.calls = append(f.calls, orderCall{action: "disable_batch", actor: actorUserID, orderID: batchID, note: note})
+	return api.RedeemBatch{}, f.err
 }
 
-func (f *fakePay) HandleNotify(_ context.Context, notification api.Notification) (api.PaymentOrder, error) {
-	f.notifyCalls++
-	f.notification = notification
-	return f.order, f.err
+func (f *fakeOrders) DisableRedeemCode(_ context.Context, actorUserID, codeID, note string) (api.RedeemCode, error) {
+	f.calls = append(f.calls, orderCall{action: "disable_code", actor: actorUserID, orderID: codeID, note: note})
+	return api.RedeemCode{}, f.err
 }
 
-func (f *fakePay) Reconcile(context.Context, string) (api.ReconcileReport, error) {
-	return f.report, f.err
+// fakeAdmin is the administrator read port spy: it records the exact query
+// the handler projected and returns a canned page.
+type fakeAdmin struct {
+	ledgerQuery api.LedgerQuery
+	batchQuery  api.RedeemBatchQuery
+	codeBatchID string
+	codeQuery   api.RedeemCodeQuery
+	ledgerPage  api.LedgerPage
+	batchPage   api.RedeemBatchPage
+	codePage    api.RedeemCodePage
+	err         error
+	calls       int
 }
 
-func (f *fakePay) ExportCSV(context.Context, string) ([]byte, error) {
-	f.exportCalls++
-	return f.csv, f.err
+func (f *fakeAdmin) AdminLedger(_ context.Context, query api.LedgerQuery) (api.LedgerPage, error) {
+	f.calls++
+	f.ledgerQuery = query
+	return f.ledgerPage, f.err
 }
 
-func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager, pay api.Pay) *Handler {
+func (f *fakeAdmin) ListRedeemBatches(_ context.Context, query api.RedeemBatchQuery) (api.RedeemBatchPage, error) {
+	f.calls++
+	f.batchQuery = query
+	return f.batchPage, f.err
+}
+
+func (f *fakeAdmin) ListRedeemCodes(_ context.Context, batchID string, query api.RedeemCodeQuery) (api.RedeemCodePage, error) {
+	f.calls++
+	f.codeBatchID = batchID
+	f.codeQuery = query
+	return f.codePage, f.err
+}
+
+func (f *fakeAdmin) GetRedeemCode(_ context.Context, codeID string) (api.RedeemCode, error) {
+	f.calls++
+	_ = codeID
+	return api.RedeemCode{}, f.err
+}
+
+func (f *fakeAdmin) ListBillingOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
+	f.calls++
+	_ = query
+	return api.OrderPage{}, f.err
+}
+
+func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Wallet: wallet,
 		Orders: orders,
-		Pay:    pay,
+		Admin:  &fakeAdmin{},
 		UserID: func(r *http.Request) (string, bool) {
 			id, _ := r.Context().Value(callerKey{}).(string)
 			return id, id != ""
@@ -239,10 +264,10 @@ func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager, pay ap
 
 // newHandlerWithPorts builds a handler with explicit resolvers, for the cases
 // that exercise a misbehaving or empty principal.
-func newHandlerWithPorts(t *testing.T, wallet api.Wallet, orders api.OrderManager, pay api.Pay,
+func newHandlerWithPorts(t *testing.T, wallet api.Wallet, orders api.OrderManager,
 	userID func(*http.Request) (string, bool), adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Wallet: wallet, Orders: orders, Pay: pay, UserID: userID, AdminActor: adminActor})
+	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, UserID: userID, AdminActor: adminActor})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -268,7 +293,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 	allowUser := func(*http.Request) (string, bool) { return userOneID, true }
 	allowAdmin := func(*http.Request) (string, error) { return adminUserID, nil }
 	valid := func() Deps {
-		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Pay: &fakePay{}, UserID: allowUser, AdminActor: allowAdmin}
+		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, UserID: allowUser, AdminActor: allowAdmin}
 	}
 	cases := []struct {
 		name    string
@@ -277,7 +302,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 	}{
 		{"wallet", func(d *Deps) { d.Wallet = nil }, "Deps.Wallet"},
 		{"orders", func(d *Deps) { d.Orders = nil }, "Deps.Orders"},
-		{"pay", func(d *Deps) { d.Pay = nil }, "Deps.Pay"},
+		{"admin read", func(d *Deps) { d.Admin = nil }, "Deps.Admin is required"},
 		{"user id resolver", func(d *Deps) { d.UserID = nil }, "Deps.UserID is required"},
 		{"admin actor resolver", func(d *Deps) { d.AdminActor = nil }, "Deps.AdminActor is required"},
 	}
@@ -299,7 +324,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 // TestServeHTTP_LedgerPagesOneUser is the ledger read route.
 func TestServeHTTP_LedgerPagesOneUser(t *testing.T) {
 	wallet := &fakeWallet{entries: []api.LedgerEntry{{ID: "e1", EntryType: "payment_topup"}}, total: 1}
-	handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, wallet, &fakeOrders{})
 	request := asUser(httptest.NewRequest(http.MethodGet, "/billing/ledger?user_id=u1&entry_type=income&limit=10", nil), userOneID)
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -322,7 +347,7 @@ func TestServeHTTP_LedgerPagesOneUser(t *testing.T) {
 func TestBillingHTTP_LedgerDefaultsToCaller(t *testing.T) {
 	for _, target := range []string{"/billing/ledger", "/billing/ledger?user_id=", "/billing/ledger?limit=10"} {
 		wallet := &fakeWallet{entries: []api.LedgerEntry{{ID: "own-entry"}}, total: 1}
-		handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
+		handler := newHandler(t, wallet, &fakeOrders{})
 		response := serve(handler, asUser(httptest.NewRequest(http.MethodGet, target, nil), userOneID))
 		if response.Code != http.StatusOK {
 			t.Fatalf("%s: status = %d body=%s", target, response.Code, response.Body.String())
@@ -340,7 +365,7 @@ func TestBillingHTTP_LedgerDefaultsToCaller(t *testing.T) {
 // wrong methods (authentication is checked before routing details).
 func TestBillingHTTP_LedgerRequiresLogin(t *testing.T) {
 	wallet := &fakeWallet{entries: []api.LedgerEntry{{ID: "secret-entry"}}, total: 1}
-	handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, wallet, &fakeOrders{})
 	cases := []struct {
 		name   string
 		method string
@@ -397,7 +422,7 @@ func TestBillingHTTP_LedgerRefusesAnotherAccount(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			wallet := &fakeWallet{entries: []api.LedgerEntry{{ID: "other-entry"}}, total: 1}
-			handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
+			handler := newHandler(t, wallet, &fakeOrders{})
 			response := serve(handler, tc.request())
 			if response.Code != http.StatusForbidden {
 				t.Fatalf("status = %d, want 403 (body=%s)", response.Code, response.Body.String())
@@ -416,7 +441,7 @@ func TestBillingHTTP_LedgerRefusesAnotherAccount(t *testing.T) {
 
 	// The administrator may still read its own ledger.
 	wallet := &fakeWallet{entries: []api.LedgerEntry{{ID: "admin-entry"}}, total: 1}
-	handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, wallet, &fakeOrders{})
 	response := serve(handler, adminRequest(http.MethodGet, "/billing/ledger", ""))
 	if response.Code != http.StatusOK {
 		t.Fatalf("admin own ledger: status = %d body=%s", response.Code, response.Body.String())
@@ -429,7 +454,7 @@ func TestBillingHTTP_LedgerRefusesAnotherAccount(t *testing.T) {
 // TestServeHTTP_LedgerRejectsBadPagination keeps the query bounded. An omitted
 // user_id now defaults to the caller; only the malformed paging is refused.
 func TestServeHTTP_LedgerRejectsBadPagination(t *testing.T) {
-	handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, &fakeWallet{}, &fakeOrders{})
 	cases := []string{
 		"/billing/ledger?user_id=u1&limit=x",
 		"/billing/ledger?user_id=u1&offset=x",
@@ -441,7 +466,7 @@ func TestServeHTTP_LedgerRejectsBadPagination(t *testing.T) {
 			t.Errorf("%s: status = %d", target, response.Code)
 		}
 	}
-	over := serve(newHandler(t, &fakeWallet{err: api.ErrLimitExceeded}, &fakeOrders{}, &fakePay{}),
+	over := serve(newHandler(t, &fakeWallet{err: api.ErrLimitExceeded}, &fakeOrders{}),
 		asUser(httptest.NewRequest(http.MethodGet, "/billing/ledger?user_id=u1&limit=101", nil), userOneID))
 	if over.Code != http.StatusTooManyRequests {
 		t.Fatalf("limit exceeded status = %d", over.Code)
@@ -454,7 +479,7 @@ func TestServeHTTP_LedgerRejectsBadPagination(t *testing.T) {
 // reaches the order manager with the named target account.
 func TestServeHTTP_OrderCommands(t *testing.T) {
 	orders := &fakeOrders{order: api.Order{ID: "o1", Status: "reserved"}}
-	handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+	handler := newHandler(t, &fakeWallet{}, orders)
 	body := `{"action":"reserve","user_id":"u1","capability":"text","idempotency_key":"k1","microcredits":300}`
 	// Ordinary signed-in user: 403, never reaching the order manager.
 	forbidden := serve(handler, asUser(httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(body)), userOneID))
@@ -508,7 +533,7 @@ func TestBillingHTTP_ReserveForAnotherAccountNeedsAdmin(t *testing.T) {
 
 	t.Run("anonymous is unauthenticated", func(t *testing.T) {
 		orders := &fakeOrders{order: api.Order{ID: "o1", Status: "reserved"}}
-		handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+		handler := newHandler(t, &fakeWallet{}, orders)
 		response := serve(handler, httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(bodyFor(userOneID))))
 		if response.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want 401 (body=%s)", response.Code, response.Body.String())
@@ -520,7 +545,7 @@ func TestBillingHTTP_ReserveForAnotherAccountNeedsAdmin(t *testing.T) {
 
 	t.Run("user reserving for another account is forbidden", func(t *testing.T) {
 		orders := &fakeOrders{order: api.Order{ID: "o1", Status: "reserved"}}
-		handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+		handler := newHandler(t, &fakeWallet{}, orders)
 		// The forged actor_user_id claims the administrator; it must not turn
 		// the target account into the caller.
 		forged := `{"action":"reserve","user_id":"` + userTwoID + `","actor_user_id":"` + adminUserID +
@@ -539,7 +564,7 @@ func TestBillingHTTP_ReserveForAnotherAccountNeedsAdmin(t *testing.T) {
 
 	t.Run("user reserving for itself with a price snapshot is forbidden", func(t *testing.T) {
 		orders := &fakeOrders{order: api.Order{ID: "o1", Status: "reserved"}}
-		handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+		handler := newHandler(t, &fakeWallet{}, orders)
 		// The self-service caller tries to create its own hold with a forged
 		// zero-price snapshot; HTTP reserve is admin-only, so it must be refused
 		// before the order manager and no order may be created.
@@ -556,7 +581,7 @@ func TestBillingHTTP_ReserveForAnotherAccountNeedsAdmin(t *testing.T) {
 
 	t.Run("admin may reserve for another account", func(t *testing.T) {
 		orders := &fakeOrders{order: api.Order{ID: "o2", Status: "reserved"}}
-		handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+		handler := newHandler(t, &fakeWallet{}, orders)
 		response := serve(handler, adminRequest(http.MethodPost, "/billing/orders", bodyFor(userTwoID)))
 		if response.Code != http.StatusOK {
 			t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
@@ -581,7 +606,7 @@ func TestBillingHTTP_ReserveForAnotherAccountNeedsAdmin(t *testing.T) {
 			{"administrator", adminRequest(http.MethodPost, "/billing/orders", body), adminUserID, http.StatusOK},
 		} {
 			orders := &fakeOrders{order: api.Order{ID: "o3", Status: "reserved"}}
-			handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+			handler := newHandler(t, &fakeWallet{}, orders)
 			response := serve(handler, tc.request)
 			if response.Code != tc.status {
 				t.Fatalf("%s: status = %d, want %d body=%s", tc.name, response.Code, tc.status, response.Body.String())
@@ -622,7 +647,7 @@ func TestBillingHTTP_OrderAdminOnlyActions(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			orders := &fakeOrders{order: api.Order{ID: "o1", Status: "running"}}
-			handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+			handler := newHandler(t, &fakeWallet{}, orders)
 
 			// Anonymous: authentication is required before any dispatch.
 			response := serve(handler, httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(tc.body)))
@@ -750,7 +775,7 @@ func TestBillingHTTP_OrderActionsForwardAdminActor(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			orders := &fakeOrders{order: api.Order{ID: "o1", Status: "reserved"}}
-			handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+			handler := newHandler(t, &fakeWallet{}, orders)
 			// A regular user is the caller; the administrator session is a
 			// different account resolved by the AdminActor port.
 			request := asAdmin(asUser(httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(tc.body)), userOneID), adminUserID)
@@ -778,7 +803,7 @@ func TestBillingHTTP_OrderActionsForwardAdminActor(t *testing.T) {
 // reach AdminResolve unchanged, and a non-admin is refused by the shared gate.
 func TestBillingHTTP_AdminResolveSettleKeepsDeclaredAmount(t *testing.T) {
 	orders := &fakeOrders{order: api.Order{ID: "o1", Status: "settled"}}
-	handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+	handler := newHandler(t, &fakeWallet{}, orders)
 	body := `{"action":"resolve","order_id":"o1","admin_action":"settle","microcredits":1234,"note":"operator settle","actor_user_id":"forged-evil"}`
 
 	rec := serve(handler, asUser(httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(body)), userOneID))
@@ -813,7 +838,7 @@ func TestBillingHTTP_AdminResolveSettleKeepsDeclaredAmount(t *testing.T) {
 // is accepted on the wire but never used.
 func TestBillingHTTP_OrderActorsComeFromAdminSession(t *testing.T) {
 	orders := &fakeOrders{order: api.Order{ID: "o1", Status: "refunded"}}
-	handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+	handler := newHandler(t, &fakeWallet{}, orders)
 
 	refundBody := `{"action":"refund","order_id":"o1","microcredits":100,"reason":"manual refund","actor_user_id":"forged-evil"}`
 	response := serve(handler, adminRequest(http.MethodPost, "/billing/orders", refundBody))
@@ -864,7 +889,7 @@ func TestBillingHTTP_OrderActorsComeFromAdminSession(t *testing.T) {
 // key. The admin actor still comes only from the session.
 func TestBillingHTTP_RefundPassesCallerIdempotencyKey(t *testing.T) {
 	orders := &fakeOrders{order: api.Order{ID: "o1", Status: "running"}}
-	handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+	handler := newHandler(t, &fakeWallet{}, orders)
 
 	explicit := `{"action":"refund","order_id":"o1","microcredits":300,"reason":"manual","idempotency_key":"refund-key-1","actor_user_id":"forged-evil"}`
 	rec := serve(handler, adminRequest(http.MethodPost, "/billing/orders", explicit))
@@ -899,153 +924,6 @@ func TestBillingHTTP_RefundPassesCallerIdempotencyKey(t *testing.T) {
 	}
 }
 
-// TestServeHTTP_NotifyReadsTheRawBody keeps the signature material untouched
-// and keeps the callback public: no caller is attached to this request.
-func TestServeHTTP_NotifyReadsTheRawBody(t *testing.T) {
-	pay := &fakePay{order: api.PaymentOrder{ID: "p1", Status: "paid"}}
-	handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, pay)
-	request := httptest.NewRequest(http.MethodPost, "/billing/pay/notify?provider_order_id=provider-1", strings.NewReader(`{"paid":true}`))
-	request.Header.Set("X-Pay-Signature", "sig")
-	request.Header.Set("X-Pay-Provider", "testpay")
-	response := serve(handler, request)
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
-	}
-	if string(pay.notification.Raw) != `{"paid":true}` || pay.notification.Signature != "sig" {
-		t.Fatalf("notification = %+v", pay.notification)
-	}
-	if pay.notification.ProviderOrderID != "provider-1" {
-		t.Fatalf("provider order id = %q", pay.notification.ProviderOrderID)
-	}
-	if pay.notifyCalls != 1 {
-		t.Fatalf("notify calls = %d, want 1", pay.notifyCalls)
-	}
-}
-
-// TestServeHTTP_NotifyRejectsAnOversizeBody is the 1MB surface gate, still
-// reachable without a session.
-func TestServeHTTP_NotifyRejectsAnOversizeBody(t *testing.T) {
-	pay := &fakePay{}
-	handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, pay)
-	payload := strings.Repeat("a", (1<<20)+10)
-	response := serve(handler, httptest.NewRequest(http.MethodPost, "/billing/pay/notify", strings.NewReader(payload)))
-	if response.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("status = %d", response.Code)
-	}
-	if pay.notifyCalls != 0 {
-		t.Fatalf("oversize notification reached the pay port %d times", pay.notifyCalls)
-	}
-}
-
-// TestServeHTTP_ExportStreamsCSV pins the media type and attachment header for
-// the administrator export.
-func TestServeHTTP_ExportStreamsCSV(t *testing.T) {
-	pay := &fakePay{csv: []byte("day,kind\n2026-12-13,matched\n")}
-	handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, pay)
-	response := serve(handler, adminRequest(http.MethodGet, "/billing/recon/export?day=2026-12-13", ""))
-	if response.Code != http.StatusOK {
-		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
-	}
-	if contentType := response.Header().Get("Content-Type"); !strings.HasPrefix(contentType, "text/csv") {
-		t.Fatalf("content-type = %q", contentType)
-	}
-	if disposition := response.Header().Get("Content-Disposition"); !strings.Contains(disposition, "2026-12-13.csv") {
-		t.Fatalf("disposition = %q", disposition)
-	}
-	if pay.exportCalls != 1 {
-		t.Fatalf("export calls = %d, want 1", pay.exportCalls)
-	}
-}
-
-// TestBillingHTTP_ExportRequiresAdmin covers the export gate: anonymous and
-// non-admin callers are refused before the pay port, while an administrator
-// reaches the exporter (200, or its classified error).
-func TestBillingHTTP_ExportRequiresAdmin(t *testing.T) {
-	const target = "/billing/recon/export?day=2026-12-13"
-
-	t.Run("anonymous is forbidden", func(t *testing.T) {
-		pay := &fakePay{csv: []byte("secret")}
-		handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, pay)
-		cases := []struct {
-			name  string
-			forge func(*http.Request)
-		}{
-			{"plain", nil},
-			{"forged X-Actor-Id header", func(r *http.Request) { r.Header.Set("X-Actor-Id", adminUserID) }},
-			{"forged X-User-Id header", func(r *http.Request) { r.Header.Set("X-User-Id", adminUserID) }},
-		}
-		for _, tc := range cases {
-			request := httptest.NewRequest(http.MethodGet, target, nil)
-			if tc.forge != nil {
-				tc.forge(request)
-			}
-			response := serve(handler, request)
-			if response.Code != http.StatusForbidden {
-				t.Fatalf("%s: status = %d, want 403 (body=%s)", tc.name, response.Code, response.Body.String())
-			}
-			if !strings.Contains(response.Body.String(), `"code":"billing.forbidden"`) {
-				t.Fatalf("%s: body = %s", tc.name, response.Body.String())
-			}
-			if strings.Contains(response.Body.String(), "secret") {
-				t.Fatalf("%s: forbidden response leaked export data", tc.name)
-			}
-		}
-		if pay.exportCalls != 0 {
-			t.Fatalf("anonymous export reached the pay port %d times", pay.exportCalls)
-		}
-	})
-
-	t.Run("signed-in non-admin is forbidden", func(t *testing.T) {
-		pay := &fakePay{csv: []byte("secret")}
-		handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, pay)
-		request := asUser(httptest.NewRequest(http.MethodGet, target, nil), userOneID)
-		request.Header.Set("X-Actor-Id", adminUserID)
-		response := serve(handler, request)
-		if response.Code != http.StatusForbidden {
-			t.Fatalf("status = %d, want 403 (body=%s)", response.Code, response.Body.String())
-		}
-		if pay.exportCalls != 0 {
-			t.Fatalf("non-admin export reached the pay port %d times", pay.exportCalls)
-		}
-	})
-
-	t.Run("administrator reaches the exporter", func(t *testing.T) {
-		pay := &fakePay{csv: []byte("day,kind\n2026-12-13,matched\n")}
-		handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, pay)
-		response := serve(handler, adminRequest(http.MethodGet, target, ""))
-		if response.Code != http.StatusOK {
-			t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
-		}
-		if pay.exportCalls != 1 {
-			t.Fatalf("export calls = %d, want 1", pay.exportCalls)
-		}
-	})
-
-	t.Run("administrator classified error is mapped", func(t *testing.T) {
-		pay := &fakePay{err: api.ErrNotFound}
-		handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, pay)
-		response := serve(handler, adminRequest(http.MethodGet, target, ""))
-		if response.Code != http.StatusNotFound {
-			t.Fatalf("status = %d, want 404 (body=%s)", response.Code, response.Body.String())
-		}
-		if pay.exportCalls != 1 {
-			t.Fatalf("export calls = %d, want 1", pay.exportCalls)
-		}
-	})
-
-	t.Run("administrator without day is a bad request", func(t *testing.T) {
-		pay := &fakePay{csv: []byte("x")}
-		handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, pay)
-		response := serve(handler, adminRequest(http.MethodGet, "/billing/recon/export", ""))
-		if response.Code != http.StatusBadRequest {
-			t.Fatalf("status = %d, want 400 (body=%s)", response.Code, response.Body.String())
-		}
-		if pay.exportCalls != 0 {
-			t.Fatalf("day-less export reached the pay port %d times", pay.exportCalls)
-		}
-	})
-}
-
 // TestServeHTTP_MapsClassifiedErrors pins the status table and the wire codes.
 // The codes come from the errclass-constructed sentinels, so a bare errors.New
 // would leave errclass.Code empty and fail these assertions.
@@ -1056,8 +934,7 @@ func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"invalid", api.ErrInvalidRequest, http.StatusBadRequest, "billing.invalid_request"},
-		{"signature", api.ErrSignatureInvalid, http.StatusBadRequest, "billing.signature_invalid"},
+{"invalid", api.ErrInvalidRequest, http.StatusBadRequest, "billing.invalid_request"},
 		{"credits", api.ErrInsufficientCredits, http.StatusPaymentRequired, "billing.insufficient_credits"},
 		{"refund", api.ErrRefundExceeds, http.StatusConflict, "billing.refund_exceeds"},
 		{"transition", api.ErrIllegalTransition, http.StatusConflict, "billing.illegal_transition"},
@@ -1074,7 +951,7 @@ func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := newHandler(t, &fakeWallet{err: tc.err}, &fakeOrders{}, &fakePay{})
+			handler := newHandler(t, &fakeWallet{err: tc.err}, &fakeOrders{})
 			response := serve(handler, asUser(httptest.NewRequest(http.MethodGet, "/billing/ledger?user_id=u1", nil), userOneID))
 			if response.Code != tc.status {
 				t.Fatalf("status = %d, want %d (body %s)", response.Code, tc.status, response.Body.String())
@@ -1096,7 +973,7 @@ func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
 // pins the authentication-first order: anonymous guarded verbs are refused
 // with 401/403, while notify stays public.
 func TestServeHTTP_RoutesAndMethods(t *testing.T) {
-	handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, &fakeWallet{}, &fakeOrders{})
 	asCaller := func(userID, adminID string) func(*http.Request) *http.Request {
 		return func(r *http.Request) *http.Request {
 			if userID != "" {
@@ -1120,12 +997,6 @@ func TestServeHTTP_RoutesAndMethods(t *testing.T) {
 		{"ledger delete anonymous", http.MethodDelete, "/billing/ledger?user_id=u1", nil, http.StatusUnauthorized},
 		{"orders read as user", http.MethodGet, "/billing/orders", asCaller(userOneID, ""), http.StatusMethodNotAllowed},
 		{"orders read anonymous", http.MethodGet, "/billing/orders", nil, http.StatusUnauthorized},
-		{"notify read is public", http.MethodGet, "/billing/pay/notify", nil, http.StatusMethodNotAllowed},
-		{"export post as admin", http.MethodPost, "/billing/recon/export?day=2026-12-13", asCaller(adminUserID, adminUserID), http.StatusMethodNotAllowed},
-		{"export post anonymous", http.MethodPost, "/billing/recon/export?day=2026-12-13", nil, http.StatusForbidden},
-		{"export missing day as admin", http.MethodGet, "/billing/recon/export", asCaller(adminUserID, adminUserID), http.StatusBadRequest},
-		{"export anonymous", http.MethodGet, "/billing/recon/export", nil, http.StatusForbidden},
-		{"export as user", http.MethodGet, "/billing/recon/export?day=2026-12-13", asCaller(userOneID, ""), http.StatusForbidden},
 	}
 	for _, tc := range cases {
 		request := httptest.NewRequest(tc.method, tc.target, nil)
@@ -1142,7 +1013,7 @@ func TestServeHTTP_RoutesAndMethods(t *testing.T) {
 // TestServeHTTP_RejectsUnknownJSONFields keeps the wire shape closed for a
 // signed-in caller; anonymous callers are refused before decoding.
 func TestServeHTTP_RejectsUnknownJSONFields(t *testing.T) {
-	handler := newHandler(t, &fakeWallet{}, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, &fakeWallet{}, &fakeOrders{})
 	response := serve(handler, asUser(httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(`{"surprise":true}`)), userOneID))
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d", response.Code)
@@ -1159,7 +1030,7 @@ func TestServeHTTP_RejectsUnknownJSONFields(t *testing.T) {
 func TestBillingHTTP_EmptyPrincipalIsRefused(t *testing.T) {
 	t.Run("blank user id", func(t *testing.T) {
 		orders := &fakeOrders{order: api.Order{ID: "o1"}}
-		handler := newHandlerWithPorts(t, &fakeWallet{}, orders, &fakePay{},
+		handler := newHandlerWithPorts(t, &fakeWallet{}, orders,
 			func(*http.Request) (string, bool) { return "   ", true },
 			func(*http.Request) (string, error) { return adminUserID, nil })
 		response := serve(handler, httptest.NewRequest(http.MethodGet, "/billing/ledger", nil))
@@ -1185,17 +1056,8 @@ func TestBillingHTTP_EmptyPrincipalIsRefused(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			orders := &fakeOrders{order: api.Order{ID: "o1"}}
-			pay := &fakePay{csv: []byte("secret")}
-			handler := newHandlerWithPorts(t, &fakeWallet{}, orders, pay,
+			handler := newHandlerWithPorts(t, &fakeWallet{}, orders,
 				func(*http.Request) (string, bool) { return userOneID, true }, tc.admin)
-
-			export := serve(handler, httptest.NewRequest(http.MethodGet, "/billing/recon/export?day=2026-12-13", nil))
-			if export.Code != http.StatusForbidden {
-				t.Fatalf("export status = %d, want 403 (body=%s)", export.Code, export.Body.String())
-			}
-			if pay.exportCalls != 0 {
-				t.Fatalf("refused admin reached the exporter %d times", pay.exportCalls)
-			}
 
 			reserveOther := serve(handler, httptest.NewRequest(http.MethodPost, "/billing/orders",
 				strings.NewReader(`{"action":"reserve","user_id":"`+userTwoID+`","capability":"text","idempotency_key":"k1","microcredits":1}`)))
@@ -1218,7 +1080,7 @@ func TestBillingHTTP_EmptyPrincipalIsRefused(t *testing.T) {
 // auth first, self only, no cross-account read even for an administrator.
 func TestBillingHTTP_AccountReturnsOwnAccount(t *testing.T) {
 	wallet := &fakeWallet{account: api.Account{UserID: userOneID}}
-	handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, wallet, &fakeOrders{})
 
 	rec := serve(handler, asUser(httptest.NewRequest(http.MethodGet, "/billing/account", nil), userOneID))
 	if rec.Code != http.StatusOK {
@@ -1256,7 +1118,7 @@ func TestBillingHTTP_AccountReturnsOwnAccount(t *testing.T) {
 // requests are refused before any decode.
 func TestBillingHTTP_RedeemUsesCallerAccount(t *testing.T) {
 	wallet := &fakeWallet{account: api.Account{UserID: userOneID}}
-	handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, wallet, &fakeOrders{})
 
 	rec := serve(handler, asUser(httptest.NewRequest(http.MethodPost, "/billing/redeem", strings.NewReader(`{"code":"abc"}`)), userOneID))
 	if rec.Code != http.StatusOK {
@@ -1289,7 +1151,7 @@ func TestBillingHTTP_RedeemUsesCallerAccount(t *testing.T) {
 func TestBillingHTTP_AdminGrantRequiresAdminAndUsesSessionActor(t *testing.T) {
 	body := `{"user_id":"u2","microcredits":500,"memo":"goodwill"}`
 	wallet := &fakeWallet{account: api.Account{UserID: userTwoID}}
-	handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, wallet, &fakeOrders{})
 
 	if rec := serve(handler, httptest.NewRequest(http.MethodPost, "/billing/admin/grant", strings.NewReader(body))); rec.Code != http.StatusForbidden {
 		t.Fatalf("anonymous grant status = %d, want 403", rec.Code)
@@ -1318,7 +1180,7 @@ func TestBillingHTTP_AdminGrantRequiresAdminAndUsesSessionActor(t *testing.T) {
 func TestBillingHTTP_AdminRedeemBatchesRequiresAdmin(t *testing.T) {
 	body := `{"microcredits":250,"count":3,"note":"campaign"}`
 	wallet := &fakeWallet{batch: api.RedeemBatch{ID: "b1", Count: 3}}
-	handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
+	handler := newHandler(t, wallet, &fakeOrders{})
 
 	if rec := serve(handler, httptest.NewRequest(http.MethodPost, "/billing/admin/redeem-batches", strings.NewReader(body))); rec.Code != http.StatusForbidden {
 		t.Fatalf("anonymous batch status = %d, want 403", rec.Code)
@@ -1339,26 +1201,6 @@ func TestBillingHTTP_AdminRedeemBatchesRequiresAdmin(t *testing.T) {
 	}
 }
 
-// TestBillingHTTP_ReferralBindUsesCaller checks the self-service referral bind.
-func TestBillingHTTP_ReferralBindUsesCaller(t *testing.T) {
-	wallet := &fakeWallet{referrer: "referrer-1"}
-	handler := newHandler(t, wallet, &fakeOrders{}, &fakePay{})
-
-	if rec := serve(handler, httptest.NewRequest(http.MethodPost, "/billing/referral/bind", strings.NewReader(`{"code":"promo"}`))); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("anonymous bind status = %d, want 401", rec.Code)
-	}
-	rec := serve(handler, asUser(httptest.NewRequest(http.MethodPost, "/billing/referral/bind", strings.NewReader(`{"code":" promo "}`)), userOneID))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("bind status = %d body=%s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), `"referrer_user_id":"referrer-1"`) {
-		t.Fatalf("body = %s", rec.Body.String())
-	}
-	if len(wallet.calls) != 1 || wallet.calls[0].kind != "bind" || wallet.calls[0].userID != userOneID || wallet.calls[0].code != " promo " {
-		t.Fatalf("bind call = %+v", wallet.calls)
-	}
-}
-
 // TestBillingHTTP_OrderByIDOwnerOrAdmin distinguishes owner, other user and
 // administrator on GET /billing/orders/{id}.
 func TestBillingHTTP_OrderByIDOwnerOrAdmin(t *testing.T) {
@@ -1366,14 +1208,14 @@ func TestBillingHTTP_OrderByIDOwnerOrAdmin(t *testing.T) {
 		return &fakeOrders{order: api.Order{ID: "o1", UserID: userOneID, Status: "running"}}
 	}
 
-	owner := newHandler(t, &fakeWallet{}, newOrders(), &fakePay{})
+	owner := newHandler(t, &fakeWallet{}, newOrders())
 	rec := serve(owner, asUser(httptest.NewRequest(http.MethodGet, "/billing/orders/o1", nil), userOneID))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"o1"`) {
 		t.Fatalf("owner read status = %d body=%s", rec.Code, rec.Body.String())
 	}
 
 	otherOrders := newOrders()
-	other := newHandler(t, &fakeWallet{}, otherOrders, &fakePay{})
+	other := newHandler(t, &fakeWallet{}, otherOrders)
 	if rec := serve(other, asUser(httptest.NewRequest(http.MethodGet, "/billing/orders/o1", nil), userTwoID)); rec.Code != http.StatusForbidden {
 		t.Fatalf("other user read status = %d, want 403", rec.Code)
 	}
@@ -1381,13 +1223,13 @@ func TestBillingHTTP_OrderByIDOwnerOrAdmin(t *testing.T) {
 		t.Fatalf("order calls = %+v", otherOrders.calls)
 	}
 
-	admin := newHandler(t, &fakeWallet{}, newOrders(), &fakePay{})
+	admin := newHandler(t, &fakeWallet{}, newOrders())
 	rec = serve(admin, adminRequest(http.MethodGet, "/billing/orders/o1", ""))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin read status = %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	anonymous := newHandler(t, &fakeWallet{}, newOrders(), &fakePay{})
+	anonymous := newHandler(t, &fakeWallet{}, newOrders())
 	if rec := serve(anonymous, httptest.NewRequest(http.MethodGet, "/billing/orders/o1", nil)); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous read status = %d, want 401", rec.Code)
 	}
@@ -1410,7 +1252,7 @@ func TestBillingHTTP_UsageSettleAndRestoreForwardUsageAndRequireAdmin(t *testing
 		t.Run(tc.name, func(t *testing.T) {
 			body := `{"action":"` + tc.action + `","order_id":"o1",` + usage + `,"microcredits":999,"reason":"declared-ignored"}`
 			orders := &fakeOrders{order: api.Order{ID: "o1", Status: "settled"}}
-			handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+			handler := newHandler(t, &fakeWallet{}, orders)
 
 			if rec := serve(handler, httptest.NewRequest(http.MethodPost, "/billing/orders", strings.NewReader(body))); rec.Code != http.StatusUnauthorized {
 				t.Fatalf("anonymous status = %d, want 401", rec.Code)
@@ -1446,7 +1288,7 @@ func TestBillingHTTP_UsageSettleAndRestoreForwardUsageAndRequireAdmin(t *testing
 // snapshot is refused before the order manager.
 func TestBillingHTTP_ReserveForwardsPriceSnapshot(t *testing.T) {
 	orders := &fakeOrders{order: api.Order{ID: "o1", Status: "reserved"}}
-	handler := newHandler(t, &fakeWallet{}, orders, &fakePay{})
+	handler := newHandler(t, &fakeWallet{}, orders)
 	body := `{"action":"reserve","user_id":"u1","capability":"text","idempotency_key":"k1","microcredits":1000,` +
 		`"billing_mode":"token","charge_limit_set":true,"charge_limit_microcredits":900,"multiplier_bps":12000,` +
 		`"price_tier_id":"tier-1","price_tier_version":7,"user_group":"pro","price_currency":"CNY","currency_rate_microcredits":1000000,` +

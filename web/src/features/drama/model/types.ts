@@ -1,3 +1,15 @@
+import type {
+  DramaWorkSettings,
+  DramaEpisodeContext,
+  DramaEpisodeSelection,
+  DramaConfirmScope,
+  DramaChapterSummary,
+} from '@/capabilities/drama'
+export type Settings = DramaWorkSettings
+export type Context = DramaEpisodeContext
+export type Selection = DramaEpisodeSelection
+export type Scope = DramaConfirmScope
+export type Summary = { planned: number; items: number; outcomes: number; errors: number }
 /**
  * drama 域纯值类型（DTO / 端口载荷）。
  *
@@ -9,15 +21,10 @@
  */
 
 /** 项目状态：全部 / 制作中 / 已暂停 / 已完成 / 未开始 / 需要处理。 */
-export type DramaProjectStatus =
-  | 'inProgress'
-  | 'paused'
-  | 'completed'
-  | 'notStarted'
-  | 'needsAttention'
+export type DramaProjectStatus = 'draft' | 'running' | 'paused' | 'completed'
 
 /** 剧集四段进度点：剧本 → 提示词 → 视频 → 成片。 */
-export type StageKey = 'script' | 'prompt' | 'video' | 'final'
+export type StageKey = 'script' | 'prompt' | 'confirm' | 'video' | 'render' | 'done'
 
 /** 单段进度点色调：未开始 / 进行中 / 已完成 / 待审阅 / 错误 / 就绪。 */
 export type StageTone = 'idle' | 'active' | 'done' | 'review' | 'error' | 'ready'
@@ -30,8 +37,12 @@ export interface DramaProject {
   ratio: string
   style: string
   updatedAt: number
-  doneEpisodes: number
-  totalEpisodes: number
+  revision?: number
+  settings?: Settings
+  chapters?: DramaChapterSummary[]
+  episodes?: DramaEpisode[]
+  doneEpisodes?: number
+  totalEpisodes?: number
   /** 剧照缩略图 resourceId 投影；空数组由封面占位兜底。 */
   thumbnails: string[]
   /** 草稿态：回到创建页续编，不入制作队列。 */
@@ -49,7 +60,7 @@ export interface DramaEpisode {
 }
 
 /** 设定条目分组：角色 / 道具 / 场景 / 造型 / 音色。 */
-export type CastKind = 'character' | 'prop' | 'scene' | 'look' | 'voice'
+export type CastKind = 'character' | 'prop' | 'scene' | 'look'
 
 export interface CastItem {
   id: string
@@ -61,12 +72,7 @@ export interface CastItem {
 
 /** 待处理收件箱分级：媒体就绪 / 待审阅 / 集错误 / 已暂停 / 选角失败 / 段失败。 */
 export type InboxKind =
-  | 'mediaReady'
-  | 'review'
-  | 'error'
-  | 'paused'
-  | 'castingFailed'
-  | 'segmentFailed'
+  'mediaReady' | 'review' | 'error' | 'paused' | 'castingFailed' | 'segmentFailed'
 
 export interface InboxItem {
   id: string
@@ -139,7 +145,14 @@ export interface DramaCanvasFocus {
 export const RATIO_OPTIONS: readonly Ratio[] = ['9:16', '16:9', '1:1']
 
 /** 四段进度点顺序（剧本 → 提示词 → 视频 → 成片）。 */
-export const STAGE_KEYS: readonly StageKey[] = ['script', 'prompt', 'video', 'final']
+export const STAGE_KEYS: readonly StageKey[] = [
+  'script',
+  'prompt',
+  'confirm',
+  'video',
+  'render',
+  'done',
+]
 
 /** 设定面板分组顺序。 */
-export const CAST_KINDS: readonly CastKind[] = ['character', 'prop', 'scene', 'look', 'voice']
+export const CAST_KINDS: readonly CastKind[] = ['character', 'prop', 'scene', 'look']

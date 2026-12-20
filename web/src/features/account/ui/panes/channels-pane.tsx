@@ -3,9 +3,9 @@ import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { validateChannelDraft, type ChannelDraft, type ChannelDraftErrors } from '../../model/validation'
-import { EmptyState } from '../controls/empty-state'
-import { FieldRow } from '../controls/field-row'
-import { Notice } from '../controls/notice'
+import { EmptyState } from '@/shared/ui/empty-state'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Notice } from '@/shared/ui/notice'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -90,7 +90,7 @@ export function ChannelsPane(_props: PaneProps) {
             {t('account.channels.pullAll')}
           </Button>
         </div>
-        <Notice tone="warning">{t('account.channels.unavailable')}</Notice>
+        <Notice radius="lg" tone="warning">{t('account.channels.unavailable')}</Notice>
       </SettingsCard>
     </div>
   )

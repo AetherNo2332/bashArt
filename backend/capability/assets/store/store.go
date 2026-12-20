@@ -7,7 +7,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -15,17 +14,8 @@ import (
 
 	"bashart/backend/capability/assets/api"
 	"bashart/backend/capability/assets/store/internal/query"
-	"bashart/backend/foundation/sqltext"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects SQL placeholder and literal rules; the vocabulary is shared
-// with every capability store through foundation/sqltext.
-type Dialect = sqltext.Dialect
-
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
@@ -39,71 +29,51 @@ type Rows = tx.Rows
 
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
-	Now     func() time.Time
+	DB  tx.DB
+	Now func() time.Time
 }
 
 // S implements api.Store and api.Reservations over one DB port.
 type S struct {
-	db      tx.DB
-	dialect Dialect
-	now     func() time.Time
+	db  tx.DB
+	now func() time.Time
 }
 
 // ErrMissingDB is returned when the store is built without a database port.
 var ErrMissingDB = errors.New("assets/store: Deps.DB is required")
 
-// New validates the port and freezes the dialect.
+// New validates the port. The dialect is frozen by the injected sqldb handle
+// (foundation/sqldb.Open), not stored here.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
-		return nil, ErrMissingDB
-	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
 		return nil, ErrMissingDB
 	}
 	now := deps.Now
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &S{db: deps.DB, dialect: dialect, now: now}, nil
+	return &S{db: deps.DB, now: now}, nil
 }
 
 func (s *S) exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	return s.db.Exec(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
+	return s.db.Exec(ctx, statement, args...)
 }
 
 func (s *S) rows(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.db.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
-}
-
-// forUpdate gates the row lock clause on PostgreSQL; SQLite has no row locks
-// and single-writer transactions serialize there.
-func (s *S) forUpdate() string {
-	if s.dialect == Postgres {
-		return " FOR UPDATE"
-	}
-	return ""
+	return s.db.Query(ctx, statement, args...)
 }
 
 func (s *S) txExec(ctx context.Context, tx tx.Tx, statement string, args ...any) (int64, error) {
-	return tx.Exec(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
+	return tx.Exec(ctx, statement, args...)
 }
 
 func (s *S) txRows(ctx context.Context, tx tx.Tx, statement string, args ...any) (Rows, error) {
-	return tx.Query(ctx, sqltext.Rebind(statement, string(s.dialect)), args...)
+	return tx.Query(ctx, statement, args...)
 }
 
 // nullableTS writes a NULL for the zero time (lease columns are nullable).
 func nullableTS(t time.Time) any {
-	if t.IsZero() {
-		return nil
-	}
-	return query.Timestamp(t)
+	return sqldb.NullableTime(t)
 }
 
 // ---------------------------------------------------------------- resources
@@ -143,6 +113,195 @@ func (s *S) Resource(ctx context.Context, userID, resourceID string) (api.Resour
 // ResourceByUploadKey reads the resource of an upload identity.
 func (s *S) ResourceByUploadKey(ctx context.Context, userID, uploadKey string) (api.Resource, error) {
 	return s.oneResource(ctx, selectResourceByUploadKeySQL, userID, uploadKey)
+}
+
+// ResourceByID reads one resource by its own identity, with no owner filter.
+func (s *S) ResourceByID(ctx context.Context, resourceID string) (api.Resource, error) {
+	return s.oneResource(ctx, adminResourceByIDSQL, resourceID)
+}
+
+// ListResourcesAdmin applies the admin filter and returns one page ordered by
+// created_at DESC, id DESC. An empty result is a non-nil empty slice.
+func (s *S) ListResourcesAdmin(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
+	page, pageSize := normalizeAdminPage(filter.Page, filter.PageSize)
+	where, args := adminResourceWhere(filter)
+
+	countRows, err := s.rows(ctx, adminResourceCountSQL+where, args...)
+	if err != nil {
+		return api.AdminResourcePage{}, err
+	}
+	var total int64
+	if countRows.Next() {
+		if err := countRows.Scan(&total); err != nil {
+			_ = countRows.Close()
+			return api.AdminResourcePage{}, err
+		}
+	}
+	if err := countRows.Err(); err != nil {
+		_ = countRows.Close()
+		return api.AdminResourcePage{}, err
+	}
+	_ = countRows.Close()
+
+	listArgs := make([]any, 0, len(args)+2)
+	listArgs = append(listArgs, args...)
+	listArgs = append(listArgs, pageSize, (page-1)*pageSize)
+	rows, err := s.rows(ctx, adminResourceListSQL+where+" "+adminResourceOrderSQL, listArgs...)
+	if err != nil {
+		return api.AdminResourcePage{}, err
+	}
+	defer rows.Close()
+	items := make([]api.Resource, 0)
+	for rows.Next() {
+		r, err := scanResource(rows)
+		if err != nil {
+			return api.AdminResourcePage{}, err
+		}
+		items = append(items, r)
+	}
+	if err := rows.Err(); err != nil {
+		return api.AdminResourcePage{}, err
+	}
+	return api.AdminResourcePage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// AdminStorageStats aggregates the resources totals, the per-kind and
+// per-location breakdowns, the pending/failed offload count and the failed
+// deletion count. Empty breakdowns are non-nil empty slices.
+func (s *S) AdminStorageStats(ctx context.Context) (api.AdminStorageStats, error) {
+	stats := api.AdminStorageStats{
+		ByKind:     []api.AdminResourceStat{},
+		ByLocation: []api.AdminResourceStat{},
+	}
+
+	totalRows, err := s.rows(ctx, adminResourceTotalsSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	if totalRows.Next() {
+		if err := totalRows.Scan(&stats.TotalResources, &stats.TotalStoredBytes); err != nil {
+			_ = totalRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+	}
+	if err := totalRows.Err(); err != nil {
+		_ = totalRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = totalRows.Close()
+
+	kindRows, err := s.rows(ctx, adminResourceByKindSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	for kindRows.Next() {
+		var stat api.AdminResourceStat
+		if err := kindRows.Scan(&stat.Key, &stat.Resources, &stat.StoredBytes); err != nil {
+			_ = kindRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+		stats.ByKind = append(stats.ByKind, stat)
+	}
+	if err := kindRows.Err(); err != nil {
+		_ = kindRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = kindRows.Close()
+
+	locationRows, err := s.rows(ctx, adminResourceByLocationSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	for locationRows.Next() {
+		var stat api.AdminResourceStat
+		if err := locationRows.Scan(&stat.Key, &stat.Resources, &stat.StoredBytes); err != nil {
+			_ = locationRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+		stats.ByLocation = append(stats.ByLocation, stat)
+	}
+	if err := locationRows.Err(); err != nil {
+		_ = locationRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = locationRows.Close()
+
+	pendingRows, err := s.rows(ctx, adminPendingOffloadSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	if pendingRows.Next() {
+		if err := pendingRows.Scan(&stats.PendingOffload); err != nil {
+			_ = pendingRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+	}
+	if err := pendingRows.Err(); err != nil {
+		_ = pendingRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = pendingRows.Close()
+
+	failedRows, err := s.rows(ctx, adminFailedDeletionSQL)
+	if err != nil {
+		return api.AdminStorageStats{}, err
+	}
+	if failedRows.Next() {
+		if err := failedRows.Scan(&stats.FailedDeletion); err != nil {
+			_ = failedRows.Close()
+			return api.AdminStorageStats{}, err
+		}
+	}
+	if err := failedRows.Err(); err != nil {
+		_ = failedRows.Close()
+		return api.AdminStorageStats{}, err
+	}
+	_ = failedRows.Close()
+
+	return stats, nil
+}
+
+// normalizeAdminPage clamps the admin listing page and page size to the wire
+// contract: page >= 1, page_size 1..100 (default 20).
+func normalizeAdminPage(page, pageSize int) (int, int) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	return page, pageSize
+}
+
+// adminResourceWhere assembles the optional filter clause. Empty fields match
+// everything; keyword matches the resource id or object key as a substring.
+func adminResourceWhere(filter api.AdminResourceFilter) (string, []any) {
+	var clauses []string
+	var args []any
+	if filter.UserID != "" {
+		clauses = append(clauses, "user_id = ?")
+		args = append(args, filter.UserID)
+	}
+	if filter.Kind != "" {
+		clauses = append(clauses, "kind = ?")
+		args = append(args, filter.Kind)
+	}
+	if filter.Location != "" {
+		clauses = append(clauses, "storage_location = ?")
+		args = append(args, filter.Location)
+	}
+	if filter.Keyword != "" {
+		clauses = append(clauses, "(id LIKE ? ESCAPE '\\' OR object_key LIKE ? ESCAPE '\\')")
+		like := "%" + sqldb.EscapeLike(filter.Keyword) + "%"
+		args = append(args, like, like)
+	}
+	if len(clauses) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
 func (s *S) oneResource(ctx context.Context, statement string, args ...any) (api.Resource, error) {
@@ -389,7 +548,8 @@ func (s *S) CatalogReferenced(ctx context.Context, resourceID string) (bool, err
 // different target is refused.
 func (s *S) AcquireAssetReference(ctx context.Context, ownerUserID, refID, resourceID, kind, assetID, versionID string) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		rows, err := s.txRows(ctx, txn, selectDeleteSealSQL+s.forUpdate(), resourceID)
+		sealStmt := selectDeleteSealSQL + sqldb.LockRow(selectDeleteSealSQL, sqldb.DialectOf(txn))
+		rows, err := s.txRows(ctx, txn, sealStmt, resourceID)
 		if err != nil {
 			return err
 		}
@@ -466,7 +626,8 @@ func (s *S) ReleaseAssetReference(ctx context.Context, ownerUserID, refID string
 func (s *S) SealResourceForDelete(ctx context.Context, userID, resourceID string, now time.Time) (bool, bool, error) {
 	sealed, referenced := false, false
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		rows, err := s.txRows(ctx, txn, selectDeleteSealSQL+s.forUpdate(), resourceID)
+		sealStmt := selectDeleteSealSQL + sqldb.LockRow(selectDeleteSealSQL, sqldb.DialectOf(txn))
+		rows, err := s.txRows(ctx, txn, sealStmt, resourceID)
 		if err != nil {
 			return err
 		}
@@ -1100,53 +1261,3 @@ func scanResource(rows Rows) (api.Resource, error) {
 	return r, nil
 }
 
-// sqlDB adapts *sql.DB to the tx.DB port. Drivers are registered by cmd/, never here.
-type sqlDB struct {
-	conn *sql.DB
-}
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic opens one transaction on the adapted connection pool, runs fn inside
-// it and commits on success; a callback error rolls the transaction back.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	txn, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: txn}); err != nil {
-		_ = txn.Rollback()
-		return err
-	}
-	return txn.Commit()
-}
-
-// sqlTx adapts *sql.Tx to the tx.Tx port; commit and rollback belong to sqlDB.Atomic.
-type sqlTx struct {
-	tx *sql.Tx
-}
-
-func (t *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	res, err := t.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
-
-func (t *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return t.tx.QueryContext(ctx, statement, args...)
-}

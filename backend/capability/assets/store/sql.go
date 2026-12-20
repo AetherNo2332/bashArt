@@ -18,6 +18,26 @@ const (
 	selectResourceByUploadKeySQL = `SELECT ` + resourceColumns + `
 	FROM resources WHERE user_id = ? AND upload_key = ?`
 
+	// adminResourceByIDSQL reads one resource by its own identity, with no owner
+	// filter: the admin management surface resolves across users.
+	adminResourceByIDSQL = `SELECT ` + resourceColumns + `
+	FROM resources WHERE id = ?`
+
+	// Admin listing/statistics base statements. The WHERE clause is assembled
+	// from the non-empty filter fields (see adminResourceWhere) and appended to
+	// these portable statements; placeholders are `?` and rebound per dialect.
+	adminResourceCountSQL = `SELECT COUNT(*) FROM resources`
+	adminResourceListSQL = `SELECT ` + resourceColumns + ` FROM resources`
+	adminResourceOrderSQL = `ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+	adminResourceTotalsSQL = `SELECT COUNT(*), COALESCE(SUM(stored_bytes), 0) FROM resources`
+	adminResourceByKindSQL = `SELECT kind, COUNT(*), COALESCE(SUM(stored_bytes), 0)
+	FROM resources GROUP BY kind`
+	adminResourceByLocationSQL = `SELECT storage_location, COUNT(*), COALESCE(SUM(stored_bytes), 0)
+	FROM resources GROUP BY storage_location`
+	adminPendingOffloadSQL = `SELECT COUNT(*) FROM resource_offload_jobs
+	WHERE status IN ('pending', 'failed')`
+	adminFailedDeletionSQL = `SELECT COUNT(*) FROM resource_deletion_jobs WHERE status = 'failed'`
+
 	selectResourceForDeleteSQL = `SELECT user_id, stored_bytes FROM resources WHERE id = ?`
 
 	deleteResourceSQL = `DELETE FROM resources WHERE id = ?`

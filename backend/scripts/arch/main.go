@@ -54,6 +54,7 @@ func main() {
 	// appends a Finding or changes the exit code.
 	if !*jsonOut {
 		runAlignmentAdvisory(p, *scope)
+		runLikeAdvisory(p, *scope)
 	}
 
 	if *isolated {

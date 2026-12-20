@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/agentgateway/operations"
-	opsstore "bashart/backend/capability/agentgateway/operations/store"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 
@@ -42,8 +42,12 @@ func openSQLiteJournal(t *testing.T) *journalFixture {
 	}
 	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	clock := &now
+	wrapped, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb.Open: %v", err)
+	}
 	journal, err := operations.New(operations.Deps{
-		DB: opsstore.WrapSQL(db), Dialect: operations.SQLite,
+		DB:  wrapped,
 		Now: func() time.Time { return *clock },
 	})
 	if err != nil {
@@ -204,11 +208,14 @@ func TestSQLiteJournalConflictsAndFailedResult(t *testing.T) {
 func TestSQLiteJournalTransactionRollbackRemovesIntentAndTerminalUpdate(t *testing.T) {
 	fx := openSQLiteJournal(t)
 	ctx := context.Background()
-	wrapped := opsstore.WrapSQL(fx.db)
+	wrapped, err := sqldb.Open(fx.db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb.Open: %v", err)
+	}
 
 	// A row inserted inside a failing transaction is rolled back.
 	boom := errors.New("forced rollback")
-	err := wrapped.Atomic(ctx, func(txn tx.Tx) error {
+	err = wrapped.Atomic(ctx, func(txn tx.Tx) error {
 		if _, err := txn.Exec(ctx, `INSERT INTO agent_platform_operations
 			(owner_user_id, idem_key, run_id, operation_id, tool_name, tool_version, request_digest, scope_json, status, result_json, error_json, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

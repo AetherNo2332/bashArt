@@ -109,4 +109,106 @@ const (
 	// through Deps.Keys by the composition root, not built into the capability;
 	// the consumer fails closed when the row is absent or malformed.
 	KeyTaskMaxConcurrency = "task.max_concurrency"
+	// KeyRuntimePolicy is the composite runtime budget policy (resource /
+	// storage / task / request groups). It is a built-in catalogue key: no
+	// typed consumer exists yet, so the row is registered with a structural
+	// validator and no seed default.
+	KeyRuntimePolicy = "runtime_policy"
+	// KeyFeatureAvailability is the composite set of user-facing surface
+	// switches. The public read axis projects only its availability booleans.
+	KeyFeatureAvailability = "feature_availability"
+	// KeyDrawingEngine selects the default canvas editor engine.
+	KeyDrawingEngine = "drawing_engine"
+	// KeyResponseInterception holds the response-text replacement rules.
+	KeyResponseInterception = "response_interception"
+	// KeyLibTV holds the LibTV import switch. The credential itself is not
+	// persisted here in this lane: it needs an encryption port that does not
+	// exist in the base yet.
+	KeyLibTV = "libtv"
+	// KeyRequireEmailOnRegister gates whether self-registration requires an email
+	// address on the account.
+	KeyRequireEmailOnRegister = "require_email_on_register"
+	// KeyRequireVerificationOnRegister gates whether a registration must redeem
+	// a verification code for the address.
+	KeyRequireVerificationOnRegister = "require_verification_on_register"
+	// KeyLoginMode selects how the login entry opens: "modal" or "page".
+	KeyLoginMode = "login_mode"
+	// KeyAgreementTitle is the registration agreement title.
+	KeyAgreementTitle = "agreement_title"
+	// KeyAgreementContent is the registration agreement body.
+	KeyAgreementContent = "agreement_content"
+	// KeyLinuxDOEnabled gates the Linux.do federated login choice.
+	KeyLinuxDOEnabled = "linuxdo_enabled"
+	// KeyLinuxDOConfig holds the Linux.do connection and field-mapping config as one
+	// JSON row. The client secret is stored here but never returned by the public
+	// snapshot; the admin read projects it only as "configured" (HasClientSecret).
+	KeyLinuxDOConfig = "linuxdo_oauth"
+	// KeySiteAppearance holds the whole branded appearance package as one JSON
+	// object (brand identity, login media, SEO, footer and ICP). The public read
+	// axis projects only the safe public fields; no internal-only setting lives
+	// in this key.
+	KeySiteAppearance = "site_appearance"
+	// KeyWelcomeEnabled gates the public welcome page. Missing or malformed fails
+	// closed (disabled) on the public read axis.
+	KeyWelcomeEnabled = "welcome.enabled"
 )
+
+// LoginMode constants accepted by the KeyLoginMode key.
+const (
+	LoginModeModal = "modal"
+	LoginModePage  = "page"
+)
+
+// RegistrationPolicy is the fail-closed projection of the access registration
+// facts owned by this capability. Every field is a policy fact read from the
+// KV; an unset or malformed row fails closed instead of projecting a zero value.
+type RegistrationPolicy struct {
+	RequireEmail        bool
+	RequireVerification bool
+	LoginMode           string
+	AgreementTitle      string
+	AgreementContent    string
+	LinuxDOEnabled      bool
+}
+
+// LinuxDOConfig is the administrator-safe projection of the Linux.do connection.
+// ClientSecret never leaves this capability: the snapshot reports only whether a
+// secret is configured.
+type LinuxDOConfig struct {
+	ClientAuthMethod string
+	ClientID         string
+	HasClientSecret  bool
+	AuthorizationURL string
+	TokenURL         string
+	UserInfoURL      string
+	RedirectURL      string
+	Scopes           string
+	SubjectField     string
+	UsernameField    string
+	DisplayNameField string
+	EmailField       string
+	AvatarField      string
+}
+
+// PublicAppearance is the public-safe projection of the site_appearance value.
+// It carries only fields an anonymous visitor may read: brand identity, login
+// media references, SEO, footer and ICP. Administrative-only secrets and
+// internal toggles are never projected onto this DTO.
+type PublicAppearance struct {
+	BrandName        string `json:"brand_name,omitempty"`
+	BrandSlug        string `json:"brand_slug,omitempty"`
+	LoginTitle       string `json:"login_title,omitempty"`
+	LoginDescription string `json:"login_description,omitempty"`
+	LogoLight        string `json:"logo_light,omitempty"`
+	LogoDark         string `json:"logo_dark,omitempty"`
+	LoginVideo       string `json:"login_video,omitempty"`
+	LoginPoster      string `json:"login_poster,omitempty"`
+	LoginAutoplay    bool   `json:"login_autoplay"`
+	SeoTitle         string `json:"seo_title,omitempty"`
+	SeoDescription   string `json:"seo_description,omitempty"`
+	SeoKeywords      string `json:"seo_keywords,omitempty"`
+	FooterCopyright  string `json:"footer_copyright,omitempty"`
+	IcpEnabled       bool   `json:"icp_enabled"`
+	IcpNumber        string `json:"icp_number,omitempty"`
+	PurchaseLink     string `json:"purchase_link,omitempty"`
+}

@@ -19,8 +19,8 @@ func (s *S) ListHistory(ctx context.Context, ownerUserID, projectID string, limi
 	if limit <= 0 || limit > api.MaxHistoryEntries {
 		limit = api.MaxHistoryEntries
 	}
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, project_id, revision, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at
-FROM project_events WHERE project_id = ? AND owner_user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`),
+	rows, err := s.db.Query(ctx, `SELECT id, project_id, revision, actor_user_id, action, target_type, target_id, summary, metadata_json, created_at
+FROM project_events WHERE project_id = ? AND owner_user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
 		projectID, ownerUserID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("project/store: list history: %w", err)
@@ -99,14 +99,14 @@ func (s *S) AppendHistory(ctx context.Context, ownerUserID, projectID string, ev
 // project-owned tables. There is deliberately no canvas/drama linkage counter.
 func (s *S) AdminSummary(ctx context.Context) (api.AdminSummary, error) {
 	var out api.AdminSummary
-	err := queryOne(ctx, s.db, s.sql(`SELECT
+	err := queryOne(ctx, s.db, `SELECT
  (SELECT COUNT(*) FROM project_projects),
  (SELECT COUNT(*) FROM project_projects WHERE status = ?),
  (SELECT COUNT(*) FROM project_projects WHERE status = ?),
  (SELECT COUNT(*) FROM project_folders),
  (SELECT COUNT(*) FROM project_asset_links),
  (SELECT COUNT(*) FROM project_events),
- (SELECT COUNT(*) FROM project_reference_releases WHERE state = 'pending')`),
+ (SELECT COUNT(*) FROM project_reference_releases WHERE state = 'pending')`,
 		[]any{api.StatusActive, api.StatusArchived}, func(rows tx.Rows) error {
 			return rows.Scan(&out.Projects, &out.ActiveProjects, &out.ArchivedProjects, &out.Folders,
 				&out.AssetLinks, &out.HistoryEntries, &out.PendingReferenceReleases)

@@ -20,13 +20,19 @@ export interface AdminConfigData {
   rows: AdminRow[]
   record: AdminRow | null
   overview: AnalyticsOverview | null
+  page: number
+  /** 手动重拉父列表；写操作成功后调用。回退数据可缺省。 */
+  reload?: () => void
 }
+
+export type AdminConfigDataController = AdminConfigData & { reload: () => void }
 
 const INITIAL: AdminConfigData = {
   status: 'loading',
   rows: [],
   record: null,
   overview: null,
+  page: 1,
 }
 
 type PortResult =
@@ -42,12 +48,12 @@ async function invokePort(
   switch (config.port) {
     case 'getAnalyticsOverview':
       return { kind: 'overview', overview: await ports.getAnalyticsOverview() }
-    case 'getReferralOverview':
-      return { kind: 'record', row: await ports.getReferralOverview() }
     case 'getEcommerceAgentConfig':
       return { kind: 'record', row: await ports.getEcommerceAgentConfig() }
     case 'getPolicySetting':
-      return { kind: 'record', row: await ports.getPolicySetting(config.id) }
+      return { kind: 'record', row: await ports.getPolicySetting(config.policyKey ?? config.id) }
+    case 'getEmailConfig':
+      return { kind: 'record', row: await ports.getEmailConfig() }
     case 'listAnalyticsLogs':
       return { kind: 'list', page: await ports.listAnalyticsLogs(query) }
     default: {
@@ -64,13 +70,14 @@ export function useAdminConfigData(
   config: AdminConfig | undefined,
   ports: AdminPorts,
   query: AnalyticsLogQuery = { page: 1, status: null, model: null, user: null },
-): AdminConfigData {
+): AdminConfigDataController {
   const [data, setData] = useState<AdminConfigData>(INITIAL)
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     let alive = true
     if (config === undefined) {
-      setData({ status: 'unavailable', rows: [], record: null, overview: null })
+      setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1 })
       return () => {
         alive = false
       }
@@ -87,7 +94,7 @@ export function useAdminConfigData(
       if (!alive) return
 
       if (result === null) {
-        setData({ status: 'unavailable', rows: [], record: null, overview: null })
+        setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1 })
         return
       }
       if (result.kind === 'list') {
@@ -96,6 +103,7 @@ export function useAdminConfigData(
           rows: result.page?.rows ?? [],
           record: null,
           overview: null,
+          page: result.page?.page ?? 1,
         })
         return
       }
@@ -105,6 +113,7 @@ export function useAdminConfigData(
           rows: [],
           record: result.row,
           overview: null,
+          page: 1,
         })
         return
       }
@@ -113,13 +122,14 @@ export function useAdminConfigData(
         rows: [],
         record: null,
         overview: result.overview,
+        page: 1,
       })
     })()
 
     return () => {
       alive = false
     }
-  }, [config, ports, query.page, query.status, query.model, query.user])
+  }, [config, ports, query.page, query.status, query.model, query.user, reloadKey])
 
-  return data
+  return { ...data, reload: () => setReloadKey((k) => k + 1) }
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"bashart/backend/foundation/identity"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/canvas"
 	"bashart/backend/modules/canvas/api"
@@ -39,7 +40,11 @@ func newTestServer(t *testing.T) *testServer {
 	if err := migrations.Apply(context.Background(), conn); err != nil {
 		t.Fatal(err)
 	}
-	store, err := canvasstore.New(canvasstore.Deps{DB: canvasstore.WrapSQL(conn), Dialect: canvasstore.SQLite})
+	d, err := sqldb.Open(conn, "sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := canvasstore.New(canvasstore.Deps{DB: d})
 	if err != nil {
 		t.Fatal(err)
 	}

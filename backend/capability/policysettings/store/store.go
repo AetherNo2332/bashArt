@@ -11,27 +11,14 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"bashart/backend/capability/policysettings/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
-)
-
-// Dialect selects the placeholder and upsert rules. It is the shared pure
-// foundation/sqltext vocabulary, aliased here so this store's Deps surface keeps
-// its package-local name.
-type Dialect = sqltext.Dialect
-
-// The two dialects the migration is written for. Both support
-// INSERT ... ON CONFLICT (key) DO NOTHING.
-const (
-	Postgres = sqltext.Postgres
-	SQLite   = sqltext.SQLite
 )
 
 // Rows is the neutral row cursor (satisfied by *sql.Rows).
@@ -39,34 +26,25 @@ type Rows = tx.Rows
 
 // Deps is the store's complete dependency statement.
 type Deps struct {
-	DB      tx.DB
-	Dialect Dialect
+	DB tx.DB
 }
 
-// S is the system_settings store. Its only state is the injected port and the
-// dialect, so one value serves every request concurrently.
+// S is the system_settings store. Its only state is the injected port, so one
+// value serves every request concurrently.
 type S struct {
-	db      tx.DB
-	dialect Dialect
+	db tx.DB
 }
 
-// ErrMissingDB is returned when the store is built without a database port or
-// with an unknown dialect.
+// ErrMissingDB is returned when the store is built without a database port.
 var ErrMissingDB = errors.New("policysettings/store: Deps.DB is required")
 
-// New validates the port and freezes the dialect.
+// New validates the port. The dialect is frozen by sqldb.Open on the injected
+// handle; the store no longer carries or validates a dialect itself.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
 	}
-	dialect := deps.Dialect
-	if dialect == "" {
-		dialect = Postgres
-	}
-	if dialect != Postgres && dialect != SQLite {
-		return nil, ErrMissingDB
-	}
-	return &S{db: deps.DB, dialect: dialect}, nil
+	return &S{db: deps.DB}, nil
 }
 
 // Get reads one row. ok=false means the key has no row; a value_json that is not
@@ -77,7 +55,7 @@ func (s *S) Get(ctx context.Context, key string) (api.Setting, bool, error) {
 }
 
 func (s *S) getWith(ctx context.Context, q tx.Tx, key string) (api.Setting, bool, error) {
-	rows, err := q.Query(ctx, sqltext.Rebind(getSQL, string(s.dialect)), key)
+	rows, err := q.Query(ctx, getSQL, key)
 	if err != nil {
 		return api.Setting{}, false, err
 	}
@@ -119,18 +97,18 @@ func (s *S) Set(ctx context.Context, setting api.Setting, expectedRevision int64
 			err      error
 		)
 		if expectedRevision == 0 {
-			affected, err = txn.Exec(ctx, sqltext.Rebind(insertOnlySQL, string(s.dialect)),
+			affected, err = txn.Exec(ctx, insertOnlySQL,
 				setting.Key,
 				string(setting.Value),
 				setting.UpdatedBy,
-				setting.CreatedAt.UTC().Format(time.RFC3339Nano),
-				setting.UpdatedAt.UTC().Format(time.RFC3339Nano),
+				sqldb.TimeText(setting.CreatedAt),
+				sqldb.TimeText(setting.UpdatedAt),
 			)
 		} else {
-			affected, err = txn.Exec(ctx, sqltext.Rebind(updateCASSQL, string(s.dialect)),
+			affected, err = txn.Exec(ctx, updateCASSQL,
 				string(setting.Value),
 				setting.UpdatedBy,
-				setting.UpdatedAt.UTC().Format(time.RFC3339Nano),
+				sqldb.TimeText(setting.UpdatedAt),
 				setting.Key,
 				expectedRevision,
 			)
@@ -164,12 +142,12 @@ func (s *S) Set(ctx context.Context, setting api.Setting, expectedRevision int64
 // never updated: an administrator's value always wins over the default. The
 // boolean reports whether a row was inserted.
 func (s *S) Seed(ctx context.Context, setting api.Setting) (bool, error) {
-	affected, err := s.db.Exec(ctx, sqltext.Rebind(seedSQL, string(s.dialect)),
+	affected, err := s.db.Exec(ctx, seedSQL,
 		setting.Key,
 		string(setting.Value),
 		setting.UpdatedBy,
-		setting.CreatedAt.UTC().Format(time.RFC3339Nano),
-		setting.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		sqldb.TimeText(setting.CreatedAt),
+		sqldb.TimeText(setting.UpdatedAt),
 	)
 	if err != nil {
 		return false, err
@@ -188,8 +166,7 @@ func (s *S) Snapshot(ctx context.Context, keys []string) (map[string]api.Setting
 	for i, key := range keys {
 		args[i] = key
 	}
-	statement := sqltext.Rebind(snapshotSQL(len(keys)), string(s.dialect))
-	rows, err := s.db.Query(ctx, statement, args...)
+	rows, err := s.db.Query(ctx, snapshotSQL(len(keys)), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -249,11 +226,11 @@ func scanSetting(rows Rows) (api.Setting, error) {
 		return api.Setting{}, err
 	}
 	setting.Value = json.RawMessage(value)
-	createdAt, err := time.Parse(time.RFC3339Nano, created)
+	createdAt, err := sqldb.ParseTimeText(created)
 	if err != nil {
 		return api.Setting{}, err
 	}
-	updatedAt, err := time.Parse(time.RFC3339Nano, updated)
+	updatedAt, err := sqldb.ParseTimeText(updated)
 	if err != nil {
 		return api.Setting{}, err
 	}
@@ -261,57 +238,3 @@ func scanSetting(rows Rows) (api.Setting, error) {
 	setting.UpdatedAt = updatedAt
 	return setting, nil
 }
-
-// sqlDB adapts *sql.DB to the neutral store port. It is local by design:
-// foundation may not import database/sql, so each store owns this small
-// adapter (see backend/ARCHITECTURE.md).
-type sqlDB struct{ conn *sql.DB }
-
-// WrapSQL adapts a standard library connection pool to the store port.
-func WrapSQL(conn *sql.DB) tx.DB { return &sqlDB{conn: conn} }
-
-func (s *sqlDB) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.conn.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlDB) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.conn.QueryContext(ctx, statement, args...)
-}
-
-// Atomic runs fn inside one transaction: commit only when fn returns nil,
-// rollback otherwise. The closure receives the neutral transaction view.
-func (s *sqlDB) Atomic(ctx context.Context, fn func(tx.Tx) error) error {
-	tx, err := s.conn.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	if err := fn(&sqlTx{tx: tx}); err != nil {
-		_ = tx.Rollback()
-		return err
-	}
-	return tx.Commit()
-}
-
-// sqlTx is the transactional handle satisfied by *sql.Tx.
-type sqlTx struct{ tx *sql.Tx }
-
-func (s *sqlTx) Exec(ctx context.Context, statement string, args ...any) (int64, error) {
-	result, err := s.tx.ExecContext(ctx, statement, args...)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-func (s *sqlTx) Query(ctx context.Context, statement string, args ...any) (Rows, error) {
-	return s.tx.QueryContext(ctx, statement, args...)
-}
-
-var (
-	_ tx.Tx = (*sqlTx)(nil)
-	_ tx.DB = (*sqlDB)(nil)
-)

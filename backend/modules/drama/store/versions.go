@@ -12,8 +12,8 @@ import (
 // ---- characters ----
 
 func (s *S) InsertCharacter(ctx context.Context, c api.Character) error {
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO drama_characters (id, work_id, name, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?)`), c.ID, c.WorkID, c.Name, stamp(c.CreatedAt), stamp(c.UpdatedAt))
+	_, err := s.db.Exec(ctx, `INSERT INTO drama_characters (id, work_id, name, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?)`, c.ID, c.WorkID, c.Name, stamp(c.CreatedAt), stamp(c.UpdatedAt))
 	if err != nil {
 		return fmt.Errorf("%w: insert character: %v", api.ErrConflict, err)
 	}
@@ -23,8 +23,8 @@ VALUES (?, ?, ?, ?, ?)`), c.ID, c.WorkID, c.Name, stamp(c.CreatedAt), stamp(c.Up
 func (s *S) CharacterByName(ctx context.Context, workID, name string) (api.Character, bool, error) {
 	var c api.Character
 	var created, updated string
-	err := oneRow(ctx, s.db, s.sql(`SELECT id, work_id, name, created_at, updated_at
-FROM drama_characters WHERE work_id = ? AND name = ?`), func(rows tx.Rows) error {
+	err := oneRow(ctx, s.db, `SELECT id, work_id, name, created_at, updated_at
+FROM drama_characters WHERE work_id = ? AND name = ?`, func(rows tx.Rows) error {
 		return rows.Scan(&c.ID, &c.WorkID, &c.Name, &created, &updated)
 	}, workID, name)
 	if err != nil {
@@ -42,8 +42,8 @@ FROM drama_characters WHERE work_id = ? AND name = ?`), func(rows tx.Rows) error
 }
 
 func (s *S) Characters(ctx context.Context, workID string) ([]api.Character, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, work_id, name, created_at, updated_at
-FROM drama_characters WHERE work_id = ? ORDER BY created_at ASC, id ASC`), workID)
+	rows, err := s.db.Query(ctx, `SELECT id, work_id, name, created_at, updated_at
+FROM drama_characters WHERE work_id = ? ORDER BY created_at ASC, id ASC`, workID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func scanVersion(rows tx.Rows) (api.Version, error) {
 
 func appendVersionTx(ctx context.Context, s *S, txn tx.Tx, v api.Version) (api.Version, error) {
 	var max int
-	if err := oneRow(ctx, txn, s.sql(`SELECT COALESCE(MAX(version), 0) FROM drama_versions WHERE subject_kind = ? AND subject_id = ?`),
+	if err := oneRow(ctx, txn, `SELECT COALESCE(MAX(version), 0) FROM drama_versions WHERE subject_kind = ? AND subject_id = ?`,
 		func(rows tx.Rows) error { return rows.Scan(&max) }, v.SubjectKind, v.SubjectID); err != nil {
 		return api.Version{}, err
 	}
@@ -100,9 +100,9 @@ func appendVersionTx(ctx context.Context, s *S, txn tx.Tx, v api.Version) (api.V
 	if v.CreatedAt.IsZero() {
 		v.CreatedAt = s.now()
 	}
-	_, err := txn.Exec(ctx, s.sql(`INSERT INTO drama_versions
+	_, err := txn.Exec(ctx, `INSERT INTO drama_versions
  (id, work_id, episode_id, subject_kind, subject_id, version, payload_json, content_hash, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`), v.ID, v.WorkID, v.EpisodeID, v.SubjectKind, v.SubjectID, v.Version,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, v.ID, v.WorkID, v.EpisodeID, v.SubjectKind, v.SubjectID, v.Version,
 		v.PayloadJSON, v.ContentHash, stamp(v.CreatedAt))
 	if err != nil {
 		return api.Version{}, fmt.Errorf("%w: append version: %v", api.ErrConflict, err)
@@ -122,8 +122,8 @@ func (s *S) AppendVersion(ctx context.Context, v api.Version) (api.Version, erro
 
 func (s *S) LatestVersion(ctx context.Context, kind, subjectID string) (api.Version, error) {
 	var v api.Version
-	err := oneRow(ctx, s.db, s.sql(`SELECT `+versionColumns+` FROM drama_versions
-WHERE subject_kind = ? AND subject_id = ? ORDER BY version DESC LIMIT 1`), func(rows tx.Rows) error {
+	err := oneRow(ctx, s.db, `SELECT `+versionColumns+` FROM drama_versions
+WHERE subject_kind = ? AND subject_id = ? ORDER BY version DESC LIMIT 1`, func(rows tx.Rows) error {
 		var err error
 		v, err = scanVersion(rows)
 		return err
@@ -135,8 +135,8 @@ WHERE subject_kind = ? AND subject_id = ? ORDER BY version DESC LIMIT 1`), func(
 }
 
 func (s *S) Versions(ctx context.Context, kind, subjectID string) ([]api.Version, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT `+versionColumns+` FROM drama_versions
-WHERE subject_kind = ? AND subject_id = ? ORDER BY version ASC`), kind, subjectID)
+	rows, err := s.db.Query(ctx, `SELECT `+versionColumns+` FROM drama_versions
+WHERE subject_kind = ? AND subject_id = ? ORDER BY version ASC`, kind, subjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -156,12 +156,12 @@ WHERE subject_kind = ? AND subject_id = ? ORDER BY version ASC`), kind, subjectI
 
 func (s *S) ReplaceParagraphs(ctx context.Context, workID, episodeID string, paragraphs []api.Paragraph) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		if _, err := txn.Exec(ctx, s.sql(`DELETE FROM drama_paragraphs WHERE episode_id = ?`), episodeID); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM drama_paragraphs WHERE episode_id = ?`, episodeID); err != nil {
 			return err
 		}
 		for _, p := range paragraphs {
-			if _, err := txn.Exec(ctx, s.sql(`INSERT INTO drama_paragraphs (id, work_id, episode_id, idx, title, created_at)
-VALUES (?, ?, ?, ?, ?, ?)`), p.ID, workID, episodeID, p.Index, p.Title, stamp(p.CreatedAt)); err != nil {
+			if _, err := txn.Exec(ctx, `INSERT INTO drama_paragraphs (id, work_id, episode_id, idx, title, created_at)
+VALUES (?, ?, ?, ?, ?, ?)`, p.ID, workID, episodeID, p.Index, p.Title, stamp(p.CreatedAt)); err != nil {
 				return err
 			}
 		}
@@ -170,8 +170,8 @@ VALUES (?, ?, ?, ?, ?, ?)`), p.ID, workID, episodeID, p.Index, p.Title, stamp(p.
 }
 
 func (s *S) Paragraphs(ctx context.Context, episodeID string) ([]api.Paragraph, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, work_id, episode_id, idx, title, created_at
-FROM drama_paragraphs WHERE episode_id = ? ORDER BY idx ASC`), episodeID)
+	rows, err := s.db.Query(ctx, `SELECT id, work_id, episode_id, idx, title, created_at
+FROM drama_paragraphs WHERE episode_id = ? ORDER BY idx ASC`, episodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -203,13 +203,13 @@ func (s *S) SaveStoryboard(ctx context.Context, version api.Version, shots []api
 		if err != nil {
 			return err
 		}
-		if _, err := txn.Exec(ctx, s.sql(`DELETE FROM drama_shots WHERE episode_id = ?`), version.EpisodeID); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM drama_shots WHERE episode_id = ?`, version.EpisodeID); err != nil {
 			return err
 		}
 		for _, sh := range shots {
-			if _, err := txn.Exec(ctx, s.sql(`INSERT INTO drama_shots
+			if _, err := txn.Exec(ctx, `INSERT INTO drama_shots
  (id, work_id, episode_id, paragraph_id, idx, duration_seconds, status, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`), sh.ID, sh.WorkID, sh.EpisodeID, sh.ParagraphID, sh.Index,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, sh.ID, sh.WorkID, sh.EpisodeID, sh.ParagraphID, sh.Index,
 				sh.DurationSeconds, sh.Status, stamp(sh.CreatedAt), stamp(sh.UpdatedAt)); err != nil {
 				return err
 			}
@@ -220,8 +220,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`), sh.ID, sh.WorkID, sh.EpisodeID, sh.Paragra
 }
 
 func (s *S) Shots(ctx context.Context, episodeID string) ([]api.Shot, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, work_id, episode_id, paragraph_id, idx, duration_seconds, status, created_at, updated_at
-FROM drama_shots WHERE episode_id = ? ORDER BY idx ASC`), episodeID)
+	rows, err := s.db.Query(ctx, `SELECT id, work_id, episode_id, paragraph_id, idx, duration_seconds, status, created_at, updated_at
+FROM drama_shots WHERE episode_id = ? ORDER BY idx ASC`, episodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -248,8 +248,8 @@ FROM drama_shots WHERE episode_id = ? ORDER BY idx ASC`), episodeID)
 
 func (s *S) Shot(ctx context.Context, shotID string) (api.Shot, error) {
 	var sh api.Shot
-	err := oneRow(ctx, s.db, s.sql(`SELECT id, work_id, episode_id, paragraph_id, idx, duration_seconds, status, created_at, updated_at
-FROM drama_shots WHERE id = ?`), func(rows tx.Rows) error {
+	err := oneRow(ctx, s.db, `SELECT id, work_id, episode_id, paragraph_id, idx, duration_seconds, status, created_at, updated_at
+FROM drama_shots WHERE id = ?`, func(rows tx.Rows) error {
 		var created, updated string
 		if err := rows.Scan(&sh.ID, &sh.WorkID, &sh.EpisodeID, &sh.ParagraphID, &sh.Index, &sh.DurationSeconds,
 			&sh.Status, &created, &updated); err != nil {
@@ -272,13 +272,13 @@ FROM drama_shots WHERE id = ?`), func(rows tx.Rows) error {
 
 func (s *S) ReplaceReferenceBindings(ctx context.Context, workID, episodeID, shotID string, bindings []api.ReferenceBinding) error {
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		if _, err := txn.Exec(ctx, s.sql(`DELETE FROM drama_reference_bindings WHERE shot_id = ?`), shotID); err != nil {
+		if _, err := txn.Exec(ctx, `DELETE FROM drama_reference_bindings WHERE shot_id = ?`, shotID); err != nil {
 			return err
 		}
 		for _, b := range bindings {
-			if _, err := txn.Exec(ctx, s.sql(`INSERT INTO drama_reference_bindings
+			if _, err := txn.Exec(ctx, `INSERT INTO drama_reference_bindings
  (id, work_id, episode_id, shot_id, kind, role, ordinal, asset_id, asset_version, asset_version_id, resource_id, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), b.ID, workID, episodeID, shotID, b.Kind, b.Role, b.Ordinal,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, b.ID, workID, episodeID, shotID, b.Kind, b.Role, b.Ordinal,
 				b.AssetID, b.AssetVersion, b.AssetVersionID, b.ResourceID, stamp(b.CreatedAt)); err != nil {
 				return err
 			}
@@ -288,9 +288,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`), b.ID, workID, episodeID, shotID, 
 }
 
 func (s *S) ReferenceBindings(ctx context.Context, shotID string) ([]api.ReferenceBinding, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, work_id, episode_id, shot_id, kind, role, ordinal, asset_id,
+	rows, err := s.db.Query(ctx, `SELECT id, work_id, episode_id, shot_id, kind, role, ordinal, asset_id,
  asset_version, asset_version_id, resource_id, created_at FROM drama_reference_bindings
-WHERE shot_id = ? ORDER BY ordinal ASC, id ASC`), shotID)
+WHERE shot_id = ? ORDER BY ordinal ASC, id ASC`, shotID)
 	if err != nil {
 		return nil, err
 	}
@@ -334,13 +334,13 @@ func scanCut(rows tx.Rows) (api.Cut, error) {
 }
 
 func (s *S) UpsertCut(ctx context.Context, cut api.Cut) error {
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO drama_cuts
+	_, err := s.db.Exec(ctx, `INSERT INTO drama_cuts
  (id, work_id, episode_id, shot_id, kind, asset_id, asset_version, resource_id, duration_millis, state,
   prompt_version_id, source_hash, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET asset_id=excluded.asset_id, asset_version=excluded.asset_version,
  resource_id=excluded.resource_id, duration_millis=excluded.duration_millis, state=excluded.state,
- prompt_version_id=excluded.prompt_version_id, source_hash=excluded.source_hash, updated_at=excluded.updated_at`),
+ prompt_version_id=excluded.prompt_version_id, source_hash=excluded.source_hash, updated_at=excluded.updated_at`,
 		cut.ID, cut.WorkID, cut.EpisodeID, cut.ShotID, cut.Kind, cut.AssetID, cut.AssetVersion,
 		cut.ResourceID, cut.DurationMillis, cut.State, cut.PromptVersionID, cut.SourceHash,
 		stamp(cut.CreatedAt), stamp(cut.UpdatedAt))
@@ -351,7 +351,7 @@ ON CONFLICT(id) DO UPDATE SET asset_id=excluded.asset_id, asset_version=excluded
 }
 
 func (s *S) Cuts(ctx context.Context, episodeID string) ([]api.Cut, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT `+cutColumns+` FROM drama_cuts WHERE episode_id = ? ORDER BY created_at ASC, id ASC`), episodeID)
+	rows, err := s.db.Query(ctx, `SELECT `+cutColumns+` FROM drama_cuts WHERE episode_id = ? ORDER BY created_at ASC, id ASC`, episodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -369,12 +369,12 @@ func (s *S) Cuts(ctx context.Context, episodeID string) ([]api.Cut, error) {
 
 func (s *S) MarkCutsStale(ctx context.Context, episodeID, shotID string, now time.Time) error {
 	if shotID == "" {
-		_, err := s.db.Exec(ctx, s.sql(`UPDATE drama_cuts SET state = ?, updated_at = ? WHERE episode_id = ? AND state = ?`),
+		_, err := s.db.Exec(ctx, `UPDATE drama_cuts SET state = ?, updated_at = ? WHERE episode_id = ? AND state = ?`,
 			api.CutStale, stamp(now), episodeID, api.CutCurrent)
 		return err
 	}
-	_, err := s.db.Exec(ctx, s.sql(`UPDATE drama_cuts SET state = ?, updated_at = ?
-WHERE episode_id = ? AND state = ? AND (shot_id = ? OR kind = ?)`), api.CutStale, stamp(now),
+	_, err := s.db.Exec(ctx, `UPDATE drama_cuts SET state = ?, updated_at = ?
+WHERE episode_id = ? AND state = ? AND (shot_id = ? OR kind = ?)`, api.CutStale, stamp(now),
 		episodeID, api.CutCurrent, shotID, api.CutFinal)
 	return err
 }
@@ -382,9 +382,9 @@ WHERE episode_id = ? AND state = ? AND (shot_id = ? OR kind = ?)`), api.CutStale
 // ---- confirmations ----
 
 func (s *S) AddConfirmation(ctx context.Context, c api.Confirmation) error {
-	_, err := s.db.Exec(ctx, s.sql(`INSERT INTO drama_confirmations
+	_, err := s.db.Exec(ctx, `INSERT INTO drama_confirmations
  (id, work_id, episode_id, mode, scope, fingerprint, confirmed_by, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)`), c.ID, c.WorkID, c.EpisodeID, c.Mode, c.Scope, c.Fingerprint,
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.ID, c.WorkID, c.EpisodeID, c.Mode, c.Scope, c.Fingerprint,
 		c.ConfirmedBy, stamp(c.CreatedAt))
 	if err != nil {
 		return fmt.Errorf("%w: add confirmation: %v", api.ErrConflict, err)
@@ -393,8 +393,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`), c.ID, c.WorkID, c.EpisodeID, c.Mode, c.Scope,
 }
 
 func (s *S) Confirmations(ctx context.Context, episodeID string) ([]api.Confirmation, error) {
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, work_id, episode_id, mode, scope, fingerprint, confirmed_by, created_at
-FROM drama_confirmations WHERE episode_id = ? ORDER BY created_at DESC, id DESC`), episodeID)
+	rows, err := s.db.Query(ctx, `SELECT id, work_id, episode_id, mode, scope, fingerprint, confirmed_by, created_at
+FROM drama_confirmations WHERE episode_id = ? ORDER BY created_at DESC, id DESC`, episodeID)
 	if err != nil {
 		return nil, err
 	}

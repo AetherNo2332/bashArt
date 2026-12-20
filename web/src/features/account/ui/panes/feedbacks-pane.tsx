@@ -5,7 +5,7 @@ import { Segmented } from '@/shared/ui/segmented'
 import { Tag } from '@/shared/ui/tag'
 import { formatRecordTime } from '../../model/format'
 import type { FeedbackStatus } from '../../model/types'
-import { EmptyState } from '../controls/empty-state'
+import { EmptyState } from '@/shared/ui/empty-state'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 

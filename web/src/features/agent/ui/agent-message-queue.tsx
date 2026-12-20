@@ -61,7 +61,7 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
   const stopPointer = (event: React.SyntheticEvent) => event.stopPropagation()
 
   return (
-    <section aria-label={t('agent.queue.title')} data-expanded={expanded || undefined} className="flex flex-col gap-1">
+    <section aria-label={t('agent.queue.title')} data-expanded={expanded || undefined} className="flex flex-col text-caption text-muted">
       {showsHeader ? (
         <div className="flex items-center gap-2">
           <button
@@ -69,7 +69,7 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
             aria-expanded={expanded}
             aria-label={expanded ? t('agent.queue.collapse') : t('agent.queue.expand')}
             onClick={() => setExpanded((value) => !value)}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-label text-fg transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-caption text-fg transition-colors duration-[var(--motion-dur-fast)] hover:bg-control-surface-hover"
           >
             <ListOrdered aria-hidden="true" className="size-3.5 shrink-0 text-muted" />
             <span className="truncate">
@@ -79,16 +79,16 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
           </button>
 
           {props.queue.some((entry) => entry.awaitingQuestion) ? (
-            <span className="shrink-0 text-label text-muted">{t('agent.queue.awaitingQuestion')}</span>
+            <span className="shrink-0 text-caption text-muted">{t('agent.queue.awaitingQuestion')}</span>
           ) : null}
 
           {props.paused ? (
             <>
-              <span className="shrink-0 text-label text-muted">{t('agent.queue.paused')}</span>
+              <span className="shrink-0 text-caption text-muted">{t('agent.queue.paused')}</span>
               <Button
                 variant="ghost"
                 size="icon-sm"
-                className="size-7 rounded-md"
+                className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
                 disabled={props.busy}
                 onClick={props.onTogglePause}
                 aria-label={t('agent.queue.resume')}
@@ -108,7 +108,7 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
           return (
             <li
               key={entry.id}
-              className="flex items-center gap-2 border-t border-line-subtle px-1 py-1 first:border-t-0"
+              className="flex items-center gap-2 border-t border-line-subtle py-1 first:border-t-0"
             >
               <span className="flex w-5 shrink-0 items-center tabular-nums opacity-50">
                 {props.queue.length > 1 ? index + 1 : <ListOrdered className="size-3.5" />}
@@ -121,13 +121,13 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                     value={editingText}
                     onChange={(event) => setEditingText(event.target.value)}
                     disabled={busy}
-                    className="min-h-20 w-full resize-y rounded-md border border-line bg-surface px-2 py-1 text-ui leading-relaxed text-fg placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
+                    className="min-h-20 w-full resize-y rounded-md border border-line bg-surface p-2 text-caption leading-5 text-fg placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
                   />
                   <div className="flex items-center justify-end gap-1">
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="size-7 rounded-md"
+                      className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
                       disabled={busy || !editingText.trim()}
                       onClick={saveEdit}
                       aria-label={t('agent.queue.editing.save')}
@@ -137,7 +137,7 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      className="size-7 rounded-md"
+                      className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
                       disabled={busy}
                       onClick={() => setEditingId(null)}
                       aria-label={t('agent.queue.editing.cancel')}
@@ -150,19 +150,19 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                 <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
                   <p
                     title={entry.text}
-                    className={cn('min-w-0 truncate whitespace-pre-wrap text-ui text-fg', expanded && 'line-clamp-2')}
+                    className={cn('min-w-0 whitespace-pre-wrap text-caption leading-5 text-fg [overflow-wrap:anywhere]', expanded ? 'line-clamp-2' : 'line-clamp-1')}
                   >
                     {entry.text}
                   </p>
 
                   {entry.dispatching ? (
-                    <span className="shrink-0 text-label text-muted">{t('agent.queue.dispatching')}</span>
+                    <span className="shrink-0 text-caption text-muted">{t('agent.queue.dispatching')}</span>
                   ) : (
                     <div className="flex items-center gap-0">
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        className="size-7 rounded-md"
+                        className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
                         disabled={busy}
                         onClick={() => startEdit(entry)}
                         aria-label={t('agent.queue.edit')}
@@ -174,7 +174,7 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        className="size-7 rounded-md"
+                        className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
                         disabled={busy}
                         onClick={() => props.onPromote(entry.id)}
                         aria-label={t('agent.queue.promote')}
@@ -186,7 +186,7 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        className="size-7 rounded-md"
+                        className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
                         disabled={busy}
                         onClick={() => props.onRemove(entry.id)}
                         aria-label={t('agent.queue.remove')}
@@ -199,7 +199,7 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                   )}
 
                   {entry.error ? (
-                    <span role="status" className="col-span-full text-label text-danger" title={entry.error}>
+                    <span role="status" className="col-span-full text-caption text-danger" title={entry.error}>
                       {entry.error}
                     </span>
                   ) : null}

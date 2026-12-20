@@ -3,9 +3,9 @@ import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Select } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
-import { EmptyState } from '../controls/empty-state'
-import { FieldRow } from '../controls/field-row'
-import { Notice } from '../controls/notice'
+import { EmptyState } from '@/shared/ui/empty-state'
+import { FieldRow } from '@/shared/ui/field-row'
+import { Notice } from '@/shared/ui/notice'
 import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
@@ -49,7 +49,7 @@ export function PromptsPane({ data }: PaneProps) {
         />
       </FieldRow>
       <div className="flex items-center justify-between gap-2">
-        <Notice tone="warning" className="flex-1">
+        <Notice radius="lg" tone="warning" className="flex-1">
           {t('account.prompts.unavailable')}
         </Notice>
         <div className="flex shrink-0 items-center gap-2">

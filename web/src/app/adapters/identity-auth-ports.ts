@@ -1,10 +1,13 @@
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
+import { normalizeReferralCode } from '@/capabilities/affiliate'
 import type {
   AuthFailure,
   AuthPorts,
   AuthSession,
+  AuthSettings,
   LoginInput,
   LoginOutcome,
+  RegisterInput,
   ResetPasswordOutcome,
   VerificationOutcome,
 } from '@/app/auth-scene'
@@ -15,15 +18,24 @@ import type {
  * 能力包只提供后端真实合同；本文件只做失败分类映射与界面端口形状翻译，不补造后端端点。
  *
  * 后端缺口（不伪造，登记于 FE713 台账）：
- * - 公开登录配置快照 `AuthSettings` 无对应端点，`loadSettings` 暂由 fallback 提供；
- * - 共享画布只读摘要无对应端点，`loadSharedCanvas` 暂由 fallback 提供；
- * - auth-scene 登录表单当前把「注册」也经 `login` 提交，未单独声明 `register` 端口；
- *   身份能力的 `/identity/register` 已就绪，待 auth-scene 端口整形后接上（FE713-04）。
+ * - 共享画布只读摘要无对应端点，`loadSharedCanvas` 仍由 fallback 提供（FE713-03 另一半，
+ *   依赖画布分享合同，本批不做）；
+ * - `register` 已接身份能力 `/identity/register`，并携带小写归一后的 `referral_code`
+ *   （推广码归一化单一真源在 `capabilities/affiliate`）。
+ *
+ * 已接通：公开登录配置 `GET /identity/settings`（FE713-03）。`loadSettings` 走能力包
+ * `getPublicSettings()` 真实读取，失败抛分类化 AuthFailure，不吞错冒充成功。
  */
 
 export type IdentityAuthCapability = Pick<
   IdentityAdapter,
-  'login' | 'loginWithCode' | 'getProfile' | 'requestCode' | 'resetPassword'
+  | 'login'
+  | 'loginWithCode'
+  | 'register'
+  | 'getProfile'
+  | 'requestCode'
+  | 'resetPassword'
+  | 'getPublicSettings'
 >
 
 type AuthAction = 'login' | 'verification' | 'recovery' | 'reset'
@@ -93,6 +105,28 @@ export function createAuthCapabilityPorts(
     }
   }
 
+  /** 公开登录配置：能力包 DTO 与 AuthSettings 同形，逐字段翻译；失败抛分类化 AuthFailure。 */
+  async function loadSettings(): Promise<AuthSettings> {
+    try {
+      const settings = await identity.getPublicSettings()
+      return {
+        available: settings.available,
+        firstUser: settings.firstUser,
+        allowRegister: settings.allowRegister,
+        requireEmailOnRegister: settings.requireEmailOnRegister,
+        requireVerificationOnRegister: settings.requireVerificationOnRegister,
+        emailRecoveryEnabled: settings.emailRecoveryEnabled,
+        loginMethods: settings.loginMethods,
+        agreementTitle: settings.agreementTitle,
+        agreementContent: settings.agreementContent,
+        oidcProviders: settings.oidcProviders,
+        linuxDoEnabled: settings.linuxDoEnabled,
+      }
+    } catch (error) {
+      throw mapFailure(error, 'verification')
+    }
+  }
+
   async function login(input: LoginInput): Promise<LoginOutcome> {
     try {
       if (input.method === 'password') {
@@ -107,6 +141,23 @@ export function createAuthCapabilityPorts(
         code: input.verificationCode ?? '',
       })
       return { ok: true, session: await resolveSession(session.user_id, target) }
+    } catch (error) {
+      return { ok: false, failure: mapFailure(error, 'login') }
+    }
+  }
+
+  async function register(input: RegisterInput): Promise<LoginOutcome> {
+    try {
+      const session = await identity.register({
+        username: input.account,
+        email: input.email,
+        password: input.password,
+        display_name: input.account,
+        email_code: input.emailCode ?? '',
+        accepted_terms: input.agreementAccepted,
+        referral_code: normalizeReferralCode(input.referralCode ?? ''),
+      })
+      return { ok: true, session: await resolveSession(session.user_id, input.account) }
     } catch (error) {
       return { ok: false, failure: mapFailure(error, 'login') }
     }
@@ -161,8 +212,9 @@ export function createAuthCapabilityPorts(
   }
 
   return {
-    loadSettings: () => fallback.loadSettings(),
+    loadSettings,
     login,
+    register,
     startVerification,
     requestRecovery,
     resetPassword,

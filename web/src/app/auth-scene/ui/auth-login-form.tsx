@@ -129,8 +129,18 @@ export function AuthLoginForm({ ports, settings, initialMode, onSuccess, onNavig
     }
 
     setSubmitting(true)
-    ports
-      .login(input)
+    const submit =
+      mode === 'register'
+        ? ports.register({
+            account,
+            email: requirements.email ? email : '',
+            password,
+            emailCode: verificationMethod ? code : '',
+            referralCode: normalizeReferralCode(referralCode),
+            agreementAccepted,
+          })
+        : ports.login(input)
+    submit
       .then((outcome) => {
         if (outcome.ok) {
           setFailure(null)

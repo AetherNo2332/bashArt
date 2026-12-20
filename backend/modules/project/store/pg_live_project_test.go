@@ -19,6 +19,7 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 	"bashart/backend/modules/project/api"
 	projstore "bashart/backend/modules/project/store"
@@ -44,7 +45,11 @@ type pgFixture struct {
 
 func newPGFixture(t *testing.T, db *sql.DB) *pgFixture {
 	t.Helper()
-	st, err := projstore.New(projstore.Deps{DB: projstore.WrapSQL(db), Dialect: projstore.Postgres})
+	wrapped, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("open sqldb: %v", err)
+	}
+	st, err := projstore.New(projstore.Deps{DB: wrapped})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}

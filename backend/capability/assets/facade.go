@@ -16,6 +16,7 @@ type (
 	QuotaChecker        = api.QuotaChecker
 	AssetCatalog        = api.AssetCatalog
 	MediaProber         = api.MediaProber
+	AdminResources      = api.AdminResources
 	Resource            = api.Resource
 	UploadRequest       = api.UploadRequest
 	ChunkRequest        = api.ChunkRequest
@@ -31,6 +32,10 @@ type (
 	ProbeInfo           = api.ProbeInfo
 	DeletionJob         = api.DeletionJob
 	OffloadJob          = api.OffloadJob
+	AdminResourceFilter = api.AdminResourceFilter
+	AdminResourcePage   = api.AdminResourcePage
+	AdminStorageStats   = api.AdminStorageStats
+	AdminResourceStat   = api.AdminResourceStat
 )
 
 // StorageOverLimitGracePeriod is the fixed seven day write grace.

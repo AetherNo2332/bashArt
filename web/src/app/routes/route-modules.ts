@@ -1,7 +1,12 @@
 import { createElement, type ComponentType } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
+import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
 import { createAuthCapabilityPorts } from '../adapters/identity-auth-ports'
+import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
+import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
+import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
+import type { CreationPorts } from '@/features/creation'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
 import type { FeatureKey } from './route-paths'
@@ -20,9 +25,29 @@ function componentFrom<K extends FeatureKey, P extends object>(
   return preloadableLazy(async () => ({ default: await loadFeature(key).then(resolve) }))
 }
 
+/** creation 页面注入 props：端口由装配层注入，发送门禁由路由侧注入。 */
+type CreationPageProps = {
+  ports?: CreationPorts
+  onRequireAuth?: () => boolean | Promise<boolean>
+}
+
+async function loadDramaPorts() {
+  const runtime = await import('../adapters/drama-runtime')
+  const { createDramaCapabilityPorts } = await import('../adapters/drama-capability-ports')
+  return createDramaCapabilityPorts(runtime.appDramaAdapter)
+}
+
 // creation
-export const CreationHomePage = componentFrom('creation', (module) => module.HomePage)
-export const CreationSessionPage = componentFrom('creation', (module) => module.CreatePage)
+export const CreationHomePage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
+  const runtime = await import('../adapters/policysettings-runtime')
+  const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
+  return () => createElement(module.HomePage, { ports })
+})
+export const CreationSessionPage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
+  const runtime = await import('../adapters/policysettings-runtime')
+  const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
+  return () => createElement(module.CreatePage, { ports })
+})
 export const WelcomePage = componentFrom('creation', (module) => module.WelcomePage)
 
 // canvas
@@ -30,10 +55,48 @@ export const CanvasPage = componentFrom('canvas', (module) => module.CanvasPage)
 export const CanvasLibraryPage = componentFrom('canvas', (module) => module.CanvasLibraryPage)
 
 // drama
-export const DramaProjectsPage = componentFrom('drama', (module) => module.ProjectsPage)
-export const DramaNewProjectPage = componentFrom('drama', (module) => module.NewProjectPage)
-export const DramaProjectWorkspacePage = componentFrom('drama', (module) => module.ProjectWorkspacePage)
-export const DramaEpisodeWorkspacePage = componentFrom('drama', (module) => module.EpisodeWorkspacePage)
+function dramaPage<P extends object>(
+  page: (
+    module: FeatureModule<'drama'>,
+    ports: Awaited<ReturnType<typeof loadDramaPorts>>,
+    props: P,
+    userScope: string,
+  ) => ReturnType<typeof createElement>,
+) {
+  return componentFrom<'drama', P>('drama', async (module) => {
+    const [ports, { DramaScope }] = await Promise.all([
+      loadDramaPorts(),
+      import('../adapters/drama-scope'),
+    ])
+    return (props) =>
+      createElement(DramaScope, { render: (userScope) => page(module, ports, props, userScope) })
+  })
+}
+type Navigation = { onNavigate?: (to: string) => void }
+type Workspace = Navigation & { projectId: string }
+export const DramaProjectsPage = dramaPage<Navigation>((m, p, props, userScope) =>
+  createElement(m.ProjectsPage, { ...props, userScope, projectRead: p.projectRead }),
+)
+export const DramaNewProjectPage = dramaPage<Navigation>((m, p, props, userScope) =>
+  createElement(m.NewProjectPage, { ...props, userScope, projectCommand: p.projectCommand }),
+)
+export const DramaProjectWorkspacePage = dramaPage<Workspace>((m, p, props, userScope) =>
+  createElement(m.ProjectWorkspacePage, {
+    ...props,
+    ...p.workspace,
+    userScope,
+    key: props.projectId,
+  }),
+)
+export const DramaEpisodeWorkspacePage = dramaPage<Workspace & { episodeId: string }>(
+  (m, p, props, userScope) =>
+    createElement(m.EpisodeWorkspacePage, {
+      ...props,
+      ...p.workspace,
+      userScope,
+      key: JSON.stringify([props.projectId, props.episodeId]),
+    }),
+)
 
 // assets
 export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {
@@ -67,20 +130,75 @@ export const ShortplaysPage = componentFrom('shortplay', (module) => module.Shor
 export const NewShortplayPage = componentFrom('shortplay', (module) => module.NewShortplayPage)
 export const ShortplayDetailPage = componentFrom('shortplay', (module) => module.ShortplayDetailPage)
 
-// account（需要 identity 能力适配器提供真实端口）
+// account（需要 identity / billing 能力适配器提供真实端口）
 export const SettingsPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
-  const runtime = await import('../adapters/identity-runtime')
-  const ports = createAccountCapabilityPorts(runtime.appIdentityAdapter, module.createUnavailableAccountPorts())
+  const [identityRuntime, billingRuntime] = await Promise.all([
+    import('../adapters/identity-runtime'),
+    import('../adapters/billing-runtime'),
+  ])
+  const ports = createAccountCapabilityPorts(
+    identityRuntime.appIdentityAdapter,
+    billingRuntime.appBillingAdapter,
+    module.createUnavailableAccountPorts(),
+  )
   return () => createElement(module.SettingsPage, { ports })
 })
-export const ReferralPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
-  const runtime = await import('../adapters/identity-runtime')
-  const ports = createAccountCapabilityPorts(runtime.appIdentityAdapter, module.createUnavailableAccountPorts())
+export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('affiliate', async (module) => {
+  const [runtime, { createAffiliateFeaturePorts }] = await Promise.all([
+    import('../adapters/affiliate-runtime'),
+    import('../adapters/affiliate-feature-ports'),
+  ])
+  const ports = createAffiliateFeaturePorts(runtime.appAffiliateAdapter)
   return () => createElement(module.ReferralPage, { ports })
 })
 
-// admin
-export const AdminPage = componentFrom('admin', (module) => module.AdminPage)
+// admin（需要 policysettings / assets / affiliate / payment / billing / identity / audit / logicalmodel 能力适配器提供真实端口）
+export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
+  const [
+    policySettings,
+    assets,
+    affiliateRuntime,
+    announcementsRuntime,
+    paymentRuntime,
+    billingRuntime,
+    identityRuntime,
+    auditRuntime,
+    logicalModelRuntime,
+    mailRuntime,
+    channelAdminRuntime,
+  ] = await Promise.all([
+    import('../adapters/policysettings-runtime'),
+    import('../adapters/assets-runtime'),
+    import('../adapters/affiliate-runtime'),
+    import('../adapters/announcements-runtime'),
+    import('../adapters/payment-runtime'),
+    import('../adapters/billing-runtime'),
+    import('../adapters/identity-runtime'),
+    import('../adapters/audit-runtime'),
+    import('../adapters/logicalmodel-runtime'),
+    import('../adapters/mail-runtime'),
+    import('../adapters/channeladmin-runtime'),
+  ])
+  // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin / announcements → payment → billing → 未接通回退。
+  const billingPorts = createBillingAdminPorts(
+    billingRuntime.appBillingAdapter,
+    module.createUnavailableAdminPorts(),
+  )
+  const paymentPorts = createPaymentAdminPorts(paymentRuntime.appPaymentAdapter, billingPorts)
+  const ports = createAdminCapabilityPorts(
+    policySettings.appPolicySettingsAdapter,
+    identityRuntime.appIdentityAdapter,
+    auditRuntime.appAuditAdapter,
+    logicalModelRuntime.appLogicalModelAdapter,
+    assets.appAssetsAdapter,
+    affiliateRuntime.appAffiliateAdapter,
+    mailRuntime.appMailAdapter,
+    channelAdminRuntime.appChannelAdminAdapter,
+    announcementsRuntime.appAnnouncementsAdapter,
+    paymentPorts,
+  )
+  return () => createElement(module.AdminPage, { ports })
+})
 
 // agent（全局面板宿主，首屏后挂载）
 export const AgentPanelHost = componentFrom('agent', (module) => module.AgentPanelHost)
@@ -132,7 +250,8 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   skills: [SkillsPage, SkillIdePage, PluginsPage],
   ecommerce: [EcommercePage],
   shortplay: [ShortplaysPage, NewShortplayPage, ShortplayDetailPage],
-  account: [SettingsPage, ReferralPage],
+  account: [SettingsPage],
+  affiliate: [ReferralPage],
   admin: [AdminPage],
   agent: [AgentPanelHost],
   auth: [LoginPage, RegisterPage, ForgotPasswordPage, ShareCanvasScene, AuthDialogHost],

@@ -176,7 +176,7 @@ export function AgentMessageList(props: AgentMessageListProps) {
 
   if (props.messages.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-8 text-center">
+      <div className="flex min-h-full min-w-0 flex-1 flex-col items-center justify-center gap-2 px-6 py-8 text-center">
         <span className="text-title font-medium text-fg">{t('agent.welcome.title')}</span>
         <span className="text-caption text-muted">{t('agent.welcome.empty')}</span>
       </div>
@@ -184,7 +184,9 @@ export function AgentMessageList(props: AgentMessageListProps) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-3 pb-5">
+    // 滚动由外层会话区（[data-agent-conversation]）承担；本组件只负责消息列排版，
+    // 不做第二个滚动容器（避免嵌套滚动与高度塌陷）。
+    <div className="flex min-w-0 flex-col px-5 pt-3 pb-5">
       <div className="mx-auto flex min-w-0 max-w-[60ch] flex-col gap-4">
         {props.messages.map((message) => (
           <MessageBubble

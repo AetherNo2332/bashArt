@@ -28,6 +28,26 @@ go run ./scripts/arch
 go vet ./...
 ```
 
+### Web Drama 能力包
+
+Drama 前端通过 `web/src/capabilities/drama/` 访问后端真实接口，路由装配位于
+`web/src/app/adapters/`。请求体遵循 `backend/modules/drama/api/contract.go` 的
+snake_case 字段，并保留后端的 `draft`、`running`、`paused`、`completed` 工作状态与
+`script`、`prompt`、`confirm`、`video`、`render`、`done` 六阶段推进模型。
+
+登录并开启 `drama.enabled` 后，从 `/projects/new` 创建作品。正文按单独一行的
+`---` 分章。创建、导入、自动分集依次提交，后两步出错时可从提示进入已有作品继续处理。
+制作台支持带版本号保存设置、开始、暂停、继续制作和手动派发、核对回执、推进作品。
+单集页展示镜头、提示词和成片版本，按制作模式确认样片或本集。生成依赖后端任务与已有素材。
+本批没有接入剧本或分镜编辑、生成任务入队、合成和导出。
+
+在 `web/` 目录执行前端门禁。
+
+```bash
+bun run i18n:gen
+bun run verify
+```
+
 要求：**SQLite 与 PostgreSQL 都是支持目标**。SQLite 测试是快速门禁，**不等于 PG 可用**；任何 SQL/store/迁移/事务/并发改动必须在真实 PostgreSQL 跑 `pg_live`（见下）。本分支提交前已在 VM `canvas-vm3`（PostgreSQL 17）真实跑过完整 `go test ./...`、`go test -race ./...` 与全部 `pg_live`。
 
 ### 真实 PostgreSQL live
@@ -60,6 +80,26 @@ go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=
 | `BASHART_STORAGE_LOCAL_ROOT` / `BASHART_STORAGE_FREE_BUDGET_BYTES` | 本地对象存储根与磁盘预算 |
 
 启动顺序：`LoadConfig` → stable-key 检查 → `OpenDatabase` → `migrations.ApplyDialect` → Redis/local objects → `assembly.BuildSlice1`（含 policysettings seed）→ maintenance runtime → `http.Server`。任一配置/ports 不完整 fail-closed；完整接口见 [docs/API.md](docs/API.md)。
+
+## Docker Compose
+
+仓库根目录提供面向当前 greenfield 架构的源码构建 Compose 配置，入口文件是 `docker-compose.yml`，配套说明见 [`docs/deployment/docker-compose.md`](docs/deployment/docker-compose.md)。它包含 PostgreSQL、Redis、Backend、Node Agent、Agent schema migration 和 Web 网关。
+
+首次启动时复制 `.env.example` 为 `.env`，替换所有 `replace-with-*` 值，再执行：
+
+```powershell
+Copy-Item .env.example .env
+docker compose config
+docker compose build
+docker compose up -d
+docker compose ps
+```
+
+Backend 会在启动时执行内置数据库迁移。Agent 使用独立数据卷，并由一次性 `agent-migrate` 服务执行 Agent schema migration。Backend 的对象文件默认写入 `/data/objects`，PostgreSQL、Redis、Backend 对象和 Agent 数据分别使用独立 Compose volume。
+
+Web 网关把前端使用的 `/api/identity/`、`/api/assets/`、`/api/billing/` 和受支持的 `/api/admin/` 路径转发到当前 Backend 路由，同时保留 Vite `/assets/` 静态资源路径。SSE 反向代理关闭缓冲并保留长读取超时。
+
+生产环境还需要固定镜像来源、备份 PostgreSQL、为 Agent 使用独立 PostgreSQL migration 角色，并配置真实的 SMTP、OAuth、对象存储和支付 provider。当前 `BASHART_BILLING_PROVIDER=disabled` 只适合无支付 provider 的验证环境。
 
 ## W1 账务回补（本分支主体）
 

@@ -1,0 +1,190 @@
+/**
+ * policysettings 能力包真实 HTTP 适配器。
+ *
+ * 职责边界：
+ * - 调后端 `/admin/settings` 端点，做 wire DTO ↔ 端口类型、错误分类翻译；
+ * - 不在包内重写后端业务规则：不判权限、不校验取值形状、不造默认值；
+ * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
+ * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
+ */
+
+import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
+import type {
+  PolicySetting,
+  PolicySettingsError,
+  PolicySettingsErrorCode,
+  PolicySettingStored,
+} from './contracts'
+import type { PolicySettingsAdminPort, PolicySettingsPublicPort } from './ports'
+
+/** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
+export interface PolicySettingsAdapterDeps {
+  baseUrl?: string
+  fetchImpl: FetchLike
+}
+
+/** 适配器即管理面轴 + 公开读轴端口；app 可直接注入。 */
+export type PolicySettingsAdapter = PolicySettingsAdminPort & PolicySettingsPublicPort
+
+/** GET 响应 wire（snake_case 键，与后端 `settingBody` 写出的一致）。 */
+interface PolicySettingWire {
+  key: string
+  value: unknown
+  updated_by: string
+  created_at: string
+  updated_at: string
+  revision: number
+}
+
+/** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
+function classify(code: string, status: number, message: string): PolicySettingsError {
+  let kind: PolicySettingsErrorCode
+  switch (code) {
+    case 'policysettings.missing':
+      kind = 'not_found'
+      break
+    case 'policysettings.key':
+    case 'policysettings.unknown_key':
+    case 'policysettings.value':
+    case 'policysettings.actor':
+      kind = 'invalid'
+      break
+    case 'policysettings.conflict':
+      kind = 'conflict'
+      break
+    case 'policysettings.forbidden':
+      kind = 'forbidden'
+      break
+    case 'policysettings.unavailable':
+      kind = 'unavailable'
+      break
+    case 'policysettings.method':
+      kind = 'method'
+      break
+    default:
+      switch (status) {
+        case 400:
+          kind = 'invalid'
+          break
+        case 401:
+          kind = 'unauthenticated'
+          break
+        case 403:
+          kind = 'forbidden'
+          break
+        case 404:
+          kind = 'not_found'
+          break
+        case 405:
+          kind = 'method'
+          break
+        case 409:
+          kind = 'conflict'
+          break
+        case 503:
+          kind = 'unavailable'
+          break
+        default:
+          kind = 'unknown'
+      }
+  }
+  return { kind, status, code, message }
+}
+
+/** 已分类错误的类型守卫：适配器内 classify 抛出的错误原样保留。 */
+function isPolicySettingsError(err: unknown): err is PolicySettingsError {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    typeof (err as PolicySettingsError).kind === 'string' &&
+    typeof (err as PolicySettingsError).status === 'number' &&
+    typeof (err as PolicySettingsError).code === 'string'
+  )
+}
+
+/** 把底层错误归一为分类化 PolicySettingsError；网络失败 / abort 分别保留语义。 */
+function normalize(err: unknown): PolicySettingsError {
+  if (isPolicySettingsError(err)) return err
+  if (err instanceof HttpError) {
+    return classify(err.code ?? '', err.status, err.message)
+  }
+  if (err instanceof Error && err.name === 'AbortError') {
+    return { kind: 'aborted', status: 0, code: '', message: err.message }
+  }
+  const message = err instanceof Error ? err.message : String(err)
+  return { kind: 'network', status: 0, code: '', message }
+}
+
+/** 404 / `policysettings.missing` 视为“未设置”，由 `get` 归一为 null。 */
+function isMissing(err: unknown): boolean {
+  if (err instanceof HttpError) {
+    return err.code === 'policysettings.missing' || err.status === 404
+  }
+  return false
+}
+
+function fromWire(wire: PolicySettingWire): PolicySetting {
+  return {
+    key: wire.key,
+    value: wire.value,
+    updatedBy: wire.updated_by,
+    createdAt: wire.created_at,
+    updatedAt: wire.updated_at,
+    revision: wire.revision,
+  }
+}
+
+export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): PolicySettingsAdapter {
+  const fetchImpl = deps.fetchImpl
+  const baseUrl = deps.baseUrl ?? ''
+
+  return {
+    async get(key, signal) {
+      const q = `?key=${encodeURIComponent(key)}`
+      try {
+        const body = await requestJson<PolicySettingWire>(
+          joinUrl(baseUrl, `/admin/settings${q}`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return fromWire(body)
+      } catch (err) {
+        if (isMissing(err)) return null
+        throw normalize(err)
+      }
+    },
+
+    async set(key, rawJSONValue, expectedRevision, signal) {
+      const q =
+        expectedRevision === undefined
+          ? ''
+          : `?expected_revision=${encodeURIComponent(String(expectedRevision))}`
+      const body = await requestJson<PolicySettingStored>(
+        joinUrl(baseUrl, `/admin/settings/${encodeURIComponent(key)}${q}`),
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(rawJSONValue),
+          signal,
+        },
+        fetchImpl,
+      )
+      return { key: body.key, revision: body.revision }
+    },
+
+    async welcomeEnabled(signal) {
+      try {
+        const body = await requestJson<{ welcome_enabled: boolean }>(
+          joinUrl(baseUrl, '/public/welcome'),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return body.welcome_enabled === true
+      } catch {
+        // fail-closed：缺行 / 不可用按未启用处理，不默认放行。
+        return false
+      }
+    },
+  }
+}

@@ -25,6 +25,7 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_DB_DRIVER":                  "sqlite",
 		"BASHART_DB_DSN":                     dsn,
 		"BASHART_DB_MAX_OPEN":                "",
+		"BASHART_REDIS_DRIVER":               "redis", // pin the driver so a host env cannot switch modes
 		"BASHART_REDIS_ADDR":                 "127.0.0.1:1", // never dialed during wiring
 		"BASHART_REDIS_PASSWORD":             "",
 		"BASHART_REDIS_DB":                   "",
@@ -213,9 +214,28 @@ func TestRun_RealSQLiteAppliesMigrationsBeforeServing(t *testing.T) {
 	verifyMigratedSchema(t, ctx, db)
 }
 
-// newMailSender is the adapter between process configuration and the
-// IdentityDeps.MailSender port: unset means nil (identity keeps its 503 path),
-// complete means a real sender, partial is an error.
+// BASHART_REDIS_DRIVER=memory must skip the RESP client entirely: an empty
+// BASHART_REDIS_ADDR (which the redis driver rejects) still reaches the listener.
+func TestRun_MemoryRedisDriverReachesListenerWithoutAddr(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "memory-redis-startup.db")
+	env := baseServerEnv(dir, dsn)
+	env["BASHART_REDIS_DRIVER"] = "memory"
+	env["BASHART_REDIS_ADDR"] = ""
+	applyServerEnv(t, env)
+
+	err := run()
+	if err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+	ctx := context.Background()
+	db := openSQLiteForTest(t, dsn)
+	verifyMigratedSchema(t, ctx, db)
+}
+
+// newMailSender is the adapter between process configuration and
+// capability/mail's Sender port: unset means nil (mail keeps its 503 path),
+// complete means a real transport, partial is an error.
 func TestNewMailSender_WiresOnlyACompleteSMTPConfig(t *testing.T) {
 	sender, err := newMailSender(infra.SMTPConfig{})
 	if err != nil || sender != nil {

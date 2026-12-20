@@ -22,6 +22,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	billingorder "bashart/backend/capability/billing/order"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/migrations"
 
@@ -45,7 +46,11 @@ func openAtomicSQLite(t *testing.T) (*S, *sql.DB) {
 	if err := migrations.ApplyDialect(context.Background(), db, "sqlite"); err != nil {
 		t.Fatalf("apply migrations: %v", err)
 	}
-	s, err := New(Deps{DB: WrapSQL(db), Dialect: SQLite, Now: fixedClock})
+	handle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	s, err := New(Deps{DB: handle, Now: fixedClock})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}

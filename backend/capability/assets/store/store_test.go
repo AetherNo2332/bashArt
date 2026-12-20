@@ -100,9 +100,9 @@ func (f *fakeDB) Atomic(context.Context, func(tx.Tx) error) error {
 	return errors.New("fakeDB: transactions are covered by the SQLite tests")
 }
 
-func newStore(t *testing.T, db tx.DB, dialect Dialect) *S {
+func newStore(t *testing.T, db tx.DB) *S {
 	t.Helper()
-	s, err := New(Deps{DB: db, Dialect: dialect, Now: func() time.Time {
+	s, err := New(Deps{DB: db, Now: func() time.Time {
 		return time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	}})
 	if err != nil {
@@ -111,25 +111,22 @@ func newStore(t *testing.T, db tx.DB, dialect Dialect) *S {
 	return s
 }
 
-func TestNew_ValidatesPortAndDialect(t *testing.T) {
+func TestNew_ValidatesPort(t *testing.T) {
 	if _, err := New(Deps{}); !errors.Is(err, ErrMissingDB) {
 		t.Fatalf("nil DB accepted: %v", err)
 	}
-	if _, err := New(Deps{DB: &fakeDB{}, Dialect: "oracle"}); err == nil {
-		t.Fatal("unknown dialect accepted")
-	}
 	s, err := New(Deps{DB: &fakeDB{}})
-	if err != nil || s.dialect != Postgres {
-		t.Fatalf("default dialect = %v, %v", s.dialect, err)
+	if err != nil {
+		t.Fatalf("valid DB rejected: %v", err)
 	}
-	if WrapSQL(nil) == nil {
-		t.Fatal("WrapSQL returned nil")
+	if s.db == nil {
+		t.Fatal("store holds no DB port")
 	}
 }
 
-func TestInsertResource_RebindsEveryPlaceholder(t *testing.T) {
+func TestInsertResource_BindsEveryArgument(t *testing.T) {
 	db := &fakeDB{}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db)
 	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	err := s.InsertResource(context.Background(), api.Resource{
 		ID: "r1", UserID: "u1", Kind: "video", ObjectKey: "objects/u1/k", StoredBytes: 42,
@@ -140,9 +137,6 @@ func TestInsertResource_RebindsEveryPlaceholder(t *testing.T) {
 	}
 	if len(db.execs) != 1 {
 		t.Fatalf("execs = %d", len(db.execs))
-	}
-	if !strings.Contains(db.execs[0], "$13") || strings.Contains(db.execs[0], "?") {
-		t.Fatalf("statement not rebound: %s", db.execs[0])
 	}
 	args := db.execArgs[0]
 	if len(args) != 13 {
@@ -159,7 +153,7 @@ func TestInsertResource_RebindsEveryPlaceholder(t *testing.T) {
 func TestResource_ReturnsNotFoundForAnEmptyResult(t *testing.T) {
 	s := newStore(t, &fakeDB{script: []func() (Rows, error){
 		func() (Rows, error) { return &fakeRows{}, nil },
-	}}, SQLite)
+	}})
 	_, err := s.Resource(context.Background(), "u1", "missing")
 	if !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
@@ -175,7 +169,7 @@ func TestResource_ScansEveryColumn(t *testing.T) {
 				"local", "mp4:isom", "avc1", "mp4a", int64(640), int64(480), int64(5000), int64(1), int64(0), at.Format(time.RFC3339Nano), "",
 			}}}, nil
 		},
-	}}, SQLite)
+	}})
 	got, err := s.Resource(context.Background(), "u1", "r1")
 	if err != nil {
 		t.Fatalf("resource: %v", err)
@@ -194,7 +188,7 @@ func TestCommitUsage_StartsTheGraceClockOnlyOnFirstBreach(t *testing.T) {
 	db := &fakeDB{script: []func() (Rows, error){
 		func() (Rows, error) { return &fakeRows{data: [][]any{{at.Format(time.RFC3339Nano)}}}, nil },
 	}}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db)
 	overSince, err := s.CommitUsage(context.Background(), "u1", 100, at)
 	if err != nil {
 		t.Fatalf("commit: %v", err)
@@ -218,7 +212,7 @@ func TestSession_RoundTripsThePartsDocument(t *testing.T) {
 				"s1", "u1", "k1", int64(16 << 20), int64(8 << 20), "open", `{"parts":[0,1],"received":16777216}`, at.Format(time.RFC3339Nano),
 			}}}, nil
 		},
-	}}, SQLite)
+	}})
 	got, err := s.Session(context.Background(), "u1", "k1")
 	if err != nil {
 		t.Fatalf("session: %v", err)
@@ -230,7 +224,7 @@ func TestSession_RoundTripsThePartsDocument(t *testing.T) {
 
 func TestUpdateSessionParts_WritesTheDocument(t *testing.T) {
 	db := &fakeDB{}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db)
 	at := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	if err := s.UpdateSessionParts(context.Background(), "s1", []int32{0, 1}, map[int32]int64{0: 40, 1: 60}, 100, "open", at); err != nil {
 		t.Fatalf("update: %v", err)
@@ -250,7 +244,7 @@ func TestClaimDeletionJobs_LeasesAndReturnsTheJobs(t *testing.T) {
 			}}}, nil
 		},
 	}}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db)
 	jobs, err := s.ClaimDeletionJobs(context.Background(), "owner-a", at, 32, 2*time.Minute)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
@@ -258,15 +252,15 @@ func TestClaimDeletionJobs_LeasesAndReturnsTheJobs(t *testing.T) {
 	if len(jobs) != 1 || jobs[0].ID != "j1" || jobs[0].Attempts != 2 || jobs[0].LeaseOwner != "owner-a" {
 		t.Fatalf("jobs = %+v", jobs)
 	}
-	if len(db.execs) != 1 || !strings.Contains(db.execs[0], "lease_owner = $1") {
+	if len(db.execs) != 1 || !strings.Contains(db.execs[0], "lease_owner = ?") {
 		t.Fatalf("lease statement missing: %#v", db.execs)
 	}
 	args := db.execArgs[0]
 	if len(args) != 6 || args[0] != "owner-a" || args[5] != 32 {
 		t.Fatalf("claim args = %#v", args)
 	}
-	if !strings.HasSuffix(db.queries[0], "LIMIT $2") {
-		t.Fatalf("claim select not rebound: %s", db.queries[0])
+	if !strings.HasSuffix(db.queries[0], "LIMIT ?") {
+		t.Fatalf("claim select missing portable limit: %s", db.queries[0])
 	}
 }
 
@@ -277,7 +271,7 @@ func TestUsageAndState_ScanBothAggregates(t *testing.T) {
 			return &fakeRows{data: [][]any{{int64(100), int64(500), "2026-12-01T00:00:00Z"}}}, nil
 		},
 	}}
-	s := newStore(t, db, SQLite)
+	s := newStore(t, db)
 	capacity, daily, err := s.Usage(context.Background(), "u1", "2026-12-14", time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
 	if err != nil || capacity != 30 || daily != 10 {
 		t.Fatalf("usage = %d/%d %v", capacity, daily, err)
@@ -301,7 +295,7 @@ func TestAssetVersion_ScansThePinnedRow(t *testing.T) {
 			return &fakeRows{data: [][]any{{"rep1", "v1", "thumbnail", "r2", at.Format(time.RFC3339Nano)}}}, nil
 		},
 	}}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db)
 	version, err := s.AssetVersion(context.Background(), "a1", 3)
 	if err != nil {
 		t.Fatalf("version: %v", err)
@@ -317,7 +311,7 @@ func TestAssetVersion_ScansThePinnedRow(t *testing.T) {
 
 func TestErrorsArePropagated(t *testing.T) {
 	db := &fakeDB{execErr: errors.New("boom"), queryErr: errors.New("boom")}
-	s := newStore(t, db, Postgres)
+	s := newStore(t, db)
 	if err := s.InsertResource(context.Background(), api.Resource{ID: "r"}); err == nil {
 		t.Fatal("exec error swallowed")
 	}

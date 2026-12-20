@@ -12,6 +12,12 @@
  */
 
 import type {
+  AdminUserCreateRequest,
+  AdminUserDetailWire,
+  AdminUserPageWire,
+  AdminUserQuery,
+  AdminUserUpdateRequest,
+  BulkDisableResultWire,
   ChangeEmailRequest,
   ChangePasswordRequest,
   IdentityAuthURL,
@@ -22,6 +28,7 @@ import type {
   LoginWithCodeRequest,
   OAuthBeginRequest,
   OAuthCompleteRequest,
+  PublicAuthSettings,
   RegisterRequest,
   RequestCodeRequest,
   ResetPasswordRequest,
@@ -70,4 +77,29 @@ export interface OAuthPort {
   begin(req: OAuthBeginRequest, signal?: AbortSignal): Promise<IdentityAuthURL>
   /** 完成联邦登录：消费一次性 state，交换 code 并解析为会话。 */
   complete(req: OAuthCompleteRequest, signal?: AbortSignal): Promise<IdentitySession>
+}
+
+/** 公开登录配置轴：读取无需会话的策略 / 协议 / 第三方登录快照（GET /identity/settings）。 */
+export interface PublicSettingsPort {
+  /** 读取公开登录配置快照；wire→DTO 翻译由适配器完成，失败为分类化 IdentityError。 */
+  getPublicSettings(signal?: AbortSignal): Promise<PublicAuthSettings>
+}
+
+/**
+ * 管理面目录轴：后台用户列表 / 详情 / 新建 / 编辑 / 停用 / 批量停用。
+ * actor 身份由后端 admin 门禁解析，请求体不能指定操作者。
+ */
+export interface AdminDirectoryPort {
+  /** 分页读取用户目录；空筛选不下发对应 query 参数。 */
+  listUsers(query?: AdminUserQuery, signal?: AbortSignal): Promise<AdminUserPageWire>
+  /** 读取单个账号详情（含联邦绑定）。 */
+  getUserDetail(userId: string, signal?: AbortSignal): Promise<AdminUserDetailWire>
+  /** 新建受管账号，返回创建后的详情。 */
+  createUser(req: AdminUserCreateRequest, signal?: AbortSignal): Promise<AdminUserDetailWire>
+  /** 编辑受管账号目录字段（显示名 / 角色 / 状态 / 分组 / 推广人）。204。 */
+  updateUser(userId: string, req: AdminUserUpdateRequest, signal?: AbortSignal): Promise<void>
+  /** 停用单个账号并吊销其会话。204。 */
+  disableUser(userId: string, signal?: AbortSignal): Promise<void>
+  /** 批量停用；回执区分已停用与跳过目标。 */
+  bulkDisableUsers(userIds: string[], signal?: AbortSignal): Promise<BulkDisableResultWire>
 }

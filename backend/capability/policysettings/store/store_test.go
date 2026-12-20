@@ -114,23 +114,17 @@ func (f *fakeDB) Atomic(_ context.Context, fn func(tx.Tx) error) error {
 	return fn(f)
 }
 
-func TestNew_ValidatesPortAndDialect(t *testing.T) {
+func TestNew_ValidatesPort(t *testing.T) {
 	if _, err := New(Deps{}); !errors.Is(err, ErrMissingDB) {
 		t.Fatalf("nil DB accepted: %v", err)
 	}
-	if _, err := New(Deps{DB: &fakeDB{}, Dialect: "oracle"}); err == nil {
-		t.Fatal("unknown dialect accepted")
-	}
 	s, err := New(Deps{DB: &fakeDB{}})
-	if err != nil || s.dialect != Postgres {
-		t.Fatalf("default dialect = %v, %v", s.dialect, err)
-	}
-	if WrapSQL(nil) == nil {
-		t.Fatal("WrapSQL returned nil")
+	if err != nil || s == nil {
+		t.Fatalf("store = %v, %v", s, err)
 	}
 }
 
-func TestSet_CreateUsesInsertOnlyAndRebinds(t *testing.T) {
+func TestSet_CreateUsesInsertOnlyAndPortableSQL(t *testing.T) {
 	created := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	value := created.Format(time.RFC3339Nano)
 	db := &fakeDB{script: []func() (Rows, error){
@@ -138,7 +132,7 @@ func TestSet_CreateUsesInsertOnlyAndRebinds(t *testing.T) {
 			return &fakeRows{data: [][]any{{api.KeyAutoRefundEnabled, `true`, "admin-1", value, value, int64(1)}}}, nil
 		},
 	}}
-	s, err := New(Deps{DB: db, Dialect: Postgres})
+	s, err := New(Deps{DB: db})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,8 +153,11 @@ func TestSet_CreateUsesInsertOnlyAndRebinds(t *testing.T) {
 		t.Fatalf("execs = %d", len(db.execs))
 	}
 	statement := db.execs[0]
-	if strings.Contains(statement, "?") || !strings.Contains(statement, "$5") {
-		t.Fatalf("statement not rebound: %s", statement)
+	if strings.Contains(statement, "$") || !strings.Contains(statement, "?") {
+		t.Fatalf("statement should keep portable '?': %s", statement)
+	}
+	if got := strings.Count(statement, "?"); got != 5 {
+		t.Fatalf("placeholder count = %d, want 5: %s", got, statement)
 	}
 	if !strings.Contains(statement, "ON CONFLICT (key) DO NOTHING") {
 		t.Fatalf("create-only clause missing: %s", statement)
@@ -188,7 +185,7 @@ func TestSet_UpdateConditionallyMatchesRevision(t *testing.T) {
 			return &fakeRows{data: [][]any{{api.KeyAllowUserS3, `false`, "admin-2", created.Format(time.RFC3339Nano), updated.Format(time.RFC3339Nano), int64(2)}}}, nil
 		},
 	}}
-	s, _ := New(Deps{DB: db, Dialect: SQLite})
+	s, _ := New(Deps{DB: db})
 	got, err := s.Set(context.Background(), api.Setting{
 		Key: api.KeyAllowUserS3, Value: []byte(`false`), UpdatedBy: "admin-2",
 		CreatedAt: created, UpdatedAt: updated,
@@ -219,7 +216,7 @@ func TestSet_ZeroAffectedRowsIsRevisionConflict(t *testing.T) {
 	for _, expected := range []int64{0, 3} {
 		db := &fakeDB{execAffected: -1}
 		// A negative override means "zero rows affected".
-		s, _ := New(Deps{DB: db, Dialect: SQLite})
+		s, _ := New(Deps{DB: db})
 		_, err := s.Set(context.Background(), api.Setting{Key: api.KeyAllowUserS3, Value: []byte(`true`)}, expected, nil)
 		if !errors.Is(err, api.ErrRevisionConflict) {
 			t.Fatalf("expected=%d: err = %v, want ErrRevisionConflict", expected, err)
@@ -238,7 +235,7 @@ func TestSet_RunsAuditCallbackInTheSameTransaction(t *testing.T) {
 			return &fakeRows{data: [][]any{{api.KeyAllowUserS3, `true`, "admin-1", value, value, int64(1)}}}, nil
 		},
 	}}
-	s, _ := New(Deps{DB: db, Dialect: SQLite})
+	s, _ := New(Deps{DB: db})
 	called := false
 	if _, err := s.Set(context.Background(), api.Setting{Key: api.KeyAllowUserS3, Value: []byte(`true`)}, 0, func(got tx.Tx) error {
 		called = true
@@ -262,7 +259,7 @@ func TestSet_CallbackFailureIsReturned(t *testing.T) {
 			return &fakeRows{data: [][]any{{api.KeyAllowUserS3, `true`, "admin-1", value, value, int64(1)}}}, nil
 		},
 	}}
-	s, _ := New(Deps{DB: db, Dialect: SQLite})
+	s, _ := New(Deps{DB: db})
 	boom := errors.New("audit insert failed")
 	if _, err := s.Set(context.Background(), api.Setting{Key: api.KeyAllowUserS3, Value: []byte(`true`)}, 0, func(tx.Tx) error {
 		return boom
@@ -284,7 +281,7 @@ func TestSet_RejectsNegativeRevisionBeforeTouchingTheDatabase(t *testing.T) {
 
 func TestSeed_InsertsOnlyWhenAbsent(t *testing.T) {
 	db := &fakeDB{}
-	s, _ := New(Deps{DB: db, Dialect: SQLite})
+	s, _ := New(Deps{DB: db})
 	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
 	inserted, err := s.Seed(context.Background(), api.Setting{
 		Key: api.KeyAutoRefundEnabled, Value: []byte(`false`), UpdatedBy: "system:seed", CreatedAt: at, UpdatedAt: at,
@@ -302,7 +299,7 @@ func TestSeed_InsertsOnlyWhenAbsent(t *testing.T) {
 
 	// Zero affected rows means the key already existed: reported as "not inserted".
 	db2 := &fakeDB{execAffected: -1}
-	s2, _ := New(Deps{DB: db2, Dialect: SQLite})
+	s2, _ := New(Deps{DB: db2})
 	inserted, err = s2.Seed(context.Background(), api.Setting{Key: api.KeyAutoRefundEnabled, Value: []byte(`false`)})
 	if err != nil || inserted {
 		t.Fatalf("existing key reported inserted=%v err=%v", inserted, err)
@@ -318,7 +315,7 @@ func TestGet_FoundAndAbsent(t *testing.T) {
 		},
 		func() (Rows, error) { return &fakeRows{}, nil },
 	}}
-	s, _ := New(Deps{DB: db, Dialect: SQLite})
+	s, _ := New(Deps{DB: db})
 
 	setting, ok, err := s.Get(context.Background(), api.KeyAutoRefundEnabled)
 	if err != nil || !ok {
@@ -380,7 +377,7 @@ func TestSnapshot_BuildsInClause(t *testing.T) {
 			}}, nil
 		},
 	}}
-	s, _ := New(Deps{DB: db, Dialect: Postgres})
+	s, _ := New(Deps{DB: db})
 	keys := []string{api.KeyAutoRefundEnabled, api.KeyAllowUserS3, api.KeySMSEmailRegistration}
 	rows, err := s.Snapshot(context.Background(), keys)
 	if err != nil {
@@ -393,7 +390,7 @@ func TestSnapshot_BuildsInClause(t *testing.T) {
 		t.Fatalf("row = %+v / %+v", rows[api.KeyAutoRefundEnabled], rows[api.KeyAllowUserS3])
 	}
 	statement := db.queries[0]
-	if !strings.Contains(statement, "key IN ($1, $2, $3)") {
+	if !strings.Contains(statement, "key IN (?, ?, ?)") || strings.Contains(statement, "$") {
 		t.Fatalf("in clause = %s", statement)
 	}
 	if len(db.queryArgs[0]) != 3 || db.queryArgs[0][2] != api.KeySMSEmailRegistration {

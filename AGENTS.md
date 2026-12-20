@@ -106,18 +106,20 @@ docs/design/gen2/           设计定稿
 | `eventbus` | 发布/订阅、`Event{OwnerScope,Stream,Sequence,Payload}`、游标 | 手搓 SSE 帧；自维护 `Last-Event-ID`；开通知表当总线 |
 | `logicalmodel` + `provider` | 模型目录、模型能力规格与默认值、渠道清单、协议 adapter 注册表（**模型内容唯一来源**） | 自维护"模型 ID → 渠道/价格/能力"映射；第二份渠道清单 |
 | `policysettings` | 策略与限额快照 | 读 `os.Getenv` 判限额；自开 `feature_flags` 表 |
+| `mail` | 出站投递（transport `Sender`）、收件域名白名单准入（`EmailAllowed`，fail-closed）、投递日志 `email_logs` 唯一写与 90 天保留（lease 下清理） | 域内自调 SMTP；自写 `email_logs`；自判域名白名单；自做 90 天清理 |
 | `skills` + `tools` | skill 目录、工具契约与调用、catalog 制品 | 域内第二份工具清单；按字符串路由工具 |
 
 **通用层准入判据**（新增抽象 / 门面 / 导出 interface 必须先过这一关，按性质判，不数调用方）：命中任一即可进通用层——① 该能力自有的、必须单点守护的不变量（幂等键唯一、账本单写、游标单调）；② 同一协议被多个域以相同形状消费（同构协议本身就是判据）；③ 真实复用且不携带任一消费方私有语义。
 
 - 拒绝：不命中任何准入项；只服务单一消费者却夹带它的私有语义；"先加个门面，以后可能有人用"的预留式抽象；**只增不删的抽象**——新增门面必须回答"删掉或合并了哪一个"。
 
-### 3.2 持久化样板与消费包边界（2026-12-16 收口）
+### 3.2 持久化样板与消费包边界（2026-12-19 收口：方言下沉 `foundation/sqldb`）
 
-- **foundation 只放纯层**：`foundation/tx` 的 `Tx`/`Rows`/`DB`（`DB` = `Exec`/`Query`/`Atomic(func(Tx) error)`）与 `foundation/sqltext` 的 `Dialect`/`Rebind`/`Placeholders`；不 import `database/sql`。**不建 `foundation/dbstorage`，不开 G2 例外。**
-- **数据库适配器严格留在各自 `store/`**：每个 store 自己实现 `tx.DB` 的本地 `sqlDB`/`sqlTx` + `WrapSQL(conn *sql.DB) tx.DB`（固定模板）；`WrapSQL` 不跨 store 共享，不建共享 `sqlkit`、`capability/sqlstore` 或通用 Repository。多语句写只用 `s.db.Atomic(ctx, func(tx tx.Tx) error { ... })`；无 `Begin`/`InTx`/`Commit`/`Rollback`、无嵌套 `Atomic`。
-- **能力类代码严格放对应 capability 包**：authz/billing/task/assets/eventbus/generation/policysettings 等规则与表只归各自 `capability/*`；**业务域/消费包（如 `modules/canvas`）只留业务语义与编排**，不新建通用 DB/存储层、不复制别的 capability 规则；能力缺口改对应 capability 的 `api/` 合同与实现，再由 `assembly/` 注入。模块自己的 `store/` 只写本域表并同守模板；`canvas_commands` 的 `op_id` 只服务 canvas Command 语义，不扩成通用 task 幂等/租约。
-- 细则与可复制模板：`docs/design/gen2/store-adapter-onboarding-2026-12-16.md`；守卫口径：`backend/ARCHITECTURE.md`「Store 适配器归属与模板」。
+- **foundation 只放纯层/执行面**：`foundation/tx` 的 `Tx`/`Rows`/`DB`（`DB` = `Exec`/`Query`/`Atomic(func(Tx) error)`）与 `foundation/sqltext` 的 `Dialect`/`Rebind`/`Placeholders`/`IsUniqueViolation`；**唯一方言感知执行面是 `foundation/sqldb`**（`Open(conn *sql.DB, dialect)` 冻结方言，`*DB`/`*Tx` 实现 `tx.DB`/`tx.Tx` 并在 Exec/Query 内部自动 `Rebind`；pure codec：`BoolArg`/`BoolDecode`/`TimeText`/`NullableTime`/`ParseTimeText`/`EscapeLike`/`LockRow`/`TimeAfter`/`TimeBefore`/`IsUniqueViolation`/`DialectOf`）。G2 对 `foundation/` 的 `database/sql` 禁令改为白名单：**仅 `foundation/sqldb` 允许 import `database/sql`**；其余 foundation 包维持禁令，不建 `foundation/dbstorage`、`sqlkit` 或通用 Repository。`foundation/httpx` 收口后端 HTTP 纯字节层（`WriteJSON`/`WriteError`/`DecodeJSON`/`ParseIntDefault`/`ParsePageParams`/`ClassifiedCode`/`CSV 渲染与公式注入净化`），错误分类哨兵分支、`requireAdmin`、分页默认/clamp、嵌套信封留调用点。
+- **store 不再有本地适配器模板**：删除各 store 的 `WrapSQL`/`sqlDB`/`sqlTx`、`Deps.Dialect` 与本地方言校验/别名常量，也禁止 store 直调 `sqltext.Rebind` 或自写 bool/time/锁方言分支（守卫 `G5-template`/`G5-rebind`/`G5-dialect` 硬红；唯一白名单：PG 专属 `pg_advisory_xact_lock` 调用点与 project 行锁双路径带 `//arch:allow-dialect-branch:` D4 特例注解，不下沉）。store 只声明 `Deps{DB tx.DB; ...}`，需要方言时 `sqldb.DialectOf(handle)`，语句写可移植 `?` 交句柄执行一次 Rebind；多语句写只用 `s.db.Atomic(ctx, func(tx tx.Tx) error { ... })`，无 `Begin`/`InTx`/`Commit`/`Rollback`、无嵌套 `Atomic`。历史时间列布局不动（D2）：承重定宽写入（assets/project/identity/mail/audit 等）保留注释清楚的最小本地写 formatter，读取统一走 `sqldb.ParseTimeText`。
+- **数据库句柄只在装配根打开**：`assembly/` 在构造根按配置方言 `sqldb.Open(db, dialect)` 一次并共享句柄给同池 store；store 测试夹具用 `sqldb.Open(db, "sqlite")`，`pg_live` 用 `"postgres"`。`migrations/` runner 保持独立（D5）。
+- **能力类代码严格放对应 capability 包**：authz/billing/task/assets/eventbus/generation/policysettings 等规则与表只归各自 `capability/*`；**业务域/消费包（如 `modules/canvas`）只留业务语义与编排**，不新建通用 DB/存储层、不复制别的 capability 规则；能力缺口改对应 capability 的 `api/` 合同与实现，再由 `assembly/` 注入。模块自己的 `store/` 只写本域表并同守规则；`canvas_commands` 的 `op_id` 只服务 canvas Command 语义，不扩成通用 task 幂等/租约。
+- 细则与迁移对照：`docs/design/gen2/store-adapter-onboarding-2026-12-16.md`（2026-12-19 裁决变更节）；守卫口径：`backend/ARCHITECTURE.md`「Store 适配器归属与模板」。
 
 ### 3.3 消费包与能力包对齐（2026-12-17 裁决）
 
@@ -292,6 +294,7 @@ index.ts ── 门面：只再导出窄接口
 - **基础**：React 19 + TypeScript strict + Vite；路由集中在 `app/router*`，页面不自建路由守卫。
 - **UI**：**Radix + shadcn 通吃工作台与高密度后台**，不引入 Ant Design，也没有"后台切 AntD"的例外。表格 `TanStack Table`，表单 `react-hook-form` + `zod`，图标只用 `lucide-react`，样式 Tailwind 4 + CSS 变量 token。**禁止**：先 AntD 起量以后换、shadcn 为主后台偷引 AntD、保留"整体切 AntD"的开关。
 - **统一设计系统 + 深浅双主题（2026-12-14 裁决）**：全应用（canvas、workbench、drama、后台）只有一套 token，落在 `web/src/styles.css`（`:root` light / `.dark` dark / `@theme` 导出），画布语义变量同文件以 `--canvas-*` 前缀追加；主题状态只由 `app/providers/theme-provider.tsx` 持有（`light` / `dark` / `system`），首屏用 `index.html` 内联脚本防闪。**禁止**：feature 自建主题 store 或第二套变量、组件里手写主题分支（只用 `dark:` 变体与 token）、`data-theme` 与 `.dark` 两套机制并存、主题切换 reload 页面。切换主题不得丢画布状态（草稿、缩放、选中）。动效统一用 `motion` + CSS，不引第二套动效库。
+- **2026-12-19 视觉框架 1:1 移植与最终裁定（直接用户指令）**：允许自托管 Fontsource 字体、`tw-animate-css` 的 CSS keyframes、以及为 legacy 控件所需的 `class-variance-authority` / `clsx` / `tailwind-merge` / `radix-ui`；仍不引第二套 JS 动效引擎。**最终裁定**：① **不引入 `antd` / `@ant-design/*`**，统一用 Radix 原语（含真 `Select`、`Slider`、`Tabs`、`Table` 等）+ `cva` 补齐控件；② **不保留右下角悬浮 Agent 球**（面板仅保留宿主快捷键 `Ctrl/⌘+J` 与显式入口）；③ **不开放第三方品牌/厂商/头像图标库例外**（不引 `@lobehub/icons`、`@ant-design/icons`、`@dicebear/*`），仅使用 `lucide-react` + 可配置的品牌 logo 资源；④ 批准基于现有 `motion` + `--bc-*` token 重写 Aceternity 质感原语（`SpotlightSurface`、`HoverBorderGradient`、`CometCard`、`FloatingDock`）并将 `motion`（`LazyMotion(domAnimation, strict)` + `MotionConfig reducedMotion="user"`）扩至顶栏/首页/Agent/欢迎页；⑤ 重型专项引擎（TipTap、CodeMirror、Streamdown/Shiki、Recharts、Vidstack、Three/R3F、Pixi-Live2D、Excalidraw/tldraw）暂不预装，待对应真实业务端口落地时按需动态 `import()`，不进首屏；⑥ **1:1 视觉验收基准定为 `legacy dark` vs `target dark`**（同时保留 target 的 `light` / `dark` / `system` 三档切换）。主题动画只在 `app/providers/theme-runtime.ts` / `theme-provider.tsx` 内编排，不新增第二套主题状态；架构、IO、i18n、Query 隔离与 G37 禁轮询规则原样保留。
 - **状态**：服务端态归 `TanStack Query`（key 带 user scope）；跨 feature UI 态归 `Zustand`；大对象/草稿归 `localforage`，小配置归 `localStorage`，三者不互换。UI 必须区分"本地已存"与"服务端已存"。
 - **HTTP**：单一 `http` 门面统一解包信封；页面不 `axios.create`、不访问 `.data.data`；失败按机器可读 `reason` 分支；取消语义保留。
 - **依赖准入四问**：谁消费（真实复用且不携带业务私有语义，或全应用基础设施）？为什么不能手写？谁维护（CLI 不进 dependencies）？静态成本（不进首屏 modulepreload 图，体积进基线）？新增依赖必须同批提交台账与体积对比。

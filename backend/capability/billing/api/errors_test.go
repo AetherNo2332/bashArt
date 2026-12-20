@@ -26,7 +26,6 @@ func TestErrorSentinels_AreClassified(t *testing.T) {
 		{"illegal transition", ErrIllegalTransition, errclass.ClassConflict, "billing.illegal_transition", 409},
 		{"not found", ErrNotFound, errclass.ClassNotFound, "billing.not_found", 404},
 		{"limit exceeded", ErrLimitExceeded, errclass.ClassRateLimited, "billing.limit_exceeded", 429},
-		{"signature invalid", ErrSignatureInvalid, errclass.ClassInvalid, "billing.signature_invalid", 400},
 		{"store unavailable", ErrStoreUnavailable, errclass.ClassUnavailable, "billing.unavailable", 503},
 	}
 	for _, tc := range cases {

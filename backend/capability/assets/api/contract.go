@@ -134,6 +134,82 @@ type MediaProber interface {
 	Probe(data []byte) (ProbeInfo, error)
 }
 
+// AdminResources is the administrative storage-management surface: cross-user
+// resource listing, aggregate storage statistics and an administrator delete
+// that resolves resources by ID and runs the existing deletion arbitration.
+// The surface carries no per-user ownership rule of its own; the capability's
+// arbitration still decides which referenced or sealed resources stay.
+type AdminResources interface {
+	// ListResources applies the filter and returns one ordered page.
+	ListResources(ctx context.Context, filter AdminResourceFilter) (AdminResourcePage, error)
+	// StorageStats returns the aggregate resource and outbox counters.
+	StorageStats(ctx context.Context) (AdminStorageStats, error)
+	// DeleteResourcesAsAdmin resolves each ID across users and arbitrates the
+	// delete. A referenced resource stays in Result.Referenced; a missing or
+	// physically undeletable resource lands in Result.Failed. An empty input is
+	// ErrInvalidInput.
+	DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (DeleteResult, error)
+	// TestPlatformStorage exercises one write → read-back → delete cycle over
+	// the active backing store and reports the probe verdict. The probe object
+	// and its verdict are not persisted; the verdict only reports round-trip
+	// health. A backing-store failure surfaces as a classified error.
+	TestPlatformStorage(ctx context.Context) (StorageProbeResult, error)
+	// ReadResourceAsAdmin returns one resource across users and its stored bytes.
+	// The location rule mirrors ResourceReader: "local" reads through the local
+	// port, "object_storage" through the object-storage port; an unknown location
+	// or a failed backing read is ErrStoreUnavailable. A missing resource is
+	// ErrNotFound.
+	ReadResourceAsAdmin(ctx context.Context, resourceID string) (Resource, []byte, error)
+}
+
+// StorageProbeResult is the admin-facing connection self-check verdict.
+// TestedAt stamps the check; Message carries a human-readable verdict when OK
+// is false. The probe object is removed on every path, so no test residue
+// persists in the backing store.
+type StorageProbeResult struct {
+	OK       bool
+	Message  string
+	TestedAt time.Time
+	Digest   string
+	Bytes    int64
+}
+
+// AdminResourceFilter narrows the admin resource listing. Empty fields match
+// everything. Keyword matches the resource id or object key as a substring.
+type AdminResourceFilter struct {
+	UserID   string
+	Keyword  string
+	Kind     string
+	Location string // "local" | "object_storage" | ""
+	Page     int    // default 1
+	PageSize int    // default 20, clamp 1..100
+}
+
+// AdminResourcePage is one page of the admin resource listing plus its totals.
+type AdminResourcePage struct {
+	Items    []Resource
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// AdminStorageStats is the aggregate storage read model for the admin surface.
+type AdminStorageStats struct {
+	TotalResources   int64
+	TotalStoredBytes int64
+	ByKind           []AdminResourceStat // Key = kind
+	ByLocation       []AdminResourceStat // Key = storage_location
+	PendingOffload   int64               // offload outbox pending+failed rows
+	FailedDeletion   int64               // deletion outbox failed rows
+}
+
+// AdminResourceStat is one group of the breakdown: a kind or a storage location.
+type AdminResourceStat struct {
+	Key         string
+	Resources   int64
+	StoredBytes int64
+}
+
 // Resource is one row of the resources table.
 type Resource struct {
 	ID                string

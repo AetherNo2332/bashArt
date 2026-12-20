@@ -366,3 +366,39 @@ func TestLoadConfig_TimezoneIsValidated(t *testing.T) {
 		t.Fatalf("unknown timezone err = %v, want it to name the timezone", err)
 	}
 }
+
+// The Redis driver defaults to "redis": an entirely empty environment still
+// loads successfully (Addr stays empty on purpose — the RESP factory owns the
+// Addr requirement, not Validate).
+func TestLoadConfig_RedisDriverDefaultsToRedis(t *testing.T) {
+	cfg, err := LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load with empty env: %v", err)
+	}
+	if cfg.Redis.Driver != "redis" {
+		t.Fatalf("Redis.Driver = %q, want %q", cfg.Redis.Driver, "redis")
+	}
+}
+
+// BASHART_REDIS_DRIVER=memory is a supported, in-process mode.
+func TestLoadConfig_RedisDriverFromEnv(t *testing.T) {
+	cfg, err := LoadConfig(lookupFrom(map[string]string{"BASHART_REDIS_DRIVER": "memory"}))
+	if err != nil {
+		t.Fatalf("load driver=memory: %v", err)
+	}
+	if cfg.Redis.Driver != "memory" {
+		t.Fatalf("Redis.Driver = %q, want %q", cfg.Redis.Driver, "memory")
+	}
+}
+
+// Any other driver name fails closed at configuration time, before the
+// composition root can wire a backend nobody implemented.
+func TestLoadConfig_RedisDriverRejectsUnknown(t *testing.T) {
+	_, err := LoadConfig(lookupFrom(map[string]string{"BASHART_REDIS_DRIVER": "bogus"}))
+	if !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v, want ErrInvalidConfig", err)
+	}
+	if !strings.Contains(err.Error(), "Redis.Driver") {
+		t.Fatalf("err = %v, want it to name Redis.Driver", err)
+	}
+}

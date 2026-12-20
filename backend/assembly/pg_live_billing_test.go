@@ -17,8 +17,10 @@ import (
 
 	"bashart/backend/assembly"
 	billingapi "bashart/backend/capability/billing/api"
-	billingstore "bashart/backend/capability/billing/store"
+	paymentapi "bashart/backend/capability/payment/api"
+	paymentstore "bashart/backend/capability/payment/store"
 	"bashart/backend/foundation/id"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
 
@@ -260,17 +262,20 @@ func TestPG_Live_SettleRollbackOnLedgerFailure(t *testing.T) {
 func TestPG_Live_PaidOnSubsecondBoundary(t *testing.T) {
 	ctx := context.Background()
 	g := newPGGraph(t)
-	store, err := billingstore.New(billingstore.Deps{
-		DB:       billingstore.WrapSQL(g.db),
-		Dialect:  billingstore.Postgres,
+	handle, err := sqldb.Open(g.db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb handle: %v", err)
+	}
+	store, err := paymentstore.New(paymentstore.Deps{
+		DB:       handle,
 		Now:      func() time.Time { return g.now },
 		Location: time.FixedZone("UTC+8", 8*60*60),
 	})
 	if err != nil {
-		t.Fatalf("billing store: %v", err)
+		t.Fatalf("payment store: %v", err)
 	}
-	if _, err := g.db.ExecContext(ctx, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at)
-		VALUES ('pg-boundary', 'credits', 500, 1000, 'CNY', 20, TRUE, '2026-12-15T09:00:00Z', '2026-12-15T09:00:00Z')`); err != nil {
+	if _, err := g.db.ExecContext(ctx, `INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, created_at, updated_at, kind, storage_bytes, storage_days, per_user_limit)
+		VALUES ('pg-boundary', 'credits', 500, 1000, 'CNY', 20, TRUE, '2026-12-15T09:00:00Z', '2026-12-15T09:00:00Z', 'credits', 0, 0, 0)`); err != nil {
 		t.Fatalf("seed product: %v", err)
 	}
 	updatedAt := []time.Time{
@@ -280,7 +285,7 @@ func TestPG_Live_PaidOnSubsecondBoundary(t *testing.T) {
 		time.Date(2026, 12, 15, 16, 0, 0, 0, time.UTC),             // local 12-16 00:00
 	}
 	for i, at := range updatedAt {
-		draft := billingapi.PaymentOrder{
+		draft := paymentapi.PaymentOrder{
 			ID: fmt.Sprintf("pg-bound-%d", i), UserID: g.user.UserID, ProductID: "pg-boundary",
 			Provider: "testpay", AmountCents: 1000, Currency: "CNY", Status: "pending",
 			IdempotencyKey: fmt.Sprintf("pg-bound-k-%d", i), CreatedAt: g.now, UpdatedAt: g.now,
@@ -333,14 +338,14 @@ func TestPG_Live_PerUserLimitConcurrent(t *testing.T) {
 		for i := 0; i < 2; i++ {
 			go func(i int) {
 				<-start
-				_, err := g.graph.Billing.CreateOrder(ctx, g.user.UserID, productID, fmt.Sprintf("pg-limit-key-%d-%d", round, i))
+				_, err := g.graph.Payment.CreateOrder(ctx, g.user.UserID, productID, fmt.Sprintf("pg-limit-key-%d-%d", round, i))
 				errs <- err
 			}(i)
 		}
 		close(start)
 		limitErrors := 0
 		for i := 0; i < 2; i++ {
-			if err := <-errs; errors.Is(err, billingapi.ErrLimitExceeded) {
+			if err := <-errs; errors.Is(err, paymentapi.ErrLimitExceeded) {
 				limitErrors++
 			}
 		}

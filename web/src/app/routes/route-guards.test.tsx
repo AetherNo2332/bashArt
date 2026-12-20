@@ -1,0 +1,388 @@
+import { describe, expect, test } from 'bun:test'
+import { Window } from 'happy-dom'
+import type { IdentityProfile } from '@/capabilities/identity'
+import type { ProfileLoader } from '../providers/identity-session'
+
+/**
+ * Route-level admin gate: only a profile whose role is admin may stay on /admin;
+ * everyone else (viewer role or no session) is redirected home. While the profile is
+ * loading nothing is rendered, so the admin page never flashes for a non-admin.
+ */
+
+const win = new Window({ url: 'http://localhost/' })
+const scope = globalThis as unknown as Record<string, unknown>
+scope.window = win
+scope.document = win.document
+scope.navigator = win.navigator
+scope.HTMLElement = win.HTMLElement
+scope.Element = win.Element
+scope.Node = win.Node
+scope.IS_REACT_ACT_ENVIRONMENT = true
+
+function profile(role: string): IdentityProfile {
+  return {
+    user_id: 'u-1',
+    username: 'tester',
+    email: 'tester@example.com',
+    email_verified: true,
+    display_name: 'Tester',
+    role,
+    status: 'active',
+    avatar_mode: 'preset',
+    avatar_preset: 'default',
+    avatar_version: 1,
+    created_at: '2026-01-01T00:00:00Z',
+  }
+}
+
+async function mountAdminRoute(loadProfile: ProfileLoader, wrapWithAuth = false) {
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+  const { createMemoryRouter, RouterProvider } = await import('react-router-dom')
+  const { IdentitySessionProvider, ADMIN_ROLE } = await import('../providers/identity-session')
+  const { RequireAuth, RequireRole } = await import('./route-guards')
+  const { useAuthDialogStore } = await import('@/app/auth-scene')
+
+  if (wrapWithAuth) useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+  const roleGate = createElement(RequireRole, {
+    role: ADMIN_ROLE,
+    children: createElement('div', null, 'ADMIN_VIEW'),
+  })
+  const adminElement = wrapWithAuth ? createElement(RequireAuth, { children: roleGate }) : roleGate
+
+  const router = createMemoryRouter(
+    [
+      { path: '/', element: createElement('div', null, 'HOME_VIEW') },
+      { path: '/admin', element: adminElement },
+    ],
+    { initialEntries: ['/admin'] },
+  )
+
+  const host = win.document.createElement('div')
+  win.document.body.appendChild(host)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const root = createRoot(host as unknown as HTMLDivElement)
+  await act(async () => {
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(IdentitySessionProvider, {
+          loadProfile,
+          children: createElement(RouterProvider, { router }),
+        }),
+      ),
+    )
+  })
+
+  return {
+    router,
+    text: () => host.textContent ?? '',
+    dialog: () => useAuthDialogStore.getState(),
+    settle: async () => {
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      })
+    },
+    cleanup: async () => {
+      await act(async () => root.unmount())
+      host.remove()
+      client.clear()
+      if (wrapWithAuth) useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+    },
+  }
+}
+
+/**
+ * Auth gate uses the global login dialog, not a /login redirect: the dialog store is the
+ * observable side effect, and the session profile is injected through the same loader seam.
+ */
+async function mountAuthRoute(
+  loadProfile: ProfileLoader,
+  options: { path?: string; entry?: string; childText?: string } = {},
+) {
+  const guardedPath = options.path ?? '/workspace'
+  const entry = options.entry ?? '/workspace?from=nav'
+  const childText = options.childText ?? 'AUTH_VIEW'
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+  const { createMemoryRouter, RouterProvider } = await import('react-router-dom')
+  const { IdentitySessionProvider } = await import('../providers/identity-session')
+  const { RequireAuth } = await import('./route-guards')
+  const { useAuthDialogStore } = await import('@/app/auth-scene')
+
+  useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+  const guardedRoute = {
+    path: guardedPath,
+    element: createElement(RequireAuth, {
+      children: createElement('div', null, childText),
+    }),
+  }
+  const router = createMemoryRouter(
+    guardedPath === '/'
+      ? [guardedRoute]
+      : [{ path: '/', element: createElement('div', null, 'HOME_VIEW') }, guardedRoute],
+    { initialEntries: [entry] },
+  )
+
+  const host = win.document.createElement('div')
+  win.document.body.appendChild(host)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const root = createRoot(host as unknown as HTMLDivElement)
+  await act(async () => {
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(IdentitySessionProvider, {
+          loadProfile,
+          children: createElement(RouterProvider, { router }),
+        }),
+      ),
+    )
+  })
+
+  return {
+    router,
+    text: () => host.textContent ?? '',
+    dialog: () => useAuthDialogStore.getState(),
+    settle: async () => {
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      })
+    },
+    cleanup: async () => {
+      await act(async () => root.unmount())
+      host.remove()
+      client.clear()
+      useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+    },
+  }
+}
+
+describe('RequireAuth dialog gate', () => {
+  test('pending profile renders no children and opens no dialog', async () => {
+    const pending = new Promise<IdentityProfile | null>(() => undefined)
+    const h = await mountAuthRoute(() => pending)
+    try {
+      expect(h.text()).not.toContain('AUTH_VIEW')
+      expect(h.dialog().open).toBe(false)
+      expect(h.router.state.location.pathname).toBe('/workspace')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('no session opens login dialog with current path+search and renders no children', async () => {
+    const h = await mountAuthRoute(async () => null)
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(true)
+      expect(h.dialog().view).toBe('login')
+      expect(h.dialog().next).toBe('/workspace?from=nav')
+      expect(h.text()).not.toContain('AUTH_VIEW')
+      expect(h.router.state.location.pathname).toBe('/workspace')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('authenticated profile renders children and leaves the dialog closed', async () => {
+    const h = await mountAuthRoute(async () => profile('viewer'))
+    try {
+      await h.settle()
+      expect(h.text()).toContain('AUTH_VIEW')
+      expect(h.dialog().open).toBe(false)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  // Fail-closed is dialog-only now: no text placeholder is rendered at all, so neither a
+  // translated message nor a bare key can appear. The login dialog is the whole UX.
+  test('no session renders no placeholder text (no message, no bare key), only the dialog', async () => {
+    const h = await mountAuthRoute(async () => null)
+    try {
+      await h.settle()
+      const text = h.text()
+      expect(h.dialog().open).toBe(true)
+      expect(text).not.toContain('请先登录')
+      expect(text).not.toContain('app.auth.required')
+      expect(text).not.toContain('auth.login.subtitle')
+      expect(text.length).toBe(0)
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
+
+describe('RequireAuth guest workspace whitelist', () => {
+  for (const guestPath of ['/', '/create']) {
+    test(`guest path ${guestPath} renders children and stays dialog-free with an anonymous session`, async () => {
+      const h = await mountAuthRoute(async () => null, { path: guestPath, entry: guestPath })
+      try {
+        await h.settle()
+        expect(h.text()).toContain('AUTH_VIEW')
+        expect(h.dialog().open).toBe(false)
+        expect(h.router.state.location.pathname).toBe(guestPath)
+      } finally {
+        await h.cleanup()
+      }
+    })
+
+    test(`guest path ${guestPath} is not blocked by a pending profile`, async () => {
+      const pending = new Promise<IdentityProfile | null>(() => undefined)
+      const h = await mountAuthRoute(() => pending, { path: guestPath, entry: guestPath })
+      try {
+        // isLoading is true here; whitelist is checked before the loading gate.
+        expect(h.text()).toContain('AUTH_VIEW')
+        expect(h.dialog().open).toBe(false)
+      } finally {
+        await h.cleanup()
+      }
+    })
+  }
+
+  test('non-whitelist child path /create/xxx still fails closed (no prefix bypass)', async () => {
+    const h = await mountAuthRoute(async () => null, {
+      path: '/create/xxx',
+      entry: '/create/xxx',
+    })
+    try {
+      await h.settle()
+      await h.settle()
+      expect(h.dialog().open).toBe(true)
+      expect(h.text()).not.toContain('AUTH_VIEW')
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
+
+describe('RequireRole admin gate', () => {
+  test('the real router places the admin route under RequireRole', async () => {
+    const { router } = await import('../router')
+    const { RequireRole } = await import('./route-guards')
+    const root = router.routes.find((route) => route.path === '/')
+    const admin = root?.children?.find((route) => route.path === 'admin/*')
+    const element = admin?.element as { type?: unknown } | null | undefined
+    expect(element?.type).toBe(RequireRole)
+  })
+
+  test('admin role keeps /admin reachable and renders the guarded view', async () => {
+    const h = await mountAdminRoute(async () => profile('admin'))
+    try {
+      await h.settle()
+      expect(h.router.state.location.pathname).toBe('/admin')
+      expect(h.text()).toContain('ADMIN_VIEW')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('non-admin role is redirected to home and never renders the admin view', async () => {
+    const h = await mountAdminRoute(async () => profile('viewer'))
+    try {
+      await h.settle()
+      expect(h.router.state.location.pathname).toBe('/')
+      expect(h.text()).not.toContain('ADMIN_VIEW')
+      expect(h.text()).toContain('HOME_VIEW')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('no session is redirected to home and never renders the admin view', async () => {
+    const h = await mountAdminRoute(async () => null)
+    try {
+      await h.settle()
+      expect(h.router.state.location.pathname).toBe('/')
+      expect(h.text()).not.toContain('ADMIN_VIEW')
+      expect(h.text()).toContain('HOME_VIEW')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('pending profile fails closed: no admin view and no redirect before resolution', async () => {
+    const pending = new Promise<IdentityProfile | null>(() => undefined)
+    const h = await mountAdminRoute(() => pending)
+    try {
+      expect(h.text()).not.toContain('ADMIN_VIEW')
+      expect(h.router.state.location.pathname).toBe('/admin')
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
+
+describe('workspace auth gate wiring', () => {
+  const elementType = (element: unknown): unknown =>
+    (element as { type?: unknown } | null | undefined)?.type
+
+  test('the real router wraps the workspace shell with RequireAuth and leaves public routes unwrapped', async () => {
+    const { router } = await import('../router')
+    const { RequireAuth, RequireRole } = await import('./route-guards')
+    const { AppShell } = await import('../layout/app-shell')
+
+    const root = router.routes.find((route) => route.path === '/')
+    const workspaceElement = root?.element as
+      | { type?: unknown; props?: { children?: { type?: unknown } } }
+      | null
+      | undefined
+    expect(elementType(workspaceElement)).toBe(RequireAuth)
+    expect(elementType(workspaceElement?.props?.children)).toBe(AppShell)
+
+    for (const path of ['/login', '/register', '/forgot-password', '/welcome', '/share/canvas/:token']) {
+      const publicRoute = router.routes.find((route) => route.path === path)
+      expect(publicRoute).toBeDefined()
+      expect(elementType(publicRoute?.element)).toBeDefined()
+      expect(elementType(publicRoute?.element)).not.toBe(RequireAuth)
+    }
+
+    const admin = root?.children?.find((route) => route.path === 'admin/*')
+    expect(elementType(admin?.element)).toBe(RequireRole)
+  })
+
+  test('unauthenticated admin access stops at the outer auth gate with no role redirect', async () => {
+    const h = await mountAdminRoute(async () => null, true)
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(true)
+      expect(h.dialog().view).toBe('login')
+      expect(h.dialog().next).toBe('/admin')
+      expect(h.router.state.location.pathname).toBe('/admin')
+      expect(h.text()).not.toContain('ADMIN_VIEW')
+      expect(h.text()).not.toContain('HOME_VIEW')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('authenticated non-admin is still redirected by the inner role gate', async () => {
+    const h = await mountAdminRoute(async () => profile('viewer'), true)
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(false)
+      expect(h.router.state.location.pathname).toBe('/')
+      expect(h.text()).not.toContain('ADMIN_VIEW')
+      expect(h.text()).toContain('HOME_VIEW')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('authenticated admin passes both gates and keeps the dialog closed', async () => {
+    const h = await mountAdminRoute(async () => profile('admin'), true)
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(false)
+      expect(h.router.state.location.pathname).toBe('/admin')
+      expect(h.text()).toContain('ADMIN_VIEW')
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
