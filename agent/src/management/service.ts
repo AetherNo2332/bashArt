@@ -1,9 +1,8 @@
 /**
  * Management facades over the Node Agent store (B02 §2/§4, B01 §2).
  *
- * These are the framework-free operations the private HTTP handler mounts; the
- * declared-but-unmounted Sessions methods (List/Get/History/Rename) are exposed
- * here for internal callers only and are deliberately not routed publicly.
+ * These are the framework-free operations the private HTTP handler mounts,
+ * including the Sessions List/Get/History/Rename read and rename surface.
  *
  * Semantics preserved from the retired Go surface:
  *  - send computes the same idempotency fingerprint and answers replays from
@@ -34,6 +33,7 @@ import {
   messageDTO,
   queueDTO,
   runDTO,
+  runPageDTO,
   sendResultDTO,
   sessionDTO,
   sessionPageDTO,
@@ -318,10 +318,10 @@ export class ManagementService {
   }
 
   // ---------------------------------------------------------------------
-  // Sessions: lifecycle (declared List/Get/History/Rename stay unmounted)
+  // Sessions: lifecycle, reads and rename
   // ---------------------------------------------------------------------
 
-  /** Declared-only `Sessions.List`; not mounted on the public HTTP surface. */
+  /** Owner-scoped `Sessions.List` page (newest-updated first, deleted excluded). */
   async listSessions(
     ownerUserId: string,
     options: { scopeType?: string; scopeId?: string; cursor?: string; limit?: number } = {},
@@ -331,9 +331,9 @@ export class ManagementService {
   }
 
   /**
-   * Declared-only `Sessions.Get` (also used internally as the owner existence
-   * check before listing runs). Returns the owner-scoped row including soft
-   * deletion markers, like the legacy store's GetSession.
+   * `Sessions.Get` (also used internally as the owner existence check before
+   * listing runs). Returns the owner-scoped row including soft deletion
+   * markers, like the legacy store's GetSession.
    */
   async getSession(ownerUserId: string, sessionId: string): Promise<SessionDTO> {
     return sessionDTO(await this.store.sessions.getSession(ownerUserId, sessionId));
@@ -344,18 +344,18 @@ export class ManagementService {
     return this.store.sessions.getSession(ownerUserId, sessionId);
   }
 
-  /** Declared-only `Sessions.History`; not mounted. */
+  /** `Sessions.History`: owner-scoped, keyset-paged runs of one session. */
   async sessionHistory(
     ownerUserId: string,
     sessionId: string,
-    options: { limit?: number } = {},
+    options: { cursor?: string; limit?: number } = {},
   ): Promise<RunPageDTO> {
     await this.store.sessions.getSession(ownerUserId, sessionId);
-    const runs = await this.store.runs.listSessionRuns(ownerUserId, sessionId, options.limit ?? 50);
-    return { runs: runs.map(runDTO) };
+    const page = await this.store.runs.listSessionRunsPage(ownerUserId, sessionId, options);
+    return runPageDTO(page.runs, page.nextCursor);
   }
 
-  /** Declared-only `Sessions.Rename`; not mounted. */
+  /** `Sessions.Rename`: changes only the owner's non-deleted session title. */
   async renameSession(ownerUserId: string, sessionId: string, title: string): Promise<SessionDTO> {
     return sessionDTO(await this.store.sessions.renameSession(ownerUserId, sessionId, title));
   }

@@ -258,9 +258,16 @@ export function sessionDTO(session: Session): SessionDTO {
   return out;
 }
 
-/** `dto.SessionPage` projection for the declared-only (unmounted) Sessions.List. */
+/** `dto.SessionPage` projection for Sessions.List. */
 export function sessionPageDTO(sessions: Session[], nextCursor: string): SessionPageDTO {
   const out: SessionPageDTO = { sessions: sessions.map(sessionDTO) };
+  if (nextCursor !== '') out.next_cursor = nextCursor;
+  return out;
+}
+
+/** `dto.RunPage` projection for Sessions.History. */
+export function runPageDTO(runs: Run[], nextCursor: string): RunPageDTO {
+  const out: RunPageDTO = { runs: runs.map(runDTO) };
   if (nextCursor !== '') out.next_cursor = nextCursor;
   return out;
 }
