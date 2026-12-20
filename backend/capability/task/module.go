@@ -64,7 +64,9 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	retrySvc, err := retry.New(retry.Deps{Store: deps.Store, Billing: deps.Billing})
+	retrySvc, err := retry.New(retry.Deps{
+		Store: deps.Store, Billing: deps.Billing, Snapshots: viewSvc, Authorizer: deps.CancelAuthorizer,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +99,14 @@ func (m *Module) Snapshot(ctx context.Context, principal api.Principal, taskID s
 	return m.view.Snapshot(ctx, principal, taskID)
 }
 
+// ListTasks returns one owner-scoped page of the caller's tasks filtered by the
+// existing task model (status, target/canvas scope, consumer, type,
+// capability, logical model, routed model). A foreign task or another owner's
+// row is never visible.
+func (m *Module) ListTasks(ctx context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error) {
+	return m.view.ListTasks(ctx, principal, query)
+}
+
 // InFlight lists the caller's non-terminal tasks for one target. Nil error
 // with an empty slice is clear, a non-empty slice is occupied and any error
 // is unknown (callers must fail closed and never treat it as clear).
@@ -109,6 +119,15 @@ func (m *Module) InFlight(ctx context.Context, principal api.Principal, target a
 // the task store applies the compare-and-set state rule.
 func (m *Module) CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error) {
 	return m.cancel.Cancel(ctx, principal, taskID, reason)
+}
+
+// RetryTask runs the authorized retry gate for one of the caller's own tasks:
+// owner-only snapshot read, live target write re-check and the existing retry
+// ceiling against the charge authorized at submission. It never requeues a
+// task or moves money; a retry transition is not part of the current task
+// state machine.
+func (m *Module) RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error) {
+	return m.retry.Retry(ctx, principal, taskID)
 }
 
 // TypeForCapability is the method form used through api.ControlPlane.

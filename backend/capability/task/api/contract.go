@@ -1,6 +1,7 @@
 // Package api is the only public contract of capability/task: one submission
-// gate, one snapshot read, one quote read and the fenced execution vocabulary.
-// It deliberately imports only the standard library and foundation pure values
+// gate, one owner-scoped task listing and snapshot read, one quote read, the
+// authorized cancel and retry gates and the fenced execution vocabulary. It
+// deliberately imports only the standard library and foundation pure values
 // (foundation/tx, foundation/submission).
 package api
 
@@ -19,7 +20,9 @@ type ControlPlane interface {
 	SubmitControlLease(ctx context.Context, principal Principal, submission Submission) (Handle, error)
 	QuoteTask(ctx context.Context, principal Principal, target Target, intent Intent) (Quote, error)
 	Snapshot(ctx context.Context, principal Principal, taskID string) (TaskSnapshot, error)
+	ListTasks(ctx context.Context, principal Principal, query TaskListQuery) (TaskListPage, error)
 	CancelTask(ctx context.Context, principal Principal, taskID, reason string) (Handle, error)
+	RetryTask(ctx context.Context, principal Principal, taskID string) (RetryAuthorization, error)
 	TypeForCapability(capability string) string
 }
 
@@ -301,6 +304,93 @@ type Action struct {
 	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
 	Reason  string `json:"reason,omitempty"`
+}
+
+// Task listing pagination: page is 1-based; zero takes the default and a
+// negative value is ErrInvalid. A zero page_size takes the default; an explicit
+// page_size outside 1..MaxTaskPageSize is ErrInvalid. A page past the last
+// match is an empty page with the true total, never an error.
+const (
+	DefaultTaskPageSize = 20
+	MaxTaskPageSize     = 100
+)
+
+// TaskListQuery narrows the caller's own task listing. Every non-empty field is
+// an exact-match filter and all supplied filters are ANDed. Owner is never a
+// query field: the capability always scopes by the authenticated principal.
+// Status accepts only the durable task status vocabulary: queued, running,
+// succeeded, failed or canceled; any other value is ErrInvalid.
+//
+// CanvasID selects canvas-scoped tasks through the existing task model
+// (Target{Kind: "canvas", ID: canvasID}) and therefore resolves to
+// TargetKind=canvas and TargetID=canvasID. Supplying a conflicting TargetKind
+// or TargetID with CanvasID is ErrInvalid. LogicalModelID matches the frozen
+// logical model chosen at submission; Model matches the frozen routed provider
+// model key, never a request alias.
+type TaskListQuery struct {
+	Status         string `json:"status,omitempty"`
+	CanvasID       string `json:"canvas_id,omitempty"`
+	TargetKind     string `json:"target_kind,omitempty"`
+	TargetID       string `json:"target_id,omitempty"`
+	ConsumerKind   string `json:"consumer_kind,omitempty"`
+	Type           string `json:"type,omitempty"`
+	Capability     string `json:"capability,omitempty"`
+	LogicalModelID string `json:"logical_model_id,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Page           int    `json:"page,omitempty"`
+	PageSize       int    `json:"page_size,omitempty"`
+}
+
+// TaskListItem is one summary row of the owner's task listing. It carries the
+// frozen submission/routing identity, the live execution facts, the charge
+// authorized at submission and the produced resources. It is not a settlement
+// record: the live billing projection and the raw result stay in TaskSnapshot
+// (the detail read).
+type TaskListItem struct {
+	ID                     string     `json:"id"`
+	Type                   string     `json:"type"`
+	Capability             string     `json:"capability"`
+	Operation              string     `json:"operation,omitempty"`
+	ConsumerKind           string     `json:"consumer_kind"`
+	TargetKind             string     `json:"target_kind"`
+	TargetID               string     `json:"target_id"`
+	WorkbenchKind          string     `json:"workbench_kind,omitempty"`
+	Application            string     `json:"application,omitempty"`
+	BusinessRef            string     `json:"business_ref,omitempty"`
+	LogicalModelID         string     `json:"logical_model_id,omitempty"`
+	Model                  string     `json:"model,omitempty"`
+	Status                 string     `json:"status"`
+	Stage                  string     `json:"stage"`
+	Progress               int        `json:"progress"`
+	Attempts               int        `json:"attempts"`
+	Error                  string     `json:"error,omitempty"`
+	CancelRequested        bool       `json:"cancel_requested,omitempty"`
+	ProviderCancelStatus   string     `json:"provider_cancel_status,omitempty"`
+	AuthorizedMicrocredits int64      `json:"authorized_microcredits,omitempty"`
+	Resources              []Resource `json:"resources"`
+	CreatedAt              time.Time  `json:"created_at"`
+	UpdatedAt              time.Time  `json:"updated_at"`
+	CompletedAt            time.Time  `json:"completed_at,omitempty"`
+}
+
+// TaskListPage is one owner-scoped page of task summaries. Items is never nil
+// (an empty page is []). Total is the number of matching tasks for the owner
+// before pagination.
+type TaskListPage struct {
+	Items    []TaskListItem `json:"items"`
+	Total    int64          `json:"total"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
+}
+
+// RetryAuthorization is the classified outcome of the authorized retry gate.
+// It records the task's current durable status and the approved maximum charge
+// from the existing retry ceiling. The gate never changes task state or money.
+type RetryAuthorization struct {
+	TaskID                string `json:"task_id"`
+	OrderID               string `json:"order_id"`
+	Status                string `json:"status"`
+	MaxChargeMicrocredits int64  `json:"max_charge_microcredits"`
 }
 
 // ExecutionTask is the worker's fenced view of one task and its binding. An

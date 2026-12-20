@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -843,6 +844,134 @@ func (s *S) ListInFlightByTarget(ctx context.Context, userID, targetKind, target
 		out = append(out, snapshot)
 	}
 	return out, nil
+}
+
+// ListTasks returns one owner-scoped page of task summaries matching the
+// normalized query, newest first with the stable id tie-breaker, plus the
+// total matching count for that owner. Canvas scope must already be resolved
+// to target kind/id by the caller: the store never guesses a scope and always
+// ANDs the owner predicate. Every filter value is a bound parameter and the
+// only interpolated SQL is the fixed column-name whitelist below.
+func (s *S) ListTasks(ctx context.Context, userID string, query api.TaskListQuery) (api.TaskListPage, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return api.TaskListPage{}, fmt.Errorf("%w: list tasks requires an owner user id", api.ErrInvalid)
+	}
+	if strings.TrimSpace(query.CanvasID) != "" {
+		return api.TaskListPage{}, fmt.Errorf("%w: canvas scope must be resolved to target kind and id before the store", api.ErrInvalid)
+	}
+	if query.Page < 1 || query.PageSize < 1 || query.PageSize > api.MaxTaskPageSize {
+		return api.TaskListPage{}, fmt.Errorf("%w: page must be >= 1 and page_size must be between 1 and %d", api.ErrInvalid, api.MaxTaskPageSize)
+	}
+	if query.Page-1 > math.MaxInt/query.PageSize {
+		return api.TaskListPage{}, fmt.Errorf("%w: page is out of range", api.ErrInvalid)
+	}
+	where := ` WHERE user_id = ?`
+	args := []any{userID}
+	addFilter := func(column, value string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		where += ` AND ` + column + ` = ?`
+		args = append(args, value)
+	}
+	addFilter("status", query.Status)
+	addFilter("target_kind", query.TargetKind)
+	addFilter("target_id", query.TargetID)
+	addFilter("consumer_kind", query.ConsumerKind)
+	addFilter("type", query.Type)
+	addFilter("capability", query.Capability)
+	addFilter("logical_model_id", query.LogicalModelID)
+	addFilter("model", query.Model)
+
+	countRows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM tasks`+where, args...)
+	if err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: list tasks count: %w", err)
+	}
+	var total int64
+	if countRows.Next() {
+		if err := countRows.Scan(&total); err != nil {
+			_ = countRows.Close()
+			return api.TaskListPage{}, fmt.Errorf("task/store: scan task list total: %w", err)
+		}
+	}
+	if err := countRows.Err(); err != nil {
+		_ = countRows.Close()
+		return api.TaskListPage{}, fmt.Errorf("task/store: list tasks count: %w", err)
+	}
+	if err := countRows.Close(); err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: list tasks count close: %w", err)
+	}
+
+	listArgs := make([]any, 0, len(args)+2)
+	listArgs = append(listArgs, args...)
+	listArgs = append(listArgs, query.PageSize, (query.Page-1)*query.PageSize)
+	rows, err := s.db.Query(ctx, `SELECT id, type, capability, operation, consumer_kind, target_kind, target_id,
+ workbench_kind, application, business_ref, logical_model_id, model, status, stage, progress, attempts,
+ error_text, COALESCE(cancel_requested_at, ''), provider_cancel_status, authorized_charge_microcredits,
+ result_json, created_at, updated_at, COALESCE(completed_at, '')
+FROM tasks`+where+` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`, listArgs...)
+	if err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: list tasks: %w", err)
+	}
+	defer rows.Close()
+	items := make([]api.TaskListItem, 0, query.PageSize)
+	for rows.Next() {
+		item, err := scanTaskListItem(rows)
+		if err != nil {
+			return api.TaskListPage{}, fmt.Errorf("task/store: scan task list item: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return api.TaskListPage{}, fmt.Errorf("task/store: list tasks: %w", err)
+	}
+	return api.TaskListPage{Items: items, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
+// scanTaskListItem reads one summary row. The result envelope contributes only
+// its resource list (the same shape the snapshot read exposes); a missing or
+// non-envelope result leaves Resources as an empty slice rather than failing
+// the whole listing.
+func scanTaskListItem(scanner interface{ Scan(...any) error }) (api.TaskListItem, error) {
+	var (
+		item                                          api.TaskListItem
+		cancelRaw, resultJSON, createdRaw, updatedRaw string
+		completedRaw                                  string
+	)
+	if err := scanner.Scan(&item.ID, &item.Type, &item.Capability, &item.Operation, &item.ConsumerKind,
+		&item.TargetKind, &item.TargetID, &item.WorkbenchKind, &item.Application, &item.BusinessRef,
+		&item.LogicalModelID, &item.Model, &item.Status, &item.Stage, &item.Progress, &item.Attempts,
+		&item.Error, &cancelRaw, &item.ProviderCancelStatus, &item.AuthorizedMicrocredits,
+		&resultJSON, &createdRaw, &updatedRaw, &completedRaw); err != nil {
+		return api.TaskListItem{}, err
+	}
+	var err error
+	cancelAt, err := sqldb.ParseTimeText(cancelRaw)
+	if err != nil {
+		return api.TaskListItem{}, err
+	}
+	item.CancelRequested = !cancelAt.IsZero()
+	item.Resources = []api.Resource{}
+	if strings.TrimSpace(resultJSON) != "" {
+		var envelope struct {
+			Resources []api.Resource `json:"resources"`
+		}
+		if err := json.Unmarshal([]byte(resultJSON), &envelope); err == nil && len(envelope.Resources) > 0 {
+			item.Resources = envelope.Resources
+		}
+	}
+	if item.CreatedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
+		return api.TaskListItem{}, err
+	}
+	if item.UpdatedAt, err = sqldb.ParseTimeText(updatedRaw); err != nil {
+		return api.TaskListItem{}, err
+	}
+	if item.CompletedAt, err = sqldb.ParseTimeText(completedRaw); err != nil {
+		return api.TaskListItem{}, err
+	}
+	return item, nil
 }
 
 // ListDueDeliveries returns pending terminal-result deliveries whose lease is

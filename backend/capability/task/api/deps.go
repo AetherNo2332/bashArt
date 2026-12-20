@@ -17,10 +17,11 @@ type authorizer interface {
 
 // cancelAuthorizer verifies that the acting principal still owns the task
 // target: the consuming domain supplies the owner fact through its resolver
-// and identity decides the permission. Cancellation never trusts an owner
-// copied into a request: the durable task owner and this fresh check must both
-// agree. capability is the identity permission the cancel asks for (read or
-// write), never the semantic task capability.
+// and identity decides the permission. Control actions (cancellation and the
+// retry authorization gate) never trust an owner copied into a request: the
+// durable task owner and this fresh check must both agree. capability is the
+// identity permission the control asks for (read or write), never the semantic
+// task capability.
 type cancelAuthorizer interface {
 	AuthorizeCancel(ctx context.Context, principal Principal, target Target, consumerKind, capability string) error
 }
@@ -81,6 +82,11 @@ type Store interface {
 	// non-empty slice is occupied, and any error is unknown (callers must not
 	// treat an error as clear).
 	ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]TaskSnapshot, error)
+	// ListTasks returns one page of one owner's tasks matching the normalized
+	// query plus the total match count for that owner. The store scopes every
+	// row by userID, never trusts an owner from the query and returns an empty,
+	// non-nil Items slice on an empty page.
+	ListTasks(ctx context.Context, userID string, query TaskListQuery) (TaskListPage, error)
 	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
 	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error)
 	// Durable terminal-result delivery: a terminal write enqueues the task in
