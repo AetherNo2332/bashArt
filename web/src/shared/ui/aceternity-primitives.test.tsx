@@ -16,12 +16,11 @@ Object.assign(scope, {
 })
 
 describe('Aceternity 质感原语（motion/react + 语义 token）', () => {
-  test('SpotlightSurface / HoverBorderGradient 可在 LazyMotion strict 下正常渲染', async () => {
+  test('SpotlightSurface 可在 LazyMotion strict 下正常渲染', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { LazyMotion, MotionConfig, domAnimation } = await import('motion/react')
     const { SpotlightSurface } = await import('./spotlight-surface')
-    const { HoverBorderGradient } = await import('./hover-border-gradient')
 
     const host = win.document.createElement('div')
     win.document.body.appendChild(host)
@@ -40,7 +39,6 @@ describe('Aceternity 质感原语（motion/react + 语义 token）', () => {
                 'div',
                 null,
                 createElement(SpotlightSurface, null, 'Spot'),
-                createElement(HoverBorderGradient, null, 'Border'),
               ),
             ),
           ),
@@ -48,7 +46,6 @@ describe('Aceternity 质感原语（motion/react + 语义 token）', () => {
       })
 
       expect(host.textContent).toContain('Spot')
-      expect(host.textContent).toContain('Border')
     } finally {
       await act(async () => root.unmount())
       host.remove()

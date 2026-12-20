@@ -16,12 +16,11 @@ Object.assign(scope, {
 })
 
 describe('legacy 视觉原语移植', () => {
-  test('Texture Button/Card、Badge、Avatar 均以语义 token 渲染', async () => {
+  test('Texture Button/Card、Avatar 均以语义 token 渲染', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { TextureButton } = await import('./texture-button')
     const { TextureCard, TextureCardTitle, TextureCardContent } = await import('./texture-card')
-    const { Badge } = await import('./badge')
     const { Avatar, AvatarFallback } = await import('./avatar')
     const host = win.document.createElement('div')
     win.document.body.appendChild(host)
@@ -39,14 +38,12 @@ describe('legacy 视觉原语移植', () => {
               createElement(TextureCardTitle, null, 'Card title'),
               createElement(TextureCardContent, null, 'Card content'),
             ),
-            createElement(Badge, { variant: 'outline' }, 'Badge'),
             createElement(Avatar, { size: 'lg' }, createElement(AvatarFallback, null, 'A')),
           ),
         )
       })
       expect(host.textContent).toContain('Texture')
       expect(host.textContent).toContain('Card title')
-      expect(host.textContent).toContain('Badge')
       expect(host.querySelector('button')?.textContent).toContain('Texture')
       expect(host.querySelector('.bc-texture-button-inner')).not.toBeNull()
     } finally {

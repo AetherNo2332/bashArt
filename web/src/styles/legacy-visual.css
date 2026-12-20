@@ -205,12 +205,6 @@
   box-shadow: var(--bc-inset);
 }
 
-.studio-avatar-initial {
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-}
-
 .app-theme-control {
   display: inline-flex;
   align-items: center;
@@ -312,6 +306,7 @@
   max-height: calc(100vh - 96px);
   overflow-y: auto;
 }
+}
 
 /* The animated theme reveal: disable the default cross-fade and double
    transitions while the geometric clip-path is running. */
@@ -338,6 +333,7 @@ html[data-theme-switching="true"]
   transition: none !important;
 }
 
+@layer components {
 @media (max-width: 1023px) {
   .studio-navigation-desktop {
     display: none;

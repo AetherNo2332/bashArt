@@ -112,7 +112,7 @@ V2 卡片的 16:9 区域先复用现有 `CanvasLibraryCard` 的中性画布预�
 - 业务分类通过顶栏下拉菜单组织
 - 页面正文使用 `PageFrame`，标题和说明位于内容区外层
 - 表格继续固定 44px 行距
-- `.dark` 全局 token 调整为 `#171717`、`#232323`、`#2b2b2b`、`#333333` 层级
+- `.dark` 全局 token 保持现行纯黑工作台层级：`--bc-bg #000000`、`--bc-surface #0a0a0a`、`--bc-raised #111113`、`--bc-sunken #18181b`（不改为 `#171717/#232323/#2b2b2b/#333333` 灰阶；如要调整需另行产品拍板）
 - 不新增 `[data-admin-root]` 主题系统
 - 后台权限、危险确认、保存状态和失败语义保持原合同
 
@@ -127,7 +127,7 @@ V2 卡片的 16:9 区域先复用现有 `CanvasLibraryCard` 的中性画布预�
 - `@radix-ui/react-popover`
 - `@radix-ui/react-switch`
 - `@radix-ui/react-tooltip`
-- `radix-ui`，当前 `Select`、`Avatar`、`Badge` 仍在消费
+- `radix-ui`，当前 `shared/ui/select.tsx`（`Select`）与 `shared/ui/avatar.tsx`（`Avatar`，由 `app/layout/top-nav-account.tsx` 消费）仍在消费；`Badge` 已随零生产引用清理删除
 - `motion`
 - `lucide-react`
 - Geist、Noto Sans SC、Noto Serif SC、JetBrains Mono 本地字体
@@ -136,7 +136,7 @@ V2 卡片的 16:9 区域先复用现有 `CanvasLibraryCard` 的中性画布预�
 
 - `@fontsource-variable/inter` 从首屏字体栈移除。只有在代码扫描确认无独立视觉用途后，才从依赖和 `styles.css` 一并删除
 - `prompt-suggestion`、`thinking-loader-clean`、`credit-star`、`comet-card`、`floating-dock` 先做生产引用扫描。只有生产引用为零且测试可迁移时才删除
-- `badge`、`card`、`avatar` 不能仅凭组件名称删除。它们当前由 Radix 原语或公共组件消费，必须按真实 import 图判断
+- `badge`、`card` 经生产引用扫描确认为 0 后删除（`badge.tsx` 曾消费 `radix-ui` 的 `Slot`）；`avatar` 由 `app/layout/top-nav-account.tsx` 的账户菜单真实消费（`Avatar` + `AvatarFallback`），保留
 - `legacy-visual.css` 归入 `@layer components`，不改变现有 token 语义
 - 不引入 Ant Design、React Aria、DiceBear、LobeHub Icons、第二套动画库或第二套主题系统
 
@@ -162,4 +162,4 @@ V2 卡片的 16:9 区域先复用现有 `CanvasLibraryCard` 的中性画布预�
 - 管理后台没有固定左侧栏和表格密度开关
 - 主题、语言、焦点、Escape、键盘导航和减少动态效果保持有效
 - 先执行 `bun run i18n:check`、`bun run typecheck`、`bun run test`、`bun run build`、`bun run guard` 和 `bun run size`
-- Bashart 项目按项目规则在 vm3 验证。其它项目不使用 vm3
+- P2 的浏览器页面可以用于视觉确认，但不能替代 capability、合同和失败语义测试。Bashart 项目按本项目自身规则验证，不能把其它仓库的 VM3 规则套到这里

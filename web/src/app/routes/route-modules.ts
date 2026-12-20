@@ -114,11 +114,6 @@ export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets
   const ports = createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts())
   return () => createElement(module.AssetsPage, { ports })
 })
-export const EagleSourcePage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {
-  const runtime = await import('../adapters/assets-runtime')
-  const ports = createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts())
-  return () => createElement(module.EagleSourcePage, { ports })
-})
 
 // tasks
 export const TasksPage = componentFrom('tasks', (module) => module.TasksPage)
@@ -307,7 +302,7 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   creation: [CreationHomePage, CreationSessionPage, WelcomePage],
   canvas: [CanvasPage, CanvasLibraryPage],
   drama: [DramaProjectsPage, DramaNewProjectPage, DramaProjectWorkspacePage, DramaEpisodeWorkspacePage],
-  assets: [AssetsPage, EagleSourcePage],
+  assets: [AssetsPage],
   tasks: [TasksPage],
   workbench: [ImageWorkbenchPage, VideoWorkbenchPage],
   skills: [SkillsPage, SkillIdePage, PluginsPage],

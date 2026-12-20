@@ -83,22 +83,6 @@ func TestValidateInterception(t *testing.T) {
 	}
 }
 
-func TestValidateLibTV(t *testing.T) {
-	p := newPolicy(t)
-	if err := p.ValidateLibTV(json.RawMessage(`{"enabled":false}`)); err != nil {
-		t.Fatalf("disabled switch rejected: %v", err)
-	}
-	for _, raw := range []string{
-		`{"enabled":true,"token":"plaintext"}`,
-		`{"enabled":"yes"}`,
-		`"on"`,
-	} {
-		if err := p.ValidateLibTV(json.RawMessage(raw)); !errors.Is(err, api.ErrInvalidValue) {
-			t.Fatalf("%q: want ErrInvalidValue, got %v", raw, err)
-		}
-	}
-}
-
 func TestValidateRuntimePolicy(t *testing.T) {
 	p := newPolicy(t)
 	valid := json.RawMessage(`{
@@ -129,13 +113,11 @@ func TestDefaultsPassTheirOwnValidator(t *testing.T) {
 		api.KeyFeatureAvailability:  p.DefaultFeatureAvailability(),
 		api.KeyDrawingEngine:        p.DefaultDrawingEngine(),
 		api.KeyResponseInterception: p.DefaultInterception(),
-		api.KeyLibTV:                p.DefaultLibTV(),
 	}
 	validators := map[string]func(json.RawMessage) error{
 		api.KeyFeatureAvailability:  p.ValidateFeatureAvailability,
 		api.KeyDrawingEngine:        p.ValidateDrawingEngine,
 		api.KeyResponseInterception: p.ValidateInterception,
-		api.KeyLibTV:                p.ValidateLibTV,
 	}
 	for key, raw := range defaults {
 		if err := validators[key](raw); err != nil {

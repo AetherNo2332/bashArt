@@ -121,10 +121,6 @@ const (
 	KeyDrawingEngine = "drawing_engine"
 	// KeyResponseInterception holds the response-text replacement rules.
 	KeyResponseInterception = "response_interception"
-	// KeyLibTV holds the LibTV import switch. The credential itself is not
-	// persisted here in this lane: it needs an encryption port that does not
-	// exist in the base yet.
-	KeyLibTV = "libtv"
 	// KeyRequireEmailOnRegister gates whether self-registration requires an email
 	// address on the account.
 	KeyRequireEmailOnRegister = "require_email_on_register"

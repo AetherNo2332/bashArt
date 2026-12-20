@@ -390,8 +390,6 @@ const messages = {
   'admin.config.ark-private-assets.description': 'ARK 私域分组、会话、审核与授权',
   'admin.config.response-interception.title': '模型响应拦截',
   'admin.config.response-interception.description': '响应拦截规则配置',
-  'admin.config.third-party.title': '第三方参数',
-  'admin.config.third-party.description': 'LibTV 导入开关与接入状态',
   'admin.config.system-update.title': '系统更新',
   'admin.config.system-update.description': '更新检查、开始更新与回滚',
   'admin.config.system-performance.title': '系统性能',
@@ -488,7 +486,6 @@ const messages = {
   'admin.field.videoWorkbenchEnabled': '视频工作台',
   'admin.field.ecommerceEnabled': '电商功能',
   'admin.field.ecommerceVideoEnabled': '电商视频',
-  'admin.field.libtvEnabled': 'LibTV 导入',
   'admin.field.slotCount': '调度槽位',
   'admin.field.residentEnabled': '驻留启用',
   'admin.field.canvasLimit': '画布上限',
@@ -588,8 +585,6 @@ const messages = {
   'admin.field.session.placeholder': '会话标识',
   'admin.field.rules.placeholder': '[{"contains":"匹配文本","replace":"替换文本"}]',
   'admin.field.runtimePolicy.placeholder': '{"resource":{},"storage":{},"task":{},"request":{}}',
-  'admin.field.libtvEndpoint.placeholder': '第三方接口地址',
-  'admin.field.libtvKey.placeholder': '第三方接入密钥',
 
   // ── 邮件：加密选项 / 测试邮件对话框 / 通知 ──────────────────────────────────
   'admin.mail.encryption.none': '不加密',

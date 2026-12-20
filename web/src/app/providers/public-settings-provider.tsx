@@ -52,7 +52,6 @@ function disabledFlags(): PublicFeatures {
     inspirationSourcesVisible: false,
     timelineTranscriptionEnabled: false,
     shortDramaEnabled: false,
-    shortplayEnabled: false,
     imageWorkbenchEnabled: false,
     videoWorkbenchEnabled: false,
     ecommerceEnabled: false,

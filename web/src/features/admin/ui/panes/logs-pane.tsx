@@ -186,7 +186,7 @@ export function LogsPane(props: { config: AdminConfig; data: AdminConfigData; po
                 return (
                   <tr
                     key={rowFallbackKey(row)}
-          className="h-11 cursor-pointer border-b border-line last:border-b-0 hover:bg-raised"
+                    className="h-11 cursor-pointer border-b border-line last:border-b-0 hover:bg-raised"
                     onClick={() => setSelectedId(rowId)}
                   >
                     {COLUMNS.map((column) => {

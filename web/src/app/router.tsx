@@ -4,7 +4,7 @@ import { NotFound, RouteError } from './pages/errors'
 import { ReferralRoute } from './routes/affiliate-route'
 import { SettingsRoute } from './routes/account-route'
 import { AdminRoute } from './routes/admin-route'
-import { AssetsRoute, EagleSourceRoute } from './routes/assets-route'
+import { AssetsRoute } from './routes/assets-route'
 import {
   ForgotPasswordRoute,
   LoginRoute,
@@ -53,7 +53,6 @@ export const router = createBrowserRouter([
       { path: 'canvas', element: <CanvasLibraryRoute />, handle: { feature: 'canvas' } },
       { path: 'canvas/:canvasId', element: <CanvasRoute />, handle: { feature: 'canvas' } },
       { path: 'assets', element: <AssetsRoute />, handle: { feature: 'assets' } },
-      { path: 'plugins/eagle', element: <EagleSourceRoute />, handle: { feature: 'assets' } },
       { path: 'tasks', element: <TasksRoute />, handle: { feature: 'tasks' } },
       {
         path: 'toolbox/image',

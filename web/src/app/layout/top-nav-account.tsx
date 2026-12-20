@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import type { IdentityProfile } from '@/capabilities/identity'
 import { useT } from '@/i18n/react'
+import { Avatar, AvatarFallback } from '@/shared/ui/avatar'
 import { Dropdown, DropdownItem, DropdownLabel, DropdownSeparator } from '@/shared/ui/dropdown'
 
 type AccountState = { status: 'loading' } | { status: 'guest' } | { status: 'user'; profile: IdentityProfile }
@@ -80,9 +81,11 @@ export function TopNavAccount() {
           aria-label={t('app.account.label')}
           title={displayName}
         >
-          <span className="studio-avatar-initial" aria-hidden="true">
-            {initial}
-          </span>
+          <Avatar className="border-0 bg-transparent" aria-hidden="true">
+            <AvatarFallback className="bg-transparent font-semibold text-current">
+              {initial}
+            </AvatarFallback>
+          </Avatar>
         </button>
       }
     >
