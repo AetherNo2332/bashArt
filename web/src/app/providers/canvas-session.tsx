@@ -83,10 +83,10 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           // 列表与编辑器复用同一个 transport 实例，nodeCount 与 fake 画布同源。
           library = createFakeCanvasLibraryPorts(transport, 'local-account')
         } else {
-          const { createCanvasHttpTransport } = await import('@/features/canvas')
-          transport = createCanvasHttpTransport({
-            baseUrl: import.meta.env.VITE_API_BASE ?? '/api',
-          })
+          const { createCanvasHttpLibraryPorts, createCanvasHttpTransport } = await import('@/features/canvas')
+          const baseUrl = import.meta.env.VITE_API_BASE ?? '/api'
+          transport = createCanvasHttpTransport({ baseUrl })
+          library = createCanvasHttpLibraryPorts({ baseUrl, accountScope: 'local-account' })
         }
         if (!alive) return
         setPorts({

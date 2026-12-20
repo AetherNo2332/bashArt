@@ -113,10 +113,10 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
   const baseUrl = deps.baseUrl ?? ''
 
   return {
-    async listModels() {
+    async listModels(signal) {
       return requestJson<AdminModelDTO[]>(
         joinUrl(baseUrl, '/admin/logical-models'),
-        { method: 'GET', credentials: 'include' },
+        { method: 'GET', credentials: 'include', signal },
         fetchImpl,
       )
     },

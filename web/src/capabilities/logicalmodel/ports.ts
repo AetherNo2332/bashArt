@@ -6,8 +6,8 @@ import type { AdminModelDTO, UserGroup } from './contracts'
  * 本轮接通只读：后台模型目录投影。模型目录归属、归档、revision 写路径不在此端口。
  */
 export interface LogicalModelAdminPort {
-  /** 列出后台可见的活跃模型投影。 */
-  listModels(): Promise<AdminModelDTO[]>
+  /** 列出后台可见的活跃模型投影；signal 用于透传取消。 */
+  listModels(signal?: AbortSignal): Promise<AdminModelDTO[]>
 }
 
 /** 用户分组读轴：后台读取全量分组目录（非管理员 403，由后端会话判定）。 */
