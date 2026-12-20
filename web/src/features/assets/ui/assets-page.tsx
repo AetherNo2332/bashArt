@@ -1,9 +1,10 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n/index'
 import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import { createUnavailableAssetsPorts } from '../api/unavailable-ports'
+import { collectTrashIds } from '../api/trash-ids'
 import { useArkCertify } from '../hooks/use-ark-certify'
 import { useAssetDrawer } from '../hooks/use-asset-drawer'
 import { useAssetLibrary } from '../hooks/use-asset-library'
@@ -17,6 +18,8 @@ import { AssetGrid } from './asset-grid'
 import { BatchUploadModal } from './batch-upload-modal'
 import { ArkCertifyModal } from './ark-certify-modal'
 import { FilterRail } from './filter-rail'
+import { LibraryPager } from './library-pager'
+import { SelectionBar } from './selection-bar'
 import { StorageUsage } from './storage-usage'
 import { Toolbar } from './toolbar'
 
@@ -26,19 +29,30 @@ interface ConfirmState {
   bodyKey: MessageKey
 }
 
+function messageOf(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason)
+}
+
 export interface AssetsPageProps {
   /** 装配层注入的端口；缺省回退未接入占位，页面仍完整渲染筛选 / 工具条 / 空态 / 表单。 */
   ports?: AssetsPorts
 }
 
-/** 素材库页面：只做编排，取数 / 写操作经 hooks 与端口，视图不直接摸 IO。 */
+/**
+ * 素材库页面：只做编排，取数 / 写操作经 hooks 与端口，视图不直接摸 IO。
+ *
+ * 真实接通：活跃资源分页列表、回收站分页列表、文件夹分页列表、配额、移入回收站 / 还原 /
+ * 彻底删除 / 清空回收站（逐 ID 分类结果；部分失败可见，不伪造成功）。
+ * 未接后端动作（新建 / 编辑、字节上传、复制 / 下载 / 移动、导入导出、ARK、扩容、文件夹改删、
+ * 按文件夹筛选）由能力轴 / 缺口文案诚实禁用。
+ */
 export function AssetsPage(props: AssetsPageProps) {
   const t = useT()
-  const ports = props.ports ?? createUnavailableAssetsPorts()
+  const ports = useMemo(() => props.ports ?? createUnavailableAssetsPorts(), [props.ports])
 
   const library = useAssetLibrary(ports)
   const selection = useAssetSelection()
-  const drawer = useAssetDrawer(ports)
+  const drawer = useAssetDrawer()
   const batch = useBatchUpload(ports)
   const ark = useArkCertify(ports)
 
@@ -49,6 +63,7 @@ export function AssetsPage(props: AssetsPageProps) {
   const [arkOpen, setArkOpen] = useState(false)
   const [batchOpen, setBatchOpen] = useState(false)
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
 
   const openNew = useCallback(() => {
     setEditing(null)
@@ -60,52 +75,112 @@ export function AssetsPage(props: AssetsPageProps) {
     setFormOpen(true)
   }, [])
 
-  const moveToTrash = useCallback(
-    (asset: AssetItem) => {
-      void ports.deletion
-        .remove([asset.id])
-        .then(() => library.reload())
-        .catch(() => undefined)
+  const failAction = useCallback(
+    (reason: unknown) => {
+      setActionError(t('assets.error.actionFailed', { message: messageOf(reason) }))
     },
-    [ports, library],
+    [t],
   )
 
-  const restore = useCallback(
-    (asset: AssetItem) => {
+  const runTrash = useCallback(
+    (ids: string[]) => {
+      setActionError(null)
       void ports.deletion
-        .restore([asset.id])
-        .then(() => library.reload())
-        .catch(() => undefined)
+        .trash(ids)
+        .then((result) => {
+          const skipped = result.failed.length + result.referenced.length + result.notFound.length
+          const done = ids.filter((id) => result.trashed.includes(id))
+          if (done.length > 0) selection.removeMany(done)
+          if (skipped > 0) setActionError(t('assets.error.partial', { count: skipped }))
+          library.reload()
+        })
+        .catch(failAction)
     },
-    [ports, library],
+    [ports, selection, library, t, failAction],
   )
+
+  const runRestore = useCallback(
+    (ids: string[]) => {
+      setActionError(null)
+      void ports.deletion
+        .restore(ids)
+        .then((result) => {
+          const skipped = result.failed.length + result.notFound.length
+          const done = ids.filter((id) => result.restored.includes(id))
+          if (done.length > 0) selection.removeMany(done)
+          if (skipped > 0) setActionError(t('assets.error.partial', { count: skipped }))
+          library.reload()
+        })
+        .catch(failAction)
+    },
+    [ports, selection, library, t, failAction],
+  )
+
+  const moveToTrash = useCallback((asset: AssetItem) => runTrash([asset.id]), [runTrash])
+  const restore = useCallback((asset: AssetItem) => runRestore([asset.id]), [runRestore])
+  const trashSelected = useCallback(() => {
+    if (selection.selected.length === 0) return
+    runTrash([...selection.selected])
+  }, [runTrash, selection.selected])
+  const restoreSelected = useCallback(() => {
+    if (selection.selected.length === 0) return
+    runRestore([...selection.selected])
+  }, [runRestore, selection.selected])
 
   const askPurge = useCallback((asset: AssetItem) => {
-    setConfirm({ ids: [asset.id], titleKey: 'assets.trash.confirmPurgeTitle', bodyKey: 'assets.trash.confirmPurgeBody' })
+    setConfirm({
+      ids: [asset.id],
+      titleKey: 'assets.trash.confirmPurgeTitle',
+      bodyKey: 'assets.trash.confirmPurgeBody',
+    })
   }, [])
 
+  const askPurgeSelected = useCallback(() => {
+    if (selection.selected.length === 0) return
+    setConfirm({
+      ids: [...selection.selected],
+      titleKey: 'assets.trash.confirmPurgeTitle',
+      bodyKey: 'assets.trash.confirmPurgeBody',
+    })
+  }, [selection.selected])
+
   const askClear = useCallback(() => {
-    const trashedIds = library.filtered.map((asset) => asset.id)
-    if (trashedIds.length === 0) return
-    setConfirm({ ids: trashedIds, titleKey: 'assets.trash.confirmClearTitle', bodyKey: 'assets.trash.confirmClearBody' })
-  }, [library.filtered])
+    setActionError(null)
+    // 回收站可能分页；先逐页收集全部 ID 再确认，避免只清掉当前页却宣称“清空”。
+    void collectTrashIds(ports)
+      .then((ids) => {
+        if (ids.length === 0) return
+        setConfirm({ ids, titleKey: 'assets.trash.confirmClearTitle', bodyKey: 'assets.trash.confirmClearBody' })
+      })
+      .catch(failAction)
+  }, [ports, failAction])
 
   const confirmPurge = useCallback(() => {
     if (confirm === null) return
+    const ids = confirm.ids
+    setConfirm(null)
+    setActionError(null)
     void ports.deletion
-      .purge(confirm.ids)
-      .then(() => {
-        selection.removeMany(confirm.ids)
+      .purge(ids)
+      .then((result) => {
+        const skipped = result.failed.length + result.referenced.length + result.notFound.length
+        const done = ids.filter((id) => result.deleted.includes(id))
+        if (done.length > 0) selection.removeMany(done)
+        if (skipped > 0) setActionError(t('assets.error.partial', { count: skipped }))
         library.reload()
       })
-      .catch(() => undefined)
-    setConfirm(null)
-  }, [confirm, ports, selection, library])
+      .catch(failAction)
+  }, [confirm, ports, selection, library, t, failAction])
 
   const copyAsset = useCallback((_asset: AssetItem) => undefined, [])
   const downloadAsset = useCallback((_asset: AssetItem) => undefined, [])
   const moveToCategory = useCallback((_asset: AssetItem) => undefined, [])
-  const noop = useCallback(() => undefined, [])
+
+  const hasFilter =
+    library.filter.keyword.trim() !== '' ||
+    library.filter.kind !== null ||
+    library.filter.category !== null ||
+    library.filter.folderId !== null
 
   return (
     <div className="flex h-full flex-col gap-3 p-4">
@@ -121,17 +196,35 @@ export function AssetsPage(props: AssetsPageProps) {
         onKeyword={(keyword) => library.setFilter({ keyword })}
         density={density}
         onDensity={setDensity}
+        sort={library.filter.sort}
+        onSort={(sort) => library.setFilter({ sort })}
         batchSelect={batchSelect}
         onToggleBatchSelect={setBatchSelect}
         available={ports.available}
-        selectionCount={selection.selected.length}
+        capabilities={ports.capabilities}
+        arkEnabled={ark.enabled}
         onNew={openNew}
         onBatchUpload={() => setBatchOpen(true)}
         onArk={() => setArkOpen(true)}
-        onExportAll={noop}
-        onExportSelected={noop}
-        onImportZip={noop}
-        onUploadModel3d={noop}
+      />
+
+      {actionError !== null ? (
+        <div
+          role="alert"
+          className="rounded-md border border-danger-soft bg-surface px-3 py-2 text-label text-danger"
+        >
+          {actionError}
+        </div>
+      ) : null}
+
+      <SelectionBar
+        count={selection.selected.length}
+        trashed={library.filter.trashed}
+        available={ports.available && ports.capabilities.lifecycle}
+        onTrash={trashSelected}
+        onRestore={restoreSelected}
+        onPurge={askPurgeSelected}
+        onClear={selection.clear}
       />
 
       <div className="flex min-h-0 flex-1 gap-3">
@@ -148,42 +241,55 @@ export function AssetsPage(props: AssetsPageProps) {
           onToggleTrashed={() => library.setFilter({ trashed: !library.filter.trashed })}
           onClearAll={askClear}
           available={ports.available}
+          capabilities={ports.capabilities}
         />
-        {library.error !== null && library.filtered.length === 0 ? (
-          <div
-            role="alert"
-            className="flex flex-1 flex-col items-center justify-center gap-3 rounded-md border border-line bg-surface p-8 text-center"
-          >
-            <p className="text-body text-danger">{t('assets.error.loadFailed')}</p>
-            <Button variant="outline" onClick={() => library.reload()}>
-              {t('assets.common.retry')}
-            </Button>
-          </div>
-        ) : (
-          <AssetGrid
-            items={library.filtered}
-            selection={selection}
-            density={density}
-            trashed={library.filter.trashed}
-            hasKeyword={library.filter.keyword.trim() !== ''}
-            available={ports.available}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+          {library.error !== null && library.filtered.length === 0 ? (
+            <div
+              role="alert"
+              className="flex flex-1 flex-col items-center justify-center gap-3 rounded-md border border-line bg-surface p-8 text-center"
+            >
+              <p className="text-body text-danger">{t('assets.error.loadFailed')}</p>
+              <Button variant="outline" onClick={() => library.reload()}>
+                {t('assets.common.retry')}
+              </Button>
+            </div>
+          ) : (
+            <AssetGrid
+              items={library.filtered}
+              selection={selection}
+              density={density}
+              trashed={library.filter.trashed}
+              hasFilter={hasFilter}
+              available={ports.available}
+              capabilities={ports.capabilities}
+              multiSelect={batchSelect}
+              loading={library.loading}
+              onEdit={openEdit}
+              onCopy={copyAsset}
+              onDownload={downloadAsset}
+              onMoveToCategory={moveToCategory}
+              onMoveToTrash={moveToTrash}
+              onRestore={restore}
+              onPurge={askPurge}
+              onOpen={drawer.open}
+            />
+          )}
+          <LibraryPager
+            page={library.filter.page}
+            pageSize={library.filter.pageSize}
+            total={library.total}
             loading={library.loading}
-            onEdit={openEdit}
-            onCopy={copyAsset}
-            onDownload={downloadAsset}
-            onMoveToCategory={moveToCategory}
-            onMoveToTrash={moveToTrash}
-            onRestore={restore}
-            onPurge={askPurge}
-            onOpen={(asset) => drawer.open(asset.id)}
+            onPage={(page) => library.setFilter({ page })}
           />
-        )}
+        </div>
       </div>
 
       <AssetDrawer
         asset={drawer.asset}
         loading={drawer.loading}
         available={ports.available}
+        fileOpsAvailable={ports.capabilities.fileOps}
         onClose={drawer.close}
         onCopy={copyAsset}
         onDownload={downloadAsset}
@@ -193,6 +299,7 @@ export function AssetsPage(props: AssetsPageProps) {
         open={formOpen}
         editing={editing}
         available={ports.available}
+        editable={ports.capabilities.edit}
         categories={library.categories}
         onSubmit={() => {
           setFormOpen(false)

@@ -15,6 +15,8 @@ export interface AssetFormModalProps {
   open: boolean
   editing: AssetItem | null
   available: boolean
+  /** 后端是否已有资源元数据写端点；当前 false → 保存恒 disabled 并显示缺口。 */
+  editable: boolean
   categories: string[]
   onSubmit: (draft: AssetFormDraft) => void
   onCancel: () => void
@@ -23,7 +25,7 @@ export interface AssetFormModalProps {
 /** 新建 / 编辑素材表单：类型、分类、标题、封面、标签、方舟 ID、来源、备注、正文 / 上传区 + 预览壳。 */
 export function AssetFormModal(props: AssetFormModalProps) {
   const t = useT()
-  const { open, editing, available, categories, onSubmit, onCancel } = props
+  const { open, editing, available, editable, categories, onSubmit, onCancel } = props
 
   const [kind, setKind] = useState<AssetKind>('image')
   const [category, setCategory] = useState('')
@@ -58,7 +60,7 @@ export function AssetFormModal(props: AssetFormModalProps) {
   }, [open, editing])
 
   const arkInvalid = arkAssetId.trim() !== '' && !validateArkAssetId(arkAssetId)
-  const canSubmit = available && name.trim() !== '' && !arkInvalid
+  const canSubmit = available && editable && name.trim() !== '' && !arkInvalid
 
   const submit = () => {
     if (!canSubmit) return
@@ -149,7 +151,9 @@ export function AssetFormModal(props: AssetFormModalProps) {
                   <div className="h-full w-0 bg-accent" />
                 </div>
               </div>
-              {!available ? <p className="text-caption text-muted">{t('assets.form.gap')}</p> : null}
+              {!available || !editable ? (
+                <p className="text-caption text-muted">{t('assets.form.gap')}</p>
+              ) : null}
             </div>
           </div>
 

@@ -7,7 +7,8 @@ import type { QuotaStatus } from '../model/types'
 
 /**
  * 存储用量条：role=progressbar，aria-valuemin/max/now/text 齐备。
- * 配额未知 / 超限 / 宽限期已过三种语义分别呈现；扩容入口在端口未接入时 disabled。
+ * 配额未知 / 超限 / 宽限期已过三种语义分别呈现；扩容需要购买或管理员授予，后端无自助
+ * 扩容动作、装配层也未注入购买 URL，因此入口始终 disabled 并带缺口说明，不做假响应。
  * 配额未知且仍在读取 / 统计中时不渲染 0% 进度条（避免 aria-valuenow=0 误导），
  * 改为统计中文案；非加载态的未知配额维持 unknown 呈现。
  */
@@ -51,7 +52,7 @@ export function StorageUsage({ quota, loading = false }: { quota: QuotaStatus; l
       )}
       <span className="shrink-0 text-caption text-muted">{label}</span>
       {statusText ? <Tag tone={tone}>{statusText}</Tag> : null}
-      <Button variant="ghost" size="sm" disabled={!quota.known}>
+      <Button variant="ghost" size="sm" disabled title={t('assets.storage.expandGap')}>
         {t('assets.storage.expand')}
       </Button>
     </div>

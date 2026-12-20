@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import type { AssetItem, AssetKind } from './types'
+import type { AssetFilter, AssetItem, AssetKind } from './types'
+import { emptyFilter } from './types'
 import { categoriesOf, filterAssets, foldersWithCount, matchesFilter } from './filters'
+
+function filter(patch: Partial<AssetFilter> = {}): AssetFilter {
+  return { ...emptyFilter(), ...patch }
+}
 
 function asset(overrides: Partial<AssetItem>): AssetItem {
   return {
@@ -25,6 +30,9 @@ function asset(overrides: Partial<AssetItem>): AssetItem {
     },
     createdAt: overrides.createdAt ?? 0,
     updatedAt: overrides.updatedAt ?? 0,
+    trashedAt: overrides.trashedAt ?? null,
+    deletionPending: overrides.deletionPending ?? false,
+    deletionError: overrides.deletionError ?? '',
   }
 }
 
@@ -35,20 +43,20 @@ const assets = [a, b, c]
 
 describe('筛选匹配', () => {
   test('按类型 / 分类 / 文件夹过滤', () => {
-    expect(filterAssets(assets, { kind: 'image', category: null, folderId: null, keyword: '', trashed: false })).toEqual([a])
-    expect(filterAssets(assets, { kind: null, category: 'scene', folderId: null, keyword: '', trashed: false })).toEqual([b])
-    expect(filterAssets(assets, { kind: null, category: null, folderId: 'f2', keyword: '', trashed: true })).toEqual([c])
+    expect(filterAssets(assets, filter({ kind: 'image' }))).toEqual([a])
+    expect(filterAssets(assets, filter({ category: 'scene' }))).toEqual([b])
+    expect(filterAssets(assets, filter({ folderId: 'f2', trashed: true }))).toEqual([c])
   })
 
   test('关键词命中标题 / 标签 / 备注，大小写不敏感', () => {
-    expect(matchesFilter(a, { kind: null, category: null, folderId: null, keyword: 'sun', trashed: false })).toBe(true)
-    expect(matchesFilter(a, { kind: null, category: null, folderId: null, keyword: 'warm', trashed: false })).toBe(true)
-    expect(matchesFilter(b, { kind: null, category: null, folderId: null, keyword: 'warm', trashed: false })).toBe(false)
+    expect(matchesFilter(a, filter({ keyword: 'sun' }))).toBe(true)
+    expect(matchesFilter(a, filter({ keyword: 'warm' }))).toBe(true)
+    expect(matchesFilter(b, filter({ keyword: 'warm' }))).toBe(false)
   })
 
   test('回收站口径：trashed 开关只命中对应状态', () => {
-    expect(filterAssets(assets, { kind: null, category: null, folderId: null, keyword: '', trashed: true })).toEqual([c])
-    expect(filterAssets(assets, { kind: null, category: null, folderId: null, keyword: '', trashed: false })).toEqual([a, b])
+    expect(filterAssets(assets, filter({ trashed: true }))).toEqual([c])
+    expect(filterAssets(assets, filter({ trashed: false }))).toEqual([a, b])
   })
 })
 
@@ -57,14 +65,17 @@ describe('派生清单', () => {
     expect(categoriesOf(assets)).toEqual(['portrait', 'scene', 'voice'])
   })
 
-  test('文件夹计数按素材汇总，缺失记 0', () => {
+  test('文件夹计数按素材汇总；目录读模型无计数且无素材归属时保持 null，不伪造 0', () => {
     const folders = foldersWithCount(assets, [
-      { id: 'f1', name: 'Folder 1', parentId: null, count: 0 },
-      { id: 'f2', name: 'Folder 2', parentId: null, count: 0 },
-      { id: 'f3', name: 'Empty', parentId: null, count: 0 },
+      { id: 'f1', name: 'Folder 1', parentId: null, count: null },
+      { id: 'f2', name: 'Folder 2', parentId: null, count: null },
+      { id: 'f3', name: 'Empty', parentId: null, count: null },
+      { id: 'f4', name: 'Model says 3', parentId: null, count: 3 },
     ])
     expect(folders.find((folder) => folder.id === 'f1')?.count).toBe(2)
     expect(folders.find((folder) => folder.id === 'f2')?.count).toBe(1)
-    expect(folders.find((folder) => folder.id === 'f3')?.count).toBe(0)
+    expect(folders.find((folder) => folder.id === 'f3')?.count).toBeNull()
+    // 没有素材证据时保留目录读模型给出的真实计数。
+    expect(folders.find((folder) => folder.id === 'f4')?.count).toBe(3)
   })
 })
