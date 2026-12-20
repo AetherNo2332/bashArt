@@ -1,8 +1,9 @@
 /**
- * logicalmodel 能力包后台 HTTP 适配器（模型投影读轴 + 分组读轴）。
+ * logicalmodel 能力包 HTTP 适配器（公共目录读轴 + 后台模型投影读轴 + 分组读轴）。
  *
  * 职责边界：
- * - 调后端 `/admin/logical-models`、`/admin/user-groups` 端点做 wire DTO ↔ 端口类型翻译；
+ * - 调后端公共 `/api/models`、`/api/models/{code}` 与后台 `/admin/logical-models`、
+ *   `/admin/user-groups` 端点做 wire DTO ↔ 端口类型翻译；
  * - 不判权限、不改目录归属、不复制 revision / 分组系数规则；
  * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
  * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
@@ -13,11 +14,17 @@ import type {
   AdminModelDTO,
   LogicalModelError,
   LogicalModelErrorCode,
+  LogicalModelDTO,
+  LogicalModelDetailDTO,
   UserGroup,
   UserGroupWire,
   UserGroupWriteInput,
 } from './contracts'
-import type { GroupDirectoryAdminPort, LogicalModelAdminPort } from './ports'
+import type {
+  GroupDirectoryAdminPort,
+  LogicalModelAdminPort,
+  LogicalModelCatalogPort,
+} from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
 export interface LogicalModelAdapterDeps {
@@ -25,8 +32,11 @@ export interface LogicalModelAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合模型投影读轴与分组目录轴；app 可按需取其中任一轴注入。 */
-export interface LogicalModelAdapter extends LogicalModelAdminPort, GroupDirectoryAdminPort {}
+/** 适配器聚合公共目录读轴、后台模型投影读轴与分组目录轴；app 可按需取其中任一轴注入。 */
+export interface LogicalModelAdapter
+  extends LogicalModelAdminPort,
+    LogicalModelCatalogPort,
+    GroupDirectoryAdminPort {}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): LogicalModelError {
@@ -93,6 +103,17 @@ function normalize(err: unknown): LogicalModelError {
   return { kind: 'network', status: 0, code: '', message }
 }
 
+/**
+ * 公共目录 URL：后端公共路由自身已挂 `/api/models`，而装配层 baseUrl 默认为 `/api`
+ * （部署层把 `/api/*` 根路径映射到后端；后台轴靠它拼出 `/api/admin/*`）。
+ * 对公共轴若直接拼会得到不存在的 `/api/api/models`，故 base 以 `/api` 结尾时去掉该前缀再拼。
+ */
+function catalogUrl(baseUrl: string, path: string): string {
+  const base = baseUrl.replace(/\/$/, '')
+  if (base.endsWith('/api')) return `${base.slice(0, -4)}${path}`
+  return joinUrl(baseUrl, path)
+}
+
 /** 写表单 → wire snake_case 载荷；时间戳由后端加盖，前端不下发。 */
 function toWire(input: UserGroupWriteInput): UserGroupWire {
   return {
@@ -143,6 +164,38 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
         { method: 'GET', credentials: 'include', signal },
         fetchImpl,
       )
+    },
+    async listCatalog(signal) {
+      try {
+        const models = await requestJson<LogicalModelDTO[] | null>(
+          catalogUrl(baseUrl, '/api/models'),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return models ?? []
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async getCatalogModel(code, signal) {
+      const normalized = code.trim()
+      if (normalized === '') {
+        throw {
+          kind: 'invalid',
+          status: 0,
+          code: '',
+          message: 'model code is required',
+        } satisfies LogicalModelError
+      }
+      try {
+        return await requestJson<LogicalModelDetailDTO>(
+          catalogUrl(baseUrl, `/api/models/${encodeURIComponent(normalized)}`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
     },
     async listGroups(signal) {
       try {
