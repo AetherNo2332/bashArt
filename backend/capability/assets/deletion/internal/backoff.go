@@ -50,7 +50,9 @@ func StoreError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, api.ErrStoreUnavailable) || errors.Is(err, api.ErrNotFound) {
+	if errors.Is(err, api.ErrStoreUnavailable) || errors.Is(err, api.ErrNotFound) ||
+		errors.Is(err, api.ErrInvalidInput) || errors.Is(err, api.ErrDeletionPending) ||
+		errors.Is(err, api.ErrReferenced) {
 		return err
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)

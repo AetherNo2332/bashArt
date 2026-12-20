@@ -17,6 +17,10 @@ type fakeStore struct {
 	reps      map[string][]api.AssetRepresentation
 	folders   map[string]api.AssetFolder
 	insertErr error
+
+	folderFilter *api.AssetFolderFilter
+	folderPage   api.AssetFolderPage
+	folderErr    error
 }
 
 func (f *fakeStore) InsertAsset(_ context.Context, a api.Asset) error {
@@ -67,6 +71,16 @@ func (f *fakeStore) AssetFolder(_ context.Context, folderID string) (api.AssetFo
 		return api.AssetFolder{}, api.ErrNotFound
 	}
 	return folder, nil
+}
+
+func (f *fakeStore) ListAssetFolders(_ context.Context, filter api.AssetFolderFilter) (api.AssetFolderPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.folderFilter = &filter
+	if f.folderErr != nil {
+		return api.AssetFolderPage{}, f.folderErr
+	}
+	return f.folderPage, nil
 }
 
 func newCatalog(t *testing.T, store *fakeStore, now time.Time) *T {
@@ -208,5 +222,56 @@ func TestCreate_WrapsStoreFailure(t *testing.T) {
 	inner := newCatalog(t, store, time.Now())
 	if _, err := inner.Create(context.Background(), "u1", "", "n", "image"); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("want ErrStoreUnavailable, got %v", err)
+	}
+}
+
+// ListFolders always binds the owner passed to the facade (a caller-supplied
+// filter owner cannot widen the scope), validates owner/filter conflicts and
+// maps persistence errors without losing the classified input error.
+func TestListFolders_OwnerScopedAndValidates(t *testing.T) {
+	store := &fakeStore{folderPage: api.AssetFolderPage{
+		Items:    []api.AssetFolder{{ID: "f2", OwnerUserID: "u1", Name: "Shots"}},
+		Total:    2,
+		Page:     2,
+		PageSize: 1,
+	}}
+	inner := newCatalog(t, store, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	ctx := context.Background()
+
+	page, err := inner.ListFolders(ctx, " u1 ", api.AssetFolderFilter{
+		OwnerUserID: "someone-else",
+		ParentID:    "f1",
+		Keyword:     "Shot",
+		Sort:        api.SortNameAsc,
+		Page:        2,
+		PageSize:    1,
+	})
+	if err != nil {
+		t.Fatalf("list folders: %v", err)
+	}
+	if page.Total != 2 || len(page.Items) != 1 || page.Items[0].ID != "f2" {
+		t.Fatalf("page = %+v", page)
+	}
+	if store.folderFilter == nil {
+		t.Fatal("folder port was not called")
+	}
+	if store.folderFilter.OwnerUserID != "u1" || store.folderFilter.ParentID != "f1" ||
+		store.folderFilter.Keyword != "Shot" || store.folderFilter.Sort != api.SortNameAsc {
+		t.Fatalf("forwarded filter = %+v", store.folderFilter)
+	}
+
+	if _, err := inner.ListFolders(ctx, "  ", api.AssetFolderFilter{}); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("empty owner err=%v, want ErrInvalidInput", err)
+	}
+	if _, err := inner.ListFolders(ctx, "u1", api.AssetFolderFilter{ParentID: "f1", RootOnly: true}); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("parent_id+root err=%v, want ErrInvalidInput", err)
+	}
+	store.folderErr = api.ErrInvalidInput
+	if _, err := inner.ListFolders(ctx, "u1", api.AssetFolderFilter{Sort: "nope"}); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("invalid sort from store err=%v, want ErrInvalidInput (not swallowed as unavailable)", err)
+	}
+	store.folderErr = errors.New("db down")
+	if _, err := inner.ListFolders(ctx, "u1", api.AssetFolderFilter{}); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("store failure err=%v, want ErrStoreUnavailable", err)
 	}
 }

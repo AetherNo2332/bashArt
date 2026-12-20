@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/assets/api"
@@ -28,6 +29,7 @@ type versions interface {
 // folders is the narrow folder row port.
 type folders interface {
 	AssetFolder(ctx context.Context, folderID string) (api.AssetFolder, error)
+	ListAssetFolders(ctx context.Context, filter api.AssetFolderFilter) (api.AssetFolderPage, error)
 }
 
 // Deps is the subpackage's complete dependency statement.
@@ -158,4 +160,23 @@ func (t *T) Pin(ctx context.Context, ownerUserID, assetID string, version int32)
 	}
 	pinned.Representations = representations
 	return pinned, nil
+}
+
+// ListFolders returns one owner-scoped page of catalog folders. The owner is
+// always bound by the capability (never taken from the page/filter payload);
+// the filter's sort, parent and root constraints stay in the store query.
+func (t *T) ListFolders(ctx context.Context, ownerUserID string, filter api.AssetFolderFilter) (api.AssetFolderPage, error) {
+	owner := strings.TrimSpace(ownerUserID)
+	if owner == "" {
+		return api.AssetFolderPage{}, fmt.Errorf("%w: owner_user_id is required", api.ErrInvalidInput)
+	}
+	filter.OwnerUserID = owner
+	if strings.TrimSpace(filter.ParentID) != "" && filter.RootOnly {
+		return api.AssetFolderPage{}, fmt.Errorf("%w: parent_id and root=true cannot be combined", api.ErrInvalidInput)
+	}
+	page, err := t.folders.ListAssetFolders(ctx, filter)
+	if err != nil {
+		return api.AssetFolderPage{}, internal.StoreError(err)
+	}
+	return page, nil
 }

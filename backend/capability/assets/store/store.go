@@ -120,11 +120,20 @@ func (s *S) ResourceByID(ctx context.Context, resourceID string) (api.Resource, 
 	return s.oneResource(ctx, adminResourceByIDSQL, resourceID)
 }
 
-// ListResourcesAdmin applies the admin filter and returns one page ordered by
-// created_at DESC, id DESC. An empty result is a non-nil empty slice.
+// ListResourcesAdmin applies the resource filter and returns one ordered page.
+// The default order is created_at DESC, id DESC. State selects active/trashed
+// rows, Scopes requires every opaque ownership scope, and Sort is restricted to
+// the portable whitelist. An empty result is a non-nil empty slice.
 func (s *S) ListResourcesAdmin(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
+	order, err := resourceOrderSQL(filter.Sort)
+	if err != nil {
+		return api.AdminResourcePage{}, err
+	}
 	page, pageSize := normalizeAdminPage(filter.Page, filter.PageSize)
-	where, args := adminResourceWhere(filter)
+	where, args, err := adminResourceWhere(filter)
+	if err != nil {
+		return api.AdminResourcePage{}, err
+	}
 
 	countRows, err := s.rows(ctx, adminResourceCountSQL+where, args...)
 	if err != nil {
@@ -146,7 +155,7 @@ func (s *S) ListResourcesAdmin(ctx context.Context, filter api.AdminResourceFilt
 	listArgs := make([]any, 0, len(args)+2)
 	listArgs = append(listArgs, args...)
 	listArgs = append(listArgs, pageSize, (page-1)*pageSize)
-	rows, err := s.rows(ctx, adminResourceListSQL+where+" "+adminResourceOrderSQL, listArgs...)
+	rows, err := s.rows(ctx, adminResourceListSQL+where+" "+order, listArgs...)
 	if err != nil {
 		return api.AdminResourcePage{}, err
 	}
@@ -163,6 +172,81 @@ func (s *S) ListResourcesAdmin(ctx context.Context, filter api.AdminResourceFilt
 		return api.AdminResourcePage{}, err
 	}
 	return api.AdminResourcePage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// resourceOrderSQL maps a sort token to its portable ORDER BY clause. The
+// whitelist is closed: an unknown sort is ErrInvalidInput, never interpolated.
+func resourceOrderSQL(sort string) (string, error) {
+	switch sort {
+	case "", api.SortCreatedAtDesc:
+		return resourceOrderCreatedDescSQL, nil
+	case api.SortCreatedAtAsc:
+		return resourceOrderCreatedAscSQL, nil
+	case api.SortStoredBytesDesc:
+		return resourceOrderBytesDescSQL, nil
+	case api.SortStoredBytesAsc:
+		return resourceOrderBytesAscSQL, nil
+	default:
+		return "", fmt.Errorf("%w: unknown resource sort %q", api.ErrInvalidInput, sort)
+	}
+}
+
+// assetFolderOrderSQL maps a folder sort token to its portable ORDER BY clause.
+func assetFolderOrderSQL(sort string) (string, error) {
+	switch sort {
+	case "", api.SortCreatedAtDesc:
+		return assetFolderOrderCreatedDescSQL, nil
+	case api.SortCreatedAtAsc:
+		return assetFolderOrderCreatedAscSQL, nil
+	case api.SortNameAsc:
+		return assetFolderOrderNameAscSQL, nil
+	case api.SortNameDesc:
+		return assetFolderOrderNameDescSQL, nil
+	default:
+		return "", fmt.Errorf("%w: unknown folder sort %q", api.ErrInvalidInput, sort)
+	}
+}
+
+// validateScope validates the opaque scope token shape. assets never interprets
+// what a "project" or "canvas" is; it only keeps the ledger key unambiguous.
+func validateScope(scope api.ResourceScope) (api.ResourceScope, error) {
+	scope.Type = strings.TrimSpace(scope.Type)
+	scope.ID = strings.TrimSpace(scope.ID)
+	if scope.Type == "" || scope.ID == "" {
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_type and scope_id are required", api.ErrInvalidInput)
+	}
+	if len(scope.Type) > 32 {
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_type is longer than 32 bytes", api.ErrInvalidInput)
+	}
+	for i := 0; i < len(scope.Type); i++ {
+		c := scope.Type[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_type must match [a-z0-9_-]{1,32}", api.ErrInvalidInput)
+	}
+	if len(scope.ID) > 128 {
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_id is longer than 128 bytes", api.ErrInvalidInput)
+	}
+	for i := 0; i < len(scope.ID); i++ {
+		c := scope.ID[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_id must match [A-Za-z0-9._-]{1,128}", api.ErrInvalidInput)
+	}
+	return scope, nil
+}
+
+// scopeKindFor returns the reserved ledger kind of one scope binding.
+func scopeKindFor(scope api.ResourceScope) string {
+	return "scope:" + scope.Type + ":" + scope.ID
+}
+
+// scopeRefIDFor returns the reserved ledger ref_id of one (scope, resource)
+// binding; the resource id in the key lets one scope own many resources.
+func scopeRefIDFor(scope api.ResourceScope, resourceID string) string {
+	return scopeKindFor(scope) + ":" + resourceID
 }
 
 // AdminStorageStats aggregates the resources totals, the per-kind and
@@ -277,8 +361,10 @@ func normalizeAdminPage(page, pageSize int) (int, int) {
 }
 
 // adminResourceWhere assembles the optional filter clause. Empty fields match
-// everything; keyword matches the resource id or object key as a substring.
-func adminResourceWhere(filter api.AdminResourceFilter) (string, []any) {
+// everything; keyword matches the resource id or object key as a substring;
+// each scope requires a matching ownership binding row in the capability's
+// reference ledger (kind = "scope:<type>:<id>").
+func adminResourceWhere(filter api.AdminResourceFilter) (string, []any, error) {
 	var clauses []string
 	var args []any
 	if filter.UserID != "" {
@@ -293,15 +379,33 @@ func adminResourceWhere(filter api.AdminResourceFilter) (string, []any) {
 		clauses = append(clauses, "storage_location = ?")
 		args = append(args, filter.Location)
 	}
+	switch filter.State {
+	case "":
+	case api.ResourceStateActive:
+		clauses = append(clauses, "delete_sealed_at = ''")
+	case api.ResourceStateTrashed:
+		clauses = append(clauses, "delete_sealed_at <> ''")
+	default:
+		return "", nil, fmt.Errorf("%w: unknown resource state %q", api.ErrInvalidInput, filter.State)
+	}
+	for _, raw := range filter.Scopes {
+		scope, err := validateScope(raw)
+		if err != nil {
+			return "", nil, err
+		}
+		clauses = append(clauses, `EXISTS (SELECT 1 FROM asset_references ar
+	WHERE ar.resource_id = resources.id AND ar.owner_user_id = resources.user_id AND ar.kind = ?)`)
+		args = append(args, scopeKindFor(scope))
+	}
 	if filter.Keyword != "" {
 		clauses = append(clauses, "(id LIKE ? ESCAPE '\\' OR object_key LIKE ? ESCAPE '\\')")
 		like := "%" + sqldb.EscapeLike(filter.Keyword) + "%"
 		args = append(args, like, like)
 	}
 	if len(clauses) == 0 {
-		return "", args
+		return "", args, nil
 	}
-	return " WHERE " + strings.Join(clauses, " AND "), args
+	return " WHERE " + strings.Join(clauses, " AND "), args, nil
 }
 
 func (s *S) oneResource(ctx context.Context, statement string, args ...any) (api.Resource, error) {
@@ -370,6 +474,11 @@ func (s *S) DeleteResourceRowThen(ctx context.Context, resourceID string, then f
 			// delete: it owns the reclaim, so this transaction must not subtract
 			// the bytes a second time.
 			return nil
+		}
+		// Scope bindings are ownership index rows, not content references; they
+		// go with the resource row once it is actually deleted.
+		if _, err := s.txExec(ctx, tx, deleteScopeReferencesForResourceSQL, resourceID); err != nil {
+			return err
 		}
 		ts := query.Timestamp(s.now())
 		if _, err := s.txExec(ctx, tx, reclaimUsageSQL, stored, stored, ts, userID); err != nil {
@@ -694,6 +803,231 @@ func (s *S) SealResourceForDelete(ctx context.Context, userID, resourceID string
 		return false, false, err
 	}
 	return sealed, referenced, nil
+}
+
+// RestoreResource clears the trash seal of one owned resource. It locks the
+// row, refuses while a failed/pending deletion job still owns it (the physical
+// delete retry must finish first), and refuses a missing/foreign row as
+// ErrNotFound. Clearing an already active row is an idempotent no-op.
+func (s *S) RestoreResource(ctx context.Context, ownerUserID, resourceID string) error {
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		stmt := selectDeleteSealSQL + sqldb.LockRow(selectDeleteSealSQL, sqldb.DialectOf(txn))
+		rows, err := s.txRows(ctx, txn, stmt, resourceID)
+		if err != nil {
+			return err
+		}
+		if !rows.Next() {
+			scanErr := rows.Err()
+			_ = rows.Close()
+			if scanErr != nil {
+				return scanErr
+			}
+			return api.ErrNotFound
+		}
+		var owner, sealedAt string
+		if err := rows.Scan(&owner, &sealedAt); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if owner != ownerUserID {
+			return api.ErrNotFound
+		}
+		jobRows, err := s.txRows(ctx, txn, deletionJobPendingSQL, resourceID)
+		if err != nil {
+			return err
+		}
+		var pending int
+		if jobRows.Next() {
+			if err := jobRows.Scan(&pending); err != nil {
+				_ = jobRows.Close()
+				return err
+			}
+		}
+		if err := jobRows.Err(); err != nil {
+			_ = jobRows.Close()
+			return err
+		}
+		if err := jobRows.Close(); err != nil {
+			return err
+		}
+		if pending > 0 {
+			return api.ErrDeletionPending
+		}
+		if strings.TrimSpace(sealedAt) == "" {
+			return nil
+		}
+		_, err = s.txExec(ctx, txn, unsealResourceSQL, query.Timestamp(s.now()), resourceID, ownerUserID)
+		return err
+	})
+}
+
+// BindResourceScope records one opaque ownership scope binding of an owned,
+// active resource. It locks the resource row, refuses a sealed (trashed or
+// deleting) resource, and is idempotent on the ledger key.
+func (s *S) BindResourceScope(ctx context.Context, ownerUserID, resourceID, scopeType, scopeID string, now time.Time) error {
+	scope, err := validateScope(api.ResourceScope{Type: scopeType, ID: scopeID})
+	if err != nil {
+		return err
+	}
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		stmt := selectDeleteSealSQL + sqldb.LockRow(selectDeleteSealSQL, sqldb.DialectOf(txn))
+		rows, err := s.txRows(ctx, txn, stmt, resourceID)
+		if err != nil {
+			return err
+		}
+		if !rows.Next() {
+			scanErr := rows.Err()
+			_ = rows.Close()
+			if scanErr != nil {
+				return scanErr
+			}
+			return api.ErrNotFound
+		}
+		var owner, sealedAt string
+		if err := rows.Scan(&owner, &sealedAt); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if owner != ownerUserID {
+			return api.ErrNotFound
+		}
+		if strings.TrimSpace(sealedAt) != "" {
+			return fmt.Errorf("%w: resource %s is trashed or sealed for deletion", api.ErrReferenced, resourceID)
+		}
+		_, err = s.txExec(ctx, txn, insertScopeReferenceSQL,
+			scopeRefIDFor(scope, resourceID), ownerUserID, resourceID, scopeKindFor(scope), query.Timestamp(now))
+		return err
+	})
+}
+
+// UnbindResourceScope removes one scope binding of an owned resource. A
+// missing/foreign resource is ErrNotFound; a missing binding is a no-op.
+func (s *S) UnbindResourceScope(ctx context.Context, ownerUserID, resourceID, scopeType, scopeID string) error {
+	scope, err := validateScope(api.ResourceScope{Type: scopeType, ID: scopeID})
+	if err != nil {
+		return err
+	}
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		stmt := selectDeleteSealSQL + sqldb.LockRow(selectDeleteSealSQL, sqldb.DialectOf(txn))
+		rows, err := s.txRows(ctx, txn, stmt, resourceID)
+		if err != nil {
+			return err
+		}
+		if !rows.Next() {
+			scanErr := rows.Err()
+			_ = rows.Close()
+			if scanErr != nil {
+				return scanErr
+			}
+			return api.ErrNotFound
+		}
+		var owner, sealedAt string
+		if err := rows.Scan(&owner, &sealedAt); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if owner != ownerUserID {
+			return api.ErrNotFound
+		}
+		_, err = s.txExec(ctx, txn, deleteScopeReferenceSQL, ownerUserID, scopeRefIDFor(scope, resourceID), resourceID, scopeKindFor(scope))
+		return err
+	})
+}
+
+// ListAssetFolders returns one ordered owner-scoped page of catalog folders.
+// The WHERE clause only matches the owner's folders (direct children of
+// ParentID, or root folders when RootOnly), keyword matches name as substring,
+// and the sort whitelist is closed.
+func (s *S) ListAssetFolders(ctx context.Context, filter api.AssetFolderFilter) (api.AssetFolderPage, error) {
+	owner := strings.TrimSpace(filter.OwnerUserID)
+	if owner == "" {
+		return api.AssetFolderPage{}, fmt.Errorf("%w: owner_user_id is required", api.ErrInvalidInput)
+	}
+	order, err := assetFolderOrderSQL(filter.Sort)
+	if err != nil {
+		return api.AssetFolderPage{}, err
+	}
+	page, pageSize := normalizeAdminPage(filter.Page, filter.PageSize)
+	var clauses []string
+	var args []any
+	clauses = append(clauses, "owner_user_id = ?")
+	args = append(args, owner)
+	if strings.TrimSpace(filter.ParentID) != "" {
+		clauses = append(clauses, "parent_id = ?")
+		args = append(args, strings.TrimSpace(filter.ParentID))
+	} else if filter.RootOnly {
+		clauses = append(clauses, "parent_id = ''")
+	}
+	if strings.TrimSpace(filter.Keyword) != "" {
+		clauses = append(clauses, "name LIKE ? ESCAPE '\\'")
+		args = append(args, "%"+sqldb.EscapeLike(strings.TrimSpace(filter.Keyword))+"%")
+	}
+	where := " WHERE " + strings.Join(clauses, " AND ")
+
+	countRows, err := s.rows(ctx, assetFolderCountSQL+where, args...)
+	if err != nil {
+		return api.AssetFolderPage{}, err
+	}
+	var total int64
+	if countRows.Next() {
+		if err := countRows.Scan(&total); err != nil {
+			_ = countRows.Close()
+			return api.AssetFolderPage{}, err
+		}
+	}
+	if err := countRows.Err(); err != nil {
+		_ = countRows.Close()
+		return api.AssetFolderPage{}, err
+	}
+	_ = countRows.Close()
+
+	listArgs := make([]any, 0, len(args)+2)
+	listArgs = append(listArgs, args...)
+	listArgs = append(listArgs, pageSize, (page-1)*pageSize)
+	rows, err := s.rows(ctx, assetFolderListSQL+where+" "+order, listArgs...)
+	if err != nil {
+		return api.AssetFolderPage{}, err
+	}
+	defer rows.Close()
+	items := make([]api.AssetFolder, 0)
+	for rows.Next() {
+		var (
+			folder  api.AssetFolder
+			created string
+		)
+		if err := rows.Scan(&folder.ID, &folder.OwnerUserID, &folder.ParentID, &folder.Name, &created); err != nil {
+			return api.AssetFolderPage{}, err
+		}
+		if folder.CreatedAt, err = query.ParseTimestamp(created); err != nil {
+			return api.AssetFolderPage{}, err
+		}
+		items = append(items, folder)
+	}
+	if err := rows.Err(); err != nil {
+		return api.AssetFolderPage{}, err
+	}
+	return api.AssetFolderPage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
 // boolInt stores a boolean verdict as the portable 0/1 integer column value
@@ -1235,13 +1569,16 @@ func scanResource(rows Rows) (api.Resource, error) {
 	var (
 		r                                api.Resource
 		thumbnail, created, probedAtText string
+		trashedAtText                    string
+		deletionError                    string
 		fastStart, needsTranscode        int64
+		deletionPending                  int64
 	)
 	if err := rows.Scan(&r.ID, &r.UserID, &r.Kind, &r.ObjectKey, &r.StoredBytes, &r.IngestMode,
 		&r.PlaybackStatus, &r.PlaybackObjectKey, &thumbnail, &r.UploadKey, &created,
 		&r.StorageLocation, &r.Container, &r.VideoCodec, &r.AudioCodec,
 		&r.Width, &r.Height, &r.DurationMillis, &fastStart, &needsTranscode,
-		&probedAtText, &r.ProbeError); err != nil {
+		&probedAtText, &r.ProbeError, &trashedAtText, &deletionPending, &deletionError); err != nil {
 		return api.Resource{}, err
 	}
 	parsed, err := query.ParseTimestamp(created)
@@ -1251,6 +1588,8 @@ func scanResource(rows Rows) (api.Resource, error) {
 	r.CreatedAt = parsed
 	r.FastStart = fastStart != 0
 	r.NeedsTranscode = needsTranscode != 0
+	r.DeletionPending = deletionPending != 0
+	r.DeletionError = deletionError
 	if probedAtText != "" {
 		probedAt, err := query.ParseTimestamp(probedAtText)
 		if err != nil {
@@ -1258,6 +1597,12 @@ func scanResource(rows Rows) (api.Resource, error) {
 		}
 		r.ProbedAt = probedAt
 	}
+	if trashedAtText != "" {
+		trashedAt, err := query.ParseTimestamp(trashedAtText)
+		if err != nil {
+			return api.Resource{}, err
+		}
+		r.TrashedAt = trashedAt
+	}
 	return r, nil
 }
-

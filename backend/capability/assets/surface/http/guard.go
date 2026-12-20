@@ -107,10 +107,14 @@ func WriteClassified(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "assets.not_found", "resource not found")
 	case errors.Is(err, api.ErrReferenced):
 		writeError(w, http.StatusConflict, "assets.referenced", "resource is still referenced")
+	case errors.Is(err, api.ErrDeletionPending):
+		writeError(w, http.StatusConflict, "assets.deletion_pending", "resource has a pending deletion retry")
 	case errors.Is(err, api.ErrQuotaExceeded), errors.Is(err, api.ErrDailyBudgetExceeded), errors.Is(err, api.ErrOverLimit):
 		writeError(w, StatusInsufficientStorage, "assets.over_limit", err.Error())
 	case errors.Is(err, api.ErrTooManySessions):
 		writeError(w, http.StatusTooManyRequests, "assets.too_many_sessions", "too many active upload sessions")
+	case errors.Is(err, api.ErrStorageConnectionFailed):
+		writeError(w, http.StatusServiceUnavailable, "assets.storage_unavailable", "storage connection test failed")
 	case errors.Is(err, api.ErrStoreUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "assets.unavailable", "assets store unavailable")
 	default:

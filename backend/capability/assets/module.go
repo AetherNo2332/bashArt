@@ -330,11 +330,106 @@ func (m *Module) DeleteResources(ctx context.Context, userID string, resourceIDs
 // ListResources applies the admin filter and returns one ordered page of
 // resources across users.
 func (m *Module) ListResources(ctx context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
+	for _, scope := range filter.Scopes {
+		if _, err := normalizeResourceScope(scope); err != nil {
+			return api.AdminResourcePage{}, err
+		}
+	}
 	page, err := m.store.ListResourcesAdmin(ctx, filter)
 	if err != nil {
 		return api.AdminResourcePage{}, storeError(err)
 	}
 	return page, nil
+}
+
+// ListFolders returns one page of the owner's catalog folders. The owner is
+// always the caller (or the explicit owner passed by the capability); a foreign
+// folder is never returned.
+func (m *Module) ListFolders(ctx context.Context, ownerUserID string, filter api.AssetFolderFilter) (api.AssetFolderPage, error) {
+	page, err := m.catalog.ListFolders(ctx, ownerUserID, filter)
+	if err != nil {
+		return api.AssetFolderPage{}, err
+	}
+	return page, nil
+}
+
+// TrashResources moves owned, unreferenced resources into the recycle bin.
+// Reference arbitration, the seal and the classified outcomes belong to the
+// deletion invariant; usage is untouched until a real hard delete.
+func (m *Module) TrashResources(ctx context.Context, userID string, resourceIDs []string) (api.TrashResult, error) {
+	return m.deletion.Trash(ctx, userID, resourceIDs)
+}
+
+// RestoreResources clears the trash seal of owned resources through the
+// deletion invariant; a row owned by a failed deletion retry is refused.
+func (m *Module) RestoreResources(ctx context.Context, userID string, resourceIDs []string) (api.RestoreResult, error) {
+	return m.deletion.Restore(ctx, userID, resourceIDs)
+}
+
+// BindResourceScope records one opaque ownership scope on an owned, active
+// resource. The scope vocabulary belongs to the calling domain; assets only
+// validates the opaque token shape and keeps the binding in its ledger.
+func (m *Module) BindResourceScope(ctx context.Context, userID, resourceID string, scope api.ResourceScope) error {
+	userID, resourceID = strings.TrimSpace(userID), strings.TrimSpace(resourceID)
+	if userID == "" || resourceID == "" {
+		return fmt.Errorf("%w: user_id and resource_id are required", api.ErrInvalidInput)
+	}
+	normalized, err := normalizeResourceScope(scope)
+	if err != nil {
+		return err
+	}
+	if err := m.store.BindResourceScope(ctx, userID, resourceID, normalized.Type, normalized.ID, m.now()); err != nil {
+		return storeError(err)
+	}
+	return nil
+}
+
+// UnbindResourceScope removes one opaque ownership scope binding from an owned
+// resource. A missing binding is a no-op; a foreign resource is ErrNotFound.
+func (m *Module) UnbindResourceScope(ctx context.Context, userID, resourceID string, scope api.ResourceScope) error {
+	userID, resourceID = strings.TrimSpace(userID), strings.TrimSpace(resourceID)
+	if userID == "" || resourceID == "" {
+		return fmt.Errorf("%w: user_id and resource_id are required", api.ErrInvalidInput)
+	}
+	normalized, err := normalizeResourceScope(scope)
+	if err != nil {
+		return err
+	}
+	if err := m.store.UnbindResourceScope(ctx, userID, resourceID, normalized.Type, normalized.ID); err != nil {
+		return storeError(err)
+	}
+	return nil
+}
+
+// normalizeResourceScope validates the opaque scope token shape (no domain
+// vocabulary): Type is [a-z0-9_-]{1,32}, ID is [A-Za-z0-9._-]{1,128}.
+func normalizeResourceScope(scope api.ResourceScope) (api.ResourceScope, error) {
+	scope.Type = strings.TrimSpace(scope.Type)
+	scope.ID = strings.TrimSpace(scope.ID)
+	if scope.Type == "" || scope.ID == "" {
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_type and scope_id are required", api.ErrInvalidInput)
+	}
+	if len(scope.Type) > 32 {
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_type is longer than 32 bytes", api.ErrInvalidInput)
+	}
+	for i := 0; i < len(scope.Type); i++ {
+		c := scope.Type[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_type must match [a-z0-9_-]{1,32}", api.ErrInvalidInput)
+	}
+	if len(scope.ID) > 128 {
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_id is longer than 128 bytes", api.ErrInvalidInput)
+	}
+	for i := 0; i < len(scope.ID); i++ {
+		c := scope.ID[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			continue
+		}
+		return api.ResourceScope{}, fmt.Errorf("%w: scope_id must match [A-Za-z0-9._-]{1,128}", api.ErrInvalidInput)
+	}
+	return scope, nil
 }
 
 // StorageStats returns the aggregate resource and outbox counters.
@@ -354,19 +449,26 @@ func (m *Module) StorageStats(ctx context.Context) (api.AdminStorageStats, error
 // deletion invariant and is never re-implemented here.
 func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (api.DeleteResult, error) {
 	seen := make(map[string]bool, len(resourceIDs))
+	ordered := make([]string, 0, len(resourceIDs))
 	for _, id := range resourceIDs {
 		if id = strings.TrimSpace(id); id != "" {
-			seen[id] = true
+			if !seen[id] {
+				seen[id] = true
+				ordered = append(ordered, id)
+			}
 		}
 	}
 	if len(seen) == 0 {
 		return api.DeleteResult{}, fmt.Errorf("%w: at least one resource_id is required", api.ErrInvalidInput)
 	}
 	var result api.DeleteResult
-	for id := range seen {
+	for _, id := range ordered {
 		resource, err := m.store.ResourceByID(ctx, id)
 		if errors.Is(err, api.ErrNotFound) {
 			result.Failed = append(result.Failed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{
+				ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonNotFound,
+			})
 			continue
 		}
 		if err != nil {
@@ -379,6 +481,8 @@ func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []strin
 		result.Deleted = append(result.Deleted, owned.Deleted...)
 		result.Failed = append(result.Failed, owned.Failed...)
 		result.Referenced = append(result.Referenced, owned.Referenced...)
+		result.NotFound = append(result.NotFound, owned.NotFound...)
+		result.Outcomes = append(result.Outcomes, owned.Outcomes...)
 	}
 	return result, nil
 }
@@ -386,12 +490,13 @@ func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []strin
 // TestPlatformStorage exercises one write → read-back → delete cycle over the
 // active backing store. The probe key and sample are minted here; the verdict
 // carries the digest and round-trip byte count, stamped with the current time.
-// A backing-store failure is classified by the Objects port; a read-back
-// mismatch reports OK=false rather than an error. The probe object is removed
+// A backing-store failure is classified as ErrStorageConnectionFailed (wire
+// code assets.storage_unavailable), never a false OK; a read-back mismatch
+// reports OK=false with Reason read_back_mismatch. The probe object is removed
 // on every path, so no test residue persists.
 func (m *Module) TestPlatformStorage(ctx context.Context) (api.StorageProbeResult, error) {
 	if m.objects == nil {
-		return api.StorageProbeResult{}, fmt.Errorf("%w: object storage is not wired", api.ErrStoreUnavailable)
+		return api.StorageProbeResult{}, fmt.Errorf("%w: object storage is not wired", api.ErrStorageConnectionFailed)
 	}
 	id, err := m.newID()
 	if err != nil {
@@ -400,16 +505,18 @@ func (m *Module) TestPlatformStorage(ctx context.Context) (api.StorageProbeResul
 	sample := []byte("bashart storage self-check probe")
 	ok, digest, size, err := m.objects.Verify(ctx, "probe/"+id, sample)
 	if err != nil {
-		return api.StorageProbeResult{}, storeError(err)
+		return api.StorageProbeResult{}, fmt.Errorf("%w: %v", api.ErrStorageConnectionFailed, err)
 	}
 	result := api.StorageProbeResult{
 		OK:       ok,
 		TestedAt: m.now(),
 		Digest:   digest,
 		Bytes:    size,
+		Reason:   api.StorageProbeOK,
 	}
 	if !ok {
 		result.Message = "read-back mismatch: probe object bytes did not match the sample"
+		result.Reason = api.StorageProbeReadBackMismatch
 	}
 	return result, nil
 }
@@ -791,7 +898,9 @@ func storeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, api.ErrStoreUnavailable) || errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrInvalidInput) {
+	if errors.Is(err, api.ErrStoreUnavailable) || errors.Is(err, api.ErrNotFound) ||
+		errors.Is(err, api.ErrInvalidInput) || errors.Is(err, api.ErrDeletionPending) ||
+		errors.Is(err, api.ErrReferenced) || errors.Is(err, api.ErrStorageConnectionFailed) {
 		return err
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
