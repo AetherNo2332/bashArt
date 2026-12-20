@@ -1,6 +1,7 @@
 import { Inbox, Trash2 } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { densityMinWidth } from '../model/density'
+import type { AssetCapabilityFlags } from '../model/ports'
 import type { AssetDensity, AssetItem } from '../model/types'
 import type { AssetSelectionApi } from '../hooks/use-asset-selection'
 import { AssetCard } from './asset-card'
@@ -11,8 +12,12 @@ export interface AssetGridProps {
   selection: AssetSelectionApi
   density: AssetDensity
   trashed: boolean
-  hasKeyword: boolean
+  /** 关键词 / 类型 / 分类 / 文件夹等筛选是否生效（用于区分“无匹配”与“库为空”）。 */
+  hasFilter: boolean
   available: boolean
+  capabilities: AssetCapabilityFlags
+  /** 批量选择模式：单击只切换选中，不打开抽屉。 */
+  multiSelect: boolean
   loading: boolean
   onEdit: (asset: AssetItem) => void
   onCopy: (asset: AssetItem) => void
@@ -32,8 +37,10 @@ export function AssetGrid(props: AssetGridProps) {
     selection,
     density,
     trashed,
-    hasKeyword,
+    hasFilter,
     available,
+    capabilities,
+    multiSelect,
     loading,
     onEdit,
     onCopy,
@@ -58,16 +65,19 @@ export function AssetGrid(props: AssetGridProps) {
   }
 
   if (items.length === 0) {
-    if (hasKeyword) {
+    if (trashed) {
+      return (
+        <AssetEmptyState
+          icon={Trash2}
+          title={t('assets.empty.trashTitle')}
+          body={t('assets.empty.trashBody')}
+        />
+      )
+    }
+    if (hasFilter) {
       return <AssetEmptyState icon={Inbox} title={t('assets.empty.noMatch')} />
     }
-    return trashed ? (
-      <AssetEmptyState
-        icon={Trash2}
-        title={t('assets.empty.trashTitle')}
-        body={t('assets.empty.trashBody')}
-      />
-    ) : (
+    return (
       <AssetEmptyState
         icon={Inbox}
         title={t('assets.empty.libraryTitle')}
@@ -89,7 +99,9 @@ export function AssetGrid(props: AssetGridProps) {
           key={asset.id}
           asset={asset}
           selected={selection.isSelected(asset.id)}
-          onSelect={(id, shiftKey) => selection.selectWithShift(id, shiftKey, visibleIds)}
+          onSelect={(id, shiftKey) =>
+            multiSelect ? selection.toggle(id) : selection.selectWithShift(id, shiftKey, visibleIds)
+          }
           onEdit={onEdit}
           onCopy={onCopy}
           onDownload={onDownload}
@@ -97,8 +109,9 @@ export function AssetGrid(props: AssetGridProps) {
           onMoveToTrash={onMoveToTrash}
           onRestore={onRestore}
           onPurge={onPurge}
-          onOpen={onOpen}
+          onOpen={multiSelect ? () => undefined : onOpen}
           available={available}
+          capabilities={capabilities}
         />
       ))}
     </div>

@@ -7,6 +7,7 @@ import {
 } from '@/shared/ui/dropdown'
 import { Tag } from '@/shared/ui/tag'
 import { cn } from '@/shared/ui/cn'
+import type { AssetCapabilityFlags } from '../model/ports'
 import type { AssetItem } from '../model/types'
 import { assetIcon } from './asset-icon'
 import { ASSET_LABEL_KEYS } from './asset-labels'
@@ -24,9 +25,14 @@ export interface AssetCardProps {
   onPurge: (asset: AssetItem) => void
   onOpen: (asset: AssetItem) => void
   available: boolean
+  capabilities: AssetCapabilityFlags
 }
 
-/** 素材卡片：类型化封面占位、标题、标签、选中态、卡片菜单。 */
+/**
+ * 素材卡片：类型化封面占位、标题、标签、选中态、卡片菜单。
+ * 后端 `Resource` 无 name 时标题显示诚实的“未命名素材”空态并露出真实资源 ID；
+ * 未接通的编辑 / 复制 / 下载 / 移动 / 导入等菜单项恒 disabled，不出现可点无响应。
+ */
 export function AssetCard(props: AssetCardProps) {
   const t = useT()
   const {
@@ -42,9 +48,14 @@ export function AssetCard(props: AssetCardProps) {
     onPurge,
     onOpen,
     available,
+    capabilities,
   } = props
   const Icon = assetIcon(asset.kind)
   const trashed = asset.status === 'trash'
+  const canEdit = available && capabilities.edit
+  const canFileOps = available && capabilities.fileOps
+  const canLifecycle = available && capabilities.lifecycle
+  const unnamed = asset.name.trim() === ''
 
   return (
     <div
@@ -62,8 +73,11 @@ export function AssetCard(props: AssetCardProps) {
         <Icon className="size-8 text-faint" aria-hidden />
       </div>
       <div className="min-w-0">
-        <p className="truncate text-heading font-semibold text-fg">{asset.name}</p>
+        <p className="truncate text-heading font-semibold text-fg">
+          {unnamed ? t('assets.card.unnamed') : asset.name}
+        </p>
         <p className="truncate text-caption text-muted">{t(ASSET_LABEL_KEYS.cover[asset.kind])}</p>
+        {unnamed ? <p className="truncate font-mono text-caption text-faint">{asset.id}</p> : null}
       </div>
       {asset.tags.length > 0 ? (
         <div className="flex flex-wrap gap-1">
@@ -72,6 +86,16 @@ export function AssetCard(props: AssetCardProps) {
               {tag}
             </Tag>
           ))}
+        </div>
+      ) : null}
+      {asset.deletionPending ? (
+        <div className="flex flex-wrap items-center gap-1">
+          <Tag tone="warning">{t('assets.trash.deletionPending')}</Tag>
+          {asset.deletionError !== '' ? (
+            <span className="truncate text-caption text-danger">
+              {t('assets.trash.deletionError', { error: asset.deletionError })}
+            </span>
+          ) : null}
         </div>
       ) : null}
 
@@ -90,30 +114,66 @@ export function AssetCard(props: AssetCardProps) {
           }
           align="end"
         >
-          <DropdownItem disabled={!available} onSelect={() => onEdit(asset)}>
+          <DropdownItem
+            disabled={!canEdit}
+            title={canEdit ? undefined : t('assets.form.gap')}
+            onSelect={() => onEdit(asset)}
+          >
             {t('assets.card.edit')}
           </DropdownItem>
-          <DropdownItem disabled={!available} onSelect={() => onCopy(asset)}>
+          <DropdownItem
+            disabled={!canFileOps}
+            title={canFileOps ? undefined : t('assets.drawer.fileGap')}
+            onSelect={() => onCopy(asset)}
+          >
             {t('assets.card.copy')}
           </DropdownItem>
-          <DropdownItem disabled={!available} onSelect={() => onDownload(asset)}>
+          <DropdownItem
+            disabled={!canFileOps}
+            title={canFileOps ? undefined : t('assets.drawer.fileGap')}
+            onSelect={() => onDownload(asset)}
+          >
             {t('assets.card.download')}
           </DropdownItem>
-          <DropdownItem disabled={!available} onSelect={() => onMoveToCategory(asset)}>
+          <DropdownItem
+            disabled={!canEdit}
+            title={canEdit ? undefined : t('assets.form.gap')}
+            onSelect={() => onMoveToCategory(asset)}
+          >
             {t('assets.card.moveToCategory')}
           </DropdownItem>
           <DropdownSeparator />
           {trashed ? (
             <>
-              <DropdownItem disabled={!available} onSelect={() => onRestore(asset)}>
+              <DropdownItem
+                disabled={!canLifecycle || asset.deletionPending}
+                title={
+                  asset.deletionPending
+                    ? t('assets.trash.deletionPending')
+                    : canLifecycle
+                      ? undefined
+                      : t('assets.lifecycle.gap')
+                }
+                onSelect={() => onRestore(asset)}
+              >
                 {t('assets.trash.restore')}
               </DropdownItem>
-              <DropdownItem disabled={!available} destructive onSelect={() => onPurge(asset)}>
+              <DropdownItem
+                disabled={!canLifecycle}
+                title={canLifecycle ? undefined : t('assets.lifecycle.gap')}
+                destructive
+                onSelect={() => onPurge(asset)}
+              >
                 {t('assets.card.deleteForever')}
               </DropdownItem>
             </>
           ) : (
-            <DropdownItem disabled={!available} destructive onSelect={() => onMoveToTrash(asset)}>
+            <DropdownItem
+              disabled={!canLifecycle}
+              title={canLifecycle ? undefined : t('assets.lifecycle.gap')}
+              destructive
+              onSelect={() => onMoveToTrash(asset)}
+            >
               {t('assets.card.moveToTrash')}
             </DropdownItem>
           )}

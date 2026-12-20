@@ -1,5 +1,5 @@
 import type { MessageKey } from '@/i18n/index'
-import type { AssetDensity, AssetKind, UploadStatus } from '../model/types'
+import type { AssetDensity, AssetKind, AssetSort, UploadStatus } from '../model/types'
 
 /**
  * 枚举值 → i18n key 静态映射（本域唯一一份，按枚举分区）。
@@ -10,6 +10,7 @@ export const ASSET_LABEL_KEYS: {
   cover: Record<AssetKind, MessageKey>
   status: Record<UploadStatus, MessageKey>
   density: Record<AssetDensity, MessageKey>
+  sort: Record<AssetSort, MessageKey>
 } = {
   kind: {
     text: 'assets.filter.kind.text',
@@ -18,6 +19,7 @@ export const ASSET_LABEL_KEYS: {
     audio: 'assets.filter.kind.audio',
     model: 'assets.filter.kind.model',
     entity: 'assets.filter.kind.entity',
+    file: 'assets.filter.kind.file',
   },
   cover: {
     text: 'assets.card.cover.text',
@@ -26,6 +28,7 @@ export const ASSET_LABEL_KEYS: {
     audio: 'assets.card.cover.audio',
     model: 'assets.card.cover.model',
     entity: 'assets.card.cover.entity',
+    file: 'assets.card.cover.file',
   },
   status: {
     queued: 'assets.batch.status.queued',
@@ -37,5 +40,11 @@ export const ASSET_LABEL_KEYS: {
     cozy: 'assets.density.cozy',
     standard: 'assets.density.standard',
     compact: 'assets.density.compact',
+  },
+  sort: {
+    created_at_desc: 'assets.sort.created_at_desc',
+    created_at_asc: 'assets.sort.created_at_asc',
+    stored_bytes_desc: 'assets.sort.stored_bytes_desc',
+    stored_bytes_asc: 'assets.sort.stored_bytes_asc',
   },
 }

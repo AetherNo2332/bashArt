@@ -12,13 +12,14 @@ export interface BatchUploadPrefs {
 export interface BatchUploadEntry {
   name: string
   sizeBytes: number
-  kind: AssetKind | 'file'
+  kind: AssetKind
 }
 
 /**
  * 批量上传队列：并发批次由 upload-queue 纯逻辑规划（4 并发）。
- * 真实上传走 ingest 端口；端口未接入时 `enabled=false`，弹窗渲染 disabled 占位与缺口文案，
- * 不造本地假成功链路。
+ * 真实字节上传需要 ingest 分片 / 合并 / 直传登记三轴全部接通；当前域端口不携带文件字节，
+ * 装配层明确 `capabilities.upload=false`，因此 `enabled=false`，弹窗渲染 disabled 占位与缺口
+ * 文案，不把失败伪装成成功。
  */
 export interface BatchUploadApi {
   items: UploadItem[]
@@ -70,7 +71,7 @@ export function useBatchUpload(ports: AssetsPorts): BatchUploadApi {
 
   const start = useCallback(
     (prefs: BatchUploadPrefs) => {
-      if (!ports.available) return
+      if (!ports.available || !ports.capabilities.upload) return
       const pending = items.filter((item) => item.status === 'queued' || item.status === 'failed')
       const batches = planBatches(pending.map((item) => item.key), UPLOAD_CONCURRENCY)
       for (const batch of batches) {
@@ -107,7 +108,7 @@ export function useBatchUpload(ports: AssetsPorts): BatchUploadApi {
 
   return {
     items,
-    enabled: ports.available,
+    enabled: ports.available && ports.capabilities.upload,
     concurrency: UPLOAD_CONCURRENCY,
     addEntries,
     retry,
