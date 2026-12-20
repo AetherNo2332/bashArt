@@ -1,32 +1,33 @@
 {
   "schemaVersion": 1,
-  "capturedAt": "2026-12-19",
-  "branch": "feat/uiux-legacy-1to1-dsh",
+  "capturedAt": "2026-12-20",
+  "branch": "feat/p1-home-v2",
   "command": "bun run build; gzip level 9 over dist/assets/*.{js,css}",
-  "note": "This branch had no executable size-baseline script or size-baseline.json at its base commit; this ledger records the first real measured baseline for the legacy visual port. No budget gate is weakened and no architecture guard is changed.",
+  "note": "V2 dependency-cleanup batch measured from main 2300b0cec. Removed @fontsource-variable/inter from the dependency graph and font stacks, removed five shared UI primitives with zero production references, and moved legacy-visual.css into @layer components. The previous ledger entry was captured on feat/uiux-legacy-1to1-dsh before several main merges, so JS/CSS totals are not a like-for-like delta; fonts dropped from 215 files / 10,899,344 bytes to 208 files / 10,680,504 bytes by removing Inter.",
   "current": {
-    "totalJsCssGzip": 616661,
-    "jsGzip": 511984,
-    "cssGzip": 104677,
-    "fontFiles": 215,
-    "fontBytes": 10899344
+    "totalJsCssGzip": 697157,
+    "jsGzip": 592285,
+    "cssGzip": 104872,
+    "fontFiles": 208,
+    "fontBytes": 10680504
   },
   "largestAssetsGzip": {
-    "canvas-BFVFIK2w.js": 107248,
-    "index-squvEw1c.css": 104677,
-    "vendor-react-CcWpNKJC.js": 101189,
-    "dist-CZBMrazo.js": 37344,
-    "agent-BGvFBspl.js": 29341,
-    "mount-DT13Crl3.js": 23476,
-    "drama-0W01X6Jt.js": 12177,
-    "skills-D8m0X68f.js": 11743,
-    "assets-ntD05I6b.js": 9715
+    "index-CgagepH6.css": 104872,
+    "vendor-react-D9PSJiRo.js": 101386,
+    "canvas-DVEf1p1S.js": 99147,
+    "mount-LWWtVb0b.js": 33750,
+    "agent-D42eLFLG.js": 29533,
+    "admin-B2K6xCId.js": 24229,
+    "select-CrdX0k3_.js": 20862,
+    "drama-CiS1_lHO.js": 13055,
+    "react-D-jhUDr6.js": 13050,
+    "floating-ui.react-dom-BHt4UD0D.js": 13034
   },
   "dominantDelta": [
-    "215 self-hosted Fontsource woff2 files, 10,899,344 bytes total; CSS includes their unicode-range @font-face declarations (local files, no external font request)",
-    "index-squvEw1c.css includes scoped legacy visual primitives, StudioNavigation and theme View Transition rules",
-    "drama chunk grew to 46,940 bytes / 12,177 bytes gzip after list, landing, rail and topbar parity",
-    "new shared primitives stay in lazily loaded consumers except the small top-nav account shell in mount"
+    "Removed @fontsource-variable/inter: 7 woff2 files and 218,840 bytes removed from the local font payload; Inter Variable removed from UI/mono/boot font stacks.",
+    "Removed five production-unreferenced shared UI primitives (prompt-suggestion, thinking-loader-clean, credit-star, comet-card, floating-dock) and their tests/CSS (ui-tlc, bc-comet); remaining SpotlightSurface/HoverBorderGradient tests stay.",
+    "legacy-visual.css now lives in @layer components so Tailwind utilities and existing semantic tokens keep the same precedence intent.",
+    "JS/CSS totals reflect main after PRs merged since the stale feature-branch baseline; no budget gate exists and no guard was weakened."
   ],
   "guardAdjustments": []
 }

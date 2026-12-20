@@ -14,7 +14,7 @@
 
 | 包       | 版本   | 消费方                                                              | 为什么不能手写                                                                                                                                                  | 维护                                       | 静态成本                                                                                                                                                                                                                                                                           |
 | -------- | ------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `motion` | 15.0.2 | `app/providers/app-providers.tsx`、`shared/ui/{spotlight-surface,hover-border-gradient,comet-card,floating-dock}.tsx`、`features/creation/**`、`features/canvas/ui/**`（2026-12-19 裁定扩面） | `AnimatePresence` 的退出动画、`reducedMotion="user"` 的降级分支需要正确的挂载/卸载时序；手写 CSS 无法表达"删除前先播完"，手写 JS 会自己造一套易泄漏的动画状态机 | 活跃（framer-motion 的官方后继包），非 CLI | 统一 `LazyMotion(domAnimation, strict)` + `MotionConfig reducedMotion="user"`；不并存 framer-motion / react-spring / dnd-kit。 |
+| `motion` | 15.0.2 | `app/providers/app-providers.tsx`、`shared/ui/{spotlight-surface,hover-border-gradient}.tsx`、`features/creation/**`、`features/agent/**`、`features/canvas/ui/**` | `AnimatePresence` 的退出动画、`reducedMotion="user"` 的降级分支需要正确的挂载/卸载时序；手写 CSS 无法表达"删除前先播完"，手写 JS 会自己造一套易泄漏的动画状态机 | 活跃（framer-motion 的官方后继包），非 CLI | 统一 `LazyMotion(domAnimation, strict)` + `MotionConfig reducedMotion="user"`；不并存 framer-motion / react-spring / dnd-kit。 |
 
 **motion 纪律**：动画只用 `motion` + CSS transition，不并存 `framer-motion` / `react-spring` / `dnd-kit`；整页外层 `LazyMotion(domAnimation, strict)` + `MotionConfig reducedMotion="user"`，子组件一律用 `m.*`（`strict` 会在直接 `import { motion }` 时抛错），系统偏好减弱动效时全部降级。
 
@@ -46,7 +46,6 @@
 | `@fontsource-variable/geist`          | 5.3.1 | `styles.css` 全局 UI 字体栈（legacy studio sans 首选）                     | 自托管可变字体 + `font-display: swap`，不在首屏外链字体服务；Fontsource 活跃维护 | 本地 woff2 按 unicode-range 懒加载，首屏只载命中子集          |
 | `@fontsource-variable/noto-sans-sc`   | 5.3.2 | 中文 UI 回退                                                               | 中文可变字体，跨平台 1:1 必要；同上                                              | 按 unicode-range 分片                                         |
 | `@fontsource-variable/noto-serif-sc`  | 5.3.2 | `--font-serif-stack`（Drama / 内容标题原语）                               | 同上                                                                             | 按需命中                                                      |
-| `@fontsource-variable/inter`          | 5.3.2 | legacy 默认 sans 回退                                                      | 同上                                                                             | 按需命中                                                      |
 | `@fontsource-variable/jetbrains-mono` | 5.3.1 | mono / 数值与任务元信息                                                    | 等宽可变字体；不能靠系统等宽保证 1:1                                             | 按需命中                                                      |
 | `class-variance-authority`            | 0.7.1 | `texture-button` / `badge` 变体组合                                        | 类型安全变体矩阵，避免多张手写字符串类表                                         | 仅依赖 clsx，体积极小                                         |
 | `clsx`                                | 2.1.1 | `shared/ui/cn.ts`                                                          | 条件类合并的标准小工具                                                           | 体积极小                                                      |
@@ -88,3 +87,25 @@
 | `index.[hash].css` | 7,280 → 7,506（+226）                        | 浮动面板与 dock 实际引用到的 `surface-float` / `z-*` 工具类落盘                                                                                                                                                                                     |
 
 扩容的正当性：本批把"画布真正可用"所需的交互面一次性补齐（此前只有空视口 + 单一文本节点），增量是组件与几何算法，不是依赖；后续压缩手段是把小地图/面板按需加载，而不是砍交互。
+
+## 2026-12-20 · V2 首页依赖清债（独立批次，无新增依赖）
+
+依据：`docs/design/gen2/home-v2-adjudication-2026-12-20.md` §8。先扫描生产引用，再只删除生产引用为零的项目；`radix-ui`、独立 Radix 包、`motion`、`lucide-react`、Geist / Noto Sans SC / Noto Serif SC / JetBrains Mono 本地字体、`tw-animate-css` 全部保留，未引入 AntD / React Aria / DiceBear / 第二套主题或动画库。
+
+### 删除项与生产引用证据
+
+| 项目 | 删除前生产引用 | 处理 |
+| --- | --- | --- |
+| `@fontsource-variable/inter` | `styles.css` 的 `@import` 与 UI / mono 字体回退；`index.html` 启动字体栈 | 从 `package.json`、`bun.lock`、`styles.css`、`index.html` 一并删除；字体资产 215 → 208 files / 10,899,344 → 10,680,504 bytes |
+| `shared/ui/prompt-suggestion.tsx` | 0（仅 `legacy-visual.test.tsx` 使用） | 删除组件与测试中对应断言 |
+| `shared/ui/thinking-loader-clean.tsx` | 0（仅 `legacy-visual.test.tsx` 使用） | 删除组件、该测试夹具与 `legacy-visual.css` 的 `.ui-tlc*` / `@keyframes ui-tlc-*` |
+| `shared/ui/credit-star.tsx` | 0（仅 `legacy-visual.test.tsx` 使用） | 删除组件与测试中对应断言 |
+| `shared/ui/comet-card.tsx` | 0（仅 `aceternity-primitives.test.tsx` 使用） | 删除组件、测试中对应断言、`.bc-comet-*` 与 `.aceternity-comet-card` 选择器项 |
+| `shared/ui/floating-dock.tsx` | 0（仅 `aceternity-primitives.test.tsx` 使用） | 删除组件与测试中对应断言 |
+
+### 样式与验证
+
+- `src/styles/legacy-visual.css` 归入 `@layer components`，不改 token 语义。
+- `package.json` / `bun.lock` 精确移除 `@fontsource-variable/inter`；无新增依赖。
+- `web/size-baseline.json` 更新为 2026-12-20 实测：JS+CSS gzip `697,157 B`（JS `592,285 B` / CSS `104,872 B`），字体 `208 files / 10,680,504 B`。旧台账 `616,661 B` 是 `feat/uiux-legacy-1to1-dsh` 在多次 main 合并前的旧分支值，不能当作同基线 delta；本次字体资产净减少 `218,840 B` / 7 个文件。
+- 本批 `bun run typecheck`、`bun run guard`（911 files pass）、`bun run build`、`bun run size`（B1/B2/B3 通过）均有通过记录；测试切口为 `legacy-visual.test.tsx` 与 `aceternity-primitives.test.tsx`（清理后 3 pass / 0 fail）。

@@ -16,15 +16,13 @@ Object.assign(scope, {
 })
 
 describe('legacy 视觉原语移植', () => {
-  test('Texture Button/Card、Badge、Avatar、Loader 均以语义 token 渲染', async () => {
+  test('Texture Button/Card、Badge、Avatar 均以语义 token 渲染', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { TextureButton } = await import('./texture-button')
     const { TextureCard, TextureCardTitle, TextureCardContent } = await import('./texture-card')
     const { Badge } = await import('./badge')
     const { Avatar, AvatarFallback } = await import('./avatar')
-    const { CreditStar } = await import('./credit-star')
-    const { ThinkingLoader } = await import('./thinking-loader-clean')
     const host = win.document.createElement('div')
     win.document.body.appendChild(host)
     const root = createRoot(host as unknown as HTMLDivElement)
@@ -43,32 +41,26 @@ describe('legacy 视觉原语移植', () => {
             ),
             createElement(Badge, { variant: 'outline' }, 'Badge'),
             createElement(Avatar, { size: 'lg' }, createElement(AvatarFallback, null, 'A')),
-            createElement(CreditStar),
-            createElement(ThinkingLoader, { phase: 1, phases: ['One', 'Two'] }),
           ),
         )
       })
       expect(host.textContent).toContain('Texture')
       expect(host.textContent).toContain('Card title')
       expect(host.textContent).toContain('Badge')
-      expect(host.textContent).toContain('Two')
       expect(host.querySelector('button')?.textContent).toContain('Texture')
       expect(host.querySelector('.bc-texture-button-inner')).not.toBeNull()
-      expect(host.querySelector('.ui-tlc')?.getAttribute('role')).toBe('status')
     } finally {
       await act(async () => root.unmount())
       host.remove()
     }
   })
 
-  test('PromptInput 回车提交，PromptSuggestion 仅高亮首个不区分大小写命中', async () => {
+  test('PromptInput 回车提交', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { TooltipProvider } = await import('./tooltip')
     const { PromptInput, PromptInputTextarea } = await import('./prompt-input')
-    const { PromptSuggestion } = await import('./prompt-suggestion')
     let submitted = 0
-    let latest = ''
     const host = win.document.createElement('div')
     win.document.body.appendChild(host)
     const root = createRoot(host as unknown as HTMLDivElement)
@@ -82,16 +74,13 @@ describe('legacy 视觉原语移植', () => {
               PromptInput,
               {
                 value: 'hello',
-                onValueChange: (value: string) => {
-                  latest = value
-                },
+                onValueChange: () => undefined,
                 onSubmit: () => {
                   submitted += 1
                 },
               },
               createElement(PromptInputTextarea, { 'aria-label': 'Prompt' }),
             ),
-            createElement(PromptSuggestion, { highlight: 'WORLD' }, 'Hello world world'),
           ),
         )
       })
@@ -101,10 +90,6 @@ describe('legacy 视觉原语移植', () => {
         textarea?.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
       })
       expect(submitted).toBe(1)
-      const suggestion = host.querySelector('button')
-      expect(suggestion?.textContent).toBe('Hello world world')
-      expect(suggestion?.querySelector('.font-medium.whitespace-pre-wrap')?.textContent).toBe('world')
-      expect(latest).toBe('')
     } finally {
       await act(async () => root.unmount())
       host.remove()
