@@ -9,8 +9,8 @@
 |---|---|
 | CLI | `@higgsfield/cli` v1.2.2，命令名 `higgsfield` / `higgs` / `hf` |
 | 授权 | OAuth 2.0 PKCE 完成，token 落 `~/.config/higgsfield/credentials.json` |
-| 账户 | `yyf1482540427@gmail.com` — free plan，**10 credits** |
-| Workspace | `Private`（已 set，`ab44160f-ac7b-47c6-842b-a47db1863662`） |
+| 账户 | 已授权；套餐与余额用 `higgsfield account status` 自查 |
+| Workspace | 已选定；用 `higgsfield workspace status` 自查当前 workspace |
 | 模型目录 | 160 条：image 53 / video 52 / 3d 39 / audio 12 / data 3 / text 1 |
 | Skills | 9 个，装在 `~/.workbuddy/skills/` 及 `~/.claude` / `~/.codex` / `~/.agents` / `~/.trae` 等 |
 | 端到端 | `higgsfield generate cost z_image --prompt test` = 0.15 credits（只读报价，未扣费） |
@@ -229,7 +229,7 @@ higgsfield voices get <voice_id>
 
 ## 6. 成本与账户纪律
 
-- free 计划当前只有 **10 credits**，生成前一律先 `generate cost` 报价。
+- 生成前一律先 `generate cost` 报价，按账户余额量力而行（余额用 `account status` 自查）。
 - `cost` 只读不扣费；`create` / `generate workflow` / 各 `*-id create` 会扣费。
 - `account transactions` 查扣费流水，定位异常扣费。
 - 异步任务用 `generate wait <id>` 轮询，避免反复手动 `get`；视频类任务设 `--timeout 20m` 量级。
