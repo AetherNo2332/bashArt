@@ -43,7 +43,6 @@ describe('路由路径 → 域解析', () => {
     expect(resolveRouteFeature('/canvas/demo-canvas')).toBe('canvas')
     expect(resolveRouteFeature('/projects')).toBe('drama')
     expect(resolveRouteFeature('/projects/p1/e/e2')).toBe('drama')
-    expect(resolveRouteFeature('/shortplays/new')).toBe('shortplay')
     expect(resolveRouteFeature('/toolbox/video')).toBe('workbench')
     expect(resolveRouteFeature('/plugins/eagle')).toBe('assets')
     expect(resolveRouteFeature('/plugins')).toBe('skills')

@@ -26,11 +26,6 @@ import {
 import { EcommerceRoute } from './routes/ecommerce-route'
 import { RequireAuth, RequireRole } from './routes/route-guards'
 import { ADMIN_ROLE } from './providers/identity-session'
-import {
-  ShortplayDetailRoute,
-  ShortplayListRoute,
-  ShortplayNewRoute,
-} from './routes/shortplay-route'
 import { PluginsRoute, SkillIdeRoute, SkillsRoute } from './routes/skills-route'
 import { TasksRoute } from './routes/tasks-route'
 import { ImageWorkbenchRoute, VideoWorkbenchRoute } from './routes/workbench-route'
@@ -70,9 +65,6 @@ export const router = createBrowserRouter([
       { path: 'projects/new', element: <DramaNewRoute />, handle: { feature: 'drama' } },
       { path: 'projects/:projectId', element: <DramaWorkspaceRoute />, handle: { feature: 'drama' } },
       { path: 'projects/:projectId/e/:episodeId', element: <DramaEpisodeRoute />, handle: { feature: 'drama' } },
-      { path: 'shortplays', element: <ShortplayListRoute />, handle: { feature: 'shortplay' } },
-      { path: 'shortplays/new', element: <ShortplayNewRoute />, handle: { feature: 'shortplay' } },
-      { path: 'shortplays/:projectId', element: <ShortplayDetailRoute />, handle: { feature: 'shortplay' } },
       { path: 'ecommerce', element: <EcommerceRoute />, handle: { feature: 'ecommerce' } },
       {
         path: 'admin/*',

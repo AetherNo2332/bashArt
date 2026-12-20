@@ -17,7 +17,6 @@ export const BACKGROUND_PREFETCH_ORDER: readonly FeatureKey[] = [
   'workbench',
   'skills',
   'ecommerce',
-  'shortplay',
   'account',
   'affiliate',
   'admin',
