@@ -4,6 +4,7 @@ import { MediaImage } from '@/shared/ui/media-image'
 import { MediaVideo } from '@/shared/ui/media-video'
 import { cn } from '@/shared/ui/cn'
 import { usePublicAppearance } from '../../providers/public-settings-provider'
+import { AsciiBrandStage } from './ascii-brand-stage'
 
 export type BrandStageVariant = 'scene' | 'dialog'
 
@@ -20,8 +21,8 @@ export interface BrandStageProps {
 
 /**
  * 左侧品牌舞台：页面双栏与登录弹窗共用。
- * 影片三级回退（视频 → 海报 → 纯色块）；不自动播放，手动播放按钮在无视频时 disabled；
- * reduced-motion 下不启任何动画（CSS 全局降级，组件不判断媒体查询）。
+ * 媒体四级回退（视频 → 海报 → 轮换 ASCII 点阵动画 → 静态点阵占位）；视频手动播放按钮在无视频时不渲染；
+ * ASCII 点阵动画遵守 reduced-motion（退回静态点阵）； 
  * 品牌名 / 标题 / 描述 / 媒体取自公开外观投影；未配置时回退安全默认文案，不伪造素材。
  */
 export function BrandStage({ variant, videoSrc, posterSrc, title, description }: BrandStageProps) {
@@ -32,6 +33,7 @@ export function BrandStage({ variant, videoSrc, posterSrc, title, description }:
   const heading = title?.trim() || appearance.loginTitle || t('auth.brand.title')
   const copy = description?.trim() || appearance.loginDescription || t('auth.brand.description')
   const hasVideo = Boolean(mediaVideo)
+  const asciiFallback = !hasVideo && !mediaPoster
   const autoplay = appearance.loginAutoplay === true
 
   return (
@@ -40,6 +42,7 @@ export function BrandStage({ variant, videoSrc, posterSrc, title, description }:
       className={cn(
         'relative flex h-full flex-col justify-between gap-8 overflow-hidden border-b border-line-subtle bg-surface p-6 md:border-b-0 md:border-r lg:p-10',
         variant === 'dialog' && 'gap-7',
+        asciiFallback && 'min-h-[30rem]',
       )}
     >
       {hasVideo ? (
@@ -68,23 +71,10 @@ export function BrandStage({ variant, videoSrc, posterSrc, title, description }:
           />
         </div>
       ) : (
-        <div
-          aria-hidden="true"
-          className={cn(
-            'bc-dot-matrix-stage relative flex items-center justify-center rounded-xl border border-line',
-            variant === 'scene' ? 'min-h-80 flex-1' : 'min-h-56 w-full',
-          )}
-        >
-          <div className="bc-dot-matrix-grid" />
-          <div className="bc-dot-matrix-pulse" />
-          <div className="bc-dot-matrix-mask" />
-          <span className="relative z-10 inline-flex size-12 items-center justify-center rounded-lg border border-line bg-raised/90 text-fg shadow-sm backdrop-blur-sm">
-            <span className="studio-navigation-logo-glyph size-6" />
-          </span>
-        </div>
+        <AsciiBrandStage />
       )}
 
-      <div className="min-w-0">
+      <div className={cn('min-w-0', asciiFallback && 'relative z-10 mt-auto')}>
         <h1 className="text-title font-semibold leading-[var(--lh-heading)] tracking-[var(--ls-title)] text-fg">
           {heading}
         </h1>

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "capturedAt": "2026-12-20",
-  "branch": "feat/p2-0-p1-gate",
+  "capturedAt": "2026-12-21",
+  "branch": "preview/pr44-pr45",
   "command": "bun run build; gzip level 9 over dist/assets/*.{js,css}",
-  "note": "P2-0 closeout gate measured from baseline 2681dd23a on feat/p2-0-p1-gate: guest auth/accountScope binding, shortplay/Eagle/LibTV retirement cleanup, six zero-production-reference shared primitives removed (avatar retained and consumed by the top-nav account menu), and legacy-visual transition rules moved out of @layer components. No new dependencies; no budget gate was weakened. Versus the previous home-v2 measurement of 698,347 B gzip this is +899 B total (+1,097 B JS / -198 B CSS); font assets are unchanged at 208 files / 10,680,504 bytes.",
+  "note": "Combined local preview for PR44 (home V2 / auth dialog visual polish) + PR45 (admin wiring closure) + login sidebar rotating ASCII dot-matrix animations (five ascii.rest pieces, MIT: galaxy, aurora, jellyfish, fireworks, starfield). Measured 2026-12-21 after bun run build: JS+CSS gzip 745,101 B (JS 639,215 B / CSS 105,886 B), fonts unchanged at 208 files / 10,680,504 B. Versus the previous P2-0 closeout baseline (699,246 B) this is +45,855 B total (+44,838 B JS / +1,017 B CSS) across all three batches and the five-piece rotation, not one dependency. New runtime dependency: ascii.rest@0.4.0; five lazy piece chunks total 11,428 B raw / 6,276 B gzip; no new UI animation engine. No budget gate was weakened.",
   "previousCleanup": {
     "totalJsCssGzip": 697157,
     "jsGzip": 592285,
@@ -19,29 +19,36 @@
     "fontBytes": 10680504
   },
   "current": {
+    "totalJsCssGzip": 745101,
+    "jsGzip": 639215,
+    "cssGzip": 105886,
+    "fontFiles": 208,
+    "fontBytes": 10680504
+  },
+  "largestAssetsGzip": {
+    "canvas-BdW-q0fw.js": 110616,
+    "index-rUt5yDoZ.css": 105886,
+    "vendor-react-D9PSJiRo.js": 101386,
+    "mount-sYiHQfpl.js": 39586,
+    "agent-CCjhrYSA.js": 34006,
+    "admin-DBa03RVW.js": 29783,
+    "select-CQF5J4WN.js": 20863,
+    "floating-ui.react-dom-BHt4UD0D.js": 13034,
+    "drama-EGFJnqfR.js": 12990,
+    "zh-CN-DnLam7FA.js": 11903
+  },
+  "dominantDelta": [
+    "PR44 combined preview: home V2 / auth dialog visual polish (auth-scene and login modal chunks).",
+    "PR45 admin wiring closure: admin adapters, tasks/agent capability clients, mail credential crypto, policysettings/runtime defaults, announcements CAS, assets RefChecker and billing redeem-code migrations; largest growth is in admin/tasks/agent/mount chunks.",
+    "New ascii.rest@0.4.0 dependency: five lazily loaded piece chunks (galaxy 1,003 B, aurora 1,155 B, jellyfish 1,560 B, fireworks 1,757 B, starfield 801 B gzip; 6,276 B gzip total; 11,428 B raw) plus small auth-scene hook code for rotation, crossfade and ambient stars.",
+    "Fonts unchanged: 208 files / 10,680,504 bytes. No existing budget gate was weakened."
+  ],
+  "guardAdjustments": [],
+  "previousP20": {
     "totalJsCssGzip": 699246,
     "jsGzip": 594377,
     "cssGzip": 104869,
     "fontFiles": 208,
     "fontBytes": 10680504
-  },
-  "largestAssetsGzip": {
-    "canvas-Cc6VNWMb.js": 110629,
-    "index-D2bjd5DG.css": 104869,
-    "vendor-react-D9PSJiRo.js": 101386,
-    "mount-B1XORwcx.js": 35751,
-    "agent-DbERuwy-.js": 29493,
-    "admin-CcJxYPz3.js": 25131,
-    "select-i8ftaW7J.js": 20862,
-    "drama-DW8JwoQN.js": 13057,
-    "floating-ui.react-dom-BHt4UD0D.js": 13034,
-    "skills-B49w44HF.js": 11856
-  },
-  "dominantDelta": [
-    "Guest home is no longer issued a canvas library fetch: CanvasSessionProvider injects the HTTP library only for an authenticated profile.user_id and rebuilds it on account switches (+1,097 B JS total across the affected session/creation chunks).",
-    "Top-nav account menu now consumes Avatar + AvatarFallback instead of a hand-written span; mount chunk grows while admin/select chunks shrink slightly after removing the libtv config and retired shortplay/Eagle strings.",
-    "Deleted six zero-production-consumer shared primitives (agent-entry, template-gallery, use-template-gallery, hover-border-gradient, badge, card) and moved ::view-transition-* / html[data-*] rules out of @layer components.",
-    "Font assets unchanged: 208 files / 10,680,504 bytes. No dependencies were added or removed in this batch; no budget gate was weakened."
-  ],
-  "guardAdjustments": []
+  }
 }
