@@ -4,6 +4,7 @@ import type {
   AgentDeleteResultDTO,
   AgentEventDTO,
   AgentListSessionsQuery,
+  AgentPublicModelDTO,
   AgentQueueDTO,
   AgentQueuedMessageDTO,
   AgentRunDTO,
@@ -68,4 +69,9 @@ export interface AgentManagementPort {
     afterSeq: number | null,
     signal: AbortSignal,
   ): AsyncIterable<AgentEventDTO>
+}
+
+/** 公开模型目录读轴：`GET /api/models`（无需管理员权限）。 */
+export interface AgentPublicModelsPort {
+  listModels(signal?: AbortSignal): Promise<AgentPublicModelDTO[]>
 }

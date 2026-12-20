@@ -31,6 +31,25 @@ export interface AgentSendResultDTO {
   run_id?: string
 }
 
+/**
+ * `GET /api/models` 公共目录行（logicalmodel `api.LogicalModel` 的公开投影）。
+ * 仅声明前端实际读取的字段；模型能力规格 / 默认选项不在公共列表中，
+ * 不在此复制第二份能力判定表。
+ */
+export interface AgentPublicModelDTO {
+  id: string
+  code: string
+  name: string
+  icon?: string
+  description?: string
+  capability: string
+  enabled: boolean
+  sort_order: number
+  revision_sequence?: number
+  active_revision_id?: string
+  archived_at?: string | null
+}
+
 export interface AgentApprovalViewDTO {
   id: string
   run_id: string
