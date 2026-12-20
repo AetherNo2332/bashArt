@@ -594,6 +594,37 @@ func TestG8ErrorHygiene_RequiresErrclassSentinelsWhenSurfaceCallsCode(t *testing
 	}
 }
 
+func TestG8ErrorHygiene_ModuleSurfaceCallingCodeRequiresErrclassSentinels(t *testing.T) {
+	// Rule 3 is symmetric: a modules/* surface that adopts errclass.Code must
+	// build its sentinels through errclass.* just like a capability surface.
+	files := map[string]string{
+		"modules/canvas/surface/http/handler.go": errclassHTTPHandler(),
+		"modules/canvas/api/errors.go": "package api\n\nimport \"errors\"\n\nvar (\n" +
+			"\tErrBad = errors.New(\"canvas: bad\")\n" +
+			"\tErrGone = errors.New(\"canvas: gone\")\n)\n",
+	}
+	got := runRule(t, "G8-error-hygiene", files)
+	wantFindingCount(t, got, 2)
+	wantFinding(t, got, "ErrBad")
+	wantFinding(t, got, "ErrGone")
+	for _, f := range got {
+		if f.Path != "modules/canvas/api/errors.go" {
+			t.Fatalf("finding path = %q, want modules/canvas/api/errors.go", f.Path)
+		}
+	}
+}
+
+func TestG8ErrorHygiene_ModuleWithoutErrclassCodeStaysClean(t *testing.T) {
+	// Module errors.go using bare errors.New is fine as long as no module
+	// surface calls errclass.Code (the trigger). Widening rule 3 to modules
+	// must not flag today's modules, which classify errors themselves.
+	files := map[string]string{
+		"modules/drama/surface/http/handler.go": "package http\n\nimport \"errors\"\n\nfunc status(err error) error { return errors.New(\"drama\") }\n",
+		"modules/drama/api/errors.go":            "package api\n\nimport \"errors\"\n\nvar ErrNotFound = errors.New(\"drama: not found\")\n",
+	}
+	wantClean(t, runRule(t, "G8-error-hygiene", files))
+}
+
 func TestG8ErrorHygiene_AllowsErrclassBuiltSentinels(t *testing.T) {
 	files := map[string]string{
 		"capability/billing/surface/http/handler.go": errclassHTTPHandler(),
