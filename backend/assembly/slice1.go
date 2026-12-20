@@ -81,7 +81,8 @@ type KV interface {
 // AssetsDeps are the process adapters the assets capability cannot build itself:
 // the object store, the local fallback, the cross-domain reference check and the
 // storage setting lookups (StorageSetting -> System; D12 has no user history
-// level in Slice 1).
+// level in Slice 1). Refs is optional: nil uses the composition root's real
+// canvas+drama projection; tests may inject a fake instead.
 type AssetsDeps struct {
 	Objects assetsapi.Objects
 	Local   assetsapi.Local
@@ -170,17 +171,22 @@ type BillingDeps struct {
 // Slice1 is the wired Day-0 graph. Every field is an aggregate whose own
 // dependencies are already fixed by this file.
 type Slice1 struct {
-	Audit     *audit.Module
-	Policy    *policysettings.Module
-	Mail      *mail.Module
-	Assets    *assets.Module
-	Identity  *identity.Module
-	Billing   *billing.Module
-	Affiliate    *affiliate.Module
-	Payment      *payment.Module
-	Canvas       *canvas.Module
+	Audit         *audit.Module
+	Policy        *policysettings.Module
+	Mail          *mail.Module
+	Assets        *assets.Module
+	Identity      *identity.Module
+	Billing       *billing.Module
+	Affiliate     *affiliate.Module
+	Payment       *payment.Module
+	Canvas        *canvas.Module
 	Announcements *announcements.Module
-	Routes       *http.ServeMux
+	Routes        *http.ServeMux
+
+	// resourceRefs is the real cross-domain reference checker when the default
+	// was used (nil when a test injected AssetsDeps.Refs). BuildPlatform
+	// attaches the drama projection to it once the drama module exists.
+	resourceRefs *resourceReferences
 }
 
 // BuildSlice1 constructs the Slice 1 capabilities and mounts their HTTP surfaces.
@@ -329,7 +335,20 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// (/payment/admin/*). No legacy /billing/* alias is kept.
 	out.Routes.Handle("/payment/", paymentHandler)
 
-	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, handle, now, newID, policyModule, identityModule, auditModule)
+	// The cross-domain reference checker is the data-integrity gate of assets
+	// deletion arbitration. Default: the real projection assembled from this
+	// graph's domains (canvas now; BuildPlatform attaches drama once built). An
+	// explicitly injected AssetsDeps.Refs (tests) replaces the default.
+	refs := deps.Assets.Refs
+	if refs == nil {
+		resourceRefs, refsErr := newResourceReferences(canvasModule)
+		if refsErr != nil {
+			return nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.refs", "assets reference checker wiring failed", refsErr)
+		}
+		refs = resourceRefs
+		out.resourceRefs = resourceRefs
+	}
+	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, handle, now, newID, policyModule, identityModule, auditModule, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -557,13 +576,12 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 // wireAssets adapts the assets store, the injected storage adapters and the
 // bucket lookups, whose top level is the policysettings module, then builds the
 // assets HTTP surface and its write guard over the same module.
-func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
+func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module, refs assetsapi.RefChecker) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
 	if deps.Assets.Objects == nil || deps.Assets.Local == nil {
 		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "AssetsDeps.Objects and AssetsDeps.Local are required")
 	}
-	refs := deps.Assets.Refs
 	if refs == nil {
-		refs = noReferences{}
+		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "assets reference checker is required (fail-closed)")
 	}
 	store, err := assetstore.New(assetstore.Deps{
 		DB: handle,
@@ -1128,13 +1146,6 @@ func sessionUserID(auth *identity.Module) func(r *http.Request) (string, bool) {
 		return principal.UserID, true
 	}
 }
-
-// noReferences is the Slice 1 reference checker: no canvas/drama document exists
-// yet, so nothing can reference a resource. Slice 3 replaces this with the canvas
-// reference projection.
-type noReferences struct{}
-
-func (noReferences) Referenced(context.Context, string) (bool, error) { return false, nil }
 
 // storageSettingValue is the JSON shape stored in policysettings for a bucket.
 type storageSettingValue struct {

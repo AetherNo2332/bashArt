@@ -11,6 +11,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"testing"
@@ -158,6 +159,35 @@ func TestPG_Live_CanvasStore(t *testing.T) {
 	}
 	if items, err := s.List(ctx, "bob"); err != nil || len(items) != 1 || items[0].Title != "bob 的" {
 		t.Fatalf("bob list unaffected = %+v, %v", items, err)
+	}
+	// Delete-arbitration reference projection on real PostgreSQL: live outputs
+	// rows are read across owners; soft-deleted nodes and rows of a deleted
+	// canvas are excluded.
+	if _, err := db.ExecContext(ctx, `INSERT INTO canvas_nodes
+		(owner_scope, canvas_id, node_id, node_type, version, deleted) VALUES
+		('alice', 'c1', 'n-img-deleted-canvas', 'image', 1, 0),
+		('bob', 'c1', 'n-img-live', 'image', 1, 0),
+		('bob', 'c1', 'n-img-deleted-node', 'image', 1, 1)`); err != nil {
+		t.Fatalf("insert output nodes: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO canvas_fields
+		(owner_scope, canvas_id, node_id, path, value_json, version) VALUES
+		('alice', 'c1', 'n-img-deleted-canvas', 'runtime.outputs', $1, 1),
+		('bob', 'c1', 'n-img-live', 'runtime.outputs', $2, 1),
+		('bob', 'c1', 'n-img-deleted-node', 'runtime.outputs', $3, 1)`,
+		`[{"id":"o-deleted-canvas","assetId":"res-deleted-canvas","version":1}]`,
+		`[{"id":"o-live","assetId":"res-live-pg","version":1}]`,
+		`[{"id":"o-deleted-node","assetId":"res-deleted-node","version":1}]`); err != nil {
+		t.Fatalf("insert output fields: %v", err)
+	}
+	outputRows, err := s.OutputFieldRows(ctx, "runtime.outputs")
+	if err != nil || len(outputRows) != 1 || outputRows[0].NodeType != "image" {
+		t.Fatalf("OutputFieldRows on PG = %+v, %v; want the one live image row", outputRows, err)
+	}
+	var liveOutputs []map[string]any
+	if err := json.Unmarshal(outputRows[0].Value, &liveOutputs); err != nil || len(liveOutputs) != 1 ||
+		liveOutputs[0]["assetId"] != "res-live-pg" {
+		t.Fatalf("live outputs on PG = %s, %v", outputRows[0].Value, err)
 	}
 	if err := s.Delete(ctx, "alice", "c1", "t"); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("re-delete error = %v", err)

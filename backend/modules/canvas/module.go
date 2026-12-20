@@ -5,6 +5,7 @@ import (
 	"bashart/backend/modules/canvas/lifecycle"
 	"bashart/backend/modules/canvas/node"
 	"bashart/backend/modules/canvas/read"
+	"bashart/backend/modules/canvas/resourceref"
 	"bashart/backend/modules/canvas/submission"
 	"bashart/backend/modules/canvas/subscribe"
 	"bashart/backend/modules/canvas/write"
@@ -14,8 +15,9 @@ import (
 // Module 是 canvas 域的唯一装配结果。
 //
 // 它按消费方需要分别暴露窄门面（Read / Write / Lifecycle / Subscribe /
-// Submission / Writeback），不提供"大 Service"：读面、写核、订阅、提交视图与
-// 运行态回写各守一条能力轴，消费方只取自己用到的方法集。
+// Submission / Writeback / ResourceReferenceCheck），不提供"大 Service"：读面、
+// 写核、订阅、提交视图、运行态回写与删除仲裁引用投影各守一条能力轴，消费方只取
+// 自己用到的方法集。
 type Module struct {
 	api.Read
 	api.Write
@@ -23,6 +25,7 @@ type Module struct {
 	api.Subscribe
 	api.Submission
 	api.Writeback
+	api.ResourceReferenceCheck
 }
 
 // New 是域的唯一构造入口，也是唯一认识全世界的地方（装配层调用它）。
@@ -60,5 +63,10 @@ func New(d api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{Read: r, Write: w, Lifecycle: lc, Subscribe: sub, Submission: sv, Writeback: wb}, nil
+	rr, err := resourceref.New(resourceref.Deps{Source: d.References})
+	if err != nil {
+		return nil, err
+	}
+	return &Module{Read: r, Write: w, Lifecycle: lc, Subscribe: sub, Submission: sv, Writeback: wb,
+		ResourceReferenceCheck: rr}, nil
 }

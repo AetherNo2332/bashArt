@@ -369,6 +369,45 @@ func (s *S) History(ctx context.Context, ownerScope, canvasID string, cur api.Cu
 	return page, nil
 }
 
+// OutputFieldRows returns the raw value of every field at path on a node that
+// is not soft-deleted and belongs to a canvas that is not soft-deleted, across
+// all owner scopes. It is the persistence half of the delete-arbitration
+// reference projection: the domain parses the returned values against the node
+// declaration, so this store learns no node semantics. Rows are returned in a
+// deterministic (owner, canvas, node) order.
+func (s *S) OutputFieldRows(ctx context.Context, path string) ([]api.OutputFieldRow, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return nil, errors.New("canvas/store: path 不得为空")
+	}
+	rows, err := s.db.Query(ctx, outputFieldRowsSQL, path)
+	if err != nil {
+		return nil, err
+	}
+	out := []api.OutputFieldRow{}
+	for rows.Next() {
+		var (
+			nodeType string
+			value    string
+		)
+		if err := rows.Scan(&nodeType, &value); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		out = append(out, api.OutputFieldRow{NodeType: nodeType, Value: json.RawMessage(value)})
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 const (
 	canvasRowSQL = `SELECT owner_scope, canvas_id, revision
 	FROM canvas_canvases WHERE owner_scope = ? AND canvas_id = ? AND deleted_at = ''`
@@ -420,4 +459,17 @@ const (
 	WHERE owner_scope = ? AND canvas_id = ? AND revision > ?
 	ORDER BY revision ASC
 	LIMIT ?`
+
+	// outputFieldRowsSQL is the only cross-owner read in this store; it exists
+	// solely for the delete-arbitration reference projection. Soft-deleted
+	// canvases and nodes are excluded: their retained rows are history, no
+	// longer a live reference the canvas still shows or submits.
+	outputFieldRowsSQL = `SELECT n.node_type, f.value_json
+	FROM canvas_fields f
+	JOIN canvas_nodes n
+	  ON n.owner_scope = f.owner_scope AND n.canvas_id = f.canvas_id AND n.node_id = f.node_id
+	JOIN canvas_canvases c
+	  ON c.owner_scope = f.owner_scope AND c.canvas_id = f.canvas_id
+	WHERE f.path = ? AND n.deleted = 0 AND c.deleted_at = ''
+	ORDER BY f.owner_scope, f.canvas_id, f.node_id`
 )

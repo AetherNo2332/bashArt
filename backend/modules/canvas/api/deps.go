@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"bashart/backend/foundation/identity"
@@ -49,6 +50,23 @@ type Store interface {
 	Command(ctx context.Context, ownerScope, canvasID, opID string) (CommandRecord, bool, error)
 	// History 从 cur 之后按 revision 升序返回至多 limit 条已应用命令，并带上权威 Head。
 	History(ctx context.Context, ownerScope, canvasID string, cur Cursor, limit int) (Page, error)
+}
+
+// OutputFieldRow 是 OutputFieldRows 返回的一行活节点字段：节点类型决定该字段的声明
+// 形状，Value 是该字段的原始 JSON 值，由域内按声明严格解析。
+type OutputFieldRow struct {
+	NodeType string
+	Value    json.RawMessage
+}
+
+// ReferenceSource 是删除仲裁引用投影的持久读端口（一条独立能力轴：跨 owner 的
+// 引用存在性读）。它不服务用户读面：Store / Directory 的 ownerScope 边界仍是对用户
+// 读写的唯一口径，本端口只回答"现行画布文档里有没有仍指向某存储资源的字段行"。
+//
+// 它返回所有未软删画布上、未软删节点的、位于 path 的字段行（node_type + 原始值）；
+// path 由调用方从 node 的字段声明派生。不返回整块画布内容，不做授权，也不写状态。
+type ReferenceSource interface {
+	OutputFieldRows(ctx context.Context, path string) ([]OutputFieldRow, error)
 }
 
 // Directory 是画布目录 / 生命周期的持久能力端口（一条能力轴：画布行的存在与元数据）。
@@ -101,6 +119,7 @@ type ChangeSource interface {
 type Deps struct {
 	Store        Store
 	Directory    Directory
+	References   ReferenceSource
 	Authorizer   Authorizer
 	ChangeSink   ChangeSink
 	ChangeSource ChangeSource
@@ -114,6 +133,9 @@ func (d Deps) Validate() error {
 	}
 	if d.Directory == nil {
 		return errors.New("canvas: Deps.Directory 未注入")
+	}
+	if d.References == nil {
+		return errors.New("canvas: Deps.References 未注入（删除仲裁引用投影必须 fail-closed）")
 	}
 	if d.Authorizer == nil {
 		return errors.New("canvas: Deps.Authorizer 未注入（授权必须 fail-closed）")
