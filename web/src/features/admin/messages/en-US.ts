@@ -182,6 +182,9 @@ const messages = {
   'admin.column.email': 'Email',
   'admin.column.memo': 'Detail',
   'admin.column.redeemedBy': 'Redeemed by',
+  'admin.column.stage': 'Stage',
+  'admin.column.durationMs': 'Duration (ms)',
+  'admin.column.smtpHost': 'SMTP host',
 
   // ── Channel / model write axis ───────────────────────────────────────────
   'admin.channel.toggle.done': 'Channel model updated.',

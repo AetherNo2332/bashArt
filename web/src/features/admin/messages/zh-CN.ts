@@ -182,6 +182,9 @@ const messages = {
   'admin.column.email': '邮箱',
   'admin.column.memo': '明细',
   'admin.column.redeemedBy': '兑换人',
+  'admin.column.stage': '阶段',
+  'admin.column.durationMs': '耗时（毫秒）',
+  'admin.column.smtpHost': 'SMTP 主机',
 
   // ── 渠道 / 模型写轴 ─────────────────────────────────────────────────────
   'admin.channel.toggle.done': '渠道模型已更新。',

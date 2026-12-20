@@ -257,4 +257,20 @@ describe('admin 配置对象注册表', () => {
     expect(config?.detail?.port).toBe('listPaymentReconciliationItems')
     expect(config?.detail?.rowIdKey).toBe('id')
   })
+
+  test('email-logs 列声明含投递阶段 / 耗时 / SMTP 主机', () => {
+    const config = configById('email-logs')
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'recipient',
+      'kind',
+      'status',
+      'stage',
+      'durationMs',
+      'smtpHost',
+      'time',
+    ])
+    expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.stage')
+    expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.durationMs')
+    expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.smtpHost')
+  })
 })

@@ -1287,6 +1287,9 @@ export function createAdminCapabilityPorts(
         subject: log.subject,
         time: log.createdAt,
         error: log.error,
+        stage: log.stage,
+        durationMs: log.durationMs,
+        smtpHost: log.smtpHost,
       }))
       return { rows, total: page.total, page: page.page }
     },

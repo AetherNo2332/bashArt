@@ -39,6 +39,9 @@ const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
 const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
 const COL_ID: ConfigColumn = { key: 'id', labelKey: 'admin.column.id' }
 const COL_RECIPIENT: ConfigColumn = { key: 'recipient', labelKey: 'admin.column.recipient' }
+const COL_STAGE: ConfigColumn = { key: 'stage', labelKey: 'admin.column.stage' }
+const COL_DURATION: ConfigColumn = { key: 'durationMs', labelKey: 'admin.column.durationMs' }
+const COL_SMTP_HOST: ConfigColumn = { key: 'smtpHost', labelKey: 'admin.column.smtpHost' }
 const COL_LOCATION: ConfigColumn = { key: 'storageLocation', labelKey: 'admin.column.location' }
 const COL_DAY: ConfigColumn = { key: 'day', labelKey: 'admin.column.day' }
 const COL_CHECKED: ConfigColumn = { key: 'checked', labelKey: 'admin.column.checked' }
@@ -331,7 +334,15 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.email-logs.description',
     kind: 'list',
     port: 'listEmailLogs',
-    columns: [COL_RECIPIENT, COL_KIND, COL_STATUS, COL_TIME],
+    columns: [
+      COL_RECIPIENT,
+      COL_KIND,
+      COL_STATUS,
+      COL_STAGE,
+      COL_DURATION,
+      COL_SMTP_HOST,
+      COL_TIME,
+    ],
   },
   {
     id: 'feedbacks',

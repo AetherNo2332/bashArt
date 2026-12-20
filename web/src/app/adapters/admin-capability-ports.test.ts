@@ -17,6 +17,7 @@ import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
 } from '@/capabilities/policysettings'
+import type { MailAdminPort } from '@/capabilities/mail'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 
 interface StoredRow {
@@ -956,5 +957,82 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
         to: '2026-12-19T23:59:59.000Z',
       },
     ])
+  })
+})
+
+describe('admin 适配器：邮件日志观测字段', () => {
+  test('listEmailLogs 映射 stage / durationMs / smtpHost，并保留既有列', async () => {
+    let receivedQuery: unknown
+    const mail: MailAdminPort = {
+      async getConfig() {
+        return null
+      },
+      async saveConfig() {
+        throw new Error('unused')
+      },
+      async sendTestEmail() {
+        return { sent: true }
+      },
+      async listLogs(query) {
+        receivedQuery = query
+        return {
+          logs: [
+            {
+              id: 'log-1',
+              userId: 'u1',
+              toAddress: 'alice@example.com',
+              template: 'verify_email',
+              purpose: 'verify_email',
+              subject: 'your code',
+              status: 'failed',
+              error: 'smtp: 535',
+              stage: 'auth',
+              reason: 'smtp: 535',
+              durationMs: 42,
+              smtpHost: 'smtp.example.com',
+              createdAt: '2026-12-19T10:00:00Z',
+            },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 20,
+          last24h: { failed: 1 },
+        }
+      },
+    }
+    const fallback = {} as AdminPorts
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      mail,
+      {} as never,
+      {} as never,
+      fallback,
+    )
+
+    const page = await ports.listEmailLogs()
+    expect(receivedQuery).toEqual({ page: 1, pageSize: 20 })
+    expect(page).toEqual({
+      rows: [
+        {
+          id: 'log-1',
+          recipient: 'alice@example.com',
+          kind: 'verify_email',
+          status: 'failed',
+          subject: 'your code',
+          time: '2026-12-19T10:00:00Z',
+          error: 'smtp: 535',
+          stage: 'auth',
+          durationMs: 42,
+          smtpHost: 'smtp.example.com',
+        },
+      ],
+      total: 1,
+      page: 1,
+    })
   })
 })
