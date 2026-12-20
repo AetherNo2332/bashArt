@@ -3,6 +3,8 @@ import type { MessageKey } from '@/i18n'
 import { useDevice } from '@/shared/device/device-context'
 import {
   exportReconciliationFilename,
+  failureOf,
+  formatFailure,
   previousBusinessDay,
   validateExportDay,
   validateTestRecipient,
@@ -29,6 +31,8 @@ ChannelModelWriteInput,
   BillingResolveDraft,
   ConfigAction,
   ConfigRowAction,
+  AdminPaymentOrderResult,
+  AdminPaymentReconcileResult,
   RedeemBatchCreateResult,
   RedeemBatchDraft,
 } from '../model/types'
@@ -39,7 +43,14 @@ ChannelModelWriteInput,
  * - 消费方（`ui/config-list.tsx`）只按声明的 `intent` 触发；不按 `action.key` 分发文案或控件。
  * - `exportPaymentReconciliation`：打开日期对话框（默认昨天 T+1）→ 校验 `YYYY-MM-DD` →
  *   带 `AbortSignal` 调 `ports.exportPaymentReconciliationCsv(day, signal)` → 非空 Blob 经
- *   `foundation/device` 的 DownloadPort 触发下载；`null` / 异常落 Notice 提示，不落假文件。
+ *   `foundation/device` 的 DownloadPort 触发下载；失败抛出分类化错误时保留 kind / message
+ *   落 Notice 明细，无真实 Blob 不落假文件、不伪造成功。
+ * - `runPaymentReconciliation`：打开手动对账日期对话框 → 校验 → 调
+ *   `ports.runPaymentReconciliation(day)` → 成功用真实 ReconcileReport 摘要落 Notice 并刷新列表；
+ *   失败保留分类原因，不伪造对账结果。
+ * - `queryPaymentOrder` / `closePaymentOrder`：行内订单动作先二次确认（关单 danger），
+ *   确认后调真实查单 / 关单端口；成功展示后端返回的真实订单状态并刷新列表，失败保持
+ *   对话框错误与 Notice 明细，不伪造成功。
  * - 渠道 / 模型写轴：启停、排序、上游拉取 / 导入、探测；结果经分类化写回执落 Notice，
  *   成功后回调 `onReload` 重读列表；失败保留后端 reason，不造假成功。
  * - 公告 / 横幅写链路：表单弹窗提交 → 调对应写端口 → 分类结果（成功 / 不可用 / 失败）落 Notice，
@@ -59,6 +70,22 @@ export interface ExportReconciliationDialogState {
   recipient: string
   recipientError: TestRecipientError | null
   submitting: boolean
+}
+
+/** 手动对账日期对话框态（与 legacy 导出对话框分开：执行对账会写入对账批次）。 */
+export interface ReconcileDialogState {
+  day: string
+  dayError: ExportDayError | null
+  submitting: boolean
+  error: string | null
+}
+
+/** 查单 / 关单二次确认对话框态；错误保留在对话框内直到重试或取消。 */
+export interface PaymentOrderDialogState {
+  intent: 'queryPaymentOrder' | 'closePaymentOrder'
+  row: AdminRow
+  submitting: boolean
+  error: string | null
 }
 
 /** 公告编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
@@ -143,6 +170,8 @@ export interface ImportDialogState {
 export interface AdminActionNotice {
   tone: 'info' | 'warning' | 'danger'
   messageKey: MessageKey
+  /** 渲染期插值参数（如真实对账计数 / 订单状态）；由 `t(messageKey, params)` 求值。 */
+  params?: Record<string, string | number>
   /** 分类化后端原因（可选），渲染期附在文案后。 */
   detail?: string
 }
@@ -157,6 +186,8 @@ groupDialog: GroupDialogState | null
   channelModelDialog: ChannelModelDialogState | null
   confirmState: ConfirmState | null
   createBatchDialog: CreateBatchDialogState | null
+  reconcileDialog: ReconcileDialogState | null
+  orderDialog: PaymentOrderDialogState | null
   resolveDialog: ResolveDialogState | null
   bulkDialog: BulkDialogState | null
   grantDialog: GrantDialogState | null
@@ -165,7 +196,10 @@ groupDialog: GroupDialogState | null
   triggerRowAction: (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => void
   setDialogDay: (day: string) => void
   setDialogRecipient: (recipient: string) => void
+  setReconcileDay: (day: string) => void
   confirmDialog: () => void
+  confirmReconcile: () => void
+  confirmOrderAction: () => void
   cancelDialog: () => void
   toggleCandidate: (modelKey: string) => void
   confirmImport: () => void
@@ -229,6 +263,33 @@ function doneKeyForIntent(intent: AdminActionIntent): MessageKey {
   }
 }
 
+/** 导出失败 → Notice：unavailable 保留原有警告口径，其余（forbidden / 校验 / 网络）落真实失败明细。 */
+function exportFailureNotice(error: unknown): AdminActionNotice {
+  const failure = failureOf(error)
+  if (failure.kind === 'unavailable') {
+    return failure.message.trim().length > 0
+      ? {
+          tone: 'warning',
+          messageKey: 'admin.exportReconciliation.notice.unavailable',
+          detail: formatFailure(failure),
+        }
+      : { tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' }
+  }
+  return {
+    tone: 'danger',
+    messageKey: 'admin.exportReconciliation.notice.failed',
+    detail: formatFailure(failure),
+  }
+}
+
+/** 写轴分类化失败 → Notice：始终带 `kind: message` 明细，不伪装成功。 */
+function writeFailureNotice(
+  messageKey: MessageKey,
+  failure: { kind: string; message?: string },
+): AdminActionNotice {
+  return { tone: 'danger', messageKey, detail: formatFailure(failure) }
+}
+
 export function useAdminAction(
   ports: AdminPorts,
   options: AdminActionOptions = {},
@@ -245,6 +306,8 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [channelModelDialog, setChannelModelDialog] = useState<ChannelModelDialogState | null>(null)
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
   const [createBatchDialog, setCreateBatchDialog] = useState<CreateBatchDialogState | null>(null)
+  const [reconcileDialog, setReconcileDialog] = useState<ReconcileDialogState | null>(null)
+  const [orderDialog, setOrderDialog] = useState<PaymentOrderDialogState | null>(null)
   const [resolveDialog, setResolveDialog] = useState<ResolveDialogState | null>(null)
   const [bulkDialog, setBulkDialog] = useState<BulkDialogState | null>(null)
   const [grantDialog, setGrantDialog] = useState<GrantDialogState | null>(null)
@@ -272,33 +335,35 @@ setGroupDialog(null)
     setChannelModelDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
+    setReconcileDialog(null)
+    setOrderDialog(null)
     setResolveDialog(null)
     setBulkDialog(null)
     setGrantDialog(null)
     setNotice(null)
   }, [])
 
-  // 直接导出（无日期对话框）：订单 / 批次列表按当前筛选拉 CSV，非空 Blob 经设备下载，
-  // null / 异常落 Notice；在途请求随卸载或重复触发 abort。
+  // 直接导出（无日期对话框）：订单 / 批次列表按当前筛选拉 CSV，真实 Blob 经设备下载；
+  // 分类化失败保留真实原因落 Notice，无 Blob 不触发下载；在途请求随卸载或重复触发 abort。
   const runDirectExport = useCallback(
-    async (loader: (signal: AbortSignal) => Promise<Blob | null>, filename: string) => {
+    async (loader: (signal: AbortSignal) => Promise<Blob>, filename: string) => {
       abortRef.current?.abort()
       abortRef.current = null
       setNotice(null)
       const controller = new AbortController()
       abortRef.current = controller
-      let blob: Blob | null
+      let blob: Blob
       try {
         blob = await loader(controller.signal)
-      } catch {
+      } catch (err) {
         if (controller.signal.aborted) return
         if (abortRef.current === controller) abortRef.current = null
-        setNotice({ tone: 'danger', messageKey: 'admin.exportReconciliation.notice.failed' })
+        setNotice(exportFailureNotice(err))
         return
       }
       if (controller.signal.aborted) return
       if (abortRef.current === controller) abortRef.current = null
-      if (blob === null) {
+      if (!(blob instanceof Blob)) {
         setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
         return
       }
@@ -378,6 +443,25 @@ setGroupDialog(null)
         case 'exportPaymentItems': {
           // 明细导出需要选定批次 runId；页面级动作尚无行选择上下文，回退不可用提示。
           setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+          return
+        }
+        case 'runPaymentReconciliation': {
+          abortRef.current?.abort()
+          abortRef.current = null
+          setNotice(null)
+          setReconcileDialog({
+            day: previousBusinessDay(now()),
+            dayError: null,
+            submitting: false,
+            error: null,
+          })
+          return
+        }
+        case 'queryPaymentOrder':
+        case 'closePaymentOrder': {
+          if (row === null) return
+          clearTransient()
+          setOrderDialog({ intent, row, submitting: false, error: null })
           return
         }
         case 'createAnnouncement':
@@ -464,6 +548,12 @@ case 'createUserGroup':
     )
   }, [])
 
+  const setReconcileDay = useCallback((day: string) => {
+    setReconcileDialog((current) =>
+      current === null ? current : { ...current, day, dayError: null, error: null },
+    )
+  }, [])
+
   const cancelDialog = useCallback(() => {
     abortRef.current?.abort()
     abortRef.current = null
@@ -476,6 +566,8 @@ setGroupDialog(null)
     setChannelModelDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
+    setReconcileDialog(null)
+    setOrderDialog(null)
     setResolveDialog(null)
     setBulkDialog(null)
     setGrantDialog(null)
@@ -812,6 +904,140 @@ const submitGroup = useCallback(
     resolveWriteResult(intent, result, () => setConfirmState(null))
   }, [confirmState, ports, resolveWriteResult, onReload])
 
+  // ── 手动对账 / 查单 / 关单写轴 ───────────────────────────────────────────
+
+  const confirmReconcile = useCallback(async () => {
+    if (reconcileDialog === null) return
+    const rawDay = reconcileDialog.day
+    const day = rawDay.trim()
+    const dayError = validateExportDay(day)
+    if (dayError !== null) {
+      setReconcileDialog((current) =>
+        current === null
+          ? current
+          : { ...current, day: rawDay, dayError, submitting: false, error: null },
+      )
+      return
+    }
+
+    setNotice(null)
+    setReconcileDialog((current) =>
+      current === null
+        ? current
+        : { ...current, day, dayError: null, submitting: true, error: null },
+    )
+
+    let result: AdminPaymentReconcileResult
+    try {
+      result = await ports.runPaymentReconciliation(day)
+    } catch (err) {
+      const notice = writeFailureNotice('admin.reconcile.notice.failed', failureOf(err))
+      setReconcileDialog((current) =>
+        current === null
+          ? current
+          : { ...current, submitting: false, error: notice.detail ?? 'unknown' },
+      )
+      setNotice(notice)
+      return
+    }
+
+    if (result.ok) {
+      const report = result.report
+      setReconcileDialog(null)
+      setNotice({
+        tone: 'info',
+        messageKey: 'admin.reconcile.notice.done',
+        params: {
+          day: report.day,
+          checked: report.checked,
+          mismatched: report.mismatched,
+          items: report.items.length,
+        },
+      })
+      onReload?.()
+      return
+    }
+
+    const notice = writeFailureNotice('admin.reconcile.notice.failed', result)
+    setReconcileDialog((current) =>
+      current === null
+        ? current
+        : { ...current, submitting: false, error: notice.detail ?? formatFailure(result) },
+    )
+    setNotice(notice)
+  }, [onReload, ports, reconcileDialog])
+
+  const confirmOrderAction = useCallback(async () => {
+    if (orderDialog === null) return
+    const { intent, row } = orderDialog
+    const orderId = String(row.order ?? '').trim()
+    if (orderId.length === 0) {
+      const failure = { kind: 'invalid', message: '' }
+      setOrderDialog((current) =>
+        current === null
+          ? current
+          : { ...current, submitting: false, error: formatFailure(failure) },
+      )
+      setNotice(writeFailureNotice('admin.payment.notice.failed', failure))
+      return
+    }
+
+    setNotice(null)
+    setOrderDialog((current) =>
+      current === null ? current : { ...current, submitting: true, error: null },
+    )
+
+    let result: AdminPaymentOrderResult
+    try {
+      result =
+        intent === 'queryPaymentOrder'
+          ? await ports.queryPaymentOrder(orderId)
+          : await ports.closePaymentOrder(orderId)
+    } catch (err) {
+      const failure = failureOf(err)
+      const notice = writeFailureNotice('admin.payment.notice.failed', failure)
+      setOrderDialog((current) =>
+        current === null
+          ? current
+          : { ...current, submitting: false, error: formatFailure(failure) },
+      )
+      setNotice(notice)
+      return
+    }
+
+    if (!result.ok) {
+      const notice = writeFailureNotice('admin.payment.notice.failed', result)
+      setOrderDialog((current) =>
+        current === null
+          ? current
+          : { ...current, submitting: false, error: formatFailure(result) },
+      )
+      setNotice(notice)
+      return
+    }
+
+    const order = result.order
+    setOrderDialog(null)
+    if (intent === 'queryPaymentOrder') {
+      setNotice({
+        tone: 'info',
+        messageKey: 'admin.payment.notice.queryDone',
+        params: {
+          order: order.id,
+          status: order.status,
+          paid: `${order.paidCents} ${order.currency}`.trim(),
+        },
+      })
+    } else {
+      setNotice({
+        tone: 'info',
+        messageKey: 'admin.payment.notice.closeDone',
+        params: { order: order.id, status: order.status },
+      })
+    }
+    onReload?.()
+  }, [onReload, orderDialog, ports])
+
   const confirmExportReconciliation = useCallback(
     async (dayInput: string) => {
       // 重复确认：先中止上一次在途请求，再按本次输入继续。
@@ -835,20 +1061,20 @@ const submitGroup = useCallback(
       const controller = new AbortController()
       abortRef.current = controller
 
-      let blob: Blob | null
+      let blob: Blob
       try {
         blob = await ports.exportPaymentReconciliationCsv(day, controller.signal)
-      } catch {
+      } catch (err) {
         if (controller.signal.aborted) return
         if (abortRef.current === controller) abortRef.current = null
         setDialog(null)
-        setNotice({ tone: 'danger', messageKey: 'admin.exportReconciliation.notice.failed' })
+        setNotice(exportFailureNotice(err))
         return
       }
       if (controller.signal.aborted) return
       if (abortRef.current === controller) abortRef.current = null
 
-      if (blob === null) {
+      if (!(blob instanceof Blob)) {
         setDialog(null)
         setNotice({
           tone: 'warning',
@@ -1110,6 +1336,8 @@ groupDialog,
     channelModelDialog,
     confirmState,
     createBatchDialog,
+    reconcileDialog,
+    orderDialog,
     resolveDialog,
     bulkDialog,
     grantDialog,
@@ -1118,7 +1346,10 @@ groupDialog,
     triggerRowAction,
     setDialogDay,
     setDialogRecipient,
+    setReconcileDay,
     confirmDialog,
+    confirmReconcile,
+    confirmOrderAction,
     cancelDialog,
     toggleCandidate,
     confirmImport,

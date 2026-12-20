@@ -20,7 +20,10 @@ export type FieldKind =
   | 'textarea'
   | 'json'
 
-/** 后端合同缺口标注（对齐 backlog B-03/B-04/B-05/B-06；capability = 现有能力包可接）。 */
+/**
+ * 后端合同缺口标注（对齐 backlog B-03/B-04/B-05/B-06；capability = 现有能力包可接）。
+ * 仅真实缺后端 / 断链的配置对象声明 gap；已接通项不声明，页面不再展示失真的占位提示。
+ */
 export type GapId = 'B-03' | 'B-04' | 'B-05' | 'B-06' | 'capability'
 
 export interface FieldOption {
@@ -88,6 +91,9 @@ export type AdminActionIntent =
   | 'resolveBillingOrder'
   | 'resolveBillingOrdersBatch'
   | 'grantCredits'
+  | 'runPaymentReconciliation'
+  | 'queryPaymentOrder'
+  | 'closePaymentOrder'
 
 export interface ConfigAction {
   key: string
@@ -118,9 +124,10 @@ export interface AdminConfig {
   titleKey: string
   descriptionKey: string
   kind: ConfigKind
-  gap: GapId
-  /** 缺口说明文案 key（渲染期 t()）。 */
-  gapLabelKey: string
+  /** 真实缺口标注；已接通配置对象不声明，PageFrame 不渲染缺口 Notice。 */
+  gap?: GapId
+  /** 缺口说明文案 key（渲染期 t()）；与 `gap` 成对声明。 */
+  gapLabelKey?: string
   /** 端口方法名（对应 AdminPorts 上的一条能力轴）。 */
   port: string
   /** 声明的后端设置 key（policysettings 写入 / 读取用）；缺省回退到 `id`。 */
@@ -226,6 +233,89 @@ export interface AdminLoginLogQuery {
   page?: number
   pageSize?: number
 }
+
+/**
+ * 支付订单列表筛选（admin 域查询；装配层映射为 payment 能力包 OrderQuery）。
+ * 只映射后端真实存在且可筛选的字段，空值不下发。
+ */
+export interface AdminPaymentOrderQuery {
+  status?: string
+  keyword?: string
+  provider?: string
+  timeField?: 'created' | 'paid' | 'credited'
+  from?: string
+  to?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 支付对账批次列表筛选（映射为 payment 能力包 ReconciliationQuery）。 */
+export interface AdminPaymentReconciliationQuery {
+  status?: string
+  from?: string
+  to?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 支付对账明细筛选（映射为 payment 能力包 ReconciliationItemQuery；runId 走路径）。 */
+export interface AdminPaymentReconciliationItemQuery {
+  result?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 支付手动对账回执投影（后端 `ReconcileReport` 的域自有形状）。 */
+export interface AdminPaymentReconcileReport {
+  day: string
+  runId: string
+  checked: number
+  mismatched: number
+  items: string[]
+}
+
+/** 支付订单查询 / 关单结果投影（后端 `PaymentOrder` 的域自有形状）。 */
+export interface AdminPaymentOrderView {
+  id: string
+  userId: string
+  productId: string
+  provider: string
+  providerOrderId: string
+  tradeNo: string
+  amountCents: number
+  paidCents: number
+  currency: string
+  status: string
+  creditedMicrocredits: number | string
+  stockReserved: boolean
+  idempotencyKey: string
+  payUrl: string
+  createdAt: string
+  updatedAt: string
+  paidAt: string
+  creditedAt: string
+}
+
+/**
+ * 分类化失败事实：保留机器可读 kind 与后端 message / status / code，
+ * 供域端口回执与导出异常携带（不用 null / boolean 含糊表达失败）。
+ */
+export interface AdminFailure {
+  kind: string
+  message: string
+  status?: number
+  code?: string
+}
+
+/** 手动对账写回执：成功携带真实对账摘要；失败保留分类化原因。 */
+export type AdminPaymentReconcileResult =
+  | { ok: true; report: AdminPaymentReconcileReport }
+  | ({ ok: false } & AdminFailure)
+
+/** 查单 / 关单回执：成功携带后端返回的真实订单视图；失败保留分类化原因。 */
+export type AdminPaymentOrderResult =
+  | { ok: true; order: AdminPaymentOrderView }
+  | ({ ok: false } & AdminFailure)
 
 /** 新建 / 编辑用户分组草稿（管理员表单；camelCase，适配器翻译成 wire snake_case）。 */
 export interface AdminUserGroupDraft {

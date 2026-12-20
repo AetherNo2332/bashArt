@@ -2,6 +2,11 @@ import type {
   AdminBulkDisableResult,
   AdminListPage,
   AdminLoginLogQuery,
+  AdminPaymentOrderQuery,
+  AdminPaymentOrderResult,
+  AdminPaymentReconcileResult,
+  AdminPaymentReconciliationItemQuery,
+  AdminPaymentReconciliationQuery,
   AdminRow,
   AdminStorageProbe,
   AdminStorageResourceStats,
@@ -128,30 +133,47 @@ export interface AdminPorts {
   deleteChannelModel(id: string): Promise<AdminWriteResult>
 
   // ── C 支付 / 额度 ───────────────────────────────────────────────────────
-  listPayments(): Promise<AdminListPage<AdminRow> | null>
+  /** 支付订单列表；query 按后端真实筛选项（含 page / pageSize）透传，空值不下发。 */
+  listPayments(query?: AdminPaymentOrderQuery): Promise<AdminListPage<AdminRow> | null>
   listCreditOperations(): Promise<AdminListPage<AdminRow> | null>
   listRedemptionCodes(): Promise<AdminListPage<AdminRow> | null>
 /** 推广佣金列表（capabilities/affiliate 后台佣金读轴）。 */
   listAffiliateCommissions(): Promise<AdminListPage<AdminRow> | null>
-  /** payment 对账批次列表（capabilities/payment 管理员读轴）。 */
-  listPaymentReconciliations(): Promise<AdminListPage<AdminRow> | null>
-  /** payment 对账明细列表（按批次 runId；capabilities/payment 管理员读轴）。 */
-  listPaymentReconciliationItems(runId: string): Promise<AdminListPage<AdminRow> | null>
+  /** payment 对账批次列表（capabilities/payment 管理员读轴；query 真实透传筛选与分页）。 */
+  listPaymentReconciliations(
+    query?: AdminPaymentReconciliationQuery,
+  ): Promise<AdminListPage<AdminRow> | null>
+  /** payment 对账明细列表（按批次 runId；query 透传 result / page / pageSize）。 */
+  listPaymentReconciliationItems(
+    runId: string,
+    query?: AdminPaymentReconciliationItemQuery,
+  ): Promise<AdminListPage<AdminRow> | null>
   /** billing 单批次兑换码列表（按批次 id；capabilities/billing 管理员读轴）。 */
   listRedeemCodes(batchId: string): Promise<AdminListPage<AdminRow> | null>
   /** billing 账单订单列表（capabilities/billing 管理员读轴）。 */
   listBillingOrders(): Promise<AdminListPage<AdminRow> | null>
   /**
-   * 导出指定业务日（`YYYY-MM-DD`）的 payment 对账 CSV。未接通 / 分类化失败时
-   * 返回 null（不伪造成功回执）；能力包端口失败抛分类错误，由装配层归一为 null。
+   * 导出指定业务日（`YYYY-MM-DD`）的 payment 对账 CSV。
+   * 成功返回真实 CSV Blob（无 Blob 即失败）；分类化失败以 `AdminFailure` 形状抛出
+   * （含 forbidden / 校验 / 网络 / unavailable），由 UI 捕获并展示真实分类原因，
+   * 不吞成 null、不伪造下载文件。
    */
-  exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob | null>
-  /** 导出订单 CSV（复用当前读筛选；未接通 / 失败返回 null，不伪造文件）。 */
-  exportPaymentOrdersCsv(signal?: AbortSignal): Promise<Blob | null>
-  /** 导出对账批次 CSV（复用当前读筛选；未接通 / 失败返回 null，不伪造文件）。 */
-  exportPaymentRunsCsv(signal?: AbortSignal): Promise<Blob | null>
-  /** 导出指定批次对账明细 CSV（runId 必填；未接通 / 失败返回 null，不伪造文件）。 */
-  exportPaymentItemsCsv(runId: string, signal?: AbortSignal): Promise<Blob | null>
+  exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob>
+  /** 导出订单 CSV；失败抛分类化 `AdminFailure`，不返回 null、不伪造文件。 */
+  exportPaymentOrdersCsv(signal?: AbortSignal): Promise<Blob>
+  /** 导出对账批次 CSV；失败抛分类化 `AdminFailure`，不返回 null、不伪造文件。 */
+  exportPaymentRunsCsv(signal?: AbortSignal): Promise<Blob>
+  /** 导出指定批次对账明细 CSV（runId 必填）；失败抛分类化 `AdminFailure`，不伪造文件。 */
+  exportPaymentItemsCsv(runId: string, signal?: AbortSignal): Promise<Blob>
+  /** 手动执行某业务日对账（真实 admin 写操作）；成功返回后端 ReconcileReport 投影。 */
+  runPaymentReconciliation(
+    day: string,
+    signal?: AbortSignal,
+  ): Promise<AdminPaymentReconcileResult>
+  /** 向支付渠道查询一笔订单的当前状态（可能按凭据补记入账），返回真实订单或分类失败。 */
+  queryPaymentOrder(orderId: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
+  /** 关闭一笔未支付订单（后端先查渠道再决定入账 / 关单），返回真实订单或分类失败。 */
+  closePaymentOrder(orderId: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
   /** 禁用兑换码批次（含其未兑换码；能力包写轴，分类化回执归一为 AdminWriteResult）。 */
   disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult>
   /** 禁用单条兑换码（能力包写轴，分类化回执归一为 AdminWriteResult）。 */
