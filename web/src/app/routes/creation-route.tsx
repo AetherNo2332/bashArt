@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useEffect, useState } from 'react'
-import { Navigate, useLocation } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { createUnavailableCreationPorts } from '@/features/creation'
+import { useCanvasPorts } from '@/features/canvas'
 import { useAuthDialogStore } from '../auth-scene'
 import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
 import { appPolicySettingsAdapter } from '../adapters/policysettings-runtime'
@@ -32,9 +33,17 @@ function useCreationSubmitGate(): () => Promise<boolean> {
 export function CreationHomeRoute() {
   const onRequireAuth = useCreationSubmitGate()
   const appearance = usePublicAppearance()
+  const navigate = useNavigate()
+  const canvasPorts = useCanvasPorts()
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
-      <CreationHomePage onRequireAuth={onRequireAuth} appearance={appearance} />
+      <CreationHomePage
+        onRequireAuth={onRequireAuth}
+        appearance={appearance}
+        canvasLibrary={canvasPorts.library}
+        onOpenCanvas={(canvasId) => navigate(`/canvas/${encodeURIComponent(canvasId)}`)}
+        onBrowseCanvases={() => navigate('/canvas')}
+      />
     </Suspense>
   )
 }

@@ -1,4 +1,15 @@
-import { Film, History, Image, Images, PencilRuler, ShoppingBag, Sparkles, Video, type LucideIcon } from 'lucide-react'
+import {
+  Blocks,
+  Film,
+  History,
+  Image,
+  Images,
+  PencilRuler,
+  ShoppingBag,
+  Sparkles,
+  Video,
+  type LucideIcon,
+} from 'lucide-react'
 import type { MessageKey } from '@/i18n'
 
 export interface TopNavItem {
@@ -41,6 +52,7 @@ export const TOP_NAV_GROUPS: readonly TopNavGroup[] = [
     labelKey: 'app.nav.group.resources',
     items: [
       { to: '/skills', labelKey: 'app.nav.skills', icon: Sparkles },
+      { to: '/plugins', labelKey: 'app.nav.plugins', icon: Blocks },
       { to: '/assets', labelKey: 'app.nav.assets', icon: Images },
     ],
   },

@@ -1,12 +1,12 @@
 import type { PublicAppearance } from '@/capabilities/policysettings'
+import type { CanvasLibraryPorts } from '@/features/canvas'
 import { createUnavailableCreationPorts } from '../api/unavailable-ports'
 import { useComposer } from '../hooks/use-composer'
 import { useCreationSession } from '../hooks/use-creation-session'
 import type { CreationPorts } from '../model/ports'
-import { AgentEntry } from './landing/agent-entry'
 import { HomeFooter } from './landing/home-footer'
 import { LandingHero } from './landing/hero-composer'
-import { TemplateGallery } from './landing/template-gallery'
+import { RecentCanvases } from './landing/recent-canvases'
 
 /**
  * 创作首页（`/`）：空态着陆编排。页面自身只做布局槽位与接线，
@@ -16,10 +16,16 @@ export function HomePage({
   ports,
   onRequireAuth,
   appearance,
+  canvasLibrary,
+  onOpenCanvas,
+  onBrowseCanvases,
 }: {
   ports?: CreationPorts
   onRequireAuth?: () => boolean | Promise<boolean>
   appearance?: PublicAppearance
+  canvasLibrary?: CanvasLibraryPorts
+  onOpenCanvas?: (canvasId: string) => void
+  onBrowseCanvases?: () => void
 }) {
   const resolved = ports ?? createUnavailableCreationPorts()
   const session = useCreationSession(resolved, onRequireAuth)
@@ -29,8 +35,11 @@ export function HomePage({
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex-1 overflow-y-auto">
         <LandingHero ports={resolved} session={session} composer={composer} />
-        <TemplateGallery ports={resolved} onUseTemplate={(prompt) => session.setDraft(prompt)} />
-        <AgentEntry />
+        <RecentCanvases
+          ports={canvasLibrary}
+          onOpenCanvas={onOpenCanvas}
+          onBrowseCanvases={onBrowseCanvases}
+        />
       </div>
       <HomeFooter copyright={appearance?.footerCopyright} purchaseLink={appearance?.purchaseLink} />
     </div>

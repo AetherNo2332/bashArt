@@ -226,7 +226,7 @@ export function UsersPane(props: {
                 const rowId = String(row.id)
                 const isSelected = selected.has(rowId)
                 return (
-                  <tr key={rowId} className="border-b border-line last:border-b-0 hover:bg-raised">
+        <tr key={rowId} className="h-11 border-b border-line last:border-b-0 hover:bg-raised">
                     <td className="px-3 py-2">
                       <input
                         type="checkbox"

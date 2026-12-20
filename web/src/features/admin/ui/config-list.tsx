@@ -318,7 +318,7 @@ description={confirmDescription(actionApi.confirmState.intent)}
               {rows.map((row, rowIndex) => (
                 <tr
                   key={String(row.id ?? rowIndex)}
-                  className="border-b border-line last:border-b-0 hover:bg-raised"
+                  className="h-11 border-b border-line last:border-b-0 hover:bg-raised"
                 >
                   {columns.map((column) => {
                     const value = cellValue(row, column.key)

@@ -1,5 +1,6 @@
-import { ArrowUp, Clapperboard, FileText, Image as ImageIcon, Mic, Paperclip, Sparkles } from 'lucide-react'
+import { ArrowUp, Clapperboard, FileText, Image as ImageIcon, RefreshCw, Sparkles } from 'lucide-react'
 import { m, useReducedMotion } from 'motion/react'
+import { useState } from 'react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
@@ -40,18 +41,24 @@ export function LandingHero({
 }) {
   const t = useT()
   const reducedMotion = useReducedMotion()
+  const [suggestionBatch, setSuggestionBatch] = useState(0)
 
   const suggestionKeys = [
     'creation.suggestion.1',
     'creation.suggestion.2',
     'creation.suggestion.3',
     'creation.suggestion.4',
+    'creation.suggestion.5',
+    'creation.suggestion.6',
+    'creation.suggestion.7',
+    'creation.suggestion.8',
   ] as const
   const todayKey = new Date().toISOString().slice(0, 10)
   const suggestions = rotateSuggestions(
     suggestionKeys.map((key) => t(key)),
     todayKey,
     4,
+    suggestionBatch * 4,
   )
   // 发送按钮只由草稿决定是否可点；端口不可用时的拒绝由 use-creation-session.submit 负责。
   const canSend = canSubmitDraft(session.draft)
@@ -84,43 +91,35 @@ export function LandingHero({
 
           <PromptInputActions className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex flex-wrap items-center gap-1">
-              <Select
-                className="h-7 w-auto border-0 bg-transparent px-2 text-caption font-medium text-muted shadow-none hover:bg-surface-hover hover:text-fg"
-                value={composer.mode}
-                onValueChange={(value) => composer.setMode(value as CreationMode)}
-                options={MODE_OPTIONS.map((option) => ({ value: option.value, label: t(option.labelKey) }))}
-                aria-label={t('creation.composer.mode')}
-              />
-              <Select
-                className="h-7 w-auto border-0 bg-transparent px-2 text-caption text-faint shadow-none"
-                disabled
-                placeholder={t('creation.model.placeholder')}
-                options={[]}
-                aria-label={t('creation.model.placeholder')}
-              />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled
-                title={t('creation.action.attachments')}
-                aria-label={t('creation.action.attachments')}
-                className="size-7 rounded-lg text-faint"
-              >
-                <Paperclip className="size-3.5" />
-              </Button>
+              {composer.modes.length > 0 ? (
+                <span data-hero-mode>
+                  <Select
+                    className="h-7 w-auto border-0 bg-transparent px-2 text-caption font-medium text-muted shadow-none hover:bg-surface-hover hover:text-fg"
+                    value={composer.mode}
+                    onValueChange={(value) => composer.setMode(value as CreationMode)}
+                    options={MODE_OPTIONS.filter((option) => composer.modes.includes(option.value)).map((option) => ({
+                      value: option.value,
+                      label: t(option.labelKey),
+                    }))}
+                    aria-label={t('creation.composer.mode')}
+                  />
+                </span>
+              ) : null}
+              {composer.models.length > 0 ? (
+                <span data-hero-model>
+                  <Select
+                    className="h-7 w-auto border-0 bg-transparent px-2 text-caption text-faint shadow-none"
+                    value={composer.modelId ?? undefined}
+                    onValueChange={(value) => composer.setModelId(value)}
+                    placeholder={t('creation.model.placeholder')}
+                    options={composer.models.map((model) => ({ value: model.id, label: model.label }))}
+                    aria-label={t('creation.model.placeholder')}
+                  />
+                </span>
+              ) : null}
             </div>
 
             <div className="flex items-center gap-1.5">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled
-                title={t('creation.action.voice')}
-                aria-label={t('creation.action.voice')}
-                className="size-7 rounded-lg text-faint"
-              >
-                <Mic className="size-3.5" />
-              </Button>
               <Button
                 variant={canSend ? 'default' : 'outline'}
                 size="icon-sm"
@@ -170,6 +169,27 @@ export function LandingHero({
             </m.span>
           )
         })}
+        <m.span
+          className="inline-flex"
+          initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{
+            duration: reducedMotion ? 0 : motionTokens.duration.state,
+            delay: reducedMotion ? 0 : 4 * 0.035,
+            ease: motionTokens.easing.enter,
+          }}
+        >
+          <TextureButton
+            variant="minimal"
+            data-suggestions-refresh
+            className="h-10 w-auto text-muted hover:text-fg"
+            innerClassName="gap-1.5 px-3 text-caption font-medium"
+            onClick={() => setSuggestionBatch((batch) => batch + 1)}
+          >
+            <RefreshCw aria-hidden className="size-3.5 text-faint" />
+            <span>{t('creation.suggestions.refresh')}</span>
+          </TextureButton>
+        </m.span>
       </div>
 
       {!ports.available ? (

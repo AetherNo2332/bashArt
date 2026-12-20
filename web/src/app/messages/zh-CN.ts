@@ -13,6 +13,7 @@ const messages = {
   'app.nav.drama': '短剧',
   'app.nav.ecommerce': '电商',
   'app.nav.skills': '技能',
+  'app.nav.plugins': '插件',
   'app.nav.settings': '设置',
   'app.nav.admin': '后台',
   'app.nav.group.create': '创作',

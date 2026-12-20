@@ -6,6 +6,12 @@ const messages = {
   // ── Shell ───────────────────────────────────────────────────────────────
   'admin.shell.label': 'Admin navigation',
   'admin.shell.searchPlaceholder': 'Search configuration',
+  'admin.shell.area': 'Admin',
+  'admin.shell.categories': 'Categories',
+  'admin.shell.changelog': 'Changelog',
+  'admin.shell.changelogEmpty': 'No changelog entries yet; they will appear here when the changelog capability is connected.',
+  'admin.shell.searchEmpty': 'No matching settings',
+  'admin.shell.backToWorkspace': 'Back to workspace',
 
   // ── Groups ──────────────────────────────────────────────────────────────
   'admin.group.users': 'Users & access',
@@ -97,7 +103,7 @@ const messages = {
 
   // ── Not found ───────────────────────────────────────────────────────────
   'admin.notFound.title': 'Configuration not found',
-  'admin.notFound.body': 'This address is not in the admin registry. Enter from the sidebar navigation.',
+  'admin.notFound.body': 'This address is not in the admin registry. Enter from the categories menu in the top bar.',
 
   // ── Actions ─────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': 'Export reconciliation CSV',

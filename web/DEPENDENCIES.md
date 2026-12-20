@@ -109,3 +109,4 @@
 - `package.json` / `bun.lock` 精确移除 `@fontsource-variable/inter`；无新增依赖。
 - `web/size-baseline.json` 更新为 2026-12-20 实测：JS+CSS gzip `697,157 B`（JS `592,285 B` / CSS `104,872 B`），字体 `208 files / 10,680,504 B`。旧台账 `616,661 B` 是 `feat/uiux-legacy-1to1-dsh` 在多次 main 合并前的旧分支值，不能当作同基线 delta；本次字体资产净减少 `218,840 B` / 7 个文件。
 - 本批 `bun run typecheck`、`bun run guard`（911 files pass）、`bun run build`、`bun run size`（B1/B2/B3 通过）均有通过记录；测试切口为 `legacy-visual.test.tsx` 与 `aceternity-primitives.test.tsx`（清理后 3 pass / 0 fail）。
+- 随后独立验证首页 V2 / 顶栏 / 后台顶栏改动（不含在本清债批次内）：最终 `web/size-baseline.json` 为 JS+CSS gzip `698,347 B`（JS `593,280 B` / CSS `105,067 B`），相对清理批次 `+1,190 B` gzip；字体保持 `208 files / 10,680,504 B`；最终 `bun run guard` 918 files 通过。

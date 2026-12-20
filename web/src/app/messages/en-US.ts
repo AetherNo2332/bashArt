@@ -9,6 +9,7 @@ const messages = {
   'app.nav.drama': 'Drama',
   'app.nav.ecommerce': 'E-commerce',
   'app.nav.skills': 'Skills',
+  'app.nav.plugins': 'Plugins',
   'app.nav.settings': 'Settings',
   'app.nav.admin': 'Admin',
   'app.nav.group.create': 'Create',

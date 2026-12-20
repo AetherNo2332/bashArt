@@ -3,31 +3,38 @@
   "capturedAt": "2026-12-20",
   "branch": "feat/p1-home-v2",
   "command": "bun run build; gzip level 9 over dist/assets/*.{js,css}",
-  "note": "V2 dependency-cleanup batch measured from main 2300b0cec. Removed @fontsource-variable/inter from the dependency graph and font stacks, removed five shared UI primitives with zero production references, and moved legacy-visual.css into @layer components. The previous ledger entry was captured on feat/uiux-legacy-1to1-dsh before several main merges, so JS/CSS totals are not a like-for-like delta; fonts dropped from 215 files / 10,899,344 bytes to 208 files / 10,680,504 bytes by removing Inter.",
-  "current": {
+  "note": "V2 homepage batch measured from main 2300b0cec. Dependency cleanup was measured separately on the same branch at 697,157 B JS+CSS gzip (JS 592,285 / CSS 104,872; fonts 208 files / 10,680,504 bytes); this entry is the final state after the homepage/topbar/admin work: +1,190 B gzip. The prior ledger entry (616,661 B) was captured on feat/uiux-legacy-1to1-dsh before several main merges, so it is not a like-for-like baseline. No budget gate was weakened.",
+  "previousCleanup": {
     "totalJsCssGzip": 697157,
     "jsGzip": 592285,
     "cssGzip": 104872,
     "fontFiles": 208,
     "fontBytes": 10680504
   },
+  "current": {
+    "totalJsCssGzip": 698347,
+    "jsGzip": 593280,
+    "cssGzip": 105067,
+    "fontFiles": 208,
+    "fontBytes": 10680504
+  },
   "largestAssetsGzip": {
-    "index-CgagepH6.css": 104872,
+    "canvas-DkFw27iz.js": 110613,
+    "index-B_nbMd9C.css": 105067,
     "vendor-react-D9PSJiRo.js": 101386,
-    "canvas-DVEf1p1S.js": 99147,
-    "mount-LWWtVb0b.js": 33750,
-    "agent-D42eLFLG.js": 29533,
-    "admin-B2K6xCId.js": 24229,
-    "select-CrdX0k3_.js": 20862,
-    "drama-CiS1_lHO.js": 13055,
-    "react-D-jhUDr6.js": 13050,
-    "floating-ui.react-dom-BHt4UD0D.js": 13034
+    "mount-BXF93LNM.js": 33821,
+    "agent-DNQyuLSu.js": 29493,
+    "admin-XCEXazx3.js": 25178,
+    "select-qMzvXCfZ.js": 20862,
+    "drama-Dj0_Ic--.js": 13056,
+    "floating-ui.react-dom-BHt4UD0D.js": 13034,
+    "skills-cBZFtBqx.js": 11858
   },
   "dominantDelta": [
-    "Removed @fontsource-variable/inter: 7 woff2 files and 218,840 bytes removed from the local font payload; Inter Variable removed from UI/mono/boot font stacks.",
-    "Removed five production-unreferenced shared UI primitives (prompt-suggestion, thinking-loader-clean, credit-star, comet-card, floating-dock) and their tests/CSS (ui-tlc, bc-comet); remaining SpotlightSurface/HoverBorderGradient tests stay.",
-    "legacy-visual.css now lives in @layer components so Tailwind utilities and existing semantic tokens keep the same precedence intent.",
-    "JS/CSS totals reflect main after PRs merged since the stale feature-branch baseline; no budget gate exists and no guard was weakened."
+    "Dependency cleanup (separate commit): removed @fontsource-variable/inter (7 woff2 files / 218,840 bytes) and removed five shared UI primitives with zero production references; legacy-visual.css moved into @layer components.",
+    "Final homepage/topbar/admin batch: recent-canvas card section + skeleton/error/empty states, canvas library read hook, hero real-port controls, /plugins nav entry, admin top bar shell with remove of fixed sidebar.",
+    "Final UI batch adds +1,190 B JS+CSS gzip versus the cleanup-only measurement (JS +995 B, CSS +195 B); fonts unchanged.",
+    "JS/CSS totals include main merges since the stale feature-branch baseline; no budget gate exists and no guard was weakened."
   ],
   "guardAdjustments": []
 }
