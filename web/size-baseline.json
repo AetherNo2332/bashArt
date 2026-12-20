@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "capturedAt": "2026-12-20",
-  "branch": "feat/p1-home-v2",
+  "branch": "feat/p2-0-p1-gate",
   "command": "bun run build; gzip level 9 over dist/assets/*.{js,css}",
-  "note": "V2 homepage batch measured from main 2300b0cec. Dependency cleanup was measured separately on the same branch at 697,157 B JS+CSS gzip (JS 592,285 / CSS 104,872; fonts 208 files / 10,680,504 bytes); this entry is the final state after the homepage/topbar/admin work: +1,190 B gzip. The prior ledger entry (616,661 B) was captured on feat/uiux-legacy-1to1-dsh before several main merges, so it is not a like-for-like baseline. No budget gate was weakened.",
+  "note": "P2-0 closeout gate measured from baseline 2681dd23a on feat/p2-0-p1-gate: guest auth/accountScope binding, shortplay/Eagle/LibTV retirement cleanup, six zero-production-reference shared primitives removed (avatar retained and consumed by the top-nav account menu), and legacy-visual transition rules moved out of @layer components. No new dependencies; no budget gate was weakened. Versus the previous home-v2 measurement of 698,347 B gzip this is +899 B total (+1,097 B JS / -198 B CSS); font assets are unchanged at 208 files / 10,680,504 bytes.",
   "previousCleanup": {
     "totalJsCssGzip": 697157,
     "jsGzip": 592285,
@@ -11,30 +11,37 @@
     "fontFiles": 208,
     "fontBytes": 10680504
   },
-  "current": {
+  "previousHomeV2": {
     "totalJsCssGzip": 698347,
     "jsGzip": 593280,
     "cssGzip": 105067,
     "fontFiles": 208,
     "fontBytes": 10680504
   },
+  "current": {
+    "totalJsCssGzip": 699246,
+    "jsGzip": 594377,
+    "cssGzip": 104869,
+    "fontFiles": 208,
+    "fontBytes": 10680504
+  },
   "largestAssetsGzip": {
-    "canvas-DkFw27iz.js": 110613,
-    "index-B_nbMd9C.css": 105067,
+    "canvas-Cc6VNWMb.js": 110629,
+    "index-D2bjd5DG.css": 104869,
     "vendor-react-D9PSJiRo.js": 101386,
-    "mount-BXF93LNM.js": 33821,
-    "agent-DNQyuLSu.js": 29493,
-    "admin-XCEXazx3.js": 25178,
-    "select-qMzvXCfZ.js": 20862,
-    "drama-Dj0_Ic--.js": 13056,
+    "mount-B1XORwcx.js": 35751,
+    "agent-DbERuwy-.js": 29493,
+    "admin-CcJxYPz3.js": 25131,
+    "select-i8ftaW7J.js": 20862,
+    "drama-DW8JwoQN.js": 13057,
     "floating-ui.react-dom-BHt4UD0D.js": 13034,
-    "skills-cBZFtBqx.js": 11858
+    "skills-B49w44HF.js": 11856
   },
   "dominantDelta": [
-    "Dependency cleanup (separate commit): removed @fontsource-variable/inter (7 woff2 files / 218,840 bytes) and removed five shared UI primitives with zero production references; legacy-visual.css moved into @layer components.",
-    "Final homepage/topbar/admin batch: recent-canvas card section + skeleton/error/empty states, canvas library read hook, hero real-port controls, /plugins nav entry, admin top bar shell with remove of fixed sidebar.",
-    "Final UI batch adds +1,190 B JS+CSS gzip versus the cleanup-only measurement (JS +995 B, CSS +195 B); fonts unchanged.",
-    "JS/CSS totals include main merges since the stale feature-branch baseline; no budget gate exists and no guard was weakened."
+    "Guest home is no longer issued a canvas library fetch: CanvasSessionProvider injects the HTTP library only for an authenticated profile.user_id and rebuilds it on account switches (+1,097 B JS total across the affected session/creation chunks).",
+    "Top-nav account menu now consumes Avatar + AvatarFallback instead of a hand-written span; mount chunk grows while admin/select chunks shrink slightly after removing the libtv config and retired shortplay/Eagle strings.",
+    "Deleted six zero-production-consumer shared primitives (agent-entry, template-gallery, use-template-gallery, hover-border-gradient, badge, card) and moved ::view-transition-* / html[data-*] rules out of @layer components.",
+    "Font assets unchanged: 208 files / 10,680,504 bytes. No dependencies were added or removed in this batch; no budget gate was weakened."
   ],
   "guardAdjustments": []
 }
