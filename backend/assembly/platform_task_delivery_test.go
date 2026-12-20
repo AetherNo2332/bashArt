@@ -10,7 +10,7 @@ import (
 )
 
 // TestPlatform_RegisterTaskSinkIsVisibleToTaskDelivery proves the single
-// delivery registry: Workbench, Critique and Drama are registered by
+// delivery registry: Workbench, Canvas and Drama are registered by
 // BuildPlatform on the same *delivery.Router instance the Task module holds,
 // duplicate or blank registrations fail explicitly, and a consumer registered
 // after construction (the explicit post-construction seam) receives the terminal

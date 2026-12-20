@@ -8,7 +8,6 @@ import (
 
 	"bashart/backend/capability/identity"
 	identityapi "bashart/backend/capability/identity/api"
-	critiqueapi "bashart/backend/modules/critique/api"
 	dramaapi "bashart/backend/modules/drama/api"
 	projectapi "bashart/backend/modules/project/api"
 )
@@ -66,16 +65,6 @@ func projectPrincipalResolver(auth *identity.Module) func(*http.Request) (projec
 			return projectapi.Principal{}, err
 		}
 		return projectPrincipalFromIdentity(p), nil
-	}
-}
-
-func critiquePrincipalResolver(auth *identity.Module) func(*http.Request) (critiqueapi.Caller, error) {
-	return func(r *http.Request) (critiqueapi.Caller, error) {
-		p, err := resolveRequestPrincipal(auth, r)
-		if err != nil {
-			return critiqueapi.Caller{}, err
-		}
-		return critiqueapi.Caller{UserID: p.UserID}, nil
 	}
 }
 

@@ -14,17 +14,16 @@ import (
 // lists (instead of constructing a second catalog) when it registers the
 // immutable tool catalog and context runner. Constructing them here also fails
 // startup on duplicate/invalid tool specs before any worker can run. Only the
-// live Critique and Drama modules are passed; the offline export stubs never
-// enter this graph.
+// live Drama module is passed; the offline export stubs never enter this graph.
 func wirePlatformAgentProviders(p *Platform) error {
-	if p == nil || p.Critique == nil || p.Drama == nil {
-		return fmt.Errorf("assembly: platform Critique and Drama are required for Agent providers")
+	if p == nil || p.Drama == nil {
+		return fmt.Errorf("assembly: platform Drama is required for Agent providers")
 	}
-	providers, err := newAgentToolProviders(p.Critique, p.Drama)
+	providers, err := newAgentToolProviders(p.Drama)
 	if err != nil {
 		return fmt.Errorf("assembly: %w", err)
 	}
-	contextProviders, err := newAgentContextProviders(p.Critique, p.Drama)
+	contextProviders, err := newAgentContextProviders(p.Drama)
 	if err != nil {
 		return fmt.Errorf("assembly: %w", err)
 	}
@@ -48,8 +47,8 @@ func (p *Platform) AgentToolProviders() []toolapi.Provider {
 	return append([]toolapi.Provider(nil), p.toolProviders...)
 }
 
-// AgentContextProviders returns Critique's report context provider and Drama's
-// episode context provider for the Agent context runner.
+// AgentContextProviders returns Drama's episode context provider for the Agent
+// context runner.
 func (p *Platform) AgentContextProviders() []turncontext.Provider {
 	if p == nil {
 		return nil

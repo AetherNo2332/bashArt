@@ -841,7 +841,7 @@ func (r *WorkerRuntime) cancel(ctx context.Context, lease taskapi.Lease, reason 
 func (r *WorkerRuntime) completeResult(ctx context.Context, lease taskapi.Lease, capability string, result *protocolapi.Result, usage taskapi.Usage) error {
 	// Text-capable protocols return their structured answer as Text, not as a
 	// media reference. Preserve it as a JSON envelope so the task result stays
-	// valid JSON for every consumer (Critique steps read the text member).
+	// valid JSON for every consumer (text steps read the text member).
 	if strings.EqualFold(strings.TrimSpace(capability), "text") {
 		if result == nil || strings.TrimSpace(result.Text) == "" {
 			return r.failAfterProviderSuccess(ctx, lease, "provider returned no text output", false)
