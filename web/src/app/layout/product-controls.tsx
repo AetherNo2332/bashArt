@@ -39,7 +39,7 @@ function ThemeControls() {
             <Button
               variant="ghost"
               size="icon"
-              className="studio-navigation-icon app-theme-mode-trigger"
+              className="studio-navigation-icon app-theme-mode-trigger h-8 w-[18px] px-0"
               aria-label={t('app.theme.label')}
             >
               <ChevronDown aria-hidden className="app-theme-mode-chevron" />
@@ -70,7 +70,12 @@ function LanguageControls() {
       <Dropdown
         align="end"
         trigger={
-          <Button variant="ghost" size="sm" className="studio-navigation-language" aria-label={t('app.language.label')}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="studio-navigation-language h-8 px-2"
+            aria-label={t('app.language.label')}
+          >
             <Languages aria-hidden className="size-4" />
             <span className="language-menu-label">{LOCALE_LABELS[locale]}</span>
             <ChevronDown aria-hidden className="language-menu-chevron size-3" />

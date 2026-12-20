@@ -67,11 +67,14 @@
   --ls-title: -0.015em;
   --ls-caps: 0.04em;
 
-  /* --- 圆角：4 徽章 / 8 按钮输入 / 12 卡片浮层 / 16 大容器弹窗 --- */
+  /* --- 圆角：4 徽章 / 6 小内嵌 / 8 按钮输入 / 10 工具条组 / 12 卡片浮层 / 16 大容器与倒角内芯 / 20 倒角外壳 --- */
   --r-xs: 4px;
+  --r-sm: 6px;
   --r-md: 8px;
+  --r-chip: 10px;
   --r-lg: 12px;
   --r-2xl: 16px;
+  --r-shell: 20px;
   --r-full: 9999px;
 
   /* --- z 序（画布与浮层唯一分层表）--- */
@@ -146,6 +149,7 @@
   --control-h: 36px;
   --control-h-sm: 30px;
   --control-h-lg: 42px;
+  --topbar-control-h: 32px;
   --bc-menu-item-h: 36px;
   --btn-icon-gap: 6px;
   --btn-icon-stroke: 1.75;
@@ -162,21 +166,21 @@
   --node-tone-frame: oklch(0.7 0.15 155);
 
   /* ===== ② 语义色 · light ===== */
-  --bc-bg: #f8f8fa;
-  --bc-surface: #ffffff;
+  --bc-bg: #f4f4f6;
+  --bc-surface: #ececef;
   --bc-raised: #ffffff;
-  --bc-sunken: #f1f1f3;
-  --bc-surface-hover: #f3f3f5;
-  --bc-glass: rgb(255 255 255 / 0.72);
-  --bc-glass-strong: rgb(255 255 255 / 0.94);
+  --bc-sunken: #e7e7eb;
+  --bc-surface-hover: #eaecef;
+  --bc-glass: rgb(255 255 255 / 0.8);
+  --bc-glass-strong: rgb(255 255 255 / 0.96);
   --bc-overlay: rgb(15 23 42 / 0.45);
-  --bc-fg: #1d1d21;
-  --bc-fg-muted: #4b5563;
-  --bc-fg-faint: #767a82;
+  --bc-fg: #141417;
+  --bc-fg-muted: #3f3f46;
+  --bc-fg-faint: #5c606a;
   --bc-fg-inverse: #ffffff;
-  --bc-line: rgb(25 25 30 / 0.1);
-  --bc-line-subtle: rgb(15 23 42 / 0.06);
-  --bc-line-strong: rgb(25 25 30 / 0.17);
+  --bc-line: rgb(24 24 27 / 0.14);
+  --bc-line-subtle: rgb(24 24 27 / 0.09);
+  --bc-line-strong: rgb(24 24 27 / 0.24);
   --bc-accent: #17171a;
   --bc-accent-hover: #2a2a2e;
   --bc-accent-active: #0d0d0f;
@@ -232,31 +236,31 @@
   --bc-control-surface-hover: rgb(17 17 17 / 0.1);
   --bc-control-surface-active: rgb(17 17 17 / 0.12);
   --bc-control-surface-disabled: rgb(17 17 17 / 0.05);
-  --bc-control-border: rgb(25 25 30 / 0.14);
-  --bc-control-border-hover: rgb(25 25 30 / 0.24);
-  --bc-control-border-focus: rgb(25 25 30 / 0.38);
+  --bc-control-border: rgb(24 24 27 / 0.18);
+  --bc-control-border-hover: rgb(24 24 27 / 0.3);
+  --bc-control-border-focus: rgb(24 24 27 / 0.48);
   /* 浮层 / 面板（老 globals.css:9751-9802） */
   --bc-elevated-bg: var(--bc-raised);
   --bc-rim: inset 0 1px 0 rgb(255 255 255 / 0.72);
   --bc-inset: inset 0 1px 0 rgb(255 255 255 / 0.86);
-  --bc-overlay-shadow: 0 20px 64px rgb(20 20 32 / 0.16);
+  --bc-overlay-shadow: 0 12px 32px rgb(20 20 32 / 0.1);
   /* 实体键纹理（老 studio-theme.css / studio-primitives.css，light 用同义高光面） */
   --bc-texture-top: #ffffff;
-  --bc-texture-bottom: #f4f4f5;
+  --bc-texture-bottom: #ededf0;
   --bc-texture-hover-top: #ffffff;
-  --bc-texture-hover-bottom: #fafafa;
+  --bc-texture-hover-bottom: #f5f5f7;
   /* Tag（老 globals.css:18397-18401：border fg 18% / bg fg 7% / fg fg 76%） */
   --bc-tag-border: rgb(17 17 17 / 0.18);
   --bc-tag-bg: rgb(17 17 17 / 0.07);
   --bc-tag-fg: rgb(17 17 17 / 0.76);
   /* Button 次要 / 幽灵 / 浅底（老 button-tokens.css:31-46） */
   --bc-button-secondary-bg: #ffffff;
-  --bc-button-secondary-hover: #f6f6f7;
-  --bc-button-secondary-active: #efeff1;
-  --bc-button-secondary-fg: #18181b;
-  --bc-button-secondary-border: rgb(24 24 27 / 0.12);
-  --bc-button-secondary-border-hover: rgb(24 24 27 / 0.2);
-  --bc-button-ghost-fg: rgb(24 24 27 / 0.68);
+  --bc-button-secondary-hover: #f4f4f6;
+  --bc-button-secondary-active: #ebebef;
+  --bc-button-secondary-fg: #141417;
+  --bc-button-secondary-border: rgb(24 24 27 / 0.16);
+  --bc-button-secondary-border-hover: rgb(24 24 27 / 0.26);
+  --bc-button-ghost-fg: rgb(24 24 27 / 0.78);
   --bc-button-ghost-hover-fg: #18181b;
   --bc-button-ghost-hover-bg: rgb(24 24 27 / 0.055);
   --bc-button-ghost-active-bg: rgb(24 24 27 / 0.085);
@@ -583,9 +587,12 @@
   --color-canvas-view-switch-active-fg: var(--canvas-view-switch-active-fg);
 
   --radius-xs: var(--r-xs);
+  --radius-sm: var(--r-sm);
   --radius-md: var(--r-md);
+  --radius-chip: var(--r-chip);
   --radius-lg: var(--r-lg);
   --radius-2xl: var(--r-2xl);
+  --radius-shell: var(--r-shell);
   --radius-full: var(--r-full);
 
   --text-label: var(--fs-label);
@@ -1108,6 +1115,27 @@ body {
     border-color: var(--bc-line-subtle);
     background-color: var(--bc-control-surface-disabled);
     box-shadow: none;
+  }
+
+  /* 双层倒角输入外壳：外层柔和发丝槽 + 内层微高光雾面面板（首页、会话、PromptInput 共用）。 */
+  .bc-bezel-shell {
+    border: 1px solid var(--bc-line-subtle);
+    border-radius: var(--r-shell);
+    background: var(--bc-surface);
+    padding: 4px;
+    box-shadow: var(--bc-overlay-shadow);
+    transition: border-color var(--motion-dur-fast) var(--motion-ease-out);
+  }
+
+  .bc-bezel-shell:focus-within {
+    border-color: var(--bc-line-strong);
+  }
+
+  .bc-bezel-core {
+    border: 1px solid var(--bc-line);
+    border-radius: var(--r-2xl);
+    background: var(--bc-raised);
+    box-shadow: var(--bc-inset);
   }
 
   /* 次要实体键的上下微纹理（老 studio texture），由主题 token 驱动。 */
