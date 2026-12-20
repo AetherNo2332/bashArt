@@ -9,6 +9,8 @@ import type affiliate_zhCN from '@/features/affiliate/messages/zh-CN'
 import type affiliate_enUS from '@/features/affiliate/messages/en-US'
 import type agent_zhCN from '@/features/agent/messages/zh-CN'
 import type agent_enUS from '@/features/agent/messages/en-US'
+import type announcements_zhCN from '@/features/announcements/messages/zh-CN'
+import type announcements_enUS from '@/features/announcements/messages/en-US'
 import type assets_zhCN from '@/features/assets/messages/zh-CN'
 import type assets_enUS from '@/features/assets/messages/en-US'
 import type canvas_zhCN from '@/features/canvas/messages/zh-CN'
@@ -31,15 +33,15 @@ import type auth_zhCN from '@/app/auth-scene/messages/zh-CN'
 import type auth_enUS from '@/app/auth-scene/messages/en-US'
 
 /** 全应用唯一的 key 联合类型（源语言推导）。 */
-export type MessageKey = keyof (typeof account_zhCN & typeof admin_zhCN & typeof affiliate_zhCN & typeof agent_zhCN & typeof assets_zhCN & typeof canvas_zhCN & typeof creation_zhCN & typeof drama_zhCN & typeof ecommerce_zhCN & typeof skills_zhCN & typeof tasks_zhCN & typeof workbench_zhCN & typeof app_zhCN & typeof auth_zhCN)
+export type MessageKey = keyof (typeof account_zhCN & typeof admin_zhCN & typeof affiliate_zhCN & typeof agent_zhCN & typeof announcements_zhCN & typeof assets_zhCN & typeof canvas_zhCN & typeof creation_zhCN & typeof drama_zhCN & typeof ecommerce_zhCN & typeof skills_zhCN & typeof tasks_zhCN & typeof workbench_zhCN & typeof app_zhCN & typeof auth_zhCN)
 
 /** 一份完整语言表的形状。 */
 export type Messages = Record<MessageKey, string>
 
 /** 文案域（源名 = key 前缀）：首屏只加载当前路由域，其余域随路由按需加载。 */
-export type LocaleArea = 'account' | 'admin' | 'affiliate' | 'agent' | 'assets' | 'canvas' | 'creation' | 'drama' | 'ecommerce' | 'skills' | 'tasks' | 'workbench' | 'app' | 'auth'
+export type LocaleArea = 'account' | 'admin' | 'affiliate' | 'agent' | 'announcements' | 'assets' | 'canvas' | 'creation' | 'drama' | 'ecommerce' | 'skills' | 'tasks' | 'workbench' | 'app' | 'auth'
 
-export const LOCALE_AREAS: readonly LocaleArea[] = ['account', 'admin', 'affiliate', 'agent', 'assets', 'canvas', 'creation', 'drama', 'ecommerce', 'skills', 'tasks', 'workbench', 'app', 'auth']
+export const LOCALE_AREAS: readonly LocaleArea[] = ['account', 'admin', 'affiliate', 'agent', 'announcements', 'assets', 'canvas', 'creation', 'drama', 'ecommerce', 'skills', 'tasks', 'workbench', 'app', 'auth']
 
 /**
  * 语言 → 文案域 → 该域的 chunk 加载器（构建期生成，运行期只加载当前语言）。
@@ -51,6 +53,7 @@ export const localeChunks: Record<Locale, Record<LocaleArea, () => Promise<{ def
     'admin': () => import('@/features/admin/messages/zh-CN'),
     'affiliate': () => import('@/features/affiliate/messages/zh-CN'),
     'agent': () => import('@/features/agent/messages/zh-CN'),
+    'announcements': () => import('@/features/announcements/messages/zh-CN'),
     'assets': () => import('@/features/assets/messages/zh-CN'),
     'canvas': () => import('@/features/canvas/messages/zh-CN'),
     'creation': () => import('@/features/creation/messages/zh-CN'),
@@ -67,6 +70,7 @@ export const localeChunks: Record<Locale, Record<LocaleArea, () => Promise<{ def
     'admin': () => import('@/features/admin/messages/en-US'),
     'affiliate': () => import('@/features/affiliate/messages/en-US'),
     'agent': () => import('@/features/agent/messages/en-US'),
+    'announcements': () => import('@/features/announcements/messages/en-US'),
     'assets': () => import('@/features/assets/messages/en-US'),
     'canvas': () => import('@/features/canvas/messages/en-US'),
     'creation': () => import('@/features/creation/messages/en-US'),
@@ -1423,11 +1427,29 @@ export const MESSAGE_KEYS = [
   'agent.welcome.prompt3.text',
   'agent.welcome.prompt3.title',
   'agent.welcome.title',
+  'announcements.banner.label',
+  'announcements.banner.open',
+  'announcements.entry.label',
+  'announcements.entry.unreadLabel',
+  'announcements.feed.empty',
+  'announcements.feed.emptyHint',
+  'announcements.feed.loading',
+  'announcements.feed.markAllRead',
+  'announcements.feed.markReadFailed',
+  'announcements.feed.panelLabel',
+  'announcements.feed.pinned',
+  'announcements.feed.title',
+  'announcements.feed.unavailable',
+  'announcements.feed.unavailableHint',
+  'announcements.feed.unread',
+  'announcements.feed.unreadCount',
   'app.account.guest',
   'app.account.label',
   'app.account.loading',
   'app.account.login',
   'app.account.logout',
+  'app.account.referral',
+  'app.account.wallet',
   'app.brand.name',
   'app.error.backHome',
   'app.error.boundaryBody',

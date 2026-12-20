@@ -84,6 +84,51 @@ export interface BannerPageDTO {
   page_size: number
 }
 
+/**
+ * 登录用户公告 feed 行（GET /announcements）。
+ *
+ * 后端在公告行上内嵌调用方已读时间：未读时 `read_at` 被 omitempty 省略，
+ * 已读时为 RFC3339 时间串。其余字段与后台公告行同源。
+ */
+export type AnnouncementFeedItemDTO = Omit<AnnouncementDTO, 'closed_at' | 'image_resource_id'> & {
+  /** 后端 `image_resource_id` 为 omitempty：无图时省略。 */
+  image_resource_id?: string
+  /** 后端 `closed_at` 为 omitempty：feed 只含 active 公告，正常不出现该字段。 */
+  closed_at?: string | null
+  /** 调用方已读时间；未读时后端 omitempty 省略。 */
+  read_at?: string | null
+}
+
+/**
+ * 登录用户公告 feed（GET /announcements）。
+ *
+ * 与后台分页不同：用户 feed 无分页参数，直接返回完整列表与未读数；
+ * 未登录由后端回 401 `announcements.unauthenticated`，由调用方决定游客态。
+ */
+export interface AnnouncementFeedDTO {
+  items: AnnouncementFeedItemDTO[]
+  unread_count: number
+}
+
+/** 标记已读提交载荷（POST /announcements/read）：body 真实字段为 `announcement_ids`。 */
+export interface AnnouncementMarkReadInput {
+  announcement_ids: string[]
+}
+
+/** 标记已读回执（POST /announcements/read）：成功时 `marked_read` 为 true。 */
+export interface AnnouncementMarkReadReceiptDTO {
+  marked_read: boolean
+}
+
+/**
+ * 公开活动横幅列表（GET /banner-announcements）。
+ *
+ * 仅返回当前 active 的横幅，无需登录，无分页/筛选 query；按后端排序原样给出。
+ */
+export interface ActiveBannerListDTO {
+  items: BannerDTO[]
+}
+
 /** 后台列表查询参数（全部可选，缺省由后端兜底）。 */
 export interface AnnouncementQuery {
   page?: number

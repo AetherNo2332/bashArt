@@ -36,6 +36,8 @@ const messages = {
   'app.account.logout': 'Sign out',
   'app.account.loading': 'Loading account',
   'app.account.guest': 'Guest',
+  'app.account.wallet': 'Wallet',
+  'app.account.referral': 'Referral center',
   'app.loading.boot': 'Opening your workspace',
   'app.loading.slow': 'Taking longer than usual — still loading…',
   'app.loading.offline': "You're offline. Check your connection.",

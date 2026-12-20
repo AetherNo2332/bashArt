@@ -7,8 +7,11 @@
  */
 
 import type {
+  ActiveBannerListDTO,
+  AnnouncementFeedDTO,
   AnnouncementPageDTO,
   AnnouncementQuery,
+  AnnouncementMarkReadReceiptDTO,
   AnnouncementWriteInput,
   BannerPageDTO,
   BannerWriteInput,
@@ -53,4 +56,28 @@ export interface AnnouncementsAdminPort {
 
   /** 删除一条常驻横幅。 */
   deleteBanner(id: string, signal?: AbortSignal): Promise<void>
+}
+
+/**
+ * 登录用户公告轴：读本人 feed + 标记已读。
+ *
+ * 这条轴只服务已登录用户；401 `announcements.unauthenticated` 原样抛出，
+ * 由调用方决定安静隐藏或引导登录，不在这里伪造空 feed。
+ */
+export interface AnnouncementsUserPort {
+  /** 读取登录用户公告 feed（无分页/筛选参数，与后端 `GET /announcements` 一致）。 */
+  getFeed(signal?: AbortSignal): Promise<AnnouncementFeedDTO>
+
+  /** 标记指定公告已读（body 真实形状 `{ announcement_ids }`）。 */
+  markRead(announcementIds: string[], signal?: AbortSignal): Promise<AnnouncementMarkReadReceiptDTO>
+}
+
+/**
+ * 公开横幅轴：无需登录即可读取当前 active 的常驻横幅。
+ *
+ * 与后台横幅分页分离；错误同样分类化抛出，调用方按温和降级处理。
+ */
+export interface AnnouncementsPublicBannerPort {
+  /** 读取当前 active 横幅（`GET /banner-announcements`，返回 `{ items }`）。 */
+  listActiveBanners(signal?: AbortSignal): Promise<ActiveBannerListDTO>
 }
