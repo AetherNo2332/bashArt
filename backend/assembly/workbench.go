@@ -166,6 +166,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	// Probe stays unwired this round: the upstream probe reuses the neutral
 	// provider/protocol execution transport and is registered as follow-up debt.
+	// POST /admin/channel-models/{id}/probe therefore fails closed with
+	// api.ErrOutboundUnavailable (HTTP 503) instead of fabricating a verdict.
 	// Fetch lists upstream models through the hardened outbound client.
 	channelModule, err := channeladmin.New(channeladminapi.Deps{
 		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
@@ -308,6 +310,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/channel-models/", channelHandler)
 	out.Routes.Handle("/admin/price-tiers", channelHandler)
 	out.Routes.Handle("/admin/price-tiers/", channelHandler)
+	out.Routes.Handle("/admin/channel-health", channelHandler)
 	out.Routes.Handle("/admin/api-logs", callLogHandler)
 	out.Routes.Handle("/admin/api-logs/", callLogHandler)
 	out.Routes.Handle("/admin/logical-models", logicalHandler)
