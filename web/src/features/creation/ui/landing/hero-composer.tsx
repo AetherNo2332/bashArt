@@ -1,9 +1,12 @@
 import { ArrowUp, Clapperboard, FileText, Image as ImageIcon, Mic, Paperclip, Sparkles } from 'lucide-react'
+import { m, useReducedMotion } from 'motion/react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
+import { motionTokens } from '@/shared/ui/motion-tokens'
 import { PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
 import { Select } from '@/shared/ui/select'
+import { SpotlightSurface } from '@/shared/ui/spotlight-surface'
 import { TextureButton } from '@/shared/ui/texture-button'
 import { TextureCard } from '@/shared/ui/texture-card'
 import type { ComposerState } from '../../hooks/use-composer'
@@ -36,6 +39,7 @@ export function LandingHero({
   composer: ComposerState
 }) {
   const t = useT()
+  const reducedMotion = useReducedMotion()
 
   const suggestionKeys = [
     'creation.suggestion.1',
@@ -61,7 +65,8 @@ export function LandingHero({
         <p className="text-body text-muted">{t('creation.home.subtitle')}</p>
       </div>
 
-      <TextureCard className="v0-home-prompt w-full transition-shadow focus-within:ring-1 focus-within:ring-line-strong motion-reduce:transition-none">
+      <SpotlightSurface className="w-full rounded-[24px]">
+        <TextureCard className="v0-home-prompt w-full transition-shadow focus-within:ring-1 focus-within:ring-line-strong motion-reduce:transition-none">
         <PromptInput
           value={session.draft}
           onValueChange={session.setDraft}
@@ -135,22 +140,34 @@ export function LandingHero({
             </div>
           </PromptInputActions>
         </PromptInput>
-      </TextureCard>
+        </TextureCard>
+      </SpotlightSurface>
 
       <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
         {suggestions.map((suggestion, index) => {
           const Icon = SUGGESTION_ICONS[index % SUGGESTION_ICONS.length]!
           return (
-            <TextureButton
+            <m.span
               key={suggestion}
-              variant="secondary"
-              className="h-10 w-auto text-muted hover:text-fg"
-              innerClassName="gap-2 px-3.5 text-body font-medium"
-              onClick={() => session.setDraft(suggestion)}
+              className="inline-flex"
+              initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{
+                duration: reducedMotion ? 0 : motionTokens.duration.state,
+                delay: reducedMotion ? 0 : index * 0.035,
+                ease: motionTokens.easing.enter,
+              }}
             >
-              <Icon aria-hidden className="size-4 text-faint" />
-              <span>{suggestion}</span>
-            </TextureButton>
+              <TextureButton
+                variant="secondary"
+                className="h-10 w-auto text-muted hover:text-fg"
+                innerClassName="gap-2 px-3.5 text-body font-medium"
+                onClick={() => session.setDraft(suggestion)}
+              >
+                <Icon aria-hidden className="size-4 text-faint" />
+                <span>{suggestion}</span>
+              </TextureButton>
+            </m.span>
           )
         })}
       </div>

@@ -12,6 +12,7 @@ scope.HTMLInputElement = win.HTMLInputElement
 scope.HTMLDivElement = win.HTMLDivElement
 scope.Element = win.Element
 scope.Node = win.Node
+scope.DocumentFragment = win.DocumentFragment
 scope.Event = win.Event
 scope.MouseEvent = win.MouseEvent
 scope.KeyboardEvent = win.KeyboardEvent

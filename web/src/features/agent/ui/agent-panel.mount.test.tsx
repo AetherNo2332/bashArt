@@ -79,18 +79,17 @@ describe('AgentPanelHost 挂载', () => {
 
   async function openPanel(container: HTMLDivElement) {
     const { act } = await import('react')
-    const launcher = container.querySelector('button') as HTMLElement | null
     await act(async () => {
-      launcher?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as MouseEvent)
+      win.window.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'j', ctrlKey: true, bubbles: true }))
     })
     return container.querySelector('[data-agent-panel]') as HTMLElement | null
   }
 
-  test('初始关闭态渲染 launcher；面板根带 data-agent-panel 且 inert/aria-hidden', async () => {
+  test('初始关闭态不渲染悬浮球；面板根带 data-agent-panel 且 aria-hidden', async () => {
     const page = await mountHost()
     try {
-      const launcher = page.container.querySelector('button')
-      expect(launcher).not.toBeNull()
+      const launcher = page.container.querySelector('button[aria-label="打开 Agent 助手"]')
+      expect(launcher).toBeNull()
 
       const panel = page.container.querySelector('[data-agent-panel]')
       expect(panel).not.toBeNull()
@@ -100,7 +99,7 @@ describe('AgentPanelHost 挂载', () => {
     }
   })
 
-  test('点击 launcher 打开面板；未接后端时输入框仍可编辑，仅主发送按钮 disabled', async () => {
+  test('Ctrl+J 打开面板；未接后端时输入框仍可编辑，仅主发送按钮 disabled', async () => {
     const page = await mountHost()
     try {
       const panel = await openPanel(page.container)
@@ -154,7 +153,7 @@ describe('AgentPanelHost 挂载', () => {
     }
   })
 
-  test('点击 X 关闭：根元素进入隐藏态，launcher 重新出现且可点', async () => {
+  test('点击 X 关闭：根元素进入隐藏态，且仍不渲染悬浮球', async () => {
     const page = await mountHost()
     try {
       const panel = await openPanel(page.container)
@@ -173,23 +172,16 @@ describe('AgentPanelHost 挂载', () => {
       expect(classes).toContain('opacity-0')
       expect(classes).toContain('pointer-events-none')
 
-      const launcher = page.container.querySelector('button') as HTMLButtonElement | null
-      expect(launcher).not.toBeNull()
-      expect(launcher?.disabled).toBe(false)
+      const launcher = page.container.querySelector('button[aria-label="打开 Agent 助手"]')
+      expect(launcher).toBeNull()
     } finally {
       await page.cleanup()
     }
   })
 
-  test('未传 declaration 时回落内置 platform 声明，launcher 带标签胶囊，面板不显示未注册空态', async () => {
+  test('未传 declaration 时回落内置 platform 声明，面板不显示未注册空态', async () => {
     const page = await mountHost()
     try {
-      const launcher = page.container.querySelector('button') as HTMLElement | null
-      expect(launcher).not.toBeNull()
-      // 老 launcher：无可见长文案，短胶囊显示 "Agent"；长文案走 aria-label / title。
-      expect(launcher?.textContent).toContain('Agent')
-      expect(launcher?.getAttribute('aria-label')).toBe('打开 Agent 助手')
-
       const panel = await openPanel(page.container)
       expect(panel?.getAttribute('data-agent-open')).toBe('true')
       const rootText = panel?.textContent ?? ''

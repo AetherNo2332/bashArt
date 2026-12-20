@@ -16,7 +16,7 @@ Object.assign(scope, {
 })
 
 describe('legacy 视觉原语移植', () => {
-  test('Texture Button/Card、Badge、Avatar、Loader、Orb 均以语义 token 渲染', async () => {
+  test('Texture Button/Card、Badge、Avatar、Loader 均以语义 token 渲染', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { TextureButton } = await import('./texture-button')
@@ -25,7 +25,6 @@ describe('legacy 视觉原语移植', () => {
     const { Avatar, AvatarFallback } = await import('./avatar')
     const { CreditStar } = await import('./credit-star')
     const { ThinkingLoader } = await import('./thinking-loader-clean')
-    const { FluidOrb } = await import('./fluid-orb')
     const host = win.document.createElement('div')
     win.document.body.appendChild(host)
     const root = createRoot(host as unknown as HTMLDivElement)
@@ -46,7 +45,6 @@ describe('legacy 视觉原语移植', () => {
             createElement(Avatar, { size: 'lg' }, createElement(AvatarFallback, null, 'A')),
             createElement(CreditStar),
             createElement(ThinkingLoader, { phase: 1, phases: ['One', 'Two'] }),
-            createElement(FluidOrb, { size: 48 }),
           ),
         )
       })
@@ -57,7 +55,6 @@ describe('legacy 视觉原语移植', () => {
       expect(host.querySelector('button')?.textContent).toContain('Texture')
       expect(host.querySelector('.bc-texture-button-inner')).not.toBeNull()
       expect(host.querySelector('.ui-tlc')?.getAttribute('role')).toBe('status')
-      expect(host.querySelector('.fluid-orb')).not.toBeNull()
     } finally {
       await act(async () => root.unmount())
       host.remove()
