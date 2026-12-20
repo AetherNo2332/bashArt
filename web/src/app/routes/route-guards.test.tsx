@@ -86,7 +86,9 @@ async function mountAdminRoute(loadProfile: ProfileLoader, wrapWithAuth = false)
   const { RequireAuth, RequireRole } = await import('./route-guards')
   const { useAuthDialogStore } = await import('@/app/auth-scene')
 
-  if (wrapWithAuth) useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+  if (wrapWithAuth) {
+    useAuthDialogStore.setState({ open: false, view: 'login', next: null, dismissedNext: null })
+  }
   const roleGate = createElement(RequireRole, {
     role: ADMIN_ROLE,
     children: createElement('div', null, 'ADMIN_VIEW'),
@@ -132,7 +134,9 @@ async function mountAdminRoute(loadProfile: ProfileLoader, wrapWithAuth = false)
       await act(async () => root.unmount())
       host.remove()
       client.clear()
-      if (wrapWithAuth) useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+      if (wrapWithAuth) {
+    useAuthDialogStore.setState({ open: false, view: 'login', next: null, dismissedNext: null })
+  }
     },
   }
 }
@@ -157,7 +161,7 @@ async function mountAuthRoute(
   const { RequireAuth } = await import('./route-guards')
   const { useAuthDialogStore } = await import('@/app/auth-scene')
 
-  useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+  useAuthDialogStore.setState({ open: false, view: 'login', next: null, dismissedNext: null })
   const guardedRoute = {
     path: guardedPath,
     element: createElement(RequireAuth, {
@@ -202,7 +206,7 @@ async function mountAuthRoute(
       await act(async () => root.unmount())
       host.remove()
       client.clear()
-      useAuthDialogStore.setState({ open: false, view: 'login', next: null })
+      useAuthDialogStore.setState({ open: false, view: 'login', next: null, dismissedNext: null })
     },
   }
 }
@@ -257,6 +261,100 @@ describe('RequireAuth dialog gate', () => {
       expect(text).not.toContain('app.auth.required')
       expect(text).not.toContain('auth.login.subtitle')
       expect(text.length).toBe(0)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('dismissing the dialog on a protected route navigates home and clears dismissedNext so retry opens again', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+    const { createMemoryRouter, Outlet, RouterProvider } = await import('react-router-dom')
+    const { IdentitySessionProvider } = await import('../providers/identity-session')
+    const { RequireAuth } = await import('./route-guards')
+    const { useAuthDialogStore } = await import('@/app/auth-scene')
+
+    useAuthDialogStore.setState({ open: false, view: 'login', next: null, dismissedNext: null })
+    // Mirror the real router shape: RequireAuth wraps both `/` and guarded child routes.
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/',
+          element: createElement(RequireAuth, { children: createElement(Outlet) }),
+          children: [
+            { index: true, element: createElement('div', null, 'HOME_VIEW') },
+            { path: 'workspace', element: createElement('div', null, 'AUTH_VIEW') },
+          ],
+        },
+      ],
+      { initialEntries: ['/workspace?from=nav'] },
+    )
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    seedSettings(client, 'modal')
+    const root = createRoot(host as unknown as HTMLDivElement)
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            QueryClientProvider,
+            { client },
+            createElement(IdentitySessionProvider, {
+              loadProfile: async () => null,
+              children: createElement(RouterProvider, { router }),
+            }),
+          ),
+        )
+      })
+      const settle = async () => {
+        await act(async () => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        })
+      }
+      await settle()
+      expect(useAuthDialogStore.getState().open).toBe(true)
+      expect(router.state.location.pathname).toBe('/workspace')
+
+      await act(async () => {
+        useAuthDialogStore.getState().closeDialog('dismiss')
+      })
+      await settle()
+      expect(router.state.location.pathname).toBe('/')
+      expect(host.textContent).toContain('HOME_VIEW')
+      expect(useAuthDialogStore.getState().open).toBe(false)
+      expect(useAuthDialogStore.getState().dismissedNext).toBeNull()
+
+      await act(async () => {
+        await router.navigate('/workspace?from=nav')
+      })
+      await settle()
+      expect(router.state.location.pathname).toBe('/workspace')
+      expect(useAuthDialogStore.getState().open).toBe(true)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+      client.clear()
+      useAuthDialogStore.setState({ open: false, view: 'login', next: null, dismissedNext: null })
+    }
+  })
+
+  test('closing the dialog on login success stays on the protected route awaiting profile refresh', async () => {
+    const { act } = await import('react')
+    const h = await mountAuthRoute(async () => null)
+    try {
+      await h.settle()
+      expect(h.dialog().open).toBe(true)
+
+      await act(async () => {
+        h.dialog().closeDialog('success')
+      })
+      await h.settle()
+      expect(h.router.state.location.pathname).toBe('/workspace')
+      expect(h.dialog().open).toBe(false)
+      expect(h.dialog().dismissedNext).toBeNull()
+      expect(h.text()).not.toContain('HOME_VIEW')
     } finally {
       await h.cleanup()
     }

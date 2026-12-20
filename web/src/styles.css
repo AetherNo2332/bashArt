@@ -1119,11 +1119,11 @@ body {
 
   /* 双层倒角输入外壳：外层柔和发丝槽 + 内层微高光雾面面板（首页、会话、PromptInput 共用）。 */
   .bc-bezel-shell {
-    border: 1px solid var(--bc-line-subtle);
+    border: 1px solid var(--bc-line);
     border-radius: var(--r-shell);
-    background: var(--bc-surface);
+    background: var(--bc-sunken);
     padding: 4px;
-    box-shadow: var(--bc-overlay-shadow);
+    box-shadow: var(--bc-shadow-sm);
     transition: border-color var(--motion-dur-fast) var(--motion-ease-out);
   }
 
@@ -1136,6 +1136,85 @@ body {
     border-radius: var(--r-2xl);
     background: var(--bc-raised);
     box-shadow: var(--bc-inset);
+  }
+
+  /* 品牌舞台点阵波纹背景：纯 CSS 语义 token，无视频/海报时替代灰块占位。 */
+  .bc-dot-matrix-stage {
+    position: relative;
+    overflow: hidden;
+    background: var(--bc-sunken);
+  }
+
+  .bc-dot-matrix-grid {
+    position: absolute;
+    inset: -20%;
+    background-image: radial-gradient(
+      circle,
+      color-mix(in srgb, var(--bc-fg) 30%, transparent) 1.35px,
+      transparent 1.65px
+    );
+    background-size: 20px 20px;
+    opacity: 0.72;
+    animation: bc-dot-matrix-drift 14s var(--motion-ease-in-out) infinite;
+    will-change: transform, opacity;
+  }
+
+  .bc-dot-matrix-pulse {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(
+        circle at 30% 35%,
+        color-mix(in srgb, var(--bc-fg) 14%, transparent) 0%,
+        transparent 52%
+      ),
+      radial-gradient(
+        circle at 72% 68%,
+        color-mix(in srgb, var(--bc-fg) 10%, transparent) 0%,
+        transparent 56%
+      );
+    animation: bc-dot-matrix-breathe 8s var(--motion-ease-in-out) infinite;
+    pointer-events: none;
+  }
+
+  .bc-dot-matrix-mask {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      circle at 50% 50%,
+      transparent 28%,
+      color-mix(in srgb, var(--bc-sunken) 88%, transparent) 100%
+    );
+    pointer-events: none;
+  }
+
+  @keyframes bc-dot-matrix-drift {
+    0%,
+    100% {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    50% {
+      transform: translate3d(10px, 10px, 0) scale(1.03);
+    }
+  }
+
+  @keyframes bc-dot-matrix-breathe {
+    0%,
+    100% {
+      opacity: 0.45;
+      transform: scale(0.96);
+    }
+    50% {
+      opacity: 0.95;
+      transform: scale(1.08);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bc-dot-matrix-grid,
+    .bc-dot-matrix-pulse {
+      animation: none;
+    }
   }
 
   /* 次要实体键的上下微纹理（老 studio texture），由主题 token 驱动。 */
@@ -1219,6 +1298,22 @@ body {
     .bc-quiet[data-state="open"] {
       animation: bc-popup-in var(--motion-dur-instant) var(--motion-ease-out);
     }
+
+    .bc-dialog-overlay[data-state="open"] {
+      animation: bc-overlay-in var(--motion-dur-base) var(--motion-ease-out) both;
+    }
+
+    .bc-dialog-overlay[data-state="closed"] {
+      animation: bc-overlay-out var(--motion-dur-fast) var(--motion-ease-in-out) forwards;
+    }
+
+    .bc-dialog-content[data-state="open"] {
+      animation: bc-dialog-in var(--motion-dur-base) var(--motion-ease-out) both;
+    }
+
+    .bc-dialog-content[data-state="closed"] {
+      animation: bc-dialog-out var(--motion-dur-fast) var(--motion-ease-in-out) forwards;
+    }
   }
 }
 
@@ -1228,6 +1323,46 @@ body {
   }
   to {
     opacity: 1;
+  }
+}
+
+@keyframes bc-overlay-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes bc-overlay-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes bc-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes bc-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.975);
   }
 }
 

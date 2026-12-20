@@ -37,54 +37,70 @@ export function BrandStage({ variant, videoSrc, posterSrc, title, description }:
     <section
       data-brand-stage={variant}
       className={cn(
-        'relative flex flex-col justify-between gap-8 overflow-hidden bg-surface p-6 lg:p-10',
-        variant === 'dialog' && 'justify-center gap-6',
+        'relative flex h-full flex-col justify-between gap-8 overflow-hidden border-b border-line-subtle bg-surface p-6 md:border-b-0 md:border-r lg:p-10',
+        variant === 'dialog' && 'gap-7',
       )}
     >
-      <div className="relative flex min-h-40 items-center justify-center rounded-lg border border-line bg-sunken">
-        {hasVideo ? (
+      {hasVideo ? (
+        <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-lg border border-line bg-sunken">
           <MediaVideo src={mediaVideo} poster={mediaPoster} className="h-full w-full object-cover" />
-        ) : mediaPoster ? (
+          <button
+            type="button"
+            aria-label={t('auth.brand.play')}
+            className="absolute inline-flex size-11 items-center justify-center rounded-full bg-accent text-accent-fg shadow-sm transition-colors duration-[var(--motion-dur-fast)] hover:bg-accent-hover"
+          >
+            <Play className="size-5" />
+          </button>
+        </div>
+      ) : mediaPoster ? (
+        <div className="relative aspect-video overflow-hidden rounded-lg border border-line bg-sunken">
           <MediaImage
             priority={variant === 'scene' ? 'hero' : 'lazy'}
             src={mediaPoster}
             alt={t('auth.brand.posterAlt')}
             className="h-full w-full object-cover"
           />
-        ) : null}
-        <button
-          type="button"
-          disabled={!hasVideo}
-          aria-label={t('auth.brand.play')}
-          className="inline-flex size-11 items-center justify-center rounded-full bg-accent text-accent-fg shadow-sm transition-colors duration-[var(--motion-dur-fast)] hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled"
+        </div>
+      ) : (
+        <div
+          aria-hidden="true"
+          className={cn(
+            'bc-dot-matrix-stage relative flex items-center justify-center rounded-xl border border-line',
+            variant === 'scene' ? 'min-h-80 flex-1' : 'min-h-56 w-full',
+          )}
         >
-          <Play className="size-5" />
-        </button>
-      </div>
+          <div className="bc-dot-matrix-grid" />
+          <div className="bc-dot-matrix-pulse" />
+          <div className="bc-dot-matrix-mask" />
+          <span className="relative z-10 inline-flex size-12 items-center justify-center rounded-lg border border-line bg-raised/90 text-fg shadow-sm backdrop-blur-sm">
+            <span className="studio-navigation-logo-glyph size-6" />
+          </span>
+        </div>
+      )}
 
       <div className="min-w-0">
         <h1 className="text-title font-semibold leading-[var(--lh-heading)] tracking-[var(--ls-title)] text-fg">
           {heading}
         </h1>
-        <p className="mt-2 text-body leading-[var(--lh-body)] text-muted">{copy}</p>
+        <p className="mt-2.5 text-body leading-[var(--lh-body)] text-muted">{copy}</p>
 
         {variant === 'dialog' ? (
-          <ul className="mt-5 grid grid-cols-2 gap-3">
-            <li className="flex items-center gap-2 text-ui text-fg">
-              <Clapperboard className="size-4 text-muted" />
-              {t('auth.brand.capability.drama')}
+          <ul className="mt-6 grid grid-cols-2 gap-x-5 gap-y-3">
+            <li className="flex items-center gap-2 whitespace-nowrap text-ui text-fg">
+              <Clapperboard className="size-4 shrink-0 text-muted" />
+              <span>{t('auth.brand.capability.drama')}</span>
             </li>
-            <li className="flex items-center gap-2 text-ui text-fg">
-              <ShoppingBag className="size-4 text-muted" />
-              {t('auth.brand.capability.ecommerce')}
+            <li className="flex items-center gap-2 whitespace-nowrap text-ui text-fg">
+              <ShoppingBag className="size-4 shrink-0 text-muted" />
+              <span>{t('auth.brand.capability.ecommerce')}</span>
             </li>
-            <li className="flex items-center gap-2 text-ui text-fg">
-              <Frame className="size-4 text-muted" />
-              {t('auth.brand.capability.canvas')}
+            <li className="flex items-center gap-2 whitespace-nowrap text-ui text-fg">
+              <Frame className="size-4 shrink-0 text-muted" />
+              <span>{t('auth.brand.capability.canvas')}</span>
             </li>
-            <li className="flex items-center gap-2 text-ui text-fg">
-              <Bot className="size-4 text-muted" />
-              {t('auth.brand.capability.agent')}
+            <li className="flex items-center gap-2 whitespace-nowrap text-ui text-fg">
+              <Bot className="size-4 shrink-0 text-muted" />
+              <span>{t('auth.brand.capability.agent')}</span>
             </li>
           </ul>
         ) : null}

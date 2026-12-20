@@ -1,9 +1,11 @@
+import type { MouseEvent } from 'react'
 import { Gift, LogOut, Settings, ShieldCheck, Wallet } from 'lucide-react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useT } from '@/i18n/react'
 import { Avatar, AvatarFallback } from '@/shared/ui/avatar'
 import { buttonVariants } from '@/shared/ui/button'
 import { Dropdown, DropdownItem, DropdownLabel, DropdownSeparator } from '@/shared/ui/dropdown'
+import { useAuthDialogStore } from '../auth-scene'
 import { useIdentitySession, useRefreshIdentitySession } from '../providers/identity-session'
 
 /**
@@ -14,6 +16,8 @@ import { useIdentitySession, useRefreshIdentitySession } from '../providers/iden
 export function TopNavAccount() {
   const t = useT()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const openAuthDialog = useAuthDialogStore((state) => state.openDialog)
   const { profile, isLoading } = useIdentitySession()
   const refreshIdentitySession = useRefreshIdentitySession()
 
@@ -22,11 +26,17 @@ export function TopNavAccount() {
   }
 
   if (profile === null) {
+    const openModal = (view: 'login' | 'register') => (event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+      event.preventDefault()
+      openAuthDialog(view, pathname)
+    }
     return (
       <div className="flex shrink-0 items-center gap-2">
         <Link
           to="/login"
           aria-label={t('app.account.login')}
+          onClick={openModal('login')}
           className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-8 rounded-md px-3' })}
         >
           {t('app.account.login')}
@@ -34,6 +44,7 @@ export function TopNavAccount() {
         <Link
           to="/register"
           aria-label={t('app.account.register')}
+          onClick={openModal('register')}
           className={buttonVariants({ variant: 'default', size: 'sm', className: 'h-8 rounded-md px-3' })}
         >
           {t('app.account.register')}
@@ -62,7 +73,7 @@ export function TopNavAccount() {
       trigger={
         <button
           type="button"
-          className="studio-navigation-icon studio-navigation-account-trigger"
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-line bg-raised text-caption font-semibold text-fg shadow-xs transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:border-line-strong hover:bg-surface-hover"
           aria-label={t('app.account.label')}
           title={displayName}
         >

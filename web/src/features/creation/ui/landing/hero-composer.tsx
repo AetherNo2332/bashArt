@@ -28,11 +28,41 @@ const WEEKDAY_KEYS = [
   'creation.home.weekday.6',
 ] as const
 
-function greetingKeyForHour(hour: number) {
-  if (hour >= 5 && hour < 12) return 'creation.home.greetingMorning' as const
-  if (hour >= 12 && hour < 18) return 'creation.home.greetingAfternoon' as const
-  if (hour >= 18 && hour < 22) return 'creation.home.greetingEvening' as const
-  return 'creation.home.greetingLateNight' as const
+const GREETING_KEYS = {
+  morning: [
+    'creation.home.greetingMorning.1',
+    'creation.home.greetingMorning.2',
+    'creation.home.greetingMorning.3',
+  ],
+  afternoon: [
+    'creation.home.greetingAfternoon.1',
+    'creation.home.greetingAfternoon.2',
+    'creation.home.greetingAfternoon.3',
+  ],
+  evening: [
+    'creation.home.greetingEvening.1',
+    'creation.home.greetingEvening.2',
+    'creation.home.greetingEvening.3',
+  ],
+  lateNight: [
+    'creation.home.greetingLateNight.1',
+    'creation.home.greetingLateNight.2',
+    'creation.home.greetingLateNight.3',
+  ],
+} as const
+
+function greetingKeyForNow(now: Date) {
+  const hour = now.getHours()
+  const day = now.getDay()
+  const bucket =
+    hour >= 5 && hour < 12
+      ? GREETING_KEYS.morning
+      : hour >= 12 && hour < 18
+        ? GREETING_KEYS.afternoon
+        : hour >= 18 && hour < 22
+          ? GREETING_KEYS.evening
+          : GREETING_KEYS.lateNight
+  return bucket[(day + hour) % bucket.length] ?? bucket[0]
 }
 
 /**
@@ -53,19 +83,19 @@ export function LandingHero({
   const t = useT()
   const now = new Date()
   const weekdayKey = WEEKDAY_KEYS[now.getDay()] ?? 'creation.home.weekday.0'
-  const greetingKey = greetingKeyForHour(now.getHours())
+  const greetingKey = greetingKeyForNow(now)
   const trimmedName = greetingName?.trim() ?? ''
   // 发送按钮只由草稿决定是否可点；端口不可用时的拒绝由 use-creation-session.submit 负责。
   const canSend = canSubmitDraft(session.draft)
 
   return (
-    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-8 pt-16 sm:pt-24">
-      <div className="mb-10 flex w-full flex-col items-center gap-2 text-center sm:mb-12">
-        <h1 className="v0-home-greeting v0-home-greeting-accent w-full break-words text-display leading-tight tracking-[-0.02em] text-fg">
-          {t(greetingKey, {
-            weekday: t(weekdayKey),
-            name: trimmedName || t('creation.home.greetingFriend'),
-          })}
+    <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-6 pt-12 sm:pt-16">
+      <div className="mb-7 flex w-full flex-col items-center gap-2 text-center sm:mb-8">
+        <h1 className="v0-home-greeting w-full break-words text-display font-semibold leading-tight tracking-[-0.025em] text-fg">
+          <span>{t(greetingKey, { weekday: t(weekdayKey) })}</span>
+          <span className="v0-home-greeting-accent font-normal">
+            {trimmedName || t('creation.home.greetingFriend')}
+          </span>
         </h1>
         <p className="text-body text-muted">{t('creation.home.subtitle')}</p>
       </div>
@@ -141,7 +171,7 @@ export function LandingHero({
       </SpotlightSurface>
 
       {!ports.available ? (
-        <p className="mt-4 max-w-md text-center text-caption leading-[var(--lh-body)] text-faint">
+        <p className="mt-3 max-w-xl text-center text-caption leading-[var(--lh-body)] text-faint">
           {t('creation.generation.unavailableHint')}
         </p>
       ) : null}

@@ -2,16 +2,14 @@ import { ArrowRight, Clock3, Frame, Layers3, RefreshCw } from 'lucide-react'
 import { m, useReducedMotion } from 'motion/react'
 import { formatDateTime } from '@/i18n'
 import { useT } from '@/i18n/react'
+import { Button } from '@/shared/ui/button'
 import { motionTokens } from '@/shared/ui/motion-tokens'
-import { TextureButton } from '@/shared/ui/texture-button'
-import { TextureCard } from '@/shared/ui/texture-card'
 import type { CanvasLibraryPorts, CanvasSummary } from '@/features/canvas'
 import { useRecentCanvases } from '../../hooks/use-recent-canvases'
 
-const SKELETON_CARDS = [0, 1, 2, 3, 4, 5] as const
-const CARD_GRID = 'grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3'
-const STATE_BOX =
-  'flex flex-col items-center gap-2 rounded-2xl border border-dashed border-line-subtle bg-sunken/60 px-6 py-12 text-center'
+const SKELETON_CARDS = [0, 1, 2, 3, 4] as const
+const CARD_GRID = 'grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5'
+const STATE_BOX = 'flex flex-col items-center gap-2 px-6 py-10 text-center'
 
 /**
  * 首页最近访问画布区：只消费 CanvasLibraryPorts.read.list 的 CanvasSummary。
@@ -32,23 +30,21 @@ export function RecentCanvases({
   return (
     <section
       data-recent-canvases
-      className="mx-auto mt-14 flex w-full max-w-[1264px] flex-col gap-5 px-6 pb-16 sm:mt-20"
+      className="mx-auto mt-10 flex w-full max-w-[1280px] flex-col gap-4 px-6 pb-12 sm:mt-12"
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-heading font-semibold tracking-tight text-fg sm:text-title">
+        <h2 className="text-heading font-medium tracking-tight text-fg">
           {t('creation.recentCanvases.title')}
         </h2>
-        <TextureButton
-          variant="minimal"
+        <Button
+          variant="outline"
           size="sm"
-          className="h-8 w-auto text-muted hover:text-fg"
-          innerClassName="gap-1.5 px-3 text-caption font-normal"
           disabled={!onBrowseCanvases}
           onClick={() => onBrowseCanvases?.()}
         >
           {t('creation.recentCanvases.browseAll')}
           <ArrowRight aria-hidden className="size-3.5" />
-        </TextureButton>
+        </Button>
       </div>
 
       {!available ? (
@@ -81,15 +77,10 @@ export function RecentCanvases({
           <p className="max-w-md text-caption leading-[var(--lh-body)] text-muted">
             {t('creation.recentCanvases.errorHint')}
           </p>
-          <TextureButton
-            variant="secondary"
-            size="sm"
-            innerClassName="gap-1.5 px-3 text-caption font-normal"
-            onClick={reload}
-          >
+          <Button variant="outline" size="sm" onClick={reload}>
             <RefreshCw aria-hidden className="size-3.5" />
             {t('creation.recentCanvases.retry')}
-          </TextureButton>
+          </Button>
         </div>
       ) : canvases.length === 0 ? (
         <div data-recent-canvases-empty className={STATE_BOX}>
@@ -99,15 +90,10 @@ export function RecentCanvases({
             {t('creation.recentCanvases.emptyHint')}
           </p>
           {onBrowseCanvases ? (
-            <TextureButton
-              variant="secondary"
-              size="sm"
-              innerClassName="gap-1.5 px-3 text-caption font-normal"
-              onClick={onBrowseCanvases}
-            >
+            <Button variant="outline" size="sm" onClick={onBrowseCanvases}>
               {t('creation.recentCanvases.emptyAction')}
               <ArrowRight aria-hidden className="size-3.5" />
-            </TextureButton>
+            </Button>
           ) : null}
         </div>
       ) : (
@@ -140,36 +126,36 @@ function CanvasCards({
             ease: motionTokens.easing.enter,
           }}
         >
-          <TextureCard className="h-full">
-            <button
-              type="button"
-              data-recent-canvas-card={canvas.id}
-              aria-label={t('creation.recentCanvases.open', { title: canvas.title })}
-              className="flex h-full w-full flex-col text-left"
-              onClick={() => onOpenCanvas?.(canvas.id)}
-            >
-              <div className="relative flex aspect-video items-center justify-center rounded-shell bg-sunken">
-                <Frame aria-hidden className="size-8 text-faint" />
-                <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md border border-line-subtle bg-raised px-1.5 py-0.5 text-caption text-muted">
-                  <Layers3 aria-hidden />
-                  <span>{canvas.nodeCount}</span>
-                  <span className="sr-only">{t('creation.recentCanvases.nodesAria')}</span>
+          <button
+            type="button"
+            data-recent-canvas-card={canvas.id}
+            aria-label={t('creation.recentCanvases.open', { title: canvas.title })}
+            className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line bg-raised text-left shadow-xs transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:border-line-strong"
+            onClick={() => onOpenCanvas?.(canvas.id)}
+          >
+            <div className="relative flex aspect-video items-center justify-center border-b border-line-subtle bg-sunken">
+              <Frame aria-hidden className="size-7 text-faint" />
+              <span className="absolute left-2.5 top-2.5 inline-flex items-center gap-1 rounded-sm border border-line-subtle bg-raised px-1.5 py-0.5 text-label text-muted">
+                <Layers3 aria-hidden className="size-3" />
+                <span>{canvas.nodeCount}</span>
+                <span className="sr-only">{t('creation.recentCanvases.nodesAria')}</span>
+              </span>
+            </div>
+            <div className="flex min-w-0 flex-col gap-1 px-3.5 py-3">
+              <span title={canvas.title} className="truncate text-ui font-medium text-fg">
+                {canvas.title}
+              </span>
+              <time
+                dateTime={canvas.updatedAt}
+                className="inline-flex items-center gap-1 text-caption text-faint"
+              >
+                <Clock3 aria-hidden className="size-3.5 shrink-0" />
+                <span className="truncate">
+                  {t('creation.recentCanvases.updatedAt', { time: formatDateTime(new Date(canvas.updatedAt)) })}
                 </span>
-              </div>
-              <div className="flex min-w-0 flex-col gap-1 px-4 pb-3 pt-3">
-                <span title={canvas.title} className="truncate text-ui font-medium text-fg">
-                  {canvas.title}
-                </span>
-                <time
-                  dateTime={canvas.updatedAt}
-                  className="inline-flex items-center gap-1 text-caption text-muted"
-                >
-                  <Clock3 aria-hidden />
-                  <span>{t('creation.recentCanvases.updatedAt', { time: formatDateTime(new Date(canvas.updatedAt)) })}</span>
-                </time>
-              </div>
-            </button>
-          </TextureCard>
+              </time>
+            </div>
+          </button>
         </m.li>
       ))}
     </ul>
