@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import type { AgentPanelDeclaration, AgentPorts } from '@/features/agent'
+import type { AgentPanelBindings, AgentPanelDeclaration, AgentPorts } from '@/features/agent'
 import { AfterFirstScreen } from '../after-first-screen'
 import { AgentPanelHost } from '../routes/route-modules'
 
@@ -10,7 +10,13 @@ import { AgentPanelHost } from '../routes/route-modules'
  * 生产构建与默认路径不带任何演示数据，真实端口由 route-modules 的 AgentPanelHost 装配注入。
  * 宿主 chunk 体积不小且不是首屏必需：等当前路由内容渲染完（first-screen）再挂载。
  */
-export function AgentPanelMount({ declaration }: { declaration: AgentPanelDeclaration }) {
+export function AgentPanelMount({
+  declaration,
+  bindings,
+}: {
+  declaration: AgentPanelDeclaration
+  bindings?: AgentPanelBindings
+}) {
   const [params] = useSearchParams()
   const demoRequested = import.meta.env.DEV && params.get('agentDemo') === '1'
   const [ports, setPorts] = useState<AgentPorts | undefined>(undefined)
@@ -33,7 +39,7 @@ export function AgentPanelMount({ declaration }: { declaration: AgentPanelDeclar
 
   return (
     <AfterFirstScreen>
-      <AgentPanelHost declaration={declaration} ports={ports} />
+      <AgentPanelHost declaration={declaration} bindings={bindings} ports={ports} />
     </AfterFirstScreen>
   )
 }

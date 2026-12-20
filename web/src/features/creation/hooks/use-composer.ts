@@ -56,14 +56,9 @@ export function useComposer(ports: CreationPorts): ComposerState {
   }, [])
 
   // 模式与模型候选只从 capability 端口读取；端口未接通 / 失败时保持空候选，不内置假目录。
+  // 注：不以 `ports.available` 阻断模型目录读取（公共 /api/models 可独立可用；提交仍由 use-creation-session 门控）。
   useEffect(() => {
     let alive = true
-    if (!ports.available) {
-      setCatalog(EMPTY_CATALOG)
-      return () => {
-        alive = false
-      }
-    }
     void Promise.all(
       CREATION_MODES.map(async (candidate) => {
         try {
