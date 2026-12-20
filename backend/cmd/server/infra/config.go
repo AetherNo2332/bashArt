@@ -26,9 +26,10 @@ type Config struct {
 	Timezone        string
 	Database        DatabaseConfig
 	Redis           RedisConfig
-	// SMTP is the outbound mail transport. Entirely empty means mail is not
-	// configured (identity's mail port keeps answering 503); a partial block is
-	// a configuration error, never a silently disabled mailer.
+	// SMTP is the optional env bootstrap default for the admin-managed mail
+	// transport. Entirely empty means no bootstrap row is seeded (runtime mail
+	// still reads the persisted mail_config row and fails closed when absent or
+	// disabled); a partial block is a configuration error.
 	SMTP SMTPConfig
 	// BillingProvider is the active payment provider name. It arrives from
 	// BASHART_BILLING_PROVIDER and is injected into billing.New; the capability
@@ -224,9 +225,9 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 	return cfg, nil
 }
 
-// loadSMTPConfig reads the BASHART_SMTP_* block. All five variables empty means
-// mail is intentionally disabled and yields the zero config. Anything else must
-// be a complete transport: Host, Port (1..65535) and From are required; Username
+// loadSMTPConfig reads the BASHART_SMTP_* bootstrap block. All five variables
+// empty yields the zero config (no bootstrap row seeded). Anything else must be
+// a complete transport: Host, Port (1..65535) and From are required; Username
 // and Password are either both set (PLAIN auth) or both empty.
 func loadSMTPConfig(lookup func(string) string) (SMTPConfig, error) {
 	cfg := SMTPConfig{

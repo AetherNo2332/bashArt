@@ -374,12 +374,11 @@ func parseSMTPAddress(field, raw string) (string, error) {
 // context.DeadlineExceeded even if ctx.Err() has not been stamped yet.
 func smtpSendError(ctx context.Context, stage, label string, err error) error {
 	var wrapped error
-	switch {
-	case ctx.Err() != nil:
-		wrapped = fmt.Errorf("infra.smtp: %s: %w", label, ctx.Err())
-	case func() bool { deadline, ok := ctx.Deadline(); return ok && !time.Now().Before(deadline) }():
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		wrapped = fmt.Errorf("infra.smtp: %s: %w", label, ctxErr)
+	} else if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
 		wrapped = fmt.Errorf("infra.smtp: %s: %w", label, context.DeadlineExceeded)
-	default:
+	} else {
 		wrapped = fmt.Errorf("infra.smtp: %s: %w", label, err)
 	}
 	return &mailmodel.SendError{Stage: stage, Err: wrapped}
