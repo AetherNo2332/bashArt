@@ -294,6 +294,7 @@ index.ts ── 门面：只再导出窄接口
 - **基础**：React 19 + TypeScript strict + Vite；路由集中在 `app/router*`，页面不自建路由守卫。
 - **UI**：**Radix + shadcn 通吃工作台与高密度后台**，不引入 Ant Design，也没有"后台切 AntD"的例外。表格 `TanStack Table`，表单 `react-hook-form` + `zod`，图标只用 `lucide-react`，样式 Tailwind 4 + CSS 变量 token。**禁止**：先 AntD 起量以后换、shadcn 为主后台偷引 AntD、保留"整体切 AntD"的开关。
 - **统一设计系统 + 深浅双主题（2026-12-14 裁决）**：全应用（canvas、workbench、drama、后台）只有一套 token，落在 `web/src/styles.css`（`:root` light / `.dark` dark / `@theme` 导出），画布语义变量同文件以 `--canvas-*` 前缀追加；主题状态只由 `app/providers/theme-provider.tsx` 持有（`light` / `dark` / `system`），首屏用 `index.html` 内联脚本防闪。**禁止**：feature 自建主题 store 或第二套变量、组件里手写主题分支（只用 `dark:` 变体与 token）、`data-theme` 与 `.dark` 两套机制并存、主题切换 reload 页面。切换主题不得丢画布状态（草稿、缩放、选中）。动效统一用 `motion` + CSS，不引第二套动效库。
+- **2026-12-19 视觉框架 1:1 移植例外（直接用户指令）**：允许自托管 Fontsource 字体、`tw-animate-css` 的 CSS keyframes、以及为 legacy 控件所需的 `class-variance-authority` / `clsx` / `tailwind-merge` / `radix-ui`；仍不引第二套 JS 动效引擎。Ant Design 已放开“按需”，但本轮控件由 Radix 原语按 legacy 视觉值重写，未实际引入 `antd`。主题动画只在 `app/providers/theme-runtime.ts` / `theme-provider.tsx` 内编排，不新增第二套主题状态，不改 `data-theme` / `.dark` 机制；架构、IO、i18n、Query 隔离与 G37 禁轮询规则原样保留。
 - **状态**：服务端态归 `TanStack Query`（key 带 user scope）；跨 feature UI 态归 `Zustand`；大对象/草稿归 `localforage`，小配置归 `localStorage`，三者不互换。UI 必须区分"本地已存"与"服务端已存"。
 - **HTTP**：单一 `http` 门面统一解包信封；页面不 `axios.create`、不访问 `.data.data`；失败按机器可读 `reason` 分支；取消语义保留。
 - **依赖准入四问**：谁消费（真实复用且不携带业务私有语义，或全应用基础设施）？为什么不能手写？谁维护（CLI 不进 dependencies）？静态成本（不进首屏 modulepreload 图，体积进基线）？新增依赖必须同批提交台账与体积对比。

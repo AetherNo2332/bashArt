@@ -67,14 +67,18 @@ describe('Button 外观档', () => {
     expect(buttons[0]?.className).toContain('aria-pressed:bg-control-selected-bg')
     expect(buttons[0]?.className).toContain('aria-pressed:text-control-selected-fg')
     expect(buttons[1]?.className).toContain('hover:bg-button-secondary-hover')
+    expect(buttons[1]?.className).toContain('bc-texture')
+    expect(buttons[1]?.className).toContain('border-button-secondary-border')
     expect(buttons[2]?.className).toContain('text-button-ghost-fg')
     expect(buttons[2]?.className).toContain('active:bg-button-ghost-active-bg')
     expect(buttons[3]?.className).toContain('bg-danger-solid-hover')
-    expect(buttons[3]?.className).toContain('h-[42px]')
-// 禁用：显式禁用底 + 可读 muted 字，不用整钮 opacity 压暗（G34）。
+expect(buttons[3]?.className).toContain('h-control-lg')
+    expect(buttons[0]?.className).toContain('h-control')
+    // 禁用：显式禁用底 + 可读 muted 字，不用整钮 opacity 压暗（G34）。
     for (const button of buttons) {
       expect(button.className).not.toContain('disabled:opacity-')
       expect(button.className).toContain('ease-out-soft')
+      expect(button.className).not.toContain('disabled:opacity-42')
     }
     expect(buttons[0]?.className).toContain('disabled:bg-control-surface-disabled')
     expect(buttons[0]?.className).toContain('disabled:text-muted')
@@ -85,7 +89,7 @@ expect(buttons[1]?.className).toContain('disabled:bg-button-secondary')
 })
 
 describe('Input / Textarea / InputNumber 输入族', () => {
-  test('透明前景叠加 + border transparent + focus 无光圈', async () => {
+  test('单层材质：1px 细线 + 内高光类 + 状态叠底，不再出现透明边框', async () => {
     const { Input } = await import('./input')
     const { Textarea } = await import('./textarea')
     const { createElement } = await import('react')
@@ -97,10 +101,12 @@ describe('Input / Textarea / InputNumber 输入族', () => {
     )
     for (const el of view.container.querySelectorAll('input, textarea')) {
       expect(el.className).toContain('bg-control-surface')
-      expect(el.className).toContain('border-transparent')
-      expect(el.className).toContain('focus:shadow-none')
-      expect(el.className).toContain('focus-visible:outline-none!')
+      expect(el.className).toContain('border')
+      expect(el.className).not.toContain('border-transparent')
+      expect(el.className).not.toContain('focus:shadow-none')
+      expect(el.className).toContain('bc-field')
       expect(el.className).toContain('placeholder:text-faint')
+      expect(el.className).toContain('disabled:bg-control-surface-disabled')
     }
     await view.cleanup()
   })
@@ -121,11 +127,25 @@ describe('Input / Textarea / InputNumber 输入族', () => {
     )
     const input = view.container.querySelector('input')
     expect(input?.value).toBe('1')
+    const shell = input?.closest('.bc-field')
+    expect(shell?.className).toContain('h-control')
+    expect(shell?.className).toContain('hover:bg-control-surface-hover')
     const up = view.container.querySelectorAll('button')[0]
     expect(up?.className).toContain('hover:bg-line-subtle')
     await view.click('button[aria-label="increase"]')
     expect(seen).toEqual([3])
     expect(input?.value).toBe('3')
+    await view.cleanup()
+  })
+
+  test('InputNumber 禁用时外壳标记 data-disabled 且不挂 hover 叠底', async () => {
+    const { InputNumber } = await import('./input-number')
+    const { createElement } = await import('react')
+    const view = await render(createElement(InputNumber, { disabled: true, value: 2 }))
+    const shell = view.container.querySelector('.bc-field')
+    expect(shell?.getAttribute('data-disabled')).toBe('true')
+    expect(shell?.className).toContain('bg-control-surface-disabled')
+    expect(shell?.className).not.toContain('hover:bg-control-surface-hover')
     await view.cleanup()
   })
 })
@@ -136,7 +156,10 @@ describe('Switch / Segmented / Tag', () => {
     const { createElement } = await import('react')
     const seen: boolean[] = []
     const view = await render(
-      createElement(Switch, { checked: false, onCheckedChange: (next: boolean) => seen.push(next) }),
+      createElement(Switch, {
+        checked: false,
+        onCheckedChange: (next: boolean) => seen.push(next),
+      }),
     )
     const root = view.container.querySelector('[role="switch"]')
     expect(root?.getAttribute('data-state')).toBe('unchecked')
@@ -235,4 +258,29 @@ describe('Notice / EmptyState / FieldRow 收敛件', () => {
     expect(view.container.querySelector('p')?.textContent).toBe('H')
     await view.cleanup()
   })
+})
+
+test('select uses a single field surface and disabled controls retain accessible names', async () => {
+  const { createElement } = await import('react')
+  const { Select } = await import('./select')
+  const { Tag } = await import('./tag')
+  const view = await render(
+    createElement(
+      'div',
+      null,
+      createElement(Select, { options: [], disabled: true, 'aria-label': 'Format' }),
+      createElement(Tag, { closable: true, closeLabel: 'Remove filter' }, 'Active'),
+    ),
+  )
+  try {
+    const trigger = view.query('button[aria-label="Format"]')
+    expect(trigger?.hasAttribute('disabled')).toBe(true)
+    expect(trigger?.className).toContain('bc-field')
+    expect(trigger?.className).toContain('border')
+    expect(trigger?.className).not.toContain('border-transparent')
+    expect(trigger?.className).toContain('disabled:text-muted')
+    expect(view.query('button[aria-label="Remove filter"]')).not.toBeNull()
+  } finally {
+    await view.cleanup()
+  }
 })

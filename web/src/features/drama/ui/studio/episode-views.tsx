@@ -1,80 +1,161 @@
-import { Clapperboard, Image as ImageIcon } from 'lucide-react'
+import { CheckCircle2, Clapperboard, Film, ListChecks, Play, ScrollText, type LucideIcon } from 'lucide-react'
 import { useT } from '@/i18n/react'
-import type { MessageKey } from '@/i18n'
-import { cn } from '@/shared/ui/cn'
-import { Segmented } from '@/shared/ui/segmented'
-import type { DramaEpisode } from '../../model/types'
-import type { EpisodeTab } from '../../hooks/use-drama-studio'
+import { Button } from '@/shared/ui/button'
+import { Tag } from '@/shared/ui/tag'
+import type { Studio } from '../../hooks/use-drama-studio'
+import { actionKeys, confirmKeys, stageKeys as stageLabelKeys } from '../../model/labels'
+import { promptText } from '../../model/rules'
+import { StagePips } from './stage-pips'
 
-interface EpisodeViewsProps {
-  episode: DramaEpisode | null
-  tab: EpisodeTab
-  onTab: (tab: EpisodeTab) => void
-  onOpenSegment: () => void
-  unavailable: boolean
-}
-
-const TAB_ORDER: readonly EpisodeTab[] = ['script', 'storyboard', 'final']
-
-const TAB_KEYS: Record<EpisodeTab, MessageKey> = {
-  script: 'drama.studio.tab.script',
-  storyboard: 'drama.studio.tab.storyboard',
-  final: 'drama.studio.tab.final',
-}
-
-const EMPTY_KEY: Record<EpisodeTab, MessageKey> = {
-  script: 'drama.studio.production.scriptEmpty',
-  storyboard: 'drama.studio.production.storyboardEmpty',
-  final: 'drama.studio.production.finalEmpty',
-}
-
-/** 单集工作区三标签：剧本 / 分镜 / 成片；段卡片占位打开段详情弹窗。 */
-export function EpisodeViews({ episode, tab, onTab, onOpenSegment, unavailable }: EpisodeViewsProps) {
+export function EpisodeViews({ studio: s }: { studio: Studio }) {
   const t = useT()
-
-  if (episode === null) {
+  const data = s.context
+  if (s.contextLoading) {
     return (
-      <div className="flex flex-1 items-center justify-center text-body text-muted">
-        {t('drama.studio.episode.empty')}
-      </div>
+      <p role="status" className="text-ui text-muted">
+        {t('drama.list.loading')}
+      </p>
     )
   }
+  if (!data) {
+    return <p className="text-ui text-muted">{t('drama.studio.episode.empty')}</p>
+  }
 
-  const tabOptions = TAB_ORDER.map((entry) => ({
-    value: entry,
-    label: t(TAB_KEYS[entry]),
-  }))
+  const shots = data.shots ?? []
+  const cuts = data.cuts ?? []
+  const prompts = data.prompts ?? []
+  const scope = s.scope
+  const nextStage = s.next
+  const episodeNumberLabel = String(t('drama.studio.episode.numberLabel', { number: data.episode.index }))
+  const titleIsNumber = data.episode.title.replace(/\s+/g, '') === episodeNumberLabel.replace(/\s+/g, '')
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-ui font-medium text-fg">
-          {t('drama.studio.episode.header', { number: episode.number, title: episode.title })}
-        </p>
-        <Segmented options={tabOptions} value={tab} onValueChange={onTab} />
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-line-subtle bg-sunken px-4 py-8 text-center">
-        <p className="text-body text-muted">{t(EMPTY_KEY[tab])}</p>
-        <button
-          type="button"
-          disabled={unavailable}
-          onClick={onOpenSegment}
-          className={cn(
-            'flex items-center gap-2 rounded-md border border-line-subtle bg-surface px-3 py-2 text-ui text-fg transition-colors',
-            'hover:bg-line-subtle disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:border-line-subtle disabled:hover:bg-control-surface-disabled disabled:hover:text-muted disabled:hover:border-line-subtle',
-          )}
-        >
-          <Clapperboard />
-          {t('drama.studio.segment.title')}
-        </button>
-        <div className="flex items-center gap-4 text-muted">
-          <span className="inline-flex items-center gap-1 text-caption">
-            <ImageIcon />
-            {t('drama.studio.segment.referenceImage')}
-          </span>
+    <section className="flex min-h-full w-full flex-col gap-0">
+      <header className="flex flex-wrap items-center gap-3 border-b border-line px-5 pb-3 pt-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="min-w-0 truncate text-heading font-semibold text-fg">{data.episode.title}</h2>
+            <Tag>{t(stageLabelKeys[data.episode.stage])}</Tag>
+            <StagePips stage={data.episode.stage} />
+          </div>
+          {titleIsNumber ? null : <p className="mt-1 text-caption text-muted">{episodeNumberLabel}</p>}
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {scope ? (
+            <Button variant="default" disabled={s.busy} onClick={s.confirm}>
+              <CheckCircle2 />
+              {t(confirmKeys[scope])}
+            </Button>
+          ) : null}
+          {nextStage ? (
+            <Button variant="outline" disabled={s.busy || !s.advance} onClick={s.advance}>
+              <Play />
+              {t('drama.next', { stage: t(stageLabelKeys[nextStage]) })}
+            </Button>
+          ) : null}
+        </div>
+      </header>
+
+      <div className="flex flex-col gap-4 px-5 pb-20 pt-4">
+        <div className="grid gap-4 lg:grid-cols-2">
+          <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
+            <PanelTitle icon={Clapperboard} title={t('drama.shots')} count={shots.length} />
+            {shots.length === 0 ? (
+              <EmptyHint label={t('drama.empty')} />
+            ) : (
+              <div className="flex flex-col gap-2">
+                {shots.map((shot) => (
+                  <article
+                    key={shot.id}
+                    className="flex flex-wrap items-center gap-3 rounded-lg border border-line-subtle bg-sunken px-3 py-2.5"
+                  >
+                    <span className="grid size-7 place-items-center rounded-md bg-control-selected-bg text-label font-semibold tabular-nums text-fg">
+                      {shot.index}
+                    </span>
+                    <p className="min-w-0 flex-1 text-ui font-medium text-fg">
+                      {t('drama.shot', {
+                        index: shot.index,
+                        seconds: shot.duration_seconds,
+                      })}
+                    </p>
+                    <Tag>{shot.status}</Tag>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
+            <PanelTitle icon={Film} title={t('drama.cuts')} count={cuts.length} />
+            {cuts.length === 0 ? (
+              <EmptyHint label={t('drama.empty')} />
+            ) : (
+              <div className="flex flex-col gap-2">
+                {cuts.map((cut) => (
+                  <article
+                    key={cut.id}
+                    className="flex flex-wrap items-center gap-2 rounded-lg border border-line-subtle bg-sunken px-3 py-2.5 text-ui"
+                  >
+                    <Tag tone={cut.state === 'current' ? 'success' : 'warning'}>{t(actionKeys[cut.state])}</Tag>
+                    <span className="font-medium text-fg">{t(actionKeys[cut.kind])}</span>
+                    <span className="ml-auto min-w-0 max-w-full break-all font-mono text-caption text-muted">
+                      {cut.resource_id}
+                    </span>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        <section className="flex flex-col gap-3 rounded-xl border border-line bg-surface p-4">
+          <PanelTitle icon={ScrollText} title={t('drama.prompts')} count={prompts.length} />
+          {prompts.length === 0 ? (
+            <EmptyHint label={t('drama.empty')} />
+          ) : (
+            <div className="flex flex-col gap-2">
+              {prompts.map((prompt) => (
+                <article
+                  key={prompt.id}
+                  className="flex flex-col gap-1.5 rounded-lg border border-line-subtle bg-sunken px-3 py-3"
+                >
+                  <header className="flex flex-wrap items-center gap-2 text-caption text-muted">
+                    <ListChecks aria-hidden className="size-3.5 text-faint" />
+                    <span className="font-mono">{prompt.subject_id}</span>
+                    <span aria-hidden>·</span>
+                    <span>v{prompt.version}</span>
+                  </header>
+                  <p className="whitespace-pre-wrap break-words text-ui leading-[1.7] text-fg">
+                    {promptText(prompt.payload_json) ?? t('drama.badPrompt')}
+                  </p>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
+    </section>
+  )
+}
+
+function PanelTitle({ icon: Icon, title, count }: { icon: LucideIcon; title: string; count: number }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="grid size-7 place-items-center rounded-md bg-sunken text-muted">
+        <Icon aria-hidden className="size-4" />
+      </span>
+      <h3 className="text-ui font-semibold text-fg">{title}</h3>
+      <span className="ml-auto inline-flex h-6 min-w-6 items-center justify-center rounded-full bg-sunken px-2 text-label font-medium tabular-nums text-muted">
+        {count}
+      </span>
     </div>
+  )
+}
+
+function EmptyHint({ label }: { label: string }) {
+  return (
+    <p className="flex min-h-20 items-center justify-center rounded-lg border border-dashed border-line-subtle bg-sunken/60 px-3 py-5 text-caption text-muted">
+      {label}
+    </p>
   )
 }
