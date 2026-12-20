@@ -928,6 +928,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     async deleteGroup() {
       throw new Error('unused')
     },
+    async listGroupChannels() {
+      throw new Error('unused')
+    },
+    async replaceGroupChannels() {
+      throw new Error('unused')
+    },
   }
   const announcementsAdmin = {
     listAnnouncements: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
@@ -1548,6 +1554,8 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
         async createGroup() { throw new Error('unused') },
         async updateGroup() { throw new Error('unused') },
         async deleteGroup() { throw new Error('unused') },
+        async listGroupChannels() { throw new Error('unused') },
+        async replaceGroupChannels() { throw new Error('unused') },
       },
       {
         async listResources() { throw new Error('unused') },
@@ -2023,6 +2031,12 @@ describe('identity admin → admin 目录写端口翻译', () => {
           throw new Error('unused')
         },
         async deleteGroup() {
+          throw new Error('unused')
+        },
+        async listGroupChannels() {
+          throw new Error('unused')
+        },
+        async replaceGroupChannels() {
           throw new Error('unused')
         },
       },

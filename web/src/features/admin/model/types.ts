@@ -195,12 +195,21 @@ export interface AnalyticsOverview {
   cost: number | null
 }
 
-/** 分析明细行筛选。 */
+/**
+ * 调用日志筛选（对齐后端 `readCallLogFilter` 的 query 参数）。
+ * `null` 表示未设置该筛选项；装配层映射时省略不下发。
+ */
 export interface AnalyticsLogQuery {
   page: number
+  pageSize?: number
   status: string | null
   model: string | null
   user: string | null
+  keyword?: string | null
+  /** 起始时间（含），RFC3339；空 / null 不下发。 */
+  from?: string | null
+  /** 结束时间（含），RFC3339；空 / null 不下发。 */
+  to?: string | null
 }
 
 /** 调用日志聚合统计（后端 `CallLogStats` 的域投影）。 */
@@ -317,15 +326,24 @@ export type AdminPaymentOrderResult =
   | { ok: true; order: AdminPaymentOrderView }
   | ({ ok: false } & AdminFailure)
 
-/** 新建 / 编辑用户分组草稿（管理员表单；camelCase，适配器翻译成 wire snake_case）。 */
+/**
+ * 新建 / 编辑用户分组草稿（管理员表单；camelCase，适配器翻译成 wire snake_case）。
+ * 后端 `SaveGroup` 是全列 UPDATE：草稿必须带齐真实字段，不能以空默认覆盖徽章 / 排序 /
+ * 单模型倍率覆盖。`channelIds` 仅在编辑态且成功读到现有显式授权时出现；缺省表示不改授权。
+ */
 export interface AdminUserGroupDraft {
   code: string
   name: string
   description: string
+  badgeLabel: string
+  badgeStyle: string
+  sortOrder: number
   ratioBasisPoints: number
   pointsPerUsd: number
   pointsPerCny: number
   allChannels: boolean
+  modelOverridesJson: string
+  channelIds?: string[]
 }
 
 /** 新建用户草稿（管理员表单；凭据由后台创建，不经过自助注册链路）。 */

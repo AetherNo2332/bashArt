@@ -142,3 +142,56 @@ func TestLogicalModelSentinelChecksUseErrorsIs(t *testing.T) {
 		t.Fatalf("create model lookup failure = %v, want propagated error", err)
 	}
 }
+
+func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "vip", Name: "VIP", RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
+		AllChannels: true, BadgeLabel: "VIP", BadgeStyle: "solid", SortOrder: 3,
+		ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`,
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+
+	renamed := group
+	renamed.Code = "vip2"
+	renamed.Name = "Renamed"
+	if _, err := module.Update(ctx, "admin", renamed); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("changing group code = %v, want api.ErrInvalid", err)
+	}
+	missingCode := group
+	missingCode.Code = ""
+	if _, err := module.Update(ctx, "admin", missingCode); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("empty group code = %v, want api.ErrInvalid", err)
+	}
+	stored, err := module.Group(ctx, "vip")
+	if err != nil || stored.Code != "vip" || stored.Name != "VIP" {
+		t.Fatalf("group after rejected update = %+v err=%v", stored, err)
+	}
+
+	saved, err := module.Update(ctx, "admin", group)
+	if err != nil {
+		t.Fatalf("same-code update: %v", err)
+	}
+	if saved.Code != "vip" || saved.BadgeLabel != "VIP" || saved.SortOrder != 3 ||
+		saved.ModelOverridesJSON != group.ModelOverridesJSON {
+		t.Fatalf("saved group lost fields: %+v", saved)
+	}
+
+	if _, err := module.UpdateChannels(ctx, "admin", group.ID, []string{"ch-1", "ch-2"}); err != nil {
+		t.Fatalf("update channels: %v", err)
+	}
+	channels, err := module.GroupChannels(ctx, group.ID)
+	if err != nil || len(channels) != 2 || channels[0] != "ch-1" || channels[1] != "ch-2" {
+		t.Fatalf("group channels = %v err=%v", channels, err)
+	}
+	if _, err := module.GroupChannels(ctx, ""); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("empty group id = %v, want api.ErrInvalid", err)
+	}
+}

@@ -112,6 +112,8 @@ export function createUnavailableAdminPorts(): AdminPorts {
     createUserGroup: async () => UNAVAILABLE_ACTION,
     updateUserGroup: async () => UNAVAILABLE_ACTION,
     deleteUserGroup: async () => UNAVAILABLE_ACTION,
+    listUserGroupChannels: async () => null,
+    updateUserGroupChannels: async () => UNAVAILABLE_ACTION,
     listLoginLogs: emptyPage,
     listEmailLogs: emptyPage,
     listFeedbacks: emptyPage,

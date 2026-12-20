@@ -100,6 +100,22 @@ const messages = {
   'admin.logs.detail.field.errorSummary': 'Error summary',
   'admin.logs.notice.done': 'Logs CSV download started.',
   'admin.logs.notice.unavailable': 'Logs export is unavailable; check the backend integration status.',
+  'admin.filter.all': 'All',
+  'admin.filter.role.member': 'Member',
+  'admin.filter.role.admin': 'Admin',
+  'admin.filter.status.active': 'Active',
+  'admin.filter.status.disabled': 'Disabled',
+  'admin.logs.filter.status': 'Status',
+  'admin.logs.filter.model': 'Model',
+  'admin.logs.filter.user': 'User',
+  'admin.logs.filter.keyword': 'Keyword',
+  'admin.logs.filter.keywordPlaceholder': 'User, channel, model, request ID, error summary…',
+  'admin.logs.filter.from': 'From',
+  'admin.logs.filter.to': 'To',
+  'admin.logs.filter.apply': 'Apply filters',
+  'admin.pagination.prev': 'Previous',
+  'admin.pagination.next': 'Next',
+  'admin.pagination.summary': 'Page {page} of {pages}, {total} total',
 
   // ── Not found ───────────────────────────────────────────────────────────
   'admin.notFound.title': 'Configuration not found',
@@ -188,6 +204,10 @@ const messages = {
 
   // ── Users: directory management ──────────────────────────────────────────
   'admin.users.searchPlaceholder': 'Search by name, email or username',
+  'admin.users.filter.role': 'Filter by role',
+  'admin.users.filter.status': 'Filter by status',
+  'admin.users.filter.group': 'Filter by user group',
+  'admin.users.filter.groupPlaceholder': 'User group code',
   'admin.users.selectAll': 'Select all rows',
   'admin.users.selectRow': 'Select {name}',
   'admin.users.selectedCount': '{count} selected',
@@ -228,6 +248,7 @@ const messages = {
   'admin.users.saveSuccess': 'User saved',
   'admin.users.disableSuccess': 'User disabled',
   'admin.users.bulkDisableSummary': 'Disabled {disabled}; skipped {skipped}',
+  'admin.users.bulkDisableFailed': 'Bulk disable failed ({kind}) {detail}',
 
   // ── Detail drawer ────────────────────────────────────────────────────────
   'admin.detail.view': 'View details',
@@ -552,6 +573,17 @@ const messages = {
   'admin.field.pointsPerUsd': 'Points per USD',
   'admin.field.pointsPerCny': 'Points per CNY',
   'admin.field.allChannels': 'All channels',
+  'admin.field.groupBadgeLabel': 'Badge label',
+  'admin.field.groupBadgeLabel.placeholder': 'e.g. VIP',
+  'admin.field.groupBadgeStyle': 'Badge style',
+  'admin.field.groupBadgeStyle.placeholder': 'e.g. solid / outline',
+  'admin.field.groupSortOrder': 'Sort order',
+  'admin.field.groupModelOverrides': 'Model overrides (JSON)',
+  'admin.field.groupModelOverrides.placeholder': '[]',
+  'admin.field.groupChannels': 'Allowed channels',
+  'admin.field.groupChannelsHint': 'When "all channels" is off, only the checked channels are available to this group.',
+  'admin.field.groupChannelsEmpty': 'No channels available.',
+  'admin.field.groupChannelsLoadFailed': 'Channel grants could not be loaded; saving will leave existing grants unchanged.',
   'admin.field.allowedDomains': 'Allowed domains',
   'admin.field.smtpHost': 'SMTP host',
   'admin.field.smtpPort': 'SMTP port',
@@ -647,6 +679,7 @@ const messages = {
   'admin.dialog.group.confirmDeleteTitle': 'Delete user group',
   'admin.dialog.group.confirmDeleteBody': 'The group and its rate settings stop applying; this action cannot be undone.',
   'admin.group.notice.done': 'Group saved.',
+  'admin.group.notice.channelsFailed': 'Group saved, but updating channel grants failed',
 
   // ── Announcement / banner fields ────────────────────────────────────────
   'admin.field.title': 'Title',

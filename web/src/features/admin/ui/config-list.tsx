@@ -233,6 +233,7 @@ export function ConfigList(props: {
         open={actionApi.groupDialog !== null}
         initial={actionApi.groupDialog?.row ?? null}
         submitting={actionApi.groupDialog?.submitting ?? false}
+        ports={props.ports}
         onSubmit={actionApi.submitGroup}
         onCancel={actionApi.cancelDialog}
       />

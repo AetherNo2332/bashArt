@@ -4,7 +4,10 @@ import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { useDevice } from '@/shared/device/device-context'
 import { Button } from '@/shared/ui/button'
+import { Input } from '@/shared/ui/input'
+import { Segmented } from '@/shared/ui/segmented'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
+import { LOG_PAGE_SIZE, emptyLogQuery } from '../../model/log-query'
 import type { AdminPorts } from '../../model/ports'
 import type {
   AdminConfig,
@@ -59,14 +62,37 @@ function rowFallbackKey(row: AdminRow): string {
   return String(row.id ?? row.time ?? '')
 }
 
+/** RFC3339 → `<input type="datetime-local">` 的本地时间值；非法 / 空返回空串。 */
+function toLocalInputValue(value: string | null | undefined): string {
+  if (value === null || value === undefined || value.trim() === '') return ''
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return ''
+  const pad = (part: number) => String(part).padStart(2, '0')
+  return `${parsed.getFullYear()}-${pad(parsed.getMonth() + 1)}-${pad(parsed.getDate())}T${pad(parsed.getHours())}:${pad(parsed.getMinutes())}`
+}
+
+/** 本地 datetime-local 值 → RFC3339（UTC ISO）；空 / 非法返回 null（不下发该筛选）。 */
+function toRfc3339(value: string): string | null {
+  if (value.trim() === '') return null
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString()
+}
+
 /**
  * 请求明细看板：上游调用日志列表、聚合统计与单条详情抽屉。
+ * 筛选 / 分页由外壳持有并传入（真实 query 交给 `useAdminConfigData` 与能力包读轴）；
  * 数据经 `AdminPorts` 投影；未接通 / 不可用渲染空态，不造假记录或假导出。
  */
-export function LogsPane(props: { config: AdminConfig; data: AdminConfigData; ports: AdminPorts }) {
+export function LogsPane(props: {
+  config: AdminConfig
+  data: AdminConfigData
+  ports: AdminPorts
+  query: AnalyticsLogQuery
+  onQueryChange: (next: AnalyticsLogQuery) => void
+}) {
   const t = useT()
   const device = useDevice()
-  const { data, ports } = props
+  const { data, ports, query, onQueryChange } = props
 
   const [stats, setStats] = useState<AnalyticsLogStats | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -75,7 +101,22 @@ export function LogsPane(props: { config: AdminConfig; data: AdminConfigData; po
   const [notice, setNotice] = useState<LogsNotice | null>(null)
   const [exporting, setExporting] = useState(false)
 
-  const query: AnalyticsLogQuery = { page: data.page ?? 1, status: null, model: null, user: null }
+  // 筛选草稿：输入期间不请求；点“应用筛选”才提交并回到第一页。
+  const [statusDraft, setStatusDraft] = useState(query.status ?? '')
+  const [modelDraft, setModelDraft] = useState(query.model ?? '')
+  const [userDraft, setUserDraft] = useState(query.user ?? '')
+  const [keywordDraft, setKeywordDraft] = useState(query.keyword ?? '')
+  const [fromDraft, setFromDraft] = useState(() => toLocalInputValue(query.from))
+  const [toDraft, setToDraft] = useState(() => toLocalInputValue(query.to))
+
+  useEffect(() => {
+    setStatusDraft(query.status ?? '')
+    setModelDraft(query.model ?? '')
+    setUserDraft(query.user ?? '')
+    setKeywordDraft(query.keyword ?? '')
+    setFromDraft(toLocalInputValue(query.from))
+    setToDraft(toLocalInputValue(query.to))
+  }, [query])
 
   useEffect(() => {
     let alive = true
@@ -90,9 +131,7 @@ export function LogsPane(props: { config: AdminConfig; data: AdminConfigData; po
     return () => {
       alive = false
     }
-    // query 由当前列表页派生；ports 引用稳定，空依赖避免重复拉取。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ports, data.page])
+  }, [ports, query])
 
   useEffect(() => {
     if (selectedId === null) {
@@ -138,6 +177,39 @@ export function LogsPane(props: { config: AdminConfig; data: AdminConfigData; po
     setNotice({ tone: 'info', messageKey: 'admin.logs.notice.done' })
   }, [device, ports, query])
 
+  const applyFilters = () => {
+    onQueryChange({
+      ...query,
+      page: 1,
+      status: statusDraft || null,
+      model: modelDraft.trim() || null,
+      user: userDraft.trim() || null,
+      keyword: keywordDraft.trim() || null,
+      from: toRfc3339(fromDraft),
+      to: toRfc3339(toDraft),
+    })
+  }
+
+  const resetFilters = () => {
+    setStatusDraft('')
+    setModelDraft('')
+    setUserDraft('')
+    setKeywordDraft('')
+    setFromDraft('')
+    setToDraft('')
+    onQueryChange(emptyLogQuery())
+  }
+
+  const page = query.page
+  const pageSize = query.pageSize ?? LOG_PAGE_SIZE
+  const total = data.total ?? data.rows.length
+  const totalPages = Math.max(1, Math.ceil(Math.max(0, total) / Math.max(1, pageSize)))
+  const loading = data.status === 'loading'
+  const goPage = (next: number) => {
+    if (loading || next < 1 || next > totalPages || next === page) return
+    onQueryChange({ ...query, page: next })
+  }
+
   const unavailable = data.status === 'unavailable'
 
   return (
@@ -158,9 +230,89 @@ export function LogsPane(props: { config: AdminConfig; data: AdminConfigData; po
         </Button>
       </div>
 
+      <div className="flex flex-wrap items-end gap-2 rounded-md border border-line bg-surface p-3">
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.status')}</span>
+          <Segmented
+            aria-label={t('admin.logs.filter.status')}
+            value={statusDraft || 'all'}
+            onValueChange={(next) => setStatusDraft(next === 'all' ? '' : next)}
+            options={[
+              { value: 'all', label: t('admin.filter.all') },
+              { value: 'succeeded', label: t('admin.logs.stat.succeeded') },
+              { value: 'failed', label: t('admin.logs.stat.failed') },
+            ]}
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.model')}</span>
+          <Input
+            aria-label={t('admin.logs.filter.model')}
+            value={modelDraft}
+            onChange={(event) => setModelDraft(event.target.value)}
+            className="w-36"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.user')}</span>
+          <Input
+            aria-label={t('admin.logs.filter.user')}
+            value={userDraft}
+            onChange={(event) => setUserDraft(event.target.value)}
+            className="w-36"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.keyword')}</span>
+          <Input
+            aria-label={t('admin.logs.filter.keyword')}
+            value={keywordDraft}
+            onChange={(event) => setKeywordDraft(event.target.value)}
+            placeholder={t('admin.logs.filter.keywordPlaceholder')}
+            className="w-56"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.from')}</span>
+          <Input
+            type="datetime-local"
+            aria-label={t('admin.logs.filter.from')}
+            value={fromDraft}
+            onChange={(event) => setFromDraft(event.target.value)}
+            className="w-48"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.to')}</span>
+          <Input
+            type="datetime-local"
+            aria-label={t('admin.logs.filter.to')}
+            value={toDraft}
+            onChange={(event) => setToDraft(event.target.value)}
+            className="w-48"
+          />
+        </label>
+
+        <div className="flex items-center gap-2">
+          <Button variant="default" size="sm" disabled={unavailable} onClick={applyFilters}>
+            {t('admin.logs.filter.apply')}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={resetFilters}>
+            {t('admin.common.reset')}
+          </Button>
+        </div>
+      </div>
+
       {notice ? <Notice tone={notice.tone}>{t(notice.messageKey)}</Notice> : null}
 
-      {data.rows.length === 0 ? (
+      {loading ? (
+        <p className="text-caption text-muted">{t('admin.common.loading')}</p>
+      ) : data.rows.length === 0 ? (
         <EmptyState variant="prominent"
           title={t('admin.common.emptyTitle')}
           description={t('admin.common.emptyHint')}
@@ -204,6 +356,34 @@ export function LogsPane(props: { config: AdminConfig; data: AdminConfigData; po
           </table>
         </div>
       )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-caption text-muted">
+          {t('admin.pagination.summary', {
+            page: String(page),
+            pages: String(totalPages),
+            total: String(total),
+          })}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={loading || page <= 1}
+            onClick={() => goPage(page - 1)}
+          >
+            {t('admin.pagination.prev')}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={loading || page >= totalPages}
+            onClick={() => goPage(page + 1)}
+          >
+            {t('admin.pagination.next')}
+          </Button>
+        </div>
+      </div>
 
       <Dialog.Root
         open={selectedId !== null}

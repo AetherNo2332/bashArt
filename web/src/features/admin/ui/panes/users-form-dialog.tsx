@@ -41,7 +41,8 @@ function initialDraft(mode: 'create' | 'edit', row?: AdminRow): UserFormDraft {
       role: String(row.role ?? 'member'),
       status: String(row.status ?? 'active'),
       userGroup: String(row.group ?? ''),
-      isPromoter: false,
+      // 真实初值：行投影带出的 is_promoter；缺失才按非推广员处理，避免编辑把推广员清空。
+      isPromoter: row.isPromoter === true,
     }
   }
   return {

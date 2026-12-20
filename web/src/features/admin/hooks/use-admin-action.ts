@@ -804,6 +804,25 @@ const submitGroup = useCallback(
         return
       }
       if (result.ok) {
+        if (row !== null && input.channelIds !== undefined) {
+          let grants: AdminActionResult
+          try {
+            grants = await ports.updateUserGroupChannels(String(row.id), input.channelIds)
+          } catch {
+            grants = { ok: false, kind: 'unknown', message: '' }
+          }
+          if (!grants.ok) {
+            // 分组字段已落库；授权替换失败时保留弹窗（可重试 / 取消），不假报整体成功。
+            setGroupDialog({ ...groupDialog, submitting: false })
+            setNotice({
+              tone: 'danger',
+              messageKey: 'admin.group.notice.channelsFailed',
+              detail: grants.message,
+            })
+            onReload?.()
+            return
+          }
+        }
         setGroupDialog(null)
         setNotice({ tone: 'info', messageKey: 'admin.group.notice.done' })
         onReload?.()

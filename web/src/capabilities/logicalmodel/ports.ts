@@ -42,6 +42,18 @@ export interface GroupDirectoryWritePort {
   deleteGroup(id: string, signal?: AbortSignal): Promise<void>
 }
 
+/**
+ * 分组显式渠道授权轴：读取 / 替换 `user_group_channels`。
+ * 与分组 CRUD 分开：`all_channels=true` 时授权仍可能存在但不参与路由过滤，
+ * 关闭全渠道后恢复生效，因此读写单独成轴，避免编辑分组时顺带改写授权。
+ */
+export interface GroupChannelGrantPort {
+  /** 读取分组当前显式渠道授权（id 列表）；失败抛分类化 `LogicalModelError`。 */
+  listGroupChannels(groupId: string, signal?: AbortSignal): Promise<string[]>
+  /** 以给定 channel id 集合整体替换分组显式授权；空数组即清空。 */
+  replaceGroupChannels(groupId: string, channelIds: string[], signal?: AbortSignal): Promise<void>
+}
+
 /** 用户分组目录轴：后台读取全量分组目录（非管理员 403，由后端会话判定）。 */
 export interface GroupDirectoryPort {
   /**
@@ -52,5 +64,8 @@ export interface GroupDirectoryPort {
   listGroups(signal?: AbortSignal): Promise<UserGroup[]>
 }
 
-/** 目录读轴 + 分组写轴聚合；app 可按需取其中任一轴注入。 */
-export interface GroupDirectoryAdminPort extends GroupDirectoryPort, GroupDirectoryWritePort {}
+/** 目录读轴 + 分组写轴 + 渠道授权轴聚合；app 可按需取其中任一轴注入。 */
+export interface GroupDirectoryAdminPort
+  extends GroupDirectoryPort,
+    GroupDirectoryWritePort,
+    GroupChannelGrantPort {}

@@ -7,7 +7,7 @@ import type {
   AdminStorageStats,
   AssetAdminPort,
 } from '@/capabilities/assets'
-import type { AuditLogPort } from '@/capabilities/audit'
+import type { AuditEntry, AuditLogPort } from '@/capabilities/audit'
 import type {
   AnnouncementDTO,
   AnnouncementsAdminPort,
@@ -223,7 +223,8 @@ async function saveAccess(
 /** 一个 policyKey 的行 ↔ wire 值翻译器；适配器只做形状搬运，不写后端规则。 */
 interface PolicyMapper {
   toRow(setting: PolicySetting): AdminRow
-  toValue(draft: AdminRow): Record<string, unknown>
+  /** 后端值可以是对象也可以是标量（如 `allow_user_s3` 的 bool）；形状由对应后端键决定。 */
+  toValue(draft: AdminRow): unknown
 }
 
 function recordOf(value: unknown): Record<string, unknown> {
@@ -326,7 +327,8 @@ const APPEARANCE_MAPPER: PolicyMapper = {
 /** `allow_user_s3` 内置键在 policysettings 中是标量 bool，与 `storage.system` 对象形状分开。 */
 const ALLOW_USER_S3_MAPPER: PolicyMapper = {
   toRow: (setting) => ({ allowUserS3: setting.value === true, revision: setting.revision }),
-  toValue: (draft) => ({ allowUserS3: draft.allowUserS3 === true }),
+  // 后端 `KeyAllowUserS3` 是 kindBool：只接受 JSON boolean 标量，不能包成对象。
+  toValue: (draft) => draft.allowUserS3 === true,
 }
 
 function parseRuleList(text: unknown): unknown[] {
@@ -651,6 +653,7 @@ function userToRow(item: {
   role: string
   status: string
   userGroup: string
+  isPromoter: boolean
   lastLoginAt?: string
   createdAt: string
 }): AdminRow {
@@ -662,6 +665,7 @@ function userToRow(item: {
     group: item.userGroup,
     email: item.email,
     time: item.lastLoginAt || item.createdAt,
+    isPromoter: item.isPromoter === true,
   }
 }
 
@@ -672,11 +676,15 @@ function groupToRow(group: UserGroup): AdminRow {
     name: group.name,
     code: group.code,
     description: group.description,
+    badgeLabel: group.badgeLabel,
+    badgeStyle: group.badgeStyle,
+    sortOrder: group.sortOrder,
     rate: group.ratioBasisPoints,
     ratioBasisPoints: group.ratioBasisPoints,
     pointsPerUsd: group.pointsPerUsd,
     pointsPerCny: group.pointsPerCny,
     allChannels: group.allChannels,
+    modelOverridesJson: group.modelOverridesJson,
     currency: group.pointsPerUsd > 0 ? 'USD' : 'CNY',
   }
 }
@@ -737,13 +745,94 @@ function detailFromWire(wire: AdminUserDetailWire): AdminUserDetailView {
   }
 }
 
-/** 域筛选查询 → 能力包查询；空值省略不下发。 */
-function toCallLogQuery(query: AnalyticsLogQuery): CallLogQuery {
+/** 域筛选查询 → 能力包筛选；空值省略不下发（不含分页）。 */
+function toCallLogFilters(query: AnalyticsLogQuery): CallLogQuery {
   return {
-    page: query.page,
     status: query.status ?? undefined,
     model: query.model ?? undefined,
     user_id: query.user ?? undefined,
+    keyword: query.keyword ?? undefined,
+    from: query.from ?? undefined,
+    to: query.to ?? undefined,
+  }
+}
+
+/** 域筛选查询 → 能力包分页查询；空值省略不下发。 */
+function toCallLogQuery(query: AnalyticsLogQuery): CallLogQuery {
+  return {
+    ...toCallLogFilters(query),
+    page: query.page,
+    page_size: query.pageSize,
+  }
+}
+
+/** 导出单次最多读取的行数（对齐后端 `callLogMaxPageSize`；筛选透传、不受当前页码限制）。 */
+const CALL_LOG_EXPORT_LIMIT = 200
+
+/**
+ * 登录日志默认覆盖的审计 action（与 identity `recordEvent` 写线逐字一致）：
+ * 登录成功 / 失败、OAuth 登录（含 OAuth 注册）、登出、账号注册。
+ * 管理面其它治理动作（如 user_group.* / logical_model.*）不进登录日志。
+ */
+const LOGIN_AUDIT_ACTIONS = [
+  'identity.login_success',
+  'identity.login_failure',
+  'identity.oauth_login',
+  'identity.logout',
+  'identity.register',
+] as const
+
+/** 审计单次查询上限（与后端 `audit.api.MaxPageLimit` 一致）。 */
+const AUDIT_PAGE_LIMIT = 100
+
+interface AuditFilterBase {
+  actorUserId?: string
+  result?: string
+  ip?: string
+  from?: string
+  to?: string
+}
+
+/**
+ * 汇总多个 action 的登录事件并做真实分页：每个 action 单独读足前 `page * pageSize` 条
+ * （审计端口每次最多 100 条，必要时按 offset 续读），合并按时间倒序切片。
+ * 总数取各 action `total` 之和（同一过滤条件下的真实并集计数），不拿本页条数冒充总数。
+ */
+async function listMergedLoginLogs(
+  audit: Pick<AuditLogPort, 'list'>,
+  actions: readonly string[],
+  filter: AuditFilterBase,
+  page: number,
+  pageSize: number,
+): Promise<AdminListPage<AdminRow>> {
+  const needed = page * pageSize
+  const perAction = await Promise.all(
+    actions.map(async (action) => {
+      const entries: AuditEntry[] = []
+      let total = 0
+      let offset = 0
+      while (offset < needed) {
+        const limit = Math.min(AUDIT_PAGE_LIMIT, needed - offset)
+        const result = await audit.list({ ...filter, action, limit, offset })
+        total = result.total
+        entries.push(...result.entries)
+        if (result.entries.length < limit || entries.length >= total) break
+        offset += limit
+      }
+      return { entries, total }
+    }),
+  )
+  const total = perAction.reduce((sum, item) => sum + item.total, 0)
+  const merged = perAction.flatMap((item) => item.entries)
+  merged.sort((left, right) => {
+    const byTime = Date.parse(right.createdAt) - Date.parse(left.createdAt)
+    if (Number.isFinite(byTime) && byTime !== 0) return byTime
+    return right.id < left.id ? -1 : right.id > left.id ? 1 : 0
+  })
+  return {
+    rows: merged.slice((page - 1) * pageSize, needed).map(auditToRow),
+    total,
+    page,
   }
 }
 
@@ -803,6 +892,7 @@ export function createAdminCapabilityPorts(
             role: item.role,
             status: item.status,
             userGroup: item.user_group,
+            isPromoter: item.is_promoter === true,
             lastLoginAt: item.last_login_at,
             createdAt: item.created_at,
           }),
@@ -875,13 +965,14 @@ export function createAdminCapabilityPorts(
           code: input.code,
           name: input.name,
           description: input.description,
-          badgeLabel: '',
-          badgeStyle: '',
-          sortOrder: 0,
+          badgeLabel: input.badgeLabel,
+          badgeStyle: input.badgeStyle,
+          sortOrder: input.sortOrder,
           ratioBasisPoints: input.ratioBasisPoints,
           pointsPerUsd: input.pointsPerUsd,
           pointsPerCny: input.pointsPerCny,
           allChannels: input.allChannels,
+          modelOverridesJson: input.modelOverridesJson,
         })
         return { ok: true }
       } catch (err) {
@@ -895,13 +986,14 @@ export function createAdminCapabilityPorts(
           code: input.code,
           name: input.name,
           description: input.description,
-          badgeLabel: '',
-          badgeStyle: '',
-          sortOrder: 0,
+          badgeLabel: input.badgeLabel,
+          badgeStyle: input.badgeStyle,
+          sortOrder: input.sortOrder,
           ratioBasisPoints: input.ratioBasisPoints,
           pointsPerUsd: input.pointsPerUsd,
           pointsPerCny: input.pointsPerCny,
           allChannels: input.allChannels,
+          modelOverridesJson: input.modelOverridesJson,
         })
         return { ok: true }
       } catch (err) {
@@ -918,24 +1010,52 @@ export function createAdminCapabilityPorts(
       }
     },
 
+    async listUserGroupChannels(groupId: string): Promise<string[] | null> {
+      try {
+        return await groups.listGroupChannels(groupId)
+      } catch {
+        // 读取失败不等于“没有授权”；返回 null，调用方据此不改写现有授权。
+        return null
+      }
+    },
+
+    async updateUserGroupChannels(groupId: string, channelIds: string[]): Promise<AdminActionResult> {
+      try {
+        await groups.replaceGroupChannels(groupId, channelIds)
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
+      }
+    },
+
     async listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null> {
       const pageSize = query?.pageSize ?? DEFAULT_PAGE_SIZE
-      const page = query?.page ?? 1
-      const result = await audit.list({
+      const page = Math.max(1, query?.page ?? 1)
+      const filter: AuditFilterBase = {
         actorUserId: query?.actorUserId,
-        action: query?.action,
         result: query?.result,
         ip: query?.ip,
         from: query?.from,
         to: query?.to,
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-      })
-      return {
-        rows: result.entries.map(auditToRow),
-        total: result.total,
-        page,
       }
+      // 显式指定 action 时沿用单 action 端口能力（offset 分页，一次请求）。
+      if (query?.action !== undefined && query.action.trim() !== '') {
+        const action = query.action.trim()
+        const result = await audit.list({
+          ...filter,
+          action,
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+        })
+        return {
+          rows: result.entries.map(auditToRow),
+          total: result.total,
+          page,
+        }
+      }
+      // 未指定 action：登录日志只显示登录相关事件；audit 端口只支持单 action，
+      // 按 identity 写线实际 action 名称逐个查询并合并，默认不显示其余治理台账。
+      return listMergedLoginLogs(audit, LOGIN_AUDIT_ACTIONS, filter, page, pageSize)
     },
 
     async listChannels(): Promise<AdminListPage<AdminRow>> {
@@ -1300,7 +1420,11 @@ export function createAdminCapabilityPorts(
 
     async exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | null> {
       try {
-        return await channelAdmin.exportLogsCsv(toCallLogQuery(query), signal)
+        // 导出按当前筛选导出全部命中行（后端上限 200 行 / 次），不把当前页当作筛选条件。
+        return await channelAdmin.exportLogsCsv(
+          { ...toCallLogFilters(query), page: 1, page_size: CALL_LOG_EXPORT_LIMIT },
+          signal,
+        )
       } catch {
         // 分类化失败（含 forbidden / 网络 / abort）归一为不可用，不吞成假文件。
         return null

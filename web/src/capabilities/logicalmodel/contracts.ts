@@ -113,6 +113,8 @@ export interface UserGroupWriteInput {
   pointsPerUsd: number
   pointsPerCny: number
   allChannels: boolean
+  /** 单模型倍率覆盖 JSON；后端按原样持久化，空串等价 `[]`。 */
+  modelOverridesJson: string
 }
 
 /** 一个用户分组在前端的投影。 */

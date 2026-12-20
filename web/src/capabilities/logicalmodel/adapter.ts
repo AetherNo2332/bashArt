@@ -128,7 +128,7 @@ function toWire(input: UserGroupWriteInput): UserGroupWire {
     points_per_usd: input.pointsPerUsd,
     points_per_cny: input.pointsPerCny,
     all_channels: input.allChannels,
-    model_overrides_json: '',
+    model_overrides_json: input.modelOverridesJson.trim() || '[]',
     created_at: '',
     updated_at: '',
   }
@@ -250,6 +250,35 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
         await requestJson<Record<string, never>>(
           joinUrl(baseUrl, `/admin/user-groups/${id}`),
           { method: 'DELETE', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async listGroupChannels(groupId, signal) {
+      try {
+        const wire = await requestJson<{ channel_ids?: string[] | null }>(
+          joinUrl(baseUrl, `/admin/user-groups/${encodeURIComponent(groupId)}/channels`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return Array.isArray(wire?.channel_ids) ? wire.channel_ids : []
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async replaceGroupChannels(groupId, channelIds, signal) {
+      try {
+        await requestJson<Record<string, never>>(
+          joinUrl(baseUrl, `/admin/user-groups/${encodeURIComponent(groupId)}/channels`),
+          {
+            method: 'PUT',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ channel_ids: channelIds }),
+          },
           fetchImpl,
         )
       } catch (err) {

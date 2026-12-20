@@ -169,6 +169,21 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		}
 		item, err := h.groups.Create(r.Context(), actor, body)
 		writeResultStatus(w, http.StatusCreated, item, err)
+	case strings.HasPrefix(path, "/admin/user-groups/") && strings.HasSuffix(path, "/channels") && r.Method == http.MethodGet:
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/user-groups/"), "/channels")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
+		}
+		channels, err := h.groups.GroupChannels(r.Context(), id)
+		if err != nil {
+			writeResult(w, nil, err)
+			return
+		}
+		if channels == nil {
+			channels = []string{}
+		}
+		writeResult(w, map[string]any{"channel_ids": channels}, nil)
 	case strings.HasPrefix(path, "/admin/user-groups/") && strings.HasSuffix(path, "/channels") && r.Method == http.MethodPut:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/user-groups/"), "/channels")
 		var body struct {

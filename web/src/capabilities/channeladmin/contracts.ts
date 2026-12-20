@@ -190,6 +190,10 @@ export interface CallLogQuery {
   capability?: string
   status?: string
   keyword?: string
+  /** 起始时间（含），RFC3339 / RFC3339Nano；后端解析失败会回 400。 */
+  from?: string
+  /** 结束时间（含），RFC3339 / RFC3339Nano。 */
+  to?: string
 }
 
 // ---------------------------------------------------------------------------

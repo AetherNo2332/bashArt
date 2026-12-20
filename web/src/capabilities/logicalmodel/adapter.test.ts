@@ -274,6 +274,7 @@ describe('capabilities/logicalmodel adapter', () => {
     pointsPerUsd: 2,
     pointsPerCny: 200,
     allChannels: false,
+    modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
   }
 
   test('createGroup POST /admin/user-groups 并把 wire 投影回 camelCase', async () => {
@@ -311,6 +312,7 @@ describe('capabilities/logicalmodel adapter', () => {
       points_per_usd: 2,
       points_per_cny: 200,
       all_channels: false,
+      model_overrides_json: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
     })
   })
 
@@ -345,5 +347,30 @@ describe('capabilities/logicalmodel adapter', () => {
       kind: 'conflict',
       status: 409,
     })
+  })
+
+  test('listGroupChannels GET /admin/user-groups/:id/channels 读取显式授权（缺字段回落空数组）', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { channel_ids: ['ch-1', 'ch-2'] }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const grants = await adapter.listGroupChannels('g1')
+    expect(grants).toEqual(['ch-1', 'ch-2'])
+    expect(calls[0]?.input).toBe('/api/admin/user-groups/g1/channels')
+    expect(calls[0]?.init.method).toBe('GET')
+
+    const missingFetch = fakeFetch(() => jsonResponse(200, {}))
+    await expect(makeAdapter(missingFetch.fetchImpl).listGroupChannels('g1')).resolves.toEqual([])
+  })
+
+  test('replaceGroupChannels PUT /admin/user-groups/:id/channels 提交 channel_ids', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { id: 'g1' }))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    await adapter.replaceGroupChannels('g1', ['ch-1', 'ch-2'])
+    expect(calls[0]?.input).toBe('/api/admin/user-groups/g1/channels')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ channel_ids: ['ch-1', 'ch-2'] })
   })
 })

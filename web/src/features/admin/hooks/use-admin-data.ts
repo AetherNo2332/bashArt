@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { emptyLogQuery } from '../model/log-query'
 import type { AdminPorts } from '../model/ports'
 import type {
   AdminConfig,
@@ -21,6 +22,8 @@ export interface AdminConfigData {
   record: AdminRow | null
   overview: AnalyticsOverview | null
   page: number
+  /** 当前筛选条件下的真实总数（分页控件据此算总页数；未接通 / 失败为 0）。 */
+  total: number
   /** 手动重拉父列表；写操作成功后调用。回退数据可缺省。 */
   reload?: () => void
 }
@@ -33,7 +36,10 @@ const INITIAL: AdminConfigData = {
   record: null,
   overview: null,
   page: 1,
+  total: 0,
 }
+
+const DEFAULT_LOG_QUERY: AnalyticsLogQuery = emptyLogQuery()
 
 type PortResult =
   | { kind: 'list'; page: AdminListPage<AdminRow> | null }
@@ -56,6 +62,19 @@ async function invokePort(
       return { kind: 'record', row: await ports.getEmailConfig() }
     case 'listAnalyticsLogs':
       return { kind: 'list', page: await ports.listAnalyticsLogs(query) }
+    case 'listLoginLogs':
+      // 登录日志只用分页 / 结果 / 时间等 audit 支持的筛选；默认 action 限定在适配器层。
+      return {
+        kind: 'list',
+        page: await ports.listLoginLogs({
+          page: query.page,
+          pageSize: query.pageSize,
+          result: query.status ?? undefined,
+          actorUserId: query.user ?? undefined,
+          from: query.from ?? undefined,
+          to: query.to ?? undefined,
+        }),
+      }
     default: {
       const method = ports[config.port as keyof AdminPorts] as
         | (() => Promise<AdminListPage<AdminRow> | null>)
@@ -69,7 +88,7 @@ async function invokePort(
 export function useAdminConfigData(
   config: AdminConfig | undefined,
   ports: AdminPorts,
-  query: AnalyticsLogQuery = { page: 1, status: null, model: null, user: null },
+  query: AnalyticsLogQuery = DEFAULT_LOG_QUERY,
 ): AdminConfigDataController {
   const [data, setData] = useState<AdminConfigData>(INITIAL)
   const [reloadKey, setReloadKey] = useState(0)
@@ -77,7 +96,7 @@ export function useAdminConfigData(
   useEffect(() => {
     let alive = true
     if (config === undefined) {
-      setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1 })
+      setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1, total: 0 })
       return () => {
         alive = false
       }
@@ -94,7 +113,7 @@ export function useAdminConfigData(
       if (!alive) return
 
       if (result === null) {
-        setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1 })
+        setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1, total: 0 })
         return
       }
       if (result.kind === 'list') {
@@ -104,6 +123,7 @@ export function useAdminConfigData(
           record: null,
           overview: null,
           page: result.page?.page ?? 1,
+          total: result.page?.total ?? 0,
         })
         return
       }
@@ -114,6 +134,7 @@ export function useAdminConfigData(
           record: result.row,
           overview: null,
           page: 1,
+          total: 0,
         })
         return
       }
@@ -123,13 +144,26 @@ export function useAdminConfigData(
         record: null,
         overview: result.overview,
         page: 1,
+        total: 0,
       })
     })()
 
     return () => {
       alive = false
     }
-  }, [config, ports, query.page, query.status, query.model, query.user, reloadKey])
+  }, [
+    config,
+    ports,
+    query.page,
+    query.pageSize,
+    query.status,
+    query.model,
+    query.user,
+    query.keyword,
+    query.from,
+    query.to,
+    reloadKey,
+  ])
 
   return { ...data, reload: () => setReloadKey((k) => k + 1) }
 }

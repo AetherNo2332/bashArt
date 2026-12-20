@@ -100,6 +100,22 @@ const messages = {
   'admin.logs.detail.field.errorSummary': '错误摘要',
   'admin.logs.notice.done': '日志 CSV 已开始下载。',
   'admin.logs.notice.unavailable': '日志导出暂不可用，请核对后端接入状态。',
+  'admin.filter.all': '全部',
+  'admin.filter.role.member': '普通成员',
+  'admin.filter.role.admin': '管理员',
+  'admin.filter.status.active': '正常',
+  'admin.filter.status.disabled': '已停用',
+  'admin.logs.filter.status': '状态',
+  'admin.logs.filter.model': '模型',
+  'admin.logs.filter.user': '用户',
+  'admin.logs.filter.keyword': '关键词',
+  'admin.logs.filter.keywordPlaceholder': '用户、渠道、模型、请求 ID、错误摘要…',
+  'admin.logs.filter.from': '开始时间',
+  'admin.logs.filter.to': '结束时间',
+  'admin.logs.filter.apply': '应用筛选',
+  'admin.pagination.prev': '上一页',
+  'admin.pagination.next': '下一页',
+  'admin.pagination.summary': '第 {page} / {pages} 页，共 {total} 条',
 
   // ── 未命中 ──────────────────────────────────────────────────────────────
   'admin.notFound.title': '未找到该配置对象',
@@ -188,6 +204,10 @@ const messages = {
 
   // ── 用户目录管理 ──────────────────────────────────────────────────────────
   'admin.users.searchPlaceholder': '按名称、邮箱或用户名搜索',
+  'admin.users.filter.role': '按角色筛选',
+  'admin.users.filter.status': '按状态筛选',
+  'admin.users.filter.group': '按用户组筛选',
+  'admin.users.filter.groupPlaceholder': '用户组编码',
   'admin.users.selectAll': '全选当前行',
   'admin.users.selectRow': '选择 {name}',
   'admin.users.selectedCount': '已选 {count} 项',
@@ -228,6 +248,7 @@ const messages = {
   'admin.users.saveSuccess': '用户已保存',
   'admin.users.disableSuccess': '用户已停用',
   'admin.users.bulkDisableSummary': '已停用 {disabled} 个，跳过 {skipped} 个',
+  'admin.users.bulkDisableFailed': '批量停用失败（{kind}）{detail}',
 
   // ── 明细抽屉 ──────────────────────────────────────────────────────────────
   'admin.detail.view': '查看明细',
@@ -552,6 +573,17 @@ const messages = {
   'admin.field.pointsPerUsd': '每美元积分',
   'admin.field.pointsPerCny': '每人民币积分',
   'admin.field.allChannels': '全渠道',
+  'admin.field.groupBadgeLabel': '徽章文案',
+  'admin.field.groupBadgeLabel.placeholder': '如 VIP',
+  'admin.field.groupBadgeStyle': '徽章样式',
+  'admin.field.groupBadgeStyle.placeholder': '如 solid / outline',
+  'admin.field.groupSortOrder': '排序',
+  'admin.field.groupModelOverrides': '单模型倍率覆盖（JSON）',
+  'admin.field.groupModelOverrides.placeholder': '[]',
+  'admin.field.groupChannels': '可用渠道',
+  'admin.field.groupChannelsHint': '关闭「全渠道」后，仅勾选的渠道对该分组可用。',
+  'admin.field.groupChannelsEmpty': '暂无可选渠道。',
+  'admin.field.groupChannelsLoadFailed': '渠道授权读取失败；本次保存不会改动现有渠道授权。',
   'admin.field.allowedDomains': '允许域名',
   'admin.field.smtpHost': 'SMTP 主机',
   'admin.field.smtpPort': 'SMTP 端口',
@@ -647,6 +679,7 @@ const messages = {
   'admin.dialog.group.confirmDeleteTitle': '删除用户分组',
   'admin.dialog.group.confirmDeleteBody': '删除后该分组及其倍率配置不再生效；此操作不可撤销。',
   'admin.group.notice.done': '分组已保存。',
+  'admin.group.notice.channelsFailed': '分组已保存，但渠道授权更新失败',
 
   // ── 公告 / 横幅字段 ───────────────────────────────────────────────────────
   'admin.field.title': '标题',

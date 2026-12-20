@@ -450,15 +450,16 @@ func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api
 	if err != nil {
 		return api.UserGroup{}, err
 	}
-	if existing.Code == "default" {
-		g.Code = "default"
-	}
-	if strings.TrimSpace(g.Code) == "" {
-		g.Code = existing.Code
+	// 分组 code 是路由策略 / 用户组绑定的稳定键，创建后不可改。
+	// 任何与现有 code 不同的输入（含留空）都拒绝，不做静默回写或改名。
+	g.Code = strings.TrimSpace(g.Code)
+	if g.Code != existing.Code {
+		return api.UserGroup{}, fmt.Errorf("%w: group code cannot be changed after creation", api.ErrInvalid)
 	}
 	if err := m.validateGroup(g); err != nil {
 		return api.UserGroup{}, err
 	}
+	g.Code = existing.Code
 	g.CreatedAt = existing.CreatedAt
 	g.UpdatedAt = m.stamp()
 	if strings.TrimSpace(g.ModelOverridesJSON) == "" {
@@ -567,6 +568,17 @@ func (m *Module) UpdateChannels(ctx context.Context, actor, groupID string, chan
 		return api.UserGroup{}, err
 	}
 	return group, nil
+}
+
+// GroupChannels lists the explicit channel grants recorded for one group.
+func (m *Module) GroupChannels(ctx context.Context, groupID string) ([]string, error) {
+	if strings.TrimSpace(groupID) == "" {
+		return nil, fmt.Errorf("%w: group id is required", api.ErrInvalid)
+	}
+	if _, err := m.store.GroupByID(ctx, groupID); err != nil {
+		return nil, err
+	}
+	return m.store.GroupChannels(ctx, groupID)
 }
 
 // Start idempotently creates one dispatch journal entry.

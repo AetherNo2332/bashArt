@@ -9,6 +9,10 @@ import type {
   UserGroup,
   UserGroupWriteInput,
 } from '@/capabilities/logicalmodel'
+import { createPolicySettingsAdapter } from '@/capabilities/policysettings'
+import type { AuditEntry } from '@/capabilities/audit'
+import type { CallLogQuery } from '@/capabilities/channeladmin'
+import type { FetchLike } from '@/foundation/http'
 import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
@@ -69,15 +73,17 @@ function groupFromInput(input: UserGroupWriteInput): UserGroup {
     pointsPerUsd: input.pointsPerUsd,
     pointsPerCny: input.pointsPerCny,
     allChannels: input.allChannels,
-    modelOverridesJson: '',
+    modelOverridesJson: input.modelOverridesJson,
     createdAt: '',
     updatedAt: '',
   }
 }
 
-/** 内存分组目录假端口：记录 create / update / delete 调用，可按需抛分类错误。 */
+/** 内存分组目录假端口：记录 create / update / delete 与渠道授权调用，可按需抛分类错误。 */
 function fakeGroups() {
   const calls: Array<{ method: string; id?: string; input?: UserGroupWriteInput }> = []
+  const channelCalls: Array<{ method: 'list' | 'replace'; id: string; channelIds?: string[] }> = []
+  const grants = new Map<string, string[]>()
   const port: GroupDirectoryAdminPort = {
     async listGroups() {
       return []
@@ -93,8 +99,16 @@ function fakeGroups() {
     async deleteGroup(id) {
       calls.push({ method: 'delete', id })
     },
+    async listGroupChannels(groupId) {
+      channelCalls.push({ method: 'list', id: groupId })
+      return [...(grants.get(groupId) ?? [])]
+    },
+    async replaceGroupChannels(groupId, channelIds) {
+      channelCalls.push({ method: 'replace', id: groupId, channelIds: [...channelIds] })
+      grants.set(groupId, [...channelIds])
+    },
   }
-  return { port, calls }
+  return { port, calls, channelCalls, grants }
 }
 
 function makePorts(policy: PolicySettingsAdminPort, groups: GroupDirectoryAdminPort) {
@@ -140,10 +154,14 @@ const GROUP_DRAFT: AdminUserGroupDraft = {
   code: 'vip',
   name: 'VIP 分组',
   description: '高价用户分组',
+  badgeLabel: 'VIP',
+  badgeStyle: 'solid',
+  sortOrder: 3,
   ratioBasisPoints: 12000,
   pointsPerUsd: 2,
   pointsPerCny: 200,
   allChannels: false,
+  modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
 }
 
 describe('admin 适配器：access 多键投影', () => {
@@ -305,5 +323,493 @@ describe('admin 适配器：用户分组写面', () => {
     const result = await ports.createUserGroup(GROUP_DRAFT)
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.kind).toBe('forbidden')
+  })
+})
+
+describe('admin 适配器：allow_user_s3 标量布尔保存', () => {
+  test('读轴回显标量 bool；保存 PUT body 是 true/false 而不是对象，并透传 expectedRevision', async () => {
+    interface FetchCall {
+      input: string
+      init: RequestInit
+    }
+    const calls: FetchCall[] = []
+    const fetchImpl = (async (input: string, init: RequestInit) => {
+      calls.push({ input, init })
+      if (init.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            key: 'allow_user_s3',
+            value: true,
+            updated_by: 'admin',
+            created_at: '2026-12-19T00:00:00Z',
+            updated_at: '2026-12-19T00:00:00Z',
+            revision: 7,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(
+        JSON.stringify({ status: 'stored', key: 'allow_user_s3', revision: 8 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as unknown as FetchLike
+    const policy = createPolicySettingsAdapter({ fetchImpl })
+    const ports = makePorts(policy, fakeGroups().port)
+
+    const row = await ports.getPolicySetting('allow_user_s3')
+    expect(row).toEqual({ allowUserS3: true, revision: 7 })
+
+    const savedTrue = await ports.savePolicySetting('allow_user_s3', { allowUserS3: true }, 7)
+    expect(savedTrue).toEqual({ ok: true, key: 'allow_user_s3', revision: 8 })
+    const putTrue = calls.find((call) => call.init.method === 'PUT')
+    expect(putTrue?.input).toBe('/admin/settings/allow_user_s3?expected_revision=7')
+    expect(putTrue?.init.body).toBe('true')
+
+    calls.length = 0
+    const savedFalse = await ports.savePolicySetting('allow_user_s3', { allowUserS3: false }, 8)
+    expect(savedFalse).toEqual({ ok: true, key: 'allow_user_s3', revision: 8 })
+    const putFalse = calls.find((call) => call.init.method === 'PUT')
+    expect(putFalse?.input).toBe('/admin/settings/allow_user_s3?expected_revision=8')
+    expect(putFalse?.init.body).toBe('false')
+  })
+})
+
+describe('admin 适配器：用户目录 isPromoter 投影', () => {
+  test('listUsers 转发完整筛选并带出真实 isPromoter（编辑不再清空推广员）', async () => {
+    const queries: unknown[] = []
+    const identity = {
+      async listUsers(query: unknown) {
+        queries.push(query)
+        return {
+          items: [
+            {
+              user_id: 'u1',
+              username: 'alice',
+              email: 'alice@example.com',
+              display_name: 'Alice',
+              role: 'member',
+              status: 'active',
+              user_group: 'vip',
+              is_promoter: true,
+              email_verified: true,
+              created_at: '2026-12-01T00:00:00Z',
+              last_login_at: '2026-12-02T00:00:00Z',
+            },
+          ],
+          total: 1,
+          page: 2,
+          page_size: 10,
+        }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[1]
+    const withIdentity = createAdminCapabilityPorts(
+      {} as never,
+      identity,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as AdminPorts,
+    )
+
+    const page = await withIdentity.listUsers({
+      search: 'ali',
+      role: 'member',
+      status: 'active',
+      group: 'vip',
+      page: 2,
+      pageSize: 10,
+    })
+    expect(queries[0]).toEqual({
+      search: 'ali',
+      role: 'member',
+      status: 'active',
+      group: 'vip',
+      page: 2,
+      pageSize: 10,
+    })
+    expect(page?.rows[0]).toMatchObject({ id: 'u1', name: 'Alice', group: 'vip', isPromoter: true })
+    expect(page?.total).toBe(1)
+    expect(page?.page).toBe(2)
+  })
+})
+
+describe('admin 适配器：用户分组真实字段回传与渠道授权', () => {
+  test('listUserGroups 带出 badge / sort / modelOverrides；update 写轴不发送空默认', async () => {
+    const groups = fakeGroups()
+    groups.port.listGroups = async () => [
+      {
+        id: 'g1',
+        code: 'vip',
+        name: 'VIP 分组',
+        description: '高价用户分组',
+        badgeLabel: 'VIP',
+        badgeStyle: 'solid',
+        sortOrder: 3,
+        ratioBasisPoints: 12000,
+        pointsPerUsd: 2,
+        pointsPerCny: 200,
+        allChannels: false,
+        modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ]
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    const page = await ports.listUserGroups()
+    expect(page?.rows[0]).toMatchObject({
+      id: 'g1',
+      code: 'vip',
+      badgeLabel: 'VIP',
+      badgeStyle: 'solid',
+      sortOrder: 3,
+      allChannels: false,
+      modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+    })
+
+    const updated = await ports.updateUserGroup('g1', GROUP_DRAFT)
+    expect(updated.ok).toBe(true)
+    const call = groups.calls.find((entry) => entry.method === 'update')
+    expect(call?.input).toMatchObject({
+      code: 'vip',
+      badgeLabel: 'VIP',
+      badgeStyle: 'solid',
+      sortOrder: 3,
+      modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+      allChannels: false,
+    })
+  })
+
+  test('渠道授权读写经分组端口；读取失败返回 null，替换失败分类返回动作失败', async () => {
+    const groups = fakeGroups()
+    groups.grants.set('g1', ['ch-1'])
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    await expect(ports.listUserGroupChannels('g1')).resolves.toEqual(['ch-1'])
+    const replaced = await ports.updateUserGroupChannels('g1', ['ch-2', 'ch-3'])
+    expect(replaced.ok).toBe(true)
+    expect(groups.channelCalls).toEqual([
+      { method: 'list', id: 'g1' },
+      { method: 'replace', id: 'g1', channelIds: ['ch-2', 'ch-3'] },
+    ])
+    await expect(ports.listUserGroupChannels('g1')).resolves.toEqual(['ch-2', 'ch-3'])
+
+    groups.port.listGroupChannels = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    await expect(ports.listUserGroupChannels('g1')).resolves.toBeNull()
+
+    groups.port.replaceGroupChannels = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    const failed = await ports.updateUserGroupChannels('g1', [])
+    expect(failed).toEqual({ ok: false, kind: 'forbidden', message: 'denied' })
+  })
+})
+
+describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
+  const entry = (
+    id: string,
+    action: string,
+    createdAt: string,
+    result: string,
+    method: string,
+  ): AuditEntry => ({
+    id,
+    actorUserId: 'u1',
+    action,
+    targetType: 'identity_session',
+    targetId: '',
+    summary: '',
+    reason: '',
+    metadata: {},
+    createdAt,
+    method,
+    result,
+  })
+
+  const LOGIN_ACTIONS = [
+    'identity.login_success',
+    'identity.login_failure',
+    'identity.oauth_login',
+    'identity.logout',
+    'identity.register',
+  ] as const
+
+  function fakeAudit(entries: AuditEntry[]) {
+    const calls: Array<Record<string, unknown>> = []
+    const port = {
+      async list(query: { action?: string; limit?: number; offset?: number } = {}) {
+        calls.push(query)
+        // 模拟后端 audit 读轴：按 created_at DESC, id DESC 排序后再分页。
+        const matching = entries
+          .filter((item) => item.action === query.action)
+          .slice()
+          .sort(
+            (left, right) =>
+              Date.parse(right.createdAt) - Date.parse(left.createdAt) ||
+              (right.id < left.id ? -1 : right.id > left.id ? 1 : 0),
+          )
+        const offset = query.offset ?? 0
+        const limit = query.limit ?? 50
+        return { entries: matching.slice(offset, offset + limit), total: matching.length }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[2]
+    return { port, calls }
+  }
+
+  const entries: AuditEntry[] = [
+    entry('e1', 'identity.login_success', '2026-12-19T10:00:00Z', 'success', 'password'),
+    entry('e2', 'identity.login_failure', '2026-12-19T10:01:00Z', 'failure', 'password'),
+    entry('e3', 'identity.oauth_login', '2026-12-19T10:02:00Z', 'success', 'linuxdo'),
+    entry('e4', 'identity.logout', '2026-12-19T10:03:00Z', 'success', 'session'),
+    entry('e5', 'identity.register', '2026-12-19T10:04:00Z', 'success', 'password'),
+    entry('e6', 'identity.login_success', '2026-12-19T10:05:00Z', 'success', 'password'),
+    // 非登录治理事件：不能出现在 login-logs。
+    entry('x1', 'user_group.update', '2026-12-19T10:06:00Z', 'success', 'session'),
+    entry('x2', 'logical_model.update', '2026-12-19T10:07:00Z', 'success', 'session'),
+  ]
+
+  test('默认只查五个登录相关 action，合并按时间倒序并返回真实并集总数', async () => {
+    const audit = fakeAudit(entries)
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      audit.port,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as AdminPorts,
+    )
+
+    const page = await ports.listLoginLogs({ page: 1, pageSize: 2 })
+    const queriedActions = audit.calls.map((call) => call.action).sort()
+    expect(queriedActions).toEqual([...LOGIN_ACTIONS].sort())
+    // 每个 action 都按 top-N 窗口读取（page*pageSize = 2），不是整页全量。
+    for (const call of audit.calls) {
+      expect(call.limit).toBe(2)
+      expect(call.offset).toBe(0)
+    }
+    expect(page?.rows.map((row) => row.id)).toEqual(['e6', 'e5'])
+    expect(page?.rows.some((row) => row.id === 'x1' || row.id === 'x2')).toBe(false)
+    expect(page?.total).toBe(
+      entries.filter((item) => (LOGIN_ACTIONS as readonly string[]).includes(item.action)).length,
+    )
+    expect(page?.page).toBe(1)
+    // 行上的 kind/device/status 来自 audit 条目。
+    expect(page?.rows[0]).toMatchObject({ kind: 'identity.login_success', status: 'success', device: 'password' })
+  })
+
+  test('第二页合并切片正确；显式 action 时走单 action offset 分页', async () => {
+    const audit = fakeAudit(entries)
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      audit.port,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as AdminPorts,
+    )
+
+    const page2 = await ports.listLoginLogs({ page: 2, pageSize: 2 })
+    expect(page2?.rows.map((row) => row.id)).toEqual(['e4', 'e3'])
+    expect(page2?.total).toBe(6)
+    for (const call of audit.calls) {
+      expect(call.limit).toBe(4)
+      expect(call.offset).toBe(0)
+    }
+
+    audit.calls.length = 0
+    const onlyFailures = await ports.listLoginLogs({
+      page: 2,
+      pageSize: 1,
+      action: 'identity.login_failure',
+    })
+    expect(audit.calls).toHaveLength(1)
+    expect(audit.calls[0]).toEqual({
+      action: 'identity.login_failure',
+      limit: 1,
+      offset: 1,
+    })
+    expect(onlyFailures?.total).toBe(1)
+    expect(onlyFailures?.rows).toEqual([])
+  })
+
+  test('每 action 超过审计单页上限时按 offset 续读，不丢后续页', async () => {
+    const many: AuditEntry[] = Array.from({ length: 130 }, (_, index) =>
+      entry(
+        `s-${String(130 - index).padStart(3, '0')}`,
+        'identity.login_success',
+        new Date(Date.UTC(2026, 11, 19, 0, 0, index)).toISOString(),
+        'success',
+        'password',
+      ),
+    )
+    const audit = fakeAudit(many)
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      audit.port,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as AdminPorts,
+    )
+
+    const page = await ports.listLoginLogs({ page: 6, pageSize: 20 })
+    // 需要 120 条：先读 100，再按 offset=100 续读 20；其它 action 为空。
+    const successCalls = audit.calls.filter((call) => call.action === 'identity.login_success')
+    expect(successCalls).toEqual([
+      expect.objectContaining({ limit: 100, offset: 0 }),
+      expect.objectContaining({ limit: 20, offset: 100 }),
+    ])
+    expect(page?.rows).toHaveLength(20)
+    expect(page?.rows[0]?.id).toBe('s-101')
+    expect(page?.rows[19]?.id).toBe('s-120')
+    expect(page?.total).toBe(130)
+  })
+})
+
+describe('admin 适配器：调用日志筛选映射与导出', () => {
+  function fakeChannel() {
+    const listQueries: CallLogQuery[] = []
+    const statsQueries: CallLogQuery[] = []
+    const exportQueries: CallLogQuery[] = []
+    const channelAdmin = {
+      async listLogs(query: CallLogQuery) {
+        listQueries.push(query)
+        return {
+          items: [
+            {
+              id: 'log-1',
+              user_id: 'u1',
+              trace_id: 't1',
+              request_id: 'r1',
+              channel_id: 'ch-1',
+              task_id: 'task-1',
+              provider_request_id: 'p1',
+              capability: 'image',
+              protocol: 'openai',
+              model: 'm1',
+              operation: 'generate',
+              method: 'POST',
+              endpoint_path: '/v1/images',
+              status: 'failed',
+              http_status: 500,
+              latency_ms: 120,
+              error_summary: 'boom',
+              created_at: '2026-12-19T10:00:00Z',
+            },
+          ],
+          total: 1,
+          page: query.page ?? 1,
+        }
+      },
+      async logStats(query: CallLogQuery) {
+        statsQueries.push(query)
+        return { total: 1, succeeded: 0, failed: 1, avg_latency_ms: 120 }
+      },
+      async exportLogsCsv(query: CallLogQuery) {
+        exportQueries.push(query)
+        return new Blob(['id\nlog-1'], { type: 'text/csv' })
+      },
+      async logDetail() {
+        throw new Error('unused')
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
+    return { channelAdmin, listQueries, statsQueries, exportQueries }
+  }
+
+  const query = {
+    page: 2,
+    pageSize: 10,
+    status: 'failed',
+    model: 'm1',
+    user: 'u1',
+    keyword: 'timeout',
+    from: '2026-12-19T00:00:00.000Z',
+    to: '2026-12-19T23:59:59.000Z',
+  }
+
+  test('list / stats 将完整筛选透传为 CallLogQuery（含 from/to/keyword/page_size）', async () => {
+    const fake = fakeChannel()
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      fake.channelAdmin,
+      {} as never,
+      {} as AdminPorts,
+    )
+
+    const page = await ports.listAnalyticsLogs(query)
+    expect(fake.listQueries).toEqual([
+      {
+        page: 2,
+        page_size: 10,
+        status: 'failed',
+        model: 'm1',
+        user_id: 'u1',
+        keyword: 'timeout',
+        from: '2026-12-19T00:00:00.000Z',
+        to: '2026-12-19T23:59:59.000Z',
+      },
+    ])
+    expect(page?.rows[0]).toMatchObject({ id: 'log-1', model: 'm1', user: 'u1', status: 'failed' })
+    expect(page?.total).toBe(1)
+    expect(page?.page).toBe(2)
+
+    const stats = await ports.getCallLogStats(query)
+    expect(fake.statsQueries).toEqual(fake.listQueries)
+    expect(stats).toEqual({ total: 1, succeeded: 0, failed: 1, avgLatencyMs: 120 })
+  })
+
+  test('export 透传当前筛选（不受当前页码限制，按后端单次上限 200 行导出）', async () => {
+    const fake = fakeChannel()
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      fake.channelAdmin,
+      {} as never,
+      {} as AdminPorts,
+    )
+
+    const blob = await ports.exportCallLogsCsv(query)
+    expect(blob).not.toBeNull()
+    expect(fake.exportQueries).toEqual([
+      {
+        page: 1,
+        page_size: 200,
+        status: 'failed',
+        model: 'm1',
+        user_id: 'u1',
+        keyword: 'timeout',
+        from: '2026-12-19T00:00:00.000Z',
+        to: '2026-12-19T23:59:59.000Z',
+      },
+    ])
   })
 })

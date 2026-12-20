@@ -97,6 +97,10 @@ export interface AdminPorts {
   updateUserGroup(id: string, input: AdminUserGroupDraft): Promise<AdminActionResult>
   /** 按 id 删除用户分组；`default` 分组受后端保护。 */
   deleteUserGroup(id: string): Promise<AdminActionResult>
+  /** 读取分组当前显式渠道授权；读取失败 / 未接通返回 null（不当作空授权）。 */
+  listUserGroupChannels(groupId: string): Promise<string[] | null>
+  /** 以给定集合整体替换分组显式渠道授权；分类化回执。 */
+  updateUserGroupChannels(groupId: string, channelIds: string[]): Promise<AdminActionResult>
   listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null>
   listEmailLogs(): Promise<AdminListPage<AdminRow> | null>
   listFeedbacks(): Promise<AdminListPage<AdminRow> | null>
