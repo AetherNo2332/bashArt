@@ -6,7 +6,12 @@ const (
 	resourceColumns = `id, user_id, kind, object_key, stored_bytes, ingest_mode,
 	playback_status, playback_object_key, thumbnail_status, upload_key, created_at,
 	storage_location, container, video_codec, audio_codec, width, height, duration_ms,
-	fast_start, needs_transcode, probed_at, probe_error`
+	fast_start, needs_transcode, probed_at, probe_error, delete_sealed_at,
+	(SELECT COUNT(*) FROM resource_deletion_jobs j
+	 WHERE j.resource_id = resources.id AND j.status IN ('pending', 'failed')) AS deletion_pending,
+	COALESCE((SELECT j.last_error FROM resource_deletion_jobs j
+	 WHERE j.resource_id = resources.id AND j.status = 'failed'
+	 ORDER BY j.updated_at DESC, j.id DESC LIMIT 1), '') AS deletion_error`
 
 	insertResourceSQL = `INSERT INTO resources
 	(id, user_id, kind, object_key, stored_bytes, ingest_mode, playback_status, playback_object_key, thumbnail_status, upload_key, created_at, updated_at, storage_location)
@@ -26,11 +31,14 @@ const (
 	// Admin listing/statistics base statements. The WHERE clause is assembled
 	// from the non-empty filter fields (see adminResourceWhere) and appended to
 	// these portable statements; placeholders are `?` and rebound per dialect.
-	adminResourceCountSQL = `SELECT COUNT(*) FROM resources`
-	adminResourceListSQL = `SELECT ` + resourceColumns + ` FROM resources`
-	adminResourceOrderSQL = `ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
-	adminResourceTotalsSQL = `SELECT COUNT(*), COALESCE(SUM(stored_bytes), 0) FROM resources`
-	adminResourceByKindSQL = `SELECT kind, COUNT(*), COALESCE(SUM(stored_bytes), 0)
+	adminResourceCountSQL       = `SELECT COUNT(*) FROM resources`
+	adminResourceListSQL        = `SELECT ` + resourceColumns + ` FROM resources`
+	resourceOrderCreatedDescSQL = `ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+	resourceOrderCreatedAscSQL  = `ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`
+	resourceOrderBytesDescSQL   = `ORDER BY stored_bytes DESC, id DESC LIMIT ? OFFSET ?`
+	resourceOrderBytesAscSQL    = `ORDER BY stored_bytes ASC, id ASC LIMIT ? OFFSET ?`
+	adminResourceTotalsSQL      = `SELECT COUNT(*), COALESCE(SUM(stored_bytes), 0) FROM resources`
+	adminResourceByKindSQL      = `SELECT kind, COUNT(*), COALESCE(SUM(stored_bytes), 0)
 	FROM resources GROUP BY kind`
 	adminResourceByLocationSQL = `SELECT storage_location, COUNT(*), COALESCE(SUM(stored_bytes), 0)
 	FROM resources GROUP BY storage_location`
@@ -41,6 +49,16 @@ const (
 	selectResourceForDeleteSQL = `SELECT user_id, stored_bytes FROM resources WHERE id = ?`
 
 	deleteResourceSQL = `DELETE FROM resources WHERE id = ?`
+
+	// unsealResourceSQL clears the trash seal of one owned row. The caller has
+	// already locked the row and checked that no failed deletion job owns it.
+	unsealResourceSQL = `UPDATE resources SET delete_sealed_at = '', updated_at = ?
+	WHERE id = ? AND user_id = ? AND delete_sealed_at <> ''`
+
+	// deletionJobPendingSQL counts failed/pending outbox rows of a resource: a
+	// row still owned by a deletion retry cannot be restored to active.
+	deletionJobPendingSQL = `SELECT COUNT(*) FROM resource_deletion_jobs
+	WHERE resource_id = ? AND status IN ('pending', 'failed')`
 
 	selectProbeCandidatesSQL = `SELECT ` + resourceColumns + `
 	FROM resources
@@ -72,7 +90,7 @@ const (
 	catalogReferencedSQL = `SELECT
 	(SELECT COUNT(*) FROM asset_versions WHERE resource_id = ?) +
 	(SELECT COUNT(*) FROM asset_representations WHERE resource_id = ?) +
-	(SELECT COUNT(*) FROM asset_references WHERE resource_id = ?)`
+	(SELECT COUNT(*) FROM asset_references WHERE resource_id = ? AND substr(kind, 1, 6) <> 'scope:')`
 
 	// selectAssetReferenceSQL reads one durable consumer binding by its owner
 	// scoped ref id. insertAssetReferenceSQL is idempotent on that key: a
@@ -88,13 +106,28 @@ const (
 
 	releaseAssetReferenceSQL = `DELETE FROM asset_references WHERE owner_user_id = ? AND ref_id = ?`
 
+	// Scope bindings are stored in the capability's durable reference ledger
+	// under the reserved "scope:" kind namespace. They are ownership index
+	// rows, not content references: reference counts exclude them and a
+	// resource delete removes them together with the resource row.
+	insertScopeReferenceSQL = `INSERT INTO asset_references
+	(ref_id, owner_user_id, resource_id, kind, asset_id, version_id, created_at)
+	VALUES (?, ?, ?, ?, '', '', ?)
+	ON CONFLICT (owner_user_id, ref_id) DO NOTHING`
+
+	deleteScopeReferenceSQL = `DELETE FROM asset_references
+	WHERE owner_user_id = ? AND ref_id = ? AND resource_id = ? AND kind = ?`
+
+	deleteScopeReferencesForResourceSQL = `DELETE FROM asset_references
+	WHERE resource_id = ? AND substr(kind, 1, 6) = 'scope:'`
+
 	selectDeleteSealSQL = `SELECT user_id, delete_sealed_at FROM resources WHERE id = ?`
 
 	sealResourceForDeleteSQL = `UPDATE resources SET delete_sealed_at = ?, updated_at = ?
 	WHERE id = ? AND delete_sealed_at = ''`
 
 	referenceCountForResourceSQL = `SELECT
-	(SELECT COUNT(*) FROM asset_references WHERE resource_id = ?) +
+	(SELECT COUNT(*) FROM asset_references WHERE resource_id = ? AND substr(kind, 1, 6) <> 'scope:') +
 	(SELECT COUNT(*) FROM asset_versions WHERE resource_id = ?) +
 	(SELECT COUNT(*) FROM asset_representations WHERE resource_id = ?)`
 
@@ -245,6 +278,14 @@ ORDER BY av.created_at ASC, av.id ASC LIMIT 1`
 
 	selectAssetFolderSQL = `SELECT id, owner_user_id, parent_id, name, created_at
 	FROM asset_folders WHERE id = ?`
+
+	assetFolderColumns             = `id, owner_user_id, parent_id, name, created_at`
+	assetFolderCountSQL            = `SELECT COUNT(*) FROM asset_folders`
+	assetFolderListSQL             = `SELECT ` + assetFolderColumns + ` FROM asset_folders`
+	assetFolderOrderCreatedDescSQL = `ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+	assetFolderOrderCreatedAscSQL  = `ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`
+	assetFolderOrderNameAscSQL     = `ORDER BY name ASC, id ASC LIMIT ? OFFSET ?`
+	assetFolderOrderNameDescSQL    = `ORDER BY name DESC, id DESC LIMIT ? OFFSET ?`
 
 	insertReservationSQL = `INSERT INTO upload_reservations (id, user_id, size, day, upload_key, expires_at, created_at)
 	VALUES (?, ?, ?, ?, ?, ?, ?)`

@@ -28,6 +28,8 @@ func TestErrorSentinels_AreClassified(t *testing.T) {
 		{"not found", ErrNotFound, errclass.ClassNotFound, "assets.not_found"},
 		{"store unavailable", ErrStoreUnavailable, errclass.ClassUnavailable, "assets.unavailable"},
 		{"too many sessions", ErrTooManySessions, errclass.ClassRateLimited, "assets.too_many_sessions"},
+		{"deletion pending", ErrDeletionPending, errclass.ClassConflict, "assets.deletion_pending"},
+		{"storage connection failed", ErrStorageConnectionFailed, errclass.ClassUnavailable, "assets.storage_unavailable"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

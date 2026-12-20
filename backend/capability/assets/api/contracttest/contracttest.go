@@ -81,17 +81,24 @@ type Fake struct {
 	States       map[string]State
 	AssetRefs    map[string]fakeAssetRef
 	Sealed       map[string]string
+	// ResourceScopes maps one resource id to the set of opaque scope kinds
+	// ("scope:<type>:<id>") bound to it. Scope bindings are ownership index rows,
+	// not content references: they never appear in AssetRefs and never block a
+	// delete/trash arbitration.
+	ResourceScopes map[string]map[string]bool
 
 	// Failure injection and local-disk simulation for the negative cases.
-	DeleteErr  error
-	PutErr     error
-	RefSet     map[string]bool
-	RefErr     error
-	DiskFree   int64
-	LocalFiles map[string][]byte
-	NowTime    time.Time
-	StorageSet [2]SettingLevel
-	seq        int
+	DeleteErr      error
+	PutErr         error
+	VerifyErr      error
+	VerifyMismatch bool
+	RefSet         map[string]bool
+	RefErr         error
+	DiskFree       int64
+	LocalFiles     map[string][]byte
+	NowTime        time.Time
+	StorageSet     [2]SettingLevel
+	seq            int
 
 	// AuditEntries are the governance entries appended so far; FailAudit makes
 	// the next AppendTx fail (and therefore the caller's row write roll back).
@@ -136,30 +143,31 @@ func (f *Fake) Audits() []auditmodel.Entry {
 // NewFake returns an empty fake plus the api.Deps wired to it.
 func NewFake() (*Fake, api.Deps) {
 	f := &Fake{
-		Objects:      map[string][]byte{},
-		KV:           map[string]int64{},
-		Resources:    map[string]api.Resource{},
-		Sessions:     map[string]api.ChunkState{},
-		DeletionJobs: map[string]api.DeletionJob{},
-		OffloadJobs:  map[string]api.OffloadJob{},
-		Assets:       map[string]api.Asset{},
-		Versions:     map[string]api.AssetVersion{},
-		Reps:         map[string][]api.AssetRepresentation{},
-		Folders:      map[string]api.AssetFolder{},
-		States:       map[string]State{},
-		AssetRefs:    map[string]fakeAssetRef{},
-		Sealed:       map[string]string{},
-		RefSet:       map[string]bool{},
-		LocalFiles:   map[string][]byte{},
-		NowTime:      time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
-		DiskFree:     100 << 30,
+		Objects:        map[string][]byte{},
+		KV:             map[string]int64{},
+		Resources:      map[string]api.Resource{},
+		Sessions:       map[string]api.ChunkState{},
+		DeletionJobs:   map[string]api.DeletionJob{},
+		OffloadJobs:    map[string]api.OffloadJob{},
+		Assets:         map[string]api.Asset{},
+		Versions:       map[string]api.AssetVersion{},
+		Reps:           map[string][]api.AssetRepresentation{},
+		Folders:        map[string]api.AssetFolder{},
+		States:         map[string]State{},
+		AssetRefs:      map[string]fakeAssetRef{},
+		Sealed:         map[string]string{},
+		ResourceScopes: map[string]map[string]bool{},
+		RefSet:         map[string]bool{},
+		LocalFiles:     map[string][]byte{},
+		NowTime:        time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC),
+		DiskFree:       100 << 30,
 		StorageSet: [2]SettingLevel{
 			{Bucket: "assets", Endpoint: "https://oss.example.com", CDN: "https://cdn.example.com", OK: true},
 			{Bucket: "assets", Endpoint: "https://oss.example.com", CDN: "https://cdn.example.com", OK: true},
 		},
 	}
 	deps := api.Deps{
-Objects:      fakeObjects{f: f},
+		Objects:      fakeObjects{f: f},
 		KV:           f,
 		Reservations: f,
 		Store:        f,
@@ -254,6 +262,12 @@ func (o fakeObjects) Verify(ctx context.Context, key string, sample []byte) (boo
 	digest := sha256.Sum256(sample)
 	hexDigest := hex.EncodeToString(digest[:])
 	size := int64(len(sample))
+	if o.f.VerifyErr != nil {
+		return false, "", 0, o.f.VerifyErr
+	}
+	if o.f.VerifyMismatch {
+		return false, hexDigest, size, nil
+	}
 	if err := o.Put(ctx, key, sample); err != nil {
 		return false, hexDigest, size, err
 	}
@@ -398,7 +412,7 @@ func (f *Fake) Resource(_ context.Context, userID, resourceID string) (api.Resou
 	defer f.mu.Unlock()
 	for _, r := range f.Resources {
 		if r.ID == resourceID && r.UserID == userID {
-			return r, nil
+			return f.enrichResource(r), nil
 		}
 	}
 	return api.Resource{}, api.ErrNotFound
@@ -412,7 +426,7 @@ func (f *Fake) ResourceByUploadKey(_ context.Context, userID, uploadKey string) 
 	if !ok {
 		return api.Resource{}, api.ErrNotFound
 	}
-	return r, nil
+	return f.enrichResource(r), nil
 }
 
 // ResourceByID reads one resource by its own identity, with no owner filter.
@@ -421,10 +435,33 @@ func (f *Fake) ResourceByID(_ context.Context, resourceID string) (api.Resource,
 	defer f.mu.Unlock()
 	for _, r := range f.Resources {
 		if r.ID == resourceID {
-			return r, nil
+			return f.enrichResource(r), nil
 		}
 	}
 	return api.Resource{}, api.ErrNotFound
+}
+
+// enrichResource overlays the derived trash/deletion state the real store
+// reads from delete_sealed_at and the deletion outbox. The caller holds f.mu.
+func (f *Fake) enrichResource(r api.Resource) api.Resource {
+	if sealed := f.Sealed[r.ID]; sealed != "" {
+		if ts, err := time.Parse(time.RFC3339Nano, sealed); err == nil {
+			r.TrashedAt = ts
+		}
+	}
+	for _, job := range f.DeletionJobs {
+		if job.ResourceID != r.ID {
+			continue
+		}
+		switch job.Status {
+		case "pending", "failed":
+			r.DeletionPending = true
+		}
+		if job.Status == "failed" {
+			r.DeletionError = job.LastError
+		}
+	}
+	return r
 }
 
 // DeleteResourceRow removes one resource row and reclaims its bytes, clearing
@@ -452,6 +489,7 @@ func (f *Fake) DeleteResourceRowThen(_ context.Context, resourceID string, then 
 			}
 		}
 		delete(f.Resources, k)
+		delete(f.ResourceScopes, resourceID)
 		state.Used -= r.StoredBytes
 		if state.Used < 0 {
 			state.Used = 0
@@ -913,10 +951,29 @@ func (f *Fake) LocalOffloadBytes(_ context.Context) (int64, error) {
 	return total, nil
 }
 
-// ListResourcesAdmin mirrors the store filter and page in memory.
+// ListResourcesAdmin mirrors the store filter, state/scope constraints, sort
+// whitelist and page in memory.
 func (f *Fake) ListResourcesAdmin(_ context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	switch filter.State {
+	case "", api.ResourceStateActive, api.ResourceStateTrashed:
+	default:
+		return api.AdminResourcePage{}, fmt.Errorf("%w: unknown resource state %q", api.ErrInvalidInput, filter.State)
+	}
+	switch filter.Sort {
+	case "", api.SortCreatedAtDesc, api.SortCreatedAtAsc, api.SortStoredBytesDesc, api.SortStoredBytesAsc:
+	default:
+		return api.AdminResourcePage{}, fmt.Errorf("%w: unknown resource sort %q", api.ErrInvalidInput, filter.Sort)
+	}
+	scopeKinds := make([]string, 0, len(filter.Scopes))
+	for _, scope := range filter.Scopes {
+		scope.Type, scope.ID = strings.TrimSpace(scope.Type), strings.TrimSpace(scope.ID)
+		if scope.Type == "" || scope.ID == "" {
+			return api.AdminResourcePage{}, fmt.Errorf("%w: scope_type and scope_id are required", api.ErrInvalidInput)
+		}
+		scopeKinds = append(scopeKinds, "scope:"+scope.Type+":"+scope.ID)
+	}
 	page, pageSize := filter.Page, filter.PageSize
 	if page < 1 {
 		page = 1
@@ -929,6 +986,7 @@ func (f *Fake) ListResourcesAdmin(_ context.Context, filter api.AdminResourceFil
 	}
 	matched := make([]api.Resource, 0, len(f.Resources))
 	for _, r := range f.Resources {
+		r = f.enrichResource(r)
 		if filter.UserID != "" && r.UserID != filter.UserID {
 			continue
 		}
@@ -941,13 +999,51 @@ func (f *Fake) ListResourcesAdmin(_ context.Context, filter api.AdminResourceFil
 		if filter.Keyword != "" && !strings.Contains(r.ID, filter.Keyword) && !strings.Contains(r.ObjectKey, filter.Keyword) {
 			continue
 		}
+		switch filter.State {
+		case api.ResourceStateActive:
+			if !r.TrashedAt.IsZero() {
+				continue
+			}
+		case api.ResourceStateTrashed:
+			if r.TrashedAt.IsZero() {
+				continue
+			}
+		}
+		scopeOK := true
+		for _, kind := range scopeKinds {
+			if !f.ResourceScopes[r.ID][kind] {
+				scopeOK = false
+				break
+			}
+		}
+		if !scopeOK {
+			continue
+		}
 		matched = append(matched, r)
 	}
 	sort.Slice(matched, func(i, j int) bool {
-		if !matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
-			return matched[i].CreatedAt.After(matched[j].CreatedAt)
+		switch filter.Sort {
+		case api.SortCreatedAtAsc:
+			if !matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+				return matched[i].CreatedAt.Before(matched[j].CreatedAt)
+			}
+			return matched[i].ID < matched[j].ID
+		case api.SortStoredBytesDesc:
+			if matched[i].StoredBytes != matched[j].StoredBytes {
+				return matched[i].StoredBytes > matched[j].StoredBytes
+			}
+			return matched[i].ID > matched[j].ID
+		case api.SortStoredBytesAsc:
+			if matched[i].StoredBytes != matched[j].StoredBytes {
+				return matched[i].StoredBytes < matched[j].StoredBytes
+			}
+			return matched[i].ID < matched[j].ID
+		default:
+			if !matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+				return matched[i].CreatedAt.After(matched[j].CreatedAt)
+			}
+			return matched[i].ID > matched[j].ID
 		}
-		return matched[i].ID > matched[j].ID
 	})
 	total := int64(len(matched))
 	start := (page - 1) * pageSize
@@ -961,6 +1057,156 @@ func (f *Fake) ListResourcesAdmin(_ context.Context, filter api.AdminResourceFil
 	items := make([]api.Resource, 0, end-start)
 	items = append(items, matched[start:end]...)
 	return api.AdminResourcePage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// ListAssetFolders mirrors the store's owner-scoped folder page in memory.
+func (f *Fake) ListAssetFolders(_ context.Context, filter api.AssetFolderFilter) (api.AssetFolderPage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	owner := strings.TrimSpace(filter.OwnerUserID)
+	if owner == "" {
+		return api.AssetFolderPage{}, fmt.Errorf("%w: owner_user_id is required", api.ErrInvalidInput)
+	}
+	switch filter.Sort {
+	case "", api.SortCreatedAtDesc, api.SortCreatedAtAsc, api.SortNameAsc, api.SortNameDesc:
+	default:
+		return api.AssetFolderPage{}, fmt.Errorf("%w: unknown folder sort %q", api.ErrInvalidInput, filter.Sort)
+	}
+	page, pageSize := filter.Page, filter.PageSize
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	parent := strings.TrimSpace(filter.ParentID)
+	keyword := strings.TrimSpace(filter.Keyword)
+	matched := make([]api.AssetFolder, 0, len(f.Folders))
+	for _, folder := range f.Folders {
+		if folder.OwnerUserID != owner {
+			continue
+		}
+		if parent != "" && folder.ParentID != parent {
+			continue
+		}
+		if parent == "" && filter.RootOnly && folder.ParentID != "" {
+			continue
+		}
+		if keyword != "" && !strings.Contains(folder.Name, keyword) {
+			continue
+		}
+		matched = append(matched, folder)
+	}
+	sort.Slice(matched, func(i, j int) bool {
+		switch filter.Sort {
+		case api.SortCreatedAtAsc:
+			if !matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+				return matched[i].CreatedAt.Before(matched[j].CreatedAt)
+			}
+			return matched[i].ID < matched[j].ID
+		case api.SortNameAsc:
+			if matched[i].Name != matched[j].Name {
+				return matched[i].Name < matched[j].Name
+			}
+			return matched[i].ID < matched[j].ID
+		case api.SortNameDesc:
+			if matched[i].Name != matched[j].Name {
+				return matched[i].Name > matched[j].Name
+			}
+			return matched[i].ID > matched[j].ID
+		default:
+			if !matched[i].CreatedAt.Equal(matched[j].CreatedAt) {
+				return matched[i].CreatedAt.After(matched[j].CreatedAt)
+			}
+			return matched[i].ID > matched[j].ID
+		}
+	})
+	total := int64(len(matched))
+	start := (page - 1) * pageSize
+	end := start + pageSize
+	if start > len(matched) {
+		start = len(matched)
+	}
+	if end > len(matched) {
+		end = len(matched)
+	}
+	items := make([]api.AssetFolder, 0, end-start)
+	items = append(items, matched[start:end]...)
+	return api.AssetFolderPage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
+// RestoreResource mirrors the store's unseal transaction: missing/foreign is
+// ErrNotFound, a failed/pending deletion job is ErrDeletionPending and an
+// already active row is an idempotent no-op.
+func (f *Fake) RestoreResource(_ context.Context, ownerUserID, resourceID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	owned := false
+	for _, r := range f.Resources {
+		if r.ID == resourceID && r.UserID == ownerUserID {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return api.ErrNotFound
+	}
+	for _, job := range f.DeletionJobs {
+		if job.ResourceID == resourceID && (job.Status == "pending" || job.Status == "failed") {
+			return api.ErrDeletionPending
+		}
+	}
+	if f.Sealed[resourceID] == "" {
+		return nil
+	}
+	delete(f.Sealed, resourceID)
+	return nil
+}
+
+// BindResourceScope records one scope binding on an owned, unsealed resource.
+func (f *Fake) BindResourceScope(_ context.Context, ownerUserID, resourceID, scopeType, scopeID string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	owned := false
+	for _, r := range f.Resources {
+		if r.ID == resourceID && r.UserID == ownerUserID {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return api.ErrNotFound
+	}
+	if f.Sealed[resourceID] != "" {
+		return fmt.Errorf("%w: resource %s is trashed or sealed for deletion", api.ErrReferenced, resourceID)
+	}
+	kind := "scope:" + scopeType + ":" + scopeID
+	if f.ResourceScopes[resourceID] == nil {
+		f.ResourceScopes[resourceID] = map[string]bool{}
+	}
+	f.ResourceScopes[resourceID][kind] = true
+	return nil
+}
+
+// UnbindResourceScope removes one scope binding of an owned resource.
+func (f *Fake) UnbindResourceScope(_ context.Context, ownerUserID, resourceID, scopeType, scopeID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	owned := false
+	for _, r := range f.Resources {
+		if r.ID == resourceID && r.UserID == ownerUserID {
+			owned = true
+			break
+		}
+	}
+	if !owned {
+		return api.ErrNotFound
+	}
+	delete(f.ResourceScopes[resourceID], "scope:"+scopeType+":"+scopeID)
+	return nil
 }
 
 // AdminStorageStats mirrors the store aggregation in memory.
@@ -1755,6 +2001,263 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		}
 		if _, err := domain.Probe([]byte("not media")); !errors.Is(err, api.ErrInvalidInput) {
 			t.Fatalf("garbage accepted: %v", err)
+		}
+	})
+
+	t.Run("resource_library_listing_scopes_and_recycle_bin", func(t *testing.T) {
+		fake, deps := NewFake()
+		fake.States["u1"] = State{Granted: 1 << 20}
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		put := func(key string, data []byte) api.Resource {
+			resource, err := domain.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: key, Kind: "image"}, data)
+			if err != nil {
+				t.Fatalf("put %s: %v", key, err)
+			}
+			fake.NowTime = fake.NowTime.Add(time.Minute)
+			return resource
+		}
+		r1 := put("k1", []byte("one"))
+		r2 := put("k2", []byte("two"))
+		r3 := put("k3", []byte("three"))
+
+		// Opaque scope binding: r2 belongs to project p1 and canvas c1; r3 only
+		// to p1. Listing filters by every scope and never crosses the owner.
+		if err := domain.BindResourceScope(ctx, "u1", r2.ID, api.ResourceScope{Type: "project", ID: "p1"}); err != nil {
+			t.Fatalf("bind p1: %v", err)
+		}
+		if err := domain.BindResourceScope(ctx, "u1", r2.ID, api.ResourceScope{Type: "canvas", ID: "c1"}); err != nil {
+			t.Fatalf("bind c1: %v", err)
+		}
+		if err := domain.BindResourceScope(ctx, "u1", r3.ID, api.ResourceScope{Type: "project", ID: "p1"}); err != nil {
+			t.Fatalf("bind r3 p1: %v", err)
+		}
+		if err := domain.BindResourceScope(ctx, "u1", r2.ID, api.ResourceScope{Type: "project", ID: "p1"}); err != nil {
+			t.Fatalf("idempotent bind: %v", err)
+		}
+		if err := domain.BindResourceScope(ctx, "u1", r2.ID, api.ResourceScope{Type: "Bad Type", ID: "p1"}); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("malformed scope err=%v, want ErrInvalidInput", err)
+		}
+		if err := domain.BindResourceScope(ctx, "u2", r2.ID, api.ResourceScope{Type: "project", ID: "p1"}); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign bind err=%v, want ErrNotFound", err)
+		}
+		scoped, err := domain.ListResources(ctx, api.AdminResourceFilter{
+			UserID: "u1", Scopes: []api.ResourceScope{{Type: "project", ID: "p1"}, {Type: "canvas", ID: "c1"}},
+		})
+		if err != nil {
+			t.Fatalf("list scoped: %v", err)
+		}
+		if scoped.Total != 1 || len(scoped.Items) != 1 || scoped.Items[0].ID != r2.ID {
+			t.Fatalf("scoped list = %+v, want [r2]", scoped.Items)
+		}
+		if _, err := domain.ListResources(ctx, api.AdminResourceFilter{Sort: "size; DROP TABLE resources"}); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("invalid sort err=%v, want ErrInvalidInput", err)
+		}
+		if _, err := domain.ListResources(ctx, api.AdminResourceFilter{State: "deleted"}); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("invalid state err=%v, want ErrInvalidInput", err)
+		}
+
+		// Trash: r1 is referenced (stays active), r2+r3 move to the recycle bin
+		// and their usage stays charged. Outcomes classify every requested id.
+		fake.RefSet[r1.ID] = true
+		trashed, err := domain.TrashResources(ctx, "u1", []string{r1.ID, r2.ID, r3.ID, "missing"})
+		if err != nil {
+			t.Fatalf("trash: %v", err)
+		}
+		if len(trashed.Trashed) != 2 || len(trashed.Referenced) != 1 || len(trashed.NotFound) != 1 || len(trashed.Failed) != 0 {
+			t.Fatalf("trash result = %+v", trashed)
+		}
+		if len(trashed.Outcomes) != 4 ||
+			trashed.Outcomes[0] != (api.ResourceOutcome{ResourceID: r1.ID, Outcome: api.OutcomeReferenced, Reason: api.ReasonReferenced}) ||
+			trashed.Outcomes[1] != (api.ResourceOutcome{ResourceID: r2.ID, Outcome: api.OutcomeTrashed}) ||
+			trashed.Outcomes[2] != (api.ResourceOutcome{ResourceID: r3.ID, Outcome: api.OutcomeTrashed}) ||
+			trashed.Outcomes[3] != (api.ResourceOutcome{ResourceID: "missing", Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound}) {
+			t.Fatalf("trash outcomes = %+v", trashed.Outcomes)
+		}
+		status, err := domain.Status(ctx, "u1")
+		if err != nil || status.UsedBytes != 11 || status.ReservedBytes != 0 {
+			t.Fatalf("status after trash = %+v err=%v, want used 11 untouched", status, err)
+		}
+		active, err := domain.ListResources(ctx, api.AdminResourceFilter{UserID: "u1", State: api.ResourceStateActive})
+		if err != nil || active.Total != 1 || active.Items[0].ID != r1.ID {
+			t.Fatalf("active after trash = %+v err=%v, want [r1]", active.Items, err)
+		}
+		trash, err := domain.ListResources(ctx, api.AdminResourceFilter{UserID: "u1", State: api.ResourceStateTrashed})
+		if err != nil || trash.Total != 2 || trash.Items[0].ID != r3.ID || trash.Items[0].TrashedAt.IsZero() || trash.Items[1].ID != r2.ID {
+			t.Fatalf("trash page = %+v err=%v, want [r3 r2]", trash.Items, err)
+		}
+		// A trashed resource refuses a new scope binding (sealed).
+		if err := domain.BindResourceScope(ctx, "u1", r2.ID, api.ResourceScope{Type: "project", ID: "p2"}); !errors.Is(err, api.ErrReferenced) {
+			t.Fatalf("bind on trashed err=%v, want ErrReferenced", err)
+		}
+
+		// Restore brings r2 back in its scopes; restoring an active row is an
+		// idempotent success; a foreign row is not found.
+		restored, err := domain.RestoreResources(ctx, "u1", []string{r2.ID, r1.ID, "missing"})
+		if err != nil {
+			t.Fatalf("restore: %v", err)
+		}
+		if len(restored.Restored) != 2 || len(restored.NotFound) != 1 || len(restored.Failed) != 0 {
+			t.Fatalf("restore result = %+v", restored)
+		}
+		if restored.Outcomes[0].Outcome != api.OutcomeRestored || restored.Outcomes[0].Reason != "" ||
+			restored.Outcomes[1].Reason != api.ReasonAlreadyActive || restored.Outcomes[2].Outcome != api.OutcomeNotFound {
+			t.Fatalf("restore outcomes = %+v", restored.Outcomes)
+		}
+		restoredScoped, err := domain.ListResources(ctx, api.AdminResourceFilter{
+			UserID: "u1", State: api.ResourceStateActive,
+			Scopes: []api.ResourceScope{{Type: "project", ID: "p1"}},
+		})
+		if err != nil || restoredScoped.Total != 1 || restoredScoped.Items[0].ID != r2.ID {
+			t.Fatalf("restored scoped = %+v err=%v, want [r2]", restoredScoped.Items, err)
+		}
+
+		// Purge r2: hard delete reclaims its bytes, removes its scope bindings
+		// (they are not content references) and records the audit entry. A
+		// referenced purge stays referenced and leaves row/object/usage alone.
+		purged, err := domain.DeleteResources(ctx, "u1", []string{r2.ID})
+		if err != nil {
+			t.Fatalf("purge r2: %v", err)
+		}
+		if len(purged.Deleted) != 1 || purged.Deleted[0] != r2.ID || len(purged.Outcomes) != 1 ||
+			purged.Outcomes[0].Outcome != api.OutcomeDeleted {
+			t.Fatalf("purge result = %+v", purged)
+		}
+		status, err = domain.Status(ctx, "u1")
+		if err != nil || status.UsedBytes != 8 {
+			t.Fatalf("status after purge = %+v err=%v, want used 8", status, err)
+		}
+		if got := fake.ResourceScopes[r2.ID]; len(got) != 0 {
+			t.Fatalf("scope bindings left after purge: %v", got)
+		}
+		referenced, err := domain.DeleteResources(ctx, "u1", []string{r1.ID})
+		if err != nil {
+			t.Fatalf("purge referenced: %v", err)
+		}
+		if len(referenced.Referenced) != 1 || referenced.Referenced[0] != r1.ID || len(referenced.Deleted) != 0 ||
+			len(referenced.Outcomes) != 1 || referenced.Outcomes[0].Outcome != api.OutcomeReferenced || referenced.Outcomes[0].Reason != api.ReasonReferenced {
+			t.Fatalf("referenced purge result = %+v", referenced)
+		}
+
+		// A failed physical delete keeps the row, reports failure with reason,
+		// exposes the failure on the trash listing and refuses restore while the
+		// outbox retry owns it.
+		r4 := put("k4", []byte("four"))
+		if _, err := domain.TrashResources(ctx, "u1", []string{r4.ID}); err != nil {
+			t.Fatalf("trash r4: %v", err)
+		}
+		fake.DeleteErr = errors.New("oss down")
+		failed, err := domain.DeleteResources(ctx, "u1", []string{r4.ID})
+		if err != nil {
+			t.Fatalf("failed purge: %v", err)
+		}
+		if len(failed.Failed) != 1 || failed.Failed[0] != r4.ID || len(failed.Deleted) != 0 ||
+			len(failed.Outcomes) != 1 || failed.Outcomes[0].Outcome != api.OutcomeFailed || failed.Outcomes[0].Reason != api.ReasonDeleteFailed {
+			t.Fatalf("failed purge result = %+v", failed)
+		}
+		pending, err := domain.ListResources(ctx, api.AdminResourceFilter{UserID: "u1", State: api.ResourceStateTrashed})
+		if err != nil || pending.Total != 2 {
+			t.Fatalf("pending trash = %+v err=%v, want r3+r4", pending.Items, err)
+		}
+		var r4Row api.Resource
+		for _, item := range pending.Items {
+			if item.ID == r4.ID {
+				r4Row = item
+			}
+		}
+		if !r4Row.DeletionPending || r4Row.DeletionError != "oss down" {
+			t.Fatalf("pending row = %+v, want DeletionPending + DeleteError", r4Row)
+		}
+		blocked, err := domain.RestoreResources(ctx, "u1", []string{r4.ID})
+		if err != nil || len(blocked.Failed) != 1 || len(blocked.Restored) != 0 ||
+			len(blocked.Outcomes) != 1 || blocked.Outcomes[0].Reason != api.ReasonDeletionPending {
+			t.Fatalf("restore pending = %+v err=%v", blocked, err)
+		}
+		blockedTrash, err := domain.TrashResources(ctx, "u1", []string{r4.ID})
+		if err != nil || len(blockedTrash.Failed) != 1 || blockedTrash.Outcomes[0].Reason != api.ReasonDeletionPending {
+			t.Fatalf("trash pending = %+v err=%v", blockedTrash, err)
+		}
+	})
+
+	t.Run("folder_listing_is_owner_scoped_and_paginated", func(t *testing.T) {
+		fake, deps := NewFake()
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		base := fake.NowTime
+		fake.Folders["f1"] = api.AssetFolder{ID: "f1", OwnerUserID: "u1", Name: "Inbox", CreatedAt: base}
+		fake.Folders["f2"] = api.AssetFolder{ID: "f2", OwnerUserID: "u1", Name: "Archive", CreatedAt: base.Add(time.Minute)}
+		fake.Folders["f3"] = api.AssetFolder{ID: "f3", OwnerUserID: "u1", ParentID: "f1", Name: "Shots", CreatedAt: base.Add(2 * time.Minute)}
+		fake.Folders["fx"] = api.AssetFolder{ID: "fx", OwnerUserID: "u2", Name: "Inbox", CreatedAt: base}
+
+		all, err := domain.ListFolders(ctx, "u1", api.AssetFolderFilter{})
+		if err != nil {
+			t.Fatalf("list folders: %v", err)
+		}
+		if all.Total != 3 || len(all.Items) != 3 || all.Items[0].ID != "f3" || all.Items[2].ID != "f1" {
+			t.Fatalf("u1 folders = %+v, want [f3 f2 f1]", all)
+		}
+		roots, err := domain.ListFolders(ctx, "u1", api.AssetFolderFilter{RootOnly: true})
+		if err != nil || roots.Total != 2 || roots.Items[0].ID != "f2" || roots.Items[1].ID != "f1" {
+			t.Fatalf("roots = %+v err=%v, want [f2 f1]", roots.Items, err)
+		}
+		children, err := domain.ListFolders(ctx, "u1", api.AssetFolderFilter{ParentID: "f1"})
+		if err != nil || children.Total != 1 || children.Items[0].ID != "f3" {
+			t.Fatalf("children = %+v err=%v, want [f3]", children.Items, err)
+		}
+		page, err := domain.ListFolders(ctx, "u1", api.AssetFolderFilter{Page: 2, PageSize: 2, Sort: api.SortNameAsc})
+		if err != nil || page.Total != 3 || len(page.Items) != 1 || page.Items[0].ID != "f3" {
+			t.Fatalf("name asc page 2 = %+v err=%v, want [f3]", page, err)
+		}
+		foreign, err := domain.ListFolders(ctx, "u2", api.AssetFolderFilter{})
+		if err != nil || foreign.Total != 1 || foreign.Items[0].ID != "fx" {
+			t.Fatalf("u2 folders = %+v err=%v, want [fx]", foreign.Items, err)
+		}
+		if _, err := domain.ListFolders(ctx, "", api.AssetFolderFilter{}); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("empty owner err=%v, want ErrInvalidInput", err)
+		}
+		if _, err := domain.ListFolders(ctx, "u1", api.AssetFolderFilter{ParentID: "f1", RootOnly: true}); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("parent_id+root err=%v, want ErrInvalidInput", err)
+		}
+		if _, err := domain.ListFolders(ctx, "u1", api.AssetFolderFilter{Sort: api.SortStoredBytesAsc}); !errors.Is(err, api.ErrInvalidInput) {
+			t.Fatalf("unsupported folder sort err=%v, want ErrInvalidInput", err)
+		}
+	})
+
+	t.Run("storage_connection_probe_reports_verdict_and_errors", func(t *testing.T) {
+		fake, deps := NewFake()
+		domain, err := newDomain(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		probe, err := domain.TestPlatformStorage(ctx)
+		if err != nil {
+			t.Fatalf("probe: %v", err)
+		}
+		if !probe.OK || probe.Reason != api.StorageProbeOK || probe.Digest == "" || probe.Bytes <= 0 || probe.TestedAt.IsZero() {
+			t.Fatalf("probe = %+v, want OK with ok reason/digest/bytes/tested_at", probe)
+		}
+		if len(fake.Objects) != 0 {
+			t.Fatalf("probe left test residue in the backing store: %d objects", len(fake.Objects))
+		}
+
+		fake.VerifyMismatch = true
+		mismatch, err := domain.TestPlatformStorage(ctx)
+		if err != nil {
+			t.Fatalf("mismatch probe err: %v", err)
+		}
+		if mismatch.OK || mismatch.Reason != api.StorageProbeReadBackMismatch || mismatch.Message == "" {
+			t.Fatalf("mismatch probe = %+v, want OK=false with read_back_mismatch and a message", mismatch)
+		}
+		fake.VerifyMismatch = false
+
+		ossErr := errors.New("oss down")
+		fake.VerifyErr = ossErr
+		if _, err := domain.TestPlatformStorage(ctx); !errors.Is(err, api.ErrStorageConnectionFailed) {
+			t.Fatalf("failed probe err=%v, want ErrStorageConnectionFailed", err)
 		}
 	})
 }

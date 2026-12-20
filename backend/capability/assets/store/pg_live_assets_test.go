@@ -407,3 +407,130 @@ func TestPG_Live_Assets(t *testing.T) {
 	fmt.Printf("PG_LIVE_OK assets migrations=%d probed=%s/%dx%d versions={2,3} offload_removed=true references=[r-pinned] used=%d\n",
 		len(all), video.VideoCodec, video.Width, video.Height, beforeReclaim.UsedBytes)
 }
+
+// TestPG_Live_AssetsLibrary exercises the resource listing/scope/trash/restore/
+// purge SQL and the owner-scoped folder page against a real PostgreSQL schema.
+// It is the PG counterpart of the SQLite resource-library and recycle-bin tests
+// (run with BASHART_TEST_PG_DSN and -tags pg_live).
+func TestPG_Live_AssetsLibrary(t *testing.T) {
+	ctx := context.Background()
+	dsn := os.Getenv("BASHART_TEST_PG_DSN")
+	if dsn == "" {
+		t.Fatal("BASHART_TEST_PG_DSN is required for the pg_live tag")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open pgx: %v", err)
+	}
+	db.SetMaxOpenConns(4)
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.ExecContext(ctx, `DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;`); err != nil {
+		t.Fatalf("reset schema: %v", err)
+	}
+	if err := migrations.ApplyDialect(ctx, db, "postgres"); err != nil {
+		t.Fatalf("apply migrations (postgres): %v", err)
+	}
+	handle, err := sqldb.Open(db, "postgres")
+	if err != nil {
+		t.Fatalf("sqldb open: %v", err)
+	}
+	fake, deps := contracttest.NewFake()
+	fake.States["u1"] = contracttest.State{Granted: 1 << 30}
+	st, err := assetstore.New(assetstore.Deps{DB: handle, Now: fake.Now})
+	if err != nil {
+		t.Fatalf("new store: %v", err)
+	}
+	deps.Store = st
+	deps.Reservations = st
+	module, err := assets.New(deps)
+	if err != nil {
+		t.Fatalf("new assets module: %v", err)
+	}
+	if err := module.GrantStorage(ctx, "u1", 1<<30); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+
+	r1, err := module.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "pg-lib-1", Kind: "image"}, make([]byte, 100))
+	if err != nil {
+		t.Fatalf("put r1: %v", err)
+	}
+	r2, err := module.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "pg-lib-2", Kind: "video"}, make([]byte, 200))
+	if err != nil {
+		t.Fatalf("put r2: %v", err)
+	}
+	r3, err := module.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "pg-lib-3", Kind: "image"}, make([]byte, 300))
+	if err != nil {
+		t.Fatalf("put r3: %v", err)
+	}
+
+	for _, scope := range []api.ResourceScope{{Type: "project", ID: "p1"}, {Type: "canvas", ID: "c1"}} {
+		if err := module.BindResourceScope(ctx, "u1", r2.ID, scope); err != nil {
+			t.Fatalf("bind %+v: %v", scope, err)
+		}
+	}
+	if err := module.BindResourceScope(ctx, "u1", r3.ID, api.ResourceScope{Type: "project", ID: "p1"}); err != nil {
+		t.Fatalf("bind r3: %v", err)
+	}
+	scoped, err := module.ListResources(ctx, api.AdminResourceFilter{
+		UserID: "u1", State: api.ResourceStateActive,
+		Scopes: []api.ResourceScope{{Type: "project", ID: "p1"}, {Type: "canvas", ID: "c1"}},
+		Sort:   api.SortStoredBytesDesc,
+	})
+	if err != nil || scoped.Total != 1 || scoped.Items[0].ID != r2.ID {
+		t.Fatalf("PG scoped listing = %+v err=%v, want [r2]", scoped.Items, err)
+	}
+	if got := pgLiveCount(t, db, `SELECT COUNT(*) FROM asset_references WHERE resource_id = $1 AND substr(kind, 1, 6) = 'scope:'`, r2.ID); got != 2 {
+		t.Fatalf("PG scope ledger rows = %d, want 2", got)
+	}
+
+	fake.RefSet[r1.ID] = true
+	trashed, err := module.TrashResources(ctx, "u1", []string{r1.ID, r2.ID, r3.ID})
+	if err != nil {
+		t.Fatalf("PG trash: %v", err)
+	}
+	if len(trashed.Trashed) != 2 || len(trashed.Referenced) != 1 || trashed.Referenced[0] != r1.ID ||
+		len(trashed.Outcomes) != 3 || trashed.Outcomes[1].Outcome != api.OutcomeTrashed {
+		t.Fatalf("PG trash result = %+v", trashed)
+	}
+	if used := pgLiveCount(t, db, `SELECT COUNT(*) FROM resources WHERE user_id = 'u1' AND delete_sealed_at <> ''`); used != 2 {
+		t.Fatalf("PG sealed rows = %d, want 2", used)
+	}
+	trashPage, err := module.ListResources(ctx, api.AdminResourceFilter{UserID: "u1", State: api.ResourceStateTrashed})
+	if err != nil || trashPage.Total != 2 || trashPage.Items[0].ID != r3.ID || trashPage.Items[0].TrashedAt.IsZero() {
+		t.Fatalf("PG trash page = %+v err=%v, want [r3 r2]", trashPage.Items, err)
+	}
+	active, err := module.ListResources(ctx, api.AdminResourceFilter{UserID: "u1", State: api.ResourceStateActive})
+	if err != nil || active.Total != 1 || active.Items[0].ID != r1.ID {
+		t.Fatalf("PG active page = %+v err=%v, want [r1]", active.Items, err)
+	}
+
+	restored, err := module.RestoreResources(ctx, "u1", []string{r2.ID, r1.ID})
+	if err != nil || len(restored.Restored) != 2 || len(restored.Failed) != 0 {
+		t.Fatalf("PG restore = %+v err=%v", restored, err)
+	}
+	if got := pgLiveCount(t, db, `SELECT COUNT(*) FROM resources WHERE id = $1 AND delete_sealed_at = ''`, r2.ID); got != 1 {
+		t.Fatalf("PG r2 not unsealed after restore")
+	}
+	purged, err := module.DeleteResources(ctx, "u1", []string{r2.ID})
+	if err != nil || len(purged.Deleted) != 1 || len(purged.Outcomes) != 1 || purged.Outcomes[0].Outcome != api.OutcomeDeleted {
+		t.Fatalf("PG purge = %+v err=%v", purged, err)
+	}
+	if got := pgLiveCount(t, db, `SELECT COUNT(*) FROM asset_references WHERE resource_id = $1`, r2.ID); got != 0 {
+		t.Fatalf("PG scope rows left after purge = %d, want 0", got)
+	}
+	status, err := module.Status(ctx, "u1")
+	if err != nil || status.UsedBytes != 400 {
+		t.Fatalf("PG used after purge = %d err=%v, want 400", status.UsedBytes, err)
+	}
+
+	if err := st.InsertAssetFolder(ctx, api.AssetFolder{ID: "pg-f1", OwnerUserID: "u1", Name: "Inbox", CreatedAt: fake.NowTime}); err != nil {
+		t.Fatalf("PG insert folder: %v", err)
+	}
+	if err := st.InsertAssetFolder(ctx, api.AssetFolder{ID: "pg-f2", OwnerUserID: "u1", ParentID: "pg-f1", Name: "Shots", CreatedAt: fake.NowTime.Add(time.Minute)}); err != nil {
+		t.Fatalf("PG insert child folder: %v", err)
+	}
+	folders, err := module.ListFolders(ctx, "u1", api.AssetFolderFilter{Sort: api.SortNameAsc, PageSize: 1, Page: 2})
+	if err != nil || folders.Total != 2 || len(folders.Items) != 1 || folders.Items[0].ID != "pg-f2" {
+		t.Fatalf("PG folder page = %+v err=%v, want page 2 [pg-f2]", folders, err)
+	}
+}

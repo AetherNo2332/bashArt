@@ -167,6 +167,7 @@ func TestResource_ScansEveryColumn(t *testing.T) {
 			return &fakeRows{data: [][]any{{
 				"r1", "u1", "video", "objects/u1/k", int64(42), "direct", "ready", "objects/u1/p", "none", "k", at.Format(time.RFC3339Nano),
 				"local", "mp4:isom", "avc1", "mp4a", int64(640), int64(480), int64(5000), int64(1), int64(0), at.Format(time.RFC3339Nano), "",
+				"", int64(0), "",
 			}}}, nil
 		},
 	}})
@@ -180,6 +181,9 @@ func TestResource_ScansEveryColumn(t *testing.T) {
 	if got.StorageLocation != "local" || got.VideoCodec != "avc1" || got.Width != 640 || got.Height != 480 ||
 		!got.FastStart || got.NeedsTranscode || got.ProbedAt.IsZero() {
 		t.Fatalf("probe/location columns not scanned: %+v", got)
+	}
+	if !got.TrashedAt.IsZero() || got.DeletionPending || got.DeletionError != "" {
+		t.Fatalf("trash/deletion columns not scanned: %+v", got)
 	}
 }
 

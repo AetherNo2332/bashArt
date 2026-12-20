@@ -144,7 +144,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/assets/probe":
 		h.serveCaller(w, r, http.MethodPost, h.probeMedia)
 	case path == "/assets/catalog/folders":
-		h.serveCaller(w, r, http.MethodPost, h.createFolder)
+		h.serveCatalogFolders(w, r)
 	case path == "/assets/catalog/assets":
 		h.serveCaller(w, r, http.MethodPost, h.createAsset)
 	case strings.HasPrefix(path, "/assets/catalog/assets/"):
@@ -160,18 +160,102 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveCaller(w, r, http.MethodDelete, func(w http.ResponseWriter, r *http.Request, caller string) {
 			h.releaseUpload(w, r, caller, uploadKey)
 		})
+	case path == "/assets/resources":
+		h.serveCaller(w, r, http.MethodGet, h.listResources)
+	case path == "/assets/trash":
+		h.serveCaller(w, r, http.MethodGet, h.listTrash)
+	case path == "/assets/resources/trash":
+		h.serveCaller(w, r, http.MethodPost, h.trashResources)
+	case path == "/assets/resources/restore":
+		h.serveCaller(w, r, http.MethodPost, h.restoreResources)
+	case path == "/assets/resources/purge":
+		// DELETE is the quota guard's explicit exemption: an account whose
+		// grace window expired must still be able to purge and reclaim storage.
+		// POST is accepted for symmetry with the other batch lifecycle actions.
+		h.serveResourceBatch(w, r, []string{http.MethodPost, http.MethodDelete}, h.purgeResources)
 	case strings.HasPrefix(path, "/assets/resources/"):
-		resourceID := strings.TrimPrefix(path, "/assets/resources/")
+		h.serveResourcePath(w, r)
+	default:
+		h.routeNotFound(w)
+	}
+}
+
+// serveCatalogFolders routes GET (owner-scoped paginated folder listing) and
+// POST (create folder) on the one catalog folder collection path.
+func (h *Handler) serveCatalogFolders(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		h.serveCaller(w, r, http.MethodGet, h.listFolders)
+	case http.MethodPost:
+		h.serveCaller(w, r, http.MethodPost, h.createFolder)
+	default:
+		if _, ok := h.caller(r); !ok {
+			writeError(w, http.StatusUnauthorized, "assets.unauthenticated", "authentication is required")
+			return
+		}
+		w.Header().Set("Allow", "GET, POST")
+		writeError(w, http.StatusMethodNotAllowed, "assets.method", "method not allowed")
+	}
+}
+
+// serveResourcePath routes /assets/resources/{id} (DELETE hard delete) and
+// /assets/resources/{id}/scopes (POST bind, DELETE unbind).
+func (h *Handler) serveResourcePath(w http.ResponseWriter, r *http.Request) {
+	remainder := strings.TrimPrefix(r.URL.Path, "/assets/resources/")
+	switch {
+	case strings.HasSuffix(remainder, "/scopes"):
+		resourceID := strings.TrimSuffix(remainder, "/scopes")
 		if resourceID == "" || strings.Contains(resourceID, "/") {
 			h.routeNotFound(w)
 			return
 		}
+		h.serveResourceScopes(w, r, resourceID)
+	case remainder != "" && !strings.Contains(remainder, "/"):
 		h.serveCaller(w, r, http.MethodDelete, func(w http.ResponseWriter, r *http.Request, caller string) {
-			h.deleteResource(w, r, caller, resourceID)
+			h.deleteResource(w, r, caller, remainder)
 		})
 	default:
 		h.routeNotFound(w)
 	}
+}
+
+// serveResourceScopes dispatches the scope binding methods of one resource.
+func (h *Handler) serveResourceScopes(w http.ResponseWriter, r *http.Request, resourceID string) {
+	switch r.Method {
+	case http.MethodPost:
+		h.serveCaller(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request, caller string) {
+			h.bindResourceScope(w, r, caller, resourceID)
+		})
+	case http.MethodDelete:
+		h.serveCaller(w, r, http.MethodDelete, func(w http.ResponseWriter, r *http.Request, caller string) {
+			h.unbindResourceScope(w, r, caller, resourceID)
+		})
+	default:
+		if _, ok := h.caller(r); !ok {
+			writeError(w, http.StatusUnauthorized, "assets.unauthenticated", "authentication is required")
+			return
+		}
+		w.Header().Set("Allow", "POST, DELETE")
+		writeError(w, http.StatusMethodNotAllowed, "assets.method", "method not allowed")
+	}
+}
+
+// serveResourceBatch authenticates first, then accepts any of the listed
+// methods (the purge route accepts POST and the guard-exempt DELETE).
+func (h *Handler) serveResourceBatch(w http.ResponseWriter, r *http.Request, methods []string, handle func(http.ResponseWriter, *http.Request, string)) {
+	caller, ok := h.caller(r)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "assets.unauthenticated", "authentication is required")
+		return
+	}
+	for _, method := range methods {
+		if r.Method == method {
+			handle(w, r, caller)
+			return
+		}
+	}
+	w.Header().Set("Allow", strings.Join(methods, ", "))
+	writeError(w, http.StatusMethodNotAllowed, "assets.method", "method not allowed")
 }
 
 // ServeAdminHTTP routes the administrator-only assets endpoints. It is mounted
@@ -710,25 +794,278 @@ type adminLimitRequest struct {
 	Limit int `json:"limit"`
 }
 
+// parseResourceFilter parses the shared resource listing query. Caller routes
+// always bind UserID to the resolved caller and refuse an explicit foreign
+// user_id; the admin route may omit user_id to span owners. defaultState
+// applies when neither state nor trashed is supplied; forceState overrides
+// both (the /assets/trash listing always lists trashed rows).
+func (h *Handler) parseResourceFilter(w http.ResponseWriter, r *http.Request, caller string, admin bool, defaultState, forceState string) (api.AdminResourceFilter, bool) {
+	query := r.URL.Query()
+	page, pageSize, ok := parseAdminPagination(query.Get("page"), query.Get("page_size"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "page and page_size must be integers")
+		return api.AdminResourceFilter{}, false
+	}
+	filter := api.AdminResourceFilter{
+		Keyword:  strings.TrimSpace(query.Get("keyword")),
+		Kind:     strings.TrimSpace(query.Get("kind")),
+		Location: strings.TrimSpace(query.Get("location")),
+		Sort:     strings.TrimSpace(query.Get("sort")),
+		Page:     page,
+		PageSize: pageSize,
+	}
+	requestedUser := strings.TrimSpace(query.Get("user_id"))
+	if admin {
+		filter.UserID = requestedUser
+	} else {
+		if requestedUser != "" && requestedUser != caller {
+			writeError(w, http.StatusForbidden, "assets.forbidden", "a caller may only list its own resources")
+			return api.AdminResourceFilter{}, false
+		}
+		filter.UserID = caller
+	}
+	state := strings.TrimSpace(query.Get("state"))
+	switch trashed := strings.TrimSpace(query.Get("trashed")); trashed {
+	case "":
+	case "true", "1":
+		if state != "" && state != api.ResourceStateTrashed && state != "all" {
+			writeError(w, http.StatusBadRequest, "assets.invalid_input", "trashed conflicts with state")
+			return api.AdminResourceFilter{}, false
+		}
+		state = api.ResourceStateTrashed
+	case "false", "0":
+		if state != "" && state != api.ResourceStateActive && state != "all" {
+			writeError(w, http.StatusBadRequest, "assets.invalid_input", "trashed conflicts with state")
+			return api.AdminResourceFilter{}, false
+		}
+		state = api.ResourceStateActive
+	default:
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "trashed must be true or false")
+		return api.AdminResourceFilter{}, false
+	}
+	switch state {
+	case "":
+		state = defaultState
+	case "all":
+		state = ""
+	case api.ResourceStateActive, api.ResourceStateTrashed:
+	default:
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "state must be active, trashed or all")
+		return api.AdminResourceFilter{}, false
+	}
+	if forceState != "" {
+		state = forceState
+	}
+	filter.State = state
+
+	var scopes []api.ResourceScope
+	if v := strings.TrimSpace(query.Get("project_id")); v != "" {
+		scopes = append(scopes, api.ResourceScope{Type: "project", ID: v})
+	}
+	if v := strings.TrimSpace(query.Get("canvas_id")); v != "" {
+		scopes = append(scopes, api.ResourceScope{Type: "canvas", ID: v})
+	}
+	scopeType, scopeID := strings.TrimSpace(query.Get("scope_type")), strings.TrimSpace(query.Get("scope_id"))
+	if (scopeType == "") != (scopeID == "") {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "scope_type and scope_id must be supplied together")
+		return api.AdminResourceFilter{}, false
+	}
+	if scopeType != "" {
+		scopes = append(scopes, api.ResourceScope{Type: scopeType, ID: scopeID})
+	}
+	filter.Scopes = scopes
+	return filter, true
+}
+
+// listResources returns one page of the caller's active resources. The caller
+// identity is always the owner; state/project/canvas filters only narrow that
+// owner's rows.
+func (h *Handler) listResources(w http.ResponseWriter, r *http.Request, caller string) {
+	filter, ok := h.parseResourceFilter(w, r, caller, false, api.ResourceStateActive, "")
+	if !ok {
+		return
+	}
+	h.writeResourcePage(w, r, filter)
+}
+
+// listTrash returns one page of the caller's recycle bin: resources carrying
+// the trash seal, including rows whose hard-delete retry failed (their
+// DeletionPending/DeletionError fields explain the failure).
+func (h *Handler) listTrash(w http.ResponseWriter, r *http.Request, caller string) {
+	filter, ok := h.parseResourceFilter(w, r, caller, false, api.ResourceStateTrashed, api.ResourceStateTrashed)
+	if !ok {
+		return
+	}
+	h.writeResourcePage(w, r, filter)
+}
+
 // adminListResources returns one page of resources across users, filtered by
-// the optional query fields. page defaults to 1 and page_size to 20 (clamped
-// 1..100); a non-integer value is a 400 invalid input.
+// the same query contract as the caller listing (user_id may be omitted to
+// span owners; state defaults to all). page defaults to 1 and page_size to 20
+// (clamped 1..100); a non-integer value is a 400 invalid input.
 func (h *Handler) adminListResources(w http.ResponseWriter, r *http.Request) {
+	filter, ok := h.parseResourceFilter(w, r, "", true, "", "")
+	if !ok {
+		return
+	}
+	pageResult, err := h.admin.ListResources(r.Context(), filter)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"items":     pageResult.Items,
+		"total":     pageResult.Total,
+		"page":      pageResult.Page,
+		"page_size": pageResult.PageSize,
+	})
+}
+
+// writeResourcePage forwards one resource listing call and projects its page.
+func (h *Handler) writeResourcePage(w http.ResponseWriter, r *http.Request, filter api.AdminResourceFilter) {
+	pageResult, err := h.resources.ListResources(r.Context(), filter)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"items":     pageResult.Items,
+		"total":     pageResult.Total,
+		"page":      pageResult.Page,
+		"page_size": pageResult.PageSize,
+	})
+}
+
+type resourceIDsRequest struct {
+	ResourceIDs []string `json:"resource_ids"`
+}
+
+// decodeResourceIDs decodes a batch lifecycle body and refuses an empty list
+// before the capability is called.
+func decodeResourceIDs(w http.ResponseWriter, r *http.Request) ([]string, bool) {
+	var body resourceIDsRequest
+	if !decodeJSON(w, r, &body) {
+		return nil, false
+	}
+	if len(body.ResourceIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "resource_ids must not be empty")
+		return nil, false
+	}
+	return body.ResourceIDs, true
+}
+
+// trashResources moves owned, unreferenced resources into the recycle bin. The
+// classified result reports moved (Trashed), failed, referenced and missing
+// targets; a referenced resource is never sealed.
+func (h *Handler) trashResources(w http.ResponseWriter, r *http.Request, caller string) {
+	ids, ok := decodeResourceIDs(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.resources.TrashResources(r.Context(), caller, ids)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
+// restoreResources restores owned trashed resources. A row owned by a failed
+// hard-delete retry stays Failed with reason deletion_pending.
+func (h *Handler) restoreResources(w http.ResponseWriter, r *http.Request, caller string) {
+	ids, ok := decodeResourceIDs(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.resources.RestoreResources(r.Context(), caller, ids)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
+// purgeResources permanently deletes owned resources (object first, then row)
+// through the existing deletion arbitration. It answers both POST (batch
+// symmetry) and DELETE (exempt from the quota write guard, so an over-limit
+// account can still reclaim storage). The classified result reports Deleted,
+// Failed, Referenced and NotFound with reasons; usage is reclaimed only for
+// rows that were actually deleted.
+func (h *Handler) purgeResources(w http.ResponseWriter, r *http.Request, caller string) {
+	ids, ok := decodeResourceIDs(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.resources.DeleteResources(r.Context(), caller, ids)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
+type resourceScopeRequest struct {
+	ScopeType string `json:"scope_type"`
+	ScopeID   string `json:"scope_id"`
+}
+
+// bindResourceScope records one opaque ownership scope on an owned resource.
+func (h *Handler) bindResourceScope(w http.ResponseWriter, r *http.Request, caller, resourceID string) {
+	var body resourceScopeRequest
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	scope := api.ResourceScope{Type: body.ScopeType, ID: body.ScopeID}
+	if err := h.resources.BindResourceScope(r.Context(), caller, resourceID, scope); err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, map[string]any{"scope": api.ResourceScope{
+		Type: strings.TrimSpace(body.ScopeType), ID: strings.TrimSpace(body.ScopeID),
+	}})
+}
+
+// unbindResourceScope removes one ownership scope binding of an owned resource.
+func (h *Handler) unbindResourceScope(w http.ResponseWriter, r *http.Request, caller, resourceID string) {
+	query := r.URL.Query()
+	scope := api.ResourceScope{Type: strings.TrimSpace(query.Get("scope_type")), ID: strings.TrimSpace(query.Get("scope_id"))}
+	if err := h.resources.UnbindResourceScope(r.Context(), caller, resourceID, scope); err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// listFolders returns one owner-scoped page of catalog folders. The owner is
+// the resolved caller; parent_id/root narrow the tree, keyword matches the
+// folder name and sort is a closed whitelist validated by the capability.
+func (h *Handler) listFolders(w http.ResponseWriter, r *http.Request, caller string) {
 	query := r.URL.Query()
 	page, pageSize, ok := parseAdminPagination(query.Get("page"), query.Get("page_size"))
 	if !ok {
 		writeError(w, http.StatusBadRequest, "assets.invalid_input", "page and page_size must be integers")
 		return
 	}
-	filter := api.AdminResourceFilter{
-		UserID:   strings.TrimSpace(query.Get("user_id")),
-		Keyword:  strings.TrimSpace(query.Get("keyword")),
-		Kind:     strings.TrimSpace(query.Get("kind")),
-		Location: strings.TrimSpace(query.Get("location")),
-		Page:     page,
-		PageSize: pageSize,
+	rootOnly := false
+	switch strings.TrimSpace(query.Get("root")) {
+	case "":
+	case "true", "1":
+		rootOnly = true
+	case "false", "0":
+	default:
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "root must be true or false")
+		return
 	}
-	pageResult, err := h.admin.ListResources(r.Context(), filter)
+	filter := api.AssetFolderFilter{
+		OwnerUserID: caller,
+		ParentID:    strings.TrimSpace(query.Get("parent_id")),
+		RootOnly:    rootOnly,
+		Keyword:     strings.TrimSpace(query.Get("keyword")),
+		Sort:        strings.TrimSpace(query.Get("sort")),
+		Page:        page,
+		PageSize:    pageSize,
+	}
+	pageResult, err := h.catalog.ListFolders(r.Context(), caller, filter)
 	if err != nil {
 		WriteClassified(w, err)
 		return
