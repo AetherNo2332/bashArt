@@ -131,9 +131,12 @@ const smtpDialTimeout = 10 * time.Second
 // that turns one Send call into one RFC 5322 text/plain message. It holds only
 // immutable configuration, so one instance is safe for concurrent use.
 type SMTPMailer struct {
-	cfg  SMTPConfig
-	from string
-	dial func(ctx context.Context, network, address string) (net.Conn, error)
+	cfg SMTPConfig
+	// from is the bare envelope address (MAIL FROM); fromHeader is the From
+	// header value, which keeps a configured display name when present.
+	from       string
+	fromHeader string
+	dial       func(ctx context.Context, network, address string) (net.Conn, error)
 	// tlsConfig overrides the STARTTLS client configuration. Nil means "verify
 	// the server certificate against the system roots for cfg.Host". Tests set
 	// it to trust a local self-signed certificate; production never does.
@@ -159,10 +162,15 @@ func NewSMTPMailer(cfg SMTPConfig) (*SMTPMailer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: SMTP.From is not a valid email address", ErrInvalidConfig)
 	}
+	fromHeader := parsed.Address
+	if parsed.Name != "" {
+		fromHeader = parsed.String()
+	}
 	return &SMTPMailer{
-		cfg:  cfg,
-		from: parsed.Address,
-		dial: (&net.Dialer{Timeout: smtpDialTimeout}).DialContext,
+		cfg:        cfg,
+		from:       parsed.Address,
+		fromHeader: fromHeader,
+		dial:       (&net.Dialer{Timeout: smtpDialTimeout}).DialContext,
 	}, nil
 }
 
@@ -317,7 +325,7 @@ func (m *SMTPMailer) Send(ctx context.Context, to, subject, body string) error {
 // wire form is the same on every platform.
 func (m *SMTPMailer) message(to, subjectHeader, body string) string {
 	var b strings.Builder
-	b.WriteString("From: " + m.from + "\r\n")
+	b.WriteString("From: " + m.fromHeader + "\r\n")
 	b.WriteString("To: " + to + "\r\n")
 	b.WriteString("Subject: " + subjectHeader + "\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")

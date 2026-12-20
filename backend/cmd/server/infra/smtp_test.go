@@ -954,6 +954,33 @@ func TestNewSMTPSender_BuildsFromPersistedShapeAndRejectsInvalidConfig(t *testin
 	}
 }
 
+func TestSMTPMailer_FromDisplayNameStaysInHeaderWhileEnvelopeUsesTheBareAddress(t *testing.T) {
+	server := startFakeSMTP(t, fakeSMTPOptions{})
+	sender, err := NewSMTPSender(mailmodel.TransportConfig{
+		Host: "127.0.0.1", Port: server.port(), From: `"Ops Team" <ops@example.com>`, Encryption: "none",
+	})
+	if err != nil || sender == nil {
+		t.Fatalf("NewSMTPSender: (%v, %v)", sender, err)
+	}
+	if err := sender.Send(context.Background(), "alice@example.com", "code", "body"); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	msgs := server.delivered()
+	if len(msgs) != 1 {
+		t.Fatalf("delivered %d messages, want 1", len(msgs))
+	}
+	if msgs[0].From != "ops@example.com" {
+		t.Fatalf("envelope MAIL FROM = %q, want the bare address", msgs[0].From)
+	}
+	header, _, ok := strings.Cut(msgs[0].Data, "\r\n\r\n")
+	if !ok {
+		t.Fatalf("message has no header/body separator: %q", msgs[0].Data)
+	}
+	if !strings.Contains(header+"\r\n", `From: "Ops Team" <ops@example.com>`+"\r\n") {
+		t.Fatalf("From header did not keep the display name:\n%s", header)
+	}
+}
+
 // selfSignedSMTPCertificate creates a short-lived localhost certificate and a
 // pool that trusts only it, so the STARTTLS test needs no system trust store and
 // no external network.
