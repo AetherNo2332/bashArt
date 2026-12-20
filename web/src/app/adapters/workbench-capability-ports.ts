@@ -19,7 +19,7 @@ import type {
  * 已接通真实后端轴：
  * - `catalog.listCategories` / `listScenes` ← `GET /api/workbench/tools`；
  * - `catalog.listPresets` ← `GET /api/workbench/tools/{id}/presets`；
- * - `catalog.listModels` ← `GET /api/models`；
+ * - `catalog.listModels` ← 公共目录 `GET /api/models`（不经管理员端点）；
  * - `generation.submit` ← `POST /api/workbench/tasks`；
  * - `generation.listBatches` ← `GET /api/workbench/tasks`。
  *
@@ -69,7 +69,7 @@ export interface WorkbenchCapabilityPorts {
 
 export function createWorkbenchCapabilityPorts(
   workbench: Pick<WorkbenchAdapter, 'listTools' | 'listPresets' | 'submitTask' | 'listTasks'>,
-  models: Pick<LogicalModelAdapter, 'listModels'>,
+  models: Pick<LogicalModelAdapter, 'listCatalog'>,
 ): WorkbenchCapabilityPorts {
   const catalog: WorkbenchCatalogPort = {
     async listCategories(signal) {
@@ -96,8 +96,8 @@ export function createWorkbenchCapabilityPorts(
           description: tool.subtitle ?? tool.description ?? '',
         }))
     },
-    async listModels(kind: WorkbenchKind) {
-      const list = await models.listModels()
+    async listModels(kind: WorkbenchKind, signal) {
+      const list = await models.listCatalog(signal)
       return list
         .filter((item) => item.enabled && item.capability === kind)
         .map((item) => ({ id: item.code, label: item.name || item.code, kind }))
