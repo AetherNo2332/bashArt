@@ -52,19 +52,30 @@ export function useWorkbenchCatalog(
     const controller = new AbortController()
     setLoading(true)
     setError(null)
-    Promise.all([
+    // 各目录轴独立收敛：单轴失败（如某后端端点 403/404）只清空该轴并记录错误，
+    // 不让公共模型目录等已成功轴被 Promise.all 整体拒绝拖垮。
+    Promise.allSettled([
       catalog.listCategories(controller.signal),
       catalog.listScenes(controller.signal),
       catalog.listModels(kind, controller.signal),
       catalog.listSpecs(kind, controller.signal),
       catalog.listPresets(kind, controller.signal),
     ])
-      .then(([categoryList, sceneList, modelList, specList, presetList]) => {
-        setCategories(categoryList)
-        setScenes(sceneList)
-        setModels(modelList)
-        setSpecs(specList)
-        setPresets(presetList)
+      .then(([categories, scenes, models, specs, presets]) => {
+        if (controller.signal.aborted) return
+        let failureMessage: string | null = null
+        for (const result of [categories, scenes, models, specs, presets]) {
+          if (result.status === 'rejected') {
+            failureMessage = result.reason instanceof Error ? result.reason.message : null
+            break
+          }
+        }
+        setCategories(categories.status === 'fulfilled' ? categories.value : [])
+        setScenes(scenes.status === 'fulfilled' ? scenes.value : [])
+        setModels(models.status === 'fulfilled' ? models.value : [])
+        setSpecs(specs.status === 'fulfilled' ? specs.value : [])
+        setPresets(presets.status === 'fulfilled' ? presets.value : [])
+        setError(failureMessage)
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return
