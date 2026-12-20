@@ -22,7 +22,10 @@ const MaxActiveOrdersPerUser = 5
 // before a signature is even checked.
 const MaxNotifyBodyBytes = 1 << 20
 
-// MaxExportRows is the reconciliation export cap.
+// MaxExportRows is the CSV export cap shared by the daily reconciliation
+// report and the three administrator exports (orders, reconciliation runs and
+// reconciliation items): a query matching more rows is refused with
+// ErrLimitExceeded instead of writing an unbounded file.
 const MaxExportRows = 10000
 
 // Admin list pagination bounds. A zero page or page_size takes the default;
@@ -58,17 +61,20 @@ type AdminRead interface {
 	ListReconciliationItems(ctx context.Context, query ReconciliationItemQuery) (ReconciliationItemPage, error)
 }
 
-// AdminExport is the administrator CSV export axis: the unbounded order, run and
+// AdminExport is the administrator CSV export axis: the unpaged order, run and
 // item rows behind the same filters as the paged AdminRead, capped at
-// MaxExportRows and rendered formula-injection safe. The export is a read-only
-// projection: it changes no order and writes no audit entry.
+// MaxExportRows and rendered formula-injection safe. Page and page_size are
+// ignored. The export is a read-only projection: it changes no order and writes
+// no audit entry.
 type AdminExport interface {
 	// ExportOrdersCSV renders the matching payment orders for CSV export.
 	ExportOrdersCSV(ctx context.Context, query OrderQuery) ([]byte, error)
 	// ExportReconciliationsCSV renders the matching reconciliation runs for CSV export.
 	ExportReconciliationsCSV(ctx context.Context, query ReconciliationQuery) ([]byte, error)
-	// ExportItemsCSV renders the matching reconciliation item rows for CSV export.
-	ExportItemsCSV(ctx context.Context, query ReconciliationItemQuery) ([]byte, error)
+	// ExportReconciliationItemsCSV renders the matching reconciliation item rows
+	// of one run for CSV export. An unknown run is ErrNotFound and a run whose
+	// status is not "done" is ErrIllegalTransition.
+	ExportReconciliationItemsCSV(ctx context.Context, query ReconciliationItemQuery) ([]byte, error)
 }
 
 // AdminWrite is the administrator write axis of the payment capability: run the

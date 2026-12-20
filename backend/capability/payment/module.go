@@ -75,14 +75,15 @@ func (m *Module) Reconcile(ctx context.Context, day string) (api.ReconcileReport
 	return m.checkout.Reconcile(ctx, day)
 }
 
-// ExportCSV renders the reconciliation rows of one day. Every field is
-// sanitized so a spreadsheet cannot evaluate it as a formula.
+// ExportCSV renders the reconciliation rows of one day. The reconciliation
+// rules run in checkout and the CSV rows are rendered by the records facade's
+// one CSV builder, so the capability keeps a single encoder and sanitizer.
 func (m *Module) ExportCSV(ctx context.Context, day string) ([]byte, error) {
 	report, err := m.checkout.Reconcile(ctx, day)
 	if err != nil {
 		return nil, err
 	}
-	return m.checkout.RenderCSV(report), nil
+	return m.records.RenderReportCSV(report), nil
 }
 
 // RetryPaymentNotifications replays the failed provider callbacks that are due
@@ -122,9 +123,9 @@ func (m *Module) ExportReconciliationsCSV(ctx context.Context, query api.Reconci
 	return m.records.ExportReconciliationsCSV(ctx, query)
 }
 
-// ExportItemsCSV renders the matching reconciliation item rows as CSV.
-func (m *Module) ExportItemsCSV(ctx context.Context, query api.ReconciliationItemQuery) ([]byte, error) {
-	return m.records.ExportItemsCSV(ctx, query)
+// ExportReconciliationItemsCSV renders the matching reconciliation item rows as CSV.
+func (m *Module) ExportReconciliationItemsCSV(ctx context.Context, query api.ReconciliationItemQuery) ([]byte, error) {
+	return m.records.ExportReconciliationItemsCSV(ctx, query)
 }
 
 // RunReconciliation is the audited administrator reconciliation of one day.
