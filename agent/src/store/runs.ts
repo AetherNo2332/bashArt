@@ -308,6 +308,65 @@ export class RunsStore {
   }
 
   /**
+   * Owner-scoped read of every run of one session in creation order. Used by
+   * the management transcript/context/trace projections, which need the whole
+   * stored chain rather than the newest-first history page.
+   */
+  async listSessionRunsAscending(ownerUserId: string, sessionId: string): Promise<Run[]> {
+    requireText(ownerUserId, 'ownerUserId');
+    requireText(sessionId, 'sessionId');
+    const rows = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT ${RUN_COLUMNS} FROM agent_runs WHERE user_id=? AND session_id=?
+       ORDER BY created_at ASC, id ASC`,
+      [ownerUserId, sessionId],
+    );
+    return rows.map(mapRun);
+  }
+
+  /**
+   * Owner-scoped event log of one session's runs in (run creation order, seq)
+   * order. Callers own any kind filtering before projection.
+   */
+  async listSessionRunEvents(ownerUserId: string, sessionId: string): Promise<RunEvent[]> {
+    requireText(ownerUserId, 'ownerUserId');
+    requireText(sessionId, 'sessionId');
+    const rows = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT e.seq, e.run_id, e.kind, e.payload_json, e.event_id, e.created_at
+       FROM agent_run_events e
+       JOIN agent_runs r ON r.id = e.run_id AND r.user_id = ?
+       WHERE r.session_id = ?
+       ORDER BY r.created_at ASC, r.id ASC, e.seq ASC`,
+      [ownerUserId, sessionId],
+    );
+    return rows.map(mapRunEvent);
+  }
+
+  /**
+   * Frozen snapshots of one session's runs (owner-scoped). Snapshots are
+   * optional (runs created without one have no row); callers must treat a
+   * missing or malformed snapshot as unknown, never as an empty success.
+   */
+  async listSessionRunSnapshots(
+    ownerUserId: string,
+    sessionId: string,
+  ): Promise<Array<{ runId: string; snapshotJson: string }>> {
+    requireText(ownerUserId, 'ownerUserId');
+    requireText(sessionId, 'sessionId');
+    const rows = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT s.run_id, s.snapshot_json
+       FROM agent_run_snapshots s
+       JOIN agent_runs r ON r.id = s.run_id AND r.user_id = ?
+       WHERE r.session_id = ?
+       ORDER BY r.created_at ASC, r.id ASC`,
+      [ownerUserId, sessionId],
+    );
+    return rows.map((row) => ({
+      runId: toText(row['run_id']),
+      snapshotJson: toText(row['snapshot_json']),
+    }));
+  }
+
+  /**
    * Keyset page of one session's runs for Sessions.History. Ordered by
    * (created_at DESC, id DESC) and keyed by an opaque
    * base64url("<created_at>|<id>") cursor, matching the session list cursor

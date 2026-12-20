@@ -12,9 +12,13 @@ import type {
   AgentRunDTO,
   AgentRunPageDTO,
   AgentSendResultDTO,
+  AgentSessionContextDTO,
   AgentSessionDTO,
   AgentSessionHistoryQuery,
+  AgentSessionMessagePageDTO,
+  AgentSessionMessagesQuery,
   AgentSessionPageDTO,
+  AgentSessionTraceDTO,
 } from './contracts'
 import type { AgentManagementPort, AgentPublicModelsPort } from './ports'
 
@@ -121,6 +125,27 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
       send<AgentRunPageDTO>(
         'GET',
         withQuery(`/agent/sessions/${encodeURIComponent(sessionId)}/history`, query),
+        undefined,
+        signal,
+      ),
+    sessionMessages: (sessionId, query: AgentSessionMessagesQuery = {}, signal) =>
+      send<AgentSessionMessagePageDTO>(
+        'GET',
+        withQuery(`/agent/sessions/${encodeURIComponent(sessionId)}/messages`, query),
+        undefined,
+        signal,
+      ),
+    getSessionContext: (sessionId, signal) =>
+      send<AgentSessionContextDTO>(
+        'GET',
+        `/agent/sessions/${encodeURIComponent(sessionId)}/context`,
+        undefined,
+        signal,
+      ),
+    getSessionTrace: (sessionId, signal) =>
+      send<AgentSessionTraceDTO>(
+        'GET',
+        `/agent/sessions/${encodeURIComponent(sessionId)}/trace`,
         undefined,
         signal,
       ),

@@ -145,6 +145,128 @@ export interface EventDTO {
   approval?: ApprovalViewDTO;
 }
 
+// ---------------------------------------------------------------------------
+// Session read projections (B17): transcript, context usage and trace.
+// Derived only from the owner-scoped store rows; internal run events, approval
+// credentials and session delegation material are never projected.
+// ---------------------------------------------------------------------------
+
+/** One tool call inside a stored assistant turn, derived from public run events. */
+export interface SessionMessageToolCallDTO {
+  id: string;
+  call_id?: string;
+  name: string;
+  call_text?: string;
+  /** Present when a `tool_result` event was recorded; may be an empty raw status. */
+  result_status?: string;
+  result_text?: string;
+}
+
+/**
+ * One conversation message. User messages come from `agent_messages`; assistant
+ * messages are rebuilt per run from public events (`text_delta`, `tool_call`,
+ * `tool_result`, `terminal`). A run that produced no text/tools/error yields
+ * no assistant message.
+ */
+export interface SessionMessageDTO {
+  id: string;
+  session_id: string;
+  kind: 'user' | 'assistant';
+  author: 'user' | 'agent';
+  text: string;
+  created_at: string;
+  /** User messages: stored message status (`queued` | `claimed` | `completed`). */
+  status?: string;
+  /** Assistant messages: owning run id and raw run status. */
+  run_id?: string;
+  run_status?: string;
+  error?: RunErrorDTO;
+  tool_calls?: SessionMessageToolCallDTO[];
+}
+
+export interface SessionMessagePageDTO {
+  messages: SessionMessageDTO[];
+  next_cursor?: string;
+}
+
+export interface SessionContextModelDTO {
+  id: string;
+  context_window: number;
+  max_output_tokens: number;
+}
+
+export interface SessionUsageDTO {
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens?: number;
+  cache_write_tokens?: number;
+}
+
+export interface SessionCheckpointDTO {
+  tokens_before: number;
+  tokens_after: number;
+  created_at: string;
+}
+
+/**
+ * Context usage projection over persisted run data. `measured` is true only
+ * when a real reading exists:
+ *  - `source: 'provider'`: a single-model-request run's provider input tokens
+ *    (no tool activity in the run, so the run total is that request's input);
+ *  - `source: 'estimate'`: the latest checkpoint's `tokens_after` for a run
+ *    that had tool steps (a post-compaction estimate, not a provider reading).
+ * Otherwise the empty/unmeasured shape is returned while `usage` may still
+ * carry the run's accumulated provider totals for transparency.
+ */
+export interface SessionContextDTO {
+  session_id: string;
+  measured: boolean;
+  used: number;
+  budget: number;
+  remaining: number;
+  cache_hit_ratio: number | null;
+  source?: 'provider' | 'estimate';
+  run_id?: string;
+  model?: SessionContextModelDTO;
+  usage?: SessionUsageDTO;
+  checkpoint?: SessionCheckpointDTO;
+}
+
+/**
+ * One trace row per run that recorded terminal provider usage. Rows are run
+ * aggregates (`scope: 'run_total'`), not per-step requests: step/phase-before,
+ * request ids, prompt split and byte sizes are not persisted anywhere and are
+ * therefore absent instead of fabricated zeros.
+ */
+export interface SessionTraceRowDTO {
+  id: string;
+  run_id: string;
+  model_id: string;
+  used: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens?: number;
+  cache_write_tokens?: number;
+  cache_hit_ratio: number | null;
+  at: string;
+  phase: 'after';
+}
+
+export interface SessionTraceStatsDTO {
+  requests: number;
+  total_used: number;
+  cache_hit_ratio: number | null;
+  recent_input_tokens?: number;
+  recent_cache_hit_ratio?: number | null;
+}
+
+export interface SessionTraceDTO {
+  session_id: string;
+  scope: 'run_total';
+  rows: SessionTraceRowDTO[];
+  stats: SessionTraceStatsDTO;
+}
+
 /** Internal gateway-only projection read from `GET /internal/agent/approvals/{id}`. */
 export interface ApprovalBindingDTO {
   id: string;
