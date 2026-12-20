@@ -3,15 +3,27 @@ import type {
   AgentCancelResultDTO,
   AgentDeleteResultDTO,
   AgentEventDTO,
+  AgentListSessionsQuery,
   AgentQueueDTO,
   AgentQueuedMessageDTO,
   AgentRunDTO,
+  AgentRunPageDTO,
   AgentSendRequest,
   AgentSendResultDTO,
   AgentSessionDTO,
+  AgentSessionHistoryQuery,
+  AgentSessionPageDTO,
 } from './contracts'
 
 export interface AgentManagementPort {
+  listSessions(query?: AgentListSessionsQuery, signal?: AbortSignal): Promise<AgentSessionPageDTO>
+  getSession(sessionId: string, signal?: AbortSignal): Promise<AgentSessionDTO>
+  sessionHistory(
+    sessionId: string,
+    query?: AgentSessionHistoryQuery,
+    signal?: AbortSignal,
+  ): Promise<AgentRunPageDTO>
+  renameSession(sessionId: string, title: string, signal?: AbortSignal): Promise<AgentSessionDTO>
   sendMessage(req: AgentSendRequest, signal?: AbortSignal): Promise<AgentSendResultDTO>
   getQueue(sessionId: string, signal?: AbortSignal): Promise<AgentQueueDTO>
   updateQueue(

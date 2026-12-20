@@ -16,6 +16,11 @@ scope.navigator = win.navigator
 scope.HTMLElement = win.HTMLElement
 scope.Element = win.Element
 scope.Node = win.Node
+// Radix Select/controls probe these DOM constructors in effects; the other
+// happy-dom mount tests expose the same pair.
+scope.HTMLFormElement = win.HTMLFormElement
+scope.HTMLInputElement = win.HTMLInputElement
+scope.DocumentFragment = win.DocumentFragment
 scope.Event = win.Event
 scope.MouseEvent = win.MouseEvent
 scope.KeyboardEvent = win.KeyboardEvent

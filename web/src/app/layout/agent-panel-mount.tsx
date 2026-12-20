@@ -7,7 +7,7 @@ import { AgentPanelHost } from '../routes/route-modules'
 /**
  * agent 面板宿主装配：按声明（平台 / 画布）挂载懒加载宿主。
  * DEV 下 `?agentDemo=1` 可注入本地样式演示端口（`app/mock/agent-demo.ts`，纯 UI fixture，非后端合同）；
- * 生产构建与默认路径不带任何演示数据，宿主回退未接入端口。
+ * 生产构建与默认路径不带任何演示数据，真实端口由 route-modules 的 AgentPanelHost 装配注入。
  * 宿主 chunk 体积不小且不是首屏必需：等当前路由内容渲染完（first-screen）再挂载。
  */
 export function AgentPanelMount({ declaration }: { declaration: AgentPanelDeclaration }) {

@@ -15,8 +15,9 @@ import type {
 } from '../model/types'
 
 /**
- * 本域端口声明（端口边）。后端全缺（B-02/B-03/B-04/B-05/B-06），
- * 所有 IO 只能经这些接口注入；feature 内不直接 fetch / 订阅 / 持久化。
+ * 本域端口声明（端口边）：所有 IO 只能经这些接口注入；feature 内不直接
+ * fetch / 订阅 / 持久化。会话管理面已由 app 适配层接入；模型 / 技能目录与
+ * 事件订阅等尚无对应后端端点的子轴仍由 unavailable 实现诚实回退。
  *
  * 端口只收自有类型：不泄漏 task / generation / eventbus 的具体线格式。
  */
@@ -36,6 +37,8 @@ export interface AgentSessionSnapshot {
 
 /** 运行回执：消息增量与冲突提示（回执 changes 仅作 ACK，事件流才是权威）。 */
 export interface AgentReceipt {
+  /** 首发后服务端分配的会话 id；后续请求用它续聊同一会话。 */
+  sessionId?: string
   messageId: string
   messages: AgentMessage[]
   conflicts: readonly string[]
