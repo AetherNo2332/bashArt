@@ -470,7 +470,6 @@ const messages = {
   'admin.field.runtimePolicy': 'Runtime policy',
   'admin.field.welcomeEnabled': 'Welcome page',
   'admin.field.shortDramaEnabled': 'Short drama',
-  'admin.field.shortplayEnabled': 'Shortplay',
   'admin.field.taskCenterEnabled': 'Task center',
   'admin.field.creditsEnabled': 'Credits',
   'admin.field.customChannelsEnabled': 'Custom channels',

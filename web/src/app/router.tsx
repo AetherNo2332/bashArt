@@ -25,7 +25,7 @@ import {
   DramaWorkspaceRoute,
 } from './routes/drama-route'
 import { EcommerceRoute } from './routes/ecommerce-route'
-import { RequireAuth, RequireRole } from './routes/route-guards'
+import { RequireAuth, RequireFeature, RequireRole } from './routes/route-guards'
 import { ADMIN_ROLE } from './providers/identity-session'
 import { PluginsRoute, SkillIdeRoute, SkillsRoute } from './routes/skills-route'
 import { TasksRoute } from './routes/tasks-route'
@@ -55,17 +55,65 @@ export const router = createBrowserRouter([
       { path: 'assets', element: <AssetsRoute />, handle: { feature: 'assets' } },
       { path: 'plugins/eagle', element: <EagleSourceRoute />, handle: { feature: 'assets' } },
       { path: 'tasks', element: <TasksRoute />, handle: { feature: 'tasks' } },
-      { path: 'toolbox/image', element: <ImageWorkbenchRoute />, handle: { feature: 'workbench' } },
-      { path: 'toolbox/video', element: <VideoWorkbenchRoute />, handle: { feature: 'workbench' } },
+      {
+        path: 'toolbox/image',
+        element: (
+          <RequireFeature feature="imageWorkbenchEnabled">
+            <ImageWorkbenchRoute />
+          </RequireFeature>
+        ),
+        handle: { feature: 'workbench' },
+      },
+      {
+        path: 'toolbox/video',
+        element: (
+          <RequireFeature feature="videoWorkbenchEnabled">
+            <VideoWorkbenchRoute />
+          </RequireFeature>
+        ),
+        handle: { feature: 'workbench' },
+      },
       { path: 'skills', element: <SkillsRoute />, handle: { feature: 'skills' } },
       { path: 'skills/:skillId/edit', element: <SkillIdeRoute />, handle: { feature: 'skills' } },
       { path: 'plugins', element: <PluginsRoute />, handle: { feature: 'skills' } },
       { path: 'settings', element: <SettingsRoute />, handle: { feature: 'account' } },
       { path: 'referral', element: <ReferralRoute />, handle: { feature: 'affiliate' } },
-      { path: 'projects', element: <DramaListRoute />, handle: { feature: 'drama' } },
-      { path: 'projects/new', element: <DramaNewRoute />, handle: { feature: 'drama' } },
-      { path: 'projects/:projectId', element: <DramaWorkspaceRoute />, handle: { feature: 'drama' } },
-      { path: 'projects/:projectId/e/:episodeId', element: <DramaEpisodeRoute />, handle: { feature: 'drama' } },
+      {
+        path: 'projects',
+        element: (
+          <RequireFeature feature="shortDramaEnabled">
+            <DramaListRoute />
+          </RequireFeature>
+        ),
+        handle: { feature: 'drama' },
+      },
+      {
+        path: 'projects/new',
+        element: (
+          <RequireFeature feature="shortDramaEnabled">
+            <DramaNewRoute />
+          </RequireFeature>
+        ),
+        handle: { feature: 'drama' },
+      },
+      {
+        path: 'projects/:projectId',
+        element: (
+          <RequireFeature feature="shortDramaEnabled">
+            <DramaWorkspaceRoute />
+          </RequireFeature>
+        ),
+        handle: { feature: 'drama' },
+      },
+      {
+        path: 'projects/:projectId/e/:episodeId',
+        element: (
+          <RequireFeature feature="shortDramaEnabled">
+            <DramaEpisodeRoute />
+          </RequireFeature>
+        ),
+        handle: { feature: 'drama' },
+      },
       { path: 'ecommerce', element: <EcommerceRoute />, handle: { feature: 'ecommerce' } },
       {
         path: 'admin/*',

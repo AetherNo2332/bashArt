@@ -152,3 +152,21 @@ export function usePublicFeatures(): FeaturesProjection {
 export function usePublicFeatureFlags(): PublicFeatures {
   return usePublicSettings().flags
 }
+
+export interface PublicFeatureState {
+  /** 后端是否已落过特性配置；未配置时消费方按 fail-closed 阻断。 */
+  configured: boolean
+  /** 特性开关布尔集合；加载 / 未配置 / 失败时全 false。 */
+  flags: PublicFeatures
+  /** 公开快照是否仍在首次加载。 */
+  isLoading: boolean
+}
+
+/**
+ * 路由守卫读取的公开特性状态：`configured` + `flags` + `isLoading` 出自同一份 provider 状态，
+ * 不另立 Query / 本地存储；未挂 provider 时回退 `EMPTY_PUBLIC_SETTINGS`（configured=false、全 false、isLoading=false）。
+ */
+export function usePublicFeatureState(): PublicFeatureState {
+  const { features, flags, isLoading } = usePublicSettings()
+  return { configured: features.configured, flags, isLoading }
+}

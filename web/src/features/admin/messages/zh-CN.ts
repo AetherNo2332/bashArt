@@ -470,7 +470,6 @@ const messages = {
   'admin.field.runtimePolicy': '运行时策略',
   'admin.field.welcomeEnabled': '欢迎页',
   'admin.field.shortDramaEnabled': '短剧功能',
-  'admin.field.shortplayEnabled': '短剧播放',
   'admin.field.taskCenterEnabled': '任务中心',
   'admin.field.creditsEnabled': '积分中心',
   'admin.field.customChannelsEnabled': '自定义渠道',
