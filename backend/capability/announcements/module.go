@@ -66,9 +66,9 @@ func (m *Module) UpdateAnnouncement(ctx context.Context, actor, id string, in ap
 	return m.announcements.Update(ctx, actor, id, in)
 }
 
-// CloseAnnouncement closes an active announcement.
-func (m *Module) CloseAnnouncement(ctx context.Context, actor, id string) (api.Announcement, error) {
-	return m.announcements.Close(ctx, actor, id)
+// CloseAnnouncement closes an active announcement at the expected revision.
+func (m *Module) CloseAnnouncement(ctx context.Context, actor, id string, expectedRevision int64) (api.Announcement, error) {
+	return m.announcements.Close(ctx, actor, id, expectedRevision)
 }
 
 // PageAnnouncements returns one admin announcement page.

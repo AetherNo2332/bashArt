@@ -102,13 +102,15 @@ type CreateAnnouncementInput struct {
 }
 
 // UpdateAnnouncementInput is the administrator's partial update. A nil string
-// or bool pointer leaves the field unchanged.
+// or bool pointer leaves the field unchanged. ExpectedRevision must match the
+// stored revision; a stale value is rejected with ErrRevisionConflict.
 type UpdateAnnouncementInput struct {
-	Title           *string
-	Content         *string
-	ImageResourceID *string
-	Level           *string
-	Pinned          *bool
+	Title            *string
+	Content          *string
+	ImageResourceID  *string
+	Level            *string
+	Pinned           *bool
+	ExpectedRevision int64 `json:"expected_revision"`
 }
 
 // BannerTitleRun is one styled segment of a banner title.
@@ -122,19 +124,19 @@ type BannerTitleRun struct {
 
 // BannerAnnouncement is one active or scheduled banner.
 type BannerAnnouncement struct {
-	ID         string          `json:"id"`
-	Title      string          `json:"title"`
+	ID         string           `json:"id"`
+	Title      string           `json:"title"`
 	TitleRuns  []BannerTitleRun `json:"title_runs"`
-	NoticeType string          `json:"notice_type"`
-	Link       string          `json:"link,omitempty"`
-	Status     string          `json:"status"`
-	SortOrder  int             `json:"sort_order"`
-	StartsAt   *time.Time      `json:"starts_at,omitempty"`
-	EndsAt     *time.Time      `json:"ends_at,omitempty"`
-	CreatedBy  string          `json:"created_by"`
-	Revision   int64           `json:"revision"`
-	CreatedAt  time.Time       `json:"created_at"`
-	UpdatedAt  time.Time       `json:"updated_at"`
+	NoticeType string           `json:"notice_type"`
+	Link       string           `json:"link,omitempty"`
+	Status     string           `json:"status"`
+	SortOrder  int              `json:"sort_order"`
+	StartsAt   *time.Time       `json:"starts_at,omitempty"`
+	EndsAt     *time.Time       `json:"ends_at,omitempty"`
+	CreatedBy  string           `json:"created_by"`
+	Revision   int64            `json:"revision"`
+	CreatedAt  time.Time        `json:"created_at"`
+	UpdatedAt  time.Time        `json:"updated_at"`
 }
 
 // AdminBannerQuery pages and filters the admin banner listing.
@@ -166,23 +168,25 @@ type CreateBannerInput struct {
 }
 
 // UpdateBannerInput is the administrator's partial banner update. A nil pointer
-// leaves the field unchanged.
+// leaves the field unchanged. ExpectedRevision must match the stored revision;
+// a stale value is rejected with ErrRevisionConflict.
 type UpdateBannerInput struct {
-	Title      *string
-	TitleRuns  []BannerTitleRun
-	NoticeType *string
-	Link       *string
-	Status     *string
-	SortOrder  *int
-	StartsAt   *time.Time
-	EndsAt     *time.Time
+	Title            *string
+	TitleRuns        []BannerTitleRun
+	NoticeType       *string
+	Link             *string
+	Status           *string
+	SortOrder        *int
+	StartsAt         *time.Time
+	EndsAt           *time.Time
+	ExpectedRevision int64 `json:"expected_revision"`
 }
 
 // AnnouncementAdmin is the administrator's announcement write axis.
 type AnnouncementAdmin interface {
 	CreateAnnouncement(ctx context.Context, actor string, in CreateAnnouncementInput) (Announcement, error)
 	UpdateAnnouncement(ctx context.Context, actor, id string, in UpdateAnnouncementInput) (Announcement, error)
-	CloseAnnouncement(ctx context.Context, actor, id string) (Announcement, error)
+	CloseAnnouncement(ctx context.Context, actor, id string, expectedRevision int64) (Announcement, error)
 	PageAnnouncements(ctx context.Context, query AdminAnnouncementQuery) (AdminAnnouncementPage, error)
 }
 

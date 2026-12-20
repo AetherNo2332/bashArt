@@ -291,6 +291,7 @@ export const MESSAGE_KEYS = [
   'admin.action.moveDown',
   'admin.action.moveUp',
   'admin.action.newBatch',
+  'admin.action.notice.conflict',
   'admin.action.notice.failed',
   'admin.action.notice.unavailable',
   'admin.action.probe',

@@ -18,11 +18,13 @@ import type {
   AnnouncementPageDTO,
   AnnouncementQuery,
   AnnouncementMarkReadReceiptDTO,
+  AnnouncementUpdateWireInput,
   AnnouncementWriteInput,
   AnnouncementsError,
   AnnouncementsErrorCode,
   BannerDTO,
   BannerPageDTO,
+  BannerUpdateWireInput,
   BannerWriteInput,
 } from './contracts'
 import type {
@@ -49,6 +51,7 @@ function classify(code: string, status: number, message: string): AnnouncementsE
     case 'announcements.body':
     case 'announcements.time':
     case 'announcements.invalid':
+    case 'announcements.revision':
       kind = 'invalid'
       break
     case 'announcements.unauthenticated':
@@ -60,6 +63,9 @@ function classify(code: string, status: number, message: string): AnnouncementsE
     case 'announcements.route':
     case 'announcements.not_found':
       kind = 'not_found'
+      break
+    case 'announcements.conflict':
+      kind = 'conflict'
       break
     case 'announcements.method':
       kind = 'method'
@@ -80,6 +86,9 @@ function classify(code: string, status: number, message: string): AnnouncementsE
           break
         case 404:
           kind = 'not_found'
+          break
+        case 409:
+          kind = 'conflict'
           break
         case 405:
           kind = 'method'
@@ -182,12 +191,16 @@ export function createAnnouncementsAdapter(deps: AnnouncementsAdapterDeps): Anno
       }
     },
 
-    async updateAnnouncement(id, input, signal) {
+    async updateAnnouncement(id, input, expectedRevision, signal) {
       try {
+        const body: AnnouncementUpdateWireInput = {
+          ...input,
+          expected_revision: expectedRevision,
+        }
         return await sendJson<AnnouncementDTO>(
           'PATCH',
           `/admin/announcements/${encodeURIComponent(id)}`,
-          input,
+          body,
           signal,
         )
       } catch (err) {
@@ -195,12 +208,12 @@ export function createAnnouncementsAdapter(deps: AnnouncementsAdapterDeps): Anno
       }
     },
 
-    async closeAnnouncement(id, signal) {
+    async closeAnnouncement(id, expectedRevision, signal) {
       try {
         return await sendJson<AnnouncementDTO>(
           'POST',
           `/admin/announcements/${encodeURIComponent(id)}/close`,
-          {},
+          { expected_revision: expectedRevision },
           signal,
         )
       } catch (err) {
@@ -216,12 +229,16 @@ export function createAnnouncementsAdapter(deps: AnnouncementsAdapterDeps): Anno
       }
     },
 
-    async updateBanner(id, input, signal) {
+    async updateBanner(id, input, expectedRevision, signal) {
       try {
+        const body: BannerUpdateWireInput = {
+          ...input,
+          expected_revision: expectedRevision,
+        }
         return await sendJson<BannerDTO>(
           'PUT',
           `/admin/banner-announcements/${encodeURIComponent(id)}`,
-          input,
+          body,
           signal,
         )
       } catch (err) {

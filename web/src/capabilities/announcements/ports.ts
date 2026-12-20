@@ -31,15 +31,20 @@ export interface AnnouncementsAdminPort {
     signal?: AbortSignal,
   ): Promise<AnnouncementPageDTO['items'][number]>
 
-  /** 局部更新一条公告。 */
+  /** 局部更新一条公告；expectedRevision 必须等于行内 revision，陈旧版本被拒绝为 conflict。 */
   updateAnnouncement(
     id: string,
     input: AnnouncementWriteInput,
+    expectedRevision: number,
     signal?: AbortSignal,
   ): Promise<AnnouncementPageDTO['items'][number]>
 
-  /** 关闭一条公告（不再出现在登录用户 feed，后台列表保留）。 */
-  closeAnnouncement(id: string, signal?: AbortSignal): Promise<AnnouncementPageDTO['items'][number]>
+  /** 关闭一条公告（不再出现在登录用户 feed，后台列表保留）；须携带行内 revision。 */
+  closeAnnouncement(
+    id: string,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<AnnouncementPageDTO['items'][number]>
 
   /** 新建一条常驻横幅。 */
   createBanner(
@@ -47,10 +52,11 @@ export interface AnnouncementsAdminPort {
     signal?: AbortSignal,
   ): Promise<BannerPageDTO['items'][number]>
 
-  /** 更新一条常驻横幅。 */
+  /** 更新一条常驻横幅；expectedRevision 必须等于行内 revision，陈旧版本被拒绝为 conflict。 */
   updateBanner(
     id: string,
     input: BannerWriteInput,
+    expectedRevision: number,
     signal?: AbortSignal,
   ): Promise<BannerPageDTO['items'][number]>
 

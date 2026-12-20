@@ -663,6 +663,7 @@ const messages = {
 
   // ── Action receipts ────────────────────────────────────────────────────
   'admin.action.notice.unavailable': 'The capability is unavailable; check backend integration.',
+  'admin.action.notice.conflict': 'This item was changed by someone else. Close, refresh the list and try again.',
   'admin.action.notice.failed': 'Action failed, please try again later.',
   'admin.announcement.notice.done': 'Announcement saved.',
   'admin.banner.notice.done': 'Banner saved.',

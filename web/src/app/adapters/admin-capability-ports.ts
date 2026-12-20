@@ -1361,18 +1361,26 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult> {
+    async updateAnnouncement(
+      id: string,
+      input: AnnouncementWriteInput,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
       try {
-        const updated = await announcements.updateAnnouncement(id, announcementToWire(input))
+        const updated = await announcements.updateAnnouncement(
+          id,
+          announcementToWire(input),
+          expectedRevision,
+        )
         return { ok: true, key: updated.id, revision: updated.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
     },
 
-    async closeAnnouncement(id: string): Promise<AdminWriteResult> {
+    async closeAnnouncement(id: string, expectedRevision: number): Promise<AdminWriteResult> {
       try {
-        const closed = await announcements.closeAnnouncement(id)
+        const closed = await announcements.closeAnnouncement(id, expectedRevision)
         return { ok: true, key: closed.id, revision: closed.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
@@ -1388,9 +1396,17 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult> {
+    async updateBanner(
+      id: string,
+      input: BannerWriteInput,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
       try {
-        const updated = await announcements.updateBanner(id, bannerToWire(input))
+        const updated = await announcements.updateBanner(
+          id,
+          bannerToWire(input),
+          expectedRevision,
+        )
         return { ok: true, key: updated.id, revision: updated.revision }
       } catch (err) {
         return announcementsErrorToResult(err)

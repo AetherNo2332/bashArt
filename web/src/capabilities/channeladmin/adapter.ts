@@ -278,8 +278,11 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
     },
     async exportLogsCsv(query, signal) {
       return run(async () => {
+        // Exports cover the full filtered result set. Pagination fields belong
+        // to the list endpoint only and must never trim the downloaded CSV.
+        const { page: _page, page_size: _pageSize, ...filters } = query ?? {}
         const response = await fetchImpl(
-          joinUrl(baseUrl, `/admin/api-logs/export.csv${suffix(query ?? {})}`),
+          joinUrl(baseUrl, `/admin/api-logs/export.csv${suffix(filters)}`),
           { method: 'GET', credentials: 'include', signal },
         )
         if (!response.ok) {

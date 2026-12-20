@@ -232,14 +232,22 @@ export interface AdminPorts {
   listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null>
   /** 发布一条公告；返回分类化写结果，不用 boolean/null 掩盖失败。 */
   createAnnouncement(input: AnnouncementWriteInput): Promise<AdminWriteResult>
-  /** 局部更新一条公告。 */
-  updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult>
-  /** 关闭一条公告。 */
-  closeAnnouncement(id: string): Promise<AdminWriteResult>
+  /** 局部更新一条公告；expectedRevision 取行内 revision，冲突返回 conflict。 */
+  updateAnnouncement(
+    id: string,
+    input: AnnouncementWriteInput,
+    expectedRevision: number,
+  ): Promise<AdminWriteResult>
+  /** 关闭一条公告；必须携带行内 revision。 */
+  closeAnnouncement(id: string, expectedRevision: number): Promise<AdminWriteResult>
   /** 新建一条常驻横幅。 */
   createBanner(input: BannerWriteInput): Promise<AdminWriteResult>
-  /** 更新一条常驻横幅。 */
-  updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult>
+  /** 更新一条常驻横幅；expectedRevision 取行内 revision，冲突返回 conflict。 */
+  updateBanner(
+    id: string,
+    input: BannerWriteInput,
+    expectedRevision: number,
+  ): Promise<AdminWriteResult>
   /** 删除一条常驻横幅。 */
   deleteBanner(id: string): Promise<AdminWriteResult>
   listAgentLessons(): Promise<AdminListPage<AdminRow> | null>

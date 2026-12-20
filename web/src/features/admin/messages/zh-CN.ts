@@ -663,6 +663,7 @@ const messages = {
 
   // ── 动作回执 ─────────────────────────────────────────────────────────────
   'admin.action.notice.unavailable': '对应能力暂不可用，请核对后端接入状态。',
+  'admin.action.notice.conflict': '内容已被他人修改，请关闭后刷新列表再试。',
   'admin.action.notice.failed': '操作失败，请稍后重试。',
   'admin.announcement.notice.done': '公告已保存。',
   'admin.banner.notice.done': '常驻通知已保存。',

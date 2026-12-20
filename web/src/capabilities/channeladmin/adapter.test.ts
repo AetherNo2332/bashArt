@@ -296,4 +296,30 @@ describe('capabilities/channeladmin adapter', () => {
     expect(calls[5]?.init.method).toBe('DELETE')
     expect(calls[5]?.input).toBe('/admin/channel-models/m1')
   })
+
+  test('exportLogsCsv 不携带 page/page_size，保留筛选条件并返回 CSV Blob', async () => {
+    const body = 'id,model\ncl-1,model-a\n'
+    const { fetchImpl, calls } = fakeFetch(
+      () =>
+        new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+        }),
+    )
+    const adapter = createChannelAdminAdapter({ baseUrl: '/api', fetchImpl })
+
+    const blob = await adapter.exportLogsCsv({
+      page: 3,
+      page_size: 5,
+      model: 'model-a',
+      status: 'succeeded',
+    })
+
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe(
+      '/api/admin/api-logs/export.csv?model=model-a&status=succeeded',
+    )
+    expect(await blob.text()).toBe(body)
+  })
 })

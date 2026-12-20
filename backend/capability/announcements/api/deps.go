@@ -13,8 +13,8 @@ import (
 // imports its own adapter.
 type AnnouncementStore interface {
 	Create(ctx context.Context, ann Announcement, then func(tx.Tx) error) (Announcement, error)
-	Update(ctx context.Context, ann Announcement, then func(tx.Tx) error) (Announcement, error)
-	Close(ctx context.Context, id string, closedAt time.Time, then func(tx.Tx) error) (Announcement, error)
+	Update(ctx context.Context, ann Announcement, expectedRevision int64, then func(tx.Tx) error) (Announcement, error)
+	Close(ctx context.Context, id string, closedAt time.Time, expectedRevision int64, then func(tx.Tx) error) (Announcement, error)
 	Page(ctx context.Context, query AdminAnnouncementQuery) ([]Announcement, int64, error)
 	Feed(ctx context.Context, userID string) ([]AnnouncementFeedItem, int64, error)
 	MarkRead(ctx context.Context, userID string, ids []string, at time.Time) error
@@ -24,7 +24,7 @@ type AnnouncementStore interface {
 // BannerStore is the banner persistence seam.
 type BannerStore interface {
 	CreateBanner(ctx context.Context, banner BannerAnnouncement, then func(tx.Tx) error) (BannerAnnouncement, error)
-	UpdateBanner(ctx context.Context, banner BannerAnnouncement, then func(tx.Tx) error) (BannerAnnouncement, error)
+	UpdateBanner(ctx context.Context, banner BannerAnnouncement, expectedRevision int64, then func(tx.Tx) error) (BannerAnnouncement, error)
 	DeleteBanner(ctx context.Context, id string, then func(tx.Tx) error) error
 	PageBanners(ctx context.Context, query AdminBannerQuery) ([]BannerAnnouncement, int64, error)
 	ActiveBanners(ctx context.Context, now time.Time) ([]BannerAnnouncement, error)

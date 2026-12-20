@@ -1528,14 +1528,24 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
     sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin', revision: 2,
     created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
   }
+  const announcementRevisionCalls: number[] = []
   const announcementsFake = {
     listAnnouncements: async () => ({ items: [announcement], total: 1, page: 1, page_size: 20 }),
     listBanners: async () => ({ items: [banner], total: 1, page: 1, page_size: 20 }),
     createAnnouncement: async () => announcement,
-    updateAnnouncement: async () => announcement,
-    closeAnnouncement: async () => announcement,
+    updateAnnouncement: async (_id: string, _input: unknown, expectedRevision: number) => {
+      announcementRevisionCalls.push(expectedRevision)
+      return announcement
+    },
+    closeAnnouncement: async (_id: string, expectedRevision: number) => {
+      announcementRevisionCalls.push(expectedRevision)
+      return announcement
+    },
     createBanner: async () => banner,
-    updateBanner: async () => banner,
+    updateBanner: async (_id: string, _input: unknown, expectedRevision: number) => {
+      announcementRevisionCalls.push(expectedRevision)
+      return banner
+    },
     deleteBanner: async () => undefined,
   }
 
@@ -1611,17 +1621,20 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
 
   test('公告创建/更新/关闭回执携带服务端 revision；横幅创建/更新携带 revision；删除回执 null', async () => {
     const ports = portsFor()
+    announcementRevisionCalls.length = 0
     const annInput = { title: '公告', content: '', imageResourceId: '', level: 'info', pinned: false }
     const bannerInput = {
       title: '横幅', titleRuns: [], noticeType: 'notice', link: '', status: 'active',
       sortOrder: 0, startsAt: null, endsAt: null,
     }
     await expect(ports.createAnnouncement(annInput)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
-    await expect(ports.updateAnnouncement('a1', annInput)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
-    await expect(ports.closeAnnouncement('a1')).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.updateAnnouncement('a1', annInput, 2)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.closeAnnouncement('a1', 3)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
     await expect(ports.createBanner(bannerInput)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
-    await expect(ports.updateBanner('b1', bannerInput)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
+    await expect(ports.updateBanner('b1', bannerInput, 4)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
     await expect(ports.deleteBanner('b1')).resolves.toEqual({ ok: true, key: 'b1', revision: null })
+    // 行内 revision 原样作为 expected_revision 交给能力包写轴。
+    expect(announcementRevisionCalls).toEqual([2, 3, 4])
   })
 
   test('公告/横幅列表行保留 revision 供后续编辑使用', async () => {

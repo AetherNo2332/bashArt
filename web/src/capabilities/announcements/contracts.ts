@@ -9,6 +9,7 @@ export type AnnouncementsErrorCode =
   | 'unauthenticated'
   | 'forbidden'
   | 'not_found'
+  | 'conflict'
   | 'unavailable'
   | 'route'
   | 'method'
@@ -146,6 +147,11 @@ export interface AnnouncementWriteInput {
   pinned: boolean
 }
 
+/** 公告更新提交载荷：与创建同形，另带乐观锁 expected_revision（行内 revision）。 */
+export interface AnnouncementUpdateWireInput extends AnnouncementWriteInput {
+  expected_revision: number
+}
+
 /** 横幅标题分段提交载荷（wire snake_case）。 */
 export interface BannerTitleRunWrite {
   text: string
@@ -165,4 +171,9 @@ export interface BannerWriteInput {
   sort_order: number
   starts_at: string | null
   ends_at: string | null
+}
+
+/** 横幅更新提交载荷：与创建同形，另带乐观锁 expected_revision（行内 revision）。 */
+export interface BannerUpdateWireInput extends BannerWriteInput {
+  expected_revision: number
 }

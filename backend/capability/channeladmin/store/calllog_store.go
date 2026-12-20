@@ -89,7 +89,7 @@ func (s *S) CallLogs(ctx context.Context, filter api.CallLogFilter) ([]api.ApiCa
 		return nil, 0, err
 	}
 
-	statement := callLogSelect + f.clause() + ` ORDER BY created_at DESC, id DESC`
+	statement := callLogSelect + f.clause() + ` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	offset := (page - 1) * pageSize
 	rows, err := s.query(ctx, statement, append(f.args, pageSize, offset)...)
 	if err != nil {

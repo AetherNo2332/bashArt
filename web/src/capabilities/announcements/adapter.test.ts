@@ -100,6 +100,7 @@ describe('capabilities/announcements adapter', () => {
       [503, 'announcements.unavailable', 'unavailable'],
       [400, 'announcements.body', 'invalid'],
       [404, 'announcements.route', 'not_found'],
+      [409, 'announcements.conflict', 'conflict'],
     ]
     for (const [status, code, kind] of cases) {
       const { fetchImpl } = fakeFetch(() => jsonResponse(status, { code, message: 'm' }))
@@ -145,13 +146,15 @@ describe('capabilities/announcements adapter', () => {
     expect(calls[0]?.init.body).toBe(JSON.stringify(input))
     expect(calls[0]?.init.credentials).toBe('include')
 
-    await adapter.updateAnnouncement('a1', input)
+    await adapter.updateAnnouncement('a1', input, 2)
     expect(calls[1]?.init.method).toBe('PATCH')
     expect(calls[1]?.input).toBe('/admin/announcements/a1')
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ ...input, expected_revision: 2 })
 
-    await adapter.closeAnnouncement('a1')
+    await adapter.closeAnnouncement('a1', 2)
     expect(calls[2]?.init.method).toBe('POST')
     expect(calls[2]?.input).toBe('/admin/announcements/a1/close')
+    expect(JSON.parse(String(calls[2]?.init.body))).toEqual({ expected_revision: 2 })
   })
 
   test('横幅写链路：新建 POST、更新 PUT、删除 DELETE', async () => {
@@ -188,9 +191,10 @@ describe('capabilities/announcements adapter', () => {
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.input).toBe('/admin/banner-announcements')
 
-    await adapter.updateBanner('b1', input)
+    await adapter.updateBanner('b1', input, 2)
     expect(calls[1]?.init.method).toBe('PUT')
     expect(calls[1]?.input).toBe('/admin/banner-announcements/b1')
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ ...input, expected_revision: 2 })
 
     await adapter.deleteBanner('b1')
     expect(calls[2]?.init.method).toBe('DELETE')
@@ -203,6 +207,25 @@ describe('capabilities/announcements adapter', () => {
     await expect(
       adapter.createAnnouncement({ title: 't', content: 'c', image_resource_id: '', level: 'info', pinned: false }),
     ).rejects.toMatchObject({ kind: 'forbidden', status: 403, code: 'announcements.forbidden' })
+  })
+
+  test('写链路 409 / announcements.conflict 分类为 conflict', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(409, { code: 'announcements.conflict', message: 'announcement revision is stale' }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+    await expect(
+      adapter.updateAnnouncement(
+        'a1',
+        { title: 't', content: 'c', image_resource_id: '', level: 'info', pinned: false },
+        1,
+      ),
+    ).rejects.toMatchObject({ kind: 'conflict', status: 409, code: 'announcements.conflict' })
+    await expect(adapter.closeAnnouncement('a1', 1)).rejects.toMatchObject({
+      kind: 'conflict',
+      status: 409,
+      code: 'announcements.conflict',
+    })
   })
 
   test('AbortSignal 透传', async () => {

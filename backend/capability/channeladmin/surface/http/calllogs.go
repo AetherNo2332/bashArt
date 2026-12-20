@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"net/http"
 	"strconv"
@@ -11,6 +12,11 @@ import (
 	"bashart/backend/capability/channeladmin/api"
 	"bashart/backend/foundation/httpx"
 )
+
+// exportCallLogPageSize bounds how many rows the export keeps in memory at a
+// time. The store clamps page_size to the same maximum (200), so a full export
+// walks the matching rows page by page instead of asking for the default 20.
+const exportCallLogPageSize = 200
 
 // CallLogDeps is the surface dependency for the upstream call-log read axis.
 // Authorize is supplied by the composition root from identity and must reject
@@ -89,34 +95,95 @@ func (h *CallLogHandler) stats(w http.ResponseWriter, r *http.Request) {
 	writeResult(w, stats, err)
 }
 
-func (h *CallLogHandler) exportCSV(w http.ResponseWriter, r *http.Request) {	filter, ok := readCallLogFilter(w, r)
+// exportCSV streams every row matching the filter, newest-first, as CSV. It is
+// deliberately not a page export: any page/page_size query parameters are
+// ignored so the download always covers the whole filtered result set. Rows
+// are read in bounded pages and written incrementally, so memory stays bounded
+// by one page and a cancelled request stops fetching further pages.
+func (h *CallLogHandler) exportCSV(w http.ResponseWriter, r *http.Request) {
+	filter, ok := readCallLogFilter(w, r)
 	if !ok {
 		return
 	}
-	page, err := h.reader.CallLogs(r.Context(), filter)
-	if err != nil {
-		writeResult(w, nil, err)
-		return
-	}
-	rows := [][]string{{
+	filter.Page = 1
+	filter.PageSize = exportCallLogPageSize
+	header := []string{
 		"id", "created_at", "user_id", "channel_id", "model", "capability",
 		"operation", "method", "endpoint_path", "status", "http_status", "latency_ms", "task_id",
 		"provider_request_id", "error_summary",
-	}}
-	for _, entry := range page.Items {
-		rows = append(rows, []string{
-			entry.ID, entry.CreatedAt.Format(time.RFC3339Nano), entry.UserID, entry.ChannelID, entry.Model,
-			entry.Capability, entry.Operation, entry.Method, entry.EndpointPath, entry.Status,
-			strconv.Itoa(entry.HTTPStatus), strconv.FormatInt(entry.LatencyMS, 10), entry.TaskID,
-			entry.ProviderRequestID, entry.ErrorSummary,
-		})
 	}
-	body, err := httpx.RenderCSV(rows, 0)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "channeladmin.error", "csv render failed")
-		return
+	ctx := r.Context()
+	var (
+		writer   *csv.Writer
+		total    int64
+		exported int64
+	)
+	for {
+		if err := ctx.Err(); err != nil {
+			if writer == nil {
+				writeResult(w, nil, err)
+			}
+			return
+		}
+		page, err := h.reader.CallLogs(ctx, filter)
+		if err != nil {
+			if writer == nil {
+				writeResult(w, nil, err)
+				return
+			}
+			// The 200 + CSV headers are already on the wire; abort the stream
+			// rather than appending a JSON error envelope to the CSV body.
+			return
+		}
+		if writer == nil {
+			total = page.Total
+			w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+			w.Header().Set("Content-Disposition", `attachment; filename="api-call-logs.csv"`)
+			w.WriteHeader(http.StatusOK)
+			writer = csv.NewWriter(w)
+			writeCallLogCSVRecord(writer, header)
+		}
+		for _, entry := range page.Items {
+			writeCallLogCSVRecord(writer, callLogCSVRow(entry))
+			exported++
+		}
+		writer.Flush()
+		if err := writer.Error(); err != nil {
+			return
+		}
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		if len(page.Items) == 0 {
+			break
+		}
+		if total > 0 && exported >= total {
+			break
+		}
+		if total <= 0 && len(page.Items) < filter.PageSize {
+			break
+		}
+		filter.Page++
 	}
-	httpx.WriteCSV(w, "api-call-logs.csv", body)
+}
+
+// callLogCSVRow projects one stored call log onto the export columns.
+func callLogCSVRow(entry api.ApiCallLog) []string {
+	return []string{
+		entry.ID, entry.CreatedAt.Format(time.RFC3339Nano), entry.UserID, entry.ChannelID, entry.Model,
+		entry.Capability, entry.Operation, entry.Method, entry.EndpointPath, entry.Status,
+		strconv.Itoa(entry.HTTPStatus), strconv.FormatInt(entry.LatencyMS, 10), entry.TaskID,
+		entry.ProviderRequestID, entry.ErrorSummary,
+	}
+}
+
+// writeCallLogCSVRecord sanitizes every field through the shared CSV formula
+// defense before encoding one record.
+func writeCallLogCSVRecord(writer *csv.Writer, fields []string) {
+	for i := range fields {
+		fields[i] = httpx.SanitizeCSVField(fields[i])
+	}
+	_ = writer.Write(fields)
 }
 
 // readCallLogFilter parses the admin query string into a filter. A malformed
@@ -125,7 +192,7 @@ func readCallLogFilter(w http.ResponseWriter, r *http.Request) (api.CallLogFilte
 	query := r.URL.Query()
 	filter := api.CallLogFilter{
 		UserID:     strings.TrimSpace(query.Get("user_id")),
-		ChannelID: strings.TrimSpace(query.Get("channel_id")),
+		ChannelID:  strings.TrimSpace(query.Get("channel_id")),
 		Model:      strings.TrimSpace(query.Get("model")),
 		Capability: strings.TrimSpace(query.Get("capability")),
 		Status:     strings.TrimSpace(query.Get("status")),

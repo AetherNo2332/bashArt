@@ -6,6 +6,7 @@ import {
   failureOf,
   formatFailure,
   previousBusinessDay,
+  rowRevision,
   validateExportDay,
   validateTestRecipient,
   type ExportDayError,
@@ -739,7 +740,9 @@ case 'editChannel':
         messageKey:
           result.kind === 'unavailable'
             ? 'admin.action.notice.unavailable'
-            : 'admin.action.notice.failed',
+            : result.kind === 'conflict'
+              ? 'admin.action.notice.conflict'
+              : 'admin.action.notice.failed',
       })
     },
     [onReload],
@@ -755,7 +758,7 @@ case 'editChannel':
         result =
           row === null
             ? await ports.createAnnouncement(input)
-            : await ports.updateAnnouncement(String(row.id), input)
+            : await ports.updateAnnouncement(String(row.id), input, rowRevision(row))
       } catch {
         setAnnouncementDialog({ ...announcementDialog, submitting: false })
         setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
@@ -776,7 +779,7 @@ case 'editChannel':
         result =
           row === null
             ? await ports.createBanner(input)
-            : await ports.updateBanner(String(row.id), input)
+            : await ports.updateBanner(String(row.id), input, rowRevision(row))
       } catch {
         setBannerDialog({ ...bannerDialog, submitting: false })
         setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
@@ -903,7 +906,7 @@ const submitGroup = useCallback(
     try {
       switch (intent) {
         case 'closeAnnouncement':
-          result = await ports.closeAnnouncement(String(row.id))
+          result = await ports.closeAnnouncement(String(row.id), rowRevision(row))
           break
         case 'deleteBanner':
           result = await ports.deleteBanner(String(row.id))
