@@ -109,19 +109,29 @@ func (f *fakeAdminWrite) CloseOrder(_ context.Context, actorUserID, orderID stri
 
 // fakeAdminExport is the zero-IO export axis stub for the handler tests.
 type fakeAdminExport struct {
-	err  error
-	body []byte
+	err   error
+	body  []byte
+	order api.OrderQuery
+	recon api.ReconciliationQuery
+	item  api.ReconciliationItemQuery
+	calls int
 }
 
-func (f *fakeAdminExport) ExportOrdersCSV(_ context.Context, _ api.OrderQuery) ([]byte, error) {
+func (f *fakeAdminExport) ExportOrdersCSV(_ context.Context, query api.OrderQuery) ([]byte, error) {
+	f.calls++
+	f.order = query
 	return f.body, f.err
 }
 
-func (f *fakeAdminExport) ExportReconciliationsCSV(_ context.Context, _ api.ReconciliationQuery) ([]byte, error) {
+func (f *fakeAdminExport) ExportReconciliationsCSV(_ context.Context, query api.ReconciliationQuery) ([]byte, error) {
+	f.calls++
+	f.recon = query
 	return f.body, f.err
 }
 
-func (f *fakeAdminExport) ExportItemsCSV(_ context.Context, _ api.ReconciliationItemQuery) ([]byte, error) {
+func (f *fakeAdminExport) ExportReconciliationItemsCSV(_ context.Context, query api.ReconciliationItemQuery) ([]byte, error) {
+	f.calls++
+	f.item = query
 	return f.body, f.err
 }
 
@@ -132,11 +142,16 @@ func newHandler(t *testing.T, pay api.Pay, admin api.AdminRead, adminActor func(
 
 func newHandlerWithWrite(t *testing.T, pay api.Pay, admin api.AdminRead, write api.AdminWrite, adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
+	return newHandlerWithPorts(t, pay, admin, write, &fakeAdminExport{}, adminActor)
+}
+
+func newHandlerWithPorts(t *testing.T, pay api.Pay, admin api.AdminRead, write api.AdminWrite, export api.AdminExport, adminActor func(*http.Request) (string, error)) *Handler {
+	t.Helper()
 	handler, err := New(Deps{
 		Pay:         pay,
 		Admin:       admin,
 		AdminWrite:  write,
-		AdminExport: &fakeAdminExport{},
+		AdminExport: export,
 		UserID:      func(*http.Request) (string, bool) { return "u1", true },
 		AdminActor:  adminActor,
 	})
@@ -249,6 +264,15 @@ func TestHTTP_ExportRequiresAdminAndStreamsCSV(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
 		t.Fatalf("content type = %q", ct)
 	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="reconciliation-2026-12-17.csv"` {
+		t.Fatalf("Content-Disposition = %q", got)
+	}
 	if !strings.Contains(rec.Body.String(), "matched,order-1") {
 		t.Fatalf("body = %s", rec.Body.String())
 	}
@@ -353,6 +377,11 @@ func TestHTTP_UnknownAndLegacyRoutesAreNotFound(t *testing.T) {
 		"/payment/admin/orders/order-1/other",
 		"/payment/admin/orders//query",
 		"/payment/admin/orders/order-1/query/extra",
+		"/payment/admin/orders/export",
+		"/payment/admin/items/export",
+		"/payment/admin/runs/export",
+		"/payment/admin/reconciliations/run%22x/items/export.csv",
+		"/payment/admin/reconciliations/run-1/items/export.csv/extra",
 		"/payment/unknown",
 	} {
 		if rec := serve(handler, httptest.NewRequest(http.MethodGet, path, nil)); rec.Code != http.StatusNotFound {
@@ -468,6 +497,149 @@ func TestHTTP_AdminOrderActionsMapErrors(t *testing.T) {
 			rec := serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/orders/order-1/query", nil))
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d (body=%s)", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+		})
+	}
+}
+
+// TestHTTP_AdminExportsRequireAdminAndStreamCSVHeaders proves the three
+// administrator export routes are admin-only, GET-only, ignore pagination, pass
+// the documented filters to the export port, and stream an attachment CSV with
+// the no-store / nosniff headers and the per-route file name.
+func TestHTTP_AdminExportsRequireAdminAndStreamCSVHeaders(t *testing.T) {
+	const csvBody = "\ufeffid,kind\r\n1,matched\r\n"
+	export := &fakeAdminExport{body: []byte(csvBody)}
+	anonymous := newHandlerWithPorts(t, &fakePay{}, &fakeAdmin{}, &fakeAdminWrite{}, export,
+		func(*http.Request) (string, error) { return "", errors.New("forbidden") })
+	paths := []string{
+		"/payment/admin/orders/export.csv",
+		"/payment/admin/reconciliations/export.csv",
+		"/payment/admin/reconciliations/run-1/items/export.csv",
+	}
+	for _, path := range paths {
+		if rec := serve(anonymous, httptest.NewRequest(http.MethodGet, path, nil)); rec.Code != http.StatusForbidden {
+			t.Fatalf("anonymous %s status = %d, want 403", path, rec.Code)
+		}
+	}
+	if export.calls != 0 {
+		t.Fatalf("anonymous requests reached the export port (%d calls)", export.calls)
+	}
+
+	handler := newHandlerWithPorts(t, &fakePay{}, &fakeAdmin{}, &fakeAdminWrite{}, export, adminAllowed)
+	for _, path := range paths {
+		rec := serve(handler, httptest.NewRequest(http.MethodPost, path, nil))
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET" {
+			t.Fatalf("POST %s status = %d Allow=%q, want 405 GET", path, rec.Code, rec.Header().Get("Allow"))
+		}
+	}
+	if export.calls != 0 {
+		t.Fatalf("non-GET requests reached the export port (%d calls)", export.calls)
+	}
+
+	// Orders export: the list filters are forwarded, while page / page_size are
+	// not parsed at all (an invalid page is ignored, not a 400).
+	rec := serve(handler, httptest.NewRequest(http.MethodGet,
+		"/payment/admin/orders/export.csv?status=paid&keyword=k1&provider=testpay&time_field=credited&from=2026-12-01&to=2026-12-18&page=abc&page_size=999999", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("orders export status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	assertCSVResponse(t, rec, "payment-orders.csv", csvBody)
+	gotOrder := export.order
+	if gotOrder.Status != "paid" || gotOrder.Keyword != "k1" || gotOrder.Provider != "testpay" ||
+		gotOrder.TimeField != "credited" || gotOrder.From != "2026-12-01" || gotOrder.To != "2026-12-18" ||
+		gotOrder.Page != 0 || gotOrder.PageSize != 0 {
+		t.Fatalf("order export query = %+v", gotOrder)
+	}
+
+	// Reconciliation runs export: status and day range only.
+	rec = serve(handler, httptest.NewRequest(http.MethodGet,
+		"/payment/admin/reconciliations/export.csv?status=done&from=2026-12-01&to=2026-12-18&page=7", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("runs export status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	assertCSVResponse(t, rec, "payment-reconciliations.csv", csvBody)
+	gotRecon := export.recon
+	if gotRecon.Status != "done" || gotRecon.From != "2026-12-01" || gotRecon.To != "2026-12-18" ||
+		gotRecon.Page != 0 || gotRecon.PageSize != 0 {
+		t.Fatalf("run export query = %+v", gotRecon)
+	}
+
+	// Reconciliation items export: the run id comes from the path, result is the
+	// exact kind filter and pagination is ignored.
+	rec = serve(handler, httptest.NewRequest(http.MethodGet,
+		"/payment/admin/reconciliations/run-9/items/export.csv?result=missing_order&page=3&page_size=abc", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("items export status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	assertCSVResponse(t, rec, "payment-reconciliation-items-run-9.csv", csvBody)
+	gotItem := export.item
+	if gotItem.RunID != "run-9" || gotItem.Result != "missing_order" || gotItem.Page != 0 || gotItem.PageSize != 0 {
+		t.Fatalf("item export query = %+v", gotItem)
+	}
+
+	// The stored-run export path and the legacy day export path stay distinct.
+	rec = serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/reconciliations/export?day=2026-12-17", nil))
+	if rec.Code != http.StatusOK || export.recon.Status != "done" {
+		t.Fatalf("legacy day export status = %d query=%+v", rec.Code, export.recon)
+	}
+}
+
+func assertCSVResponse(t *testing.T, rec *httptest.ResponseRecorder, filename, body string) {
+	t.Helper()
+	if got := rec.Header().Get("Content-Type"); got != "text/csv; charset=utf-8" {
+		t.Fatalf("Content-Type = %q, want text/csv; charset=utf-8", got)
+	}
+	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="`+filename+`"` {
+		t.Fatalf("Content-Disposition = %q, want attachment filename %q", got, filename)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+	if rec.Body.String() != body {
+		t.Fatalf("body = %q, want %q", rec.Body.String(), body)
+	}
+}
+
+// TestHTTP_AdminExportErrorsStayClassifiedJSON proves an export failure is a
+// classified JSON error, never a partial CSV with attachment headers.
+func TestHTTP_AdminExportErrorsStayClassifiedJSON(t *testing.T) {
+	cases := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantCode   string
+	}{
+		{"invalid filter", api.ErrInvalidRequest, http.StatusBadRequest, "payment.invalid_request"},
+		{"unknown run", api.ErrNotFound, http.StatusNotFound, "payment.not_found"},
+		{"run not done", api.ErrIllegalTransition, http.StatusConflict, "payment.illegal_transition"},
+		{"over the row cap", api.ErrLimitExceeded, http.StatusTooManyRequests, "payment.limit_exceeded"},
+		{"store down", api.ErrStoreUnavailable, http.StatusServiceUnavailable, "payment.unavailable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			export := &fakeAdminExport{err: tc.err}
+			handler := newHandlerWithPorts(t, &fakePay{}, &fakeAdmin{}, &fakeAdminWrite{}, export, adminAllowed)
+			for _, path := range []string{
+				"/payment/admin/orders/export.csv",
+				"/payment/admin/reconciliations/export.csv",
+				"/payment/admin/reconciliations/run-1/items/export.csv?result=matched",
+			} {
+				rec := serve(handler, httptest.NewRequest(http.MethodGet, path, nil))
+				if rec.Code != tc.wantStatus {
+					t.Fatalf("%s status = %d, want %d (body=%s)", path, rec.Code, tc.wantStatus, rec.Body.String())
+				}
+				if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+					t.Fatalf("%s error Content-Type = %q, want JSON", path, ct)
+				}
+				if cd := rec.Header().Get("Content-Disposition"); cd != "" {
+					t.Fatalf("%s error carried Content-Disposition %q", path, cd)
+				}
+				if !strings.Contains(rec.Body.String(), `"code":"`+tc.wantCode+`"`) {
+					t.Fatalf("%s error body = %s, want code %q", path, rec.Body.String(), tc.wantCode)
+				}
 			}
 		})
 	}
