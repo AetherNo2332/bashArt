@@ -8,6 +8,7 @@ import { AssetsRoute, EagleSourceRoute } from './routes/assets-route'
 import {
   ForgotPasswordRoute,
   LoginRoute,
+  OAuthCallbackRoute,
   RegisterRoute,
   ShareCanvasRoute,
 } from './routes/auth-scene-route'
@@ -79,6 +80,7 @@ export const router = createBrowserRouter([
     ],
   },
   { path: '/login', element: <LoginRoute />, handle: { feature: 'auth' }, errorElement: <RouteError /> },
+  { path: '/auth/callback', element: <OAuthCallbackRoute />, handle: { feature: 'auth' }, errorElement: <RouteError /> },
   { path: '/register', element: <RegisterRoute />, handle: { feature: 'auth' }, errorElement: <RouteError /> },
   { path: '/forgot-password', element: <ForgotPasswordRoute />, handle: { feature: 'auth' }, errorElement: <RouteError /> },
   { path: '/welcome', element: <WelcomeRoute />, handle: { feature: 'creation' }, errorElement: <RouteError /> },

@@ -4,6 +4,7 @@ import { RouteLoadingFallback } from '../layout/route-loading-fallback'
 import {
   ForgotPasswordPage,
   LoginPage,
+  OAuthCallbackPage,
   RegisterPage,
   ShareCanvasScene,
 } from './route-modules'
@@ -30,6 +31,14 @@ export function ForgotPasswordRoute() {
   return (
     <Suspense fallback={<RouteLoadingFallback variant="page" />}>
       <ForgotPasswordPage />
+    </Suspense>
+  )
+}
+
+export function OAuthCallbackRoute() {
+  return (
+    <Suspense fallback={<RouteLoadingFallback variant="page" />}>
+      <OAuthCallbackPage />
     </Suspense>
   )
 }

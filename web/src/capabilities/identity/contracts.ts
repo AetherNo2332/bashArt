@@ -84,6 +84,8 @@ export interface PublicAuthSettingsWire {
   email_recovery_enabled: boolean
   /** 后端下发字符串数组；非法值由适配器按白名单过滤。 */
   login_methods: string[]
+  /** 登录入口形态；非法 / 缺失值由适配器白名单回落 `modal`。 */
+  login_mode: string
   agreement_title: string
   agreement_content: string
   oidc_providers: OidcProviderView[]
@@ -92,6 +94,9 @@ export interface PublicAuthSettingsWire {
 
 /** 登录方式词汇（能力包自有，与 auth-scene 的 `LoginMethod` 同形）。 */
 export type LoginMethod = 'password' | 'sms' | 'email' | 'dual'
+
+/** 登录入口形态：`modal` 全局弹窗（默认），`page` 跳转独立登录页。 */
+export type LoginMode = 'modal' | 'page'
 
 /** OIDC 提供商展示项（能力包自有，与 auth-scene 的 `OidcProvider` 同形）。 */
 export interface OidcProvider {
@@ -111,6 +116,7 @@ export interface PublicAuthSettings {
   requireVerificationOnRegister: boolean
   emailRecoveryEnabled: boolean
   loginMethods: LoginMethod[]
+  loginMode: LoginMode
   agreementTitle: string
   agreementContent: string
   oidcProviders: OidcProvider[]

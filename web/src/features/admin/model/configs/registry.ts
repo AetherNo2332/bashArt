@@ -124,7 +124,7 @@ const AGENT_FIELDS: readonly ConfigField[] = [
 /**
  * 访问设置字段，对齐 policysettings 键目录：
  * - 标量键：`sms_email_registration` / `require_email_on_register` /
- *   `require_verification_on_register` / `login_mode` / `agreement_title` /
+ *   `verification_code_enabled` / `login_mode` / `agreement_title` /
  *   `agreement_content` / `linuxdo_enabled` / `email_domain_whitelist`；
  * - Linux.do 连接对象：`linuxdo_oauth`（嵌套字段经 `linuxdo_oauth.<field>` 声明）；
  * - 客户端 secret 只存后端、不回显；前端表单不出现 secret 字段。
@@ -132,7 +132,13 @@ const AGENT_FIELDS: readonly ConfigField[] = [
 const ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'registrationEnabled', labelKey: 'admin.field.registrationEnabled', kind: 'switch', policyKey: 'sms_email_registration' },
   { key: 'requireEmail', labelKey: 'admin.field.requireEmail', kind: 'switch', policyKey: 'require_email_on_register' },
-  { key: 'requireVerification', labelKey: 'admin.field.requireVerification', kind: 'switch', policyKey: 'require_verification_on_register' },
+  {
+    key: 'useVerificationCode',
+    labelKey: 'admin.field.useVerificationCode',
+    kind: 'switch',
+    policyKey: 'verification_code_enabled',
+    hintKey: 'admin.field.useVerificationCode.hint',
+  },
   {
     key: 'loginMode',
     labelKey: 'admin.field.loginMode',

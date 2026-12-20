@@ -100,10 +100,12 @@ type Authenticator interface {
 	// rules; this method stays for composition-root bootstrap callers.
 	Register(ctx context.Context, username, email, password, displayName string) (Session, error)
 	// RegisterVerified is self-service registration: it requires the terms
-	// agreement and, once any account exists, an open registration switch plus
-	// the email verification code (purpose "verify_email") for the address. The
-	// redeemed code marks the address verified. The first account bootstraps
-	// the administrator without a code or switch.
+	// agreement and, once any account exists, an open registration switch. The
+	// effective registration policy (RegistrationPolicy: RequireEmail,
+	// RequireVerification) decides whether an email address is required and
+	// whether the email verification code (purpose "verify_email") must be
+	// redeemed; the first account bootstraps the administrator under the same
+	// policy. A redeemed code marks the address verified.
 	RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (Session, error)
 	// RegisterVerifiedWithReferral is RegisterVerified plus the affiliate code
 	// the registration carried. Binding is best-effort through the injected
@@ -412,9 +414,12 @@ type PublicAuthSettings struct {
 	LinuxDOEnabled                bool               `json:"linux_do_enabled"`
 }
 
-// RegistrationPolicy is the access registration facts this capability projects
-// onto the public login settings. It is supplied by the policy source injected by
-// assembly; identity never hardcodes a registration or login policy fact.
+// RegistrationPolicy is the access registration facts that govern both
+// self-service registration admission and the public login settings projection.
+// It is supplied by the policy source injected by assembly; identity never
+// hardcodes a registration or login policy fact. RequireVerification implies
+// RequireEmail (a verify_email code is bound to the address); a nil policy
+// source fails closed to both true.
 type RegistrationPolicy struct {
 	RequireEmail        bool
 	RequireVerification bool

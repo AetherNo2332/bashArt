@@ -164,6 +164,46 @@ func TestPublicSettings_DerivesFederatedChoicesFromProviders(t *testing.T) {
 	}
 }
 
+// TestPublicSettings_DefaultsKeepVerificationOff pins the default-off posture:
+// the zero policy (policysettings seed default) projects email/verification as
+// optional, login_methods stays password-only, and after the first account a
+// missing gate reports registration closed.
+func TestPublicSettings_DefaultsKeepVerificationOff(t *testing.T) {
+	ctx := context.Background()
+	module, _ := newSettingsModule(t, nil)
+
+	settings, err := module.PublicSettings(ctx)
+	if err != nil {
+		t.Fatalf("public settings before bootstrap: %v", err)
+	}
+	if !settings.FirstUser || !settings.AllowRegister {
+		t.Fatalf("bootstrap snapshot = %+v, want first_user and allow_register", settings)
+	}
+	if settings.RequireEmailOnRegister || settings.RequireVerificationOnRegister {
+		t.Fatalf("default verification switches on: %+v", settings)
+	}
+	if len(settings.LoginMethods) != 1 || settings.LoginMethods[0] != "password" {
+		t.Fatalf("default login methods = %v, want [password]", settings.LoginMethods)
+	}
+
+	if _, err := module.Register(ctx, "root", "root@example.com", "correct-horse", ""); err != nil {
+		t.Fatalf("seed account: %v", err)
+	}
+	settings, err = module.PublicSettings(ctx)
+	if err != nil {
+		t.Fatalf("public settings after bootstrap: %v", err)
+	}
+	if settings.FirstUser || settings.AllowRegister {
+		t.Fatalf("post-bootstrap default snapshot = %+v, want registration closed", settings)
+	}
+	if settings.RequireEmailOnRegister || settings.RequireVerificationOnRegister {
+		t.Fatalf("post-bootstrap verification switches on: %+v", settings)
+	}
+	if len(settings.LoginMethods) != 1 || settings.LoginMethods[0] != "password" {
+		t.Fatalf("post-bootstrap login methods = %v, want [password]", settings.LoginMethods)
+	}
+}
+
 // staticPolicy is the test policy source returning a fixed registration policy.
 type staticPolicy struct {
 	policy api.RegistrationPolicy

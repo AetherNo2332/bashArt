@@ -267,7 +267,25 @@ func TestSlice1_RegistrationGateIsWiredThroughPolicy(t *testing.T) {
 		t.Fatalf("Policy.Feature(%q) after admin PUT true = (%v, %v), want (true, nil)", switchKey, enabled, err)
 	}
 
-	// 4) Switch open: the verify_email code request goes through the injected
+	// 3b) The registration switch alone is not enough: the verification-code
+	// switch is seeded false (default off), so the anonymous registration code is
+	// still refused fail-closed and no message leaves the process.
+	if enabled, err := g.graph.Policy.Feature(ctx, policysettingsapi.KeyVerificationCodeEnabled); err != nil || enabled {
+		t.Fatalf("seeded verification_code_enabled = (%v, %v), want (false, nil)", enabled, err)
+	}
+	rec = g.postJSON("/identity/codes", map[string]any{
+		"target": "alice@example.com", "channel": "email", "purpose": "verify_email",
+	}, nil)
+	registrationExpectError(t, rec, http.StatusForbidden, "identity.denied")
+	if got := mail.count(); got != 0 {
+		t.Fatalf("verification-code switch off delivered %d message(s)", got)
+	}
+
+	// 3c) Turn on the verification-code switch through the same admin surface.
+	rec = g.putSetting(policysettingsapi.KeyVerificationCodeEnabled, "true", admin)
+	registrationExpectStatus(t, rec, http.StatusOK)
+
+	// 4) Both switches open: the verify_email code request goes through the injected
 	// MailDeps.Sender. The delivered message is the only place the plaintext code is.
 	rec = g.postJSON("/identity/codes", map[string]any{
 		"target": "alice@example.com", "channel": "email", "purpose": "verify_email",
@@ -349,9 +367,13 @@ func TestSlice1_RegistrationGateFailsClosedWhenPolicyIsUnreadable(t *testing.T) 
 		t.Fatalf("unreadable switch delivered %d message(s)", got)
 	}
 
-	// Repair the row: the same code request now proceeds normally.
+	// Repair the registration row and turn on the verification-code switch (seeded
+	// false, revision 1): the same code request now proceeds normally.
 	if _, err := g.graph.Policy.Set(ctx, adminProfile.UserID, switchKey, json.RawMessage(`true`), 2); err != nil {
 		t.Fatalf("repair switch: %v", err)
+	}
+	if _, err := g.graph.Policy.Set(ctx, adminProfile.UserID, policysettingsapi.KeyVerificationCodeEnabled, json.RawMessage(`true`), 1); err != nil {
+		t.Fatalf("enable verification code: %v", err)
 	}
 	rec = g.postJSON("/identity/codes", map[string]any{
 		"target": "carol@example.com", "channel": "email", "purpose": "verify_email",
@@ -373,6 +395,8 @@ func TestSlice1_UnwiredMailTransportKeepsThe503Contract(t *testing.T) {
 	admin, adminProfile := g.registrationBootstrapAdmin()
 
 	rec := g.putSetting(switchKey, "true", admin)
+	registrationExpectStatus(t, rec, http.StatusOK)
+	rec = g.putSetting(policysettingsapi.KeyVerificationCodeEnabled, "true", admin)
 	registrationExpectStatus(t, rec, http.StatusOK)
 
 	rec = g.postJSON("/identity/codes", map[string]any{

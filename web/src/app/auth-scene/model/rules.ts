@@ -13,6 +13,12 @@ export function scenarioForFailure(kind: AuthFailureKind): AuthNoticeScenario {
       return 'inlineRegistration'
     case 'accountLocked':
       return 'accountLocked'
+    case 'accountExists':
+      return 'accountExists'
+    case 'registrationClosed':
+      return 'registrationClosed'
+    case 'registrationInvalid':
+      return 'registrationInvalid'
     case 'rateLimited':
       return 'rateLimited'
     case 'verificationInvalid':
@@ -114,6 +120,9 @@ const NOTICE_TONES: Record<AuthNoticeScenario, AuthNoticeTone> = {
   recoveryEmailDisabled: 'warning',
   invalidCredentials: 'danger',
   accountLocked: 'danger',
+  accountExists: 'warning',
+  registrationClosed: 'warning',
+  registrationInvalid: 'danger',
   rateLimited: 'warning',
   verificationInvalid: 'danger',
   unavailable: 'warning',

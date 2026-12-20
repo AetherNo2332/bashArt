@@ -24,6 +24,7 @@ function makeSettings(overrides: Partial<AuthSettings> = {}): AuthSettings {
     requireEmailOnRegister: false,
     requireVerificationOnRegister: false,
     emailRecoveryEnabled: true,
+    loginMode: 'modal',
     loginMethods: [],
     agreementTitle: 'Terms',
     agreementContent: 'Body',

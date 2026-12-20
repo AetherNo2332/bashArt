@@ -13,6 +13,7 @@ export function defaultUnavailableSettings(): AuthSettings {
     requireEmailOnRegister: false,
     requireVerificationOnRegister: false,
     emailRecoveryEnabled: false,
+    loginMode: 'modal',
     loginMethods: [],
     agreementTitle: '',
     agreementContent: '',
@@ -29,6 +30,8 @@ export function createUnavailableAuthPorts(): AuthPorts {
     startVerification: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
     requestRecovery: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
     resetPassword: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
+    beginOAuth: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
+    completeOAuth: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
     loadSharedCanvas: async () => ({ ok: false, failure: { kind: 'unavailable' } }),
   }
 }

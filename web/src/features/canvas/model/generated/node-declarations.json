@@ -27,7 +27,7 @@
           "path": "content.count",
           "domain": "content",
           "kind": "number",
-          "control": "number",
+          "control": "stepper",
           "defaultValue": "1",
           "readers": [
             "user",
@@ -547,7 +547,7 @@
           "path": "content.count",
           "domain": "content",
           "kind": "number",
-          "control": "number",
+          "control": "stepper",
           "defaultValue": "1",
           "readers": [
             "user",
@@ -580,7 +580,7 @@
           "path": "settings.ratio",
           "domain": "setting",
           "kind": "enum",
-          "control": "select",
+          "control": "ratio",
           "values": [
             "1:1",
             "16:9",
@@ -1050,7 +1050,7 @@
           "path": "content.count",
           "domain": "content",
           "kind": "number",
-          "control": "number",
+          "control": "stepper",
           "defaultValue": "1",
           "readers": [
             "user",
@@ -1083,7 +1083,7 @@
           "path": "settings.ratio",
           "domain": "setting",
           "kind": "enum",
-          "control": "select",
+          "control": "ratio",
           "values": [
             "1:1",
             "16:9",

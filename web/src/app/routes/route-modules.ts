@@ -246,6 +246,10 @@ export const ForgotPasswordPage = preloadableLazy(async () => {
   const { module, ports } = await loadAuthScene()
   return { default: () => createElement(module.ForgotPasswordPage, { ports }) }
 })
+export const OAuthCallbackPage = preloadableLazy(async () => {
+  const { module, ports } = await loadAuthScene()
+  return { default: () => createElement(module.OAuthCallbackPage, { ports }) }
+})
 export const ShareCanvasScene = preloadableLazy(async () => {
   const { module, ports } = await loadAuthScene()
   return {
@@ -275,7 +279,7 @@ account: [SettingsPage],
   affiliate: [ReferralPage],
   admin: [AdminPage],
   agent: [AgentPanelHost],
-  auth: [LoginPage, RegisterPage, ForgotPasswordPage, ShareCanvasScene, AuthDialogHost],
+  auth: [LoginPage, RegisterPage, ForgotPasswordPage, OAuthCallbackPage, ShareCanvasScene, AuthDialogHost],
 }
 
 /**

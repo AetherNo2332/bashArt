@@ -561,6 +561,18 @@ func TestControlCompatibility(t *testing.T) {
 				Control: ControlText, Values: []string{"1:1"}, Readers: user, Writers: all}},
 			want: "不能编辑 kind",
 		},
+		{
+			name: "ratio 不能编辑 string",
+			fs: []Field{{Key: "setup", Path: "settings.setup", Domain: DomainSetting, Kind: KindString,
+				Control: ControlRatio, Readers: user, Writers: all}},
+			want: "不能编辑 kind",
+		},
+		{
+			name: "stepper 不能编辑 string",
+			fs: []Field{{Key: "label", Path: "settings.label", Domain: DomainSetting, Kind: KindString,
+				Control: ControlStepper, Readers: user, Writers: all}},
+			want: "不能编辑 kind",
+		},
 	}
 	for _, c := range cases {
 		if _, err := checkTable("probe", c.fs); err == nil {
@@ -605,9 +617,9 @@ func TestDeclaredControlShapes(t *testing.T) {
 		},
 		"image": {
 			"prompt":          ControlLongText,
-			"count":           ControlNumber,
+			"count":           ControlStepper,
 			"model":           ControlText,
-			"ratio":           ControlSelect,
+			"ratio":           ControlRatio,
 			"size":            ControlText,
 			"seed":            ControlNumber,
 			"outputs":         ControlNone,

@@ -116,7 +116,7 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyLibTV, Kind: kindJSON, Default: p.DefaultLibTV(), Validate: p.ValidateLibTV},
 		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Validate: p.ValidateRuntimePolicy},
 		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{Key: api.KeyRequireVerificationOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
+		{Key: api.KeyVerificationCodeEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode},
 		{Key: api.KeyAgreementTitle, Kind: kindString, Default: json.RawMessage(`""`)},
 		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`)},
@@ -709,7 +709,7 @@ func validateAppearance(raw json.RawMessage) error {
 func (m *Module) RegistrationPolicy(ctx context.Context) (api.RegistrationPolicy, error) {
 	keys := []string{
 		api.KeyRequireEmailOnRegister,
-		api.KeyRequireVerificationOnRegister,
+		api.KeyVerificationCodeEnabled,
 		api.KeyLoginMode,
 		api.KeyAgreementTitle,
 		api.KeyAgreementContent,
@@ -731,7 +731,10 @@ func (m *Module) RegistrationPolicy(ctx context.Context) (api.RegistrationPolicy
 	if err != nil {
 		return api.RegistrationPolicy{}, err
 	}
-	requireVerification, err := snap.Bool(api.KeyRequireVerificationOnRegister)
+	// verification_code_enabled is the one authority for the verification-code
+	// switch; the projected field keeps its established name
+	// RegistrationPolicy.RequireVerification so consumers stay unchanged.
+	requireVerification, err := snap.Bool(api.KeyVerificationCodeEnabled)
 	if err != nil {
 		return api.RegistrationPolicy{}, err
 	}

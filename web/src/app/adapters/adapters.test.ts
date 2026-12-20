@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { createUnavailableAuthPorts } from '@/app/auth-scene'
+import { createUnavailableAuthPorts, type AuthFailureKind } from '@/app/auth-scene'
 import { createUnavailableAccountPorts } from '@/features/account'
 import { createUnavailableAdminPorts } from '@/features/admin'
 import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
-import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, PublicAuthSettings } from '@/capabilities/identity'
+import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { PaymentAdminCapability } from './payment-admin-ports'
 import type { BillingAdminCapability } from './billing-admin-ports'
@@ -20,6 +20,20 @@ function identityError(kind: IdentityError['kind'], status = 400): IdentityError
   return { kind, status, code: `identity.${kind}`, message: kind }
 }
 
+const oauthProfile: IdentityProfile = {
+  user_id: 'u4',
+  username: 'u4',
+  email: 'u4@example.com',
+  email_verified: true,
+  display_name: 'User',
+  role: 'user',
+  status: 'active',
+  avatar_mode: 'none',
+  avatar_preset: '',
+  avatar_version: 0,
+  created_at: '2026-12-18T00:00:00Z',
+}
+
 const publicSettings: PublicAuthSettings = {
   available: true,
   firstUser: false,
@@ -27,6 +41,7 @@ const publicSettings: PublicAuthSettings = {
   requireEmailOnRegister: true,
   requireVerificationOnRegister: false,
   emailRecoveryEnabled: true,
+  loginMode: 'modal',
   loginMethods: ['password', 'email'],
   agreementTitle: '协议标题',
   agreementContent: '协议正文',
@@ -77,6 +92,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw new Error('unused')
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -86,6 +107,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -124,6 +147,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw new Error('unused')
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -133,6 +162,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -173,6 +204,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         return publicSettings
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -182,6 +219,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
     const fallback = createUnavailableAuthPorts()
     const ports = createAuthCapabilityPorts(identity, fallback)
@@ -194,7 +233,7 @@ describe('identity → auth-scene 端口翻译', () => {
       ok: false,
       failure: { kind: 'rateLimited' },
     })
-    expect(await ports.startVerification({ channel: 'sms', account: '13800000000' })).toEqual({
+    expect(await ports.startVerification({ channel: 'sms', account: '13800000000' }, 'login')).toEqual({
       ok: false,
       failure: { kind: 'rateLimited' },
     })
@@ -209,6 +248,7 @@ describe('identity → auth-scene 端口翻译', () => {
       requireEmailOnRegister: true,
       requireVerificationOnRegister: false,
       emailRecoveryEnabled: true,
+      loginMode: 'modal',
       loginMethods: ['password', 'email'],
       agreementTitle: '协议标题',
       agreementContent: '协议正文',
@@ -237,6 +277,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw identityError('unavailable', 503)
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -246,6 +292,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
 
@@ -281,6 +329,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw new Error('unused')
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -290,12 +344,14 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts(), {
       now: () => Date.parse('2026-12-17T00:00:00Z'),
     })
 
-    expect(await ports.startVerification({ channel: 'email', account: 'a@example.com' })).toEqual({
+    expect(await ports.startVerification({ channel: 'email', account: 'a@example.com' }, 'login')).toEqual({
       ok: true,
       retryAfter: 300,
     })
@@ -334,6 +390,12 @@ describe('identity → auth-scene 端口翻译', () => {
       async getPublicSettings() {
         throw new Error('unused')
       },
+      async begin() {
+        throw new Error('unused')
+      },
+      async complete() {
+        throw new Error('unused')
+      },
     } satisfies Pick<
       IdentityAdapter,
       | 'login'
@@ -343,6 +405,8 @@ describe('identity → auth-scene 端口翻译', () => {
       | 'requestCode'
       | 'resetPassword'
       | 'getPublicSettings'
+      | 'begin'
+      | 'complete'
     >
 
     const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
@@ -370,6 +434,185 @@ describe('identity → auth-scene 端口翻译', () => {
       ok: true,
       session: { principalId: 'u3', displayName: 'newbie' },
     })
+  })
+
+  test('注册失败按 action 分类：conflict→accountExists，denied→registrationClosed，invalid→registrationInvalid', async () => {
+    const cases: Array<[IdentityError['kind'], AuthFailureKind, number]> = [
+      ['conflict', 'accountExists', 409],
+      ['denied', 'registrationClosed', 403],
+      ['invalid', 'registrationInvalid', 400],
+    ]
+    for (const [kind, expected, status] of cases) {
+      const identity = {
+        login() {
+          throw new Error('unused')
+        },
+        async register() {
+          throw identityError(kind, status)
+        },
+        loginWithCode() {
+          throw new Error('unused')
+        },
+        getProfile() {
+          throw new Error('unused')
+        },
+        requestCode() {
+          throw new Error('unused')
+        },
+        resetPassword() {
+          throw new Error('unused')
+        },
+        getPublicSettings() {
+          throw new Error('unused')
+        },
+        begin() {
+          throw new Error('unused')
+        },
+        complete() {
+          throw new Error('unused')
+        },
+      } satisfies Pick<
+        IdentityAdapter,
+        'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword' | 'getPublicSettings' | 'begin' | 'complete'
+      >
+      const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
+      const outcome = await ports.register({
+        account: 'a',
+        email: 'a@example.com',
+        password: 'secret123',
+        emailCode: '123456',
+        referralCode: '',
+        agreementAccepted: true,
+      })
+      expect(outcome).toEqual({ ok: false, failure: { kind: expected } })
+    }
+  })
+
+  test('注册发码 purpose=verify_email，登录仍 login', async () => {
+    const calls: unknown[] = []
+    const identity = {
+      login() {
+        throw new Error('unused')
+      },
+      register() {
+        throw new Error('unused')
+      },
+      loginWithCode() {
+        throw new Error('unused')
+      },
+      getProfile() {
+        throw new Error('unused')
+      },
+      async requestCode(req: { target: string; channel: string; purpose: string }) {
+        calls.push(req)
+        return { id: 'c1', target: req.target, channel: req.channel, purpose: req.purpose, expires_at: '2026-12-17T00:05:00Z' }
+      },
+      resetPassword() {
+        throw new Error('unused')
+      },
+      getPublicSettings() {
+        throw new Error('unused')
+      },
+      begin() {
+        throw new Error('unused')
+      },
+      complete() {
+        throw new Error('unused')
+      },
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword' | 'getPublicSettings' | 'begin' | 'complete'
+    >
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts())
+
+    await ports.startVerification({ channel: 'email', account: 'a@example.com' }, 'verify_email')
+    await ports.startVerification({ channel: 'email', account: 'a@example.com' }, 'login')
+
+    expect(calls).toEqual([
+      { target: 'a@example.com', channel: 'email', purpose: 'verify_email', current_password: '' },
+      { target: 'a@example.com', channel: 'email', purpose: 'login', current_password: '' },
+    ])
+  })
+
+  test('OAuth begin 跳转并回传 state/next，complete 凭 code/state 换会话', async () => {
+    const calls: unknown[] = []
+    const redirects: string[] = []
+    const identity = {
+      login() {
+        throw new Error('unused')
+      },
+      register() {
+        throw new Error('unused')
+      },
+      loginWithCode() {
+        throw new Error('unused')
+      },
+      async getProfile() {
+        return oauthProfile
+      },
+      requestCode() {
+        throw new Error('unused')
+      },
+      resetPassword() {
+        throw new Error('unused')
+      },
+      getPublicSettings() {
+        throw new Error('unused')
+      },
+      async begin(req: Parameters<IdentityAdapter['begin']>[0]) {
+        calls.push(req)
+        return { url: 'https://idp.example/auth', state: 'st-1', expires_at: '2026-12-18T00:00:00Z' }
+      },
+      async complete(req: Parameters<IdentityAdapter['complete']>[0]) {
+        calls.push(req)
+        return { user_id: 'u4', session_id: 's4', expires_at: '2026-12-18T00:00:00Z' }
+      },
+    } satisfies Pick<
+      IdentityAdapter,
+      'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword' | 'getPublicSettings' | 'begin' | 'complete'
+    >
+    const ports = createAuthCapabilityPorts(identity, createUnavailableAuthPorts(), {
+      redirect: (url) => redirects.push(url),
+    })
+
+    const begin = await ports.beginOAuth('linuxdo', '/workbench', true)
+    expect(begin).toEqual({ ok: true, result: { url: 'https://idp.example/auth', state: 'st-1', nextPath: '/workbench' } })
+    expect(redirects).toEqual(['https://idp.example/auth'])
+    expect(calls[0]).toEqual({ provider: 'linuxdo', next_path: '/workbench', accepted_terms: true })
+
+    const complete = await ports.completeOAuth('linuxdo', 'code-1', 'st-1')
+    expect(complete).toEqual({ ok: true, session: { principalId: 'u4', displayName: 'User' } })
+    expect(calls[1]).toEqual({ provider: 'linuxdo', code: 'code-1', state: 'st-1' })
+  })
+
+  test('loadSettings 映射 loginMode，缺省 / 非法回落 modal', async () => {
+    const makePorts = (loginMode?: string) =>
+      createAuthCapabilityPorts(
+        {
+          login() { throw new Error('unused') },
+          register() { throw new Error('unused') },
+          loginWithCode() { throw new Error('unused') },
+          getProfile() { throw new Error('unused') },
+          requestCode() { throw new Error('unused') },
+          resetPassword() { throw new Error('unused') },
+          async getPublicSettings() {
+            return { ...publicSettings, loginMode } as PublicAuthSettings
+          },
+          begin() { throw new Error('unused') },
+          complete() { throw new Error('unused') },
+        } satisfies Pick<
+          IdentityAdapter,
+          'login' | 'loginWithCode' | 'register' | 'getProfile' | 'requestCode' | 'resetPassword' | 'getPublicSettings' | 'begin' | 'complete'
+        >,
+        createUnavailableAuthPorts(),
+      )
+
+    const page = await makePorts('page').loadSettings()
+    expect(page.loginMode).toBe('page')
+    const modal = await makePorts(undefined).loadSettings()
+    expect(modal.loginMode).toBe('modal')
+    const illegal = await makePorts('magic').loadSettings()
+    expect(illegal.loginMode).toBe('modal')
   })
 })
 
@@ -1112,6 +1355,84 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     await ports.savePolicySetting('runtime_policy', { policy: '{"resource":{"uploadMB":20}}', revision: 1 })
     expect(calls).toHaveLength(1)
     expect(calls[0]?.value).toEqual({ resource: { uploadMB: 20 } })
+  })
+
+  test('admin access：验证码总开关读写 verification_code_enabled，不再读写旧键', async () => {
+    const values: Record<string, unknown> = {
+      sms_email_registration: true,
+      require_email_on_register: true,
+      verification_code_enabled: true,
+      login_mode: 'page',
+      agreement_title: '',
+      agreement_content: '',
+      linuxdo_enabled: false,
+      linuxdo_oauth: {},
+      email_domain_whitelist: ['example.com'],
+    }
+    const gets: string[] = []
+    const sets: Array<{ scope: string; value: unknown }> = []
+    const policySettings = {
+      async get(scope: string) {
+        gets.push(scope)
+        if (!(scope in values)) return null
+        return {
+          key: scope,
+          value: values[scope],
+          updatedBy: 'admin',
+          createdAt: '',
+          updatedAt: '',
+          revision: 1,
+        }
+      },
+      async set(scope: string, value: unknown) {
+        sets.push({ scope, value })
+        return { key: scope, revision: 2 }
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
+      {
+        async listResources() {
+          throw new Error('unused')
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources() {
+          throw new Error('unused')
+        },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
+          throw new Error('unused')
+        },
+      },
+      affiliateAdmin,
+      mailAdmin,
+      channelAdmin,
+      announcementsAdmin,
+      createUnavailableAdminPorts(),
+    )
+
+    const row = await ports.getPolicySetting('access')
+    expect(row?.useVerificationCode).toBe(true)
+    expect(row?.requireVerification).toBeUndefined()
+    expect(gets).toContain('verification_code_enabled')
+    expect(gets).not.toContain('require_verification_on_register')
+
+    const saved = await ports.savePolicySetting('access', {
+      ...(row ?? {}),
+      registrationEnabled: true,
+      requireEmail: true,
+      useVerificationCode: true,
+    })
+    expect(saved).toEqual({ ok: true, key: 'access', revision: 0 })
+    expect(sets).toContainEqual({ scope: 'verification_code_enabled', value: true })
+    expect(sets.map((call) => call.scope)).not.toContain('require_verification_on_register')
   })
 
   test('listStorageResources / deleteStorageResources 映射为域行与仲裁摘要', async () => {

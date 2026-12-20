@@ -95,7 +95,7 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
   const [
     registration,
     requireEmail,
-    requireVerification,
+    useVerificationCode,
     loginMode,
     agreementTitle,
     agreementContent,
@@ -105,7 +105,7 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
   ] = await Promise.all([
     policySettings.get('sms_email_registration'),
     policySettings.get('require_email_on_register'),
-    policySettings.get('require_verification_on_register'),
+    policySettings.get('verification_code_enabled'),
     policySettings.get('login_mode'),
     policySettings.get('agreement_title'),
     policySettings.get('agreement_content'),
@@ -118,7 +118,7 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
   return {
     registrationEnabled: asBoolean(registration?.value),
     requireEmail: asBoolean(requireEmail?.value),
-    requireVerification: asBoolean(requireVerification?.value),
+    useVerificationCode: asBoolean(useVerificationCode?.value),
     loginMode: asString(loginMode?.value) || 'modal',
     agreementTitle: asString(agreementTitle?.value),
     agreementContent: asString(agreementContent?.value),
@@ -167,7 +167,7 @@ async function saveAccess(policySettings: PolicySettingsAdminPort, draft: AdminR
   try {
     await policySettings.set('sms_email_registration', asBoolean(draft.registrationEnabled))
     await policySettings.set('require_email_on_register', asBoolean(draft.requireEmail))
-    await policySettings.set('require_verification_on_register', asBoolean(draft.requireVerification))
+    await policySettings.set('verification_code_enabled', asBoolean(draft.useVerificationCode))
     await policySettings.set('login_mode', asString(draft.loginMode) || 'modal')
     await policySettings.set('agreement_title', asString(draft.agreementTitle))
     await policySettings.set('agreement_content', asString(draft.agreementContent))

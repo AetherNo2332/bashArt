@@ -11,6 +11,8 @@ export interface AuthDialogState {
   /** 登录成功后回跳路径（可选，由路由/装配层解释）。 */
   next: string | null
   openDialog: (view: AuthView, next?: string | null) => void
+  /** 弹窗已打开时切换视图（登录 / 注册 / 找回密码），不改开合与 next。 */
+  setView: (view: AuthView) => void
   closeDialog: () => void
 }
 
@@ -19,5 +21,6 @@ export const useAuthDialogStore = create<AuthDialogState>((set) => ({
   view: 'login',
   next: null,
   openDialog: (view, next = null) => set({ open: true, view, next }),
+  setView: (view) => set({ view }),
   closeDialog: () => set({ open: false }),
 }))

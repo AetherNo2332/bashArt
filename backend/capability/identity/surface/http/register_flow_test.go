@@ -36,11 +36,19 @@ import (
 
 var emailCodePattern = regexp.MustCompile(`[0-9]{6}`)
 
-// flowPolicy is the zero policy source used by the flow harness.
-type flowPolicy struct{}
+// flowPolicy projects the harness's registration policy. The zero value is the
+// relaxed policysettings default; a test that pins strict admission sets
+// h.policy (or h.policyErr) before building the module.
+type flowPolicy struct{ harness *flowHarness }
 
-func (flowPolicy) RegistrationPolicy(context.Context) (api.RegistrationPolicy, error) {
-	return api.RegistrationPolicy{}, nil
+func (p flowPolicy) RegistrationPolicy(context.Context) (api.RegistrationPolicy, error) {
+	if p.harness != nil && p.harness.policyErr != nil {
+		return api.RegistrationPolicy{}, p.harness.policyErr
+	}
+	if p.harness == nil {
+		return api.RegistrationPolicy{}, nil
+	}
+	return p.harness.policy, nil
 }
 
 // flowAudit records identity events in memory for assertions.
@@ -63,6 +71,8 @@ type flowHarness struct {
 	mail    *captureMail
 
 	gateEnabled bool
+	policy      api.RegistrationPolicy
+	policyErr   error
 	now         time.Time
 	nextIDSeq   int
 	counters    map[string]int64
@@ -111,13 +121,22 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 		remembered: map[string]bool{},
 	}
 	h.mail = &captureMail{harness: h}
+	h.wire(t, provider)
+	return h
+}
+
+// wire builds the module and HTTP surface over the harness's existing store and
+// mail port. It can be called again after changing h.policy so one test can
+// exercise more than one effective policy against the same database.
+func (h *flowHarness) wire(t *testing.T, provider api.Provider) {
+	t.Helper()
 	deps := contracttest.Deps{
-		Directory:  st,
-		Registrar:  st,
-		Sessions:   st,
-		Identities: st,
-		Codes:      st,
-		States:     st,
+		Directory:  h.store,
+		Registrar:  h.store,
+		Sessions:   h.store,
+		Identities: h.store,
+		Codes:      h.store,
+		States:     h.store,
 		KV:         h,
 		Mail:       h.mail,
 		Now:        h.clock,
@@ -132,9 +151,9 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 		Providers: []api.Provider{provider},
 		Scopes:    []string{"run"},
 		GrantKeys: [][]byte{flowGrantKey()},
-		Policy:    flowPolicy{},
+		Policy:    flowPolicy{harness: h},
 		Audit:     &flowAudit{},
-		Admin:     st,
+		Admin:     h.store,
 		RegistrationGate: func(context.Context) (bool, error) {
 			return h.gateEnabled, nil
 		},
@@ -152,7 +171,6 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 		t.Fatalf("new surface: %v", err)
 	}
 	h.handler = handler
-	return h
 }
 
 func (h *flowHarness) clock() time.Time { return h.now }
@@ -364,7 +382,14 @@ func (h *flowHarness) bootstrapAdmin() *http.Cookie {
 func TestRegister_RequiresEmailCodeAndTerms(t *testing.T) {
 	h := newFlowHarness(t)
 	h.gateEnabled = true
-	h.bootstrapAdmin()
+	// Strict admission: the address and the verify_email code are mandatory.
+	h.policy = api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}
+	h.wire(t, flowProvider())
+	// Seed the first administrator through the trusted in-process entry so the
+	// HTTP surface exercises the strict non-bootstrap registration path.
+	if _, err := h.module.Register(context.Background(), "root", "root@example.com", "root-password-1", "Root"); err != nil {
+		t.Fatalf("seed admin: %v", err)
+	}
 
 	// The code is requested through the public surface for the new address.
 	rec := h.post("/identity/codes", map[string]any{
@@ -457,6 +482,11 @@ func TestRegister_RespectsRegistrationSwitch(t *testing.T) {
 	expectErrorCode(t, rec, http.StatusForbidden, "identity.denied")
 
 	h.gateEnabled = true
+	// The registration verify_email code is issued only while the effective policy
+	// requires verification; turn the verification-code switch on to restore the
+	// normal code flow.
+	h.policy = api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}
+	h.wire(t, flowProvider())
 	rec = h.post("/identity/codes", map[string]any{
 		"target": "alice@example.com", "channel": "email", "purpose": "verify_email",
 	}, nil)
@@ -467,6 +497,29 @@ func TestRegister_RespectsRegistrationSwitch(t *testing.T) {
 		"email_code": code, "accepted_terms": true,
 	}, nil)
 	expectStatus(t, rec, http.StatusCreated)
+}
+
+// TestRequestCode_RegistrationCodeDisabledByPolicy pins the HTTP answer when
+// the verification-code switch is off (the default): even with self-registration
+// open, the anonymous registration code is refused fail-closed and nothing is
+// mailed, while password reset remains available.
+func TestRequestCode_RegistrationCodeDisabledByPolicy(t *testing.T) {
+	h := newFlowHarness(t)
+	h.gateEnabled = true
+	h.bootstrapAdmin()
+
+	rec := h.post("/identity/codes", map[string]any{
+		"target": "alice@example.com", "channel": "email", "purpose": "verify_email",
+	}, nil)
+	expectErrorCode(t, rec, http.StatusForbidden, "identity.denied")
+	if h.mail.count() != 0 {
+		t.Fatalf("disabled verification code delivered %d messages", h.mail.count())
+	}
+
+	rec = h.post("/identity/codes", map[string]any{
+		"target": "ghost@example.com", "channel": "email", "purpose": "reset_password",
+	}, nil)
+	expectStatus(t, rec, http.StatusAccepted)
 }
 
 // TestChangeEmail_HTTPRequiresReauthAndBoundCode walks the wire contract of the
@@ -746,10 +799,64 @@ func TestLoginWithCode_ThroughTheMailTransport(t *testing.T) {
 // verification flow answers 503 identity.unavailable instead of pretending a
 // code was sent. The registration switch and code requirements behind that
 // decision are otherwise satisfied.
+// TestRegister_HTTPRelaxedPolicy exercises the effective policy matrix through
+// the real module + SQLite store + HTTP surface: the relaxed default (both
+// flags false) admits password-only registrations, two accounts with empty
+// emails coexist under the partial unique index, the public settings snapshot
+// projects the same effective flags, and switching to strict admission makes
+// the address and verify_email code mandatory for the next account.
+func TestRegister_HTTPRelaxedPolicy(t *testing.T) {
+	h := newFlowHarness(t)
+	h.gateEnabled = true
+
+	rec := h.get("/identity/settings", nil)
+	expectStatus(t, rec, http.StatusOK)
+	body := decodeBody(t, rec)
+	if body["first_user"] != true || body["allow_register"] != true ||
+		body["require_email_on_register"] != false || body["require_verification_on_register"] != false {
+		t.Fatalf("first-user settings = %v", body)
+	}
+
+	for _, username := range []string{"root", "alice"} {
+		rec = h.post("/identity/register", map[string]any{
+			"username": username, "password": username + "-password-1", "accepted_terms": true,
+		}, nil)
+		expectStatus(t, rec, http.StatusCreated)
+	}
+
+	rec = h.get("/identity/settings", nil)
+	expectStatus(t, rec, http.StatusOK)
+	body = decodeBody(t, rec)
+	if body["first_user"] != false || body["allow_register"] != true ||
+		body["require_email_on_register"] != false || body["require_verification_on_register"] != false {
+		t.Fatalf("post-bootstrap settings = %v", body)
+	}
+
+	h.policy = api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}
+	h.wire(t, flowProvider())
+	rec = h.post("/identity/register", map[string]any{
+		"username": "bob", "email": "bob@example.com", "password": "bob-password-1", "accepted_terms": true,
+	}, nil)
+	expectErrorCode(t, rec, http.StatusBadRequest, "identity.invalid")
+	rec = h.post("/identity/codes", map[string]any{
+		"target": "bob@example.com", "channel": "email", "purpose": "verify_email",
+	}, nil)
+	expectStatus(t, rec, http.StatusAccepted)
+	code := h.mail.lastCode(t, "bob@example.com", "verify_email")
+	rec = h.post("/identity/register", map[string]any{
+		"username": "bob", "email": "bob@example.com", "password": "bob-password-1",
+		"email_code": code, "accepted_terms": true,
+	}, nil)
+	expectStatus(t, rec, http.StatusCreated)
+}
+
 func TestRequestCode_UnwiredMailTransportIs503(t *testing.T) {
 	h := newFlowHarness(t)
 	h.gateEnabled = true
 	h.bootstrapAdmin()
+	// Registration codes exist only while the verification-code switch is on.
+	h.policy = api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}
+	h.wire(t, flowProvider())
 
 	h.mail.setDeliverErr(errors.New("no mail transport wired"))
 	rec := h.post("/identity/codes", map[string]any{

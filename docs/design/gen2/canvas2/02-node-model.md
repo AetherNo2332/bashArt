@@ -119,7 +119,7 @@ type Field struct {
     Path     string    // 存储路径："geometry.x" / "content.prompt" / "settings.ratio"
     Domain   Domain    // structural / content / setting / runtime
     Kind     Kind      // enum | number | string | bool | json（json 只用于运行域容器字段，如 outputs[]）
-    Control  Control   // 编辑控件：text | longtext | number | select | switch | none
+    Control  Control   // 编辑控件：text | longtext | number | select | ratio | stepper | switch | none
     Values   []string  // 静态枚举：1:1、16:9、9:16
     Default  string    // "" 表示无默认；解析顺序见 08 §3.3
     Required bool      // image/video 的 ratio 必填；audio 不适用
@@ -134,7 +134,7 @@ type Field struct {
 2. **读面与写面分开写。** 运行域字段被 `user` / `agent` 只读展示、只由 `program` 写；结构字段给 `user` 与 `program` 读写。
 3. **结构字段默认不进 agent 面。** `x` / `y` / `width` / `height` / `locked` / `scopeId` 默认 `Readers=[user]`、`Writers=[user, program]`；agent 要编辑它们，就在该字段声明里加上 `agent`——工具 schema 与写校验同批生效，不需要改分派代码，也不需要额外开关。
 4. **运行域用声明表达归属。** `Domain=runtime` 的字段 `Writers` 只能含 `program`，声明加载期校验，出现 `user` / `agent` 即失败。这取代"另写一张运行域 key 黑名单"。
-5. **编辑控件形状也进声明（2026-12-15 追加）。** `Kind` 只回答"值是什么形状"，回答不了"面板该画什么控件"——`content` 与 `title` 都是 `string`，但一个要多行编辑、一个要单行。缺这一层时前端只能靠 `key === 'content'` 这类字面量判断，那就是第二份字段清单。因此 `Control` 与 `Kind` 并列、同属声明：`select↔enum`、`switch↔bool`、`text/longtext ⊆ string`、`number↔number`，`none` 不挑 `Kind`（表示"不由面板编辑"：运行域回写、`scopeId` 归属、`drawing` 笔迹都归画布专用编辑器）。相容性在声明加载期校验，不相容即拒绝启动；前端只按 `control` 分派，不按字段名分派。
+5. **编辑控件形状也进声明（2026-12-15 追加）。** `Kind` 只回答"值是什么形状"，回答不了"面板该画什么控件"——`content` 与 `title` 都是 `string`，但一个要多行编辑、一个要单行。缺这一层时前端只能靠 `key === 'content'` 这类字面量判断，那就是第二份字段清单。因此 `Control` 与 `Kind` 并列、同属声明：`select/ratio ↔ enum`、`switch ↔ bool`、`text/longtext ⊆ string`、`number/stepper ↔ number`，`none` 不挑 `Kind`（表示"不由面板编辑"：运行域回写、`scopeId` 归属、`drawing` 笔迹都归画布专用编辑器）。其中 `ratio` 是比例图标网格选择器（把 `a:b` 枚举画成等比矩形按钮），`stepper` 是「快捷胶囊 + 自定义步进」整数选择器（生成张数），二者与 `select` / `number` 同源，只是控件形状不同（2026-12-20 追加）。相容性在声明加载期校验，不相容即拒绝启动；前端只按 `control` 分派，不按字段名分派。
 
 字段声明驱动下游，各层不写第二份清单：
 
@@ -192,7 +192,7 @@ model/field-declarations.ts   （适配器：不再含任何 `path:` 字面量�
 | 陈旧检查 | `TestDeclarationArtifactCurrent` 逐字节比对，不一致即红——**改声明不重生成，CI 就红** |
 | 禁手写 | `guard.mjs` 的 `declaration-mirror`：`field-declarations.ts` 必须 import 生成物，且文件内不得出现 `path: '`；`ui/` 与 `model/` 不得出现 `canvas.nodePanel.field.*` 这类 key→文案映射表，也不得出现 `key === '<声明字段名>'` 这类按字段名分派 |
 | 语义校验 | `model/field-declarations.test.ts`：可创建类型都有非空表、容器无 `scopeId`、运行域只归 `program`、结构域不进 agent、enum 有值、`ratio` 必填、每字段 `control` 与 `Kind` 相容 |
-| 控件相容 | 后端声明加载期校验（`TestControlCompatibility`）：`select↔enum`、`switch↔bool`、`text/longtext ⊆ string`、`number↔number`、`none` 不挑 `Kind`；错配即拒启动 |
+| 控件相容 | 后端声明加载期校验（`TestControlCompatibility`）：`select/ratio↔enum`、`switch↔bool`、`text/longtext ⊆ string`、`number/stepper↔number`、`none` 不挑 `Kind`；错配即拒启动 |
 | 标签文案 | 约定 `canvas.field.<key>`，由 `bun run i18n:gen` 对照声明生成并硬校验：声明字段缺标签 key 即红，运行时缺 key 显示裸 key |
 | 未声明类型 | `convert` / `unknown` 显式空表：不猜字段，扁平 key 全进 `undeclared` 供观测 |
 

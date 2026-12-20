@@ -434,18 +434,18 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		t.Fatalf("inserted = %d, want 16", inserted)
 	}
 	want := map[string]string{
-		api.KeyAutoRefundEnabled:              `false`,
-		api.KeyEmailDomainWhitelist:            `[]`,
-		api.KeyAllowUserS3:                    `false`,
-		api.KeySMSEmailRegistration:            `false`,
-		api.KeyWorkbenchEnabled:               `false`,
-		api.KeyRequireEmailOnRegister:         `false`,
-		api.KeyRequireVerificationOnRegister:   `false`,
-		api.KeyLoginMode:                       `"modal"`,
-		api.KeyAgreementTitle:                   `""`,
-		api.KeyAgreementContent:                 `""`,
-		api.KeyLinuxDOEnabled:                  `false`,
-		api.KeyWelcomeEnabled:                  `false`,
+		api.KeyAutoRefundEnabled:       `false`,
+		api.KeyEmailDomainWhitelist:    `[]`,
+		api.KeyAllowUserS3:             `false`,
+		api.KeySMSEmailRegistration:    `false`,
+		api.KeyWorkbenchEnabled:        `false`,
+		api.KeyRequireEmailOnRegister:  `false`,
+		api.KeyVerificationCodeEnabled: `false`,
+		api.KeyLoginMode:               `"modal"`,
+		api.KeyAgreementTitle:          `""`,
+		api.KeyAgreementContent:        `""`,
+		api.KeyLinuxDOEnabled:          `false`,
+		api.KeyWelcomeEnabled:          `false`,
 	}
 	if got := f.countRows(t); got != 16 {
 		t.Fatalf("rows = %d, want 16", got)

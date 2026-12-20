@@ -32,6 +32,8 @@ export interface AuthSettings {
   requireVerificationOnRegister: boolean
   /** 找回密码是否走邮箱渠道。 */
   emailRecoveryEnabled: boolean
+  /** 认证呈现模式：独立页 / 登录弹窗；缺省或非法回落 `modal`。 */
+  loginMode: 'modal' | 'page'
   /** 后台配置的登录方式（验证码优先）；password 恒可用。 */
   loginMethods: readonly LoginMethod[]
   agreementTitle: string
@@ -46,6 +48,9 @@ export type AuthFailureKind =
   | 'invalidCredentials'
   | 'accountNotRegistered'
   | 'accountLocked'
+  | 'accountExists'
+  | 'registrationClosed'
+  | 'registrationInvalid'
   | 'rateLimited'
   | 'verificationInvalid'
   | 'emailInvalid'
@@ -77,6 +82,9 @@ export type AuthNoticeScenario =
   | 'recoveryEmailDisabled'
   | 'invalidCredentials'
   | 'accountLocked'
+  | 'accountExists'
+  | 'registrationClosed'
+  | 'registrationInvalid'
   | 'rateLimited'
   | 'verificationInvalid'
   | 'unavailable'

@@ -162,7 +162,8 @@ type Deps struct {
 	PromoterBinder PromoterBinder
 
 	// Policy is the registration/login policy source. Required: a missing policy
-	// source fails closed at construction instead of projecting a hardcoded one.
+	// source fails closed at construction instead of admitting a registration or
+	// projecting a hardcoded policy.
 	Policy PolicySource
 
 	// Audit records administrator actions and identity events. Required: an admin

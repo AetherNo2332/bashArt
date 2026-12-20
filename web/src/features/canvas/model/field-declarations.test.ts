@@ -136,12 +136,14 @@ describe('生成物 ↔ 适配器（B3 收敛）', () => {
   })
 
   test('⑦ 每条字段都声明了 control，且 control 与 kind 相容（v2 生成物）', () => {
-    const allowed = new Set(['text', 'longtext', 'number', 'select', 'switch', 'none'])
+    const allowed = new Set(['text', 'longtext', 'number', 'select', 'ratio', 'stepper', 'switch', 'none'])
     const compatible: Record<string, readonly string[]> = {
       text: ['string'],
       longtext: ['string'],
       number: ['number'],
       select: ['enum'],
+      ratio: ['enum'],
+      stepper: ['number'],
       switch: ['bool'],
     }
     for (const entry of GENERATED_TYPES) {
@@ -153,11 +155,12 @@ describe('生成物 ↔ 适配器（B3 收敛）', () => {
         }
       }
     }
-    // 关键取值口径：正文/提示词多行、标题单行、比例下拉、锁定开关、运行域与归属不可编辑。
+    // 关键取值口径：正文/提示词多行、标题单行、比例图标网格、张数胶囊步进、锁定开关、运行域与归属不可编辑。
     expect(findDeclaration('text', 'content')?.control).toBe('longtext')
     expect(findDeclaration('image', 'prompt')?.control).toBe('longtext')
     expect(findDeclaration('frame', 'title')?.control).toBe('text')
-    expect(findDeclaration('image', 'ratio')?.control).toBe('select')
+    expect(findDeclaration('image', 'ratio')?.control).toBe('ratio')
+    expect(findDeclaration('image', 'count')?.control).toBe('stepper')
     expect(findDeclaration('text', 'locked')?.control).toBe('switch')
     expect(findDeclaration('draw', 'drawing')?.control).toBe('none')
     expect(findDeclaration('image', 'outputs')?.control).toBe('none')

@@ -80,6 +80,7 @@ const messages = {
   'auth.validation.codeInvalid': '验证码须为 6 位数字。',
   'auth.validation.emailInvalid': '邮箱格式不正确。',
   'auth.validation.passwordMismatch': '两次输入的密码不一致。',
+  'auth.validation.accountRequired': '请输入账号。',
 
   'auth.notice.firstUserTitle': '创建首个账号',
   'auth.notice.firstUserBody': '当前系统还没有账号，注册后将成为首个用户。',
@@ -95,6 +96,17 @@ const messages = {
   'auth.notice.rateLimitedBody': '操作过于频繁，请稍后再试。',
   'auth.notice.verificationInvalidBody': '验证码无效或已过期。',
   'auth.notice.unavailableBody': '登录服务暂未接入，请稍后再试。',
+  'auth.notice.accountExistsTitle': '账号已注册',
+  'auth.notice.accountExistsBody': '该账号已存在，请直接登录或更换账号。',
+  'auth.notice.registrationClosedTitle': '注册未开放',
+  'auth.notice.registrationClosedBody': '当前环境暂未开放自助注册。',
+  'auth.notice.registrationInvalidTitle': '注册信息有误',
+  'auth.notice.registrationInvalidBody': '请检查账号、密码与邮箱格式后重试。',
+
+  'auth.oauth.loading': '正在完成第三方登录…',
+  'auth.oauth.callbackInvalidTitle': '登录链接无效或已过期',
+  'auth.oauth.callbackInvalidBody': '本次第三方登录请求无法完成，请重新发起登录。',
+  'auth.oauth.backToLogin': '返回登录',
 
   'auth.share.badge': '只读分享',
   'auth.share.loginEntry': '登录',

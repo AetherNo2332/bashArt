@@ -50,6 +50,7 @@ describe('路由路径 → 域解析', () => {
     expect(resolveRouteFeature('/settings')).toBe('account')
     expect(resolveRouteFeature('/admin/channels')).toBe('admin')
     expect(resolveRouteFeature('/login')).toBe('auth')
+    expect(resolveRouteFeature('/auth/callback')).toBe('auth')
     expect(resolveRouteFeature('/share/canvas/token-1')).toBe('auth')
   })
 

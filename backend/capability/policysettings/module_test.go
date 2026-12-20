@@ -874,18 +874,18 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		t.Fatalf("inserted = %d, want 16", inserted)
 	}
 	for key, want := range map[string]string{
-		api.KeyAutoRefundEnabled:             `false`,
-		api.KeyEmailDomainWhitelist:          `[]`,
-		api.KeyAllowUserS3:                   `false`,
-		api.KeySMSEmailRegistration:          `false`,
-		api.KeyWorkbenchEnabled:              `false`,
-		api.KeyRequireEmailOnRegister:        `false`,
-		api.KeyRequireVerificationOnRegister: `false`,
-		api.KeyLoginMode:                     `"modal"`,
-		api.KeyAgreementTitle:                `""`,
-		api.KeyAgreementContent:              `""`,
-		api.KeyLinuxDOEnabled:                `false`,
-		api.KeyWelcomeEnabled:                `false`,
+		api.KeyAutoRefundEnabled:       `false`,
+		api.KeyEmailDomainWhitelist:    `[]`,
+		api.KeyAllowUserS3:             `false`,
+		api.KeySMSEmailRegistration:    `false`,
+		api.KeyWorkbenchEnabled:        `false`,
+		api.KeyRequireEmailOnRegister:  `false`,
+		api.KeyVerificationCodeEnabled: `false`,
+		api.KeyLoginMode:               `"modal"`,
+		api.KeyAgreementTitle:          `""`,
+		api.KeyAgreementContent:        `""`,
+		api.KeyLinuxDOEnabled:          `false`,
+		api.KeyWelcomeEnabled:          `false`,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {
@@ -939,5 +939,38 @@ func TestSeedDefaults_IsIdempotentAndDoesNotOverwrite(t *testing.T) {
 	got, _ := memory.Row(api.KeyAutoRefundEnabled)
 	if string(got.Value) != `true` || got.Revision != 2 || got.UpdatedBy != "admin-1" {
 		t.Fatalf("seed overwrote the admin value: %+v", got)
+	}
+}
+
+func TestRegistrationPolicy_VerificationCodeSwitchDefaultsOff(t *testing.T) {
+	module, _ := newModule(t)
+	ctx := context.Background()
+	if _, err := module.SeedDefaults(ctx); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	policy, err := module.RegistrationPolicy(ctx)
+	if err != nil {
+		t.Fatalf("registration policy: %v", err)
+	}
+	if policy.RequireVerification {
+		t.Fatal("verification_code_enabled default projected RequireVerification=true, want false")
+	}
+	if policy.RequireEmail {
+		t.Fatal("require_email_on_register default projected RequireEmail=true, want false")
+	}
+	if _, err := module.Set(ctx, "admin-1", api.KeyVerificationCodeEnabled, json.RawMessage(`true`), 1); err != nil {
+		t.Fatalf("enable verification code: %v", err)
+	}
+	policy, err = module.RegistrationPolicy(ctx)
+	if err != nil {
+		t.Fatalf("registration policy after enable: %v", err)
+	}
+	if !policy.RequireVerification {
+		t.Fatal("verification_code_enabled=true did not project RequireVerification=true")
+	}
+	// The superseded key is gone from the catalog: a stale write must fail
+	// instead of silently persisting a second switch that decides nothing.
+	if _, err := module.Set(ctx, "admin-1", "require_verification_on_register", json.RawMessage(`true`), 0); !errors.Is(err, api.ErrUnknownKey) {
+		t.Fatalf("legacy key write err = %v, want ErrUnknownKey", err)
 	}
 }

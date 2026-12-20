@@ -40,7 +40,19 @@ export interface VerificationTarget {
   account: string
 }
 
+/** 验证码用途：登录 `login`；注册邮箱验证 `verify_email`（不得用 login 用途发注册码）。 */
+export type VerificationPurpose = 'login' | 'verify_email'
+
 export type VerificationOutcome = { ok: true; retryAfter: number } | { ok: false; failure: AuthFailure }
+
+/** 第三方登录发起回执：跳转 URL、一次性 state 与登录成功后的回跳路径。 */
+export interface OAuthBeginResult {
+  url: string
+  state: string
+  nextPath: string
+}
+
+export type OAuthBeginOutcome = { ok: true; result: OAuthBeginResult } | { ok: false; failure: AuthFailure }
 
 export interface ResetPasswordInput {
   email: string
@@ -65,12 +77,16 @@ export interface AuthPorts {
   login(input: LoginInput): Promise<LoginOutcome>
   /** 注册（经 `/identity/register`；携带的推广码由后端 best-effort 绑定）。 */
   register(input: RegisterInput): Promise<LoginOutcome>
-  /** 下发验证码（短信 / 邮箱 / 双通道目标）。 */
-  startVerification(target: VerificationTarget): Promise<VerificationOutcome>
+  /** 下发验证码（短信 / 邮箱 / 双通道目标）；purpose 区分登录码与注册邮箱验证码。 */
+  startVerification(target: VerificationTarget, purpose: VerificationPurpose): Promise<VerificationOutcome>
   /** 找回密码：向邮箱发送验证码。 */
   requestRecovery(email: string): Promise<VerificationOutcome>
   /** 找回密码：校验验证码并重置密码。 */
   resetPassword(input: ResetPasswordInput): Promise<ResetPasswordOutcome>
+  /** 第三方登录：发起联邦流程，返回跳转 URL 与一次性 state（pending 由装配层落会话存储）。 */
+  beginOAuth(provider: string, nextPath: string, acceptedTerms: boolean): Promise<OAuthBeginOutcome>
+  /** 第三方登录：凭回调 code 与 state 完成会话。 */
+  completeOAuth(provider: string, code: string, state: string): Promise<LoginOutcome>
   /** 公开分享页：按 token 读取只读画布摘要。 */
   loadSharedCanvas(token: string): Promise<SharedCanvasOutcome>
 }

@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import { createElement, type ReactElement } from 'react'
 import { IDENTITY_PROFILE_QUERY_KEY } from '../../providers/identity-session'
-import type { AuthSession } from '../model/types'
+import type { AuthSession, AuthView } from '../model/types'
 
 /**
  * 页面级「成功之后」闭环：AuthPanel 用桩替换，点一下即触发 onSuccess，
@@ -23,13 +23,17 @@ type SuccessFn = (session?: AuthSession) => void
 
 const fakeSession: AuthSession = { principalId: 'u-1', displayName: 'Tester' }
 
+let capturedNavigate: ((view: AuthView) => void) | undefined
+
 mock.module('./auth-panel', () => ({
-  AuthPanel: ({ onSuccess }: { onSuccess?: SuccessFn }) =>
-    createElement(
+  AuthPanel: ({ onSuccess, onNavigate }: { onSuccess?: SuccessFn; onNavigate?: (view: AuthView) => void }) => {
+    capturedNavigate = onNavigate
+    return createElement(
       'button',
       { 'data-success': 'true', onClick: () => onSuccess?.(fakeSession) },
       'SUCCESS',
-    ),
+    )
+  },
 }))
 
 interface MountOptions {
@@ -87,10 +91,12 @@ async function mountScene({ entry, externalOnSuccess }: MountOptions) {
     },
     isInvalidated: () =>
       client.getQueryCache().find({ queryKey: IDENTITY_PROFILE_QUERY_KEY })?.state.isInvalidated === true,
+    navigateTo: (view: AuthView) => capturedNavigate?.(view),
     cleanup: async () => {
       await act(async () => root.unmount())
       host.remove()
       client.clear()
+      capturedNavigate = undefined
     },
   }
 }
@@ -126,6 +132,21 @@ describe('AuthScene 登录成功闭环', () => {
       await h.clickSuccess()
       expect(h.location().pathname).toBe('/')
       expect(h.isInvalidated()).toBe(true)
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('默认导航在视图间切换并保留 next 参数', async () => {
+    const h = await mountScene({ entry: '/login?next=' + encodeURIComponent('/workspace') })
+    try {
+      h.navigateTo('register')
+      expect(h.location().pathname).toBe('/register')
+      expect(h.location().search).toBe('?next=' + encodeURIComponent('/workspace'))
+
+      h.navigateTo('recovery')
+      expect(h.location().pathname).toBe('/forgot-password')
+      expect(h.location().search).toBe('?next=' + encodeURIComponent('/workspace'))
     } finally {
       await h.cleanup()
     }

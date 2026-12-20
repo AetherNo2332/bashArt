@@ -7,6 +7,7 @@ import { createUnavailableAuthPorts } from '../api/unavailable'
 import type { AuthPorts } from '../api/ports'
 import { useAuthDialogStore } from '../hooks/use-auth-dialog'
 import { useAuthSettings } from '../hooks/use-auth-settings'
+import type { AuthView } from '../model/types'
 import { AuthPanel } from './auth-panel'
 import { BrandStage } from './brand-stage'
 import { SettingsNotices } from './settings-notices'
@@ -24,18 +25,20 @@ export function AuthDialogHost({ ports }: AuthDialogHostProps) {
   const t = useT()
   const [fallbackPorts] = useState(createUnavailableAuthPorts)
   const resolvedPorts = ports ?? fallbackPorts
-  const { open, view, next, closeDialog } = useAuthDialogStore()
+  const { open, view, next, closeDialog, setView } = useAuthDialogStore()
   const { status, settings, error, reload } = useAuthSettings(resolvedPorts)
   const refreshIdentitySession = useRefreshIdentitySession()
 
   // next 是 RequireAuth 写入的当前业务页路径。弹窗覆盖在原页之上，成功后用户原地恢复：
   // profile 失效重取会让 RequireAuth 自动放行，无需（也无法，Router 之外）navigate。
-  // 这里显式 void 表示「已读但刻意不跳转」，不是漏消费。
-  void next
+  const nextPath = next ?? '/'
   const onSuccess = useCallback(() => {
     closeDialog()
     void refreshIdentitySession()
   }, [closeDialog, refreshIdentitySession])
+
+  // 弹窗内切换登录 / 注册 / 找回密码：只改视图，不改开合与 next。
+  const onNavigate = useCallback((nextView: AuthView) => setView(nextView), [setView])
 
   return (
     <Dialog.Root open={open} onOpenChange={(next) => (!next ? closeDialog() : undefined)}>
@@ -59,8 +62,9 @@ export function AuthDialogHost({ ports }: AuthDialogHostProps) {
                 view={view}
                 ports={resolvedPorts}
                 settings={settings}
+                nextPath={nextPath}
                 onSuccess={onSuccess}
-                onClose={closeDialog}
+                onNavigate={onNavigate}
               />
             </div>
           </div>

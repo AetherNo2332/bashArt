@@ -29,6 +29,7 @@ import type {
   IdentityProfile,
   IdentitySession,
   LoginMethod,
+  LoginMode,
   LoginRequest,
   LoginWithCodeRequest,
   OAuthBeginRequest,
@@ -72,10 +73,18 @@ function isLoginMethod(value: unknown): value is LoginMethod {
   return typeof value === 'string' && LOGIN_METHOD_WHITELIST.includes(value)
 }
 
+/** 登录入口形态白名单：仅 `modal` / `page`；缺失或非法值回落默认 `modal`。 */
+const LOGIN_MODE_WHITELIST: readonly string[] = ['modal', 'page']
+
+function isLoginMode(value: unknown): value is LoginMode {
+  return typeof value === 'string' && LOGIN_MODE_WHITELIST.includes(value)
+}
+
 /** wire → 能力包 DTO：snake_case 逐字段翻译；列表做白名单过滤与缺省兜底。 */
 function translatePublicSettings(wire: PublicAuthSettingsWire): PublicAuthSettings {
   const methods = (Array.isArray(wire.login_methods) ? wire.login_methods : []).filter(isLoginMethod)
   const loginMethods: LoginMethod[] = methods.length > 0 ? methods : ['password']
+  const loginMode: LoginMode = isLoginMode(wire.login_mode) ? wire.login_mode : 'modal'
   const oidcProviders: OidcProvider[] = (Array.isArray(wire.oidc_providers) ? wire.oidc_providers : []).map(
     (provider) => ({ id: provider.id, label: provider.label }),
   )
@@ -87,6 +96,7 @@ function translatePublicSettings(wire: PublicAuthSettingsWire): PublicAuthSettin
     requireVerificationOnRegister: wire.require_verification_on_register,
     emailRecoveryEnabled: wire.email_recovery_enabled,
     loginMethods,
+    loginMode,
     agreementTitle: wire.agreement_title,
     agreementContent: wire.agreement_content,
     oidcProviders,
