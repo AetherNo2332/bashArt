@@ -46,3 +46,13 @@ export function showsProgress(task: TaskItem): boolean {
 export function mediaCount(task: TaskItem): number {
   return task.media.length
 }
+
+/** 模型展示名：目录名称优先，缺失时回退真实冻结键 / logical model id / 空串。 */
+export function modelDisplayName(task: Pick<TaskItem, 'modelName' | 'modelKey' | 'modelId'>): string {
+  return task.modelName.trim() || task.modelKey.trim() || task.modelId.trim()
+}
+
+/** 画布展示名：目录标题优先，缺失时回退真实画布 id / 空串。 */
+export function canvasDisplayName(task: Pick<TaskItem, 'canvasName' | 'canvasId'>): string {
+  return task.canvasName.trim() || task.canvasId.trim()
+}

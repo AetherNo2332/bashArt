@@ -1,4 +1,3 @@
-import type { MessageKey } from '@/i18n/index'
 import { useT } from '@/i18n/react'
 import { Input } from '@/shared/ui/input'
 import { Segmented, type SegmentedOption } from '@/shared/ui/segmented'
@@ -11,11 +10,10 @@ import type {
   TaskStatusFilter,
   TaskViewMode,
 } from '../model/types'
-import { TASK_KINDS } from '../model/types'
+import { TASK_KINDS, TASK_STATUS_FILTERS } from '../model/types'
 import { TASK_LABEL_KEYS } from './task-labels'
 
 export interface ToolbarProps {
-  counts: Record<TaskStatusFilter, number>
   status: TaskStatusFilter
   onStatusChange: (value: TaskStatusFilter) => void
   groupByCanvas: boolean
@@ -35,11 +33,14 @@ export interface ToolbarProps {
   available: boolean
 }
 
-/** 工具条：状态筛选（计数）+ 分组开关 + 列表/网格切换 + 搜索与画布/类型/模型筛选。 */
+/**
+ * 工具条：状态筛选（服务端精确状态；active 由两次查询合并）+
+ * 分组开关 + 列表/网格切换 + 搜索与画布/类型/模型筛选。
+ * 关键词与 active 的后端降级说明在页面按当前筛选显式展示，不由工具条隐去。
+ */
 export function Toolbar(props: ToolbarProps) {
   const t = useT()
   const {
-    counts,
     status,
     onStatusChange,
     groupByCanvas,
@@ -59,37 +60,9 @@ export function Toolbar(props: ToolbarProps) {
     available,
   } = props
 
-  const statusLabelKey: Record<TaskStatusFilter, MessageKey> = {
-    all: 'tasks.status.all',
-    active: 'tasks.status.active',
-    succeeded: 'tasks.status.succeeded',
-    failed: 'tasks.status.failed',
-  }
-  const statusOptions: SegmentedOption<TaskStatusFilter>[] = (
-    [
-      ['all', counts.all],
-      ['active', counts.active],
-      ['succeeded', counts.succeeded],
-      ['failed', counts.failed],
-    ] as const
-  ).map(([value, count]) => ({
+  const statusOptions: SegmentedOption<TaskStatusFilter>[] = TASK_STATUS_FILTERS.map((value) => ({
     value,
-    label: (
-      <span className="inline-flex items-center gap-1">
-        <span>{t(statusLabelKey[value])}</span>
-        <span
-          className={
-            value === 'failed' && count > 0
-              ? 'text-danger'
-              : value === 'active' && count > 0
-                ? 'text-info'
-                : undefined
-          }
-        >
-          {count}
-        </span>
-      </span>
-    ),
+    label: t(TASK_LABEL_KEYS.statusFilter[value]),
   }))
 
   const viewOptions: SegmentedOption<TaskViewMode>[] = [
