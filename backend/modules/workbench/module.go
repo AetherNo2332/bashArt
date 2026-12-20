@@ -223,6 +223,16 @@ func (m *Module) ListTools(ctx context.Context, includeDisabled bool) ([]api.Too
 	return m.catalog.List(ctx, includeDisabled)
 }
 
+// ListAdminTools returns every tool, including disabled entries, after the
+// injected administrator gate allows the caller. The public read axis keeps
+// using ListTools(false); both share the same catalog/store listing.
+func (m *Module) ListAdminTools(ctx context.Context, principal api.Principal) ([]api.Tool, error) {
+	if err := m.governance.RequireAdmin(ctx, principal); err != nil {
+		return nil, err
+	}
+	return m.ListTools(ctx, true)
+}
+
 // ListPresets returns presets for a tool (or all when toolID is empty).
 func (m *Module) ListPresets(ctx context.Context, toolID string, includeDisabled bool) ([]api.Preset, error) {
 	return m.store.ListPresets(ctx, strings.TrimSpace(toolID), includeDisabled)

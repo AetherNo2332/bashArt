@@ -14,6 +14,9 @@ import (
 type Service interface {
 	Submit(ctx context.Context, principal Principal, request TaskRequest) (Result, error)
 	ListTools(ctx context.Context, includeDisabled bool) ([]Tool, error)
+	// ListAdminTools returns the complete catalog including disabled tools after
+	// the administrator gate allows the caller.
+	ListAdminTools(ctx context.Context, principal Principal) ([]Tool, error)
 	ListPresets(ctx context.Context, toolID string, includeDisabled bool) ([]Preset, error)
 	SaveTool(ctx context.Context, principal Principal, tool Tool) (Tool, error)
 	DeleteTool(ctx context.Context, principal Principal, id string) error
