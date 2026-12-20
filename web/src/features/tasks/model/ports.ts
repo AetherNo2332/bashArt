@@ -6,50 +6,152 @@ import type {
   TaskFilters,
   TaskItem,
   TaskLogEntry,
+  TaskStatus,
 } from './types'
 
 /**
- * tasks 域端口（纯类型声明）。IO（fetch / EventSource / localStorage / localforage /
- * crypto.randomUUID）一律经此注入，业务组件不直接访问 services（守卫 G4）。
+ * tasks 域端口（纯类型声明）。IO（fetch / 剪贴板 / 存储 / 随机数）一律经此注入。
  *
- * 后端合同未对齐的能力，端口返回 null / 空数组 / 不可用结果，页面据此渲染外壳、
- * 筛选骨架与空态；不造本地假成功提交链路。真实 wire 适配由 `app/` 装配层注入。
+ * 后端 task 能力包真实存在的能力轴逐一声明端口；没有后端端点的轴保留在端口上
+ * 但由 `TaskAxisAvailability` 显式标 false，页面据此禁用并说明缺口，不伪造成功：
+ * - 真实轴：列表读（分页 / 精确筛选）、详情快照读、取消写、重试授权门禁、
+ *   模型目录读（`/api/models`）、画布目录读（`/api/canvases`）；
+ * - 后端缺口：运行日志读、恢复媒体、查询上游、导出诊断、媒体云同步；
+ * - `TaskFilters.keyword` 后端不支持：只对当前已加载页做本地过滤（显式降级）；
+ * - `TaskFilters.status = 'active'` 后端不支持单值查询：适配器分别查询 queued /
+ *   running 后合并当页（显式降级，总数 = 两查询 total 之和）。
  */
 
-/** 任务目录读：列表 / 详情 / 日志。对应后端 task 能力包（B-04）的前端端口。 */
+export type TaskUnavailableReason = 'unauthenticated' | 'unwired'
+
+/** 按能力轴的可用性：整域单一布尔不得决定全部动作的启停。 */
+export interface TaskAxisAvailability {
+  list: boolean
+  detail: boolean
+  cancel: boolean
+  /** 重试授权门禁（不是重排队动作）。 */
+  retryGate: boolean
+  logs: boolean
+  recoverMedia: boolean
+  queryProvider: boolean
+  exportDiagnostics: boolean
+  sync: boolean
+  models: boolean
+  canvases: boolean
+}
+
+export interface TaskPageRequest {
+  page: number
+  pageSize: number
+}
+
+export interface TaskListPage {
+  items: TaskItem[]
+  /** 服务端匹配总数（未应用仅本页的关键词过滤）。 */
+  total: number
+  page: number
+  pageSize: number
+  /** 是否还有下一页；`active` 合并两查询时任一查询仍有下一页即为 true。 */
+  hasNext: boolean
+}
+
+export interface TaskCancelRequest {
+  reason?: string
+}
+
+/** 已授权取消的回执投影；`cancelRequested && status === 'running'` 只代表请求已被受理。 */
+export interface TaskCancelResult {
+  taskId: string
+  status: TaskStatus
+  replayed: boolean
+  cancelRequested: boolean
+  providerCancelStatus: string | null
+}
+
+/**
+ * 重试授权门禁结果：后端只判授权与重试上限，不改变任务状态、不重排队。
+ * UI 不得把它渲染成“已重跑成功”。
+ */
+export interface TaskRetryGateResult {
+  taskId: string
+  orderId: string
+  status: TaskStatus
+  maxChargeMicrocredits: number
+  maxChargeCredits: number
+}
+
+/** 任务目录读：列表 / 详情 / 日志。 */
 export interface TaskCatalogPort {
-  list(filter: TaskFilters, signal?: AbortSignal): Promise<TaskItem[]>
+  list(filters: TaskFilters, page: TaskPageRequest, signal?: AbortSignal): Promise<TaskListPage>
   get(taskId: string, signal?: AbortSignal): Promise<TaskItem>
+  /** 后端无日志端点：当前恒为空数组，页面按 availability.logs 显示缺口说明。 */
   logs(taskId: string, signal?: AbortSignal): Promise<TaskLogEntry[]>
 }
 
-/** 任务写动作：重试 / 取消 / 恢复媒体 / 查询上游 / 导出诊断。 */
+/** 任务写动作：重试授权门禁 / 取消 / 缺口动作（保持诚实拒绝或空结果）。 */
 export interface TaskActionPort {
-  retry(taskId: string, signal?: AbortSignal): Promise<TaskItem>
-  cancel(taskId: string, signal?: AbortSignal): Promise<void>
+  /** 只调用重试授权门禁并返回授权结果；不返回、不伪造已重排队的 TaskItem。 */
+  retry(taskId: string, signal?: AbortSignal): Promise<TaskRetryGateResult>
+  cancel(taskId: string, req?: TaskCancelRequest, signal?: AbortSignal): Promise<TaskCancelResult>
   recoverMedia(taskId: string, signal?: AbortSignal): Promise<TaskItem>
   queryProvider(taskId: string, signal?: AbortSignal): Promise<Record<string, string>>
   exportDiagnostics(taskId: string, signal?: AbortSignal): Promise<{ bundleId: string } | null>
 }
 
-/** 媒体云同步规则（B-04：task 侧同步端点未建，先 disabled 占位）。 */
+/** 媒体云同步规则（后端无同步端点：读返回不可用空态，写拒绝）。 */
 export interface TaskSyncPort {
   getSync(taskId: string, signal?: AbortSignal): Promise<MediaSyncState>
   setSync(taskId: string, mode: MediaSyncMode, signal?: AbortSignal): Promise<MediaSyncState>
 }
 
-/** 模型目录 / 画布目录候选（B-03/B-06：未接入时返回空列表，页面用已读任务兜底）。 */
+/** 模型目录 / 画布目录候选（真实 `/api/models` 与 `/api/canvases`，无会话时不发请求）。 */
 export interface TaskCatalogMetaPort {
   listModels(signal?: AbortSignal): Promise<ModelOption[]>
   listCanvases(signal?: AbortSignal): Promise<CanvasOption[]>
 }
 
-/** 本域完整端口集；`available=false` 时页面渲染外壳 + disabled 占位 + 缺口文案。 */
+/** 本域端口集：`available` 表示任务目录后端轴已接入；逐轴开关见 `availability`。 */
 export interface TasksPorts {
   available: boolean
+  /** `available=false` 时的诚实原因：未登录 / 未接线。 */
+  unavailable: TaskUnavailableReason | null
   accountScope: string
+  availability: TaskAxisAvailability
   catalog: TaskCatalogPort
   actions: TaskActionPort
   sync: TaskSyncPort
   meta: TaskCatalogMetaPort
+}
+
+export function unavailableAxes(): TaskAxisAvailability {
+  return {
+    list: false,
+    detail: false,
+    cancel: false,
+    retryGate: false,
+    logs: false,
+    recoverMedia: false,
+    queryProvider: false,
+    exportDiagnostics: false,
+    sync: false,
+    models: false,
+    canvases: false,
+  }
+}
+
+/** 已接入后端端点、保持诚实降级的轴（日志 / 同步 / 恢复媒体等仍为 false）。 */
+export function wiredTaskAxes(): TaskAxisAvailability {
+  return {
+    list: true,
+    detail: true,
+    cancel: true,
+    retryGate: true,
+    logs: false,
+    recoverMedia: false,
+    queryProvider: false,
+    exportDiagnostics: false,
+    sync: false,
+    models: true,
+    canvases: true,
+  }
 }

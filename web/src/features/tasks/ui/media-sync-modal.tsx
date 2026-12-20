@@ -6,7 +6,7 @@ import { Button } from '@/shared/ui/button'
 import { Tag } from '@/shared/ui/tag'
 import { useTaskSync } from '../hooks/use-task-sync'
 import type { TasksPorts } from '../model/ports'
-import { canSaveSync, syncActions } from '../model/sync-rules'
+import { canSaveSync, syncActions, syncAvailable } from '../model/sync-rules'
 import type { MediaSyncMode } from '../model/types'
 
 const MODE_LABEL_KEY: Record<MediaSyncMode, MessageKey> = {
@@ -23,7 +23,11 @@ export interface MediaSyncModalProps {
   onClose: () => void
 }
 
-/** 媒体云同步弹窗：三级规则开关、本机缓存 / 云端副本状态、补传 / 删除副本入口（B-04 未接入时 disabled）。 */
+/**
+ * 媒体云同步弹窗：三级规则开关、本机缓存 / 云端副本状态、补传 / 删除副本入口。
+ * 后端没有同步端点（`availability.sync=false`）时全部禁用并明确显示“同步能力不可用”，
+ * 不把默认空态渲染成“已有云端副本”或本机成功。
+ */
 export function MediaSyncModal({ ports, taskId, onClose }: MediaSyncModalProps) {
   const t = useT()
   const sync = useTaskSync(ports, taskId)
@@ -31,10 +35,12 @@ export function MediaSyncModal({ ports, taskId, onClose }: MediaSyncModalProps) 
 
   const actions = syncActions(sync.state)
   const canSave = canSaveSync(sync.state, mode)
+  const syncUsable = ports.available && ports.availability.sync
 
   const chooseMode = (next: MediaSyncMode) => {
-    setMode(next)
-    void sync.setMode(next)
+    void sync.setMode(next).then((saved) => {
+      if (saved) setMode(next)
+    })
   }
 
   return (
@@ -51,7 +57,9 @@ export function MediaSyncModal({ ports, taskId, onClose }: MediaSyncModalProps) 
 
           <div className="flex flex-col gap-3 px-4 py-4">
             <div className="flex flex-wrap items-center gap-2">
-              {sync.state.localOnly ? (
+              {!syncAvailable(sync.state) ? (
+                <Tag tone="default">{t('tasks.sync.unavailable')}</Tag>
+              ) : sync.state.localOnly ? (
                 <Tag tone="warning">{t('tasks.sync.localOnly')}</Tag>
               ) : (
                 <Tag tone="success">{t('tasks.sync.cloudCopy')}</Tag>
@@ -69,7 +77,8 @@ export function MediaSyncModal({ ports, taskId, onClose }: MediaSyncModalProps) 
                   <Button
                     variant={mode === option ? 'default' : 'outline'}
                     size="sm"
-                    disabled={!ports.available}
+                    disabled={!syncUsable}
+                    title={t('tasks.sync.gap')}
                     onClick={() => chooseMode(option)}
                   >
                     {mode === option ? t('tasks.common.confirm') : t('tasks.sync.enable')}
@@ -78,7 +87,7 @@ export function MediaSyncModal({ ports, taskId, onClose }: MediaSyncModalProps) 
               ))}
             </ul>
 
-            {!ports.available ? (
+            {!syncUsable ? (
               <p className="text-caption text-muted">{t('tasks.sync.gap')}</p>
             ) : null}
           </div>
