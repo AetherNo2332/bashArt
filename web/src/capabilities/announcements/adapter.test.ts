@@ -216,3 +216,136 @@ describe('capabilities/announcements adapter', () => {
     expect(calls[0]?.init.signal).toBe(controller.signal)
   })
 })
+
+describe('capabilities/announcements public read axis', () => {
+  const feedItem = {
+    id: 'a1',
+    title: '公告一',
+    content: '正文',
+    image_resource_id: '',
+    level: 'info',
+    pinned: true,
+    status: 'active',
+    created_by: 'admin',
+    revision: 1,
+    published_at: '2026-12-18T00:00:00Z',
+    created_at: '2026-12-18T00:00:00Z',
+    updated_at: '2026-12-18T00:00:00Z',
+    read_at: '2026-12-19T00:00:00Z',
+  }
+  const banner = {
+    id: 'b1',
+    title: '横幅',
+    title_runs: [{ text: '横幅', font_size: 16, font_weight: 'normal', font_family: '', color: '' }],
+    notice_type: 'activity',
+    link: 'https://example.com/notice',
+    status: 'active',
+    sort_order: 1,
+    starts_at: null,
+    ends_at: null,
+    created_by: 'admin',
+    revision: 1,
+    created_at: '2026-12-18T00:00:00Z',
+    updated_at: '2026-12-18T00:00:00Z',
+  }
+
+  test('getFeed 读取登录用户 feed（GET /announcements），无 query，wire 原样返回', async () => {
+    const { read_at: _readAt, ...unreadItem } = feedItem
+    const wire = { items: [unreadItem], unread_count: 1 }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, wire))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const got = await adapter.getFeed()
+    expect(got).toEqual({ items: [unreadItem], unread_count: 1 })
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.body).toBeUndefined()
+    expect(calls[0]?.input).toBe('/api/announcements')
+  })
+
+  test('markRead 以真实 body `{ announcement_ids }` POST /announcements/read 并返回回执', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { marked_read: true }))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const got = await adapter.markRead(['a1', 'a2'])
+    expect(got).toEqual({ marked_read: true })
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ announcement_ids: ['a1', 'a2'] }))
+    expect(calls[0]?.input).toBe('/api/announcements/read')
+  })
+
+  test('listActiveBanners 读取公开横幅（GET /banner-announcements），不要求分页 query', async () => {
+    const wire = { items: [banner] }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, wire))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const got = await adapter.listActiveBanners()
+    expect(got).toEqual(wire)
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/api/banner-announcements')
+  })
+
+  test('公开读 401 分类为 unauthenticated，不吞成 unknown', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(401, { code: 'announcements.unauthenticated', message: 'authentication is required' }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.getFeed()).rejects.toMatchObject({
+      kind: 'unauthenticated',
+      status: 401,
+      code: 'announcements.unauthenticated',
+    })
+    await expect(adapter.markRead(['a1'])).rejects.toMatchObject({
+      kind: 'unauthenticated',
+      status: 401,
+      code: 'announcements.unauthenticated',
+    })
+  })
+
+  test('公开读 403 / 405 / 503 / 非法 body 分别分类，保留 status 与 code', async () => {
+    const cases: Array<[number, string, AnnouncementsErrorCode]> = [
+      [403, 'announcements.forbidden', 'forbidden'],
+      [405, 'announcements.method', 'method'],
+      [503, 'announcements.unavailable', 'unavailable'],
+      [400, 'announcements.body', 'invalid'],
+      [404, 'announcements.not_found', 'not_found'],
+    ]
+    for (const [status, code, kind] of cases) {
+      const { fetchImpl } = fakeFetch(() => jsonResponse(status, { code, message: 'm' }))
+      const adapter = makeAdapter(fetchImpl)
+      await expect(adapter.getFeed()).rejects.toMatchObject({
+        kind,
+        status,
+        code,
+      } satisfies Partial<AnnouncementsError>)
+    }
+  })
+
+  test('公开读 AbortSignal 透传到三项请求', async () => {
+    const { fetchImpl, calls } = fakeFetch((input) =>
+      input.endsWith('/banner-announcements')
+        ? jsonResponse(200, { items: [] })
+        : input.endsWith('/announcements/read')
+          ? jsonResponse(200, { marked_read: true })
+          : jsonResponse(200, { items: [], unread_count: 0 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+    const controller = new AbortController()
+
+    await adapter.getFeed(controller.signal)
+    await adapter.markRead(['a1'], controller.signal)
+    await adapter.listActiveBanners(controller.signal)
+    for (const call of calls) expect(call.init.signal).toBe(controller.signal)
+  })
+
+  test('网络异常归为 network，保留错误消息', async () => {
+    const fetchImpl = (async () => {
+      throw new Error('offline')
+    }) as unknown as FetchLike
+    const adapter = makeAdapter(fetchImpl)
+    await expect(adapter.getFeed()).rejects.toMatchObject({ kind: 'network', status: 0, message: 'offline' })
+  })
+})
