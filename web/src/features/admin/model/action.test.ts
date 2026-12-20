@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import {
   actionDisabled,
   exportReconciliationFilename,
+  failureOf,
+  formatFailure,
   formatLocalDay,
   previousBusinessDay,
   validateExportDay,
@@ -48,5 +50,39 @@ describe('admin 动作纯函数', () => {
     expect(actionDisabled(withIntent, false)).toBe(false)
     expect(actionDisabled(withIntent, true)).toBe(true)
     expect(actionDisabled(disabledIntent, false)).toBe(true)
+  })
+
+  test('failureOf 只读取分类字段并归一未知输入，不解析 message 猜分类', () => {
+    expect(
+      failureOf({ kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }),
+    ).toEqual({ kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' })
+    expect(failureOf({ kind: '  ', message: 'x' })).toEqual({
+      kind: 'unknown',
+      message: 'x',
+      status: 0,
+      code: '',
+    })
+    expect(failureOf(new Error('boom'))).toEqual({
+      kind: 'unknown',
+      message: 'boom',
+      status: 0,
+      code: '',
+    })
+    const abort = new Error('aborted')
+    abort.name = 'AbortError'
+    expect(failureOf(abort)).toMatchObject({ kind: 'aborted', message: 'aborted' })
+    expect(failureOf('offline')).toEqual({
+      kind: 'unknown',
+      message: 'offline',
+      status: 0,
+      code: '',
+    })
+    expect(failureOf(null)).toEqual({ kind: 'unknown', message: '', status: 0, code: '' })
+  })
+
+  test('formatFailure 输出 kind: message；无 message 时只保留 kind', () => {
+    expect(formatFailure({ kind: 'forbidden', message: 'denied' })).toBe('forbidden: denied')
+    expect(formatFailure({ kind: 'unavailable', message: '' })).toBe('unavailable')
+    expect(formatFailure({ kind: '', message: 'x' })).toBe('unknown: x')
   })
 })

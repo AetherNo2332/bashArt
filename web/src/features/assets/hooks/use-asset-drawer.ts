@@ -1,50 +1,24 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { AssetsPorts } from '../model/ports'
+import { useCallback, useState } from 'react'
 import type { AssetItem } from '../model/types'
 
 /**
- * 素材档案抽屉：详情经端口读取；关闭即清空，不缓存跨账号详情。
+ * 素材档案抽屉：直接展示列表里的真实行（`GET /assets/resources` 的行已含全部资源事实），
+ * 不再额外 `catalog.get`（后端没有单资源 GET，目录条目 GET 也不含资源绑定）。
+ * 关闭即清空，不缓存跨账号详情；不做额外 IO。
  */
 export interface AssetDrawerApi {
   asset: AssetItem | null
   assetId: string | null
   loading: boolean
-  open: (id: string) => void
+  open: (asset: AssetItem) => void
   close: () => void
 }
 
-export function useAssetDrawer(ports: AssetsPorts): AssetDrawerApi {
-  const [assetId, setAssetId] = useState<string | null>(null)
+export function useAssetDrawer(): AssetDrawerApi {
   const [asset, setAsset] = useState<AssetItem | null>(null)
-  const [loading, setLoading] = useState(false)
 
-  const open = useCallback((id: string) => setAssetId(id), [])
-  const close = useCallback(() => {
-    setAssetId(null)
-    setAsset(null)
-  }, [])
+  const open = useCallback((next: AssetItem) => setAsset(next), [])
+  const close = useCallback(() => setAsset(null), [])
 
-  useEffect(() => {
-    if (assetId === null || !ports.available) {
-      setAsset(null)
-      setLoading(false)
-      return
-    }
-    const controller = new AbortController()
-    setLoading(true)
-    ports.catalog
-      .get(assetId, controller.signal)
-      .then((result) => {
-        if (!controller.signal.aborted) setAsset(result)
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setAsset(null)
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => controller.abort()
-  }, [assetId, ports])
-
-  return { asset, assetId, loading, open, close }
+  return { asset, assetId: asset?.id ?? null, loading: false, open, close }
 }

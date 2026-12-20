@@ -1,5 +1,6 @@
 import {
   Box,
+  File,
   FileText,
   Image as ImageIcon,
   Music,
@@ -17,6 +18,7 @@ const KIND_ICONS: Record<AssetKind, LucideIcon> = {
   audio: Music,
   model: Box,
   entity: User,
+  file: File,
 }
 
 export function assetIcon(kind: AssetKind): LucideIcon {

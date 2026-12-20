@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 import type { FetchLike } from '@/foundation/http'
 import { createLogicalModelAdapter, type LogicalModelAdapter } from './adapter'
-import type { AdminModelDTO, UserGroupWire, UserGroupWriteInput } from './contracts'
+import type {
+  AdminModelDTO,
+  LogicalModelDTO,
+  LogicalModelDetailDTO,
+  LogicalModelRevisionDTO,
+  LogicalModelRouteDTO,
+  UserGroupWire,
+  UserGroupWriteInput,
+} from './contracts'
 
 interface Call {
   input: string
@@ -45,7 +53,146 @@ const GROUP_WIRE: UserGroupWire = {
   updated_at: '2026-12-19T00:00:00Z',
 }
 
+const PUBLIC_MODEL: LogicalModelDTO = {
+  id: 'lm1',
+  code: 'hero-video',
+  name: 'Hero Video',
+  icon: 'sparkles',
+  description: 'cinematic video model',
+  capability: 'video',
+  enabled: true,
+  sort_order: 2,
+  revision_sequence: 3,
+  active_revision_id: 'rev-1',
+  source_channel_model_id: 'channel-model-1',
+  price_policy: 'channel',
+  billing_mode: 'per_call',
+  unit_price_microcredits: 120000,
+  input_price_microcredits: 0,
+  output_price_microcredits: 0,
+  cached_price_microcredits: 0,
+  cache_write_price_microcredits: 0,
+  legacy_model_ids_json: '["legacy-hero"]',
+  created_at: '2026-12-14T12:00:00Z',
+  updated_at: '2026-12-14T12:30:00Z',
+}
+
+const PUBLIC_REVISION: LogicalModelRevisionDTO = {
+  id: 'rev-1',
+  logical_model_id: 'lm1',
+  version: 3,
+  capability_spec_json: '{"capability":"video","operations":["text_to_video"]}',
+  default_options_json: '{"duration":5}',
+  created_by: 'admin-1',
+  created_at: '2026-12-14T12:30:00Z',
+}
+
+const PUBLIC_ROUTE: LogicalModelRouteDTO = {
+  id: 'route-1',
+  logical_model_revision_id: 'rev-1',
+  channel_model_id: 'channel-model-1',
+  enabled: true,
+  priority: 10,
+  weight: 100,
+  created_at: '2026-12-14T12:31:00Z',
+  updated_at: '2026-12-14T12:31:00Z',
+}
+
 describe('capabilities/logicalmodel adapter', () => {
+  test('listCatalog 读取公共 /api/models，不经过管理员端点并保留公共 DTO 字段', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [PUBLIC_MODEL]))
+    const adapter = makeAdapter(fetchImpl)
+    const controller = new AbortController()
+
+    const got = await adapter.listCatalog(controller.signal)
+
+    expect(got).toEqual([PUBLIC_MODEL])
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).toBe('/api/models')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+    expect(calls.map((call) => call.input)).not.toContain('/admin/logical-models')
+  })
+
+  test('listCatalog 把 null 响应归一为空数组，并拼接 baseUrl', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, null))
+    const adapter = makeAdapter(fetchImpl, '/proxy')
+
+    await expect(adapter.listCatalog()).resolves.toEqual([])
+    expect(calls[0]?.input).toBe('/proxy/api/models')
+  })
+
+  test('baseUrl=/api（能力包默认运行时）时公共目录不重复 /api 前缀，后台轴仍保留 /api/admin', async () => {
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input === '/api/models') return jsonResponse(200, [PUBLIC_MODEL])
+      if (input === '/api/admin/logical-models') return jsonResponse(200, [])
+      throw new Error(`unexpected request: ${input}`)
+    })
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    await expect(adapter.listCatalog()).resolves.toEqual([PUBLIC_MODEL])
+    await adapter.listModels()
+
+    expect(calls.map((call) => call.input)).toEqual(['/api/models', '/api/admin/logical-models'])
+  })
+
+  test('getCatalogModel 读取 /api/models/{code} 并保留 model / revision / routes', async () => {
+    const detail: LogicalModelDetailDTO = {
+      model: PUBLIC_MODEL,
+      revision: PUBLIC_REVISION,
+      routes: [PUBLIC_ROUTE],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, detail))
+    const adapter = makeAdapter(fetchImpl)
+    const controller = new AbortController()
+
+    const got = await adapter.getCatalogModel('hero-video', controller.signal)
+
+    expect(got).toEqual(detail)
+    expect(calls[0]?.input).toBe('/api/models/hero-video')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('getCatalogModel 空 code 在发请求前拒绝为 invalid，不误落到公共列表端点', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, []))
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.getCatalogModel('   ')).rejects.toMatchObject({ kind: 'invalid' })
+    expect(calls).toHaveLength(0)
+  })
+
+  test('公共 404 归一为 route 并保留后端原始 code；listCatalog 网络失败归一为 network', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(404, { code: 'logicalmodel.error', message: 'logicalmodel: not found' }),
+    )
+    const missing = makeAdapter(fetchImpl)
+    await expect(missing.getCatalogModel('missing')).rejects.toMatchObject({
+      kind: 'route',
+      status: 404,
+      code: 'logicalmodel.error',
+    })
+
+    const { fetchImpl: unavailableFetch } = fakeFetch(() =>
+      jsonResponse(503, { code: 'logicalmodel.unavailable', message: 'temporarily unavailable' }),
+    )
+    await expect(makeAdapter(unavailableFetch).listCatalog()).rejects.toMatchObject({
+      kind: 'unavailable',
+      status: 503,
+      code: 'logicalmodel.unavailable',
+    })
+
+    const networkFetch = (async () => {
+      throw new Error('network down')
+    }) as unknown as FetchLike
+    await expect(makeAdapter(networkFetch).listCatalog()).rejects.toMatchObject({
+      kind: 'network',
+      status: 0,
+    })
+  })
+
   test('listModels 读取后台模型投影并保留 wire 字段', async () => {
     const model: AdminModelDTO = {
       id: 'lm1',

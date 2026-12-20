@@ -1,0 +1,288 @@
+import { describe, expect, test } from 'bun:test'
+import type { FetchLike } from '@/foundation/http'
+import { createTaskAdapter } from './adapter'
+import type {
+  TaskHandleDTO,
+  TaskListPageDTO,
+  TaskRetryAuthorizationDTO,
+  TaskSnapshotDTO,
+} from './contracts'
+
+interface RecordedCall {
+  url: string
+  init: RequestInit
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function makeFetch(handler: (url: string, init: RequestInit) => Response | Promise<Response>) {
+  const calls: RecordedCall[] = []
+  const fetchImpl = (async (input: string, init?: RequestInit) => {
+    const url = String(input)
+    const requestInit = init ?? {}
+    calls.push({ url, init: requestInit })
+    return handler(url, requestInit)
+  }) as unknown as FetchLike
+  return { fetchImpl, calls }
+}
+
+const sampleListPage: TaskListPageDTO = {
+  items: [
+    {
+      id: 'task-1',
+      type: 'canvas_image',
+      capability: 'image',
+      operation: 'generate',
+      consumer_kind: 'canvas',
+      target_kind: 'canvas',
+      target_id: 'canvas-1',
+      logical_model_id: 'lm-1',
+      model: 'mock-image',
+      status: 'succeeded',
+      stage: 'done',
+      progress: 100,
+      attempts: 1,
+      resources: [{ id: 'res-1', kind: 'image', name: 'out.png' }],
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:01:00Z',
+    },
+  ],
+  total: 1,
+  page: 1,
+  page_size: 20,
+}
+
+const sampleSnapshot: TaskSnapshotDTO = {
+  id: 'task-1',
+  user_id: 'user-1',
+  type: 'canvas_image',
+  consumer_kind: 'canvas',
+  target_kind: 'canvas',
+  target_id: 'canvas-1',
+  execution: { status: 'failed', stage: 'failed', progress: 40, attempts: 1, error: 'upstream error' },
+  billing: { order_id: 'order-1', status: 'paid', amount: 1000, charged: 0, refunded: 0 },
+  resources: [],
+  actions: [{ name: 'retry', enabled: true }],
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:01:00Z',
+}
+
+const sampleHandle: TaskHandleDTO = {
+  task_id: 'task-1',
+  order_id: 'order-1',
+  status: 'canceled',
+  replayed: false,
+}
+
+const sampleRetry: TaskRetryAuthorizationDTO = {
+  task_id: 'task-1',
+  order_id: 'order-1',
+  status: 'failed',
+  max_charge_microcredits: 2_500_000,
+}
+
+describe('capabilities/task adapter：真实四路由', () => {
+  test('listTasks 序列化全部查询参数，保留 credentials、signal 与原始页面 DTO', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleListPage))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+    const query = {
+      status: 'canceled',
+      canvas_id: 'canvas/a',
+      target_kind: 'canvas',
+      target_id: 'canvas/a',
+      consumer_kind: 'canvas',
+      type: 'canvas_image',
+      capability: 'image',
+      logical_model_id: 'lm-1',
+      model: 'mock-image',
+      page: 2,
+      page_size: 20,
+    } as const
+    const result = await adapter.listTasks({ ...query }, signal)
+    expect(result).toEqual(sampleListPage)
+    expect(calls).toHaveLength(1)
+    const call = calls[0]!
+    expect(call.init.method).toBe('GET')
+    expect(call.init.credentials).toBe('include')
+    expect(call.init.signal).toBe(signal)
+    expect(call.init.body).toBeUndefined()
+    const url = new URL(call.url, 'http://localhost')
+    expect(url.pathname).toBe('/api/tasks')
+    expect(Object.fromEntries(url.searchParams.entries())).toEqual({
+      status: 'canceled',
+      canvas_id: 'canvas/a',
+      target_kind: 'canvas',
+      target_id: 'canvas/a',
+      consumer_kind: 'canvas',
+      type: 'canvas_image',
+      capability: 'image',
+      logical_model_id: 'lm-1',
+      model: 'mock-image',
+      page: '2',
+      page_size: '20',
+    })
+  })
+
+  test('listTasks 省略空可选字段；baseUrl 尾部斜杠规范化；未给 baseUrl 时保持相对路径', async () => {
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse({ ...sampleListPage, items: [] }))
+    const adapter = createTaskAdapter({ baseUrl: '/api/', fetchImpl })
+    await adapter.listTasks({ status: 'succeeded', canvas_id: '', page: 0 })
+    expect(calls[0]?.url).toBe('/api/tasks?status=succeeded&page=0')
+
+    const { fetchImpl: bareFetch, calls: bareCalls } = makeFetch(() =>
+      jsonResponse({ ...sampleListPage, items: [] }),
+    )
+    await createTaskAdapter({ fetchImpl: bareFetch }).listTasks({})
+    expect(bareCalls[0]?.url).toBe('/tasks')
+  })
+
+  test('snapshot 用编码后的任务 id 调 GET /tasks/{id} 并返回快照 DTO', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleSnapshot))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+    const result = await adapter.snapshot('a/b?c', signal)
+    expect(result).toEqual(sampleSnapshot)
+    expect(calls[0]?.url).toBe('/api/tasks/a%2Fb%3Fc')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(signal)
+  })
+
+  test('cancel 无 reason 时不发送 body；有 reason 时才发送 {"reason"}；返回 Handle wire 原样', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleHandle))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+
+    const first = await adapter.cancel('task-1', undefined, signal)
+    expect(first).toEqual(sampleHandle)
+    expect(first.status).toBe('canceled')
+    expect(calls[0]?.url).toBe('/api/tasks/task-1/cancel')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBeUndefined()
+    expect(calls[0]?.init.headers).toBeUndefined()
+    expect(calls[0]?.init.signal).toBe(signal)
+
+    await adapter.cancel('task-1', { reason: 'user requested' }, signal)
+    expect(calls[1]?.init.body).toBe(JSON.stringify({ reason: 'user requested' }))
+    expect(calls[1]?.init.headers).toEqual({ 'Content-Type': 'application/json' })
+
+    // 空 reason 视同不发送 body（后端允许空 body 或 {"reason": "..."}）。
+    await adapter.cancel('task-1', { reason: '' }, signal)
+    expect(calls[2]?.init.body).toBeUndefined()
+  })
+
+  test('retry 只 POST /tasks/{id}/retry 且无 body，原样返回 RetryAuthorization（不是重排队回执）', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleRetry))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+    const result = await adapter.retry('task-1', signal)
+    expect(result).toEqual(sampleRetry)
+    expect(result.max_charge_microcredits).toBe(2_500_000)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.url).toBe('/api/tasks/task-1/retry')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBeUndefined()
+    expect(calls[0]?.init.headers).toBeUndefined()
+    expect(calls[0]?.init.signal).toBe(signal)
+  })
+
+  test('空任务 id 不发请求并分类为 invalid', async () => {
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleSnapshot))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+    for (const call of [
+      () => adapter.snapshot('  '),
+      () => adapter.cancel(''),
+      () => adapter.retry(' '),
+    ]) {
+      await expect(call()).rejects.toMatchObject({
+        kind: 'invalid',
+        code: 'task.invalid',
+        status: 0,
+      })
+    }
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('capabilities/task adapter：错误分类', () => {
+  const cases: Array<[number, string, string]> = [
+    [401, 'task.unauthenticated', 'unauthenticated'],
+    [403, 'task.forbidden', 'forbidden'],
+    [404, 'task.not_found', 'not_found'],
+    [404, 'task.route', 'not_found'],
+    [409, 'task.conflict', 'conflict'],
+    [409, 'task.fingerprint_mismatch', 'conflict'],
+    [409, 'task.charge_limit_exceeded', 'conflict'],
+    [409, 'task.retry_cap_unavailable', 'conflict'],
+    [409, 'task.media_recovery_refunded', 'conflict'],
+    [400, 'task.invalid', 'invalid'],
+    [400, 'task.page', 'invalid'],
+    [400, 'task.page_size', 'invalid'],
+    [400, 'task.body', 'invalid'],
+    [413, 'task.body_too_large', 'invalid'],
+    [405, 'task.method', 'method'],
+    [503, 'task.billing_unavailable', 'unavailable'],
+    [500, 'task.internal', 'unknown'],
+  ]
+
+  for (const [status, code, kind] of cases) {
+    test(`${code} (${status}) → ${kind}，保留 status / 原始 code / message`, async () => {
+      const { fetchImpl } = makeFetch(() => jsonResponse({ code, message: 'classified failure' }, status))
+      const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+      await expect(adapter.snapshot('task-1')).rejects.toMatchObject({
+        kind,
+        status,
+        code,
+        message: 'classified failure',
+      })
+    })
+  }
+
+  test('仅凭 HTTP 状态兜底分类（未知 code / 无 code 错误体）', async () => {
+    const checks: Array<[number, string]> = [
+      [400, 'invalid'],
+      [401, 'unauthenticated'],
+      [403, 'forbidden'],
+      [404, 'not_found'],
+      [405, 'method'],
+      [409, 'conflict'],
+      [503, 'unavailable'],
+      [418, 'unknown'],
+      [500, 'unknown'],
+    ]
+    for (const [status, kind] of checks) {
+      const { fetchImpl } = makeFetch(() => jsonResponse({ message: 'plain' }, status))
+      const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+      await expect(adapter.retry('task-1')).rejects.toMatchObject({
+        kind,
+        status,
+        code: '',
+        message: 'plain',
+      })
+    }
+  })
+
+  test('AbortError → aborted；传输失败 → network', async () => {
+    const aborting = (async () => {
+      const error = new Error('The operation was aborted')
+      error.name = 'AbortError'
+      throw error
+    }) as unknown as FetchLike
+    await expect(
+      createTaskAdapter({ baseUrl: '/api', fetchImpl: aborting }).listTasks({}),
+    ).rejects.toMatchObject({ kind: 'aborted', status: 0, code: '' })
+
+    const failing = (async () => {
+      throw new TypeError('Failed to fetch')
+    }) as unknown as FetchLike
+    await expect(
+      createTaskAdapter({ baseUrl: '/api', fetchImpl: failing }).cancel('task-1'),
+    ).rejects.toMatchObject({ kind: 'network', status: 0, code: '', message: 'Failed to fetch' })
+  })
+})

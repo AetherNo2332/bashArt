@@ -1,7 +1,14 @@
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
-import { formatCredits, formatTaskTime, progressPercent, showsProgress } from '../model/format'
-import { isRetryBlocked } from '../model/status'
+import {
+  canvasDisplayName,
+  formatCredits,
+  formatTaskTime,
+  modelDisplayName,
+  progressPercent,
+  showsProgress,
+} from '../model/format'
+import { retryGateAvailability } from '../model/status'
 import type { TaskItem } from '../model/types'
 import { KindIcon } from './kind-icon'
 import { ProgressBar } from './progress-bar'
@@ -10,22 +17,29 @@ import { TASK_LABEL_KEYS } from './task-labels'
 
 export interface TaskListRowProps {
   task: TaskItem
-  available: boolean
+  /** 重试授权门禁轴可用且当前无进行中动作。 */
+  retryAvailable: boolean
   onOpen: (task: TaskItem) => void
   onRetry: (task: TaskItem) => void
 }
 
-/** 列表行：缩略图、标题、类型/模型/画布/积分/时间、状态胶囊、进度与失败原因、重试入口。 */
-export function TaskListRow({ task, available, onOpen, onRetry }: TaskListRowProps) {
+/** 列表行：类型图标、标题、类型/模型/画布/积分/时间、状态胶囊、进度与失败原因、重试门禁入口。 */
+export function TaskListRow({ task, retryAvailable, onOpen, onRetry }: TaskListRowProps) {
   const t = useT()
 
   const creditsText =
     task.credits !== null ? t('tasks.row.credits', { credits: formatCredits(task.credits) }) : ''
   const timeText = formatTaskTime(task.updatedAt)
-  const metaParts = [t(TASK_LABEL_KEYS.kind[task.kind]), task.modelName, task.canvasName, creditsText, timeText].filter(
+  const metaParts = [t(TASK_LABEL_KEYS.kind[task.kind]), modelDisplayName(task), canvasDisplayName(task), creditsText, timeText].filter(
     (part) => part.trim() !== '',
   )
-  const retryBlocked = isRetryBlocked(task.status)
+  const retryGate = retryGateAvailability(task)
+  const retryDisabled = !retryAvailable || !retryGate.allowed
+  const retryTitle = !retryAvailable
+    ? t('tasks.detail.gapAction')
+    : retryGate.allowed
+      ? t('tasks.action.retryHint')
+      : (retryGate.reason ?? t('tasks.action.retryBlocked'))
   const progress = progressPercent(task)
 
   return (
@@ -46,7 +60,14 @@ export function TaskListRow({ task, available, onOpen, onRetry }: TaskListRowPro
           ) : null}
           {task.status === 'failed' ? (
             <span className="truncate text-caption text-danger">
-              {task.error?.trim() !== '' ? task.error : t('tasks.row.emptyReason')}
+              {task.error?.trim() !== '' && task.error !== null
+                ? task.error
+                : t('tasks.row.emptyReason')}
+            </span>
+          ) : null}
+          {task.cancelRequested && task.status === 'running' ? (
+            <span className="truncate text-caption text-muted">
+              {t('tasks.action.cancelAlreadyRequested')}
             </span>
           ) : null}
         </div>
@@ -60,8 +81,8 @@ export function TaskListRow({ task, available, onOpen, onRetry }: TaskListRowPro
         <Button
           variant="outline"
           size="sm"
-          disabled={!available || retryBlocked}
-          title={retryBlocked ? t('tasks.action.retryBlocked') : t('tasks.detail.gapAction')}
+          disabled={retryDisabled}
+          title={retryTitle}
           onClick={() => onRetry(task)}
         >
           {t('tasks.row.retry')}

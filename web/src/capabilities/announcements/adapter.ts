@@ -2,7 +2,8 @@
  * announcements 能力包真实 HTTP 适配器。
  *
  * 职责边界：
- * - 调后端 `/admin/announcements`、`/admin/banner-announcements` 端点，做 wire DTO ↔
+ * - 调后端公开读端点 `/announcements`、`/announcements/read`、`/banner-announcements`
+ *   与管理面端点 `/admin/announcements`、`/admin/banner-announcements`，做 wire DTO ↔
  *   端口类型、错误分类翻译；
  * - 不在包内重写后端业务规则：不判权限、不校验取值形状、不造默认值；
  * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
@@ -11,9 +12,12 @@
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
+  ActiveBannerListDTO,
+  AnnouncementFeedDTO,
   AnnouncementDTO,
   AnnouncementPageDTO,
   AnnouncementQuery,
+  AnnouncementMarkReadReceiptDTO,
   AnnouncementWriteInput,
   AnnouncementsError,
   AnnouncementsErrorCode,
@@ -21,7 +25,11 @@ import type {
   BannerPageDTO,
   BannerWriteInput,
 } from './contracts'
-import type { AnnouncementsAdminPort } from './ports'
+import type {
+  AnnouncementsAdminPort,
+  AnnouncementsPublicBannerPort,
+  AnnouncementsUserPort,
+} from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
 export interface AnnouncementsAdapterDeps {
@@ -29,8 +37,10 @@ export interface AnnouncementsAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器即管理面轴端口；app 可直接注入。 */
-export type AnnouncementsAdapter = AnnouncementsAdminPort
+/** 适配器同时满足管理面轴、登录用户轴与公开横幅轴；app 可按端口窄注入。 */
+export type AnnouncementsAdapter = AnnouncementsAdminPort &
+  AnnouncementsUserPort &
+  AnnouncementsPublicBannerPort
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): AnnouncementsError {
@@ -38,6 +48,7 @@ function classify(code: string, status: number, message: string): AnnouncementsE
   switch (code) {
     case 'announcements.body':
     case 'announcements.time':
+    case 'announcements.invalid':
       kind = 'invalid'
       break
     case 'announcements.unauthenticated':
@@ -47,7 +58,11 @@ function classify(code: string, status: number, message: string): AnnouncementsE
       kind = 'forbidden'
       break
     case 'announcements.route':
+    case 'announcements.not_found':
       kind = 'not_found'
+      break
+    case 'announcements.method':
+      kind = 'method'
       break
     case 'announcements.unavailable':
       kind = 'unavailable'
@@ -219,6 +234,43 @@ export function createAnnouncementsAdapter(deps: AnnouncementsAdapterDeps): Anno
         await requestJson<unknown>(
           joinUrl(baseUrl, `/admin/banner-announcements/${encodeURIComponent(id)}`),
           { method: 'DELETE', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async getFeed(signal) {
+      try {
+        return await requestJson<AnnouncementFeedDTO>(
+          joinUrl(baseUrl, '/announcements'),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async markRead(announcementIds, signal) {
+      try {
+        return await sendJson<AnnouncementMarkReadReceiptDTO>(
+          'POST',
+          '/announcements/read',
+          { announcement_ids: announcementIds },
+          signal,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async listActiveBanners(signal) {
+      try {
+        return await requestJson<ActiveBannerListDTO>(
+          joinUrl(baseUrl, '/banner-announcements'),
+          { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
       } catch (err) {

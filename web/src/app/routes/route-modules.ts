@@ -12,6 +12,7 @@ import { useIdentitySession } from '../providers/identity-session'
 import type { AgentPanelBindings, AgentPanelDeclaration, AgentPorts } from '@/features/agent'
 import type { CanvasLibraryPorts } from '@/features/canvas'
 import type { CreationPorts } from '@/features/creation'
+import type { TasksPageProps } from '@/features/tasks'
 import type { PublicAppearance } from '@/capabilities/policysettings'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
@@ -56,7 +57,7 @@ export const CreationHomePage = componentFrom<'creation', CreationPageProps>('cr
 export const CreationSessionPage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
   const runtime = await import('../adapters/policysettings-runtime')
   const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
-  return () => createElement(module.CreatePage, { ports })
+  return (props) => createElement(module.CreatePage, { ports, ...props })
 })
 export const WelcomePage = componentFrom('creation', (module) => module.WelcomePage)
 
@@ -111,12 +112,36 @@ export const DramaEpisodeWorkspacePage = dramaPage<Workspace & { episodeId: stri
 // assets
 export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {
   const runtime = await import('../adapters/assets-runtime')
-  const ports = createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts())
-  return () => createElement(module.AssetsPage, { ports })
+  return function AssetsPageWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const ports = useMemo(
+      () => createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts(), { accountScope }),
+      [accountScope],
+    )
+    return createElement(module.AssetsPage, { ...props, ports })
+  }
 })
 
 // tasks
-export const TasksPage = componentFrom('tasks', (module) => module.TasksPage)
+export const TasksPage = componentFrom<'tasks', TasksPageProps>('tasks', async (module) => {
+  const [runtimeModule, taskCapability, portsModule] = await Promise.all([
+    import('../adapters/capability-runtime'),
+    import('@/capabilities/task'),
+    import('../adapters/tasks-capability-ports'),
+  ])
+  const runtime = runtimeModule.createCapabilityRuntime()
+  const taskAdapter = taskCapability.createTaskAdapter(runtime)
+  return function TasksPageWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const ports = useMemo(
+      () => portsModule.createTasksCapabilityPorts(taskAdapter, { ...runtime, accountScope }),
+      [accountScope],
+    )
+    return createElement(module.TasksPage, { ...props, ports: props.ports ?? ports })
+  }
+})
 
 // workbench（需要 workbench / logicalmodel 能力适配器提供真实端口）
 async function loadWorkbenchPorts(): Promise<ReturnType<typeof createWorkbenchCapabilityPorts>> {

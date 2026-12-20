@@ -56,6 +56,21 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		item, err := h.admin.CreateChannel(r.Context(), actor, body)
 		writeResultStatus(w, http.StatusCreated, item, err)
+	// The exact reorder route must precede the generic /admin/channels/{id}
+	// branch; otherwise a PUT would be treated as updating a channel named
+	// "reorder" and the reorder handler would never run.
+	case path == "/admin/channels/reorder":
+		if r.Method != http.MethodPut {
+			methodNotAllowed(w, "PUT")
+			return
+		}
+		var body struct {
+			IDs []string `json:"ids"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		writeResult(w, map[string]string{"status": "reordered"}, h.admin.ReorderChannels(r.Context(), actor, body.IDs))
 	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/concurrency") && r.Method == http.MethodPut:
 		id := segment(path, "/admin/channels/", "/concurrency")
 		var body struct {
@@ -86,17 +101,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/admin/channel-models/snapshot" && r.Method == http.MethodGet:
 		items, err := h.directory.ChannelModelSnapshot(r.Context(), r.URL.Query().Get("include_disabled") == "true")
 		writeResult(w, items, err)
-	case path == "/admin/channel-health" && r.Method == http.MethodGet:
-		items, err := h.directory.ChannelHealth(r.Context())
-		writeResult(w, items, err)
-	case path == "/admin/channels/reorder" && r.Method == http.MethodPut:
-		var body struct {
-			IDs []string `json:"ids"`
-		}
-		if !decode(w, r, &body) {
+	case path == "/admin/channel-health":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
 			return
 		}
-		writeResult(w, map[string]string{"status": "reordered"}, h.admin.ReorderChannels(r.Context(), actor, body.IDs))
+		items, err := h.directory.ChannelHealth(r.Context())
+		writeResult(w, items, err)
 	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/upstream-fetch") && r.Method == http.MethodPost:
 		id := segment(path, "/admin/channels/", "/upstream-fetch")
 		items, err := h.admin.FetchUpstreamModels(r.Context(), actor, id)
@@ -111,7 +122,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		items, err := h.admin.ImportUpstreamModels(r.Context(), actor, id, body.Candidates)
 		writeResult(w, items, err)
-	case path == "/admin/channel-models/reorder" && r.Method == http.MethodPut:
+	case path == "/admin/channel-models/reorder":
+		if r.Method != http.MethodPut {
+			methodNotAllowed(w, "PUT")
+			return
+		}
 		var body struct {
 			ChannelID string   `json:"channel_id"`
 			IDs       []string `json:"ids"`
@@ -163,11 +178,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeResult(w, map[string]string{"status": "deleted"}, h.admin.DeletePriceTier(r.Context(), actor, id))
 	case path == "/admin/channels" || path == "/admin/channel-models" || path == "/admin/price-tiers":
-		w.Header().Set("Allow", "GET, POST, PUT, DELETE")
-		writeError(w, http.StatusMethodNotAllowed, "channeladmin.method", "method not allowed")
+		methodNotAllowed(w, "GET, POST, PUT, DELETE")
 	default:
 		writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
 	}
+}
+
+func methodNotAllowed(w http.ResponseWriter, allow string) {
+	w.Header().Set("Allow", allow)
+	writeError(w, http.StatusMethodNotAllowed, "channeladmin.method", "method not allowed")
 }
 
 func segment(path, prefix, suffix string) string {

@@ -5,8 +5,9 @@ import type { AdminConfig } from '../model/types'
 import { Notice } from '@/shared/ui/notice'
 
 /**
- * 配置对象页外壳：标题 + 描述 + 操作位 + 缺口说明 + 内容槽位。
+ * 配置对象页外壳：标题 + 描述 + 操作位 + 真实缺口说明 + 内容槽位。
  * 标题 / 描述 / 缺口文案全部走 i18n，渲染期求值。
+ * 只有声明了真实 `gap` 的配置对象才展示缺口 Notice；已接通能力不显示误导性占位提示。
  */
 export function PageFrame(props: {
   config: AdminConfig
@@ -14,7 +15,8 @@ export function PageFrame(props: {
   children: ReactNode
 }) {
   const t = useT()
-  const noticeTone = props.config.gap === 'capability' ? 'info' : 'warning'
+  const { gap, gapLabelKey } = props.config
+  const noticeTone = gap === 'capability' ? 'info' : 'warning'
 
   return (
     <div className="flex flex-col gap-4">
@@ -31,7 +33,9 @@ export function PageFrame(props: {
           <div className="flex shrink-0 items-center gap-2">{props.actions}</div>
         ) : null}
       </header>
-      <Notice tone={noticeTone}>{t(props.config.gapLabelKey as MessageKey)}</Notice>
+      {gap !== undefined && gapLabelKey !== undefined ? (
+        <Notice tone={noticeTone}>{t(gapLabelKey as MessageKey)}</Notice>
+      ) : null}
       {props.children}
     </div>
   )

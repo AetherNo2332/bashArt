@@ -4,21 +4,33 @@ import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Tag, type TagTone } from '@/shared/ui/tag'
 import { useCopyText } from '../hooks/use-copy-text'
+import type { TaskFailure } from '../model/errors'
 import { formatCredits, formatLogTime, formatTaskTime, progressPercent, showsProgress } from '../model/format'
-import { isActive, isRetryBlocked } from '../model/status'
+import type {
+  TaskAxisAvailability,
+  TaskCancelResult,
+  TaskRetryGateResult,
+} from '../model/ports'
+import {
+  cancelGateAllowed,
+  isRetryBlocked,
+  retryGateAvailability,
+} from '../model/status'
 import type { TaskItem, TaskLogEntry, TaskLogLevel } from '../model/types'
+import { TaskActionFeedback } from './action-feedback'
+import { TaskErrorBanner } from './error-banner'
 import { KindIcon } from './kind-icon'
 import { ProgressBar } from './progress-bar'
 import { TaskStatusBadge } from './task-status-badge'
 import { TASK_LABEL_KEYS } from './task-labels'
 
-type DetailTab = 'gallery' | 'prompt' | 'logs' | 'parameters' | 'rawResult'
+type DetailTab = 'gallery' | 'prompt' | 'logs' | 'facts' | 'rawResult'
 
 const TAB_LABEL_KEY: Record<DetailTab, MessageKey> = {
   gallery: 'tasks.detail.gallery',
   prompt: 'tasks.detail.prompt',
   logs: 'tasks.detail.logs',
-  parameters: 'tasks.detail.parameters',
+  facts: 'tasks.detail.facts',
   rawResult: 'tasks.detail.rawResult',
 }
 
@@ -31,10 +43,18 @@ const LOG_TONE: Record<TaskLogLevel, TagTone> = {
 export interface TaskDetailModalProps {
   task: TaskItem | null
   logs: TaskLogEntry[]
+  /** 日志读轴是否有后端端点（当前 false → 显示缺口说明，不伪造日志）。 */
+  logsAvailable: boolean
   loading: boolean
-  available: boolean
+  availability: TaskAxisAvailability
   busy: boolean
-  lastError: string | null
+  /** 详情快照读取失败（分类化）。 */
+  error: TaskFailure | null
+  /** 写动作失败（分类化）。 */
+  lastError: TaskFailure | null
+  /** 重试授权门禁结果（不是重跑成功）。 */
+  lastRetry: TaskRetryGateResult | null
+  lastCancel: TaskCancelResult | null
   onClose: () => void
   onRetry: (taskId: string) => void
   onCancel: (taskId: string) => void
@@ -44,16 +64,58 @@ export interface TaskDetailModalProps {
   onOpenSync: (taskId: string) => void
 }
 
-/** 任务详情弹窗：结果画廊 / 提示词 / 日志 / 参数 / 原始结果分区 + 动作底栏。 */
+/** 从真实任务投影派生详情“任务事实”列表；只展示读面存在的字段，不补造参数。 */
+function taskFacts(task: TaskItem): Array<[string, string]> {
+  const facts: Array<[string, string]> = []
+  const push = (label: string, value: string | null | undefined): void => {
+    if (value !== null && value !== undefined && value.trim() !== '') facts.push([label, value])
+  }
+  push('status', task.status)
+  push('type', task.type)
+  push('capability', task.capability)
+  push('operation', task.operation)
+  push('consumer_kind', task.consumerKind)
+  push(
+    'target',
+    task.targetKind !== '' || task.targetId !== '' ? `${task.targetKind}:${task.targetId}` : '',
+  )
+  push('business_ref', task.businessRef)
+  push('logical_model_id', task.modelId)
+  push('model', task.modelKey)
+  push('stage', task.stage)
+  push('attempts', String(task.attempts))
+  push('provider_request_id', task.providerRequestId)
+  if (task.cancelRequested) push('cancel_requested', 'true')
+  push('cancel_reason', task.cancelReason)
+  push('provider_cancel_status', task.providerCancelStatus)
+  if (task.unbilled) push('unbilled', 'true')
+  if (task.billing !== null) {
+    push('billing.order_id', task.billing.orderId)
+    push('billing.status', task.billing.status)
+    push('billing.amount_microcredits', String(task.billing.amountMicrocredits))
+    push('billing.charged_microcredits', String(task.billing.chargedMicrocredits))
+    push('billing.refunded_microcredits', String(task.billing.refundedMicrocredits))
+  }
+  push('created_at', formatTaskTime(task.createdAt))
+  push('updated_at', formatTaskTime(task.updatedAt))
+  push('completed_at', task.completedAt !== null ? formatTaskTime(task.completedAt) : '')
+  return facts
+}
+
+/** 任务详情弹窗：真实快照 / 资源 / 日志缺口 / 任务事实 / 原始结果 + 按轴启用的动作底栏。 */
 export function TaskDetailModal(props: TaskDetailModalProps) {
   const t = useT()
   const {
     task,
     logs,
+    logsAvailable,
     loading,
-    available,
+    availability,
     busy,
+    error,
     lastError,
+    lastRetry,
+    lastCancel,
     onClose,
     onRetry,
     onCancel,
@@ -66,10 +128,27 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
 
   if (task === null) return null
 
-  const retryBlocked = isRetryBlocked(task.status)
-  const cancellable = isActive(task.status)
+  const retryGate = retryGateAvailability(task)
+  const retryDisabled = !availability.retryGate || busy || loading || !retryGate.allowed
+  const retryTitle = !availability.retryGate
+    ? t('tasks.detail.gapAction')
+    : retryGate.allowed
+      ? t('tasks.action.retryHint')
+      : (retryGate.reason ?? (isRetryBlocked(task.status) ? t('tasks.action.retryBlocked') : t('tasks.detail.gapAction')))
+
+  const cancelDisabled =
+    !availability.cancel || busy || loading || task.cancelRequested || !cancelGateAllowed(task)
+  const cancelTitle = !availability.cancel
+    ? t('tasks.detail.gapAction')
+    : task.cancelRequested
+      ? t('tasks.action.cancelAlreadyRequested')
+      : cancelGateAllowed(task)
+        ? t('tasks.action.cancelHint')
+        : t('tasks.action.cancelBlocked')
+
   const progress = progressPercent(task)
   const creditsText = task.credits !== null ? formatCredits(task.credits) : ''
+  const hasFeedback = error !== null || lastError !== null || lastRetry !== null || lastCancel !== null
 
   return (
     <Dialog.Root open onOpenChange={(next) => (next ? undefined : onClose())}>
@@ -82,8 +161,12 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
               <div className="flex flex-wrap items-center gap-2">
                 <TaskStatusBadge status={task.status} />
                 <span className="text-caption text-muted">{t(TASK_LABEL_KEYS.kind[task.kind])}</span>
-                <span className="text-caption text-muted">{task.modelName}</span>
-                <span className="text-caption text-muted">{task.canvasName}</span>
+                {task.modelName.trim() !== '' ? (
+                  <span className="text-caption text-muted">{task.modelName}</span>
+                ) : null}
+                {task.canvasName.trim() !== '' ? (
+                  <span className="text-caption text-muted">{task.canvasName}</span>
+                ) : null}
               </div>
             </div>
             <Button variant="ghost" size="sm" onClick={onClose}>
@@ -97,26 +180,32 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             </div>
           ) : null}
 
-          {lastError !== null ? (
-            <p className="px-4 text-caption text-danger">{lastError}</p>
+          {hasFeedback ? (
+            <div className="flex flex-col gap-2 px-4">
+              <TaskActionFeedback
+                lastError={lastError}
+                lastRetry={lastRetry}
+                lastCancel={lastCancel}
+              />
+              {error !== null ? <TaskErrorBanner failure={error} /> : null}
+            </div>
           ) : null}
 
-          <DetailBody task={task} logs={logs} loading={loading} />
+          <DetailBody task={task} logs={logs} loading={loading} logsAvailable={logsAvailable} />
 
           <footer className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3">
             <Button
               variant="ghost"
               size="sm"
-              disabled={!available}
-              title={t('tasks.detail.gapAction')}
-              onClick={() => copy.copy(task.id)}
+              title={t('tasks.detail.copyId')}
+              onClick={() => void copy.copy(task.id)}
             >
               {copy.copied ? t('tasks.common.copied') : t('tasks.detail.copyId')}
             </Button>
             <Button
               variant="outline"
               size="sm"
-              disabled={!available || busy}
+              disabled={!availability.exportDiagnostics || busy || loading}
               title={t('tasks.detail.gapAction')}
               onClick={() => onExportDiagnostics(task.id)}
             >
@@ -125,7 +214,7 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             <Button
               variant="outline"
               size="sm"
-              disabled={!available || busy}
+              disabled={!availability.queryProvider || busy || loading}
               title={t('tasks.detail.gapAction')}
               onClick={() => onQueryProvider(task.id)}
             >
@@ -134,7 +223,7 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             <Button
               variant="outline"
               size="sm"
-              disabled={!available || busy}
+              disabled={!availability.recoverMedia || busy || loading}
               title={t('tasks.detail.gapAction')}
               onClick={() => onRecoverMedia(task.id)}
             >
@@ -143,7 +232,8 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             <Button
               variant="ghost"
               size="sm"
-              disabled={!available || busy || !cancellable}
+              disabled={cancelDisabled}
+              title={cancelTitle}
               onClick={() => onCancel(task.id)}
             >
               {t('tasks.common.cancel')}
@@ -151,8 +241,8 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             <Button
               variant="default"
               size="sm"
-              disabled={!available || busy || retryBlocked}
-              title={retryBlocked ? t('tasks.action.retryBlocked') : t('tasks.detail.gapAction')}
+              disabled={retryDisabled}
+              title={retryTitle}
               onClick={() => onRetry(task.id)}
             >
               {t('tasks.common.retry')}
@@ -160,7 +250,7 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             <Button
               variant="subtle"
               size="sm"
-              disabled={!available}
+              disabled={!availability.sync || busy || loading}
               title={t('tasks.sync.gap')}
               onClick={() => onOpenSync(task.id)}
             >
@@ -179,43 +269,75 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
   )
 }
 
-function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntry[]; loading: boolean }) {
+function DetailBody({
+  task,
+  logs,
+  loading,
+  logsAvailable,
+}: {
+  task: TaskItem
+  logs: TaskLogEntry[]
+  loading: boolean
+  logsAvailable: boolean
+}) {
   const t = useT()
   if (loading) {
     return <p className="px-4 py-6 text-caption text-muted">{t('tasks.common.loading')}</p>
   }
+  const facts = taskFacts(task)
   return (
     <div className="grid min-h-0 gap-3 overflow-y-auto px-4 md:grid-cols-[1fr_340px]">
       <section className="flex flex-col gap-3">
+        {task.error !== null ? (
+          <section className="flex flex-col gap-1 rounded-md border border-line bg-sunken p-3">
+            <p className="text-ui font-medium text-danger">{t('tasks.detail.errorTitle')}</p>
+            <p className="break-words text-caption text-fg">{task.error}</p>
+          </section>
+        ) : null}
+
         <section className="flex flex-col gap-1">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">{t(TAB_LABEL_KEY.prompt)}</p>
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
+            {t(TAB_LABEL_KEY.prompt)}
+          </p>
           <p className="rounded-lg bg-sunken p-3 text-ui leading-[var(--lh-body)] text-fg">
-            {task.prompt.trim() !== '' ? task.prompt : t('tasks.detail.noPrompt')}
+            {task.prompt.trim() !== '' ? task.prompt : t('tasks.detail.promptUnavailable')}
           </p>
         </section>
 
         <section className="flex flex-col gap-1">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">{t(TAB_LABEL_KEY.gallery)}</p>
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
+            {t(TAB_LABEL_KEY.gallery)}
+          </p>
           {task.media.length === 0 ? (
             <p className="text-caption text-muted">{t('tasks.detail.noGallery')}</p>
           ) : (
-            <div className="grid grid-cols-3 gap-2">
+            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {task.media.map((media) => (
-                <div
+                <li
                   key={media.mediaId}
-                  className="flex aspect-video items-center justify-center rounded-md bg-sunken text-muted"
+                  className="flex min-w-0 items-center gap-2 rounded-md bg-sunken p-2"
                 >
-                  <KindIcon kind={media.kind} className="size-6" />
-                </div>
+                  <KindIcon kind={media.kind} className="size-5 shrink-0 text-muted" />
+                  <div className="min-w-0">
+                    <p className="truncate text-caption text-fg">{media.label}</p>
+                    <p className="truncate text-caption text-muted">
+                      {[media.mediaId, media.role ?? ''].filter((part) => part !== '').join(' · ')}
+                    </p>
+                  </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </section>
 
         <section className="flex flex-col gap-1">
-          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">{t(TAB_LABEL_KEY.logs)}</p>
+          <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
+            {t(TAB_LABEL_KEY.logs)}
+          </p>
           {logs.length === 0 ? (
-            <p className="text-caption text-muted">{t('tasks.detail.noLogs')}</p>
+            <p className="text-caption text-muted">
+              {t(logsAvailable ? 'tasks.detail.noLogs' : 'tasks.detail.logsUnavailable')}
+            </p>
           ) : (
             <ul className="flex flex-col gap-1 rounded-md bg-sunken p-3">
               {logs.map((log, index) => (
@@ -233,20 +355,16 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
       <aside className="flex flex-col gap-3 border-l border-line bg-sunken">
         <section className="flex flex-col gap-1">
           <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
-            {t('tasks.detail.parameters')}
+            {t(TAB_LABEL_KEY.facts)}
           </p>
-          {Object.keys(task.parameters).length === 0 ? (
-            <p className="text-caption text-muted">{t('tasks.detail.noParameters')}</p>
-          ) : (
-            <dl className="flex flex-col gap-1 rounded-md bg-sunken p-3">
-              {Object.entries(task.parameters).map(([key, value]) => (
-                <div key={key} className="flex items-start justify-between gap-2 text-caption">
-                  <dt className="text-muted">{key}</dt>
-                  <dd className="min-w-0 flex-1 truncate text-fg">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
+          <dl className="flex flex-col gap-1 rounded-md bg-sunken p-3">
+            {facts.map(([key, value]) => (
+              <div key={key} className="flex items-start justify-between gap-2 text-caption">
+                <dt className="shrink-0 font-mono text-muted">{key}</dt>
+                <dd className="min-w-0 flex-1 break-words text-right text-fg">{value}</dd>
+              </div>
+            ))}
+          </dl>
         </section>
 
         <section className="flex flex-col gap-1">
@@ -261,17 +379,6 @@ function DetailBody({ task, logs, loading }: { task: TaskItem; logs: TaskLogEntr
             </pre>
           )}
         </section>
-
-        <dl className="flex flex-col gap-1 rounded-md bg-sunken p-3 text-caption">
-          <div className="flex justify-between gap-2">
-            <dt className="text-muted">{t('tasks.detail.time')}</dt>
-            <dd className="text-fg">{formatTaskTime(task.updatedAt)}</dd>
-          </div>
-          <div className="flex justify-between gap-2">
-            <dt className="text-muted">{t('tasks.detail.id')}</dt>
-            <dd className="font-mono text-fg">{task.id}</dd>
-          </div>
-        </dl>
       </aside>
     </div>
   )

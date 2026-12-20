@@ -19,6 +19,7 @@ const maxBody = 1 << 20
 type service interface {
 	Submit(ctx context.Context, principal api.Principal, request api.TaskRequest) (api.Result, error)
 	ListTools(ctx context.Context, includeDisabled bool) ([]api.Tool, error)
+	ListAdminTools(ctx context.Context, principal api.Principal) ([]api.Tool, error)
 	ListPresets(ctx context.Context, toolID string, includeDisabled bool) ([]api.Preset, error)
 	SaveTool(ctx context.Context, principal api.Principal, tool api.Tool) (api.Tool, error)
 	DeleteTool(ctx context.Context, principal api.Principal, id string) error
@@ -64,6 +65,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.submit(w, r)
 	case path == "/api/workbench/tasks" && r.Method == http.MethodGet:
 		h.listTasks(w, r)
+	case path == "/api/workbench/admin/tools" && r.Method == http.MethodGet:
+		h.listAdminTools(w, r)
 	case path == "/api/workbench/admin/tools" && r.Method == http.MethodPost:
 		h.saveTool(w, r, "")
 	case strings.HasPrefix(path, "/api/workbench/admin/tools/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
@@ -100,6 +103,25 @@ func (h *Handler) listTools(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeClassified(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tools": tools})
+}
+
+// listAdminTools serves the administrator catalog read: every tool, including
+// disabled rows. The handler only authenticates the caller; the module's admin
+// gate decides whether the principal may read the complete catalog.
+func (h *Handler) listAdminTools(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	tools, err := h.service.ListAdminTools(r.Context(), principal)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	if tools == nil {
+		tools = []api.Tool{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tools": tools})
 }

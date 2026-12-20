@@ -12,14 +12,17 @@ export interface TaskSyncApi {
 
 /**
  * 媒体云同步规则读模型：当前级别 / 本机缓存状态经端口读取。
- * B-04 未接入时保持未接入状态；写规则经端口执行后刷新，不在本地伪造副本状态。
+ *
+ * 后端没有同步端点（`availability.sync=false`）：保持诚实不可用空态，不发请求、
+ * 不接受本地假保存。真实同步端点接入后，写规则经端口执行再刷新，不在本地伪造副本状态。
  */
 export function useTaskSync(ports: TasksPorts, taskId: string | null): TaskSyncApi {
   const [state, setState] = useState<MediaSyncState>(emptySyncState())
   const [loading, setLoading] = useState(false)
+  const syncUsable = ports.available && ports.availability.sync
 
   const refresh = useCallback(() => {
-    if (taskId === null || !ports.available) {
+    if (taskId === null || !syncUsable) {
       setState(emptySyncState())
       setLoading(false)
       return
@@ -34,7 +37,7 @@ export function useTaskSync(ports: TasksPorts, taskId: string | null): TaskSyncA
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [ports, taskId])
+  }, [ports, taskId, syncUsable])
 
   useEffect(() => {
     const dispose = refresh()
@@ -43,7 +46,7 @@ export function useTaskSync(ports: TasksPorts, taskId: string | null): TaskSyncA
 
   const setMode = useCallback(
     async (mode: MediaSyncMode): Promise<boolean> => {
-      if (taskId === null || !ports.available) return false
+      if (taskId === null || !syncUsable) return false
       try {
         const next = await ports.sync.setSync(taskId, mode)
         setState(next)
@@ -52,7 +55,7 @@ export function useTaskSync(ports: TasksPorts, taskId: string | null): TaskSyncA
         return false
       }
     },
-    [ports, taskId],
+    [ports, taskId, syncUsable],
   )
 
   return { state, loading, setMode, refresh }

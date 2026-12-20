@@ -27,11 +27,18 @@ import type {
   AssetsChunkState,
   AssetsDeleteResult,
   AssetsDescriptor,
+  AssetsFolderFilter,
+  AssetsFolderPage,
   AssetsProbeInfo,
   AssetsQuotaStatus,
+  AssetsResourceFilter,
+  AssetsResourcePage,
+  AssetsResourceScope,
   AssetsReservation,
+  AssetsRestoreResult,
   AssetsResolvedURL,
   AssetsResource,
+  AssetsTrashResult,
   CompleteUploadRequest,
   CreateAssetRequest,
   CreateFolderRequest,
@@ -57,6 +64,47 @@ export interface AssetResourcePort {
   remove(resourceId: string, signal?: AbortSignal): Promise<AssetsDeleteResult>
   /** 取消上传：释放预留；无预留时为空操作，204。 */
   releaseUpload(uploadKey: string, signal?: AbortSignal): Promise<void>
+}
+
+/**
+ * 资源列表轴（PR#40）：本人活跃资源分页列表与回收站分页列表。
+ * 调用方路由始终把所有者绑定为当前会话用户；`scope` 过滤只缩小本人行。
+ */
+export interface AssetResourceListPort {
+  /**
+   * `GET /assets/resources`：默认 state=active，按 filter 分页 / 排序。
+   * 方法名带 `Own` 以避免与 `AssetAdminPort.listResources`（跨用户管理面）冲突。
+   */
+  listOwnResources(filter?: AssetsResourceFilter, signal?: AbortSignal): Promise<AssetsResourcePage>
+  /** `GET /assets/trash`：只列回收站行（含 deletion pending 行）；state 由后端强制。 */
+  listTrash(filter?: AssetsResourceFilter, signal?: AbortSignal): Promise<AssetsResourcePage>
+}
+
+/**
+ * 回收站生命周期轴（PR#40）：移入回收站 / 还原 / 彻底删除。
+ * 三个写操作都返回逐 ID 分类结果（Outcomes + 各分组数组），不把部分失败压成 boolean；
+ * 传输 / 鉴权失败才抛分类化 `AssetsError`。
+ */
+export interface AssetRecycleBinPort {
+  /** `POST /assets/resources/trash`：移入回收站（软删除，仍占配额）。 */
+  trash(resourceIds: string[], signal?: AbortSignal): Promise<AssetsTrashResult>
+  /** `POST /assets/resources/restore`：还原；`deletion_pending` 行归 Failed。 */
+  restore(resourceIds: string[], signal?: AbortSignal): Promise<AssetsRestoreResult>
+  /** `DELETE /assets/resources/purge`：彻底删除（配额守卫豁免，超限也可回收）。 */
+  purge(resourceIds: string[], signal?: AbortSignal): Promise<AssetsDeleteResult>
+}
+
+/** 目录文件夹列表轴（PR#40）：`GET /assets/catalog/folders` 分页。 */
+export interface AssetFolderListPort {
+  listFolders(filter?: AssetsFolderFilter, signal?: AbortSignal): Promise<AssetsFolderPage>
+}
+
+/** 资源 ownership scope 轴（PR#40）：绑定 / 解绑不透明 scope（不是内容引用）。 */
+export interface AssetScopePort {
+  /** `POST /assets/resources/{id}/scopes`，201 返回后端 trim 后的 `{scope}`。 */
+  bindScope(resourceId: string, scope: AssetsResourceScope, signal?: AbortSignal): Promise<AssetsResourceScope>
+  /** `DELETE /assets/resources/{id}/scopes?scope_type=&scope_id=`，204；缺失绑定为幂等 no-op。 */
+  unbindScope(resourceId: string, scope: AssetsResourceScope, signal?: AbortSignal): Promise<void>
 }
 
 /** 摄入轴：预留 / 分片 / 完成 / 直传登记。 */

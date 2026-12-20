@@ -42,7 +42,10 @@ export function AppShell() {
     return (
       <div className="relative flex h-full min-h-0 flex-col bg-app text-fg">
         <Outlet />
-        <AgentPanelMount declaration={declaration} />
+        <AgentPanelMount
+          declaration={declaration}
+          bindings={{ scopeId: canvasMatch.params.canvasId ?? '', extensions: [] }}
+        />
       </div>
     )
   }

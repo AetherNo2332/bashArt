@@ -7,11 +7,16 @@ export type {
   GroupDirectoryAdminPort,
   GroupDirectoryPort,
   LogicalModelAdminPort,
+  LogicalModelCatalogPort,
 } from './ports'
 export type {
   AdminModelDTO,
   LogicalModelError,
   LogicalModelErrorCode,
+  LogicalModelDTO,
+  LogicalModelDetailDTO,
+  LogicalModelRevisionDTO,
+  LogicalModelRouteDTO,
   UserGroup,
   UserGroupWire,
   UserGroupWriteInput,

@@ -8,11 +8,31 @@ import type {
   TaskItem,
 } from './types'
 
-/** 关键词匹配：标题 / 模型 / 画布名 / 提示词 / 任务 ID，小写包含。 */
+/**
+ * 关键词本地匹配（显式降级：后端任务列表没有 keyword 查询参数）。
+ * 只对当前已加载页的任务做大小写不敏感包含匹配，命中真实读面字段与派生标题，
+ * 不声称服务端检索，也不改变服务端总数。
+ */
 export function matchesKeyword(task: TaskItem, keyword: string): boolean {
   const query = keyword.trim().toLowerCase()
   if (query === '') return true
-  const haystack = [task.title, task.modelName, task.canvasName, task.prompt, task.id]
+  const haystack = [
+    task.title,
+    task.operation ?? '',
+    task.businessRef ?? '',
+    task.type,
+    task.capability,
+    task.consumerKind,
+    task.targetKind,
+    task.targetId,
+    task.modelId,
+    task.modelKey,
+    task.modelName,
+    task.canvasId,
+    task.canvasName,
+    task.prompt,
+    task.id,
+  ]
     .join(' ')
     .toLowerCase()
   return haystack.includes(query)
@@ -26,7 +46,7 @@ export function matchesFilter(task: TaskItem, filters: TaskFilters): boolean {
   return true
 }
 
-/** 排序：进行中优先，其余按更新时间倒序。 */
+/** 页内排序：进行中优先，其余按更新时间倒序（服务端分页顺序仍由后端决定）。 */
 function sortByRecency(items: TaskItem[]): TaskItem[] {
   return [...items].sort((a, b) => {
     const activeDelta = Number(isActive(b.status)) - Number(isActive(a.status))
@@ -36,7 +56,13 @@ function sortByRecency(items: TaskItem[]): TaskItem[] {
 }
 
 function countsOf(items: TaskItem[]): TaskGroupCounts {
-  const counts: TaskGroupCounts = { active: 0, succeeded: 0, failed: 0, total: items.length }
+  const counts: TaskGroupCounts = {
+    active: 0,
+    succeeded: 0,
+    failed: 0,
+    cancelled: 0,
+    total: items.length,
+  }
   for (const item of items) {
     counts[classifyStatus(item.status)] += 1
   }
@@ -47,7 +73,7 @@ function latestUpdated(items: TaskItem[]): number {
   return items.reduce((max, item) => Math.max(max, item.updatedAt), 0)
 }
 
-/** 应用筛选后按更新时间排序（不分页，老项目顶 100 提示由接入端口控制）。 */
+/** 应用筛选后按更新时间排序（仅当前页）。 */
 export function filterTasks(items: readonly TaskItem[], filters: TaskFilters): TaskItem[] {
   return sortByRecency(items.filter((task) => matchesFilter(task, filters)))
 }
@@ -84,20 +110,22 @@ export function groupTasks(items: readonly TaskItem[], filters: TaskFilters): Ta
   })
 }
 
-/** 从已读任务去重派生画布候选（端口目录未接入时的兜底选项）。 */
+/** 从已读任务去重派生画布候选（画布目录未接入或失败时的兜底选项）。 */
 export function distinctCanvases(items: readonly TaskItem[]): CanvasOption[] {
   const seen = new Map<string, string>()
   for (const item of items) {
-    if (!seen.has(item.canvasId)) seen.set(item.canvasId, item.canvasName)
+    if (item.canvasId === '' || seen.has(item.canvasId)) continue
+    seen.set(item.canvasId, item.canvasName)
   }
   return [...seen.entries()].map(([id, name]) => ({ id, name }))
 }
 
-/** 从已读任务去重派生模型候选（端口目录未接入时的兜底选项）。 */
+/** 从已读任务去重派生模型候选（模型目录未接入或失败时的兜底选项）。 */
 export function distinctModels(items: readonly TaskItem[]): ModelOption[] {
   const seen = new Map<string, string>()
   for (const item of items) {
-    if (!seen.has(item.modelId)) seen.set(item.modelId, item.modelName)
+    if (item.modelId === '' || seen.has(item.modelId)) continue
+    seen.set(item.modelId, item.modelName)
   }
   return [...seen.entries()].map(([id, name]) => ({ id, name }))
 }

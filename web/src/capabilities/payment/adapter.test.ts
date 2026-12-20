@@ -231,4 +231,170 @@ describe('capabilities/payment adapter', () => {
       code: '',
     })
   })
+
+  test('runReconciliation POST JSON body {day} 到 /payment/admin/reconciliations 并解码回执', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        Day: '2026-12-18',
+        RunID: 'run-1',
+        Checked: 5,
+        Mismatched: 1,
+        Items: ['mismatched|order-1|amount diff'],
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const report = await adapter.runReconciliation('2026-12-18', controller.signal)
+
+    expect(report).toEqual({
+      Day: '2026-12-18',
+      RunID: 'run-1',
+      Checked: 5,
+      Mismatched: 1,
+      Items: ['mismatched|order-1|amount diff'],
+    })
+    expect(calls[0]?.input).toBe('/api/payment/admin/reconciliations')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(calls[0]?.init.body).toBe('{"day":"2026-12-18"}')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('runReconciliation 空 Items 保留 wire null', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(200, { Day: '2026-12-18', RunID: 'run-2', Checked: 0, Mismatched: 0, Items: null }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.runReconciliation('2026-12-18')).resolves.toEqual({
+      Day: '2026-12-18',
+      RunID: 'run-2',
+      Checked: 0,
+      Mismatched: 0,
+      Items: null,
+    })
+  })
+
+  test('queryOrder POST 无 body 到 /orders/{id}/query，路径 id 编码并解码订单', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, ORDER_ROW))
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const order = await adapter.queryOrder('order/1', controller.signal)
+
+    expect(order.ID).toBe('order-1')
+    expect(order.Status).toBe('paid')
+    expect(calls[0]?.input).toBe('/api/payment/admin/orders/order%2F1/query')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.body).toBeUndefined()
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('closeOrder POST 无 body 到 /orders/{id}/close 并解码订单', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { ...ORDER_ROW, Status: 'closed', PaidCents: 0, StockReserved: false }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const order = await adapter.closeOrder('order-1')
+
+    expect(order.Status).toBe('closed')
+    expect(order.StockReserved).toBe(false)
+    expect(calls[0]?.input).toBe('/payment/admin/orders/order-1/close')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.body).toBeUndefined()
+  })
+
+  test('管理写轴错误 code → 分类 kind，保留 status / code / message', async () => {
+    const cases: Array<{
+      call: (adapter: PaymentAdapter) => Promise<unknown>
+      status: number
+      code: string
+      kind: PaymentErrorCode
+    }> = [
+      {
+        call: (adapter) => adapter.runReconciliation('2026-12-18'),
+        status: 400,
+        code: 'payment.body',
+        kind: 'invalid',
+      },
+      {
+        call: (adapter) => adapter.runReconciliation('2026-12-18'),
+        status: 403,
+        code: 'payment.forbidden',
+        kind: 'forbidden',
+      },
+      {
+        call: (adapter) => adapter.runReconciliation('2026-12-18'),
+        status: 409,
+        code: 'payment.illegal_transition',
+        kind: 'conflict',
+      },
+      {
+        call: (adapter) => adapter.queryOrder('order-1'),
+        status: 404,
+        code: 'payment.not_found',
+        kind: 'not_found',
+      },
+      {
+        call: (adapter) => adapter.queryOrder('order-1'),
+        status: 502,
+        code: 'payment.provider_unavailable',
+        kind: 'unavailable',
+      },
+      {
+        call: (adapter) => adapter.closeOrder('order-1'),
+        status: 409,
+        code: 'payment.illegal_transition',
+        kind: 'conflict',
+      },
+      {
+        call: (adapter) => adapter.closeOrder('order-1'),
+        status: 503,
+        code: 'payment.unavailable',
+        kind: 'unavailable',
+      },
+      {
+        call: (adapter) => adapter.closeOrder('order-1'),
+        status: 429,
+        code: 'payment.limit_exceeded',
+        kind: 'too_many_requests',
+      },
+    ]
+    for (const entry of cases) {
+      const { fetchImpl } = fakeFetch(() =>
+        jsonResponse(entry.status, { code: entry.code, message: 'denied' }),
+      )
+      await expect(entry.call(makeAdapter(fetchImpl))).rejects.toMatchObject({
+        kind: entry.kind,
+        status: entry.status,
+        code: entry.code,
+        message: 'denied',
+      } satisfies Partial<PaymentError>)
+    }
+  })
+
+  test('管理写轴 abort / 网络失败保留分类语义', async () => {
+    const aborted = fakeFetch(() => {
+      throw new DOMException('aborted', 'AbortError')
+    })
+    await expect(makeAdapter(aborted.fetchImpl).runReconciliation('2026-12-18')).rejects.toMatchObject({
+      kind: 'aborted',
+      status: 0,
+      code: '',
+    })
+
+    const offline = fakeFetch(() => {
+      throw new Error('network down')
+    })
+    await expect(makeAdapter(offline.fetchImpl).queryOrder('order-1')).rejects.toMatchObject({
+      kind: 'network',
+      status: 0,
+      code: '',
+    })
+  })
 })

@@ -2,12 +2,12 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { FakeDevicePorts } from '@/foundation/device'
 import type { AdminPorts } from '../model/ports'
-import type { ConfigAction } from '../model/types'
+import type { AdminPaymentOrderView, AdminRow, ConfigAction } from '../model/types'
 import type { useAdminAction } from './use-admin-action'
 
 /**
  * `use-admin-action` 窄测：intent 策略分发、日期校验、端口调用 + 下载、
- * null / 异常回退、重复确认与卸载 abort。
+ * 分类化错误透传、手动对账 / 查单 / 关单写轴、null / 异常回退、重复确认与卸载 abort。
  */
 
 const win = new Window({ url: 'http://localhost:5274/admin/payments' })
@@ -55,6 +55,63 @@ const EXPORT_ACTION: ConfigAction = {
   intent: 'exportPaymentReconciliation',
 }
 
+const RECONCILE_ACTION: ConfigAction = {
+  key: 'runReconciliation',
+  labelKey: 'admin.action.runReconciliation',
+  variant: 'default',
+  intent: 'runPaymentReconciliation',
+}
+
+const QUERY_ACTION: ConfigAction = {
+  key: 'queryOrder',
+  labelKey: 'admin.action.queryOrder',
+  variant: 'outline',
+  intent: 'queryPaymentOrder',
+}
+
+const CLOSE_ACTION: ConfigAction = {
+  key: 'closeOrder',
+  labelKey: 'admin.action.closeOrder',
+  variant: 'danger',
+  intent: 'closePaymentOrder',
+}
+
+const ORDER_EXPORT_ACTION: ConfigAction = {
+  key: 'exportOrders',
+  labelKey: 'admin.action.exportOrders',
+  variant: 'outline',
+  intent: 'exportPaymentOrders',
+}
+
+const ORDER_ROW: AdminRow = {
+  order: 'order-1',
+  user: 'u1',
+  amount: '1000 CNY',
+  status: 'pending',
+  time: '2026-12-18T00:00:00Z',
+}
+
+const ORDER_VIEW: AdminPaymentOrderView = {
+  id: 'order-1',
+  userId: 'u1',
+  productId: 'credits-100',
+  provider: 'testpay',
+  providerOrderId: 'po-1',
+  tradeNo: 'trade-1',
+  amountCents: 1000,
+  paidCents: 1000,
+  currency: 'CNY',
+  status: 'paid',
+  creditedMicrocredits: 100000000,
+  stockReserved: false,
+  idempotencyKey: 'idem-1',
+  payUrl: '',
+  createdAt: '2026-12-18T00:00:00Z',
+  updatedAt: '2026-12-18T00:01:00Z',
+  paidAt: '2026-12-18T00:01:00Z',
+  creditedAt: '2026-12-18T00:02:00Z',
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   let reject!: (reason?: unknown) => void
@@ -72,17 +129,17 @@ interface Harness {
 }
 
 function mount(
-  exportCsv: AdminPorts['exportPaymentReconciliationCsv'],
-  options: { now?: () => number; device?: FakeDevicePorts } = {},
+  overrides: Partial<AdminPorts> = {},
+  options: { now?: () => number; device?: FakeDevicePorts; onReload?: () => void } = {},
 ): Harness {
   const device = options.device ?? createFakeDevicePorts()
   const ports: AdminPorts = {
     ...createUnavailableAdminPorts(),
-    exportPaymentReconciliationCsv: exportCsv,
+    ...overrides,
   }
   let api: ActionApi | null = null
   function Probe() {
-    api = useAdminActionHook(ports, { now: options.now })
+    api = useAdminActionHook(ports, { now: options.now, onReload: options.onReload })
     return createElement('div')
   }
   const host = win.document.createElement('div')
@@ -103,14 +160,25 @@ function mount(
   }
 }
 
+async function runAction(fn: () => void): Promise<void> {
+  await act(async () => {
+    fn()
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+}
+
 const FIXED_NOW = () => new Date(2026, 11, 18, 10, 0, 0).getTime()
 
 describe('useAdminAction', () => {
   test('未声明 intent 的动作不打开任何对话框', () => {
-    const h = mount(async () => null, { now: FIXED_NOW })
+    const h = mount({}, { now: FIXED_NOW })
     try {
       act(() => h.api.triggerAction({ key: 'new', labelKey: 'admin.common.new' }))
       expect(h.api.dialog).toBeNull()
+      expect(h.api.reconcileDialog).toBeNull()
+      expect(h.api.orderDialog).toBeNull()
       act(() => h.api.triggerAction(EXPORT_ACTION))
       expect(h.api.dialog?.intent).toBe('exportPaymentReconciliation')
     } finally {
@@ -119,7 +187,7 @@ describe('useAdminAction', () => {
   })
 
   test('触发导出动作打开日期对话框，默认昨天（T+1）', () => {
-    const h = mount(async () => null, { now: FIXED_NOW })
+    const h = mount({}, { now: FIXED_NOW })
     try {
       act(() => h.api.triggerAction(EXPORT_ACTION))
       expect(h.api.dialog).toEqual({
@@ -137,10 +205,15 @@ describe('useAdminAction', () => {
 
   test('空 / 非法日期在本地校验拦截，不调用端口', async () => {
     const calls: string[] = []
-    const h = mount(async (day) => {
-      calls.push(day)
-      return new Blob()
-    }, { now: FIXED_NOW })
+    const h = mount(
+      {
+        exportPaymentReconciliationCsv: async (day) => {
+          calls.push(day)
+          return new Blob()
+        },
+      },
+      { now: FIXED_NOW },
+    )
     try {
       act(() => h.api.triggerAction(EXPORT_ACTION))
       act(() => h.api.setDialogDay(''))
@@ -161,17 +234,19 @@ describe('useAdminAction', () => {
   test('确认调用端口并触发下载，对象 URL 用后即 revoke', async () => {
     const calls: Array<{ day: string; aborted: boolean; hasSignal: boolean }> = []
     const blob = new Blob(['day,order\n'], { type: 'text/csv' })
-    const h = mount(async (day, signal) => {
-      calls.push({ day, aborted: signal?.aborted ?? false, hasSignal: signal !== undefined })
-      return blob
-    }, { now: FIXED_NOW })
+    const h = mount(
+      {
+        exportPaymentReconciliationCsv: async (day, signal) => {
+          calls.push({ day, aborted: signal?.aborted ?? false, hasSignal: signal !== undefined })
+          return blob
+        },
+      },
+      { now: FIXED_NOW },
+    )
     try {
       act(() => h.api.triggerAction(EXPORT_ACTION))
       act(() => h.api.setDialogDay('2026-12-16'))
-      await act(async () => {
-        h.api.confirmDialog()
-        await Promise.resolve()
-      })
+      await runAction(() => h.api.confirmDialog())
       expect(calls).toEqual([{ day: '2026-12-16', aborted: false, hasSignal: true }])
       expect(h.api.dialog).toBeNull()
       expect(h.device.downloads).toEqual([
@@ -188,14 +263,14 @@ describe('useAdminAction', () => {
     }
   })
 
-  test('端口返回 null：Notice 提示不可用，不触发下载', async () => {
-    const h = mount(async () => null, { now: FIXED_NOW })
+  test('端口未返回真实 Blob（null）：Notice 提示不可用，不触发下载', async () => {
+    const h = mount(
+      { exportPaymentReconciliationCsv: async () => null as unknown as Blob },
+      { now: FIXED_NOW },
+    )
     try {
       act(() => h.api.triggerAction(EXPORT_ACTION))
-      await act(async () => {
-        h.api.confirmDialog()
-        await Promise.resolve()
-      })
+      await runAction(() => h.api.confirmDialog())
       expect(h.api.dialog).toBeNull()
       expect(h.device.downloads).toEqual([])
       expect(h.device.activeObjectUrls.size).toBe(0)
@@ -208,21 +283,81 @@ describe('useAdminAction', () => {
     }
   })
 
-  test('端口抛错：Notice 提示失败，不触发下载', async () => {
-    const h = mount(async () => {
-      throw { kind: 'forbidden', status: 403, message: 'denied' }
-    }, { now: FIXED_NOW })
+  test('端口抛 unavailable：Notice 提示不可用，不触发下载', async () => {
+    const h = mount(
+      {
+        exportPaymentReconciliationCsv: async () => {
+          throw { kind: 'unavailable', status: 503, code: 'payment.unavailable', message: '' }
+        },
+      },
+      { now: FIXED_NOW },
+    )
     try {
       act(() => h.api.triggerAction(EXPORT_ACTION))
-      await act(async () => {
-        h.api.confirmDialog()
-        await Promise.resolve()
-      })
+      await runAction(() => h.api.confirmDialog())
       expect(h.api.dialog).toBeNull()
+      expect(h.device.downloads).toEqual([])
+      expect(h.api.notice).toEqual({
+        tone: 'warning',
+        messageKey: 'admin.exportReconciliation.notice.unavailable',
+      })
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('端口抛 forbidden / 网络错误：Notice 保留真实分类明细，不触发下载', async () => {
+    const cases = [
+      {
+        failure: { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' },
+        detail: 'forbidden: denied',
+      },
+      {
+        failure: { kind: 'network', status: 0, code: '', message: 'network down' },
+        detail: 'network: network down',
+      },
+    ]
+    for (const entry of cases) {
+      const h = mount(
+        {
+          exportPaymentReconciliationCsv: async () => {
+            throw entry.failure
+          },
+        },
+        { now: FIXED_NOW },
+      )
+      try {
+        act(() => h.api.triggerAction(EXPORT_ACTION))
+        await runAction(() => h.api.confirmDialog())
+        expect(h.api.dialog).toBeNull()
+        expect(h.device.downloads).toEqual([])
+        expect(h.api.notice).toEqual({
+          tone: 'danger',
+          messageKey: 'admin.exportReconciliation.notice.failed',
+          detail: entry.detail,
+        })
+      } finally {
+        h.dispose()
+      }
+    }
+  })
+
+  test('直接导出失败同样透传分类明细，不落假文件', async () => {
+    const h = mount(
+      {
+        exportPaymentOrdersCsv: async () => {
+          throw { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
+        },
+      },
+      { now: FIXED_NOW },
+    )
+    try {
+      await runAction(() => h.api.triggerAction(ORDER_EXPORT_ACTION))
       expect(h.device.downloads).toEqual([])
       expect(h.api.notice).toEqual({
         tone: 'danger',
         messageKey: 'admin.exportReconciliation.notice.failed',
+        detail: 'forbidden: denied',
       })
     } finally {
       h.dispose()
@@ -230,15 +365,20 @@ describe('useAdminAction', () => {
   })
 
   test('重复确认会 abort 上一次在途请求，只保留最后一次结果', async () => {
-    const first = deferred<Blob | null>()
-    const second = deferred<Blob | null>()
+    const first = deferred<Blob>()
+    const second = deferred<Blob>()
     const signals: AbortSignal[] = []
     let call = 0
-    const h = mount(async (_day, signal) => {
-      if (signal) signals.push(signal)
-      call += 1
-      return call === 1 ? first.promise : second.promise
-    }, { now: FIXED_NOW })
+    const h = mount(
+      {
+        exportPaymentReconciliationCsv: async (_day, signal) => {
+          if (signal) signals.push(signal)
+          call += 1
+          return call === 1 ? first.promise : second.promise
+        },
+      },
+      { now: FIXED_NOW },
+    )
     try {
       act(() => h.api.triggerAction(EXPORT_ACTION))
       act(() => h.api.confirmDialog())
@@ -268,12 +408,17 @@ describe('useAdminAction', () => {
   })
 
   test('取消与卸载都会 abort 在途请求且不落下载', async () => {
-    const pending = deferred<Blob | null>()
+    const pending = deferred<Blob>()
     const signals: AbortSignal[] = []
-    const h = mount(async (_day, signal) => {
-      if (signal) signals.push(signal)
-      return pending.promise
-    }, { now: FIXED_NOW })
+    const h = mount(
+      {
+        exportPaymentReconciliationCsv: async (_day, signal) => {
+          if (signal) signals.push(signal)
+          return pending.promise
+        },
+      },
+      { now: FIXED_NOW },
+    )
 
     act(() => h.api.triggerAction(EXPORT_ACTION))
     act(() => h.api.confirmDialog())
@@ -290,12 +435,17 @@ describe('useAdminAction', () => {
   })
 
   test('卸载时 abort 在途请求，不触发下载', async () => {
-    const pending = deferred<Blob | null>()
+    const pending = deferred<Blob>()
     const signals: AbortSignal[] = []
-    const h = mount(async (_day, signal) => {
-      if (signal) signals.push(signal)
-      return pending.promise
-    }, { now: FIXED_NOW })
+    const h = mount(
+      {
+        exportPaymentReconciliationCsv: async (_day, signal) => {
+          if (signal) signals.push(signal)
+          return pending.promise
+        },
+      },
+      { now: FIXED_NOW },
+    )
 
     act(() => h.api.triggerAction(EXPORT_ACTION))
     act(() => h.api.confirmDialog())
@@ -307,5 +457,259 @@ describe('useAdminAction', () => {
       await pending.promise
     })
     expect(h.device.downloads).toEqual([])
+  })
+
+  test('手动对账动作打开独立日期对话框（默认昨天），不会打开导出对话框', () => {
+    const h = mount({}, { now: FIXED_NOW })
+    try {
+      act(() => h.api.triggerAction(RECONCILE_ACTION))
+      expect(h.api.dialog).toBeNull()
+      expect(h.api.reconcileDialog).toEqual({
+        day: '2026-12-17',
+        dayError: null,
+        submitting: false,
+        error: null,
+      })
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('手动对账本地校验空 / 非法日期，不调用写端口', async () => {
+    const calls: string[] = []
+    const h = mount(
+      {
+        runPaymentReconciliation: async (day) => {
+          calls.push(day)
+          return {
+            ok: true,
+            report: { day, runId: 'run-1', checked: 0, mismatched: 0, items: [] },
+          }
+        },
+      },
+      { now: FIXED_NOW },
+    )
+    try {
+      act(() => h.api.triggerAction(RECONCILE_ACTION))
+      act(() => h.api.setReconcileDay(''))
+      await runAction(() => h.api.confirmReconcile())
+      expect(h.api.reconcileDialog?.dayError).toBe('empty')
+      expect(calls).toEqual([])
+
+      act(() => h.api.setReconcileDay('2026-02-30'))
+      await runAction(() => h.api.confirmReconcile())
+      expect(h.api.reconcileDialog?.dayError).toBe('invalid')
+      expect(calls).toEqual([])
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('手动对账确认调用真实写端口：成功展示 ReconcileReport 摘要并刷新列表', async () => {
+    const calls: Array<{ day: string; hasSignal: boolean }> = []
+    let reloads = 0
+    const h = mount(
+      {
+        runPaymentReconciliation: async (day, signal) => {
+          calls.push({ day, hasSignal: signal !== undefined })
+          return {
+            ok: true,
+            report: {
+              day,
+              runId: 'run-9',
+              checked: 7,
+              mismatched: 2,
+              items: ['mismatched|o1|amount', 'mismatched|o2|missing'],
+            },
+          }
+        },
+      },
+      { now: FIXED_NOW, onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(RECONCILE_ACTION))
+      act(() => h.api.setReconcileDay('2026-12-16'))
+      await runAction(() => h.api.confirmReconcile())
+      expect(calls).toEqual([{ day: '2026-12-16', hasSignal: false }])
+      expect(h.api.reconcileDialog).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.reconcile.notice.done',
+        params: { day: '2026-12-16', checked: 7, mismatched: 2, items: 2 },
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('手动对账分类化失败：保留错误与分类明细，不伪造成功、不刷新列表', async () => {
+    let reloads = 0
+    const h = mount(
+      {
+        runPaymentReconciliation: async () => ({
+          ok: false,
+          kind: 'invalid',
+          message: 'day out of range',
+          status: 400,
+          code: 'payment.invalid_request',
+        }),
+      },
+      { now: FIXED_NOW, onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(RECONCILE_ACTION))
+      await runAction(() => h.api.confirmReconcile())
+      expect(h.api.reconcileDialog).toMatchObject({
+        submitting: false,
+        error: 'invalid: day out of range',
+      })
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.reconcile.notice.failed',
+        detail: 'invalid: day out of range',
+      })
+      expect(reloads).toBe(0)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('查单动作：行内二次确认后调用真实端口，成功展示订单真实状态并刷新列表', async () => {
+    const calls: string[] = []
+    let reloads = 0
+    const h = mount(
+      {
+        queryPaymentOrder: async (orderId) => {
+          calls.push(orderId)
+          return { ok: true, order: ORDER_VIEW }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(QUERY_ACTION, ORDER_ROW))
+      expect(h.api.orderDialog).toEqual({
+        intent: 'queryPaymentOrder',
+        row: ORDER_ROW,
+        submitting: false,
+        error: null,
+      })
+      await runAction(() => h.api.confirmOrderAction())
+      expect(calls).toEqual(['order-1'])
+      expect(h.api.orderDialog).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.payment.notice.queryDone',
+        params: { order: 'order-1', status: 'paid', paid: '1000 CNY' },
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('关单动作：二次确认后调用真实端口，成功展示后端返回状态并刷新列表', async () => {
+    const calls: string[] = []
+    let reloads = 0
+    const h = mount(
+      {
+        closePaymentOrder: async (orderId) => {
+          calls.push(orderId)
+          return {
+            ok: true,
+            order: { ...ORDER_VIEW, id: orderId, status: 'closed', paidCents: 0, stockReserved: false },
+          }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(CLOSE_ACTION, ORDER_ROW))
+      expect(h.api.orderDialog).toMatchObject({
+        intent: 'closePaymentOrder',
+        row: ORDER_ROW,
+        submitting: false,
+        error: null,
+      })
+      await runAction(() => h.api.confirmOrderAction())
+      expect(calls).toEqual(['order-1'])
+      expect(h.api.orderDialog).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.payment.notice.closeDone',
+        params: { order: 'order-1', status: 'closed' },
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('关单分类化失败：保留对话框错误与分类明细，不伪造成功、不刷新列表', async () => {
+    const calls: string[] = []
+    let reloads = 0
+    const h = mount(
+      {
+        closePaymentOrder: async (orderId) => {
+          calls.push(orderId)
+          return {
+            ok: false,
+            kind: 'conflict',
+            message: 'illegal order transition',
+            status: 409,
+            code: 'payment.illegal_transition',
+          }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(CLOSE_ACTION, ORDER_ROW))
+      await runAction(() => h.api.confirmOrderAction())
+      expect(calls).toEqual(['order-1'])
+      expect(h.api.orderDialog).toMatchObject({
+        intent: 'closePaymentOrder',
+        submitting: false,
+        error: 'conflict: illegal order transition',
+      })
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.payment.notice.failed',
+        detail: 'conflict: illegal order transition',
+      })
+      expect(reloads).toBe(0)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('查单抛分类化错误（渠道不可用）：保留错误与分类明细，不伪造订单状态', async () => {
+    const h = mount({
+      queryPaymentOrder: async () => {
+        throw {
+          kind: 'unavailable',
+          status: 502,
+          code: 'payment.provider_unavailable',
+          message: 'payment provider unavailable',
+        }
+      },
+    })
+    try {
+      act(() => h.api.triggerAction(QUERY_ACTION, ORDER_ROW))
+      await runAction(() => h.api.confirmOrderAction())
+      expect(h.api.orderDialog).toMatchObject({
+        intent: 'queryPaymentOrder',
+        submitting: false,
+        error: 'unavailable: payment provider unavailable',
+      })
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.payment.notice.failed',
+        detail: 'unavailable: payment provider unavailable',
+      })
+    } finally {
+      h.dispose()
+    }
   })
 })

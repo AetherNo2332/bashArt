@@ -40,6 +40,8 @@ const messages = {
   'app.account.logout': '退出登录',
   'app.account.loading': '正在读取账号',
   'app.account.guest': '访客',
+  'app.account.wallet': '钱包',
+  'app.account.referral': '推广中心',
   'app.loading.boot': '正在打开创作空间',
   'app.loading.slow': '加载较慢，仍在继续…',
   'app.loading.offline': '网络连接中断，请检查连接。',

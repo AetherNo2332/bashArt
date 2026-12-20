@@ -148,6 +148,9 @@ describe('capabilities/assets adapter', () => {
       NeedsTranscode: false,
       ProbedAt: '0001-01-01T00:00:00Z',
       ProbeError: '',
+      TrashedAt: '0001-01-01T00:00:00Z',
+      DeletionPending: false,
+      DeletionError: '',
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(201, { resource }))
     const adapter = makeAdapter(fetchImpl)
@@ -224,7 +227,7 @@ describe('capabilities/assets adapter', () => {
   })
 
   test('remove 200 解包 {result}；referenced / not_found / unavailable 分别分类', async () => {
-    const result = { Deleted: ['res1'], Failed: [], Referenced: [] }
+    const result = { Deleted: ['res1'], Failed: [], Referenced: [], NotFound: [], Outcomes: [] }
     const ok = fakeFetch(() => jsonResponse(200, { result }))
     const okAdapter = makeAdapter(ok.fetchImpl)
     await expect(okAdapter.remove('res1')).resolves.toEqual(result)
@@ -292,6 +295,9 @@ describe('capabilities/assets adapter', () => {
       NeedsTranscode: false,
       ProbedAt: '0001-01-01T00:00:00Z',
       ProbeError: '',
+      TrashedAt: '0001-01-01T00:00:00Z',
+      DeletionPending: false,
+      DeletionError: '',
     }
     const page = { items: [item], total: 1, page: 1, page_size: 20 }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, page))
@@ -322,7 +328,7 @@ describe('capabilities/assets adapter', () => {
   })
 
   test('管理面 deleteResources POST {resource_ids}，解包 {result} 仲裁结果', async () => {
-    const result = { Deleted: ['res1'], Failed: [], Referenced: ['res2'] }
+    const result = { Deleted: ['res1'], Failed: [], Referenced: ['res2'], NotFound: [], Outcomes: [] }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { result }))
     const adapter = makeAdapter(fetchImpl)
 
@@ -353,5 +359,245 @@ describe('capabilities/assets adapter', () => {
     expect(calls[0]?.input).toBe('/api/assets/quota')
     expect(calls[0]?.init.signal).toBe(controller.signal)
     expect(calls[0]?.init.credentials).toBe('include')
+  })
+})
+
+describe('capabilities/assets PR#40 资源列表 / 回收站 / 文件夹 / scope', () => {
+  const resource = {
+    ID: 'res1',
+    UserID: 'u1',
+    Kind: 'image',
+    ObjectKey: 'objects/u1/res1.png',
+    StoredBytes: 2048,
+    IngestMode: 'direct',
+    PlaybackStatus: '',
+    PlaybackObjectKey: '',
+    UploadKey: '',
+    CreatedAt: '2026-12-20T00:00:00Z',
+    StorageLocation: 'local',
+    Container: 'png',
+    VideoCodec: '',
+    AudioCodec: '',
+    Width: 640,
+    Height: 480,
+    DurationMillis: 0,
+    FastStart: false,
+    NeedsTranscode: false,
+    ProbedAt: '2026-12-20T00:01:00Z',
+    ProbeError: '',
+    TrashedAt: '0001-01-01T00:00:00Z',
+    DeletionPending: false,
+    DeletionError: '',
+  }
+
+  test('listOwnResources 编码调用方资源过滤 query 并直接解包分页', async () => {
+    const page = { items: [resource], total: 1, page: 2, page_size: 10 }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, page))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.listOwnResources({
+      keyword: 'hero',
+      kind: 'image',
+      state: 'active',
+      trashed: false,
+      project_id: 'p1',
+      canvas_id: 'c1',
+      scope_type: 'scene',
+      scope_id: 's1',
+      sort: 'stored_bytes_desc',
+      page: 2,
+      page_size: 10,
+    })
+    expect(got).toEqual(page)
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe(
+      '/assets/resources?keyword=hero&kind=image&state=active&trashed=false&project_id=p1&canvas_id=c1&scope_type=scene&scope_id=s1&sort=stored_bytes_desc&page=2&page_size=10',
+    )
+  })
+
+  test('listTrash 走 /assets/trash，未给过滤时不带 query', async () => {
+    const page = { items: [{ ...resource, TrashedAt: '2026-12-20T02:00:00Z' }], total: 1, page: 1, page_size: 20 }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, page))
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.listTrash()).resolves.toEqual(page)
+    expect(calls[0]?.input).toBe('/assets/trash')
+
+    await adapter.listTrash({ sort: 'created_at_asc', page: 1, page_size: 20 })
+    expect(calls[1]?.input).toBe('/assets/trash?sort=created_at_asc&page=1&page_size=20')
+  })
+
+  test('trash / restore / purge 批处理 body 为 {resource_ids}，逐 ID 分类原样映射', async () => {
+    const trashResult = {
+      Trashed: ['r1'],
+      Failed: ['r2'],
+      Referenced: ['r3'],
+      NotFound: ['r4'],
+      Outcomes: [
+        { ResourceID: 'r1', Outcome: 'trashed', Reason: '' },
+        { ResourceID: 'r2', Outcome: 'failed', Reason: 'deletion_pending' },
+        { ResourceID: 'r3', Outcome: 'referenced', Reason: 'referenced' },
+        { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
+      ],
+    }
+    const restoreResult = {
+      Restored: ['r1'],
+      Failed: ['r2'],
+      NotFound: ['r4'],
+      Outcomes: [
+        { ResourceID: 'r1', Outcome: 'restored', Reason: '' },
+        { ResourceID: 'r2', Outcome: 'failed', Reason: 'deletion_pending' },
+        { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
+      ],
+    }
+    const purgeResult = {
+      Deleted: ['r1'],
+      Failed: ['r2'],
+      Referenced: ['r3'],
+      NotFound: ['r4'],
+      Outcomes: [
+        { ResourceID: 'r1', Outcome: 'deleted', Reason: '' },
+        { ResourceID: 'r2', Outcome: 'failed', Reason: 'delete_failed' },
+        { ResourceID: 'r3', Outcome: 'referenced', Reason: 'referenced' },
+        { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
+      ],
+    }
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input === '/assets/resources/trash') return jsonResponse(200, { result: trashResult })
+      if (input === '/assets/resources/restore') return jsonResponse(200, { result: restoreResult })
+      return jsonResponse(200, { result: purgeResult })
+    })
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.trash(['r1', 'r2', 'r3', 'r4'])).resolves.toEqual(trashResult)
+    await expect(adapter.restore(['r1', 'r2', 'r4'])).resolves.toEqual(restoreResult)
+    await expect(adapter.purge(['r1', 'r2', 'r3', 'r4'])).resolves.toEqual(purgeResult)
+
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/assets/resources/trash')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ resource_ids: ['r1', 'r2', 'r3', 'r4'] }))
+    expect(calls[1]?.init.method).toBe('POST')
+    expect(calls[1]?.input).toBe('/assets/resources/restore')
+    // purge 用 DELETE（配额守卫显式豁免通道），仍带 JSON body。
+    expect(calls[2]?.init.method).toBe('DELETE')
+    expect(calls[2]?.input).toBe('/assets/resources/purge')
+    expect(calls[2]?.init.body).toBe(JSON.stringify({ resource_ids: ['r1', 'r2', 'r3', 'r4'] }))
+  })
+
+  test('listFolders 编码 parent_id / root / keyword / sort / 分页并直接解包', async () => {
+    const folder = {
+      ID: 'f1',
+      OwnerUserID: 'u1',
+      ParentID: '',
+      Name: 'Reference',
+      CreatedAt: '2026-12-20T00:00:00Z',
+    }
+    const page = { items: [folder], total: 1, page: 1, page_size: 50 }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, page))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.listFolders({
+      parent_id: 'f0',
+      root: false,
+      keyword: 'ref',
+      sort: 'name_asc',
+      page: 1,
+      page_size: 50,
+    })
+    expect(got).toEqual(page)
+    expect(calls[0]?.input).toBe(
+      '/assets/catalog/folders?parent_id=f0&root=false&keyword=ref&sort=name_asc&page=1&page_size=50',
+    )
+
+    await adapter.listFolders({ root: true })
+    expect(calls[1]?.input).toBe('/assets/catalog/folders?root=true')
+  })
+
+  test('bindScope 201 解包 {scope}；unbindScope DELETE 以 query 传 scope 并接受 204', async () => {
+    const scope = { Type: 'project', ID: 'p1' }
+    const { fetchImpl, calls } = fakeFetch((input, init) =>
+      init.method === 'DELETE' ? new Response(null, { status: 204 }) : jsonResponse(201, { scope }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.bindScope('res 1', scope)).resolves.toEqual(scope)
+    await expect(adapter.unbindScope('res 1', { Type: 'project', ID: 'p1' })).resolves.toBeUndefined()
+
+    expect(calls[0]?.input).toBe('/assets/resources/res%201/scopes')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ scope_type: 'project', scope_id: 'p1' }))
+    expect(calls[1]?.input).toBe('/assets/resources/res%201/scopes?scope_type=project&scope_id=p1')
+    expect(calls[1]?.init.method).toBe('DELETE')
+  })
+
+  test('管理面 filter 的 scopes 映射到 project_id / canvas_id / 单一通用 scope；冲突组合抛 invalid', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { items: [], total: 0, page: 1, page_size: 20 }))
+    const adapter = makeAdapter(fetchImpl)
+
+    await adapter.listResources({
+      scopes: [
+        { Type: 'project', ID: 'p1' },
+        { Type: 'canvas', ID: 'c1' },
+        { Type: 'scene', ID: 's1' },
+      ],
+      state: 'trashed',
+      sort: 'stored_bytes_desc',
+      page: 1,
+      page_size: 20,
+    })
+    expect(calls[0]?.input).toBe(
+      '/assets/admin/resources?state=trashed&project_id=p1&canvas_id=c1&scope_type=scene&scope_id=s1&sort=stored_bytes_desc&page=1&page_size=20',
+    )
+
+    await expect(
+      adapter.listResources({ scopes: [{ Type: 'project', ID: 'p1' }, { Type: 'project', ID: 'p2' }] }),
+    ).rejects.toMatchObject({ kind: 'invalid', status: 400, code: 'assets.invalid_input' })
+    await expect(
+      adapter.listResources({ scopes: [{ Type: 'scene', ID: 's1' }, { Type: 'shot', ID: 'x1' }] }),
+    ).rejects.toMatchObject({ kind: 'invalid', status: 400, code: 'assets.invalid_input' })
+    await expect(
+      adapter.listResources({ project_id: 'p1', scopes: [{ Type: 'project', ID: 'p2' }] }),
+    ).rejects.toMatchObject({ kind: 'invalid', status: 400, code: 'assets.invalid_input' })
+    // 直接字段与 scopes 相同值去重。
+    await adapter.listResources({ project_id: 'p1', scopes: [{ Type: 'project', ID: 'p1' }] })
+    expect(calls.at(-1)?.input).toBe('/assets/admin/resources?project_id=p1')
+  })
+
+  test('新路由错误分类：未认证 401 / 越权 403 / 无效输入 400 保留 code；trash 传输失败抛分类错误', async () => {
+    const cases: Array<[number, string, AssetsErrorCode]> = [
+      [400, 'assets.invalid_input', 'invalid'],
+      [401, 'assets.unauthenticated', 'unauthenticated'],
+      [403, 'assets.forbidden', 'forbidden'],
+      [503, 'assets.unavailable', 'unavailable'],
+    ]
+    for (const [status, code, kind] of cases) {
+      const { fetchImpl } = fakeFetch(() => jsonResponse(status, { code, message: 'm' }))
+      const adapter = makeAdapter(fetchImpl)
+      await expect(adapter.listOwnResources()).rejects.toMatchObject({ kind, status, code })
+      await expect(adapter.trash(['r1'])).rejects.toMatchObject({ kind, status, code })
+      await expect(adapter.listFolders()).rejects.toMatchObject({ kind, status, code })
+      await expect(adapter.bindScope('r1', { Type: 'project', ID: 'p1' })).rejects.toMatchObject({
+        kind,
+        status,
+        code,
+      })
+    }
+  })
+
+  test('管理面 storage probe 解包 {probe} 并保留 Reason', async () => {
+    const probe = {
+      OK: true,
+      Message: '',
+      TestedAt: '2026-12-20T00:00:00Z',
+      Digest: 'abc',
+      Bytes: 8,
+      Reason: 'ok',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { probe }))
+    const adapter = makeAdapter(fetchImpl)
+    await expect(adapter.testPlatformStorage()).resolves.toEqual(probe)
+    expect(calls[0]?.input).toBe('/assets/admin/storage/test')
+    expect(calls[0]?.init.method).toBe('POST')
   })
 })
