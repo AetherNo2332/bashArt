@@ -92,6 +92,7 @@ export function useAgentConversation(args: {
   const toggleQueuePaused = useAgentStore((state) => state.toggleQueuePaused)
   const toggleReasoning = useAgentStore((state) => state.toggleReasoning)
   const resetConversation = useAgentStore((state) => state.resetConversation)
+  const setSessionId = useAgentStore((state) => state.setSessionId)
   const setModelId = useAgentStore((state) => state.setModelId)
   const setReasoningLevel = useAgentStore((state) => state.setReasoningLevel)
   const setPermissionMode = useAgentStore((state) => state.setPermissionMode)
@@ -128,6 +129,7 @@ export function useAgentConversation(args: {
     args.ports.transport
       .sendMessage(sessionId, request)
       .then((receipt) => {
+        if (receipt.sessionId) setSessionId(receipt.sessionId)
         receipt.messages.forEach(addMessage)
       })
       .catch(() => {

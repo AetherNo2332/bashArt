@@ -5,11 +5,15 @@ import type {
   AgentDeleteResultDTO,
   AgentError,
   AgentEventDTO,
+  AgentListSessionsQuery,
   AgentQueueDTO,
   AgentQueuedMessageDTO,
   AgentRunDTO,
+  AgentRunPageDTO,
   AgentSendResultDTO,
   AgentSessionDTO,
+  AgentSessionHistoryQuery,
+  AgentSessionPageDTO,
 } from './contracts'
 import type { AgentManagementPort } from './ports'
 
@@ -22,6 +26,16 @@ export interface AgentAdapter extends AgentManagementPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/$/, '')}${path}`
+}
+
+function withQuery(path: string, query: object): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === '') continue
+    params.set(key, String(value))
+  }
+  const encoded = params.toString()
+  return encoded === '' ? path : `${path}?${encoded}`
 }
 
 function classify(code: string, status: number, message: string): AgentError {
@@ -93,6 +107,29 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
     )
 
   return {
+    listSessions: (query: AgentListSessionsQuery = {}, signal) =>
+      send<AgentSessionPageDTO>('GET', withQuery('/agent/sessions', query), undefined, signal),
+    getSession: (sessionId, signal) =>
+      send<AgentSessionDTO>(
+        'GET',
+        `/agent/sessions/${encodeURIComponent(sessionId)}`,
+        undefined,
+        signal,
+      ),
+    sessionHistory: (sessionId, query: AgentSessionHistoryQuery = {}, signal) =>
+      send<AgentRunPageDTO>(
+        'GET',
+        withQuery(`/agent/sessions/${encodeURIComponent(sessionId)}/history`, query),
+        undefined,
+        signal,
+      ),
+    renameSession: (sessionId, title, signal) =>
+      send<AgentSessionDTO>(
+        'PATCH',
+        `/agent/sessions/${encodeURIComponent(sessionId)}`,
+        { title },
+        signal,
+      ),
     sendMessage: (req, signal) =>
       send<AgentSendResultDTO>('POST', '/agent/conversations/messages', req, signal),
     getQueue: (sessionId, signal) =>
@@ -214,7 +251,10 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
         while (!signal.aborted) {
           const { done, value } = await reader.read()
           if (done) break
-          buffer += value.replace(/\r\n/g, '\n')
+          buffer += value
+          // Normalise CRLF only after both bytes are present so a chunk split
+          // between "\r" and "\n" is not mistaken for an extra event boundary.
+          buffer = buffer.replace(/\r\n/g, '\n')
           let boundary = buffer.indexOf('\n\n')
           while (boundary >= 0) {
             const raw = buffer.slice(0, boundary)
@@ -224,6 +264,17 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
             boundary = buffer.indexOf('\n\n')
           }
         }
+        // A stream may close without a trailing blank line; still deliver the
+        // last complete data frame when the caller has not aborted.
+        if (!signal.aborted && buffer.trim() !== '') {
+          const event = parseSseData(buffer)
+          if (event) yield event
+        }
+      } catch (err) {
+        // Cancelling a fetch body surfaces AbortError; end the iterator rather
+        // than leaking a DOMException past the capability port.
+        if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return
+        throw normalize(err)
       } finally {
         reader.releaseLock()
       }

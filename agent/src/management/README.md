@@ -59,6 +59,10 @@ Every request must carry the B02 §2 gateway headers:
 | `DELETE /agent/sessions/{sid}/messages/{mid}`, `POST .../withdraw` | withdraw queued message; returns `{queue}` |
 | `POST /agent/sessions/{sid}/archive` | idempotent archive; returns legacy `Session` |
 | `DELETE /agent/sessions/{sid}` | soft delete + one cleanup attempt; `{session_id,deleted:true,cleanup_pending}` |
+| `GET /agent/sessions` | `Sessions.List`: owner-scoped keyset page (`scope_type`, `scope_id`, `cursor`, `limit`; default 50, max 200); deleted rows excluded |
+| `GET /agent/sessions/{sid}` | `Sessions.Get`: owner-scoped `Session` (cross-owner is the same 404 `session_not_found`) |
+| `GET /agent/sessions/{sid}/history` | `Sessions.History`: keyset page of the session's runs (`cursor`, `limit`); `{runs,next_cursor?}` |
+| `PATCH /agent/sessions/{sid}` | `Sessions.Rename`: body `{"title":"..."}`; trims the title, rejects empty/wrong-typed titles; returns `Session` |
 | `GET /agent/sessions/{sid}/runs` | `{runs}` (Run DTOs, no events) |
 | `GET /agent/runs/{rid}` | `{run, approvals}` (credential-free views; no events/lease state) |
 | `POST /agent/runs/{rid}/cancel` | owner-authority cancel (no worker guard); `{run_id,status}`; idempotent on terminal runs |
@@ -66,11 +70,10 @@ Every request must carry the B02 §2 gateway headers:
 | `POST /agent/approvals/{aid}/decide` | `decision` + `idempotency_key`/`Idempotency-Key`; returns legacy `ApprovalView` |
 | `GET /internal/agent/approvals/{aid}` | gateway-only direct approval binding; owner-scoped; 404 for missing/cross-owner; platform error envelope |
 
-`Sessions.List`, `Sessions.Get`, `Sessions.History`, `Sessions.Rename` are
-declared-only in B01 §2: implemented as `ManagementService` facades
-(`listSessions`, `getSession`, `sessionHistory`, `renameSession`) and **not
-mounted**. Unknown paths/methods reproduce the retired handler's 404/405 split
-(e.g. `GET /agent/sessions/{sid}` -> 404, wrong method on a queue route -> 405).
+`Sessions.List`, `Sessions.Get`, `Sessions.History` and `Sessions.Rename` are
+mounted through the `ManagementService` facades (`listSessions`, `getSession`,
+`sessionHistory`, `renameSession`). Unknown paths/methods keep the retired
+handler's 404/405 split (e.g. wrong method on a queue route -> 405).
 
 Public `/agent/*` errors use the legacy `{"error":"<reason>"}` shape with status
 mapping `invalid 400`, `owner_inactive 403`, `not_found 404`,
@@ -80,7 +83,9 @@ mapping `invalid 400`, `owner_inactive 403`, `not_found 404`,
 `message_edit_failed`, `message_withdraw_failed`, `session_archive_failed`,
 `session_delete_failed`, `session_cleanup_failed`, `session_not_found`,
 `run_list_failed`, `run_not_found`, `approval_read_failed`, `cancel_failed`,
-`approval_decision_failed`, `invalid_after`, ...). The internal introspection
+`approval_decision_failed`, `invalid_after`, `session_list_failed`,
+`session_history_failed`, `session_rename_failed`, `invalid_cursor`,
+`invalid_limit`, `invalid_title`, ...). The internal introspection
 route uses `{"error":{"code","message","retryable"}}` (`unauthorized`,
 `contract_version_unsupported`, `not_found`, `internal`).
 

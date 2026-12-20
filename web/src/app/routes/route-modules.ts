@@ -1,4 +1,4 @@
-import { createElement, type ComponentType } from 'react'
+import { createElement, useMemo, type ComponentType } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
 import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
@@ -8,6 +8,8 @@ import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
 import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
 import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
+import { useIdentitySession } from '../providers/identity-session'
+import type { AgentPanelBindings, AgentPanelDeclaration, AgentPorts } from '@/features/agent'
 import type { CreationPorts } from '@/features/creation'
 import type { PublicAppearance } from '@/capabilities/policysettings'
 import { loadFeature, type FeatureModule } from './route-loaders'
@@ -227,7 +229,32 @@ export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', 
 })
 
 // agent（全局面板宿主，首屏后挂载）
-export const AgentPanelHost = componentFrom('agent', (module) => module.AgentPanelHost)
+type AgentPanelHostProps = {
+  declaration?: AgentPanelDeclaration | null
+  ports?: AgentPorts
+  bindings?: AgentPanelBindings
+}
+
+/**
+ * 生产装配注入真实 capability 端口。accountScope 取单一身份 profile 真源，
+ * 账号切换时新的 ports 让 Host 关闭面板并清会话态；DEV 演示 ports 显式传入时
+ * 仍优先演示端口，不污染生产链路。未接通的子轴由 agent-capability-ports 诚实回退。
+ */
+export const AgentPanelHost = componentFrom<'agent', AgentPanelHostProps>('agent', async (module) => {
+  const [runtime, capabilityPorts] = await Promise.all([
+    import('../adapters/agent-runtime'),
+    import('../adapters/agent-capability-ports'),
+  ])
+  return function AgentPanelHostWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const productionPorts = useMemo(
+      () => capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, { accountScope }),
+      [accountScope],
+    )
+    return createElement(module.AgentPanelHost, { ...props, ports: props.ports ?? productionPorts })
+  }
+})
 
 // auth-scene（独立场景 + 全局登录弹窗宿主）
 async function loadAuthScene(): Promise<{ module: FeatureModule<'auth'>; ports: ReturnType<typeof createAuthCapabilityPorts> }> {

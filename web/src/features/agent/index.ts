@@ -5,6 +5,7 @@
 
 export { AgentPanelHost } from './ui/agent-panel-host'
 export { AgentPanel } from './ui/agent-panel'
+export { createUnavailableAgentPorts, isUnavailableTransport } from './api/unavailable-ports'
 
 // 配置注册表（静态声明 + 服务端覆盖规则单点）
 export {
