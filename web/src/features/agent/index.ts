@@ -35,6 +35,7 @@ export type {
   AgentSessionSnapshot,
   AgentReceipt,
   AgentEvent,
+  AgentEventSubscriptionOptions,
 } from './api/ports'
 
 // 纯类型
@@ -64,6 +65,22 @@ export type {
   RefSelection,
   AgentSelection,
   AgentRunRequest,
+  AgentRunSummary,
+  AgentRunDetail,
+  AgentRunStatus,
+  AgentQueueView,
+  AgentQueueUpdate,
+  AgentQueueEditResult,
+  AgentSessionDeleteResult,
+  AgentCancelResult,
+  AgentEventBase,
+  AgentSnapshotEvent,
+  AgentTextDeltaEvent,
+  AgentToolCallEvent,
+  AgentToolResultEvent,
+  AgentStatusEvent,
+  AgentTerminalEvent,
+  AgentApprovalEvent,
   ModelOption,
   SkillSummary,
   AgentExtensionSlot,
@@ -104,3 +121,8 @@ export {
   filterModelsByRequirements,
   resolveDefaultModel,
 } from './model/model-selection'
+export {
+  normalizeRunStatus,
+  isActiveRunStatus,
+  isTerminalRunStatus,
+} from './model/run-status'

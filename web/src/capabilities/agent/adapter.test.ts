@@ -151,4 +151,105 @@ describe('capabilities/agent adapter', () => {
     for await (const event of cancelled.streamRunEvents('r-1', null, aborted.signal)) seen.push(event)
     expect(seen.length).toBe(0)
   })
+
+  test('sendMessage 上送正文 idempotency_key 并透传 Idempotency-Key 头', async () => {
+    let body: unknown
+    let header = ''
+    const fetchImpl = (async (_input: URL | RequestInfo, init?: RequestInit) => {
+      body = init?.body ? JSON.parse(String(init.body)) : null
+      header = new Headers(init?.headers).get('Idempotency-Key') ?? ''
+      return new Response(
+        JSON.stringify({ session_id: 's1', message_id: 'm1', revision: 1, replayed: false }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as unknown as FetchLike
+    const adapter = createAgentAdapter({ baseUrl: '/api', fetchImpl })
+    const result = await adapter.sendMessage({
+      scope: { type: 'platform', id: 'self' },
+      idempotency_key: 'idem-fixed',
+      text: 'hello',
+      selections: [],
+      skill_ids: [],
+      queue_mode: 'queue',
+    })
+    expect(result.session_id).toBe('s1')
+    expect(body).toMatchObject({ idempotency_key: 'idem-fixed', text: 'hello' })
+    expect(header).toBe('idem-fixed')
+  })
+
+  test('listModels 调公共 GET /api/models 并原样返回目录；未登录失败分类为 unauthenticated', async () => {
+    const calls: Array<{ url: string; method: string; accept: string | null }> = []
+    const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({
+        url,
+        method: init?.method ?? '',
+        accept: new Headers(init?.headers).get('Accept'),
+      })
+      if (url === '/api/models' && calls.length === 1) {
+        return new Response(
+          JSON.stringify([
+            { id: 'm1', code: 'text-a', name: 'Text A', capability: 'text', enabled: true, sort_order: 1 },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({ error: 'unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as FetchLike
+    const adapter = createAgentAdapter({ baseUrl: '/api', fetchImpl })
+    const models = await adapter.listModels()
+    expect(calls[0]).toEqual({ url: '/api/models', method: 'GET', accept: 'application/json' })
+    expect(models.map((item) => item.code)).toEqual(['text-a'])
+
+    const denied = createAgentAdapter({ baseUrl: '/api', fetchImpl })
+    await expect(denied.listModels()).rejects.toMatchObject({ kind: 'unauthenticated', status: 401 })
+  })
+
+  test('streamRunEvents 透传 after 游标、错误体公开 reason 分类且预取消不发起请求', async () => {
+    const urls: string[] = []
+    const fetchImpl = (async (input: URL | RequestInfo) => {
+      const url = String(input)
+      urls.push(url)
+      if (url.includes('/r-missing/events')) {
+        return new Response(JSON.stringify({ error: 'run_not_found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(
+        'event: terminal\ndata: {"seq":4,"run_id":"r-1","kind":"terminal","at":"2026-12-20T00:00:04Z","status":"canceled"}\n\n',
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      )
+    }) as unknown as FetchLike
+    const adapter = createAgentAdapter({ baseUrl: '/api', fetchImpl })
+    const events = []
+    for await (const event of adapter.streamRunEvents('r-1', 3, new AbortController().signal)) {
+      events.push(event)
+    }
+    expect(urls[0]).toBe('/api/agent/runs/r-1/events?after=3')
+    expect(events[0]?.kind).toBe('terminal')
+
+    await expect(
+      (async () => {
+        for await (const _event of adapter.streamRunEvents(
+          'r-missing',
+          null,
+          new AbortController().signal,
+        )) {
+          // consume
+        }
+      })(),
+    ).rejects.toMatchObject({ kind: 'not_found', status: 404, code: 'run_not_found' })
+
+    const controller = new AbortController()
+    controller.abort()
+    const before = urls.length
+    for await (const _event of adapter.streamRunEvents('r-1', null, controller.signal)) {
+      // consume
+    }
+    expect(urls.length).toBe(before)
+  })
 })

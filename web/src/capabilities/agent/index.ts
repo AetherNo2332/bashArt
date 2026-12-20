@@ -16,6 +16,7 @@ export type {
   AgentRunErrorDTO,
   AgentRunPageDTO,
   AgentRenameSessionRequest,
+  AgentPublicModelDTO,
   AgentScopeRefDTO,
   AgentSendRequest,
   AgentSendResultDTO,
@@ -23,4 +24,4 @@ export type {
   AgentSessionHistoryQuery,
   AgentSessionPageDTO,
 } from './contracts'
-export type { AgentManagementPort } from './ports'
+export type { AgentManagementPort, AgentPublicModelsPort } from './ports'

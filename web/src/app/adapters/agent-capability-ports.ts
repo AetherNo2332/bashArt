@@ -1,30 +1,59 @@
 import type {
   AgentApprovalViewDTO,
+  AgentEventDTO,
   AgentManagementPort,
+  AgentPublicModelDTO,
+  AgentPublicModelsPort,
+  AgentQueuedMessageDTO,
+  AgentQueueDTO,
+  AgentRunDTO,
   AgentScopeRefDTO,
   AgentSessionDTO,
 } from '@/capabilities/agent'
 import {
   createUnavailableAgentPorts,
+  isTerminalRunStatus,
+  normalizeRunStatus,
+  type AgentApprovalSnapshot,
+  type AgentEvent,
   type AgentMessage,
   type AgentPorts,
+  type AgentQueueEditResult,
+  type AgentQueueEntry,
+  type AgentQueueView,
   type AgentReceipt,
+  type AgentRunDetail,
   type AgentRunRequest,
+  type AgentRunStatus,
+  type AgentRunSummary,
   type AgentScope,
+  type AgentSessionDeleteResult,
   type AgentSessionSnapshot,
   type AgentSessionSummary,
   type AgentTransport,
-  type AgentApprovalSnapshot,
   type ApprovalDecision,
+  type ModelOption,
+  type QueueEntryStatus,
+  type SendMode,
 } from '@/features/agent'
 
 /**
  * agent 能力包 → agent 域端口。
  *
- * 只做 DTO 翻译与调用编排：真实走通的轴接 capability 端口，没有对应后端
- * 端点的轴（模型目录、技能目录、事件订阅）原样沿用 fallback 的 unavailable
- * 实现，不伪造数据。会话消息没有列表读端点，因此 openSession 只恢复服务端
- * 会话 id 与待审批快照；不会凭 run/事件猜测用户正文。
+ * 已接通真实后端轴：
+ * - 会话列表 / 打开快照 / 重命名 / 归档 / 删除；待审批快照回读；
+ * - 发送（同一次提交复用幂等键，成功后轮换；透传 model_id）；
+ * - run 级 SSE 订阅：snapshot / text_delta / tool_call / tool_result / status /
+ *   terminal 映射为域事件，afterSeq 透传 `?after=`，abort 由 AbortSignal 传递；
+ * - 真实取消 `POST /agent/runs/{rid}/cancel`、runs 列表与 run 详情；
+ * - 待发队列：读取 / CAS 暂停恢复插队 / 编辑 / 撤回（Node `/agent/sessions/{sid}/queue` 合同）；
+ * - 模型目录：公共 `GET /api/models`（经能力包 `AgentPublicModelsPort`），按文本能力筛选。
+ *
+ * 诚实保留缺口（不伪造数据）：
+ * - 技能目录 `listSkills`：后端无对应端点，沿用 fallback 的空实现；
+ * - 会话消息正文历史：`history` 只返回 runs，openSession 不凭 run 猜用户正文；
+ *   只有 run 的真实 SSE 事件会重建助手输出；
+ * - 上下文 / 轨迹实测：后端无读端点，快照保持空态。
  */
 
 export interface AgentCapabilityPortsOptions {
@@ -45,7 +74,11 @@ const EMPTY_CONTEXT = {
   breakdown: [],
 } as const
 
-function emptySnapshot(sessionId: string, approval: AgentApprovalSnapshot | null = null): AgentSessionSnapshot {
+function emptySnapshot(
+  sessionId: string,
+  approval: AgentApprovalSnapshot | null = null,
+  run?: AgentRunSummary,
+): AgentSessionSnapshot {
   return {
     sessionId,
     messages: [],
@@ -54,6 +87,7 @@ function emptySnapshot(sessionId: string, approval: AgentApprovalSnapshot | null
     // 浏览器当前没有 profile/capabilities 读端点：不冒充已声明的服务端能力。
     capabilities: { available: false, permissionModes: [], skills: [], writeTools: [] },
     trace: { stats: { requests: 0, totalUsed: 0, cacheHitRatio: null }, rows: [] },
+    ...(run ? { run } : {}),
   }
 }
 
@@ -61,6 +95,12 @@ function toTimestamp(value: string | undefined): number {
   if (!value) return 0
   const parsed = Date.parse(value)
   return Number.isFinite(parsed) ? parsed : 0
+}
+
+function toRunStatus(status: string): AgentRunStatus {
+  // 后端 Run 状态闭集为 queued/running/succeeded/failed/canceled；
+  // 未知值按 running 保守处理（不冒充完成）。
+  return normalizeRunStatus(status) ?? 'running'
 }
 
 function wireScope(scope: AgentScope): AgentScopeRefDTO {
@@ -96,11 +136,42 @@ function toApprovalSnapshot(approval: AgentApprovalViewDTO): AgentApprovalSnapsh
   }
 }
 
+function toRunSummary(run: AgentRunDTO): AgentRunSummary {
+  return {
+    runId: run.id,
+    sessionId: run.session_id,
+    status: toRunStatus(run.status),
+    latestSeq: run.latest_seq,
+    ...(run.error
+      ? {
+          error: {
+            runId: run.id,
+            message: run.error.message,
+            diagnostic: run.error.code,
+            severity: 'error' as const,
+          },
+        }
+      : {}),
+    ...(run.approval ? { approval: toApprovalSnapshot(run.approval) } : {}),
+    ...(run.created_at ? { createdAt: toTimestamp(run.created_at) } : {}),
+    ...(run.completed_at ? { completedAt: toTimestamp(run.completed_at) } : {}),
+  }
+}
+
+function pendingApproval(approvals: readonly AgentApprovalViewDTO[]): AgentApprovalSnapshot | null {
+  const pending = approvals.find((item) => item.status === 'pending')
+  return pending ? toApprovalSnapshot(pending) : null
+}
+
 function selectionId(ref: AgentRunRequest['refs'][number]): string {
   return `${ref.kind}:${ref.refId}`
 }
 
-function userMessage(receipt: { message_id: string; session_id: string }, request: AgentRunRequest, now: () => number): AgentMessage {
+function userMessage(
+  receipt: { message_id: string; session_id: string },
+  request: AgentRunRequest,
+  now: () => number,
+): AgentMessage {
   return {
     id: receipt.message_id,
     kind: 'user',
@@ -113,8 +184,174 @@ function userMessage(receipt: { message_id: string; session_id: string }, reques
   }
 }
 
+function toQueueEntry(dto: AgentQueuedMessageDTO): AgentQueueEntry {
+  const mode: SendMode = dto.mode === 'interject' ? 'interject' : 'queue'
+  let status: QueueEntryStatus = 'pending'
+  if (dto.status === 'claimed') status = 'sending'
+  else if (dto.status === 'failed') status = 'failed'
+  return {
+    id: dto.id,
+    text: dto.text,
+    mode,
+    status,
+    ...(dto.status === 'claimed' ? { dispatching: true } : {}),
+  }
+}
+
+/**
+ * Node `GET /agent/sessions/{sid}/queue` 的 `items` 是全部未撤回消息（含 `completed`），
+ * 而域内托盘只展示待发 / 派发中的条目：只映射 `queued` / `claimed` / `failed`，
+ * 不把已完成消息伪装成“待发”。
+ */
+function toQueueView(dto: AgentQueueDTO): AgentQueueView {
+  const items = dto.items
+    .filter((item) => item.status === 'queued' || item.status === 'claimed' || item.status === 'failed')
+    .map(toQueueEntry)
+  return {
+    paused: dto.paused,
+    revision: dto.revision,
+    items,
+    ...(dto.active_run_id ? { activeRunId: dto.active_run_id } : {}),
+  }
+}
+
+/**
+ * 公共模型目录 → 域 ModelOption。
+ * - 只取 enabled 且 capability=text 的逻辑模型；模型 id 用 `code`（Node profile 按 code 选模型）；
+ * - 公共列表不含 revision 能力规格；不在这里推导工具 / 视觉能力，仅保留文本对话基线；
+ * - 同一 code 多行去重（与后端 profile 的 allowed 列表一致）。
+ */
+function toModelOptions(dtos: readonly AgentPublicModelDTO[]): ModelOption[] {
+  const seen = new Set<string>()
+  const options: ModelOption[] = []
+  for (const dto of dtos) {
+    if (!dto || dto.enabled !== true) continue
+    if (typeof dto.capability !== 'string' || dto.capability.trim().toLowerCase() !== 'text') continue
+    const code = typeof dto.code === 'string' ? dto.code.trim() : ''
+    if (code === '' || seen.has(code)) continue
+    seen.add(code)
+    options.push({
+      id: code,
+      label: (typeof dto.name === 'string' && dto.name.trim() !== '' ? dto.name.trim() : code),
+      requirements: { text: true, toolCalling: false, streamOutput: true, vision: false },
+    })
+  }
+  return options
+}
+
+/** 仅把服务端真正下发的 run 事件翻译成域事件；snapshot 缺 run 时不造假快照。 */
+function toAgentEvents(dto: AgentEventDTO): AgentEvent[] {
+  const at = toTimestamp(dto.at)
+  const runId = dto.run_id
+  const events: AgentEvent[] = []
+  if (dto.approval) {
+    events.push({
+      seq: dto.seq,
+      kind: 'approval',
+      runId,
+      at,
+      approval: toApprovalSnapshot(dto.approval),
+    })
+  }
+  switch (dto.kind) {
+    case 'snapshot': {
+      if (dto.run) events.push({ seq: dto.seq, kind: 'snapshot', runId, at, run: toRunSummary(dto.run) })
+      return events
+    }
+    case 'text_delta': {
+      events.push({ seq: dto.seq, kind: 'text_delta', runId, at, text: dto.text ?? '' })
+      return events
+    }
+    case 'tool_call': {
+      events.push({
+        seq: dto.seq,
+        kind: 'tool_call',
+        runId,
+        at,
+        ...(dto.call_id !== undefined ? { callId: dto.call_id } : {}),
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.text !== undefined ? { text: dto.text } : {}),
+      })
+      return events
+    }
+    case 'tool_result': {
+      events.push({
+        seq: dto.seq,
+        kind: 'tool_result',
+        runId,
+        at,
+        ...(dto.call_id !== undefined ? { callId: dto.call_id } : {}),
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.text !== undefined ? { text: dto.text } : {}),
+      })
+      return events
+    }
+    case 'terminal': {
+      events.push({
+        seq: dto.seq,
+        kind: 'terminal',
+        runId,
+        at,
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.text !== undefined ? { text: dto.text } : {}),
+        ...(dto.run ? { run: toRunSummary(dto.run) } : {}),
+      })
+      return events
+    }
+    case 'status': {
+      events.push({
+        seq: dto.seq,
+        kind: 'status',
+        runId,
+        at,
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.text !== undefined ? { text: dto.text } : {}),
+        ...(dto.run ? { run: toRunSummary(dto.run) } : {}),
+      })
+      return events
+    }
+    default: {
+      // 公共 SSE 目前只发上述 kind；若未来新增未知 kind，按 status 原样透传状态字符串，
+      // 不凭 kind 猜文本 / 终态。
+      events.push({
+        seq: dto.seq,
+        kind: 'status',
+        runId,
+        at,
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.text !== undefined ? { text: dto.text } : {}),
+        ...(dto.run ? { run: toRunSummary(dto.run) } : {}),
+      })
+      return events
+    }
+  }
+}
+
+function parseCursor(cursor: string | null): number | null {
+  if (cursor === null) return null
+  const raw = cursor.trim()
+  if (raw === '') return null
+  if (!/^\d+$/.test(raw)) {
+    throw { kind: 'invalid', status: 400, code: 'invalid_cursor', message: 'invalid event cursor' }
+  }
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value)) {
+    throw { kind: 'invalid', status: 400, code: 'invalid_cursor', message: 'invalid event cursor' }
+  }
+  return value
+}
+
+function isAbortLike(error: unknown): boolean {
+  return (
+    (typeof error === 'object' && error !== null && (error as { kind?: unknown }).kind === 'aborted') ||
+    (error instanceof Error && error.name === 'AbortError')
+  )
+}
+
 export function createAgentCapabilityPorts(
-  management: AgentManagementPort,
+  management: AgentManagementPort & Partial<AgentPublicModelsPort>,
   options: AgentCapabilityPortsOptions,
 ): AgentPorts {
   const fallback = options.fallback ?? createUnavailableAgentPorts()
@@ -129,6 +366,10 @@ export function createAgentCapabilityPorts(
         : `agent-${now()}-${Math.random().toString(36).slice(2)}`
     })
 
+  // 同一逻辑提交（会话 + scope + 文本 + selections + 模型 + 队列模式）在成功前复用同一幂等键；
+  // 成功回执后删除映射，下一次相同文本是新的提交，拿新键（避免重放旧回执）。
+  const pendingSendKeys = new Map<string, string>()
+
   const openSession: AgentTransport['openSession'] = async (declaration, signal) => {
     const page = await management.listSessions(
       {
@@ -142,19 +383,28 @@ export function createAgentCapabilityPorts(
     if (!session) return emptySnapshot('')
 
     let approval: AgentApprovalSnapshot | null = null
+    let run: AgentRunSummary | undefined
     try {
       const history = await management.sessionHistory(session.id, { limit: 1 }, signal)
       const latest = history.runs[0]
       if (latest) {
-        const detail = await management.getRun(latest.id, signal)
-        const pending = detail.approvals.find((item) => item.status === 'pending')
-        if (pending) approval = toApprovalSnapshot(pending)
+        run = toRunSummary(latest)
+        try {
+          const detail = await management.getRun(latest.id, signal)
+          run = toRunSummary(detail.run)
+          approval = pendingApproval(detail.approvals)
+        } catch (error) {
+          if (signal?.aborted) throw error
+          // run 详情 / 审批读失败：保留 history 给到的 run 摘要，不伪造“待审批”。
+        }
       }
     } catch (error) {
       if (signal?.aborted) throw error
       // 审批 / 历史读轴不可用时保持空快照，不伪造“待审批”或会话内容。
     }
-    return emptySnapshot(session.id, approval)
+    // 只有仍在进行中的 run 才需要面板挂载后继续订阅 SSE；终态 run 的正文没有读端点，
+    // 不在打开会话时伪造成消息历史。
+    return emptySnapshot(session.id, approval, run && !isTerminalRunStatus(run.status) ? run : undefined)
   }
 
   const sendMessage: AgentTransport['sendMessage'] = async (
@@ -162,27 +412,53 @@ export function createAgentCapabilityPorts(
     request: AgentRunRequest,
     signal?: AbortSignal,
   ): Promise<AgentReceipt> => {
+    const scope = wireScope(request.scope)
+    const selections = request.refs.map((ref) => ({
+      id: selectionId(ref),
+      kind: ref.kind,
+      ref: ref.refId,
+    }))
+    const skillIds = request.refs.filter((ref) => ref.kind === 'skill').map((ref) => ref.refId)
+    const queueMode = request.mode
+    const modelId = request.modelId?.trim() ?? ''
+    const fingerprint = JSON.stringify([
+      sessionId,
+      scope.type,
+      scope.id,
+      request.prompt,
+      selections.map((selection) => [selection.id, selection.kind, selection.ref]),
+      modelId,
+      skillIds,
+      queueMode,
+    ])
+    const idempotencyKey =
+      request.idempotencyKey?.trim() || pendingSendKeys.get(fingerprint) || newId()
+    pendingSendKeys.set(fingerprint, idempotencyKey)
+
+    // 失败（含取消 / 断线）时不删除 pending key：同一 draft / 提交重试复用同键；
+    // 不同内容指纹不同拿新键。只有拿到成功回执后才轮换。
     const result = await management.sendMessage(
       {
         ...(sessionId !== '' ? { session_id: sessionId } : {}),
-        scope: wireScope(request.scope),
-        idempotency_key: newId(),
+        scope,
+        idempotency_key: idempotencyKey,
         text: request.prompt,
-        selections: request.refs.map((ref) => ({
-          id: selectionId(ref),
-          kind: ref.kind,
-          ref: ref.refId,
-        })),
-        skill_ids: request.refs.filter((ref) => ref.kind === 'skill').map((ref) => ref.refId),
-        queue_mode: request.mode,
+        selections,
+        ...(modelId !== '' ? { model_id: modelId } : {}),
+        skill_ids: skillIds,
+        queue_mode: queueMode,
       },
       signal,
     )
+    pendingSendKeys.delete(fingerprint)
+
     return {
       sessionId: result.session_id,
       messageId: result.message_id,
       messages: [userMessage(result, request, now)],
       conflicts: [],
+      ...(result.run_id ? { runId: result.run_id } : {}),
+      ...(result.replayed ? { replayed: true } : {}),
     }
   }
 
@@ -205,17 +481,149 @@ export function createAgentCapabilityPorts(
     return page.sessions.map(toSessionSummary)
   }
 
+  const listModels: AgentTransport['listModels'] = async (scope, signal) => {
+    if (typeof management.listModels !== 'function') {
+      return fallbackTransport.listModels(scope, signal)
+    }
+    const models = await management.listModels(signal)
+    return toModelOptions(models)
+  }
+
+  const subscribeEvents: AgentTransport['subscribeEvents'] = (
+    sessionId,
+    cursor,
+    signal,
+    subscriptionOptions,
+  ) => {
+    const runIdOption = subscriptionOptions?.runId
+    const afterSeqOption = subscriptionOptions?.afterSeq
+    return (async function* (): AsyncIterable<AgentEvent> {
+      try {
+        if (signal.aborted) return
+        const afterSeq =
+          afterSeqOption !== undefined ? afterSeqOption : parseCursor(cursor)
+        let runId = runIdOption?.trim() ?? ''
+        if (runId === '') {
+          // 保持旧会话级调用形状：只解析会话最新活跃 run（或最新 run），不造 run id。
+          const runs = await management.listRuns(sessionId, signal)
+          if (signal.aborted) return
+          const active = runs.find((item) => !isTerminalRunStatus(toRunStatus(item.status)))
+          const chosen = active ?? runs[0]
+          if (!chosen) return
+          runId = chosen.id
+        }
+        for await (const dto of management.streamRunEvents(runId, afterSeq, signal)) {
+          if (signal.aborted) return
+          for (const event of toAgentEvents(dto)) yield event
+        }
+      } catch (error) {
+        if (signal.aborted || isAbortLike(error)) return
+        throw error
+      }
+    })()
+  }
+
+  const listRuns: NonNullable<AgentTransport['listRuns']> = async (sessionId, signal) => {
+    const runs = await management.listRuns(sessionId, signal)
+    return runs.map(toRunSummary)
+  }
+
+  const getRun: NonNullable<AgentTransport['getRun']> = async (runId, signal) => {
+    const detail = await management.getRun(runId, signal)
+    return {
+      run: toRunSummary(detail.run),
+      approval: pendingApproval(detail.approvals),
+    } satisfies AgentRunDetail
+  }
+
+  const cancelRun: NonNullable<AgentTransport['cancelRun']> = async (runId, reason, signal) => {
+    const result = await management.cancelRun(runId, reason, signal)
+    return { runId: result.run_id, status: toRunStatus(result.status) }
+  }
+
+  const getQueue: NonNullable<AgentTransport['getQueue']> = async (sessionId, signal) => {
+    const queue = await management.getQueue(sessionId, signal)
+    return toQueueView(queue)
+  }
+
+  const updateQueue: NonNullable<AgentTransport['updateQueue']> = async (sessionId, update, signal) => {
+    const queue = await management.updateQueue(
+      sessionId,
+      {
+        expected_revision: update.expectedRevision,
+        ...(update.paused !== undefined ? { paused: update.paused } : {}),
+        ...(update.promoteMessageId !== undefined ? { promote_message_id: update.promoteMessageId } : {}),
+      },
+      signal,
+    )
+    return toQueueView(queue)
+  }
+
+  const editQueuedMessage: NonNullable<AgentTransport['editQueuedMessage']> = async (
+    sessionId,
+    messageId,
+    text,
+    expectedRevision,
+    signal,
+  ) => {
+    const message = await management.editQueuedMessage(
+      sessionId,
+      messageId,
+      { expected_revision: expectedRevision, text },
+      signal,
+    )
+    return { entry: toQueueEntry(message), revision: message.revision } satisfies AgentQueueEditResult
+  }
+
+  const removeQueuedMessage: NonNullable<AgentTransport['removeQueuedMessage']> = (
+    sessionId,
+    messageId,
+    expectedRevision,
+    signal,
+  ) =>
+    management
+      .deleteQueuedMessage(sessionId, messageId, expectedRevision, signal)
+      .then(toQueueView)
+
+  const renameSession: NonNullable<AgentTransport['renameSession']> = async (sessionId, title, signal) => {
+    const session = await management.renameSession(sessionId, title, signal)
+    return toSessionSummary(session)
+  }
+
+  const archiveSession: NonNullable<AgentTransport['archiveSession']> = async (sessionId, signal) => {
+    const session = await management.archiveSession(sessionId, signal)
+    return toSessionSummary(session)
+  }
+
+  const deleteSession: NonNullable<AgentTransport['deleteSession']> = async (sessionId, signal) => {
+    const result = await management.deleteSession(sessionId, signal)
+    return {
+      sessionId: result.session_id,
+      deleted: result.deleted,
+      cleanupPending: result.cleanup_pending,
+    } satisfies AgentSessionDeleteResult
+  }
+
   const transport: AgentTransport = {
     // 不能对象展开 fallbackTransport：它带 unavailable 标记 symbol，展开会把
-    // 真实端口误标成不可用。未接通的轴逐个转发 fallback 的空实现。
+    // 真实端口误标成不可用。只有后端确实没有端点的轴逐个转发 fallback 的空实现。
     openSession,
     sendMessage,
-    subscribeEvents: (sessionId, cursor, signal) =>
-      fallbackTransport.subscribeEvents(sessionId, cursor, signal),
+    subscribeEvents,
     decideApproval,
-    listModels: (scope, signal) => fallbackTransport.listModels(scope, signal),
+    listModels,
     listSkills: (scope, signal) => fallbackTransport.listSkills(scope, signal),
     listSessions,
+    listRuns,
+    getRun,
+    cancelRun,
+    getQueue,
+    updateQueue,
+    editQueuedMessage,
+    removeQueuedMessage,
+    renameSession,
+    archiveSession,
+    deleteSession,
   }
 
   return { transport, accountScope: options.accountScope }

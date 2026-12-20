@@ -5,6 +5,7 @@ import type {
   AgentMessage,
   AgentPermissionMode,
   AgentQueueEntry,
+  AgentRunStatus,
   SendMode,
 } from './types'
 
@@ -19,6 +20,10 @@ export type AgentPanelView = 'chat' | 'history' | 'settings' | 'trace'
 export interface ConversationSlice {
   activeView: AgentPanelView
   sessionId: string
+  /** 当前正在跟踪 / 已结束的最近一次运行 id（真实后端 run）。 */
+  runId: string | null
+  /** 当前运行状态（来自真实 run / SSE / 取消回执）。 */
+  runStatus: AgentRunStatus | null
   draft: string
   sendMode: SendMode
   messages: AgentMessage[]
@@ -30,6 +35,8 @@ export interface ConversationSlice {
   permissionMode: AgentPermissionMode
   skillIds: string[]
   setSessionId(id: string): void
+  setRun(runId: string | null, status: AgentRunStatus | null): void
+  setRunStatus(status: AgentRunStatus | null): void
   setActiveView(view: AgentPanelView): void
   setDraft(text: string): void
   setSendMode(mode: SendMode): void
@@ -53,6 +60,8 @@ export const createConversationSlice: StateCreator<
 > = (set) => ({
   activeView: 'chat',
   sessionId: '',
+  runId: null,
+  runStatus: null,
   draft: '',
   sendMode: 'queue',
   messages: [],
@@ -70,6 +79,14 @@ export const createConversationSlice: StateCreator<
 
   setSessionId(id) {
     set({ sessionId: id })
+  },
+
+  setRun(runId, status) {
+    set({ runId, runStatus: status })
+  },
+
+  setRunStatus(status) {
+    set({ runStatus: status })
   },
 
   setDraft(text) {
@@ -127,6 +144,8 @@ export const createConversationSlice: StateCreator<
   resetConversation() {
     set({
       sessionId: '',
+      runId: null,
+      runStatus: null,
       draft: '',
       messages: [],
       queue: [],

@@ -6,6 +6,7 @@ import type {
   AgentError,
   AgentEventDTO,
   AgentListSessionsQuery,
+  AgentPublicModelDTO,
   AgentQueueDTO,
   AgentQueuedMessageDTO,
   AgentRunDTO,
@@ -15,14 +16,14 @@ import type {
   AgentSessionHistoryQuery,
   AgentSessionPageDTO,
 } from './contracts'
-import type { AgentManagementPort } from './ports'
+import type { AgentManagementPort, AgentPublicModelsPort } from './ports'
 
 export interface AgentAdapterDeps {
   baseUrl?: string
   fetchImpl: FetchLike
 }
 
-export interface AgentAdapter extends AgentManagementPort {}
+export interface AgentAdapter extends AgentManagementPort, AgentPublicModelsPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/$/, '')}${path}`
@@ -131,7 +132,25 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
         signal,
       ),
     sendMessage: (req, signal) =>
-      send<AgentSendResultDTO>('POST', '/agent/conversations/messages', req, signal),
+      send<AgentSendResultDTO>(
+        'POST',
+        '/agent/conversations/messages',
+        req,
+        signal,
+        // 公开发送以上送正文 `idempotency_key` 为准；同时透传标准头，网关会原样转发。
+        req.idempotency_key ? { 'Idempotency-Key': req.idempotency_key } : undefined,
+      ),
+    async listModels(signal) {
+      // baseUrl 默认 `/api`，因此 `/models` 即公开目录 `GET /api/models`；不走 admin 面。
+      const models = await send<AgentPublicModelDTO[]>(
+        'GET',
+        '/models',
+        undefined,
+        signal,
+        { Accept: 'application/json' },
+      )
+      return Array.isArray(models) ? models : []
+    },
     getQueue: (sessionId, signal) =>
       send<AgentQueueDTO>(
         'GET',
@@ -217,16 +236,23 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
         idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       ),
     async *streamRunEvents(runId, afterSeq, signal) {
+      if (signal.aborted) return
       const query = afterSeq !== null ? `?after=${encodeURIComponent(String(afterSeq))}` : ''
-      const response = await fetchImpl(
-        joinUrl(baseUrl, `/agent/runs/${encodeURIComponent(runId)}/events${query}`),
-        {
-          method: 'GET',
-          credentials: 'include',
-          headers: { Accept: 'text/event-stream' },
-          signal,
-        },
-      )
+      let response: Response
+      try {
+        response = await fetchImpl(
+          joinUrl(baseUrl, `/agent/runs/${encodeURIComponent(runId)}/events${query}`),
+          {
+            method: 'GET',
+            credentials: 'include',
+            headers: { Accept: 'text/event-stream' },
+            signal,
+          },
+        )
+      } catch (err) {
+        if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return
+        throw normalize(err)
+      }
       if (!response.ok) {
         let code = ''
         let message = `HTTP ${response.status}`
@@ -236,6 +262,14 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
           if (typeof parsed.error === 'string') {
             code = parsed.error
             message = parsed.error
+          } else if (
+            parsed.error !== null &&
+            typeof parsed.error === 'object' &&
+            typeof (parsed.error as { code?: unknown }).code === 'string'
+          ) {
+            code = (parsed.error as { code: string }).code
+            const inner = (parsed.error as { message?: unknown }).message
+            if (typeof inner === 'string' && inner !== '') message = inner
           }
         } catch {
           // keep fallback
@@ -276,6 +310,11 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
         if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return
         throw normalize(err)
       } finally {
+        try {
+          await reader.cancel()
+        } catch {
+          // The stream may already be closed; releaseLock below is the only requirement.
+        }
         reader.releaseLock()
       }
     },
