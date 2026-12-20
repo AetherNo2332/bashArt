@@ -71,17 +71,17 @@ function ObjectRow({
     )
 
   return (
-    <div className="grid min-w-0 gap-1.5 rounded-[10px] bg-line-subtle/60 px-2.5 py-2">
+    <div className="grid min-w-0 gap-1.5 rounded-chip bg-line-subtle/60 px-2.5 py-2">
       <div className="flex min-w-0 items-center gap-1.5">
         <span
-          className={`flex-none rounded-[5px] px-1.5 py-0.5 text-label font-bold leading-4 ${OP_TONE_CLASS[opTone]}`}
+          className={`flex-none rounded-sm px-1.5 py-0.5 text-label font-bold leading-4 ${OP_TONE_CLASS[opTone]}`}
         >
           {t(opLabelKey as MessageKey)}
         </span>
         <div className="flex min-w-0 items-center gap-1.5">
           {title}
           {object.nodeTypeLabel ? (
-            <span className="flex-none rounded-[4px] bg-line-subtle px-1.5 text-label leading-tight text-muted">
+            <span className="flex-none rounded-xs bg-line-subtle px-1.5 text-label leading-tight text-muted">
               {object.nodeTypeLabel}
             </span>
           ) : null}
@@ -91,7 +91,7 @@ function ObjectRow({
       {object.fields && object.fields.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {object.fields.map((field) => (
-            <span key={field} className="rounded-[4px] bg-line-subtle px-1.5 py-0.5 text-label text-muted">
+            <span key={field} className="rounded-xs bg-line-subtle px-1.5 py-0.5 text-label text-muted">
               {field}
             </span>
           ))}
@@ -101,7 +101,7 @@ function ObjectRow({
       {object.details && object.details.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
           {object.details.map((detail) => (
-            <span key={detail} className="rounded-[4px] bg-line-subtle px-1.5 py-0.5 text-label text-muted">
+            <span key={detail} className="rounded-xs bg-line-subtle px-1.5 py-0.5 text-label text-muted">
               {detail}
             </span>
           ))}
@@ -126,8 +126,8 @@ function ObjectRow({
           <span
             className={
               object.decision === 'allow'
-                ? 'rounded-[4px] bg-success-soft px-1.5 py-0.5 text-label text-success'
-                : 'rounded-[4px] bg-line-subtle px-1.5 py-0.5 text-label text-muted'
+                ? 'rounded-xs bg-success-soft px-1.5 py-0.5 text-label text-success'
+                : 'rounded-xs bg-line-subtle px-1.5 py-0.5 text-label text-muted'
             }
           >
             {object.decision === 'allow'
@@ -161,7 +161,7 @@ export function AgentApprovalCard({
       className="flex min-w-0 flex-col gap-2 rounded-xl bg-raised p-5"
     >
       <div className="flex min-w-0 items-center gap-2.5">
-        <span className="grid size-[30px] flex-none place-items-center rounded-[9px] bg-info-soft text-info">
+        <span className="grid size-[30px] flex-none place-items-center rounded-md bg-info-soft text-info">
           <ShieldCheck className="size-4" />
         </span>
         <h3 className="min-w-0 flex-1 truncate text-body font-semibold leading-5 text-fg">
@@ -192,7 +192,7 @@ export function AgentApprovalCard({
         aria-expanded={reasonOpen}
         disabled={submitting}
         onClick={() => setReasonOpen((value) => !value)}
-        className="mt-2.5 inline-flex self-start rounded-[5px] px-1 py-0.5 text-caption text-info hover:underline"
+        className="mt-2.5 inline-flex self-start rounded-sm px-1 py-0.5 text-caption text-info hover:underline"
       >
         {reasonOpen ? t('agent.approval.reasonToggle.hide') : t('agent.approval.reasonToggle.show')}
       </button>
@@ -215,7 +215,7 @@ export function AgentApprovalCard({
         <Button
           variant="outline"
           size="md"
-          className="min-h-9 rounded-[9px] px-3.5 text-ui font-semibold"
+          className="min-h-9 rounded-md px-3.5 text-ui font-semibold"
           disabled={!connected}
           onClick={() => onDecide('defer', reasonText)}
         >
@@ -224,7 +224,7 @@ export function AgentApprovalCard({
         <Button
           variant="default"
           size="md"
-          className="min-h-9 min-w-[116px] rounded-[9px] px-3.5 text-ui font-semibold"
+          className="min-h-9 min-w-[116px] rounded-md px-3.5 text-ui font-semibold"
           disabled={!canApprove}
           onClick={() => onDecide('allow', reasonText)}
         >

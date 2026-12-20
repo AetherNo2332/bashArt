@@ -2,7 +2,7 @@ import { ArrowUp } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
-import { PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
+import { InputBezel, PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
 import { Select } from '@/shared/ui/select'
 import { SpotlightSurface } from '@/shared/ui/spotlight-surface'
 import type { ComposerState } from '../../hooks/use-composer'
@@ -70,15 +70,15 @@ export function LandingHero({
         <p className="text-body text-muted">{t('creation.home.subtitle')}</p>
       </div>
 
-      <SpotlightSurface className="w-full rounded-[20px]">
-        <div className="w-full rounded-[20px] border border-line-subtle bg-surface p-[4px] shadow-[var(--bc-overlay-shadow)] transition-colors duration-[var(--motion-dur-fast)] ease-out-soft focus-within:border-line-strong motion-reduce:transition-none">
+      <SpotlightSurface className="w-full rounded-shell">
+        <InputBezel>
           <PromptInput
             value={session.draft}
             onValueChange={session.setDraft}
             onSubmit={() => {
               if (canSend) void session.submit()
             }}
-            className="w-full rounded-[16px] border border-line bg-raised p-4 shadow-[var(--bc-inset)]"
+            className="w-full p-4"
           >
             <PromptInputTextarea
               placeholder={t('creation.home.inputPlaceholder')}
@@ -137,7 +137,7 @@ export function LandingHero({
               </div>
             </PromptInputActions>
           </PromptInput>
-        </div>
+        </InputBezel>
       </SpotlightSurface>
 
       {!ports.available ? (

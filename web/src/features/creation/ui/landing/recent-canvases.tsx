@@ -148,7 +148,7 @@ function CanvasCards({
               className="flex h-full w-full flex-col text-left"
               onClick={() => onOpenCanvas?.(canvas.id)}
             >
-              <div className="relative flex aspect-video items-center justify-center rounded-[19px] bg-sunken">
+              <div className="relative flex aspect-video items-center justify-center rounded-shell bg-sunken">
                 <Frame aria-hidden className="size-8 text-faint" />
                 <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-md border border-line-subtle bg-raised px-1.5 py-0.5 text-caption text-muted">
                   <Layers3 aria-hidden />
