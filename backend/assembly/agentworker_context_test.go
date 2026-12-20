@@ -11,8 +11,6 @@ import (
 
 	"bashart/backend/capability/agentgateway"
 	agentcontextapi "bashart/backend/foundation/turncontext"
-	critiqueapi "bashart/backend/modules/critique/api"
-	critiqueagent "bashart/backend/modules/critique/surface/agent"
 	dramaapi "bashart/backend/modules/drama/api"
 	dramaagent "bashart/backend/modules/drama/surface/agent"
 )
@@ -208,7 +206,7 @@ func TestAgentWorkerContextFetch_ErrorClassificationIsMinimalAndContinues(t *tes
 		},
 	}
 	providers := []*agentWorkerTestContextProvider{
-		newProvider("denied", agentcontextapi.Optional, critiqueapi.ErrDenied),
+		newProvider("denied", agentcontextapi.Optional, dramaapi.ErrDenied),
 		newProvider("invalid", agentcontextapi.Optional, dramaapi.ErrInvalid),
 		newProvider("unavailable", agentcontextapi.Required, dramaapi.ErrUnavailable),
 		newProvider("timeout", agentcontextapi.Optional, context.DeadlineExceeded),
@@ -267,7 +265,7 @@ func TestAgentWorkerContextFetch_OwnerIsolationAndLocatorOnlySelections(t *testi
 				}
 			}
 			if turn.OwnerUserID != agentWorkerTestOtherOwner {
-				return nil, errors.Join(critiqueapi.ErrDenied, errors.New(aliceTitle))
+				return nil, errors.Join(dramaapi.ErrDenied, errors.New(aliceTitle))
 			}
 			return []agentcontextapi.Fragment{{ID: "bob.1", Key: "bob:1", Provider: "isolation.provider", Title: "Bob", Text: "bob only", Tokens: 2}}, nil
 		},
@@ -400,44 +398,33 @@ func TestAgentWorkerContextFetch_SelectionWithoutRefUsesIDLocator(t *testing.T) 
 	}
 }
 
-func TestAgentWorkerContextFetch_RealCritiqueAndDramaProviders(t *testing.T) {
-	critiqueContext, err := critiqueagent.NewContextProvider(agentWorkerFakeCritiqueService{})
-	if err != nil {
-		t.Fatalf("critique context provider: %v", err)
-	}
+func TestAgentWorkerContextFetch_RealDramaProvider(t *testing.T) {
 	dramaContext, err := dramaagent.NewContextProvider(agentWorkerFakeDramaReader{})
 	if err != nil {
 		t.Fatalf("drama context provider: %v", err)
 	}
-	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{contextProviders: []agentcontextapi.Provider{critiqueContext, dramaContext}})
+	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{contextProviders: []agentcontextapi.Provider{dramaContext}})
 	selections := []map[string]any{
-		{"id": "asset-1", "kind": "asset_image", "ref": "asset-1"},
 		{"id": "work-1", "kind": "drama_work", "ref": "work-1"},
 		{"id": "episode-1", "kind": "drama_episode", "ref": "episode-1"},
 	}
 	wire := env.contextFetch(agentWorkerTestOwner, agentWorkerContextBody(agentWorkerTestOwner, "drama", "work-1", selections))
-	if len(wire.Providers) != 2 {
-		t.Fatalf("providers = %d, want 2", len(wire.Providers))
+	if len(wire.Providers) != 1 {
+		t.Fatalf("providers = %d, want 1", len(wire.Providers))
 	}
-	if wire.Providers[0].Name != "critique.report.context" || wire.Providers[1].Name != "drama.episode.context" {
-		t.Fatalf("provider names = %q, %q", wire.Providers[0].Name, wire.Providers[1].Name)
+	if wire.Providers[0].Name != "drama.episode.context" {
+		t.Fatalf("provider name = %q", wire.Providers[0].Name)
 	}
-	for i, provider := range wire.Providers {
-		if provider.Requirement != "optional" {
-			t.Fatalf("provider[%d] requirement = %q, want optional", i, provider.Requirement)
-		}
-		if string(provider.Error) != "null" {
-			t.Fatalf("provider[%d] error = %s, want null", i, provider.Error)
-		}
+	if wire.Providers[0].Requirement != "optional" {
+		t.Fatalf("provider requirement = %q, want optional", wire.Providers[0].Requirement)
 	}
-	// The real Critique provider reads reports/reviews; the fake service has
-	// none, so it yields no fragments. The real Drama provider returns its one
-	// episode fragment for the zero-value fake reader; the handler passes it
-	// through with the real provider name and no Go-side trimming.
-	if string(wire.Providers[0].Fragments) != "[]" {
-		t.Fatalf("critique fragments = %s, want []", wire.Providers[0].Fragments)
+	if string(wire.Providers[0].Error) != "null" {
+		t.Fatalf("provider error = %s, want null", wire.Providers[0].Error)
 	}
-	dramaFragments := wire.fragmentsFor(t, 1)
+	// The real Drama provider returns its one episode fragment for the
+	// zero-value fake reader; the handler passes it through with the real
+	// provider name and no Go-side trimming.
+	dramaFragments := wire.fragmentsFor(t, 0)
 	if len(dramaFragments) != 1 || dramaFragments[0].Provider != "drama.episode.context" {
 		t.Fatalf("drama fragments = %+v", dramaFragments)
 	}

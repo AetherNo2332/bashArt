@@ -111,7 +111,7 @@ type Runs interface {
 ### 3.3 `contracts/agentprotocol`
 
 - `/internal-agent` claim/renew/cancel/snapshot/model-step/tool-batch/tool-advance/compaction/events 帧的 JSON Schema。
-- Go 与 TS 共用；`cmd/export-agent-tool-schema` 离线导出 `agent/harness/TOOL_SCHEMA.json`，零 DB/零 Host。
+- Go 与 TS 共用；`scripts/export-agent-tool-schema` 离线导出 `agent/harness/TOOL_SCHEMA.json`，零 DB/零 Host。
 - 破坏性变更才 bump SchemaVersion；纯新增不 bump。
 
 ## 4. 工具三平面与装配

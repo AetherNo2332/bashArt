@@ -9,7 +9,6 @@ import (
 	"bashart/backend/capability/agentgateway"
 	identityapi "bashart/backend/capability/identity/api"
 	agentcontextapi "bashart/backend/foundation/turncontext"
-	critiqueapi "bashart/backend/modules/critique/api"
 	dramaapi "bashart/backend/modules/drama/api"
 )
 
@@ -177,11 +176,10 @@ func classifyAgentWorkerContextError(err error) *agentWorkerContextErrorView {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return &agentWorkerContextErrorView{Code: "unavailable", Message: "context provider is unavailable"}
 	case errors.Is(err, agentcontextapi.ErrInvalid),
-		errors.Is(err, critiqueapi.ErrInvalid), errors.Is(err, critiqueapi.ErrNotFound), errors.Is(err, critiqueapi.ErrInvalidOutput),
 		errors.Is(err, dramaapi.ErrInvalid), errors.Is(err, dramaapi.ErrNotFound), errors.Is(err, dramaapi.ErrCrossWork):
 		return &agentWorkerContextErrorView{Code: "invalid", Message: "context request is invalid"}
 	case errors.Is(err, agentcontextapi.ErrRequiredMissing),
-		errors.Is(err, critiqueapi.ErrDenied), errors.Is(err, dramaapi.ErrDenied), errors.Is(err, dramaapi.ErrFeatureDisabled):
+		errors.Is(err, dramaapi.ErrDenied), errors.Is(err, dramaapi.ErrFeatureDisabled):
 		return &agentWorkerContextErrorView{Code: "denied", Message: "context access is denied"}
 	default:
 		return &agentWorkerContextErrorView{Code: "unavailable", Message: "context provider is unavailable"}
