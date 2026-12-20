@@ -51,7 +51,6 @@
 | GET/POST/DELETE | `/assets/**` | self（`/assets/admin/**` 为 admin） | quota、upload/chunk、resolve、delete、catalog、admin quota/grant/sweeps；详见 §6 |
 | GET | `/features` | 无 | 公开可用性布尔开关投影（policysettings 公开读轴） |
 | GET | `/public/appearance` | 无 | 公开站点外观投影（品牌/登录媒体/SEO/页尾/ICP；不含内部字段） |
-| GET | `/public/welcome` | 无 | 欢迎页开关投影 `{welcome_enabled: boolean}`，缺行/畸形 fail-closed false |
 | GET/PATCH | `/admin/settings/email` | admin | SMTP 配置读/写（密码不回显） |
 | POST | `/admin/settings/email/test` | admin | 发送测试邮件（限流 10 次/10 分钟，进程内） |
 | GET | `/admin/email-logs` | admin | 投递日志分页/筛选/统计 |
@@ -136,7 +135,7 @@
 - **POST `/identity/oauth/begin`** — `{provider,next_path,accepted_terms}`，返回 authorization URL payload，并设 `__Host-bashart-oidc-state`（HttpOnly, Secure, SameSite=Lax, Path=/, maxAge=600）；已登录 cookie 会自动将 state 绑定 user+session（用于 reauth，不信任 body 字段）。
 - **POST `/identity/oauth/complete`** — `{provider,code,state}` + 匹配 state cookie → 设 session cookie。OIDC：JWKS 验签 id_token（iss/aud/nonce/exp）、`email_verified` 仅对 OIDC 验签路径强制；subject 归一为 `issuer + 0x1f + base64url(sub)`（PG-safe 无 NUL）；OAuth 新账号还要求 accepted_terms 与 RegistrationGate 开启（Linux.do 非 OIDC userinfo 旧语义保留）。
 
-Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,authorize_url,token_url,userinfo_url,redirect_url,client_id,client_secret,scopes,issuer,jwks_url`，OIDC 必须同时给 issuer+jwks_url，缺一启动失败；`client_secret` 只作只读配置，日志/格式化脱敏）。SMTP：`BASHART_SMTP_HOST/PORT/USERNAME/PASSWORD/FROM`（全空→nil sender→identity mail 503；部分配置→启动失败）。
+Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,authorize_url,token_url,userinfo_url,redirect_url,client_id,client_secret,scopes,issuer,jwks_url`，OIDC 必须同时给 issuer+jwks_url，缺一启动失败；`client_secret` 只作只读配置，日志/格式化脱敏）。SMTP：后台 `mail_config` 是运行时真源（enabled=false/缺失即 503；保存后下一次发送即生效）。`BASHART_SMTP_HOST/PORT/USERNAME/PASSWORD/FROM` 仅作首次启动的引导默认（DB 无行时写入一次，已有行不再覆盖；部分配置→启动失败）。持久化 SMTP 密码用 AES-256-GCM 加密落库，`BASHART_CREDENTIAL_KEY` 为必填 64 hex（32 字节），缺失/非法启动失败。Linux.do/OAuth 的动态 provider 以 `policysettings` 的 `linuxdo_oauth` 为策略源，`client_auth_method` 支持 `client_secret_post`（默认）/`client_secret_basic`；`BASHART_OAUTH_PROVIDERS_JSON` 仍为静态/OIDC provider 源。
 
 ## 5. 管理面（admin-only）
 
@@ -151,15 +150,14 @@ Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,aut
 
 **policysettings 公开读轴**
 
-- `GET /features` —— 无鉴权；投影公开安全布尔开关（15 个可用性布尔），无 actor/时间戳/密钥；坏行 fail-closed。非 GET 405。
-- `GET /public/appearance` —— 公开站点外观投影；字段为品牌标识（`brand_name/brand_slug`）、登录媒体（`login_title/login_description/login_video/login_poster`）、SEO（`seo_title/seo_description`）、页尾（`footer_copyright`、`purchase_link`）；缺行返空外观，畸形行 `ErrInvalidValue`。
-- `GET /public/welcome` —— 返回 `{"welcome_enabled": boolean}`；缺行/畸形 fail-closed `false`，store 错误上抛。
+- `GET /features` —— 无鉴权；投影公开安全布尔开关（14 个可用性布尔；shortplayEnabled 已删除），无 actor/时间戳/密钥；坏行 fail-closed。非 GET 405。
+- `GET /public/appearance` —— 公开站点外观投影；字段为品牌标识（`brand_name`；`brand_slug` 已删除，另含 logo_light/logo_dark/login_autoplay/icp_enabled/icp_number 等）、登录媒体（`login_title/login_description/login_video/login_poster`）、SEO（`seo_title/seo_description`）、页尾（`footer_copyright`、`purchase_link`）；缺行返空外观，畸形行 `ErrInvalidValue`。
 
 **mail（`/admin/settings/email`、`/admin/email-logs`）**
 
-- `GET /admin/settings/email` —— 配置脱敏投影（密码不回显）；`PATCH` 合并写（空密码保留凭证；启用态校验 host/端口/发件邮箱，用户名密码成对），body 上限 16KB。
+- `GET /admin/settings/email` —— 配置脱敏投影（密码不回显）；`PATCH` 合并写（空密码保留凭证；凭证加密落库，见 `BASHART_CREDENTIAL_KEY`；启用态校验 host/端口/发件邮箱，用户名密码成对），body 上限 16KB。保存后的配置即驱动运行时 SMTP。
 - `POST /admin/settings/email/test` —— body `{"recipient": "..."}`；经当前已装配 transport 投递并写日志；缺 transport 503；测试信限流 10 次/10 分钟（进程内 map）。
-- `GET /admin/email-logs` —— query `keyword`（to_address/subject/user_id）、`purpose`、`status`、`from`、`to`、`page`、`page_size`（分页 clamp 1..100）；返回日志页 + 24h 计数统计。
+- `GET /admin/email-logs` —— query `keyword`（to_address/subject/user_id）、`purpose`、`status`、`from`、`to`、`page`、`page_size`（分页 clamp 1..100）；返回日志页 + 24h 计数统计；每条日志含 `stage`、`reason`、`duration_ms`、`smtp_host`。
 
 **assets admin 自检/预览**
 
@@ -183,12 +181,12 @@ Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,aut
 **identity 管理目录（`/admin/users`）**
 
 - `GET /admin/users` —— query `search`、`role`、`status`、`group`、`page`、`page_size`（默认 20、上限 100）；`POST /admin/users` —— 新建（密码 `passwords.Hash`；角色/状态白名单；admin 动作写 audit 台账）。
-- `GET /admin/users/{id}` —— 详情；`PATCH/PUT /admin/users/{id}` —— 更新；`POST /admin/users/{id}/disable` —— 停用；`POST /admin/users/bulk-disable` —— body 批量停用；管理员自检（禁改/停自己）。
+- `GET /admin/users/{id}` —— 详情；`PATCH /admin/users/{id}` —— 更新（字段可选：省略=不变；`display_name`/`user_group` 传 `""` 清空；`role`/`status` 不可空；`is_promoter` 省略不变）；`POST /admin/users/{id}/disable` —— 停用；`POST /admin/users/bulk-disable` —— body 批量停用；管理员自检（禁改/停自己）。
 
 **billing / payment / affiliate**
 
 - `GET /billing/admin/orders` —— 订单 admin 读（`OrderQuery` 筛选）；`GET /billing/admin/redeem-codes/{id}` —— 单码读。
-- `POST /billing/admin/redeem-batches/{id}/disable`、`POST /billing/admin/redeem-codes/{id}/disable` —— 批次/单码禁用（已兑换/已禁用零命中；审计与状态变更同事务）；`POST /billing/admin/orders/resolve-batch` —— 批量核对。
+- `POST /billing/admin/redeem-batches/{id}/disable`、`POST /billing/admin/redeem-codes/{id}/disable` —— 批次/单码禁用（已兑换/已禁用零命中；审计与状态变更同事务）；`POST /billing/admin/orders/resolve-batch` —— 批量核对。兑换码只存 `code_hash` + `code_suffix`，创建批次响应的 `codes` 是唯一一次明文返回；`POST /billing/admin/redeem-batches` 可选 `expires_at`（RFC3339 UTC，必须晚于当前时间；空=不过期，批次级），领取过期返回 409 `billing.redeem_code_expired`。
 - `GET /payment/admin/orders/export`、`GET /payment/admin/runs/export`、`GET /payment/admin/items/export?run_id=&result=` —— 三条 CSV 导出；受 `MaxExportRows=10000` 上限约束；CSV 字段防公式注入。既有 `GET /payment/admin/reconciliations/export?day=` 保留。
 - `GET /affiliate/overview`、`GET /affiliate/invitees`、`GET /affiliate/commissions` —— 本人概览/邀请人/返佣；调用者来自会话，不传 `user_id`。
 
@@ -196,9 +194,19 @@ Provider 配置：`BASHART_OAUTH_PROVIDERS_JSON`（JSON array；字段 `name,aut
 
 - `GET /announcements` —— 登录用户公告列表；`POST /announcements/read` —— 标记已读。
 - `GET /banner-announcements` —— 公开常驻横幅列表。
-- `GET/POST /admin/announcements` —— 公告列表/新建；`PATCH /admin/announcements/{id}` —— 编辑；`POST /admin/announcements/{id}/close` —— 关闭（记录 `closed_at`，后台记录保留）。
-- `GET/POST /admin/banner-announcements` —— 横幅列表/新建；`PUT /admin/banner-announcements/{id}` —— 编辑；`DELETE /admin/banner-announcements/{id}` —— 删除。
+- `GET/POST /admin/announcements` —— 公告列表/新建；`PATCH /admin/announcements/{id}` 与 `POST /admin/announcements/{id}/close` —— 编辑/关闭，**必须带 `expected_revision`（正数）**；缺失/非法 400，版本过期 409 `announcements.conflict`。
+- `GET/POST /admin/banner-announcements` —— 横幅列表/新建；`PUT /admin/banner-announcements/{id}` —— 编辑（同样必须带 `expected_revision`）；`DELETE /admin/banner-announcements/{id}` —— 删除。
 
+### 5.2 2026-12-21 admin-wiring-closure 追加（PR #45）
+
+- task：`GET /api/tasks/{id}/logs?page=&page_size=`（默认 50、上限 200，最新在前）；`GET /api/tasks/{id}/provider-query`（只读本地 task 快照，`source=local_task_snapshot`，不发上游查询）。`POST /api/tasks/{id}/retry` 仍是授权门禁，不重排队。
+- agent（Node 管理面经 `/agent/*` 网关）：`GET /agent/sessions/{sid}/messages?cursor=&limit=`、`.../context`、`.../trace`（只读；messages 排除 withdrawn 与内部事件；context/trace 只报真实可测数据，未测量时 `measured:false`/字段缺席）。
+- policysettings：`runtime_policy` 启动 seed 默认 `{"resource":{},"storage":{},"task":{},"request":{}}`；`linuxdo_oauth` 的 `client_secret` 永不回显（仅 `has_client_secret`），保存留空保留原密文；`/public/welcome` 已删除（欢迎门禁只读 `/features` 的 `welcomeEnabled`）；`auto_refund_enabled` 与 `affiliate.enabled/mode/rate_bps` 仍走通用 `/admin/settings/{key}` CAS。
+- assets：`RefChecker` 由 assembly 注入 canvas/drama 真实资源引用投影（canvas 活节点 `runtime.outputs[].assetId`；drama reference bindings、cuts、export artifacts、job pinned refs、package manifest zip/source resource id），查引用失败 fail-closed；被引用的资源在删除仲裁中视为 referenced。
+- announcements：PATCH 公告 / close 公告 / PUT 横幅必须带 `expected_revision`（正数；缺失/非法 400，过期 409 `announcements.conflict`）。
+- billing：兑换码只存 `code_hash` + `code_suffix`，创建批次响应 `codes` 为唯一一次明文返回；`expires_at` 为批次级可选字段（RFC3339 UTC，必须晚于当前时间），领取过期返回 409 `billing.redeem_code_expired`。
+- identity：`PATCH /admin/users/{id}` 字段三态（省略=不变；`display_name`/`user_group` 传 `""` 清空；`role`/`status` 不可空；`is_promoter` 省略不变）；登录/登出/注册/OAuth 事件 metadata 写入 `ip`/`user_agent`/`session_ref`。
+- mail：后台 `mail_config` 驱动运行时 SMTP（保存即生效）；`email_logs` 回填 `stage/duration_ms/smtp_host`；`mail_config.password` 密文落库。
 ## 6. Assets HTTP
 
 所有 `/assets/...` **caller** 路由都 auth-first：从 live identity session（`bashart_session` 或 `Authorization: Bearer`）解析调用者，匿名 401 `assets.unauthenticated`；owner 归属由 assets capability 内核校验（他人资源/资产/版本/token → 404）。**写配额 guard 包住 caller handler**：GET/HEAD/OPTIONS 和 **DELETE** 豁免（超容仍可读配额/解析/删除）；其余方法在超限时 507 `assets.over_limit`，配额读失败 503 `assets.quota_unavailable`。`/assets/admin/…` 单独挂载、不过 guard，要求 live admin：匿名 401，已认证非管理员 403 `assets.forbidden`。
@@ -236,7 +244,7 @@ JSON 请求为 snake_case，`DisallowUnknownFields` + 单值 + ≤1 MiB；响应
 | POST | `/assets/admin/offload/drain` | optional `{limit}` → 200 `{"drained": N}` |
 | POST | `/assets/admin/probe/backfill` | → 200 `{"processed": N}` |
 
-Admin sweeps 只是手动触发既有 capability 方法；周期调度由 W4 maintenance 的 `assets_retry_deletions` / `assets_drain_offloads` / `assets_backfill_probe` jobs 承担。**未暴露**（已记债务）：catalog list/search、单资源 offload 触发、`?d=` token 过期校验、真 RefChecker/转码/远端 8MB head 读端口；`allow_user_s3` 尚无消费。错误映射：400 invalid_input/invalid_request、401 unauthenticated、403 forbidden、404 not_found、405 method（带 Allow）、409 referenced、429 too_many_sessions、507 over_limit、503 unavailable/quota_unavailable；JSON 形如 `{"code":"assets.invalid_input","message":"..."}`。
+Admin sweeps 只是手动触发既有 capability 方法；周期调度由 W4 maintenance 的 `assets_retry_deletions` / `assets_drain_offloads` / `assets_backfill_probe` jobs 承担。**未暴露**（已记债务）：catalog list/search、单资源 offload 触发、`?d=` token 过期校验、转码/远端 8MB head 读端口；`allow_user_s3` 尚无消费。真 `RefChecker` 已由 assembly 注入 canvas/drama 资源引用投影（见 §5.2）。错误映射：400 invalid_input/invalid_request、401 unauthenticated、403 forbidden、404 not_found、405 method（带 Allow）、409 referenced、429 too_many_sessions、507 over_limit、503 unavailable/quota_unavailable；JSON 形如 `{"code":"assets.invalid_input","message":"..."}`。
 
 ## 7. 配置与安全边界（摘要）
 
