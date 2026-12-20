@@ -1,27 +1,11 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { Window } from 'happy-dom'
 import { useState, type ReactNode } from 'react'
+import { win } from './test-dom.test'
 
 /**
  * 消息区部件窄测：折叠切换、状态徽标、选项回填、错误卡重试态、计划条折叠。
  * 会话 / 目录 / 审批缺口保持外壳，不造本地假提交链路。
  */
-
-const win = new Window({ url: 'http://localhost:5274/?lang=zh-CN' })
-const scope = globalThis as unknown as Record<string, unknown>
-scope.window = win
-scope.document = win.document
-scope.navigator = win.navigator
-scope.HTMLElement = win.HTMLElement
-scope.Element = win.Element
-scope.Node = win.Node
-scope.Event = win.Event
-scope.MouseEvent = win.MouseEvent
-scope.KeyboardEvent = win.KeyboardEvent
-scope.getComputedStyle = win.getComputedStyle.bind(win)
-scope.requestAnimationFrame = (callback: (time: number) => void) => setTimeout(() => callback(Date.now()), 0)
-scope.cancelAnimationFrame = (handle: number) => clearTimeout(handle)
-scope.IS_REACT_ACT_ENVIRONMENT = true
 
 beforeAll(async () => {
   const { initI18n } = await import('@/i18n')

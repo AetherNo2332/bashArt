@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useT } from '@/i18n/react'
 import { isUnavailableTransport } from '../api/unavailable-ports'
 import type { ApprovalDecision, AgentPorts } from '../api/ports'
 import type { AgentPanelAdapter } from '../model/adapters/types'
@@ -9,14 +10,42 @@ import {
   removeQueueEntry,
   retryQueueEntry,
 } from '../model/queue'
+import { isActiveRunStatus, isTerminalRunStatus } from '../model/run-status'
+import {
+  applyRunEvent,
+  finalizeRunMessages,
+  runAssistantMessageId,
+} from '../model/run-stream'
 import { canSubmitText } from '../model/send-mode'
 import { useAgentStore } from '../model/store'
-import type { AgentSelection, SendMode } from '../model/types'
+import type {
+  AgentEvent,
+  AgentMessage,
+  AgentPanelDeclaration,
+  AgentQueueView,
+  AgentRunDetail,
+  AgentRunStatus,
+  AgentRunSummary,
+  AgentSelection,
+  MessageError,
+  SendMode,
+} from '../model/types'
 
 /**
- * 对话动作门面：草稿、发送、待发队列、审批、选择项与视图切换。
- * 真实提交 / 审批链路缺口 B-04/B-06；未接入时动作空转，主按钮与操作 disabled。
- * 队列纯操作在 model/queue，本 hook 只做端口编排与状态接线；ui 不直接取 model 写函数。
+ * 对话动作门面：草稿、发送、真实 SSE 流式事件、停止、待发队列、审批与选择项。
+ *
+ * - 发送：调用真实 transport.sendMessage（app 适配器固定幂等键，成功轮换；失败恢复草稿）；
+ * - 流式：发送后 / 面板挂载时对当前 run 订阅 run 级 SSE（afterSeq 从头重放），
+ *   snapshot / text_delta / tool_call / tool_result / status / terminal 经纯归约进入消息流；
+ *   unmount / 重置 / 切换 run 时 abort 订阅；断线先回读 getRun 对账，不伪造 terminal；
+ * - 停止：调用真实 transport.cancelRun（POST /agent/runs/{rid}/cancel），失败展示错误卡；
+ * - 队列：合同匹配时走真实 getQueue / updateQueue / editQueuedMessage / withdraw，
+ *   revision CAS 冲突或失败展示错误并回读；无真实队列能力的 mock 保留本地 UI 降级；
+ * - 没有真实端点的能力（技能 / 上下文 / 轨迹）不在此伪造。
+ *
+ * 运行 id 发现：发送回执当前不带 run_id，且后端只有 run 级 SSE；这里用有界的
+ * listRuns 发现（仅解析缺失的 run id 与 terminal 后的下一条 run，次数固定后停止），
+ * 进度与状态变化本身只消费 SSE / getRun 对账，不做周期轮询。
  */
 
 type Store = ReturnType<typeof useAgentStore.getState>
@@ -38,11 +67,17 @@ export interface AgentConversationActions {
   sending: boolean
   running: boolean
   stopping: boolean
+  canStop: boolean
   stopRun: () => void
   send: (mode: SendMode) => void
 
+  runId: string | null
+  runStatus: AgentRunStatus | null
+
   queue: Store['queue']
   queuePaused: boolean
+  queueBusy: boolean
+  queueError: string | null
   queueAdd: () => void
   queueEdit: (id: string, text: string) => void
   queuePromote: (id: string) => void
@@ -51,6 +86,7 @@ export interface AgentConversationActions {
   toggleQueuePaused: () => void
 
   approval: Store['approval']
+  approvalSubmitting: boolean
   decideApproval: (decision: ApprovalDecision, reason: string) => void
 
   modelId: string | undefined
@@ -61,13 +97,62 @@ export interface AgentConversationActions {
   setPermissionMode: (mode: Store['permissionMode']) => void
   skillIds: Store['skillIds']
   toggleSkill: (id: string) => void
+
+  deleteSession: (sessionId: string) => void
+}
+
+function errorDetail(error: unknown): string {
+  if (typeof error === 'object' && error !== null) {
+    const record = error as { code?: unknown; message?: unknown; kind?: unknown; status?: unknown }
+    const code =
+      typeof record.code === 'string' && record.code.trim() !== ''
+        ? record.code.trim()
+        : typeof record.kind === 'string'
+          ? record.kind
+          : ''
+    const message = typeof record.message === 'string' ? record.message.trim() : ''
+    if (code !== '' && message !== '' && message !== code) return `${code}: ${message}`
+    return code || message
+  }
+  if (error instanceof Error) return error.message
+  return error === undefined || error === null ? '' : String(error)
+}
+
+function isAbortLike(error: unknown): boolean {
+  return (
+    (typeof error === 'object' && error !== null && (error as { kind?: unknown }).kind === 'aborted') ||
+    (error instanceof Error && error.name === 'AbortError')
+  )
+}
+
+/** 单次有界等待（非周期定时器）：仅用于 run id 发现的退避，不用于状态轮询。 */
+function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', finish)
+      resolve()
+    }
+    const timer = setTimeout(finish, ms)
+    signal.addEventListener('abort', finish, { once: true })
+  })
 }
 
 export function useAgentConversation(args: {
   ports: AgentPorts
   adapter: AgentPanelAdapter | null
+  declaration: AgentPanelDeclaration | null
+  /** 业务域目标对象 id；缺省时回落到声明的 scope.id（例如画布路由的 canvasId）。 */
   scopeId?: string
 }): AgentConversationActions {
+  const t = useT()
   const activeView = useAgentStore((state) => state.activeView)
   const messages = useAgentStore((state) => state.messages)
   const expandedReasoning = useAgentStore((state) => state.expandedReasoning)
@@ -77,6 +162,8 @@ export function useAgentConversation(args: {
   const queuePaused = useAgentStore((state) => state.queuePaused)
   const approval = useAgentStore((state) => state.approval)
   const sessionId = useAgentStore((state) => state.sessionId)
+  const runId = useAgentStore((state) => state.runId)
+  const runStatus = useAgentStore((state) => state.runStatus)
   const modelId = useAgentStore((state) => state.modelId)
   const reasoningLevel = useAgentStore((state) => state.reasoningLevel)
   const permissionMode = useAgentStore((state) => state.permissionMode)
@@ -86,81 +173,740 @@ export function useAgentConversation(args: {
   const setActiveView = useAgentStore((state) => state.setActiveView)
   const setDraft = useAgentStore((state) => state.setDraft)
   const setSendMode = useAgentStore((state) => state.setSendMode)
-  const setQueue = useAgentStore((state) => state.setQueue)
+  const setMessages = useAgentStore((state) => state.setMessages)
   const addMessage = useAgentStore((state) => state.addMessage)
+  const setQueue = useAgentStore((state) => state.setQueue)
+  const setQueuePaused = useAgentStore((state) => state.setQueuePaused)
   const setApproval = useAgentStore((state) => state.setApproval)
-  const toggleQueuePaused = useAgentStore((state) => state.toggleQueuePaused)
+  const toggleQueuePausedLocal = useAgentStore((state) => state.toggleQueuePaused)
   const toggleReasoning = useAgentStore((state) => state.toggleReasoning)
-  const resetConversation = useAgentStore((state) => state.resetConversation)
+  const resetConversationStore = useAgentStore((state) => state.resetConversation)
   const setSessionId = useAgentStore((state) => state.setSessionId)
+  const setRun = useAgentStore((state) => state.setRun)
+  const setRunStatus = useAgentStore((state) => state.setRunStatus)
   const setModelId = useAgentStore((state) => state.setModelId)
   const setReasoningLevel = useAgentStore((state) => state.setReasoningLevel)
   const setPermissionMode = useAgentStore((state) => state.setPermissionMode)
   const toggleSkill = useAgentStore((state) => state.toggleSkill)
+  const setSessions = useAgentStore((state) => state.setSessions)
 
   const connected = !isUnavailableTransport(args.ports.transport)
-  const idRef = useRef(0)
-  const nextId = () => `entry-${++idRef.current}`
+
+  const tRef = useRef(t)
+  tRef.current = t
+  const transportRef = useRef(args.ports.transport)
+  transportRef.current = args.ports.transport
+  const adapterRef = useRef(args.adapter)
+  adapterRef.current = args.adapter
+  const declarationRef = useRef(args.declaration)
+  declarationRef.current = args.declaration
+
+  const mountedRef = useRef(true)
+  const sendingRef = useRef(false)
+  const stoppingRef = useRef(false)
+
   const [sending, setSending] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [queueBusy, setQueueBusy] = useState(false)
+  const [queueError, setQueueError] = useState<string | null>(null)
+  const [approvalSubmitting, setApprovalSubmitting] = useState(false)
 
-  const running = messages.some((message) => message.streaming)
+  const streamRef = useRef<{ runId: string; controller: AbortController } | null>(null)
+  const attachRunRef = useRef<string | null>(null)
+  const handledRunIdsRef = useRef<Set<string>>(new Set())
+  const expectMoreRunsRef = useRef(false)
+  const queueRevisionRef = useRef<number | null>(null)
+  const queueLoadedForRef = useRef('')
+  const entrySeqRef = useRef(0)
+
+  const sendAbortRef = useRef<AbortController | null>(null)
+  const discoveryAbortRef = useRef<AbortController | null>(null)
+  const queueAbortRef = useRef<AbortController | null>(null)
+  const cancelAbortRef = useRef<AbortController | null>(null)
+  const approvalAbortRef = useRef<AbortController | null>(null)
+
+  // 账号范围切换：清掉旧账号的 run / 队列跟踪缓存（会话态由 surface 重置）。
+  const scopeRef = useRef(args.ports.accountScope)
+  useEffect(() => {
+    if (scopeRef.current === args.ports.accountScope) return
+    scopeRef.current = args.ports.accountScope
+    handledRunIdsRef.current = new Set()
+    expectMoreRunsRef.current = false
+    queueRevisionRef.current = null
+    queueLoadedForRef.current = ''
+    setQueuePaused(false)
+  }, [args.ports.accountScope])
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      streamRef.current?.controller.abort()
+      sendAbortRef.current?.abort()
+      discoveryAbortRef.current?.abort()
+      queueAbortRef.current?.abort()
+      cancelAbortRef.current?.abort()
+      approvalAbortRef.current?.abort()
+    }
+  }, [])
+
+  // 会话 / 声明范围变化：真实队列可用时读取服务端队列；旧队列读取随 effect 作废。
+  useEffect(() => {
+    if (!connected || sessionId === '') return
+    const transport = transportRef.current
+    if (typeof transport.getQueue !== 'function') return
+    if (queueLoadedForRef.current === sessionId) return
+    queueLoadedForRef.current = sessionId
+    const controller = new AbortController()
+    queueAbortRef.current = controller
+    setQueueError(null)
+    transport
+      .getQueue(sessionId, controller.signal)
+      .then((view) => {
+        if (controller.signal.aborted || !mountedRef.current) return
+        applyQueueView(view)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        queueLoadedForRef.current = ''
+        setQueueError(tRef.current('agent.error.queueSyncFailed'))
+      })
+    return () => {
+      controller.abort()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, sessionId, args.ports.transport])
+
+  const applyQueueView = (view: AgentQueueView) => {
+    queueRevisionRef.current = view.revision
+    queueLoadedForRef.current = useAgentStore.getState().sessionId
+    setQueue(view.items)
+    setQueuePaused(view.paused)
+    if (view.items.length > 0) expectMoreRunsRef.current = true
+    setQueueError(null)
+  }
+
+  const showError = (id: string, message: string, error: Omit<MessageError, 'message'> = {}) => {
+    if (!mountedRef.current) return
+    const current = useAgentStore.getState().messages
+    const next: AgentMessage[] = current.filter((item) => item.id !== id)
+    next.push({
+      id,
+      kind: 'error',
+      author: 'system',
+      text: message,
+      reasoning: [],
+      toolCalls: [],
+      attachments: [],
+      createdAt: Date.now(),
+      status: 'failed',
+      error: { ...error, message },
+    })
+    setMessages(next)
+  }
+
+  const refreshQueue = async (sid: string, signal?: AbortSignal): Promise<void> => {
+    const transport = transportRef.current
+    if (!sid || typeof transport.getQueue !== 'function') return
+    try {
+      const view = await transport.getQueue(sid, signal)
+      if (signal?.aborted || !mountedRef.current) return
+      applyQueueView(view)
+    } catch (error) {
+      if (signal?.aborted || isAbortLike(error) || !mountedRef.current) return
+      setQueueError(tRef.current('agent.error.queueSyncFailed'))
+    }
+  }
+
+  const refreshSessions = (scope: AgentPanelDeclaration['scope'] | undefined): void => {
+    const transport = transportRef.current
+    if (!scope || !mountedRef.current) return
+    void transport
+      .listSessions(scope)
+      .then((list) => {
+        if (mountedRef.current) setSessions(list)
+      })
+      .catch(() => {
+        // 会话列表刷新失败不影响本次发送 / 流式；保留现有列表。
+      })
+  }
+
+  const refreshRunDetail = async (targetRunId: string): Promise<AgentRunDetail | null> => {
+    const transport = transportRef.current
+    if (typeof transport.getRun !== 'function') return null
+    try {
+      const detail = await transport.getRun(targetRunId)
+      if (!mountedRef.current) return detail
+      if (detail.approval) setApproval(detail.approval)
+      setRunStatus(detail.run.status)
+      return detail
+    } catch {
+      return null
+    }
+  }
+
+  const applyTerminalFromDetail = (detail: AgentRunDetail, currentAfterTool = true) => {
+    const event: AgentEvent = {
+      seq: detail.run.latestSeq,
+      kind: 'terminal',
+      runId: detail.run.runId,
+      status: detail.run.status,
+      run: detail.run,
+      at: Date.now(),
+    }
+    const state = useAgentStore.getState()
+    const result = applyRunEvent(state.messages, event, {
+      afterTool: currentAfterTool,
+      runStatus: state.runStatus,
+      now: Date.now(),
+    })
+    if (result.runStatus !== null) setRunStatus(result.runStatus)
+    if (result.messages !== state.messages) setMessages(result.messages)
+    if (result.approval !== undefined) setApproval(result.approval)
+    if (detail.approval) setApproval(detail.approval)
+  }
+
+  const handleRunFinished = (finishedRunId: string): void => {
+    if (!mountedRef.current) return
+    const state = useAgentStore.getState()
+    if (state.runStatus === 'failed') {
+      const hasError = state.messages.some(
+        (message) =>
+          message.kind === 'error' &&
+          (message.error?.runId === finishedRunId || message.id === `run:${finishedRunId}:error`),
+      )
+      if (!hasError) {
+        showError(`run:${finishedRunId}:error`, tRef.current('agent.error.runFailed'), {
+          runId: finishedRunId,
+          severity: 'error',
+        })
+      }
+    }
+    if (state.sessionId !== '') void refreshQueue(state.sessionId)
+    if (expectMoreRunsRef.current || state.queue.length > 0) {
+      expectMoreRunsRef.current = false
+      void discoverAndAttach(state.sessionId)
+    }
+  }
+
+  const handleStreamInterrupted = async (
+    targetRunId: string,
+    signal: AbortSignal,
+    error: unknown,
+  ): Promise<void> => {
+    if (signal.aborted || !mountedRef.current) return
+    const detail = await refreshRunDetail(targetRunId)
+    if (!mountedRef.current) return
+    if (detail && isTerminalRunStatus(detail.run.status)) {
+      // getRun 返回真实终态：按权威 run 状态收尾，不猜文本 / 不伪造 SSE 帧。
+      applyTerminalFromDetail(detail)
+      handleRunFinished(targetRunId)
+      return
+    }
+    const state = useAgentStore.getState()
+    const status = state.runStatus ?? 'failed'
+    setMessages(finalizeRunMessages(state.messages, targetRunId, status))
+    const diagnostic = error === undefined ? 'stream_closed' : errorDetail(error) || 'stream_error'
+    showError(`run:${targetRunId}:stream-error`, tRef.current('agent.error.streamInterrupted'), {
+      runId: targetRunId,
+      severity: 'error',
+      diagnostic,
+    })
+  }
+
+  const consumeRun = async (targetRunId: string, signal: AbortSignal): Promise<void> => {
+    const transport = transportRef.current
+    const sid = useAgentStore.getState().sessionId
+    let afterTool = false
+    let lastStatus = useAgentStore.getState().runStatus
+    let sawTerminal = false
+    try {
+      for await (const event of transport.subscribeEvents(sid, null, signal, {
+        runId: targetRunId,
+        afterSeq: null,
+      })) {
+        if (signal.aborted) return
+        const state = useAgentStore.getState()
+        const result = applyRunEvent(state.messages, event, {
+          afterTool,
+          runStatus: lastStatus,
+          now: Date.now(),
+        })
+        afterTool = result.afterTool
+        if (result.runStatus !== null) lastStatus = result.runStatus
+        if (result.runStatus !== null && result.runStatus !== state.runStatus) {
+          setRunStatus(result.runStatus)
+        }
+        if (result.messages !== state.messages) setMessages(result.messages)
+        if (result.approval !== undefined) setApproval(result.approval)
+        if (result.needsApprovalRefresh) void refreshRunDetail(targetRunId)
+        if (result.terminal) {
+          sawTerminal = true
+          break
+        }
+      }
+    } catch (error) {
+      if (signal.aborted || isAbortLike(error)) return
+      await handleStreamInterrupted(targetRunId, signal, error)
+      return
+    }
+    if (signal.aborted) return
+    if (sawTerminal) {
+      handleRunFinished(targetRunId)
+      return
+    }
+    await handleStreamInterrupted(targetRunId, signal, undefined)
+  }
+
+  const attachRun = (run: AgentRunSummary): void => {
+    if (handledRunIdsRef.current.has(run.runId)) return
+    handledRunIdsRef.current.add(run.runId)
+    attachRunRef.current = run.runId
+    setRun(run.runId, run.status)
+  }
+
+  /**
+   * 有界 run id 发现：发送回执不带 run_id、调度器异步创建 run；只解析缺失的 run id
+   * （以及 terminal 后可能存在的下一条 run），固定次数后停止，不承担状态轮询。
+   */
+  const discoverAndAttach = async (sid: string, signal?: AbortSignal): Promise<boolean> => {
+    const transport = transportRef.current
+    if (!sid || typeof transport.listRuns !== 'function') return false
+    const own = signal === undefined ? new AbortController() : null
+    const effective = signal ?? own!.signal
+    if (own) discoveryAbortRef.current = own
+    const delays = [0, 400, 1000, 1800]
+    for (const delay of delays) {
+      if (delay > 0) await abortableDelay(delay, effective)
+      if (effective.aborted || !mountedRef.current) return false
+      let runs: AgentRunSummary[]
+      try {
+        runs = await transport.listRuns(sid, effective)
+      } catch (error) {
+        if (effective.aborted || isAbortLike(error)) return false
+        continue
+      }
+      if (effective.aborted || !mountedRef.current) return false
+      const newest = runs[0]
+      if (!newest) continue
+      if (!handledRunIdsRef.current.has(newest.runId)) {
+        attachRun(newest)
+        return true
+      }
+      if (isActiveRunStatus(newest.status)) return true
+      // newest 是已知终态 run：继续等待调度器创建下一条（有界）。
+    }
+    return false
+  }
+
+  // runId 变化（发送后发现 / 打开会话恢复 / terminal 后的下一条 run）即建立订阅；
+  // unmount、重置或切换 run 时 abort。终态历史 run 不在挂载时自动重放。
+  useEffect(() => {
+    if (!connected || !runId) return
+    const state = useAgentStore.getState()
+    const attachRequested = attachRunRef.current === runId
+    if (attachRequested) attachRunRef.current = null
+    handledRunIdsRef.current.add(runId)
+    const hasStreaming = state.messages.some(
+      (message) => message.id === runAssistantMessageId(runId) && message.streaming,
+    )
+    if (!attachRequested && !hasStreaming && !isActiveRunStatus(state.runStatus)) return
+    const controller = new AbortController()
+    streamRef.current = { runId, controller }
+    void consumeRun(runId, controller.signal)
+    return () => {
+      controller.abort()
+      if (streamRef.current?.runId === runId) streamRef.current = null
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected, runId])
+
+  const resetConversation = () => {
+    streamRef.current?.controller.abort()
+    sendAbortRef.current?.abort()
+    discoveryAbortRef.current?.abort()
+    queueAbortRef.current?.abort()
+    cancelAbortRef.current?.abort()
+    approvalAbortRef.current?.abort()
+    handledRunIdsRef.current.clear()
+    expectMoreRunsRef.current = false
+    queueRevisionRef.current = null
+    queueLoadedForRef.current = ''
+    sendingRef.current = false
+    stoppingRef.current = false
+    if (mountedRef.current) {
+      setSending(false)
+      setStopping(false)
+      setQueueBusy(false)
+      setApprovalSubmitting(false)
+      setQueueError(null)
+    }
+    setQueuePaused(false)
+    resetConversationStore()
+  }
 
   const stopRun = () => {
-    // 取消运行合同缺口 B-06：端口未接，动作空转；仅重置本地停止态。
-    if (!connected) return
+    const transport = transportRef.current
+    const state = useAgentStore.getState()
+    const targetRunId = state.runId
+    if (!connected || stoppingRef.current) return
+    if (!targetRunId) return
+    if (typeof transport.cancelRun !== 'function') {
+      showError(
+        `run:${targetRunId}:cancel-error`,
+        tRef.current('agent.error.cancelFailed'),
+        { runId: targetRunId, severity: 'error', diagnostic: 'cancel_unavailable' },
+      )
+      return
+    }
+    stoppingRef.current = true
     setStopping(true)
-    queueMicrotask(() => setStopping(false))
+    const controller = new AbortController()
+    cancelAbortRef.current = controller
+    void transport
+      .cancelRun(targetRunId, undefined, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted || !mountedRef.current) return
+        setRunStatus(result.status)
+        if (isTerminalRunStatus(result.status)) {
+          const current = useAgentStore.getState().messages
+          const next = finalizeRunMessages(current, targetRunId, result.status)
+          if (next !== current) setMessages(next)
+        }
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        const detail = errorDetail(error)
+        showError(`run:${targetRunId}:cancel-error`, tRef.current('agent.error.cancelFailed'), {
+          runId: targetRunId,
+          severity: 'error',
+          ...(detail !== '' ? { diagnostic: detail } : {}),
+        })
+      })
+      .finally(() => {
+        stoppingRef.current = false
+        if (mountedRef.current) setStopping(false)
+      })
   }
 
   const send = (mode: SendMode) => {
-    if (!connected || !canSubmitText(draft)) return
+    if (!connected || sendingRef.current) return
+    const state = useAgentStore.getState()
+    if (!canSubmitText(state.draft)) return
+    const adapter = adapterRef.current
+    if (!adapter) return
     const selection: AgentSelection = {
       mode,
       refs: [],
-      prompt: draft,
-      scopeId: args.scopeId,
-      modelId,
-      reasoningLevel,
+      prompt: state.draft,
+      scopeId: args.scopeId ?? declarationRef.current?.scope.id,
+      modelId: state.modelId,
+      reasoningLevel: state.reasoningLevel,
     }
-    const request = args.adapter?.buildRequest(selection, capabilities)
+    const request = adapter.buildRequest(selection, state.capabilities)
     if (!request) return
+    const prompt = state.draft
+    sendingRef.current = true
     setSending(true)
-    args.ports.transport
-      .sendMessage(sessionId, request)
-      .then((receipt) => {
-        if (receipt.sessionId) setSessionId(receipt.sessionId)
-        receipt.messages.forEach(addMessage)
-      })
-      .catch(() => {
-        // 提交失败回执由后续批次接入；当前端口未接，动作本就 disabled。
-      })
-      .finally(() => setSending(false))
     setDraft('')
+    // 清掉上一次发送失败的提示，避免旧错误与新提交混淆。
+    const withoutSendError = useAgentStore.getState().messages.filter((message) => message.id !== 'send:error')
+    if (withoutSendError.length !== useAgentStore.getState().messages.length) setMessages(withoutSendError)
+    const controller = new AbortController()
+    sendAbortRef.current = controller
+    const activeAtSend = state.runId !== null && isActiveRunStatus(state.runStatus)
+    if (!activeAtSend) {
+      // 上一次运行已终态：新提交开始前清掉旧运行态，避免头部继续显示旧状态。
+      setRun(null, null)
+    }
+    if (activeAtSend) expectMoreRunsRef.current = true
+    const transport = transportRef.current
+
+    const runSend = async () => {
+      try {
+        const receipt = await transport.sendMessage(state.sessionId, request, controller.signal)
+        if (controller.signal.aborted || !mountedRef.current) return
+        if (receipt.sessionId && receipt.sessionId !== state.sessionId) {
+          handledRunIdsRef.current.clear()
+          queueRevisionRef.current = null
+          queueLoadedForRef.current = ''
+          setSessionId(receipt.sessionId)
+        }
+        for (const message of receipt.messages) {
+          const current = useAgentStore.getState().messages
+          if (!current.some((item) => item.id === message.id)) addMessage(message)
+        }
+        const sid = receipt.sessionId || state.sessionId
+        if (sid !== '') void refreshQueue(sid)
+        refreshSessions(declarationRef.current?.scope)
+        if (receipt.runId) {
+          attachRun({
+            runId: receipt.runId,
+            sessionId: sid,
+            status: 'queued',
+            latestSeq: 0,
+          })
+        } else if (sid !== '') {
+          await discoverAndAttach(sid, controller.signal)
+        }
+      } catch (error) {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        const detail = errorDetail(error)
+        showError('send:error', tRef.current('agent.error.sendFailed'), {
+          severity: 'error',
+          retryText: prompt,
+          ...(detail !== '' ? { diagnostic: detail } : {}),
+        })
+        // 失败后若用户没有输入新内容，恢复草稿以便重试；同内容重试会复用同一幂等键。
+        if (useAgentStore.getState().draft === '') setDraft(prompt)
+      } finally {
+        sendingRef.current = false
+        if (mountedRef.current) setSending(false)
+      }
+    }
+    void runSend()
   }
 
   const queueAdd = () => {
-    if (!canSubmitText(draft)) return
+    if (!connected || !canSubmitText(draft)) return
+    const transport = transportRef.current
+    if (typeof transport.getQueue === 'function') {
+      // 真实队列由后端维护：排队发送即 send(queue_mode=queue)，随后回读服务端队列。
+      send('queue')
+      return
+    }
+    entrySeqRef.current += 1
     setQueue(
-      addQueueEntry(queue, { id: nextId(), text: draft, mode: sendMode, status: 'pending' }),
+      addQueueEntry(queue, {
+        id: `entry-${Date.now()}-${entrySeqRef.current}`,
+        text: draft,
+        mode: sendMode,
+        status: 'pending',
+      }),
     )
     setDraft('')
   }
 
-  const queueEdit = (id: string, text: string) => setQueue(editQueueEntry(queue, id, text))
-  const queuePromote = (id: string) => setQueue(promoteQueueEntry(queue, id))
-  const queueRemove = (id: string) => setQueue(removeQueueEntry(queue, id))
-  const queueRetry = (id: string) => setQueue(retryQueueEntry(queue, id))
+  const localQueueFallback = (): boolean => {
+    const transport = transportRef.current
+    const hasServerQueue =
+      typeof transport.getQueue === 'function' || typeof transport.updateQueue === 'function'
+    return !hasServerQueue
+  }
 
-  const decideApproval = (decision: ApprovalDecision, reason: string) => {
-    if (!connected || !approval) return
-    args.ports.transport
-      .decideApproval(sessionId, approval.approvalId, decision, reason)
-      .then(() => setApproval(null))
-      .catch(() => {
-        // 审批合同未接入：保持快照，操作 disabled。
+  const queueEdit = (id: string, text: string) => {
+    if (!connected) return
+    if (localQueueFallback()) {
+      setQueue(editQueueEntry(useAgentStore.getState().queue, id, text))
+      return
+    }
+    const transport = transportRef.current
+    const state = useAgentStore.getState()
+    const sid = state.sessionId
+    const rev = queueRevisionRef.current
+    if (!sid || rev === null || typeof transport.editQueuedMessage !== 'function') {
+      setQueueError(tRef.current('agent.error.queueUpdateFailed'))
+      return
+    }
+    setQueueBusy(true)
+    setQueueError(null)
+    const controller = new AbortController()
+    queueAbortRef.current = controller
+    void transport
+      .editQueuedMessage(sid, id, text, rev, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted || !mountedRef.current) return
+        queueRevisionRef.current = result.revision
+        const latest = useAgentStore.getState().queue
+        setQueue(
+          latest.map((entry) =>
+            entry.id === id ? { ...entry, text: result.entry.text, mode: result.entry.mode } : entry,
+          ),
+        )
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        setQueueError(tRef.current('agent.error.queueUpdateFailed'))
+        void refreshQueue(sid, controller.signal)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && mountedRef.current) setQueueBusy(false)
       })
   }
+
+  const queuePromote = (id: string) => {
+    if (!connected) return
+    if (localQueueFallback()) {
+      setQueue(promoteQueueEntry(useAgentStore.getState().queue, id))
+      return
+    }
+    const transport = transportRef.current
+    const state = useAgentStore.getState()
+    const sid = state.sessionId
+    const rev = queueRevisionRef.current
+    if (!sid || rev === null || typeof transport.updateQueue !== 'function') {
+      setQueueError(tRef.current('agent.error.queueUpdateFailed'))
+      return
+    }
+    setQueueBusy(true)
+    setQueueError(null)
+    const controller = new AbortController()
+    queueAbortRef.current = controller
+    void transport
+      .updateQueue(sid, { expectedRevision: rev, promoteMessageId: id }, controller.signal)
+      .then((view) => {
+        if (!controller.signal.aborted && mountedRef.current) applyQueueView(view)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        setQueueError(tRef.current('agent.error.queueUpdateFailed'))
+        void refreshQueue(sid, controller.signal)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && mountedRef.current) setQueueBusy(false)
+      })
+  }
+
+  const queueRemove = (id: string) => {
+    if (!connected) return
+    if (localQueueFallback()) {
+      setQueue(removeQueueEntry(useAgentStore.getState().queue, id))
+      return
+    }
+    const transport = transportRef.current
+    const state = useAgentStore.getState()
+    const sid = state.sessionId
+    const rev = queueRevisionRef.current
+    if (!sid || rev === null || typeof transport.removeQueuedMessage !== 'function') {
+      setQueueError(tRef.current('agent.error.queueUpdateFailed'))
+      return
+    }
+    setQueueBusy(true)
+    setQueueError(null)
+    const controller = new AbortController()
+    queueAbortRef.current = controller
+    void transport
+      .removeQueuedMessage(sid, id, rev, controller.signal)
+      .then((view) => {
+        if (!controller.signal.aborted && mountedRef.current) applyQueueView(view)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        setQueueError(tRef.current('agent.error.queueUpdateFailed'))
+        void refreshQueue(sid, controller.signal)
+      })
+      .finally(() => {
+        if (!controller.signal.aborted && mountedRef.current) setQueueBusy(false)
+      })
+  }
+
+  const queueRetry = (id: string) => {
+    setQueue(retryQueueEntry(useAgentStore.getState().queue, id))
+  }
+
+  const toggleQueuePaused = () => {
+    if (!connected) return
+    if (localQueueFallback()) {
+      toggleQueuePausedLocal()
+      return
+    }
+    const transport = transportRef.current
+    const state = useAgentStore.getState()
+    const sid = state.sessionId
+    if (!sid || typeof transport.getQueue !== 'function' || typeof transport.updateQueue !== 'function') {
+      setQueueError(tRef.current('agent.error.queueSyncFailed'))
+      return
+    }
+    setQueueBusy(true)
+    setQueueError(null)
+    const controller = new AbortController()
+    queueAbortRef.current = controller
+    const mutate = async () => {
+      try {
+        let rev = queueRevisionRef.current
+        if (rev === null) {
+          const view = await transport.getQueue!(sid, controller.signal)
+          if (controller.signal.aborted || !mountedRef.current) return
+          applyQueueView(view)
+          rev = view.revision
+        }
+        const next = await transport.updateQueue!(
+          sid,
+          { expectedRevision: rev, paused: !state.queuePaused },
+          controller.signal,
+        )
+        if (!controller.signal.aborted && mountedRef.current) applyQueueView(next)
+      } catch (error) {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        setQueueError(tRef.current('agent.error.queueUpdateFailed'))
+        void refreshQueue(sid, controller.signal)
+      } finally {
+        if (!controller.signal.aborted && mountedRef.current) setQueueBusy(false)
+      }
+    }
+    void mutate()
+  }
+
+  const decideApproval = (decision: ApprovalDecision, reason: string) => {
+    if (!connected || !approval || approvalSubmitting) return
+    const target = approval
+    setApprovalSubmitting(true)
+    const controller = new AbortController()
+    approvalAbortRef.current = controller
+    void args.ports.transport
+      .decideApproval(sessionId, target.approvalId, decision, reason)
+      .then(() => {
+        if (!controller.signal.aborted && mountedRef.current) setApproval(null)
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        const detail = errorDetail(error)
+        showError(`approval:${target.approvalId}:error`, tRef.current('agent.error.approvalFailed'), {
+          ...(runId ? { runId } : {}),
+          severity: 'error',
+          ...(detail !== '' ? { diagnostic: detail } : {}),
+        })
+      })
+      .finally(() => {
+        if (mountedRef.current) setApprovalSubmitting(false)
+      })
+  }
+
+  const deleteSession = (targetSessionId: string) => {
+    if (!connected || targetSessionId === '') return
+    const transport = transportRef.current
+    if (typeof transport.deleteSession !== 'function') return
+    const controller = new AbortController()
+    queueAbortRef.current = controller
+    void transport
+      .deleteSession(targetSessionId, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted || !mountedRef.current) return
+        if (result.deleted) {
+          const state = useAgentStore.getState()
+          setSessions(state.sessions.filter((session) => session.sessionId !== targetSessionId))
+          if (state.sessionId === targetSessionId) resetConversation()
+          refreshSessions(declarationRef.current?.scope)
+        }
+      })
+      .catch((error) => {
+        if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+        const detail = errorDetail(error)
+        showError(`session:${targetSessionId}:delete-error`, tRef.current('agent.error.sessionDeleteFailed'), {
+          severity: 'error',
+          ...(detail !== '' ? { diagnostic: detail } : {}),
+        })
+      })
+  }
+
+  const streaming = messages.some((message) => message.streaming)
+  const activeFromRun = runId !== null && isActiveRunStatus(runStatus)
+  const running = streaming || activeFromRun
+  const canStop =
+    connected &&
+    runId !== null &&
+    typeof args.ports.transport.cancelRun === 'function' &&
+    (running || isActiveRunStatus(runStatus))
 
   return {
     activeView,
@@ -178,10 +924,15 @@ export function useAgentConversation(args: {
     sending,
     running,
     stopping,
+    canStop,
     stopRun,
     send,
+    runId,
+    runStatus,
     queue,
     queuePaused,
+    queueBusy,
+    queueError,
     queueAdd,
     queueEdit,
     queuePromote,
@@ -189,6 +940,7 @@ export function useAgentConversation(args: {
     queueRetry,
     toggleQueuePaused,
     approval,
+    approvalSubmitting,
     decideApproval,
     modelId,
     setModelId,
@@ -198,5 +950,6 @@ export function useAgentConversation(args: {
     setPermissionMode,
     skillIds,
     toggleSkill,
+    deleteSession,
   }
 }

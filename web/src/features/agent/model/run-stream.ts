@@ -1,0 +1,390 @@
+import { isTerminalRunStatus, normalizeRunStatus } from './run-status'
+import type {
+  AgentApprovalSnapshot,
+  AgentEvent,
+  AgentMessage,
+  AgentRunStatus,
+  AgentToolResultEvent,
+  MessageError,
+  ToolCallEntry,
+  ToolCallStatus,
+} from './types'
+
+/**
+ * run-level SSE 事件 → 消息流纯归约：只消费真实事件，不造回复。
+ *
+ * - 同一 run 的助手消息 id 固定为 `run:<runId>`，重放 / 重连不会产生第二条；
+ * - 文本 delta 原样追加；工具事件之后的新文本用空行分隔，避免多个模型步骤粘连；
+ * - 工具状态按真实 `tool_result.status` 映射；未收到 terminal 前始终保持 streaming；
+ * - terminal 才结束 streaming；失败且 run 带 error 时追加独立错误卡消息；
+ * - 只处理已声明事件 kind，未知输入原样返回。
+ */
+
+export function runAssistantMessageId(runId: string): string {
+  return `run:${runId}`
+}
+
+const TOOL_RESULT_STATUS: Readonly<Record<string, ToolCallStatus>> = {
+  ok: 'done',
+  success: 'done',
+  succeeded: 'done',
+  done: 'done',
+  completed: 'done',
+  error: 'failed',
+  failed: 'failed',
+  failure: 'failed',
+  denied: 'rejected',
+  rejected: 'rejected',
+  pending_approval: 'pending',
+  pending: 'pending',
+  approval: 'pending',
+  noop: 'noop',
+  skipped: 'noop',
+}
+
+export function mapToolResultStatus(raw: string | undefined): ToolCallStatus {
+  if (typeof raw !== 'string') return 'done'
+  return TOOL_RESULT_STATUS[raw.trim().toLowerCase()] ?? 'done'
+}
+
+export interface RunEventContext {
+  /** 上一事件是否为工具 / 状态事件：下一次文本增量前补一个空行分隔。 */
+  afterTool?: boolean
+  /** 当前已知运行状态（用于 status / terminal 事件缺省时保持）。 */
+  runStatus?: AgentRunStatus | null
+  now: number
+}
+
+export interface RunEventResult {
+  messages: AgentMessage[]
+  afterTool: boolean
+  terminal: boolean
+  runStatus: AgentRunStatus | null
+  approval: AgentApprovalSnapshot | null | undefined
+  /** 收到 waiting_approval / pending_approval：调用方应回读一次 getRun 拉审批快照。 */
+  needsApprovalRefresh: boolean
+}
+
+export function createAssistantMessage(runId: string, now: number, status?: AgentRunStatus): AgentMessage {
+  return {
+    id: runAssistantMessageId(runId),
+    kind: 'assistant',
+    author: 'agent',
+    text: '',
+    reasoning: [],
+    toolCalls: [],
+    attachments: [],
+    createdAt: now,
+    streaming: true,
+    ...(status ? { status } : {}),
+  }
+}
+
+function ensureAssistant(
+  messages: readonly AgentMessage[],
+  runId: string,
+  now: number,
+  status?: AgentRunStatus,
+): { messages: AgentMessage[]; index: number } {
+  const id = runAssistantMessageId(runId)
+  const index = messages.findIndex((message) => message.id === id)
+  if (index >= 0) return { messages: messages as AgentMessage[], index }
+  const next = [...messages, createAssistantMessage(runId, now, status)]
+  return { messages: next, index: next.length - 1 }
+}
+
+function patchAssistant(
+  messages: readonly AgentMessage[],
+  runId: string,
+  now: number,
+  patch: (message: AgentMessage) => AgentMessage,
+  status?: AgentRunStatus,
+): AgentMessage[] {
+  const ensured = ensureAssistant(messages, runId, now, status)
+  const current = ensured.messages[ensured.index]!
+  const next = patch(current)
+  const out = [...ensured.messages]
+  out[ensured.index] = next
+  return out
+}
+
+function upsertTool(
+  tools: readonly ToolCallEntry[],
+  match: (tool: ToolCallEntry) => boolean,
+  create: () => ToolCallEntry,
+  update: (tool: ToolCallEntry) => ToolCallEntry,
+): ToolCallEntry[] {
+  const index = tools.findIndex(match)
+  if (index < 0) return [...tools, create()]
+  const out = [...tools]
+  out[index] = update(out[index]!)
+  return out
+}
+
+function toolFromCall(seq: number, callId: string | undefined, name: string | undefined, text: string | undefined): ToolCallEntry {
+  const id = callId && callId.trim() !== '' ? callId : `tool:${seq}`
+  const toolName = name && name.trim() !== '' ? name : 'tool'
+  return {
+    id,
+    toolName,
+    status: 'running',
+    summary: text && text.trim() !== '' ? text : toolName,
+  }
+}
+
+function applyToolResult(messages: readonly AgentMessage[], event: AgentToolResultEvent, now: number, status?: AgentRunStatus): AgentMessage[] {
+  const resultStatus = mapToolResultStatus(event.status)
+  return patchAssistant(
+    messages,
+    event.runId,
+    now,
+    (message) => {
+      const callId = event.callId?.trim() ?? ''
+      const name = event.name?.trim() ?? ''
+      const matched = (tool: ToolCallEntry) =>
+        callId !== ''
+          ? tool.id === callId
+          : name !== '' && tool.toolName === name
+      const tools = upsertTool(
+        message.toolCalls,
+        matched,
+        () => ({
+          id: callId !== '' ? callId : name !== '' ? name : `tool:${event.seq}`,
+          toolName: name !== '' ? name : 'tool',
+          status: resultStatus,
+          summary: event.text && event.text.trim() !== '' ? event.text : name || 'tool',
+          ...(resultStatus === 'failed' || resultStatus === 'rejected'
+            ? { error: event.text && event.text.trim() !== '' ? event.text : name || 'tool' }
+            : {}),
+        }),
+        (tool) => ({
+          ...tool,
+          status: resultStatus,
+          summary: tool.summary && tool.summary !== tool.toolName ? tool.summary : event.text?.trim() || tool.toolName,
+          ...(resultStatus === 'failed' || resultStatus === 'rejected'
+            ? { error: event.text?.trim() || tool.error || tool.toolName }
+            : {}),
+        }),
+      )
+      return { ...message, toolCalls: tools, streaming: true, ...(status ? { status } : {}) }
+    },
+    status,
+  )
+}
+
+function removeEmptyAssistant(messages: readonly AgentMessage[], runId: string): AgentMessage[] {
+  const id = runAssistantMessageId(runId)
+  return messages.filter(
+    (message) =>
+      message.id !== id ||
+      message.text.trim() !== '' ||
+      message.toolCalls.length > 0 ||
+      message.reasoning.length > 0,
+  )
+}
+
+function appendRunError(messages: readonly AgentMessage[], runId: string, runError: MessageError | undefined, now: number): AgentMessage[] {
+  if (!runError) return messages as AgentMessage[]
+  const id = `run:${runId}:error`
+  if (messages.some((message) => message.id === id)) return messages as AgentMessage[]
+  const message = runError.message?.trim() || runError.diagnostic || ''
+  if (message === '') return messages as AgentMessage[]
+  const errorMessage: AgentMessage = {
+    id,
+    kind: 'error',
+    author: 'system',
+    text: message,
+    reasoning: [],
+    toolCalls: [],
+    attachments: [],
+    createdAt: now,
+    error: {
+      ...runError,
+      runId,
+      message,
+      severity: runError.severity ?? 'error',
+    },
+  }
+  return [...messages, errorMessage]
+}
+
+export function applyRunEvent(
+  messages: readonly AgentMessage[],
+  event: AgentEvent,
+  ctx: RunEventContext,
+): RunEventResult {
+  const afterTool = ctx.afterTool === true
+  const runStatus = ctx.runStatus ?? null
+
+  switch (event.kind) {
+    case 'snapshot': {
+      const next = patchAssistant(
+        messages,
+        event.run.runId,
+        ctx.now,
+        (message) => ({
+          ...message,
+          status: event.run.status,
+          streaming: true,
+        }),
+        event.run.status,
+      )
+      return {
+        messages: next,
+        afterTool: false,
+        terminal: false,
+        runStatus: event.run.status,
+        approval: event.run.approval ?? undefined,
+        needsApprovalRefresh: event.run.status === 'waiting_approval',
+      }
+    }
+
+    case 'text_delta': {
+      if (event.text === '') {
+        return { messages: messages as AgentMessage[], afterTool, terminal: false, runStatus, approval: undefined, needsApprovalRefresh: false }
+      }
+      const next = patchAssistant(
+        messages,
+        event.runId,
+        ctx.now,
+        (message) => {
+          const separator = afterTool && message.text.trim() !== '' ? '\n\n' : ''
+          return {
+            ...message,
+            text: `${message.text}${separator}${event.text}`,
+            streaming: true,
+            ...(runStatus ? { status: runStatus } : {}),
+          }
+        },
+        runStatus ?? undefined,
+      )
+      return { messages: next, afterTool: false, terminal: false, runStatus, approval: undefined, needsApprovalRefresh: false }
+    }
+
+    case 'tool_call': {
+      const next = patchAssistant(
+        messages,
+        event.runId,
+        ctx.now,
+        (message) => {
+          const callId = event.callId?.trim() ?? ''
+          const name = event.name?.trim() ?? ''
+          const created = toolFromCall(event.seq, callId || undefined, name || undefined, event.text)
+          const tools = upsertTool(
+            message.toolCalls,
+            (tool) => (callId !== '' ? tool.id === callId : name !== '' && tool.toolName === name),
+            () => created,
+            (tool) => ({
+              ...tool,
+              toolName: name !== '' ? name : tool.toolName,
+              status: 'running',
+              summary: event.text && event.text.trim() !== '' ? event.text : tool.summary ?? (name || tool.toolName),
+            }),
+          )
+          return { ...message, toolCalls: tools, streaming: true, ...(runStatus ? { status: runStatus } : {}) }
+        },
+        runStatus ?? undefined,
+      )
+      return { messages: next, afterTool: true, terminal: false, runStatus, approval: undefined, needsApprovalRefresh: false }
+    }
+
+    case 'tool_result': {
+      const next = applyToolResult(messages, event, ctx.now, runStatus ?? undefined)
+      return { messages: next, afterTool: true, terminal: false, runStatus, approval: undefined, needsApprovalRefresh: false }
+    }
+
+    case 'status': {
+      const normalized = normalizeRunStatus(event.status) ?? event.run?.status ?? null
+      const waitingApproval =
+        event.status === 'pending_approval' ||
+        event.status === 'waiting_approval' ||
+        normalized === 'waiting_approval'
+      // worker `status` 事件也携带工具批次状态（complete / partial / denied）；
+      // 只有明确的运行阶段词才更新运行状态，避免把“工具批次完成”误判成整轮完成。
+      const knownRunStatus =
+        event.status === undefined
+          ? normalized !== null
+          : normalizeRunStatus(event.status) !== null || event.run?.status !== undefined
+      const nextStatus = waitingApproval ? 'waiting_approval' : knownRunStatus ? normalized : runStatus
+      const next = patchAssistant(
+        messages,
+        event.runId,
+        ctx.now,
+        (message) => ({
+          ...message,
+          streaming: true,
+          ...(nextStatus ? { status: nextStatus } : {}),
+        }),
+        nextStatus ?? undefined,
+      )
+      return {
+        messages: next,
+        afterTool: true,
+        terminal: false,
+        runStatus: nextStatus,
+        approval: event.run?.approval ?? undefined,
+        needsApprovalRefresh: waitingApproval,
+      }
+    }
+
+    case 'terminal': {
+      const finalStatus = normalizeRunStatus(event.status) ?? event.run?.status ?? 'failed'
+      let next = patchAssistant(
+        messages,
+        event.runId,
+        ctx.now,
+        (message) => {
+          return {
+            ...message,
+            text: message.text.trim() === '' && event.text && event.text.trim() !== '' ? event.text : message.text,
+            streaming: false,
+            status: finalStatus,
+          }
+        },
+        finalStatus,
+      )
+      next = removeEmptyAssistant(next, event.runId)
+      next = appendRunError(next, event.runId, event.run?.error, ctx.now)
+      return {
+        messages: next,
+        afterTool: true,
+        terminal: true,
+        runStatus: finalStatus,
+        approval: event.run?.approval ?? undefined,
+        needsApprovalRefresh: false,
+      }
+    }
+
+    case 'approval': {
+      return {
+        messages: messages as AgentMessage[],
+        afterTool,
+        terminal: false,
+        runStatus,
+        approval: event.approval,
+        needsApprovalRefresh: false,
+      }
+    }
+
+    default:
+      return { messages: messages as AgentMessage[], afterTool, terminal: false, runStatus, approval: undefined, needsApprovalRefresh: false }
+  }
+}
+
+/** 本地终止（例如 cancel 回执已确认终态）：只结束 UI 流态，不发伪事件。 */
+export function finalizeRunMessages(
+  messages: readonly AgentMessage[],
+  runId: string,
+  status: AgentRunStatus,
+): AgentMessage[] {
+  const id = runAssistantMessageId(runId)
+  if (!messages.some((message) => message.id === id)) return messages as AgentMessage[]
+  const next = messages.map((message) =>
+    message.id === id ? { ...message, streaming: false, status } : message,
+  )
+  return removeEmptyAssistant(next, runId)
+}
+
+export function isTerminalStatus(status: AgentRunStatus | null | undefined): boolean {
+  return isTerminalRunStatus(status)
+}

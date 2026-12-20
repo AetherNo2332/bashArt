@@ -16,6 +16,7 @@ export interface LayoutSlice {
   setPanelWidth(width: number): void
   setPanelHeight(height: number): void
   setFloating(position: { left: number; top: number }): void
+  setQueuePaused(paused: boolean): void
   toggleQueuePaused(): void
 }
 
@@ -40,6 +41,10 @@ export const createLayoutSlice: StateCreator<LayoutSlice, [], [], LayoutSlice> =
 
   setFloating(position) {
     set({ floating: position })
+  },
+
+  setQueuePaused(paused) {
+    set({ queuePaused: paused })
   },
 
   toggleQueuePaused() {

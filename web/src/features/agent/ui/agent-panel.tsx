@@ -55,7 +55,9 @@ export function AgentPanel(props: AgentPanelProps) {
   const conversation = useAgentConversation({
     ports: props.ports,
     adapter: props.adapter,
-    scopeId: props.bindings.scopeId,
+    declaration: props.declaration,
+    // 声明本身已带业务 scope（画布路由 = canvasId）；bindings.scopeId 作为业务页覆盖。
+    scopeId: props.bindings.scopeId ?? props.declaration?.scope.id,
   })
   const layout = useAgentPanelLayout({ docking: props.config?.docking ?? 'floating' })
   const status = useAgentPanelStatus()
@@ -92,7 +94,7 @@ export function AgentPanel(props: AgentPanelProps) {
     sessions,
     activeSessionId: sessionId,
     onSelect: () => undefined,
-    onDelete: () => undefined,
+    onDelete: (targetSessionId: string) => conversation.deleteSession(targetSessionId),
     onPin: () => undefined,
     onNew: () => {
       conversation.resetConversation()
@@ -158,6 +160,9 @@ export function AgentPanel(props: AgentPanelProps) {
               onPermissionChange={conversation.setPermissionMode}
               skillIds={conversation.skillIds}
               skills={skills}
+              models={models}
+              modelId={conversation.modelId}
+              onModelChange={conversation.setModelId}
               onToggleSkill={conversation.toggleSkill}
               onBack={() => conversation.setActiveView('chat')}
               onOpenSkills={() => setSkillsOpen(true)}
@@ -207,7 +212,10 @@ export function AgentPanel(props: AgentPanelProps) {
                       messages={conversation.messages}
                       expandedReasoning={conversation.expandedReasoning}
                       onToggleReasoning={conversation.toggleReasoning}
-                      onRetryMessage={(message) => conversation.setDraft(message.text)}
+                      onRetryMessage={(message) => {
+                        const retry = message.error?.retryText
+                        if (retry !== undefined) conversation.setDraft(retry)
+                      }}
                       connected={conversation.connected}
                       onPickOption={appendDraft}
                       footer={
@@ -215,6 +223,7 @@ export function AgentPanel(props: AgentPanelProps) {
                           <AgentApprovalCard
                             approval={conversation.approval}
                             connected={conversation.connected}
+                            submitting={conversation.approvalSubmitting}
                             onDecide={conversation.decideApproval}
                           />
                         ) : undefined

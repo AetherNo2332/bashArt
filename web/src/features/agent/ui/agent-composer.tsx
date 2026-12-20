@@ -116,7 +116,9 @@ export function AgentComposer(props: AgentComposerProps) {
       connected: conversation.connected,
       canSubmit: conversation.canSubmit,
       sendMode: conversation.sendMode,
-    }) || !canSubmitWithLimit(conversation.draft, charLimit)
+    }) ||
+    !canSubmitWithLimit(conversation.draft, charLimit) ||
+    conversation.sending
 
   const onResizeKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === 'ArrowUp') {
@@ -147,13 +149,19 @@ export function AgentComposer(props: AgentComposerProps) {
             <AgentMessageQueue
               queue={conversation.queue}
               paused={conversation.queuePaused}
-              busy={conversation.sending}
+              busy={conversation.sending || conversation.queueBusy}
               onEdit={conversation.queueEdit}
               onPromote={conversation.queuePromote}
               onRemove={conversation.queueRemove}
               onRetry={conversation.queueRetry}
               onTogglePause={conversation.toggleQueuePaused}
             />
+          </div>
+        ) : null}
+
+        {conversation.queueError ? (
+          <div role="alert" className="px-3 pt-2 text-caption text-danger">
+            {conversation.queueError}
           </div>
         ) : null}
 
@@ -307,7 +315,7 @@ export function AgentComposer(props: AgentComposerProps) {
                 {conversation.running ? (
                   <button
                     type="button"
-                    disabled={conversation.stopping}
+                    disabled={conversation.stopping || !conversation.canStop}
                     onClick={conversation.stopRun}
                     aria-label={t('agent.composer.stop')}
                     title={t('agent.composer.stopTitle')}

@@ -175,6 +175,8 @@ export interface MessageError {
   severity?: 'warning' | 'error'
   retrying?: boolean
   meta?: string
+  /** 错误卡「重试」要落回输入框的原始草稿（仅发送类失败提供；缺省不篡改草稿）。 */
+  retryText?: string
 }
 
 /** 执行计划步骤（计划条 / 消息内嵌计划共用）。 */
@@ -319,7 +321,131 @@ export interface AgentRunRequest {
   refs: readonly RefSelection[]
   budget: number
   requirements: ModelRequirements
+  /** 用户在模型选择器里选中的模型 code；缺省时由后端 profile 解析默认模型。 */
+  modelId?: string
+  /** 调用方自持的提交幂等键；缺省时由 app 适配器按同一次提交复用并成功后轮换。 */
+  idempotencyKey?: string
 }
+
+/** 运行摘要：由 `GET /agent/sessions/{id}/runs`、`getRun` 与 SSE snapshot/terminal 映射而来。 */
+export interface AgentRunSummary {
+  runId: string
+  sessionId: string
+  /** 归一后的域运行状态（`succeeded → completed`，`canceled → cancelled`）。 */
+  status: AgentRunStatus
+  latestSeq: number
+  error?: MessageError
+  approval?: AgentApprovalSnapshot
+  createdAt?: number
+  completedAt?: number
+}
+
+/** 运行详情（`GET /agent/runs/{rid}`）：运行摘要 + 当前待审批快照。 */
+export interface AgentRunDetail {
+  run: AgentRunSummary
+  approval: AgentApprovalSnapshot | null
+}
+
+/** 真实待发队列视图（`GET/PATCH /agent/sessions/{sid}/queue`）。 */
+export interface AgentQueueView {
+  paused: boolean
+  revision: number
+  items: AgentQueueEntry[]
+  activeRunId?: string
+}
+
+export interface AgentQueueUpdate {
+  expectedRevision: number
+  paused?: boolean
+  promoteMessageId?: string
+}
+
+export interface AgentQueueEditResult {
+  entry: AgentQueueEntry
+  /** 编辑成功后服务端新的队列 revision（下一次 CAS 用它）。 */
+  revision: number
+}
+
+export interface AgentSessionDeleteResult {
+  sessionId: string
+  deleted: boolean
+  cleanupPending: boolean
+}
+
+export interface AgentCancelResult {
+  runId: string
+  status: AgentRunStatus
+}
+
+/**
+ * 事件流条目：app 适配器把 run-level SSE（snapshot / text_delta / tool_call /
+ * tool_result / status / terminal）映射成域事件；`seq` 来自服务端序号。
+ */
+export interface AgentEventBase {
+  seq: number
+  runId?: string
+  at?: number
+}
+
+export interface AgentSnapshotEvent extends AgentEventBase {
+  kind: 'snapshot'
+  run: AgentRunSummary
+}
+
+export interface AgentTextDeltaEvent extends AgentEventBase {
+  kind: 'text_delta'
+  runId: string
+  text: string
+}
+
+export interface AgentToolCallEvent extends AgentEventBase {
+  kind: 'tool_call'
+  runId: string
+  callId?: string
+  name?: string
+  status?: string
+  text?: string
+}
+
+export interface AgentToolResultEvent extends AgentEventBase {
+  kind: 'tool_result'
+  runId: string
+  callId?: string
+  name?: string
+  status?: string
+  text?: string
+}
+
+export interface AgentStatusEvent extends AgentEventBase {
+  kind: 'status'
+  runId: string
+  status?: string
+  text?: string
+  run?: AgentRunSummary
+}
+
+export interface AgentTerminalEvent extends AgentEventBase {
+  kind: 'terminal'
+  runId: string
+  status?: string
+  text?: string
+  run?: AgentRunSummary
+}
+
+export interface AgentApprovalEvent extends AgentEventBase {
+  kind: 'approval'
+  runId: string
+  approval: AgentApprovalSnapshot
+}
+
+export type AgentEvent =
+  | AgentSnapshotEvent
+  | AgentTextDeltaEvent
+  | AgentToolCallEvent
+  | AgentToolResultEvent
+  | AgentStatusEvent
+  | AgentTerminalEvent
+  | AgentApprovalEvent
 
 /** 模型选项（目录缺口 B-03）。 */
 export interface ModelOption {

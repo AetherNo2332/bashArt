@@ -22,6 +22,7 @@ export function buildCanvasRequest(
     refs: selection.refs,
     budget: 12 + capabilities.writeTools.length,
     requirements,
+    ...(selection.modelId ? { modelId: selection.modelId } : {}),
   }
 }
 

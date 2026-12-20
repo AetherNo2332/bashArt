@@ -47,9 +47,14 @@ const STATUS_LABEL_KEY: Record<AgentRunStatus, string> = {
 export function useAgentPanelStatus(): AgentStatus {
   const approval = useAgentStore((state) => state.approval)
   const messages = useAgentStore((state) => state.messages)
+  const runStatus = useAgentStore((state) => state.runStatus)
 
   if (approval) {
     return { status: 'waiting_approval', labelKey: STATUS_LABEL_KEY.waiting_approval, tone: 'warning' }
+  }
+
+  if (runStatus !== null) {
+    return { status: runStatus, labelKey: STATUS_LABEL_KEY[runStatus], tone: STATUS_TONE[runStatus] }
   }
 
   const last = messages[messages.length - 1]
