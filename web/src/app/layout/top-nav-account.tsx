@@ -2,6 +2,7 @@ import { Gift, LogOut, Settings, ShieldCheck, Wallet } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useT } from '@/i18n/react'
 import { Avatar, AvatarFallback } from '@/shared/ui/avatar'
+import { buttonVariants } from '@/shared/ui/button'
 import { Dropdown, DropdownItem, DropdownLabel, DropdownSeparator } from '@/shared/ui/dropdown'
 import { useIdentitySession, useRefreshIdentitySession } from '../providers/identity-session'
 
@@ -26,14 +27,14 @@ export function TopNavAccount() {
         <Link
           to="/login"
           aria-label={t('app.account.login')}
-          className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface px-3 text-caption font-medium text-fg transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:border-line-strong hover:bg-surface-hover"
+          className={buttonVariants({ variant: 'outline', size: 'sm', className: 'h-8 rounded-md px-3' })}
         >
           {t('app.account.login')}
         </Link>
         <Link
           to="/register"
           aria-label={t('app.account.register')}
-          className="inline-flex h-8 shrink-0 items-center justify-center rounded-lg border border-transparent bg-accent px-3 text-caption font-medium text-accent-fg transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-accent-hover"
+          className={buttonVariants({ variant: 'default', size: 'sm', className: 'h-8 rounded-md px-3' })}
         >
           {t('app.account.register')}
         </Link>
