@@ -17,6 +17,9 @@ import { GroupDialog } from './dialogs/group-dialog'
 import { AnnouncementDialog } from './dialogs/announcement-dialog'
 import { ChannelDialog } from './dialogs/channel-dialog'
 import { ChannelModelDialog } from './dialogs/channel-model-dialog'
+import { LogicalModelDialog } from './dialogs/logical-model-dialog'
+import { LogicalRevisionDialog } from './dialogs/logical-revision-dialog'
+import { LogicDetailDialog } from './dialogs/logic-detail-dialog'
 import { RedeemBatchDialog } from './dialogs/redeem-batch-dialog'
 import { ResolveDialog } from './dialogs/resolve-dialog'
 import { BulkResolveDialog } from './dialogs/bulk-resolve-dialog'
@@ -32,13 +35,18 @@ import { UpstreamImportDialog } from './upstream-import-dialog'
  * 执行逻辑全部走 `use-admin-action`（视图不发 IO、不碰下载 API）。
  */
 
-/** 渠道 / 模型行内写轴意图（走 triggerRowAction；其余行内意图走 triggerAction）。 */
+/** 行内直接执行意图（走 triggerRowAction；其余行内意图走 triggerAction → 确认 / 弹窗）。 */
 const CHANNEL_MODEL_ROW_INTENTS: readonly AdminActionIntent[] = [
   'toggleChannelModel',
   'probeChannelModel',
   'reorderChannelUp',
   'reorderChannelDown',
   'fetchUpstream',
+  // 逻辑模型目录：编辑 / 发布修订 / 管理路由 / 管理价格档直接打开各自弹窗。
+  'editLogicalModel',
+  'publishLogicalRevision',
+  'manageLogicalRoutes',
+  'manageLogicalSkus',
 ]
 
 function cellValue(row: AdminRow, columnKey: string): AdminRow[string] {
@@ -66,6 +74,8 @@ function confirmTitle(intent: AdminActionIntent): MessageKey {
       return 'admin.dialog.channel.confirmDeleteTitle'
     case 'deleteChannelModel':
       return 'admin.dialog.channelModel.confirmDeleteTitle'
+    case 'archiveLogicalModel':
+      return 'admin.dialog.logicalModel.confirmDeleteTitle'
     default:
       return 'admin.common.delete'
   }
@@ -84,6 +94,8 @@ function confirmDescription(intent: AdminActionIntent): MessageKey {
       return 'admin.dialog.channel.confirmDeleteBody'
     case 'deleteChannelModel':
       return 'admin.dialog.channelModel.confirmDeleteBody'
+    case 'archiveLogicalModel':
+      return 'admin.dialog.logicalModel.confirmDeleteBody'
     default:
       return 'admin.dialog.banner.confirmDeleteBody'
   }
@@ -283,6 +295,32 @@ export function ConfigList(props: {
         onSubmit={actionApi.submitChannelModel}
         onCancel={actionApi.cancelDialog}
       />
+
+      <LogicalModelDialog
+        open={actionApi.logicalModelDialog !== null}
+        initial={actionApi.logicalModelDialog?.row ?? null}
+        submitting={actionApi.logicalModelDialog?.submitting ?? false}
+        onSubmit={actionApi.submitLogicalModel}
+        onCancel={actionApi.cancelLogicDialog}
+      />
+      <LogicalRevisionDialog
+        open={actionApi.publishDialog !== null}
+        modelId={actionApi.publishDialog?.modelId ?? ''}
+        code={actionApi.publishDialog?.code ?? ''}
+        submitting={actionApi.publishDialog?.submitting ?? false}
+        onSubmit={actionApi.submitLogicalRevision}
+        onCancel={actionApi.cancelLogicDialog}
+      />
+      {actionApi.logicDetailDialog ? (
+        <LogicDetailDialog
+          state={actionApi.logicDetailDialog}
+          onSaveRoute={actionApi.saveLogicRoute}
+          onDeleteRoute={actionApi.deleteLogicRoute}
+          onSaveSku={actionApi.saveLogicSku}
+          onDeleteSku={actionApi.deleteLogicSku}
+          onCancel={actionApi.cancelLogicDialog}
+        />
+      ) : null}
 
       {actionApi.createBatchDialog ? (
         <RedeemBatchDialog
