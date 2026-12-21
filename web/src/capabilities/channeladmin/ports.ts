@@ -2,6 +2,7 @@ import type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
@@ -28,6 +29,8 @@ export interface ChannelAdminPort {
   listChannelModels(): Promise<AdminChannelModelDTO[]>
   /** 读取渠道健康汇总（读时聚合）。 */
   listChannelHealth(): Promise<AdminChannelHealthDTO[]>
+  /** 读取模型级健康快照（读时聚合）；channelId 有值时按渠道过滤。 */
+  listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealthDTO[]>
 
   /** 启停一个渠道模型。 */
   toggleChannelModel(id: string, enabled: boolean): Promise<AdminChannelModelDTO>

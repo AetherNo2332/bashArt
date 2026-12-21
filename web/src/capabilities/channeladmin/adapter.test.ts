@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import type { FetchLike } from '@/foundation/http'
 import { createChannelAdminAdapter } from './adapter'
-import type { AdminChannelDTO, AdminChannelModelDTO } from './contracts'
+import type {
+  AdminChannelDTO,
+  AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
+} from './contracts'
 
 interface Call {
   input: string
@@ -63,6 +67,53 @@ describe('capabilities/channeladmin adapter', () => {
       '/admin/channel-models/snapshot?include_disabled=true',
       '/admin/channel-health',
     ])
+  })
+
+  test('listChannelModelHealth 无 channelId 时请求不带查询串并原样回传 DTO 数组', async () => {
+    const snapshot: AdminChannelModelHealthDTO = {
+      channel_id: 'c1',
+      channel_name: 'Primary',
+      model_key: 'model-key',
+      requests_24h: 10,
+      succeeded_24h: 9,
+      failed_24h: 1,
+      requests_7d: 70,
+      succeeded_7d: 65,
+      failed_7d: 5,
+      p95_latency_ms_24h: 320,
+      recent_results: [true, false, true],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [snapshot]))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.listChannelModelHealth()
+
+    expect(got).toEqual([snapshot])
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/channel-models/health')
+  })
+
+  test('listChannelModelHealth 带 channelId 时编码查询参数', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, []))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    await adapter.listChannelModelHealth('c1')
+    await adapter.listChannelModelHealth('c 1')
+
+    expect(calls[0]?.input).toBe('/admin/channel-models/health?channel_id=c1')
+    expect(calls[1]?.input).toBe('/admin/channel-models/health?channel_id=c%201')
+  })
+
+  test('listChannelModelHealth 错误走现有 run 分类：503 归 unavailable', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(503, { code: 'channeladmin.error', message: 'outbound unavailable' }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const err = await adapter.listChannelModelHealth('c1').catch((e) => e)
+    expect(err.kind).toBe('unavailable')
+    expect(err.status).toBe(503)
   })
 
   test('toggle 投递启停状态并回写渠道模型 DTO', async () => {

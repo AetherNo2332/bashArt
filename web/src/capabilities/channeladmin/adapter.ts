@@ -14,6 +14,7 @@ import type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
   ChannelAdminError,
   ChannelAdminErrorCode,
   ChannelModelWriteDTO,
@@ -193,6 +194,10 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
     },
     async listChannelHealth() {
       return run(() => getJson<AdminChannelHealthDTO[]>('/admin/channel-health'))
+    },
+    async listChannelModelHealth(channelId) {
+      const query = channelId ? `?channel_id=${encodeURIComponent(channelId)}` : ''
+      return run(() => getJson<AdminChannelModelHealthDTO[]>(`/admin/channel-models/health${query}`))
     },
 
     async toggleChannelModel(id, enabled) {

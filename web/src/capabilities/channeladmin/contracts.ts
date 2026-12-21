@@ -124,6 +124,29 @@ export interface AdminChannelHealthDTO {
   recent_failures: AdminRecentFailureDTO[]
 }
 
+/**
+ * 模型级健康快照（`GET /admin/channel-models/health`），按 channel_id 可选过滤。
+ * 成功率为 omitempty（无请求时不下发），recent_results 以 newest first 排列。
+ */
+export interface AdminChannelModelHealthDTO {
+  channel_id: string
+  channel_name: string
+  model_key: string
+  requests_24h: number
+  succeeded_24h: number
+  failed_24h: number
+  success_rate_24h?: number | null
+  requests_7d: number
+  succeeded_7d: number
+  failed_7d: number
+  success_rate_7d?: number | null
+  p95_latency_ms_24h: number
+  recent_results: boolean[]
+  last_error_code?: string
+  last_failed_at?: string
+  last_called_at?: string
+}
+
 /** 上游模型候选（`POST /admin/channels/{id}/upstream-fetch`）。 */
 export interface UpstreamCandidateDTO {
   model_key: string

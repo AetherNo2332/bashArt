@@ -8,6 +8,7 @@ export type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
   AdminRecentFailureDTO,
   CallLogPage,
   CallLogQuery,
