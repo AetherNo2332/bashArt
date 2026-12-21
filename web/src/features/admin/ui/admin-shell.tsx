@@ -16,6 +16,7 @@ import { UsersPane } from './panes/users-pane'
 import { PageFrame } from './page-frame'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { ChannelHealthSummary } from './channel-health-summary'
+import { ChannelModelHealthSummary } from './channel-model-health-summary'
 
 /**
  * 后台外壳：半透明顶栏（品牌 / 当前区域 / 搜索 / 分类下拉 / 更新日志 / 账户 / 返回工作台）
@@ -32,10 +33,11 @@ function ConfigBody(props: {
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'channels') {
-    // 渠道页顶部挂只读健康摘要（读时聚合，进入页面读一次，不轮询）。
+    // 渠道页顶部并列挂渠道级 / 模型级只读健康摘要（读时聚合，进入页面读一次，不轮询）。
     return (
       <div className="flex flex-col gap-4">
         <ChannelHealthSummary ports={props.ports} />
+        <ChannelModelHealthSummary ports={props.ports} />
         <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
       </div>
     )
