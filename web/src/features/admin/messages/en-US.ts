@@ -897,6 +897,19 @@ const messages = {
   'admin.column.expiresAt': 'Expires at',
   'admin.dialog.batch.expiresValue': 'Expires at (UTC)',
   'admin.column.codeSuffix': 'Code suffix',
+
+  // ── Protocol catalog / capability editor ────────────────────────────────
+  'admin.protocolSelect.empty': 'No protocols available',
+  'admin.capabilityEditor.noSpec': 'No capability declaration',
+  'admin.capabilityEditor.field': 'Field: {kind}',
+  'admin.field.ratio': 'Aspect Ratio',
+  'admin.field.resolution': 'Resolution',
+  'admin.field.voice': 'Voice',
+  'admin.field.quality': 'Quality',
+  'admin.field.duration': 'Duration',
+  'admin.field.reference': 'Reference',
+  'admin.field.count': 'Count',
+  'admin.field.parameter': 'Parameter',
 }
 
 export default messages

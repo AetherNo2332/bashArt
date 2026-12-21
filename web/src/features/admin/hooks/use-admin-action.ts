@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '@/i18n'
+import type { ProtocolCapabilitySpecDTO, ProtocolMetadataDTO } from '@/capabilities/protocol'
 import { useDevice } from '@/shared/device/device-context'
 import {
   exportReconciliationFilename,
@@ -140,7 +141,21 @@ export interface LogicalModelDialogState {
 export interface PublishDialogState {
   modelId: string
   code: string
+  /** 发布目标绑定的协议 id；列表行未携带时省略，能力编辑器走 Textarea 降级。 */
+  protocolId?: string
   submitting: boolean
+}
+
+/**
+ * 纯查表：按协议 id 从目录取能力规格。
+ * 不按 id 硬编码分支，找不到 / 无声明一律 undefined（由弹窗降级为 Textarea）。
+ */
+export function capabilityOf(
+  protocols: readonly ProtocolMetadataDTO[],
+  protocolId: string | undefined,
+): ProtocolCapabilitySpecDTO | undefined {
+  if (protocolId === undefined || protocolId === '') return undefined
+  return protocols.find((protocol) => protocol.id === protocolId)?.capabilities
 }
 
 /**
@@ -226,6 +241,10 @@ groupDialog: GroupDialogState | null
   channelModelDialog: ChannelModelDialogState | null
   logicalModelDialog: LogicalModelDialogState | null
   publishDialog: PublishDialogState | null
+  /** 按需加载并缓存的协议目录；未加载 / 读取失败为空数组。 */
+  protocols: readonly ProtocolMetadataDTO[]
+  /** 当前发布目标协议的能力规格；无协议 id / 无声明时为 undefined。 */
+  publishCapabilitySpec: ProtocolCapabilitySpecDTO | undefined
   logicDetailDialog: LogicDetailDialogState | null
   confirmState: ConfirmState | null
   createBatchDialog: CreateBatchDialogState | null
@@ -379,6 +398,34 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [grantDialog, setGrantDialog] = useState<GrantDialogState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+
+  // 协议目录：首次打开渠道模型 / 发布修订弹窗时读一次并缓存；不轮询，失败静默降级为空目录。
+  const [protocols, setProtocols] = useState<readonly ProtocolMetadataDTO[]>([])
+  const protocolsLoadRef = useRef<Promise<readonly ProtocolMetadataDTO[]> | null>(null)
+  const protocolsAliveRef = useRef(true)
+
+  useEffect(
+    () => () => {
+      protocolsAliveRef.current = false
+    },
+    [],
+  )
+
+  const loadProtocols = useCallback(() => {
+    if (protocolsLoadRef.current !== null) return protocolsLoadRef.current
+    const pending = ports
+      .listProtocols()
+      .then((rows) => {
+        if (protocolsAliveRef.current) setProtocols(rows)
+        return rows
+      })
+      .catch(() => {
+        if (protocolsAliveRef.current) setProtocols([])
+        return [] as readonly ProtocolMetadataDTO[]
+      })
+    protocolsLoadRef.current = pending
+    return pending
+  }, [ports])
 
   // 卸载时中止在途导出；结果回调据 signal.aborted 直接退出，不再写状态。
   useEffect(
@@ -589,6 +636,7 @@ case 'createUserGroup':
         case 'createChannelModel':
         case 'editChannelModel':
           clearTransient()
+          void loadProtocols()
           setChannelModelDialog({ intent, row, submitting: false })
           return
         case 'createLogicalModel':
@@ -599,9 +647,12 @@ case 'createUserGroup':
         case 'publishLogicalRevision': {
           if (row === null) return
           clearTransient()
+          void loadProtocols()
           setPublishDialog({
             modelId: String(row.id),
             code: String(row.code ?? row.name ?? ''),
+            // 列表行目前不带协议 id；后端补字段后无需改 hook 即可注入能力编辑器。
+            ...(typeof row.protocol === 'string' ? { protocolId: row.protocol } : {}),
             submitting: false,
           })
           return
@@ -643,7 +694,7 @@ case 'createUserGroup':
           return
       }
     },
-    [clearTransient, device, now, ports, runConfigExport, runDirectExport],
+    [clearTransient, device, loadProtocols, now, ports, runConfigExport, runDirectExport],
   )
 
   const triggerAction = useCallback(
@@ -1742,6 +1793,9 @@ const submitGroup = useCallback(
     [ports, onReload],
   )
 
+  // 发布目标能力规格纯查表；渲染期求值，无 t() 模块级调用。
+  const publishCapabilitySpec = capabilityOf(protocols, publishDialog?.protocolId)
+
   return {
     dialog,
     importDialog,
@@ -1752,6 +1806,8 @@ groupDialog,
     channelModelDialog,
     logicalModelDialog,
     publishDialog,
+    protocols,
+    publishCapabilitySpec,
     logicDetailDialog,
     confirmState,
     createBatchDialog,

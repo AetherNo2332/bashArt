@@ -897,6 +897,19 @@ const messages = {
   'admin.column.expiresAt': '有效期至',
   'admin.dialog.batch.expiresValue': '有效期至（UTC）',
   'admin.column.codeSuffix': '兑换码后缀',
+
+  // ── 协议目录 / 能力编辑器 ───────────────────────────────────────────────
+  'admin.protocolSelect.empty': '暂无可用协议',
+  'admin.capabilityEditor.noSpec': '无能力声明',
+  'admin.capabilityEditor.field': '字段：{kind}',
+  'admin.field.ratio': '画面比例',
+  'admin.field.resolution': '分辨率',
+  'admin.field.voice': '音色',
+  'admin.field.quality': '画质',
+  'admin.field.duration': '时长',
+  'admin.field.reference': '参考',
+  'admin.field.count': '数量',
+  'admin.field.parameter': '参数',
 }
 
 export default messages

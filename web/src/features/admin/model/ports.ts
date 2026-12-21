@@ -32,6 +32,8 @@ ChannelModelWriteInput,
   LogicalModelDetailView,
   LogicalModelDraft,
   LogicalPriceSKUDraft,
+  ProtocolListQuery,
+  ProtocolMetadataDTO,
   LogicalRevisionDraft,
   LogicalRouteDraft,
   RedeemBatchCreateResult,
@@ -133,6 +135,11 @@ export interface AdminPorts {
   // ── B 渠道 / 模型（B-03）────────────────────────────────────────────────
   listChannels(): Promise<AdminListPage<AdminRow> | null>
   listModels(): Promise<AdminListPage<AdminRow> | null>
+  /**
+   * 协议目录只读轴（`GET /admin/protocols`）：可按消费面 / 生成能力过滤。
+   * 失败由装配层抛出分类化错误，调用方降级为空目录；不伪造协议行或能力声明。
+   */
+  listProtocols(query?: ProtocolListQuery): Promise<ProtocolMetadataDTO[]>
   /** 逻辑模型目录读轴（后台活跃模型投影）；未接通 / 失败返回 null，不造假数据。 */
   listLogicalModels(): Promise<AdminListPage<AdminRow> | null>
   // ── 逻辑模型目录写轴 / 详情读轴 ──────────────────────────────────────────

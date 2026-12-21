@@ -32,6 +32,7 @@ import type {
   PolicySettingsError,
 } from '@/capabilities/policysettings'
 import type { MailAdminPort } from '@/capabilities/mail'
+import type { ProtocolCatalogPort, ProtocolMetadataDTO } from '@/capabilities/protocol'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 
 /** 未在本 describe 使用 workbench 管理员读轴时的占位依赖（真调用即抛错）。 */
@@ -40,6 +41,9 @@ const unusedWorkbench = {
     throw new Error('unused')
   },
 }
+
+/** 协议目录读轴占位：多数用例不消费目录，真调用返回空目录。 */
+const fakeProtocol: ProtocolCatalogPort = { listProtocols: async () => [] }
 
 interface StoredRow {
   value: unknown
@@ -238,7 +242,7 @@ function makePorts(policy: PolicySettingsAdminPort, groups: AdminGroupsPort) {
     {} as never,
     {} as never,
     unusedWorkbench,
-    fallback,
+    fakeProtocol, fallback,
   )
 }
 
@@ -673,7 +677,7 @@ describe('admin 适配器：用户目录 isPromoter 投影', () => {
       {} as never,
       {} as never,
       unusedWorkbench,
-      {} as AdminPorts,
+      fakeProtocol, {} as AdminPorts,
     )
 
     const page = await withIdentity.listUsers({
@@ -848,7 +852,7 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
       {} as never,
       {} as never,
       unusedWorkbench,
-      {} as AdminPorts,
+      fakeProtocol, {} as AdminPorts,
     )
 
     const page = await ports.listLoginLogs({ page: 1, pageSize: 2 })
@@ -882,7 +886,7 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
       {} as never,
       {} as never,
       unusedWorkbench,
-      {} as AdminPorts,
+      fakeProtocol, {} as AdminPorts,
     )
 
     const page2 = await ports.listLoginLogs({ page: 2, pageSize: 2 })
@@ -931,7 +935,7 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
       {} as never,
       {} as never,
       unusedWorkbench,
-      {} as AdminPorts,
+      fakeProtocol, {} as AdminPorts,
     )
 
     const page = await ports.listLoginLogs({ page: 6, pageSize: 20 })
@@ -1022,7 +1026,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
       fake.channelAdmin,
       {} as never,
       unusedWorkbench,
-      {} as AdminPorts,
+      fakeProtocol, {} as AdminPorts,
     )
 
     const page = await ports.listAnalyticsLogs(query)
@@ -1060,7 +1064,7 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
       fake.channelAdmin,
       {} as never,
       unusedWorkbench,
-      {} as AdminPorts,
+      fakeProtocol, {} as AdminPorts,
     )
 
     const blob = await ports.exportCallLogsCsv(query)
@@ -1132,7 +1136,7 @@ describe('admin 适配器：邮件日志观测字段', () => {
       {} as never,
       {} as never,
       unusedWorkbench,
-      fallback,
+      fakeProtocol, fallback,
     )
 
     const page = await ports.listEmailLogs()
@@ -1313,7 +1317,7 @@ describe('admin 适配器：渠道健康读轴', () => {
       channelAdmin,
       {} as never,
       unusedWorkbench,
-      {} as AdminPorts,
+      fakeProtocol, {} as AdminPorts,
     )
   }
 
@@ -1405,7 +1409,7 @@ describe('admin 适配器：逐模型健康读轴', () => {
       channelAdmin,
       {} as never,
       unusedWorkbench,
-      {} as AdminPorts,
+      fakeProtocol, {} as AdminPorts,
     )
     return { ports, calledWith }
   }
@@ -1513,7 +1517,7 @@ describe('admin 适配器：workbench 管理员工具目录', () => {
       {} as never,
       {} as never,
       workbench,
-      {} as AdminPorts,
+      fakeProtocol, {} as AdminPorts,
     )
   }
 
@@ -1798,5 +1802,63 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
       kind: 'forbidden',
       message: 'denied',
     })
+  })
+})
+
+describe('admin 适配器：协议目录只读轴', () => {
+  const row: ProtocolMetadataDTO = {
+    id: 'acme.video.v1',
+    version: '1',
+    name: 'Acme Video',
+    vendor: 'acme',
+    categories: ['video'],
+    scopes: ['admin.system-channel'],
+    enabled: true,
+    capabilities: { quality: { control: 'select', kind: 'quality', values: ['high'] } },
+  }
+
+  test('listProtocols 原样薄转发查询与目录行（含 capabilities），失败原样抛出', async () => {
+    const queries: unknown[] = []
+    const protocol: ProtocolCatalogPort = {
+      async listProtocols(query) {
+        queries.push(query)
+        return [row]
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      protocol,
+      {} as AdminPorts,
+    )
+
+    const query = { surface: 'admin.system-channel', capability: 'video' }
+    await expect(ports.listProtocols(query)).resolves.toEqual([row])
+    expect(queries).toEqual([query])
+
+    const failure = { kind: 'unavailable', status: 503, code: 'protocol.unavailable', message: 'down' }
+    const failing = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      { listProtocols: async () => { throw failure } },
+      {} as AdminPorts,
+    )
+    await expect(failing.listProtocols()).rejects.toEqual(failure)
   })
 })

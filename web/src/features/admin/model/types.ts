@@ -668,3 +668,14 @@ export type RedeemBatchCreateResult =
 export type ChannelConfigImportResult =
   | { ok: true; created: string[]; updated: string[]; savedModels: number; savedTiers: number; errors: string[] }
   | { ok: false; kind: string; message: string }
+
+/**
+ * 协议目录只读类型：复用 `@/capabilities/protocol` 的 wire 合同形状（仅 type，不引入实现）。
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  ProtocolCapabilitySpecDTO,
+  ProtocolFieldSpecDTO,
+  ProtocolListQuery,
+  ProtocolMetadataDTO,
+} from '@/capabilities/protocol'

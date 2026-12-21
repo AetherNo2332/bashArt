@@ -8,6 +8,7 @@ import type { PaymentAdminCapability } from './payment-admin-ports'
 import type { BillingAdminCapability } from './billing-admin-ports'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
 import type { ChannelAdminAdapter, AdminChannelDTO, AdminChannelModelDTO } from '@/capabilities/channeladmin'
+import type { ProtocolCatalogPort } from '@/capabilities/protocol'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAuthCapabilityPorts } from './identity-auth-ports'
@@ -20,6 +21,9 @@ const unusedWorkbench = {
     throw new Error('unused')
   },
 }
+
+/** 协议目录读轴占位：多数用例不消费目录，真调用返回空目录。 */
+const fakeProtocol: ProtocolCatalogPort = { listProtocols: async () => [] }
 
 function identityError(kind: IdentityError['kind'], status = 400): IdentityError {
   return { kind, status, code: `identity.${kind}`, message: kind }
@@ -1080,7 +1084,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
 
     await expect(ports.getPolicySetting('storage.system')).resolves.toEqual({
@@ -1143,7 +1147,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
 
     const row = await ports.getPolicySetting('site_appearance')
@@ -1211,7 +1215,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
 
     const saved = await ports.savePolicySetting(
@@ -1267,7 +1271,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
     await expect(failingPorts.savePolicySetting('storage.system', { bucket: 'x' })).resolves.toEqual({
       ok: false,
@@ -1339,7 +1343,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
 
     await expect(ports.getPolicySetting('feature_availability')).resolves.toEqual({
@@ -1398,7 +1402,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
 
     const row = await ports.getPolicySetting('response_interception')
@@ -1467,7 +1471,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
 
     const row = await ports.getPolicySetting('runtime_policy')
@@ -1541,7 +1545,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
 
     const row = await ports.getPolicySetting('access')
@@ -1603,7 +1607,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
 
     const page = await ports.listStorageResources({ userId: 'u1', keyword: 'cat', kind: 'image', location: 'local', page: 1, pageSize: 20 })
@@ -1659,7 +1663,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       channelAdmin,
       announcementsAdmin,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
 
     const page = await ports.listStorageResources({
@@ -1820,7 +1824,7 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
       },
       announcementsFake,
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
   }
 
@@ -2432,7 +2436,7 @@ describe('identity admin → admin 目录写端口翻译', () => {
         async deleteBanner() { throw new Error('unused') },
       },
       unusedWorkbench,
-      createUnavailableAdminPorts(),
+      fakeProtocol, createUnavailableAdminPorts(),
     )
   }
 

@@ -40,6 +40,11 @@ import type {
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
+import type {
+  ProtocolCatalogPort,
+  ProtocolListQuery,
+  ProtocolMetadataDTO,
+} from '@/capabilities/protocol'
 import type { WorkbenchAdapter, WorkbenchToolDTO } from '@/capabilities/workbench'
 import type {
   PolicySetting,
@@ -102,7 +107,8 @@ type LogicalModelDetailView = NonNullable<Awaited<ReturnType<AdminPorts['getLogi
  * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`；
  * - `getEmailConfig` / `saveEmailConfig` / `sendTestEmail` / `listEmailLogs` ← mail 能力包；
  * - 渠道 / 模型写轴、渠道健康读轴、逐模型健康读轴与调用日志读轴 ← channeladmin 能力包；
- * - `listWorkbenchTools` ← workbench 管理员全量工具目录 `/api/workbench/admin/tools`。
+ * - `listWorkbenchTools` ← workbench 管理员全量工具目录 `/api/workbench/admin/tools`；
+ * - `listProtocols` ← protocol 协议目录只读出口 `/admin/protocols`（DTO 同形薄转发）。
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
 
@@ -1121,6 +1127,7 @@ export function createAdminCapabilityPorts(
   channelAdmin: ChannelAdminPort & Pick<CallLogAdminReadPort, 'listLogs' | 'logDetail' | 'logStats' | 'exportLogsCsv'>,
   announcements: AnnouncementsAdminPort,
   workbench: Pick<WorkbenchAdapter, 'listAdminTools'>,
+  protocol: ProtocolCatalogPort,
   fallback: AdminPorts,
 ): AdminPorts {
   return {
@@ -1312,6 +1319,11 @@ export function createAdminCapabilityPorts(
     async listModels(): Promise<AdminListPage<AdminRow>> {
       const items = await channelAdmin.listChannelModels()
       return { rows: items.map(channelModelToRow), total: items.length, page: 1 }
+    },
+
+    async listProtocols(query?: ProtocolListQuery): Promise<ProtocolMetadataDTO[]> {
+      // DTO 与域只读形状一致：薄转发，不翻译、不伪造能力声明；失败原样抛出由 hook 降级。
+      return protocol.listProtocols(query)
     },
 
     async listLogicalModels(): Promise<AdminListPage<AdminRow> | null> {

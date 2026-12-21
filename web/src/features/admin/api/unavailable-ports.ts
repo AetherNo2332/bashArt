@@ -128,6 +128,8 @@ export function createUnavailableAdminPorts(): AdminPorts {
 
     listChannels: emptyPage,
     listModels: emptyPage,
+    // 协议目录未接通回退：空目录，不伪造协议行或能力声明。
+    listProtocols: async () => [],
     listLogicalModels: async () => null,
     createLogicalModel: async () => UNAVAILABLE_WRITE,
     updateLogicalModel: async () => UNAVAILABLE_WRITE,

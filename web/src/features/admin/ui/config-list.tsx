@@ -292,6 +292,7 @@ export function ConfigList(props: {
         initial={actionApi.channelModelDialog?.row ?? null}
         submitting={actionApi.channelModelDialog?.submitting ?? false}
         ports={props.ports}
+        protocols={actionApi.protocols}
         onSubmit={actionApi.submitChannelModel}
         onCancel={actionApi.cancelDialog}
       />
@@ -307,6 +308,7 @@ export function ConfigList(props: {
         open={actionApi.publishDialog !== null}
         modelId={actionApi.publishDialog?.modelId ?? ''}
         code={actionApi.publishDialog?.code ?? ''}
+        capabilitySpec={actionApi.publishCapabilitySpec}
         submitting={actionApi.publishDialog?.submitting ?? false}
         onSubmit={actionApi.submitLogicalRevision}
         onCancel={actionApi.cancelLogicDialog}

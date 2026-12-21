@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { FakeDevicePorts } from '@/foundation/device'
+import type { ProtocolMetadataDTO } from '@/capabilities/protocol'
 import type { AdminPorts } from '../model/ports'
 import type {
   AdminPaymentOrderView,
@@ -43,6 +44,7 @@ let DeviceProvider: typeof import('@/shared/device/device-context')['DeviceProvi
 let createFakeDevicePorts: typeof import('@/foundation/device')['createFakeDevicePorts']
 let createUnavailableAdminPorts: typeof import('../api/unavailable-ports')['createUnavailableAdminPorts']
 let useAdminActionHook: typeof useAdminAction
+let capabilityOfFn: typeof import('./use-admin-action')['capabilityOf']
 
 beforeAll(async () => {
   const react = await import('react')
@@ -52,7 +54,7 @@ beforeAll(async () => {
   ;({ DeviceProvider } = await import('@/shared/device/device-context'))
   ;({ createFakeDevicePorts } = await import('@/foundation/device'))
   ;({ createUnavailableAdminPorts } = await import('../api/unavailable-ports'))
-  ;({ useAdminAction: useAdminActionHook } = await import('./use-admin-action'))
+  ;({ useAdminAction: useAdminActionHook, capabilityOf: capabilityOfFn } = await import('./use-admin-action'))
 })
 
 const EXPORT_ACTION: ConfigAction = {
@@ -1287,6 +1289,59 @@ describe('useAdminAction', () => {
         messageKey: 'admin.logicalModel.notice.noRevision',
       })
       expect(h.api.logicDetailDialog).not.toBeNull()
+    } finally {
+      h.dispose()
+    }
+  })
+})
+
+describe('use-admin-action：协议目录按需加载与能力规格查表', () => {
+  const CREATE_CHANNEL_MODEL: ConfigAction = {
+    key: 'createChannelModel',
+    labelKey: 'admin.action.createChannelModel',
+    intent: 'createChannelModel',
+  }
+  const PUBLISH_ACTION: ConfigAction = {
+    key: 'publishLogicalRevision',
+    labelKey: 'admin.action.publishLogicalRevision',
+    intent: 'publishLogicalRevision',
+  }
+  const PROTOCOL_ROW: ProtocolMetadataDTO = {
+    id: 'acme.video.v1',
+    version: '1',
+    name: 'Acme Video',
+    vendor: 'acme',
+    categories: ['video'],
+    scopes: ['admin.system-channel'],
+    enabled: true,
+    capabilities: { quality: { control: 'select', kind: 'quality', values: ['high'] } },
+  }
+
+  test('打开渠道模型弹窗读一次目录并缓存；按协议 id 查能力规格', async () => {
+    let calls = 0
+    const h = mount({
+      listProtocols: async () => {
+        calls += 1
+        return [PROTOCOL_ROW]
+      },
+    })
+    try {
+      await runAction(() => h.api.triggerAction(CREATE_CHANNEL_MODEL))
+      expect(calls).toBe(1)
+      expect(h.api.protocols).toEqual([PROTOCOL_ROW])
+
+      await runAction(() => h.api.triggerAction(CREATE_CHANNEL_MODEL))
+      expect(calls).toBe(1)
+
+      expect(capabilityOfFn(h.api.protocols, 'acme.video.v1')).toEqual(PROTOCOL_ROW.capabilities)
+      expect(capabilityOfFn(h.api.protocols, 'missing')).toBeUndefined()
+      expect(capabilityOfFn(h.api.protocols, undefined)).toBeUndefined()
+
+      // 行携带协议 id 时发布弹窗拿到能力规格；缺省行降级为 undefined（Textarea）。
+      await runAction(() => h.api.triggerAction(PUBLISH_ACTION, { ...MODEL_ROW, protocol: PROTOCOL_ROW.id }))
+      expect(h.api.publishCapabilitySpec).toEqual(PROTOCOL_ROW.capabilities)
+      await runAction(() => h.api.triggerAction(PUBLISH_ACTION, MODEL_ROW))
+      expect(h.api.publishCapabilitySpec).toBeUndefined()
     } finally {
       h.dispose()
     }
