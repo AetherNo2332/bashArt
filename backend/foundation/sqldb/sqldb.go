@@ -12,6 +12,12 @@
 // sqldb does not register a driver, does not call sql.Open and does not read
 // environment configuration: the connection and its dialect are injected by
 // the composition root.
+//
+// It is also the single allowed source, for store code, of the database/sql
+// value types and sentinel it needs (see nulls.go): NullString, NullFloat64
+// and ErrNoRows are aliases / re-exports of the stdlib values, so stores do
+// not import database/sql themselves and Scan/Value plus errors.Is semantics
+// stay identical.
 package sqldb
 
 import (

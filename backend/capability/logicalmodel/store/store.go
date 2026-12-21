@@ -5,7 +5,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,7 +69,7 @@ func parseTS(raw string) time.Time {
 	return parsed
 }
 
-func parseNullTS(raw sql.NullString) time.Time {
+func parseNullTS(raw sqldb.NullString) time.Time {
 	if !raw.Valid {
 		return time.Time{}
 	}
@@ -88,7 +87,7 @@ const modelColumns = `id, code, name, icon, description, capability, enabled, so
 
 func scanModel(row rowScanner) (api.LogicalModel, error) {
 	var m api.LogicalModel
-	var archived sql.NullString
+	var archived sqldb.NullString
 	var created, updated string
 	var enabledRaw any
 	var err error
@@ -274,7 +273,7 @@ func (s *S) PublishRevision(ctx context.Context, modelID, specJSON, defaultsJSON
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		var sequence int64
 		err := rowOf(txn.Query(ctx, `SELECT revision_sequence FROM logical_models WHERE id=? AND archived_at IS NULL`, modelID)).Scan(&sequence)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, sqldb.ErrNoRows) {
 			return api.ErrNotFound
 		}
 		if err != nil {
@@ -668,7 +667,7 @@ const attemptColumns = `id, task_id, route_run, attempt_number, logical_model_id
 func scanAttempt(row rowScanner) (api.RouteAttempt, error) {
 	var a api.RouteAttempt
 	var started string
-	var completed sql.NullString
+	var completed sqldb.NullString
 	if err := row.Scan(&a.ID, &a.TaskID, &a.RouteRun, &a.AttemptNumber, &a.LogicalModelID, &a.LogicalModelRevisionID,
 		&a.RouteID, &a.ChannelModelID, &a.ChannelID, &a.Status, &a.DispatchState, &a.ProviderRequestID,
 		&a.FailureCode, &a.FailureMessage, &started, &completed); err != nil {
@@ -806,7 +805,7 @@ func (s *S) Candidates(ctx context.Context, modelID string) ([]api.RouteCandidat
 
 // singleRow adapts a one-row query result to the Scan-only shape of the scan
 // helpers. Scan closes the underlying rows whether a row was found or not and
-// reports sql.ErrNoRows when the query matched nothing, matching database/sql's
+// reports sqldb.ErrNoRows when the query matched nothing, matching database/sql's
 // QueryRow contract without ever leaving a cursor open.
 type singleRow struct {
 	rows tx.Rows
@@ -822,7 +821,7 @@ func (r *singleRow) Scan(dest ...any) error {
 		if err := r.rows.Err(); err != nil {
 			return err
 		}
-		return sql.ErrNoRows
+		return sqldb.ErrNoRows
 	}
 	return r.rows.Scan(dest...)
 }

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 
 	"bashart/backend/capability/channeladmin/api"
@@ -138,7 +137,7 @@ func (s *S) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.Cal
 		return api.CallLogStats{}, rows.Err()
 	}
 	var stats api.CallLogStats
-	var avg sql.NullFloat64
+	var avg sqldb.NullFloat64
 	if err := rows.Scan(&stats.Total, &stats.Succeeded, &stats.Failed, &avg); err != nil {
 		return api.CallLogStats{}, err
 	}

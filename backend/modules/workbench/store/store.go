@@ -4,7 +4,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -42,7 +41,7 @@ func New(deps Deps) (*S, error) {
 }
 
 // one runs a single-row query through the neutral store port and scans the
-// first row. It returns sql.ErrNoRows when the query yields no row; callers
+// first row. It returns sqldb.ErrNoRows when the query yields no row; callers
 // translate that sentinel through errors.Is.
 func (s *S) one(ctx context.Context, statement string, scan func(tx.Rows) error, args ...any) error {
 	rows, err := s.db.Query(ctx, statement, args...)
@@ -54,7 +53,7 @@ func (s *S) one(ctx context.Context, statement string, scan func(tx.Rows) error,
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		return sql.ErrNoRows
+		return sqldb.ErrNoRows
 	}
 	return scan(rows)
 }
@@ -97,7 +96,7 @@ func (s *S) Tool(ctx context.Context, id string) (api.Tool, error) {
 			tool, scanErr = scanTool(rows)
 			return scanErr
 		}, id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sqldb.ErrNoRows) {
 		return api.Tool{}, api.ErrNotFound
 	}
 	if err != nil {
@@ -222,7 +221,7 @@ func (s *S) Preset(ctx context.Context, id string) (api.Preset, error) {
 			preset, scanErr = scanPreset(rows)
 			return scanErr
 		}, id)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sqldb.ErrNoRows) {
 		return api.Preset{}, api.ErrNotFound
 	}
 	if err != nil {
@@ -311,7 +310,7 @@ func (s *S) SubmissionByBatch(ctx context.Context, userID, batchID string, index
 			submission, scanErr = scanSubmission(rows)
 			return scanErr
 		}, userID, batchID, index)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sqldb.ErrNoRows) {
 		return api.Submission{}, false, nil
 	}
 	if err != nil {
@@ -370,7 +369,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 			existing, scanErr = scanSubmission(rows)
 			return scanErr
 		}, submission.TaskID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sqldb.ErrNoRows) {
 		return api.Submission{}, false, api.ErrConflict
 	}
 	if err != nil {

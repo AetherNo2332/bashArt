@@ -2,11 +2,11 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/modules/project/api"
 )
@@ -94,7 +94,7 @@ func (s *S) folderByID(ctx context.Context, q querier, ownerUserID, projectID, f
 			f, scanErr = scanFolder(rows)
 			return scanErr
 		})
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sqldb.ErrNoRows) {
 		return api.Folder{}, api.ErrNotFound
 	}
 	if err != nil {

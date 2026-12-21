@@ -4,7 +4,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"strings"
 	"time"
@@ -59,7 +58,7 @@ func parseTS(raw string) time.Time {
 	return parsed
 }
 
-func parseNullTS(raw sql.NullString) time.Time {
+func parseNullTS(raw sqldb.NullString) time.Time {
 	if !raw.Valid {
 		return time.Time{}
 	}
@@ -641,11 +640,11 @@ func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]a
 
 // channelHealthLog is the narrow read shape aggregated for one channel.
 type channelHealthLog struct {
-	ModelKey    string
-	Status      string
-	HTTPStatus  int
+	ModelKey     string
+	Status       string
+	HTTPStatus   int
 	ErrorSummary string
-	CreatedAt   time.Time
+	CreatedAt    time.Time
 }
 
 // ChannelHealth computes the on-read health aggregate for every live channel

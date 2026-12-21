@@ -7,7 +7,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -448,7 +447,7 @@ func scanAnnouncement(rows tx.Rows) (api.Announcement, error) {
 		ann         api.Announcement
 		pinned      int64
 		published   string
-		closedAtRaw sql.NullString
+		closedAtRaw sqldb.NullString
 		createdAt   string
 		updatedAt   string
 	)
@@ -481,11 +480,11 @@ func scanFeedItem(rows tx.Rows) (api.AnnouncementFeedItem, error) {
 	var (
 		ann         api.Announcement
 		pinned      int64
-		closedAtRaw sql.NullString
+		closedAtRaw sqldb.NullString
 		published   string
 		createdAt   string
 		updatedAt   string
-		readAtRaw   sql.NullString
+		readAtRaw   sqldb.NullString
 	)
 	if err := rows.Scan(&ann.ID, &ann.Title, &ann.Content, &ann.ImageResourceID, &ann.Level,
 		&pinned, &ann.Status, &ann.CreatedBy, &ann.Revision, &published, &closedAtRaw, &createdAt, &updatedAt,
@@ -524,8 +523,8 @@ func scanBanner(rows tx.Rows) (api.BannerAnnouncement, error) {
 	var (
 		banner    api.BannerAnnouncement
 		runsRaw   string
-		startsRaw sql.NullString
-		endsRaw   sql.NullString
+		startsRaw sqldb.NullString
+		endsRaw   sqldb.NullString
 		createdAt string
 		updatedAt string
 	)
