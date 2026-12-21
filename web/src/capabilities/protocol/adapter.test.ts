@@ -35,7 +35,29 @@ const PROTOCOL: ProtocolMetadataDTO = {
   enabled: true,
 }
 
+const WITH_CAPABILITIES: ProtocolMetadataDTO = {
+  ...PROTOCOL,
+  capabilities: {
+    ratios: { control: 'select', kind: 'ratio', values: ['16:9', '1:1'], default: '16:9' },
+    maxOutputs: { control: 'number', kind: 'count', min: 1, max: 4, step: 1, default: 1 },
+    parameters: {
+      cfg: { control: 'number', kind: 'parameter', min: 0, max: 1, step: 0.1, default: 0.7 },
+    },
+  },
+}
+
 describe('capabilities/protocol adapter', () => {
+  test('listProtocols decodes capabilities carried on a catalog row', async () => {
+    const { fetchImpl } = fakeFetch(() => jsonResponse(200, [WITH_CAPABILITIES]))
+    const adapter = createProtocolAdapter({ fetchImpl })
+
+    const got = await adapter.listProtocols()
+
+    expect(got).toEqual([WITH_CAPABILITIES])
+    expect(got[0]?.capabilities?.ratios?.values).toEqual(['16:9', '1:1'])
+    expect(got[0]?.capabilities?.parameters?.cfg?.kind).toBe('parameter')
+  })
+
   test('listProtocols decodes the wire DTO array from GET /admin/protocols', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [PROTOCOL]))
     const adapter = createProtocolAdapter({ fetchImpl })

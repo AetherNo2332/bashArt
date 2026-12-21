@@ -27,6 +27,39 @@ export interface ProtocolMetadataDTO {
   scopes: string[]
   /** 是否启用（json:"enabled"）。 */
   enabled: boolean
+  /** 协议级能力规格声明（json:"capabilities,omitempty"，后端本轮随目录补下发）。 */
+  capabilities?: ProtocolCapabilitySpecDTO
+}
+
+/**
+ * 能力字段声明：描述能力规格里某个字段用什么控件、属于哪种语义、值域与默认值。
+ * wire 形状对齐后端下发的 `capabilities` 内每字段（camelCase 同形）。
+ * 前端能力编辑器只按 `control` / `kind` 派生控件与文案，不按字段名分派。
+ */
+export interface ProtocolFieldSpecDTO {
+  control: 'select' | 'multiselect' | 'switch' | 'number' | 'text'
+  kind: 'ratio' | 'resolution' | 'voice' | 'quality' | 'duration' | 'reference' | 'count' | 'parameter'
+  values?: string[]
+  default?: unknown
+  min?: number
+  max?: number
+  step?: number
+  required?: boolean
+}
+
+/**
+ * 协议级能力规格声明：后端随协议目录每行 `capabilities` 下发。
+ * 六个标量字段 + 两个命名映射（references / parameters），映射值同为该声明形状。
+ */
+export interface ProtocolCapabilitySpecDTO {
+  ratios?: ProtocolFieldSpecDTO
+  resolutions?: ProtocolFieldSpecDTO
+  durations?: ProtocolFieldSpecDTO
+  voices?: ProtocolFieldSpecDTO
+  quality?: ProtocolFieldSpecDTO
+  maxOutputs?: ProtocolFieldSpecDTO
+  references?: Record<string, ProtocolFieldSpecDTO>
+  parameters?: Record<string, ProtocolFieldSpecDTO>
 }
 
 /**

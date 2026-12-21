@@ -7,6 +7,8 @@ import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
 import { FieldRow } from '@/shared/ui/field-row'
+import type { ProtocolMetadataDTO } from '@/capabilities/protocol'
+import { ProtocolSelect } from '../protocol-select'
 import type { AdminPorts } from '../../model/ports'
 import type { AdminRow, ChannelModelWriteInput } from '../../model/types'
 
@@ -35,6 +37,8 @@ export function ChannelModelDialog(props: {
   initial: AdminRow | null
   submitting: boolean
   ports: AdminPorts
+  /** 协议目录；由集成者从 capabilities/protocol 查出后传入，默认空数组。 */
+  protocols?: readonly ProtocolMetadataDTO[]
   onSubmit: (input: ChannelModelWriteInput) => void
   onCancel: () => void
 }) {
@@ -196,11 +200,11 @@ export function ChannelModelDialog(props: {
             />
           </FieldRow>
           <FieldRow label={t('admin.field.protocol')} htmlFor="model-protocol">
-            <Input
-              id="model-protocol"
+            <ProtocolSelect
+              protocols={props.protocols ?? []}
               value={protocol}
-              onChange={(event) => setProtocol(event.target.value)}
-              placeholder={t('admin.field.protocol.placeholder')}
+              onChange={setProtocol}
+              capability={capability}
             />
           </FieldRow>
         </div>
