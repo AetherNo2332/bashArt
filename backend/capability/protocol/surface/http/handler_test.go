@@ -1,0 +1,217 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"bashart/backend/capability/protocol/api"
+)
+
+type fakeRegistry struct {
+	items []api.Metadata
+
+	lastSurface            api.Surface
+	lastCapability         api.Capability
+	lastIncludeUnavailable bool
+	listCalls              int
+}
+
+func (f *fakeRegistry) Resolve(string) (api.Adapter, bool) { return nil, false }
+
+func (f *fakeRegistry) List(surface api.Surface, capability api.Capability, includeUnavailable bool) []api.Metadata {
+	f.listCalls++
+	f.lastSurface = surface
+	f.lastCapability = capability
+	f.lastIncludeUnavailable = includeUnavailable
+	return f.items
+}
+
+func (f *fakeRegistry) IsCapability(string, api.Capability) bool { return false }
+
+func testHandler(t *testing.T, reg api.Registry, authorize func(context.Context, *http.Request) (string, error)) *Handler {
+	t.Helper()
+	h, err := New(Deps{Registry: reg, Authorize: authorize})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return h
+}
+
+func allowAdmin(context.Context, *http.Request) (string, error) { return "admin", nil }
+
+func sampleMetadata() api.Metadata {
+	return api.Metadata{
+		ID: "chat-completion", Version: "1.0.0", Name: "Chat Completion", Vendor: "openai",
+		Categories: []api.Capability{api.CapabilityText},
+		Scopes:     []api.Surface{api.SurfaceAdminSystemChannel},
+		Enabled:    true,
+		LegacyAliases: []string{"legacy-chat"}, UnavailableReason: "offline", Execution: "sync",
+		RequiresPublicMediaURLs: true, DetachedPolling: true, IdempotentCreate: true,
+	}
+}
+
+func TestGetProtocolsProjectsCatalog(t *testing.T) {
+	reg := &fakeRegistry{items: []api.Metadata{sampleMetadata()}}
+	h := testHandler(t, reg, allowAdmin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/protocols", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode body: %v; body=%s", err, rec.Body.String())
+	}
+	if len(got) != 1 {
+		t.Fatalf("items = %d, want 1", len(got))
+	}
+	item := got[0]
+	for key, want := range map[string]any{
+		"id": "chat-completion", "version": "1.0.0", "vendor": "openai",
+	} {
+		if item[key] != want {
+			t.Fatalf("%s = %v, want %v", key, item[key], want)
+		}
+	}
+	if _, ok := item["categories"]; !ok {
+		t.Fatal("categories missing from projection")
+	}
+	if _, ok := item["scopes"]; !ok {
+		t.Fatal("scopes missing from projection")
+	}
+	// json:"-" fields must never be projected to the client.
+	for _, key := range []string{
+		"legacyAliases", "unavailableReason", "execution",
+		"requiresPublicMediaURLs", "detachedPolling", "idempotentCreate",
+	} {
+		if _, ok := item[key]; ok {
+			t.Fatalf("private field %q leaked into projection", key)
+		}
+	}
+	if reg.listCalls != 1 {
+		t.Fatalf("List calls = %d, want 1", reg.listCalls)
+	}
+}
+
+func TestGetProtocolsForwardsQueryFilters(t *testing.T) {
+	reg := &fakeRegistry{}
+	h := testHandler(t, reg, allowAdmin)
+	rec := httptest.NewRecorder()
+	target := "/admin/protocols?surface=" + api.SurfaceAdminSystemChannel + "&capability=video"
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if reg.lastSurface != api.SurfaceAdminSystemChannel {
+		t.Fatalf("surface = %q, want %q", reg.lastSurface, api.SurfaceAdminSystemChannel)
+	}
+	if reg.lastCapability != api.CapabilityVideo {
+		t.Fatalf("capability = %q, want %q", reg.lastCapability, api.CapabilityVideo)
+	}
+	if reg.lastIncludeUnavailable {
+		t.Fatal("includeUnavailable must be false for the read-only catalog")
+	}
+}
+
+func TestGetProtocolsEmptyListIsArray(t *testing.T) {
+	h := testHandler(t, &fakeRegistry{}, allowAdmin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/protocols", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != "[]" {
+		t.Fatalf("empty body = %q, want []", got)
+	}
+}
+
+func TestGetProtocolsTrailingSlashStillRoutes(t *testing.T) {
+	reg := &fakeRegistry{items: []api.Metadata{sampleMetadata()}}
+	h := testHandler(t, reg, allowAdmin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/protocols/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+}
+
+func TestGetProtocolsAuthorizationFailClosed(t *testing.T) {
+	cases := []struct {
+		name      string
+		authorize func(context.Context, *http.Request) (string, error)
+	}{
+		{"authorize_error", func(context.Context, *http.Request) (string, error) {
+			return "", errors.New("denied")
+		}},
+		{"blank_actor", func(context.Context, *http.Request) (string, error) {
+			return "   ", nil
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := &fakeRegistry{items: []api.Metadata{sampleMetadata()}}
+			h := testHandler(t, reg, tc.authorize)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/protocols", nil))
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403", rec.Code)
+			}
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if body["code"] != "protocol.forbidden" {
+				t.Fatalf("code = %q, want protocol.forbidden", body["code"])
+			}
+			if reg.listCalls != 0 {
+				t.Fatalf("registry consulted before authorization: %d calls", reg.listCalls)
+			}
+		})
+	}
+}
+
+func TestErrorClassification(t *testing.T) {
+	cases := []struct {
+		name, path, method, code string
+		status                   int
+	}{
+		{"unknown_path", "/admin/unknown", http.MethodGet, "protocol.not_found", http.StatusNotFound},
+		{"wrong_method", "/admin/protocols", http.MethodPost, "protocol.method_not_allowed", http.StatusMethodNotAllowed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := &fakeRegistry{}
+			h := testHandler(t, reg, allowAdmin)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.status)
+			}
+			var body map[string]string
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if body["code"] != tc.code {
+				t.Fatalf("code = %q, want %q", body["code"], tc.code)
+			}
+			if reg.listCalls != 0 {
+				t.Fatalf("registry consulted on rejected request: %d calls", reg.listCalls)
+			}
+		})
+	}
+}
+
+func TestNewRequiresDeps(t *testing.T) {
+	reg := &fakeRegistry{}
+	if _, err := New(Deps{Authorize: allowAdmin}); err == nil {
+		t.Fatal("nil Registry was accepted")
+	}
+	if _, err := New(Deps{Registry: reg}); err == nil {
+		t.Fatal("nil Authorize was accepted")
+	}
+}
