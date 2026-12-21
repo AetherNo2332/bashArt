@@ -387,3 +387,75 @@ func TestServeHTTP_MethodNotAllowed(t *testing.T) {
 		t.Fatalf("allow = %q", allow)
 	}
 }
+
+// TestServeHTTP_ReadLinuxDOConfigNeverEchoesClientSecret covers the read half
+// of A4: the admin GET projects a Linux.do row only as has_client_secret, never
+// as the stored client_secret, on both the query and path key forms. A
+// malformed or non-object row is dropped rather than echoed.
+func TestServeHTTP_ReadLinuxDOConfigNeverEchoesClientSecret(t *testing.T) {
+	const stored = `{"client_auth_method":"client_secret_post","client_id":"cid-1",` +
+		`"client_secret":"super-secret-value","authorization_url":"https://connect.linux.do/oauth2/authorize",` +
+		`"token_url":"https://connect.linux.do/oauth2/token","user_info_url":"https://connect.linux.do/api/user",` +
+		`"redirect_url":"https://app.example.com/identity/oauth/linuxdo/callback","scopes":"read"}`
+	cases := []struct {
+		name        string
+		value       string
+		wantHas     bool
+		forbidValue string
+		wantClient  string
+	}{
+		{name: "secret set", value: stored, wantHas: true, forbidValue: "super-secret-value", wantClient: "cid-1"},
+		{name: "empty secret", value: `{"client_id":"cid-2","client_secret":""}`, wantHas: false, forbidValue: `"client_secret"`, wantClient: "cid-2"},
+		{name: "whitespace secret", value: `{"client_id":"cid-3","client_secret":"   "}`, wantHas: false, forbidValue: `"client_secret"`, wantClient: "cid-3"},
+		{name: "malformed row", value: `{"client_secret":"leaked-in-truncated-json"`, wantHas: false, forbidValue: "leaked-in-truncated-json"},
+		{name: "non-object row", value: `["leaked-in-array"]`, wantHas: false, forbidValue: "leaked-in-array"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{
+				found: true,
+				setting: api.Setting{
+					Key:       api.KeyLinuxDOConfig,
+					Value:     json.RawMessage(tc.value),
+					UpdatedBy: "admin-1",
+					Revision:  4,
+				},
+			}
+			handler := newHandler(t, store)
+			for _, target := range []string{
+				"/admin/settings?key=" + api.KeyLinuxDOConfig,
+				"/admin/settings/" + api.KeyLinuxDOConfig,
+			} {
+				response := httptest.NewRecorder()
+				handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))
+				if response.Code != http.StatusOK {
+					t.Fatalf("%s: status = %d body=%s", target, response.Code, response.Body.String())
+				}
+				body := response.Body.String()
+				if tc.forbidValue != "" && strings.Contains(body, tc.forbidValue) {
+					t.Fatalf("%s: response leaked %q: %s", target, tc.forbidValue, body)
+				}
+				if tc.wantHas && strings.Contains(body, `"client_secret"`) {
+					t.Fatalf("%s: response still carries a client_secret key: %s", target, body)
+				}
+				var wire struct {
+					Key      string         `json:"key"`
+					Value    map[string]any `json:"value"`
+					Revision int64          `json:"revision"`
+				}
+				if err := json.Unmarshal(response.Body.Bytes(), &wire); err != nil {
+					t.Fatalf("%s: decode response: %v (body=%s)", target, err, body)
+				}
+				if wire.Key != api.KeyLinuxDOConfig || wire.Revision != 4 {
+					t.Fatalf("%s: key/revision = %q/%d", target, wire.Key, wire.Revision)
+				}
+				if has, ok := wire.Value["has_client_secret"].(bool); !ok || has != tc.wantHas {
+					t.Fatalf("%s: has_client_secret = %v (present=%v), want %v", target, wire.Value["has_client_secret"], ok, tc.wantHas)
+				}
+				if tc.wantClient != "" && wire.Value["client_id"] != tc.wantClient {
+					t.Fatalf("%s: client_id = %v, want %q (non-secret fields must survive redaction)", target, wire.Value["client_id"], tc.wantClient)
+				}
+			}
+		})
+	}
+}

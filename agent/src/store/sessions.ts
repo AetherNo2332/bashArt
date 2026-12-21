@@ -474,6 +474,21 @@ export class SessionsStore {
   }
 
   /**
+   * Owner-scoped conversation messages of one session in creation order.
+   * Withdrawn messages were never dispatched and are not part of the transcript.
+   */
+  async listSessionMessages(ownerUserId: string, sessionId: string): Promise<Message[]> {
+    requireText(ownerUserId, 'ownerUserId');
+    requireText(sessionId, 'sessionId');
+    const rows = await this.ctx.db.query<Record<string, unknown>>(
+      `SELECT ${MESSAGE_COLUMNS} FROM agent_messages
+       WHERE session_id=? AND user_id=? AND status <> 'withdrawn' ORDER BY created_at ASC, id ASC`,
+      [sessionId, ownerUserId],
+    );
+    return rows.map(mapMessage);
+  }
+
+  /**
    * Pause/resume and/or explicitly promote one not-yet-dispatched message under
    * a queue revision CAS. Suspended owners may pause but may not resume or promote.
    */

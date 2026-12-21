@@ -974,6 +974,75 @@ func scanTaskListItem(scanner interface{ Scan(...any) error }) (api.TaskListItem
 	return item, nil
 }
 
+// ListTaskLogs returns one page of one task's durable run log, newest first
+// with the stable id tie-breaker, plus the total row count for that task. It
+// does not check task ownership: the log facade verifies the authenticated
+// principal owns the task before calling it, the same owner-scoped read
+// pattern as ReadTask. Every filter value is a bound parameter.
+func (s *S) ListTaskLogs(ctx context.Context, taskID string, query api.TaskLogQuery) (api.TaskLogPage, error) {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return api.TaskLogPage{}, fmt.Errorf("%w: list task logs requires a task id", api.ErrInvalid)
+	}
+	if query.Page < 1 || query.PageSize < 1 || query.PageSize > api.MaxTaskLogPageSize {
+		return api.TaskLogPage{}, fmt.Errorf("%w: page must be >= 1 and page_size must be between 1 and %d",
+			api.ErrInvalid, api.MaxTaskLogPageSize)
+	}
+	if query.Page-1 > math.MaxInt/query.PageSize {
+		return api.TaskLogPage{}, fmt.Errorf("%w: page is out of range", api.ErrInvalid)
+	}
+	countRows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM task_logs WHERE task_id = ?`, taskID)
+	if err != nil {
+		return api.TaskLogPage{}, fmt.Errorf("task/store: list task logs count: %w", err)
+	}
+	var total int64
+	if countRows.Next() {
+		if err := countRows.Scan(&total); err != nil {
+			_ = countRows.Close()
+			return api.TaskLogPage{}, fmt.Errorf("task/store: scan task log total: %w", err)
+		}
+	}
+	if err := countRows.Err(); err != nil {
+		_ = countRows.Close()
+		return api.TaskLogPage{}, fmt.Errorf("task/store: list task logs count: %w", err)
+	}
+	if err := countRows.Close(); err != nil {
+		return api.TaskLogPage{}, fmt.Errorf("task/store: list task logs count close: %w", err)
+	}
+
+	rows, err := s.db.Query(ctx, `SELECT id, level, message, payload_json, created_at
+FROM task_logs WHERE task_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+		taskID, query.PageSize, (query.Page-1)*query.PageSize)
+	if err != nil {
+		return api.TaskLogPage{}, fmt.Errorf("task/store: list task logs: %w", err)
+	}
+	defer rows.Close()
+	items := make([]api.TaskLogEntry, 0, query.PageSize)
+	for rows.Next() {
+		var (
+			entry                  api.TaskLogEntry
+			payloadRaw, createdRaw string
+		)
+		if err := rows.Scan(&entry.ID, &entry.Level, &entry.Message, &payloadRaw, &createdRaw); err != nil {
+			return api.TaskLogPage{}, fmt.Errorf("task/store: scan task log: %w", err)
+		}
+		if entry.CreatedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
+			return api.TaskLogPage{}, fmt.Errorf("task/store: parse task log time: %w", err)
+		}
+		// payload_json is diagnostic detail, not the log's identity: expose it
+		// only when it is real JSON, and never fail the whole page on a legacy
+		// malformed payload.
+		if payload := strings.TrimSpace(payloadRaw); payload != "" && payload != "{}" && payload != "null" && json.Valid([]byte(payload)) {
+			entry.Payload = json.RawMessage(payload)
+		}
+		items = append(items, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return api.TaskLogPage{}, fmt.Errorf("task/store: list task logs: %w", err)
+	}
+	return api.TaskLogPage{Items: items, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
 // ListDueDeliveries returns pending terminal-result deliveries whose lease is
 // free or expired and whose next attempt is due. Delivery rows live on the
 // task row itself; the terminal write enqueues them in the same transaction.

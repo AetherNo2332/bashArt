@@ -14,6 +14,7 @@ export type ConfigKind = 'overview' | 'logs' | 'list' | 'form'
 /** 表单字段控件种类。 */
 export type FieldKind =
   | 'text'
+  | 'password'
   | 'number'
   | 'switch'
   | 'select'
@@ -178,6 +179,43 @@ export interface AdminResourceStat {
   storedBytes: number
 }
 
+/** 渠道健康汇总条目里的一条近期失败（脱敏后的调用日志摘要）。 */
+export interface AdminChannelRecentFailure {
+  modelKey: string
+  failureCode: string
+  summary: string
+  createdAt: string
+}
+
+/**
+ * 渠道健康汇总（`GET /admin/channel-health` 的域投影）。
+ * 后端按已存调用日志读时聚合，前端只在进入渠道页时读一次，不做轮询。
+ * `lastFailureAt` 为空串表示尚无失败记录（后端零值时间不直接展示）。
+ */
+export interface AdminChannelHealth {
+  channelId: string
+  channelName: string
+  enabled: boolean
+  calls24h: number
+  success24h: number
+  failure24h: number
+  calls7d: number
+  success7d: number
+  failure7d: number
+  lastFailureAt: string
+  recentFailures: AdminChannelRecentFailure[]
+}
+
+/** 资源列表状态筛选（对齐 assets `AdminResourceFilter.state`；`all` 等价不过滤状态）。 */
+export type AdminStorageResourceState = 'active' | 'trashed' | 'all'
+
+/** 资源列表排序白名单（对齐 assets `ASSETS_RESOURCE_SORTS`）。 */
+export type AdminStorageResourceSort =
+  | 'created_at_desc'
+  | 'created_at_asc'
+  | 'stored_bytes_desc'
+  | 'stored_bytes_asc'
+
 /** 存储容量与分布统计（后台资源面板头部指标）。 */
 export interface AdminStorageResourceStats {
   totalResources: number
@@ -195,12 +233,21 @@ export interface AnalyticsOverview {
   cost: number | null
 }
 
-/** 分析明细行筛选。 */
+/**
+ * 调用日志筛选（对齐后端 `readCallLogFilter` 的 query 参数）。
+ * `null` 表示未设置该筛选项；装配层映射时省略不下发。
+ */
 export interface AnalyticsLogQuery {
   page: number
+  pageSize?: number
   status: string | null
   model: string | null
   user: string | null
+  keyword?: string | null
+  /** 起始时间（含），RFC3339；空 / null 不下发。 */
+  from?: string | null
+  /** 结束时间（含），RFC3339；空 / null 不下发。 */
+  to?: string | null
 }
 
 /** 调用日志聚合统计（后端 `CallLogStats` 的域投影）。 */
@@ -317,15 +364,24 @@ export type AdminPaymentOrderResult =
   | { ok: true; order: AdminPaymentOrderView }
   | ({ ok: false } & AdminFailure)
 
-/** 新建 / 编辑用户分组草稿（管理员表单；camelCase，适配器翻译成 wire snake_case）。 */
+/**
+ * 新建 / 编辑用户分组草稿（管理员表单；camelCase，适配器翻译成 wire snake_case）。
+ * 后端 `SaveGroup` 是全列 UPDATE：草稿必须带齐真实字段，不能以空默认覆盖徽章 / 排序 /
+ * 单模型倍率覆盖。`channelIds` 仅在编辑态且成功读到现有显式授权时出现；缺省表示不改授权。
+ */
 export interface AdminUserGroupDraft {
   code: string
   name: string
   description: string
+  badgeLabel: string
+  badgeStyle: string
+  sortOrder: number
   ratioBasisPoints: number
   pointsPerUsd: number
   pointsPerCny: number
   allChannels: boolean
+  modelOverridesJson: string
+  channelIds?: string[]
 }
 
 /** 新建用户草稿（管理员表单；凭据由后台创建，不经过自助注册链路）。 */
@@ -470,14 +526,15 @@ export interface BillingBulkResolveResult {
   failed: BillingBulkResolveFailure[]
 }
 
-/** 新建兑换码批次草稿（管理员表单；有效期为 P1 债务，本轮不暴露）。 */
+/** 新建兑换码批次草稿（管理员表单；有效期为可选 RFC3339 UTC 字符串，缺省不过期）。 */
 export interface RedeemBatchDraft {
   microcredits: number
   count: number
   note?: string
+  expiresAt?: string
 }
 
-/** 新建批次写回执：成功携带一次性明文码清单（关闭后不可回显、不落列表）。 */
+/** 新建批次写回执：成功携带一次性明文码清单与批次有效期（关闭后不可回显、不落列表）。 */
 export type RedeemBatchCreateResult =
-  | { ok: true; key: string; revision: number | null; codes: string[] }
+  | { ok: true; key: string; revision: number | null; codes: string[]; expiresAt: string }
   | { ok: false; kind: string; message: string }

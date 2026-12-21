@@ -119,15 +119,15 @@ func (g *assetsSurfaceGraph) serve(req *http.Request) *httptest.ResponseRecorder
 func (g *assetsSurfaceGraph) refreshSessions(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
-	admin, err := g.graph.Identity.Login(ctx, "root", "root-password-1")
+	admin, err := g.graph.Identity.Login(ctx, "root", "root-password-1", identityapi.RequestFingerprint{})
 	if err != nil {
 		t.Fatalf("re-login administrator: %v", err)
 	}
-	alice, err := g.graph.Identity.Login(ctx, "alice", "alice-password-1")
+	alice, err := g.graph.Identity.Login(ctx, "alice", "alice-password-1", identityapi.RequestFingerprint{})
 	if err != nil {
 		t.Fatalf("re-login alice: %v", err)
 	}
-	bob, err := g.graph.Identity.Login(ctx, "bob", "bob-password-1")
+	bob, err := g.graph.Identity.Login(ctx, "bob", "bob-password-1", identityapi.RequestFingerprint{})
 	if err != nil {
 		t.Fatalf("re-login bob: %v", err)
 	}

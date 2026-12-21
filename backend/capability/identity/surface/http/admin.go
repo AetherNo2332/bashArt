@@ -205,11 +205,11 @@ func (h *Handler) adminCreate(actorID string) func(http.ResponseWriter, *http.Re
 func (h *Handler) adminUpdate(actorID, id string) func(http.ResponseWriter, *http.Request) error {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var body struct {
-			DisplayName string `json:"display_name"`
-			Role        string `json:"role"`
-			Status      string `json:"status"`
-			UserGroup   string `json:"user_group"`
-			IsPromoter  bool   `json:"is_promoter"`
+			DisplayName *string `json:"display_name"`
+			Role        *string `json:"role"`
+			Status      *string `json:"status"`
+			UserGroup   *string `json:"user_group"`
+			IsPromoter  *bool   `json:"is_promoter"`
 		}
 		if err := decodeJSON(w, r, &body); err != nil {
 			return err

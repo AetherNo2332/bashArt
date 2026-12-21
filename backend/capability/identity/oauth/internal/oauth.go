@@ -91,6 +91,11 @@ func ValidateProvider(provider api.Provider) error {
 	if strings.TrimSpace(provider.ClientID) == "" {
 		return fmt.Errorf("%w: provider %q has no client id", api.ErrInvalid, provider.Name)
 	}
+	switch provider.ClientAuthMethod {
+	case "", api.ClientAuthMethodPost, api.ClientAuthMethodBasic:
+	default:
+		return fmt.Errorf("%w: provider %q has unsupported client auth method %q", api.ErrInvalid, provider.Name, provider.ClientAuthMethod)
+	}
 	oidc := IsOIDC(provider)
 	if oidc {
 		// OIDC mode is all-or-nothing: an issuer without a JWKS URL (or the
@@ -248,17 +253,30 @@ func ExchangeCodeSet(ctx context.Context, fetch Fetcher,
 	form.Set("redirect_uri", provider.RedirectURL)
 	form.Set("client_id", provider.ClientID)
 	form.Set("code_verifier", verifier)
-	if provider.ClientSecret != "" {
-		form.Set("client_secret", provider.ClientSecret)
+	header := map[string]string{
+		"Content-Type": "application/x-www-form-urlencoded",
+		"Accept":       "application/json",
+	}
+	switch provider.ClientAuthMethod {
+	case "", api.ClientAuthMethodPost:
+		if provider.ClientSecret != "" {
+			form.Set("client_secret", provider.ClientSecret)
+		}
+	case api.ClientAuthMethodBasic:
+		// RFC 6749 §2.3.1: the client id and secret are form-urlencoded before
+		// being joined and base64-encoded into the Basic credentials.
+		if provider.ClientSecret != "" {
+			credentials := url.QueryEscape(provider.ClientID) + ":" + url.QueryEscape(provider.ClientSecret)
+			header["Authorization"] = "Basic " + base64.StdEncoding.EncodeToString([]byte(credentials))
+		}
+	default:
+		return TokenSet{}, fmt.Errorf("%w: provider %q has unsupported client auth method %q", api.ErrInvalid, provider.Name, provider.ClientAuthMethod)
 	}
 	request := api.OutboundRequest{
 		Method: "POST",
 		URL:    provider.TokenURL,
-		Header: map[string]string{
-			"Content-Type": "application/x-www-form-urlencoded",
-			"Accept":       "application/json",
-		},
-		Body: []byte(form.Encode()),
+		Header: header,
+		Body:   []byte(form.Encode()),
 	}
 	response, err := fetch(ctx, request)
 	if err != nil {

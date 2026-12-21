@@ -81,7 +81,8 @@ type KV interface {
 // AssetsDeps are the process adapters the assets capability cannot build itself:
 // the object store, the local fallback, the cross-domain reference check and the
 // storage setting lookups (StorageSetting -> System; D12 has no user history
-// level in Slice 1).
+// level in Slice 1). Refs is optional: nil uses the composition root's real
+// canvas+drama projection; tests may inject a fake instead.
 type AssetsDeps struct {
 	Objects assetsapi.Objects
 	Local   assetsapi.Local
@@ -106,11 +107,31 @@ type IdentityDeps struct {
 	Outbound *outbound.Client
 }
 
-// MailDeps is the process mail transport handed to capability/mail. Sender is
-// optional: nil means SMTP is not configured and the mail capability keeps its
-// fail-closed 503 path without writing a delivery-log row.
+// MailBootstrapConfig is the optional env-provided SMTP default. When present
+// and no persisted mail_config row exists yet, wireMail seeds the row once;
+// later admin saves own the configuration and the env block is never consulted
+// again. From is the ready-to-validate From address (the BASHART_SMTP_FROM
+// value); Encryption is "starttls" so an env-seeded relay never silently sends
+// credentials in cleartext.
+type MailBootstrapConfig struct {
+	Host     string
+	Port     int
+	Username string
+	Password string
+	From     string
+}
+
+// MailDeps is the process mail configuration handed to capability/mail.
+// SenderFactory builds the outbound transport from the persisted mail_config
+// row on every delivery attempt; nil means no transport is wired and delivery
+// fails closed without a delivery-log row. ConfigKey is the 32-byte credential
+// key the mail store uses to seal the persisted SMTP password at rest; nil is
+// allowed for wiring tests that never store a credential, and every credential
+// operation then fails closed. Bootstrap optionally seeds the first row.
 type MailDeps struct {
-	Sender mailapi.Sender
+	SenderFactory mailapi.SenderFactory
+	ConfigKey     []byte
+	Bootstrap     *MailBootstrapConfig
 }
 
 // Slice1Deps is what the process shell hands to the composition root: already
@@ -150,17 +171,22 @@ type BillingDeps struct {
 // Slice1 is the wired Day-0 graph. Every field is an aggregate whose own
 // dependencies are already fixed by this file.
 type Slice1 struct {
-	Audit     *audit.Module
-	Policy    *policysettings.Module
-	Mail      *mail.Module
-	Assets    *assets.Module
-	Identity  *identity.Module
-	Billing   *billing.Module
-	Affiliate    *affiliate.Module
-	Payment      *payment.Module
-	Canvas       *canvas.Module
+	Audit         *audit.Module
+	Policy        *policysettings.Module
+	Mail          *mail.Module
+	Assets        *assets.Module
+	Identity      *identity.Module
+	Billing       *billing.Module
+	Affiliate     *affiliate.Module
+	Payment       *payment.Module
+	Canvas        *canvas.Module
 	Announcements *announcements.Module
-	Routes       *http.ServeMux
+	Routes        *http.ServeMux
+
+	// resourceRefs is the real cross-domain reference checker when the default
+	// was used (nil when a test injected AssetsDeps.Refs). BuildPlatform
+	// attaches the drama projection to it once the drama module exists.
+	resourceRefs *resourceReferences
 }
 
 // BuildSlice1 constructs the Slice 1 capabilities and mounts their HTTP surfaces.
@@ -230,14 +256,12 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 
 	policyPublicHandler, err := policysurface.NewPublic(policysurface.PublicDeps{
 		Appearance:    policyModule,
-		Welcome:       policyModule,
 		DrawingEngine: policyModule,
 	})
 	if err != nil {
 		return nil, err
 	}
 	out.Routes.Handle("/public/appearance", policyPublicHandler)
-	out.Routes.Handle("/public/welcome", policyPublicHandler)
 	out.Routes.Handle("/public/drawing-engine", policyPublicHandler)
 
 	mailModule, mailHandler, err := wireMail(deps, handle, now, newID, policyModule, authorizeAdmin)
@@ -311,7 +335,20 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// (/payment/admin/*). No legacy /billing/* alias is kept.
 	out.Routes.Handle("/payment/", paymentHandler)
 
-	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, handle, now, newID, policyModule, identityModule, auditModule)
+	// The cross-domain reference checker is the data-integrity gate of assets
+	// deletion arbitration. Default: the real projection assembled from this
+	// graph's domains (canvas now; BuildPlatform attaches drama once built). An
+	// explicitly injected AssetsDeps.Refs (tests) replaces the default.
+	refs := deps.Assets.Refs
+	if refs == nil {
+		resourceRefs, refsErr := newResourceReferences(canvasModule)
+		if refsErr != nil {
+			return nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.refs", "assets reference checker wiring failed", refsErr)
+		}
+		refs = resourceRefs
+		out.resourceRefs = resourceRefs
+	}
+	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, handle, now, newID, policyModule, identityModule, auditModule, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -413,15 +450,16 @@ func wireMail(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID fun
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.mail", "policy module is required for the email domain whitelist")
 	}
 	store, err := mailstore.New(mailstore.Deps{
-		DB: handle,
+		DB:  handle,
+		Key: deps.Mail.ConfigKey,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.store", "mail store wiring failed", err)
 	}
 	module, err := mail.New(mailapi.Deps{
-		Store:  store,
-		Lease:  mailLease{kv: deps.KV},
-		Sender: deps.Mail.Sender,
+		Store:         store,
+		Lease:         mailLease{kv: deps.KV},
+		SenderFactory: deps.Mail.SenderFactory,
 		Whitelist: func(ctx context.Context) ([]string, error) {
 			return policy.List(ctx, policysettingsapi.KeyEmailDomainWhitelist)
 		},
@@ -431,11 +469,45 @@ func wireMail(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID fun
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail", "mail module wiring failed", err)
 	}
+	if err := seedMailBootstrap(store, module, deps.Mail.Bootstrap); err != nil {
+		return nil, nil, err
+	}
 	handler, err := mailsurface.New(mailsurface.Deps{Ports: module, Authorize: authorize})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.http", "mail http surface wiring failed", err)
 	}
 	return module, handler, nil
+}
+
+// seedMailBootstrap writes the env-provided SMTP default into mail_config only
+// when no row exists yet. It runs through the capability's own admin-config
+// write so validation, revision=1 and password sealing are the same path the
+// admin panel uses. A read or write failure stops wiring; an existing row is
+// left untouched (the admin-managed config is the source of truth).
+func seedMailBootstrap(store mailapi.Store, module *mail.Module, bootstrap *MailBootstrapConfig) error {
+	if bootstrap == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, ok, err := store.GetConfig(ctx); err != nil {
+		return errclass.Wrap(errclass.ClassInternal, "assembly.mail.bootstrap", "mail bootstrap config read failed", err)
+	} else if ok {
+		return nil
+	}
+	_, err := module.UpdateAdminConfig(ctx, "env-bootstrap", mailapi.AdminConfigRequest{
+		Enabled:    true,
+		Host:       bootstrap.Host,
+		Port:       bootstrap.Port,
+		Username:   bootstrap.Username,
+		Password:   bootstrap.Password,
+		Encryption: "starttls",
+		FromEmail:  bootstrap.From,
+	})
+	if err != nil {
+		return errclass.Wrap(errclass.ClassInternal, "assembly.mail.bootstrap", "mail bootstrap config seed failed", err)
+	}
+	return nil
 }
 
 // wireIdentity adapts the identity store, the shared KV, the mail capability
@@ -458,26 +530,27 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 		rnd = rand.Reader
 	}
 	module, err := identity.New(identityapi.Deps{
-		Directory:         store,
-		Registrar:         store,
-		Sessions:          store,
-		Identities:        store,
-		Codes:             store,
-		States:            store,
-		KV:                identityKV{kv: deps.KV},
-		Mail:              mailModule,
-		PromoterBinder:    promoterBinder,
-		Policy:            policySource{policy: policy},
-		Audit:             auditModule,
-		Admin:             store,
-		Now:               now,
-		NewID:             newID,
-		Fetch:             identityFetch(deps.Identity.Outbound),
-		Rand:              rnd,
-		Providers:         deps.Identity.Providers,
-		Scopes:            deps.Identity.Scopes,
-		GrantKeys:         deps.Identity.GrantKeys,
-		AcceptedGrantKeys: deps.Identity.AcceptedGrantKeys,
+		Directory:           store,
+		Registrar:           store,
+		Sessions:            store,
+		Identities:          store,
+		Codes:               store,
+		States:              store,
+		KV:                  identityKV{kv: deps.KV},
+		Mail:                mailModule,
+		PromoterBinder:      promoterBinder,
+		Policy:              policySource{policy: policy},
+		Audit:               auditModule,
+		Admin:               store,
+		Now:                 now,
+		NewID:               newID,
+		Fetch:               identityFetch(deps.Identity.Outbound),
+		Rand:                rnd,
+		Providers:           deps.Identity.Providers,
+		OAuthProviderSource: oauthProviderSource(policy, deps.Identity.Providers),
+		Scopes:              deps.Identity.Scopes,
+		GrantKeys:           deps.Identity.GrantKeys,
+		AcceptedGrantKeys:   deps.Identity.AcceptedGrantKeys,
 		RegistrationGate: func(ctx context.Context) (bool, error) {
 			enabled, err := policy.Feature(ctx, policysettingsapi.KeySMSEmailRegistration)
 			if errors.Is(err, policysettingsapi.ErrMissingKey) {
@@ -503,13 +576,12 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 // wireAssets adapts the assets store, the injected storage adapters and the
 // bucket lookups, whose top level is the policysettings module, then builds the
 // assets HTTP surface and its write guard over the same module.
-func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
+func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module, refs assetsapi.RefChecker) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
 	if deps.Assets.Objects == nil || deps.Assets.Local == nil {
 		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "AssetsDeps.Objects and AssetsDeps.Local are required")
 	}
-	refs := deps.Assets.Refs
 	if refs == nil {
-		refs = noReferences{}
+		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "assets reference checker is required (fail-closed)")
 	}
 	store, err := assetstore.New(assetstore.Deps{
 		DB: handle,
@@ -575,23 +647,27 @@ type oauthProviderConfig struct {
 	RedirectURL  string `json:"redirect_url"`
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
-	Scopes       string `json:"scopes"`
-	Issuer       string `json:"issuer"`
-	JWKSURL      string `json:"jwks_url"`
+	// ClientAuthMethod selects client_secret_post (default) or
+	// client_secret_basic at the token endpoint.
+	ClientAuthMethod string `json:"client_auth_method"`
+	Scopes           string `json:"scopes"`
+	Issuer           string `json:"issuer"`
+	JWKSURL          string `json:"jwks_url"`
 }
 
 func (c oauthProviderConfig) provider() identityapi.Provider {
 	return identityapi.Provider{
-		Name:         c.Name,
-		AuthorizeURL: c.AuthorizeURL,
-		TokenURL:     c.TokenURL,
-		UserInfoURL:  c.UserInfoURL,
-		RedirectURL:  c.RedirectURL,
-		ClientID:     c.ClientID,
-		ClientSecret: c.ClientSecret,
-		Scopes:       c.Scopes,
-		Issuer:       c.Issuer,
-		JWKSURL:      c.JWKSURL,
+		Name:             c.Name,
+		AuthorizeURL:     c.AuthorizeURL,
+		TokenURL:         c.TokenURL,
+		UserInfoURL:      c.UserInfoURL,
+		RedirectURL:      c.RedirectURL,
+		ClientID:         c.ClientID,
+		ClientSecret:     c.ClientSecret,
+		ClientAuthMethod: c.ClientAuthMethod,
+		Scopes:           c.Scopes,
+		Issuer:           c.Issuer,
+		JWKSURL:          c.JWKSURL,
 	}
 }
 
@@ -599,19 +675,20 @@ func (c oauthProviderConfig) provider() identityapi.Provider {
 // serialized, even if a config value is logged or copied as JSON.
 func (c oauthProviderConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Name         string `json:"name"`
-		AuthorizeURL string `json:"authorize_url"`
-		TokenURL     string `json:"token_url"`
-		UserInfoURL  string `json:"user_info_url"`
-		RedirectURL  string `json:"redirect_url"`
-		ClientID     string `json:"client_id"`
-		Scopes       string `json:"scopes"`
-		Issuer       string `json:"issuer"`
-		JWKSURL      string `json:"jwks_url"`
+		Name             string `json:"name"`
+		AuthorizeURL     string `json:"authorize_url"`
+		TokenURL         string `json:"token_url"`
+		UserInfoURL      string `json:"user_info_url"`
+		RedirectURL      string `json:"redirect_url"`
+		ClientID         string `json:"client_id"`
+		ClientAuthMethod string `json:"client_auth_method,omitempty"`
+		Scopes           string `json:"scopes"`
+		Issuer           string `json:"issuer"`
+		JWKSURL          string `json:"jwks_url"`
 	}{
 		Name: c.Name, AuthorizeURL: c.AuthorizeURL, TokenURL: c.TokenURL,
 		UserInfoURL: c.UserInfoURL, RedirectURL: c.RedirectURL, ClientID: c.ClientID,
-		Scopes: c.Scopes, Issuer: c.Issuer, JWKSURL: c.JWKSURL,
+		ClientAuthMethod: c.ClientAuthMethod, Scopes: c.Scopes, Issuer: c.Issuer, JWKSURL: c.JWKSURL,
 	})
 }
 
@@ -624,6 +701,7 @@ func (c oauthProviderConfig) String() string {
 		", redirect_url=" + strconv.Quote(c.RedirectURL) +
 		", client_id=" + strconv.Quote(c.ClientID) +
 		", client_secret=<redacted>" +
+		", client_auth_method=" + strconv.Quote(c.ClientAuthMethod) +
 		", scopes=" + strconv.Quote(c.Scopes) +
 		", issuer=" + strconv.Quote(c.Issuer) +
 		", jwks_url=" + strconv.Quote(c.JWKSURL) + "}"
@@ -1068,13 +1146,6 @@ func sessionUserID(auth *identity.Module) func(r *http.Request) (string, bool) {
 		return principal.UserID, true
 	}
 }
-
-// noReferences is the Slice 1 reference checker: no canvas/drama document exists
-// yet, so nothing can reference a resource. Slice 3 replaces this with the canvas
-// reference projection.
-type noReferences struct{}
-
-func (noReferences) Referenced(context.Context, string) (bool, error) { return false, nil }
 
 // storageSettingValue is the JSON shape stored in policysettings for a bucket.
 type storageSettingValue struct {

@@ -115,6 +115,36 @@ func TestSnapshot_RefundedFailedMediaRecoveryCannotAutomaticallyRetry(t *testing
 	t.Fatal("failed snapshot has no retry action explaining the gate")
 }
 
+func TestSnapshot_OnlyInFlightOrdersAdvertiseRetry(t *testing.T) {
+	svc, store, billing := viewFixture()
+	store.snapshot.Execution.Status = "failed"
+	for status, wantEnabled := range map[string]bool{
+		"reserved": true, "running": true, "settled": false, "uncertain": false, "refunded": false,
+	} {
+		billing.order.Status = status
+		snap, err := svc.Snapshot(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, "task-1")
+		if err != nil {
+			t.Fatalf("%s snapshot: %v", status, err)
+		}
+		found := false
+		for _, action := range snap.Actions {
+			if action.Name != "retry" {
+				continue
+			}
+			found = true
+			if action.Enabled != wantEnabled {
+				t.Fatalf("%s retry enabled = %v, want %v (reason=%q)", status, action.Enabled, wantEnabled, action.Reason)
+			}
+			if !wantEnabled && action.Reason == "" {
+				t.Fatalf("%s disabled retry has no reason", status)
+			}
+		}
+		if !found {
+			t.Fatalf("%s snapshot has no retry action", status)
+		}
+	}
+}
+
 func TestInFlight_ReturnsOccupancyAndFailsClosed(t *testing.T) {
 	svc, store, _ := viewFixture()
 	principal := api.Principal{UserID: "user-1", OwnerKind: "user"}

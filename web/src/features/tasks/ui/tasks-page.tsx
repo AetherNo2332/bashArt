@@ -292,6 +292,7 @@ export function TasksPage({ ports: portsProp }: TasksPageProps) {
         lastError={actions.lastError}
         lastRetry={actions.lastRetry}
         lastCancel={actions.lastCancel}
+        lastProviderQuery={actions.lastProviderQuery}
         onClose={closeDetail}
         onRetry={retryById}
         onCancel={cancelById}

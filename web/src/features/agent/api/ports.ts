@@ -29,10 +29,11 @@ import type {
  *  - 发送 + 幂等键、run 级 SSE 事件流、真实取消、run 详情；
  *  - 队列读取 / CAS 更新 / 编辑 / 撤回；
  *  - 公共模型目录（`GET /api/models`）与会话删除。
+ *  - 打开会话时的消息正文（`GET /agent/sessions/{sid}/messages`）、上下文用量
+ *    （`.../context`）与运行级轨迹（`.../trace`）。
  * 诚实保留缺口（能力包无对应后端端点，沿用 unavailable 回退，不造数据）：
  *  - 技能目录 `listSkills`；
- *  - 会话消息正文整段历史读（`history` 仅 runs）；
- *  - 上下文用量 / 追踪实测数据。
+ *  - 服务端能力声明（capabilities）暂无读端点，保持 unavailable 空态。
  *
  * 新方法全部为可选：`app/mock/agent-demo.ts`（写域外）与 unavailable 回退只需
  * 实现原有必需轴，真实适配器在 app/adapters/agent-capability-ports.ts 补齐。

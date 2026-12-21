@@ -43,7 +43,7 @@ const LOG_TONE: Record<TaskLogLevel, TagTone> = {
 export interface TaskDetailModalProps {
   task: TaskItem | null
   logs: TaskLogEntry[]
-  /** 日志读轴是否有后端端点（当前 false → 显示缺口说明，不伪造日志）。 */
+  /** 日志读轴是否有后端端点（false → 显示缺口说明，不伪造日志）。 */
   logsAvailable: boolean
   loading: boolean
   availability: TaskAxisAvailability
@@ -55,6 +55,8 @@ export interface TaskDetailModalProps {
   /** 重试授权门禁结果（不是重跑成功）。 */
   lastRetry: TaskRetryGateResult | null
   lastCancel: TaskCancelResult | null
+  /** 最近一次只读上游事实查询结果；null = 尚未查询。 */
+  lastProviderQuery: Record<string, string> | null
   onClose: () => void
   onRetry: (taskId: string) => void
   onCancel: (taskId: string) => void
@@ -102,7 +104,7 @@ function taskFacts(task: TaskItem): Array<[string, string]> {
   return facts
 }
 
-/** 任务详情弹窗：真实快照 / 资源 / 日志缺口 / 任务事实 / 原始结果 + 按轴启用的动作底栏。 */
+/** 任务详情弹窗：真实快照 / 资源 / 运行日志 / 任务事实 / 上游事实 / 原始结果 + 按轴启用的动作底栏。 */
 export function TaskDetailModal(props: TaskDetailModalProps) {
   const t = useT()
   const {
@@ -116,6 +118,7 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
     lastError,
     lastRetry,
     lastCancel,
+    lastProviderQuery,
     onClose,
     onRetry,
     onCancel,
@@ -191,7 +194,13 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
             </div>
           ) : null}
 
-          <DetailBody task={task} logs={logs} loading={loading} logsAvailable={logsAvailable} />
+          <DetailBody
+            task={task}
+            logs={logs}
+            loading={loading}
+            logsAvailable={logsAvailable}
+            providerFacts={lastProviderQuery}
+          />
 
           <footer className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3">
             <Button
@@ -215,7 +224,11 @@ export function TaskDetailModal(props: TaskDetailModalProps) {
               variant="outline"
               size="sm"
               disabled={!availability.queryProvider || busy || loading}
-              title={t('tasks.detail.gapAction')}
+              title={
+                availability.queryProvider
+                  ? t('tasks.detail.queryProviderHint')
+                  : t('tasks.detail.gapAction')
+              }
               onClick={() => onQueryProvider(task.id)}
             >
               {t('tasks.detail.queryProvider')}
@@ -274,11 +287,13 @@ function DetailBody({
   logs,
   loading,
   logsAvailable,
+  providerFacts,
 }: {
   task: TaskItem
   logs: TaskLogEntry[]
   loading: boolean
   logsAvailable: boolean
+  providerFacts: Record<string, string> | null
 }) {
   const t = useT()
   if (loading) {
@@ -379,6 +394,22 @@ function DetailBody({
             </pre>
           )}
         </section>
+
+        {providerFacts !== null && Object.keys(providerFacts).length > 0 ? (
+          <section className="flex flex-col gap-1">
+            <p className="text-label uppercase tracking-[var(--ls-caps)] text-muted">
+              {t('tasks.detail.providerFacts')}
+            </p>
+            <dl className="flex flex-col gap-1 rounded-md bg-sunken p-3">
+              {Object.entries(providerFacts).map(([key, value]) => (
+                <div key={key} className="flex items-start justify-between gap-2 text-caption">
+                  <dt className="shrink-0 font-mono text-muted">{key}</dt>
+                  <dd className="min-w-0 flex-1 break-words text-right text-fg">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ) : null}
       </aside>
     </div>
   )

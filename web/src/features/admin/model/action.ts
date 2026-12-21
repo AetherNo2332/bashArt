@@ -1,4 +1,4 @@
-import type { ConfigAction } from './types'
+import type { AdminRow, ConfigAction } from './types'
 
 /**
  * admin 配置动作的纯函数辅助：日期校验 / 业务日推导 / 下载文件名 / 动作可用性。
@@ -66,6 +66,21 @@ export function validateTestRecipient(recipient: string): TestRecipientError | n
  */
 export function actionDisabled(action: ConfigAction, unavailable: boolean): boolean {
   return unavailable || action.disabled === true || action.intent === undefined
+}
+
+/**
+ * 行内实体版本（乐观锁 expected_revision 的回传值）。
+ * 公告 / 横幅行由 adapter 从服务端 wire 投影并保留 revision；缺失或非数值归 0，
+ * 由后端按非正 expected_revision 拒绝，不在前端伪造一个版本。
+ */
+export function rowRevision(row: AdminRow): number {
+  const raw = row.revision
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return 0
 }
 
 /** 归一化后的分类化失败事实（供纯展示格式化，不参与业务分支）。 */

@@ -77,7 +77,12 @@ func (f *fakeAdmin) SavePriceSKU(context.Context, string, api.PriceSKU) (api.Pri
 }
 func (f *fakeAdmin) DeletePriceSKU(context.Context, string, string) error { return nil }
 
-type fakeGroups struct{ deleteErr error }
+type fakeGroups struct {
+	deleteErr  error
+	channelIDs []string
+	channelErr error
+	lastID     string
+}
 
 func (f *fakeGroups) Create(context.Context, string, api.UserGroup) (api.UserGroup, error) {
 	return api.UserGroup{}, nil
@@ -101,6 +106,13 @@ func (f *fakeGroups) ConvertPrice(context.Context, string, int64, string, string
 }
 func (f *fakeGroups) UpdateChannels(context.Context, string, string, []string) (api.UserGroup, error) {
 	return api.UserGroup{}, nil
+}
+func (f *fakeGroups) GroupChannels(_ context.Context, groupID string) ([]string, error) {
+	f.lastID = groupID
+	if f.channelErr != nil {
+		return nil, f.channelErr
+	}
+	return f.channelIDs, nil
 }
 
 func TestPublicModelsReadNeedsNoAdmin(t *testing.T) {
@@ -189,5 +201,37 @@ func TestAdminDeleteRejectsExtraPathSegments(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestAdminListGroupChannelsReadsExplicitGrants(t *testing.T) {
+	groups := &fakeGroups{channelIDs: []string{"ch-1", "ch-2"}}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: &fakeAdmin{}, Groups: groups,
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/user-groups/g1/channels", nil))
+	if rec.Code != http.StatusOK || groups.lastID != "g1" ||
+		!strings.Contains(rec.Body.String(), `"channel_ids":["ch-1","ch-2"]`) {
+		t.Fatalf("status=%d id=%q body=%s", rec.Code, groups.lastID, rec.Body.String())
+	}
+}
+
+func TestAdminListGroupChannelsEmptyIsAnArrayAndMissingGroupIsNotFound(t *testing.T) {
+	empty := &fakeGroups{}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: &fakeAdmin{}, Groups: empty,
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/user-groups/g1/channels", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"channel_ids":[]`) {
+		t.Fatalf("empty grants status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	missing := &fakeGroups{channelErr: api.ErrGroupNotFound}
+	h, _ = New(Deps{Directory: &fakeDirectory{}, Admin: &fakeAdmin{}, Groups: missing,
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/user-groups/ghost/channels", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing group status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

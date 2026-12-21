@@ -2,7 +2,8 @@
  * task 能力包 HTTP 适配器（对齐 `capability/task/surface/http`）。
  *
  * 负责：
- * - 调 `/tasks`、`/tasks/{id}`、`/tasks/{id}/cancel`、`/tasks/{id}/retry`；
+ * - 调 `/tasks`、`/tasks/{id}`、`/tasks/{id}/logs`、`/tasks/{id}/provider-query`、
+ *   `/tasks/{id}/cancel`、`/tasks/{id}/retry`；
  * - 序列化查询串 / 可选取消原因，透传 AbortSignal 与 Cookie（credentials: include）；
  * - 把 HTTP 失败按 `{code,message}` 分类成 `TaskError`（kind + status + 原始 code）。
  *
@@ -16,14 +17,19 @@ import type {
   TaskError,
   TaskErrorCode,
   TaskHandleDTO,
+  TaskLogPageDTO,
+  TaskLogQueryDTO,
   TaskListPageDTO,
   TaskListQueryDTO,
+  TaskProviderQueryDTO,
   TaskRetryAuthorizationDTO,
   TaskSnapshotDTO,
 } from './contracts'
 import type {
   TaskCancelPort,
   TaskListReadPort,
+  TaskLogsReadPort,
+  TaskProviderQueryPort,
   TaskRetryGatePort,
   TaskSnapshotReadPort,
 } from './ports'
@@ -36,6 +42,8 @@ export interface TaskAdapterDeps {
 export interface TaskAdapter
   extends TaskListReadPort,
     TaskSnapshotReadPort,
+    TaskLogsReadPort,
+    TaskProviderQueryPort,
     TaskCancelPort,
     TaskRetryGatePort {}
 
@@ -156,6 +164,14 @@ function listQueryString(query: TaskListQueryDTO): string {
   return suffix === '' ? '' : `?${suffix}`
 }
 
+function logQueryString(query: TaskLogQueryDTO): string {
+  const qs = new URLSearchParams()
+  if (query.page !== undefined) qs.set('page', String(query.page))
+  if (query.page_size !== undefined) qs.set('page_size', String(query.page_size))
+  const suffix = qs.toString()
+  return suffix === '' ? '' : `?${suffix}`
+}
+
 export function createTaskAdapter(deps: TaskAdapterDeps): TaskAdapter {
   const baseUrl = deps.baseUrl ?? ''
   const fetchImpl = deps.fetchImpl
@@ -201,6 +217,15 @@ export function createTaskAdapter(deps: TaskAdapterDeps): TaskAdapter {
     },
     snapshot(taskId, signal) {
       return run(() => send<TaskSnapshotDTO>('GET', taskPath(taskId), undefined, signal))
+    },
+    logs(taskId, query, signal) {
+      return run(() =>
+        send<TaskLogPageDTO>('GET', taskPath(taskId, `/logs${logQueryString(query ?? {})}`), undefined, signal),
+      )
+    },
+    queryProvider(taskId, signal) {
+      // 只读本地快照事实：GET 无 body，不触发任何上游请求。
+      return run(() => send<TaskProviderQueryDTO>('GET', taskPath(taskId, '/provider-query'), undefined, signal))
     },
     cancel(taskId, req: TaskCancelRequestDTO | undefined, signal) {
       return run(() => {

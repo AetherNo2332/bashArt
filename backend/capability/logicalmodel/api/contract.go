@@ -248,6 +248,7 @@ type Groups interface {
 	EffectiveMultiplier(ctx context.Context, code, modelKey string) (int64, error)
 	ConvertPrice(ctx context.Context, code string, priceMicrocredits int64, currency, modelKey string) (int64, error)
 	UpdateChannels(ctx context.Context, actor, groupID string, channelIDs []string) (UserGroup, error)
+	GroupChannels(ctx context.Context, groupID string) ([]string, error)
 }
 
 // Attempts owns the dispatch journal and the stale-worker uncertainty guard.

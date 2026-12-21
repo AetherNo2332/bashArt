@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"bashart/backend/capability/billing/api"
 )
@@ -64,6 +65,7 @@ type walletCall struct {
 	memo   string
 	count  int
 	amount big.Int
+	expiry time.Time
 }
 
 func (f *fakeWallet) Account(_ context.Context, userID string) (api.Account, error) {
@@ -86,8 +88,8 @@ func (f *fakeWallet) Redeem(_ context.Context, userID, code, clientIP string) (a
 	return f.account, f.err
 }
 
-func (f *fakeWallet) CreateRedeemBatch(_ context.Context, actorUserID string, amount big.Int, count int, note string) (api.RedeemBatch, error) {
-	f.calls = append(f.calls, walletCall{kind: "batch", actor: actorUserID, amount: amount, count: count, memo: note})
+func (f *fakeWallet) CreateRedeemBatch(_ context.Context, actorUserID string, amount big.Int, count int, note string, expiresAt time.Time) (api.RedeemBatch, error) {
+	f.calls = append(f.calls, walletCall{kind: "batch", actor: actorUserID, amount: amount, count: count, memo: note, expiry: expiresAt})
 	return f.batch, f.err
 }
 
@@ -934,7 +936,7 @@ func TestServeHTTP_MapsClassifiedErrors(t *testing.T) {
 		status int
 		code   string
 	}{
-{"invalid", api.ErrInvalidRequest, http.StatusBadRequest, "billing.invalid_request"},
+		{"invalid", api.ErrInvalidRequest, http.StatusBadRequest, "billing.invalid_request"},
 		{"credits", api.ErrInsufficientCredits, http.StatusPaymentRequired, "billing.insufficient_credits"},
 		{"refund", api.ErrRefundExceeds, http.StatusConflict, "billing.refund_exceeds"},
 		{"transition", api.ErrIllegalTransition, http.StatusConflict, "billing.illegal_transition"},
@@ -1142,6 +1144,14 @@ func TestBillingHTTP_RedeemUsesCallerAccount(t *testing.T) {
 	unknownField := serve(handler, asUser(httptest.NewRequest(http.MethodPost, "/billing/redeem", strings.NewReader(`{"code":"abc","user_id":"u2"}`)), userOneID))
 	if unknownField.Code != http.StatusBadRequest {
 		t.Fatalf("redeem with a user_id field status = %d, want 400", unknownField.Code)
+	}
+
+	// An expired code is a classified state conflict, distinct from a bad body.
+	expiredWallet := &fakeWallet{err: api.ErrRedeemCodeExpired}
+	expiredHandler := newHandler(t, expiredWallet, &fakeOrders{})
+	expired := serve(expiredHandler, asUser(httptest.NewRequest(http.MethodPost, "/billing/redeem", strings.NewReader(`{"code":"abc"}`)), userOneID))
+	if expired.Code != http.StatusConflict || !strings.Contains(expired.Body.String(), `"billing.redeem_code_expired"`) {
+		t.Fatalf("expired redeem status = %d body=%s, want 409 billing.redeem_code_expired", expired.Code, expired.Body.String())
 	}
 }
 

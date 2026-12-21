@@ -29,8 +29,8 @@ import (
 // the ledger, so no code is ever claimed or published.
 type walletShopStub struct{}
 
-func (walletShopStub) ClaimCode(context.Context, string, string, time.Time) (big.Int, error) {
-	return big.Int{}, errors.New("walletShopStub: no redeem codes in the ledger-order test")
+func (walletShopStub) ClaimCode(context.Context, string, string, time.Time) (api.RedeemClaim, error) {
+	return api.RedeemClaim{}, errors.New("walletShopStub: no redeem codes in the ledger-order test")
 }
 
 func (walletShopStub) PublishBatch(context.Context, api.RedeemBatch) error {

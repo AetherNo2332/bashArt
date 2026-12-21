@@ -20,8 +20,9 @@ export interface TaskDetailApi {
  *
  * 快照是执行 / 计费 / 资源 / 动作提示的权威；快照合同不含的冻结提交身份
  * （logical model / routed model / 画布 / operation）由 `mergeTaskDetail` 从打开时的
- * 列表项保留。日志轴后端不存在：availability.logs=false 时不请求、保持空数组，
- * 页面按缺口说明展示；快照读取失败时保留列表投影并展示分类错误。
+ * 列表项保留。日志轴经 `GET /api/tasks/{id}/logs` 读取第一页（最新在前）；
+ * availability.logs=false 时不请求、保持空数组，页面按缺口说明展示；日志读取
+ * 失败不覆盖快照结果；快照读取失败时保留列表投影并展示分类错误。
  */
 export function useTaskDetail(ports: TasksPorts): TaskDetailApi {
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -70,7 +71,7 @@ export function useTaskDetail(ports: TasksPorts): TaskDetailApi {
     setLoading(true)
     setError(null)
     const snapshotPromise = ports.catalog.get(selectedId, signal)
-    // 后端无日志端点：不可用时不发起任何日志请求，保持诚实空数组。
+    // 日志轴不可用时不发起任何日志请求，保持诚实空数组。
     const logsPromise: Promise<TaskLogEntry[]> = ports.availability.logs
       ? ports.catalog.logs(selectedId, signal)
       : Promise.resolve([])

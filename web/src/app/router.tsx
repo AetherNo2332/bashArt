@@ -53,7 +53,15 @@ export const router = createBrowserRouter([
       { path: 'canvas', element: <CanvasLibraryRoute />, handle: { feature: 'canvas' } },
       { path: 'canvas/:canvasId', element: <CanvasRoute />, handle: { feature: 'canvas' } },
       { path: 'assets', element: <AssetsRoute />, handle: { feature: 'assets' } },
-      { path: 'tasks', element: <TasksRoute />, handle: { feature: 'tasks' } },
+      {
+        path: 'tasks',
+        element: (
+          <RequireFeature feature="taskCenterEnabled">
+            <TasksRoute />
+          </RequireFeature>
+        ),
+        handle: { feature: 'tasks' },
+      },
       {
         path: 'toolbox/image',
         element: (

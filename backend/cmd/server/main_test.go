@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"bashart/backend/cmd/server/infra"
+	mailmodel "bashart/backend/foundation/mail"
 	"bashart/backend/migrations"
 )
 
@@ -25,7 +26,7 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_DB_DRIVER":                  "sqlite",
 		"BASHART_DB_DSN":                     dsn,
 		"BASHART_DB_MAX_OPEN":                "",
-		"BASHART_REDIS_DRIVER":               "redis", // pin the driver so a host env cannot switch modes
+		"BASHART_REDIS_DRIVER":               "redis",       // pin the driver so a host env cannot switch modes
 		"BASHART_REDIS_ADDR":                 "127.0.0.1:1", // never dialed during wiring
 		"BASHART_REDIS_PASSWORD":             "",
 		"BASHART_REDIS_DB":                   "",
@@ -41,6 +42,7 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_GRANT_KEYS":                 strings.Repeat("ab", 32),
 		"BASHART_ACCEPTED_GRANT_KEYS":        "",
 		"BASHART_DESCRIPTOR_KEY":             strings.Repeat("cd", 32),
+		"BASHART_CREDENTIAL_KEY":             strings.Repeat("ef", 32),
 		"BASHART_SMTP_HOST":                  "",
 		"BASHART_SMTP_PORT":                  "",
 		"BASHART_SMTP_USERNAME":              "",
@@ -233,22 +235,78 @@ func TestRun_MemoryRedisDriverReachesListenerWithoutAddr(t *testing.T) {
 	verifyMigratedSchema(t, ctx, db)
 }
 
-// newMailSender is the adapter between process configuration and
-// capability/mail's Sender port: unset means nil (mail keeps its 503 path),
-// complete means a real transport, partial is an error.
-func TestNewMailSender_WiresOnlyACompleteSMTPConfig(t *testing.T) {
-	sender, err := newMailSender(infra.SMTPConfig{})
-	if err != nil || sender != nil {
-		t.Fatalf("empty SMTP config = (sender nil=%t, err=%v), want (nil, nil)", sender == nil, err)
+// The SMTP factory builds a transport from the persisted mail_config shape;
+// the capability only calls it after enabling the row, so an incomplete block
+// must be an error rather than a nil sender.
+func TestNewSMTPSender_FailsClosedOnIncompleteTransport(t *testing.T) {
+	if _, err := infra.NewSMTPSender(mailmodel.TransportConfig{}); !errors.Is(err, infra.ErrInvalidConfig) {
+		t.Fatalf("empty transport config error = %v, want ErrInvalidConfig", err)
 	}
-	sender, err = newMailSender(infra.SMTPConfig{
+	if _, err := infra.NewSMTPSender(mailmodel.TransportConfig{Host: "smtp.example.com"}); !errors.Is(err, infra.ErrInvalidConfig) {
+		t.Fatalf("partial transport config error = %v, want ErrInvalidConfig", err)
+	}
+	sender, err := infra.NewSMTPSender(mailmodel.TransportConfig{
 		Host: "smtp.example.com", Port: 587, From: "noreply@example.com",
+		Encryption: "starttls",
 	})
 	if err != nil || sender == nil {
-		t.Fatalf("complete SMTP config = (sender nil=%t, err=%v), want a sender", sender == nil, err)
+		t.Fatalf("complete transport config = (sender nil=%t, err=%v), want a sender", sender == nil, err)
 	}
-	if _, err := newMailSender(infra.SMTPConfig{Host: "smtp.example.com"}); !errors.Is(err, infra.ErrInvalidConfig) {
-		t.Fatalf("partial SMTP config error = %v, want ErrInvalidConfig", err)
+}
+
+// The env SMTP block only seeds mail_config while no row exists. Once an admin
+// row is persisted, a later startup with different env values must leave it
+// untouched: the persisted config is the runtime source of truth.
+func TestRun_EnvBootstrapDoesNotOverridePersistedAdminConfig(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "smtp-bootstrap-once.db")
+	first := baseServerEnv(dir, dsn)
+	first["BASHART_SMTP_HOST"] = "127.0.0.1"
+	first["BASHART_SMTP_PORT"] = "2525"
+	first["BASHART_SMTP_FROM"] = "noreply@example.com"
+	applyServerEnv(t, first)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("first run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	// Simulate an admin saving a different configuration after bootstrapping.
+	if _, err := db.Exec(`UPDATE mail_config SET host = 'admin-smtp.example.com', port = 465,
+		encryption = 'tls', revision = 7 WHERE id = 'single'`); err != nil {
+		db.Close()
+		t.Fatalf("simulate admin save: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close sqlite: %v", err)
+	}
+
+	second := baseServerEnv(dir, dsn)
+	second["BASHART_SMTP_HOST"] = "127.0.0.1"
+	second["BASHART_SMTP_PORT"] = "2526"
+	second["BASHART_SMTP_FROM"] = "other@example.com"
+	applyServerEnv(t, second)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("second run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+
+	db, err = sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("reopen sqlite: %v", err)
+	}
+	defer db.Close()
+	var host, encryption, fromEmail string
+	var port, revision int
+	if err := db.QueryRow(`SELECT host, port, encryption, from_email, revision FROM mail_config WHERE id = 'single'`).
+		Scan(&host, &port, &encryption, &fromEmail, &revision); err != nil {
+		t.Fatalf("read persisted mail_config: %v", err)
+	}
+	if host != "admin-smtp.example.com" || port != 465 || encryption != "tls" ||
+		fromEmail != "noreply@example.com" || revision != 7 {
+		t.Fatalf("env bootstrap overwrote the persisted admin config: host=%q port=%d encryption=%q from=%q revision=%d",
+			host, port, encryption, fromEmail, revision)
 	}
 }
 
@@ -276,9 +334,10 @@ func TestRun_PartialSMTPConfigFailsBeforeWiring(t *testing.T) {
 	}
 }
 
-// A complete SMTP block is only constructed at startup; nothing dials the server
-// until identity actually delivers a code. The invalid listen address still
-// fails after the whole graph is built.
+// A complete env SMTP block is a bootstrap default: startup seeds the persisted
+// mail_config row (sealed password, STARTTLS required) once, then the runtime
+// reads that row. Nothing dials the SMTP server at startup; the invalid listen
+// address still fails after the whole graph is built.
 func TestRun_ConfiguredSMTPIsBuiltWithoutDialingAtStartup(t *testing.T) {
 	dir := t.TempDir()
 	dsn := filepath.Join(dir, "smtp-configured.db")
@@ -286,11 +345,34 @@ func TestRun_ConfiguredSMTPIsBuiltWithoutDialingAtStartup(t *testing.T) {
 	env["BASHART_SMTP_HOST"] = "127.0.0.1"
 	env["BASHART_SMTP_PORT"] = "2525"
 	env["BASHART_SMTP_FROM"] = "noreply@example.com"
+	env["BASHART_SMTP_USERNAME"] = "mailer"
+	env["BASHART_SMTP_PASSWORD"] = "env-smtp-secret"
 	applyServerEnv(t, env)
 
 	err := run()
 	if err == nil || !strings.Contains(err.Error(), "listen:") {
 		t.Fatalf("run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("open seeded sqlite: %v", err)
+	}
+	defer db.Close()
+	var enabled, port, revision int
+	var host, username, password, encryption, fromEmail string
+	if err := db.QueryRow(`SELECT enabled, host, port, username, password, encryption, from_email, revision
+		FROM mail_config WHERE id = 'single'`).
+		Scan(&enabled, &host, &port, &username, &password, &encryption, &fromEmail, &revision); err != nil {
+		t.Fatalf("read bootstrapped mail_config: %v", err)
+	}
+	if enabled != 1 || host != "127.0.0.1" || port != 2525 || username != "mailer" ||
+		encryption != "starttls" || fromEmail != "noreply@example.com" || revision != 1 {
+		t.Fatalf("bootstrapped mail_config = enabled:%d host:%q port:%d user:%q encryption:%q from:%q revision:%d",
+			enabled, host, port, username, encryption, fromEmail, revision)
+	}
+	if password == "env-smtp-secret" || !strings.HasPrefix(password, "enc:v1:") {
+		t.Fatalf("bootstrapped password is not sealed at rest: %q", password)
 	}
 }
 
@@ -310,6 +392,9 @@ func TestRun_RejectsStableKeyProblemsBeforeWiring(t *testing.T) {
 		{"malformed accepted grant keys", "BASHART_ACCEPTED_GRANT_KEYS", "not-hex", "BASHART_ACCEPTED_GRANT_KEYS"},
 		{"missing descriptor key", "BASHART_DESCRIPTOR_KEY", "", "BASHART_DESCRIPTOR_KEY"},
 		{"malformed descriptor key", "BASHART_DESCRIPTOR_KEY", "abcd", "BASHART_DESCRIPTOR_KEY"},
+		{"missing credential key", "BASHART_CREDENTIAL_KEY", "", "BASHART_CREDENTIAL_KEY"},
+		{"malformed credential key", "BASHART_CREDENTIAL_KEY", "not-hex", "BASHART_CREDENTIAL_KEY"},
+		{"short credential key", "BASHART_CREDENTIAL_KEY", strings.Repeat("ab", 31), "BASHART_CREDENTIAL_KEY"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

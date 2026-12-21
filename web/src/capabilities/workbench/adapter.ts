@@ -126,6 +126,15 @@ export function createWorkbenchAdapter(deps: WorkbenchAdapterDeps): WorkbenchAda
         signal,
       )
     },
+    async listAdminTools(signal) {
+      const res = await send<{ tools: WorkbenchToolDTO[] }>(
+        'GET',
+        '/api/workbench/admin/tools',
+        undefined,
+        signal,
+      )
+      return res.tools ?? []
+    },
     createTool: (tool, signal) =>
       send<WorkbenchToolDTO>('POST', '/api/workbench/admin/tools', tool, signal),
     updateTool: (id, tool, signal) =>

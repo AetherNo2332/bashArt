@@ -313,7 +313,7 @@ func newHarness(t *testing.T, newModule NewModule, authz api.Authorizer) *harnes
 	if authz == nil {
 		authz = AllowAll{}
 	}
-	read, write, err := newModule(api.Deps{Store: store, Directory: store, Authorizer: authz, ChangeSink: sink, ChangeSource: NeverWake{}})
+	read, write, err := newModule(api.Deps{Store: store, Directory: store, References: store, Authorizer: authz, ChangeSink: sink, ChangeSource: NeverWake{}})
 	if err != nil {
 		t.Fatalf("构造模块失败: %v", err)
 	}

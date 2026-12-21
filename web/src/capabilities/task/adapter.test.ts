@@ -3,7 +3,9 @@ import type { FetchLike } from '@/foundation/http'
 import { createTaskAdapter } from './adapter'
 import type {
   TaskHandleDTO,
+  TaskLogPageDTO,
   TaskListPageDTO,
+  TaskProviderQueryDTO,
   TaskRetryAuthorizationDTO,
   TaskSnapshotDTO,
 } from './contracts'
@@ -86,7 +88,35 @@ const sampleRetry: TaskRetryAuthorizationDTO = {
   max_charge_microcredits: 2_500_000,
 }
 
-describe('capabilities/task adapter：真实四路由', () => {
+const sampleLogPage: TaskLogPageDTO = {
+  items: [
+    {
+      id: 'log-1',
+      level: 'error',
+      message: 'provider timeout',
+      payload: { code: 'timeout' },
+      created_at: '2026-01-01T00:02:00Z',
+    },
+  ],
+  total: 1,
+  page: 1,
+  page_size: 50,
+}
+
+const sampleProviderQuery: TaskProviderQueryDTO = {
+  task_id: 'task-1',
+  source: 'local_task_snapshot',
+  status: 'running',
+  stage: 'provider_accepted',
+  attempts: 1,
+  provider_request_id: 'prov-1',
+  provider_cancel_status: 'requested',
+  cancel_requested: true,
+  cancel_reason: 'owner changed mind',
+  updated_at: '2026-01-01T00:01:00Z',
+}
+
+describe('capabilities/task adapter：真实路由', () => {
   test('listTasks 序列化全部查询参数，保留 credentials、signal 与原始页面 DTO', async () => {
     const signal = new AbortController().signal
     const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleListPage))
@@ -197,6 +227,8 @@ describe('capabilities/task adapter：真实四路由', () => {
     const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
     for (const call of [
       () => adapter.snapshot('  '),
+      () => adapter.logs(' '),
+      () => adapter.queryProvider(''),
       () => adapter.cancel(''),
       () => adapter.retry(' '),
     ]) {
@@ -207,6 +239,41 @@ describe('capabilities/task adapter：真实四路由', () => {
       })
     }
     expect(calls).toHaveLength(0)
+  })
+
+  test('logs 走 GET /tasks/{id}/logs，仅序列化给出的 page/page_size，任务 id 编码并保留 signal', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleLogPage))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+
+    const result = await adapter.logs('task/a', { page: 1, page_size: 100 }, signal)
+    expect(result).toEqual(sampleLogPage)
+    expect(calls[0]?.url).toBe('/api/tasks/task%2Fa/logs?page=1&page_size=100')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(signal)
+    expect(calls[0]?.init.body).toBeUndefined()
+
+    // 省略 query 时不发送分页参数，由后端套用唯一默认值。
+    await adapter.logs('task-1')
+    expect(calls[1]?.url).toBe('/api/tasks/task-1/logs')
+    await adapter.logs('task-1', { page: 2 })
+    expect(calls[2]?.url).toBe('/api/tasks/task-1/logs?page=2')
+  })
+
+  test('queryProvider 只发 GET /tasks/{id}/provider-query（无 body），原样返回本地事实 DTO', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleProviderQuery))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+
+    const result = await adapter.queryProvider('task/1', signal)
+    expect(result).toEqual(sampleProviderQuery)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.url).toBe('/api/tasks/task%2F1/provider-query')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.body).toBeUndefined()
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(signal)
   })
 })
 

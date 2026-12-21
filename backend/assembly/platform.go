@@ -26,6 +26,10 @@ import (
 	projecthttp "bashart/backend/modules/project/surface/http"
 )
 
+// Compile-time proof that the drama module itself is the delete-arbitration
+// reference projection the assembly checker consumes (no adapter).
+var _ dramaapi.ResourceReferenceCheck = (*drama.Module)(nil)
+
 // PlatformDeps is the process input to the M1 composition root. Workbench is
 // the already accepted W1/S2 wiring; the new business domains hang off the same
 // database, identity, assets, billing, policy and HTTP mux without a second
@@ -153,6 +157,14 @@ func BuildPlatform(deps PlatformDeps) (*Platform, error) {
 	})
 	if err != nil {
 		return nil, fmt.Errorf("platform: drama: %w", err)
+	}
+	// The assets reference checker was built inside BuildSlice1 before the
+	// drama domain existed. Attach the drama projection now, synchronously,
+	// before any route or worker starts: resource deletion must never arbitrate
+	// against an incomplete reference view. An injected test fake leaves
+	// resourceRefs nil and is used unchanged.
+	if slice1.resourceRefs != nil {
+		slice1.resourceRefs.attachDrama(dramaModule)
 	}
 	occupancy.drama = dramaModule
 	dramaHandler, err := dramahttp.New(dramahttp.Deps{

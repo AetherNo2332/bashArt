@@ -4,6 +4,7 @@ export {
   type LogicalModelAdapterDeps,
 } from './adapter'
 export type {
+  GroupChannelGrantPort,
   GroupDirectoryAdminPort,
   GroupDirectoryPort,
   LogicalModelAdminPort,

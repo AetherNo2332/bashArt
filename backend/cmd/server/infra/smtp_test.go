@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	mailmodel "bashart/backend/foundation/mail"
 )
 
 // --- a tiny in-process SMTP server -----------------------------------------
@@ -35,6 +37,7 @@ type fakeSMTPOptions struct {
 	rejectRecipient   bool
 	rejectData        bool
 	silent            bool // accept, never send a greeting (deadline tests)
+	implicitTLS       bool // wrap the accepted connection in TLS before the greeting
 	certificate       *tls.Certificate
 }
 
@@ -86,6 +89,24 @@ func (s *fakeSMTPServer) accept() {
 
 func (s *fakeSMTPServer) handle(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
+	tlsActive := false
+	if s.opts.implicitTLS {
+		if s.opts.certificate == nil {
+			return
+		}
+		tlsConn := tls.Server(conn, &tls.Config{
+			Certificates: []tls.Certificate{*s.opts.certificate},
+			MinVersion:   tls.VersionTLS12,
+		})
+		if err := tlsConn.Handshake(); err != nil {
+			return
+		}
+		conn = tlsConn
+		tlsActive = true
+		s.mu.Lock()
+		s.tlsOn = true
+		s.mu.Unlock()
+	}
 	if s.opts.silent {
 		// Accept and hold without a greeting: the client has to give up at its
 		// context deadline instead of hanging forever.
@@ -100,7 +121,6 @@ func (s *fakeSMTPServer) handle(conn net.Conn) {
 		return
 	}
 	reader := bufio.NewReader(conn)
-	tlsActive := false
 	var from string
 	var recipients []string
 	var auth string
@@ -333,6 +353,7 @@ func TestNewSMTPMailer_PartialOrInvalidConfigFailsClosed(t *testing.T) {
 		{"port negative", SMTPConfig{Host: "smtp.example.com", Port: -1, From: "noreply@example.com"}},
 		{"from is not an address", SMTPConfig{Host: "smtp.example.com", Port: 587, From: "not-an-address"}},
 		{"host contains whitespace", SMTPConfig{Host: "smtp example.com", Port: 587, From: "noreply@example.com"}},
+		{"unknown encryption", SMTPConfig{Host: "smtp.example.com", Port: 587, From: "noreply@example.com", Encryption: "bogus"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -730,6 +751,233 @@ func TestSMTPMailer_NilReceiverFailsClosed(t *testing.T) {
 	}
 	if err := m.Send(ctx, "alice@example.com", "code", "body"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("pre-cancelled Send error = %v, want context.Canceled", err)
+	}
+}
+
+func TestSMTPMailer_EncryptionNoneNeverUpgradesEvenWhenAdvertised(t *testing.T) {
+	cert, roots := selfSignedSMTPCertificate(t)
+	server := startFakeSMTP(t, fakeSMTPOptions{advertiseStartTLS: true, certificate: &cert})
+	mailer, err := NewSMTPMailer(SMTPConfig{
+		Host: "127.0.0.1", Port: server.port(), From: "noreply@example.com", Encryption: "none",
+	})
+	if err != nil || mailer == nil {
+		t.Fatalf("NewSMTPMailer: (%v, %v)", mailer, err)
+	}
+	mailer.tlsConfig = &tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}
+	if err := mailer.Send(context.Background(), "alice@example.com", "code", "body"); err != nil {
+		t.Fatalf("Send with encryption=none: %v", err)
+	}
+	if server.startedTLS() {
+		t.Fatal("encryption=none upgraded to STARTTLS although the admin chose no encryption")
+	}
+	if cmds := strings.Join(server.commandLog(), "\n"); strings.Contains(cmds, "STARTTLS") {
+		t.Fatalf("encryption=none sent STARTTLS:\n%s", cmds)
+	}
+	if len(server.delivered()) != 1 {
+		t.Fatalf("delivered %d messages, want 1", len(server.delivered()))
+	}
+}
+
+func TestSMTPMailer_EncryptionStartTLSRequiresUpgradeBeforeCredentialsOrMessage(t *testing.T) {
+	server := startFakeSMTP(t, fakeSMTPOptions{advertiseAuth: true})
+	mailer, err := NewSMTPMailer(SMTPConfig{
+		Host: "127.0.0.1", Port: server.port(), From: "noreply@example.com",
+		Username: "mailer", Password: "s3cret-password", Encryption: "starttls",
+	})
+	if err != nil || mailer == nil {
+		t.Fatalf("NewSMTPMailer: (%v, %v)", mailer, err)
+	}
+	err = mailer.Send(context.Background(), "alice@example.com", "code", "body")
+	if err == nil {
+		t.Fatal("Send succeeded with encryption=starttls although the server does not advertise STARTTLS")
+	}
+	if got := mailmodel.StageOf(err); got != mailmodel.StageSTARTTLS {
+		t.Fatalf("failed stage = %q, want %q (error: %v)", got, mailmodel.StageSTARTTLS, err)
+	}
+	cmds := strings.Join(server.commandLog(), "\n")
+	if strings.Contains(cmds, "AUTH") || strings.Contains(cmds, "MAIL FROM") {
+		t.Fatalf("credentials or message were sent before the required upgrade:\n%s", cmds)
+	}
+	if len(server.delivered()) != 0 {
+		t.Fatalf("delivered %d messages, want 0", len(server.delivered()))
+	}
+}
+
+func TestSMTPMailer_EncryptionTLSWrapsTheConnectionBeforeTheGreeting(t *testing.T) {
+	cert, roots := selfSignedSMTPCertificate(t)
+	server := startFakeSMTP(t, fakeSMTPOptions{implicitTLS: true, advertiseAuth: true, certificate: &cert})
+	mailer, err := NewSMTPMailer(SMTPConfig{
+		Host: "127.0.0.1", Port: server.port(), From: "noreply@example.com",
+		Username: "mailer", Password: "s3cret-password", Encryption: "tls",
+	})
+	if err != nil || mailer == nil {
+		t.Fatalf("NewSMTPMailer: (%v, %v)", mailer, err)
+	}
+	mailer.tlsConfig = &tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}
+	if err := mailer.Send(context.Background(), "alice@example.com", "Your code", "code: 123456"); err != nil {
+		t.Fatalf("Send over implicit TLS: %v", err)
+	}
+	if !server.startedTLS() {
+		t.Fatal("implicit TLS server did not observe a TLS connection")
+	}
+	cmds := strings.Join(server.commandLog(), "\n")
+	if strings.Contains(cmds, "STARTTLS") {
+		t.Fatalf("implicit TLS connection also sent STARTTLS:\n%s", cmds)
+	}
+	if want := "\x00mailer\x00s3cret-password"; len(server.delivered()) != 1 || server.delivered()[0].Auth != want {
+		t.Fatalf("delivered over implicit TLS = %+v", server.delivered())
+	}
+}
+
+func TestSMTPMailer_ImplicitTLSCertificateFailureIsAConnectTLSStageError(t *testing.T) {
+	cert, _ := selfSignedSMTPCertificate(t)
+	server := startFakeSMTP(t, fakeSMTPOptions{implicitTLS: true, certificate: &cert})
+	mailer, err := NewSMTPMailer(SMTPConfig{
+		Host: "127.0.0.1", Port: server.port(), From: "noreply@example.com", Encryption: "tls",
+	})
+	if err != nil || mailer == nil {
+		t.Fatalf("NewSMTPMailer: (%v, %v)", mailer, err)
+	}
+	// No trust anchor injected: the self-signed certificate must be rejected.
+	err = mailer.Send(context.Background(), "alice@example.com", "code", "body")
+	if err == nil {
+		t.Fatal("self-signed implicit TLS certificate was accepted without a trust anchor")
+	}
+	if got := mailmodel.StageOf(err); got != mailmodel.StageConnectTLS {
+		t.Fatalf("failed stage = %q, want %q (error: %v)", got, mailmodel.StageConnectTLS, err)
+	}
+	if len(server.delivered()) != 0 {
+		t.Fatalf("delivered %d messages over an unauthenticated TLS connection", len(server.delivered()))
+	}
+}
+
+func TestSMTPMailer_FailureErrorsCarryCanonicalStages(t *testing.T) {
+	cases := []struct {
+		name   string
+		opts   fakeSMTPOptions
+		cfg    func(port int) SMTPConfig
+		to     string
+		ctx    func() (context.Context, context.CancelFunc)
+		server bool
+		want   string
+	}{
+		{
+			name: "auth rejected",
+			opts: fakeSMTPOptions{advertiseAuth: true, rejectAuth: true},
+			cfg: func(port int) SMTPConfig {
+				return SMTPConfig{Host: "127.0.0.1", Port: port, From: "noreply@example.com",
+					Username: "mailer", Password: "wrong"}
+			},
+			to: "alice@example.com", want: mailmodel.StageAuth, server: true,
+		},
+		{
+			name: "recipient rejected",
+			opts: fakeSMTPOptions{rejectRecipient: true},
+			cfg: func(port int) SMTPConfig {
+				return SMTPConfig{Host: "127.0.0.1", Port: port, From: "noreply@example.com"}
+			},
+			to: "ghost@example.com", want: mailmodel.StageRcptTo, server: true,
+		},
+		{
+			name: "data rejected",
+			opts: fakeSMTPOptions{rejectData: true},
+			cfg: func(port int) SMTPConfig {
+				return SMTPConfig{Host: "127.0.0.1", Port: port, From: "noreply@example.com"}
+			},
+			to: "alice@example.com", want: mailmodel.StageData, server: true,
+		},
+		{
+			name: "greeting deadline",
+			opts: fakeSMTPOptions{silent: true},
+			cfg: func(port int) SMTPConfig {
+				return SMTPConfig{Host: "127.0.0.1", Port: port, From: "noreply@example.com"}
+			},
+			to: "alice@example.com",
+			ctx: func() (context.Context, context.CancelFunc) {
+				return context.WithTimeout(context.Background(), 150*time.Millisecond)
+			},
+			want: mailmodel.StageGreeting, server: true,
+		},
+		{
+			name: "recipient validation",
+			opts: fakeSMTPOptions{},
+			cfg: func(port int) SMTPConfig {
+				return SMTPConfig{Host: "127.0.0.1", Port: port, From: "noreply@example.com"}
+			},
+			to: "not-an-address", want: mailmodel.StageValidate, server: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := startFakeSMTP(t, tc.opts)
+			mailer, err := NewSMTPMailer(tc.cfg(server.port()))
+			if err != nil || mailer == nil {
+				t.Fatalf("NewSMTPMailer: (%v, %v)", mailer, err)
+			}
+			ctx, cancel := context.Background(), context.CancelFunc(func() {})
+			if tc.ctx != nil {
+				ctx, cancel = tc.ctx()
+			}
+			defer cancel()
+			err = mailer.Send(ctx, tc.to, "code", "body")
+			if err == nil {
+				t.Fatal("Send succeeded, want a staged failure")
+			}
+			if got := mailmodel.StageOf(err); got != tc.want {
+				t.Fatalf("stage = %q, want %q (error: %v)", got, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestNewSMTPSender_BuildsFromPersistedShapeAndRejectsInvalidConfig(t *testing.T) {
+	server := startFakeSMTP(t, fakeSMTPOptions{})
+	sender, err := NewSMTPSender(mailmodel.TransportConfig{
+		Host: "127.0.0.1", Port: server.port(), From: "noreply@example.com", Encryption: "none",
+	})
+	if err != nil || sender == nil {
+		t.Fatalf("NewSMTPSender: (%v, %v)", sender, err)
+	}
+	if err := sender.Send(context.Background(), "alice@example.com", "code", "body"); err != nil {
+		t.Fatalf("send through factory-built sender: %v", err)
+	}
+	if len(server.delivered()) != 1 {
+		t.Fatalf("delivered %d messages, want 1", len(server.delivered()))
+	}
+	if _, err := NewSMTPSender(mailmodel.TransportConfig{}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("empty transport config error = %v, want ErrInvalidConfig", err)
+	}
+	if _, err := NewSMTPSender(mailmodel.TransportConfig{
+		Host: "127.0.0.1", Port: server.port(), From: "noreply@example.com", Encryption: "bogus",
+	}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("unknown encryption error = %v, want ErrInvalidConfig", err)
+	}
+}
+
+func TestSMTPMailer_FromDisplayNameStaysInHeaderWhileEnvelopeUsesTheBareAddress(t *testing.T) {
+	server := startFakeSMTP(t, fakeSMTPOptions{})
+	sender, err := NewSMTPSender(mailmodel.TransportConfig{
+		Host: "127.0.0.1", Port: server.port(), From: `"Ops Team" <ops@example.com>`, Encryption: "none",
+	})
+	if err != nil || sender == nil {
+		t.Fatalf("NewSMTPSender: (%v, %v)", sender, err)
+	}
+	if err := sender.Send(context.Background(), "alice@example.com", "code", "body"); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	msgs := server.delivered()
+	if len(msgs) != 1 {
+		t.Fatalf("delivered %d messages, want 1", len(msgs))
+	}
+	if msgs[0].From != "ops@example.com" {
+		t.Fatalf("envelope MAIL FROM = %q, want the bare address", msgs[0].From)
+	}
+	header, _, ok := strings.Cut(msgs[0].Data, "\r\n\r\n")
+	if !ok {
+		t.Fatalf("message has no header/body separator: %q", msgs[0].Data)
+	}
+	if !strings.Contains(header+"\r\n", `From: "Ops Team" <ops@example.com>`+"\r\n") {
+		t.Fatalf("From header did not keep the display name:\n%s", header)
 	}
 }
 

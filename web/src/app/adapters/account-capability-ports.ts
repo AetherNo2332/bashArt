@@ -83,12 +83,15 @@ export function createAccountCapabilityPorts(
 
     async getFeatureFlags(): Promise<AccountFeatureFlags> {
       const projection = await policy.getFeatures()
-      const features = projection.features
+      // 未配置（`configured !== true`）时 `/features` 缺行会返回 HTTP 200 + 默认 true；
+      // 与 `RequireFeature` 同口径 fail-closed：全部开关按关闭处理。
+      const configured = projection.configured === true
+      const features = configured ? projection.features : undefined
       // runningHub / ark-assets 暂无对应 `/features` 开关：保持隐藏（fail-closed）。
       return {
-        creditsEnabled: features.creditsEnabled,
-        customChannelsEnabled: features.customChannelsEnabled,
-        frontendModelsEnabled: features.frontendModelsEnabled,
+        creditsEnabled: features?.creditsEnabled === true,
+        customChannelsEnabled: features?.customChannelsEnabled === true,
+        frontendModelsEnabled: features?.frontendModelsEnabled === true,
         runningHubEnabled: false,
         arkAssetsEnabled: false,
       }

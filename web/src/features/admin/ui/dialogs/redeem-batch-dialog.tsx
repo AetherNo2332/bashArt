@@ -12,7 +12,7 @@ import type { RedeemBatchDraft } from '../../model/types'
 /**
  * 新建兑换码批次弹窗。
  *
- * - 表单态：额度 / 数量 / 备注，本地校验后提交；
+ * - 表单态：额度 / 数量 / 备注 / 可选有效期，本地校验后提交；
  * - 回执态：明文码仅在创建响应一次性返回，弹窗展示一次，关闭后不回显、不进列表；
  * - 纯展示 + 回调：提交态与端口调用由 hook 注入，组件不直接发 IO。
  */
@@ -28,11 +28,13 @@ export function RedeemBatchDialog(props: {
   const [microcredits, setMicrocredits] = useState<number | null>(null)
   const [count, setCount] = useState<number | null>(null)
   const [note, setNote] = useState('')
+  const [expiresAt, setExpiresAt] = useState('')
   const [error, setError] = useState<MessageKey | null>(null)
   const [copied, setCopied] = useState(false)
 
   const result = state.result
   const codes = result?.ok ? result.codes : []
+  const resultExpiresAt = result?.ok ? result.expiresAt : ''
 
   const handleSubmit = () => {
     if (microcredits === null || count === null) {
@@ -47,8 +49,23 @@ export function RedeemBatchDialog(props: {
       setError('admin.dialog.batch.error.count')
       return
     }
+    let expiresAtIso: string | undefined
+    if (expiresAt.trim() !== '') {
+      const ms = new Date(expiresAt).getTime()
+      // 空值 = 永不过期；非空必须是可解析且位于未来的时刻（UTC 下发）。
+      if (!Number.isFinite(ms) || ms <= Date.now()) {
+        setError('admin.dialog.batch.error.expires')
+        return
+      }
+      expiresAtIso = new Date(ms).toISOString()
+    }
     setError(null)
-    props.onSubmit({ microcredits, count, note: note.trim() || undefined })
+    props.onSubmit({
+      microcredits,
+      count,
+      note: note.trim() || undefined,
+      expiresAt: expiresAtIso,
+    })
   }
 
   const copyAll = async () => {
@@ -76,6 +93,11 @@ export function RedeemBatchDialog(props: {
           <p className="text-caption leading-[var(--lh-body)] text-warning">
             {t('admin.dialog.batch.codesNotice')}
           </p>
+          {resultExpiresAt !== '' ? (
+            <p className="text-caption text-muted">
+              {t('admin.dialog.batch.expiresValue')} {resultExpiresAt}
+            </p>
+          ) : null}
           <ul className="max-h-56 overflow-y-auto rounded-md border border-line bg-surface p-3">
             {codes.map((code) => (
               <li key={code} className="truncate font-mono text-ui text-fg">
@@ -126,6 +148,15 @@ export function RedeemBatchDialog(props: {
             placeholder={t('admin.dialog.batch.notePlaceholder')}
           />
         </FieldRow>
+        <FieldRow label={t('admin.dialog.batch.expiresLabel')} htmlFor="batch-expires">
+          <Input
+            id="batch-expires"
+            type="datetime-local"
+            value={expiresAt}
+            onChange={(event) => setExpiresAt(event.target.value)}
+          />
+        </FieldRow>
+        <p className="text-caption text-muted">{t('admin.dialog.batch.expiresHint')}</p>
         {error !== null ? <p className="text-caption text-danger">{t(error)}</p> : null}
         {state.submitting ? (
           <p className="text-caption text-muted">{t('admin.dialog.submitting')}</p>

@@ -1,5 +1,6 @@
 import type {
   AdminBulkDisableResult,
+  AdminChannelHealth,
   AdminListPage,
   AdminLoginLogQuery,
   AdminPaymentOrderQuery,
@@ -9,6 +10,8 @@ import type {
   AdminPaymentReconciliationQuery,
   AdminRow,
   AdminStorageProbe,
+  AdminStorageResourceSort,
+  AdminStorageResourceState,
   AdminStorageResourceStats,
   AdminUserDetailView,
   AdminUserDraft,
@@ -48,12 +51,27 @@ export type AdminWriteResult =
   | { ok: true; key: string; revision: number | null }
   | { ok: false; kind: string; message: string }
 
-/** 存储资源查询筛选（对齐 assets 管理面端口）。 */
+/**
+ * 存储资源查询筛选（对齐 assets 管理面 `AdminResourceFilter` 的可表达字段）。
+ * 空值不下发；`state` 与 `trashed` 同时给出且语义冲突时由后端返回 400。
+ */
 export interface AdminStorageResourceQuery {
   userId?: string
   keyword?: string
   kind?: string
   location?: string
+  /** active / trashed / all；管理面缺省（不过滤）等价 all。 */
+  state?: AdminStorageResourceState
+  /** 回收站布尔过滤（与 state 二选一；面板用 state 表达）。 */
+  trashed?: boolean
+  sort?: AdminStorageResourceSort
+  /** 项目 scope（wire `project_id`）。 */
+  projectId?: string
+  /** 画布 scope（wire `canvas_id`）。 */
+  canvasId?: string
+  /** 任意类型 scope；type 与 id 必须成对给出（wire `scope_type` + `scope_id`）。 */
+  scopeType?: string
+  scopeId?: string
   page?: number
   pageSize?: number
 }
@@ -97,6 +115,10 @@ export interface AdminPorts {
   updateUserGroup(id: string, input: AdminUserGroupDraft): Promise<AdminActionResult>
   /** 按 id 删除用户分组；`default` 分组受后端保护。 */
   deleteUserGroup(id: string): Promise<AdminActionResult>
+  /** 读取分组当前显式渠道授权；读取失败 / 未接通返回 null（不当作空授权）。 */
+  listUserGroupChannels(groupId: string): Promise<string[] | null>
+  /** 以给定集合整体替换分组显式渠道授权；分类化回执。 */
+  updateUserGroupChannels(groupId: string, channelIds: string[]): Promise<AdminActionResult>
   listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null>
   listEmailLogs(): Promise<AdminListPage<AdminRow> | null>
   listFeedbacks(): Promise<AdminListPage<AdminRow> | null>
@@ -104,6 +126,8 @@ export interface AdminPorts {
   // ── B 渠道 / 模型（B-03）────────────────────────────────────────────────
   listChannels(): Promise<AdminListPage<AdminRow> | null>
   listModels(): Promise<AdminListPage<AdminRow> | null>
+  /** 渠道健康汇总（读时聚合、不轮询）；读取失败 / 未接通返回 null，不造假健康数据。 */
+  listChannelHealth(): Promise<AdminChannelHealth[] | null>
   /** 启停一个渠道模型。 */
   toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult>
   /** 按给定 id 顺序重排全部系统渠道。 */
@@ -228,14 +252,22 @@ export interface AdminPorts {
   listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null>
   /** 发布一条公告；返回分类化写结果，不用 boolean/null 掩盖失败。 */
   createAnnouncement(input: AnnouncementWriteInput): Promise<AdminWriteResult>
-  /** 局部更新一条公告。 */
-  updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult>
-  /** 关闭一条公告。 */
-  closeAnnouncement(id: string): Promise<AdminWriteResult>
+  /** 局部更新一条公告；expectedRevision 取行内 revision，冲突返回 conflict。 */
+  updateAnnouncement(
+    id: string,
+    input: AnnouncementWriteInput,
+    expectedRevision: number,
+  ): Promise<AdminWriteResult>
+  /** 关闭一条公告；必须携带行内 revision。 */
+  closeAnnouncement(id: string, expectedRevision: number): Promise<AdminWriteResult>
   /** 新建一条常驻横幅。 */
   createBanner(input: BannerWriteInput): Promise<AdminWriteResult>
-  /** 更新一条常驻横幅。 */
-  updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult>
+  /** 更新一条常驻横幅；expectedRevision 取行内 revision，冲突返回 conflict。 */
+  updateBanner(
+    id: string,
+    input: BannerWriteInput,
+    expectedRevision: number,
+  ): Promise<AdminWriteResult>
   /** 删除一条常驻横幅。 */
   deleteBanner(id: string): Promise<AdminWriteResult>
   listAgentLessons(): Promise<AdminListPage<AdminRow> | null>

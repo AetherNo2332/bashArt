@@ -349,13 +349,40 @@ func TestClaimCode_DistinguishesMissingFromRedeemed(t *testing.T) {
 	if _, err := inner.ClaimCode(context.Background(), "code", "u1", fixedAt); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
+	// The atomic claim carries the hash lookup and the expiry gate; the plaintext
+	// never appears in the statement or its arguments.
+	claimSQL := db.execs[0]
+	if !strings.Contains(claimSQL, "code_hash = ?") || !strings.Contains(claimSQL, "expires_at IS NULL") ||
+		strings.Contains(claimSQL, "code = ?") {
+		t.Fatalf("claim statement = %s", claimSQL)
+	}
+	if args := db.execArgs[0]; len(args) != 4 || args[2] != redeemCodeHash("code") || args[2] == "code" {
+		t.Fatalf("claim args = %v, want hash lookup arg", args)
+	}
 	second, db2 := newStore(t)
 	db2.execOut = []int64{0}
 	db2.queryRes = []func() (Rows, error){
-		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(10), "u2"}}}, nil },
+		func() (Rows, error) { return &fakeRows{data: [][]any{{"u2", false, ""}}}, nil },
 	}
 	if _, err := second.ClaimCode(context.Background(), "code", "u1", fixedAt); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("want ErrInvalidRequest, got %v", err)
+	}
+	expired, db3 := newStore(t)
+	db3.execOut = []int64{0}
+	db3.queryRes = []func() (Rows, error){
+		func() (Rows, error) { return &fakeRows{data: [][]any{{"", false, "2026-12-14T11:00:00Z"}}}, nil },
+	}
+	if _, err := expired.ClaimCode(context.Background(), "code", "u1", fixedAt); !errors.Is(err, api.ErrRedeemCodeExpired) {
+		t.Fatalf("want ErrRedeemCodeExpired, got %v", err)
+	}
+	// A disabled code is refused as invalid even if its batch has also expired.
+	disabled, db4 := newStore(t)
+	db4.execOut = []int64{0}
+	db4.queryRes = []func() (Rows, error){
+		func() (Rows, error) { return &fakeRows{data: [][]any{{"", true, "2026-12-14T11:00:00Z"}}}, nil },
+	}
+	if _, err := disabled.ClaimCode(context.Background(), "code", "u1", fixedAt); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("disabled expired code: want ErrInvalidRequest, got %v", err)
 	}
 }
 

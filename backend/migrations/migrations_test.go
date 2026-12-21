@@ -397,9 +397,9 @@ func TestApplySQLite_RetriesWhileAnotherWriterHoldsTheLock(t *testing.T) {
 
 // TestApplySQLite_LedgerConflictIsTreatedAsApplied forces the exact race a
 // second starter sees: it read the ledger before the first starter committed,
-// then its own idempotent DDL runs and the ledger INSERT hits the primary key.
-// The conflict must be recognised, the ledger re-read, and the version treated
-// as applied rather than returned as an error.
+// then its ledger INSERT hits the primary key before any DDL runs. The conflict
+// must be recognised, the ledger re-read, and the version treated as applied
+// rather than returned as an error.
 func TestApplySQLite_LedgerConflictIsTreatedAsApplied(t *testing.T) {
 	ctx := context.Background()
 	all := mustAll(t)

@@ -50,6 +50,18 @@ func New(deps api.Deps) (*dramaModule, error) {
 	}, nil
 }
 
+// ResourceReferenced answers the composition root's delete-arbitration check:
+// whether any durable Drama row (reference binding, cut, job pin, export
+// artifact or package manifest) still names a stored resource. It is not a
+// caller-authorized read and returns no content; the assets deletion arbiter
+// has already verified ownership and only asks whether physical deletion is
+// safe. A store error is returned as-is so the arbiter fails closed.
+func (m *dramaModule) ResourceReferenced(ctx context.Context, resourceID string) (bool, error) {
+	return m.store.ResourceReferenced(ctx, resourceID)
+}
+
+var _ api.ResourceReferenceCheck = (*dramaModule)(nil)
+
 func isNotFound(err error) bool { return errors.Is(err, api.ErrNotFound) }
 
 func (m *dramaModule) requireFeature(ctx context.Context) error {

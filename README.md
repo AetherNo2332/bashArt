@@ -75,7 +75,8 @@ go test -tags pg_live -p 1 ./capability/assets/store -run '^TestPG_Live' -count=
 | `BASHART_BILLING_REVIEW_STALE_AFTER` / `BASHART_BILLING_AUTO_REFUND_CUTOFF` | billing 两个时钟，默认 15m / 40m；非正/非法 duration 启动失败 |
 | `BASHART_TIMEZONE` | 业务日时区（默认 `Asia/Shanghai`），maintenance 对账/`PaidOn`/业务日边界；非法时区启动失败 |
 | `BASHART_GRANT_KEYS` / `BASHART_ACCEPTED_GRANT_KEYS` / `BASHART_DESCRIPTOR_KEY` | **必填 stable key**：grant keys 为逗号分隔 hex（每个 ≥32B），descriptor 为 64 hex；缺失/非法启动失败，不再每进程随机 |
-| `BASHART_SMTP_HOST/PORT/USERNAME/PASSWORD/FROM` | 全空→邮件不可用(503)；部分配置启动失败 |
+| `BASHART_CREDENTIAL_KEY` | **必填 64 hex（32 字节）**：持久化凭据（当前为 `mail_config` 的 SMTP 密码）的 AES-256-GCM 加密 key；缺失/非法启动失败 |
+| `BASHART_SMTP_HOST/PORT/USERNAME/PASSWORD/FROM` | 仅作首次启动引导默认：DB 无 `mail_config` 行时写入一次；运行时真源是后台 `mail_config`（未启用/缺失→邮件 503）；部分配置启动失败 |
 | `BASHART_OAUTH_PROVIDERS_JSON` | OAuth/OIDC providers 数组；OIDC 必须同时给 `issuer`+`jwks_url`，可带 `client_secret`（脱敏） |
 | `BASHART_STORAGE_LOCAL_ROOT` / `BASHART_STORAGE_FREE_BUDGET_BYTES` | 本地对象存储根与磁盘预算 |
 

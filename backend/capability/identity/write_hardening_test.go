@@ -44,7 +44,7 @@ func TestChangePassword_ConcurrentLoginCannotRestoreOldHash(t *testing.T) {
 
 	loginErr := make(chan error, 1)
 	go func() {
-		_, err := module.Login(ctx, "dave", "old-password-1")
+		_, err := module.Login(ctx, "dave", "old-password-1", api.RequestFingerprint{})
 		loginErr <- err
 	}()
 	<-loginPaused
@@ -85,10 +85,10 @@ func TestChangePassword_ConcurrentLoginCannotRestoreOldHash(t *testing.T) {
 	if _, err := module.ResolveSession(ctx, fresh.Token); err != nil {
 		t.Fatalf("fresh post-rotation session: %v", err)
 	}
-	if _, err := module.Login(ctx, "dave", "old-password-1"); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := module.Login(ctx, "dave", "old-password-1", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("old password after the race = %v, want ErrUnauthenticated", err)
 	}
-	if _, err := module.Login(ctx, "dave", "new-password-1"); err != nil {
+	if _, err := module.Login(ctx, "dave", "new-password-1", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("new password after the race: %v", err)
 	}
 	backend.updateBeforeApply = nil
@@ -109,26 +109,26 @@ func TestLogin_RateLimited(t *testing.T) {
 		t.Fatalf("register bob: %v", err)
 	}
 	for attempt := 1; attempt <= int(loginAttemptLimit); attempt++ {
-		if _, err := module.Login(ctx, "alice", "wrong-horse"); !errors.Is(err, api.ErrUnauthenticated) {
+		if _, err := module.Login(ctx, "alice", "wrong-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Fatalf("failed login %d = %v, want ErrUnauthenticated", attempt, err)
 		}
 	}
-	if _, err := module.Login(ctx, "alice", "correct-horse"); !errors.Is(err, api.ErrRateLimited) {
+	if _, err := module.Login(ctx, "alice", "correct-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrRateLimited) {
 		t.Fatalf("login after the budget is spent = %v, want ErrRateLimited", err)
 	}
 
 	// A login identifier with no account pays the same attempt budget; the
 	// threshold itself therefore says nothing about whether the account exists.
 	for attempt := 1; attempt <= int(loginAttemptLimit); attempt++ {
-		if _, err := module.Login(ctx, "nobody@example.com", "wrong-horse"); !errors.Is(err, api.ErrUnauthenticated) {
+		if _, err := module.Login(ctx, "nobody@example.com", "wrong-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Fatalf("unknown login %d = %v, want ErrUnauthenticated", attempt, err)
 		}
 	}
-	if _, err := module.Login(ctx, "nobody@example.com", "wrong-horse"); !errors.Is(err, api.ErrRateLimited) {
+	if _, err := module.Login(ctx, "nobody@example.com", "wrong-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrRateLimited) {
 		t.Fatalf("unknown login after the budget is spent = %v, want ErrRateLimited", err)
 	}
 	// Another account keeps its own independent budget.
-	if _, err := module.Login(ctx, "bob", "correct-horse"); err != nil {
+	if _, err := module.Login(ctx, "bob", "correct-horse", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("unlimited account login: %v", err)
 	}
 }
@@ -172,7 +172,7 @@ func TestRegisterAndChangePassword_RateLimited(t *testing.T) {
 	if _, err := module.ChangePassword(ctx, alice.ID, "alice-password-1", "alice-password-2"); !errors.Is(err, api.ErrRateLimited) {
 		t.Fatalf("change password after the budget is spent = %v, want ErrRateLimited", err)
 	}
-	if _, err := module.Login(ctx, "alice", "alice-password-1"); err != nil {
+	if _, err := module.Login(ctx, "alice", "alice-password-1", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("the rate-limited change-password attempts changed the password: %v", err)
 	}
 }
@@ -268,7 +268,7 @@ func TestResetPassword_NoEnumeration(t *testing.T) {
 	if wrongLimited.Error() != ghostLimited.Error() {
 		t.Fatalf("429 enumeration leak: wrong-code %q vs unknown %q", wrongLimited, ghostLimited)
 	}
-	if _, err := module.Login(ctx, "alice", "alice-password-1"); err != nil {
+	if _, err := module.Login(ctx, "alice", "alice-password-1", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("alice's password changed without a valid code: %v", err)
 	}
 
@@ -285,10 +285,10 @@ func TestResetPassword_NoEnumeration(t *testing.T) {
 	if backend.lookupCount() <= lookupsBefore {
 		t.Fatal("a successful redemption never looked the account up")
 	}
-	if _, err := module.Login(ctx, "bob", "bob-password-1"); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := module.Login(ctx, "bob", "bob-password-1", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("old bob password after reset = %v, want ErrUnauthenticated", err)
 	}
-	if _, err := module.Login(ctx, "bob", "bob-password-2"); err != nil {
+	if _, err := module.Login(ctx, "bob", "bob-password-2", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("new bob password after reset: %v", err)
 	}
 }

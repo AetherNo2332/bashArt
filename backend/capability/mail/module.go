@@ -12,6 +12,7 @@ import (
 	"bashart/backend/capability/mail/policy"
 	"bashart/backend/capability/mail/retention"
 	"bashart/backend/foundation/errclass"
+	mailmodel "bashart/backend/foundation/mail"
 )
 
 // Module is the mail capability aggregate. It composes the delivery invariant
@@ -29,11 +30,11 @@ type Module struct {
 
 var _ api.Mail = (*Module)(nil)
 
-// New is the only constructor of the mail capability. Every port except Sender
-// is validated here, so a wiring mistake fails at construction instead of at
-// the first verification mail. A nil Sender means the process has no mail
-// transport configured: Deliver fails closed (api.ErrUnavailable) without
-// writing a delivery-log row.
+// New is the only constructor of the mail capability. Every port except
+// SenderFactory is validated here, so a wiring mistake fails at construction
+// instead of at the first verification mail. A nil SenderFactory means the
+// process has no mail transport wired: Deliver fails closed
+// (api.ErrUnavailable) without writing a delivery-log row.
 func New(deps api.Deps) (*Module, error) {
 	switch {
 	case deps.Store == nil:
@@ -46,7 +47,7 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, errclass.NewError(errclass.ClassInternal, "mail.wiring", "api.Deps.Now and api.Deps.NewID are required")
 	}
 	inner, err := delivery.New(delivery.Deps{
-		Ports: deliveryPorts{store: deps.Store, sender: deps.Sender},
+		Ports: deliveryPorts{store: deps.Store},
 		Now:   deps.Now,
 		NewID: deps.NewID,
 	})
@@ -76,14 +77,49 @@ func New(deps api.Deps) (*Module, error) {
 	}, nil
 }
 
-// Deliver is the single outbound path: it sends through the configured
-// transport and records the outcome. Without a configured transport it fails
-// closed before any log row is written.
-func (m *Module) Deliver(ctx context.Context, delivery api.Delivery) error {
-	if m.deps.Sender == nil {
-		return fmt.Errorf("%w: mail transport is not wired", api.ErrUnavailable)
+// transport resolves the persisted admin config for one delivery attempt and
+// builds the outbound transport from it. The row is read on every attempt so
+// an UpdateAdminConfig save takes effect immediately without a restart; there
+// is no cached sender and no mutable shared state. A missing, disabled,
+// unreadable or unusable config fails closed before any log row is written.
+func (m *Module) transport(ctx context.Context) (api.Sender, string, error) {
+	if m.deps.SenderFactory == nil {
+		return nil, "", fmt.Errorf("%w: mail transport is not configured", api.ErrUnavailable)
 	}
-	return m.delivery.Deliver(ctx, delivery)
+	row, ok, err := m.deps.Store.GetConfig(ctx)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: mail config read failed", api.ErrUnavailable)
+	}
+	if !ok || !row.Enabled {
+		return nil, "", fmt.Errorf("%w: mail transport is not enabled", api.ErrUnavailable)
+	}
+	from, err := m.config.From(row)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: mail config is invalid", api.ErrUnavailable)
+	}
+	sender, err := m.deps.SenderFactory(mailmodel.TransportConfig{
+		Host:       row.Host,
+		Port:       row.Port,
+		Username:   row.Username,
+		Password:   row.Password,
+		Encryption: row.Encryption,
+		From:       from,
+	})
+	if err != nil || sender == nil {
+		return nil, "", fmt.Errorf("%w: mail transport could not be built", api.ErrUnavailable)
+	}
+	return sender, row.Host, nil
+}
+
+// Deliver is the single outbound path: it resolves the persisted SMTP config,
+// sends through the transport built from it and records the outcome. Without
+// an enabled, usable transport it fails closed before any log row is written.
+func (m *Module) Deliver(ctx context.Context, delivery api.Delivery) error {
+	sender, host, err := m.transport(ctx)
+	if err != nil {
+		return err
+	}
+	return m.delivery.Deliver(ctx, sender, host, delivery)
 }
 
 // EmailAllowed answers the recipient-domain admission policy (fail closed).
@@ -136,18 +172,20 @@ func (m *Module) UpdateAdminConfig(ctx context.Context, actorID string, req api.
 	return m.config.Project(merged), nil
 }
 
-// SendTestEmail renders and delivers one test message through the configured
-// transport and records the outcome in the delivery log. A malformed recipient
-// is rejected before the transport is touched; a missing transport fails closed.
+// SendTestEmail renders and delivers one test message through the transport
+// built from the persisted config and records the outcome in the delivery log.
+// A malformed recipient is rejected before the transport is touched; a missing,
+// disabled or unusable config fails closed and sends nothing.
 func (m *Module) SendTestEmail(ctx context.Context, actorID, recipient string) error {
-	if m.deps.Sender == nil {
-		return fmt.Errorf("%w: mail transport is not wired", api.ErrUnavailable)
-	}
 	addr, err := mail.ParseAddress(recipient)
 	if err != nil {
 		return fmt.Errorf("%w: recipient is not a valid email address", api.ErrInvalid)
 	}
-	return m.delivery.Deliver(ctx, api.Delivery{
+	sender, host, err := m.transport(ctx)
+	if err != nil {
+		return err
+	}
+	return m.delivery.Deliver(ctx, sender, host, api.Delivery{
 		UserID:   actorID,
 		Channel:  "email",
 		To:       addr.Address,
@@ -177,19 +215,14 @@ func (m *Module) EmailLogs(ctx context.Context, query api.EmailLogQuery) (api.Em
 	}, nil
 }
 
-// deliveryPorts joins the log store and the transport into the one port
+// deliveryPorts adapts the mail store's log-write method onto the one port
 // surface the delivery invariant declares.
 type deliveryPorts struct {
-	store  api.Store
-	sender api.Sender
+	store api.Store
 }
 
 func (p deliveryPorts) LogDelivery(ctx context.Context, entry api.EmailLog) error {
 	return p.store.LogDelivery(ctx, entry)
-}
-
-func (p deliveryPorts) Send(ctx context.Context, to, subject, body string) error {
-	return p.sender.Send(ctx, to, subject, body)
 }
 
 // retentionPorts joins the shared lease and the log store into the one port

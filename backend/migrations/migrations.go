@@ -337,14 +337,20 @@ func applyMigration(ctx context.Context, db *sql.DB, migration Migration, insert
 }
 
 func execMigration(ctx context.Context, tx *sql.Tx, migration Migration, insertSQL string) error {
+	// Claim the version in the ledger before running its DDL. On SQLite every
+	// pending migration is its own transaction and a concurrent starter reads
+	// the ledger once per pass; inserting first makes the write lock and the
+	// primary key the arbiter, so a starter that lost the race never replays an
+	// older migration's DDL after a later migration has already dropped or
+	// renamed a column. A failed DDL rolls the ledger insert back with it.
+	if _, err := tx.ExecContext(ctx, insertSQL,
+		migration.Version, migration.Name, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return fmt.Errorf("migrations: ledger insert %s: %w", migration.File, err)
+	}
 	for _, statement := range SplitStatements(migration.SQL) {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("migrations: %s: %w", migration.File, err)
 		}
-	}
-	if _, err := tx.ExecContext(ctx, insertSQL,
-		migration.Version, migration.Name, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-		return fmt.Errorf("migrations: ledger insert %s: %w", migration.File, err)
 	}
 	return nil
 }

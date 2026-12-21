@@ -6,6 +6,7 @@ import {
   failureOf,
   formatFailure,
   previousBusinessDay,
+  rowRevision,
   validateExportDay,
   validateTestRecipient,
   type ExportDayError,
@@ -625,7 +626,13 @@ setGroupDialog(null)
 
   const runReorder = useCallback(
     async (row: AdminRow, rows: AdminRow[], delta: -1 | 1, target: 'channel' | 'model') => {
-      const ids = rows.map((entry) => String(entry.id))
+      // 模型列表是跨渠道快照（按渠道排序分组）；后端重排要求传入该渠道的全部模型 id，
+      // 所以模型排序只在本行 channelId 的行内交换，不把其它渠道的行混进 ids。
+      const scopedRows =
+        target === 'channel'
+          ? rows
+          : rows.filter((entry) => String(entry.channelId ?? '') === String(row.channelId ?? ''))
+      const ids = scopedRows.map((entry) => String(entry.id))
       const index = ids.indexOf(String(row.id))
       const swapIndex = index + delta
       if (index < 0 || swapIndex < 0 || swapIndex >= ids.length) return
@@ -739,7 +746,9 @@ case 'editChannel':
         messageKey:
           result.kind === 'unavailable'
             ? 'admin.action.notice.unavailable'
-            : 'admin.action.notice.failed',
+            : result.kind === 'conflict'
+              ? 'admin.action.notice.conflict'
+              : 'admin.action.notice.failed',
       })
     },
     [onReload],
@@ -755,7 +764,7 @@ case 'editChannel':
         result =
           row === null
             ? await ports.createAnnouncement(input)
-            : await ports.updateAnnouncement(String(row.id), input)
+            : await ports.updateAnnouncement(String(row.id), input, rowRevision(row))
       } catch {
         setAnnouncementDialog({ ...announcementDialog, submitting: false })
         setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
@@ -776,7 +785,7 @@ case 'editChannel':
         result =
           row === null
             ? await ports.createBanner(input)
-            : await ports.updateBanner(String(row.id), input)
+            : await ports.updateBanner(String(row.id), input, rowRevision(row))
       } catch {
         setBannerDialog({ ...bannerDialog, submitting: false })
         setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
@@ -804,6 +813,25 @@ const submitGroup = useCallback(
         return
       }
       if (result.ok) {
+        if (row !== null && input.channelIds !== undefined) {
+          let grants: AdminActionResult
+          try {
+            grants = await ports.updateUserGroupChannels(String(row.id), input.channelIds)
+          } catch {
+            grants = { ok: false, kind: 'unknown', message: '' }
+          }
+          if (!grants.ok) {
+            // 分组字段已落库；授权替换失败时保留弹窗（可重试 / 取消），不假报整体成功。
+            setGroupDialog({ ...groupDialog, submitting: false })
+            setNotice({
+              tone: 'danger',
+              messageKey: 'admin.group.notice.channelsFailed',
+              detail: grants.message,
+            })
+            onReload?.()
+            return
+          }
+        }
         setGroupDialog(null)
         setNotice({ tone: 'info', messageKey: 'admin.group.notice.done' })
         onReload?.()
@@ -884,7 +912,7 @@ const submitGroup = useCallback(
     try {
       switch (intent) {
         case 'closeAnnouncement':
-          result = await ports.closeAnnouncement(String(row.id))
+          result = await ports.closeAnnouncement(String(row.id), rowRevision(row))
           break
         case 'deleteBanner':
           result = await ports.deleteBanner(String(row.id))

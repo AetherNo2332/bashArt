@@ -712,4 +712,161 @@ describe('useAdminAction', () => {
       h.dispose()
     }
   })
+
+  test('公告/横幅编辑与关闭把行内 revision 作为 expected_revision 传给写端口', async () => {
+    const calls: unknown[] = []
+    let reloads = 0
+    const h = mount(
+      {
+        updateAnnouncement: async (id, _input, expectedRevision) => {
+          calls.push(['updateAnnouncement', id, expectedRevision])
+          return { ok: true, key: id, revision: expectedRevision + 1 }
+        },
+        closeAnnouncement: async (id, expectedRevision) => {
+          calls.push(['closeAnnouncement', id, expectedRevision])
+          return { ok: true, key: id, revision: expectedRevision + 1 }
+        },
+        updateBanner: async (id, _input, expectedRevision) => {
+          calls.push(['updateBanner', id, expectedRevision])
+          return { ok: true, key: id, revision: expectedRevision + 1 }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    const announcementRow: AdminRow = { id: 'a1', revision: 3, title: '公告' }
+    const bannerRow: AdminRow = { id: 'b1', revision: 5, title: '横幅' }
+    try {
+      act(() =>
+        h.api.triggerAction(
+          { key: 'edit', labelKey: 'admin.common.edit', intent: 'editAnnouncement' },
+          announcementRow,
+        ),
+      )
+      await runAction(() =>
+        h.api.submitAnnouncement({
+          title: '新公告',
+          content: '内容',
+          imageResourceId: '',
+          level: 'info',
+          pinned: false,
+        }),
+      )
+      expect(h.api.announcementDialog).toBeNull()
+
+      act(() =>
+        h.api.triggerAction(
+          { key: 'close', labelKey: 'admin.common.close', intent: 'closeAnnouncement' },
+          announcementRow,
+        ),
+      )
+      await runAction(() => h.api.confirmRowAction())
+      expect(h.api.confirmState).toBeNull()
+
+      act(() =>
+        h.api.triggerAction(
+          { key: 'edit', labelKey: 'admin.common.edit', intent: 'editBanner' },
+          bannerRow,
+        ),
+      )
+      await runAction(() =>
+        h.api.submitBanner({
+          title: '新横幅',
+          titleRuns: [],
+          noticeType: 'notice',
+          link: '',
+          status: 'active',
+          sortOrder: 0,
+          startsAt: null,
+          endsAt: null,
+        }),
+      )
+      expect(h.api.bannerDialog).toBeNull()
+
+      expect(calls).toEqual([
+        ['updateAnnouncement', 'a1', 3],
+        ['closeAnnouncement', 'a1', 3],
+        ['updateBanner', 'b1', 5],
+      ])
+      expect(reloads).toBe(3)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('公告/横幅写冲突落 conflict 提示，不伪造成功、不刷新列表', async () => {
+    let reloads = 0
+    const conflict = { ok: false as const, kind: 'conflict', message: 'announcement revision is stale' }
+    const h = mount(
+      {
+        updateAnnouncement: async () => conflict,
+        closeAnnouncement: async () => conflict,
+        updateBanner: async () => conflict,
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    const announcementRow: AdminRow = { id: 'a1', revision: 1, title: '公告' }
+    const bannerRow: AdminRow = { id: 'b1', revision: 1, title: '横幅' }
+    try {
+      act(() =>
+        h.api.triggerAction(
+          { key: 'edit', labelKey: 'admin.common.edit', intent: 'editAnnouncement' },
+          announcementRow,
+        ),
+      )
+      await runAction(() =>
+        h.api.submitAnnouncement({
+          title: '新公告',
+          content: '内容',
+          imageResourceId: '',
+          level: 'info',
+          pinned: false,
+        }),
+      )
+      expect(h.api.announcementDialog).not.toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.action.notice.conflict',
+      })
+
+      act(() =>
+        h.api.triggerAction(
+          { key: 'close', labelKey: 'admin.common.close', intent: 'closeAnnouncement' },
+          announcementRow,
+        ),
+      )
+      await runAction(() => h.api.confirmRowAction())
+      expect(h.api.confirmState).not.toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.action.notice.conflict',
+      })
+
+      act(() =>
+        h.api.triggerAction(
+          { key: 'edit', labelKey: 'admin.common.edit', intent: 'editBanner' },
+          bannerRow,
+        ),
+      )
+      await runAction(() =>
+        h.api.submitBanner({
+          title: '新横幅',
+          titleRuns: [],
+          noticeType: 'notice',
+          link: '',
+          status: 'active',
+          sortOrder: 0,
+          startsAt: null,
+          endsAt: null,
+        }),
+      )
+      expect(h.api.bannerDialog).not.toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.action.notice.conflict',
+      })
+      expect(reloads).toBe(0)
+    } finally {
+      h.dispose()
+    }
+  })
 })

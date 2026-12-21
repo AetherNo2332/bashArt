@@ -126,3 +126,4 @@ export {
   isActiveRunStatus,
   isTerminalRunStatus,
 } from './model/run-status'
+export { mapToolResultStatus } from './model/run-stream'

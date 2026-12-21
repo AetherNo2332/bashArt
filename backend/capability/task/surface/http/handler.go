@@ -1,8 +1,9 @@
 // Package http is the user-facing HTTP surface of capability/task. It projects
-// the owner-scoped task listing, snapshot read and control gates (cancel and
-// retry) onto wire JSON and maps the capability's classified errors to
-// statuses. It owns no task rule: ownership, state transitions, the retry
-// ceiling and billing evidence all stay in capability/task.
+// the owner-scoped task listing, snapshot read, run-log read, local provider
+// fact view and control gates (cancel and retry) onto wire JSON and maps the
+// capability's classified errors to statuses. It owns no task rule: ownership,
+// state transitions, the retry ceiling, billing evidence and log pagination
+// all stay in capability/task.
 //
 // Every route is auth-first: the caller is always the live session resolved by
 // the injected UserID port (401 when absent), never a body or query field.
@@ -31,6 +32,8 @@ const maxJSONBody = 1 << 20
 //
 //	GET  /api/tasks              owner-scoped filtered, paged listing
 //	GET  /api/tasks/{id}         unified task snapshot (owner only)
+//	GET  /api/tasks/{id}/logs    owner-scoped paged run log (newest first)
+//	GET  /api/tasks/{id}/provider-query  read-only local provider facts (no upstream request)
 //	POST /api/tasks/{id}/cancel  authorized cancellation, optional {"reason": "..."}
 //	POST /api/tasks/{id}/retry   authorized retry gate (no state mutation)
 const BasePath = "/api/tasks"
@@ -40,6 +43,8 @@ const BasePath = "/api/tasks"
 type Tasks interface {
 	ListTasks(ctx context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error)
 	Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error)
+	TaskLogs(ctx context.Context, principal api.Principal, taskID string, query api.TaskLogQuery) (api.TaskLogPage, error)
+	ProviderQuery(ctx context.Context, principal api.Principal, taskID string) (api.ProviderQuery, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
 	RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error)
 }
@@ -98,6 +103,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveDetail(w, r, taskID)
 	case 2:
 		switch parts[1] {
+		case "logs":
+			h.serveLogs(w, r, taskID)
+		case "provider-query":
+			h.serveProviderQuery(w, r, taskID)
 		case "cancel":
 			h.serveCancel(w, r, taskID)
 		case "retry":
@@ -123,17 +132,8 @@ func (h *Handler) serveList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	values := r.URL.Query()
-	page, pageSize, ok := httpx.ParsePageParams(values.Get("page"), values.Get("page_size"), 0, 0)
+	page, pageSize, ok := parsePageQuery(w, r)
 	if !ok {
-		if raw := strings.TrimSpace(values.Get("page")); raw != "" {
-			if _, err := strconv.Atoi(raw); err != nil {
-				writeError(w, http.StatusBadRequest, "task.page", "page must be an integer")
-				return
-			}
-		}
-		// The only remaining non-integer field is page_size (or a blank page
-		// paired with a non-integer page_size).
-		writeError(w, http.StatusBadRequest, "task.page_size", "page_size must be an integer")
 		return
 	}
 	result, err := h.tasks.ListTasks(r.Context(), principal, api.TaskListQuery{
@@ -178,6 +178,60 @@ func (h *Handler) serveDetail(w http.ResponseWriter, r *http.Request, taskID str
 		return
 	}
 	writeJSON(w, http.StatusOK, snapshot)
+}
+
+// serveLogs returns one owner-scoped page of the task's durable run log. The
+// capability normalizes pagination and verifies ownership; ErrNotFound and
+// ErrDenied answer the same not-found body as the detail read so a caller
+// cannot tell a missing task from a task it does not own.
+func (h *Handler) serveLogs(w http.ResponseWriter, r *http.Request, taskID string) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	page, pageSize, ok := parsePageQuery(w, r)
+	if !ok {
+		return
+	}
+	result, err := h.tasks.TaskLogs(r.Context(), principal, taskID, api.TaskLogQuery{Page: page, PageSize: pageSize})
+	if err != nil {
+		if errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrDenied) {
+			writeNotFound(w)
+			return
+		}
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// serveProviderQuery returns the read-only provider fact view built from the
+// durable task snapshot. It takes no body and no query parameter: the response
+// is existing recorded facts (provider_request_id, provider_cancel_status, ...)
+// and no upstream provider request is made.
+func (h *Handler) serveProviderQuery(w http.ResponseWriter, r *http.Request, taskID string) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	result, err := h.tasks.ProviderQuery(r.Context(), principal, taskID)
+	if err != nil {
+		if errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrDenied) {
+			writeNotFound(w)
+			return
+		}
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // serveCancel forwards the authorized cancellation. The body is optional: an
@@ -263,6 +317,27 @@ func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 func methodNotAllowed(w http.ResponseWriter, allow string) {
 	w.Header().Set("Allow", allow)
 	writeError(w, http.StatusMethodNotAllowed, "task.method", "method not allowed")
+}
+
+// parsePageQuery parses the shared page/page_size query pair. Omitted values
+// stay zero so the capability applies its single default rule; only a
+// non-integer value is rejected here, before the service is called.
+func parsePageQuery(w http.ResponseWriter, r *http.Request) (page, pageSize int, ok bool) {
+	values := r.URL.Query()
+	page, pageSize, valid := httpx.ParsePageParams(values.Get("page"), values.Get("page_size"), 0, 0)
+	if valid {
+		return page, pageSize, true
+	}
+	if raw := strings.TrimSpace(values.Get("page")); raw != "" {
+		if _, err := strconv.Atoi(raw); err != nil {
+			writeError(w, http.StatusBadRequest, "task.page", "page must be an integer")
+			return 0, 0, false
+		}
+	}
+	// The only remaining non-integer field is page_size (or a blank page
+	// paired with a non-integer page_size).
+	writeError(w, http.StatusBadRequest, "task.page_size", "page_size must be an integer")
+	return 0, 0, false
 }
 
 func (h *Handler) routeNotFound(w http.ResponseWriter) {

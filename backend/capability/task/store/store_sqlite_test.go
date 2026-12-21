@@ -36,7 +36,7 @@ func newSQLiteStore(t *testing.T) (*S, *sql.DB, time.Time) {
 		t.Fatal(err)
 	}
 	s, err := New(Deps{
-		DB: handle,
+		DB:  handle,
 		Now: func() time.Time { return now },
 		NewID: func() (string, error) {
 			seq++

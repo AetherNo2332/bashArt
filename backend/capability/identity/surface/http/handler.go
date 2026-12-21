@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -190,7 +191,7 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	account, err := h.auth.RegisterVerifiedWithReferral(r.Context(), body.Username, body.Email, body.Password,
-		body.DisplayName, body.EmailCode, body.AcceptedTerms, body.ReferralCode)
+		body.DisplayName, body.EmailCode, body.AcceptedTerms, body.ReferralCode, clientFingerprint(r))
 	if err != nil {
 		return err
 	}
@@ -205,7 +206,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
 	}
-	account, err := h.auth.Login(r.Context(), body.Login, body.Password)
+	account, err := h.auth.Login(r.Context(), body.Login, body.Password, clientFingerprint(r))
 	if err != nil {
 		return err
 	}
@@ -217,7 +218,9 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := h.auth.Logout(r.Context(), principal.UserID); err != nil {
+	fingerprint := clientFingerprint(r)
+	fingerprint.SessionRef = principal.SessionID
+	if err := h.auth.Logout(r.Context(), principal.UserID, fingerprint); err != nil {
 		return err
 	}
 	clearSessionCookie(w)
@@ -344,7 +347,7 @@ func (h *Handler) loginWithCode(w http.ResponseWriter, r *http.Request) error {
 	if err := decodeJSON(w, r, &body); err != nil {
 		return err
 	}
-	account, err := h.auth.LoginWithCode(r.Context(), body.Target, body.Channel, body.Code)
+	account, err := h.auth.LoginWithCode(r.Context(), body.Target, body.Channel, body.Code, clientFingerprint(r))
 	if err != nil {
 		return err
 	}
@@ -462,9 +465,10 @@ func (h *Handler) completeOAuth(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	account, err := h.auth.CompleteOAuth(r.Context(), api.OAuthComplete{
-		Provider: body.Provider,
-		Code:     body.Code,
-		State:    body.State,
+		Provider:    body.Provider,
+		Code:        body.Code,
+		State:       body.State,
+		Fingerprint: clientFingerprint(r),
 	})
 	if err != nil {
 		return err
@@ -548,6 +552,28 @@ func (h *Handler) principal(r *http.Request) (api.Principal, error) {
 func hasSessionCookie(r *http.Request) bool {
 	cookie, err := r.Cookie(session.CookieName)
 	return err == nil && cookie.Value != ""
+}
+
+// clientFingerprint extracts the request evidence identity events carry. Only
+// the peer address is trusted for IP: forwarding headers are caller-controlled
+// and are not read here (the same rule billing applies to its redeem IP).
+// User-Agent is the client's own header, recorded as evidence and bounded by
+// the module before it reaches audit metadata.
+func clientFingerprint(r *http.Request) api.RequestFingerprint {
+	return api.RequestFingerprint{
+		IP:        peerIP(r),
+		UserAgent: r.UserAgent(),
+	}
+}
+
+// peerIP returns the host portion of RemoteAddr. It never consults
+// X-Forwarded-For or X-Real-IP.
+func peerIP(r *http.Request) string {
+	remote := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(remote); err == nil {
+		return host
+	}
+	return remote
 }
 
 func writeSession(w http.ResponseWriter, status int, account api.Session) error {

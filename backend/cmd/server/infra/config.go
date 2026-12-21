@@ -4,11 +4,14 @@
 package infra
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"bashart/backend/foundation/credential"
 )
 
 // Config is the complete process configuration. Values arrive from the
@@ -23,9 +26,10 @@ type Config struct {
 	Timezone        string
 	Database        DatabaseConfig
 	Redis           RedisConfig
-	// SMTP is the outbound mail transport. Entirely empty means mail is not
-	// configured (identity's mail port keeps answering 503); a partial block is
-	// a configuration error, never a silently disabled mailer.
+	// SMTP is the optional env bootstrap default for the admin-managed mail
+	// transport. Entirely empty means no bootstrap row is seeded (runtime mail
+	// still reads the persisted mail_config row and fails closed when absent or
+	// disabled); a partial block is a configuration error.
 	SMTP SMTPConfig
 	// BillingProvider is the active payment provider name. It arrives from
 	// BASHART_BILLING_PROVIDER and is injected into billing.New; the capability
@@ -41,6 +45,12 @@ type Config struct {
 	// endpoint). The zero value is the local backend; a partial S3 block is a
 	// configuration error, never a silently degraded object store.
 	Storage StorageConfig
+	// CredentialKey is the AES-256 key (hex, 64 characters in BASHART_CREDENTIAL_KEY)
+	// that seals persisted secrets such as the mail_config SMTP password. It is
+	// decoded here but required by the process startup (main.run), so hand-built
+	// test configurations may leave it nil; any non-empty value must be exactly
+	// 32 bytes or LoadConfig fails closed.
+	CredentialKey []byte
 }
 
 // StorageConfig selects the object-store backend and carries the S3-compatible
@@ -112,6 +122,7 @@ const (
 	envStorageS3Region          = "BASHART_STORAGE_S3_REGION"
 	envStorageS3Secure          = "BASHART_STORAGE_S3_SECURE"
 	envStorageS3PathStyle       = "BASHART_STORAGE_S3_PATH_STYLE"
+	envCredentialKey            = "BASHART_CREDENTIAL_KEY"
 )
 
 // s3EnvNames is the full BASHART_STORAGE_S3_* roster. A local driver must not
@@ -162,6 +173,11 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		// never that the provider name is optional.
 		BillingProvider: valueOr(strings.TrimSpace(lookup("BASHART_BILLING_PROVIDER")), "disabled"),
 	}
+	credentialKey, err := loadCredentialKey(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.CredentialKey = credentialKey
 	reviewStaleAfter, err := positiveDurationEnv(lookup, "BASHART_BILLING_REVIEW_STALE_AFTER", DefaultBillingReviewStaleAfter)
 	if err != nil {
 		return Config{}, err
@@ -209,9 +225,9 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 	return cfg, nil
 }
 
-// loadSMTPConfig reads the BASHART_SMTP_* block. All five variables empty means
-// mail is intentionally disabled and yields the zero config. Anything else must
-// be a complete transport: Host, Port (1..65535) and From are required; Username
+// loadSMTPConfig reads the BASHART_SMTP_* bootstrap block. All five variables
+// empty yields the zero config (no bootstrap row seeded). Anything else must be
+// a complete transport: Host, Port (1..65535) and From are required; Username
 // and Password are either both set (PLAIN auth) or both empty.
 func loadSMTPConfig(lookup func(string) string) (SMTPConfig, error) {
 	cfg := SMTPConfig{
@@ -274,7 +290,27 @@ func (c Config) Validate() error {
 	if err := validateStorageConfig(c.Storage); err != nil {
 		return err
 	}
+	if len(c.CredentialKey) != 0 && len(c.CredentialKey) != credential.KeySize {
+		return fmt.Errorf("%w: CredentialKey must be %d bytes", ErrInvalidConfig, credential.KeySize)
+	}
 	return nil
+}
+
+// loadCredentialKey reads BASHART_CREDENTIAL_KEY. Unset is returned as nil so
+// LoadConfig stays usable for tests and for callers that only inspect other
+// sections; startup (main.run) requires the key. Any present value must be
+// exactly 64 hex characters (32 bytes), otherwise LoadConfig fails closed
+// naming the variable instead of silently running without encryption.
+func loadCredentialKey(lookup func(string) string) ([]byte, error) {
+	raw := strings.TrimSpace(lookup(envCredentialKey))
+	if raw == "" {
+		return nil, nil
+	}
+	key, err := hex.DecodeString(raw)
+	if err != nil || len(key) != credential.KeySize {
+		return nil, fmt.Errorf("%w: %s must be %d hex characters (%d bytes)", ErrInvalidConfig, envCredentialKey, credential.KeySize*2, credential.KeySize)
+	}
+	return key, nil
 }
 
 func valueOr(v, fallback string) string {

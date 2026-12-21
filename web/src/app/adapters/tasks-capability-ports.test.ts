@@ -3,8 +3,10 @@ import { Window } from 'happy-dom'
 import type {
   TaskAdapter,
   TaskHandleDTO,
+  TaskLogPageDTO,
   TaskListItemDTO,
   TaskListPageDTO,
+  TaskProviderQueryDTO,
   TaskRetryAuthorizationDTO,
   TaskSnapshotDTO,
 } from '@/capabilities/task'
@@ -40,7 +42,7 @@ const {
 } = await import('@/features/tasks')
 const { createTasksCapabilityPorts } = await import('./tasks-capability-ports')
 
-type TaskMethod = 'listTasks' | 'snapshot' | 'cancel' | 'retry'
+type TaskMethod = 'listTasks' | 'snapshot' | 'logs' | 'queryProvider' | 'cancel' | 'retry'
 
 interface RecordedCalls {
   calls: Array<{ method: TaskMethod; args: unknown[] }>
@@ -48,6 +50,22 @@ interface RecordedCalls {
 }
 
 const emptyPage: TaskListPageDTO = { items: [], total: 0, page: 1, page_size: 20 }
+const emptyLogPage: TaskLogPageDTO = { items: [], total: 0, page: 1, page_size: 50 }
+const defaultProviderQuery: TaskProviderQueryDTO = {
+  task_id: 'task-1',
+  source: 'local_task_snapshot',
+  status: 'running',
+  stage: 'provider_accepted',
+  attempts: 1,
+  provider_request_id: 'prov-1',
+  provider_cancel_status: 'requested',
+  cancel_requested: true,
+  cancel_requested_at: '0001-01-01T00:00:00Z',
+  cancel_reason: '',
+  error: '',
+  updated_at: '2026-01-02T00:03:00.000Z',
+  completed_at: '0001-01-01T00:00:00Z',
+}
 
 function makeFakeCapability(overrides: Partial<TaskCapability> = {}): RecordedCalls {
   const calls: RecordedCalls['calls'] = []
@@ -61,6 +79,16 @@ function makeFakeCapability(overrides: Partial<TaskCapability> = {}): RecordedCa
       calls.push({ method: 'snapshot', args: [taskId, signal] })
       if (overrides.snapshot) return overrides.snapshot(taskId, signal)
       throw new Error('snapshot override missing')
+    },
+    async logs(taskId, query, signal) {
+      calls.push({ method: 'logs', args: [taskId, query, signal] })
+      if (overrides.logs) return overrides.logs(taskId, query, signal)
+      return emptyLogPage
+    },
+    async queryProvider(taskId, signal) {
+      calls.push({ method: 'queryProvider', args: [taskId, signal] })
+      if (overrides.queryProvider) return overrides.queryProvider(taskId, signal)
+      return defaultProviderQuery
     },
     async cancel(taskId, req, signal) {
       calls.push({ method: 'cancel', args: [taskId, req, signal] })
@@ -761,7 +789,7 @@ describe('tasks-capability-ports：公共模型 / 画布目录与降级轴', () 
     })
   })
 
-  test('新 adapter 覆盖 fallback：真实轴 available=true，但无后端端点的动作 / 日志 / 同步保持诚实降级', async () => {
+  test('新 adapter 覆盖 fallback：日志与只读上游事实已接通，无端点的恢复媒体 / 导出诊断 / 同步仍诚实降级', async () => {
     const fetchImpl = (async () => jsonResponse([])) as unknown as FetchLike
     const fake = makeFakeCapability()
     const ports = createTasksCapabilityPorts(fake.capability, {
@@ -778,18 +806,34 @@ describe('tasks-capability-ports：公共模型 / 画布目录与降级轴', () 
       retryGate: true,
       models: true,
       canvases: true,
-      logs: false,
+      logs: true,
       recoverMedia: false,
-      queryProvider: false,
+      queryProvider: true,
       exportDiagnostics: false,
       sync: false,
     })
 
-    // 日志轴：空数组、不调用任何能力方法。
+    // 日志轴：真实调用能力包 logs（第一页 100 条），空页映射为空数组。
     await expect(ports.catalog.logs('task-1')).resolves.toEqual([])
-    // 缺口动作：拒绝 / 空结果，绝不伪造成功。
+    const logsCall = fake.calls.find((call) => call.method === 'logs')
+    expect(logsCall?.args.slice(0, 2)).toEqual(['task-1', { page: 1, page_size: 100 }])
+
+    // 上游事实轴：只读本地快照 DTO，映射为真实非空键值；Go 零值时间与空字段不进入展示。
+    await expect(ports.actions.queryProvider('task-1')).resolves.toEqual({
+      task_id: 'task-1',
+      source: 'local_task_snapshot',
+      status: 'running',
+      stage: 'provider_accepted',
+      attempts: '1',
+      provider_request_id: 'prov-1',
+      provider_cancel_status: 'requested',
+      cancel_requested: 'true',
+      updated_at: '2026-01-02T00:03:00.000Z',
+    })
+    expect(fake.calls.filter((call) => call.method === 'queryProvider')).toHaveLength(1)
+
+    // 仍无端点的动作：拒绝 / 空结果，绝不伪造成功。
     await expect(ports.actions.recoverMedia('task-1')).rejects.toBeInstanceOf(UnavailablePortError)
-    await expect(ports.actions.queryProvider('task-1')).rejects.toBeInstanceOf(UnavailablePortError)
     await expect(ports.actions.exportDiagnostics('task-1')).resolves.toBeNull()
     await expect(ports.sync.getSync('task-1')).resolves.toEqual({
       mode: null,
@@ -799,7 +843,8 @@ describe('tasks-capability-ports：公共模型 / 画布目录与降级轴', () 
     await expect(ports.sync.setSync('task-1', 'project')).rejects.toBeInstanceOf(
       UnavailablePortError,
     )
-    expect(fake.calls).toHaveLength(0)
+    // 只有日志 / 上游事实两个真实轴调用过能力包；缺口动作没有调用能力包。
+    expect(fake.calls.map((call) => call.method)).toEqual(['logs', 'queryProvider'])
   })
 })
 
@@ -887,5 +932,88 @@ describe('tasks-capability-ports：真实 task adapter 贯通', () => {
       providerCancelStatus: null,
     })
     expect(seen[2]).toEqual({ url: '/api/tasks/task-1/cancel', method: 'POST' })
+  })
+
+  test('app adapter + capability adapter：日志映射（最新在前 / 级别归一）与只读上游事实端到端', async () => {
+    const seen: Array<{ url: string; method: string }> = []
+    const fetchImpl = (async (input: string, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      seen.push({ url, method })
+      const parsed = new URL(url, 'http://localhost')
+      if (parsed.pathname === '/api/tasks/task-1/logs' && method === 'GET') {
+        return jsonResponse({
+          items: [
+            {
+              id: 'log-3',
+              level: 'error',
+              message: 'provider timeout',
+              payload: { code: 'timeout' },
+              created_at: '2026-01-05T00:03:00.000Z',
+            },
+            {
+              id: 'log-2',
+              level: 'warn',
+              message: 'retrying provider poll',
+              created_at: '2026-01-05T00:02:00.000Z',
+            },
+            {
+              id: 'log-1',
+              level: 'notice',
+              message: 'queued',
+              created_at: '2026-01-05T00:01:00.000Z',
+            },
+            { id: 'log-empty', level: 'info', message: '   ', created_at: '2026-01-05T00:00:00.000Z' },
+          ],
+          total: 4,
+          page: 1,
+          page_size: 100,
+        })
+      }
+      if (parsed.pathname === '/api/tasks/task-1/provider-query' && method === 'GET') {
+        return jsonResponse({
+          task_id: 'task-1',
+          source: 'local_task_snapshot',
+          status: 'failed',
+          stage: 'failed',
+          attempts: 2,
+          provider_request_id: 'prov-9',
+          cancel_requested: false,
+          error: 'provider poll timed out',
+          updated_at: '2026-01-05T00:04:00.000Z',
+          completed_at: '0001-01-01T00:00:00Z',
+        })
+      }
+      throw new Error(`unexpected request ${method} ${url}`)
+    }) as unknown as FetchLike
+
+    const adapter: TaskAdapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+    const ports = createTasksCapabilityPorts(adapter, {
+      accountScope: 'user-1',
+      baseUrl: '/api',
+      fetchImpl,
+    })
+
+    const logs = await ports.catalog.logs('task-1')
+    expect(logs).toEqual([
+      { at: Date.parse('2026-01-05T00:03:00.000Z'), level: 'error', message: 'provider timeout' },
+      { at: Date.parse('2026-01-05T00:02:00.000Z'), level: 'warn', message: 'retrying provider poll' },
+      { at: Date.parse('2026-01-05T00:01:00.000Z'), level: 'info', message: 'queued' },
+    ])
+    expect(seen[0]?.method).toBe('GET')
+    expect(seen[0]?.url).toBe('/api/tasks/task-1/logs?page=1&page_size=100')
+
+    const facts = await ports.actions.queryProvider('task-1')
+    expect(facts).toEqual({
+      task_id: 'task-1',
+      source: 'local_task_snapshot',
+      status: 'failed',
+      stage: 'failed',
+      attempts: '2',
+      provider_request_id: 'prov-9',
+      error: 'provider poll timed out',
+      updated_at: '2026-01-05T00:04:00.000Z',
+    })
+    expect(seen[1]).toEqual({ url: '/api/tasks/task-1/provider-query', method: 'GET' })
   })
 })

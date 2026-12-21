@@ -38,13 +38,12 @@ export interface PolicySettingsAdminPort {
   ): Promise<PolicySettingStored>
 }
 
-/** 公开匿名读轴：外观投影、特性开关投影、欢迎页门禁（`/public/*`）。 */
-export interface PolicySettingsPublicPort {
-  /** 欢迎页是否启用；不可用 / 缺行按未启用（fail-closed）处理。 */
-  welcomeEnabled(signal?: AbortSignal): Promise<boolean>
-
-  /**
 /**
+ * 公开匿名读轴：外观投影、特性开关投影、默认画布引擎（`/public/*` 与 `/features`）。
+ * 欢迎页门禁没有独立读轴，消费方只读 `/features` 的 `welcomeEnabled`。
+ */
+export interface PolicySettingsPublicPort {
+  /**
    * 站点外观投影（`/public/appearance`）。
    * 失败 / 缺行返回安全空外观（全空串 / 布尔 false），不抛错、不伪造品牌。
    */

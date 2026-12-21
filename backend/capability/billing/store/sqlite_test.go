@@ -554,32 +554,32 @@ func TestSQLite_ShopPublishesABatchAndClaimsACodeOnce(t *testing.T) {
 	if rows := countRows(t, db, `SELECT COUNT(*) FROM redeem_codes WHERE batch_id = ?`, batch.ID); rows != 5000 {
 		t.Fatalf("code rows = %d, want 5000", rows)
 	}
-	if amount := intValue(t, db, `SELECT amount_microcredits FROM redeem_codes WHERE code = ?`, codes[0]); amount != 50 {
+	if amount := intValue(t, db, `SELECT amount_microcredits FROM redeem_codes WHERE code_hash = ?`, redeemCodeHash(codes[0])); amount != 50 {
 		t.Fatalf("code amount = %d, want 50", amount)
 	}
-	if redeemed := textValue(t, db, `SELECT redeemed_by FROM redeem_codes WHERE code = ?`, codes[0]); redeemed != "" {
+	if redeemed := textValue(t, db, `SELECT redeemed_by FROM redeem_codes WHERE code_hash = ?`, redeemCodeHash(codes[0])); redeemed != "" {
 		t.Fatalf("a fresh code is already redeemed by %q", redeemed)
 	}
 
 	claimAt := fixedAt.Add(time.Minute)
-	value, err := s.ClaimCode(ctx, codes[0], "u1", claimAt)
+	claim, err := s.ClaimCode(ctx, codes[0], "u1", claimAt)
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
-	if value.Int64() != 50 {
-		t.Fatalf("claim value = %s, want 50", value.String())
+	if claim.AmountMicrocredits.Int64() != 50 || claim.CodeHash != redeemCodeHash(codes[0]) || claim.CodeSuffix != redeemCodeSuffix(codes[0]) {
+		t.Fatalf("claim = %+v, want amount 50 with stored hash and suffix", claim)
 	}
-	if redeemed := textValue(t, db, `SELECT redeemed_by FROM redeem_codes WHERE code = ?`, codes[0]); redeemed != "u1" {
+	if redeemed := textValue(t, db, `SELECT redeemed_by FROM redeem_codes WHERE code_hash = ?`, redeemCodeHash(codes[0])); redeemed != "u1" {
 		t.Fatalf("redeemed_by = %q", redeemed)
 	}
-	if redeemedAt := textValue(t, db, `SELECT redeemed_at FROM redeem_codes WHERE code = ?`, codes[0]); redeemedAt != queryTime(claimAt) {
+	if redeemedAt := textValue(t, db, `SELECT redeemed_at FROM redeem_codes WHERE code_hash = ?`, redeemCodeHash(codes[0])); redeemedAt != queryTime(claimAt) {
 		t.Fatalf("redeemed_at = %q, want %q", redeemedAt, queryTime(claimAt))
 	}
 
 	if _, err := s.ClaimCode(ctx, codes[0], "u2", claimAt); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("second claim = %v, want ErrInvalidRequest", err)
 	}
-	if redeemed := textValue(t, db, `SELECT redeemed_by FROM redeem_codes WHERE code = ?`, codes[0]); redeemed != "u1" {
+	if redeemed := textValue(t, db, `SELECT redeemed_by FROM redeem_codes WHERE code_hash = ?`, redeemCodeHash(codes[0])); redeemed != "u1" {
 		t.Fatalf("a lost claim overwrote the winner: %q", redeemed)
 	}
 	if _, err := s.ClaimCode(ctx, "ffffffffffffffffffffffffffffffff", "u1", claimAt); !errors.Is(err, api.ErrNotFound) {

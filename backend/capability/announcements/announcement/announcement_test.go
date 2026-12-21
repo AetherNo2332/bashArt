@@ -37,7 +37,14 @@ func (s *fakeAnnStore) Create(_ context.Context, ann api.Announcement, then func
 	return ann, nil
 }
 
-func (s *fakeAnnStore) Update(_ context.Context, ann api.Announcement, then func(tx.Tx) error) (api.Announcement, error) {
+func (s *fakeAnnStore) Update(_ context.Context, ann api.Announcement, expectedRevision int64, then func(tx.Tx) error) (api.Announcement, error) {
+	current, ok := s.anns[ann.ID]
+	if !ok {
+		return api.Announcement{}, api.ErrNotFound
+	}
+	if current.Revision != expectedRevision {
+		return api.Announcement{}, api.ErrRevisionConflict
+	}
 	s.anns[ann.ID] = ann
 	if then != nil {
 		if err := then(nil); err != nil {
@@ -47,10 +54,17 @@ func (s *fakeAnnStore) Update(_ context.Context, ann api.Announcement, then func
 	return ann, nil
 }
 
-func (s *fakeAnnStore) Close(_ context.Context, id string, closedAt time.Time, then func(tx.Tx) error) (api.Announcement, error) {
-	ann := s.anns[id]
+func (s *fakeAnnStore) Close(_ context.Context, id string, closedAt time.Time, expectedRevision int64, then func(tx.Tx) error) (api.Announcement, error) {
+	ann, ok := s.anns[id]
+	if !ok {
+		return api.Announcement{}, api.ErrNotFound
+	}
+	if ann.Revision != expectedRevision {
+		return api.Announcement{}, api.ErrRevisionConflict
+	}
 	ann.Status = api.StatusClosed
 	ann.ClosedAt = &closedAt
+	ann.Revision = nextRevision(ann.Revision)
 	s.anns[id] = ann
 	if then != nil {
 		if err := then(nil); err != nil {
@@ -139,14 +153,18 @@ func TestUpdateAnnouncementMergesFields(t *testing.T) {
 	created, _ := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: "旧标题"})
 
 	updated, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateAnnouncementInput{
-		Title: strPtr("新标题"),
-		Pinned: boolPtr(true),
+		Title:            strPtr("新标题"),
+		Pinned:           boolPtr(true),
+		ExpectedRevision: created.Revision,
 	})
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	if updated.Title != "新标题" || !updated.Pinned {
 		t.Fatalf("updated = %+v", updated)
+	}
+	if updated.Revision != 2 {
+		t.Fatalf("updated revision = %d, want 2", updated.Revision)
 	}
 }
 
@@ -155,20 +173,107 @@ func TestCloseAnnouncementTransitionsStatus(t *testing.T) {
 	f, _ := newTestFacade(t, store)
 	created, _ := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: "公告"})
 
-	closed, err := f.Close(context.Background(), "admin-1", created.ID)
+	closed, err := f.Close(context.Background(), "admin-1", created.ID, created.Revision)
 	if err != nil {
 		t.Fatalf("close: %v", err)
 	}
 	if closed.Status != api.StatusClosed || closed.ClosedAt == nil {
 		t.Fatalf("closed = %+v", closed)
 	}
+	if closed.Revision != 2 {
+		t.Fatalf("closed revision = %d, want 2", closed.Revision)
+	}
 }
 
 func TestUnknownAnnouncementReturnsNotFound(t *testing.T) {
 	f, _ := newTestFacade(t, newFakeAnnStore())
-	_, err := f.Update(context.Background(), "admin-1", "missing", api.UpdateAnnouncementInput{})
+	_, err := f.Update(context.Background(), "admin-1", "missing", api.UpdateAnnouncementInput{ExpectedRevision: 1})
 	if !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("err = %v; want ErrNotFound", err)
+	}
+	if _, err := f.Close(context.Background(), "admin-1", "missing", 1); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("close err = %v; want ErrNotFound", err)
+	}
+}
+
+func TestUpdateAnnouncementRejectsStaleRevision(t *testing.T) {
+	store := newFakeAnnStore()
+	f, _ := newTestFacade(t, store)
+	created, _ := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: "旧标题"})
+
+	first, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateAnnouncementInput{
+		Title:            strPtr("第一次更新"),
+		ExpectedRevision: created.Revision,
+	})
+	if err != nil {
+		t.Fatalf("first update: %v", err)
+	}
+	if first.Revision != 2 {
+		t.Fatalf("first revision = %d, want 2", first.Revision)
+	}
+
+	_, err = f.Update(context.Background(), "admin-1", created.ID, api.UpdateAnnouncementInput{
+		Title:            strPtr("旧版本覆盖"),
+		ExpectedRevision: created.Revision,
+	})
+	if !errors.Is(err, api.ErrRevisionConflict) {
+		t.Fatalf("stale update err = %v; want ErrRevisionConflict", err)
+	}
+	got, _, _ := store.GetAnnouncement(context.Background(), created.ID)
+	if got.Title != "第一次更新" || got.Revision != 2 {
+		t.Fatalf("stale update overwrote winner: %+v", got)
+	}
+}
+
+func TestCloseAnnouncementRejectsStaleRevision(t *testing.T) {
+	store := newFakeAnnStore()
+	f, _ := newTestFacade(t, store)
+	created, _ := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: "公告"})
+	updated, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateAnnouncementInput{
+		Title:            strPtr("更新后的公告"),
+		ExpectedRevision: created.Revision,
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	if _, err := f.Close(context.Background(), "admin-1", created.ID, created.Revision); !errors.Is(err, api.ErrRevisionConflict) {
+		t.Fatalf("stale close err = %v; want ErrRevisionConflict", err)
+	}
+	got, _, _ := store.GetAnnouncement(context.Background(), created.ID)
+	if got.Status != api.StatusActive || got.Revision != updated.Revision {
+		t.Fatalf("stale close mutated row: %+v", got)
+	}
+
+	closed, err := f.Close(context.Background(), "admin-1", created.ID, updated.Revision)
+	if err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if closed.Status != api.StatusClosed || closed.Revision != updated.Revision+1 {
+		t.Fatalf("closed = %+v", closed)
+	}
+	// Closing again with the now-current revision is idempotent and does not
+	// bump the revision a second time.
+	again, err := f.Close(context.Background(), "admin-1", created.ID, closed.Revision)
+	if err != nil {
+		t.Fatalf("idempotent close: %v", err)
+	}
+	if again.Revision != closed.Revision || again.Status != api.StatusClosed {
+		t.Fatalf("idempotent close = %+v, want revision %d", again, closed.Revision)
+	}
+}
+
+func TestAnnouncementWritesRequireExpectedRevision(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeAnnStore())
+	created, _ := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: "公告"})
+
+	if _, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateAnnouncementInput{
+		Title: strPtr("缺版本"),
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("update without expected_revision err = %v; want ErrInvalidRequest", err)
+	}
+	if _, err := f.Close(context.Background(), "admin-1", created.ID, 0); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("close without expected_revision err = %v; want ErrInvalidRequest", err)
 	}
 }
 
@@ -185,4 +290,4 @@ func TestMarkReadDedupesIds(t *testing.T) {
 }
 
 func strPtr(v string) *string { return &v }
-func boolPtr(v bool) *bool   { return &v }
+func boolPtr(v bool) *bool    { return &v }

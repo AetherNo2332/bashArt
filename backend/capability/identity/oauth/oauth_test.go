@@ -3,6 +3,7 @@ package oauth
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/url"
 	"strings"
@@ -280,5 +281,167 @@ func TestExchange_OIDCModeRequiresAnIDToken(t *testing.T) {
 	}
 	if _, err := flow.Exchange(context.Background(), ExchangeRequest{Provider: ProviderOIDC, Code: "code-1", State: auth.State}); !errors.Is(err, api.ErrDenied) {
 		t.Fatalf("OIDC exchange without id_token = %v, want ErrDenied", err)
+	}
+}
+
+func linuxDOProviderRow() api.Provider {
+	return api.Provider{
+		Name:             ProviderLinuxDo,
+		AuthorizeURL:     "https://connect.linux.do/oauth2/authorize",
+		TokenURL:         "https://connect.linux.do/oauth2/token",
+		UserInfoURL:      "https://connect.linux.do/session/current.json",
+		RedirectURL:      "https://app.example.com/cb",
+		ClientID:         "linuxdo-1",
+		ClientSecret:     "linuxdo-secret-1",
+		ClientAuthMethod: api.ClientAuthMethodBasic,
+		Scopes:           "read",
+	}
+}
+
+// TestProviderSource_ResolvesPerRequestAndDropsInvalidRows pins the dynamic
+// provider table: a policy-driven Linux.do row is read again on every Start, so
+// edits apply without rebuilding the flow. A row failing provider validation is
+// dropped (Linux.do denied) while the static OIDC row stays usable; a source
+// failure surfaces as ErrUnavailable (fail-closed).
+func TestProviderSource_ResolvesPerRequestAndDropsInvalidRows(t *testing.T) {
+	staticOIDC := providerRow()
+	fake := &fakeProvider{hasAdmin: true}
+	rows := []api.Provider{staticOIDC, linuxDOProviderRow()}
+	sourceErr := error(nil)
+	flow, err := New(Deps{
+		States:    newMemoryStates(),
+		Fetch:     fake.Fetch,
+		HasAdmin:  fake.HasAdmin,
+		Providers: []api.Provider{staticOIDC},
+		ProviderSource: func(context.Context) ([]api.Provider, error) {
+			if sourceErr != nil {
+				return nil, sourceErr
+			}
+			return append([]api.Provider(nil), rows...), nil
+		},
+		Now:   func() time.Time { return now },
+		NewID: func() (string, error) { return "state-row-1", nil },
+		Rand:  bytes.NewReader(bytes.Repeat([]byte("r"), 1024)),
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	clientIDOf := func(auth api.AuthURL) string {
+		t.Helper()
+		parsed, err := url.Parse(auth.URL)
+		if err != nil {
+			t.Fatalf("parse auth url: %v", err)
+		}
+		return parsed.Query().Get("client_id")
+	}
+
+	auth, err := flow.Start(context.Background(), BeginRequest{Provider: ProviderLinuxDo})
+	if err != nil {
+		t.Fatalf("start linuxdo from policy row: %v", err)
+	}
+	if got := clientIDOf(auth); got != "linuxdo-1" {
+		t.Fatalf("authorize client_id = %q, want linuxdo-1", got)
+	}
+
+	// The next request sees the edited policy row without rebuilding the flow.
+	edited := linuxDOProviderRow()
+	edited.ClientID = "linuxdo-2"
+	rows = []api.Provider{staticOIDC, edited}
+	auth, err = flow.Start(context.Background(), BeginRequest{Provider: ProviderLinuxDo})
+	if err != nil {
+		t.Fatalf("start linuxdo after edit: %v", err)
+	}
+	if got := clientIDOf(auth); got != "linuxdo-2" {
+		t.Fatalf("authorize client_id after edit = %q, want linuxdo-2", got)
+	}
+
+	// An invalid row is dropped: Linux.do is denied, static OIDC still starts.
+	broken := linuxDOProviderRow()
+	broken.TokenURL = "http://connect.linux.do/oauth2/token"
+	rows = []api.Provider{staticOIDC, broken}
+	if _, err := flow.Start(context.Background(), BeginRequest{Provider: ProviderLinuxDo}); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("invalid policy row start err = %v, want ErrDenied", err)
+	}
+	if _, err := flow.Start(context.Background(), BeginRequest{Provider: ProviderOIDC}); err != nil {
+		t.Fatalf("static OIDC must stay usable when the policy row is invalid: %v", err)
+	}
+
+	// A source failure fails closed as unavailable.
+	sourceErr = errors.New("settings store down")
+	if _, err := flow.Start(context.Background(), BeginRequest{Provider: ProviderLinuxDo}); !errors.Is(err, api.ErrUnavailable) {
+		t.Fatalf("source failure start err = %v, want ErrUnavailable", err)
+	}
+}
+
+// TestExchange_ProviderSourceAppliesClientAuthMethod runs the full Linux.do
+// exchange against a policy-resolved row whose client_auth_method is
+// client_secret_basic: the token request carries the Basic header and no
+// client_secret form field, while the profile read still uses the bearer token.
+func TestExchange_ProviderSourceAppliesClientAuthMethod(t *testing.T) {
+	staticOIDC := providerRow()
+	var tokenHeader, userInfoHeader map[string]string
+	var tokenForm url.Values
+	fetch := func(_ context.Context, request api.OutboundRequest) (*outbound.Response, error) {
+		switch request.URL {
+		case "https://connect.linux.do/oauth2/token":
+			tokenHeader = request.Header
+			form, err := url.ParseQuery(string(request.Body))
+			if err != nil {
+				return nil, err
+			}
+			tokenForm = form
+			return &outbound.Response{Status: 200, Body: []byte(`{"access_token":"ld-token","token_type":"Bearer"}`)}, nil
+		case "https://connect.linux.do/session/current.json":
+			userInfoHeader = request.Header
+			return &outbound.Response{Status: 200, Body: []byte(`{"current_user":{"id":42,"username":"linuxdo_alice","email":"Alice@Linux.do"}}`)}, nil
+		default:
+			return nil, errors.New("unexpected outbound request " + request.URL)
+		}
+	}
+	flow, err := New(Deps{
+		States:    newMemoryStates(),
+		Fetch:     fetch,
+		HasAdmin:  func(context.Context) (bool, error) { return true, nil },
+		Providers: []api.Provider{staticOIDC},
+		ProviderSource: func(context.Context) ([]api.Provider, error) {
+			return []api.Provider{staticOIDC, linuxDOProviderRow()}, nil
+		},
+		Now:   func() time.Time { return now },
+		NewID: func() (string, error) { return "state-row-1", nil },
+		Rand:  bytes.NewReader(bytes.Repeat([]byte("r"), 1024)),
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	auth, err := flow.Start(context.Background(), BeginRequest{Provider: ProviderLinuxDo, NextPath: "/canvas", AcceptedTerms: true})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	result, err := flow.Exchange(context.Background(), ExchangeRequest{Provider: ProviderLinuxDo, Code: "ld-code-1", State: auth.State})
+	if err != nil {
+		t.Fatalf("exchange: %v", err)
+	}
+	if result.Provider != ProviderLinuxDo || result.Subject != "42" || result.Username != "linuxdo_alice" || result.Email != "alice@linux.do" {
+		t.Fatalf("profile result = %+v", result)
+	}
+	if result.EmailVerifiedAttested {
+		t.Fatal("plain OAuth2 Linux.do login must not claim a verified OIDC email")
+	}
+	if tokenForm == nil || tokenHeader == nil {
+		t.Fatal("token endpoint was never called")
+	}
+	raw := url.QueryEscape("linuxdo-1") + ":" + url.QueryEscape("linuxdo-secret-1")
+	wantAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte(raw))
+	if got := tokenHeader["Authorization"]; got != wantAuth {
+		t.Fatalf("token Authorization = %q, want %q", got, wantAuth)
+	}
+	if _, present := tokenForm["client_secret"]; present {
+		t.Fatalf("client_secret_basic must not also send the secret in the form: %v", tokenForm)
+	}
+	if tokenForm.Get("code") != "ld-code-1" || tokenForm.Get("client_id") != "linuxdo-1" || tokenForm.Get("code_verifier") == "" {
+		t.Fatalf("token form = %v", tokenForm)
+	}
+	if got := userInfoHeader["Authorization"]; got != "Bearer ld-token" {
+		t.Fatalf("userinfo Authorization = %q, want Bearer ld-token", got)
 	}
 }

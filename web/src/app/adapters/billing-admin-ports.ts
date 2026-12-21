@@ -59,6 +59,15 @@ function writeFailure(kind: string, message: string): AdminWriteResult {
   return { ok: false, kind, message }
 }
 
+/**
+ * 后端 `time.Time` 零值序列化为 `0001-01-01T00:00:00Z`（无有效期）；
+ * 展示层把它归一为''（表格显示为空），非零有效期原样保留 RFC3339 UTC。
+ */
+function displayExpiresAt(raw: string | undefined): string {
+  if (!raw || raw.startsWith('0001-01-01')) return ''
+  return raw
+}
+
 export function createBillingAdminPorts(
   billing: BillingAdminCapability,
   fallback: AdminPorts,
@@ -95,6 +104,7 @@ export function createBillingAdminPorts(
         count: batch.Count,
         redeemedCount: batch.RedeemedCount,
         disabled: batch.Disabled,
+        expiresAt: displayExpiresAt(batch.ExpiresAt),
       }))
       return { rows, total: page.Total, page: page.Page }
     },
@@ -105,13 +115,14 @@ export function createBillingAdminPorts(
       const rows: AdminRow[] = codes.map((code) => ({
         id: code.ID,
         batchId: code.BatchID,
-        code: code.Code,
+        codeSuffix: code.CodeSuffix,
         amount: toFiniteNumber(code.AmountMicrocredits),
         status: code.Status,
         disabled: code.Disabled,
         redeemedBy: code.RedeemedBy,
         redeemedAt: code.RedeemedAt,
         createdAt: code.CreatedAt,
+        expiresAt: displayExpiresAt(code.ExpiresAt),
       }))
       return { rows, total: page.Total, page: page.Page }
     },
@@ -161,9 +172,16 @@ export function createBillingAdminPorts(
           microcredits: draft.microcredits,
           count: draft.count,
           note: draft.note,
+          expiresAt: draft.expiresAt,
         })
         // 明文码仅在创建响应一次性返回；列表回显不再携带 Codes。
-        return { ok: true, key: batch.ID, revision: null, codes: batch.Codes ?? [] }
+        return {
+          ok: true,
+          key: batch.ID,
+          revision: null,
+          codes: batch.Codes ?? [],
+          expiresAt: displayExpiresAt(batch.ExpiresAt),
+        }
       } catch (err) {
         const { kind, message } = classifyError(err)
         return { ok: false, kind, message }

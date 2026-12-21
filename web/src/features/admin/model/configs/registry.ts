@@ -36,9 +36,14 @@ const COL_MODEL_SCOPE: ConfigColumn = { key: 'scope', labelKey: 'admin.column.sc
 const COL_ORDER: ConfigColumn = { key: 'order', labelKey: 'admin.column.order' }
 const COL_AMOUNT: ConfigColumn = { key: 'amount', labelKey: 'admin.column.amount' }
 const COL_CODE: ConfigColumn = { key: 'code', labelKey: 'admin.column.code' }
+const COL_CODE_SUFFIX: ConfigColumn = { key: 'codeSuffix', labelKey: 'admin.column.codeSuffix' }
+const COL_EXPIRES_AT: ConfigColumn = { key: 'expiresAt', labelKey: 'admin.column.expiresAt' }
 const COL_SIZE: ConfigColumn = { key: 'size', labelKey: 'admin.column.size' }
 const COL_ID: ConfigColumn = { key: 'id', labelKey: 'admin.column.id' }
 const COL_RECIPIENT: ConfigColumn = { key: 'recipient', labelKey: 'admin.column.recipient' }
+const COL_STAGE: ConfigColumn = { key: 'stage', labelKey: 'admin.column.stage' }
+const COL_DURATION: ConfigColumn = { key: 'durationMs', labelKey: 'admin.column.durationMs' }
+const COL_SMTP_HOST: ConfigColumn = { key: 'smtpHost', labelKey: 'admin.column.smtpHost' }
 const COL_LOCATION: ConfigColumn = { key: 'storageLocation', labelKey: 'admin.column.location' }
 const COL_DAY: ConfigColumn = { key: 'day', labelKey: 'admin.column.day' }
 const COL_CHECKED: ConfigColumn = { key: 'checked', labelKey: 'admin.column.checked' }
@@ -64,7 +69,6 @@ const ECOMMERCE_AGENT_FIELDS: readonly ConfigField[] = [
  */
 const APPEARANCE_FIELDS: readonly ConfigField[] = [
   { key: 'brandName', labelKey: 'admin.field.brandName', kind: 'text', placeholderKey: 'admin.field.brandName.placeholder' },
-  { key: 'brandSlug', labelKey: 'admin.field.brandSlug', kind: 'text', placeholderKey: 'admin.field.brandSlug.placeholder' },
   { key: 'loginTitle', labelKey: 'admin.field.loginTitle', kind: 'text', placeholderKey: 'admin.field.loginTitle.placeholder' },
   { key: 'loginDescription', labelKey: 'admin.field.loginDescription', kind: 'textarea', placeholderKey: 'admin.field.loginDescription.placeholder' },
   { key: 'logoLight', labelKey: 'admin.field.logoLight', kind: 'text', placeholderKey: 'admin.field.logoLight.placeholder' },
@@ -98,6 +102,7 @@ const RUNTIME_POLICY_FIELDS: readonly ConfigField[] = [
     key: 'policy',
     labelKey: 'admin.field.runtimePolicy',
     kind: 'json',
+    required: true,
     placeholderKey: 'admin.field.runtimePolicy.placeholder',
   },
 ]
@@ -134,7 +139,7 @@ const AGENT_FIELDS: readonly ConfigField[] = [
  *   `verification_code_enabled` / `login_mode` / `agreement_title` /
  *   `agreement_content` / `linuxdo_enabled` / `email_domain_whitelist`；
  * - Linux.do 连接对象：`linuxdo_oauth`（嵌套字段经 `linuxdo_oauth.<field>` 声明）；
- * - 客户端 secret 只存后端、不回显；前端表单不出现 secret 字段。
+ * - 客户端 secret 只存不回显：密码型字段留空表示保持既有 secret，仅在用户输入时下发。
  */
 const ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'registrationEnabled', labelKey: 'admin.field.registrationEnabled', kind: 'switch', policyKey: 'sms_email_registration' },
@@ -170,6 +175,14 @@ const ACCESS_FIELDS: readonly ConfigField[] = [
     ],
   },
   { key: 'linuxdoClientId', labelKey: 'admin.field.linuxdoClientId', kind: 'text', policyKey: 'linuxdo_oauth.client_id' },
+  {
+    key: 'linuxdoClientSecret',
+    labelKey: 'admin.field.linuxdoClientSecret',
+    kind: 'password',
+    policyKey: 'linuxdo_oauth.client_secret',
+    placeholderKey: 'admin.field.linuxdoClientSecret.placeholder',
+    hintKey: 'admin.field.linuxdoClientSecret.hint',
+  },
   { key: 'linuxdoAuthorizationUrl', labelKey: 'admin.field.linuxdoAuthorizationUrl', kind: 'text', policyKey: 'linuxdo_oauth.authorization_url' },
   { key: 'linuxdoTokenUrl', labelKey: 'admin.field.linuxdoTokenUrl', kind: 'text', policyKey: 'linuxdo_oauth.token_url' },
   { key: 'linuxdoUserInfoUrl', labelKey: 'admin.field.linuxdoUserInfoUrl', kind: 'text', policyKey: 'linuxdo_oauth.user_info_url' },
@@ -220,6 +233,50 @@ const STORAGE_FIELDS: readonly ConfigField[] = [
  */
 const STORAGE_ACCESS_FIELDS: readonly ConfigField[] = [
   { key: 'allowUserS3', labelKey: 'admin.field.allowUserS3', kind: 'switch' },
+]
+
+/**
+ * 自动退款开关：`auto_refund_enabled` 是内置 bool 标量键，billing 维护扫描每次读取；
+ * 缺行 / 畸形 / 读取失败在后端 fail-closed 为关闭。
+ */
+const AUTO_REFUND_FIELDS: readonly ConfigField[] = [
+  {
+    key: 'autoRefundEnabled',
+    labelKey: 'admin.field.autoRefundEnabled',
+    kind: 'switch',
+    hintKey: 'admin.field.autoRefundEnabled.hint',
+  },
+]
+
+/**
+ * 推广返佣设置，对齐 affiliate 注册在 policysettings 的三个键：
+ * `affiliate.enabled`（bool）、`affiliate.mode`（all | assigned）、`affiliate.rate_bps`（0–5000）。
+ * 适配器逐键 CAS 搬运；模式与上限校验由后端 KeySpec 裁决。
+ */
+const REFERRAL_SETTINGS_FIELDS: readonly ConfigField[] = [
+  {
+    key: 'affiliateEnabled',
+    labelKey: 'admin.field.affiliateEnabled',
+    kind: 'switch',
+    hintKey: 'admin.field.affiliateEnabled.hint',
+  },
+  {
+    key: 'affiliateMode',
+    labelKey: 'admin.field.affiliateMode',
+    kind: 'select',
+    options: [
+      { value: 'all', labelKey: 'admin.field.affiliateMode.all' },
+      { value: 'assigned', labelKey: 'admin.field.affiliateMode.assigned' },
+    ],
+  },
+  {
+    key: 'affiliateRateBps',
+    labelKey: 'admin.field.affiliateRateBps',
+    kind: 'number',
+    min: 0,
+    max: 5000,
+    hintKey: 'admin.field.affiliateRateBps.hint',
+  },
 ]
 
 const ARK_FIELDS: readonly ConfigField[] = [
@@ -323,7 +380,15 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.email-logs.description',
     kind: 'list',
     port: 'listEmailLogs',
-    columns: [COL_RECIPIENT, COL_KIND, COL_STATUS, COL_TIME],
+    columns: [
+      COL_RECIPIENT,
+      COL_KIND,
+      COL_STATUS,
+      COL_STAGE,
+      COL_DURATION,
+      COL_SMTP_HOST,
+      COL_TIME,
+    ],
   },
   {
     id: 'feedbacks',
@@ -371,6 +436,8 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listModels',
     columns: [COL_NAME, COL_MODEL_SCOPE, COL_STATUS, COL_TIME],
     rowActions: [
+      { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
+      { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
       { key: 'toggle', labelKey: 'admin.action.enable', variant: 'outline', intent: 'toggleChannelModel' },
       { key: 'probe', labelKey: 'admin.action.probe', variant: 'ghost', intent: 'probeChannelModel' },
       { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editChannelModel' },
@@ -473,7 +540,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     descriptionKey: 'admin.config.redemption-codes.description',
     kind: 'list',
     port: 'listRedemptionCodes',
-    columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_TIME],
+    columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_EXPIRES_AT, COL_TIME],
     actions: [
       { key: 'batch', labelKey: 'admin.action.newBatch', variant: 'default', intent: 'createRedeemBatch' },
     ],
@@ -482,10 +549,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
       titleKey: 'admin.redeem.detail.title',
       rowIdKey: 'code',
       columns: [
-        COL_CODE,
+        COL_CODE_SUFFIX,
         COL_AMOUNT,
         COL_STATUS,
         { key: 'redeemedBy', labelKey: 'admin.column.redeemedBy' },
+        COL_EXPIRES_AT,
         COL_TIME,
       ],
     },
@@ -521,8 +589,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.workbench-tools.title',
     descriptionKey: 'admin.config.workbench-tools.description',
     kind: 'list',
-    gap: 'B-05',
-    gapLabelKey: 'admin.gap.B-05',
+    // 管理员全量工具目录（含 disabled）经 workbench 能力包 `/api/workbench/admin/tools` 接通。
     port: 'listWorkbenchTools',
     columns: [COL_NAME, COL_KIND, COL_STATUS],
   },
@@ -674,9 +741,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.runtime-policy.title',
     descriptionKey: 'admin.config.runtime-policy.description',
     kind: 'form',
-    // 真实缺口：后端 runtime_policy 不 seed 默认行且当前面板无法写入初始值，保留缺口提示。
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
+    // 后端 SeedDefaults 已写入四组空对象的合法默认行；表单读到即可编辑保存。
     port: 'getPolicySetting',
     policyKey: 'runtime_policy',
     fields: RUNTIME_POLICY_FIELDS,
@@ -784,6 +849,30 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getPolicySetting',
     policyKey: 'response_interception',
     fields: INTERCEPTION_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'billing-auto-refund',
+    group: 'F',
+    route: '/admin/settings/billing-auto-refund',
+    titleKey: 'admin.config.billing-auto-refund.title',
+    descriptionKey: 'admin.config.billing-auto-refund.description',
+    kind: 'form',
+    port: 'getPolicySetting',
+    policyKey: 'auto_refund_enabled',
+    fields: AUTO_REFUND_FIELDS,
+    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'referral-settings',
+    group: 'F',
+    route: '/admin/settings/referral',
+    titleKey: 'admin.config.referral-settings.title',
+    descriptionKey: 'admin.config.referral-settings.description',
+    kind: 'form',
+    // 多键投影（affiliate.enabled / affiliate.mode / affiliate.rate_bps）；scope 由适配器按 id 分派。
+    port: 'getPolicySetting',
+    fields: REFERRAL_SETTINGS_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {

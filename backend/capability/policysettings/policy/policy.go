@@ -195,6 +195,20 @@ func (p *Policy) DefaultInterception() json.RawMessage {
 	return mustMarshal(InterceptionSetting{Enabled: false, Rules: []InterceptionRule{}})
 }
 
+// DefaultRuntimePolicy seeds the four runtime budget groups as empty objects.
+// The validator requires every group to be present, so an unseeded row would
+// leave the administrator form with nothing it could save; the empty groups are
+// a valid starting point that every typed consumer reads through its own
+// fail-closed default until an operator fills a limit in.
+func (p *Policy) DefaultRuntimePolicy() json.RawMessage {
+	return mustMarshal(RuntimePolicy{
+		Resource: map[string]any{},
+		Storage:  map[string]any{},
+		Task:     map[string]any{},
+		Request:  map[string]any{},
+	})
+}
+
 // ValidateFeatureAvailability decodes and checks the switches: every field a
 // boolean, no unknown field, no secret-bearing member.
 func (p *Policy) ValidateFeatureAvailability(raw json.RawMessage) error {

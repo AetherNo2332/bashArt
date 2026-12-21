@@ -23,6 +23,7 @@ import (
 	"bashart/backend/assembly"
 	"bashart/backend/cmd/server/infra"
 	"bashart/backend/foundation/clock"
+	"bashart/backend/foundation/credential"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
@@ -42,6 +43,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Persisted credentials (the admin mail_config SMTP password) are sealed
+	// with this key. Serving without it would either write cleartext or make
+	// every saved credential unreadable, so a missing key stops startup before
+	// the database or listener is touched.
+	if len(cfg.CredentialKey) != credential.KeySize {
+		return fmt.Errorf("%w: BASHART_CREDENTIAL_KEY is required (64 hex characters)", infra.ErrInvalidConfig)
+	}
 	if err := requireStableKeys(os.Getenv); err != nil {
 		return err
 	}
@@ -51,12 +59,6 @@ func run() error {
 	location, err := clock.Zone(cfg.Timezone, infra.DefaultTimezone)
 	if err != nil {
 		return fmt.Errorf("timezone wiring: %w", err)
-	}
-	// Mail is built before anything else: an invalid SMTP block must stop the
-	// process instead of surfacing as a 503 on the first verification code.
-	mailSender, err := newMailSender(cfg.SMTP)
-	if err != nil {
-		return fmt.Errorf("smtp wiring: %w", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -132,11 +134,23 @@ func run() error {
 		log.Printf("server: WARNING %s", providerWarning)
 	}
 
-	// Capability/mail's Sender port is the *infra.SMTPMailer; a disabled SMTP
-	// block leaves the interface nil so mail fails closed without a log row.
-	mailDeps := assembly.MailDeps{}
-	if mailSender != nil {
-		mailDeps.Sender = mailSender
+	// Runtime delivery is driven by the persisted mail_config row: the mail
+	// capability reads it and calls this factory on every attempt, so an admin
+	// save takes effect without a restart and a disabled/absent row fails closed.
+	// The optional BASHART_SMTP_* block is only a bootstrap default for the first
+	// startup, when no row exists yet.
+	mailDeps := assembly.MailDeps{
+		SenderFactory: infra.NewSMTPSender,
+		ConfigKey:     cfg.CredentialKey,
+	}
+	if cfg.SMTP != (infra.SMTPConfig{}) {
+		mailDeps.Bootstrap = &assembly.MailBootstrapConfig{
+			Host:     cfg.SMTP.Host,
+			Port:     cfg.SMTP.Port,
+			Username: cfg.SMTP.Username,
+			Password: cfg.SMTP.Password,
+			From:     cfg.SMTP.From,
+		}
 	}
 	platformDeps := assembly.PlatformDeps{
 		Workbench: assembly.WorkbenchDeps{
@@ -386,15 +400,6 @@ func agentWorkerAuthenticator(lookup func(string) string) func(context.Context, 
 		}
 		return workerID, nil
 	}
-}
-
-// newMailSender turns the SMTP configuration into the process mail transport
-// (capability/mail's Sender port). An unconfigured block yields (nil, nil):
-// mail then keeps its fail-closed 503 path and writes no delivery-log row. A
-// configured block yields the concrete mailer; package main never names the
-// capability interface.
-func newMailSender(cfg infra.SMTPConfig) (*infra.SMTPMailer, error) {
-	return infra.NewSMTPMailer(cfg)
 }
 
 // applyMigrations is the boot-time schema step: every pending embedded

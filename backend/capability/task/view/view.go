@@ -197,6 +197,11 @@ func actionsFor(snapshot api.TaskSnapshot) []api.Action {
 		} else if snapshot.Billing.Status == "refunded" {
 			actions = append(actions, api.Action{Name: "retry", Enabled: false,
 				Reason: "refunded work requires a new authorized submission"})
+		} else if snapshot.Billing.Status != "reserved" && snapshot.Billing.Status != "running" {
+			// Only an in-flight hold can back a retry; a settled or uncertain
+			// order cannot be settled again and must not advertise a retry.
+			actions = append(actions, api.Action{Name: "retry", Enabled: false,
+				Reason: "billing order is not an in-flight retry base"})
 		} else {
 			actions = append(actions, api.Action{Name: "retry", Enabled: true})
 		}

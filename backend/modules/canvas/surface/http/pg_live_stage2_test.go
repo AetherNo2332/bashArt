@@ -64,6 +64,7 @@ func TestPG_Live_Stage2SubscribeSubmitWriteback(t *testing.T) {
 	module, err := canvas.New(api.Deps{
 		Store:        store,
 		Directory:    store,
+		References:   store,
 		Authorizer:   contracttest.AllowAll{},
 		ChangeSink:   sink,
 		ChangeSource: contracttest.NeverWake{},

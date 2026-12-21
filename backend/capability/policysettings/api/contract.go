@@ -110,9 +110,10 @@ const (
 	// the consumer fails closed when the row is absent or malformed.
 	KeyTaskMaxConcurrency = "task.max_concurrency"
 	// KeyRuntimePolicy is the composite runtime budget policy (resource /
-	// storage / task / request groups). It is a built-in catalogue key: no
-	// typed consumer exists yet, so the row is registered with a structural
-	// validator and no seed default.
+	// storage / task / request groups). It is a built-in catalogue key: the
+	// row is seeded with the four empty groups so the admin form always reads
+	// and saves a structurally valid value; consumers still fall back to their
+	// own defaults for absent or corrupt rows.
 	KeyRuntimePolicy = "runtime_policy"
 	// KeyFeatureAvailability is the composite set of user-facing surface
 	// switches. The public read axis projects only its availability booleans.
@@ -140,7 +141,8 @@ const (
 	KeyLinuxDOEnabled = "linuxdo_enabled"
 	// KeyLinuxDOConfig holds the Linux.do connection and field-mapping config as one
 	// JSON row. The client secret is stored here but never returned by the public
-	// snapshot; the admin read projects it only as "configured" (HasClientSecret).
+	// snapshot or the admin HTTP read: the admin read projects only
+	// "has_client_secret", and a save that omits the secret keeps the stored one.
 	KeyLinuxDOConfig = "linuxdo_oauth"
 	// KeySiteAppearance holds the whole branded appearance package as one JSON
 	// object (brand identity, login media, SEO, footer and ICP). The public read
@@ -186,13 +188,23 @@ type LinuxDOConfig struct {
 	AvatarField      string
 }
 
+// LinuxDOConnection is the runtime view of the Linux.do connection: the same
+// fields as LinuxDOConfig plus the stored client secret, which the identity
+// capability needs to authenticate at the token endpoint. The secret is
+// json:"-" so generic JSON encoding drops it. This value is only handed to the
+// composition root for runtime wiring; the administrator read axis never
+// returns it and uses LinuxDOConfig (has_client_secret) instead.
+type LinuxDOConnection struct {
+	LinuxDOConfig
+	ClientSecret string `json:"-"`
+}
+
 // PublicAppearance is the public-safe projection of the site_appearance value.
 // It carries only fields an anonymous visitor may read: brand identity, login
 // media references, SEO, footer and ICP. Administrative-only secrets and
 // internal toggles are never projected onto this DTO.
 type PublicAppearance struct {
 	BrandName        string `json:"brand_name,omitempty"`
-	BrandSlug        string `json:"brand_slug,omitempty"`
 	LoginTitle       string `json:"login_title,omitempty"`
 	LoginDescription string `json:"login_description,omitempty"`
 	LogoLight        string `json:"logo_light,omitempty"`

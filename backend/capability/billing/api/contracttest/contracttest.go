@@ -23,6 +23,7 @@ import (
 
 	"bashart/backend/capability/billing/api"
 	auditmodel "bashart/backend/foundation/audit"
+	idgen "bashart/backend/foundation/id"
 	"bashart/backend/foundation/tx"
 )
 
@@ -105,11 +106,30 @@ type accountRow struct {
 type codeRow struct {
 	id        string
 	batchID   string
+	hash      string
+	suffix    string
 	amount    int64
 	redeemed  string
 	at        time.Time
 	disabled  bool
 	createdAt time.Time
+}
+
+const memoryCodeSuffixLen = 6
+
+// memoryCodeHash/memoryCodeSuffix mirror the store's hashing and display-tail
+// rule. The in-memory port is keyed by the hash, never by the plaintext code,
+// so the contract itself cannot rely on plaintext storage.
+func memoryCodeHash(code string) string {
+	return idgen.HashHex("billing.redeem_code", strings.ToLower(strings.TrimSpace(code)))
+}
+
+func memoryCodeSuffix(code string) string {
+	normalized := strings.ToLower(strings.TrimSpace(code))
+	if len(normalized) <= memoryCodeSuffixLen {
+		return normalized
+	}
+	return normalized[len(normalized)-memoryCodeSuffixLen:]
 }
 
 type backoffRow struct {
@@ -539,23 +559,30 @@ func (m *memory) PublishBatchThen(_ context.Context, batch api.RedeemBatch, then
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, code := range batch.Codes {
-		if _, exists := m.codes[code]; exists {
+		hash := memoryCodeHash(code)
+		if _, exists := m.codes[hash]; exists {
 			return api.ErrInvalidRequest
 		}
-		m.codes[code] = codeRow{
-			id:        batch.ID + "-" + code,
+		m.codes[hash] = codeRow{
+			id:        batch.ID + "-" + hash[:16],
 			batchID:   batch.ID,
+			hash:      hash,
+			suffix:    memoryCodeSuffix(code),
 			amount:    batch.Microcredits.Int64(),
 			createdAt: batch.CreatedAt,
 		}
 	}
-	m.batches[batch.ID] = batch
+	// Mirror the store: only the creation response carries the one-time
+	// plaintext list; the retained batch row never exposes Codes again.
+	stored := batch
+	stored.Codes = nil
+	m.batches[batch.ID] = stored
 	if then != nil {
 		if err := then(memTx{}); err != nil {
 			// Undo this batch's codes and the batch row: a failed audit must not
 			// leave a published batch behind.
 			for _, code := range batch.Codes {
-				delete(m.codes, code)
+				delete(m.codes, memoryCodeHash(code))
 			}
 			delete(m.batches, batch.ID)
 			return err
@@ -564,20 +591,25 @@ func (m *memory) PublishBatchThen(_ context.Context, batch api.RedeemBatch, then
 	return nil
 }
 
-func (m *memory) ClaimCode(_ context.Context, code, userID string, at time.Time) (big.Int, error) {
+func (m *memory) ClaimCode(_ context.Context, code, userID string, at time.Time) (api.RedeemClaim, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	row, ok := m.codes[code]
+	hash := memoryCodeHash(code)
+	row, ok := m.codes[hash]
 	if !ok {
-		return big.Int{}, api.ErrNotFound
+		return api.RedeemClaim{}, api.ErrNotFound
 	}
-	if row.redeemed != "" {
-		return big.Int{}, api.ErrInvalidRequest
+	if row.redeemed != "" || row.disabled {
+		return api.RedeemClaim{}, api.ErrInvalidRequest
+	}
+	batch := m.batches[row.batchID]
+	if !batch.ExpiresAt.IsZero() && !batch.ExpiresAt.After(at) {
+		return api.RedeemClaim{}, api.ErrRedeemCodeExpired
 	}
 	row.redeemed = userID
 	row.at = at
-	m.codes[code] = row
-	return bigOf(row.amount), nil
+	m.codes[hash] = row
+	return api.RedeemClaim{AmountMicrocredits: bigOf(row.amount), CodeHash: row.hash, CodeSuffix: row.suffix}, nil
 }
 
 // ListRedeemBatches mirrors the store's batch list: derived status from the
@@ -628,7 +660,7 @@ func (m *memory) ListRedeemCodes(_ context.Context, batchID, status string, limi
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]api.RedeemCode, 0)
-	for code, row := range m.codes {
+	for _, row := range m.codes {
 		if row.batchID != batchID {
 			continue
 		}
@@ -642,11 +674,12 @@ func (m *memory) ListRedeemCodes(_ context.Context, batchID, status string, limi
 		item := api.RedeemCode{
 			ID:                 row.id,
 			BatchID:            row.batchID,
-			Code:               code,
+			CodeSuffix:         row.suffix,
 			AmountMicrocredits: bigOf(row.amount),
 			Status:             derived,
 			RedeemedBy:         row.redeemed,
 			CreatedAt:          row.createdAt,
+			ExpiresAt:          m.batches[row.batchID].ExpiresAt,
 		}
 		if row.redeemed != "" {
 			item.RedeemedAt = row.at
@@ -674,16 +707,17 @@ func (m *memory) ListRedeemCodes(_ context.Context, batchID, status string, limi
 func (m *memory) GetRedeemCode(_ context.Context, codeID string) (api.RedeemCode, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for code, row := range m.codes {
+	for _, row := range m.codes {
 		if row.id == codeID {
 			derived := api.RedeemCodeUnredeemed
 			if row.redeemed != "" {
 				derived = api.RedeemCodeRedeemed
 			}
 			item := api.RedeemCode{
-				ID: row.id, BatchID: row.batchID, Code: code,
+				ID: row.id, BatchID: row.batchID, CodeSuffix: row.suffix,
 				AmountMicrocredits: bigOf(row.amount), Status: derived,
 				Disabled: row.disabled, RedeemedBy: row.redeemed, CreatedAt: row.createdAt,
+				ExpiresAt: m.batches[row.batchID].ExpiresAt,
 			}
 			if row.redeemed != "" {
 				item.RedeemedAt = row.at
@@ -735,7 +769,7 @@ func (m *memory) DisableBatchThen(_ context.Context, batchID, actor, _ string, a
 func (m *memory) DisableCodeThen(_ context.Context, codeID, actor, _ string, at time.Time, then func(tx.Tx) error) (api.RedeemCode, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for code, row := range m.codes {
+	for hash, row := range m.codes {
 		if row.id != codeID {
 			continue
 		}
@@ -743,19 +777,20 @@ func (m *memory) DisableCodeThen(_ context.Context, codeID, actor, _ string, at 
 			return api.RedeemCode{}, api.ErrIllegalTransition
 		}
 		row.disabled = true
-		m.codes[code] = row
+		m.codes[hash] = row
 		if then != nil {
 			if err := then(memTx{}); err != nil {
 				row.disabled = false
-				m.codes[code] = row
+				m.codes[hash] = row
 				return api.RedeemCode{}, err
 			}
 		}
 		derived := api.RedeemCodeUnredeemed
 		return api.RedeemCode{
-			ID: row.id, BatchID: row.batchID, Code: code,
+			ID: row.id, BatchID: row.batchID, CodeSuffix: row.suffix,
 			AmountMicrocredits: bigOf(row.amount), Status: derived,
 			Disabled: true, DisabledBy: actor, DisabledAt: at, CreatedAt: row.createdAt,
+			ExpiresAt: m.batches[row.batchID].ExpiresAt,
 		}, nil
 	}
 	return api.RedeemCode{}, api.ErrNotFound
@@ -1437,12 +1472,15 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 
 	t.Run("redeem_is_a_single_use_code", func(t *testing.T) {
 		b := setup(t)
-		batch, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(250), 2, "launch")
+		batch, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(250), 2, "launch", time.Time{})
 		if err != nil {
 			t.Fatalf("batch: %v", err)
 		}
 		if len(batch.Codes) != 2 || len(batch.Codes[0]) != 32 {
 			t.Fatalf("batch codes = %+v", batch.Codes)
+		}
+		if !batch.ExpiresAt.IsZero() {
+			t.Fatalf("batch without expires_at = %v, want zero", batch.ExpiresAt)
 		}
 		account, err := b.wallet.Redeem(ctx, "u1", batch.Codes[0], "127.0.0.1")
 		if err != nil {
@@ -1453,6 +1491,71 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		}
 		if _, err := b.wallet.Redeem(ctx, "u2", batch.Codes[0], "127.0.0.1"); err == nil {
 			t.Fatal("the same code was redeemed twice")
+		}
+	})
+	t.Run("redeem_expiry_and_masked_detail", func(t *testing.T) {
+		b := setup(t)
+		now := b.fake.now
+		expiresAt := now.Add(time.Hour)
+		if _, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(250), 1, "expired", now); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("create with expires_at == now: want ErrInvalidRequest, got %v", err)
+		}
+		if _, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(250), 1, "expired", now.Add(-time.Minute)); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("create with past expires_at: want ErrInvalidRequest, got %v", err)
+		}
+		batch, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(250), 2, "timed", expiresAt)
+		if err != nil {
+			t.Fatalf("timed batch: %v", err)
+		}
+		if !batch.ExpiresAt.Equal(expiresAt) {
+			t.Fatalf("batch ExpiresAt = %v, want %v", batch.ExpiresAt, expiresAt)
+		}
+		codes, err := b.admin.ListRedeemCodes(ctx, batch.ID, api.RedeemCodeQuery{})
+		if err != nil || len(codes.Codes) != 2 {
+			t.Fatalf("batch codes = %+v err %v", codes, err)
+		}
+		expectedSuffixes := map[string]bool{}
+		for _, plain := range batch.Codes {
+			expectedSuffixes[plain[len(plain)-6:]] = true
+		}
+		for _, item := range codes.Codes {
+			if len(item.CodeSuffix) != 6 || !expectedSuffixes[item.CodeSuffix] {
+				t.Fatalf("code suffix = %q, want the 6-character tail of a generated code", item.CodeSuffix)
+			}
+			if !item.ExpiresAt.Equal(expiresAt) {
+				t.Fatalf("code ExpiresAt = %v, want %v", item.ExpiresAt, expiresAt)
+			}
+			if item.CodeSuffix == batch.Codes[0] || item.CodeSuffix == batch.Codes[1] {
+				t.Fatalf("admin detail echoed a full code: %q", item.CodeSuffix)
+			}
+		}
+
+		// Move the injected clock past the expiry: the claim must be refused with
+		// the classified expiry error and must not move the balance.
+		b.fake.now = expiresAt.Add(time.Second)
+		if _, err := b.wallet.Redeem(ctx, "u1", batch.Codes[0], "127.0.0.1"); !errors.Is(err, api.ErrRedeemCodeExpired) {
+			t.Fatalf("expired redeem = %v, want ErrRedeemCodeExpired", err)
+		}
+		account, err := b.wallet.Account(ctx, "u1")
+		if err != nil || account.AvailableMicrocredits.Sign() != 0 {
+			t.Fatalf("expired claim moved the balance: %+v err %v", account, err)
+		}
+
+		// A batch created without an expiry stays claimable even after the clock
+		// passes whatever instant the timed batch used.
+		forever, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(80), 1, "forever", time.Time{})
+		if err != nil {
+			t.Fatalf("no-expiry batch: %v", err)
+		}
+		if !forever.ExpiresAt.IsZero() {
+			t.Fatalf("no-expiry batch ExpiresAt = %v, want zero", forever.ExpiresAt)
+		}
+		if _, err := b.wallet.Redeem(ctx, "u1", forever.Codes[0], "127.0.0.1"); err != nil {
+			t.Fatalf("no-expiry redeem: %v", err)
+		}
+		account, err = b.wallet.Account(ctx, "u1")
+		if err != nil || account.AvailableMicrocredits.Int64() != 80 {
+			t.Fatalf("account after no-expiry redeem = %+v err %v", account, err)
 		}
 	})
 	t.Run("ledger_page_is_bounded", func(t *testing.T) {
@@ -1485,7 +1588,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 			t.Fatalf("oversized page: want ErrInvalidRequest, got %v", err)
 		}
 
-		batch, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(250), 2, "launch")
+		batch, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(250), 2, "launch", time.Time{})
 		if err != nil {
 			t.Fatalf("batch: %v", err)
 		}
@@ -1554,6 +1657,41 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 			if got != methods {
 				t.Fatalf("%s has %d methods, want %d", name, got, methods)
 			}
+		}
+
+		// Redeem-code storage contract: the admin DTO carries the display
+		// suffix + expiry and never a plaintext code; the create call accepts
+		// the optional expiry; ClaimCode returns the hash/suffix claim.
+		codeType := reflect.TypeOf(api.RedeemCode{})
+		if _, ok := codeType.FieldByName("Code"); ok {
+			t.Fatal("api.RedeemCode still exposes a plaintext Code field")
+		}
+		for _, field := range []string{"CodeSuffix", "ExpiresAt"} {
+			if _, ok := codeType.FieldByName(field); !ok {
+				t.Fatalf("api.RedeemCode is missing %s", field)
+			}
+		}
+		if _, ok := reflect.TypeOf(api.RedeemBatch{}).FieldByName("ExpiresAt"); !ok {
+			t.Fatal("api.RedeemBatch is missing ExpiresAt")
+		}
+		create, ok := reflect.TypeOf((*api.Wallet)(nil)).Elem().MethodByName("CreateRedeemBatch")
+		if !ok {
+			t.Fatal("api.Wallet is missing CreateRedeemBatch")
+		}
+		// receiver + actorUserID + amount + count + note + expiresAt
+		if create.Type.NumIn() != 6 || create.Type.In(1) != reflect.TypeOf("") ||
+			create.Type.In(5) != reflect.TypeOf(time.Time{}) {
+			t.Fatalf("api.Wallet.CreateRedeemBatch signature = %v, want a trailing time.Time expiresAt", create.Type)
+		}
+		claim, ok := reflect.TypeOf((*api.Shop)(nil)).Elem().MethodByName("ClaimCode")
+		if !ok {
+			t.Fatal("api.Shop is missing ClaimCode")
+		}
+		if claim.Type.NumOut() != 2 || claim.Type.Out(0) != reflect.TypeOf(api.RedeemClaim{}) {
+			t.Fatalf("api.Shop.ClaimCode returns %v, want (api.RedeemClaim, error)", claim.Type)
+		}
+		if _, ok := reflect.TypeOf(api.RedeemClaim{}).FieldByName("CodeHash"); !ok {
+			t.Fatal("api.RedeemClaim is missing CodeHash")
 		}
 	})
 }

@@ -8,13 +8,19 @@ import type {
   AgentQueueDTO,
   AgentRunDTO,
   AgentScopeRefDTO,
+  AgentSessionContextDTO,
   AgentSessionDTO,
+  AgentSessionMessageDTO,
+  AgentSessionMessageToolCallDTO,
+  AgentSessionTraceDTO,
 } from '@/capabilities/agent'
 import {
   createUnavailableAgentPorts,
   isTerminalRunStatus,
+  mapToolResultStatus,
   normalizeRunStatus,
   type AgentApprovalSnapshot,
+  type AgentContextUsage,
   type AgentEvent,
   type AgentMessage,
   type AgentPorts,
@@ -30,11 +36,14 @@ import {
   type AgentSessionDeleteResult,
   type AgentSessionSnapshot,
   type AgentSessionSummary,
+  type AgentTraceRow,
+  type AgentTraceStats,
   type AgentTransport,
   type ApprovalDecision,
   type ModelOption,
   type QueueEntryStatus,
   type SendMode,
+  type ToolCallEntry,
 } from '@/features/agent'
 
 /**
@@ -42,6 +51,7 @@ import {
  *
  * 已接通真实后端轴：
  * - 会话列表 / 打开快照 / 重命名 / 归档 / 删除；待审批快照回读；
+ * - 会话消息正文（用户消息 + 由公开 run 事件重建的助手回合）、上下文用量与运行级轨迹；
  * - 发送（同一次提交复用幂等键，成功后轮换；透传 model_id）；
  * - run 级 SSE 订阅：snapshot / text_delta / tool_call / tool_result / status /
  *   terminal 映射为域事件，afterSeq 透传 `?after=`，abort 由 AbortSignal 传递；
@@ -51,9 +61,9 @@ import {
  *
  * 诚实保留缺口（不伪造数据）：
  * - 技能目录 `listSkills`：后端无对应端点，沿用 fallback 的空实现；
- * - 会话消息正文历史：`history` 只返回 runs，openSession 不凭 run 猜用户正文；
- *   只有 run 的真实 SSE 事件会重建助手输出；
- * - 上下文 / 轨迹实测：后端无读端点，快照保持空态。
+ * - 服务端能力声明（capabilities）：浏览器当前没有 profile/capabilities 读端点；
+ * - 进行中 run 的部分助手正文不进入初始快照：面板挂载后会从 seq 0 重放该 run 的
+ *   SSE 事件按原实时路径重建，避免同一段文字被追加两次。
  */
 
 export interface AgentCapabilityPortsOptions {
@@ -156,6 +166,173 @@ function toRunSummary(run: AgentRunDTO): AgentRunSummary {
     ...(run.created_at ? { createdAt: toTimestamp(run.created_at) } : {}),
     ...(run.completed_at ? { completedAt: toTimestamp(run.completed_at) } : {}),
   }
+}
+
+const MESSAGE_PAGE_LIMIT = 200
+/** Upper bound for following transcript pages when opening one session (200 * 50 rows). */
+const MAX_MESSAGE_PAGES = 50
+
+function emptyTrace(): { stats: AgentTraceStats; rows: AgentTraceRow[] } {
+  return { stats: { requests: 0, totalUsed: 0, cacheHitRatio: null }, rows: [] }
+}
+
+/**
+ * Persisted context projection -> domain usage.
+ * Unmeasured rows keep the honest empty shape; the server never sends a
+ * "measured" zero unless a real reading exists.
+ */
+function toContextUsage(dto: AgentSessionContextDTO): AgentContextUsage {
+  if (!dto.measured) return { ...EMPTY_CONTEXT, breakdown: [] }
+  return {
+    measured: true,
+    used: dto.used,
+    budget: dto.budget,
+    remaining: dto.remaining,
+    cacheHitRatio: dto.cache_hit_ratio,
+    breakdown: [],
+    ...(dto.source !== undefined ? { source: dto.source } : {}),
+  }
+}
+
+function mapToolCalls(dtos: readonly AgentSessionMessageToolCallDTO[] | undefined): ToolCallEntry[] {
+  if (!dtos || dtos.length === 0) return []
+  return dtos.map((call) => {
+    const toolName = call.name || 'tool'
+    const hasResult = call.result_status !== undefined
+    const status = hasResult ? mapToolResultStatus(call.result_status) : 'running'
+    const callText = (call.call_text ?? '').trim()
+    const resultText = (call.result_text ?? '').trim()
+    const callSummary = callText !== '' ? callText : toolName
+    const summary = hasResult && callSummary === toolName ? resultText || toolName : callSummary
+    return {
+      id: call.id,
+      toolName,
+      status,
+      summary,
+      ...(status === 'failed' || status === 'rejected' ? { error: resultText || toolName } : {}),
+    } satisfies ToolCallEntry
+  })
+}
+
+/**
+ * Stored message DTO -> domain messages. Assistant rows follow the same shape
+ * as the live run-event reducer: one `run:<runId>` turn, and a separate error
+ * card `run:<runId>:error` when the run recorded an error.
+ */
+function toAgentMessages(dto: AgentSessionMessageDTO): AgentMessage[] {
+  const createdAt = toTimestamp(dto.created_at)
+  if (dto.kind === 'user') {
+    return [
+      {
+        id: dto.id,
+        kind: 'user',
+        author: 'user',
+        text: dto.text,
+        reasoning: [],
+        toolCalls: [],
+        attachments: [],
+        createdAt,
+      },
+    ]
+  }
+  const out: AgentMessage[] = []
+  const toolCalls = mapToolCalls(dto.tool_calls)
+  const runStatus = dto.run_status !== undefined ? toRunStatus(dto.run_status) : undefined
+  if (dto.text.trim() !== '' || toolCalls.length > 0) {
+    out.push({
+      id: dto.id || `run:${dto.run_id ?? ''}`,
+      kind: 'assistant',
+      author: 'agent',
+      text: dto.text,
+      reasoning: [],
+      toolCalls,
+      attachments: [],
+      createdAt,
+      streaming: false,
+      ...(runStatus !== undefined ? { status: runStatus } : {}),
+    })
+  }
+  if (dto.error) {
+    const messageText = dto.error.message.trim() || dto.error.code
+    if (messageText !== '') {
+      const runId = dto.run_id ?? ''
+      out.push({
+        id: `${dto.id || `run:${runId}`}:error`,
+        kind: 'error',
+        author: 'system',
+        text: messageText,
+        reasoning: [],
+        toolCalls: [],
+        attachments: [],
+        createdAt,
+        ...(runStatus !== undefined ? { status: runStatus } : {}),
+        error: {
+          ...(runId !== '' ? { runId } : {}),
+          message: messageText,
+          diagnostic: dto.error.code,
+          severity: 'error',
+        },
+      })
+    }
+  }
+  return out
+}
+
+function toSessionTrace(dto: AgentSessionTraceDTO): { stats: AgentTraceStats; rows: AgentTraceRow[] } {
+  const rows: AgentTraceRow[] = dto.rows.map((row) => ({
+    id: row.id,
+    modelId: row.model_id,
+    used: row.used,
+    ...(row.cached_tokens !== undefined ? { cached: row.cached_tokens } : {}),
+    at: toTimestamp(row.at),
+    phase: row.phase,
+    cacheHitRatio: row.cache_hit_ratio,
+    inputTokens: row.input_tokens,
+    runId: row.run_id,
+  }))
+  const stats: AgentTraceStats = {
+    requests: dto.stats.requests,
+    totalUsed: dto.stats.total_used,
+    cacheHitRatio: dto.stats.cache_hit_ratio,
+    ...(dto.stats.recent_input_tokens !== undefined
+      ? { recentInputTokens: dto.stats.recent_input_tokens }
+      : {}),
+    ...(dto.stats.recent_cache_hit_ratio !== undefined
+      ? { recentCacheHitRatio: dto.stats.recent_cache_hit_ratio }
+      : {}),
+  }
+  return { stats, rows }
+}
+
+/**
+ * Load the full stored transcript page by page. Partial assistant turns of
+ * non-terminal runs are deliberately left out: after mount the existing live
+ * path replays that run's SSE events from seq 0 and rebuilds the same turn.
+ */
+async function loadSessionMessages(
+  management: AgentManagementPort,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<AgentMessage[]> {
+  const messages: AgentMessage[] = []
+  let cursor: string | undefined
+  for (let pageIndex = 0; pageIndex < MAX_MESSAGE_PAGES; pageIndex += 1) {
+    const page = await management.sessionMessages(
+      sessionId,
+      { limit: MESSAGE_PAGE_LIMIT, ...(cursor !== undefined ? { cursor } : {}) },
+      signal,
+    )
+    for (const dto of page.messages) {
+      if (dto.kind === 'assistant') {
+        const status = dto.run_status !== undefined ? toRunStatus(dto.run_status) : 'running'
+        if (!isTerminalRunStatus(status)) continue
+      }
+      messages.push(...toAgentMessages(dto))
+    }
+    if (!page.next_cursor || page.next_cursor === cursor) break
+    cursor = page.next_cursor
+  }
+  return messages
 }
 
 function pendingApproval(approvals: readonly AgentApprovalViewDTO[]): AgentApprovalSnapshot | null {
@@ -402,9 +579,38 @@ export function createAgentCapabilityPorts(
       if (signal?.aborted) throw error
       // 审批 / 历史读轴不可用时保持空快照，不伪造“待审批”或会话内容。
     }
-    // 只有仍在进行中的 run 才需要面板挂载后继续订阅 SSE；终态 run 的正文没有读端点，
-    // 不在打开会话时伪造成消息历史。
-    return emptySnapshot(session.id, approval, run && !isTerminalRunStatus(run.status) ? run : undefined)
+
+    // 三个只读投影各自独立降级：任一读轴失败不拖空其他真实数据。
+    let messages: AgentMessage[] = []
+    try {
+      messages = await loadSessionMessages(management, session.id, signal)
+    } catch (error) {
+      if (signal?.aborted) throw error
+    }
+    let context: AgentContextUsage = { ...EMPTY_CONTEXT, breakdown: [] }
+    try {
+      context = toContextUsage(await management.getSessionContext(session.id, signal))
+    } catch (error) {
+      if (signal?.aborted) throw error
+    }
+    let trace = emptyTrace()
+    try {
+      trace = toSessionTrace(await management.getSessionTrace(session.id, signal))
+    } catch (error) {
+      if (signal?.aborted) throw error
+    }
+
+    // 只有仍在进行中的 run 才需要面板挂载后继续订阅 SSE；终态 run 不自动订阅。
+    return {
+      sessionId: session.id,
+      messages,
+      approval,
+      context,
+      // 浏览器当前没有 profile/capabilities 读端点：不冒充已声明的服务端能力。
+      capabilities: { available: false, permissionModes: [], skills: [], writeTools: [] },
+      trace,
+      ...(run && !isTerminalRunStatus(run.status) ? { run } : {}),
+    }
   }
 
   const sendMessage: AgentTransport['sendMessage'] = async (

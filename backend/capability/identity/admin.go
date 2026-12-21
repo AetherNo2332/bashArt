@@ -20,6 +20,13 @@ const (
 const (
 	roleMember     = "member"
 	statusDisabled = "disabled"
+	// anonymousActor is the actor id recorded on an authentication failure that
+	// names no existing account. The audit ledger requires a non-empty actor, so
+	// an empty actor would make the failed attempt invisible in the login log.
+	anonymousActor = "anonymous"
+	// maxFingerprintBytes bounds the caller-controlled User-Agent recorded in
+	// audit metadata.
+	maxFingerprintBytes = 512
 )
 
 // List projects the administrator directory onto a paged summary result.
@@ -62,8 +69,8 @@ func (m *Module) Create(ctx context.Context, actorID string, req api.AdminUserCr
 	if role == "" {
 		role = roleMember
 	}
-	if role != roleAdmin && role != roleMember {
-		return api.AdminUserDetail{}, fmt.Errorf("%w: role must be %q or %q", api.ErrInvalid, roleAdmin, roleMember)
+	if !validAdminRole(role) {
+		return api.AdminUserDetail{}, fmt.Errorf("%w: role must be %q, %q or %q", api.ErrInvalid, roleAdmin, roleMember, roleUser)
 	}
 	hash, err := m.passwords.Hash(req.Password)
 	if err != nil {
@@ -113,28 +120,34 @@ func (m *Module) Update(ctx context.Context, actorID string, userID string, req 
 	if current.ID == actorID {
 		return fmt.Errorf("%w: an administrator cannot mutate their own account here", api.ErrDenied)
 	}
-	role := strings.TrimSpace(req.Role)
-	if role != "" && role != roleAdmin && role != roleMember {
-		return fmt.Errorf("%w: role must be %q or %q", api.ErrInvalid, roleAdmin, roleMember)
+	if req.Role != nil {
+		role := strings.TrimSpace(*req.Role)
+		if !validAdminRole(role) {
+			return fmt.Errorf("%w: role must be %q, %q or %q", api.ErrInvalid, roleAdmin, roleMember, roleUser)
+		}
 	}
-	status := strings.TrimSpace(req.Status)
-	if status != "" && status != statusActive && status != statusDisabled {
-		return fmt.Errorf("%w: status must be %q or %q", api.ErrInvalid, statusActive, statusDisabled)
+	if req.Status != nil {
+		status := strings.TrimSpace(*req.Status)
+		if status != statusActive && status != statusDisabled {
+			return fmt.Errorf("%w: status must be %q or %q", api.ErrInvalid, statusActive, statusDisabled)
+		}
 	}
 	updated := current
-	if displayName := strings.TrimSpace(req.DisplayName); displayName != "" {
-		updated.DisplayName = displayName
+	if req.DisplayName != nil {
+		updated.DisplayName = strings.TrimSpace(*req.DisplayName)
 	}
-	if role != "" {
-		updated.Role = role
+	if req.Role != nil {
+		updated.Role = strings.TrimSpace(*req.Role)
 	}
-	if status != "" {
-		updated.Status = status
+	if req.Status != nil {
+		updated.Status = strings.TrimSpace(*req.Status)
 	}
-	if group := strings.TrimSpace(req.UserGroup); group != "" {
-		updated.UserGroup = group
+	if req.UserGroup != nil {
+		updated.UserGroup = strings.TrimSpace(*req.UserGroup)
 	}
-	updated.IsPromoter = req.IsPromoter
+	if req.IsPromoter != nil {
+		updated.IsPromoter = *req.IsPromoter
+	}
 	updated.UpdatedAt = m.deps.Now().UTC()
 	if _, err := m.deps.Registrar.Update(ctx, updated, current, false); err != nil {
 		return classify(api.ErrUnavailable, err)
@@ -227,9 +240,10 @@ func (m *Module) recordAdmin(ctx context.Context, actorID, action, targetID, sum
 }
 
 // recordEvent appends one identity event (login / logout / registration) to the
-// audit ledger. Identity events are observability: a recording failure must not
+// audit ledger together with the request fingerprint (IP, User-Agent, session
+// reference). Identity events are observability: a recording failure must not
 // fail the authentication flow, so the append error is absorbed here.
-func (m *Module) recordEvent(ctx context.Context, actorID, action, targetType, targetID, summary string, metadata map[string]string) {
+func (m *Module) recordEvent(ctx context.Context, actorID, action, targetType, targetID, summary string, metadata map[string]string, fingerprint api.RequestFingerprint) {
 	entryID, err := m.deps.NewID()
 	if err != nil {
 		return
@@ -241,9 +255,51 @@ func (m *Module) recordEvent(ctx context.Context, actorID, action, targetType, t
 		TargetType:  targetType,
 		TargetID:    targetID,
 		Summary:     summary,
-		Metadata:    metadata,
+		Metadata:    eventMetadata(metadata, fingerprint),
 		CreatedAt:   m.deps.Now().UTC(),
 	})
+}
+
+// validAdminRole accepts the role vocabulary the identity store can hold: the
+// two administrator directory values and the plain self-registered user role.
+func validAdminRole(role string) bool {
+	return role == roleAdmin || role == roleMember || role == roleUser
+}
+
+// eventMetadata merges the event's own metadata with the non-empty request
+// fingerprint fields the audit read axis filters on (ip / user_agent /
+// session_ref).
+func eventMetadata(base map[string]string, fingerprint api.RequestFingerprint) map[string]string {
+	metadata := make(map[string]string, len(base)+3)
+	for key, value := range base {
+		metadata[key] = value
+	}
+	if ip := strings.TrimSpace(fingerprint.IP); ip != "" {
+		metadata["ip"] = ip
+	}
+	if userAgent := boundedFingerprint(fingerprint.UserAgent); userAgent != "" {
+		metadata["user_agent"] = userAgent
+	}
+	if ref := strings.TrimSpace(fingerprint.SessionRef); ref != "" {
+		metadata["session_ref"] = ref
+	}
+	return metadata
+}
+
+// boundedFingerprint trims and bounds caller-controlled request text. The
+// cut is on a valid UTF-8 boundary so the metadata JSON stays clean.
+func boundedFingerprint(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) <= maxFingerprintBytes {
+		return value
+	}
+	return strings.ToValidUTF8(value[:maxFingerprintBytes], "")
+}
+
+// withSessionRef attaches the session an event produced or ended.
+func withSessionRef(fingerprint api.RequestFingerprint, sessionID string) api.RequestFingerprint {
+	fingerprint.SessionRef = strings.TrimSpace(sessionID)
+	return fingerprint
 }
 
 func adminDetail(user api.User, identities []api.Identity) api.AdminUserDetail {

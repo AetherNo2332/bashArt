@@ -19,6 +19,9 @@
  *   GET    /agent/sessions                         (Sessions.List, scope-filtered keyset page)
  *   GET    /agent/sessions/{sid}                   (Sessions.Get)
  *   GET    /agent/sessions/{sid}/history           (Sessions.History, keyset page of runs)
+ *   GET    /agent/sessions/{sid}/messages          (session transcript, keyset page of messages)
+ *   GET    /agent/sessions/{sid}/context           (context usage projection)
+ *   GET    /agent/sessions/{sid}/trace             (run-aggregate trace projection)
  *   PATCH  /agent/sessions/{sid}                   (Sessions.Rename, body {"title":"..."})
  *   GET    /agent/sessions/{sid}/runs
  *   GET    /agent/runs/{rid}
@@ -86,6 +89,9 @@ export type RouteMatch =
   | { kind: 'listSessions' }
   | { kind: 'getSession'; sessionId: string }
   | { kind: 'sessionHistory'; sessionId: string }
+  | { kind: 'listSessionMessages'; sessionId: string }
+  | { kind: 'getSessionContext'; sessionId: string }
+  | { kind: 'getSessionTrace'; sessionId: string }
   | { kind: 'renameSession'; sessionId: string }
   | { kind: 'archiveSession'; sessionId: string }
   | { kind: 'deleteSession'; sessionId: string }
@@ -117,6 +123,18 @@ function matchSessionRoutes(method: string, rest: string): RouteMatch {
   }
   if (parts.length === 2 && parts[1] === 'history') {
     if (method === 'GET') return { kind: 'sessionHistory', sessionId };
+    return { kind: 'methodNotAllowed' };
+  }
+  if (parts.length === 2 && parts[1] === 'messages') {
+    if (method === 'GET') return { kind: 'listSessionMessages', sessionId };
+    return { kind: 'methodNotAllowed' };
+  }
+  if (parts.length === 2 && parts[1] === 'context') {
+    if (method === 'GET') return { kind: 'getSessionContext', sessionId };
+    return { kind: 'methodNotAllowed' };
+  }
+  if (parts.length === 2 && parts[1] === 'trace') {
+    if (method === 'GET') return { kind: 'getSessionTrace', sessionId };
     return { kind: 'methodNotAllowed' };
   }
   if (parts.length === 2 && parts[1] === 'queue') {
@@ -539,6 +557,74 @@ async function handleSessionHistory(
   }
 }
 
+async function handleListSessionMessages(
+  ctx: HandlerContext,
+  res: ServerResponse,
+  auth: GatewayAuth,
+  sessionId: string,
+  searchParams: URLSearchParams,
+): Promise<void> {
+  const query = readListQuery(searchParams);
+  if (query === 'invalid_limit') {
+    writePublicError(res, 400, 'invalid_limit');
+    return;
+  }
+  try {
+    writeJson(
+      res,
+      200,
+      await ctx.service.sessionMessages(auth.userId, sessionId, {
+        ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+        ...(query.limit !== undefined ? { limit: query.limit } : {}),
+      }),
+    );
+  } catch (error) {
+    if (error instanceof AgentStoreError && error.code === 'not_found') {
+      writePublicError(res, httpStatusForError(error), 'session_not_found');
+      return;
+    }
+    if (error instanceof AgentStoreError && error.code === 'invalid') {
+      writePublicError(res, 400, 'invalid_cursor');
+      return;
+    }
+    writePublicError(res, httpStatusForError(error), 'session_messages_failed');
+  }
+}
+
+async function handleGetSessionContext(
+  ctx: HandlerContext,
+  res: ServerResponse,
+  auth: GatewayAuth,
+  sessionId: string,
+): Promise<void> {
+  try {
+    writeJson(res, 200, await ctx.service.sessionContext(auth.userId, sessionId));
+  } catch (error) {
+    if (error instanceof AgentStoreError && error.code === 'not_found') {
+      writePublicError(res, httpStatusForError(error), 'session_not_found');
+      return;
+    }
+    writePublicError(res, httpStatusForError(error), 'session_context_failed');
+  }
+}
+
+async function handleGetSessionTrace(
+  ctx: HandlerContext,
+  res: ServerResponse,
+  auth: GatewayAuth,
+  sessionId: string,
+): Promise<void> {
+  try {
+    writeJson(res, 200, await ctx.service.sessionTrace(auth.userId, sessionId));
+  } catch (error) {
+    if (error instanceof AgentStoreError && error.code === 'not_found') {
+      writePublicError(res, httpStatusForError(error), 'session_not_found');
+      return;
+    }
+    writePublicError(res, httpStatusForError(error), 'session_trace_failed');
+  }
+}
+
 async function handleRenameSession(
   ctx: HandlerContext,
   req: IncomingMessage,
@@ -868,6 +954,15 @@ async function route(
       return;
     case 'sessionHistory':
       await handleSessionHistory(ctx, res, auth, matched.sessionId, url.searchParams);
+      return;
+    case 'listSessionMessages':
+      await handleListSessionMessages(ctx, res, auth, matched.sessionId, url.searchParams);
+      return;
+    case 'getSessionContext':
+      await handleGetSessionContext(ctx, res, auth, matched.sessionId);
+      return;
+    case 'getSessionTrace':
+      await handleGetSessionTrace(ctx, res, auth, matched.sessionId);
       return;
     case 'renameSession':
       await handleRenameSession(ctx, req, res, auth, matched.sessionId);

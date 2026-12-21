@@ -151,6 +151,56 @@ export interface TaskRetryAuthorizationDTO {
   max_charge_microcredits: number
 }
 
+/**
+ * `GET /api/tasks/{id}/logs` 查询串：page 1-based、page_size 1..200（`api.TaskLogQuery`）。
+ * 省略时由后端套用唯一默认值（page=1、page_size=50）。
+ */
+export interface TaskLogQueryDTO {
+  page?: number
+  page_size?: number
+}
+
+/** 一条耐久运行日志（`api.TaskLogEntry`，对应 task_logs 表）。 */
+export interface TaskLogEntryDTO {
+  id: string
+  /** 存储词汇：info / warn / error（未知值由域适配器归一为 info，不伪造级别）。 */
+  level: string
+  message: string
+  /** 仅当 payload_json 是非空 JSON 且非 {} / null 时返回；可能为对象、数组或标量。 */
+  payload?: unknown
+  created_at: string
+}
+
+/** 一页运行日志（`api.TaskLogPage`，最新在前：created_at DESC, id DESC）。 */
+export interface TaskLogPageDTO {
+  items: TaskLogEntryDTO[]
+  total: number
+  page: number
+  page_size: number
+}
+
+/**
+ * `GET /api/tasks/{id}/provider-query` 返回（`api.ProviderQuery`）：只读本地任务
+ * 快照里的上游事实（provider_request_id / provider_cancel_status / 取消请求等），
+ * 不向上游 provider 发请求、不改任务或账务状态。
+ */
+export interface TaskProviderQueryDTO {
+  task_id: string
+  /** 唯一取值 `local_task_snapshot`：明示这是本地快照事实而非实时上游查询。 */
+  source: string
+  status: TaskWireStatus
+  stage: string
+  attempts: number
+  provider_request_id?: string
+  provider_cancel_status?: string
+  cancel_requested?: boolean
+  cancel_requested_at?: string
+  cancel_reason?: string
+  error?: string
+  updated_at: string
+  completed_at?: string
+}
+
 export type TaskErrorCode =
   | 'unauthenticated'
   | 'forbidden'

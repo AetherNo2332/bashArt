@@ -68,6 +68,7 @@ type flowHarness struct {
 	module  *identity.Module
 	handler http.Handler
 	store   *identitystore.S
+	audit   *flowAudit
 	mail    *captureMail
 
 	gateEnabled bool
@@ -130,6 +131,7 @@ func newFlowHarnessWith(t *testing.T, provider api.Provider) *flowHarness {
 // exercise more than one effective policy against the same database.
 func (h *flowHarness) wire(t *testing.T, provider api.Provider) {
 	t.Helper()
+	h.audit = &flowAudit{}
 	deps := contracttest.Deps{
 		Directory:  h.store,
 		Registrar:  h.store,
@@ -152,7 +154,7 @@ func (h *flowHarness) wire(t *testing.T, provider api.Provider) {
 		Scopes:    []string{"run"},
 		GrantKeys: [][]byte{flowGrantKey()},
 		Policy:    flowPolicy{harness: h},
-		Audit:     &flowAudit{},
+		Audit:     h.audit,
 		Admin:     h.store,
 		RegistrationGate: func(context.Context) (bool, error) {
 			return h.gateEnabled, nil

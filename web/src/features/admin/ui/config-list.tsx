@@ -45,12 +45,12 @@ function cellValue(row: AdminRow, columnKey: string): AdminRow[string] {
   return row[columnKey] ?? null
 }
 
-/** 行内动作按钮文案：启停按当前状态切换启用 / 禁用标签。 */
-function rowActionLabel(actionKey: string, row: AdminRow): MessageKey {
+/** 行内动作按钮文案：仅启停按当前状态切换启用 / 禁用标签，其余沿用声明文案。 */
+function rowActionLabel(actionKey: string, row: AdminRow, declared: MessageKey): MessageKey {
   if (actionKey === 'toggle') {
     return row.status === true ? 'admin.action.disable' : 'admin.action.enable'
   }
-  return 'admin.action.enable'
+  return declared
 }
 
 /** 删除 / 关闭确认弹窗标题：按 intent 取对应文案。 */
@@ -135,7 +135,7 @@ export function ConfigList(props: {
         const disabled = actionDisabled(action, unavailable)
         const intent = action.intent
         const labelKey = CHANNEL_MODEL_ROW_INTENTS.includes(intent)
-          ? rowActionLabel(action.key, row)
+          ? rowActionLabel(action.key, row, action.labelKey as MessageKey)
           : action.labelKey
         return (
           <Button
@@ -233,6 +233,7 @@ export function ConfigList(props: {
         open={actionApi.groupDialog !== null}
         initial={actionApi.groupDialog?.row ?? null}
         submitting={actionApi.groupDialog?.submitting ?? false}
+        ports={props.ports}
         onSubmit={actionApi.submitGroup}
         onCancel={actionApi.cancelDialog}
       />

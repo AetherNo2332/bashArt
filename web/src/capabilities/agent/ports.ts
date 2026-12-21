@@ -11,9 +11,13 @@ import type {
   AgentRunPageDTO,
   AgentSendRequest,
   AgentSendResultDTO,
+  AgentSessionContextDTO,
   AgentSessionDTO,
   AgentSessionHistoryQuery,
+  AgentSessionMessagePageDTO,
+  AgentSessionMessagesQuery,
   AgentSessionPageDTO,
+  AgentSessionTraceDTO,
 } from './contracts'
 
 export interface AgentManagementPort {
@@ -24,6 +28,13 @@ export interface AgentManagementPort {
     query?: AgentSessionHistoryQuery,
     signal?: AbortSignal,
   ): Promise<AgentRunPageDTO>
+  sessionMessages(
+    sessionId: string,
+    query?: AgentSessionMessagesQuery,
+    signal?: AbortSignal,
+  ): Promise<AgentSessionMessagePageDTO>
+  getSessionContext(sessionId: string, signal?: AbortSignal): Promise<AgentSessionContextDTO>
+  getSessionTrace(sessionId: string, signal?: AbortSignal): Promise<AgentSessionTraceDTO>
   renameSession(sessionId: string, title: string, signal?: AbortSignal): Promise<AgentSessionDTO>
   sendMessage(req: AgentSendRequest, signal?: AbortSignal): Promise<AgentSendResultDTO>
   getQueue(sessionId: string, signal?: AbortSignal): Promise<AgentQueueDTO>

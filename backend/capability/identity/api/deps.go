@@ -186,6 +186,14 @@ type Deps struct {
 	Rand io.Reader
 	// Providers is the threshold OAuth/OIDC table (OIDC and Linux.do rows).
 	Providers []Provider
+	// OAuthProviderSource, when set, resolves the provider table again on each
+	// OAuth request instead of reading only the static Providers table. The
+	// composition root uses it for policy-driven rows (Linux.do): an
+	// administrator's saved connection and client auth method take effect on the
+	// next login without a restart. A nil source keeps the static table. A
+	// source error fails the login closed; a row that fails provider validation
+	// is dropped rather than taking the other providers down with it.
+	OAuthProviderSource func(ctx context.Context) ([]Provider, error)
 	// Scopes is the registered target-kind allowlist of scopeauthz.
 	Scopes []string
 	// GrantKeys is the ordered worker-grant HMAC key set: the first entry signs,

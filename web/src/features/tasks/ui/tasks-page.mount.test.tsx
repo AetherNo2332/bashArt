@@ -131,6 +131,7 @@ function fakePorts(over: {
   snapshot?: (taskId: string) => Promise<TaskItem>
   cancel?: (taskId: string) => ReturnType<TasksPorts['actions']['cancel']>
   retry?: (taskId: string) => ReturnType<TasksPorts['actions']['retry']>
+  queryProvider?: (taskId: string) => ReturnType<TasksPorts['actions']['queryProvider']>
   models?: () => Promise<Array<{ id: string; name: string }>>
   canvases?: () => Promise<Array<{ id: string; name: string }>>
 } = {}): TasksPorts {
@@ -170,6 +171,7 @@ function fakePorts(over: {
           cancelRequested: true,
           providerCancelStatus: 'requested',
         })),
+      queryProvider: over.queryProvider ?? base.actions.queryProvider,
     },
     meta: {
       listModels:
@@ -597,14 +599,14 @@ describe('TaskDetailModal 真实快照与诚实禁用', () => {
       expect(dialogText).toContain('order-1')
       expect(dialogText).toContain('out.png')
       expect(dialogText).toContain(m.zh['tasks.detail.promptUnavailable'])
-      expect(dialogText).toContain(m.zh['tasks.detail.logsUnavailable'])
+      // 日志轴已接通：fakePorts 的 logs 返回空数组 → 显示“暂无运行日志”而非“无端点”。
+      expect(dialogText).toContain(m.zh['tasks.detail.noLogs'])
       expect(dialogText).toContain('"ok"')
       expect(dialogText).toContain(m.zh['tasks.status.running'])
 
-      // 无后端端点的动作诚实禁用，并说明缺口。
+      // 仍无后端端点的动作诚实禁用，并说明缺口。
       for (const label of [
         m.zh['tasks.detail.exportDiagnostics'],
-        m.zh['tasks.detail.queryProvider'],
         m.zh['tasks.detail.recoverMedia'],
         m.zh['tasks.sync.title'],
       ]) {
@@ -615,6 +617,11 @@ describe('TaskDetailModal 真实快照与诚实禁用', () => {
           label === m.zh['tasks.sync.title'] ? m.zh['tasks.sync.gap'] : m.zh['tasks.detail.gapAction'],
         )
       }
+      // 上游事实查询已接通：按钮可用，title 明示只读本地快照。
+      const queryProvider = findButton(dialog, m.zh['tasks.detail.queryProvider'])
+      expect(queryProvider).toBeDefined()
+      expect(queryProvider?.disabled).toBe(false)
+      expect(queryProvider?.title).toBe(m.zh['tasks.detail.queryProviderHint'])
       // 复制 ID 是本地动作：不依赖后端轴，保持可用。
       const copy = findButton(dialog, m.zh['tasks.detail.copyId'])
       expect(copy?.disabled).toBe(false)
@@ -623,6 +630,68 @@ describe('TaskDetailModal 真实快照与诚实禁用', () => {
       const retry = findButton(dialog, m.zh['tasks.common.retry'])
       expect(retry?.disabled).toBe(true)
       expect(retry?.title).toBe(m.zh['tasks.action.retryBlocked'])
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  test('查询上游：点击只读本地快照端点，展示返回的真实上游事实且不改变任务状态', async () => {
+    const listTask = makeTask({ id: 'task-1', title: 'generate', status: 'failed', kind: 'image' })
+    const snapshotTask = makeTask({
+      id: 'task-1',
+      title: 'canvas_image',
+      status: 'failed',
+      type: 'canvas_image',
+      capability: '',
+      operation: null,
+      stage: 'failed',
+      error: 'provider poll timed out',
+    })
+    const queried: string[] = []
+    const ports = fakePorts({
+      list: async () => page([listTask]),
+      snapshot: async () => snapshotTask,
+      queryProvider: async (taskId) => {
+        queried.push(taskId)
+        return {
+          task_id: 'task-1',
+          source: 'local_task_snapshot',
+          status: 'failed',
+          stage: 'failed',
+          attempts: '2',
+          provider_request_id: 'prov-9',
+          provider_cancel_status: 'requested',
+          cancel_requested: 'true',
+          updated_at: '2026-01-05T00:04:00.000Z',
+        }
+      },
+    })
+    const m = await mount(ports)
+    try {
+      await flush(m.act)
+      const detailsButton = findButton(m.host, m.zh['tasks.row.details'])
+      expect(detailsButton).toBeDefined()
+      await m.act(async () => {
+        detailsButton?.click()
+      })
+      await flush(m.act)
+      expect(dialogRoot().textContent ?? '').not.toContain(m.zh['tasks.detail.providerFacts'])
+
+      const queryButton = findButton(dialogRoot(), m.zh['tasks.detail.queryProvider'])
+      expect(queryButton?.disabled).toBe(false)
+      await m.act(async () => {
+        queryButton?.click()
+      })
+      await flush(m.act)
+      const text = dialogRoot().textContent ?? ''
+      expect(queried).toEqual(['task-1'])
+      expect(text).toContain(m.zh['tasks.detail.providerFacts'])
+      expect(text).toContain('provider_request_id')
+      expect(text).toContain('prov-9')
+      expect(text).toContain('provider_cancel_status')
+      expect(text).toContain('requested')
+      // 只读事实不改变任务状态：快照仍是 failed。
+      expect(text).toContain(m.zh['tasks.status.failed'])
     } finally {
       await m.unmount()
     }

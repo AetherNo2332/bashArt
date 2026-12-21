@@ -100,6 +100,21 @@ type Lifecycle interface {
 	Delete(ctx context.Context, p Principal, canvasID string) error
 }
 
+// ResourceReferenceCheck 是删除仲裁用的只读引用投影：某条存储资源是否仍被
+// 现行画布文档引用。它不是面向用户的读面——不收 Principal、不返回内容、不授予
+// 访问权；调用方（capability/assets 的删除仲裁）已先完成归属校验，这里只回答
+// "能不能安全地物理删除"。
+//
+// 当前画布数据模型里唯一落库的资源级引用事实是活节点的 runtime.outputs[]
+// （Output.AssetID 由回写写入任务产出的 resource id）；软删节点与软删画布不算引用。
+// 槽位 asset 源因归属端口未接保持 fail-closed（W-07），不承载资产引用；资产版本钉住
+// 由 assets 自己的 CatalogReferenced 保护。
+//
+// 任何持久层或形状错误都返回 error，不得降级成 false：删除仲裁据此 fail-closed。
+type ResourceReferenceCheck interface {
+	ResourceReferenced(ctx context.Context, resourceID string) (bool, error)
+}
+
 // Subscribe 是订阅门面，形状已冻结：订阅事件是安装变更的唯一权威，
 // 回执 changes[] 只作 ACK / 水位提示。
 //

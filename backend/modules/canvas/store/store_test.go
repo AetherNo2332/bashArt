@@ -398,6 +398,10 @@ func (c *contractStore) History(ctx context.Context, scope, canvasID string, cur
 	return c.sql.History(ctx, scope, canvasID, cur, limit)
 }
 
+func (c *contractStore) OutputFieldRows(ctx context.Context, path string) ([]api.OutputFieldRow, error) {
+	return c.sql.OutputFieldRows(ctx, path)
+}
+
 func (c *contractStore) Commit(ctx context.Context, scope string, write api.Tx) error {
 	if err := c.seedFromFake(ctx, scope, write.CanvasID); err != nil {
 		return err
@@ -420,7 +424,9 @@ func TestCanvasStore_FrozenContract(t *testing.T) {
 		if err != nil {
 			return nil, nil, err
 		}
-		d.Store = &contractStore{sql: s, fake: fake}
+		cs := &contractStore{sql: s, fake: fake}
+		d.Store = cs
+		d.References = cs
 		m, err := canvas.New(d)
 		if err != nil {
 			return nil, nil, err

@@ -489,7 +489,6 @@ describe('workspace auth gate wiring', () => {
 
 const EMPTY_PUBLIC_APPEARANCE: PublicAppearance = {
   brandName: '',
-  brandSlug: '',
   loginTitle: '',
   loginDescription: '',
   logoLight: '',
@@ -695,6 +694,34 @@ describe('RequireFeature fail-closed gate', () => {
       await h.cleanup()
     }
   })
+
+  test('taskCenterEnabled：configured=true 且 true 放行，关闭则回首页', async () => {
+    const enabled = await mountFeatureRoute({
+      feature: 'taskCenterEnabled',
+      loadSettings: async () =>
+        settingsPayload(featuresProjection({ taskCenterEnabled: true })),
+    })
+    try {
+      await enabled.settle()
+      expect(enabled.text()).toContain('FEATURE_VIEW')
+      expect(enabled.router.state.location.pathname).toBe('/projects')
+    } finally {
+      await enabled.cleanup()
+    }
+
+    const disabled = await mountFeatureRoute({
+      feature: 'taskCenterEnabled',
+      loadSettings: async () => settingsPayload(featuresProjection()),
+    })
+    try {
+      await disabled.settle()
+      expect(disabled.text()).not.toContain('FEATURE_VIEW')
+      expect(disabled.text()).toContain('HOME_VIEW')
+      expect(disabled.router.state.location.pathname).toBe('/')
+    } finally {
+      await disabled.cleanup()
+    }
+  })
 })
 
 describe('RequireFeature route wiring', () => {
@@ -714,6 +741,7 @@ describe('RequireFeature route wiring', () => {
       'projects/:projectId/e/:episodeId': 'shortDramaEnabled',
       'toolbox/image': 'imageWorkbenchEnabled',
       'toolbox/video': 'videoWorkbenchEnabled',
+      tasks: 'taskCenterEnabled',
     }
     for (const [path, feature] of Object.entries(expected)) {
       const child = root?.children?.find((route) => route.path === path)

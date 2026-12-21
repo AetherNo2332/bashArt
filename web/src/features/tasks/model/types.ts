@@ -4,8 +4,8 @@
  * 形状对齐后端 task 能力包公开合同（`backend/capability/task/api/contract.go`）：
  * - 状态以域词汇 `cancelled` 表达，wire 的 `canceled` 只在 app/ 适配器翻译；
  * - 任务类别来自后端冻结的 `type` / `capability` 词表（`canvas_*` / `agent_*`）；
- * - 后端没有 title / prompt / 日志 / 同步端点：派生展示标题与空值都在字段注释标清，
- *   不把占位字符串伪装成服务端事实。
+ * - 后端没有 title / prompt / 同步端点：派生展示标题与空值都在字段注释标清，
+ *   不把占位字符串伪装成服务端事实；运行日志与只读上游事实由 task 能力包提供。
  */
 
 export type TaskStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled'
@@ -193,6 +193,9 @@ export const TASK_KINDS: readonly TaskKind[] = [
 
 /** 列表分页大小：与后端默认页大小一致（1..100）。 */
 export const TASK_PAGE_SIZE = 20
+
+/** 详情日志读取的请求页大小：取后端日志上限内的一页（1..200），最新在前。 */
+export const TASK_LOG_PAGE_SIZE = 100
 
 export function emptySyncState(): MediaSyncState {
   return { mode: null, localOnly: false, available: false }

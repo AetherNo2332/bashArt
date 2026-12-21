@@ -14,6 +14,13 @@ import { createAuthCapabilityPorts } from './identity-auth-ports'
 import { createBillingAdminPorts } from './billing-admin-ports'
 import { createPaymentAdminPorts } from './payment-admin-ports'
 
+/** 未在本 describe 使用 workbench 管理员读轴时的占位依赖（真调用即抛错）。 */
+const unusedWorkbench = {
+  async listAdminTools() {
+    throw new Error('unused')
+  },
+}
+
 function identityError(kind: IdentityError['kind'], status = 400): IdentityError {
   return { kind, status, code: `identity.${kind}`, message: kind }
 }
@@ -721,6 +728,97 @@ describe('identity → account 端口翻译', () => {
     expect(await ports.getFeatureFlags()).toEqual(await fallback.getFeatureFlags())
     expect(await ports.getPreferences()).toBeNull()
   })
+
+  test('getFeatureFlags：configured=false 时 fail-closed 全关闭；仅 configured=true 才投影开关', async () => {
+    const identity = {
+      getProfile: async () => {
+        throw new Error('unused')
+      },
+      getAvatar: async () => {
+        throw new Error('unused')
+      },
+      updateAvatar: async () => {
+        throw new Error('unused')
+      },
+      requestCode: async () => {
+        throw new Error('unused')
+      },
+      changePassword: async () => {
+        throw new Error('unused')
+      },
+      changeEmail: async () => {
+        throw new Error('unused')
+      },
+      begin: async () => {
+        throw new Error('unused')
+      },
+    }
+    const billing = {
+      account: async () => {
+        throw new Error('unused')
+      },
+      ledger: async () => {
+        throw new Error('unused')
+      },
+    }
+    const policy = (configured: boolean, overrides: Record<string, boolean>) => ({
+      async getFeatures() {
+        return {
+          configured,
+          features: {
+            welcomeEnabled: false,
+            creditsEnabled: false,
+            customChannelsEnabled: false,
+            frontendModelsEnabled: false,
+            taskCenterEnabled: false,
+            pluginCenterEnabled: false,
+            systemPluginsVisibleToUsers: false,
+            inspirationSourcesVisible: false,
+            timelineTranscriptionEnabled: false,
+            shortDramaEnabled: false,
+            imageWorkbenchEnabled: false,
+            videoWorkbenchEnabled: false,
+            ecommerceEnabled: false,
+            ecommerceVideoEnabled: false,
+            ...overrides,
+          },
+        }
+      },
+    })
+    const enabledOverrides = {
+      creditsEnabled: true,
+      customChannelsEnabled: true,
+      frontendModelsEnabled: true,
+    }
+
+    const unconfigured = createAccountCapabilityPorts(
+      identity,
+      billing,
+      policy(false, enabledOverrides),
+      createUnavailableAccountPorts(),
+    )
+    expect(await unconfigured.getFeatureFlags()).toEqual({
+      creditsEnabled: false,
+      customChannelsEnabled: false,
+      frontendModelsEnabled: false,
+      runningHubEnabled: false,
+      arkAssetsEnabled: false,
+    })
+
+    const configured = createAccountCapabilityPorts(
+      identity,
+      billing,
+      policy(true, enabledOverrides),
+      createUnavailableAccountPorts(),
+    )
+    expect(await configured.getFeatureFlags()).toEqual({
+      creditsEnabled: true,
+      customChannelsEnabled: true,
+      frontendModelsEnabled: true,
+      runningHubEnabled: false,
+      arkAssetsEnabled: false,
+    })
+  })
 })
 
 describe('policysettings / assets → admin 域端口翻译', () => {
@@ -837,6 +935,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     async deleteGroup() {
       throw new Error('unused')
     },
+    async listGroupChannels() {
+      throw new Error('unused')
+    },
+    async replaceGroupChannels() {
+      throw new Error('unused')
+    },
   }
   const announcementsAdmin = {
     listAnnouncements: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
@@ -942,6 +1046,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       mailAdmin,
       channelAdmin,
       announcementsAdmin,
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
 
@@ -951,6 +1056,88 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       cdnBaseUrl: 'https://cdn.example.com',
       revision: 3,
     })
+  })
+
+  test('appearance 不再映射或下发已移除的 brandSlug，其余外观字段原样读写', async () => {
+    const sets: Array<{ scope: string; value: Record<string, unknown>; revision?: number }> = []
+    const policySettings = {
+      async get(scope: string) {
+        expect(scope).toBe('site_appearance')
+        return {
+          key: 'site_appearance',
+          value: {
+            brand_name: 'Demo',
+            brand_slug: 'legacy-slug',
+            login_title: '欢迎',
+            login_autoplay: true,
+            seo_title: 'SEO',
+          },
+          updatedBy: 'admin',
+          createdAt: '2026-12-18T00:00:00Z',
+          updatedAt: '2026-12-18T01:00:00Z',
+          revision: 5,
+        }
+      },
+      async set(scope: string, value: Record<string, unknown>, expectedRevision?: number) {
+        sets.push({ scope, value, revision: expectedRevision })
+        return { key: scope, revision: 6 }
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      policySettings,
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
+      {
+        async listResources() {
+          throw new Error('unused')
+        },
+        async storageStats() {
+          throw new Error('unused')
+        },
+        async deleteResources() {
+          throw new Error('unused')
+        },
+        async testPlatformStorage() {
+          throw new Error('unused')
+        },
+        async readResourceFile() {
+          throw new Error('unused')
+        },
+      },
+      affiliateAdmin,
+      mailAdmin,
+      channelAdmin,
+      announcementsAdmin,
+      unusedWorkbench,
+      createUnavailableAdminPorts(),
+    )
+
+    const row = await ports.getPolicySetting('site_appearance')
+    expect(row?.brandName).toBe('Demo')
+    expect(row?.loginTitle).toBe('欢迎')
+    expect(row?.loginAutoplay).toBe(true)
+    expect(row?.brandSlug).toBeUndefined()
+
+    const saved = await ports.savePolicySetting(
+      'site_appearance',
+      { ...(row ?? {}), brandSlug: 'must-not-leave-form' },
+      5,
+    )
+    expect(saved).toEqual({ ok: true, key: 'site_appearance', revision: 6 })
+    expect(sets).toEqual([
+      {
+        scope: 'site_appearance',
+        value: {
+          brand_name: 'Demo',
+          login_title: '欢迎',
+          login_autoplay: true,
+          seo_title: 'SEO',
+          icp_enabled: false,
+        },
+        revision: 5,
+      },
+    ])
   })
 
   test('savePolicySetting 编码草稿为 wire 值；成功返回 revision，冲突分类为 conflict', async () => {
@@ -990,6 +1177,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       mailAdmin,
       channelAdmin,
       announcementsAdmin,
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
 
@@ -1045,6 +1233,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       mailAdmin,
       channelAdmin,
       announcementsAdmin,
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
     await expect(failingPorts.savePolicySetting('storage.system', { bucket: 'x' })).resolves.toEqual({
@@ -1116,6 +1305,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       mailAdmin,
       channelAdmin,
       announcementsAdmin,
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
 
@@ -1174,6 +1364,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       mailAdmin,
       channelAdmin,
       announcementsAdmin,
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
 
@@ -1197,13 +1388,14 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     })
   })
 
-  test('runtime_policy：整份复合对象在表单 JSON 文本与 wire 对象之间互转', async () => {
+  test('runtime_policy：seed 的四组默认对象可在表单 JSON 文本与 wire 对象之间互转', async () => {
     const calls: Array<{ scope: string; value: unknown }> = []
+    const seeded = { resource: {}, storage: {}, task: {}, request: {} }
     const policySettings = {
       async get() {
         return {
           key: 'runtime_policy',
-          value: { resource: { uploadMB: 10 }, task: { concurrency: 8 } },
+          value: seeded,
           updatedBy: 'admin',
           createdAt: '',
           updatedAt: '',
@@ -1241,18 +1433,20 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       mailAdmin,
       channelAdmin,
       announcementsAdmin,
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
 
     const row = await ports.getPolicySetting('runtime_policy')
     expect(row).toEqual({
-      policy: '{"resource":{"uploadMB":10},"task":{"concurrency":8}}',
+      policy: JSON.stringify(seeded),
       revision: 1,
     })
 
-    await ports.savePolicySetting('runtime_policy', { policy: '{"resource":{"uploadMB":20}}', revision: 1 })
+    const next = { resource: { uploadMB: 20 }, storage: {}, task: { concurrency: 8 }, request: {} }
+    await ports.savePolicySetting('runtime_policy', { policy: JSON.stringify(next), revision: 1 })
     expect(calls).toHaveLength(1)
-    expect(calls[0]?.value).toEqual({ resource: { uploadMB: 20 } })
+    expect(calls[0]?.value).toEqual(next)
   })
 
   test('admin access：验证码总开关读写 verification_code_enabled，不再读写旧键', async () => {
@@ -1313,6 +1507,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       mailAdmin,
       channelAdmin,
       announcementsAdmin,
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
 
@@ -1374,6 +1569,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       mailAdmin,
       channelAdmin,
       announcementsAdmin,
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
 
@@ -1390,6 +1586,82 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       failed: [],
       referenced: [],
     })
+  })
+
+  test('listStorageResources 透传 state / trashed / sort / project / canvas / scope 全量筛选', async () => {
+    const queries: unknown[] = []
+    const assetsFake = {
+      async listResources(query: unknown) {
+        queries.push(query)
+        return { items: [], total: 0, page: 2, page_size: 10 }
+      },
+      async storageStats() {
+        throw new Error('unused')
+      },
+      async deleteResources() {
+        throw new Error('unused')
+      },
+      async testPlatformStorage() {
+        throw new Error('unused')
+      },
+      async readResourceFile() {
+        throw new Error('unused')
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      {
+        async get() {
+          throw new Error('unused')
+        },
+        async set() {
+          throw new Error('unused')
+        },
+      },
+      unusedIdentity,
+      unusedAudit,
+      unusedGroups,
+      assetsFake,
+      affiliateAdmin,
+      mailAdmin,
+      channelAdmin,
+      announcementsAdmin,
+      unusedWorkbench,
+      createUnavailableAdminPorts(),
+    )
+
+    const page = await ports.listStorageResources({
+      userId: 'u1',
+      keyword: 'cat',
+      kind: 'image',
+      location: 'object_storage',
+      state: 'trashed',
+      sort: 'stored_bytes_desc',
+      projectId: 'p1',
+      canvasId: 'c1',
+      scopeType: 'task',
+      scopeId: 't1',
+      page: 2,
+      pageSize: 10,
+    })
+    expect(page).toEqual({ rows: [], total: 0, page: 2 })
+    expect(queries[0]).toEqual({
+      user_id: 'u1',
+      keyword: 'cat',
+      kind: 'image',
+      location: 'object_storage',
+      state: 'trashed',
+      sort: 'stored_bytes_desc',
+      project_id: 'p1',
+      canvas_id: 'c1',
+      scope_type: 'task',
+      scope_id: 't1',
+      page: 2,
+      page_size: 10,
+    })
+
+    // trashed 布尔与缺省字段同样原样透传；未给出的字段保持 undefined。
+    await ports.listStorageResources({ trashed: true, page: 1, pageSize: 20 })
+    expect(queries[1]).toEqual({ trashed: true, page: 1, page_size: 20 })
   })
 })
 describe('mail / announcements 写回执真实化：实体版本来自服务端，无实体动作显式 null', () => {
@@ -1429,14 +1701,24 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
     sort_order: 0, starts_at: null, ends_at: null, created_by: 'admin', revision: 2,
     created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
   }
+  const announcementRevisionCalls: number[] = []
   const announcementsFake = {
     listAnnouncements: async () => ({ items: [announcement], total: 1, page: 1, page_size: 20 }),
     listBanners: async () => ({ items: [banner], total: 1, page: 1, page_size: 20 }),
     createAnnouncement: async () => announcement,
-    updateAnnouncement: async () => announcement,
-    closeAnnouncement: async () => announcement,
+    updateAnnouncement: async (_id: string, _input: unknown, expectedRevision: number) => {
+      announcementRevisionCalls.push(expectedRevision)
+      return announcement
+    },
+    closeAnnouncement: async (_id: string, expectedRevision: number) => {
+      announcementRevisionCalls.push(expectedRevision)
+      return announcement
+    },
     createBanner: async () => banner,
-    updateBanner: async () => banner,
+    updateBanner: async (_id: string, _input: unknown, expectedRevision: number) => {
+      announcementRevisionCalls.push(expectedRevision)
+      return banner
+    },
     deleteBanner: async () => undefined,
   }
 
@@ -1457,6 +1739,8 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
         async createGroup() { throw new Error('unused') },
         async updateGroup() { throw new Error('unused') },
         async deleteGroup() { throw new Error('unused') },
+        async listGroupChannels() { throw new Error('unused') },
+        async replaceGroupChannels() { throw new Error('unused') },
       },
       {
         async listResources() { throw new Error('unused') },
@@ -1489,6 +1773,7 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
         async exportLogsCsv() { throw new Error('unused') },
       },
       announcementsFake,
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
   }
@@ -1510,17 +1795,20 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
 
   test('公告创建/更新/关闭回执携带服务端 revision；横幅创建/更新携带 revision；删除回执 null', async () => {
     const ports = portsFor()
+    announcementRevisionCalls.length = 0
     const annInput = { title: '公告', content: '', imageResourceId: '', level: 'info', pinned: false }
     const bannerInput = {
       title: '横幅', titleRuns: [], noticeType: 'notice', link: '', status: 'active',
       sortOrder: 0, startsAt: null, endsAt: null,
     }
     await expect(ports.createAnnouncement(annInput)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
-    await expect(ports.updateAnnouncement('a1', annInput)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
-    await expect(ports.closeAnnouncement('a1')).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.updateAnnouncement('a1', annInput, 2)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
+    await expect(ports.closeAnnouncement('a1', 3)).resolves.toEqual({ ok: true, key: 'a1', revision: 2 })
     await expect(ports.createBanner(bannerInput)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
-    await expect(ports.updateBanner('b1', bannerInput)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
+    await expect(ports.updateBanner('b1', bannerInput, 4)).resolves.toEqual({ ok: true, key: 'b1', revision: 2 })
     await expect(ports.deleteBanner('b1')).resolves.toEqual({ ok: true, key: 'b1', revision: null })
+    // 行内 revision 原样作为 expected_revision 交给能力包写轴。
+    expect(announcementRevisionCalls).toEqual([2, 3, 4])
   })
 
   test('公告/横幅列表行保留 revision 供后续编辑使用', async () => {
@@ -1682,6 +1970,7 @@ describe('billing → admin 端口翻译', () => {
               Disabled: false,
               DisabledAt: '',
               DisabledBy: '',
+              ExpiresAt: '2027-01-01T00:00:00Z',
               Codes: null,
             },
           ],
@@ -1694,27 +1983,48 @@ describe('billing → admin 端口翻译', () => {
         return { Orders: [], Total: 0, Page: 1, PageSize: 20 }
       },
       async redeemCodes() {
-        return { Codes: [], Total: 0, Page: 1, PageSize: 20 }
+        return {
+          Codes: [
+            {
+              ID: 'c1',
+              BatchID: 'b1',
+              CodeSuffix: '000abc',
+              AmountMicrocredits: 500,
+              Status: 'unredeemed',
+              Disabled: false,
+              RedeemedBy: '',
+              RedeemedAt: '',
+              DisabledAt: '',
+              DisabledBy: '',
+              CreatedAt: '2026-12-18T00:00:00Z',
+              ExpiresAt: '2027-01-01T00:00:00Z',
+            },
+          ],
+          Total: 1,
+          Page: 1,
+          PageSize: 20,
+        }
       },
       async disableBatch(id: string) {
         return {
           ID: id, CreatedBy: 'admin-1', Count: 0, RedeemedCount: 0, Status: 'active',
           Microcredits: 0, Note: '', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', Codes: null,
+          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', ExpiresAt: '', Codes: null,
         }
       },
       async disableCode(id: string) {
         return {
-          ID: id, BatchID: 'b1', Code: 'abc', AmountMicrocredits: 0, Status: 'unredeemed',
+          ID: id, BatchID: 'b1', CodeSuffix: '000abc', AmountMicrocredits: 0, Status: 'unredeemed',
           Disabled: true, RedeemedBy: '', RedeemedAt: '', DisabledAt: '2026-12-18T01:00:00Z',
-          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z',
+          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z', ExpiresAt: '',
         }
       },
       async createRedeemBatch(input) {
         return {
           ID: 'b1', CreatedBy: 'admin-1', Count: input.count, RedeemedCount: 0, Status: 'active',
           Microcredits: input.microcredits, Note: input.note ?? '', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: false, DisabledAt: '', DisabledBy: '', Codes: ['CODE-1', 'CODE-2'],
+          Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: input.expiresAt ?? '',
+          Codes: ['CODE-1', 'CODE-2'],
         }
       },
       async resolveOrder(input) {
@@ -1777,6 +2087,7 @@ describe('billing → admin 端口翻译', () => {
           count: 2,
           redeemedCount: 1,
           disabled: false,
+          expiresAt: '2027-01-01T00:00:00Z',
         },
       ],
       total: 1,
@@ -1787,8 +2098,40 @@ describe('billing → admin 端口翻译', () => {
     await expect(ports.listPaymentReconciliations()).resolves.toEqual(await fallback.listPaymentReconciliations())
 
     // 新建批次：一次性明文码随成功回执返回；批次实体无版本列，revision 显式 null。
-    const created = await ports.createRedeemBatch({ microcredits: 500, count: 2, note: 'campaign' })
-    expect(created).toEqual({ ok: true, key: 'b1', revision: null, codes: ['CODE-1', 'CODE-2'] })
+    const created = await ports.createRedeemBatch({
+      microcredits: 500,
+      count: 2,
+      note: 'campaign',
+      expiresAt: '2027-01-01T00:00:00Z',
+    })
+    expect(created).toEqual({
+      ok: true,
+      key: 'b1',
+      revision: null,
+      codes: ['CODE-1', 'CODE-2'],
+      expiresAt: '2027-01-01T00:00:00Z',
+    })
+
+    // 单码明细：只映射后缀与有效批次有效期，不回显全码。
+    const detail = await ports.listRedeemCodes('b1')
+    expect(detail).toEqual({
+      rows: [
+        {
+          id: 'c1',
+          batchId: 'b1',
+          codeSuffix: '000abc',
+          amount: 500,
+          status: 'unredeemed',
+          disabled: false,
+          redeemedBy: '',
+          redeemedAt: '',
+          createdAt: '2026-12-18T00:00:00Z',
+          expiresAt: '2027-01-01T00:00:00Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+    })
 
     // 单订单核对：成功回执 key 为订单 id，revision null（订单无版本列）。
     const resolved = await ports.resolveBillingOrder({
@@ -1934,6 +2277,12 @@ describe('identity admin → admin 目录写端口翻译', () => {
         async deleteGroup() {
           throw new Error('unused')
         },
+        async listGroupChannels() {
+          throw new Error('unused')
+        },
+        async replaceGroupChannels() {
+          throw new Error('unused')
+        },
       },
       {
         async listResources() { throw new Error('unused') },
@@ -1980,6 +2329,7 @@ describe('identity admin → admin 目录写端口翻译', () => {
         async updateBanner() { throw new Error('unused') },
         async deleteBanner() { throw new Error('unused') },
       },
+      unusedWorkbench,
       createUnavailableAdminPorts(),
     )
   }

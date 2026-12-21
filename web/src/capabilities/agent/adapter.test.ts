@@ -252,4 +252,97 @@ describe('capabilities/agent adapter', () => {
     }
     expect(urls.length).toBe(before)
   })
+
+  test('会话只读投影对齐 wire 路径：messages 分页 query、context 与 trace', async () => {
+    const calls: Array<{ url: string; method: string; signal: AbortSignal | null }> = []
+    const fetchImpl = (async (input: URL | RequestInfo, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, method: init?.method ?? '', signal: init?.signal ?? null })
+      if (url.includes('/messages')) {
+        return new Response(
+          JSON.stringify({
+            messages: [
+              {
+                id: 'm1',
+                session_id: 's/1',
+                kind: 'user',
+                author: 'user',
+                text: 'hello',
+                created_at: '2026-12-20T00:00:00Z',
+                status: 'completed',
+              },
+            ],
+            next_cursor: 'next-msg',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/context')) {
+        return new Response(
+          JSON.stringify({
+            session_id: 's/1',
+            measured: true,
+            used: 500,
+            budget: 2000,
+            remaining: 1500,
+            cache_hit_ratio: 0.1,
+            source: 'provider',
+            run_id: 'r1',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/trace')) {
+        return new Response(
+          JSON.stringify({
+            session_id: 's/1',
+            scope: 'run_total',
+            rows: [],
+            stats: { requests: 0, total_used: 0, cache_hit_ratio: null },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({ error: 'not_found' }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }) as unknown as FetchLike
+    const adapter = createAgentAdapter({ baseUrl: '/api', fetchImpl })
+    const controller = new AbortController()
+
+    const page = await adapter.sessionMessages('s/1', { limit: 200, cursor: 'a+b' }, controller.signal)
+    expect(page.messages[0]?.text).toBe('hello')
+    expect(page.next_cursor).toBe('next-msg')
+    const context = await adapter.getSessionContext('s/1', controller.signal)
+    expect(context.measured).toBe(true)
+    const trace = await adapter.getSessionTrace('s/1', controller.signal)
+    expect(trace.scope).toBe('run_total')
+    expect(calls).toEqual([
+      {
+        url: '/api/agent/sessions/s%2F1/messages?limit=200&cursor=a%2Bb',
+        method: 'GET',
+        signal: controller.signal,
+      },
+      { url: '/api/agent/sessions/s%2F1/context', method: 'GET', signal: controller.signal },
+      { url: '/api/agent/sessions/s%2F1/trace', method: 'GET', signal: controller.signal },
+    ])
+
+    // 省略 query 时不产生空参数；服务端 not_found 归一到分类错误。
+    await adapter.sessionMessages('s/1')
+    expect(calls[3]?.url).toBe('/api/agent/sessions/s%2F1/messages')
+    await expect(adapter.getSessionTrace('s/1')).resolves.toMatchObject({ rows: [] })
+    const denied = createAgentAdapter({
+      baseUrl: '/api',
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ error: 'session_not_found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        })) as unknown as FetchLike,
+    })
+    await expect(denied.getSessionContext('missing')).rejects.toMatchObject({
+      kind: 'not_found',
+      status: 404,
+    })
+  })
 })
