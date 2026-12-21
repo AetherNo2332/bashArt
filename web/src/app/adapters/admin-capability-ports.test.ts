@@ -5,7 +5,9 @@ import type {
   AdminUserGroupDraft,
 } from '@/features/admin'
 import type {
+  AdminModelDTO,
   GroupDirectoryAdminPort,
+  LogicalModelAdminPort,
   UserGroup,
   UserGroupWriteInput,
 } from '@/capabilities/logicalmodel'
@@ -88,14 +90,19 @@ function groupFromInput(input: UserGroupWriteInput): UserGroup {
   }
 }
 
+type AdminGroupsPort = GroupDirectoryAdminPort & Pick<LogicalModelAdminPort, 'listModels'>
+
 /** 内存分组目录假端口：记录 create / update / delete 与渠道授权调用，可按需抛分类错误。 */
-function fakeGroups() {
+function fakeGroups(models: AdminModelDTO[] = []) {
   const calls: Array<{ method: string; id?: string; input?: UserGroupWriteInput }> = []
   const channelCalls: Array<{ method: 'list' | 'replace'; id: string; channelIds?: string[] }> = []
   const grants = new Map<string, string[]>()
-  const port: GroupDirectoryAdminPort = {
+  const port: AdminGroupsPort = {
     async listGroups() {
       return []
+    },
+    async listModels() {
+      return models
     },
     async createGroup(input) {
       calls.push({ method: 'create', input })
@@ -120,7 +127,7 @@ function fakeGroups() {
   return { port, calls, channelCalls, grants }
 }
 
-function makePorts(policy: PolicySettingsAdminPort, groups: GroupDirectoryAdminPort) {
+function makePorts(policy: PolicySettingsAdminPort, groups: AdminGroupsPort) {
   const fallback = {} as AdminPorts
   return createAdminCapabilityPorts(
     policy,
@@ -1319,5 +1326,65 @@ describe('admin 适配器：workbench 管理员工具目录', () => {
       throw denied
     })
     await expect(ports.listWorkbenchTools()).rejects.toMatchObject(denied)
+  })
+})
+
+describe('admin 适配器：逻辑模型目录只读投影', () => {
+  const model = (overrides: Partial<AdminModelDTO> = {}): AdminModelDTO => ({
+    id: 'lm-1',
+    code: 'gpt-x',
+    name: 'GPT X',
+    capability: 'chat',
+    enabled: true,
+    revision_sequence: 7,
+    active_revision_id: 'rev-7',
+    updated_at: '2026-12-20T10:00:00Z',
+    ...overrides,
+  })
+
+  test('listLogicalModels 映射 enabled→status、revision_sequence→revision、updated_at→time，不调用其他端口', async () => {
+    const groups = fakeGroups([
+      model({ id: 'lm-1', enabled: true, revision_sequence: 7, updated_at: '2026-12-20T10:00:00Z' }),
+      model({ id: 'lm-2', enabled: false, revision_sequence: 3, updated_at: '2026-12-19T09:00:00Z' }),
+    ])
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    await expect(ports.listLogicalModels()).resolves.toEqual({
+      rows: [
+        {
+          id: 'lm-1',
+          name: 'GPT X',
+          code: 'gpt-x',
+          capability: 'chat',
+          status: 'enabled',
+          revision: 7,
+          time: '2026-12-20T10:00:00Z',
+        },
+        {
+          id: 'lm-2',
+          name: 'GPT X',
+          code: 'gpt-x',
+          capability: 'chat',
+          status: 'disabled',
+          revision: 3,
+          time: '2026-12-19T09:00:00Z',
+        },
+      ],
+      total: 2,
+      page: 1,
+    })
+    // 只走 groups.listModels，未触碰分组/渠道/用户等其它端口。
+    expect(groups.calls).toEqual([])
+    expect(groups.channelCalls).toEqual([])
+  })
+
+  test('listLogicalModels 读取失败时异常向上抛出（由取数 hook 落 unavailable），不伪造空目录', async () => {
+    const groups = fakeGroups()
+    groups.port.listModels = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    await expect(ports.listLogicalModels()).rejects.toMatchObject({ kind: 'forbidden' })
   })
 })

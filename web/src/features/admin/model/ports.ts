@@ -127,6 +127,8 @@ export interface AdminPorts {
   // ── B 渠道 / 模型（B-03）────────────────────────────────────────────────
   listChannels(): Promise<AdminListPage<AdminRow> | null>
   listModels(): Promise<AdminListPage<AdminRow> | null>
+  /** 逻辑模型目录读轴（后台活跃模型投影）；未接通 / 失败返回 null，不造假数据。 */
+  listLogicalModels(): Promise<AdminListPage<AdminRow> | null>
   /** 渠道健康汇总（读时聚合、不轮询）；读取失败 / 未接通返回 null，不造假健康数据。 */
   listChannelHealth(): Promise<AdminChannelHealth[] | null>
   /** 启停一个渠道模型。 */

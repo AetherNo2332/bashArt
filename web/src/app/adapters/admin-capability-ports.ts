@@ -14,7 +14,11 @@ import type {
   AnnouncementsError,
   BannerDTO,
 } from '@/capabilities/announcements'
-import type { GroupDirectoryAdminPort, UserGroup } from '@/capabilities/logicalmodel'
+import type {
+  GroupDirectoryAdminPort,
+  LogicalModelAdminPort,
+  UserGroup,
+} from '@/capabilities/logicalmodel'
 import type { AdminDirectoryPort, AdminUserDetailWire } from '@/capabilities/identity'
 import type {
   ChannelAdminPort,
@@ -76,6 +80,7 @@ type ChannelConfigImportResult = Awaited<ReturnType<AdminPorts['importChannelsCo
  * 本轮接通：
  * - `listUsers` ← identity 管理目录 `/admin/users`；
  * - `listUserGroups` ← logicalmodel `/admin/user-groups`；
+ * - listLogicalModels ← logicalmodel /admin/logical-models（后台逻辑模型目录只读投影）；
  * - `listLoginLogs` ← audit 台账 `/admin/audit`（登录 / 登出 / 注册 / OAuth 事件复用）；
  * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（访问设置与推广返佣多键投影、
  *   storage.system / allow_user_s3 / auto_refund_enabled 与 policy-runtime 复合键）；
@@ -1020,7 +1025,7 @@ export function createAdminCapabilityPorts(
     | 'bulkDisableUsers'
   >,
   audit: Pick<AuditLogPort, 'list'>,
-  groups: GroupDirectoryAdminPort,
+  groups: GroupDirectoryAdminPort & Pick<LogicalModelAdminPort, 'listModels'>,
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
@@ -1218,6 +1223,23 @@ export function createAdminCapabilityPorts(
     async listModels(): Promise<AdminListPage<AdminRow>> {
       const items = await channelAdmin.listChannelModels()
       return { rows: items.map(channelModelToRow), total: items.length, page: 1 }
+    },
+
+    async listLogicalModels(): Promise<AdminListPage<AdminRow> | null> {
+      const items = await groups.listModels()
+      return {
+        rows: items.map((m) => ({
+          id: m.id,
+          name: m.name,
+          code: m.code,
+          capability: m.capability,
+          status: m.enabled ? 'enabled' : 'disabled',
+          revision: m.revision_sequence,
+          time: m.updated_at,
+        })),
+        total: items.length,
+        page: 1,
+      }
     },
 
     async listChannelHealth(): Promise<AdminChannelHealth[] | null> {
