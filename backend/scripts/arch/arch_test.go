@@ -200,13 +200,12 @@ func TestAppend_RejectsMissingActor(t *testing.T) {
 		"capability/audit/store/store.go": `package store
 
 import (
-	"database/sql"
-
 	"example.test/backend/capability/audit/api"
+	"example.test/backend/foundation/tx"
 )
 
 type Deps struct {
-	DB *sql.DB
+	DB tx.DB
 }
 
 type S struct {
@@ -750,9 +749,11 @@ func New(deps Deps) (*T, error) { return &T{db: deps.db}, nil }
 	wantFinding(t, got, "non-adapter package imports database/sql")
 }
 
-func TestG5_AllowsSQLInStoreAndSurface(t *testing.T) {
-	// store/ keeps database/sql during the store transition; surface/ owns the
-	// HTTP/driver wiring. Both are adapter exemptions for this rule.
+func TestG5_RejectsSQLInStoreAllowsSurface(t *testing.T) {
+	// The store/ transition exemption is gone: store production code now goes
+	// through foundation/sqldb wrappers and the injected tx.DB port, so a bare
+	// database/sql import in store/ is a finding. surface/ still owns driver
+	// wiring and keeps its exemption.
 	got := runRule(t, "G5", map[string]string{
 		"capability/audit/store/store.go": `package store
 
@@ -760,6 +761,10 @@ import "database/sql"
 
 type S struct{ conn *sql.DB }
 `,
+	})
+	wantFinding(t, got, "non-adapter package imports database/sql")
+
+	got = runRule(t, "G5", map[string]string{
 		"capability/audit/surface/http/handler.go": `package http
 
 import "database/sql"

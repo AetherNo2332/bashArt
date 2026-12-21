@@ -55,6 +55,9 @@ func main() {
 	if !*jsonOut {
 		runAlignmentAdvisory(p, *scope)
 		runLikeAdvisory(p, *scope)
+		runIdemHashAdvisory(p, *scope)
+		runObjectKeyAdvisory(p, *scope)
+		runPathTraversalAdvisory(p, *scope)
 	}
 
 	if *isolated {
