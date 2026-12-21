@@ -11,6 +11,7 @@ import (
 	"bashart/backend/capability/channeladmin/calllog"
 	"bashart/backend/capability/channeladmin/channels"
 	"bashart/backend/capability/channeladmin/pricingtier"
+	"bashart/backend/capability/channeladmin/transfer"
 )
 
 // Module is the channeladmin aggregate. All mutable facts live behind the
@@ -25,6 +26,7 @@ type Module struct {
 	channels *channels.T
 	pricing  *pricingtier.T
 	logs     *calllog.T
+	transfer *transfer.T
 }
 
 // New is the only constructor of capability/channeladmin.
@@ -44,8 +46,12 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	tr, err := transfer.New(transfer.Deps{})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
-		fetch: deps.Fetch, probe: deps.Probe, channels: ch, pricing: pr, logs: cl}, nil
+		fetch: deps.Fetch, probe: deps.Probe, channels: ch, pricing: pr, logs: cl, transfer: tr}, nil
 }
 
 func (m *Module) stamp() time.Time {
@@ -691,6 +697,288 @@ func (m *Module) CallLogByID(ctx context.Context, id string) (api.ApiCallLog, er
 // CallLogStats aggregates the filtered call log.
 func (m *Module) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
 	return m.store.CallLogStats(ctx, filter)
+}
+
+// ExportChannels builds a credential-free portable envelope for the selected
+// channels (all system channels when ids is empty). It reads only display DTOs
+// and price tiers; Credentials is never consulted.
+func (m *Module) ExportChannels(ctx context.Context, actor string, ids []string) (api.ChannelTransferFile, error) {
+	if err := requireActor(actor); err != nil {
+		return api.ChannelTransferFile{}, err
+	}
+	channels, err := m.store.Channels(ctx, api.ScopeSystem, true)
+	if err != nil {
+		return api.ChannelTransferFile{}, err
+	}
+	wanted := map[string]bool{}
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id != "" {
+			wanted[id] = true
+		}
+	}
+	payload := api.ChannelTransferFile{Format: api.FormatBashart, Version: api.TransferVersion, ExportedAt: m.stamp()}
+	for _, channel := range channels {
+		if len(wanted) > 0 && !wanted[channel.ID] {
+			continue
+		}
+		models, err := m.store.ChannelModels(ctx, channel.ID, true)
+		if err != nil {
+			return api.ChannelTransferFile{}, err
+		}
+		entry := exportChannel(channel)
+		entry.Models = make([]api.ChannelTransferModel, 0, len(models))
+		for _, model := range models {
+			item := exportModel(model)
+			tiers, err := m.store.PriceTiers(ctx, model.ID, true)
+			if err != nil {
+				return api.ChannelTransferFile{}, err
+			}
+			item.Tiers = make([]api.ChannelTransferTier, 0, len(tiers))
+			for _, tier := range tiers {
+				item.Tiers = append(item.Tiers, exportTier(tier))
+			}
+			entry.Models = append(entry.Models, item)
+		}
+		payload.Channels = append(payload.Channels, entry)
+	}
+	if err := m.transfer.ValidateEnvelope(payload); err != nil {
+		return api.ChannelTransferFile{}, err
+	}
+	if err := m.record(ctx, actor, "channel.export", "", "exported system channels",
+		map[string]string{"count": fmt.Sprint(len(payload.Channels))}); err != nil {
+		return api.ChannelTransferFile{}, err
+	}
+	return payload, nil
+}
+
+// ImportChannels upserts a validated envelope. Rules are enforced by the
+// transfer sub-package (format/version/size/identity); URL safety reuses the
+// channels validator; price tiers reuse the pricing normalizer. Per-item
+// failures are collected rather than aborting the whole import.
+func (m *Module) ImportChannels(ctx context.Context, actor string, payload api.ChannelTransferFile) (api.ChannelTransferResult, error) {
+	if err := requireActor(actor); err != nil {
+		return api.ChannelTransferResult{}, err
+	}
+	if err := m.transfer.ValidateEnvelope(payload); err != nil {
+		return api.ChannelTransferResult{}, err
+	}
+	existing, err := m.store.Channels(ctx, api.ScopeSystem, true)
+	if err != nil {
+		return api.ChannelTransferResult{}, err
+	}
+	byName := map[string]api.Channel{}
+	for _, channel := range existing {
+		if _, dup := byName[channel.Name]; !dup {
+			byName[channel.Name] = channel
+		}
+	}
+	result := api.ChannelTransferResult{CreatedChannels: []string{}, UpdatedChannels: []string{}, Errors: []string{}}
+	for _, imported := range payload.Channels {
+		name := strings.TrimSpace(imported.Name)
+		channelID, created, err := m.importOneChannel(ctx, name, imported, byName)
+		if err != nil {
+			result.Errors = append(result.Errors, fmt.Sprintf("channel %s: %v", name, err))
+			continue
+		}
+		if created {
+			result.CreatedChannels = append(result.CreatedChannels, name)
+		} else {
+			result.UpdatedChannels = append(result.UpdatedChannels, name)
+		}
+		for _, importedModel := range imported.Models {
+			saved, err := m.importOneModel(ctx, channelID, importedModel)
+			if err != nil {
+				result.Errors = append(result.Errors, fmt.Sprintf("channel %s model %s: %v", name, importedModel.ModelKey, err))
+				continue
+			}
+			result.SavedModels++
+			for _, tier := range importedModel.Tiers {
+				if err := m.importOneTier(ctx, saved.ID, tier); err != nil {
+					result.Errors = append(result.Errors, fmt.Sprintf("channel %s model %s tier: %v", name, importedModel.ModelKey, err))
+					continue
+				}
+				result.SavedTiers++
+			}
+		}
+	}
+	if err := m.record(ctx, actor, "channel.import", "", "imported system channels", map[string]string{
+		"created": fmt.Sprint(len(result.CreatedChannels)),
+		"updated": fmt.Sprint(len(result.UpdatedChannels)),
+		"models":  fmt.Sprint(result.SavedModels),
+		"errors":  fmt.Sprint(len(result.Errors)),
+	}); err != nil {
+		return api.ChannelTransferResult{}, err
+	}
+	return result, nil
+}
+
+// importOneChannel creates or updates one channel. Imported envelopes carry no
+// credentials: new channels get an empty key (admin fills it later), updates
+// preserve the stored key through store.UpdateChannel's merge semantics.
+func (m *Module) importOneChannel(ctx context.Context, name string, imported api.ChannelTransferChannel, byName map[string]api.Channel) (string, bool, error) {
+	write := api.ChannelWrite{
+		Scope: api.ScopeSystem, Enabled: imported.Enabled, Name: name,
+		SortOrder: imported.SortOrder, BaseURL: imported.BaseURL, APIFormat: imported.APIFormat,
+		ConcurrencyLimit: imported.ConcurrencyLimit, ProxyURL: imported.ProxyURL,
+		ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}",
+		CatalogProviderID: imported.CatalogProviderID,
+	}
+	// Reuse URL/name validation without the secret requirement: the envelope is
+	// intentionally credential-free.
+	if err := m.channels.Validate(write); err != nil {
+		return "", false, err
+	}
+	if existing, ok := byName[name]; ok {
+		write.ID = existing.ID
+		updated, err := m.store.UpdateChannel(ctx, write)
+		if err != nil {
+			return "", false, err
+		}
+		return updated.ID, false, nil
+	}
+	id, err := m.newID()
+	if err != nil {
+		return "", false, err
+	}
+	now := m.stamp()
+	write.ID = id
+	write.CreatedAt, write.UpdatedAt = now, now
+	created, err := m.store.CreateChannel(ctx, write)
+	if err != nil {
+		return "", false, err
+	}
+	byName[name] = created
+	return created.ID, true, nil
+}
+
+func (m *Module) importOneModel(ctx context.Context, channelID string, imported api.ChannelTransferModel) (api.ChannelModel, error) {
+	id, err := m.newID()
+	if err != nil {
+		return api.ChannelModel{}, err
+	}
+	now := m.stamp()
+	tags := imported.TagsJSON
+	if tags == "" {
+		tags = "[]"
+	}
+	caps := imported.CapabilityConfigJSON
+	if caps == "" {
+		caps = "{}"
+	}
+	currency := imported.PriceCurrency
+	if currency == "" {
+		currency = "credits"
+	}
+	model := api.ChannelModel{
+		ID: id, ChannelID: channelID, ModelKey: strings.TrimPrefix(strings.TrimSpace(imported.ModelKey), "models/"),
+		ProviderModelKey: imported.ProviderModelKey, DisplayName: imported.DisplayName, ChannelLabel: imported.ChannelLabel,
+		TagsJSON: tags, Description: imported.Description, Icon: imported.Icon, SortOrder: imported.SortOrder,
+		Capability: imported.Capability, Protocol: imported.Protocol, BillingMode: imported.BillingMode,
+		UnitPriceMicrocredits: imported.UnitPriceMicrocredits, InputTokenPriceMicrocredits: imported.InputTokenPriceMicrocredits,
+		OutputTokenPriceMicrocredits: imported.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: imported.CachedTokenPriceMicrocredits,
+		CacheWriteTokenPriceMicrocredits: imported.CacheWriteTokenPriceMicrocredits,
+		PriceConfigured: imported.PriceConfigured, Enabled: imported.Enabled, PriceCurrency: currency,
+		CapabilityConfigJSON: caps, ReferenceVideoBilling: imported.ReferenceVideoBilling,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	return m.store.SaveChannelModel(ctx, model)
+}
+
+func (m *Module) importOneTier(ctx context.Context, channelModelID string, imported api.ChannelTransferTier) error {
+	selector, err := decodeTransferSelector(imported.SelectorJSON)
+	if err != nil {
+		return err
+	}
+	if imported.Resolution != "" {
+		selector.Resolution = imported.Resolution
+	}
+	if imported.VideoSeconds > 0 {
+		selector.VideoSeconds = imported.VideoSeconds
+	}
+	if imported.ProviderModelKey != "" {
+		selector.ProviderModelKey = imported.ProviderModelKey
+	}
+	if imported.BillingMode != "" {
+		selector.BillingMode = imported.BillingMode
+	}
+	key, err := m.pricing.Normalize(selector)
+	if err != nil {
+		return err
+	}
+	rules := imported.TokenPriceRulesJSON
+	if rules == "" {
+		rules = "{}"
+	}
+	now := m.stamp()
+	id, err := m.newID()
+	if err != nil {
+		return err
+	}
+	tier := api.PriceTier{
+		ID: id, ChannelModelID: channelModelID, SelectorKey: key,
+		SelectorJSON: imported.SelectorJSON, Resolution: selector.Resolution, VideoSeconds: selector.VideoSeconds,
+		ProviderModelKey: selector.ProviderModelKey, BillingMode: selector.BillingMode,
+		UnitPriceMicrocredits: imported.UnitPriceMicrocredits, InputTokenPriceMicrocredits: imported.InputTokenPriceMicrocredits,
+		OutputTokenPriceMicrocredits: imported.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: imported.CachedTokenPriceMicrocredits,
+		CacheWriteTokenPriceMicrocredits: imported.CacheWriteTokenPriceMicrocredits,
+		TokenPriceRulesEnabled: imported.TokenPriceRulesEnabled, TokenPriceRulesJSON: rules,
+		ReferenceVideoUnitPriceMicrocredits: imported.ReferenceVideoUnitPriceMicrocredits,
+		ReferenceVideoOutputTokenPriceMicrocredits: imported.ReferenceVideoOutputTokenPriceMicrocredits,
+		PriceConfigured: imported.PriceConfigured, Enabled: imported.Enabled, PriceVersion: imported.PriceVersion,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := m.pricing.Validate(tier); err != nil {
+		return err
+	}
+	_, err = m.store.SavePriceTier(ctx, tier)
+	return err
+}
+
+func decodeTransferSelector(raw string) (api.PriceTierSelector, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "null" || trimmed == "{}" {
+		return api.PriceTierSelector{}, nil
+	}
+	var selector api.PriceTierSelector
+	if err := json.Unmarshal([]byte(trimmed), &selector); err != nil {
+		return api.PriceTierSelector{}, fmt.Errorf("%w: selector: %v", api.ErrInvalidTransfer, err)
+	}
+	return selector, nil
+}
+
+func exportChannel(channel api.Channel) api.ChannelTransferChannel {
+	return api.ChannelTransferChannel{
+		Name: channel.Name, BaseURL: channel.BaseURL, APIFormat: channel.APIFormat,
+		SortOrder: channel.SortOrder, Enabled: channel.Enabled, ConcurrencyLimit: channel.ConcurrencyLimit,
+		ProxyURL: channel.ProxyURL, CatalogProviderID: channel.CatalogProviderID,
+	}
+}
+
+func exportModel(model api.ChannelModel) api.ChannelTransferModel {
+	return api.ChannelTransferModel{
+		ModelKey: model.ModelKey, ProviderModelKey: model.ProviderModelKey, DisplayName: model.DisplayName,
+		ChannelLabel: model.ChannelLabel, TagsJSON: model.TagsJSON, Description: model.Description, Icon: model.Icon,
+		SortOrder: model.SortOrder, Capability: model.Capability, Protocol: model.Protocol, BillingMode: model.BillingMode,
+		UnitPriceMicrocredits: model.UnitPriceMicrocredits, InputTokenPriceMicrocredits: model.InputTokenPriceMicrocredits,
+		OutputTokenPriceMicrocredits: model.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: model.CachedTokenPriceMicrocredits,
+		CacheWriteTokenPriceMicrocredits: model.CacheWriteTokenPriceMicrocredits,
+		PriceConfigured: model.PriceConfigured, Enabled: model.Enabled, PriceCurrency: model.PriceCurrency,
+		CapabilityConfigJSON: model.CapabilityConfigJSON, ReferenceVideoBilling: model.ReferenceVideoBilling,
+	}
+}
+
+func exportTier(tier api.PriceTier) api.ChannelTransferTier {
+	return api.ChannelTransferTier{
+		SelectorJSON: tier.SelectorJSON, Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds,
+		ProviderModelKey: tier.ProviderModelKey, BillingMode: tier.BillingMode,
+		UnitPriceMicrocredits: tier.UnitPriceMicrocredits, InputTokenPriceMicrocredits: tier.InputTokenPriceMicrocredits,
+		OutputTokenPriceMicrocredits: tier.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: tier.CachedTokenPriceMicrocredits,
+		CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits,
+		TokenPriceRulesEnabled: tier.TokenPriceRulesEnabled, TokenPriceRulesJSON: tier.TokenPriceRulesJSON,
+		ReferenceVideoUnitPriceMicrocredits: tier.ReferenceVideoUnitPriceMicrocredits,
+		ReferenceVideoOutputTokenPriceMicrocredits: tier.ReferenceVideoOutputTokenPriceMicrocredits,
+		PriceConfigured: tier.PriceConfigured, Enabled: tier.Enabled, PriceVersion: tier.PriceVersion,
+	}
 }
 
 var (

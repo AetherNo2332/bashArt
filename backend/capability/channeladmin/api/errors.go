@@ -15,4 +15,5 @@ var (
 	ErrInvalidCallLog    = errors.New("channeladmin: invalid call log")
 	ErrConflict          = errors.New("channeladmin: conflicting record")
 	ErrOutboundUnavailable = errors.New("channeladmin: outbound fetch/probe is not wired")
+	ErrInvalidTransfer   = errors.New("channeladmin: invalid channel transfer file")
 )

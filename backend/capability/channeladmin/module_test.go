@@ -217,3 +217,64 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 		t.Fatalf("non-system scope access = %v, want ErrNotFound", err)
 	}
 }
+
+func TestImportExportRoundTripLegacyFormat(t *testing.T) {
+	ctx := context.Background()
+	mem := contracttest.NewMemory()
+	mod, err := New(mem.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := api.ChannelTransferFile{
+		Format: api.FormatLegacyYingce, Version: api.TransferVersion,
+		Channels: []api.ChannelTransferChannel{{
+			Name: "legacy-bridge", BaseURL: "https://api.example.com", APIFormat: "openai", Enabled: true,
+			Models: []api.ChannelTransferModel{{
+				ModelKey: "models/gpt-x", DisplayName: "GPT-X", Capability: "text", Protocol: "chat-completion", Enabled: true,
+				Tiers: []api.ChannelTransferTier{{UnitPriceMicrocredits: 10, PriceConfigured: true, Enabled: true}},
+			}},
+		}},
+	}
+	result, err := mod.ImportChannels(ctx, "admin-1", payload)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if len(result.CreatedChannels) != 1 || result.SavedModels != 1 || result.SavedTiers != 1 || len(result.Errors) != 0 {
+		t.Fatalf("import result = %+v", result)
+	}
+
+	// New channels created from an envelope carry no secret and are still enabled.
+	channels, err := mod.Channels(ctx, api.ScopeSystem, true)
+	if err != nil || len(channels) != 1 || !channels[0].Enabled {
+		t.Fatalf("channels = %+v err=%v", channels, err)
+	}
+	creds, err := mod.Credentials(ctx, channels[0].ID)
+	if err != nil || creds.APIKey != "" {
+		t.Fatalf("imported channel should have empty key: %+v err=%v", creds, err)
+	}
+
+	// Export emits the bashart format and never carries credentials.
+	exported, err := mod.ExportChannels(ctx, "admin-1", nil)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if exported.Format != api.FormatBashart || len(exported.Channels) != 1 {
+		t.Fatalf("export = %+v", exported)
+	}
+	// import normalizes away the "models/" prefix, matching legacy semantics
+	if exported.Channels[0].Models[0].ModelKey != "gpt-x" {
+		t.Fatalf("model key lost: %+v", exported.Channels[0].Models[0])
+	}
+}
+
+func TestImportRejectsBadFormat(t *testing.T) {
+	ctx := context.Background()
+	mod, _ := New(contracttest.NewMemory().Deps())
+	payload := api.ChannelTransferFile{
+		Format: "evil.system-channels", Version: api.TransferVersion,
+		Channels: []api.ChannelTransferChannel{{Name: "x", BaseURL: "https://api.example.com", Models: []api.ChannelTransferModel{{ModelKey: "m", Capability: "text", Protocol: "p"}}}},
+	}
+	if _, err := mod.ImportChannels(ctx, "admin-1", payload); !errors.Is(err, api.ErrInvalidTransfer) {
+		t.Fatalf("bad format = %v", err)
+	}
+}

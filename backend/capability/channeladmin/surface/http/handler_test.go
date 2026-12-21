@@ -50,6 +50,8 @@ type fakeAdmin struct {
 	toggleActor   string
 	toggleID      string
 	toggleEnabled bool
+	importedFile  api.ChannelTransferFile
+	exportIDs     []string
 }
 
 func (f *fakeAdmin) CreateChannel(context.Context, string, api.ChannelWrite) (api.Channel, error) {
@@ -90,6 +92,14 @@ func (f *fakeAdmin) ImportUpstreamModels(context.Context, string, string, []api.
 }
 func (f *fakeAdmin) TestChannelModel(context.Context, string, string) (api.ProbeResult, error) {
 	return api.ProbeResult{}, nil
+}
+func (f *fakeAdmin) ExportChannels(_ context.Context, _ string, ids []string) (api.ChannelTransferFile, error) {
+	f.exportIDs = ids
+	return api.ChannelTransferFile{Format: api.FormatBashart, Version: api.TransferVersion, Channels: []api.ChannelTransferChannel{}}, nil
+}
+func (f *fakeAdmin) ImportChannels(_ context.Context, _ string, file api.ChannelTransferFile) (api.ChannelTransferResult, error) {
+	f.importedFile = file
+	return api.ChannelTransferResult{CreatedChannels: []string{}, UpdatedChannels: []string{}, Errors: []string{}}, nil
 }
 
 func TestServeHTTPRejectsUnauthorizedBeforeAdmin(t *testing.T) {
@@ -167,6 +177,12 @@ func (a *actorCheckingAdmin) ImportUpstreamModels(context.Context, string, strin
 func (a *actorCheckingAdmin) TestChannelModel(context.Context, string, string) (api.ProbeResult, error) {
 	return api.ProbeResult{}, nil
 }
+func (a *actorCheckingAdmin) ExportChannels(ctx context.Context, actor string, ids []string) (api.ChannelTransferFile, error) {
+	return a.inner.ExportChannels(ctx, actor, ids)
+}
+func (a *actorCheckingAdmin) ImportChannels(ctx context.Context, actor string, file api.ChannelTransferFile) (api.ChannelTransferResult, error) {
+	return a.inner.ImportChannels(ctx, actor, file)
+}
 
 func TestServeHTTPReadDoesNotExposeSecrets(t *testing.T) {
 	dir := &fakeDirectory{channels: []api.Channel{{ID: "c1", Scope: api.ScopeSystem, Name: "Primary", BaseURL: "https://api.example.com"}}}
@@ -218,5 +234,54 @@ func TestServeHTTPToggleChannelModelUsesActorAndEnabledBody(t *testing.T) {
 	}
 	if admin.toggleActor != "admin-1" || admin.toggleID != "m1" || admin.toggleEnabled != false {
 		t.Fatalf("actor=%q id=%q enabled=%v", admin.toggleActor, admin.toggleID, admin.toggleEnabled)
+	}
+}
+
+func TestServeHTTPExportChannels(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/channels/export?ids=c1,c2", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(admin.exportIDs) != 2 || admin.exportIDs[0] != "c1" || admin.exportIDs[1] != "c2" {
+		t.Fatalf("export ids=%v", admin.exportIDs)
+	}
+	var file api.ChannelTransferFile
+	if err := json.Unmarshal(rec.Body.Bytes(), &file); err != nil {
+		t.Fatal(err)
+	}
+	if file.Format != api.FormatBashart {
+		t.Fatalf("format=%q", file.Format)
+	}
+}
+
+func TestServeHTTPImportChannels(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	body := `{"format":"yingce.system-channels","version":1,"channels":[{"name":"legacy","baseUrl":"https://api.example.com","models":[]}]}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channels/import", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if admin.importedFile.Format != api.FormatLegacyYingce || len(admin.importedFile.Channels) != 1 {
+		t.Fatalf("imported file=%+v", admin.importedFile)
+	}
+}
+
+func TestServeHTTPImportWrongMethod(t *testing.T) {
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: &fakeAdmin{}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/channels/import", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status=%d", rec.Code)
 	}
 }

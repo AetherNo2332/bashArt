@@ -282,6 +282,110 @@ type ProbeResult struct {
 	ProbedAt time.Time `json:"probed_at"`
 }
 
+// ---- Configuration transfer (export / import) constants -------------------
+
+const (
+	// FormatBashart is the envelope format emitted by this deployment.
+	FormatBashart = "bashart.system-channels"
+	// FormatLegacyYingce is accepted on import for wire compatibility with the
+	// legacy export files. It is never emitted.
+	FormatLegacyYingce = "yingce.system-channels"
+	// TransferVersion is the current envelope schema version.
+	TransferVersion = 1
+	// MaxTransferChannels bounds a single import.
+	MaxTransferChannels = 200
+	// MaxTransferModelsPerChannel bounds models inside one imported channel.
+	MaxTransferModelsPerChannel = 500
+)
+
+// ---- Configuration transfer (export / import) wire shapes -----------------
+//
+// These DTOs are the portable JSON envelope for moving system channels between
+// deployments. They deliberately use camelCase tags to stay wire-compatible
+// with the legacy "yingce.system-channels" export format. No credential field
+// (apiKey / secretKey / headers) is part of the envelope: exports omit them and
+// imports can only create channels with an empty key that an admin fills later.
+
+// ChannelTransferFile is the top-level export/import envelope.
+type ChannelTransferFile struct {
+	Format     string                   `json:"format"`
+	Version    int                      `json:"version"`
+	ExportedAt time.Time                `json:"exportedAt"`
+	Channels   []ChannelTransferChannel `json:"channels"`
+}
+
+// ChannelTransferChannel is one channel in the envelope, carrying its models.
+type ChannelTransferChannel struct {
+	Name              string                  `json:"name"`
+	BaseURL           string                  `json:"baseUrl"`
+	APIFormat         string                  `json:"apiFormat,omitempty"`
+	SortOrder         int                     `json:"sortOrder"`
+	Enabled           bool                    `json:"enabled"`
+	ConcurrencyLimit  int                     `json:"concurrencyLimit"`
+	ProxyURL          string                  `json:"proxyUrl,omitempty"`
+	CatalogProviderID string                  `json:"catalogProviderId,omitempty"`
+	Models            []ChannelTransferModel  `json:"models"`
+}
+
+// ChannelTransferModel is one channel model in the envelope, carrying tiers.
+type ChannelTransferModel struct {
+	ModelKey                         string                  `json:"modelKey"`
+	ProviderModelKey                 string                  `json:"providerModelKey,omitempty"`
+	DisplayName                      string                  `json:"displayName"`
+	ChannelLabel                     string                  `json:"channelLabel,omitempty"`
+	TagsJSON                         string                  `json:"tags,omitempty"`
+	Description                      string                  `json:"description,omitempty"`
+	Icon                             string                  `json:"icon,omitempty"`
+	SortOrder                        int                     `json:"sortOrder"`
+	Capability                       string                  `json:"capability"`
+	Protocol                         string                  `json:"protocol"`
+	BillingMode                      string                  `json:"billingMode,omitempty"`
+	UnitPriceMicrocredits            int64                   `json:"unitPriceMicrocredits"`
+	InputTokenPriceMicrocredits      int64                   `json:"inputTokenPriceMicrocredits"`
+	OutputTokenPriceMicrocredits     int64                   `json:"outputTokenPriceMicrocredits"`
+	CachedTokenPriceMicrocredits     int64                   `json:"cachedTokenPriceMicrocredits"`
+	CacheWriteTokenPriceMicrocredits int64                   `json:"cacheWriteTokenPriceMicrocredits"`
+	ReferenceVideoUnitPriceMicrocredits        int64         `json:"referenceVideoUnitPriceMicrocredits"`
+	ReferenceVideoOutputTokenPriceMicrocredits int64         `json:"referenceVideoOutputTokenPriceMicrocredits"`
+	PriceConfigured                  bool                    `json:"priceConfigured"`
+	Enabled                          bool                    `json:"enabled"`
+	PriceCurrency                    string                  `json:"priceCurrency,omitempty"`
+	CapabilityConfigJSON             string                  `json:"capabilityConfig,omitempty"`
+	ReferenceVideoBilling            string                  `json:"referenceVideoBilling,omitempty"`
+	Tiers                            []ChannelTransferTier   `json:"priceTiers,omitempty"`
+}
+
+// ChannelTransferTier is one declarative price tier in the envelope.
+type ChannelTransferTier struct {
+	SelectorJSON                               string `json:"selector,omitempty"`
+	Resolution                                 string `json:"resolution,omitempty"`
+	VideoSeconds                               int    `json:"videoSeconds,omitempty"`
+	ProviderModelKey                           string `json:"providerModelKey,omitempty"`
+	BillingMode                                string `json:"billingMode,omitempty"`
+	UnitPriceMicrocredits                      int64  `json:"unitPriceMicrocredits"`
+	InputTokenPriceMicrocredits                int64  `json:"inputTokenPriceMicrocredits"`
+	OutputTokenPriceMicrocredits               int64  `json:"outputTokenPriceMicrocredits"`
+	CachedTokenPriceMicrocredits               int64  `json:"cachedTokenPriceMicrocredits"`
+	CacheWriteTokenPriceMicrocredits           int64  `json:"cacheWriteTokenPriceMicrocredits"`
+	TokenPriceRulesEnabled                     bool   `json:"tokenPriceRulesEnabled"`
+	TokenPriceRulesJSON                        string `json:"tokenPriceRules,omitempty"`
+	ReferenceVideoUnitPriceMicrocredits        int64  `json:"referenceVideoUnitPriceMicrocredits"`
+	ReferenceVideoOutputTokenPriceMicrocredits int64  `json:"referenceVideoOutputTokenPriceMicrocredits"`
+	PriceConfigured                            bool   `json:"priceConfigured"`
+	Enabled                                    bool   `json:"enabled"`
+	PriceVersion                               int64  `json:"priceVersion,omitempty"`
+}
+
+// ChannelTransferResult reports an import outcome; per-channel errors do not
+// abort the whole import, matching the legacy best-effort semantics.
+type ChannelTransferResult struct {
+	CreatedChannels []string `json:"createdChannels"`
+	UpdatedChannels []string `json:"updatedChannels"`
+	SavedModels     int      `json:"savedModels"`
+	SavedTiers      int      `json:"savedTiers"`
+	Errors          []string `json:"errors"`
+}
+
 // Directory is the read-only system-channel directory.
 type Directory interface {
 	Channel(ctx context.Context, id string) (Channel, error)
@@ -327,6 +431,12 @@ type Admin interface {
 	ImportUpstreamModels(ctx context.Context, actor, channelID string, candidates []UpstreamModelCandidate) ([]ChannelModel, error)
 	// TestChannelModel runs a neutral upstream probe for one channel model.
 	TestChannelModel(ctx context.Context, actor, channelModelID string) (ProbeResult, error)
+	// ExportChannels serializes the selected system channels (or all when ids
+	// is empty) into a credential-free portable envelope.
+	ExportChannels(ctx context.Context, actor string, ids []string) (ChannelTransferFile, error)
+	// ImportChannels upserts channels/models/tiers from a portable envelope.
+	// Format is fail-closed: only the accepted export formats are admitted.
+	ImportChannels(ctx context.Context, actor string, payload ChannelTransferFile) (ChannelTransferResult, error)
 }
 
 // CallLogger writes the redacted upstream call log.
