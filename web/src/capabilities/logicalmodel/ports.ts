@@ -2,6 +2,13 @@ import type {
   AdminModelDTO,
   LogicalModelDTO,
   LogicalModelDetailDTO,
+  LogicalModelPriceSKUDTO,
+  LogicalModelRevisionDTO,
+  LogicalModelRouteDTO,
+  LogicalModelWriteInput,
+  LogicalPriceSKUWriteInput,
+  LogicalRevisionPublishInput,
+  LogicalRouteWriteInput,
   UserGroup,
   UserGroupWriteInput,
 } from './contracts'
@@ -14,6 +21,39 @@ import type {
 export interface LogicalModelAdminPort {
   /** 列出后台可见的活跃模型投影；signal 用于透传取消。 */
   listModels(signal?: AbortSignal): Promise<AdminModelDTO[]>
+}
+
+/**
+ * 逻辑模型后台写轴：模型 CRUD + 发布修订 + 路由 / 价格 SKU save/delete。
+ * 全部走 `/admin/*` 管理员端点（非管理员 403，由后端会话判定）；失败抛分类化 `LogicalModelError`。
+ */
+export interface LogicalModelAdminWritePort {
+  /** 新建模型；code 唯一、name 非空、capability ∈ {text,image,video,audio}，冲突 ErrConflict。 */
+  createModel(input: LogicalModelWriteInput, signal?: AbortSignal): Promise<LogicalModelDTO>
+  /** 按 id 更新模型；后端强制 body.ID=路径 id。 */
+  updateModel(id: string, input: LogicalModelWriteInput, signal?: AbortSignal): Promise<LogicalModelDTO>
+  /** 按 id 归档模型（软删除）；成功后返回 void。 */
+  archiveModel(id: string, signal?: AbortSignal): Promise<void>
+  /** 为模型发布一条不可变修订；空串字段由后端补 `{}`。 */
+  publishRevision(
+    modelId: string,
+    input: LogicalRevisionPublishInput,
+    signal?: AbortSignal,
+  ): Promise<LogicalModelRevisionDTO>
+  /** 保存路由（新建或更新）；channel_model_id / revision_id 非空、weight>0。 */
+  saveRoute(input: LogicalRouteWriteInput, signal?: AbortSignal): Promise<LogicalModelRouteDTO>
+  /** 按 id 删除路由；成功后返回 void。 */
+  deleteRoute(id: string, signal?: AbortSignal): Promise<void>
+  /** 保存价格 SKU（新建或更新）；revision_id / code 非空、价格非负。 */
+  savePriceSKU(input: LogicalPriceSKUWriteInput, signal?: AbortSignal): Promise<LogicalModelPriceSKUDTO>
+  /** 按 id 删除价格 SKU；成功后返回 void。 */
+  deletePriceSKU(id: string, signal?: AbortSignal): Promise<void>
+}
+
+/** 逻辑模型后台详情读轴：一次取回模型 + 可选 active revision + 路由 + 价格 SKU。 */
+export interface LogicalModelAdminDetailPort {
+  /** 按 id 读取后台详情；routes / price_skus 缺字段或 null 归一化为 `[]`。 */
+  getAdminModelDetail(id: string, signal?: AbortSignal): Promise<LogicalModelDetailDTO>
 }
 
 /**

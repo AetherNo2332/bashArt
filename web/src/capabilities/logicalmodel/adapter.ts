@@ -16,13 +16,22 @@ import type {
   LogicalModelErrorCode,
   LogicalModelDTO,
   LogicalModelDetailDTO,
+  LogicalModelPriceSKUDTO,
+  LogicalModelRevisionDTO,
+  LogicalModelRouteDTO,
+  LogicalModelWriteInput,
+  LogicalPriceSKUWriteInput,
+  LogicalRevisionPublishInput,
+  LogicalRouteWriteInput,
   UserGroup,
   UserGroupWire,
   UserGroupWriteInput,
 } from './contracts'
 import type {
   GroupDirectoryAdminPort,
+  LogicalModelAdminDetailPort,
   LogicalModelAdminPort,
+  LogicalModelAdminWritePort,
   LogicalModelCatalogPort,
 } from './ports'
 
@@ -32,9 +41,11 @@ export interface LogicalModelAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合公共目录读轴、后台模型投影读轴与分组目录轴；app 可按需取其中任一轴注入。 */
+/** 适配器聚合公共目录读轴、后台读/写轴、后台详情轴与分组目录轴；app 可按需取其中任一轴注入。 */
 export interface LogicalModelAdapter
   extends LogicalModelAdminPort,
+    LogicalModelAdminWritePort,
+    LogicalModelAdminDetailPort,
     LogicalModelCatalogPort,
     GroupDirectoryAdminPort {}
 
@@ -153,6 +164,63 @@ function fromWire(wire: UserGroupWire): UserGroup {
   }
 }
 
+/**
+ * 模型写表单 → wire snake_case 载荷。只下发后端接受的描述字段；
+ * 价格字段新增模型后端有默认值，但 input 不含价格，这里补 0 保证 wire 完整且通过非负校验。
+ * id / revision 指针 / 时间戳均由后端生成，不下发。
+ */
+function toModelWire(input: LogicalModelWriteInput) {
+  return {
+    code: input.code.trim(),
+    name: input.name.trim(),
+    icon: input.icon.trim(),
+    description: input.description.trim(),
+    capability: input.capability.trim(),
+    enabled: input.enabled,
+    sort_order: input.sortOrder,
+    price_policy: input.pricePolicy.trim(),
+    billing_mode: input.billingMode.trim(),
+    unit_price_microcredits: 0,
+    input_price_microcredits: 0,
+    output_price_microcredits: 0,
+    cached_price_microcredits: 0,
+    cache_write_price_microcredits: 0,
+  }
+}
+
+/** 路由写表单 → wire；`id` 有值才下发（新建时后端忽略）。 */
+function toRouteWire(input: LogicalRouteWriteInput): Record<string, unknown> {
+  const wire: Record<string, unknown> = {
+    logical_model_revision_id: input.logicalModelRevisionId,
+    channel_model_id: input.channelModelId,
+    enabled: input.enabled,
+    priority: input.priority,
+    weight: input.weight,
+  }
+  if (input.id) wire.id = input.id
+  return wire
+}
+
+/** 价格 SKU 写表单 → wire snake_case；`id` 有值才下发（新建时后端忽略），version 由后端生成。 */
+function toPriceSKUWire(input: LogicalPriceSKUWriteInput): Record<string, unknown> {
+  const wire: Record<string, unknown> = {
+    logical_model_revision_id: input.logicalModelRevisionId,
+    code: input.code.trim(),
+    name: input.name.trim(),
+    selector_key: input.selectorKey.trim(),
+    selector_json: input.selectorJson.trim(),
+    billing_mode: input.billingMode.trim(),
+    unit_price_microcredits: input.unitPriceMicrocredits,
+    input_token_price_microcredits: input.inputTokenPriceMicrocredits,
+    output_token_price_microcredits: input.outputTokenPriceMicrocredits,
+    cached_token_price_microcredits: input.cachedTokenPriceMicrocredits,
+    priority: input.priority,
+    enabled: input.enabled,
+  }
+  if (input.id) wire.id = input.id
+  return wire
+}
+
 export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): LogicalModelAdapter {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
@@ -164,6 +232,150 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
         { method: 'GET', credentials: 'include', signal },
         fetchImpl,
       )
+    },
+    async createModel(input, signal) {
+      try {
+        return await requestJson<LogicalModelDTO>(
+          joinUrl(baseUrl, '/admin/logical-models'),
+          {
+            method: 'POST',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(toModelWire(input)),
+          },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async updateModel(id, input, signal) {
+      try {
+        return await requestJson<LogicalModelDTO>(
+          joinUrl(baseUrl, `/admin/logical-models/${encodeURIComponent(id)}`),
+          {
+            method: 'PUT',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(toModelWire(input)),
+          },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async archiveModel(id, signal) {
+      try {
+        await requestJson<Record<string, never>>(
+          joinUrl(baseUrl, `/admin/logical-models/${encodeURIComponent(id)}`),
+          { method: 'DELETE', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async publishRevision(modelId, input, signal) {
+      try {
+        return await requestJson<LogicalModelRevisionDTO>(
+          joinUrl(baseUrl, `/admin/logical-models/${encodeURIComponent(modelId)}/revisions`),
+          {
+            method: 'POST',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            // 空串原样下发，后端补 `{}`；这里不做trim/默认值替换。
+            body: JSON.stringify({
+              capability_spec_json: input.capabilitySpecJson,
+              default_options_json: input.defaultOptionsJson,
+            }),
+          },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async saveRoute(input, signal) {
+      try {
+        return await requestJson<LogicalModelRouteDTO>(
+          joinUrl(baseUrl, '/admin/logical-routes'),
+          {
+            method: 'POST',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(toRouteWire(input)),
+          },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async deleteRoute(id, signal) {
+      try {
+        await requestJson<Record<string, never>>(
+          joinUrl(baseUrl, `/admin/logical-routes/${encodeURIComponent(id)}`),
+          { method: 'DELETE', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async savePriceSKU(input, signal) {
+      try {
+        return await requestJson<LogicalModelPriceSKUDTO>(
+          joinUrl(baseUrl, '/admin/logical-price-skus'),
+          {
+            method: 'POST',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(toPriceSKUWire(input)),
+          },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async deletePriceSKU(id, signal) {
+      try {
+        await requestJson<Record<string, never>>(
+          joinUrl(baseUrl, `/admin/logical-price-skus/${encodeURIComponent(id)}`),
+          { method: 'DELETE', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async getAdminModelDetail(id, signal) {
+      try {
+        const wire = await requestJson<{
+          model: LogicalModelDTO
+          revision?: LogicalModelRevisionDTO
+          routes?: LogicalModelRouteDTO[] | null
+          price_skus?: LogicalModelPriceSKUDTO[] | null
+        }>(
+          joinUrl(baseUrl, `/admin/logical-models/${encodeURIComponent(id)}/detail`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return {
+          model: wire.model,
+          revision: wire.revision,
+          routes: wire.routes ?? [],
+          price_skus: wire.price_skus ?? [],
+        }
+      } catch (err) {
+        throw normalize(err)
+      }
     },
     async listCatalog(signal) {
       try {

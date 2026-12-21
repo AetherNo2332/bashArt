@@ -7,7 +7,9 @@ export type {
   GroupChannelGrantPort,
   GroupDirectoryAdminPort,
   GroupDirectoryPort,
+  LogicalModelAdminDetailPort,
   LogicalModelAdminPort,
+  LogicalModelAdminWritePort,
   LogicalModelCatalogPort,
 } from './ports'
 export type {
@@ -16,8 +18,13 @@ export type {
   LogicalModelErrorCode,
   LogicalModelDTO,
   LogicalModelDetailDTO,
+  LogicalModelPriceSKUDTO,
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
+  LogicalModelWriteInput,
+  LogicalPriceSKUWriteInput,
+  LogicalRevisionPublishInput,
+  LogicalRouteWriteInput,
   UserGroup,
   UserGroupWire,
   UserGroupWriteInput,
