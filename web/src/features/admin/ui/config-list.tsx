@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
@@ -105,11 +105,40 @@ export function ConfigList(props: {
   const onReload = props.onReload ?? props.reload
   const actionApi = useAdminAction(props.ports, { now: props.now, onReload })
   const [selected, setSelected] = useState<AdminRow | null>(null)
+  // 工具栏只有一个导入动作，用单个 ref 承载隐藏文件选择器。
+  const importFileRef = useRef<HTMLInputElement>(null)
   const hasDetail = props.config.detail !== undefined
 
   const toolbarActions = (props.config.actions ?? []).map((action) => {
     const disabled = actionDisabled(action, unavailable)
     const intent = action.intent
+    // 配置文件导入：按钮点击触发隐藏文件选择器，选中后把 File 交给 controller。
+    if (intent === 'importChannelsConfig') {
+      return (
+        <Fragment key={action.key}>
+          <input
+            ref={importFileRef}
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              if (file !== undefined) void actionApi.importChannelsConfigFile(file)
+              // 清空以便重复选择同一文件仍触发 change。
+              event.target.value = ''
+            }}
+          />
+          <Button
+            variant={action.variant ?? 'outline'}
+            size="sm"
+            disabled={disabled}
+            onClick={disabled ? undefined : () => importFileRef.current?.click()}
+          >
+            {t(action.labelKey as MessageKey)}
+          </Button>
+        </Fragment>
+      )
+    }
     return (
       <Button
         key={action.key}

@@ -214,6 +214,8 @@ submitGroup: (input: AdminUserGroupDraft) => Promise<void>
   dismissNotice: () => void
   /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
   exportItems: (runId: string) => void
+  /** 把用户选中的渠道配置文件交给端口导入；结果经分类化 Notice 回执，成功后重读列表。 */
+  importChannelsConfigFile: (file: File) => Promise<void>
   /** 禁用兑换码批次；返回是否成功（成功后由调用方重读父列表）。 */
   disableBatch: (id: string, note?: string) => Promise<boolean>
   /** 禁用单条兑换码；返回是否成功。 */
@@ -379,6 +381,30 @@ setGroupDialog(null)
     [device],
   )
 
+  // 渠道配置导出：端口返回 JSON Blob（无 signal）；真实 Blob 经设备端口下载，
+  // null / 非 Blob / 异常一律落不可用提示，不伪造下载文件。
+  const runConfigExport = useCallback(async () => {
+    setNotice(null)
+    let blob: Blob | null
+    try {
+      blob = await ports.exportChannelsConfig()
+    } catch {
+      setNotice({ tone: 'warning', messageKey: 'admin.channel.exportConfig.unavailable' })
+      return
+    }
+    if (!(blob instanceof Blob)) {
+      setNotice({ tone: 'warning', messageKey: 'admin.channel.exportConfig.unavailable' })
+      return
+    }
+    const url = device.download.createObjectUrl(blob)
+    try {
+      device.download.triggerDownload(url, 'channels.json')
+    } finally {
+      device.download.revokeObjectUrl(url)
+    }
+    setNotice({ tone: 'info', messageKey: 'admin.channel.exportConfig.done' })
+  }, [device, ports])
+
   // 写轴：分类化回执归一为成功 / 失败 Notice；异常同样落失败回执，不抛给视图。
   const runWrite = useCallback(
     async (fn: () => Promise<AdminWriteResult>): Promise<boolean> => {
@@ -444,6 +470,15 @@ setGroupDialog(null)
         case 'exportPaymentItems': {
           // 明细导出需要选定批次 runId；页面级动作尚无行选择上下文，回退不可用提示。
           setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
+          return
+        }
+        case 'exportChannelsConfig': {
+          void runConfigExport()
+          return
+        }
+        case 'importChannelsConfig': {
+          // 文件选择由视图层触发；这里只清瞬时状态，选中后调 importChannelsConfigFile。
+          setNotice(null)
           return
         }
         case 'runPaymentReconciliation': {
@@ -526,7 +561,7 @@ case 'createUserGroup':
           return
       }
     },
-    [clearTransient, now, ports, runDirectExport],
+    [clearTransient, device, now, ports, runConfigExport, runDirectExport],
   )
 
   const triggerAction = useCallback(
@@ -729,6 +764,44 @@ case 'editChannel':
       )
     }
   }, [importDialog, ports, onReload])
+
+  // 渠道配置文件导入：把视图选中的 File 交给端口，按真实回执分类落 Notice；
+  // 部分成功（有 errors）用 warning，全成功用 info，失败 / 异常保留真实 message。
+  const importChannelsConfigFile = useCallback(
+    async (file: File) => {
+      setNotice(null)
+      let result: Awaited<ReturnType<AdminPorts['importChannelsConfig']>>
+      try {
+        result = await ports.importChannelsConfig(file)
+      } catch {
+        setNotice({ tone: 'danger', messageKey: 'admin.channel.importConfig.failed', detail: '' })
+        return
+      }
+      if (result.ok) {
+        const failed = result.errors.length
+        setNotice({
+          tone: failed > 0 ? 'warning' : 'info',
+          messageKey:
+            failed > 0 ? 'admin.channel.importConfig.partial' : 'admin.channel.importConfig.done',
+          params: {
+            created: result.created.length,
+            updated: result.updated.length,
+            models: result.savedModels,
+            tiers: result.savedTiers,
+            failed,
+          },
+        })
+        onReload?.()
+      } else {
+        setNotice({
+          tone: 'danger',
+          messageKey: 'admin.channel.importConfig.failed',
+          detail: result.message,
+        })
+      }
+    },
+    [ports, onReload],
+  )
 
   // ── 公告 / 横幅写轴 ──────────────────────────────────────────────────────
 
@@ -1390,6 +1463,7 @@ submitGroup,
     confirmRowAction,
     dismissNotice,
     exportItems,
+    importChannelsConfigFile,
     disableBatch,
     disableCode,
     deleteResources,

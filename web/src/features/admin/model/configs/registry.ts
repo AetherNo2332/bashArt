@@ -420,10 +420,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
       { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editChannel' },
       { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteChannel' },
     ],
-    // 新建 / 编辑 / 删除已接通；导出后端无 ExportSystemChannels 合同，保持禁用占位（P1）。
+    // 新建 / 编辑 / 删除已接通；配置文件导入 / 导出已接通（导出 JSON、导入兼容格式）。
     actions: [
       { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createChannel' },
-      { key: 'export', labelKey: 'admin.action.export', variant: 'ghost', disabled: true },
+      { key: 'export', labelKey: 'admin.action.export', variant: 'ghost', intent: 'exportChannelsConfig' },
+      { key: 'import', labelKey: 'admin.action.import', variant: 'ghost', intent: 'importChannelsConfig' },
     ],
   },
   {

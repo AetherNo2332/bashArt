@@ -652,4 +652,36 @@ describe('ConfigList 声明驱动动作', () => {
       await view.cleanup()
     }
   })
+
+  test('channels：导入按钮触发隐藏文件选择器，选中文件后调用导入端口', async () => {
+    const zh = await loadMessages()
+    const calls: File[] = []
+    const picked = new win.File(['{}'], 'channels.json', { type: 'application/json' }) as unknown as File
+    const view = await mount(configById('channels')!, {
+      importChannelsConfig: async (file) => {
+        calls.push(file)
+        return { ok: true, created: [], updated: [], savedModels: 0, savedTiers: 0, errors: [] }
+      },
+    })
+    try {
+      const importButton = view.buttonByText(zh['admin.action.import'])
+      expect(importButton).toBeDefined()
+      expect(importButton?.disabled).toBe(false)
+      const exportButton = view.buttonByText(zh['admin.action.export'])
+      expect(exportButton?.disabled).toBe(false)
+
+      const input = win.document.querySelector('input[type="file"]') as unknown as HTMLInputElement
+      expect(input).not.toBeNull()
+      expect(input.accept).toBe('application/json,.json')
+      Object.defineProperty(input, 'files', { value: [picked], configurable: true })
+      await _act(async () => {
+        input.dispatchEvent(new win.Event('change', { bubbles: true }) as unknown as Event)
+      })
+      expect(calls).toEqual([picked])
+      // 清空 value，允许重复选择同一文件。
+      expect(input.value).toBe('')
+    } finally {
+      await view.cleanup()
+    }
+  })
 })

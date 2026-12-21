@@ -83,6 +83,20 @@ const ORDER_EXPORT_ACTION: ConfigAction = {
   intent: 'exportPaymentOrders',
 }
 
+const EXPORT_CHANNELS_CONFIG_ACTION: ConfigAction = {
+  key: 'export',
+  labelKey: 'admin.action.export',
+  variant: 'ghost',
+  intent: 'exportChannelsConfig',
+}
+
+const IMPORT_CHANNELS_CONFIG_ACTION: ConfigAction = {
+  key: 'import',
+  labelKey: 'admin.action.import',
+  variant: 'ghost',
+  intent: 'importChannelsConfig',
+}
+
 const ORDER_ROW: AdminRow = {
   order: 'order-1',
   user: 'u1',
@@ -865,6 +879,143 @@ describe('useAdminAction', () => {
         messageKey: 'admin.action.notice.conflict',
       })
       expect(reloads).toBe(0)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('渠道配置导出：真实 Blob 经设备端口下载 channels.json，成功落 info Notice', async () => {
+    const blob = new Blob(['{"format":"bashart.system-channels"}'], { type: 'application/json' })
+    const h = mount({ exportChannelsConfig: async () => blob })
+    try {
+      await runAction(() => h.api.triggerAction(EXPORT_CHANNELS_CONFIG_ACTION))
+      expect(h.device.downloads).toEqual([
+        { url: 'blob:fake-device/1', filename: 'channels.json' },
+      ])
+      expect(h.device.activeObjectUrls.size).toBe(0)
+      expect(h.device.revokedObjectUrls).toEqual(['blob:fake-device/1'])
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.channel.exportConfig.done',
+      })
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('渠道配置导出：端口返回 null / 抛异常落不可用提示，不落假文件', async () => {
+    for (const override of [
+      { exportChannelsConfig: async () => null },
+      {
+        exportChannelsConfig: async () => {
+          throw new Error('offline')
+        },
+      },
+    ]) {
+      const h = mount(override)
+      try {
+        await runAction(() => h.api.triggerAction(EXPORT_CHANNELS_CONFIG_ACTION))
+        expect(h.device.downloads).toEqual([])
+        expect(h.api.notice).toEqual({
+          tone: 'warning',
+          messageKey: 'admin.channel.exportConfig.unavailable',
+        })
+      } finally {
+        h.dispose()
+      }
+    }
+  })
+
+  test('渠道配置导入：intent 只清 Notice，文件由 importChannelsConfigFile 交给端口', async () => {
+    let reloads = 0
+    const h = mount(
+      {
+        importChannelsConfig: async () => ({
+          ok: true,
+          created: ['c1'],
+          updated: ['c2'],
+          savedModels: 3,
+          savedTiers: 2,
+          errors: [],
+        }),
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    const file = new win.File(['{}'], 'channels.json', { type: 'application/json' }) as unknown as File
+    try {
+      act(() => h.api.triggerAction(IMPORT_CHANNELS_CONFIG_ACTION))
+      expect(h.api.notice).toBeNull()
+      await runAction(() => h.api.importChannelsConfigFile(file))
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.channel.importConfig.done',
+        params: { created: 1, updated: 1, models: 3, tiers: 2, failed: 0 },
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('渠道配置导入：部分成功落 warning（含失败计数），失败 / 异常保留真实明细不刷新', async () => {
+    let reloads = 0
+    const h = mount(
+      {
+        importChannelsConfig: async (file) => {
+          if (file.name === 'partial.json') {
+            return {
+              ok: true,
+              created: [],
+              updated: ['c1'],
+              savedModels: 0,
+              savedTiers: 1,
+              errors: ['skip: bad channel'],
+            }
+          }
+          if (file.name === 'failed.json') {
+            return { ok: false, kind: 'invalid_format', message: 'bad format' }
+          }
+          throw new Error('offline')
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      await runAction(() =>
+        h.api.importChannelsConfigFile(
+          new win.File(['{}'], 'partial.json', { type: 'application/json' }) as unknown as File,
+        ),
+      )
+      expect(h.api.notice).toEqual({
+        tone: 'warning',
+        messageKey: 'admin.channel.importConfig.partial',
+        params: { created: 0, updated: 1, models: 0, tiers: 1, failed: 1 },
+      })
+      expect(reloads).toBe(1)
+
+      await runAction(() =>
+        h.api.importChannelsConfigFile(
+          new win.File(['{}'], 'failed.json', { type: 'application/json' }) as unknown as File,
+        ),
+      )
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.channel.importConfig.failed',
+        detail: 'bad format',
+      })
+      expect(reloads).toBe(1)
+
+      await runAction(() =>
+        h.api.importChannelsConfigFile(
+          new win.File(['{}'], 'throws.json', { type: 'application/json' }) as unknown as File,
+        ),
+      )
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.channel.importConfig.failed',
+        detail: '',
+      })
+      expect(reloads).toBe(1)
     } finally {
       h.dispose()
     }
