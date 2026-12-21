@@ -22,22 +22,34 @@ type Deps struct {
 	Admin     api.Admin
 	Groups    api.Groups
 	Authorize func(context.Context, *http.Request) (string, error)
+	// Defaults is the injected model-default invariant. It is reached only
+	// through the api.Defaults contract; no implementation is imported here.
+	Defaults api.Defaults
+	// Principal resolves the signed-in user id for /api/model-defaults. It is
+	// nil-safe at construction: the user endpoints fail closed when absent.
+	Principal func(r *http.Request) (userID string, err error)
 }
 
-// Handler serves the public catalog and the admin routing configuration.
+// Handler serves the public catalog, the user model defaults and the admin
+// routing/configuration surface.
 type Handler struct {
 	directory api.Directory
 	admin     api.Admin
 	groups    api.Groups
 	authorize func(context.Context, *http.Request) (string, error)
+	defaults  api.Defaults
+	principal func(r *http.Request) (userID string, err error)
 }
 
-// New validates every dependency.
+// New validates every dependency. Defaults and Principal are optional: the
+// catalog/admin routes stay usable when they are not wired, while the model
+// defaults routes fail closed instead of panicking.
 func New(deps Deps) (*Handler, error) {
 	if deps.Directory == nil || deps.Admin == nil || deps.Groups == nil || deps.Authorize == nil {
 		return nil, errors.New("logicalmodel/http: Directory, Admin, Groups and Authorize are required")
 	}
-	return &Handler{directory: deps.Directory, admin: deps.Admin, groups: deps.Groups, authorize: deps.Authorize}, nil
+	return &Handler{directory: deps.Directory, admin: deps.Admin, groups: deps.Groups,
+		authorize: deps.Authorize, defaults: deps.Defaults, principal: deps.Principal}, nil
 }
 
 // ServeHTTP dispatches public reads and authorized admin writes.
@@ -71,6 +83,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeResultStatus(w, http.StatusOK, body, nil)
 		return
 	}
+	if path == "/api/model-defaults" {
+		h.userDefaults(w, r)
+		return
+	}
 	if !strings.HasPrefix(path, "/admin/") {
 		writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 		return
@@ -81,6 +97,75 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.adminRequest(w, r, path, actor)
+}
+
+// defaultResolveDTO is the wire shape of a resolved default. An unset default
+// is reported with found=false and an empty model_id, never as an error.
+type defaultResolveDTO struct {
+	ModelID string `json:"model_id"`
+	Scope   string `json:"scope"`
+	Found   bool   `json:"found"`
+}
+
+// defaultRowDTO is the wire shape of a stored model-default row. api.ModelDefault
+// carries no JSON tags, so the surface projects it explicitly.
+type defaultRowDTO struct {
+	ModelID    string `json:"model_id"`
+	Scope      string `json:"scope"`
+	ScopeID    string `json:"scope_id"`
+	Capability string `json:"capability"`
+	Revision   int64  `json:"revision"`
+}
+
+func defaultRow(row api.ModelDefault) defaultRowDTO {
+	return defaultRowDTO{ModelID: row.ModelID, Scope: row.Scope, ScopeID: row.ScopeID,
+		Capability: row.Capability, Revision: row.Revision}
+}
+
+// userDefaults serves the signed-in user's read/write surface. The scope is
+// always forced to "user" with the resolved principal as its id; a client
+// supplied scope is never trusted.
+func (h *Handler) userDefaults(w http.ResponseWriter, r *http.Request) {
+	if h.principal == nil || h.defaults == nil {
+		writeError(w, http.StatusUnauthorized, "logicalmodel.unauthenticated", "sign-in is required")
+		return
+	}
+	userID, err := h.principal(r)
+	if err != nil || strings.TrimSpace(userID) == "" {
+		writeError(w, http.StatusUnauthorized, "logicalmodel.unauthenticated", "sign-in is required")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		row, found, err := h.defaults.Resolve(r.Context(), r.URL.Query().Get("capability"), userID)
+		if err != nil {
+			writeResult(w, nil, err)
+			return
+		}
+		out := defaultResolveDTO{}
+		if found {
+			out.ModelID, out.Scope, out.Found = row.ModelID, row.Scope, true
+		}
+		writeResult(w, out, nil)
+	case http.MethodPut:
+		var body struct {
+			Scope            string `json:"scope,omitempty"` // accepted for wire compatibility, never used
+			Capability       string `json:"capability"`
+			ModelID          string `json:"model_id"`
+			ExpectedRevision int64  `json:"expected_revision"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		row, err := h.defaults.Set(r.Context(), userID, api.ScopeUser, userID, body.Capability, body.ModelID, body.ExpectedRevision)
+		if err != nil {
+			writeResult(w, nil, err)
+			return
+		}
+		writeResult(w, defaultRow(row), nil)
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "logicalmodel.method", "method not allowed")
+	}
 }
 
 func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, actor string) {
@@ -235,6 +320,43 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		body.ID = id
 		item, err := h.groups.Update(r.Context(), actor, body)
 		writeResult(w, item, err)
+	case path == "/admin/model-defaults" && r.Method == http.MethodGet:
+		if h.defaults == nil {
+			writeError(w, http.StatusInternalServerError, "logicalmodel.error", "model defaults are not configured")
+			return
+		}
+		items, err := h.defaults.List(r.Context(), r.URL.Query().Get("scope"), r.URL.Query().Get("scope_id"))
+		if err != nil {
+			writeResult(w, nil, err)
+			return
+		}
+		rows := make([]defaultRowDTO, 0, len(items))
+		for _, item := range items {
+			rows = append(rows, defaultRow(item))
+		}
+		writeResult(w, rows, nil)
+	case path == "/admin/model-defaults" && r.Method == http.MethodPut:
+		if h.defaults == nil {
+			writeError(w, http.StatusInternalServerError, "logicalmodel.error", "model defaults are not configured")
+			return
+		}
+		var body struct {
+			Scope            string `json:"scope"`
+			ScopeID          string `json:"scope_id"`
+			Capability       string `json:"capability"`
+			ModelID          string `json:"model_id"`
+			ExpectedRevision int64  `json:"expected_revision"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		row, err := h.defaults.Set(r.Context(), actor, body.Scope, body.ScopeID,
+			body.Capability, body.ModelID, body.ExpectedRevision)
+		if err != nil {
+			writeResult(w, nil, err)
+			return
+		}
+		writeResult(w, defaultRow(row), nil)
 	default:
 		writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 	}
@@ -260,13 +382,15 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 	if err != nil {
 		code := http.StatusInternalServerError
 		switch {
-		case errors.Is(err, api.ErrNotFound), errors.Is(err, api.ErrGroupNotFound), errors.Is(err, api.ErrNoRoute):
+		case errors.Is(err, api.ErrNotFound), errors.Is(err, api.ErrGroupNotFound), errors.Is(err, api.ErrNoRoute),
+			errors.Is(err, api.ErrDefaultNotFound):
 			code = http.StatusNotFound
-		case errors.Is(err, api.ErrConflict), errors.Is(err, api.ErrDefaultGroupProtected):
+		case errors.Is(err, api.ErrConflict), errors.Is(err, api.ErrDefaultGroupProtected),
+			errors.Is(err, api.ErrDefaultRevisionConflict):
 			code = http.StatusConflict
 		case errors.Is(err, api.ErrInvalid), errors.Is(err, api.ErrInvalidState), errors.Is(err, api.ErrCurrencyUnsupported),
 			errors.Is(err, api.ErrGroupRatioOutOfRange), errors.Is(err, api.ErrRevisionImmutable),
-			errors.Is(err, api.ErrCapabilityMismatch):
+			errors.Is(err, api.ErrCapabilityMismatch), errors.Is(err, api.ErrDefaultModelInvalid):
 			code = http.StatusBadRequest
 		case errors.Is(err, api.ErrRouteDispatchUncertain):
 			code = http.StatusConflict

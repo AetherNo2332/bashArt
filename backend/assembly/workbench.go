@@ -186,6 +186,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	logicalModule, err := logicalmodel.New(logicalmodelapi.Deps{
 		Store: logicalStore, Audit: auditSink, Channels: NewLogicalModelChannelAccess(channelModule), Now: now, NewID: newID,
+		DefaultStore:  logicalStore,
+		ValidateModel: logicalModelDefaultValidator(logicalStore),
 	})
 	if err != nil {
 		return nil, err
@@ -289,6 +291,14 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	logicalHandler, err := logicalsurface.New(logicalsurface.Deps{
 		Directory: logicalModule, Admin: logicalModule, Groups: logicalModule, Authorize: adminHook,
+		Defaults: logicalModule.Defaults(),
+		Principal: func(r *http.Request) (string, error) {
+			principal, err := resolveRequestPrincipal(slice1.Identity, r)
+			if err != nil {
+				return "", err
+			}
+			return principal.UserID, nil
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -332,6 +342,10 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/protocols/", protocolHandler)
 	out.Routes.Handle("/api/models", logicalHandler)
 	out.Routes.Handle("/api/models/", logicalHandler)
+	out.Routes.Handle("/api/model-defaults", logicalHandler)
+	out.Routes.Handle("/api/model-defaults/", logicalHandler)
+	out.Routes.Handle("/admin/model-defaults", logicalHandler)
+	out.Routes.Handle("/admin/model-defaults/", logicalHandler)
 	out.Routes.Handle("/api/workbench/", workbenchHandler)
 	out.Routes.Handle(taskhttp.BasePath, taskHandler)
 	out.Routes.Handle(taskhttp.BasePath+"/", taskHandler)

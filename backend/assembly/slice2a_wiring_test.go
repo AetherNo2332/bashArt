@@ -234,6 +234,8 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	logicalMod, err := logicalmodel.New(logicalmodelapi.Deps{
 		Store: logicalStore, Audit: auditSink, Channels: assembly.NewLogicalModelChannelAccess(channelMod),
 		Now: func() time.Time { return fixedNow }, NewID: newID,
+		DefaultStore:  logicalStore,
+		ValidateModel: func(context.Context, string, string) (bool, error) { return true, nil },
 	})
 	if err != nil {
 		t.Fatalf("logicalmodel new: %v", err)
