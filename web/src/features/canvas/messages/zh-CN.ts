@@ -244,6 +244,7 @@ const messages = {
   'canvas.field.model': '模型',
   'canvas.field.ratio': '比例',
   'canvas.field.size': '尺寸',
+  'canvas.field.sizeSource': '尺寸来源',
   'canvas.field.seed': '种子',
   'canvas.field.duration': '时长',
   'canvas.field.status': '状态',

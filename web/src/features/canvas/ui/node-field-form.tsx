@@ -239,7 +239,13 @@ function SelectField(props: FieldProps) {
   const { nodeId, field } = props
   const t = useT()
   const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
-  // D-B02：候选目前是声明里的静态枚举；真实候选目录（模型 / 比例 / 尺寸）归 logicalmodel，未接。
+  // 候选来自生成物 node-declarations.json 的 values（源头是后端 node 声明表），
+  // 例如新增的 sizeSource 就按声明的 select + 枚举直接渲染，前端不写第二份值域。
+  // D-B02 现状：protocol capabilities 已随 /admin/protocols 运行时下发，并在 admin
+  // 能力编辑器消费；但 canvas 侧没有"当前节点 model → protocol"的可消费链路——
+  // 公共模型目录不带 protocol，带 protocol 的 channeladmin 目录是 admin 端点。
+  // 因此这里不硬造映射 / 不深 import，继续用声明候选；后续由后端在 node 读视图
+  // 下发 capability 候选，或暴露非管理员查询端口后再切 capability 门面。
   const options = field.values ?? []
   const selected = typeof value === 'string' && value.length > 0 ? value : undefined
 
@@ -258,7 +264,8 @@ function SelectField(props: FieldProps) {
 }
 
 /**
- * 比例选择：候选仍是声明里的静态枚举 `field.values`，外观换成等比矩形图标网格（老 ImageSizePicker）。
+ * 比例选择：候选与 select 同源，取生成物声明的 `field.values`（protocol capabilities
+ * 的 canvas 消费链路尚未具备，见 SelectField 注释），外观换成等比矩形图标网格（老 ImageSizePicker）。
  * 选中即提交（与 select 同一条即时写路径，不走草稿）。
  */
 function RatioField(props: FieldProps) {

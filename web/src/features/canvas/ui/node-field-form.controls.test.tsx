@@ -198,6 +198,27 @@ describe('字段控件按 control 分派到 shared/ui 通用件', () => {
     }
   })
 
+  test('sizeSource：新增声明字段按 select 渲染，候选取自生成物 values', async () => {
+    const { findDeclaration } = await import('../model/field-declarations')
+    const field = findDeclaration('image', 'sizeSource')
+    if (!field) throw new Error('sizeSource declaration missing from generated artifact')
+    expect(field.control).toBe('select')
+    expect(field.values).toEqual(['default', 'manual', 'reference'])
+
+    const commits: [string, string, unknown][] = []
+    const { host, click, cleanup } = await mount([field], (nodeId, path, value) => {
+      commits.push([nodeId, path, value])
+    }, 'image')
+    try {
+      const options = [...host.querySelectorAll('[data-option]')] as unknown as HTMLElement[]
+      expect(options.map((node) => node.dataset.option)).toEqual(['default', 'manual', 'reference'])
+      click('[data-option="reference"]')
+      expect(commits).toEqual([['n1', 'sizeSource', 'reference']])
+    } finally {
+      await cleanup()
+    }
+  })
+
   test('ratio：候选来自声明 values，当前值 aria-pressed，点击经 onCommitField 提交', async () => {
     const commits: [string, string, unknown][] = []
     const { host, click, cleanup } = await mount([decl('zz_ratio', 'ratio', ['1:1', '16:9'])], (nodeId, path, value) => {

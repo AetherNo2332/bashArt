@@ -2049,6 +2049,7 @@ export const MESSAGE_KEYS = [
   'canvas.field.scopeId',
   'canvas.field.seed',
   'canvas.field.size',
+  'canvas.field.sizeSource',
   'canvas.field.status',
   'canvas.field.title',
   'canvas.field.width',

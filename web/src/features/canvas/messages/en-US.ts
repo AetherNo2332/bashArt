@@ -244,6 +244,7 @@ const messages = {
   'canvas.field.model': 'Model',
   'canvas.field.ratio': 'Ratio',
   'canvas.field.size': 'Size',
+  'canvas.field.sizeSource': 'Size source',
   'canvas.field.seed': 'Seed',
   'canvas.field.duration': 'Duration',
   'canvas.field.status': 'Status',
