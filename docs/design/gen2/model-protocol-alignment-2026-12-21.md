@@ -1,7 +1,34 @@
 # 模型协议与前端配置选择器对齐方案（2026-12-21）
 
-> 状态：待评审。本文是施工摘要，真相源为 `AGENTS.md` / `backend/ARCHITECTURE.md` / 本文引用的侦察证据。
-> 老项目 `open-ai-canvas-pr3` 只读侦察，不复制目录结构、不搬 antd/store、不搬 `protocol ===` 分支。
+> 状态：L1+L2 已施工完成（2026-12-21），验收全绿。本文是施工摘要，真相源为 `AGENTS.md` / `backend/ARCHITECTURE.md` / 本文引用的侦察证据。
+> 老项目 `open-ai-canvas-pr3` 只读侦察，不复制目录结构、不搬 antd/store，不搬 `protocol ===` 分支。
+
+## 施工结果（2026-12-21）
+
+L1+L2 全部落地，后端 `go test -race ./capability/protocol/...` + arch 0 findings，前端 `bun run verify` 全绿（i18n 2939×2 / 1530 tests / guard / size B1-B3）。commit 链（均未 push）：
+
+| commit | 内容 |
+|---|---|
+| `476010394` | 后端协议目录 `GET /admin/protocols` 只读出口 + 窄测 |
+| `f30aad7af` | manifest 能力规格声明段 + 首批 4 协议声明数据 |
+| `5a1356153` | 前端 `capabilities/protocol` 五件套 |
+| `4d8db4a6c` | assembly 挂载 `/admin/protocols` |
+| `bb1ead3e2` | 前端协议选择器 + 能力配置编辑器组件 |
+| `df5c7d257` | capabilities 运行时下发（生成期函数 + 陈旧检查，规避 G4 禁止的包级 var） |
+| `da37ba92b` | assembly 注入 Capabilities 到出口 |
+| `f95f12a41` | 前端集成接线（app 装配 / admin 端口 / hooks / i18n 源文案） |
+| `f912a439f` | i18n 生成物 |
+
+**关键实现决策**：capabilities 用"运行时下发"而非 codegen 前端镜像表——值域唯一真源是 `manifests/*.json`，用确定性 `gen` 生成函数内字面量（无包级 var，过 G4）+ 逐字节陈旧检查；前端读 `/admin/protocols` 行里的 `capabilities`，不固化任何值域。`CapabilityProvider` 端口放 `api/contract.go`（非 deps.go）规避 G3。
+
+**已对齐的能力**：
+- 协议选择器 `ProtocolSelect`：替换 channel-model-dialog 的裸 protocol 文本框，选项从 `Registry.List` 派生、按 capability 过滤、零硬编码。
+- 能力配置编辑器 `CapabilityEditor`：按 `capabilities` 声明的 `Control`/`Kind` 派生控件与文案，零 `key ===` 映射表。
+
+**剩余缺口（诚实登记，需后续决策）**：
+1. **能力编辑器在逻辑模型 revision 发布弹窗走降级 Textarea**：`PublishDialog` 的列表行不带 protocol，`capabilitySpec` 传 undefined。根因是语义未定——逻辑模型 revision 的能力规格应来自自身冻结的 `capabilitySpecJSON` 还是渠道模型 protocol，需产品决策；本轮不强接。hook 已预留 `protocolId`，行一旦带 protocol 即自动注入编辑器。
+2. **首批协议仅 4 个**（deepseek-chat / chat-completion / openai-image / seedance-videos-compatible），用户点名的 gemini / banana / minimax / openai-response / newapi 等 9 个待 W2 同模板补；banana 是模型名（随 gemini-image），非独立协议。
+3. **L3 未做**（Agent 模型选择消费 spec + 跨渠道分组），按本轮范围 L1+L2 收口。
 
 ## 1. 结论与范围
 
