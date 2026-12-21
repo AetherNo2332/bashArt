@@ -297,6 +297,55 @@ describe('capabilities/channeladmin adapter', () => {
     expect(calls[5]?.input).toBe('/admin/channel-models/m1')
   })
 
+  test('exportChannels 走 GET /admin/channels/export，ids 以逗号拼接', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z', channels: [] }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+    const file = await adapter.exportChannels(['c1', 'c2'])
+    expect(file.format).toBe('bashart.system-channels')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/channels/export?ids=c1%2Cc2')
+  })
+
+  test('exportChannels 无 ids 时不带查询串', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z', channels: [] }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+    await adapter.exportChannels()
+    expect(calls[0]?.input).toBe('/admin/channels/export')
+  })
+
+  test('importChannels 走 POST /admin/channels/import 回传信封', async () => {
+    const result = { createdChannels: ['legacy'], updatedChannels: [], savedModels: 2, savedTiers: 1, errors: [] }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, result))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+    const file = {
+      format: 'yingce.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z',
+      channels: [],
+    }
+    const got = await adapter.importChannels(file)
+    expect(got).toEqual(result)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/admin/channels/import')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual(file)
+  })
+
+  test('importChannels 分类化 400 错误为 invalid', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(400, { code: 'channeladmin.error', message: 'unaccepted format' }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+    try {
+      await adapter.importChannels({ format: 'evil', version: 1, exportedAt: '', channels: [] })
+      throw new Error('should have thrown')
+    } catch (err) {
+      expect((err as { kind: string }).kind).toBe('invalid')
+    }
+  })
+
   test('exportLogsCsv 不携带 page/page_size，保留筛选条件并返回 CSV Blob', async () => {
     const body = 'id,model\ncl-1,model-a\n'
     const { fetchImpl, calls } = fakeFetch(

@@ -17,6 +17,11 @@ export type {
   ChannelAdminErrorCode,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
+  ChannelTransferFileDTO,
+  ChannelTransferChannelDTO,
+  ChannelTransferModelDTO,
+  ChannelTransferTierDTO,
+  ChannelTransferResultDTO,
   ProbeResultDTO,
   UpstreamCandidateDTO,
 } from './contracts'

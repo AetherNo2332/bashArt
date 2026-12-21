@@ -197,6 +197,89 @@ export interface CallLogQuery {
 }
 
 // ---------------------------------------------------------------------------
+// 配置导入导出（凭证无关的可移植信封，camelCase 对齐后端 wire）
+// ---------------------------------------------------------------------------
+
+/** 后台渠道配置导出信封顶层。 */
+export interface ChannelTransferFileDTO {
+  format: string
+  version: number
+  exportedAt: string
+  channels: ChannelTransferChannelDTO[]
+}
+
+/** 导出信封中的单个渠道（不含任何凭证）。 */
+export interface ChannelTransferChannelDTO {
+  name: string
+  baseUrl: string
+  apiFormat?: string
+  sortOrder: number
+  enabled: boolean
+  concurrencyLimit: number
+  proxyUrl?: string
+  catalogProviderId?: string
+  models: ChannelTransferModelDTO[]
+}
+
+/** 导出信封中的单个渠道模型。 */
+export interface ChannelTransferModelDTO {
+  modelKey: string
+  providerModelKey?: string
+  displayName: string
+  channelLabel?: string
+  tags?: string
+  description?: string
+  icon?: string
+  sortOrder: number
+  capability: string
+  protocol: string
+  billingMode?: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  cacheWriteTokenPriceMicrocredits: number
+  referenceVideoUnitPriceMicrocredits?: number
+  referenceVideoOutputTokenPriceMicrocredits?: number
+  priceConfigured: boolean
+  enabled: boolean
+  priceCurrency?: string
+  capabilityConfig?: string
+  referenceVideoBilling?: string
+  priceTiers?: ChannelTransferTierDTO[]
+}
+
+/** 导出信封中的单个定价档。 */
+export interface ChannelTransferTierDTO {
+  selector?: string
+  resolution?: string
+  videoSeconds?: number
+  providerModelKey?: string
+  billingMode?: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  cacheWriteTokenPriceMicrocredits: number
+  tokenPriceRulesEnabled: boolean
+  tokenPriceRules?: string
+  referenceVideoUnitPriceMicrocredits?: number
+  referenceVideoOutputTokenPriceMicrocredits?: number
+  priceConfigured: boolean
+  enabled: boolean
+  priceVersion?: number
+}
+
+/** 导入回执：逐渠道成败与计数，不以 boolean 含糊表达。 */
+export interface ChannelTransferResultDTO {
+  createdChannels: string[]
+  updatedChannels: string[]
+  savedModels: number
+  savedTiers: number
+  errors: string[]
+}
+
+// ---------------------------------------------------------------------------
 // 错误分类
 // ---------------------------------------------------------------------------
 

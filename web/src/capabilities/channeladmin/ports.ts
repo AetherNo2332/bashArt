@@ -8,6 +8,8 @@ import type {
   CallLogStats,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
+  ChannelTransferFileDTO,
+  ChannelTransferResultDTO,
   ProbeResultDTO,
   UpstreamCandidateDTO,
 } from './contracts'
@@ -55,6 +57,10 @@ export interface ChannelAdminPort {
   updateChannelModel(id: string, input: ChannelModelWriteDTO): Promise<AdminChannelModelDTO>
   /** 删除一个渠道模型（软删除）。 */
   deleteChannelModel(id: string): Promise<void>
+  /** 导出系统渠道配置为凭证无关的可移植信封；ids 为空导出全部。 */
+  exportChannels(ids?: string[]): Promise<ChannelTransferFileDTO>
+  /** 导入配置文件信封；format 门禁由后端 fail-closed。 */
+  importChannels(file: ChannelTransferFileDTO): Promise<ChannelTransferResultDTO>
 }
 
 /** 调用日志管理员读轴：分页列表、详情、聚合统计与 CSV 导出（非管理员 403）。 */

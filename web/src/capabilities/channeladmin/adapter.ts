@@ -18,6 +18,8 @@ import type {
   ChannelAdminErrorCode,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
+  ChannelTransferFileDTO,
+  ChannelTransferResultDTO,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
@@ -247,6 +249,14 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
     },
     async deleteChannelModel(id) {
       await run(() => deleteJson<{ status: string }>(`/admin/channel-models/${encodeURIComponent(id)}`))
+    },
+
+    async exportChannels(ids) {
+      const query = ids && ids.length > 0 ? `?ids=${encodeURIComponent(ids.join(','))}` : ''
+      return run(() => getJson<ChannelTransferFileDTO>(`/admin/channels/export${query}`))
+    },
+    async importChannels(file) {
+      return run(() => postJson<ChannelTransferResultDTO>('/admin/channels/import', file))
     },
 
     async listLogs(query, signal) {
