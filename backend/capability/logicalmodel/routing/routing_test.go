@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/capability/logicalmodel/capabilityguard"
 )
 
 type fixedSource struct{ candidates []api.RouteCandidate }
@@ -59,6 +60,7 @@ func TestCandidates_FiltersGroupVisibilityAndDisabledRoutes(t *testing.T) {
 		Policy: func(context.Context, string) (api.GroupPolicy, error) {
 			return api.GroupPolicy{GroupCode: "vip", AllChannels: false, ChannelIDs: []string{"ch-a"}}, nil
 		},
+		Covers: capabilityguard.Covers,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +78,7 @@ func TestSelect_PriorityBeforeWeightAndRejectsEmpty(t *testing.T) {
 	source := fixedSource{candidates: items}
 	g, err := New(Deps{Source: source, Channels: channelsFor(items...), Policy: func(context.Context, string) (api.GroupPolicy, error) {
 		return api.GroupPolicy{AllChannels: true}, nil
-	}})
+	}, Covers: capabilityguard.Covers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +107,7 @@ func TestResolve_ReturnsPublishedRevisionSnapshot(t *testing.T) {
 	source := fixedSource{candidates: items}
 	g, _ := New(Deps{Source: source, Channels: channelsFor(items...), Policy: func(context.Context, string) (api.GroupPolicy, error) {
 		return api.GroupPolicy{AllChannels: true}, nil
-	}})
+	}, Covers: capabilityguard.Covers})
 	got, err := g.Resolve(context.Background(), "lm", "default", 1)
 	if err != nil || got.LogicalModel.ID != "lm" || got.Revision.ID != "r1" || got.ChannelID != "c" || got.CapabilitySpecJSON == "" {
 		t.Fatalf("resolved = %+v err=%v", got, err)
@@ -126,7 +128,7 @@ func TestCandidates_UsesChannelAccessAndPropagatesReadFailures(t *testing.T) {
 	g, err := New(Deps{Source: fixedSource{candidates: items}, Channels: channels,
 		Policy: func(context.Context, string) (api.GroupPolicy, error) {
 			return api.GroupPolicy{AllChannels: true}, nil
-		}})
+		}, Covers: capabilityguard.Covers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +141,7 @@ func TestCandidates_UsesChannelAccessAndPropagatesReadFailures(t *testing.T) {
 	failing, err := New(Deps{Source: fixedSource{candidates: items}, Channels: failingChannels{err: readErr},
 		Policy: func(context.Context, string) (api.GroupPolicy, error) {
 			return api.GroupPolicy{AllChannels: true}, nil
-		}})
+		}, Covers: capabilityguard.Covers})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,10 +150,45 @@ func TestCandidates_UsesChannelAccessAndPropagatesReadFailures(t *testing.T) {
 	}
 }
 
+func TestCandidates_FiltersInsufficientCapability(t *testing.T) {
+	items := []api.RouteCandidate{candidate("ok", "ch-ok", 10, 100), candidate("weak", "ch-weak", 20, 100)}
+	for i := range items {
+		items[i].CapabilitySpecJSON = `{"resolutions":{"values":["1080p"]}}`
+	}
+	channels := channelsFor(items...)
+	channels["cm-ok"] = api.ChannelAccess{ChannelID: "ch-ok", ChannelEnabled: true, ChannelModelEnabled: true,
+		CapabilityConfigJSON: `{"resolutions":{"values":["720p","1080p"]}}`}
+	channels["cm-weak"] = api.ChannelAccess{ChannelID: "ch-weak", ChannelEnabled: true, ChannelModelEnabled: true,
+		CapabilityConfigJSON: `{"resolutions":{"values":["720p"]}}`}
+	g, err := New(Deps{Source: fixedSource{candidates: items}, Channels: channels,
+		Policy: func(context.Context, string) (api.GroupPolicy, error) { return api.GroupPolicy{AllChannels: true}, nil },
+		Covers: capabilityguard.Covers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := g.Candidates(context.Background(), "lm", "default")
+	if err != nil || len(got) != 1 || got[0].Route.ID != "ok" {
+		t.Fatalf("candidates = %+v err=%v, want only the covered route", got, err)
+	}
+	chosen, err := g.Select(got, 1)
+	if err != nil || chosen.Route.ID != "ok" {
+		t.Fatalf("select = %+v err=%v, want the remaining covered route", chosen, err)
+	}
+}
+
+func TestNew_RejectsMissingCovers(t *testing.T) {
+	if _, err := New(Deps{Source: fixedSource{}, Channels: channelsFor(),
+		Policy: func(context.Context, string) (api.GroupPolicy, error) {
+			return api.GroupPolicy{}, nil
+		}}); err == nil {
+		t.Fatal("nil Covers port accepted")
+	}
+}
+
 func TestNew_RejectsMissingChannelsPort(t *testing.T) {
 	if _, err := New(Deps{Source: fixedSource{}, Policy: func(context.Context, string) (api.GroupPolicy, error) {
 		return api.GroupPolicy{}, nil
-	}}); err == nil {
+	}, Covers: capabilityguard.Covers}); err == nil {
 		t.Fatal("nil Channels port accepted")
 	}
 }

@@ -265,7 +265,8 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 		case errors.Is(err, api.ErrConflict), errors.Is(err, api.ErrDefaultGroupProtected):
 			code = http.StatusConflict
 		case errors.Is(err, api.ErrInvalid), errors.Is(err, api.ErrInvalidState), errors.Is(err, api.ErrCurrencyUnsupported),
-			errors.Is(err, api.ErrGroupRatioOutOfRange), errors.Is(err, api.ErrRevisionImmutable):
+			errors.Is(err, api.ErrGroupRatioOutOfRange), errors.Is(err, api.ErrRevisionImmutable),
+			errors.Is(err, api.ErrCapabilityMismatch):
 			code = http.StatusBadRequest
 		case errors.Is(err, api.ErrRouteDispatchUncertain):
 			code = http.StatusConflict

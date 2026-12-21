@@ -65,6 +65,7 @@ type fakeAdmin struct {
 	publishedID       string
 	publishedSpec     string
 	publishedDefaults string
+	saveRouteErr      error
 }
 
 func (f *fakeAdmin) CreateModel(context.Context, string, api.LogicalModel) (api.LogicalModel, error) {
@@ -81,7 +82,7 @@ func (f *fakeAdmin) PublishRevision(_ context.Context, _ string, modelID, spec, 
 	return api.Revision{ID: "r2", LogicalModelID: modelID, Version: 2, CapabilitySpecJSON: spec, DefaultOptionsJSON: defaults}, nil
 }
 func (f *fakeAdmin) SaveRoute(context.Context, string, api.Route) (api.Route, error) {
-	return api.Route{}, nil
+	return api.Route{}, f.saveRouteErr
 }
 func (f *fakeAdmin) DeleteRoute(context.Context, string, string) error { return nil }
 func (f *fakeAdmin) SavePriceSKU(context.Context, string, api.PriceSKU) (api.PriceSKU, error) {
@@ -190,6 +191,19 @@ func TestAdminPublishRevisionAcceptsJSONBody(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"id":"r2"`) || !strings.Contains(rec.Body.String(), `"version":2`) {
 		t.Fatalf("publish response = %s", rec.Body.String())
+	}
+}
+
+func TestAdminSaveRouteCapabilityMismatchReturnsBadRequest(t *testing.T) {
+	admin := &fakeAdmin{saveRouteErr: api.ErrCapabilityMismatch}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Groups: &fakeGroups{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/admin/logical-routes",
+		strings.NewReader(`{"logical_model_revision_id":"r1","channel_model_id":"cm-1","weight":1}`))
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s, want 400 for ErrCapabilityMismatch", rec.Code, rec.Body.String())
 	}
 }
 

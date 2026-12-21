@@ -20,10 +20,13 @@ type Channels interface {
 
 // Deps is the routing dependency statement. Policy is a narrow function over
 // api.GroupPolicy, keeping this subpackage free of a group-service instance.
+// Covers is the injected pure capability-coverage predicate; it is a func value
+// rather than a sibling import so this facade stays free of sibling packages.
 type Deps struct {
 	Source   Source
 	Channels Channels
 	Policy   func(ctx context.Context, code string) (api.GroupPolicy, error)
+	Covers   func(actualJSON, promisedJSON string) bool
 }
 
 // T filters candidates by group visibility and selects by priority/weight.
@@ -33,7 +36,7 @@ type T struct {
 
 // New validates the audit-free routing dependencies.
 func New(deps Deps) (*T, error) {
-	inner, err := internal.New(internal.Deps{Source: deps.Source, Channels: deps.Channels, Policy: deps.Policy})
+	inner, err := internal.New(internal.Deps{Source: deps.Source, Channels: deps.Channels, Policy: deps.Policy, Covers: deps.Covers})
 	if err != nil {
 		return nil, err
 	}

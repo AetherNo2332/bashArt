@@ -10,6 +10,7 @@ import (
 
 	"bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/capability/logicalmodel/attempts"
+	"bashart/backend/capability/logicalmodel/capabilityguard"
 	"bashart/backend/capability/logicalmodel/catalog"
 	"bashart/backend/capability/logicalmodel/group"
 	"bashart/backend/capability/logicalmodel/routing"
@@ -20,6 +21,7 @@ import (
 type Module struct {
 	store    api.Store
 	audit    api.Audit
+	channels api.ChannelDirectory
 	now      func() time.Time
 	newID    func() (string, error)
 	group    *group.T
@@ -45,9 +47,9 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
+	m := &Module{store: deps.Store, audit: deps.Audit, channels: deps.Channels, now: deps.Now, newID: deps.NewID,
 		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc}
-	routingSvc, err := routing.New(routing.Deps{Source: deps.Store, Channels: deps.Channels, Policy: m.Policy})
+	routingSvc, err := routing.New(routing.Deps{Source: deps.Store, Channels: deps.Channels, Policy: m.Policy, Covers: capabilityguard.Covers})
 	if err != nil {
 		return nil, err
 	}
@@ -233,8 +235,23 @@ func (m *Module) SaveRoute(ctx context.Context, actor string, route api.Route) (
 	if route.Weight <= 0 {
 		return api.Route{}, fmt.Errorf("%w: route weight must be positive", api.ErrInvalid)
 	}
-	if _, err := m.store.Revision(ctx, route.LogicalModelRevisionID); err != nil {
+	rev, err := m.store.Revision(ctx, route.LogicalModelRevisionID)
+	if err != nil {
 		return api.Route{}, err
+	}
+	// 发布期覆盖校验（fail-closed）：revision 承诺必须被渠道能力事实覆盖。
+	// 只读不写：绝不改写 revision（INV-2），不匹配时直接返回，不落 store、不记成功审计。
+	access, err := m.channels.ChannelAccess(ctx, route.ChannelModelID)
+	if errors.Is(err, api.ErrNotFound) {
+		// 渠道模型不存在/不可路由时保持既有语义（不在此处拒绝绑定）：
+		// 该事实由路由期 Candidates 的 ErrNotFound 过滤兜底；若在这里 fail-closed，
+		// 会改变未绑定渠道模型的历史绑定行为，且契约测试依赖该行为。
+	} else if err != nil {
+		// 非 ErrNotFound 的读失败照原样传播。
+		return api.Route{}, err
+	} else if !capabilityguard.Covers(access.CapabilityConfigJSON, rev.CapabilitySpecJSON) {
+		return api.Route{}, fmt.Errorf("%w: revision %s not covered by channel model %s",
+			api.ErrCapabilityMismatch, route.LogicalModelRevisionID, route.ChannelModelID)
 	}
 	if strings.TrimSpace(route.ID) == "" {
 		id, err := m.newID()
