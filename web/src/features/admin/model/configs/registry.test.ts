@@ -104,6 +104,7 @@ describe('admin 配置对象注册表', () => {
       'email-logs',
       'channels',
       'models',
+      'logical-models',
       'payments',
       'payment-reconciliations',
       'credit-operations',

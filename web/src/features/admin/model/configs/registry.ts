@@ -446,6 +446,22 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     ],
     actions: [{ key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createChannelModel' }],
   },
+  {
+    id: 'logical-models',
+    group: 'B',
+    route: '/admin/logical-models',
+    titleKey: 'admin.config.logical-models.title',
+    descriptionKey: 'admin.config.logical-models.description',
+    kind: 'list',
+    port: 'listLogicalModels',
+    columns: [
+      COL_NAME,
+      COL_CODE,
+      { key: 'capability', labelKey: 'admin.column.capability' },
+      COL_STATUS,
+      COL_TIME,
+    ],
+  },
 
   // ── C 支付 / 额度 ─────────────────────────────────────────────────────────
   {
