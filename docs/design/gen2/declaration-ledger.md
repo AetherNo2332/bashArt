@@ -36,6 +36,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 | Agent 工具目录 | `tools` / `skills` 能力包 | catalog 制品 | 契约测试 | 域内第二份工具清单 | 未建（能力包未到） |
 | 订阅事件 / 帧格式 | `capability/eventbus` + `foundation/sseframe` | 无 | 未建 | 手搓 SSE 帧守卫 | **欠（DEBT-EVENTBUS-01，2026-12-18 PR #24）**：阶段 1 仅落地进程内唤醒总线（`Topic string` + `Payload []byte`，无 `OwnerScope`/`Sequence`/`Cursor`/持久化/`api/contracttest/`、无跨实例 Redis fanout）；多实例前需补齐背板与契约测试 |
 | Agent Worker v1 跨端清单（R02b） | `contracts/agentworker/v1/`（Go/TS 各自已收口单源） | 仅 `cases.json` 向量 | 缺 manifest codegen 陈旧检查 | 无 | **欠（DEBT-R02B-01，见 `2026-12-18-r02b-consolidation-ruling.md` §6）**：升级 v2 或新增第 3 个业务域 scope 前补齐三件套 |
+| **协议能力规格声明**（ratios/resolutions/voices/Control/Kind…） | `capability/protocol/manifests/*.json`（4 协议；值域唯一真源） | `manifests/generated.go` 的 `Documents()` 函数内字面量（`gen` 确定性生成，无包级 var 过 G4） | `generated_test.go` 逐字节比对磁盘 json 与 `Documents()` | 前端不固化值域——运行时随 `/admin/protocols` 下发；前端 `protocol === '<字面量>'` / key→控件映射表由 `guard.mjs` 禁 | **已收敛 2026-12-21**（首批 4 协议）；待补 9 个见 DEBT-PROTO-02，L3 消费侧见 DEBT-PROTO-03（`model-protocol-alignment-2026-12-21.md` §8） |
 | 跨域 DTO | 各域 `api/dto.go` | 不生成（Go 单语言） | 编译器 | R3 守卫 | 天然收敛 |
 
 ## 3. 新增一条清单时怎么走

@@ -155,3 +155,60 @@ W1 三 agent 写域不重叠可并行；W2 依赖 W1 的 DTO 契约。每批完�
 - W2（同模板批量补 9 个）：openai-response / newapi / gemini-generate-content / gemini-image / gemini-veo /
   volcengine-ark-video / minimax-text-native / minimax-image / minimax-video。
 - 每批按 §5 写域派发子 agent，共享文件集成者改；每批验证 + 精确 commit，不 push。
+
+## 8. 债务登记（2026-12-21 落档）
+
+三项缺口按 `AGENTS.md` 的债务条目规范登记：写清现状、根因、退出条件、触发时机；
+**"以后做"不是合法债务条目，退出条件必须可机械判定**。本轮只登记不施工。
+
+### DEBT-PROTO-01：逻辑模型 revision 能力规格来源语义未定（阻塞能力编辑器生效）
+
+- **现状**：`logical-revision-dialog.tsx` 的 `capabilitySpec` 恒为 undefined，能力编辑器走降级 Textarea；
+  `use-admin-action.ts:655` 的 `protocolId` 预留取 `row.protocol`，但 `AdminModelView` 无此字段，恒 undefined。
+- **根因（契约层，非漏字段）**：
+  1. `Revision.CapabilitySpecJSON`（`contract.go:67`）是**冻结的 value**（用户选了什么），不是 spec（能选什么），
+     拿它当编辑器 schema 是类型错位；
+  2. `Route` 把 revision 绑到 N 个 channel model（`Routes(ctx, revisionID) []Route`，`contract.go:217`），
+     每条路由的 protocol 可能不同（如同时挂 `openai-image` + `gemini-image`），
+     "当前 revision 的 protocol"**没有唯一解**；
+  3. 逻辑模型是逻辑层、渠道模型是物理层，能力规格若绑定某渠道 protocol，换路由即改变模型对外承诺，
+     违反"发布不可变 revision"不变量。
+- **待裁决的产品语义（三选一，需用户拍板）**：
+  - A. spec = 单协议能力：revision 只能路由同协议渠道模型，发布前须选协议，需加约束 + 冲突检测；
+  - B. spec = 多协议能力交集/并集：需定义 A 支持 `1:1/16:9`、B 支持 `1:1/9:16` 时的取值规则；
+  - C. spec = 模型级独立声明（推荐）：逻辑模型创建时定 capability + 规格，不从渠道反查，需新建"模型级能力声明"真源。
+- **退出条件**：①上述语义 A/B/C 之一文档中定稿；②`AdminModelView` 携带所选口径所需字段
+  （C 则携带模型级 spec id）；③`logical-revision-dialog` 的 `capabilitySpec` 非 undefined 且能力编辑器实测生效；
+  ④窄测覆盖"多路由下 spec 取值"规则。
+- **触发时机**：产品拍板后单独一批；写域预估 `logicalmodel/api + store + surface/http`（后端）、
+  `admin-capability-ports + hooks + dialog`（前端）、共享文件按 §5 由集成者改。
+- **依赖**：无（可独立开工）；但 C 口径需先建声明真源，工作量最大。
+
+### DEBT-PROTO-02：待接协议声明数据（首批 4 个之外）
+
+- **现状**：`manifests/*.json` 仅 4 个（deepseek-chat / chat-completion / openai-image / seedance-videos-compatible）。
+- **待补清单（§4 §7 已映射，同模板批量补）**：
+  `openai-response` / `newapi` / `gemini-generate-content` / `gemini-image` / `gemini-veo` /
+  `volcengine-ark-video` / `minimax-text-native` / `minimax-image` / `minimax-video`（9 个）。
+  **banana 不单列**：是 Gemini 2.5 Flash Image 的模型名，随 `gemini-image` 生效。
+- **退出条件**：9 份声明数据落 `manifests/`，`gen` 重生成 + 逐字节陈旧检查通过，
+  `go test ./capability/protocol/...` 全绿，前端无需改动（声明驱动，运行时下发）。
+- **触发时机**：无前置依赖，可随时按 §5 W2 批量派发；`volcengine-ark-video` / `minimax-video`
+  含 validations/DSL 较重，建议单独一批，不阻塞其余 7 个。
+- **风险**：`newapi` 是自有网关（OpenAI Videos/Sora 兼容），需先确认新项目网关形态再声明，避免锁死 legacy 路径。
+
+### DEBT-PROTO-03：L3 消费侧对齐
+
+- **现状**：`features/agent/model/model-selection.ts`(35 行) 仅 4 个 bool requirements 过滤；
+  `ModelOption{id,label,requirements}` 无协议/能力/渠道/价格维度。老项目 `model-picker.tsx`(771 行)
+  + `model-picker-groups.ts` + codegen 值域整套未对齐。
+- **范围**：①Agent 模型选择从 protocol capabilities 派生能力维度（替掉 4 个 bool）；
+  ②跨渠道分组（groupModelsForPicker / modelChannelLabel 纯投影）从目录派生；
+  ③若引入 codegen 值域，走跨端清单三件套并登记到 `declaration-ledger.md`。
+- **退出条件**：①`ModelOption` 的能力维度来自 capabilities 声明、无 `protocol ===` 硬编码；
+  ②分组纯投影函数有窄测；③`guard.mjs` 的 `declaration-mirror` 覆盖 agent/model 下的按字段名分派；
+  ④前端 `bun run verify` 全绿。
+- **触发时机**：DEBT-PROTO-02 完成后（需足够协议样本验证分组）；写域 `features/agent/**` + `capabilities/protocol` 消费侧。
+- **依赖**：DEBT-PROTO-02（协议覆盖度不足时分组观测不到多协议场景）。
+
+> 三项债务均**未施工**，本轮只完成登记。上层 `declaration-ledger.md` 已登记 protocol capabilities 声明清单条目。
