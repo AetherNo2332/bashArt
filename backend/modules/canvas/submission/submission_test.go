@@ -74,8 +74,8 @@ func TestAssembleProducesCanonicalSnapshot(t *testing.T) {
 	if len(snap.Refs) != 1 || snap.Refs[0].Index != 1 || snap.Refs[0].Media.AssetID != "asset-1" || snap.Refs[0].Role != "style" {
 		t.Fatalf("refs = %+v", snap.Refs)
 	}
-	// Declaration order: count, model, ratio(default), seed. Empty-default fields (size) skipped.
-	wantKeys := []string{"count", "model", "ratio", "seed"}
+	// Declaration order: count, model, ratio(default), seed, sizeSource. Empty-default fields (size) skipped.
+	wantKeys := []string{"count", "model", "ratio", "seed", "sizeSource"}
 	if len(snap.Settings.Values) != len(wantKeys) {
 		t.Fatalf("settings = %+v, want keys %v", snap.Settings.Values, wantKeys)
 	}

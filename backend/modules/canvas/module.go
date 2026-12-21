@@ -43,7 +43,7 @@ func New(d api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	w, err := write.New(write.Deps{Store: d.Store, Authorizer: d.Authorizer, ChangeSink: d.ChangeSink})
+	w, err := write.New(write.Deps{Store: d.Store, Authorizer: d.Authorizer, ChangeSink: d.ChangeSink, Catalog: d.Catalog})
 	if err != nil {
 		return nil, err
 	}

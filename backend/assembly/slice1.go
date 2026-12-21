@@ -299,7 +299,11 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/users", identityHandler)
 	out.Routes.Handle("/admin/users/", identityHandler)
 
-	canvasModule, canvasHandler, err := wireCanvas(handle, identityModule)
+	catalog, err := newCanvasModelCatalogFromHandle(handle)
+	if err != nil {
+		return nil, err
+	}
+	canvasModule, canvasHandler, err := wireCanvas(handle, identityModule, catalog)
 	if err != nil {
 		return nil, err
 	}
