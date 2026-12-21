@@ -179,8 +179,8 @@ func saveTestRoute(revID string) api.Route {
 
 func TestSaveRoute_CapabilityMismatchRejected(t *testing.T) {
 	ctx := context.Background()
-	const spec = `{"resolutions":{"values":["720p","1080p"]}}`
-	const actual = `{"resolutions":{"values":["480p"]}}`
+	const spec = `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`
+	const actual = `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720}]}`
 	memory, module, rev := newSaveRouteFixture(t, spec, actual)
 	auditsBefore := memory.Audits()
 
@@ -200,8 +200,8 @@ func TestSaveRoute_CapabilityMismatchRejected(t *testing.T) {
 
 func TestSaveRoute_CapabilityCoveredAllowed(t *testing.T) {
 	ctx := context.Background()
-	const spec = `{"resolutions":{"values":["720p","1080p"]}}`
-	const actual = `{"resolutions":{"values":["480p","720p","1080p"]}}`
+	const spec = `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`
+	const actual = `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720},{"name":"1080p","width":1920,"height":1080}]}`
 	memory, module, rev := newSaveRouteFixture(t, spec, actual)
 
 	saved, err := module.SaveRoute(ctx, "admin", saveTestRoute(rev.ID))
@@ -218,7 +218,7 @@ func TestSaveRoute_EmptySpecAllowed(t *testing.T) {
 	ctx := context.Background()
 	// INV-6: empty promise is unconstrained and must not be blocked by an
 	// empty actual capability fact.
-	memory, module, rev := newSaveRouteFixture(t, "{}", "")
+	memory, module, rev := newSaveRouteFixture(t, `{"version":1,"capability":"video"}`, "")
 
 	if _, err := module.SaveRoute(ctx, "admin", saveTestRoute(rev.ID)); err != nil {
 		t.Fatalf("save route with empty spec: %v", err)
@@ -230,7 +230,7 @@ func TestSaveRoute_EmptySpecAllowed(t *testing.T) {
 }
 
 func TestSaveRoute_ChannelReadFailurePropagated(t *testing.T) {
-	_, module, rev := newSaveRouteFixture(t, `{"resolutions":{"values":["720p"]}}`, "")
+	_, module, rev := newSaveRouteFixture(t, `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`, "")
 	readErr := errors.New("channel read failed")
 	module.channels = failingChannels{err: readErr}
 

@@ -153,13 +153,13 @@ func TestCandidates_UsesChannelAccessAndPropagatesReadFailures(t *testing.T) {
 func TestCandidates_FiltersInsufficientCapability(t *testing.T) {
 	items := []api.RouteCandidate{candidate("ok", "ch-ok", 10, 100), candidate("weak", "ch-weak", 20, 100)}
 	for i := range items {
-		items[i].CapabilitySpecJSON = `{"resolutions":{"values":["1080p"]}}`
+		items[i].CapabilitySpecJSON = `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`
 	}
 	channels := channelsFor(items...)
 	channels["cm-ok"] = api.ChannelAccess{ChannelID: "ch-ok", ChannelEnabled: true, ChannelModelEnabled: true,
-		CapabilityConfigJSON: `{"resolutions":{"values":["720p","1080p"]}}`}
+		CapabilityConfigJSON: `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720},{"name":"1080p","width":1920,"height":1080}]}`}
 	channels["cm-weak"] = api.ChannelAccess{ChannelID: "ch-weak", ChannelEnabled: true, ChannelModelEnabled: true,
-		CapabilityConfigJSON: `{"resolutions":{"values":["720p"]}}`}
+		CapabilityConfigJSON: `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720}]}`}
 	g, err := New(Deps{Source: fixedSource{candidates: items}, Channels: channels,
 		Policy: func(context.Context, string) (api.GroupPolicy, error) { return api.GroupPolicy{AllChannels: true}, nil },
 		Covers: capabilityguard.Covers})
