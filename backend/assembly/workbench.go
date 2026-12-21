@@ -24,6 +24,7 @@ import (
 	"bashart/backend/capability/policysettings/policy"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
+	protocolsurface "bashart/backend/capability/protocol/surface/http"
 	"bashart/backend/capability/provider"
 	providerapi "bashart/backend/capability/provider/api"
 	"bashart/backend/capability/task"
@@ -292,6 +293,12 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
+	protocolHandler, err := protocolsurface.New(protocolsurface.Deps{
+		Registry: protocolModule, Authorize: adminHook,
+	})
+	if err != nil {
+		return nil, err
+	}
 	workbenchHandler, err := workbenchohttp.New(workbenchohttp.Deps{
 		Service: workbenchModule, Principal: workbenchPrincipalResolver(slice1.Identity),
 	})
@@ -321,6 +328,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/logical-price-skus/", logicalHandler)
 	out.Routes.Handle("/admin/user-groups", logicalHandler)
 	out.Routes.Handle("/admin/user-groups/", logicalHandler)
+	out.Routes.Handle("/admin/protocols", protocolHandler)
+	out.Routes.Handle("/admin/protocols/", protocolHandler)
 	out.Routes.Handle("/api/models", logicalHandler)
 	out.Routes.Handle("/api/models/", logicalHandler)
 	out.Routes.Handle("/api/workbench/", workbenchHandler)
