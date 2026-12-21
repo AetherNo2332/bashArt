@@ -244,9 +244,10 @@ type Field struct {
 	// Values 是静态枚举（Kind=enum 时非空）。
 	Values []string
 	// Default 是节点类型静态默认值；"" 表示无默认。
-	// 默认值解析顺序（模型能力默认 → 本默认 → 必填报错）见 canvas2/08 §3.3，本批不做 reconcile。
+	// 默认值解析顺序（模型能力默认 → 本默认 → 空）见 canvas2/08 §3.3，由本包 Defaults 实现。
 	Default string
-	// Required 表示该字段在提交期必须存在（本批不判，提交期校验属 generation）。
+	// Required 表示该字段在提交期必须存在；reconcile 在无默认且 Required 时记
+	// missing_required（提交期硬校验仍属 generation）。
 	Required bool
 	// Readers 是能读到该字段的操作面：user | agent。
 	Readers []api.Surface
@@ -774,6 +775,8 @@ var declarations = map[string][]Field{
 			ratioSetting("ratio", "settings.ratio", ratioValues, "1:1"),
 			settingField("size", "settings.size", KindString, ""),
 			settingField("seed", "settings.seed", KindNumber, ""),
+			// sizeSource 是 B 类画布标记：参考图驱动尺寸的旁路开关，不进 capability Options。
+			enumSetting(KeySizeSource, "settings.sizeSource", []string{"default", "manual", "reference"}, "default"),
 			referencesField([]string{"character", "media.image", "text"}, []string{"node", "literal"}, nil, 0),
 		},
 		append(structuralNonContainer(), runtimeFields()...)...,
@@ -788,6 +791,8 @@ var declarations = map[string][]Field{
 			settingField("seed", "settings.seed", KindNumber, ""),
 			settingField("duration", "settings.duration", KindNumber, ""),
 			settingField("size", "settings.size", KindString, ""),
+			// sizeSource 是 B 类画布标记：参考图驱动尺寸的旁路开关，不进 capability Options。
+			enumSetting(KeySizeSource, "settings.sizeSource", []string{"default", "manual", "reference"}, "default"),
 			referencesField(
 				[]string{"character", "media.image", "media.video", "media.audio", "text"},
 				[]string{"node", "literal"},
@@ -1022,4 +1027,20 @@ func sameSurfaces(got, want []api.Surface) bool {
 		}
 	}
 	return true
+}
+
+// ---- 设定字段默认值与切模型归一（纯逻辑在 settings.go，门面在此） ----
+
+// CapabilitySettingKeys 返回参与 Defaults / ReconcileSettings 的 A 类设定键集合。
+// 每次返回新切片，调用方修改不影响本包；B 类键（sizeSource/count/seed/…）不在其中。
+func CapabilitySettingKeys() []string { return capabilitySettingKeys() }
+
+// Defaults 按 08 §3.3 的唯一顺序（能力默认 → 节点静态默认 → 空）解析
+// 每个 A 类设定键的默认值，只覆盖 fields 中声明过的键。
+func Defaults(fields []Field, cap Capability) map[string]string { return defaults(fields, cap) }
+
+// ReconcileSettings 按 08 §3.2 判定表做切模型归一：只处理 A 类键，
+// 返回实际发生归一待写的字段与对应回执 note。纯函数，不依赖时钟与端口。
+func ReconcileSettings(fields []Field, current map[string]string, cap Capability, explicit map[string]bool) (map[string]string, []Note) {
+	return reconcileSettings(fields, current, cap, explicit)
 }
