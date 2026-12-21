@@ -13,5 +13,6 @@ var (
 	ErrRouteDispatchUncertain = errors.New("logicalmodel: route dispatch outcome is uncertain; refusing to resend")
 	ErrNoRoute                = errors.New("logicalmodel: no permitted route is available")
 	ErrRevisionImmutable      = errors.New("logicalmodel: published revision is immutable")
+	ErrCapabilityMismatch     = errors.New("logicalmodel: revision capability spec is not covered by channel capability")
 	ErrInvalidState           = errors.New("logicalmodel: illegal dispatch state transition")
 )

@@ -26,9 +26,10 @@ type Bundle struct {
 }
 
 type channelModel struct {
-	channelID, id  string
-	modelEnabled   bool
-	channelEnabled bool
+	channelID, id        string
+	modelEnabled         bool
+	channelEnabled       bool
+	capabilityConfigJSON string
 }
 
 // Memory is an in-memory Store + Audit double.
@@ -54,10 +55,17 @@ func NewMemory() *Memory {
 }
 
 // BindChannelModel registers channel-side facts used by the candidate join.
-func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled, channelEnabled bool) {
+// capabilityConfigJSON is optional; when supplied it is projected verbatim
+// into ChannelAccess as the read-only capability fact snapshot. Existing
+// callers that omit it keep the zero value.
+func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled, channelEnabled bool, capabilityConfigJSON ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.channelModels[channelModelID] = channelModel{channelID: channelID, id: channelModelID, modelEnabled: modelEnabled, channelEnabled: channelEnabled}
+	cm := channelModel{channelID: channelID, id: channelModelID, modelEnabled: modelEnabled, channelEnabled: channelEnabled}
+	if len(capabilityConfigJSON) > 0 {
+		cm.capabilityConfigJSON = capabilityConfigJSON[0]
+	}
+	m.channelModels[channelModelID] = cm
 }
 
 // Deps returns the fake dependency bundle.
@@ -83,6 +91,7 @@ func (m *Memory) ChannelAccess(_ context.Context, channelModelID string) (api.Ch
 	}
 	return api.ChannelAccess{
 		ChannelID: cm.channelID, ChannelEnabled: cm.channelEnabled, ChannelModelEnabled: cm.modelEnabled,
+		CapabilityConfigJSON: cm.capabilityConfigJSON,
 	}, nil
 }
 

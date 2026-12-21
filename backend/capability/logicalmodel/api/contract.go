@@ -137,11 +137,16 @@ type RouteCandidate struct {
 
 // ChannelAccess is the channel-side access fact of one channel model used by
 // route resolution. It is a read-only snapshot owned by the logicalmodel
-// contract: it carries no channel configuration, credentials, or scope rules.
+// contract. CapabilityConfigJSON is a capability fact snapshot copied verbatim
+// from the channel model (the sole source of capability facts); it lets release
+// and routing time checks compare the revision's promised capability spec
+// against what the channel can actually do. ChannelAccess still carries no
+// channel configuration, credentials, or scope rules, and is never writable.
 type ChannelAccess struct {
-	ChannelID           string `json:"channel_id"`
-	ChannelEnabled      bool   `json:"channel_enabled"`
-	ChannelModelEnabled bool   `json:"channel_model_enabled"`
+	ChannelID            string `json:"channel_id"`
+	ChannelEnabled       bool   `json:"channel_enabled"`
+	ChannelModelEnabled  bool   `json:"channel_model_enabled"`
+	CapabilityConfigJSON string `json:"capability_config_json,omitempty"`
 }
 
 // ResolvedRoute is the complete route snapshot a task locks.
