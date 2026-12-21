@@ -53,6 +53,7 @@ type document struct {
 	LegacyAliases []string       `json:"legacyAliases"`
 	Enabled       *bool          `json:"enabled"`
 	Execution     string         `json:"execution"`
+	Capabilities  *capabilities  `json:"capabilities,omitempty"`
 	Create        operation      `json:"create"`
 	Poll          operation      `json:"poll"`
 	Cancel        *operation     `json:"cancel"`
@@ -94,6 +95,9 @@ func validateDocument(doc *document) error {
 			return fmt.Errorf("%w: unknown category %q", api.ErrInvalidManifest, raw)
 		}
 		doc.Categories[i] = string(value)
+	}
+	if err := validateCapabilities(doc.Capabilities); err != nil {
+		return err
 	}
 	if err := validateOperation("create", doc.Create, true); err != nil {
 		return err

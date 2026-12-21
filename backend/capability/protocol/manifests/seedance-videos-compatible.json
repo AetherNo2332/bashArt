@@ -1,0 +1,65 @@
+{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "seedance-videos-compatible",
+  "version": "2.0.0",
+  "name": "Seedance Compatible /videos",
+  "vendor": "Gateway profile",
+  "description": "Seedance Compatible /videos 独立请求协议插件。",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "default": "16:9"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["480p", "720p", "1080p", "1440p", "2160p"],
+        "default": "720p"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 6
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "minImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 0},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 9},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0}
+      },
+      "parameters": {
+        "operation": {"control": "select", "kind": "parameter", "values": ["text_to_video", "image_to_video"], "default": "text_to_video"},
+        "generateAudio": {"control": "switch", "kind": "parameter", "default": false},
+        "watermark": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/videos",
+    "body": {
+      "model": "{{model}}",
+      "prompt": "{{prompt}}",
+      "aspect_ratio": "{{aspect_ratio}}",
+      "resolution": "{{resolution}}"
+    }
+  },
+  "poll": {"method": "GET", "path": "/v1/videos/{{task_id}}"},
+  "response": {
+    "taskIdPath": "id",
+    "statusPath": "status",
+    "videosPath": "video_url",
+    "usagePath": "usage"
+  }
+}
