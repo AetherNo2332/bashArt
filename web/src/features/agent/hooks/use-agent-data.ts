@@ -18,6 +18,8 @@ export function useAgentData(args: {
   const connected = !isUnavailableTransport(transport)
 
   const setSessionId = useAgentStore((state) => state.setSessionId)
+  const setRun = useAgentStore((state) => state.setRun)
+  const setModelId = useAgentStore((state) => state.setModelId)
   const setMessages = useAgentStore((state) => state.setMessages)
   const setApproval = useAgentStore((state) => state.setApproval)
   const setContext = useAgentStore((state) => state.setContext)
@@ -35,14 +37,17 @@ export function useAgentData(args: {
   useEffect(() => {
     if (!connected || !declaration) return
     let cancelled = false
+    const controller = new AbortController()
     setDataLoading(true)
     setDataError(null)
 
     transport
-      .openSession(declaration)
+      .openSession(declaration, controller.signal)
       .then((snapshot) => {
         if (cancelled) return
+        setDataLoading(false)
         setSessionId(snapshot.sessionId)
+        if (snapshot.run) setRun(snapshot.run.runId, snapshot.run.status)
         setMessages(snapshot.messages)
         setApproval(snapshot.approval)
         setContext(snapshot.context)
@@ -50,24 +55,48 @@ export function useAgentData(args: {
         setTrace(snapshot.trace.stats, snapshot.trace.rows)
       })
       .catch(() => {
-        if (!cancelled) setDataError('open-session')
+        if (!cancelled && !controller.signal.aborted) {
+          setDataError('open-session')
+          setDataLoading(false)
+        }
       })
 
     transport
-      .listModels(declaration.scope)
-      .then(setModels)
-      .catch(() => setModels([]))
+      .listModels(declaration.scope, controller.signal)
+      .then((list) => {
+        if (cancelled) return
+        setModels(list)
+        const current = useAgentStore.getState().modelId
+        if (list.length === 0) {
+          if (current !== undefined) setModelId(undefined)
+        } else if (current === undefined || !list.some((model) => model.id === current)) {
+          setModelId(list[0]?.id)
+        }
+      })
+      .catch(() => {
+        // 公开模型目录失败 / 未登录：保持诚实空态（选择器显示不可用），不造候选。
+        if (!cancelled && !controller.signal.aborted) setModels([])
+      })
     transport
-      .listSkills(declaration.scope)
-      .then(setSkills)
-      .catch(() => setSkills([]))
+      .listSkills(declaration.scope, controller.signal)
+      .then((list) => {
+        if (!cancelled) setSkills(list)
+      })
+      .catch(() => {
+        if (!cancelled && !controller.signal.aborted) setSkills([])
+      })
     transport
-      .listSessions(declaration.scope)
-      .then(setSessions)
-      .catch(() => setSessions([]))
+      .listSessions(declaration.scope, controller.signal)
+      .then((list) => {
+        if (!cancelled) setSessions(list)
+      })
+      .catch(() => {
+        if (!cancelled && !controller.signal.aborted) setSessions([])
+      })
 
     return () => {
       cancelled = true
+      controller.abort()
       setDataLoading(false)
     }
   }, [
@@ -75,6 +104,8 @@ export function useAgentData(args: {
     declaration,
     transport,
     setSessionId,
+    setRun,
+    setModelId,
     setMessages,
     setApproval,
     setContext,

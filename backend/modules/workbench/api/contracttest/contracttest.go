@@ -205,6 +205,8 @@ func newFixture() *fixture {
 	store := newMemoryStore()
 	store.tools["tool-image"] = api.Tool{ID: "tool-image", Kind: "image", Name: "Image", Enabled: true,
 		Version: 1, CapabilityJSON: `{"capability":"image","operation":"text_to_image","options":["quality"],"reference_slots":[{"key":"ref","kind":"image","roles":["reference"]}]}`}
+	store.tools["tool-disabled"] = api.Tool{ID: "tool-disabled", Kind: "image", Name: "Disabled", Enabled: false,
+		Version: 1, CapabilityJSON: `{"capability":"image","operation":"text_to_image"}`}
 	store.presets["preset-1"] = api.Preset{ID: "preset-1", ToolID: "tool-image", Name: "Preset", Enabled: true,
 		DefaultParamsJSON: `{"quality":"standard"}`, PromptTemplate: `{{prompt}} in watercolor`}
 	tasks := newMemoryTasks()
@@ -359,6 +361,56 @@ func Run(t *testing.T, newModule func(api.Deps) (api.Service, error)) {
 		tools, err := svc.ListTools(ctx, false)
 		if err != nil || len(tools) != 1 || tools[0].ID != "tool-image" {
 			t.Fatalf("tools=%+v err=%v", tools, err)
+		}
+	})
+
+	t.Run("admin_tool_list_includes_disabled_and_is_gated", func(t *testing.T) {
+		f := newFixture()
+		svc, err := newModule(f.deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enabled, err := svc.ListTools(ctx, false)
+		if err != nil || len(enabled) != 1 || enabled[0].ID != "tool-image" {
+			t.Fatalf("public enabled tools=%+v err=%v", enabled, err)
+		}
+		all, err := svc.ListAdminTools(ctx, principal())
+		if err != nil || len(all) != 2 {
+			t.Fatalf("admin tools=%+v err=%v", all, err)
+		}
+		disabledSeen := false
+		for _, tool := range all {
+			if tool.ID == "tool-disabled" && !tool.Enabled {
+				disabledSeen = true
+			}
+		}
+		if !disabledSeen {
+			t.Fatalf("admin tools omitted the disabled tool: %+v", all)
+		}
+
+		// A non-administrator is refused by the injected access gate.
+		f.access.allow = false
+		if _, err := svc.ListAdminTools(ctx, principal()); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("non-admin admin tool list err=%v", err)
+		}
+
+		// An anonymous or non-user principal is refused before the gate.
+		f.access.allow = true
+		for _, p := range []api.Principal{{}, {UserID: "user-1", OwnerKind: "agent"}} {
+			if _, err := svc.ListAdminTools(ctx, p); !errors.Is(err, api.ErrDenied) {
+				t.Fatalf("principal %+v admin tool list err=%v", p, err)
+			}
+		}
+
+		// The workbench feature switch is part of the existing admin gate: a
+		// disabled switch fails closed too.
+		f.deps.Features = &memoryFeatures{enabled: false}
+		disabledSvc, err := newModule(f.deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := disabledSvc.ListAdminTools(ctx, principal()); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("feature-disabled admin tool list err=%v", err)
 		}
 	})
 }

@@ -47,6 +47,12 @@ interface Harness {
   dispose: () => void
 }
 
+async function flush(): Promise<void> {
+  await act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  })
+}
+
 function mount(ports: { catalog?: WorkbenchCatalogPort }): Harness {
   let api: ReturnType<typeof useCatalog> | null = null
   function Probe() {
@@ -90,15 +96,39 @@ describe('useWorkbenchCatalog 目录轴已接入', () => {
   test('返回分类 / 场景 / 模型 / 规格 / 预设列表', async () => {
     const h = mount({ catalog })
     try {
-      await act(async () => {
-        // flush 目录 effect
-      })
+      await flush()
       expect(h.api.available).toBe(true)
       expect(h.api.categories).toHaveLength(1)
       expect(h.api.scenes).toHaveLength(1)
       expect(h.api.models).toHaveLength(1)
       expect(h.api.specs).toHaveLength(1)
       expect(h.api.presets).toHaveLength(1)
+      expect(h.api.error).toBeNull()
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('公共模型目录成功而其他目录轴拒绝时仍载入模型，并暴露该轴错误', async () => {
+    const mixedCatalog: WorkbenchCatalogPort = {
+      ...catalog,
+      listModels: async (kind) =>
+        kind === 'image' ? [{ id: 'flux-image', label: 'Flux Image', kind: 'image' }] : [],
+      listPresets: async () => {
+        throw new Error('presets endpoint denied')
+      },
+    }
+    const h = mount({ catalog: mixedCatalog })
+    try {
+      await flush()
+      expect(h.api.available).toBe(true)
+      expect(h.api.models).toEqual([{ id: 'flux-image', label: 'Flux Image', kind: 'image' }])
+      expect(h.api.presets).toEqual([])
+      expect(h.api.categories).toHaveLength(1)
+      expect(h.api.scenes).toHaveLength(1)
+      expect(h.api.specs).toHaveLength(1)
+      expect(h.api.error).toBe('presets endpoint denied')
+      expect(h.api.loading).toBe(false)
     } finally {
       h.dispose()
     }

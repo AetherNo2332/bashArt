@@ -16,6 +16,7 @@ export function buildDramaRequest(
     refs: selection.refs,
     budget: 20,
     requirements: baseModelRequirements(),
+    ...(selection.modelId ? { modelId: selection.modelId } : {}),
   }
 }
 

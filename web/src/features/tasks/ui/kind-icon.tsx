@@ -1,11 +1,11 @@
 import {
   AudioLines,
+  Bot,
+  File,
   FileText,
-  Frame,
   Image,
-  PenTool,
-  ScrollText,
   Video,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react'
 import type { TaskKind } from '../model/types'
@@ -15,13 +15,13 @@ const KIND_ICON: Record<TaskKind, LucideIcon> = {
   video: Video,
   text: FileText,
   audio: AudioLines,
-  script: ScrollText,
-  drawing: PenTool,
-  frame: Frame,
+  agent: Bot,
+  agent_model_step: Workflow,
+  other: File,
 }
 
 /** 类型图标：按任务类型派生，不在视图里按 kind 拼文案。 */
 export function KindIcon({ kind, className }: { kind: TaskKind; className?: string }) {
-  const Icon = KIND_ICON[kind]
+  const Icon = KIND_ICON[kind] ?? File
   return <Icon className={className} aria-hidden />
 }

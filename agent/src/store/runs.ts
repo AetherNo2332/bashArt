@@ -80,6 +80,25 @@ function truth(value: boolean): number {
   return value ? 1 : 0;
 }
 
+function encodeRunHistoryCursor(createdAt: string, id: string): string {
+  return Buffer.from(`${createdAt}|${id}`, 'utf8').toString('base64url');
+}
+
+function decodeRunHistoryCursor(cursor: string): { createdAt: string; id: string } {
+  let raw: string;
+  try {
+    raw = Buffer.from(cursor, 'base64url').toString('utf8');
+  } catch {
+    throw new AgentStoreError('invalid', 'invalid run history cursor');
+  }
+  const index = raw.indexOf('|');
+  if (index <= 0 || index === raw.length - 1) throw new AgentStoreError('invalid', 'invalid run history cursor');
+  const createdAt = raw.slice(0, index);
+  const id = raw.slice(index + 1);
+  if (Number.isNaN(new Date(createdAt).getTime())) throw new AgentStoreError('invalid', 'invalid run history cursor');
+  return { createdAt, id };
+}
+
 function buildWorkerEventPayload(event: WorkerEvent): string {
   const payload: Record<string, string> = { event_id: event.eventId, kind: event.kind };
   if (event.text !== undefined && event.text !== '') payload.text = event.text;
@@ -286,6 +305,42 @@ export class RunsStore {
       [ownerUserId, sessionId, bounded],
     );
     return rows.map(mapRun);
+  }
+
+  /**
+   * Keyset page of one session's runs for Sessions.History. Ordered by
+   * (created_at DESC, id DESC) and keyed by an opaque
+   * base64url("<created_at>|<id>") cursor, matching the session list cursor
+   * shape. Deleted sessions keep their runs until cleanup, so this reads the
+   * same rows as listSessionRuns.
+   */
+  async listSessionRunsPage(
+    ownerUserId: string,
+    sessionId: string,
+    options: { cursor?: string; limit?: number } = {},
+  ): Promise<{ runs: Run[]; nextCursor: string }> {
+    requireText(ownerUserId, 'ownerUserId');
+    requireText(sessionId, 'sessionId');
+    let limit = options.limit ?? 50;
+    if (limit <= 0) limit = 50;
+    if (limit > 200) limit = 200;
+    let query = `SELECT ${RUN_COLUMNS} FROM agent_runs WHERE user_id=? AND session_id=?`;
+    const args: (string | number)[] = [ownerUserId, sessionId];
+    if (options.cursor) {
+      const { createdAt, id } = decodeRunHistoryCursor(options.cursor);
+      query += ` AND (created_at < ? OR (created_at = ? AND id < ?))`;
+      args.push(createdAt, createdAt, id);
+    }
+    query += ` ORDER BY created_at DESC, id DESC LIMIT ?`;
+    args.push(limit + 1);
+    const rows = (await this.ctx.db.query<Record<string, unknown>>(query, args)).map(mapRun);
+    let nextCursor = '';
+    if (rows.length > limit) {
+      rows.length = limit;
+      const last = rows[rows.length - 1]!;
+      nextCursor = encodeRunHistoryCursor(last.createdAt, last.id);
+    }
+    return { runs: rows, nextCursor };
   }
 
   /**

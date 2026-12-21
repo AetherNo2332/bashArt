@@ -5,6 +5,7 @@ import {
   ChevronUp,
   CornerUpLeft,
   ListOrdered,
+  Pause,
   Pencil,
   Play,
   Trash2,
@@ -97,7 +98,19 @@ export function AgentMessageQueue(props: AgentMessageQueueProps) {
                 <Play className="size-3.5" />
               </Button>
             </>
-          ) : null}
+          ) : (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="size-7! rounded-md p-0 [&_svg]:size-3.5!"
+              disabled={props.busy}
+              onClick={props.onTogglePause}
+              aria-label={t('agent.queue.pause')}
+              title={t('agent.queue.pause')}
+            >
+              <Pause className="size-3.5" />
+            </Button>
+          )}
         </div>
       ) : null}
 

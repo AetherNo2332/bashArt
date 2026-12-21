@@ -160,13 +160,12 @@ test('routing and auth contract: contract version, trusted user, delegation, old
     assert.deepEqual(json, { error: 'unauthorized' });
   }
 
-  // Unknown paths: legacy 404 not_found after auth; no undeclared Sessions routes are mounted.
+  // Unknown paths: legacy 404 not_found after auth.
   for (const [method, path] of [
     ['GET', '/agent/unknown'],
-    ['GET', '/agent/sessions'],
     ['GET', '/agent/sessions/'],
-    ['GET', '/agent/sessions/sess-1'],
     ['GET', '/agent/sessions/sess-1/archive'],
+    ['GET', '/agent/sessions/sess-1/history/extra'],
     ['POST', '/agent/sessions/sess-1/runs'],
     ['POST', '/agent/runs/run-1/events'],
     ['GET', '/agent/approvals/appr-1/decide'],
@@ -250,7 +249,14 @@ test('route matcher mirrors the legacy Go TrimSuffix(TrimPrefix(...)) id extract
   assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/messages/m1/withdraw'), { kind: 'notFound' });
   assert.deepEqual(matchPublicRoute('POST', '/agent/sessions/s1/archive'), { kind: 'archiveSession', sessionId: 's1' });
   assert.deepEqual(matchPublicRoute('DELETE', '/agent/sessions/s1'), { kind: 'deleteSession', sessionId: 's1' });
-  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1'), { kind: 'notFound' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions'), { kind: 'listSessions' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/'), { kind: 'notFound' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1'), { kind: 'getSession', sessionId: 's1' });
+  assert.deepEqual(matchPublicRoute('PATCH', '/agent/sessions/s1'), { kind: 'renameSession', sessionId: 's1' });
+  assert.deepEqual(matchPublicRoute('POST', '/agent/sessions/s1'), { kind: 'methodNotAllowed' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/history'), { kind: 'sessionHistory', sessionId: 's1' });
+  assert.deepEqual(matchPublicRoute('POST', '/agent/sessions/s1/history'), { kind: 'methodNotAllowed' });
+  assert.deepEqual(matchPublicRoute('GET', '/agent/sessions/s1/history/extra'), { kind: 'notFound' });
 
   assert.deepEqual(decodeRevision(3, undefined), { ok: true, revision: 3 });
   assert.deepEqual(decodeRevision(undefined, 4), { ok: true, revision: 4 });
@@ -1499,4 +1505,199 @@ test('readManagementConfigFromEnv reads the frozen Node env names, defaults skew
     () => readManagementConfigFromEnv({ BASHART_AGENT_DELEGATION_KEY: 'k' }, { ssePollIntervalMs: 0 }),
     /ssePollIntervalMs/,
   );
+});
+
+test('Sessions.List/Get/History/Rename: scope filter, cursor pages, owner isolation and validation', async (t) => {
+  const h = await createHarness(t);
+
+  async function seedSession(owner: string, key: string, text: string, scopeType: string, scopeId: string, at: string) {
+    h.env.clock.set(new Date(at));
+    const out = await h.env.store.sessions.sendFirst({
+      ownerUserId: owner,
+      idempotencyKey: key,
+      fingerprint: `fp-${key}`,
+      text,
+      scopeType,
+      scopeId,
+      definitionId: 'platform.agent',
+      definitionVersion: 1,
+    });
+    return out.sessionId;
+  }
+
+  const s1 = await seedSession('alice', 'sessions-list-a', 'first session', 'asset', 'asset-1', '2026-12-17T12:01:00Z');
+  const s2 = await seedSession('alice', 'sessions-list-b', 'second session', 'asset', 'asset-1', '2026-12-17T12:02:00Z');
+  const s3 = await seedSession('alice', 'sessions-list-c', 'drama session', 'drama', 'drama-1', '2026-12-17T12:03:00Z');
+  const bobSession = await seedSession('bob', 'sessions-list-bob', 'bob session', 'asset', 'asset-1', '2026-12-17T12:03:30Z');
+
+  // List is owner-scoped. The scope filter narrows to one scope and the
+  // newest-updated-first keyset cursor advances without dropping later rows.
+  {
+    const first = await request(
+      h,
+      'GET',
+      '/agent/sessions?scope_type=asset&scope_id=asset-1&limit=1',
+      alice(),
+    );
+    assert.equal(first.res.status, 200, first.res.body);
+    assert.equal(first.json.sessions.length, 1);
+    assert.equal(first.json.sessions[0].id, s2);
+    assert.equal(first.json.sessions[0].title, 'second session');
+    assert.deepEqual(first.json.sessions[0].scope, { type: 'asset', id: 'asset-1' });
+    assert.equal(first.json.sessions[0].user_id, undefined);
+    assert.equal(first.json.sessions[0].delegation, undefined);
+    assert.equal(typeof first.json.next_cursor, 'string');
+
+    const second = await request(
+      h,
+      'GET',
+      `/agent/sessions?scope_type=asset&scope_id=asset-1&limit=1&cursor=${encodeURIComponent(first.json.next_cursor)}`,
+      alice(),
+    );
+    assert.equal(second.res.status, 200, second.res.body);
+    assert.deepEqual(
+      second.json.sessions.map((session: any) => session.id),
+      [s1],
+    );
+    assert.equal(second.json.next_cursor, undefined);
+
+    const all = await request(h, 'GET', '/agent/sessions?limit=10', alice());
+    assert.equal(all.res.status, 200, all.res.body);
+    assert.deepEqual(
+      all.json.sessions.map((session: any) => session.id),
+      [s3, s2, s1],
+    );
+
+    const bobAll = await request(h, 'GET', '/agent/sessions?limit=10', bob());
+    assert.equal(bobAll.res.status, 200, bobAll.res.body);
+    assert.deepEqual(
+      bobAll.json.sessions.map((session: any) => session.id),
+      [bobSession],
+    );
+    assert.equal(bobAll.res.body.includes('alice'), false);
+
+    for (const query of ['limit=0', 'limit=-1', 'limit=abc', 'limit=1.5']) {
+      const bad = await request(h, 'GET', `/agent/sessions?${query}`, alice());
+      assert.equal(bad.res.status, 400, query);
+      assert.deepEqual(bad.json, { error: 'invalid_limit' }, query);
+    }
+    const badCursor = await request(h, 'GET', '/agent/sessions?cursor=not-a-cursor', alice());
+    assert.equal(badCursor.res.status, 400);
+    assert.deepEqual(badCursor.json, { error: 'invalid_cursor' });
+  }
+
+  // Get returns one owner-scoped session; a foreign owner sees the same 404
+  // as a missing id (no existence oracle).
+  {
+    const own = await request(h, 'GET', `/agent/sessions/${s2}`, alice());
+    assert.equal(own.res.status, 200, own.res.body);
+    assert.equal(own.json.id, s2);
+    assert.equal(own.json.status, 'active');
+
+    for (const [path, headers] of [
+      [`/agent/sessions/${s2}`, bob()],
+      ['/agent/sessions/missing-session', alice()],
+      [`/agent/sessions/${bobSession}`, alice()],
+    ] as Array<[string, Record<string, string>]>) {
+      const res = await request(h, 'GET', path, headers);
+      assert.equal(res.res.status, 404, path);
+      assert.deepEqual(res.json, { error: 'session_not_found' }, path);
+    }
+  }
+
+  // History is a cursor page of the session's runs; foreign owners get the
+  // same session_not_found and malformed cursors are rejected before reading.
+  h.env.clock.set(new Date('2026-12-17T12:05:00Z'));
+  await h.env.store.runs.createRun({
+    id: 'run_history_a',
+    ownerUserId: 'alice',
+    sessionId: s1,
+    scopeType: 'asset',
+    scopeId: 'asset-1',
+    definitionId: 'platform.agent',
+    definitionVersion: 1,
+  });
+  h.env.clock.set(new Date('2026-12-17T12:06:00Z'));
+  await h.env.store.runs.createRun({
+    id: 'run_history_b',
+    ownerUserId: 'alice',
+    sessionId: s1,
+    scopeType: 'asset',
+    scopeId: 'asset-1',
+    definitionId: 'platform.agent',
+    definitionVersion: 1,
+  });
+
+  {
+    const first = await request(h, 'GET', `/agent/sessions/${s1}/history?limit=1`, alice());
+    assert.equal(first.res.status, 200, first.res.body);
+    assert.equal(first.json.runs.length, 1);
+    assert.equal(first.json.runs[0].id, 'run_history_b');
+    assert.equal(first.json.runs[0].session_id, s1);
+    assert.equal(typeof first.json.next_cursor, 'string');
+
+    const second = await request(
+      h,
+      'GET',
+      `/agent/sessions/${s1}/history?limit=1&cursor=${encodeURIComponent(first.json.next_cursor)}`,
+      alice(),
+    );
+    assert.equal(second.res.status, 200, second.res.body);
+    assert.deepEqual(
+      second.json.runs.map((run: any) => run.id),
+      ['run_history_a'],
+    );
+    assert.equal(second.json.next_cursor, undefined);
+
+    const foreign = await request(h, 'GET', `/agent/sessions/${s1}/history`, bob());
+    assert.equal(foreign.res.status, 404);
+    assert.deepEqual(foreign.json, { error: 'session_not_found' });
+
+    const missing = await request(h, 'GET', '/agent/sessions/missing-session/history', alice());
+    assert.equal(missing.res.status, 404);
+    assert.deepEqual(missing.json, { error: 'session_not_found' });
+
+    const badCursor = await request(h, 'GET', `/agent/sessions/${s1}/history?cursor=not-a-cursor`, alice());
+    assert.equal(badCursor.res.status, 400);
+    assert.deepEqual(badCursor.json, { error: 'invalid_cursor' });
+
+    const badLimit = await request(h, 'GET', `/agent/sessions/${s1}/history?limit=0`, alice());
+    assert.equal(badLimit.res.status, 400);
+    assert.deepEqual(badLimit.json, { error: 'invalid_limit' });
+  }
+
+  // Rename is PATCH /agent/sessions/{id} with {"title": "..."}; only the
+  // owner may write, whitespace is trimmed, empty/wrong-typed titles fail.
+  {
+    h.env.clock.set(new Date('2026-12-17T12:07:00Z'));
+    const foreign = await request(h, 'PATCH', `/agent/sessions/${s2}`, bob(), { title: 'hijacked' });
+    assert.equal(foreign.res.status, 404);
+    assert.deepEqual(foreign.json, { error: 'session_not_found' });
+
+    const renamed = await request(h, 'PATCH', `/agent/sessions/${s2}`, alice(), {
+      title: '  Renamed session  ',
+    });
+    assert.equal(renamed.res.status, 200, renamed.res.body);
+    assert.equal(renamed.json.id, s2);
+    assert.equal(renamed.json.title, 'Renamed session');
+    assert.equal(renamed.json.updated_at, '2026-12-17T12:07:00Z');
+
+    const reread = await request(h, 'GET', `/agent/sessions/${s2}`, alice());
+    assert.equal(reread.json.title, 'Renamed session');
+
+    for (const [body, reason] of [
+      ['{', 'invalid_json'],
+      [JSON.stringify({ title: 5 }), 'invalid_json'],
+      [JSON.stringify({}), 'invalid_title'],
+      [JSON.stringify({ title: '   ' }), 'invalid_title'],
+    ] as Array<[string, string]>) {
+      const bad = await request(h, 'PATCH', `/agent/sessions/${s2}`, alice(), body);
+      assert.equal(bad.res.status, 400, body);
+      assert.deepEqual(bad.json, { error: reason }, body);
+    }
+
+    const wrongMethod = await request(h, 'PUT', `/agent/sessions/${s2}`, alice(), { title: 'x' });
+    assert.equal(wrongMethod.res.status, 405);
+    assert.deepEqual(wrongMethod.json, { error: 'method_not_allowed' });
+  }
 });

@@ -1,0 +1,520 @@
+import { describe, expect, test } from 'bun:test'
+import {
+  createUnavailableAssetsPorts,
+  UnavailablePortError,
+  type AssetFilter,
+  type AssetsPorts,
+} from '@/features/assets'
+import type { AssetsResource } from '@/capabilities/assets'
+import { createAssetsCapabilityPorts, type AssetsCapability } from './assets-capability-ports'
+
+function resource(overrides: Partial<AssetsResource> = {}): AssetsResource {
+  return {
+    ID: 'res1',
+    UserID: 'u1',
+    Kind: 'image',
+    ObjectKey: 'objects/u1/res1.png',
+    StoredBytes: 2048,
+    IngestMode: 'direct',
+    PlaybackStatus: '',
+    PlaybackObjectKey: '',
+    UploadKey: 'key-1',
+    CreatedAt: '2026-12-20T00:00:00Z',
+    StorageLocation: 'local',
+    Container: 'png',
+    VideoCodec: '',
+    AudioCodec: '',
+    Width: 640,
+    Height: 480,
+    DurationMillis: 0,
+    FastStart: false,
+    NeedsTranscode: false,
+    ProbedAt: '2026-12-20T00:01:00Z',
+    ProbeError: '',
+    TrashedAt: '0001-01-01T00:00:00Z',
+    DeletionPending: false,
+    DeletionError: '',
+    ...overrides,
+  }
+}
+
+function page(overrides: Partial<Awaited<ReturnType<AssetsCapability['listOwnResources']>>> = {}) {
+  return { items: [resource()], total: 1, page: 1, page_size: 20, ...overrides }
+}
+
+function filter(patch: Partial<AssetFilter> = {}): AssetFilter {
+  return {
+    kind: null,
+    category: null,
+    folderId: null,
+    keyword: '',
+    trashed: false,
+    sort: 'created_at_desc',
+    page: 1,
+    pageSize: 20,
+    projectId: null,
+    canvasId: null,
+    scope: null,
+    ...patch,
+  }
+}
+
+const quota = {
+  UserID: 'u1',
+  UsedBytes: 10,
+  ReservedBytes: 2,
+  GrantedBytes: 100,
+  DailyUsedBytes: 3,
+  DailyBudgetBytes: 50,
+  OverLimitSince: '',
+  OverLimit: false,
+  GraceExpired: false,
+}
+
+function fakeCapability(overrides: Partial<AssetsCapability> = {}): AssetsCapability {
+  return {
+    status: async () => quota,
+    resolve: async () => ({ URL: 'https://files.example/x', ExpiresAt: '2026-12-20T01:00:00Z' }),
+    reserve: async () => ({
+      ID: 'r1',
+      UserID: 'u1',
+      UploadKey: 'key-1',
+      Size: 42,
+      Day: '2026-12-20',
+      ExpiresAt: '',
+      CreatedAt: '',
+    }),
+    listOwnResources: async () => page(),
+    listTrash: async () => page(),
+    trash: async () => ({ Trashed: [], Failed: [], Referenced: [], NotFound: [], Outcomes: [] }),
+    restore: async () => ({ Restored: [], Failed: [], NotFound: [], Outcomes: [] }),
+    purge: async () => ({ Deleted: [], Failed: [], Referenced: [], NotFound: [], Outcomes: [] }),
+    listFolders: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
+    bindScope: async (_id, scope) => scope,
+    unbindScope: async () => undefined,
+    ...overrides,
+  }
+}
+
+function makePorts(
+  overrides: Partial<AssetsCapability> = {},
+  options?: { accountScope?: string; fallback?: AssetsPorts },
+): { ports: AssetsPorts; fallback: AssetsPorts } {
+  const fallback = options?.fallback ?? createUnavailableAssetsPorts()
+  const ports = createAssetsCapabilityPorts(fakeCapability(overrides), fallback, {
+    accountScope: options?.accountScope,
+  })
+  return { ports, fallback }
+}
+
+describe('assets capability → domain ports', () => {
+  test('available=true 解除 fallback；真实轴 quota / access / reserve 映射为域形状', async () => {
+    const { ports, fallback } = makePorts(undefined, { accountScope: 'u1' })
+    expect(fallback.available).toBe(false)
+    expect(ports.available).toBe(true)
+    expect(ports.accountScope).toBe('u1')
+    expect(ports.capabilities).toMatchObject({ library: true, lifecycle: true })
+
+    expect(await ports.quota.status()).toEqual({
+      known: true,
+      usedBytes: 10,
+      grantedBytes: 100,
+      reservedBytes: 2,
+      dailyUsedBytes: 3,
+      dailyBudgetBytes: 50,
+      overLimit: false,
+      graceExpired: false,
+    })
+    expect(await ports.access.resolve({ resourceId: 'res1', version: null })).toEqual({
+      url: 'https://files.example/x',
+      expiresAt: Date.parse('2026-12-20T01:00:00Z'),
+    })
+    expect(
+      await ports.ingest.reserve({
+        uploadKey: 'key-1',
+        fileName: 'a.png',
+        sizeBytes: 42,
+        kind: 'image',
+        folderId: null,
+        category: '',
+        tags: [],
+      }),
+    ).toEqual({ uploadKey: 'key-1', sizeBytes: 42 })
+  })
+
+  test('catalog.list 走 /assets/resources 并按真实 Resource 字段诚实映射；缺失字段为空 / null / 0', async () => {
+    const calls: Array<{ filter?: Record<string, unknown> }> = []
+    const { ports } = makePorts({
+      listOwnResources: async (query) => {
+        calls.push({ filter: query as Record<string, unknown> })
+        return page({
+          items: [
+            resource({
+              ID: 'res-1',
+              Kind: 'video',
+              StoredBytes: 4096,
+              Container: 'mp4',
+              VideoCodec: 'h264',
+              AudioCodec: 'aac',
+              Width: 1920,
+              Height: 1080,
+              DurationMillis: 12_000,
+              CreatedAt: '2026-12-20T00:00:00Z',
+            }),
+          ],
+          total: 1,
+          page: 2,
+          page_size: 10,
+        })
+      },
+    })
+
+    const result = await ports.catalog.list(
+      filter({
+        keyword: '  hero ',
+        kind: 'video',
+        sort: 'stored_bytes_desc',
+        page: 2,
+        pageSize: 10,
+        projectId: 'p1',
+        canvasId: 'c1',
+        scope: { type: 'scene', id: 's1' },
+      }),
+    )
+
+    // 后端真实解析的 query 字段才下发；category / folderId 无后端字段，不下发也不伪造。
+    expect(calls[0]?.filter).toEqual({
+      keyword: 'hero',
+      kind: 'video',
+      project_id: 'p1',
+      canvas_id: 'c1',
+      scope_type: 'scene',
+      scope_id: 's1',
+      sort: 'stored_bytes_desc',
+      page: 2,
+      page_size: 10,
+    })
+    expect(result.total).toBe(1)
+    expect(result.page).toBe(2)
+    expect(result.pageSize).toBe(10)
+    expect(result.items).toHaveLength(1)
+    const item = result.items[0]!
+    expect(item).toMatchObject({
+      id: 'res-1',
+      ref: { resourceId: 'res-1', version: null },
+      kind: 'video',
+      // 后端 Resource 无这些字段：诚实空值，不拿 ID / objectKey 冒充名称。
+      name: '',
+      category: '',
+      tags: [],
+      folderId: null,
+      source: '',
+      note: '',
+      arkAssetId: null,
+      status: 'active',
+      createdAt: Date.parse('2026-12-20T00:00:00Z'),
+      updatedAt: 0,
+      trashedAt: null,
+      deletionPending: false,
+      deletionError: '',
+    })
+    expect(item.facts).toEqual({
+      width: 1920,
+      height: 1080,
+      durationMillis: 12_000,
+      sizeBytes: 4096,
+      container: 'mp4',
+      codec: 'h264 / aac',
+    })
+  })
+
+  test('未知 / 缺省 kind 映射为 file（不伪造成 image）；空事实数值为 null', async () => {
+    const { ports } = makePorts({
+      listOwnResources: async () =>
+        page({
+          items: [
+            resource({ ID: 'r-raw', Kind: '', Width: 0, Height: 0, DurationMillis: 0, Container: '', VideoCodec: '', AudioCodec: '', StoredBytes: 0 }),
+          ],
+        }),
+    })
+    const item = (await ports.catalog.list(filter())).items[0]!
+    expect(item.kind).toBe('file')
+    expect(item.facts).toEqual({
+      width: null,
+      height: null,
+      durationMillis: null,
+      sizeBytes: 0,
+      container: null,
+      codec: null,
+    })
+  })
+
+  test('catalog.list(trashed=true) 走 /assets/trash，映射 trashedAt / deletionPending / deletionError 与 status=trash', async () => {
+    const calls: string[] = []
+    const { ports } = makePorts({
+      listOwnResources: async () => {
+        calls.push('own')
+        return page()
+      },
+      listTrash: async (query) => {
+        calls.push(`trash:${JSON.stringify(query)}`)
+        return page({
+          items: [
+            resource({
+              ID: 'r-trash',
+              Kind: 'image',
+              TrashedAt: '2026-12-20T02:00:00Z',
+              DeletionPending: true,
+              DeletionError: 'store offline',
+            }),
+          ],
+          total: 1,
+        })
+      },
+    })
+
+    const result = await ports.catalog.list(filter({ trashed: true, keyword: 'x', sort: 'created_at_asc', page: 1, pageSize: 50 }))
+    expect(calls).toEqual(['trash:{"sort":"created_at_asc","page":1,"page_size":50,"keyword":"x"}'])
+    const item = result.items[0]!
+    expect(item).toMatchObject({
+      id: 'r-trash',
+      status: 'trash',
+      trashedAt: Date.parse('2026-12-20T02:00:00Z'),
+      deletionPending: true,
+      deletionError: 'store offline',
+    })
+  })
+
+  test('catalog.folders 映射真实文件夹；parentId 空串为 null、count 诚实为 null（不伪造 0）', async () => {
+    const calls: unknown[] = []
+    const { ports } = makePorts({
+      listFolders: async (query) => {
+        calls.push(query)
+        return {
+          items: [
+            { ID: 'f1', OwnerUserID: 'u1', ParentID: '', Name: 'Root', CreatedAt: '2026-12-20T00:00:00Z' },
+            { ID: 'f2', OwnerUserID: 'u1', ParentID: 'f1', Name: 'Child', CreatedAt: '2026-12-20T00:00:00Z' },
+          ],
+          total: 2,
+          page: 1,
+          page_size: 100,
+        }
+      },
+    })
+
+    const result = await ports.catalog.folders({ root: true, keyword: '  ref ', sort: 'name_asc', page: 1, pageSize: 100 })
+    expect(calls[0]).toEqual({ root: true, keyword: 'ref', sort: 'name_asc', page: 1, page_size: 100 })
+    expect(result).toEqual({
+      items: [
+        { id: 'f1', name: 'Root', parentId: null, count: null },
+        { id: 'f2', name: 'Child', parentId: 'f1', count: null },
+      ],
+      total: 2,
+      page: 1,
+      pageSize: 100,
+    })
+
+    // 无 query 时原样转发 undefined，由后端分页兜底。
+    await ports.catalog.folders()
+    expect(calls[1]).toBeUndefined()
+  })
+
+  test('deletion.trash / restore / purge 映射逐 ID 分类结果（Outcomes / NotFound / 各组数组）', async () => {
+    const trashCalls: string[][] = []
+    const { ports } = makePorts({
+      trash: async (ids) => {
+        trashCalls.push(ids)
+        return {
+          Trashed: ['r1'],
+          Failed: ['r2'],
+          Referenced: ['r3'],
+          NotFound: ['r4'],
+          Outcomes: [
+            { ResourceID: 'r1', Outcome: 'trashed', Reason: '' },
+            { ResourceID: 'r2', Outcome: 'failed', Reason: 'deletion_pending' },
+            { ResourceID: 'r3', Outcome: 'referenced', Reason: 'referenced' },
+            { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
+          ],
+        }
+      },
+      restore: async () => ({
+        Restored: ['r1'],
+        Failed: ['r2'],
+        NotFound: ['r4'],
+        Outcomes: [
+          { ResourceID: 'r1', Outcome: 'restored', Reason: '' },
+          { ResourceID: 'r2', Outcome: 'failed', Reason: 'deletion_pending' },
+          { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
+        ],
+      }),
+      purge: async () => ({
+        Deleted: ['r1'],
+        Failed: ['r2'],
+        Referenced: ['r3'],
+        NotFound: ['r4'],
+        Outcomes: [
+          { ResourceID: 'r1', Outcome: 'deleted', Reason: '' },
+          { ResourceID: 'r2', Outcome: 'failed', Reason: 'delete_failed' },
+          { ResourceID: 'r3', Outcome: 'referenced', Reason: 'referenced' },
+          { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
+        ],
+      }),
+    })
+
+    expect(await ports.deletion.trash(['r1', 'r2', 'r3', 'r4'])).toEqual({
+      trashed: ['r1'],
+      failed: ['r2'],
+      referenced: ['r3'],
+      notFound: ['r4'],
+      outcomes: [
+        { resourceId: 'r1', outcome: 'trashed', reason: '' },
+        { resourceId: 'r2', outcome: 'failed', reason: 'deletion_pending' },
+        { resourceId: 'r3', outcome: 'referenced', reason: 'referenced' },
+        { resourceId: 'r4', outcome: 'not_found', reason: 'not_found' },
+      ],
+    })
+    expect(trashCalls).toEqual([['r1', 'r2', 'r3', 'r4']])
+    expect(await ports.deletion.restore(['r1', 'r2', 'r4'])).toEqual({
+      restored: ['r1'],
+      failed: ['r2'],
+      notFound: ['r4'],
+      outcomes: [
+        { resourceId: 'r1', outcome: 'restored', reason: '' },
+        { resourceId: 'r2', outcome: 'failed', reason: 'deletion_pending' },
+        { resourceId: 'r4', outcome: 'not_found', reason: 'not_found' },
+      ],
+    })
+    expect(await ports.deletion.purge(['r1', 'r2', 'r3', 'r4'])).toEqual({
+      deleted: ['r1'],
+      failed: ['r2'],
+      referenced: ['r3'],
+      notFound: ['r4'],
+      outcomes: [
+        { resourceId: 'r1', outcome: 'deleted', reason: '' },
+        { resourceId: 'r2', outcome: 'failed', reason: 'delete_failed' },
+        { resourceId: 'r3', outcome: 'referenced', reason: 'referenced' },
+        { resourceId: 'r4', outcome: 'not_found', reason: 'not_found' },
+      ],
+    })
+  })
+
+  test('scope.bind / unbind 映射为能力包 {Type,ID} 与域 {type,id}', async () => {
+    const bindCalls: unknown[] = []
+    const unbindCalls: unknown[] = []
+    const { ports } = makePorts({
+      bindScope: async (resourceId, scope) => {
+        bindCalls.push([resourceId, scope])
+        return { Type: scope.Type, ID: scope.ID }
+      },
+      unbindScope: async (resourceId, scope) => {
+        unbindCalls.push([resourceId, scope])
+      },
+    })
+    expect(await ports.scope.bind('r1', { type: 'project', id: 'p1' })).toEqual({ type: 'project', id: 'p1' })
+    await ports.scope.unbind('r1', { type: 'canvas', id: 'c1' })
+    expect(bindCalls).toEqual([['r1', { Type: 'project', ID: 'p1' }]])
+    expect(unbindCalls).toEqual([['r1', { Type: 'canvas', ID: 'c1' }]])
+  })
+
+  test('未接轴诚实降级：probe/ark/external 为 null；upload/edit/fileOps/folderFilter 标记 false 且 ingest 写路径仍拒绝', async () => {
+    const { ports, fallback } = makePorts()
+    expect(ports.probe).toBeNull()
+    expect(ports.ark).toBeNull()
+    expect(ports.external).toBeNull()
+    expect(ports.capabilities).toMatchObject({
+      library: true,
+      lifecycle: true,
+      upload: false,
+      edit: false,
+      fileOps: false,
+      folderFilter: false,
+      folderManage: false,
+      probe: false,
+    })
+    await expect(
+      ports.ingest.uploadChunk(
+        {
+          uploadKey: 'k',
+          fileName: 'a.png',
+          sizeBytes: 1,
+          kind: 'image',
+          folderId: null,
+          category: '',
+          tags: [],
+        },
+        0,
+        1,
+      ),
+    ).rejects.toBeInstanceOf(UnavailablePortError)
+    await expect(
+      ports.ingest.registerDirect({
+        uploadKey: 'k',
+        fileName: 'a.png',
+        sizeBytes: 1,
+        kind: 'image',
+        folderId: null,
+        category: '',
+        tags: [],
+      }),
+    ).rejects.toBeInstanceOf(UnavailablePortError)
+    // fallback 的 ark/external 能力声明不被本适配器私自开启。
+    expect(ports.ark).toBe(fallback.ark)
+    expect(ports.external).toBe(fallback.external)
+  })
+
+  test('guest / unauthorized / forbidden / network 错误原样传播，不吞成空列表或假成功', async () => {
+    const unauthenticated = {
+      kind: 'unauthenticated',
+      status: 401,
+      code: 'assets.unauthenticated',
+      message: 'authentication is required',
+    } as const
+    const { ports } = makePorts({
+      listOwnResources: async () => {
+        throw unauthenticated
+      },
+      trash: async () => {
+        throw { kind: 'forbidden', status: 403, code: 'assets.forbidden', message: 'nope' }
+      },
+      listFolders: async () => {
+        throw { kind: 'network', status: 0, code: '', message: 'offline' }
+      },
+      restore: async () => {
+        throw { kind: 'unavailable', status: 503, code: 'assets.unavailable', message: 'db down' }
+      },
+    })
+
+    await expect(ports.catalog.list(filter())).rejects.toEqual(unauthenticated)
+    await expect(ports.deletion.trash(['r1'])).rejects.toMatchObject({
+      kind: 'forbidden',
+      status: 403,
+      code: 'assets.forbidden',
+    })
+    await expect(ports.catalog.folders()).rejects.toMatchObject({ kind: 'network', status: 0 })
+    await expect(ports.deletion.restore(['r1'])).rejects.toMatchObject({
+      kind: 'unavailable',
+      status: 503,
+    })
+  })
+
+  test('accountScope 缺省沿用 fallback（route-modules 未注入时为 unauthenticated），不伪造已登录账号', () => {
+    const { ports, fallback } = makePorts()
+    expect(ports.accountScope).toBe(fallback.accountScope)
+    expect(ports.accountScope).toBe('unauthenticated')
+  })
+
+  test('空响应分页 items 缺失时归一为空数组（不把 null 当列表展示）', async () => {
+    const { ports } = makePorts({
+      listOwnResources: async () =>
+        ({ items: null, total: 0, page: 1, page_size: 20 }) as unknown as Awaited<
+          ReturnType<AssetsCapability['listOwnResources']>
+        >,
+      listFolders: async () =>
+        ({ items: null, total: 0, page: 1, page_size: 20 }) as unknown as Awaited<
+          ReturnType<AssetsCapability['listFolders']>
+        >,
+    })
+    expect((await ports.catalog.list(filter())).items).toEqual([])
+    expect((await ports.catalog.folders()).items).toEqual([])
+  })
+})

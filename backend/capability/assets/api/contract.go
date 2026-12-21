@@ -74,6 +74,33 @@ type ResourceManager interface {
 	DeleteResources(ctx context.Context, userID string, resourceIDs []string) (DeleteResult, error)
 	// ResolveURL signs one stable read URL for a resource and mode.
 	ResolveURL(ctx context.Context, userID, resourceID, mode string) (ResolvedURL, error)
+	// ListResources applies the resource filter and returns one ordered page.
+	// The caller-facing HTTP surface always binds UserID to the resolved caller
+	// (foreign scope is refused); the admin surface may leave it empty to span
+	// owners. State selects active, trashed or all rows; every Scopes entry must
+	// match one opaque ownership binding of the resource.
+	ListResources(ctx context.Context, filter AdminResourceFilter) (AdminResourcePage, error)
+	// TrashResources moves owned, unreferenced resources into the recycle bin
+	// (soft delete). The row and its bytes stay, quota usage stays charged and
+	// the resource is sealed so no new reference can be acquired. A referenced
+	// resource is reported in TrashResult.Referenced and left untouched. Only a
+	// real hard delete reclaims usage and the stored bytes.
+	TrashResources(ctx context.Context, userID string, resourceIDs []string) (TrashResult, error)
+	// RestoreResources clears the trash seal of owned resources. A resource
+	// whose hard delete failed is still owned by the deletion outbox and is
+	// reported Failed with reason deletion_pending instead of being restored.
+	RestoreResources(ctx context.Context, userID string, resourceIDs []string) (RestoreResult, error)
+	// BindResourceScope records one opaque ownership scope (for example the
+	// "project" or "canvas" key chosen by the calling domain) on an owned,
+	// active resource. It is idempotent. A scope binding is an ownership index,
+	// not a content reference: it never blocks trash/purge and is removed with
+	// the resource row when the resource is actually deleted. It is stored in
+	// the capability's durable reference ledger under the reserved "scope:"
+	// kind/ref_id namespace, which consumer ref ids must not reuse.
+	BindResourceScope(ctx context.Context, userID, resourceID string, scope ResourceScope) error
+	// UnbindResourceScope removes one ownership scope binding of an owned
+	// resource. A missing binding is a no-op; a foreign resource is ErrNotFound.
+	UnbindResourceScope(ctx context.Context, userID, resourceID string, scope ResourceScope) error
 }
 
 // ResourceReader returns the stored bytes of one owner-scoped resource no
@@ -127,6 +154,10 @@ type AssetCatalog interface {
 	// resource to a version whose asset belongs to the caller.
 	AddRepresentation(ctx context.Context, ownerUserID, versionID, kind, resourceID string) (AssetRepresentation, error)
 	Pin(ctx context.Context, ownerUserID, assetID string, version int32) (AssetVersion, error)
+	// ListFolders returns one ordered page of the owner's catalog folders. The
+	// listing is always owner scoped: a foreign folder is never returned, and an
+	// empty owner or unknown sort is ErrInvalidInput.
+	ListFolders(ctx context.Context, ownerUserID string, filter AssetFolderFilter) (AssetFolderPage, error)
 }
 
 // MediaProber inspects media bytes with a pure-Go parser (no ffmpeg, no shell).
@@ -172,22 +203,124 @@ type StorageProbeResult struct {
 	TestedAt time.Time
 	Digest   string
 	Bytes    int64
+	// Reason is the machine-readable verdict: StorageProbeOK on a successful
+	// round-trip or StorageProbeReadBackMismatch when the read-back bytes
+	// differed from the sample. A failed backing store returns a classified
+	// error (ErrStorageConnectionFailed), not an OK=false result.
+	Reason string
 }
 
-// AdminResourceFilter narrows the admin resource listing. Empty fields match
-// everything. Keyword matches the resource id or object key as a substring.
+// Resource listing state values accepted by AdminResourceFilter.State.
+const (
+	ResourceStateActive  = "active"
+	ResourceStateTrashed = "trashed"
+)
+
+// Resource listing sort values. Empty selects SortCreatedAtDesc.
+const (
+	SortCreatedAtDesc   = "created_at_desc"
+	SortCreatedAtAsc    = "created_at_asc"
+	SortStoredBytesDesc = "stored_bytes_desc"
+	SortStoredBytesAsc  = "stored_bytes_asc"
+	SortNameAsc         = "name_asc"
+	SortNameDesc        = "name_desc"
+)
+
+// ResourceOutcome classifies one requested resource in a delete, trash or
+// restore call. Outcome is one of the Outcome* constants; Reason is a stable
+// machine-readable cause code ("" for a plain success).
+type ResourceOutcome struct {
+	ResourceID string
+	Outcome    string
+	Reason     string
+}
+
+// Outcome values of ResourceOutcome.Outcome.
+const (
+	OutcomeDeleted    = "deleted"
+	OutcomeTrashed    = "trashed"
+	OutcomeRestored   = "restored"
+	OutcomeFailed     = "failed"
+	OutcomeReferenced = "referenced"
+	OutcomeNotFound   = "not_found"
+)
+
+// Reason values of ResourceOutcome.Reason and of ErrDeletionPending. They are
+// stable wire tokens; callers branch on them, never on an error string.
+const (
+	ReasonReferenced         = "referenced"
+	ReasonNotFound           = "not_found"
+	ReasonDeleteFailed       = "delete_failed"
+	ReasonDeleteCommitFailed = "delete_commit_failed"
+	ReasonDeletionPending    = "deletion_pending"
+	ReasonAlreadyTrashed     = "already_trashed"
+	ReasonAlreadyActive      = "already_active"
+)
+
+// Storage probe verdict reasons carried by StorageProbeResult.Reason.
+const (
+	StorageProbeOK               = "ok"
+	StorageProbeReadBackMismatch = "read_back_mismatch"
+)
+
+// AdminResourceFilter narrows the caller-facing or admin resource listing.
+// Empty fields match everything. Keyword matches the resource id or object key
+// as a substring. State is "" (any row), ResourceStateActive or
+// ResourceStateTrashed. Scopes requires every entry to match one ownership
+// scope binding of the resource; each ResourceScope is an opaque (Type, ID)
+// pair chosen by the calling domain, so assets never interprets a project or
+// canvas. Sort is one of the Sort* constants (empty means SortCreatedAtDesc).
+// Page defaults to 1 and PageSize to 20, clamped to 1..100.
 type AdminResourceFilter struct {
 	UserID   string
 	Keyword  string
 	Kind     string
 	Location string // "local" | "object_storage" | ""
-	Page     int    // default 1
-	PageSize int    // default 20, clamp 1..100
+	State    string // "" | ResourceStateActive | ResourceStateTrashed
+	Scopes   []ResourceScope
+	Sort     string
+	Page     int // default 1
+	PageSize int // default 20, clamp 1..100
+}
+
+// ResourceScope is one opaque ownership scope of a resource. Type names the
+// scope dimension (for example "project" or "canvas") and ID the owning
+// domain's identifier. assets validates only the token shape (Type
+// [a-z0-9_-]{1,32}, ID [A-Za-z0-9._-]{1,128}); the meaning belongs to the
+// calling domain.
+type ResourceScope struct {
+	Type string
+	ID   string
 }
 
 // AdminResourcePage is one page of the admin resource listing plus its totals.
 type AdminResourcePage struct {
 	Items    []Resource
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// AssetFolderFilter narrows the owner-scoped catalog folder listing.
+// OwnerUserID is required and always supplied by the capability (the HTTP
+// surface passes the resolved caller). ParentID restricts to the direct
+// children of one folder when non-empty; RootOnly restricts to top-level
+// folders (ParentID must be empty). Keyword matches Name as a substring. Sort
+// is one of SortCreatedAtDesc (default), SortCreatedAtAsc, SortNameAsc or
+// SortNameDesc. Page defaults to 1 and PageSize to 20, clamped to 1..100.
+type AssetFolderFilter struct {
+	OwnerUserID string
+	ParentID    string
+	RootOnly    bool
+	Keyword     string
+	Sort        string
+	Page        int
+	PageSize    int
+}
+
+// AssetFolderPage is one page of the owner's catalog folders plus its total.
+type AssetFolderPage struct {
+	Items    []AssetFolder
 	Total    int64
 	Page     int
 	PageSize int
@@ -242,6 +375,16 @@ type Resource struct {
 	NeedsTranscode bool
 	ProbedAt       time.Time
 	ProbeError     string
+
+	// TrashedAt is the instant the resource entered the recycle bin (soft
+	// delete). Zero while the resource is active. Trashing does not reclaim
+	// usage; only a hard delete does.
+	TrashedAt time.Time
+	// DeletionPending reports that a failed deletion outbox job still owns this
+	// row: it is sealed for cleanup and cannot be restored until the retry
+	// completes. DeletionError carries the last recorded failure cause.
+	DeletionPending bool
+	DeletionError   string
 }
 
 // UploadRequest is the identity of one upload. Mode selects direct, store or
@@ -298,11 +441,43 @@ type Reservation struct {
 // the physical delete failed (their outbox job is now failed and retrying).
 // Referenced lists the resources that were skipped because a reference still
 // points at them: only the shared resources are left out, every other target
-// of the same call is still deleted (the old purge semantics).
+// of the same call is still deleted (the old purge semantics). NotFound lists
+// targets that do not exist or do not belong to the caller (never confirmed as
+// existing). Outcomes classifies every requested id (deleted / failed /
+// referenced / not_found) with a stable reason, in request order.
 type DeleteResult struct {
 	Deleted    []string
 	Failed     []string
 	Referenced []string
+	NotFound   []string
+	Outcomes   []ResourceOutcome
+}
+
+// TrashResult is the classified outcome of moving resources into the recycle
+// bin. Trashed lists resources whose row now carries the trash seal; Failed
+// lists resources already owned by a failed deletion retry; Referenced lists
+// resources left active because a reference still points at them; NotFound
+// lists missing or foreign ids. Outcomes classifies every requested id in
+// request order.
+type TrashResult struct {
+	Trashed    []string
+	Failed     []string
+	Referenced []string
+	NotFound   []string
+	Outcomes   []ResourceOutcome
+}
+
+// RestoreResult is the classified outcome of restoring resources from the
+// recycle bin. Restored lists resources that are active again (restoring an
+// already active resource is an idempotent restore); Failed lists resources
+// whose hard delete failed and is owned by the deletion outbox; NotFound lists
+// missing or foreign ids. Outcomes classifies every requested id in request
+// order.
+type RestoreResult struct {
+	Restored []string
+	Failed   []string
+	NotFound []string
+	Outcomes []ResourceOutcome
 }
 
 // ResolvedURL is one signed read URL and the instant it stops working.

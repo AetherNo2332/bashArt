@@ -12,6 +12,7 @@ import type {
   AgentPanelBindings,
   AgentPanelConfig,
   AgentPermissionMode,
+  ModelOption,
   PanelControls,
   SendMode,
   SkillSummary,
@@ -59,6 +60,9 @@ export interface AgentPanelSettingsProps {
   onPermissionChange: (mode: AgentPermissionMode) => void
   skillIds: string[]
   skills: SkillSummary[]
+  models: readonly ModelOption[]
+  modelId: string | undefined
+  onModelChange: (id: string) => void
   onToggleSkill: (id: string) => void
   onBack: () => void
   onOpenSkills: () => void
@@ -136,7 +140,17 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
         <section>
           <SectionLabel label={t('agent.control.model')} hint={t('agent.settings.modelHint')} />
           <div className="rounded-xl bg-sunken px-2 py-1.5">
-            <Tag tone="warning">{t('agent.control.modelUnavailable')}</Tag>
+            {props.models.length > 0 ? (
+              <Select
+                value={props.modelId}
+                options={props.models.map((model) => ({ value: model.id, label: model.label }))}
+                onValueChange={props.onModelChange}
+                aria-label={t('agent.control.model')}
+                className="h-8! bg-transparent!"
+              />
+            ) : (
+              <Tag tone="warning">{t('agent.control.modelUnavailable')}</Tag>
+            )}
           </div>
         </section>
 

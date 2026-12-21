@@ -44,7 +44,6 @@ describe('路由路径 → 域解析', () => {
     expect(resolveRouteFeature('/projects')).toBe('drama')
     expect(resolveRouteFeature('/projects/p1/e/e2')).toBe('drama')
     expect(resolveRouteFeature('/toolbox/video')).toBe('workbench')
-    expect(resolveRouteFeature('/plugins/eagle')).toBe('assets')
     expect(resolveRouteFeature('/plugins')).toBe('skills')
     expect(resolveRouteFeature('/skills/s1/edit')).toBe('skills')
     expect(resolveRouteFeature('/settings')).toBe('account')
@@ -58,6 +57,7 @@ describe('路由路径 → 域解析', () => {
     expect(resolveRouteFeature('/projects/')).toBe('drama')
     expect(resolveRouteFeature('/no-such-page')).toBeNull()
     expect(resolveRouteFeature('/plugins/unknown')).toBeNull()
+    expect(resolveRouteFeature('/plugins/eagle')).toBeNull()
   })
 
   test('游客白名单仅 / 与 /create（含尾斜杠）放行，未知/子路径一律拒绝', () => {

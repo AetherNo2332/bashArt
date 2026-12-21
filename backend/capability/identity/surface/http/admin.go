@@ -1,6 +1,7 @@
 package http
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -20,6 +21,10 @@ func (h *Handler) adminRoutes(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
+	if strings.TrimSpace(actorID) == "" {
+		writeClassified(w, fmt.Errorf("%w: administrator authorization is required", api.ErrDenied))
+		return
+	}
 
 	switch {
 	case r.URL.Path == adminUsersPrefix:
@@ -31,23 +36,33 @@ func (h *Handler) adminRoutes(w http.ResponseWriter, r *http.Request) {
 		default:
 			methodNotAllowed(w, "GET, POST")
 		}
-	case r.URL.Path == adminUsersPrefix+"/bulk-disable" && r.Method == http.MethodPost:
+	case r.URL.Path == adminUsersPrefix+"/bulk-disable":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, "POST")
+			return
+		}
 		h.post(w, r, h.adminBulkDisable(actorID))
 	case strings.HasPrefix(r.URL.Path, adminUsersPrefix+"/"):
-		id, action := splitAdminUserPath(strings.TrimPrefix(r.URL.Path, adminUsersPrefix+"/"))
+		id, action, ok := splitAdminUserPath(strings.TrimPrefix(r.URL.Path, adminUsersPrefix+"/"))
+		if !ok {
+			writeError(w, http.StatusNotFound, "identity.route", "unknown admin route")
+			return
+		}
+		if action == "disable" {
+			if r.Method != http.MethodPost {
+				methodNotAllowed(w, "POST")
+				return
+			}
+			h.post(w, r, h.adminDisable(actorID, id))
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
 			h.serve(w, r, http.MethodGet, h.adminDetail(actorID, id))
-		case http.MethodPatch, http.MethodPut:
+		case http.MethodPatch:
 			h.serve(w, r, http.MethodPatch, h.adminUpdate(actorID, id))
-		case http.MethodPost:
-			if action == "disable" {
-				h.post(w, r, h.adminDisable(actorID, id))
-				return
-			}
-			methodNotAllowed(w, "GET, PATCH, POST")
 		default:
-			methodNotAllowed(w, "GET, PATCH, POST")
+			methodNotAllowed(w, "GET, PATCH")
 		}
 	default:
 		writeError(w, http.StatusNotFound, "identity.route", "unknown admin route")
@@ -55,17 +70,73 @@ func (h *Handler) adminRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 // splitAdminUserPath splits a tail of "<id>" or "<id>/disable" into the user id
-// and the optional action.
-func splitAdminUserPath(tail string) (id, action string) {
+// and the optional action. Any other shape is refused so an extra path segment
+// cannot silently address an existing account.
+func splitAdminUserPath(tail string) (id, action string, ok bool) {
 	trimmed := strings.Trim(tail, "/")
 	if trimmed == "" {
-		return "", ""
+		return "", "", false
 	}
 	parts := strings.Split(trimmed, "/")
-	if len(parts) == 2 && parts[1] == "disable" {
-		return parts[0], parts[1]
+	if len(parts) == 1 && parts[0] != "" {
+		return parts[0], "", true
 	}
-	return parts[0], ""
+	if len(parts) == 2 && parts[1] == "disable" {
+		if parts[0] == "" {
+			return "", "", false
+		}
+		return parts[0], parts[1], true
+	}
+	return "", "", false
+}
+
+// The capability DTOs are transport-neutral. These unexported wire projections
+// pin the snake_case JSON field names the administrator web adapter consumes
+// (items/total/page/page_size, phone/identities, disabled/skipped) and keep
+// every list an array rather than null.
+type adminUserPageWire struct {
+	Items    []api.AdminUserSummary `json:"items"`
+	Total    int                    `json:"total"`
+	Page     int                    `json:"page"`
+	PageSize int                    `json:"page_size"`
+}
+
+type adminUserDetailWire struct {
+	api.AdminUserSummary
+	Phone      string         `json:"phone"`
+	Identities []api.Identity `json:"identities"`
+}
+
+type bulkDisableResultWire struct {
+	Disabled []string `json:"disabled"`
+	Skipped  []string `json:"skipped"`
+}
+
+func adminUserPageToWire(page api.AdminUserPage) adminUserPageWire {
+	items := page.Items
+	if items == nil {
+		items = []api.AdminUserSummary{}
+	}
+	return adminUserPageWire{Items: items, Total: page.Total, Page: page.Page, PageSize: page.PageSize}
+}
+
+func adminUserDetailToWire(detail api.AdminUserDetail) adminUserDetailWire {
+	identities := detail.Identities
+	if identities == nil {
+		identities = []api.Identity{}
+	}
+	return adminUserDetailWire{AdminUserSummary: detail.AdminUserSummary, Phone: detail.Phone, Identities: identities}
+}
+
+func bulkDisableResultToWire(result api.BulkDisableResult) bulkDisableResultWire {
+	disabled, skipped := result.Disabled, result.Skipped
+	if disabled == nil {
+		disabled = []string{}
+	}
+	if skipped == nil {
+		skipped = []string{}
+	}
+	return bulkDisableResultWire{Disabled: disabled, Skipped: skipped}
 }
 
 func (h *Handler) adminList(actorID string) func(http.ResponseWriter, *http.Request) error {
@@ -82,7 +153,7 @@ func (h *Handler) adminList(actorID string) func(http.ResponseWriter, *http.Requ
 		if err != nil {
 			return err
 		}
-		writeJSON(w, http.StatusOK, page)
+		writeJSON(w, http.StatusOK, adminUserPageToWire(page))
 		return nil
 	}
 }
@@ -93,7 +164,7 @@ func (h *Handler) adminDetail(actorID, id string) func(http.ResponseWriter, *htt
 		if err != nil {
 			return err
 		}
-		writeJSON(w, http.StatusOK, detail)
+		writeJSON(w, http.StatusOK, adminUserDetailToWire(detail))
 		return nil
 	}
 }
@@ -126,7 +197,7 @@ func (h *Handler) adminCreate(actorID string) func(http.ResponseWriter, *http.Re
 		if err != nil {
 			return err
 		}
-		writeJSON(w, http.StatusCreated, detail)
+		writeJSON(w, http.StatusCreated, adminUserDetailToWire(detail))
 		return nil
 	}
 }
@@ -179,7 +250,7 @@ func (h *Handler) adminBulkDisable(actorID string) func(http.ResponseWriter, *ht
 		if err != nil {
 			return err
 		}
-		writeJSON(w, http.StatusOK, result)
+		writeJSON(w, http.StatusOK, bulkDisableResultToWire(result))
 		return nil
 	}
 }

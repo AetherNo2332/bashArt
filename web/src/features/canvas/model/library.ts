@@ -18,7 +18,14 @@ export interface CanvasSummary {
   projectId?: string | null
 }
 
-export type CanvasLibraryFailureReason = 'unavailable' | 'not_found' | 'conflict' | 'invalid' | 'unknown'
+export type CanvasLibraryFailureReason =
+  | 'unavailable'
+  | 'unauthenticated'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'invalid'
+  | 'unknown'
 
 export type CanvasCreateResult =
   | { ok: true; canvasId: string }

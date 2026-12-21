@@ -1,4 +1,4 @@
-import { createElement, type ComponentType } from 'react'
+import { createElement, useMemo, type ComponentType, type ReactNode } from 'react'
 import { createAccountCapabilityPorts } from '../adapters/account-capability-ports'
 import { createAdminCapabilityPorts } from '../adapters/admin-capability-ports'
 import { createAssetsCapabilityPorts } from '../adapters/assets-capability-ports'
@@ -8,7 +8,11 @@ import { createBillingAdminPorts } from '../adapters/billing-admin-ports'
 import { createCreationCapabilityPorts } from '../adapters/creation-capability-ports'
 import { createPaymentAdminPorts } from '../adapters/payment-admin-ports'
 import { createWorkbenchCapabilityPorts } from '../adapters/workbench-capability-ports'
+import { useIdentitySession } from '../providers/identity-session'
+import type { AgentPanelBindings, AgentPanelDeclaration, AgentPorts } from '@/features/agent'
+import type { CanvasLibraryPorts } from '@/features/canvas'
 import type { CreationPorts } from '@/features/creation'
+import type { TasksPageProps } from '@/features/tasks'
 import type { PublicAppearance } from '@/capabilities/policysettings'
 import { loadFeature, type FeatureModule } from './route-loaders'
 import { preloadableLazy, type PreloadableComponent } from './route-lazy'
@@ -33,6 +37,9 @@ type CreationPageProps = {
   ports?: CreationPorts
   onRequireAuth?: () => boolean | Promise<boolean>
   appearance?: PublicAppearance
+  canvasLibrary?: CanvasLibraryPorts
+  onOpenCanvas?: (canvasId: string) => void
+  onBrowseCanvases?: () => void
 }
 
 async function loadDramaPorts() {
@@ -50,7 +57,7 @@ export const CreationHomePage = componentFrom<'creation', CreationPageProps>('cr
 export const CreationSessionPage = componentFrom<'creation', CreationPageProps>('creation', async (module) => {
   const runtime = await import('../adapters/policysettings-runtime')
   const ports = createCreationCapabilityPorts(runtime.appPolicySettingsAdapter, module.createUnavailableCreationPorts())
-  return () => createElement(module.CreatePage, { ports })
+  return (props) => createElement(module.CreatePage, { ports, ...props })
 })
 export const WelcomePage = componentFrom('creation', (module) => module.WelcomePage)
 
@@ -105,17 +112,36 @@ export const DramaEpisodeWorkspacePage = dramaPage<Workspace & { episodeId: stri
 // assets
 export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {
   const runtime = await import('../adapters/assets-runtime')
-  const ports = createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts())
-  return () => createElement(module.AssetsPage, { ports })
-})
-export const EagleSourcePage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {
-  const runtime = await import('../adapters/assets-runtime')
-  const ports = createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts())
-  return () => createElement(module.EagleSourcePage, { ports })
+  return function AssetsPageWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const ports = useMemo(
+      () => createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts(), { accountScope }),
+      [accountScope],
+    )
+    return createElement(module.AssetsPage, { ...props, ports })
+  }
 })
 
 // tasks
-export const TasksPage = componentFrom('tasks', (module) => module.TasksPage)
+export const TasksPage = componentFrom<'tasks', TasksPageProps>('tasks', async (module) => {
+  const [runtimeModule, taskCapability, portsModule] = await Promise.all([
+    import('../adapters/capability-runtime'),
+    import('@/capabilities/task'),
+    import('../adapters/tasks-capability-ports'),
+  ])
+  const runtime = runtimeModule.createCapabilityRuntime()
+  const taskAdapter = taskCapability.createTaskAdapter(runtime)
+  return function TasksPageWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const ports = useMemo(
+      () => portsModule.createTasksCapabilityPorts(taskAdapter, { ...runtime, accountScope }),
+      [accountScope],
+    )
+    return createElement(module.TasksPage, { ...props, ports: props.ports ?? ports })
+  }
+})
 
 // workbench（需要 workbench / logicalmodel 能力适配器提供真实端口）
 async function loadWorkbenchPorts(): Promise<ReturnType<typeof createWorkbenchCapabilityPorts>> {
@@ -179,7 +205,9 @@ export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('a
 })
 
 // admin（需要 policysettings / assets / affiliate / payment / billing / identity / audit / logicalmodel / mail / channeladmin / announcements 能力适配器提供真实端口）
-export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', async (module) => {
+type AdminPageProps = { headerAccount?: ReactNode; onNavigate?: (to: string) => void }
+
+export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (module) => {
   const [
     policySettings,
     assets,
@@ -223,11 +251,36 @@ export const AdminPage = componentFrom<'admin', Record<string, never>>('admin', 
     announcementsRuntime.appAnnouncementsAdapter,
     paymentPorts,
   )
-  return () => createElement(module.AdminPage, { ports })
+  return (props) => createElement(module.AdminPage, { ports, ...props })
 })
 
 // agent（全局面板宿主，首屏后挂载）
-export const AgentPanelHost = componentFrom('agent', (module) => module.AgentPanelHost)
+type AgentPanelHostProps = {
+  declaration?: AgentPanelDeclaration | null
+  ports?: AgentPorts
+  bindings?: AgentPanelBindings
+}
+
+/**
+ * 生产装配注入真实 capability 端口。accountScope 取单一身份 profile 真源，
+ * 账号切换时新的 ports 让 Host 关闭面板并清会话态；DEV 演示 ports 显式传入时
+ * 仍优先演示端口，不污染生产链路。未接通的子轴由 agent-capability-ports 诚实回退。
+ */
+export const AgentPanelHost = componentFrom<'agent', AgentPanelHostProps>('agent', async (module) => {
+  const [runtime, capabilityPorts] = await Promise.all([
+    import('../adapters/agent-runtime'),
+    import('../adapters/agent-capability-ports'),
+  ])
+  return function AgentPanelHostWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const productionPorts = useMemo(
+      () => capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, { accountScope }),
+      [accountScope],
+    )
+    return createElement(module.AgentPanelHost, { ...props, ports: props.ports ?? productionPorts })
+  }
+})
 
 // auth-scene（独立场景 + 全局登录弹窗宿主）
 async function loadAuthScene(): Promise<{ module: FeatureModule<'auth'>; ports: ReturnType<typeof createAuthCapabilityPorts> }> {
@@ -274,7 +327,7 @@ const FEATURE_PAGES: Readonly<Record<FeatureKey, readonly Preloadable[]>> = {
   creation: [CreationHomePage, CreationSessionPage, WelcomePage],
   canvas: [CanvasPage, CanvasLibraryPage],
   drama: [DramaProjectsPage, DramaNewProjectPage, DramaProjectWorkspacePage, DramaEpisodeWorkspacePage],
-  assets: [AssetsPage, EagleSourcePage],
+  assets: [AssetsPage],
   tasks: [TasksPage],
   workbench: [ImageWorkbenchPage, VideoWorkbenchPage],
   skills: [SkillsPage, SkillIdePage, PluginsPage],

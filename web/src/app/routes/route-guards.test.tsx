@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import type { QueryClient } from '@tanstack/react-query'
 import { Window } from 'happy-dom'
 import type { IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
+import type {
+  FeaturesProjection,
+  PublicAppearance,
+  PublicFeatures,
+} from '@/capabilities/policysettings'
 import type { ProfileLoader } from '../providers/identity-session'
+import type { PublicSettingsLoader } from '../providers/public-settings-provider'
 import { IDENTITY_PUBLIC_SETTINGS_QUERY_KEY } from './route-guards'
 
 /**
@@ -478,5 +484,270 @@ describe('workspace auth gate wiring', () => {
     } finally {
       await h.cleanup()
     }
+  })
+})
+
+const EMPTY_PUBLIC_APPEARANCE: PublicAppearance = {
+  brandName: '',
+  brandSlug: '',
+  loginTitle: '',
+  loginDescription: '',
+  logoLight: '',
+  logoDark: '',
+  loginVideo: '',
+  loginPoster: '',
+  loginAutoplay: false,
+  seoTitle: '',
+  seoDescription: '',
+  seoKeywords: '',
+  footerCopyright: '',
+  icpEnabled: false,
+  icpNumber: '',
+  purchaseLink: '',
+}
+
+function disabledPublicFeatures(): PublicFeatures {
+  return {
+    welcomeEnabled: false,
+    creditsEnabled: false,
+    customChannelsEnabled: false,
+    frontendModelsEnabled: false,
+    taskCenterEnabled: false,
+    pluginCenterEnabled: false,
+    systemPluginsVisibleToUsers: false,
+    inspirationSourcesVisible: false,
+    timelineTranscriptionEnabled: false,
+    shortDramaEnabled: false,
+    imageWorkbenchEnabled: false,
+    videoWorkbenchEnabled: false,
+    ecommerceEnabled: false,
+    ecommerceVideoEnabled: false,
+  }
+}
+
+function featuresProjection(
+  overrides: Partial<PublicFeatures> = {},
+  configured = true,
+): FeaturesProjection {
+  return { configured, features: { ...disabledPublicFeatures(), ...overrides } }
+}
+
+function settingsPayload(features: FeaturesProjection) {
+  return { appearance: EMPTY_PUBLIC_APPEARANCE, features }
+}
+
+async function mountFeatureRoute(
+  options: {
+    feature?: keyof PublicFeatures
+    loadSettings?: PublicSettingsLoader
+    wrapProvider?: boolean
+  } = {},
+) {
+  const feature = options.feature ?? 'shortDramaEnabled'
+  const { act, createElement } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
+  const { createMemoryRouter, RouterProvider } = await import('react-router-dom')
+  const { PublicSettingsProvider } = await import('../providers/public-settings-provider')
+  const { RequireFeature } = await import('./route-guards')
+
+  const router = createMemoryRouter(
+    [
+      { path: '/', element: createElement('div', null, 'HOME_VIEW') },
+      {
+        path: '/projects',
+        element: createElement(RequireFeature, {
+          feature,
+          children: createElement('div', null, 'FEATURE_VIEW'),
+        }),
+      },
+    ],
+    { initialEntries: ['/projects'] },
+  )
+
+  const host = win.document.createElement('div')
+  win.document.body.appendChild(host)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const root = createRoot(host as unknown as HTMLDivElement)
+  const routed = createElement(RouterProvider, { router })
+  const tree =
+    options.wrapProvider === false
+      ? routed
+      : createElement(PublicSettingsProvider, {
+          loadSettings: options.loadSettings,
+          children: routed,
+        })
+  await act(async () => {
+    root.render(createElement(QueryClientProvider, { client, children: tree }))
+  })
+
+  return {
+    router,
+    text: () => host.textContent ?? '',
+    settle: async () => {
+      await act(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      })
+    },
+    cleanup: async () => {
+      await act(async () => root.unmount())
+      host.remove()
+      client.clear()
+    },
+  }
+}
+
+describe('RequireFeature fail-closed gate', () => {
+  test('pending public settings renders neither the feature nor a redirect', async () => {
+    const pending = new Promise<ReturnType<typeof settingsPayload>>(() => undefined)
+    const h = await mountFeatureRoute({ loadSettings: () => pending })
+    try {
+      expect(h.text()).not.toContain('FEATURE_VIEW')
+      expect(h.text()).not.toContain('HOME_VIEW')
+      expect(h.router.state.location.pathname).toBe('/projects')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('configured enabled feature renders the guarded route', async () => {
+    const h = await mountFeatureRoute({
+      loadSettings: async () => settingsPayload(featuresProjection({ shortDramaEnabled: true })),
+    })
+    try {
+      await h.settle()
+      expect(h.text()).toContain('FEATURE_VIEW')
+      expect(h.text()).not.toContain('HOME_VIEW')
+      expect(h.router.state.location.pathname).toBe('/projects')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('configured disabled feature redirects home and never renders the guarded route', async () => {
+    const h = await mountFeatureRoute({
+      loadSettings: async () => settingsPayload(featuresProjection()),
+    })
+    try {
+      await h.settle()
+      expect(h.text()).not.toContain('FEATURE_VIEW')
+      expect(h.text()).toContain('HOME_VIEW')
+      expect(h.router.state.location.pathname).toBe('/')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('unconfigured snapshot fails closed even if a seed default flag is true', async () => {
+    const h = await mountFeatureRoute({
+      loadSettings: async () =>
+        settingsPayload(featuresProjection({ shortDramaEnabled: true }, false)),
+    })
+    try {
+      await h.settle()
+      expect(h.text()).not.toContain('FEATURE_VIEW')
+      expect(h.text()).toContain('HOME_VIEW')
+      expect(h.router.state.location.pathname).toBe('/')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('settings read failure fails closed to home', async () => {
+    const h = await mountFeatureRoute({
+      loadSettings: async () => {
+        throw new Error('features unavailable')
+      },
+    })
+    try {
+      await h.settle()
+      expect(h.text()).not.toContain('FEATURE_VIEW')
+      expect(h.text()).toContain('HOME_VIEW')
+      expect(h.router.state.location.pathname).toBe('/')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('missing PublicSettingsProvider fails closed to home', async () => {
+    const h = await mountFeatureRoute({ wrapProvider: false })
+    try {
+      await h.settle()
+      expect(h.text()).not.toContain('FEATURE_VIEW')
+      expect(h.text()).toContain('HOME_VIEW')
+      expect(h.router.state.location.pathname).toBe('/')
+    } finally {
+      await h.cleanup()
+    }
+  })
+
+  test('unknown feature key at runtime is never allowed', async () => {
+    const h = await mountFeatureRoute({
+      feature: 'unknownFlag' as keyof PublicFeatures,
+      loadSettings: async () => settingsPayload(featuresProjection({ shortDramaEnabled: true })),
+    })
+    try {
+      await h.settle()
+      expect(h.text()).not.toContain('FEATURE_VIEW')
+      expect(h.text()).toContain('HOME_VIEW')
+      expect(h.router.state.location.pathname).toBe('/')
+    } finally {
+      await h.cleanup()
+    }
+  })
+})
+
+describe('RequireFeature route wiring', () => {
+  const elementType = (element: unknown): unknown =>
+    (element as { type?: unknown } | null | undefined)?.type
+  const featureProp = (element: unknown): unknown =>
+    (element as { props?: { feature?: unknown } } | null | undefined)?.props?.feature
+
+  test('gated routes mount RequireFeature with the matching public flag', async () => {
+    const { router } = await import('../router')
+    const { RequireFeature } = await import('./route-guards')
+    const root = router.routes.find((route) => route.path === '/')
+    const expected: Record<string, keyof PublicFeatures> = {
+      projects: 'shortDramaEnabled',
+      'projects/new': 'shortDramaEnabled',
+      'projects/:projectId': 'shortDramaEnabled',
+      'projects/:projectId/e/:episodeId': 'shortDramaEnabled',
+      'toolbox/image': 'imageWorkbenchEnabled',
+      'toolbox/video': 'videoWorkbenchEnabled',
+    }
+    for (const [path, feature] of Object.entries(expected)) {
+      const child = root?.children?.find((route) => route.path === path)
+      expect(child, path).toBeDefined()
+      expect(elementType(child?.element), path).toBe(RequireFeature)
+      expect(featureProp(child?.element), path).toBe(feature)
+    }
+  })
+
+  test('home, create, ecommerce and admin routes are never gated by RequireFeature', async () => {
+    const { router } = await import('../router')
+    const { RequireFeature, RequireRole } = await import('./route-guards')
+    const root = router.routes.find((route) => route.path === '/')
+    const home = root?.children?.find((route) => route.index)
+    const create = root?.children?.find((route) => route.path === 'create')
+    const ecommerce = root?.children?.find((route) => route.path === 'ecommerce')
+    const admin = root?.children?.find((route) => route.path === 'admin/*')
+
+    expect(elementType(home?.element)).not.toBe(RequireFeature)
+    expect(elementType(create?.element)).not.toBe(RequireFeature)
+    expect(elementType(ecommerce?.element)).not.toBe(RequireFeature)
+    expect(elementType(admin?.element)).toBe(RequireRole)
+    expect(elementType(admin?.element)).not.toBe(RequireFeature)
+  })
+
+  test('/welcome route reuses RequireFeature with welcomeEnabled (no separate /public/welcome read)', async () => {
+    const { router } = await import('../router')
+    const { WelcomeRoute } = await import('./creation-route')
+    const { RequireFeature } = await import('./route-guards')
+    const welcome = router.routes.find((route) => route.path === '/welcome')
+    expect(welcome).toBeDefined()
+    expect(elementType(welcome?.element)).toBe(WelcomeRoute)
+    const gated = (welcome?.element as { type: () => unknown } | undefined)?.type()
+    expect(elementType(gated)).toBe(RequireFeature)
+    expect(featureProp(gated)).toBe('welcomeEnabled')
   })
 })

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,9 @@ type controlPlane interface {
 	SubmitControlLease(ctx context.Context, principal api.Principal, submission api.Submission) (api.Handle, error)
 	QuoteTask(ctx context.Context, principal api.Principal, target api.Target, intent api.Intent) (api.Quote, error)
 	Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error)
+	ListTasks(ctx context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
+	RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error)
 	TypeForCapability(capability string) string
 }
 
@@ -46,30 +49,47 @@ type memoryIdem struct {
 	orderID     string
 }
 
+type memorySummary struct {
+	userID  string
+	orderID string
+	item    api.TaskListItem
+}
+
 type memoryStore struct {
-	log         *callLog
-	tasks       map[string]api.TaskSnapshot
-	idem        map[string]memoryIdem
-	checkCalls  int
-	inserts     int
-	lastDraft   api.Draft
-	lastTx      tx.Tx
-	lastKeyHash string
-	lastFprint  string
-	checkErr    error
-	insertErr   error
-	execution   api.ExecutionTask
-	loadErr     error
-	releaseCall int
-	markCalled  int
-	finishCalls int
-	claim       api.Claim
-	claimOK     bool
-	retryFound  bool
+	log           *callLog
+	tasks         map[string]api.TaskSnapshot
+	idem          map[string]memoryIdem
+	summaries     map[string]memorySummary
+	epochs        map[string]int64
+	checkCalls    int
+	inserts       int
+	lastDraft     api.Draft
+	lastTx        tx.Tx
+	lastKeyHash   string
+	lastFprint    string
+	checkErr      error
+	insertErr     error
+	execution     api.ExecutionTask
+	loadErr       error
+	releaseCall   int
+	markCalled    int
+	finishCalls   int
+	claim         api.Claim
+	claimOK       bool
+	retryErr      error
+	retryMedia    bool
+	retryMiss     map[string]bool
+	listCalls     int
+	listErr       error
+	lastListUser  string
+	lastListQuery api.TaskListQuery
 }
 
 func newMemoryStore(log *callLog) *memoryStore {
-	return &memoryStore{log: log, tasks: map[string]api.TaskSnapshot{}, idem: map[string]memoryIdem{}}
+	return &memoryStore{
+		log: log, tasks: map[string]api.TaskSnapshot{}, idem: map[string]memoryIdem{},
+		summaries: map[string]memorySummary{}, epochs: map[string]int64{}, retryMiss: map[string]bool{},
+	}
 }
 
 func (s *memoryStore) CheckIdempotency(_ context.Context, keyHash, fingerprint string) (api.Handle, bool, error) {
@@ -98,6 +118,40 @@ func (s *memoryStore) seedWinner(taskID, orderID, status, fingerprint string) {
 		TargetKind: "workbench", TargetID: "user-1", Execution: api.Execution{Status: status, Stage: status},
 		Billing: api.Billing{OrderID: orderID}, Resources: []api.Resource{},
 	}
+	s.summaries[taskID] = memorySummary{userID: "user-1", orderID: orderID, item: api.TaskListItem{
+		ID: taskID, Type: "canvas_image", ConsumerKind: "workbench", TargetKind: "workbench",
+		TargetID: "user-1", Status: status, Stage: status, AuthorizedMicrocredits: 1000,
+		Resources: []api.Resource{},
+	}}
+	s.epochs[taskID] = 1
+}
+
+// memoryTaskItem projects one submitted draft into the summary row the real
+// store derives from the tasks table.
+func memoryTaskItem(draft api.Draft, status, stage string) api.TaskListItem {
+	authorized := draft.Prepared.ChargeMicrocredits
+	if draft.Prepared.Reserve.Microcredits > 0 {
+		authorized = draft.Prepared.Reserve.Microcredits
+	}
+	return api.TaskListItem{
+		ID: draft.TaskID, Type: draft.Prepared.TaskType, Capability: draft.Prepared.Capability,
+		Operation: draft.Prepared.Operation, ConsumerKind: draft.Submission.ConsumerKind,
+		TargetKind: draft.Submission.Target.Kind, TargetID: draft.Submission.Target.ID,
+		WorkbenchKind: draft.Submission.WorkbenchKind, Application: draft.Submission.Application,
+		BusinessRef: draft.Submission.BusinessRef, LogicalModelID: draft.Prepared.LogicalModelID,
+		Model: draft.Prepared.Model, Status: status, Stage: stage, AuthorizedMicrocredits: authorized,
+		Resources: []api.Resource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
+	}
+}
+
+// setStatus mutates the fake task's live status for list/retry scenarios.
+func (s *memoryStore) setStatus(taskID, status, stage string) {
+	snap := s.tasks[taskID]
+	snap.Execution.Status, snap.Execution.Stage = status, stage
+	s.tasks[taskID] = snap
+	row := s.summaries[taskID]
+	row.item.Status, row.item.Stage = status, stage
+	s.summaries[taskID] = row
 }
 
 func (s *memoryStore) InsertSubmitted(_ context.Context, txn tx.Tx, draft api.Draft) error {
@@ -125,6 +179,9 @@ func (s *memoryStore) InsertSubmitted(_ context.Context, txn tx.Tx, draft api.Dr
 		Billing: api.Billing{OrderID: draft.OrderID}, Resources: []api.Resource{},
 		CreatedAt: draft.Now, UpdatedAt: draft.Now,
 	}
+	s.summaries[draft.TaskID] = memorySummary{userID: draft.Principal.UserID, orderID: draft.OrderID,
+		item: memoryTaskItem(draft, "queued", "queued")}
+	s.epochs[draft.TaskID] = 1
 	return nil
 }
 
@@ -140,6 +197,9 @@ func (s *memoryStore) InsertControlTask(_ context.Context, draft api.Draft) erro
 		TargetID: draft.Submission.Target.ID, Execution: api.Execution{Status: "queued", Stage: "queued", Unbilled: true},
 		Resources: []api.Resource{}, CreatedAt: draft.Now, UpdatedAt: draft.Now,
 	}
+	s.summaries[draft.TaskID] = memorySummary{userID: draft.Principal.UserID, orderID: draft.OrderID,
+		item: memoryTaskItem(draft, "queued", "queued")}
+	s.epochs[draft.TaskID] = 1
 	return nil
 }
 
@@ -168,14 +228,26 @@ func (s *memoryStore) ClaimNext(_ context.Context, consumerKind, capability, tas
 	return api.Claim{Lease: leaseValue, Task: task}, true, nil
 }
 
-func (s *memoryStore) LoadExecution(context.Context, string) (api.ExecutionTask, error) {
+func (s *memoryStore) LoadExecution(_ context.Context, taskID string) (api.ExecutionTask, error) {
 	if s.loadErr != nil {
 		return api.ExecutionTask{}, s.loadErr
 	}
-	if s.execution.TaskID == "" {
+	if s.execution.TaskID == taskID {
+		return s.execution, nil
+	}
+	row, ok := s.summaries[taskID]
+	snap, snapOK := s.tasks[taskID]
+	if !ok || !snapOK {
 		return api.ExecutionTask{}, api.ErrNotFound
 	}
-	return s.execution, nil
+	return api.ExecutionTask{
+		TaskID: taskID, UserID: row.userID, OwnerKind: "user",
+		ConsumerKind: row.item.ConsumerKind, TargetKind: row.item.TargetKind, TargetID: row.item.TargetID,
+		BillingOrderID: row.orderID, Status: snap.Execution.Status, Stage: snap.Execution.Stage,
+		TaskEpoch: s.epochs[taskID], BindingEpoch: s.epochs[taskID],
+		CancelRequestedAt: snap.Execution.CancelRequestedAt, CancelReason: snap.Execution.CancelReason,
+		ProviderCancelStatus: snap.Execution.ProviderCancelStatus,
+	}, nil
 }
 
 func (s *memoryStore) MarkAccepted(context.Context, string, string, string, int64, time.Time) error {
@@ -197,16 +269,120 @@ func (s *memoryStore) RenewLease(context.Context, string, string, int64, time.Ti
 	return api.Lease{}, api.ErrLeaseLost
 }
 
-func (s *memoryStore) FinishCanceled(context.Context, string, int64, string, string, string, time.Time) (bool, error) {
-	return false, nil
+func (s *memoryStore) FinishCanceled(_ context.Context, taskID string, epoch int64, fromStatus, _ string, reason string, now time.Time) (bool, error) {
+	snap, ok := s.tasks[taskID]
+	row, rowOK := s.summaries[taskID]
+	if !ok || !rowOK || snap.Execution.Status != fromStatus || s.epochs[taskID] != epoch {
+		return false, nil
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "canceled by owner"
+	}
+	snap.Execution.Status = "canceled"
+	snap.Execution.Stage = "canceled"
+	snap.Execution.CancelRequested = true
+	snap.Execution.CancelRequestedAt = now
+	snap.Execution.CancelReason = reason
+	snap.Execution.Error = reason
+	snap.CompletedAt = now
+	snap.UpdatedAt = now
+	s.tasks[taskID] = snap
+	row.item.Status = "canceled"
+	row.item.Stage = "canceled"
+	row.item.CancelRequested = true
+	row.item.Error = reason
+	row.item.CompletedAt = now
+	row.item.UpdatedAt = now
+	s.summaries[taskID] = row
+	s.epochs[taskID]++
+	return true, nil
 }
 
-func (s *memoryStore) RequestCancel(context.Context, string, int64, string, string, bool, time.Time) (bool, error) {
-	return false, nil
+func (s *memoryStore) RequestCancel(_ context.Context, taskID string, epoch int64, _ string, reason string, providerAccepted bool, now time.Time) (bool, error) {
+	snap, ok := s.tasks[taskID]
+	row, rowOK := s.summaries[taskID]
+	if !ok || !rowOK || snap.Execution.Status != "running" || s.epochs[taskID] != epoch {
+		return false, nil
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = "canceled by owner"
+	}
+	if !snap.Execution.CancelRequested {
+		snap.Execution.CancelRequested = true
+		snap.Execution.CancelRequestedAt = now
+		snap.Execution.CancelReason = reason
+	}
+	if providerAccepted && snap.Execution.ProviderCancelStatus == "" {
+		snap.Execution.ProviderCancelStatus = "requested"
+	}
+	snap.UpdatedAt = now
+	s.tasks[taskID] = snap
+	row.item.CancelRequested = true
+	row.item.ProviderCancelStatus = snap.Execution.ProviderCancelStatus
+	s.summaries[taskID] = row
+	return true, nil
 }
 
 func (s *memoryStore) ListInFlightByTarget(context.Context, string, string, string) ([]api.TaskSnapshot, error) {
 	return []api.TaskSnapshot{}, nil
+}
+
+func (s *memoryStore) ListTasks(_ context.Context, userID string, query api.TaskListQuery) (api.TaskListPage, error) {
+	s.listCalls++
+	s.lastListUser = userID
+	s.lastListQuery = query
+	if s.listErr != nil {
+		return api.TaskListPage{}, s.listErr
+	}
+	rows := make([]api.TaskListItem, 0, len(s.summaries))
+	for _, row := range s.summaries {
+		if row.userID != userID {
+			continue
+		}
+		item := row.item
+		switch {
+		case query.Status != "" && item.Status != query.Status:
+			continue
+		case query.TargetKind != "" && item.TargetKind != query.TargetKind:
+			continue
+		case query.TargetID != "" && item.TargetID != query.TargetID:
+			continue
+		case query.ConsumerKind != "" && item.ConsumerKind != query.ConsumerKind:
+			continue
+		case query.Type != "" && item.Type != query.Type:
+			continue
+		case query.Capability != "" && item.Capability != query.Capability:
+			continue
+		case query.LogicalModelID != "" && item.LogicalModelID != query.LogicalModelID:
+			continue
+		case query.Model != "" && item.Model != query.Model:
+			continue
+		}
+		if item.Resources == nil {
+			item.Resources = []api.Resource{}
+		}
+		rows = append(rows, item)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].CreatedAt.Equal(rows[j].CreatedAt) {
+			return rows[i].CreatedAt.After(rows[j].CreatedAt)
+		}
+		return rows[i].ID > rows[j].ID
+	})
+	total := int64(len(rows))
+	start := (query.Page - 1) * query.PageSize
+	if start > len(rows) {
+		start = len(rows)
+	}
+	end := start + query.PageSize
+	if end > len(rows) {
+		end = len(rows)
+	}
+	items := make([]api.TaskListItem, end-start)
+	copy(items, rows[start:end])
+	return api.TaskListPage{Items: items, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
 }
 
 func (s *memoryStore) ListDueDeliveries(context.Context, time.Time, int) ([]api.TaskSnapshot, error) {
@@ -232,11 +408,21 @@ func (s *memorySink) Deliver(context.Context, string, string, api.Completion) er
 	return nil
 }
 
-func (s *memoryStore) LoadRetry(context.Context, string, string) (int64, bool, bool, string, bool, error) {
-	if !s.retryFound {
+func (s *memoryStore) LoadRetry(_ context.Context, userID, taskID string) (int64, bool, bool, string, bool, error) {
+	if s.retryErr != nil {
+		return 0, false, false, "", false, s.retryErr
+	}
+	if s.retryMiss[taskID] {
 		return 0, false, false, "", false, nil
 	}
-	return 1000, true, false, "order-1", true, nil
+	row, ok := s.summaries[taskID]
+	if !ok || row.userID != userID {
+		return 0, false, false, "", false, nil
+	}
+	if row.orderID == "" {
+		return 0, false, s.retryMedia, "", true, nil
+	}
+	return row.item.AuthorizedMicrocredits, row.item.AuthorizedMicrocredits > 0, s.retryMedia, row.orderID, true, nil
 }
 
 func (s *memoryStore) TaskFactForOrder(context.Context, string) (string, bool, bool, bool, bool, error) {
@@ -244,12 +430,16 @@ func (s *memoryStore) TaskFactForOrder(context.Context, string) (string, bool, b
 }
 
 type memoryAuthorizer struct {
-	log   *callLog
-	calls int
-	now   time.Time
-	deny  bool
-	err   error
-	grant *api.Grant
+	log                  *callLog
+	calls                int
+	cancelCalls          int
+	lastCancelTarget     api.Target
+	lastCancelConsumer   string
+	lastCancelCapability string
+	now                  time.Time
+	deny                 bool
+	err                  error
+	grant                *api.Grant
 }
 
 func (a *memoryAuthorizer) Authorize(_ context.Context, principal api.Principal, _ string, _ api.Target, _, _, _ string) (api.Grant, error) {
@@ -270,8 +460,12 @@ func (a *memoryAuthorizer) Authorize(_ context.Context, principal api.Principal,
 	}, nil
 }
 
-func (a *memoryAuthorizer) AuthorizeCancel(_ context.Context, principal api.Principal, _ api.Target, consumerKind, capability string) error {
+func (a *memoryAuthorizer) AuthorizeCancel(_ context.Context, principal api.Principal, target api.Target, consumerKind, capability string) error {
 	a.log.add("authorize_cancel")
+	a.cancelCalls++
+	a.lastCancelTarget = target
+	a.lastCancelConsumer = consumerKind
+	a.lastCancelCapability = capability
 	if a.err != nil {
 		return a.err
 	}
@@ -434,11 +628,12 @@ func newFixture() *fixture {
 	prep := &memoryPreparer{log: log}
 	billing := &memoryBilling{log: log, orders: map[string]api.Order{}}
 	wake := &memoryWake{log: log}
+	f := &fixture{now: now, log: log, store: store, auth: auth, preparer: prep, billing: billing, wake: wake}
 	seq := 0
-	deps := api.Deps{
+	f.deps = api.Deps{
 		Store: store, Authorizer: auth, CancelAuthorizer: auth, Preparer: prep, Billing: billing, Wake: wake,
 		Sinks: &memorySink{},
-		Now:   func() time.Time { return now },
+		Now:   func() time.Time { return f.now },
 		NewID: func() (string, error) {
 			seq++
 			switch seq {
@@ -451,7 +646,7 @@ func newFixture() *fixture {
 			}
 		},
 	}
-	return &fixture{deps: deps, now: now, log: log, store: store, auth: auth, preparer: prep, billing: billing, wake: wake}
+	return f
 }
 
 func principal() api.Principal {
@@ -766,6 +961,498 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		delete(f.billing.orders, handle.OrderID)
 		if _, err := svc.Snapshot(ctx, principal(), handle.TaskID); !errors.Is(err, api.ErrBillingUnavailable) {
 			t.Fatalf("missing billing evidence err=%v", err)
+		}
+	})
+
+	t.Run("cancel_task_keeps_owner_state_and_replay_semantics", func(t *testing.T) {
+		f := newFixture()
+		svc := mustModule(t, f, newModule)
+		userPrincipal := func(userID string) api.Principal {
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+		}
+		seq := 0
+		submit := func(userID string) api.Handle {
+			t.Helper()
+			seq++
+			f.now = f.now.Add(time.Second)
+			sub := submission()
+			sub.IdempotencyKey = fmt.Sprintf("cancel-key-%d", seq)
+			f.preparer.hasPrepared = true
+			f.preparer.prepared = defaultPrepared()
+			handle, err := svc.SubmitForPrincipal(ctx, userPrincipal(userID), sub)
+			if err != nil {
+				t.Fatalf("submit %d: %v", seq, err)
+			}
+			return handle
+		}
+		hQueued := submit("user-1")
+		hFailed := submit("user-1")
+		hSucceeded := submit("user-1")
+		hRunning := submit("user-1")
+		hOther := submit("user-2")
+		f.store.setStatus(hFailed.TaskID, "failed", "failed")
+		f.store.setStatus(hSucceeded.TaskID, "succeeded", "completed")
+		f.store.setStatus(hRunning.TaskID, "running", "claimed")
+
+		// The owner cancels a queued task: terminal canceled at once, the
+		// capability authorizes with the identity write permission and the
+		// trimmed reason is recorded.
+		f.log.reset()
+		handle, err := svc.CancelTask(ctx, principal(), hQueued.TaskID, "  owner changed mind  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if handle.TaskID != hQueued.TaskID || handle.OrderID != hQueued.OrderID || handle.Status != "canceled" ||
+			handle.Replayed || !handle.CancelRequested {
+			t.Fatalf("cancel handle = %+v", handle)
+		}
+		wantEvents(t, f.log, "authorize_cancel")
+		if f.auth.lastCancelTarget != (api.Target{Kind: "workbench", ID: "user-1"}) ||
+			f.auth.lastCancelConsumer != "workbench" || f.auth.lastCancelCapability != "write" {
+			t.Fatalf("cancel authorization = target %+v consumer %q capability %q",
+				f.auth.lastCancelTarget, f.auth.lastCancelConsumer, f.auth.lastCancelCapability)
+		}
+		snap, err := svc.Snapshot(ctx, principal(), hQueued.TaskID)
+		if err != nil || snap.Execution.Status != "canceled" || !snap.Execution.CancelRequested ||
+			snap.Execution.CancelReason != "owner changed mind" || snap.CompletedAt.IsZero() {
+			t.Fatalf("canceled snapshot = %+v err=%v", snap.Execution, err)
+		}
+
+		// Repeating the cancel is an authorized idempotent replay with no write.
+		epochBefore := f.store.epochs[hQueued.TaskID]
+		f.log.reset()
+		again, err := svc.CancelTask(ctx, principal(), hQueued.TaskID, "again")
+		if err != nil || !again.Replayed || again.Status != "canceled" || !again.CancelRequested {
+			t.Fatalf("replay handle = %+v err=%v", again, err)
+		}
+		wantEvents(t, f.log, "authorize_cancel")
+		if f.store.epochs[hQueued.TaskID] != epochBefore {
+			t.Fatal("idempotent cancel replay advanced the task epoch")
+		}
+
+		// A failed or succeeded task is a state conflict and stays untouched.
+		for name, h := range map[string]api.Handle{"failed": hFailed, "succeeded": hSucceeded} {
+			if _, err := svc.CancelTask(ctx, principal(), h.TaskID, ""); !errors.Is(err, api.ErrConflict) {
+				t.Fatalf("%s cancel err=%v, want ErrConflict", name, err)
+			}
+			snap, err := svc.Snapshot(ctx, principal(), h.TaskID)
+			if err != nil || snap.Execution.Status != name {
+				t.Fatalf("%s task changed after refused cancel: %+v err=%v", name, snap.Execution, err)
+			}
+		}
+
+		// Foreign, missing and blank inputs never reach authorization or writes.
+		authCalls := f.auth.cancelCalls
+		if _, err := svc.CancelTask(ctx, userPrincipal("user-2"), hQueued.TaskID, ""); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign cancel err=%v", err)
+		}
+		if _, err := svc.CancelTask(ctx, principal(), hOther.TaskID, ""); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("reverse foreign cancel err=%v", err)
+		}
+		if _, err := svc.CancelTask(ctx, principal(), "missing", ""); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("missing cancel err=%v", err)
+		}
+		if _, err := svc.CancelTask(ctx, api.Principal{}, hRunning.TaskID, ""); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("blank principal cancel err=%v", err)
+		}
+		if _, err := svc.CancelTask(ctx, principal(), "  ", ""); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("blank task cancel err=%v", err)
+		}
+		if f.auth.cancelCalls != authCalls {
+			t.Fatal("foreign/missing/invalid cancel consulted the target authorizer")
+		}
+
+		// A denied target authorization refuses the cancel and writes nothing.
+		f.auth.deny = true
+		if _, err := svc.CancelTask(ctx, principal(), hRunning.TaskID, "stop"); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("denied cancel err=%v", err)
+		}
+		f.auth.deny = false
+		snap, err = svc.Snapshot(ctx, principal(), hRunning.TaskID)
+		if err != nil || snap.Execution.Status != "running" || snap.Execution.CancelRequested {
+			t.Fatalf("denied cancel mutated task: %+v err=%v", snap.Execution, err)
+		}
+
+		// A running task without a live lease is terminally canceled in place.
+		handle, err = svc.CancelTask(ctx, principal(), hRunning.TaskID, "stop")
+		if err != nil || handle.Status != "canceled" || !handle.CancelRequested {
+			t.Fatalf("running expired-lease cancel = %+v err=%v", handle, err)
+		}
+		snap, err = svc.Snapshot(ctx, principal(), hRunning.TaskID)
+		if err != nil || snap.Execution.Status != "canceled" {
+			t.Fatalf("running cancel snapshot = %+v err=%v", snap.Execution, err)
+		}
+	})
+
+	t.Run("list_tasks_is_owner_scoped_filtered_and_paged", func(t *testing.T) {
+		f := newFixture()
+		svc := mustModule(t, f, newModule)
+		userPrincipal := func(userID string) api.Principal {
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+		}
+		seq := 0
+		submit := func(userID string, mutate func(*api.Submission), prepare func(*api.Prepared)) api.Handle {
+			t.Helper()
+			seq++
+			f.now = f.now.Add(time.Second)
+			sub := submission()
+			sub.IdempotencyKey = fmt.Sprintf("list-key-%d", seq)
+			sub.Target = api.Target{Kind: "canvas", ID: "canvas-1"}
+			sub.ConsumerKind = "canvas"
+			if mutate != nil {
+				mutate(&sub)
+			}
+			p := defaultPrepared()
+			p.LogicalModelID = "model-1"
+			p.Model = "mock-image"
+			if prepare != nil {
+				prepare(&p)
+			}
+			f.preparer.hasPrepared = true
+			f.preparer.prepared = p
+			handle, err := svc.SubmitForPrincipal(ctx, userPrincipal(userID), sub)
+			if err != nil {
+				t.Fatalf("submit %d for %s: %v", seq, userID, err)
+			}
+			return handle
+		}
+		video := func(p *api.Prepared) {
+			p.TaskType = "canvas_video"
+			p.Capability = "video"
+			p.Operation = "image_to_video"
+			p.LogicalModelID = "model-2"
+			p.Model = "mock-video"
+			p.Reserve.Capability = "video"
+		}
+		text := func(p *api.Prepared) {
+			p.TaskType = "canvas_text"
+			p.Capability = "text"
+			p.Operation = "generate"
+			p.LogicalModelID = "model-3"
+			p.Model = "mock-text"
+			p.Reserve.Capability = "text"
+		}
+		canvas2 := func(s *api.Submission) { s.Target = api.Target{Kind: "canvas", ID: "canvas-2"} }
+		workbench := func(s *api.Submission) {
+			s.Target = api.Target{Kind: "workbench", ID: "user-1"}
+			s.ConsumerKind = "workbench"
+		}
+
+		hQueued := submit("user-1", nil, nil)
+		hFailed := submit("user-1", nil, nil)
+		hSucceeded := submit("user-1", canvas2, video)
+		hOther := submit("user-2", nil, nil)
+		hCanceled := submit("user-1", workbench, text)
+		f.store.setStatus(hFailed.TaskID, "failed", "failed")
+		f.store.setStatus(hSucceeded.TaskID, "succeeded", "completed")
+		f.store.setStatus(hCanceled.TaskID, "canceled", "canceled")
+		f.store.setStatus(hOther.TaskID, "failed", "failed")
+
+		// Defaults: page 1, page_size 20, newest first, owner-only.
+		page, err := svc.ListTasks(ctx, principal(), api.TaskListQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantIDs := []string{hCanceled.TaskID, hSucceeded.TaskID, hFailed.TaskID, hQueued.TaskID}
+		if len(page.Items) != len(wantIDs) || page.Total != int64(len(wantIDs)) || page.Page != 1 || page.PageSize != api.DefaultTaskPageSize {
+			t.Fatalf("unfiltered page = total %d page %d size %d items %d", page.Total, page.Page, page.PageSize, len(page.Items))
+		}
+		for i, id := range wantIDs {
+			if page.Items[i].ID != id {
+				t.Fatalf("item %d = %s, want %s", i, page.Items[i].ID, id)
+			}
+		}
+		if f.store.lastListUser != "user-1" {
+			t.Fatalf("store owner = %q, want user-1", f.store.lastListUser)
+		}
+		row := page.Items[1]
+		if row.Type != "canvas_video" || row.Capability != "video" || row.Operation != "image_to_video" ||
+			row.ConsumerKind != "canvas" || row.TargetKind != "canvas" || row.TargetID != "canvas-2" ||
+			row.LogicalModelID != "model-2" || row.Model != "mock-video" || row.Status != "succeeded" ||
+			row.AuthorizedMicrocredits != 1000 || row.Resources == nil || row.CreatedAt.IsZero() || row.UpdatedAt.IsZero() {
+			t.Fatalf("summary row = %+v", row)
+		}
+
+		// Another owner sees only its own task, never user-1's rows.
+		other := userPrincipal("user-2")
+		page, err = svc.ListTasks(ctx, other, api.TaskListQuery{CanvasID: "canvas-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Items) != 1 || page.Items[0].ID != hOther.TaskID || page.Total != 1 {
+			t.Fatalf("user-2 page = %+v", page)
+		}
+		// The same target scope with no matching owner row is an empty page.
+		page, err = svc.ListTasks(ctx, other, api.TaskListQuery{CanvasID: "canvas-2"})
+		if err != nil || page.Items == nil || len(page.Items) != 0 || page.Total != 0 {
+			t.Fatalf("cross-owner canvas page = %+v err=%v", page, err)
+		}
+
+		// Canvas scope follows the existing Target{Kind:"canvas", ID:canvasID}
+		// model and is normalized by the capability before the store sees it.
+		f.store.lastListQuery = api.TaskListQuery{}
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{CanvasID: "canvas-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Items) != 2 || page.Items[0].ID != hFailed.TaskID || page.Items[1].ID != hQueued.TaskID {
+			t.Fatalf("canvas-1 page = %+v", page)
+		}
+		if got := f.store.lastListQuery; got.CanvasID != "" || got.TargetKind != "canvas" || got.TargetID != "canvas-1" {
+			t.Fatalf("normalized store query = %+v", got)
+		}
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{TargetKind: "canvas"})
+		if err != nil || len(page.Items) != 3 || page.Total != 3 {
+			t.Fatalf("target-kind canvas page = %+v err=%v", page, err)
+		}
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{CanvasID: "canvas-1", TargetKind: "canvas", TargetID: "canvas-1"})
+		if err != nil || len(page.Items) != 2 {
+			t.Fatalf("consistent canvas + target page = %+v err=%v", page, err)
+		}
+
+		// Exact filters, individually and ANDed.
+		for name, query := range map[string]api.TaskListQuery{
+			"status":        {Status: "failed"},
+			"type":          {Type: "canvas_video"},
+			"model":         {Model: "mock-text"},
+			"logical_model": {LogicalModelID: "model-2"},
+			"consumer":      {ConsumerKind: "workbench"},
+			"capability":    {Capability: "video"},
+		} {
+			page, err := svc.ListTasks(ctx, principal(), query)
+			if err != nil || len(page.Items) != 1 || page.Total != 1 {
+				t.Fatalf("%s filter page = %+v err=%v", name, page, err)
+			}
+		}
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{
+			Status: "failed", CanvasID: "canvas-1", ConsumerKind: "canvas", Type: "canvas_image",
+			Capability: "image", LogicalModelID: "model-1", Model: "mock-image",
+		})
+		if err != nil || len(page.Items) != 1 || page.Items[0].ID != hFailed.TaskID {
+			t.Fatalf("ANDed filters = %+v err=%v", page, err)
+		}
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{Type: "canvas_image", Model: "mock-video"})
+		if err != nil || page.Items == nil || len(page.Items) != 0 || page.Total != 0 {
+			t.Fatalf("contradictory filters = %+v err=%v", page, err)
+		}
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{Status: "running"})
+		if err != nil || page.Items == nil || len(page.Items) != 0 || page.Total != 0 {
+			t.Fatalf("running status = %+v err=%v", page, err)
+		}
+
+		// Pagination boundaries: page 1/2, past the end, and max page size.
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{Page: 1, PageSize: 2})
+		if err != nil || len(page.Items) != 2 || page.Total != 4 || page.Items[0].ID != hCanceled.TaskID ||
+			page.Items[1].ID != hSucceeded.TaskID || page.Page != 1 || page.PageSize != 2 {
+			t.Fatalf("page 1 = %+v err=%v", page, err)
+		}
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{Page: 2, PageSize: 2})
+		if err != nil || len(page.Items) != 2 || page.Items[0].ID != hFailed.TaskID || page.Items[1].ID != hQueued.TaskID {
+			t.Fatalf("page 2 = %+v err=%v", page, err)
+		}
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{Page: 3, PageSize: 2})
+		if err != nil || page.Items == nil || len(page.Items) != 0 || page.Total != 4 || page.Page != 3 {
+			t.Fatalf("page past end = %+v err=%v", page, err)
+		}
+		page, err = svc.ListTasks(ctx, principal(), api.TaskListQuery{Page: 1, PageSize: api.MaxTaskPageSize})
+		if err != nil || len(page.Items) != 4 || page.PageSize != api.MaxTaskPageSize {
+			t.Fatalf("max page size = %+v err=%v", page, err)
+		}
+
+		// Invalid filters and pagination fail closed rather than widening scope.
+		for name, query := range map[string]api.TaskListQuery{
+			"unknown_status":       {Status: "cancelled"},
+			"bogus_status":         {Status: "bogus"},
+			"canvas_kind_conflict": {CanvasID: "canvas-1", TargetKind: "workbench"},
+			"canvas_id_conflict":   {CanvasID: "canvas-1", TargetID: "canvas-2"},
+			"negative_page":        {Page: -1},
+			"negative_page_size":   {PageSize: -1},
+			"page_size_above_max":  {PageSize: api.MaxTaskPageSize + 1},
+			"page_overflow":        {Page: int(1) << 62, PageSize: 100},
+		} {
+			if _, err := svc.ListTasks(ctx, principal(), query); !errors.Is(err, api.ErrInvalid) {
+				t.Fatalf("%s err = %v, want ErrInvalid", name, err)
+			}
+		}
+		if _, err := svc.ListTasks(ctx, api.Principal{}, api.TaskListQuery{}); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("blank principal err=%v", err)
+		}
+		if _, err := svc.ListTasks(ctx, api.Principal{UserID: "user-1", OwnerKind: "org"}, api.TaskListQuery{}); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("non-user principal err=%v", err)
+		}
+		calls := f.store.listCalls
+		boom := errors.New("list store down")
+		f.store.listErr = boom
+		if _, err := svc.ListTasks(ctx, principal(), api.TaskListQuery{}); !errors.Is(err, boom) {
+			t.Fatalf("store error = %v", err)
+		}
+		if f.store.listCalls != calls+1 {
+			t.Fatalf("store calls = %d, want %d", f.store.listCalls, calls+1)
+		}
+		f.store.listErr = nil
+	})
+
+	t.Run("retry_gate_is_owner_authorized_capped_and_stateless", func(t *testing.T) {
+		f := newFixture()
+		svc := mustModule(t, f, newModule)
+		userPrincipal := func(userID string) api.Principal {
+			return api.Principal{UserID: userID, OwnerKind: "user", Actor: "user", Capabilities: []string{"write"}}
+		}
+		seq := 0
+		submit := func(userID string) api.Handle {
+			t.Helper()
+			seq++
+			f.now = f.now.Add(time.Second)
+			sub := submission()
+			sub.IdempotencyKey = fmt.Sprintf("retry-key-%d", seq)
+			sub.Target = api.Target{Kind: "canvas", ID: "canvas-1"}
+			sub.ConsumerKind = "canvas"
+			f.preparer.hasPrepared = true
+			f.preparer.prepared = defaultPrepared()
+			handle, err := svc.SubmitForPrincipal(ctx, userPrincipal(userID), sub)
+			if err != nil {
+				t.Fatalf("submit %d: %v", seq, err)
+			}
+			return handle
+		}
+		hFailed := submit("user-1")
+		hCanceled := submit("user-1")
+		hQueued := submit("user-1")
+		hSucceeded := submit("user-1")
+		hOther := submit("user-2")
+		f.store.setStatus(hFailed.TaskID, "failed", "failed")
+		f.store.setStatus(hCanceled.TaskID, "canceled", "canceled")
+		f.store.setStatus(hSucceeded.TaskID, "succeeded", "completed")
+		f.store.setStatus(hOther.TaskID, "failed", "failed")
+
+		// A failed task with valid cap, order and target permission is approved.
+		f.log.reset()
+		reserves, wakes, inserts := f.billing.reserveCalls, f.wake.calls, f.store.inserts
+		auth, err := svc.RetryTask(ctx, principal(), hFailed.TaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if auth.TaskID != hFailed.TaskID || auth.OrderID != hFailed.OrderID || auth.Status != "failed" ||
+			auth.MaxChargeMicrocredits != 1000 {
+			t.Fatalf("retry authorization = %+v", auth)
+		}
+		wantEvents(t, f.log, "order", "authorize_cancel", "order")
+		if f.auth.lastCancelTarget != (api.Target{Kind: "canvas", ID: "canvas-1"}) ||
+			f.auth.lastCancelConsumer != "canvas" || f.auth.lastCancelCapability != "write" {
+			t.Fatalf("retry authorization call = target %+v consumer %q capability %q",
+				f.auth.lastCancelTarget, f.auth.lastCancelConsumer, f.auth.lastCancelCapability)
+		}
+		if f.billing.reserveCalls != reserves || f.wake.calls != wakes || f.store.inserts != inserts {
+			t.Fatalf("retry gate had side effects: reserve=%d wake=%d inserts=%d",
+				f.billing.reserveCalls-reserves, f.wake.calls-wakes, f.store.inserts-inserts)
+		}
+		if snap, err := svc.Snapshot(ctx, principal(), hFailed.TaskID); err != nil || snap.Execution.Status != "failed" {
+			t.Fatalf("task status changed after retry gate: %+v err=%v", snap.Execution, err)
+		}
+		if f.billing.orders[hFailed.OrderID].Status != "reserved" {
+			t.Fatalf("order changed after retry gate: %+v", f.billing.orders[hFailed.OrderID])
+		}
+
+		// Canceled work with a valid cap is retryable too.
+		auth, err = svc.RetryTask(ctx, principal(), hCanceled.TaskID)
+		if err != nil || auth.Status != "canceled" || auth.MaxChargeMicrocredits != 1000 {
+			t.Fatalf("canceled retry = %+v err=%v", auth, err)
+		}
+
+		// Non-terminal or successful tasks are a state conflict, never approved.
+		for name, handle := range map[string]api.Handle{"queued": hQueued, "succeeded": hSucceeded} {
+			if _, err := svc.RetryTask(ctx, principal(), handle.TaskID); !errors.Is(err, api.ErrConflict) {
+				t.Fatalf("%s retry err = %v, want ErrConflict", name, err)
+			}
+		}
+
+		// Unknown and foreign tasks are indistinguishable: ErrNotFound, no auth.
+		f.log.reset()
+		if _, err := svc.RetryTask(ctx, principal(), "missing-task"); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("missing retry err=%v", err)
+		}
+		otherCalls := f.auth.cancelCalls
+		if _, err := svc.RetryTask(ctx, principal(), hOther.TaskID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign retry err=%v", err)
+		}
+		if _, err := svc.RetryTask(ctx, userPrincipal("user-2"), hFailed.TaskID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("reverse foreign retry err=%v", err)
+		}
+		if f.auth.cancelCalls != otherCalls {
+			t.Fatalf("foreign/missing retry consulted the target authorizer: %d calls", f.auth.cancelCalls-otherCalls)
+		}
+
+		// Target authorization denial is classified and returns before the cap.
+		f.auth.deny = true
+		f.log.reset()
+		if _, err := svc.RetryTask(ctx, principal(), hFailed.TaskID); !errors.Is(err, api.ErrDenied) {
+			t.Fatalf("denied retry err=%v", err)
+		}
+		wantEvents(t, f.log, "order", "authorize_cancel")
+		f.auth.deny = false
+
+		// The existing ceiling classifications are preserved.
+		f.store.retryMiss[hFailed.TaskID] = true
+		if _, err := svc.RetryTask(ctx, principal(), hFailed.TaskID); !errors.Is(err, api.ErrRetryCapUnavailable) {
+			t.Fatalf("missing retry evidence err=%v", err)
+		}
+		delete(f.store.retryMiss, hFailed.TaskID)
+		order := f.billing.orders[hFailed.OrderID]
+		order.ChargeLimitMicrocredits = 500
+		f.billing.orders[hFailed.OrderID] = order
+		if _, err := svc.RetryTask(ctx, principal(), hFailed.TaskID); !errors.Is(err, api.ErrChargeLimitExceeded) {
+			t.Fatalf("over cap err=%v", err)
+		}
+		order.ChargeLimitMicrocredits = 1000
+		order.Status = "refunded"
+		f.billing.orders[hFailed.OrderID] = order
+		if _, err := svc.RetryTask(ctx, principal(), hFailed.TaskID); !errors.Is(err, api.ErrRetryCapUnavailable) {
+			t.Fatalf("refunded err=%v", err)
+		}
+		f.store.retryMedia = true
+		if _, err := svc.RetryTask(ctx, principal(), hFailed.TaskID); !errors.Is(err, api.ErrMediaRecoveryRefunded) {
+			t.Fatalf("refunded media recovery err=%v", err)
+		}
+		f.store.retryMedia = false
+		order.Status = "reserved"
+		f.billing.orders[hFailed.OrderID] = order
+
+		// An unbilled control lease carries no billing order and never retries.
+		f.now = f.now.Add(time.Second)
+		control := defaultPrepared()
+		control.Unbilled = true
+		control.ChargeMicrocredits = 0
+		control.MultiplierBPS = 0
+		control.Reserve = api.ReserveSnapshot{}
+		f.preparer.hasPrepared = true
+		f.preparer.prepared = control
+		controlSub := submission()
+		controlSub.IdempotencyKey = "retry-control-key"
+		controlHandle, err := svc.SubmitControlLease(ctx, principal(), controlSub)
+		if err != nil {
+			t.Fatalf("control lease submit: %v", err)
+		}
+		f.store.setStatus(controlHandle.TaskID, "failed", "failed")
+		if _, err := svc.RetryTask(ctx, principal(), controlHandle.TaskID); !errors.Is(err, api.ErrRetryCapUnavailable) {
+			t.Fatalf("unbilled retry err=%v", err)
+		}
+
+		// Missing billing evidence fails closed instead of approving a retry.
+		delete(f.billing.orders, hFailed.OrderID)
+		if _, err := svc.RetryTask(ctx, principal(), hFailed.TaskID); !errors.Is(err, api.ErrBillingUnavailable) {
+			t.Fatalf("missing billing retry err=%v", err)
+		}
+
+		// Input validation happens before any port call.
+		calls := f.auth.cancelCalls
+		if _, err := svc.RetryTask(ctx, api.Principal{}, hFailed.TaskID); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("blank principal retry err=%v", err)
+		}
+		if _, err := svc.RetryTask(ctx, principal(), "  "); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("blank task retry err=%v", err)
+		}
+		if f.auth.cancelCalls != calls {
+			t.Fatal("invalid retry input reached the target authorizer")
 		}
 	})
 

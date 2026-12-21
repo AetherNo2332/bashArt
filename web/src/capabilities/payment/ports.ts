@@ -14,6 +14,8 @@
 import type {
   OrderPage,
   OrderQuery,
+  PaymentOrder,
+  ReconcileReport,
   ReconciliationItemPage,
   ReconciliationItemQuery,
   ReconciliationPage,
@@ -56,4 +58,27 @@ export interface PaymentAdminReadPort {
     query?: ReconciliationItemQuery,
     signal?: AbortSignal,
   ): Promise<ReconciliationItemPage>
+}
+
+/**
+ * 管理员写轴：手动执行一日对账、向渠道查询一单当前状态、关闭未支付订单。
+ * 三条都是后端审计的 admin 写操作（`AdminWrite`）：适配器只转发请求与解码
+ * 回执，不在前端重算对账 / 入账 / 状态机规则；失败抛分类化 `PaymentError`。
+ */
+export interface PaymentAdminWritePort {
+  /**
+   * 手动执行指定业务日（`YYYY-MM-DD`）对账：`POST /payment/admin/reconciliations`
+   * body `{day}`；返回后端真实 `ReconcileReport`（day 形如非法由后端判 400）。
+   */
+  runReconciliation(day: string, signal?: AbortSignal): Promise<ReconcileReport>
+  /**
+   * 查询一笔订单的渠道最新状态：`POST /payment/admin/orders/{id}/query`，无 body。
+   * 回执为后端应用凭据后的 `PaymentOrder`（terminal 订单原样返回）。
+   */
+  queryOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder>
+  /**
+   * 关闭一笔未支付订单：`POST /payment/admin/orders/{id}/close`，无 body。
+   * 后端先查渠道再决定入账 / 关单；渠道不可用 502 拒绝关闭，返回真实 `PaymentOrder`。
+   */
+  closeOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder>
 }

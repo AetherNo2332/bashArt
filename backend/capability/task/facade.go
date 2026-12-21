@@ -7,28 +7,32 @@ import "bashart/backend/capability/task/api"
 
 // Public aliases only; logic stays in the invariant subpackages.
 type (
-	Principal       = api.Principal
-	Target          = api.Target
-	Reference       = api.Reference
-	Intent          = api.Intent
-	Submission      = api.Submission
-	Handle          = api.Handle
-	Quote           = api.Quote
-	TaskSnapshot    = api.TaskSnapshot
-	Execution       = api.Execution
-	Billing         = api.Billing
-	Resource        = api.Resource
-	Action          = api.Action
-	ExecutionTask   = api.ExecutionTask
-	Lease           = api.Lease
-	Claim           = api.Claim
-	Completion      = api.Completion
-	Order           = api.Order
-	ControlPlane    = api.ControlPlane
-	Prepared        = api.Prepared
-	Draft           = api.Draft
-	Grant           = api.Grant
-	ReserveSnapshot = api.ReserveSnapshot
-	ReserveRequest  = api.ReserveRequest
-	Usage           = api.Usage
+	Principal          = api.Principal
+	Target             = api.Target
+	Reference          = api.Reference
+	Intent             = api.Intent
+	Submission         = api.Submission
+	Handle             = api.Handle
+	Quote              = api.Quote
+	TaskSnapshot       = api.TaskSnapshot
+	TaskListQuery      = api.TaskListQuery
+	TaskListItem       = api.TaskListItem
+	TaskListPage       = api.TaskListPage
+	RetryAuthorization = api.RetryAuthorization
+	Execution          = api.Execution
+	Billing            = api.Billing
+	Resource           = api.Resource
+	Action             = api.Action
+	ExecutionTask      = api.ExecutionTask
+	Lease              = api.Lease
+	Claim              = api.Claim
+	Completion         = api.Completion
+	Order              = api.Order
+	ControlPlane       = api.ControlPlane
+	Prepared           = api.Prepared
+	Draft              = api.Draft
+	Grant              = api.Grant
+	ReserveSnapshot    = api.ReserveSnapshot
+	ReserveRequest     = api.ReserveRequest
+	Usage              = api.Usage
 )

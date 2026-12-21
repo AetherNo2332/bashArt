@@ -198,6 +198,7 @@ agree with legacy rows.
 | `createSession(input)` | Owner-gated session + queue creation. |
 | `getSession(owner, id)` | Owner-scoped; soft-deleted rows return with `deletedAt`. |
 | `listSessionsPage(owner, {scopeType?, scopeId?, cursor?, limit?})` | Keyset `(updated_at DESC, id DESC)`, opaque cursor; excludes deleted. |
+| `runs.listSessionRunsPage(owner, sessionId, {cursor?, limit?})` | Keyset `(created_at DESC, id DESC)` page of one session's runs for Sessions.History; opaque cursor. |
 | `renameSession(owner, id, title)`, `archiveSession(owner, id)`, `softDeleteSession(owner, id)` | Idempotent archive/delete; delete marks runs `cleanup_pending=1` in the same tx. |
 | `getQueue(owner, sessionId)` | `{queue, messages}`; withdrawn messages excluded. |
 | `updateQueue({ownerUserId, sessionId, expectedRevision, paused?, promoteMessageId?})` | Queue revision CAS; pause allowed for suspended owner; resume/promote require active owner. |

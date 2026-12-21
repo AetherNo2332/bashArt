@@ -6,6 +6,12 @@ const messages = {
   // ── 外壳 ────────────────────────────────────────────────────────────────
   'admin.shell.label': '后台导航',
   'admin.shell.searchPlaceholder': '搜索配置对象',
+  'admin.shell.area': '管理后台',
+  'admin.shell.categories': '业务分类',
+  'admin.shell.changelog': '更新日志',
+  'admin.shell.changelogEmpty': '暂无更新记录；更新日志能力接入后会在这里展示。',
+  'admin.shell.searchEmpty': '没有匹配的配置对象',
+  'admin.shell.backToWorkspace': '返回工作台',
 
   // ── 分组 ───────────────────────────────────────────────────────────────
   'admin.group.users': '用户 / 权限',
@@ -97,7 +103,7 @@ const messages = {
 
   // ── 未命中 ──────────────────────────────────────────────────────────────
   'admin.notFound.title': '未找到该配置对象',
-  'admin.notFound.body': '当前地址不在后台注册表中，请从左侧导航进入。',
+  'admin.notFound.body': '当前地址不在后台注册表中，请从顶部分类菜单进入。',
 
   // ── 动作 ────────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': '导出对账 CSV',
@@ -105,6 +111,9 @@ const messages = {
   'admin.action.exportOrders': '导出订单 CSV',
   'admin.action.exportRuns': '导出对账批次 CSV',
   'admin.action.exportItems': '导出对账明细 CSV',
+  'admin.action.runReconciliation': '执行手动对账',
+  'admin.action.queryOrder': '查单',
+  'admin.action.closeOrder': '关单',
   'admin.action.adjustCredit': '人工调账',
   'admin.action.import': '导入',
   'admin.action.export': '导出',
@@ -301,6 +310,31 @@ const messages = {
   'admin.exportReconciliation.notice.unavailable': '对账导出暂不可用，请核对后端接入状态。',
   'admin.exportReconciliation.notice.failed': '对账导出失败，请稍后重试。',
 
+  // ── 手动对账对话框 ──────────────────────────────────────────────────────
+  'admin.reconcile.title': '手动对账',
+  'admin.reconcile.description': '选择业务日（YYYY-MM-DD），向支付渠道查询当日结算并生成或覆盖对账批次；该操作写入对账记录，不会下载文件。',
+  'admin.reconcile.dayLabel': '业务日',
+  'admin.reconcile.dayPlaceholder': 'YYYY-MM-DD',
+  'admin.reconcile.confirm': '执行对账',
+  'admin.reconcile.submitting': '正在对账…',
+  'admin.reconcile.error.empty': '请选择业务日',
+  'admin.reconcile.error.invalid': '日期格式须为 YYYY-MM-DD 且为有效日期',
+  'admin.reconcile.notice.done': '手动对账完成（{day}）：核对 {checked} 笔，差异 {mismatched} 笔，明细 {items} 条。',
+  'admin.reconcile.notice.failed': '手动对账失败，请稍后重试。',
+
+  // ── 查单 / 关单二次确认弹窗 ──────────────────────────────────────────────
+  'admin.payment.orderLabel': '订单号',
+  'admin.payment.query.confirmTitle': '查询订单状态',
+  'admin.payment.query.confirmBody': '将向支付渠道查询该订单最新状态；若渠道回传已支付凭据，将按规则补记入账。',
+  'admin.payment.query.confirm': '确认查单',
+  'admin.payment.close.confirmTitle': '关闭未支付订单',
+  'admin.payment.close.confirmBody': '将先查询支付渠道：仅当渠道确认未支付或已关闭时才会本地关单并释放占用库存；渠道不可用时拒绝关单。此操作不可撤销。',
+  'admin.payment.close.confirm': '确认关单',
+  'admin.payment.submitting': '正在处理…',
+  'admin.payment.notice.queryDone': '查单完成：订单 {order} 当前状态 {status}，实付 {paid}。',
+  'admin.payment.notice.closeDone': '关单请求已处理：订单 {order} 当前状态 {status}。',
+  'admin.payment.notice.failed': '订单操作失败，请稍后重试。',
+
   // ── 配置对象：H 分析看板 ─────────────────────────────────────────────────
   'admin.config.overview.title': '运行总览',
   'admin.config.overview.description': '请求质量、任务队列与成本趋势概览',
@@ -384,8 +418,6 @@ const messages = {
   'admin.config.ark-private-assets.description': 'ARK 私域分组、会话、审核与授权',
   'admin.config.response-interception.title': '模型响应拦截',
   'admin.config.response-interception.description': '响应拦截规则配置',
-  'admin.config.third-party.title': '第三方参数',
-  'admin.config.third-party.description': 'LibTV 导入开关与接入状态',
   'admin.config.system-update.title': '系统更新',
   'admin.config.system-update.description': '更新检查、开始更新与回滚',
   'admin.config.system-performance.title': '系统性能',
@@ -470,7 +502,6 @@ const messages = {
   'admin.field.runtimePolicy': '运行时策略',
   'admin.field.welcomeEnabled': '欢迎页',
   'admin.field.shortDramaEnabled': '短剧功能',
-  'admin.field.shortplayEnabled': '短剧播放',
   'admin.field.taskCenterEnabled': '任务中心',
   'admin.field.creditsEnabled': '积分中心',
   'admin.field.customChannelsEnabled': '自定义渠道',
@@ -483,7 +514,6 @@ const messages = {
   'admin.field.videoWorkbenchEnabled': '视频工作台',
   'admin.field.ecommerceEnabled': '电商功能',
   'admin.field.ecommerceVideoEnabled': '电商视频',
-  'admin.field.libtvEnabled': 'LibTV 导入',
   'admin.field.slotCount': '调度槽位',
   'admin.field.residentEnabled': '驻留启用',
   'admin.field.canvasLimit': '画布上限',
@@ -583,8 +613,6 @@ const messages = {
   'admin.field.session.placeholder': '会话标识',
   'admin.field.rules.placeholder': '[{"contains":"匹配文本","replace":"替换文本"}]',
   'admin.field.runtimePolicy.placeholder': '{"resource":{},"storage":{},"task":{},"request":{}}',
-  'admin.field.libtvEndpoint.placeholder': '第三方接口地址',
-  'admin.field.libtvKey.placeholder': '第三方接入密钥',
 
   // ── 邮件：加密选项 / 测试邮件对话框 / 通知 ──────────────────────────────────
   'admin.mail.encryption.none': '不加密',

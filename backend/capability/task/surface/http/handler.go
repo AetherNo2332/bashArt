@@ -1,0 +1,316 @@
+// Package http is the user-facing HTTP surface of capability/task. It projects
+// the owner-scoped task listing, snapshot read and control gates (cancel and
+// retry) onto wire JSON and maps the capability's classified errors to
+// statuses. It owns no task rule: ownership, state transitions, the retry
+// ceiling and billing evidence all stay in capability/task.
+//
+// Every route is auth-first: the caller is always the live session resolved by
+// the injected UserID port (401 when absent), never a body or query field.
+// Ownership is enforced by the capability; a foreign, missing or unreadable
+// task answers the same not-found response on the detail read, so the surface
+// never discloses existence.
+package http
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"bashart/backend/capability/task"
+	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/httpx"
+)
+
+const maxJSONBody = 1 << 20
+
+// BasePath is the mount prefix of the user-facing task routes. Mount the same
+// handler at BasePath and BasePath+"/" (Go ServeMux exact path and subtree):
+//
+//	GET  /api/tasks              owner-scoped filtered, paged listing
+//	GET  /api/tasks/{id}         unified task snapshot (owner only)
+//	POST /api/tasks/{id}/cancel  authorized cancellation, optional {"reason": "..."}
+//	POST /api/tasks/{id}/retry   authorized retry gate (no state mutation)
+const BasePath = "/api/tasks"
+
+// Tasks is the task capability contract the surface projects. *task.Module
+// implements it; the surface never reaches a store or a state rule directly.
+type Tasks interface {
+	ListTasks(ctx context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error)
+	Snapshot(ctx context.Context, principal api.Principal, taskID string) (api.TaskSnapshot, error)
+	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
+	RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error)
+}
+
+// Compile-time wiring check: the task capability module is the direct service
+// for this surface; assembly needs no translator.
+var _ Tasks = (*task.Module)(nil)
+
+// Deps is the surface's complete dependency statement.
+type Deps struct {
+	Tasks Tasks
+	// UserID resolves the live session caller from the request (session cookie
+	// or bearer token). It is required: a nil port fails closed in New and an
+	// unresolved caller is 401 before any capability call.
+	UserID func(*http.Request) (string, bool)
+}
+
+// Handler serves the user-facing /api/tasks routes.
+type Handler struct {
+	tasks  Tasks
+	userID func(*http.Request) (string, bool)
+}
+
+// New validates the surface dependencies.
+func New(deps Deps) (*Handler, error) {
+	if deps.Tasks == nil {
+		return nil, errors.New("task/http: Deps.Tasks is required")
+	}
+	if deps.UserID == nil {
+		return nil, errors.New("task/http: Deps.UserID is required")
+	}
+	return &Handler{tasks: deps.Tasks, userID: deps.UserID}, nil
+}
+
+// ServeHTTP routes the user-facing task endpoints. A trailing slash is ignored
+// on every path; an unknown path or a task id with extra segments is 404.
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimSuffix(r.URL.Path, "/")
+	if path == BasePath {
+		h.serveList(w, r)
+		return
+	}
+	if !strings.HasPrefix(path, BasePath+"/") {
+		h.routeNotFound(w)
+		return
+	}
+	rest := strings.TrimPrefix(path, BasePath+"/")
+	parts := strings.Split(rest, "/")
+	if strings.TrimSpace(parts[0]) == "" {
+		h.routeNotFound(w)
+		return
+	}
+	taskID := parts[0]
+	switch len(parts) {
+	case 1:
+		h.serveDetail(w, r, taskID)
+	case 2:
+		switch parts[1] {
+		case "cancel":
+			h.serveCancel(w, r, taskID)
+		case "retry":
+			h.serveRetry(w, r, taskID)
+		default:
+			h.routeNotFound(w)
+		}
+	default:
+		h.routeNotFound(w)
+	}
+}
+
+// serveList returns one owner-scoped page of the caller's tasks. All filters
+// and the pagination semantics are validated by the capability; the surface
+// only parses the integer query fields and forwards the raw string filters.
+func (h *Handler) serveList(w http.ResponseWriter, r *http.Request) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	values := r.URL.Query()
+	page, pageSize, ok := httpx.ParsePageParams(values.Get("page"), values.Get("page_size"), 0, 0)
+	if !ok {
+		if raw := strings.TrimSpace(values.Get("page")); raw != "" {
+			if _, err := strconv.Atoi(raw); err != nil {
+				writeError(w, http.StatusBadRequest, "task.page", "page must be an integer")
+				return
+			}
+		}
+		// The only remaining non-integer field is page_size (or a blank page
+		// paired with a non-integer page_size).
+		writeError(w, http.StatusBadRequest, "task.page_size", "page_size must be an integer")
+		return
+	}
+	result, err := h.tasks.ListTasks(r.Context(), principal, api.TaskListQuery{
+		Status:         values.Get("status"),
+		CanvasID:       values.Get("canvas_id"),
+		TargetKind:     values.Get("target_kind"),
+		TargetID:       values.Get("target_id"),
+		ConsumerKind:   values.Get("consumer_kind"),
+		Type:           values.Get("type"),
+		Capability:     values.Get("capability"),
+		LogicalModelID: values.Get("logical_model_id"),
+		Model:          values.Get("model"),
+		Page:           page,
+		PageSize:       pageSize,
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// serveDetail returns the unified task snapshot. ErrNotFound and ErrDenied
+// answer status 404 with one identical body: a caller cannot tell a missing
+// task from a task it does not own.
+func (h *Handler) serveDetail(w http.ResponseWriter, r *http.Request, taskID string) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	snapshot, err := h.tasks.Snapshot(r.Context(), principal, taskID)
+	if err != nil {
+		if errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrDenied) {
+			writeNotFound(w)
+			return
+		}
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+// serveCancel forwards the authorized cancellation. The body is optional: an
+// empty body is the same as {}, otherwise exactly {"reason": "..."}. The
+// capability owns permission, idempotent replay and state-conflict semantics.
+func (h *Handler) serveCancel(w http.ResponseWriter, r *http.Request, taskID string) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if !decodeOptionalJSON(w, r, &body) {
+		return
+	}
+	handle, err := h.tasks.CancelTask(r.Context(), principal, taskID, body.Reason)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, handle)
+}
+
+// serveRetry runs the authorized retry gate. It takes no body: the capability
+// derives the requested charge from the task's durable authorized charge, so a
+// caller can never raise the ceiling through the request.
+func (h *Handler) serveRetry(w http.ResponseWriter, r *http.Request, taskID string) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	result, err := h.tasks.RetryTask(r.Context(), principal, taskID)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// authenticate resolves the live session caller. The capability principal is
+// built only from that resolved session: OwnerKind is always user and no
+// request field can name or widen the owner.
+func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (api.Principal, bool) {
+	userID, ok := h.userID(r)
+	userID = strings.TrimSpace(userID)
+	if !ok || userID == "" {
+		writeError(w, http.StatusUnauthorized, "task.unauthenticated", "authentication is required")
+		return api.Principal{}, false
+	}
+	return api.Principal{UserID: userID, OwnerKind: "user"}, true
+}
+
+// decodeOptionalJSON accepts an empty body as the zero value, otherwise one
+// bounded JSON object with no unknown fields and no trailing data.
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := httpx.DecodeJSON(w, r, dst, maxJSONBody); err != nil {
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		if httpx.IsTooLarge(err) {
+			writeError(w, http.StatusRequestEntityTooLarge, "task.body_too_large", "request body is too large")
+			return false
+		}
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "task.body", "request body must contain a single JSON object")
+			return false
+		}
+		writeError(w, http.StatusBadRequest, "task.body", "request body is not valid JSON")
+		return false
+	}
+	return true
+}
+
+func methodNotAllowed(w http.ResponseWriter, allow string) {
+	w.Header().Set("Allow", allow)
+	writeError(w, http.StatusMethodNotAllowed, "task.method", "method not allowed")
+}
+
+func (h *Handler) routeNotFound(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, "task.route", "unknown task route")
+}
+
+func writeNotFound(w http.ResponseWriter) {
+	writeError(w, http.StatusNotFound, "task.not_found", "task was not found")
+}
+
+func writeClassified(w http.ResponseWriter, err error) {
+	status, code, message := classify(err)
+	writeError(w, status, code, message)
+}
+
+// classify maps the task capability's classified sentinels to stable HTTP
+// outcomes. It matches with errors.Is only and never parses driver or error
+// text; an unrecognised failure stays an internal error. Messages are generic
+// so no durability detail or foreign identity leaks through the wire.
+func classify(err error) (int, string, string) {
+	switch {
+	case errors.Is(err, api.ErrInvalid):
+		return http.StatusBadRequest, "task.invalid", "task request is invalid"
+	case errors.Is(err, api.ErrDenied):
+		return http.StatusForbidden, "task.forbidden", "task action is not permitted"
+	case errors.Is(err, api.ErrNotFound):
+		return http.StatusNotFound, "task.not_found", "task was not found"
+	case errors.Is(err, api.ErrConflict):
+		return http.StatusConflict, "task.conflict", "task state does not allow this action"
+	case errors.Is(err, api.ErrFingerprintMismatch):
+		return http.StatusConflict, "task.fingerprint_mismatch", "task idempotency key was used with a different request"
+	case errors.Is(err, api.ErrChargeLimitExceeded):
+		return http.StatusConflict, "task.charge_limit_exceeded", "task charge exceeds the authorized limit"
+	case errors.Is(err, api.ErrRetryCapUnavailable):
+		return http.StatusConflict, "task.retry_cap_unavailable", "retry is not available for this task"
+	case errors.Is(err, api.ErrMediaRecoveryRefunded):
+		return http.StatusConflict, "task.media_recovery_refunded", "refunded media recovery requires a new authorized submission"
+	case errors.Is(err, api.ErrBillingUnavailable):
+		return http.StatusServiceUnavailable, "task.billing_unavailable", "task billing evidence is unavailable"
+	default:
+		return http.StatusInternalServerError, "task.internal", "task request failed"
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, code, message string) {
+	httpx.WriteError(w, status, code, message)
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	httpx.WriteJSON(w, status, body)
+}

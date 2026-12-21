@@ -130,6 +130,20 @@ async function loadMessages() {
   return (await import('../messages/zh-CN')).default
 }
 
+function interpolate(template: string, params: Record<string, string | number>): string {
+  return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (whole, name: string) =>
+    name in params ? String(params[name]) : whole,
+  )
+}
+
+const PENDING_ORDER_ROW = {
+  order: 'order-1',
+  user: 'u1',
+  amount: '1000 CNY',
+  status: 'pending',
+  time: '2026-12-18T00:00:00Z',
+}
+
 describe('ConfigList 声明驱动动作', () => {
   test('未声明 intent 的存量动作保持禁用，点击不打开对话框', async () => {
     const zh = await loadMessages()
@@ -214,7 +228,7 @@ describe('ConfigList 声明驱动动作', () => {
   test('payments：端口返回 null 时展示 Notice 且不落假文件', async () => {
     const zh = await loadMessages()
     const view = await mount(configById('payments')!, {
-      exportPaymentReconciliationCsv: async () => null,
+      exportPaymentReconciliationCsv: async () => null as unknown as Blob,
     })
     try {
       await view.click(view.buttonByText(zh['admin.action.exportReconciliation']))
@@ -228,6 +242,27 @@ describe('ConfigList 声明驱动动作', () => {
       expect(win.document.body.textContent).toContain(
         zh['admin.exportReconciliation.notice.unavailable'],
       )
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('payments：导出抛 forbidden 时展示真实分类明细，不落假文件', async () => {
+    const zh = await loadMessages()
+    const view = await mount(configById('payments')!, {
+      exportPaymentReconciliationCsv: async () => {
+        throw { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
+      },
+    })
+    try {
+      await view.click(view.buttonByText(zh['admin.action.exportReconciliation']))
+      const confirm = Array.from(view.dialog()!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+      expect(view.dialog()).toBeNull()
+      expect(view.device.downloads).toEqual([])
+      expect(win.document.body.textContent).toContain(zh['admin.exportReconciliation.notice.failed'])
+      expect(win.document.body.textContent).toContain('forbidden: denied')
     } finally {
       await view.cleanup()
     }
@@ -269,8 +304,268 @@ describe('ConfigList 声明驱动动作', () => {
       expect(cells[1]).toBe('12')
       expect(cells[2]).toBe('1')
       expect(cells[5]).toBe(zh['admin.detail.view'])
-      // 顶部导出批次 CSV + 行内明细入口两个按钮。
-      expect(win.document.querySelectorAll('button')).toHaveLength(2)
+      expect(win.document.querySelector('tbody tr')?.classList.contains('h-11')).toBe(true)
+      // 顶部执行手动对账 + 导出批次 CSV + 行内明细入口三个按钮。
+      expect(win.document.querySelectorAll('button')).toHaveLength(3)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('payments：查单行内动作二次确认后调用真实端口并展示订单状态', async () => {
+    const zh = await loadMessages()
+    const calls: string[] = []
+    const view = await mount(
+      configById('payments')!,
+      {
+        queryPaymentOrder: async (orderId) => {
+          calls.push(orderId)
+          return {
+            ok: true,
+            order: {
+              id: orderId,
+              userId: 'u1',
+              productId: 'credits-100',
+              provider: 'testpay',
+              providerOrderId: 'po-1',
+              tradeNo: 'trade-1',
+              amountCents: 1000,
+              paidCents: 1000,
+              currency: 'CNY',
+              status: 'paid',
+              creditedMicrocredits: 100000000,
+              stockReserved: false,
+              idempotencyKey: 'idem-1',
+              payUrl: '',
+              createdAt: '2026-12-18T00:00:00Z',
+              updatedAt: '2026-12-18T00:01:00Z',
+              paidAt: '2026-12-18T00:01:00Z',
+              creditedAt: '2026-12-18T00:02:00Z',
+            },
+          }
+        },
+      },
+      {
+        data: {
+          status: 'ready',
+          rows: [PENDING_ORDER_ROW],
+          record: null,
+          overview: null,
+          page: 1,
+        },
+      },
+    )
+    try {
+      const trigger = view.buttonByText(zh['admin.action.queryOrder'])
+      expect(trigger).toBeDefined()
+      expect(trigger?.disabled).toBe(false)
+      await view.click(trigger)
+      const dialog = view.dialog()
+      expect(dialog).not.toBeNull()
+      expect(dialog!.textContent).toContain(zh['admin.payment.query.confirmTitle'])
+      expect(dialog!.textContent).toContain(zh['admin.payment.query.confirmBody'])
+      expect((dialog!.querySelector('input') as HTMLInputElement).value).toBe('order-1')
+
+      const confirm = Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+      expect(calls).toEqual(['order-1'])
+      expect(view.dialog()).toBeNull()
+      expect(win.document.body.textContent).toContain(
+        interpolate(zh['admin.payment.notice.queryDone'], {
+          order: 'order-1',
+          status: 'paid',
+          paid: '1000 CNY',
+        }),
+      )
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('payments：关单行内动作必须二次确认（danger），确认后调用真实端口并展示真实状态', async () => {
+    const zh = await loadMessages()
+    const calls: string[] = []
+    const view = await mount(
+      configById('payments')!,
+      {
+        closePaymentOrder: async (orderId) => {
+          calls.push(orderId)
+          return {
+            ok: true,
+            order: {
+              id: orderId,
+              userId: 'u1',
+              productId: 'credits-100',
+              provider: 'testpay',
+              providerOrderId: 'po-1',
+              tradeNo: '',
+              amountCents: 1000,
+              paidCents: 0,
+              currency: 'CNY',
+              status: 'closed',
+              creditedMicrocredits: 0,
+              stockReserved: false,
+              idempotencyKey: 'idem-1',
+              payUrl: '',
+              createdAt: '2026-12-18T00:00:00Z',
+              updatedAt: '2026-12-18T00:01:00Z',
+              paidAt: '',
+              creditedAt: '',
+            },
+          }
+        },
+      },
+      {
+        data: {
+          status: 'ready',
+          rows: [PENDING_ORDER_ROW],
+          record: null,
+          overview: null,
+          page: 1,
+        },
+      },
+    )
+    try {
+      await view.click(view.buttonByText(zh['admin.action.closeOrder']))
+      // 仅打开确认弹窗时不得调用写端口。
+      expect(calls).toEqual([])
+      const dialog = view.dialog()
+      expect(dialog).not.toBeNull()
+      expect(dialog!.textContent).toContain(zh['admin.payment.close.confirmTitle'])
+      expect(dialog!.textContent).toContain(zh['admin.payment.close.confirmBody'])
+      // 取消不触发关单。
+      const buttons = Array.from(dialog!.querySelectorAll('button'))
+      const cancel = buttons[0] as HTMLButtonElement
+      await view.click(cancel)
+      expect(calls).toEqual([])
+      expect(view.dialog()).toBeNull()
+
+      await view.click(view.buttonByText(zh['admin.action.closeOrder']))
+      const confirm = Array.from(view.dialog()!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+      expect(calls).toEqual(['order-1'])
+      expect(view.dialog()).toBeNull()
+      expect(win.document.body.textContent).toContain(
+        interpolate(zh['admin.payment.notice.closeDone'], {
+          order: 'order-1',
+          status: 'closed',
+        }),
+      )
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('payments：关单分类化失败保留对话框错误与 Notice 明细，不伪造成功', async () => {
+    const zh = await loadMessages()
+    const view = await mount(
+      configById('payments')!,
+      {
+        closePaymentOrder: async () => ({
+          ok: false,
+          kind: 'conflict',
+          message: 'illegal order transition',
+          status: 409,
+          code: 'payment.illegal_transition',
+        }),
+      },
+      {
+        data: {
+          status: 'ready',
+          rows: [PENDING_ORDER_ROW],
+          record: null,
+          overview: null,
+          page: 1,
+        },
+      },
+    )
+    try {
+      await view.click(view.buttonByText(zh['admin.action.closeOrder']))
+      const confirm = Array.from(view.dialog()!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+      expect(view.dialog()).not.toBeNull()
+      expect(view.dialog()!.textContent).toContain('conflict: illegal order transition')
+      expect(win.document.body.textContent).toContain(zh['admin.payment.notice.failed'])
+      expect(win.document.body.textContent).toContain('conflict: illegal order transition')
+      expect(win.document.body.textContent).not.toContain(zh['admin.payment.notice.closeDone'].split('{')[0])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('payment-reconciliations：执行手动对账确认后调用写端口、展示真实摘要并刷新', async () => {
+    const zh = await loadMessages()
+    const calls: string[] = []
+    const view = await mount(
+      configById('payment-reconciliations')!,
+      {
+        runPaymentReconciliation: async (day) => {
+          calls.push(day)
+          return {
+            ok: true,
+            report: {
+              day,
+              runId: 'run-7',
+              checked: 4,
+              mismatched: 1,
+              items: ['mismatched|o1|amount', 'mismatched|o2|missing'],
+            },
+          }
+        },
+      },
+    )
+    try {
+      await view.click(view.buttonByText(zh['admin.action.runReconciliation']))
+      const dialog = view.dialog()
+      expect(dialog).not.toBeNull()
+      expect(dialog!.textContent).toContain(zh['admin.reconcile.title'])
+      expect(dialog!.textContent).toContain(zh['admin.reconcile.description'])
+      const input = dialog!.querySelector('input') as HTMLInputElement
+      expect(input.value).toBe('2026-12-17')
+      await view.setInputValue(input, '2026-12-16')
+      const confirm = Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+      expect(calls).toEqual(['2026-12-16'])
+      expect(view.dialog()).toBeNull()
+      expect(win.document.body.textContent).toContain(
+        interpolate(zh['admin.reconcile.notice.done'], {
+          day: '2026-12-16',
+          checked: 4,
+          mismatched: 1,
+          items: 2,
+        }),
+      )
+      // 手动对账不触发 CSV 下载。
+      expect(view.device.downloads).toEqual([])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('payment-reconciliations：手动对账失败保留对话框与真实分类错误', async () => {
+    const zh = await loadMessages()
+    const view = await mount(configById('payment-reconciliations')!, {
+      runPaymentReconciliation: async () => ({
+        ok: false,
+        kind: 'forbidden',
+        message: 'administrator authorization is required',
+        status: 403,
+        code: 'payment.forbidden',
+      }),
+    })
+    try {
+      await view.click(view.buttonByText(zh['admin.action.runReconciliation']))
+      const confirm = Array.from(view.dialog()!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+      expect(view.dialog()).not.toBeNull()
+      expect(view.dialog()!.textContent).toContain('forbidden: administrator authorization is required')
+      expect(win.document.body.textContent).toContain(zh['admin.reconcile.notice.failed'])
+      expect(win.document.body.textContent).toContain('forbidden: administrator authorization is required')
     } finally {
       await view.cleanup()
     }

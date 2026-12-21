@@ -13,20 +13,39 @@ import (
 )
 
 type fakeService struct {
-	result        api.Result
-	err           error
-	lastRequest   api.TaskRequest
-	savedTool     api.Tool
-	savedPreset   api.Preset
-	lastPrincipal api.Principal
+	result           api.Result
+	err              error
+	lastRequest      api.TaskRequest
+	savedTool        api.Tool
+	savedPreset      api.Preset
+	lastPrincipal    api.Principal
+	adminTools       []api.Tool
+	adminErr         error
+	adminCalls       int
+	listToolsInclude []bool
 }
 
 func (f *fakeService) Submit(_ context.Context, p api.Principal, req api.TaskRequest) (api.Result, error) {
 	f.lastPrincipal, f.lastRequest = p, req
 	return f.result, f.err
 }
-func (f *fakeService) ListTools(context.Context, bool) ([]api.Tool, error) {
+func (f *fakeService) ListTools(_ context.Context, includeDisabled bool) ([]api.Tool, error) {
+	f.listToolsInclude = append(f.listToolsInclude, includeDisabled)
 	return []api.Tool{{ID: "t1", Name: "Tool"}}, f.err
+}
+func (f *fakeService) ListAdminTools(_ context.Context, p api.Principal) ([]api.Tool, error) {
+	f.adminCalls++
+	f.lastPrincipal = p
+	if f.adminErr != nil {
+		return nil, f.adminErr
+	}
+	if f.adminTools != nil {
+		return f.adminTools, nil
+	}
+	return []api.Tool{
+		{ID: "t1", Name: "Tool", Enabled: true},
+		{ID: "t2", Name: "Disabled Tool", Enabled: false},
+	}, nil
 }
 func (f *fakeService) ListPresets(context.Context, string, bool) ([]api.Preset, error) {
 	return []api.Preset{{ID: "p1", Name: "Preset"}}, f.err
@@ -149,5 +168,65 @@ func TestErrorClassification(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["code"] == "" {
 			t.Errorf("%v response body=%s", tc.err, rec.Body)
 		}
+	}
+}
+
+func TestAdminToolsListIncludesDisabledAndIsGated(t *testing.T) {
+	// Unauthenticated callers are refused before the service is touched.
+	svc := &fakeService{}
+	h := newTestHandler(svc, false)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/workbench/admin/tools", nil))
+	if rec.Code != http.StatusUnauthorized || svc.adminCalls != 0 {
+		t.Fatalf("anonymous admin tools status=%d calls=%d body=%s", rec.Code, svc.adminCalls, rec.Body)
+	}
+
+	// The module's admin gate rejects a non-administrator principal.
+	denied := &fakeService{adminErr: api.ErrDenied}
+	h = newTestHandler(denied, true)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/workbench/admin/tools", nil))
+	if rec.Code != http.StatusForbidden || denied.adminCalls != 1 || denied.lastPrincipal.UserID != "user-1" {
+		t.Fatalf("non-admin admin tools status=%d calls=%d principal=%+v body=%s",
+			rec.Code, denied.adminCalls, denied.lastPrincipal, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"workbench.denied"`) {
+		t.Fatalf("non-admin body = %s", rec.Body)
+	}
+
+	// An administrator receives the complete catalog, including disabled tools.
+	adminSvc := &fakeService{}
+	h = newTestHandler(adminSvc, true)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/workbench/admin/tools", nil))
+	if rec.Code != http.StatusOK || adminSvc.adminCalls != 1 || adminSvc.lastPrincipal.UserID != "user-1" {
+		t.Fatalf("admin tools status=%d calls=%d principal=%+v body=%s",
+			rec.Code, adminSvc.adminCalls, adminSvc.lastPrincipal, rec.Body)
+	}
+	var listed struct {
+		Tools []api.Tool `json:"tools"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listed); err != nil || len(listed.Tools) != 2 {
+		t.Fatalf("admin tools decode err=%v tools=%+v body=%s", err, listed.Tools, rec.Body)
+	}
+	if listed.Tools[0].ID != "t1" || !listed.Tools[0].Enabled || listed.Tools[1].ID != "t2" || listed.Tools[1].Enabled {
+		t.Fatalf("admin tools = %+v", listed.Tools)
+	}
+
+	// The public list stays enabled-only and keeps its own path.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/workbench/tools", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "t2") || len(adminSvc.listToolsInclude) != 1 ||
+		adminSvc.listToolsInclude[0] {
+		t.Fatalf("public tools status=%d include=%v body=%s", rec.Code, adminSvc.listToolsInclude, rec.Body)
+	}
+
+	// Existing POST admin CRUD on the same path still routes to save.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/workbench/admin/tools",
+		strings.NewReader(`{"kind":"image","name":"N","capability_json":"{}"}`)))
+	if rec.Code != http.StatusCreated || adminSvc.savedTool.Name != "N" || adminSvc.adminCalls != 1 {
+		t.Fatalf("POST admin tools status=%d saved=%+v adminCalls=%d body=%s",
+			rec.Code, adminSvc.savedTool, adminSvc.adminCalls, rec.Body)
 	}
 }

@@ -79,9 +79,16 @@ type Store interface {
 	// (the admin management surface resolves across users). A missing row is
 	// ErrNotFound.
 	ResourceByID(ctx context.Context, resourceID string) (Resource, error)
-	// ListResourcesAdmin applies the admin filter and returns one page ordered by
-	// created_at DESC, id DESC. An empty result is a non-nil empty slice.
+	// ListResourcesAdmin applies the resource filter (owner, state, scopes,
+	// keyword, kind, location, sort) and returns one ordered page. The default
+	// order is created_at DESC, id DESC. An empty result is a non-nil empty
+	// slice; an unknown state, sort or malformed scope is ErrInvalidInput.
 	ListResourcesAdmin(ctx context.Context, filter AdminResourceFilter) (AdminResourcePage, error)
+	// ListAssetFolders applies the owner-scoped folder filter and returns one
+	// ordered page. The default order is created_at DESC, id DESC. An empty
+	// result is a non-nil empty slice; a missing owner or unknown sort is
+	// ErrInvalidInput.
+	ListAssetFolders(ctx context.Context, filter AssetFolderFilter) (AssetFolderPage, error)
 	// AdminStorageStats aggregates the resources totals, per-kind and
 	// per-location breakdowns, plus the pending/failed offload count and the
 	// failed deletion count.
@@ -94,6 +101,11 @@ type Store interface {
 	// last inside the same transaction. A missing row is a no-op and runs no
 	// callback; a callback error rolls the row deletion and usage reclaim back.
 	DeleteResourceRowThen(ctx context.Context, resourceID string, then func(tx.Tx) error) error
+	// RestoreResource clears the trash seal of one owned resource in a
+	// transaction after verifying the row still exists and no failed/pending
+	// deletion outbox job owns it. A missing/foreign row is ErrNotFound; a row
+	// owned by the deletion outbox is ErrDeletionPending.
+	RestoreResource(ctx context.Context, ownerUserID, resourceID string) error
 	// CommitResource is the single atomic registration commit: insert the
 	// resource row, add its bytes to used_bytes, maintain over_limit_since and
 	// consume the reservation of (r.UserID, r.UploadKey) in one transaction.
@@ -119,9 +131,12 @@ type Store interface {
 	// copy still occupies disk (pending, failed and done-before-cleanup). It is
 	// the real-disk basis of the fallback budget.
 	LocalOffloadBytes(ctx context.Context) (int64, error)
-	// CatalogReferenced reports whether an asset version or representation still
-	// points at the resource. It is the capability's own reference source,
-	// composed with the externally injected RefChecker.
+	// CatalogReferenced reports whether an asset version, representation or
+	// non-scope consumer binding still points at the resource. Scope ownership
+	// bindings (reserved "scope:" namespace) are deliberately excluded: they are
+	// an index, not a content reference, and never block trash/purge. It is the
+	// capability's own reference source, composed with the externally injected
+	// RefChecker.
 	CatalogReferenced(ctx context.Context, resourceID string) (bool, error)
 	// AcquireAssetReference atomically records one durable consumer binding
 	// (owner_user_id + ref_id) to a resource after verifying the resource
@@ -138,6 +153,14 @@ type Store interface {
 	// and the caller must keep the resource. A missing/foreign row returns
 	// false,false,nil. Once sealed, AcquireAssetReference refuses that resource.
 	SealResourceForDelete(ctx context.Context, userID, resourceID string, now time.Time) (sealed, referenced bool, err error)
+	// BindResourceScope records one opaque ownership scope binding of an owned,
+	// unsealed resource. It is idempotent on (owner_user_id, scope, resource);
+	// a missing/foreign resource is ErrNotFound and a sealed (trashed or
+	// deleting) resource is ErrReferenced.
+	BindResourceScope(ctx context.Context, ownerUserID, resourceID, scopeType, scopeID string, now time.Time) error
+	// UnbindResourceScope removes one scope binding of an owned resource. A
+	// missing binding is a no-op; a missing/foreign resource is ErrNotFound.
+	UnbindResourceScope(ctx context.Context, ownerUserID, resourceID, scopeType, scopeID string) error
 
 	// chunk sessions
 	Session(ctx context.Context, userID, uploadKey string) (ChunkState, error)

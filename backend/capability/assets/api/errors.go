@@ -29,4 +29,11 @@ var (
 	ErrStoreUnavailable = errclass.NewError(errclass.ClassUnavailable, "assets.unavailable", "store unavailable")
 	// ErrTooManySessions rejects a new chunk session past the per-user cap.
 	ErrTooManySessions = errclass.NewError(errclass.ClassRateLimited, "assets.too_many_sessions", "too many active chunk sessions")
+	// ErrDeletionPending classifies a trash/restore conflict: the resource is
+	// still owned by a failed deletion outbox job and cannot be restored until
+	// the retry completes (or is purged).
+	ErrDeletionPending = errclass.NewError(errclass.ClassConflict, "assets.deletion_pending", "resource has a pending deletion retry")
+	// ErrStorageConnectionFailed classifies a failed storage connection
+	// self-check over the active object-storage port.
+	ErrStorageConnectionFailed = errclass.NewError(errclass.ClassUnavailable, "assets.storage_unavailable", "storage connection test failed")
 )

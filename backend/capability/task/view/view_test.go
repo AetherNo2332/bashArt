@@ -9,9 +9,14 @@ import (
 )
 
 type fakeStore struct {
-	snapshot api.TaskSnapshot
-	err      error
-	inFlight []api.TaskSnapshot
+	snapshot  api.TaskSnapshot
+	err       error
+	inFlight  []api.TaskSnapshot
+	listPage  api.TaskListPage
+	listErr   error
+	listUser  string
+	listQuery api.TaskListQuery
+	listCalls int
 }
 
 func (s *fakeStore) ReadTask(context.Context, string) (api.TaskSnapshot, error) {
@@ -23,6 +28,16 @@ func (s *fakeStore) ListInFlightByTarget(context.Context, string, string, string
 		return nil, s.err
 	}
 	return s.inFlight, nil
+}
+
+func (s *fakeStore) ListTasks(_ context.Context, userID string, query api.TaskListQuery) (api.TaskListPage, error) {
+	s.listCalls++
+	s.listUser = userID
+	s.listQuery = query
+	if s.listErr != nil {
+		return api.TaskListPage{}, s.listErr
+	}
+	return s.listPage, nil
 }
 
 type fakeBilling struct {
@@ -123,5 +138,86 @@ func TestInFlight_ReturnsOccupancyAndFailsClosed(t *testing.T) {
 	}
 	if _, err := svc.InFlight(context.Background(), api.Principal{}, target); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("blank principal err=%v", err)
+	}
+}
+
+func TestListTasks_NormalizesCanvasScopeFiltersAndPagination(t *testing.T) {
+	svc, store, _ := viewFixture()
+	store.listPage = api.TaskListPage{Total: 2, Items: []api.TaskListItem{
+		{ID: "task-1", Status: "failed"},
+		{ID: "task-2", Status: "queued", Resources: []api.Resource{}},
+	}}
+	page, err := svc.ListTasks(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, api.TaskListQuery{
+		Status: " failed ", CanvasID: " canvas-1 ", ConsumerKind: " canvas ", Type: " canvas_image ",
+		Capability: " image ", LogicalModelID: " model-1 ", Model: " mock-image ",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.listUser != "user-1" || store.listCalls != 1 {
+		t.Fatalf("store owner=%q calls=%d", store.listUser, store.listCalls)
+	}
+	want := api.TaskListQuery{
+		Status: "failed", TargetKind: "canvas", TargetID: "canvas-1", ConsumerKind: "canvas",
+		Type: "canvas_image", Capability: "image", LogicalModelID: "model-1", Model: "mock-image",
+		Page: 1, PageSize: api.DefaultTaskPageSize,
+	}
+	if store.listQuery != want {
+		t.Fatalf("store query = %+v, want %+v", store.listQuery, want)
+	}
+	if page.Page != 1 || page.PageSize != api.DefaultTaskPageSize || page.Total != 2 || len(page.Items) != 2 {
+		t.Fatalf("page = %+v", page)
+	}
+
+	// A nil item slice and nil resources become non-nil empty collections.
+	store.listPage = api.TaskListPage{}
+	page, err = svc.ListTasks(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, api.TaskListQuery{})
+	if err != nil || page.Items == nil || len(page.Items) != 0 || store.listQuery.Page != 1 ||
+		store.listQuery.PageSize != api.DefaultTaskPageSize {
+		t.Fatalf("empty page = %+v query=%+v err=%v", page, store.listQuery, err)
+	}
+	store.listPage = api.TaskListPage{Items: []api.TaskListItem{{ID: "task-3"}}}
+	page, err = svc.ListTasks(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, api.TaskListQuery{Page: 3, PageSize: 5})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Resources == nil || page.Page != 3 || page.PageSize != 5 {
+		t.Fatalf("page normalization = %+v err=%v", page, err)
+	}
+	if store.listQuery.Page != 3 || store.listQuery.PageSize != 5 {
+		t.Fatalf("explicit store paging = %+v", store.listQuery)
+	}
+}
+
+func TestListTasks_RejectsInvalidFiltersAndPrincipalsBeforeStore(t *testing.T) {
+	svc, store, _ := viewFixture()
+	principal := api.Principal{UserID: "user-1", OwnerKind: "user"}
+	cases := map[string]struct {
+		principal api.Principal
+		query     api.TaskListQuery
+	}{
+		"blank_principal":      {api.Principal{}, api.TaskListQuery{}},
+		"blank_user_id":        {api.Principal{OwnerKind: "user"}, api.TaskListQuery{}},
+		"non_user_owner":       {api.Principal{UserID: "user-1", OwnerKind: "org"}, api.TaskListQuery{}},
+		"unknown_status":       {principal, api.TaskListQuery{Status: "cancelled"}},
+		"bogus_status":         {principal, api.TaskListQuery{Status: "bogus"}},
+		"canvas_kind_conflict": {principal, api.TaskListQuery{CanvasID: "canvas-1", TargetKind: "workbench"}},
+		"canvas_id_conflict":   {principal, api.TaskListQuery{CanvasID: "canvas-1", TargetID: "canvas-2"}},
+		"negative_page":        {principal, api.TaskListQuery{Page: -1}},
+		"negative_page_size":   {principal, api.TaskListQuery{PageSize: -1}},
+		"page_size_above_max":  {principal, api.TaskListQuery{PageSize: api.MaxTaskPageSize + 1}},
+		"page_overflow":        {principal, api.TaskListQuery{Page: int(1) << 62, PageSize: api.MaxTaskPageSize}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := svc.ListTasks(context.Background(), tc.principal, tc.query); !errors.Is(err, api.ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
+	if store.listCalls != 0 {
+		t.Fatalf("invalid queries reached the store %d times", store.listCalls)
+	}
+
+	store.listErr = errors.New("list store down")
+	if _, err := svc.ListTasks(context.Background(), principal, api.TaskListQuery{}); !errors.Is(err, store.listErr) {
+		t.Fatalf("store error = %v", err)
 	}
 }

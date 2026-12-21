@@ -191,7 +191,6 @@ const DISABLED_FEATURES: PublicFeatures = {
   inspirationSourcesVisible: false,
   timelineTranscriptionEnabled: false,
   shortDramaEnabled: false,
-  shortplayEnabled: false,
   imageWorkbenchEnabled: false,
   videoWorkbenchEnabled: false,
   ecommerceEnabled: false,

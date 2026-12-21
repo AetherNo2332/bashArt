@@ -14,7 +14,7 @@
 
 | 包       | 版本   | 消费方                                                              | 为什么不能手写                                                                                                                                                  | 维护                                       | 静态成本                                                                                                                                                                                                                                                                           |
 | -------- | ------ | ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `motion` | 15.0.2 | `app/providers/app-providers.tsx`、`shared/ui/{spotlight-surface,hover-border-gradient,comet-card,floating-dock}.tsx`、`features/creation/**`、`features/canvas/ui/**`（2026-12-19 裁定扩面） | `AnimatePresence` 的退出动画、`reducedMotion="user"` 的降级分支需要正确的挂载/卸载时序；手写 CSS 无法表达"删除前先播完"，手写 JS 会自己造一套易泄漏的动画状态机 | 活跃（framer-motion 的官方后继包），非 CLI | 统一 `LazyMotion(domAnimation, strict)` + `MotionConfig reducedMotion="user"`；不并存 framer-motion / react-spring / dnd-kit。 |
+| `motion` | 15.0.2 | `app/providers/app-providers.tsx`、`shared/ui/spotlight-surface.tsx`、`features/creation/**`、`features/agent/**`、`features/canvas/ui/**` | `AnimatePresence` 的退出动画、`reducedMotion="user"` 的降级分支需要正确的挂载/卸载时序；手写 CSS 无法表达"删除前先播完"，手写 JS 会自己造一套易泄漏的动画状态机 | 活跃（framer-motion 的官方后继包），非 CLI | 统一 `LazyMotion(domAnimation, strict)` + `MotionConfig reducedMotion="user"`；不并存 framer-motion / react-spring / dnd-kit。 |
 
 **motion 纪律**：动画只用 `motion` + CSS transition，不并存 `framer-motion` / `react-spring` / `dnd-kit`；整页外层 `LazyMotion(domAnimation, strict)` + `MotionConfig reducedMotion="user"`，子组件一律用 `m.*`（`strict` 会在直接 `import { motion }` 时抛错），系统偏好减弱动效时全部降级。
 
@@ -46,13 +46,12 @@
 | `@fontsource-variable/geist`          | 5.3.1 | `styles.css` 全局 UI 字体栈（legacy studio sans 首选）                     | 自托管可变字体 + `font-display: swap`，不在首屏外链字体服务；Fontsource 活跃维护 | 本地 woff2 按 unicode-range 懒加载，首屏只载命中子集          |
 | `@fontsource-variable/noto-sans-sc`   | 5.3.2 | 中文 UI 回退                                                               | 中文可变字体，跨平台 1:1 必要；同上                                              | 按 unicode-range 分片                                         |
 | `@fontsource-variable/noto-serif-sc`  | 5.3.2 | `--font-serif-stack`（Drama / 内容标题原语）                               | 同上                                                                             | 按需命中                                                      |
-| `@fontsource-variable/inter`          | 5.3.2 | legacy 默认 sans 回退                                                      | 同上                                                                             | 按需命中                                                      |
 | `@fontsource-variable/jetbrains-mono` | 5.3.1 | mono / 数值与任务元信息                                                    | 等宽可变字体；不能靠系统等宽保证 1:1                                             | 按需命中                                                      |
-| `class-variance-authority`            | 0.7.1 | `texture-button` / `badge` 变体组合                                        | 类型安全变体矩阵，避免多张手写字符串类表                                         | 仅依赖 clsx，体积极小                                         |
+| `class-variance-authority`            | 0.7.1 | `texture-button` 变体组合                                                   | 类型安全变体矩阵，避免多张手写字符串类表                                         | 仅依赖 clsx，体积极小                                         |
 | `clsx`                                | 2.1.1 | `shared/ui/cn.ts`                                                          | 条件类合并的标准小工具                                                           | 体积极小                                                      |
 | `tailwind-merge`                      | 3.7.3 | `shared/ui/cn.ts`（已扩展 `text-ui/body/...` 自定义字号分组）              | 调用方 className 覆盖与冲突合并；手写易误删语义 token                            | 只在 shell/shared 包内，约十余 KB min                         |
 | `tw-animate-css`                      | 1.5.0 | `styles.css` @import；Dropdown/Select 的 `animate-in/fade-in-0/zoom-in-95` | legacy Radix 浮层的进出场动画；纯 CSS keyframes，不引入第二套 JS 动画引擎        | 仅 CSS 工具类，不增加 JS runtime                              |
-| `radix-ui`                            | 1.9.1 | `badge.tsx` (`Slot`)、`avatar.tsx` (`Avatar`)                              | shadcn/legacy 同源原语，保留无障碍 focus/dismiss 行为                            | 单包聚合仍可 tree-shake；仅共享 UI 使用，不进 canvas 静态入口 |
+| `radix-ui`                            | 1.9.1 | `select.tsx` (`Select`)、`avatar.tsx` (`Avatar`，由 `app/layout/top-nav-account.tsx` 消费) | shadcn/legacy 同源原语，保留无障碍 focus/dismiss 行为                            | 单包聚合仍可 tree-shake；仅共享 UI 使用，不进 canvas 静态入口 |
 
 `motion` 保持 15.0.2；`tw-animate-css` 只提供 CSS 动效，不并存 framer-motion。自托管字体与 tw-animate 包均为本地 @import，不触碰 `first-screen-policy` 的远程字体 / 远程 CSS 禁令。未调整 `guard.mjs`、`bundle-guard.mjs` 或任何 G1–G10、G16–G33、G37 规则；新增架构代码全部通过原有守卫。体积基线见 `size-baseline.json`（本工作树原有文档提到该文件但基线工具不在本分支；本轮按真实 `vite build` gzip 结果建档并登记）。
 
@@ -88,3 +87,35 @@
 | `index.[hash].css` | 7,280 → 7,506（+226）                        | 浮动面板与 dock 实际引用到的 `surface-float` / `z-*` 工具类落盘                                                                                                                                                                                     |
 
 扩容的正当性：本批把"画布真正可用"所需的交互面一次性补齐（此前只有空视口 + 单一文本节点），增量是组件与几何算法，不是依赖；后续压缩手段是把小地图/面板按需加载，而不是砍交互。
+
+## 2026-12-20 · V2 首页依赖清债（独立批次，无新增依赖）
+
+依据：`docs/design/gen2/home-v2-adjudication-2026-12-20.md` §8。先扫描生产引用，再只删除生产引用为零的项目；`radix-ui`、独立 Radix 包、`motion`、`lucide-react`、Geist / Noto Sans SC / Noto Serif SC / JetBrains Mono 本地字体、`tw-animate-css` 全部保留，未引入 AntD / React Aria / DiceBear / 第二套主题或动画库。
+
+### 删除项与生产引用证据
+
+| 项目 | 删除前生产引用 | 处理 |
+| --- | --- | --- |
+| `@fontsource-variable/inter` | `styles.css` 的 `@import` 与 UI / mono 字体回退；`index.html` 启动字体栈 | 从 `package.json`、`bun.lock`、`styles.css`、`index.html` 一并删除；字体资产 215 → 208 files / 10,899,344 → 10,680,504 bytes |
+| `shared/ui/prompt-suggestion.tsx` | 0（仅 `legacy-visual.test.tsx` 使用） | 删除组件与测试中对应断言 |
+| `shared/ui/thinking-loader-clean.tsx` | 0（仅 `legacy-visual.test.tsx` 使用） | 删除组件、该测试夹具与 `legacy-visual.css` 的 `.ui-tlc*` / `@keyframes ui-tlc-*` |
+| `shared/ui/credit-star.tsx` | 0（仅 `legacy-visual.test.tsx` 使用） | 删除组件与测试中对应断言 |
+| `shared/ui/comet-card.tsx` | 0（仅 `aceternity-primitives.test.tsx` 使用） | 删除组件、测试中对应断言、`.bc-comet-*` 与 `.aceternity-comet-card` 选择器项 |
+| `shared/ui/floating-dock.tsx` | 0（仅 `aceternity-primitives.test.tsx` 使用） | 删除组件与测试中对应断言 |
+
+### 样式与验证
+
+- `src/styles/legacy-visual.css` 归入 `@layer components`，不改 token 语义。
+- `package.json` / `bun.lock` 精确移除 `@fontsource-variable/inter`；无新增依赖。
+- `web/size-baseline.json` 更新为 2026-12-20 实测：JS+CSS gzip `697,157 B`（JS `592,285 B` / CSS `104,872 B`），字体 `208 files / 10,680,504 B`。旧台账 `616,661 B` 是 `feat/uiux-legacy-1to1-dsh` 在多次 main 合并前的旧分支值，不能当作同基线 delta；本次字体资产净减少 `218,840 B` / 7 个文件。
+- 本批 `bun run typecheck`、`bun run guard`（911 files pass）、`bun run build`、`bun run size`（B1/B2/B3 通过）均有通过记录；测试切口为 `legacy-visual.test.tsx` 与 `aceternity-primitives.test.tsx`（清理后 3 pass / 0 fail）。
+- 随后独立验证首页 V2 / 顶栏 / 后台顶栏改动（不含在本清债批次内）：最终 `web/size-baseline.json` 为 JS+CSS gzip `698,347 B`（JS `593,280 B` / CSS `105,067 B`），相对清理批次 `+1,190 B` gzip；字体保持 `208 files / 10,680,504 B`；最终 `bun run guard` 918 files 通过。
+
+## 2026-12-20 · P2-0 收口门禁（无新增依赖）
+
+依据：Codex 确认 `m-4dce732a8c3d` 与 P2-0 任务书；基线 `2681dd23a`（`feat/p1-home-v2`），工作分支 `feat/p2-0-p1-gate`。
+
+- **移除退役残留**：后端 `policysettings` 删除 `ShortplayEnabled` / `KeyLibTV` / `LibTVSetting` / `DefaultLibTV` / `ValidateLibTV` 及对应种子默认与测试断言；前端删除 `shortplayEnabled` 契约/默认投影、`/plugins/eagle` 路由与 `EagleSourcePage`、`libtv` 管理配置和 i18n 文案，并重新生成 `src/i18n/generated/registry.ts`（2667 keys × 2 locales）。未新增或移除第三方依赖，`package.json` / `bun.lock` 未变。
+- **删除零生产引用共享原语**：`shared/ui/{hover-border-gradient,badge,card}.tsx`、`features/creation/ui/landing/{agent-entry,template-gallery}.tsx`、`features/creation/hooks/use-template-gallery.ts` 均先经生产引用扫描为 0 后删除（测试断言同步收敛）；`shared/ui/avatar.tsx` 保留并由 `app/layout/top-nav-account.tsx` 的账户菜单真实消费（`Avatar` + `AvatarFallback`）。`radix-ui` 当前生产消费方为 `shared/ui/select.tsx` 与 `shared/ui/avatar.tsx`；`class-variance-authority` 仅 `shared/ui/texture-button.tsx`；`motion` 消费方不含已删除的 `hover-border-gradient`。
+- **构建基线（2026-12-20 实测）**：`bun run build` 后 `dist/assets/*.{js,css}` 按 gzip level 9 统计，JS+CSS 合计 `699,246 B`（JS `594,377 B` / CSS `104,869 B`），字体 `208 files / 10,680,504 B`。相对上一版首页 V2 基线 `698,347 B` 为 `+899 B`（JS `+1,097 B` / CSS `-198 B`），主要来自游客认证绑定、切号重置与顶栏 Avatar 消费；没有新增依赖，也没有放宽体积或守卫门禁。`web/size-baseline.json` 已同步为按真实构建结果记录的当前值。
+- **测试台账**：`bun run i18n:check`、`bun run typecheck`、`bun run guard`（913 files pass）、`bun run build`、`bun run size`（B1/B2/B3 通过）均通过；Go `go test ./capability/policysettings/... ./modules/canvas/... ./assembly/...` 全过。Web 新增窄测覆盖游客不发 `GET /api/canvases`、已登录真实 `accountScope`、切换账号重置重拉、401/403 分类。全量 `bun run test` 的隔离失败与修复合账见交付报告（本地 Bun 1.3.9 不识别 `--isolate`，跨文件 happy-dom/mock.module 泄漏会在全量并发下互相污染；各真实缺陷已按单文件隔离复核）。

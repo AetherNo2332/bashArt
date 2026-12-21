@@ -430,8 +430,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 15 {
-		t.Fatalf("inserted = %d, want 15", inserted)
+	if inserted != 14 {
+		t.Fatalf("inserted = %d, want 14", inserted)
 	}
 	want := map[string]string{
 		api.KeyAutoRefundEnabled:       `false`,
@@ -446,8 +446,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		api.KeyAgreementContent:        `""`,
 		api.KeyLinuxDOEnabled:          `false`,
 	}
-	if got := f.countRows(t); got != 15 {
-		t.Fatalf("rows = %d, want 15", got)
+	if got := f.countRows(t); got != 14 {
+		t.Fatalf("rows = %d, want 14", got)
 	}
 	for key, value := range want {
 		got, ok, err := f.s.Get(ctx, key)
@@ -460,7 +460,7 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	}
 	for _, key := range []string{
 		api.KeyFeatureAvailability, api.KeyDrawingEngine,
-		api.KeyResponseInterception, api.KeyLibTV,
+		api.KeyResponseInterception,
 	} {
 		got, ok, err := f.s.Get(ctx, key)
 		if err != nil || !ok {

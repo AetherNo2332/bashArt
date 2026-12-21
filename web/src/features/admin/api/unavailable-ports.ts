@@ -5,7 +5,10 @@ import type {
   AdminWriteResult,
 } from '../model/ports'
 import type {
+  AdminFailure,
   AdminListPage,
+  AdminPaymentOrderResult,
+  AdminPaymentReconcileResult,
   AdminRow,
   AdminStorageProbe,
   AdminStorageResourceStats,
@@ -32,6 +35,31 @@ const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', me
 
 /** 未接入动作结果：明确分类为 unavailable，不造假成功回执。 */
 const UNAVAILABLE_ACTION: AdminActionResult = { ok: false, kind: 'unavailable', message: '' }
+
+/** 导出类端口的未接通失败：以分类化对象抛出，不返回 null 假 Blob。 */
+const UNAVAILABLE_FAILURE: AdminFailure = {
+  kind: 'unavailable',
+  message: '',
+  status: 0,
+  code: '',
+}
+
+/** payment 写轴未接通回执：明确 unavailable，不伪造对账 / 订单结果。 */
+const UNAVAILABLE_RECONCILE: AdminPaymentReconcileResult = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+  status: 0,
+  code: '',
+}
+
+const UNAVAILABLE_ORDER: AdminPaymentOrderResult = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+  status: 0,
+  code: '',
+}
 
 const EMPTY_BULK_DISABLE = { disabled: [], skipped: [] }
 
@@ -69,6 +97,9 @@ export function createUnavailableAdminPorts(): AdminPorts {
   const emptyPage = async () => EMPTY_PAGE
   const nullRow = async () => null
   const nullBlob = async () => null
+  const unavailableBlob = async (): Promise<Blob> => {
+    throw UNAVAILABLE_FAILURE
+  }
 
   instance = {
     listUsers: emptyPage,
@@ -108,10 +139,13 @@ listAffiliateCommissions: emptyPage,
     listPaymentReconciliationItems: emptyPage,
     listRedeemCodes: emptyPage,
     listBillingOrders: emptyPage,
-    exportPaymentReconciliationCsv: nullBlob,
-    exportPaymentOrdersCsv: nullBlob,
-    exportPaymentRunsCsv: nullBlob,
-    exportPaymentItemsCsv: nullBlob,
+    exportPaymentReconciliationCsv: unavailableBlob,
+    exportPaymentOrdersCsv: unavailableBlob,
+    exportPaymentRunsCsv: unavailableBlob,
+    exportPaymentItemsCsv: unavailableBlob,
+    runPaymentReconciliation: async () => UNAVAILABLE_RECONCILE,
+    queryPaymentOrder: async () => UNAVAILABLE_ORDER,
+    closePaymentOrder: async () => UNAVAILABLE_ORDER,
     disableRedemptionBatch: async () => UNAVAILABLE_WRITE,
     disableRedemptionCode: async () => UNAVAILABLE_WRITE,
     createRedeemBatch: async () => UNAVAILABLE_BATCH_CREATE,

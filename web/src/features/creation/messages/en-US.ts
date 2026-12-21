@@ -4,7 +4,7 @@
  */
 const messages = {
   'creation.home.greeting': 'What do you want to create today?',
-  'creation.home.subtitle': 'Images, video, text and Agent creation — start from a single prompt.',
+  'creation.home.subtitle': 'Images, video and text creation — start from a single prompt.',
   'creation.home.inputPlaceholder': 'Describe the scene, story or copy you want to generate…',
 
   'creation.mode.image': 'Image',
@@ -22,6 +22,25 @@ const messages = {
   'creation.suggestion.2': 'Write a short video script for a product launch',
   'creation.suggestion.3': 'Expand the reference sketch into a full concept scene',
   'creation.suggestion.4': 'Draft an intro copy for new users',
+  'creation.suggestion.5': 'Rewrite this product intro as three selling points',
+  'creation.suggestion.6': 'Create shot prompts for a city night scene',
+  'creation.suggestion.7': 'Design a full-body concept sheet for this character',
+  'creation.suggestion.8': 'Turn a spoken script into a short-film outline',
+
+  'creation.recentCanvases.title': 'Recently visited canvases',
+  'creation.recentCanvases.browseAll': 'View all',
+  'creation.recentCanvases.loading': 'Loading recent canvases',
+  'creation.recentCanvases.unavailable': 'Recent canvases will appear here',
+  'creation.recentCanvases.unavailableHint': 'Sign in to load your recently visited canvases automatically. When you are signed out or the feature is not ready, the rest of the home page stays available.',
+  'creation.recentCanvases.errorTitle': 'Could not load recent canvases',
+  'creation.recentCanvases.errorHint': 'The rest of the home page is still available; try loading recent canvases again.',
+  'creation.recentCanvases.retry': 'Retry',
+  'creation.recentCanvases.empty': 'No recent canvases yet',
+  'creation.recentCanvases.emptyHint': 'Open the canvas workspace to create your first canvas; recent projects will appear here.',
+  'creation.recentCanvases.emptyAction': 'Open canvas workspace',
+  'creation.recentCanvases.nodesAria': 'Node count',
+  'creation.recentCanvases.updatedAt': 'Updated {time}',
+  'creation.recentCanvases.open': 'Open canvas: {title}',
 
   'creation.gallery.title': 'Template gallery',
   'creation.gallery.searchPlaceholder': 'Search templates, tags or authors…',

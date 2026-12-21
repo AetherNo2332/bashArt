@@ -1,46 +1,26 @@
-import { CircleUserRound, LogOut, Settings, ShieldCheck } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { CircleUserRound, Gift, LogOut, Settings, ShieldCheck, Wallet } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
-import type { IdentityProfile } from '@/capabilities/identity'
 import { useT } from '@/i18n/react'
+import { Avatar, AvatarFallback } from '@/shared/ui/avatar'
 import { Dropdown, DropdownItem, DropdownLabel, DropdownSeparator } from '@/shared/ui/dropdown'
-
-type AccountState = { status: 'loading' } | { status: 'guest' } | { status: 'user'; profile: IdentityProfile }
+import { useIdentitySession, useRefreshIdentitySession } from '../providers/identity-session'
 
 /**
- * Top-nav account entry backed by the real identity port. A missing session
- * stays a guest link; there is no fabricated user, wallet or notification data.
+ * Top-nav account entry backed by the single identity session source
+ * (`IdentitySessionProvider`). A missing session stays a guest link; there is
+ * no fabricated user, wallet balance or notification data.
  */
 export function TopNavAccount() {
   const t = useT()
   const navigate = useNavigate()
-  const [account, setAccount] = useState<AccountState>({ status: 'loading' })
+  const { profile, isLoading } = useIdentitySession()
+  const refreshIdentitySession = useRefreshIdentitySession()
 
-  useEffect(() => {
-    const controller = new AbortController()
-    let alive = true
-    void import('../adapters/identity-runtime')
-      .then(({ appIdentityAdapter }) => appIdentityAdapter.getProfile(controller.signal))
-      .then((profile) => {
-        if (!alive) return
-        const valid =
-          profile !== null && typeof profile === 'object' && typeof (profile as IdentityProfile).username === 'string'
-        setAccount(valid ? { status: 'user', profile } : { status: 'guest' })
-      })
-      .catch(() => {
-        if (alive) setAccount({ status: 'guest' })
-      })
-    return () => {
-      alive = false
-      controller.abort()
-    }
-  }, [])
-
-  if (account.status === 'loading') {
+  if (isLoading) {
     return <span className="studio-navigation-account-loading" aria-hidden="true" />
   }
 
-  if (account.status === 'guest') {
+  if (profile === null) {
     return (
       <Link
         to="/login"
@@ -53,7 +33,6 @@ export function TopNavAccount() {
     )
   }
 
-  const { profile } = account
   const displayName =
     (typeof profile.display_name === 'string' ? profile.display_name.trim() : '') ||
     (typeof profile.username === 'string' ? profile.username : '') ||
@@ -63,10 +42,8 @@ export function TopNavAccount() {
   const logout = () => {
     void import('../adapters/identity-runtime')
       .then(({ appIdentityAdapter }) => appIdentityAdapter.logout())
-      .then(() => {
-        setAccount({ status: 'guest' })
-        navigate('/login')
-      })
+      .then(() => refreshIdentitySession())
+      .then(() => navigate('/login'))
       .catch(() => undefined)
   }
 
@@ -80,9 +57,11 @@ export function TopNavAccount() {
           aria-label={t('app.account.label')}
           title={displayName}
         >
-          <span className="studio-avatar-initial" aria-hidden="true">
-            {initial}
-          </span>
+          <Avatar className="border-0 bg-transparent" aria-hidden="true">
+            <AvatarFallback className="bg-transparent font-semibold text-current">
+              {initial}
+            </AvatarFallback>
+          </Avatar>
         </button>
       }
     >
@@ -96,6 +75,14 @@ export function TopNavAccount() {
       <DropdownItem onSelect={() => navigate('/settings')}>
         <Settings aria-hidden className="size-4" />
         {t('app.nav.settings')}
+      </DropdownItem>
+      <DropdownItem onSelect={() => navigate('/settings')}>
+        <Wallet aria-hidden className="size-4" />
+        {t('app.account.wallet')}
+      </DropdownItem>
+      <DropdownItem onSelect={() => navigate('/referral')}>
+        <Gift aria-hidden className="size-4" />
+        {t('app.account.referral')}
       </DropdownItem>
       {profile.role === 'admin' ? (
         <DropdownItem onSelect={() => navigate('/admin')}>

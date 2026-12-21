@@ -5,23 +5,38 @@ import type {
   AgentDeleteResultDTO,
   AgentError,
   AgentEventDTO,
+  AgentListSessionsQuery,
+  AgentPublicModelDTO,
   AgentQueueDTO,
   AgentQueuedMessageDTO,
   AgentRunDTO,
+  AgentRunPageDTO,
   AgentSendResultDTO,
   AgentSessionDTO,
+  AgentSessionHistoryQuery,
+  AgentSessionPageDTO,
 } from './contracts'
-import type { AgentManagementPort } from './ports'
+import type { AgentManagementPort, AgentPublicModelsPort } from './ports'
 
 export interface AgentAdapterDeps {
   baseUrl?: string
   fetchImpl: FetchLike
 }
 
-export interface AgentAdapter extends AgentManagementPort {}
+export interface AgentAdapter extends AgentManagementPort, AgentPublicModelsPort {}
 
 function joinUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/$/, '')}${path}`
+}
+
+function withQuery(path: string, query: object): string {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === '') continue
+    params.set(key, String(value))
+  }
+  const encoded = params.toString()
+  return encoded === '' ? path : `${path}?${encoded}`
 }
 
 function classify(code: string, status: number, message: string): AgentError {
@@ -93,8 +108,49 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
     )
 
   return {
+    listSessions: (query: AgentListSessionsQuery = {}, signal) =>
+      send<AgentSessionPageDTO>('GET', withQuery('/agent/sessions', query), undefined, signal),
+    getSession: (sessionId, signal) =>
+      send<AgentSessionDTO>(
+        'GET',
+        `/agent/sessions/${encodeURIComponent(sessionId)}`,
+        undefined,
+        signal,
+      ),
+    sessionHistory: (sessionId, query: AgentSessionHistoryQuery = {}, signal) =>
+      send<AgentRunPageDTO>(
+        'GET',
+        withQuery(`/agent/sessions/${encodeURIComponent(sessionId)}/history`, query),
+        undefined,
+        signal,
+      ),
+    renameSession: (sessionId, title, signal) =>
+      send<AgentSessionDTO>(
+        'PATCH',
+        `/agent/sessions/${encodeURIComponent(sessionId)}`,
+        { title },
+        signal,
+      ),
     sendMessage: (req, signal) =>
-      send<AgentSendResultDTO>('POST', '/agent/conversations/messages', req, signal),
+      send<AgentSendResultDTO>(
+        'POST',
+        '/agent/conversations/messages',
+        req,
+        signal,
+        // 公开发送以上送正文 `idempotency_key` 为准；同时透传标准头，网关会原样转发。
+        req.idempotency_key ? { 'Idempotency-Key': req.idempotency_key } : undefined,
+      ),
+    async listModels(signal) {
+      // baseUrl 默认 `/api`，因此 `/models` 即公开目录 `GET /api/models`；不走 admin 面。
+      const models = await send<AgentPublicModelDTO[]>(
+        'GET',
+        '/models',
+        undefined,
+        signal,
+        { Accept: 'application/json' },
+      )
+      return Array.isArray(models) ? models : []
+    },
     getQueue: (sessionId, signal) =>
       send<AgentQueueDTO>(
         'GET',
@@ -180,16 +236,23 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
         idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       ),
     async *streamRunEvents(runId, afterSeq, signal) {
+      if (signal.aborted) return
       const query = afterSeq !== null ? `?after=${encodeURIComponent(String(afterSeq))}` : ''
-      const response = await fetchImpl(
-        joinUrl(baseUrl, `/agent/runs/${encodeURIComponent(runId)}/events${query}`),
-        {
-          method: 'GET',
-          credentials: 'include',
-          headers: { Accept: 'text/event-stream' },
-          signal,
-        },
-      )
+      let response: Response
+      try {
+        response = await fetchImpl(
+          joinUrl(baseUrl, `/agent/runs/${encodeURIComponent(runId)}/events${query}`),
+          {
+            method: 'GET',
+            credentials: 'include',
+            headers: { Accept: 'text/event-stream' },
+            signal,
+          },
+        )
+      } catch (err) {
+        if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return
+        throw normalize(err)
+      }
       if (!response.ok) {
         let code = ''
         let message = `HTTP ${response.status}`
@@ -199,6 +262,14 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
           if (typeof parsed.error === 'string') {
             code = parsed.error
             message = parsed.error
+          } else if (
+            parsed.error !== null &&
+            typeof parsed.error === 'object' &&
+            typeof (parsed.error as { code?: unknown }).code === 'string'
+          ) {
+            code = (parsed.error as { code: string }).code
+            const inner = (parsed.error as { message?: unknown }).message
+            if (typeof inner === 'string' && inner !== '') message = inner
           }
         } catch {
           // keep fallback
@@ -214,7 +285,10 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
         while (!signal.aborted) {
           const { done, value } = await reader.read()
           if (done) break
-          buffer += value.replace(/\r\n/g, '\n')
+          buffer += value
+          // Normalise CRLF only after both bytes are present so a chunk split
+          // between "\r" and "\n" is not mistaken for an extra event boundary.
+          buffer = buffer.replace(/\r\n/g, '\n')
           let boundary = buffer.indexOf('\n\n')
           while (boundary >= 0) {
             const raw = buffer.slice(0, boundary)
@@ -224,7 +298,23 @@ export function createAgentAdapter(deps: AgentAdapterDeps): AgentAdapter {
             boundary = buffer.indexOf('\n\n')
           }
         }
+        // A stream may close without a trailing blank line; still deliver the
+        // last complete data frame when the caller has not aborted.
+        if (!signal.aborted && buffer.trim() !== '') {
+          const event = parseSseData(buffer)
+          if (event) yield event
+        }
+      } catch (err) {
+        // Cancelling a fetch body surfaces AbortError; end the iterator rather
+        // than leaking a DOMException past the capability port.
+        if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return
+        throw normalize(err)
       } finally {
+        try {
+          await reader.cancel()
+        } catch {
+          // The stream may already be closed; releaseLock below is the only requirement.
+        }
         reader.releaseLock()
       }
     },

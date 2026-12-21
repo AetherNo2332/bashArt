@@ -6,6 +6,12 @@ const messages = {
   // ── Shell ───────────────────────────────────────────────────────────────
   'admin.shell.label': 'Admin navigation',
   'admin.shell.searchPlaceholder': 'Search configuration',
+  'admin.shell.area': 'Admin',
+  'admin.shell.categories': 'Categories',
+  'admin.shell.changelog': 'Changelog',
+  'admin.shell.changelogEmpty': 'No changelog entries yet; they will appear here when the changelog capability is connected.',
+  'admin.shell.searchEmpty': 'No matching settings',
+  'admin.shell.backToWorkspace': 'Back to workspace',
 
   // ── Groups ──────────────────────────────────────────────────────────────
   'admin.group.users': 'Users & access',
@@ -97,7 +103,7 @@ const messages = {
 
   // ── Not found ───────────────────────────────────────────────────────────
   'admin.notFound.title': 'Configuration not found',
-  'admin.notFound.body': 'This address is not in the admin registry. Enter from the sidebar navigation.',
+  'admin.notFound.body': 'This address is not in the admin registry. Enter from the categories menu in the top bar.',
 
   // ── Actions ─────────────────────────────────────────────────────────────
   'admin.action.exportReconciliation': 'Export reconciliation CSV',
@@ -105,6 +111,9 @@ const messages = {
   'admin.action.exportOrders': 'Export orders CSV',
   'admin.action.exportRuns': 'Export reconciliation runs CSV',
   'admin.action.exportItems': 'Export reconciliation items CSV',
+  'admin.action.runReconciliation': 'Run reconciliation',
+  'admin.action.queryOrder': 'Query order',
+  'admin.action.closeOrder': 'Close order',
   'admin.action.adjustCredit': 'Adjust credits',
   'admin.action.import': 'Import',
   'admin.action.export': 'Export',
@@ -301,6 +310,31 @@ const messages = {
   'admin.exportReconciliation.notice.unavailable': 'Reconciliation export is unavailable; check the backend integration status.',
   'admin.exportReconciliation.notice.failed': 'Reconciliation export failed, please try again later.',
 
+  // ── Manual reconciliation dialog ────────────────────────────────────────
+  'admin.reconcile.title': 'Manual reconciliation',
+  'admin.reconcile.description': 'Choose the business day (YYYY-MM-DD) to query provider settlements and create or replace the reconciliation run. This writes a reconciliation record; it does not download a file.',
+  'admin.reconcile.dayLabel': 'Business day',
+  'admin.reconcile.dayPlaceholder': 'YYYY-MM-DD',
+  'admin.reconcile.confirm': 'Run reconciliation',
+  'admin.reconcile.submitting': 'Running reconciliation…',
+  'admin.reconcile.error.empty': 'Choose a business day',
+  'admin.reconcile.error.invalid': 'Date must be a valid YYYY-MM-DD',
+  'admin.reconcile.notice.done': 'Manual reconciliation finished ({day}): {checked} checked, {mismatched} mismatched, {items} items.',
+  'admin.reconcile.notice.failed': 'Manual reconciliation failed, please try again later.',
+
+  // ── Order query / close confirmation dialog ─────────────────────────────
+  'admin.payment.orderLabel': 'Order ID',
+  'admin.payment.query.confirmTitle': 'Query order status',
+  'admin.payment.query.confirmBody': 'The payment provider will be queried for this order. If paid evidence is returned, the order is credited under the normal rules.',
+  'admin.payment.query.confirm': 'Query order',
+  'admin.payment.close.confirmTitle': 'Close unpaid order',
+  'admin.payment.close.confirmBody': 'The provider is queried first: the order is closed locally and reserved stock released only after the provider confirms it is unpaid or closed. The close is refused when the provider is unavailable. This cannot be undone.',
+  'admin.payment.close.confirm': 'Close order',
+  'admin.payment.submitting': 'Processing…',
+  'admin.payment.notice.queryDone': 'Order queried: {order} is now {status}; paid {paid}.',
+  'admin.payment.notice.closeDone': 'Close request processed: {order} is now {status}.',
+  'admin.payment.notice.failed': 'Order action failed, please try again later.',
+
   // ── Config: H Analytics ─────────────────────────────────────────────────
   'admin.config.overview.title': 'Overview',
   'admin.config.overview.description': 'Request quality, task queue and cost trends',
@@ -384,8 +418,6 @@ const messages = {
   'admin.config.ark-private-assets.description': 'ARK private groups, sessions, review and grant',
   'admin.config.response-interception.title': 'Response interception',
   'admin.config.response-interception.description': 'Response interception rules',
-  'admin.config.third-party.title': 'Third-party',
-  'admin.config.third-party.description': 'LibTV import switch and connection state',
   'admin.config.system-update.title': 'System update',
   'admin.config.system-update.description': 'Check, apply update and roll back',
   'admin.config.system-performance.title': 'System performance',
@@ -470,7 +502,6 @@ const messages = {
   'admin.field.runtimePolicy': 'Runtime policy',
   'admin.field.welcomeEnabled': 'Welcome page',
   'admin.field.shortDramaEnabled': 'Short drama',
-  'admin.field.shortplayEnabled': 'Shortplay',
   'admin.field.taskCenterEnabled': 'Task center',
   'admin.field.creditsEnabled': 'Credits',
   'admin.field.customChannelsEnabled': 'Custom channels',
@@ -483,7 +514,6 @@ const messages = {
   'admin.field.videoWorkbenchEnabled': 'Video workbench',
   'admin.field.ecommerceEnabled': 'Ecommerce',
   'admin.field.ecommerceVideoEnabled': 'Ecommerce video',
-  'admin.field.libtvEnabled': 'LibTV import',
   'admin.field.slotCount': 'Schedule slots',
   'admin.field.residentEnabled': 'Residency',
   'admin.field.canvasLimit': 'Canvas limit',
@@ -583,8 +613,6 @@ const messages = {
   'admin.field.session.placeholder': 'Session identifier',
   'admin.field.rules.placeholder': '[{"contains":"match text","replace":"replacement"}]',
   'admin.field.runtimePolicy.placeholder': '{"resource":{},"storage":{},"task":{},"request":{}}',
-  'admin.field.libtvEndpoint.placeholder': 'Third-party endpoint',
-  'admin.field.libtvKey.placeholder': 'Third-party access key',
 
   // ── Mail: encryption options / test email dialog / notices ────────────────
   'admin.mail.encryption.none': 'None',

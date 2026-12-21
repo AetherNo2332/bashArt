@@ -29,7 +29,6 @@ const EXACT: Readonly<Record<string, FeatureKey>> = {
   '/welcome': 'creation',
   '/canvas': 'canvas',
   '/assets': 'assets',
-  '/plugins/eagle': 'assets',
   '/tasks': 'tasks',
   '/toolbox/image': 'workbench',
   '/toolbox/video': 'workbench',
@@ -48,7 +47,6 @@ const EXACT: Readonly<Record<string, FeatureKey>> = {
 
 const PREFIX: ReadonlyArray<readonly [string, FeatureKey]> = [
   ['/canvas/', 'canvas'],
-  ['/plugins/eagle/', 'assets'],
   ['/skills/', 'skills'],
   ['/settings/', 'account'],
   ['/projects/', 'drama'],

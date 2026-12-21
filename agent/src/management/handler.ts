@@ -16,6 +16,10 @@
  *   POST   /agent/sessions/{sid}/messages/{mid}/withdraw
  *   POST   /agent/sessions/{sid}/archive
  *   DELETE /agent/sessions/{sid}
+ *   GET    /agent/sessions                         (Sessions.List, scope-filtered keyset page)
+ *   GET    /agent/sessions/{sid}                   (Sessions.Get)
+ *   GET    /agent/sessions/{sid}/history           (Sessions.History, keyset page of runs)
+ *   PATCH  /agent/sessions/{sid}                   (Sessions.Rename, body {"title":"..."})
  *   GET    /agent/sessions/{sid}/runs
  *   GET    /agent/runs/{rid}
  *   POST   /agent/runs/{rid}/cancel
@@ -23,11 +27,10 @@
  *   POST   /agent/approvals/{aid}/decide
  *   GET    /internal/agent/approvals/{aid}         (gateway-only introspection)
  *
- * `Sessions.List`, `Sessions.Get`, `Sessions.History` and `Sessions.Rename` are
- * declared-only in B01 §2 and are NOT mounted here. Public `/agent/*` errors
- * keep the legacy `{"error":"<reason>"}` shape; the gateway-only internal
- * introspection route uses the B02 platform error envelope. Approval
- * credentials and delegation tokens are never serialized into a response.
+ * Public `/agent/*` errors keep the legacy `{"error":"<reason>"}` shape; the
+ * gateway-only internal introspection route uses the B02 platform error
+ * envelope. Approval credentials and delegation tokens are never serialized
+ * into a response.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { AgentAuthError, authenticateGatewayRequest, type GatewayAuth } from '../auth/tokens.js';
@@ -80,6 +83,10 @@ export type RouteMatch =
   | { kind: 'updateQueue'; sessionId: string }
   | { kind: 'editMessage'; sessionId: string; messageId: string }
   | { kind: 'withdrawMessage'; sessionId: string; messageId: string }
+  | { kind: 'listSessions' }
+  | { kind: 'getSession'; sessionId: string }
+  | { kind: 'sessionHistory'; sessionId: string }
+  | { kind: 'renameSession'; sessionId: string }
   | { kind: 'archiveSession'; sessionId: string }
   | { kind: 'deleteSession'; sessionId: string }
   | { kind: 'methodNotAllowed' }
@@ -102,6 +109,16 @@ function matchSessionRoutes(method: string, rest: string): RouteMatch {
   const sessionId = parts[0] ?? '';
   if (sessionId.trim() === '') return { kind: 'notFound' };
 
+  if (parts.length === 1) {
+    if (method === 'GET') return { kind: 'getSession', sessionId };
+    if (method === 'PATCH') return { kind: 'renameSession', sessionId };
+    if (method === 'DELETE') return { kind: 'deleteSession', sessionId };
+    return { kind: 'methodNotAllowed' };
+  }
+  if (parts.length === 2 && parts[1] === 'history') {
+    if (method === 'GET') return { kind: 'sessionHistory', sessionId };
+    return { kind: 'methodNotAllowed' };
+  }
   if (parts.length === 2 && parts[1] === 'queue') {
     if (method === 'GET') return { kind: 'getQueue', sessionId };
     if (method === 'POST' || method === 'PATCH') return { kind: 'updateQueue', sessionId };
@@ -109,9 +126,6 @@ function matchSessionRoutes(method: string, rest: string): RouteMatch {
   }
   if (parts.length === 2 && parts[1] === 'archive' && method === 'POST') {
     return { kind: 'archiveSession', sessionId };
-  }
-  if (parts.length === 1 && method === 'DELETE') {
-    return { kind: 'deleteSession', sessionId };
   }
   const messageId = parts[2] ?? '';
   if (parts.length === 3 && parts[1] === 'messages' && messageId.trim() !== '') {
@@ -132,6 +146,7 @@ function matchSessionRoutes(method: string, rest: string): RouteMatch {
  */
 export function matchPublicRoute(method: string, path: string): RouteMatch {
   if (method === 'POST' && path === '/agent/conversations/messages') return { kind: 'send' };
+  if (method === 'GET' && path === '/agent/sessions') return { kind: 'listSessions' };
 
   const approvalPrefix = '/agent/approvals/';
   if (method === 'POST' && path.startsWith(approvalPrefix) && path.endsWith('/decide')) {
@@ -427,6 +442,135 @@ async function handleWithdrawMessage(
   }
 }
 
+interface ListQuery {
+  scopeType?: string;
+  scopeId?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+/** Parse the shared page query (`cursor` + positive decimal `limit`). */
+function readListQuery(searchParams: URLSearchParams): ListQuery | 'invalid_limit' {
+  const rawLimit = searchParams.get('limit');
+  let limit: number | undefined;
+  if (rawLimit !== null && rawLimit !== '') {
+    if (!/^\d+$/.test(rawLimit)) return 'invalid_limit';
+    const parsed = Number(rawLimit);
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) return 'invalid_limit';
+    limit = parsed;
+  }
+  const scopeType = searchParams.get('scope_type');
+  const scopeId = searchParams.get('scope_id');
+  const cursor = searchParams.get('cursor');
+  const query: ListQuery = {};
+  if (scopeType !== null && scopeType !== '') query.scopeType = scopeType;
+  if (scopeId !== null && scopeId !== '') query.scopeId = scopeId;
+  if (cursor !== null && cursor !== '') query.cursor = cursor;
+  if (limit !== undefined) query.limit = limit;
+  return query;
+}
+
+async function handleListSessions(
+  ctx: HandlerContext,
+  res: ServerResponse,
+  auth: GatewayAuth,
+  searchParams: URLSearchParams,
+): Promise<void> {
+  const query = readListQuery(searchParams);
+  if (query === 'invalid_limit') {
+    writePublicError(res, 400, 'invalid_limit');
+    return;
+  }
+  try {
+    writeJson(res, 200, await ctx.service.listSessions(auth.userId, query));
+  } catch (error) {
+    if (error instanceof AgentStoreError && error.code === 'invalid') {
+      writePublicError(res, 400, 'invalid_cursor');
+      return;
+    }
+    writePublicError(res, httpStatusForError(error), 'session_list_failed');
+  }
+}
+
+async function handleGetSession(
+  ctx: HandlerContext,
+  res: ServerResponse,
+  auth: GatewayAuth,
+  sessionId: string,
+): Promise<void> {
+  try {
+    writeJson(res, 200, await ctx.service.getSession(auth.userId, sessionId));
+  } catch (error) {
+    writePublicError(res, httpStatusForError(error), 'session_not_found');
+  }
+}
+
+async function handleSessionHistory(
+  ctx: HandlerContext,
+  res: ServerResponse,
+  auth: GatewayAuth,
+  sessionId: string,
+  searchParams: URLSearchParams,
+): Promise<void> {
+  const query = readListQuery(searchParams);
+  if (query === 'invalid_limit') {
+    writePublicError(res, 400, 'invalid_limit');
+    return;
+  }
+  try {
+    writeJson(
+      res,
+      200,
+      await ctx.service.sessionHistory(auth.userId, sessionId, {
+        ...(query.cursor !== undefined ? { cursor: query.cursor } : {}),
+        ...(query.limit !== undefined ? { limit: query.limit } : {}),
+      }),
+    );
+  } catch (error) {
+    if (error instanceof AgentStoreError && error.code === 'not_found') {
+      writePublicError(res, httpStatusForError(error), 'session_not_found');
+      return;
+    }
+    if (error instanceof AgentStoreError && error.code === 'invalid') {
+      writePublicError(res, 400, 'invalid_cursor');
+      return;
+    }
+    writePublicError(res, httpStatusForError(error), 'session_history_failed');
+  }
+}
+
+async function handleRenameSession(
+  ctx: HandlerContext,
+  req: IncomingMessage,
+  res: ServerResponse,
+  auth: GatewayAuth,
+  sessionId: string,
+): Promise<void> {
+  const body = await readRequestBody(req, MAX_SMALL_BODY_BYTES);
+  const parsed = parseJsonBody(body, (text) => {
+    const obj = parseFirstJsonObject(text);
+    return { title: readStringField(obj, 'title') };
+  });
+  if (parsed === 'invalid_json') {
+    writePublicError(res, 400, 'invalid_json');
+    return;
+  }
+  const title = parsed.title.trim();
+  if (title === '') {
+    writePublicError(res, 400, 'invalid_title');
+    return;
+  }
+  try {
+    writeJson(res, 200, await ctx.service.renameSession(auth.userId, sessionId, title));
+  } catch (error) {
+    if (error instanceof AgentStoreError && error.code === 'not_found') {
+      writePublicError(res, 404, 'session_not_found');
+      return;
+    }
+    writePublicError(res, httpStatusForError(error), 'session_rename_failed');
+  }
+}
+
 async function handleArchiveSession(
   ctx: HandlerContext,
   res: ServerResponse,
@@ -715,6 +859,18 @@ async function route(
       return;
     case 'listSessionRuns':
       await handleListSessionRuns(ctx, res, auth, matched.sessionId);
+      return;
+    case 'listSessions':
+      await handleListSessions(ctx, res, auth, url.searchParams);
+      return;
+    case 'getSession':
+      await handleGetSession(ctx, res, auth, matched.sessionId);
+      return;
+    case 'sessionHistory':
+      await handleSessionHistory(ctx, res, auth, matched.sessionId, url.searchParams);
+      return;
+    case 'renameSession':
+      await handleRenameSession(ctx, req, res, auth, matched.sessionId);
       return;
     case 'getQueue':
       await handleGetQueue(ctx, res, auth, matched.sessionId);

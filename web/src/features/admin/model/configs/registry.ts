@@ -6,7 +6,9 @@ import type { AdminConfig, ConfigColumn, ConfigField } from '../types'
  * 每条声明：路由模板 / 所属组 / 文案 key / 页面形态 / 后端缺口 / 端口方法 / 字段 / 列 / 动作。
  * 路由解析、侧栏导航、表单与列表渲染器全部从本表派生；老地址重定向不迁（侦察报告 §7）。
  *
- * 缺口标注对齐侦察报告 §6：
+ * 缺口标注对齐侦察报告 §6；只有真实缺后端 / 断链的配置对象才声明 `gap` + `gapLabelKey`，
+ * PageFrame 仅对它们渲染缺口 Notice。已接通读 / 写 / 导出轴的对象不声明 gap，
+ * 避免误导性的“能力包已就位”占位提示常驻在可用页面上：
  *  - capability：现有能力包（identity/audit/billing/policysettings/assets）可接；
  *  - B-03：渠道 / 模型目录（provider/logicalmodel）缺；
  *  - B-04：任务（task）缺，明细恢复不可用；
@@ -103,7 +105,6 @@ const RUNTIME_POLICY_FIELDS: readonly ConfigField[] = [
 const FEATURES_FIELDS: readonly ConfigField[] = [
   { key: 'welcomeEnabled', labelKey: 'admin.field.welcomeEnabled', kind: 'switch' },
   { key: 'shortDramaEnabled', labelKey: 'admin.field.shortDramaEnabled', kind: 'switch' },
-  { key: 'shortplayEnabled', labelKey: 'admin.field.shortplayEnabled', kind: 'switch' },
   { key: 'taskCenterEnabled', labelKey: 'admin.field.taskCenterEnabled', kind: 'switch' },
   { key: 'creditsEnabled', labelKey: 'admin.field.creditsEnabled', kind: 'switch' },
   { key: 'customChannelsEnabled', labelKey: 'admin.field.customChannelsEnabled', kind: 'switch' },
@@ -233,10 +234,6 @@ const INTERCEPTION_FIELDS: readonly ConfigField[] = [
   { key: 'rules', labelKey: 'admin.field.rules', kind: 'json', placeholderKey: 'admin.field.rules.placeholder' },
 ]
 
-const THIRD_PARTY_FIELDS: readonly ConfigField[] = [
-  { key: 'enabled', labelKey: 'admin.field.libtvEnabled', kind: 'switch' },
-]
-
 const SYSTEM_UPDATE_FIELDS: readonly ConfigField[] = [
   { key: 'updateChannel', labelKey: 'admin.field.updateChannel', kind: 'select', options: [] },
   { key: 'autoUpdate', labelKey: 'admin.field.autoUpdate', kind: 'switch' },
@@ -271,8 +268,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.logs.title',
     descriptionKey: 'admin.config.logs.description',
     kind: 'logs',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listAnalyticsLogs',
     columns: [COL_TIME, COL_MODEL, COL_USER, COL_CHANNEL, COL_KIND, COL_STATUS],
   },
@@ -285,8 +280,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.users.title',
     descriptionKey: 'admin.config.users.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listUsers',
     columns: [COL_NAME, COL_ROLE, COL_STATUS, COL_GROUP, COL_TIME],
     actions: [
@@ -302,8 +295,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.user-groups.title',
     descriptionKey: 'admin.config.user-groups.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listUserGroups',
     columns: [COL_NAME, COL_RATE, COL_CURRENCY],
     actions: [
@@ -321,8 +312,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.login-logs.title',
     descriptionKey: 'admin.config.login-logs.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listLoginLogs',
     columns: [COL_USER, COL_STATUS, COL_DEVICE, COL_TIME],
   },
@@ -333,8 +322,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.email-logs.title',
     descriptionKey: 'admin.config.email-logs.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listEmailLogs',
     columns: [COL_RECIPIENT, COL_KIND, COL_STATUS, COL_TIME],
   },
@@ -359,8 +346,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.channels.title',
     descriptionKey: 'admin.config.channels.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listChannels',
     columns: [COL_NAME, COL_PROTOCOL, COL_STATUS, COL_TIME],
     rowActions: [
@@ -383,8 +368,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.models.title',
     descriptionKey: 'admin.config.models.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listModels',
     columns: [COL_NAME, COL_MODEL_SCOPE, COL_STATUS, COL_TIME],
     rowActions: [
@@ -404,10 +387,13 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.payments.title',
     descriptionKey: 'admin.config.payments.description',
     kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    // 订单读轴、三条导出与查单 / 关单写面均已接通 payment 能力包，不再声明缺口。
     port: 'listPayments',
     columns: [COL_ORDER, COL_USER, COL_AMOUNT, COL_STATUS, COL_TIME],
+    rowActions: [
+      { key: 'queryOrder', labelKey: 'admin.action.queryOrder', variant: 'outline', intent: 'queryPaymentOrder' },
+      { key: 'closeOrder', labelKey: 'admin.action.closeOrder', variant: 'danger', intent: 'closePaymentOrder' },
+    ],
     actions: [
       {
         key: 'exportOrders',
@@ -430,11 +416,16 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.payment-reconciliations.title',
     descriptionKey: 'admin.config.payment-reconciliations.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
+    // 批次读轴 / 明细抽屉 / 导出与手动对账写面均已接通，不再声明缺口。
     port: 'listPaymentReconciliations',
     columns: [COL_DAY, COL_CHECKED, COL_MISMATCHED, COL_STATUS, COL_TIME],
     actions: [
+      {
+        key: 'runReconciliation',
+        labelKey: 'admin.action.runReconciliation',
+        variant: 'default',
+        intent: 'runPaymentReconciliation',
+      },
       {
         key: 'exportRuns',
         labelKey: 'admin.action.exportRuns',
@@ -462,8 +453,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.credit-operations.title',
     descriptionKey: 'admin.config.credit-operations.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     // 订单读轴：行内结算 / 退款作用于账单订单；跨用户流水读轴 listCreditOperations 仍保留。
     port: 'listBillingOrders',
     columns: [COL_ORDER, COL_USER, COL_KIND, COL_AMOUNT, COL_STATUS, COL_TIME],
@@ -483,8 +472,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.redemption-codes.title',
     descriptionKey: 'admin.config.redemption-codes.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listRedemptionCodes',
     columns: [COL_CODE, COL_AMOUNT, COL_STATUS, COL_TIME],
     actions: [
@@ -510,8 +497,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.referral.title',
     descriptionKey: 'admin.config.referral.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listAffiliateCommissions',
     columns: [COL_USER, COL_KIND, COL_AMOUNT, COL_TIME],
   },
@@ -665,8 +650,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.appearance.title',
     descriptionKey: 'admin.config.appearance.description',
     kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
     policyKey: 'site_appearance',
     fields: APPEARANCE_FIELDS,
@@ -679,8 +662,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.drawing-engine.title',
     descriptionKey: 'admin.config.drawing-engine.description',
     kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
     policyKey: 'drawing_engine',
     fields: DRAWING_ENGINE_FIELDS,
@@ -693,6 +674,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.runtime-policy.title',
     descriptionKey: 'admin.config.runtime-policy.description',
     kind: 'form',
+    // 真实缺口：后端 runtime_policy 不 seed 默认行且当前面板无法写入初始值，保留缺口提示。
     gap: 'capability',
     gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
@@ -707,8 +689,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.features.title',
     descriptionKey: 'admin.config.features.description',
     kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
     policyKey: 'feature_availability',
     fields: FEATURES_FIELDS,
@@ -721,6 +701,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.agent.title',
     descriptionKey: 'admin.config.agent.description',
     kind: 'form',
+    // 真实缺口：agent 设置尚无后端合同，保存动作保持声明禁用。
     gap: 'B-05',
     gapLabelKey: 'admin.gap.B-05',
     port: 'getPolicySetting',
@@ -734,8 +715,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.access.title',
     descriptionKey: 'admin.config.access.description',
     kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
     fields: ACCESS_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
@@ -747,8 +726,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.email.title',
     descriptionKey: 'admin.config.email.description',
     kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'getEmailConfig',
     fields: EMAIL_FIELDS,
     actions: [
@@ -763,8 +740,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.storage.title',
     descriptionKey: 'admin.config.storage.description',
     kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
     policyKey: 'storage.system',
     fields: STORAGE_FIELDS,
@@ -781,8 +756,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.storage-access.title',
     descriptionKey: 'admin.config.storage-access.description',
     kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
     policyKey: 'allow_user_s3',
     fields: STORAGE_ACCESS_FIELDS,
@@ -808,25 +781,9 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.response-interception.title',
     descriptionKey: 'admin.config.response-interception.description',
     kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'getPolicySetting',
     policyKey: 'response_interception',
     fields: INTERCEPTION_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'third-party',
-    group: 'F',
-    route: '/admin/settings/third-party',
-    titleKey: 'admin.config.third-party.title',
-    descriptionKey: 'admin.config.third-party.description',
-    kind: 'form',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
-    port: 'getPolicySetting',
-    policyKey: 'libtv',
-    fields: THIRD_PARTY_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
@@ -867,8 +824,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.announcements.title',
     descriptionKey: 'admin.config.announcements.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
     actions: [
@@ -892,8 +847,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.banner-announcements.title',
     descriptionKey: 'admin.config.banner-announcements.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listBannerAnnouncements',
     columns: [COL_TITLE, COL_STATUS, COL_TIME],
     actions: [
@@ -928,8 +881,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.resources.title',
     descriptionKey: 'admin.config.resources.description',
     kind: 'list',
-    gap: 'capability',
-    gapLabelKey: 'admin.gap.capability',
     port: 'listStorageResources',
     // 列键与端口投影出的 AdminRow 键一一对应（id / user / kind / storageLocation / size / time）。
     columns: [COL_ID, COL_USER, COL_KIND, COL_LOCATION, COL_SIZE, COL_TIME],

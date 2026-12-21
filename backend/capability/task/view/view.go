@@ -7,6 +7,7 @@ package view
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 
 	"bashart/backend/capability/task/api"
@@ -15,6 +16,7 @@ import (
 type store interface {
 	ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error)
 	ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]api.TaskSnapshot, error)
+	ListTasks(ctx context.Context, userID string, query api.TaskListQuery) (api.TaskListPage, error)
 }
 
 type billing interface {
@@ -101,6 +103,85 @@ func (t *T) InFlight(ctx context.Context, principal api.Principal, target api.Ta
 		return []api.TaskSnapshot{}, nil
 	}
 	return tasks, nil
+}
+
+// ListTasks returns one owner-scoped page of the caller's tasks. The owner is
+// always the authenticated principal; no query field can widen the scope and
+// every row the store returns is filtered by that owner. Filters use the
+// existing task model: canvas tasks are Target{Kind: "canvas", ID: canvasID},
+// type is the frozen task type, logical_model_id is the frozen logical model
+// and model is the frozen routed provider model key. All supplied filters are
+// ANDed.
+func (t *T) ListTasks(ctx context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error) {
+	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
+		return api.TaskListPage{}, fmt.Errorf("%w: an owner user principal is required", api.ErrInvalid)
+	}
+	normalized, err := normalizeListQuery(query)
+	if err != nil {
+		return api.TaskListPage{}, err
+	}
+	page, err := t.store.ListTasks(ctx, principal.UserID, normalized)
+	if err != nil {
+		return api.TaskListPage{}, err
+	}
+	if page.Items == nil {
+		page.Items = []api.TaskListItem{}
+	}
+	for i := range page.Items {
+		if page.Items[i].Resources == nil {
+			page.Items[i].Resources = []api.Resource{}
+		}
+	}
+	page.Page = normalized.Page
+	page.PageSize = normalized.PageSize
+	return page, nil
+}
+
+// normalizeListQuery validates the public filters and resolves the canvas
+// scope into the existing task target model. Pagination defaults are applied
+// here; the store receives only normalized values.
+func normalizeListQuery(query api.TaskListQuery) (api.TaskListQuery, error) {
+	query.Status = strings.TrimSpace(query.Status)
+	switch query.Status {
+	case "", "queued", "running", "succeeded", "failed", "canceled":
+	default:
+		return api.TaskListQuery{}, fmt.Errorf("%w: status must be one of queued, running, succeeded, failed, canceled", api.ErrInvalid)
+	}
+	query.CanvasID = strings.TrimSpace(query.CanvasID)
+	query.TargetKind = strings.TrimSpace(query.TargetKind)
+	query.TargetID = strings.TrimSpace(query.TargetID)
+	query.ConsumerKind = strings.TrimSpace(query.ConsumerKind)
+	query.Type = strings.TrimSpace(query.Type)
+	query.Capability = strings.TrimSpace(query.Capability)
+	query.LogicalModelID = strings.TrimSpace(query.LogicalModelID)
+	query.Model = strings.TrimSpace(query.Model)
+	if query.CanvasID != "" {
+		if query.TargetKind != "" && query.TargetKind != "canvas" {
+			return api.TaskListQuery{}, fmt.Errorf("%w: canvas_id conflicts with target_kind %q", api.ErrInvalid, query.TargetKind)
+		}
+		if query.TargetID != "" && query.TargetID != query.CanvasID {
+			return api.TaskListQuery{}, fmt.Errorf("%w: canvas_id conflicts with target_id", api.ErrInvalid)
+		}
+		query.TargetKind = "canvas"
+		query.TargetID = query.CanvasID
+		query.CanvasID = ""
+	}
+	if query.Page < 0 {
+		return api.TaskListQuery{}, fmt.Errorf("%w: page must be positive", api.ErrInvalid)
+	}
+	if query.Page == 0 {
+		query.Page = 1
+	}
+	if query.PageSize < 0 || query.PageSize > api.MaxTaskPageSize {
+		return api.TaskListQuery{}, fmt.Errorf("%w: page_size must be between 1 and %d", api.ErrInvalid, api.MaxTaskPageSize)
+	}
+	if query.PageSize == 0 {
+		query.PageSize = api.DefaultTaskPageSize
+	}
+	if query.Page-1 > math.MaxInt/query.PageSize {
+		return api.TaskListQuery{}, fmt.Errorf("%w: page is out of range", api.ErrInvalid)
+	}
+	return query, nil
 }
 
 func actionsFor(snapshot api.TaskSnapshot) []api.Action {

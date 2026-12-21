@@ -45,6 +45,7 @@ export {
   queueDTO,
   rfc3339Nano,
   runDTO,
+  runPageDTO,
   sendResultDTO,
   sessionDTO,
   sessionPageDTO,

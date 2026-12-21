@@ -30,11 +30,18 @@ import type {
   AssetsDescriptor,
   AssetsError,
   AssetsErrorCode,
+  AssetsFolderFilter,
+  AssetsFolderPage,
   AssetsProbeInfo,
   AssetsQuotaStatus,
+  AssetsResourceFilter,
+  AssetsResourcePage,
+  AssetsResourceScope,
   AssetsReservation,
+  AssetsRestoreResult,
   AssetsResolvedURL,
   AssetsResource,
+  AssetsTrashResult,
   CompleteUploadRequest,
   CreateAssetRequest,
   CreateFolderRequest,
@@ -44,10 +51,14 @@ import type {
 import type {
   AssetAdminPort,
   AssetCatalogPort,
+  AssetFolderListPort,
   AssetIngestPort,
   AssetProbePort,
   AssetQuotaPort,
+  AssetRecycleBinPort,
+  AssetResourceListPort,
   AssetResourcePort,
+  AssetScopePort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
@@ -56,10 +67,14 @@ export interface AssetsAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合六条轴端口；app 可按需取其中任一轴注入。 */
+/** 适配器聚合全部能力轴端口；app 可按需取其中任一轴注入。 */
 export interface AssetsAdapter
   extends AssetQuotaPort,
     AssetResourcePort,
+    AssetResourceListPort,
+    AssetRecycleBinPort,
+    AssetFolderListPort,
+    AssetScopePort,
     AssetIngestPort,
     AssetCatalogPort,
     AssetProbePort,
@@ -185,15 +200,83 @@ function query(params: Record<string, string>): string {
   return encoded === '' ? '' : `?${encoded}`
 }
 
-/** 管理面筛选条件 → query 参数；缺省 / 空值不带入。 */
-function filterParams(filter?: AdminResourceFilter): Record<string, string> {
+/** 客户端可判定的非法过滤组合（后端 query 槽位无法表达）；不静默丢条件。 */
+function invalidFilter(message: string): AssetsError {
+  return { kind: 'invalid', status: 400, code: 'assets.invalid_input', message }
+}
+
+/**
+ * 资源筛选 → query 参数；调用方路由与管理面共用同一解析器。
+ * 顺序与后端解析字段一致：user_id → keyword → kind → location → state → trashed →
+ * project_id → canvas_id → scope_type/scope_id → sort → page → page_size。
+ *
+ * 后端 query 只有 project_id / canvas_id / scope_type+scope_id 三个 scope 槽位：
+ * - `scopes` 里的 project / canvas 映射到对应槽位；
+ * - 其余类型只能表达一个，多于一个不同类型或与直接字段冲突时抛 invalid；
+ * - 直接字段与 scopes 的同一槽位值一致时去重，不一致时抛 invalid。
+ */
+function resourceFilterParams(filter?: AssetsResourceFilter): Record<string, string> {
   const params: Record<string, string> = {}
-  if (filter?.user_id) params.user_id = filter.user_id
+  if (!filter) return params
+  const adminUser = (filter as AdminResourceFilter).user_id
+  if (adminUser) params.user_id = adminUser
   if (filter?.keyword) params.keyword = filter.keyword
   if (filter?.kind) params.kind = filter.kind
   if (filter?.location) params.location = filter.location
+  if (filter?.state) params.state = filter.state
+  if (filter?.trashed !== undefined) params.trashed = filter.trashed ? 'true' : 'false'
+  if (filter?.project_id) params.project_id = filter.project_id
+  if (filter?.canvas_id) params.canvas_id = filter.canvas_id
+  if (filter?.scope_type) params.scope_type = filter.scope_type
+  if (filter?.scope_id) params.scope_id = filter.scope_id
+  const scopes = (filter as AdminResourceFilter).scopes
+  if (scopes !== undefined && scopes.length > 0) {
+    for (const scope of scopes) {
+      const type = scope.Type.trim()
+      const id = scope.ID.trim()
+      if (type === '' || id === '') {
+        throw invalidFilter('scope Type and ID must both be non-empty')
+      }
+      if (type === 'project' || type === 'canvas') {
+        const key = type === 'project' ? 'project_id' : 'canvas_id'
+        const existing = params[key]
+        if (existing !== undefined && existing !== id) {
+          throw invalidFilter(`conflicting ${type} scope: ${existing} vs ${id}`)
+        }
+        params[key] = id
+        continue
+      }
+      const existingType = params.scope_type
+      const existingID = params.scope_id
+      if (existingType !== undefined || existingID !== undefined) {
+        if (existingType !== type || existingID !== id) {
+          throw invalidFilter(
+            `the backend accepts at most one non-project/canvas scope (got ${existingType}/${existingID} and ${type}/${id})`,
+          )
+        }
+        continue
+      }
+      params.scope_type = type
+      params.scope_id = id
+    }
+  }
+  // 直接字段只给了一半时仍按原样发送，让后端返回统一 invalid_input（不吞掉错误）。
+  if (filter?.sort) params.sort = filter.sort
   if (filter?.page !== undefined) params.page = String(filter.page)
   if (filter?.page_size !== undefined) params.page_size = String(filter.page_size)
+  return params
+}
+
+/** 目录文件夹筛选 → query 参数；缺省 / 空值不带入。 */
+function folderFilterParams(filter?: AssetsFolderFilter): Record<string, string> {
+  const params: Record<string, string> = {}
+  if (!filter) return params
+  if (filter.parent_id) params.parent_id = filter.parent_id
+  if (filter.root !== undefined) params.root = filter.root ? 'true' : 'false'
+  if (filter.keyword) params.keyword = filter.keyword
+  if (filter.sort) params.sort = filter.sort
+  if (filter.page !== undefined) params.page = String(filter.page)
+  if (filter.page_size !== undefined) params.page_size = String(filter.page_size)
   return params
 }
 
@@ -210,6 +293,21 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
       joinUrl(baseUrl, path),
       {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+        signal,
+      },
+      fetchImpl,
+    )
+  }
+
+  /** 带 JSON body 的 DELETE（`POST|DELETE /assets/resources/purge` 的配额豁免通道）。 */
+  async function deleteJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      {
+        method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(body),
@@ -288,6 +386,67 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
       }
     },
 
+    async listOwnResources(filter, signal) {
+      const q = query(resourceFilterParams(filter))
+      return getJson<AssetsResourcePage>(`/assets/resources${q}`, signal)
+    },
+
+    async listTrash(filter, signal) {
+      const q = query(resourceFilterParams(filter))
+      return getJson<AssetsResourcePage>(`/assets/trash${q}`, signal)
+    },
+
+    async trash(resourceIds, signal) {
+      const body = await postJson<{ result: AssetsTrashResult }>(
+        '/assets/resources/trash',
+        { resource_ids: resourceIds },
+        signal,
+      )
+      return body.result
+    },
+
+    async restore(resourceIds, signal) {
+      const body = await postJson<{ result: AssetsRestoreResult }>(
+        '/assets/resources/restore',
+        { resource_ids: resourceIds },
+        signal,
+      )
+      return body.result
+    },
+
+    async purge(resourceIds, signal) {
+      // DELETE 是配额守卫的显式豁免：宽限期已过的账号仍能彻底删除并回收配额。
+      const body = await deleteJson<{ result: AssetsDeleteResult }>(
+        '/assets/resources/purge',
+        { resource_ids: resourceIds },
+        signal,
+      )
+      return body.result
+    },
+
+    async listFolders(filter, signal) {
+      const q = query(folderFilterParams(filter))
+      return getJson<AssetsFolderPage>(`/assets/catalog/folders${q}`, signal)
+    },
+
+    async bindScope(resourceId, scope, signal) {
+      const body = await postJson<{ scope: AssetsResourceScope }>(
+        `/assets/resources/${encodeURIComponent(resourceId)}/scopes`,
+        { scope_type: scope.Type, scope_id: scope.ID },
+        signal,
+      )
+      return body.scope
+    },
+
+    async unbindScope(resourceId, scope, signal) {
+      const q = query({ scope_type: scope.Type, scope_id: scope.ID })
+      await requestJson<null>(
+        joinUrl(baseUrl, `/assets/resources/${encodeURIComponent(resourceId)}/scopes${q}`),
+        { method: 'DELETE', credentials: 'include', signal },
+        fetchImpl,
+      )
+    },
+
     async reserve(req, signal) {
       const body = await postJson<{ reservation: AssetsReservation }>('/assets/uploads/reserve', req, signal)
       return body.reservation
@@ -361,7 +520,7 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
     },
 
     async listResources(filter, signal) {
-      const q = query(filterParams(filter))
+      const q = query(resourceFilterParams(filter))
       return getJson<AdminResourcePage>(`/assets/admin/resources${q}`, signal)
     },
 
@@ -425,6 +584,15 @@ function wrap(adapter: AssetsAdapter): AssetsAdapter {
     resolveDescriptor: (token, signal) => run(() => adapter.resolveDescriptor(token, signal)),
     remove: (resourceId, signal) => run(() => adapter.remove(resourceId, signal)),
     releaseUpload: (uploadKey, signal) => run(() => adapter.releaseUpload(uploadKey, signal)),
+    listOwnResources: (filter, signal) => run(() => adapter.listOwnResources(filter, signal)),
+    listTrash: (filter, signal) => run(() => adapter.listTrash(filter, signal)),
+    trash: (resourceIds, signal) => run(() => adapter.trash(resourceIds, signal)),
+    restore: (resourceIds, signal) => run(() => adapter.restore(resourceIds, signal)),
+    purge: (resourceIds, signal) => run(() => adapter.purge(resourceIds, signal)),
+    listFolders: (filter, signal) => run(() => adapter.listFolders(filter, signal)),
+    bindScope: (resourceId, scope, signal) => run(() => adapter.bindScope(resourceId, scope, signal)),
+    unbindScope: (resourceId, scope, signal) =>
+      run(() => adapter.unbindScope(resourceId, scope, signal)),
     reserve: (req, signal) => run(() => adapter.reserve(req, signal)),
     uploadChunk: (req, index, body, signal) => run(() => adapter.uploadChunk(req, index, body, signal)),
     complete: (req, signal) => run(() => adapter.complete(req, signal)),

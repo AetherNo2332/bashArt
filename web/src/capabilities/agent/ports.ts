@@ -3,15 +3,28 @@ import type {
   AgentCancelResultDTO,
   AgentDeleteResultDTO,
   AgentEventDTO,
+  AgentListSessionsQuery,
+  AgentPublicModelDTO,
   AgentQueueDTO,
   AgentQueuedMessageDTO,
   AgentRunDTO,
+  AgentRunPageDTO,
   AgentSendRequest,
   AgentSendResultDTO,
   AgentSessionDTO,
+  AgentSessionHistoryQuery,
+  AgentSessionPageDTO,
 } from './contracts'
 
 export interface AgentManagementPort {
+  listSessions(query?: AgentListSessionsQuery, signal?: AbortSignal): Promise<AgentSessionPageDTO>
+  getSession(sessionId: string, signal?: AbortSignal): Promise<AgentSessionDTO>
+  sessionHistory(
+    sessionId: string,
+    query?: AgentSessionHistoryQuery,
+    signal?: AbortSignal,
+  ): Promise<AgentRunPageDTO>
+  renameSession(sessionId: string, title: string, signal?: AbortSignal): Promise<AgentSessionDTO>
   sendMessage(req: AgentSendRequest, signal?: AbortSignal): Promise<AgentSendResultDTO>
   getQueue(sessionId: string, signal?: AbortSignal): Promise<AgentQueueDTO>
   updateQueue(
@@ -56,4 +69,9 @@ export interface AgentManagementPort {
     afterSeq: number | null,
     signal: AbortSignal,
   ): AsyncIterable<AgentEventDTO>
+}
+
+/** 公开模型目录读轴：`GET /api/models`（无需管理员权限）。 */
+export interface AgentPublicModelsPort {
+  listModels(signal?: AbortSignal): Promise<AgentPublicModelDTO[]>
 }

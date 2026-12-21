@@ -1,7 +1,7 @@
 // Package policy owns the composite runtime-policy value shapes: the feature
-// availability switches, the drawing engine, the response-interception rules,
-// the LibTV switch and the runtime budget policy. It is a pure value package —
-// no IO, no port, no cache — so the caller decides when a fresh read happens.
+// availability switches, the drawing engine, the response-interception rules
+// and the runtime budget policy. It is a pure value package — no IO, no port,
+// no cache — so the caller decides when a fresh read happens.
 package policy
 
 import (
@@ -44,7 +44,6 @@ func New(_ Deps) (*Policy, error) { return &Policy{}, nil }
 type FeatureAvailability struct {
 	WelcomeEnabled               bool `json:"welcomeEnabled"`
 	ShortDramaEnabled            bool `json:"shortDramaEnabled"`
-	ShortplayEnabled             bool `json:"shortplayEnabled"`
 	TaskCenterEnabled            bool `json:"taskCenterEnabled"`
 	CreditsEnabled               bool `json:"creditsEnabled"`
 	CustomChannelsEnabled        bool `json:"customChannelsEnabled"`
@@ -65,7 +64,6 @@ type FeatureAvailability struct {
 type PublicFeatures struct {
 	WelcomeEnabled               bool `json:"welcomeEnabled"`
 	ShortDramaEnabled            bool `json:"shortDramaEnabled"`
-	ShortplayEnabled             bool `json:"shortplayEnabled"`
 	TaskCenterEnabled            bool `json:"taskCenterEnabled"`
 	CreditsEnabled               bool `json:"creditsEnabled"`
 	CustomChannelsEnabled        bool `json:"customChannelsEnabled"`
@@ -98,12 +96,6 @@ type InterceptionRule struct {
 type InterceptionSetting struct {
 	Enabled bool               `json:"enabled"`
 	Rules   []InterceptionRule `json:"rules"`
-}
-
-// LibTVSetting is the LibTV import switch. The credential is not persisted in
-// this row in this lane; the public read exposes only whether it is enabled.
-type LibTVSetting struct {
-	Enabled bool `json:"enabled"`
 }
 
 // RuntimePolicy is the composite runtime budget. The four groups are loose
@@ -176,7 +168,6 @@ func (p *Policy) DefaultFeatureAvailability() json.RawMessage {
 	value := FeatureAvailability{
 		WelcomeEnabled:               true,
 		ShortDramaEnabled:            true,
-		ShortplayEnabled:             true,
 		TaskCenterEnabled:            true,
 		CreditsEnabled:               true,
 		CustomChannelsEnabled:        true,
@@ -202,11 +193,6 @@ func (p *Policy) DefaultDrawingEngine() json.RawMessage {
 // list.
 func (p *Policy) DefaultInterception() json.RawMessage {
 	return mustMarshal(InterceptionSetting{Enabled: false, Rules: []InterceptionRule{}})
-}
-
-// DefaultLibTV seeds a disabled LibTV switch.
-func (p *Policy) DefaultLibTV() json.RawMessage {
-	return mustMarshal(LibTVSetting{Enabled: false})
 }
 
 // ValidateFeatureAvailability decodes and checks the switches: every field a
@@ -255,19 +241,6 @@ func (p *Policy) ValidateInterception(raw json.RawMessage) error {
 		if internal.RuneLength(replace) > MaxInterceptionReplaceRunes {
 			return fmt.Errorf("%w: rule %d replacement text exceeds %d runes", api.ErrInvalidValue, index+1, MaxInterceptionReplaceRunes)
 		}
-	}
-	return nil
-}
-
-// ValidateLibTV checks the switch. The credential field is refused here so a
-// plaintext token cannot be persisted by accident.
-func (p *Policy) ValidateLibTV(raw json.RawMessage) error {
-	value, err := internal.DecodeStrict[LibTVSetting](raw)
-	if err != nil {
-		return err
-	}
-	if !value.Enabled {
-		return nil
 	}
 	return nil
 }
@@ -335,7 +308,6 @@ func (p *Policy) Project(value FeatureAvailability) PublicFeatures {
 	return PublicFeatures{
 		WelcomeEnabled:               value.WelcomeEnabled,
 		ShortDramaEnabled:            value.ShortDramaEnabled,
-		ShortplayEnabled:             value.ShortplayEnabled,
 		TaskCenterEnabled:            value.TaskCenterEnabled,
 		CreditsEnabled:               value.CreditsEnabled,
 		CustomChannelsEnabled:        value.CustomChannelsEnabled,

@@ -2,8 +2,10 @@ import { useEffect, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import type { PublicAuthSettings } from '@/capabilities/identity'
+import type { PublicFeatures } from '@/capabilities/policysettings'
 import { useAuthDialogStore } from '@/app/auth-scene'
 import { useIdentitySession } from '../providers/identity-session'
+import { usePublicFeatureState } from '../providers/public-settings-provider'
 import { isGuestWorkspacePath } from './route-paths'
 
 /**
@@ -28,7 +30,8 @@ async function defaultPublicSettingsLoader(): Promise<PublicAuthSettings> {
  * (`modal`, the default) or redirects to the standalone `/login` page (`page`), per the
  * server-published `loginMode`. A missing / failed / unavailable settings snapshot falls
  * back to `modal`; no second navigation mechanism or local storage source is introduced.
- * `RequireFeature` stays pass-through; `RequireRole` keeps the admin gate at the route layer.
+ * `RequireFeature` is a fail-closed feature-flag gate mounted only on the opt-in routes;
+ * `RequireRole` keeps the admin gate at the route layer.
  */
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { isAuthenticated, isLoading } = useIdentitySession()
@@ -69,10 +72,15 @@ export function RequireFeature({
   feature,
   children,
 }: {
-  feature: string
+  feature: keyof PublicFeatures
   children: ReactNode
 }) {
-  void feature
+  const { configured, flags, isLoading } = usePublicFeatureState()
+  // 加载中渲染空：既不放行也不误跳转，避免未就绪时闪现或把用户踢离目标页。
+  if (isLoading) return null
+  // 严格 fail-closed：仅「已配置且该开关显式为 true」放行；未配置、读失败、未挂 Provider、
+  // 未知 key（运行时索引得到 undefined）一律阻断并回首页，与 RequireRole 口径一致。
+  if (!configured || flags[feature] !== true) return <Navigate to="/" replace />
   return <>{children}</>
 }
 

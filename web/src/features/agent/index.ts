@@ -5,6 +5,7 @@
 
 export { AgentPanelHost } from './ui/agent-panel-host'
 export { AgentPanel } from './ui/agent-panel'
+export { createUnavailableAgentPorts, isUnavailableTransport } from './api/unavailable-ports'
 
 // 配置注册表（静态声明 + 服务端覆盖规则单点）
 export {
@@ -34,6 +35,7 @@ export type {
   AgentSessionSnapshot,
   AgentReceipt,
   AgentEvent,
+  AgentEventSubscriptionOptions,
 } from './api/ports'
 
 // 纯类型
@@ -63,6 +65,22 @@ export type {
   RefSelection,
   AgentSelection,
   AgentRunRequest,
+  AgentRunSummary,
+  AgentRunDetail,
+  AgentRunStatus,
+  AgentQueueView,
+  AgentQueueUpdate,
+  AgentQueueEditResult,
+  AgentSessionDeleteResult,
+  AgentCancelResult,
+  AgentEventBase,
+  AgentSnapshotEvent,
+  AgentTextDeltaEvent,
+  AgentToolCallEvent,
+  AgentToolResultEvent,
+  AgentStatusEvent,
+  AgentTerminalEvent,
+  AgentApprovalEvent,
   ModelOption,
   SkillSummary,
   AgentExtensionSlot,
@@ -103,3 +121,8 @@ export {
   filterModelsByRequirements,
   resolveDefaultModel,
 } from './model/model-selection'
+export {
+  normalizeRunStatus,
+  isActiveRunStatus,
+  isTerminalRunStatus,
+} from './model/run-status'

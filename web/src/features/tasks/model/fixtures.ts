@@ -1,6 +1,6 @@
 import type { TaskItem, TaskStatus } from './types'
 
-/** 测试用任务工厂：覆盖任意字段，缺省值为可展示的占位任务。 */
+/** 测试用任务工厂：覆盖任意字段，缺省值为对齐真实 wire 投影的可展示占位任务。 */
 export function makeTask(overrides: Partial<TaskItem> & { status?: TaskStatus } = {}): TaskItem {
   const { status = 'queued', ...rest } = overrides
   return {
@@ -8,21 +8,38 @@ export function makeTask(overrides: Partial<TaskItem> & { status?: TaskStatus } 
     title: `Task ${status}`,
     status,
     kind: 'image',
+    type: 'canvas_image',
+    capability: 'image',
+    operation: null,
+    consumerKind: 'canvas',
+    targetKind: 'canvas',
+    targetId: 'canvas-1',
+    businessRef: null,
     modelId: 'model-a',
+    modelKey: 'model-a',
     modelName: 'Model A',
     canvasId: 'canvas-1',
     canvasName: 'Canvas 1',
+    stage: status,
     progress: null,
+    attempts: 0,
     error: null,
     credits: null,
+    billing: null,
+    cancelRequested: false,
+    cancelReason: null,
+    providerRequestId: null,
+    providerCancelStatus: null,
+    unbilled: false,
     prompt: '',
     media: [],
     logs: [],
-    parameters: {},
     rawResult: '',
     sync: { mode: null, localOnly: false, available: false },
+    actions: [],
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_000_000,
+    completedAt: null,
     ...rest,
   }
 }

@@ -5,6 +5,8 @@
  * - 调后端 `/payment/admin/*` 端点，做 wire 响应 ↔ 端口类型、错误分类翻译；
  * - 不在包内重写后端业务规则：不判权限、不算金额、不造资源 URL、不做幂等键、
  *   不复制后端对账 / 回调规则；
+ * - 管理写轴只按 wire 形状发送（手动对账 body `{day}`；查单 / 关单无 body，路径 id
+ *   经 `encodeURIComponent`），对账分类、入账与关单状态机全部由后端裁决；
  * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
  * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
  *
@@ -18,12 +20,19 @@ import type {
   OrderQuery,
   PaymentError,
   PaymentErrorCode,
+  PaymentOrder,
+  ReconcileReport,
   ReconciliationItemPage,
   ReconciliationItemQuery,
   ReconciliationPage,
   ReconciliationQuery,
 } from './contracts'
-import type { PaymentAdminExportPort, PaymentAdminReadPort, PaymentReconciliationPort } from './ports'
+import type {
+  PaymentAdminExportPort,
+  PaymentAdminReadPort,
+  PaymentAdminWritePort,
+  PaymentReconciliationPort,
+} from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
 export interface PaymentAdapterDeps {
@@ -31,11 +40,12 @@ export interface PaymentAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合对账导出轴、管理员 CSV 导出轴与管理员读轴；app 可按需取任一轴注入。 */
+/** 适配器聚合对账导出轴、管理员 CSV 导出轴、管理员读轴与管理员写轴；app 可按需取任一轴注入。 */
 export interface PaymentAdapter
   extends PaymentReconciliationPort,
     PaymentAdminExportPort,
-    PaymentAdminReadPort {}
+    PaymentAdminReadPort,
+    PaymentAdminWritePort {}
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
 function readErrorBody(status: number, text: string): { code: string; message: string } {
@@ -83,6 +93,7 @@ function classify(code: string, status: number, message: string): PaymentError {
       kind = 'too_many_requests'
       break
     case 'payment.unavailable':
+    case 'payment.provider_unavailable':
       kind = 'unavailable'
       break
     default:
@@ -111,6 +122,7 @@ function classify(code: string, status: number, message: string): PaymentError {
         case 429:
           kind = 'too_many_requests'
           break
+        case 502:
         case 503:
           kind = 'unavailable'
           break
@@ -153,6 +165,13 @@ function buildParams(query: object): URLSearchParams {
     params.set(key, String(value))
   }
   return params
+}
+
+function withoutPagination(query: object): Record<string, unknown> {
+  const copy: Record<string, unknown> = { ...(query as Record<string, unknown>) }
+  delete copy.page
+  delete copy.page_size
+  return copy
 }
 
 function suffix(query: object): string {
@@ -215,14 +234,14 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
   }
 
   async function exportOrdersCsv(query: OrderQuery = {}, signal?: AbortSignal): Promise<Blob> {
-    return readCsv(`/payment/admin/orders/export${suffix(query)}`, signal)
+    return readCsv(`/payment/admin/orders/export.csv${suffix(withoutPagination(query))}`, signal)
   }
 
   async function exportReconciliationsCsv(
     query: ReconciliationQuery = {},
     signal?: AbortSignal,
   ): Promise<Blob> {
-    return readCsv(`/payment/admin/runs/export${suffix(query)}`, signal)
+    return readCsv(`/payment/admin/reconciliations/export.csv${suffix(withoutPagination(query))}`, signal)
   }
 
   async function exportItemsCsv(
@@ -230,8 +249,52 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     query: ReconciliationItemQuery = {},
     signal?: AbortSignal,
   ): Promise<Blob> {
-    const scoped = { ...query, run_id: runId }
-    return readCsv(`/payment/admin/items/export${suffix(scoped)}`, signal)
+    return readCsv(
+      `/payment/admin/reconciliations/${encodeURIComponent(runId)}/items/export.csv${suffix(withoutPagination(query))}`,
+      signal,
+    )
+  }
+
+  /** 发送带 JSON body 的 admin POST；响应体按 wire JSON 解包。 */
+  async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal,
+      },
+      fetchImpl,
+    )
+  }
+
+  /** 发送无 body 的 admin POST（查单 / 关单；actor 由后端会话解析，前端不传）。 */
+  async function postWithoutBody<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      { method: 'POST', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  async function runReconciliation(day: string, signal?: AbortSignal): Promise<ReconcileReport> {
+    return postJson<ReconcileReport>('/payment/admin/reconciliations', { day }, signal)
+  }
+
+  async function queryOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder> {
+    return postWithoutBody<PaymentOrder>(
+      `/payment/admin/orders/${encodeURIComponent(id)}/query`,
+      signal,
+    )
+  }
+
+  async function closeOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder> {
+    return postWithoutBody<PaymentOrder>(
+      `/payment/admin/orders/${encodeURIComponent(id)}/close`,
+      signal,
+    )
   }
 
   const run = <T>(fn: () => Promise<T>): Promise<T> =>
@@ -248,5 +311,8 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     listReconciliations: (query, signal) => run(() => listReconciliations(query, signal)),
     listReconciliationItems: (runId, query, signal) =>
       run(() => listReconciliationItems(runId, query, signal)),
+    runReconciliation: (day, signal) => run(() => runReconciliation(day, signal)),
+    queryOrder: (id, signal) => run(() => queryOrder(id, signal)),
+    closeOrder: (id, signal) => run(() => closeOrder(id, signal)),
   }
 }

@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 import { createUnavailableAuthPorts, type AuthFailureKind } from '@/app/auth-scene'
 import { createUnavailableAccountPorts } from '@/features/account'
 import { createUnavailableAdminPorts } from '@/features/admin'
-import { createUnavailableAssetsPorts, UnavailablePortError } from '@/features/assets'
 import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { PaymentAdminCapability } from './payment-admin-ports'
@@ -11,7 +10,6 @@ import type { PolicySettingsError } from '@/capabilities/policysettings'
 import type { ChannelAdminAdapter, AdminChannelDTO, AdminChannelModelDTO } from '@/capabilities/channeladmin'
 import { createAccountCapabilityPorts } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
-import { createAssetsCapabilityPorts } from './assets-capability-ports'
 import { createAuthCapabilityPorts } from './identity-auth-ports'
 import { createBillingAdminPorts } from './billing-admin-ports'
 import { createPaymentAdminPorts } from './payment-admin-ports'
@@ -47,15 +45,6 @@ const publicSettings: PublicAuthSettings = {
   agreementContent: '协议正文',
   oidcProviders: [{ id: 'linuxdo', label: 'LinuxDO' }],
   linuxDoEnabled: true,
-}
-
-function assetsError(kind: 'referenced' | 'not_found' | 'unavailable'): {
-  kind: string
-  status: number
-  code: string
-  message: string
-} {
-  return { kind, status: 409, code: `assets.${kind}`, message: kind }
 }
 
 describe('identity → auth-scene 端口翻译', () => {
@@ -698,7 +687,6 @@ describe('identity → account 端口翻译', () => {
               inspirationSourcesVisible: false,
               timelineTranscriptionEnabled: false,
               shortDramaEnabled: false,
-              shortplayEnabled: false,
               imageWorkbenchEnabled: false,
               videoWorkbenchEnabled: false,
               ecommerceEnabled: false,
@@ -732,158 +720,6 @@ describe('identity → account 端口翻译', () => {
     ])
     expect(await ports.getFeatureFlags()).toEqual(await fallback.getFeatureFlags())
     expect(await ports.getPreferences()).toBeNull()
-  })
-})
-
-describe('assets → assets 域端口翻译', () => {
-  const quota = {
-    UserID: 'u1',
-    UsedBytes: 10,
-    ReservedBytes: 2,
-    GrantedBytes: 100,
-    DailyUsedBytes: 3,
-    DailyBudgetBytes: 50,
-    OverLimitSince: '',
-    OverLimit: false,
-    GraceExpired: false,
-  }
-
-  function fakeAssets(overrides: Partial<AssetsAdapter> = {}): AssetsAdapter {
-    return {
-      async status() {
-        return quota
-      },
-      async resolve() {
-        return { URL: 'https://files.example/x', ExpiresAt: '2026-12-17T01:00:00Z' }
-      },
-      async resolveDescriptor() {
-        throw new Error('unused')
-      },
-      async remove() {
-        return { Deleted: [], Failed: [], Referenced: [] }
-      },
-      async releaseUpload() {},
-      async reserve() {
-        return {
-          ID: 'r1',
-          UserID: 'u1',
-          UploadKey: 'key-1',
-          Size: 42,
-          Day: '2026-12-17',
-          ExpiresAt: '',
-          CreatedAt: '',
-        }
-      },
-      async uploadChunk() {
-        throw new Error('unused')
-      },
-      async complete() {
-        throw new Error('unused')
-      },
-      async register() {
-        throw new Error('unused')
-      },
-      async createFolder() {
-        throw new Error('unused')
-      },
-      async createAsset() {
-        throw new Error('unused')
-      },
-      async getAsset() {
-        throw new Error('unused')
-      },
-      async addVersion() {
-        throw new Error('unused')
-      },
-      async pinVersion() {
-        throw new Error('unused')
-      },
-      async addRepresentation() {
-        throw new Error('unused')
-      },
-      async probe() {
-        throw new Error('unused')
-      },
-      ...overrides,
-    } as AssetsAdapter
-  }
-
-  test('quota / access.resolve / ingest.reserve 映射为域形状', async () => {
-    const fallback = createUnavailableAssetsPorts()
-    const ports = createAssetsCapabilityPorts(fakeAssets(), fallback)
-
-    expect(await ports.quota.status()).toEqual({
-      known: true,
-      usedBytes: 10,
-      grantedBytes: 100,
-      reservedBytes: 2,
-      dailyUsedBytes: 3,
-      dailyBudgetBytes: 50,
-      overLimit: false,
-      graceExpired: false,
-    })
-    expect(await ports.access.resolve({ resourceId: 'res-1', version: 2 })).toEqual({
-      url: 'https://files.example/x',
-      expiresAt: Date.parse('2026-12-17T01:00:00Z'),
-    })
-    expect(
-      await ports.ingest.reserve({
-        uploadKey: 'key-1',
-        fileName: 'a.png',
-        sizeBytes: 42,
-        kind: 'image',
-        folderId: null,
-        category: '',
-        tags: [],
-      }),
-    ).toEqual({ uploadKey: 'key-1', sizeBytes: 42 })
-    expect(ports.available).toBe(false)
-  })
-
-  test('deletion.remove 聚合多条仲裁结果并分类引用占用 / 失败', async () => {
-    const calls: string[] = []
-    const assets = fakeAssets({
-      async remove(id: string) {
-        calls.push(id)
-        if (id === 'ok') return { Deleted: ['ok'], Failed: [], Referenced: [] }
-        if (id === 'ref') throw assetsError('referenced')
-        if (id === 'gone') throw assetsError('not_found')
-        throw new Error('boom')
-      },
-    })
-    const ports = createAssetsCapabilityPorts(assets, createUnavailableAssetsPorts())
-
-    expect(await ports.deletion.remove(['ok', 'ref', 'gone'])).toEqual({
-      deleted: ['ok'],
-      failed: ['gone'],
-      referenced: ['ref'],
-    })
-    expect(calls).toEqual(['ok', 'ref', 'gone'])
-  })
-
-  test('未支持轴沿用 fallback 拒绝语义（不伪造成功）', async () => {
-    const ports = createAssetsCapabilityPorts(fakeAssets(), createUnavailableAssetsPorts())
-
-    await expect(
-      ports.catalog.list({ kind: null, category: null, folderId: null, keyword: '', trashed: false }),
-    ).resolves.toEqual([])
-    await expect(ports.catalog.get('a1')).rejects.toBeInstanceOf(UnavailablePortError)
-    await expect(
-      ports.ingest.uploadChunk(
-        {
-          uploadKey: 'k',
-          fileName: 'a.png',
-          sizeBytes: 1,
-          kind: 'image',
-          folderId: null,
-          category: '',
-          tags: [],
-        },
-        0,
-        1,
-      ),
-    ).rejects.toBeInstanceOf(UnavailablePortError)
-    await expect(ports.deletion.purge(['a1'])).rejects.toBeInstanceOf(UnavailablePortError)
   })
 })
 
@@ -1056,6 +892,9 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       NeedsTranscode: false,
       ProbedAt: '0001-01-01T00:00:00Z',
       ProbeError: '',
+      TrashedAt: '0001-01-01T00:00:00Z',
+      DeletionPending: false,
+      DeletionError: '',
       ...overrides,
     }
   }
@@ -1215,7 +1054,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     })
   })
 
-  test('policy-runtime 扁平复合键：features / drawing_engine / libtv 同名搬运并保留 revision', async () => {
+  test('policy-runtime 扁平复合键：features / drawing_engine 同名搬运并保留 revision', async () => {
     const policySettings = {
       async get(scope: string) {
         if (scope === 'feature_availability') {
@@ -1288,10 +1127,6 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     await expect(ports.getPolicySetting('drawing_engine')).resolves.toEqual({
       defaultEngine: 'tldraw',
       revision: 5,
-    })
-    await expect(ports.getPolicySetting('libtv')).resolves.toEqual({
-      enabled: true,
-      revision: 7,
     })
   })
 
@@ -1526,7 +1361,7 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
         async deleteResources(ids) {
           expect(ids).toEqual(['res1'])
-          return { Deleted: ['res1'], Failed: [], Referenced: [] }
+          return { Deleted: ['res1'], Failed: [], Referenced: [], NotFound: [], Outcomes: [] }
         },
         async testPlatformStorage() {
           throw new Error('unused')
@@ -1754,6 +1589,18 @@ describe('payment → admin 端口翻译', () => {
       async listReconciliationItems() {
         return { Items: [], Total: 0, Page: 1, PageSize: 20 }
       },
+      async runReconciliation(day: string) {
+        if (listOrdersError) throw listOrdersError
+        return { Day: day, RunID: 'run-1', Checked: 1, Mismatched: 0, Items: [] }
+      },
+      async queryOrder(id: string) {
+        if (listOrdersError) throw listOrdersError
+        return { ...orderRow, ID: id }
+      },
+      async closeOrder(id: string) {
+        if (listOrdersError) throw listOrdersError
+        return { ...orderRow, ID: id, Status: 'closed' }
+      },
     }
   }
 
@@ -1783,12 +1630,12 @@ describe('payment → admin 端口翻译', () => {
     await expect(ports.listAffiliateCommissions()).resolves.toEqual(await fallback.listAffiliateCommissions())
   })
 
-  test('导出分类化失败归一为 null，不吞成假文件；读轴失败不伪造空页', async () => {
+  test('导出分类化失败保留分类错误，不吞成假文件；读轴失败不伪造空页', async () => {
     const fallback = createUnavailableAdminPorts()
     const classified = { kind: 'forbidden', status: 403, code: 'payment.forbidden', message: 'denied' }
     const ports = createPaymentAdminPorts(makePayment(new Blob(), classified), fallback)
 
-    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).resolves.toBeNull()
+    await expect(ports.exportPaymentReconciliationCsv('2026-12-18')).rejects.toMatchObject(classified)
     await expect(ports.listPayments()).rejects.toMatchObject(classified)
   })
 })

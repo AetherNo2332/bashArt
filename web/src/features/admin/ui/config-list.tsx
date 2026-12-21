@@ -21,6 +21,8 @@ import { RedeemBatchDialog } from './dialogs/redeem-batch-dialog'
 import { ResolveDialog } from './dialogs/resolve-dialog'
 import { BulkResolveDialog } from './dialogs/bulk-resolve-dialog'
 import { GrantDialog } from './dialogs/grant-dialog'
+import { PaymentOrderDialog } from './dialogs/payment-order-dialog'
+import { ReconcileDialog } from './dialogs/reconcile-dialog'
 import { ExportReconciliationDialog } from './export-reconciliation-dialog'
 import { UpstreamImportDialog } from './upstream-import-dialog'
 
@@ -166,7 +168,7 @@ export function ConfigList(props: {
 
       {actionApi.notice ? (
         <Notice tone={actionApi.notice.tone}>
-          {t(actionApi.notice.messageKey)}
+          {t(actionApi.notice.messageKey, actionApi.notice.params)}
           {actionApi.notice.detail ? `: ${actionApi.notice.detail}` : ''}
         </Notice>
       ) : null}
@@ -191,6 +193,23 @@ export function ConfigList(props: {
           onToggle={actionApi.toggleCandidate}
           onConfirm={actionApi.confirmImport}
           onCancel={actionApi.cancelImport}
+        />
+      ) : null}
+
+      {actionApi.reconcileDialog ? (
+        <ReconcileDialog
+          state={actionApi.reconcileDialog}
+          onDayChange={actionApi.setReconcileDay}
+          onConfirm={actionApi.confirmReconcile}
+          onCancel={actionApi.cancelDialog}
+        />
+      ) : null}
+
+      {actionApi.orderDialog ? (
+        <PaymentOrderDialog
+          state={actionApi.orderDialog}
+          onConfirm={actionApi.confirmOrderAction}
+          onCancel={actionApi.cancelDialog}
         />
       ) : null}
 
@@ -318,7 +337,7 @@ description={confirmDescription(actionApi.confirmState.intent)}
               {rows.map((row, rowIndex) => (
                 <tr
                   key={String(row.id ?? rowIndex)}
-                  className="border-b border-line last:border-b-0 hover:bg-raised"
+                  className="h-11 border-b border-line last:border-b-0 hover:bg-raised"
                 >
                   {columns.map((column) => {
                     const value = cellValue(row, column.key)

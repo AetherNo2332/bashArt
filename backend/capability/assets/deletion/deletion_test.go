@@ -22,6 +22,8 @@ type fakeRows struct {
 	// sealReferenced simulates a binding acquired between arbitrate and the
 	// atomic delete seal.
 	sealReferenced map[string]bool
+	// restorePending simulates a failed deletion job still owning the row.
+	restorePending map[string]bool
 }
 
 func (f *fakeRows) Resource(_ context.Context, userID, resourceID string) (api.Resource, error) {
@@ -62,7 +64,7 @@ func (f *fakeRows) DeleteResourceRowThen(_ context.Context, resourceID string, t
 	return nil
 }
 
-func (f *fakeRows) SealResourceForDelete(_ context.Context, userID, resourceID string, _ time.Time) (bool, bool, error) {
+func (f *fakeRows) SealResourceForDelete(_ context.Context, userID, resourceID string, now time.Time) (bool, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	row, ok := f.resources[resourceID]
@@ -72,7 +74,25 @@ func (f *fakeRows) SealResourceForDelete(_ context.Context, userID, resourceID s
 	if f.sealReferenced[resourceID] {
 		return false, true, nil
 	}
+	row.TrashedAt = now
+	f.resources[resourceID] = row
 	return true, false, nil
+}
+
+// RestoreResource is the narrow unseal port of the deletion invariant.
+func (f *fakeRows) RestoreResource(_ context.Context, ownerUserID, resourceID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	row, ok := f.resources[resourceID]
+	if !ok || row.UserID != ownerUserID {
+		return api.ErrNotFound
+	}
+	if f.restorePending[resourceID] {
+		return api.ErrDeletionPending
+	}
+	row.TrashedAt = time.Time{}
+	f.resources[resourceID] = row
+	return nil
 }
 
 // fakeTx is the non-nil transaction token the rows fake hands the audit hook.
@@ -662,5 +682,188 @@ func TestRetryDue_WritesAuditForTheFinalDeletion(t *testing.T) {
 	}
 	if entries[0].Metadata["resource_id"] != "r1" {
 		t.Fatalf("retry audit metadata = %v", entries[0].Metadata)
+	}
+}
+
+// Trash is the soft-delete arbitration: a referenced resource stays active,
+// an unreferenced one is sealed (TrashedAt set, no object deleted, no audit,
+// no outbox job) and every requested id gets a classified outcome in order.
+func TestTrash_SealsUnreferencedAndClassifiesReferencedMissingAndRepeat(t *testing.T) {
+	h := newHarness(t)
+	h.refs.referenced["r1"] = true
+	inner := h.deletion(t)
+	ctx := context.Background()
+
+	result, err := inner.Trash(ctx, "u1", []string{"r1", "r2", "missing", "r2"})
+	if err != nil {
+		t.Fatalf("trash: %v", err)
+	}
+	if len(result.Trashed) != 1 || result.Trashed[0] != "r2" ||
+		len(result.Referenced) != 1 || result.Referenced[0] != "r1" ||
+		len(result.NotFound) != 1 || result.NotFound[0] != "missing" || len(result.Failed) != 0 {
+		t.Fatalf("trash result = %+v", result)
+	}
+	wantOutcomes := []api.ResourceOutcome{
+		{ResourceID: "r1", Outcome: api.OutcomeReferenced, Reason: api.ReasonReferenced},
+		{ResourceID: "r2", Outcome: api.OutcomeTrashed},
+		{ResourceID: "missing", Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound},
+	}
+	if len(result.Outcomes) != len(wantOutcomes) {
+		t.Fatalf("outcomes = %+v, want %+v", result.Outcomes, wantOutcomes)
+	}
+	for i := range wantOutcomes {
+		if result.Outcomes[i] != wantOutcomes[i] {
+			t.Fatalf("outcome %d = %+v, want %+v", i, result.Outcomes[i], wantOutcomes[i])
+		}
+	}
+	if !h.rows.resources["r1"].TrashedAt.IsZero() {
+		t.Fatalf("referenced r1 was sealed: %+v", h.rows.resources["r1"])
+	}
+	if !h.rows.resources["r2"].TrashedAt.Equal(h.now) {
+		t.Fatalf("r2 TrashedAt = %v, want %v", h.rows.resources["r2"].TrashedAt, h.now)
+	}
+	if len(h.objects.deleted) != 0 || len(h.rows.deleted) != 0 || len(h.jobs.failed) != 0 || len(h.audit.Entries()) != 0 {
+		t.Fatalf("trash touched physical delete/audit: objects=%v rows=%v jobs=%v audits=%v",
+			h.objects.deleted, h.rows.deleted, h.jobs.failed, h.audit.Entries())
+	}
+
+	// Trashing an already trashed row is idempotent and reports already_trashed.
+	again, err := inner.Trash(ctx, "u1", []string{"r2"})
+	if err != nil || len(again.Trashed) != 1 || len(again.Outcomes) != 1 ||
+		again.Outcomes[0].Outcome != api.OutcomeTrashed || again.Outcomes[0].Reason != api.ReasonAlreadyTrashed {
+		t.Fatalf("repeat trash = %+v err=%v", again, err)
+	}
+
+	// A failed hard delete owns the row: trash reports deletion_pending instead
+	// of pretending the row entered the bin cleanly.
+	pending := h.rows.resources["r2"]
+	pending.TrashedAt = time.Time{}
+	pending.DeletionPending = true
+	h.rows.resources["r2"] = pending
+	blocked, err := inner.Trash(ctx, "u1", []string{"r2"})
+	if err != nil || len(blocked.Failed) != 1 || blocked.Failed[0] != "r2" ||
+		len(blocked.Outcomes) != 1 || blocked.Outcomes[0].Outcome != api.OutcomeFailed || blocked.Outcomes[0].Reason != api.ReasonDeletionPending {
+		t.Fatalf("trash pending = %+v err=%v", blocked, err)
+	}
+
+	// A reference-check error aborts the whole call before any row is sealed.
+	h2 := newHarness(t)
+	h2.refs.err = errors.New("ref service down")
+	if _, err := h2.deletion(t).Trash(ctx, "u1", []string{"r1"}); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("ref error trash err=%v, want ErrStoreUnavailable", err)
+	}
+	if !h2.rows.resources["r1"].TrashedAt.IsZero() {
+		t.Fatal("trash sealed a row despite the reference-check error")
+	}
+	// Invalid input is refused before any row is read.
+	if _, err := inner.Trash(ctx, "u1", nil); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("empty trash err=%v, want ErrInvalidInput", err)
+	}
+	if _, err := inner.Trash(ctx, "", []string{"r1"}); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("ownerless trash err=%v, want ErrInvalidInput", err)
+	}
+}
+
+// Restore clears the trash seal, treats an already active row as an idempotent
+// success, classifies missing/foreign ids and refuses a row whose deletion
+// retry still owns it (both when the row says so and when the store races).
+func TestRestore_ClearsSealAndRefusesPendingDeletion(t *testing.T) {
+	h := newHarness(t)
+	inner := h.deletion(t)
+	ctx := context.Background()
+
+	// Restore an active row: idempotent success with reason already_active.
+	result, err := inner.Restore(ctx, "u1", []string{"r1", "missing", "r1"})
+	if err != nil {
+		t.Fatalf("restore active: %v", err)
+	}
+	if len(result.Restored) != 1 || result.Restored[0] != "r1" ||
+		len(result.NotFound) != 1 || result.NotFound[0] != "missing" || len(result.Failed) != 0 {
+		t.Fatalf("restore active result = %+v", result)
+	}
+	if len(result.Outcomes) != 2 || result.Outcomes[0].Outcome != api.OutcomeRestored ||
+		result.Outcomes[0].Reason != api.ReasonAlreadyActive || result.Outcomes[1].Outcome != api.OutcomeNotFound {
+		t.Fatalf("restore active outcomes = %+v", result.Outcomes)
+	}
+	// A foreign row is reported not_found, never restored.
+	foreign, err := inner.Restore(ctx, "u2", []string{"r1"})
+	if err != nil || len(foreign.NotFound) != 1 || len(foreign.Restored) != 0 {
+		t.Fatalf("foreign restore = %+v err=%v", foreign, err)
+	}
+
+	// Trash r2, then restore it: the seal is cleared and outcome is restored.
+	if _, err := inner.Trash(ctx, "u1", []string{"r2"}); err != nil {
+		t.Fatalf("trash r2: %v", err)
+	}
+	if h.rows.resources["r2"].TrashedAt.IsZero() {
+		t.Fatal("trash did not seal r2")
+	}
+	restored, err := inner.Restore(ctx, "u1", []string{"r2"})
+	if err != nil || len(restored.Restored) != 1 || restored.Restored[0] != "r2" ||
+		len(restored.Outcomes) != 1 || restored.Outcomes[0].Outcome != api.OutcomeRestored || restored.Outcomes[0].Reason != "" {
+		t.Fatalf("restore r2 = %+v err=%v", restored, err)
+	}
+	if !h.rows.resources["r2"].TrashedAt.IsZero() {
+		t.Fatalf("r2 still sealed after restore: %+v", h.rows.resources["r2"])
+	}
+
+	// Row marker says a deletion retry owns it: refused with deletion_pending.
+	row := h.rows.resources["r2"]
+	row.TrashedAt = h.now
+	row.DeletionPending = true
+	h.rows.resources["r2"] = row
+	blocked, err := inner.Restore(ctx, "u1", []string{"r2"})
+	if err != nil || len(blocked.Failed) != 1 || blocked.Failed[0] != "r2" || len(blocked.Restored) != 0 ||
+		len(blocked.Outcomes) != 1 || blocked.Outcomes[0].Outcome != api.OutcomeFailed || blocked.Outcomes[0].Reason != api.ReasonDeletionPending {
+		t.Fatalf("restore pending row = %+v err=%v", blocked, err)
+	}
+
+	// Row read looks active but the store reports a deletion job won the race:
+	// the classified failure is preserved, not turned into a bad store error.
+	row = h.rows.resources["r2"]
+	row.DeletionPending = false
+	row.TrashedAt = h.now
+	h.rows.resources["r2"] = row
+	h.rows.restorePending = map[string]bool{"r2": true}
+	raced, err := inner.Restore(ctx, "u1", []string{"r2"})
+	if err != nil || len(raced.Failed) != 1 || len(raced.Outcomes) != 1 ||
+		raced.Outcomes[0].Outcome != api.OutcomeFailed || raced.Outcomes[0].Reason != api.ReasonDeletionPending {
+		t.Fatalf("restore raced pending = %+v err=%v", raced, err)
+	}
+	if _, err := inner.Restore(ctx, "u1", nil); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("empty restore err=%v, want ErrInvalidInput", err)
+	}
+}
+
+// Hard delete still classifies referenced, missing and failed targets with
+// stable outcomes alongside the legacy Deleted/Failed/Referenced slices.
+func TestDelete_ClassifiesEveryTargetWithOutcomeAndReason(t *testing.T) {
+	h := newHarness(t)
+	h.refs.referenced["r1"] = true
+	h.objects.err = errors.New("oss down")
+	inner := h.deletion(t)
+	result, err := inner.Delete(context.Background(), "u1", []string{"r1", "r2", "missing"})
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(result.Referenced) != 1 || len(result.Failed) != 1 || len(result.Deleted) != 0 ||
+		len(result.NotFound) != 1 || result.NotFound[0] != "missing" {
+		t.Fatalf("delete result = %+v", result)
+	}
+	want := []api.ResourceOutcome{
+		{ResourceID: "r1", Outcome: api.OutcomeReferenced, Reason: api.ReasonReferenced},
+		{ResourceID: "r2", Outcome: api.OutcomeFailed, Reason: api.ReasonDeleteFailed},
+		{ResourceID: "missing", Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound},
+	}
+	if len(result.Outcomes) != len(want) {
+		t.Fatalf("outcomes = %+v, want %+v", result.Outcomes, want)
+	}
+	for i := range want {
+		if result.Outcomes[i] != want[i] {
+			t.Fatalf("outcome %d = %+v, want %+v", i, result.Outcomes[i], want[i])
+		}
+	}
+	if len(h.jobs.failed) != 1 || h.jobs.failed[0].LastError == "" {
+		t.Fatalf("failed job not recorded with a cause: %+v", h.jobs.failed)
 	}
 }

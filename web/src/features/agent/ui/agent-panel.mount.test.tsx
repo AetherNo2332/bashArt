@@ -1,35 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { Window } from 'happy-dom'
 import type { AgentStoreState } from '../model/store'
+import { win } from './test-dom.test'
 
 /**
  * 宿主挂载回归：未接入端口时外壳完整渲染，launcher 开合；
  * 会话 / 目录 / 审批缺口保持空态，不造本地假提交链路。
  * 同时钉住两个真实缺陷：X 关闭交互失效、浮动态贴左上角且高度塌陷。
  */
-
-const win = new Window({ url: 'http://localhost:5274/?lang=zh-CN' })
-const scope = globalThis as unknown as Record<string, unknown>
-scope.window = win
-scope.document = win.document
-scope.navigator = win.navigator
-scope.HTMLElement = win.HTMLElement
-scope.Element = win.Element
-scope.Node = win.Node
-scope.Event = win.Event
-scope.MouseEvent = win.MouseEvent
-scope.KeyboardEvent = win.KeyboardEvent
-scope.getComputedStyle = win.getComputedStyle.bind(win)
-scope.requestAnimationFrame = (callback: (time: number) => void) => setTimeout(() => callback(Date.now()), 0)
-scope.cancelAnimationFrame = (handle: number) => clearTimeout(handle)
-scope.IS_REACT_ACT_ENVIRONMENT = true
-
-class StubResizeObserver {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-}
-scope.ResizeObserver = StubResizeObserver
 
 describe('AgentPanelHost 挂载', () => {
   // 单测内每个用例都从干净的面板真源起步：Zustand 单例的开合 / 草稿态不跨用例残留，随机顺序也稳定。

@@ -4,7 +4,7 @@
  */
 const messages = {
   'creation.home.greeting': '今天想创作什么？',
-  'creation.home.subtitle': '图片、视频、文本与 Agent 创作，从一句提示词开始。',
+  'creation.home.subtitle': '图片、视频与文本创作，从一句提示词开始。',
   'creation.home.inputPlaceholder': '描述你想生成的画面、故事或文案…',
 
   'creation.mode.image': '图片',
@@ -22,6 +22,25 @@ const messages = {
   'creation.suggestion.2': '写一段产品上新的短视频脚本',
   'creation.suggestion.3': '把参考草图扩展成完整的场景概念图',
   'creation.suggestion.4': '提炼一版面向新用户的功能介绍文案',
+  'creation.suggestion.5': '把这段产品介绍改写成三条卖点文案',
+  'creation.suggestion.6': '为一段城市夜景生成分镜提示词',
+  'creation.suggestion.7': '给这个角色设计一张全身概念设定图',
+  'creation.suggestion.8': '把一段口播稿整理成短片脚本大纲',
+
+  'creation.recentCanvases.title': '最近访问的画布',
+  'creation.recentCanvases.browseAll': '查看全部',
+  'creation.recentCanvases.loading': '正在加载最近画布',
+  'creation.recentCanvases.unavailable': '最近访问的画布稍后显示',
+  'creation.recentCanvases.unavailableHint': '登录后会自动加载你最近访问的画布；未登录或功能暂不可用时，首页其他创作入口仍可正常使用。',
+  'creation.recentCanvases.errorTitle': '最近画布加载失败',
+  'creation.recentCanvases.errorHint': '首页内容仍可使用，请重试加载最近画布。',
+  'creation.recentCanvases.retry': '重试',
+  'creation.recentCanvases.empty': '还没有最近访问的画布',
+  'creation.recentCanvases.emptyHint': '打开画布工作台创建第一张画布，最近项目会显示在这里。',
+  'creation.recentCanvases.emptyAction': '去画布工作台',
+  'creation.recentCanvases.nodesAria': '节点数',
+  'creation.recentCanvases.updatedAt': '更新于 {time}',
+  'creation.recentCanvases.open': '打开画布：{title}',
 
   'creation.gallery.title': '模板画廊',
   'creation.gallery.searchPlaceholder': '搜索模板、标签或作者…',

@@ -1,18 +1,22 @@
 // Package http is the HTTP surface of the payment capability: the provider
 // callback, the administrator read routes (orders, reconciliation runs and
-// items, reconciliation CSV export), the administrator write routes (manual
-// reconciliation, order query, order close) and their error mapping. It owns no
-// business rule of its own.
+// items), the administrator export routes (orders, reconciliation runs,
+// reconciliation items and the legacy daily reconciliation export), the
+// administrator write routes (manual reconciliation, order query, order close)
+// and their error mapping. It owns no business rule of its own.
 //
 // Canonical routes:
 //
 //	POST /payment/notify
 //	GET  /payment/admin/orders
+//	GET  /payment/admin/orders/export.csv
 //	POST /payment/admin/orders/{id}/query
 //	POST /payment/admin/orders/{id}/close
 //	GET  /payment/admin/reconciliations
 //	POST /payment/admin/reconciliations
 //	GET  /payment/admin/reconciliations/{run_id}/items
+//	GET  /payment/admin/reconciliations/{run_id}/items/export.csv
+//	GET  /payment/admin/reconciliations/export.csv
 //	GET  /payment/admin/reconciliations/export?day=YYYY-MM-DD
 //
 // Assembly mounts the /payment/ prefix; the handler dispatches within it.
@@ -104,20 +108,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/payment/admin/orders":
 		h.listOrders(w, r)
 		return
-	case "/payment/admin/orders/export":
+	case "/payment/admin/orders/export.csv":
 		h.exportOrders(w, r)
 		return
 	case "/payment/admin/reconciliations":
 		h.reconciliations(w, r)
 		return
+	case "/payment/admin/reconciliations/export.csv":
+		h.exportReconciliations(w, r)
+		return
 	case "/payment/admin/reconciliations/export":
 		h.export(w, r)
-		return
-	case "/payment/admin/items/export":
-		h.exportItems(w, r)
-		return
-	case "/payment/admin/runs/export":
-		h.exportReconciliations(w, r)
 		return
 	}
 	if orderID, action, ok := orderActionPath(r.URL.Path); ok {
@@ -129,8 +130,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if runID, ok := reconciliationItemsPath(r.URL.Path); ok {
-		h.listItems(w, r, runID)
+	if runID, export, ok := reconciliationItemPath(r.URL.Path); ok {
+		if export {
+			h.exportReconciliationItems(w, r, runID)
+		} else {
+			h.listItems(w, r, runID)
+		}
 		return
 	}
 	writeError(w, http.StatusNotFound, "payment.route", "unknown payment route")
@@ -162,19 +167,38 @@ func orderActionPath(path string) (orderID, action string, ok bool) {
 	}
 }
 
-// reconciliationItemsPath extracts {run_id} from
-// /payment/admin/reconciliations/{run_id}/items.
-func reconciliationItemsPath(path string) (string, bool) {
+// reconciliationItemPath extracts {run_id} and whether the route is the CSV
+// export from /payment/admin/reconciliations/{run_id}/items[/export.csv]. A
+// run id is one non-empty path segment; a quote, backslash or control
+// character is refused here so the id can never reach a response header.
+func reconciliationItemPath(path string) (runID string, export bool, ok bool) {
 	const prefix = "/payment/admin/reconciliations/"
-	const suffix = "/items"
-	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, suffix) {
-		return "", false
+	if !strings.HasPrefix(path, prefix) {
+		return "", false, false
 	}
-	runID := strings.TrimSuffix(strings.TrimPrefix(path, prefix), suffix)
-	if runID == "" || strings.Contains(runID, "/") {
-		return "", false
+	rest := strings.TrimPrefix(path, prefix)
+	switch {
+	case strings.HasSuffix(rest, "/items/export.csv"):
+		runID, export = strings.TrimSuffix(rest, "/items/export.csv"), true
+	case strings.HasSuffix(rest, "/items"):
+		runID = strings.TrimSuffix(rest, "/items")
+	default:
+		return "", false, false
 	}
-	return runID, true
+	if runID == "" || strings.ContainsAny(runID, "/\"\\") || hasControl(runID) {
+		return "", false, false
+	}
+	return runID, export, true
+}
+
+// hasControl reports whether a path segment carries a control character.
+func hasControl(value string) bool {
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // notify accepts one provider callback. The raw body is forwarded untouched so
@@ -433,11 +457,12 @@ func (h *Handler) export(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	httpx.WriteCSV(w, "reconciliation-"+day+".csv", body)
+	writeCSV(w, "reconciliation-"+day+".csv", body)
 }
 
 // exportOrders streams the matching payment orders as CSV. Filters mirror the
-// paged order list; the row bound is the capability's MaxExportRows.
+// paged order list; page/page_size are ignored and the row bound is the
+// capability's MaxExportRows.
 func (h *Handler) exportOrders(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.requireAdmin(w, r); !ok {
 		return
@@ -447,14 +472,6 @@ func (h *Handler) exportOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	page, ok := queryInt(w, query.Get("page"), "page")
-	if !ok {
-		return
-	}
-	pageSize, ok := queryInt(w, query.Get("page_size"), "page_size")
-	if !ok {
-		return
-	}
 	body, err := h.adminExport.ExportOrdersCSV(r.Context(), api.OrderQuery{
 		Status:    query.Get("status"),
 		Keyword:   query.Get("keyword"),
@@ -462,8 +479,6 @@ func (h *Handler) exportOrders(w http.ResponseWriter, r *http.Request) {
 		TimeField: query.Get("time_field"),
 		From:      query.Get("from"),
 		To:        query.Get("to"),
-		Page:      page,
-		PageSize:  pageSize,
 	})
 	if err != nil {
 		writeClassified(w, err)
@@ -472,7 +487,9 @@ func (h *Handler) exportOrders(w http.ResponseWriter, r *http.Request) {
 	writeCSV(w, "payment-orders.csv", body)
 }
 
-// exportReconciliations streams the matching reconciliation runs as CSV.
+// exportReconciliations streams the matching reconciliation runs as CSV. The
+// dedicated .csv path keeps the legacy /reconciliations/export?day= route
+// (which recomputes one day) distinct from the stored-run export.
 func (h *Handler) exportReconciliations(w http.ResponseWriter, r *http.Request) {
 	if _, ok := h.requireAdmin(w, r); !ok {
 		return
@@ -491,12 +508,14 @@ func (h *Handler) exportReconciliations(w http.ResponseWriter, r *http.Request) 
 		writeClassified(w, err)
 		return
 	}
-	writeCSV(w, "reconciliation-runs.csv", body)
+	writeCSV(w, "payment-reconciliations.csv", body)
 }
 
-// exportItems streams the matching reconciliation item rows as CSV. run_id is
-// required; result is an exact kind filter.
-func (h *Handler) exportItems(w http.ResponseWriter, r *http.Request) {
+// exportReconciliationItems streams the item rows of one reconciliation run as
+// CSV. run_id comes from the path; result is an exact kind filter. An unknown
+// run is 404 and a run not in the done state is 409, both through the
+// capability's classified errors.
+func (h *Handler) exportReconciliationItems(w http.ResponseWriter, r *http.Request, runID string) {
 	if _, ok := h.requireAdmin(w, r); !ok {
 		return
 	}
@@ -505,19 +524,23 @@ func (h *Handler) exportItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	query := r.URL.Query()
-	body, err := h.adminExport.ExportItemsCSV(r.Context(), api.ReconciliationItemQuery{
-		RunID:  strings.TrimSpace(query.Get("run_id")),
+	body, err := h.adminExport.ExportReconciliationItemsCSV(r.Context(), api.ReconciliationItemQuery{
+		RunID:  runID,
 		Result: query.Get("result"),
 	})
 	if err != nil {
 		writeClassified(w, err)
 		return
 	}
-	writeCSV(w, "reconciliation-items.csv", body)
+	writeCSV(w, "payment-reconciliation-items-"+runID+".csv", body)
 }
 
-// writeCSV sets the CSV content type and disposition and streams the body.
+// writeCSV frames one CSV response with the header set shared by every payment
+// export: no caching, no content sniffing, an attachment disposition with the
+// caller's file name and the CSV content type.
 func writeCSV(w http.ResponseWriter, filename string, body []byte) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	httpx.WriteCSV(w, filename, body)
 }
 
@@ -549,7 +572,7 @@ func writeClassified(w http.ResponseWriter, err error) {
 		// A provider that cannot be asked is a bad gateway, not a broken payment
 		// service: the caller may retry once the channel answers, and nothing was
 		// charged or closed meanwhile.
-		writeError(w, http.StatusBadGateway, "payment.provider_unavailable", "payment provider unavailable")
+		writeError(w, http.StatusBadGateway, errclass.Code(err), "payment provider unavailable")
 	case errors.Is(err, api.ErrStoreUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "payment.unavailable", "payment store unavailable")
 	default:

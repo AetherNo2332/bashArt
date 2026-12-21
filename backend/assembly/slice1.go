@@ -269,6 +269,11 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	}
 	out.Identity = identityModule
 	out.Routes.Handle("/identity/", identityHandler)
+	// The administrator user directory lives under /admin/users but is projected
+	// by the identity surface; identity's admin gate resolves the acting account
+	// for every request before any directory method runs.
+	out.Routes.Handle("/admin/users", identityHandler)
+	out.Routes.Handle("/admin/users/", identityHandler)
 
 	canvasModule, canvasHandler, err := wireCanvas(handle, identityModule)
 	if err != nil {

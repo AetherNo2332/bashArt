@@ -4,11 +4,23 @@
  */
 
 export { AssetsPage } from './ui/assets-page'
-export { EagleSourcePage } from './ui/eagle-source-page'
 
-export { createUnavailableAssetsPorts, UnavailablePortError } from './api/unavailable-ports'
+export {
+  createUnavailableAssetsPorts,
+  UNAVAILABLE_ASSET_CAPABILITIES,
+  UnavailablePortError,
+} from './api/unavailable-ports'
 
-export type { AssetsPorts } from './model/ports'
+export type {
+  AssetCapabilityFlags,
+  AssetCatalogPort,
+  AssetDeletionPort,
+  AssetQuotaPort,
+  AssetScopePort,
+  AssetsPorts,
+} from './model/ports'
+
+export { ASSET_KINDS, ASSET_SORTS, EMPTY_FACTS, emptyFilter, unknownQuota } from './model/types'
 
 export type {
   ArkGroup,
@@ -17,15 +29,24 @@ export type {
   AssetFacts,
   AssetFilter,
   AssetFolder,
+  AssetFolderPage,
+  AssetFolderQuery,
+  AssetFolderSort,
   AssetFormDraft,
   AssetItem,
   AssetKind,
+  AssetPage,
   AssetRef,
+  AssetScope,
+  AssetSort,
   AssetStatus,
   DeleteResult,
   ExternalAssetItem,
   ExternalAssetSource,
   QuotaStatus,
+  ResourceOutcome,
+  RestoreResult,
+  TrashResult,
   UploadItem,
   UploadStatus,
 } from './model/types'

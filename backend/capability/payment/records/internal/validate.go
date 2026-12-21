@@ -1,6 +1,7 @@
-// Package internal holds the pure query validation of payment admin reads:
-// pagination defaults and bounds, the time_field vocabulary, YYYY-MM-DD day
-// validation and error classification. No port, no IO.
+// Package internal holds the pure query validation of payment admin reads and
+// exports: pagination defaults and bounds, the time_field vocabulary,
+// YYYY-MM-DD day validation, export normalization and error classification. No
+// port, no IO.
 package internal
 
 import (
@@ -14,10 +15,42 @@ import (
 
 const dateLayout = "2006-01-02"
 
+// RunStatusDone is the only stored reconciliation run status. RecordReconciliation
+// writes a run header as done inside one transaction; the item export keeps the
+// defensive refusal of any other status.
+const RunStatusDone = "done"
+
 // NormalizeOrderQuery validates the order list query and fills its defaults:
 // page 1, default page size, time_field "created". Every invalid combination
 // is api.ErrInvalidRequest.
 func NormalizeOrderQuery(query api.OrderQuery) (api.OrderQuery, error) {
+	query, err := normalizeOrderFilters(query)
+	if err != nil {
+		return api.OrderQuery{}, err
+	}
+	page, pageSize, err := normalizePage(query.Page, query.PageSize)
+	if err != nil {
+		return api.OrderQuery{}, err
+	}
+	query.Page, query.PageSize = page, pageSize
+	return query, nil
+}
+
+// NormalizeOrderExport validates the order export query with the same filters
+// as the list but without pagination: page and page_size are ignored, never
+// validated or forwarded.
+func NormalizeOrderExport(query api.OrderQuery) (api.OrderQuery, error) {
+	query, err := normalizeOrderFilters(query)
+	if err != nil {
+		return api.OrderQuery{}, err
+	}
+	query.Page, query.PageSize = 0, 0
+	return query, nil
+}
+
+// normalizeOrderFilters is the one validation of the order filter fields shared
+// by the paged list and the export.
+func normalizeOrderFilters(query api.OrderQuery) (api.OrderQuery, error) {
 	query.Status = strings.TrimSpace(query.Status)
 	query.Keyword = strings.TrimSpace(query.Keyword)
 	query.Provider = strings.TrimSpace(query.Provider)
@@ -30,11 +63,6 @@ func NormalizeOrderQuery(query api.OrderQuery) (api.OrderQuery, error) {
 	default:
 		return api.OrderQuery{}, Invalid("payment: time_field must be created, paid or credited")
 	}
-	page, pageSize, err := normalizePage(query.Page, query.PageSize)
-	if err != nil {
-		return api.OrderQuery{}, err
-	}
-	query.Page, query.PageSize = page, pageSize
 	from, to, err := normalizeRange(query.From, query.To)
 	if err != nil {
 		return api.OrderQuery{}, err
@@ -45,12 +73,33 @@ func NormalizeOrderQuery(query api.OrderQuery) (api.OrderQuery, error) {
 
 // NormalizeReconciliationQuery validates the reconciliation run list query.
 func NormalizeReconciliationQuery(query api.ReconciliationQuery) (api.ReconciliationQuery, error) {
-	query.Status = strings.TrimSpace(query.Status)
+	query, err := normalizeReconciliationFilters(query)
+	if err != nil {
+		return api.ReconciliationQuery{}, err
+	}
 	page, pageSize, err := normalizePage(query.Page, query.PageSize)
 	if err != nil {
 		return api.ReconciliationQuery{}, err
 	}
 	query.Page, query.PageSize = page, pageSize
+	return query, nil
+}
+
+// NormalizeReconciliationExport validates the reconciliation run export query:
+// the list filters without pagination, so page and page_size are ignored.
+func NormalizeReconciliationExport(query api.ReconciliationQuery) (api.ReconciliationQuery, error) {
+	query, err := normalizeReconciliationFilters(query)
+	if err != nil {
+		return api.ReconciliationQuery{}, err
+	}
+	query.Page, query.PageSize = 0, 0
+	return query, nil
+}
+
+// normalizeReconciliationFilters is the one validation of the run filter fields
+// shared by the paged list and the export.
+func normalizeReconciliationFilters(query api.ReconciliationQuery) (api.ReconciliationQuery, error) {
+	query.Status = strings.TrimSpace(query.Status)
 	from, to, err := normalizeRange(query.From, query.To)
 	if err != nil {
 		return api.ReconciliationQuery{}, err
@@ -62,16 +111,38 @@ func NormalizeReconciliationQuery(query api.ReconciliationQuery) (api.Reconcilia
 // NormalizeReconciliationItemQuery validates the item list query: run_id is
 // required and result is the exact kind filter (empty means all kinds).
 func NormalizeReconciliationItemQuery(query api.ReconciliationItemQuery) (api.ReconciliationItemQuery, error) {
-	query.RunID = strings.TrimSpace(query.RunID)
-	if query.RunID == "" {
-		return api.ReconciliationItemQuery{}, Invalid("payment: run_id is required")
+	query, err := normalizeItemFilters(query)
+	if err != nil {
+		return api.ReconciliationItemQuery{}, err
 	}
-	query.Result = strings.TrimSpace(query.Result)
 	page, pageSize, err := normalizePage(query.Page, query.PageSize)
 	if err != nil {
 		return api.ReconciliationItemQuery{}, err
 	}
 	query.Page, query.PageSize = page, pageSize
+	return query, nil
+}
+
+// NormalizeReconciliationItemExport validates the item export query: run_id is
+// required, result is the exact kind filter and pagination is ignored. The
+// result kind is passed through exactly; no second kind vocabulary lives here.
+func NormalizeReconciliationItemExport(query api.ReconciliationItemQuery) (api.ReconciliationItemQuery, error) {
+	query, err := normalizeItemFilters(query)
+	if err != nil {
+		return api.ReconciliationItemQuery{}, err
+	}
+	query.Page, query.PageSize = 0, 0
+	return query, nil
+}
+
+// normalizeItemFilters is the one validation of the item filter fields shared
+// by the paged list and the export.
+func normalizeItemFilters(query api.ReconciliationItemQuery) (api.ReconciliationItemQuery, error) {
+	query.RunID = strings.TrimSpace(query.RunID)
+	if query.RunID == "" {
+		return api.ReconciliationItemQuery{}, Invalid("payment: run_id is required")
+	}
+	query.Result = strings.TrimSpace(query.Result)
 	return query, nil
 }
 
@@ -121,6 +192,22 @@ func validateDay(day string) error {
 // Invalid classifies a caller mistake.
 func Invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", api.ErrInvalidRequest, fmt.Sprintf(format, args...))
+}
+
+// LimitExceeded classifies an export that matches more than MaxExportRows.
+func LimitExceeded(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", api.ErrLimitExceeded, fmt.Sprintf(format, args...))
+}
+
+// NotFound classifies an unknown object named by an export request.
+func NotFound(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", api.ErrNotFound, fmt.Sprintf(format, args...))
+}
+
+// IllegalTransition classifies an object whose stored state refuses the read
+// (a reconciliation run that is not done).
+func IllegalTransition(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", api.ErrIllegalTransition, fmt.Sprintf(format, args...))
 }
 
 // StoreError wraps a persistence failure in the capability's own sentinel;
