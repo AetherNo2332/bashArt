@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	"bashart/backend/capability/protocol/api"
+	generationapi "bashart/backend/capability/generation/api"
 )
 
-func specJSON(t *testing.T, spec api.CapabilitySpec) string {
+func specJSON(t *testing.T, spec generationapi.CapabilitySpec) string {
 	t.Helper()
 	raw, err := json.Marshal(spec)
 	if err != nil {
@@ -18,11 +18,21 @@ func specJSON(t *testing.T, spec api.CapabilitySpec) string {
 
 func num(v float64) *float64 { return &v }
 
+func videoSpec() generationapi.CapabilitySpec {
+	return generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Operations: []string{"text_to_video", "image_to_video"},
+		Inputs:     map[string]generationapi.InputConstraint{"image": {Min: 0, Max: 3}},
+		Options: map[string]generationapi.OptionConstraint{
+			"videoSeconds": {Min: num(1), Max: num(8), Step: num(1)},
+		},
+		Resolutions: []generationapi.ResolutionPreset{{Name: "1080p", Width: 1920, Height: 1080}},
+	}
+}
+
 // INV-6: an empty promise imposes no constraint, regardless of actual.
 func TestCoversEmptyPromise(t *testing.T) {
-	actual := specJSON(t, api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Control: "select", Kind: "ratio", Values: []string{"16:9"}},
-	})
+	actual := specJSON(t, videoSpec())
 	cases := []struct {
 		name     string
 		actual   string
@@ -32,8 +42,8 @@ func TestCoversEmptyPromise(t *testing.T) {
 		{"empty object promise", actual, "{}"},
 		{"empty promise with empty actual", "", "{}"},
 		{"null promise", actual, "null"},
-		{"empty field promise", actual, `{"ratios":{}}`},
-		{"empty map promise", actual, `{"references":{}}`},
+		{"malformed promise", actual, "{not json"},
+		{"array promise", actual, `[]`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,254 +54,201 @@ func TestCoversEmptyPromise(t *testing.T) {
 	}
 }
 
-// Fail-closed: malformed or empty facts never cover a non-empty promise, and
-// a malformed promise is rejected without panic.
-func TestCoversFailClosed(t *testing.T) {
-	promised := specJSON(t, api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Control: "select", Kind: "ratio", Values: []string{"16:9"}},
-	})
-	actual := specJSON(t, api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Control: "select", Kind: "ratio", Values: []string{"16:9", "4:3"}},
-	})
+// Key fix: empty/malformed channel facts are a wildcard, not "no ability".
+func TestCoversEmptyActualWildcard(t *testing.T) {
+	promised := specJSON(t, videoSpec())
 	cases := []struct {
-		name     string
-		actual   string
-		promised string
+		name   string
+		actual string
 	}{
-		{"empty actual", "", promised},
-		{"malformed actual", "{not json", promised},
-		{"empty object actual", "{}", promised},
-		{"null actual", "null", promised},
-		{"malformed promise", actual, "{not json"},
-		{"truncated promise", actual, `{"ratios":`},
-		{"promise as array", actual, `[]`},
+		{"empty actual", ""},
+		{"empty object actual", "{}"},
+		{"null actual", "null"},
+		{"malformed actual", "{not json"},
+		{"array actual", `[]`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if Covers(tc.actual, tc.promised) {
-				t.Fatalf("Covers(%q, %q) = true, want false", tc.actual, tc.promised)
+			if !Covers(tc.actual, promised) {
+				t.Fatalf("Covers(%q, promised) = false, want true (empty actual = wildcard)", tc.actual)
 			}
 		})
 	}
 }
 
-// select / multiselect: promised.values must be a subset of actual.values.
-func TestCoversValuesSubset(t *testing.T) {
-	actual := specJSON(t, api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Control: "select", Kind: "ratio", Values: []string{"16:9", "4:3", "1:1"}},
-	})
-	subset := specJSON(t, api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Control: "select", Kind: "ratio", Values: []string{"16:9", "4:3"}},
-	})
-	outside := specJSON(t, api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Control: "select", Kind: "ratio", Values: []string{"16:9", "9:16"}},
-	})
-	missingDimension := specJSON(t, api.CapabilitySpec{
-		Resolutions: &api.FieldSpec{Control: "select", Kind: "resolution", Values: []string{"1080p"}},
-	})
-	emptyActualValues := specJSON(t, api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Control: "select", Kind: "ratio", Values: []string{}},
-	})
+// capability type mismatch is rejected only when both sides declare one.
+func TestCoversCapabilityMismatch(t *testing.T) {
+	actual := specJSON(t, generationapi.CapabilitySpec{Version: 1, Capability: "image"})
+	promised := specJSON(t, generationapi.CapabilitySpec{Version: 1, Capability: "video"})
+	oneSide := specJSON(t, generationapi.CapabilitySpec{Version: 1})
 
-	if !Covers(actual, subset) {
-		t.Fatal("promised values subset of actual must be covered")
+	if Covers(actual, promised) {
+		t.Fatal("mismatched capability types must not cover")
 	}
-	if Covers(actual, outside) {
-		t.Fatal("promised value outside actual must not be covered")
+	if !Covers(actual, oneSide) {
+		t.Fatal("promise without capability is not constrained on capability")
 	}
-	if Covers(actual, missingDimension) {
-		t.Fatal("actual missing the promised dimension must not cover")
-	}
-	if Covers(emptyActualValues, subset) {
-		t.Fatal("actual with empty values must not cover a valued promise")
+	if !Covers(oneSide, promised) {
+		t.Fatal("actual without capability is a wildcard on capability")
 	}
 }
 
-// number: promised.min >= actual.min and promised.max <= actual.max.
-func TestCoversNumericBounds(t *testing.T) {
-	actual := specJSON(t, api.CapabilitySpec{
-		Durations: &api.FieldSpec{Control: "number", Kind: "duration", Min: num(1), Max: num(10)},
+// operations: every promised operation must be supported; empty actual ops
+// are a wildcard.
+func TestCoversOperations(t *testing.T) {
+	actual := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Operations: []string{"text_to_video", "image_to_video"},
 	})
-	inside := specJSON(t, api.CapabilitySpec{
-		Durations: &api.FieldSpec{Control: "number", Kind: "duration", Min: num(2), Max: num(8)},
+	covered := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Operations: []string{"text_to_video"},
 	})
-	equal := specJSON(t, api.CapabilitySpec{
-		Durations: &api.FieldSpec{Control: "number", Kind: "duration", Min: num(1), Max: num(10)},
+	exceeded := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Operations: []string{"text_to_video", "reference_to_video"},
 	})
-	tooLowMin := specJSON(t, api.CapabilitySpec{
-		Durations: &api.FieldSpec{Control: "number", Kind: "duration", Min: num(0)},
-	})
-	tooHighMax := specJSON(t, api.CapabilitySpec{
-		Durations: &api.FieldSpec{Control: "number", Kind: "duration", Max: num(11)},
-	})
-	promisedMin := specJSON(t, api.CapabilitySpec{
-		Durations: &api.FieldSpec{Control: "number", Kind: "duration", Min: num(2), Max: num(5)},
-	})
-	maxOnly := specJSON(t, api.CapabilitySpec{
-		Durations: &api.FieldSpec{Control: "number", Kind: "duration", Max: num(5)},
-	})
-	actualNoMin := specJSON(t, api.CapabilitySpec{
-		Durations: &api.FieldSpec{Control: "number", Kind: "duration", Max: num(20)},
-	})
-	actualNoMax := specJSON(t, api.CapabilitySpec{
-		Durations: &api.FieldSpec{Control: "number", Kind: "duration", Min: num(0)},
+	wildcardActual := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
 	})
 
-	for _, tc := range []struct {
-		name     string
-		actual   string
-		promised string
-		want     bool
-	}{
-		{"inside", actual, inside, true},
-		{"equal bounds", actual, equal, true},
-		{"min below actual", actual, tooLowMin, false},
-		{"max above actual", actual, tooHighMax, false},
-		{"promised max only", actual, maxOnly, true},
-		{"actual missing min", actualNoMin, promisedMin, false},
-		{"actual missing max", actualNoMax, tooHighMax, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := Covers(tc.actual, tc.promised); got != tc.want {
-				t.Fatalf("Covers = %v, want %v", got, tc.want)
-			}
-		})
+	if !Covers(actual, covered) {
+		t.Fatal("promised operations supported by actual must cover")
+	}
+	if Covers(actual, exceeded) {
+		t.Fatal("promised operation absent from actual must not cover")
+	}
+	if !Covers(wildcardActual, exceeded) {
+		t.Fatal("empty actual operations are a wildcard and must cover")
 	}
 }
 
-// control / kind must agree when both sides declare them.
-func TestCoversControlKindMismatch(t *testing.T) {
-	actual := specJSON(t, api.CapabilitySpec{
-		Quality: &api.FieldSpec{Control: "select", Kind: "quality", Values: []string{"hd", "4k"}},
+// inputs: promised [min,max] must fit the channel's same-name constraint.
+func TestCoversInputs(t *testing.T) {
+	actual := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "image",
+		Inputs: map[string]generationapi.InputConstraint{"image": {Min: 0, Max: 4}},
 	})
-	same := specJSON(t, api.CapabilitySpec{
-		Quality: &api.FieldSpec{Control: "select", Kind: "quality", Values: []string{"hd"}},
+	covered := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "image",
+		Inputs: map[string]generationapi.InputConstraint{"image": {Min: 1, Max: 3}},
 	})
-	controlMismatch := specJSON(t, api.CapabilitySpec{
-		Quality: &api.FieldSpec{Control: "slider", Kind: "quality"},
+	tooWide := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "image",
+		Inputs: map[string]generationapi.InputConstraint{"image": {Min: 0, Max: 5}},
 	})
-	kindMismatch := specJSON(t, api.CapabilitySpec{
-		Quality: &api.FieldSpec{Control: "select", Kind: "ratio"},
+	missingName := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "image",
+		Inputs: map[string]generationapi.InputConstraint{"video": {Min: 0, Max: 1}},
 	})
-	promisedOnlyControl := specJSON(t, api.CapabilitySpec{
-		Quality: &api.FieldSpec{Control: "select"},
+	zeroRange := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "image",
+		Inputs: map[string]generationapi.InputConstraint{"video": {Min: 0, Max: 0}},
 	})
 
-	if !Covers(actual, same) {
-		t.Fatal("matching control and kind must cover")
+	if !Covers(actual, covered) {
+		t.Fatal("promised input range inside actual must cover")
 	}
-	if Covers(actual, controlMismatch) {
-		t.Fatal("control mismatch must not cover")
+	if Covers(actual, tooWide) {
+		t.Fatal("promised input range exceeding actual must not cover")
 	}
-	if Covers(actual, kindMismatch) {
-		t.Fatal("kind mismatch must not cover")
+	if Covers(actual, missingName) {
+		t.Fatal("missing channel input (treated {0,0}) must not cover a non-zero promise")
 	}
-	if !Covers(actual, promisedOnlyControl) {
-		t.Fatal("empty promised kind is not compared")
+	if !Covers(actual, zeroRange) {
+		t.Fatal("promised input {0,0} is covered by missing channel constraint {0,0}")
 	}
 }
 
-// references: recurse per key; a promised key absent in actual fails.
-func TestCoversReferencesRecursive(t *testing.T) {
-	actual := specJSON(t, api.CapabilitySpec{
-		References: map[string]*api.FieldSpec{
-			"image": {Control: "select", Kind: "reference", Values: []string{"url", "base64"}},
-			"audio": {Control: "select", Kind: "reference", Values: []string{"url"}},
+// options: promised values/range must be covered by the channel option.
+func TestCoversOptions(t *testing.T) {
+	actual := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Options: map[string]generationapi.OptionConstraint{
+			"quality":      {Values: []any{"hd", "4k"}},
+			"videoSeconds": {Min: num(1), Max: num(10)},
 		},
 	})
-	subset := specJSON(t, api.CapabilitySpec{
-		References: map[string]*api.FieldSpec{
-			"image": {Control: "select", Kind: "reference", Values: []string{"url"}},
+	coveredValues := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Options: map[string]generationapi.OptionConstraint{
+			"quality": {Values: []any{"hd"}},
 		},
 	})
-	outside := specJSON(t, api.CapabilitySpec{
-		References: map[string]*api.FieldSpec{
-			"image": {Values: []string{"file"}},
+	exceededValues := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Options: map[string]generationapi.OptionConstraint{
+			"quality": {Values: []any{"hd", "8k"}},
 		},
 	})
-	missingKey := specJSON(t, api.CapabilitySpec{
-		References: map[string]*api.FieldSpec{
-			"video": {Values: []string{"url"}},
+	coveredRange := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Options: map[string]generationapi.OptionConstraint{
+			"videoSeconds": {Min: num(2), Max: num(8)},
 		},
 	})
-	kindMismatch := specJSON(t, api.CapabilitySpec{
-		References: map[string]*api.FieldSpec{
-			"image": {Control: "select", Kind: "file"},
+	exceededRange := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Options: map[string]generationapi.OptionConstraint{
+			"videoSeconds": {Min: num(0), Max: num(8)},
+		},
+	})
+	missingOption := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Options: map[string]generationapi.OptionConstraint{
+			"unknown": {Values: []any{"x"}},
 		},
 	})
 
-	if !Covers(actual, subset) {
-		t.Fatal("nested value subset must cover")
+	if !Covers(actual, coveredValues) {
+		t.Fatal("promised option values inside actual must cover")
 	}
-	if Covers(actual, outside) {
-		t.Fatal("nested value outside actual must not cover")
+	if Covers(actual, exceededValues) {
+		t.Fatal("promised option value absent from actual must not cover")
 	}
-	if Covers(actual, missingKey) {
-		t.Fatal("promised reference key absent in actual must not cover")
+	if !Covers(actual, coveredRange) {
+		t.Fatal("promised option range inside actual must cover")
 	}
-	if Covers(actual, kindMismatch) {
-		t.Fatal("nested kind mismatch must not cover")
+	if Covers(actual, exceededRange) {
+		t.Fatal("promised option range exceeding actual must not cover")
+	}
+	if Covers(actual, missingOption) {
+		t.Fatal("missing channel option must not cover a non-empty promise")
 	}
 }
 
-// parameters: same recursive rules, including numeric bounds per key.
-func TestCoversParametersRecursive(t *testing.T) {
-	actual := specJSON(t, api.CapabilitySpec{
-		Parameters: map[string]*api.FieldSpec{
-			"steps": {Control: "number", Kind: "int", Min: num(1), Max: num(100)},
-			"seed":  {Control: "number", Kind: "int", Min: num(0), Max: num(999)},
-		},
+// resolutions: preset existence/equality by name/width/height only.
+func TestCoversResolutions(t *testing.T) {
+	actual := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Resolutions: []generationapi.ResolutionPreset{{Name: "1080p", Width: 1920, Height: 1080}},
 	})
-	inside := specJSON(t, api.CapabilitySpec{
-		Parameters: map[string]*api.FieldSpec{
-			"steps": {Control: "number", Kind: "int", Min: num(5), Max: num(50)},
-		},
+	covered := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Resolutions: []generationapi.ResolutionPreset{{Name: "1080p", Width: 1920, Height: 1080}},
 	})
-	belowMin := specJSON(t, api.CapabilitySpec{
-		Parameters: map[string]*api.FieldSpec{
-			"steps": {Min: num(0)},
-		},
-	})
-	missingKey := specJSON(t, api.CapabilitySpec{
-		Parameters: map[string]*api.FieldSpec{
-			"cfg": {Min: num(1)},
-		},
+	mismatch := specJSON(t, generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Resolutions: []generationapi.ResolutionPreset{{Name: "720p", Width: 1280, Height: 720}},
 	})
 
-	if !Covers(actual, inside) {
-		t.Fatal("nested bounds inside actual must cover")
+	if !Covers(actual, covered) {
+		t.Fatal("matching resolution preset must cover")
 	}
-	if Covers(actual, belowMin) {
-		t.Fatal("nested min below actual must not cover")
-	}
-	if Covers(actual, missingKey) {
-		t.Fatal("promised parameter key absent in actual must not cover")
+	if Covers(actual, mismatch) {
+		t.Fatal("absent resolution preset must not cover")
 	}
 }
 
-// Extra actual dimensions never hurt: the channel may simply be stronger.
-func TestCoversActualStronger(t *testing.T) {
-	actual := specJSON(t, api.CapabilitySpec{
-		Ratios:      &api.FieldSpec{Values: []string{"16:9", "4:3"}},
-		Resolutions: &api.FieldSpec{Values: []string{"720p", "1080p", "4k"}},
-		Durations:   &api.FieldSpec{Min: num(1), Max: num(30)},
-		Voices:      &api.FieldSpec{Values: []string{"alice"}},
-	})
-	promised := specJSON(t, api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Values: []string{"16:9"}},
-	})
-	if !Covers(actual, promised) {
-		t.Fatal("extra actual dimensions must not block coverage")
-	}
-}
-
-// The typed helper and the injectable constructor agree with the JSON facade.
+// The typed helper agrees with the JSON facade, and New returns a handle.
 func TestCoversSpecAndNew(t *testing.T) {
-	actual := api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Control: "select", Kind: "ratio", Values: []string{"16:9", "4:3"}},
+	actual := generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Operations: []string{"text_to_video", "image_to_video"},
 	}
-	promised := api.CapabilitySpec{
-		Ratios: &api.FieldSpec{Control: "select", Kind: "ratio", Values: []string{"4:3"}},
+	promised := generationapi.CapabilitySpec{
+		Version: 1, Capability: "video",
+		Operations: []string{"text_to_video"},
 	}
 	if !CoversSpec(actual, promised) {
 		t.Fatal("CoversSpec must accept a covered promise")

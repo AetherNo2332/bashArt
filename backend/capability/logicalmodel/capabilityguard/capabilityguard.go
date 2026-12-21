@@ -1,14 +1,20 @@
 // Package capabilityguard provides the pure capability-coverage invariant:
 // a revision's product promise must be covered by the channel's physical
-// capability facts (promised subset of actual). It performs no IO and holds
-// no state. The only facade operation is Covers; New merely returns the same
-// predicate as an injectable func value.
+// capability facts (promised subset of actual). Both sides are generation
+// capability specs. The package performs no IO and holds no state.
+//
+// Coverage semantics follow the design ruling
+// docs/design/gen2/capability-fact-vs-product-promise-2026-12-21.md §5 and the
+// old project's logicalmodel/coverage.go: an empty or unrecognisable spec is
+// "no constraint" (wildcard), so both an empty promise and empty channel facts
+// are allowed. Only a declared, recognised constraint can reject a pair.
 package capabilityguard
 
 import (
 	"encoding/json"
+	"reflect"
 
-	"bashart/backend/capability/protocol/api"
+	generationapi "bashart/backend/capability/generation/api"
 )
 
 // Deps is intentionally empty: the guard has no IO, no collaborators and no
@@ -26,131 +32,213 @@ func New(deps Deps) (T, error) {
 	return T{}, nil
 }
 
-// Covers reports whether the promised capability spec is fully covered by the
-// actual channel capability spec (promised subset of actual). Both inputs are
-// JSON strings shaped as api.CapabilitySpec. Fail-closed: malformed or empty
-// actual facts never cover a non-empty promise; an empty promise covers all.
+// Covers reports whether the promised capability spec is covered by the actual
+// channel capability spec. Both inputs are JSON strings shaped as
+// generationapi.CapabilitySpec.
+//
+// Empty / "{}" / malformed inputs mean "no constraint" and are allowed:
+//   - an empty promise imposes nothing, so it is always covered;
+//   - empty channel facts are a wildcard (unconstrained), not "no ability".
+//
+// Only recognised, declared constraints are compared (capability, operations,
+// inputs, options, resolutions); see coversSpec.
 func Covers(actualJSON, promisedJSON string) bool {
+	var promised generationapi.CapabilitySpec
 	if promisedJSON == "" {
 		return true
 	}
-	var promised api.CapabilitySpec
 	if err := json.Unmarshal([]byte(promisedJSON), &promised); err != nil {
-		return false
+		return true // fail-open: an unrecognisable promise is not a constraint
 	}
 	if isEmptySpec(promised) {
 		return true
 	}
 
+	var actual generationapi.CapabilitySpec
 	if actualJSON == "" {
-		return false
-	}
-	var actual api.CapabilitySpec
-	if err := json.Unmarshal([]byte(actualJSON), &actual); err != nil {
-		return false
-	}
-	return coversSpec(actual, promised)
-}
-
-// CoversSpec is the typed counterpart of Covers, kept unexported-equivalent
-// for callers that already own the DTOs. It is exported only from this facade.
-func CoversSpec(actual, promised api.CapabilitySpec) bool {
-	return coversSpec(actual, promised)
-}
-
-func coversSpec(actual, promised api.CapabilitySpec) bool {
-	if !coversField(actual.Ratios, promised.Ratios) {
-		return false
-	}
-	if !coversField(actual.Resolutions, promised.Resolutions) {
-		return false
-	}
-	if !coversField(actual.Durations, promised.Durations) {
-		return false
-	}
-	if !coversField(actual.Voices, promised.Voices) {
-		return false
-	}
-	if !coversField(actual.Quality, promised.Quality) {
-		return false
-	}
-	if !coversField(actual.MaxOutputs, promised.MaxOutputs) {
-		return false
-	}
-	if !coversMap(actual.References, promised.References) {
-		return false
-	}
-	if !coversMap(actual.Parameters, promised.Parameters) {
-		return false
-	}
-	return true
-}
-
-func coversMap(actual, promised map[string]*api.FieldSpec) bool {
-	for key, promisedField := range promised {
-		actualField, ok := actual[key]
-		if !ok || !coversField(actualField, promisedField) {
-			return false
-		}
-	}
-	return true
-}
-
-func coversField(actual, promised *api.FieldSpec) bool {
-	if isEmptyField(promised) {
 		return true
 	}
-	if actual == nil {
+	if err := json.Unmarshal([]byte(actualJSON), &actual); err != nil {
+		return true // fail-open: unrecognisable channel facts are a wildcard
+	}
+	if isEmptySpec(actual) {
+		return true
+	}
+	return coversSpec(actual, promised)
+}
+
+// CoversSpec is the typed counterpart of Covers for callers that already own
+// the DTOs. Exported only from this facade.
+func CoversSpec(actual, promised generationapi.CapabilitySpec) bool {
+	if isEmptySpec(promised) || isEmptySpec(actual) {
+		return true
+	}
+	return coversSpec(actual, promised)
+}
+
+func coversSpec(actual, promised generationapi.CapabilitySpec) bool {
+	if promised.Capability != "" && actual.Capability != "" && promised.Capability != actual.Capability {
 		return false
 	}
+	if !operationsCovered(actual, promised) {
+		return false
+	}
+	if !inputsCovered(actual, promised) {
+		return false
+	}
+	if !optionsCovered(actual, promised) {
+		return false
+	}
+	return resolutionsCovered(actual, promised)
+}
 
-	if len(promised.Values) > 0 {
-		if len(actual.Values) == 0 {
+// operationsCovered: every promised operation must be supported by the
+// channel. Empty actual operations are a wildcard (all supported).
+func operationsCovered(actual, promised generationapi.CapabilitySpec) bool {
+	if len(actual.Operations) == 0 {
+		return true
+	}
+	for _, operation := range promised.Operations {
+		if !containsString(actual.Operations, operation) {
 			return false
 		}
-		allowed := make(map[string]struct{}, len(actual.Values))
-		for _, value := range actual.Values {
-			allowed[value] = struct{}{}
+	}
+	return true
+}
+
+// inputsCovered: each promised [min,max] must fit inside the channel's
+// same-name constraint. A missing channel constraint is InputConstraint{} =
+// {0,0} (old-project semantics), so only a promised {0,0} is covered.
+func inputsCovered(actual, promised generationapi.CapabilitySpec) bool {
+	for name, promisedConstraint := range promised.Inputs {
+		if promisedConstraint.Min > promisedConstraint.Max {
+			continue // empty interval imposes nothing
 		}
+		actualConstraint, exists := actual.Inputs[name]
+		if !exists {
+			actualConstraint = generationapi.InputConstraint{}
+		}
+		if promisedConstraint.Min < actualConstraint.Min || promisedConstraint.Max > actualConstraint.Max {
+			return false
+		}
+	}
+	return true
+}
+
+// optionsCovered: each promised option must be covered by the channel's
+// same-name option. A missing channel option cannot cover a non-empty promise.
+func optionsCovered(actual, promised generationapi.CapabilitySpec) bool {
+	for name, promisedConstraint := range promised.Options {
+		actualConstraint, exists := actual.Options[name]
+		if !exists {
+			return false
+		}
+		if !optionConstraintCovered(actualConstraint, promisedConstraint) {
+			return false
+		}
+	}
+	return true
+}
+
+func optionConstraintCovered(actual, promised generationapi.OptionConstraint) bool {
+	if isWildcardOption(actual) {
+		return true
+	}
+	if len(promised.Values) > 0 {
 		for _, value := range promised.Values {
-			if _, ok := allowed[value]; !ok {
+			if !optionValueSupported(actual, value) {
 				return false
 			}
 		}
+		return true
 	}
+	if promised.Min == nil || promised.Max == nil {
+		return true // no declared range imposes nothing
+	}
+	if actual.Min == nil || actual.Max == nil {
+		return false
+	}
+	return *actual.Min <= *promised.Min && *promised.Max <= *actual.Max
+}
 
-	if promised.Min != nil && (actual.Min == nil || *promised.Min < *actual.Min) {
-		return false
+func optionValueSupported(actual generationapi.OptionConstraint, value any) bool {
+	if isWildcardOption(actual) {
+		return true
 	}
-	if promised.Max != nil && (actual.Max == nil || *promised.Max > *actual.Max) {
-		return false
+	for _, allowed := range actual.Values {
+		if sameScalar(allowed, value) {
+			return true
+		}
 	}
+	if number, ok := asFloat(value); ok && actual.Min != nil && actual.Max != nil {
+		return *actual.Min <= number && number <= *actual.Max
+	}
+	return false
+}
 
-	if promised.Control != "" && actual.Control != "" && promised.Control != actual.Control {
-		return false
+func isWildcardOption(constraint generationapi.OptionConstraint) bool {
+	for _, value := range constraint.Values {
+		if text, ok := value.(string); ok && text == "*" {
+			return true
+		}
 	}
-	if promised.Kind != "" && actual.Kind != "" && promised.Kind != actual.Kind {
-		return false
+	return false
+}
+
+// resolutionsCovered: only preset existence/equality by name/width/height;
+// generation's matchResolution tolerance is deliberately not reproduced.
+func resolutionsCovered(actual, promised generationapi.CapabilitySpec) bool {
+	for _, promisedPreset := range promised.Resolutions {
+		found := false
+		for _, actualPreset := range actual.Resolutions {
+			if actualPreset.Name == promisedPreset.Name &&
+				actualPreset.Width == promisedPreset.Width &&
+				actualPreset.Height == promisedPreset.Height {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
 	}
 	return true
 }
 
-func isEmptySpec(spec api.CapabilitySpec) bool {
-	return isEmptyField(spec.Ratios) &&
-		isEmptyField(spec.Resolutions) &&
-		isEmptyField(spec.Durations) &&
-		isEmptyField(spec.Voices) &&
-		isEmptyField(spec.Quality) &&
-		isEmptyField(spec.MaxOutputs) &&
-		len(spec.References) == 0 &&
-		len(spec.Parameters) == 0
+func isEmptySpec(spec generationapi.CapabilitySpec) bool {
+	return spec.Capability == "" && len(spec.Operations) == 0 && len(spec.Inputs) == 0 &&
+		len(spec.Options) == 0 && len(spec.Resolutions) == 0
 }
 
-func isEmptyField(field *api.FieldSpec) bool {
-	if field == nil {
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
+}
+
+func sameScalar(a, b any) bool {
+	if reflect.DeepEqual(a, b) {
 		return true
 	}
-	return field.Control == "" && field.Kind == "" && len(field.Values) == 0 &&
-		field.Default == nil && field.Min == nil && field.Max == nil &&
-		field.Step == nil && !field.Required
+	left, leftOK := asFloat(a)
+	right, rightOK := asFloat(b)
+	return leftOK && rightOK && left == right
+}
+
+func asFloat(value any) (float64, bool) {
+	switch number := value.(type) {
+	case float64:
+		return number, true
+	case float32:
+		return float64(number), true
+	case int:
+		return float64(number), true
+	case int64:
+		return float64(number), true
+	default:
+		return 0, false
+	}
 }
