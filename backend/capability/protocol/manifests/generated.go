@@ -99,6 +99,300 @@ func documents() [][]byte {
 `),
 		[]byte(`{
   "apiVersion": "bashart.protocol/v1",
+  "id": "newapi-chat",
+  "version": "2.0.0",
+  "name": "NewAPI Chat Completions",
+  "vendor": "newapi",
+  "description": "NewAPI /v1/chat/completions tool-capable text wire profile.",
+  "categories": ["text"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "text": {
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideoBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0}
+      },
+      "parameters": {
+        "temperature": {"control": "number", "kind": "parameter"},
+        "top_p": {"control": "number", "kind": "parameter"},
+        "maxOutputTokens": {"control": "number", "kind": "parameter", "min": 1, "step": 1, "default": 16384},
+        "stream": {"control": "switch", "kind": "parameter", "default": false},
+        "tools": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "messages": [
+        {"role": "system", "content": {"$ref": "request.instructions"}},
+        {"role": "user", "content": {"$ref": "request.prompt"}}
+      ],
+      "stream": false
+    }
+  },
+  "poll": {"method": "POST", "path": "/v1/chat/completions"},
+  "response": {
+    "textPaths": ["choices.0.message.content", "choices.0.text", "output.text", "response"],
+    "usagePath": "usage",
+    "messagePaths": ["error.message", "message"]
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "newapi-video-channel-1",
+  "version": "2.0.0",
+  "name": "NewAPI Media Task Channel 1",
+  "vendor": "newapi",
+  "description": "NewAPI /v1/videos nested media task wire profile.",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "default": "16:9"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["480P", "720P", "1080P"],
+        "default": "720P"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 5
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "minImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 0},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 9},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "watermark": {"control": "switch", "kind": "parameter", "default": false},
+        "prompt_extend": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/videos",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "input": {
+        "prompt": {"$ref": "request.prompt"},
+        "media": {"$omitEmpty": {"$concatArrays": [
+          {"$map": {
+            "from": {"$sortByOrder": {"$ref": "request.images"}},
+            "as": "media",
+            "in": {"type": {"$coalesce": [{"$ref": "media.role"}, "reference_image"]}, "url": {"$ref": "media.value"}}
+          }},
+          {"$map": {
+            "from": {"$sortByOrder": {"$ref": "request.videos"}},
+            "as": "media",
+            "in": {"type": "reference_video", "url": {"$ref": "media.value"}}
+          }},
+          {"$map": {
+            "from": {"$sortByOrder": {"$ref": "request.audios"}},
+            "as": "media",
+            "in": {"type": "reference_voice", "url": {"$ref": "media.value"}}
+          }}
+        ]}}
+      },
+      "parameters": {
+        "resolution": {"$coalesce": [{"$ref": "request.resolution"}, "720P"]},
+        "ratio": {"$coalesce": [{"$ref": "request.aspectRatio"}, "16:9"]},
+        "duration": {"$if": {"condition": {"$gt": [{"$ref": "request.duration"}, 0]}, "then": {"$ref": "request.duration"}, "else": 5}},
+        "watermark": {"$ref": "request.watermark"},
+        "prompt_extend": {"$coalesce": [{"$ref": "request.providerOptions.newapi-channel-1.prompt_extend"}, false]}
+      }
+    }
+  },
+  "poll": {"method": "GET", "path": "/v1/videos/{{task_id}}"},
+  "response": {
+    "statusMap": {"queued": "pending", "running": "processing", "succeeded": "succeeded", "failed": "failed"},
+    "taskIdPaths": ["id", "task_id", "taskId", "data.id", "data.task_id", "data.taskId"],
+    "statusPaths": ["status", "state", "data.status"],
+    "videosPaths": ["video_url", "videoUrl", "result_url", "url", "data.video_url", "data.videoUrl", "data.result_url", "data.url", "output.url", "data.output.url", "data.videos", "videos"],
+    "messagePaths": ["error.message", "message", "fail_reason", "data.fail_reason", "data.error.message"],
+    "usagePath": "usage"
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "newapi-video-channel-2",
+  "version": "2.0.0",
+  "name": "NewAPI Video Generations Channel 2",
+  "vendor": "newapi",
+  "description": "NewAPI /v1/video/generations flat wire profile.",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"],
+        "default": "16:9"
+      },
+      "resolutions": {
+        "control": "select",
+        "kind": "resolution",
+        "values": ["480p", "720p", "1080p", "1440p", "2160p"],
+        "default": "720p"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 15,
+        "step": 1,
+        "default": 6
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 9, "default": 9},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 3, "default": 3},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "generateAudio": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/video/generations",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "prompt": {"$ref": "request.prompt"},
+      "seconds": {"$toString": {"$if": {"condition": {"$gt": [{"$ref": "request.duration"}, 0]}, "then": {"$ref": "request.duration"}, "else": 6}}},
+      "aspect_ratio": {"$coalesce": [{"$ref": "request.aspectRatio"}, "16:9"]},
+      "resolution": {"$omitEmpty": {"$ref": "request.resolution"}},
+      "generate_audio": {"$ref": "request.generateAudio"},
+      "image_urls": {"$omitEmpty": {"$map": {"from": {"$sortByOrder": {"$ref": "request.images"}}, "as": "media", "in": {"$ref": "media.value"}}}},
+      "video_urls": {"$omitEmpty": {"$map": {"from": {"$sortByOrder": {"$ref": "request.videos"}}, "as": "media", "in": {"$ref": "media.value"}}}},
+      "audio_urls": {"$omitEmpty": {"$map": {"from": {"$sortByOrder": {"$ref": "request.audios"}}, "as": "media", "in": {"$ref": "media.value"}}}}
+    }
+  },
+  "poll": {"method": "GET", "path": "/v1/video/generations/{{task_id}}"},
+  "response": {
+    "statusMap": {"queued": "pending", "running": "processing", "succeeded": "succeeded", "failed": "failed"},
+    "taskIdPaths": ["data.task_id", "data.taskId", "task_id", "taskId", "data.id", "id", "data.taskID"],
+    "statusPaths": ["status", "state", "data.status", "data.state"],
+    "videosPaths": [
+      "data",
+      "data.videos",
+      "data.video",
+      "data.result_url",
+      "data.video_url",
+      "data.videoUrl",
+      "data.output_url",
+      "data.outputUrl",
+      "data.url",
+      "data.metadata.url",
+      "data.data.video_url",
+      "data.data.output_url",
+      "data.data.result_url",
+      "data.data.url",
+      "data.data.metadata.url",
+      "video_url",
+      "videoUrl",
+      "result_url",
+      "output_url",
+      "url",
+      "metadata.url",
+      "output.url",
+      "videos"
+    ],
+    "messagePaths": ["error.message", "message", "fail_reason", "data.fail_reason", "data.error.message", "data.message"],
+    "usagePath": "usage"
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "newapi-video-sora",
+  "version": "2.0.0",
+  "name": "NewAPI OpenAI Videos (Sora)",
+  "vendor": "newapi",
+  "description": "NewAPI /v1/videos multipart Sora wire profile.",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["1280x720", "720x1280", "1024x1024", "1920x1080", "1080x1920"],
+        "default": "1280x720"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 20,
+        "step": 1,
+        "default": 8
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 1, "default": 1},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "size": {"control": "text", "kind": "parameter", "default": "1280x720"}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/videos",
+    "contentType": "multipart/form-data",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "prompt": {"$ref": "request.prompt"},
+      "seconds": {"$omitEmpty": {"$if": {"condition": {"$gt": [{"$ref": "request.duration"}, 0]}, "then": {"$toString": {"$ref": "request.duration"}}, "else": ""}}},
+      "size": {"$omitEmpty": {"$coalesce": [{"$ref": "request.aspectRatio"}, {"$ref": "request.parameters.size"}]}},
+      "input_reference": {"$omitEmpty": {"$map": {"from": {"$sortByOrder": {"$ref": "request.images"}}, "as": "media", "in": {"$ref": "media.value"}}}}
+    }
+  },
+  "poll": {"method": "GET", "path": "/v1/videos/{{task_id}}"},
+  "response": {
+    "statusMap": {"queued": "pending", "in_progress": "processing", "completed": "succeeded", "failed": "failed", "cancelled": "cancelled"},
+    "taskIdPaths": ["id", "task_id", "taskId", "data.id"],
+    "statusPaths": ["status", "state", "data.status"],
+    "videosPaths": ["video_url", "videoUrl", "result_url", "url", "data.video_url", "data.videoUrl", "data.result_url", "data.url", "data.videos", "videos", "data.output.url", "output.url"],
+    "messagePaths": ["error.message", "message", "fail_reason", "data.fail_reason", "data.error.message"],
+    "usagePath": "usage"
+  }
+}
+`),
+		[]byte(`{
+  "apiVersion": "bashart.protocol/v1",
   "id": "openai-image",
   "version": "2.2.0",
   "name": "OpenAI Images",

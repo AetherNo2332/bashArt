@@ -1,0 +1,47 @@
+{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "newapi-chat",
+  "version": "2.0.0",
+  "name": "NewAPI Chat Completions",
+  "vendor": "newapi",
+  "description": "NewAPI /v1/chat/completions tool-capable text wire profile.",
+  "categories": ["text"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "text": {
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 32000, "step": 1, "default": 32000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxVideoBytes": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0}
+      },
+      "parameters": {
+        "temperature": {"control": "number", "kind": "parameter"},
+        "top_p": {"control": "number", "kind": "parameter"},
+        "maxOutputTokens": {"control": "number", "kind": "parameter", "min": 1, "step": 1, "default": 16384},
+        "stream": {"control": "switch", "kind": "parameter", "default": false},
+        "tools": {"control": "switch", "kind": "parameter", "default": false}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/chat/completions",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "messages": [
+        {"role": "system", "content": {"$ref": "request.instructions"}},
+        {"role": "user", "content": {"$ref": "request.prompt"}}
+      ],
+      "stream": false
+    }
+  },
+  "poll": {"method": "POST", "path": "/v1/chat/completions"},
+  "response": {
+    "textPaths": ["choices.0.message.content", "choices.0.text", "output.text", "response"],
+    "usagePath": "usage",
+    "messagePaths": ["error.message", "message"]
+  }
+}
