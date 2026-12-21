@@ -294,7 +294,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	protocolHandler, err := protocolsurface.New(protocolsurface.Deps{
-		Registry: protocolModule, Authorize: adminHook,
+		Registry: protocolModule, Authorize: adminHook, Capabilities: protocolModule,
 	})
 	if err != nil {
 		return nil, err
