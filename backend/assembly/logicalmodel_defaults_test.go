@@ -93,14 +93,16 @@ func TestModelDefaultsHTTPRoundTrip(t *testing.T) {
 		return rec
 	}
 	resolve := func(rec *httptest.ResponseRecorder) struct {
-		ModelID string `json:"model_id"`
-		Scope   string `json:"scope"`
-		Found   bool   `json:"found"`
+		ModelID  string `json:"model_id"`
+		Scope    string `json:"scope"`
+		Found    bool   `json:"found"`
+		Revision int64  `json:"revision"`
 	} {
 		var out struct {
-			ModelID string `json:"model_id"`
-			Scope   string `json:"scope"`
-			Found   bool   `json:"found"`
+			ModelID  string `json:"model_id"`
+			Scope    string `json:"scope"`
+			Found    bool   `json:"found"`
+			Revision int64  `json:"revision"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 			t.Fatalf("decode resolve: %v (%s)", err, rec.Body.String())
@@ -118,6 +120,11 @@ func TestModelDefaultsHTTPRoundTrip(t *testing.T) {
 	got := resolve(rec)
 	if rec.Code != http.StatusOK || !got.Found || got.Scope != logicalmodelapi.ScopeUser || got.ModelID != image.ID {
 		t.Fatalf("user resolve status=%d dto=%+v body=%s", rec.Code, got, rec.Body.String())
+	}
+	// The resolve wire carries the stored CAS watermark, so a client can write
+	// again after a reload instead of colliding at revision 0.
+	if got.Revision != 1 {
+		t.Fatalf("user resolve revision=%d want 1 body=%s", got.Revision, rec.Body.String())
 	}
 
 	// An admin writes the system fallback; a user with no row resolves to system.

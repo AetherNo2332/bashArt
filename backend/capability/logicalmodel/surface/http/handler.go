@@ -101,10 +101,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // defaultResolveDTO is the wire shape of a resolved default. An unset default
 // is reported with found=false and an empty model_id, never as an error.
+// Revision is the stored row's CAS watermark so a client can write on the next
+// request after a reload without colliding at revision 0.
 type defaultResolveDTO struct {
-	ModelID string `json:"model_id"`
-	Scope   string `json:"scope"`
-	Found   bool   `json:"found"`
+	ModelID  string `json:"model_id"`
+	Scope    string `json:"scope"`
+	Found    bool   `json:"found"`
+	Revision int64  `json:"revision,omitempty"`
 }
 
 // defaultRowDTO is the wire shape of a stored model-default row. api.ModelDefault
@@ -144,7 +147,7 @@ func (h *Handler) userDefaults(w http.ResponseWriter, r *http.Request) {
 		}
 		out := defaultResolveDTO{}
 		if found {
-			out.ModelID, out.Scope, out.Found = row.ModelID, row.Scope, true
+			out.ModelID, out.Scope, out.Found, out.Revision = row.ModelID, row.Scope, true, row.Revision
 		}
 		writeResult(w, out, nil)
 	case http.MethodPut:
