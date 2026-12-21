@@ -887,6 +887,8 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     createChannelModel: async () => channelModel,
     updateChannelModel: async () => channelModel,
     deleteChannelModel: async () => undefined,
+    exportChannels: async () => ({ format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [] }),
+    importChannels: async () => ({ createdChannels: [], updatedChannels: [], savedModels: 0, savedTiers: 0, errors: [] }),
     probeChannelModel: async () => ({ ok: true, detail: '', probed_at: '2026-12-19T00:00:00Z' }),
     async listLogs() {
       throw new Error('unused')
@@ -1767,6 +1769,8 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
         async createChannelModel() { throw new Error('unused') },
         async updateChannelModel() { throw new Error('unused') },
         async deleteChannelModel() { throw new Error('unused') },
+        async exportChannels() { return { format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [] } },
+        async importChannels() { return { createdChannels: [], updatedChannels: [], savedModels: 0, savedTiers: 0, errors: [] } },
         async listLogs() { throw new Error('unused') },
         async logDetail() { throw new Error('unused') },
         async logStats() { throw new Error('unused') },
@@ -1777,6 +1781,29 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
       createUnavailableAdminPorts(),
     )
   }
+
+  test('渠道配置导出/导入端口：导出 JSON Blob，导入映射逐渠道回执，非法 JSON 归 invalid', async () => {
+    const ports = portsFor()
+    const blob = await ports.exportChannelsConfig()
+    expect(blob).toBeInstanceOf(Blob)
+    expect(blob?.type).toContain('application/json')
+    expect(JSON.parse(await blob!.text())).toEqual({
+      format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [],
+    })
+
+    const configFile = new File(
+      [JSON.stringify({ format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [] })],
+      'channels.json',
+      { type: 'application/json' },
+    )
+    await expect(ports.importChannelsConfig(configFile)).resolves.toEqual({
+      ok: true, created: [], updated: [], savedModels: 0, savedTiers: 0, errors: [],
+    })
+
+    const bad = await ports.importChannelsConfig(new File(['not-json'], 'bad.json'))
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.kind).toBe('invalid')
+  })
 
   test('getEmailConfig 回显 revision；saveEmailConfig 回执服务端 revision', async () => {
     const ports = portsFor()
@@ -2314,6 +2341,8 @@ describe('identity admin → admin 目录写端口翻译', () => {
         async updateChannelModel() { throw new Error('unused') },
         async deleteChannelModel() { throw new Error('unused') },
         async probeChannelModel() { throw new Error('unused') },
+        async exportChannels() { return { format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [] } },
+        async importChannels() { return { createdChannels: [], updatedChannels: [], savedModels: 0, savedTiers: 0, errors: [] } },
         async listLogs() { throw new Error('unused') },
         async logDetail() { throw new Error('unused') },
         async logStats() { throw new Error('unused') },

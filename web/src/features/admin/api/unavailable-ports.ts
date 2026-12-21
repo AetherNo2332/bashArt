@@ -15,6 +15,7 @@ import type {
   AnalyticsLogStats,
   AnalyticsOverview,
   BillingBulkResolveResult,
+  ChannelConfigImportResult,
   RedeemBatchCreateResult,
 } from '../model/types'
 
@@ -65,6 +66,13 @@ const EMPTY_BULK_DISABLE = { disabled: [], skipped: [] }
 
 /** 未接通新建批次：失败回执，不伪造成功与明文码。 */
 const UNAVAILABLE_BATCH_CREATE: RedeemBatchCreateResult = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+}
+
+/** 渠道配置导入未接通：明确分类 unavailable，不伪造逐渠道成功回执。 */
+const UNAVAILABLE_CHANNEL_CONFIG_IMPORT: ChannelConfigImportResult = {
   ok: false,
   kind: 'unavailable',
   message: '',
@@ -133,6 +141,8 @@ export function createUnavailableAdminPorts(): AdminPorts {
     createChannelModel: async () => UNAVAILABLE_WRITE,
     updateChannelModel: async () => UNAVAILABLE_WRITE,
     deleteChannelModel: async () => UNAVAILABLE_WRITE,
+    exportChannelsConfig: async () => null,
+    importChannelsConfig: async () => UNAVAILABLE_CHANNEL_CONFIG_IMPORT,
 
     listPayments: emptyPage,
     listCreditOperations: emptyPage,

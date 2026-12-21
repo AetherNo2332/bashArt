@@ -27,6 +27,8 @@ import type {
   AdminChannelModelDTO,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
+  ChannelTransferFileDTO,
+  ChannelTransferResultDTO,
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
@@ -63,6 +65,9 @@ import type {
   ProbeRow,
   UpstreamCandidateRow,
 } from '@/features/admin'
+
+/** 渠道配置导入回执域类型：由门面已导出的 AdminPorts 签名派生，避免越写域改 features/admin/index.ts。 */
+type ChannelConfigImportResult = Awaited<ReturnType<AdminPorts['importChannelsConfig']>>
 
 /**
  * 能力包 → admin 域端口翻译（装配层薄转发）。
@@ -723,6 +728,16 @@ function writeResultFromError(err: unknown): AdminWriteResult {
   }
 }
 
+/** 渠道配置导入失败 → 分类回执；沿用 ChannelAdminError 的 kind / message 提取，不吞失败。 */
+function configImportFailure(err: unknown): ChannelConfigImportResult {
+  const e = err as Partial<ChannelAdminError>
+  return {
+    ok: false,
+    kind: typeof e.kind === 'string' ? e.kind : 'unknown',
+    message: typeof e.message === 'string' ? e.message : '',
+  }
+}
+
 function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | undefined {
   if (!query) return undefined
   return {
@@ -1327,6 +1342,43 @@ export function createAdminCapabilityPorts(
         return { ok: true, key: id, revision: null }
       } catch (err) {
         return writeResultFromError(err)
+      }
+    },
+
+    async exportChannelsConfig(): Promise<Blob | null> {
+      try {
+        // 不传 ids：导出系统全部渠道配置（凭证无关信封）。
+        const file: ChannelTransferFileDTO = await channelAdmin.exportChannels()
+        const text = JSON.stringify(file, null, 2)
+        return new Blob([text], { type: 'application/json;charset=utf-8' })
+      } catch {
+        // 导出失败返回 null，不伪造配置文件。
+        return null
+      }
+    },
+
+    async importChannelsConfig(file: File): Promise<ChannelConfigImportResult> {
+      let parsed: ChannelTransferFileDTO
+      try {
+        const text = await file.text()
+        parsed = JSON.parse(text) as ChannelTransferFileDTO
+      } catch (err) {
+        // 文件内容不是合法 JSON：分类为 invalid，不抛裸异常。
+        const message = err instanceof Error ? err.message : ''
+        return { ok: false, kind: 'invalid', message }
+      }
+      try {
+        const result: ChannelTransferResultDTO = await channelAdmin.importChannels(parsed)
+        return {
+          ok: true,
+          created: result.createdChannels,
+          updated: result.updatedChannels,
+          savedModels: result.savedModels,
+          savedTiers: result.savedTiers,
+          errors: result.errors,
+        }
+      } catch (err) {
+        return configImportFailure(err)
       }
     },
 

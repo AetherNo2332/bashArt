@@ -95,6 +95,8 @@ export type AdminActionIntent =
   | 'runPaymentReconciliation'
   | 'queryPaymentOrder'
   | 'closePaymentOrder'
+  | 'exportChannelsConfig'
+  | 'importChannelsConfig'
 
 export interface ConfigAction {
   key: string
@@ -537,4 +539,9 @@ export interface RedeemBatchDraft {
 /** 新建批次写回执：成功携带一次性明文码清单与批次有效期（关闭后不可回显、不落列表）。 */
 export type RedeemBatchCreateResult =
   | { ok: true; key: string; revision: number | null; codes: string[]; expiresAt: string }
+  | { ok: false; kind: string; message: string }
+
+/** 渠道配置文件导入回执：逐渠道成败与计数如实返回。 */
+export type ChannelConfigImportResult =
+  | { ok: true; created: string[]; updated: string[]; savedModels: number; savedTiers: number; errors: string[] }
   | { ok: false; kind: string; message: string }

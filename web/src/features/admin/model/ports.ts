@@ -23,6 +23,7 @@ import type {
   AnalyticsOverview,
   AnnouncementWriteInput,
   BannerWriteInput,
+  ChannelConfigImportResult,
 ChannelModelWriteInput,
   ChannelWriteInput,
   BillingBulkResolveResult,
@@ -155,6 +156,10 @@ export interface AdminPorts {
   updateChannelModel(id: string, input: ChannelModelWriteInput): Promise<AdminWriteResult>
   /** 删除一个渠道模型；无实体版本，回执 revision 为 null。 */
   deleteChannelModel(id: string): Promise<AdminWriteResult>
+  /** 导出系统渠道配置为凭证无关的 JSON Blob；失败返回 null（不伪造文件）。 */
+  exportChannelsConfig(): Promise<Blob | null>
+  /** 导入渠道配置文件（File）；逐渠道成败如实返回，分类化失败不吞。 */
+  importChannelsConfig(file: File): Promise<ChannelConfigImportResult>
 
   // ── C 支付 / 额度 ───────────────────────────────────────────────────────
   /** 支付订单列表；query 按后端真实筛选项（含 page / pageSize）透传，空值不下发。 */
