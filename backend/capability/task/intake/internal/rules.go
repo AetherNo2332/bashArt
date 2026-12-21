@@ -1,14 +1,13 @@
 package internal
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/redact"
 	fsubmission "bashart/backend/foundation/submission"
 )
@@ -149,10 +148,12 @@ func TypeForCapability(capability string) string {
 	}
 }
 
-// KeyHash scopes an idempotency key to the authenticated user.
+// KeyHash scopes an idempotency key to the authenticated user. It is the
+// single idempotency-key hash rule (foundation/id.HashHex, length-prefixed):
+// the parts cannot collide across boundaries, unlike a "\x00" join where
+// ("ab","c") and ("a","bc") hash identically.
 func KeyHash(userID, key string) string {
-	sum := sha256.Sum256([]byte(userID + "\x00" + strings.TrimSpace(key)))
-	return hex.EncodeToString(sum[:])
+	return id.HashHex("task.idempotency", userID, strings.TrimSpace(key))
 }
 
 // Fingerprint is the canonical, field-sensitive request fingerprint. The
@@ -181,8 +182,7 @@ func Fingerprint(s api.Submission) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: cannot encode submission fingerprint", api.ErrInvalid)
 	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:]), nil
+	return id.HashHex("task.fingerprint", string(encoded)), nil
 }
 
 // ProtectText removes credential shapes before any text reaches storage. The
