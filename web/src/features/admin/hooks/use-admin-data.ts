@@ -7,20 +7,22 @@ import type {
   AdminListPage,
   AdminRow,
   AnalyticsLogQuery,
-  AnalyticsOverview,
 } from '../model/types'
 
 /**
  * 配置对象数据投影：按注册表声明的端口方法经 `AdminPorts` 拉取数据。
  * 各来源独立兜底，单项缺失不拖垮整页；端口未接入时整体保持空态外壳。
  * 不直接 fetch / 持久化，不造假成功回执。
+ *
+ * 运行总览（`kind: 'overview'`）是由多条既有读轴组成的复合看板，没有单一
+ * 数据端口；其取数由 `useOverviewDashboard` 负责，本 hook 不再空跑一个
+ * 无人消费的聚合端口。
  */
 
 export interface AdminConfigData {
   status: AdminDataStatus
   rows: AdminRow[]
   record: AdminRow | null
-  overview: AnalyticsOverview | null
   page: number
   /** 当前筛选条件下的真实总数（分页控件据此算总页数；未接通 / 失败为 0）。 */
   total: number
@@ -34,7 +36,6 @@ const INITIAL: AdminConfigData = {
   status: 'loading',
   rows: [],
   record: null,
-  overview: null,
   page: 1,
   total: 0,
 }
@@ -44,16 +45,15 @@ const DEFAULT_LOG_QUERY: AnalyticsLogQuery = emptyLogQuery()
 type PortResult =
   | { kind: 'list'; page: AdminListPage<AdminRow> | null }
   | { kind: 'record'; row: AdminRow | null }
-  | { kind: 'overview'; overview: AnalyticsOverview | null }
 
 async function invokePort(
   config: AdminConfig,
   ports: AdminPorts,
   query: AnalyticsLogQuery,
-): Promise<PortResult> {
-  switch (config.port) {
-    case 'getAnalyticsOverview':
-      return { kind: 'overview', overview: await ports.getAnalyticsOverview() }
+): Promise<PortResult | null> {
+  const port = config.port
+  if (port === undefined) return null
+  switch (port) {
     case 'getEcommerceAgentConfig':
       return { kind: 'record', row: await ports.getEcommerceAgentConfig() }
     case 'getPolicySetting':
@@ -76,7 +76,7 @@ async function invokePort(
         }),
       }
     default: {
-      const method = ports[config.port as keyof AdminPorts] as
+      const method = ports[port as keyof AdminPorts] as
         | (() => Promise<AdminListPage<AdminRow> | null>)
         | undefined
       if (method === undefined) return { kind: 'list', page: null }
@@ -95,8 +95,15 @@ export function useAdminConfigData(
 
   useEffect(() => {
     let alive = true
-    if (config === undefined) {
-      setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1, total: 0 })
+    if (config === undefined || config.port === undefined) {
+      // overview 的复合读轴由 useOverviewDashboard 自持；这里不再调用任何端口。
+      setData({
+        status: config?.kind === 'overview' ? 'ready' : 'unavailable',
+        rows: [],
+        record: null,
+        page: 1,
+        total: 0,
+      })
       return () => {
         alive = false
       }
@@ -113,7 +120,7 @@ export function useAdminConfigData(
       if (!alive) return
 
       if (result === null) {
-        setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1, total: 0 })
+        setData({ status: 'unavailable', rows: [], record: null, page: 1, total: 0 })
         return
       }
       if (result.kind === 'list') {
@@ -121,28 +128,15 @@ export function useAdminConfigData(
           status: result.page === null ? 'unavailable' : 'ready',
           rows: result.page?.rows ?? [],
           record: null,
-          overview: null,
           page: result.page?.page ?? 1,
           total: result.page?.total ?? 0,
         })
         return
       }
-      if (result.kind === 'record') {
-        setData({
-          status: result.row === null ? 'unavailable' : 'ready',
-          rows: [],
-          record: result.row,
-          overview: null,
-          page: 1,
-          total: 0,
-        })
-        return
-      }
       setData({
-        status: result.overview === null ? 'unavailable' : 'ready',
+        status: result.row === null ? 'unavailable' : 'ready',
         rows: [],
-        record: null,
-        overview: result.overview,
+        record: result.row,
         page: 1,
         total: 0,
       })

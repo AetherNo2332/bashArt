@@ -129,8 +129,12 @@ export interface AdminConfig {
   gap?: GapId
   /** 缺口说明文案 key（渲染期 t()）；与 `gap` 成对声明。 */
   gapLabelKey?: string
-  /** 端口方法名（对应 AdminPorts 上的一条能力轴）。 */
-  port: string
+  /**
+   * 端口方法名（对应 AdminPorts 上的一条能力轴）。
+   * `kind: 'overview'` 的看板由 `useOverviewDashboard` 组合多条既有读轴，
+   * 不声明单端口，避免 `useAdminConfigData` 空跑一个无人消费的端口。
+   */
+  port?: string
   /** 声明的后端设置 key（policysettings 写入 / 读取用）；缺省回退到 `id`。 */
   policyKey?: string
   fields?: readonly ConfigField[]
@@ -224,13 +228,6 @@ export interface AdminStorageResourceStats {
   byLocation: AdminResourceStat[]
   pendingOffload: number
   failedDeletion: number
-}
-
-/** 分析总览占位指标（未接入时各值为 null）。 */
-export interface AnalyticsOverview {
-  quality: number | null
-  queueSize: number | null
-  cost: number | null
 }
 
 /**

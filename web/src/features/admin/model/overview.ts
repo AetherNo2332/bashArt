@@ -87,3 +87,17 @@ export function overviewDayBounds(dateKey: string): OverviewDayBounds {
     toIso: endOfDayLocal(start).toISOString(),
   }
 }
+
+/** 总览趋势 CSV：纯字符串投影，时间范围只用于命名（不参与内容）。 */
+export function overviewCsvFilename(range: Pick<OverviewDateRange, 'fromDate' | 'toDate'>): string {
+  return `overview-${range.fromDate}-${range.toDate}.csv`
+}
+
+export function buildOverviewCsv(points: readonly OverviewDailyPoint[]): string {
+  const header = 'date,requests,succeeded,failed,avg_latency_ms'
+  const rows = points.map((point) => {
+    const latency = point.avgLatencyMs === null ? '' : String(point.avgLatencyMs)
+    return [point.date, point.requests, point.succeeded, point.failed, latency].join(',')
+  })
+  return `${header}\n${rows.join('\n')}\n`
+}

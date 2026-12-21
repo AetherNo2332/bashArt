@@ -20,22 +20,28 @@ const BACKING_SCALE = 1.5
 const LINE_RATIO = 2
 const ROTATE_MS = 10_000
 const FADE_MS = 760
-const FONT_STACK = '"Cascadia Mono", "Cascadia Code", Consolas, "Courier New", monospace'
 
 type FrameFn = (t: number) => string
+interface StagePieceModule {
+  readonly default: () => FrameFn
+  readonly meta: { readonly cols: number; readonly rows: number }
+}
 interface StagePiece {
   readonly id: string
+  readonly load: () => Promise<StagePieceModule>
+}
+interface LoadedPiece {
+  readonly frame: FrameFn
   readonly cols: number
   readonly rows: number
-  readonly load: () => Promise<{ default: () => FrameFn }>
 }
 
 const PIECES: readonly StagePiece[] = [
-  { id: 'galaxy', cols: 64, rows: 26, load: () => import('ascii.rest/pieces/galaxy') },
-  { id: 'aurora', cols: 64, rows: 20, load: () => import('ascii.rest/pieces/aurora') },
-  { id: 'jellyfish', cols: 44, rows: 26, load: () => import('ascii.rest/pieces/jellyfish') },
-  { id: 'fireworks', cols: 64, rows: 24, load: () => import('ascii.rest/pieces/fireworks') },
-  { id: 'starfield', cols: 64, rows: 24, load: () => import('ascii.rest/pieces/starfield') },
+  { id: 'galaxy', load: () => import('ascii.rest/pieces/galaxy') },
+  { id: 'aurora', load: () => import('ascii.rest/pieces/aurora') },
+  { id: 'jellyfish', load: () => import('ascii.rest/pieces/jellyfish') },
+  { id: 'fireworks', load: () => import('ascii.rest/pieces/fireworks') },
+  { id: 'starfield', load: () => import('ascii.rest/pieces/starfield') },
 ]
 
 function hash(n: number): number {
@@ -57,10 +63,14 @@ export function useAsciiStage(enabled: boolean, onError: () => void) {
 
     const boot = async () => {
       try {
-        const frames = await Promise.all(
+        const loaded: readonly LoadedPiece[] = await Promise.all(
           PIECES.map(async (spec) => {
-            const mod = (await spec.load()) as unknown as { default: () => FrameFn }
-            return mod.default()
+            const mod = await spec.load()
+            return {
+              frame: mod.default(),
+              cols: mod.meta.cols,
+              rows: mod.meta.rows,
+            }
           }),
         )
         if (cancelled) return
@@ -71,6 +81,15 @@ export function useAsciiStage(enabled: boolean, onError: () => void) {
         let charW = 0
         let lineH = 0
         let fontPx = 0
+        let fontFamily = 'monospace'
+        let ink = 'CanvasText'
+
+        const syncTheme = () => {
+          const styles = getComputedStyle(canvas)
+          const token = (name: string) => styles.getPropertyValue(name).replace(/\s+/g, ' ').trim()
+          fontFamily = token('--font-mono-stack') || styles.fontFamily || 'monospace'
+          ink = token('--bc-fg') || styles.color || 'CanvasText'
+        }
 
         const measure = () => {
           const rect = canvas.getBoundingClientRect()
@@ -81,8 +100,6 @@ export function useAsciiStage(enabled: boolean, onError: () => void) {
           lineH = charW * LINE_RATIO
           rows = Math.max(1, Math.floor(canvas.height / lineH))
           fontPx = Math.max(8, Math.floor(charW * 1.7))
-          ctx.font = `${fontPx}px ${FONT_STACK}`
-          ctx.textBaseline = 'alphabetic'
           return true
         }
 
@@ -93,18 +110,17 @@ export function useAsciiStage(enabled: boolean, onError: () => void) {
         }
 
         const drawPiece = (index: number, localMs: number, alpha: number) => {
-          const spec = PIECES[index]
-          const make = frames[index]
-          if (spec === undefined || make === undefined) return
-          const lines = make(localMs / 1000).split('\n')
-          const left = Math.floor((COLS - spec.cols) / 2)
-          const top = Math.floor((rows - spec.rows) / 2)
-          for (let i = 0; i < lines.length && i < spec.rows; i++) {
+          const piece = loaded[index]
+          if (piece === undefined) return
+          const lines = piece.frame(localMs / 1000).split('\n')
+          const left = Math.floor((COLS - piece.cols) / 2)
+          const top = Math.floor((rows - piece.rows) / 2)
+          for (let i = 0; i < lines.length && i < piece.rows; i++) {
             const line = lines[i]
             if (line === undefined) continue
             const r = top + i
             if (r < 0 || r >= rows) continue
-            for (let c = 0; c < line.length && c < spec.cols; c++) {
+            for (let c = 0; c < line.length && c < piece.cols; c++) {
               const ch = line[c]
               if (ch === undefined || ch === ' ') continue
               put(left + c, r, ch, alpha)
@@ -114,10 +130,11 @@ export function useAsciiStage(enabled: boolean, onError: () => void) {
 
         const draw = (elapsedMs: number) => {
           if (rows <= 0) return
+          syncTheme()
           ctx.clearRect(0, 0, canvas.width, canvas.height)
-          ctx.font = `${fontPx}px ${FONT_STACK}`
+          ctx.font = `${fontPx}px ${fontFamily}`
           ctx.textBaseline = 'alphabetic'
-          ctx.fillStyle = 'white'
+          ctx.fillStyle = ink
 
           const t = elapsedMs / 1000
 
@@ -132,12 +149,12 @@ export function useAsciiStage(enabled: boolean, onError: () => void) {
           }
 
           const cycle = Math.floor(elapsedMs / ROTATE_MS)
-          const index = cycle % PIECES.length
+          const index = cycle % loaded.length
           const localMs = elapsedMs - cycle * ROTATE_MS
           if (localMs < FADE_MS) {
             const p = localMs / FADE_MS
             if (cycle > 0) {
-              const prev = (index - 1 + PIECES.length) % PIECES.length
+              const prev = (index - 1 + loaded.length) % loaded.length
               drawPiece(prev, ROTATE_MS + localMs, 0.94 * (1 - p))
             }
             const start = cycle > 0 ? 0 : 0.25

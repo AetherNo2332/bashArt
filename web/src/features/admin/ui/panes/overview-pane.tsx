@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
 import {
   Activity,
   ArrowRight,
@@ -21,7 +20,6 @@ import {
 } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
-import { useDevice } from '@/shared/device/device-context'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Notice } from '@/shared/ui/notice'
@@ -33,7 +31,10 @@ import {
   type OverviewFilters,
   type OverviewRangeDays,
 } from '../../model/overview'
+import { configById } from '../../model/route'
 import type { AdminPorts } from '../../model/ports'
+import type { AdminConfig } from '../../model/types'
+import { adminNavIcon } from '../admin-nav-icons'
 import { OverviewTrendChart, type OverviewTrendMetric } from '../overview-trend-chart'
 
 interface OverviewNotice {
@@ -47,6 +48,9 @@ const TREND_OPTIONS: readonly { value: OverviewTrendMetric; labelKey: MessageKey
   { value: 'latency', labelKey: 'admin.overview.trend.tab.latency' },
 ]
 
+/** 快捷入口只声明配置 id；标题、图标与路由一律回到注册表和图标映射取。 */
+const SHORTCUT_CONFIG_IDS = ['logs', 'users', 'channels', 'payments'] as const
+
 /**
  * 运行总览（对齐运营后台的运行看板形态）：
  * 时间范围 / 筛选 / 日期 / 刷新 / 导出工具栏，4×2 KPI 卡，按日趋势图，
@@ -54,9 +58,8 @@ const TREND_OPTIONS: readonly { value: OverviewTrendMetric; labelKey: MessageKey
  * 用户 / 渠道 / 支付 / 登录日志总量、渠道健康）；未接入的余额/成本聚合
  * 不编造字段，页面底部用一行范围说明交代统计口径。
  */
-export function OverviewPane(props: { ports: AdminPorts }) {
+export function OverviewPane(props: { ports: AdminPorts; onNavigate?: (to: string) => void }) {
   const t = useT()
-  const device = useDevice()
   const [days, setDays] = useState<OverviewRangeDays>(30)
   const [metric, setMetric] = useState<OverviewTrendMetric>('usage')
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -65,6 +68,9 @@ export function OverviewPane(props: { ports: AdminPorts }) {
   const [filters, setFilters] = useState<OverviewFilters>({ model: '', user: '' })
   const [notice, setNotice] = useState<OverviewNotice | null>(null)
   const data = useOverviewDashboard(props.ports, days, filters)
+  const shortcuts = SHORTCUT_CONFIG_IDS.map((id) => configById(id)).filter(
+    (config): config is AdminConfig => config !== undefined,
+  )
 
   const activeFilters = (filters.model ? 1 : 0) + (filters.user ? 1 : 0)
   const rangeLabel = `${data.range.fromDate} → ${data.range.toDate}`
@@ -161,24 +167,12 @@ export function OverviewPane(props: { ports: AdminPorts }) {
   }
 
   const onExport = () => {
-    if (data.stats === null || !hasTrend) {
-      setNotice({ tone: 'warning', textKey: 'admin.overview.notice.exportUnavailable' })
-      return
-    }
-    const header = 'date,requests,succeeded,failed,avg_latency_ms'
-    const rows = data.daily.map((point) => {
-      const latency = point.avgLatencyMs === null ? '' : String(point.avgLatencyMs)
-      return [point.date, point.requests, point.succeeded, point.failed, latency].join(',')
-    })
-    const csv = `${header}\n${rows.join('\n')}\n`
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
-    const url = device.download.createObjectUrl(blob)
-    try {
-      device.download.triggerDownload(url, `overview-${data.range.fromDate}-${data.range.toDate}.csv`)
-    } finally {
-      device.download.revokeObjectUrl(url)
-    }
-    setNotice({ tone: 'info', textKey: 'admin.overview.notice.exported' })
+    const outcome = data.exportCsv()
+    setNotice(
+      outcome === 'exported'
+        ? { tone: 'info', textKey: 'admin.overview.notice.exported' }
+        : { tone: 'warning', textKey: 'admin.overview.notice.exportUnavailable' },
+    )
   }
 
   return (
@@ -200,8 +194,8 @@ export function OverviewPane(props: { ports: AdminPorts }) {
             }))}
             value={String(days)}
             onValueChange={(value) => {
-              const next = Number(value) as OverviewRangeDays
-              if (OVERVIEW_RANGE_DAYS.includes(next)) setDays(next)
+              const next = OVERVIEW_RANGE_DAYS.find((item) => String(item) === value)
+              if (next !== undefined) setDays(next)
             }}
             aria-label={t('admin.overview.range.aria')}
           />
@@ -438,10 +432,14 @@ export function OverviewPane(props: { ports: AdminPorts }) {
               {t('admin.overview.shortcuts.desc')}
             </p>
             <div className="mt-3 flex flex-col">
-              <ShortcutLink to="/admin/logs" label={t('admin.config.logs.title')} icon={Activity} />
-              <ShortcutLink to="/admin/users" label={t('admin.config.users.title')} icon={Users} />
-              <ShortcutLink to="/admin/channels" label={t('admin.config.channels.title')} icon={Network} />
-              <ShortcutLink to="/admin/payments" label={t('admin.config.payments.title')} icon={CreditCard} />
+              {shortcuts.map((config) => (
+                <ShortcutLink
+                  key={config.id}
+                  label={t(config.titleKey as MessageKey)}
+                  icon={adminNavIcon(config)}
+                  onClick={() => props.onNavigate?.(config.route)}
+                />
+              ))}
             </div>
           </section>
         </aside>
@@ -488,16 +486,17 @@ function AttentionRow(props: {
   )
 }
 
-function ShortcutLink(props: { to: string; label: string; icon: LucideIcon }) {
+function ShortcutLink(props: { label: string; icon: LucideIcon; onClick: () => void }) {
   const Icon = props.icon
   return (
-    <Link
-      to={props.to}
-      className="group -mx-2 flex h-9 items-center gap-2.5 rounded-lg px-2 text-ui text-muted transition-colors hover:bg-surface hover:text-fg"
+    <button
+      type="button"
+      onClick={props.onClick}
+      className="group -mx-2 flex h-9 items-center gap-2.5 rounded-lg px-2 text-left text-ui text-muted transition-colors hover:bg-surface hover:text-fg"
     >
       <Icon aria-hidden className="size-4 shrink-0 opacity-80" strokeWidth={1.75} />
       <span className="min-w-0 flex-1 truncate">{props.label}</span>
       <ArrowUpRight aria-hidden className="size-3.5 shrink-0 text-faint transition-colors group-hover:text-fg" />
-    </Link>
+    </button>
   )
 }

@@ -74,7 +74,7 @@ beforeAll(async () => {
 
 const FIXED_NOW = () => new Date(2026, 11, 18, 10, 0, 0).getTime()
 
-const READY_DATA: AdminConfigData = { status: 'ready', rows: [], record: null, overview: null, page: 1, total: 0 }
+const READY_DATA: AdminConfigData = { status: 'ready', rows: [], record: null, page: 1, total: 0 }
 
 async function mount(
   config: AdminConfig,
@@ -280,7 +280,6 @@ describe('ConfigList 声明驱动动作', () => {
             { day: '2026-12-17', checked: 12, mismatched: 1, status: 'done', time: '2026-12-18T01:00:00Z' },
           ],
           record: null,
-          overview: null,
           page: 1,
           total: 1,
         },
@@ -351,7 +350,6 @@ describe('ConfigList 声明驱动动作', () => {
           status: 'ready',
           rows: [PENDING_ORDER_ROW],
           record: null,
-          overview: null,
           page: 1,
           total: 1,
         },
@@ -423,7 +421,6 @@ describe('ConfigList 声明驱动动作', () => {
           status: 'ready',
           rows: [PENDING_ORDER_ROW],
           record: null,
-          overview: null,
           page: 1,
           total: 1,
         },
@@ -479,7 +476,6 @@ describe('ConfigList 声明驱动动作', () => {
           status: 'ready',
           rows: [PENDING_ORDER_ROW],
           record: null,
-          overview: null,
           page: 1,
           total: 1,
         },
@@ -582,7 +578,7 @@ describe('ConfigList 声明驱动动作', () => {
       },
       {
         data: {
-          status: 'ready', rows: models, record: null, overview: null, page: 1, total: 4,
+        status: 'ready', rows: models, record: null, page: 1, total: 4,
         },
       },
     )

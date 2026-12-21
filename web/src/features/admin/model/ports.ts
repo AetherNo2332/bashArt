@@ -20,7 +20,6 @@ import type {
   AdminUserUpdateDraft,
   AnalyticsLogQuery,
   AnalyticsLogStats,
-  AnalyticsOverview,
   AnnouncementWriteInput,
   BannerWriteInput,
 ChannelModelWriteInput,
@@ -273,7 +272,7 @@ export interface AdminPorts {
   listAgentLessons(): Promise<AdminListPage<AdminRow> | null>
 
   // ── H 分析看板（B-06；明细恢复 B-04）─────────────────────────────────────
-  getAnalyticsOverview(): Promise<AnalyticsOverview | null>
+  // 运行总览由 `useOverviewDashboard` 组合多条既有读轴，不设单一聚合端口。
   listAnalyticsLogs(query: AnalyticsLogQuery): Promise<AdminListPage<AdminRow> | null>
   /** 调用日志详情（按 id 拉取单条脱敏记录）。 */
   getCallLogDetail(id: string): Promise<AdminRow | null>

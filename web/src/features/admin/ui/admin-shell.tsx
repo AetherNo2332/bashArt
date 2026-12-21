@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { Menu } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
@@ -7,7 +6,7 @@ import { EmptyState } from '@/shared/ui/empty-state'
 import { createUnavailableAdminPorts } from '../api/unavailable-ports'
 import { useAdminConfigData, type AdminConfigData } from '../hooks/use-admin-data'
 import { emptyLogQuery } from '../model/log-query'
-import { configById, type ResolvedRoute } from '../model/route'
+import { adminHomeRoute, configById, type ResolvedRoute } from '../model/route'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AnalyticsLogQuery } from '../model/types'
 import { AdminSidebar } from './admin-sidebar'
@@ -32,6 +31,7 @@ function ConfigBody(props: {
   onReload: () => void
   logQuery: AnalyticsLogQuery
   onLogQueryChange: (next: AnalyticsLogQuery) => void
+  onNavigate?: (to: string) => void
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'channels') {
@@ -43,7 +43,9 @@ function ConfigBody(props: {
       </div>
     )
   }
-  if (props.config.kind === 'overview') return <OverviewPane ports={props.ports} />
+  if (props.config.kind === 'overview') {
+    return <OverviewPane ports={props.ports} onNavigate={props.onNavigate} />
+  }
   if (props.config.kind === 'logs') {
     return (
       <LogsPane
@@ -64,10 +66,14 @@ export function AdminShell(props: {
   route: ResolvedRoute
   ports?: AdminPorts
   headerAccount?: ReactNode
+  onNavigate?: (to: string) => void
+  onOpenWorkspace?: () => void
+  onOpenSettings?: () => void
 }) {
   const t = useT()
   const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
   const activeConfig = props.route.config ?? configById('overview')
+  const homeRoute = adminHomeRoute()
   // 调用日志筛选 / 分页是当前日志页的真实读轴查询：由外壳持有，传入取数 hook 与 LogsPane。
   const [logQuery, setLogQuery] = useState<AnalyticsLogQuery>(() => emptyLogQuery())
   const [navOpen, setNavOpen] = useState(false)
@@ -92,6 +98,7 @@ export function AdminShell(props: {
         onReload={reload}
         logQuery={logQuery}
         onLogQueryChange={setLogQuery}
+        onNavigate={props.onNavigate}
       />
     </PageFrame>
   ) : (
@@ -105,6 +112,9 @@ export function AdminShell(props: {
         headerAccount={props.headerAccount}
         open={navOpen}
         onClose={() => setNavOpen(false)}
+        onNavigate={props.onNavigate}
+        onOpenWorkspace={props.onOpenWorkspace}
+        onOpenSettings={props.onOpenSettings}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -119,9 +129,13 @@ export function AdminShell(props: {
           >
             <Menu aria-hidden className="size-4.5" />
           </button>
-          <Link to="/admin" className="inline-flex items-center gap-1.5 text-ui font-semibold text-fg">
-            bashArt
-          </Link>
+          <button
+            type="button"
+            onClick={() => props.onNavigate?.(homeRoute)}
+            className="inline-flex items-center gap-1.5 text-ui font-semibold text-fg"
+          >
+            {t('app.brand.name')}
+          </button>
           {activeConfig ? (
             <>
               <span className="text-faint">/</span>

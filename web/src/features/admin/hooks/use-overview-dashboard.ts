@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
+import { useDevice } from '@/shared/device/device-context'
 import type { AdminPorts } from '../model/ports'
 import {
+  buildOverviewCsv,
   buildOverviewRange,
   overviewDayBounds,
+  overviewCsvFilename,
   type OverviewDailyPoint,
   type OverviewDateRange,
   type OverviewFilters,
@@ -39,7 +42,10 @@ export interface OverviewDashboardState {
 
 export interface OverviewDashboard extends OverviewDashboardState {
   reload: () => void
+  exportCsv: () => OverviewExportOutcome
 }
+
+export type OverviewExportOutcome = 'exported' | 'empty' | 'unavailable'
 
 const EMPTY_COUNTS: OverviewCounts = { users: null, channels: null, payments: null, loginLogs: null }
 
@@ -76,6 +82,7 @@ export function useOverviewDashboard(
   days: OverviewRangeDays,
   filters: OverviewFilters,
 ): OverviewDashboard {
+  const device = useDevice()
   const [revision, setRevision] = useState(0)
   const [state, setState] = useState<OverviewDashboardState>(() => ({
     loading: true,
@@ -164,5 +171,18 @@ export function useOverviewDashboard(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ports, days, filters.model, filters.user, revision])
 
-  return { ...state, reload: () => setRevision((value) => value + 1) }
+  const exportCsv = (): OverviewExportOutcome => {
+    if (state.stats === null) return 'unavailable'
+    if (!state.daily.some((point) => point.requests > 0)) return 'empty'
+    const blob = new Blob([buildOverviewCsv(state.daily)], { type: 'text/csv;charset=utf-8' })
+    const url = device.download.createObjectUrl(blob)
+    try {
+      device.download.triggerDownload(url, overviewCsvFilename(state.range))
+    } finally {
+      device.download.revokeObjectUrl(url)
+    }
+    return 'exported'
+  }
+
+  return { ...state, reload: () => setRevision((value) => value + 1), exportCsv }
 }

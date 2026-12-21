@@ -11,6 +11,9 @@ import { AdminShell } from './admin-shell'
 export function AdminPage(props: {
   ports?: AdminPorts
   headerAccount?: ReactNode
+  onNavigate?: (to: string) => void
+  onOpenWorkspace?: () => void
+  onOpenSettings?: () => void
 }) {
   const route = useAdminRoute()
   const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
@@ -19,6 +22,9 @@ export function AdminPage(props: {
       route={route}
       ports={resolvedPorts}
       headerAccount={props.headerAccount}
+      onNavigate={props.onNavigate}
+      onOpenWorkspace={props.onOpenWorkspace}
+      onOpenSettings={props.onOpenSettings}
     />
   )
 }

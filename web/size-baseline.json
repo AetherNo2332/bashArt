@@ -3,7 +3,7 @@
   "capturedAt": "2026-12-21",
   "branch": "preview/pr44-pr45",
   "command": "bun run build; gzip level 9 over dist/assets/*.{js,css}",
-  "note": "Combined local preview: PR44 home/auth visual polish + PR45 admin wiring closure + login sidebar rotating ascii.rest animations + admin console UI rewrite (left grouped sidebar shell and operations overview dashboard). Measured 2026-12-21 after bun run build: JS+CSS gzip 757,052 B (JS 650,958 B / CSS 106,094 B), fonts unchanged at 208 files / 10,680,504 B. Versus the previous P2-0 closeout baseline (699,246 B) this is +57,806 B total (+56,581 B JS / +1,225 B CSS); versus the pre-admin-redesign build (745,101 B) this admin UI batch adds 11,951 B (JS +11,313 / CSS +617), mostly in the admin route chunk (38,494 B gzip). New runtime dependency remains ascii.rest@0.4.0 only (five lazily loaded pieces). No budget gate was weakened.",
+  "note": "Combined local preview: PR44 home/auth visual polish + PR45 admin wiring closure + login sidebar rotating ascii.rest animations + admin console UI rewrite (grouped sidebar shell + operations overview dashboard), after Antigravity review fixes. Measured 2026-12-21 after bun run build: JS+CSS gzip 757,324 B (JS 651,250 B / CSS 106,074 B), fonts unchanged at 208 files / 10,680,504 B. Versus the previous P2-0 closeout baseline (699,246 B) this is +58,078 B total (+56,873 B JS / +1,205 B CSS); versus the pre-admin build (745,101 B) the admin UI batch adds 12,223 B (JS +12,035 / CSS +188), mostly in the admin route chunk (38,674 B gzip). New runtime dependency remains ascii.rest@0.4.0 only (five lazily loaded pieces). No budget gate was weakened.",
   "previousCleanup": {
     "totalJsCssGzip": 697157,
     "jsGzip": 592285,
@@ -19,29 +19,29 @@
     "fontBytes": 10680504
   },
   "current": {
-    "totalJsCssGzip": 757052,
-    "jsGzip": 650958,
-    "cssGzip": 106094,
+    "totalJsCssGzip": 757324,
+    "jsGzip": 651250,
+    "cssGzip": 106074,
     "fontFiles": 208,
     "fontBytes": 10680504
   },
   "largestAssetsGzip": {
-    "canvas-RPx1HtJK.js": 109824,
-    "index-BMAnL4Zk.css": 106094,
+    "canvas-xuwUTabO.js": 109822,
+    "index-CujB1TK7.css": 106074,
     "vendor-react-D9PSJiRo.js": 101386,
-    "mount-BjGEMT_J.js": 39846,
-    "admin-C0r37IDp.js": 38494,
-    "agent-CnRz7f7j.js": 33717,
-    "select-DrwcpDkc.js": 20863,
+    "mount-DTExYaBA.js": 39876,
+    "admin-BFBMi_-L.js": 38674,
+    "agent-B2NrzhYE.js": 33719,
+    "select-CMuod3JW.js": 20864,
     "floating-ui.react-dom-BHt4UD0D.js": 13034,
-    "drama-D73yJajT.js": 13027,
+    "drama-DhnDzp-8.js": 13028,
     "zh-CN-Ce3CYb2U.js": 12861
   },
   "dominantDelta": [
-    "Admin console UI rewrite: removed the translucent top bar, added a grouped left sidebar (collapsible groups, iconized nav, global search, account / changelog / back-to-workspace footer, mobile drawer) and a full operations overview dashboard (range/filter/date toolbar, 4×2 KPI cards, inline SVG trend chart with Usage/Quality/Latency tabs, needs-attention and shortcuts rail, CSV export) fed by existing real read axes.",
+    "Admin console UI rewrite: removed the translucent top bar, added a grouped left sidebar (collapsible iconized groups, global search, account / changelog / back-to-workspace footer, mobile drawer) and a full operations overview dashboard (range/filter/date toolbar, 4×2 KPI cards, inline SVG trend chart with Usage/Quality/Latency tabs, needs-attention and shortcuts rail, CSV export) fed by existing real read axes.",
     "PR44 combined preview: home V2 / auth dialog visual polish (auth-scene and login modal chunks).",
     "PR45 admin wiring closure: admin adapters, tasks/agent capability clients, mail credential crypto, policysettings/runtime defaults, announcements CAS, assets RefChecker and billing redeem-code migrations.",
-    "New ascii.rest@0.4.0 dependency: five lazily loaded piece chunks (galaxy, aurora, jellyfish, fireworks, starfield; 6,276 B gzip total) for the login sidebar rotation. CSS grew 617 B with the admin shell/dashboard; fonts unchanged: 208 files / 10,680,504 bytes. No existing budget gate was weakened."
+    "New ascii.rest@0.4.0 dependency: five lazily loaded piece chunks (galaxy, aurora, jellyfish, fireworks, starfield; 6,276 B gzip total) for the login sidebar rotation. CSS growth includes the admin shell/dashboard; fonts unchanged: 208 files / 10,680,504 bytes. No existing budget gate was weakened."
   ],
   "guardAdjustments": [],
   "previousP20": {

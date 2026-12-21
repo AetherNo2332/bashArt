@@ -128,7 +128,7 @@ async function mount(options: {
   const config = configById('users')!
   const element: ReactElement = _createElement(UsersPane, {
     config,
-    data: { status: 'ready', rows: [], record: null, overview: null, page: 1, total: 0 },
+      data: { status: 'ready', rows: [], record: null, page: 1, total: 0 },
     ports,
   })
   await _act(async () => {

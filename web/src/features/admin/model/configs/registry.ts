@@ -314,7 +314,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.overview.title',
     descriptionKey: 'admin.config.overview.description',
     kind: 'overview',
-    port: 'getAnalyticsOverview',
   },
   {
     id: 'logs',

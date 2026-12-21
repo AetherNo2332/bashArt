@@ -1,5 +1,4 @@
 import { useCallback, useState, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { ArrowLeft, ChevronDown, CircleUserRound, ScrollText, Search, X } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
@@ -8,7 +7,7 @@ import { Dropdown, DropdownLabel } from '@/shared/ui/dropdown'
 import { useDismissOnOutside } from '@/shared/hooks/use-dismiss-on-outside'
 import { useAdminSearch } from '../hooks/use-admin-search'
 import { GROUPS } from '../model/configs/groups'
-import { configsByGroup } from '../model/route'
+import { adminHomeRoute, configsByGroup } from '../model/route'
 import type { AdminConfig, GroupId } from '../model/types'
 import { cn } from '@/shared/ui/cn'
 import { adminNavIcon } from './admin-nav-icons'
@@ -24,6 +23,9 @@ export function AdminSidebar(props: {
   headerAccount?: ReactNode
   open: boolean
   onClose: () => void
+  onNavigate?: (to: string) => void
+  onOpenSettings?: () => void
+  onOpenWorkspace?: () => void
 }) {
   const t = useT()
   const [query, setQuery] = useState('')
@@ -42,6 +44,13 @@ export function AdminSidebar(props: {
     setQuery('')
     props.onClose()
   }
+  const navigate = (route: string) => {
+    props.onNavigate?.(route)
+    go()
+  }
+  const homeRoute = adminHomeRoute()
+  const brandName = String(t('app.brand.name'))
+  const brandInitial = Array.from(brandName)[0]?.toUpperCase() ?? ''
 
   const toggleGroup = (id: GroupId) => {
     setCollapsed((prev) => {
@@ -74,15 +83,19 @@ export function AdminSidebar(props: {
       >
         <div className="shrink-0 px-3 pb-2 pt-3">
           <div className="flex items-center justify-between gap-2 px-2">
-            <Link to="/admin" onClick={go} className="inline-flex min-w-0 items-center gap-2 rounded-md py-1 text-fg">
+            <button
+              type="button"
+              onClick={() => navigate(homeRoute)}
+              className="inline-flex min-w-0 items-center gap-2 rounded-md py-1 text-left text-fg"
+            >
               <span className="grid size-6 shrink-0 place-items-center rounded-md border border-line-subtle bg-raised text-caption font-semibold text-fg">
-                b
+                {brandInitial}
               </span>
-              <span className="text-ui font-semibold tracking-[-0.01em]">bashArt</span>
+              <span className="text-ui font-semibold tracking-[-0.01em]">{brandName}</span>
               <span className="rounded-md border border-line-subtle px-1.5 py-0.5 text-label text-muted">
                 {t('admin.shell.area')}
               </span>
-            </Link>
+            </button>
             <button
               type="button"
               aria-label={t('admin.shell.closeNav')}
@@ -117,18 +130,18 @@ export function AdminSidebar(props: {
                     const group = GROUPS.find((item) => item.id === config.group)
                     const Icon = adminNavIcon(config)
                     return (
-                      <Link
+                      <button
+                        type="button"
                         key={config.id}
-                        to={config.route}
-                        onClick={go}
-                        className="flex min-h-9 items-center gap-2 rounded-lg px-2.5 py-2 text-ui text-fg hover:bg-menu-item-hover"
+                        onClick={() => navigate(config.route)}
+                        className="flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-ui text-fg hover:bg-menu-item-hover"
                       >
                         <Icon aria-hidden className="size-4 shrink-0 text-muted" />
                         <span className="min-w-0 flex-1 truncate">{t(config.titleKey as MessageKey)}</span>
                         <span className="shrink-0 text-label text-faint">
                           {group ? t(group.labelKey as MessageKey) : ''}
                         </span>
-                      </Link>
+                      </button>
                     )
                   })
                 )}
@@ -173,12 +186,12 @@ export function AdminSidebar(props: {
                       const Icon = adminNavIcon(config)
                       return (
                         <li key={config.id}>
-                          <Link
-                            to={config.route}
+                          <button
+                            type="button"
                             aria-current={active ? 'page' : undefined}
-                            onClick={go}
+                            onClick={() => navigate(config.route)}
                             className={cn(
-                              'flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-ui transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
+                              'flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-ui transition-colors duration-[var(--motion-dur-fast)] ease-out-soft',
                               active
                                 ? 'bg-raised font-medium text-fg shadow-xs ring-1 ring-line-subtle'
                                 : 'text-muted hover:bg-surface hover:text-fg',
@@ -186,7 +199,7 @@ export function AdminSidebar(props: {
                           >
                             <Icon aria-hidden className="size-4 shrink-0 opacity-80" strokeWidth={1.75} />
                             <span className="truncate">{t(config.titleKey as MessageKey)}</span>
-                          </Link>
+                          </button>
                         </li>
                       )
                     })}
@@ -199,10 +212,13 @@ export function AdminSidebar(props: {
 
         <div className="shrink-0 border-t border-line-subtle px-3 py-3">
           {props.headerAccount ?? (
-            <Link
-              to="/settings"
-              onClick={go}
-              className="flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-surface"
+            <button
+              type="button"
+              onClick={() => {
+                props.onOpenSettings?.()
+                go()
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-surface"
             >
               <span className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-raised text-muted">
                 <CircleUserRound aria-hidden className="size-4" />
@@ -211,7 +227,7 @@ export function AdminSidebar(props: {
                 <span className="block truncate text-ui font-medium text-fg">{t('admin.shell.accountFallback')}</span>
                 <span className="block truncate text-caption text-muted">{t('admin.shell.area')}</span>
               </span>
-            </Link>
+            </button>
           )}
 
           <div className="mt-1 flex items-center justify-between gap-1">
@@ -233,14 +249,17 @@ export function AdminSidebar(props: {
                 {t('admin.shell.changelogEmpty')}
               </p>
             </Dropdown>
-            <Link
-              to="/"
-              onClick={go}
+            <button
+              type="button"
+              onClick={() => {
+                props.onOpenWorkspace?.()
+                go()
+              }}
               className="inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-caption text-faint transition-colors hover:bg-surface hover:text-muted"
             >
               <ArrowLeft aria-hidden className="size-3.5" />
               <span>{t('admin.shell.backToWorkspace')}</span>
-            </Link>
+            </button>
           </div>
         </div>
       </aside>

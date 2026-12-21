@@ -67,7 +67,7 @@ async function flush(): Promise<void> {
   })
 }
 
-async function mount(ports: AdminPorts) {
+async function mount(ports: AdminPorts, device = createFakeDevicePorts()) {
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const root = _createRoot(host as unknown as HTMLDivElement)
@@ -75,13 +75,13 @@ async function mount(ports: AdminPorts) {
     root.render(
       _createElement(
         DeviceProvider,
-        { ports: createFakeDevicePorts() },
+        { ports: device },
         _createElement(MemoryRouter, null, _createElement(OverviewPane, { ports })),
       ),
     )
   })
   await flush()
-  return { host, root }
+  return { host, root, device }
 }
 
 describe('OverviewPane 运行总览看板', () => {
@@ -113,7 +113,8 @@ describe('OverviewPane 运行总览看板', () => {
         },
       ],
     }
-    const { host, root } = await mount(ports)
+    const device = createFakeDevicePorts()
+    const { host, root } = await mount(ports, device)
     const kpi = (id: string) => host.querySelector(`[data-overview-kpi="${id}"]`)?.textContent ?? ''
     expect(kpi('users')).toContain('2')
     expect(kpi('requests')).toContain('4')
@@ -127,6 +128,19 @@ describe('OverviewPane 运行总览看板', () => {
     expect(host.querySelector('[data-overview-trend-chart]')).not.toBeNull()
     expect(host.querySelector('[data-overview-trend-chart] svg')).not.toBeNull()
     expect(queries.length).toBeGreaterThan(1)
+
+    const exportButton = [...host.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === '导出 CSV',
+    )
+    expect(exportButton).toBeDefined()
+    await _act(async () => {
+      exportButton?.click()
+    })
+    expect(device.downloads.length).toBe(1)
+    expect(device.downloads[0]?.filename).toMatch(/^overview-\d{4}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}\.csv$/)
+    expect(device.revokedObjectUrls.length).toBe(1)
+    expect(device.activeObjectUrls.size).toBe(0)
+    expect(host.textContent).toContain('总览趋势已导出为 CSV。')
 
     const before = queries.length
     const sevenDay = [...host.querySelectorAll('button')].find((button) => button.textContent?.trim() === '7天')

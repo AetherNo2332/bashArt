@@ -51,7 +51,7 @@ import type { AdminConfig, GroupId } from '../model/types'
  * 后台侧栏图标：每项只负责“配置对象 → 图标”的展示映射；
  * 未单列的配置回退到所属分组图标，不新增声明、不影响路由或权限。
  */
-const CONFIG_ICONS: Readonly<Record<string, LucideIcon>> = {
+export const CONFIG_ICONS: Readonly<Record<string, LucideIcon>> = {
   overview: LayoutDashboard,
   logs: ScrollText,
   'login-logs': LogIn,

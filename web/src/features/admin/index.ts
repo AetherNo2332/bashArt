@@ -49,7 +49,6 @@ export type {
   AdminUserDetailView,
   AdminUserIdentityBinding,
   AdminBulkDisableResult,
-  AnalyticsOverview,
   AnalyticsLogQuery,
   AnalyticsLogStats,
   GroupId,

@@ -34,7 +34,7 @@ export function AsciiBrandStage() {
         <canvas
           ref={canvasRef}
           data-ascii-brand-canvas
-          className="absolute inset-0 h-full w-full invert dark:invert-0"
+          className="absolute inset-0 h-full w-full"
         />
       )}
       <div className="absolute inset-0 bg-gradient-to-t from-surface from-0% via-surface/85 via-30% to-transparent to-50%" />
