@@ -45,8 +45,14 @@ func (f *fakeTasks) QuoteTask(context.Context, taskapi.Principal, taskapi.Target
 func (f *fakeTasks) Snapshot(context.Context, taskapi.Principal, string) (taskapi.TaskSnapshot, error) {
 	return taskapi.TaskSnapshot{}, errors.New("unused")
 }
+func (f *fakeTasks) ListTasks(context.Context, taskapi.Principal, taskapi.TaskListQuery) (taskapi.TaskListPage, error) {
+	return taskapi.TaskListPage{}, errors.New("unused")
+}
 func (f *fakeTasks) CancelTask(context.Context, taskapi.Principal, string, string) (taskapi.Handle, error) {
 	return taskapi.Handle{}, errors.New("unused")
+}
+func (f *fakeTasks) RetryTask(context.Context, taskapi.Principal, string) (taskapi.RetryAuthorization, error) {
+	return taskapi.RetryAuthorization{}, errors.New("unused")
 }
 func (f *fakeTasks) TypeForCapability(string) string { return "" }
 
