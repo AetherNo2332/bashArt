@@ -33,7 +33,8 @@ const (
 	anyValue  = "any"
 )
 
-// Note 是归一产生的一条回执说明。Reason 用本包自有常量字符串，
+// Note 是旧版能力归一产生的回执说明（保留给纯函数历史口径；写核在
+// 2026-12-21 之后改为严格校验：不支持的值直接 unsupported_value，不再静默回退）。
 // 不从 api 的 reason 枚举 import，避免把 wire reason 下沉进 node。
 type Note struct {
 	// Reason 是机器可读原因：NoteReasonCapabilityReconcile / NoteReasonMissingRequired。
@@ -101,6 +102,55 @@ func defaults(fields []Field, cap Capability) map[string]string {
 			def = oc.Default
 		}
 		out[f.Key] = def
+	}
+	return out
+}
+
+// UnsupportedSetting 是一个不在当前模型能力支持集内的 A 类设定值。
+// 写核据此返回 unsupported_value（整条命令拒绝，不静默回退或覆盖）。
+type UnsupportedSetting struct {
+	Field string
+	Value string
+}
+
+// unsupportedSettings 按当前模型能力检查 A 类设定值：空 / auto / any 哨兵保留，
+// 能力未声明该维度或 Values 为空表示不限，其余必须在 Values 内。
+// sizeSource=reference 时尺寸键（size / ratio）跳过——尺寸由参考图规则决定。
+func unsupportedSettings(current map[string]string, cap Capability) []UnsupportedSetting {
+	if len(current) == 0 {
+		return nil
+	}
+	skipDimensions := current[KeySizeSource] == sizeSourceReference
+	keys := make([]string, 0, len(current))
+	for k := range current {
+		if isCapabilitySettingKey(k) {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var out []UnsupportedSetting
+	for _, k := range keys {
+		v := current[k]
+		if v == "" || v == autoValue || v == anyValue {
+			continue
+		}
+		if skipDimensions && isDimensionKey(k) {
+			continue
+		}
+		oc, has := cap.Options[k]
+		if !has || len(oc.Values) == 0 {
+			continue
+		}
+		supported := false
+		for _, sv := range oc.Values {
+			if v == sv {
+				supported = true
+				break
+			}
+		}
+		if !supported {
+			out = append(out, UnsupportedSetting{Field: k, Value: v})
+		}
 	}
 	return out
 }

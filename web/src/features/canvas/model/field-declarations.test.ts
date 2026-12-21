@@ -32,6 +32,7 @@ interface GeneratedField {
   domain: string
   kind: string
   control: string
+  optionsFrom?: string
   values?: string[]
   required?: boolean
   readers: string[]
@@ -105,21 +106,35 @@ describe('生成物 ↔ 适配器（B3 收敛）', () => {
     }
   })
 
-  test('⑤ 每类型 key / path 唯一；enum 必有 values；image / video 的 ratio 为 required', () => {
+  test('⑤ 每类型 key / path 唯一；enum 必有 values；外部候选字段无 values 且带 optionsFrom', () => {
     for (const entry of GENERATED_TYPES) {
       const keys = entry.fields.map((field) => field.key)
       const paths = entry.fields.map((field) => field.path)
       expect(new Set(keys).size, `${entry.type} 有重复 key`).toBe(keys.length)
       expect(new Set(paths).size, `${entry.type} 有重复 path`).toBe(paths.length)
-      for (const field of entry.fields.filter((item) => item.kind === 'enum')) {
-        expect(field.values?.length, `${entry.type}.${field.key} 是 enum 但没有 values`).toBeGreaterThan(0)
+      for (const field of entry.fields) {
+        if (field.kind === 'enum') {
+          expect(field.values?.length, `${entry.type}.${field.key} 是 enum 但没有 values`).toBeGreaterThan(0)
+        }
+        if (field.optionsFrom !== undefined) {
+          expect(field.kind, `${entry.type}.${field.key} 外部候选必须编辑 string`).toBe('string')
+          expect(field.values, `${entry.type}.${field.key} 外部候选不得带静态 values`).toBeUndefined()
+        }
       }
     }
     for (const type of ['image', 'video'] as const) {
+      for (const key of ['ratio', 'resolution', 'quality'] as const) {
+        const field = findDeclaration(type, key)
+        expect(field?.kind).toBe('string')
+        expect(field?.optionsFrom).toBe('capability')
+        expect(field?.values).toBeUndefined()
+      }
       const ratio = findDeclaration(type, 'ratio')
-      expect(ratio?.kind).toBe('enum')
       expect(ratio?.required).toBe(true)
-      expect(ratio?.values).toEqual(['1:1', '16:9', '9:16', '4:3', '3:4'])
+      expect(ratio?.control).toBe('ratio')
+    }
+    for (const type of ['image', 'video', 'audio'] as const) {
+      expect(findDeclaration(type, 'model')?.optionsFrom).toBe('modelCatalog')
     }
   })
 
@@ -141,8 +156,8 @@ describe('生成物 ↔ 适配器（B3 收敛）', () => {
       text: ['string'],
       longtext: ['string'],
       number: ['number'],
-      select: ['enum'],
-      ratio: ['enum'],
+      select: ['enum', 'string'],
+      ratio: ['enum', 'string'],
       stepper: ['number'],
       switch: ['bool'],
     }
@@ -152,6 +167,9 @@ describe('生成物 ↔ 适配器（B3 收敛）', () => {
         const kinds = compatible[field.control]
         if (kinds) {
           expect(kinds, `${entry.type}.${field.key} control 与 kind 错配`).toContain(field.kind)
+        }
+        if ((field.control === 'select' || field.control === 'ratio') && field.kind === 'string') {
+          expect(field.optionsFrom, `${entry.type}.${field.key} select/ratio 编辑 string 必须声明 optionsFrom`).toBeDefined()
         }
       }
     }

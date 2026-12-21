@@ -10,9 +10,8 @@ import (
 	"testing"
 	"time"
 
-	channeladminapi "bashart/backend/capability/channeladmin/api"
-	"bashart/backend/capability/protocol"
-	protocolapi "bashart/backend/capability/protocol/api"
+	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
+	logicalmodelstore "bashart/backend/capability/logicalmodel/store"
 	"bashart/backend/foundation/identity"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
@@ -23,85 +22,187 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// catalogTestChannelReader is the narrow fake for the channelmodel port; the
-// protocol provider and the adapter under test are both real.
-type catalogTestChannelReader struct {
-	model channeladminapi.ChannelModel
-	err   error
+// catalogTestReader is the narrow fake for the logicalmodel port; the adapter
+// under test is real.
+type catalogTestReader struct {
+	models    map[string]logicalmodelapi.LogicalModel
+	revisions map[string]logicalmodelapi.Revision
+	err       error
 }
 
-func (r catalogTestChannelReader) ChannelModelByID(context.Context, string) (channeladminapi.ChannelModel, error) {
-	return r.model, r.err
+func (r catalogTestReader) Model(_ context.Context, id string) (logicalmodelapi.LogicalModel, error) {
+	if r.err != nil {
+		return logicalmodelapi.LogicalModel{}, r.err
+	}
+	m, ok := r.models[id]
+	if !ok {
+		return logicalmodelapi.LogicalModel{}, errors.New("not found")
+	}
+	return m, nil
 }
 
-func newCatalogTestProvider(t *testing.T) protocol.CapabilityProvider {
-	t.Helper()
-	p, err := protocol.New(protocolapi.Deps{})
-	if err != nil {
-		t.Fatalf("protocol.New: %v", err)
+func (r catalogTestReader) ModelByCode(_ context.Context, code string) (logicalmodelapi.LogicalModel, error) {
+	if r.err != nil {
+		return logicalmodelapi.LogicalModel{}, r.err
 	}
-	return p
-}
-
-func TestCanvasModelCatalog_MapsManifestCapabilities(t *testing.T) {
-	ctx := context.Background()
-	provider := newCatalogTestProvider(t)
-
-	catalog := &canvasModelCatalog{
-		channels: catalogTestChannelReader{model: channeladminapi.ChannelModel{
-			ID: "cm-image", Protocol: "openai-image", Capability: "image",
-		}},
-		protocol: provider,
-	}
-	mc, err := catalog.Capabilities(ctx, "cm-image")
-	if err != nil {
-		t.Fatalf("Capabilities(openai-image): %v", err)
-	}
-	if mc.ModelID != "cm-image" || mc.Mode != "image" {
-		t.Fatalf("header = %+v", mc)
-	}
-	ratio, ok := mc.Options["ratio"]
-	if !ok || ratio.Default != "1:1" || len(ratio.Values) == 0 {
-		t.Fatalf("ratio = %+v (ok=%v)", ratio, ok)
-	}
-	if !containsString(ratio.Values, "4:3") || !containsString(ratio.Values, "21:9") {
-		t.Fatalf("ratio values = %v", ratio.Values)
-	}
-	if mc.Inputs.MaxReferences != 16 || mc.Inputs.MaxBytes != 31457280 {
-		t.Fatalf("inputs = %+v", mc.Inputs)
-	}
-	// size keeps only pixel values; the ratio values in parameters.size never
-	// become a size fallback.
-	size, ok := mc.Options["size"]
-	if !ok || size.Default != "1024x1024" {
-		t.Fatalf("size = %+v (ok=%v)", size, ok)
-	}
-	for _, v := range size.Values {
-		if !isPixelSize(v) {
-			t.Fatalf("size value %q is not a pixel dimension", v)
+	for _, m := range r.models {
+		if m.Code == code {
+			return m, nil
 		}
 	}
+	return logicalmodelapi.LogicalModel{}, errors.New("not found")
+}
 
-	unknown := &canvasModelCatalog{
-		channels: catalogTestChannelReader{model: channeladminapi.ChannelModel{Protocol: "not-a-protocol"}},
-		protocol: provider,
+func (r catalogTestReader) Revision(_ context.Context, id string) (logicalmodelapi.Revision, error) {
+	if r.err != nil {
+		return logicalmodelapi.Revision{}, r.err
 	}
-	if _, err := unknown.Capabilities(ctx, "cm-image"); !errors.Is(err, canvasapi.ErrCapabilityUnavailable) {
-		t.Fatalf("unknown protocol err = %v", err)
+	rev, ok := r.revisions[id]
+	if !ok {
+		return logicalmodelapi.Revision{}, errors.New("not found")
 	}
-	noProtocol := &canvasModelCatalog{
-		channels: catalogTestChannelReader{model: channeladminapi.ChannelModel{}},
-		protocol: provider,
+	return rev, nil
+}
+
+func TestCanvasModelCatalog_MapsPublishedCapabilities(t *testing.T) {
+	ctx := context.Background()
+	spec, _ := json.Marshal(map[string]any{
+		"version": 1, "capability": "image", "operations": []string{"text_to_image"},
+		"options": map[string]any{
+			"ratio":      map[string]any{"values": []string{"1:1", "16:9", "4:3", "21:9"}},
+			"quality":    map[string]any{"values": []string{"low", "high"}},
+			"resolution": map[string]any{"values": []string{"1k", "2k"}},
+			"count":      map[string]any{"min": 1, "max": 4},
+		},
+		"resolutions": []map[string]any{{"name": "preset-a", "width": 1280, "height": 720}},
+	})
+	model := logicalmodelapi.LogicalModel{
+		ID: "lm-image", Code: "canvas-image", Capability: "image", Enabled: true, ActiveRevisionID: "rev-1",
 	}
-	if _, err := noProtocol.Capabilities(ctx, "cm-image"); !errors.Is(err, canvasapi.ErrCapabilityUnavailable) {
-		t.Fatalf("empty protocol err = %v", err)
+	catalog := &canvasModelCatalog{models: catalogTestReader{
+		models: map[string]logicalmodelapi.LogicalModel{"lm-image": model},
+		revisions: map[string]logicalmodelapi.Revision{"rev-1": {
+			ID: "rev-1", LogicalModelID: "lm-image", CapabilitySpecJSON: string(spec),
+			DefaultOptionsJSON: `{"ratio":"1:1","quality":"high","resolution":"2k"}`,
+		}},
+	}}
+
+	// 既支持 logical model id，也支持公共模型 code。
+	for _, ref := range []string{"lm-image", "canvas-image"} {
+		mc, err := catalog.Capabilities(ctx, ref)
+		if err != nil {
+			t.Fatalf("Capabilities(%s): %v", ref, err)
+		}
+		if mc.ModelID != ref || mc.Mode != "image" {
+			t.Fatalf("header = %+v", mc)
+		}
+		ratio, ok := mc.Options["ratio"]
+		if !ok || ratio.Default != "1:1" || len(ratio.Values) == 0 {
+			t.Fatalf("ratio = %+v (ok=%v)", ratio, ok)
+		}
+		if !containsString(ratio.Values, "4:3") || !containsString(ratio.Values, "21:9") {
+			t.Fatalf("ratio values = %v", ratio.Values)
+		}
+		quality, ok := mc.Options["quality"]
+		if !ok || quality.Default != "high" || !containsString(quality.Values, "low") {
+			t.Fatalf("quality = %+v (ok=%v)", quality, ok)
+		}
+		resolution, ok := mc.Options["resolution"]
+		if !ok || resolution.Default != "2k" || !containsString(resolution.Values, "1k") {
+			t.Fatalf("resolution = %+v (ok=%v)", resolution, ok)
+		}
+		// 通用 options 映射：catalog 里出现的键全部映射，canvas 不维护固定键表。
+		count, ok := mc.Options["count"]
+		if !ok || count.Min == nil || *count.Min != 1 || count.Max == nil || *count.Max != 4 {
+			t.Fatalf("count = %+v (ok=%v)", count, ok)
+		}
 	}
-	missing := &canvasModelCatalog{
-		channels: catalogTestChannelReader{err: errors.New("no such row")},
-		protocol: provider,
+}
+
+func TestCanvasModelCatalog_MapsResolutionPresetsWhenOptionAbsent(t *testing.T) {
+	spec := `{"version":1,"capability":"video","operations":["text_to_video"],"resolutions":[{"name":"720p","width":1280,"height":720}]}`
+	catalog := &canvasModelCatalog{models: catalogTestReader{
+		models: map[string]logicalmodelapi.LogicalModel{"lm-video": {
+			ID: "lm-video", Code: "canvas-video", Capability: "video", Enabled: true, ActiveRevisionID: "rev-v",
+		}},
+		revisions: map[string]logicalmodelapi.Revision{"rev-v": {
+			ID: "rev-v", CapabilitySpecJSON: spec, DefaultOptionsJSON: `{"resolution":"720p"}`,
+		}},
+	}}
+	mc, err := catalog.Capabilities(context.Background(), "lm-video")
+	if err != nil {
+		t.Fatalf("Capabilities: %v", err)
 	}
-	if _, err := missing.Capabilities(ctx, "nope"); !errors.Is(err, canvasapi.ErrCapabilityUnavailable) {
-		t.Fatalf("missing model err = %v", err)
+	resolution, ok := mc.Options["resolution"]
+	if !ok || resolution.Default != "720p" || len(resolution.Values) != 1 || resolution.Values[0] != "720p" {
+		t.Fatalf("resolution = %+v (ok=%v)", resolution, ok)
+	}
+}
+
+func TestCanvasModelCatalog_FailsClosed(t *testing.T) {
+	ctx := context.Background()
+	spec := `{"version":1,"capability":"image","options":{"ratio":{"values":["1:1"]}}}`
+	badSpec := `{not-json`
+	cases := []struct {
+		name   string
+		reader catalogTestReader
+		ref    string
+	}{
+		{
+			name: "missing model",
+			reader: catalogTestReader{
+				models:    map[string]logicalmodelapi.LogicalModel{},
+				revisions: map[string]logicalmodelapi.Revision{},
+			},
+			ref: "nope",
+		},
+		{
+			name: "disabled or no active revision",
+			reader: catalogTestReader{
+				models:    map[string]logicalmodelapi.LogicalModel{"m": {ID: "m", Code: "m", Capability: "image", Enabled: false}},
+				revisions: map[string]logicalmodelapi.Revision{},
+			},
+			ref: "m",
+		},
+		{
+			name: "malformed spec",
+			reader: catalogTestReader{
+				models: map[string]logicalmodelapi.LogicalModel{"m": {ID: "m", Code: "m", Capability: "image", Enabled: true, ActiveRevisionID: "r"}},
+				revisions: map[string]logicalmodelapi.Revision{"r": {
+					ID: "r", CapabilitySpecJSON: badSpec,
+				}},
+			},
+			ref: "m",
+		},
+		{
+			name: "empty usable capability",
+			reader: catalogTestReader{
+				models: map[string]logicalmodelapi.LogicalModel{"m": {ID: "m", Code: "m", Capability: "image", Enabled: true, ActiveRevisionID: "r"}},
+				revisions: map[string]logicalmodelapi.Revision{"r": {
+					ID: "r", CapabilitySpecJSON: `{"version":1,"capability":"image"}`,
+				}},
+			},
+			ref: "m",
+		},
+		{
+			name: "store error",
+			reader: catalogTestReader{
+				models:    map[string]logicalmodelapi.LogicalModel{},
+				revisions: map[string]logicalmodelapi.Revision{},
+				err:       errors.New("db down"),
+			},
+			ref: "m",
+		},
+	}
+	for _, tc := range cases {
+		catalog := &canvasModelCatalog{models: tc.reader}
+		if _, err := catalog.Capabilities(ctx, tc.ref); !errors.Is(err, canvasapi.ErrCapabilityUnavailable) {
+			t.Fatalf("%s: err = %v, want ErrCapabilityUnavailable (spec=%s)", tc.name, err, spec)
+		}
+	}
+	empty := &canvasModelCatalog{}
+	if _, err := empty.Capabilities(ctx, "m"); !errors.Is(err, canvasapi.ErrCapabilityUnavailable) {
+		t.Fatalf("nil reader err = %v", err)
 	}
 }
 
@@ -115,8 +216,8 @@ func containsString(values []string, want string) bool {
 }
 
 // catalogTestWriteCore wires a real canvas write core with the real catalog
-// adapter over a real channeladmin store and a real protocol manifest catalog.
-func catalogTestWriteCore(t *testing.T, protocolID string) (*write.Applier, *contracttest.MemoryStore, string) {
+// adapter over a real logicalmodel store (sqlite).
+func catalogTestWriteCore(t *testing.T, specJSON, defaultsJSON string) (*write.Applier, *contracttest.MemoryStore, string) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "catalog.db"))
@@ -132,16 +233,22 @@ func catalogTestWriteCore(t *testing.T, protocolID string) (*write.Applier, *con
 	if err != nil {
 		t.Fatalf("sqldb.Open: %v", err)
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	if _, err := db.ExecContext(ctx, `INSERT INTO model_channels
-		(id, scope, enabled, name, base_url, api_key, models_json, retired_models_json, headers_json, created_at, updated_at)
-		VALUES ('ch-catalog', 'system', 1, 'catalog-test', 'https://example.com', 'k', '[]', '[]', '{}', ?, ?)`, now, now); err != nil {
-		t.Fatalf("seed channel: %v", err)
+	now := time.Now().UTC()
+	lmStore, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: handle})
+	if err != nil {
+		t.Fatalf("logicalmodel store: %v", err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO channel_models
-		(id, channel_id, model_key, provider_model_key, capability, protocol, enabled, created_at, updated_at)
-		VALUES ('cm-catalog', 'ch-catalog', 'catalog-model', 'catalog-model', 'image', ?, 1, ?, ?)`, protocolID, now, now); err != nil {
-		t.Fatalf("seed channel model: %v", err)
+	model, err := lmStore.SaveModel(ctx, logicalmodelapi.LogicalModel{
+		ID: "lm-catalog", Code: "canvas-image", Name: "Canvas Image", Capability: "image",
+		Enabled: true, BillingMode: "fixed", CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("save model: %v", err)
+	}
+	if specJSON != "" {
+		if _, err := lmStore.PublishRevision(ctx, model.ID, specJSON, defaultsJSON, "admin", now); err != nil {
+			t.Fatalf("publish revision: %v", err)
+		}
 	}
 	catalog, err := newCanvasModelCatalogFromHandle(handle)
 	if err != nil {
@@ -190,18 +297,52 @@ func catalogTestSwitch(cmd *canvasapi.Command, canvasID, nodeID, modelID string)
 	cmd.FieldWrites = []canvasapi.FieldWrite{{NodeID: nodeID, Path: "model", Value: json.RawMessage(`"` + modelID + `"`)}}
 }
 
-// TestCanvasModelCatalog_ReconcilesRatioOnModelSwitch proves the real adapter
-// delivers manifest capability facts to the write core: a ratio the new
-// protocol does not support falls back to that protocol's default.
-func TestCanvasModelCatalog_ReconcilesRatioOnModelSwitch(t *testing.T) {
-	applier, store, canvasID := catalogTestWriteCore(t, "openai-image")
+// TestCanvasModelCatalog_RejectsUnsupportedRatioOnModelSwitch proves the real
+// adapter delivers published logicalmodel capability facts to the write core:
+// a ratio the new model does not support rejects the switch with unsupported_value
+// and leaves the old model + ratio untouched.
+func TestCanvasModelCatalog_RejectsUnsupportedRatioOnModelSwitch(t *testing.T) {
+	spec := `{"version":1,"capability":"image","options":{"ratio":{"values":["1:1","16:9"]}}}`
+	applier, store, canvasID := catalogTestWriteCore(t, spec, `{"ratio":"1:1"}`)
 	nodeID := catalogTestCreateImageNode(t, applier, store, canvasID)
-	// 2:1 is a historical draft value outside both the static enum and the
-	// openai-image ratio domain; seed it directly so only reconcile sees it.
-	store.PutField("owner-1", canvasID, nodeID, "settings.ratio", json.RawMessage(`"2:1"`), 1)
+	before := store.Revision("owner-1", canvasID)
 
 	cmd := canvasapi.Command{}
-	catalogTestSwitch(&cmd, canvasID, nodeID, "cm-catalog")
+	// 用公共模型 code 引用，验证 code 解析链路。
+	catalogTestSwitch(&cmd, canvasID, nodeID, "canvas-image")
+	cmd.BaseRevision = before
+	_, err := applier.Apply(context.Background(), identityForCatalogTest(), cmd)
+	var apiErr *canvasapi.Error
+	if !errors.As(err, &apiErr) || apiErr.Reason != canvasapi.ReasonUnsupportedValue {
+		t.Fatalf("error = %v (%T), want unsupported_value", err, err)
+	}
+	if !strings.Contains(err.Error(), "ratio=4:3") {
+		t.Fatalf("error text = %q, want offending ratio", err.Error())
+	}
+	if store.Revision("owner-1", canvasID) != before {
+		t.Fatal("rejected model switch must not commit anything")
+	}
+	row, ok := store.Field("owner-1", canvasID, nodeID, "settings.ratio")
+	if !ok || string(row.Value) != `"4:3"` {
+		t.Fatalf("old ratio changed on rejected switch: %+v", row)
+	}
+	modelRow, _ := store.Field("owner-1", canvasID, nodeID, "settings.model")
+	if string(modelRow.Value) != `"old-model"` {
+		t.Fatalf("old model changed on rejected switch: %+v", modelRow)
+	}
+}
+
+// TestCanvasModelCatalog_PreservesSupportedRatioOnModelSwitch proves a ratio the
+// new model also supports is kept byte-identical (not rewritten).
+func TestCanvasModelCatalog_PreservesSupportedRatioOnModelSwitch(t *testing.T) {
+	spec := `{"version":1,"capability":"image","options":{"ratio":{"values":["1:1","16:9"]}}}`
+	applier, store, canvasID := catalogTestWriteCore(t, spec, `{"ratio":"1:1"}`)
+	nodeID := catalogTestCreateImageNode(t, applier, store, canvasID)
+	store.PutField("owner-1", canvasID, nodeID, "settings.ratio", json.RawMessage(`"16:9"`), 1)
+	beforeRatio, _ := store.Field("owner-1", canvasID, nodeID, "settings.ratio")
+
+	cmd := canvasapi.Command{}
+	catalogTestSwitch(&cmd, canvasID, nodeID, "canvas-image")
 	cmd.BaseRevision = store.Revision("owner-1", canvasID)
 	rec, err := applier.Apply(context.Background(), identityForCatalogTest(), cmd)
 	if err != nil {
@@ -210,34 +351,29 @@ func TestCanvasModelCatalog_ReconcilesRatioOnModelSwitch(t *testing.T) {
 	if len(rec.Changes) != 1 {
 		t.Fatalf("changes = %+v", rec.Changes)
 	}
-	notes := rec.Changes[0].Notes
-	var found *canvasapi.SettingNote
-	for i := range notes {
-		if notes[i].Field == "ratio" {
-			found = &notes[i]
-		}
-	}
-	if found == nil || found.Reason != "capability_reconcile" || found.From != "2:1" || found.To != "1:1" {
-		t.Fatalf("ratio note = %+v, want capability_reconcile 2:1 -> 1:1", found)
+	if _, rewritten := rec.Changes[0].Fields["ratio"]; rewritten {
+		t.Fatalf("supported ratio must not be rewritten: %+v", rec.Changes[0].Fields)
 	}
 	row, ok := store.Field("owner-1", canvasID, nodeID, "settings.ratio")
-	if !ok || string(row.Value) != `"1:1"` {
-		t.Fatalf("landed ratio = %+v (ok=%v), want 1:1", row, ok)
+	if !ok || string(row.Value) != `"16:9"` || row.Version != beforeRatio.Version {
+		t.Fatalf("supported ratio = %+v (ok=%v), before=%+v", row, ok, beforeRatio)
 	}
-	if row.Version != rec.Revision {
-		t.Fatalf("reconciled field version = %d, want %d", row.Version, rec.Revision)
+	modelRow, _ := store.Field("owner-1", canvasID, nodeID, "settings.model")
+	if string(modelRow.Value) != `"canvas-image"` {
+		t.Fatalf("model = %s, want canvas-image", modelRow.Value)
 	}
 }
 
 // TestCanvasModelCatalog_CapabilityUnavailableFailsClosed proves a missing
-// protocol capability rejects the whole command with reason=capability_unavailable.
+// logical model capability rejects the whole command with capability_unavailable.
 func TestCanvasModelCatalog_CapabilityUnavailableFailsClosed(t *testing.T) {
-	applier, store, canvasID := catalogTestWriteCore(t, "no-such-protocol")
+	spec := `{"version":1,"capability":"image","options":{"ratio":{"values":["1:1"]}}}`
+	applier, store, canvasID := catalogTestWriteCore(t, spec, `{"ratio":"1:1"}`)
 	nodeID := catalogTestCreateImageNode(t, applier, store, canvasID)
 	before := store.Revision("owner-1", canvasID)
 
 	cmd := canvasapi.Command{}
-	catalogTestSwitch(&cmd, canvasID, nodeID, "cm-catalog")
+	catalogTestSwitch(&cmd, canvasID, nodeID, "no-such-model")
 	cmd.BaseRevision = before
 	_, err := applier.Apply(context.Background(), identityForCatalogTest(), cmd)
 	if err == nil {

@@ -1,10 +1,15 @@
 // canvas model catalog adapter: the only assembly file that knows the
-// channeladmin and protocol capability types. It translates their capability
-// facts into canvas's own DTO so nothing external leaks into the canvas domain.
+// logicalmodel published capability types. It translates the model package's
+// published capability facts into canvas's own DTO so nothing external leaks
+// into the canvas domain.
 //
-// Resolution chain: modelID -> channeladmin directory (channel model Protocol)
-// -> protocol.Capabilities(protocolID) -> A-class option mapping. Any step that
-// cannot be decided fails closed with canvasapi.ErrCapabilityUnavailable.
+// Resolution chain: model ref (logical model id or code) -> logicalmodel
+// catalog row -> active revision (capability_spec_json + default_options_json)
+// -> canvas ModelCapability options. Any step that cannot be decided fails
+// closed with canvasapi.ErrCapabilityUnavailable.
+//
+// 能力事实（支持哪些 ratio / resolution / quality / voice / maxOutputs 等）归
+// logicalmodel 发布修订所有，canvas 不维护静态候选清单，只消费这里映射出的快照。
 package assembly
 
 import (
@@ -14,198 +19,199 @@ import (
 	"strconv"
 	"strings"
 
-	channeladminapi "bashart/backend/capability/channeladmin/api"
-	channeladminstore "bashart/backend/capability/channeladmin/store"
-	"bashart/backend/capability/protocol"
-	protocolapi "bashart/backend/capability/protocol/api"
+	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
+	logicalmodelstore "bashart/backend/capability/logicalmodel/store"
 	"bashart/backend/foundation/sqldb"
 	canvasapi "bashart/backend/modules/canvas/api"
 )
 
-// canvasChannelModelReader is the narrow read edge the adapter needs: resolve
-// one channel model id to its declared Protocol. The channeladmin store
-// satisfies it with no audit/clock dependencies.
-type canvasChannelModelReader interface {
-	ChannelModelByID(ctx context.Context, id string) (channeladminapi.ChannelModel, error)
+// canvasLogicalModelReader is the narrow read edge the adapter needs:
+// resolve one model ref (id or code) and its immutable revision. The
+// logicalmodel store satisfies it with no audit/clock dependencies.
+type canvasLogicalModelReader interface {
+	Model(ctx context.Context, id string) (logicalmodelapi.LogicalModel, error)
+	ModelByCode(ctx context.Context, code string) (logicalmodelapi.LogicalModel, error)
+	Revision(ctx context.Context, id string) (logicalmodelapi.Revision, error)
 }
 
 // canvasModelCatalog is the real ModelCatalog used by the canvas write core.
 type canvasModelCatalog struct {
-	channels canvasChannelModelReader
-	protocol protocol.CapabilityProvider
+	models canvasLogicalModelReader
 }
 
 var _ canvasapi.ModelCatalog = (*canvasModelCatalog)(nil)
 
 // newCanvasModelCatalogFromHandle builds the read-only adapter from the shared
-// composition-root handle. The protocol module is constructed with no adapters
-// because only its manifest-backed capability specs are consumed here.
+// composition-root handle. Only logicalmodel-owned catalog/revision reads are
+// needed; no admin/audit/clock dependencies are involved.
 func newCanvasModelCatalogFromHandle(handle *sqldb.DB) (canvasapi.ModelCatalog, error) {
-	channels, err := channeladminstore.New(channeladminstore.Deps{DB: handle})
+	models, err := logicalmodelstore.New(logicalmodelstore.Deps{DB: handle})
 	if err != nil {
-		return nil, fmt.Errorf("assembly.canvas.catalog: channeladmin store: %w", err)
+		return nil, fmt.Errorf("assembly.canvas.catalog: logicalmodel store: %w", err)
 	}
-	protos, err := protocol.New(protocolapi.Deps{})
-	if err != nil {
-		return nil, fmt.Errorf("assembly.canvas.catalog: protocol catalog: %w", err)
-	}
-	return &canvasModelCatalog{channels: channels, protocol: protos}, nil
+	return &canvasModelCatalog{models: models}, nil
 }
 
-// Capabilities resolves one model id to its canvas capability snapshot.
-func (c *canvasModelCatalog) Capabilities(ctx context.Context, modelID string) (canvasapi.ModelCapability, error) {
-	modelID = strings.TrimSpace(modelID)
-	if c == nil || c.channels == nil || c.protocol == nil || modelID == "" {
-		return canvasapi.ModelCapability{}, fmt.Errorf("%w: catalog not wired or empty model id", canvasapi.ErrCapabilityUnavailable)
+// capabilitySpec mirrors the published logicalmodel revision capability spec
+// (generation's capability promise shape). Kept local so assembly does not
+// depend on the generation implementation).
+type capabilitySpec struct {
+	Capability  string                          `json:"capability"`
+	Operations  []string                        `json:"operations"`
+	Inputs      map[string]capabilityInputBound `json:"inputs,omitempty"`
+	Options     map[string]capabilityOptionSpec `json:"options,omitempty"`
+	Resolutions []capabilityResolutionPreset    `json:"resolutions,omitempty"`
+}
+
+type capabilityInputBound struct {
+	Min int `json:"min"`
+	Max int `json:"max"`
+}
+
+type capabilityOptionSpec struct {
+	Values []any    `json:"values,omitempty"`
+	Min    *float64 `json:"min,omitempty"`
+	Max    *float64 `json:"max,omitempty"`
+	Step   *float64 `json:"step,omitempty"`
+}
+
+type capabilityResolutionPreset struct {
+	Name   string `json:"name"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+// Capabilities resolves one model ref to its published capability snapshot.
+func (c *canvasModelCatalog) Capabilities(ctx context.Context, modelRef string) (canvasapi.ModelCapability, error) {
+	modelRef = strings.TrimSpace(modelRef)
+	if c == nil || c.models == nil || modelRef == "" {
+		return canvasapi.ModelCapability{}, fmt.Errorf("%w: catalog not wired or empty model ref", canvasapi.ErrCapabilityUnavailable)
 	}
-	channelModel, err := c.channels.ChannelModelByID(ctx, modelID)
+	model, err := c.models.Model(ctx, modelRef)
 	if err != nil {
-		return canvasapi.ModelCapability{}, fmt.Errorf("%w: channel model %q: %v", canvasapi.ErrCapabilityUnavailable, modelID, err)
+		model, err = c.models.ModelByCode(ctx, modelRef)
 	}
-	protocolID := strings.TrimSpace(channelModel.Protocol)
-	if protocolID == "" {
-		return canvasapi.ModelCapability{}, fmt.Errorf("%w: channel model %q has no protocol", canvasapi.ErrCapabilityUnavailable, modelID)
+	if err != nil {
+		return canvasapi.ModelCapability{}, fmt.Errorf("%w: logical model %q: %v", canvasapi.ErrCapabilityUnavailable, modelRef, err)
 	}
-	spec := c.protocol.Capabilities(protocolID)
-	if spec == nil {
-		return canvasapi.ModelCapability{}, fmt.Errorf("%w: protocol %q has no capability spec", canvasapi.ErrCapabilityUnavailable, protocolID)
+	if !model.Enabled || model.ActiveRevisionID == "" {
+		return canvasapi.ModelCapability{}, fmt.Errorf("%w: logical model %q has no active revision", canvasapi.ErrCapabilityUnavailable, modelRef)
 	}
-	mc, ok := mapProtocolCapability(modelID, channelModel.Capability, spec)
+	rev, err := c.models.Revision(ctx, model.ActiveRevisionID)
+	if err != nil {
+		return canvasapi.ModelCapability{}, fmt.Errorf("%w: revision %q: %v", canvasapi.ErrCapabilityUnavailable, model.ActiveRevisionID, err)
+	}
+	var spec capabilitySpec
+	if err := json.Unmarshal([]byte(rev.CapabilitySpecJSON), &spec); err != nil {
+		return canvasapi.ModelCapability{}, fmt.Errorf("%w: capability spec of %q is malformed: %v", canvasapi.ErrCapabilityUnavailable, modelRef, err)
+	}
+	defaults := map[string]any{}
+	if raw := strings.TrimSpace(rev.DefaultOptionsJSON); raw != "" && raw != "null" {
+		if err := json.Unmarshal([]byte(raw), &defaults); err != nil {
+			defaults = map[string]any{}
+		}
+	}
+	mc, ok := mapModelCapability(modelRef, model.Capability, spec, defaults)
 	if !ok {
-		return canvasapi.ModelCapability{}, fmt.Errorf("%w: protocol %q capability spec is unusable", canvasapi.ErrCapabilityUnavailable, protocolID)
+		return canvasapi.ModelCapability{}, fmt.Errorf("%w: capability spec of %q is unusable", canvasapi.ErrCapabilityUnavailable, modelRef)
 	}
 	return mc, nil
 }
 
-// mapProtocolCapability maps one protocol capability spec onto the canvas DTO.
-// The fixed A-class keys are declared here once; all values come from the spec.
-func mapProtocolCapability(modelID, category string, spec *protocolapi.CapabilitySpec) (canvasapi.ModelCapability, bool) {
+// mapModelCapability maps one published capability spec onto the canvas DTO.
+// Options are mapped generically: every option key the model publishes becomes
+// a candidate set; canvas does not keep its own list of capability keys.
+func mapModelCapability(modelRef, category string, spec capabilitySpec, defaults map[string]any) (canvasapi.ModelCapability, bool) {
+	capability := strings.TrimSpace(spec.Capability)
+	if capability == "" {
+		capability = category
+	}
 	mc := canvasapi.ModelCapability{
-		ModelID: modelID,
-		Mode:    category,
-		Options: map[string]canvasapi.ModelOptionCapability{},
+		ModelID:    modelRef,
+		Mode:       capability,
+		Options:    map[string]canvasapi.ModelOptionCapability{},
+		Inputs:     mapInputs(spec.Inputs),
+		Operations: append([]string(nil), spec.Operations...),
 	}
-	fixed := []struct {
-		key string
-		fs  *protocolapi.FieldSpec
-	}{
-		{"ratio", spec.Ratios},
-		{"resolution", spec.Resolutions},
-		{"quality", spec.Quality},
-		{"duration", spec.Durations},
-		{"voice", spec.Voices},
-		{"maxOutputs", spec.MaxOutputs},
-	}
-	for _, f := range fixed {
-		if oc, ok := mapFieldSpec(f.fs); ok {
-			mc.Options[f.key] = oc
+	for key, option := range spec.Options {
+		if oc, ok := mapOptionConstraint(option, stringifyDefault(defaults[key])); ok {
+			mc.Options[key] = oc
 		}
 	}
-	// size is an A-class key, but openai-image parameters.size mixes ratio
-	// values with pixel dimensions. Keep only the pixel subset so a ratio value
-	// never becomes a size fallback (size must not be damaged by the switch).
-	if sf := spec.Parameters["size"]; sf != nil {
-		if oc, ok := mapPixelSize(sf); ok {
-			mc.Options["size"] = oc
+	// Resolutions presets are the model's published resolution candidates when
+	// no explicit `resolution` option list was declared.
+	if _, exists := mc.Options["resolution"]; !exists && len(spec.Resolutions) > 0 {
+		values := make([]string, 0, len(spec.Resolutions))
+		for _, preset := range spec.Resolutions {
+			name := strings.TrimSpace(preset.Name)
+			if name == "" && preset.Width > 0 && preset.Height > 0 {
+				name = fmt.Sprintf("%dx%d", preset.Width, preset.Height)
+			}
+			if name != "" {
+				values = append(values, name)
+			}
+		}
+		if len(values) > 0 {
+			oc := canvasapi.ModelOptionCapability{
+				Values:  values,
+				Default: stringifyDefault(defaults["resolution"]),
+			}
+			for _, v := range values {
+				oc.Options = append(oc.Options, canvasapi.ModelOption{Value: v, Label: v})
+			}
+			mc.Options["resolution"] = oc
 		}
 	}
-	// The video operation selector is an operation axis, not a setting dimension.
-	if op := spec.Parameters["operation"]; op != nil {
-		mc.Operations = append([]string(nil), op.Values...)
-		mc.DefaultOperation = stringifyDefault(op.Default)
+	if op := stringifyDefault(defaults["operation"]); op != "" {
+		mc.DefaultOperation = op
 	}
-	mc.Inputs = mapInputs(spec.References)
 	if len(mc.Options) == 0 && len(mc.Operations) == 0 && inputsEmpty(mc.Inputs) {
 		return canvasapi.ModelCapability{}, false
 	}
 	return mc, true
 }
 
-// mapFieldSpec translates one declarative selector; an empty or nil spec is
-// treated as unmapped (canvas then treats the key as unconstrained).
-func mapFieldSpec(fs *protocolapi.FieldSpec) (canvasapi.ModelOptionCapability, bool) {
-	if fs == nil {
-		return canvasapi.ModelOptionCapability{}, false
-	}
+// mapOptionConstraint translates one generic option constraint; an empty or
+// unusable spec is treated as unmapped (canvas then treats the key as open).
+func mapOptionConstraint(option capabilityOptionSpec, def string) (canvasapi.ModelOptionCapability, bool) {
 	oc := canvasapi.ModelOptionCapability{
-		Values:   append([]string(nil), fs.Values...),
-		Min:      fs.Min,
-		Max:      fs.Max,
-		Step:     fs.Step,
-		Default:  stringifyDefault(fs.Default),
-		Required: fs.Required,
+		Values:  make([]string, 0, len(option.Values)),
+		Min:     option.Min,
+		Max:     option.Max,
+		Step:    option.Step,
+		Default: def,
 	}
-	for _, v := range fs.Values {
+	seen := map[string]struct{}{}
+	for _, raw := range option.Values {
+		v := stringifyDefault(raw)
+		if v == "" {
+			continue
+		}
+		if _, dup := seen[v]; dup {
+			continue
+		}
+		seen[v] = struct{}{}
+		oc.Values = append(oc.Values, v)
 		oc.Options = append(oc.Options, canvasapi.ModelOption{Value: v, Label: v})
 	}
-	if len(oc.Values) == 0 && oc.Min == nil && oc.Max == nil && oc.Step == nil && oc.Default == "" && !oc.Required {
+	if len(oc.Values) == 0 && oc.Min == nil && oc.Max == nil && oc.Step == nil && oc.Default == "" {
 		return canvasapi.ModelOptionCapability{}, false
 	}
 	return oc, true
 }
 
-// mapPixelSize keeps only <width>x<height> values and forces a pixel default.
-func mapPixelSize(fs *protocolapi.FieldSpec) (canvasapi.ModelOptionCapability, bool) {
-	values := make([]string, 0, len(fs.Values))
-	for _, v := range fs.Values {
-		if isPixelSize(v) {
-			values = append(values, v)
-		}
-	}
-	if len(values) == 0 {
-		return canvasapi.ModelOptionCapability{}, false
-	}
-	def := stringifyDefault(fs.Default)
-	if !isPixelSize(def) {
-		def = values[0]
-	}
-	oc := canvasapi.ModelOptionCapability{
-		Values:   values,
-		Default:  def,
-		Min:      fs.Min,
-		Max:      fs.Max,
-		Step:     fs.Step,
-		Required: fs.Required,
-	}
-	for _, v := range values {
-		oc.Options = append(oc.Options, canvasapi.ModelOption{Value: v, Label: v})
-	}
-	return oc, true
-}
-
-func isPixelSize(v string) bool {
-	parts := strings.Split(v, "x")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return false
-	}
-	for _, part := range parts {
-		for _, r := range part {
-			if r < '0' || r > '9' {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// mapInputs derives reference-side constraints from the declaration; canvas
-// slot bindings stay a B-class business fact and are never mapped here.
-func mapInputs(refs map[string]*protocolapi.FieldSpec) canvasapi.ModelInputCapability {
+// mapInputs projects published reference bounds into canvas input facts.
+// Slot bindings stay a B-class canvas business fact and are never mapped here.
+func mapInputs(inputs map[string]capabilityInputBound) canvasapi.ModelInputCapability {
 	in := canvasapi.ModelInputCapability{}
-	if fs := refs["minImages"]; fs != nil {
-		in.MinReferences = int(numberFromDefault(fs.Default))
-	}
-	for _, key := range []string{"maxImages", "maxVideos", "maxAudios"} {
-		if fs := refs[key]; fs != nil {
-			if n := int(numberFromDefault(fs.Default)); n > in.MaxReferences {
-				in.MaxReferences = n
+	for key, bound := range inputs {
+		switch strings.ToLower(key) {
+		case "image", "images", "reference", "references":
+			if bound.Min > in.MinReferences {
+				in.MinReferences = bound.Min
 			}
-		}
-	}
-	for _, key := range []string{"maxImageBytes", "maxVideoBytes", "maxAudioBytes"} {
-		if fs := refs[key]; fs != nil {
-			if n := int64(numberFromDefault(fs.Default)); n > in.MaxBytes {
-				in.MaxBytes = n
+			if bound.Max > in.MaxReferences {
+				in.MaxReferences = bound.Max
 			}
 		}
 	}
@@ -214,24 +220,6 @@ func mapInputs(refs map[string]*protocolapi.FieldSpec) canvasapi.ModelInputCapab
 
 func inputsEmpty(in canvasapi.ModelInputCapability) bool {
 	return in.MinReferences == 0 && in.MaxReferences == 0 && in.MaxBytes == 0 && in.MaxDuration == 0 && len(in.Roles) == 0
-}
-
-func numberFromDefault(v any) float64 {
-	switch x := v.(type) {
-	case float64:
-		return x
-	case float32:
-		return float64(x)
-	case int:
-		return float64(x)
-	case int64:
-		return float64(x)
-	case json.Number:
-		f, _ := x.Float64()
-		return f
-	default:
-		return 0
-	}
 }
 
 func stringifyDefault(v any) string {

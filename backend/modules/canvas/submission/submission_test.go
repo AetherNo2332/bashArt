@@ -84,7 +84,7 @@ func TestAssembleProducesCanonicalSnapshot(t *testing.T) {
 			t.Fatalf("settings[%d].key = %q, want %q", i, snap.Settings.Values[i].Key, k)
 		}
 	}
-	if got, _ := snap.Settings.Get("ratio"); got.Kind != "enum" || got.Enum != "1:1" {
+	if got, _ := snap.Settings.Get("ratio"); got.Kind != "string" || got.String != "1:1" {
 		t.Fatalf("ratio = %+v, want default 1:1", got)
 	}
 	if got, _ := snap.Settings.Get("seed"); got.Number != 42 {

@@ -75,6 +75,14 @@ function stubPorts() {
     },
     accountScope: 'test-account',
     drawingEngine: 'excalidraw',
+    modelCatalog: {
+      async listModels() {
+        return []
+      },
+      async capability() {
+        throw new Error('no capability in mount stub')
+      },
+    },
   }
 }
 

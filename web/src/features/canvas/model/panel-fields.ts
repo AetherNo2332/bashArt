@@ -45,5 +45,31 @@ export function panelHasEditableFields(type: NodeType): boolean {
 
 /** 字段标签 key 的约定：`canvas.field.<扁平 key>`（由 `bun run i18n:gen` 对照声明校验）。 */
 export function fieldLabelKey(field: FieldDeclaration): MessageKey {
-  return `canvas.field.${field.key}` as MessageKey
+  return fieldLabelKeyForKey(field.key)
+}
+
+/** 按扁平 key 取标签 key：给 `ChangeOp.notes` 这类只有字段 key、没有声明对象的回执用。 */
+export function fieldLabelKeyForKey(key: string): MessageKey {
+  return `canvas.field.${key}` as MessageKey
+}
+
+/** 枚举字段候选项的文案 key 约定：`canvas.field.<扁平 key>.<取值>`；缺译文时调用方回落原值。 */
+export function fieldOptionLabelKey(field: FieldDeclaration, option: string): MessageKey {
+  return `canvas.field.${field.key}.${option}` as MessageKey
+}
+
+/** 候选项展示文案：按约定 key 取译文，缺译文（运行时回落为 key 本身）时原样展示取值。 */
+export function resolveFieldOptionLabel(
+  field: FieldDeclaration,
+  option: string,
+  t: (key: MessageKey) => string,
+): string {
+  const key = fieldOptionLabelKey(field, option)
+  return t(key) === key ? option : t(key)
+}
+
+/** 按扁平 key 取字段展示名：ChangeOp.notes 只有字段 key；缺译文时回落 key 本身。 */
+export function resolveFieldLabel(key: string, t: (key: MessageKey) => string): string {
+  const labelKey = fieldLabelKeyForKey(key)
+  return t(labelKey) === labelKey ? key : t(labelKey)
 }

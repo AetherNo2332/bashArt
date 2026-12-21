@@ -14,10 +14,13 @@ export interface RatioIconBox {
 }
 
 /**
- * `a:b` → 图标宽高；非法 / 非正比例返回 null（调用方只画文案，不编造图标）。
+ * `a:b` 或 `宽x高` → 图标宽高（protocol capabilities 的比例取值两种形状都有，如
+ * `16:9` 与 Sora 的 `1280x720`）；非法 / 非正比例返回 null（调用方只画文案，不编造图标）。
  */
 export function ratioIconBox(ratio: string, max: number = RATIO_ICON_MAX): RatioIconBox | null {
-  const match = /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/.exec(ratio)
+  const match =
+    /^\s*(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)\s*$/.exec(ratio) ??
+    /^\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*$/.exec(ratio)
   if (!match) return null
   const width = Number(match[1])
   const height = Number(match[2])

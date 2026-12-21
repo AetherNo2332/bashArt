@@ -4,7 +4,9 @@ import { findDeclaration } from './field-declarations'
 /**
  * 字段写入的本地预检（纯函数、零 IO、无 React）。
  *
- * 校验项全部从字段声明派生：未声明 / 面不可写 / 枚举非法 / 必填为空。
+ * 校验项全部从字段声明派生：未声明 / 面不可写 / 静态枚举非法 / 必填为空。
+ * 外部候选（`optionsFrom=capability|modelCatalog`）的取值集合来自能力目录，不在本地做静态枚举判定，
+ * 由面板候选控件 + 服务端写核按当前模型能力校验。
  * 未知类型 fail-closed（空表 → field_undeclared）；服务端写核仍是唯一权威。
  */
 

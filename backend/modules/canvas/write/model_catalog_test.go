@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 
@@ -92,53 +93,25 @@ func noteFor(notes []api.SettingNote, field string) (api.SettingNote, bool) {
 	return api.SettingNote{}, false
 }
 
-func TestModelSwitch_ReconcileAClassFields(t *testing.T) {
+func TestModelSwitch_KeepsSupportedValues(t *testing.T) {
 	cases := []struct {
-		name       string
+		name        string
 		initial     map[string]json.RawMessage
-		directSeeds map[string]json.RawMessage // 绕过静态枚举校验直接种的值（如 auto 哨兵）
+		directSeeds map[string]json.RawMessage
 		cap         api.ModelCapability
-		extraWrite  []api.FieldWrite
-		wantFields  map[string]string // 落库后期望的字段值（扁平 key → JSON 字符串）
-		wantNotes   map[string]string // 扁平 key → 期望 note reason
 	}{
 		{
-			name: "不支持的 ratio/size 回退到能力默认并记 note",
+			name: "新模型支持 ratio/size 时原样保留（字节不变、不重写、无 note）",
 			initial: map[string]json.RawMessage{
-				"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`), "size": json.RawMessage(`"512x512"`), "sizeSource": json.RawMessage(`"manual"`),
+				"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"16:9"`), "size": json.RawMessage(`"1024x1024"`), "sizeSource": json.RawMessage(`"manual"`),
 			},
 			cap: modelCapability("model-B", map[string]api.ModelOptionCapability{
 				"ratio": enumOption([]string{"1:1", "16:9"}, "1:1"),
 				"size":  enumOption([]string{"1024x1024"}, "1024x1024"),
 			}),
-			wantFields: map[string]string{"ratio": "1:1", "size": "1024x1024"},
-			wantNotes:  map[string]string{"ratio": "capability_reconcile", "size": "capability_reconcile"},
 		},
 		{
-			name: "新模型支持的旧值原样保留",
-			initial: map[string]json.RawMessage{
-				"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`),
-			},
-			cap: modelCapability("model-B", map[string]api.ModelOptionCapability{
-				"ratio": enumOption([]string{"4:3", "1:1"}, "1:1"),
-			}),
-			wantFields: map[string]string{"ratio": "4:3"},
-			wantNotes:  map[string]string{},
-		},
-		{
-			name: "本命令显式给出的 ratio 不被回退",
-			initial: map[string]json.RawMessage{
-				"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`),
-			},
-			cap: modelCapability("model-B", map[string]api.ModelOptionCapability{
-				"ratio": enumOption([]string{"1:1"}, "1:1"),
-			}),
-			extraWrite: []api.FieldWrite{{NodeID: "", Path: "ratio", Value: json.RawMessage(`"16:9"`)}},
-			wantFields: map[string]string{"ratio": "16:9"},
-			wantNotes:  map[string]string{},
-		},
-		{
-			name: "sizeSource=reference 跳过尺寸归一",
+			name: "sizeSource=reference 跳过尺寸键校验",
 			initial: map[string]json.RawMessage{
 				"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`), "size": json.RawMessage(`"512x512"`), "sizeSource": json.RawMessage(`"reference"`),
 			},
@@ -146,21 +119,25 @@ func TestModelSwitch_ReconcileAClassFields(t *testing.T) {
 				"ratio": enumOption([]string{"1:1"}, "1:1"),
 				"size":  enumOption([]string{"1024x1024"}, "1024x1024"),
 			}),
-			wantFields: map[string]string{"ratio": "4:3", "size": "512x512"},
-			wantNotes:  map[string]string{},
 		},
 		{
 			name: "auto 哨兵值原样保留",
 			initial: map[string]json.RawMessage{
 				"model": json.RawMessage(`"model-A"`),
 			},
-			// auto 不在 ratio 静态枚举里，直接种字段行模拟历史草稿值。
 			directSeeds: map[string]json.RawMessage{"ratio": json.RawMessage(`"auto"`)},
 			cap: modelCapability("model-B", map[string]api.ModelOptionCapability{
 				"ratio": enumOption([]string{"1:1"}, "1:1"),
 			}),
-			wantFields: map[string]string{"ratio": "auto"},
-			wantNotes:  map[string]string{},
+		},
+		{
+			name: "能力 Values 为空表示不限",
+			initial: map[string]json.RawMessage{
+				"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"21:9"`),
+			},
+			cap: modelCapability("model-B", map[string]api.ModelOptionCapability{
+				"ratio": {Default: "1:1"},
+			}),
 		},
 	}
 
@@ -172,51 +149,169 @@ func TestModelSwitch_ReconcileAClassFields(t *testing.T) {
 			for key, value := range tc.directSeeds {
 				f.store.PutField(f.principal.UserID, f.canvasID, nodeID, "settings."+key, value, 1)
 			}
+			beforeRatio, _ := f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings.ratio")
 
-			extra := append([]api.FieldWrite(nil), tc.extraWrite...)
-			for i := range extra {
-				extra[i].NodeID = nodeID
-			}
-			rec := f.apply(f.switchModelCmd(nodeID, "model-B", extra...))
+			rec := f.apply(f.switchModelCmd(nodeID, "model-B"))
 
-			// 归一派生值与显式值进同一个 ChangeOp、同一个 revision。
 			if len(rec.Changes) != 1 || rec.Changes[0].NodeID != nodeID {
 				t.Fatalf("changes = %+v", rec.Changes)
 			}
 			op := rec.Changes[0]
-			if op.Seq != rec.Revision {
-				t.Fatalf("change seq = %d, revision = %d", op.Seq, rec.Revision)
+			if got := jsonStringField(t, op.Fields["model"]); got != "model-B" {
+				t.Fatalf("model = %q, want model-B", got)
 			}
-			for key, want := range tc.wantFields {
-				// 保留值（支持 / auto / 显式 / 参考跳过）不重写、不进 changes（08 §3.2 保留优先）；
-				// 只有实际发生归一的键才进 ChangeOp.Fields 并带 note。
-				if _, reconciled := tc.wantNotes[key]; reconciled {
-					if got := jsonStringField(t, op.Fields[key]); got != want {
-						t.Fatalf("change 字段 %s = %q, want %q", key, got, want)
-					}
-				}
-				row, ok := f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings."+key)
-				if !ok || jsonStringField(t, row.Value) != want {
-					t.Fatalf("落库字段 settings.%s = %+v (ok=%v), want %q", key, row, ok, want)
-				}
-				if _, reconciled := tc.wantNotes[key]; reconciled && row.Version != rec.Revision {
-					t.Fatalf("归一字段 settings.%s version = %d, want %d", key, row.Version, rec.Revision)
+			// 支持的设定值不重写、不进 change fields、不带 note；旧字段行版本保持不变。
+			for _, kept := range []string{"ratio", "size", "quality", "resolution"} {
+				if _, ok := op.Fields[kept]; ok {
+					t.Fatalf("supported/kept field %s must not be rewritten: %+v", kept, op.Fields)
 				}
 			}
-			if len(op.Notes) != len(tc.wantNotes) {
-				t.Fatalf("notes = %+v, want keys %v", op.Notes, tc.wantNotes)
+			if len(op.Notes) != 0 {
+				t.Fatalf("notes = %+v, want none", op.Notes)
 			}
-			for field, wantReason := range tc.wantNotes {
-				n, ok := noteFor(op.Notes, field)
-				if !ok || n.Reason != wantReason {
-					t.Fatalf("note[%s] = %+v (ok=%v), want reason %q", field, n, ok, wantReason)
+			if len(tc.directSeeds) == 0 {
+				afterRatio, ok := f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings.ratio")
+				want, _ := tc.initial["ratio"]
+				if !ok || string(afterRatio.Value) != string(want) || afterRatio.Version != beforeRatio.Version {
+					t.Fatalf("ratio row changed: before=%+v after=%+v want=%s", beforeRatio, afterRatio, want)
 				}
 			}
-			// 归一派生值不进 bodyHash：catalog 只被调用一次。
 			if got := catalog.callCount(); got != 1 {
 				t.Fatalf("catalog 调用 %d 次，want 1", got)
 			}
 		})
+	}
+}
+
+func TestModelSwitch_UnsupportedValueRejectedAndKeepsOldState(t *testing.T) {
+	cases := []struct {
+		name       string
+		initial    map[string]json.RawMessage
+		extraWrite []api.FieldWrite
+		wantField  string
+	}{
+		{
+			name: "旧 ratio 不被新模型支持：报错，模型与 ratio 都保持原样",
+			initial: map[string]json.RawMessage{
+				"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`),
+			},
+			wantField: "ratio",
+		},
+		{
+			name: "同命令显式给出的 ratio 不被新模型支持：同样报错",
+			initial: map[string]json.RawMessage{
+				"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`),
+			},
+			extraWrite: []api.FieldWrite{{NodeID: "", Path: "ratio", Value: json.RawMessage(`"21:9"`)}},
+			wantField:  "ratio",
+		},
+		{
+			name: "旧 quality 不被新模型支持：报错",
+			initial: map[string]json.RawMessage{
+				"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"16:9"`), "quality": json.RawMessage(`"ultra"`),
+			},
+			wantField: "quality",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog := &fakeModelCatalog{caps: map[string]api.ModelCapability{
+				"model-B": modelCapability("model-B", map[string]api.ModelOptionCapability{
+					"ratio":   enumOption([]string{"1:1", "16:9"}, "1:1"),
+					"quality": enumOption([]string{"low", "high"}, "high"),
+				}),
+			}}
+			f := newCatalogFixture(t, catalog)
+			nodeID := f.createNodeOf("image", tc.initial)
+			extra := append([]api.FieldWrite(nil), tc.extraWrite...)
+			for i := range extra {
+				extra[i].NodeID = nodeID
+			}
+			before := f.store.Revision(f.principal.UserID, f.canvasID)
+			beforeModel, _ := f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings.model")
+			beforeRatio, _ := f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings.ratio")
+
+			err := f.applyErr(f.switchModelCmd(nodeID, "model-B", extra...))
+			assertReason(t, err, api.ReasonUnsupportedValue)
+			if !strings.Contains(err.Error(), tc.wantField+"=") {
+				t.Fatalf("error should name offending field %q: %v", tc.wantField, err)
+			}
+			if f.store.Revision(f.principal.UserID, f.canvasID) != before {
+				t.Fatal("unsupported value must reject the whole command without committing")
+			}
+			afterModel, _ := f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings.model")
+			if string(afterModel.Value) != string(beforeModel.Value) || afterModel.Version != beforeModel.Version {
+				t.Fatalf("model changed on rejected switch: before=%+v after=%+v", beforeModel, afterModel)
+			}
+			afterRatio, _ := f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings.ratio")
+			if string(afterRatio.Value) != string(beforeRatio.Value) || afterRatio.Version != beforeRatio.Version {
+				t.Fatalf("ratio changed on rejected switch: before=%+v after=%+v", beforeRatio, afterRatio)
+			}
+		})
+	}
+}
+
+func TestModelSwitch_ExplicitSupportedValueWins(t *testing.T) {
+	catalog := &fakeModelCatalog{caps: map[string]api.ModelCapability{
+		"model-B": modelCapability("model-B", map[string]api.ModelOptionCapability{
+			"ratio": enumOption([]string{"1:1", "16:9"}, "1:1"),
+		}),
+	}}
+	f := newCatalogFixture(t, catalog)
+	nodeID := f.createNodeOf("image", map[string]json.RawMessage{
+		"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`),
+	})
+	cmd := f.switchModelCmd(nodeID, "model-B", api.FieldWrite{NodeID: nodeID, Path: "ratio", Value: json.RawMessage(`"16:9"`)})
+	rec := f.apply(cmd)
+	if len(rec.Changes) != 1 {
+		t.Fatalf("changes = %+v", rec.Changes)
+	}
+	op := rec.Changes[0]
+	if got := jsonStringField(t, op.Fields["ratio"]); got != "16:9" {
+		t.Fatalf("explicit ratio = %q, want 16:9", got)
+	}
+	if len(op.Notes) != 0 {
+		t.Fatalf("notes = %+v, want none", op.Notes)
+	}
+	row, ok := f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings.ratio")
+	if !ok || string(row.Value) != `"16:9"` || row.Version != rec.Revision {
+		t.Fatalf("landed ratio = %+v (ok=%v)", row, ok)
+	}
+}
+
+func TestModelSwitch_MultipleNodesResolvePerNodeCapability(t *testing.T) {
+	catalog := &fakeModelCatalog{caps: map[string]api.ModelCapability{
+		"model-B": modelCapability("model-B", map[string]api.ModelOptionCapability{
+			"ratio": enumOption([]string{"1:1", "16:9"}, "1:1"),
+		}),
+		"model-C": modelCapability("model-C", map[string]api.ModelOptionCapability{
+			"ratio": enumOption([]string{"4:3"}, "4:3"),
+		}),
+	}}
+	f := newCatalogFixture(t, catalog)
+	a := f.createNodeOf("image", map[string]json.RawMessage{
+		"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"16:9"`),
+	})
+	b := f.createNodeOf("image", map[string]json.RawMessage{
+		"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`),
+	})
+	f.seq++
+	cmd := api.Command{
+		CanvasID: f.canvasID, Surface: api.SurfaceUser, OpID: f.opID(),
+		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
+		FieldWrites: []api.FieldWrite{
+			{NodeID: a, Path: "model", Value: json.RawMessage(`"model-B"`)},
+			{NodeID: b, Path: "model", Value: json.RawMessage(`"model-C"`)},
+		},
+	}
+	f.apply(cmd)
+	rowA, _ := f.store.Field(f.principal.UserID, f.canvasID, a, "settings.model")
+	rowB, _ := f.store.Field(f.principal.UserID, f.canvasID, b, "settings.model")
+	if string(rowA.Value) != `"model-B"` || string(rowB.Value) != `"model-C"` {
+		t.Fatalf("per-node model writes = %s / %s", rowA.Value, rowB.Value)
+	}
+	if got := catalog.callCount(); got != 2 {
+		t.Fatalf("catalog calls = %d, want 2 (one per distinct target model)", got)
 	}
 }
 
@@ -269,11 +364,11 @@ func TestModelSwitch_CapabilityUnavailableWrapsSentinel(t *testing.T) {
 }
 
 func TestNoModelSwitch_BehaviorUnchanged(t *testing.T) {
-	// 目录会报错，但没有 model 变更的命令不得触碰它。
+	// 节点没有 model：写 A 类字段不触碰能力目录（无法判定 → 不判），行为与原静态写入一致。
 	catalog := &fakeModelCatalog{err: errors.New("directory down")}
 	f := newCatalogFixture(t, catalog)
 	nodeID := f.createNodeOf("image", map[string]json.RawMessage{
-		"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`),
+		"ratio": json.RawMessage(`"4:3"`),
 	})
 	rec := f.apply(f.setField(nodeID, "ratio", `"16:9"`, 0))
 	if len(rec.Changes) != 1 {
@@ -284,22 +379,70 @@ func TestNoModelSwitch_BehaviorUnchanged(t *testing.T) {
 		t.Fatalf("ratio = %q, want 16:9", got)
 	}
 	if len(op.Notes) != 0 {
-		t.Fatalf("无 model 变更不应产生 reconcile notes: %+v", op.Notes)
+		t.Fatalf("普通写入不应产生 notes: %+v", op.Notes)
 	}
 	if got := catalog.callCount(); got != 0 {
-		t.Fatalf("无 model 变更却调用 catalog %d 次", got)
+		t.Fatalf("无 model 节点不应调用 catalog，实际 %d 次", got)
+	}
+}
+
+func TestExplicitSettingWriteValidatedAgainstCurrentModel(t *testing.T) {
+	catalog := &fakeModelCatalog{caps: map[string]api.ModelCapability{
+		"model-A": modelCapability("model-A", map[string]api.ModelOptionCapability{
+			"ratio": enumOption([]string{"1:1", "16:9"}, "1:1"),
+		}),
+	}}
+	f := newCatalogFixture(t, catalog)
+	nodeID := f.createNodeOf("image", map[string]json.RawMessage{
+		"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"1:1"`),
+	})
+
+	// 当前模型支持的显式值：成功落库，catalog 按当前模型调用一次。
+	rec := f.apply(f.setField(nodeID, "ratio", `"16:9"`, 0))
+	row, ok := f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings.ratio")
+	if !ok || string(row.Value) != `"16:9"` || row.Version != rec.Revision {
+		t.Fatalf("supported explicit ratio not landed: %+v (ok=%v)", row, ok)
+	}
+	if got := catalog.callCount(); got != 1 {
+		t.Fatalf("catalog calls = %d, want 1", got)
+	}
+
+	// 当前模型不支持的显式值：unsupported_value，不落库、不覆盖旧值。
+	before := f.store.Revision(f.principal.UserID, f.canvasID)
+	err := f.applyErr(f.setField(nodeID, "ratio", `"4:3"`, 0))
+	assertReason(t, err, api.ReasonUnsupportedValue)
+	if f.store.Revision(f.principal.UserID, f.canvasID) != before {
+		t.Fatal("unsupported explicit value must not commit")
+	}
+	row, _ = f.store.Field(f.principal.UserID, f.canvasID, nodeID, "settings.ratio")
+	if string(row.Value) != `"16:9"` {
+		t.Fatalf("old ratio changed after rejected write: %s", row.Value)
+	}
+}
+
+func TestExplicitSettingWriteFailsClosedWhenCurrentModelUnavailable(t *testing.T) {
+	catalog := &fakeModelCatalog{err: errors.New("directory down")}
+	f := newCatalogFixture(t, catalog)
+	nodeID := f.createNodeOf("image", map[string]json.RawMessage{
+		"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"1:1"`),
+	})
+	before := f.store.Revision(f.principal.UserID, f.canvasID)
+	err := f.applyErr(f.setField(nodeID, "ratio", `"16:9"`, 0))
+	assertReason(t, err, api.ReasonCapabilityUnavailable)
+	if f.store.Revision(f.principal.UserID, f.canvasID) != before {
+		t.Fatal("capability unavailable must not commit")
 	}
 }
 
 func TestModelSwitch_IdempotentReplayReturnsOriginalReceipt(t *testing.T) {
 	catalog := &fakeModelCatalog{caps: map[string]api.ModelCapability{
 		"model-B": modelCapability("model-B", map[string]api.ModelOptionCapability{
-			"ratio": enumOption([]string{"1:1"}, "1:1"),
+			"ratio": enumOption([]string{"1:1", "16:9"}, "1:1"),
 		}),
 	}}
 	f := newCatalogFixture(t, catalog)
 	nodeID := f.createNodeOf("image", map[string]json.RawMessage{
-		"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"4:3"`),
+		"model": json.RawMessage(`"model-A"`), "ratio": json.RawMessage(`"16:9"`),
 	})
 	cmd := f.switchModelCmd(nodeID, "model-B")
 	first := f.apply(cmd)
@@ -307,8 +450,8 @@ func TestModelSwitch_IdempotentReplayReturnsOriginalReceipt(t *testing.T) {
 	if !reflect.DeepEqual(first, second) {
 		t.Fatalf("幂等重放回执不同：first=%+v second=%+v", first, second)
 	}
-	if len(second.Changes) != 1 || len(second.Changes[0].Notes) != 1 {
-		t.Fatalf("重放应返回原回执（含 note）: %+v", second)
+	if len(second.Changes) != 1 {
+		t.Fatalf("重放应返回原回执: %+v", second)
 	}
 	if got := catalog.callCount(); got != 1 {
 		t.Fatalf("幂等重放不应再解析能力，catalog 调用 %d 次", got)

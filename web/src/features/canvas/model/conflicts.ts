@@ -40,6 +40,8 @@ export const REASON_LABELS: Record<string, MessageKey> = {
   entity_deleted: 'canvas.error.entity_deleted',
   unauthorized: 'canvas.error.unauthorized',
   not_supported: 'canvas.error.not_supported',
+  capability_unavailable: 'canvas.error.capability_unavailable',
+  unsupported_value: 'canvas.error.unsupported_value',
   unknown: 'canvas.error.unknown',
 }
 

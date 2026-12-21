@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "types": [
     {
       "type": "audio",
@@ -44,7 +44,25 @@
           "path": "settings.model",
           "domain": "setting",
           "kind": "string",
-          "control": "text",
+          "control": "select",
+          "optionsFrom": "modelCatalog",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "voice",
+          "path": "settings.voice",
+          "domain": "setting",
+          "kind": "string",
+          "control": "select",
+          "optionsFrom": "capability",
           "readers": [
             "user",
             "agent"
@@ -564,7 +582,8 @@
           "path": "settings.model",
           "domain": "setting",
           "kind": "string",
-          "control": "text",
+          "control": "select",
+          "optionsFrom": "modelCatalog",
           "readers": [
             "user",
             "agent"
@@ -579,17 +598,45 @@
           "key": "ratio",
           "path": "settings.ratio",
           "domain": "setting",
-          "kind": "enum",
+          "kind": "string",
           "control": "ratio",
-          "values": [
-            "1:1",
-            "16:9",
-            "9:16",
-            "4:3",
-            "3:4"
-          ],
+          "optionsFrom": "capability",
           "defaultValue": "1:1",
           "required": true,
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "resolution",
+          "path": "settings.resolution",
+          "domain": "setting",
+          "kind": "string",
+          "control": "select",
+          "optionsFrom": "capability",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "quality",
+          "path": "settings.quality",
+          "domain": "setting",
+          "kind": "string",
+          "control": "select",
+          "optionsFrom": "capability",
           "readers": [
             "user",
             "agent"
@@ -1090,7 +1137,8 @@
           "path": "settings.model",
           "domain": "setting",
           "kind": "string",
-          "control": "text",
+          "control": "select",
+          "optionsFrom": "modelCatalog",
           "readers": [
             "user",
             "agent"
@@ -1105,17 +1153,45 @@
           "key": "ratio",
           "path": "settings.ratio",
           "domain": "setting",
-          "kind": "enum",
+          "kind": "string",
           "control": "ratio",
-          "values": [
-            "1:1",
-            "16:9",
-            "9:16",
-            "4:3",
-            "3:4"
-          ],
+          "optionsFrom": "capability",
           "defaultValue": "1:1",
           "required": true,
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "resolution",
+          "path": "settings.resolution",
+          "domain": "setting",
+          "kind": "string",
+          "control": "select",
+          "optionsFrom": "capability",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "quality",
+          "path": "settings.quality",
+          "domain": "setting",
+          "kind": "string",
+          "control": "select",
+          "optionsFrom": "capability",
           "readers": [
             "user",
             "agent"

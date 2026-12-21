@@ -36,6 +36,8 @@ export interface NodeTypeDescriptor {
   containerChrome?: 'frame' | 'submap'
   /** 选中时的层级类（默认 z-node-active；视频节点用 z-node-toolbar）。 */
   selectedShellZ?: 'z-node-toolbar' | 'z-node-active'
+  /** 该节点类型可选择的模型能力轴（对齐 logicalmodel capability）；仅媒体生成节点有。 */
+  modelCapability?: 'image' | 'video' | 'audio'
 }
 
 export const DEFAULT_MIN_SIZE = { width: 220, height: 160 } as const
@@ -77,6 +79,7 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     keepAspectRatio: 'toggle',
     createFields: { prompt: '', count: 1 },
     editableContent: false,
+    modelCapability: 'image',
   },
   video: {
     type: 'video',
@@ -90,6 +93,7 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     createFields: { prompt: '', count: 1 },
     editableContent: false,
     selectedShellZ: 'z-node-toolbar',
+    modelCapability: 'video',
   },
   audio: {
     type: 'audio',
@@ -102,6 +106,7 @@ export const NODE_TYPE_REGISTRY: Partial<Record<NodeType, NodeTypeDescriptor>> =
     keepAspectRatio: 'never',
     createFields: { prompt: '', count: 1 },
     editableContent: false,
+    modelCapability: 'audio',
   },
   frame: {
     type: 'frame',

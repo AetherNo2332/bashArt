@@ -80,9 +80,9 @@ const (
 	ControlLongText Control = "longtext"
 	// ControlNumber 是数字输入；单位与步进不进声明（属呈现细节）。
 	ControlNumber Control = "number"
-	// ControlSelect 是从静态枚举里选一个。
+	// ControlSelect 是从候选里选一个：静态枚举（Kind=enum）或外部候选（Kind=string + OptionsFrom）。
 	ControlSelect Control = "select"
-	// ControlRatio 是比例选择：把 `a:b` 枚举画成等比矩形按钮网格（对齐老 ImageSizePicker 宽高比）。
+	// ControlRatio 是比例选择：把 `a:b` 候选画成等比矩形按钮网格（对齐老 ImageSizePicker 宽高比）。
 	ControlRatio Control = "ratio"
 	// ControlStepper 是「快捷胶囊 + 自定义步进」的整数选择（生成张数这类小范围计数）。
 	ControlStepper Control = "stepper"
@@ -101,11 +101,14 @@ func (c Control) Valid() bool {
 	return false
 }
 
-// compatibleWith 报告该控件能否编辑某种值形状。
+// compatibleWith 报告该控件能否编辑某种值形状（静态枚举路径）。
 //
 // 相容表是硬规则（装配期拒绝启动）：控件与值形状错配会让面板写出非法值——
 // 例如 select 绑 status(string) 只能提交枚举外的字符串，switch 绑 number 会写布尔。
 // ControlNone 不挑 kind：它表达"不编辑"，与值形状无关。
+//
+// 外部候选（OptionsFrom != ""）的 select/ratio 编辑 KindString，由 checkTable 单独放行，
+// 这里保持静态枚举的严格口径。
 func (c Control) compatibleWith(k Kind) bool {
 	switch c {
 	case ControlText, ControlLongText:
@@ -117,6 +120,32 @@ func (c Control) compatibleWith(k Kind) bool {
 	case ControlSwitch:
 		return k == KindBool
 	case ControlNone:
+		return true
+	}
+	return false
+}
+
+// OptionsSource 声明字段候选来自哪里。空串 = 静态枚举（Kind=enum + Values）；
+// 非空 = 外部数据（Kind=string，候选不进 canvas 声明表）。
+//
+// 能力事实（模型支持哪些 ratio / resolution / quality / voice、目录里有哪些 model）
+// 属于 logicalmodel / channel 等外部能力包，canvas 只声明"字段要编辑、候选从哪来"，
+// 不维护第二份候选清单。
+type OptionsSource string
+
+const (
+	// OptionsSourceStatic 是静态枚举（声明表 Values → Kind=enum），也是零值。
+	OptionsSourceStatic OptionsSource = ""
+	// OptionsSourceCapability 是当前节点所选 model 的能力候选（按字段 key 取 capability Options）。
+	OptionsSourceCapability OptionsSource = "capability"
+	// OptionsSourceModelCatalog 是模型目录候选（logicalmodel 公共目录）。
+	OptionsSourceModelCatalog OptionsSource = "modelCatalog"
+)
+
+// Valid 报告候选来源是否是已声明的取值。
+func (s OptionsSource) Valid() bool {
+	switch s {
+	case OptionsSourceStatic, OptionsSourceCapability, OptionsSourceModelCatalog:
 		return true
 	}
 	return false
@@ -241,8 +270,11 @@ type Field struct {
 	Kind Kind
 	// Control 是设置面板里的编辑控件形状（与 Kind 相容，见 compatibleWith）。
 	Control Control
-	// Values 是静态枚举（Kind=enum 时非空）。
+	// Values 是静态枚举（Kind=enum 时非空）；外部候选字段必须为空。
 	Values []string
+	// OptionsFrom 声明候选来源：空 = 静态 Values；capability = 当前 model 能力按 key 取候选；
+	// modelCatalog = 模型目录。非空时候选不进声明表（数据归外部能力包）。
+	OptionsFrom OptionsSource
 	// Default 是节点类型静态默认值；"" 表示无默认。
 	// 默认值解析顺序（模型能力默认 → 本默认 → 空）见 canvas2/08 §3.3，由本包 Defaults 实现。
 	Default string
@@ -666,10 +698,33 @@ func enumSetting(key, path string, values []string, def string) Field {
 	}
 }
 
-// ratioSetting 是比例设定：枚举 + 比例图标网格控件（对齐老 ImageSizePicker 宽高比）。
-func ratioSetting(key, path string, values []string, def string) Field {
-	f := enumSetting(key, path, values, def)
-	f.Control = ControlRatio
+// capabilitySetting 是候选来自当前 model 能力的外部设定字段（Kind=string，无静态 values）。
+// 字段自身由 canvas 声明（key / 控件形状 / 读写面），"支持哪些取值"归模型能力包下发。
+func capabilitySetting(key string, control Control) Field {
+	return Field{
+		Key:         key,
+		Path:        "settings." + key,
+		Domain:      DomainSetting,
+		Kind:        KindString,
+		Control:     control,
+		OptionsFrom: OptionsSourceCapability,
+		Readers:     readAll,
+		Writers:     writeAll,
+	}
+}
+
+// modelSetting 是模型选择字段：候选来自 logicalmodel 公共模型目录，不写死模型清单。
+func modelSetting() Field {
+	f := capabilitySetting(KeyModel, ControlSelect)
+	f.OptionsFrom = OptionsSourceModelCatalog
+	return f
+}
+
+// ratioSetting 是比例设定：控件是比例图标网格，候选来自当前 model 能力（不在此声明比例枚举）。
+func ratioSetting(def string) Field {
+	f := capabilitySetting(KeyRatio, ControlRatio)
+	f.Default = def
+	f.Required = true
 	return f
 }
 
@@ -685,9 +740,6 @@ func runtimeField(key, path string, kind Kind) Field {
 		Writers: []api.Surface{api.SurfaceProgram},
 	}
 }
-
-// ratioValues 是画面比例的静态枚举（模型能力枚举不在此声明）。
-var ratioValues = []string{"1:1", "16:9", "9:16", "4:3", "3:4"}
 
 // structuralNonContainer 是非容器类型的结构字段（含 scopeId）。
 func structuralNonContainer() []Field {
@@ -771,8 +823,10 @@ var declarations = map[string][]Field{
 		[]Field{
 			promptField(),
 			countField(),
-			settingField("model", "settings.model", KindString, ""),
-			ratioSetting("ratio", "settings.ratio", ratioValues, "1:1"),
+			modelSetting(),
+			ratioSetting("1:1"),
+			capabilitySetting(KeyResolution, ControlSelect),
+			capabilitySetting(KeyQuality, ControlSelect),
 			settingField("size", "settings.size", KindString, ""),
 			settingField("seed", "settings.seed", KindNumber, ""),
 			// sizeSource 是 B 类画布标记：参考图驱动尺寸的旁路开关，不进 capability Options。
@@ -786,8 +840,10 @@ var declarations = map[string][]Field{
 		[]Field{
 			promptField(),
 			countField(),
-			settingField("model", "settings.model", KindString, ""),
-			ratioSetting("ratio", "settings.ratio", ratioValues, "1:1"),
+			modelSetting(),
+			ratioSetting("1:1"),
+			capabilitySetting(KeyResolution, ControlSelect),
+			capabilitySetting(KeyQuality, ControlSelect),
 			settingField("seed", "settings.seed", KindNumber, ""),
 			settingField("duration", "settings.duration", KindNumber, ""),
 			settingField("size", "settings.size", KindString, ""),
@@ -807,7 +863,8 @@ var declarations = map[string][]Field{
 		[]Field{
 			promptField(),
 			countField(),
-			settingField("model", "settings.model", KindString, ""),
+			modelSetting(),
+			capabilitySetting(KeyVoice, ControlSelect),
 			settingField("seed", "settings.seed", KindNumber, ""),
 			settingField("duration", "settings.duration", KindNumber, ""),
 			referencesField([]string{"character", "text"}, []string{"node", "literal"}, nil, 1),
@@ -917,8 +974,27 @@ func checkTable(nodeType string, fs []Field) (scopePath string, err error) {
 		if !f.Control.Valid() {
 			return "", fmt.Errorf("node/%s/%s: 非法或缺失 control %q", nodeType, f.Key, f.Control)
 		}
-		if !f.Control.compatibleWith(f.Kind) {
+		if !f.OptionsFrom.Valid() {
+			return "", fmt.Errorf("node/%s/%s: 非法 optionsFrom %q", nodeType, f.Key, f.OptionsFrom)
+		}
+		compatible := f.Control.compatibleWith(f.Kind)
+		if !compatible && f.OptionsFrom != OptionsSourceStatic && f.Kind == KindString {
+			// 外部候选只能落在 select / ratio 上：控件形状仍由 Control 声明。
+			compatible = f.Control == ControlSelect || f.Control == ControlRatio
+		}
+		if !compatible {
 			return "", fmt.Errorf("node/%s/%s: control %q 不能编辑 kind %q 的值", nodeType, f.Key, f.Control, f.Kind)
+		}
+		if f.OptionsFrom != OptionsSourceStatic {
+			if f.Kind != KindString {
+				return "", fmt.Errorf("node/%s/%s: optionsFrom=%q 只配 kind=string（候选由外部按 key 下发）", nodeType, f.Key, f.OptionsFrom)
+			}
+			if len(f.Values) > 0 {
+				return "", fmt.Errorf("node/%s/%s: 外部候选字段不得再声明静态 values（第二份候选清单）", nodeType, f.Key)
+			}
+			if f.OptionsFrom == OptionsSourceModelCatalog && f.Control != ControlSelect {
+				return "", fmt.Errorf("node/%s/%s: optionsFrom=modelCatalog 只能配 select 控件", nodeType, f.Key)
+			}
 		}
 		if f.Kind == KindEnum {
 			if len(f.Values) == 0 {
@@ -1038,6 +1114,12 @@ func CapabilitySettingKeys() []string { return capabilitySettingKeys() }
 // Defaults 按 08 §3.3 的唯一顺序（能力默认 → 节点静态默认 → 空）解析
 // 每个 A 类设定键的默认值，只覆盖 fields 中声明过的键。
 func Defaults(fields []Field, cap Capability) map[string]string { return defaults(fields, cap) }
+
+// UnsupportedSettings 检查给定 A 类设定值是否都受当前模型能力支持；
+// 返回按字段名排序的不支持项（空切片 = 全部通过）。
+func UnsupportedSettings(current map[string]string, cap Capability) []UnsupportedSetting {
+	return unsupportedSettings(current, cap)
+}
 
 // ReconcileSettings 按 08 §3.2 判定表做切模型归一：只处理 A 类键，
 // 返回实际发生归一待写的字段与对应回执 note。纯函数，不依赖时钟与端口。

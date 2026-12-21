@@ -2,6 +2,8 @@ import { create } from 'zustand'
 import type { Command, ReasonCode } from './types'
 import { createConflictSlice, type ConflictSlice } from './store-conflicts'
 import { createDraftSlice, type DraftSlice } from './store-drafts'
+import { createModelCatalogSlice, type ModelCatalogSlice } from './store-models'
+import { createNoticeSlice, type NoticeSlice } from './store-notices'
 import { createSessionSlice, type SessionSlice } from './store-session'
 import { createUiSlice, type UiSlice } from './store-ui'
 
@@ -16,6 +18,8 @@ import { createUiSlice, type UiSlice } from './store-ui'
  * - `store-session`：document / revision / cursor / 在途命令 / 连接状态
  * - `store-drafts`：本地草稿与"服务端已变"标记
  * - `store-conflicts`：superseded / blocked 两类事后通知
+ * - `store-notices`：切模型归一标注（ChangeOp.notes）的呈现队列
+ * - `store-models`：模型目录 / 模型能力的本地投影（数据归 logicalmodel 能力包）
  * - `store-ui`：视觉边、选中集合、性能档位
  */
 
@@ -38,13 +42,20 @@ export interface ConflictEntry {
   createdAt: number
 }
 
-export type CanvasStoreState = SessionSlice & DraftSlice & ConflictSlice & UiSlice
+export type CanvasStoreState = SessionSlice &
+  DraftSlice &
+  ConflictSlice &
+  NoticeSlice &
+  ModelCatalogSlice &
+  UiSlice
 
-export type { ConflictSlice, DraftSlice, SessionSlice, UiSlice }
+export type { ConflictSlice, DraftSlice, ModelCatalogSlice, NoticeSlice, SessionSlice, UiSlice }
 
 export const useCanvasStore = create<CanvasStoreState>()((...args) => ({
   ...createSessionSlice(...args),
   ...createDraftSlice(...args),
   ...createConflictSlice(...args),
+  ...createNoticeSlice(...args),
+  ...createModelCatalogSlice(...args),
   ...createUiSlice(...args),
 }))

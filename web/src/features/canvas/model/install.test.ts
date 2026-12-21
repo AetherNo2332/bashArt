@@ -139,4 +139,24 @@ describe('订阅安装（消费侧不变量）', () => {
     if (outcome.kind !== 'installed') throw new Error(outcome.kind)
     expect(Object.keys(outcome.state.document.nodes).sort()).toEqual(['n1', 'n2'])
   })
+
+  test('切模型归一 notes 随已安装批次产出；旧 revision 重放不再重复产出', () => {
+    const state = installSnapshot(emptyInstallState(emptyDocument('c1')), view(1))
+    const notes = [
+      { reason: 'capability_reconcile' as const, field: 'ratio', from: '16:9', to: '1:1' },
+      { reason: 'missing_required' as const, field: 'resolution', from: '4k' },
+    ]
+    const outcome = installBatch(
+      state,
+      batch({
+        revision: 2,
+        ops: [{ type: 'node.upsert', nodeId: 'n1', fields: { ratio: '1:1' }, notes }],
+      }),
+    )
+    if (outcome.kind !== 'installed') throw new Error(outcome.kind)
+    expect(outcome.notes).toEqual(notes.map((note) => ({ nodeId: 'n1', note })))
+
+    const replay = installBatch(outcome.state, batch({ revision: 2 }))
+    expect(replay.kind).toBe('ignored')
+  })
 })

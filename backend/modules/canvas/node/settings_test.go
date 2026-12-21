@@ -12,7 +12,7 @@ import (
 // leak into writes / notes.
 func reconcileFields() []Field {
 	return []Field{
-		enumSetting(KeyRatio, "settings.ratio", ratioValues, "1:1"),
+		enumSetting(KeyRatio, "settings.ratio", []string{"1:1", "16:9", "4:3"}, "1:1"),
 		settingField(KeySize, "settings.size", KindString, ""),
 		settingField(KeyDuration, "settings.duration", KindNumber, ""),
 		settingField(KeyQuality, "settings.quality", KindString, ""),
@@ -263,7 +263,7 @@ func TestReconcileSettings_Idempotent(t *testing.T) {
 
 func TestDefaults_Precedence(t *testing.T) {
 	fields := []Field{
-		enumSetting(KeyRatio, "settings.ratio", ratioValues, "1:1"),
+		enumSetting(KeyRatio, "settings.ratio", []string{"1:1", "16:9", "4:3"}, "1:1"),
 		settingField(KeySize, "settings.size", KindString, "node-size"),
 		settingField(KeyDuration, "settings.duration", KindNumber, ""),
 		settingField(KeyQuality, "settings.quality", KindString, ""),
@@ -330,5 +330,33 @@ func TestSizeSourceDeclaration(t *testing.T) {
 		if k == KeySizeSource {
 			t.Fatal("sizeSource is B-class and must not be in the A-class key set")
 		}
+	}
+}
+
+func TestUnsupportedSettings(t *testing.T) {
+	cap := Capability{ModelID: "model-B", Options: map[string]OptionCapability{
+		KeyRatio:   optionCap([]string{"1:1", "16:9"}, "1:1"),
+		KeyQuality: optionCap([]string{"high"}, "high"),
+		KeySize:    optionCap([]string{"1024x1024"}, "1024x1024"),
+	}}
+	cases := []struct {
+		name    string
+		current map[string]string
+		want    []UnsupportedSetting
+	}{
+		{"supported kept", map[string]string{KeyRatio: "16:9", KeyQuality: "high"}, nil},
+		{"unsupported reported sorted", map[string]string{KeyRatio: "4:3", KeyQuality: "ultra"}, []UnsupportedSetting{{Field: KeyQuality, Value: "ultra"}, {Field: KeyRatio, Value: "4:3"}}},
+		{"sentinels preserved", map[string]string{KeyRatio: "auto", KeySize: "any", KeyQuality: ""}, nil},
+		{"sizeSource reference skips dimensions but not quality", map[string]string{KeySizeSource: "reference", KeyRatio: "4:3", KeySize: "odd", KeyQuality: "ultra"}, []UnsupportedSetting{{Field: KeyQuality, Value: "ultra"}}},
+		{"empty values means unlimited", map[string]string{KeyVoice: "male"}, nil},
+		{"undeclared option allowed", map[string]string{KeyDuration: "99"}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := UnsupportedSettings(tc.current, cap)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("UnsupportedSettings = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }

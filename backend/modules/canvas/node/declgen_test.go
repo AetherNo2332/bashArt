@@ -29,7 +29,8 @@ const artifactRelPath = "../../../../web/src/features/canvas/model/generated/nod
 // artifactVersion 是生成物 schema 版本；形状变更时递增。
 // v2：每条字段带 `control`（面板控件形状，与 kind 并列）。
 // v3：类型增 `offers`；字段增 `ref` 块（参考/关联约束）。
-const artifactVersion = 3
+// v4：字段增 `optionsFrom`（外部候选来源：capability / modelCatalog；静态枚举不写）。
+const artifactVersion = 4
 
 type artifactRef struct {
 	Kind            string   `json:"kind"`
@@ -46,6 +47,7 @@ type artifactField struct {
 	Domain       string       `json:"domain"`
 	Kind         string       `json:"kind"`
 	Control      string       `json:"control"`
+	OptionsFrom  string       `json:"optionsFrom,omitempty"`
 	Values       []string     `json:"values,omitempty"`
 	DefaultValue string       `json:"defaultValue,omitempty"`
 	Required     bool         `json:"required,omitempty"`
@@ -85,6 +87,7 @@ func buildArtifact() artifactDoc {
 				Domain:       string(f.Domain),
 				Kind:         string(f.Kind),
 				Control:      string(f.Control),
+				OptionsFrom:  string(f.OptionsFrom),
 				Values:       f.Values,
 				DefaultValue: f.Default,
 				Required:     f.Required,

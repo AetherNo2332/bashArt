@@ -21,6 +21,7 @@ const rejectMessageKeys: Record<SlotBindingReason, MessageKey> = {
 import { useCanvasCommands } from '../hooks/use-canvas-commands'
 import { useCanvasContextMenu } from '../hooks/use-canvas-context-menu'
 import { useCanvasKeyboard } from '../hooks/use-canvas-keyboard'
+import { useCanvasModelCatalog } from '../hooks/use-canvas-model-catalog'
 import { useCanvasMarquee } from '../hooks/use-canvas-marquee'
 import { useCanvasSelection } from '../hooks/use-canvas-selection'
 import { useCanvasSession } from '../hooks/use-canvas-session'
@@ -53,6 +54,7 @@ import { CanvasViewport } from './canvas-viewport'
 import { CanvasWorkspacePanel } from './canvas-workspace-panel'
 import { CanvasZoomControls } from './canvas-zoom-controls'
 import { ConflictBar } from './conflict-bar'
+import { SettingNoticeBar } from './setting-notice-bar'
 import { CanvasContextMenu } from './context-menu'
 import { FloatingNodePanel } from './floating-node-panel'
 import { PerfHud } from './perf-hud'
@@ -89,6 +91,7 @@ export function CanvasPage(props: {
   const { canvasId, ports, headerActions } = props
   const t = useT()
   const { retry } = useCanvasSession(canvasId, ports)
+  useCanvasModelCatalog(ports)
   const commands = useCanvasCommands(canvasId, ports)
   const conflicts = useConflictActions(canvasId, ports)
 
@@ -496,6 +499,7 @@ export function CanvasPage(props: {
           ) : null}
 
           <ConflictBar conflicts={conflicts} />
+          <SettingNoticeBar />
 
           <PerfHud />
         </div>

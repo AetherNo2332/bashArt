@@ -79,7 +79,17 @@ const wireConflictSchema = z
   })
   .passthrough()
 
-/** 与后端 api.ChangeOp 一致：扁平 fields + unset，不再携带 version/scopeId/settings/runtime/notice。 */
+/** 与后端 api.SettingNote 一致：切模型归一标注（reason / field / from? / to?）。 */
+export const wireSettingNoteSchema = z
+  .object({
+    reason: z.string(),
+    field: z.string(),
+    from: z.string().optional(),
+    to: z.string().optional(),
+  })
+  .passthrough()
+
+/** 与后端 api.ChangeOp 一致：扁平 fields + unset + notes，不再携带 version/scopeId/settings/runtime/notice。 */
 export const wireChangeOpSchema = z
   .object({
     seq: z.number().optional(),
@@ -88,6 +98,7 @@ export const wireChangeOpSchema = z
     nodeType: z.string().optional(),
     fields: fieldRecordSchema.optional(),
     unset: z.array(z.string()).optional(),
+    notes: z.array(wireSettingNoteSchema).optional(),
   })
   .passthrough()
 
@@ -132,6 +143,7 @@ export const wireCanvasCreatedSchema = z
 export type WireView = z.infer<typeof wireViewSchema>
 export type WireNode = z.infer<typeof wireNodeSchema>
 export type WireChangeOp = z.infer<typeof wireChangeOpSchema>
+export type WireSettingNote = z.infer<typeof wireSettingNoteSchema>
 export type WireReceipt = z.infer<typeof wireReceiptSchema>
 export type WireChangeFrame = z.infer<typeof wireChangeFrameSchema>
 export type WireFieldWrite = z.infer<typeof wireFieldWriteSchema>
