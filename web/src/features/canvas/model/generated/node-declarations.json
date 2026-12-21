@@ -633,6 +633,29 @@
           ]
         },
         {
+          "key": "sizeSource",
+          "path": "settings.sizeSource",
+          "domain": "setting",
+          "kind": "enum",
+          "control": "select",
+          "values": [
+            "default",
+            "manual",
+            "reference"
+          ],
+          "defaultValue": "default",
+          "required": true,
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
           "key": "references",
           "path": "slots",
           "domain": "content",
@@ -1141,6 +1164,29 @@
           "domain": "setting",
           "kind": "string",
           "control": "text",
+          "readers": [
+            "user",
+            "agent"
+          ],
+          "writers": [
+            "user",
+            "program",
+            "agent"
+          ]
+        },
+        {
+          "key": "sizeSource",
+          "path": "settings.sizeSource",
+          "domain": "setting",
+          "kind": "enum",
+          "control": "select",
+          "values": [
+            "default",
+            "manual",
+            "reference"
+          ],
+          "defaultValue": "default",
+          "required": true,
           "readers": [
             "user",
             "agent"
