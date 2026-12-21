@@ -5,9 +5,18 @@ import type {
   AdminUserGroupDraft,
 } from '@/features/admin'
 import type {
+  LogicalModelDraft,
+  LogicalPriceSKUDraft,
+  LogicalRevisionDraft,
+  LogicalRouteDraft,
+} from '@/features/admin/model/types'
+import type {
   AdminModelDTO,
   GroupDirectoryAdminPort,
+  LogicalModelAdminDetailPort,
   LogicalModelAdminPort,
+  LogicalModelAdminWritePort,
+  LogicalModelDetailDTO,
   UserGroup,
   UserGroupWriteInput,
 } from '@/capabilities/logicalmodel'
@@ -90,13 +99,18 @@ function groupFromInput(input: UserGroupWriteInput): UserGroup {
   }
 }
 
-type AdminGroupsPort = GroupDirectoryAdminPort & Pick<LogicalModelAdminPort, 'listModels'>
+type AdminGroupsPort = GroupDirectoryAdminPort &
+  Pick<LogicalModelAdminPort, 'listModels'> &
+  LogicalModelAdminWritePort &
+  LogicalModelAdminDetailPort
 
 /** 内存分组目录假端口：记录 create / update / delete 与渠道授权调用，可按需抛分类错误。 */
 function fakeGroups(models: AdminModelDTO[] = []) {
   const calls: Array<{ method: string; id?: string; input?: UserGroupWriteInput }> = []
   const channelCalls: Array<{ method: 'list' | 'replace'; id: string; channelIds?: string[] }> = []
+  const writeCalls: Array<{ method: string; id?: string; input?: unknown }> = []
   const grants = new Map<string, string[]>()
+  let detail: LogicalModelDetailDTO = { model: {} } as LogicalModelDetailDTO
   const port: AdminGroupsPort = {
     async listGroups() {
       return []
@@ -123,8 +137,90 @@ function fakeGroups(models: AdminModelDTO[] = []) {
       channelCalls.push({ method: 'replace', id: groupId, channelIds: [...channelIds] })
       grants.set(groupId, [...channelIds])
     },
+    async createModel(input) {
+      writeCalls.push({ method: 'createModel', input })
+      return { id: 'lm-created' } as Awaited<ReturnType<LogicalModelAdminWritePort['createModel']>>
+    },
+    async updateModel(id, input) {
+      writeCalls.push({ method: 'updateModel', id, input })
+      return { id } as Awaited<ReturnType<LogicalModelAdminWritePort['updateModel']>>
+    },
+    async archiveModel(id) {
+      writeCalls.push({ method: 'archiveModel', id })
+    },
+    async publishRevision(modelId, input) {
+      writeCalls.push({ method: 'publishRevision', id: modelId, input })
+      return { id: 'rev-created' } as Awaited<ReturnType<LogicalModelAdminWritePort['publishRevision']>>
+    },
+    async saveRoute(input) {
+      writeCalls.push({ method: 'saveRoute', input })
+      return { id: 'route-created' } as Awaited<ReturnType<LogicalModelAdminWritePort['saveRoute']>>
+    },
+    async deleteRoute(id) {
+      writeCalls.push({ method: 'deleteRoute', id })
+    },
+    async savePriceSKU(input) {
+      writeCalls.push({ method: 'savePriceSKU', input })
+      return { id: 'sku-created' } as Awaited<ReturnType<LogicalModelAdminWritePort['savePriceSKU']>>
+    },
+    async deletePriceSKU(id) {
+      writeCalls.push({ method: 'deletePriceSKU', id })
+    },
+    async getAdminModelDetail(id) {
+      writeCalls.push({ method: 'getAdminModelDetail', id })
+      return detail
+    },
   }
-  return { port, calls, channelCalls, grants }
+  return {
+    port,
+    calls,
+    channelCalls,
+    writeCalls,
+    grants,
+    setDetail(next: LogicalModelDetailDTO) {
+      detail = next
+    },
+  }
+}
+
+const LOGICAL_DRAFT: LogicalModelDraft = {
+  code: 'gpt-x',
+  name: 'GPT X',
+  icon: 'sparkles',
+  description: '旗舰对话模型',
+  capability: 'chat',
+  enabled: true,
+  sortOrder: 3,
+  pricePolicy: 'per_token',
+  billingMode: 'per_call',
+}
+
+const REVISION_DRAFT: LogicalRevisionDraft = {
+  capabilitySpecJson: '{"maxTokens":8192}',
+  defaultOptionsJson: '{"temperature":0.7}',
+}
+
+const ROUTE_DRAFT: LogicalRouteDraft = {
+  logicalModelRevisionId: 'rev-4',
+  channelModelId: 'cm-1',
+  enabled: true,
+  priority: 5,
+  weight: 9,
+}
+
+const SKU_DRAFT: LogicalPriceSKUDraft = {
+  logicalModelRevisionId: 'rev-4',
+  code: 'base',
+  name: '基础档',
+  selectorKey: 'plan',
+  selectorJson: '{"plan":"free"}',
+  billingMode: 'per_call',
+  unitPriceMicrocredits: 100,
+  inputTokenPriceMicrocredits: 200,
+  outputTokenPriceMicrocredits: 300,
+  cachedTokenPriceMicrocredits: 40,
+  priority: 1,
+  enabled: true,
 }
 
 function makePorts(policy: PolicySettingsAdminPort, groups: AdminGroupsPort) {
@@ -1386,5 +1482,199 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
     const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
 
     await expect(ports.listLogicalModels()).rejects.toMatchObject({ kind: 'forbidden' })
+  })
+})
+
+describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
+  const DETAIL_DTO = {
+    model: {
+      id: 'lm-1',
+      code: 'gpt-x',
+      name: 'GPT X',
+      capability: 'chat',
+      enabled: true,
+      revision_sequence: 4,
+      updated_at: '2026-12-20T10:00:00Z',
+    },
+    revision: {
+      id: 'rev-4',
+      version: 4,
+      capability_spec_json: '{"maxTokens":8192}',
+      default_options_json: '{"temperature":0.7}',
+    },
+    routes: [
+      {
+        id: 'route-1',
+        logical_model_revision_id: 'rev-4',
+        channel_model_id: 'cm-1',
+        enabled: true,
+        priority: 5,
+        weight: 9,
+      },
+    ],
+    price_skus: [
+      {
+        id: 'sku-1',
+        code: 'base',
+        name: '基础档',
+        selector_key: 'plan',
+        selector_json: '{"plan":"free"}',
+        billing_mode: 'per_call',
+        unit_price_microcredits: 100,
+        input_token_price_microcredits: 200,
+        output_token_price_microcredits: 300,
+        cached_token_price_microcredits: 40,
+        priority: 1,
+        enabled: true,
+      },
+    ],
+  } as unknown as LogicalModelDetailDTO
+
+  test('getLogicalModelDetail 把 snake_case 翻译为域形状（revision / routes / priceSkus）', async () => {
+    const groups = fakeGroups()
+    groups.setDetail(DETAIL_DTO)
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    await expect(ports.getLogicalModelDetail('lm-1')).resolves.toEqual({
+      model: {
+        id: 'lm-1',
+        code: 'gpt-x',
+        name: 'GPT X',
+        capability: 'chat',
+        enabled: true,
+        revisionSequence: 4,
+        updatedAt: '2026-12-20T10:00:00Z',
+      },
+      revision: {
+        id: 'rev-4',
+        version: 4,
+        capabilitySpecJson: '{"maxTokens":8192}',
+        defaultOptionsJson: '{"temperature":0.7}',
+      },
+      routes: [
+        {
+          id: 'route-1',
+          revisionId: 'rev-4',
+          channelModelId: 'cm-1',
+          enabled: true,
+          priority: 5,
+          weight: 9,
+        },
+      ],
+      priceSkus: [
+        {
+          id: 'sku-1',
+          code: 'base',
+          name: '基础档',
+          selectorKey: 'plan',
+          selectorJson: '{"plan":"free"}',
+          billingMode: 'per_call',
+          unitPrice: 100,
+          inputPrice: 200,
+          outputPrice: 300,
+          cachedPrice: 40,
+          priority: 1,
+          enabled: true,
+        },
+      ],
+    })
+    expect(groups.writeCalls).toEqual([{ method: 'getAdminModelDetail', id: 'lm-1' }])
+  })
+
+  test('缺 revision / 缺集合时详情视图给 undefined / 空数组，不伪造内容', async () => {
+    const groups = fakeGroups()
+    groups.setDetail({
+      model: {
+        id: 'lm-2',
+        code: 'bare',
+        name: 'Bare',
+        capability: 'text',
+        enabled: false,
+        revision_sequence: 0,
+        updated_at: '2026-12-19T00:00:00Z',
+      },
+    } as unknown as LogicalModelDetailDTO)
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    const view = await ports.getLogicalModelDetail('lm-2')
+    expect(view?.revision).toBeUndefined()
+    expect(view?.routes).toEqual([])
+    expect(view?.priceSkus).toEqual([])
+  })
+
+  test('详情读轴失败原样抛出（由取数 hook 落 unavailable），不伪造空详情', async () => {
+    const groups = fakeGroups()
+    groups.port.getAdminModelDetail = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+    await expect(ports.getLogicalModelDetail('lm-1')).rejects.toMatchObject({ kind: 'forbidden' })
+  })
+
+  test('写方法薄转发草稿并返回实体 id 回执；分类错误归一为 AdminWriteResult', async () => {
+    const groups = fakeGroups()
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    await expect(ports.createLogicalModel(LOGICAL_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'lm-created',
+      revision: null,
+    })
+    await expect(ports.updateLogicalModel('lm-1', LOGICAL_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'lm-1',
+      revision: null,
+    })
+    await expect(ports.archiveLogicalModel('lm-1')).resolves.toEqual({
+      ok: true,
+      key: 'lm-1',
+      revision: null,
+    })
+    await expect(ports.publishLogicalRevision('lm-1', REVISION_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'rev-created',
+      revision: null,
+    })
+    await expect(ports.saveLogicalRoute(ROUTE_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'route-created',
+      revision: null,
+    })
+    await expect(ports.deleteLogicalRoute('route-1')).resolves.toEqual({
+      ok: true,
+      key: 'route-1',
+      revision: null,
+    })
+    await expect(ports.saveLogicalPriceSKU(SKU_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'sku-created',
+      revision: null,
+    })
+    await expect(ports.deleteLogicalPriceSKU('sku-1')).resolves.toEqual({
+      ok: true,
+      key: 'sku-1',
+      revision: null,
+    })
+
+    // 草稿原样转发，无字段遗漏 / 重排 / 默认值。
+    expect(groups.writeCalls).toEqual([
+      { method: 'createModel', input: LOGICAL_DRAFT },
+      { method: 'updateModel', id: 'lm-1', input: LOGICAL_DRAFT },
+      { method: 'archiveModel', id: 'lm-1' },
+      { method: 'publishRevision', id: 'lm-1', input: REVISION_DRAFT },
+      { method: 'saveRoute', input: ROUTE_DRAFT },
+      { method: 'deleteRoute', id: 'route-1' },
+      { method: 'savePriceSKU', input: SKU_DRAFT },
+      { method: 'deletePriceSKU', id: 'sku-1' },
+    ])
+
+    groups.port.createModel = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    await expect(ports.createLogicalModel(LOGICAL_DRAFT)).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
   })
 })

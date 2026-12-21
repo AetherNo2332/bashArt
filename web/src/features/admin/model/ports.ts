@@ -28,6 +28,11 @@ ChannelModelWriteInput,
   ChannelWriteInput,
   BillingBulkResolveResult,
   BillingResolveDraft,
+  LogicalModelDetailView,
+  LogicalModelDraft,
+  LogicalPriceSKUDraft,
+  LogicalRevisionDraft,
+  LogicalRouteDraft,
   RedeemBatchCreateResult,
   RedeemBatchDraft,
 } from './types'
@@ -129,6 +134,25 @@ export interface AdminPorts {
   listModels(): Promise<AdminListPage<AdminRow> | null>
   /** 逻辑模型目录读轴（后台活跃模型投影）；未接通 / 失败返回 null，不造假数据。 */
   listLogicalModels(): Promise<AdminListPage<AdminRow> | null>
+  // ── 逻辑模型目录写轴 / 详情读轴 ──────────────────────────────────────────
+  /** 新建逻辑模型；草稿与能力包写 input 同形，异常自然抛出由 hook 落 failed。 */
+  createLogicalModel(input: LogicalModelDraft): Promise<AdminWriteResult>
+  /** 按 id 编辑逻辑模型（全列更新，草稿须带齐真实字段）。 */
+  updateLogicalModel(id: string, input: LogicalModelDraft): Promise<AdminWriteResult>
+  /** 归档逻辑模型（软删除）。 */
+  archiveLogicalModel(id: string): Promise<AdminWriteResult>
+  /** 发布一个不可变 revision（capability spec / default options JSON）。 */
+  publishLogicalRevision(modelId: string, input: LogicalRevisionDraft): Promise<AdminWriteResult>
+  /** 读取后台编辑详情；未接通 / 失败由 hook 落 unavailable，返回 null。 */
+  getLogicalModelDetail(id: string): Promise<LogicalModelDetailView | null>
+  /** 保存一条路由（id 缺省即新建）；供详情弹窗内部直接调用。 */
+  saveLogicalRoute(input: LogicalRouteDraft): Promise<AdminWriteResult>
+  /** 删除一条路由。 */
+  deleteLogicalRoute(id: string): Promise<AdminWriteResult>
+  /** 保存一条价格 SKU（id 缺省即新建）。 */
+  saveLogicalPriceSKU(input: LogicalPriceSKUDraft): Promise<AdminWriteResult>
+  /** 删除一条价格 SKU。 */
+  deleteLogicalPriceSKU(id: string): Promise<AdminWriteResult>
   /** 渠道健康汇总（读时聚合、不轮询）；读取失败 / 未接通返回 null，不造假健康数据。 */
   listChannelHealth(): Promise<AdminChannelHealth[] | null>
   /** 启停一个渠道模型。 */

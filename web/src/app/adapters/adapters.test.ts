@@ -946,6 +946,33 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     async replaceGroupChannels() {
       throw new Error('unused')
     },
+    async createModel() {
+      throw new Error('unused')
+    },
+    async updateModel() {
+      throw new Error('unused')
+    },
+    async archiveModel() {
+      throw new Error('unused')
+    },
+    async publishRevision() {
+      throw new Error('unused')
+    },
+    async getAdminModelDetail() {
+      throw new Error('unused')
+    },
+    async saveRoute() {
+      throw new Error('unused')
+    },
+    async deleteRoute() {
+      throw new Error('unused')
+    },
+    async savePriceSKU() {
+      throw new Error('unused')
+    },
+    async deletePriceSKU() {
+      throw new Error('unused')
+    },
   }
   const announcementsAdmin = {
     listAnnouncements: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
@@ -1747,6 +1774,15 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
         async deleteGroup() { throw new Error('unused') },
         async listGroupChannels() { throw new Error('unused') },
         async replaceGroupChannels() { throw new Error('unused') },
+        async createModel() { throw new Error('unused') },
+        async updateModel() { throw new Error('unused') },
+        async archiveModel() { throw new Error('unused') },
+        async publishRevision() { throw new Error('unused') },
+        async getAdminModelDetail() { throw new Error('unused') },
+        async saveRoute() { throw new Error('unused') },
+        async deleteRoute() { throw new Error('unused') },
+        async savePriceSKU() { throw new Error('unused') },
+        async deletePriceSKU() { throw new Error('unused') },
       },
       {
         async listResources() { throw new Error('unused') },
@@ -2315,6 +2351,33 @@ describe('identity admin → admin 目录写端口翻译', () => {
           throw new Error('unused')
         },
         async replaceGroupChannels() {
+          throw new Error('unused')
+        },
+        async createModel() {
+          throw new Error('unused')
+        },
+        async updateModel() {
+          throw new Error('unused')
+        },
+        async archiveModel() {
+          throw new Error('unused')
+        },
+        async publishRevision() {
+          throw new Error('unused')
+        },
+        async getAdminModelDetail() {
+          throw new Error('unused')
+        },
+        async saveRoute() {
+          throw new Error('unused')
+        },
+        async deleteRoute() {
+          throw new Error('unused')
+        },
+        async savePriceSKU() {
+          throw new Error('unused')
+        },
+        async deletePriceSKU() {
           throw new Error('unused')
         },
       },

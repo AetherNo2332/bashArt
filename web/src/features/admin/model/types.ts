@@ -97,6 +97,12 @@ export type AdminActionIntent =
   | 'closePaymentOrder'
   | 'exportChannelsConfig'
   | 'importChannelsConfig'
+  | 'createLogicalModel'
+  | 'editLogicalModel'
+  | 'archiveLogicalModel'
+  | 'publishLogicalRevision'
+  | 'manageLogicalRoutes'
+  | 'manageLogicalSkus'
 
 export interface ConfigAction {
   key: string
@@ -500,6 +506,99 @@ export interface ChannelModelWriteInput {
   priceConfigured: boolean
   capabilityConfigJson: string
   enabled: boolean
+}
+
+/**
+ * 逻辑模型目录写草稿（admin 域，字段与 capabilities/logicalmodel 写 input 同 camelCase，
+ * 装配层薄转发不再翻译；后端为全列更新，草稿须带齐真实字段）。
+ */
+export interface LogicalModelDraft {
+  code: string
+  name: string
+  icon: string
+  description: string
+  capability: string
+  enabled: boolean
+  sortOrder: number
+  pricePolicy: string
+  billingMode: string
+}
+
+/** 发布 revision 草稿（能力/默认选项两份 JSON 以文本编辑，后端按原样持久化）。 */
+export interface LogicalRevisionDraft {
+  capabilitySpecJson: string
+  defaultOptionsJson: string
+}
+
+/** 逻辑模型路由写草稿；id 缺省即新建。 */
+export interface LogicalRouteDraft {
+  id?: string
+  logicalModelRevisionId: string
+  channelModelId: string
+  enabled: boolean
+  priority: number
+  weight: number
+}
+
+/** 逻辑模型价格 SKU 写草稿；id 缺省即新建，价格字段为 microcredits。 */
+export interface LogicalPriceSKUDraft {
+  id?: string
+  logicalModelRevisionId: string
+  code: string
+  name: string
+  selectorKey: string
+  selectorJson: string
+  billingMode: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  priority: number
+  enabled: boolean
+}
+
+/**
+ * 逻辑模型后台详情视图（装配层从 wire snake_case DTO 翻译，供编辑表单预填）。
+ * `revision` 缺省表示模型尚无已发布版本；routes / priceSkus 恒为数组不需要可选判空。
+ */
+export interface LogicalModelDetailView {
+  model: {
+    id: string
+    code: string
+    name: string
+    capability: string
+    enabled: boolean
+    revisionSequence: number
+    updatedAt: string
+  }
+  revision?: {
+    id: string
+    version: number
+    capabilitySpecJson: string
+    defaultOptionsJson: string
+  }
+  routes: Array<{
+    id: string
+    revisionId: string
+    channelModelId: string
+    enabled: boolean
+    priority: number
+    weight: number
+  }>
+  priceSkus: Array<{
+    id: string
+    code: string
+    name: string
+    selectorKey: string
+    selectorJson: string
+    billingMode: string
+    unitPrice: number
+    inputPrice: number
+    outputPrice: number
+    cachedPrice: number
+    priority: number
+    enabled: boolean
+  }>
 }
 
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'

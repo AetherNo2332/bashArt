@@ -16,7 +16,10 @@ import type {
 } from '@/capabilities/announcements'
 import type {
   GroupDirectoryAdminPort,
+  LogicalModelAdminDetailPort,
   LogicalModelAdminPort,
+  LogicalModelAdminWritePort,
+  LogicalModelDetailDTO,
   UserGroup,
 } from '@/capabilities/logicalmodel'
 import type { AdminDirectoryPort, AdminUserDetailWire } from '@/capabilities/identity'
@@ -73,6 +76,13 @@ import type {
 /** 渠道配置导入回执域类型：由门面已导出的 AdminPorts 签名派生，避免越写域改 features/admin/index.ts。 */
 type ChannelConfigImportResult = Awaited<ReturnType<AdminPorts['importChannelsConfig']>>
 
+/** 逻辑模型写 / 详情相关域类型：同样从门面 AdminPorts 签名派生，不在装配层深 import 子模块。 */
+type LogicalModelDraft = Parameters<AdminPorts['createLogicalModel']>[0]
+type LogicalRevisionDraft = Parameters<AdminPorts['publishLogicalRevision']>[1]
+type LogicalRouteDraft = Parameters<AdminPorts['saveLogicalRoute']>[0]
+type LogicalPriceSKUDraft = Parameters<AdminPorts['saveLogicalPriceSKU']>[0]
+type LogicalModelDetailView = NonNullable<Awaited<ReturnType<AdminPorts['getLogicalModelDetail']>>>
+
 /**
  * 能力包 → admin 域端口翻译（装配层薄转发）。
  *
@@ -81,6 +91,8 @@ type ChannelConfigImportResult = Awaited<ReturnType<AdminPorts['importChannelsCo
  * - `listUsers` ← identity 管理目录 `/admin/users`；
  * - `listUserGroups` ← logicalmodel `/admin/user-groups`；
  * - listLogicalModels ← logicalmodel /admin/logical-models（后台逻辑模型目录只读投影）；
+ * - 逻辑模型目录写轴（create/update/archive/publish/saveRoute/saveSKU 及各自 delete）
+ *   与详情读轴 ← logicalmodel 管理面（草稿与写 input 同形薄转发，详情 snake_case→域形状）；
  * - `listLoginLogs` ← audit 台账 `/admin/audit`（登录 / 登出 / 注册 / OAuth 事件复用）；
  * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（访问设置与推广返佣多键投影、
  *   storage.system / allow_user_s3 / auto_refund_enabled 与 policy-runtime 复合键）；
@@ -845,6 +857,56 @@ function groupToRow(group: UserGroup): AdminRow {
   }
 }
 
+/**
+ * logicalmodel 后台详情 wire → admin 域编辑视图。
+ * 仅做 snake_case→camelCase 形状搬运：路由 revision id、SKU 价格字段逐项归一；
+ * 缺省 revision 保持 undefined，缺集合按空数组（UI 不必判空）。
+ */
+function logicalDetailFromDto(dto: LogicalModelDetailDTO): LogicalModelDetailView {
+  return {
+    model: {
+      id: dto.model.id,
+      code: dto.model.code,
+      name: dto.model.name,
+      capability: dto.model.capability,
+      enabled: dto.model.enabled,
+      revisionSequence: dto.model.revision_sequence,
+      updatedAt: dto.model.updated_at,
+    },
+    revision:
+      dto.revision === undefined
+        ? undefined
+        : {
+            id: dto.revision.id,
+            version: dto.revision.version,
+            capabilitySpecJson: dto.revision.capability_spec_json,
+            defaultOptionsJson: dto.revision.default_options_json,
+          },
+    routes: (dto.routes ?? []).map((route) => ({
+      id: route.id,
+      revisionId: route.logical_model_revision_id,
+      channelModelId: route.channel_model_id,
+      enabled: route.enabled,
+      priority: route.priority,
+      weight: route.weight,
+    })),
+    priceSkus: (dto.price_skus ?? []).map((sku) => ({
+      id: sku.id,
+      code: sku.code,
+      name: sku.name,
+      selectorKey: sku.selector_key,
+      selectorJson: sku.selector_json,
+      billingMode: sku.billing_mode,
+      unitPrice: sku.unit_price_microcredits,
+      inputPrice: sku.input_token_price_microcredits,
+      outputPrice: sku.output_token_price_microcredits,
+      cachedPrice: sku.cached_token_price_microcredits,
+      priority: sku.priority,
+      enabled: sku.enabled,
+    })),
+  }
+}
+
 /** 台账条目 → AdminRow；登录方式 / 结果取自 metadata。 */
 function auditToRow(entry: {
   id: string
@@ -1025,7 +1087,10 @@ export function createAdminCapabilityPorts(
     | 'bulkDisableUsers'
   >,
   audit: Pick<AuditLogPort, 'list'>,
-  groups: GroupDirectoryAdminPort & Pick<LogicalModelAdminPort, 'listModels'>,
+  groups: GroupDirectoryAdminPort &
+    Pick<LogicalModelAdminPort, 'listModels'> &
+    LogicalModelAdminWritePort &
+    LogicalModelAdminDetailPort,
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
@@ -1239,6 +1304,88 @@ export function createAdminCapabilityPorts(
         })),
         total: items.length,
         page: 1,
+      }
+    },
+
+    async createLogicalModel(input: LogicalModelDraft): Promise<AdminWriteResult> {
+      try {
+        // 草稿与能力包 input 同形，薄转发不重排字段；回执键取服务端返回实体 id。
+        const created = await groups.createModel(input)
+        return { ok: true, key: created.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async updateLogicalModel(id: string, input: LogicalModelDraft): Promise<AdminWriteResult> {
+      try {
+        const updated = await groups.updateModel(id, input)
+        return { ok: true, key: updated.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async archiveLogicalModel(id: string): Promise<AdminWriteResult> {
+      try {
+        await groups.archiveModel(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async publishLogicalRevision(
+      modelId: string,
+      input: LogicalRevisionDraft,
+    ): Promise<AdminWriteResult> {
+      try {
+        const revision = await groups.publishRevision(modelId, input)
+        return { ok: true, key: revision.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async getLogicalModelDetail(id: string): Promise<LogicalModelDetailView | null> {
+      // 读轴失败原样抛出，由取数 hook 落 unavailable，不伪造空详情。
+      const dto = await groups.getAdminModelDetail(id)
+      return logicalDetailFromDto(dto)
+    },
+
+    async saveLogicalRoute(input: LogicalRouteDraft): Promise<AdminWriteResult> {
+      try {
+        const route = await groups.saveRoute(input)
+        return { ok: true, key: route.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteLogicalRoute(id: string): Promise<AdminWriteResult> {
+      try {
+        await groups.deleteRoute(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async saveLogicalPriceSKU(input: LogicalPriceSKUDraft): Promise<AdminWriteResult> {
+      try {
+        const sku = await groups.savePriceSKU(input)
+        return { ok: true, key: sku.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteLogicalPriceSKU(id: string): Promise<AdminWriteResult> {
+      try {
+        await groups.deletePriceSKU(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
       }
     },
 
