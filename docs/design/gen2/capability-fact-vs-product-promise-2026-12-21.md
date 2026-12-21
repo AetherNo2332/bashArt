@@ -61,22 +61,34 @@
 
 ## 5. 能力覆盖判定不变量（capabilityguard 子包）
 
+> **2026-12-21 施工期修正（重要）**：初版按 `protocol/api.CapabilitySpec`（ratios/resolutions/values）
+> 实现，端到端测试暴露 schema 错位——revision 的 `CapabilitySpecJSON` 与渠道能力事实的权威 schema
+> 都是 **`generationapi.CapabilitySpec`**（Version/Capability/Operations/Inputs/Options/Resolutions），
+> 证据：`assembly/task_agent_preparer.go:157`、`workbench_preflight.go:128` 把 `resolved.CapabilitySpecJSON`
+> 反序列化为 generation spec；老项目 `logicalmodel/coverage.go` 的 `ValidateProductSpecWithinRoutes`
+> 比较的也是 generation spec 之间。**`protocol/api.CapabilitySpec` 是前端选择器声明，与后端覆盖判定正交**，
+> 不得混用。以下为修正后口径。
+
 新增 `capability/logicalmodel/capabilityguard/` 不变量子包，纯函数、无 IO、无状态、可伪造性判据走门面边。
 
-**`Covers(actualJSON, promisedJSON string) bool` 语义**（promised ⊆ actual，可机械判定）：
+判据形状用 `generationapi.CapabilitySpec` / `InputConstraint` / `OptionConstraint` / `ResolutionPreset`
+（`generation/api/contract.go:30-57`）。**`Covers(actualJSON, promisedJSON string) bool` 语义**
+（promised ⊆ actual，对齐老项目 `logicalmodel/coverage.go`，可机械判定）：
 
-| 维度类型 | 覆盖规则 |
-| --- | --- |
-| `promised` 为空或 `{}` | `true`（无承诺即无约束，保证简单/存量场景不被误伤） |
-| `actual` 解析失败或为 `{}` 而 `promised` 非空 | `false`（fail-closed：渠道未声明能力即视为无能力） |
-| `select`/`multiselect`（`values`） | `promised.values ⊆ actual.values`；actual 缺该维度 → `false` |
-| `number`（`min`/`max`） | `promised.min ≥ actual.min` 且 `promised.max ≤ actual.max`；actual 缺界 → `false` |
-| `references`/`parameters`（map） | 逐 key 递归应用上述规则 |
-| `control`/`kind` 不一致 | `false`（语义错位，不允许隐式转换） |
+| 维度 | 覆盖规则 | 老项目参照 |
+| --- | --- | --- |
+| `promised` 为空/`{}`/解析失败 | `true`（无承诺即无约束；解析失败 fail-open 放行，不误伤无法识别的 spec） | — |
+| `actual` 为空/`{}`/解析失败 | `true`——**空渠道能力 = 无约束（通配），不是无能力** | `hasUnrestrictedRoute` / `operationSupported` 空 Operations 当通配 |
+| `capability` 类型不一致（两者都非空） | `false` | `validateRouteCapabilities` |
+| `operations` | `promised.operations` 每个都要被 actual 支持；actual.operations 空 = 全支持 | `operationSupported` |
+| `inputs`（`min`/`max`） | promised 每个 name 的 `[min,max]` 被某渠道同 name 约束覆盖（缺省约束 `{0,0}` 语义对齐老项目） | `InputConstraintCovered` |
+| `options`（`values`/`min`/`max`） | promised 每个 value/区间被某渠道 option 覆盖；渠道缺该 option 且 promised 非空 → `false` | `OptionConstraintCovered` |
+| `resolutions` | 预设按 name/width/height 比对；只做存在性/相等判定，不重写 generation 的 `matchResolution` 容差算法 | `matchResolution` |
 
-- 判据形状复用 `protocol/api.CapabilitySpec` / `FieldSpec`（`contract.go:182-207`），
-  它是 manifest 声明的运行时投影，**值域唯一真源仍是 `manifests/*.json`**，不在本子包重写清单。
-- 判定只做"值域包含 + 数值界包含 + 语义一致"，**不算价、不判权限、不拼 URL**（守 `AGENTS.md §3.1` 薄厚原则）。
+- **空值语义是本轮关键**：端到端测试的渠道模型未配 `CapabilityConfigJSON`，其 revision spec 是正常 generation spec；
+  若把空 actual 判 fail-closed，会打断整个现有生成链路。正确口径对齐老项目：**空 = 通配 = 放行**。
+- 判定只做"operations/区间/值域/预设包含 + 能力类型一致"，**不算价、不判权限、不拼 URL**（守 `AGENTS.md §3.1` 薄厚原则）。
+- 判据数据真源：渠道侧 `CapabilityConfigJSON` 由渠道配置维护，revision 侧 spec 发布时冻结；本子包不持有第二份值域表。
 
 ## 6. 不变量清单（可机械验收）
 
@@ -87,7 +99,7 @@
 | INV-3 | 承诺不被渠道能力覆盖时拒绝绑定 | `SaveRoute` 窄测：不匹配 → `ErrCapabilityMismatch` + 无 store 写入 |
 | INV-4 | 路由期不选中能力不足的候选 | `routing` 窄测：能力不足候选被过滤，剩余按权重选 |
 | INV-5 | 判定无 IO、无状态 | `capabilityguard` 子包 build/test 独立；无 net/http、无 database/sql |
-| INV-6 | 空承诺不误伤 | `Covers(_, "{}") == true` 窄测 |
+| INV-6 | 空承诺/空渠道能力均不误伤（空=通配） | `Covers(_, "{}") == true` 且 `Covers("{}", 非空spec) == true` 窄测 |
 
 ## 7. 写域与批次（按 §5 写域隔离）
 

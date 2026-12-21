@@ -40,10 +40,11 @@ func TestNewLogicalModelChannelAccess_TranslatesPortAndFailsClosed(t *testing.T)
 	if _, err := assembly.NewLogicalModelChannelAccess(stubAccessReader{err: channeladminapi.ErrNotFound}).ChannelAccess(ctx, "cm-1"); !errors.Is(err, logicalmodelapi.ErrNotFound) {
 		t.Fatalf("not-found translation = %v, want logicalmodel ErrNotFound", err)
 	}
+	const caps = `{"ratios":{"control":"select","kind":"ratio","values":["16:9","1:1"]}}`
 	access, err := assembly.NewLogicalModelChannelAccess(stubAccessReader{access: channeladminapi.ChannelModelAccess{
-		ChannelID: "ch-1", ChannelModelEnabled: true, ChannelEnabled: true,
+		ChannelID: "ch-1", ChannelModelEnabled: true, ChannelEnabled: true, CapabilityConfigJSON: caps,
 	}}).ChannelAccess(ctx, "cm-1")
-	if err != nil || access.ChannelID != "ch-1" || !access.ChannelModelEnabled || !access.ChannelEnabled {
+	if err != nil || access.ChannelID != "ch-1" || !access.ChannelModelEnabled || !access.ChannelEnabled || access.CapabilityConfigJSON != caps {
 		t.Fatalf("translated access = %+v err=%v", access, err)
 	}
 }

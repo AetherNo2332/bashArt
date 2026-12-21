@@ -181,7 +181,7 @@ W1 三 agent 写域不重叠可并行；W2 依赖 W1 的 DTO 契约。每批完�
   判定不变量落 `capability/logicalmodel/capabilityguard/`（纯函数、无 IO），经 Deps 注入 routing。
   详见定调文档 §4/§5/§6。
 - **退出条件（按定调文档 §6 六条 INV 机械验收）**：
-  ①`capabilityguard.Covers` 窄测覆盖值域/数值界/空承诺/解析失败四类；
+  ①`capabilityguard.Covers` 窄测覆盖 operations/区间/值域/预设 + 空值通配/解析失败（schema 用 generation CapabilitySpec，见定调文档 §5 施工期修正）；
   ②`SaveRoute` 窄测：能力不匹配 → `ErrCapabilityMismatch` 且无 store 写入；
   ③`routing` 窄测：能力不足候选被过滤；④`ChannelModelAccess`/`ChannelAccess` DTO 带出 `CapabilityConfigJSON`；
   ⑤后端 `go build/test ./capability/{channeladmin,logicalmodel}/...` + arch 0 findings。
