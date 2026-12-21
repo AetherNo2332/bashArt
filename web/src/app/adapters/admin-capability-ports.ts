@@ -1328,16 +1328,33 @@ export function createAdminCapabilityPorts(
 
     async listLogicalModels(): Promise<AdminListPage<AdminRow> | null> {
       const items = await groups.listModels()
+      // 能力事实归渠道：逻辑模型投影只带 source_channel_model_id，协议 id 由渠道模型目录按 id 查得。
+      // 渠道目录读取失败时不伪造协议来源，发布弹窗据缺省的 protocolId 降级为 Textarea。
+      let protocolByChannelModel = new Map<string, string>()
+      try {
+        const channelModels = await channelAdmin.listChannelModels()
+        protocolByChannelModel = new Map(
+          channelModels.map((model) => [model.channel_model_id, model.protocol]),
+        )
+      } catch {
+        // 非致命：渠道目录不可用时保留模型目录，仅不携带协议 id。
+      }
       return {
-        rows: items.map((m) => ({
-          id: m.id,
-          name: m.name,
-          code: m.code,
-          capability: m.capability,
-          status: m.enabled ? 'enabled' : 'disabled',
-          revision: m.revision_sequence,
-          time: m.updated_at,
-        })),
+        rows: items.map((m) => {
+          const protocolId = m.source_channel_model_id
+            ? protocolByChannelModel.get(m.source_channel_model_id)
+            : undefined
+          return {
+            id: m.id,
+            name: m.name,
+            code: m.code,
+            capability: m.capability,
+            status: m.enabled ? 'enabled' : 'disabled',
+            revision: m.revision_sequence,
+            time: m.updated_at,
+            ...(protocolId ? { protocolId } : {}),
+          }
+        }),
         total: items.length,
         page: 1,
       }

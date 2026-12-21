@@ -22,6 +22,7 @@ import { createPolicySettingsAdapter } from '@/capabilities/policysettings'
 import type { AuditEntry } from '@/capabilities/audit'
 import type {
   AdminChannelHealthDTO,
+  AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
   CallLogQuery,
 } from '@/capabilities/channeladmin'
@@ -229,8 +230,15 @@ const SKU_DRAFT: LogicalPriceSKUDraft = {
   enabled: true,
 }
 
-function makePorts(policy: PolicySettingsAdminPort, groups: AdminGroupsPort) {
+function makePorts(
+  policy: PolicySettingsAdminPort,
+  groups: AdminGroupsPort,
+  channelModels: AdminChannelModelDTO[] = [],
+) {
   const fallback = {} as AdminPorts
+  const channelAdmin = {
+    listChannelModels: async () => channelModels,
+  } as never
   return createAdminCapabilityPorts(
     policy,
     {} as never,
@@ -239,7 +247,7 @@ function makePorts(policy: PolicySettingsAdminPort, groups: AdminGroupsPort) {
     {} as never,
     {} as never,
     {} as never,
-    {} as never,
+    channelAdmin,
     {} as never,
     unusedWorkbench,
     fakeProtocol, fallback,
@@ -1563,13 +1571,38 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
     updated_at: '2026-12-20T10:00:00Z',
     ...overrides,
   })
+  const channelModel = (overrides: Partial<AdminChannelModelDTO> = {}): AdminChannelModelDTO => ({
+    channel_id: 'c1',
+    channel_name: 'Primary',
+    channel_enabled: true,
+    channel_model_id: 'cm-1',
+    model_key: 'model-key',
+    display_name: 'Model 1',
+    capability: 'chat',
+    protocol: 'acme.video.v1',
+    enabled: true,
+    sort_order: 0,
+    unit_price_microcredits: 0,
+    input_token_price_microcredits: 0,
+    output_token_price_microcredits: 0,
+    cached_token_price_microcredits: 0,
+    cache_write_token_price_microcredits: 0,
+    price_configured: false,
+    revision: 1,
+    updated_at: '2026-12-20T10:00:00Z',
+    ...overrides,
+  })
 
-  test('listLogicalModels 映射 enabled→status、revision_sequence→revision、updated_at→time，不调用其他端口', async () => {
+  test('listLogicalModels 映射 enabled→status、revision_sequence→revision、updated_at→time，并按 source_channel_model_id 解析 protocolId', async () => {
     const groups = fakeGroups([
-      model({ id: 'lm-1', enabled: true, revision_sequence: 7, updated_at: '2026-12-20T10:00:00Z' }),
-      model({ id: 'lm-2', enabled: false, revision_sequence: 3, updated_at: '2026-12-19T09:00:00Z' }),
+      model({ id: 'lm-1', enabled: true, revision_sequence: 7, updated_at: '2026-12-20T10:00:00Z', source_channel_model_id: 'cm-1' }),
+      model({ id: 'lm-2', enabled: false, revision_sequence: 3, updated_at: '2026-12-19T09:00:00Z', source_channel_model_id: 'cm-2' }),
+      model({ id: 'lm-3', enabled: false, revision_sequence: 1, updated_at: '2026-12-18T09:00:00Z' }),
     ])
-    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port, [
+      channelModel({ channel_model_id: 'cm-1', protocol: 'acme.video.v1' }),
+      channelModel({ channel_model_id: 'cm-2', protocol: 'openai.v1' }),
+    ])
 
     await expect(ports.listLogicalModels()).resolves.toEqual({
       rows: [
@@ -1581,6 +1614,7 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           status: 'enabled',
           revision: 7,
           time: '2026-12-20T10:00:00Z',
+          protocolId: 'acme.video.v1',
         },
         {
           id: 'lm-2',
@@ -1590,14 +1624,49 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           status: 'disabled',
           revision: 3,
           time: '2026-12-19T09:00:00Z',
+          protocolId: 'openai.v1',
+        },
+        {
+          id: 'lm-3',
+          name: 'GPT X',
+          code: 'gpt-x',
+          capability: 'chat',
+          status: 'disabled',
+          revision: 1,
+          time: '2026-12-18T09:00:00Z',
         },
       ],
-      total: 2,
+      total: 3,
       page: 1,
     })
-    // 只走 groups.listModels，未触碰分组/渠道/用户等其它端口。
+    // 只走 groups.listModels 与 channelAdmin.listChannelModels，未触碰分组/用户等其它端口。
     expect(groups.calls).toEqual([])
     expect(groups.channelCalls).toEqual([])
+  })
+
+  test('listLogicalModels 在渠道目录不可读时不伪造协议 id，模型目录仍可用', async () => {
+    const groups = fakeGroups([
+      model({ id: 'lm-1', source_channel_model_id: 'cm-1' }),
+    ])
+    const fallback = {} as AdminPorts
+    const ports = createAdminCapabilityPorts(
+      fakePolicySettings(new Map()).port,
+      {} as never,
+      {} as never,
+      groups.port,
+      {} as never,
+      {} as never,
+      {} as never,
+      { listChannelModels: async () => { throw { kind: 'unavailable', message: 'down' } } } as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol,
+      fallback,
+    )
+
+    const page = await ports.listLogicalModels()
+    expect(page?.rows[0]).not.toHaveProperty('protocolId')
+    expect(page?.total).toBe(1)
   })
 
   test('listLogicalModels 读取失败时异常向上抛出（由取数 hook 落 unavailable），不伪造空目录', async () => {

@@ -141,7 +141,7 @@ export interface LogicalModelDialogState {
 export interface PublishDialogState {
   modelId: string
   code: string
-  /** 发布目标绑定的协议 id；列表行未携带时省略，能力编辑器走 Textarea 降级。 */
+  /** 发布目标渠道模型的协议 id（由 source_channel_model_id 解析）；无来源时省略，能力编辑器走 Textarea 降级。 */
   protocolId?: string
   submitting: boolean
 }
@@ -651,8 +651,9 @@ case 'createUserGroup':
           setPublishDialog({
             modelId: String(row.id),
             code: String(row.code ?? row.name ?? ''),
-            // 列表行目前不带协议 id；后端补字段后无需改 hook 即可注入能力编辑器。
-            ...(typeof row.protocol === 'string' ? { protocolId: row.protocol } : {}),
+            // 协议 id 由装配层按 source_channel_model_id 从渠道模型目录解析后随行携带；
+            // 无来源（渠道模型未关联 / 目录不可读）时省略，能力编辑器降级为 Textarea。
+            ...(typeof row.protocolId === 'string' ? { protocolId: row.protocolId } : {}),
             submitting: false,
           })
           return

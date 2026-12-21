@@ -1337,8 +1337,10 @@ describe('use-admin-action：协议目录按需加载与能力规格查表', () 
       expect(capabilityOfFn(h.api.protocols, 'missing')).toBeUndefined()
       expect(capabilityOfFn(h.api.protocols, undefined)).toBeUndefined()
 
-      // 行携带协议 id 时发布弹窗拿到能力规格；缺省行降级为 undefined（Textarea）。
-      await runAction(() => h.api.triggerAction(PUBLISH_ACTION, { ...MODEL_ROW, protocol: PROTOCOL_ROW.id }))
+      // 行携带协议 id（装配层按 source_channel_model_id 解析）时发布弹窗拿到能力规格；
+      // 缺省行降级为 undefined（Textarea）。
+      await runAction(() => h.api.triggerAction(PUBLISH_ACTION, { ...MODEL_ROW, protocolId: PROTOCOL_ROW.id }))
+      expect(h.api.publishDialog?.protocolId).toBe(PROTOCOL_ROW.id)
       expect(h.api.publishCapabilitySpec).toEqual(PROTOCOL_ROW.capabilities)
       await runAction(() => h.api.triggerAction(PUBLISH_ACTION, MODEL_ROW))
       expect(h.api.publishCapabilitySpec).toBeUndefined()
