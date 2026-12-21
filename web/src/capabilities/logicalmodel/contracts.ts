@@ -205,6 +205,41 @@ export interface UserGroup {
   updatedAt: string
 }
 
+/**
+ * `GET /api/model-defaults` 的解析结果 wire：未设置时 found=false 且 model_id 为空串。
+ * 后端当前不下发 revision；若后续补字段则优先采用该字段，
+ * 否则由适配器用写回响应的 revision 做会话内续写（见 adapter.getDefault）。
+ */
+export interface ModelDefaultResolveWire {
+  model_id: string
+  scope: string
+  found: boolean
+  revision?: number
+}
+
+/** 写回 / 管理端点返回的存储行 wire（`defaultRowDTO`）。 */
+export interface ModelDefaultRowWire {
+  model_id: string
+  scope: string
+  scope_id: string
+  capability: string
+  revision: number
+}
+
+/** 模型默认端口投影：revision 供下一次 CAS 写回；未设置时为 0。 */
+export interface ModelDefaultView {
+  modelId: string
+  scope: string
+  found: boolean
+  revision: number
+}
+
+/** 后端 wire scope 值（对齐 api.ScopeSystem / api.ScopeUser），不是前端字段清单。 */
+export const MODEL_DEFAULT_SCOPE = {
+  system: 'system',
+  user: 'user',
+} as const
+
 export type LogicalModelErrorCode =
   | 'invalid'
   | 'unauthenticated'

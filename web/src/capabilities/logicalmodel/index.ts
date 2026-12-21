@@ -11,6 +11,7 @@ export type {
   LogicalModelAdminPort,
   LogicalModelAdminWritePort,
   LogicalModelCatalogPort,
+  LogicalModelDefaultsPort,
 } from './ports'
 export type {
   AdminModelDTO,
@@ -22,6 +23,9 @@ export type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  ModelDefaultResolveWire,
+  ModelDefaultRowWire,
+  ModelDefaultView,
   LogicalPriceSKUWriteInput,
   LogicalRevisionPublishInput,
   LogicalRouteWriteInput,
@@ -29,3 +33,4 @@ export type {
   UserGroupWire,
   UserGroupWriteInput,
 } from './contracts'
+export { MODEL_DEFAULT_SCOPE } from './contracts'

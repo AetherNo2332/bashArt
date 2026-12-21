@@ -23,6 +23,9 @@ import type {
   LogicalPriceSKUWriteInput,
   LogicalRevisionPublishInput,
   LogicalRouteWriteInput,
+  ModelDefaultResolveWire,
+  ModelDefaultRowWire,
+  ModelDefaultView,
   UserGroup,
   UserGroupWire,
   UserGroupWriteInput,
@@ -33,6 +36,7 @@ import type {
   LogicalModelAdminPort,
   LogicalModelAdminWritePort,
   LogicalModelCatalogPort,
+  LogicalModelDefaultsPort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
@@ -47,6 +51,7 @@ export interface LogicalModelAdapter
     LogicalModelAdminWritePort,
     LogicalModelAdminDetailPort,
     LogicalModelCatalogPort,
+    LogicalModelDefaultsPort,
     GroupDirectoryAdminPort {}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
@@ -224,6 +229,12 @@ function toPriceSKUWire(input: LogicalPriceSKUWriteInput): Record<string, unknow
 export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): LogicalModelAdapter {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
+  /**
+   * 会话内 CAS 续写水位：GET /api/model-defaults 当前不下发 revision，
+   * 成功写回后把响应里的新 revision 记在这里，下一次 getDefault 带出，
+   * 避免连续写都用 0 触发 409。后端在 GET 补 revision 后以 wire 值为准。
+   */
+  const revisionByCapability = new Map<string, number>()
 
   return {
     async listModels(signal) {
@@ -405,6 +416,72 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
           { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async getDefault(capability, signal) {
+      const normalized = capability.trim()
+      if (normalized === '') {
+        throw {
+          kind: 'invalid',
+          status: 0,
+          code: '',
+          message: 'capability is required',
+        } satisfies LogicalModelError
+      }
+      try {
+        const wire = await requestJson<ModelDefaultResolveWire>(
+          catalogUrl(baseUrl, `/api/model-defaults?capability=${encodeURIComponent(normalized)}`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        const found = wire?.found === true
+        return {
+          modelId: found ? wire.model_id ?? '' : '',
+          scope: found ? wire.scope ?? '' : '',
+          found,
+          revision: wire?.revision ?? (found ? revisionByCapability.get(normalized) ?? 0 : 0),
+        } satisfies ModelDefaultView
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async setDefault(capability, modelId, expectedRevision, signal) {
+      const normalizedCapability = capability.trim()
+      const normalizedModelId = modelId.trim()
+      if (normalizedCapability === '' || normalizedModelId === '') {
+        throw {
+          kind: 'invalid',
+          status: 0,
+          code: '',
+          message: 'capability and model_id are required',
+        } satisfies LogicalModelError
+      }
+      try {
+        const wire = await requestJson<ModelDefaultRowWire>(
+          catalogUrl(baseUrl, '/api/model-defaults'),
+          {
+            method: 'PUT',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              capability: normalizedCapability,
+              model_id: normalizedModelId,
+              expected_revision: expectedRevision,
+            }),
+          },
+          fetchImpl,
+        )
+        const view: ModelDefaultView = {
+          modelId: wire.model_id,
+          scope: wire.scope,
+          found: true,
+          revision: wire.revision,
+        }
+        revisionByCapability.set(normalizedCapability, wire.revision)
+        return view
       } catch (err) {
         throw normalize(err)
       }

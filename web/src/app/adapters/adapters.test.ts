@@ -4,6 +4,7 @@ import { createUnavailableAccountPorts } from '@/features/account'
 import { createUnavailableAdminPorts } from '@/features/admin'
 import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
+import type { LogicalModelDTO } from '@/capabilities/logicalmodel'
 import type { PaymentAdminCapability } from './payment-admin-ports'
 import type { BillingAdminCapability } from './billing-admin-ports'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
@@ -24,6 +25,13 @@ const unusedWorkbench = {
 
 /** 协议目录读轴占位：多数用例不消费目录，真调用返回空目录。 */
 const fakeProtocol: ProtocolCatalogPort = { listProtocols: async () => [] }
+
+/** 模型默认设定能力占位：未测该轴时暴露空目录 / 未设置默认，不伪造写入。 */
+const fakeLogicalModel = {
+  listCatalog: async () => [],
+  getDefault: async () => ({ modelId: '', scope: '', found: false, revision: 0 }),
+  setDefault: async () => ({ modelId: '', scope: 'user', found: true, revision: 0 }),
+}
 
 function identityError(kind: IdentityError['kind'], status = 400): IdentityError {
   return { kind, status, code: `identity.${kind}`, message: kind }
@@ -706,6 +714,7 @@ describe('identity → account 端口翻译', () => {
           }
         },
       },
+      fakeLogicalModel,
       fallback,
     )
 
@@ -799,6 +808,7 @@ describe('identity → account 端口翻译', () => {
       identity,
       billing,
       policy(false, enabledOverrides),
+      fakeLogicalModel,
       createUnavailableAccountPorts(),
     )
     expect(await unconfigured.getFeatureFlags()).toEqual({
@@ -813,6 +823,7 @@ describe('identity → account 端口翻译', () => {
       identity,
       billing,
       policy(true, enabledOverrides),
+      fakeLogicalModel,
       createUnavailableAccountPorts(),
     )
     expect(await configured.getFeatureFlags()).toEqual({
@@ -2535,5 +2546,106 @@ describe('identity admin → admin 目录写端口翻译', () => {
         { provider: 'linuxdo', subject: 'sub-1', providerUsername: 'alice_ld', avatarUrl: '' },
       ],
     })
+  })
+})
+
+describe('logicalmodel → account 模型默认设定端口翻译', () => {
+  const unusedIdentity = {} as Parameters<typeof createAccountCapabilityPorts>[0]
+  const unusedBilling = {} as Parameters<typeof createAccountCapabilityPorts>[1]
+  const unusedPolicy = {} as Parameters<typeof createAccountCapabilityPorts>[2]
+
+  function catalogRow(id: string, capability: string, billingMode: string, enabled = true): LogicalModelDTO {
+    return {
+      id,
+      code: id,
+      name: id,
+      capability,
+      enabled,
+      sort_order: 0,
+      revision_sequence: 1,
+      active_revision_id: '',
+      billing_mode: billingMode,
+      unit_price_microcredits: 0,
+      input_price_microcredits: 0,
+      output_price_microcredits: 0,
+      cached_price_microcredits: 0,
+      cache_write_price_microcredits: 0,
+      created_at: '',
+      updated_at: '',
+    }
+  }
+
+  const noDefault = { modelId: '', scope: '', found: false, revision: 0 }
+
+  test('候选从公共目录派生并过滤未启用行，选中态 / scope / revision 来自 getDefault', async () => {
+    const defaults: Record<string, typeof noDefault> = {
+      image: { modelId: 'lm1', scope: 'user', found: true, revision: 3 },
+      video: { modelId: 'lm3', scope: 'system', found: true, revision: 0 },
+    }
+    const ports = createAccountCapabilityPorts(
+      unusedIdentity,
+      unusedBilling,
+      unusedPolicy,
+      {
+        listCatalog: async () => [
+          catalogRow('lm1', 'image', 'per_token'),
+          catalogRow('lm2', 'image', 'per_call'),
+          catalogRow('lm3', 'video', 'per_call'),
+          catalogRow('lm4', 'image', 'per_call', false),
+        ],
+        getDefault: async (capability: string) => defaults[capability] ?? noDefault,
+        setDefault: async () => ({ modelId: '', scope: 'user', found: true, revision: 0 }),
+      },
+      createUnavailableAccountPorts(),
+    )
+
+    expect(await ports.getModelDefaults()).toEqual([
+      { id: 'lm1', label: 'lm1', capability: 'image', scope: 'custom', unit: 'token', selected: true, revision: 3 },
+      { id: 'lm2', label: 'lm2', capability: 'image', scope: 'custom', unit: 'request', selected: false, revision: 3 },
+      { id: 'lm3', label: 'lm3', capability: 'video', scope: 'system', unit: 'request', selected: true, revision: 0 },
+    ])
+  })
+
+  test('updateModelDefault 成功返回 ok，失败保留分类化 kind 与后端 message', async () => {
+    const ports = createAccountCapabilityPorts(
+      unusedIdentity,
+      unusedBilling,
+      unusedPolicy,
+      {
+        listCatalog: async () => [],
+        getDefault: async () => noDefault,
+        setDefault: async (_capability: string, modelId: string, expectedRevision: number) => {
+          if (modelId === 'bad') {
+            throw { kind: 'conflict', status: 409, code: 'logicalmodel.error', message: 'stale revision' }
+          }
+          return { modelId, scope: 'user', found: true, revision: expectedRevision + 1 }
+        },
+      },
+      createUnavailableAccountPorts(),
+    )
+
+    await expect(ports.updateModelDefault('image', 'lm1', 0)).resolves.toEqual({ ok: true })
+    await expect(ports.updateModelDefault('image', 'bad', 0)).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'stale revision',
+    })
+  })
+
+  test('目录拉取失败时沿用 fallback 空数组，不伪造候选', async () => {
+    const ports = createAccountCapabilityPorts(
+      unusedIdentity,
+      unusedBilling,
+      unusedPolicy,
+      {
+        listCatalog: async () => {
+          throw new Error('network down')
+        },
+        getDefault: async () => noDefault,
+        setDefault: async () => ({ modelId: '', scope: 'user', found: true, revision: 0 }),
+      },
+      createUnavailableAccountPorts(),
+    )
+    await expect(ports.getModelDefaults()).resolves.toEqual([])
   })
 })

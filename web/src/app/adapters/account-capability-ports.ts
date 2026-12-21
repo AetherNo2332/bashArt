@@ -1,5 +1,10 @@
 import type { BillingSelfReadPort } from '@/capabilities/billing'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
+import type {
+  LogicalModelCatalogPort,
+  LogicalModelDefaultsPort,
+  LogicalModelError,
+} from '@/capabilities/logicalmodel'
 import type { PolicySettingsPublicPort } from '@/capabilities/policysettings'
 import {
   microcreditsToCredits,
@@ -7,6 +12,8 @@ import {
   type AccountPorts,
   type AccountProfile,
   type AccountWriteResult,
+  type ModelDefaultOption,
+  type ModelUnit,
   type WalletBalance,
   type WalletLedgerEntry,
 } from '@/features/account'
@@ -40,6 +47,20 @@ export type AccountIdentityCapability = Pick<
 >
 export type AccountBillingCapability = Pick<BillingSelfReadPort, 'account' | 'ledger'>
 export type AccountPolicyCapability = Pick<PolicySettingsPublicPort, 'getFeatures'>
+/** 模型默认设定所需能力：公共目录候选 + 当前用户默认值读写；只取真实能力包门面方法。 */
+export type AccountLogicalModelCapability = Pick<LogicalModelCatalogPort, 'listCatalog'> &
+  Pick<LogicalModelDefaultsPort, 'getDefault' | 'setDefault'>
+
+/** 后端 wire scope 值（对齐 api.ScopeSystem / api.ScopeUser），不是前端字段清单。 */
+const DEFAULT_SCOPE = { system: 'system', user: 'user' } as const
+/** 后端 billing_mode wire 值；未知或缺失按次计价展示。 */
+const BILLING_MODE = { perToken: 'per_token', perSecond: 'per_second' } as const
+
+function unitOf(billingMode: string | undefined): ModelUnit {
+  if (billingMode === BILLING_MODE.perToken) return 'token'
+  if (billingMode === BILLING_MODE.perSecond) return 'second'
+  return 'request'
+}
 
 function failure(err: unknown): { ok: false; kind: string; message: string } {
   const classified = err as Partial<IdentityError>
@@ -70,6 +91,7 @@ export function createAccountCapabilityPorts(
   identity: AccountIdentityCapability,
   billing: AccountBillingCapability,
   policy: AccountPolicyCapability,
+  logicalModel: AccountLogicalModelCapability,
   fallback: AccountPorts,
   options: { now?: () => number; redirect?: (url: string) => void } = {},
 ): AccountPorts {
@@ -100,6 +122,55 @@ export function createAccountCapabilityPorts(
     async getProfile(): Promise<AccountProfile | null> {
       const profile = await identity.getProfile()
       return projectProfile(profile)
+    },
+
+    async getModelDefaults(): Promise<ModelDefaultOption[]> {
+      try {
+        const catalog = (await logicalModel.listCatalog()).filter((model) => model.enabled)
+        const capabilities = [...new Set(catalog.map((model) => model.capability))]
+        const resolved = await Promise.all(
+          capabilities.map((capability) => logicalModel.getDefault(capability).catch(() => null)),
+        )
+        const byCapability = new Map(
+          capabilities.map((capability, index) => [capability, resolved[index] ?? null]),
+        )
+        return catalog.map((model) => {
+          const current = byCapability.get(model.capability) ?? null
+          const found = current?.found === true
+          const isSystem = found && current.scope === DEFAULT_SCOPE.system
+          const isUser = found && current.scope === DEFAULT_SCOPE.user
+          return {
+            id: model.id,
+            label: model.name,
+            capability: model.capability,
+            scope: isSystem && current.modelId === model.id ? 'system' : 'custom',
+            unit: unitOf(model.billing_mode),
+            selected: found && current.modelId === model.id,
+            // 系统默认没有 user 行，写回期望版本必须是 0；user 行带出 CAS 水位。
+            revision: isUser ? current.revision : 0,
+          }
+        })
+      } catch {
+        return fallback.getModelDefaults()
+      }
+    },
+
+    async updateModelDefault(
+      capability: string,
+      modelID: string,
+      expectedRevision: number,
+    ): Promise<AccountWriteResult> {
+      try {
+        await logicalModel.setDefault(capability, modelID, expectedRevision)
+        return { ok: true }
+      } catch (err) {
+        const classified = err as Partial<LogicalModelError>
+        return {
+          ok: false,
+          kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+          message: typeof classified.message === 'string' ? classified.message : '',
+        }
+      }
     },
 
     async changePassword(currentPassword: string, newPassword: string): Promise<AccountWriteResult> {

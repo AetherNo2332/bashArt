@@ -36,6 +36,9 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async getModelDefaults() {
         return []
       },
+      async updateModelDefault() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
       async getPromptTemplates() {
         return []
       },

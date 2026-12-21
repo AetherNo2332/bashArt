@@ -33,8 +33,17 @@ export interface AccountPorts {
   getProfile(): Promise<AccountProfile | null>
   /** 偏好投影；未接入返回 null。 */
   getPreferences(): Promise<AccountPreferences | null>
-  /** 模型默认候选（按能力分组）；未接入返回空数组。 */
+  /** 模型默认候选（按能力分组，候选来自公共目录、选中态来自默认值）；未接入返回空数组。 */
   getModelDefaults(): Promise<ModelDefaultOption[]>
+  /**
+   * 写当前用户的默认模型（user 级）；expectedRevision 为 CAS 期望版本（新建为 0）。
+   * 失败返回分类化 kind 与后端 message，不伪造成功回执。
+   */
+  updateModelDefault(
+    capability: string,
+    modelID: string,
+    expectedRevision: number,
+  ): Promise<AccountWriteResult>
   /** 提示词模板；未接入返回空数组。 */
   getPromptTemplates(): Promise<PromptTemplate[]>
   /** Agent 记忆条目；未接入返回空数组。 */

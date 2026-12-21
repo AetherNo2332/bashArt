@@ -6,6 +6,7 @@ import type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  ModelDefaultView,
   LogicalPriceSKUWriteInput,
   LogicalRevisionPublishInput,
   LogicalRouteWriteInput,
@@ -70,6 +71,25 @@ export interface LogicalModelCatalogPort {
    * 失败抛分类化 `LogicalModelError`，不返回 null / 假详情。
    */
   getCatalogModel(code: string, signal?: AbortSignal): Promise<LogicalModelDetailDTO>
+}
+
+/**
+ * 模型默认设定读写轴：当前登录用户的解析结果 `GET /api/model-defaults`
+ * 与 user 级写回 `PUT /api/model-defaults`（后端强制 scope=user，body 里的 scope 被忽略）。
+ *
+ * system 级默认只经 getDefault 的 scope 投影只读展示，本端口不提供 system 写轴；
+ * 模型候选来自 `LogicalModelCatalogPort.listCatalog`，不在此重复目录规则。
+ */
+export interface LogicalModelDefaultsPort {
+  /** 读取当前用户的有效默认（user → system → found=false）；revision 供下一次 CAS 写回。 */
+  getDefault(capability: string, signal?: AbortSignal): Promise<ModelDefaultView>
+  /** 写 user 级默认；`expectedRevision` 为 CAS 期望版本（新建为 0），失败抛分类化 `LogicalModelError`。 */
+  setDefault(
+    capability: string,
+    modelId: string,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<ModelDefaultView>
 }
 
 /** 用户分组写轴：后台新建 / 编辑 / 删除分组（非管理员 403，由后端会话判定）。 */

@@ -180,15 +180,17 @@ export const EcommercePage = componentFrom('ecommerce', (module) => module.Ecomm
 
 // account（需要 identity / billing / policysettings 能力适配器提供真实端口）
 export const SettingsPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
-  const [identityRuntime, billingRuntime, policyRuntime] = await Promise.all([
+  const [identityRuntime, billingRuntime, policyRuntime, logicalModelRuntime] = await Promise.all([
     import('../adapters/identity-runtime'),
     import('../adapters/billing-runtime'),
     import('../adapters/policysettings-runtime'),
+    import('../adapters/logicalmodel-runtime'),
   ])
   const ports = createAccountCapabilityPorts(
     identityRuntime.appIdentityAdapter,
     billingRuntime.appBillingAdapter,
     policyRuntime.appPolicySettingsAdapter,
+    logicalModelRuntime.appLogicalModelAdapter,
     module.createUnavailableAccountPorts(),
   )
   return () => createElement(module.SettingsPage, { ports })

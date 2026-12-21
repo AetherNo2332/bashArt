@@ -3,6 +3,7 @@ import type { FetchLike } from '@/foundation/http'
 import { createLogicalModelAdapter, type LogicalModelAdapter } from './adapter'
 import type {
   AdminModelDTO,
+  LogicalModelError,
   LogicalModelDTO,
   LogicalModelDetailDTO,
   LogicalModelPriceSKUDTO,
@@ -612,5 +613,110 @@ describe('capabilities/logicalmodel adapter', () => {
       status: 409,
       code: 'logicalmodel.error',
     })
+  })
+})
+
+describe('capabilities/logicalmodel 模型默认设定端口', () => {
+  test('getDefault 走公共 /api/model-defaults?capability=，解析 found/model_id/scope', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { model_id: 'lm1', scope: 'user', found: true }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const got = await adapter.getDefault('image', controller.signal)
+
+    expect(got).toEqual({ modelId: 'lm1', scope: 'user', found: true, revision: 0 })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).toBe('/api/model-defaults?capability=image')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('getDefault 未设置返回 found=false 且 revision=0，不伪造默认', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(200, { model_id: '', scope: '', found: false }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.getDefault('video')).resolves.toEqual({
+      modelId: '',
+      scope: '',
+      found: false,
+      revision: 0,
+    })
+  })
+
+  test('setDefault 写 user 级并带出 revision，连续写不复用 0 触发 CAS 冲突', async () => {
+    const { fetchImpl, calls } = fakeFetch((input, init) => {
+      if (init.method === 'GET') {
+        return jsonResponse(200, { model_id: 'lm1', scope: 'user', found: true })
+      }
+      return jsonResponse(200, {
+        model_id: 'lm2',
+        scope: 'user',
+        scope_id: 'u1',
+        capability: 'image',
+        revision: 1,
+      })
+    })
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const written = await adapter.setDefault('image', 'lm2', 0, controller.signal)
+
+    expect(written).toEqual({ modelId: 'lm2', scope: 'user', found: true, revision: 1 })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).toBe('/api/model-defaults')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      capability: 'image',
+      model_id: 'lm2',
+      expected_revision: 0,
+    })
+
+    // 后端 GET 尚未下发 revision：适配器用写回水位续写，避免第二次写仍用 0。
+    const current = await adapter.getDefault('image')
+    expect(current.revision).toBe(1)
+    expect(calls[1]?.input).toBe('/api/model-defaults?capability=image')
+  })
+
+  test('getDefault 优先采用 wire 下发的 revision（后端补字段后无需改前端）', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(200, { model_id: 'lm1', scope: 'user', found: true, revision: 7 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+    await expect(adapter.getDefault('image')).resolves.toMatchObject({ revision: 7 })
+  })
+
+  test('setDefault 400 / 409 / 401 归一为 invalid / conflict / unauthenticated', async () => {
+    const cases: Array<[number, LogicalModelError['kind']]> = [
+      [400, 'invalid'],
+      [409, 'conflict'],
+      [401, 'unauthenticated'],
+    ]
+    for (const [status, kind] of cases) {
+      const { fetchImpl } = fakeFetch(() =>
+        jsonResponse(status, { code: 'logicalmodel.error', message: kind }),
+      )
+      const adapter = makeAdapter(fetchImpl)
+      await expect(adapter.setDefault('image', 'lm1', 0)).rejects.toMatchObject({
+        kind,
+        status,
+        code: 'logicalmodel.error',
+      })
+    }
+  })
+
+  test('空 capability / model_id 本地拒绝，不发请求', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, {}))
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.getDefault('  ')).rejects.toMatchObject({ kind: 'invalid' })
+    await expect(adapter.setDefault('image', '  ', 0)).rejects.toMatchObject({ kind: 'invalid' })
+    expect(calls).toHaveLength(0)
   })
 })

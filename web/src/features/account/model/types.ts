@@ -56,9 +56,12 @@ export interface ModelDefaultOption {
   label: string
   /** 能力轴（图片 / 视频 / 文本 / 音频…），按它分组渲染单选网格。 */
   capability: string
+  /** system 表示当前生效的是系统默认（只读）；custom 表示可写回的个人默认候选。 */
   scope: ModelScope
   unit: ModelUnit
   selected: boolean
+  /** CAS 期望版本：由能力包 getDefault 带出；未设置或系统默认时为 0。 */
+  revision: number
 }
 
 export interface PromptTemplate {
