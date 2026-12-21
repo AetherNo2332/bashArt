@@ -461,6 +461,16 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
       COL_STATUS,
       COL_TIME,
     ],
+    actions: [
+      { key: 'new', labelKey: 'admin.common.new', variant: 'default', intent: 'createLogicalModel' },
+    ],
+    rowActions: [
+      { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editLogicalModel' },
+      { key: 'publish', labelKey: 'admin.logicalModel.action.publish', variant: 'outline', intent: 'publishLogicalRevision' },
+      { key: 'routes', labelKey: 'admin.logicalModel.action.routes', variant: 'ghost', intent: 'manageLogicalRoutes' },
+      { key: 'skus', labelKey: 'admin.logicalModel.action.skus', variant: 'ghost', intent: 'manageLogicalSkus' },
+      { key: 'archive', labelKey: 'admin.common.delete', variant: 'danger', intent: 'archiveLogicalModel' },
+    ],
   },
 
   // ── C 支付 / 额度 ─────────────────────────────────────────────────────────

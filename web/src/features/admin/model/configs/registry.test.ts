@@ -260,6 +260,26 @@ describe('admin 配置对象注册表', () => {
     expect(config?.detail?.rowIdKey).toBe('id')
   })
 
+  test('logical-models 声明新建 / 编辑 / 发布修订 / 路由 / SKU / 归档动作', () => {
+    const config = configById('logical-models')
+    expect(config).toBeDefined()
+    expect(config?.actions?.map((action) => action.intent)).toEqual(['createLogicalModel'])
+    expect(config?.rowActions?.map((action) => action.key)).toEqual([
+      'edit',
+      'publish',
+      'routes',
+      'skus',
+      'archive',
+    ])
+    expect(config?.rowActions?.map((action) => action.intent)).toEqual([
+      'editLogicalModel',
+      'publishLogicalRevision',
+      'manageLogicalRoutes',
+      'manageLogicalSkus',
+      'archiveLogicalModel',
+    ])
+  })
+
   test('models 声明 moveUp / moveDown 行内排序动作（与 channels 同 intent，走模型排序轴）', () => {
     const models = configById('models')
     expect(models?.rowActions?.map((action) => action.key)).toEqual([

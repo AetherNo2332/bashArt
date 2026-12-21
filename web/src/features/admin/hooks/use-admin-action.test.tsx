@@ -2,7 +2,14 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { FakeDevicePorts } from '@/foundation/device'
 import type { AdminPorts } from '../model/ports'
-import type { AdminPaymentOrderView, AdminRow, ConfigAction } from '../model/types'
+import type {
+  AdminPaymentOrderView,
+  AdminRow,
+  ConfigAction,
+  LogicalModelDetailView,
+  LogicalModelDraft,
+  LogicalRouteDraft,
+} from '../model/types'
 import type { useAdminAction } from './use-admin-action'
 
 /**
@@ -95,6 +102,75 @@ const IMPORT_CHANNELS_CONFIG_ACTION: ConfigAction = {
   labelKey: 'admin.action.import',
   variant: 'ghost',
   intent: 'importChannelsConfig',
+}
+
+const CREATE_LOGICAL_MODEL_ACTION: ConfigAction = {
+  key: 'new',
+  labelKey: 'admin.common.new',
+  variant: 'default',
+  intent: 'createLogicalModel',
+}
+
+const PUBLISH_LOGICAL_REVISION_ACTION: ConfigAction = {
+  key: 'publish',
+  labelKey: 'admin.logicalModel.action.publish',
+  variant: 'outline',
+  intent: 'publishLogicalRevision',
+}
+
+const MANAGE_LOGICAL_ROUTES_ACTION: ConfigAction = {
+  key: 'routes',
+  labelKey: 'admin.logicalModel.action.routes',
+  variant: 'ghost',
+  intent: 'manageLogicalRoutes',
+}
+
+const ARCHIVE_LOGICAL_MODEL_ACTION: ConfigAction = {
+  key: 'archive',
+  labelKey: 'admin.common.delete',
+  variant: 'danger',
+  intent: 'archiveLogicalModel',
+}
+
+const MODEL_ROW: AdminRow = {
+  id: 'lm-1',
+  code: 'gpt-x',
+  name: 'GPT X',
+  capability: 'chat',
+  status: 'active',
+  time: '2026-12-21T00:00:00Z',
+}
+
+const MODEL_DETAIL: LogicalModelDetailView = {
+  model: {
+    id: 'lm-1',
+    code: 'gpt-x',
+    name: 'GPT X',
+    capability: 'chat',
+    enabled: true,
+    revisionSequence: 2,
+    updatedAt: '2026-12-21T00:00:00Z',
+  },
+  revision: {
+    id: 'rev-1',
+    version: 2,
+    capabilitySpecJson: '{}',
+    defaultOptionsJson: '{}',
+  },
+  routes: [],
+  priceSkus: [],
+}
+
+const MODEL_DRAFT: LogicalModelDraft = {
+  code: 'gpt-x',
+  name: 'GPT X',
+  icon: '',
+  description: '',
+  capability: 'chat',
+  enabled: true,
+  sortOrder: 0,
+  pricePolicy: 'per_token',
+  billingMode: 'usage',
 }
 
 const ORDER_ROW: AdminRow = {
@@ -1016,6 +1092,201 @@ describe('useAdminAction', () => {
         detail: '',
       })
       expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('逻辑模型新建：intent 打开编辑器，提交走 create 端口并在成功后关闭刷新', async () => {
+    const calls: LogicalModelDraft[] = []
+    let reloads = 0
+    const h = mount(
+      {
+        createLogicalModel: async (input) => {
+          calls.push(input)
+          return { ok: true, key: 'lm-1', revision: null }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(CREATE_LOGICAL_MODEL_ACTION))
+      expect(h.api.logicalModelDialog).toEqual({
+        intent: 'createLogicalModel',
+        row: null,
+        submitting: false,
+      })
+      await runAction(() => h.api.submitLogicalModel(MODEL_DRAFT))
+      expect(calls).toEqual([MODEL_DRAFT])
+      expect(h.api.logicalModelDialog).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.logicalModel.notice.created',
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('发布修订：行内动作打开发布弹窗并按行 id 提交 JSON', async () => {
+    const calls: Array<{ modelId: string; input: { capabilitySpecJson: string; defaultOptionsJson: string } }> = []
+    let reloads = 0
+    const h = mount(
+      {
+        publishLogicalRevision: async (modelId, input) => {
+          calls.push({ modelId, input })
+          return { ok: true, key: 'rev-1', revision: 2 }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(PUBLISH_LOGICAL_REVISION_ACTION, MODEL_ROW))
+      expect(h.api.publishDialog).toEqual({
+        modelId: 'lm-1',
+        code: 'gpt-x',
+        submitting: false,
+      })
+      const input = { capabilitySpecJson: '{"chat":true}', defaultOptionsJson: '{"temp":0.7}' }
+      await runAction(() => h.api.submitLogicalRevision(input))
+      expect(calls).toEqual([{ modelId: 'lm-1', input }])
+      expect(h.api.publishDialog).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.logicalModel.notice.published',
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('归档逻辑模型：确认后调 archive 端口，成功落 archived 提示并刷新', async () => {
+    const calls: string[] = []
+    let reloads = 0
+    const h = mount(
+      {
+        archiveLogicalModel: async (id) => {
+          calls.push(id)
+          return { ok: true, key: id, revision: null }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(ARCHIVE_LOGICAL_MODEL_ACTION, MODEL_ROW))
+      expect(h.api.confirmState?.intent).toBe('archiveLogicalModel')
+      await runAction(() => h.api.confirmRowAction())
+      expect(calls).toEqual(['lm-1'])
+      expect(h.api.confirmState).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.logicalModel.notice.archived',
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('路由动作拉取详情并冻结 revisionId：保存时覆盖过期入参并刷新 detail', async () => {
+    const calls: LogicalRouteDraft[] = []
+    let detailReads = 0
+    const refreshed: LogicalModelDetailView = {
+      ...MODEL_DETAIL,
+      routes: [
+        { id: 'r1', revisionId: 'rev-1', channelModelId: 'cm-1', enabled: true, priority: 1, weight: 1 },
+      ],
+    }
+    const h = mount({
+      getLogicalModelDetail: async () => {
+        detailReads += 1
+        return detailReads === 1 ? MODEL_DETAIL : refreshed
+      },
+      saveLogicalRoute: async (input) => {
+        calls.push(input)
+        return { ok: true, key: 'r1', revision: null }
+      },
+    })
+    try {
+      await runAction(() =>
+        h.api.triggerRowAction(MANAGE_LOGICAL_ROUTES_ACTION, MODEL_ROW, [MODEL_ROW], 'model'),
+      )
+      expect(h.api.logicDetailDialog).toMatchObject({
+        mode: 'routes',
+        modelId: 'lm-1',
+        code: 'gpt-x',
+        revisionId: 'rev-1',
+        loading: false,
+        submitting: false,
+      })
+      expect(h.api.logicDetailDialog?.detail).toEqual(MODEL_DETAIL)
+
+      await runAction(() =>
+        h.api.saveLogicRoute({
+          id: 'r1',
+          logicalModelRevisionId: 'stale-revision',
+          channelModelId: 'cm-1',
+          enabled: true,
+          priority: 1,
+          weight: 1,
+        }),
+      )
+      expect(calls).toEqual([
+        {
+          id: 'r1',
+          logicalModelRevisionId: 'rev-1',
+          channelModelId: 'cm-1',
+          enabled: true,
+          priority: 1,
+          weight: 1,
+        },
+      ])
+      expect(h.api.logicDetailDialog?.detail).toEqual(refreshed)
+      expect(h.api.notice).toEqual({ tone: 'info', messageKey: 'admin.logicalModel.notice.saved' })
+      expect(detailReads).toBe(2)
+
+      act(() => h.api.cancelLogicDialog())
+      expect(h.api.logicDetailDialog).toBeNull()
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('模型未发布修订时禁止写路由 / SKU：落 noRevision 且不发请求', async () => {
+    let writes = 0
+    const h = mount({
+      getLogicalModelDetail: async () => ({ ...MODEL_DETAIL, revision: undefined }),
+      saveLogicalRoute: async () => {
+        writes += 1
+        return { ok: true, key: 'r1', revision: null }
+      },
+      saveLogicalPriceSKU: async () => {
+        writes += 1
+        return { ok: true, key: 'sku-1', revision: null }
+      },
+    })
+    try {
+      await runAction(() =>
+        h.api.triggerRowAction(MANAGE_LOGICAL_ROUTES_ACTION, MODEL_ROW, [MODEL_ROW], 'model'),
+      )
+      expect(h.api.logicDetailDialog?.revisionId).toBeNull()
+      await runAction(() =>
+        h.api.saveLogicRoute({
+          logicalModelRevisionId: 'rev-9',
+          channelModelId: 'cm-1',
+          enabled: true,
+          priority: 0,
+          weight: 1,
+        }),
+      )
+      expect(writes).toBe(0)
+      expect(h.api.notice).toEqual({
+        tone: 'warning',
+        messageKey: 'admin.logicalModel.notice.noRevision',
+      })
+      expect(h.api.logicDetailDialog).not.toBeNull()
     } finally {
       h.dispose()
     }
