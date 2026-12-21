@@ -582,6 +582,22 @@ const messages = {
   'admin.channelHealth.enabled': 'Enabled',
   'admin.channelHealth.disabled': 'Disabled',
 
+  // ── Model health ────────────────────────────────────────────────────────
+  'admin.modelHealth.title': 'Model health',
+  'admin.modelHealth.description': 'Per-model call reliability (computed on read)',
+  'admin.modelHealth.loading': 'Loading model health…',
+  'admin.modelHealth.unavailable': 'Model health is unavailable; check the backend wiring',
+  'admin.modelHealth.empty': 'No model health data yet',
+  'admin.modelHealth.channelModel': 'Channel · Model',
+  'admin.modelHealth.successRate': '24h success rate',
+  'admin.modelHealth.requests24h': '24h requests',
+  'admin.modelHealth.succeeded24h': 'Succeeded',
+  'admin.modelHealth.failed24h': 'Failed',
+  'admin.modelHealth.p95': 'P95 latency',
+  'admin.modelHealth.recentResults': 'Recent results',
+  'admin.modelHealth.lastFailure': 'Last failure',
+  'admin.modelHealth.none': '—',
+
   // ── Form fields: labels ─────────────────────────────────────────────────
   'admin.field.name': 'Name',
   'admin.field.summary': 'Summary',

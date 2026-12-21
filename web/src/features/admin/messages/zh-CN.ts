@@ -582,6 +582,22 @@ const messages = {
   'admin.channelHealth.enabled': '启用',
   'admin.channelHealth.disabled': '停用',
 
+  // ── 模型健康度 ──────────────────────────────────────────────────────────
+  'admin.modelHealth.title': '模型健康度',
+  'admin.modelHealth.description': '逐模型调用稳定性（读时聚合）',
+  'admin.modelHealth.loading': '加载模型健康度…',
+  'admin.modelHealth.unavailable': '模型健康度不可用，请核对后端接入状态',
+  'admin.modelHealth.empty': '暂无模型健康数据',
+  'admin.modelHealth.channelModel': '渠道 · 模型',
+  'admin.modelHealth.successRate': '24h 成功率',
+  'admin.modelHealth.requests24h': '24h 请求',
+  'admin.modelHealth.succeeded24h': '成功',
+  'admin.modelHealth.failed24h': '失败',
+  'admin.modelHealth.p95': 'P95 延迟',
+  'admin.modelHealth.recentResults': '近期结果',
+  'admin.modelHealth.lastFailure': '最后失败',
+  'admin.modelHealth.none': '—',
+
   // ── 表单字段：标签 ──────────────────────────────────────────────────────
   'admin.field.name': '名称',
   'admin.field.summary': '简介',
