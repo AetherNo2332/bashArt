@@ -23,6 +23,9 @@ func (d *healthDirectory) ChannelHealth(context.Context) ([]api.ChannelHealthSna
 	d.calls++
 	return d.health, nil
 }
+func (d *healthDirectory) ChannelModelHealth(context.Context, string) ([]api.ChannelModelHealthSnapshot, error) {
+	return nil, nil
+}
 
 // routeAdmin wraps the package's no-op admin fake and records the calls the
 // route-order tests care about: reorder must never fall through to the generic

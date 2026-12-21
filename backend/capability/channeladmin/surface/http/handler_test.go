@@ -12,7 +12,10 @@ import (
 	"bashart/backend/capability/channeladmin/api"
 )
 
-type fakeDirectory struct{ channels []api.Channel }
+type fakeDirectory struct {
+	channels    []api.Channel
+	modelHealth []api.ChannelModelHealthSnapshot
+}
 
 func (f *fakeDirectory) Channel(context.Context, string) (api.Channel, error) {
 	return api.Channel{}, nil
@@ -43,6 +46,9 @@ func (f *fakeDirectory) ChannelModelSnapshot(context.Context, bool) ([]api.Chann
 }
 func (f *fakeDirectory) ChannelHealth(context.Context) ([]api.ChannelHealthSnapshot, error) {
 	return nil, nil
+}
+func (f *fakeDirectory) ChannelModelHealth(context.Context, string) ([]api.ChannelModelHealthSnapshot, error) {
+	return f.modelHealth, nil
 }
 
 type fakeAdmin struct {
@@ -115,6 +121,41 @@ func TestServeHTTPRejectsUnauthorizedBeforeAdmin(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden || admin.createCalls != 0 {
 		t.Fatalf("status=%d calls=%d", rec.Code, admin.createCalls)
+	}
+}
+
+func TestAdminChannelModelHealth(t *testing.T) {
+	rate := 0.75
+	dir := &fakeDirectory{modelHealth: []api.ChannelModelHealthSnapshot{{
+		ChannelID: "c1", ChannelName: "Primary", ModelKey: "gpt-4o",
+		Requests24h: 4, Succeeded24h: 3, Failed24h: 1, SuccessRate24h: &rate,
+		Requests7d: 10, Succeeded7d: 8, Failed7d: 2,
+		P95LatencyMs24h: 420, RecentResults: []bool{true, false, true, true},
+	}}}
+	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/channel-models/health?channel_id=c1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var items []api.ChannelModelHealthSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &items); err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ModelKey != "gpt-4o" || items[0].Requests24h != 4 ||
+		items[0].SuccessRate24h == nil || *items[0].SuccessRate24h != 0.75 || items[0].P95LatencyMs24h != 420 {
+		t.Fatalf("items = %+v", items)
+	}
+	if !strings.Contains(rec.Body.String(), `"model_key":"gpt-4o"`) || !strings.Contains(rec.Body.String(), `"requests_24h":4`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channel-models/health", nil))
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET" {
+		t.Fatalf("POST status=%d allow=%q body=%s", rec.Code, rec.Header().Get("Allow"), rec.Body.String())
 	}
 }
 

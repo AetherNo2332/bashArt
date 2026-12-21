@@ -140,6 +140,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		items, err := h.directory.ChannelHealth(r.Context())
 		writeResult(w, items, err)
+	case path == "/admin/channel-models/health":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		items, err := h.directory.ChannelModelHealth(r.Context(), r.URL.Query().Get("channel_id"))
+		writeResult(w, items, err)
 	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/upstream-fetch") && r.Method == http.MethodPost:
 		id := segment(path, "/admin/channels/", "/upstream-fetch")
 		items, err := h.admin.FetchUpstreamModels(r.Context(), actor, id)

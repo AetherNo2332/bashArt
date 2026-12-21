@@ -333,6 +333,59 @@ func (m *Memory) ChannelHealth(_ context.Context, since24h, since7d time.Time) (
 	return out, nil
 }
 
+// ChannelModelHealth implements api.Store.
+func (m *Memory) ChannelModelHealth(_ context.Context, since24h, since7d time.Time, channelID string) ([]api.ChannelModelHealthSnapshot, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	byGroup := map[[2]string][]api.ApiCallLog{}
+	for _, log := range m.logs {
+		if channelID != "" && log.ChannelID != channelID {
+			continue
+		}
+		if !log.CreatedAt.IsZero() && log.CreatedAt.Before(since7d) {
+			continue
+		}
+		key := [2]string{log.ChannelID, log.Model}
+		byGroup[key] = append(byGroup[key], log)
+	}
+	out := make([]api.ChannelModelHealthSnapshot, 0, len(byGroup))
+	for key, logs := range byGroup {
+		snapshot := api.ChannelModelHealthSnapshot{
+			ChannelID: key[0], ModelKey: key[1], RecentResults: []bool{},
+		}
+		for _, log := range logs {
+			success := log.Status == "ok" || log.Status == "success" || log.Status == "succeeded"
+			snapshot.Requests7d++
+			if success {
+				snapshot.Succeeded7d++
+			} else {
+				snapshot.Failed7d++
+			}
+			if !log.CreatedAt.IsZero() && log.CreatedAt.After(since24h) {
+				snapshot.Requests24h++
+				if success {
+					snapshot.Succeeded24h++
+				} else {
+					snapshot.Failed24h++
+				}
+			}
+			if len(snapshot.RecentResults) < 10 {
+				snapshot.RecentResults = append(snapshot.RecentResults, success)
+			}
+		}
+		if snapshot.Requests24h > 0 {
+			rate := float64(snapshot.Succeeded24h) / float64(snapshot.Requests24h)
+			snapshot.SuccessRate24h = &rate
+		}
+		if snapshot.Requests7d > 0 {
+			rate := float64(snapshot.Succeeded7d) / float64(snapshot.Requests7d)
+			snapshot.SuccessRate7d = &rate
+		}
+		out = append(out, snapshot)
+	}
+	return out, nil
+}
+
 // ToggleChannelModelEnabled implements api.Store.
 func (m *Memory) ToggleChannelModelEnabled(_ context.Context, id string, enabled bool, now time.Time) (api.ChannelModel, error) {
 	m.mu.Lock()

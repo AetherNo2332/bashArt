@@ -16,6 +16,7 @@ type (
 	ChannelModel       = api.ChannelModel
 	ChannelModelRow    = api.ChannelModelRow
 	ChannelHealthSnapshot = api.ChannelHealthSnapshot
+	ChannelModelHealthSnapshot = api.ChannelModelHealthSnapshot
 	UpstreamModelCandidate = api.UpstreamModelCandidate
 	ProbeResult        = api.ProbeResult
 	PriceTier          = api.PriceTier

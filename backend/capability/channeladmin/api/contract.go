@@ -266,6 +266,27 @@ type ChannelHealthSnapshot struct {
 	RecentFailures []RecentCallFailure `json:"recent_failures"`
 }
 
+// ChannelModelHealthSnapshot is the on-read health aggregate for one channel model.
+// Computed from stored call logs on read; no background polling.
+type ChannelModelHealthSnapshot struct {
+	ChannelID       string    `json:"channel_id"`
+	ChannelName     string    `json:"channel_name"`
+	ModelKey        string    `json:"model_key"`
+	Requests24h     int       `json:"requests_24h"`
+	Succeeded24h    int       `json:"succeeded_24h"`
+	Failed24h       int       `json:"failed_24h"`
+	SuccessRate24h  *float64  `json:"success_rate_24h,omitempty"` // nil when no requests
+	Requests7d      int       `json:"requests_7d"`
+	Succeeded7d     int       `json:"succeeded_7d"`
+	Failed7d        int       `json:"failed_7d"`
+	SuccessRate7d   *float64  `json:"success_rate_7d,omitempty"`
+	P95LatencyMs24h int64     `json:"p95_latency_ms_24h"`
+	RecentResults   []bool    `json:"recent_results"` // newest first, capped
+	LastErrorCode   string    `json:"last_error_code,omitempty"`
+	LastFailedAt    time.Time `json:"last_failed_at,omitempty"`
+	LastCalledAt    time.Time `json:"last_called_at,omitempty"`
+}
+
 // UpstreamModelCandidate is a neutral upstream model listing entry returned
 // before import. The capability does not depend on a vendor wire shape here.
 type UpstreamModelCandidate struct {
@@ -395,6 +416,7 @@ type Directory interface {
 	ChannelModels(ctx context.Context, channelID string, includeDisabled bool) ([]ChannelModel, error)
 	ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]ChannelModelRow, error)
 	ChannelHealth(ctx context.Context) ([]ChannelHealthSnapshot, error)
+	ChannelModelHealth(ctx context.Context, channelID string) ([]ChannelModelHealthSnapshot, error)
 	PriceTier(ctx context.Context, id string) (PriceTier, error)
 	PriceTiers(ctx context.Context, channelModelID string, includeDisabled bool) ([]PriceTier, error)
 	MatchPriceTier(ctx context.Context, channelModelID string, selector PriceTierSelector) (PriceTier, error)
@@ -473,6 +495,7 @@ type Store interface {
 	ChannelModels(ctx context.Context, channelID string, includeDisabled bool) ([]ChannelModel, error)
 	ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]ChannelModelRow, error)
 	ChannelHealth(ctx context.Context, since24h, since7d time.Time) ([]ChannelHealthSnapshot, error)
+	ChannelModelHealth(ctx context.Context, since24h, since7d time.Time, channelID string) ([]ChannelModelHealthSnapshot, error)
 	ToggleChannelModelEnabled(ctx context.Context, id string, enabled bool, now time.Time) (ChannelModel, error)
 	ReorderChannels(ctx context.Context, ids []string, now time.Time) error
 	ReorderChannelModels(ctx context.Context, channelID string, ids []string, now time.Time) error

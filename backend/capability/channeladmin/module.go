@@ -633,6 +633,13 @@ func (m *Module) ChannelHealth(ctx context.Context) ([]api.ChannelHealthSnapshot
 	return m.store.ChannelHealth(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour))
 }
 
+// ChannelModelHealth returns the on-read per-model health aggregate. Figures
+// are computed from stored call logs; no background polling is introduced.
+func (m *Module) ChannelModelHealth(ctx context.Context, channelID string) ([]api.ChannelModelHealthSnapshot, error) {
+	now := m.stamp()
+	return m.store.ChannelModelHealth(ctx, now.Add(-24*time.Hour), now.Add(-7*24*time.Hour), channelID)
+}
+
 // PriceTier returns one tier by id.
 func (m *Module) PriceTier(ctx context.Context, id string) (api.PriceTier, error) {
 	return m.store.PriceTier(ctx, id)
