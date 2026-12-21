@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"fmt"
 	"testing"
 
 	"bashart/backend/capability/protocol/api"
@@ -9,6 +10,81 @@ import (
 
 func TestProtocolContractThroughModule(t *testing.T) {
 	contracttest.Run(t, New)
+}
+
+func TestModuleCapabilitiesHitAndMiss(t *testing.T) {
+	module, err := New(contracttest.DepsWithManifests(nil))
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	spec := module.Capabilities("openai-image")
+	if spec == nil {
+		t.Fatal("openai-image capability spec was not loaded")
+	}
+	if spec.Ratios == nil || spec.Ratios.Kind != "ratio" {
+		t.Fatalf("openai-image ratios = %#v, want ratio field spec", spec.Ratios)
+	}
+	if module.Capabilities("unknown-protocol") != nil {
+		t.Fatal("unknown protocol must miss")
+	}
+	if _, ok := module.Resolve("openai-image"); ok {
+		t.Fatal("capability declaration must not be registered as an adapter")
+	}
+}
+
+func TestModuleLoadsAllCapabilityDeclarations(t *testing.T) {
+	module, err := New(contracttest.DepsWithManifests(nil))
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	cases := []struct {
+		id    string
+		check func(*api.CapabilitySpec) error
+	}{
+		{"deepseek-chat", func(spec *api.CapabilitySpec) error {
+			field := spec.References["promptMaxChars"]
+			if field == nil || field.Max == nil || *field.Max != 32000 {
+				return fmt.Errorf("deepseek-chat references.promptMaxChars.max = %#v", field)
+			}
+			return nil
+		}},
+		{"chat-completion", func(spec *api.CapabilitySpec) error {
+			field := spec.Parameters["maxOutputTokens"]
+			if field == nil || field.Default != float64(16384) {
+				return fmt.Errorf("chat-completion parameters.maxOutputTokens.default = %#v", field)
+			}
+			return nil
+		}},
+		{"openai-image", func(spec *api.CapabilitySpec) error {
+			if spec.Ratios == nil || len(spec.Ratios.Values) != 10 || spec.Ratios.Default != "1:1" {
+				return fmt.Errorf("openai-image ratios = %#v", spec.Ratios)
+			}
+			if spec.MaxOutputs == nil || spec.MaxOutputs.Max == nil || *spec.MaxOutputs.Max != 15 {
+				return fmt.Errorf("openai-image maxOutputs = %#v", spec.MaxOutputs)
+			}
+			return nil
+		}},
+		{"seedance-videos-compatible", func(spec *api.CapabilitySpec) error {
+			if spec.Durations == nil || spec.Durations.Default != float64(6) {
+				return fmt.Errorf("seedance durations = %#v", spec.Durations)
+			}
+			if spec.Resolutions == nil || len(spec.Resolutions.Values) != 5 {
+				return fmt.Errorf("seedance resolutions = %#v", spec.Resolutions)
+			}
+			return nil
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.id, func(t *testing.T) {
+			spec := module.Capabilities(tc.id)
+			if spec == nil {
+				t.Fatalf("capability spec for %s is missing", tc.id)
+			}
+			if err := tc.check(spec); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
 }
 
 func TestModuleLoadsManifestThroughDeps(t *testing.T) {

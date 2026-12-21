@@ -33,13 +33,36 @@ func (f *fakeRegistry) List(surface api.Surface, capability api.Capability, incl
 
 func (f *fakeRegistry) IsCapability(string, api.Capability) bool { return false }
 
+type fakeCapabilities struct {
+	specs map[string]*api.CapabilitySpec
+}
+
+func (f fakeCapabilities) Capabilities(id string) *api.CapabilitySpec { return f.specs[id] }
+
 func testHandler(t *testing.T, reg api.Registry, authorize func(context.Context, *http.Request) (string, error)) *Handler {
 	t.Helper()
-	h, err := New(Deps{Registry: reg, Authorize: authorize})
+	return testHandlerWithCapabilities(t, reg, fakeCapabilities{}, authorize)
+}
+
+func testHandlerWithCapabilities(t *testing.T, reg api.Registry, caps api.CapabilityProvider, authorize func(context.Context, *http.Request) (string, error)) *Handler {
+	t.Helper()
+	h, err := New(Deps{Registry: reg, Capabilities: caps, Authorize: authorize})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	return h
+}
+
+func sampleCapabilitySpec() *api.CapabilitySpec {
+	min, max, step := 1.0, 10.0, 1.0
+	return &api.CapabilitySpec{
+		Ratios: &api.FieldSpec{
+			Control: "select", Kind: "ratio", Values: []string{"1:1", "16:9"}, Default: "1:1",
+		},
+		MaxOutputs: &api.FieldSpec{
+			Control: "number", Kind: "count", Min: &min, Max: &max, Step: &step, Default: 1.0,
+		},
+	}
 }
 
 func allowAdmin(context.Context, *http.Request) (string, error) { return "admin", nil }
@@ -47,9 +70,9 @@ func allowAdmin(context.Context, *http.Request) (string, error) { return "admin"
 func sampleMetadata() api.Metadata {
 	return api.Metadata{
 		ID: "chat-completion", Version: "1.0.0", Name: "Chat Completion", Vendor: "openai",
-		Categories: []api.Capability{api.CapabilityText},
-		Scopes:     []api.Surface{api.SurfaceAdminSystemChannel},
-		Enabled:    true,
+		Categories:    []api.Capability{api.CapabilityText},
+		Scopes:        []api.Surface{api.SurfaceAdminSystemChannel},
+		Enabled:       true,
 		LegacyAliases: []string{"legacy-chat"}, UnavailableReason: "offline", Execution: "sync",
 		RequiresPublicMediaURLs: true, DetachedPolling: true, IdempotentCreate: true,
 	}
@@ -57,7 +80,8 @@ func sampleMetadata() api.Metadata {
 
 func TestGetProtocolsProjectsCatalog(t *testing.T) {
 	reg := &fakeRegistry{items: []api.Metadata{sampleMetadata()}}
-	h := testHandler(t, reg, allowAdmin)
+	caps := fakeCapabilities{specs: map[string]*api.CapabilitySpec{"chat-completion": sampleCapabilitySpec()}}
+	h := testHandlerWithCapabilities(t, reg, caps, allowAdmin)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/protocols", nil))
 	if rec.Code != http.StatusOK {
@@ -84,6 +108,14 @@ func TestGetProtocolsProjectsCatalog(t *testing.T) {
 	if _, ok := item["scopes"]; !ok {
 		t.Fatal("scopes missing from projection")
 	}
+	capabilities, ok := item["capabilities"].(map[string]any)
+	if !ok {
+		t.Fatalf("capabilities missing from projection: %#v", item["capabilities"])
+	}
+	ratios, ok := capabilities["ratios"].(map[string]any)
+	if !ok || ratios["kind"] != "ratio" {
+		t.Fatalf("capabilities.ratios = %#v, want ratio field spec", capabilities["ratios"])
+	}
 	// json:"-" fields must never be projected to the client.
 	for _, key := range []string{
 		"legacyAliases", "unavailableReason", "execution",
@@ -95,6 +127,33 @@ func TestGetProtocolsProjectsCatalog(t *testing.T) {
 	}
 	if reg.listCalls != 1 {
 		t.Fatalf("List calls = %d, want 1", reg.listCalls)
+	}
+}
+
+func TestGetProtocolsOmitsCapabilitiesOnMiss(t *testing.T) {
+	hit := sampleMetadata()
+	miss := sampleMetadata()
+	miss.ID = "uncatalogued-protocol"
+	reg := &fakeRegistry{items: []api.Metadata{hit, miss}}
+	caps := fakeCapabilities{specs: map[string]*api.CapabilitySpec{"chat-completion": sampleCapabilitySpec()}}
+	h := testHandlerWithCapabilities(t, reg, caps, allowAdmin)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/protocols", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode body: %v; body=%s", err, rec.Body.String())
+	}
+	if len(got) != 2 {
+		t.Fatalf("items = %d, want 2", len(got))
+	}
+	if _, ok := got[0]["capabilities"]; !ok {
+		t.Fatal("first row has no capabilities")
+	}
+	if _, ok := got[1]["capabilities"]; ok {
+		t.Fatal("capability miss must be omitted")
 	}
 }
 
@@ -208,10 +267,19 @@ func TestErrorClassification(t *testing.T) {
 
 func TestNewRequiresDeps(t *testing.T) {
 	reg := &fakeRegistry{}
-	if _, err := New(Deps{Authorize: allowAdmin}); err == nil {
-		t.Fatal("nil Registry was accepted")
+	cases := []struct {
+		name string
+		deps Deps
+	}{
+		{"nil_registry", Deps{Capabilities: fakeCapabilities{}, Authorize: allowAdmin}},
+		{"nil_capabilities", Deps{Registry: reg, Authorize: allowAdmin}},
+		{"nil_authorize", Deps{Registry: reg, Capabilities: fakeCapabilities{}}},
 	}
-	if _, err := New(Deps{Registry: reg}); err == nil {
-		t.Fatal("nil Authorize was accepted")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := New(tc.deps); err == nil {
+				t.Fatalf("%s was accepted", tc.name)
+			}
+		})
 	}
 }

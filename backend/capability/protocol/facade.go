@@ -8,6 +8,9 @@ type (
 	Adapter                  = api.Adapter
 	Registry                 = api.Registry
 	Metadata                 = api.Metadata
+	CapabilitySpec           = api.CapabilitySpec
+	FieldSpec                = api.FieldSpec
+	CapabilityProvider       = api.CapabilityProvider
 	Capability               = api.Capability
 	Surface                  = api.Surface
 	Status                   = api.Status
