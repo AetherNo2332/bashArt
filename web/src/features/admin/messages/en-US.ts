@@ -167,6 +167,7 @@ const messages = {
   'admin.column.currency': 'Currency',
   'admin.column.device': 'Device',
   'admin.column.protocol': 'Protocol',
+  'admin.column.capability': 'Capability',
   'admin.column.channel': 'Channel',
   'admin.column.scope': 'Scope',
   'admin.column.order': 'Order',
@@ -389,6 +390,8 @@ const messages = {
   'admin.config.channels.description': 'Connections, pricing tiers, protocol and health probes',
   'admin.config.models.title': 'Model catalog',
   'admin.config.models.description': 'Front display, supply lines, capabilities and defaults',
+  'admin.config.logical-models.title': 'Logical model directory',
+  'admin.config.logical-models.description': 'Frontend model codes, capabilities and published revisions',
 
   // ── Config: C Billing & quota ───────────────────────────────────────────
   'admin.config.payments.title': 'Payments',

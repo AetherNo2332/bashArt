@@ -167,6 +167,7 @@ const messages = {
   'admin.column.currency': '币种',
   'admin.column.device': '设备',
   'admin.column.protocol': '协议',
+  'admin.column.capability': '能力',
   'admin.column.channel': '渠道',
   'admin.column.scope': '范围',
   'admin.column.order': '订单',
@@ -389,6 +390,8 @@ const messages = {
   'admin.config.channels.description': '渠道连接、模型定价档、协议与健康探测',
   'admin.config.models.title': '前台模型目录',
   'admin.config.models.description': '前台展示、供应线路、能力范围与默认参数',
+  'admin.config.logical-models.title': '逻辑模型目录',
+  'admin.config.logical-models.description': '前台模型代号、能力范围与已发布修订',
 
   // ── 配置对象：C 支付 / 额度 ──────────────────────────────────────────────
   'admin.config.payments.title': '支付充值',
