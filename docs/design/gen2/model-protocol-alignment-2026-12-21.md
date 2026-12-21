@@ -201,7 +201,7 @@ W1 三 agent 写域不重叠可并行；W2 依赖 W1 的 DTO 契约。每批完�
   `go test ./capability/protocol/...` 全绿，前端无需改动（声明驱动，运行时下发）。
 - **触发时机**：无前置依赖，可随时按 §5 W2 批量派发；`volcengine-ark-video` / `minimax-video`
   含 validations/DSL 较重，建议单独一批，不阻塞其余 7 个。
-- **风险**：`newapi` 是自有网关（OpenAI Videos/Sora 兼容），需先确认新项目网关形态再声明，避免锁死 legacy 路径。
+- **风险（2026-12-21 裁决更新）**：`newapi` 网关本体已定型（开源 new-api），风险不再是"等网关定型"——老项目实为 **4 种不同构 wire profile**（channel-1 `/v1/videos` 嵌套 / channel-2 `/v1/video/generations` 扁平 / newapi-chat `/v1/chat/completions` / builtin multipart），现有 manifest schema 无法 1:1 承载多候选响应与 body DSL。用户拍板 **全 profile 建模**：扩 schema + 落 4 份声明，详见 `debt-rulings-2026-12-21.md` §1。
 
 ### DEBT-PROTO-03：L3 消费侧对齐
 

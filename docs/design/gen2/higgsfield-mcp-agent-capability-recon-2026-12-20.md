@@ -215,7 +215,7 @@ CLI 强调机器可读输出（`--json`）、长任务 `--wait`（默认 10m，3
 | 技能归位 | "剧本→分集→角色/场景→逐镜头生成→成片"是 `skills` 目录制品（对应 Higgsfield `/short-drama`），不是新的 drama 工具 | 技能内部报价用 `QuoteTask`，审批点由平台统一处理 |
 | 回流与禁止 | 消耗/退款→billing；任务→task；资产引用→assets；模型→logicalmodel。域内不得自开账本或模型映射表 | 当前 4 工具与离线 schema 必须同步扩容 |
 
-### B3.3 shortplay（目标域，尚未落盘）
+### B3.3 shortplay（~~目标域，尚未落盘~~ **已退役 2026-12-20 / 清理 2026-12-21：统一由 drama 承担，本节工具设计作废，仅供历史侦察参考**，见 `debt-rulings-2026-12-21.md` §5）
 
 | 类别 | 建议具名工具/提供器 | 要点 |
 | --- | --- | --- |
@@ -256,7 +256,7 @@ CLI 强调机器可读输出（`--json`）、长任务 `--wait`（默认 10m，3
 | --- | --- | --- |
 | 1 | `task` / `eventbus` 已落盘但在 agent 路径的接线成熟度（尤其 `ChangeSource`/订阅与跨进程事件游标）是否达到可暴露工具的门槛？ | 工程验证 |
 | 2 | `capability/skills` 与 `capability/tools` 是否新建？若建，技能清单的版本冻结、白名单下发与 Node 侧 `skills` 白名单（当前默认空）如何统一为单一制品？ | 架构决策 |
-| 3 | `shortplay` / `creation` / `ecommerce` 何时落盘为 `backend/modules/*`？与 drama/canvas 的 cast、资产引用归属如何切分，避免两份角色表？ | 产品 + 架构 |
+| 3 | `creation` / `ecommerce` 何时落盘为 `backend/modules/*`？与 drama/canvas 的 cast、资产引用归属如何切分，避免两份角色表？（shortplay 已退役，不在列） | 产品 + 架构 |
 | 4 | 是否提供"硬预算"工具（对标企业后台额度），还是仅以 `Spec.Cost` + Quote 展示、依赖 `policysettings` 策略闸门？会话内预算是否可写入冻结目录？ | 产品决策 |
 | 5 | 参考素材上传走什么 agent 可调用面（对标 Higgsfield 上传窗口 / `media_upload` + `media_confirm`）？当前 assets 是否已有等价 scope 上传与确认契约？ | 能力缺口 |
 | 6 | Quote → Charge 的绑定：技能内"先报价后生成"如何保证生成参数与报价摘要一致（Higgsfield 靠同参数 `estimate_*` + 提交，`generate_video` 按报价原样提交）？ | 契约设计 |

@@ -30,7 +30,7 @@ bashArt 是影策类产品的**全新项目（greenfield）重写**：AI 影视 
 ```text
 cmd/server/          组装根：唯一"认识全世界"的地方
 assembly/            跨域装配，按用例一文件；私有 deps，不外泄
-modules/<域>/        业务域包：canvas、creation、drama、shortplay、ecommerce、workbench…
+modules/<域>/        业务域包：canvas、creation、drama、ecommerce、workbench…（shortplay 已退役，统一由 drama 承担）
 capability/<x>/      能力包：authz、billing、assets、storage、task、generation、eventbus、audit、logicalmodel、provider、policysettings、skills、tools
 foundation/          无业务语义：identity（纯类型）、errors、帧/协议基础件
 web/                 前端 SPA（见 §7）
@@ -254,7 +254,7 @@ src/
 └── i18n/                # 唯一运行时内核 + codegen 注册表 + 门禁
 ```
 
-域切分（13 域）：业务域 `canvas` / `creation` / `drama` / `shortplay` / `ecommerce` / `workbench`；横切能力域 `agent` / `assets` / `tasks` / `skills` / `account` / `admin`；基础内核 `i18n` / `services` / `shared` / `lib`；装配层 `app/`（含 `app/auth-scene/`）。`drama` 与 `shortplay` 保持独立，`skills` 与 `plugins` 合域，`admin` 按配置对象分组而非按页面切。
+域切分（12 域）：业务域 `canvas` / `creation` / `drama` / `ecommerce` / `workbench`；横切能力域 `agent` / `assets` / `tasks` / `skills` / `account` / `admin`；基础内核 `i18n` / `services` / `shared` / `lib`；装配层 `app/`（含 `app/auth-scene/`）。`shortplay` 已退役（2026-12-20 裁决，统一由 `drama` 承担），`skills` 与 `plugins` 合域，`admin` 按配置对象分组而非按页面切。
 
 ### 7.2 feature 内部六层
 
