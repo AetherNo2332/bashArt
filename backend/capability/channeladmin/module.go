@@ -612,6 +612,7 @@ func (m *Module) ChannelModelAccess(ctx context.Context, channelModelID string) 
 	}
 	return api.ChannelModelAccess{
 		ChannelID: channel.ID, ChannelModelEnabled: model.Enabled, ChannelEnabled: channel.Enabled,
+		CapabilityConfigJSON: model.CapabilityConfigJSON,
 	}, nil
 }
 
@@ -884,7 +885,7 @@ func (m *Module) importOneModel(ctx context.Context, channelID string, imported 
 		UnitPriceMicrocredits: imported.UnitPriceMicrocredits, InputTokenPriceMicrocredits: imported.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: imported.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: imported.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: imported.CacheWriteTokenPriceMicrocredits,
-		PriceConfigured: imported.PriceConfigured, Enabled: imported.Enabled, PriceCurrency: currency,
+		PriceConfigured:                  imported.PriceConfigured, Enabled: imported.Enabled, PriceCurrency: currency,
 		CapabilityConfigJSON: caps, ReferenceVideoBilling: imported.ReferenceVideoBilling,
 		CreatedAt: now, UpdatedAt: now,
 	}
@@ -928,8 +929,8 @@ func (m *Module) importOneTier(ctx context.Context, channelModelID string, impor
 		UnitPriceMicrocredits: imported.UnitPriceMicrocredits, InputTokenPriceMicrocredits: imported.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: imported.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: imported.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: imported.CacheWriteTokenPriceMicrocredits,
-		TokenPriceRulesEnabled: imported.TokenPriceRulesEnabled, TokenPriceRulesJSON: rules,
-		ReferenceVideoUnitPriceMicrocredits: imported.ReferenceVideoUnitPriceMicrocredits,
+		TokenPriceRulesEnabled:           imported.TokenPriceRulesEnabled, TokenPriceRulesJSON: rules,
+		ReferenceVideoUnitPriceMicrocredits:        imported.ReferenceVideoUnitPriceMicrocredits,
 		ReferenceVideoOutputTokenPriceMicrocredits: imported.ReferenceVideoOutputTokenPriceMicrocredits,
 		PriceConfigured: imported.PriceConfigured, Enabled: imported.Enabled, PriceVersion: imported.PriceVersion,
 		CreatedAt: now, UpdatedAt: now,
@@ -969,7 +970,7 @@ func exportModel(model api.ChannelModel) api.ChannelTransferModel {
 		UnitPriceMicrocredits: model.UnitPriceMicrocredits, InputTokenPriceMicrocredits: model.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: model.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: model.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: model.CacheWriteTokenPriceMicrocredits,
-		PriceConfigured: model.PriceConfigured, Enabled: model.Enabled, PriceCurrency: model.PriceCurrency,
+		PriceConfigured:                  model.PriceConfigured, Enabled: model.Enabled, PriceCurrency: model.PriceCurrency,
 		CapabilityConfigJSON: model.CapabilityConfigJSON, ReferenceVideoBilling: model.ReferenceVideoBilling,
 	}
 }
@@ -981,8 +982,8 @@ func exportTier(tier api.PriceTier) api.ChannelTransferTier {
 		UnitPriceMicrocredits: tier.UnitPriceMicrocredits, InputTokenPriceMicrocredits: tier.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: tier.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: tier.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits,
-		TokenPriceRulesEnabled: tier.TokenPriceRulesEnabled, TokenPriceRulesJSON: tier.TokenPriceRulesJSON,
-		ReferenceVideoUnitPriceMicrocredits: tier.ReferenceVideoUnitPriceMicrocredits,
+		TokenPriceRulesEnabled:           tier.TokenPriceRulesEnabled, TokenPriceRulesJSON: tier.TokenPriceRulesJSON,
+		ReferenceVideoUnitPriceMicrocredits:        tier.ReferenceVideoUnitPriceMicrocredits,
 		ReferenceVideoOutputTokenPriceMicrocredits: tier.ReferenceVideoOutputTokenPriceMicrocredits,
 		PriceConfigured: tier.PriceConfigured, Enabled: tier.Enabled, PriceVersion: tier.PriceVersion,
 	}

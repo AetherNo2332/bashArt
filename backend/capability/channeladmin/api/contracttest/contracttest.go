@@ -254,6 +254,7 @@ func (m *Memory) ChannelModelAccess(_ context.Context, channelModelID string) (a
 	}
 	return api.ChannelModelAccess{
 		ChannelID: channel.ID, ChannelModelEnabled: model.Enabled, ChannelEnabled: channel.Enabled,
+		CapabilityConfigJSON: model.CapabilityConfigJSON,
 	}, nil
 }
 

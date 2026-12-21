@@ -106,12 +106,16 @@ type ChannelModel struct {
 }
 
 // ChannelModelAccess is the secret-free routing projection of one channel
-// model: the channel it belongs to and whether the live channel and model rows
-// are enabled. It is returned only for live channels in ScopeSystem.
+// model: the channel it belongs to, whether the live channel and model rows are
+// enabled, and CapabilityConfigJSON as a read-only capability fact snapshot
+// copied verbatim from the channel model (the sole source of capability facts).
+// It never carries credentials (APIKey/SecretKey/Headers and friends) and is
+// returned only for live channels in ScopeSystem.
 type ChannelModelAccess struct {
-	ChannelID           string `json:"channel_id"`
-	ChannelModelEnabled bool   `json:"channel_model_enabled"`
-	ChannelEnabled      bool   `json:"channel_enabled"`
+	ChannelID            string `json:"channel_id"`
+	ChannelModelEnabled  bool   `json:"channel_model_enabled"`
+	ChannelEnabled       bool   `json:"channel_enabled"`
+	CapabilityConfigJSON string `json:"capability_config_json,omitempty"`
 }
 
 // PriceTier is one declarative selector-addressed price override.
@@ -195,9 +199,9 @@ type CallLogFilter struct {
 
 // CallLogStats is the aggregate summary of the filtered call log.
 type CallLogStats struct {
-	Total       int64 `json:"total"`
-	Succeeded   int64 `json:"succeeded"`
-	Failed      int64 `json:"failed"`
+	Total        int64 `json:"total"`
+	Succeeded    int64 `json:"succeeded"`
+	Failed       int64 `json:"failed"`
 	AvgLatencyMS int64 `json:"avg_latency_ms"`
 }
 
@@ -233,7 +237,7 @@ type ChannelModelRow struct {
 	CachedTokenPriceMicrocredits     int64     `json:"cached_token_price_microcredits"`
 	CacheWriteTokenPriceMicrocredits int64     `json:"cache_write_token_price_microcredits"`
 	PriceConfigured                  bool      `json:"price_configured"`
-	CapabilityConfigJSON              string    `json:"capability_config_json,omitempty"`
+	CapabilityConfigJSON             string    `json:"capability_config_json,omitempty"`
 	Enabled                          bool      `json:"enabled"`
 	SortOrder                        int       `json:"sort_order"`
 	Revision                         int64     `json:"revision"`
@@ -337,43 +341,43 @@ type ChannelTransferFile struct {
 
 // ChannelTransferChannel is one channel in the envelope, carrying its models.
 type ChannelTransferChannel struct {
-	Name              string                  `json:"name"`
-	BaseURL           string                  `json:"baseUrl"`
-	APIFormat         string                  `json:"apiFormat,omitempty"`
-	SortOrder         int                     `json:"sortOrder"`
-	Enabled           bool                    `json:"enabled"`
-	ConcurrencyLimit  int                     `json:"concurrencyLimit"`
-	ProxyURL          string                  `json:"proxyUrl,omitempty"`
-	CatalogProviderID string                  `json:"catalogProviderId,omitempty"`
-	Models            []ChannelTransferModel  `json:"models"`
+	Name              string                 `json:"name"`
+	BaseURL           string                 `json:"baseUrl"`
+	APIFormat         string                 `json:"apiFormat,omitempty"`
+	SortOrder         int                    `json:"sortOrder"`
+	Enabled           bool                   `json:"enabled"`
+	ConcurrencyLimit  int                    `json:"concurrencyLimit"`
+	ProxyURL          string                 `json:"proxyUrl,omitempty"`
+	CatalogProviderID string                 `json:"catalogProviderId,omitempty"`
+	Models            []ChannelTransferModel `json:"models"`
 }
 
 // ChannelTransferModel is one channel model in the envelope, carrying tiers.
 type ChannelTransferModel struct {
-	ModelKey                         string                  `json:"modelKey"`
-	ProviderModelKey                 string                  `json:"providerModelKey,omitempty"`
-	DisplayName                      string                  `json:"displayName"`
-	ChannelLabel                     string                  `json:"channelLabel,omitempty"`
-	TagsJSON                         string                  `json:"tags,omitempty"`
-	Description                      string                  `json:"description,omitempty"`
-	Icon                             string                  `json:"icon,omitempty"`
-	SortOrder                        int                     `json:"sortOrder"`
-	Capability                       string                  `json:"capability"`
-	Protocol                         string                  `json:"protocol"`
-	BillingMode                      string                  `json:"billingMode,omitempty"`
-	UnitPriceMicrocredits            int64                   `json:"unitPriceMicrocredits"`
-	InputTokenPriceMicrocredits      int64                   `json:"inputTokenPriceMicrocredits"`
-	OutputTokenPriceMicrocredits     int64                   `json:"outputTokenPriceMicrocredits"`
-	CachedTokenPriceMicrocredits     int64                   `json:"cachedTokenPriceMicrocredits"`
-	CacheWriteTokenPriceMicrocredits int64                   `json:"cacheWriteTokenPriceMicrocredits"`
-	ReferenceVideoUnitPriceMicrocredits        int64         `json:"referenceVideoUnitPriceMicrocredits"`
-	ReferenceVideoOutputTokenPriceMicrocredits int64         `json:"referenceVideoOutputTokenPriceMicrocredits"`
-	PriceConfigured                  bool                    `json:"priceConfigured"`
-	Enabled                          bool                    `json:"enabled"`
-	PriceCurrency                    string                  `json:"priceCurrency,omitempty"`
-	CapabilityConfigJSON             string                  `json:"capabilityConfig,omitempty"`
-	ReferenceVideoBilling            string                  `json:"referenceVideoBilling,omitempty"`
-	Tiers                            []ChannelTransferTier   `json:"priceTiers,omitempty"`
+	ModelKey                                   string                `json:"modelKey"`
+	ProviderModelKey                           string                `json:"providerModelKey,omitempty"`
+	DisplayName                                string                `json:"displayName"`
+	ChannelLabel                               string                `json:"channelLabel,omitempty"`
+	TagsJSON                                   string                `json:"tags,omitempty"`
+	Description                                string                `json:"description,omitempty"`
+	Icon                                       string                `json:"icon,omitempty"`
+	SortOrder                                  int                   `json:"sortOrder"`
+	Capability                                 string                `json:"capability"`
+	Protocol                                   string                `json:"protocol"`
+	BillingMode                                string                `json:"billingMode,omitempty"`
+	UnitPriceMicrocredits                      int64                 `json:"unitPriceMicrocredits"`
+	InputTokenPriceMicrocredits                int64                 `json:"inputTokenPriceMicrocredits"`
+	OutputTokenPriceMicrocredits               int64                 `json:"outputTokenPriceMicrocredits"`
+	CachedTokenPriceMicrocredits               int64                 `json:"cachedTokenPriceMicrocredits"`
+	CacheWriteTokenPriceMicrocredits           int64                 `json:"cacheWriteTokenPriceMicrocredits"`
+	ReferenceVideoUnitPriceMicrocredits        int64                 `json:"referenceVideoUnitPriceMicrocredits"`
+	ReferenceVideoOutputTokenPriceMicrocredits int64                 `json:"referenceVideoOutputTokenPriceMicrocredits"`
+	PriceConfigured                            bool                  `json:"priceConfigured"`
+	Enabled                                    bool                  `json:"enabled"`
+	PriceCurrency                              string                `json:"priceCurrency,omitempty"`
+	CapabilityConfigJSON                       string                `json:"capabilityConfig,omitempty"`
+	ReferenceVideoBilling                      string                `json:"referenceVideoBilling,omitempty"`
+	Tiers                                      []ChannelTransferTier `json:"priceTiers,omitempty"`
 }
 
 // ChannelTransferTier is one declarative price tier in the envelope.
