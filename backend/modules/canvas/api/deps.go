@@ -19,6 +19,9 @@ var (
 	// ErrOpIDTaken 表示该 op_id 已被记录过。实现必须保证 op_id 在画布内唯一，
 	// 由写核回读原回执并做幂等判定。
 	ErrOpIDTaken = errors.New("canvas: operation id already recorded")
+	// ErrCapabilityUnavailable 表示模型能力不可解析（能力目录不可用 / 查不到该模型）。
+	// 写核据此 fail-closed：整条切模型命令失败，不保留"不知道支不支持"的草稿值。
+	ErrCapabilityUnavailable = errors.New("canvas: model capability unavailable")
 )
 
 // Store 是 canvas 唯一的持久能力端口（字段行 + 命令日志）。
@@ -115,6 +118,58 @@ type ChangeSource interface {
 	Watch(ctx context.Context, canvasID string) (<-chan struct{}, error)
 }
 
+// ---- 模型能力目录（ModelCatalog）端口与同形 DTO ----
+//
+// node 包 import 本包（Surface 类型），本包不能 import node，否则构成循环依赖。
+// 因此这里声明与 node.Capability 同形的纯值 DTO：无方法、无 ORM tag、无可变状态。
+// assembly 适配器把 logicalmodel 已发布能力规格映射成 api.ModelCapability；
+// write 包把它翻译成 node.Capability 供 node 的纯函数消费。换能力包只改适配器。
+
+// ModelOption 是一个枚举值连同展示元数据（08 §4.4）。
+type ModelOption struct {
+	Value    string
+	Label    string
+	Scene    string
+	Language string
+}
+
+// ModelOptionCapability 是一个 A 类设定键的能力。
+type ModelOptionCapability struct {
+	Values   []string
+	Options  []ModelOption
+	Min      *float64
+	Max      *float64
+	Step     *float64
+	Default  string
+	Required bool
+}
+
+// ModelInputCapability 是参考素材侧的能力约束。
+type ModelInputCapability struct {
+	MinReferences int
+	MaxReferences int
+	MaxBytes      int64
+	MaxDuration   float64
+	Roles         []string
+}
+
+// ModelCapability 是某模型在 canvas2 的能力快照（与 node.Capability 同形）。
+type ModelCapability struct {
+	ModelID          string
+	Mode             string
+	Options          map[string]ModelOptionCapability
+	Inputs           ModelInputCapability
+	Operations       []string
+	DefaultOperation string
+}
+
+// ModelCatalog 是一条窄能力轴：按模型 ID 解析该模型在 canvas2 的能力事实。
+// 任何无法判定的情况（目录不可用、模型未登记、规格损坏）都返回 error，
+// 由写核翻译成 reason=capability_unavailable（fail-closed，不降级放行）。
+type ModelCatalog interface {
+	Capabilities(ctx context.Context, modelID string) (ModelCapability, error)
+}
+
 // Deps 是 canvas 域的外部能力清单。字段数 = 真实外部能力条数，一条能力轴一个端口。
 type Deps struct {
 	Store        Store
@@ -123,6 +178,10 @@ type Deps struct {
 	Authorizer   Authorizer
 	ChangeSink   ChangeSink
 	ChangeSource ChangeSource
+	// Catalog 是模型能力目录端口。装配层应始终注入；缺省时写核在遇到
+	// settings.model 变更时通过恒失败兜底返回 capability_unavailable（fail-closed）。
+	// 构造期不硬拒，是为兼容尚未接入生成能力的纯画布部署与其它构造点。
+	Catalog ModelCatalog
 }
 
 // Validate 是 fail-closed 的装配校验：任一端口缺失即拒绝构造，
@@ -146,5 +205,8 @@ func (d Deps) Validate() error {
 	if d.ChangeSource == nil {
 		return errors.New("canvas: Deps.ChangeSource 未注入")
 	}
+	// Catalog 不在构造期硬拒：缺它只影响"切模型归一"这一条能力轴，
+	// 写核在该轴被触发时 fail-closed（reason=capability_unavailable），
+	// 不带模型变更的纯画布写入不受影响。装配层应始终注入真实实现。
 	return nil
 }

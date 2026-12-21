@@ -27,6 +27,9 @@ const (
 	ReasonUnauthorized Reason = "unauthorized"
 	// ReasonNotSupported 请求了本阶段未支持的形状（例如未接线的槽位、未声明的节点类型）。
 	ReasonNotSupported Reason = "not_supported"
+	// ReasonCapabilityUnavailable 切模型时目标模型的 A 类能力不可解析
+	// （目录不可用 / 模型未登记 / 规格损坏）。整条命令失败，不保留未判定的草稿值（08 D2）。
+	ReasonCapabilityUnavailable Reason = "capability_unavailable"
 )
 
 // 机器可读子码：进一步区分同一 reason 下的具体失败面（出网为 "subcode" 字段）。
@@ -105,8 +108,8 @@ func (e *Error) Is(target error) bool {
 // 用 ClassOf 读取分类来源，而不再维护第二套 reason→status 开关。
 func reasonClass(r Reason) errclass.Class {
 	switch r {
-	case ReasonInvalidCommand:
-		return errclass.ClassInvalid
+	case ReasonInvalidCommand, ReasonCapabilityUnavailable:
+		return errclass.ClassInvalid // 400：参照 invalid_command 的客户端错误分类
 	case ReasonOperationIDReused, ReasonRevisionMismatch, ReasonConflict:
 		return errclass.ClassConflict
 	case ReasonEntityDeleted:

@@ -231,6 +231,15 @@ const (
 	ChangeNodeDelete ChangeType = "node.delete"
 )
 
+// SettingNote 是一条切模型归一（reconcile）的回执标注：node.Note 的 wire DTO。
+// Reason 取 capability_reconcile / missing_required，值与 node 的 note 常量一致。
+type SettingNote struct {
+	Reason string `json:"reason"`
+	Field  string `json:"field"`
+	From   string `json:"from,omitempty"`
+	To     string `json:"to,omitempty"`
+}
+
 // ChangeOp 是变更集的安装单位。
 type ChangeOp struct {
 	// Seq 是这次安装对应的画布 revision。
@@ -245,6 +254,9 @@ type ChangeOp struct {
 	Fields map[string]json.RawMessage `json:"fields,omitempty"`
 	// Unset 是本次被删除的字段 key。
 	Unset []string `json:"unset,omitempty"`
+	// Notes 是本次写入里由切模型归一产生的回执标注（omitempty 保持 wire 兼容；
+	// 幂等重放返回原回执，标注不重新生成、不带时间戳）。
+	Notes []SettingNote `json:"notes,omitempty"`
 }
 
 // ConflictType 是冲突 / 通知的类型。
