@@ -161,28 +161,34 @@ W1 三 agent 写域不重叠可并行；W2 依赖 W1 的 DTO 契约。每批完�
 三项缺口按 `AGENTS.md` 的债务条目规范登记：写清现状、根因、退出条件、触发时机；
 **"以后做"不是合法债务条目，退出条件必须可机械判定**。本轮只登记不施工。
 
-### DEBT-PROTO-01：逻辑模型 revision 能力规格来源语义未定（阻塞能力编辑器生效）
+### DEBT-PROTO-01：能力事实归渠道 vs 产品承诺归模型（✅ 已裁决，待施工）
+
+> **2026-12-21 裁决**：语义争议已消解，真相源见 `capability-fact-vs-product-promise-2026-12-21.md`。
+> 结论：**两层都留，真源唯一——事实归渠道、承诺归模型、发布期覆盖校验、路由期按能力过滤**。
+> 用户"逻辑模型支持但渠道不支持则调用失败"的观察成立，但"砍掉逻辑模型"是过度推论。
 
 - **现状**：`logical-revision-dialog.tsx` 的 `capabilitySpec` 恒为 undefined，能力编辑器走降级 Textarea；
-  `use-admin-action.ts:655` 的 `protocolId` 预留取 `row.protocol`，但 `AdminModelView` 无此字段，恒 undefined。
+  `routing/internal/routing.go:44-89` 的 `Candidates()` 只按 enabled/weight/group 过滤，不校验渠道能力，
+  用户担心的"承诺超出渠道能力导致调用失败"当前真实存在。
 - **根因（契约层，非漏字段）**：
   1. `Revision.CapabilitySpecJSON`（`contract.go:67`）是**冻结的 value**（用户选了什么），不是 spec（能选什么），
      拿它当编辑器 schema 是类型错位；
   2. `Route` 把 revision 绑到 N 个 channel model（`Routes(ctx, revisionID) []Route`，`contract.go:217`），
-     每条路由的 protocol 可能不同（如同时挂 `openai-image` + `gemini-image`），
-     "当前 revision 的 protocol"**没有唯一解**；
-  3. 逻辑模型是逻辑层、渠道模型是物理层，能力规格若绑定某渠道 protocol，换路由即改变模型对外承诺，
-     违反"发布不可变 revision"不变量。
-- **待裁决的产品语义（三选一，需用户拍板）**：
-  - A. spec = 单协议能力：revision 只能路由同协议渠道模型，发布前须选协议，需加约束 + 冲突检测；
-  - B. spec = 多协议能力交集/并集：需定义 A 支持 `1:1/16:9`、B 支持 `1:1/9:16` 时的取值规则；
-  - C. spec = 模型级独立声明（推荐）：逻辑模型创建时定 capability + 规格，不从渠道反查，需新建"模型级能力声明"真源。
-- **退出条件**：①上述语义 A/B/C 之一文档中定稿；②`AdminModelView` 携带所选口径所需字段
-  （C 则携带模型级 spec id）；③`logical-revision-dialog` 的 `capabilitySpec` 非 undefined 且能力编辑器实测生效；
-  ④窄测覆盖"多路由下 spec 取值"规则。
-- **触发时机**：产品拍板后单独一批；写域预估 `logicalmodel/api + store + surface/http`（后端）、
-  `admin-capability-ports + hooks + dialog`（前端）、共享文件按 §5 由集成者改。
-- **依赖**：无（可独立开工）；但 C 口径需先建声明真源，工作量最大。
+     每条路由的 protocol 可能不同，"当前 revision 的 protocol"**没有唯一解**；
+  3. 能力事实的物理真源是 `ChannelModel.CapabilityConfigJSON`，不在逻辑模型侧。
+- **裁决（替换原 A/B/C 三选一）**：C 的归属 + B 的校验——spec 住在逻辑模型（产品承诺），
+  真源是渠道能力；`SaveRoute` 发布期校验覆盖（fail-closed）、`Candidates` 路由期按能力过滤。
+  判定不变量落 `capability/logicalmodel/capabilityguard/`（纯函数、无 IO），经 Deps 注入 routing。
+  详见定调文档 §4/§5/§6。
+- **退出条件（按定调文档 §6 六条 INV 机械验收）**：
+  ①`capabilityguard.Covers` 窄测覆盖值域/数值界/空承诺/解析失败四类；
+  ②`SaveRoute` 窄测：能力不匹配 → `ErrCapabilityMismatch` 且无 store 写入；
+  ③`routing` 窄测：能力不足候选被过滤；④`ChannelModelAccess`/`ChannelAccess` DTO 带出 `CapabilityConfigJSON`；
+  ⑤后端 `go build/test ./capability/{channeladmin,logicalmodel}/...` + arch 0 findings。
+- **前端编辑器接线**（本裁决的后续一批，非后端门禁退出条件）：`AdminModelView` 携带所选渠道能力声明后，
+  `logical-revision-dialog` 的 `capabilitySpec` 非 undefined，编辑器实测生效。
+- **施工批次**：A1(channeladmin)/A2(capabilityguard)/A3(logicalmodel api) 并行 → B(logicalmodel module+routing+surface)
+  → 集成者改 `assembly/workbench_channel_access.go`；写域隔离见定调文档 §7。
 
 ### DEBT-PROTO-02：待接协议声明数据（首批 4 个之外）
 
