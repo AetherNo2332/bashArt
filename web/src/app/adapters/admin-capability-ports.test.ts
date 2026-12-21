@@ -20,7 +20,11 @@ import type {
 } from '@/capabilities/logicalmodel'
 import { createPolicySettingsAdapter } from '@/capabilities/policysettings'
 import type { AuditEntry } from '@/capabilities/audit'
-import type { AdminChannelHealthDTO, CallLogQuery } from '@/capabilities/channeladmin'
+import type {
+  AdminChannelHealthDTO,
+  AdminChannelModelHealthDTO,
+  CallLogQuery,
+} from '@/capabilities/channeladmin'
 import type { WorkbenchToolDTO } from '@/capabilities/workbench'
 import type { FetchLike } from '@/foundation/http'
 import type {
@@ -1357,6 +1361,126 @@ describe('admin 适配器：渠道健康读轴', () => {
       throw { kind: 'forbidden', status: 403, code: 'channeladmin.forbidden', message: 'denied' }
     })
     await expect(ports.listChannelHealth()).resolves.toBeNull()
+  })
+})
+
+describe('admin 适配器：逐模型健康读轴', () => {
+  const FULL_ROW: AdminChannelModelHealthDTO = {
+    channel_id: 'c1',
+    channel_name: 'Primary',
+    model_key: 'gpt-4o',
+    requests_24h: 10,
+    succeeded_24h: 8,
+    failed_24h: 2,
+    success_rate_24h: 0.8,
+    requests_7d: 70,
+    succeeded_7d: 60,
+    failed_7d: 10,
+    success_rate_7d: 0.857,
+    p95_latency_ms_24h: 1234,
+    recent_results: [true, false, true],
+    last_error_code: 'timeout',
+    last_failed_at: '2026-12-20T10:00:00Z',
+    last_called_at: '2026-12-21T08:00:00Z',
+  }
+
+  function modelHealthPorts(
+    list: (channelId?: string) => Promise<AdminChannelModelHealthDTO[]>,
+  ) {
+    const calledWith: Array<string | undefined> = []
+    const channelAdmin = {
+      async listChannelModelHealth(channelId?: string) {
+        calledWith.push(channelId)
+        return list(channelId)
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      {} as AdminPorts,
+    )
+    return { ports, calledWith }
+  }
+
+  test('listChannelModelHealth 翻译读时聚合字段并透传 channelId', async () => {
+    const { ports, calledWith } = modelHealthPorts(async () => [FULL_ROW])
+    await expect(ports.listChannelModelHealth('c1')).resolves.toEqual([
+      {
+        channelId: 'c1',
+        channelName: 'Primary',
+        modelKey: 'gpt-4o',
+        requests24h: 10,
+        succeeded24h: 8,
+        failed24h: 2,
+        successRate24h: 0.8,
+        requests7d: 70,
+        succeeded7d: 60,
+        failed7d: 10,
+        successRate7d: 0.857,
+        p95LatencyMs24h: 1234,
+        recentResults: [true, false, true],
+        lastErrorCode: 'timeout',
+        lastFailedAt: '2026-12-20T10:00:00Z',
+        lastCalledAt: '2026-12-21T08:00:00Z',
+      },
+    ])
+    expect(calledWith).toEqual(['c1'])
+    // 不传 channelId：原样透传 undefined（读全部渠道）。
+    await ports.listChannelModelHealth()
+    expect(calledWith).toEqual(['c1', undefined])
+  })
+
+  test('optional 字段归一：成功率 null/undefined→null，recent_results→[]，可选字符串→空串', async () => {
+    const sparse = {
+      channel_id: 'c2',
+      channel_name: 'Idle',
+      model_key: 'm-idle',
+      requests_24h: 0,
+      succeeded_24h: 0,
+      failed_24h: 0,
+      success_rate_24h: null,
+      requests_7d: 0,
+      succeeded_7d: 0,
+      failed_7d: 0,
+      success_rate_7d: undefined,
+      p95_latency_ms_24h: 0,
+      // recent_results / last_error_code / last_failed_at / last_called_at 全部缺省。
+    } as unknown as AdminChannelModelHealthDTO
+    const { ports } = modelHealthPorts(async () => [sparse])
+    const rows = await ports.listChannelModelHealth()
+    expect(rows?.[0]).toEqual({
+      channelId: 'c2',
+      channelName: 'Idle',
+      modelKey: 'm-idle',
+      requests24h: 0,
+      succeeded24h: 0,
+      failed24h: 0,
+      successRate24h: null,
+      requests7d: 0,
+      succeeded7d: 0,
+      failed7d: 0,
+      successRate7d: null,
+      p95LatencyMs24h: 0,
+      recentResults: [],
+      lastErrorCode: '',
+      lastFailedAt: '',
+      lastCalledAt: '',
+    })
+  })
+
+  test('健康读轴失败返回 null（由 UI 如实展示不可用），不造假健康数据', async () => {
+    const { ports } = modelHealthPorts(async () => {
+      throw { kind: 'forbidden', status: 403, code: 'channeladmin.forbidden', message: 'denied' }
+    })
+    await expect(ports.listChannelModelHealth()).resolves.toBeNull()
   })
 })
 

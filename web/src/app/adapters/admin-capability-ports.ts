@@ -32,6 +32,7 @@ import type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
   ChannelTransferFileDTO,
@@ -49,6 +50,7 @@ import type {
   AdminActionResult,
   AdminBulkDisableResult,
   AdminChannelHealth,
+  AdminChannelModelHealth,
   AdminDeleteSummary,
   AdminListPage,
   AdminLoginLogQuery,
@@ -99,7 +101,7 @@ type LogicalModelDetailView = NonNullable<Awaited<ReturnType<AdminPorts['getLogi
  * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
  * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`；
  * - `getEmailConfig` / `saveEmailConfig` / `sendTestEmail` / `listEmailLogs` ← mail 能力包；
- * - 渠道 / 模型写轴、渠道健康读轴与调用日志读轴 ← channeladmin 能力包；
+ * - 渠道 / 模型写轴、渠道健康读轴、逐模型健康读轴与调用日志读轴 ← channeladmin 能力包；
  * - `listWorkbenchTools` ← workbench 管理员全量工具目录 `/api/workbench/admin/tools`。
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
@@ -660,6 +662,28 @@ function channelHealthFromDto(item: AdminChannelHealthDTO): AdminChannelHealth {
       summary: failure.summary,
       createdAt: failure.created_at,
     })),
+  }
+}
+
+/** 逐模型健康 DTO → admin 域投影；字段一一搬运，不重算聚合。omitempty 字段归一为 null / 空串 / 空数组。 */
+function channelModelHealthFromDto(item: AdminChannelModelHealthDTO): AdminChannelModelHealth {
+  return {
+    channelId: item.channel_id,
+    channelName: item.channel_name,
+    modelKey: item.model_key,
+    requests24h: item.requests_24h,
+    succeeded24h: item.succeeded_24h,
+    failed24h: item.failed_24h,
+    successRate24h: item.success_rate_24h ?? null,
+    requests7d: item.requests_7d,
+    succeeded7d: item.succeeded_7d,
+    failed7d: item.failed_7d,
+    successRate7d: item.success_rate_7d ?? null,
+    p95LatencyMs24h: item.p95_latency_ms_24h,
+    recentResults: item.recent_results ?? [],
+    lastErrorCode: item.last_error_code ?? '',
+    lastFailedAt: item.last_failed_at ?? '',
+    lastCalledAt: item.last_called_at ?? '',
   }
 }
 
@@ -1395,6 +1419,16 @@ export function createAdminCapabilityPorts(
         return items.map(channelHealthFromDto)
       } catch {
         // 健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
+        return null
+      }
+    },
+
+    async listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealth[] | null> {
+      try {
+        const items = await channelAdmin.listChannelModelHealth(channelId)
+        return items.map(channelModelHealthFromDto)
+      } catch {
+        // 逐模型健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
         return null
       }
     },

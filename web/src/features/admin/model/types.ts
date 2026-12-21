@@ -214,6 +214,30 @@ export interface AdminChannelHealth {
   recentFailures: AdminChannelRecentFailure[]
 }
 
+/**
+ * 逐模型健康度快照（`GET /admin/channel-models/health` 的域投影）。
+ * 后端按已存调用日志读时聚合，前端只在进入渠道模型页时读一次，不做轮询。
+ * `successRate24h` / `successRate7d` 为 null 表示窗口内无请求；可选字符串归一为空串。
+ */
+export interface AdminChannelModelHealth {
+  channelId: string
+  channelName: string
+  modelKey: string
+  requests24h: number
+  succeeded24h: number
+  failed24h: number
+  successRate24h: number | null
+  requests7d: number
+  succeeded7d: number
+  failed7d: number
+  successRate7d: number | null
+  p95LatencyMs24h: number
+  recentResults: boolean[]
+  lastErrorCode: string
+  lastFailedAt: string
+  lastCalledAt: string
+}
+
 /** 资源列表状态筛选（对齐 assets `AdminResourceFilter.state`；`all` 等价不过滤状态）。 */
 export type AdminStorageResourceState = 'active' | 'trashed' | 'all'
 

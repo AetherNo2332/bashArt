@@ -1,6 +1,7 @@
 import type {
   AdminBulkDisableResult,
   AdminChannelHealth,
+  AdminChannelModelHealth,
   AdminListPage,
   AdminLoginLogQuery,
   AdminPaymentOrderQuery,
@@ -155,6 +156,8 @@ export interface AdminPorts {
   deleteLogicalPriceSKU(id: string): Promise<AdminWriteResult>
   /** 渠道健康汇总（读时聚合、不轮询）；读取失败 / 未接通返回 null，不造假健康数据。 */
   listChannelHealth(): Promise<AdminChannelHealth[] | null>
+  /** 逐模型健康度读轴（读时聚合，不轮询）；channelId 为空读全部渠道。失败 / 未接通返回 null。 */
+  listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealth[] | null>
   /** 启停一个渠道模型。 */
   toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult>
   /** 按给定 id 顺序重排全部系统渠道。 */
