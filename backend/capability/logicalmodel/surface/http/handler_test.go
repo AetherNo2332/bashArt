@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,9 +14,20 @@ import (
 type fakeDirectory struct {
 	models    []api.LogicalModel
 	revisions map[string]api.Revision
+
+	model    api.LogicalModel
+	modelErr error
+	routes   []api.Route
+	skus     []api.PriceSKU
 }
 
 func (f *fakeDirectory) Model(context.Context, string) (api.LogicalModel, error) {
+	if f.modelErr != nil {
+		return api.LogicalModel{}, f.modelErr
+	}
+	if f.model.ID != "" {
+		return f.model, nil
+	}
 	return api.LogicalModel{}, api.ErrNotFound
 }
 func (f *fakeDirectory) ModelByCode(_ context.Context, code string) (api.LogicalModel, error) {
@@ -42,9 +54,9 @@ func (f *fakeDirectory) Revision(_ context.Context, id string) (api.Revision, er
 	}
 	return api.Revision{ID: "r1", CapabilitySpecJSON: "{}"}, nil
 }
-func (f *fakeDirectory) Routes(context.Context, string) ([]api.Route, error) { return nil, nil }
+func (f *fakeDirectory) Routes(context.Context, string) ([]api.Route, error) { return f.routes, nil }
 func (f *fakeDirectory) PriceSKUs(context.Context, string) ([]api.PriceSKU, error) {
-	return nil, nil
+	return f.skus, nil
 }
 
 type fakeAdmin struct {
@@ -233,5 +245,69 @@ func TestAdminListGroupChannelsEmptyIsAnArrayAndMissingGroupIsNotFound(t *testin
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/user-groups/ghost/channels", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing group status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminModelDetail(t *testing.T) {
+	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}
+	revision := api.Revision{ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`}
+	dir := &fakeDirectory{
+		model:     model,
+		revisions: map[string]api.Revision{"r1": revision},
+		routes:    []api.Route{{ID: "route-1", LogicalModelRevisionID: "r1", ChannelModelID: "ch-1", Enabled: true}},
+		skus:      []api.PriceSKU{{ID: "sku-1", LogicalModelRevisionID: "r1", Code: "basic", Enabled: true}},
+	}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/logical-models/m1/detail", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Model     api.LogicalModel `json:"model"`
+		Revision  api.Revision     `json:"revision"`
+		Routes    []api.Route      `json:"routes"`
+		PriceSKUs []api.PriceSKU   `json:"price_skus"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode body: %v (%s)", err, rec.Body.String())
+	}
+	if got.Model.ID != "m1" || got.Model.Code != "video-x" || got.Revision.ID != "r1" ||
+		got.Revision.CapabilitySpecJSON != revision.CapabilitySpecJSON {
+		t.Fatalf("model/revision = %+v / %+v", got.Model, got.Revision)
+	}
+	if len(got.Routes) != 1 || got.Routes[0].ChannelModelID != "ch-1" {
+		t.Fatalf("routes = %+v", got.Routes)
+	}
+	if len(got.PriceSKUs) != 1 || got.PriceSKUs[0].Code != "basic" {
+		t.Fatalf("price_skus = %+v", got.PriceSKUs)
+	}
+}
+
+func TestAdminModelDetailNotFound(t *testing.T) {
+	dir := &fakeDirectory{modelErr: api.ErrNotFound}
+	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/logical-models/ghost/detail", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminModelDetailEmptyCollectionsAreArrays(t *testing.T) {
+	dir := &fakeDirectory{model: api.LogicalModel{ID: "m1", Code: "video-x"}}
+	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/logical-models/m1/detail", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `"routes":[]`) ||
+		!strings.Contains(body, `"price_skus":[]`) || strings.Contains(body, `"revision"`) {
+		t.Fatalf("status=%d body=%s", rec.Code, body)
 	}
 }

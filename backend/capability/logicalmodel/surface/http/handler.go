@@ -95,6 +95,30 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		}
 		item, err := h.admin.CreateModel(r.Context(), actor, body)
 		writeResultStatus(w, http.StatusCreated, item, err)
+	case strings.HasPrefix(path, "/admin/logical-models/") && strings.HasSuffix(path, "/detail") && r.Method == http.MethodGet:
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/logical-models/"), "/detail")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
+		}
+		model, err := h.directory.Model(r.Context(), id)
+		if err != nil {
+			writeResult(w, nil, err)
+			return
+		}
+		body := map[string]any{"model": model, "routes": []api.Route{}, "price_skus": []api.PriceSKU{}}
+		if model.ActiveRevisionID != "" {
+			if revision, revErr := h.directory.Revision(r.Context(), model.ActiveRevisionID); revErr == nil {
+				body["revision"] = revision
+				if routes, routeErr := h.directory.Routes(r.Context(), revision.ID); routeErr == nil && routes != nil {
+					body["routes"] = routes
+				}
+				if skus, skuErr := h.directory.PriceSKUs(r.Context(), revision.ID); skuErr == nil && skus != nil {
+					body["price_skus"] = skus
+				}
+			}
+		}
+		writeResult(w, body, nil)
 	case strings.HasPrefix(path, "/admin/logical-models/") && strings.HasSuffix(path, "/revisions") && r.Method == http.MethodPost:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/logical-models/"), "/revisions")
 		var body struct {
