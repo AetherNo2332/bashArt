@@ -12,8 +12,10 @@ import (
 	"bashart/backend/capability/logicalmodel/attempts"
 	"bashart/backend/capability/logicalmodel/capabilityguard"
 	"bashart/backend/capability/logicalmodel/catalog"
+	"bashart/backend/capability/logicalmodel/defaultmodels"
 	"bashart/backend/capability/logicalmodel/group"
 	"bashart/backend/capability/logicalmodel/routing"
+	"bashart/backend/foundation/tx"
 )
 
 // Module is the logicalmodel aggregate. All mutable facts live in the injected
@@ -28,6 +30,7 @@ type Module struct {
 	catalog  *catalog.T
 	routing  *routing.T
 	attempts *attempts.T
+	defaults api.Defaults
 }
 
 // New is the only constructor of capability/logicalmodel.
@@ -48,13 +51,58 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	m := &Module{store: deps.Store, audit: deps.Audit, channels: deps.Channels, now: deps.Now, newID: deps.NewID,
-		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc}
+		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc, defaults: unavailableDefaults{}}
+	if deps.DefaultStore != nil && deps.ValidateModel != nil {
+		defaultsSvc, err := defaultmodels.New(defaultmodels.Deps{
+			Store:         deps.DefaultStore,
+			ValidateModel: deps.ValidateModel,
+			Audit: func(ctx context.Context, _ tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+				return m.record(ctx, actor, action, targetType, targetID, summary, metadata)
+			},
+			Now: deps.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		m.defaults = defaultsSvc
+	}
 	routingSvc, err := routing.New(routing.Deps{Source: deps.Store, Channels: deps.Channels, Policy: m.Policy, Covers: capabilityguard.Covers})
 	if err != nil {
 		return nil, err
 	}
 	m.routing = routingSvc
 	return m, nil
+}
+
+// Defaults exposes the model-default invariant. When assembly has not supplied
+// DefaultStore and ValidateModel yet, the returned surface fails closed instead
+// of panicking or inventing defaults.
+func (m *Module) Defaults() api.Defaults { return m.defaults }
+
+// unavailableDefaults is the fail-closed surface used before assembly injects
+// the model-default ports. It is replaced by defaultmodels.T in New.
+type unavailableDefaults struct{}
+
+var _ api.Defaults = unavailableDefaults{}
+
+func defaultsUnavailable() error {
+	return fmt.Errorf("%w: model defaults are not configured", api.ErrInvalid)
+}
+
+func (unavailableDefaults) Resolve(context.Context, string, string) (api.ModelDefault, bool, error) {
+	return api.ModelDefault{}, false, defaultsUnavailable()
+}
+
+func (unavailableDefaults) Get(context.Context, string, string, string) (api.ModelDefault, bool, error) {
+	return api.ModelDefault{}, false, defaultsUnavailable()
+}
+
+func (unavailableDefaults) List(context.Context, string, string) ([]api.ModelDefault, error) {
+	return nil, defaultsUnavailable()
+}
+
+func (unavailableDefaults) Set(context.Context, string, string, string, string, string, int64) (api.ModelDefault, error) {
+	return api.ModelDefault{}, defaultsUnavailable()
 }
 
 func (m *Module) stamp() time.Time { return m.now().UTC() }

@@ -803,6 +803,114 @@ func (s *S) Candidates(ctx context.Context, modelID string) ([]api.RouteCandidat
 	return out, nil
 }
 
+const defaultColumns = `scope_kind, scope_id, capability, model_id, revision, updated_by, created_at, updated_at`
+
+func scanDefault(row rowScanner) (api.ModelDefault, error) {
+	var d api.ModelDefault
+	var created, updated string
+	if err := row.Scan(&d.Scope, &d.ScopeID, &d.Capability, &d.ModelID, &d.Revision, &d.UpdatedBy, &created, &updated); err != nil {
+		return api.ModelDefault{}, err
+	}
+	d.CreatedAt, d.UpdatedAt = parseTS(created), parseTS(updated)
+	return d, nil
+}
+
+// Default returns one model_defaults row by its exact key. A miss is
+// ErrDefaultNotFound so the facade can turn it into (zero, false, nil).
+func (s *S) Default(ctx context.Context, scope, scopeID, capability string) (api.ModelDefault, error) {
+	rows, err := s.query(ctx, `SELECT `+defaultColumns+` FROM model_defaults WHERE scope_kind=? AND scope_id=? AND capability=?`, scope, scopeID, capability)
+	if err != nil {
+		return api.ModelDefault{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.ModelDefault{}, err
+		}
+		return api.ModelDefault{}, api.ErrDefaultNotFound
+	}
+	return scanDefault(rows)
+}
+
+// Defaults lists every row under one scope, ordered by capability.
+func (s *S) Defaults(ctx context.Context, scope, scopeID string) ([]api.ModelDefault, error) {
+	rows, err := s.query(ctx, `SELECT `+defaultColumns+` FROM model_defaults WHERE scope_kind=? AND scope_id=? ORDER BY capability`, scope, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.ModelDefault
+	for rows.Next() {
+		item, err := scanDefault(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// SaveDefault writes one row with a revision CAS. expectedRevision must equal
+// the stored revision (0 when the row does not exist yet); a mismatch returns
+// ErrDefaultRevisionConflict and leaves the row untouched. The then callback,
+// when non-nil, runs inside the same transaction after the value write, so an
+// audit failure rolls the write back. The persisted row is returned.
+func (s *S) SaveDefault(ctx context.Context, row api.ModelDefault, expectedRevision int64, then func(tx.Tx) error) (api.ModelDefault, error) {
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		var current int64
+		scanErr := rowOf(txn.Query(ctx, `SELECT revision FROM model_defaults WHERE scope_kind=? AND scope_id=? AND capability=?`,
+			row.Scope, row.ScopeID, row.Capability)).Scan(&current)
+		if scanErr != nil && !errors.Is(scanErr, sqldb.ErrNoRows) {
+			return scanErr
+		}
+		exists := scanErr == nil
+		if !exists && expectedRevision != 0 {
+			return api.ErrDefaultRevisionConflict
+		}
+		if exists && current != expectedRevision {
+			return api.ErrDefaultRevisionConflict
+		}
+		if exists {
+			_, execErr := txn.Exec(ctx, `UPDATE model_defaults SET model_id=?, revision=?, updated_by=?, updated_at=?
+				WHERE scope_kind=? AND scope_id=? AND capability=? AND revision=?`,
+				row.ModelID, row.Revision, row.UpdatedBy, ts(row.UpdatedAt),
+				row.Scope, row.ScopeID, row.Capability, expectedRevision)
+			if execErr != nil {
+				return execErr
+			}
+		} else {
+			_, execErr := txn.Exec(ctx, `INSERT INTO model_defaults
+				(scope_kind, scope_id, capability, model_id, revision, updated_by, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				row.Scope, row.ScopeID, row.Capability, row.ModelID, row.Revision, row.UpdatedBy,
+				ts(row.CreatedAt), ts(row.UpdatedAt))
+			if execErr != nil {
+				return execErr
+			}
+		}
+		if then != nil {
+			return then(txn)
+		}
+		return nil
+	})
+	if err != nil {
+		return api.ModelDefault{}, err
+	}
+	return row, nil
+}
+
+// DeleteDefault removes one row by its exact key. A miss is ErrDefaultNotFound.
+func (s *S) DeleteDefault(ctx context.Context, scope, scopeID, capability string) error {
+	affected, err := s.exec(ctx, `DELETE FROM model_defaults WHERE scope_kind=? AND scope_id=? AND capability=?`, scope, scopeID, capability)
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return api.ErrDefaultNotFound
+	}
+	return nil
+}
+
 // singleRow adapts a one-row query result to the Scan-only shape of the scan
 // helpers. Scan closes the underlying rows whether a row was found or not and
 // reports sqldb.ErrNoRows when the query matched nothing, matching database/sql's

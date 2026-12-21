@@ -60,6 +60,7 @@ logical_model_price_skus logicalmodel
 route_attempts logicalmodel
 user_groups logicalmodel
 user_group_channels logicalmodel
+model_defaults logicalmodel
 generation_capability_cache generation
 
 tasks task

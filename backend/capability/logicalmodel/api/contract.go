@@ -22,6 +22,22 @@ const (
 	CurrencyCNY     = "CNY"
 )
 
+// Scope kinds of a model default. Only these two levels exist; business-domain
+// scopes (project/canvas/tenant) are deliberately not part of this contract.
+const (
+	ScopeSystem = "system"
+	ScopeUser   = "user"
+)
+
+// Capability values a model default may point at. This is the single source of
+// truth shared by catalog validation and the defaultmodels invariant logic.
+const (
+	CapabilityText  = "text"
+	CapabilityImage = "image"
+	CapabilityVideo = "video"
+	CapabilityAudio = "audio"
+)
+
 // DispatchState is the route-attempt dispatch journal. A stale worker must
 // never turn submission_unknown into a second create call.
 type DispatchState string
@@ -57,6 +73,19 @@ type LogicalModel struct {
 	ArchivedAt                  time.Time `json:"archived_at,omitempty"`
 	CreatedAt                   time.Time `json:"created_at"`
 	UpdatedAt                   time.Time `json:"updated_at"`
+}
+
+// ModelDefault is one system/user default pointer to a logical model. It holds
+// only the stable logical model ID; no display string, channel key or snapshot.
+type ModelDefault struct {
+	Scope      string
+	ScopeID    string
+	Capability string
+	ModelID    string
+	Revision   int64
+	UpdatedBy  string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // Revision is an immutable published model version.
@@ -261,6 +290,16 @@ type Attempts interface {
 	Start(ctx context.Context, attempt RouteAttempt) (RouteAttempt, error)
 	Advance(ctx context.Context, id string, state DispatchState, providerRequestID, code, message string) (RouteAttempt, error)
 	Recover(ctx context.Context, taskID string, routeRun, attempts int) (RouteAttempt, bool, error)
+}
+
+// Defaults owns the system/user default model pointers. Resolve applies the
+// user -> system -> unset priority; Set is a revision-CAS write that validates
+// the model before it lands.
+type Defaults interface {
+	Resolve(ctx context.Context, capability, userID string) (ModelDefault, bool, error)
+	Get(ctx context.Context, scope, scopeID, capability string) (ModelDefault, bool, error)
+	List(ctx context.Context, scope, scopeID string) ([]ModelDefault, error)
+	Set(ctx context.Context, actor, scope, scopeID, capability, modelID string, expectedRevision int64) (ModelDefault, error)
 }
 
 // Audit is the narrow audit sink adapted by assembly to audit.Recorder.
