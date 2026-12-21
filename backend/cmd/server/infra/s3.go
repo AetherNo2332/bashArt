@@ -66,7 +66,7 @@ func NewS3Store(cfg S3Config) (*S3Store, error) {
 // Put writes one object.
 func (s *S3Store) Put(ctx context.Context, key string, data []byte) error {
 	if err := validateObjectKey(key); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrObjectStorage, err)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -83,7 +83,7 @@ func (s *S3Store) Put(ctx context.Context, key string, data []byte) error {
 // idempotent so a retried outbox job does not fail forever.
 func (s *S3Store) Delete(ctx context.Context, key string) error {
 	if err := validateObjectKey(key); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrObjectStorage, err)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -101,7 +101,7 @@ func (s *S3Store) Delete(ctx context.Context, key string) error {
 // every opened body is closed early. An empty part list is rejected.
 func (s *S3Store) Join(ctx context.Context, destKey string, partKeys []string) error {
 	if err := validateObjectKey(destKey); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrObjectStorage, err)
 	}
 	if len(partKeys) == 0 {
 		return fmt.Errorf("%w: no parts to join", ErrObjectStorage)
@@ -118,7 +118,7 @@ func (s *S3Store) Join(ctx context.Context, destKey string, partKeys []string) e
 	total := int64(0)
 	for _, pk := range partKeys {
 		if err := validateObjectKey(pk); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", ErrObjectStorage, err)
 		}
 		info, err := s.client.StatObject(ctx, s.bucket, pk, minio.StatObjectOptions{})
 		if err != nil {
@@ -154,7 +154,7 @@ func (s *S3Store) Join(ctx context.Context, destKey string, partKeys []string) e
 // Read returns the whole object.
 func (s *S3Store) Read(ctx context.Context, key string) ([]byte, error) {
 	if err := validateObjectKey(key); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrObjectStorage, err)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -180,7 +180,7 @@ func (s *S3Store) ReadHead(ctx context.Context, key string, limit int64) ([]byte
 		return nil, fmt.Errorf("%w: read limit %d must be positive", ErrObjectStorage, limit)
 	}
 	if err := validateObjectKey(key); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrObjectStorage, err)
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -245,22 +245,4 @@ func (r *joinedPartsReader) Read(p []byte) (int, error) {
 		return n, err
 	}
 	return 0, io.EOF
-}
-
-// validateObjectKey rejects empty keys, absolute-looking keys and ".." segments
-// so a request cannot reference a sibling key outside the intended namespace.
-func validateObjectKey(key string) error {
-	if strings.TrimSpace(key) == "" {
-		return fmt.Errorf("%w: empty key", ErrObjectStorage)
-	}
-	if strings.HasPrefix(key, "/") || strings.HasPrefix(key, "\\") {
-		return fmt.Errorf("%w: key %q must not start with a slash", ErrObjectStorage, key)
-	}
-	normalized := strings.ReplaceAll(key, "\\", "/")
-	for _, seg := range strings.Split(normalized, "/") {
-		if seg == ".." {
-			return fmt.Errorf("%w: key %q must not contain a .. segment", ErrObjectStorage, key)
-		}
-	}
-	return nil
 }

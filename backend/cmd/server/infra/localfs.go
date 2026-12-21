@@ -221,14 +221,12 @@ func (s *LocalStore) FreeBytes(_ context.Context, dir string) (int64, error) {
 func (s *LocalStore) Root() string { return s.root }
 
 func (s *LocalStore) resolve(key string) (string, error) {
-	if strings.TrimSpace(key) == "" {
-		return "", fmt.Errorf("%w: empty key", ErrLocalStorage)
+	// Shared traversal invariant; every store rejects the same key shapes.
+	if err := validateObjectKey(key); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrLocalStorage, err)
 	}
-	if filepath.IsAbs(key) || filepath.VolumeName(key) != "" ||
-		strings.HasPrefix(key, "/") || strings.HasPrefix(key, "\\") ||
-		strings.Contains(key, "..") {
-		return "", fmt.Errorf("%w: key %q escapes the root", ErrLocalStorage, key)
-	}
+	// Local-only resolution: join under the root and re-check with filepath.Rel
+	// as defence in depth (also catches platform-specific path oddities).
 	dest := filepath.Join(s.root, filepath.FromSlash(key))
 	rel, err := filepath.Rel(s.root, dest)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
