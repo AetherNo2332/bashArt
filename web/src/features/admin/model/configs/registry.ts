@@ -314,8 +314,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.overview.title',
     descriptionKey: 'admin.config.overview.description',
     kind: 'overview',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
     port: 'getAnalyticsOverview',
   },
   {
@@ -364,7 +362,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
   },
   {
     id: 'login-logs',
-    group: 'A',
+    group: 'H',
     route: '/admin/login-logs',
     titleKey: 'admin.config.login-logs.title',
     descriptionKey: 'admin.config.login-logs.description',
@@ -374,7 +372,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
   },
   {
     id: 'email-logs',
-    group: 'A',
+    group: 'H',
     route: '/admin/email-logs',
     titleKey: 'admin.config.email-logs.title',
     descriptionKey: 'admin.config.email-logs.description',
@@ -893,7 +891,7 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
   },
   {
     id: 'system-performance',
-    group: 'F',
+    group: 'H',
     route: '/admin/settings/system-performance',
     titleKey: 'admin.config.system-performance.title',
     descriptionKey: 'admin.config.system-performance.description',

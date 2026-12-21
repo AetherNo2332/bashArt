@@ -109,6 +109,7 @@ describe('admin 配置对象注册表', () => {
       'credit-operations',
       'redemption-codes',
       'referral',
+      'overview',
       'appearance',
       'drawing-engine',
       'runtime-policy',
@@ -133,7 +134,6 @@ describe('admin 配置对象注册表', () => {
     }
 
     const missing: Array<[string, GapId, string]> = [
-      ['overview', 'B-06', 'admin.gap.B-06'],
       ['feedbacks', 'B-06', 'admin.gap.B-06'],
       ['plugins', 'B-05', 'admin.gap.B-05'],
       ['pose-library', 'B-06', 'admin.gap.B-06'],

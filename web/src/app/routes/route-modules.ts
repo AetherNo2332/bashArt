@@ -214,7 +214,7 @@ export const ReferralPage = componentFrom<'affiliate', Record<string, never>>('a
 })
 
 // admin（需要 policysettings / assets / affiliate / payment / billing / identity / audit / logicalmodel / mail / channeladmin / announcements 能力适配器提供真实端口）
-type AdminPageProps = { headerAccount?: ReactNode; onNavigate?: (to: string) => void }
+type AdminPageProps = { headerAccount?: ReactNode }
 
 export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (module) => {
   const [

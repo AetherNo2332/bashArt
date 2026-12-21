@@ -1196,18 +1196,19 @@ export function createAdminCapabilityPorts(
     },
 
     async listChannels(): Promise<AdminListPage<AdminRow>> {
-      const items = await channelAdmin.listChannels()
+      // 空渠道时后端 JSON 可能是 null；对目录来说"没有渠道"就是空列表，不是不可用。
+      const items = (await channelAdmin.listChannels()) ?? []
       return { rows: items.map(channelToRow), total: items.length, page: 1 }
     },
 
     async listModels(): Promise<AdminListPage<AdminRow>> {
-      const items = await channelAdmin.listChannelModels()
+      const items = (await channelAdmin.listChannelModels()) ?? []
       return { rows: items.map(channelModelToRow), total: items.length, page: 1 }
     },
 
     async listChannelHealth(): Promise<AdminChannelHealth[] | null> {
       try {
-        const items = await channelAdmin.listChannelHealth()
+        const items = (await channelAdmin.listChannelHealth()) ?? []
         return items.map(channelHealthFromDto)
       } catch {
         // 健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。

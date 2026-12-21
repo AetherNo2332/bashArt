@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react'
-import { Gift, LogOut, Settings, ShieldCheck, Wallet } from 'lucide-react'
+import { ChevronDown, Gift, LogOut, Settings, ShieldCheck, Wallet } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useT } from '@/i18n/react'
 import { Avatar, AvatarFallback } from '@/shared/ui/avatar'
@@ -13,7 +13,7 @@ import { useIdentitySession, useRefreshIdentitySession } from '../providers/iden
  * (`IdentitySessionProvider`). Guests see Sign in / Create account links;
  * there is no fabricated user, wallet balance or notification data.
  */
-export function TopNavAccount() {
+export function TopNavAccount({ variant = 'compact' }: { variant?: 'compact' | 'sidebar' } = {}) {
   const t = useT()
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -22,6 +22,9 @@ export function TopNavAccount() {
   const refreshIdentitySession = useRefreshIdentitySession()
 
   if (isLoading) {
+    if (variant === 'sidebar') {
+      return <div className="mx-2 my-1 h-11 animate-pulse rounded-lg bg-surface" aria-hidden="true" />
+    }
     return <span className="studio-navigation-account-loading" aria-hidden="true" />
   }
 
@@ -67,23 +70,48 @@ export function TopNavAccount() {
       .catch(() => undefined)
   }
 
+  const trigger =
+    variant === 'sidebar' ? (
+      <button
+        type="button"
+        className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:bg-surface"
+        aria-label={t('app.account.label')}
+        title={displayName}
+      >
+        <Avatar className="size-8 shrink-0 border border-line bg-raised">
+          <AvatarFallback className="bg-transparent text-caption font-semibold text-fg">
+            {initial}
+          </AvatarFallback>
+        </Avatar>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-ui font-medium text-fg">{displayName}</span>
+          {email ? (
+            <span className="block truncate text-caption text-muted">{email}</span>
+          ) : null}
+        </span>
+        <ChevronDown aria-hidden className="size-3.5 shrink-0 text-faint" />
+      </button>
+    ) : (
+      <button
+        type="button"
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-line bg-raised text-caption font-semibold text-fg shadow-xs transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:border-line-strong hover:bg-surface-hover"
+        aria-label={t('app.account.label')}
+        title={displayName}
+      >
+        <Avatar className="border-0 bg-transparent" aria-hidden="true">
+          <AvatarFallback className="bg-transparent font-semibold text-current">
+            {initial}
+          </AvatarFallback>
+        </Avatar>
+      </button>
+    )
+
   return (
     <Dropdown
-      align="end"
-      trigger={
-        <button
-          type="button"
-          className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-line bg-raised text-caption font-semibold text-fg shadow-xs transition-colors duration-[var(--motion-dur-fast)] ease-out-soft hover:border-line-strong hover:bg-surface-hover"
-          aria-label={t('app.account.label')}
-          title={displayName}
-        >
-          <Avatar className="border-0 bg-transparent" aria-hidden="true">
-            <AvatarFallback className="bg-transparent font-semibold text-current">
-              {initial}
-            </AvatarFallback>
-          </Avatar>
-        </button>
-      }
+      align={variant === 'sidebar' ? 'start' : 'end'}
+      side={variant === 'sidebar' ? 'top' : 'bottom'}
+      className={variant === 'sidebar' ? 'min-w-56' : undefined}
+      trigger={trigger}
     >
       <DropdownLabel>
         <span className="block truncate normal-case tracking-normal text-fg">{displayName}</span>
