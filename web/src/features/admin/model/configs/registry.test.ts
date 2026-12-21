@@ -159,14 +159,13 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('真缺后端的 9 个 disabled:true 动作保持不变', () => {
+  test('真缺后端的 8 个 disabled:true 动作保持不变', () => {
     const disabled = ADMIN_CONFIGS.flatMap((config) =>
       (config.actions ?? [])
         .filter((action) => action.disabled === true)
         .map((action) => `${config.id}:${action.key}`),
     )
     expect(disabled).toEqual([
-      'channels:export',
       'skill-edit:save',
       'skill-edit:delete',
       'ecommerce-agent:save',

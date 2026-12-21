@@ -205,6 +205,13 @@ const messages = {
   'admin.upstreamImport.submitting': 'Importing…',
   'admin.upstreamImport.empty': 'No models selected.',
 
+  // ── Channel config import / export ────────────────────────────────────────
+  'admin.channel.exportConfig.done': 'Channel config download has started.',
+  'admin.channel.exportConfig.unavailable': 'Channel config export is unavailable. Check backend integration.',
+  'admin.channel.importConfig.done': 'Channel config imported: {created} created, {updated} updated, {models} models, {tiers} price tiers.',
+  'admin.channel.importConfig.partial': 'Channel config partially imported: {created} created, {updated} updated, {errors} failed.',
+  'admin.channel.importConfig.failed': 'Channel config import failed. Check the file format and retry.',
+
   // ── Users: directory management ──────────────────────────────────────────
   'admin.users.searchPlaceholder': 'Search by name, email or username',
   'admin.users.filter.role': 'Filter by role',
