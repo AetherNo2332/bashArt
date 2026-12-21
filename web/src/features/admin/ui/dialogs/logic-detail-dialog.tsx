@@ -125,14 +125,13 @@ function LogicDetailDialogBody(props: {
   }
 
   const detail = state.detail
-  const title = t(isRoutes ? 'admin.logicalModel.dialog.routes' : 'admin.logicalModel.dialog.skus')
 
   return (
     <Dialog.Root open onOpenChange={(next) => (next ? undefined : props.onCancel())}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay" />
         <Dialog.Content className="fixed left-1/2 top-1/2 z-modal w-[min(var(--modal-width-compact),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 bc-dialog rounded-2xl border border-line bg-raised">
-          <Dialog.Title className="px-4 pt-3 text-heading font-semibold text-fg">{title}</Dialog.Title>
+          <Dialog.Title className="px-4 pt-3 text-heading font-semibold text-fg">{t(isRoutes ? 'admin.logicalModel.dialog.routes' : 'admin.logicalModel.dialog.skus')}</Dialog.Title>
           <Dialog.Description className="px-4 pb-2 pt-1 text-caption text-muted">
             {state.code}
           </Dialog.Description>

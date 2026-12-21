@@ -3,13 +3,11 @@ import type {
   AdminPorts,
   AdminRow,
   AdminUserGroupDraft,
-} from '@/features/admin'
-import type {
   LogicalModelDraft,
   LogicalPriceSKUDraft,
   LogicalRevisionDraft,
   LogicalRouteDraft,
-} from '@/features/admin/model/types'
+} from '@/features/admin'
 import type {
   AdminModelDTO,
   GroupDirectoryAdminPort,
