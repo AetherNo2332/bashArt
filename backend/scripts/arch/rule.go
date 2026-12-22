@@ -98,6 +98,34 @@ var preSubpackageRuleIDs = map[string]bool{
 	"G7": true, "G8": true,
 }
 
+// ruleStatus renders the status of one rule in the sweep table.
+//
+// G7 (the isolated build) does NOT run inside a normal sweep: it spawns a
+// build and a race test per package, which a static sweep must never do. The
+// rule therefore reports SKIPPED unless --isolated asked for it, so nobody
+// reads a "0" as "the isolated build passed".
+func ruleStatus(id string, count int, isolated bool) string {
+	if id == ruleIsolatedBuild && !isolated {
+		return "SKIPPED (--isolated runs it)"
+	}
+	if count > 0 {
+		return itoa(count) + " FINDING(S)"
+	}
+	return "0"
+}
+
+// listRulesLines renders the registered rules. The list is derived from the
+// registry (rules()), never from a second hand-written id list, so it cannot
+// drift away from the rules that actually run.
+func listRulesLines() []string {
+	registered := rules()
+	out := make([]string, 0, len(registered))
+	for _, r := range registered {
+		out = append(out, r.ID+"\t"+r.Desc)
+	}
+	return out
+}
+
 // filterScope keeps findings under a path prefix and returns them.
 func filterScope(fs []Finding, scope string) []Finding {
 	if scope == "" {

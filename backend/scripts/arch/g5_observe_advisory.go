@@ -20,10 +20,27 @@ import (
 // Two hard limits apply to this channel:
 //   - it never produces a Finding and never changes the exit code;
 //   - it never judges by a number of lines, files, symbols, exports,
-//     interfaces or methods. The criterion is always a property (an axis
-//     boundary, a named state field, a reference-connected component, an
-//     undeclared edge) and every note carries the migration signal needed to
-//     plan the next batch.
+//     interfaces or methods. The criterion is always a property (a shared
+//     vocabulary domain, a named state field, an undeclared edge) and every
+//     note carries the migration signal needed to plan the next batch.
+//
+// ONE criterion for the four axis rules (词表口径, unified 2026-12-22): a
+// capability vocabulary is the SHARED VOCABULARY DOMAIN a file declares. The
+// parallel items of one word list (Domain / Kind / Control / OptionsSource /
+// RefKind) are ONE vocabulary, never several, and the reference graph inside
+// the file says nothing about the axis: a word list and the record shapes it
+// describes are two different vocabularies, so a file that owns both carries
+// two axes.
+//
+// The four axis rules share that ONE criterion and partition the production
+// files of a capability/modules package by ROLE, so no file is reported
+// twice for the same property:
+//
+//	G5-OBS-SUB-FACADE    the invariant subpackage facade <sub>.go
+//	G5-OBS-SECOND-FACADE the other production files of an invariant subpackage
+//	G5-OBS-MODULE-PURITY the domain-root module.go
+//	G5-OBS-MULTI-AXIS    every remaining production file (api/, store/,
+//	                     surface/ and the extra files of a domain root)
 //
 // Placement is NOT a criterion (ruling of 2026-12-22): whether a rule sits in
 // internal/ or in the subpackage root says nothing about its axis. "One axis,
@@ -32,6 +49,7 @@ import (
 //
 // Every note is prefixed with its observation ID so a reviewer can grep one
 // class of migration signal at a time.
+
 const (
 	obsSubFacade    = "G5-OBS-SUB-FACADE"
 	obsModulePurity = "G5-OBS-MODULE-PURITY"
@@ -185,24 +203,26 @@ func observeMultiAxisFiles(p *Project) []observeNote {
 		if class != ClassCapability && class != ClassModules {
 			continue
 		}
+		idx := buildPackageVocabulary(pkg)
 		for _, sf := range pkg.Files { // production files only
+			if isGeneratedSource(sf) {
+				continue
+			}
 			if isDomainRootFacadeOrModule(sf) {
 				continue
 			}
-			components := exportedTypeComponents(sf)
-			components = dropScaffoldingComponents(components, scaffoldingTypes(sf))
-			if len(components) < 2 {
-				continue
+			if axisScopedPackage(pkg.Rel) {
+				continue // owned by G5-OBS-SUB-FACADE / G5-OBS-SECOND-FACADE
 			}
-			groups := make([]string, 0, len(components))
-			for _, c := range components {
-				groups = append(groups, "["+strings.Join(c, "+")+"]")
+			rep := attributeFileAxes(idx, sf)
+			if len(rep.carried) < 2 {
+				continue
 			}
 			out = append(out, observeNote{
 				rule: obsMultiAxis,
 				path: sf.Rel,
-				text: fmt.Sprintf("candidate (候选): the exported types of this file split into %d mutually non-referencing components %s (criterion: reference connectivity inside one file — this is an AXIS criterion, not a placement one; the constructor's own dependency statement and handle are the scaffolding of one axis and are not counted) — either split the file along the axes or state that the types share one invariant",
-					len(components), strings.Join(groups, " ")),
+				text: fmt.Sprintf("candidate (候选): this file carries %d capability axes (%s) — one file, one axis: either pull the declarations of the second axis into the file that owns that axis, or split the file along the axis boundary (criterion: axis ownership by shared vocabulary domain — the parallel items of one word list are ONE axis and the reference graph inside the file says nothing about the axis)",
+					len(rep.carried), describeAxes(rep, idx)),
 			})
 		}
 	}
@@ -274,10 +294,13 @@ func observeFileAxisOwnership(p *Project) []observeNote {
 	return out
 }
 
-// axisScopedPackage reports whether a package is inside the domain tree where
-// the axis criterion applies: every package under a domain root except the
-// adapter layers (api/, store/, surface/) and the domain root itself (whose
-// module.go is judged by G5-OBS-MODULE-PURITY).
+// axisScopedPackage reports whether a package belongs to an invariant
+// subpackage, the scope the subpackage rules own: every package under a
+// domain root except the adapter layers (api/, store/, surface/) and the
+// domain root itself (whose module.go is judged by G5-OBS-MODULE-PURITY).
+// The facade of such a subpackage is judged by G5-OBS-SUB-FACADE, its other
+// production files by G5-OBS-SECOND-FACADE; G5-OBS-MULTI-AXIS reports the
+// files outside that scope, so one file is never reported twice.
 func axisScopedPackage(rel string) bool {
 	domain := DomainRoot(rel)
 	if domain == "" || rel == domain {
@@ -485,37 +508,6 @@ func facadeHandleFields(sf *SourceFile) []string {
 	return out
 }
 
-// scaffoldingTypes returns the types that play the dependency-statement and
-// the handle role of the file's own constructor (New(deps Deps) (*T, error)).
-// Those two types are the scaffolding of ONE axis, not a second axis, so the
-// multi-axis candidate check does not count them.
-func scaffoldingTypes(sf *SourceFile) map[string]bool {
-	out := map[string]bool{}
-	for _, d := range sf.AST.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok || fd.Recv != nil || fd.Name.Name != "New" || fd.Type.Params == nil {
-			continue
-		}
-		for _, field := range fd.Type.Params.List {
-			if len(field.Names) == 0 {
-				continue
-			}
-			if name := baseTypeName(field.Type); name != "" {
-				out[name] = true
-			}
-		}
-		if fd.Type.Results == nil {
-			continue
-		}
-		for _, field := range fd.Type.Results.List {
-			if name := baseTypeName(field.Type); name != "" {
-				out[name] = true
-			}
-		}
-	}
-	return out
-}
-
 // baseTypeName returns the declared type name of an expression, unwrapping a
 // pointer.
 func baseTypeName(expr ast.Expr) string {
@@ -526,93 +518,6 @@ func baseTypeName(expr ast.Expr) string {
 		return baseTypeName(t.X)
 	}
 	return ""
-}
-
-// dropScaffoldingComponents removes the components that hold only the
-// scaffolding types of the file's own constructor.
-func dropScaffoldingComponents(components [][]string, scaffolding map[string]bool) [][]string {
-	out := make([][]string, 0, len(components))
-	for _, c := range components {
-		axis := false
-		for _, name := range c {
-			if !scaffolding[name] {
-				axis = true
-				break
-			}
-		}
-		if axis {
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
-// exportedTypeComponents groups the exported types of one file into
-// reference-connected components: two types share a component when one of
-// them references the other. Types that reference nothing form their own
-// component.
-func exportedTypeComponents(sf *SourceFile) [][]string {
-	names := []string{}
-	byName := map[string]ast.Node{}
-	for _, d := range sf.AST.Decls {
-		gd, ok := d.(*ast.GenDecl)
-		if !ok || gd.Tok != token.TYPE {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			ts, ok := spec.(*ast.TypeSpec)
-			if !ok || !isExported(ts.Name.Name) {
-				continue
-			}
-			names = append(names, ts.Name.Name)
-			byName[ts.Name.Name] = ts
-		}
-	}
-	if len(names) < 2 {
-		return nil
-	}
-	parent := map[string]string{}
-	var find func(string) string
-	find = func(x string) string {
-		if parent[x] != x {
-			parent[x] = find(parent[x])
-		}
-		return parent[x]
-	}
-	union := func(a, b string) {
-		ra, rb := find(a), find(b)
-		if ra != rb {
-			parent[ra] = rb
-		}
-	}
-	for _, n := range names {
-		parent[n] = n
-	}
-	for _, n := range names {
-		ast.Inspect(byName[n], func(node ast.Node) bool {
-			id, ok := node.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			if _, isType := byName[id.Name]; !isType || id.Name == n {
-				return true
-			}
-			union(n, id.Name)
-			return true
-		})
-	}
-	groups := map[string][]string{}
-	for _, n := range names {
-		root := find(n)
-		groups[root] = append(groups[root], n)
-	}
-	out := make([][]string, 0, len(groups))
-	for _, g := range groups {
-		sort.Strings(g)
-		out = append(out, g)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
-	return out
 }
 
 // ---------------------------------------------------------------------------

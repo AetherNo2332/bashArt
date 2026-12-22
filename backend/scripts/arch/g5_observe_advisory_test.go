@@ -94,6 +94,22 @@ func Defaults(f Field, cap Capability) map[string]string { return nil }
 func ReconcileSettings(f Field) []Note { return nil }
 `,
 
+		// The contract surface of the domain: a word list plus the record
+		// shapes it describes — two vocabularies in one file. The file sits
+		// outside the invariant subpackages, so G5-OBS-MULTI-AXIS owns it.
+		"capability/audit/api/contract.go": `package api
+
+		type Surface string
+
+		const (
+			SurfaceUser Surface = "user"
+		)
+
+		type Entry struct {
+			Surface Surface
+		}
+		`,
+
 		// The settings vocabulary: a sibling file of the same package.
 		"capability/audit/journal/settings.go": `package journal
 
@@ -525,13 +541,14 @@ func (m *M) Record(kind string) error {
 
 // axisRuleIDs are the observe rules the 2026-12-22 rewrite put on the
 // axis-ownership criterion.
-var axisRuleIDs = []string{obsSubFacade, obsModulePurity, obsSecondFacade}
+var axisRuleIDs = []string{obsSubFacade, obsModulePurity, obsSecondFacade, obsMultiAxis}
 
 // axisRuleFixtures binds every axis rule to its fixture.
 var axisRuleFixtures = map[string]func(*testing.T){
 	obsSubFacade:    TestSubpackageObserve_SubFacadeReportsTwoAxes,
 	obsModulePurity: TestSubpackageObserve_ModuleCarryingTwoAxes,
 	obsSecondFacade: TestSubpackageObserve_ReportsTheMultiAxisFile,
+	obsMultiAxis:    TestSubpackageObserve_FileCarryingTwoVocabularies,
 }
 
 // TestObserveRules_EveryAxisRuleHasFixture is the meta guard of the observe
@@ -564,7 +581,7 @@ func TestSubpackageObserve_ReportsEveryMigrationSignal(t *testing.T) {
 	notes := subpackageObserveNotes(fixture(t, observeFixture()), "")
 	joined := strings.Join(notes, "\n")
 	for _, want := range []string{
-		"G5-OBS-MULTI-AXIS: capability/audit/journal/rules.go",
+		"G5-OBS-MULTI-AXIS: capability/audit/api/contract.go",
 		"G5-OBS-DOMAIN-FILES: capability/audit/extra.go",
 		"G5-OBS-SECOND-FACADE: capability/audit/journal/rules.go",
 		"G5-OBS-DAG-SOURCE: capability/audit/internal/archguard/archguard_test.go",
@@ -591,8 +608,10 @@ func TestSubpackageObserve_EveryNoteCarriesItsMigrationSignal(t *testing.T) {
 	if !strings.Contains(joined, "second same-domain adjacency table") {
 		t.Errorf("the DAG note must report the second adjacency table, got:\n%s", joined)
 	}
-	// The multi-axis note states its criterion and stays a candidate.
-	if !strings.Contains(joined, "reference connectivity") {
+	// The multi-axis note states the shared-vocabulary criterion: the
+	// parallel items of one word list are ONE axis and the reference
+	// graph inside the file says nothing about the axis.
+	if !strings.Contains(joined, "shared vocabulary domain") {
 		t.Errorf("the multi-axis note must state its criterion, got:\n%s", joined)
 	}
 }
