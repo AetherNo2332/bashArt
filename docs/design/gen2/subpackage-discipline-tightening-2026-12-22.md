@@ -4,7 +4,7 @@
 >
 > **标记约定**：`【旧·病灶】` / `【新·目标】` / `【已裁决】` / `【待裁定】`（同 `AGENTS.md §10`「决策台账与时态标记」）。倾向意见不得当裁决引用。
 >
-> **规则清单口径**：本文**不复制任何规则 id 清单**。后端规则注册表是 `backend/scripts/arch/rule.go:59` 的 `rules()`，前端是 `web/scripts/guard.mjs:149` 的 `HARD_RULES` 与 `web/scripts/guard.mjs:189` 的 `ADVISORY_RULES`；两者都是**唯一真源**。本文只按性质描述每条纪律，并在「守卫落点」列给出**注册表行号指针**。
+> **规则清单口径**：本文**不复制任何规则 id 清单**。后端规则注册表是 `backend/scripts/arch/rule.go:59` 的 `rules()`，前端是 `web/scripts/guard.mjs:151` 的 `HARD_RULES` 与 `web/scripts/guard.mjs:191` 的 `ADVISORY_RULES`；两者都是**唯一真源**。本文只按性质描述每条纪律，并在「守卫落点」列给出**注册表行号指针**。
 >
 > **数字口径**：本文出现的所有数字都是**当前命中面的统计**，用于说明迁移规模，**不构成任何判据或阈值**（判据总则见根 `AGENTS.md §2.1`）。
 >
@@ -85,7 +85,7 @@
 | **裸 SQL 只能住在 `store/`**——不变量层只经 `Deps` 收值，不携带语句 | 除 `store/` / `surface/` / `migrations/` / 生成器目录外的生产文件 | `rule.go:77`；实现 `g5_subpackage_props.go:159`、作用域 `g5_subpackage_props.go:181` | 0 |
 | **生成物必须声明它的生成器**——命名像生成物却没有 `// Code generated … DO NOT EDIT.` 标记，即「手写的第二份生成真源」 | 文件名为 `generated.go` / `*_gen.go` / `zz_generated*` 的文件 | `rule.go:78`；实现 `g5_subpackage_props.go:218`、标记正则 `g5_subpackage_props.go:204` | 0 |
 
-**当前后端整体守卫状态**（2026-12-22 实跑 `go run ./scripts/arch`）：`OK (0 findings, no baseline, no exemptions)`；上述四条新硬判规则各自报 0。**observe 通道另有命中面**（只报不拦、永不改退出码），量级见 `go run ./scripts/arch` 输出的 `G5-OBS-*` 行——判据与六类命中面见 §3.3。
+**当前后端整体守卫状态**（2026-12-22 实跑 `go run ./scripts/arch`）：`OK (0 findings, no baseline, no exemptions)`；上述四条新硬判规则各自报 0。**observe 通道另有命中面**（只报不拦、永不改退出码），量级见 `go run ./scripts/arch` 输出的 `G5-OBS-*` 行——判据与六类命中面见 §3.3 与 §3.3.1。**扫描表里 G7 印 `SKIPPED (--isolated runs it)` 而不是 `0`**（未传 `--isolated` 时）：G7 要逐包起 `go build` + `go test -race`，静态扫描跑不了，**没跑 ≠ 跑过且通过**——传 `--isolated` 才印真实计数。**规则清单从注册表派生**：`go run ./scripts/arch --list-rules` 打印注册表里的规则行后退出（`backend/scripts/arch/rule.go:120` 的 `listRulesLines`），**没有第二份手写 id 清单**。
 
 > **重要口径修正**：`ioRoster()`（`backend/scripts/arch/g5_subpackage_discipline.go:36`）在 `2eb48fb25` 之前是**零调用点**（名册只是注释里的清单，`detailIOPort` 文案早已写好但未接线）；`2eb48fb25` 已把它接进 `g5_subpackage_props.go:74`。**本文按当前状态记述**：名册已是硬接线，不是「登记即生效」的待办。
 
@@ -93,12 +93,25 @@
 
 | 判据（性质） | 作用对象 | 现状缺口 | 守卫落点 |
 | --- | --- | --- | --- |
-| **子包门面轴归属**——不变量子包的 `<sub>.go` 只承载**一条**能力轴，且门面自己不持有具名状态字段（门面是面，不是状态持有者） | 不变量子包根文件 | **当前纯度硬判只对域根 `facade.go` 生效**：`backend/scripts/arch/g5_subpackage_discipline.go:63` 的条件是 `sf.Name == "facade.go"`；`g5_subpackage_discipline.go:176` 的 `g5FacadePurity` 因此看不到 101 个不变量子包 `<sub>.go` 里的分支与状态字段 | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:36`（`G5-OBS-SUB-FACADE`），判定 `g5_observe_advisory.go:107` |
-| **域根 `module.go` 轴归属**——域根 `module.go` 只承载**一条**能力轴（域根只做装配与转发） | 域根 `module.go` | `module.go` 属域根第三类条目，不在 `facade.go` 纯度判定范围内 | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:37`（`G5-OBS-MODULE-PURITY`），判定 `g5_observe_advisory.go:149` |
-| **一文件多能力轴候选**（判据是**引用连通性**：同一文件的导出符号是否连到互不相关的能力轴） | 子包根与 `model/` 文件 | 硬判尚未建立（**已不是「无任何守卫」**） | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:38`（`G5-OBS-MULTI-AXIS`），判定 `g5_observe_advisory.go:181` |
-| **域根多余根级文件**——域根只允许 `api/` + `facade.go` + `module.go` | 域根 `*.go` | 命中面（统计）：`backend/capability/agentgateway/` 根级 `approval.go` / `config.go` / `gateway.go` / `ownercheck.go` / `tokens.go`（且该域**无** `api/`、**无** `facade.go`、**无** `module.go`）；`backend/capability/identity/` 根级 `admin.go` / `controlgrant.go`；`backend/capability/policysettings/` 根级 `storageconfig.go`；`backend/modules/drama/` 根级 `cuts.go` / `jobs.go` / `packages.go` | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:39`（`G5-OBS-DOMAIN-FILES`），判定 `g5_observe_advisory.go:214` |
-| **一文件多轴（子包根第二门面文件）**——子包根里非 `<sub>.go` 的生产文件**只承载一条轴**；**判据是轴归属，不是「有没有声明」**（子包根有第二个文件本身不违规，多轴才被记为候选） | 不变量子包根生产文件 | 硬判尚未建立；当前 `g5SubFacade`（`backend/scripts/arch/g5_subpackage_discipline.go:205`）只对**非**门面文件拦「导出函数」，且**仅 capability 生效** | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:40`（`G5-OBS-SECOND-FACADE`），判定 `g5_observe_advisory.go:248` |
-| **同域 DAG 边未登记** | 同域兄弟 import 边 | 登记真源是 `backend/scripts/arch/dag.txt`，当前**只有 2 条边**（`identity scopeauthz principal`、`billing order pricing`）；实测同域兄弟边远多于此：`modules/canvas` 15 条子包↔子包边（另有 8 条域根→子包边），`modules/drama` 7 条、`modules/workbench` 4 条 | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:41`（`G5-OBS-DAG-SOURCE`），判定 `g5_observe_advisory.go:305`（同域边未登记）与 `:351`（第二份邻接表）；登记口径见 §6 待裁定 T2 |
+| **子包门面轴归属**——不变量子包的 `<sub>.go` 只承载**一条**能力轴，且门面自己不持有具名状态字段（门面是面，不是状态持有者） | 不变量子包根文件 | **当前纯度硬判只对域根 `facade.go` 生效**：`backend/scripts/arch/g5_subpackage_discipline.go:63` 的条件是 `sf.Name == "facade.go"`；`g5_subpackage_discipline.go:176` 的 `g5FacadePurity` 因此看不到不变量子包 `<sub>.go` 里的分支与状态字段 | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:54`（`G5-OBS-SUB-FACADE`），判定 `g5_observe_advisory.go:125`；**判据是轴归属，不是放置位置**（门面在 `internal/` 还是子包根一律不作判据）；**命中面 78 条**（2026-12-22 实跑 `go run ./scripts/arch`） |
+| **域根 `module.go` 轴归属**——域根 `module.go` 只承载**一条**能力轴（域根只做装配与转发） | 域根 `module.go` | `module.go` 属域根第三类条目，不在 `facade.go` 纯度判定范围内 | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:55`（`G5-OBS-MODULE-PURITY`），判定 `g5_observe_advisory.go:167`；**命中面 0 条——这是「判据窄 + 作用域窄」的正常结果，不是坏掉的规则**：作用域只有域根 `module.go`，而域根只声明 Deps / handle（记录），永不含词表 |
+| **一文件多能力轴候选**——**词表口径**：一个文件里若只是**同一 union 的并列词项**（`Domain` / `Kind` / `Control` / `OptionsSource` / `RefKind` 这类共享词汇域）**不算多轴混装**；只有当一个文件承载**多于一条互不相同的业务能力轴**（各有独立失败语义 / 独立生命周期 / 独立具名状态字段）才报。**文件内部的引用连通性不是判据**——词表与它描述的记录形状是**两个**词表、不是两个轴 | 域内生产文件（按**角色**分区，见 §3.3.1） | 硬判尚未建立（**已不是「无任何守卫」**） | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:56`（`G5-OBS-MULTI-AXIS`），判定 `g5_observe_advisory.go:199`；判据与模型见 `g5_observe_advisory.go:27-33`（词表口径）与 `:524-547`（值域声明轴 / 记录轴两个词表模型）；**命中面 3 条**（2026-12-22 实跑）：`backend/capability/logicalmodel/api/contract.go`、`backend/modules/canvas/api/contract.go`、`backend/modules/canvas/api/errors.go`——各持有一份词表 + 记录形状 |
+| **域根多余根级文件**——域根只允许 `api/` + `facade.go` + `module.go` | 域根 `*.go` | 命中面（统计）：`backend/capability/agentgateway/` 根级 `approval.go` / `config.go` / `gateway.go` / `ownercheck.go` / `tokens.go`（且该域**无** `api/`、**无** `facade.go`、**无** `module.go`）；`backend/capability/identity/` 根级 `admin.go` / `controlgrant.go`；`backend/capability/policysettings/` 根级 `storageconfig.go`；`backend/modules/drama/` 根级 `cuts.go` / `jobs.go` / `packages.go` | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:57`（`G5-OBS-DOMAIN-FILES`），判定 `g5_observe_advisory.go:234`；**命中面 11 条**（2026-12-22 实跑，与本行登记的文件清单一致） |
+| **一文件多轴（子包根第二门面文件）**——子包根里非 `<sub>.go` 的生产文件**只承载一条轴**；**判据是轴归属，不是「有没有声明」**（子包根有第二个文件本身不违规，多轴才被记为候选） | 不变量子包根生产文件 | 硬判尚未建立；当前 `g5SubFacade`（`backend/scripts/arch/g5_subpackage_discipline.go:205`）只对**非**门面文件拦「导出函数」，且**仅 capability 生效** | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:58`（`G5-OBS-SECOND-FACADE`），判定 `g5_observe_advisory.go:268`；**命中面 0 条——这是「判据窄 + 作用域窄」的正常结果，不是坏掉的规则**：作用域**排除了门面文件**，而当前唯一混两词表的生产文件恰好是门面（该文件改由 `SUB-FACADE` 报） |
+| **同域 DAG 边未登记** | 同域兄弟 import 边 | 登记真源是 `backend/scripts/arch/dag.txt`，当前**只有 2 条边**（`identity scopeauthz principal`、`billing order pricing`）；实测同域兄弟边远多于此：`modules/canvas` 15 条子包↔子包边（另有 8 条域根→子包边），`modules/drama` 7 条、`modules/workbench` 4 条 | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:59`（`G5-OBS-DAG-SOURCE`），判定 `g5_observe_advisory.go:328`（同域边未登记）与 `:374`（第二份邻接表 `observeSecondAdjacencyTables`）；**命中面 17 条**（2026-12-22 实跑）；登记口径见 §6 待裁定 T2 |
+
+### 3.3.1 【已裁决】四条轴规则按「角色」分区：同一文件只由一条轴规则报告
+
+2026-12-22 起，四条轴规则（`SUB-FACADE` / `SECOND-FACADE` / `MODULE-PURITY` / `MULTI-AXIS`）**共用一条判据**（词表口径，`backend/scripts/arch/g5_observe_advisory.go:27-33`），并把一个 `capability/` / `modules/` 包的生产文件按**角色**分区（`g5_observe_advisory.go:35-43`）：
+
+| 角色 | 由哪条轴规则报告 |
+| --- | --- |
+| 不变量子包门面 `<sub>.go` | `G5-OBS-SUB-FACADE` |
+| 不变量子包内其余生产文件 | `G5-OBS-SECOND-FACADE` |
+| 域根 `module.go` | `G5-OBS-MODULE-PURITY` |
+| 其余生产文件（`api/` / `store/` / `surface/` 与域根的额外文件） | `G5-OBS-MULTI-AXIS` |
+
+**同一文件只由一条轴规则报告，不再被两条规则重复报**——旧口径下「一个文件可能同时命中多条 observe」的表述**已作废**。**放置位置不是判据**：文件在 `internal/` 还是子包根，与它属于哪条轴无关（`g5_observe_advisory.go:45-48`）。
 
 ### 3.4 【已裁决】声明单点与第二份清单（后端侧）
 
@@ -112,17 +125,18 @@
 
 ### 4.1 【已裁决】规则注册表是唯一真源 + 元测试纪律
 
-- 前端注册表：`web/scripts/guard.mjs:149` 的 `HARD_RULES`（硬判）与 `web/scripts/guard.mjs:189` 的 `ADVISORY_RULES`（只观测）。**本文不复制其内容**。
-- 【已裁决】规则清单**从注册表派生**：`web/scripts/guard.mjs:201` 的 `--list-rules` 输出 JSON；`web/scripts/guard.test.ts:27-35` 的 `runGuardList()` 读它，`web/scripts/guard.test.ts:1160` 的元测试要求**每条硬判规则都有夹具或用例覆盖**，并反向检查夹具报出的规则 id 必须已登记。
+- 前端注册表：`web/scripts/guard.mjs:151` 的 `HARD_RULES`（硬判）与 `web/scripts/guard.mjs:191` 的 `ADVISORY_RULES`（只观测）。**本文不复制其内容**。
+- 【已裁决】规则清单**从注册表派生**：`web/scripts/guard.mjs:203` 的 `--list-rules` 输出 JSON；`web/scripts/guard.test.ts:27-35` 的 `runGuardList()` 读它，`web/scripts/guard.test.ts:1212` 的元测试要求**每条硬判规则都有夹具或用例覆盖**，并反向检查夹具报出的规则 id 必须已登记。
 - 【已裁决】新增硬判规则若缺夹具 → 元测试红；**规则清单不得在文档或测试里手写第二份**。
-- 当前前端守卫状态（2026-12-22 实跑 `node scripts/guard.mjs`）：通过，退出码 0；跨 feature 深引用与 `shared/` 端口轴两条硬判的当前命中面均为 0。
+- 当前前端守卫状态（2026-12-22 实跑 `node scripts/guard.mjs`）：通过，退出码 0；跨 feature 深引用与 `shared/` 端口轴两条硬判的当前命中面均为 0；**G8 目录名黑名单的递归扩展新增命中存量目录 0 个**（`web/src/features/**` 下当前不存在 `shared` / `common` / `pkg` / `utils` 目录），G8 命中面仍为 0。
 
 ### 4.2 硬判规则
 
 | 判据（性质） | 作用对象 | 守卫落点（注册表指针） | 当前命中面（统计） |
 | --- | --- | --- | --- |
-| **跨 feature 深引用**——跨域依赖只经 `@/features/<x>` 门面出口；一个检测器覆盖三形态：静态别名深路径（由既有深导入检查报告，不重复报）、动态 `import()`、相对路径跨 feature 深路径 | `features/**` 与 `app/**` | `web/scripts/guard.mjs:182`；实现 `guard.mjs:1133` | 0 |
-| **`shared/**` 不得声明端口轴**——端口轴真源在 `foundation/<axis>/ports.ts`；端口形态 = interface 成员全是函数型成员，或全是同文件端口 interface 的引用；React Context 形态排除 | `web/src/shared/**` | `web/scripts/guard.mjs:183`；实现 `guard.mjs:1156`、形态判定 `guard.mjs:585-676` | 0 |
+| **跨 feature 深引用**——跨域依赖只经 `@/features/<x>` 门面出口；一个检测器覆盖三形态：静态别名深路径（由既有深导入检查报告，不重复报）、动态 `import()`、相对路径跨 feature 深路径 | `features/**` 与 `app/**` | `web/scripts/guard.mjs:184`；实现 `guard.mjs:1135` | 0 |
+| **`shared/**` 不得声明端口轴**——端口轴真源在 `foundation/<axis>/ports.ts`；端口形态 = interface 成员全是函数型成员，或全是同文件端口 interface 的引用；React Context 形态排除 | `web/src/shared/**` | `web/scripts/guard.mjs:185`；实现 `guard.mjs:1158`、形态判定 `guard.mjs:587-678` | 0 |
+| **目录名黑名单**——**同一份 8 名声明**（`domain` / `application` / `adapters` / `ports` / `shared` / `common` / `pkg` / `utils`）分两档作用域：`root` 档（技术分层桶）**只判域根 `features/<x>/` 的直接子目录**，`any` 档（共享桶）判域根 + 子包内**任意深度**；判的是**目录名的语义**，不是放置位置 | `web/src/features/**`——**扫描范围只覆盖 `features/`**；`web/src/` 顶层其余目录（`app` / `capabilities` / `contracts` / `foundation` / `i18n` / `lib` / `services` / `shared` / `styles`——§7.1 登记的分层位置）**零覆盖**；扩扫描根到 `web/src/` 会按 `guard.mjs:1747` 的「深度 0 即判」**立刻命中合法层 `web/src/shared/`**（`shared/` 与 `app/adapters/` 是**已登记的合法位置**，按目录名判红与 §7.1 / §7.12 冲突，需单独裁决）；`features/<x>/model/{ports,adapters}` 属 depth≥2 形态目录缺口，归 D-TIGHT-09 另裁（已知缺口，见根 `AGENTS.md §6`「目录黑名单（前端）」行） | 注册表 `web/scripts/guard.mjs:159`；声明 `guard.mjs:1727` 的 `FORBIDDEN_DIRS`、递归 walk `guard.mjs:1742`、扫描根 `guard.mjs:1739`；元测试夹具 `web/scripts/guard.test.ts:957` | 0（递归扩展后新增命中存量目录 0 个） |
 
 ### 4.3 observe 规则
 
@@ -187,15 +201,17 @@
 
 ### T4 · `web/src/app/auth-scene/` 纳入层判定
 
-- **【旧·病灶】**：`web/src/app/auth-scene/` 有 47 个文件、完整的 `ui/` `hooks/` `model/` `api/` `messages/` 五层；但守卫的层归属表 `web/scripts/guard.mjs:370-375` **只登记了 `app/auth-scene/messages/`**（`web/scripts/guard.mjs:374`），因此 §7.10「一层一文件」对它**不生效**；且 `web/src/app/auth-scene/ui/index.ts` 是再导出桶。
+- **【旧·病灶】**：`web/src/app/auth-scene/` 有 47 个文件、完整的 `ui/` `hooks/` `model/` `api/` `messages/` 五层；但守卫的层归属表 `web/scripts/guard.mjs:372-377` **只登记了 `app/auth-scene/messages/`**（`web/scripts/guard.mjs:376`），因此 §7.10「一层一文件」对它**不生效**；且 `web/src/app/auth-scene/ui/index.ts` 是再导出桶。
 - **【待裁定】**：① 把 `app/auth-scene/` 的五个层补进层归属表（与 `features/<x>/` 同口径）；② 认定 `app/` 装配层不受 §7.10 约束（层归属表只覆盖 `features/`），但补一条「`app/` 内也不许出现跨层混装」的专用判据；③ 现状豁免。
 - **倾向**：①。理由：`AGENTS.md §7.12` 已把 `app/auth-scene` 与 13 个域**同等**看待（明写「前端的 13 个域 / `app/auth-scene` 与后端 `modules/*`、`capability/*` 同一纪律」）；层归属表漏登记它，与该条直接矛盾。
 
 ### T5 · 技术形态目录改名 / 改挂
 
-- **【旧·病灶】**：按**形态**而非不变量分组的目录（命中面统计）：`web/src/features/admin/ui/` 下的 `controls`（2 文件）/ `dialogs`（17）/ `panes`（9）/ `promoter`（5）/ `user-detail`（12）；`web/src/features/account/ui/` 下的 `controls`（2）/ `panes`（13）；`web/src/features/agent/model/adapters`（7 文件）。既有守卫只扫 feature **根**一层，`depth≥2` 的这些目录**零覆盖**。
+- **【旧·病灶】**：按**形态**而非不变量分组的目录（命中面统计）：`web/src/features/admin/ui/` 下的 `controls`（2 文件）/ `dialogs`（17）/ `panes`（9）/ `promoter`（5）/ `user-detail`（12）；`web/src/features/account/ui/` 下的 `controls`（2）/ `panes`（13）；`web/src/features/agent/model/adapters`（7 文件）。既有守卫只扫 feature **根**一层，`depth≥2` 的这些目录**零覆盖**（**该覆盖状态已被下一条「现状更新」翻转**，此处只作历史记录）。
+- **【现状更新·2026-12-22 已翻转】**：G8 已从「只扫域根一层」改为**递归任意深度**（`web/scripts/guard.mjs:1742` 的 `walkForbiddenDirs`），但**作用域分两档**：`root` 档（`domain` / `application` / `adapters` / `ports`）**仍只判域根直接子目录**，`any` 档（`shared` / `common` / `pkg` / `utils`）域根 + 子包内任意深度都判。因此上一条里各目录的未覆盖面**换了一种性质**：**形态目录名（`controls` / `dialogs` / `panes` / `promoter` / `user-detail`）根本不在黑名单内，任意深度仍零覆盖**（未覆盖面从「深度未扫」变成「名字不在黑名单」）；而 `web/src/features/agent/model/adapters`（`adapters` **在**黑名单内、但属 `root` 档）**当前不被判**——它正好落在「切成 8 名任意深度全禁」才会命中的位置。
 - **【待裁定】**：① 改名为不变量名（每个目录回答「它拥有哪条不变量」）；② 保持形态目录但登记为「渲染原语库」并给出准入判据（只许无业务语义的展示原语）；③ 逐域重新分层。
 - **倾向**：② + ① 混合：纯展示原语（如 `controls/`）可保留形态名，但必须逐目录回答「这里有没有业务语义」；带业务语义的（如 `user-detail/`、`panes/`）改为不变量名或迁到域的 `model/` 侧。理由：形态目录本身不是病灶，**形态目录里混业务语义**才是；一刀切改名会引发大面积无意义 diff。
+- **【待裁定·候选口径，本批不做】**：把 G8 的 4 条 `scope: 'root'` 改成 `'any'`（8 个目录名任意深度全禁＝照抄后端口径），切换点是 `web/scripts/guard.mjs:1727` 的 `FORBIDDEN_DIRS` 声明。**切换前必须先裁决两个既有合法/已登记形态**：① `web/src/features/admin/model/ports/`（一轴一文件的端口声明目录形态，有 G21 注释与 G8 元测试夹具背书——`web/scripts/guard.test.ts:1001` 断言该形态不判红）；② `web/src/features/agent/model/adapters`（即本节 D-TIGHT-09 / T5 登记的待裁定债务）。**候选口径只作登记，本批不切换**；是否切换、两个目录各自怎么裁决，由集成者拍板。
 
 ---
 
@@ -204,14 +220,14 @@
 | ID | 【旧·病灶】 | 【新·目标】 | 状态 |
 | --- | --- | --- | --- |
 | D-TIGHT-01 | IO 能力名册只是注释里的清单，`ioRoster()` 零调用点，`detailIOPort` 文案写好但未接线 | 名册是**硬接线**：名册上的能力只能经注入端口到达，`internal/` 直接 import 即红 | 【已裁决】2026-12-22（`2eb48fb25` 已实现并接进 `g5_subpackage_props.go:74`） |
-| D-TIGHT-02 | 门面纯度判定只对域根 `facade.go` 生效，不变量子包 `<sub>.go` 的分支不在守卫视野内 | 不变量子包门面与域根门面同口径判纯度（先 observe 通道量化） | 【已裁决】2026-12-22（**observe 阶段已实现并接入**，落点 `g5_observe_advisory.go:36`，判定 `:107`；**转硬判的时点由命中面清零决定，不设数字阈值**，见 §3.3） |
+| D-TIGHT-02 | 门面纯度判定只对域根 `facade.go` 生效，不变量子包 `<sub>.go` 的分支不在守卫视野内 | 不变量子包门面与域根门面同口径判纯度（先 observe 通道量化） | 【已裁决】2026-12-22（**observe 阶段已实现并接入**，落点 `g5_observe_advisory.go:54`，判定 `:125`（命中面 78 条）；**转硬判的时点由命中面清零决定，不设数字阈值**，见 §3.3） |
 | D-TIGHT-03 | 裸 SQL 检查只查 `import "database/sql"`，走 `foundation/sqldb` + `tx.Tx` 的语句字面量可绕过 | SQL **语句字面量**只允许住在 `store/`；不变量层经 `Deps` 收值 | 【已裁决】2026-12-22（`rule.go:77` 已实现） |
 | D-TIGHT-04 | 命名像生成物的文件可以不声明生成器，等于允许「手写的第二份生成真源」 | 生成物必须带 `// Code generated … DO NOT EDIT.` 标记 | 【已裁决】2026-12-22（`rule.go:78` 已实现） |
 | D-TIGHT-05 | 同域邻接表双份：登记真源 `dag.txt` 仅 2 条边，`canvas/internal/archguard/archguard_test.go:29-58` 另有一份平行表 | 同域邻接表唯一真源是 `backend/scripts/arch/dag.txt`；包内不得另建等价邻接表 | 【待裁定】见 §6 T2 |
 | D-TIGHT-06 | `capability/agentgateway` 不在能力包清单里，且没有 `api/` / `facade.go` / `module.go`，域根直握 `net/http` | 要么补齐为标准能力包形状并登记进清单，要么迁出 `capability/`，要么显式登记为例外 | 【待裁定】见 §6 T1 |
 | D-TIGHT-07 | `modules/` 侧 23 个不变量子包无 `internal/`，门面即实现 | 先补 `internal/` 骨架（纯迁移、行为不变），再让 observe 通道有可观测边界 | 【待裁定】见 §6 T3 |
 | D-TIGHT-08 | `app/auth-scene/` 五层齐全却不在守卫层归属表内，§7.10 对其不生效 | 补进层归属表，与 `features/<x>/` 同口径 | 【待裁定】见 §6 T4 |
-| D-TIGHT-09 | 前端形态目录（`admin/ui/{controls,dialogs,panes,promoter,user-detail}` 等）按形态分组且零覆盖 | 逐目录回答「有无业务语义」：无 → 保留形态名并登记准入判据；有 → 改不变量名或迁 `model/` | 【待裁定】见 §6 T5 |
+| D-TIGHT-09 | 前端形态目录（`admin/ui/{controls,dialogs,panes,promoter,user-detail}` 等）按形态分组且零覆盖 | 逐目录回答「有无业务语义」：无 → 保留形态名并登记准入判据；有 → 改不变量名或迁 `model/` | 【待裁定】见 §6 T5；**新增前置**：若把 G8 切成「8 名任意深度全禁」，`web/src/features/agent/model/adapters` 会被命中，**必须先裁决该目录**（候选口径与切换点见 §6 T5，`web/scripts/guard.mjs:1727`） |
 | D-TIGHT-10 | 域内自有枚举标签表住在 `ui/`（tasks / assets），与 drama 的 `model/labels.ts` 形状不一致 | 域内自有枚举表**单一 owner 在该域 `model/labels.ts`**；跨端声明镜像才走生成链 | 【已裁决】2026-12-22（口径见 §4.5 与 `declaration-ledger.md` §2）；**落地已完成**：`b920c73f2` 把 tasks / assets 的标签表迁入各域 `model/labels.ts` |
 | D-TIGHT-11 | `web/size-baseline.json` 无任何脚本消费，文档提到的 `web/scripts/size-baseline.mjs` 不存在 | 体积**数值**只进报告、不作闸门；体积检查由 `web/scripts/bundle-guard.mjs` 承担且它**查结构不查数字** | 【已裁决】2026-12-22（文档修正见 `web/README.md`、`web/DEPENDENCIES.md`） |
 | D-TIGHT-12 | `AGENTS.md §7.1` 规划的 `web/src/stores/` 不存在；`web/src/contracts/` 是规划外的单文件层 | 真源在各域 `model/store*.ts`；`contracts/` 的归属待裁决 | 【待裁定】见 `frontend-greenfield-construction-standard-2026-12-14.md` §6.2 |
