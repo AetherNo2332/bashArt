@@ -954,6 +954,58 @@ describe('架构守卫', () => {
     }
   })
 
+  test('G8 目录名黑名单：域根一层与子包内任意深度都禁，改名 / 删目录即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g8-'))
+    const write = (rel: string, content: string) => {
+      const target = join(dir, rel)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, content)
+    }
+    try {
+      // ① 域根一层：共享桶目录即红（既有语义不变）。
+      write('features/gamma/shared/placeholder.ts', 'export const placeholder = true\n')
+      const redRoot = runGuard(dir)
+      const rootOut = redRoot.stdout + redRoot.stderr
+      expect(redRoot.status, rootOut).toBe(1)
+      expect(rootOut).toContain('G8')
+      expect(rootOut).toContain('forbidden domain-root directory: shared')
+      expect(rootOut).toContain('features/gamma/shared')
+
+      // ② 删掉域根违规目录 → 绿。
+      rmSync(join(dir, 'features', 'gamma', 'shared'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+
+      // ③ 子包内：共享桶目录拆进子目录不得成为免检通道 → 红。
+      write('features/gamma/model/utils/helper.ts', 'export const helper = 1\n')
+      const redDeep = runGuard(dir)
+      const deepOut = redDeep.stdout + redDeep.stderr
+      expect(redDeep.status, deepOut).toBe(1)
+      expect(deepOut).toContain('G8')
+      expect(deepOut).toContain('forbidden shared-bucket directory: utils')
+      expect(deepOut).toContain('features/gamma/model/utils')
+
+      // ④ 再深一层同样判红（递归到任意深度）。
+      rmSync(join(dir, 'features', 'gamma', 'model', 'utils'), { recursive: true, force: true })
+      write('features/gamma/ui/panels/common/panel.ts', 'export const panel = true\n')
+      const redDeeper = runGuard(dir)
+      const deeperOut = redDeeper.stdout + redDeeper.stderr
+      expect(redDeeper.status, deeperOut).toBe(1)
+      expect(deeperOut).toContain('G8')
+      expect(deeperOut).toContain('features/gamma/ui/panels/common')
+
+      // ⑤ 改名即绿（判据是目录名语义，不是放置位置）。
+      rmSync(join(dir, 'features', 'gamma', 'ui', 'panels', 'common'), { recursive: true, force: true })
+      write('features/gamma/ui/panels/detail/panel.ts', 'export const panel = true\n')
+      expect(runGuard(dir).status).toBe(0)
+
+      // ⑥ 域内合法形态：model/ports/（一轴一文件的端口声明目录形态）不判红 → 绿。
+      write('features/gamma/model/ports/axis.ts', 'export interface GammaAxisPort {\n  read(): number\n}\n')
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('G9 i18n key：未注册 key 即红，注册 key 即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g9-'))
     const file = join(dir, 'features', 'gamma', 'ui', 'label.ts')

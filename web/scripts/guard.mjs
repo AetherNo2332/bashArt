@@ -10,7 +10,9 @@
  *  G5 模块级 `t()` / `translate()`：模块顶层求值译文即失败（语言切换依赖渲染期求值）。
  *  G6 硬编码中文：`features/**`（messages 除外）出现中文字面量 / JSX 文本即失败。
  *  G7 门面只再导出：`features/<x>/index.ts` 只允许 export ... from。
- *  G8 域根禁技术分层目录（domain/application/adapters/ports/shared/common/pkg/utils）。
+ *  G8 目录名黑名单：域根禁技术分层目录（domain/application/adapters/ports/shared/common/pkg/utils）；
+ *      子包内任意深度禁共享桶（shared/common/pkg/utils）。扫描递归到任意深度，
+ *      「把违规目录拆进子目录」不得成为免检通道（同 §10.2「拆分不得降低检查覆盖」）。
  *  G9 i18n key：`t('literal')` 必须是注册表 key；禁止模板字符串 key。
  *  G10 方向：`services/**`、`shared/**` 不得 import features；`lib/**` 不得 import features。
  *  G11 双主题 token 齐备：`styles.css` 的 `--bc-*` / `--canvas-*` 颜色型变量必须 light / dark 两套同名齐备。
@@ -154,7 +156,7 @@ const HARD_RULES = new Map([
   ['G5', '模块级 t() / translate()'],
   ['G6', '硬编码中文（messages 除外）'],
   ['G7', '门面只再导出'],
-  ['G8', '域根禁技术分层目录'],
+  ['G8', '目录名黑名单：域根技术分层桶 + 子包内共享桶（递归任意深度）'],
   ['G9', 'i18n key 必须在注册表内'],
   ['G10', 'shared / services / lib 不得 import features'],
   ['G11', '双主题 token 齐备'],
@@ -1705,18 +1707,55 @@ for (const file of files) {
   fileSizes.push({ file, rel, lines: rawLines.length, bytes: Buffer.byteLength(source, 'utf8') })
 }
 
-// G8 域根禁目录
+/**
+ * G8 目录名黑名单（唯一真源：一份声明、同一批目录名）。
+ *
+ * 每条带作用域，判的是目录名的语义（技术分层桶 / 共享桶），不是放置位置：
+ *   - `root`：只在域根（`features/<x>/` 的直接子目录）禁——技术分层桶；
+ *   - `any`：域根与子包内任意深度都禁——共享桶。
+ *
+ * 口径来源（与后端 G5 同形）：根 `AGENTS.md §6`「目录黑名单（后端）= 域根无技术分层目录；
+ * 子包内无 shared / common / pkg / utils；递归任意深度扫描」，
+ * `docs/design/gen2/domain-package-discipline-2026-12-14.md`「域根无 domain/application/adapters/ports/
+ * shared/common/pkg/utils；子包内无 shared/common/pkg/utils」。
+ *
+ * 前端不照抄后端的目录名清单：前端域内合法存在 `model/ports/`（一轴一文件的端口声明目录形态，
+ * 见 G21 注释）与 `model/adapters/`（形态目录，已登记为待裁定债务），技术分层桶名只在域根判。
+ *
+ * 递归的意义：把共享桶目录拆进子目录不得成为免检通道（同 §10.2「拆分不得降低检查覆盖」）。
+ */
+const FORBIDDEN_DIRS = [
+  { name: 'domain', scope: 'root' },
+  { name: 'application', scope: 'root' },
+  { name: 'adapters', scope: 'root' },
+  { name: 'ports', scope: 'root' },
+  { name: 'shared', scope: 'any' },
+  { name: 'common', scope: 'any' },
+  { name: 'pkg', scope: 'any' },
+  { name: 'utils', scope: 'any' },
+]
+
+// G8 目录名黑名单：域根一层 + 子包内递归任意深度。
 const featuresRoot = join(scanRoot, 'features')
 if (existsSync(featuresRoot)) {
-  const forbidden = new Set(['domain', 'application', 'adapters', 'ports', 'shared', 'common', 'pkg', 'utils'])
+  const forbiddenDirScopes = new Map(FORBIDDEN_DIRS.map((entry) => [entry.name, entry.scope]))
+  const walkForbiddenDirs = (dir, depth) => {
+    for (const entry of readdirSync(dir)) {
+      const child = join(dir, entry)
+      if (!statSync(child).isDirectory()) continue
+      const scope = forbiddenDirScopes.get(entry)
+      if (scope && (depth === 0 || scope === 'any')) {
+        const label = depth === 0 ? 'forbidden domain-root directory' : 'forbidden shared-bucket directory'
+        report(child, 0, 'G8', `${label}: ${entry}`)
+        continue // 命中即不再深入（与后端 fs.SkipDir 同口径）
+      }
+      walkForbiddenDirs(child, depth + 1)
+    }
+  }
   for (const feature of readdirSync(featuresRoot)) {
     const dir = join(featuresRoot, feature)
     if (!statSync(dir).isDirectory()) continue
-    for (const entry of readdirSync(dir)) {
-      if (forbidden.has(entry) && statSync(join(dir, entry)).isDirectory()) {
-        report(join(dir, entry), 0, 'G8', `forbidden domain-root directory: ${entry}`)
-      }
-    }
+    walkForbiddenDirs(dir, 0)
   }
 }
 
