@@ -12,7 +12,7 @@ import (
 
 func newLocal(t *testing.T, budget int64) *LocalStore {
 	t.Helper()
-	store, err := NewLocalStore(filepath.Join(t.TempDir(), "objects"), budget)
+	store, err := NewLocalStore(filepath.Join(t.TempDir(), "objects"), "https://local.example.com", budget)
 	if err != nil {
 		t.Fatalf("new local store: %v", err)
 	}
@@ -165,15 +165,68 @@ func TestLocalStore_FreeSpaceBudgetFailsClosed(t *testing.T) {
 }
 
 func TestNewLocalStore_RejectsBadRoot(t *testing.T) {
-	if _, err := NewLocalStore("", 0); !errors.Is(err, ErrLocalStorage) {
+	if _, err := NewLocalStore("", "", 0); !errors.Is(err, ErrLocalStorage) {
 		t.Fatalf("empty root accepted: %v", err)
 	}
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewLocalStore(file, 0); err == nil {
+	if _, err := NewLocalStore(file, "", 0); err == nil {
 		t.Fatal("file path accepted as root")
+	}
+}
+
+// PublicURL joins the validated public base URL to the object key, escapes
+// per segment, prevents double slashes, and rejects traversal-shaped keys.
+func TestLocalStore_PublicURL(t *testing.T) {
+	store := newLocal(t, 0)
+
+	got, err := store.PublicURL("users/u1/img.png")
+	if err != nil {
+		t.Fatalf("PublicURL: %v", err)
+	}
+	if want := "https://local.example.com/users/u1/img.png"; got != want {
+		t.Fatalf("PublicURL = %q, want %q", got, want)
+	}
+
+	// A trailing slash on the base and a leading slash on the key must not
+	// produce a double slash.
+	trimmed, err := NewLocalStore(filepath.Join(t.TempDir(), "objects"), "https://cdn.example.com/", 0)
+	if err != nil {
+		t.Fatalf("new local store: %v", err)
+	}
+	got, err = trimmed.PublicURL("dir/f.png")
+	if err != nil {
+		t.Fatalf("PublicURL: %v", err)
+	}
+	if want := "https://cdn.example.com/dir/f.png"; got != want {
+		t.Fatalf("PublicURL = %q, want %q", got, want)
+	}
+
+	// Reserved characters are escaped; spaces cannot break the URL.
+	got, err = store.PublicURL("avatars/name with space.png")
+	if err != nil {
+		t.Fatalf("PublicURL: %v", err)
+	}
+	if want := "https://local.example.com/avatars/name%20with%20space.png"; got != want {
+		t.Fatalf("PublicURL = %q, want %q", got, want)
+	}
+
+	// No configured base URL yields an empty link rather than a relative one.
+	plain, err := NewLocalStore(filepath.Join(t.TempDir(), "objects"), "", 0)
+	if err != nil {
+		t.Fatalf("new local store: %v", err)
+	}
+	if got, err := plain.PublicURL("dir/f.png"); err != nil || got != "" {
+		t.Fatalf("PublicURL without base = %q, %v, want empty", got, err)
+	}
+
+	// Traversal-shaped keys are rejected before any URL is built.
+	for _, key := range []string{"", "  ", "../etc/passwd", "a/../../b", "/abs/path", "parts/../../../x"} {
+		if _, err := store.PublicURL(key); !errors.Is(err, ErrLocalStorage) {
+			t.Errorf("PublicURL(%q) = %v, want ErrLocalStorage", key, err)
+		}
 	}
 }
 

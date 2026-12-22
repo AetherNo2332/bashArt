@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"regexp"
@@ -11,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/assembly"
 	"bashart/backend/cmd/server/infra"
+	"bashart/backend/foundation/credential"
 	mailmodel "bashart/backend/foundation/mail"
 	"bashart/backend/migrations"
 )
@@ -36,6 +40,7 @@ func baseServerEnv(dir, dsn string) map[string]string {
 		"BASHART_BILLING_REVIEW_STALE_AFTER": "",
 		"BASHART_BILLING_AUTO_REFUND_CUTOFF": "",
 		"BASHART_STORAGE_LOCAL_ROOT":         filepath.Join(dir, "objects"),
+		"BASHART_STORAGE_LOCAL_PUBLIC_BASE_URL": "https://local.example.com",
 		"BASHART_STORAGE_FREE_BUDGET_BYTES":  "",
 		"BASHART_OAUTH_PROVIDERS_JSON":       "",
 		"BASHART_AUTHZ_SCOPES":               "",
@@ -98,12 +103,24 @@ func migrationTables(t *testing.T) []string {
 		t.Fatalf("migrations.All: %v", err)
 	}
 	re := regexp.MustCompile(`(?i)CREATE TABLE IF NOT EXISTS\s+([a-z0-9_]+)`)
+	// A rebuild migration may create a staging table and rename it onto the real
+	// table in the same migration; the staging name does not survive, so it is
+	// not a table the post-migration schema must contain. 00074_storagequota.sql
+	// is a greenfield schema that creates user_storage_grants /
+	// user_storage_states / upload_reservations at their final shape directly,
+	// with no staging table or rename flow; the rename-skip logic below stays as a
+	// generic defensive measure for any future rebuild migration.
+	renameRe := regexp.MustCompile(`(?i)ALTER TABLE\s+([a-z0-9_]+)\s+RENAME TO\s+([a-z0-9_]+)`)
 	seen := map[string]bool{}
 	var tables []string
 	for _, migration := range all {
+		renamedAway := map[string]bool{}
+		for _, match := range renameRe.FindAllStringSubmatch(migration.SQL, -1) {
+			renamedAway[strings.ToLower(match[1])] = true
+		}
 		for _, match := range re.FindAllStringSubmatch(migration.SQL, -1) {
 			name := strings.ToLower(match[1])
-			if seen[name] {
+			if renamedAway[name] || seen[name] {
 				continue
 			}
 			seen[name] = true
@@ -214,6 +231,58 @@ func TestRun_RealSQLiteAppliesMigrationsBeforeServing(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLiteForTest(t, dsn)
 	verifyMigratedSchema(t, ctx, db)
+}
+
+// A persisted storage.system row is the runtime authority: the env local
+// bootstrap block no longer has to agree with it, and the second startup adopts
+// the persisted configuration without raising a consistency conflict. The
+// persisted secret is sealed under the same platform association the runtime
+// codec opens.
+func TestRun_PersistedStorageSystemIsAdoptedWithoutEnvConflict(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "persisted-storage.db")
+	applyServerEnv(t, baseServerEnv(dir, dsn))
+	if err := run(); err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("first run() = %v, want the invalid listen address to fail after wiring", err)
+	}
+
+	key, err := hex.DecodeString(strings.Repeat("ef", credential.KeySize))
+	if err != nil {
+		t.Fatalf("decode credential key: %v", err)
+	}
+	sealedSecret, err := credential.Seal(key, "policysettings:storage.system:access_key_secret", "sk-persisted")
+	if err != nil {
+		t.Fatalf("seal persisted secret: %v", err)
+	}
+	persisted := map[string]any{
+		"driver":            "s3",
+		"bucket":           "persisted-bucket",
+		"endpoint":         "https://s3.example.com",
+		"region":           "us-east-1",
+		"access_key_id":    "ak-persisted",
+		"access_key_secret": sealedSecret,
+		"session_token":   "",
+	}
+	body, err := json.Marshal(persisted)
+	if err != nil {
+		t.Fatalf("marshal persisted config: %v", err)
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err = db.Exec(`INSERT INTO system_settings (key, value_json, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		"storage.system", string(body), "test", now, now)
+	if err != nil {
+		t.Fatalf("seed persisted storage.system: %v", err)
+	}
+	_ = db.Close()
+
+	applyServerEnv(t, baseServerEnv(dir, dsn))
+	if err := run(); err == nil || !strings.Contains(err.Error(), "listen:") {
+		t.Fatalf("second run() = %v, want the invalid listen address to fail after wiring (persisted config adopted, no env conflict)", err)
+	}
 }
 
 // BASHART_REDIS_DRIVER=memory must skip the RESP client entirely: an empty
@@ -413,5 +482,64 @@ func TestRun_RejectsStableKeyProblemsBeforeWiring(t *testing.T) {
 				t.Fatalf("run() error = %v, want it to name %s", err, tc.want)
 			}
 		})
+	}
+}
+
+// The platform snapshot mapper projects the CDN delivery switches and the S3
+// preset/path-style facts onto the infra StorageConfig; the mapper itself adds
+// no storage rule.
+func TestPlatformSnapshotToStorageConfigCarriesDelivery(t *testing.T) {
+	snap := assembly.PlatformStorageSnapshot{
+		Driver:            "s3",
+		Bucket:            "assets",
+		Endpoint:          "https://s3.example.com",
+		Region:            "eu-west-1",
+		PathPrefix:        "assets",
+		CDNBaseURL:        "https://cdn.example.com",
+		CDNAuthMode:       "public",
+		RequireCDN:        true,
+		AllowPrivateProxy: true,
+		AccessKeyID:       "ak",
+		AccessKeySecret:   "sk",
+		S3Preset:          "r2",
+		PathStyle:         true,
+	}
+	cfg := platformSnapshotToStorageConfig(snap)
+
+	wantDelivery := infra.Delivery{
+		Provider:          "s3",
+		CDNBaseURL:        "https://cdn.example.com",
+		CDNAuthMode:       "public",
+		RequireCDN:        true,
+		AllowPrivateProxy: true,
+		PathPrefix:        "assets",
+	}
+	if cfg.Delivery != wantDelivery {
+		t.Fatalf("Delivery = %+v, want %+v", cfg.Delivery, wantDelivery)
+	}
+	if cfg.S3.Bucket != "assets" || cfg.S3.Region != "eu-west-1" || cfg.S3.Preset != "r2" ||
+		!cfg.S3.PathStyle || cfg.S3.CDNBaseURL != "https://cdn.example.com" {
+		t.Fatalf("S3 = %+v", cfg.S3)
+	}
+
+	// The placement mapper projects its decoded fact set onto the same snapshot
+	// shape before delegating to the platform mapper.
+	placement := assembly.PlacementDriverConfig{
+		Provider:          "qiniu",
+		Bucket:            "assets",
+		Endpoint:          "https://up-z0.qiniup.com",
+		Region:            "z0",
+		PathPrefix:        "assets",
+		CDNBaseURL:        "https://media.example.com",
+		CDNAuthMode:       "qiniu",
+		RequireCDN:        true,
+		AllowPrivateProxy: false,
+		AccessKeyID:       "ak",
+		AccessKeySecret:   "sk",
+	}
+	pcfg := placementToStorageConfig(placement)
+	if pcfg.Delivery.Provider != "qiniu" || pcfg.Delivery.CDNAuthMode != "qiniu" ||
+		!pcfg.Delivery.RequireCDN || pcfg.Delivery.PathPrefix != "assets" {
+		t.Fatalf("placement Delivery = %+v", pcfg.Delivery)
 	}
 }

@@ -110,8 +110,12 @@ func run() error {
 
 	// Storage pairs the final-object backend (local volume by default, or an
 	// S3-compatible endpoint when BASHART_STORAGE_DRIVER=s3) with the local
-	// staging volume used by the offload fallback and probing.
-	storage, err := infra.NewStorage(cfg.Storage, valueOr(os.Getenv("BASHART_STORAGE_LOCAL_ROOT"), "./data/objects"), intEnv("BASHART_STORAGE_FREE_BUDGET_BYTES"))
+	// staging volume used by the offload fallback and probing. This env block
+	// is the first-bootstrap default: a persisted storage.system row overrides
+	// the active backend through the builders below.
+	localRoot := valueOr(os.Getenv("BASHART_STORAGE_LOCAL_ROOT"), "./data/objects")
+	freeBudget := intEnv("BASHART_STORAGE_FREE_BUDGET_BYTES")
+	storage, err := infra.NewStorage(cfg.Storage, localRoot, freeBudget)
 	if err != nil {
 		return err
 	}
@@ -155,15 +159,34 @@ func run() error {
 	platformDeps := assembly.PlatformDeps{
 		Workbench: assembly.WorkbenchDeps{
 			Slice1: assembly.Slice1Deps{
-				DB:         db,
-				SQLDialect: cfg.Database.Driver,
-				KV:         kvAdapter{redis: redis},
-				Now:        time.Now,
-				NewID:      randomID,
+				DB:            db,
+				SQLDialect:    cfg.Database.Driver,
+				KV:            kvAdapter{redis: redis},
+				Now:           time.Now,
+				NewID:         randomID,
+				CredentialKey: cfg.CredentialKey,
 				Assets: assembly.AssetsDeps{
 					Objects: storage.Objects,
 					Local:   storage.Local,
 					SealKey: descriptorKey(),
+					// ActiveStorageBuilder maps the persisted platform runtime onto
+					// the infra drivers; assembly owns the persisted-vs-env decision.
+					ActiveStorageBuilder: func(snap assembly.PlatformStorageSnapshot) (assembly.Objects, assembly.Local, error) {
+						built, err := infra.NewStorage(platformSnapshotToStorageConfig(snap), localRoot, freeBudget)
+						if err != nil {
+							return nil, nil, err
+						}
+						return built.Objects, built.Local, nil
+					},
+					// LocationDriverBuilder maps one decoded placement snapshot onto
+					// its driver. The resolver opens the sealed credential copy first.
+					LocationDriverBuilder: func(cfg assembly.PlacementDriverConfig) (assembly.Objects, error) {
+						built, err := infra.NewStorage(placementToStorageConfig(cfg), localRoot, freeBudget)
+						if err != nil {
+							return nil, err
+						}
+						return built.Objects, nil
+					},
 				},
 				Identity: assembly.IdentityDeps{
 					Providers:         providers,
@@ -190,10 +213,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// S-03: the process env storage block and the persisted system storage
-	// descriptor must not disagree. A mismatch fails closed at startup rather
-	// than silently drifting; an absent persisted row leaves env as the source.
-	if err := checkStorageConsistency(ctx, graph, cfg.Storage); err != nil {
+	// The persisted storage.system row, when present, is the active backend
+	// authority; the env block is bootstrap-only. This check only surfaces a
+	// failed persisted-row read.
+	if err := checkStorageConsistency(ctx, graph); err != nil {
 		return err
 	}
 	// The Node-owned Agent worker is the only Agent writer. Go mounts the
@@ -292,37 +315,110 @@ func requireStableKeys(lookup func(string) string) error {
 	return nil
 }
 
-// checkStorageConsistency compares the process env storage block against the
-// persisted storage.system descriptor. The two sources must not disagree: a
-// mismatch is a fail-closed startup conflict, not a silent runtime drift. An
-// absent persisted row leaves env as the source; only a non-empty persisted
-// descriptor is compared.
-func checkStorageConsistency(ctx context.Context, graph *assembly.Platform, env infra.StorageConfig) error {
-	policyBucket, policyEndpoint, _, ok, err := graph.Slice1.SystemStorageSetting(ctx)
+// checkStorageConsistency verifies the persisted storage.system row is readable.
+// The persisted row is the runtime authority: BASHART_STORAGE_* is only the
+// first-bootstrap default, so a persisted row no longer has to agree with env.
+// An absent row leaves the env bootstrap backend in place; a read failure fails
+// closed. There is no hot reload: a persisted change takes effect on restart.
+func checkStorageConsistency(ctx context.Context, graph *assembly.Platform) error {
+	_, _, _, _, err := graph.Slice1.SystemStorageSetting(ctx)
 	if err != nil {
 		return fmt.Errorf("storage consistency: read storage.system: %w", err)
 	}
-	if !ok {
-		return nil
-	}
-	envBucket := strings.TrimSpace(env.S3.Bucket)
-	envEndpoint := strings.TrimSpace(env.S3.Endpoint)
-	policyBucket = strings.TrimSpace(policyBucket)
-	policyEndpoint = strings.TrimSpace(policyEndpoint)
-	switch env.Driver {
-	case "local":
-		if policyBucket != "" || policyEndpoint != "" {
-			return fmt.Errorf("%w: storage.system declares remote bucket/endpoint but BASHART_STORAGE_DRIVER=local", infra.ErrInvalidConfig)
-		}
-	default: // "s3" — LoadConfig already whitelisted the driver.
-		if envBucket != "" && policyBucket != "" && envBucket != policyBucket {
-			return fmt.Errorf("%w: storage.system bucket %q disagrees with BASHART_STORAGE_S3_BUCKET %q", infra.ErrInvalidConfig, policyBucket, envBucket)
-		}
-		if envEndpoint != "" && policyEndpoint != "" && envEndpoint != policyEndpoint {
-			return fmt.Errorf("%w: storage.system endpoint %q disagrees with BASHART_STORAGE_S3_ENDPOINT %q", infra.ErrInvalidConfig, policyEndpoint, envEndpoint)
-		}
-	}
 	return nil
+}
+
+// platformSnapshotToStorageConfig maps the persisted platform runtime onto the
+// infra StorageConfig shape. It only projects fields; driver rules and
+// validation stay in infra.NewStorage.
+func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot) infra.StorageConfig {
+	delivery := infra.Delivery{
+		Provider:          snap.Driver,
+		CDNBaseURL:        snap.CDNBaseURL,
+		CDNAuthMode:       snap.CDNAuthMode,
+		RequireCDN:        snap.RequireCDN,
+		AllowPrivateProxy: snap.AllowPrivateProxy,
+		PathPrefix:        snap.PathPrefix,
+	}
+	switch snap.Driver {
+	case "local":
+		return infra.StorageConfig{Driver: "local", Local: infra.LocalConfig{PublicBaseURL: snap.PublicBaseURL}, Delivery: delivery}
+	case "s3":
+		return infra.StorageConfig{Driver: "s3", S3: infra.S3Config{
+			Endpoint:          snap.Endpoint,
+			Region:            snap.Region,
+			Bucket:            snap.Bucket,
+			AccessKeyID:       snap.AccessKeyID,
+			SecretAccessKey:   snap.AccessKeySecret,
+			SessionToken:      snap.SessionToken,
+			Preset:            snap.S3Preset,
+			PathStyle:         snap.PathStyle,
+			PathStyleExplicit: snap.PathStyle,
+			CDNBaseURL:        snap.CDNBaseURL,
+			Secure:            !strings.HasPrefix(snap.Endpoint, "http://"),
+		}, Delivery: delivery}
+	case "aliyun":
+		return infra.StorageConfig{Driver: "aliyun", Aliyun: infra.AliyunConfig{
+			Endpoint:        snap.Endpoint,
+			Bucket:          snap.Bucket,
+			AccessKeyID:     snap.AccessKeyID,
+			SecretAccessKey: snap.AccessKeySecret,
+			CDNBaseURL:      snap.CDNBaseURL,
+		}, Delivery: delivery}
+	case "tencent":
+		return infra.StorageConfig{Driver: "tencent", Tencent: infra.TencentConfig{
+			Endpoint:        snap.Endpoint,
+			Region:          snap.Region,
+			Bucket:          snap.Bucket,
+			AccessKeyID:     snap.AccessKeyID,
+			SecretAccessKey: snap.AccessKeySecret,
+			CDNBaseURL:      snap.CDNBaseURL,
+		}, Delivery: delivery}
+	case "volcengine":
+		return infra.StorageConfig{Driver: "volcengine", Volcengine: infra.VolcengineConfig{
+			Endpoint:        snap.Endpoint,
+			Region:          snap.Region,
+			Bucket:          snap.Bucket,
+			AccessKeyID:     snap.AccessKeyID,
+			SecretAccessKey: snap.AccessKeySecret,
+			CDNBaseURL:      snap.CDNBaseURL,
+		}, Delivery: delivery}
+	case "qiniu":
+		return infra.StorageConfig{Driver: "qiniu", Qiniu: infra.QiniuConfig{
+			Endpoint:        snap.Endpoint,
+			Region:          snap.Region,
+			Bucket:          snap.Bucket,
+			AccessKeyID:     snap.AccessKeyID,
+			SecretAccessKey: snap.AccessKeySecret,
+			CDNBaseURL:      snap.CDNBaseURL,
+		}, Delivery: delivery}
+	default:
+		return infra.StorageConfig{Driver: snap.Driver, Delivery: delivery}
+	}
+}
+
+// placementToStorageConfig maps one decoded placement snapshot onto the infra
+// StorageConfig shape. Fields the snapshot does not carry (region for some
+// drivers, s3 preset, path style, CDN auth mode) stay at infra defaults.
+func placementToStorageConfig(cfg assembly.PlacementDriverConfig) infra.StorageConfig {
+	snap := assembly.PlatformStorageSnapshot{
+		Driver:            cfg.Provider,
+		Bucket:            cfg.Bucket,
+		Endpoint:          cfg.Endpoint,
+		Region:            cfg.Region,
+		PathPrefix:        cfg.PathPrefix,
+		PublicBaseURL:     cfg.PublicBaseURL,
+		CDNBaseURL:        cfg.CDNBaseURL,
+		CDNAuthMode:       cfg.CDNAuthMode,
+		RequireCDN:        cfg.RequireCDN,
+		AllowPrivateProxy: cfg.AllowPrivateProxy,
+		AccessKeyID:       cfg.AccessKeyID,
+		AccessKeySecret:   cfg.AccessKeySecret,
+		SessionToken:      cfg.SessionToken,
+		S3Preset:          cfg.S3Preset,
+		PathStyle:         cfg.PathStyle,
+	}
+	return platformSnapshotToStorageConfig(snap)
 }
 
 func validateGrantKeyEnv(raw string, required bool) error {
