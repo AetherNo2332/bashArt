@@ -270,6 +270,42 @@ func TestControlCompatibility(t *testing.T) {
 	}
 }
 
+// TestCheckRejectsGenerationCarrierWithoutMediaKind 固定新规则：
+// 承载生成提交的类型（声明了模型选择字段）必须在 offers 登记媒体槽位 Kind——
+// 否则生成能力名（image / video / audio）派生不出来，"这个 kind 能不能生成"就悬空。
+func TestCheckRejectsGenerationCarrierWithoutMediaKind(t *testing.T) {
+	cases := []struct {
+		name string
+		typ  string
+		want string
+	}{
+		// text 在 offers 里登记的是 text 槽位：承载生成却提供不了媒体能力。
+		{"生成承载类型只提供非媒体槽位", "text", "只能提供媒体槽位 Kind"},
+		// frame 完全不在 offers 里：承载生成必须登记媒体槽位 Kind。
+		{"生成承载类型未登记 offers", "frame", "必须在 offers 登记媒体槽位 Kind"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			// declarations 是包级共享表：改完必须原样换回，
+			// 否则会污染同包的其它测试（声明生成物陈旧守卫会读到被污染的表）。
+			saved := declarations[c.typ]
+			defer func() { declarations[c.typ] = saved }()
+			fields := make([]Field, 0, len(saved)+1)
+			fields = append(fields, saved...)
+			fields = append(fields, modelSetting())
+			declarations[c.typ] = fields
+
+			err := Check()
+			if err == nil {
+				t.Fatal("期望 Check 报错，实际通过")
+			}
+			if !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("错误 %q 未包含 %q", err.Error(), c.want)
+			}
+		})
+	}
+}
+
 func TestCheckAllRejectsContainerMismatch(t *testing.T) {
 	// 合成表：structuralContainer 不带 scopeId；需要 scopeId 的非容器表再补上。
 	containerOK := structuralContainer()

@@ -41,8 +41,12 @@ func ScopePath() string { return declaredScopePath() }
 // IsContainer 报告某类型是否是归属容器（frame / submap）。
 func IsContainer(nodeType string) bool { return isContainerType(nodeType) }
 
-// CapabilityOf 返回节点类型对应的生成能力（image / video / audio），从 offers
-// 声明派生（media.image → image）；非媒体生成类型返回 false。
+// CapabilityOf 返回节点类型**承载的生成能力**（image / video / audio）：
+// 这个 kind 能不能被提交生成、生成哪种媒体。
+//
+// 判据来自声明面（该类型声明了模型选择字段），不是「作为引用源能提供什么槽位
+// Kind」——后者是 OfferedKind 的事：draw 是 media.image 引用源（笔迹可被引用为
+// 图像），但不承载生成提交（DEBT-CANVAS-AX-04）。
 func CapabilityOf(nodeType string) (string, bool) { return nodeCapabilityOf(nodeType) }
 
 // OfferedKind 返回某类型作为引用源能提供的槽位 Kind；第二个返回值表示是否登记。

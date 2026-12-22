@@ -82,6 +82,24 @@ func checkAll(decls map[string][]Field) error {
 			return fmt.Errorf("node: offers/%s 含非法槽位 Kind %q", typ, kind)
 		}
 	}
+	// 承载生成提交的类型（声明了模型选择字段）必须在 offers 登记媒体槽位 Kind：
+	// 生成能力名（image / video / audio）据此派生（见 declarations.go）。
+	// 声明了模型字段却提供不了媒体能力的类型，在装配期就拒绝启动，
+	// 不留到提交期才发现「这个 kind 到底能不能生成」（DEBT-CANVAS-AX-04）。
+	for typ, fs := range decls {
+		if !declaresModelSelection(fs) {
+			continue
+		}
+		kind, ok := offers[typ]
+		if !ok {
+			return fmt.Errorf("node/%s: 承载生成提交的类型必须在 offers 登记媒体槽位 Kind", typ)
+		}
+		switch kind {
+		case SlotKindMediaImage, SlotKindMediaVideo, SlotKindMediaAudio:
+		default:
+			return fmt.Errorf("node/%s: 承载生成提交的类型只能提供媒体槽位 Kind，实际 %q", typ, kind)
+		}
+	}
 	return nil
 }
 

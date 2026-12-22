@@ -8,6 +8,11 @@
 // 查找函数（按类型查字段、按 key/path 查字段、归属存储路径、容器资格、
 // 可引用槽位、生成能力）都从这三张表派生，不在别处再写一份清单。
 //
+// 两条轴不得互相顶替（DEBT-CANVAS-AX-04）：
+//   - offers 回答「本类型**作为引用源**能提供什么槽位 Kind」——draw 是 media.image；
+//   - 生成能力回答「本类型**自身**能不能被提交生成」——判据是字段表里有没有
+//     模型选择字段（optionsFrom=modelCatalog），draw 没有 → 不承载生成提交。
+//
 // 字段本身的形状与取值规则归 field.go；这张登记表整体是否自洽归 declarationguard.go。
 package node
 
@@ -126,9 +131,23 @@ func offeredSlotKind(nodeType string) (string, bool) {
 	return k, ok
 }
 
-// nodeCapabilityOf 返回节点类型对应的生成能力（image / video / audio），从 offers
-// 声明派生（media.image → image）；非媒体生成类型返回 false。
+// nodeCapabilityOf 返回节点类型**承载的生成能力**（image / video / audio）：
+// 这个 kind 能不能被提交生成、生成哪种媒体。
+//
+// 判据与 offers 是**两条不同的轴**，不得互相顶替：
+//   - offers 回答「本类型**作为引用源**能提供什么槽位 Kind」——draw 是 media.image
+//     （笔迹可被别的节点引用为图像），这是**对外引用能力**；
+//   - 本函数回答「本类型**自身**能不能承载生成提交」——判据是声明面事实：
+//     该类型声明了模型选择字段（optionsFrom=modelCatalog，即它能选出一个生成模型）。
+//     没有模型字段的类型就没有可提交的生成：draw / text / frame / submap 都在此列。
+//
+// 能力名（image / video / audio）取自该类型提供的媒体槽位 Kind（media.image → image）：
+// 生成的产出就是它对外提供的媒体，两者同源；承载生成却提供不了媒体 Kind 的类型，
+// 由声明表守卫在装配期拒绝启动（见 declarationguard.go）。
 func nodeCapabilityOf(nodeType string) (string, bool) {
+	if !carriesGeneration(nodeType) {
+		return "", false
+	}
 	offered, ok := offers[nodeType]
 	if !ok {
 		return "", false
@@ -142,6 +161,29 @@ func nodeCapabilityOf(nodeType string) (string, bool) {
 		return "audio", true
 	}
 	return "", false
+}
+
+// carriesGeneration 报告该节点类型是否承载生成提交：判据是**声明面事实**——
+// 该类型声明了模型选择字段（optionsFrom=modelCatalog），即它能选出一个生成模型。
+//
+// 提交侧据此在早期拒绝不承载生成的 kind（not_submittable），而不是拖到模型为空
+// 才以 model_missing 挡下——后者答非所问（DEBT-CANVAS-AX-04）。
+//
+// 该事实与前端 nodeTypeUsesModel（web/src/features/canvas/model/model-capability.ts）
+// 取自同一张声明表：前后端对「这个 kind 能不能生成」用同一判据，不各自另立清单。
+func carriesGeneration(nodeType string) bool {
+	return declaresModelSelection(declarations[nodeType])
+}
+
+// declaresModelSelection 报告这张字段表里有没有模型选择字段（候选来自模型目录）。
+// 它是「承载生成提交」的唯一判据来源：候选来源为模型目录的那条设定字段。
+func declaresModelSelection(fields []Field) bool {
+	for _, f := range fields {
+		if f.OptionsFrom == OptionsSourceModelCatalog {
+			return true
+		}
+	}
+	return false
 }
 
 // declaredFields 返回某节点类型的字段声明表。返回的切片只读，调用方不得修改。

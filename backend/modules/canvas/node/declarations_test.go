@@ -229,14 +229,17 @@ func TestOffersDeclaration(t *testing.T) {
 	}
 }
 
-// TestCapabilityOfDerivesFromOffers 固定"节点类型 → 生成能力"的派生口径：
-// 媒体类节点能从 offers 派生出 image / video / audio，其余类型没有生成能力。
-func TestCapabilityOfDerivesFromOffers(t *testing.T) {
+// TestCapabilityOfAnswersGenerationCarrier 固定"节点类型 → 生成能力"的派生口径：
+// 判据是**承载生成提交**（声明了模型选择字段），不是「作为引用源能提供什么槽位 Kind」。
+//
+// 关键反例：draw 在 offers 里是 media.image（笔迹可被别的节点引用为图像），
+// 但它不声明模型字段 → 不承载生成提交。两条轴混用会让 draw 通过生成提交的第一道门，
+// 随后才被 model_missing 挡下——失败语义答非所问（DEBT-CANVAS-AX-04）。
+func TestCapabilityOfAnswersGenerationCarrier(t *testing.T) {
 	cases := map[string]string{
 		"image": "image",
 		"video": "video",
 		"audio": "audio",
-		"draw":  "image",
 	}
 	for typ, want := range cases {
 		got, ok := CapabilityOf(typ)
@@ -244,10 +247,41 @@ func TestCapabilityOfDerivesFromOffers(t *testing.T) {
 			t.Errorf("CapabilityOf(%q) = %q,%v，期望 %q,true", typ, got, ok, want)
 		}
 	}
+	// draw 的引用源能力仍是 media.image（不因生成判据变化而丢失）。
+	if k, ok := OfferedKind("draw"); !ok || k != SlotKindMediaImage {
+		t.Errorf("draw 的引用源能力 = %q,%v，期望 %q,true", k, ok, SlotKindMediaImage)
+	}
+	if got, ok := CapabilityOf("draw"); ok {
+		t.Errorf("CapabilityOf(%q) = %q,true，期望不承载生成提交", "draw", got)
+	}
 	// 失败路径：非生成类类型没有生成能力。
 	for _, typ := range []string{"text", "frame", "submap", "convert", ""} {
 		if got, ok := CapabilityOf(typ); ok {
 			t.Errorf("CapabilityOf(%q) = %q,true，期望无能力", typ, got)
+		}
+	}
+}
+
+// TestCapabilityOfFollowsModelFieldDeclaration 固定判据的来源：
+// 承载生成提交 ⟺ 该类型声明了模型选择字段（optionsFrom=modelCatalog）。
+// 前端 nodeTypeUsesModel 取的是同一个事实：两端不各自另立一份清单，
+// 提交侧也不得写 kind 白名单。
+func TestCapabilityOfFollowsModelFieldDeclaration(t *testing.T) {
+	for _, typ := range Types() {
+		fields, _ := Fields(typ)
+		hasModel := false
+		for _, f := range fields {
+			if f.OptionsFrom == OptionsSourceModelCatalog {
+				hasModel = true
+				break
+			}
+		}
+		_, ok := CapabilityOf(typ)
+		switch {
+		case hasModel && !ok:
+			t.Errorf("%s 声明了模型选择字段，应当承载生成提交", typ)
+		case !hasModel && ok:
+			t.Errorf("%s 未声明模型选择字段，不得承载生成提交", typ)
 		}
 	}
 }
