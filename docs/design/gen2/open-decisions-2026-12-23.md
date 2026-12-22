@@ -1,0 +1,554 @@
+# 跨域未决清单（open decisions，2026-12-23）
+
+> 状态：**未决清单，不是裁决**。本文是**本轮跨域未决项的唯一清单载体**——每条固定给出：编号、事项、现象/证据（文件:行，逐条实读核对）、候选口径（并列，不预设裁决）、倾向（标注为倾向、须注明拍板人）、当前阻塞了哪批施工、结项条件、关联提交。
+> **为什么单独立这份文件**：`docs/design/gen2/technical-debt-ledger.md` 第 3 行自述「本文只收录 canvas 跨子包轴散居分析挖出的条目」；把 drama / 前端分层 / admin 形态名 / stores 归属等跨域未决项写进去会破坏它自己的范围声明，等于在既有台账里塞第二份不相干的清单。故本文与该台账**分工明确、互不重叠**。
+> **与其它台账的关系**：canvas 域内轴散居类债务见 `technical-debt-ledger.md`（DEBT-CANVAS-AX-01 ~ AX-05）；跨端清单台账见 `declaration-ledger.md`；拍板范式见 `debt-rulings-2026-12-21.md`。本文**不复制**它们的条目内容，只在必要时做**一行指针**。
+> **纪律**：每条「倾向」都标注为倾向，裁决权归「须拍板人」栏列出的人；**倾向不是裁决**。§2.1 判据总则（`AGENTS.md`）是唯一判据来源，本文不新增判据。
+
+## 0. 本清单的读法
+
+- **编号**：`OD-2026-12-23-nn`。`OD` = open decision；日期固定为本轮盘点日，编号不复用、不回收。
+- **状态词**：**待裁定** = 缺陷/缺口已坐实，修法或归属需责任人先拍板；**已落地·待回填** = 实现已落地，但文档口径尚未回填（本批只订正文档，不改代码）；**待施工** = 口径已定、施工未开始；**观察项** = 已登记的形态事实，**不单方面裁定**，仅供后续评审取用。
+- **证据纪律**：每条证据都带 `文件:行`，**逐条实读核对**（2026-12-23 核对）；行号以核对时的仓库状态为准，行号漂移即失效，需重新核对。
+- **不按数量判**：条目只描述**性质**（两份清单 / 归属散居 / 守卫缺位 / 形态事实），不描述行数、文件数、符号数。
+
+---
+
+## OD-2026-12-23-01 · `capability/agentgateway` 的归属——已落地·待回填
+
+### 事项
+
+该能力包此前登记为【待裁定】（归属候选：① 补齐为标准能力包；② 整体移出 `capability/`）。本轮它**已按口径 ① 落地**，AGENTS.md 的三处口径（§2 目标仓库形状、§3.1 能力包表、§3.1 专段）尚未回填。本条是**已落地待回填**，**不是待裁定**。
+
+### 现象 / 证据（逐条实读核对）
+
+**已落地形态**（提交 `b68910e6b`）：
+
+- `backend/capability/agentgateway/api/contract.go:1-11` — `api/` 包自述：「the contract lives in api/, the credential rules in token/, the operation journal in operations/ and the HTTP transport in surface/http」。
+- `backend/capability/agentgateway/facade.go:1-13` — 域根包自述：「The domain root is a thin aggregate」；同文件 `:22-30` 是类型别名（`DelegationClaims` / `ApprovalClaims` / `ApprovalTarget` / `ApprovalBinding` / `ApprovalExpiry` / `PlatformError` / `Config`），`:32-56` 是常量别名，`:58-100` 是**单行转发**（`return token.SignToken(...)` 等）。
+- `backend/capability/agentgateway/module.go:36` — `func New(deps api.Deps) (*Module, error)`：域根唯一构造入口，形状为 `New(Deps)`（其上 `:33-35` 是构造期 fail-closed 的自述注释）。
+- `backend/capability/agentgateway/token/token.go:1-11` — 新不变量子包 `token/`（凭证轴）：「owns one invariant: a caller may only act under a credential the capability itself signed, and a caller may only act on what it owns」；同文件 `:95` `SignToken`、`:251` `AuthenticatePlatform`（平台认证顺序）、`:284` `RequireDelegatedOwner`（归属规则）。
+- `backend/capability/agentgateway/surface/http/handler.go:18` — HTTP 适配面在 `surface/http/`：`"net/http"` 只出现在 `surface/http/` 下（`grep -r "net/http" backend/capability/agentgateway` 命中 13 处，**全部**在 `surface/http/`）。
+- `backend/capability/agentgateway/api/deps.go:17-31` — `OwnerIdentity` 端口与 `Deps` 结构体落在 `api/deps.go`（G3 要求端口仅组合根引用，故 `facade` 不能别名 `Deps`）。
+- `backend/assembly/agentworker_wiring.go:155` — 组合根注入形态：`agentgateway.New(agentgatewayapi.Deps{`。
+- `backend/capability/agentgateway/api/contracttest/contracttest.go:78` — `func Run[T any](t *testing.T, newModule func(api.Deps) (T, error))`：契约测试按 §R5 落在 `api/contracttest/`。
+
+**整改前的旧形态**（提交 `b68910e6b` 的父提交快照，保留作历史）：
+
+- `b68910e6b^:backend/capability/agentgateway/approval.go:10`、`config.go:13`、`gateway.go:11`、`ownercheck.go:7`、`tokens.go:10` — 域根 5 个生产 `.go` **全部** import `net/http`。
+- `b68910e6b^:backend/capability/agentgateway/gateway.go:180` — `func (g *AgentWorkerGateway) ServeHTTP(w http.ResponseWriter, r *http.Request)`：域根直接实现 `ServeHTTP`——**域根即 IO 适配面**。
+- `b68910e6b^:backend/capability/agentgateway/gateway.go:25` / `:43` — 旧域根类型 `AgentWorkerGateway` 与 `func New(deps Deps) (*AgentWorkerGateway, error)`。
+
+**同域边登记**：
+
+- `backend/scripts/arch/dag.txt:64` — `agentgateway . token`：域根 → `token` 的同域邻接边已登记（提交 `02154f348`）。
+
+**IO 名册现状**：
+
+- `backend/scripts/arch/g5_subpackage_discipline.go:36` — `func ioRoster()` 是 IO 能力名册的唯一真源，当前 11 个成员：`store` / `billing` / `assets` / `task` / `generation` / `audit` / `eventbus` / `policysettings` / `identity` / `db` / `sql`——**不含 `agentgateway`**。
+- `backend/scripts/arch/g5_subpackage_props.go:65-77` — `rosterSibling` 的判定：只有「被 import 的**兄弟**包」且**包名**在名册里才判红。
+
+### 候选口径
+
+- **口径 ①（实际采用）**：保留在 `capability/`，按标准能力包形状落地——`api/` 契约面 + 域根 `facade.go` + `module.go` + 不变量子包 `token/` + `surface/http/` 适配面。
+- **口径 ②（被放弃）**：整体移出 `capability/`（判为基础设施 / 外部网关代理）。**放弃理由**：该包确实在做能力包的事（审批、令牌、归属校验），且持有自有的表与语句（`backend/capability/agentgateway/operations/store/store.go:16` 是自有语句常量），具备能力包要件；缺的是**形状**，不是**归属**。
+
+### 倾向
+
+不适用——口径 ① **已落地**，无待拍板项。剩下的只是**文档回填**（本批已做）。
+
+### 当前阻塞了哪批施工
+
+无。落地已完成（`b68910e6b` + `02154f348`），本条阻塞的只有文档口径。
+
+### 结项条件
+
+AGENTS.md 三处口径回填完毕（§2 清单、§3.1 表、§3.1 专段）即结项。
+
+### 关联提交
+
+- `b68910e6b` — `refactor(agentgateway): 代理网关 - 域根 IO 适配面整改为 api 契约面 + module + surface/http 标准能力包形状`。
+- `02154f348` — `fix(arch): agentgateway - 补登 域根→token 同域邻接边到 dag.txt 登记表`。
+- **待回填**：本条的口径回填提交（AGENTS.md §2 目标仓库形状、§3.1 能力包表、§3.1 专段、§6 IO 名册行已改为「已落地」并附本条提交号）——提交号待本批文档提交后回填。
+
+---
+
+## OD-2026-12-23-02 · `web/src/contracts/` 的归属——已落地·待回填（守卫侧登记未清理）
+
+### 事项
+
+该顶层目录此前登记为【待裁定】（四条候选口径并列）。本轮**已裁定并入 drama 域**（口径 ①，走跨端声明三件套），前端手抄件已删、**目录已不存在**。但前端守卫 `SRC_LAYERS` 对 `contracts` 的【待裁定】登记**属另一批（B2b）尚未清理**——**不得写成已清理**。
+
+### 现象 / 证据（逐条实读核对）
+
+**已落地形态**（提交 `6568f5444`）：
+
+- `web/src/contracts/` — **目录已不存在**（提交 `6568f5444` 删除了唯一文件 `web/src/contracts/drama-limits.ts`；该提交后目录为空并已消失；`Test-Path web/src/contracts` 返回 `False`）。
+- `web/src/features/drama/model/limits.ts:1` — 前端限额表改为**只读后端生成物**：`import artifact from './generated/drama-limits.json'`；同文件 `:24` — `export const DRAMA_LIMITS: DramaLimits = artifact`（导出面与生成物逐项一致，不筛键、不改值、不加默认值）。
+- `web/src/features/drama/model/limits.ts:3-17` — 文件头写明三件套：真源是后端 `modules/drama/api` 里带 `Limits fixed by the Drama plan` 标记的 const 块，由 `api/declgen_test.go` 单向生成；前端**不得手写任何限额数值**。
+- `backend/modules/drama/api/contract.go:31` — 后端真源的 const 块标记注释 `// Limits fixed by the Drama plan.`。
+- `backend/modules/drama/api/declgen_test.go:36` — `const limitsBlockMarker = "Limits fixed by the Drama plan"`：生成器按**文档注释标记**圈定 const 块（不按常量名硬选）。
+- `backend/modules/drama/api/declgen_test.go:40` — `const limitsArtifactRelPath = "../../../../web/src/features/drama/model/generated/drama-limits.json"`：生成物出口路径。
+- `backend/modules/drama/api/declgen_test.go:259` — `func TestDramaLimitsArtifactCurrent(t *testing.T)`：逐字节陈旧检查。
+- `web/src/features/drama/model/limits.test.ts` — 前端侧窄测（随同批新增）。
+
+**守卫侧尚未清理**：
+
+- `web/scripts/guard.mjs:1837-1841` — `SRC_LAYERS` 里 `contracts` 仍登记为 `status: 'pending-decision'`，note 仍写「规划外单文件层，归属待裁定（AGENTS.md §7.1 四条候选口径并列）」。
+- `web/scripts/guard.mjs:1870-1881` — 待裁定层的 observe 通道（每轮 observe 一次，不判红）。
+- `web/scripts/guard.test.ts:1130` — 元测试用例名仍写「G41a 待裁定分层：contracts/ 显式登记为待裁定层（observe，不判红）」。
+
+### 候选口径
+
+- **口径 ①（已裁定并落地）**：并入 drama 域 + 走跨端声明三件套（后端 `modules/drama/api/contract.go` 为唯一真源 → 前端生成物 → 逐字节陈旧检查 + 禁手写守卫）。
+- **口径 ②（被放弃）**：升为跨域 contracts 层（`services/api/`）——被放弃，因为该表是 **drama 域专属**，其它 feature/capability 零消费。
+- **口径 ③（被放弃）**：归 `foundation/`——被放弃，因为该表带 drama 业务语义，不属「无业务语义纯合同」。
+- **口径 ④（被放弃）**：保留顶层但补准入判据——被放弃，因为顶层单文件层就是「规划外层」，保留即保留一个无消费方的空层。
+
+### 倾向
+
+不适用——口径 ① **已由用户于 2026-12-23 裁定并落地**。**依据**：该表是 drama 域专属、其它 feature/capability 零消费（消费点全部在 `web/src/features/drama/`）；且它是后端限额表的**未登记手抄**（`web/src/contracts/drama-limits.ts` 手写 13 个键，而后端真源生成物 `web/src/features/drama/model/generated/drama-limits.json` 有 21 个键——两份不等，手抄件是缺了 8 项的**不完整副本**）。
+
+### 当前阻塞了哪批施工
+
+**守卫侧清理（B2b）**：`SRC_LAYERS` 的 `contracts` 条目与 G41a 元测试仍按「待裁定层」描述，与已落地的现实不符；该批需由**前端 owner** 处理（本批不改 `web/scripts/**`，不在本批写域）。
+
+### 结项条件
+
+B2b 落地：`web/scripts/guard.mjs` 的 `SRC_LAYERS` 中 `contracts` 条目移除（或改 `status`），`web/scripts/guard.test.ts:1130` 的用例相应更新，AGENTS.md §6「目录黑名单（前端）」与 §7.1 的 `contracts` 层描述同步订正。
+
+### 关联提交
+
+- `6568f5444` — `refactor(drama): 短剧 - 限额表归位 drama 域并改读后端生成物，删除前端手抄 contracts 层`。
+- `1bce84fc4` — `feat(drama): 短剧 - 限额表跨端声明生成器与陈旧守卫`（后端真源与生成器）。
+- **待回填**：本条的口径回填提交（AGENTS.md §7.1 目录树与 `contracts/` 段、§6「目录黑名单（前端）」行已按「已落地·守卫侧未清理」口径订正）——提交号待本批文档提交后回填。**本条尚未结项**：结项条件里的 B2b（守卫 `SRC_LAYERS` 清理）仍未落地。
+
+---
+
+## OD-2026-12-23-03 · `web/src/features/admin/model/ports` 形态名与 G8 任意深度档——已落地·待回填
+
+### 事项
+
+G8 目录名黑名单的 `scope: 'root'` → `'any'` 切换，前提是**先裁决**「一轴一文件端口声明目录用哪个目录名」。本轮**已裁定并落地**：admin 域的端口声明目录由 `ports/` **改名为 `axes/`**（消名，不再命中黑名单名），同时 G8 切换到任意深度档。
+
+**口径已定、提交已发生**，但 **AGENTS.md §6「目录黑名单（前端）」条目仍写着旧路径与「未裁决」表述**——本条是**文档口径待回填**。
+
+### 现象 / 证据（逐条实读核对）
+
+**已落地形态**（提交 `eba2b3ab6`）：
+
+- `web/src/features/admin/model/axes/` — 目录存在，共 22 个轴文件（提交前为 `model/ports/` 的 22 个文件，改名为纯 rename，`git show --stat eba2b3ab6` 显示 22 个文件均 0 行变化）。
+- `web/src/features/admin/model/ports.ts:25-46` — 聚合文件改为从 `./axes/<轴>` 导入；同文件 `:9` 文件头写明「每条轴的端口契约声明在 ./axes/ 下的同名文件（目录 = 能力轴声明面：一个文件一条轴）」。
+- `web/scripts/guard.mjs:877` — `const PORT_AREA_NAMES = {`：端口声明区的**单处登记**，扫描范围 / 锚点语义 / G20 文案全部从它派生，不按域的具体路径硬编码。
+- `web/scripts/guard.mjs:1793-1802` — `FORBIDDEN_DIRS`：8 个黑名单名**全部**为 `scope: 'any'`（原先 `domain` / `application` / `adapters` / `ports` 四条是 `scope: 'root'`）——**切换已发生**。
+- `web/scripts/guard.mjs:1903-1904` — `forbiddenDirs` / `walkForbiddenDirs`：判定改读登记项的 `scope`。
+- `web/scripts/guard.mjs:1909` — 命中条件 `rule && (depth === 0 || rule.scope === 'any')`。
+- `web/scripts/guard.test.ts:1028-1029` — 元测试夹具：「⑥ 域内合法形态：model/axes/（一轴一文件的端口声明目录形态，目录名见 PORT_AREA_NAMES 登记）不判红 → 绿。」
+- `web/scripts/guard.test.ts:667-669` — G21 端口声明区目录名登记驱动的用例，夹具路径 `features/admin/model/axes/audit.ts`。
+- `web/scripts/guard.test.ts:555-557` — 「端口声明在子目录下仍被扫描：model/axes/<轴>.ts 的 G24/G24b/G22a 照常生效，删掉即绿」。
+
+**改名后仓库内黑名单目录名的实际存量**（`Get-ChildItem -Recurse -Directory web/src -Include 'ports','domain','application','adapters','shared','common','pkg','utils'` 命中）：
+
+- `web/src/app/adapters` — §7.12 登记的**装配位置**（`web/scripts/guard.mjs:1829` 的 `registeredAssemblyDirs: ['adapters']`），不是域内分层桶。
+- `web/src/shared` — §7.1 登记的**合法层**。
+- `web/src/features/admin/model/axes`、`web/src/features/agent/model/configs`、`web/src/features/agent/model/run-request` — **均不在** 8 名黑名单内。
+
+### 候选口径
+
+- **口径 ①（实际采用）**：端口声明目录改用**不在黑名单内**的语义名（`axes/`，即「能力轴声明面」），同时把 G8 全部 8 名切到任意深度档——**改名 + 切档同批落地**，避免「切档后才命中既有合法形态」。
+- **口径 ②（被放弃）**：保留 `ports/` 目录名，改为给 G8 加例外名单——被放弃，因为例外名单是「已知违规仍放过」，与 §6「零 baseline」冲突，且改一次名即可消解。
+
+### 倾向
+
+不适用——口径 ① **已落地**（提交 `eba2b3ab6`）。**实际提交号以集成者回填为准**（本条记的是该提交已发生，落地形态已实读核对）。
+
+### 当前阻塞了哪批施工
+
+无施工阻塞。阻塞的是 **AGENTS.md 文档口径**：§6「目录黑名单（前端）」条目仍写 `scope: 'root'` 两档、仍写旧路径 `web/src/features/admin/model/ports/`、仍标「【候选口径·未裁决】…本批不做该切换」——**与已落地的现实相反**，本批已订正。
+
+### 结项条件
+
+AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订正为 `axes/` 与「任意深度档」，即结项。
+
+### 关联提交
+
+- `eba2b3ab6` — `refactor(web): admin 端口声明目录消名（ports/→axes/）+ 端口声明区登记化 + G8 任意深度`。
+- `3240c816b` — `adapters` 一侧已消名为不变量目录 `model/run-request/`（另一侧的先例，形态名由「技术分层名」改为「不变量语义名」）。
+- **待回填**：本条的口径回填提交（AGENTS.md §6「目录黑名单（前端）」行、§10.1 第二/五步、§10.3 失败语义表的路径与行号引用已订正为 `axes/` 与「任意深度档」）——提交号待本批文档提交后回填。
+
+---
+
+## OD-2026-12-23-04 · `web/src/stores/` 的归属——待裁定
+
+### 事项
+
+`web/src/stores/` 在 §7.1 的目标目录树里是**规划位置**，但**实现不存在**——各域真源实际落在各域 `model/store*.ts`。是否补建该顶层目录、以及顶层树里这条该保留还是删除，属**待裁定**。
+
+### 现象 / 证据（逐条实读核对）
+
+- `AGENTS.md:287` — 目标目录树里该行标注「【规划存在、实现不存在】最小原子真源；真源实际落在各域 `model/store*.ts`」。
+- `web/src/stores` — **目录不存在**（`Test-Path web/src/stores` 返回 `False`）。
+- `web/src/features/agent/model/store.ts:1` — `import { create } from 'zustand'`：agent 域的真源是域内 `model/store.ts`（同目录另有 `store-conversation.ts` / `store-data.ts` / `store-layout.ts` / `store-surface.ts` 四个分片）。
+- `web/src/features/canvas/model/store.ts:1` — 同形态：canvas 域真源也在域内 `model/store.ts`（另有 `store-conflicts.ts` / `store-drafts.ts` / `store-models.ts` / `store-notices.ts` / `store-session.ts` / `store-ui.ts`）。
+
+### 候选口径
+
+- **口径 ①**：删掉目标树里的 `stores/` 行——**承认现状**（真源就在各域 `model/`，顶层目录没有消费方，建了就是空目录）。
+- **口径 ②**：保留 `stores/` 并补建——作为跨域共享的最小原子真源。代价：当前**没有任何消费方**跨域读 store；先建后用是「预留式抽象」。
+- **口径 ③**：保留 `stores/` 行但只作为「规划位置」长期挂账，注明实现落在各域——即现状写法，但措辞要改成明示「不打算建」。
+
+### 倾向
+
+**倾向口径 ①**（删掉目标树里的该行，或改写为明示「真源在各域 `model/store*.ts`，不设顶层目录」）。理由：§2.1「声明单一真源」+「归属唯一」——真源已唯一落在各域，顶层再建一份即第二份；且无消费方。**倾向不是裁决**。
+
+### 当前阻塞了哪批施工
+
+不阻塞具体施工面；但目标目录树（§7.1）是前端新批次「往哪放」的参照，挂着一条**规划存在、实现不存在**的位置会让后续批次反复犹豫。
+
+### 结项条件
+
+责任人拍板后：§7.1 目标目录树同步订正，且若选口径 ② 则需同时给出首个真实消费方（否则仍应回到口径 ①）。
+
+### 关联提交
+
+无（纯口径项，尚未施工）。
+
+---
+
+## OD-2026-12-23-05 · 前端 `capabilities/{drama,project,workbench}` 三个包无后端 capability 对应物——待裁定
+
+### 事项
+
+`AGENTS.md` §7.13 写明「能力包 `web/src/capabilities/<name>/`（与后端 `backend/capability/*` **同名同边界**）」。但前端 `capabilities/` 实有 18 个包，其中 `drama` / `project` / `workbench` 三个**在后端 `backend/capability/` 没有同名对应物**——后端它们是**业务域**（`backend/modules/`）。这三个包是「前端自造能力包」还是「后端业务域的前端投影」，需**待裁定**。
+
+### 现象 / 证据（逐条实读核对）
+
+- `AGENTS.md:431` — §7.13 的口径原文：「能力包 `web/src/capabilities/<name>/`（与后端 `backend/capability/*` 同名同边界）」。
+- `web/src/capabilities` — 实有 **18** 个子目录：`affiliate` / `agent` / `announcements` / `assets` / `audit` / `billing` / `channeladmin` / `drama` / `identity` / `logicalmodel` / `mail` / `payment` / `policysettings` / `project` / `protocol` / `storage-quota` / `task` / `workbench`。
+- `backend/capability` — 实有 **18** 个子目录：`affiliate` / `agentgateway` / `announcements` / `assets` / `audit` / `billing` / `channeladmin` / `eventbus` / `generation` / `identity` / `logicalmodel` / `mail` / `payment` / `policysettings` / `protocol` / `provider` / `storagequota` / `task`。
+- **集合差**（逐一比对两个目录列表）：前端独有 = `agent` / `drama` / `project` / `storage-quota` / `workbench`；后端独有 = `agentgateway` / `eventbus` / `generation` / `provider` / `storagequota`。
+- `backend/modules/drama/module.go:1` — `package drama`：后端 drama 是**业务域**（`modules/`），不是能力包。
+- `backend/modules/project/module.go:1` — `package project`：同上。
+- `backend/modules/workbench/module.go:1` — `package workbench`：同上。
+- `web/src/capabilities/drama/contract.ts:7` — `export interface DramaWorkSettings`：该包持有一份 **drama 业务域**的 wire 合同（业务语义，非能力语义）。
+
+**命名差异的两处旁证**（同属「同名同边界」口径的偏差，一并登记，不单方面裁定）：
+
+- `web/src/capabilities/agent/` vs `backend/capability/agentgateway/` — 同一边界、**名字不同**。
+- `web/src/capabilities/storage-quota/` vs `backend/capability/storagequota/` — 同一边界、**连字符写法不同**。
+
+### 候选口径
+
+- **口径 ①**：承认前端 `capabilities/` 层存在「业务域投影」这一类包——把 §7.13 的口径从「同名同边界」改为「同名同边界**或**明确登记的前端业务域投影」，并逐个登记这三个包。
+- **口径 ②**：把这三个包迁出 `capabilities/`，改放 `features/`（前端能力包层只保留与后端 capability 一一对应的包）。代价：前端能力包层失去跨域复用的合同出口。
+- **口径 ③**：后端补建 `capability/drama` / `capability/project` / `capability/workbench`。代价：把业务域抬成能力包，违反 §3.1「业务域薄、能力包厚」——**不推荐**。
+- **口径 ④**：§7.13 的「同名同边界」口径收紧为**硬约束**，并把 `agent` / `storage-quota` 的命名差异一并改齐。代价：改名波及 import 与文档引用面。
+
+### 倾向
+
+**倾向口径 ①**（把「业务域投影」显式登记为前端能力包层的一种合法形态，并同时登记 `agent` / `storage-quota` 的命名偏差）。理由：前端能力包层的职责是「与后端能力面一致的合同 DTO + 客户端端口 + 适配器」，而 `capabilities/drama` 持的正是 drama 域的 wire 合同——它的**消费方跨域**（装配层 `web/src/app/adapters/drama-capability-ports.ts:1` 从 `@/capabilities/drama` 取 `DramaAdapter`），放 `features/` 会让装配层反向依赖业务域门面。**倾向不是裁决**。
+
+### 当前阻塞了哪批施工
+
+不阻塞具体施工面；阻塞的是**「前端能力包层能放什么」这一判据的确定性**——口径不落，下一批新增前端包时无法判断该放 `capabilities/` 还是 `features/`。
+
+### 结项条件
+
+责任人拍板后：§7.13 口径同步订正，且三个（实为五个：含命名偏差）包逐个登记或改齐。
+
+### 关联提交
+
+无（纯口径项，尚未施工）。
+
+---
+
+## OD-2026-12-23-06 · `capabilities/drama` 存在两套重叠的 wire 合同——待裁定
+
+### 事项
+
+前端 drama 能力包内 `contract.ts` 与 `contracts.ts` **各写一遍**同名同形状的 wire 合同——这是**第二份清单**。两份谁是真源、另一份如何处置，需**待裁定**（处置方向与 OD-2026-12-23-05 的口径联动）。
+
+### 现象 / 证据（逐条实读核对）
+
+**`web/src/capabilities/drama/contract.ts` 的导出面**（`grep -n "^export"` 实读）：
+
+- `:1` `DramaWorkStatus`、`:2` `DramaWorkMode`、`:3` `DramaStage`、`:4` `DramaConfirmScope`、`:5` `DramaEpisodeStatus`
+- `:7` `DramaWorkSettings`、`:15` `DramaWork`、`:25` `DramaChapterSummary`、`:31` `DramaEpisode`、`:44` `DramaWorkDetail`
+- `:49` `CreateWorkInput`、`:58` `ImportChapterInput`、`:62` `DramaDispatchResult`、`:67` `DramaJobResultOutcome`、`:75` `DramaWorkAdvance`、`:80` `DramaCut`、`:86` `DramaEpisodeContext`、`:94` `DramaEpisodeSelection`
+- `:99` `DramaAdapter`（聚合端口）
+- `:143` `DramaErrorCode`、`:155` `DramaError`、`:162` `DramaApiError`
+
+**`web/src/capabilities/drama/contracts.ts` 的导出面**（`grep -n "^export"` 实读）：
+
+- `:9` `DramaWorkSettings`、`:18` `DramaWorkDTO`、`:29` `DramaChapterSummaryDTO`、`:36` `DramaEpisodeDTO`、`:53` `DramaWorkDetailDTO`
+- `:59` `DramaCreateWorkRequest`、`:69` `DramaUpdateSettingsRequest`、`:75` `DramaChapterInput`、`:80` `DramaImportChaptersRequest`、`:86` `DramaImportResultDTO`、`:92` `DramaAutoSplitRequest`、`:97` `DramaCreateEpisodesRequest`、`:102` `DramaEpisodeContextDTO`
+- `:121` `DramaError`
+
+**重叠项**（两份各写一遍、形状等价或近似等价）：
+
+| 形状 | `contract.ts` | `contracts.ts` |
+| --- | --- | --- |
+| 工作设定 | `:7` `DramaWorkSettings` | `:9` `DramaWorkSettings`（同名） |
+| 工作 DTO | `:15` `DramaWork` | `:18` `DramaWorkDTO` |
+| 章节摘要 | `:25` `DramaChapterSummary` | `:29` `DramaChapterSummaryDTO` |
+| 剧集 | `:31` `DramaEpisode` | `:36` `DramaEpisodeDTO` |
+| 工作详情 | `:44` `DramaWorkDetail` | `:53` `DramaWorkDetailDTO` |
+| 创建请求 | `:49` `CreateWorkInput` | `:59` `DramaCreateWorkRequest` |
+| 章节输入 | `:58` `ImportChapterInput` | `:75` `DramaChapterInput` |
+| 剧集上下文 | `:86` `DramaEpisodeContext` | `:102` `DramaEpisodeContextDTO` |
+| 错误信封 | `:155` `DramaError`（`kind: DramaErrorCode`） | `:121` `DramaError`（`kind` 为裸字面量联合） |
+
+**三处已存在的形状漂移**（说明这不是「同一份的两个副本」，而是**两份各自演化的清单**）：
+
+- `web/src/capabilities/drama/contracts.ts:45-47` — `confirmed_fingerprint?` / `confirmed_at?` / `prompt_fingerprint?` 三字段**只存在于** `contracts.ts` 的 `DramaEpisodeDTO`；`contract.ts:31-43` 的 `DramaEpisode` 没有这三个字段。
+- `web/src/capabilities/drama/contracts.ts:63` — `mode: string`（**未收窄**）；而 `contract.ts:11` / `:53` 的 `mode` 是具名的 `DramaWorkMode` 联合类型。
+- `web/src/capabilities/drama/contract.ts:143-154` — `DramaErrorCode` 是 `'drama.unauthenticated' | 'drama.denied' | ...`（**带 `drama.` 前缀**）；`contracts.ts:122-133` 的 `kind` 是 `'unauthenticated' | 'too_large' | ...`（**无前缀**）。同一错误分类，两套拼写。
+
+**消费面**（决定哪一份是活的那一份）：
+
+- `web/src/capabilities/drama/index.ts:1-3` — 包门面只再导出 `./adapter` 与 `./contract`：`export { createDramaAdapter, isDramaFeatureDisabled, type DramaAdapterDeps } from './adapter'`、`export { DramaApiError } from './contract'`、`export type * from './contract'`。**`contracts.ts` 未进包门面。**
+- `web/src/app/adapters/drama-capability-ports.ts:1` — 装配层取 `import type { DramaAdapter, DramaWork, DramaEpisode as ApiEpisode } from '@/capabilities/drama'`（走包门面 → 即 `contract.ts` 一侧）。
+- `web/src/features/drama/model/types.ts:2` — 业务域取 `DramaWorkSettings` 等（同样走包门面 → `contract.ts` 一侧）。
+- `web/src/capabilities/drama/ports.ts:1-12` — **唯一** import `./contracts` 的地方（`from './contracts'`）。
+
+### 候选口径
+
+- **口径 ①**：以 `contract.ts` 为唯一真源（它已是活的那一份：包门面与两个消费方都走它），`contracts.ts` 整块删除或降级为内部实现。代价：`ports.ts` 需改指 `./contract`。
+- **口径 ②**：以 `contracts.ts` 为唯一真源，`contract.ts` 删除。代价：包门面与两个消费方的 import 路径要改；且 `contracts.ts` 的 `mode: string` 与无前缀错误码**比 `contract.ts` 弱**——真源选它等于把收窄成果倒回去。
+- **口径 ③**：两份都留，但把 `contracts.ts` 明确降级为「请求 DTO 子集」并改名以示区别。代价：仍是两份清单，只是加了免责声明——**不推荐**。
+
+### 倾向
+
+**倾向口径 ①**（`contract.ts` 为唯一真源）。理由：① 它是活的那一份（包门面 + 装配层 + 业务域三处消费都走它）；② 它的错误分类**带域前缀**（`drama.*`）、`mode` **具名收窄**，与 §2.1「声明单一真源 + 同一串 key 不得出现两次」一致；③ `contracts.ts` 当前**只被同包内一个死端口引用**（见 OD-2026-12-23-07），删除面极小。**倾向不是裁决**。
+
+### 当前阻塞了哪批施工
+
+不阻塞具体施工面；阻塞的是**「前端 drama 的 wire 合同真源在哪」**——不定真源，下一次改字段就会继续两边各改一半。
+
+### 结项条件
+
+拍板后：一份删除、另一份保留为唯一真源，`ports.ts` 的 import 改指真源，且**全仓 grep 不再出现第二份**同名形状；前端类型检查与窄测通过。
+
+### 关联提交
+
+无（纯口径项，尚未施工）。
+
+---
+
+## OD-2026-12-23-07 · `capabilities/drama/ports.ts` 的 `DramaApiPort` 全仓无引用——待裁定
+
+### 事项
+
+`web/src/capabilities/drama/ports.ts` 声明的 `DramaApiPort`（14 个方法）在**全仓无任何引用**——是**死端口声明**。删还是接，需**待裁定**（与 OD-2026-12-23-06 的处置联动：它正是 `contracts.ts` 的唯一消费者）。
+
+### 现象 / 证据（逐条实读核对）
+
+- `web/src/capabilities/drama/ports.ts:14` — `export interface DramaApiPort {`：声明起点；同接口方法见 `:15`（`listWorks`）、`:16`（`createWork`）、`:17`（`getWork`）、`:19`（`updateSettings`）、`:22`（`bindProject`）、`:25`（`importChapters`）、`:32`（`autoSplitEpisodes`）、`:38`（`createEpisodes`）、`:43`（`listEpisodes`）、`:45`（`getEpisodeContext`）、`:46`（`start`）、`:47`（`pause`）、`:48`（`resume`）。
+- `web/src/capabilities/drama/ports.ts:1-12` — 该文件的全部 import 都来自 `./contracts`（`DramaAutoSplitRequest` / `DramaCreateEpisodesRequest` / `DramaCreateWorkRequest` / `DramaEpisodeContextDTO` / `DramaEpisodeDTO` / `DramaImportChaptersRequest` / `DramaImportResultDTO` / `DramaUpdateSettingsRequest` / `DramaWorkDetailDTO` / `DramaWorkDTO`）——**它正是 `contracts.ts` 的唯一消费者**。
+- **全仓引用核对**：`grep -rn "DramaApiPort"` 在**整个仓库**只命中 **1 处**——`web/src/capabilities/drama/ports.ts:14` 自身的声明。**无任何 import、无任何实现、无任何消费方。**
+- `grep -rn "capabilities/drama/ports"` — **0 命中**（无人按路径引用该文件）。
+- `web/src/capabilities/drama/index.ts:1-3` — 包门面**未**再导出 `./ports`（只导出 `./adapter` 与 `./contract`）——该端口**没有出口**。
+
+### 候选口径
+
+- **口径 ①**：**删除** `ports.ts`（连带 `contracts.ts` 若按 OD-06 口径 ① 一并处置）。理由：14 个方法的端口没有任何实现也没有消费者，是纯死声明。
+- **口径 ②**：**接线**——把 `DramaApiPort` 变成装配层实际注入的端口（当前 `web/src/app/adapters/drama-capability-ports.ts:1` 实现的是 `DramaAdapter` 形状）。代价：接口形状与既有 `DramaAdapter`（`web/src/capabilities/drama/contract.ts:99-143`）**不同构**，等于**第二份端口**——与 §2.1「声明单一真源」冲突。
+- **口径 ③**：保留但标注为「预留端口」。**不推荐**：§3.1「通用层准入判据」的拒绝项明列「只服务单一消费者却夹带它的私有语义」「预留式抽象」。
+
+### 倾向
+
+**倾向口径 ①（删除）**。理由：全仓零引用 + 无出口 + 无实现；且它是 `contracts.ts` 唯一消费者——删掉它，OD-2026-12-23-06 的「第二份清单」问题**一并消解**。**倾向不是裁决**。
+
+### 当前阻塞了哪批施工
+
+不阻塞具体施工面；阻塞的是**「前端 drama 的端口声明真源在哪」**——现有两套端口（`DramaAdapter` 与 `DramaApiPort`）形状不同构，必有一套是多余的。
+
+### 结项条件
+
+拍板后：要么删除（并核 `grep -rn "DramaApiPort"` 归零），要么接线（并核 `grep -rn "DramaApiPort"` 有实现方 + 消费方，且与 `DramaAdapter` 不构成两份等价端口）。
+
+### 关联提交
+
+无（纯口径项，尚未施工）。
+
+---
+
+
+## OD-2026-12-23-08 · 跨端声明镜像的「陈旧检查」没有 CI 执行者——待裁定
+
+### 事项
+
+跨端声明三件套的第三件是「陈旧检查」。后端与前端两侧的检查都**已实现**，但**仓库没有 CI 配置**，这些检查**没有自动执行者**——只在开发者本地手动跑时才生效。是否引入 CI 执行者、由谁维护，需**待裁定**。
+
+### 现象 / 证据（逐条实读核对）
+
+- **仓库无 CI 配置**：`Test-Path .github` 返回 `False`；`Get-ChildItem -Recurse -Include *.yml,*.yaml` 在仓库根下只命中 `docker-compose.yml`（**不是** CI 定义）；无 `.gitlab-ci.yml` / `Jenkinsfile` / `Makefile`。
+- `backend/modules/canvas/node/declgen_test.go:137` — `func TestDeclarationArtifactCurrent(t *testing.T)`：canvas 节点声明生成物的逐字节陈旧检查（真源常量块 → 生成物）。
+- `backend/modules/canvas/node/declgen_test.go:27` — `const artifactRelPath = ../../../../web/src/features/canvas/model/generated/node-declarations.json`：生成物出口。
+- `backend/modules/drama/api/declgen_test.go:259` — `func TestDramaLimitsArtifactCurrent(t *testing.T)`：drama 限额表生成物的逐字节陈旧检查。
+- `backend/modules/drama/api/declgen_test.go:40` — `const limitsArtifactRelPath = ../../../../web/src/features/drama/model/generated/drama-limits.json`。
+- `web/scripts/guard.mjs:199` — 前端侧的镜像声明规则条目 `declaration-mirror`（字段清单唯一真源／后端声明生成物）。
+- `web/scripts/guard.mjs:257` / `:269` — 前端守卫读同一生成物 `src/features/canvas/model/generated/node-declarations.json`。
+- `web/package.json:16` — `verify` 脚本：本地全量校验（i18n:check + typecheck + test + build + guard + size）。它**要人手动跑**。
+
+### 候选口径
+
+- **口径 ①**：引入 CI（GitHub Actions 或等价），把「后端 `go test` + 前端 `bun run verify`」列为必需检查。代价：需要 CI 平台与凭据决策（仓库当前无 `.github/`）。
+- **口径 ②**：不引入 CI，改为**提交前钩子**（pre-commit / pre-push）跑窄检查。代价：钩子可被 `--no-verify` 绕过，强度弱于 CI。
+- **口径 ③**：维持现状（本地手动），但把「跑陈旧检查」写进**提交前自检清单**（`AGENTS.md` §10.4 已有该位）。代价：仍是**人**是执行者，闸门强度取决于自律——这是当前状态。
+
+### 倾向
+
+**倾向口径 ①**（引入 CI 并把两侧陈旧检查列为必需）。理由：§2.1「跨端清单三件套」的第③件要求「陈旧检查 + 禁手写守卫」，**检查若不自动执行就等于没有闸门**；且 `.gitattributes:9-10` 的注释已自述这个风险（「闸门只在作者机器上绿，等于没有闸门」）。**倾向不是裁决**。
+
+### 当前阻塞了哪批施工
+
+不阻塞具体施工面；阻塞的是**「跨端声明三件套才算闭环」这一判据的可信度**——三件套的第③件目前只有名义上的执行者。
+
+### 结项条件
+
+责任人拍板后：CI 配置落地且**能在一次提交上跑红**（夹具：故意改坏生成物 → CI 报红）；两侧陈旧检查都进 CI 的必需项。
+
+### 关联提交
+
+- `21ff52d41` — `fix(gitattributes): 跨端声明镜像 - 固定生成物行尾为 LF，使逐字节陈旧检查在全新 Windows clone 上恒绿`（其注释记录了「闸门只在作者机器上绿」的风险）。
+
+---
+
+## OD-2026-12-23-09 · 轴归属判据仍是语法代理，缺「轴 → 承载文件」声明真源——待施工
+
+### 事项
+
+「一轴一文件」是 §10.1 的核心判据。当前后端 observe 通道的轴归属判据是**语法代理**（靠「词表 + 记录形状」的语法特征近似），一个文件混**两条记录形状轴**不会被报出来。缺一份**机器可读的「轴 → 承载文件」声明真源**——这是该判据的下一层基础设施，**待立项**。
+
+### 现象 / 证据（逐条实读核对）
+
+- `backend/scripts/arch/g5_observe_advisory.go:530-538` — 判据的现行定义：「A vocabulary is the language one axis speaks」；值域声明轴 = 带自有值集合的具名标量类型；记录轴 = 其余类型声明；「One file owns at most one vocabulary of each kind, so a file that owns both carries two axes」。
+- `backend/scripts/arch/g5_observe_advisory.go:545-546` — 两个词表种类常量：`axisValueVocabulary`（值域声明轴）/ `axisRecordVocabulary`（记录轴）。
+- `backend/scripts/arch/g5_observe_advisory.go:602-606` — 归属的实现：`kind := axisRecordVocabulary`（非值域类型一律归记录轴）、`axis := axisID{owner: sf.Rel, kind: kind}`。
+- `backend/scripts/arch/g5_observe_advisory.go:218` — 命中条件 `if len(rep.carried) < 2 { continue }`：一个文件**只**被算作携带一条记录轴时**不报**——**两条记录形状轴混在一个文件里，因同属「记录轴」这一 kind 而被合并成一条，不触发报告**。
+- `backend/scripts/arch/g5_observe_advisory.go:199` — `func observeMultiAxisFiles(p *Project)`：多轴报告的入口（只报、不拦）。
+- `backend/scripts/arch/g5_observe_advisory.go:594` — `func buildPackageVocabulary(pkg *Package)`：按**包**建词表索引（`axisOf` 按**声明名**索引，`owner` 记的是**文件**）。
+- `backend/scripts/arch/g5_observe_advisory.go:629` — `func attributeFileAxes(idx *packageVocabulary, sf *SourceFile)`：按文件归轴。
+- **无声明真源**：`backend/scripts/arch/` 目录下**没有**任何「轴 → 承载文件」的声明文件（该目录 36 个文件已逐个列出核对：唯一的声明型数据文件是 `dag.txt`——同域**邻接**表真源，不是轴归属表）；全仓 `grep` 亦未命中任何轴映射声明（`axisMap` / `axis-map` / `axis_manifest` 等均 0 命中）。
+
+### 候选口径
+
+- **口径 ①**：新增一份**机器可读的「轴 → 承载文件」声明真源**（每个域声明自己的轴与承载文件），observe 通道改为**按声明比对**（文件里出现的轴不在声明表 → 报）。代价：各域要补声明。
+- **口径 ②**：不新增声明表，改为**细化语法代理**——把「记录轴」按**声明名分组**再判（同一 kind 内多组即多轴）。代价：仍是语法近似，轴的语义靠猜。
+- **口径 ③**：维持现状（observe 通道的语法代理 + 人工评审）。代价：§10.1 第四步「文件名按轴的语义命名」这条**人工必做项**没有机械支撑。
+
+### 倾向
+
+**倾向口径 ①**。理由：§2.1 判据总则的「声明单一真源」要求「形状已有声明 → 从声明派生；另写一份等价清单即失败」；而当前轴归属**没有任何声明**可派生——observe 通道从语法反推轴归属，是「派生的反面」。口径 ② 是过渡形态。**倾向不是裁决**。
+
+### 当前阻塞了哪批施工
+
+不阻塞具体施工面；阻塞的是**「一轴一文件」从人工自检升级为机械判据**——没有它，§10.1 第三步/第四步永远靠人守。
+
+### 结项条件
+
+立项并落地：声明真源存在 + observe 通道读它 + 夹具证明「一个文件混两条记录形状轴」会被报出（**记号**：报告条数变化要有解释，同 §10.2 第 4 条）。
+
+### 关联提交
+
+- `a7d39686f` — `refactor(canvas): 画布 - @mention 解析归位引用归一轴，refs 包按一轴一文件拆分`（一轴一文件判据的首次大范围落地）。
+
+---
+
+## OD-2026-12-23-10 · 跨端声明镜像生成物缺「eol 规则」守卫——待裁定
+
+### 事项
+
+根 `.gitattributes` 用**逐条路径规则**固定生成镜像的行尾（`text eol=lf`）。将来若**新增**一个生成镜像目录而忘记补 `.gitattributes` 规则，逐字节陈旧检查在 Windows 上会**误红**。**没有任何守卫强制这件事**——需**待裁定**。
+
+### 现象 / 证据（逐条实读核对）
+
+- `.gitattributes:1-13` — 根级文件自述：「作用域严格限定在「生成物路径」，本文件不含任何全局行尾规则」；「在 Windows 全新 clone 上 git 会把索引里的 LF 落成 CRLF，逐字节检查必然误红 —— 闸门只在作者机器上绿，等于没有闸门」。
+- `.gitattributes:15` — `/web/src/features/**/generated/*.json text eol=lf`：**唯一一条**覆盖 features 生成物的规则。
+- `.gitattributes:16` — `/web/src/i18n/generated/** text eol=lf`：**唯一一条**覆盖 i18n 生成物的规则。
+- **全仓共 2 条规则**，而仓库内的生成镜像有 4 个文件、跨 3 个目录：`web/src/features/canvas/model/generated/node-declarations.json`、`web/src/features/drama/model/generated/drama-limits.json`、`web/src/i18n/generated/boot-messages.json`、`web/src/i18n/generated/registry.ts`。
+- `web/src/features/drama/model/generated/drama-limits.json` — 落在 `.gitattributes:15` 的 `features/**/generated/*.json` 通配内（**已覆盖**）。
+- `web/src/features/canvas/model/generated/node-declarations.json` — 同上（**已覆盖**）。
+- `web/src/i18n/generated/boot-messages.json` 与 `web/src/i18n/generated/registry.ts` — 落在 `.gitattributes:16` 的 `i18n/generated/**` 内（**已覆盖**）。
+- **无守卫**：`grep -rn gitattributes` 在 `backend/`、`web/scripts/`、`docs/design/gen2/` 三处**均 0 命中**——**没有任何守卫或文档规则强制「新增生成镜像目录必须同步补 `.gitattributes` 规则」**。
+
+### 候选口径
+
+- **口径 ①**：加一条**守卫**：扫描仓库内所有生成镜像路径，逐个断言 `.gitattributes` 有覆盖它的规则（缺一条即红）。代价：需定义「什么算生成镜像」的判据（当前靠路径约定 `generated/`）。
+- **口径 ②**：把 `.gitattributes` 规则改成**按通配覆盖全部生成目录**（如 `**/generated/** text eol=lf`），新增目录自动覆盖。代价：通配面过宽，可能命中非生成物目录；且需确认 gitattributes 通配语法在本仓库的匹配行为。
+- **口径 ③**：维持现状（逐条登记 + 评审时人工核对）。代价：新目录漏补即在 Windows clone 上误红——**正是 `.gitattributes:9-10` 自述的那个失败模式**。
+
+### 倾向
+
+**倾向口径 ①**（加守卫）。理由：§2.1「声明单一真源」的机械化要求——「新增生成镜像目录必须补 eol 规则」目前是**纯人工约定**，而它的失败后果（逐字节检查在 Windows 恒红）恰好会让**闸门本身失效**；口径 ② 的通配过宽风险可以用「生成镜像路径判据」收窄，不必牺牲判据。**倾向不是裁决**。
+
+### 当前阻塞了哪批施工
+
+不阻塞具体施工面；阻塞的是**「跨端声明三件套的第③件（陈旧检查）在 Windows 上恒绿」这个前提的可持续性**——每加一个生成镜像目录，前提就多一处可破口。
+
+### 结项条件
+
+拍板后：守卫落地（任一口径）+ 夹具证明「新增一个未登记的生成镜像目录会被报出」。
+
+### 关联提交
+
+- `21ff52d41` — `fix(gitattributes): 跨端声明镜像 - 固定生成物行尾为 LF，使逐字节陈旧检查在全新 Windows clone 上恒绿`（当前这 2 条规则的来源）。
+
+---
+
+## OD-2026-12-23-11 · `web/src/features/agent/model/configs/` 按内容分组的目录——观察项（不单方面裁定）
+
+### 事项
+
+该目录按**内容**（platform / canvas / drama）分组，而不是按**不变量**分组。它**不在** 8 名目录黑名单内（`configs` 非黑名单名），所以**不判红**。但按形态看它是「按内容分组而非按不变量」的目录。**登记为观察项，不单方面裁定**。
+
+### 现象 / 证据（逐条实读核对）
+
+- `web/src/features/agent/model/configs/` — 目录存在，4 个文件：`platform.ts` / `canvas.ts` / `drama.ts` / `index.ts`。
+- `web/src/features/agent/model/configs/index.ts:1-4` — 聚合文件按**内容**导入三个模块：`import { canvasPanelConfig } from ./canvas`、`import { dramaPanelConfig } from ./drama`、`import { platformPanelConfig, platformPanelDeclaration } from ./platform`。
+- `web/src/features/agent/model/configs/index.ts:7-11` — `registerBuiltinAgentPanelConfigs()`：注册 platform / canvas / drama 三份内置静态配置。
+- `web/src/features/agent/model/configs/platform.ts:5` — `export const platformPanelDeclaration: AgentPanelDeclaration`；同文件 `:14` — `export const platformPanelConfig: AgentPanelConfig`。
+- `web/src/features/agent/model/configs/canvas.ts:5` — `export const canvasPanelConfig: AgentPanelConfig`。
+- `web/src/features/agent/model/configs/drama.ts:5` — `export const dramaPanelConfig: AgentPanelConfig`。
+- `AGENTS.md:58` — 8 名目录黑名单：`domain` / `application` / `adapters` / `ports` / `shared` / `common` / `pkg` / `utils`——**`configs` 不在其中**，故不判红。
+- **对照的合法形态**：`web/src/features/agent/model/run-request/`（不变量目录：运行请求轴，提交 `3240c816b` 消名而来）与 `web/src/features/admin/model/axes/`（能力轴声明面，提交 `eba2b3ab6`）——两者都是**按不变量**命名。
+
+### 候选口径
+
+- **口径 ①**：视为**合法形态**，不需动作——三份 panel 配置是**三条不同的轴**（platform / canvas / drama 各自的助手面板配置），一个文件一条轴，符合 §10.1「一轴一文件」。
+- **口径 ②**：视为**按内容分组**，应改为按不变量重排（目录名与轴名对齐）。代价：三份配置本身已是一轴一文件，目录层再分组属**位置**问题——按 §2.1「位置/层级不是判据」，本条**不构成违规**。
+- **口径 ③**：保持观察，不动。
+
+### 倾向
+
+**倾向口径 ① / ③（不动作）**。理由：§2.1 明写「『放在 `internal/` 还是子包根』『一个子包拆几个文件』『目录层级深浅』一律不是判据」；目录**名**也只在黑名单内才判。且三份文件的内部形态（一条轴一个文件）本就符合 §10.1。**倾向不是裁决**，且**本条明确不单方面裁定**。
+
+### 当前阻塞了哪批施工
+
+不阻塞任何施工面。**纯观察项**：供后续「按内容 vs 按不变量」的目录形态评审取用。
+
+### 结项条件
+
+无需结项动作。若后续评审认为「按内容分组的目录」本身应是形态问题，则升级为独立口径项再裁。
+
+### 关联提交
+
+无（观察项，无施工）。
+
+---
+
+## OD-2026-12-23-12 · canvas `outputs` 写入非原子（缺基线的 LWW 整体覆盖）
+
+**一行指针**：本条详录在 `docs/design/gen2/technical-debt-ledger.md` 的 **DEBT-CANVAS-AX-01**（现象 / 证据 / 影响面 / 建议处置 / 状态「待裁定 + 待修」/ 关联提交），**本文不复制其内容**。
+
+- 关联提交：`22c0cd2c9`、`6fd673454`（详见该台账条目）。
+- 本文收录理由：它是本轮盘点中**唯一**一条状态为「待裁定 + 待修」且**需要责任人拍板**的 canvas 域条目，与本文其余「跨域口径」条目并列跟踪；**条目本体不在本文**。
+
+---
+
+## 附：本文与既有台账的关系
+
+- 本文**只收跨域未决项**；canvas 域内轴散居类债务在 `technical-debt-ledger.md`（DEBT-CANVAS-AX-01 ~ AX-05），跨端清单台账在 `declaration-ledger.md`，拍板范式在 `debt-rulings-2026-12-21.md`。**互不重叠、不复制。**
+- OD-2026-12-23-12 是**唯一**对既有台账的指针行（指向 DEBT-CANVAS-AX-01）。
+- 已落地项（OD-01 / OD-02 / OD-03）留在本文**只为记录回填过程与被放弃的口径**；**待裁定项的裁决一旦作出，应移入 `debt-rulings-` 系列的拍板文档**，本文相应条目改为结项状态。
