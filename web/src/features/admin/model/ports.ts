@@ -3,6 +3,8 @@ import type {
   AdminChannelHealth,
   AdminChannelModelHealth,
   AdminListPage,
+  AdminPromoterView,
+  AffiliateSettingsView,
   AdminLoginLogQuery,
   AdminReference,
   AdminPaymentOrderQuery,
@@ -128,6 +130,10 @@ export interface AdminPorts {
   // ── A 用户 / 权限 ────────────────────────────────────────────────────────
   listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow> | null>
   getUserDetail(userId: string): Promise<AdminUserDetailView | null>
+  /** 单用户推广人投影；未接通 / 非推广人返回 null，不造本地假数字。 */
+  getAdminPromoter(userId: string): Promise<AdminPromoterView | null>
+  /** 返佣策略快照；推广人资格联动语义由此端口提供，未接通返回 null。 */
+  getAffiliateSettings(): Promise<AffiliateSettingsView | null>
   createUser(req: AdminUserDraft): Promise<AdminActionResult>
   updateUser(userId: string, req: AdminUserUpdateDraft): Promise<AdminActionResult>
   disableUser(userId: string): Promise<AdminActionResult>

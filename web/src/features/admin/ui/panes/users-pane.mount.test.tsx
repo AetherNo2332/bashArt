@@ -2,7 +2,13 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { ReactElement } from 'react'
 import type { AdminPorts } from '../../model/ports'
-import type { AdminRow, AdminUserQuery } from '../../model/types'
+import type {
+  AdminPromoterView,
+  AdminRow,
+  AdminUserDetailView,
+  AdminUserQuery,
+  AffiliateSettingsView,
+} from '../../model/types'
 
 /**
  * 用户目录面板挂载回归：
@@ -60,6 +66,7 @@ let _createElement: typeof import('react')['createElement']
 let _createRoot: typeof import('react-dom/client')['createRoot']
 let createUnavailableAdminPorts: typeof import('../../api/unavailable-ports')['createUnavailableAdminPorts']
 let UsersPane: typeof import('./users-pane')['UsersPane']
+let t: typeof import('@/i18n')['t']
 let configById: typeof import('../../model/route')['configById']
 
 beforeAll(async () => {
@@ -70,6 +77,7 @@ beforeAll(async () => {
   ;({ createUnavailableAdminPorts } = await import('../../api/unavailable-ports'))
   ;({ UsersPane } = await import('./users-pane'))
   ;({ configById } = await import('../../model/route'))
+  ;({ t } = await import('@/i18n'))
 })
 
 const ZH = {
@@ -99,6 +107,9 @@ async function mount(options: {
   listUsers?: (query?: AdminUserQuery) => Promise<{ rows: AdminRow[]; total: number; page: number } | null>
   updateUser?: AdminPorts['updateUser']
   bulkDisableUsers?: AdminPorts['bulkDisableUsers']
+  getUserDetail?: AdminPorts['getUserDetail']
+  getAdminPromoter?: AdminPorts['getAdminPromoter']
+  getAffiliateSettings?: AdminPorts['getAffiliateSettings']
 } = {}) {
   const queries: Array<AdminUserQuery | undefined> = []
   const updateCalls: Array<{ userId: string; req: unknown }> = []
@@ -120,6 +131,12 @@ async function mount(options: {
       if (options.bulkDisableUsers !== undefined) return options.bulkDisableUsers(ids)
       return { disabled: [...ids], skipped: [] }
     },
+    getUserDetail:
+      options.getUserDetail ?? (async () => null),
+    getAdminPromoter:
+      options.getAdminPromoter ?? (async () => null),
+    getAffiliateSettings:
+      options.getAffiliateSettings ?? (async () => null),
   }
 
   const host = win.document.createElement('div')
@@ -362,6 +379,109 @@ describe('UsersPane：批量停用失败提示与状态保留', () => {
       expect(view.queries.length).toBeGreaterThanOrEqual(2)
       expect(win.document.body.textContent).toContain('已停用 1 个，跳过 0 个')
       expect(view.buttonByText(ZH.bulkDisable)?.disabled).toBe(true)
+    } finally {
+      await view.cleanup()
+    }
+  })
+})
+
+describe('UsersPane：角色 user 选项与推广人三态筛选', () => {
+  test('role 筛选含 user；推广人三态映射 promoter:true/false/undefined 且重置分页', async () => {
+    const view = await mount({
+      listUsers: async (query) => ({
+        rows: [userRow(1, { isPromoter: true }), userRow(2, { isPromoter: false })],
+        total: 2,
+        page: query?.page ?? 1,
+      }),
+    })
+    try {
+      const roleGroup = win.document.querySelector('[role="group"][aria-label="按角色筛选"]')!
+      const roleButtons = Array.from(roleGroup.querySelectorAll('button'))
+      expect(roleButtons.some((button) => button.textContent?.trim() === t('admin.filter.role.user'))).toBe(true)
+      await view.click(roleButtons.find((button) => button.textContent?.trim() === t('admin.filter.role.user')))
+      expect(view.queries.at(-1)).toMatchObject({ role: 'user', promoter: undefined, page: 1 })
+
+      const promoterGroup = win.document.querySelector('[role="group"][aria-label="按推广人筛选"]')!
+      const promoterButtons = Array.from(promoterGroup.querySelectorAll('button'))
+      const promoterLabels = promoterButtons.map((button) => button.textContent?.trim())
+      expect(promoterLabels).toContain(t('admin.users.filter.promoter.yes'))
+      expect(promoterLabels).toContain(t('admin.users.filter.promoter.no'))
+
+      await view.click(promoterButtons.find((button) => button.textContent?.trim() === t('admin.users.filter.promoter.yes')))
+      expect(view.queries.at(-1)).toMatchObject({ role: 'user', promoter: true, page: 1 })
+
+      await view.click(promoterButtons.find((button) => button.textContent?.trim() === t('admin.users.filter.promoter.no')))
+      expect(view.queries.at(-1)).toMatchObject({ role: 'user', promoter: false, page: 1 })
+
+      await view.click(promoterButtons.find((button) => button.textContent?.trim() === t('admin.filter.all')))
+      expect(view.queries.at(-1)).toMatchObject({ promoter: undefined, page: 1 })
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('列表按行投影 isPromoter 展示推广人标记，非推广人留空', async () => {
+    const view = await mount({
+      listUsers: async () => ({
+        rows: [userRow(1, { isPromoter: true }), userRow(2, { isPromoter: false })],
+        total: 2,
+        page: 1,
+      }),
+    })
+    try {
+      const promoterCell = (index: number) =>
+        view.rows()[index]!.querySelectorAll('td')[3]?.textContent?.trim()
+      expect(promoterCell(0)).toBe(t('admin.users.promoterBadge'))
+      expect(promoterCell(1)).toBe('—')
+    } finally {
+      await view.cleanup()
+    }
+  })
+})
+
+describe('UsersPane：详情抽屉推广人区', () => {
+  test('详情抽屉展示推广人区与端口返回的推广数据，保留其余子项待接通提示', async () => {
+    const detail: AdminUserDetailView = {
+      userId: 'u1',
+      username: 'alice',
+      email: 'a@example.com',
+      displayName: 'Alice',
+      role: 'user',
+      status: 'active',
+      userGroup: 'vip',
+      isPromoter: true,
+      emailVerified: true,
+      phone: '',
+      createdAt: '2026-12-01T00:00:00Z',
+      lastLoginAt: '2026-12-20T00:00:00Z',
+      identities: [],
+    }
+    const promoter: AdminPromoterView = {
+      code: 'ALICE-PROMO',
+      rateBps: 1500,
+      enabled: true,
+      mode: 'assigned',
+      referredCount: 4,
+      paidInviteeCount: 2,
+      commissionCount: 1,
+      totalCommissionMicrocredits: 9000,
+    }
+    const settings: AffiliateSettingsView = { enabled: true, mode: 'assigned', rateBps: 1500 }
+    const view = await mount({
+      getAdminPromoter: async () => promoter,
+      getAffiliateSettings: async () => settings,
+      getUserDetail: async () => detail,
+    })
+    try {
+      await view.click(view.buttonByText('详情', view.rows()[0]!))
+      await _act(async () => undefined)
+      const text = win.document.body.textContent ?? ''
+      expect(text).toContain(t('admin.promoter.section.title'))
+      expect(text).toContain('ALICE-PROMO')
+      expect(text).toContain('15%')
+      expect(text).toContain(t('admin.promoter.hint.assigned'))
+      expect(text).toContain(t('admin.users.detail.subpanelsPending'))
+      expect(text).toContain(t('admin.users.detail.noIdentities'))
     } finally {
       await view.cleanup()
     }

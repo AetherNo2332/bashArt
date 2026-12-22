@@ -122,6 +122,9 @@ export function createUnavailableAdminPorts(): AdminPorts {
     updateUser: async () => UNAVAILABLE_ACTION,
     disableUser: async () => UNAVAILABLE_ACTION,
     bulkDisableUsers: async () => EMPTY_BULK_DISABLE,
+    // 推广人联动读轴未接通回退：不伪造推广数据或策略快照。
+    getAdminPromoter: async () => null,
+    getAffiliateSettings: async () => null,
     listUserGroups: emptyPage,
     createUserGroup: async () => UNAVAILABLE_ACTION,
     updateUserGroup: async () => UNAVAILABLE_ACTION,

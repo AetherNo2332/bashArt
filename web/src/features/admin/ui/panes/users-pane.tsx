@@ -44,6 +44,7 @@ export function UsersPane(props: {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState('')
+  const [promoterFilter, setPromoterFilter] = useState<'all' | 'yes' | 'no'>('all')
   const [statusFilter, setStatusFilter] = useState('')
   const [groupFilter, setGroupFilter] = useState('')
   const [page, setPage] = useState(1)
@@ -63,6 +64,7 @@ export function UsersPane(props: {
       .listUsers({
         search: search.trim() || undefined,
         role: roleFilter || undefined,
+        promoter: promoterFilter === 'all' ? undefined : promoterFilter === 'yes',
         status: statusFilter || undefined,
         group: groupFilter.trim() || undefined,
         page,
@@ -89,7 +91,7 @@ export function UsersPane(props: {
     return () => {
       cancelled = true
     }
-  }, [ports, search, roleFilter, statusFilter, groupFilter, page, reloadTick, t])
+  }, [ports, search, roleFilter, promoterFilter, statusFilter, groupFilter, page, reloadTick, t])
 
   const rowById = (rowId: string) => rows.find((row) => String(row.id) === rowId)
 
@@ -228,8 +230,22 @@ export function UsersPane(props: {
           }}
           options={[
             { value: 'all', label: t('admin.filter.all') },
+            { value: 'user', label: t('admin.filter.role.user') },
             { value: 'member', label: t('admin.filter.role.member') },
             { value: 'admin', label: t('admin.filter.role.admin') },
+          ]}
+        />
+        <Segmented
+          aria-label={t('admin.users.filter.promoter')}
+          value={promoterFilter}
+          onValueChange={(next) => {
+            setPromoterFilter(next)
+            resetPaging()
+          }}
+          options={[
+            { value: 'all', label: t('admin.filter.all') },
+            { value: 'yes', label: t('admin.users.filter.promoter.yes') },
+            { value: 'no', label: t('admin.users.filter.promoter.no') },
           ]}
         />
         <Segmented
@@ -295,6 +311,9 @@ export function UsersPane(props: {
                   {t('admin.column.role')}
                 </th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                  {t('admin.column.promoter')}
+                </th>
+                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
                   {t('admin.column.status')}
                 </th>
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
@@ -327,6 +346,9 @@ export function UsersPane(props: {
                     </td>
                     <td className="max-w-64 truncate px-3 py-2 text-fg">{String(row.name ?? '')}</td>
                     <td className="px-3 py-2 text-fg">{String(row.role ?? '')}</td>
+                    <td className="px-3 py-2 text-fg">
+                      {row.isPromoter === true ? t('admin.users.promoterBadge') : '—'}
+                    </td>
                     <td className="px-3 py-2">
                       <StatusBadge status={String(row.status ?? '')} />
                     </td>

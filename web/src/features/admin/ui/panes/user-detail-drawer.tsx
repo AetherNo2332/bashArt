@@ -4,6 +4,9 @@ import { useT } from '@/i18n/react'
 import { Notice } from '@/shared/ui/notice'
 import type { AdminPorts } from '../../model/ports'
 import type { AdminUserDetailView } from '../../model/types'
+import { PromoterHint } from '../promoter/promoter-hint'
+import { UserPromoterTab } from '../promoter/user-promoter-tab'
+import { useUserPromoter } from '../promoter/use-user-promoter'
 
 /**
  * 用户详情抽屉：概览 + 联邦绑定。账本 / 存储 / 任务 / 审计等分域子页签
@@ -19,6 +22,7 @@ export function UserDetailDrawer(props: {
   const [detail, setDetail] = useState<AdminUserDetailView | null>(null)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
+  const promoterState = useUserPromoter(ports, userId)
 
   useEffect(() => {
     if (userId === null) {
@@ -90,6 +94,12 @@ export function UserDetailDrawer(props: {
                 </div>
               </dl>
             ) : null}
+
+            <section className="flex flex-col gap-2">
+              <h3 className="text-ui font-medium text-fg">{t('admin.promoter.section.title')}</h3>
+              <PromoterHint settings={promoterState.settings} />
+              <UserPromoterTab state={promoterState} />
+            </section>
 
             {detail && detail.identities.length > 0 ? (
               <section className="flex flex-col gap-2">

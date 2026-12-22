@@ -515,8 +515,32 @@ export interface AdminUserQuery {
   role?: string
   status?: string
   group?: string
+  /** 推广人三态筛选：true=仅推广人，false=非推广人，undefined=不过滤。 */
+  promoter?: boolean
   page?: number
   pageSize?: number
+}
+
+/**
+ * 单用户推广人投影（后台详情推广人区消费；由注入端口提供，未接通返回 null）。
+ * 数值保留端口原义：bps 为基点、佣金为微积分，视图不在此重算单价与账本。
+ */
+export interface AdminPromoterView {
+  code: string
+  rateBps: number
+  enabled: boolean
+  mode: string
+  referredCount: number
+  paidInviteeCount: number
+  commissionCount: number
+  totalCommissionMicrocredits: number
+}
+
+/** 返佣策略快照（推广人资格联动语义的来源；未接通返回 null）。 */
+export interface AffiliateSettingsView {
+  enabled: boolean
+  mode: string
+  rateBps: number
 }
 
 /** 登录日志筛选（复用 audit 台账；method/result 取自 metadata）。 */

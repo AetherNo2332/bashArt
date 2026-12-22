@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useEffect, useState } from 'react'
 import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Select } from '@/shared/ui/select'
@@ -20,9 +21,11 @@ export interface UserFormDraft {
   isPromoter: boolean
 }
 
-const ROLE_OPTIONS = [
-  { value: 'member', label: 'member' },
-  { value: 'admin', label: 'admin' },
+/** 角色词汇表：普通用户 / 普通成员 / 管理员，视图只消费这一份策略表。 */
+const ROLE_OPTIONS: ReadonlyArray<{ value: string; labelKey: MessageKey }> = [
+  { value: 'user', labelKey: 'admin.filter.role.user' },
+  { value: 'member', labelKey: 'admin.filter.role.member' },
+  { value: 'admin', labelKey: 'admin.filter.role.admin' },
 ]
 
 const STATUS_OPTIONS = [
@@ -147,7 +150,10 @@ export function UsersFormDialog(props: {
               <label className="flex flex-col gap-1.5">
                 <span className="text-ui text-fg">{t('admin.users.field.role')}</span>
                 <Select
-                  options={ROLE_OPTIONS}
+                  options={ROLE_OPTIONS.map((option) => ({
+                    value: option.value,
+                    label: t(option.labelKey),
+                  }))}
                   value={draft.role}
                   onValueChange={(value) => patch({ role: value })}
                 />
