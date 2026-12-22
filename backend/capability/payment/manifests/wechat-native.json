@@ -1,0 +1,46 @@
+{
+  "api_version": "bashart.payment.channel/v1",
+  "id": "wechat-native",
+  "label": "微信 Native",
+  "icon": "wechat",
+  "checkout_mode": "qr_code",
+  "checkout_mode_options": ["qr_code"],
+  "capabilities": {
+    "query_order": true,
+    "close_order": true,
+    "trade_bill": true
+  },
+  "capabilities_by_version": {},
+  "settlement_currencies": ["CNY"],
+  "identity_fields": ["appId", "mchId"],
+  "expiry_policy": {
+    "min_minutes": 5,
+    "default_minutes": 30,
+    "max_minutes": 1440
+  },
+  "configuration": {
+    "fields": [
+      {"name": "publicBaseUrl", "type": "text", "secret": false, "required": true},
+      {"name": "appId", "type": "text", "secret": false, "required": true},
+      {"name": "mchId", "type": "text", "secret": false, "required": true},
+      {"name": "merchantSerialNo", "type": "text", "secret": false, "required": true},
+      {"name": "merchantPrivateKey", "type": "textarea", "secret": true, "required": true},
+      {"name": "apiV3Key", "type": "password", "secret": true, "required": true},
+      {"name": "wechatPayPublicKeyId", "type": "text", "secret": false, "required": true},
+      {"name": "wechatPayPublicKey", "type": "textarea", "secret": true, "required": true}
+    ]
+  },
+  "payment_methods": {},
+  "methods_field": "",
+  "notification": {
+    "success_values": ["TRANSACTION.SUCCESS"],
+    "closed_values": [],
+    "signature_algorithm": "WECHATPAY2-SHA256-RSA2048",
+    "signature_algorithms_by_version": {},
+    "encryption_algorithm": "AEAD_AES_256_GCM",
+    "constant_time_compare": false,
+    "timestamp_tolerance": 300,
+    "success_response": {"status_code": 204, "content_type": "", "body": ""},
+    "failure_response": {"status_code": 400, "content_type": "", "body": ""}
+  }
+}

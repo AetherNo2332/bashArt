@@ -1,0 +1,57 @@
+{
+  "api_version": "bashart.payment.channel/v1",
+  "id": "epay",
+  "label": "易支付",
+  "icon": "epay",
+  "checkout_mode": "redirect",
+  "checkout_mode_options": ["redirect", "qr_code"],
+  "capabilities": {
+    "query_order": true,
+    "close_order": true,
+    "trade_bill": false
+  },
+  "capabilities_by_version": {
+    "0": {"query_order": true, "close_order": true, "trade_bill": false},
+    "1": {"query_order": false, "close_order": false, "trade_bill": false}
+  },
+  "settlement_currencies": ["CNY", "USD"],
+  "identity_fields": ["pid"],
+  "expiry_policy": {
+    "min_minutes": 5,
+    "default_minutes": 10,
+    "max_minutes": 1440
+  },
+  "configuration": {
+    "fields": [
+      {"name": "publicBaseUrl", "type": "text", "secret": false, "required": true},
+      {"name": "pid", "type": "text", "secret": false, "required": true},
+      {"name": "key", "type": "password", "secret": true, "required": false},
+      {"name": "gateway", "type": "text", "secret": false, "required": true},
+      {"name": "submitMode", "type": "select", "secret": false, "required": false, "default": "api", "options": ["api", "submit"]},
+      {"name": "settlementCurrency", "type": "select", "secret": false, "required": false, "default": "CNY", "options": ["CNY", "USD"]},
+      {"name": "payTypes", "type": "tags-multiselect", "secret": false, "required": false, "default": "alipay,wxpay", "options": ["alipay", "wxpay", "qqpay", "usdt"]},
+      {"name": "version", "type": "select", "secret": false, "required": false, "default": "0", "options": ["0", "1"]},
+      {"name": "checkoutMode", "type": "select", "secret": false, "required": false, "default": "redirect", "options": ["redirect", "qr_code"]},
+      {"name": "privateKey", "type": "textarea", "secret": true, "required": false},
+      {"name": "platformPublicKey", "type": "textarea", "secret": false, "required": false}
+    ]
+  },
+  "payment_methods": {
+    "alipay": "支付宝",
+    "wxpay": "微信支付",
+    "qqpay": "QQ钱包",
+    "usdt": "USDT"
+  },
+  "methods_field": "payTypes",
+  "notification": {
+    "success_values": ["TRADE_SUCCESS"],
+    "closed_values": [],
+    "signature_algorithm": "MD5",
+    "signature_algorithms_by_version": {"0": "MD5", "1": "RSA2"},
+    "encryption_algorithm": "",
+    "constant_time_compare": true,
+    "timestamp_tolerance": 0,
+    "success_response": {"status_code": 200, "content_type": "text/plain; charset=utf-8", "body": "success"},
+    "failure_response": {"status_code": 400, "content_type": "text/plain; charset=utf-8", "body": "failure"}
+  }
+}
