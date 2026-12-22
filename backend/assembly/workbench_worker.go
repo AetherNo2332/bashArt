@@ -61,6 +61,12 @@ type WorkerRuntime struct {
 	// the recorded call log entry or the audit record. A nil interceptor passes
 	// the text through unchanged.
 	interceptor textInterceptor
+	// Limiter optionally bounds concurrent upstream executions per channel.
+	// Nil disables per-channel limiting.
+	Limiter *ChannelLimiter
+	// ChannelLimit resolves the current concurrency limit for one channelID.
+	// A non-positive result or nil function leaves the channel unlimited.
+	ChannelLimit func(ctx context.Context, channelID string) (int, error)
 	// Report receives loop-level failures. Reconciliation/refund failures are
 	// reported here instead of being dropped; the next tick retries them.
 	Report func(error)
@@ -133,11 +139,10 @@ func (r *WorkerRuntime) taskExecutionTimeout(ctx context.Context) (time.Duration
 	return time.Duration(seconds) * time.Second, nil
 }
 
-// Run does two jobs concurrently until ctx is cancelled: it runs up to
-// KeyTaskMaxConcurrency independent claim/execute loops, and it runs one
+// Run does two jobs concurrently until ctx is cancelled: it dynamically scales
+// up to KeyTaskMaxConcurrency independent claim/execute loops, and it runs one
 // maintenance loop that applies due refunds and pending terminal deliveries.
-// The concurrency limit is read once when the execution pool starts; each
-// loop is a standard library goroutine that drains before Run returns.
+// Each loop is a standard library goroutine that drains before Run returns.
 func (r *WorkerRuntime) Run(ctx context.Context, idle time.Duration) {
 	if idle <= 0 {
 		idle = 500 * time.Millisecond
@@ -162,11 +167,43 @@ func (r *WorkerRuntime) Run(ctx context.Context, idle time.Duration) {
 	wg.Wait()
 }
 
-// runExecutionController reads KeyTaskMaxConcurrency and starts that many
-// claim/execute loops. A policy read failure is reported and retried on the
-// idle cadence; maintenance keeps running independently. Once started, the
-// pool runs until ctx is cancelled.
+// runExecutionController keeps the execution pool scaled to
+// KeyTaskMaxConcurrency, refreshing the policy on the idle cadence until ctx is
+// cancelled. On increase it spawns new slot goroutines; on decrease it cancels
+// excess slot contexts so they exit gracefully after any in-flight runOnce
+// finishes without interrupting it. A policy read failure is reported and keeps
+// the current pool running (or retries on the idle cadence when no slots are
+// running). All slot goroutines drain before returning.
 func (r *WorkerRuntime) runExecutionController(ctx context.Context, idle time.Duration, runOnce func(context.Context) (bool, error)) {
+	if idle <= 0 {
+		idle = 500 * time.Millisecond
+	}
+	var wg sync.WaitGroup
+	var slots []context.CancelFunc
+	defer func() {
+		for _, cancel := range slots {
+			cancel()
+		}
+		wg.Wait()
+	}()
+	scale := func(limit int) {
+		for len(slots) < limit {
+			slotCtx, cancel := context.WithCancel(ctx)
+			slots = append(slots, cancel)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				r.runExecutionSlot(ctx, slotCtx, idle, runOnce)
+			}()
+		}
+		for len(slots) > limit {
+			idx := len(slots) - 1
+			cancel := slots[idx]
+			slots[idx] = nil
+			slots = slots[:idx]
+			cancel()
+		}
+	}
 	for {
 		if ctx.Err() != nil {
 			return
@@ -176,13 +213,12 @@ func (r *WorkerRuntime) runExecutionController(ctx context.Context, idle time.Du
 			if ctx.Err() == nil {
 				r.report(fmt.Errorf("worker execute: %w", err))
 			}
-			if waitContext(ctx, idle) != nil {
-				return
-			}
-			continue
+		} else {
+			scale(limit)
 		}
-		r.runExecutionPool(ctx, limit, idle, runOnce)
-		return
+		if waitContext(ctx, idle) != nil {
+			return
+		}
 	}
 }
 
@@ -201,27 +237,34 @@ func (r *WorkerRuntime) runExecutionPool(ctx context.Context, limit int, idle ti
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for {
-				if ctx.Err() != nil {
-					return
-				}
-				processed, err := runOnce(ctx)
-				if err != nil {
-					if ctx.Err() == nil {
-						r.report(fmt.Errorf("worker execute: %w", err))
-					}
-					if waitContext(ctx, idle) != nil {
-						return
-					}
-					continue
-				}
-				if !processed && waitContext(ctx, idle) != nil {
-					return
-				}
-			}
+			r.runExecutionSlot(ctx, ctx, idle, runOnce)
 		}()
 	}
 	wg.Wait()
+}
+
+// runExecutionSlot runs one claim/execute loop until slotCtx is cancelled. It
+// passes the parent ctx to runOnce so scaling down a slot lets any in-flight
+// execution finish before the slot exits.
+func (r *WorkerRuntime) runExecutionSlot(ctx, slotCtx context.Context, idle time.Duration, runOnce func(context.Context) (bool, error)) {
+	for {
+		if slotCtx.Err() != nil {
+			return
+		}
+		processed, err := runOnce(ctx)
+		if err != nil {
+			if ctx.Err() == nil {
+				r.report(fmt.Errorf("worker execute: %w", err))
+			}
+			if waitContext(slotCtx, idle) != nil {
+				return
+			}
+			continue
+		}
+		if !processed && waitContext(slotCtx, idle) != nil {
+			return
+		}
+	}
 }
 
 // runMaintenanceLoop runs the maintenance pass, then waits idle. It runs
@@ -254,6 +297,19 @@ func (r *WorkerRuntime) concurrencyLimit(ctx context.Context) (int, error) {
 		return 0, errors.New("worker: task max concurrency setting must be at least 1")
 	}
 	return int(maxConcurrency), nil
+}
+
+// acquireChannelSlot acquires a per-channel execution slot when both Limiter
+// and ChannelLimit are configured and channelID is non-empty.
+func (r *WorkerRuntime) acquireChannelSlot(ctx context.Context, channelID string) (func(), error) {
+	if r.Limiter == nil || r.ChannelLimit == nil || strings.TrimSpace(channelID) == "" {
+		return noopChannelRelease, nil
+	}
+	limit, err := r.ChannelLimit(ctx, channelID)
+	if err != nil {
+		return nil, fmt.Errorf("worker: channel %s concurrency limit: %w", channelID, err)
+	}
+	return r.Limiter.Acquire(ctx, channelID, limit)
 }
 
 func (r *WorkerRuntime) report(err error) {
@@ -326,6 +382,23 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 		}
 		return true, r.fail(ctx, lease, "generation request could not be built from the stored snapshot")
 	}
+	var releaseChannel func()
+	acquireChannel := func() error {
+		if releaseChannel != nil {
+			return nil
+		}
+		rel, err := r.acquireChannelSlot(ctx, rule.ChannelID)
+		if err != nil {
+			return err
+		}
+		releaseChannel = rel
+		return nil
+	}
+	defer func() {
+		if releaseChannel != nil {
+			releaseChannel()
+		}
+	}()
 	providerTaskID := strings.TrimSpace(rule.ProviderRequestID)
 	if providerTaskID == "" {
 		createSpec, err := adapter.BuildCreate(ctx, protocolapi.RequestContext{
@@ -333,6 +406,9 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 		})
 		if err != nil {
 			return true, r.fail(ctx, lease, "provider create request is unsupported")
+		}
+		if err := acquireChannel(); err != nil {
+			return true, err
 		}
 		started := time.Now()
 		wire, err := r.provider.ExecuteProtocol(ctx, credentials.BaseURL, createSpec, extraHeaders)
@@ -383,6 +459,9 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 				return true, err
 			}
 		}
+	}
+	if err := acquireChannel(); err != nil {
+		return true, err
 	}
 	return true, r.poll(ctx, lease, adapter, credentials.BaseURL, rule.ChannelID, plan, genRequest, providerTaskID, extraHeaders, executionTimeout)
 }

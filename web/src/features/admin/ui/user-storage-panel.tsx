@@ -59,9 +59,9 @@ function validityLabel(row: AdminStorageGrantRow, t: ReturnType<typeof useT>): s
   })
 }
 
-export function UserStoragePanel(props: { ports: AdminPorts }) {
+export function UserStoragePanel(props: { ports: AdminPorts; initialUserId?: string }) {
   const t = useT()
-  const storage = useUserStorage(props.ports)
+  const storage = useUserStorage(props.ports, props.initialUserId)
 
   const [gb, setGb] = useState('10')
   const [days, setDays] = useState('30')

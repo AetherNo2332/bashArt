@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { MessageKey } from '@/i18n'
 import { failureOf, formatFailure } from '../model/action'
 import type { AdminPorts } from '../model/ports'
@@ -31,8 +31,9 @@ export interface PendingRevoke {
   submitting: boolean
 }
 
-export function useUserStorage(ports: AdminPorts) {
-  const [userId, setUserId] = useState('')
+export function useUserStorage(ports: AdminPorts, initialUserId?: string) {
+  const initial = initialUserId?.trim() ?? ''
+  const [userId, setUserId] = useState(initial)
   const [overview, setOverview] = useState<AdminStorageOverviewView | null>(null)
   const [loading, setLoading] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -73,6 +74,11 @@ export function useUserStorage(ports: AdminPorts) {
     },
     [refresh],
   )
+
+  useEffect(() => {
+    if (initial.length === 0) return
+    void refresh(initial)
+  }, [initial, refresh])
 
   const issue = useCallback(
     async (draft: AdminStorageGrantDraft) => {
