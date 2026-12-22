@@ -8,7 +8,7 @@
 ## 0. 本清单的读法
 
 - **编号**：`OD-2026-12-23-nn`。`OD` = open decision；日期固定为本轮盘点日，编号不复用、不回收。
-- **状态词**：**待裁定** = 缺陷/缺口已坐实，修法或归属需责任人先拍板；**已结项** = 实现与文档口径均已落地，本条不再跟踪；**已落地·守卫侧未清理** = 实现与文档口径均已落地，仅剩守卫侧登记清理未完成，本条继续跟踪；**待施工** = 口径已定、施工未开始；**观察项** = 已登记的形态事实，**不单方面裁定**，仅供后续评审取用。
+- **状态词**：**待裁定** = 缺陷/缺口已坐实，修法或归属需责任人先拍板；**已结项** = 实现与文档口径均已落地，本条不再跟踪；**待施工** = 口径已定、施工未开始；**观察项** = 已登记的形态事实，**不单方面裁定**，仅供后续评审取用。（原「已落地·守卫侧未清理」一词随 OD-2026-12-23-02 结项而**不再有使用者**，按「无使用者即移除」的约定已从本词表删除；该形态若再次出现，须在新增使用者时一并补回该词。）
 - **证据纪律**：每条证据都带 `文件:行`，**逐条实读核对**（2026-12-23 核对）；行号以核对时的仓库状态为准，行号漂移即失效，需重新核对。
 - **不按数量判**：条目只描述**性质**（两份清单 / 归属散居 / 守卫缺位 / 形态事实），不描述行数、文件数、符号数。
 
@@ -73,11 +73,11 @@ AGENTS.md 三处口径回填完毕（§2 清单、§3.1 表、§3.1 专段）即
 
 ---
 
-## OD-2026-12-23-02 · `web/src/contracts/` 的归属——已落地·守卫侧未清理
+## OD-2026-12-23-02 · `web/src/contracts/` 的归属——已结项
 
 ### 事项
 
-该顶层目录此前登记为【待裁定】（四条候选口径并列）。本轮**已裁定并入 drama 域**（口径 ①，走跨端声明三件套），前端手抄件已删、**目录已不存在**。但前端守卫 `SRC_LAYERS` 对 `contracts` 的【待裁定】登记**属另一批（B2b）尚未清理**——**不得写成已清理**。
+该顶层目录此前登记为【待裁定】（四条候选口径并列）。本轮**已裁定并入 drama 域**（口径 ①，走跨端声明三件套），前端手抄件已删、**目录已不存在**；**守卫侧登记也已清理**（提交 `8086195f5`：`SRC_LAYERS` 里的 `contracts` 条目已整条删除）。本条**已结项**。
 
 ### 现象 / 证据（逐条实读核对）
 
@@ -92,11 +92,18 @@ AGENTS.md 三处口径回填完毕（§2 清单、§3.1 表、§3.1 专段）即
 - `backend/modules/drama/api/declgen_test.go:259` — `func TestDramaLimitsArtifactCurrent(t *testing.T)`：逐字节陈旧检查。
 - `web/src/features/drama/model/limits.test.ts` — 前端侧窄测（随同批新增）。
 
-**守卫侧尚未清理**：
+**守卫侧已清理**（提交 `8086195f5`）：
 
-- `web/scripts/guard.mjs:1837-1841` — `SRC_LAYERS` 里 `contracts` 仍登记为 `status: 'pending-decision'`，note 仍写「规划外单文件层，归属待裁定（AGENTS.md §7.1 四条候选口径并列）」。
-- `web/scripts/guard.mjs:1870-1881` — 待裁定层的 observe 通道（每轮 observe 一次，不判红）。
-- `web/scripts/guard.test.ts:1130` — 元测试用例名仍写「G41a 待裁定分层：contracts/ 显式登记为待裁定层（observe，不判红）」。
+- `web/scripts/guard.mjs:1970` — `SRC_LAYERS` 的声明位置；**清单里已无 `contracts` 条目**（原 `status: 'pending-decision'` 条目已整条删除）。
+- `web/scripts/guard.mjs:2000-2013` — `G41` 顶层分层清单硬门（报告点 `:2009`）：清单外顶层目录即红。**`web/src/contracts/` 若被重建 → 直接判红，无豁免**。
+- `web/scripts/guard.mjs:2015-2026` — `G41a` 待裁定层 observe 通道：**机制保留**（登记于 advisory 表 `:223`），当前清单**无待裁定层**故不触发。
+- `web/scripts/guard.test.ts:1130` — 元测试用例已改为「G41 待裁定层已裁定：contracts/ 不再是登记层，清单外顶层目录即红（G41a 机制保留）」，并断言输出 `not.toContain('G41a')`。
+
+**三件套第三件（禁手写守卫）同批落地**：
+
+- `web/scripts/guard.mjs:1879` — `handwritten-limit-mirror` 使用处：前端出现「生成物派生键名 → 字面量数值」的对象属性赋值即红。
+- `web/scripts/guard.mjs:294` — `CROSS_END_LIMIT_ARTIFACTS`：登记 drama 限额表生成物 `src/features/drama/model/generated/drama-limits.json`（**位置事实登记，不登记任何键名 / 数值**）；键名运行时派生（`:302` 的 `CROSS_END_LIMIT_KEYS`）。
+- `web/scripts/guard.test.ts:1148` — 元测试：手写限额表即红、改读生成物即绿；负例夹具 `web/scripts/fixtures/violations/src/features/beta/model/handwritten-limits.ts`。
 
 ### 候选口径
 
@@ -111,17 +118,19 @@ AGENTS.md 三处口径回填完毕（§2 清单、§3.1 表、§3.1 专段）即
 
 ### 当前阻塞了哪批施工
 
-**守卫侧清理（B2b）**：`SRC_LAYERS` 的 `contracts` 条目与 G41a 元测试仍按「待裁定层」描述，与已落地的现实不符；该批需由**前端 owner** 处理（本批不改 `web/scripts/**`，不在本批写域）。
+无。落地已完成（`6568f5444`），**守卫侧清理亦已完成**（`8086195f5`）；跨端声明三件套三件齐备（唯一真源 → 生成物 → 逐字节陈旧检查 + 禁手写守卫），本条**已结项**。
 
 ### 结项条件
 
-B2b 落地：`web/scripts/guard.mjs` 的 `SRC_LAYERS` 中 `contracts` 条目移除（或改 `status`），`web/scripts/guard.test.ts:1130` 的用例相应更新，AGENTS.md §6「目录黑名单（前端）」与 §7.1 的 `contracts` 层描述同步订正。
+B2b 落地：`web/scripts/guard.mjs` 的 `SRC_LAYERS` 中 `contracts` 条目移除（或改 `status`），`web/scripts/guard.test.ts:1130` 的用例相应更新，AGENTS.md §6「目录黑名单（前端）」与 §7.1 的 `contracts` 层描述同步订正。**已满足**——守卫侧（`8086195f5`）与文档口径回填（本批 `docs(arch)` 提交）均已落地；本条**已结项**。
 
 ### 关联提交
 
 - `6568f5444` — `refactor(drama): 短剧 - 限额表归位 drama 域并改读后端生成物，删除前端手抄 contracts 层`。
 - `1bce84fc4` — `feat(drama): 短剧 - 限额表跨端声明生成器与陈旧守卫`（后端真源与生成器）。
-- `b0622477d` — `docs(arch): 架构口径 - agentgateway 归属落地回填与跨域未决项清单载体新建`（本条口径回填：AGENTS.md §7.1 目录树与 `contracts/` 段、§6「目录黑名单（前端）」行已按「已落地·守卫侧未清理」口径订正）。**本条尚未结项**：结项条件里的 B2b（守卫 `SRC_LAYERS` 清理）仍未落地。
+- `b0622477d` — `docs(arch): 架构口径 - agentgateway 归属落地回填与跨域未决项清单载体新建`（本条口径回填的**中间态**：AGENTS.md §7.1 目录树与 `contracts/` 段、§6「目录黑名单（前端）」行当时按「已落地·守卫侧未清理」口径订正——该中间态已被 `8086195f5` 取代）。
+- `8086195f5` — `feat(web): 前端守卫 - 拦截手写跨端数值清单并清理已裁定的 contracts 层登记`（守卫侧清理：`SRC_LAYERS` 删 `contracts` 条目、重建目录由 `G41` 直接判红无豁免、`G41a` 机制保留；同批新增 `handwritten-limit-mirror` 硬判与 `G42` advisory）。
+- 本批 `docs(arch)` 提交 — 文档口径回填：AGENTS.md §6「目录黑名单（前端）」行、§7.1 `contracts` 段、§2.1 跨端清单登记、§11 文档索引，与本条同步订正。
 
 ---
 
@@ -139,17 +148,17 @@ G8 目录名黑名单的 `scope: 'root'` → `'any'` 切换，前提是**先裁�
 
 - `web/src/features/admin/model/axes/` — 目录存在，共 22 个轴文件（提交前为 `model/ports/` 的 22 个文件，改名为纯 rename，`git show --stat eba2b3ab6` 显示 22 个文件均 0 行变化）。
 - `web/src/features/admin/model/ports.ts:25-46` — 聚合文件改为从 `./axes/<轴>` 导入；同文件 `:9` 文件头写明「每条轴的端口契约声明在 ./axes/ 下的同名文件（目录 = 能力轴声明面：一个文件一条轴）」。
-- `web/scripts/guard.mjs:877` — `const PORT_AREA_NAMES = {`：端口声明区的**单处登记**，扫描范围 / 锚点语义 / G20 文案全部从它派生，不按域的具体路径硬编码。
-- `web/scripts/guard.mjs:1793-1802` — `FORBIDDEN_DIRS`：8 个黑名单名**全部**为 `scope: 'any'`（原先 `domain` / `application` / `adapters` / `ports` 四条是 `scope: 'root'`）——**切换已发生**。
-- `web/scripts/guard.mjs:1903-1904` — `forbiddenDirs` / `walkForbiddenDirs`：判定改读登记项的 `scope`。
-- `web/scripts/guard.mjs:1909` — 命中条件 `rule && (depth === 0 || rule.scope === 'any')`。
+- `web/scripts/guard.mjs:1009` — `const PORT_AREA_NAMES = {`：端口声明区的**单处登记**，扫描范围 / 锚点语义 / G20 文案全部从它派生，不按域的具体路径硬编码（同文件 `:1013` 是目录形态登记项 `dir: ['axes']`）。
+- `web/scripts/guard.mjs:1941-1950` — `FORBIDDEN_DIRS`：8 个黑名单名**全部**为 `scope: 'any'`（原先 `domain` / `application` / `adapters` / `ports` 四条是 `scope: 'root'`）——**切换已发生**。
+- `web/scripts/guard.mjs:2048-2049` — `forbiddenDirs` / `walkForbiddenDirs`：判定改读登记项的 `scope`。
+- `web/scripts/guard.mjs:2054` — 命中条件 `rule && (depth === 0 || rule.scope === 'any')`。
 - `web/scripts/guard.test.ts:1028-1029` — 元测试夹具：「⑥ 域内合法形态：model/axes/（一轴一文件的端口声明目录形态，目录名见 PORT_AREA_NAMES 登记）不判红 → 绿。」
 - `web/scripts/guard.test.ts:667-669` — G21 端口声明区目录名登记驱动的用例，夹具路径 `features/admin/model/axes/audit.ts`。
 - `web/scripts/guard.test.ts:555-557` — 「端口声明在子目录下仍被扫描：model/axes/<轴>.ts 的 G24/G24b/G22a 照常生效，删掉即绿」。
 
 **改名后仓库内黑名单目录名的实际存量**（`Get-ChildItem -Recurse -Directory web/src -Include 'ports','domain','application','adapters','shared','common','pkg','utils'` 命中）：
 
-- `web/src/app/adapters` — §7.12 登记的**装配位置**（`web/scripts/guard.mjs:1829` 的 `registeredAssemblyDirs: ['adapters']`），不是域内分层桶。
+- `web/src/app/adapters` — §7.12 登记的**装配位置**（`web/scripts/guard.mjs:1979` 的 `registeredAssemblyDirs: ['adapters']`），不是域内分层桶。
 - `web/src/shared` — §7.1 登记的**合法层**。
 - `web/src/features/admin/model/axes`、`web/src/features/agent/model/configs`、`web/src/features/agent/model/run-request` — **均不在** 8 名黑名单内。
 
@@ -186,7 +195,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ### 现象 / 证据（逐条实读核对）
 
-- `AGENTS.md:287` — 目标目录树里该行标注「【规划存在、实现不存在】最小原子真源；真源实际落在各域 `model/store*.ts`」。
+- `AGENTS.md:289` — 目标目录树里该行标注「【规划存在、实现不存在】最小原子真源；真源实际落在各域 `model/store*.ts`」。
 - `web/src/stores` — **目录不存在**（`Test-Path web/src/stores` 返回 `False`）。
 - `web/src/features/agent/model/store.ts:1` — `import { create } from 'zustand'`：agent 域的真源是域内 `model/store.ts`（同目录另有 `store-conversation.ts` / `store-data.ts` / `store-layout.ts` / `store-surface.ts` 四个分片）。
 - `web/src/features/canvas/model/store.ts:1` — 同形态：canvas 域真源也在域内 `model/store.ts`（另有 `store-conflicts.ts` / `store-drafts.ts` / `store-models.ts` / `store-notices.ts` / `store-session.ts` / `store-ui.ts`）。
@@ -223,7 +232,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ### 现象 / 证据（逐条实读核对）
 
-- `AGENTS.md:431` — §7.13 的口径原文：「能力包 `web/src/capabilities/<name>/`（与后端 `backend/capability/*` 同名同边界）」。
+- `AGENTS.md:433` — §7.13 的口径原文：「能力包 `web/src/capabilities/<name>/`（与后端 `backend/capability/*` 同名同边界）」。
 - `web/src/capabilities` — 实有 **18** 个子目录：`affiliate` / `agent` / `announcements` / `assets` / `audit` / `billing` / `channeladmin` / `drama` / `identity` / `logicalmodel` / `mail` / `payment` / `policysettings` / `project` / `protocol` / `storage-quota` / `task` / `workbench`。
 - `backend/capability` — 实有 **18** 个子目录：`affiliate` / `agentgateway` / `announcements` / `assets` / `audit` / `billing` / `channeladmin` / `eventbus` / `generation` / `identity` / `logicalmodel` / `mail` / `payment` / `policysettings` / `protocol` / `provider` / `storagequota` / `task`。
 - **集合差**（逐一比对两个目录列表）：前端独有 = `agent` / `drama` / `project` / `storage-quota` / `workbench`；后端独有 = `agentgateway` / `eventbus` / `generation` / `provider` / `storagequota`。
@@ -387,8 +396,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - `backend/modules/canvas/node/declgen_test.go:27` — `const artifactRelPath = ../../../../web/src/features/canvas/model/generated/node-declarations.json`：生成物出口。
 - `backend/modules/drama/api/declgen_test.go:259` — `func TestDramaLimitsArtifactCurrent(t *testing.T)`：drama 限额表生成物的逐字节陈旧检查。
 - `backend/modules/drama/api/declgen_test.go:40` — `const limitsArtifactRelPath = ../../../../web/src/features/drama/model/generated/drama-limits.json`。
-- `web/scripts/guard.mjs:199` — 前端侧的镜像声明规则条目 `declaration-mirror`（字段清单唯一真源／后端声明生成物）。
-- `web/scripts/guard.mjs:257` / `:269` — 前端守卫读同一生成物 `src/features/canvas/model/generated/node-declarations.json`。
+- `web/scripts/guard.mjs:207` — 前端侧的镜像声明规则条目 `declaration-mirror`（字段清单唯一真源／后端声明生成物）。
+- `web/scripts/guard.mjs:267` / `:279` — 前端守卫读同一生成物 `src/features/canvas/model/generated/node-declarations.json`。
 - `web/package.json:16` — `verify` 脚本：本地全量校验（i18n:check + typecheck + test + build + guard + size）。它**要人手动跑**。
 
 ### 候选口径
@@ -456,11 +465,11 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ---
 
-## OD-2026-12-23-10 · 跨端声明镜像生成物缺「eol 规则」守卫——待裁定
+## OD-2026-12-23-10 · 跨端声明镜像生成物缺「eol 规则」守卫——已结项
 
 ### 事项
 
-根 `.gitattributes` 用**逐条路径规则**固定生成镜像的行尾（`text eol=lf`）。将来若**新增**一个生成镜像目录而忘记补 `.gitattributes` 规则，逐字节陈旧检查在 Windows 上会**误红**。**没有任何守卫强制这件事**——需**待裁定**。
+根 `.gitattributes` 用**逐条路径规则**固定生成镜像的行尾（`text eol=lf`）。将来若**新增**一个生成镜像目录而忘记补 `.gitattributes` 规则，逐字节陈旧检查在 Windows 上会**误红**。本轮**已按口径 ① 落地守卫 `G42`**（advisory 观测：**只报告，不改 `.gitattributes`**）。本条**已结项**。
 
 ### 现象 / 证据（逐条实读核对）
 
@@ -471,7 +480,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - `web/src/features/drama/model/generated/drama-limits.json` — 落在 `.gitattributes:15` 的 `features/**/generated/*.json` 通配内（**已覆盖**）。
 - `web/src/features/canvas/model/generated/node-declarations.json` — 同上（**已覆盖**）。
 - `web/src/i18n/generated/boot-messages.json` 与 `web/src/i18n/generated/registry.ts` — 落在 `.gitattributes:16` 的 `i18n/generated/**` 内（**已覆盖**）。
-- **无守卫**：`grep -rn gitattributes` 在 `backend/`、`web/scripts/`、`docs/design/gen2/` 三处**均 0 命中**——**没有任何守卫或文档规则强制「新增生成镜像目录必须同步补 `.gitattributes` 规则」**。
+- **【已落地·2026-12-23】守卫 `G42`**（提交 `8086195f5`）：登记（advisory 表）`web/scripts/guard.mjs:224`；实现段 `:2071`；判定口径——`web/src` 下**实际存在**的 `generated/` 目录（`:2145` 的 `collectGeneratedDirs`）逐文件核对根 `.gitattributes` 的 `eol=lf` 规则（`:2125` 的 `loadLfRules`）；报告点 `:2162`（仓库根 `.gitattributes` 未找到）与 `:2184`（生成镜像未被覆盖）。**当前实测无漏配**——仓库现有 4 个生成镜像文件全部落在 `.gitattributes:15` / `:16` 两条规则内。
 
 ### 候选口径
 
@@ -481,19 +490,20 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ### 倾向
 
-**倾向口径 ①**（加守卫）。理由：§2.1「声明单一真源」的机械化要求——「新增生成镜像目录必须补 eol 规则」目前是**纯人工约定**，而它的失败后果（逐字节检查在 Windows 恒红）恰好会让**闸门本身失效**；口径 ② 的通配过宽风险可以用「生成镜像路径判据」收窄，不必牺牲判据。**倾向不是裁决**。
+不适用——口径 ① **已落地**（提交 `8086195f5`），无待拍板项。**残留边界（如实登记）**：`G42` 是 **advisory 观测**，漏配**不阻塞退出码**，只进观测清单；**若将来要把它升为硬门，需另开批次**（并需补「新增生成镜像目录未补 eol 规则」的失败夹具）。这是**已知边界**，不否定本条结项。
 
 ### 当前阻塞了哪批施工
 
-不阻塞具体施工面；阻塞的是**「跨端声明三件套的第③件（陈旧检查）在 Windows 上恒绿」这个前提的可持续性**——每加一个生成镜像目录，前提就多一处可破口。
+无。守卫已落地（`8086195f5`），文档口径已回填；本条**已结项**。
 
 ### 结项条件
 
-拍板后：守卫落地（任一口径）+ 夹具证明「新增一个未登记的生成镜像目录会被报出」。
+拍板后：守卫落地（任一口径）+ 夹具证明「新增一个未登记的生成镜像目录会被报出」。**守卫落地已满足**（`8086195f5` 落地 `G42`，判定面覆盖 `web/src` 下全部 `generated/` 目录）。**夹具一项未做**——`G42` 是 advisory 观测，而守卫自测的元测试只对**硬判**规则强制夹具覆盖（`web/scripts/guard.test.ts:1396`），故按「advisory 不阻塞」结项，并把「未升硬门、未带夹具」作为**如实登记的残留边界**（见「倾向」节）。
 
 ### 关联提交
 
 - `21ff52d41` — `fix(gitattributes): 跨端声明镜像 - 固定生成物行尾为 LF，使逐字节陈旧检查在全新 Windows clone 上恒绿`（当前这 2 条规则的来源）。
+- `8086195f5` — `feat(web): 前端守卫 - 拦截手写跨端数值清单并清理已裁定的 contracts 层登记`（落地 `G42` advisory 守卫：登记 `web/scripts/guard.mjs:224`、实现段 `:2071`）。
 
 ---
 
@@ -551,4 +561,4 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 - 本文**只收跨域未决项**；canvas 域内轴散居类债务在 `technical-debt-ledger.md`（DEBT-CANVAS-AX-01 ~ AX-05），跨端清单台账在 `declaration-ledger.md`，拍板范式在 `debt-rulings-2026-12-21.md`。**互不重叠、不复制。**
 - OD-2026-12-23-12 是**唯一**对既有台账的指针行（指向 DEBT-CANVAS-AX-01）。
-- 已落地项（OD-01 / OD-02 / OD-03）留在本文**只为记录回填过程与被放弃的口径**；**待裁定项的裁决一旦作出，应移入 `debt-rulings-` 系列的拍板文档**，本文相应条目改为结项状态。
+- 已结项条目（OD-01 / OD-02 / OD-03 / OD-10）留在本文**只为记录回填过程与被放弃的口径**；**待裁定项的裁决一旦作出，应移入 `debt-rulings-` 系列的拍板文档**，本文相应条目改为结项状态。

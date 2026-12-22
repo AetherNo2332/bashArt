@@ -30,7 +30,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 | 面板分区与可编辑性 | 声明 `Domain` × `Control` × `Writers` | 不生成（派生函数） | `model/panel-fields.test.ts` | `guard.mjs`：禁 `key === '<声明字段名>'` 这类按字段名分派 | **已收敛 2026-12-15**（`model/panel-fields.ts` 唯一口径） |
 | `ratio` / 槽位 kind 等静态枚举 | 节点声明表的 `Values` | 随字段声明进入同一生成物 | 同上 | 同上 | **已收敛**（随字段表） |
 | **参考/关联字段约束声明**（`Field.Ref *RefSpec` + 类型级 `offers`） | `modules/canvas/node`（`Field.Ref`：`references` 槽位约束 / `scopeId` 容器归属；`offers`：节点类型可提供的槽位 Kind） | 同生成物升 **v3**：字段带 `ref` 块（`kind/accept/sources/roles/max/containerTarget`）+ 类型带 `offers` | `node/declgen_test.go` 的 `TestDeclarationArtifactCurrent`（逐字节） | `guard.mjs` `declaration-mirror` 扩展：禁手写接受关系表 / 禁 `type === '<节点类型>'` 字面量分派 | **【已裁决】2026-12-17，随槽位字段同批施工**（见 `canvas-reference-constraint-module-2026-12-17.md`） |
-| **节点类型是否承载生成提交**（生成能力名 image / video / audio） | `modules/canvas/node` 的**字段声明事实**：该类型是否声明了模型选择字段（`optionsFrom=modelCatalog`）——**不是** `offers`（`offers` 只答「本类型作为引用源能提供什么槽位 Kind」，见上条） | 不新增生成物：随既有字段声明进同一生成物（`optionsFrom` 已在其中）；前端 `model-capability.ts` 的 `nodeTypeUsesModel` 与后端 `node.CapabilityOf` 读**同一事实**，两端不各立一份 | 同上（`node/declgen_test.go` 的 `TestDeclarationArtifactCurrent` 逐字节；声明面未改 ⇒ 生成物字节一致） | 同 `guard.mjs` `declaration-mirror`（禁按节点类型字面量分派，`guard.mjs:1697`）；提交侧与前端均禁手写 kind 白名单 / 类型映射表 | **已收敛 2026-12-23**（提交 `6af9d0668`，DEBT-CANVAS-AX-04 结项） |
+| **节点类型是否承载生成提交**（生成能力名 image / video / audio） | `modules/canvas/node` 的**字段声明事实**：该类型是否声明了模型选择字段（`optionsFrom=modelCatalog`）——**不是** `offers`（`offers` 只答「本类型作为引用源能提供什么槽位 Kind」，见上条） | 不新增生成物：随既有字段声明进同一生成物（`optionsFrom` 已在其中）；前端 `model-capability.ts` 的 `nodeTypeUsesModel` 与后端 `node.CapabilityOf` 读**同一事实**，两端不各立一份 | 同上（`node/declgen_test.go` 的 `TestDeclarationArtifactCurrent` 逐字节；声明面未改 ⇒ 生成物字节一致） | 同 `guard.mjs` `declaration-mirror`（禁按节点类型字面量分派，`guard.mjs:1874`）；提交侧与前端均禁手写 kind 白名单 / 类型映射表 | **已收敛 2026-12-23**（提交 `6af9d0668`，DEBT-CANVAS-AX-04 结项） |
 | 前端节点类型联合（`KnownNodeType` / `KNOWN_TYPES`） | 语义上应来自生成物的 `types[].type` | 未生成 | `field-declarations.test.ts` 只断言 `CREATABLE ⊆ 生成物`、`生成物 ⊆ KNOWN_TYPES` | 无 | **欠**：D-CANVAS-09 |
 | 节点 UI 描述（图标 / 默认尺寸 / `createFields` / `acceptsSlotKinds`） | 前端 `model/registry.ts` | 不生成 | `field-declarations.test.ts`：`createFields` ⊆ `user` 可写、creatable ⊆ 生成物 | 无 | **允许单份（仅纯 UI 策略）**：这是 UI 策略，不是领域合同；但必须被测试绑在生成物上。**2026-12-17 裁决：`acceptsSlotKinds` 中的槽位接受关系属领域合同，收回声明表 / 生成物 v3 的 `ref` 块，registry 只留图标/尺寸/比例锁/`createFields`/`editableContent`，随约束模块同批收敛**（见 `canvas-reference-constraint-module-2026-12-17.md` §6） |
 | i18n key | `features/*/messages/<locale>.ts` | `src/i18n/generated/**` | `i18n:check` | 裸 key / 模块级 `translate()` 守卫 | 已收敛（既有机制） |
@@ -39,6 +39,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 | Agent Worker v1 跨端清单（R02b） | `contracts/agentworker/v1/`（Go/TS 各自已收口单源） | 仅 `cases.json` 向量 | 缺 manifest codegen 陈旧检查 | 无 | **欠（DEBT-R02B-01，见 `2026-12-18-r02b-consolidation-ruling.md` §6）**：升级 v2 或新增第 3 个业务域 scope 前补齐三件套 |
 | **协议能力规格声明**（ratios/resolutions/voices/Control/Kind…） | `capability/protocol/manifests/*.json`（首批 4 协议；值域唯一真源） | `manifests/generated.go` 的 `Documents()` 函数内字面量（`gen` 确定性生成，无包级 var 过 G4） | `generated_test.go` 逐字节比对磁盘 json 与 `Documents()` | 前端不固化值域——运行时随 `/admin/protocols` 下发；前端 `protocol === '<字面量>'` / key→控件映射表由 `guard.mjs` 禁 | **已收敛 2026-12-21**（首批 4 协议）；待补 9 个见 DEBT-PROTO-02，L3 消费侧见 DEBT-PROTO-03（`model-protocol-alignment-2026-12-21.md` §8）；**2026-12-21 裁决**：newapi 全 profile 建模（扩 schema 支持 body DSL + 多候选响应 fallback），见 `debt-rulings-2026-12-21.md` §1 |
 | **支付渠道清单**（channel id / label / icon / 能力与限额声明） | `backend/capability/payment/manifests/*.json` | `backend/capability/payment/manifests/generated.go`（`gen` 确定性生成，包内 `documents()` 由 `manifests.go:17` 的 `Documents()` 转出；无包级 var 过 G4） | `backend/capability/payment/manifests/generated_test.go:20` `TestGeneratedDocumentsMatchDiskDeclarations` 逐字节比对磁盘 json 与生成函数 | 生成物必须带 `// Code generated … DO NOT EDIT.` 标记（`backend/scripts/arch/g5_subpackage_props.go:218`）；前端不镜像该清单（渠道运行时经 `/admin` 下发） | **已收敛，但台账此前漏登记（2026-12-22 补）**；欠账见 §8.2（陈旧检查**已存在**，缺的是**在仓执行者**） |
+| **drama 限额表**（各域限额常量：章节数 / 字数 / 并发 / 提示词上限 等 21 项） | `backend/modules/drama/api/contract.go` 里带 `Limits fixed by the Drama plan` 标记的 const 块（**由文档注释标记圈定，不按常量名硬选**） | `web/src/features/drama/model/generated/drama-limits.json` | `backend/modules/drama/api/declgen_test.go` 的 `TestDramaLimitsArtifactCurrent`（逐字节） | `web/scripts/guard.mjs` 的 `handwritten-limit-mirror`（键名运行时从生成物派生，守卫里不写死键名 / 数值） | **已收敛 2026-12-23**（生成器 `1bce84fc4` / 前端归位改读生成物 `6568f5444` / 禁手写守卫 `8086195f5`） |
 | **域内自有枚举标签表**（任务状态 / 素材类型 / 短剧阶段等的 key→文案映射） | 各域 `model/labels.ts`（**该域唯一 owner**） | 不生成（域内私有形状，非跨语言合同） | 域内单测 + 形状一致性评审 | 「同一份 key 不得在 `ui/` / `hooks/` / `api/` 各留一份」；`ui/` 不得成为第二个 `model/` | **允许单份**（域内策略表），但 owner 唯一；口径与「跨端声明镜像」的区分见 §8.1 |
 | 跨域 DTO | 各域 `api/dto.go` | 不生成（Go 单语言） | 编译器 | R3 守卫 | 天然收敛 |
 
@@ -56,7 +57,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 
 ## 5. 本轮证据
 
-- 收敛前：`node/node.go:263` 只有 `text`；`field-declarations.ts:6-8` 自述"这里就是唯一清单"。
+- 收敛前：后端 `backend/modules/canvas/node/node.go` 的声明表只有 `text` 一个字段；前端 `web/src/features/canvas/model/field-declarations.ts` 自述"这里就是唯一清单"——两处均为**收敛前**的历史形态（该文件现已按一轴一文件拆分，声明面见 §2 台账首行；前端同一文件现为生成物适配器，`web/src/features/canvas/model/field-declarations.ts:5-9` 自述"字段声明**适配器**（不是声明源）"）。
 - 收敛后：改 `node` 声明表不重生成 → `go test ./node` 红；前端手写 `path:` → `guard.mjs` 红。
 - 施工规格：`docs/build/canvas-node-types-batch-2026-12-15.md` §9（方案）、§10（债务 D-CANVAS-01..09）。
 
@@ -112,7 +113,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 **当前落地形态**：
 
 - 域内自有枚举表：三个域已统一为**该域 `model/labels.ts` 单一 owner**——`web/src/features/drama/model/labels.ts:1-20`（`errorKeys` / `stageKeys` 等分区映射）、`web/src/features/tasks/model/labels.ts`、`web/src/features/assets/model/labels.ts`（tasks / assets 两域由 `b920c73f2` 从 `ui/` 迁入，各带一份 `model/labels.test.ts`）；`ui/` 里的 key→文案表已清零。口径见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §4.4 / §4.5。
-- 跨端声明镜像：节点字段声明链（真源 `backend/modules/canvas/node` → 生成物 `web/src/features/canvas/model/generated/node-declarations.json` → 陈旧检查 `backend/modules/canvas/node/declgen_test.go:137` `TestDeclarationArtifactCurrent` → 禁手写守卫 `web/scripts/guard.mjs` 的 `declaration-mirror`）。
+- 跨端声明镜像（两条）：① 节点字段声明链（真源 `backend/modules/canvas/node` → 生成物 `web/src/features/canvas/model/generated/node-declarations.json` → 陈旧检查 `backend/modules/canvas/node/declgen_test.go:137` `TestDeclarationArtifactCurrent` → 禁手写守卫 `web/scripts/guard.mjs` 的 `declaration-mirror`）；② **drama 限额链**（真源 `backend/modules/drama/api/contract.go` 里带 `Limits fixed by the Drama plan` 标记的 const 块 → 生成物 `web/src/features/drama/model/generated/drama-limits.json` → 陈旧检查 `backend/modules/drama/api/declgen_test.go:259` `TestDramaLimitsArtifactCurrent` → 禁手写守卫 `web/scripts/guard.mjs` 的 `handwritten-limit-mirror`，键名运行时从生成物派生）。
 
 ### 8.2 【已裁决】后端生成物清单：三件套现状与欠账
 
@@ -133,7 +134,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 | **证据路径** | 仓库内**不存在** `.github/` 目录（无任何 CI workflow 定义）；两条陈旧检查是 Go 单测，只有**有人主动跑**才会执行 |
 | **根因** | greenfield 阶段的守卫以「本地窄跑」为主要执行方式（根 `AGENTS.md §10`「只跑窄测试」），仓库内没有落地任何在仓流水线 |
 | **归属** | 集成者（仓库级流水线配置；不在任何子 agent 写域内） |
-| **影响路径** | 全部跨端清单的陈旧检查：节点声明链（`backend/modules/canvas/node/declgen_test.go:137`）、协议清单（`backend/capability/protocol/manifests/generated_test.go:14`）、支付渠道清单（`backend/capability/payment/manifests/generated_test.go:20`）、i18n 注册表（`web/scripts/gen-i18n.mjs --check`）、前端守卫自测（`web/scripts/guard.test.ts:980` 元测试） |
+| **影响路径** | 全部跨端清单的陈旧检查：节点声明链（`backend/modules/canvas/node/declgen_test.go:137`）、协议清单（`backend/capability/protocol/manifests/generated_test.go:14`）、支付渠道清单（`backend/capability/payment/manifests/generated_test.go:20`）、i18n 注册表（`web/scripts/gen-i18n.mjs --check`）、前端守卫自测（`web/scripts/guard.test.ts:1396` 元测试） |
 | **临时方案** | 各批收尾**手工**跑对应窄测并把结果贴进 PR 说明；台账状态栏保留「陈旧检查已存在、执行者缺位」的标注，不假装已有闸门 |
 | **门禁类型** | **软门禁**（当前靠人执行；不是安全 / 幂等 / 数据完整性类硬门禁） |
 | **退出条件** | 仓库内落地至少一条流水线，且该流水线**实际执行**上述陈旧检查（含前端 `web/scripts/guard.test.ts` 与 `web/scripts/gen-i18n.mjs --check`），并在 CI 日志中留下可回溯记录 |
