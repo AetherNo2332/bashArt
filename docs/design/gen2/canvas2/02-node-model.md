@@ -185,6 +185,8 @@ model/field-declarations.ts   （适配器：不再含任何 `path:` 字面量�
 
 > **2026-12-17 裁决增补（参考/关联字段约束）**：生成物升 **v3**，只增不改——字段增 `ref` 块（来自 `node.Field.Ref *RefSpec`：`kind/accept/sources/roles/max/containerTarget`），类型增 `offers`（节点作为引用源可提供的槽位 Kind）。`references`（暴露 key）→ `slots` 既是普通声明字段（`Kind=json`、`Control=none`），又带 `ref` 约束；槽位内部四字段不进本表。生成命令、字节稳定规则、陈旧检查与 `declaration-mirror` 守卫沿用本节；前端 `slotDeclarationFor/offeredKindOfType` 只读生成物。完整裁决见 `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md`。
 
+> **2026-12-23 补记（DEBT-CANVAS-AX-04 结项，提交 `6af9d0668`）**：`offers` 回归**单一语义**——「本类型作为引用源能提供什么槽位 Kind」。「本类型**自身**承不承载生成提交」是**另一条轴**，判据取自**同一张声明表**：该类型是否声明了模型选择字段（`optionsFrom=modelCatalog`）——不新建 kind 白名单 / 类型映射表。前端 `model-capability.ts` 的 `nodeTypeUsesModel` 取的是同一个事实，前后端不各立一份清单。**声明面未改 ⇒ 生成物字节一致 ⇒ 前端镜像零改动**；新增的声明自洽规则只加在装配期校验（`node.Check()`），不改字段表 / 容器表 / `offers` 登记。
+
 | 环节 | 规则 |
 | --- | --- |
 | 真源 | 只在 `node` 包；`container` 取自 `containerTypes`，前端不靠"没有 `scopeId`"反推 |

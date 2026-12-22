@@ -117,7 +117,9 @@ var offers = map[string]string{
 
 声明写法沿用现有构造辅助函数风格（`contentField` / `settingField`）；`references` 字段 `Kind=json`、`Control=none`（不由普通设置面板编辑）、`Domain=content`、`Readers/Writers` 按 §5 口径给 `user/program/agent`。**槽位内部字段（Kind/Label/Role/Source）不进字段表**（`03` §3），由 `slot.Parse` + `constraint` 校验；`references` 这个暴露 key 本身进字段表（`02` §3 映射表），所以写入走统一 `FieldWrite`。
 
-`node.Check()` 追加声明自洽校验：`Max ≥ 0`；`Accept/Roles/Sources` 取值在已知词表内；`ContainerTarget` 只允许与 `RefScope` 搭配；`RefSlot` 字段 `Kind` 必须是 `KindJSON`；`offers` 每个类型都有字段表、值在槽位 Kind 词表内；`RefScope` 与现有「容器类型不带 scopeId、非容器必须带 scopeId」交叉规则合并。
+`node.Check()` 追加声明自洽校验：`Max ≥ 0`；`Accept/Roles/Sources` 取值在已知词表内；`ContainerTarget` 只允许与 `RefScope` 搭配；`RefSlot` 字段 `Kind` 必须是 `KindJSON`；`offers` 每个类型都有字段表、值在槽位 Kind 词表内；`RefScope` 与现有「容器类型不带 scopeId、非容器必须带 scopeId」交叉规则合并；**承载生成提交的类型（声明了模型选择字段 `optionsFrom=modelCatalog`）必须在 `offers` 登记媒体槽位 Kind**（`media.image` / `media.video` / `media.audio`）——错配即在装配期拒绝启动（fail-closed）。
+
+> **2026-12-23 补记（DEBT-CANVAS-AX-04 结项，提交 `6af9d0668`）**：`offers` 的语义**只有一条**——「本类型作为引用源能提供什么槽位 Kind」。它**不再**兼作「生成提交承载」的判据：承载判据来自**声明表事实**（该类型是否声明了模型选择字段），实现在 `backend/modules/canvas/node/declarations.go` 的 `carriesGeneration` / `declaresModelSelection`；生成能力名（image / video / audio）仍从该类型提供的媒体槽位 Kind 取。`draw` 登记 `media.image` 本身正确（笔迹可被引用为图像），只是它**不承载**生成提交——提交侧因此在早期以 `not_submittable` 拒绝，而不是拖到模型为空才以 `model_missing` 挡下（后者答非所问）。新增的自洽规则即用于防止这两条轴再次静默漂移。
 
 ### 4.3 写入期 vs 提交期（不越界，已裁决）
 

@@ -183,43 +183,83 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 
 **现象**
 
-`node` 的 `nodeCapabilityOf` 从 `offers` 派生生成能力，于是 `CapabilityOf("draw") == "image"`。`submission` 用它判断「是否承载生成提交」，draw 通过该判断，之后才以 `model_missing` 被挡——判据语义（能否作为引用源提供 media.image）与用途（是否承载生成提交）不是同一条轴。
+**（落地前登记的病灶）** `node` 的 `nodeCapabilityOf` 从 `offers` 派生生成能力，于是 `CapabilityOf("draw") == "image"`。`submission` 用它判断「是否承载生成提交」，draw 通过该判断，之后才以 `model_missing` 被挡——判据语义（能否作为引用源提供 media.image）与用途（是否承载生成提交）不是同一条轴。
 
-**证据**（逐条实读核对）
+**（实读细化，2026-12-23：原诊断被细化，不被抹掉）** 原诊断把病灶写成「`nodeCapabilityOf` 产出 `"image"`」这一**取值症状**。实读结论更精确一层：`draw` 在 `offers` 登记 `media.image` **本身完全正确**——`offers` 的语义就是「节点类型 → 它作为引用源能提供的槽位 Kind」，draw 的笔迹确实可被别的节点引用为图像，那个登记**未被本次修复改动**。真正错在**两条不同的轴共用了一个派生函数**：能力派生回答的是「这个 kind 对外**提供**哪种媒体能力」，提交侧要问的却是「这个 kind **自身**承不承载生成提交」（由生成侧事实决定）。draw 明明不承载生成，却因为共用同一个派生函数而通过了能力门。
 
-- `backend/modules/canvas/node/declarations.go:115` — `var offers = map[string]string{`：`offers` 的语义是「节点类型 → 它**作为引用源**能提供的槽位 Kind」（`backend/modules/canvas/node/declarations.go:113` 注释原文）。
-- `backend/modules/canvas/node/declarations.go:117` — `"draw": "media.image"`：draw 作为引用源可提供 media.image（笔迹可被引用为图像）。
+**（放大器）** `offers` 一旦增删条目，会**静默**改写生成能力口径（同一张表驱动两条轴）——这才是病灶的结构性形状，不只是 draw 一个类型的取值问题。
+
+**证据**
+
+**（落地前证据，2026-12-22 登记；行号对应修复前快照 `6af9d0668^`，本次逐条复核命中）**
+
+- `backend/modules/canvas/node/declarations.go:115` — `var offers = map[string]string{`：`offers` 的语义是「节点类型 → 它**作为引用源**能提供的槽位 Kind」（`:113` 注释原文）。
+- `backend/modules/canvas/node/declarations.go:117` — `"draw": SlotKindMediaImage`（该常量 = `"media.image"`，见 `backend/modules/canvas/node/reference.go:31`）：draw 作为引用源可提供 media.image（笔迹可被引用为图像）。**该登记本身正确，本次修复未动**。
 - `backend/modules/canvas/node/declarations.go:131` — `func nodeCapabilityOf(nodeType string) (string, bool)`：函数自述「返回节点类型对应的生成能力（image / video / audio），**从 offers 声明派生**（media.image → image）」。
-- `backend/modules/canvas/node/declarations.go:137` — `case offered == "media.image":` / `:138` `return "image", true`：draw 因此被判为具备 image 生成能力。
+- `backend/modules/canvas/node/declarations.go:137` / `:138` — `case offered == SlotKindMediaImage:` / `return "image", true`：draw 因此被判为具备 image 生成能力。
 - `backend/modules/canvas/node/node.go:46` — 对外门面：`func CapabilityOf(nodeType string) (string, bool) { return nodeCapabilityOf(nodeType) }`。
-- `backend/modules/canvas/submission/submission.go:86` — 用途点：`capability, ok := node.CapabilityOf(target.Type)`，命中失败才回「不承载生成提交」（`backend/modules/canvas/submission/submission.go:89`，`SubcodeNotSubmittable`）。draw 命中成功。
+- `backend/modules/canvas/submission/submission.go:86` — 用途点：`capability, ok := node.CapabilityOf(target.Type)`，命中失败才回「不承载生成提交」（`:89`，`SubcodeNotSubmittable`）。draw 命中成功。
 - `backend/modules/canvas/submission/submission.go:103` / `:105` — draw 实际被挡在更后面：`model` 为空 → `SubcodeModelMissing`。
-- `backend/modules/canvas/node/declarations.go:26` — draw 的字段声明只有 `drawing`（`contentOpaqueField`）与 `references`（`referencesField`）加结构字段，**无 `modelSetting()`**（对比 image/video/audio 各自带 `modelSetting()`，`backend/modules/canvas/node/declarations.go:47` 等）。
-- `backend/modules/canvas/node/declarations_test.go:234` / `:239` — 既有单测把「`draw` → `image`」**固定**为期望值：`TestCapabilityOfDerivesFromOffers` 的用例表含 `"draw": "image"`。即当前口径是被测试锁定的既有行为，不是偶然。
+- `backend/modules/canvas/node/declarations.go:26` — draw 的字段声明只有 `drawing`（`contentOpaqueField`）与 `references`（`referencesField`）加结构字段，**无 `modelSetting()`**（对比 image/video/audio 各自带 `modelSetting()`，`:47` 等）。
+- `backend/modules/canvas/node/declarations_test.go:234` / `:239` — 既有单测把「`draw` → `image`」**固定**为期望值：`TestCapabilityOfDerivesFromOffers` 的用例表含 `"draw": "image"`。即当时口径是被测试锁定的既有行为，不是偶然。
+
+**（落地后证据，2026-12-23 实读核对，逐条命中）**
+
+- `backend/modules/canvas/node/declarations.go:118` — `offers` 注释原文仍是「节点类型 → 它作为引用源能提供的槽位 Kind；未列出 = 不能被引用」；`:120` `var offers = map[string]string{`；`:122` `"draw": SlotKindMediaImage`——**该登记未被本次修复改动**（`offers` 回归单一语义）。
+- `backend/modules/canvas/node/declarations.go:147` — `func nodeCapabilityOf(nodeType string) (string, bool)`：现自述「返回节点类型**承载的生成能力**」；`:148-150` **先判承载再取值**（`if !carriesGeneration(nodeType) { return "", false }`），`:151-162` 才从 `offers` 取能力名。
+- `backend/modules/canvas/node/declarations.go:174` — `func carriesGeneration(nodeType string) bool`，`:175` `declaresModelSelection(declarations[nodeType])`：承载判据**来自声明表事实**（字段表里有没有模型选择字段）。
+- `backend/modules/canvas/node/declarations.go:180` — `func declaresModelSelection(fields []Field) bool`，`:182` 判 `f.OptionsFrom == OptionsSourceModelCatalog`（常量见 `backend/modules/canvas/node/vocabulary.go:136`）。**未新建任何 kind 白名单 / 类型映射表**——判据来源是既有字段声明表。
+- `backend/modules/canvas/node/declarationguard.go:85-102` — **新增的声明表自洽规则**：承载生成提交的类型必须在 `offers` 登记媒体槽位 Kind；`:95` 未登记即报错、`:100` 登记了非媒体 Kind 即报错，装配期 fail-closed。
+- `backend/modules/canvas/node/node.go:50` — 对外门面 `func CapabilityOf(nodeType string) (string, bool)`；门面注释 `:44-49` 已写明判据来自声明面，而非「作为引用源能提供什么槽位 Kind」。
+- `backend/modules/canvas/submission/submission.go:90` — 用途点 `capability, ok := node.CapabilityOf(target.Type)`；`:91-93` 不命中即 `invalid_command` + `SubcodeNotSubmittable`（`backend/modules/canvas/api/errors.go:48`）。draw 现在在这道门即被拒。
+- `backend/modules/canvas/submission/submission.go:107-109` — `model` 为空 → `SubcodeModelMissing`（`backend/modules/canvas/api/errors.go:52`）：这道门现在**只有承载生成的 kind 才走得到**。
+- 前端同源：`web/src/features/canvas/model/model-capability.ts:68` — `nodeTypeUsesModel(type)`；`web/src/features/canvas/model/field-declarations.ts:143` — `modelFieldDeclaration` 取 `optionsFrom === "modelCatalog"` 的字段。**与后端判据取自同一张声明表**，前后端不各立一份清单。
+- 窄测（本次实跑通过）：`backend/modules/canvas/node/declarations_test.go:238` `TestCapabilityOfAnswersGenerationCarrier`（draw 不承载生成；text / frame / submap / convert 亦无能力）、`:269` `TestCapabilityOfFollowsModelFieldDeclaration`（判据来源锁定为「声明了模型选择字段」）、`backend/modules/canvas/node/declarationguard_test.go:276` `TestCheckRejectsGenerationCarrierWithoutMediaKind`（自洽规则 fail-closed）、`backend/modules/canvas/submission/submission_test.go:170` `TestAssembleRejectsDrawBeforeModelCheck`（draw 在能力门即拒，报 `not_submittable` 而非 `model_missing`）。
+- （实现批次记录的反向对照）临时把承载门还原成旧派生 → 新测试失败且报出的正是本条描述的旧行为（`subcode = "model_missing"`，期望 `"not_submittable"`）；还原后全绿。
 
 **违反的不变量或判据**
 
-「一条能力轴」：`offers` 是**引用源能力**轴（能否被别的节点引用为某 Kind 的输入），`CapabilityOf` 被用作**生成提交承载**轴（能否被提交生成）。两轴共用一个派生函数，导致 draw 这类「可作为图像引用源、但本身不承载生成」的节点类型在前一道门被放行。判据与用途错配，非数量问题。
+**（落地前登记；当前状态见状态栏）** 「一条能力轴」：`offers` 是**引用源能力**轴（能否被别的节点引用为某 Kind 的输入），`CapabilityOf` 被用作**生成提交承载**轴（能否被提交生成）。两轴共用一个派生函数，导致 draw 这类「可作为图像引用源、但本身不承载生成」的节点类型在前一道门被放行。判据与用途错配，非数量问题。
 
 **影响面**
 
+**（落地前登记）**
+
 - 提交路径：draw 进入 `Assemble` 后才在 model 处被拒，用户侧拿到的是 `model_missing`（「没有选出模型」），而真实原因是该节点类型**不承载生成提交**——失败语义与根因不符，误导排查与产品提示。
 - 派生口径本身：`offers` 一旦新增某类型到某 Kind，生成能力口径会**静默**跟着变（同一张表驱动两条轴）。
-- 改动成本：改 `node` 的声明面必须同批重生成前端生成物——`backend/modules/canvas/node/declgen_test.go:27`（生成物路径）与 `:137`（`TestDeclarationArtifactCurrent` 逐字节陈旧检查）；前端侧对应守卫是 `web/scripts/guard.mjs:252` / `:264` 读同一生成物。故本条**不能与其它改动混做**。
+- 改动成本（当时的预估，已被实际落地证伪为不必要）：改 `node` 的声明面须同批重生成前端生成物——`backend/modules/canvas/node/declgen_test.go:27`（生成物路径）与 `:137`（`TestDeclarationArtifactCurrent` 逐字节陈旧检查）；前端侧对应守卫是 `web/scripts/guard.mjs:252` / `:264` 读同一生成物（规则 id `declaration-mirror` 在 `:194` / `:1638`）。**实际落地因判据取自既有声明表事实，声明面零变化，故无需重生成**（见状态栏）。
 
 **建议处置**
 
-先拍板「生成能力是否该从 `offers` 派生」，再定实现：
+**（落地前登记的两个候选口径）**
 
 - **口径 A（拆开两条轴）**：新增独立的「生成能力」声明来源（类型级、可显式声明或由具备 `modelSetting()` 的类型派生），`offers` 回归「引用源能力」单一语义；`CapabilityOf` 改从新来源派生。需重生成 `node-declarations.json`。
 - **口径 B（保留派生，修正用途）**：`CapabilityOf` 保持从 `offers` 派生不动；改 `submission` 的判据——按「该类型是否声明了生成必需设定」判断是否承载生成提交，不再跨轴复用引用源能力。改动面小，但两条轴仍共用一张表的事实不变。
 
+**实际落地（拆轴 + 判据取自既有声明表事实）**：`offers` 回归「引用源能力」单一语义；**承载判定走声明表事实**（该类型是否声明了模型选择字段 `optionsFrom=modelCatalog`）；`CapabilityOf` 改为**先判承载、再取值**（能力名 image / video / audio 仍从该类型提供的媒体槽位 Kind 取）；新增声明表自洽规则做装配期 fail-closed。**未新建任何 kind 白名单 / 类型映射表**——口径 A「拆开两条轴」的目标达成，但判据来源不是新建的类型级声明表，故声明面零变化、生成物零重生成。
+
 **状态**
 
-**待裁定**。需**域负责人**拍板口径（A / B）；若选 A，还需**前端 owner**确认生成物重生成批次。**必须独立立项**：改 `node` 声明面要重生成 `node-declarations.json`，不能与其它改动混做。倾向：口径 B——理由是它不动声明面（免去生成物重生成与前端联动的独立批次），且把「是否承载生成提交」这一用途交回**提交域自己**的字段事实判定，而不是跨轴复用引用源能力。**倾向不是裁决**。
+**已结项（提交 `6af9d0668`，2026-12-23）**：本条原为【待裁定 + 待修】两态并存，现口径已定、修法已落地，两态一并解除。
+
+**落点**：① 承载判据 = 声明表事实（`backend/modules/canvas/node/declarations.go:174` `carriesGeneration` → `:180` `declaresModelSelection`）；② `nodeCapabilityOf` 先判承载再取值（`:147-164`）；③ `offers` 回归「引用源能力」单一语义、登记未动（`:118-126`）；④ 新增声明表自洽规则、装配期 fail-closed（`backend/modules/canvas/node/declarationguard.go:85-102`）；⑤ 提交侧早期拒绝（`backend/modules/canvas/submission/submission.go:90-94`，`invalid_command` + `not_submittable`）；⑥ 前后端同一判据（后端 `node.CapabilityOf`，前端 `web/src/features/canvas/model/model-capability.ts:68` 的 `nodeTypeUsesModel`，同取 `optionsFrom=modelCatalog`）。
+
+**导出面零变化**：`node` 与 `submission` 的全部非测试文件逐行比对 `^func [A-Z]` / `^type [A-Z]` / `^const [A-Z]`，修复前后 **IDENTICAL**（导出声明 20 项 → 20 项，无增无减；新增的两个函数 `carriesGeneration` / `declaresModelSelection` 均**未导出**）；`api/` 契约面未动。
+
+**这是语义修复，不是导出面变更**（两者不可混写）：`node.CapabilityOf` 的**回答口径**被有意改动——由「从 `offers` 派生的媒体能力」改为「该类型承载的生成能力」。导出面（函数 / 类型 / 常量集合）零变化，`api/` 契约面零变化；变的是同一个函数**回答什么**。
+
+**声明面未改 ⇒ 前端镜像字节稳定**：`declarations` / `offers` / `containerTypes` 三张表的字面量逐行比对，修复前后**完全一致**（合并抽取 85 行 → 85 行，无差异）；该提交**零 `web/**` 文件改动**，生成物 `web/src/features/canvas/model/generated/node-declarations.json` 的 diff 为 0 行。陈旧检查 `TestDeclarationArtifactCurrent` PASS——该用例把声明表现编出的生成物与磁盘上的生成物**逐字节比对**，故「重跑生成命令后字节一致」已被它直接证明。故本条**未触发**前端镜像重生成批次。
+
+**原倾向未被采纳（如实记录，不抹掉）**：落地前的「倾向：口径 B」（不改 `CapabilityOf`，只改 `submission` 的判据）**未被采纳**——实际落地同时改了 `CapabilityOf` 的口径（即口径 A「拆开两条轴」的目标），但以既有声明表事实为判据来源，故不需要口径 A 设想的类型级声明表，也就不需要重生成生成物。
+
+**风险登记（两条，低）**
+
+1. **生成能力名仍取自该类型提供的媒体槽位 Kind**（`backend/modules/canvas/node/declarations.go:151-162`）。新增的自洽规则保证「承载生成提交的类型必须能提供媒体 Kind」（`backend/modules/canvas/node/declarationguard.go:85-102`），故能力名不会悬空；但若将来出现「生成模型与产出媒体不一致」的类型（例如某模型产出图像却对外登记 `media.video`），需**重新审视取值来源**——要么让模型与媒体登记对齐，要么把能力名改从生成侧事实派生。
+2. **承载判据是「声明了模型选择字段」**（`optionsFrom=modelCatalog`）。若将来出现「能生成但无需选模型」的类型（固定模型节点），该判据**需扩展为显式类型级声明**——那属另一口径：会动声明面，须同批重生成前端镜像（`node-declarations.json`）并走前端 owner 的批次确认。
 
 **关联提交**
 
+- `6af9d0668` — `fix(canvas): 生成提交承载判据与引用源能力分轴（DEBT-CANVAS-AX-04）`：**本条结项的落地提交**。
 - `6fd673454` — `refactor(canvas): 画布节点域 - 按能力轴拆分 node.go 为一轴一文件`：`nodeCapabilityOf` 由本提交从 `node.go` 迁入 `declarations.go`。
 - `435598075` — `offers` 表与 `draw` 条目的引入提交。
 

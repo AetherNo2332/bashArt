@@ -652,7 +652,7 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 | `domain-package-discipline-2026-12-14.md` | 域包 R1–R6、子包 S1–S6 与 §4A 可执行细则、三种边、扩展点、退化检测、边界判定台账、第一天做/不做 |
 | `frontend-greenfield-construction-standard-2026-12-14.md` | 前端技术栈裁决、资源与加载时序、i18n、严格架构与守卫、13 域切分、分批 P0–P5 |
 | `declaration-ledger.md` | 跨端清单台账：三件套准入、当前每条清单的真源/生成物/守卫/欠账 |
-| `technical-debt-ledger.md` | 技术债务台账（canvas 跨子包轴散居）：AX-01 ~ AX-05 各条的现象 / 证据 / 影响面 / 候选口径与待裁定状态；**AX-05 = 同域邻接登记真源收敛**（已结项，提交 `538cf6c85`：唯一真源 `dag.txt` 增列 canvas 子包根→兄弟边、canvas 域内平行邻接表删除），与本文 §4.1 的对应条目、D-TIGHT-05 同批结项 |
+| `technical-debt-ledger.md` | 技术债务台账（canvas 跨子包轴散居）：AX-01 ~ AX-05 各条的现象 / 证据 / 影响面 / 候选口径与待裁定状态；**AX-05 = 同域邻接登记真源收敛**（已结项，提交 `538cf6c85`：唯一真源 `dag.txt` 增列 canvas 子包根→兄弟边、canvas 域内平行邻接表删除），与本文 §4.1 的对应条目、D-TIGHT-05 同批结项；**AX-04 = 节点能力派生与生成提交承载判定分轴**（已结项，提交 `6af9d0668`：承载判据改取声明表事实——该类型是否声明模型选择字段；`offers` 回归「引用源能力」单一语义；新增声明表自洽规则 fail-closed；**导出面零变化**，声明面未改故前端镜像字节一致） |
 | `subpackage-discipline-tightening-2026-12-22.md` | 子包纪律收紧：判据总则（禁/许的判据）、「单文件尽量小」的可判定翻译、前后端规则清单（硬判 / observe）、零 baseline 原则、迁移批次与前置裁决、改判台账 |
 | `canvas2/README.md` | canvas2 为什么另起、范围、首批节点、决策台账 |
 | `canvas2/01-module-map.md` | 分包、依赖 DAG、端口、数据表、与外部关系 |

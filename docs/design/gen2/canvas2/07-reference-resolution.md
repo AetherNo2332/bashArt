@@ -70,6 +70,8 @@ type Ref struct {
 | `literal` 不可解析 | `invalid_reference` | `refs` |
 | 提示词里的 `@` 指向不存在的槽位 | 写入即失败 | `write`（见 `03` §4） |
 | 数量 / 时长 / 比例超出模型能力 | `capability_unsupported` | `generation` |
+| 节点类型**不承载生成提交**（如 `draw`——它是 `media.image` 引用源，却不承载生成） | `not_submittable` | `submission`（判据：该类型声明了模型选择字段，见 `02` §5.1 补记） |
+| 承载生成提交但没选出模型 | `model_missing` | `submission` |
 
 `refs` 不补空位、不吞掉坏引用、不静默降级：少一个就整体失败。让 worker 收到"第 3 张不存在"是最贵的失败方式。
 
