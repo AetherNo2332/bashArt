@@ -157,6 +157,29 @@ type CommissionSink interface {
 	RecordCommission(ctx context.Context, request CommissionRequest) error
 }
 
+// StorageGrant is the idempotent storage-capacity ledger seam owned by
+// capability/storagequota. Payment calls it through the contract edge; the
+// assembly seam maps the payment-owned StorageGrantRequest onto the storagequota
+// IssueGrantRequest contract. A repeat call with the same reference key returns
+// the already issued grant and never writes a second row. The port may stay nil
+// in a wiring that does not sell storage products: checkout then refuses
+// storage products fail-closed instead of charging for an entitlement nobody
+// grants.
+type StorageGrant interface {
+	IssueStorageGrant(ctx context.Context, grant StorageGrantRequest) (StorageGrantResult, error)
+}
+
+// StorageGrantReclaimer is the reclaim half of the storage-capacity ledger
+// seam: it reclaims an issued entitlement after a refund or order reversal,
+// addressed by the same reference key used at issuance ("payment:<orderID>").
+// The port is optional like StorageGrant. Payment owns no refund state machine
+// yet, so no payment flow calls it today; assembly binds it onto the
+// storagequota by-reference revoke when that path lands. The request carries
+// only payment-owned facts, never a storagequota type.
+type StorageGrantReclaimer interface {
+	RevokeStorageGrant(ctx context.Context, request StorageGrantReclaimRequest) error
+}
+
 // Deps is the complete dependency statement of the payment capability: five
 // narrow ports plus the injected pure functions and provider name. There is
 // no option bag and no post-construction injection.
@@ -167,7 +190,14 @@ type Deps struct {
 	Patrol      Patrol
 	Creditor    Creditor
 	Commissions CommissionSink
-
+	// StorageGrant is the storage-capacity ledger seam. It is optional: a nil
+	// port means storage products stay refused at checkout; the order completion
+	// path only reaches it for a product whose kind is storage.
+	StorageGrant StorageGrant
+	// StorageGrantReclaimer is the storage entitlement reclaim seam. It is
+	// optional: a nil port means the not-yet-built refund path cannot reclaim
+	// grants. No payment flow consumes it until the refund state machine lands.
+	StorageGrantReclaimer StorageGrantReclaimer
 	// Audit receives one governance entry for every administrator write that
 	// changes state, inside the same transaction as the write. It is the same
 	// sink shape billing uses, and capability/audit.Module satisfies it
