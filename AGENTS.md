@@ -31,7 +31,7 @@ bashArt 是影策类产品的**全新项目（greenfield）重写**：AI 影视 
 cmd/server/          组装根：唯一"认识全世界"的地方
 assembly/            跨域装配，按用例一文件；私有 deps，不外泄
 modules/<域>/        业务域包：canvas、creation、drama、ecommerce、workbench…（shortplay 已退役，统一由 drama 承担）
-capability/<x>/      能力包：authz、billing、assets、storagequota（存储配额：基础容量+grants 账本+预约/确认/释放+宽限只读，唯一账本归它；不建 capability/storage）、task、generation、eventbus、audit、logicalmodel、provider、policysettings、skills、tools
+capability/<x>/      能力包：authz、billing、assets、storagequota（存储配额：基础容量+grants 账本+预约/确认/释放+宽限只读，唯一账本归它；不建 capability/storage）、task、generation、eventbus、audit、logicalmodel、provider、policysettings、skills、tools、agentgateway【待裁定，见 §3.1】
 foundation/          无业务语义：identity（纯类型）、errors、帧/协议基础件
 web/                 前端 SPA（见 §7）
 docs/design/gen2/           设计定稿
@@ -109,6 +109,13 @@ docs/design/gen2/           设计定稿
 | `policysettings` | 策略与限额快照 | 读 `os.Getenv` 判限额；自开 `feature_flags` 表 |
 | `mail` | 出站投递（transport `Sender`）、收件域名白名单准入（`EmailAllowed`，fail-closed）、投递日志 `email_logs` 唯一写与 90 天保留（lease 下清理） | 域内自调 SMTP；自写 `email_logs`；自判域名白名单；自做 90 天清理 |
 | `skills` + `tools` | skill 目录、工具契约与调用、catalog 制品 | 域内第二份工具清单；按字符串路由工具 |
+| `agentgateway`【待裁定】 | 审批 / 令牌 / 归属校验这条能力轴的合同与实现（会话、审批、幂等、owner 校验）；**目标形状**：`api/` 契约面 + `module.go` + `surface/http/` 适配面 | 域根直握 HTTP 传输与 `ServeHTTP`；把外部网关代理逻辑当能力包规则自造第二份 |
+
+**【待裁定】`capability/agentgateway` 的归属**（2026-12-22 登记，裁决前不写成已合法）：
+
+- **【旧·病灶】**：该包**没有** `api/`、**没有** `facade.go`、**没有** `module.go`；域根 5 个生产 `.go` 全部 import `net/http`（`backend/capability/agentgateway/approval.go:10`、`config.go:13`、`gateway.go:11`、`ownercheck.go:7`、`tokens.go:10`），`backend/capability/agentgateway/gateway.go:180` 直接实现 `ServeHTTP`——**域根即 IO 适配面**。它此前也不在 §2 的目标仓库形状清单与本表清单里（本轮已随 §2 / §3.1 登记为【待裁定】）。
+- **【待裁定】**：两条可选口径——① **补齐为标准能力包**（`api/` 契约面 + `module.go` + `surface/http/` 适配面，并正式登记进 §2 / §3.1 清单）；② **整体移出 `capability/`**（判为基础设施 / 外部网关代理）。另有「保留现状并显式登记为例外」一条，但它与 §6「零 baseline」直接冲突，不列为可选口径。
+- **倾向**：①。理由：它确实在做能力包的事（审批、令牌、归属校验），且已持有自有的表与语句（`backend/capability/agentgateway/operations/store/store.go:16`），具备能力包的要件；缺的是**形状**，不是**归属**。**倾向不是裁决**——落地前需域负责人拍板。
 
 **通用层准入判据**（新增抽象 / 门面 / 导出 interface 必须先过这一关，按性质判，不数调用方）：命中任一即可进通用层——① 该能力自有的、必须单点守护的不变量（幂等键唯一、账本单写、游标单调）；② 同一协议被多个域以相同形状消费（同构协议本身就是判据）；③ 真实复用且不携带任一消费方私有语义。
 
@@ -186,10 +193,16 @@ modules/<域>/
 
 ```text
 允许： view→node,store  slot→node  refs→node,slot  edge→node,slot
-       submission→node,view,refs  write→node,slot,store  read→view,submission,edge,store
+       submission→node,view,refs  write→node,slot,refs,store  read→view,submission,edge,store
+       lifecycle→（无兄弟边，仅 api）  subscribe→（无兄弟边，仅 api）
+       resourceref→node  writeback→node
 禁止： view→write/submission/read   submission→write   node→任何同域子包
        store→业务子包/node   refs→edge/view/write   任意子包→facade.go / 兄弟 internal
 ```
+
+**本模板是形态示例，登记真源是 `backend/scripts/arch/dag.txt`。** 该文件当前只登记 2 条边（`identity scopeauthz principal`、`billing order pricing`），其表头自述作用域是 `internal/` code（`backend/scripts/arch/dag.txt:1`）——**子包根→兄弟的边尚未被硬判**。
+
+> **【待裁定】§4.1 模板与实际 DAG 的对齐**（2026-12-22 登记，裁决前不写成已合法）：模板此前缺 `write→refs`，且 `writeback` / `subscribe` / `resourceref` / `lifecycle` 四个子包**根本不在模板里**（四者在 `backend/modules/canvas/` 下真实存在：`lifecycle` 与 `subscribe` 的生产代码只依赖 `api`，`resourceref` 与 `writeback` 只依赖 `node`）。两条可选口径——① **改文档对齐现状**（本块已按实际 DAG 补齐，并指明登记真源）；② **改代码对齐模板**（删掉模板未含的边与四个子包）。**倾向 ①**：`backend/scripts/arch/dag.txt` 是同域邻接表的唯一真源，本块措辞是「模板」、形态是举例；且按模板改代码等于删功能，代价与风险不成比例。**但"哪些边本身合规"仍需域负责人确认**——例如本块新补的 `write→refs`、`resourceref→node`、`writeback→node`，以及 `writeback→write` / `subscribe→write`（这两条目前**只出现在测试文件**：`backend/modules/canvas/writeback/writeback_test.go:13`、`backend/modules/canvas/subscribe/subscribe_test.go:14`）是否符合本节 DAG 意图。**倾向不是裁决**；本块补边**不等于**这些边已获认可。
 
 白名单内的边 = 允许门面边；白名单外的兄弟能力不是"不能用"，而是必须走端口边。
 
@@ -226,7 +239,7 @@ modules/<域>/
 | 声明完整性 | 字段表、操作面声明、IO 能力名册、装配清单与实际实现一致；同一形状出现第二份等价清单 → 失败 |
 | 跨端清单生成链 | 清单两边各写一份；生成物与真源不一致；前端出现 `path:` 字面量；`ui/` 或 `model/` 出现 key→文案/控件映射表或 `key === '<声明字段名>'` 分派 → 失败 | `go test ./node`（逐字节陈旧检查）+ `web/scripts/guard.mjs` 的 `declaration-mirror` |
 | 同域 import 白名单 | 子包 `internal/` 只能 import DAG 白名单内的兄弟门面；门面文件零兄弟 import |
-| 门面边 / 端口边分流 + **IO 能力名册** | `Deps` 若是兄弟纯值类型 → 应改门面边；`T` 字段若是兄弟具名类型 → 两种边都禁；名册内的 IO 门面（`store`/`billing`/`assets`/`task`/`generation`/`audit`/`eventbus` 等碰库、网络、账本、上游者）被直接 import 调用 → 失败 |
+| 门面边 / 端口边分流 + **IO 能力名册** | `Deps` 若是兄弟纯值类型 → 应改门面边；`T` 字段若是兄弟具名类型 → 两种边都禁；名册内的 IO 门面（`store`/`billing`/`assets`/`task`/`generation`/`audit`/`eventbus` 等碰库、网络、账本、上游者）被直接 import 调用 → 失败。**名册是硬接线**：`internal/` 直接 import 名册上的能力即红；**DAG 登记不能授权 IO 能力**（登记进 `backend/scripts/arch/dag.txt` 也不豁免）；**新增 IO 门面必须同步登记名册**，否则漏判的是新增项 |
 | 跨域 import 图 | 只允许 `A → B/api`；禁 `A → B` 的任何非 `api/` 子包 |
 | 禁轮询（前端 G37 / 后端 G8，2026-12-17 追加） | **进度/状态变化一律消费 eventbus / SSE 订阅，不做定时拉取**。前端生产代码 `setInterval` / `refetchInterval` / 自递归 `setTimeout` 即红（roster 只收纯本地 UI 时钟：`app/auth-scene/hooks/use-verification-countdown.ts`）；后端 `capability/`、`modules/` 非测试文件 `time.NewTicker/Tick/After/NewTimer/AfterFunc` 即红（唯一 roster：`capability/generation/polling/` 上游 provider 状态轮询机）。`foundation/`、`assembly/`、`migrations/`、测试文件不在后端规则范围 |
 | 消费包-能力包对齐（advisory） | 消费包端口与能力包 `Module` 方法集同形 → 提示直注 + 编译期断言；与能力包 `api/` 合同接口同形 → 提示消费端对齐该能力包契约（DTO 留能力包、不足扩能力包、assembly 仅薄转发；**不提示下沉 foundation**）；只出 `arch: observe` 方法提示，不判红 |
@@ -234,6 +247,9 @@ modules/<域>/
 | 单包可构建 | 每域独立 job `go build && go test ./modules/<x>/...`；能力包同理 |
 | 目录黑名单 | 域根无技术分层目录；子包内无 `shared` / `common` / `pkg` / `utils` |
 | 前端 feature 入口 | 只允许 `import "@/features/x"`（`index.ts`），禁 `@/features/x/internal/*` |
+| 子包文件级性质判定 | 子包根（非 `internal/`）不得 import `net/http`——**唯一豁免是传输中立的 `http.SameSite*` 值引用**，按该文件实际选择器判定，不按路径或文件名猜；生产 `.go` 的 **SQL 语句字面量只住 `store/`**（豁免 `store/`、`surface/`、`migrations/`、生成器目录与测试文件）；命名像生成物的文件（`generated.go` / `*_gen.go` / `zz_generated*.go`）必须带 `// Code generated … DO NOT EDIT.` 标记，否则等于允许「手写的第二份生成真源」。**已知缺口**：语句常量住在 `store/`、但**引用与执行仍留在不变量层**这一形态**尚未被覆盖**，登记为待补守卫（细节见 `backend/ARCHITECTURE.md`） |
+| 同域邻接表唯一真源 | 唯一真源是 `backend/scripts/arch/dag.txt`；包内不得另建等价邻接表。**现状**：该文件当前只有 2 条边，且其表头自述作用域是 `internal/` code，**子包根→兄弟的边尚未被硬判** |
+| 元测试纪律 | 新增硬判规则必须自带「写错即红、删掉即绿」夹具，缺夹具即元测试红；**规则清单只从注册表派生**（后端 `backend/scripts/arch/rule.go` 的 `rules()`，前端 `web/scripts/guard.mjs` 的 `HARD_RULES`）——文档、注释与测试都不许手写第二份规则 id 清单 |
 
 **IO 能力名册是显式清单**，新增 IO 门面必须同步登记，否则守卫会漏判。每个子包至少要有一条门面边用例 + 一条端口边 fake `Deps` 用例，证明两种边都写得出来、写错会红。`t.Skip` 即登记债务，不许静默放行。
 
@@ -251,11 +267,14 @@ src/
 ├── shared/              # 无业务语义的端口 / 纯函数 / 注册表 / DTO
 ├── services/{api,<副作用>}/   # wire 合同 + IO 能力名册；不依赖 JSX / 路由 / UI 库
 ├── lib/                 # 纯函数、协议转换、设计 token
-├── stores/              # 最小原子真源；服务端事实与大对象不进
+├── stores/              # 【规划存在、实现不存在】最小原子真源；真源实际落在各域 `model/store*.ts`
+├── contracts/           # 【规划外单文件层，归属待裁定】跨域 wire 合同（现仅 drama-limits.ts）
 └── i18n/                # 唯一运行时内核 + codegen 注册表 + 门禁
 ```
 
 域切分（12 域）：业务域 `canvas` / `creation` / `drama` / `ecommerce` / `workbench`；横切能力域 `agent` / `assets` / `tasks` / `skills` / `account` / `admin`；基础内核 `i18n` / `services` / `shared` / `lib`；装配层 `app/`（含 `app/auth-scene/`）。`shortplay` 已退役（2026-12-20 裁决，统一由 `drama` 承担），`skills` 与 `plugins` 合域，`admin` 按配置对象分组而非按页面切。
+
+**【待裁定】`web/src/contracts/` 的归属**（2026-12-22 登记，裁决前不写成已合法）：`web/src/stores/` 是**规划存在、实现不存在**——各域真源实际落在各域 `model/store*.ts`（如 `web/src/features/canvas/model/` 下的 store 文件），是否补建该顶层目录属**待裁定**。`web/src/contracts/` 是**规划外的单文件层**，当前只有 `web/src/contracts/drama-limits.ts` 一个文件，归属**待裁定**——四条候选口径：① **并入对应 feature**（`features/drama/api/`，域内 wire 合同）；② **升为跨域 contracts 层**（`services/api/`，跨域 wire 合同）；③ **归 `foundation/`**（无业务语义的纯合同）；④ **保留顶层但补准入判据**。**本轮不单方面裁定**，四条口径并列登记，倾向由集成者拍板后回填。
 
 ### 7.2 feature 内部六层
 
@@ -347,6 +366,10 @@ index.ts ── 门面：只再导出窄接口
 3. **一个文件一个主导出 + 一套规则**：同文件可以放私有子组件（同一条不变量的呈现细节），但**不允许第二套业务规则**——第二个取数入口、第二套校验、第二套默认值合并、第二套快捷键/工具表，都算混入。
 4. **拆分按不变量**：判据是"这个文件里有几条互不相干的能力/失败语义"，不是"切到 N 行"。禁止拆成 `components/`、`helpers/`、`part2` 这类碎片群——那只是把一锅混装分装成很多小锅，每锅还是混的。
 5. **大小只做体检，不做闸门**：守卫输出 top-10 文件规模报告（行数/字节）；> 400 行的文件在评审里被点名解释"它承担了几条不变量、为什么不拆"，但**数字本身不使 CI 失败**。
+6. **`ui/` 不得成为第二个 `model/`**（2026-12-22 裁决）：hook / 持久化 / 领域判定不得留在视图层——视图层只做呈现与接线，取数走 `api/` 或注入端口，领域判定走 `model/`，文案走 `messages/`。视图层一旦开始算领域结论，同一条结论就有了第二个产地（面板、命令、守卫三处会各自漂移）。**与第 1、2 条的关系**：第 1、2 条管**层归属**，本条管**层内职责**——`ui/` 文件里出现持久化或领域判定，即使仍在 `ui/` 层，也判「职能混用」。
+7. **域内标签轴唯一 owner 在该域 `model/labels.ts`**（2026-12-22 裁决）：域内自有枚举（任务状态、素材类型、短剧阶段等）的 key→文案映射**允许存在**，但**只能有一份**，位置在该域 `model/labels.ts`；不得在 `ui/` / `hooks/` / `api/` 各留一份。当前三个域已统一：`web/src/features/drama/model/labels.ts`、`web/src/features/tasks/model/labels.ts`、`web/src/features/assets/model/labels.ts`；`ui/` 里的 key→文案表已清零。
+8. **域内自有枚举表 vs 跨端声明镜像**（2026-12-22 裁决，与 `docs/design/gen2/declaration-ledger.md` §8.1 一致）：判据一句话——问「**这份清单的另一个产地，是不是跨语言 / 跨包的同一份形状**」。是 → **跨端声明镜像**，**禁止手写**，必须走三件套（唯一真源 → 字节稳定生成命令 → 陈旧检查 + 禁手写守卫）；否 → **域内自有枚举表**，单一 owner 即可（第 7 条）。两者不得混谈：前者是跨语言同一形状的镜像，后者是该域自己的枚举与文案对应关系。
+9. **【待施工】`app/auth-scene/` 纳入层判定**（2026-12-22 登记，裁决前不写成已生效）：`web/src/app/auth-scene/` 已具备完整的 `ui/` / `hooks/` / `model/` / `api/` / `messages/` 五层，但守卫的层归属表 `web/scripts/guard.mjs:363`（`LAYER_OF`）**只登记了 `app/auth-scene/messages/` 一条**（`web/scripts/guard.mjs:367`），因此**本节第 1、2 条对 `app/auth-scene/` 不生效**。两条候选口径——① 把 `app/auth-scene/` 的五层补进层归属表（与 `features/<x>/` 同口径）；② 认定 `app/` 装配层不受本节约束，但补一条「`app/` 内也不许跨层混装」的专用判据。**倾向 ①**（§7.12 已把 `app/auth-scene` 与 13 个域同等看待，层归属表漏登记它与该条直接矛盾）；**倾向不是裁决**，本轮只登记为待施工。
 
 **守卫落点**：`web/scripts/guard.mjs` 增加 `single-responsibility` 检查（上述禁共现对 + 层归属 + 主导出唯一），失败输出"文件 → 命中哪一对 → 行号"；`file-size` 只保留为报告项。每一对都要有"写错就红、删掉即绿"的夹具。
 
@@ -391,6 +414,16 @@ index.ts ── 门面：只再导出窄接口
 - **能力包 `web/src/capabilities/<name>/`（与后端 `backend/capability/*` 同名同边界）**：如 `identity`、`assets`、`billing`、`generation`、`task`、`logicalmodel` + `provider`、`policysettings`、`audit`、`channeladmin`。前端能力包只含：与后端能力面一致的合同 DTO / 错误分类、客户端端口接口、真实适配器（调对应后端接口）与窄测；不含页面 JSX、不含业务域语义。横切 UI 域（`features/assets`、`features/account`、`features/tasks` 等）只是能力包的消费方，不重复实现能力规则。
 - **域包对齐**：`features/<域>/model/ports.ts` 的端口按能力轴与后端能力包对外面一一对应；适配器只做 DTO 与错误分类翻译，不新增领域外语义；换后端能力包实现只改 `app/` 适配器或对应 capability 包，不改域包与页面。端口参数/返回值仍只收本域自有类型，不直接引用后端/能力包类型。
 - **依赖方向**：`app/` → `capabilities/*` / `features/*` / `foundation/*`；`features/*` → 自家门面 + `shared` + `foundation` 端口类型（经注入）；`capabilities/*` → `foundation/*`；禁止 `foundation` 反向依赖，禁止能力包之间互相 import 实现（跨能力走 `app/` 注入），禁止 feature 直接调能力包适配器实现。守卫以「依赖方向 + 职责边界」判，不设数量闸门。
+
+### 7.14 跨 feature 深引用、`shared/` 端口轴与规则清单纪律（2026-12-22 裁决）
+
+三条都是**性质判据**，不设任何数量闸门（§2.1）；**规则清单只从注册表派生，本节不复制任何规则 id 清单**。
+
+1. **跨 feature 深引用只经门面出口**：一个检测器覆盖三形态——静态别名深路径、动态 `import('@/features/<x>/<sub>')`、相对路径跨 feature 深路径。**静态别名形态仍由既有的深导入检查报出**（守卫生效时同一处不双报），动态与相对形态由跨 feature 深引用检查报出。同 feature 内部引用不算跨域；`features/<y>` 与 `features/<y>/index` 是门面出口，放行。
+2. **`shared/**` 不得声明端口轴**：端口轴真源在 `foundation/<axis>/ports.ts`。端口形态 = interface 成员全是函数型成员（零数据属性），或成员全是同文件端口 interface 的引用（端口轴聚合）；React Context 形态显式排除。**形态是端口但命名未按 `*Port(s)` / `ports.ts` 约定的，只 observe 不硬判**——命名未按约定 ≠ 端口轴，这是**观测**，不是豁免。
+3. **规则 id 清单不得手写第二份**：前端注册表是 `web/scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`（**唯一真源**），守卫自测从守卫自身的 `--list-rules` 输出派生规则清单；**新增硬判规则若缺夹具 → 元测试红**，夹具报出的未登记规则 id 同样红。文档、注释与测试里都不许再抄一份 id 列表。
+
+**守卫落点**：前端注册表 `web/scripts/guard.mjs`（`HARD_RULES` / `ADVISORY_RULES` 两张表）；元测试 `web/scripts/guard.test.ts`（从 `--list-rules` 派生清单、逐条硬判规则必须有夹具覆盖）。口径全文见 `docs/design/gen2/frontend-greenfield-construction-standard-2026-12-14.md` §6.11。
 
 ---
 
@@ -496,6 +529,7 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 | `domain-package-discipline-2026-12-14.md` | 域包 R1–R6、子包 S1–S6 与 §4A 可执行细则、三种边、扩展点、退化检测、边界判定台账、第一天做/不做 |
 | `frontend-greenfield-construction-standard-2026-12-14.md` | 前端技术栈裁决、资源与加载时序、i18n、严格架构与守卫、13 域切分、分批 P0–P5 |
 | `declaration-ledger.md` | 跨端清单台账：三件套准入、当前每条清单的真源/生成物/守卫/欠账 |
+| `subpackage-discipline-tightening-2026-12-22.md` | 子包纪律收紧：判据总则（禁/许的判据）、「单文件尽量小」的可判定翻译、前后端规则清单（硬判 / observe）、零 baseline 原则、迁移批次与前置裁决、改判台账 |
 | `canvas2/README.md` | canvas2 为什么另起、范围、首批节点、决策台账 |
 | `canvas2/01-module-map.md` | 分包、依赖 DAG、端口、数据表、与外部关系 |
 | `canvas2/02-node-model.md` | 三层字段、四域、节点类型、生成字段、版本与并发 |
