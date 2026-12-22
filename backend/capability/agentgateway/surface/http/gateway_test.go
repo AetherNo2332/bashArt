@@ -1,4 +1,4 @@
-package agentgateway
+package http
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/capability/agentgateway"
 	identityapi "bashart/backend/capability/identity/api"
 )
 
@@ -197,7 +198,7 @@ func TestGateway_DelegationTTLIsConfigurable(t *testing.T) {
 	mu.Lock()
 	observed := got
 	mu.Unlock()
-	claims, err := VerifyDelegation(observed.header.Get(DelegationHeader), []byte(testDelegationKey), testNow, DefaultClockSkew)
+	claims, err := agentgateway.VerifyDelegation(observed.header.Get(DelegationHeader), []byte(testDelegationKey), testNow, DefaultClockSkew)
 	if err != nil {
 		t.Fatalf("verify delegation: %v", err)
 	}

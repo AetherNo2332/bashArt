@@ -1,11 +1,18 @@
-package agentgateway
+// Package http is the public HTTP surface of the agent gateway capability.
+//
+// It projects the public /agent/* edge onto the private Node management API:
+// it authenticates the caller, forwards the request/response unchanged, streams
+// SSE responses and serves the eligible approval decide flow. It also serves
+// the service-only platform owner check. It owns no credential rule: the
+// capability module signs the delegation, decides approval eligibility and
+// resolves the owner account.
+package http
 
 import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -13,79 +20,66 @@ import (
 	"strings"
 	"time"
 
-	identityapi "bashart/backend/capability/identity/api"
-	"bashart/backend/foundation/outbound"
+	"bashart/backend/capability/agentgateway"
+	"bashart/backend/capability/agentgateway/api"
+	"bashart/backend/foundation/identity"
 )
 
-// AgentWorkerGateway implements http.Handler for the public /agent/ surface
-// and exposes OwnerCheckHandler for the service-only platform check.
-//
-// The type is immutable after New and safe for concurrent use; all mutable
-// request state is local to ServeHTTP.
-type AgentWorkerGateway struct {
-	baseURL       *url.URL
-	platformToken string
-	delegationKey []byte
-	approvalKey   []byte
-	delegationTTL time.Duration
-	approvalTTL   time.Duration
-	clockSkew     time.Duration
-	client        *http.Client
-	now           func() time.Time
-	resolve       func(*http.Request) (identityapi.Principal, error)
-	owners        OwnerIdentity
-	requestID     func() (string, error)
-	logf          func(format string, args ...any)
+// Bounds on bodies the gateway itself has to inspect. Forwarded request and
+// response bodies are otherwise streamed without gateway-level buffering.
+const (
+	maxDecideBodyBytes         = 1 << 16
+	maxIntrospectionBodyBytes  = 1 << 20
+	maxOwnerCheckBodyBytes     = 1 << 16
+	defaultResponseHeaderLimit = 30 * time.Second
+)
+
+// Paths the surface owns. The public prefix is the only path this handler
+// serves; the approval introspection path is the private Node endpoint.
+const (
+	internalApprovalPathPrefix = "/internal/agent/approvals/"
+	publicAgentPrefix          = "/agent/"
+)
+
+// Deps is the surface's complete dependency statement.
+type Deps struct {
+	// Module is the capability aggregate. It signs the delegation, decides
+	// approval eligibility, resolves the owner account and owns the Node base
+	// URL; the surface never repeats one of those rules.
+	Module *agentgateway.Module
+	// ResolveRequest authenticates the public Bearer/cookie session.
+	ResolveRequest func(*http.Request) (identity.Principal, error)
+	// HTTPClient is optional. New uses its Transport (if any), forces Timeout
+	// to zero so SSE responses are never cut off, drops any cookie jar, and
+	// refuses redirects so trust headers cannot be replayed to another host.
+	HTTPClient *http.Client
+	// RequestID returns the per-request correlation ID; optional, defaults to
+	// a crypto-random 128-bit hex ID.
+	RequestID func() (string, error)
+	// Logf is an optional logger. It receives no secrets, tokens, cookies,
+	// approval credentials or request bodies.
+	Logf func(format string, args ...any)
 }
 
-// New validates every dependency and builds the gateway. Missing or invalid
-// configuration fails closed at construction instead of at first request.
-func New(deps Deps) (*AgentWorkerGateway, error) {
-	cfg := deps.Config
-	base, err := parseNodeBaseURL(cfg.NodeBaseURL)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(cfg.PlatformToken) == "" {
-		return nil, errors.New("agentgateway: PlatformToken is required")
-	}
-	if len(cfg.DelegationKey) == 0 {
-		return nil, errors.New("agentgateway: DelegationKey is required")
-	}
-	if len(cfg.ApprovalKey) == 0 {
-		return nil, errors.New("agentgateway: ApprovalKey is required")
-	}
-	delegationTTL := cfg.DelegationTTL
-	if delegationTTL == 0 {
-		delegationTTL = DefaultDelegationTTL
-	}
-	if delegationTTL < time.Second {
-		return nil, errors.New("agentgateway: DelegationTTL must be at least one second")
-	}
-	approvalTTL := cfg.ApprovalTTL
-	if approvalTTL == 0 {
-		approvalTTL = DefaultApprovalTTL
-	}
-	if approvalTTL < time.Second {
-		return nil, errors.New("agentgateway: ApprovalTTL must be at least one second")
-	}
-	skew := cfg.ClockSkew
-	if skew == 0 && !cfg.ClockSkewSet {
-		skew = DefaultClockSkew
-	}
-	if skew < 0 {
-		return nil, errors.New("agentgateway: ClockSkew must not be negative")
+// Handler serves the public /agent/* edge and the service-only owner check.
+// It is immutable after New and safe for concurrent use; all mutable request
+// state is local to ServeHTTP.
+type Handler struct {
+	module    *agentgateway.Module
+	baseURL   *url.URL
+	client    *http.Client
+	resolve   func(*http.Request) (identity.Principal, error)
+	requestID func() (string, error)
+	logf      func(format string, args ...any)
+}
+
+// New validates every dependency and builds the handler.
+func New(deps Deps) (*Handler, error) {
+	if deps.Module == nil {
+		return nil, errors.New("agentgateway/http: Deps.Module is required")
 	}
 	if deps.ResolveRequest == nil {
-		return nil, errors.New("agentgateway: ResolveRequest is required")
-	}
-	if deps.OwnerIdentity == nil {
-		return nil, errors.New("agentgateway: OwnerIdentity is required")
-	}
-
-	now := deps.Now
-	if now == nil {
-		now = time.Now
+		return nil, errors.New("agentgateway/http: Deps.ResolveRequest is required")
 	}
 	// The gateway always streams towards the caller (including SSE), so the
 	// supplied client's overall Timeout is deliberately discarded. Only its
@@ -104,52 +98,14 @@ func New(deps Deps) (*AgentWorkerGateway, error) {
 	// private Node Location is never exposed to the public caller.
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-	return &AgentWorkerGateway{
-		baseURL:       base,
-		platformToken: cfg.PlatformToken,
-		delegationKey: append([]byte(nil), cfg.DelegationKey...),
-		approvalKey:   append([]byte(nil), cfg.ApprovalKey...),
-		delegationTTL: delegationTTL,
-		approvalTTL:   approvalTTL,
-		clockSkew:     skew,
-		client:        client,
-		now:           now,
-		resolve:       deps.ResolveRequest,
-		owners:        deps.OwnerIdentity,
-		requestID:     deps.RequestID,
-		logf:          deps.Logf,
+	return &Handler{
+		module:    deps.Module,
+		baseURL:   deps.Module.NodeBaseURL(),
+		client:    client,
+		resolve:   deps.ResolveRequest,
+		requestID: deps.RequestID,
+		logf:      deps.Logf,
 	}, nil
-}
-
-func parseNodeBaseURL(raw string) (*url.URL, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return nil, errors.New("agentgateway: NodeBaseURL is required")
-	}
-	// NodeBaseURL is trusted internal wiring (loopback/private Node is valid),
-	// so it uses the single outbound URL validator with explicit private and
-	// insecure allowances while keeping the stricter control-URL checks below.
-	u, err := outbound.CheckURL(raw, outbound.Policy{AllowPrivate: true, AllowInsecure: true})
-	if err != nil {
-		return nil, fmt.Errorf("agentgateway: invalid NodeBaseURL: %w", err)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, errors.New("agentgateway: NodeBaseURL must use http or https")
-	}
-	if u.Host == "" || u.Hostname() == "" {
-		return nil, errors.New("agentgateway: NodeBaseURL must include a host")
-	}
-	if u.Opaque != "" {
-		return nil, errors.New("agentgateway: NodeBaseURL must be an absolute http(s) URL")
-	}
-	if u.User != nil {
-		return nil, errors.New("agentgateway: NodeBaseURL must not contain userinfo")
-	}
-	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return nil, errors.New("agentgateway: NodeBaseURL must not contain a query or fragment")
-	}
-	owned := *u
-	return &owned, nil
 }
 
 func defaultHTTPTransport() *http.Transport {
@@ -177,8 +133,8 @@ func defaultHTTPTransport() *http.Transport {
 // ServeHTTP is the public /agent/* entry. It authenticates the caller, signs
 // the delegation, handles the eligible approval decide flow and otherwise
 // proxies the request/response unchanged.
-func (g *AgentWorkerGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	principal, err := g.resolve(r)
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	principal, err := h.resolve(r)
 	if err != nil || strings.TrimSpace(principal.UserID) == "" {
 		writePublicError(w, http.StatusUnauthorized, "unauthenticated")
 		return
@@ -191,45 +147,36 @@ func (g *AgentWorkerGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writePublicError(w, http.StatusNotFound, "not_found")
 		return
 	}
-	now := g.now()
-	reqID, err := g.nextRequestID()
+	reqID, err := h.nextRequestID()
 	if err != nil {
-		g.log("agentgateway: request id generation failed: %v", err)
+		h.log("agentgateway: request id generation failed: %v", err)
 		writePublicError(w, http.StatusInternalServerError, "internal")
 		return
 	}
-	delegation, err := SignDelegation(g.delegationKey, DelegationClaims{
-		V:     1,
-		Aud:   DelegationAudience,
-		Sub:   principal.UserID,
-		Sid:   principal.SessionID,
-		Scope: DelegationScope,
-		Iat:   now.Unix(),
-		Exp:   now.Add(g.delegationTTL).Unix(),
-	})
+	delegation, err := h.module.SignDelegation(principal)
 	if err != nil {
-		g.log("agentgateway: delegation signing failed: %v", err)
+		h.log("agentgateway: delegation signing failed: %v", err)
 		writePublicError(w, http.StatusInternalServerError, "internal")
 		return
 	}
-	w.Header().Set(RequestIDHeader, reqID)
+	w.Header().Set(api.RequestIDHeader, reqID)
 
 	if approvalID, ok := decideApprovalID(r); ok {
-		g.serveApprovalDecide(w, r, principal, reqID, delegation, approvalID)
+		h.serveApprovalDecide(w, r, principal, reqID, delegation, approvalID)
 		return
 	}
-	g.forward(w, r, principal, reqID, delegation, r.Body, r.ContentLength, "")
+	h.forward(w, r, principal, reqID, delegation, r.Body, r.ContentLength, "")
 }
 
-func (g *AgentWorkerGateway) log(format string, args ...any) {
-	if g.logf != nil {
-		g.logf(format, args...)
+func (h *Handler) log(format string, args ...any) {
+	if h.logf != nil {
+		h.logf(format, args...)
 	}
 }
 
-func (g *AgentWorkerGateway) nextRequestID() (string, error) {
-	if g.requestID != nil {
-		id, err := g.requestID()
+func (h *Handler) nextRequestID() (string, error) {
+	if h.requestID != nil {
+		id, err := h.requestID()
 		if err != nil {
 			return "", err
 		}
@@ -304,11 +251,11 @@ func decideApprovalID(r *http.Request) (string, bool) {
 // forward proxies one request to the Node management base with the trusted
 // headers, then streams the Node status, headers and body back. It never
 // interprets Node's response body.
-func (g *AgentWorkerGateway) forward(w http.ResponseWriter, r *http.Request, principal identityapi.Principal, reqID, delegation string, body io.Reader, contentLength int64, approvalCredential string) {
-	target := g.joinURL(r.URL)
+func (h *Handler) forward(w http.ResponseWriter, r *http.Request, principal identity.Principal, reqID, delegation string, body io.Reader, contentLength int64, approvalCredential string) {
+	target := h.joinURL(r.URL)
 	upstream, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), body)
 	if err != nil {
-		g.log("agentgateway: building node request failed: %v", err)
+		h.log("agentgateway: building node request failed: %v", err)
 		writePublicError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -317,26 +264,26 @@ func (g *AgentWorkerGateway) forward(w http.ResponseWriter, r *http.Request, pri
 	// credential), forwarding header or arbitrary header survives.
 	upstream.Header = make(http.Header)
 	copyAllowedRequestHeaders(upstream.Header, r.Header)
-	upstream.Header.Set(ContractVersionHeader, ContractVersion)
-	upstream.Header.Set(UserIDHeader, principal.UserID)
+	upstream.Header.Set(api.ContractVersionHeader, api.ContractVersion)
+	upstream.Header.Set(api.UserIDHeader, principal.UserID)
 	if principal.SessionID != "" {
-		upstream.Header.Set(SessionIDHeader, principal.SessionID)
+		upstream.Header.Set(api.SessionIDHeader, principal.SessionID)
 	}
-	upstream.Header.Set(DelegationHeader, delegation)
-	upstream.Header.Set(RequestIDHeader, reqID)
+	upstream.Header.Set(api.DelegationHeader, delegation)
+	upstream.Header.Set(api.RequestIDHeader, reqID)
 	if approvalCredential != "" {
-		upstream.Header.Set(ApprovalCredentialHeader, approvalCredential)
+		upstream.Header.Set(api.ApprovalCredentialHeader, approvalCredential)
 	}
 	if contentLength >= 0 {
 		upstream.ContentLength = contentLength
 	}
 
-	resp, err := g.client.Do(upstream)
+	resp, err := h.client.Do(upstream)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
 		}
-		g.log("agentgateway: node request failed: %v", err)
+		h.log("agentgateway: node request failed: %v", err)
 		writePublicError(w, http.StatusServiceUnavailable, "agent_unavailable")
 		return
 	}
@@ -375,7 +322,7 @@ func (g *AgentWorkerGateway) forward(w http.ResponseWriter, r *http.Request, pri
 			// Headers are already committed. Abort instead of terminating the
 			// stream cleanly, so an SSE client cannot mistake a truncated Node
 			// stream for a normal (terminal) close.
-			g.log("agentgateway: node response stream interrupted: %v", readErr)
+			h.log("agentgateway: node response stream interrupted: %v", readErr)
 			panic(http.ErrAbortHandler)
 		}
 	}
@@ -437,9 +384,9 @@ func writePublicError(w http.ResponseWriter, status int, reason string) {
 
 // joinURL places the incoming path under the private Node base URL, preserving
 // the raw escaped path and query exactly as the client sent them.
-func (g *AgentWorkerGateway) joinURL(in *url.URL) *url.URL {
-	out := *g.baseURL
-	out.Path, out.RawPath = joinURLPath(g.baseURL, in)
+func (h *Handler) joinURL(in *url.URL) *url.URL {
+	out := *h.baseURL
+	out.Path, out.RawPath = joinURLPath(h.baseURL, in)
 	out.RawQuery = in.RawQuery
 	out.ForceQuery = in.ForceQuery
 	return &out

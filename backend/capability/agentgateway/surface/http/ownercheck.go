@@ -1,4 +1,4 @@
-package agentgateway
+package http
 
 import (
 	"encoding/json"
@@ -7,20 +7,27 @@ import (
 	"net/http"
 	"strings"
 
+	"bashart/backend/capability/agentgateway/api"
+
 	identityapi "bashart/backend/capability/identity/api"
 )
 
 // OwnerCheckHandler returns the service-only owner/check handler. Mount it at
-// OwnerCheckPath. It requires the v1 contract header and the platform service
-// token; a delegation is optional (allowServiceOnly=true). When a delegation is
-// supplied it must still be valid, and if it names a subject the body's owner
-// must match it.
-func (g *AgentWorkerGateway) OwnerCheckHandler() http.Handler {
-	return http.HandlerFunc(g.serveOwnerCheck)
+// api.OwnerCheckPath. It requires the v1 contract header and the platform
+// service token; a delegation is optional (allowServiceOnly=true). When a
+// delegation is supplied it must still be valid, and if it names a subject the
+// body's owner must match it.
+func (h *Handler) OwnerCheckHandler() http.Handler {
+	return http.HandlerFunc(h.serveOwnerCheck)
 }
 
-func (g *AgentWorkerGateway) serveOwnerCheck(w http.ResponseWriter, r *http.Request) {
-	claims, perr := VerifyPlatformAuth(r, g.platformToken, g.delegationKey, g.now(), g.clockSkew, true)
+func (h *Handler) serveOwnerCheck(w http.ResponseWriter, r *http.Request) {
+	claims, perr := h.module.AuthenticatePlatform(
+		r.Header.Get(api.ContractVersionHeader),
+		r.Header.Get("Authorization"),
+		r.Header.Get(api.DelegationHeader),
+		true,
+	)
 	if perr != nil {
 		WritePlatformError(w, perr)
 		return
@@ -43,11 +50,11 @@ func (g *AgentWorkerGateway) serveOwnerCheck(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if claims.Sub != "" && claims.Sub != owner {
-		WritePlatformError(w, RequireDelegatedOwner(claims, owner))
+		WritePlatformError(w, NewPlatformError(http.StatusForbidden, "forbidden", "owner does not match the delegated subject", false))
 		return
 	}
 
-	principal, err := g.owners.TaskPrincipal(r.Context(), owner)
+	principal, err := h.module.TaskPrincipal(r.Context(), owner)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -60,10 +67,10 @@ func (g *AgentWorkerGateway) serveOwnerCheck(w http.ResponseWriter, r *http.Requ
 			// TaskPrincipal reports a missing account as unauthenticated.
 			WritePlatformError(w, NewPlatformError(http.StatusNotFound, "not_found", "owner was not found", false))
 		case errors.Is(err, identityapi.ErrUnavailable):
-			g.log("agentgateway: owner lookup unavailable: %v", err)
+			h.log("agentgateway: owner lookup unavailable: %v", err)
 			WritePlatformError(w, NewPlatformError(http.StatusServiceUnavailable, "unavailable", "identity is unavailable", true))
 		default:
-			g.log("agentgateway: owner lookup failed: %v", err)
+			h.log("agentgateway: owner lookup failed: %v", err)
 			WritePlatformError(w, NewPlatformError(http.StatusServiceUnavailable, "unavailable", "identity is unavailable", true))
 		}
 		return
@@ -77,27 +84,4 @@ func (g *AgentWorkerGateway) serveOwnerCheck(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	WritePlatformJSON(w, http.StatusOK, map[string]any{"active": true, "status": "active"})
-}
-
-// WritePlatformError writes the frozen platform/gateway JSON error envelope.
-// An error that is not a *PlatformError maps to the generic 500/internal body;
-// a message from an arbitrary error is never echoed.
-func WritePlatformError(w http.ResponseWriter, err error) {
-	var e *PlatformError
-	if !errors.As(err, &e) || e == nil {
-		e = NewPlatformError(http.StatusInternalServerError, "internal", "internal error", false)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(e.HTTPStatus)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{
-		"code": e.Code, "message": e.Message, "retryable": e.Retryable,
-	}})
-}
-
-// WritePlatformJSON writes one JSON success or error body with the frozen
-// platform content type and status.
-func WritePlatformJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }

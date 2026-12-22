@@ -16,6 +16,7 @@ import (
 
 	"bashart/backend/capability/agentgateway"
 	"bashart/backend/capability/agentgateway/operations"
+	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/foundation/sqldb"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
@@ -755,7 +756,7 @@ func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 	t.Run("control_verifier_classified_error_preserved", func(t *testing.T) {
 		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
 			verifyControl: func(context.Context, string, string, AgentWorkerControlRef) error {
-				return agentgateway.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false)
+				return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false)
 			},
 		})
 		rec := env.invoke(agentWorkerInvokeBody(agentWorkerTestOwner, "op_ctl_owner", "test.tool.read"))

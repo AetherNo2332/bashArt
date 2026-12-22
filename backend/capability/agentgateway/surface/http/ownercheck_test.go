@@ -1,4 +1,4 @@
-package agentgateway
+package http
 
 import (
 	"encoding/json"
@@ -10,10 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/capability/agentgateway"
 	identityapi "bashart/backend/capability/identity/api"
 )
 
-func doOwnerCheck(gw *AgentWorkerGateway, req *http.Request) *httptest.ResponseRecorder {
+func doOwnerCheck(gw *Handler, req *http.Request) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	gw.OwnerCheckHandler().ServeHTTP(rec, req)
 	return rec
@@ -159,7 +160,7 @@ func TestOwnerCheck_MapsIdentityStates(t *testing.T) {
 func TestOwnerCheck_PlatformAuthIsServiceOnly(t *testing.T) {
 	validDelegation := testDelegationToken(t, "alice", "login-session-1", testNow, testNow.Add(time.Hour))
 	expiredDelegation := testDelegationToken(t, "alice", "login-session-1", testNow.Add(-2*time.Hour), testNow.Add(-time.Hour))
-	forgedDelegation, err := SignDelegation([]byte("another-key"), DelegationClaims{
+	forgedDelegation, err := agentgateway.SignDelegation([]byte("another-key"), DelegationClaims{
 		Sub: "alice", Iat: testNow.Unix(), Exp: testNow.Add(time.Hour).Unix(),
 	})
 	if err != nil {

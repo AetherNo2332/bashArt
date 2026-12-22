@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"bashart/backend/capability/agentgateway"
+	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	taskapi "bashart/backend/capability/task/api"
 )
 
@@ -126,7 +127,7 @@ func validateAgentWorkerControlRelease(body *agentWorkerControlReleaseRequest) e
 func agentWorkerExecutionSubmitError(err error) error {
 	switch {
 	case errors.Is(err, taskapi.ErrFingerprintMismatch), errors.Is(err, taskapi.ErrConflict):
-		return agentgateway.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idempotency_key was already used with a different control lease request", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idempotency_key was already used with a different control lease request", false)
 	case errors.Is(err, taskapi.ErrDenied):
 		return agentWorkerExecutionForbiddenError("control lease is not authorized for this owner or target")
 	case errors.Is(err, taskapi.ErrInvalid), errors.Is(err, taskapi.ErrChargeLimitExceeded):
@@ -173,30 +174,30 @@ func agentWorkerExecutionReleaseError(err error) error {
 func (h *AgentWorkerExecutionHandler) handleControlSubmit(w http.ResponseWriter, r *http.Request) {
 	claims, err := h.authenticate(r, false)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	var body agentWorkerControlSubmitRequest
 	if err := decodeAgentWorkerRequest(r, &body, agentWorkerExecutionMaxControlBody); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if err := validateAgentWorkerControlSubmit(&body); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if err := agentgateway.RequireDelegatedOwner(claims, body.OwnerUserID); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	ctx := r.Context()
 	principal, err := h.requireActiveOwner(ctx, body.OwnerUserID)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if err := h.authorizeOwnerTarget(ctx, principal, body.OwnerUserID); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	handle, err := h.tasks.SubmitControlLease(ctx, taskPrincipalFromIdentity(principal), taskapi.Submission{
@@ -211,14 +212,14 @@ func (h *AgentWorkerExecutionHandler) handleControlSubmit(w http.ResponseWriter,
 		},
 	})
 	if err != nil {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionSubmitError(err))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionSubmitError(err))
 		return
 	}
 	if !agentWorkerExecutionValidID(handle.TaskID) {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "control lease submission returned no task id", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "control lease submission returned no task id", false))
 		return
 	}
-	agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerControlSubmitResponse{
+	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerControlSubmitResponse{
 		TaskID: handle.TaskID, RunID: body.RunID, OwnerUserID: body.OwnerUserID,
 	})
 }
@@ -243,22 +244,22 @@ func (h *AgentWorkerExecutionHandler) handleControlSubmit(w http.ResponseWriter,
 func (h *AgentWorkerExecutionHandler) handleControlClaim(w http.ResponseWriter, r *http.Request) {
 	claims, err := h.authenticate(r, true)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	var body agentWorkerControlClaimRequest
 	if err := decodeAgentWorkerRequest(r, &body, agentWorkerExecutionMaxControlBody); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if err := validateAgentWorkerControlClaim(&body); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if body.SlotsFree == 0 {
 		// No free slot: do not touch Task. The worker retries after
 		// retry_after_ms, the same shape as a claim that found no task.
-		agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerControlClaimResponse{
+		agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerControlClaimResponse{
 			Claim: nil, RetryAfterMS: agentWorkerExecutionClaimRetryAfterMS,
 		})
 		return
@@ -268,36 +269,36 @@ func (h *AgentWorkerExecutionHandler) handleControlClaim(w http.ResponseWriter, 
 		agentWorkerExecutionRunCapability, agentWorkerExecutionRunTaskType, body.WorkerID, h.leaseTTL)
 	if err != nil {
 		if errors.Is(err, taskapi.ErrNoTask) {
-			agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerControlClaimResponse{
+			agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerControlClaimResponse{
 				Claim: nil, RetryAfterMS: agentWorkerExecutionClaimRetryAfterMS,
 			})
 			return
 		}
-		agentgateway.WritePlatformError(w, agentWorkerExecutionClaimError(err))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionClaimError(err))
 		return
 	}
 	wire, err := agentWorkerClaimFromClaim(claim, body.WorkerID)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if claims.Sub != "" && claims.Sub != claim.Task.UserID {
 		// Do not hand out a lease for a task outside the delegated subject.
-		agentgateway.WritePlatformError(w, agentWorkerExecutionForbiddenError("owner does not match the delegated subject"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("owner does not match the delegated subject"))
 		return
 	}
 	principal, err := h.requireActiveOwner(ctx, claim.Task.UserID)
 	if err != nil {
 		// The claimed Task lease is left to expire; no lease is returned.
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if err := h.authorizeOwnerTarget(ctx, principal, claim.Task.UserID); err != nil {
 		// The claimed Task lease is left to expire; no lease is returned.
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
-	agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerControlClaimResponse{Claim: wire, RetryAfterMS: 0})
+	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerControlClaimResponse{Claim: wire, RetryAfterMS: 0})
 }
 
 // handleControlRenew extends one live agent.run control lease for the same
@@ -308,66 +309,66 @@ func (h *AgentWorkerExecutionHandler) handleControlClaim(w http.ResponseWriter, 
 func (h *AgentWorkerExecutionHandler) handleControlRenew(w http.ResponseWriter, r *http.Request) {
 	claims, err := h.authenticate(r, true)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	var body agentWorkerControlRenewRequest
 	if err := decodeAgentWorkerRequest(r, &body, agentWorkerExecutionMaxControlBody); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if err := validateAgentWorkerControlRenew(&body); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	ctx := r.Context()
 	fenced, err := h.tasks.FenceClaimed(ctx, body.LeaseID, body.WorkerID)
 	if err != nil {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseError(err))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionLeaseError(err))
 		return
 	}
 	if fenced.TaskID != body.LeaseID || fenced.WorkerID != body.WorkerID || fenced.Epoch != body.Fence {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseLostError("control lease is no longer valid"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionLeaseLostError("control lease is no longer valid"))
 		return
 	}
 	if claims.Sub != "" && claims.Sub != fenced.UserID {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionForbiddenError("owner does not match the delegated subject"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("owner does not match the delegated subject"))
 		return
 	}
 	owner := fenced.UserID
 	if !agentWorkerExecutionControlLeaseValid(fenced, body.WorkerID, owner) {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
 		return
 	}
 	principal, err := h.requireActiveOwner(ctx, owner)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if err := h.authorizeOwnerTarget(ctx, principal, owner); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	snapshot, err := h.tasks.Snapshot(ctx, taskPrincipalFromIdentity(principal), body.LeaseID)
 	if err != nil {
 		if errors.Is(err, taskapi.ErrNotFound) {
-			agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseLostError("control lease is no longer bound to this run"))
+			agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionLeaseLostError("control lease is no longer bound to this run"))
 			return
 		}
-		agentgateway.WritePlatformError(w, agentWorkerExecutionUnavailableError("control lease state is unavailable"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionUnavailableError("control lease state is unavailable"))
 		return
 	}
 	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
 		return
 	}
 	if snapshot.Execution.Status != "running" {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseLostError("control lease is no longer valid"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionLeaseLostError("control lease is no longer valid"))
 		return
 	}
 	renewed, err := h.tasks.RenewClaimed(ctx, taskapi.Lease{TaskID: body.LeaseID, WorkerID: body.WorkerID, Epoch: body.Fence}, h.leaseTTL)
 	if err != nil {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseError(err))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionLeaseError(err))
 		return
 	}
 	if renewed.TaskID != body.LeaseID || renewed.WorkerID != body.WorkerID || renewed.Epoch != body.Fence ||
@@ -375,15 +376,15 @@ func (h *AgentWorkerExecutionHandler) handleControlRenew(w http.ResponseWriter, 
 		renewed.TargetKind != agentWorkerExecutionControlTargetKind || renewed.TargetID != owner ||
 		strings.TrimSpace(renewed.BillingOrderID) != "" || renewed.AuthorizedMicrocredits != 0 ||
 		renewed.ExpiresAt.IsZero() {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseLostError("control lease is no longer valid"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionLeaseLostError("control lease is no longer valid"))
 		return
 	}
 	wire, err := agentWorkerClaimFromRenewedLease(renewed, body.WorkerID, owner, body.RunID)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
-	agentgateway.WritePlatformJSON(w, http.StatusOK, wire)
+	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, wire)
 }
 
 // handleControlRelease converges one terminal control Task through Task's
@@ -396,46 +397,46 @@ func (h *AgentWorkerExecutionHandler) handleControlRenew(w http.ResponseWriter, 
 // owner/target identity. Every non-converged failure remains retryable.
 func (h *AgentWorkerExecutionHandler) handleControlRelease(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.authenticate(r, true); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	var body agentWorkerControlReleaseRequest
 	if err := decodeAgentWorkerRequest(r, &body, agentWorkerExecutionMaxControlBody); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if err := validateAgentWorkerControlRelease(&body); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	ctx := r.Context()
 	fenced, err := h.tasks.FenceClaimed(ctx, body.LeaseID, body.WorkerID)
 	if err != nil {
 		if agentWorkerExecutionReleaseConverged(err) {
-			agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerControlReleaseResponse{Converged: true, Already: true})
+			agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerControlReleaseResponse{Converged: true, Already: true})
 			return
 		}
-		agentgateway.WritePlatformError(w, agentWorkerExecutionLeaseError(err))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionLeaseError(err))
 		return
 	}
 	if fenced.TaskID != body.LeaseID || fenced.WorkerID != body.WorkerID || fenced.Epoch != body.Fence {
 		// This presentation is a stale or foreign epoch. It owns nothing to
 		// terminate; never let it close a newer lease.
-		agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerControlReleaseResponse{Converged: true, Already: true})
+		agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerControlReleaseResponse{Converged: true, Already: true})
 		return
 	}
 	owner := fenced.UserID
 	if !agentWorkerExecutionControlLeaseValid(fenced, body.WorkerID, owner) {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
 		return
 	}
 	snapshot, err := h.tasks.Snapshot(ctx, taskapi.Principal{UserID: owner, OwnerKind: "user"}, body.LeaseID)
 	if err != nil {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionUnavailableError("control lease state is unavailable"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionUnavailableError("control lease state is unavailable"))
 		return
 	}
 	if !agentWorkerExecutionControlSnapshotValid(snapshot, owner, body.RunID) {
-		agentgateway.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionForbiddenError("control lease binding mismatch"))
 		return
 	}
 	lease := taskapi.Lease{TaskID: body.LeaseID, WorkerID: body.WorkerID, Epoch: body.Fence}
@@ -451,11 +452,11 @@ func (h *AgentWorkerExecutionHandler) handleControlRelease(w http.ResponseWriter
 	}
 	if err != nil {
 		if agentWorkerExecutionReleaseConverged(err) {
-			agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerControlReleaseResponse{Converged: true, Already: true})
+			agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerControlReleaseResponse{Converged: true, Already: true})
 			return
 		}
-		agentgateway.WritePlatformError(w, agentWorkerExecutionReleaseError(err))
+		agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionReleaseError(err))
 		return
 	}
-	agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerControlReleaseResponse{Converged: true, Already: false})
+	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerControlReleaseResponse{Converged: true, Already: false})
 }

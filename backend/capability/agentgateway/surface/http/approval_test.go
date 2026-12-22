@@ -1,4 +1,4 @@
-package agentgateway
+package http
 
 import (
 	"encoding/json"
@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"bashart/backend/capability/agentgateway"
 )
 
 const (
@@ -136,7 +138,7 @@ func approvalBindingMap(owner, id string, expires time.Time) map[string]any {
 	}
 }
 
-func postDecide(t *testing.T, gw *AgentWorkerGateway, target, body string, headers map[string]string) *httptest.ResponseRecorder {
+func postDecide(t *testing.T, gw *Handler, target, body string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, target, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -249,7 +251,7 @@ func TestApprovalDecide_ApproveSignsBoundCredentialAndForwardsUnchanged(t *testi
 	if header.Alg != "HS256" || header.Typ != ApprovalTokenType || header.V != 1 {
 		t.Fatalf("approval credential header = %+v", header)
 	}
-	verified, err := VerifyApproval(credential, []byte(testApprovalKey), testNow, DefaultClockSkew)
+	verified, err := agentgateway.VerifyApproval(credential, []byte(testApprovalKey), testNow, DefaultClockSkew)
 	if err != nil {
 		t.Fatalf("gateway-signed approval credential is not verifiable: %v", err)
 	}
@@ -316,7 +318,7 @@ func TestApprovalDecide_ApproveCredentialExpiryIsCappedByApprovalOrMaxTTL(t *tes
 				t.Fatalf("decide calls = %d, want 1", len(decides))
 			}
 			credential := decides[0].header.Get(ApprovalCredentialHeader)
-			verified, err := VerifyApproval(credential, []byte(testApprovalKey), testNow, DefaultClockSkew)
+			verified, err := agentgateway.VerifyApproval(credential, []byte(testApprovalKey), testNow, DefaultClockSkew)
 			if err != nil {
 				t.Fatalf("verify approval credential: %v", err)
 			}
@@ -404,7 +406,7 @@ func TestApprovalDecide_CrossOwnerIsLegacyNotFoundWithoutForwarding(t *testing.T
 			if len(introspections) != 1 {
 				t.Fatalf("introspection calls = %d, want 1", len(introspections))
 			}
-			claims, err := VerifyDelegation(introspections[0].header.Get(DelegationHeader), []byte(testDelegationKey), testNow, DefaultClockSkew)
+			claims, err := agentgateway.VerifyDelegation(introspections[0].header.Get(DelegationHeader), []byte(testDelegationKey), testNow, DefaultClockSkew)
 			if err != nil || claims.Sub != "alice" {
 				t.Fatalf("introspection delegation = %+v, err=%v; want caller alice", claims, err)
 			}
@@ -714,7 +716,7 @@ func TestApprovalDecide_AcceptsWrappedBindingObject(t *testing.T) {
 	if len(decides) != 1 {
 		t.Fatalf("decide calls = %d, want 1", len(decides))
 	}
-	verified, err := VerifyApproval(decides[0].header.Get(ApprovalCredentialHeader), []byte(testApprovalKey), testNow, DefaultClockSkew)
+	verified, err := agentgateway.VerifyApproval(decides[0].header.Get(ApprovalCredentialHeader), []byte(testApprovalKey), testNow, DefaultClockSkew)
 	if err != nil {
 		t.Fatalf("verify approval credential: %v", err)
 	}

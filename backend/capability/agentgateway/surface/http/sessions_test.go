@@ -1,4 +1,4 @@
-package agentgateway
+package http
 
 import (
 	"errors"
