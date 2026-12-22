@@ -10,9 +10,16 @@
  *  G5 模块级 `t()` / `translate()`：模块顶层求值译文即失败（语言切换依赖渲染期求值）。
  *  G6 硬编码中文：`features/**`（messages 除外）出现中文字面量 / JSX 文本即失败。
  *  G7 门面只再导出：`features/<x>/index.ts` 只允许 export ... from。
- *  G8 目录名黑名单：域根禁技术分层目录（domain/application/adapters/ports/shared/common/pkg/utils）；
+ *  G8 目录名黑名单：域根 / 包根禁技术分层目录（domain/application/adapters/ports/shared/common/pkg/utils）；
  *      子包内任意深度禁共享桶（shared/common/pkg/utils）。扫描递归到任意深度，
  *      「把违规目录拆进子目录」不得成为免检通道（同 §10.2「拆分不得降低检查覆盖」）。
+ *      锚点 = 全部真实域根 / 包根：`features/<x>/` 与 `capabilities/<x>/` 扫描派生 +
+ *      显式登记的 `app/auth-scene/`（§7.12 与 13 个域同等看待）。架构自身登记的分层位置
+ *      （`shared/` `services/` `lib/` `foundation/` `i18n/` `styles/` `app/` `capabilities/`）
+ *      不按目录名判红——理由是「架构认这个位置」，不是「它碰巧叫 shared」。
+ *  G41 顶层分层清单：`web/src/` 下一级目录必须属于已登记的分层清单，清单外即红——
+ *      新增顶层目录不得绕过全部 G8 检查。登记 ≠ 豁免：登记是「架构认这个位置」，
+ *      待裁定层是「归属未裁决，故显式登记 + 每轮 observe 一次」。
  *  G9 i18n key：`t('literal')` 必须是注册表 key；禁止模板字符串 key。
  *  G10 方向：`services/**`、`shared/**` 不得 import features；`lib/**` 不得 import features。
  *  G11 双主题 token 齐备：`styles.css` 的 `--bc-*` / `--canvas-*` 颜色型变量必须 light / dark 两套同名齐备。
@@ -156,7 +163,7 @@ const HARD_RULES = new Map([
   ['G5', '模块级 t() / translate()'],
   ['G6', '硬编码中文（messages 除外）'],
   ['G7', '门面只再导出'],
-  ['G8', '目录名黑名单：域根技术分层桶 + 子包内共享桶（递归任意深度）'],
+  ['G8', '目录名黑名单：域根 / 包根技术分层桶 + 子包内共享桶（递归任意深度）'],
   ['G9', 'i18n key 必须在注册表内'],
   ['G10', 'shared / services / lib 不得 import features'],
   ['G11', '双主题 token 齐备'],
@@ -183,6 +190,7 @@ const HARD_RULES = new Map([
   ['G38', '色彩级联'],
   ['G39', '深路径引用：feature 内部路径只经 feature 门面出口'],
   ['G40', 'shared/ 不得声明端口轴'],
+  ['G41', '顶层目录必须属于已登记的分层清单'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
 ])
@@ -198,6 +206,7 @@ const ADVISORY_RULES = new Map([
   ['G26', 'IO 名册补全观测'],
   ['G27', '主题态直读观测'],
   ['G40a', 'shared 内疑似端口轴 interface（命名未按端口约定）'],
+  ['G41a', '待裁定分层：显式登记的待裁定层（归属未裁决）'],
 ])
 
 if (process.argv.includes('--list-rules')) {
@@ -1711,8 +1720,17 @@ for (const file of files) {
  * G8 目录名黑名单（唯一真源：一份声明、同一批目录名）。
  *
  * 每条带作用域，判的是目录名的语义（技术分层桶 / 共享桶），不是放置位置：
- *   - `root`：只在域根（`features/<x>/` 的直接子目录）禁——技术分层桶；
- *   - `any`：域根与子包内任意深度都禁——共享桶。
+ *   - `root`：只在域根 / 包根（锚点目录的直接子目录）禁——技术分层桶；
+ *   - `any`：域根 / 包根与子包内任意深度都禁——共享桶。
+ *
+ * 锚点集合（真实域根 / 包根）不是硬编码的域名清单：它从「前端分层位置登记」`SRC_LAYERS`
+ * 派生——`features/` 与 `capabilities/` 的每个一级子目录各算一个域根 / 包根（扫描派生），
+ * 另加**显式登记**的 `app/auth-scene/`（AGENTS.md §7.12 把它与 13 个域同等看待）。
+ *
+ * 架构自身登记的分层位置（`shared/` `services/` `lib/` `foundation/` `i18n/` `styles/`
+ * `app/` `capabilities/` `contracts/`）**不按目录名判红**——理由是「架构认这个位置」，
+ * 不是「它碰巧叫 shared」。这与「豁免」性质不同：豁免是明知违规仍放过，
+ * 登记是「这个位置在架构里有名字、有职责」，因此它根本不是违规候选。
  *
  * 口径来源（与后端 G5 同形）：根 `AGENTS.md §6`「目录黑名单（后端）= 域根无技术分层目录；
  * 子包内无 shared / common / pkg / utils；递归任意深度扫描」，
@@ -1720,7 +1738,10 @@ for (const file of files) {
  * shared/common/pkg/utils；子包内无 shared/common/pkg/utils」。
  *
  * 前端不照抄后端的目录名清单：前端域内合法存在 `model/ports/`（一轴一文件的端口声明目录形态，
- * 见 G21 注释）与 `model/adapters/`（形态目录，已登记为待裁定债务），技术分层桶名只在域根判。
+ * 见 G21 注释）与 `model/run-request/`（不变量目录：运行请求轴，取自本域自有声明类型；
+ * 原 `model/adapters/` 形态目录已消名，见提交 3240c816b），技术分层桶名只在域根判。
+ * 判据只依赖「黑名单名集合 + 作用域 + 锚点集合」三层声明，不依赖任何域内具体目录名——
+ * 别的域再消名（换不变量目录名）不需要改守卫。
  *
  * 递归的意义：把共享桶目录拆进子目录不得成为免检通道（同 §10.2「拆分不得降低检查覆盖」）。
  */
@@ -1735,27 +1756,111 @@ const FORBIDDEN_DIRS = [
   { name: 'utils', scope: 'any' },
 ]
 
-// G8 目录名黑名单：域根一层 + 子包内递归任意深度。
-const featuresRoot = join(scanRoot, 'features')
-if (existsSync(featuresRoot)) {
+/**
+ * 前端分层位置登记（唯一真源：`web/src/` 下一级目录清单）。
+ *
+ * 这一份声明同时派生两件事，**不手抄两份**：
+ *  - G41 顶层分层清单：`web/src/` 下一级目录必须命中本清单，清单外即红
+ *    （新增顶层目录不得绕过全部 G8 检查）；
+ *  - G8 锚点集合（真实域根 / 包根）：`role: 'domain-root-parent'` 的层，其每个一级子目录
+ *    各算一个域根 / 包根（扫描派生，不硬编码域名个数）；`explicitAnchors` 是**显式登记**的
+ *    域根（AGENTS.md §7.12 把 `app/auth-scene/` 与 13 个域同等看待）。
+ *
+ * `status: 'pending-decision'` = **显式登记为待裁定层**（AGENTS.md §7.1 已登记的「规划外单文件层·
+ * 归属待裁定」，四条候选口径并列）。这**不是 baseline 豁免**：豁免是「明知违规仍放过」，
+ * 这里是「归属尚未裁决，故登记进清单（不判红），并每轮 observe 一次让待裁定状态保持可见」。
+ */
+const SRC_LAYERS = [
+  { name: 'app', status: 'registered', note: '装配层（唯一认识全世界）', explicitAnchors: ['auth-scene'] },
+  {
+    name: 'capabilities',
+    status: 'registered',
+    note: '能力包层（与后端 capability/* 同名同边界）',
+    role: 'domain-root-parent',
+  },
+  {
+    name: 'contracts',
+    status: 'pending-decision',
+    note: '规划外单文件层，归属待裁定（AGENTS.md §7.1 四条候选口径并列）',
+  },
+  { name: 'features', status: 'registered', note: '业务域层', role: 'domain-root-parent' },
+  { name: 'foundation', status: 'registered', note: '基础包层（无业务语义）' },
+  { name: 'i18n', status: 'registered', note: '运行时内核层' },
+  { name: 'lib', status: 'registered', note: '纯函数 / 协议转换 / 设计 token' },
+  { name: 'services', status: 'registered', note: 'wire 合同 + IO 能力名册' },
+  { name: 'shared', status: 'registered', note: '无业务语义内核（端口 / 纯函数 / 注册表 / DTO）' },
+  { name: 'styles', status: 'registered', note: '样式层' },
+]
+
+/** G41 顶层分层清单 + G8 锚点集合：均从 `SRC_LAYERS` 派生，各只声明一次。 */
+const SRC_LAYER_NAMES = SRC_LAYERS.map((layer) => layer.name)
+const SRC_LAYER_NAME_SET = new Set(SRC_LAYER_NAMES)
+
+// G41：下一级目录必须属于已登记的分层清单（清单外即红：新增顶层不得绕过全部检查）。
+if (existsSync(scanRoot)) {
+  for (const entry of readdirSync(scanRoot)) {
+    const child = join(scanRoot, entry)
+    if (!statSync(child).isDirectory()) continue
+    if (SRC_LAYER_NAME_SET.has(entry)) continue
+    report(
+      child,
+      0,
+      'G41',
+      `顶层目录不在已登记分层清单：${entry}（下一级目录必须属于：${SRC_LAYER_NAMES.join(' / ')}）`,
+    )
+  }
+}
+
+// 待裁定层：显式登记的待裁定分层每轮 observe 一次（显式登记 ≠ baseline 豁免）。
+for (const layer of SRC_LAYERS) {
+  if (layer.status !== 'pending-decision') continue
+  const dir = join(scanRoot, layer.name)
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) continue
+  observe(
+    dir,
+    0,
+    'G41a',
+    `${layer.name}/ 是已显式登记的待裁定分层（${layer.note}）：显式登记 ≠ baseline 豁免`,
+  )
+}
+
+// G8 锚点集合：全部真实域根 / 包根（扫描派生 + 显式登记）。
+const g8AnchorRoots = []
+for (const layer of SRC_LAYERS) {
+  if (layer.role === 'domain-root-parent') {
+    const parent = join(scanRoot, layer.name)
+    if (!existsSync(parent)) continue
+    for (const entry of readdirSync(parent)) {
+      const dir = join(parent, entry)
+      if (!statSync(dir).isDirectory()) continue
+      g8AnchorRoots.push(dir)
+    }
+  }
+  for (const explicit of layer.explicitAnchors ?? []) {
+    const dir = join(scanRoot, layer.name, explicit)
+    if (existsSync(dir) && statSync(dir).isDirectory()) g8AnchorRoots.push(dir)
+  }
+}
+
+// G8 目录名黑名单：锚点根一层 + 子包内递归任意深度。
+if (g8AnchorRoots.length > 0) {
   const forbiddenDirScopes = new Map(FORBIDDEN_DIRS.map((entry) => [entry.name, entry.scope]))
-  const walkForbiddenDirs = (dir, depth) => {
+  const walkForbiddenDirs = (dir, depth, anchorRel) => {
     for (const entry of readdirSync(dir)) {
       const child = join(dir, entry)
       if (!statSync(child).isDirectory()) continue
       const scope = forbiddenDirScopes.get(entry)
       if (scope && (depth === 0 || scope === 'any')) {
         const label = depth === 0 ? 'forbidden domain-root directory' : 'forbidden shared-bucket directory'
-        report(child, 0, 'G8', `${label}: ${entry}`)
+        report(child, 0, 'G8', `${label}: ${entry}（锚点 ${anchorRel}）`)
         continue // 命中即不再深入（与后端 fs.SkipDir 同口径）
       }
-      walkForbiddenDirs(child, depth + 1)
+      walkForbiddenDirs(child, depth + 1, anchorRel)
     }
   }
-  for (const feature of readdirSync(featuresRoot)) {
-    const dir = join(featuresRoot, feature)
-    if (!statSync(dir).isDirectory()) continue
-    walkForbiddenDirs(dir, 0)
+  for (const anchor of g8AnchorRoots) {
+    const anchorRel = relative(scanRoot, anchor).split(sep).join('/')
+    walkForbiddenDirs(anchor, 0, anchorRel)
   }
 }
 

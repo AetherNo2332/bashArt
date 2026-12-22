@@ -1001,6 +1001,90 @@ describe('架构守卫', () => {
       // ⑥ 域内合法形态：model/ports/（一轴一文件的端口声明目录形态）不判红 → 绿。
       write('features/gamma/model/ports/axis.ts', 'export interface GammaAxisPort {\n  read(): number\n}\n')
       expect(runGuard(dir).status).toBe(0)
+
+      // ⑥b 域内合法形态：model/run-request/（不变量目录：运行请求轴，原 model/adapters/ 消名后的新路径）
+      // 不判红 → 绿（改名不得变成新的黑名单命中）。
+      write('features/gamma/model/run-request/contract.ts', 'export const contract = true\n')
+      const greenRunRequest = runGuard(dir)
+      expect(greenRunRequest.status, greenRunRequest.stdout + greenRunRequest.stderr).toBe(0)
+      expect(greenRunRequest.stdout + greenRunRequest.stderr).not.toContain('G8')
+
+      // ⑦ 新锚点：`app/auth-scene/`（显式登记的域根，§7.12 与 13 个域同等看待）同样受黑名单约束 → 红。
+      write('app/auth-scene/model/shared/placeholder.ts', 'export const placeholder = true\n')
+      const redAuthScene = runGuard(dir)
+      const authSceneOut = redAuthScene.stdout + redAuthScene.stderr
+      expect(redAuthScene.status, authSceneOut).toBe(1)
+      expect(authSceneOut).toContain('G8')
+      expect(authSceneOut).toContain('forbidden shared-bucket directory: shared')
+      expect(authSceneOut).toContain('app/auth-scene/model/shared')
+
+      // ⑧ 删掉即绿。
+      rmSync(join(dir, 'app', 'auth-scene', 'model', 'shared'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+
+      // ⑨ 新锚点：`capabilities/<name>/`（能力包根，扫描派生不硬编码名字）同样受黑名单约束 → 红。
+      write('capabilities/gamma/shared/placeholder.ts', 'export const placeholder = true\n')
+      const redCapability = runGuard(dir)
+      const capabilityOut = redCapability.stdout + redCapability.stderr
+      expect(redCapability.status, capabilityOut).toBe(1)
+      expect(capabilityOut).toContain('G8')
+      expect(capabilityOut).toContain('forbidden domain-root directory: shared')
+      expect(capabilityOut).toContain('capabilities/gamma/shared')
+
+      // ⑩ 删掉即绿。
+      rmSync(join(dir, 'capabilities', 'gamma', 'shared'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G41 顶层分层清单：清单外顶层目录即红（新增顶层不得绕过全部检查），已登记分层位置即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g41-'))
+    const write = (rel: string, content: string) => {
+      const target = join(dir, rel)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, content)
+    }
+    try {
+      // ① 已登记的分层位置 `shared/`：不按目录名判红（理由是架构认这个位置）→ 绿。
+      write('shared/placeholder.ts', 'export const placeholder = true\n')
+      const greenShared = runGuard(dir)
+      expect(greenShared.status, greenShared.stdout + greenShared.stderr).toBe(0)
+
+      // ② 已登记的装配位置 `app/adapters/`（目录名在黑名单内，但 `app/` 是已登记分层）→ 绿。
+      write('app/adapters/thing.ts', 'export const thing = true\n')
+      const greenAdapters = runGuard(dir)
+      expect(greenAdapters.status, greenAdapters.stdout + greenAdapters.stderr).toBe(0)
+
+      // ③ 清单外顶层目录 → 红（新增顶层不得绕过全部 G8 检查）。
+      write('roguelayer/thing.ts', 'export const thing = true\n')
+      const redTop = runGuard(dir)
+      const topOut = redTop.stdout + redTop.stderr
+      expect(redTop.status, topOut).toBe(1)
+      expect(topOut).toContain('G41')
+      expect(topOut).toContain('顶层目录不在已登记分层清单：roguelayer')
+      expect(topOut).toContain('roguelayer')
+
+      // ④ 删掉清单外顶层目录即绿。
+      rmSync(join(dir, 'roguelayer'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G41a 待裁定分层：contracts/ 显式登记为待裁定层（observe，不判红）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g41a-'))
+    try {
+      mkdirSync(join(dir, 'contracts'), { recursive: true })
+      writeFileSync(join(dir, 'contracts', 'limits.ts'), 'export const limit = 1\n')
+      const observed = runGuard(dir)
+      const out = observed.stdout + observed.stderr
+      expect(observed.status, out).toBe(0)
+      expect(out).toContain('G41a')
+      expect(out).toContain('待裁定')
+      expect(out).toContain('contracts/')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
