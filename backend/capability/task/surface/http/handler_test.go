@@ -45,6 +45,14 @@ type fakeTasks struct {
 	adminQuery    api.AdminTaskQuery
 	adminPage     api.TaskListPage
 	adminErr      error
+	requeueCalls  int
+	requeueReq    api.RequeueRequest
+	requeueResult api.RequeueResult
+	requeueErr    error
+	attemptsCalls int
+	attemptsID    string
+	attempts      []api.AttemptRecord
+	attemptsErr   error
 }
 
 func (f *fakeTasks) ListTasks(_ context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error) {
@@ -98,8 +106,22 @@ func (f *fakeTasks) AdminUserTasks(_ context.Context, userID string, query api.A
 	return f.adminPage, f.adminErr
 }
 
+func (f *fakeTasks) RequeueTask(_ context.Context, principal api.Principal, req api.RequeueRequest) (api.RequeueResult, error) {
+	f.requeueCalls++
+	f.lastCaller = principal
+	f.requeueReq = req
+	return f.requeueResult, f.requeueErr
+}
+
+func (f *fakeTasks) ListAttempts(_ context.Context, principal api.Principal, taskID string) ([]api.AttemptRecord, error) {
+	f.attemptsCalls++
+	f.lastCaller = principal
+	f.attemptsID = taskID
+	return f.attempts, f.attemptsErr
+}
+
 func (f *fakeTasks) calls() int {
-	return f.listCalls + f.snapshotCall + f.logsCalls + f.providerCalls + f.cancelCalls + f.retryCalls + f.adminCalls
+	return f.listCalls + f.snapshotCall + f.logsCalls + f.providerCalls + f.cancelCalls + f.retryCalls + f.adminCalls + f.requeueCalls + f.attemptsCalls
 }
 
 func newTestHandler(t *testing.T, fake *fakeTasks, caller string) *Handler {
@@ -182,6 +204,8 @@ func TestRoutesAuthenticateBeforeServiceAndMethod(t *testing.T) {
 		{http.MethodGet, "/api/tasks/task-1/provider-query"},
 		{http.MethodPost, "/api/tasks/task-1/cancel"},
 		{http.MethodPost, "/api/tasks/task-1/retry"},
+		{http.MethodPost, "/api/tasks/task-1/requeue"},
+		{http.MethodGet, "/api/tasks/task-1/attempts"},
 		{http.MethodDelete, "/api/tasks"},
 		{http.MethodGet, "/api/tasks/task-1/cancel"},
 		{http.MethodPost, "/api/tasks/task-1/logs"},
@@ -786,5 +810,123 @@ func TestProviderQueryRouteDoesNotLeakExistenceAndClassifiesErrors(t *testing.T)
 	}
 	if env := decodeError(t, rec); env.Code != "task.method" {
 		t.Fatalf("provider POST code = %q", env.Code)
+	}
+}
+
+func TestRequeueRouteForwardsRequestValidatesKeyAndClassifiesErrors(t *testing.T) {
+	fake := &fakeTasks{requeueResult: api.RequeueResult{
+		TaskID: "task-1", Status: "queued", AttemptNo: 2, LeaseEpoch: 3, Replayed: false,
+	}}
+	handler := newTestHandler(t, fake, "user-1")
+	rec := serve(handler, http.MethodPost, "/api/tasks/task-1/requeue", `{"idempotency_key":"k-1","reason":"retry timeout"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.requeueCalls != 1 || fake.lastCaller.UserID != "user-1" || fake.lastCaller.OwnerKind != "user" {
+		t.Fatalf("requeue call = %d principal=%+v", fake.requeueCalls, fake.lastCaller)
+	}
+	wantReq := api.RequeueRequest{TaskID: "task-1", IdempotencyKey: "k-1", ActorUserID: "user-1", Reason: "retry timeout"}
+	if fake.requeueReq != wantReq {
+		t.Fatalf("requeue req = %+v, want %+v", fake.requeueReq, wantReq)
+	}
+	var got api.RequeueResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response JSON: %v body=%s", err, rec.Body.String())
+	}
+	if got != fake.requeueResult {
+		t.Fatalf("requeue response = %+v, want %+v", got, fake.requeueResult)
+	}
+
+	// Missing key, blank key, empty body and unknown fields fail before service.
+	for name, tc := range map[string]struct {
+		body string
+		code string
+	}{
+		"empty":         {"", "task.invalid"},
+		"missing_key":   {`{"reason":"x"}`, "task.invalid"},
+		"blank_key":     {`{"idempotency_key":"   "}`, "task.invalid"},
+		"unknown_actor": {`{"idempotency_key":"k","actor_user_id":"user-2"}`, "task.body"},
+	} {
+		fake := &fakeTasks{}
+		rec := serve(newTestHandler(t, fake, "user-1"), http.MethodPost, "/api/tasks/task-1/requeue", tc.body)
+		if rec.Code != http.StatusBadRequest || decodeError(t, rec).Code != tc.code || fake.calls() != 0 {
+			t.Fatalf("%s status=%d body=%s calls=%d", name, rec.Code, rec.Body.String(), fake.calls())
+		}
+	}
+
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{api.ErrRetryCapUnavailable, http.StatusConflict, "task.retry_cap_unavailable"},
+		{api.ErrConflict, http.StatusConflict, "task.conflict"},
+		{api.ErrMediaRecoveryRefunded, http.StatusConflict, "task.media_recovery_refunded"},
+		{api.ErrChargeLimitExceeded, http.StatusConflict, "task.charge_limit_exceeded"},
+		{api.ErrDenied, http.StatusForbidden, "task.forbidden"},
+		{api.ErrNotFound, http.StatusNotFound, "task.not_found"},
+		{api.ErrInvalid, http.StatusBadRequest, "task.invalid"},
+		{api.ErrBillingUnavailable, http.StatusServiceUnavailable, "task.billing_unavailable"},
+		{errors.New("boom"), http.StatusInternalServerError, "task.internal"},
+	}
+	for _, tc := range cases {
+		fake := &fakeTasks{requeueErr: tc.err}
+		rec := serve(newTestHandler(t, fake, "user-1"), http.MethodPost, "/api/tasks/task-1/requeue", `{"idempotency_key":"k-1"}`)
+		if rec.Code != tc.status || decodeError(t, rec).Code != tc.code {
+			t.Fatalf("err %v status=%d body=%s", tc.err, rec.Code, rec.Body.String())
+		}
+	}
+
+	fake = &fakeTasks{}
+	rec = serve(newTestHandler(t, fake, "user-1"), http.MethodGet, "/api/tasks/task-1/requeue", "")
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "POST" || fake.calls() != 0 {
+		t.Fatalf("requeue GET status=%d allow=%q calls=%d", rec.Code, rec.Header().Get("Allow"), fake.calls())
+	}
+}
+
+func TestAttemptsRouteReturnsOwnerHistoryAndHidesForeignExistence(t *testing.T) {
+	fake := &fakeTasks{attempts: []api.AttemptRecord{{
+		AttemptID: "att-1", TaskID: "task-1", AttemptNo: 2, LeaseEpoch: 3, Status: "queued",
+	}}}
+	handler := newTestHandler(t, fake, "user-1")
+	rec := serve(handler, http.MethodGet, "/api/tasks/task-1/attempts", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.attemptsCalls != 1 || fake.attemptsID != "task-1" || fake.lastCaller.UserID != "user-1" {
+		t.Fatalf("attempts call=%d id=%q principal=%+v", fake.attemptsCalls, fake.attemptsID, fake.lastCaller)
+	}
+	var got []api.AttemptRecord
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("response JSON: %v body=%s", err, rec.Body.String())
+	}
+	if len(got) != 1 || got[0].AttemptID != "att-1" || got[0].AttemptNo != 2 || got[0].LeaseEpoch != 3 || got[0].Status != "queued" {
+		t.Fatalf("attempts = %+v", got)
+	}
+
+	// Nil attempts marshal as [] rather than null.
+	fake.attempts = nil
+	rec = serve(handler, http.MethodGet, "/api/tasks/task-1/attempts", "")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("empty attempts status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	var bodies []string
+	for _, err := range []error{api.ErrNotFound, api.ErrDenied} {
+		fake := &fakeTasks{attemptsErr: err}
+		rec := serve(newTestHandler(t, fake, "user-2"), http.MethodGet, "/api/tasks/task-1/attempts", "")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%v status = %d, want 404", err, rec.Code)
+		}
+		bodies = append(bodies, rec.Body.String())
+	}
+	if len(bodies) != 2 || bodies[0] != bodies[1] {
+		t.Fatalf("missing/denied attempt bodies differ: %q", bodies)
+	}
+
+	fake = &fakeTasks{}
+	rec = serve(newTestHandler(t, fake, "user-1"), http.MethodPost, "/api/tasks/task-1/attempts", "")
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET" || fake.calls() != 0 {
+		t.Fatalf("attempts POST status=%d allow=%q calls=%d", rec.Code, rec.Header().Get("Allow"), fake.calls())
 	}
 }

@@ -246,12 +246,16 @@ func newConsumerWorker(base *WorkerRuntime, consumerKind, workerID string) *Work
 		billing: base.billing, outbound: base.outbound, now: base.now,
 		workerID: workerID, consumerKind: consumerKind, lease: base.lease,
 		pollInterval: base.pollInterval, pollTimeout: base.pollTimeout,
-		policy: base.policy, interceptor: base.interceptor, Report: base.Report,
+		policy: base.policy, interceptor: base.interceptor,
+		Limiter: base.Limiter, ChannelLimit: base.ChannelLimit,
+		Report: base.Report,
 	}
 }
 
 // RunAdditionalWorkers runs the non-Workbench consumer workers for Canvas
-// and Drama. Refund scanning stays with the primary Workbench worker's Run.
+// and Drama through the same dynamically scaled execution controller as the
+// primary Workbench worker. Refund scanning stays with the primary Workbench
+// worker's Run.
 func (p *Platform) RunAdditionalWorkers(ctx context.Context, idle time.Duration) {
 	if idle <= 0 {
 		idle = 500 * time.Millisecond
@@ -262,25 +266,7 @@ func (p *Platform) RunAdditionalWorkers(ctx context.Context, idle time.Duration)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for {
-				if ctx.Err() != nil {
-					return
-				}
-				processed, err := w.RunOnce(ctx)
-				if err != nil && ctx.Err() == nil {
-					w.report(fmt.Errorf("worker %s: %w", w.consumerKind, err))
-				}
-				if processed {
-					continue
-				}
-				timer := time.NewTimer(idle)
-				select {
-				case <-ctx.Done():
-					timer.Stop()
-					return
-				case <-timer.C:
-				}
-			}
+			w.runExecutionController(ctx, idle, w.RunOnce)
 		}()
 	}
 	wg.Wait()

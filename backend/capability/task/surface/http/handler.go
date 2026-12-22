@@ -36,7 +36,9 @@ const maxJSONBody = 1 << 20
 //	GET  /api/tasks/{id}/logs    owner-scoped paged run log (newest first)
 //	GET  /api/tasks/{id}/provider-query  read-only local provider facts (no upstream request)
 //	POST /api/tasks/{id}/cancel  authorized cancellation, optional {"reason": "..."}
-//	POST /api/tasks/{id}/retry   authorized retry gate (no state mutation)
+//	POST /api/tasks/{id}/retry    authorized retry gate (no state mutation)
+//	POST /api/tasks/{id}/requeue  idempotent requeue of a failed/canceled task
+//	GET  /api/tasks/{id}/attempts owner-scoped execution attempt history
 const BasePath = "/api/tasks"
 
 // adminTasksPath is the administrator read route. It is mounted by assembly
@@ -52,6 +54,8 @@ type Tasks interface {
 	ProviderQuery(ctx context.Context, principal api.Principal, taskID string) (api.ProviderQuery, error)
 	CancelTask(ctx context.Context, principal api.Principal, taskID, reason string) (api.Handle, error)
 	RetryTask(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error)
+	RequeueTask(ctx context.Context, principal api.Principal, req api.RequeueRequest) (api.RequeueResult, error)
+	ListAttempts(ctx context.Context, principal api.Principal, taskID string) ([]api.AttemptRecord, error)
 }
 
 // Compile-time wiring check: the task capability module is the direct service
@@ -138,6 +142,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.serveCancel(w, r, taskID)
 		case "retry":
 			h.serveRetry(w, r, taskID)
+		case "requeue":
+			h.serveRequeue(w, r, taskID)
+		case "attempts":
+			h.serveAttempts(w, r, taskID)
 		default:
 			h.routeNotFound(w)
 		}
@@ -351,6 +359,68 @@ func (h *Handler) serveRetry(w http.ResponseWriter, r *http.Request, taskID stri
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// serveRequeue performs an idempotent owner-authorized requeue. The request
+// body requires idempotency_key and accepts an optional reason; actor_user_id
+// is always taken from the live session, never from the wire body.
+func (h *Handler) serveRequeue(w http.ResponseWriter, r *http.Request, taskID string) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	var body struct {
+		IdempotencyKey string `json:"idempotency_key"`
+		Reason         string `json:"reason"`
+	}
+	if !decodeOptionalJSON(w, r, &body) {
+		return
+	}
+	if strings.TrimSpace(body.IdempotencyKey) == "" {
+		writeError(w, http.StatusBadRequest, "task.invalid", "idempotency_key is required")
+		return
+	}
+	result, err := h.tasks.RequeueTask(r.Context(), principal, api.RequeueRequest{
+		TaskID:         taskID,
+		IdempotencyKey: body.IdempotencyKey,
+		ActorUserID:    principal.UserID,
+		Reason:         body.Reason,
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// serveAttempts returns the owner-scoped execution attempt history of one task.
+// ErrNotFound and ErrDenied share the same 404 body so existence never leaks.
+func (h *Handler) serveAttempts(w http.ResponseWriter, r *http.Request, taskID string) {
+	principal, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	attempts, err := h.tasks.ListAttempts(r.Context(), principal, taskID)
+	if err != nil {
+		if errors.Is(err, api.ErrNotFound) || errors.Is(err, api.ErrDenied) {
+			writeNotFound(w)
+			return
+		}
+		writeClassified(w, err)
+		return
+	}
+	if attempts == nil {
+		attempts = []api.AttemptRecord{}
+	}
+	writeJSON(w, http.StatusOK, attempts)
 }
 
 // authenticate resolves the live session caller. The capability principal is

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"net/http"
@@ -35,6 +36,11 @@ type Deps struct {
 	// AdminAccounts projects billing-owned account snapshots for a bounded
 	// set of user IDs. It is required: a nil port fails closed in New.
 	AdminAccounts api.AdminAccountsReader
+	// CreditPolicy is the optional administrator read/write port for
+	// /billing/admin/credit-policy and /billing/admin/credit-policy/reset.
+	// Nil keeps existing callers mountable and serves 503 billing.unavailable
+	// on those routes.
+	CreditPolicy api.CreditPolicyManager
 	// UserID resolves the authenticated caller from the request (session
 	// cookie or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -50,6 +56,7 @@ type Handler struct {
 	orders              api.OrderManager
 	admin               api.AdminRead
 	adminAccountsReader api.AdminAccountsReader
+	creditPolicy        api.CreditPolicyManager
 	userID              func(*http.Request) (string, bool)
 	adminActor          func(*http.Request) (string, error)
 }
@@ -76,6 +83,7 @@ func New(deps Deps) (*Handler, error) {
 		orders:              deps.Orders,
 		admin:               deps.Admin,
 		adminAccountsReader: deps.AdminAccounts,
+		creditPolicy:        deps.CreditPolicy,
 		userID:              deps.UserID,
 		adminActor:          deps.AdminActor,
 	}, nil
@@ -102,6 +110,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.adminOrders(w, r)
 	case "/billing/admin/orders/resolve-batch":
 		h.adminResolveBatch(w, r)
+	case "/billing/admin/credit-policy":
+		h.adminCreditPolicy(w, r)
+	case "/billing/admin/credit-policy/reset":
+		h.adminResetCreditPolicy(w, r)
 	case "/billing/orders":
 		h.order(w, r)
 	default:
@@ -127,6 +139,87 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeError(w, http.StatusNotFound, "billing.route", "unknown billing route")
 	}
+}
+
+// adminCreditPolicy serves GET and PUT /billing/admin/credit-policy behind the
+// administrator authorization gate.
+func (h *Handler) adminCreditPolicy(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		if h.creditPolicy == nil {
+			writeError(w, http.StatusServiceUnavailable, "billing.unavailable", "credit policy service unavailable")
+			return
+		}
+		p, rev, err := h.creditPolicy.CreditPolicy(r.Context())
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"policy": &p, "revision": rev})
+	case http.MethodPut:
+		if h.creditPolicy == nil {
+			writeError(w, http.StatusServiceUnavailable, "billing.unavailable", "credit policy service unavailable")
+			return
+		}
+		var body struct {
+			Policy           api.CreditPolicy `json:"policy"`
+			ExpectedRevision int64            `json:"expected_revision"`
+		}
+		if !decode(w, r, &body) {
+			return
+		}
+		rev, err := h.creditPolicy.SaveCreditPolicy(r.Context(), actor, body.Policy, body.ExpectedRevision)
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		p, _, err := h.creditPolicy.CreditPolicy(r.Context())
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"policy": &p, "revision": rev})
+	default:
+		methodNotAllowed(w, "GET, PUT")
+	}
+}
+
+// adminResetCreditPolicy serves POST /billing/admin/credit-policy/reset behind
+// the administrator authorization gate.
+func (h *Handler) adminResetCreditPolicy(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, "POST")
+		return
+	}
+	if h.creditPolicy == nil {
+		writeError(w, http.StatusServiceUnavailable, "billing.unavailable", "credit policy service unavailable")
+		return
+	}
+	var body struct {
+		ExpectedRevision int64 `json:"expected_revision"`
+	}
+	if !decodeOptional(w, r, &body) {
+		return
+	}
+	rev, err := h.creditPolicy.ResetCreditPolicy(r.Context(), actor, body.ExpectedRevision)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	p, _, err := h.creditPolicy.CreditPolicy(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"policy": &p, "revision": rev})
 }
 
 // adminOrders pages the administrator billing order list.
@@ -872,6 +965,23 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	return true
 }
 
+// decodeOptional decodes an optional JSON body: an empty body (io.EOF) leaves
+// target at its zero value and counts as success.
+func decodeOptional(w http.ResponseWriter, r *http.Request, target any) bool {
+	if err := httpx.DecodeJSON(w, r, target, maxRequestBody); err != nil {
+		if errors.Is(err, io.EOF) {
+			return true
+		}
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "billing.body", "trailing content after JSON body")
+		} else {
+			writeError(w, http.StatusBadRequest, "billing.body", "invalid JSON body")
+		}
+		return false
+	}
+	return true
+}
+
 // pagination parses the two page parameters.
 func pagination(rawLimit, rawOffset string) (int, int, error) {
 	limit := 0
@@ -951,7 +1061,7 @@ func writeClassified(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, errclass.Code(err), "billing request rejected")
 	case errors.Is(err, api.ErrInsufficientCredits):
 		writeError(w, http.StatusPaymentRequired, errclass.Code(err), "insufficient credits")
-	case errors.Is(err, api.ErrRefundExceeds), errors.Is(err, api.ErrIllegalTransition), errors.Is(err, api.ErrRedeemCodeExpired):
+	case errors.Is(err, api.ErrRefundExceeds), errors.Is(err, api.ErrIllegalTransition), errors.Is(err, api.ErrRetryNotAllowed), errors.Is(err, api.ErrRedeemCodeExpired):
 		writeError(w, http.StatusConflict, errclass.Code(err), "billing state conflict")
 	case errors.Is(err, api.ErrNotFound):
 		writeError(w, http.StatusNotFound, errclass.Code(err), "billing object not found")

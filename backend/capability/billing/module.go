@@ -13,6 +13,7 @@ import (
 	"bashart/backend/capability/billing/admin"
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/order"
+	"bashart/backend/capability/billing/policy"
 	"bashart/backend/capability/billing/pricing"
 	"bashart/backend/capability/billing/records"
 	"bashart/backend/capability/billing/refund"
@@ -30,6 +31,7 @@ import (
 // capability/affiliate.
 type Module struct {
 	pricing *pricing.T
+	policy  *policy.T
 	wallet  *wallet.T
 	orders  *order.T
 	// orderStore is the order read seam (api.Orders.Get / ListOrders): the read
@@ -48,11 +50,13 @@ type Module struct {
 	newID    func() (string, error)
 }
 
-// The administrator read contracts are implemented by forwarding to records
-// and to the dedicated admin account-snapshot subpackage.
+// The administrator read, credit policy and retry preparer contracts are
+// implemented by forwarding to the invariant subpackages.
 var (
 	_ api.AdminRead           = (*Module)(nil)
 	_ api.AdminAccountsReader = (*Module)(nil)
+	_ api.CreditPolicyManager = (*Module)(nil)
+	_ api.RetryPreparer       = (*Module)(nil)
 )
 
 // New is the only constructor of the billing capability.
@@ -61,6 +65,10 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	pricingT, err := pricing.New(pricing.Deps{})
+	if err != nil {
+		return nil, err
+	}
+	policyT, err := policy.New(policy.Deps{Store: deps.CreditPolicy})
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +119,7 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	return &Module{
 		pricing:    pricingT,
+		policy:     policyT,
 		wallet:     walletT,
 		orders:     orderT,
 		orderStore: deps.Orders,
@@ -821,6 +830,37 @@ func (m *Module) ListBillingOrders(ctx context.Context, query api.OrderQuery) (a
 // billing-owned account rows only.
 func (m *Module) AdminAccounts(ctx context.Context, userIDs []string) (map[string]api.Account, error) {
 	return m.accounts.Snapshots(ctx, userIDs)
+}
+
+// CreditPolicy reads the current credit policy document and its revision.
+func (m *Module) CreditPolicy(ctx context.Context) (api.CreditPolicy, int64, error) {
+	return m.policy.CreditPolicy(ctx)
+}
+
+// SaveCreditPolicy validates, normalizes and persists one credit policy
+// document under CAS. The persistence port (backed by policysettings) owns
+// CAS and audit persistence.
+func (m *Module) SaveCreditPolicy(ctx context.Context, actorUserID string, p api.CreditPolicy, expectedRevision int64) (int64, error) {
+	actor, err := adminActor(actorUserID, "save credit policy")
+	if err != nil {
+		return 0, err
+	}
+	return m.policy.SaveCreditPolicy(ctx, actor, p, expectedRevision)
+}
+
+// ResetCreditPolicy restores the built-in default credit policy under CAS.
+func (m *Module) ResetCreditPolicy(ctx context.Context, actorUserID string, expectedRevision int64) (int64, error) {
+	actor, err := adminActor(actorUserID, "reset credit policy")
+	if err != nil {
+		return 0, err
+	}
+	return m.policy.ResetCreditPolicy(ctx, actor, expectedRevision)
+}
+
+// PrepareRetry re-arms a reserved or running order in place and executes
+// req.Then inside the same billing store transaction without moving the ledger.
+func (m *Module) PrepareRetry(ctx context.Context, req api.PrepareRetryRequest) (api.Order, error) {
+	return m.orders.PrepareRetry(ctx, req)
 }
 
 // DisableRedeemBatch disables one unredeemed batch and its unredeemed codes,

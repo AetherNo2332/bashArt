@@ -72,6 +72,7 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	retrySvc, err := retry.New(retry.Deps{
 		Store: deps.Store, Billing: deps.Billing, Snapshots: viewSvc, Authorizer: deps.CancelAuthorizer,
+		RetryPreparer: deps.RetryPreparer, Wake: deps.Wake, Now: deps.Now,
 	})
 	if err != nil {
 		return nil, err
@@ -164,6 +165,20 @@ func (m *Module) RetryTask(ctx context.Context, principal api.Principal, taskID 
 	return m.retry.Retry(ctx, principal, taskID)
 }
 
+// RequeueTask atomically transitions a failed or canceled task back to queued
+// when authorized by the owner and backed by a valid in-flight billing retry
+// base. Repeated calls with the same (task_id, idempotency_key) replay the
+// stored RequeueResult without bumping the epoch or creating a second attempt.
+func (m *Module) RequeueTask(ctx context.Context, principal api.Principal, req api.RequeueRequest) (api.RequeueResult, error) {
+	return m.retry.Requeue(ctx, principal, req)
+}
+
+// ListAttempts returns the owner-scoped execution attempt history of one task,
+// ordered by attempt_no ascending. Foreign and missing tasks answer ErrNotFound.
+func (m *Module) ListAttempts(ctx context.Context, principal api.Principal, taskID string) ([]api.AttemptRecord, error) {
+	return m.retry.ListAttempts(ctx, principal, taskID)
+}
+
 // TypeForCapability is the method form used through api.ControlPlane.
 func (m *Module) TypeForCapability(capability string) string { return TypeForCapability(capability) }
 
@@ -250,3 +265,4 @@ func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status s
 
 var _ api.ControlPlane = (*Module)(nil)
 var _ api.AdminUserTaskReader = (*Module)(nil)
+var _ api.RetryRequeuer = (*Module)(nil)

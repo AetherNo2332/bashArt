@@ -19,6 +19,12 @@ type (
 	TaskListItem        = api.TaskListItem
 	TaskListPage        = api.TaskListPage
 	RetryAuthorization  = api.RetryAuthorization
+	AttemptRecord       = api.AttemptRecord
+	RetryRequestRecord  = api.RetryRequestRecord
+	RequeueRequest      = api.RequeueRequest
+	RequeueResult       = api.RequeueResult
+	RequeueDraft        = api.RequeueDraft
+	RetryRequeuer       = api.RetryRequeuer
 	Execution           = api.Execution
 	Billing             = api.Billing
 	Resource            = api.Resource

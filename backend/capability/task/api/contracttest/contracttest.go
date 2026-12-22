@@ -79,6 +79,8 @@ type memoryStore struct {
 	retryErr      error
 	retryMedia    bool
 	retryMiss     map[string]bool
+	retryRequests map[string]api.RequeueResult
+	attempts      map[string][]api.AttemptRecord
 	listCalls     int
 	listErr       error
 	lastListUser  string
@@ -89,6 +91,7 @@ func newMemoryStore(log *callLog) *memoryStore {
 	return &memoryStore{
 		log: log, tasks: map[string]api.TaskSnapshot{}, idem: map[string]memoryIdem{},
 		summaries: map[string]memorySummary{}, epochs: map[string]int64{}, retryMiss: map[string]bool{},
+		retryRequests: map[string]api.RequeueResult{}, attempts: map[string][]api.AttemptRecord{},
 	}
 }
 
@@ -430,6 +433,63 @@ func (s *memoryStore) LoadRetry(_ context.Context, userID, taskID string) (int64
 		return 0, false, s.retryMedia, "", true, nil
 	}
 	return row.item.AuthorizedMicrocredits, row.item.AuthorizedMicrocredits > 0, s.retryMedia, row.orderID, true, nil
+}
+
+func (s *memoryStore) GetRetryRequest(_ context.Context, taskID, idempotencyKey string) (api.RequeueResult, bool, error) {
+	res, ok := s.retryRequests[taskID+"\x00"+idempotencyKey]
+	if !ok {
+		return api.RequeueResult{}, false, nil
+	}
+	res.Replayed = true
+	return res, true, nil
+}
+
+func (s *memoryStore) RequeueTx(_ context.Context, txn tx.Tx, draft api.RequeueDraft) (api.RequeueResult, error) {
+	if txn == nil {
+		return api.RequeueResult{}, api.ErrInvalid
+	}
+	return s.requeueMemory(draft)
+}
+
+func (s *memoryStore) RequeueTask(_ context.Context, draft api.RequeueDraft) (api.RequeueResult, error) {
+	return s.requeueMemory(draft)
+}
+
+func (s *memoryStore) requeueMemory(draft api.RequeueDraft) (api.RequeueResult, error) {
+	if existing, ok, err := s.GetRetryRequest(context.Background(), draft.TaskID, draft.IdempotencyKey); err != nil || ok {
+		return existing, err
+	}
+	snap, ok := s.tasks[draft.TaskID]
+	if !ok || snap.UserID != draft.UserID {
+		return api.RequeueResult{}, api.ErrNotFound
+	}
+	if snap.Execution.Status != "failed" && snap.Execution.Status != "canceled" {
+		return api.RequeueResult{}, api.ErrConflict
+	}
+	nextEpoch := s.epochs[draft.TaskID] + 1
+	s.epochs[draft.TaskID] = nextEpoch
+	nextAttempt := len(s.attempts[draft.TaskID]) + 1
+	if snap.Execution.Attempts >= nextAttempt {
+		nextAttempt = snap.Execution.Attempts + 1
+	}
+	s.setStatus(draft.TaskID, "queued", "requeued")
+	res := api.RequeueResult{TaskID: draft.TaskID, Status: "queued", AttemptNo: nextAttempt, LeaseEpoch: nextEpoch}
+	s.retryRequests[draft.TaskID+"\x00"+draft.IdempotencyKey] = res
+	s.attempts[draft.TaskID] = append(s.attempts[draft.TaskID], api.AttemptRecord{
+		AttemptID: fmt.Sprintf("att-%s-%d", draft.TaskID, nextAttempt), TaskID: draft.TaskID,
+		AttemptNo: nextAttempt, LeaseEpoch: nextEpoch, Status: "queued",
+	})
+	return res, nil
+}
+
+func (s *memoryStore) ListAttempts(_ context.Context, taskID string) ([]api.AttemptRecord, error) {
+	items := s.attempts[taskID]
+	if items == nil {
+		return []api.AttemptRecord{}, nil
+	}
+	out := make([]api.AttemptRecord, len(items))
+	copy(out, items)
+	return out, nil
 }
 
 func (s *memoryStore) TaskFactForOrder(context.Context, string) (string, bool, bool, bool, bool, error) {

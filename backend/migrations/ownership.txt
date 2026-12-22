@@ -74,6 +74,8 @@ task_control_bindings task
 task_idempotency task
 task_text_deltas task
 task_logs task
+task_attempts task
+task_retry_requests task
 
 workbench_tools workbench
 workbench_presets workbench
@@ -109,3 +111,16 @@ agent_platform_operations agentgateway
 announcements announcements
 user_announcement_reads announcements
 banner_announcements announcements
+
+user_feedbacks feedback
+
+skills skills
+skill_versions skills
+skill_files skills
+user_skill_states skills
+skill_library_categories skills
+skill_curation_settings skills
+skill_curation_roots skills
+skill_curation_categories skills
+skill_curation_assignments skills
+skill_agent_defaults skills

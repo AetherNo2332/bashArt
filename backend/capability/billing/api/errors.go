@@ -23,6 +23,10 @@ var (
 	// ErrIllegalTransition is returned by the order state machine for any
 	// transition the matrix does not allow.
 	ErrIllegalTransition = errclass.NewError(errclass.ClassConflict, "billing.illegal_transition", "illegal order transition")
+	// ErrRetryNotAllowed is returned by PrepareRetry when the order is not in a
+	// state whose hold can be re-armed in place (settled, uncertain or
+	// refunded).
+	ErrRetryNotAllowed = errclass.NewError(errclass.ClassConflict, "billing.retry_not_allowed", "order retry is not allowed")
 	// ErrNotFound covers an unknown order or redeem code.
 	ErrNotFound = errclass.NewError(errclass.ClassNotFound, "billing.not_found", "not found")
 	// ErrRedeemCodeExpired covers a redeem code whose batch expiry is at or

@@ -252,9 +252,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	taskModule, err := task.New(taskapi.Deps{
 		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
-		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
-		Sinks: taskSinks,
-		Now:   now, NewID: newID,
+		Billing:       &taskBillingAdapter{billing: slice1.Billing},
+		RetryPreparer: taskRetryPreparerAdapter{billing: slice1.Billing, now: now},
+		Wake:          taskWake{kv: deps.Slice1.KV},
+		Sinks:         taskSinks,
+		Now:           now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
@@ -385,6 +387,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if pollTimeout < 0 {
 		pollTimeout = 0
 	}
+	channelLimiter := NewChannelLimiter()
 	out.Worker = &WorkerRuntime{
 		tasks: taskModule, provider: providerModule, protocol: protocolModule,
 		channels: channelModule, generation: generationModule, assets: slice1.Assets,
@@ -396,6 +399,14 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		consumerKind: "workbench",
 		policy:       slice1.Policy,
 		interceptor:  policyInterceptor,
+		Limiter:      channelLimiter,
+		ChannelLimit: func(ctx context.Context, channelID string) (int, error) {
+			ch, err := channelModule.Channel(ctx, channelID)
+			if err != nil {
+				return 0, err
+			}
+			return ch.ConcurrencyLimit, nil
+		},
 		Report: func(err error) {
 			log.Printf("assembly: worker: %v", err)
 		},

@@ -46,6 +46,15 @@ type Orders interface {
 	Settle(ctx context.Context, orderID string, usage Usage) error
 }
 
+// retryPreparer is the optional single-transaction billing seam used by
+// RequeueTask. When wired by assembly/, PrepareRetry prepares and locks the
+// billing order inside one transaction and runs then(txn) before commit so
+// billing preparation and task requeue commit or roll back together. When nil,
+// RequeueTask executes Store.RequeueTask in its own transaction.
+type retryPreparer interface {
+	PrepareRetry(ctx context.Context, orderID, taskID, idempotencyKey string, then func(tx.Tx) error) error
+}
+
 // wake is the post-commit notification seam. A wake failure never changes the
 // durable outcome; the worker still polls the durable task table. It is
 // reachable through Deps.Wake.
@@ -94,6 +103,10 @@ type Store interface {
 	// never exposes another owner's rows.
 	ListTaskLogs(ctx context.Context, taskID string, query TaskLogQuery) (TaskLogPage, error)
 	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
+	GetRetryRequest(ctx context.Context, taskID, idempotencyKey string) (RequeueResult, bool, error)
+	RequeueTx(ctx context.Context, txn tx.Tx, draft RequeueDraft) (RequeueResult, error)
+	RequeueTask(ctx context.Context, draft RequeueDraft) (RequeueResult, error)
+	ListAttempts(ctx context.Context, taskID string) ([]AttemptRecord, error)
 	TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error)
 	// Durable terminal-result delivery: a terminal write enqueues the task in
 	// the same transaction; dispatchers claim due rows with a lease, then mark
@@ -112,6 +125,7 @@ type Deps struct {
 	CancelAuthorizer cancelAuthorizer
 	Preparer         preparer
 	Billing          Orders
+	RetryPreparer    retryPreparer
 	Wake             wake
 	Sinks            sinkRouter
 	Now              func() time.Time

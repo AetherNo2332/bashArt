@@ -154,6 +154,22 @@ type Shop interface {
 	DisableCodeThen(ctx context.Context, codeID, actor, note string, at time.Time, then func(tx.Tx) error) (RedeemCode, error)
 }
 
+// CreditPolicyStore is the persistence slice for the credit policy document.
+// The adapter is assembled by assembly over the policysettings typed settings
+// key; this capability never imports that sibling's implementation (R2). It is
+// optional on Deps: a nil store serves the built-in default (0/0, Enabled=true,
+// DailyCheckinEnabled=false) on reads and fails writes with
+// ErrStoreUnavailable.
+type CreditPolicyStore interface {
+	// Load reads the current policy document and its revision. An absent row
+	// reports the built-in default at revision 0.
+	Load(ctx context.Context) (CreditPolicy, int64, error)
+	// Save persists one normalized, validated policy under CAS.
+	Save(ctx context.Context, actorID string, policy CreditPolicy, expectedRevision int64) (int64, error)
+	// Reset restores the built-in default policy under CAS.
+	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
+}
+
 // Deps is the complete dependency statement of the billing capability: the
 // ledger, order, patrol, backoff and redeem-code shop ports plus the injected
 // pure functions. There is no option bag and no post-construction injection.
@@ -165,6 +181,10 @@ type Deps struct {
 	Patrol  Patrol
 	Backoff Backoff
 	Shop    Shop
+	// CreditPolicy is the optional persistence port for the credit policy
+	// document. Leaving it nil keeps existing callers working and serves the
+	// built-in safe default (0/0, Enabled=true, DailyCheckinEnabled=false).
+	CreditPolicy CreditPolicyStore
 
 	// Now is injected so every timestamp is deterministic in tests.
 	Now func() time.Time
