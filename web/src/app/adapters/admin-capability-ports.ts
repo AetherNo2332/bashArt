@@ -87,6 +87,27 @@ import type {
   AdminLoginLogQuery,
   AdminReference,
   AdminPorts,
+  UserPorts,
+  UserGroupPorts,
+  UserInspectionPorts,
+  AffiliatePorts,
+  AuditPorts,
+  MailPorts,
+  ProviderPorts,
+  ProviderProbePorts,
+  ModelCatalogPorts,
+  PaymentOrderPorts,
+  PaymentChannelPorts,
+  BillingPorts,
+  SkillToolPorts,
+  EcommercePorts,
+  PolicySettingPorts,
+  AssetResourcePorts,
+  AssetJobPorts,
+  PlatformStoragePorts,
+  StorageQuotaPorts,
+  AnnouncementPorts,
+  AnalyticsPorts,
   AdminPlatformStorageConfig,
   AdminPlatformStorageDraft,
   AdminPlatformStorageProbe,
@@ -1534,18 +1555,8 @@ export function createAdminCapabilityPorts(
    * `getUserLedger` 返回 null。
    */
   billingRead?: BillingAdminReadPort,
-): AdminPorts {
-  return {
-    ...fallback,
-
-    // 写轴透传：只在注入真实 billing 写端口时覆盖 fallback，未注入不伪造成功。
-    ...(billingCreditWrite
-      ? {
-          grantCredits: (userId: string, amountMicrocredits: number, memo?: string) =>
-            billingCreditWrite.grantCredits(userId, amountMicrocredits, memo),
-        }
-      : {}),
-
+): AdminPorts {  // ── UserPorts 轴实现 ───────────────────────────────────────────
+  const axisUser: UserPorts = {
     async listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow> | null> {
       const page = await identityAdmin.listUsers(query)
       return {
@@ -1568,174 +1579,9 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async getAdminPromoter(userId: string): Promise<AdminPromoterView | null> {
-      if (!affiliatePromoter) return null
-      try {
-        const wire = await affiliatePromoter.adminPromoter(userId)
-        return {
-          code: wire.code,
-          rateBps: toFiniteNumber(wire.rate_bps),
-          enabled: wire.enabled,
-          mode: wire.mode,
-          referredCount: toFiniteNumber(wire.stats.referred_count),
-          paidInviteeCount: toFiniteNumber(wire.stats.paid_invitee_count),
-          commissionCount: toFiniteNumber(wire.stats.commission_count),
-          totalCommissionMicrocredits: toFiniteNumber(wire.stats.total_commission_microcredits),
-        }
-      } catch {
-        return null
-      }
-    },
-
-    async getAffiliateSettings(): Promise<AdminAffiliateSettingsView | null> {
-      if (!affiliatePromoter) return null
-      try {
-        const wire = await affiliatePromoter.settings()
-        return {
-          enabled: wire.enabled,
-          mode: wire.mode,
-          rateBps: toFiniteNumber(wire.rate_bps),
-        }
-      } catch {
-        return null
-      }
-    },
-
     async getUserDetail(userId: string): Promise<AdminUserDetailView | null> {
       const wire = await identityAdmin.getUserDetail(userId)
       return detailFromWire(wire)
-    },
-
-    /**
-     * 用户余额批量投影：wire `WalletAccount` → 视图；只返回后端真实给出的账户。
-     * 未注入 / 失败 / 403 返回 []，不补零、不伪造余额。
-     */
-    async getUserCreditAccounts(userIds: string[]): Promise<AdminUserCreditAccountView[]> {
-      if (!billingAccounts || userIds.length === 0) return []
-      try {
-        const accounts = await billingAccounts.adminAccounts(userIds)
-        return userIds.flatMap((userId) => {
-          const account = accounts[userId]
-          if (!account) return []
-          return [
-            {
-              userId,
-              availableMicrocredits: toFiniteNumber(account.AvailableMicrocredits),
-              reservedMicrocredits: toFiniteNumber(account.ReservedMicrocredits),
-            },
-          ]
-        })
-      } catch {
-        return []
-      }
-    },
-
-    /**
-     * 用户账本流水投影：复用 billing 管理端账本读轴的 `LedgerPage`，
-     * amount / after 字段经 `toFiniteNumber` 安全转换；未注入 / 失败 / 403 返回 null。
-     */
-    async getUserLedger(
-      userId: string,
-      query?: { entryType?: string; page?: number; pageSize?: number },
-    ): Promise<AdminUserLedgerPageView | null> {
-      if (!billingRead) return null
-      try {
-        const page = await billingRead.adminLedger({
-          user_id: userId,
-          entry_type: query?.entryType,
-          page: query?.page,
-          page_size: query?.pageSize,
-        })
-        return {
-          entries: (page.Entries ?? []).map((entry) => ({
-            id: entry.ID ?? '',
-            userId: entry.UserID ?? '',
-            entryType: entry.EntryType ?? '',
-            amountMicrocredits: toFiniteNumber(entry.AmountMicrocredits),
-            availableAfterMicrocredits: toFiniteNumber(entry.AvailableAfterMicrocredits),
-            reservedAfterMicrocredits: toFiniteNumber(entry.ReservedAfterMicrocredits),
-            memo: entry.Memo ?? '',
-            createdAt: entry.CreatedAt ?? '',
-          })),
-          total: toFiniteNumber(page.Total),
-          page: toFiniteNumber(page.Page),
-          pageSize: toFiniteNumber(page.PageSize),
-        }
-      } catch {
-        return null
-      }
-    },
-
-    /**
-     * 用户任务投影：复用 task 管理端读轴 `TaskListPageDTO`，缺失字段安全降级为空串 / 0；
-     * 未注入 / 失败 / 403 返回 null。
-     */
-    async getUserTasks(
-      userId: string,
-      query?: { status?: string; page?: number; pageSize?: number },
-    ): Promise<AdminUserTaskPageView | null> {
-      if (!taskAdmin) return null
-      try {
-        const page = await taskAdmin.adminUserTasks(userId, {
-          status: query?.status,
-          page: query?.page,
-          page_size: query?.pageSize,
-        })
-        return {
-          items: (page.items ?? []).map((item) => ({
-            id: item.id ?? '',
-            type: item.type ?? '',
-            capability: item.capability ?? '',
-            status: item.status ?? '',
-            stage: item.stage ?? '',
-            progress: toFiniteNumber(item.progress),
-            model: item.model ?? '',
-            error: item.error ?? '',
-            createdAt: item.created_at ?? '',
-            updatedAt: item.updated_at ?? '',
-          })),
-          total: toFiniteNumber(page.total),
-          page: toFiniteNumber(page.page),
-          pageSize: toFiniteNumber(page.page_size),
-        }
-      } catch {
-        return null
-      }
-    },
-
-    /**
-     * 用户审计事件投影：直接复用已注入 audit.list 的 targetType / targetId 过滤与
-     * limit / offset 分页；未注入 / 失败 / 403 返回 null。
-     */
-    async getUserAuditEvents(
-      userId: string,
-      query?: { page?: number; pageSize?: number },
-    ): Promise<AdminUserAuditPageView | null> {
-      const pageSize = query?.pageSize ?? DEFAULT_PAGE_SIZE
-      const page = Math.max(1, query?.page ?? 1)
-      try {
-        const result = await audit.list({
-          targetType: 'user',
-          targetId: userId,
-          limit: pageSize,
-          offset: (page - 1) * pageSize,
-        })
-        return {
-          entries: result.entries.map((entry) => ({
-            id: entry.id ?? '',
-            actorUserId: entry.actorUserId ?? '',
-            action: entry.action ?? '',
-            targetType: entry.targetType ?? '',
-            targetId: entry.targetId ?? '',
-            summary: entry.summary ?? '',
-            reason: entry.reason ?? '',
-            createdAt: entry.createdAt ?? '',
-          })),
-          total: toFiniteNumber(result.total),
-        }
-      } catch {
-        return null
-      }
     },
 
     async createUser(req: AdminUserDraft): Promise<AdminActionResult> {
@@ -1785,7 +1631,11 @@ export function createAdminCapabilityPorts(
       return { disabled: result.disabled, skipped: result.skipped }
     },
 
-    async listUserGroups(): Promise<AdminListPage<AdminRow> | null> {
+  }
+
+  // ── UserGroupPorts 轴实现 ───────────────────────────────────────────
+  const axisUserGroup: UserGroupPorts = {
+    async listUserGroups(): Promise<AdminListPage<AdminRow>> {
       const list = await groups.listGroups()
       return { rows: list.map(groupToRow), total: list.length, page: 1 }
     },
@@ -1859,7 +1709,180 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null> {
+  }
+
+  // ── UserInspectionPorts 轴实现 ───────────────────────────────────────────
+  const axisUserInspection: UserInspectionPorts = {
+    async getUserCreditAccounts(userIds: string[]): Promise<AdminUserCreditAccountView[]> {
+      if (!billingAccounts || userIds.length === 0) return []
+      try {
+        const accounts = await billingAccounts.adminAccounts(userIds)
+        return userIds.flatMap((userId) => {
+          const account = accounts[userId]
+          if (!account) return []
+          return [
+            {
+              userId,
+              availableMicrocredits: toFiniteNumber(account.AvailableMicrocredits),
+              reservedMicrocredits: toFiniteNumber(account.ReservedMicrocredits),
+            },
+          ]
+        })
+      } catch {
+        return []
+      }
+    },
+
+    async getUserLedger(
+      userId: string,
+      query?: { entryType?: string; page?: number; pageSize?: number },
+    ): Promise<AdminUserLedgerPageView | null> {
+      if (!billingRead) return null
+      try {
+        const page = await billingRead.adminLedger({
+          user_id: userId,
+          entry_type: query?.entryType,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return {
+          entries: (page.Entries ?? []).map((entry) => ({
+            id: entry.ID ?? '',
+            userId: entry.UserID ?? '',
+            entryType: entry.EntryType ?? '',
+            amountMicrocredits: toFiniteNumber(entry.AmountMicrocredits),
+            availableAfterMicrocredits: toFiniteNumber(entry.AvailableAfterMicrocredits),
+            reservedAfterMicrocredits: toFiniteNumber(entry.ReservedAfterMicrocredits),
+            memo: entry.Memo ?? '',
+            createdAt: entry.CreatedAt ?? '',
+          })),
+          total: toFiniteNumber(page.Total),
+          page: toFiniteNumber(page.Page),
+          pageSize: toFiniteNumber(page.PageSize),
+        }
+      } catch {
+        return null
+      }
+    },
+
+    async getUserTasks(
+      userId: string,
+      query?: { status?: string; page?: number; pageSize?: number },
+    ): Promise<AdminUserTaskPageView | null> {
+      if (!taskAdmin) return null
+      try {
+        const page = await taskAdmin.adminUserTasks(userId, {
+          status: query?.status,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return {
+          items: (page.items ?? []).map((item) => ({
+            id: item.id ?? '',
+            type: item.type ?? '',
+            capability: item.capability ?? '',
+            status: item.status ?? '',
+            stage: item.stage ?? '',
+            progress: toFiniteNumber(item.progress),
+            model: item.model ?? '',
+            error: item.error ?? '',
+            createdAt: item.created_at ?? '',
+            updatedAt: item.updated_at ?? '',
+          })),
+          total: toFiniteNumber(page.total),
+          page: toFiniteNumber(page.page),
+          pageSize: toFiniteNumber(page.page_size),
+        }
+      } catch {
+        return null
+      }
+    },
+
+    async getUserAuditEvents(
+      userId: string,
+      query?: { page?: number; pageSize?: number },
+    ): Promise<AdminUserAuditPageView | null> {
+      const pageSize = query?.pageSize ?? DEFAULT_PAGE_SIZE
+      const page = Math.max(1, query?.page ?? 1)
+      try {
+        const result = await audit.list({
+          targetType: 'user',
+          targetId: userId,
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+        })
+        return {
+          entries: result.entries.map((entry) => ({
+            id: entry.id ?? '',
+            actorUserId: entry.actorUserId ?? '',
+            action: entry.action ?? '',
+            targetType: entry.targetType ?? '',
+            targetId: entry.targetId ?? '',
+            summary: entry.summary ?? '',
+            reason: entry.reason ?? '',
+            createdAt: entry.createdAt ?? '',
+          })),
+          total: toFiniteNumber(result.total),
+        }
+      } catch {
+        return null
+      }
+    },
+
+  }
+
+  // ── AffiliatePorts 轴实现 ───────────────────────────────────────────
+  const axisAffiliate: AffiliatePorts = {
+    async getAdminPromoter(userId: string): Promise<AdminPromoterView | null> {
+      if (!affiliatePromoter) return null
+      try {
+        const wire = await affiliatePromoter.adminPromoter(userId)
+        return {
+          code: wire.code,
+          rateBps: toFiniteNumber(wire.rate_bps),
+          enabled: wire.enabled,
+          mode: wire.mode,
+          referredCount: toFiniteNumber(wire.stats.referred_count),
+          paidInviteeCount: toFiniteNumber(wire.stats.paid_invitee_count),
+          commissionCount: toFiniteNumber(wire.stats.commission_count),
+          totalCommissionMicrocredits: toFiniteNumber(wire.stats.total_commission_microcredits),
+        }
+      } catch {
+        return null
+      }
+    },
+
+    async getAffiliateSettings(): Promise<AdminAffiliateSettingsView | null> {
+      if (!affiliatePromoter) return null
+      try {
+        const wire = await affiliatePromoter.settings()
+        return {
+          enabled: wire.enabled,
+          mode: wire.mode,
+          rateBps: toFiniteNumber(wire.rate_bps),
+        }
+      } catch {
+        return null
+      }
+    },
+
+    async listAffiliateCommissions(): Promise<AdminListPage<AdminRow>> {
+      const result = await affiliate.commissions({ page: 1, page_size: 20 })
+      const commissions = result.commissions ?? []
+      const rows: AdminRow[] = commissions.map((record) => ({
+        user: `${record.referrer_user_id} → ${record.referred_user_id}`,
+        kind: record.reference_key,
+        amount: toFiniteNumber(record.amount_microcredits),
+        time: record.created_at,
+      }))
+      return { rows, total: result.total, page: result.page }
+    },
+
+  }
+
+  // ── AuditPorts 轴实现 ───────────────────────────────────────────
+  const axisAudit: AuditPorts = {
+    async listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow>> {
       const pageSize = query?.pageSize ?? DEFAULT_PAGE_SIZE
       const page = Math.max(1, query?.page ?? 1)
       const filter: AuditFilterBase = {
@@ -1889,6 +1912,81 @@ export function createAdminCapabilityPorts(
       return listMergedLoginLogs(audit, LOGIN_AUDIT_ACTIONS, filter, page, pageSize)
     },
 
+    listFeedbacks: fallback.listFeedbacks,
+  }
+
+  // ── MailPorts 轴实现 ───────────────────────────────────────────
+  const axisMail: MailPorts = {
+    async getEmailConfig(): Promise<AdminRow | null> {
+      const config = await mail.getConfig()
+      if (config === null) return null
+      return {
+        enabled: config.enabled,
+        host: config.host,
+        port: config.port,
+        username: config.username,
+        encryption: config.encryption,
+        fromEmail: config.fromEmail,
+        fromName: config.fromName,
+        hasPassword: config.hasPassword,
+        updatedBy: config.updatedBy,
+        revision: config.revision,
+        createdAt: config.createdAt,
+        updatedAt: config.updatedAt,
+      }
+    },
+
+    async saveEmailConfig(draft: AdminRow): Promise<AdminWriteResult> {
+      try {
+        const saved = await mail.saveConfig({
+          enabled: draft.enabled === true,
+          host: String(draft.host ?? ''),
+          port: toFiniteNumber(
+            typeof draft.port === 'number' || typeof draft.port === 'string' ? draft.port : null,
+          ),
+          username: String(draft.username ?? ''),
+          password: String(draft.password ?? ''),
+          encryption: String(draft.encryption ?? ''),
+          fromEmail: String(draft.fromEmail ?? ''),
+          fromName: String(draft.fromName ?? ''),
+        })
+        return { ok: true, key: 'email', revision: saved.revision }
+      } catch (err) {
+        return mailWriteFailure(err)
+      }
+    },
+
+    async sendTestEmail(recipient: string, signal?: AbortSignal): Promise<AdminWriteResult> {
+      try {
+        await mail.sendTestEmail(recipient, signal)
+        // 测试信是无实体版本的动作：成功不携带存储版本，显式回执 null。
+        return { ok: true, key: 'test', revision: null }
+      } catch (err) {
+        return mailWriteFailure(err)
+      }
+    },
+
+    async listEmailLogs(): Promise<AdminListPage<AdminRow>> {
+      const page = await mail.listLogs({ page: 1, pageSize: 20 })
+      const rows: AdminRow[] = page.logs.map((log) => ({
+        id: log.id,
+        recipient: log.toAddress,
+        kind: log.purpose,
+        status: log.status,
+        subject: log.subject,
+        time: log.createdAt,
+        error: log.error,
+        stage: log.stage,
+        durationMs: log.durationMs,
+        smtpHost: log.smtpHost,
+      }))
+      return { rows, total: page.total, page: page.page }
+    },
+
+  }
+
+  // ── ProviderPorts 轴实现 ───────────────────────────────────────────
+  const axisProvider: ProviderPorts = {
     async listChannels(): Promise<AdminListPage<AdminRow>> {
       const items = await channelAdmin.listChannels()
       return { rows: items.map(channelToRow), total: items.length, page: 1 }
@@ -1899,6 +1997,192 @@ export function createAdminCapabilityPorts(
       return { rows: items.map(channelModelToRow), total: items.length, page: 1 }
     },
 
+    async createChannel(input: ChannelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const channel = await channelAdmin.createChannel(channelInputToDto(input))
+        return { ok: true, key: channel.id, revision: channel.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async updateChannel(id: string, input: ChannelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const channel = await channelAdmin.updateChannel(id, channelInputToDto(input))
+        return { ok: true, key: channel.id, revision: channel.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteChannel(id: string): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.deleteChannel(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async createChannelModel(input: ChannelModelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const model = await channelAdmin.createChannelModel(channelModelInputToDto(input))
+        return { ok: true, key: model.channel_model_id, revision: model.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async updateChannelModel(id: string, input: ChannelModelWriteInput): Promise<AdminWriteResult> {
+      try {
+        const model = await channelAdmin.updateChannelModel(id, channelModelInputToDto(input))
+        return { ok: true, key: model.channel_model_id, revision: model.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteChannelModel(id: string): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.deleteChannelModel(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult> {
+      try {
+        const model = await channelAdmin.toggleChannelModel(id, enabled)
+        return { ok: true, key: model.channel_model_id, revision: model.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async reorderChannels(ids: string[]): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.reorderChannels(ids)
+        // 排序接口只回状态；写后回读列表取受影响行的真实 revision。
+        const list = await channelAdmin.listChannels()
+        const first = list.find((c) => ids.includes(c.id)) ?? list[0]
+        return { ok: true, key: first?.id ?? '', revision: first?.revision ?? null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async reorderChannelModels(channelId: string, ids: string[]): Promise<AdminWriteResult> {
+      try {
+        await channelAdmin.reorderChannelModels(channelId, ids)
+        const list = await channelAdmin.listChannelModels()
+        const first =
+          list.find((m) => ids.includes(m.channel_model_id)) ?? list[0]
+        return { ok: true, key: first?.channel_model_id ?? '', revision: first?.revision ?? null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async exportChannelsConfig(): Promise<Blob | null> {
+      try {
+        // 不传 ids：导出系统全部渠道配置（凭证无关信封）。
+        const file: ChannelTransferFileDTO = await channelAdmin.exportChannels()
+        const text = JSON.stringify(file, null, 2)
+        return new Blob([text], { type: 'application/json;charset=utf-8' })
+      } catch {
+        // 导出失败返回 null，不伪造配置文件。
+        return null
+      }
+    },
+
+    async importChannelsConfig(file: File): Promise<ChannelConfigImportResult> {
+      let parsed: ChannelTransferFileDTO
+      try {
+        const text = await file.text()
+        parsed = JSON.parse(text) as ChannelTransferFileDTO
+      } catch (err) {
+        // 文件内容不是合法 JSON：分类为 invalid，不抛裸异常。
+        const message = err instanceof Error ? err.message : ''
+        return { ok: false, kind: 'invalid', message }
+      }
+      try {
+        const result: ChannelTransferResultDTO = await channelAdmin.importChannels(parsed)
+        return {
+          ok: true,
+          created: result.createdChannels,
+          updated: result.updatedChannels,
+          savedModels: result.savedModels,
+          savedTiers: result.savedTiers,
+          errors: result.errors,
+        }
+      } catch (err) {
+        return configImportFailure(err)
+      }
+    },
+
+  }
+
+  // ── ProviderProbePorts 轴实现 ───────────────────────────────────────────
+  const axisProviderProbe: ProviderProbePorts = {
+    async listChannelHealth(): Promise<AdminChannelHealth[] | null> {
+      try {
+        const items = await channelAdmin.listChannelHealth()
+        return items.map(channelHealthFromDto)
+      } catch {
+        // 健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
+        return null
+      }
+    },
+
+    async listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealth[] | null> {
+      try {
+        const items = await channelAdmin.listChannelModelHealth(channelId)
+        return items.map(channelModelHealthFromDto)
+      } catch {
+        // 逐模型健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
+        return null
+      }
+    },
+
+    async fetchUpstreamModels(channelId: string): Promise<UpstreamCandidateRow[] | null> {
+      try {
+        const items = await channelAdmin.fetchUpstreamModels(channelId)
+        return items.map(candidateToRow)
+      } catch {
+        return null
+      }
+    },
+
+    async probeChannelModel(id: string): Promise<ProbeRow | null> {
+      try {
+        const result = await channelAdmin.probeChannelModel(id)
+        return { ok: result.ok, detail: result.detail }
+      } catch (err) {
+        const e = err as Partial<ChannelAdminError>
+        // 未接通（503/unavailable）如实返回 null；其余失败保留原因，不造假成功。
+        if (e.kind === 'unavailable') return null
+        return { ok: false, detail: typeof e.message === 'string' ? e.message : '' }
+      }
+    },
+
+    async importUpstreamModels(
+      channelId: string,
+      candidates: UpstreamCandidateRow[],
+    ): Promise<AdminWriteResult> {
+      try {
+        const models = await channelAdmin.importUpstreamModels(channelId, candidates.map(rowToCandidate))
+        const first = models[0]
+        return { ok: true, key: first?.channel_model_id ?? '', revision: first?.revision ?? null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+  }
+
+  // ── ModelCatalogPorts 轴实现 ───────────────────────────────────────────
+  const axisModelCatalog: ModelCatalogPorts = {
     async listProtocols(query?: ProtocolListQuery): Promise<ProtocolMetadataDTO[]> {
       // DTO 与域只读形状一致：薄转发，不翻译、不伪造能力声明；失败原样抛出由 hook 降级。
       return protocol.listProtocols(query)
@@ -2020,190 +2304,82 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async listChannelHealth(): Promise<AdminChannelHealth[] | null> {
-      try {
-        const items = await channelAdmin.listChannelHealth()
-        return items.map(channelHealthFromDto)
-      } catch {
-        // 健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
-        return null
-      }
-    },
+  }
 
-    async listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealth[] | null> {
-      try {
-        const items = await channelAdmin.listChannelModelHealth(channelId)
-        return items.map(channelModelHealthFromDto)
-      } catch {
-        // 逐模型健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
-        return null
-      }
-    },
+  // ── PaymentOrderPorts 轴实现 ───────────────────────────────────────────
+  const axisPaymentOrder: PaymentOrderPorts = {
+    listPayments: fallback.listPayments,
+    listPaymentReconciliations: fallback.listPaymentReconciliations,
+    listPaymentReconciliationItems: fallback.listPaymentReconciliationItems,
+    exportPaymentReconciliationCsv: fallback.exportPaymentReconciliationCsv,
+    exportPaymentOrdersCsv: fallback.exportPaymentOrdersCsv,
+    exportPaymentRunsCsv: fallback.exportPaymentRunsCsv,
+    exportPaymentItemsCsv: fallback.exportPaymentItemsCsv,
+    runPaymentReconciliation: fallback.runPaymentReconciliation,
+    queryPaymentOrder: fallback.queryPaymentOrder,
+    closePaymentOrder: fallback.closePaymentOrder,
+  }
 
+  // ── PaymentChannelPorts 轴实现 ───────────────────────────────────────────
+  const axisPaymentChannel: PaymentChannelPorts = {
+    listPaymentChannelCatalog: fallback.listPaymentChannelCatalog,
+    listPaymentChannelConfigs: fallback.listPaymentChannelConfigs,
+    getPaymentChannelConfig: fallback.getPaymentChannelConfig,
+    savePaymentChannelConfig: fallback.savePaymentChannelConfig,
+    enablePaymentChannel: fallback.enablePaymentChannel,
+    probePaymentChannel: fallback.probePaymentChannel,
+    getPaymentSettings: fallback.getPaymentSettings,
+    updatePaymentSettings: fallback.updatePaymentSettings,
+    listPaymentProducts: fallback.listPaymentProducts,
+    createPaymentProduct: fallback.createPaymentProduct,
+    updatePaymentProduct: fallback.updatePaymentProduct,
+    activatePaymentProduct: fallback.activatePaymentProduct,
+  }
+
+  // ── BillingPorts 轴实现 ───────────────────────────────────────────
+  const axisBilling: BillingPorts = {
+    listCreditOperations: fallback.listCreditOperations,
+    listRedemptionCodes: fallback.listRedemptionCodes,
+    listRedeemCodes: fallback.listRedeemCodes,
+    listBillingOrders: fallback.listBillingOrders,
+    disableRedemptionBatch: fallback.disableRedemptionBatch,
+    disableRedemptionCode: fallback.disableRedemptionCode,
+    createRedeemBatch: fallback.createRedeemBatch,
+    resolveBillingOrder: fallback.resolveBillingOrder,
+    resolveBillingOrdersBatch: fallback.resolveBillingOrdersBatch,
+    // 写轴透传：只在注入真实 billing 写端口时覆盖 fallback，未注入不伪造成功。
+    grantCredits: billingCreditWrite
+      ? (userId: string, amountMicrocredits: number, memo?: string) =>
+          billingCreditWrite.grantCredits(userId, amountMicrocredits, memo)
+      : fallback.grantCredits,
+  }
+
+  // ── SkillToolPorts 轴实现 ───────────────────────────────────────────
+  const axisSkillTool: SkillToolPorts = {
+    listPlugins: fallback.listPlugins,
     async listWorkbenchTools(): Promise<AdminListPage<AdminRow>> {
       // 管理员全量目录（含 disabled）；失败分类错误原样抛出，由取数 hook 落 unavailable 空态。
       const tools = await workbench.listAdminTools()
       return { rows: tools.map(workbenchToolToRow), total: tools.length, page: 1 }
     },
 
-    async toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult> {
-      try {
-        const model = await channelAdmin.toggleChannelModel(id, enabled)
-        return { ok: true, key: model.channel_model_id, revision: model.revision }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
+    listPoseLibrary: fallback.listPoseLibrary,
+    listSkills: fallback.listSkills,
+    listSkillCategories: fallback.listSkillCategories,
+    listPromptTemplates: fallback.listPromptTemplates,
+    listAgentLessons: fallback.listAgentLessons,
+  }
 
-    async reorderChannels(ids: string[]): Promise<AdminWriteResult> {
-      try {
-        await channelAdmin.reorderChannels(ids)
-        // 排序接口只回状态；写后回读列表取受影响行的真实 revision。
-        const list = await channelAdmin.listChannels()
-        const first = list.find((c) => ids.includes(c.id)) ?? list[0]
-        return { ok: true, key: first?.id ?? '', revision: first?.revision ?? null }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
+  // ── EcommercePorts 轴实现 ───────────────────────────────────────────
+  const axisEcommerce: EcommercePorts = {
+    getEcommerceAgentConfig: fallback.getEcommerceAgentConfig,
+    listEcommerceKnowledge: fallback.listEcommerceKnowledge,
+    listEcommerceSkills: fallback.listEcommerceSkills,
+    listEcommerceCategories: fallback.listEcommerceCategories,
+  }
 
-    async reorderChannelModels(channelId: string, ids: string[]): Promise<AdminWriteResult> {
-      try {
-        await channelAdmin.reorderChannelModels(channelId, ids)
-        const list = await channelAdmin.listChannelModels()
-        const first =
-          list.find((m) => ids.includes(m.channel_model_id)) ?? list[0]
-        return { ok: true, key: first?.channel_model_id ?? '', revision: first?.revision ?? null }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
-
-    async fetchUpstreamModels(channelId: string): Promise<UpstreamCandidateRow[] | null> {
-      try {
-        const items = await channelAdmin.fetchUpstreamModels(channelId)
-        return items.map(candidateToRow)
-      } catch {
-        return null
-      }
-    },
-
-    async importUpstreamModels(
-      channelId: string,
-      candidates: UpstreamCandidateRow[],
-    ): Promise<AdminWriteResult> {
-      try {
-        const models = await channelAdmin.importUpstreamModels(channelId, candidates.map(rowToCandidate))
-        const first = models[0]
-        return { ok: true, key: first?.channel_model_id ?? '', revision: first?.revision ?? null }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
-
-    async createChannel(input: ChannelWriteInput): Promise<AdminWriteResult> {
-      try {
-        const channel = await channelAdmin.createChannel(channelInputToDto(input))
-        return { ok: true, key: channel.id, revision: channel.revision }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
-
-    async updateChannel(id: string, input: ChannelWriteInput): Promise<AdminWriteResult> {
-      try {
-        const channel = await channelAdmin.updateChannel(id, channelInputToDto(input))
-        return { ok: true, key: channel.id, revision: channel.revision }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
-
-    async deleteChannel(id: string): Promise<AdminWriteResult> {
-      try {
-        await channelAdmin.deleteChannel(id)
-        return { ok: true, key: id, revision: null }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
-
-    async createChannelModel(input: ChannelModelWriteInput): Promise<AdminWriteResult> {
-      try {
-        const model = await channelAdmin.createChannelModel(channelModelInputToDto(input))
-        return { ok: true, key: model.channel_model_id, revision: model.revision }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
-
-    async updateChannelModel(id: string, input: ChannelModelWriteInput): Promise<AdminWriteResult> {
-      try {
-        const model = await channelAdmin.updateChannelModel(id, channelModelInputToDto(input))
-        return { ok: true, key: model.channel_model_id, revision: model.revision }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
-
-    async deleteChannelModel(id: string): Promise<AdminWriteResult> {
-      try {
-        await channelAdmin.deleteChannelModel(id)
-        return { ok: true, key: id, revision: null }
-      } catch (err) {
-        return writeResultFromError(err)
-      }
-    },
-
-    async exportChannelsConfig(): Promise<Blob | null> {
-      try {
-        // 不传 ids：导出系统全部渠道配置（凭证无关信封）。
-        const file: ChannelTransferFileDTO = await channelAdmin.exportChannels()
-        const text = JSON.stringify(file, null, 2)
-        return new Blob([text], { type: 'application/json;charset=utf-8' })
-      } catch {
-        // 导出失败返回 null，不伪造配置文件。
-        return null
-      }
-    },
-
-    async importChannelsConfig(file: File): Promise<ChannelConfigImportResult> {
-      let parsed: ChannelTransferFileDTO
-      try {
-        const text = await file.text()
-        parsed = JSON.parse(text) as ChannelTransferFileDTO
-      } catch (err) {
-        // 文件内容不是合法 JSON：分类为 invalid，不抛裸异常。
-        const message = err instanceof Error ? err.message : ''
-        return { ok: false, kind: 'invalid', message }
-      }
-      try {
-        const result: ChannelTransferResultDTO = await channelAdmin.importChannels(parsed)
-        return {
-          ok: true,
-          created: result.createdChannels,
-          updated: result.updatedChannels,
-          savedModels: result.savedModels,
-          savedTiers: result.savedTiers,
-          errors: result.errors,
-        }
-      } catch (err) {
-        return configImportFailure(err)
-      }
-    },
-
-    async probeChannelModel(id: string): Promise<ProbeRow | null> {
-      try {
-        const result = await channelAdmin.probeChannelModel(id)
-        return { ok: result.ok, detail: result.detail }
-      } catch (err) {
-        const e = err as Partial<ChannelAdminError>
-        // 未接通（503/unavailable）如实返回 null；其余失败保留原因，不造假成功。
-        if (e.kind === 'unavailable') return null
-        return { ok: false, detail: typeof e.message === 'string' ? e.message : '' }
-      }
-    },
-
+  // ── PolicySettingPorts 轴实现 ───────────────────────────────────────────
+  const axisPolicySetting: PolicySettingPorts = {
     async getPolicySetting(scope: string): Promise<AdminRow | null> {
       if (scope === 'access') return readAccess(policySettings)
       if (scope === REFERRAL_SETTINGS_SCOPE) return readReferralSettings(policySettings)
@@ -2240,6 +2416,73 @@ export function createAdminCapabilityPorts(
       }
     },
 
+  }
+
+  // ── AssetResourcePorts 轴实现 ───────────────────────────────────────────
+  const axisAssetResource: AssetResourcePorts = {
+    async listStorageResources(query?: AdminStorageResourceQuery) {
+      const page = await assetsAdmin.listResources(toFilter(query))
+      return { rows: page.items.map(resourceToRow), total: page.total, page: page.page }
+    },
+
+    async deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary> {
+      const result = await assetsAdmin.deleteResources(ids)
+      return {
+        deleted: result.Deleted,
+        failed: result.Failed,
+        referenced: result.Referenced,
+        references: (result.References ?? []).map((reference: AssetAdminReference) => ({
+          resourceId: reference.ResourceID,
+          kind: reference.Kind,
+          id: reference.ID,
+          title: reference.Title,
+        })),
+        referenceTotal: result.ReferenceTotal ?? 0,
+      }
+    },
+
+    async readStorageResourceFile(id: string): Promise<Blob | null> {
+      try {
+        return await assetsAdmin.readResourceFile(id)
+      } catch {
+        return null
+      }
+    },
+
+  }
+
+  // ── AssetJobPorts 轴实现 ───────────────────────────────────────────
+  const axisAssetJob: AssetJobPorts = {
+    async listOffloadJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
+      try {
+        const page = await assetsAdmin.listOffloadJobs({
+          status: query?.status,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return { rows: page.items.map(offloadJobToRow), total: page.total, page: page.page }
+      } catch {
+        return null
+      }
+    },
+
+    async listDeletionJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
+      try {
+        const page = await assetsAdmin.listDeletionJobs({
+          status: query?.status,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return { rows: page.items.map(deletionJobToRow), total: page.total, page: page.page }
+      } catch {
+        return null
+      }
+    },
+
+  }
+
+  // ── PlatformStoragePorts 轴实现 ───────────────────────────────────────────
+  const axisPlatformStorage: PlatformStoragePorts = {
     async getPlatformStorageConfig(): Promise<AdminPlatformStorageConfig | null> {
       if (!policySettings.getConfig) return null
       try {
@@ -2280,93 +2523,6 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async getEmailConfig(): Promise<AdminRow | null> {
-      const config = await mail.getConfig()
-      if (config === null) return null
-      return {
-        enabled: config.enabled,
-        host: config.host,
-        port: config.port,
-        username: config.username,
-        encryption: config.encryption,
-        fromEmail: config.fromEmail,
-        fromName: config.fromName,
-        hasPassword: config.hasPassword,
-        updatedBy: config.updatedBy,
-        revision: config.revision,
-        createdAt: config.createdAt,
-        updatedAt: config.updatedAt,
-      }
-    },
-
-    async saveEmailConfig(draft: AdminRow): Promise<AdminWriteResult> {
-      try {
-        const saved = await mail.saveConfig({
-          enabled: draft.enabled === true,
-          host: String(draft.host ?? ''),
-          port: toFiniteNumber(
-            typeof draft.port === 'number' || typeof draft.port === 'string' ? draft.port : null,
-          ),
-          username: String(draft.username ?? ''),
-          password: String(draft.password ?? ''),
-          encryption: String(draft.encryption ?? ''),
-          fromEmail: String(draft.fromEmail ?? ''),
-          fromName: String(draft.fromName ?? ''),
-        })
-        return { ok: true, key: 'email', revision: saved.revision }
-      } catch (err) {
-        return mailWriteFailure(err)
-      }
-    },
-
-    async sendTestEmail(recipient: string, signal?: AbortSignal): Promise<AdminWriteResult> {
-      try {
-        await mail.sendTestEmail(recipient, signal)
-        // 测试信是无实体版本的动作：成功不携带存储版本，显式回执 null。
-        return { ok: true, key: 'test', revision: null }
-      } catch (err) {
-        return mailWriteFailure(err)
-      }
-    },
-
-    async listEmailLogs(): Promise<AdminListPage<AdminRow> | null> {
-      const page = await mail.listLogs({ page: 1, pageSize: 20 })
-      const rows: AdminRow[] = page.logs.map((log) => ({
-        id: log.id,
-        recipient: log.toAddress,
-        kind: log.purpose,
-        status: log.status,
-        subject: log.subject,
-        time: log.createdAt,
-        error: log.error,
-        stage: log.stage,
-        durationMs: log.durationMs,
-        smtpHost: log.smtpHost,
-      }))
-      return { rows, total: page.total, page: page.page }
-    },
-
-    async listStorageResources(query?: AdminStorageResourceQuery) {
-      const page = await assetsAdmin.listResources(toFilter(query))
-      return { rows: page.items.map(resourceToRow), total: page.total, page: page.page }
-    },
-
-    async deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary> {
-      const result = await assetsAdmin.deleteResources(ids)
-      return {
-        deleted: result.Deleted,
-        failed: result.Failed,
-        referenced: result.Referenced,
-        references: (result.References ?? []).map((reference: AssetAdminReference) => ({
-          resourceId: reference.ResourceID,
-          kind: reference.Kind,
-          id: reference.ID,
-          title: reference.Title,
-        })),
-        referenceTotal: result.ReferenceTotal ?? 0,
-      }
-    },
-
     async testStorageConnection(): Promise<AdminProbeSummary | null> {
       try {
         const probe = await assetsAdmin.testPlatformStorage()
@@ -2384,40 +2540,10 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async readStorageResourceFile(id: string): Promise<Blob | null> {
-      try {
-        return await assetsAdmin.readResourceFile(id)
-      } catch {
-        return null
-      }
-    },
+  }
 
-    async listOffloadJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
-      try {
-        const page = await assetsAdmin.listOffloadJobs({
-          status: query?.status,
-          page: query?.page,
-          page_size: query?.pageSize,
-        })
-        return { rows: page.items.map(offloadJobToRow), total: page.total, page: page.page }
-      } catch {
-        return null
-      }
-    },
-
-    async listDeletionJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
-      try {
-        const page = await assetsAdmin.listDeletionJobs({
-          status: query?.status,
-          page: query?.page,
-          page_size: query?.pageSize,
-        })
-        return { rows: page.items.map(deletionJobToRow), total: page.total, page: page.page }
-      } catch {
-        return null
-      }
-    },
-
+  // ── StorageQuotaPorts 轴实现 ───────────────────────────────────────────
+  const axisStorageQuota: StorageQuotaPorts = {
     async getUserStorageOverview(userId: string): Promise<AdminStorageOverviewView | null> {
       if (storageQuota === undefined) return fallback.getUserStorageOverview(userId)
       try {
@@ -2461,24 +2587,16 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async listAffiliateCommissions(): Promise<AdminListPage<AdminRow> | null> {
-      const result = await affiliate.commissions({ page: 1, page_size: 20 })
-      const commissions = result.commissions ?? []
-      const rows: AdminRow[] = commissions.map((record) => ({
-        user: `${record.referrer_user_id} → ${record.referred_user_id}`,
-        kind: record.reference_key,
-        amount: toFiniteNumber(record.amount_microcredits),
-        time: record.created_at,
-      }))
-      return { rows, total: result.total, page: result.page }
-    },
+  }
 
-    async listAnnouncements(): Promise<AdminListPage<AdminRow> | null> {
+  // ── AnnouncementPorts 轴实现 ───────────────────────────────────────────
+  const axisAnnouncement: AnnouncementPorts = {
+    async listAnnouncements(): Promise<AdminListPage<AdminRow>> {
       const page = await announcements.listAnnouncements({ page: 1, page_size: 20 })
       return { rows: page.items.map(announcementToRow), total: page.total, page: page.page }
     },
 
-    async listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null> {
+    async listBannerAnnouncements(): Promise<AdminListPage<AdminRow>> {
       const page = await announcements.listBanners({ page: 1, page_size: 20 })
       return { rows: page.items.map(bannerToRow), total: page.total, page: page.page }
     },
@@ -2554,7 +2672,22 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async listAnalyticsLogs(query: AnalyticsLogQuery): Promise<AdminListPage<AdminRow> | null> {
+  }
+
+  // ── AnalyticsPorts 轴实现 ───────────────────────────────────────────
+  const axisAnalytics: AnalyticsPorts = {
+    async getAnalyticsOverview(): Promise<AnalyticsOverview | null> {
+      try {
+        // 分析聚合缺省最近 30 天：不带筛选键，由后端取默认区间。
+        const overview = await channelAdmin.logAnalytics()
+        return analyticsOverviewFromWire(overview)
+      } catch {
+        // 分类化失败 / 未接通归一为 null，看板走空态，不造假指标。
+        return null
+      }
+    },
+
+    async listAnalyticsLogs(query: AnalyticsLogQuery): Promise<AdminListPage<AdminRow>> {
       const page = await channelAdmin.listLogs(toCallLogQuery(query))
       return { rows: page.items.map(callLogToRow), total: page.total, page: page.page }
     },
@@ -2574,6 +2707,14 @@ export function createAdminCapabilityPorts(
       }
     },
 
+    async readCallLogMedia(id: string): Promise<Blob | null> {
+      try {
+        return await channelAdmin.logMedia(id)
+      } catch {
+        // 无媒体 / 404 / 分类化失败归一为 null，UI 不假装成功。
+        return null
+      }
+    },
     async exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | null> {
       try {
         // 导出按当前筛选导出全部命中行（后端上限 200 行 / 次），不把当前页当作筛选条件。
@@ -2587,24 +2728,29 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async getAnalyticsOverview(): Promise<AnalyticsOverview | null> {
-      try {
-        // 分析聚合缺省最近 30 天：不带筛选键，由后端取默认区间。
-        const overview = await channelAdmin.logAnalytics()
-        return analyticsOverviewFromWire(overview)
-      } catch {
-        // 分类化失败 / 未接通归一为 null，看板走空态，不造假指标。
-        return null
-      }
-    },
+  }
 
-    async readCallLogMedia(id: string): Promise<Blob | null> {
-      try {
-        return await channelAdmin.logMedia(id)
-      } catch {
-        // 无媒体 / 404 / 分类化失败归一为 null，UI 不假装成功。
-        return null
-      }
-    },
+  return {
+    ...axisUser,
+    ...axisUserGroup,
+    ...axisUserInspection,
+    ...axisAffiliate,
+    ...axisAudit,
+    ...axisMail,
+    ...axisProvider,
+    ...axisProviderProbe,
+    ...axisModelCatalog,
+    ...axisPaymentOrder,
+    ...axisPaymentChannel,
+    ...axisBilling,
+    ...axisSkillTool,
+    ...axisEcommerce,
+    ...axisPolicySetting,
+    ...axisAssetResource,
+    ...axisAssetJob,
+    ...axisPlatformStorage,
+    ...axisStorageQuota,
+    ...axisAnnouncement,
+    ...axisAnalytics,
   }
 }

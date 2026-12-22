@@ -1,6 +1,28 @@
 import { describe, expect, test } from 'bun:test'
 import type {
   AdminPorts,
+  AnalyticsLogQuery,
+  UserPorts,
+  UserGroupPorts,
+  UserInspectionPorts,
+  AffiliatePorts,
+  AuditPorts,
+  MailPorts,
+  ProviderPorts,
+  ProviderProbePorts,
+  ModelCatalogPorts,
+  PaymentOrderPorts,
+  PaymentChannelPorts,
+  BillingPorts,
+  SkillToolPorts,
+  EcommercePorts,
+  PolicySettingPorts,
+  AssetResourcePorts,
+  AssetJobPorts,
+  PlatformStoragePorts,
+  StorageQuotaPorts,
+  AnnouncementPorts,
+  AnalyticsPorts,
   AdminRow,
   AdminUserGroupDraft,
   LogicalModelDraft,
@@ -41,6 +63,7 @@ import type {
 } from '@/capabilities/policysettings'
 import type { MailAdminPort } from '@/capabilities/mail'
 import type { ProtocolCatalogPort, ProtocolMetadataDTO } from '@/capabilities/protocol'
+import { createUnavailableAdminPorts } from '@/features/admin'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 
 /** 未在本 describe 使用 workbench 管理员读轴时的占位依赖（真调用即抛错）。 */
@@ -2335,5 +2358,158 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
       kind: 'unavailable',
       message: 'fallback',
     })
+  })
+})
+
+describe('admin 适配器：按能力轴拆分后的端口面与失败语义', () => {
+  /** 编译期断言：适配器返回值同时满足每条能力轴的窄接口（拆轴后没有轴掉队）。 */
+  function assertAxisCoverage(ports: AdminPorts): number {
+    const axes: [
+      UserPorts,
+      UserGroupPorts,
+      UserInspectionPorts,
+      AffiliatePorts,
+      AuditPorts,
+      MailPorts,
+      ProviderPorts,
+      ProviderProbePorts,
+      ModelCatalogPorts,
+      PaymentOrderPorts,
+      PaymentChannelPorts,
+      BillingPorts,
+      SkillToolPorts,
+      EcommercePorts,
+      PolicySettingPorts,
+      AssetResourcePorts,
+      AssetJobPorts,
+      PlatformStoragePorts,
+      StorageQuotaPorts,
+      AnnouncementPorts,
+      AnalyticsPorts,
+    ] = [
+      ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
+      ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
+    ]
+    return axes.length
+  }
+
+  const BOOM = { kind: 'forbidden', status: 403, code: 'probe.forbidden', message: 'denied' }
+  const throwing = async () => {
+    throw BOOM
+  }
+
+  const LOG_QUERY: AnalyticsLogQuery = {
+    page: 1,
+    status: null,
+    model: null,
+    user: null,
+    channel: null,
+    capability: null,
+  }
+
+  /** 只注入待测轴所需的能力包，其余轴留空（真调用即失败，不伪造成功）。 */
+  function portsWith(
+    parts: {
+      policy?: unknown
+      audit?: unknown
+      groups?: unknown
+      assets?: unknown
+      mail?: unknown
+      channel?: unknown
+      announcements?: unknown
+      storageQuota?: unknown
+    } = {},
+  ) {
+    return createAdminCapabilityPorts(
+      (parts.policy ?? {}) as never,
+      {} as never,
+      (parts.audit ?? {}) as never,
+      (parts.groups ?? {}) as never,
+      (parts.assets ?? {}) as never,
+      {} as never,
+      (parts.mail ?? {}) as never,
+      (parts.channel ?? {}) as never,
+      (parts.announcements ?? {}) as never,
+      unusedWorkbench,
+      fakeProtocol,
+      createUnavailableAdminPorts(),
+      parts.storageQuota as never,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    )
+  }
+
+  test('端口面：适配器与未接通回退暴露同一组端口方法，拆轴不增删能力', () => {
+    const ports = portsWith()
+    const fallback = createUnavailableAdminPorts()
+    expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
+    expect(Object.keys(ports).length).toBe(126)
+    expect(assertAxisCoverage(ports)).toBe(21)
+  })
+
+  test('列表读轴失败直接抛错，不返回 null：邮件 / 公告 / 分组 / 登录日志 / 分析日志 / 渠道 / 资源目录', async () => {
+    const ports = portsWith({
+      mail: { listLogs: throwing },
+      announcements: { listAnnouncements: throwing, listBanners: throwing },
+      groups: { listGroups: throwing },
+      audit: { list: throwing },
+      channel: { listLogs: throwing, listChannels: throwing },
+      assets: { listResources: throwing },
+    })
+    await expect(ports.listEmailLogs()).rejects.toEqual(BOOM)
+    await expect(ports.listAnnouncements()).rejects.toEqual(BOOM)
+    await expect(ports.listBannerAnnouncements()).rejects.toEqual(BOOM)
+    await expect(ports.listUserGroups()).rejects.toEqual(BOOM)
+    await expect(ports.listLoginLogs({ action: 'login' })).rejects.toEqual(BOOM)
+    await expect(ports.listAnalyticsLogs(LOG_QUERY)).rejects.toEqual(BOOM)
+    await expect(ports.listChannels()).rejects.toEqual(BOOM)
+    await expect(ports.listStorageResources()).rejects.toEqual(BOOM)
+  })
+
+  test('列表读轴成功时给出真实分页，不返回 null 也不返回半成品', async () => {
+    const ports = portsWith({
+      mail: { listLogs: async () => ({ logs: [], total: 0, page: 1 }) },
+    })
+    await expect(ports.listEmailLogs()).resolves.toEqual({ rows: [], total: 0, page: 1 })
+  })
+
+  test('单实体 / 配置 / 统计读轴失败返回 null（未接通用 null 表达），不返回空页冒充事实', async () => {
+    const ports = portsWith({
+      policy: { getConfig: throwing },
+      groups: { listGroupChannels: throwing },
+      assets: {
+        listOffloadJobs: throwing,
+        listDeletionJobs: throwing,
+        storageStats: throwing,
+        readResourceFile: throwing,
+      },
+      storageQuota: { overview: throwing },
+    })
+    await expect(ports.listUserGroupChannels('g1')).resolves.toBeNull()
+    await expect(ports.listOffloadJobs()).resolves.toBeNull()
+    await expect(ports.listDeletionJobs()).resolves.toBeNull()
+    await expect(ports.storageStats()).resolves.toBeNull()
+    await expect(ports.readStorageResourceFile('r1')).resolves.toBeNull()
+    await expect(ports.getUserStorageOverview('u1')).resolves.toBeNull()
+    await expect(ports.getPlatformStorageConfig()).resolves.toBeNull()
+  })
+
+  test('写轴失败归一为分类化回执（不假成功、不吞分类）', async () => {
+    const ports = portsWith({ announcements: { createAnnouncement: throwing } })
+    await expect(
+      ports.createAnnouncement({ title: 't', content: 'c', imageResourceId: '', level: 'info', pinned: false }),
+    ).resolves.toEqual({ ok: false, kind: 'forbidden', message: 'denied' })
+  })
+
+  test('未接通轴由回退给出诚实空态：不伪造技能 / 电商 / 反馈数据', async () => {
+    const fallback = createUnavailableAdminPorts()
+    await expect(fallback.listPlugins()).resolves.toEqual({ rows: [], total: 0, page: 1 })
+    await expect(fallback.listSkills()).resolves.toEqual({ rows: [], total: 0, page: 1 })
+    await expect(fallback.listAgentLessons()).resolves.toEqual({ rows: [], total: 0, page: 1 })
+    await expect(fallback.listFeedbacks()).resolves.toEqual({ rows: [], total: 0, page: 1 })
+    await expect(fallback.getEcommerceAgentConfig()).resolves.toBeNull()
   })
 })
