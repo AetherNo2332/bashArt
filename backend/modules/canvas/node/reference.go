@@ -3,7 +3,9 @@
 // RefSpec 是这条约束的记录（槽位还是归属关联、接受什么槽位 Kind、
 // 允许什么来源类型与角色、上限、是否必须指向容器）；它的判别位 RefKind
 // 与其它字段词汇一样是联合里的平行成员，归属 vocabulary.go。
-// slotKinds / sourceTypes / roleValues 是三条取值词表；
+// 本文件同时持有三条取值词表：槽位 Kind（SlotKind* 常量）、来源类型、角色；
+// 其中**槽位 Kind 词表是全域唯一真源**——解析侧（slot）按符号引用它，
+// 不在别处再写一份枚举（两份互不派生的枚举就是第二份词表）。
 // roleRank 是角色的声明排序秩（refs 全序的第一键）。
 //
 // 约束自身的自洽校验（checkRef）也在本轴：它问的是"这条引用约束本身说不说得通"，
@@ -19,13 +21,31 @@ const KeyScopeID = "scopeId"
 // KeyReferences 是参考/关联槽位字段的扁平暴露 key；存储路径为 slots（见 RefSlot）。
 const KeyReferences = "references"
 
-// 槽位 Kind 词表（RefSlot.Accept 的合法取值；scope 槽位已禁止实现，不开放）。
-var slotKinds = map[string]struct{}{
-	"media.image": {},
-	"media.video": {},
-	"media.audio": {},
-	"character":   {},
-	"text":        {},
+// 槽位 Kind 词表：RefSlot.Accept 的合法取值，也是运行时槽位对象 kind 的合法取值
+// （scope 槽位已禁止实现，不开放）。
+//
+// 这是**全域唯一真源**：声明侧（RefSpec.Accept / offers）与解析侧（slot.ParseSlot）
+// 都按符号引用本表，任何一处另写一份枚举就是第二份词表。
+const (
+	// SlotKindMediaImage 是图片类槽位。
+	SlotKindMediaImage = "media.image"
+	// SlotKindMediaVideo 是视频类槽位。
+	SlotKindMediaVideo = "media.video"
+	// SlotKindMediaAudio 是音频类槽位。
+	SlotKindMediaAudio = "media.audio"
+	// SlotKindCharacter 是角色类槽位。
+	SlotKindCharacter = "character"
+	// SlotKindText 是文本类槽位（literal 源只允许用于该 Kind）。
+	SlotKindText = "text"
+)
+
+// isSlotKind 报告 kind 是否是已声明的槽位类别（导出面见 node.go 的 IsSlotKind）。
+func isSlotKind(kind string) bool {
+	switch kind {
+	case SlotKindMediaImage, SlotKindMediaVideo, SlotKindMediaAudio, SlotKindCharacter, SlotKindText:
+		return true
+	}
+	return false
 }
 
 // Source.Type 词表（RefSlot.Sources 的合法取值；本轮声明实际只给 node / literal）。
@@ -63,7 +83,7 @@ func roleRankOf(role string) int {
 type RefSpec struct {
 	// Kind 是参考字段类型：输入槽位或归属关联。
 	Kind RefKind
-	// Accept 仅 RefSlot：槽位可接受的 Kind（media.image / media.video / media.audio / character / text）。
+	// Accept 仅 RefSlot：槽位可接受的 Kind（取值见本轴的槽位 Kind 词表）。
 	Accept []string
 	// Sources 仅 RefSlot：允许的 Source.Type（node / asset / literal）；空 = 不限。
 	Sources []string
@@ -93,7 +113,7 @@ func checkRef(nodeType string, f Field) error {
 			return fmt.Errorf("node/%s/%s: ContainerTarget 只能配 RefScope", nodeType, f.Key)
 		}
 		for _, kind := range ref.Accept {
-			if _, ok := slotKinds[kind]; !ok {
+			if !isSlotKind(kind) {
 				return fmt.Errorf("node/%s/%s: Accept 含非法槽位 Kind %q（scope 槽位已禁止）", nodeType, f.Key, kind)
 			}
 		}

@@ -2,9 +2,18 @@ package slot
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+
+	"bashart/backend/modules/canvas/node"
 )
+
+// kindTextConsumerType 用来钉住 KindText 的导出面：它必须仍是**未类型化**的
+// 字符串常量（消费方按符号取值，类型与取值不随词表归位而改变）。
+type kindTextConsumerType string
+
+var _ kindTextConsumerType = KindText
 
 func TestParseSlot_Valid(t *testing.T) {
 	cases := map[string]struct {
@@ -92,6 +101,31 @@ func TestParseSlot_Invalid(t *testing.T) {
 				t.Fatalf("期望拒绝，实际通过：%s", raw)
 			}
 		})
+	}
+}
+
+// TestParseSlotKindFollowsNodeVocabulary 固定槽位 Kind 的判定入口只有一处：
+// 解析侧按声明轴的槽位 Kind 词表（node.SlotKind*）判定，本包不另持一份枚举。
+// 两侧对同一取值必须同判——这正是第二份词表会破坏的同一性。
+func TestParseSlotKindFollowsNodeVocabulary(t *testing.T) {
+	kinds := []string{
+		node.SlotKindMediaImage,
+		node.SlotKindMediaVideo,
+		node.SlotKindMediaAudio,
+		node.SlotKindCharacter,
+		node.SlotKindText,
+	}
+	for _, kind := range kinds {
+		raw := fmt.Sprintf(`{"kind":%q,"source":{"type":"empty"}}`, kind)
+		if _, err := ParseSlot(json.RawMessage(raw)); err != nil {
+			t.Errorf("已声明的槽位 Kind %q 被拒: %v", kind, err)
+		}
+	}
+	for _, kind := range []string{"blob", "scope"} {
+		raw := fmt.Sprintf(`{"kind":%q,"source":{"type":"empty"}}`, kind)
+		if _, err := ParseSlot(json.RawMessage(raw)); err == nil {
+			t.Errorf("词表外的槽位 Kind %q 必须被拒", kind)
+		}
 	}
 }
 

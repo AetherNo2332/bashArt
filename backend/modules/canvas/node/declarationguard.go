@@ -78,7 +78,7 @@ func checkAll(decls map[string][]Field) error {
 		if _, ok := decls[typ]; !ok {
 			return fmt.Errorf("node: offers 登记的类型 %q 未登记字段表", typ)
 		}
-		if _, ok := slotKinds[kind]; !ok {
+		if !isSlotKind(kind) {
 			return fmt.Errorf("node: offers/%s 含非法槽位 Kind %q", typ, kind)
 		}
 	}

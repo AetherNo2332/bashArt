@@ -47,7 +47,7 @@ func TestRefSpecShape(t *testing.T) {
 		t.Errorf("references Max = %d，不得为负", slot.Ref.Max)
 	}
 	for _, accept := range slot.Ref.Accept {
-		if _, ok := slotKinds[accept]; !ok {
+		if !isSlotKind(accept) {
 			t.Errorf("references Accept 含未登记槽位 Kind %q", accept)
 		}
 	}
@@ -71,6 +71,30 @@ func TestRefSpecShape(t *testing.T) {
 	}
 	if scope.Ref.Kind != RefScope || !scope.Ref.ContainerTarget {
 		t.Errorf("scopeId ref = %+v，期望 RefScope + ContainerTarget", scope.Ref)
+	}
+}
+
+// TestSlotKindVocabulary 固定槽位 Kind 词表：已声明的五类逐项合法，
+// 词表外的取值一律非法（含已禁止实现的 scope 槽位）。
+//
+// 词表是全域唯一真源（解析侧 slot 按同一份取值判定），所以这里按符号引用
+// 常量，不复写取值——复写就变成第二份词表。
+func TestSlotKindVocabulary(t *testing.T) {
+	for _, kind := range []string{
+		SlotKindMediaImage,
+		SlotKindMediaVideo,
+		SlotKindMediaAudio,
+		SlotKindCharacter,
+		SlotKindText,
+	} {
+		if !isSlotKind(kind) {
+			t.Errorf("已声明的槽位 Kind %q 被判非法", kind)
+		}
+	}
+	for _, kind := range []string{"", "blob", "scope", "media"} {
+		if isSlotKind(kind) {
+			t.Errorf("未登记的槽位 Kind %q 被判合法", kind)
+		}
 	}
 }
 

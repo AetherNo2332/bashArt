@@ -50,6 +50,10 @@ func OfferedKind(nodeType string) (string, bool) { return offeredSlotKind(nodeTy
 
 // ---- 参考/关联约束（实现见 reference.go） ----
 
+// IsSlotKind 报告 kind 是否是已声明的槽位类别。槽位 Kind 词表归 reference.go：
+// 解析侧（slot）按它判定槽位对象，本域不再有第二份枚举。
+func IsSlotKind(kind string) bool { return isSlotKind(kind) }
+
 // RoleRank 返回某角色在 refs 全序里的排序秩。空串与未登记角色都是 0。
 func RoleRank(role string) int { return roleRankOf(role) }
 

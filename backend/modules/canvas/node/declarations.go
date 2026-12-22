@@ -26,7 +26,7 @@ var declarations = map[string][]Field{
 	"draw": append(
 		[]Field{
 			contentOpaqueField("drawing", "content.drawing", KindString, ""),
-			referencesField([]string{"media.image"}, []string{"node", "literal"}, nil, 1),
+			referencesField([]string{SlotKindMediaImage}, []string{"node", "literal"}, nil, 1),
 		},
 		structuralNonContainer()...,
 	),
@@ -52,7 +52,7 @@ var declarations = map[string][]Field{
 			settingField("seed", "settings.seed", KindNumber, ""),
 			// sizeSource 是 B 类画布标记：参考图驱动尺寸的旁路开关，不进 capability Options。
 			enumSetting(KeySizeSource, "settings.sizeSource", []string{"default", "manual", "reference"}, "default"),
-			referencesField([]string{"character", "media.image", "text"}, []string{"node", "literal"}, nil, 0),
+			referencesField([]string{SlotKindCharacter, SlotKindMediaImage, SlotKindText}, []string{"node", "literal"}, nil, 0),
 		},
 		append(structuralNonContainer(), runtimeFields()...)...,
 	),
@@ -71,7 +71,7 @@ var declarations = map[string][]Field{
 			// sizeSource 是 B 类画布标记：参考图驱动尺寸的旁路开关，不进 capability Options。
 			enumSetting(KeySizeSource, "settings.sizeSource", []string{"default", "manual", "reference"}, "default"),
 			referencesField(
-				[]string{"character", "media.image", "media.video", "media.audio", "text"},
+				[]string{SlotKindCharacter, SlotKindMediaImage, SlotKindMediaVideo, SlotKindMediaAudio, SlotKindText},
 				[]string{"node", "literal"},
 				[]string{"", "first_frame", "last_frame", "start_frame", "style"},
 				0,
@@ -88,7 +88,7 @@ var declarations = map[string][]Field{
 			capabilitySetting(KeyVoice, ControlSelect),
 			settingField("seed", "settings.seed", KindNumber, ""),
 			settingField("duration", "settings.duration", KindNumber, ""),
-			referencesField([]string{"character", "text"}, []string{"node", "literal"}, nil, 1),
+			referencesField([]string{SlotKindCharacter, SlotKindText}, []string{"node", "literal"}, nil, 1),
 		},
 		append(structuralNonContainer(), runtimeFields()...)...,
 	),
@@ -113,11 +113,11 @@ func isContainerType(nodeType string) bool {
 // offers 是节点类型 → 它作为引用源能提供的槽位 Kind；未列出 = 不能被引用。
 // frame / submap 只做结构化整理，禁止作为输入/输出，不列；convert 本轮未声明字段，不列。
 var offers = map[string]string{
-	"text":  "text",
-	"draw":  "media.image",
-	"image": "media.image",
-	"video": "media.video",
-	"audio": "media.audio",
+	"text":  SlotKindText,
+	"draw":  SlotKindMediaImage,
+	"image": SlotKindMediaImage,
+	"video": SlotKindMediaVideo,
+	"audio": SlotKindMediaAudio,
 }
 
 // offeredSlotKind 返回某类型作为引用源能提供的槽位 Kind；第二个返回值表示是否登记。
@@ -134,11 +134,11 @@ func nodeCapabilityOf(nodeType string) (string, bool) {
 		return "", false
 	}
 	switch {
-	case offered == "media.image":
+	case offered == SlotKindMediaImage:
 		return "image", true
-	case offered == "media.video":
+	case offered == SlotKindMediaVideo:
 		return "video", true
-	case offered == "media.audio":
+	case offered == SlotKindMediaAudio:
 		return "audio", true
 	}
 	return "", false
