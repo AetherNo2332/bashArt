@@ -338,11 +338,11 @@ func TestAdminSurfaces_PaymentWriteRoutesUseTheSessionActorAndFailClosed(t *test
 	}
 
 	// A valid day reaches the fail-closed gateway: the run cannot be produced, so
-	// the surface reports the classified unavailable upstream error instead of a
-	// fabricated report.
+	// the surface reports 502 Bad Gateway for the unavailable provider instead of
+	// a fabricated report. A dead provider is a bad upstream, not a crashed service.
 	rec = serveSlice1(g.graph, cookieRequest(http.MethodPost,
 		"/payment/admin/reconciliations", `{"day":"2026-12-15"}`, &g.admin))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("dead gateway run: status = %d, want 503 (body=%s)", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("dead gateway run: status = %d, want 502 (body=%s)", rec.Code, rec.Body.String())
 	}
 }

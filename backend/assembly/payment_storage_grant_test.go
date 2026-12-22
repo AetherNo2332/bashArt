@@ -1,6 +1,7 @@
 package assembly_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -116,17 +117,20 @@ func TestPayment_StorageOrderGrantsOnceThroughQuotaLedger(t *testing.T) {
 		return fmt.Sprintf("payment-order-%04d", nextID), nil
 	}
 	paymentMod, err := payment.New(paymentapi.Deps{
-		Payments:     paymentStore,
-		Shop:         paymentStore,
-		Gateway:      affiliateTestGateway{},
-		Patrol:       paymentStore,
-		Creditor:     noopCreditor{},
-		Commissions:  noopCommissionSink{},
-		StorageGrant: storageGrantAdapter{module: quotaMod},
-		Audit:        noopBillingAuditSink{},
-		Now:          clock,
-		NewID:        newID,
-		Provider:     "testpay",
+		Payments:         paymentStore,
+		Shop:             paymentStore,
+		Gateway:          affiliateTestGateway{},
+		Patrol:           paymentStore,
+		Creditor:         noopCreditor{},
+		Commissions:      noopCommissionSink{},
+		StorageGrant:     storageGrantAdapter{module: quotaMod},
+		Audit:            noopBillingAuditSink{},
+		ChannelConfigs:   paymentStore,
+		ShopProductWrite: paymentStore,
+		CredentialKey:    bytes.Repeat([]byte("t"), 32),
+		Now:              clock,
+		NewID:            newID,
+		Provider:         "testpay",
 	})
 	if err != nil {
 		t.Fatalf("payment module: %v", err)

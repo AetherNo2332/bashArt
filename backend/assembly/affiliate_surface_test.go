@@ -13,6 +13,7 @@ package assembly_test
 //     callback replay after a failed hook, and never double-credits.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -297,16 +298,19 @@ func TestAffiliate_PaymentCommissionEndToEnd(t *testing.T) {
 	}
 	commission := &affiliateCommissionAdapter{module: affiliateMod}
 	paymentMod, err := payment.New(paymentapi.Deps{
-		Payments:    ps,
-		Shop:        ps,
-		Gateway:     affiliateTestGateway{},
-		Patrol:      ps,
-		Creditor:    affiliateCreditorAdapter{billing: billingMod},
-		Commissions: commission,
-		Audit:       noopBillingAuditSink{},
-		Now:         clock,
-		NewID:       newID,
-		Provider:    "testpay",
+		Payments:         ps,
+		Shop:             ps,
+		Gateway:          affiliateTestGateway{},
+		Patrol:           ps,
+		Creditor:         affiliateCreditorAdapter{billing: billingMod},
+		Commissions:      commission,
+		Audit:            noopBillingAuditSink{},
+		ChannelConfigs:   ps,
+		ShopProductWrite: ps,
+		CredentialKey:    bytes.Repeat([]byte("t"), 32),
+		Now:              clock,
+		NewID:            newID,
+		Provider:         "testpay",
 	})
 	if err != nil {
 		t.Fatalf("payment module: %v", err)
