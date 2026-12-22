@@ -1,6 +1,6 @@
--- Capability: assets. Owns stored objects, quota reservations, chunk sessions,
--- the deletion outbox and the asset catalog. All multi-instance state lives here
--- or in Redis; no upload session is kept in process memory.
+-- Capability: assets. Owns stored objects, chunk sessions, the deletion outbox
+-- and the asset catalog. All multi-instance state lives here or in Redis; no
+-- upload session is kept in process memory.
 
 CREATE TABLE IF NOT EXISTS resources (
   id                    TEXT PRIMARY KEY,
@@ -57,18 +57,6 @@ CREATE TABLE IF NOT EXISTS resource_offload_jobs (
 CREATE INDEX IF NOT EXISTS idx_resource_offload_jobs_claim
   ON resource_offload_jobs (status, next_attempt_at);
 
-CREATE TABLE IF NOT EXISTS upload_reservations (
-  id         TEXT PRIMARY KEY,
-  user_id    TEXT NOT NULL,
-  size       BIGINT NOT NULL,
-  day        TEXT NOT NULL,
-  expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_upload_reservations_user_day ON upload_reservations (user_id, day);
-CREATE INDEX IF NOT EXISTS idx_upload_reservations_expires_at ON upload_reservations (expires_at);
-
 CREATE TABLE IF NOT EXISTS chunk_upload_sessions (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL,
@@ -85,20 +73,6 @@ CREATE TABLE IF NOT EXISTS chunk_upload_sessions (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_chunk_upload_sessions_user_key
   ON chunk_upload_sessions (user_id, upload_key) WHERE upload_key <> '';
 CREATE INDEX IF NOT EXISTS idx_chunk_upload_sessions_expires_at ON chunk_upload_sessions (expires_at);
-
-CREATE TABLE IF NOT EXISTS user_storage_grants (
-  user_id       TEXT PRIMARY KEY,
-  granted_bytes BIGINT NOT NULL DEFAULT 0,
-  created_at    TEXT NOT NULL,
-  updated_at    TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS user_storage_states (
-  user_id         TEXT PRIMARY KEY,
-  used_bytes      BIGINT NOT NULL DEFAULT 0,
-  over_limit_since TEXT,
-  updated_at      TEXT NOT NULL
-);
 
 CREATE TABLE IF NOT EXISTS asset_folders (
   id            TEXT PRIMARY KEY,

@@ -19,15 +19,19 @@ mail_config mail
 resources assets
 resource_deletion_jobs assets
 resource_offload_jobs assets
-upload_reservations assets
 chunk_upload_sessions assets
-user_storage_grants assets
-user_storage_states assets
 asset_folders assets
 assets assets
 asset_versions assets
 asset_representations assets
 asset_references assets
+storage_locations assets
+user_oss_settings assets
+storage_migration_jobs assets
+
+user_storage_grants storagequota
+user_storage_states storagequota
+upload_reservations storagequota
 
 credit_accounts billing
 credit_ledger_entries billing
