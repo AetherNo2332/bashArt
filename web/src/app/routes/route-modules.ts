@@ -243,6 +243,8 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     workbenchRuntime,
     adminRuntime,
     storageQuotaRuntime,
+    capabilityRuntime,
+    taskCapability,
   ] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
@@ -258,7 +260,10 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     import('../adapters/workbench-runtime'),
     import('../adapters/admin-runtime'),
     import('../adapters/storage-quota-runtime'),
+    import('../adapters/capability-runtime'),
+    import('@/capabilities/task'),
   ])
+  const taskAdapter = taskCapability.createTaskAdapter(capabilityRuntime.createCapabilityRuntime())
   // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin / announcements → workbench / payment → billing → 未接通回退。
   const billingPorts = createBillingAdminPorts(
     billingRuntime.appBillingAdapter,
@@ -280,6 +285,10 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     paymentPorts,
     storageQuotaRuntime.appStorageQuotaAdapter,
     affiliateRuntime.appAffiliateAdapter,
+    billingRuntime.appBillingAdapter,
+    taskAdapter,
+    billingPorts,
+    billingRuntime.appBillingAdapter,
   )
   return (props) => createElement(module.AdminPage, { ports, ...props })
 })
