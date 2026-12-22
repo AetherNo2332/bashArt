@@ -1,4 +1,8 @@
-import type { AffiliateAdminPort } from '@/capabilities/affiliate'
+import type {
+  AffiliateAdminPort,
+  AffiliateAdminPromoterPort,
+  AffiliateSettingsPort,
+} from '@/capabilities/affiliate'
 import { toFiniteNumber } from '@/foundation/normalize'
 import type {
   AdminDeletionJob,
@@ -117,6 +121,27 @@ import type {
 
 /** 渠道配置导入回执域类型：由门面已导出的 AdminPorts 签名派生，避免越写域改 features/admin/index.ts。 */
 type ChannelConfigImportResult = Awaited<ReturnType<AdminPorts['importChannelsConfig']>>
+
+/**
+ * 管理端推广者 / 推广策略视图类型：与 features/admin 域端口结构兼容，
+ * 只在本装配层声明，不深 import features 内部模块。
+ */
+export interface AdminPromoterView {
+  code: string
+  rateBps: number
+  enabled: boolean
+  mode: string
+  referredCount: number
+  paidInviteeCount: number
+  commissionCount: number
+  totalCommissionMicrocredits: number
+}
+
+export interface AdminAffiliateSettingsView {
+  enabled: boolean
+  mode: string
+  rateBps: number
+}
 
 /** 逻辑模型写 / 详情相关域类型：同样从门面 AdminPorts 签名派生，不在装配层深 import 子模块。 */
 type LogicalModelDraft = Parameters<AdminPorts['createLogicalModel']>[0]
@@ -1421,6 +1446,11 @@ export function createAdminCapabilityPorts(
   protocol: ProtocolCatalogPort,
   fallback: AdminPorts,
   storageQuota?: StorageQuotaAdminReadPort & StorageQuotaAdminWritePort,
+  /**
+   * 推广人读轴注入（独立可选参数，与既有 `affiliate` 佣金轴并列，不改动其它端口实现）。
+   * 未注入 / 调用失败 / 403 时 getAdminPromoter / getAffiliateSettings 诚实返回 null。
+   */
+  affiliatePromoter?: AffiliateAdminPromoterPort & AffiliateSettingsPort,
 ): AdminPorts {
   return {
     ...fallback,
@@ -1444,6 +1474,39 @@ export function createAdminCapabilityPorts(
         ),
         total: page.total,
         page: page.page,
+      }
+    },
+
+    async getAdminPromoter(userId: string): Promise<AdminPromoterView | null> {
+      if (!affiliatePromoter) return null
+      try {
+        const wire = await affiliatePromoter.adminPromoter(userId)
+        return {
+          code: wire.code,
+          rateBps: toFiniteNumber(wire.rate_bps),
+          enabled: wire.enabled,
+          mode: wire.mode,
+          referredCount: toFiniteNumber(wire.stats.referred_count),
+          paidInviteeCount: toFiniteNumber(wire.stats.paid_invitee_count),
+          commissionCount: toFiniteNumber(wire.stats.commission_count),
+          totalCommissionMicrocredits: toFiniteNumber(wire.stats.total_commission_microcredits),
+        }
+      } catch {
+        return null
+      }
+    },
+
+    async getAffiliateSettings(): Promise<AdminAffiliateSettingsView | null> {
+      if (!affiliatePromoter) return null
+      try {
+        const wire = await affiliatePromoter.settings()
+        return {
+          enabled: wire.enabled,
+          mode: wire.mode,
+          rateBps: toFiniteNumber(wire.rate_bps),
+        }
+      } catch {
+        return null
       }
     },
 

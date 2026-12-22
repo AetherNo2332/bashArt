@@ -279,6 +279,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     adminRuntime.appAdminProtocolAdapter,
     paymentPorts,
     storageQuotaRuntime.appStorageQuotaAdapter,
+    affiliateRuntime.appAffiliateAdapter,
   )
   return (props) => createElement(module.AdminPage, { ports, ...props })
 })
