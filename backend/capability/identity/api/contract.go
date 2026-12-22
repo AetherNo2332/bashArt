@@ -488,12 +488,16 @@ type AdminUserSummary struct {
 }
 
 // AdminUserQuery filters the directory. An empty Search matches every account;
-// Page is 1-based and PageSize is bounded by the caller's validation.
+// Page is 1-based and PageSize is bounded by the caller's validation. A nil
+// Promoter leaves the promoter flag unfiltered; true selects only promoters and
+// false only non-promoters. The subject owns users.is_promoter, so this filter
+// stays inside identity and never reads a second domain's tables.
 type AdminUserQuery struct {
 	Search   string
 	Role     string
 	Status   string
 	Group    string
+	Promoter *bool
 	Page     int
 	PageSize int
 }

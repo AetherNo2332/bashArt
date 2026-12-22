@@ -19,7 +19,9 @@ const (
 )
 
 // List reads a filtered page of accounts for the administrator directory. The
-// search term matches username, email or phone; an empty term matches every row.
+// search term matches username, email, phone or display name; an empty term
+// matches every row. A non-nil Promoter restricts the page to promoters (true)
+// or non-promoters (false) using the subject's own users.is_promoter column.
 func (s *S) List(ctx context.Context, q api.AdminUserQuery) (api.AdminUserPage, error) {
 	page := q.Page
 	if page < 1 {
@@ -33,19 +35,25 @@ func (s *S) List(ctx context.Context, q api.AdminUserQuery) (api.AdminUserPage, 
 		pageSize = adminMaxPageSize
 	}
 
-	where, args := adminWhere(q)
+	where, args := adminWhere(q, sqldb.DialectOf(s.db))
 	countRows, err := s.query(ctx, "SELECT COUNT(*) FROM users"+where, args...)
 	if err != nil {
 		return api.AdminUserPage{}, err
 	}
-	defer countRows.Close()
 	total := int64(0)
 	if countRows.Next() {
 		if err := countRows.Scan(&total); err != nil {
+			countRows.Close()
 			return api.AdminUserPage{}, err
 		}
 	}
 	if err := countRows.Err(); err != nil {
+		countRows.Close()
+		return api.AdminUserPage{}, err
+	}
+	// Release the count cursor before the list query: holding it open would keep
+	// a pooled connection busy (and deadlock a single-connection SQLite store).
+	if err := countRows.Close(); err != nil {
 		return api.AdminUserPage{}, err
 	}
 
@@ -100,13 +108,16 @@ func (s *S) ApplyStatus(ctx context.Context, userID, status string, updatedAt ti
 
 // adminWhere builds the WHERE predicate and ordered args. An empty clause is an
 // empty string; adminOrderBy prepends a "1 = 1" placeholder when no filter applies.
-func adminWhere(q api.AdminUserQuery) (string, []any) {
+// Every LIKE arm uses the same escaped pattern so the four placeholders stay in
+// lockstep with the four args. The promoter flag goes through sqldb.BoolArg: PG
+// binds a native bool to the BOOLEAN column, SQLite binds 0/1 to its stored int.
+func adminWhere(q api.AdminUserQuery, dialect sqldb.Dialect) (string, []any) {
 	var clauses []string
 	var args []any
 	if search := strings.TrimSpace(q.Search); search != "" {
 		like := "%" + sqldb.EscapeLike(search) + "%"
-		clauses = append(clauses, "(username LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\')")
-		args = append(args, like, like, like)
+		clauses = append(clauses, "(username LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\' OR display_name LIKE ? ESCAPE '\\')")
+		args = append(args, like, like, like, like)
 	}
 	if role := strings.TrimSpace(q.Role); role != "" {
 		clauses = append(clauses, "role = ?")
@@ -119,6 +130,10 @@ func adminWhere(q api.AdminUserQuery) (string, []any) {
 	if group := strings.TrimSpace(q.Group); group != "" {
 		clauses = append(clauses, "user_group = ?")
 		args = append(args, group)
+	}
+	if q.Promoter != nil {
+		clauses = append(clauses, "is_promoter = ?")
+		args = append(args, sqldb.BoolArg(*q.Promoter, dialect))
 	}
 	if len(clauses) == 0 {
 		return "", nil

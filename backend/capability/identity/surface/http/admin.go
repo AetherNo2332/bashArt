@@ -146,6 +146,7 @@ func (h *Handler) adminList(actorID string) func(http.ResponseWriter, *http.Requ
 			Role:     r.URL.Query().Get("role"),
 			Status:   r.URL.Query().Get("status"),
 			Group:    r.URL.Query().Get("group"),
+			Promoter: queryPromoter(r),
 			Page:     queryInt(r, "page", 1),
 			PageSize: queryInt(r, "page_size", 20),
 		}
@@ -251,6 +252,22 @@ func (h *Handler) adminBulkDisable(actorID string) func(http.ResponseWriter, *ht
 			return err
 		}
 		writeJSON(w, http.StatusOK, bulkDisableResultToWire(result))
+		return nil
+	}
+}
+
+// queryPromoter reads the optional promoter filter. Only the literal "true" and
+// "false" select a filter; a missing or unrecognised value returns nil so an
+// unknown query value cannot silently change the existing list behaviour.
+func queryPromoter(r *http.Request) *bool {
+	switch strings.TrimSpace(r.URL.Query().Get("promoter")) {
+	case "true":
+		value := true
+		return &value
+	case "false":
+		value := false
+		return &value
+	default:
 		return nil
 	}
 }
