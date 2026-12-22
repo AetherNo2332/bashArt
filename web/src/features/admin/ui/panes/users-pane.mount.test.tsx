@@ -5,6 +5,7 @@ import type { AdminPorts } from '../../model/ports'
 import type {
   AdminPromoterView,
   AdminRow,
+  AdminUserCreditAccountView,
   AdminUserDetailView,
   AdminUserQuery,
   AffiliateSettingsView,
@@ -14,7 +15,8 @@ import type {
  * 用户目录面板挂载回归：
  * - 编辑态按行投影带出真实 isPromoter，提交保留推广员（A2）；
  * - role / status / group 筛选与分页传入真实 listUsers query（B1）；
- * - 批量停用抛错时展示分类化失败并保留选中 / 确认弹窗（A11）。
+ * - 批量停用抛错时展示分类化失败并保留选中 / 确认弹窗（A11）；
+ * - 积分账户列、列设置、启用、加载失败重试、两步调额与详情抽屉 Tab 导航。
  */
 
 const win = new Window({ url: 'http://localhost:5274/admin/users' })
@@ -68,6 +70,9 @@ let createUnavailableAdminPorts: typeof import('../../api/unavailable-ports')['c
 let UsersPane: typeof import('./users-pane')['UsersPane']
 let t: typeof import('@/i18n')['t']
 let configById: typeof import('../../model/route')['configById']
+let DEFAULT_USER_COLUMNS: typeof import('../user-detail/user-column-settings')['DEFAULT_USER_COLUMNS']
+let readUserColumnSettings: typeof import('../user-detail/user-column-settings')['readUserColumnSettings']
+let writeUserColumnSettings: typeof import('../user-detail/user-column-settings')['writeUserColumnSettings']
 
 beforeAll(async () => {
   const react = await import('react')
@@ -78,6 +83,9 @@ beforeAll(async () => {
   ;({ UsersPane } = await import('./users-pane'))
   ;({ configById } = await import('../../model/route'))
   ;({ t } = await import('@/i18n'))
+  ;({ DEFAULT_USER_COLUMNS, readUserColumnSettings, writeUserColumnSettings } = await import(
+    '../user-detail/user-column-settings'
+  ))
 })
 
 const ZH = {
@@ -87,6 +95,14 @@ const ZH = {
   next: '下一页',
   prev: '上一页',
   loadFailed: '用户列表加载失败',
+  retry: '重试',
+  columns: '列设置',
+  enable: '启用',
+  adjustCredit: '调额两步核对',
+  toReview: '下一步：核对',
+  back: '返回修改',
+  confirm: '确认调额',
+  done: '完成',
 }
 
 function userRow(index: number, overrides: Partial<AdminRow> = {}): AdminRow {
@@ -110,10 +126,16 @@ async function mount(options: {
   getUserDetail?: AdminPorts['getUserDetail']
   getAdminPromoter?: AdminPorts['getAdminPromoter']
   getAffiliateSettings?: AdminPorts['getAffiliateSettings']
+  getUserCreditAccounts?: AdminPorts['getUserCreditAccounts']
+  grantCredits?: AdminPorts['grantCredits']
 } = {}) {
+  writeUserColumnSettings(new Set(DEFAULT_USER_COLUMNS))
   const queries: Array<AdminUserQuery | undefined> = []
   const updateCalls: Array<{ userId: string; req: unknown }> = []
   const bulkCalls: string[][] = []
+  const creditAccountCalls: string[][] = []
+  const grantCalls: Array<{ userId: string; amountMicrocredits: number; memo?: string }> = []
+
   const ports: AdminPorts = {
     ...createUnavailableAdminPorts(),
     listUsers: async (query) => {
@@ -131,12 +153,19 @@ async function mount(options: {
       if (options.bulkDisableUsers !== undefined) return options.bulkDisableUsers(ids)
       return { disabled: [...ids], skipped: [] }
     },
-    getUserDetail:
-      options.getUserDetail ?? (async () => null),
-    getAdminPromoter:
-      options.getAdminPromoter ?? (async () => null),
-    getAffiliateSettings:
-      options.getAffiliateSettings ?? (async () => null),
+    getUserDetail: options.getUserDetail ?? (async () => null),
+    getAdminPromoter: options.getAdminPromoter ?? (async () => null),
+    getAffiliateSettings: options.getAffiliateSettings ?? (async () => null),
+    getUserCreditAccounts: async (userIds) => {
+      creditAccountCalls.push([...userIds])
+      if (options.getUserCreditAccounts !== undefined) return options.getUserCreditAccounts(userIds)
+      return []
+    },
+    grantCredits: async (userId, amountMicrocredits, memo) => {
+      grantCalls.push({ userId, amountMicrocredits, memo })
+      if (options.grantCredits !== undefined) return options.grantCredits(userId, amountMicrocredits, memo)
+      return { ok: true, key: userId, revision: null }
+    },
   }
 
   const host = win.document.createElement('div')
@@ -151,6 +180,7 @@ async function mount(options: {
   await _act(async () => {
     root.render(element)
   })
+  await _act(async () => undefined)
   await _act(async () => undefined)
 
   const click = async (target: unknown) => {
@@ -180,6 +210,8 @@ async function mount(options: {
     queries,
     updateCalls,
     bulkCalls,
+    creditAccountCalls,
+    grantCalls,
     click,
     setInputValue,
     buttonByText,
@@ -310,16 +342,26 @@ describe('UsersPane：筛选与分页传真实 query', () => {
     }
   })
 
-  test('加载失败清空列表并展示失败提示，分页摘要回到 0 条', async () => {
+  test('加载失败清空列表并展示失败提示与重试按钮，重试后重新读取', async () => {
+    let calls = 0
     const view = await mount({
       listUsers: async () => {
-        throw new Error('network down')
+        calls += 1
+        if (calls === 1) throw new Error('network down')
+        return { rows: [userRow(1)], total: 1, page: 1 }
       },
     })
     try {
       expect(win.document.body.textContent).toContain(ZH.loadFailed)
       expect(view.rows()).toHaveLength(0)
       expect(win.document.body.textContent).toContain('第 1 / 1 页，共 0 条')
+      const retry = view.buttonByText(ZH.retry)
+      expect(retry).toBeDefined()
+      await view.click(retry)
+      await _act(async () => undefined)
+      await _act(async () => undefined)
+      expect(view.queries).toHaveLength(2)
+      expect(view.rows()).toHaveLength(1)
     } finally {
       await view.cleanup()
     }
@@ -439,8 +481,155 @@ describe('UsersPane：角色 user 选项与推广人三态筛选', () => {
   })
 })
 
-describe('UsersPane：详情抽屉推广人区', () => {
-  test('详情抽屉展示推广人区与端口返回的推广数据，保留其余子项待接通提示', async () => {
+describe('UsersPane：积分列与列设置', () => {
+  test('当前页加载后调一次 getUserCreditAccounts，按 userId 展示可用/冻结积分，缺失为 —', async () => {
+    const account: AdminUserCreditAccountView = {
+      userId: 'u1',
+      availableMicrocredits: 12345,
+      reservedMicrocredits: 678,
+    }
+    const view = await mount({
+      listUsers: async () => ({
+        rows: [userRow(1), userRow(2), userRow(3, { status: 'disabled' })],
+        total: 3,
+        page: 1,
+      }),
+      getUserCreditAccounts: async () => [account],
+    })
+    try {
+      expect(view.creditAccountCalls).toEqual([['u1', 'u2', 'u3']])
+      const headers = Array.from(win.document.querySelectorAll('table thead th')).map((th) => th.textContent?.trim())
+      expect(headers).toContain(t('admin.column.availableCredits'))
+      expect(headers).toContain(t('admin.column.reservedCredits'))
+      expect(headers).toContain(t('admin.column.promoter'))
+
+      const firstCells = Array.from(view.rows()[0]!.querySelectorAll('td')).map((td) => td.textContent?.trim())
+      expect(firstCells).toContain('12345')
+      expect(firstCells).toContain('678')
+      const secondCells = Array.from(view.rows()[1]!.querySelectorAll('td')).map((td) => td.textContent?.trim())
+      expect(secondCells.filter((cell) => cell === '—').length).toBeGreaterThanOrEqual(3)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('列设置弹层切换列可见性并持久化，恢复默认重新展示', async () => {
+    const view = await mount()
+    try {
+      expect(win.document.body.textContent).toContain(t('admin.column.availableCredits'))
+      await view.click(view.buttonByText(ZH.columns))
+      const columnsCheckbox = win.document.querySelector(
+        `input[aria-label="${t('admin.column.availableCredits')}"]`,
+      ) as unknown as HTMLInputElement
+      expect(columnsCheckbox).not.toBeNull()
+      expect(columnsCheckbox.checked).toBe(true)
+      const headers = () =>
+        Array.from(win.document.querySelectorAll('table thead th')).map((th) => th.textContent?.trim())
+      expect(headers()).toContain(t('admin.column.availableCredits'))
+      await view.click(columnsCheckbox)
+      await _act(async () => undefined)
+      expect(headers()).not.toContain(t('admin.column.availableCredits'))
+      expect([...readUserColumnSettings()]).not.toContain('availableMicrocredits')
+
+      const reset = view.buttonByText(t('admin.users.columns.reset'))
+      await view.click(reset)
+      await _act(async () => undefined)
+      expect(headers()).toContain(t('admin.column.availableCredits'))
+    } finally {
+      await view.cleanup()
+    }
+  })
+})
+
+describe('UsersPane：启用停用行与两步调额', () => {
+  test('已停用行禁用 checkbox 且提供启用动作，提交 status=active 并刷新', async () => {
+    const view = await mount({
+      listUsers: async () => ({ rows: [userRow(1, { status: 'disabled' })], total: 1, page: 1 }),
+    })
+    try {
+      const checkbox = win.document.querySelector('input[aria-label="选择 User 1"]') as unknown as HTMLInputElement
+      expect(checkbox.disabled).toBe(true)
+      const enable = view.buttonByText(ZH.enable, view.rows()[0]!)
+      expect(enable).toBeDefined()
+      await view.click(enable)
+      await _act(async () => undefined)
+      await _act(async () => undefined)
+      expect(view.updateCalls).toHaveLength(1)
+      expect(view.updateCalls[0]).toEqual({
+        userId: 'u1',
+        req: expect.objectContaining({ status: 'active', displayName: 'User 1', role: 'member' }),
+      })
+      expect(win.document.body.textContent).toContain(t('admin.users.enableSuccess'))
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('调额禁止 0 / 非整数；两步核对展示目标与备注，可返回修改，确认提交 grantCredits', async () => {
+    const view = await mount({
+      listUsers: async () => ({ rows: [userRow(1, { name: 'Alice' })], total: 1, page: 1 }),
+      grantCredits: async () => ({ ok: true, key: 'u1', revision: null }),
+    })
+    try {
+      await view.click(view.buttonByText(t('admin.action.adjustCredit'), view.rows()[0]!))
+      const dialog = view.dialog()!
+      expect(dialog.textContent).toContain(t('admin.users.creditAdjust.step1'))
+
+      const amountInput = dialog.querySelector('#credit-adjust-amount') as unknown as HTMLInputElement
+      const memoInput = dialog.querySelector('#credit-adjust-memo') as unknown as HTMLInputElement
+      await view.setInputValue(amountInput, '0')
+      await view.click(view.buttonByText(ZH.toReview, dialog)!)
+      expect(dialog.textContent).toContain(t('admin.users.creditAdjust.error.invalidAmount'))
+      expect(view.grantCalls).toHaveLength(0)
+
+      await view.setInputValue(amountInput, '12.5')
+      await view.click(view.buttonByText(ZH.toReview, dialog)!)
+      expect(dialog.textContent).toContain(t('admin.users.creditAdjust.error.invalidAmount'))
+
+      await view.setInputValue(amountInput, '10000')
+      await view.setInputValue(memoInput, '补偿')
+      await view.click(view.buttonByText(ZH.toReview, dialog)!)
+      const review = view.dialog()!
+      expect(review.textContent).toContain(t('admin.users.creditAdjust.step2'))
+      expect(review.textContent).toContain('Alice')
+      expect(review.textContent).toContain('10000')
+      expect(review.textContent).toContain('补偿')
+
+      await view.click(view.buttonByText(ZH.back, review)!)
+      const backToInput = view.dialog()!
+      expect(backToInput.textContent).toContain(t('admin.users.creditAdjust.step1'))
+      await view.click(view.buttonByText(ZH.toReview, backToInput)!)
+      await view.click(view.buttonByText(ZH.confirm, view.dialog()!)!)
+      await _act(async () => undefined)
+
+      expect(view.grantCalls).toEqual([{ userId: 'u1', amountMicrocredits: 10000, memo: '补偿' }])
+      expect(view.dialog()?.textContent).toContain(t('admin.users.creditAdjust.success'))
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('调额失败展示分类化后端 message', async () => {
+    const view = await mount({
+      grantCredits: async () => ({ ok: false, kind: 'forbidden', message: 'admin credit grant denied' }),
+    })
+    try {
+      await view.click(view.buttonByText(t('admin.action.adjustCredit'), view.rows()[0]!))
+      const dialog = view.dialog()!
+      await view.setInputValue(dialog.querySelector('#credit-adjust-amount') as unknown as HTMLInputElement, '-500')
+      await view.click(view.buttonByText(ZH.toReview, dialog)!)
+      await view.click(view.buttonByText(ZH.confirm, view.dialog()!)!)
+      await _act(async () => undefined)
+      expect(view.grantCalls).toEqual([{ userId: 'u1', amountMicrocredits: -500, memo: undefined }])
+      expect(view.dialog()?.textContent).toContain('调额失败（forbidden）：admin credit grant denied')
+    } finally {
+      await view.cleanup()
+    }
+  })
+})
+
+describe('UsersPane：详情抽屉推广人区与 Tab 导航', () => {
+  test('详情抽屉按 Tab 展示推广人数据与积分流水不可用空态', async () => {
     const detail: AdminUserDetailView = {
       userId: 'u1',
       username: 'alice',
@@ -475,13 +664,25 @@ describe('UsersPane：详情抽屉推广人区', () => {
     try {
       await view.click(view.buttonByText('详情', view.rows()[0]!))
       await _act(async () => undefined)
-      const text = win.document.body.textContent ?? ''
-      expect(text).toContain(t('admin.promoter.section.title'))
-      expect(text).toContain('ALICE-PROMO')
-      expect(text).toContain('15%')
-      expect(text).toContain(t('admin.promoter.hint.assigned'))
-      expect(text).toContain(t('admin.users.detail.subpanelsPending'))
-      expect(text).toContain(t('admin.users.detail.noIdentities'))
+      const dialog = view.dialog()!
+      expect(dialog.textContent).toContain(t('admin.users.detail.tab.overview'))
+      expect(dialog.textContent).toContain(t('admin.users.detail.noIdentities'))
+      expect(dialog.textContent).toContain(t('admin.users.detail.tab.promoter'))
+
+      await view.click(view.buttonByText(t('admin.users.detail.tab.promoter'), dialog)!)
+      await _act(async () => undefined)
+      expect(dialog.textContent).toContain('ALICE-PROMO')
+      expect(dialog.textContent).toContain('15%')
+      expect(dialog.textContent).toContain(t('admin.promoter.hint.assigned'))
+
+      await view.click(view.buttonByText(t('admin.users.detail.tab.creditLedger'), dialog)!)
+      await _act(async () => undefined)
+      await _act(async () => undefined)
+      expect(dialog.textContent).toContain(t('admin.users.credit.unavailable'))
+
+      await view.click(view.buttonByText(t('admin.users.detail.tab.adminActions'), dialog)!)
+      await _act(async () => undefined)
+      expect(dialog.textContent).toContain(t('admin.action.adjustCredit'))
     } finally {
       await view.cleanup()
     }

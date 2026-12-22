@@ -922,3 +922,57 @@ export type {
   ProtocolListQuery,
   ProtocolMetadataDTO,
 } from '@/capabilities/protocol'
+
+export interface AdminUserCreditAccountView {
+  userId: string
+  availableMicrocredits: number
+  reservedMicrocredits: number
+}
+export interface AdminUserLedgerEntryView {
+  id: string
+  userId: string
+  entryType: string
+  amountMicrocredits: number
+  availableAfterMicrocredits: number
+  reservedAfterMicrocredits: number
+  memo: string
+  createdAt: string
+}
+export interface AdminUserLedgerPageView {
+  entries: AdminUserLedgerEntryView[]
+  total: number
+  page: number
+  pageSize: number
+}
+export interface AdminUserTaskItemView {
+  id: string
+  type: string
+  capability: string
+  status: string
+  stage: string
+  progress: number
+  model: string
+  error: string
+  createdAt: string
+  updatedAt: string
+}
+export interface AdminUserTaskPageView {
+  items: AdminUserTaskItemView[]
+  total: number
+  page: number
+  pageSize: number
+}
+export interface AdminUserAuditEntryView {
+  id: string
+  actorUserId: string
+  action: string
+  targetType: string
+  targetId: string
+  summary: string
+  reason: string
+  createdAt: string
+}
+export interface AdminUserAuditPageView {
+  entries: AdminUserAuditEntryView[]
+  total: number
+}

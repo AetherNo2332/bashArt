@@ -1,4 +1,8 @@
 import type {
+  AdminUserAuditPageView,
+  AdminUserCreditAccountView,
+  AdminUserLedgerPageView,
+  AdminUserTaskPageView,
   AdminBulkDisableResult,
   AdminChannelHealth,
   AdminChannelModelHealth,
@@ -272,6 +276,10 @@ export interface AdminPorts {
   resolveBillingOrdersBatch(items: BillingResolveDraft[]): Promise<BillingBulkResolveResult>
   /** 按用户手工调额（赠送 / 扣减；memo 备注）。 */
   grantCredits(userId: string, amountMicrocredits: number, memo?: string): Promise<AdminWriteResult>
+  getUserCreditAccounts(userIds: string[]): Promise<AdminUserCreditAccountView[]>
+  getUserLedger(userId: string, query?: { entryType?: string; page?: number; pageSize?: number }): Promise<AdminUserLedgerPageView | null>
+  getUserTasks(userId: string, query?: { status?: string; page?: number; pageSize?: number }): Promise<AdminUserTaskPageView | null>
+  getUserAuditEvents(userId: string, query?: { page?: number; pageSize?: number }): Promise<AdminUserAuditPageView | null>
 
   // ── D 技能 / 扩展（B-05/B-06）───────────────────────────────────────────
   listPlugins(): Promise<AdminListPage<AdminRow> | null>

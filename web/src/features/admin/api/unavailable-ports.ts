@@ -187,6 +187,11 @@ listAffiliateCommissions: emptyPage,
     resolveBillingOrder: async () => UNAVAILABLE_WRITE,
     resolveBillingOrdersBatch: async () => EMPTY_BULK_RESOLVE,
     grantCredits: async () => UNAVAILABLE_WRITE,
+    // 用户详情分域读轴未接通回退：空账户集合 / null 分页，不造假积分、任务或审计数据。
+    getUserCreditAccounts: async () => [],
+    getUserLedger: async () => null,
+    getUserTasks: async () => null,
+    getUserAuditEvents: async () => null,
 
     listPlugins: emptyPage,
     listWorkbenchTools: emptyPage,

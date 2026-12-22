@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+import { Popover } from '@/shared/ui/popover'
 import { Segmented } from '@/shared/ui/segmented'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
 import type { AdminPorts, AdminActionResult } from '../../model/ports'
-import type { AdminConfig, AdminRow } from '../../model/types'
+import type { AdminConfig, AdminRow, AdminUserCreditAccountView } from '../../model/types'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import { StatusBadge } from '../controls/status-badge'
+import { CreditAdjustDialog } from '../user-detail/credit-adjust-dialog'
+import {
+  DEFAULT_USER_COLUMNS,
+  USER_COLUMN_KEYS,
+  readUserColumnSettings,
+  writeUserColumnSettings,
+  type UserColumnKey,
+} from '../user-detail/user-column-settings'
 import { UserDetailDrawer } from './user-detail-drawer'
 import { UsersFormDialog, type UserFormDraft } from './users-form-dialog'
 
@@ -24,9 +34,21 @@ interface NoticeState {
 
 const USERS_PAGE_SIZE = 20
 
+const USER_COLUMN_LABELS: Record<UserColumnKey, MessageKey> = {
+  name: 'admin.column.name',
+  role: 'admin.column.role',
+  promoter: 'admin.column.promoter',
+  status: 'admin.column.status',
+  group: 'admin.column.group',
+  email: 'admin.column.email',
+  time: 'admin.column.time',
+  availableMicrocredits: 'admin.column.availableCredits',
+  reservedMicrocredits: 'admin.column.reservedCredits',
+}
+
 /**
  * 用户目录管理面：列表筛选（search / role / status / group + 分页）/ 行选择 / 新建 / 编辑 /
- * 停用 / 批量停用 / 详情抽屉。写链路经 `AdminPorts` 注入 identity 管理目录能力包；
+ * 停用 / 启用 / 批量停用 / 调额 / 列设置 / 详情抽屉。写链路经 `AdminPorts` 注入；
  * 失败按分类 kind + 后端 message 提示，未接通端口由 fallback 返回不可用结果，面板不造本地
  * 假成功提交链路。批量停用抛错时保留选中与确认态，直接展示分类化失败原因。
  */
@@ -40,6 +62,7 @@ export function UsersPane(props: {
 
   const [rows, setRows] = useState<AdminRow[]>(data.rows)
   const [loading, setLoading] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [notice, setNotice] = useState<NoticeState | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
@@ -49,9 +72,12 @@ export function UsersPane(props: {
   const [groupFilter, setGroupFilter] = useState('')
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(data.total ?? data.rows.length)
+  const [creditAccounts, setCreditAccounts] = useState<Map<string, AdminUserCreditAccountView>>(new Map())
+  const [visibleColumns, setVisibleColumns] = useState<Set<UserColumnKey>>(() => readUserColumnSettings())
   const [editor, setEditor] = useState<EditorState>(null)
   const [confirm, setConfirm] = useState<ConfirmState>(null)
   const [detailUserId, setDetailUserId] = useState<string | null>(null)
+  const [adjustUserId, setAdjustUserId] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -60,6 +86,7 @@ export function UsersPane(props: {
   useEffect(() => {
     let cancelled = false
     setLoading(true)
+    setLoadFailed(false)
     ports
       .listUsers({
         search: search.trim() || undefined,
@@ -80,12 +107,26 @@ export function UsersPane(props: {
         // 当前页可能因筛选 / 停用后总数缩小而越界：回退到最后一页（触发一次重读）。
         const lastPage = Math.max(1, Math.ceil(nextTotal / USERS_PAGE_SIZE))
         if (page > lastPage) setPage(lastPage)
+
+        // 当前页列表加载后调一次积分账户读轴；失败 / 空集合按无数据展示 '—'，不伪造余额。
+        void ports
+          .getUserCreditAccounts(nextRows.map((row) => String(row.id)))
+          .then((accounts) => {
+            if (cancelled) return
+            setCreditAccounts(new Map((accounts ?? []).map((account) => [account.userId, account])))
+          })
+          .catch(() => {
+            if (cancelled) return
+            setCreditAccounts(new Map())
+          })
       })
       .catch(() => {
         if (cancelled) return
         setRows([])
         setTotal(0)
+        setCreditAccounts(new Map())
         setLoading(false)
+        setLoadFailed(true)
         setNotice({ tone: 'danger', text: t('admin.users.loadFailed') })
       })
     return () => {
@@ -100,6 +141,12 @@ export function UsersPane(props: {
     setSelected(new Set())
   }
 
+  /**
+   * 当前管理员 id 未由 AdminConfigData / AdminPorts 暴露，故跳过「不选择自己」限制；
+   * 已停用行一律不可勾选，避免对已停用账号重复批量停用。
+   */
+  const selectableRowIds = rows.filter((row) => row.status !== 'disabled').map((row) => String(row.id))
+
   const toggleSelect = (rowId: string) => {
     setSelected((prev) => {
       const next = new Set(prev)
@@ -110,11 +157,27 @@ export function UsersPane(props: {
   }
 
   const toggleAll = () => {
-    if (selected.size === rows.length && rows.length > 0) {
+    if (selected.size === selectableRowIds.length && selectableRowIds.length > 0) {
       setSelected(new Set())
     } else {
-      setSelected(new Set(rows.map((row) => String(row.id))))
+      setSelected(new Set(selectableRowIds))
     }
+  }
+
+  const showColumn = (key: UserColumnKey) => visibleColumns.has(key)
+  const toggleColumn = (key: UserColumnKey) => {
+    setVisibleColumns((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      writeUserColumnSettings(next)
+      return next
+    })
+  }
+  const resetColumns = () => {
+    const next = new Set(DEFAULT_USER_COLUMNS)
+    setVisibleColumns(next)
+    writeUserColumnSettings(next)
   }
 
   const openCreate = () => setEditor({ mode: 'create' })
@@ -168,6 +231,25 @@ export function UsersPane(props: {
     }
   }
 
+  async function enableUser(row: AdminRow) {
+    const rowId = String(row.id)
+    // 当前 AdminUserUpdateDraft 要求带齐字段；从行投影回传原值，仅把 status 切为 active。
+    const result = await ports.updateUser(rowId, {
+      displayName: String(row.name ?? ''),
+      role: String(row.role ?? ''),
+      status: 'active',
+      userGroup: String(row.group ?? ''),
+      isPromoter: row.isPromoter === true,
+    })
+    if (result.ok) {
+      setNotice({ tone: 'info', text: t('admin.users.enableSuccess') })
+      setSelected(new Set())
+      reload()
+    } else {
+      setNotice({ tone: 'danger', text: result.message || t('admin.users.actionFailed') })
+    }
+  }
+
   async function confirmBulkDisable() {
     if (confirm?.type !== 'bulk') return
     let result: Awaited<ReturnType<AdminPorts['bulkDisableUsers']>>
@@ -200,6 +282,8 @@ export function UsersPane(props: {
   const selectedRows = [...selected].map(rowById).filter((row): row is AdminRow => row !== undefined)
   const confirmTargetName =
     confirm?.type === 'single' ? (rowById(confirm.userId)?.name ?? '') : ''
+  const adjustTarget = adjustUserId !== null ? rowById(adjustUserId) : undefined
+  const adjustTargetName = adjustTarget ? String(adjustTarget.name ?? '') : ''
 
   const totalPages = Math.max(1, Math.ceil(Math.max(0, total) / USERS_PAGE_SIZE))
   const goPage = (next: number) => {
@@ -272,6 +356,31 @@ export function UsersPane(props: {
           className="max-w-40"
         />
         <div className="flex-1" />
+        <Popover
+          ariaLabel={t('admin.users.columns.title')}
+          trigger={
+            <Button variant="outline" size="sm">
+              {t('admin.users.columns.title')}
+            </Button>
+          }
+        >
+          <div className="flex flex-col gap-2">
+            {USER_COLUMN_KEYS.map((key) => (
+              <label key={key} className="flex items-center gap-2 text-ui text-fg">
+                <input
+                  type="checkbox"
+                  checked={showColumn(key)}
+                  onChange={() => toggleColumn(key)}
+                  aria-label={t(USER_COLUMN_LABELS[key])}
+                />
+                {t(USER_COLUMN_LABELS[key])}
+              </label>
+            ))}
+            <Button variant="ghost" size="sm" onClick={resetColumns}>
+              {t('admin.users.columns.reset')}
+            </Button>
+          </div>
+        </Popover>
         <Button variant="default" size="sm" onClick={openCreate}>
           {t('admin.common.new')}
         </Button>
@@ -286,6 +395,13 @@ export function UsersPane(props: {
       </div>
 
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
+      {loadFailed && !loading ? (
+        <div>
+          <Button variant="outline" size="sm" onClick={reload}>
+            {t('admin.users.retry')}
+          </Button>
+        </div>
+      ) : null}
 
       {loading ? (
         <p className="text-caption text-muted">{t('admin.common.loading')}</p>
@@ -299,32 +415,43 @@ export function UsersPane(props: {
                 <th className="w-10 px-3 py-2">
                   <input
                     type="checkbox"
-                    checked={rows.length > 0 && selected.size === rows.length}
+                    checked={selectableRowIds.length > 0 && selected.size === selectableRowIds.length}
                     onChange={toggleAll}
+                    disabled={selectableRowIds.length === 0}
                     aria-label={t('admin.users.selectAll')}
                   />
                 </th>
-                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                  {t('admin.column.name')}
-                </th>
-                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                  {t('admin.column.role')}
-                </th>
-                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                  {t('admin.column.promoter')}
-                </th>
-                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                  {t('admin.column.status')}
-                </th>
-                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                  {t('admin.column.group')}
-                </th>
-                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                  {t('admin.column.email')}
-                </th>
-                <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
-                  {t('admin.column.time')}
-                </th>
+                {showColumn('name') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.name')}</th>
+                ) : null}
+                {showColumn('role') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.role')}</th>
+                ) : null}
+                {showColumn('promoter') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.promoter')}</th>
+                ) : null}
+                {showColumn('status') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.status')}</th>
+                ) : null}
+                {showColumn('group') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.group')}</th>
+                ) : null}
+                {showColumn('email') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.email')}</th>
+                ) : null}
+                {showColumn('time') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.time')}</th>
+                ) : null}
+                {showColumn('availableMicrocredits') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                    {t('admin.column.availableCredits')}
+                  </th>
+                ) : null}
+                {showColumn('reservedMicrocredits') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                    {t('admin.column.reservedCredits')}
+                  </th>
+                ) : null}
                 <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
                   {t('admin.common.actions')}
                 </th>
@@ -334,27 +461,50 @@ export function UsersPane(props: {
               {rows.map((row) => {
                 const rowId = String(row.id)
                 const isSelected = selected.has(rowId)
+                const isDisabled = row.status === 'disabled'
+                const account = creditAccounts.get(rowId)
                 return (
                   <tr key={rowId} className="h-11 border-b border-line last:border-b-0 hover:bg-raised">
                     <td className="px-3 py-2">
                       <input
                         type="checkbox"
                         checked={isSelected}
+                        disabled={isDisabled}
                         onChange={() => toggleSelect(rowId)}
                         aria-label={t('admin.users.selectRow', { name: String(row.name ?? '') })}
                       />
                     </td>
-                    <td className="max-w-64 truncate px-3 py-2 text-fg">{String(row.name ?? '')}</td>
-                    <td className="px-3 py-2 text-fg">{String(row.role ?? '')}</td>
-                    <td className="px-3 py-2 text-fg">
-                      {row.isPromoter === true ? t('admin.users.promoterBadge') : '—'}
-                    </td>
-                    <td className="px-3 py-2">
-                      <StatusBadge status={String(row.status ?? '')} />
-                    </td>
-                    <td className="px-3 py-2 text-fg">{String(row.group ?? '')}</td>
-                    <td className="max-w-56 truncate px-3 py-2 text-fg">{String(row.email ?? '')}</td>
-                    <td className="max-w-40 truncate px-3 py-2 text-fg">{String(row.time ?? '')}</td>
+                    {showColumn('name') ? (
+                      <td className="max-w-64 truncate px-3 py-2 text-fg">{String(row.name ?? '')}</td>
+                    ) : null}
+                    {showColumn('role') ? (
+                      <td className="px-3 py-2 text-fg">{String(row.role ?? '')}</td>
+                    ) : null}
+                    {showColumn('promoter') ? (
+                      <td className="px-3 py-2 text-fg">
+                        {row.isPromoter === true ? t('admin.users.promoterBadge') : '—'}
+                      </td>
+                    ) : null}
+                    {showColumn('status') ? (
+                      <td className="px-3 py-2">
+                        <StatusBadge status={String(row.status ?? '')} />
+                      </td>
+                    ) : null}
+                    {showColumn('group') ? (
+                      <td className="px-3 py-2 text-fg">{String(row.group ?? '')}</td>
+                    ) : null}
+                    {showColumn('email') ? (
+                      <td className="max-w-56 truncate px-3 py-2 text-fg">{String(row.email ?? '')}</td>
+                    ) : null}
+                    {showColumn('time') ? (
+                      <td className="max-w-40 truncate px-3 py-2 text-fg">{String(row.time ?? '')}</td>
+                    ) : null}
+                    {showColumn('availableMicrocredits') ? (
+                      <td className="px-3 py-2 text-fg">{account ? account.availableMicrocredits : '—'}</td>
+                    ) : null}
+                    {showColumn('reservedMicrocredits') ? (
+                      <td className="px-3 py-2 text-fg">{account ? account.reservedMicrocredits : '—'}</td>
+                    ) : null}
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-1">
                         <Button variant="ghost" size="sm" onClick={() => setDetailUserId(rowId)}>
@@ -363,13 +513,22 @@ export function UsersPane(props: {
                         <Button variant="ghost" size="sm" onClick={() => openEdit(row)}>
                           {t('admin.common.edit')}
                         </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setConfirm({ type: 'single', userId: rowId })}
-                        >
-                          {t('admin.action.disable')}
+                        <Button variant="ghost" size="sm" onClick={() => setAdjustUserId(rowId)}>
+                          {t('admin.action.adjustCredit')}
                         </Button>
+                        {isDisabled ? (
+                          <Button variant="ghost" size="sm" onClick={() => void enableUser(row)}>
+                            {t('admin.action.enable')}
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => setConfirm({ type: 'single', userId: rowId })}
+                          >
+                            {t('admin.action.disable')}
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -443,6 +602,18 @@ export function UsersPane(props: {
         danger
         onConfirm={() => void confirmBulkDisable()}
         onCancel={() => setConfirm(null)}
+      />
+
+      <CreditAdjustDialog
+        open={adjustTarget !== undefined}
+        userId={adjustUserId ?? ''}
+        userName={adjustTargetName}
+        ports={ports}
+        onClose={() => setAdjustUserId(null)}
+        onSuccess={() => {
+          setNotice({ tone: 'info', text: t('admin.users.creditAdjust.success') })
+          reload()
+        }}
       />
 
       <UserDetailDrawer userId={detailUserId} onClose={() => setDetailUserId(null)} ports={ports} />
