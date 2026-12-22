@@ -11,13 +11,10 @@ var (
 	// ErrInvalidInput rejects a malformed request (bad size, bad chunk index,
 	// missing identity, unknown ingest mode).
 	ErrInvalidInput = errclass.NewError(errclass.ClassInvalid, "assets.invalid_input", "invalid input")
-	// ErrQuotaExceeded means the write would exceed the storage grant.
-	ErrQuotaExceeded = errclass.NewError(errclass.ClassQuotaExceeded, "assets.quota_exceeded", "storage quota exceeded")
-	// ErrDailyBudgetExceeded means the per-day upload budget is exhausted.
-	ErrDailyBudgetExceeded = errclass.NewError(errclass.ClassQuotaExceeded, "assets.daily_budget_exceeded", "daily upload budget exceeded")
-	// ErrOverLimit means the account is over its grant and the seven-day grace
-	// window has already expired: writes are refused until storage is freed.
-	ErrOverLimit = errclass.NewError(errclass.ClassQuotaExceeded, "assets.over_limit", "storage over limit")
+	// ErrQuotaUnavailable marks the injected storagequota port as missing or
+	// failing closed: assets never keeps a second quota rule, so a write cannot
+	// be admitted without that port.
+	ErrQuotaUnavailable = errclass.NewError(errclass.ClassUnavailable, "assets.quota_unavailable", "storage quota unavailable")
 	// ErrReferenced classifies a resource that is still referenced. DeleteResources
 	// no longer fails with it: it excludes the referenced resources (reported in
 	// DeleteResult.Referenced) and deletes the rest of the batch. The sentinel
@@ -36,4 +33,29 @@ var (
 	// ErrStorageConnectionFailed classifies a failed storage connection
 	// self-check over the active object-storage port.
 	ErrStorageConnectionFailed = errclass.NewError(errclass.ClassUnavailable, "assets.storage_unavailable", "storage connection test failed")
+	// ErrLocationUnavailable classifies a resource whose bound location snapshot
+	// is missing, inactive or cannot be resolved for the current operation.
+	// The reader never silently falls back to another location or provider.
+	ErrLocationUnavailable = errclass.NewError(errclass.ClassUnavailable, "assets.location_unavailable", "storage location unavailable")
+	// ErrCredentialsUnavailable classifies a location whose stored credential
+	// copy is missing or unreadable; the caller does not fall back to the
+	// current provider's credentials.
+	ErrCredentialsUnavailable = errclass.NewError(errclass.ClassUnavailable, "assets.credentials_unavailable", "storage credentials unavailable")
+	// ErrLocationInUse classifies a deactivation refused because a resource
+	// still references the snapshot. A referenced row can only be deactivated
+	// after the binding moves; it is never deleted.
+	ErrLocationInUse = errclass.NewError(errclass.ClassConflict, "assets.location_in_use", "storage location is in use")
+	// ErrOffloadBudgetExceeded classifies a local-disk OSS-offload refusal: the
+	// retained local copies or the free-space reserve leave no room for the
+	// requested copy. This is the assets-local offload budget, not the account
+	// storage quota ledger (owned by storagequota).
+	ErrOffloadBudgetExceeded = errclass.NewError(errclass.ClassQuotaExceeded, "assets.offload_budget_exceeded", "local offload budget exceeded")
+	// ErrUserOSSIncomplete classifies a user-owned OSS setting that is enabled but
+	// missing required placement facts or credentials. The write fails closed:
+	// it does not fall back to the platform placement.
+	ErrUserOSSIncomplete = errclass.NewError(errclass.ClassInvalid, "assets.user_oss_incomplete", "user OSS configuration is incomplete")
+	// ErrPlatformOSSIncomplete classifies an active platform snapshot that is
+	// enabled but missing required placement facts or credentials. The write
+	// fails closed instead of silently falling back to local.
+	ErrPlatformOSSIncomplete = errclass.NewError(errclass.ClassUnavailable, "assets.platform_oss_incomplete", "platform OSS configuration is incomplete")
 )

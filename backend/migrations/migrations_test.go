@@ -141,6 +141,7 @@ func TestApply_CreatesEveryTableOnSQLite(t *testing.T) {
 		"resources", "resource_deletion_jobs", "resource_offload_jobs", "upload_reservations",
 		"chunk_upload_sessions", "user_storage_grants", "user_storage_states",
 		"asset_folders", "assets", "asset_versions", "asset_representations",
+		"storage_locations", "user_oss_settings", "storage_migration_jobs",
 		"credit_accounts", "credit_ledger_entries", "billing_orders", "redeem_batches", "redeem_codes",
 		"topup_products", "payment_orders",
 		"payment_notifications", "payment_reconciliation_runs", "payment_reconciliation_items",

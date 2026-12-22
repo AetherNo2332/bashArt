@@ -13,67 +13,93 @@ import (
 )
 
 // fakeStore is a zero-IO implementation of every ingest port, including the
-// admission port the write paths call before moving bytes.
+// injected storagequota admission port the write paths call before moving bytes.
 type fakeStore struct {
 	mu           sync.Mutex
 	sessions     map[string]api.ChunkState
 	resources    map[string]api.Resource
-	reservations []api.Reservation
-	usageCalls   int
-	usageBytes   int64
-	admitCalls   int
-	admitSizes   []int64
-	reserveCalls int
+	reservations map[string]api.Reservation
+	used         map[string]int64
 	quotaErr     error
 	insertErr    error
 	putErr       error
 	deleteCalls  []string
+
+	activePlacement api.LocationPlacement
+	hasPlacement    bool
+	placementErr    error
+}
+
+// ActivePlatformLocation is the narrow location resolver the ingest path binds
+// new resources through.
+func (f *fakeStore) ActivePlatformLocation(_ context.Context) (api.LocationPlacement, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.placementErr != nil {
+		return api.LocationPlacement{}, false, f.placementErr
+	}
+	return f.activePlacement, f.hasPlacement, nil
 }
 
 func key(userID, uploadKey string) string { return userID + "|" + uploadKey }
 
-// CanWrite is the narrow admission port (api.QuotaChecker).
-func (f *fakeStore) CanWrite(_ context.Context, _ string, size int64) error {
+// Status reports the in-memory quota read model the fake tracks for one user.
+func (f *fakeStore) Status(_ context.Context, userID string) (api.QuotaStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.admitCalls++
-	f.admitSizes = append(f.admitSizes, size)
-	return f.quotaErr
-}
-
-// Reservation is the narrow reservation lookup ingest uses to exclude the
-// upload's own live reservation from the CanWrite size.
-func (f *fakeStore) Reservation(_ context.Context, userID, uploadKey string) (api.Reservation, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, r := range f.reservations {
-		if r.UserID == userID && r.UploadKey == uploadKey {
-			return r, nil
+	var reserved int64
+	for _, res := range f.reservations {
+		if res.UserID == userID {
+			reserved += res.Size
 		}
 	}
-	return api.Reservation{}, api.ErrNotFound
+	return api.QuotaStatus{UserID: userID, UsedBytes: f.used[userID], ReservedBytes: reserved}, nil
 }
 
-// Reserve is the quota port's renewal path: admission calls it when the
-// upload's reservation has expired. The fake replaces the row of that identity
-// with a fresh reservation of the requested size.
-func (f *fakeStore) Reserve(_ context.Context, req api.UploadRequest) (api.Reservation, error) {
+// ReserveUpload records one reservation idempotently on (user_id, upload_key).
+func (f *fakeStore) ReserveUpload(_ context.Context, req api.ReserveRequest) (api.Reservation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.reserveCalls++
-	kept := make([]api.Reservation, 0, len(f.reservations)+1)
-	for _, r := range f.reservations {
-		if r.UserID == req.UserID && r.UploadKey == req.UploadKey {
-			continue
-		}
-		kept = append(kept, r)
+	if f.quotaErr != nil {
+		return api.Reservation{}, f.quotaErr
 	}
-	renewed := api.Reservation{
-		ID: "renewed-" + req.UploadKey, UserID: req.UserID, UploadKey: req.UploadKey,
-		Size: req.TotalSize, Day: "2026-12-14", ExpiresAt: time.Now().Add(time.Hour),
+	key := key(req.UserID, req.UploadKey)
+	if existing, ok := f.reservations[key]; ok {
+		return existing, nil
 	}
-	f.reservations = append(kept, renewed)
-	return renewed, nil
+	if f.reservations == nil {
+		f.reservations = map[string]api.Reservation{}
+	}
+	res := api.Reservation{
+		ID:        "res-" + req.UploadKey,
+		UserID:    req.UserID,
+		UploadKey: req.UploadKey,
+		Size:      req.SizeBytes,
+		Day:       "2026-12-14",
+		ExpiresAt: time.Now().Add(time.Hour),
+	}
+	f.reservations[key] = res
+	return res, nil
+}
+
+// CommitUpload consumes the reservation and adds sizeBytes to the used counter.
+func (f *fakeStore) CommitUpload(_ context.Context, userID, uploadKey string, sizeBytes int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.reservations, key(userID, uploadKey))
+	if f.used == nil {
+		f.used = map[string]int64{}
+	}
+	f.used[userID] += sizeBytes
+	return nil
+}
+
+// ReleaseUpload drops the reservation of one upload identity; absent is a no-op.
+func (f *fakeStore) ReleaseUpload(_ context.Context, userID, uploadKey string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.reservations, key(userID, uploadKey))
+	return nil
 }
 
 func (f *fakeStore) Session(_ context.Context, userID, uploadKey string) (api.ChunkState, error) {
@@ -157,8 +183,8 @@ func (f *fakeStore) DeleteSession(_ context.Context, sessionID string) error {
 	return nil
 }
 
-// CommitResource is the single atomic registration commit of the fake: row,
-// usage and (in the real store) reservation consumption.
+// CommitResource inserts the resource row. The used-counter move and
+// reservation consumption follow through the quota port, not this row fake.
 func (f *fakeStore) CommitResource(_ context.Context, r api.Resource, _ time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -172,8 +198,6 @@ func (f *fakeStore) CommitResource(_ context.Context, r api.Resource, _ time.Tim
 		return errors.New("unique violation")
 	}
 	f.resources[key(r.UserID, r.UploadKey)] = r
-	f.usageCalls++
-	f.usageBytes += r.StoredBytes
 	return nil
 }
 
@@ -232,13 +256,13 @@ func newIngest(t *testing.T, store *fakeStore, objects *fakeObjects, now time.Ti
 	var seq int
 	var mu sync.Mutex
 	inner, err := New(Deps{
-		Sessions:     store,
-		Active:       store,
-		Objects:      objects,
-		Resources:    store,
-		Quota:        store,
-		Reservations: store,
-		Now:          func() time.Time { return now },
+		Sessions:  store,
+		Active:    store,
+		Objects:   objects,
+		Resources: store,
+		Locations: store,
+		Quota:     store,
+		Now:       func() time.Time { return now },
 		NewID: func() (string, error) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -360,141 +384,22 @@ func TestUploadChunk_CleansExpiredSessionAndReopensSameKey(t *testing.T) {
 	}
 }
 
-func TestUploadChunk_RefusesOverQuotaBeforeStoringBytes(t *testing.T) {
-	store := &fakeStore{quotaErr: api.ErrOverLimit}
+// TestAdmissionFailure_RefusesBeforeWriting: when the injected storagequota port
+// refuses the reservation, the write is surfaced and no session, resource or
+// object lands. The quota rule itself lives in storagequota; this only pins the
+// fail-closed call site.
+func TestAdmissionFailure_RefusesBeforeWriting(t *testing.T) {
+	store := &fakeStore{quotaErr: api.ErrQuotaUnavailable}
 	objects := &fakeObjects{}
 	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	_, err := inner.UploadChunk(context.Background(), api.ChunkRequest{UserID: "u1", UploadKey: "k1", TotalSize: 8 << 20, Data: make([]byte, 8<<20)})
-	if !errors.Is(err, api.ErrOverLimit) {
-		t.Fatalf("want ErrOverLimit, got %v", err)
+	ctx := context.Background()
+	_, err := inner.UploadChunk(ctx, api.ChunkRequest{UserID: "u1", UploadKey: "k1", TotalSize: 8 << 20, Data: make([]byte, 8<<20)})
+	if !errors.Is(err, api.ErrQuotaUnavailable) {
+		t.Fatalf("want ErrQuotaUnavailable, got %v", err)
 	}
-	if len(store.sessions) != 0 {
-		t.Fatalf("session opened although the write was refused: %+v", store.sessions)
-	}
-	if len(objects.parts) != 0 {
-		t.Fatalf("bytes stored although the write was refused: %d objects", len(objects.parts))
-	}
-}
-
-func TestRegister_RefusesOverQuotaWithoutResourceOrUsage(t *testing.T) {
-	store := &fakeStore{quotaErr: api.ErrOverLimit}
-	objects := &fakeObjects{}
-	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	_, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 100, Mode: "direct"}, nil)
-	if !errors.Is(err, api.ErrOverLimit) {
-		t.Fatalf("want ErrOverLimit, got %v", err)
-	}
-	if len(store.resources) != 0 || store.usageCalls != 0 || store.usageBytes != 0 {
-		t.Fatalf("refused register wrote state: resources=%d usageCalls=%d usageBytes=%d",
-			len(store.resources), store.usageCalls, store.usageBytes)
-	}
-	if store.admitCalls != 1 {
-		t.Fatalf("admission checks = %d, want 1", store.admitCalls)
-	}
-}
-
-func TestCompleteChunk_RefusesOverQuotaBeforeJoin(t *testing.T) {
-	store := &fakeStore{
-		sessions: map[string]api.ChunkState{
-			key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20, ChunkSize: 8 << 20, Status: "open", Parts: []int32{0, 1}, ReceivedBytes: 16 << 20, ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
-		},
-		quotaErr: api.ErrOverLimit,
-	}
-	objects := &fakeObjects{}
-	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	_, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20})
-	if !errors.Is(err, api.ErrOverLimit) {
-		t.Fatalf("want ErrOverLimit, got %v", err)
-	}
-	if len(objects.joins) != 0 {
-		t.Fatalf("joined although the write was refused: %v", objects.joins)
-	}
-	if len(store.resources) != 0 || store.usageCalls != 0 {
-		t.Fatalf("refused complete wrote state: resources=%d usageCalls=%d", len(store.resources), store.usageCalls)
-	}
-}
-
-func TestCompleteChunk_RequiresEveryPart(t *testing.T) {
-	store := &fakeStore{sessions: map[string]api.ChunkState{
-		key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20, ChunkSize: 8 << 20, Status: "open", Parts: []int32{0}, ReceivedBytes: 16 << 20, ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
-	}}
-	objects := &fakeObjects{}
-	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	_, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20})
-	if !errors.Is(err, api.ErrInvalidInput) {
-		t.Fatalf("want ErrInvalidInput, got %v", err)
-	}
-	if len(objects.joins) != 0 {
-		t.Fatal("joined an incomplete upload")
-	}
-}
-
-func TestCompleteChunk_RejectsIncompleteBytes(t *testing.T) {
-	// Every part index is present, but the bytes received are one short of the
-	// total size: the upload must be refused before Join or registration.
-	store := &fakeStore{sessions: map[string]api.ChunkState{
-		key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20, ChunkSize: 8 << 20, Status: "open", Parts: []int32{0, 1}, ReceivedBytes: (8 << 20) + 1, ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
-	}}
-	objects := &fakeObjects{}
-	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	_, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20})
-	if !errors.Is(err, api.ErrInvalidInput) {
-		t.Fatalf("want ErrInvalidInput, got %v", err)
-	}
-	if len(objects.joins) != 0 {
-		t.Fatal("joined an upload whose received bytes did not reach total_size")
-	}
-	if len(store.resources) != 0 || store.usageCalls != 0 || store.usageBytes != 0 {
-		t.Fatalf("incomplete upload was registered: resources=%d usage=%d/%d", len(store.resources), store.usageCalls, store.usageBytes)
-	}
-}
-
-func TestCompleteChunk_RejectsZeroTotalSize(t *testing.T) {
-	store := &fakeStore{sessions: map[string]api.ChunkState{
-		key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 0, ChunkSize: 8 << 20, Status: "open", ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
-	}}
-	objects := &fakeObjects{}
-	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	// A zero total size on the request is refused outright.
-	if _, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 0}); !errors.Is(err, api.ErrInvalidInput) {
-		t.Fatalf("zero request total_size: want ErrInvalidInput, got %v", err)
-	}
-	// A legacy session row with total_size = 0 is refused even when the request
-	// names a positive size: the session is not a valid zero-byte upload.
-	if _, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20}); !errors.Is(err, api.ErrInvalidInput) {
-		t.Fatalf("zero session total_size: want ErrInvalidInput, got %v", err)
-	}
-	if len(objects.joins) != 0 || len(store.resources) != 0 || store.usageCalls != 0 {
-		t.Fatalf("zero-size upload was not refused: joins=%v resources=%d usageCalls=%d", objects.joins, len(store.resources), store.usageCalls)
-	}
-}
-
-func TestCompleteChunk_JoinsInOrderAndRegistersOnce(t *testing.T) {
-	store := &fakeStore{sessions: map[string]api.ChunkState{
-		key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20, ChunkSize: 8 << 20, Status: "open", Parts: []int32{1, 0}, ReceivedBytes: 16 << 20, ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
-	}}
-	objects := &fakeObjects{}
-	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	resource, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20})
-	if err != nil {
-		t.Fatalf("complete: %v", err)
-	}
-	if resource.IngestMode != "chunk" || resource.StoredBytes != 16<<20 {
-		t.Fatalf("resource = %+v", resource)
-	}
-	if len(objects.joins) != 1 || objects.joins[0] != "objects/u1/k1" {
-		t.Fatalf("joins = %v", objects.joins)
-	}
-	got := store.sessions[key("u1", "k1")]
-	if got.Status != "complete" {
-		t.Fatalf("session status = %q", got.Status)
-	}
-	if store.usageBytes != 16<<20 {
-		t.Fatalf("usage = %d", store.usageBytes)
-	}
-	// The per-part chunk objects are cleaned once the joined object exists.
-	if len(objects.deletes) != 2 || objects.deletes[0] != internal.PartKey("s1", 1) || objects.deletes[1] != internal.PartKey("s1", 0) {
-		t.Fatalf("part deletes = %v, want both parts of s1", objects.deletes)
+	if len(store.sessions) != 0 || len(store.resources) != 0 || len(objects.parts) != 0 {
+		t.Fatalf("refused write landed state: sessions=%d resources=%d parts=%d",
+			len(store.sessions), len(store.resources), len(objects.parts))
 	}
 }
 
@@ -514,8 +419,8 @@ func TestRegister_IsIdempotentOnUploadKey(t *testing.T) {
 	if first.ID != second.ID {
 		t.Fatalf("duplicate resource: %q vs %q", first.ID, second.ID)
 	}
-	if store.usageCalls != 1 {
-		t.Fatalf("usage committed %d times", store.usageCalls)
+	if len(store.resources) != 1 {
+		t.Fatalf("resources = %d", len(store.resources))
 	}
 }
 
@@ -549,102 +454,90 @@ func TestPartsAreSortedAndDeduplicatedAfterMerge(t *testing.T) {
 	}
 }
 
-// TestCanWrite_ReservedUploadIsNotDoubleCounted: CanWrite receives only the
-// bytes the upload's own live reservation does not already cover. Passing the
-// full TotalSize would charge reserved + daily twice and reject a valid upload.
-func TestCanWrite_ReservedUploadIsNotDoubleCounted(t *testing.T) {
-	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
-	live := api.Reservation{ID: "r1", UserID: "u1", UploadKey: "k1", Size: 1000, Day: "2026-12-14", ExpiresAt: now.Add(90 * time.Minute)}
-
-	t.Run("register_direct", func(t *testing.T) {
-		store := &fakeStore{reservations: []api.Reservation{live}}
-		inner := newIngest(t, store, &fakeObjects{}, now)
-		if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}, nil); err != nil {
-			t.Fatalf("register: %v", err)
-		}
-		if len(store.admitSizes) != 1 || store.admitSizes[0] != 0 {
-			t.Fatalf("CanWrite sizes = %v, want [0] (the reservation already covers the upload)", store.admitSizes)
-		}
-	})
-	t.Run("upload_chunk", func(t *testing.T) {
-		store := &fakeStore{reservations: []api.Reservation{live}}
-		inner := newIngest(t, store, &fakeObjects{}, now)
-		if _, err := inner.UploadChunk(context.Background(), api.ChunkRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Data: make([]byte, 1000)}); err != nil {
-			t.Fatalf("chunk: %v", err)
-		}
-		if len(store.admitSizes) != 1 || store.admitSizes[0] != 0 {
-			t.Fatalf("CanWrite sizes = %v, want [0]", store.admitSizes)
-		}
-	})
-	t.Run("complete_chunk", func(t *testing.T) {
-		store := &fakeStore{
-			reservations: []api.Reservation{live},
-			sessions: map[string]api.ChunkState{
-				key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 1000, ChunkSize: 8 << 20, Status: "open", Parts: []int32{0}, PartSizes: map[int32]int64{0: 1000}, ReceivedBytes: 1000, ExpiresAt: now.Add(time.Hour)},
-			},
-		}
-		inner := newIngest(t, store, &fakeObjects{}, now)
-		if _, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000}); err != nil {
-			t.Fatalf("complete: %v", err)
-		}
-		if len(store.admitSizes) != 1 || store.admitSizes[0] != 0 {
-			t.Fatalf("CanWrite sizes = %v, want [0]", store.admitSizes)
-		}
-	})
-	t.Run("no_reservation_asks_for_the_full_size", func(t *testing.T) {
-		store := &fakeStore{}
-		inner := newIngest(t, store, &fakeObjects{}, now)
-		if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}, nil); err != nil {
-			t.Fatalf("register: %v", err)
-		}
-		if len(store.admitSizes) != 1 || store.admitSizes[0] != 1000 {
-			t.Fatalf("CanWrite sizes = %v, want [1000]", store.admitSizes)
-		}
-	})
-	t.Run("expired_reservation_is_renewed_before_admission", func(t *testing.T) {
-		expired := live
-		expired.ExpiresAt = now.Add(-time.Minute)
-		store := &fakeStore{reservations: []api.Reservation{expired}}
-		inner := newIngest(t, store, &fakeObjects{}, now)
-		if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}, nil); err != nil {
-			t.Fatalf("register: %v", err)
-		}
-		if store.reserveCalls != 1 {
-			t.Fatalf("renewal reservations = %d, want 1", store.reserveCalls)
-		}
-		if len(store.admitSizes) != 1 || store.admitSizes[0] != 0 {
-			t.Fatalf("CanWrite sizes = %v, want [0] after renewal", store.admitSizes)
-		}
-	})
-}
-
-// TestAdmission_RenewsAnExpiredReservationInsteadOfDoubleCounting: after the
-// reservation TTL the same upload's next write renews the reservation (release
-// old share + book fresh) and is admitted with CanWrite(0), instead of charging
-// the full size again against a day counter that still holds the old share.
-func TestAdmission_RenewsAnExpiredReservationInsteadOfDoubleCounting(t *testing.T) {
-	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
-	expired := api.Reservation{ID: "old", UserID: "u1", UploadKey: "k1", Size: 1000, Day: "2026-12-14", ExpiresAt: now.Add(-time.Minute)}
-	store := &fakeStore{reservations: []api.Reservation{expired}}
-	inner := newIngest(t, store, &fakeObjects{}, now)
-	if _, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: "direct"}, nil); err != nil {
-		t.Fatalf("register after reservation expiry: %v", err)
+func TestCompleteChunk_RequiresEveryPart(t *testing.T) {
+	store := &fakeStore{sessions: map[string]api.ChunkState{
+		key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20, ChunkSize: 8 << 20, Status: "open", Parts: []int32{0}, ReceivedBytes: 16 << 20, ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}}
+	objects := &fakeObjects{}
+	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	_, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20})
+	if !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("want ErrInvalidInput, got %v", err)
 	}
-	if store.reserveCalls != 1 {
-		t.Fatalf("renewal reservations = %d, want 1", store.reserveCalls)
-	}
-	if len(store.admitSizes) != 1 || store.admitSizes[0] != 0 {
-		t.Fatalf("CanWrite sizes = %v, want [0] after renewal", store.admitSizes)
-	}
-	reservation, err := store.Reservation(context.Background(), "u1", "k1")
-	if err != nil || reservation.ID != "renewed-k1" || reservation.Size != 1000 {
-		t.Fatalf("renewed reservation = %+v, %v", reservation, err)
+	if len(objects.joins) != 0 {
+		t.Fatal("joined an incomplete upload")
 	}
 }
 
-// TestUploadChunk_ReuploadReplacesThePartLength: a shorter re-upload must lower
-// ReceivedBytes so CompleteChunk refuses the object that is now too short; a
-// full-length re-upload restores the total.
+func TestCompleteChunk_RejectsIncompleteBytes(t *testing.T) {
+	// Every part index is present, but the bytes received are one short of the
+	// total size: the upload must be refused before Join or registration.
+	store := &fakeStore{sessions: map[string]api.ChunkState{
+		key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20, ChunkSize: 8 << 20, Status: "open", Parts: []int32{0, 1}, ReceivedBytes: (8 << 20) + 1, ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}}
+	objects := &fakeObjects{}
+	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	_, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20})
+	if !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("want ErrInvalidInput, got %v", err)
+	}
+	if len(objects.joins) != 0 {
+		t.Fatal("joined an upload whose received bytes did not reach total_size")
+	}
+	if len(store.resources) != 0 {
+		t.Fatalf("incomplete upload was registered: resources=%d", len(store.resources))
+	}
+}
+
+func TestCompleteChunk_RejectsZeroTotalSize(t *testing.T) {
+	store := &fakeStore{sessions: map[string]api.ChunkState{
+		key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 0, ChunkSize: 8 << 20, Status: "open", ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}}
+	objects := &fakeObjects{}
+	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	// A zero total size on the request is refused outright.
+	if _, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 0}); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("zero request total_size: want ErrInvalidInput, got %v", err)
+	}
+	// A legacy session row with total_size = 0 is refused even when the request
+	// names a positive size: the session is not a valid zero-byte upload.
+	if _, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20}); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("zero session total_size: want ErrInvalidInput, got %v", err)
+	}
+	if len(objects.joins) != 0 || len(store.resources) != 0 {
+		t.Fatalf("zero-size upload was not refused: joins=%v resources=%d", objects.joins, len(store.resources))
+	}
+}
+
+func TestCompleteChunk_JoinsInOrderAndRegistersOnce(t *testing.T) {
+	store := &fakeStore{sessions: map[string]api.ChunkState{
+		key("u1", "k1"): {SessionID: "s1", UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20, ChunkSize: 8 << 20, Status: "open", Parts: []int32{1, 0}, ReceivedBytes: 16 << 20, ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}}
+	objects := &fakeObjects{}
+	inner := newIngest(t, store, objects, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	resource, err := inner.CompleteChunk(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 16 << 20})
+	if err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if resource.IngestMode != "chunk" || resource.StoredBytes != 16<<20 {
+		t.Fatalf("resource = %+v", resource)
+	}
+	if len(objects.joins) != 1 || objects.joins[0] != "objects/u1/k1" {
+		t.Fatalf("joins = %v", objects.joins)
+	}
+	got := store.sessions[key("u1", "k1")]
+	if got.Status != "complete" {
+		t.Fatalf("session status = %q", got.Status)
+	}
+	if fakeUsed := store.used["u1"]; fakeUsed != 16<<20 {
+		t.Fatalf("usage = %d", fakeUsed)
+	}
+	// The per-part chunk objects are cleaned once the joined object exists.
+	if len(objects.deletes) != 2 || objects.deletes[0] != internal.PartKey("s1", 1) || objects.deletes[1] != internal.PartKey("s1", 0) {
+		t.Fatalf("part deletes = %v, want both parts of s1", objects.deletes)
+	}
+}
+
 func TestUploadChunk_ReuploadReplacesThePartLength(t *testing.T) {
 	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 	store := &fakeStore{}
@@ -690,5 +583,41 @@ func TestUploadChunk_RejectsReuploadOfLegacyUnsizedPart(t *testing.T) {
 	inner := newIngest(t, store, &fakeObjects{}, now)
 	if _, err := inner.UploadChunk(context.Background(), api.ChunkRequest{UserID: "u1", UploadKey: "k1", TotalSize: 8 << 20, Index: 0, Data: make([]byte, 1)}); !errors.Is(err, api.ErrInvalidInput) {
 		t.Fatalf("re-upload of a part with no recorded size: want ErrInvalidInput, got %v", err)
+	}
+}
+
+// TestRegister_BindsActivePlatformLocation records the active platform snapshot
+// on the new resource row: location id plus the snapshot's non-secret placement
+// facts (provider/bucket/public URL).
+func TestRegister_BindsActivePlatformLocation(t *testing.T) {
+	store := &fakeStore{
+		activePlacement: api.LocationPlacement{
+			LocationID: "loc-1", Provider: "oss-cn", Bucket: "media", PublicBaseURL: "https://cdn.cn",
+		},
+		hasPlacement: true,
+	}
+	inner := newIngest(t, store, &fakeObjects{}, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	resource, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 100, Mode: "direct"}, nil)
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if resource.StorageLocID != "loc-1" || resource.Provider != "oss-cn" ||
+		resource.Bucket != "media" || resource.PublicURL != "https://cdn.cn" {
+		t.Fatalf("bound resource = %+v", resource)
+	}
+}
+
+// TestRegister_LeavesResourceUnboundWhenNoActiveLocation keeps the legacy read
+// path's empty binding: with no active location the row stays unbound and the
+// unknown placement facts are left empty rather than fabricated.
+func TestRegister_LeavesResourceUnboundWhenNoActiveLocation(t *testing.T) {
+	store := &fakeStore{}
+	inner := newIngest(t, store, &fakeObjects{}, time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
+	resource, err := inner.Register(context.Background(), api.UploadRequest{UserID: "u1", UploadKey: "k1", TotalSize: 100, Mode: "direct"}, nil)
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if resource.StorageLocID != "" || resource.Provider != "" || resource.Bucket != "" || resource.PublicURL != "" {
+		t.Fatalf("unbound resource still carries placement facts: %+v", resource)
 	}
 }

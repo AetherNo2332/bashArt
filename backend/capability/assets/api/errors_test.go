@@ -21,15 +21,17 @@ func TestErrorSentinels_AreClassified(t *testing.T) {
 		code  string
 	}{
 		{"invalid input", ErrInvalidInput, errclass.ClassInvalid, "assets.invalid_input"},
-		{"quota exceeded", ErrQuotaExceeded, errclass.ClassQuotaExceeded, "assets.quota_exceeded"},
-		{"daily budget exceeded", ErrDailyBudgetExceeded, errclass.ClassQuotaExceeded, "assets.daily_budget_exceeded"},
-		{"over limit", ErrOverLimit, errclass.ClassQuotaExceeded, "assets.over_limit"},
+		{"offload budget exceeded", ErrOffloadBudgetExceeded, errclass.ClassQuotaExceeded, "assets.offload_budget_exceeded"},
+		{"quota unavailable", ErrQuotaUnavailable, errclass.ClassUnavailable, "assets.quota_unavailable"},
 		{"referenced", ErrReferenced, errclass.ClassConflict, "assets.referenced"},
 		{"not found", ErrNotFound, errclass.ClassNotFound, "assets.not_found"},
 		{"store unavailable", ErrStoreUnavailable, errclass.ClassUnavailable, "assets.unavailable"},
 		{"too many sessions", ErrTooManySessions, errclass.ClassRateLimited, "assets.too_many_sessions"},
 		{"deletion pending", ErrDeletionPending, errclass.ClassConflict, "assets.deletion_pending"},
 		{"storage connection failed", ErrStorageConnectionFailed, errclass.ClassUnavailable, "assets.storage_unavailable"},
+		{"location unavailable", ErrLocationUnavailable, errclass.ClassUnavailable, "assets.location_unavailable"},
+		{"credentials unavailable", ErrCredentialsUnavailable, errclass.ClassUnavailable, "assets.credentials_unavailable"},
+		{"location in use", ErrLocationInUse, errclass.ClassConflict, "assets.location_in_use"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

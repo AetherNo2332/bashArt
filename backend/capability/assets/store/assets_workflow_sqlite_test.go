@@ -71,7 +71,6 @@ func samplePNGBytes(t *testing.T, width, height int) []byte {
 func TestPin_AfterAddVersion(t *testing.T) {
 	fx := newSQLiteFixture(t)
 	ctx := fx.ctx()
-	fx.grant("u1", 1<<20)
 
 	resource, err := fx.module.RegisterDirect(ctx, assets.UploadRequest{
 		UserID: "u1", UploadKey: "k1", TotalSize: 1000, Mode: assets.IngestDirect,

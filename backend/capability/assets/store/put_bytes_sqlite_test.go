@@ -3,8 +3,9 @@ package store_test
 // Server-supplied bytes and owner-scoped resource reads driven through the real
 // assets.Module over a real SQLite store built by the real migration executor.
 // The object store and the non-database ports stay the in-memory contract fake,
-// so the resource rows, usage and reservations checked here are real SQLite
-// rows.
+// so the resource rows checked here are real SQLite rows. The quota ledger
+// (reservation, used bytes, over-limit) belongs to the injected storagequota
+// capability and is asserted there, not in this store surface.
 
 import (
 	"context"
@@ -51,7 +52,6 @@ func newSQLiteFixtureWithStore(t *testing.T, decorate func(*assetstore.S) *commi
 	if decorate != nil {
 		deps.Store = decorate(st)
 	}
-	deps.Reservations = st
 	module, err := assets.New(deps)
 	if err != nil {
 		t.Fatalf("new assets module: %v", err)
@@ -74,8 +74,6 @@ func (s *commitHookStore) CommitResource(ctx context.Context, r api.Resource, no
 func TestResource_OwnerScopedRead(t *testing.T) {
 	fx := newSQLiteFixture(t)
 	ctx := fx.ctx()
-	fx.grant("u1", 1<<20)
-	fx.grant("u2", 1<<20)
 
 	owned, err := fx.module.PutBytes(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "owner-read", Kind: "image"}, []byte("image-bytes"))
 	if err != nil {
@@ -110,21 +108,17 @@ func TestResource_OwnerScopedRead(t *testing.T) {
 	}
 }
 
-// TestPutBytes_StoresObjectAndRegistersResource: bytes reach the object store,
-// the resource row and used_bytes commit together, the live reservation is
-// consumed, and the owner reads the row back.
+// TestPutBytes_StoresObjectAndRegistersResource: bytes reach the object store and
+// the resource row commits together; the owner reads the row back. The quota
+// reservation and used-byte counter are owned by the injected storagequota port.
 func TestPutBytes_StoresObjectAndRegistersResource(t *testing.T) {
 	fx := newSQLiteFixture(t)
 	ctx := fx.ctx()
-	fx.grant("u1", 1<<20)
 
 	data := []byte("task-result-bytes")
 	req := assets.UploadRequest{UserID: "u1", UploadKey: "result:task-1:0", TotalSize: int64(len(data)), Kind: "video"}
 	if _, err := fx.module.ReserveUpload(ctx, req); err != nil {
 		t.Fatalf("reserve: %v", err)
-	}
-	if st := fx.status("u1"); st.ReservedBytes != int64(len(data)) {
-		t.Fatalf("reserved = %d, want %d", st.ReservedBytes, len(data))
 	}
 
 	resource, err := fx.module.PutBytes(ctx, req, data)
@@ -141,15 +135,6 @@ func TestPutBytes_StoresObjectAndRegistersResource(t *testing.T) {
 	}
 	if n := fx.count(`SELECT COUNT(*) FROM resources WHERE user_id = ?`, "u1"); n != 1 {
 		t.Fatalf("resource rows = %d, want 1", n)
-	}
-	if got := fx.usedBytes("u1"); got != int64(len(data)) {
-		t.Fatalf("used_bytes = %d, want %d", got, len(data))
-	}
-	if st := fx.status("u1"); st.UsedBytes != int64(len(data)) || st.ReservedBytes != 0 {
-		t.Fatalf("status after put = %+v, want used %d and no reservation", st, len(data))
-	}
-	if n := fx.count(`SELECT COUNT(*) FROM upload_reservations WHERE user_id = ?`, "u1"); n != 0 {
-		t.Fatalf("reservation rows after put = %d, want 0", n)
 	}
 	readBack, err := fx.module.Resource(ctx, "u1", resource.ID)
 	if err != nil || readBack.ID != resource.ID || readBack.ObjectKey != resource.ObjectKey || readBack.Kind != "video" {
@@ -169,54 +154,6 @@ func TestPutBytes_StoresObjectAndRegistersResource(t *testing.T) {
 	if string(fx.fake.Objects[second.ObjectKey]) != string(raw) {
 		t.Fatalf("inferred object = %v, want %v", fx.fake.Objects[second.ObjectKey], raw)
 	}
-	if got := fx.usedBytes("u1"); got != int64(len(data))+int64(len(raw)) {
-		t.Fatalf("used_bytes after second put = %d, want %d", got, len(data)+len(raw))
-	}
-}
-
-// TestPutBytes_RefusesOverQuotaWithoutStoringBytes: admission runs before any
-// byte moves; a refused write leaves no object, no row and used_bytes unchanged.
-func TestPutBytes_RefusesOverQuotaWithoutStoringBytes(t *testing.T) {
-	fx := newSQLiteFixture(t)
-	ctx := fx.ctx()
-	fx.grant("u1", 1000)
-	if _, err := fx.module.RegisterDirect(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "seed", TotalSize: 1000, Mode: assets.IngestDirect}); err != nil {
-		t.Fatalf("seed register: %v", err)
-	}
-	if err := fx.module.GrantStorage(ctx, "u1", 500); err != nil {
-		t.Fatalf("lower grant: %v", err)
-	}
-	fx.advance(8 * 24 * time.Hour)
-	if st := fx.status("u1"); !st.GraceExpired {
-		t.Fatalf("grace did not expire after 8 days: %+v", st)
-	}
-
-	usedBefore := fx.usedBytes("u1")
-	objectsBefore := len(fx.fake.Objects)
-	rowsBefore := fx.count(`SELECT COUNT(*) FROM resources WHERE user_id = ?`, "u1")
-
-	_, err := fx.module.PutBytes(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "refused", Kind: "file"}, []byte("over-quota-bytes"))
-	if !errors.Is(err, api.ErrOverLimit) {
-		t.Fatalf("want ErrOverLimit, got %v", err)
-	}
-	if got := fx.usedBytes("u1"); got != usedBefore {
-		t.Fatalf("used_bytes changed on refused put: %d -> %d", usedBefore, got)
-	}
-	if len(fx.fake.Objects) != objectsBefore {
-		t.Fatalf("objects changed on refused put: %d -> %d", objectsBefore, len(fx.fake.Objects))
-	}
-	if n := fx.count(`SELECT COUNT(*) FROM resources WHERE user_id = ?`, "u1"); n != rowsBefore {
-		t.Fatalf("resource rows changed on refused put: %d -> %d", rowsBefore, n)
-	}
-	if n := fx.count(`SELECT COUNT(*) FROM resources WHERE upload_key = ?`, "refused"); n != 0 {
-		t.Fatalf("refused put created %d resource rows", n)
-	}
-	if n := fx.count(`SELECT COUNT(*) FROM upload_reservations WHERE user_id = ?`, "u1"); n != 0 {
-		t.Fatalf("refused put left %d reservation rows", n)
-	}
-	if st := fx.status("u1"); st.UsedBytes != usedBefore || st.ReservedBytes != 0 {
-		t.Fatalf("status after refused put = %+v", st)
-	}
 }
 
 // TestPutBytes_IsIdempotentOnUploadKey: a retry returns the existing resource
@@ -224,7 +161,6 @@ func TestPutBytes_RefusesOverQuotaWithoutStoringBytes(t *testing.T) {
 func TestPutBytes_IsIdempotentOnUploadKey(t *testing.T) {
 	fx := newSQLiteFixture(t)
 	ctx := fx.ctx()
-	fx.grant("u1", 1<<20)
 
 	firstData := []byte("first-result")
 	req := assets.UploadRequest{UserID: "u1", UploadKey: "result:task-2:1", Kind: "image"}
@@ -253,23 +189,13 @@ func TestPutBytes_IsIdempotentOnUploadKey(t *testing.T) {
 	if n := fx.count(`SELECT COUNT(*) FROM resources WHERE user_id = ?`, "u1"); n != 1 {
 		t.Fatalf("resource rows after replay = %d, want 1", n)
 	}
-	if got := fx.usedBytes("u1"); got != int64(len(firstData)) {
-		t.Fatalf("used_bytes after replay = %d, want %d", got, len(firstData))
-	}
-	if st := fx.status("u1"); st.UsedBytes != int64(len(firstData)) || st.ReservedBytes != 0 {
-		t.Fatalf("status after replay = %+v", st)
-	}
-	if n := fx.count(`SELECT COUNT(*) FROM upload_reservations WHERE user_id = ?`, "u1"); n != 0 {
-		t.Fatalf("reservation rows after replay = %d, want 0", n)
-	}
 }
 
 // TestPutBytes_RejectsEmptyOrMismatchedSize: invalid input is refused before
-// any byte, row, reservation or usage change.
+// any byte or row change.
 func TestPutBytes_RejectsEmptyOrMismatchedSize(t *testing.T) {
 	fx := newSQLiteFixture(t)
 	ctx := fx.ctx()
-	fx.grant("u1", 1<<20)
 
 	data := []byte("four")
 	cases := []struct {
@@ -298,20 +224,13 @@ func TestPutBytes_RejectsEmptyOrMismatchedSize(t *testing.T) {
 	if len(fx.fake.Objects) != 0 {
 		t.Fatalf("invalid input stored %d objects", len(fx.fake.Objects))
 	}
-	if got := fx.usedBytes("u1"); got != 0 {
-		t.Fatalf("invalid input moved used_bytes to %d", got)
-	}
-	if n := fx.count(`SELECT COUNT(*) FROM upload_reservations WHERE user_id = ?`, "u1"); n != 0 {
-		t.Fatalf("invalid input left %d reservation rows", n)
-	}
 }
 
-// TestPutBytes_PutFailureLeavesNoResource: a failed object write leaves no row
-// and no usage; a later retry can still register the upload.
+// TestPutBytes_PutFailureLeavesNoResource: a failed object write leaves no row;
+// a later retry can still register the upload.
 func TestPutBytes_PutFailureLeavesNoResource(t *testing.T) {
 	fx := newSQLiteFixture(t)
 	ctx := fx.ctx()
-	fx.grant("u1", 1<<20)
 	fx.fake.PutErr = errors.New("object storage down")
 
 	req := assets.UploadRequest{UserID: "u1", UploadKey: "put-fails"}
@@ -325,19 +244,13 @@ func TestPutBytes_PutFailureLeavesNoResource(t *testing.T) {
 	if n := fx.count(`SELECT COUNT(*) FROM resources WHERE user_id = ?`, "u1"); n != 0 {
 		t.Fatalf("failed put created %d resource rows", n)
 	}
-	if got := fx.usedBytes("u1"); got != 0 {
-		t.Fatalf("failed put moved used_bytes to %d", got)
-	}
-	if n := fx.count(`SELECT COUNT(*) FROM upload_reservations WHERE user_id = ?`, "u1"); n != 0 {
-		t.Fatalf("failed put left %d reservation rows", n)
-	}
 
 	fx.fake.PutErr = nil
 	if _, err := fx.module.PutBytes(ctx, req, data); err != nil {
 		t.Fatalf("retry after put failure: %v", err)
 	}
-	if got := fx.usedBytes("u1"); got != int64(len(data)) {
-		t.Fatalf("used_bytes after retry = %d, want %d", got, len(data))
+	if n := fx.count(`SELECT COUNT(*) FROM resources WHERE user_id = ?`, "u1"); n != 1 {
+		t.Fatalf("resource rows after retry = %d, want 1", n)
 	}
 }
 
@@ -352,7 +265,6 @@ func TestPutBytes_CommitFailureDeletesOrphanOrReturnsWinner(t *testing.T) {
 			}}
 		})
 		ctx := fx.ctx()
-		fx.grant("u1", 1<<20)
 
 		_, err := fx.module.PutBytes(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "orphan"}, []byte("orphan-bytes"))
 		if !errors.Is(err, api.ErrStoreUnavailable) {
@@ -363,12 +275,6 @@ func TestPutBytes_CommitFailureDeletesOrphanOrReturnsWinner(t *testing.T) {
 		}
 		if n := fx.count(`SELECT COUNT(*) FROM resources WHERE user_id = ?`, "u1"); n != 0 {
 			t.Fatalf("failed commit created %d resource rows", n)
-		}
-		if got := fx.usedBytes("u1"); got != 0 {
-			t.Fatalf("failed commit moved used_bytes to %d", got)
-		}
-		if n := fx.count(`SELECT COUNT(*) FROM upload_reservations WHERE user_id = ?`, "u1"); n != 0 {
-			t.Fatalf("failed commit left %d reservation rows", n)
 		}
 	})
 
@@ -386,7 +292,6 @@ func TestPutBytes_CommitFailureDeletesOrphanOrReturnsWinner(t *testing.T) {
 			}}
 		})
 		ctx := fx.ctx()
-		fx.grant("u1", 1<<20)
 		payload := []byte("winner-bytes")
 
 		resource, err := fx.module.PutBytes(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "raced"}, payload)
@@ -401,9 +306,6 @@ func TestPutBytes_CommitFailureDeletesOrphanOrReturnsWinner(t *testing.T) {
 		}
 		if n := fx.count(`SELECT COUNT(*) FROM resources WHERE user_id = ?`, "u1"); n != 1 {
 			t.Fatalf("resource rows = %d, want 1", n)
-		}
-		if got := fx.usedBytes("u1"); got != int64(len(payload)) {
-			t.Fatalf("used_bytes = %d, want %d", got, len(payload))
 		}
 	})
 }

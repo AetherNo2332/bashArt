@@ -25,6 +25,31 @@ func TestAssetsContract(t *testing.T) {
 	})
 }
 
+// The contracttest fake does not expose the migration jobs port, so the migrate
+// subpackage stays unwired and every migration seam fails closed instead of
+// fabricating a second persistence path.
+func TestModule_MigrationSeamFailsClosedWhenStoreUnwired(t *testing.T) {
+	_, deps := contracttest.NewFake()
+	module, err := New(deps)
+	if err != nil {
+		t.Fatalf("new module: %v", err)
+	}
+	ctx := context.Background()
+
+	if _, err := module.ListMigrationJobs(ctx, api.MigrationFilter{}); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("list = %v, want ErrStoreUnavailable", err)
+	}
+	if _, _, err := module.BackfillMigration(ctx, "loc1", 5); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("backfill = %v, want ErrStoreUnavailable", err)
+	}
+	if err := module.RetryMigration(ctx, "m1"); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("retry = %v, want ErrStoreUnavailable", err)
+	}
+	if _, err := module.DrainMigrations(ctx, "worker-1", 10); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("drain = %v, want ErrStoreUnavailable", err)
+	}
+}
+
 func TestNew_RequiresEveryPort(t *testing.T) {
 	_, base := contracttest.NewFake()
 	cases := []struct {
@@ -34,8 +59,9 @@ func TestNew_RequiresEveryPort(t *testing.T) {
 	}{
 		{name: "objects", want: "Objects", mut: func(d *contracttest.Deps) { d.Objects = nil }},
 		{name: "kv", want: "KV", mut: func(d *contracttest.Deps) { d.KV = nil }},
-		{name: "reservations", want: "Reservations", mut: func(d *contracttest.Deps) { d.Reservations = nil }},
+		{name: "quota", want: "StorageQuota", mut: func(d *contracttest.Deps) { d.StorageQuota = nil }},
 		{name: "store", want: "Store", mut: func(d *contracttest.Deps) { d.Store = nil }},
+		{name: "locations", want: "Locations", mut: func(d *contracttest.Deps) { d.Locations = nil }},
 		{name: "refs", want: "Refs", mut: func(d *contracttest.Deps) { d.Refs = nil }},
 		{name: "clock", want: "Clock", mut: func(d *contracttest.Deps) { d.Clock = nil }},
 		{name: "idgen", want: "IDGen", mut: func(d *contracttest.Deps) { d.IDGen = nil }},
@@ -66,7 +92,6 @@ func TestNew_RequiresEveryPort(t *testing.T) {
 func TestTwoInstancesShareQuotaAndChunkSessions(t *testing.T) {
 	ctx := context.Background()
 	fake, deps := contracttest.NewFake()
-	fake.States["u1"] = contracttest.State{Granted: 32 << 20}
 	total := int64(16 << 20)
 
 	instanceA, err := New(deps)
@@ -89,12 +114,8 @@ func TestTwoInstancesShareQuotaAndChunkSessions(t *testing.T) {
 	}
 
 	// B reads the same reservation and the same session.
-	statusB, err := instanceB.Status(ctx, "u1")
-	if err != nil {
-		t.Fatalf("status on B: %v", err)
-	}
-	if statusB.ReservedBytes != total {
-		t.Fatalf("B does not see A's reservation: %+v", statusB)
+	if reservation.UploadKey != "k1" || reservation.Size != total {
+		t.Fatalf("reservation = %+v", reservation)
 	}
 	stateB, err := instanceB.UploadChunk(ctx, api.ChunkRequest{UserID: "u1", UploadKey: "k1", TotalSize: total, Index: 1, Data: make([]byte, 8<<20)})
 	if err != nil {
@@ -119,13 +140,13 @@ func TestTwoInstancesShareQuotaAndChunkSessions(t *testing.T) {
 		t.Fatalf("sessions = %d, want 1", len(fake.Sessions))
 	}
 
-	// A sees the bytes B registered.
-	statusA, err := instanceA.Status(ctx, "u1")
+	// A sees the bytes B registered through the shared quota port.
+	bound, err := instanceA.UserScopeBoundBytes(ctx, "u1")
 	if err != nil {
-		t.Fatalf("status on A: %v", err)
+		t.Fatalf("bound bytes on A: %v", err)
 	}
-	if statusA.UsedBytes != total {
-		t.Fatalf("A does not see the registered bytes: %+v", statusA)
+	if bound != total {
+		t.Fatalf("A does not see the registered bytes: bound=%d", bound)
 	}
 
 	// A third instance over different ports sees nothing: the state is in the
@@ -135,12 +156,12 @@ func TestTwoInstancesShareQuotaAndChunkSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("third instance: %v", err)
 	}
-	otherStatus, err := other.Status(ctx, "u1")
+	otherReserved, err := other.UserScopeBoundBytes(ctx, "u1")
 	if err != nil {
-		t.Fatalf("status on other: %v", err)
+		t.Fatalf("read on other: %v", err)
 	}
-	if otherStatus.ReservedBytes != 0 || otherStatus.UsedBytes != 0 {
-		t.Fatalf("state leaked across port sets: %+v", otherStatus)
+	if otherReserved != 0 {
+		t.Fatalf("state leaked across port sets: bound=%d", otherReserved)
 	}
 	if reservation.ID == "" {
 		t.Fatal("empty reservation id")

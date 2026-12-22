@@ -64,17 +64,39 @@ type AdminResources interface {
 	DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (api.DeleteResult, error)
 	TestPlatformStorage(ctx context.Context) (api.StorageProbeResult, error)
 	ReadResourceAsAdmin(ctx context.Context, resourceID string) (api.Resource, []byte, error)
+	ReadResourceStreamAsAdmin(ctx context.Context, resourceID, mode string, start, length int64) (api.Resource, io.ReadCloser, int64, error)
+	ListOffloadJobs(ctx context.Context, filter api.JobFilter) (api.OffloadJobPage, error)
+	ListDeletionJobs(ctx context.Context, filter api.JobFilter) (api.DeletionJobPage, error)
+}
+
+// UserOSS is the caller-owned OSS settings port (satisfied by assets.Module).
+// The surface only forwards the resolved caller; revision history, credential
+// sealing and the write routing decision stay in the capability.
+type UserOSS interface {
+	CurrentUserOSS(ctx context.Context, userID string) (api.UserOSSSettingsView, error)
+	SaveUserOSS(ctx context.Context, userID string, req api.SaveUserOSSRequest) (api.UserOSSConfig, error)
+	TestUserOSS(ctx context.Context, userID string) (api.UserOSSTestResult, error)
+}
+
+// MigrationAdmin is the storage-migration operational port (satisfied by
+// assets.Module). The surface only exposes the list, backfill and retry
+// triggers; the copy, verify and binding-switch rules stay in the capability.
+type MigrationAdmin interface {
+	ListMigrationJobs(ctx context.Context, filter api.MigrationFilter) (api.MigrationPage, error)
+	BackfillMigration(ctx context.Context, targetLocationID string, limit int) (int, int, error)
+	RetryMigration(ctx context.Context, jobID string) error
 }
 
 // Deps is the surface's complete dependency statement.
 type Deps struct {
 	Resources   api.ResourceManager
-	Quota       api.QuotaChecker
 	Catalog     api.AssetCatalog
 	Media       api.MediaProber
 	Maintenance Maintenance
 	ReadTokens  ReadTokens
 	Admin       AdminResources
+	Migration   MigrationAdmin
+	UserOSS     UserOSS
 	// UserID resolves the authenticated caller from the request (session cookie
 	// or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -86,24 +108,27 @@ type Deps struct {
 // Handler serves the assets routes.
 type Handler struct {
 	resources   api.ResourceManager
-	quota       api.QuotaChecker
 	catalog     api.AssetCatalog
 	media       api.MediaProber
 	maintenance Maintenance
 	readTokens  ReadTokens
 	admin       AdminResources
+	migration   MigrationAdmin
+	userOSS     UserOSS
 	userID      func(*http.Request) (string, bool)
 	adminActor  func(*http.Request) (string, error)
 }
 
 // New validates the ports.
 func New(deps Deps) (*Handler, error) {
-	if deps.Resources == nil || deps.Quota == nil || deps.Catalog == nil || deps.Media == nil {
-		return nil, errors.New("assets/http: Deps.Resources, Deps.Quota, Deps.Catalog and Deps.Media are required")
+	if deps.Resources == nil || deps.Catalog == nil || deps.Media == nil {
+		return nil, errors.New("assets/http: Deps.Resources, Deps.Catalog and Deps.Media are required")
 	}
 	if deps.Maintenance == nil || deps.ReadTokens == nil || deps.Admin == nil {
 		return nil, errors.New("assets/http: Deps.Maintenance, Deps.ReadTokens and Deps.Admin are required")
 	}
+	// UserOSS is wired by the assembly batch (B8c). Until then the OSS settings
+	// routes fail closed instead of returning a fabricated config.
 	if deps.UserID == nil {
 		return nil, errors.New("assets/http: Deps.UserID is required")
 	}
@@ -112,12 +137,13 @@ func New(deps Deps) (*Handler, error) {
 	}
 	return &Handler{
 		resources:   deps.Resources,
-		quota:       deps.Quota,
 		catalog:     deps.Catalog,
 		media:       deps.Media,
 		maintenance: deps.Maintenance,
 		readTokens:  deps.ReadTokens,
 		admin:       deps.Admin,
+		migration:   deps.Migration,
+		userOSS:     deps.UserOSS,
 		userID:      deps.UserID,
 		adminActor:  deps.AdminActor,
 	}, nil
@@ -129,8 +155,6 @@ func New(deps Deps) (*Handler, error) {
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	switch {
-	case path == "/assets/quota":
-		h.serveCaller(w, r, http.MethodGet, h.quotaStatus)
 	case path == "/assets/resolve":
 		h.serveCaller(w, r, http.MethodGet, h.resolve)
 	case path == "/assets/uploads/reserve":
@@ -143,6 +167,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveCaller(w, r, http.MethodPost, h.registerResource)
 	case path == "/assets/probe":
 		h.serveCaller(w, r, http.MethodPost, h.probeMedia)
+	case path == "/assets/settings/oss":
+		h.serveUserOSSSettings(w, r)
+	case path == "/assets/settings/oss/test":
+		h.serveCaller(w, r, http.MethodPost, h.testUserOSS)
 	case path == "/assets/catalog/folders":
 		h.serveCatalogFolders(w, r)
 	case path == "/assets/catalog/assets":
@@ -273,10 +301,6 @@ func (h *Handler) ServeAdminHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch path := r.URL.Path; {
-	case path == "/assets/admin/quota":
-		h.serveAdmin(w, r, http.MethodGet, h.adminQuota)
-	case path == "/assets/admin/grants":
-		h.serveAdmin(w, r, http.MethodPost, h.adminGrant)
 	case path == "/assets/admin/deletions/retry":
 		h.serveAdmin(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 			h.adminSweep(w, r, actor, "deletions", h.maintenance.RetryDeletions)
@@ -302,6 +326,16 @@ func (h *Handler) ServeAdminHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveAdmin(w, r, http.MethodPost, h.adminDeleteResources)
 	case path == "/assets/admin/storage/test":
 		h.serveAdmin(w, r, http.MethodPost, h.adminStorageProbe)
+	case path == "/assets/admin/offload-jobs":
+		h.serveAdmin(w, r, http.MethodGet, h.adminListOffloadJobs)
+	case path == "/assets/admin/deletion-jobs":
+		h.serveAdmin(w, r, http.MethodGet, h.adminListDeletionJobs)
+	case path == "/assets/admin/migrations":
+		h.serveAdmin(w, r, http.MethodGet, h.adminListMigrations)
+	case path == "/assets/admin/migrations/backfill":
+		h.serveAdmin(w, r, http.MethodPost, h.adminBackfillMigrations)
+	case strings.HasPrefix(path, "/assets/admin/migrations/"):
+		h.serveAdminMigrationRetry(w, r)
 	case strings.HasPrefix(path, "/assets/admin/resources/"):
 		h.serveAdminResourceFile(w, r)
 	default:
@@ -347,22 +381,6 @@ func (h *Handler) caller(r *http.Request) (string, bool) {
 
 func (h *Handler) routeNotFound(w http.ResponseWriter) {
 	writeError(w, http.StatusNotFound, "assets.route", "unknown assets route")
-}
-
-// quotaStatus returns the authenticated caller's own quota read model. A
-// user_id naming another account is refused: self routes never expose or change
-// another account, administrator reads go through /assets/admin/quota.
-func (h *Handler) quotaStatus(w http.ResponseWriter, r *http.Request, caller string) {
-	if requested := strings.TrimSpace(r.URL.Query().Get("user_id")); requested != "" && requested != caller {
-		writeError(w, http.StatusForbidden, "assets.forbidden", "a caller may only read its own quota")
-		return
-	}
-	status, err := h.quota.Status(r.Context(), caller)
-	if err != nil {
-		WriteClassified(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"quota": status})
 }
 
 // resolve serves both forms of the resolve endpoint:
@@ -476,6 +494,7 @@ type uploadCompleteRequest struct {
 	UploadKey string `json:"upload_key"`
 	TotalSize int64  `json:"total_size"`
 	Kind      string `json:"kind"`
+	MimeType  string `json:"mime_type"`
 }
 
 // completeUpload joins the chunks, registers the resource and closes the
@@ -495,6 +514,7 @@ func (h *Handler) completeUpload(w http.ResponseWriter, r *http.Request, caller 
 		UploadKey: body.UploadKey,
 		TotalSize: body.TotalSize,
 		Kind:      body.Kind,
+		MimeType:  body.MimeType,
 	})
 	if err != nil {
 		WriteClassified(w, err)
@@ -508,6 +528,7 @@ type registerRequest struct {
 	TotalSize int64  `json:"total_size"`
 	Kind      string `json:"kind"`
 	Mode      string `json:"mode"`
+	MimeType  string `json:"mime_type"`
 }
 
 // registerResource records a direct (client-side) or store (server-side)
@@ -528,6 +549,7 @@ func (h *Handler) registerResource(w http.ResponseWriter, r *http.Request, calle
 		UploadKey: body.UploadKey,
 		TotalSize: body.TotalSize,
 		Kind:      body.Kind,
+		MimeType:  body.MimeType,
 	}
 	var (
 		resource api.Resource
@@ -742,52 +764,76 @@ func (h *Handler) pinVersion(w http.ResponseWriter, r *http.Request, caller, ass
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"version": pinned})
 }
 
-// adminQuota reads the quota of one account named by an administrator.
-func (h *Handler) adminQuota(w http.ResponseWriter, r *http.Request) {
-	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
-	if userID == "" {
-		writeError(w, http.StatusBadRequest, "assets.invalid_input", "user_id is required")
+// serveUserOSSSettings dispatches GET (read the masked current config plus
+// revision history) and PUT (append one revision) on the caller's OSS settings.
+func (h *Handler) serveUserOSSSettings(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		h.serveCaller(w, r, http.MethodGet, h.getCurrentUserOSS)
+	case http.MethodPut:
+		h.serveCaller(w, r, http.MethodPut, h.saveUserOSS)
+	default:
+		if _, ok := h.caller(r); !ok {
+			writeError(w, http.StatusUnauthorized, "assets.unauthenticated", "authentication is required")
+			return
+		}
+		w.Header().Set("Allow", "GET, PUT")
+		writeError(w, http.StatusMethodNotAllowed, "assets.method", "method not allowed")
+	}
+}
+
+// getCurrentUserOSS returns the masked active config and non-secret history.
+func (h *Handler) getCurrentUserOSS(w http.ResponseWriter, r *http.Request, caller string) {
+	if !h.userOSSReady(w) {
 		return
 	}
-	status, err := h.quota.Status(r.Context(), userID)
+	view, err := h.userOSS.CurrentUserOSS(r.Context(), caller)
 	if err != nil {
 		WriteClassified(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"quota": status})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"settings": view})
 }
 
-type adminGrantRequest struct {
-	UserID       string `json:"user_id"`
-	GrantedBytes *int64 `json:"granted_bytes"`
-}
-
-// adminGrant sets the storage grant of one account through the capability's
-// single grant write path and answers with the resulting quota read model.
-func (h *Handler) adminGrant(w http.ResponseWriter, r *http.Request) {
-	var body adminGrantRequest
-	if !decodeJSON(w, r, &body) {
+// saveUserOSS appends one OSS revision. A blank credential pair preserves the
+// previous sealed credential; the secret is never echoed back.
+func (h *Handler) saveUserOSS(w http.ResponseWriter, r *http.Request, caller string) {
+	if !h.userOSSReady(w) {
 		return
 	}
-	userID := strings.TrimSpace(body.UserID)
-	if userID == "" || body.GrantedBytes == nil {
-		writeError(w, http.StatusBadRequest, "assets.invalid_input", "user_id and granted_bytes are required")
+	var req api.SaveUserOSSRequest
+	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if *body.GrantedBytes < 0 {
-		writeError(w, http.StatusBadRequest, "assets.invalid_input", "granted_bytes must be >= 0")
-		return
-	}
-	if err := h.quota.GrantStorage(r.Context(), userID, *body.GrantedBytes); err != nil {
-		WriteClassified(w, err)
-		return
-	}
-	status, err := h.quota.Status(r.Context(), userID)
+	config, err := h.userOSS.SaveUserOSS(r.Context(), caller, req)
 	if err != nil {
 		WriteClassified(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"quota": status})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"settings": config})
+}
+
+// testUserOSS runs the saved-config connectivity self-check.
+func (h *Handler) testUserOSS(w http.ResponseWriter, r *http.Request, caller string) {
+	if !h.userOSSReady(w) {
+		return
+	}
+	result, err := h.userOSS.TestUserOSS(r.Context(), caller)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"probe": result})
+}
+
+// userOSSReady reports whether the OSS settings port is wired. A missing port
+// fails closed as unavailable rather than serving a fabricated config.
+func (h *Handler) userOSSReady(w http.ResponseWriter) bool {
+	if h.userOSS == nil {
+		WriteClassified(w, api.ErrStorageConnectionFailed)
+		return false
+	}
+	return true
 }
 
 type adminLimitRequest struct {
@@ -810,6 +856,9 @@ func (h *Handler) parseResourceFilter(w http.ResponseWriter, r *http.Request, ca
 		Keyword:  strings.TrimSpace(query.Get("keyword")),
 		Kind:     strings.TrimSpace(query.Get("kind")),
 		Location: strings.TrimSpace(query.Get("location")),
+		Provider: strings.TrimSpace(query.Get("provider")),
+		Bucket:   strings.TrimSpace(query.Get("bucket")),
+		Status:   strings.TrimSpace(query.Get("status")),
 		Sort:     strings.TrimSpace(query.Get("sort")),
 		Page:     page,
 		PageSize: pageSize,
@@ -1088,6 +1137,60 @@ func (h *Handler) adminStorageStats(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stats": stats})
 }
 
+// adminListOffloadJobs returns one ordered page of offload outbox jobs for the
+// admin operational read surface, filtered by status and paginated like the
+// other admin listings.
+func (h *Handler) adminListOffloadJobs(w http.ResponseWriter, r *http.Request) {
+	filter, ok := parseJobFilter(w, r)
+	if !ok {
+		return
+	}
+	pageResult, err := h.admin.ListOffloadJobs(r.Context(), filter)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"items":     pageResult.Items,
+		"total":     pageResult.Total,
+		"page":      pageResult.Page,
+		"page_size": pageResult.PageSize,
+	})
+}
+
+// adminListDeletionJobs returns one ordered page of deletion outbox jobs for the
+// admin operational read surface, filtered by status and paginated like the
+// other admin listings.
+func (h *Handler) adminListDeletionJobs(w http.ResponseWriter, r *http.Request) {
+	filter, ok := parseJobFilter(w, r)
+	if !ok {
+		return
+	}
+	pageResult, err := h.admin.ListDeletionJobs(r.Context(), filter)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"items":     pageResult.Items,
+		"total":     pageResult.Total,
+		"page":      pageResult.Page,
+		"page_size": pageResult.PageSize,
+	})
+}
+
+// parseJobFilter reads the shared outbox listing filter: status (empty matches
+// every job) and the clamped pagination parameters. A malformed page/page_size
+// is a 400 before the port is called.
+func parseJobFilter(w http.ResponseWriter, r *http.Request) (api.JobFilter, bool) {
+	page, pageSize, ok := parseAdminPagination(r.URL.Query().Get("page"), r.URL.Query().Get("page_size"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "page and page_size must be integers in range")
+		return api.JobFilter{}, false
+	}
+	return api.JobFilter{Status: strings.TrimSpace(r.URL.Query().Get("status")), Page: page, PageSize: pageSize}, true
+}
+
 type adminDeleteRequest struct {
 	ResourceIDs []string `json:"resource_ids"`
 }
@@ -1109,6 +1212,11 @@ func (h *Handler) adminDeleteResources(w http.ResponseWriter, r *http.Request) {
 		WriteClassified(w, err)
 		return
 	}
+	// The summary keeps the first four reference details; the full count stays
+	// in ReferenceTotal for the panel's "and N more" affordance.
+	if len(result.References) > 4 {
+		result.References = result.References[:4]
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"result": result})
 }
 
@@ -1125,10 +1233,17 @@ func (h *Handler) adminStorageProbe(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"probe": probe})
 }
 
+// maxAdminRangeBytes bounds one admin file range response: a Range request
+// never streams more than 16 MiB in one bounded read.
+const maxAdminRangeBytes = 16 << 20
+
 // serveAdminResourceFile serves the stored bytes of one resource across users
 // for the admin preview: GET /assets/admin/resources/{id}/file. The resource
-// row and bytes come from ReadResourceAsAdmin; the surface only sets the
-// octet-stream content type and length.
+// row and reader come from ReadResourceStreamAsAdmin; the surface sets the
+// content type, an RFC 5987 disposition and a bounded Range response
+// (206 / 416). A missing or failed backing read is classified by the
+// capability. The whole object is opened once; a range response copies only the
+// requested section from the reader, never an io.ReadAll whole body.
 func (h *Handler) serveAdminResourceFile(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		methodNotAllowed(w, http.MethodGet)
@@ -1140,18 +1255,197 @@ func (h *Handler) serveAdminResourceFile(w http.ResponseWriter, r *http.Request)
 		h.routeNotFound(w)
 		return
 	}
-	resource, data, err := h.admin.ReadResourceAsAdmin(r.Context(), parts[0])
+	mode := "file"
+	if r.URL.Query().Get("playback") == "1" {
+		mode = "playback"
+	}
+	resource, reader, total, err := h.admin.ReadResourceStreamAsAdmin(r.Context(), parts[0], mode, 0, 0)
 	if err != nil {
 		WriteClassified(w, err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
-	// inline disposition lets the browser preview image/video resources without
-	// forcing a download; the resource id names the fallback file.
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, resource.ID))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	defer reader.Close()
+
+	contentType := adminResourceContentType(resource)
+	filename := adminResourceFileName(resource)
+	disposition := "inline"
+	if r.URL.Query().Get("download") == "1" {
+		disposition = "attachment"
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", access.ContentDisposition(disposition, filename))
+	w.Header().Set("Accept-Ranges", "bytes")
+
+	rangeHeader := strings.TrimSpace(r.Header.Get("Range"))
+	if rangeHeader == "" || total < 0 {
+		if total >= 0 {
+			w.Header().Set("Content-Length", strconv.FormatInt(total, 10))
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.Copy(w, reader)
+		return
+	}
+	start, length, ok := access.ParseRange(rangeHeader, total)
+	if !ok {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", total))
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	if length == 0 {
+		length = total - start
+	}
+	if length > maxAdminRangeBytes {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", total))
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		return
+	}
+	end := start + length - 1
+	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, total))
+	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+	w.WriteHeader(http.StatusPartialContent)
+	if _, err := io.CopyN(io.Discard, reader, start); err != nil {
+		return
+	}
+	_, _ = io.CopyN(w, reader, length)
+}
+
+// adminListMigrations returns one ordered page of storage migration jobs,
+// filtered by status/resource/source/target location and the clamped page.
+func (h *Handler) adminListMigrations(w http.ResponseWriter, r *http.Request) {
+	if h.migration == nil {
+		WriteClassified(w, fmt.Errorf("%w: storage migration is not wired", api.ErrStoreUnavailable))
+		return
+	}
+	pageNo, pageSize, ok := parseAdminPagination(r.URL.Query().Get("page"), r.URL.Query().Get("page_size"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "page and page_size must be integers in range")
+		return
+	}
+	page, err := h.migration.ListMigrationJobs(r.Context(), api.MigrationFilter{
+		Status:           strings.TrimSpace(r.URL.Query().Get("status")),
+		ResourceID:       strings.TrimSpace(r.URL.Query().Get("resource_id")),
+		SourceLocationID: strings.TrimSpace(r.URL.Query().Get("source_location_id")),
+		TargetLocationID: strings.TrimSpace(r.URL.Query().Get("target_location_id")),
+		Page:             pageNo,
+		PageSize:         pageSize,
+	})
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"page": page})
+}
+
+// adminBackfillMigrations enqueues pending migration jobs for the still-
+// unmigrated candidates of the requested target location. The request body
+// carries the target snapshot id and an optional batch limit.
+func (h *Handler) adminBackfillMigrations(w http.ResponseWriter, r *http.Request) {
+	if h.migration == nil {
+		WriteClassified(w, fmt.Errorf("%w: storage migration is not wired", api.ErrStoreUnavailable))
+		return
+	}
+	var body struct {
+		TargetLocationID string `json:"target_location_id"`
+		Limit            int    `json:"limit"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	target := strings.TrimSpace(body.TargetLocationID)
+	if target == "" {
+		writeError(w, http.StatusBadRequest, "assets.invalid_input", "target_location_id is required")
+		return
+	}
+	enqueued, skipped, err := h.migration.BackfillMigration(r.Context(), target, body.Limit)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"enqueued": enqueued, "skipped": skipped})
+}
+
+// serveAdminMigrationRetry routes POST /assets/admin/migrations/{id}/retry: it
+// resets one terminal failed job back to pending. An unknown id or a non-failed
+// job is classified by the capability; method mismatch is 405 and an unknown
+// path shape is 404.
+func (h *Handler) serveAdminMigrationRetry(w http.ResponseWriter, r *http.Request) {
+	remainder := strings.TrimPrefix(r.URL.Path, "/assets/admin/migrations/")
+	parts := strings.Split(remainder, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] != "retry" {
+		h.routeNotFound(w)
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	if h.migration == nil {
+		WriteClassified(w, fmt.Errorf("%w: storage migration is not wired", api.ErrStoreUnavailable))
+		return
+	}
+	if err := h.migration.RetryMigration(r.Context(), parts[0]); err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"retried": parts[0]})
+}
+
+// adminResourceContentType derives the Content-Type from the stored object
+// key extension; without a recognisable extension the resource kind is not a
+// trustworthy MIME source, so it stays application/octet-stream rather than a
+// hard-coded guess.
+func adminResourceContentType(resource api.Resource) string {
+	ext := strings.ToLower(strings.TrimPrefix(pathExtension(resource.ObjectKey), "."))
+	switch ext {
+	case "png":
+		return "image/png"
+	case "jpg", "jpeg":
+		return "image/jpeg"
+	case "gif":
+		return "image/gif"
+	case "webp":
+		return "image/webp"
+	case "svg":
+		return "image/svg+xml"
+	case "mp4":
+		return "video/mp4"
+	case "webm":
+		return "video/webm"
+	case "mp3":
+		return "audio/mpeg"
+	case "wav":
+		return "audio/wav"
+	case "m4a", "aac":
+		return "audio/mp4"
+	}
+	return "application/octet-stream"
+}
+
+// adminResourceFileName names the downloaded/preview file: the object key
+// basename wins, the resource id is the fallback. Quotes and separators are
+// stripped so the disposition header stays safe.
+func adminResourceFileName(resource api.Resource) string {
+	base := pathBase(resource.ObjectKey)
+	if base == "" {
+		base = resource.ID
+	}
+	return strings.NewReplacer(`"`, "", `\`, "", "/", "", "\r", "", "\n", "").Replace(base)
+}
+
+func pathBase(key string) string {
+	key = strings.TrimPrefix(key, "/")
+	if i := strings.LastIndex(key, "/"); i >= 0 {
+		key = key[i+1:]
+	}
+	return key
+}
+
+func pathExtension(key string) string {
+	base := pathBase(key)
+	if i := strings.LastIndex(base, "."); i > 0 {
+		return base[i:]
+	}
+	return ""
 }
 
 // parseAdminPagination parses the optional page and page_size query integers.

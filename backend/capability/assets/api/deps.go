@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"io"
 	"time"
 
 	auditmodel "bashart/backend/foundation/audit"
@@ -35,6 +36,20 @@ type Objects interface {
 	Verify(ctx context.Context, key string, sample []byte) (ok bool, digest string, bytes int64, err error)
 }
 
+// ObjectsStream is the streaming-read extension an object backend may
+// implement alongside Objects. The []byte whole-object port stays intact
+// (Q11): streaming is an additive seam, not a rewrite of Read/ReadHead.
+//
+// ReadStream opens a bounded reader for the object byte range [start,
+// start+length). length <= 0 means read from start to EOF. The caller owns the
+// returned io.ReadCloser and must close it. size is the whole object size when
+// known; it is negative when the backend cannot report it without a second
+// round trip. A range outside the object is reported as an unsatisfiable
+// classified error, never as an empty silent success.
+type ObjectsStream interface {
+	ReadStream(ctx context.Context, key string, start, length int64) (io.ReadCloser, int64, error)
+}
+
 // KV is the shared cache port (Redis in production): atomic counters, leases
 // and the sliding-window failure counter. It replaces every in-process map the
 // old implementation kept (chunk sessions, reservations, capacity cache,
@@ -45,25 +60,26 @@ type KV interface {
 	Del(ctx context.Context, keys ...string) error
 }
 
-// Reservations is the quota row port: upload_reservations plus the two
-// user_storage tables. A reservation is keyed to an upload identity: Insert
-// records it, Reservation reads it, Release deletes it (returning the deleted
-// row so the caller can restore the day counter), and Grant is the only write
-// path to user_storage_grants.
-type Reservations interface {
-	Insert(ctx context.Context, r Reservation) error
-	Usage(ctx context.Context, userID, day string, now time.Time) (capacity, daily int64, err error)
-	State(ctx context.Context, userID string) (used, granted int64, overSince time.Time, err error)
-	// Reservation reads the row of one upload identity (ErrNotFound if none).
-	Reservation(ctx context.Context, userID, uploadKey string) (Reservation, error)
-	// Release deletes the reservation row of one upload identity and returns the
-	// deleted row (ErrNotFound when there was nothing to release, which makes a
-	// second release a no-op for the caller).
-	Release(ctx context.Context, userID, uploadKey string, now time.Time) (Reservation, error)
-	// Grant upserts user_storage_grants and reconciles over_limit_since: a
-	// grant that now covers usage clears the grace clock, a grant below usage
-	// starts it when no clock is running yet.
-	Grant(ctx context.Context, userID string, grantedBytes int64, now time.Time) error
+// StorageQuota is the narrow storage-quota port the assets capability consumes.
+// Its DTOs mirror the storagequota contract field-by-field; assembly maps the
+// concrete capability's own values into these shapes and forwards to it. assets
+// keeps no second quota rule, grant ledger, reservation or used counter.
+type StorageQuota interface {
+	// Status reports the current quota read model for one account.
+	Status(ctx context.Context, userID string) (QuotaStatus, error)
+	// ReserveUpload checks quota and records one reservation before bytes move.
+	// It is idempotent on (user_id, upload_key).
+	ReserveUpload(ctx context.Context, req ReserveRequest) (Reservation, error)
+	// ReleaseUpload releases the reservation of an upload that will not be
+	// completed (cancel, failure, expiry sweep). Releasing an absent reservation
+	// is a no-op.
+	ReleaseUpload(ctx context.Context, userID, uploadKey string) error
+	// CommitUpload consumes the live reservation of (user_id, upload_key) and
+	// adds sizeBytes to the committed used counter.
+	CommitUpload(ctx context.Context, userID, uploadKey string, sizeBytes int64) error
+	// ReclaimUsed subtracts sizeBytes reclaimed by a committed resource being
+	// deleted. The subtraction is clamped at zero on the quota side.
+	ReclaimUsed(ctx context.Context, userID string, sizeBytes int64) error
 }
 
 // Store is the aggregate row port for resources, chunk sessions, the two
@@ -93,27 +109,29 @@ type Store interface {
 	// per-location breakdowns, plus the pending/failed offload count and the
 	// failed deletion count.
 	AdminStorageStats(ctx context.Context) (AdminStorageStats, error)
-	// DeleteResourceRow removes one resource row and reclaims its stored bytes
-	// from used_bytes in the same transaction; when the account is back within
-	// its grant the over-limit clock is cleared. A missing row is a no-op.
+	// DeleteResourceRow removes one resource row. The used-counter reclaim and
+	// grace-clock clear belong to the injected storagequota capability; this
+	// row port only owns the resources table. A missing row is a no-op.
 	DeleteResourceRow(ctx context.Context, resourceID string) error
 	// DeleteResourceRowThen is DeleteResourceRow with a governance callback run
 	// last inside the same transaction. A missing row is a no-op and runs no
-	// callback; a callback error rolls the row deletion and usage reclaim back.
+	// callback; a callback error rolls the row deletion back.
 	DeleteResourceRowThen(ctx context.Context, resourceID string, then func(tx.Tx) error) error
 	// RestoreResource clears the trash seal of one owned resource in a
 	// transaction after verifying the row still exists and no failed/pending
 	// deletion outbox job owns it. A missing/foreign row is ErrNotFound; a row
 	// owned by the deletion outbox is ErrDeletionPending.
 	RestoreResource(ctx context.Context, ownerUserID, resourceID string) error
-	// CommitResource is the single atomic registration commit: insert the
-	// resource row, add its bytes to used_bytes, maintain over_limit_since and
-	// consume the reservation of (r.UserID, r.UploadKey) in one transaction.
-	// A unique (user_id, upload_key) conflict leaves every table untouched.
+	// CommitResource inserts the resource row. The used-counter move and the
+	// reservation consumption belong to the injected storagequota capability,
+	// called after the row lands. A unique (user_id, upload_key) conflict leaves
+	// the resources table untouched.
 	CommitResource(ctx context.Context, r Resource, now time.Time) error
-	// CommitUsage is the primitive used-counter move without a resource row
-	// (kept for tests and callers that already own a transaction boundary).
-	CommitUsage(ctx context.Context, userID string, size int64, now time.Time) (time.Time, error)
+	// UserScopeBoundBytes sums the ready resources bound to the caller's own
+	// (user-scope) OSS location: the resources and storage_locations tables are
+	// assets-owned, so this read never touches the quota tables. It feeds the
+	// storagequota net-caliber exclusion.
+	UserScopeBoundBytes(ctx context.Context, userID string) (int64, error)
 	// UpdateResourceProbe writes one probe verdict back to the resource row and
 	// stamps probed_at; it reports ErrNotFound when the row disappeared.
 	UpdateResourceProbe(ctx context.Context, r Resource) error
@@ -138,6 +156,11 @@ type Store interface {
 	// capability's own reference source, composed with the externally injected
 	// RefChecker.
 	CatalogReferenced(ctx context.Context, resourceID string) (bool, error)
+	// ReferenceDetails returns the capability's own durable bindings and catalog
+	// references of one resource: ledger rows (excluding scope: index rows),
+	// asset versions and representations. External refs reported by the
+	// RefChecker have no local detail and are not listed here.
+	ReferenceDetails(ctx context.Context, resourceID string) ([]ResourceReference, error)
 	// AcquireAssetReference atomically records one durable consumer binding
 	// (owner_user_id + ref_id) to a resource after verifying the resource
 	// exists for the owner and is not sealed for deletion. Replaying the same
@@ -177,11 +200,19 @@ type Store interface {
 	FailDeletionJob(ctx context.Context, job DeletionJob) error
 	DoneDeletionJob(ctx context.Context, resourceID string) error
 	ClaimDeletionJobs(ctx context.Context, owner string, now time.Time, limit int, lease time.Duration) ([]DeletionJob, error)
+	// ListDeletionJobs applies the outbox filter (status, pagination) and returns
+	// one ordered page for the admin operational read surface. An empty result is
+	// a non-nil empty slice.
+	ListDeletionJobs(ctx context.Context, filter JobFilter) (DeletionJobPage, error)
 
 	// offload outbox
 	EnqueueOffloadJob(ctx context.Context, job OffloadJob) error
 	ClaimOffloadJobs(ctx context.Context, owner string, now time.Time, limit int, lease time.Duration) ([]OffloadJob, error)
 	FinishOffloadJob(ctx context.Context, id, status, lastError string, attempts int, next time.Time) error
+	// ListOffloadJobs applies the outbox filter (status, pagination) and returns
+	// one ordered page for the admin operational read surface. An empty result is
+	// a non-nil empty slice.
+	ListOffloadJobs(ctx context.Context, filter JobFilter) (OffloadJobPage, error)
 
 	// asset catalog
 	InsertAsset(ctx context.Context, a Asset) error
@@ -201,6 +232,14 @@ type Store interface {
 	Representations(ctx context.Context, versionID string) ([]AssetRepresentation, error)
 	InsertAssetRepresentation(ctx context.Context, r AssetRepresentation) error
 	AssetFolder(ctx context.Context, folderID string) (AssetFolder, error)
+
+	// User OSS settings: append-only version rows. The latest row is the active
+	// configuration; ListUserOSSSettings returns every revision newest first.
+	LatestUserOSSSetting(ctx context.Context, userID string) (UserOSSSetting, error)
+	ListUserOSSSettings(ctx context.Context, userID string) ([]UserOSSSetting, error)
+	// InsertUserOSSSetting appends one revision. It returns the persisted row
+	// with its assigned version; existing rows are never updated or deleted.
+	InsertUserOSSSetting(ctx context.Context, setting UserOSSSetting) (UserOSSSetting, error)
 }
 
 // RefChecker is injected by assembly/ (never imported from a business domain):
@@ -237,11 +276,31 @@ type Local interface {
 	Remove(ctx context.Context, path string) error
 }
 
-// Deps is the complete dependency statement of the assets capability: eight
+// LocationBackendResolver is the one axis that maps a placement snapshot to a
+// live object-storage driver. The capability decides which snapshot applies;
+// the resolver opens the sealed credential and builds/caches the driver. It
+// must never fall back to the current active provider when a snapshot cannot be
+// resolved: a missing or undecodable credential surfaces as ErrCredentialsUnavailable,
+// an unknown provider or missing snapshot as ErrLocationUnavailable.
+type LocationBackendResolver interface {
+	Backend(ctx context.Context, snapshot LocationSnapshot) (LocationBackend, error)
+}
+
+// CredentialCodec seals and opens the user OSS access credentials at rest. The
+// keying material lives in the assembly-side implementation; the capability
+// never writes a plaintext secret. A nil codec in Deps means sealing or opening
+// fails closed when a credential is required.
+type CredentialCodec interface {
+	Seal(association, plaintext string) (string, error)
+	Open(association, token string) (string, error)
+}
+
+// Deps is the complete dependency statement of the assets capability: the row
 // ports plus the object-storage setting lookups, no option bag, no
 // post-construction injection. Every mutable fact the capability needs (quota
-// counters, sessions, outbox leases, breaker windows) lives behind one of these
-// ports, so two Module instances over the same ports behave as one.
+// counters, sessions, outbox leases, breaker windows, placement snapshots)
+// lives behind one of these ports, so two Module instances over the same ports
+// behave as one.
 //
 // The setting lookups are function values, not a port, because the levels live
 // in another capability (policysettings) and assembly wires them in: assets
@@ -251,12 +310,28 @@ type Local interface {
 type Deps struct {
 	Objects      Objects
 	KV           KV
-	Reservations Reservations
+	StorageQuota StorageQuota
 	Store        Store
+	Locations    LocationAdmin
 	Refs         RefChecker
 	Clock        Clock
 	IDGen        IDGen
 	Local        Local
+
+	// LocationBackendResolver maps a bound placement snapshot to its live object
+	// driver. It is the one per-location backend seam; the capability never builds
+	// a driver itself.
+	LocationBackendResolver LocationBackendResolver
+
+	// CredentialCodec seals/opens the user OSS credentials. Nil fails closed on a
+	// save that needs a new sealed credential; it is injected by assembly.
+	CredentialCodec CredentialCodec
+
+	// AllowUserS3 reports whether the platform permits users to bind their own S3
+	// (S3-compatible) placement, read from policysettings through assembly. A nil
+	// lookup treats the gate as closed (false): a user s3 setting then falls back
+	// to the platform placement.
+	AllowUserS3 func(ctx context.Context) (bool, error)
 
 	StorageSetting       func(ctx context.Context, id string) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
 	SystemStorageSetting func(ctx context.Context) (bucket, endpoint, cdnBaseURL string, ok bool, err error)

@@ -24,6 +24,8 @@ type fakeRows struct {
 	sealReferenced map[string]bool
 	// restorePending simulates a failed deletion job still owning the row.
 	restorePending map[string]bool
+	// reclaimed records the bytes the deleted rows reported to the quota port.
+	reclaimed map[string]int64
 }
 
 func (f *fakeRows) Resource(_ context.Context, userID, resourceID string) (api.Resource, error) {
@@ -95,6 +97,18 @@ func (f *fakeRows) RestoreResource(_ context.Context, ownerUserID, resourceID st
 	return nil
 }
 
+// ReclaimUsed is the injected storagequota reclaim port: it records the bytes
+// the deleted row reported; the ledger accounting lives in storagequota.
+func (f *fakeRows) ReclaimUsed(_ context.Context, userID string, sizeBytes int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reclaimed == nil {
+		f.reclaimed = map[string]int64{}
+	}
+	f.reclaimed[userID] += sizeBytes
+	return nil
+}
+
 // fakeTx is the non-nil transaction token the rows fake hands the audit hook.
 type fakeTx struct{}
 
@@ -132,6 +146,18 @@ func (a *fakeAudit) Entries() []auditmodel.Entry {
 	out := make([]auditmodel.Entry, len(a.entries))
 	copy(out, a.entries)
 	return out
+}
+
+// fakeResolver returns a legacy backend with no object handle: the deletion
+// invariant keeps the injected current-default driver. Bound-backend tests
+// inject a resolver returning their own driver.
+type fakeResolver struct {
+	backend api.LocationBackend
+	err     error
+}
+
+func (f *fakeResolver) Resolve(_ context.Context, _ api.Resource) (api.LocationBackend, error) {
+	return f.backend, f.err
 }
 
 type fakeObjects struct {
@@ -230,12 +256,14 @@ func (h *harness) deletion(t *testing.T) *T {
 	var seq int
 	var mu sync.Mutex
 	inner, err := New(Deps{
-		Refs:    h.refs,
-		Rows:    h.rows,
-		Objects: h.objects,
-		Jobs:    h.jobs,
-		Audit:   h.audit,
-		Now:     func() time.Time { return h.now },
+		Refs:     h.refs,
+		Rows:     h.rows,
+		Objects:  h.objects,
+		Resolver: &fakeResolver{backend: api.LocationBackend{Legacy: true}},
+		Jobs:     h.jobs,
+		Audit:    h.audit,
+		Quota:    h.rows,
+		Now:      func() time.Time { return h.now },
 		NewID: func() (string, error) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -865,5 +893,111 @@ func TestDelete_ClassifiesEveryTargetWithOutcomeAndReason(t *testing.T) {
 	}
 	if len(h.jobs.failed) != 1 || h.jobs.failed[0].LastError == "" {
 		t.Fatalf("failed job not recorded with a cause: %+v", h.jobs.failed)
+	}
+}
+
+// driverObjects is a full api.Objects handle for the bound-backend test: the
+// narrow fakeObjects above only implements the delete port this invariant uses.
+type driverObjects struct {
+	mu      sync.Mutex
+	deleted []string
+}
+
+func (f *driverObjects) Put(context.Context, string, []byte) error       { return nil }
+func (f *driverObjects) Read(context.Context, string) ([]byte, error)     { return nil, nil }
+func (f *driverObjects) Delete(_ context.Context, key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, key)
+	return nil
+}
+func (f *driverObjects) Join(context.Context, string, []string) error { return nil }
+func (f *driverObjects) ReadHead(context.Context, string, int64) ([]byte, error) {
+	return nil, nil
+}
+func (f *driverObjects) Verify(context.Context, string, []byte) (bool, string, int64, error) {
+	return false, "", 0, nil
+}
+
+// A resource bound to location A is deleted through A's own driver after the
+// platform moved to B; the current-default driver B must not be touched, and the
+// row is never reassigned.
+func TestDelete_DeletesThroughBoundLocationDriver(t *testing.T) {
+	h := newHarness(t)
+	driverA := &driverObjects{}
+	inner, err := New(Deps{
+		Refs:     h.refs,
+		Rows:     h.rows,
+		Objects:  h.objects,
+		Resolver: &fakeResolver{backend: api.LocationBackend{Objects: driverA, Bucket: "media-a", Endpoint: "https://oss-a.example.com"}},
+		Jobs:     h.jobs,
+		Audit:    h.audit,
+		Quota:    h.rows,
+		Now:      func() time.Time { return h.now },
+		NewID:    func() (string, error) { return "job-a", nil },
+		Batch:    32,
+		Lease:    2 * time.Minute,
+		BackoffUnit: 15 * time.Second,
+		MaxShift:    8,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	result, err := inner.Delete(context.Background(), "u1", []string{"r1"})
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(result.Deleted) != 1 || result.Deleted[0] != "r1" {
+		t.Fatalf("deleted = %v, want r1", result.Deleted)
+	}
+	if len(driverA.deleted) != 1 || driverA.deleted[0] != "objects/u1/r1" {
+		t.Fatalf("driver A deletes = %v, want the bound location's driver", driverA.deleted)
+	}
+	if len(h.objects.deleted) != 0 {
+		t.Fatalf("current-default driver B was touched: %v", h.objects.deleted)
+	}
+}
+
+// When the bound location cannot be resolved (missing snapshot, unavailable or
+// undecodable credential), the deletion keeps the row, records a failed retry
+// job with the classified cause and never falls back to the current provider.
+func TestDelete_KeepsRowWhenLocationResolutionFails(t *testing.T) {
+	h := newHarness(t)
+	inner, err := New(Deps{
+		Refs:     h.refs,
+		Rows:     h.rows,
+		Objects:  h.objects,
+		Resolver: &fakeResolver{err: api.ErrLocationUnavailable},
+		Jobs:     h.jobs,
+		Audit:    h.audit,
+		Quota:    h.rows,
+		Now:      func() time.Time { return h.now },
+		NewID:    func() (string, error) { return "job-f", nil },
+		Batch:    32,
+		Lease:    2 * time.Minute,
+		BackoffUnit: 15 * time.Second,
+		MaxShift:    8,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	result, err := inner.Delete(context.Background(), "u1", []string{"r1"})
+	if err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(result.Failed) != 1 || result.Failed[0] != "r1" {
+		t.Fatalf("result = %+v, want r1 failed", result)
+	}
+	if _, ok := h.rows.resources["r1"]; !ok {
+		t.Fatal("row removed although the location is unavailable")
+	}
+	if len(h.jobs.failed) != 1 {
+		t.Fatalf("failed jobs = %+v, want one retry job", h.jobs.failed)
+	}
+	if !strings.Contains(h.jobs.failed[0].LastError, "location unavailable") {
+		t.Fatalf("failed job cause = %q, want the classified location error", h.jobs.failed[0].LastError)
+	}
+	if len(h.objects.deleted) != 0 {
+		t.Fatalf("default driver was touched after a location resolution failure: %v", h.objects.deleted)
 	}
 }

@@ -4,12 +4,11 @@
 // session is a database row plus shared counters — never a process map — so a
 // second instance continues the upload the first one started.
 //
-// Accounting is one atomic store commit: the resource row, the used_bytes
-// increment and the consumption of the upload's reservation land together
-// (api.Store.CommitResource). Every write path asks api.QuotaChecker.CanWrite
-// before any byte moves or any row is written, passing only the bytes that the
-// upload's own live reservation does not already cover (reserved and dailyUsed
-// already count it, so asking for the full TotalSize would charge twice).
+// The admission reservation, used-counter move and reservation consumption are
+// owned by the injected storagequota capability; ingest calls the narrow
+// StorageQuota contract and never keeps a second quota rule. The resource row
+// lands through api.Store.CommitResource; the usage counter follows through the
+// quota port's CommitUpload.
 package ingest
 
 import (
@@ -43,59 +42,62 @@ type objects interface {
 	Delete(ctx context.Context, key string) error
 }
 
-// resources is the narrow resource row port plus the single atomic commit that
-// inserts the row, moves used_bytes and consumes the upload's reservation.
+// resources is the narrow resource row port. CommitResource inserts the row;
+// the used-counter move and reservation consumption follow through the quota
+// port's CommitUpload after the row lands.
 type resources interface {
 	CommitResource(ctx context.Context, r api.Resource, now time.Time) error
 	ResourceByUploadKey(ctx context.Context, userID, uploadKey string) (api.Resource, error)
 }
 
-// quota is the narrow admission port (satisfied by api.QuotaChecker): CanWrite
-// for the bytes a write may add, and Reserve for renewing an expired
-// reservation of the same upload before admitting it (see additionalBytes).
+// quota is the injected storagequota port (mirrored DTOs from api).
+// ReserveUpload is the admission and reservation entry; CommitUpload consumes
+// the reservation and adds the committed bytes to the used counter; ReleaseUpload
+// frees a reservation for a cancelled or failed upload.
 type quota interface {
-	CanWrite(ctx context.Context, userID string, size int64) error
-	Reserve(ctx context.Context, req api.UploadRequest) (api.Reservation, error)
+	Status(ctx context.Context, userID string) (api.QuotaStatus, error)
+	ReserveUpload(ctx context.Context, req api.ReserveRequest) (api.Reservation, error)
+	CommitUpload(ctx context.Context, userID, uploadKey string, sizeBytes int64) error
+	ReleaseUpload(ctx context.Context, userID, uploadKey string) error
 }
 
-// reservations is the narrow reservation lookup: ingest subtracts the upload's
-// own live reservation from the CanWrite size, because reserved and dailyUsed
-// already count those bytes. Asking for the full TotalSize would charge the
-// same bytes twice and reject valid reserved uploads.
-type reservations interface {
-	Reservation(ctx context.Context, userID, uploadKey string) (api.Reservation, error)
+// locations is the narrow active-snapshot resolver: a new resource binds to the
+// current active platform location. A missing active location leaves the
+// resource unbound; the legacy read path keeps its existing behaviour.
+type locations interface {
+	ActivePlatformLocation(ctx context.Context) (api.LocationPlacement, bool, error)
 }
 
 // Deps is the subpackage's complete dependency statement.
 type Deps struct {
-	Sessions     sessions
-	Active       active
-	Objects      objects
-	Resources    resources
-	Quota        quota
-	Reservations reservations
-	Now          func() time.Time
-	NewID        func() (string, error)
-	ChunkSize    int64
-	Tolerance    int64
-	SessionTTL   time.Duration
-	MaxActive    int
+	Sessions  sessions
+	Active    active
+	Objects   objects
+	Resources resources
+	Locations locations
+	Quota     quota
+	Now       func() time.Time
+	NewID     func() (string, error)
+	ChunkSize int64
+	Tolerance int64
+	SessionTTL time.Duration
+	MaxActive int
 }
 
 // T is the ingest facade. Its fields are frozen at construction.
 type T struct {
-	sessions     sessions
-	active       active
-	objects      objects
-	resources    resources
-	quota        quota
-	reservations reservations
-	now          func() time.Time
-	newID        func() (string, error)
-	chunkSize    int64
-	tolerance    int64
-	sessionTTL   time.Duration
-	maxActive    int
+	sessions  sessions
+	active    active
+	objects   objects
+	resources resources
+	locations locations
+	quota     quota
+	now       func() time.Time
+	newID     func() (string, error)
+	chunkSize int64
+	tolerance int64
+	sessionTTL time.Duration
+	maxActive int
 }
 
 // Defaults are applied when the caller leaves a geometry value at zero.
@@ -108,25 +110,25 @@ const (
 
 // New validates the ports and freezes the geometry.
 func New(deps Deps) (*T, error) {
-	if deps.Sessions == nil || deps.Active == nil || deps.Objects == nil || deps.Resources == nil || deps.Quota == nil || deps.Reservations == nil {
-		return nil, fmt.Errorf("%w: ingest needs Sessions, Active, Objects, Resources, Quota and Reservations", api.ErrInvalidInput)
+	if deps.Sessions == nil || deps.Active == nil || deps.Objects == nil || deps.Resources == nil || deps.Locations == nil || deps.Quota == nil {
+		return nil, fmt.Errorf("%w: ingest needs Sessions, Active, Objects, Resources, Locations and Quota", api.ErrInvalidInput)
 	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: ingest needs Now and NewID", api.ErrInvalidInput)
 	}
 	t := &T{
-		sessions:     deps.Sessions,
-		active:       deps.Active,
-		objects:      deps.Objects,
-		resources:    deps.Resources,
-		quota:        deps.Quota,
-		reservations: deps.Reservations,
-		now:          deps.Now,
-		newID:        deps.NewID,
-		chunkSize:    deps.ChunkSize,
-		tolerance:    deps.Tolerance,
-		sessionTTL:   deps.SessionTTL,
-		maxActive:    deps.MaxActive,
+		sessions:  deps.Sessions,
+		active:    deps.Active,
+		objects:   deps.Objects,
+		resources: deps.Resources,
+		locations: deps.Locations,
+		quota:     deps.Quota,
+		now:       deps.Now,
+		newID:     deps.NewID,
+		chunkSize: deps.ChunkSize,
+		tolerance: deps.Tolerance,
+		sessionTTL: deps.SessionTTL,
+		maxActive: deps.MaxActive,
 	}
 	if t.chunkSize <= 0 {
 		t.chunkSize = defaultChunkSize
@@ -143,59 +145,17 @@ func New(deps Deps) (*T, error) {
 	return t, nil
 }
 
-// admit is the one admission call of every ingest write path: it asks CanWrite
-// for the bytes this upload's own reservation does not already cover, after
-// renewing an expired reservation when needed.
-func (t *T) admit(ctx context.Context, userID, uploadKey string, size int64, now time.Time) error {
-	additional, err := t.additionalBytes(ctx, userID, uploadKey, size, now)
-	if err != nil {
-		return err
-	}
-	return t.quota.CanWrite(ctx, userID, additional)
-}
-
-// additionalBytes is the part of size that the upload's own reservation does not
-// already cover. A live reservation is counted in both reserved and dailyUsed,
-// so only the remainder may be passed to CanWrite: passing the full TotalSize
-// would charge the same bytes twice and reject a valid reserved upload (for
-// example 12 GiB reserved against the 20 GiB grant and daily budget).
-//
-// An expired reservation no longer counts in reserved, but its bytes may still
-// sit in today's shared day counter: KV keeps a day's increments until the UTC
-// day ends. Charging the full size again would then double-count the day (a
-// 12 GiB upload whose reservation expired at +90m could not continue or
-// register). Such a reservation is therefore renewed first through the same
-// release-and-rebook path ReserveUpload uses, which rolls back only the old
-// share and books a fresh one; the request is then covered like a live
-// reservation. A reservation lookup failure other than ErrNotFound fails closed.
-func (t *T) additionalBytes(ctx context.Context, userID, uploadKey string, size int64, now time.Time) (int64, error) {
-	reservation, err := t.reservations.Reservation(ctx, userID, uploadKey)
-	switch {
-	case err == nil:
-		if reservation.Size > 0 && reservation.ExpiresAt.After(now) {
-			if reservation.Size >= size {
-				return 0, nil
-			}
-			return size - reservation.Size, nil
-		}
-		// Expired: renew it (the old row's day share is rolled back, a fresh
-		// reservation is booked) so the request is not charged twice for the day.
-		// The renewed reservation normally has exactly the requested size, so the
-		// request is fully covered; a concurrent winner of another size still
-		// leaves its own share to be subtracted.
-		renewed, rerr := t.quota.Reserve(ctx, api.UploadRequest{UserID: userID, UploadKey: uploadKey, TotalSize: size})
-		if rerr != nil {
-			return 0, rerr
-		}
-		if renewed.Size >= size || renewed.Size <= 0 || !renewed.ExpiresAt.After(now) {
-			return 0, nil
-		}
-		return size - renewed.Size, nil
-	case errors.Is(err, api.ErrNotFound):
-		return size, nil
-	default:
-		return 0, internal.StoreError(err)
-	}
+// admit is the one admission call of every ingest write path: it asks the
+// injected storagequota port to reserve the upload's bytes. The port is
+// idempotent on (user_id, upload_key) and owns the live-reservation accounting,
+// the grant check and the daily-budget check; ingest keeps no second arithmetic.
+func (t *T) admit(ctx context.Context, userID, uploadKey string, size int64) error {
+	_, err := t.quota.ReserveUpload(ctx, api.ReserveRequest{
+		UserID:    userID,
+		UploadKey: uploadKey,
+		SizeBytes: size,
+	})
+	return err
 }
 
 // UploadChunk stores one chunk and returns the durable session state. Opening a
@@ -221,7 +181,7 @@ func (t *T) UploadChunk(ctx context.Context, req api.ChunkRequest) (api.ChunkSta
 	admitted := false
 	if errors.Is(err, api.ErrNotFound) {
 		// Opening a session is a write path: admit before inserting the row.
-		if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize, now); err != nil {
+		if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize); err != nil {
 			return api.ChunkState{}, err
 		}
 		admitted = true
@@ -235,7 +195,7 @@ func (t *T) UploadChunk(ctx context.Context, req api.ChunkRequest) (api.ChunkSta
 		if err := t.discard(ctx, session); err != nil {
 			return api.ChunkState{}, err
 		}
-		if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize, now); err != nil {
+		if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize); err != nil {
 			return api.ChunkState{}, err
 		}
 		admitted = true
@@ -255,7 +215,7 @@ func (t *T) UploadChunk(ctx context.Context, req api.ChunkRequest) (api.ChunkSta
 		return session, nil
 	}
 	if !admitted {
-		if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize, now); err != nil {
+		if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize); err != nil {
 			return api.ChunkState{}, err
 		}
 	}
@@ -358,9 +318,8 @@ func (t *T) CompleteChunk(ctx context.Context, req api.UploadRequest) (api.Resou
 		return api.Resource{}, fmt.Errorf("%w: missing chunks %v", api.ErrInvalidInput, missing)
 	}
 
-	// Admission before any byte moves: Join is the point of no return. Only the
-	// bytes not already covered by this upload's live reservation are new.
-	if err := t.admit(ctx, req.UserID, req.UploadKey, session.TotalSize, now); err != nil {
+	// Admission before any byte moves: Join is the point of no return.
+	if err := t.admit(ctx, req.UserID, req.UploadKey, session.TotalSize); err != nil {
 		return api.Resource{}, err
 	}
 	objectKey := req.ObjectKey
@@ -389,9 +348,9 @@ func (t *T) CompleteChunk(ctx context.Context, req api.UploadRequest) (api.Resou
 // (user_id, upload_key) always returns the same resource row. When data is
 // non-nil it is the server-supplied payload of the upload: admission runs
 // before any byte moves, then the object is stored at the upload's object key
-// and the single atomic commit inserts the row, moves used_bytes and consumes
-// the reservation. A nil data slice is the metadata-only registration path
-// (direct and store registrations where the bytes already exist).
+// and the row lands; the usage counter follows through the quota port. A nil
+// data slice is the metadata-only registration path (direct and store
+// registrations where the bytes already exist).
 func (t *T) Register(ctx context.Context, req api.UploadRequest, data []byte) (api.Resource, error) {
 	if req.UserID == "" || req.UploadKey == "" {
 		return api.Resource{}, fmt.Errorf("%w: user_id and upload_key are required", api.ErrInvalidInput)
@@ -422,7 +381,7 @@ func (t *T) Register(ctx context.Context, req api.UploadRequest, data []byte) (a
 }
 
 // register is the direct/store registration path: idempotent lookup, admission,
-// then the single atomic commit.
+// then the resource commit.
 func (t *T) register(ctx context.Context, req api.UploadRequest, now time.Time) (api.Resource, error) {
 	existing, err := t.resources.ResourceByUploadKey(ctx, req.UserID, req.UploadKey)
 	if err == nil {
@@ -431,7 +390,7 @@ func (t *T) register(ctx context.Context, req api.UploadRequest, now time.Time) 
 	if !errors.Is(err, api.ErrNotFound) {
 		return api.Resource{}, internal.StoreError(err)
 	}
-	if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize, now); err != nil {
+	if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize); err != nil {
 		return api.Resource{}, err
 	}
 	return t.commit(ctx, req, now)
@@ -452,7 +411,7 @@ func (t *T) putBytes(ctx context.Context, req api.UploadRequest, data []byte, no
 	if !errors.Is(err, api.ErrNotFound) {
 		return api.Resource{}, internal.StoreError(err)
 	}
-	if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize, now); err != nil {
+	if err := t.admit(ctx, req.UserID, req.UploadKey, req.TotalSize); err != nil {
 		return api.Resource{}, err
 	}
 	objectKey := req.ObjectKey
@@ -461,7 +420,7 @@ func (t *T) putBytes(ctx context.Context, req api.UploadRequest, data []byte, no
 	}
 	req.ObjectKey = objectKey
 	// Mint the identity before the object lands: an ID failure leaves no bytes.
-	resource, err := t.newResource(req, now)
+	resource, err := t.newResource(ctx, req, now)
 	if err != nil {
 		return api.Resource{}, err
 	}
@@ -480,13 +439,22 @@ func (t *T) putBytes(ctx context.Context, req api.UploadRequest, data []byte, no
 		}
 		return api.Resource{}, internal.StoreError(err)
 	}
+	if err := t.commitUsage(ctx, resource); err != nil {
+		// The resource row landed; release the admission reservation best-effort
+		// so it does not hold capacity until its TTL.
+		_ = t.quota.ReleaseUpload(ctx, resource.UserID, resource.UploadKey)
+		return api.Resource{}, err
+	}
 	return resource, nil
 }
 
 // newResource derives one resource row for req: the object key falls back to
 // the upload's canonical key and the kind falls back to "file", so every
-// ingest path names objects and rows the same way.
-func (t *T) newResource(req api.UploadRequest, now time.Time) (api.Resource, error) {
+// ingest path names objects and rows the same way. When an active platform
+// location snapshot resolves, the row binds to it and records the snapshot's
+// non-secret placement facts; an unknown fact stays empty rather than
+// fabricated. A missing active location leaves the row unbound.
+func (t *T) newResource(ctx context.Context, req api.UploadRequest, now time.Time) (api.Resource, error) {
 	id, err := t.newID()
 	if err != nil {
 		return api.Resource{}, err
@@ -499,37 +467,64 @@ func (t *T) newResource(req api.UploadRequest, now time.Time) (api.Resource, err
 	if kind == "" {
 		kind = "file"
 	}
-	return api.Resource{
+	resource := api.Resource{
 		ID:          id,
 		UserID:      req.UserID,
 		Kind:        kind,
 		ObjectKey:   objectKey,
 		StoredBytes: req.TotalSize,
+		SizeBytes:   req.TotalSize,
+		MimeType:    req.MimeType,
+		Status:      api.ResourceStatusReady,
 		IngestMode:  req.Mode,
 		UploadKey:   req.UploadKey,
 		CreatedAt:   now,
-	}, nil
+	}
+	placement, ok, err := t.locations.ActivePlatformLocation(ctx)
+	if err != nil {
+		return api.Resource{}, internal.StoreError(err)
+	}
+	if ok {
+		resource.StorageLocID = placement.LocationID
+		resource.Provider = placement.Provider
+		resource.Bucket = placement.Bucket
+		resource.PublicURL = placement.PublicBaseURL
+	}
+	return resource, nil
 }
 
-// commit builds the resource row and performs the single atomic registration
-// commit: insert resource, add used_bytes, maintain the over-limit clock and
-// consume the upload's reservation. A concurrent winner is read back so the
-// loser of the unique (user_id, upload_key) index never reports a failure.
+// commit builds the resource row and performs the registration commit: insert
+// resource through the store, then consume the reservation and add the committed
+// bytes to the used counter through the quota port. A concurrent winner is read
+// back so the loser of the unique (user_id, upload_key) index never reports a
+// failure.
 func (t *T) commit(ctx context.Context, req api.UploadRequest, now time.Time) (api.Resource, error) {
-	resource, err := t.newResource(req, now)
+	resource, err := t.newResource(ctx, req, now)
 	if err != nil {
 		return api.Resource{}, err
 	}
 	if err := t.resources.CommitResource(ctx, resource, now); err != nil {
 		// A concurrent instance may have won the unique (user_id, upload_key)
-		// index; its transaction committed and ours rolled back completely
-		// (usage and reservation untouched), so return the winner's row.
+		// index; its transaction committed and ours rolled back completely, so
+		// return the winner's row.
 		if winner, readErr := t.resources.ResourceByUploadKey(ctx, req.UserID, req.UploadKey); readErr == nil {
 			return winner, nil
 		}
 		return api.Resource{}, internal.StoreError(err)
 	}
+	if err := t.commitUsage(ctx, resource); err != nil {
+		_ = t.quota.ReleaseUpload(ctx, resource.UserID, resource.UploadKey)
+		return api.Resource{}, err
+	}
 	return resource, nil
+}
+
+// commitUsage hands the committed bytes to the injected storagequota port:
+// it consumes the upload's reservation and adds StoredBytes to the used
+// counter. The failure is surfaced as the quota port's own classified error;
+// ingest keeps no second ledger rule.
+func (t *T) commitUsage(ctx context.Context, resource api.Resource) error {
+	return t.quota.CommitUpload(ctx, resource.UserID, resource.UploadKey, resource.StoredBytes)
 }
 
 // open creates the one session of an upload identity, enforcing the per-user

@@ -162,7 +162,7 @@ func TestResolve_ThreeLevelFallback(t *testing.T) {
 }
 
 func TestURL_PrefersCDNAndRejectsIncomplete(t *testing.T) {
-	got, err := URL(Setting{Bucket: "b", Endpoint: "https://oss/", CDNBaseURL: "https://cdn/"}, "/objects/k", "tok")
+	got, err := URL(Setting{Bucket: "b", Endpoint: "https://oss/", CDNBaseURL: "https://cdn/", CDNAuthMode: "public"}, "/objects/k", "tok")
 	if err != nil {
 		t.Fatalf("url: %v", err)
 	}

@@ -2,8 +2,9 @@ package store_test
 
 // Recycle-bin workflow through the real assets.Module over a real SQLite store:
 // scope bindings, trash (soft delete), restore and purge (hard delete) are
-// checked against real rows and the quota ledger. Only the non-database ports
-// (object store, KV, clock, refs) are the in-memory contracttest fake.
+// checked against real rows. Only the non-database ports (object store, KV,
+// clock, refs) are the in-memory contracttest fake; the quota ledger belongs to
+// the injected storagequota capability and is asserted there.
 
 import (
 	"errors"
@@ -15,7 +16,6 @@ import (
 
 func TestAssetRecycleBin_TrashRestorePurgeWorkflowSQLite(t *testing.T) {
 	fx := newSQLiteFixture(t)
-	fx.grant("u1", 1<<20)
 	ctx := fx.ctx()
 
 	r1, err := fx.module.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "k1", Kind: "image"}, make([]byte, 100))
@@ -30,10 +30,6 @@ func TestAssetRecycleBin_TrashRestorePurgeWorkflowSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("put r3: %v", err)
 	}
-	if used := fx.usedBytes("u1"); used != 600 {
-		t.Fatalf("used after puts = %d, want 600", used)
-	}
-
 	// r1 is referenced by an external consumer; r2 is bound to opaque project
 	// and canvas scopes. A scope binding is an ownership index, not a content
 	// reference: it must not block trash/purge and it survives restore, but it
@@ -80,9 +76,6 @@ func TestAssetRecycleBin_TrashRestorePurgeWorkflowSQLite(t *testing.T) {
 		if trashed.Outcomes[i] != wantOutcomes[i] {
 			t.Fatalf("outcome %d = %+v, want %+v", i, trashed.Outcomes[i], wantOutcomes[i])
 		}
-	}
-	if used := fx.usedBytes("u1"); used != 600 {
-		t.Fatalf("trash changed used bytes to %d, want 600 (only a hard delete reclaims)", used)
 	}
 	if _, ok := fx.fake.Objects[r2.ObjectKey]; !ok {
 		t.Fatal("trash deleted the physical object")
@@ -158,9 +151,6 @@ func TestAssetRecycleBin_TrashRestorePurgeWorkflowSQLite(t *testing.T) {
 		purged.Outcomes[0].Outcome != api.OutcomeDeleted {
 		t.Fatalf("purge result = %+v", purged)
 	}
-	if used := fx.usedBytes("u1"); used != 400 {
-		t.Fatalf("used after purge r2 = %d, want 400", used)
-	}
 	if _, ok := fx.fake.Objects[r2.ObjectKey]; ok {
 		t.Fatal("purge left the physical object behind")
 	}
@@ -187,9 +177,6 @@ func TestAssetRecycleBin_TrashRestorePurgeWorkflowSQLite(t *testing.T) {
 	if _, ok := fx.fake.Objects[r1.ObjectKey]; !ok {
 		t.Fatal("referenced purge deleted the object")
 	}
-	if used := fx.usedBytes("u1"); used != 400 {
-		t.Fatalf("referenced purge changed used bytes to %d, want 400", used)
-	}
 
 	// A failed physical delete keeps the row, records a failed outbox job with
 	// the cause, reports a classified failure and still appears in the trash
@@ -210,9 +197,6 @@ func TestAssetRecycleBin_TrashRestorePurgeWorkflowSQLite(t *testing.T) {
 	if len(failed.Failed) != 1 || failed.Failed[0] != r4.ID || len(failed.Deleted) != 0 ||
 		len(failed.Outcomes) != 1 || failed.Outcomes[0].Outcome != api.OutcomeFailed || failed.Outcomes[0].Reason != api.ReasonDeleteFailed {
 		t.Fatalf("failed purge = %+v", failed)
-	}
-	if used := fx.usedBytes("u1"); used != 450 {
-		t.Fatalf("failed purge changed used bytes to %d, want 450", used)
 	}
 	pendingPage, err := fx.module.ListResources(ctx, api.AdminResourceFilter{UserID: "u1", State: api.ResourceStateTrashed})
 	if err != nil || pendingPage.Total != 1 || pendingPage.Items[0].ID != r4.ID ||
@@ -240,9 +224,6 @@ func TestAssetRecycleBin_TrashRestorePurgeWorkflowSQLite(t *testing.T) {
 	}
 	if got := fx.count(`SELECT COUNT(*) FROM resources WHERE id = ?`, r4.ID); got != 0 {
 		t.Fatalf("r4 row survived retry: %d", got)
-	}
-	if used := fx.usedBytes("u1"); used != 400 {
-		t.Fatalf("used after retry = %d, want 400", used)
 	}
 	finalTrash, err := fx.module.ListResources(ctx, api.AdminResourceFilter{UserID: "u1", State: api.ResourceStateTrashed})
 	if err != nil || finalTrash.Total != 0 || finalTrash.Items == nil {

@@ -42,6 +42,13 @@ type objects interface {
 	Delete(ctx context.Context, key string) error
 }
 
+// resolver resolves the object-storage backend bound to a resource (location
+// invariant). It returns a legacy backend with no object handle when the
+// resource keeps the existing current-default path.
+type resolver interface {
+	Resolve(ctx context.Context, resource api.Resource) (api.LocationBackend, error)
+}
+
 // jobs is the narrow deletion-outbox port.
 type jobs interface {
 	FailDeletionJob(ctx context.Context, job api.DeletionJob) error
@@ -49,13 +56,22 @@ type jobs interface {
 	ClaimDeletionJobs(ctx context.Context, owner string, now time.Time, limit int, lease time.Duration) ([]api.DeletionJob, error)
 }
 
+// quota is the injected storagequota reclaim port: once the resource row is
+// gone, its committed bytes are subtracted from the used counter. assets keeps
+// no second ledger or over-limit clock.
+type quota interface {
+	ReclaimUsed(ctx context.Context, userID string, sizeBytes int64) error
+}
+
 // Deps is the subpackage's complete dependency statement.
 type Deps struct {
 	Refs        refs
 	Rows        rows
 	Objects     objects
+	Resolver    resolver
 	Jobs        jobs
 	Audit       auditmodel.Sink
+	Quota       quota
 	Now         func() time.Time
 	NewID       func() (string, error)
 	Batch       int
@@ -69,8 +85,10 @@ type T struct {
 	refs        refs
 	rows        rows
 	objects     objects
+	resolver    resolver
 	jobs        jobs
 	audit       auditmodel.Sink
+	quota       quota
 	now         func() time.Time
 	newID       func() (string, error)
 	batch       int
@@ -90,8 +108,14 @@ func New(deps Deps) (*T, error) {
 	if deps.Refs == nil || deps.Rows == nil || deps.Objects == nil || deps.Jobs == nil {
 		return nil, fmt.Errorf("%w: deletion needs Refs, Rows, Objects and Jobs", api.ErrInvalidInput)
 	}
+	if deps.Resolver == nil {
+		return nil, fmt.Errorf("%w: deletion needs the location Resolver", api.ErrInvalidInput)
+	}
 	if deps.Audit == nil {
 		return nil, fmt.Errorf("%w: deletion needs Audit (a resource delete must never be unattributed)", api.ErrInvalidInput)
+	}
+	if deps.Quota == nil {
+		return nil, fmt.Errorf("%w: deletion needs Quota", api.ErrInvalidInput)
 	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: deletion needs Now and NewID", api.ErrInvalidInput)
@@ -100,8 +124,10 @@ func New(deps Deps) (*T, error) {
 		refs:        deps.Refs,
 		rows:        deps.Rows,
 		objects:     deps.Objects,
+		resolver:    deps.Resolver,
 		jobs:        deps.Jobs,
 		audit:       deps.Audit,
+		quota:       deps.Quota,
 		now:         deps.Now,
 		newID:       deps.NewID,
 		batch:       deps.Batch,
@@ -173,7 +199,16 @@ func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (ap
 			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeNotFound, Reason: api.ReasonNotFound})
 			continue
 		}
-		if err := t.objects.Delete(ctx, resource.ObjectKey); err != nil {
+		deleter, err := t.deleteBackend(ctx, resource)
+		if err != nil {
+			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
+				return result, internal.StoreError(jobErr)
+			}
+			result.Failed = append(result.Failed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeleteFailed})
+			continue
+		}
+		if err := deleter.Delete(ctx, resource.ObjectKey); err != nil {
 			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
 				return result, internal.StoreError(jobErr)
 			}
@@ -194,6 +229,17 @@ func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (ap
 		}
 		if err := t.rows.DeleteResourceRowThen(ctx, resource.ID, then); err != nil {
 			// The object is gone but the row is not: retry the row delete.
+			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
+				return result, internal.StoreError(jobErr)
+			}
+			result.Failed = append(result.Failed, id)
+			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeleteCommitFailed})
+			continue
+		}
+		if err := t.quota.ReclaimUsed(ctx, resource.UserID, resource.StoredBytes); err != nil {
+			// The row is gone; record the failure and let the retry sweep seal
+			// the absent row and close the job. The reclaim is idempotent and
+			// clamps at zero on the quota side.
 			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
 				return result, internal.StoreError(jobErr)
 			}
@@ -372,7 +418,28 @@ func (t *T) RetryDue(ctx context.Context, owner string, limit int) (int, error) 
 			retried++
 			continue
 		}
-		if err := t.objects.Delete(ctx, job.ObjectKey); err != nil {
+		resource, err := t.rows.Resource(ctx, job.UserID, job.ResourceID)
+		if errors.Is(err, api.ErrNotFound) {
+			if err := t.jobs.DoneDeletionJob(ctx, job.ResourceID); err != nil {
+				return retried, internal.StoreError(err)
+			}
+			retried++
+			continue
+		}
+		if err != nil {
+			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now, err); jobErr != nil {
+				return retried, internal.StoreError(jobErr)
+			}
+			continue
+		}
+		deleter, err := t.deleteBackend(ctx, resource)
+		if err != nil {
+			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now, err); jobErr != nil {
+				return retried, internal.StoreError(jobErr)
+			}
+			continue
+		}
+		if err := deleter.Delete(ctx, job.ObjectKey); err != nil {
 			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now, err); jobErr != nil {
 				return retried, internal.StoreError(jobErr)
 			}
@@ -386,6 +453,12 @@ func (t *T) RetryDue(ctx context.Context, owner string, limit int) (int, error) 
 			continue
 		}
 		if err := t.rows.DeleteResourceRowThen(ctx, job.ResourceID, then); err != nil {
+			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now, err); jobErr != nil {
+				return retried, internal.StoreError(jobErr)
+			}
+			continue
+		}
+		if err := t.quota.ReclaimUsed(ctx, resource.UserID, resource.StoredBytes); err != nil {
 			if jobErr := t.recordFailedAttempt(ctx, job, attempts, now, err); jobErr != nil {
 				return retried, internal.StoreError(jobErr)
 			}
@@ -410,6 +483,21 @@ func (t *T) recordFailedAttempt(ctx context.Context, job api.DeletionJob, attemp
 	job.LeaseOwner = ""
 	job.LeaseExpiresAt = time.Time{}
 	return t.jobs.FailDeletionJob(ctx, job)
+}
+
+// deleteBackend resolves the bound object-storage backend for one resource. A
+// legacy resource with no recorded facts keeps the injected current-default
+// driver; a location/credential failure is returned classified so the row is
+// kept and recorded as a failed retry instead of being silently reassigned.
+func (t *T) deleteBackend(ctx context.Context, resource api.Resource) (objects, error) {
+	backend, err := t.resolver.Resolve(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	if backend.Objects != nil {
+		return backend.Objects, nil
+	}
+	return t.objects, nil
 }
 
 // deleteThen builds the governance callback for one resource row deletion: a

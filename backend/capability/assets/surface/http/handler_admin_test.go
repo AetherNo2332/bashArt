@@ -1,11 +1,14 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,12 +20,26 @@ import (
 // routes. The other ports are zero stubs: the admin surface only forwards the
 // management calls, it never re-implements the capability rules.
 type fakeAdminServices struct {
-	page        api.AdminResourcePage
-	stats       api.AdminStorageStats
-	result      api.DeleteResult
-	err         error
-	listCalls   []api.AdminResourceFilter
-	deleteCalls [][]string
+	page         api.AdminResourcePage
+	stats        api.AdminStorageStats
+	result       api.DeleteResult
+	err          error
+	fileResource api.Resource
+	fileData     []byte
+	fileErr      error
+	listCalls    []api.AdminResourceFilter
+	deleteCalls  [][]string
+	offloadJobs  api.OffloadJobPage
+	deletionJobs api.DeletionJobPage
+	jobFilters   []api.JobFilter
+
+	migrationPage      api.MigrationPage
+	migrationEnqueued int
+	migrationSkipped  int
+	migrationFilter    api.MigrationFilter
+	retryCalls         []string
+	backfillTarget     string
+	backfillLimit      int
 }
 
 // AdminResources.
@@ -61,7 +78,59 @@ func (f *fakeAdminServices) ReadResourceAsAdmin(_ context.Context, resourceID st
 	if f.err != nil {
 		return api.Resource{}, nil, f.err
 	}
-	return api.Resource{}, nil, api.ErrNotFound
+	if f.fileErr != nil {
+		return api.Resource{}, nil, f.fileErr
+	}
+	return f.fileResource, f.fileData, nil
+}
+
+func (f *fakeAdminServices) ReadResourceStreamAsAdmin(_ context.Context, resourceID, _ string, start, length int64) (api.Resource, io.ReadCloser, int64, error) {
+	if f.err != nil {
+		return api.Resource{}, nil, 0, f.err
+	}
+	if f.fileErr != nil {
+		return api.Resource{}, nil, 0, f.fileErr
+	}
+	data := f.fileData
+	if start > 0 && int(start) < len(data) {
+		data = data[start:]
+	}
+	if length > 0 && int(length) < len(data) {
+		data = data[:length]
+	}
+	return f.fileResource, io.NopCloser(bytes.NewReader(data)), int64(len(f.fileData)), nil
+}
+
+// MigrationAdmin.
+
+func (f *fakeAdminServices) ListMigrationJobs(_ context.Context, filter api.MigrationFilter) (api.MigrationPage, error) {
+	f.migrationFilter = filter
+	return f.migrationPage, nil
+}
+func (f *fakeAdminServices) BackfillMigration(_ context.Context, target string, limit int) (int, int, error) {
+	f.backfillTarget = target
+	f.backfillLimit = limit
+	return f.migrationEnqueued, f.migrationSkipped, nil
+}
+func (f *fakeAdminServices) RetryMigration(_ context.Context, id string) error {
+	f.retryCalls = append(f.retryCalls, id)
+	return nil
+}
+
+func (f *fakeAdminServices) ListOffloadJobs(_ context.Context, filter api.JobFilter) (api.OffloadJobPage, error) {
+	f.jobFilters = append(f.jobFilters, filter)
+	if f.err != nil {
+		return api.OffloadJobPage{}, f.err
+	}
+	return f.offloadJobs, nil
+}
+
+func (f *fakeAdminServices) ListDeletionJobs(_ context.Context, filter api.JobFilter) (api.DeletionJobPage, error) {
+	f.jobFilters = append(f.jobFilters, filter)
+	if f.err != nil {
+		return api.DeletionJobPage{}, f.err
+	}
+	return f.deletionJobs, nil
 }
 
 // ResourceManager (zero stubs; the admin routes never call these).
@@ -107,13 +176,17 @@ func (f *fakeAdminServices) UnbindResourceScope(context.Context, string, string,
 	return nil
 }
 
-// QuotaChecker.
-
-func (f *fakeAdminServices) Status(context.Context, string) (api.QuotaStatus, error) {
-	return api.QuotaStatus{}, nil
+// UserOSS defaults: the OSS settings surface is exercised by its own test with a
+// stubbed port; the shared fake returns empty values.
+func (f *fakeAdminServices) CurrentUserOSS(_ context.Context, _ string) (api.UserOSSSettingsView, error) {
+	return api.UserOSSSettingsView{}, nil
 }
-func (f *fakeAdminServices) CanWrite(context.Context, string, int64) error     { return nil }
-func (f *fakeAdminServices) GrantStorage(context.Context, string, int64) error { return nil }
+func (f *fakeAdminServices) SaveUserOSS(_ context.Context, _ string, _ api.SaveUserOSSRequest) (api.UserOSSConfig, error) {
+	return api.UserOSSConfig{}, nil
+}
+func (f *fakeAdminServices) TestUserOSS(_ context.Context, _ string) (api.UserOSSTestResult, error) {
+	return api.UserOSSTestResult{}, nil
+}
 
 // AssetCatalog.
 
@@ -159,12 +232,12 @@ func newAdminHandler(t *testing.T, services *fakeAdminServices) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Resources:   services,
-		Quota:       services,
 		Catalog:     services,
 		Media:       services,
 		Maintenance: services,
 		ReadTokens:  services,
 		Admin:       services,
+		Migration:   services,
 		UserID: func(r *http.Request) (string, bool) {
 			user := r.Header.Get("X-User-ID")
 			return user, user != ""
@@ -379,5 +452,147 @@ func TestAdmin_RejectsWrongMethod(t *testing.T) {
 	handler.ServeAdminHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("wrong method status = %d, want 405", rec.Code)
+	}
+}
+
+func TestAdmin_ResourceFileInlineAndDownload(t *testing.T) {
+	services := &fakeAdminServices{
+		fileResource: api.Resource{
+			ID: "r1", Kind: "image", ObjectKey: "objects/u1/cover.png",
+		},
+		fileData: []byte("0123456789"),
+	}
+	handler := newAdminHandler(t, services)
+
+	// Preview: inline, content type derived from the stored object key extension.
+	req := adminRequest(http.MethodGet, "/assets/admin/resources/r1/file", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeAdminHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "image/png" {
+		t.Fatalf("content type = %q, want image/png", got)
+	}
+	if got := rec.Header().Get("Content-Disposition"); got != `inline; filename="cover.png"; filename*=UTF-8''cover.png` {
+		t.Fatalf("disposition = %q", got)
+	}
+	if rec.Body.String() != "0123456789" {
+		t.Fatalf("body = %q", rec.Body.String())
+	}
+
+	// download=1 flips the disposition to an attachment.
+	req = adminRequest(http.MethodGet, "/assets/admin/resources/r1/file?download=1", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeAdminHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="cover.png"; filename*=UTF-8''cover.png` {
+		t.Fatalf("download disposition = %q", got)
+	}
+}
+
+func TestAdmin_ResourceFileRangePartialAndUnsatisfiable(t *testing.T) {
+	services := &fakeAdminServices{
+		fileResource: api.Resource{
+			ID: "r1", Kind: "video", ObjectKey: "objects/u1/clip.mp4",
+		},
+		fileData: []byte("0123456789"),
+	}
+	handler := newAdminHandler(t, services)
+
+	cases := []struct {
+		name       string
+		rangeHdr   string
+		wantStatus int
+		wantRange  string
+		wantBody  string
+	}{
+		{"explicit interval", "bytes=0-3", http.StatusPartialContent, "bytes 0-3/10", "0123"},
+		{"open-ended", "bytes=6-", http.StatusPartialContent, "bytes 6-9/10", "6789"},
+		{"suffix", "bytes=-3", http.StatusPartialContent, "bytes 7-9/10", "789"},
+		{"beyond end", "bytes=99-", http.StatusRequestedRangeNotSatisfiable, "bytes */10", ""},
+		{"malformed", "bytes=abc", http.StatusRequestedRangeNotSatisfiable, "bytes */10", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := adminRequest(http.MethodGet, "/assets/admin/resources/r1/file", nil)
+			req.Header.Set("Range", tc.rangeHdr)
+			rec := httptest.NewRecorder()
+			handler.ServeAdminHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d, body = %s", rec.Code, tc.wantStatus, rec.Body.String())
+			}
+			if got := rec.Header().Get("Accept-Ranges"); got != "bytes" {
+				t.Fatalf("accept ranges = %q, want bytes", got)
+			}
+			if got := rec.Header().Get("Content-Range"); got != tc.wantRange {
+				t.Fatalf("content range = %q, want %q", got, tc.wantRange)
+			}
+			if tc.wantStatus == http.StatusPartialContent {
+				if got := rec.Header().Get("Content-Length"); got != strconv.Itoa(len(tc.wantBody)) {
+					t.Fatalf("content length = %q, want %d", got, len(tc.wantBody))
+				}
+			}
+			if rec.Body.String() != tc.wantBody {
+				t.Fatalf("body = %q, want %q", rec.Body.String(), tc.wantBody)
+			}
+		})
+	}
+}
+
+func TestAdmin_ResourceFileUnknownTypeFallsBackToOctetStream(t *testing.T) {
+	services := &fakeAdminServices{
+		fileResource: api.Resource{
+			ID: "r1", Kind: "document", ObjectKey: "objects/u1/archive.bin",
+		},
+		fileData: []byte("binary"),
+	}
+	handler := newAdminHandler(t, services)
+
+	req := adminRequest(http.MethodGet, "/assets/admin/resources/r1/file", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeAdminHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/octet-stream" {
+		t.Fatalf("content type = %q, want application/octet-stream", got)
+	}
+}
+
+func TestAdmin_DeleteReferencesCappedAndTotaled(t *testing.T) {
+	refs := make([]api.ResourceReference, 6)
+	for i := range refs {
+		refs[i] = api.ResourceReference{
+			ResourceID: "r2", Kind: "asset:version", ID: "ref-" + string(rune('0'+i)), Title: "Asset",
+		}
+	}
+	services := &fakeAdminServices{
+		result: api.DeleteResult{
+			Referenced: []string{"r2"}, References: refs, ReferenceTotal: len(refs),
+		},
+	}
+	handler := newAdminHandler(t, services)
+
+	body := []byte(`{"resource_ids":["r2"]}`)
+	req := adminRequest(http.MethodPost, "/assets/admin/resources/delete", body)
+	rec := httptest.NewRecorder()
+	handler.ServeAdminHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var parsed struct {
+		Result api.DeleteResult `json:"result"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	if len(parsed.Result.References) != 4 {
+		t.Fatalf("references = %d, want capped 4", len(parsed.Result.References))
+	}
+	if parsed.Result.ReferenceTotal != 6 {
+		t.Fatalf("reference total = %d, want 6", parsed.Result.ReferenceTotal)
 	}
 }

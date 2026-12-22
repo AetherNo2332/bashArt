@@ -10,7 +10,6 @@ import (
 
 func seededResource(t *testing.T, fx *sqliteFixture, key string) api.Resource {
 	t.Helper()
-	fx.grant("u1", 1<<20)
 	resource, err := fx.module.RegisterDirect(fx.ctx(), assets.UploadRequest{
 		UserID: "u1", UploadKey: key, TotalSize: 100, Mode: assets.IngestDirect,
 	})

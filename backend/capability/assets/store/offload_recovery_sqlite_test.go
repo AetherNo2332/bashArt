@@ -15,7 +15,6 @@ package store_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -28,11 +27,7 @@ import (
 
 	assets "bashart/backend/capability/assets"
 	"bashart/backend/capability/assets/api"
-	"bashart/backend/capability/assets/api/contracttest"
 	assetsoffload "bashart/backend/capability/assets/offload"
-	assetstore "bashart/backend/capability/assets/store"
-	"bashart/backend/foundation/sqldb"
-	"bashart/backend/migrations"
 )
 
 // diskLocal is a real-filesystem api.Local for the offload tests: files live
@@ -107,41 +102,6 @@ func (d *diskLocal) failNextRemoves(n int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.failRemoves = n
-}
-
-// newSQLiteFixtureWithLocal is newSQLiteFixture with the real-filesystem Local
-// port for the offload state-machine tests. (It takes the concrete *diskLocal
-// so this external test never names the api.Local port: G3 keeps api ports out
-// of non-assembly/non-module code.)
-func newSQLiteFixtureWithLocal(t *testing.T, local *diskLocal) *sqliteFixture {
-	t.Helper()
-	ctx := context.Background()
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = db.Close() })
-	if err := migrations.Apply(ctx, db); err != nil {
-		t.Fatalf("apply migrations: %v", err)
-	}
-	fake, deps := contracttest.NewFake()
-	handle, err := sqldb.Open(db, "sqlite")
-	if err != nil {
-		t.Fatalf("sqldb open: %v", err)
-	}
-	st, err := assetstore.New(assetstore.Deps{DB: handle, Now: fake.Now})
-	if err != nil {
-		t.Fatalf("new store: %v", err)
-	}
-	deps.Store = st
-	deps.Reservations = st
-	deps.Local = local
-	module, err := assets.New(deps)
-	if err != nil {
-		t.Fatalf("new assets module: %v", err)
-	}
-	return &sqliteFixture{t: t, db: db, store: st, fake: fake, module: module}
 }
 
 func seedOffloadResource(t *testing.T, fx *sqliteFixture, local *diskLocal, id, objectKey, localPath string, data []byte) {
