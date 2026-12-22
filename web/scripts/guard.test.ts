@@ -943,6 +943,74 @@ describe('架构守卫', () => {
     }
   })
 
+  test('G39 深路径引用：相对形态放宽到任何层深进 feature 内部即红；门面出口与同 feature 内部引用放行', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g39-scope-'))
+    const write = (rel: string, content: string) => {
+      const target = join(dir, rel)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, content)
+    }
+    try {
+      // 目标 feature：门面出口 + 内部深路径 + 本地化包。
+      write('features/beta/model/pure.ts', 'export function pureFn(): number {\n  return 1\n}\n')
+      write('features/beta/index.ts', "export { pureFn } from './model/pure'\n")
+      write('features/alpha/model/pure.ts', 'export function pureFn(): number {\n  return 1\n}\n')
+      write('features/alpha/index.ts', "export { pureFn } from './model/pure'\n")
+
+      // ① 任何层深进 feature 内部 → 红（相对形态，逐层验）。
+      const layers: [string, string][] = [
+        ['app/layout/consumer.ts', '../../features/beta/ui/internal'],
+        ['shared/device/consumer.ts', '../../features/beta/ui/internal'],
+        ['services/api/consumer.ts', '../../features/beta/ui/internal'],
+        ['lib/consumer.ts', '../features/beta/ui/internal'],
+        ['foundation/device/consumer.ts', '../../features/beta/ui/internal'],
+        ['capabilities/assets/consumer.ts', '../../features/beta/ui/internal'],
+        ['i18n/consumer.ts', '../features/beta/ui/internal'],
+      ]
+      for (const [rel, spec] of layers) {
+        write(rel, `import { linkApi } from '${spec}'\n\nexport const value = linkApi\n`)
+        const result = runGuard(dir)
+        expect(result.status, `${rel} → ${spec} 应判红：${result.stdout}${result.stderr}`).toBe(1)
+        expect(result.stdout + result.stderr, rel).toContain('G39')
+        rmSync(join(dir, rel))
+      }
+
+      // ② 动态相对形态同样判红（任何层）。
+      write('app/layout/consumer.ts', "export async function load() {\n  return import('../../features/beta/ui/internal')\n}\n")
+      const redDynamic = runGuard(dir)
+      expect(redDynamic.status, redDynamic.stdout + redDynamic.stderr).toBe(1)
+      expect(redDynamic.stdout + redDynamic.stderr).toContain('G39')
+      rmSync(join(dir, 'app/layout/consumer.ts'))
+
+      // ③ 同 feature 内部相对深引用 → 绿（域内相对引用是既有惯例）。
+      write('features/alpha/ui/consumer.ts', "import { pureFn } from '../model/pure'\n\nexport const value = pureFn\n")
+      expect(runGuard(dir).status, '同 feature 内部相对引用不应判红').toBe(0)
+      rmSync(join(dir, 'features/alpha/ui/consumer.ts'))
+
+      // ④ feature 门面相对引用 → 绿（门面出口放行）。
+      write('app/layout/consumer.ts', "import { pureFn } from '../../features/beta'\n\nexport const value = pureFn\n")
+      expect(runGuard(dir).status, 'feature 门面相对引用不应判红').toBe(0)
+      rmSync(join(dir, 'app/layout/consumer.ts'))
+
+      // ⑤ 跨 feature 门面相对引用 → 绿。
+      write('features/alpha/ui/consumer.ts', "import { pureFn } from '../../beta'\n\nexport const value = pureFn\n")
+      expect(runGuard(dir).status, '跨 feature 门面相对引用不应判红').toBe(0)
+      rmSync(join(dir, 'features/alpha/ui/consumer.ts'))
+
+      // ⑥ 本地化包：声明生成链内（既有白名单）放行，链外判红。
+      write('i18n/generated/registry.ts', "import type messages from '../../features/beta/messages/zh-CN'\n\nexport const value = messages\n")
+      expect(runGuard(dir).status, '声明生成链内的本地化包引用不应判红').toBe(0)
+      rmSync(join(dir, 'i18n/generated/registry.ts'))
+      write('app/layout/consumer.ts', "import type messages from '../../features/beta/messages/zh-CN'\n\nexport const value = messages\n")
+      const redMessages = runGuard(dir)
+      expect(redMessages.status, redMessages.stdout + redMessages.stderr).toBe(1)
+      expect(redMessages.stdout + redMessages.stderr).toContain('G39')
+      rmSync(join(dir, 'app/layout/consumer.ts'))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('G40 shared 端口轴：shared 内声明端口 interface 即红，搬回 foundation 只留接线即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g40-'))
     const ports = join(dir, 'shared', 'device', 'ports.ts')

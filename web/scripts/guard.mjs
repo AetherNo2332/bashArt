@@ -81,11 +81,16 @@
  *      `@layer utilities` 的 `text-*` / `bg-*` 工具类，按钮前景色退化成继承色与底色撞色；
  *      基础重置统一放 `@layer base`。
  *
- *  G39 跨 feature 深引用（§7.3 / §7.12「禁止深层路径」）：跨域依赖必须经 feature 门面出口。
+ *  G39 深路径引用（§7.3 / §7.12「禁止深层路径」）：feature 内部路径只经 feature 门面出口。
+ *      §7.3 是无条件口径——深路径 import 本身就是问题，与是否跨 feature 无关；故相对形态的
+ *      判定放宽到「任何层深进 feature 内部」（app/ shared/ services/ lib/ i18n/ foundation/
+ *      capabilities/ 里的相对深引用同样命中）。
  *      三种形态同一口径判定：① 静态别名深路径 `@/features/<x>/<sub>`（沿用既有 G1 报告，
  *      不改既有编号与语义）；② 动态别名深路径 `import('@/features/<x>/<sub>')`；
- *      ③ 相对跨 feature 深路径（`features/<x>/<layer>/` 里 `../../<other-feature>/<sub>`）。
- *      同 feature 内部引用不算跨域；`features/<y>` 与 `features/<y>/index` 是门面出口，放行。
+ *      ③ 相对深路径（解析后落在 `features/<y>/<sub>/`）。
+ *      放行：`features/<y>` 与 `features/<y>/index`（门面出口）；同 feature 内部引用
+ *      （域内相对引用是既有惯例，不改成新报错）；导入方在 `i18n/generated/**`（声明生成链的
+ *      既定出口，与别名形态同一白名单，未扩大）。
  *  G40 `shared/` 不得声明端口轴（§7.1 / §7.13）：端口轴真源在 `foundation/<axis>/ports.ts`，
  *      `shared/` 只许 React 注入接线与注册表。端口形态 = 成员全是函数型成员的 interface，
  *      或成员全是「同文件端口 interface」引用的端口轴聚合类型；命名 / 文件语义为 `*Port(s)`
@@ -167,7 +172,7 @@ const HARD_RULES = new Map([
   ['G36', '文字叠透明度'],
   ['G37', '禁轮询'],
   ['G38', '色彩级联'],
-  ['G39', '跨 feature 深引用：跨域只经 feature 门面出口'],
+  ['G39', '深路径引用：feature 内部路径只经 feature 门面出口'],
   ['G40', 'shared/ 不得声明端口轴'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
@@ -546,19 +551,28 @@ const FEATURE_DEEP_ALIAS_RE = /^@\/features\/([^/]+)\/(.+)$/
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(['"`])([^'"`]+)\1\s*\)/g
 
 /**
- * G39：相对 spec 解析后是否落到别的 feature 的深路径。
- * 同 feature 内部引用不算跨域；`features/<y>` 与 `features/<y>/index` 是门面出口，放行。
+ * G39：相对 spec 解析后是否落到 feature 内部的深路径。
+ *
+ * §7.3「禁止深层路径」是无条件口径：深路径 import 本身就是问题，与是否跨 feature 无关。
+ * 因此相对形态的判定放宽到「任何层深进 feature 内部」：`app/`、`shared/`、`services/`、
+ * `lib/`、`i18n/`、`foundation/`、`capabilities/` 里深进 `features/<y>/<sub>/` 同样命中。
+ *
+ * 放行：
+ * - `features/<y>` 与 `features/<y>/index`（门面出口）；
+ * - 同 feature 内部引用（`features/<x>/...` → `features/<x>/...`）：域内相对引用是既有惯例，不改成新报错；
+ * - 导入方在 `i18n/generated/**`（声明生成链的既定出口，与别名形态同一白名单，未扩大）。
  */
-function crossFeatureDeepTarget(file, spec, ownFeature) {
+function deepFeatureTarget(file, spec, ownFeature) {
   if (!spec.startsWith('.')) return null
-  if (!ownFeature) return null
   const resolved = resolve(dirname(file), spec)
   const relRes = relative(scanRoot, resolved).split(sep).join('/').replace(/\/index(\.[a-z]+)?$/, '')
   const hit = relRes.match(/^features\/([^/]+)(?:\/(.+))?$/)
   if (!hit) return null
-  if (hit[1] === ownFeature) return null
-  if (!hit[2]) return null
-  return { feature: hit[1], sub: hit[2] }
+  const feature = hit[1]
+  const sub = hit[2]
+  if (!sub) return null
+  if (ownFeature && feature === ownFeature) return null
+  return { feature, sub }
 }
 
 /** G40：interface 成员起始形态（用于在顶层换行处切分成员）。 */
@@ -1042,16 +1056,16 @@ for (const file of files) {
         report(file, lineOf(code, match.index), 'G39', `跨 feature 深引用（动态 import）：${spec}（跨域只经门面 @/features/<x>）`)
         continue
       }
-      const cross = crossFeatureDeepTarget(file, spec, featureName)
-      if (cross) {
-        report(file, lineOf(code, match.index), 'G39', `跨 feature 深引用（动态 import 相对路径）：${spec} → features/${cross.feature}/${cross.sub}（跨域只经门面 @/features/<x>）`)
+      const deep = deepFeatureTarget(file, spec, featureName)
+      if (deep) {
+        report(file, lineOf(code, match.index), 'G39', `深路径引用（动态 import 相对路径）：${spec} → features/${deep.feature}/${deep.sub}（feature 内部路径只经门面 @/features/<x>）`)
       }
     }
     for (const match of code.matchAll(IMPORT_RE)) {
       const spec = match[1]
-      const cross = crossFeatureDeepTarget(file, spec, featureName)
-      if (cross) {
-        report(file, lineOf(code, match.index), 'G39', `跨 feature 深引用（相对路径）：${spec} → features/${cross.feature}/${cross.sub}（跨域只经门面 @/features/<x>）`)
+      const deep = deepFeatureTarget(file, spec, featureName)
+      if (deep) {
+        report(file, lineOf(code, match.index), 'G39', `深路径引用（相对路径）：${spec} → features/${deep.feature}/${deep.sub}（feature 内部路径只经门面 @/features/<x>）`)
       }
     }
   }
