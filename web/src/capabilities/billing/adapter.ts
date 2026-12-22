@@ -10,6 +10,7 @@
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
+  AdminAccountsWire,
   BillingError,
   BillingErrorCode,
   CreateRedeemBatchInput,
@@ -33,6 +34,7 @@ import type {
   WalletAccount,
 } from './contracts'
 import type {
+  BillingAdminAccountsPort,
   BillingAdminOrderReadPort,
   BillingAdminReadPort,
   BillingAdminWritePort,
@@ -45,9 +47,10 @@ export interface BillingAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合管理员读轴、订单读轴、写轴与本人读轴；app 可按需取任一轴注入。 */
+/** 适配器聚合管理员读轴、账户余额读轴、订单读轴、写轴与本人读轴；app 可按需取任一轴注入。 */
 export interface BillingAdapter
   extends BillingAdminReadPort,
+    BillingAdminAccountsPort,
     BillingAdminOrderReadPort,
     BillingAdminWritePort,
     BillingSelfReadPort {}
@@ -177,6 +180,24 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
       { method: 'GET', credentials: 'include', signal },
       fetchImpl,
     )
+  }
+
+  async function adminAccounts(
+    userIds: string[],
+    signal?: AbortSignal,
+  ): Promise<Record<string, WalletAccount>> {
+    // 空集合不发请求：后端把空 user_ids 判为 400，本地直接返回空真源。
+    if (userIds.length === 0) return {}
+    const ids = userIds.map((id) => encodeURIComponent(id)).join(',')
+    const envelope = await requestJson<AdminAccountsWire>(
+      joinUrl(baseUrl, `/billing/admin/accounts?user_ids=${ids}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+    if (!envelope.accounts || typeof envelope.accounts !== 'object') {
+      throw normalize(new Error('billing accounts envelope missing'))
+    }
+    return envelope.accounts
   }
 
   async function redeemBatches(
@@ -369,6 +390,7 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
 
   return {
     adminLedger: (query, signal) => run(() => adminLedger(query, signal)),
+    adminAccounts: (userIds, signal) => run(() => adminAccounts(userIds, signal)),
     redeemBatches: (query, signal) => run(() => redeemBatches(query, signal)),
     redeemCodes: (batchId, query, signal) => run(() => redeemCodes(batchId, query, signal)),
     listOrders: (query, signal) => run(() => listOrders(query, signal)),

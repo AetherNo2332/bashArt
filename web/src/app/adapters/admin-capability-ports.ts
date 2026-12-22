@@ -21,6 +21,8 @@ import type {
   StorageQuotaOverview,
 } from '@/capabilities/storage-quota'
 import type { AuditEntry, AuditLogPort } from '@/capabilities/audit'
+import type { BillingAdminAccountsPort, BillingAdminReadPort } from '@/capabilities/billing'
+import type { TaskAdminReadPort } from '@/capabilities/task/ports'
 import type {
   AnnouncementDTO,
   AnnouncementsAdminPort,
@@ -141,6 +143,64 @@ export interface AdminAffiliateSettingsView {
   enabled: boolean
   mode: string
   rateBps: number
+}
+
+/**
+ * 管理端用户维度只读视图：与 features/admin 域中的视图类型结构兼容，
+ * 只在本装配层声明，不 import 另一子 agent 新增的 features 类型（§7.13 依赖方向）。
+ */
+export interface AdminUserCreditAccountView {
+  userId: string
+  availableMicrocredits: number
+  reservedMicrocredits: number
+}
+export interface AdminUserLedgerEntryView {
+  id: string
+  userId: string
+  entryType: string
+  amountMicrocredits: number
+  availableAfterMicrocredits: number
+  reservedAfterMicrocredits: number
+  memo: string
+  createdAt: string
+}
+export interface AdminUserLedgerPageView {
+  entries: AdminUserLedgerEntryView[]
+  total: number
+  page: number
+  pageSize: number
+}
+export interface AdminUserTaskItemView {
+  id: string
+  type: string
+  capability: string
+  status: string
+  stage: string
+  progress: number
+  model: string
+  error: string
+  createdAt: string
+  updatedAt: string
+}
+export interface AdminUserTaskPageView {
+  items: AdminUserTaskItemView[]
+  total: number
+  page: number
+  pageSize: number
+}
+export interface AdminUserAuditEntryView {
+  id: string
+  actorUserId: string
+  action: string
+  targetType: string
+  targetId: string
+  summary: string
+  reason: string
+  createdAt: string
+}
+export interface AdminUserAuditPageView {
+  entries: AdminUserAuditEntryView[]
+  total: number
 }
 
 /** 逻辑模型写 / 详情相关域类型：同样从门面 AdminPorts 签名派生，不在装配层深 import 子模块。 */
@@ -1451,9 +1511,40 @@ export function createAdminCapabilityPorts(
    * 未注入 / 调用失败 / 403 时 getAdminPromoter / getAffiliateSettings 诚实返回 null。
    */
   affiliatePromoter?: AffiliateAdminPromoterPort & AffiliateSettingsPort,
+  /**
+   * 管理端账户余额批量读轴（billing capability）。由主 agent 在 `route-modules.ts`
+   * 注入 `billingRuntime.appBillingAdapter`；未注入 / 失败 / 403 时
+   * `getUserCreditAccounts` 返回 []，不伪造余额。
+   */
+  billingAccounts?: BillingAdminAccountsPort,
+  /**
+   * 管理端跨用户任务读轴（task capability）。由主 agent 在 `route-modules.ts`
+   * 注入 `taskCapability.createTaskAdapter(runtime)` 的返回；未注入 / 失败 / 403
+   * 时 `getUserTasks` 返回 null。
+   */
+  taskAdmin?: TaskAdminReadPort,
+  /**
+   * 手工调额写轴透传：由主 agent 注入 `createBillingAdminPorts(...)` 返回的
+   * `billingPorts`（已含真实 `grantCredits`）；未注入时保留 fallback 的诚实不可用实现。
+   */
+  billingCreditWrite?: Pick<AdminPorts, 'grantCredits'>,
+  /**
+   * 管理端账本读轴（billing capability）。由主 agent 在 `route-modules.ts`
+   * 注入 `billingRuntime.appBillingAdapter`；未注入 / 失败 / 403 时
+   * `getUserLedger` 返回 null。
+   */
+  billingRead?: BillingAdminReadPort,
 ): AdminPorts {
   return {
     ...fallback,
+
+    // 写轴透传：只在注入真实 billing 写端口时覆盖 fallback，未注入不伪造成功。
+    ...(billingCreditWrite
+      ? {
+          grantCredits: (userId: string, amountMicrocredits: number, memo?: string) =>
+            billingCreditWrite.grantCredits(userId, amountMicrocredits, memo),
+        }
+      : {}),
 
     async listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow> | null> {
       const page = await identityAdmin.listUsers(query)
@@ -1513,6 +1604,138 @@ export function createAdminCapabilityPorts(
     async getUserDetail(userId: string): Promise<AdminUserDetailView | null> {
       const wire = await identityAdmin.getUserDetail(userId)
       return detailFromWire(wire)
+    },
+
+    /**
+     * 用户余额批量投影：wire `WalletAccount` → 视图；只返回后端真实给出的账户。
+     * 未注入 / 失败 / 403 返回 []，不补零、不伪造余额。
+     */
+    async getUserCreditAccounts(userIds: string[]): Promise<AdminUserCreditAccountView[]> {
+      if (!billingAccounts || userIds.length === 0) return []
+      try {
+        const accounts = await billingAccounts.adminAccounts(userIds)
+        return userIds.flatMap((userId) => {
+          const account = accounts[userId]
+          if (!account) return []
+          return [
+            {
+              userId,
+              availableMicrocredits: toFiniteNumber(account.AvailableMicrocredits),
+              reservedMicrocredits: toFiniteNumber(account.ReservedMicrocredits),
+            },
+          ]
+        })
+      } catch {
+        return []
+      }
+    },
+
+    /**
+     * 用户账本流水投影：复用 billing 管理端账本读轴的 `LedgerPage`，
+     * amount / after 字段经 `toFiniteNumber` 安全转换；未注入 / 失败 / 403 返回 null。
+     */
+    async getUserLedger(
+      userId: string,
+      query?: { entryType?: string; page?: number; pageSize?: number },
+    ): Promise<AdminUserLedgerPageView | null> {
+      if (!billingRead) return null
+      try {
+        const page = await billingRead.adminLedger({
+          user_id: userId,
+          entry_type: query?.entryType,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return {
+          entries: (page.Entries ?? []).map((entry) => ({
+            id: entry.ID ?? '',
+            userId: entry.UserID ?? '',
+            entryType: entry.EntryType ?? '',
+            amountMicrocredits: toFiniteNumber(entry.AmountMicrocredits),
+            availableAfterMicrocredits: toFiniteNumber(entry.AvailableAfterMicrocredits),
+            reservedAfterMicrocredits: toFiniteNumber(entry.ReservedAfterMicrocredits),
+            memo: entry.Memo ?? '',
+            createdAt: entry.CreatedAt ?? '',
+          })),
+          total: toFiniteNumber(page.Total),
+          page: toFiniteNumber(page.Page),
+          pageSize: toFiniteNumber(page.PageSize),
+        }
+      } catch {
+        return null
+      }
+    },
+
+    /**
+     * 用户任务投影：复用 task 管理端读轴 `TaskListPageDTO`，缺失字段安全降级为空串 / 0；
+     * 未注入 / 失败 / 403 返回 null。
+     */
+    async getUserTasks(
+      userId: string,
+      query?: { status?: string; page?: number; pageSize?: number },
+    ): Promise<AdminUserTaskPageView | null> {
+      if (!taskAdmin) return null
+      try {
+        const page = await taskAdmin.adminUserTasks(userId, {
+          status: query?.status,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return {
+          items: (page.items ?? []).map((item) => ({
+            id: item.id ?? '',
+            type: item.type ?? '',
+            capability: item.capability ?? '',
+            status: item.status ?? '',
+            stage: item.stage ?? '',
+            progress: toFiniteNumber(item.progress),
+            model: item.model ?? '',
+            error: item.error ?? '',
+            createdAt: item.created_at ?? '',
+            updatedAt: item.updated_at ?? '',
+          })),
+          total: toFiniteNumber(page.total),
+          page: toFiniteNumber(page.page),
+          pageSize: toFiniteNumber(page.page_size),
+        }
+      } catch {
+        return null
+      }
+    },
+
+    /**
+     * 用户审计事件投影：直接复用已注入 audit.list 的 targetType / targetId 过滤与
+     * limit / offset 分页；未注入 / 失败 / 403 返回 null。
+     */
+    async getUserAuditEvents(
+      userId: string,
+      query?: { page?: number; pageSize?: number },
+    ): Promise<AdminUserAuditPageView | null> {
+      const pageSize = query?.pageSize ?? DEFAULT_PAGE_SIZE
+      const page = Math.max(1, query?.page ?? 1)
+      try {
+        const result = await audit.list({
+          targetType: 'user',
+          targetId: userId,
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+        })
+        return {
+          entries: result.entries.map((entry) => ({
+            id: entry.id ?? '',
+            actorUserId: entry.actorUserId ?? '',
+            action: entry.action ?? '',
+            targetType: entry.targetType ?? '',
+            targetId: entry.targetId ?? '',
+            summary: entry.summary ?? '',
+            reason: entry.reason ?? '',
+            createdAt: entry.createdAt ?? '',
+          })),
+          total: toFiniteNumber(result.total),
+        }
+      } catch {
+        return null
+      }
     },
 
     async createUser(req: AdminUserDraft): Promise<AdminActionResult> {

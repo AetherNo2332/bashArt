@@ -100,6 +100,15 @@ export interface LedgerPage {
   PageSize: number
 }
 
+/**
+ * `GET /billing/admin/accounts?user_ids=a,b,c` 响应信封。
+ * 账户值复用 `WalletAccount`（后端 `api.Account`），不在前端复制字段形状；
+ * 缺失账户由后端省略键，前端不补零、不伪造余额。
+ */
+export interface AdminAccountsWire {
+  accounts: Record<string, WalletAccount>
+}
+
 /** 一个兑换码批次（后端 `api.RedeemBatch`）。 */
 export interface RedeemBatch {
   ID: string

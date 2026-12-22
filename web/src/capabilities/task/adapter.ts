@@ -13,6 +13,7 @@
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
+  AdminTaskQueryDTO,
   TaskCancelRequestDTO,
   TaskError,
   TaskErrorCode,
@@ -26,6 +27,7 @@ import type {
   TaskSnapshotDTO,
 } from './contracts'
 import type {
+  TaskAdminReadPort,
   TaskCancelPort,
   TaskListReadPort,
   TaskLogsReadPort,
@@ -41,6 +43,7 @@ export interface TaskAdapterDeps {
 
 export interface TaskAdapter
   extends TaskListReadPort,
+    TaskAdminReadPort,
     TaskSnapshotReadPort,
     TaskLogsReadPort,
     TaskProviderQueryPort,
@@ -164,6 +167,16 @@ function listQueryString(query: TaskListQueryDTO): string {
   return suffix === '' ? '' : `?${suffix}`
 }
 
+/** 管理端任务的附加查询串：只序列化本轴声明的 status / page / page_size，空值省略。 */
+function adminTaskQueryString(query: AdminTaskQueryDTO): string {
+  const qs = new URLSearchParams()
+  if (query.status !== undefined && query.status !== '') qs.set('status', query.status)
+  if (query.page !== undefined) qs.set('page', String(query.page))
+  if (query.page_size !== undefined) qs.set('page_size', String(query.page_size))
+  const suffix = qs.toString()
+  return suffix === '' ? '' : `&${suffix}`
+}
+
 function logQueryString(query: TaskLogQueryDTO): string {
   const qs = new URLSearchParams()
   if (query.page !== undefined) qs.set('page', String(query.page))
@@ -214,6 +227,17 @@ export function createTaskAdapter(deps: TaskAdapterDeps): TaskAdapter {
   return {
     listTasks(query, signal) {
       return send<TaskListPageDTO>('GET', `/tasks${listQueryString(query)}`, undefined, signal)
+    },
+    adminUserTasks(userId, query, signal) {
+      return run(() => {
+        if (userId.trim() === '') throw invalid('user id is required')
+        return send<TaskListPageDTO>(
+          'GET',
+          `/admin/tasks?user_id=${encodeURIComponent(userId)}${adminTaskQueryString(query ?? {})}`,
+          undefined,
+          signal,
+        )
+      })
     },
     snapshot(taskId, signal) {
       return run(() => send<TaskSnapshotDTO>('GET', taskPath(taskId), undefined, signal))

@@ -21,6 +21,13 @@ import type {
 import { createPolicySettingsAdapter } from '@/capabilities/policysettings'
 import type { AuditEntry } from '@/capabilities/audit'
 import type {
+  BillingAdminAccountsPort,
+  BillingAdminReadPort,
+  LedgerPage,
+} from '@/capabilities/billing'
+import type { TaskAdminReadPort } from '@/capabilities/task/ports'
+import type { TaskListPageDTO } from '@/capabilities/task/contracts'
+import type {
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
@@ -2058,5 +2065,275 @@ describe('admin 适配器：协议目录只读轴', () => {
       {} as AdminPorts,
     )
     await expect(failing.listProtocols()).rejects.toEqual(failure)
+  })
+})
+
+describe('admin 适配器：用户维度能力读轴投影与写轴透传', () => {
+  const forbidden = { kind: 'forbidden', status: 403, code: 'billing.forbidden', message: 'denied' }
+
+  interface Injections {
+    billingAccounts?: BillingAdminAccountsPort
+    taskAdmin?: TaskAdminReadPort
+    billingCreditWrite?: Pick<AdminPorts, 'grantCredits'>
+    billingRead?: BillingAdminReadPort
+    auditList?: (query: unknown) => Promise<{ entries: AuditEntry[]; total: number }>
+  }
+
+  function makeUserReadPorts(injections: Injections = {}) {
+    const fallback = {
+      async grantCredits() {
+        return { ok: false, kind: 'unavailable', message: 'fallback' } as const
+      },
+    } as unknown as AdminPorts
+    const audit = {
+      list: injections.auditList ?? (async () => ({ entries: [] as AuditEntry[], total: 0 })),
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[2]
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      audit,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { listChannelModels: async () => [] } as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol,
+      fallback,
+      undefined,
+      undefined,
+      injections.billingAccounts,
+      injections.taskAdmin,
+      injections.billingCreditWrite,
+      injections.billingRead,
+    )
+    return { ports, fallback }
+  }
+
+  test('getUserCreditAccounts 映射 wire 金额，跳过后端未给出的账户', async () => {
+    const calls: string[][] = []
+    const billingAccounts: BillingAdminAccountsPort = {
+      async adminAccounts(userIds) {
+        calls.push(userIds)
+        return {
+          u1: { UserID: 'u1', AvailableMicrocredits: '1200', ReservedMicrocredits: 30, Version: 1 },
+          u2: { UserID: 'u2', AvailableMicrocredits: 0, ReservedMicrocredits: '7', Version: 2 },
+        }
+      },
+    }
+    const { ports } = makeUserReadPorts({ billingAccounts })
+
+    await expect(ports.getUserCreditAccounts(['u1', 'u2', 'u3'])).resolves.toEqual([
+      { userId: 'u1', availableMicrocredits: 1200, reservedMicrocredits: 30 },
+      { userId: 'u2', availableMicrocredits: 0, reservedMicrocredits: 7 },
+    ])
+    expect(calls).toEqual([['u1', 'u2', 'u3']])
+  })
+
+  test('getUserCreditAccounts 未注入 / 失败 / 403 返回 []，不伪造余额', async () => {
+    await expect(makeUserReadPorts().ports.getUserCreditAccounts(['u1'])).resolves.toEqual([])
+    const failing = makeUserReadPorts({
+      billingAccounts: { adminAccounts: async () => { throw forbidden } },
+    })
+    await expect(failing.ports.getUserCreditAccounts(['u1'])).resolves.toEqual([])
+  })
+
+  test('getUserLedger 复用 billing 账本读轴并映射 PascalCase wire', async () => {
+    const queries: unknown[] = []
+    const page = {
+      Entries: [
+        {
+          ID: 'e1',
+          UserID: 'u1',
+          EntryType: 'admin_grant',
+          AmountMicrocredits: '500',
+          AvailableAfterMicrocredits: '1200',
+          ReservedAfterMicrocredits: 0,
+          Memo: 'bonus',
+          CreatedAt: '2026-12-22T00:00:00Z',
+        },
+      ],
+      Total: 3,
+      Page: 2,
+      PageSize: 5,
+    } as unknown as LedgerPage
+    const billingRead: BillingAdminReadPort = {
+      adminLedger: async (query) => {
+        queries.push(query)
+        return page
+      },
+      redeemBatches: async () => { throw new Error('unused') },
+      redeemCodes: async () => { throw new Error('unused') },
+    }
+    const { ports } = makeUserReadPorts({ billingRead })
+
+    await expect(
+      ports.getUserLedger('u1', { entryType: 'admin_grant', page: 2, pageSize: 5 }),
+    ).resolves.toEqual({
+      entries: [
+        {
+          id: 'e1',
+          userId: 'u1',
+          entryType: 'admin_grant',
+          amountMicrocredits: 500,
+          availableAfterMicrocredits: 1200,
+          reservedAfterMicrocredits: 0,
+          memo: 'bonus',
+          createdAt: '2026-12-22T00:00:00Z',
+        },
+      ],
+      total: 3,
+      page: 2,
+      pageSize: 5,
+    })
+    expect(queries).toEqual([
+      { user_id: 'u1', entry_type: 'admin_grant', page: 2, page_size: 5 },
+    ])
+  })
+
+  test('getUserLedger 未注入 / 403 返回 null', async () => {
+    await expect(makeUserReadPorts().ports.getUserLedger('u1')).resolves.toBeNull()
+    const failing = makeUserReadPorts({
+      billingRead: {
+        adminLedger: async () => { throw forbidden },
+        redeemBatches: async () => { throw new Error('unused') },
+        redeemCodes: async () => { throw new Error('unused') },
+      },
+    })
+    await expect(failing.ports.getUserLedger('u1')).resolves.toBeNull()
+  })
+
+  test('getUserTasks 调用 task 管理读轴并安全降级缺失字段', async () => {
+    const calls: Array<{ userId: string; query?: unknown }> = []
+    const taskAdmin: TaskAdminReadPort = {
+      adminUserTasks: async (userId, query) => {
+        calls.push({ userId, query })
+        return {
+          items: [
+            {
+              id: 't1',
+              type: 'image',
+              capability: 'image',
+              status: 'failed',
+              stage: 'done',
+              progress: 40,
+              created_at: '2026-12-22T00:00:00Z',
+              updated_at: '2026-12-22T00:01:00Z',
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        } as unknown as TaskListPageDTO
+      },
+    }
+    const { ports } = makeUserReadPorts({ taskAdmin })
+
+    await expect(
+      ports.getUserTasks('u1', { status: 'failed', page: 1, pageSize: 20 }),
+    ).resolves.toEqual({
+      items: [
+        {
+          id: 't1',
+          type: 'image',
+          capability: 'image',
+          status: 'failed',
+          stage: 'done',
+          progress: 40,
+          model: '',
+          error: '',
+          createdAt: '2026-12-22T00:00:00Z',
+          updatedAt: '2026-12-22T00:01:00Z',
+        },
+      ],
+      total: 1,
+      page: 1,
+      pageSize: 20,
+    })
+    expect(calls).toEqual([
+      { userId: 'u1', query: { status: 'failed', page: 1, page_size: 20 } },
+    ])
+  })
+
+  test('getUserTasks 未注入 / 403 返回 null', async () => {
+    await expect(makeUserReadPorts().ports.getUserTasks('u1')).resolves.toBeNull()
+    const failing = makeUserReadPorts({
+      taskAdmin: { adminUserTasks: async () => { throw forbidden } },
+    })
+    await expect(failing.ports.getUserTasks('u1')).resolves.toBeNull()
+  })
+
+  test('getUserAuditEvents 复用 audit.list 的 target 过滤与 limit/offset 分页', async () => {
+    const queries: unknown[] = []
+    const { ports } = makeUserReadPorts({
+      auditList: async (query) => {
+        queries.push(query)
+        return {
+          entries: [
+            {
+              id: 'a1',
+              actorUserId: 'admin-1',
+              action: 'admin.grant',
+              targetType: 'user',
+              targetId: 'u1',
+              summary: 'granted',
+              reason: 'support',
+              createdAt: '2026-12-22T00:00:00Z',
+            },
+          ] as unknown as AuditEntry[],
+          total: 7,
+        }
+      },
+    })
+
+    await expect(ports.getUserAuditEvents('u1', { page: 2, pageSize: 20 })).resolves.toEqual({
+      entries: [
+        {
+          id: 'a1',
+          actorUserId: 'admin-1',
+          action: 'admin.grant',
+          targetType: 'user',
+          targetId: 'u1',
+          summary: 'granted',
+          reason: 'support',
+          createdAt: '2026-12-22T00:00:00Z',
+        },
+      ],
+      total: 7,
+    })
+    expect(queries).toEqual([
+      { targetType: 'user', targetId: 'u1', limit: 20, offset: 20 },
+    ])
+  })
+
+  test('getUserAuditEvents 403 返回 null', async () => {
+    const failing = makeUserReadPorts({
+      auditList: async () => { throw forbidden },
+    })
+    await expect(failing.ports.getUserAuditEvents('u1')).resolves.toBeNull()
+  })
+
+  test('grantCredits 注入 billingPorts 时透传，未注入时保留 fallback', async () => {
+    const calls: unknown[][] = []
+    const injected: Pick<AdminPorts, 'grantCredits'> = {
+      async grantCredits(userId, amountMicrocredits, memo) {
+        calls.push([userId, amountMicrocredits, memo])
+        return { ok: true, key: userId, revision: 7 }
+      },
+    }
+    const { ports } = makeUserReadPorts({ billingCreditWrite: injected })
+
+    await expect(ports.grantCredits('u1', 500_000, 'bonus')).resolves.toEqual({
+      ok: true,
+      key: 'u1',
+      revision: 7,
+    })
+    expect(calls).toEqual([['u1', 500_000, 'bonus']])
+    await expect(makeUserReadPorts().ports.grantCredits('u1', 1)).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: 'fallback',
+    })
   })
 })

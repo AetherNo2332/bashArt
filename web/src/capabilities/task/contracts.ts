@@ -26,6 +26,16 @@ export interface TaskListQueryDTO {
   page_size?: number
 }
 
+/**
+ * `GET /admin/tasks?user_id=<id>` 查询串（管理端跨用户只读）。
+ * `user_id` 由端口形参携带，不进 DTO；页面行 / 页 DTO 复用 `TaskListItemDTO` / `TaskListPageDTO`。
+ */
+export interface AdminTaskQueryDTO {
+  status?: string
+  page?: number
+  page_size?: number
+}
+
 /** 任务产物资源（`api.Resource`）。 */
 export interface TaskResourceDTO {
   id: string
