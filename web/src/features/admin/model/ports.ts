@@ -12,8 +12,15 @@ import type {
   AdminLoginLogQuery,
   AdminReference,
   AdminPaymentOrderQuery,
+  AdminPaymentChannelCatalog,
+  AdminPaymentChannelConfig,
+  AdminPaymentChannelWrite,
   AdminPaymentOrderResult,
+  AdminPaymentProbeResult,
+  AdminPaymentProduct,
   AdminPaymentReconcileResult,
+  AdminPaymentSettings,
+  AdminPaymentSettingsWrite,
   AdminPaymentReconciliationItemQuery,
   AdminPaymentReconciliationQuery,
   AdminPlatformStorageConfig,
@@ -264,6 +271,35 @@ export interface AdminPorts {
   queryPaymentOrder(orderId: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
   /** 关闭一笔未支付订单（后端先查渠道再决定入账 / 关单），返回真实订单或分类失败。 */
   closePaymentOrder(orderId: string, signal?: AbortSignal): Promise<AdminPaymentOrderResult>
+
+  // ── C 支付渠道配置管理面（P1a）───────────────────────────────────────────
+  /** manifest 派生的渠道目录（字段声明 / 支付方式 / 能力均取自这里，不手写镜像）。 */
+  listPaymentChannelCatalog(): Promise<AdminPaymentChannelCatalog[] | null>
+  /** 已持久化的渠道脱敏配置列表。 */
+  listPaymentChannelConfigs(): Promise<AdminPaymentChannelConfig[] | null>
+  /** 单渠道脱敏配置（供配置抽屉按最新基线预填）。 */
+  getPaymentChannelConfig(channelId: string): Promise<AdminPaymentChannelConfig | null>
+  /** 保存一个新配置版本；revision 取后端 version，失败保留分类原因。 */
+  savePaymentChannelConfig(
+    channelId: string,
+    write: AdminPaymentChannelWrite,
+  ): Promise<AdminWriteResult>
+  /** 启停渠道；revision 取后端 version。 */
+  enablePaymentChannel(channelId: string, enabled: boolean): Promise<AdminWriteResult>
+  /** 渠道连通性探测；未接通 / 失败返回 null，不造假成功。 */
+  probePaymentChannel(channelId: string): Promise<AdminPaymentProbeResult | null>
+  /** 单币种 / 汇率设置读轴。 */
+  getPaymentSettings(): Promise<AdminPaymentSettings | null>
+  /** 更新单币种 / 汇率设置。 */
+  updatePaymentSettings(write: AdminPaymentSettingsWrite): Promise<AdminWriteResult>
+  /**
+   * 商品写轴（后端无 GET /products，列表读轴保持未接通返回 null，不造假目录）；
+   * 新建 / 更新返回后端真实 Product 投影，启停同理。
+   */
+  listPaymentProducts(): Promise<AdminListPage<AdminRow> | null>
+  createPaymentProduct(product: AdminPaymentProduct): Promise<AdminWriteResult>
+  updatePaymentProduct(id: string, product: AdminPaymentProduct): Promise<AdminWriteResult>
+  activatePaymentProduct(id: string, active: boolean): Promise<AdminWriteResult>
   /** 禁用兑换码批次（含其未兑换码；能力包写轴，分类化回执归一为 AdminWriteResult）。 */
   disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult>
   /** 禁用单条兑换码（能力包写轴，分类化回执归一为 AdminWriteResult）。 */
