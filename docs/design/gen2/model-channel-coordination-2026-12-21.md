@@ -103,7 +103,7 @@
 
 `generation/api/contract.go:1-4` 自述为 stateless capability-matching / reference-role / polling engine。八个方法（`contract.go:133-143`）：`ParseReferences`、`NormalizeReferenceRole`、`ReferenceGroupKey`、`DeriveVideoOperation`、`Freeze`、`StartPolling`、`ObservePolling`、`ShouldCreate`。四个子包（reference/operation/submission/polling）一一对应，`module.go:17-24` 只组合纯规则对象，**无目录/定价/渠道字段**。
 
-模型目录与能力规格事实归 `logicalmodel`（`AGENTS.md:105,107,137`），渠道清单归 `logicalmodel`+`provider`。generation 只**消费**冻结后的 spec，不拥有它。
+模型目录与能力规格事实归 `logicalmodel`（`AGENTS.md:116`），渠道清单归 `logicalmodel`+`provider`。generation 只**消费**冻结后的 spec，不拥有它。
 
 ### 6.2 关联度：低，且这是设计意图
 
@@ -127,8 +127,8 @@
 | 候选落点 | 优点 | 代价 | 架构判据 |
 | --- | --- | --- | --- |
 | **A. 保持 generation/api（现状）** | 单一真源；三处消费者已在用；端到端已证伪 protocol spec；老项目同构 | 语义归属与"冻结引擎"职责不完全吻合 | **不违反**：契约边合法、DTO 出口纯 |
-| B. 下沉 foundation | 业务中立、消除倒置 | spec 含 capability/operations 等业务语义，非基础件；把能力包 DTO 搬进 foundation | **违反** `AGENTS.md:128,133`（归属唯一、DTO 不下沉） |
-| C. 移到 logicalmodel/api | 符合"模型内容唯一来源"（`AGENTS.md:107,137`） | `generation.Freeze` 须反向 import logicalmodel/api（底层依赖上层），方向倒置；需推翻现有定调 | 不违反硬判据，但引入新反向依赖 |
+| B. 下沉 foundation | 业务中立、消除倒置 | spec 含 capability/operations 等业务语义，非基础件；把能力包 DTO 搬进 foundation | **违反** `AGENTS.md` §2.1「归属唯一」、§3.3（归属唯一、DTO 不下沉） |
+| C. 移到 logicalmodel/api | 符合"模型内容唯一来源"（`AGENTS.md:116`） | `generation.Freeze` 须反向 import logicalmodel/api（底层依赖上层），方向倒置；需推翻现有定调 | 不违反硬判据，但引入新反向依赖 |
 
 **裁决**：采纳 A。唯一瑕疵是"能力规格 schema 定义在冻结引擎包、由消费方定义契约"的轻微归属倒置，但已被 `capability-fact-vs-product-promise-2026-12-21.md §5` 裁决，且老项目同构，**不作为债登记、不搬迁**。
 

@@ -54,7 +54,7 @@
 - **E7**（`03-plugin-extension-design-draft.md:206,268,343-344`）：支付渠道 = B + D；不复活 RPC/wasm 外置后端、不建插件包格式/注册表/物化目录/隔离沙箱、不做运行时热插拔。
 - **payment-admin-wiring**（`payment-admin-wiring-2026-12-18.md:53,258`）与 **write-surface**（`payment-admin-write-surface-2026-12-18.md:45`）：明确"渠道/商品/支付设置写面 不迁（本设计），另立设计"——**本策划案即这份"另立设计"**。
 - **payment-extraction**（`payment-extraction-2026-12-18.md:143-166`）：旧 `payment_provider_configs`/`model_pricings` 因零引用删除；本策划要重建的是**新形状**的配置表，不是恢复旧表结构。
-- **声明三件套**（`declaration-ledger.md:12-21,42-52`）：跨端清单必须"唯一真源 + 字节稳定生成 + 陈旧检查 + 禁手写守卫"；前端出现 `key === '<字段名>'`、key→文案/控件映射表即第二份清单。
+- **声明三件套**（`declaration-ledger.md:12-21,25-44`）：跨端清单必须"唯一真源 + 字节稳定生成 + 陈旧检查 + 禁手写守卫"；前端出现 `key === '<字段名>'`、key→文案/控件映射表即第二份清单。
 
 ---
 

@@ -147,7 +147,7 @@ CLI 强调机器可读输出（`--json`）、长任务 `--wait`（默认 10m，3
 
 - `docs/design/gen2/agent-sdk-v2.md:3`："业务方只注册工具和上下文提供器"；`:58-69` 的 `sdk.Definition{Tools, Context}`、`:91` 严格 Schema、`:93` 运行前冻结目录、`:132` 主体/归属/权限来源、`:147-156` 审批与幂等重放，是本文的直接约束。
 - 该文件末尾 `:186` 的 R02b 注记 + `docs/greenfield/04-r02b-agent-worker-process-migration.md:7-11`：**Node/Pi Worker 是唯一 Agent 写者**，Go 保留 `/agent/*` 公共网关与 `/internal/platform/agent/v1/*` 私有端口；`capability/agent` 已退役，Node 独占 12 张 `agent_*` 表。
-- `docs/design/gen2/consumer-capability-alignment-2026-12-17.md:9-22` 四档对齐策略；`:31-39` 能力包盘点；`AGENTS.md:88-110` 薄厚原则与禁止自造表格；`AGENTS.md:124-139` 对齐裁决。
+- `docs/design/gen2/consumer-capability-alignment-2026-12-17.md:9-22` 四档对齐策略；`:31-39` 能力包盘点；`AGENTS.md` §3.1 薄厚原则与禁止自造的能力包族表；`AGENTS.md` §3.3 消费包与能力包对齐（2026-12-17 裁决）。
 
 ### B0.2 当前树实际形态（2026-12-20 盘点，必须以此为准）
 
@@ -171,11 +171,11 @@ CLI 强调机器可读输出（`--json`）、长任务 `--wait`（默认 10m，3
 | Higgsfield 供能面 | 我们项目对应（能力包优先） | 域包职责 | 对齐档（I2 §2） |
 | --- | --- | --- | --- |
 | MCP/CLI 工具（发现、提交、等待、对账） | `foundation/toolapi` + `foundation/toolcatalog` 声明/目录；`capability/agentgateway` 网关；`capability/task` 提交/租约/状态 | 域在 `surface/agent/` 贡献具名工具，调用自身 `api/` 端口 | ①/②；`Authorizer` 走 identity 零适配器直注判例 |
-| 多步 Skills / 斜杠命令 | `capability/skills`（**待建**）作为唯一目录制品；`skills` 静态白名单由 Go profile 下发、Node 冻结 | 域只提供底层工具与上下文，**不复制第二份技能清单** | ①；禁止域内第二份清单（AGENTS.md:110） |
+| 多步 Skills / 斜杠命令 | `capability/skills`（**待建**）作为唯一目录制品；`skills` 静态白名单由 Go profile 下发、Node 冻结 | 域只提供底层工具与上下文，**不复制第二份技能清单** | ①；禁止域内第二份清单（`AGENTS.md:119`） |
 | Asset Library / Soul / Elements / 历史生成 | `capability/assets`（`ResourceManager` / `AssetCatalog` / `ResourceReader`）+ `storage`（若单列）；`scope` 归属查询由 assets 提供 | 域只传 `assetRef` / `version`，不自拼 URL、不自探元数据 | ①/③（DTO 留 assets api） |
 | 模型目录 / 参数 / 预设 | `capability/logicalmodel`（`Directory`、`Revision.CapabilitySpecJSON`、`DefaultOptionsJSON`）；`capability/provider` 渠道清单 | 域不判"模型支不支持 X"，只把 `model` 当带版本的引用交给 task/generation | ①；I2:33 已裁决 |
-| 异步任务 / 长轮询 / 取消 | `capability/task`（`ControlPlane`、`Lease`、`CancelTask`、`Snapshot`）；`capability/eventbus` 游标（待接线成熟） | 域不建 `op_id` / `lease_id` / cancel 标记表；工具只提交与查询 | ①；I2:39、AGENTS.md:104 |
-| 计价 / 余额 / 流水 / 退款 | `capability/billing`（`Quoter` / `OrderManager` / `Wallet` / `Refund`）；`task.QuoteTask` 编排 | 域只读展示 Quote，不算钱、不开账本、不自划退款边界 | ①；AGENTS.md:102 |
+| 异步任务 / 长轮询 / 取消 | `capability/task`（`ControlPlane`、`Lease`、`CancelTask`、`Snapshot`）；`capability/eventbus` 游标（待接线成熟） | 域不建 `op_id` / `lease_id` / cancel 标记表；工具只提交与查询 | ①；I2:39、`AGENTS.md:113` |
+| 计价 / 余额 / 流水 / 退款 | `capability/billing`（`Quoter` / `OrderManager` / `Wallet` / `Refund`）；`task.QuoteTask` 编排 | 域只读展示 Quote，不算钱、不开账本、不自划退款边界 | ①；`AGENTS.md:110` |
 | workspace / 余额作为连接上下文 | `turncontext.Provider` 只读片段 + `policysettings` 策略快照 + `identity` 归属 | 域提供本域选择/范围片段，`Selection` 仅定位 | ①/② |
 | 权限 / fail-closed | `capability/identity`（`Principal`）→ `authz` 职责（当前由 identity 承载 target 授权） | 工具与提供器通过域服务复核子对象归属；审批不能授予对象访问权 | ②；I1:132-138 |
 | SSE / 事件回执 | `capability/eventbus`（`Event{OwnerScope,Stream,Sequence,Payload}`）+ `agentgateway` SSE 转发 | 域不手搓帧、不维护 `Last-Event-ID` | ①；I3:106 |
@@ -244,7 +244,7 @@ CLI 强调机器可读输出（`--json`）、长任务 `--wait`（默认 10m，3
 | 约束 | 落地口径 |
 | --- | --- |
 | generation 不与 canvas 直连 | I2:22/34；后期 canvas 只经 task 提交，generation 由 task/worker 驱动；canvas 不建出向 generation 端口 |
-| 域内不自造能力 | 权限、计价、URL 签发、模型能力、幂等键、租约、事件游标、技能清单全部回流能力包（AGENTS.md:95-110） |
+| 域内不自造能力 | 权限、计价、URL 签发、模型能力、幂等键、租约、事件游标、技能清单全部回流能力包（`AGENTS.md` §3.1「能力包族与禁止自造的类似物」） |
 | 声明单一真源 | 工具目录 = `toolcatalog` 一次注册 + `TOOL_SCHEMA.json` 导出；技能目录 = `skills` 能力包制品；跨端清单三件套（Go Spec / 离线 schema / Node harness）字节一致 |
 | 消费端对齐能力包 | 首选零适配器直注（identity 判例），其次消费端对齐能力包 `api/` 契约；能力缺口扩能力包 `api/`，`assembly/` 只做单行转发，不改形、不缓存、不重算（I2:15-22, I3:130-139） |
 | 审批/幂等/冻结 | 写默认审批；审批只确认意图不授权；冻结目录不可扩大权限；同一 `operationID` 摘要一致返回原结果、不一致拒绝；下游不可幂等则标"待核实"禁止自动重发（I1:93,145-156） |

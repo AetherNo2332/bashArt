@@ -22,7 +22,7 @@
 
 ## 1.1 一句话裁决
 
-**统一操作层不是「每个域各建 agent / CLI / MCP 三套实现」，而是「域包用 `toolapi.Spec` 声明一次、用 `toolapi.Provider.Invoke` 执行一次，`agentgateway` 提供调用语义，四种面各自做薄投影」。** 任何「为了 MCP 改工具实现」或「CLI 另写一份命令清单」都视为违规，对齐 `AGENTS.md:52-54` 的声明单一真源。
+**统一操作层不是「每个域各建 agent / CLI / MCP 三套实现」，而是「域包用 `toolapi.Spec` 声明一次、用 `toolapi.Provider.Invoke` 执行一次，`agentgateway` 提供调用语义，四种面各自做薄投影」。** 任何「为了 MCP 改工具实现」或「CLI 另写一份命令清单」都视为违规，对齐 `AGENTS.md:56` 的声明单一真源。
 
 ## 1.2 分层与投影表
 
@@ -87,7 +87,7 @@
 | `brandkit` | 同上 `:249`；recon `:95,96` | 品牌视觉系统创建/延展；链式调用多个生成器 + 本地确定性工具，**规则回流能力包** | 品牌规则被锁在电商域内，第二域要用时只能复制 |
 | `website` | CLI 用法文档 `:77,224` | 全栈建站 + repo/deploy/secrets/DB；**deploy 与 publish 是两个独立动作** | 长事务、部署状态机与图卡短调用同域，失败补偿语义污染 |
 
-> 四条轴各自守一条不变量、一类消费者需求，符合 `AGENTS.md:48` 的「一条能力轴」命中即拆判据；recon 文档已把 `creation` / `ecommerce` 标为「待落盘」（`higgsfield-mcp-agent-capability-recon-2026-12-20.md:240`）。
+> 四条轴各自守一条不变量、一类消费者需求，符合 `AGENTS.md:52` 的「一条能力轴」命中即拆判据；recon 文档已把 `creation` / `ecommerce` 标为「待落盘」（`higgsfield-mcp-agent-capability-recon-2026-12-20.md:240`）。
 
 ## 2.2 建议拆分表（设计提案，全部未落盘）
 
@@ -120,7 +120,7 @@
 
 > **扩展现有 `capability/identity`，不新建 auth 能力包，也不让 MCP / CLI 各自造认证；HTTP 授权同样收敛到这一套。**
 
-理由：`identity` 已提供 PKCE S256 OAuth（`BeginOAuth` / `CompleteOAuth`）、session 解析、fail-closed `TargetAuthorizer`、worker grant / control grant、provider 表（加行不改代码）——这些正是 MCP OAuth（授权码 PKCE + device code）与 CLI 登录所需的全部原语（`backend/capability/identity/api/contract.go:29-156,344-387`）。新建 auth 包必然造成第二份 principal 形状、第二份权限判定、第二份 provider 表，直接命中 `AGENTS.md:50-52`。
+理由：`identity` 已提供 PKCE S256 OAuth（`BeginOAuth` / `CompleteOAuth`）、session 解析、fail-closed `TargetAuthorizer`、worker grant / control grant、provider 表（加行不改代码）——这些正是 MCP OAuth（授权码 PKCE + device code）与 CLI 登录所需的全部原语（`backend/capability/identity/api/contract.go:29-156,344-387`）。新建 auth 包必然造成第二份 principal 形状、第二份权限判定、第二份 provider 表，直接命中 `AGENTS.md:54-56`。
 
 ## 3.2 identity 现有原语清单（已落盘）
 
@@ -229,7 +229,7 @@
 | 2 | 外部 access token 复用 session，还是在 session 上加 scope 投影？ | 决定撤销/过期/审计语义 | 架构 + 安全 |
 | 3 | control grant 是否作为 MCP 外部持有的凭证形态？ | 决定 24h 可重复验证凭证是否外放 | 架构 + 安全 |
 | 4 | ecommerce 最终拆几个域？cards/photoshoot/brand 是否一次落盘还是分批？ | 决定工具命名与迁移成本 | 产品 + 架构 |
-| 5 | `skills` / `tools` / `authz` 能力包仍缺（当前 `backend/capability/` 无这三个目录）；技能目录制品归 `skills` 还是各域自带？ | 决定第二份技能清单风险 | 架构（对齐 `AGENTS.md:51-52`） |
+| 5 | `skills` / `tools` / `authz` 能力包仍缺（当前 `backend/capability/` 无这三个目录）；技能目录制品归 `skills` 还是各域自带？ | 决定第二份技能清单风险 | 架构（对齐 `AGENTS.md:55-56`） |
 | 6 | HTTP 授权是否引入 Bearer token 中间件，还是继续 session cookie？ | 决定 surface/http 投影形状 | 架构 + 前端 |
 | 7 | admin gate 从 `role=="admin"` 字面量收敛到 `Capability`，是否需要兼容期？ | 决定并发施工中的迁移策略 | 架构 |
 | 8 | 外部投影的 run/lease 代持由网关还是 MCP adapter 负责？ | 决定 `toolapi.Call.Run` 不变量是否修改 | 架构 |
