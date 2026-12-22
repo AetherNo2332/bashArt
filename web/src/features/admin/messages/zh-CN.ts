@@ -243,7 +243,7 @@ const messages = {
   'admin.channel.exportConfig.done': '渠道配置已开始下载。',
   'admin.channel.exportConfig.unavailable': '渠道配置导出暂不可用，请核对后端接入状态。',
   'admin.channel.importConfig.done': '渠道配置已导入：新建 {created} 个，更新 {updated} 个，模型 {models} 个，定价档 {tiers} 个。',
-  'admin.channel.importConfig.partial': '渠道配置部分导入：新建 {created} 个，更新 {updated} 个，{errors} 项失败。',
+  'admin.channel.importConfig.partial': '渠道配置部分导入：新建 {created} 个，更新 {updated} 个，{failed} 项失败。',
   'admin.channel.importConfig.failed': '渠道配置导入失败，请检查文件格式后重试。',
 
   // ── 用户目录管理 ──────────────────────────────────────────────────────────

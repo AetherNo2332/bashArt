@@ -229,6 +229,8 @@ export interface AdminActionNotice {
   params?: Record<string, string | number>
   /** 分类化后端原因（可选），渲染期附在文案后。 */
   detail?: string
+  /** 多条逐项失败原因（如渠道导入部分失败），渲染期逐条列出。 */
+  details?: readonly string[]
 }
 
 export interface AdminActionController {
@@ -1060,8 +1062,13 @@ case 'editChannel':
       let result: Awaited<ReturnType<AdminPorts['importChannelsConfig']>>
       try {
         result = await ports.importChannelsConfig(file)
-      } catch {
-        setNotice({ tone: 'danger', messageKey: 'admin.channel.importConfig.failed', detail: '' })
+      } catch (error) {
+        // 不吞掉异常详情：网络中断 / 解析失败的真实原因要让用户看到。
+        setNotice({
+          tone: 'danger',
+          messageKey: 'admin.channel.importConfig.failed',
+          detail: error instanceof Error ? error.message : String(error),
+        })
         return
       }
       if (result.ok) {
@@ -1077,6 +1084,8 @@ case 'editChannel':
             tiers: result.savedTiers,
             failed,
           },
+          // 部分成功时逐条展示后端带渠道/模型定位的失败原因。
+          ...(failed > 0 ? { details: result.errors } : {}),
         })
         onReload?.()
       } else {

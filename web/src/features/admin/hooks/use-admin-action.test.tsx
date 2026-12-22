@@ -1047,7 +1047,7 @@ describe('useAdminAction', () => {
               updated: ['c1'],
               savedModels: 0,
               savedTiers: 1,
-              errors: ['skip: bad channel'],
+              errors: ['skip: bad channel', 'channel c model m: prices must be non-negative'],
             }
           }
           if (file.name === 'failed.json') {
@@ -1067,7 +1067,8 @@ describe('useAdminAction', () => {
       expect(h.api.notice).toEqual({
         tone: 'warning',
         messageKey: 'admin.channel.importConfig.partial',
-        params: { created: 0, updated: 1, models: 0, tiers: 1, failed: 1 },
+        params: { created: 0, updated: 1, models: 0, tiers: 1, failed: 2 },
+        details: ['skip: bad channel', 'channel c model m: prices must be non-negative'],
       })
       expect(reloads).toBe(1)
 
@@ -1091,7 +1092,7 @@ describe('useAdminAction', () => {
       expect(h.api.notice).toEqual({
         tone: 'danger',
         messageKey: 'admin.channel.importConfig.failed',
-        detail: '',
+        detail: 'offline',
       })
       expect(reloads).toBe(1)
     } finally {

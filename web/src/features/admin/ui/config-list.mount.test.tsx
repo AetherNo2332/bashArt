@@ -684,4 +684,50 @@ describe('ConfigList 声明驱动动作', () => {
       await view.cleanup()
     }
   })
+
+  test('channels：导入部分失败时逐条渲染后端定位原因，失败时展示具体原因', async () => {
+    const zh = await loadMessages()
+    const partial = new win.File(['{}'], 'partial.json', { type: 'application/json' }) as unknown as File
+    const failed = new win.File(['{}'], 'failed.json', { type: 'application/json' }) as unknown as File
+    const view = await mount(configById('channels')!, {
+      importChannelsConfig: async (file) =>
+        file.name === 'partial.json'
+          ? {
+              ok: true,
+              created: ['good'],
+              updated: [],
+              savedModels: 1,
+              savedTiers: 0,
+              errors: ['channel bad: unsafe baseUrl', 'channel good model m1 tier 0: bad selector'],
+            }
+          : { ok: false, kind: 'invalid', message: 'missing channels array (not a channel export file)' },
+    })
+    try {
+      const input = win.document.querySelector('input[type="file"]') as unknown as HTMLInputElement
+      Object.defineProperty(input, 'files', { value: [partial], configurable: true })
+      await _act(async () => {
+        input.dispatchEvent(new win.Event('change', { bubbles: true }) as unknown as Event)
+      })
+      const notice = win.document.querySelector('[role="status"]')
+      expect(notice?.textContent).toContain(
+        interpolate(zh['admin.channel.importConfig.partial'], {
+          created: 1,
+          updated: 0,
+          failed: 2,
+        }),
+      )
+      const items = Array.from(notice?.querySelectorAll('li') ?? []).map((li) => li.textContent)
+      expect(items).toEqual(['channel bad: unsafe baseUrl', 'channel good model m1 tier 0: bad selector'])
+
+      Object.defineProperty(input, 'files', { value: [failed], configurable: true })
+      await _act(async () => {
+        input.dispatchEvent(new win.Event('change', { bubbles: true }) as unknown as Event)
+      })
+      expect(win.document.body.textContent).toContain(
+        'missing channels array (not a channel export file)',
+      )
+    } finally {
+      await view.cleanup()
+    }
+  })
 })

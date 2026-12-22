@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"bashart/backend/capability/channeladmin/api"
@@ -82,12 +83,19 @@ func (t *T) Encode(payload api.ChannelTransferFile) ([]byte, error) {
 func (t *T) Decode(raw []byte) (api.ChannelTransferFile, error) {
 	normalized, err := normalizeLegacy(raw)
 	if err != nil {
-		return api.ChannelTransferFile{}, fmt.Errorf("%w: decode: %v", api.ErrInvalidTransfer, err)
+		return api.ChannelTransferFile{}, fmt.Errorf("%w: invalid channel export file: %v", api.ErrInvalidTransfer, err)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(normalized, &doc); err != nil {
+		return api.ChannelTransferFile{}, fmt.Errorf("%w: expected a JSON object with channels: %v", api.ErrInvalidTransfer, err)
+	}
+	if _, ok := doc["channels"]; !ok {
+		return api.ChannelTransferFile{}, fmt.Errorf("%w: missing channels array (not a channel export file)", api.ErrInvalidTransfer)
 	}
 	var payload api.ChannelTransferFile
 	dec := json.NewDecoder(bytes.NewReader(normalized))
 	if err := dec.Decode(&payload); err != nil {
-		return api.ChannelTransferFile{}, fmt.Errorf("%w: decode: %v", api.ErrInvalidTransfer, err)
+		return api.ChannelTransferFile{}, fmt.Errorf("%w: invalid channel export file: %v", api.ErrInvalidTransfer, err)
 	}
 	if err := t.ValidateEnvelope(payload); err != nil {
 		return api.ChannelTransferFile{}, err
@@ -103,7 +111,7 @@ func (t *T) Decode(raw []byte) (api.ChannelTransferFile, error) {
 func normalizeLegacy(raw []byte) ([]byte, error) {
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("expected a JSON object with channels: %w", err)
 	}
 	channels, ok := doc["channels"]
 	if !ok {
@@ -111,23 +119,30 @@ func normalizeLegacy(raw []byte) ([]byte, error) {
 	}
 	var list []map[string]json.RawMessage
 	if err := json.Unmarshal(channels, &list); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("channels must be an array: %w", err)
 	}
 	changed := false
-	for _, ch := range list {
+	for ci, ch := range list {
+		channelName := rawString(ch, "name")
+		where := fmt.Sprintf("channel %d", ci)
+		if channelName != "" {
+			where = fmt.Sprintf("channel %q", channelName)
+		}
 		models, ok := ch["models"]
 		if !ok {
 			continue
 		}
 		var ms []map[string]json.RawMessage
 		if err := json.Unmarshal(models, &ms); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s models must be an array: %w", where, err)
 		}
 		for _, m := range ms {
+			modelKey := rawString(m, "modelKey")
+			modelWhere := where + " model " + strconv.Quote(modelKey)
 			for _, key := range []string{"tags", "capabilityConfig"} {
 				hit, err := stringifyLegacyField(m, key)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("%s: %w", modelWhere, err)
 				}
 				changed = changed || hit
 			}
@@ -137,13 +152,13 @@ func normalizeLegacy(raw []byte) ([]byte, error) {
 			}
 			var ts []map[string]json.RawMessage
 			if err := json.Unmarshal(tiers, &ts); err != nil {
-				return nil, err
+				return nil, fmt.Errorf("%s priceTiers must be an array: %w", modelWhere, err)
 			}
-			for _, tier := range ts {
+			for ti, tier := range ts {
 				for _, key := range []string{"selector", "tokenPriceRules"} {
 					hit, err := stringifyLegacyField(tier, key)
 					if err != nil {
-						return nil, err
+						return nil, fmt.Errorf("%s tier %d: %w", modelWhere, ti, err)
 					}
 					changed = changed || hit
 				}
@@ -169,6 +184,18 @@ func normalizeLegacy(raw []byte) ([]byte, error) {
 	}
 	doc["channels"] = encodedChannels
 	return json.Marshal(doc)
+}
+
+func rawString(obj map[string]json.RawMessage, key string) string {
+	raw, ok := obj[key]
+	if !ok {
+		return ""
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return ""
+	}
+	return value
 }
 
 // stringifyLegacyField converts an object or array value into a JSON string
@@ -198,6 +225,6 @@ func stringifyLegacyField(obj map[string]json.RawMessage, key string) (bool, err
 		obj[key] = encoded
 		return true, nil
 	default:
-		return false, fmt.Errorf("%w: field %q must be object, array or string", api.ErrInvalidTransfer, key)
+		return false, fmt.Errorf("field %q must be object, array or string", key)
 	}
 }

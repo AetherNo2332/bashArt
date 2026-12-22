@@ -243,7 +243,7 @@ const messages = {
   'admin.channel.exportConfig.done': 'Channel config download has started.',
   'admin.channel.exportConfig.unavailable': 'Channel config export is unavailable. Check backend integration.',
   'admin.channel.importConfig.done': 'Channel config imported: {created} created, {updated} updated, {models} models, {tiers} price tiers.',
-  'admin.channel.importConfig.partial': 'Channel config partially imported: {created} created, {updated} updated, {errors} failed.',
+  'admin.channel.importConfig.partial': 'Channel config partially imported: {created} created, {updated} updated, {failed} failed.',
   'admin.channel.importConfig.failed': 'Channel config import failed. Check the file format and retry.',
 
   // ── Users: directory management ──────────────────────────────────────────

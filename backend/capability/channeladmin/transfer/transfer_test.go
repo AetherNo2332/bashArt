@@ -152,7 +152,35 @@ func TestDecodeLegacyStructuredFields(t *testing.T) {
 func TestDecodeLegacyRejectsInvalidFieldKind(t *testing.T) {
 	g, _ := New(Deps{})
 	raw := []byte(`{"format":"infinite-canvas.system-channels","version":1,"channels":[{"name":"c","baseUrl":"https://api.example.com","models":[{"modelKey":"m","capability":"text","protocol":"chat-completion","tags":123}]}]}`)
-	if _, err := g.Decode(raw); !errors.Is(err, api.ErrInvalidTransfer) {
+	_, err := g.Decode(raw)
+	if !errors.Is(err, api.ErrInvalidTransfer) {
 		t.Fatalf("invalid field kind = %v", err)
+	}
+	if !strings.Contains(err.Error(), `channel "c" model "m": field "tags" must be object, array or string`) {
+		t.Fatalf("error should locate the offending field: %v", err)
+	}
+}
+
+func TestDecodeReportsActionableEnvelopeErrors(t *testing.T) {
+	g, _ := New(Deps{})
+	cases := []struct {
+		name   string
+		raw    string
+		reason string
+	}{
+		{"invalid json", `{"version":1`, "invalid channel export file"},
+		{"top level array", `[]`, "expected a JSON object with channels"},
+		{"channels not array", `{"version":1,"channels":{}}`, "channels must be an array"},
+		{"missing channels", `{"version":1}`, "missing channels array (not a channel export file)"},
+		{"unsupported version", `{"version":9,"channels":[{"name":"c","baseUrl":"https://api.example.com"}]}`, "unsupported version 9"},
+		{"invalid tier field", `{"version":1,"channels":[{"name":"c","baseUrl":"https://api.example.com","models":[{"modelKey":"m","capability":"text","protocol":"p","priceTiers":[{"selector":7}]}]}]}`, `channel "c" model "m" tier 0: field "selector" must be object, array or string`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := g.Decode([]byte(tc.raw))
+			if !errors.Is(err, api.ErrInvalidTransfer) || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("got %v, want reason %q", err, tc.reason)
+			}
+		})
 	}
 }

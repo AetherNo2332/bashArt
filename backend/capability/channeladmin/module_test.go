@@ -371,3 +371,47 @@ func TestImportAcceptsAnyFormatLabel(t *testing.T) {
 		t.Fatalf("format label should not gate import: result=%+v err=%v", result, err)
 	}
 }
+
+func TestImportChannelsCollectsLocatablePartialErrors(t *testing.T) {
+	ctx := context.Background()
+	mod, _ := New(contracttest.NewMemory().Deps())
+	payload := api.ChannelTransferFile{
+		Format: api.FormatBashart, Version: api.TransferVersion,
+		Channels: []api.ChannelTransferChannel{
+			{
+				Name: "broken-channel", BaseURL: "ftp://not-http",
+				Models: []api.ChannelTransferModel{{ModelKey: "m0", Capability: "text", Protocol: "p"}},
+			},
+			{
+				Name: "good-channel", BaseURL: "https://api.example.com",
+				Models: []api.ChannelTransferModel{{
+					ModelKey: "m1", Capability: "text", Protocol: "p",
+					Tiers: []api.ChannelTransferTier{
+						{SelectorJSON: "{bad", UnitPriceMicrocredits: 1},
+						{UnitPriceMicrocredits: -1},
+						{UnitPriceMicrocredits: 10, Enabled: true},
+					},
+				}},
+			},
+		},
+	}
+	result, err := mod.ImportChannels(ctx, "admin-1", payload)
+	if err != nil {
+		t.Fatalf("import should not abort on per-item failures: %v", err)
+	}
+	if len(result.CreatedChannels) != 1 || result.CreatedChannels[0] != "good-channel" || result.SavedModels != 1 || result.SavedTiers != 1 {
+		t.Fatalf("successful items should still be saved: %+v", result)
+	}
+	if len(result.Errors) != 3 {
+		t.Fatalf("expected 3 located errors, got %+v", result.Errors)
+	}
+	if !strings.HasPrefix(result.Errors[0], "channel broken-channel: ") {
+		t.Fatalf("channel error missing location: %s", result.Errors[0])
+	}
+	if !strings.HasPrefix(result.Errors[1], "channel good-channel model m1 tier 0: ") {
+		t.Fatalf("tier 0 error missing location: %s", result.Errors[1])
+	}
+	if !strings.HasPrefix(result.Errors[2], "channel good-channel model m1 tier 1: ") {
+		t.Fatalf("tier 1 error missing location: %s", result.Errors[2])
+	}
+}

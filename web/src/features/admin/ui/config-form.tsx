@@ -244,6 +244,13 @@ export function ConfigForm(props: {
         <Notice tone={actionApi.notice.tone}>
           {t(actionApi.notice.messageKey, actionApi.notice.params)}
           {actionApi.notice.detail ? `: ${actionApi.notice.detail}` : ''}
+          {actionApi.notice.details && actionApi.notice.details.length > 0 ? (
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              {actionApi.notice.details.map((item, index) => (
+                <li key={`${index}-${item}`}>{item}</li>
+              ))}
+            </ul>
+          ) : null}
         </Notice>
       ) : null}
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
