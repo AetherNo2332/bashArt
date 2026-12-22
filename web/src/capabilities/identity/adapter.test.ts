@@ -324,6 +324,26 @@ describe('capabilities/identity adapter', () => {
     } satisfies Partial<IdentityError>)
   })
 
+  test('listUsers 按 promoter 布尔筛选下发 promoter 参数，未传 / 非布尔不下发', async () => {
+    const page = {
+      items: [], total: 0, page: 1, page_size: 20,
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, page))
+    const adapter = makeAdapter(fetchImpl)
+
+    await adapter.listUsers({ promoter: true })
+    expect(calls[0]?.input).toBe('/admin/users?promoter=true')
+
+    await adapter.listUsers({ promoter: false, page: 2 })
+    expect(calls[1]?.input).toBe('/admin/users?promoter=false&page=2')
+
+    await adapter.listUsers({ search: 'alice' })
+    expect(calls[2]?.input).toBe('/admin/users?search=alice')
+
+    await adapter.listUsers()
+    expect(calls[3]?.input).toBe('/admin/users')
+  })
+
   test('updateUser 以 PATCH 提交可选字段：显式空串 / false 保留，未传字段不下发', async () => {
     const { fetchImpl, calls } = fakeFetch(() => new Response(null, { status: 204 }))
     const adapter = makeAdapter(fetchImpl)

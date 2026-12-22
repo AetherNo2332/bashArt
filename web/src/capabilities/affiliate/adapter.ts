@@ -10,6 +10,7 @@
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
+  AffiliateAdminPromoterWire,
   AffiliateBindRequest,
   AffiliateBindResult,
   AffiliateCommissionPage,
@@ -23,6 +24,7 @@ import type {
 } from './contracts'
 import type {
   AffiliateAdminPort,
+  AffiliateAdminPromoterPort,
   AffiliateBindPort,
   AffiliateOverviewReaderPort,
   AffiliateSettingsPort,
@@ -34,11 +36,12 @@ export interface AffiliateAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合绑定 / 策略 / 后台佣金 / 用户推广读轴；app 可按需取任一轴注入。 */
+/** 适配器聚合绑定 / 策略 / 后台佣金 / 后台推广者 / 用户推广读轴；app 可按需取任一轴注入。 */
 export interface AffiliateAdapter
   extends AffiliateBindPort,
     AffiliateSettingsPort,
     AffiliateAdminPort,
+    AffiliateAdminPromoterPort,
     AffiliateOverviewReaderPort {}
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
@@ -168,6 +171,11 @@ export function createAffiliateAdapter(deps: AffiliateAdapterDeps): AffiliateAda
     settings: (signal) => getJson<AffiliateSettings>('/affiliate/settings', signal),
     commissions: (query: AffiliateCommissionQuery = {}, signal) =>
       getJson<AffiliateCommissionPage>(`/affiliate/admin/commissions${paged(query)}`, signal),
+    adminPromoter: (userId, signal) =>
+      getJson<AffiliateAdminPromoterWire>(
+        `/affiliate/admin/promoters/${encodeURIComponent(userId)}`,
+        signal,
+      ),
     overview: (signal) => getJson<AffiliateReferralOverview>('/affiliate/overview', signal),
     invitees: (query: AffiliateReferralInviteeQuery = {}, signal) =>
       getJson<AffiliateReferralInviteePage>(`/affiliate/invitees${paged(query)}`, signal),
@@ -184,6 +192,7 @@ export function createAffiliateAdapter(deps: AffiliateAdapterDeps): AffiliateAda
     bind: (req, signal) => run(() => adapter.bind(req, signal)),
     settings: (signal) => run(() => adapter.settings(signal)),
     commissions: (query, signal) => run(() => adapter.commissions(query, signal)),
+    adminPromoter: (userId, signal) => run(() => adapter.adminPromoter(userId, signal)),
     overview: (signal) => run(() => adapter.overview(signal)),
     invitees: (query, signal) => run(() => adapter.invitees(query, signal)),
     ownCommissions: (query, signal) => run(() => adapter.ownCommissions(query, signal)),

@@ -204,6 +204,8 @@ export interface AdminUserQuery {
   role?: string
   status?: string
   group?: string
+  /** 推广者筛选；仅显式 true / false 下发 wire `promoter` 参数。 */
+  promoter?: boolean
   page?: number
   pageSize?: number
 }
