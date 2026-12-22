@@ -81,6 +81,17 @@
  *      `@layer utilities` 的 `text-*` / `bg-*` 工具类，按钮前景色退化成继承色与底色撞色；
  *      基础重置统一放 `@layer base`。
  *
+ *  G39 跨 feature 深引用（§7.3 / §7.12「禁止深层路径」）：跨域依赖必须经 feature 门面出口。
+ *      三种形态同一口径判定：① 静态别名深路径 `@/features/<x>/<sub>`（沿用既有 G1 报告，
+ *      不改既有编号与语义）；② 动态别名深路径 `import('@/features/<x>/<sub>')`；
+ *      ③ 相对跨 feature 深路径（`features/<x>/<layer>/` 里 `../../<other-feature>/<sub>`）。
+ *      同 feature 内部引用不算跨域；`features/<y>` 与 `features/<y>/index` 是门面出口，放行。
+ *  G40 `shared/` 不得声明端口轴（§7.1 / §7.13）：端口轴真源在 `foundation/<axis>/ports.ts`，
+ *      `shared/` 只许 React 注入接线与注册表。端口形态 = 成员全是函数型成员的 interface，
+ *      或成员全是「同文件端口 interface」引用的端口轴聚合类型；命名 / 文件语义为 `*Port(s)`
+ *      结尾或落在 `ports.ts`。React 上下文（`extends` 外部类型 / `createContext<X>` 实参 /
+ *      `*Context*` 命名）不算端口轴。
+ *
  * advisory（观测，不判红；存量清零后逐项升硬判）：
  *  G20  端口文件落点：端口声明出现在 `model/ports.ts` 之外（如 `api/ports.ts`）→ 列出文件/行。
  *  G22a 整域 `available` 布尔：端口接口顶层字段 `available: boolean` → 列出文件/接口/行。
@@ -99,6 +110,8 @@
  * 用法：
  *   node scripts/guard.mjs                 # 扫 src
  *   node scripts/guard.mjs --root <dir>    # 扫指定根（守卫自测用）
+ *   node scripts/guard.mjs --styles <file> # 换一份 styles.css（守卫自测用；默认唯一真源 src/styles.css）
+ *   node scripts/guard.mjs --list-rules    # 打印硬判 / advisory 规则注册表（JSON；守卫自测由此派生规则清单）
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -110,8 +123,78 @@ const here = dirname(fileURLToPath(import.meta.url))
 const webRoot = resolve(here, '..')
 const argRootIndex = process.argv.indexOf('--root')
 const scanRoot = argRootIndex === -1 ? join(webRoot, 'src') : resolve(webRoot, process.argv[argRootIndex + 1])
+const argStylesIndex = process.argv.indexOf('--styles')
+const stylesFile =
+  argStylesIndex === -1 ? join(webRoot, 'src', 'styles.css') : resolve(webRoot, process.argv[argStylesIndex + 1])
 const registryFile = join(webRoot, 'src', 'i18n', 'generated', 'registry.ts')
-const stylesFile = join(webRoot, 'src', 'styles.css')
+
+/**
+ * 硬判规则注册表（唯一真源）：`--list-rules` 输出它，守卫自测的元测试由此派生规则清单，
+ * 测试里不再手写一份会漂移的 id 列表；`report()` 遇到未登记的 id 会在收尾时报出来。
+ *
+ * 说明：G33「适配器落点复核」是 G25 / G29 的复核口径，本身不单独产出违规，故不在表内。
+ */
+const HARD_RULES = new Map([
+  ['G1', '深层 feature import：只允许 @/features/<x> 门面'],
+  ['G2', 'feature 不得 import 装配层 @/app'],
+  ['G3', '子模块依赖方向：model / ui / hooks 各层边界'],
+  ['G4', 'IO 名册：features 内不得直连 IO'],
+  ['G5', '模块级 t() / translate()'],
+  ['G6', '硬编码中文（messages 除外）'],
+  ['G7', '门面只再导出'],
+  ['G8', '域根禁技术分层目录'],
+  ['G9', 'i18n key 必须在注册表内'],
+  ['G10', 'shared / services / lib 不得 import features'],
+  ['G11', '双主题 token 齐备'],
+  ['G12', '硬编码色值'],
+  ['G13', 'Tailwind 调色板旁路'],
+  ['G14', '主题单一实现'],
+  ['G15', 'token 引用必须已声明'],
+  ['G15b', '运行时样式变量必须登记'],
+  ['G16', '单一职责：禁共现对 + 层归属 + 主导出唯一'],
+  ['G17', '帧调度单点（canvas）'],
+  ['G18', '双通道依赖方向（canvas）'],
+  ['G19', '跨域门面纯度'],
+  ['G21', '端口类型纯洁'],
+  ['G25', '适配器落点'],
+  ['G28', 'foundation 不反向依赖'],
+  ['G29', 'capabilities 方向 + 包间禁互引实现'],
+  ['G30', 'capabilities 禁 JSX'],
+  ['G31', 'feature 不直连能力包实现'],
+  ['G32', '浏览器 / 设备 API 落点'],
+  ['G34', '禁用态整钮压暗'],
+  ['G35', '低对比配色'],
+  ['G36', '文字叠透明度'],
+  ['G37', '禁轮询'],
+  ['G38', '色彩级联'],
+  ['G39', '跨 feature 深引用：跨域只经 feature 门面出口'],
+  ['G40', 'shared/ 不得声明端口轴'],
+  ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
+  ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
+])
+
+/** advisory 观测规则注册表：只进观测清单，不判红、不阻塞退出。 */
+const ADVISORY_RULES = new Map([
+  ['G20', '端口文件落点（约定 model/ports.ts）'],
+  ['G22a', '整域 available 布尔'],
+  ['G22b', '端口轴混合'],
+  ['G23', 'feature 路由耦合'],
+  ['G24', '写操作含蓄返回'],
+  ['G24b', '非写动词读方法返回 null 联合'],
+  ['G26', 'IO 名册补全观测'],
+  ['G27', '主题态直读观测'],
+  ['G40a', 'shared 内疑似端口轴 interface（命名未按端口约定）'],
+])
+
+if (process.argv.includes('--list-rules')) {
+  console.log(
+    JSON.stringify({
+      hard: [...HARD_RULES].map(([id, title]) => ({ id, title })),
+      advisory: [...ADVISORY_RULES].map(([id, title]) => ({ id, title })),
+    }),
+  )
+  process.exit(0)
+}
 
 const violations = []
 const warnings = []
@@ -119,10 +202,14 @@ const warnings = []
 const observations = []
 /** G16 规模统计（纯报告项：始终打印 top-10，>400 行点名解释）。 */
 const fileSizes = []
+/** 未在规则注册表登记的规则 id：收尾时报出来，避免规则清单与实现漂移。 */
+const unregisteredRuleIds = new Set()
 const report = (file, line, rule, message) => {
+  if (!HARD_RULES.has(rule)) unregisteredRuleIds.add(rule)
   violations.push({ file: relative(webRoot, file).split(sep).join('/'), line, rule, message })
 }
 const observe = (file, line, rule, message) => {
+  if (!ADVISORY_RULES.has(rule)) unregisteredRuleIds.add(rule)
   observations.push({ file: relative(webRoot, file).split(sep).join('/'), line, rule, message })
 }
 
@@ -451,6 +538,176 @@ if (existsSync(stylesFile)) {
   report(stylesFile, 0, 'G11', 'styles.css 不存在：设计系统 token 唯一真源缺失')
 }
 
+/* ---------- G39 / G40：跨 feature 深引用与 shared 端口轴 ---------- */
+
+/** G39：feature 深路径别名形态（静态 import 与动态 import 同口径）。 */
+const FEATURE_DEEP_ALIAS_RE = /^@\/features\/([^/]+)\/(.+)$/
+/** G39：动态 import 形态（静态 import 由 IMPORT_RE 覆盖；动态形态 IMPORT_RE 解析不到）。 */
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(['"`])([^'"`]+)\1\s*\)/g
+
+/**
+ * G39：相对 spec 解析后是否落到别的 feature 的深路径。
+ * 同 feature 内部引用不算跨域；`features/<y>` 与 `features/<y>/index` 是门面出口，放行。
+ */
+function crossFeatureDeepTarget(file, spec, ownFeature) {
+  if (!spec.startsWith('.')) return null
+  if (!ownFeature) return null
+  const resolved = resolve(dirname(file), spec)
+  const relRes = relative(scanRoot, resolved).split(sep).join('/').replace(/\/index(\.[a-z]+)?$/, '')
+  const hit = relRes.match(/^features\/([^/]+)(?:\/(.+))?$/)
+  if (!hit) return null
+  if (hit[1] === ownFeature) return null
+  if (!hit[2]) return null
+  return { feature: hit[1], sub: hit[2] }
+}
+
+/** G40：interface 成员起始形态（用于在顶层换行处切分成员）。 */
+const MEMBER_START_RE = /^\s*(?:readonly\s+)?(?:[A-Za-z_$][\w$]*\s*\??\s*[:(]|\[)/
+/** G40：方法型成员（`name(...)` 或匿名调用签名）。 */
+const METHOD_MEMBER_RE = /^(?:readonly\s+)?(?:[A-Za-z_$][\w$]*\s*\??\s*)?(?:<[^<>]*>\s*)?\(/
+/** G40：数据型成员（`name: Type` / `name?: Type`）。 */
+const PROPERTY_MEMBER_RE = /^(?:readonly\s+)?[A-Za-z_$][\w$]*\s*\??\s*:/
+
+/**
+ * G40：把 interface 体切成成员块。
+ * 顶层 `;` 或「顶层换行且下一行以成员声明开头」都是成员边界；括号 / 方括号 / 花括号内的换行不算。
+ */
+function splitInterfaceMembers(body) {
+  const members = []
+  let depth = 0
+  let current = ''
+  const lines = body.split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (index > 0) {
+      if (depth === 0 && current.trim() !== '' && MEMBER_START_RE.test(line)) {
+        members.push(current)
+        current = ''
+      }
+      current += '\n'
+    }
+    for (const ch of line) {
+      if (ch === '(' || ch === '[' || ch === '{') depth += 1
+      else if (ch === ')' || ch === ']' || ch === '}') depth -= 1
+      if (ch === ';' && depth === 0) {
+        members.push(current)
+        current = ''
+        continue
+      }
+      current += ch
+    }
+  }
+  if (current.trim() !== '') members.push(current)
+  return members.map((member) => member.trim()).filter((member) => member !== '')
+}
+
+/** G40：成员是否全是函数型成员（零数据属性）。 */
+function isMethodOnlyInterface(body) {
+  const members = splitInterfaceMembers(body)
+  if (members.length === 0) return false
+  return members.every((member) => METHOD_MEMBER_RE.test(member) && !/^new\s/.test(member))
+}
+
+/** G40：成员是否全是「同文件端口 interface」的引用（端口轴聚合）。 */
+function isPortAxisAggregation(body, portNames) {
+  const members = splitInterfaceMembers(body)
+  if (members.length === 0) return false
+  return members.every((member) => {
+    const hit = member.match(/^(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*\??\s*:\s*([A-Za-z_$][\w$]*)\s*$/)
+    return hit !== null && portNames.has(hit[2])
+  })
+}
+
+/** G40：解析 interface 声明（含 extends 子句）。 */
+function parseInterfaceDecls(code) {
+  const out = []
+  const re = /(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)\s*(?:<[^<>]*>\s*)?(extends\s+[^{]+)?\{/g
+  let match
+  while ((match = re.exec(code))) {
+    const open = code.indexOf('{', match.index)
+    const close = matchPair(code, open)
+    if (close === -1) continue
+    out.push({
+      name: match[1],
+      extendsClause: (match[2] ?? '').trim() || null,
+      body: code.slice(open + 1, close),
+      startLine: lineOf(code, match.index),
+    })
+  }
+  return out
+}
+
+/** G40：解析 `export type X = { ... }` 对象字面量别名。 */
+function parseTypeAliasObjects(code) {
+  const out = []
+  const re = /export\s+type\s+([A-Za-z_$][\w$]*)\s*=\s*\{/g
+  let match
+  while ((match = re.exec(code))) {
+    const open = code.indexOf('{', match.index)
+    const close = matchPair(code, open)
+    if (close === -1) continue
+    out.push({ name: match[1], body: code.slice(open + 1, close), startLine: lineOf(code, match.index) })
+  }
+  return out
+}
+
+/** G40：React 上下文类型不算端口轴。 */
+function isReactContextType(code, name) {
+  if (/Context(Value)?$/.test(name)) return true
+  return new RegExp(`createContext\\s*<\\s*${name}\\b`).test(code)
+}
+
+/**
+ * G40：找出 `shared/**` 里的端口轴声明。
+ *
+ * 端口形态（按性质判，不按数量）：成员全是函数型成员的 interface，或成员全是「同文件端口
+ * interface」引用的端口轴聚合类型；命名 / 文件语义为 `*Port(s)` 结尾或落在 `ports.ts`；
+ * `extends` 外部类型与 React 上下文不算端口轴。命名未按约定但形态是端口的，只作观测。
+ */
+function findPortAxisDeclarations(code, rel) {
+  const decls = []
+  const interfaces = parseInterfaceDecls(code)
+  const portNames = new Set()
+  for (const iface of interfaces) {
+    if (iface.extendsClause) continue
+    if (isMethodOnlyInterface(iface.body)) portNames.add(iface.name)
+  }
+  const inPortsFile = /(^|\/)ports\.tsx?$/.test(rel)
+  const candidates = [
+    ...interfaces.map((iface) => ({
+      name: iface.name,
+      body: iface.body,
+      startLine: iface.startLine,
+      extendsClause: iface.extendsClause,
+    })),
+    ...parseTypeAliasObjects(code).map((alias) => ({ ...alias, extendsClause: null })),
+  ]
+  for (const candidate of candidates) {
+    if (candidate.extendsClause) continue
+    if (isReactContextType(code, candidate.name)) continue
+    const methodOnly = isMethodOnlyInterface(candidate.body)
+    const aggregation = isPortAxisAggregation(candidate.body, portNames)
+    if (!methodOnly && !aggregation) continue
+    const namedPort = /Ports?$/.test(candidate.name)
+    if (namedPort || inPortsFile) {
+      decls.push({
+        name: candidate.name,
+        line: candidate.startLine,
+        level: 'hard',
+        kind: methodOnly ? '端口 interface' : '端口轴聚合类型',
+      })
+    } else {
+      decls.push({
+        name: candidate.name,
+        line: candidate.startLine,
+        level: 'advisory',
+        kind: '疑似端口 interface（命名未按 *Port(s) 约定）',
+      })
+    }
+  }
+  return decls
+}
+
 const IMPORT_RE = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g
 const IO_PATTERNS = [
   [/\bfetch\s*\(/, 'fetch('],
@@ -773,6 +1030,38 @@ for (const file of files) {
     }
     if (submodule === 'model' && (spec === 'react' || spec.startsWith('react-'))) {
       report(file, lineOf(code, match.index), 'G3', 'model imports React')
+    }
+  }
+
+  // G39 跨 feature 深引用（§7.3 / §7.12「禁止深层路径」）：跨域依赖必须经 feature 门面出口。
+  // 三种形态同一口径：静态别名深路径由既有 G1 报告（不重复报），此处补动态别名与相对跨 feature 两种形态。
+  if (!isGeneratedRegistry) {
+    for (const match of code.matchAll(DYNAMIC_IMPORT_RE)) {
+      const spec = match[2]
+      if (FEATURE_DEEP_ALIAS_RE.test(spec)) {
+        report(file, lineOf(code, match.index), 'G39', `跨 feature 深引用（动态 import）：${spec}（跨域只经门面 @/features/<x>）`)
+        continue
+      }
+      const cross = crossFeatureDeepTarget(file, spec, featureName)
+      if (cross) {
+        report(file, lineOf(code, match.index), 'G39', `跨 feature 深引用（动态 import 相对路径）：${spec} → features/${cross.feature}/${cross.sub}（跨域只经门面 @/features/<x>）`)
+      }
+    }
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      const cross = crossFeatureDeepTarget(file, spec, featureName)
+      if (cross) {
+        report(file, lineOf(code, match.index), 'G39', `跨 feature 深引用（相对路径）：${spec} → features/${cross.feature}/${cross.sub}（跨域只经门面 @/features/<x>）`)
+      }
+    }
+  }
+
+  // G40 `shared/` 不得声明端口轴（§7.1 / §7.13）：端口轴真源在 `foundation/<axis>/ports.ts`。
+  if (rel.startsWith('shared/')) {
+    for (const decl of findPortAxisDeclarations(code, rel)) {
+      const message = `shared/ 不得声明端口轴：${decl.name}（${decl.kind}）；端口轴真源在 foundation/<axis>/ports.ts，shared/ 只许 React 注入接线与注册表`
+      if (decl.level === 'hard') report(file, decl.line, 'G40', message)
+      else observe(file, decl.line, 'G40a', message)
     }
   }
 
@@ -1391,6 +1680,12 @@ if (observations.length > 0) {
   for (const item of observations) {
     console.log(`  - [${item.rule}] ${item.file}:${item.line} ${item.message}`)
   }
+}
+
+if (unregisteredRuleIds.size > 0) {
+  console.error(
+    `[guard] 规则 id 未在注册表登记（请登记到 HARD_RULES / ADVISORY_RULES）：${[...unregisteredRuleIds].join(', ')}`,
+  )
 }
 
 if (violations.length === 0) {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -13,6 +13,61 @@ function runGuard(root?: string) {
     cwd: webRoot,
     encoding: 'utf8',
   })
+}
+
+/** 守卫自测：换一份 styles.css 扫（默认唯一真源是 src/styles.css）。 */
+function runGuardWithStyles(root: string, styles: string) {
+  return spawnSync('node', ['scripts/guard.mjs', '--root', root, '--styles', styles], {
+    cwd: webRoot,
+    encoding: 'utf8',
+  })
+}
+
+/** 守卫自测：取守卫自己的规则注册表（硬判 / advisory），不在测试里手写规则 id 清单。 */
+function runGuardList() {
+  const result = spawnSync('node', ['scripts/guard.mjs', '--list-rules'], {
+    cwd: webRoot,
+    encoding: 'utf8',
+  })
+  expect(result.status, result.stdout + result.stderr).toBe(0)
+  return JSON.parse(result.stdout) as { hard: { id: string }[]; advisory: { id: string }[] }
+}
+
+/** 守卫自测：解析守卫输出里的规则 id（违规走 stderr；stdout 上的警告 / 观测不算规则）。 */
+function reportedRuleIds(result: { stdout: string; stderr: string }): Set<string> {
+  const ids = new Set<string>()
+  for (const line of result.stderr.split(/\r?\n/)) {
+    const match = line.match(/^\s*-\s+([A-Za-z][A-Za-z0-9-]*)\s/)
+    if (match) ids.add(match[1])
+  }
+  return ids
+}
+
+/**
+ * 守卫自测：从本文件的测试标题里抽规则 id（覆盖点）。
+ * `G34–G36` 这类区间写法会展开成 G34 / G35 / G36；非 G 前缀的 id 按字面出现判定。
+ */
+function ruleIdsFromTestTitles(registryIds: string[]): Set<string> {
+  const source = readFileSync(join(import.meta.dir, 'guard.test.ts'), 'utf8')
+  const ids = new Set<string>()
+  const plainIds = registryIds.filter((id) => !id.startsWith('G'))
+  for (const match of source.matchAll(/\btest\(\s*'([^']*)'/g)) {
+    const title = match[1]
+    for (const hit of title.matchAll(/G(\d+[a-z]?)(?:\s*[–\-—~]\s*G?(\d+[a-z]?))?/g)) {
+      ids.add(`G${hit[1]}`)
+      if (hit[2]) {
+        const from = Number.parseInt(hit[1], 10)
+        const to = Number.parseInt(hit[2], 10)
+        if (Number.isFinite(from) && Number.isFinite(to) && to > from) {
+          for (let step = from + 1; step <= to; step += 1) ids.add(`G${step}`)
+        }
+      }
+    }
+    for (const id of plainIds) {
+      if (title.includes(id)) ids.add(id)
+    }
+  }
+  return ids
 }
 
 describe('架构守卫', () => {
@@ -48,6 +103,8 @@ describe('架构守卫', () => {
       'G30',
       'G31',
       'G37',
+      'G39',
+      'G40',
       'declaration-mirror',
       'no-hardcoded-type',
     ]) {
@@ -783,5 +840,155 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test('G9 i18n key：未注册 key 即红，注册 key 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g9-'))
+    const file = join(dir, 'features', 'gamma', 'ui', 'label.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, "export function label(): string {\n  return t('no.such.key')\n}\n")
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G9')
+
+      writeFileSync(file, "export function label(): string {\n  return t('canvas.a11y.grid')\n}\n")
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G10 方向：shared 引 features 即红，引 foundation 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g10-'))
+    const file = join(dir, 'shared', 'thing.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, "import { alpha } from '@/features/alpha'\n\nexport const thing = alpha\n")
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G10')
+
+      writeFileSync(file, "import { alpha } from '@/foundation/alpha'\n\nexport const thing = alpha\n")
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G11 / G15b / G38 设计系统：缺 dark 档 / 未登记运行时变量 / 未分层基础规则即红，修好即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-styles-'))
+    const styles = join(dir, 'styles.css')
+    const marker = join(dir, 'features', 'gamma', 'ui', 'marker.tsx')
+    try {
+      mkdirSync(dirname(marker), { recursive: true })
+
+      // G11：缺 dark 档（颜色 token 只有 light 一套）→ 红。
+      writeFileSync(styles, ':root {\n  --bc-fg: #101014;\n}\n')
+      const missingDark = runGuardWithStyles(dir, styles)
+      expect(missingDark.status, missingDark.stdout + missingDark.stderr).toBe(1)
+      expect(missingDark.stdout + missingDark.stderr).toContain('G11')
+
+      // G15b：运行时变量未登记 RUNTIME_STYLE_VARS → 红。
+      writeFileSync(styles, ':root {\n  --bc-fg: #101014;\n}\n\n.dark {\n  --bc-fg: #f5f5f7;\n}\n')
+      writeFileSync(marker, "export function Marker() {\n  return <div style={{ width: 'var(--vp-missing)' }} />\n}\n")
+      const runtimeVar = runGuardWithStyles(dir, styles)
+      expect(runtimeVar.status, runtimeVar.stdout + runtimeVar.stderr).toBe(1)
+      expect(runtimeVar.stdout + runtimeVar.stderr).toContain('G15b')
+
+      // G38：未分层的元素基础规则声明 color → 红。
+      rmSync(marker)
+      writeFileSync(
+        styles,
+        ':root {\n  --bc-fg: #101014;\n}\n\n.dark {\n  --bc-fg: #f5f5f7;\n}\n\nbutton {\n  color: #ff0000;\n}\n',
+      )
+      const cascade = runGuardWithStyles(dir, styles)
+      expect(cascade.status, cascade.stdout + cascade.stderr).toBe(1)
+      expect(cascade.stdout + cascade.stderr).toContain('G38')
+
+      // 三处都修好 → 绿。
+      writeFileSync(styles, ':root {\n  --bc-fg: #101014;\n}\n\n.dark {\n  --bc-fg: #f5f5f7;\n}\n')
+      expect(runGuardWithStyles(dir, styles).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G39 跨 feature 深引用：动态 import / 相对跨 feature 深路径即红，走门面即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g39-'))
+    const consumer = join(dir, 'features', 'alpha', 'ui', 'consumer.ts')
+    try {
+      mkdirSync(dirname(consumer), { recursive: true })
+      mkdirSync(join(dir, 'features', 'beta', 'model'), { recursive: true })
+      writeFileSync(join(dir, 'features', 'beta', 'model', 'pure.ts'), 'export function pureFn(): number {\n  return 1\n}\n')
+      writeFileSync(join(dir, 'features', 'beta', 'index.ts'), "export { pureFn } from './model/pure'\n")
+
+      // 动态别名深路径 → 红。
+      writeFileSync(consumer, "export async function load() {\n  return import('@/features/beta/ui/internal')\n}\n")
+      const redDynamic = runGuard(dir)
+      expect(redDynamic.status, redDynamic.stdout + redDynamic.stderr).toBe(1)
+      expect(redDynamic.stdout + redDynamic.stderr).toContain('G39')
+
+      // 相对跨 feature 深路径 → 红。
+      writeFileSync(consumer, "import { linkApi } from '../../beta/ui/internal'\n\nexport const value = linkApi\n")
+      const redRelative = runGuard(dir)
+      expect(redRelative.status, redRelative.stdout + redRelative.stderr).toBe(1)
+      expect(redRelative.stdout + redRelative.stderr).toContain('G39')
+
+      // 跨域只经门面 @/features/<x> → 绿。
+      writeFileSync(consumer, "import { pureFn } from '@/features/beta'\n\nexport const value = pureFn\n")
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G40 shared 端口轴：shared 内声明端口 interface 即红，搬回 foundation 只留接线即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g40-'))
+    const ports = join(dir, 'shared', 'device', 'ports.ts')
+    try {
+      mkdirSync(dirname(ports), { recursive: true })
+      writeFileSync(ports, 'export interface ClipboardPort {\n  writeText(text: string): Promise<void>\n}\n')
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G40')
+
+      // 端口轴真源搬回 foundation/<axis>/ports.ts，shared 只留 React 注入接线 → 绿。
+      rmSync(ports)
+      writeFileSync(
+        join(dir, 'shared', 'device', 'device-context.tsx'),
+        [
+          "import { createContext, useContext } from 'react'",
+          "import type { ClipboardPort } from '@/foundation/device'",
+          '',
+          'const ClipboardContext = createContext<ClipboardPort | null>(null)',
+          '',
+          'export function useClipboard(): ClipboardPort {',
+          '  const ports = useContext(ClipboardContext)',
+          "  if (ports === null) throw new Error('provider missing')",
+          '  return ports',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('元测试：每条硬判规则都有夹具覆盖（新增硬判规则缺夹具即红）', () => {
+    const listed = runGuardList()
+    const hardIds = listed.hard.map((rule) => rule.id)
+    expect(hardIds.length).toBeGreaterThan(0)
+
+    const fixtureIds = reportedRuleIds(runGuard('scripts/fixtures/violations/src'))
+    const titleIds = ruleIdsFromTestTitles(hardIds)
+    const uncovered = hardIds.filter((id) => !fixtureIds.has(id) && !titleIds.has(id))
+    expect(uncovered, `未覆盖的硬判规则（需补夹具或用例）：${uncovered.join(', ')}`).toEqual([])
+
+    // 反向检查：夹具报出的规则 id 必须已登记，避免规则清单与实现漂移。
+    const unregistered = [...fixtureIds].filter((id) => !hardIds.includes(id))
+    expect(unregistered, `夹具报出未登记的规则 id：${unregistered.join(', ')}`).toEqual([])
   })
 })
