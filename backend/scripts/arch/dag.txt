@@ -61,3 +61,4 @@ canvas . subscribe
 canvas . write
 canvas . writeback
 canvas slot node
+agentgateway . token
