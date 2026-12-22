@@ -31,6 +31,14 @@ const (
 	ReasonAlreadyActive      = "already_active"
 )
 
+// DeleteResult reports which resources were removed and which were kept because
+// the physical delete failed (their outbox job is now failed and retrying).
+// Referenced lists the resources that were skipped because a reference still
+// points at them: only the shared resources are left out, every other target
+// of the same call is still deleted (the old purge semantics). NotFound lists
+// targets that do not exist or do not belong to the caller (never confirmed as
+// existing). Outcomes classifies every requested id (deleted / failed /
+// referenced / not_found) with a stable reason, in request order.
 type DeleteResult struct {
 	Deleted    []string
 	Failed     []string
