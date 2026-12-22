@@ -552,6 +552,118 @@ describe('架构守卫', () => {
     }
   })
 
+  test('端口声明在子目录下仍被扫描：model/ports/<轴>.ts 的 G24/G24b/G22a 照常生效，删掉即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-subdir-'))
+    const axis = join(dir, 'features', 'gamma', 'model', 'ports', 'catalog.ts')
+    const body = [
+      'export interface GammaCatalogPorts {',
+      '  available: boolean',
+      '  listItems(): Promise<Item[] | null>',
+      '  saveItem(): Promise<boolean>',
+      '}',
+    ].join('\n')
+    try {
+      mkdirSync(dirname(axis), { recursive: true })
+      writeFileSync(axis, body)
+      const observed = runGuard(dir)
+      expect(observed.status, observed.stdout + observed.stderr).toBe(0)
+      const out = observed.stdout + observed.stderr
+      for (const rule of ['G24', 'G24b', 'G22a']) {
+        expect(out, `${rule} should be observed in ports/<轴>.ts`).toContain(rule)
+      }
+      expect(out).toContain('catalog.ts')
+
+      // 同一份声明挪回单文件形态 → 覆盖面不变（拆分不得降低检查覆盖）。
+      const single = join(dir, 'features', 'gamma', 'model', 'ports.ts')
+      writeFileSync(single, body)
+      rmSync(axis)
+      const sameOut = runGuard(dir).stdout
+      for (const rule of ['G24', 'G24b', 'G22a']) {
+        expect(sameOut, `${rule} should be observed in model/ports.ts`).toContain(rule)
+      }
+
+      // 删掉端口声明 → 观测消失（删掉即绿）。
+      rmSync(single)
+      const clean = runGuard(dir).stdout
+      for (const rule of ['G24', 'G24b', 'G22a']) {
+        expect(clean, `${rule} should disappear`).not.toContain(rule)
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('端口目录里的非端口辅助文件不被误扫：纯值类型聚合体不触发 G22a/G24/G24b，同目录端口文件仍生效', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-aux-'))
+    const aux = join(dir, 'features', 'gamma', 'model', 'ports', 'value-types.ts')
+    const axis = join(dir, 'features', 'gamma', 'model', 'ports', 'catalog.ts')
+    try {
+      mkdirSync(dirname(aux), { recursive: true })
+      // 非端口性质的辅助文件：纯值类型聚合体（没有方法 → 不是端口契约）。
+      writeFileSync(
+        aux,
+        ['export interface GammaValueTypes {', '  available: boolean', '  id: string', '}'].join('\n'),
+      )
+      // 同目录的端口声明文件：照常生效。
+      writeFileSync(
+        axis,
+        [
+          'export interface GammaCatalogPorts {',
+          '  available: boolean',
+          '  listItems(): Promise<Item[] | null>',
+          '}',
+        ].join('\n'),
+      )
+      const result = runGuard(dir)
+      const out = result.stdout + result.stderr
+      // 只看端口类规则的观测行（体检报告里的文件清单不算规则命中）。
+      const portObservations = out
+        .split(/\r?\n/)
+        .filter((line) => /\[(?:G20|G21|G22a|G22b|G24|G24b)\]/.test(line))
+        .join('\n')
+      expect(portObservations).toContain('G22a')
+      expect(portObservations).toContain('catalog.ts')
+      expect(portObservations, '非端口性质的端口目录辅助文件不应被端口类规则扫到').not.toContain('value-types.ts')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G21 端口类型纯洁：子目录端口文件引别域类型即红，改本域相对路径即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g21-subdir-'))
+    const axis = join(dir, 'features', 'gamma', 'model', 'ports', 'catalog.ts')
+    const types = join(dir, 'features', 'gamma', 'model', 'types.ts')
+    try {
+      mkdirSync(dirname(axis), { recursive: true })
+      writeFileSync(types, 'export interface LocalDto { id: string }\n')
+      writeFileSync(
+        axis,
+        "import type { OtherDto } from '@/features/alpha/model/types'\nexport interface GammaCatalogPorts {\n  inspect(item: OtherDto): void\n}\n",
+      )
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G21')
+      expect(red.stdout + red.stderr).toContain('catalog.ts')
+
+      // 改本域相对路径 → 绿。
+      writeFileSync(
+        axis,
+        "import type { LocalDto } from '../types'\nexport interface GammaCatalogPorts {\n  inspect(item: LocalDto): void\n}\n",
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('端口声明在子目录下仍被扫描：违规夹具里的子目录端口文件照常报出（拆进子目录不得免检）', () => {
+    const result = runGuard('scripts/fixtures/violations/src')
+    const output = result.stdout + result.stderr
+    expect(result.status).toBe(1)
+    expect(output).toContain('ports/bad-ports.ts')
+    expect(output).toContain('G21')
+  })
+
   test('G25 适配器落点：hooks 直连 services 即红；api 仅 services/api 线合同放行，其它 services 即红', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g25-'))
     const hooks = join(dir, 'features', 'gamma', 'hooks', 'use-x.ts')

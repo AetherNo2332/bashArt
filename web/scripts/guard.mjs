@@ -43,8 +43,9 @@
  *  G19 跨域门面纯度：feature 生产文件值导入其它 feature 门面（`@/features/<other>` 或跨域相对路径）。
  *      `import type` 一律放行；值导入只有落在对方 `model/` 的纯值引用（函数/常量）可放行；
  *      落在 `ui/ hooks/ api/ messages/`、解析不到、默认导入或命名空间导入即红。
- *  G21 端口类型纯洁：各域 `model/ports.ts`、`api/ports.ts` 的 import 必须是
- *      本域相对路径（`./` / `../` 且不出本域）；出现 `@/` 别域/服务/后端或第三方包即红。
+ *  G21 端口类型纯洁：各域端口声明文件（`model/ports.ts`、`api/ports.ts`，以及一轴一文件的
+ *      `model/ports/<轴>.ts` 目录形态）的 import 必须是本域相对路径（`./` / `../` 且不出本域）；
+ *      出现 `@/` 别域/服务/后端或第三方包即红。
  *  G25 适配器落点：`hooks/ ui/ model/ messages/` 不得 import services 包；`api/` 只允许
  *      `@/services/api/` 线合同，其它 services 包（如 storage）即红。
  *
@@ -96,6 +97,12 @@
  *      或成员全是「同文件端口 interface」引用的端口轴聚合类型；命名 / 文件语义为 `*Port(s)`
  *      结尾或落在 `ports.ts`。React 上下文（`extends` 外部类型 / `createContext<X>` 实参 /
  *      `*Context*` 命名）不算端口轴。
+ *
+ *  端口类规则的扫描范围（G20 / G21 / G22a / G22b / G24 / G24b）：= feature 域的端口声明区——
+ *      `model/ports.ts`、`api/ports.ts`，以及一轴一文件的 `ports/<轴>.ts` 目录形态。判定按性质：
+ *      位置事实（文件是否落在端口声明区）× 内容事实（是否声明了带方法的 interface 或端口轴聚合体）；
+ *      非端口性质的辅助文件（纯值类型聚合体）不按端口声明处理。子目录拆分是合法形态，但拆分不得成为
+ *      免检通道——扫描范围必须跟着端口声明走。
  *
  * advisory（观测，不判红；存量清零后逐项升硬判）：
  *  G20  端口文件落点：端口声明出现在 `model/ports.ts` 之外（如 `api/ports.ts`）→ 列出文件/行。
@@ -686,7 +693,7 @@ function findPortAxisDeclarations(code, rel) {
     if (iface.extendsClause) continue
     if (isMethodOnlyInterface(iface.body)) portNames.add(iface.name)
   }
-  const inPortsFile = /(^|\/)ports\.tsx?$/.test(rel)
+  const inPortsFile = PORT_ANCHOR_PATH_RE.test(rel)
   const candidates = [
     ...interfaces.map((iface) => ({
       name: iface.name,
@@ -838,10 +845,86 @@ const DATA_HOOK_RE = /\buse(?:Query|Mutation|InfiniteQuery|SuspenseQuery)\b/
 
 /* ---------- §7.12 补口：G19–G27 ---------- */
 
-/** 端口声明文件：model/ports.ts 为约定落点；api/ports.ts 由 G20 观测、G21 同样纯洁。 */
-const PORT_FILE_RE = /^features\/[^/]+\/(model|api)\/ports\.ts$/
-/** 端口文件所在子层（G20：非 model 落点观测）。 */
-const PORT_LAYER_RE = /^features\/[^/]+\/([^/]+)\/ports\.ts$/
+/**
+ * 端口声明位置（性质事实，不枚举固定文件清单）：
+ * 该文件是否落在「某 feature 域的端口声明区」——
+ *   · 单文件形态：`features/<x>/<层>/ports.ts`（约定落点；api/ports.ts 由 G20 观测、G21 同样纯洁）；
+ *   · 一轴一文件形态：`features/<x>/<层>/ports/**`（子目录拆分是合法形态，扫描范围必须覆盖它，
+ *     否则「把端口声明挪进子目录」就成了一条绕过端口类规则的免检通道）。
+ * 只有 feature 域成立：capability / foundation 的端口是另一族合同，不在本组规则覆盖面内。
+ */
+const PORT_AREA_RE = /^features\/[^/]+\/([^/]+)\/ports(?:\.(?:ts|tsx)|\/.*\.(?:ts|tsx))$/
+/**
+ * 端口声明区的锚点语义（命名 / 文件语义）：文件名是 `ports.*`，或落在 `ports/` 目录下。
+ * G40 判定「端口轴是否声明在端口文件」用这一口径：单文件形态与目录形态同义。
+ */
+const PORT_ANCHOR_PATH_RE = /(^|\/)ports(?:\/|\.[tj]sx?$)/
+/** 端口约定锚点：文件名本身就是 `ports.ts`（约定落点自证「这里放端口声明」）。 */
+const PORT_ANCHOR_FILE_RE = /(?:^|\/)ports(?:\.(?:ts|tsx))$/
+
+/**
+ * 端口声明形态（内容事实）：文件是否声明了端口契约——
+ *   · 方法型 interface（成员里带方法 = 一条端口轴）；
+ *   · 端口轴聚合体（成员引用形态或 extends 形态，基类型全是端口契约）。
+ * 纯值类型 / DTO 聚合等非端口性质的辅助文件两者都不满足 → 不按端口声明处理，
+ * 端口类规则（G21 / G22a / G22b / G24 / G24b）不对它们下判定。
+ */
+function declaresPortContract(code) {
+  const interfaces = parseInterfaceDecls(code)
+  const declaredPortNames = new Set()
+  for (const iface of interfaces) {
+    if (hasMethodMember(iface.body)) declaredPortNames.add(iface.name)
+  }
+  const importedPortNames = importedPortContractNames(code)
+  if (declaredPortNames.size > 0) return true
+  const portNames = new Set([...declaredPortNames, ...importedPortNames])
+  for (const iface of interfaces) {
+    if (isPortAxisAggregation(iface.body, portNames)) return true
+    if (iface.extendsClause && extendsOnlyPortContracts(iface.extendsClause, portNames)) return true
+  }
+  return false
+}
+
+/** interface 成员里是否含方法（端口轴的形态事实：带方法的契约）。 */
+function hasMethodMember(body) {
+  return splitInterfaceMembers(body).some((member) => METHOD_MEMBER_RE.test(member) && !/^new\s/.test(member))
+}
+
+/** import 进来的 `*Port(s)` 契约类型名（端口轴聚合体的成员引用口径）。 */
+function importedPortContractNames(code) {
+  const names = new Set()
+  for (const match of code.matchAll(NAMED_IMPORT_RE)) {
+    for (const raw of match[1].split(',')) {
+      const local = raw.replace(/^\s*type\s+/, '').split(/\s+as\s+/).pop()?.trim() ?? ''
+      if (/Ports?$/.test(local)) names.add(local)
+    }
+  }
+  return names
+}
+
+/** extends 子句里的基类型是否全是端口契约（端口轴聚合体的 extends 形态）。 */
+function extendsOnlyPortContracts(extendsClause, portNames) {
+  const names = extendsClause
+    .split(',')
+    .map((part) => part.replace(/<[^<>]*>/g, '').trim())
+    .filter(Boolean)
+  if (names.length === 0) return false
+  return names.every((name) => portNames.has(name))
+}
+
+/**
+ * 端口声明文件判定：位置事实 ∧（内容事实 ∨ 锚点事实）。
+ * - 位置事实：落在某 feature 域的端口声明区（PORT_AREA_RE）；
+ * - 内容事实：声明了端口契约（带方法的 interface 或端口轴聚合体）；
+ * - 锚点事实：文件名就是 `ports.ts`——约定落点自证「这里放端口声明」，
+ *   扫描范围不得因为文件被拆分 / 改写而收缩（否则端口类规则就留了免检通道）。
+ */
+function isPortDeclarationFile(rel, code) {
+  if (!PORT_AREA_RE.test(rel)) return false
+  if (PORT_ANCHOR_FILE_RE.test(rel)) return true
+  return declaresPortContract(code)
+}
+
 /** G19：已知子层（落在 model 才放行）。 */
 const KNOWN_LAYERS = ['model', 'hooks', 'ui', 'api', 'messages']
 
@@ -1257,8 +1340,8 @@ for (const file of files) {
     }
   }
 
-  // G21 端口类型纯洁：ports.ts 的 import 必须是本域相对路径（`./` / `../` 且不出本域）。
-  if (PORT_FILE_RE.test(rel)) {
+  // G21 端口类型纯洁：端口声明文件的 import 必须是本域相对路径（`./` / `../` 且不出本域）。
+  if (isPortDeclarationFile(rel, code)) {
     for (const match of code.matchAll(IMPORT_RE)) {
       const spec = match[1]
       if (spec.startsWith('@/')) {
@@ -1371,14 +1454,14 @@ for (const file of files) {
 
   // G20 端口文件落点（advisory）：端口声明出现在 model/ports.ts 之外。
   if (inFeature && !isTest) {
-    const portLayer = rel.match(PORT_LAYER_RE)?.[1]
+    const portLayer = rel.match(PORT_AREA_RE)?.[1]
     if (portLayer && portLayer !== 'model') {
-      observe(file, 1, 'G20', `端口声明落在 ${portLayer}/ports.ts，约定落点是 model/ports.ts（评审归位）`)
+      observe(file, 1, 'G20', `端口声明落在 ${rel}，约定落点是 model/ports.ts 或 model/ports/<轴>.ts（评审归位）`)
     }
   }
 
-  // G22a / G22b / G24 / G24b 端口签名观测（advisory，不判红）。
-  if (PORT_FILE_RE.test(rel)) {
+  // G22a / G22b / G24 / G24b 端口签名观测（advisory，不判红；扫描范围 = 端口声明区，见 PORT_AREA_RE）。
+  if (isPortDeclarationFile(rel, code)) {
     for (const iface of parseInterfaces(code)) {
       const ifaceMethods = extractMethods(iface.body)
       const hasRegularMethods = ifaceMethods.some((m) => !CROSS_AXIS_RE.test(m.name))
