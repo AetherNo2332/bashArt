@@ -160,7 +160,7 @@ foundation/credential   foundation/tx, foundation/sqldb, foundation/audit
 | --- | --- |
 | `capability/channeladmin` | 管 AI 模型渠道，复用混轴、跨能力越界（G2/G5） |
 | `capability/billing` / `affiliate` | 唯一账本/返佣，渠道配置非其能力轴 |
-| `modules/*` | 业务域只做顺序与补偿，不算钱/不判权限/不拼 URL（`AGENTS.md:88-95`） |
+| `modules/*` | 业务域只做顺序与补偿，不算钱/不判权限/不拼 URL（`AGENTS.md` §3.1 薄厚原则：业务域薄、能力包厚） |
 | `foundation/` | 只放业务中立纯值；渠道配置 DTO 是 payment 业务合同（`AGENTS.md:3.3`） |
 | 运行时插件包 / RPC 子进程 / 注册表热插拔 | E7 排除（C），无签名/沙箱/隔离设施，先做即造第二套测试面 |
 | 前端第二套 UI 体系 | Radix + shadcn 通吃，禁 antd（§7.5） |
@@ -217,7 +217,7 @@ foundation/credential   foundation/tx, foundation/sqldb, foundation/audit
 
 ## 7 验证口径
 
-- **后端**：逐包 `go build` / `go test`（R4 逐域，不混跑 `./...`）；`api/contracttest` 覆盖配置版本化、启停、脱敏、幂等、fail-closed；迁移在 SQLite 实库 Apply + PG `pg_live` 双库验证（新 SQL/事务按 `AGENTS.md:479`）。
+- **后端**：逐包 `go build` / `go test`（R4 逐域，不混跑 `./...`）；`api/contracttest` 覆盖配置版本化、启停、脱敏、幂等、fail-closed；迁移在 SQLite 实库 Apply + PG `pg_live` 双库验证（新 SQL/事务按 `AGENTS.md` §10 施工与验证纪律「数据库双目标验收」）。
 - **守卫**：G1 导出白名单、G3 deps 引用面、G4 无全局注册钩子、G6 ownership、G8 禁轮询；`declaration-mirror` 禁第二份清单。
 - **前端**：`bun run verify` + `bun run i18n:check` + `registry.test.ts`（路由唯一/前缀/缺口清单）+ `adapter.test.ts`（伪造 fetchImpl）+ `admin-page.mount.test.tsx`。
 - **禁止**：E2E/RUM/SSR/浏览器自动化（无稳定页面时造假的证据，§1 边界）；非窄测试不接真实支付通道（无商户凭据）。

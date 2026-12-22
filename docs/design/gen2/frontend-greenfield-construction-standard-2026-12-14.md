@@ -372,18 +372,18 @@ src/
 │   ├── api/             # wire 合同与 http 门面；不依赖 JSX / 路由 / UI 库
 │   └── <副作用>/        # 媒体、同步、缓存、Agent 适配（IO 能力名册）
 ├── lib/                 # 纯函数、协议转换、设计 token；可独立测试
-├── contracts/           # 【规划外单文件层，归属待裁定】跨域 wire 合同（现仅 drama-limits.ts）
+├── contracts/           # 【已删除·2026-12-23】原规划外单文件层；drama-limits.ts 已归位 drama 域并改读后端生成物（`6568f5444`），此行仅留痕
 └── i18n/                # 唯一运行时内核 + codegen 注册表 + 门禁（见 §5.4）
 ```
 
 **边界口径**：老项目的 `pages/**` / `components/**` / `lib/canvas/**` 只用来判断"哪些功能要做"，不作为新项目目录来源（【老项目·侦察】：`lib/canvas` 277 个 ts/tsx 是业务域包却冒称能力包——见 §2.4）。新目录从上表第一版就是最终形态。
 
-**现状校正（2026-12-22 登记）**：本节目录表与仓库现状有两处偏差，**本轮只登记、不单方面裁定**——
+**现状校正（2026-12-22 登记；2026-12-23 订正）**：本节目录表与仓库现状的偏差已由两处收敛为**一处待裁定（`stores/`）+ 一处已裁定（`contracts/`）**——
 
 - **`stores/` 目录不存在**（规划存在，实现不存在）：各域真源实际落在各域 `model/store*.ts`。本表原先把 `stores/` 列为顶层目录，现改为记录真源归属现状；是否补建该目录属**待裁定**。
-- **`contracts/` 是规划外的单文件层**：`web/src/contracts/` 目前只有 `drama-limits.ts` 一个文件，**归属待裁定**（候选口径：① 归 `features/drama/api/`（域内 wire 合同）；② 归 `services/api/`（跨域 wire 合同）；③ 保留顶层但补准入判据）。
+- **`contracts/` 目录已删除（2026-12-23，提交 `6568f5444`）**：该层归属**已裁定为「并入对应域」**（原候选口径 ①），并走**跨端声明三件套**：后端真源 `backend/modules/drama/api/contract.go` 里带 `Limits fixed by the Drama plan` 标记的 const 块 → 生成物 `web/src/features/drama/model/generated/drama-limits.json` → 前端只读适配器 `web/src/features/drama/model/limits.ts`。前端手抄件（`web/src/contracts/drama-limits.ts`）与 `web/src/capabilities/drama` 的再导出已删除。
 
-倾向与理由见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §6。
+剩余待裁定项（`stores/`）的候选口径见 `docs/design/gen2/open-decisions-2026-12-23.md` 的 `OD-2026-12-23-04`；`contracts/` 已于 2026-12-23 裁定（口径 ①），裁决过程见同文件 `OD-2026-12-23-02`。本文 2026-12-22 批次的原候选口径与倾向理由见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §6。
 
 ### 6.3 依赖边判定：门面边 vs 端口边（迁移 domain-package-discipline §4A.5 / §7.1）
 
