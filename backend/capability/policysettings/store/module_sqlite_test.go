@@ -26,6 +26,7 @@ import (
 	"bashart/backend/capability/policysettings"
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/api/contracttest"
+	"bashart/backend/capability/policysettings/policy"
 	"bashart/backend/foundation/tx"
 )
 
@@ -609,5 +610,100 @@ func TestSQLiteModule_LinuxDOConfigPreservesStoredSecret(t *testing.T) {
 		if strings.Contains(string(encoded), "stored-secret") || strings.Contains(string(encoded), "rotated-secret") {
 			t.Fatalf("audit row leaked the client secret: %s", encoded)
 		}
+	}
+}
+
+// TestSQLiteModule_QuotaPolicyDefaultSaveReadReset exercises the typed
+// storage.quota_policy axis over the real table: absent row serves the default
+// at revision 0, a save round-trips the normalized document, a stale CAS is
+// refused, an out-of-range document is rejected, and reset restores the default.
+func TestSQLiteModule_QuotaPolicyDefaultSaveReadReset(t *testing.T) {
+	ctx := context.Background()
+	f := newSQLFixture(t)
+	audit := &sqlAuditRecorder{}
+	now := func() time.Time { return time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC) }
+	module := newModuleOverSQL(t, f.s, now, audit)
+
+	// 1. Absent row: built-in default at revision 0.
+	got, rev, err := module.GetStorageQuotaPolicy(ctx)
+	if err != nil {
+		t.Fatalf("get absent policy: %v", err)
+	}
+	if rev != 0 {
+		t.Fatalf("revision = %d, want 0", rev)
+	}
+	if got.DefaultBaseBytes != policy.DefaultQuotaBaseBytes || got.GracePeriodDays != policy.DefaultQuotaGracePeriodDays ||
+		got.DailyUploadBytes != policy.DefaultQuotaDailyUploadBytes || got.MaxUserBytes != policy.DefaultQuotaMaxUserBytes {
+		t.Fatalf("absent default = %+v", got)
+	}
+
+	// 2. Save one plan tier and one per-user override; read back normalized.
+	base := int64(30 << 30)
+	overrideBase := int64(40 << 30)
+	saved := api.StorageQuotaPolicy{
+		DefaultBaseBytes: base,
+		GracePeriodDays: 14,
+		DailyUploadBytes: 25 << 30,
+		MaxUploadBytes:   40 << 20,
+		MaxUserBytes:     1 << 50,
+		Plans:            []api.QuotaPlanCapacity{{PlanCode: "pro", BaseBytes: 50 << 30}},
+		Overrides:        []api.QuotaUserOverride{{UserID: "u1", BaseBytes: &overrideBase}},
+	}
+	normalized, rev, err := module.SaveStorageQuotaPolicy(ctx, "admin-1", saved, 0)
+	if err != nil {
+		t.Fatalf("save policy: %v", err)
+	}
+	if rev != 1 {
+		t.Fatalf("save revision = %d, want 1", rev)
+	}
+	if normalized.DefaultBaseBytes != base || len(normalized.Plans) != 1 || normalized.Plans[0].PlanCode != "pro" {
+		t.Fatalf("normalized = %+v", normalized)
+	}
+	got, rev, err = module.GetStorageQuotaPolicy(ctx)
+	if err != nil {
+		t.Fatalf("get after save: %v", err)
+	}
+	if rev != 1 {
+		t.Fatalf("read revision = %d, want 1", rev)
+	}
+	if len(got.Overrides) != 1 || got.Overrides[0].BaseBytes == nil || *got.Overrides[0].BaseBytes != overrideBase {
+		t.Fatalf("override read back = %+v", got.Overrides)
+	}
+
+	// 3. A second save advances the revision; a stale expected revision conflicts.
+	if _, rev, err = module.SaveStorageQuotaPolicy(ctx, "admin-1", saved, 1); err != nil {
+		t.Fatalf("second save: %v", err)
+	}
+	if rev != 2 {
+		t.Fatalf("second revision = %d, want 2", rev)
+	}
+	if _, _, err := module.SaveStorageQuotaPolicy(ctx, "admin-1", saved, 1); !errors.Is(err, api.ErrRevisionConflict) {
+		t.Fatalf("stale CAS = %v, want ErrRevisionConflict", err)
+	}
+
+	// 4. An out-of-range document is rejected before it reaches the table.
+	bad := saved
+	bad.DefaultBaseBytes = -1
+	if _, _, err := module.SaveStorageQuotaPolicy(ctx, "admin-1", bad, 2); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("invalid document = %v, want ErrInvalidValue", err)
+	}
+
+	// 5. Reset restores the built-in default under CAS.
+	defaultPolicy, rev, err := module.ResetStorageQuotaPolicy(ctx, "admin-1", 2)
+	if err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if rev != 3 {
+		t.Fatalf("reset revision = %d, want 3", rev)
+	}
+	got, _, err = module.GetStorageQuotaPolicy(ctx)
+	if err != nil {
+		t.Fatalf("get after reset: %v", err)
+	}
+	if got.DefaultBaseBytes != policy.DefaultQuotaBaseBytes || got.GracePeriodDays != policy.DefaultQuotaGracePeriodDays {
+		t.Fatalf("after reset = %+v", got)
+	}
+	if defaultPolicy.DefaultBaseBytes != policy.DefaultQuotaBaseBytes {
+		t.Fatalf("reset return = %+v", defaultPolicy)
 	}
 }

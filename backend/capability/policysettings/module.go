@@ -122,6 +122,7 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig},
 		{Key: api.KeySiteAppearance, Kind: kindJSON, Validate: validateAppearance},
+		{Key: api.KeyStorageQuotaPolicy, Kind: kindJSON, Validate: p.ValidateQuotaPolicyRaw},
 		{Key: storageSystemKey, Kind: kindStorage},
 		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage},
 	}
@@ -495,6 +496,143 @@ func (m *Module) RuntimePolicy(ctx context.Context) (policy.RuntimePolicyView, e
 	return view, nil
 }
 
+// GetStorageQuotaPolicy reads the capacity policy document and its revision. An
+// absent row serves the built-in default at revision 0; a corrupt row fails
+// closed as ErrInvalidValue rather than projecting a half-decoded document.
+func (m *Module) GetStorageQuotaPolicy(ctx context.Context) (api.StorageQuotaPolicy, int64, error) {
+	setting, ok, err := m.deps.Values.Get(ctx, api.KeyStorageQuotaPolicy)
+	if err != nil {
+		return api.StorageQuotaPolicy{}, 0, storeError(err)
+	}
+	if !ok {
+		return policy.DefaultStorageQuotaPolicy(), 0, nil
+	}
+	decoded, err := policy.DecodeQuotaPolicy(setting.Value)
+	if err != nil {
+		return api.StorageQuotaPolicy{}, 0, err
+	}
+	return policy.NormalizeQuotaPolicy(decoded), setting.Revision, nil
+}
+
+// SaveStorageQuotaPolicy validates, normalizes and persists one capacity policy
+// document under CAS, returning the normalized document and the new revision. A
+// stale expected revision is ErrRevisionConflict; an out-of-range document is
+// ErrInvalidValue.
+func (m *Module) SaveStorageQuotaPolicy(ctx context.Context, actorID string, in api.StorageQuotaPolicy, expectedRevision int64) (api.StorageQuotaPolicy, int64, error) {
+	actor, err := normaliseActor(actorID)
+	if err != nil {
+		return api.StorageQuotaPolicy{}, 0, err
+	}
+	if expectedRevision < 0 {
+		return api.StorageQuotaPolicy{}, 0, fmt.Errorf("%w: expected_revision must be >= 0", api.ErrInvalidValue)
+	}
+	if err := policy.ValidateQuotaPolicy(in); err != nil {
+		return api.StorageQuotaPolicy{}, 0, err
+	}
+	normalized := policy.NormalizeQuotaPolicy(in)
+	value, err := json.Marshal(normalized)
+	if err != nil {
+		return api.StorageQuotaPolicy{}, 0, fmt.Errorf("%w: policy could not be encoded", api.ErrInvalidValue)
+	}
+	now := m.deps.Now().UTC()
+	nextRevision := expectedRevision + 1
+	requestID := ""
+	if m.deps.NewID != nil {
+		requestID, err = m.deps.NewID()
+		if err != nil {
+			return api.StorageQuotaPolicy{}, 0, err
+		}
+	}
+	setting := api.Setting{
+		Key:       api.KeyStorageQuotaPolicy,
+		Value:     value,
+		UpdatedBy: actor,
+		CreatedAt: now,
+		UpdatedAt: now,
+		Revision:  nextRevision,
+	}
+	then := func(txn tx.Tx) error {
+		return m.deps.Audit.AppendTx(ctx, txn, auditapi.Entry{
+			ActorUserID: actor,
+			Action:      "policysettings.set",
+			TargetType:  "system_setting",
+			TargetID:    api.KeyStorageQuotaPolicy,
+			Summary:     fmt.Sprintf("set %s revision %d", api.KeyStorageQuotaPolicy, nextRevision),
+			RequestID:   requestID,
+			TraceID:     requestID,
+			Metadata: map[string]string{
+				"key":      api.KeyStorageQuotaPolicy,
+				"revision": strconv.FormatInt(nextRevision, 10),
+			},
+		})
+	}
+	stored, err := m.deps.Values.Set(ctx, setting, expectedRevision, then)
+	if err != nil {
+		if errors.Is(err, api.ErrRevisionConflict) {
+			return api.StorageQuotaPolicy{}, 0, err
+		}
+		return api.StorageQuotaPolicy{}, 0, storeError(err)
+	}
+	return normalized, stored.Revision, nil
+}
+
+// ResetStorageQuotaPolicy restores the built-in default policy under CAS and
+// returns it with the new revision.
+func (m *Module) ResetStorageQuotaPolicy(ctx context.Context, actorID string, expectedRevision int64) (api.StorageQuotaPolicy, int64, error) {
+	actor, err := normaliseActor(actorID)
+	if err != nil {
+		return api.StorageQuotaPolicy{}, 0, err
+	}
+	if expectedRevision < 0 {
+		return api.StorageQuotaPolicy{}, 0, fmt.Errorf("%w: expected_revision must be >= 0", api.ErrInvalidValue)
+	}
+	defaultPolicy := policy.DefaultStorageQuotaPolicy()
+	value, err := json.Marshal(defaultPolicy)
+	if err != nil {
+		return api.StorageQuotaPolicy{}, 0, fmt.Errorf("%w: default policy could not be encoded", api.ErrInvalidValue)
+	}
+	now := m.deps.Now().UTC()
+	nextRevision := expectedRevision + 1
+	requestID := ""
+	if m.deps.NewID != nil {
+		requestID, err = m.deps.NewID()
+		if err != nil {
+			return api.StorageQuotaPolicy{}, 0, err
+		}
+	}
+	setting := api.Setting{
+		Key:       api.KeyStorageQuotaPolicy,
+		Value:     value,
+		UpdatedBy: actor,
+		CreatedAt: now,
+		UpdatedAt: now,
+		Revision:  nextRevision,
+	}
+	then := func(txn tx.Tx) error {
+		return m.deps.Audit.AppendTx(ctx, txn, auditapi.Entry{
+			ActorUserID: actor,
+			Action:      "policysettings.set",
+			TargetType:  "system_setting",
+			TargetID:    api.KeyStorageQuotaPolicy,
+			Summary:     fmt.Sprintf("reset %s revision %d", api.KeyStorageQuotaPolicy, nextRevision),
+			RequestID:   requestID,
+			TraceID:     requestID,
+			Metadata: map[string]string{
+				"key":      api.KeyStorageQuotaPolicy,
+				"revision": strconv.FormatInt(nextRevision, 10),
+			},
+		})
+	}
+	stored, err := m.deps.Values.Set(ctx, setting, expectedRevision, then)
+	if err != nil {
+		if errors.Is(err, api.ErrRevisionConflict) {
+			return api.StorageQuotaPolicy{}, 0, err
+		}
+		return api.StorageQuotaPolicy{}, 0, storeError(err)
+	}
+	return defaultPolicy, stored.Revision, nil
+}
+
 // PublicAppearance projects the site_appearance package onto the public-safe
 // DTO. A missing row is an empty appearance, not a failure; a malformed row is
 // ErrInvalidValue so a second instance never serves a half-decoded brand.
@@ -663,25 +801,24 @@ func validateKind(kind string, raw json.RawMessage) error {
 	}
 }
 
-// storageValue mirrors the JSON shape assembly/ decodes for a storage bucket.
-type storageValue struct {
-	Bucket     string `json:"bucket"`
-	Endpoint   string `json:"endpoint"`
-	CDNBaseURL string `json:"cdn_base_url"`
-}
-
-// validateStorage accepts exactly the bucket object assembly can read: bucket
-// is required and non-empty, endpoint and cdn_base_url are optional, and an
-// unknown field is refused rather than silently dropped.
+// validateStorage accepts the platform storage configuration shape: the legacy
+// {bucket, endpoint, cdn_base_url} object and the extended driver/credential
+// shape decoded into api.PlatformStorageConfig. Unknown fields are refused
+// rather than silently dropped, and a secret field may only reach the table as
+// an enc:v1: sealed token; plaintext secrets are sealed by the typed Save axis
+// through the injected codec, never written raw here.
 func validateStorage(raw json.RawMessage) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	var value storageValue
+	var value api.PlatformStorageConfig
 	if err := dec.Decode(&value); err != nil {
-		return fmt.Errorf("must be a storage object {bucket, endpoint?, cdn_base_url?}: %v", err)
+		return fmt.Errorf("must be a storage object: %v", err)
 	}
 	if strings.TrimSpace(value.Bucket) == "" {
 		return errors.New("bucket is required")
+	}
+	if err := rejectPlaintextSecrets(value); err != nil {
+		return err
 	}
 	return nil
 }

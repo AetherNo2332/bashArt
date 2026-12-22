@@ -149,6 +149,11 @@ const (
 	// axis projects only the safe public fields; no internal-only setting lives
 	// in this key.
 	KeySiteAppearance = "site_appearance"
+	// KeyStorageQuotaPolicy holds the capacity policy document: base capacity,
+	// grace window, daily/upload limits, plan tiers and per-user overrides. The
+	// typed reader serves the built-in default when the row is absent; the
+	// document is range/identifier/uniqueness validated before it is persisted.
+	KeyStorageQuotaPolicy = "storage.quota_policy"
 )
 
 // LoginMode constants accepted by the KeyLoginMode key.
@@ -199,6 +204,133 @@ type LinuxDOConnection struct {
 	ClientSecret string `json:"-"`
 }
 
+// Platform storage drivers accepted by the storage.system configuration. The
+// local driver serves the local volume; the other five map to the object-storage
+// providers wired in the infrastructure layer.
+const (
+	DriverLocal      = "local"
+	DriverAliyun     = "aliyun"
+	DriverTencent    = "tencent"
+	DriverQiniu      = "qiniu"
+	DriverVolcengine = "volcengine"
+	DriverS3         = "s3"
+)
+
+// CDN authentication modes accepted on a platform storage configuration.
+const (
+	CDNAuthPublic = "public"
+	CDNAuthQiniu  = "qiniu"
+)
+
+// S3-compatible presets accepted on the s3 driver.
+const (
+	PresetAWS    = "aws"
+	PresetR2     = "r2"
+	PresetB2     = "b2"
+	PresetRustFS = "rustfs"
+	PresetCustom = "custom"
+)
+
+// Storage probe verdict reasons carried by the admin self-check response. The
+// tokens mirror the assets capability's self-check vocabulary so the admin
+// surface and the runtime probe report the same stable wire values.
+const (
+	StorageProbeOK               = "ok"
+	StorageProbeReadBackMismatch = "read_back_mismatch"
+	StorageProbeSkipped          = "skipped"
+)
+
+// ProviderCredentials is one archived provider's sealed credentials. AccessKeyID
+// is non-sensitive; AccessKeySecret and SessionToken are enc:v1: sealed tokens
+// at rest, never plaintext.
+type ProviderCredentials struct {
+	AccessKeyID     string `json:"access_key_id,omitempty"`
+	AccessKeySecret string `json:"access_key_secret,omitempty"`
+	SessionToken    string `json:"session_token,omitempty"`
+}
+
+// PlatformStorageConfig is the persisted at-rest shape of the storage.system
+// row. Secrets are sealed tokens; a plaintext secret never reaches the table.
+// The legacy {bucket, endpoint, cdn_base_url} shape decodes into this struct
+// with Driver empty, so older rows keep reading.
+type PlatformStorageConfig struct {
+	Driver              string                         `json:"driver,omitempty"`
+	Bucket              string                         `json:"bucket,omitempty"`
+	Endpoint            string                         `json:"endpoint,omitempty"`
+	Region              string                         `json:"region,omitempty"`
+	PathPrefix          string                         `json:"path_prefix,omitempty"`
+	PublicBaseURL       string                         `json:"public_base_url,omitempty"`
+	CDNBaseURL          string                         `json:"cdn_base_url,omitempty"`
+	CDNAuthMode         string                         `json:"cdn_auth_mode,omitempty"`
+	RequireCDN          bool                           `json:"require_cdn,omitempty"`
+	AllowPrivateProxy   bool                           `json:"allow_private_proxy,omitempty"`
+	PathStyle           bool                           `json:"path_style,omitempty"`
+	S3Preset            string                         `json:"s3_preset,omitempty"`
+	AccessKeyID         string                         `json:"access_key_id,omitempty"`
+	AccessKeySecret     string                         `json:"access_key_secret,omitempty"`
+	SessionToken        string                         `json:"session_token,omitempty"`
+	ArchivedCredentials map[string]ProviderCredentials `json:"archived_credentials,omitempty"`
+	TestedDigest        string                         `json:"tested_digest,omitempty"`
+	TestedAt            string                         `json:"tested_at,omitempty"`
+	UpdatedAt           string                         `json:"updated_at,omitempty"`
+	UpdatedBy           string                         `json:"updated_by,omitempty"`
+}
+
+// PlatformStorageConfigInput is the administrator submission. A blank secret
+// keeps the stored sealed credential; a non-empty plaintext secret is sealed
+// by the injected codec before persistence.
+type PlatformStorageConfigInput struct {
+	Driver            string `json:"driver,omitempty"`
+	Bucket            string `json:"bucket,omitempty"`
+	Endpoint          string `json:"endpoint,omitempty"`
+	Region            string `json:"region,omitempty"`
+	PathPrefix        string `json:"path_prefix,omitempty"`
+	PublicBaseURL     string `json:"public_base_url,omitempty"`
+	CDNBaseURL        string `json:"cdn_base_url,omitempty"`
+	CDNAuthMode       string `json:"cdn_auth_mode,omitempty"`
+	RequireCDN        bool   `json:"require_cdn,omitempty"`
+	AllowPrivateProxy bool   `json:"allow_private_proxy,omitempty"`
+	PathStyle         bool   `json:"path_style,omitempty"`
+	S3Preset          string `json:"s3_preset,omitempty"`
+	AccessKeyID       string `json:"access_key_id,omitempty"`
+	AccessKeySecret   string `json:"access_key_secret,omitempty"`
+	SessionToken      string `json:"session_token,omitempty"`
+}
+
+// MaskedPlatformStorageConfig is the admin-page projection: no secret material,
+// only whether a credential is configured. It is the read axis the HTTP surface
+// may echo back; the runtime view stays on the wiring side.
+type MaskedPlatformStorageConfig struct {
+	Driver             string `json:"driver,omitempty"`
+	Bucket             string `json:"bucket,omitempty"`
+	Endpoint           string `json:"endpoint,omitempty"`
+	Region             string `json:"region,omitempty"`
+	PathPrefix         string `json:"path_prefix,omitempty"`
+	PublicBaseURL      string `json:"public_base_url,omitempty"`
+	CDNBaseURL         string `json:"cdn_base_url,omitempty"`
+	CDNAuthMode        string `json:"cdn_auth_mode,omitempty"`
+	RequireCDN         bool   `json:"require_cdn,omitempty"`
+	AllowPrivateProxy  bool   `json:"allow_private_proxy,omitempty"`
+	PathStyle          bool   `json:"path_style,omitempty"`
+	S3Preset           string `json:"s3_preset,omitempty"`
+	HasAccessKeySecret bool   `json:"has_access_key_secret"`
+	HasSessionToken    bool   `json:"has_session_token"`
+	TestedDigest       string `json:"tested_digest,omitempty"`
+	TestedAt           string `json:"tested_at,omitempty"`
+	Revision           int64  `json:"revision"`
+	UpdatedBy          string `json:"updated_by,omitempty"`
+	UpdatedAt          string `json:"updated_at,omitempty"`
+}
+
+// PlatformStorageRuntime is the composition-root view: the decrypted active
+// credentials, handed only to wiring. It never travels through generic JSON on
+// the admin read axis; the plaintext fields carry json:"-".
+type PlatformStorageRuntime struct {
+	PlatformStorageConfig
+	AccessKeySecretPlain string `json:"-"`
+	SessionTokenPlain    string `json:"-"`
+}
+
 // PublicAppearance is the public-safe projection of the site_appearance value.
 // It carries only fields an anonymous visitor may read: brand identity, login
 // media references, SEO, footer and ICP. Administrative-only secrets and
@@ -219,4 +351,38 @@ type PublicAppearance struct {
 	IcpEnabled       bool   `json:"icp_enabled"`
 	IcpNumber        string `json:"icp_number,omitempty"`
 	PurchaseLink     string `json:"purchase_link,omitempty"`
+}
+
+// QuotaPlanCapacity is one plan tier in the capacity policy: the plan code
+// maps to a base capacity for accounts whose resolved plan matches.
+type QuotaPlanCapacity struct {
+	PlanCode  string `json:"plan_code"`
+	BaseBytes int64  `json:"base_bytes"`
+}
+
+// QuotaUserOverride is a per-account capacity override. BaseBytes replaces the
+// plan/default base when set; MaxBytes tightens the effective ceiling when set.
+// Both are optional pointers so an unset field can be told apart from a
+// deliberate zero.
+type QuotaUserOverride struct {
+	UserID    string `json:"user_id"`
+	BaseBytes *int64 `json:"base_bytes,omitempty"`
+	MaxBytes  *int64 `json:"max_bytes,omitempty"`
+}
+
+// StorageQuotaPolicy is the administrator-configurable capacity policy document.
+// Resolution order for one account's base capacity is: per-user override →
+// plan tier → DefaultBaseBytes. Effective capacity is min(MaxUserBytes, base +
+// Σ active grants, per-user MaxBytes override). Zero/negative leaves are filled
+// from the built-in defaults on read; the document is validated before it is
+// persisted. This DTO mirrors the storagequota policy contract one field to
+// one; assembly maps between the two (the capability does not import its peer).
+type StorageQuotaPolicy struct {
+	DefaultBaseBytes int64               `json:"default_base_bytes"`
+	GracePeriodDays  int                 `json:"grace_period_days"`
+	DailyUploadBytes int64               `json:"daily_upload_bytes"`
+	MaxUploadBytes   int64               `json:"max_upload_bytes"`
+	MaxUserBytes     int64               `json:"max_user_bytes"`
+	Plans            []QuotaPlanCapacity `json:"plans,omitempty"`
+	Overrides        []QuotaUserOverride `json:"overrides,omitempty"`
 }
