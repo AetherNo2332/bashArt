@@ -40,6 +40,11 @@ type fakeTasks struct {
 	retryID       string
 	retryAuth     api.RetryAuthorization
 	retryErr      error
+	adminCalls    int
+	adminUserID   string
+	adminQuery    api.AdminTaskQuery
+	adminPage     api.TaskListPage
+	adminErr      error
 }
 
 func (f *fakeTasks) ListTasks(_ context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error) {
@@ -86,8 +91,15 @@ func (f *fakeTasks) RetryTask(_ context.Context, principal api.Principal, taskID
 	return f.retryAuth, f.retryErr
 }
 
+func (f *fakeTasks) AdminUserTasks(_ context.Context, userID string, query api.AdminTaskQuery) (api.TaskListPage, error) {
+	f.adminCalls++
+	f.adminUserID = userID
+	f.adminQuery = query
+	return f.adminPage, f.adminErr
+}
+
 func (f *fakeTasks) calls() int {
-	return f.listCalls + f.snapshotCall + f.logsCalls + f.providerCalls + f.cancelCalls + f.retryCalls
+	return f.listCalls + f.snapshotCall + f.logsCalls + f.providerCalls + f.cancelCalls + f.retryCalls + f.adminCalls
 }
 
 func newTestHandler(t *testing.T, fake *fakeTasks, caller string) *Handler {
@@ -100,6 +112,8 @@ func newTestHandler(t *testing.T, fake *fakeTasks, caller string) *Handler {
 			}
 			return caller, true
 		},
+		AdminTasks: fake,
+		AdminActor: func(*http.Request) (string, error) { return "admin-1", nil },
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -133,18 +147,26 @@ func decodeError(t *testing.T, rec *httptest.ResponseRecorder) errorEnvelope {
 	return envelope
 }
 
-func TestNew_RequiresTasksAndUserResolver(t *testing.T) {
+func TestNew_RequiresEveryDependency(t *testing.T) {
 	fake := &fakeTasks{}
+	userID := func(*http.Request) (string, bool) { return "u1", true }
+	adminActor := func(*http.Request) (string, error) { return "admin-1", nil }
 	if _, err := New(Deps{}); err == nil {
 		t.Fatal("New accepted an empty Deps")
 	}
-	if _, err := New(Deps{Tasks: fake}); err == nil {
+	if _, err := New(Deps{Tasks: fake, UserID: userID, AdminTasks: fake}); err == nil {
+		t.Fatal("New accepted a nil AdminActor")
+	}
+	if _, err := New(Deps{Tasks: fake, UserID: userID, AdminActor: adminActor}); err == nil {
+		t.Fatal("New accepted a nil AdminTasks")
+	}
+	if _, err := New(Deps{Tasks: fake, AdminTasks: fake, AdminActor: adminActor}); err == nil {
 		t.Fatal("New accepted a nil UserID resolver")
 	}
-	if _, err := New(Deps{UserID: func(*http.Request) (string, bool) { return "u1", true }}); err == nil {
+	if _, err := New(Deps{UserID: userID, AdminTasks: fake, AdminActor: adminActor}); err == nil {
 		t.Fatal("New accepted nil Tasks")
 	}
-	if _, err := New(Deps{Tasks: fake, UserID: func(*http.Request) (string, bool) { return "u1", true }}); err != nil {
+	if _, err := New(Deps{Tasks: fake, UserID: userID, AdminTasks: fake, AdminActor: adminActor}); err != nil {
 		t.Fatalf("valid Deps rejected: %v", err)
 	}
 }
@@ -182,7 +204,8 @@ func TestRoutesAuthenticateBeforeServiceAndMethod(t *testing.T) {
 	}
 	// A resolver that reports ok with only whitespace is still unauthenticated.
 	fake := &fakeTasks{}
-	handler, err := New(Deps{Tasks: fake, UserID: func(*http.Request) (string, bool) { return "   ", true }})
+	handler, err := New(Deps{Tasks: fake, UserID: func(*http.Request) (string, bool) { return "   ", true },
+		AdminTasks: fake, AdminActor: func(*http.Request) (string, error) { return "admin-1", nil }})
 	if err != nil {
 		t.Fatal(err)
 	}

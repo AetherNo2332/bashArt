@@ -506,3 +506,16 @@ type Order struct {
 	ChargeLimitSet          bool
 	ChargeLimitMicrocredits int64
 }
+
+// AdminTaskQuery is the administrator's read filter over one user's tasks.
+type AdminTaskQuery struct {
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// AdminUserTaskReader is the administrator read axis over one user's tasks.
+// It reads only task-owned rows; user existence and roles stay in identity.
+type AdminUserTaskReader interface {
+	AdminUserTasks(ctx context.Context, userID string, query AdminTaskQuery) (TaskListPage, error)
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"bashart/backend/capability/task/admin"
 	"bashart/backend/capability/task/api"
 	"bashart/backend/capability/task/cancel"
 	"bashart/backend/capability/task/delivery"
@@ -30,6 +31,7 @@ type Module struct {
 	retry     *retry.T
 	logs      *logs.T
 	provider  *providerquery.T
+	admin     *admin.T
 }
 
 // New is the only constructor of capability/task.
@@ -82,9 +84,13 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	adminSvc, err := admin.New(admin.Deps{Reader: deps.Store})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, cancel: cancelSvc,
 		renew: renewSvc, delivery: deliverySvc, view: viewSvc, retry: retrySvc,
-		logs: logsSvc, provider: providerSvc}, nil
+		logs: logsSvc, provider: providerSvc, admin: adminSvc}, nil
 }
 
 // TypeForCapability is the single task-type naming rule.
@@ -229,6 +235,13 @@ func (m *Module) FailClaimedWithEvidence(ctx context.Context, lease api.Lease, c
 	})
 }
 
+// AdminUserTasks is the administrator read axis over one user's tasks. It
+// reads only task-owned rows; user existence and roles stay in identity. The
+// actor gate lives at the surface, never in this capability.
+func (m *Module) AdminUserTasks(ctx context.Context, userID string, query api.AdminTaskQuery) (api.TaskListPage, error) {
+	return m.admin.Tasks(ctx, userID, query)
+}
+
 // TaskFactForOrder returns the durable task evidence billing's refund scanner
 // asks for. A missing order has found=false and is not refund evidence.
 func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status string, mediaRestored, providerSucceeded, resultPersistenceFailed, found bool, err error) {
@@ -236,3 +249,4 @@ func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status s
 }
 
 var _ api.ControlPlane = (*Module)(nil)
+var _ api.AdminUserTaskReader = (*Module)(nil)
