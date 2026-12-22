@@ -224,7 +224,7 @@
 | D-TIGHT-02 | 门面纯度判定只对域根 `facade.go` 生效，不变量子包 `<sub>.go` 的分支不在守卫视野内 | 不变量子包门面与域根门面同口径判纯度（先 observe 通道量化） | 【已裁决】2026-12-22（**observe 阶段已实现并接入**，落点 `g5_observe_advisory.go:54`，判定 `:125`（命中面 78 条）；**转硬判的时点由命中面清零决定，不设数字阈值**，见 §3.3） |
 | D-TIGHT-03 | 裸 SQL 检查只查 `import "database/sql"`，走 `foundation/sqldb` + `tx.Tx` 的语句字面量可绕过 | SQL **语句字面量**只允许住在 `store/`；不变量层经 `Deps` 收值 | 【已裁决】2026-12-22（`rule.go:77` 已实现） |
 | D-TIGHT-04 | 命名像生成物的文件可以不声明生成器，等于允许「手写的第二份生成真源」 | 生成物必须带 `// Code generated … DO NOT EDIT.` 标记 | 【已裁决】2026-12-22（`rule.go:78` 已实现） |
-| D-TIGHT-05 | 同域邻接表双份：登记真源 `dag.txt` 仅 2 条边，`canvas/internal/archguard/archguard_test.go:29-58` 另有一份平行表 | 同域邻接表唯一真源是 `backend/scripts/arch/dag.txt`；包内不得另建等价邻接表 | 【待裁定】见 §6 T2 |
+| D-TIGHT-05 | 同域邻接表双份：登记真源 `dag.txt` 仅 2 条边，`canvas/internal/archguard/archguard_test.go:29-58` 另有一份平行表 | 同域邻接表唯一真源是 `backend/scripts/arch/dag.txt`；包内不得另建等价邻接表 | 【待裁定】见 §6 T2；**canvas 侧的具体落点与候选口径**（本轮新增生产边 `writeback → write` 无处登记）见 `docs/design/gen2/technical-debt-ledger.md` 的 **DEBT-CANVAS-AX-05**（`:206`）与根 `AGENTS.md §4.1` 的【待裁定·2026-12-22 新登记】条——**同一议题的不同侧面，建议同批拍板** |
 | D-TIGHT-06 | `capability/agentgateway` 不在能力包清单里，且没有 `api/` / `facade.go` / `module.go`，域根直握 `net/http` | 要么补齐为标准能力包形状并登记进清单，要么迁出 `capability/`，要么显式登记为例外 | 【待裁定】见 §6 T1 |
 | D-TIGHT-07 | `modules/` 侧 23 个不变量子包无 `internal/`，门面即实现 | 先补 `internal/` 骨架（纯迁移、行为不变），再让 observe 通道有可观测边界 | 【待裁定】见 §6 T3 |
 | D-TIGHT-08 | `app/auth-scene/` 五层齐全却不在守卫层归属表内，§7.10 对其不生效 | 补进层归属表，与 `features/<x>/` 同口径 | 【待裁定】见 §6 T4 |
