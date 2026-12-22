@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -60,4 +61,45 @@ func isAdminPrincipal(principal identityapi.Principal) bool {
 		}
 	}
 	return false
+}
+
+// adminActorAuthFirst distinguishes an unauthenticated request (no resolvable
+// session) from an authenticated but non-admin one, so the transport can map
+// them to 401 and 403. The legacy adminActor folds both into 403; existing
+// surfaces keep that behavior, and this gate is the auth-first variant for
+// surfaces that must report the two failure classes separately.
+//
+// The admin surfaces are constructed before identity, so BuildSlice1 passes
+// the module pointer through a closure; a nil module fails closed.
+func adminActorAuthFirst(auth *identity.Module) func(context.Context, *http.Request) (string, error) {
+	return func(ctx context.Context, r *http.Request) (string, error) {
+		if auth == nil {
+			return "", errclass.NewError(errclass.ClassUnauthenticated, "assembly.admin", "identity is not wired")
+		}
+		principal, err := resolveSessionPrincipal(auth, ctx, r)
+		if err != nil || principal.UserID == "" {
+			return "", errclass.NewError(errclass.ClassUnauthenticated, "assembly.admin", "authentication is required")
+		}
+		if !isAdminPrincipal(principal) {
+			return "", errclass.NewError(errclass.ClassDenied, "assembly.admin", "administrator authorization is required")
+		}
+		return principal.UserID, nil
+	}
+}
+
+// resolveSessionPrincipal resolves the Bearer token or identity session cookie
+// behind one request. A missing or invalid session returns an error.
+func resolveSessionPrincipal(auth *identity.Module, ctx context.Context, r *http.Request) (identityapi.Principal, error) {
+	const bearer = "Bearer "
+	if header := r.Header.Get("Authorization"); strings.HasPrefix(header, bearer) {
+		token := strings.TrimSpace(strings.TrimPrefix(header, bearer))
+		if token != "" {
+			return auth.ResolveSession(ctx, token)
+		}
+	}
+	cookie, err := r.Cookie(identitysession.CookieName)
+	if err != nil || cookie.Value == "" {
+		return identityapi.Principal{}, errors.New("no session cookie")
+	}
+	return auth.ResolveSession(ctx, cookie.Value)
 }

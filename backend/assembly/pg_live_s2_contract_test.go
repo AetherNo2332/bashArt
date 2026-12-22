@@ -10,6 +10,7 @@ import (
 
 	assetsapi "bashart/backend/capability/assets/api"
 	billingapi "bashart/backend/capability/billing/api"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 	"bashart/backend/foundation/tx"
 )
 
@@ -219,7 +220,7 @@ func TestPG_Live_AssetsOwnerReadAndPutBytes(t *testing.T) {
 	other := g.admin.UserID
 	data := []byte("pg-live-image-bytes-for-owner-read-and-putbytes")
 
-	before, err := g.graph.Assets.Status(ctx, owner)
+	before, err := g.graph.StorageQuota.Status(ctx, owner)
 	if err != nil {
 		t.Fatalf("quota before PutBytes: %v", err)
 	}
@@ -236,7 +237,7 @@ func TestPG_Live_AssetsOwnerReadAndPutBytes(t *testing.T) {
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM resources WHERE id = $1 AND user_id = $2`, resource.ID, owner); got != 1 {
 		t.Fatalf("resources rows for PutBytes = %d, want 1", got)
 	}
-	after, err := g.graph.Assets.Status(ctx, owner)
+	after, err := g.graph.StorageQuota.Status(ctx, owner)
 	if err != nil {
 		t.Fatalf("quota after PutBytes: %v", err)
 	}
@@ -269,7 +270,7 @@ func TestPG_Live_AssetsOwnerReadAndPutBytes(t *testing.T) {
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM resources WHERE user_id = $1 AND upload_key = $2`, owner, "result:pg-task-1:0"); got != 1 {
 		t.Fatalf("resources rows after PutBytes replay = %d, want 1", got)
 	}
-	afterReplay, err := g.graph.Assets.Status(ctx, owner)
+	afterReplay, err := g.graph.StorageQuota.Status(ctx, owner)
 	if err != nil {
 		t.Fatalf("quota after PutBytes replay: %v", err)
 	}
@@ -281,8 +282,8 @@ func TestPG_Live_AssetsOwnerReadAndPutBytes(t *testing.T) {
 	// tiny grant: the FIRST write over the grant is allowed and opens the seven
 	// day grace window; backdating that window makes the next new upload refuse
 	// (ErrOverLimit) before any byte moves.
-	if err := g.graph.Assets.GrantStorage(ctx, other, 8); err != nil {
-		t.Fatalf("GrantStorage tiny: %v", err)
+	if _, err := g.graph.StorageQuota.IssueGrant(ctx, storagequotaapi.IssueGrantRequest{UserID: other, Bytes: 8, DurationDays: 0, CreatedBy: "test"}); err != nil {
+		t.Fatalf("IssueGrant tiny: %v", err)
 	}
 	graceWrite, err := g.graph.Assets.PutBytes(ctx, assetsapi.UploadRequest{
 		UserID: other, UploadKey: "result:pg-task-grace:0", Kind: "image",
@@ -297,14 +298,14 @@ func TestPG_Live_AssetsOwnerReadAndPutBytes(t *testing.T) {
 		`UPDATE user_storage_states SET over_limit_since = $1 WHERE user_id = $2`, "2026-12-01T00:00:00Z", other); err != nil {
 		t.Fatalf("backdate over_limit_since: %v", err)
 	}
-	if st, err := g.graph.Assets.Status(ctx, other); err != nil || !st.GraceExpired {
+	if st, err := g.graph.StorageQuota.Status(ctx, other); err != nil || !st.GraceExpired {
 		t.Fatalf("grace state after backdate = (%+v, err=%v), want GraceExpired", st, err)
 	}
 	if _, err := g.graph.Assets.PutBytes(ctx, assetsapi.UploadRequest{
 		UserID: other, UploadKey: "result:pg-task-quota:0", Kind: "image",
 	}, data); err == nil {
 		t.Fatal("PutBytes succeeded although the payload exceeds the storage grant")
-	} else if !errors.Is(err, assetsapi.ErrOverLimit) {
+	} else if !errors.Is(err, storagequotaapi.ErrOverLimit) {
 		t.Fatalf("over-quota PutBytes err = %v, want ErrOverLimit", err)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM resources WHERE user_id = $1 AND upload_key = $2`, other, "result:pg-task-quota:0"); got != 0 {

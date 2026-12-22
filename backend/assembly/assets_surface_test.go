@@ -193,8 +193,35 @@ type assetsResourceBody struct {
 	Resource assetsapi.Resource `json:"resource"`
 }
 
-type assetsQuotaBody struct {
-	Quota assetsapi.QuotaStatus `json:"quota"`
+// quotaWire mirrors the storagequota status wire (storagequota surface http
+// statusWire): the response is a bare status object with snake_case keys.
+type quotaWire struct {
+	UserID         string `json:"user_id"`
+	UsedBytes      int64  `json:"used_bytes"`
+	ReservedBytes  int64  `json:"reserved_bytes"`
+	EffectiveBytes int64  `json:"effective_bytes"`
+	BaseBytes      int64  `json:"base_bytes"`
+	OverLimit      bool   `json:"over_limit"`
+	GraceExpired   bool   `json:"grace_expired"`
+	ReadOnly       bool   `json:"read_only"`
+}
+
+// grantWire mirrors one row of the storagequota grant ledger wire (grantWire).
+type grantWire struct {
+	ID     string `json:"id"`
+	UserID string `json:"user_id"`
+	Source string `json:"source"`
+	Bytes  int64  `json:"bytes"`
+}
+
+// overviewWire mirrors the admin storage overview wire (overviewWire).
+type overviewWire struct {
+	UserID         string      `json:"user_id"`
+	UsedBytes      int64       `json:"used_bytes"`
+	ReservedBytes  int64       `json:"reserved_bytes"`
+	EffectiveBytes int64       `json:"effective_bytes"`
+	BaseBytes      int64       `json:"base_bytes"`
+	Grants         []grantWire `json:"grants"`
 }
 
 type assetsDeleteBody struct {
@@ -232,7 +259,7 @@ func TestSlice1_AssetsWriteUnauthenticated(t *testing.T) {
 		{"reserve anonymous", http.MethodPost, "/assets/uploads/reserve", http.StatusUnauthorized},
 		{"register anonymous", http.MethodPost, "/assets/register", http.StatusUnauthorized},
 		{"delete anonymous", http.MethodDelete, "/assets/resources/r1", http.StatusUnauthorized},
-		{"quota anonymous", http.MethodGet, "/assets/quota", http.StatusUnauthorized},
+		{"quota anonymous", http.MethodGet, "/storage-quota/status", http.StatusUnauthorized},
 		{"resolve anonymous", http.MethodGet, "/assets/resolve?resource_id=r1", http.StatusUnauthorized},
 		{"unknown read stays not found", http.MethodGet, "/assets/upload", http.StatusNotFound},
 	}

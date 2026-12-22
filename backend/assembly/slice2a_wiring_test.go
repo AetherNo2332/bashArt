@@ -165,9 +165,9 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	if principal, err := slice1.Identity.TaskPrincipal(ctx, session.UserID); err != nil || principal.UserID != session.UserID {
 		t.Fatalf("identity principal adapter: %+v err=%v", principal, err)
 	}
-	// Assets quota adapter reads through the same real schema.
-	if _, err := slice1.Assets.Status(ctx, session.UserID); err != nil {
-		t.Fatalf("assets quota adapter: %v", err)
+	// Storage-quota adapter reads through the same real schema.
+	if _, err := slice1.StorageQuota.Status(ctx, session.UserID); err != nil {
+		t.Fatalf("storage quota adapter: %v", err)
 	}
 
 	handle, err := sqldb.Open(db, "sqlite")
