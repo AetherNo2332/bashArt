@@ -658,7 +658,7 @@ PR12 文档用两套标记维持"旧事实 ≠ 新目标"：**时态分离**（`
 **规则二：域内标签轴唯一 owner 在该域 `model/labels.ts`**。
 
 - 域内自有枚举（任务状态、素材类型、短剧阶段等）的 key→文案映射**允许存在**，但**只能有一份**，位置在该域 `model/labels.ts`；不得在 `ui/` / `hooks/` / `api/` 各留一份。
-- **当前落地形态**：`web/src/features/drama/model/labels.ts:1-20` 已是该域唯一 owner（`errorKeys` / `stageKeys` 等分区映射）；`web/src/features/tasks/ui/task-labels.ts:5-8` 与 `web/src/features/assets/ui/asset-labels.ts` 是同形状但仍住在 `ui/`——**待迁往各域 `model/labels.ts`**。
+- **当前落地形态**：三个域已统一为**该域 `model/labels.ts` 单一 owner**：`web/src/features/drama/model/labels.ts:1-20`（`errorKeys` / `stageKeys` 等分区映射）、`web/src/features/tasks/model/labels.ts`、`web/src/features/assets/model/labels.ts`（tasks / assets 两域由 `b920c73f2` 从 `ui/` 迁入，各带一份 `model/labels.test.ts`）；`ui/` 里的 key→文案表已清零。**新增枚举标签一律落该域 `model/labels.ts`**，不得再落 `ui/`。
 - **与「跨端声明镜像」的区分**：判据是「**这份清单的另一个产地，是不是跨语言 / 跨包的同一份形状**」。是 → 跨端声明镜像，**禁止手写**，必须走生成链（唯一真源 → 字节稳定生成命令 → 陈旧检查 + 禁手写守卫）；否 → 域内自有枚举表，单一 owner 即可。完整口径见 `docs/design/gen2/declaration-ledger.md` §8.1。
 
 **规则三：规则清单与规则 id 不许手写第二份**。

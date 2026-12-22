@@ -109,7 +109,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 
 **当前落地形态**：
 
-- 域内自有枚举表：`web/src/features/drama/model/labels.ts:1-20` 已是该域唯一 owner（`errorKeys` / `stageKeys` 等分区映射）；`web/src/features/tasks/ui/task-labels.ts:5-8` 与 `web/src/features/assets/ui/asset-labels.ts` 是同形状但仍住在 `ui/`——**待迁往各域 `model/labels.ts`**（前端施工面执行；口径见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §4.4 / §4.5）。
+- 域内自有枚举表：三个域已统一为**该域 `model/labels.ts` 单一 owner**——`web/src/features/drama/model/labels.ts:1-20`（`errorKeys` / `stageKeys` 等分区映射）、`web/src/features/tasks/model/labels.ts`、`web/src/features/assets/model/labels.ts`（tasks / assets 两域由 `b920c73f2` 从 `ui/` 迁入，各带一份 `model/labels.test.ts`）；`ui/` 里的 key→文案表已清零。口径见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §4.4 / §4.5。
 - 跨端声明镜像：节点字段声明链（真源 `backend/modules/canvas/node` → 生成物 `web/src/features/canvas/model/generated/node-declarations.json` → 陈旧检查 `backend/modules/canvas/node/declgen_test.go:137` `TestDeclarationArtifactCurrent` → 禁手写守卫 `web/scripts/guard.mjs` 的 `declaration-mirror`）。
 
 ### 8.2 【已裁决】后端生成物清单：三件套现状与欠账

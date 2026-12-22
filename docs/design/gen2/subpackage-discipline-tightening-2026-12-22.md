@@ -136,8 +136,8 @@
 
 - **规则**：hook / 持久化 / 领域判定不得留在视图层。视图层只做呈现与接线；取数走 `api/` 或注入端口；领域判定走 `model/`；文案走 `messages/`。
 - **理由**：视图层一旦开始算领域结论，同一条结论就有了第二个产地；面板、命令、守卫三处会各自漂移。
-- **现状**（本轮只登记，不单方面裁定）：`web/src/features/tasks/ui/task-labels.ts:5-8` 自述「枚举值 → i18n key 静态映射（本域唯一一份）」，但它住在 `ui/`；`web/src/features/assets/ui/asset-labels.ts` 同形。`web/src/features/drama/model/labels.ts:1-20` 已把同形状的标签轴放进 `model/`。
-- **裁决**：`ui/` 里的 key→文案表迁往 `model/labels.ts`（与 drama 同形状），由前端施工面执行；本文只登记口径。
+- **现状**：三个域的标签轴现已统一落在各域 `model/labels.ts`：`web/src/features/drama/model/labels.ts:1-20`（`errorKeys` / `stageKeys` 等分区映射）、`web/src/features/tasks/model/labels.ts`、`web/src/features/assets/model/labels.ts`（tasks / assets 两域由 `b920c73f2` 从 `ui/` 迁入，并各带一份 `model/labels.test.ts`）；`ui/` 里的 key→文案表已清零。
+- **裁决**：`ui/` 不得再出现 key→文案表；新增枚举标签一律落该域 `model/labels.ts`，并保持**单一 owner**。
 
 ### 4.5 【已裁决】`model/` 标签轴唯一 owner + 两类「清单」的区分口径
 
@@ -211,7 +211,7 @@
 | D-TIGHT-07 | `modules/` 侧 23 个不变量子包无 `internal/`，门面即实现 | 先补 `internal/` 骨架（纯迁移、行为不变），再让 observe 通道有可观测边界 | 【待裁定】见 §6 T3 |
 | D-TIGHT-08 | `app/auth-scene/` 五层齐全却不在守卫层归属表内，§7.10 对其不生效 | 补进层归属表，与 `features/<x>/` 同口径 | 【待裁定】见 §6 T4 |
 | D-TIGHT-09 | 前端形态目录（`admin/ui/{controls,dialogs,panes,promoter,user-detail}` 等）按形态分组且零覆盖 | 逐目录回答「有无业务语义」：无 → 保留形态名并登记准入判据；有 → 改不变量名或迁 `model/` | 【待裁定】见 §6 T5 |
-| D-TIGHT-10 | 域内自有枚举标签表住在 `ui/`（tasks / assets），与 drama 的 `model/labels.ts` 形状不一致 | 域内自有枚举表**单一 owner 在该域 `model/labels.ts`**；跨端声明镜像才走生成链 | 【已裁决】2026-12-22（口径见 §4.5 与 `declaration-ledger.md` §2） |
+| D-TIGHT-10 | 域内自有枚举标签表住在 `ui/`（tasks / assets），与 drama 的 `model/labels.ts` 形状不一致 | 域内自有枚举表**单一 owner 在该域 `model/labels.ts`**；跨端声明镜像才走生成链 | 【已裁决】2026-12-22（口径见 §4.5 与 `declaration-ledger.md` §2）；**落地已完成**：`b920c73f2` 把 tasks / assets 的标签表迁入各域 `model/labels.ts` |
 | D-TIGHT-11 | `web/size-baseline.json` 无任何脚本消费，文档提到的 `web/scripts/size-baseline.mjs` 不存在 | 体积**数值**只进报告、不作闸门；体积检查由 `web/scripts/bundle-guard.mjs` 承担且它**查结构不查数字** | 【已裁决】2026-12-22（文档修正见 `web/README.md`、`web/DEPENDENCIES.md`） |
 | D-TIGHT-12 | `AGENTS.md §7.1` 规划的 `web/src/stores/` 不存在；`web/src/contracts/` 是规划外的单文件层 | 真源在各域 `model/store*.ts`；`contracts/` 的归属待裁决 | 【待裁定】见 `frontend-greenfield-construction-standard-2026-12-14.md` §6.2 |
 
