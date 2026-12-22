@@ -42,6 +42,11 @@
  *      ① 手写字段清单（无 generated import / `path: '<字面量>'`）即失败；
  *      ② 面板标签走 `canvas.nodePanel.field.*` 这类 key→文案映射表即失败（约定是 `canvas.field.<key>`）；
  *      ③ `field.key === '<声明字段名>'` 这类按字段名分派即失败（控件/分区必须从 `control` / `domain` 派生）。
+ *  handwritten-limit-mirror：跨端数值清单（限额表）的唯一真源是后端生成物。
+ *      形态判据：源文件里出现「生成物派生键名 → 字面量数值」的对象属性赋值即失败——
+ *      那是手写的第二份清单。属性读取（`limits.maxConcurrency` / `DRAMA_LIMITS.maxConcurrency`）、
+ *      解构 / 函数调用 / 模板串里的键名、字符串里出现的键名都不算。
+ *      键名集合从生成物现场读出（登记见 CROSS_END_LIMIT_ARTIFACTS），守卫里不写死任何键名。
  *  G17 帧调度单点（canvas）：`requestAnimationFrame/cancelAnimationFrame` 只允许出现在
  *      `features/canvas/hooks/use-frame-scheduler.ts`（每画布唯一 rAF 循环）。
  *  G18 双通道依赖方向（canvas）：`features/canvas/model/viewport-controller.ts` 只允许依赖
@@ -132,6 +137,9 @@
  *      同源原语改走 foundation/device、canvas owner 清理（FE712-11）后随 G32 升硬判）。
  *  G27  主题态直读观测：`classList.contains('dark'|'light')` 等直读主题态信号 → 清单
  *      （待 canvas owner 清理（FE712-11）后升硬判）。
+ *  G42  生成镜像 eol 覆盖：核对 web/src 下实际存在的 generated 目录是否都被根
+ *      `.gitattributes` 的 eol 规则覆盖（漏配 → Windows 上逐字节陈旧检查误红）。只报告，不改
+ *      `.gitattributes`（那是集成者的写域）。
  *
  * 用法：
  *   node scripts/guard.mjs                 # 扫 src
@@ -197,6 +205,7 @@ const HARD_RULES = new Map([
   ['G40', 'shared/ 不得声明端口轴'],
   ['G41', '顶层目录必须属于已登记的分层清单'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
+  ['handwritten-limit-mirror', '手写跨端数值清单（真源在后端生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
 ])
 
@@ -212,6 +221,7 @@ const ADVISORY_RULES = new Map([
   ['G27', '主题态直读观测'],
   ['G40a', 'shared 内疑似端口轴 interface（命名未按端口约定）'],
   ['G41a', '待裁定分层：显式登记的待裁定层（归属未裁决）'],
+  ['G42', '生成镜像 eol 覆盖：根 .gitattributes 是否漏配生成镜像'],
 ])
 
 if (process.argv.includes('--list-rules')) {
@@ -271,6 +281,128 @@ const DECLARED_NODE_TYPES = (() => {
   const doc = JSON.parse(readFileSync(artifact, 'utf8'))
   return new Set((doc.types ?? []).map((type) => type.type).filter((type) => typeof type === 'string'))
 })()
+
+/**
+ * 跨端数值清单生成物登记（唯一真源；**位置事实登记**，不是键值清单）。
+ *
+ * 这里只登记「哪些后端生成物是跨端数值清单」——**不登记任何键名 / 数值**：
+ * 键名在运行时从生成物现场读出（见 CROSS_END_LIMIT_KEYS），守卫里不留第二份清单。
+ * 新增生成镜像只改这一处。
+ *
+ * 形态：生成物是「键名 → 数值」的扁平 JSON 对象（顶层键即键名，值为数值）。
+ */
+const CROSS_END_LIMIT_ARTIFACTS = [
+  { path: 'src/features/drama/model/generated/drama-limits.json', label: 'drama 限额表' },
+]
+
+/**
+ * 生成物派生出的「键名 → 生成物登记项」（从 webRoot 读，不用 scanRoot：
+ * 夹具扫描也要用同一份真源）。
+ */
+const CROSS_END_LIMIT_KEYS = (() => {
+  const keys = new Map()
+  for (const entry of CROSS_END_LIMIT_ARTIFACTS) {
+    const artifact = join(webRoot, entry.path)
+    if (!existsSync(artifact)) continue
+    const doc = JSON.parse(readFileSync(artifact, 'utf8'))
+    for (const [key, value] of Object.entries(doc)) {
+      if (typeof value !== 'number') continue
+      if (!keys.has(key)) keys.set(key, entry)
+    }
+  }
+  return keys
+})()
+
+/**
+ * 对象属性赋值形态：`<属性名> : <数字字面量>`。
+ * 属性名必须是标识符（不加引号），且紧跟 `{` 或 `,`（即对象字面量里的属性位）：
+ *  - 属性读取 `limits.maxConcurrency` 没有冒号 → 不匹配；
+ *  - 解构 `const { maxConcurrency } = limits` 没有冒号 → 不匹配；
+ *  - 字符串里出现的键名 → 字符串内容已在 codeView 里抹平 → 不匹配。
+ * 结尾负向断言：数字后面不能再跟标识符字符（`16n` / `16px` 不算数字字面量赋值）。
+ */
+const LIMIT_ASSIGN_RE =
+  /(?<=[{,])\s*([A-Za-z_$][\w$]*)\s*:\s*(-?(?:0[xX][0-9a-fA-F][0-9a-fA-F_]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?))(?![A-Za-z0-9_$])/g
+
+/**
+ * 代码视图：把注释与字符串**内容**抹成等长空格（保留引号与偏移）。
+ * 用途：区分「代码里的属性赋值」与「字符串里出现的键名」。
+ * 未闭合的引号（JSX 文本里的撇号等）不当字符串处理，避免误吞整段代码。
+ */
+function codeView(source) {
+  const out = new Array(source.length)
+  let i = 0
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') {
+        out[i] = ' '
+        i += 1
+      }
+      continue
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2)
+      const stop = end === -1 ? source.length : end + 2
+      while (i < stop) {
+        out[i] = source[i] === '\n' ? '\n' : ' '
+        i += 1
+      }
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch
+      let j = i + 1
+      let closed = false
+      while (j < source.length) {
+        const c = source[j]
+        if (c === '\\') {
+          j += 2
+          continue
+        }
+        if (c === quote) {
+          closed = true
+          j += 1
+          break
+        }
+        j += 1
+      }
+      if (!closed) {
+        out[i] = ch
+        i += 1
+        continue
+      }
+      out[i] = quote
+      for (let k = i + 1; k < j - 1; k += 1) out[k] = source[k] === '\n' ? '\n' : ' '
+      if (j - 1 > i) out[j - 1] = quote
+      i = j
+      continue
+    }
+    out[i] = ch
+    i += 1
+  }
+  return out.join('')
+}
+
+/**
+ * 跨端数值清单：找「生成物派生键名 → 字面量数值」的对象属性赋值（= 手写了第二份清单）。
+ *
+ * 性质判据（不是数量判据）：**属性名 → 字面量数值**这一种赋值形态。
+ * 不算违规：属性读取（`limits.maxConcurrency`）、解构 / 函数调用 / 模板串里的键名、
+ * 字符串里出现的键名。
+ *
+ * 键名集合来自生成物（现场读出），守卫里不写死任何键名 / 数值。
+ */
+function findHandwrittenLimitAssignments(source, keys) {
+  if (keys.size === 0) return null
+  const view = codeView(source)
+  for (const match of view.matchAll(LIMIT_ASSIGN_RE)) {
+    const key = match[1]
+    if (!keys.has(key)) continue
+    return { key, index: match.index + match[0].indexOf(key) }
+  }
+  return null
+}
 
 /**
  * 找"按节点类型字面量分派"的行：`node.type === 'video'` / `'text' !== type` 等。
@@ -1744,6 +1876,22 @@ for (const file of files) {
         )
       }
     }
+    // handwritten-limit-mirror：跨端数值清单（限额表）的唯一真源是后端生成物。
+    // 形态判据：源文件里出现「生成物派生键名 → 字面量数值」的对象属性赋值 = 手写了第二份清单。
+    // 生成物本体（*.json）与 generated/** 下的任何文件不算（那里就是真源，不是副本）。
+    if (!/(?:^|\/)generated\//.test(rel) && CROSS_END_LIMIT_KEYS.size > 0) {
+      const mirror = findHandwrittenLimitAssignments(source, CROSS_END_LIMIT_KEYS)
+      if (mirror !== null) {
+        const artifact = CROSS_END_LIMIT_KEYS.get(mirror.key)
+        report(
+          file,
+          lineOf(source, mirror.index),
+          'handwritten-limit-mirror',
+          `手写跨端数值清单（第二份清单）：键名 ${mirror.key} 被赋成字面量数值；` +
+            `真源在后端生成物 ${artifact.path}，改用该生成物（import 后适配），禁止前端硬写数值`,
+        )
+      }
+    }
 
     // 疑似第二套规则表：只警告不判红（§2.1 显式举例 + 性质解释）。
     // `>= 3` 是触发评审的观测阈值，不是判红线：出现第二张常量表通常意味着第二套规则，
@@ -1772,7 +1920,7 @@ for (const file of files) {
  * 另加**显式登记**的 `app/auth-scene/`（AGENTS.md §7.12 把它与 13 个域同等看待）。
  *
  * 架构自身登记的分层位置（`shared/` `services/` `lib/` `foundation/` `i18n/` `styles/`
- * `app/` `capabilities/` `contracts/`）**不按目录名判红**——理由是「架构认这个位置」，
+ * `app/` `capabilities/`）**不按目录名判红**——理由是「架构认这个位置」，
  * 不是「它碰巧叫 shared」。这与「豁免」性质不同：豁免是明知违规仍放过，
  * 登记是「这个位置在架构里有名字、有职责」，因此它根本不是违规候选。
  *
@@ -1813,9 +1961,11 @@ const FORBIDDEN_DIRS = [
  *  - `registeredAssemblyDirs`：该层**登记**的装配位置目录名（`app/adapters/`——AGENTS.md §7.12
  *    定 app/ 是适配器唯一落点）。登记 ≠ 豁免：登记是「架构认这个位置」，豁免是「明知违规仍放过」。
  *
- * `status: 'pending-decision'` = **显式登记为待裁定层**（AGENTS.md §7.1 已登记的「规划外单文件层·
- * 归属待裁定」，四条候选口径并列）。这**不是 baseline 豁免**：豁免是「明知违规仍放过」，
- * 这里是「归属尚未裁决，故登记进清单（不判红），并每轮 observe 一次让待裁定状态保持可见」。
+ * `status: 'pending-decision'` = **显式登记为待裁定层**。这**不是 baseline 豁免**：豁免是
+ * 「明知违规仍放过」，这里是「归属尚未裁决，故登记进清单（不判红），并每轮 observe 一次让待裁定
+ * 状态保持可见」。机制保留：将来别的层进入待裁定状态时，在本清单登记即可。
+ * 当前清单里没有待裁定层——`contracts/` 已裁定归并 drama 域并随该层一起移除；
+ * 谁再新建 `contracts/`，会被 G41 当成「清单外顶层目录」判红（无豁免）。
  */
 const SRC_LAYERS = [
   {
@@ -1833,11 +1983,6 @@ const SRC_LAYERS = [
     status: 'registered',
     note: '能力包层（与后端 capability/* 同名同边界）',
     role: 'domain-root-parent',
-  },
-  {
-    name: 'contracts',
-    status: 'pending-decision',
-    note: '规划外单文件层，归属待裁定（AGENTS.md §7.1 四条候选口径并列）',
   },
   { name: 'features', status: 'registered', note: '业务域层', role: 'domain-root-parent' },
   { name: 'foundation', status: 'registered', note: '基础包层（无业务语义）' },
@@ -1920,6 +2065,128 @@ if (g8AnchorRoots.length > 0) {
   for (const anchor of g8AnchorRoots) {
     const anchorRel = relative(scanRoot, anchor).split(sep).join('/')
     walkForbiddenDirs(anchor, 0, anchorRel)
+  }
+}
+
+/* ---------- G42 生成镜像 eol 覆盖（advisory）：根 .gitattributes 是否漏配生成镜像 ---------- */
+
+/**
+ * 向上找含 `.gitattributes` 的祖先目录（仓库根）。
+ * 从 webRoot 往上找，不写死层级数。
+ */
+function findRepoRoot(start) {
+  let dir = start
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (existsSync(join(dir, '.gitattributes'))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return null
+}
+
+/** .gitattributes 模式 → 正则（`**` 跨目录、`*` 单段、`?` 单字符；前导 `/` 锚定到仓库根）。 */
+function gitAttrPatternToRegExp(pattern) {
+  let body = pattern
+  let prefix = '^'
+  if (body.startsWith('/')) body = body.slice(1)
+  else if (!body.includes('/')) prefix = '(?:^|.*/)'
+  let out = ''
+  let i = 0
+  while (i < body.length) {
+    const ch = body[i]
+    if (ch === '*' && body[i + 1] === '*') {
+      if (body[i + 2] === '/') {
+        out += '(?:.*/)?'
+        i += 3
+        continue
+      }
+      out += '.*'
+      i += 2
+      continue
+    }
+    if (ch === '*') {
+      out += '[^/]*'
+      i += 1
+      continue
+    }
+    if (ch === '?') {
+      out += '[^/]'
+      i += 1
+      continue
+    }
+    out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    i += 1
+  }
+  return new RegExp(prefix + out + '$')
+}
+
+/** 根 .gitattributes 里「固定 LF」的规则（eol=lf 且按文本处理）。 */
+function loadLfRules(repoRoot) {
+  const file = join(repoRoot, '.gitattributes')
+  if (!existsSync(file)) return null
+  const rules = []
+  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const line = raw.trim()
+    if (line === '' || line.startsWith('#')) continue
+    const parts = line.split(/\s+/)
+    const pattern = parts.shift()
+    if (!pattern) continue
+    if (!parts.includes('eol=lf')) continue
+    if (parts.includes('-text')) continue
+    const isText = parts.includes('text') || parts.some((attr) => attr.startsWith('text='))
+    if (!isText) continue
+    rules.push(gitAttrPatternToRegExp(pattern))
+  }
+  return rules
+}
+
+/** web/src 下真实存在的所有 `generated/` 目录（生成镜像落点）。 */
+function collectGeneratedDirs(srcRoot) {
+  const dirs = []
+  const walkDirs = (dir) => {
+    for (const entry of readdirSync(dir)) {
+      const full = join(dir, entry)
+      if (!statSync(full).isDirectory()) continue
+      if (entry === 'generated') dirs.push(full)
+      else walkDirs(full)
+    }
+  }
+  if (existsSync(srcRoot)) walkDirs(srcRoot)
+  return dirs
+}
+
+{
+  const repoRoot = findRepoRoot(webRoot)
+  if (repoRoot === null) {
+    observe(webRoot, 0, 'G42', '仓库根 .gitattributes 未找到：无法核对生成镜像的行尾口径')
+  } else {
+    const rules = loadLfRules(repoRoot)
+    const srcRoot = join(webRoot, 'src')
+    for (const dir of collectGeneratedDirs(srcRoot)) {
+      const uncovered = []
+      const walkFiles = (current) => {
+        for (const entry of readdirSync(current)) {
+          const full = join(current, entry)
+          if (statSync(full).isDirectory()) {
+            walkFiles(full)
+            continue
+          }
+          const relPath = relative(repoRoot, full).split(sep).join('/')
+          if (!rules.some((rule) => rule.test(relPath))) uncovered.push(relPath)
+        }
+      }
+      walkFiles(dir)
+      if (uncovered.length > 0) {
+        observe(
+          dir,
+          0,
+          'G42',
+          `生成镜像未被根 .gitattributes 的 eol=lf 规则覆盖：${uncovered.join('、')}` +
+            '（Windows 上逐字节陈旧检查会误红；请在根 .gitattributes 补一条对应规则）',
+        )
+      }
+    }
   }
 }
 

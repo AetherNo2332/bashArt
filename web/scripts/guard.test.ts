@@ -1127,17 +1127,64 @@ describe('架构守卫', () => {
     }
   })
 
-  test('G41a 待裁定分层：contracts/ 显式登记为待裁定层（observe，不判红）', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g41a-'))
+  test('G41 待裁定层已裁定：contracts/ 不再是登记层，清单外顶层目录即红（G41a 机制保留）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g41-'))
     try {
       mkdirSync(join(dir, 'contracts'), { recursive: true })
       writeFileSync(join(dir, 'contracts', 'limits.ts'), 'export const limit = 1\n')
-      const observed = runGuard(dir)
-      const out = observed.stdout + observed.stderr
-      expect(observed.status, out).toBe(0)
-      expect(out).toContain('G41a')
-      expect(out).toContain('待裁定')
-      expect(out).toContain('contracts/')
+      const red = runGuard(dir)
+      const out = red.stdout + red.stderr
+      expect(red.status, out).toBe(1)
+      expect(out).toContain('G41')
+      expect(out).toContain('顶层目录不在已登记分层清单：contracts')
+      // contracts 层已裁定归并 drama 域：不再 observe，直接判红（无豁免）。
+      expect(out).not.toContain('G41a')
+      // G41a 机制保留：待裁定层的 observe 通道仍在注册表里（当前清单没有待裁定层）。
+      expect(runGuardList().advisory.map((rule) => rule.id)).toContain('G41a')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  test('handwritten-limit-mirror：手写跨端数值清单即红，改读后端生成物即绿', () => {
+    const fixture = runGuard('scripts/fixtures/violations/src')
+    const fixtureIds = reportedRuleIds(fixture)
+    expect(fixtureIds.has('handwritten-limit-mirror')).toBe(true)
+    expect(fixture.stdout + fixture.stderr).toContain('handwritten-limits.ts')
+
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-mirror-'))
+    const file = join(dir, 'features', 'beta', 'model', 'limits.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      // ① 手写一份「键名 → 字面量数值」= 第二份清单 → 红。
+      writeFileSync(file, 'export const LIMITS = {\n  maxConcurrency: 16,\n  maxChapterChars: 60000,\n}\n')
+      const red = runGuard(dir)
+      const redOut = red.stdout + red.stderr
+      expect(red.status, redOut).toBe(1)
+      expect(reportedRuleIds(red).has('handwritten-limit-mirror')).toBe(true)
+      expect(redOut).toContain('maxConcurrency')
+      expect(redOut).toContain('drama-limits.json')
+
+      // ② 改成从后端生成物 import + 只做适配 → 不再手写数值 → 该规则不命中（删掉即绿）。
+      //    近似形态一并验证不误报：属性读取、从生成物派生的键值、字符串里的键名。
+      writeFileSync(
+        file,
+        [
+          "import artifact from './generated/drama-limits.json'",
+          '',
+          'export const LIMITS = artifact',
+          '',
+          'export const DERIVED = { maxConcurrency: LIMITS.maxConcurrency }',
+          '',
+          "export function limitOf(key: 'maxConcurrency'): number {",
+          '  return LIMITS[key]',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const green = runGuard(dir)
+      const greenOut = green.stdout + green.stderr
+      expect(reportedRuleIds(green).has('handwritten-limit-mirror')).toBe(false)
+      expect(green.status, greenOut).toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
