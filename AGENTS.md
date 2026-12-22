@@ -31,13 +31,13 @@ bashArt 是影策类产品的**全新项目（greenfield）重写**：AI 影视 
 cmd/server/          组装根：唯一"认识全世界"的地方
 assembly/            跨域装配，按用例一文件；私有 deps，不外泄
 modules/<域>/        业务域包：canvas、creation、drama、ecommerce、workbench…（shortplay 已退役，统一由 drama 承担）
-capability/<x>/      能力包：authz、billing、assets、storage、task、generation、eventbus、audit、logicalmodel、provider、policysettings、skills、tools
+capability/<x>/      能力包：authz、billing、assets、storagequota（存储配额：基础容量+grants 账本+预约/确认/释放+宽限只读，唯一账本归它；不建 capability/storage）、task、generation、eventbus、audit、logicalmodel、provider、policysettings、skills、tools
 foundation/          无业务语义：identity（纯类型）、errors、帧/协议基础件
 web/                 前端 SPA（见 §7）
 docs/design/gen2/           设计定稿
 ```
 
-**写域纪律**：同一文件同一时间只能有一个 owner；写域不重叠才能并行。共享文件（`AGENTS.md`、`docs/**`、`go.mod`、`cmd/server/**`、`assembly/**`、守卫脚本与白名单、根配置）只由集成者修改，子 agent 只在自己写域内动。
+**写域纪律**：同一文件同一时间只能有一个 owner；写域不重叠才能并行。**不同施工面必须交给不同子 agent 施工**，各自只负责自己写域的一部分，完成后立即 `git commit`（细则见 §10）。共享文件（`AGENTS.md`、`docs/**`、`go.mod`、`cmd/server/**`、`assembly/**`、守卫脚本与白名单、根配置）只由集成者修改，子 agent 只在自己写域内动。
 
 ## 2.1 判据总则：按性质判，不按数字判
 
@@ -100,7 +100,8 @@ docs/design/gen2/           设计定稿
 | --- | --- | --- |
 | `authz` | 判权限、owner / tenant 归属、target 授权（fail-closed） | `if user.Role == "admin"`；从请求正文 / metadata / 持久记录反推 owner；自拼 `OwnerScope` |
 | `billing` | 计价规则与唯一账本写（`Quote` / `Charge` / `Refund`） | `price := tokens * unitPrice`；自开账本表；自划退款边界 |
-| `assets` + `storage` | 资源 URL 签发、媒体元数据、版本钉住、**按 scope（如 `canvasId` / project / `userId`）查询归属**（具体 scope 语义由对应编排处决定） | 自拼 `https://…/files/…`；自探测尺寸/时长；自缓存签名 URL；自写 asset 表 |
+| `assets`（媒体资产能力层，**能力包而非业务域**；定位见 `docs/design/gen2/assets-capability-positioning-2026-12-22.md`） | 媒体文件生命周期与业务表达：上传/ingest、probe 元数据、catalog/版本/pin、引用校验与删除保护、deletion/offload 任务、访问 URL 签发与投递（attachment/Content-Type/Range）、存储位置快照与写入路由/按位置解析、格式与媒体事实列；只经自身 `api/deps.go` 窄端口消费 storagequota/task/authz 并由 `assembly/` 注入；对象访问只经注入的 ObjectStore/LocationResolver 端口 | 把业务编排（多能力顺序/补偿）塞进 assets；把对象存储驱动/厂商签名（归 `cmd/server/infra`）、容量/配额/账本/容量策略（归 `storagequota`）、价格/订单/退款（归 billing/payment）、鉴权判定（归 authz/identity）塞回 assets；自算配额或自建第二份策略/账本；直读别域表；自拼 URL；直连 infra 驱动 |
+| `storagequota`（存储配额能力包，2026-12-22 从 assets 独立，见 `docs/design/gen2/storage-quota-capability-2026-12-22.md`） | 存储容量这一条能力轴的合同与唯一账本：基础容量 + 容量策略子包（policy：默认/分组/用户覆盖，可被 policysettings 持久化配置）、多行 grants 账本（source/order/product/bytes/时长/起止/撤销/幂等 reference_key）、有效容量=基础+生效账本（+策略覆盖）、净已用/超额/宽限 7 天/只读判定、预约/确认/释放（upload reserve/complete/delete、日预算、单文件上限）、管理/用户读模型；不 import assets，净口径排除经注入 `UsageExclusion` | 在 assets 里算配额/开账本表；在 storagequota 里读媒体资源事实（经端口）；第二份容量策略或两套账本；把配额 DTO 下沉 foundation |
 | `task` | 幂等键、租约、状态机、重试/取消、结果路由 | 自己的 `op_id` 表、`lease_id` 心跳、重试计数、cancel 标记 |
 | `generation` | 提交冻结（依据 `logicalmodel` 的能力规格）、执行与上游调用；**比 canvas 更底层，不与 canvas 直连** | 自判"模型支不支持 image"；自冻结快照；自连 provider |
 | `eventbus` | 发布/订阅、`Event{OwnerScope,Stream,Sequence,Payload}`、游标 | 手搓 SSE 帧；自维护 `Last-Event-ID`；开通知表当总线 |
@@ -471,6 +472,8 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 
 ## 10. 施工与验证纪律
 
+- **并行施工面分派（强制）**：一次施工包含多个互不重叠的施工面（不同域包 / 能力包 / feature / 独立文档等）时，**必须把不同施工面交给不同子 agent 并行施工**，每个子 agent 只负责其中一个面，禁止由单个 agent 串行包办全部施工面。施工面按写域切分且必须互不重叠；共享文件（`AGENTS.md`、`docs/**`、`go.mod`、`cmd/server/**`、`assembly/**`、守卫脚本与白名单、根配置）不划给子 agent，只由集成者修改。
+- **施工后立即提交**：每个子 agent 完成自己施工面（实现 + 同批测试 + 窄验证/守卫）后，必须**立即 `git commit`**，只提交自己写域内的文件（不得带上他人改动或无关文件），提交信息遵守 `<type>(<scope>): <业务模块> - <变更摘要>`。禁止把未提交改动留给后续批次或他人代交。存在依赖顺序时，被依赖的面先完成并提交，依赖方基于该 commit 继续；集成者最后处理共享文件并提交。
 - **只跑窄测试**：限定到单文件、单包或 `-run <用例>`；禁止 `go test ./...`、无参全量脚本。全量分区由 CI 承担，本地全量既慢又会把无关红灯混进结论。
 - **验证必须针对真实实现**：优先专项测试、类型检查、项目 build 或真实路由验收；独立 HTML、静态仿制页面、脱离应用状态的截图不能作为"通过"的证据。
 - **数据库双目标验收**：**SQLite 与 PostgreSQL 都是支持目标**。SQLite 只用于快速单测/本地开发，**不能代替 PostgreSQL 验收**；凡是涉及 SQL、store、迁移、事务、并发或回滚的变更，必须对真实 PostgreSQL 实例跑通（当前测试 VM / `BASHART_TEST_PG_DSN`，`pg_live` 实测），并同时保留对应的 SQLite 测试。至少覆盖：迁移 `ApplyDialect` 两次幂等、真实表往返、并发与唯一约束、事务回滚、以及 PG 专用语句（`FOR UPDATE`/advisory lock）门控。**只过 SQLite 或方言 fake（pgFake/语句断言）不得宣称 PostgreSQL 兼容或任务完成**；报告/PR 必须给出现场 PG live 结果及其证据路径。
