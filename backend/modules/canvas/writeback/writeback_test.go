@@ -202,6 +202,101 @@ func TestApplyResultPointerCASMismatchAppendsOnly(t *testing.T) {
 	}
 }
 
+// TestApplyResultAppendsInOrderAndKeepsIDNumbering 固定运行域回写的追加语义：
+//   - 终态资源按顺序追加，既有产出在前；
+//   - 产出 ID 的序号取资源在终态列表里的位置（被跳过的资源也占号）。
+func TestApplyResultAppendsInOrderAndKeepsIDNumbering(t *testing.T) {
+	f := newFixture(t)
+	ref := api.EncodeBusinessRef(f.canvas, f.nodeID, f.pointerVersion())
+	// 第一个任务：首条资源没有资产 id（跳过，但仍占号），后两条正常产出。
+	if _, err := f.svc.ApplyResult(f.ctx, f.p, api.TaskResult{
+		TaskID: "t5", BusinessRef: ref, Status: api.TaskStatusSucceeded,
+		Resources: []api.TaskResource{{ID: "  "}, {ID: "asset-a", Kind: "image"}, {ID: "asset-b", Kind: "image"}},
+	}); err != nil {
+		t.Fatalf("ApplyResult: %v", err)
+	}
+	rawOut, _ := f.runtime("outputs")
+	outs, err := node.ParseOutputs(rawOut)
+	if err != nil {
+		t.Fatalf("ParseOutputs: %v", err)
+	}
+	if len(outs) != 2 {
+		t.Fatalf("产出 %d 条，期望 2 条: %s", len(outs), rawOut)
+	}
+	if outs[0].ID != "out_t5_2" || outs[0].AssetID != "asset-a" {
+		t.Fatalf("第一条产出 = %+v，期望 out_t5_2/asset-a", outs[0])
+	}
+	if outs[1].ID != "out_t5_3" || outs[1].AssetID != "asset-b" {
+		t.Fatalf("第二条产出 = %+v，期望 out_t5_3/asset-b", outs[1])
+	}
+	if raw, _ := f.runtime("currentOutputId"); string(raw) != `"out_t5_2"` {
+		t.Fatalf("currentOutputId = %s，期望指向本批第一条新产出", raw)
+	}
+	// 第二个任务：追加在既有产出之后，既有顺序不动。
+	if _, err := f.svc.ApplyResult(f.ctx, f.p, api.TaskResult{
+		TaskID: "t6", BusinessRef: api.EncodeBusinessRef(f.canvas, f.nodeID, f.pointerVersion()),
+		Status:    api.TaskStatusSucceeded,
+		Resources: []api.TaskResource{{ID: "asset-c", Kind: "image"}},
+	}); err != nil {
+		t.Fatalf("ApplyResult(第二任务): %v", err)
+	}
+	rawOut, _ = f.runtime("outputs")
+	outs, err = node.ParseOutputs(rawOut)
+	if err != nil {
+		t.Fatalf("ParseOutputs: %v", err)
+	}
+	if len(outs) != 3 {
+		t.Fatalf("产出 %d 条，期望 3 条: %s", len(outs), rawOut)
+	}
+	if outs[2].ID != "out_t6_1" || outs[2].AssetID != "asset-c" {
+		t.Fatalf("第三条产出 = %+v，期望 out_t6_1/asset-c", outs[2])
+	}
+}
+
+// TestApplyResultDedupesSameTaskAsset 固定追加的去重语义：去重键是 (taskId, assetId)。
+//   - 同一次终态里重复出现的资产只留一条；
+//   - 节点上已有同 (taskId, assetId) 的产出时，本批不新增产出（也不改指针）。
+func TestApplyResultDedupesSameTaskAsset(t *testing.T) {
+	f := newFixture(t)
+	// 批内重复：同一条资源出现两次，只留第一条。
+	if _, err := f.svc.ApplyResult(f.ctx, f.p, api.TaskResult{
+		TaskID: "t7", BusinessRef: api.EncodeBusinessRef(f.canvas, f.nodeID, f.pointerVersion()),
+		Status:    api.TaskStatusSucceeded,
+		Resources: []api.TaskResource{{ID: "asset-a", Kind: "image"}, {ID: "asset-a", Kind: "image"}},
+	}); err != nil {
+		t.Fatalf("ApplyResult: %v", err)
+	}
+	rawOut, _ := f.runtime("outputs")
+	outs, err := node.ParseOutputs(rawOut)
+	if err != nil {
+		t.Fatalf("ParseOutputs: %v", err)
+	}
+	if len(outs) != 1 || outs[0].ID != "out_t7_1" {
+		t.Fatalf("产出 = %s，期望只留 out_t7_1 一条", rawOut)
+	}
+	// 已有同 (taskId, assetId) 的产出：本批不新增产出，指针不动。
+	f2 := newFixture(t)
+	f2.programApply("op-seed", api.FieldWrite{
+		NodeID: f2.nodeID, Path: node.KeyOutputs,
+		Value: json.RawMessage(`[{"id":"pre-1","assetId":"asset-x","version":1,"taskId":"t8"}]`),
+	})
+	seed, _ := f2.runtime("outputs")
+	if _, err := f2.svc.ApplyResult(f2.ctx, f2.p, api.TaskResult{
+		TaskID: "t8", BusinessRef: api.EncodeBusinessRef(f2.canvas, f2.nodeID, f2.pointerVersion()),
+		Status:    api.TaskStatusSucceeded,
+		Resources: []api.TaskResource{{ID: "asset-x", Kind: "image"}},
+	}); err != nil {
+		t.Fatalf("ApplyResult: %v", err)
+	}
+	rawOut, _ = f2.runtime("outputs")
+	if string(rawOut) != string(seed) {
+		t.Fatalf("重复产出被追加: %s（原有 %s）", rawOut, seed)
+	}
+	if raw, ok := f2.runtime("currentOutputId"); ok && len(raw) > 0 {
+		t.Fatalf("无新增产出却移动了指针: %s", raw)
+	}
+}
+
 func TestApplyResultIsIdempotentUnderRepeatedSnapshots(t *testing.T) {
 	f := newFixture(t)
 	ref := api.EncodeBusinessRef(f.canvas, f.nodeID, 0)

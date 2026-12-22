@@ -139,6 +139,55 @@ func TestRuntimePointerCASMismatchAppendsOnly(t *testing.T) {
 	}
 }
 
+// TestAppendOutputsMergesDedupesAndKeepsOrder 固定追加语义：既有产出在前、本批新增在后；
+// 去重键是产出自身的 (taskId, assetId)——既有产出优先，批内重复只留第一条。
+func TestAppendOutputsMergesDedupesAndKeepsOrder(t *testing.T) {
+	existing := []node.Output{
+		{ID: "out_t1_1", AssetID: "asset-1", Version: 1, TaskID: "t1"},
+		{ID: "out_t0_1", AssetID: "asset-0", Version: 1, TaskID: "t0"},
+	}
+	added := []node.Output{
+		{ID: "out_t2_1", AssetID: "asset-1", Version: 1, TaskID: "t2"}, // 跨任务同资产：不是重复
+		{ID: "out_t2_2", AssetID: "asset-2", Version: 1, TaskID: "t2"},
+		{ID: "out_t2_3", AssetID: "asset-1", Version: 1, TaskID: "t2"}, // 批内重复：跳过
+		{ID: "out_t1_9", AssetID: "asset-1", Version: 1, TaskID: "t1"}, // 与既有同 (taskId, assetId)：跳过
+		{ID: "out_t3_1", AssetID: "asset-3", Version: 1, TaskID: "t3"},
+	}
+	merged := AppendOutputs(existing, added)
+	want := []string{"out_t1_1", "out_t0_1", "out_t2_1", "out_t2_2", "out_t3_1"}
+	if len(merged) != len(want) {
+		t.Fatalf("合并后 %d 条，期望 %d 条: %+v", len(merged), len(want), merged)
+	}
+	for i, id := range want {
+		if merged[i].ID != id {
+			t.Fatalf("合并后第 %d 条 = %q，期望 %q", i, merged[i].ID, id)
+		}
+	}
+	// 空批次：结果与既有等价，且不与入参共享底层数组。
+	empty := AppendOutputs(existing, nil)
+	if len(empty) != len(existing) {
+		t.Fatalf("空批次后 %d 条，期望 %d 条", len(empty), len(existing))
+	}
+	empty[0].ID = "mutated"
+	if existing[0].ID != "out_t1_1" {
+		t.Fatalf("合并结果与入参共享底层数组: %+v", existing[0])
+	}
+	// 空产出列表：结果为空（不是 nil 之外的东西，也不报错）。
+	if got := AppendOutputs(nil, nil); len(got) != 0 {
+		t.Fatalf("空产出列表合并出 %d 条", len(got))
+	}
+}
+
+// TestOutputIDMintsStableSequentialIDs 固定产出 ID 的铸造规则：out_<taskID>_<n>。
+func TestOutputIDMintsStableSequentialIDs(t *testing.T) {
+	if got := OutputID("t1", 1); got != "out_t1_1" {
+		t.Fatalf("OutputID(t1,1) = %q", got)
+	}
+	if got := OutputID("t1", 12); got != "out_t1_12" {
+		t.Fatalf("OutputID(t1,12) = %q", got)
+	}
+}
+
 func containsAll(haystack string, needles ...string) bool {
 	for _, n := range needles {
 		found := false

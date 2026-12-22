@@ -5,6 +5,9 @@
 //
 // 这条轴与"字段声明"分开：产出值由 program 面回写，不是用户可编辑的设置；
 // 它的失败语义是"这条产出值不合法"，与声明表整体不合法是两回事。
+//
+// 运行域字段的扁平 key（outputs / currentOutputId / status / progress / error / lastTaskId）
+// 也归本轴：它们是运行域产出事实的入口名，声明表按这些 key 落字段，写核与回写按这些 key 读写。
 package node
 
 import (
@@ -15,11 +18,22 @@ import (
 )
 
 // 运行域字段的扁平暴露 key。它们是声明表里的字段名（写核校验与回写组装都从声明派生路径）。
+//
+// 运行域字段的 key 全部在这里（field.go 只声明字段本身）：消费方按符号取值，
+// 不在别处手写 "status" / "lastTaskId" 这类字面量——字面量散落就是第二份清单。
 const (
 	// KeyOutputs 是产出列表字段（runtime.outputs，D-CANVAS-07 已定形，见 Output）。
 	KeyOutputs = "outputs"
 	// KeyCurrentOutputID 是当前产出指针字段（runtime.currentOutputId），改指向走 CAS。
 	KeyCurrentOutputID = "currentOutputId"
+	// KeyStatus 是运行状态字段（runtime.status）：任务终态事实（succeeded / failed / canceled…）。
+	KeyStatus = "status"
+	// KeyProgress 是运行进度字段（runtime.progress）。
+	KeyProgress = "progress"
+	// KeyError 是运行错误字段（runtime.error）：失败 / 取消的原因文本。
+	KeyError = "error"
+	// KeyLastTaskID 是最近一次回写的任务 id 字段（runtime.lastTaskId）。
+	KeyLastTaskID = "lastTaskId"
 )
 
 // Output 是运行域 outputs[] 的一个元素（D-CANVAS-07 定形）：产出事实的最小快照。

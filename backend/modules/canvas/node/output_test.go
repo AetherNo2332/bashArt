@@ -10,6 +10,35 @@ import (
 // 本文件测**运行域产出轴**：outputs[] 的元素形状与它的严格解析。
 // 被测规则实现在 output.go。
 
+// TestRuntimeKeyConstantsMatchDeclarations 固定运行域字段 key 常量与声明表的一致：
+// 导出的 key 必须能在声明表里查到（否则消费方按常量写会撞"字段不存在"），
+// 存储路径仍是 runtime.* 命名，域仍是运行域。
+func TestRuntimeKeyConstantsMatchDeclarations(t *testing.T) {
+	cases := []struct {
+		key  string
+		path string
+	}{
+		{KeyOutputs, "runtime.outputs"},
+		{KeyCurrentOutputID, "runtime.currentOutputId"},
+		{KeyStatus, "runtime.status"},
+		{KeyProgress, "runtime.progress"},
+		{KeyError, "runtime.error"},
+		{KeyLastTaskID, "runtime.lastTaskId"},
+	}
+	for _, c := range cases {
+		f, ok := FieldOf("image", c.key)
+		if !ok {
+			t.Fatalf("image 节点没有声明字段 %q", c.key)
+		}
+		if f.Path != c.path {
+			t.Fatalf("字段 %q 的存储路径 = %q，期望 %q", c.key, f.Path, c.path)
+		}
+		if f.Domain != DomainRuntime {
+			t.Fatalf("字段 %q 的域 = %q，期望运行域", c.key, f.Domain)
+		}
+	}
+}
+
 // TestParseOutputsAccepted 固定产出元素的主路径：合法数组按输入顺序解析，
 // 可选键透传，params 原样保留。
 func TestParseOutputsAccepted(t *testing.T) {

@@ -47,7 +47,8 @@ var importWhitelist = map[string]map[string]bool{
 	// subscribe 是订阅门面：命令日志追平 + 唤醒源，不信任唤醒载荷。
 	"subscribe": {"api": true},
 	// writeback 是运行态回写：把 task 终态折算成一条 program 面命令，经 Write 落库。
-	"writeback": {"api": true, "node": true},
+	// 追加语义（合并 + 去重 + 产出 ID 铸造）归写核 write/runtime.go，回写只折算终态并调用它。
+	"writeback": {"api": true, "node": true, "write": true},
 	// surface/http 是 HTTP 适配面，只依赖契约 api（不 import 任何业务子包）。
 	"surface/http": {"api": true},
 	// store 是本域的持久适配层（AGENTS.md §4）：只依赖契约 api，落 database/sql

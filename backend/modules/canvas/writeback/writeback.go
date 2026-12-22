@@ -5,6 +5,9 @@
 // 它不 import task / generation：入参 api.TaskResult 是 canvas 自己的值类型，由装配层的
 // task 结果 sink 做一次纯值映射后调用。业务语义（怎么追加、何时改指向、CAS 基线取哪）
 // 全部留在 canvas 域内，装配层只做接线。
+//
+// 本包只把**任务终态折算成一批新产出**；追加语义（合并 + 去重 + 产出 ID 铸造）归写核
+// （write/runtime.go 的 AppendOutputs / OutputID），本包不持有第二份实现。
 package writeback
 
 import (
@@ -12,11 +15,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"bashart/backend/modules/canvas/api"
 	"bashart/backend/modules/canvas/node"
+	"bashart/backend/modules/canvas/write"
 )
 
 // Deps 是回写门面的外部能力清单：读快照（算追加后的 outputs）与唯一写入口。
@@ -134,23 +137,16 @@ func buildWrites(snap api.Snapshot, nodeID, nodeType string, pointerVersion int6
 			}
 			existing = parsed
 		}
+		// 终态 → 一批新产出：本包只做折算（过滤空资产、给每条产出铸造 ID）。
+		// 合并 + 去重 + 顺序归写核：write.AppendOutputs。
 		added := make([]node.Output, 0, len(result.Resources))
-		seenExisting := map[string]struct{}{}
-		for _, o := range existing {
-			seenExisting[o.TaskID+"\x00"+o.AssetID] = struct{}{}
-		}
 		for i, res := range result.Resources {
 			assetID := strings.TrimSpace(res.ID)
 			if assetID == "" {
 				continue
 			}
-			key := taskID + "\x00" + assetID
-			if _, dup := seenExisting[key]; dup {
-				continue
-			}
-			seenExisting[key] = struct{}{}
 			added = append(added, node.Output{
-				ID:        "out_" + taskID + "_" + strconv.Itoa(i+1),
+				ID:        write.OutputID(taskID, i+1),
 				AssetID:   assetID,
 				Version:   1, // 任务终态只回传 asset id；版本由 assets 登记（W-08）
 				Kind:      res.Kind,
@@ -158,21 +154,26 @@ func buildWrites(snap api.Snapshot, nodeID, nodeType string, pointerVersion int6
 				CreatedAt: result.At,
 			})
 		}
-		if len(added) > 0 {
-			merged := append(append([]node.Output{}, existing...), added...)
+		merged := write.AppendOutputs(existing, added)
+		if len(merged) > len(existing) {
+			// 已知缺口（债务登记，本批不做 B2）：这条 outputs 写入**不带 BaseVersion**，
+			// 写核对 outputs 只校验形状、不校验基线，因此它是 LWW 整体覆盖——两个并发
+			// task 终态回写同一节点时，后写者按自己的快照整体覆盖 outputs[]，静默丢掉
+			// 先写者的产出（指针有 CAS，outputs 没有）。
 			writes = append(writes, api.FieldWrite{
 				NodeID: nodeID, Path: node.KeyOutputs, Op: api.FieldOpSet, Value: raw(merged),
 			})
 		}
 		writes = append(writes,
-			api.FieldWrite{NodeID: nodeID, Path: "status", Op: api.FieldOpSet, Value: raw(api.TaskStatusSucceeded)},
-			api.FieldWrite{NodeID: nodeID, Path: "lastTaskId", Op: api.FieldOpSet, Value: raw(taskID)},
-			api.FieldWrite{NodeID: nodeID, Path: "error", Op: api.FieldOpUnset},
+			api.FieldWrite{NodeID: nodeID, Path: node.KeyStatus, Op: api.FieldOpSet, Value: raw(api.TaskStatusSucceeded)},
+			api.FieldWrite{NodeID: nodeID, Path: node.KeyLastTaskID, Op: api.FieldOpSet, Value: raw(taskID)},
+			api.FieldWrite{NodeID: nodeID, Path: node.KeyError, Op: api.FieldOpUnset},
 		)
-		if len(added) > 0 {
+		if len(merged) > len(existing) {
+			// 指针指向本批**第一条新产出**（合并结果里既有产出的下一条）。
 			writes = append(writes, api.FieldWrite{
 				NodeID: nodeID, Path: node.KeyCurrentOutputID, Op: api.FieldOpSet,
-				Value: raw(added[0].ID), BaseVersion: pointerVersion,
+				Value: raw(merged[len(existing)].ID), BaseVersion: pointerVersion,
 			})
 		}
 	case api.TaskStatusFailed, api.TaskStatusCanceled:
@@ -181,9 +182,9 @@ func buildWrites(snap api.Snapshot, nodeID, nodeType string, pointerVersion int6
 			msg = status
 		}
 		writes = append(writes,
-			api.FieldWrite{NodeID: nodeID, Path: "status", Op: api.FieldOpSet, Value: raw(status)},
-			api.FieldWrite{NodeID: nodeID, Path: "error", Op: api.FieldOpSet, Value: raw(msg)},
-			api.FieldWrite{NodeID: nodeID, Path: "lastTaskId", Op: api.FieldOpSet, Value: raw(taskID)},
+			api.FieldWrite{NodeID: nodeID, Path: node.KeyStatus, Op: api.FieldOpSet, Value: raw(status)},
+			api.FieldWrite{NodeID: nodeID, Path: node.KeyError, Op: api.FieldOpSet, Value: raw(msg)},
+			api.FieldWrite{NodeID: nodeID, Path: node.KeyLastTaskID, Op: api.FieldOpSet, Value: raw(taskID)},
 		)
 	default:
 		return nil, api.NewError(api.ReasonInvalidCommand, "未知任务终态 %q", result.Status)
