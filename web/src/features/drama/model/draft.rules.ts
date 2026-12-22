@@ -1,4 +1,4 @@
-import { DRAMA_LIMITS as limits } from '@/contracts/drama-limits'
+import { DRAMA_LIMITS as limits } from './limits'
 import type { DramaDraft, DramaQuote } from './types'
 
 /**

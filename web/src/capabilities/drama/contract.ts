@@ -4,7 +4,6 @@ export type DramaStage = 'script' | 'prompt' | 'confirm' | 'video' | 'render' | 
 export type DramaConfirmScope = 'sample' | 'episode'
 export type DramaEpisodeStatus = 'pending' | 'in_progress' | 'waiting_confirm' | 'done' | 'failed'
 
-export { DRAMA_LIMITS } from '@/contracts/drama-limits'
 export interface DramaWorkSettings {
   title: string
   aspect_ratio: string

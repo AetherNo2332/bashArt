@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, BookOpenText, ClipboardPaste, Sparkles } from 'lucide-react'
 import { useState } from 'react'
-import { DRAMA_LIMITS as limits } from '@/contracts/drama-limits'
+import { DRAMA_LIMITS as limits } from '../model/limits'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
