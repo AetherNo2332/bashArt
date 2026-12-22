@@ -1,6 +1,8 @@
 # 支付渠道管理面（老仓 `/admin/payments` 缺口）策划案
 
-> 日期：2026-12-22　状态：**策划定稿，待裁决点见 §9；本文只规划不改业务代码**
+> 日期：2026-12-22　状态：**策划定稿 → 已裁决并进入施工（2026-12-22）；§9 裁决结果见文首「裁决记录」**
+>
+> **裁决记录（2026-12-22）**：Q1 **首批 5 渠道全做**（支付宝 `alipay-page-pay`、微信 `wechat-native`、虎皮椒 `xunhupay-aggregate`、支付FM `zhifufm-pay`、易支付 `epay`）；Q2 **不做真实商户联调**——老仓已上线验证过协议用法，直接照搬协议行为，以进程内 Go 适配器 + 契约测试 fail-closed 落地，不接真实通道。其余按策划建议默认值：Q3 货币/汇率归 `capability/payment` 新 `settings` 子包；Q4 用户侧下单流程不在本轮（另立）；Q5 商品写面与渠道配置同批；Q6 路由 `payments`(订单)/`payment-reconciliations`(对账)/`payment-channels`(渠道)/`payment-products`(商品)/`payment-settings`(设置)。协议字段真源见 `backend/capability/payment/manifests/`（P0 声明层）。
 > 证据口径：三路只读侦察（老仓支付页面 / 新仓后端支付架构 / 新仓前端 admin 体系）+ 设计定稿 `payment-*.md`、`03-plugin-extension-design-draft.md`（E7）、`declaration-ledger.md`。所有结论带 `路径:行` 定位，动工前按当时 HEAD 复核行号。
 > 铁律：老仓 `open-ai-canvas` 只读参考行为，不抄实现、不迁移、不双写、不兼容；new greenfield 无存量，不写 legacy 兼容层。
 
