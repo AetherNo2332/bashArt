@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"bashart/backend/capability/agentgateway/operations/store"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
@@ -112,7 +113,7 @@ func (t *T) Begin(ctx context.Context, intent Intent) (Entry, bool, error) {
 	entry := Entry{}
 	created := false
 	err := t.db.Atomic(ctx, func(txn tx.Tx) error {
-		rows, execErr := txn.Exec(ctx, insertOperationSQL,
+		rows, execErr := txn.Exec(ctx, store.InsertOperationSQL,
 			intent.OwnerUserID, intent.IdemKey, intent.RunID, intent.OperationID,
 			intent.ToolName, intent.ToolVersion, intent.RequestDigest, intent.ScopeJSON,
 			StatusIntent, "", "", timestamp(now), timestamp(now),
@@ -131,7 +132,7 @@ func (t *T) Begin(ctx context.Context, intent Intent) (Entry, bool, error) {
 			}
 			return nil
 		}
-		existing, ok, readErr := getEntry(ctx, txn, selectOperationSQL, intent.OwnerUserID, intent.IdemKey)
+		existing, ok, readErr := getEntry(ctx, txn, store.SelectOperationSQL, intent.OwnerUserID, intent.IdemKey)
 		if readErr != nil {
 			return readErr
 		}
@@ -186,14 +187,14 @@ func (t *T) finish(ctx context.Context, ownerUserID, idemKey, requestDigest, sta
 	now := t.now().UTC()
 	entry := Entry{}
 	err := t.db.Atomic(ctx, func(txn tx.Tx) error {
-		_, execErr := txn.Exec(ctx, updateOperationSQL,
+		_, execErr := txn.Exec(ctx, store.UpdateOperationSQL,
 			status, resultJSON, errorJSON, timestamp(now),
 			ownerUserID, idemKey, requestDigest, StatusIntent,
 		)
 		if execErr != nil {
 			return execErr
 		}
-		existing, ok, readErr := getEntry(ctx, txn, selectOperationSQL, ownerUserID, idemKey)
+		existing, ok, readErr := getEntry(ctx, txn, store.SelectOperationSQL, ownerUserID, idemKey)
 		if readErr != nil {
 			return readErr
 		}
@@ -221,7 +222,7 @@ func (t *T) Get(ctx context.Context, ownerUserID, idemKey string) (Entry, bool, 
 	if strings.TrimSpace(ownerUserID) == "" || strings.TrimSpace(idemKey) == "" {
 		return Entry{}, false, ErrInvalid
 	}
-	return getEntry(ctx, t.db, selectOperationSQL, ownerUserID, idemKey)
+	return getEntry(ctx, t.db, store.SelectOperationSQL, ownerUserID, idemKey)
 }
 
 // querier is the read half shared by tx.DB and tx.Tx.
@@ -283,21 +284,6 @@ func sameIntent(existing Entry, intent Intent) bool {
 		existing.ToolName == intent.ToolName && existing.ToolVersion == intent.ToolVersion &&
 		existing.RequestDigest == intent.RequestDigest && existing.ScopeJSON == intent.ScopeJSON
 }
-
-const (
-	insertOperationSQL = `INSERT INTO agent_platform_operations
-	(owner_user_id, idem_key, run_id, operation_id, tool_name, tool_version, request_digest, scope_json, status, result_json, error_json, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT (owner_user_id, idem_key) DO NOTHING`
-
-	selectOperationSQL = `SELECT owner_user_id, idem_key, run_id, operation_id, tool_name, tool_version, request_digest, scope_json, status, result_json, error_json, created_at, updated_at
-	FROM agent_platform_operations
-	WHERE owner_user_id = ? AND idem_key = ?`
-
-	updateOperationSQL = `UPDATE agent_platform_operations
-	SET status = ?, result_json = ?, error_json = ?, updated_at = ?
-	WHERE owner_user_id = ? AND idem_key = ? AND request_digest = ? AND status = ?`
-)
 
 // timestampLayout is fixed width (always nine fractional digits) so stored
 // text sorts by instant. This on-disk layout is a load-bearing invariant, so

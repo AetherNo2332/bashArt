@@ -58,6 +58,7 @@ func main() {
 		runIdemHashAdvisory(p, *scope)
 		runObjectKeyAdvisory(p, *scope)
 		runPathTraversalAdvisory(p, *scope)
+		runSubpackageObserveAdvisory(p, *scope)
 	}
 
 	if *isolated {

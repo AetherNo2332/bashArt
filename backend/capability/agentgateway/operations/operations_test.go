@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/capability/agentgateway/operations/store"
 	"bashart/backend/foundation/tx"
 )
 
@@ -151,8 +152,8 @@ func TestNew_ValidatesDeps(t *testing.T) {
 	if journal.now == nil {
 		t.Fatal("default Now is nil")
 	}
-	if !strings.Contains(selectOperationSQL, "?") || strings.Contains(selectOperationSQL, "$") {
-		t.Fatalf("select SQL should keep portable '?': %s", selectOperationSQL)
+	if !strings.Contains(store.SelectOperationSQL, "?") || strings.Contains(store.SelectOperationSQL, "$") {
+		t.Fatalf("select SQL should keep portable '?': %s", store.SelectOperationSQL)
 	}
 }
 
