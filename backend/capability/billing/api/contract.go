@@ -840,3 +840,9 @@ func (t Thresholds) Normalized() Thresholds {
 	}
 	return t
 }
+
+// AdminAccountsReader projects balance snapshots for a bounded set of user IDs.
+// It reads only billing-owned account rows and never reads identity's users table.
+type AdminAccountsReader interface {
+	AdminAccounts(ctx context.Context, userIDs []string) (map[string]Account, error)
+}

@@ -8,10 +8,11 @@ import "bashart/backend/capability/billing/api"
 
 // Public aliases only: no logic, no state, no branches (facade.go discipline).
 type (
-	Quoter       = api.Quoter
-	OrderManager = api.OrderManager
-	Wallet       = api.Wallet
-	AdminRead    = api.AdminRead
+	Quoter              = api.Quoter
+	OrderManager        = api.OrderManager
+	Wallet              = api.Wallet
+	AdminRead           = api.AdminRead
+	AdminAccountsReader = api.AdminAccountsReader
 
 	Quote        = api.Quote
 	QuoteLine    = api.QuoteLine

@@ -1135,10 +1135,11 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 	}
 	authorizeAdmin := adminActor(auth)
 	handler, err := billingsurface.New(billingsurface.Deps{
-		Wallet: module,
-		Orders: module,
-		Admin:  module,
-		UserID: sessionUserID(auth),
+		Wallet:        module,
+		Orders:        module,
+		Admin:         module,
+		AdminAccounts: module,
+		UserID:        sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) {
 			return authorizeAdmin(r.Context(), r)
 		},

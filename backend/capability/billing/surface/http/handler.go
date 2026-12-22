@@ -32,6 +32,9 @@ type Deps struct {
 	// Admin is the administrator read contract (cross-user ledger, redeem
 	// batches, single codes). It is required: a nil port fails closed in New.
 	Admin api.AdminRead
+	// AdminAccounts projects billing-owned account snapshots for a bounded
+	// set of user IDs. It is required: a nil port fails closed in New.
+	AdminAccounts api.AdminAccountsReader
 	// UserID resolves the authenticated caller from the request (session
 	// cookie or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -43,11 +46,12 @@ type Deps struct {
 
 // Handler serves the billing routes.
 type Handler struct {
-	wallet     api.Wallet
-	orders     api.OrderManager
-	admin      api.AdminRead
-	userID     func(*http.Request) (string, bool)
-	adminActor func(*http.Request) (string, error)
+	wallet              api.Wallet
+	orders              api.OrderManager
+	admin               api.AdminRead
+	adminAccountsReader api.AdminAccountsReader
+	userID              func(*http.Request) (string, bool)
+	adminActor          func(*http.Request) (string, error)
 }
 
 // New validates the ports.
@@ -58,6 +62,9 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Admin == nil {
 		return nil, errors.New("billing/http: Deps.Admin is required")
 	}
+	if deps.AdminAccounts == nil {
+		return nil, errors.New("billing/http: Deps.AdminAccounts is required")
+	}
 	if deps.UserID == nil {
 		return nil, errors.New("billing/http: Deps.UserID is required")
 	}
@@ -65,11 +72,12 @@ func New(deps Deps) (*Handler, error) {
 		return nil, errors.New("billing/http: Deps.AdminActor is required")
 	}
 	return &Handler{
-		wallet:     deps.Wallet,
-		orders:     deps.Orders,
-		admin:      deps.Admin,
-		userID:     deps.UserID,
-		adminActor: deps.AdminActor,
+		wallet:              deps.Wallet,
+		orders:              deps.Orders,
+		admin:               deps.Admin,
+		adminAccountsReader: deps.AdminAccounts,
+		userID:              deps.UserID,
+		adminActor:          deps.AdminActor,
 	}, nil
 }
 
@@ -88,6 +96,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.adminLedger(w, r)
 	case "/billing/admin/redeem-batches":
 		h.adminRedeemBatches(w, r)
+	case "/billing/admin/accounts":
+		h.adminAccounts(w, r)
 	case "/billing/admin/orders":
 		h.adminOrders(w, r)
 	case "/billing/admin/orders/resolve-batch":
@@ -149,6 +159,43 @@ func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, &result)
+}
+
+// adminAccounts projects balance snapshots for a comma-separated set of user
+// IDs. It is administrator-gated, read-only, and reads only billing-owned
+// account rows through the injected AdminAccountsReader.
+func (h *Handler) adminAccounts(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	parts := strings.Split(r.URL.Query().Get("user_ids"), ",")
+	ids := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if id := strings.TrimSpace(part); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		writeError(w, http.StatusBadRequest, "billing.admin.accounts", "user_ids is required")
+		return
+	}
+	accounts, err := h.adminAccountsReader.AdminAccounts(r.Context(), ids)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	// Encode through pointers so the pointer-receiver big.Int MarshalText
+	// methods are used (a map-held value encodes those fields as {}).
+	projected := make(map[string]*api.Account, len(accounts))
+	for id, account := range accounts {
+		value := account
+		projected[id] = &value
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": projected})
 }
 
 // resolveBatchItem is one wire item of a batch resolve request.
