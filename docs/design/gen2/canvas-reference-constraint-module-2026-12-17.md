@@ -33,7 +33,7 @@
 | 层 | 落点 | 拥有什么 | 不拥有什么 |
 | --- | --- | --- | --- |
 | 规则声明 | `backend/modules/canvas/node`（现有包，不新建） | 字段上的 `Field.Ref *RefSpec`（参考/关联字段约束）；类型级 `offers`（某类型节点作为引用源能提供的槽位 Kind，与现有 `containerTypes` 同形） | 不跨节点求值 |
-| 槽位值模型 | `backend/modules/canvas/slot`（`01-module-map.md` 已规划） | `Slot{Kind,Label,Role,Source}` 四字段、词表、`Parse/Encode`（仅四字段；未知字段、槽位带生成参数 → 拒） | 不做跨节点判定 |
+| 槽位值模型 | `backend/modules/canvas/slot`（`01-module-map.md` 已规划） | `Slot{Kind,Label,Role,Source}` 四字段与 `Parse/Encode`（仅四字段；未知字段、槽位带生成参数 → 拒）；**Kind 取值词表归声明轴 `node`**（`backend/modules/canvas/node/reference.go:31-39` 的 `SlotKind*` 常量、`backend/modules/canvas/node/node.go:55` 的 `IsSlotKind`），本包按符号引用、不另写一份枚举 | 不做跨节点判定 |
 | 求值引擎（本次新增） | `backend/modules/canvas/constraint`（平铺不变量子包） | 纯函数 `Check(Env, []Pending) []Violation`：按声明校验参考/关联字段的写入期不变量；**唯一**内置规则是跨类型一致的图不变量（§4.3） | 不碰 store / IO / 权限 / 模型能力 / 资产归属；不含任何节点类型名或字段名分支 |
 | 写核 | `backend/modules/canvas/write` | 在 `plan` 中收集待判动作、喂引擎、翻译错误、整条拒绝；**删掉**自己的 `checkScope` 规则体（`write.go:366-394`） | 不写规则清单 |
 | 前端 | `web/src/features/canvas/model`（纯 model 层） | 读生成物 v3 的适配器 + 纯预检函数；hook 接线；UI 只展示 | 不复制服务端权限/归属/模型能力/CAS；不手写类型分派 |
@@ -49,7 +49,7 @@
 
 ```text
 node        → api
-slot        → 仅标准库（零依赖；白名单允许 api，当前未 import）
+slot        → 标准库 + 声明轴 node（按符号引用槽位 Kind 词表；同域边 `slot → node` 已登记于 `backend/scripts/arch/dag.txt:63`）
 constraint  → api, node, slot
 write       → api, node, slot, constraint, store
 view/read/refs/submission/edge  → 不 import constraint
@@ -112,7 +112,7 @@ var offers = map[string]string{
 
 - 裁决依据：`image` 不接受 `media.video` / `media.audio`；`audio` 不接受 `media.audio`；`Max` 参考旧项目已上线口径（`open-ai-canvas-pr3/backend/internal/canvas/capability/builtin.go:36-44` 的 `AcceptedInputKinds` / `MaxInputCount`：`image`/`video` 不限、`audio`=1；`connection/policy.go:133-146` 的 mode 规则同向）。
 - **`Sources` 裁决**：本轮只给 `["node","literal"]`；`asset` 源写入本轮 fail-closed 直接拒绝（`invalid_command`），等 `assets` 归属查询端口接入后再把 `asset` 加入 `Sources`（见 §5.5、§10-3、债务 `W-07`）。**`literal` 仅限文本**：literal 源只允许用于 `Kind=text` 槽位，不得承接 `media.*` 媒体槽位（媒体只走 `node`；`asset` 待 W-07 放开后才加入 `Sources`/生效）；`03` §3/§4 已同步。
-- **`scope` 类槽位禁止（2026-12-17 四次裁决，定稿）**：**「把一整个 submap（子画布/子模组）整组作为输入」是禁止实现的功能**。单个 `node` 作为输入才是真的；`frame` 与 `submap` 只用于结构化整理，**禁止做输入输出**。因此：**`scope` 类槽位明确不开放、且禁止实现**（不是"暂不开放"），任何类型 `Accept` 不含 `scope`；`offers` 不列 `submap` / `frame` 为引用源；`03` §4 原"只对 `video` 开放"口径作废，改为禁止/不适用。与 `RefScope`（`scopeId` 归属字段）区分清楚：容器合法性校验**仍只服务 `scopeId` 字段**（`RefScope{ContainerTarget:true}`，判断归属目标是不是 frame/submap），不产生任何输入槽位，也不代表容器可作为引用源。`slot.SlotKind` 词表不含 `scope`（`03` §3 已同步）。
+- **`scope` 类槽位禁止（2026-12-17 四次裁决，定稿）**：**「把一整个 submap（子画布/子模组）整组作为输入」是禁止实现的功能**。单个 `node` 作为输入才是真的；`frame` 与 `submap` 只用于结构化整理，**禁止做输入输出**。因此：**`scope` 类槽位明确不开放、且禁止实现**（不是"暂不开放"），任何类型 `Accept` 不含 `scope`；`offers` 不列 `submap` / `frame` 为引用源；`03` §4 原"只对 `video` 开放"口径作废，改为禁止/不适用。与 `RefScope`（`scopeId` 归属字段）区分清楚：容器合法性校验**仍只服务 `scopeId` 字段**（`RefScope{ContainerTarget:true}`，判断归属目标是不是 frame/submap），不产生任何输入槽位，也不代表容器可作为引用源。声明轴 `node` 的槽位 Kind 词表（`node.SlotKind*`）不含 `scope`（`03` §3 已同步）。
 - **代码已同步（2026-12-17 批次 ③）**：`web/src/features/canvas/model/registry.ts` 的 `acceptsSlotKinds` 已删除，`ui/node-prompt-panel.tsx` 改从 `slotDeclarationFor(type)?.accept?.length` 派生；`02` §4 文字已按本裁决修订。
 
 声明写法沿用现有构造辅助函数风格（`contentField` / `settingField`）；`references` 字段 `Kind=json`、`Control=none`（不由普通设置面板编辑）、`Domain=content`、`Readers/Writers` 按 §5 口径给 `user/program/agent`。**槽位内部字段（Kind/Label/Role/Source）不进字段表**（`03` §3），由 `slot.Parse` + `constraint` 校验；`references` 这个暴露 key 本身进字段表（`02` §3 映射表），所以写入走统一 `FieldWrite`。
@@ -266,7 +266,7 @@ model/field-declarations.ts  →  model/constraint-slots.ts / constraint-fields.
 1. **`references` 的 `Accept` / `Max` 词表（已定稿）**：`image` **不接受** `media.video` / `media.audio`；`audio` **不接受** `media.audio`；`Max` 参考旧项目已上线口径（`image`/`video` 不限 `0`，`audio`=1，`draw`=1，`convert`=1）；`text` 无槽位。词表进 `node` 声明 `Field.Ref`/`offers`（见 §4.2，`02` §4 已同步）。**代码已同步（批次 ③）**：`registry.ts` 的 `acceptsSlotKinds` 已删除，前端接受关系改由生成物 v3 派生。
 2. **槽位通路收敛（已定稿：单一通路且原生强泛用）**：全应用只有 `FieldWrite{Path:"references"}` 一条槽位写通路；`Command.slots[]` / `SlotWrite[]` 脚手架删除（`05` 的 `Command` 定义已同步去掉 `Slots`；前端 `types.ts` / `http-transport.ts` / `commands.ts` 的 `slots` 与 wire 命令 `slots` 已在批次 ③ 删除）。旧项目 slot/inputBindings/referenceBindings 的只读调研结论与泛用性方案见 §11。
 3. **`asset` 源归属写期校验（已裁决：选 A，本轮 fail-closed）**：`asset` 源写入直接拒绝（`invalid_command`）；声明 `Sources` 本轮只给 `["node","literal"]`；等 `assets` 归属查询端口接入后再放开。债务条目已登记 `docs/build/canvas-external-capability-wiring-debt-2026-12-15.md` 的 **W-07**（证据/根因/归属/临时方案/退出条件）。端口合同定型后才在 `api/deps.go` 声明窄端口 + `assembly/` 注入 + `contracttest` fake。
-4. **`@mention` 解析（已裁决：选 A，独立解析器）**：解析器独立（放 `refs` 或专门 `mention` 纯函数/子包）；`write` 在写提示词字段时调用并复用 `invalid_command` + 子码；`constraint` 引擎不感知 `@`、不解析提示词文本。`@` 归一仍只在 `refs`（`07` §9）。
+4. **`@mention` 解析（2026-12-23 裁决：属引用归一轴，不作为独立能力轴）**：@mention 与引用归一是同一条线上的相关功能，**不作为与引用归一并列的独立能力轴**——不得自带自己的规则、失败语义族或声明真源；**允许在引用归一轴内部拆一个很细的子包承载 @mention 相关代码**，该子包必须自述为引用归一轴的子集 / 子不变量。当前实现：@mention 解析全部留在 `refs` 包内（`backend/modules/canvas/refs/refs.go:150` 的 `ParseMentions`、`:207` 的 `ValidateMentions`、`:399` 的 `expandPrompt`），尚未拆细粒度子包。`write` 在写提示词字段时调用并复用 `invalid_command` + 子码（`backend/modules/canvas/api/errors.go:42`）；`constraint` 引擎不感知 `@`、不解析提示词文本。`@` 归一仍只在 `refs`（`07` §9）。
 5. **纯视觉边（已裁决：不存在纯视觉边）**：边只反映 node 间关系、从字段解析而来；前端连线只为人直观，只保留「连线 = 写目标节点 `references` 槽位」一条语义。`visualEdges` / 本地自由视觉边（`localforage` 视觉边存储、`DEBT-C-07`）**删除**；`04-connection-projection.md` 已按此改写。**代码已同步（批次 ③）**：`use-connection-drag.ts`、`model/connections.ts` / `use-canvas-commands.ts` 的 `visualEdges` 写入与本地存储已删除，连线松手通过预检后提交写 `references` 的 `FieldWrite`。
 
 ## 11. 槽位通路调研结论（2026-12-17，旧仓只读）与泛用性裁决

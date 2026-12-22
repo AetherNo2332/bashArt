@@ -4,7 +4,7 @@
 >
 > **标记约定**：`【旧·病灶】` / `【新·目标】` / `【已裁决】` / `【待裁定】`（同 `AGENTS.md §10`「决策台账与时态标记」）。倾向意见不得当裁决引用。
 >
-> **规则清单口径**：本文**不复制任何规则 id 清单**。后端规则注册表是 `backend/scripts/arch/rule.go:59` 的 `rules()`，前端是 `web/scripts/guard.mjs:151` 的 `HARD_RULES` 与 `web/scripts/guard.mjs:191` 的 `ADVISORY_RULES`；两者都是**唯一真源**。本文只按性质描述每条纪律，并在「守卫落点」列给出**注册表行号指针**。
+> **规则清单口径**：本文**不复制任何规则 id 清单**。后端规则注册表是 `backend/scripts/arch/rule.go:59` 的 `rules()`，前端是 `web/scripts/guard.mjs:158` 的 `HARD_RULES` 与 `web/scripts/guard.mjs:199` 的 `ADVISORY_RULES`；两者都是**唯一真源**。本文只按性质描述每条纪律，并在「守卫落点」列给出**注册表行号指针**。
 >
 > **数字口径**：本文出现的所有数字都是**当前命中面的统计**，用于说明迁移规模，**不构成任何判据或阈值**（判据总则见根 `AGENTS.md §2.1`）。
 >
@@ -98,7 +98,7 @@
 | **一文件多能力轴候选**——**词表口径**：一个文件里若只是**同一 union 的并列词项**（`Domain` / `Kind` / `Control` / `OptionsSource` / `RefKind` 这类共享词汇域）**不算多轴混装**；只有当一个文件承载**多于一条互不相同的业务能力轴**（各有独立失败语义 / 独立生命周期 / 独立具名状态字段）才报。**文件内部的引用连通性不是判据**——词表与它描述的记录形状是**两个**词表、不是两个轴 | 域内生产文件（按**角色**分区，见 §3.3.1） | 硬判尚未建立（**已不是「无任何守卫」**） | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:56`（`G5-OBS-MULTI-AXIS`），判定 `g5_observe_advisory.go:199`；判据与模型见 `g5_observe_advisory.go:27-33`（词表口径）与 `:524-547`（值域声明轴 / 记录轴两个词表模型）；**命中面 3 条**（2026-12-22 实跑）：`backend/capability/logicalmodel/api/contract.go`、`backend/modules/canvas/api/contract.go`、`backend/modules/canvas/api/errors.go`——各持有一份词表 + 记录形状 |
 | **域根多余根级文件**——域根只允许 `api/` + `facade.go` + `module.go` | 域根 `*.go` | 命中面（统计）：`backend/capability/agentgateway/` 根级 `approval.go` / `config.go` / `gateway.go` / `ownercheck.go` / `tokens.go`（且该域**无** `api/`、**无** `facade.go`、**无** `module.go`）；`backend/capability/identity/` 根级 `admin.go` / `controlgrant.go`；`backend/capability/policysettings/` 根级 `storageconfig.go`；`backend/modules/drama/` 根级 `cuts.go` / `jobs.go` / `packages.go` | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:57`（`G5-OBS-DOMAIN-FILES`），判定 `g5_observe_advisory.go:234`；**命中面 11 条**（2026-12-22 实跑，与本行登记的文件清单一致） |
 | **一文件多轴（子包根第二门面文件）**——子包根里非 `<sub>.go` 的生产文件**只承载一条轴**；**判据是轴归属，不是「有没有声明」**（子包根有第二个文件本身不违规，多轴才被记为候选） | 不变量子包根生产文件 | 硬判尚未建立；当前 `g5SubFacade`（`backend/scripts/arch/g5_subpackage_discipline.go:205`）只对**非**门面文件拦「导出函数」，且**仅 capability 生效** | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:58`（`G5-OBS-SECOND-FACADE`），判定 `g5_observe_advisory.go:268`；**命中面 0 条——这是「判据窄 + 作用域窄」的正常结果，不是坏掉的规则**：作用域**排除了门面文件**，而当前唯一混两词表的生产文件恰好是门面（该文件改由 `SUB-FACADE` 报） |
-| **同域 DAG 边未登记** | 同域兄弟 import 边 | 登记真源是 `backend/scripts/arch/dag.txt`，当前**只有 2 条边**（`identity scopeauthz principal`、`billing order pricing`）；实测同域兄弟边远多于此：`modules/canvas` 15 条子包↔子包边（另有 8 条域根→子包边），`modules/drama` 7 条、`modules/workbench` 4 条 | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:59`（`G5-OBS-DAG-SOURCE`），判定 `g5_observe_advisory.go:328`（同域边未登记）与 `:374`（第二份邻接表 `observeSecondAdjacencyTables`）；**命中面 17 条**（2026-12-22 实跑）；登记口径见 §6 待裁定 T2 |
+| **同域 DAG 边未登记** | 同域兄弟 import 边 | 登记真源是 `backend/scripts/arch/dag.txt`；**已落地（提交 `538cf6c85`）**——该表现登记 25 条同域边（`identity` 与 `billing` 各 1 条 + `canvas` 23 条），表头作用域已从「`internal/` code」扩到「`internal/` 代码域 + 子包根域」，**子包根→兄弟的边已被硬判**；canvas 域内那份**平行邻接表已整块删除**，域内守卫改读同一份登记表（`backend/modules/canvas/internal/archguard/archguard_test.go:35`），**缺失即 fail-closed 判红、坏行也判红** | **已接入 observe 通道（只报不拦）**：id `g5_observe_advisory.go:59`（`G5-OBS-DAG-SOURCE`），判定 `g5_observe_advisory.go:361`（同域边未登记）与 `:374`（第二份邻接表 `observeSecondAdjacencyTables`）；**命中面 17 条**（2026-12-22 实跑）；登记口径见 §6 T2（**已结项**） |
 
 ### 3.3.1 【已裁决】四条轴规则按「角色」分区：同一文件只由一条轴规则报告
 
@@ -117,7 +117,7 @@
 
 - **SQL 语句字面量**只允许住在 `store/`；不变量层经 `Deps` 收值（`rule.go:77`）。
 - **生成物**必须带生成器标记（`rule.go:78`），且必须有逐字节陈旧检查（见 `docs/design/gen2/declaration-ledger.md` §2 台账）。
-- 【已裁决】**同域邻接表唯一真源是 `backend/scripts/arch/dag.txt`**：包内不得另建一份等价邻接表。命中面（统计）：`backend/modules/canvas/internal/archguard/archguard_test.go:29-58` 另有一份与 `dag.txt` 平行的 `importWhitelist` map。两条边的裁决见 §6 待裁定 T2。
+- 【已裁决·已落地】**同域邻接表唯一真源是 `backend/scripts/arch/dag.txt`**：包内不得另建一份等价邻接表。**已落地（提交 `538cf6c85`）**：canvas 域内那份与 `dag.txt` 平行的 `importWhitelist` map **整块删除**，域内守卫改为读仓库级同一份登记表（`backend/modules/canvas/internal/archguard/archguard_test.go:35`），**缺失即 fail-closed 判红**；真源现登记 25 条同域边，表头作用域已扩到「`internal/` 代码域 + 子包根域」。落地细节见 §6 T2。
 
 ---
 
@@ -125,8 +125,8 @@
 
 ### 4.1 【已裁决】规则注册表是唯一真源 + 元测试纪律
 
-- 前端注册表：`web/scripts/guard.mjs:151` 的 `HARD_RULES`（硬判）与 `web/scripts/guard.mjs:191` 的 `ADVISORY_RULES`（只观测）。**本文不复制其内容**。
-- 【已裁决】规则清单**从注册表派生**：`web/scripts/guard.mjs:203` 的 `--list-rules` 输出 JSON；`web/scripts/guard.test.ts:27-35` 的 `runGuardList()` 读它，`web/scripts/guard.test.ts:1212` 的元测试要求**每条硬判规则都有夹具或用例覆盖**，并反向检查夹具报出的规则 id 必须已登记。
+- 前端注册表：`web/scripts/guard.mjs:158` 的 `HARD_RULES`（硬判）与 `web/scripts/guard.mjs:199` 的 `ADVISORY_RULES`（只观测）。**本文不复制其内容**。
+- 【已裁决】规则清单**从注册表派生**：`web/scripts/guard.mjs:212` 的 `--list-rules` 输出 JSON；`web/scripts/guard.test.ts:27-34` 的 `runGuardList()` 读它，`web/scripts/guard.test.ts:1296` 的元测试要求**每条硬判规则都有夹具或用例覆盖**，并反向检查夹具报出的规则 id 必须已登记。
 - 【已裁决】新增硬判规则若缺夹具 → 元测试红；**规则清单不得在文档或测试里手写第二份**。
 - 当前前端守卫状态（2026-12-22 实跑 `node scripts/guard.mjs`）：通过，退出码 0；跨 feature 深引用与 `shared/` 端口轴两条硬判的当前命中面均为 0；**G8 目录名黑名单的递归扩展新增命中存量目录 0 个**（`web/src/features/**` 下当前不存在 `shared` / `common` / `pkg` / `utils` 目录），G8 命中面仍为 0。
 
@@ -134,15 +134,15 @@
 
 | 判据（性质） | 作用对象 | 守卫落点（注册表指针） | 当前命中面（统计） |
 | --- | --- | --- | --- |
-| **跨 feature 深引用**——跨域依赖只经 `@/features/<x>` 门面出口；一个检测器覆盖三形态：静态别名深路径（由既有深导入检查报告，不重复报）、动态 `import()`、相对路径跨 feature 深路径 | `features/**` 与 `app/**` | `web/scripts/guard.mjs:184`；实现 `guard.mjs:1135` | 0 |
-| **`shared/**` 不得声明端口轴**——端口轴真源在 `foundation/<axis>/ports.ts`；端口形态 = interface 成员全是函数型成员，或全是同文件端口 interface 的引用；React Context 形态排除 | `web/src/shared/**` | `web/scripts/guard.mjs:185`；实现 `guard.mjs:1158`、形态判定 `guard.mjs:587-678` | 0 |
-| **目录名黑名单**——**同一份 8 名声明**（`domain` / `application` / `adapters` / `ports` / `shared` / `common` / `pkg` / `utils`）分两档作用域：`root` 档（技术分层桶）**只判域根 `features/<x>/` 的直接子目录**，`any` 档（共享桶）判域根 + 子包内**任意深度**；判的是**目录名的语义**，不是放置位置 | `features/<x>/` + `capabilities/<x>/` + **显式登记的** `app/auth-scene/`——**锚点 = 真实域根 / 包根**【已裁决·A】；域根集合**声明驱动**（每个一级目录各算一个域根，**不硬编码名字清单**）；架构自身登记的分层位置（`shared/` / `services/` / `lib/` / `foundation/` / `i18n/` / `styles/` / `app/` 含 `app/adapters/` / `capabilities/`）**不按目录名判红**；**新增硬门**：`web/src/` 下一级目录须属于已登记的分层清单，清单外即红，`web/src/contracts/` 须**显式登记为【待裁定】层**（**显式声明，不是 baseline 豁免**）；**零业务代码迁移、零 import 改写**；`features/<x>/model/{ports,adapters}` 属 depth≥2 形态目录缺口，**扩锚点解决不了**，归 D-TIGHT-09 另裁（实现提交 `<待回填：G8 锚点整改提交>`；口径见根 `AGENTS.md §6`「目录黑名单（前端）」行） | 注册表 `web/scripts/guard.mjs:159`；声明 `guard.mjs:1727` 的 `FORBIDDEN_DIRS`、递归 walk `guard.mjs:1742`、扫描根 `guard.mjs:1739`；元测试夹具 `web/scripts/guard.test.ts:957` | 0（递归扩展后新增命中存量目录 0 个） |
+| **跨 feature 深引用**——跨域依赖只经 `@/features/<x>` 门面出口；一个检测器覆盖三形态：静态别名深路径（由既有深导入检查报告，不重复报）、动态 `import()`、相对路径跨 feature 深路径 | `features/**` 与 `app/**` | `web/scripts/guard.mjs:191`；实现 `guard.mjs:1144` | 0 |
+| **`shared/**` 不得声明端口轴**——端口轴真源在 `foundation/<axis>/ports.ts`；端口形态 = interface 成员全是函数型成员，或全是同文件端口 interface 的引用；React Context 形态排除 | `web/src/shared/**` | `web/scripts/guard.mjs:192`；实现 `guard.mjs:1167`、形态判定 `guard.mjs:596-690` | 0 |
+| **目录名黑名单**——**同一份 8 名声明**（`domain` / `application` / `adapters` / `ports` / `shared` / `common` / `pkg` / `utils`）分两档作用域：`root` 档（技术分层桶）**只判域根 `features/<x>/` 的直接子目录**，`any` 档（共享桶）判域根 + 子包内**任意深度**；判的是**目录名的语义**，不是放置位置 | `features/<x>/` + `capabilities/<x>/` + **显式登记的** `app/auth-scene/`——**锚点 = 真实域根 / 包根**【已裁决·A】；域根集合**声明驱动**（每个一级目录各算一个域根，**不硬编码名字清单**）；架构自身登记的分层位置（`shared/` / `services/` / `lib/` / `foundation/` / `i18n/` / `styles/` / `app/` 含 `app/adapters/` / `capabilities/`）**不按目录名判红**；**新增硬门**：`web/src/` 下一级目录须属于已登记的分层清单，清单外即红，`web/src/contracts/` 须**显式登记为【待裁定】层**（**显式声明，不是 baseline 豁免**）；**零业务代码迁移、零 import 改写**；`features/<x>/model/ports` 属 depth≥2 形态目录缺口，**扩锚点解决不了**，归 D-TIGHT-09 另裁（原记的 `model/{ports,adapters}` 一侧中，**`adapters` 一侧已消名**为不变量目录 `model/run-request/`，提交 `3240c816b`，目录已不存在）；**「8 名任意深度全禁」候选口径仍未裁决**（实现提交 `da8a38987`；口径见根 `AGENTS.md §6`「目录黑名单（前端）」行） | 注册表 `web/scripts/guard.mjs:166`；声明 `guard.mjs:1748` 的 `FORBIDDEN_DIRS`、递归 walk `guard.mjs:1848`、扫描根 `guard.mjs:146`、锚点集合派生 `guard.mjs:1827-1843`；元测试夹具 `web/scripts/guard.test.ts:957` | 0（递归扩展与扩锚点后新增命中存量目录 0 个） |
 
 ### 4.3 observe 规则
 
 | 判据（性质） | 作用对象 | 守卫落点 | 当前命中面（统计） |
 | --- | --- | --- | --- |
-| **`shared/` 内疑似端口轴 interface**（形态是端口，但命名未按 `*Port(s)` / `ports.ts` 约定） | `web/src/shared/**` | `web/scripts/guard.mjs:198`（advisory） | 0 |
+| **`shared/` 内疑似端口轴 interface**（形态是端口，但命名未按 `*Port(s)` / `ports.ts` 约定） | `web/src/shared/**` | `web/scripts/guard.mjs:208`（advisory） | 0 |
 | **读方法返回 null 联合**（区分「实体缺失」与「请求失败」的能力缺口） | 各域 `model/ports.ts` | advisory 通道 | 命中面集中在 `web/src/features/admin/model/ports.ts`；`web/src/features/drama/model/ports.ts:57` 亦有命中 |
 | **端口轴混合**——一个端口 interface 同时承载多条能力轴 | 各域 `model/ports.ts` | advisory 通道 | 命中面：`web/src/features/drama/model/ports.ts` 仍混装项目读 / 剧集读 / 设定读 / 收件箱 / 队列 / 模型目录 / 报价 / 写命令 / 页面 DI 集合 |
 
@@ -186,10 +186,9 @@
 ### T2 · `AGENTS.md §4.1` 的 canvas DAG 模板与实际 DAG 对齐
 
 - **【旧·病灶】**：`AGENTS.md §4.1` 的「DAG 白名单模板」与实际不符——模板缺 `write→refs`、缺 `read→view`；且 `writeback` / `subscribe` / `resourceref` / `lifecycle` 四个子包**根本不在模板里**（实测 `modules/canvas` 有 15 条子包↔子包边）。
-- **【旧·病灶】**：`AGENTS.md §4.1` 的模板与 `backend/modules/canvas/internal/archguard/archguard_test.go:29-58` 的 `importWhitelist` **不是同一张表**，后者更全。
-- **【待裁定】**：① 改文档对齐现状（把 `AGENTS.md §4.1` 模板改成实际 DAG 的完整形状，并指明登记真源）；② 改代码对齐模板（删掉模板未含的边与四个子包）。
-- **倾向**：①。理由有二：(a) `backend/scripts/arch/dag.txt` 是**同域邻接表的唯一真源**，`AGENTS.md §4.1` 的模板只是举例形态、措辞也是「模板」；(b) 模板未涵盖 `writeback` / `subscribe` / `resourceref` / `lifecycle` 四个子包，**按模板改代码等于删功能**，代价与风险都不成比例。
-- **附带**：`AGENTS.md §4.1` 的模板需补一句「本模板是形态示例，不是登记真源；登记真源是 `backend/scripts/arch/dag.txt`」。
+- **【旧·病灶】**：`AGENTS.md §4.1` 的模板与 canvas 域内的平行邻接表（Go 侧的 `importWhitelist` map）**不是同一张表**，后者更全（该表已随提交 `538cf6c85` 整块删除）。
+- **【已结项·2026-12-23】**：原两条候选口径采用**① 改文档对齐现状 + 指明登记真源**，并把 canvas 的实际同域边**逐条登记进唯一真源** `backend/scripts/arch/dag.txt`（提交 `538cf6c85`）：表头作用域从「`internal/` code」扩到「`internal/` 代码域 + 子包根域」（`backend/scripts/arch/dag.txt:4-8`），canvas 新增 23 条登记边、连同原有 2 条共 25 条（`backend/scripts/arch/dag.txt:29-62`）；canvas 域内的平行邻接表**整块删除**，域内守卫改为读同一份登记表（`backend/modules/canvas/internal/archguard/archguard_test.go:35`），**缺失即 fail-closed 判红、坏行也判红**。**一个表三个消费者**：仓库级 G5 硬判（`backend/scripts/arch/g5_subpackage_discipline.go:363`）、仓库级 observe 通道（`backend/scripts/arch/g5_observe_advisory.go:361`）、canvas 域内守卫（`backend/modules/canvas/internal/archguard/archguard_test.go:96`）。**语义收紧**：旧白名单预授权但**未被使用**的 `read → node` 不再预授权（`read` 实际只依赖 `api` 与 `view`），未登记的同域 import 依旧判红。**代价（如实登记）**：canvas 域内守卫现在依赖仓库级数据文件 `scripts/arch/dag.txt`，整目录单独外协时须把登记表一并带走，否则守卫 fail-closed 判红——这是「只有一份真源」的必然代价（另一条路就是留两份表＝本轮修掉的违规）。
+- **附带（已落地）**：`AGENTS.md §4.1` 的模板已补「本模板是形态示例，不是登记真源；登记真源是 `backend/scripts/arch/dag.txt`」。
 - **附带（2026-12-22 已补）**：该节另补了两句口径——「模板边与『门面零兄弟 import』不在同一层级」与「『门面零兄弟 import』是 **capability 专属**硬判、`modules/` 放行」，消除该节内部的自相矛盾（见 `AGENTS.md §4.1` 与 `backend/ARCHITECTURE.md` 分层口径段）。
 
 ### T3 · `modules/` 侧 23 个不变量子包补 `internal/` 骨架
@@ -201,18 +200,18 @@
 
 ### T4 · `web/src/app/auth-scene/` 纳入层判定
 
-- **【旧·病灶】**：`web/src/app/auth-scene/` 有 47 个文件、完整的 `ui/` `hooks/` `model/` `api/` `messages/` 五层；但守卫的层归属表 `web/scripts/guard.mjs:372-377` **只登记了 `app/auth-scene/messages/`**（`web/scripts/guard.mjs:376`），因此 §7.10「一层一文件」对它**不生效**；且 `web/src/app/auth-scene/ui/index.ts` 是再导出桶。
+- **【旧·病灶】**：`web/src/app/auth-scene/` 有 47 个文件、完整的 `ui/` `hooks/` `model/` `api/` `messages/` 五层；但守卫的层归属表 `web/scripts/guard.mjs:381-386` **只登记了 `app/auth-scene/messages/`**（`web/scripts/guard.mjs:385`），因此 §7.10「一层一文件」对它**不生效**；且 `web/src/app/auth-scene/ui/index.ts` 是再导出桶。
 - **【待裁定】**：① 把 `app/auth-scene/` 的五个层补进层归属表（与 `features/<x>/` 同口径）；② 认定 `app/` 装配层不受 §7.10 约束（层归属表只覆盖 `features/`），但补一条「`app/` 内也不许出现跨层混装」的专用判据；③ 现状豁免。
 - **倾向**：①。理由：`AGENTS.md §7.12` 已把 `app/auth-scene` 与 13 个域**同等**看待（明写「前端的 13 个域 / `app/auth-scene` 与后端 `modules/*`、`capability/*` 同一纪律」）；层归属表漏登记它，与该条直接矛盾。
 
 ### T5 · 技术形态目录改名 / 改挂
 
-- **【旧·病灶】**：按**形态**而非不变量分组的目录（命中面统计）：`web/src/features/admin/ui/` 下的 `controls`（2 文件）/ `dialogs`（17）/ `panes`（9）/ `promoter`（5）/ `user-detail`（12）；`web/src/features/account/ui/` 下的 `controls`（2）/ `panes`（13）；`web/src/features/agent/model/adapters`（7 文件）。既有守卫只扫 feature **根**一层，`depth≥2` 的这些目录**零覆盖**（**该覆盖状态已被下一条「现状更新」翻转**，此处只作历史记录）。
-- **【现状更新·2026-12-22 已翻转】**：G8 已从「只扫域根一层」改为**递归任意深度**（`web/scripts/guard.mjs:1742` 的 `walkForbiddenDirs`），但**作用域分两档**：`root` 档（`domain` / `application` / `adapters` / `ports`）**仍只判域根直接子目录**，`any` 档（`shared` / `common` / `pkg` / `utils`）域根 + 子包内任意深度都判。因此上一条里各目录的未覆盖面**换了一种性质**：**形态目录名（`controls` / `dialogs` / `panes` / `promoter` / `user-detail`）根本不在黑名单内，任意深度仍零覆盖**（未覆盖面从「深度未扫」变成「名字不在黑名单」）；而 `web/src/features/agent/model/adapters`（`adapters` **在**黑名单内、但属 `root` 档）**当前不被判**——它正好落在「切成 8 名任意深度全禁」才会命中的位置。
-- **【已裁决·A·2026-12-22】G8 锚点 = 真实域根 / 包根**：锚点集合 = `features/<x>/`（13 个业务域）+ `capabilities/<x>/`（能力包层）+ **显式登记的** `app/auth-scene/`（§7.12 把它与 13 个域同等看待）；域根集合**声明驱动**（`features/` 与 `capabilities/` 下每个一级目录各算一个域根），**不得硬编码名字清单**。**架构自身登记的分层位置不按目录名判红**：`web/src/shared/`、`services/`、`lib/`、`foundation/`、`i18n/`、`styles/`、`app/`（整体，含 `app/adapters/`）、`capabilities/`（整体）。**新增硬门**：`web/src/` 下一级目录必须属于已登记的分层清单（`app/` / `capabilities/` / `contracts/`（§7.1 登记的【待裁定】层）/ `features/` / `foundation/` / `i18n/` / `lib/` / `services/` / `shared/` / `styles/`），清单外的目录即红（防止新增顶层目录绕过全部 G8 检查）。`web/src/contracts/` 必须**显式登记为【待裁定】层**（§7.1 已登记 4 条候选口径）——这是**显式声明**，**不是 baseline 豁免**；「**架构登记的合法位置**」与「**对既有违规的豁免**」是两类，措辞不得混。**零业务代码迁移、零 import 改写**（这是改锚点与加顶层清单带来的性质，不是重命名消名）。**本裁决不覆盖 depth≥2 的形态目录缺口**：`web/src/features/<x>/model/{ports,adapters}` 相对域根仍是 depth≥2，**扩锚点解决不了**，仍归 D-TIGHT-09 另裁。实现提交：`<待回填：G8 锚点整改提交>`。
+- **【旧·病灶】**：按**形态**而非不变量分组的目录（命中面统计）：`web/src/features/admin/ui/` 下的 `controls`（2 文件）/ `dialogs`（17）/ `panes`（9）/ `promoter`（5）/ `user-detail`（12）；`web/src/features/account/ui/` 下的 `controls`（2）/ `panes`（13）；`web/src/features/agent/model/run-request`（7 文件；原 `model/adapters` 形态目录已消名，提交 `3240c816b`）。既有守卫只扫 feature **根**一层，`depth≥2` 的这些目录**零覆盖**（**该覆盖状态已被下一条「现状更新」翻转**，此处只作历史记录）。
+- **【现状更新·2026-12-22 已翻转】**：G8 已从「只扫域根一层」改为**递归任意深度**（`web/scripts/guard.mjs:1848` 的 `walkForbiddenDirs`），但**作用域分两档**：`root` 档（`domain` / `application` / `adapters` / `ports`）**仍只判域根直接子目录**，`any` 档（`shared` / `common` / `pkg` / `utils`）域根 + 子包内任意深度都判。因此上一条里各目录的未覆盖面**换了一种性质**：**形态目录名（`controls` / `dialogs` / `panes` / `promoter` / `user-detail`）根本不在黑名单内，任意深度仍零覆盖**（未覆盖面从「深度未扫」变成「名字不在黑名单」）。原记的 `web/src/features/agent/model/adapters`（`adapters` **在**黑名单内、但属 `root` 档）**已消名**为不变量目录 `web/src/features/agent/model/run-request/`（提交 `3240c816b`，目录已不存在）——该侧的「形态目录债务」就此消解，**不再**是「切成 8 名任意深度全禁」会命中的位置。
+- **【已裁决·A·2026-12-22】G8 锚点 = 真实域根 / 包根**：锚点集合 = `features/<x>/`（业务域层）+ `capabilities/<x>/`（能力包层）+ **显式登记的** `app/auth-scene/`（§7.12 把它与业务域同等看待）；域根集合**声明驱动**——标了 `role: 'domain-root-parent'` 的层，其**每个一级子目录**各算一个域根 / 包根（**扫描派生，不得硬编码名字清单**；声明在 `web/scripts/guard.mjs:1773` 的 `SRC_LAYERS`，派生在 `:1827-1843`）。**架构自身登记的分层位置不按目录名判红**：`web/src/shared/`、`services/`、`lib/`、`foundation/`、`i18n/`、`styles/`、`app/`（整体，含 `app/adapters/`）、`capabilities/`（整体）。**新增硬门**：`web/src/` 下一级目录必须属于已登记的分层清单（`app` / `capabilities` / `contracts` / `features` / `foundation` / `i18n` / `lib` / `services` / `shared` / `styles`），清单外的目录即红（防止新增顶层目录绕过全部 G8 检查）；清单**与锚点集合同源**（由同一份 `SRC_LAYERS` 派生，不手抄两份）。`web/src/contracts/` 必须**显式登记为【待裁定】层**（§7.1 已登记 4 条候选口径）——这是**显式声明**，**不是 baseline 豁免**（每轮 observe 一次，`web/scripts/guard.mjs:1815-1825`）；「**架构登记的合法位置**」与「**对既有违规的豁免**」是两类，措辞不得混。**零业务代码迁移、零 import 改写**（这是改锚点与加顶层清单带来的性质，不是重命名消名）；**扩锚点后新增命中存量目录 0 个**。**本裁决不覆盖 depth≥2 的形态目录缺口**：`web/src/features/<x>/model/ports` 相对域根仍是 depth≥2，**扩锚点解决不了**，仍归 D-TIGHT-09 另裁（原记的 `model/{ports,adapters}` 一侧中，**`adapters` 一侧已消名**为不变量目录 `model/run-request/`，提交 `3240c816b`）。实现提交：`da8a38987`。
 - **【待裁定】**：① 改名为不变量名（每个目录回答「它拥有哪条不变量」）；② 保持形态目录但登记为「渲染原语库」并给出准入判据（只许无业务语义的展示原语）；③ 逐域重新分层。
 - **倾向**：② + ① 混合：纯展示原语（如 `controls/`）可保留形态名，但必须逐目录回答「这里有没有业务语义」；带业务语义的（如 `user-detail/`、`panes/`）改为不变量名或迁到域的 `model/` 侧。理由：形态目录本身不是病灶，**形态目录里混业务语义**才是；一刀切改名会引发大面积无意义 diff。
-- **【待裁定·候选口径，本批不做】**：把 G8 的 4 条 `scope: 'root'` 改成 `'any'`（8 个目录名任意深度全禁＝照抄后端口径），切换点是 `web/scripts/guard.mjs:1727` 的 `FORBIDDEN_DIRS` 声明。**切换前必须先裁决两个既有合法/已登记形态**：① `web/src/features/admin/model/ports/`（一轴一文件的端口声明目录形态，有 G21 注释与 G8 元测试夹具背书——`web/scripts/guard.test.ts:1001` 断言该形态不判红）；② `web/src/features/agent/model/adapters`（即本节 D-TIGHT-09 / T5 登记的待裁定债务）。**候选口径只作登记，本批不切换**；是否切换、两个目录各自怎么裁决，由集成者拍板。
+- **【待裁定·候选口径，本批不做】**：把 G8 的 4 条 `scope: 'root'` 改成 `'any'`（8 个目录名任意深度全禁＝照抄后端口径），切换点是 `web/scripts/guard.mjs:1748` 的 `FORBIDDEN_DIRS` 声明。**切换前必须先裁决剩下的既有合法形态**：① `web/src/features/admin/model/ports/`（一轴一文件的端口声明目录形态，有 G21 注释与 G8 元测试夹具背书——`web/scripts/guard.test.ts:1001` 断言该形态不判红）。原并列的第二项 `web/src/features/agent/model/adapters` **已消名**为 `web/src/features/agent/model/run-request/`（提交 `3240c816b`），不再是命中点。**候选口径只作登记，本批不切换**；是否切换、`admin/model/ports/` 怎么裁决，由集成者拍板。
 
 ---
 
@@ -224,11 +223,11 @@
 | D-TIGHT-02 | 门面纯度判定只对域根 `facade.go` 生效，不变量子包 `<sub>.go` 的分支不在守卫视野内 | 不变量子包门面与域根门面同口径判纯度（先 observe 通道量化） | 【已裁决】2026-12-22（**observe 阶段已实现并接入**，落点 `g5_observe_advisory.go:54`，判定 `:125`（命中面 78 条）；**转硬判的时点由命中面清零决定，不设数字阈值**，见 §3.3） |
 | D-TIGHT-03 | 裸 SQL 检查只查 `import "database/sql"`，走 `foundation/sqldb` + `tx.Tx` 的语句字面量可绕过 | SQL **语句字面量**只允许住在 `store/`；不变量层经 `Deps` 收值 | 【已裁决】2026-12-22（`rule.go:77` 已实现） |
 | D-TIGHT-04 | 命名像生成物的文件可以不声明生成器，等于允许「手写的第二份生成真源」 | 生成物必须带 `// Code generated … DO NOT EDIT.` 标记 | 【已裁决】2026-12-22（`rule.go:78` 已实现） |
-| D-TIGHT-05 | 同域邻接表双份：登记真源 `dag.txt` 仅 2 条边，`canvas/internal/archguard/archguard_test.go:29-58` 另有一份平行表 | 同域邻接表唯一真源是 `backend/scripts/arch/dag.txt`；包内不得另建等价邻接表 | 【待裁定】见 §6 T2；**canvas 侧的具体落点与候选口径**（本轮新增生产边 `writeback → write` 无处登记）见 `docs/design/gen2/technical-debt-ledger.md` 的 **DEBT-CANVAS-AX-05**（`:206`）与根 `AGENTS.md §4.1` 的【待裁定·2026-12-22 新登记】条——**同一议题的不同侧面，建议同批拍板** |
+| D-TIGHT-05 | 同域邻接表双份：登记真源 `dag.txt` 仅 2 条边，canvas 域内 `internal/archguard` 另有一份平行表 | 同域邻接表唯一真源是 `backend/scripts/arch/dag.txt`；包内不得另建等价邻接表 | **【已结项】** 2026-12-23（提交 `538cf6c85`）：唯一真源增列 canvas 子包根→兄弟边（表头作用域已从「`internal/` code」扩到「`internal/` 代码域 + 子包根域」，canvas 23 条 + 原有 2 条共 25 条），canvas 域内**平行邻接表整块删除**，域内守卫改读同一份登记表（`backend/modules/canvas/internal/archguard/archguard_test.go:35`），**缺失即 fail-closed 判红、坏行也判红**；**一个表三个消费者**（仓库级 G5 硬判 / 仓库级 observe / canvas 域内守卫）。**语义收紧**：旧白名单预授权但未被使用的 `read → node` 不再预授权。**代价（如实登记）**：域内守卫依赖仓库级数据文件 `scripts/arch/dag.txt`，整目录单独外协时须把登记表一并带走。台账 **DEBT-CANVAS-AX-05** 随之结项 |
 | D-TIGHT-06 | `capability/agentgateway` 不在能力包清单里，且没有 `api/` / `facade.go` / `module.go`，域根直握 `net/http` | 要么补齐为标准能力包形状并登记进清单，要么迁出 `capability/`，要么显式登记为例外 | 【待裁定】见 §6 T1 |
 | D-TIGHT-07 | `modules/` 侧 23 个不变量子包无 `internal/`，门面即实现 | 先补 `internal/` 骨架（纯迁移、行为不变），再让 observe 通道有可观测边界 | 【待裁定】见 §6 T3 |
 | D-TIGHT-08 | `app/auth-scene/` 五层齐全却不在守卫层归属表内，§7.10 对其不生效 | 补进层归属表，与 `features/<x>/` 同口径 | 【待裁定】见 §6 T4 |
-| D-TIGHT-09 | 前端形态目录（`admin/ui/{controls,dialogs,panes,promoter,user-detail}` 等）按形态分组且零覆盖 | 逐目录回答「有无业务语义」：无 → 保留形态名并登记准入判据；有 → 改不变量名或迁 `model/` | 【待裁定】见 §6 T5；**新增前置**：若把 G8 切成「8 名任意深度全禁」，`web/src/features/agent/model/adapters` 会被命中，**必须先裁决该目录**（候选口径与切换点见 §6 T5，`web/scripts/guard.mjs:1727`）；**A 档锚点整改不覆盖本条**——`features/<x>/model/{ports,adapters}` 相对域根仍是 depth≥2，**扩锚点解决不了**，仍归本条另裁 |
+| D-TIGHT-09 | 前端形态目录（`admin/ui/{controls,dialogs,panes,promoter,user-detail}` 等）按形态分组且零覆盖 | 逐目录回答「有无业务语义」：无 → 保留形态名并登记准入判据；有 → 改不变量名或迁 `model/` | 【待裁定】见 §6 T5；**前端侧已消解一项**：`web/src/features/agent/model/adapters` 已消名为不变量目录 `web/src/features/agent/model/run-request/`（提交 `3240c816b`，目录已不存在），原「形态目录」债务就此消解。**剩余前置**：若把 G8 切成「8 名任意深度全禁」，只剩 `web/src/features/admin/model/ports` 一侧会被命中，**必须先裁决该目录**（候选口径与切换点见 §6 T5，`web/scripts/guard.mjs:1748`）；**A 档锚点整改不覆盖本条**——`features/<x>/model/ports` 相对域根仍是 depth≥2，**扩锚点解决不了**，仍归本条另裁 |
 | D-TIGHT-10 | 域内自有枚举标签表住在 `ui/`（tasks / assets），与 drama 的 `model/labels.ts` 形状不一致 | 域内自有枚举表**单一 owner 在该域 `model/labels.ts`**；跨端声明镜像才走生成链 | 【已裁决】2026-12-22（口径见 §4.5 与 `declaration-ledger.md` §2）；**落地已完成**：`b920c73f2` 把 tasks / assets 的标签表迁入各域 `model/labels.ts` |
 | D-TIGHT-11 | `web/size-baseline.json` 无任何脚本消费，文档提到的 `web/scripts/size-baseline.mjs` 不存在 | 体积**数值**只进报告、不作闸门；体积检查由 `web/scripts/bundle-guard.mjs` 承担且它**查结构不查数字** | 【已裁决】2026-12-22（文档修正见 `web/README.md`、`web/DEPENDENCIES.md`） |
 | D-TIGHT-12 | `AGENTS.md §7.1` 规划的 `web/src/stores/` 不存在；`web/src/contracts/` 是规划外的单文件层 | 真源在各域 `model/store*.ts`；`contracts/` 的归属待裁决 | 【待裁定】见 `frontend-greenfield-construction-standard-2026-12-14.md` §6.2 |

@@ -471,10 +471,10 @@ PR12 文档用两套标记维持"旧事实 ≠ 新目标"：**时态分离**（`
 | i18n key | 裸 key / 模块级 `translate()` / 缺 key / 聚合模块生产 import | §6.5 门面守卫 + CI | 零 |
 | 合同冻结 | 跨 feature DTO / 事件未按版本 + Schema | fixture + 守卫，改合同显式双改 | 零 |
 | 体积体检 | **只查结构不查体积数字**：B1 业务模块归属（每个 feature chunk 只含本 feature 内部模块，门面 `index.ts` 除外）、B2 vendor 纯净（`vendor-react` 不得混入 `src/` 业务模块）、B3 入口轻壳（入口 chunk + 静态 imports 递归闭包不得含 feature 实现模块） | `web/scripts/bundle-guard.mjs`（`bun run size`）；**数值只进报告不判红**（脚本自述见 `web/scripts/bundle-guard.mjs:3`、输出口径见 `:120`） | 零豁免（结构判据）；**无体积数字闸门** |
-| 跨 feature 深引用 | 跨域依赖只经 `@/features/<x>` 门面出口；一个检测器覆盖三形态：静态别名深路径（由既有深导入检查报告，不重复报）、动态 `import()`、相对路径跨 feature 深路径 | `web/scripts/guard.mjs`（注册表指针见该文件 `:182`；实现 `:1133`） | 零 |
-| `shared/` 端口轴 | `shared/**` 不得声明端口轴（端口形态 = interface 成员全是函数型成员，或全是同文件端口 interface 的引用；React Context 形态排除）；端口轴真源在 `foundation/<axis>/ports.ts` | `web/scripts/guard.mjs`（注册表指针 `:183`；实现 `:1156`、形态判定 `:585-676`） | 零 |
-| 疑似端口轴（命名未按约定） | `shared/` 内形态是端口、但命名未按 `*Port(s)` / `ports.ts` 约定 | `web/scripts/guard.mjs`（advisory 注册表指针 `:198`） | 提示（不判红） |
-| **规则清单元纪律** | **规则 id 清单不得手写**：守卫自测从守卫自身的注册表派生（`--list-rules` 输出 JSON）；新增硬判规则若缺夹具 → 元测试红；夹具报出的未登记规则 id → 同样红 | `web/scripts/guard.test.ts:27-35`（取注册表）、`:1160`（元测试） | 零 |
+| 跨 feature 深引用 | 跨域依赖只经 `@/features/<x>` 门面出口；一个检测器覆盖三形态：静态别名深路径（由既有深导入检查报告，不重复报）、动态 `import()`、相对路径跨 feature 深路径 | `web/scripts/guard.mjs`（注册表指针见该文件 `:191`；实现 `:1144`） | 零 |
+| `shared/` 端口轴 | `shared/**` 不得声明端口轴（端口形态 = interface 成员全是函数型成员，或全是同文件端口 interface 的引用；React Context 形态排除）；端口轴真源在 `foundation/<axis>/ports.ts` | `web/scripts/guard.mjs`（注册表指针 `:192`；实现 `:1167`、形态判定 `:596-690`） | 零 |
+| 疑似端口轴（命名未按约定） | `shared/` 内形态是端口、但命名未按 `*Port(s)` / `ports.ts` 约定 | `web/scripts/guard.mjs`（advisory 注册表指针 `:208`） | 提示（不判红） |
+| **规则清单元纪律** | **规则 id 清单不得手写**：守卫自测从守卫自身的注册表派生（`--list-rules` 输出 JSON）；新增硬判规则若缺夹具 → 元测试红；夹具报出的未登记规则 id → 同样红 | `web/scripts/guard.test.ts:27-34`（取注册表）、`:1296`（元测试） | 零 |
 | 提示层 | 非阻断的能力门面事项 | report 模式（默认退出 0） | 提示 |
 
 **CI**：新项目从零建同构命令，每批收尾跑类型检查 + 窄测试 + build + 全部守卫 + 体积对比（见 §8）；改 feature 时其余 feature 零命中（`git diff` 前缀映射），例外需显式标"契约变更"。
@@ -663,8 +663,8 @@ PR12 文档用两套标记维持"旧事实 ≠ 新目标"：**时态分离**（`
 
 **规则三：规则清单与规则 id 不许手写第二份**。
 
-- 前端规则注册表是 `web/scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`（**唯一真源**）；守卫自测从守卫自身的 `--list-rules` 输出派生规则清单（`web/scripts/guard.test.ts:27-35`）。
-- **新增硬判规则若缺夹具 → 元测试红**（`web/scripts/guard.test.ts:1160`）；夹具报出的未登记规则 id 同样红。
+- 前端规则注册表是 `web/scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`（**唯一真源**）；守卫自测从守卫自身的 `--list-rules` 输出派生规则清单（`web/scripts/guard.test.ts:27-34`）。
+- **新增硬判规则若缺夹具 → 元测试红**（`web/scripts/guard.test.ts:1296`）；夹具报出的未登记规则 id 同样红。
 
 **本节不引入任何数字阈值**（§6.1 / 根 `AGENTS.md §2.1`）：以上三条全是性质判据。
 
