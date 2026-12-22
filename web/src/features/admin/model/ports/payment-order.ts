@@ -9,7 +9,7 @@
  *
  * 失败语义：读轴抛分类化 PaymentError；导出轴抛 AdminFailure；写轴返回 AdminPaymentOrderResult / AdminPaymentReconcileResult 判别联合。
  *
- * 待协同：列表读轴的真实实现不返回 null（失败即抛分类化错误）；这里保留 | null 是冻结装配层 payment-admin-ports.ts 以该形状声明所迫，收窄需与该文件同批处理。
+ * 列表读轴收窄依据（2026-12-22）：两份实现都不返回 null——真实实现 app/adapters/payment-admin-ports.ts:305/320/336 恒返回 {rows,total,page}（payment 能力包读轴失败原样上抛，无 catch 转 null）；未接通回退 features/admin/api/unavailable-ports.ts:169/173/174 用 emptyPage 返回空页。原 | null 属类型偷懒，已收窄为非 null。
  */
 
 import type {
@@ -24,9 +24,9 @@ import type {
 
 /** 支付订单与对账轴的端口：只含本轴操作，实现由 app 装配层注入。 */
 export interface PaymentOrderPorts {
-  listPayments(query?: AdminPaymentOrderQuery): Promise<AdminListPage<AdminRow> | null>
-  listPaymentReconciliations(query?: AdminPaymentReconciliationQuery): Promise<AdminListPage<AdminRow> | null>
-  listPaymentReconciliationItems(runId: string, query?: AdminPaymentReconciliationItemQuery): Promise<AdminListPage<AdminRow> | null>
+  listPayments(query?: AdminPaymentOrderQuery): Promise<AdminListPage<AdminRow>>
+  listPaymentReconciliations(query?: AdminPaymentReconciliationQuery): Promise<AdminListPage<AdminRow>>
+  listPaymentReconciliationItems(runId: string, query?: AdminPaymentReconciliationItemQuery): Promise<AdminListPage<AdminRow>>
   exportPaymentReconciliationCsv(day: string, signal?: AbortSignal): Promise<Blob>
   exportPaymentOrdersCsv(signal?: AbortSignal): Promise<Blob>
   exportPaymentRunsCsv(signal?: AbortSignal): Promise<Blob>

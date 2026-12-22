@@ -88,26 +88,40 @@ import type {
   AdminReference,
   AdminPorts,
   UserPorts,
+  UserUnavailable,
   UserGroupPorts,
+  UserGroupUnavailable,
   UserInspectionPorts,
+  UserInspectionUnavailable,
   AffiliatePorts,
+  AffiliateUnavailable,
   AuditPorts,
   MailPorts,
+  MailUnavailable,
   ProviderPorts,
+  ProviderUnavailable,
   ProviderProbePorts,
+  ProviderProbeUnavailable,
   ModelCatalogPorts,
+  ModelCatalogUnavailable,
   PaymentOrderPorts,
   PaymentChannelPorts,
   BillingPorts,
   SkillToolPorts,
   EcommercePorts,
   PolicySettingPorts,
+  PolicySettingUnavailable,
   AssetResourcePorts,
+  AssetResourceUnavailable,
   AssetJobPorts,
+  AssetJobUnavailable,
   PlatformStoragePorts,
+  PlatformStorageUnavailable,
   StorageQuotaPorts,
+  StorageQuotaUnavailable,
   AnnouncementPorts,
   AnalyticsPorts,
+  AnalyticsUnavailable,
   AdminPlatformStorageConfig,
   AdminPlatformStorageDraft,
   AdminPlatformStorageProbe,
@@ -1557,7 +1571,7 @@ export function createAdminCapabilityPorts(
   billingRead?: BillingAdminReadPort,
 ): AdminPorts {  // ── UserPorts 轴实现 ───────────────────────────────────────────
   const axisUser: UserPorts = {
-    async listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow> | null> {
+    async listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow>> {
       const page = await identityAdmin.listUsers(query)
       return {
         rows: page.items.map((item) =>
@@ -1579,7 +1593,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async getUserDetail(userId: string): Promise<AdminUserDetailView | null> {
+    async getUserDetail(userId: string): Promise<AdminUserDetailView | UserUnavailable> {
       const wire = await identityAdmin.getUserDetail(userId)
       return detailFromWire(wire)
     },
@@ -1691,7 +1705,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async listUserGroupChannels(groupId: string): Promise<string[] | null> {
+    async listUserGroupChannels(groupId: string): Promise<string[] | UserGroupUnavailable> {
       try {
         return await groups.listGroupChannels(groupId)
       } catch {
@@ -1736,7 +1750,7 @@ export function createAdminCapabilityPorts(
     async getUserLedger(
       userId: string,
       query?: { entryType?: string; page?: number; pageSize?: number },
-    ): Promise<AdminUserLedgerPageView | null> {
+    ): Promise<AdminUserLedgerPageView | UserInspectionUnavailable> {
       if (!billingRead) return null
       try {
         const page = await billingRead.adminLedger({
@@ -1768,7 +1782,7 @@ export function createAdminCapabilityPorts(
     async getUserTasks(
       userId: string,
       query?: { status?: string; page?: number; pageSize?: number },
-    ): Promise<AdminUserTaskPageView | null> {
+    ): Promise<AdminUserTaskPageView | UserInspectionUnavailable> {
       if (!taskAdmin) return null
       try {
         const page = await taskAdmin.adminUserTasks(userId, {
@@ -1801,7 +1815,7 @@ export function createAdminCapabilityPorts(
     async getUserAuditEvents(
       userId: string,
       query?: { page?: number; pageSize?: number },
-    ): Promise<AdminUserAuditPageView | null> {
+    ): Promise<AdminUserAuditPageView | UserInspectionUnavailable> {
       const pageSize = query?.pageSize ?? DEFAULT_PAGE_SIZE
       const page = Math.max(1, query?.page ?? 1)
       try {
@@ -1833,7 +1847,7 @@ export function createAdminCapabilityPorts(
 
   // ── AffiliatePorts 轴实现 ───────────────────────────────────────────
   const axisAffiliate: AffiliatePorts = {
-    async getAdminPromoter(userId: string): Promise<AdminPromoterView | null> {
+    async getAdminPromoter(userId: string): Promise<AdminPromoterView | AffiliateUnavailable> {
       if (!affiliatePromoter) return null
       try {
         const wire = await affiliatePromoter.adminPromoter(userId)
@@ -1852,7 +1866,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async getAffiliateSettings(): Promise<AdminAffiliateSettingsView | null> {
+    async getAffiliateSettings(): Promise<AdminAffiliateSettingsView | AffiliateUnavailable> {
       if (!affiliatePromoter) return null
       try {
         const wire = await affiliatePromoter.settings()
@@ -1917,7 +1931,7 @@ export function createAdminCapabilityPorts(
 
   // ── MailPorts 轴实现 ───────────────────────────────────────────
   const axisMail: MailPorts = {
-    async getEmailConfig(): Promise<AdminRow | null> {
+    async getEmailConfig(): Promise<AdminRow | MailUnavailable> {
       const config = await mail.getConfig()
       if (config === null) return null
       return {
@@ -2084,7 +2098,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async exportChannelsConfig(): Promise<Blob | null> {
+    async exportChannelsConfig(): Promise<Blob | ProviderUnavailable> {
       try {
         // 不传 ids：导出系统全部渠道配置（凭证无关信封）。
         const file: ChannelTransferFileDTO = await channelAdmin.exportChannels()
@@ -2125,7 +2139,7 @@ export function createAdminCapabilityPorts(
 
   // ── ProviderProbePorts 轴实现 ───────────────────────────────────────────
   const axisProviderProbe: ProviderProbePorts = {
-    async listChannelHealth(): Promise<AdminChannelHealth[] | null> {
+    async listChannelHealth(): Promise<AdminChannelHealth[] | ProviderProbeUnavailable> {
       try {
         const items = await channelAdmin.listChannelHealth()
         return items.map(channelHealthFromDto)
@@ -2135,7 +2149,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealth[] | null> {
+    async listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealth[] | ProviderProbeUnavailable> {
       try {
         const items = await channelAdmin.listChannelModelHealth(channelId)
         return items.map(channelModelHealthFromDto)
@@ -2145,7 +2159,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async fetchUpstreamModels(channelId: string): Promise<UpstreamCandidateRow[] | null> {
+    async fetchUpstreamModels(channelId: string): Promise<UpstreamCandidateRow[] | ProviderProbeUnavailable> {
       try {
         const items = await channelAdmin.fetchUpstreamModels(channelId)
         return items.map(candidateToRow)
@@ -2154,7 +2168,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async probeChannelModel(id: string): Promise<ProbeRow | null> {
+    async probeChannelModel(id: string): Promise<ProbeRow | ProviderProbeUnavailable> {
       try {
         const result = await channelAdmin.probeChannelModel(id)
         return { ok: result.ok, detail: result.detail }
@@ -2188,7 +2202,7 @@ export function createAdminCapabilityPorts(
       return protocol.listProtocols(query)
     },
 
-    async listLogicalModels(): Promise<AdminListPage<AdminRow> | null> {
+    async listLogicalModels(): Promise<AdminListPage<AdminRow> | ModelCatalogUnavailable> {
       const items = await groups.listModels()
       // 能力事实归渠道：逻辑模型投影只带 source_channel_model_id，协议 id 由渠道模型目录按 id 查得。
       // 渠道目录读取失败时不伪造协议来源，发布弹窗据缺省的 protocolId 降级为 Textarea。
@@ -2262,7 +2276,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async getLogicalModelDetail(id: string): Promise<LogicalModelDetailView | null> {
+    async getLogicalModelDetail(id: string): Promise<LogicalModelDetailView | ModelCatalogUnavailable> {
       // 读轴失败原样抛出，由取数 hook 落 unavailable，不伪造空详情。
       const dto = await groups.getAdminModelDetail(id)
       return logicalDetailFromDto(dto)
@@ -2380,7 +2394,7 @@ export function createAdminCapabilityPorts(
 
   // ── PolicySettingPorts 轴实现 ───────────────────────────────────────────
   const axisPolicySetting: PolicySettingPorts = {
-    async getPolicySetting(scope: string): Promise<AdminRow | null> {
+    async getPolicySetting(scope: string): Promise<AdminRow | PolicySettingUnavailable> {
       if (scope === 'access') return readAccess(policySettings)
       if (scope === REFERRAL_SETTINGS_SCOPE) return readReferralSettings(policySettings)
       const setting = await policySettings.get(scope)
@@ -2441,7 +2455,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async readStorageResourceFile(id: string): Promise<Blob | null> {
+    async readStorageResourceFile(id: string): Promise<Blob | AssetResourceUnavailable> {
       try {
         return await assetsAdmin.readResourceFile(id)
       } catch {
@@ -2453,7 +2467,7 @@ export function createAdminCapabilityPorts(
 
   // ── AssetJobPorts 轴实现 ───────────────────────────────────────────
   const axisAssetJob: AssetJobPorts = {
-    async listOffloadJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
+    async listOffloadJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | AssetJobUnavailable> {
       try {
         const page = await assetsAdmin.listOffloadJobs({
           status: query?.status,
@@ -2466,7 +2480,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async listDeletionJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
+    async listDeletionJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | AssetJobUnavailable> {
       try {
         const page = await assetsAdmin.listDeletionJobs({
           status: query?.status,
@@ -2483,7 +2497,7 @@ export function createAdminCapabilityPorts(
 
   // ── PlatformStoragePorts 轴实现 ───────────────────────────────────────────
   const axisPlatformStorage: PlatformStoragePorts = {
-    async getPlatformStorageConfig(): Promise<AdminPlatformStorageConfig | null> {
+    async getPlatformStorageConfig(): Promise<AdminPlatformStorageConfig | PlatformStorageUnavailable> {
       if (!policySettings.getConfig) return null
       try {
         const config = await policySettings.getConfig()
@@ -2513,7 +2527,7 @@ export function createAdminCapabilityPorts(
 
     async testPlatformStorageConfig(
       draft: AdminPlatformStorageDraft,
-    ): Promise<AdminPlatformStorageProbe | null> {
+    ): Promise<AdminPlatformStorageProbe | PlatformStorageUnavailable> {
       if (!policySettings.testConfig) return null
       try {
         const verdict = await policySettings.testConfig(platformDraftToInput(draft))
@@ -2523,7 +2537,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async testStorageConnection(): Promise<AdminProbeSummary | null> {
+    async testStorageConnection(): Promise<AdminProbeSummary | PlatformStorageUnavailable> {
       try {
         const probe = await assetsAdmin.testPlatformStorage()
         return probeToSummary(probe)
@@ -2532,7 +2546,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async storageStats(): Promise<AdminStorageResourceStats | null> {
+    async storageStats(): Promise<AdminStorageResourceStats | PlatformStorageUnavailable> {
       try {
         return statsToSummary(await assetsAdmin.storageStats())
       } catch {
@@ -2544,7 +2558,7 @@ export function createAdminCapabilityPorts(
 
   // ── StorageQuotaPorts 轴实现 ───────────────────────────────────────────
   const axisStorageQuota: StorageQuotaPorts = {
-    async getUserStorageOverview(userId: string): Promise<AdminStorageOverviewView | null> {
+    async getUserStorageOverview(userId: string): Promise<AdminStorageOverviewView | StorageQuotaUnavailable> {
       if (storageQuota === undefined) return fallback.getUserStorageOverview(userId)
       try {
         const overview = await storageQuota.overview(userId)
@@ -2676,7 +2690,7 @@ export function createAdminCapabilityPorts(
 
   // ── AnalyticsPorts 轴实现 ───────────────────────────────────────────
   const axisAnalytics: AnalyticsPorts = {
-    async getAnalyticsOverview(): Promise<AnalyticsOverview | null> {
+    async getAnalyticsOverview(): Promise<AnalyticsOverview | AnalyticsUnavailable> {
       try {
         // 分析聚合缺省最近 30 天：不带筛选键，由后端取默认区间。
         const overview = await channelAdmin.logAnalytics()
@@ -2692,12 +2706,12 @@ export function createAdminCapabilityPorts(
       return { rows: page.items.map(callLogToRow), total: page.total, page: page.page }
     },
 
-    async getCallLogDetail(id: string): Promise<AdminRow | null> {
+    async getCallLogDetail(id: string): Promise<AdminRow | AnalyticsUnavailable> {
       const record = await channelAdmin.logDetail(id)
       return callLogToRow(record)
     },
 
-    async getCallLogStats(query: AnalyticsLogQuery): Promise<AnalyticsLogStats | null> {
+    async getCallLogStats(query: AnalyticsLogQuery): Promise<AnalyticsLogStats | AnalyticsUnavailable> {
       const stats = await channelAdmin.logStats(toCallLogQuery(query))
       return {
         total: stats.total,
@@ -2707,7 +2721,7 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async readCallLogMedia(id: string): Promise<Blob | null> {
+    async readCallLogMedia(id: string): Promise<Blob | AnalyticsUnavailable> {
       try {
         return await channelAdmin.logMedia(id)
       } catch {
@@ -2715,7 +2729,7 @@ export function createAdminCapabilityPorts(
         return null
       }
     },
-    async exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | null> {
+    async exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | AnalyticsUnavailable> {
       try {
         // 导出按当前筛选导出全部命中行（后端上限 200 行 / 次），不把当前页当作筛选条件。
         return await channelAdmin.exportLogsCsv(

@@ -405,7 +405,7 @@ describe('StorageResourcesPanel 筛选完整化', () => {
     }
   })
 
-  test('端口抛错或返回 null 时提示读取失败，不渲染假空态', async () => {
+  test('端口抛错时提示读取失败，不渲染假空态', async () => {
     const zh = await loadMessages()
     const failed = await mount({
       listStorageResources: async () => {
@@ -418,13 +418,20 @@ describe('StorageResourcesPanel 筛选完整化', () => {
     } finally {
       await failed.cleanup()
     }
+  })
 
-    const unavailable = await mount({ listStorageResources: async () => null })
+  // 列表读轴收窄后不再返回 null：真实实现失败即抛错，未接通回退给空页。
+  // 「未接通」的真实语义是空页（不是读取失败），面板应显示空态而非失败提示。
+  test('未接通回退给空页时显示空态，不提示读取失败', async () => {
+    const zh = await loadMessages()
+    const notConnected = await mount({
+      listStorageResources: async () => ({ rows: [], total: 0, page: 1 }),
+    })
     try {
-      expect(win.document.body.textContent).toContain(zh['admin.resources.loadFailed'])
-      expect(win.document.body.textContent).not.toContain(zh['admin.common.emptyTitle'])
+      expect(win.document.body.textContent).not.toContain(zh['admin.resources.loadFailed'])
+      expect(win.document.body.textContent).toContain(zh['admin.common.emptyTitle'])
     } finally {
-      await unavailable.cleanup()
+      await notConnected.cleanup()
     }
   })
 })

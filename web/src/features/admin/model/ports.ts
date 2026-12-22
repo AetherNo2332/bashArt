@@ -7,9 +7,14 @@
  * payment-channel / billing / skill-tool / ecommerce / policy-setting / asset-resource /
  * asset-job / platform-storage / storage-quota / announcement / analytics。
  *
- * 后端合同未对齐的能力，端口按各轴自己的形状表达「未接通」（读轴 null / 抛错，
- * 写轴分类化回执 kind='unavailable'），页面据此渲染外壳、表单骨架与空态，
- * 不造本地假成功提交链路。真实 wire 适配由 app 装配层注入各轴窄接口的实现。
+ * 后端合同未对齐的能力，端口按各轴自己的形状表达「未接通」（读轴用本轴具名的
+ * XxxUnavailable 别名表达 / 抛错，写轴分类化回执 kind='unavailable'），页面据此
+ * 渲染外壳、表单骨架与空态，不造本地假成功提交链路。真实 wire 适配由 app 装配层
+ * 注入各轴窄接口的实现。
+ *
+ * 读轴的 null 一律具名化：裸 `| null` 不再出现在端口声明里——「该轴未接通 / 读取失败」
+ * 是轴级事实，由各轴文件自己声明的 XxxUnavailable 承载；轴内列表读轴若两份实现都不
+ * 返回 null，则收窄为非 null（失败即抛错），不靠 | null 兜底。
  *
  * `AdminPorts` 是各轴窄接口的聚合体，只为既有消费方（注册表动态取数、装配层
  * 派生类型）保留一个入口；它不新增能力，也不持有整域 available 标志——

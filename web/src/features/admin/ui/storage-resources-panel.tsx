@@ -160,15 +160,10 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
           pageSize,
         }),
       )
-      if (pageResult === null) {
-        // 端口未接通 / 不可用：如实提示读取失败，不显示假空列表。
-        setRows([])
-        setTotal(0)
-        setLoadFailed(true)
-      } else {
-        setRows(pageResult.rows)
-        setTotal(pageResult.total)
-      }
+      // 列表读轴恒返回分页（真实实现失败即抛错，未接通回退给空页），不返回 null；
+      // 读取失败统一由下方 catch 落失败态，不显示假空列表。
+      setRows(pageResult.rows)
+      setTotal(pageResult.total)
     } catch {
       // 后端拒绝非法筛选组合（400）或网络失败：保留失败提示与空表，不伪造数据。
       setRows([])

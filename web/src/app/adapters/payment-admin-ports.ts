@@ -33,6 +33,7 @@ import type {
   AdminPorts,
   AdminRow,
   AdminWriteResult,
+  PaymentChannelUnavailable,
 } from '@/features/admin'
 // 域 DTO 由 AdminPorts 方法签名反推，避免跨门面深层 import（G1）；
 // 真源仍是 `features/admin/model/types.ts`，由 `model/ports.ts` 引用并经门面导出。
@@ -304,7 +305,7 @@ export function createPaymentAdminPorts(
 
     async listPayments(
       query?: AdminPaymentOrderQuery,
-    ): Promise<AdminListPage<AdminRow> | null> {
+    ): Promise<AdminListPage<AdminRow>> {
       const page = await payment.listOrders(toOrderQuery(query))
       const orders = page.Orders ?? []
       const rows: AdminRow[] = orders.map((order) => ({
@@ -319,7 +320,7 @@ export function createPaymentAdminPorts(
 
     async listPaymentReconciliations(
       query?: AdminPaymentReconciliationQuery,
-    ): Promise<AdminListPage<AdminRow> | null> {
+    ): Promise<AdminListPage<AdminRow>> {
       const page = await payment.listReconciliations(toReconciliationQuery(query))
       const runs = page.Runs ?? []
       const rows: AdminRow[] = runs.map((run) => ({
@@ -336,7 +337,7 @@ export function createPaymentAdminPorts(
     async listPaymentReconciliationItems(
       runId: string,
       query?: AdminPaymentReconciliationItemQuery,
-    ): Promise<AdminListPage<AdminRow> | null> {
+    ): Promise<AdminListPage<AdminRow>> {
       const page = await payment.listReconciliationItems(runId, toItemQuery(query))
       const items = page.Items ?? []
       const rows: AdminRow[] = items.map((item) => ({
@@ -404,19 +405,19 @@ export function createPaymentAdminPorts(
 
     // ── 管理面四轴：读轴分类化错误原样上抛；写轴归一为 AdminWriteResult ────────
 
-    async listPaymentChannelCatalog(): Promise<AdminPaymentChannelCatalog[] | null> {
+    async listPaymentChannelCatalog(): Promise<AdminPaymentChannelCatalog[] | PaymentChannelUnavailable> {
       if (payment.listChannelCatalog === undefined) return null
       const entries = await payment.listChannelCatalog()
       return entries.map(catalogToView)
     },
 
-    async listPaymentChannelConfigs(): Promise<AdminPaymentChannelConfig[] | null> {
+    async listPaymentChannelConfigs(): Promise<AdminPaymentChannelConfig[] | PaymentChannelUnavailable> {
       if (payment.listChannelConfigs === undefined) return null
       const configs = await payment.listChannelConfigs()
       return configs.map(configToView)
     },
 
-    async getPaymentChannelConfig(channelId: string): Promise<AdminPaymentChannelConfig | null> {
+    async getPaymentChannelConfig(channelId: string): Promise<AdminPaymentChannelConfig | PaymentChannelUnavailable> {
       if (payment.getChannelConfig === undefined) return null
       return configToView(await payment.getChannelConfig(channelId))
     },
@@ -449,7 +450,7 @@ export function createPaymentAdminPorts(
       }
     },
 
-    async probePaymentChannel(channelId: string): Promise<AdminPaymentProbeResult | null> {
+    async probePaymentChannel(channelId: string): Promise<AdminPaymentProbeResult | PaymentChannelUnavailable> {
       if (payment.probeChannel === undefined) return null
       try {
         const result = await payment.probeChannel(channelId)
@@ -460,7 +461,7 @@ export function createPaymentAdminPorts(
       }
     },
 
-    async getPaymentSettings(): Promise<AdminPaymentSettings | null> {
+    async getPaymentSettings(): Promise<AdminPaymentSettings | PaymentChannelUnavailable> {
       if (payment.getSettings === undefined) return null
       return settingsToView(await payment.getSettings())
     },
@@ -476,7 +477,7 @@ export function createPaymentAdminPorts(
     },
 
     // 后端无 GET /payment/admin/products，列表读轴恒定返回 null（诚实缺口，不造假数据）。
-    async listPaymentProducts(): Promise<AdminListPage<AdminRow> | null> {
+    async listPaymentProducts(): Promise<AdminListPage<AdminRow> | PaymentChannelUnavailable> {
       return null
     },
 

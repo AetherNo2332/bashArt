@@ -99,8 +99,8 @@ export function UsersPane(props: {
       })
       .then((result) => {
         if (cancelled) return
-        const nextRows = result?.rows ?? []
-        const nextTotal = result?.total ?? 0
+        const nextRows = result.rows
+        const nextTotal = result.total
         setRows(nextRows)
         setTotal(nextTotal)
         setLoading(false)

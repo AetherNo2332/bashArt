@@ -73,7 +73,9 @@ function GroupDialogBody(props: {
     void Promise.all([props.ports.listChannels(), props.ports.listUserGroupChannels(groupId)])
       .then(([channelPage, grants]) => {
         if (cancelled) return
-        if (channelPage === null || grants === null) {
+        // 渠道目录读轴恒返回分页（真实实现失败即抛错，未接通回退给空页），不返回 null；
+        // 只有授权读轴 listUserGroupChannels 可能不可用（读取失败 ≠ 没有授权）。
+        if (grants === null) {
           setGrantState('failed')
           return
         }

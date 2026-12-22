@@ -5,12 +5,11 @@
  *
  * 归属判定：资源目录、批量删除仲裁与原始字节读取同属 assets 的一份资源事实；作业队列与容量账本各有所有者，另立两轴。
  *
- * 可用性表达：原始字节读轴未接通返回 AssetResourceUnavailable（null），不造假文件；资源列表读轴失败抛错。
+ * 可用性表达：原始字节读轴未接通返回 AssetResourceUnavailable（null），不造假文件；资源列表读轴失败抛错，不返回 null。
  *
  * 失败语义：删除轴返回仲裁摘要 AdminDeleteSummary（成功 / 失败 / 被引用分类）。
  *
- * 待协同：资源列表读轴的真实实现不返回 null（失败即抛错）；这里保留 | null 是冻结消费方
- * ui/storage-resources-panel.tsx 对该结果做 `=== null` 判定所迫，收窄需与该文件同批处理。
+ * 列表读轴收窄依据（2026-12-22）：两份实现都不返回 null——真实实现 app/adapters/admin-capability-ports.ts:2423 恒返回 {rows,total,page}（assetsAdmin.listResources 失败即抛错，无 catch 转 null）；未接通回退 features/admin/api/unavailable-ports.ts:226 用 emptyPage 返回空页。消费方 ui/storage-resources-panel.tsx 的 `=== null` 分支与两份实现均矛盾，已按不可达删除，失败路径统一走 catch。
  */
 
 import type {
@@ -65,7 +64,7 @@ export type AssetResourceUnavailable = null
 
 /** 存储资源目录轴的端口：只含本轴操作，实现由 app 装配层注入。 */
 export interface AssetResourcePorts {
-  listStorageResources(query?: AdminStorageResourceQuery): Promise<AdminListPage<AdminRow> | null>
+  listStorageResources(query?: AdminStorageResourceQuery): Promise<AdminListPage<AdminRow>>
   deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary>
   readStorageResourceFile(id: string): Promise<Blob | AssetResourceUnavailable>
 }

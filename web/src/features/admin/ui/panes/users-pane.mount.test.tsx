@@ -120,7 +120,7 @@ function userRow(index: number, overrides: Partial<AdminRow> = {}): AdminRow {
 }
 
 async function mount(options: {
-  listUsers?: (query?: AdminUserQuery) => Promise<{ rows: AdminRow[]; total: number; page: number } | null>
+  listUsers?: (query?: AdminUserQuery) => Promise<{ rows: AdminRow[]; total: number; page: number }>
   updateUser?: AdminPorts['updateUser']
   bulkDisableUsers?: AdminPorts['bulkDisableUsers']
   getUserDetail?: AdminPorts['getUserDetail']
