@@ -60,3 +60,4 @@ canvas . submission
 canvas . subscribe
 canvas . write
 canvas . writeback
+canvas slot node
