@@ -8,7 +8,7 @@
 
 > **文档关系**：① 旧实现的现状与包角色以 `docs/design/architecture-current-state-2026-12-11.md` 为准；② canvas 的目标设计以 `canvas2/` 为准；③ 本文件是**跨域包与包内子包的两级纪律 + 边界判定台账**，只读引用上述两者，不覆盖它们的结论。
 >
-> **导出预算口径（2026-12-16 统一，与根 `AGENTS.md §2.1`、`backend/ARCHITECTURE.md` 一致）**：导出面的**种类白名单（接口/DTO/常量/错误分类、ORM 不外泄、禁导出函数、门面零兄弟 import、一条能力轴一个 New）是硬判据，对所有域一致生效**；`40/12/10/3/1` 这类**数量只是观测阈值（advisory / 评审触发线），超线只 `arch: observe`、评审需解释"几条不变量/几条能力轴"，不再是能力包的准入硬门、不判红**（§3 R1、§4A.12、§10 的"符号表只作报告"均按此口径）。"第二个导出 interface 通常意味着它既当需求方又当提供方"是 §2.1 的显式举例（性质解释 + "通常意味着"），不是 `≤1 interface` 硬门。
+> **导出预算口径（2026-12-16 统一；2026-12-22 按实现口径拆分，与根 `AGENTS.md §2.1`、`backend/ARCHITECTURE.md` 一致）**：导出面的**种类白名单分两张清单**——**对所有域一致生效**：`api/` 只导出接口/DTO/常量/错误分类（ORM 不外泄）、不变量子包必须存在唯一门面文件、域根 `facade.go` 零分支零状态、目录黑名单、声明单一真源、禁 init/后置注入；**capability 专属（`modules/` 放行）**：`api/` 禁导出函数、门面外禁导出、一条能力轴一个 New / 恰好一个 `New(deps)`、门面零兄弟 import、`api/deps.go` 端口仅组合根引用（放行证据 `backend/scripts/arch/g1_export_surface.go:89` / `:127` / `:145`、`g4_no_global_state.go:50`、`g3_deps_refs.go:53`、`g5_subpackage_discipline.go:214`）；`40/12/10/3/1` 这类**数量只是观测阈值（advisory / 评审触发线），超线只 `arch: observe`、评审需解释"几条不变量/几条能力轴"，不再是能力包的准入硬门、不判红**（§3 R1、§4A.12、§10 的"符号表只作报告"均按此口径）。"第二个导出 interface 通常意味着它既当需求方又当提供方"是 §2.1 的显式举例（性质解释 + "通常意味着"），不是 `≤1 interface` 硬门。
 
 > **路径口径**：本文所有路径均相对 `backend/` 目录，且**一律不写 `internal/` 前缀**。**目标骨架**（重写后）只有五类顶层：`cmd/`、`assembly/`、`modules/`（域包）、`capability/`（能力包）、`foundation/`（纯类型/协议），外加 `migrations/`；**旧实现证据**按包相对路径书写（如 `task/controlplane.go:113`、`handler/routes.go:44`、`cmd/server/bootstrap/host_0.go:234`），仅用于定位旧代码。
 
@@ -322,8 +322,8 @@ modules/<域>/
 - **规则**：一个子包一个门面文件 `<sub>.go`。门面导出白名单只有四类：**唯一构造函数（`New`）**、**本不变量的操作集**、**必要的导出值类型**（入参/出参）、**本子包作为提供方的那一个 interface**。其余一律进 `internal/`。判据是能力轴：门面只守一条不变量、一种失败语义；需要别人提供的东西一律走 `Deps`，不在门面里再声明一份"我要什么"的接口。
 - **为什么**：门面窄的物理含义是"它只能承接一条不变量"——轴一混，方法就变成能力并集入口，`canvas.Host` 就是这么长到 12 个方法的。导出 interface 若同时是"我提供"和"我需要"，双向依赖立刻成环。方法个数只是轴是否混了的表象，不是判据本身。
 - **检查**：AST 查四件事：① 是否出现第二个构造函数；② 导出方法与 interface 是否同轴（跨轴签名、跨域具名类型、单一消费者私有语义即跨轴）；③ 导出 interface 是否与本包 `T` 双向并存；④ 门面内是否出现分支、可变状态或业务规则。导出符号数只输出报告，不作失败条件。
-- **门面纯度的判定面（2026-12-22 收紧）**：第 ④ 项的纯度判定必须**同时**覆盖两类门面——域根 `facade.go` 与不变量子包的 `<sub>.go`。**现状缺口**：当前守卫的纯度判定只对 `facade.go` 生效（`backend/scripts/arch/g5_subpackage_discipline.go:63` 的条件是 `sf.Name == "facade.go"`），101 个不变量子包的 `<sub>.go` 里的分支**不在守卫视野内**；`<sub>.go` 目前只被检查「零兄弟 import」与「门面外禁导出函数」。**裁决**：该缺口按 observe 通道先量化命中面，清零后转硬判（迁移批次见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §3.3）。
-- **「未导出」不等于「无职责」（2026-12-22 收紧）**：一个子包只允许**一个**门面文件；**第二个根级 `.go` 文件即使全部声明未导出，也仍然承担了职责**，仍应被记入该子包（判据是职责归属，不是导出与否）。现状缺口：当前守卫对非门面文件只拦「导出函数」（`backend/scripts/arch/g5_subpackage_discipline.go:229-236`），未导出声明不受检；同口径补齐前先走 observe 通道。
+- **门面纯度的判定面（2026-12-22 收紧）**：第 ④ 项的纯度判定必须**同时**覆盖两类门面——域根 `facade.go` 与不变量子包的 `<sub>.go`。**现状缺口**：当前守卫的纯度判定只对 `facade.go` 生效（`backend/scripts/arch/g5_subpackage_discipline.go:63` 的条件是 `sf.Name == "facade.go"`），101 个不变量子包的 `<sub>.go` 里的分支**不在守卫视野内**；`<sub>.go` 目前只被检查「零兄弟 import」与「门面外禁导出函数」。**裁决**：该缺口按 observe 通道先量化命中面，清零后转硬判（迁移批次见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §3.3）。**2026-12-22 落实**：observe 通道已实现并接入（id `backend/scripts/arch/g5_observe_advisory.go:36`，判定 `:107`），**判据统一为「轴归属」**（不看分支、不看文件数、不看放置位置）；转硬判的时点由命中面清零决定。
+- **「未导出」不等于「无职责」（2026-12-22 收紧）**：一个子包只允许**一个**门面文件；**第二个根级 `.go` 文件即使全部声明未导出，也仍然承担了职责**，仍应被记入该子包（判据是职责归属，不是导出与否）。现状缺口：当前守卫对非门面文件只拦「导出函数」（`backend/scripts/arch/g5_subpackage_discipline.go:229-236`，且**仅 capability 生效**），未导出声明不受检；同口径补齐前先走 observe 通道。**2026-12-22 落实**：observe 通道已实现并接入（id `backend/scripts/arch/g5_observe_advisory.go:40`，判定 `:248`），但**判据是「轴归属」而非「有没有声明」**——子包根有第二个文件本身不违规，多轴才被记为候选。
 - **正例**
   ```go
   // modules/canvas/node/node.go
@@ -348,7 +348,7 @@ modules/<域>/
 
 #### 4A.2 构造函数纪律
 
-- **规则**：`New(deps Deps) (*T, error)` 是**唯一**构造入口。`Deps` 必须是**该子包自己声明**的一组窄接口（每个 interface 只含一条外部能力轴）或函数值，字段数与"它真正需要的外部能力条数"相等。禁止依赖袋、禁止变参依赖、禁止可选依赖。
+- **规则**：`New(deps Deps) (*T, error)` 是**唯一**构造入口。`Deps` 必须是**该子包自己声明**的一组窄接口（每个 interface 只含一条外部能力轴）或函数值，字段数与"它真正需要的外部能力条数"相等。禁止依赖袋、禁止变参依赖、禁止可选依赖。（**守卫侧口径**：`New` 签名与变参检查是 **capability 专属硬判**〔`backend/scripts/arch/g4_no_global_state.go:50` 的 `strict` 闸门〕；**func 字段依赖袋只作 observe、不判红**〔`backend/scripts/arch/g4_no_global_state.go:109`〕——本条是**设计纪律**，不是机器闸门。）
 - **为什么**：`Deps` 是“需求清单”，一旦允许变参/可选，依赖就重新变成一个可无限扩容的袋子——旧实现的 `New(repo, admin, access, features)` 就是这么长出来的。判据是"这个字段对应哪一条外部能力"，不是"字段有几个"。
 - **检查**：AST 查 `New` 参数：只允许 1 个参数且类型为本包 `Deps`；`Deps` 字段类型不得是 `*repository.Repository`、`*gorm.DB`、兄弟包具名类型；单个 interface 内方法必须共享同一外部能力（夹带第二条能力轴或对端私有类型即失败）；禁止 `...` 与 `Option` 类型出现在 `New` 签名。
 - **正例**
@@ -524,7 +524,7 @@ modules/<域>/
 
 #### 4A.11 测试约束
 
-- **规则**：每个子包必须有 `<sub>_test.go`，且**只用 fake `Deps`**（不触 DB / HTTP / 网络 / 文件系统）。`internal/` 里的算法必须有**表驱动**用例。每个子包至少要有一条“**不变量用例**”（用一句话命名：`TestApply_RejectsStaleVersion`）。**禁止用 `t.Skip` 逃过门禁**——跳过的用例必须登记为债务条目（§10）。
+- **规则**：每个 **capability** 子包必须有 `<sub>_test.go`（**capability 专属硬判**：`backend/scripts/arch/g5_subpackage_discipline.go:94` 的 `!isCapability` 闸门；`modules/` 侧**不强制**该文件名，测试要求见根 `AGENTS.md §10`「测试是交付的一部分」），且**只用 fake `Deps`**（不触 DB / HTTP / 网络 / 文件系统）。`internal/` 里的算法必须有**表驱动**用例。每个子包至少要有一条“**不变量用例**”（用一句话命名：`TestApply_RejectsStaleVersion`）。**禁止用 `t.Skip` 逃过门禁**——跳过的用例必须登记为债务条目（§10）。
 - **为什么**：fake `Deps` 能写出来，本身就证明这个子包没有偷偷拿库句柄或全局；写不出来就说明依赖还没收窄。
 - **检查**：CI 检查每个子包目录存在 `_test.go`；`go vet` + 自定义 AST 查测试里是否出现 `sql.Open` / `httptest` / `net.`；`t.Skip` 计数与债务表条数一致。
 - **正例**
@@ -570,16 +570,16 @@ modules/<域>/
 
 **IO 名册是硬接线，不是「登记即生效」（2026-12-22 口径修正）**：§7.1 第 5 步原写作「名册是显式清单……新增 IO 门面必须同步登记，否则守卫在 step 5 漏判」——这句只描述了**名册内容**的要求，没说**名册有没有接进判定**。现状：名册的读取点已从「零调用点」变为硬接线（`backend/scripts/arch/g5_subpackage_props.go:74`），`internal/` 直接 import 名册上的能力即红。**因此新增 IO 门面必须同步登记名册，否则守卫确实漏判**——但漏判的是**新增项**，不是整个名册。
 
-**observe（只报不拦，措辞一律用「候选」）**：
+**observe（只报不拦，措辞一律用「候选」）**——**2026-12-22 已全部接入并随每次守卫运行**（id 唯一真源是 `backend/scripts/arch/g5_observe_advisory.go:35-42` 的常量块，入口 `backend/scripts/arch/main.go:61`；**判据统一为「轴归属」**：不看分支、不看文件数、不看放置位置）：
 
 | 性质判据 | 作用对象 | 现状缺口 |
 | --- | --- | --- |
-| **子包门面纯度**——`<sub>.go` 与 `facade.go` 同口径（无 `if` / `switch` / 循环 / 赋值 / 命名字段） | 不变量子包根文件 | 纯度判定当前只对 `facade.go` 生效（`backend/scripts/arch/g5_subpackage_discipline.go:63`），101 个不变量子包 `<sub>.go` 里的分支不在守卫视野内 |
-| **域根 `module.go` 纯度** | 域根 `module.go` | 属域根第三类条目，不在 `facade.go` 纯度判定范围内 |
-| **一文件多能力轴候选**（判据是**引用连通性**，不是导出条数） | 子包根与域内规则文件 | 无守卫；先以 observe 候选量化 |
+| **子包门面轴归属**——`<sub>.go` 只承载一条能力轴，且门面不持有具名状态字段 | 不变量子包根文件 | 纯度**硬判**当前只对 `facade.go` 生效（`backend/scripts/arch/g5_subpackage_discipline.go:63`），不变量子包 `<sub>.go` 里的分支与状态字段不在硬判视野内；**observe 已接入**（id `g5_observe_advisory.go:36`，判定 `:107`） |
+| **域根 `module.go` 轴归属** | 域根 `module.go` | 属域根第三类条目，不在 `facade.go` 纯度判定范围内；**observe 已接入**（id `g5_observe_advisory.go:37`，判定 `:149`） |
+| **一文件多能力轴候选**（判据是**引用连通性**，不是导出条数） | 子包根与域内规则文件 | 硬判尚未建立；**observe 已接入**（id `g5_observe_advisory.go:38`，判定 `:181`） |
 | **域根多余根级文件**——域根只允许 `api/` + `facade.go` + `module.go` | 域根 `*.go` | 命中面（统计）：`backend/capability/agentgateway/` 根级 5 个生产文件（且该域无 `api/`、无 `facade.go`、无 `module.go`）、`backend/capability/identity/` 根级 2 个、`backend/capability/policysettings/` 根级 1 个、`backend/modules/drama/` 根级 3 个 |
-| **子包根第二门面文件**——一个子包只允许一个门面文件，**未导出声明也算职责** | 不变量子包根 | 当前只拦非门面文件的「导出函数」（`backend/scripts/arch/g5_subpackage_discipline.go:229-236`），未导出声明不受检 |
-| **同域 DAG 边未登记** | 同域兄弟 import 边 | 登记真源 `backend/scripts/arch/dag.txt` 当前仅 2 条边；实测 `modules/canvas` 15 条子包↔子包边、`modules/drama` 7 条、`modules/workbench` 4 条 |
+| **一文件多轴（子包根第二门面文件）**——子包根里非 `<sub>.go` 的生产文件只承载一条轴；**判据是轴归属，不是「有没有声明」** | 不变量子包根生产文件 | 硬判尚未建立；当前只拦非门面文件的「导出函数」（`backend/scripts/arch/g5_subpackage_discipline.go:229-236`，且仅 capability 生效）；**observe 已接入**（id `g5_observe_advisory.go:40`，判定 `:248`） |
+| **同域 DAG 边未登记** | 同域兄弟 import 边 | 登记真源 `backend/scripts/arch/dag.txt` 当前仅 2 条边；实测 `modules/canvas` 15 条子包↔子包边、`modules/drama` 7 条、`modules/workbench` 4 条；**observe 已接入**（id `g5_observe_advisory.go:41`，判定 `:305` / `:351`） |
 
 **元测试纪律（2026-12-22 收紧）**：注册表里新增的硬判规则，**必须**自带一条「写错即红、删掉即绿」的夹具，否则 `backend/scripts/arch/g5_subpackage_props_test.go:172` 的 `TestHardRules_EveryHardRuleHasFixture` 失败；该测试同时反向检查「有夹具但未注册」的规则 id（`:188`）。**规则清单不得在文档或测试里手写第二份。**
 
@@ -919,18 +919,18 @@ LLM 上游 token 由 `agent` 记（它持有上游连接与用量）；工具产
 | 指标 | 阈值 | 手段 |
 | --- | --- | --- |
 | 导出面形态 | 导出方法与 interface 同轴、单向、唯一构造入口；**跨轴导出、双向 interface、第二份通用能力实现即失败**（§4A.12） | AST 判轴一致性与双向性（`scripts/arch/export-surface.mjs`）；符号表只作报告，不作闸门 |
-| 子包依赖表形态 | `New` 只有 1 个参数且为本包 `Deps`；`Deps` 每 interface 只含一条外部能力轴；**禁止 func 字段依赖表、依赖袋参数、变参/可选依赖**（§4A.2–§4A.3） | AST 查 `New` 签名 + `Deps` 字段类型 + 黑名单（`init` / 包级可变 `var` / `sync.Once` / `Set*` 后置注入 / 依赖入 `context`） |
-| **同域子包 import 白名单** | 子包 `internal/` 只能 import §4.2 DAG 白名单内的兄弟门面；**门面文件 `<sub>.go` 零兄弟 import**；禁 import 兄弟 `internal/`（编译期已拦，AST 兜底） | AST 扫每个子包 import 边 + 门面文件 import；越出白名单矩阵、或门面文件出现兄弟 import → 失败 |
-| **门面边 / 端口边分流** | `Deps` 字段若为兄弟包**纯值类型**（struct / alias，非 interface / 非 func）→ 应改走门面边直接 import；`T` 字段若为兄弟包具名类型 → 两种边都禁；**IO 能力名册**（`store` / `billing` / `assets` / `task` / `generation` / `audit` / `eventbus` 等会碰库、网络、账本、上游的门面）在 `internal/` 被直接 import 调用而非经 `Deps` → 失败 | AST 解析 `Deps` / `T` 字段类型所属包与种类；维护 IO 能力名册，扫 `internal/` 的 import + 调用形态；命中即报错并提示应改用的边 |
+| 子包依赖表形态 | `New` 只有 1 个参数且为本包 `Deps`、禁变参/可选依赖（**capability 专属**：`backend/scripts/arch/g4_no_global_state.go:50` 的 `strict` 闸门）；`Deps` 每 interface 只含一条外部能力轴；**func 字段依赖袋只作 observe、不判红**（`backend/scripts/arch/g4_no_global_state.go:109`）；禁 `init` / `Set*` 后置注入 / 依赖入 `context`（**所有域**）（§4A.2–§4A.3） | AST 查 `New` 签名 + `Deps` 字段类型 + 黑名单（`init` / 包级可变 `var` / `sync.Once` / `Set*` 后置注入 / 依赖入 `context`）；函数字段袋只进 observe 报告 |
+| **同域子包 import 白名单** | 子包 `internal/` 只能 import §4.2 DAG 白名单内的兄弟门面；**门面文件 `<sub>.go` 零兄弟 import**（**capability 专属**：`backend/scripts/arch/g5_subpackage_discipline.go:214`；`modules/` 放行，子包门面可按 DAG 组合兄弟）；禁 import 兄弟 `internal/`（编译期已拦，AST 兜底） | AST 扫每个子包 import 边 + 门面文件 import；越出白名单矩阵、或（capability 侧）门面文件出现兄弟 import → 失败 |
+| **门面边 / 端口边分流** | `Deps` 字段若为兄弟包**纯值类型**（struct / alias，非 interface / 非 func）→ 应改走门面边直接 import；`T` 字段若为兄弟包具名类型 → 两种边都禁；**IO 能力名册**（真源 `backend/scripts/arch/g5_subpackage_discipline.go:36` 的 `ioRoster()`，共 11 个：`store` / `billing` / `assets` / `task` / `generation` / `audit` / `eventbus` / `policysettings` / `identity` / `db` / `sql`；**`payment` / `mail` / `provider` / `protocol` / `storagequota` / `channeladmin` / `announcements` / `logicalmodel` / `affiliate` 等当前不在名册**，其直连 IO 只由 DAG 白名单兜底）在 `internal/` 被直接 import 调用而非经 `Deps` → 失败 | AST 解析 `Deps` / `T` 字段类型所属包与种类；维护 IO 能力名册，扫 `internal/` 的 import + 调用形态；命中即报错并提示应改用的边 |
 | **子包文件级性质判定**（§4A.13，2026-12-22） | ① 不变量子包根持 HTTP 传输（唯一豁免：传输中立的 `http.SameSite*` 值引用）；② SQL **语句字面量**出现在 `store/` 之外（`import "database/sql"` 之外的第二条路径，走 `foundation/sqldb` + `tx.Tx` 也拦）；③ 命名像生成物却没有 `// Code generated … DO NOT EDIT.` 标记 | AST + 文本扫描；落点见 `backend/scripts/arch/g5_subpackage_props.go`（`rule.go` 注册表内三条独立规则） |
 | **同域邻接表唯一真源**（§4.2，2026-12-22） | 同域兄弟边在 `backend/scripts/arch/dag.txt` 之外再登记一份等价邻接表 → 第二份真源 | 包内邻接表与 `dag.txt` 双向比对；**登记真源只有 `dag.txt` 一处** |
-| **门面纯度判定面**（§4A.1 / §4A.13，2026-12-22） | 不变量子包 `<sub>.go` 出现分支 / 赋值 / 命名字段；域根 `module.go` 出现同类形状 | **observe 通道**：当前纯度判定只对 `facade.go` 生效（`backend/scripts/arch/g5_subpackage_discipline.go:63`），先量化命中面再转硬判 |
+| **门面纯度判定面**（§4A.1 / §4A.13，2026-12-22） | 不变量子包 `<sub>.go` 承载多条能力轴或持有具名状态字段；域根 `module.go` 承载多条能力轴 | **observe 通道（已接入）**：硬判仍只对 `facade.go` 生效（`backend/scripts/arch/g5_subpackage_discipline.go:63`）；observe 落点 `g5_observe_advisory.go:36` / `:37`，先量化命中面再转硬判 |
 | 跨域 import 图 | 只允许 `A → B/api`；禁 `A → B` 的任何非 `api/` 子包（含 `B/internal`、`B/store`、`B/node`） | `go list -f '{{.ImportPath}} {{join .Imports " "}}' ./modules/... ./capability/...` → 邻接表白名单 |
 | blast radius | **通用判据（适用于域内任一子包的 PR）**：命中兄弟子包 = 0；命中 `api/` = 需标注。canvas 的具体口径：改 `modules/canvas/view/` 时，`git diff` **不得命中 `view/` 之外任何子包（含 `write/`、`submission/`、`read/`）**；**唯一例外**是 `api/` 下 DTO 的变更，且必须在 PR 说明里显式标注“契约变更，消费方需同步”。否则视为“读面被写核拉动”，退回重切 | `git diff --name-only` 前缀映射到“域根条目名”（`node/`、`store/`、`surface/http/` …） |
 | 单包可构建 | 每域独立 job `go build && go test ./modules/<x>/...`；能力包同理 `./capability/<x>/...` | CI matrix，不跑 `./...` |
 | deps 引用限制 | `api/deps.go` 接口只允许 `assembly/` 引用 | AST 引用方路径检查 |
 | 前端 feature 入口 | 只允许 `import "@/features/x"`（`index.ts`），禁 `@/features/x/internal/*` | eslint `no-restricted-imports` |
-| 目录黑名单 | 域根无 `domain/` / `application/` / `adapters/` / `ports/` / `shared/` / `common/` / `pkg/` / `utils/`；子包内无 `internal/shared` / `common` / `pkg` / `utils` | 目录扫描，按“域根条目分类”判（`api/` / `facade.go` / `module.go` / 不变量子包 / `store/` / `surface/<消费者>`），字符串黑名单只做兜底 |
+| 目录黑名单 | 域根无 `domain/` / `application/` / `adapters/` / `ports/` / `shared/` / `common/` / `pkg/` / `utils/`；子包内无 `internal/shared` / `common` / `pkg` / `utils`。**后端递归任意深度**（`backend/scripts/arch/g5_subpackage_discipline.go:149`）；**前端当前只扫 `features/<x>/` 根一层**，覆盖面缺口见根 `AGENTS.md §6` 的两行登记 | 目录扫描，按“域根条目分类”判（`api/` / `facade.go` / `module.go` / 不变量子包 / `store/` / `surface/<消费者>`），字符串黑名单只做兜底 |
 
 #### 7.1 守卫怎么判 import（门面边）与 `Deps`（端口边）：给 greenfield 的判定手册
 
