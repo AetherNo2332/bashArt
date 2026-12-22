@@ -5,7 +5,7 @@ import { Tag } from '@/shared/ui/tag'
 import { factsSummary } from '../model/format'
 import type { AssetItem } from '../model/types'
 import { assetIcon } from './asset-icon'
-import { ASSET_LABEL_KEYS } from './asset-labels'
+import { ASSET_LABEL_KEYS } from '../model/labels'
 
 export interface AssetDrawerProps {
   asset: AssetItem | null

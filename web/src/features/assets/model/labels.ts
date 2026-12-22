@@ -1,5 +1,5 @@
 import type { MessageKey } from '@/i18n/index'
-import type { AssetDensity, AssetKind, AssetSort, UploadStatus } from '../model/types'
+import type { AssetDensity, AssetKind, AssetSort, UploadStatus } from './types'
 
 /**
  * 枚举值 → i18n key 静态映射（本域唯一一份，按枚举分区）。

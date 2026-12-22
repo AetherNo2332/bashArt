@@ -1,6 +1,6 @@
 import type { MessageKey } from '@/i18n/index'
-import type { TaskFailureKind } from '../model/errors'
-import type { TaskKind, TaskStatus, TaskStatusFilter } from '../model/types'
+import type { TaskFailureKind } from './errors'
+import type { MediaSyncMode, TaskKind, TaskStatus, TaskStatusFilter } from './types'
 
 /**
  * 枚举值 → i18n key 静态映射（本域唯一一份，按枚举分区）。
@@ -47,4 +47,23 @@ export const TASK_LABEL_KEYS: {
     network: 'tasks.error.network',
     unknown: 'tasks.error.unknown',
   },
+}
+
+/** 媒体同步模式 → 文案键（同步弹窗逐模式渲染时取）。 */
+export const MODE_LABEL_KEY: Record<MediaSyncMode, MessageKey> = {
+  project: 'tasks.sync.mode.project',
+  canvas: 'tasks.sync.mode.canvas',
+  single: 'tasks.sync.mode.single',
+}
+
+/** 详情弹窗页签（视图只按页签取文案，不自拼 key）。 */
+export type DetailTab = 'gallery' | 'prompt' | 'logs' | 'facts' | 'rawResult'
+
+/** 详情页签 → 文案键。 */
+export const TAB_LABEL_KEY: Record<DetailTab, MessageKey> = {
+  gallery: 'tasks.detail.gallery',
+  prompt: 'tasks.detail.prompt',
+  logs: 'tasks.detail.logs',
+  facts: 'tasks.detail.facts',
+  rawResult: 'tasks.detail.rawResult',
 }

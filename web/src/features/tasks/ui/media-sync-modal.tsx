@@ -1,19 +1,13 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useState } from 'react'
-import type { MessageKey } from '@/i18n/index'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Tag } from '@/shared/ui/tag'
 import { useTaskSync } from '../hooks/use-task-sync'
+import { MODE_LABEL_KEY } from '../model/labels'
 import type { TasksPorts } from '../model/ports'
 import { canSaveSync, syncActions, syncAvailable } from '../model/sync-rules'
 import type { MediaSyncMode } from '../model/types'
-
-const MODE_LABEL_KEY: Record<MediaSyncMode, MessageKey> = {
-  project: 'tasks.sync.mode.project',
-  canvas: 'tasks.sync.mode.canvas',
-  single: 'tasks.sync.mode.single',
-}
 
 const MODES: readonly MediaSyncMode[] = ['project', 'canvas', 'single']
 

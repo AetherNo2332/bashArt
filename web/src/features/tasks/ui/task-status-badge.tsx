@@ -1,7 +1,7 @@
 import { useT } from '@/i18n/react'
 import { Tag, type TagTone } from '@/shared/ui/tag'
 import type { TaskStatus } from '../model/types'
-import { TASK_LABEL_KEYS } from './task-labels'
+import { TASK_LABEL_KEYS } from '../model/labels'
 
 const STATUS_TONE: Record<TaskStatus, TagTone> = {
   queued: 'info',
