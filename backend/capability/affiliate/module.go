@@ -7,6 +7,7 @@ package affiliate
 import (
 	"context"
 
+	"bashart/backend/capability/affiliate/admin"
 	"bashart/backend/capability/affiliate/api"
 	"bashart/backend/capability/affiliate/binding"
 	"bashart/backend/capability/affiliate/commission"
@@ -16,20 +17,22 @@ import (
 // Module is the affiliate aggregate. It holds one immutable facade per
 // invariant subpackage and implements the outward contracts by forwarding.
 type Module struct {
-	binding     *binding.T
-	commission  *commission.T
-	commissions api.Commissions
-	profiles    api.Profiles
-	reader      api.Reader
-	policy      api.Policy
+	binding       *binding.T
+	commission    *commission.T
+	adminPromoter *admin.T
+	commissions   api.Commissions
+	profiles      api.Profiles
+	reader        api.Reader
+	policy        api.Policy
 }
 
 var (
-	_ api.Binder           = (*Module)(nil)
-	_ api.Commissioner     = (*Module)(nil)
-	_ api.SettingsReader   = (*Module)(nil)
-	_ api.CommissionReader = (*Module)(nil)
-	_ api.OverviewReader   = (*Module)(nil)
+	_ api.Binder              = (*Module)(nil)
+	_ api.Commissioner        = (*Module)(nil)
+	_ api.SettingsReader      = (*Module)(nil)
+	_ api.CommissionReader    = (*Module)(nil)
+	_ api.OverviewReader      = (*Module)(nil)
+	_ api.AdminPromoterReader = (*Module)(nil)
 )
 
 // New is the only constructor of the affiliate capability.
@@ -64,13 +67,22 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	adminT, err := admin.New(admin.Deps{
+		Profiles: deps.Profiles,
+		Reader:   deps.Reader,
+		Policy:   deps.Policy,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{
-		binding:     bindingT,
-		commission:  commissionT,
-		commissions: deps.Commissions,
-		profiles:    deps.Profiles,
-		reader:      deps.Reader,
-		policy:      deps.Policy,
+		binding:       bindingT,
+		commission:    commissionT,
+		adminPromoter: adminT,
+		commissions:   deps.Commissions,
+		profiles:      deps.Profiles,
+		reader:        deps.Reader,
+		policy:        deps.Policy,
 	}, nil
 }
 
@@ -170,6 +182,13 @@ func (m *Module) Invitees(ctx context.Context, userID string, query api.Referral
 		rows = []api.ReferralInvitee{}
 	}
 	return api.ReferralInviteePage{Invitees: rows, Total: total, Page: query.Page, PageSize: query.PageSize}, nil
+}
+
+// AdminPromoter projects one promoter's affiliate facts for administrators.
+// It reads only affiliate-owned tables and the policy snapshot; identity's
+// is_promoter flag is never consulted or duplicated here.
+func (m *Module) AdminPromoter(ctx context.Context, userID string) (api.AdminPromoterSummary, error) {
+	return m.adminPromoter.Summary(ctx, userID)
 }
 
 // OwnCommissions pages the caller's own commission records, newest first.

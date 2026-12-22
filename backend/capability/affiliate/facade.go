@@ -6,11 +6,12 @@ import "bashart/backend/capability/affiliate/api"
 
 // Public aliases only: no logic, no state, no branches (facade.go discipline).
 type (
-	Binder           = api.Binder
-	Commissioner     = api.Commissioner
-	SettingsReader   = api.SettingsReader
-	CommissionReader = api.CommissionReader
-	OverviewReader   = api.OverviewReader
+	Binder              = api.Binder
+	Commissioner        = api.Commissioner
+	SettingsReader      = api.SettingsReader
+	CommissionReader    = api.CommissionReader
+	OverviewReader      = api.OverviewReader
+	AdminPromoterReader = api.AdminPromoterReader
 
 	Settings                  = api.Settings
 	BindRequest               = api.BindRequest
@@ -25,17 +26,18 @@ type (
 	ReferralInvitee           = api.ReferralInvitee
 	ReferralInviteeQuery      = api.ReferralInviteeQuery
 	ReferralInviteePage       = api.ReferralInviteePage
+	AdminPromoterSummary      = api.AdminPromoterSummary
 )
 
 const (
-	SettingKeyEnabled  = api.SettingKeyEnabled
-	SettingKeyMode     = api.SettingKeyMode
-	SettingKeyRateBPS  = api.SettingKeyRateBPS
-	ModeAll            = api.ModeAll
-	ModeAssigned       = api.ModeAssigned
-	DefaultRateBPS     = api.DefaultRateBPS
-	MaxRateBPS         = api.MaxRateBPS
-	DefaultPageSize    = api.DefaultPageSize
-	MaxPageSize        = api.MaxPageSize
+	SettingKeyEnabled = api.SettingKeyEnabled
+	SettingKeyMode    = api.SettingKeyMode
+	SettingKeyRateBPS = api.SettingKeyRateBPS
+	ModeAll           = api.ModeAll
+	ModeAssigned      = api.ModeAssigned
+	DefaultRateBPS    = api.DefaultRateBPS
+	MaxRateBPS        = api.MaxRateBPS
+	DefaultPageSize   = api.DefaultPageSize
+	MaxPageSize       = api.MaxPageSize
 	ReferencePrefix   = api.ReferencePrefix
 )

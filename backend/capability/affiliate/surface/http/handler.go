@@ -20,10 +20,11 @@ const maxJSONBody = 1 << 20
 
 // Deps is the surface's complete dependency statement.
 type Deps struct {
-	Binder      api.Binder
-	Settings    api.SettingsReader
-	Commissions api.CommissionReader
-	Overview    api.OverviewReader
+	Binder        api.Binder
+	Settings      api.SettingsReader
+	Commissions   api.CommissionReader
+	Overview      api.OverviewReader
+	AdminPromoter api.AdminPromoterReader
 	// UserID resolves the live session caller; ok=false fails closed with 401.
 	UserID func(*http.Request) (string, bool)
 	// AdminActor resolves a live administrator actor; any error fails closed.
@@ -36,42 +37,71 @@ type Handler struct {
 	settings       api.SettingsReader
 	commissions    api.CommissionReader
 	overviewReader api.OverviewReader
+	adminPromoter  api.AdminPromoterReader
 	userID         func(*http.Request) (string, bool)
 	adminActor     func(*http.Request) (string, error)
 }
 
 // New validates the ports.
 func New(deps Deps) (*Handler, error) {
-	if deps.Binder == nil || deps.Settings == nil || deps.Commissions == nil || deps.Overview == nil {
-		return nil, errors.New("affiliate/http: Deps.Binder, Deps.Settings, Deps.Commissions and Deps.Overview are required")
+	if deps.Binder == nil || deps.Settings == nil || deps.Commissions == nil || deps.Overview == nil || deps.AdminPromoter == nil {
+		return nil, errors.New("affiliate/http: Deps.Binder, Deps.Settings, Deps.Commissions, Deps.Overview and Deps.AdminPromoter are required")
 	}
 	if deps.UserID == nil || deps.AdminActor == nil {
 		return nil, errors.New("affiliate/http: Deps.UserID and Deps.AdminActor are required")
 	}
 	return &Handler{
 		binder: deps.Binder, settings: deps.Settings, commissions: deps.Commissions,
-		overviewReader: deps.Overview, userID: deps.UserID, adminActor: deps.AdminActor,
+		overviewReader: deps.Overview, adminPromoter: deps.AdminPromoter,
+		userID: deps.UserID, adminActor: deps.AdminActor,
 	}, nil
 }
 
 // ServeHTTP routes the affiliate endpoints.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	switch r.URL.Path {
-	case "/affiliate/bind":
+	switch {
+	case r.URL.Path == "/affiliate/bind":
 		h.bind(w, r)
-	case "/affiliate/settings":
+	case r.URL.Path == "/affiliate/settings":
 		h.readSettings(w, r)
-	case "/affiliate/overview":
+	case r.URL.Path == "/affiliate/overview":
 		h.overview(w, r)
-	case "/affiliate/invitees":
+	case r.URL.Path == "/affiliate/invitees":
 		h.invitees(w, r)
-	case "/affiliate/commissions":
+	case r.URL.Path == "/affiliate/commissions":
 		h.ownCommissions(w, r)
-	case "/affiliate/admin/commissions":
+	case r.URL.Path == "/affiliate/admin/commissions":
 		h.adminCommissions(w, r)
+	case strings.HasPrefix(r.URL.Path, "/affiliate/admin/promoters/"):
+		h.adminPromoterRead(w, r)
 	default:
 		httpx.WriteError(w, http.StatusNotFound, "affiliate.route", "unknown affiliate route")
 	}
+}
+
+// adminPromoterRead projects one promoter's affiliate facts for
+// administrators. The tail of the route is exactly one userID segment; empty
+// or extra segments are 404 instead of being passed through to the capability.
+func (h *Handler) adminPromoterRead(w http.ResponseWriter, r *http.Request) {
+	userID := strings.TrimPrefix(r.URL.Path, "/affiliate/admin/promoters/")
+	if userID == "" || strings.Contains(userID, "/") {
+		httpx.WriteError(w, http.StatusNotFound, "affiliate.route", "unknown affiliate route")
+		return
+	}
+	if _, err := h.adminActor(r); err != nil {
+		httpx.WriteError(w, http.StatusForbidden, "affiliate.forbidden", "administrator authorization is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	summary, err := h.adminPromoter.AdminPromoter(r.Context(), userID)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, summary)
 }
 
 // bindRequest is the wire shape of an affiliate binding.
