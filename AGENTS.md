@@ -68,6 +68,8 @@ docs/design/gen2/           设计定稿
 2. **事实与规模**——历史行数、消费方清单、节点与域个数；
 3. **显式举例**——"第二个导出 interface 通常意味着它既当需求方又当提供方"。举例必须同时给出性质解释，并且写成"通常意味着"，不得写成硬门。
 
+**过程侧施工指引**（怎么一次写对、拆分必做项、失败语义写法、提交前自检）：见 §10.1–§10.5。本节只翻译判据，不新增判据。
+
 ---
 
 ## 3. 后端：域包级 R1–R6
@@ -519,6 +521,112 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 - **反模式（发现即停）**：消费者点补、控制面业务化、先迁后补、归属散落、默认放行、测试消音、无账红灯、以窄测试冒充全量通过、局部过度打磨、无用户要求的 legacy 兜底。
 - **提交信息**：`<type>(<scope>): <业务模块> - <变更摘要>`，`type` 取 `feat|fix|refactor|perf|docs|test|build|ci|chore|revert`。
 - **安全**：用户 API Key 只存浏览器本地，日志、错误上报、URL、持久任务正文不得写入敏感 URL、Cookie 或密钥；默认拒绝本机、私网与链路本地上游，可信开发主机只能精确放行。
+
+### 10.1 过程侧：一轴一文件怎么写对（预防侧施工指引）
+
+> **本节是过程侧（预防）**，§6 守卫是结果侧（发现）：**照本节写就一次写对；写错了守卫报红，再回来按本节返工**。本节**不新增判据**，只把 §2.1 的判据翻译成可照着做的步骤。判据口径仍以 §2.1 与 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` 为准。
+
+**第一步：把「一条轴」认出来。** 判据是**这条规则 / 事实归哪个实体、哪种失败语义**（§2.1「一条能力轴」行），**不是**行数、方法数、符号数、文件数：
+
+1. 列出这个文件里的每个导出符号（函数 / 类型 / 常量 / 方法），在每个符号旁写下它的**归属实体**；
+2. 归属不同 → 不同轴；归属相同 → 同一轴；
+3. 同一个文件里出现两个归属 → 该文件承载两条轴 → 拆。
+
+- **反例（实证）**：`backend/modules/canvas/node/node.go` 拆分前 1128 行，同一个文件同时承载**声明 / 字段 / 设置 / 规则**四条轴（拆分前的文件见提交 `6fd673454^`）。
+- **正例（实证）**：拆后每个文件只回答一个问题「我拥有哪条轴」，由包文档逐行列出（`backend/modules/canvas/node/node.go:11-18`）；`backend/modules/canvas/node/vocabulary.go:1` 起只承载**字段词汇轴**（一条字段用哪些词描述自己），`declarations.go` 只承载**节点类型登记轴**。
+
+**第二步：认平行联合成员——同一 union 的并列取值算一条轴（本轮最易踩的坑）。**
+
+`Domain` / `Kind` / `Control` / `OptionsSource` / `RefKind` 是**同一个字段声明 union 的并列取值维度**，共同回答同一句话、面向同一类消费方 → **算一条轴**，不按枚举个数拆成五个文件。实证：`backend/modules/canvas/node/vocabulary.go:3-5` 明写「它们是同一个联合里的平行成员」；`backend/modules/canvas/node/node.go:11` 把五支合列为「字段词汇轴」一条。
+
+- 一句话判据：**并列取值 vs 并列实体**。同一 union 的并列取值 = 一条轴；分属不同实体的事实 = 两条轴。
+- 前端同口径实证：`web/src/features/drama/model/rules.ts:4-12` 的 8 个子模块按**实体**分（projects / episodes / cast / draft / inbox / lifecycle / prompt / errors），而同域的 `labels.ts` / `types.ts` 明确声明归属 labels / types，**不属于任何规则子模块**（`rules.ts:14-15`）。
+
+**第三步：决定落点——落点不设门，只看「一个文件是否只承载一条轴」。**
+
+- 放 `<sub>/internal/**` 还是放子包根**都不是违规**：§4 `S2` 要求的是「内脏放 `internal/`」，不是「一条轴的文件必须放哪」。
+- **`modules/` 域：一个子包内多个导出文件是合法形态**——「导出必须统一经 `<sub>.go`」的硬判**只对 `capability/` 生效**：`backend/scripts/arch/g1_export_surface.go:127` 的 `!isCapability(pkg.Rel)` 条件直接跳过非能力包子包，注释即明证（`:130-132`：「A business feature's subpackage may spread its exports across files (e.g. node.go + declarations.go); only capability facades force everything through <sub>.go」）。
+- **`capability/` 域仍要求导出统一经 `<sub>.go`**（同一处判定）——不要拿 `modules/` 的自由形态去要求能力包。
+- 前端同口径实证：`web/src/features/admin/model/ports.ts:4-6` 的 21 条轴各占 `ports/` 下一个文件，聚合文件只做再导出、不再声明方法。
+
+**第四步：文件名按轴的语义命名。**
+
+- 名字必须能回答「我拥有哪条轴」：`vocabulary.go` / `field.go` / `declarations.go` / `reference.go` / `output.go` / `settings.go`（实证目录 `backend/modules/canvas/node/`）。
+- **禁止技术形态名**：`part2.go` / `helpers.go` / `utils.go` / `misc.go`（与 §7.10 第 4 条「禁止拆成 `components/`、`helpers/`、`part2` 这类碎片群」同口径；目录层的 `utils` / `common` 黑名单见 §4）。
+- **禁止波次编号进文件名**：§10 既有「代码 / 测试命名不带波次标签」在**子包文件层**的延伸——`W0`–`W5` 之类施工批次编号不得进任何文件名、测试名或标识符。
+- 文件头第一句写「本文件拥有 X 轴」——这是 §10.4 自检第一问的落点。
+
+**第五步：聚合门面怎么留。**
+
+- 后端范本：`backend/modules/canvas/node/node.go`（88 行，其中 `:1-18` 是包文档与逐文件的轴清单，其余是导出函数），函数体只有单行转发：`func Fields(nodeType string) ([]Field, bool) { return declaredFields(nodeType) }`。
+- 前端范本：`web/src/features/admin/model/ports.ts:1-17`（只做聚合与再导出，不再声明方法）与 `web/src/features/drama/model/rules.ts:1-16`（只聚合再导出，不含实现、不含分支）。
+
+### 10.2 过程侧：拆分必做项与禁止项
+
+**必做项（每条都要能自证，证据写进提交说明）**
+
+1. **导出面零变更**：拆分前后逐个比对导出符号集合——**名字 + 类型全文（含结构体字段与 tag）+ 常量值 + 方法接收者**——证明集合一致；消费方的 import 路径**不得**因拆分而变。
+   - 本轮实证（`backend/modules/canvas/node/`）：按 AST 抽取导出面（函数 / 类型 / 常量 / 变量 / 方法接收者 / 结构体字段与 tag / 常量值），**拆分前 252 项 → 拆分后 252 项，逐项比对差异 0**。
+2. **行为等价**：函数体 AST 逐字比对；任何改名、收窄、等价改写都要逐条说明——「逐字一致」不是默认成立，要证。
+3. **测试跟随**：被测规则搬到哪，测试搬到哪；断言、fixture、负例同批更新；**不得删测试消音**；**原来没有覆盖的轴必须补上**（至少主路径 + 一个失败路径）。
+   - 实证：`backend/modules/canvas/node/` 每个轴文件配一个同名 `_test.go`（`vocabulary_test.go` / `field_test.go` / `declarations_test.go` / `reference_test.go` / `output_test.go` / `declarationguard_test.go`）。
+4. **拆分不得降低检查覆盖**（本轮刚暴露的真实教训，写死）：
+   - 实证：把端口声明从 `web/src/features/admin/model/ports.ts` 拆到 `model/ports/*.ts` 之后，守卫的扫描正则 `PORT_FILE_RE`（`web/scripts/guard.mjs:842`，提交 `f0aef63b9` 的快照）只匹配单文件 `features/<x>/(model|api)/ports.ts`，拆分后的轴文件**一个都不匹配**，该 advisory 项的命中数从 **69 条掉到 6 条**，**admin 域的 63 条观测静默消失**（判定分支在 `web/scripts/guard.mjs:1381`，同为该提交快照）。
+   - 结论：**「拆进子目录」曾是一条免检通道**。因此——拆分**前**必须确认相关规则的**扫描范围覆盖新落点**；拆分**后**必须复跑守卫并**对比条数**，条数变化必须有解释。
+   - 附加：这类项是 advisory（只观测不判红），沉默**不会**让 CI 红——所以「复跑 + 对比条数」是**人工必做项**，不能指望守卫自己喊。
+   - **【在途】** 前端端口扫描范围正在补全（工作区已在改 `web/scripts/guard.mjs` 的扫描面）；**本节涉及的 `web/scripts/guard.mjs` 行号均指提交 `f0aef63b9` 的快照**，本批确认后的状态见对应提交。
+5. **包级共享可变状态必须精确还原**：任何改动**包级共享可变状态**（包级 map / slice / 单例）的测试，必须**逐项还原**（改过的条目逐项写回、新增的键逐个删掉），**不得依赖文件执行顺序**。
+   - 本轮实证：canvas node 拆分暴露出一个**既有**测试隔离 bug——旧写法 `saved := declarations; defer func(){ declarations = saved }()` 保存的是**映射头**，而表内容是**就地改写**的，头还在、内容已被污染；原布局下靠文件执行顺序侥幸不暴露，拆分后暴露。修法是逐项还原 `saved := declarations["image"]`（`backend/modules/canvas/node/declarationguard_test.go:23-24`），新增键用 `defer delete(offers, "html")`（`:51-53`）。
+6. **声明生成链不动**：涉及生成物（如节点声明生成物）的包，拆分**不得手改生成物**、不得引入第二份声明镜像；拆分后必须复跑**逐字节陈旧检查**（`backend/modules/canvas/node/declgen_test.go:137` 的 `TestDeclarationArtifactCurrent`）。
+7. **不越界**：需要改其它子包 / 其它域 / 别人写域的改动，**不越界**；列出阻塞点与最小改法交集成者（§10「并行施工面分派」）。
+
+**禁止项**：删测试消音；放宽断言或只跑 happy path 转绿（§10「债务口径」）；手写生成物；写声明清单的第二份副本；为拆分顺手改无关模块（§10「不做顺手跨模块改」）。
+
+### 10.3 过程侧：失败语义按轴表达
+
+**裸 `| null` 是类型偷懒，不是失败语义**：它让「实体不存在」与「请求失败」不可区分（§7.12「写操作返回可分类结果（机器可读 reason / typed error），不得用 `boolean` / `null` 含糊表达失败」）。
+
+按**该轴的真实语义**三选一，**不得机械统一形状**（本节 `web/src/features/admin/**` 的行号均指提交 `f0aef63b9` 的快照）：
+
+| 该轴的真实语义 | 写法 | 实证 |
+| --- | --- | --- |
+| **没有**「实体缺失」语义（列表返回空就是空，失败即抛错） | 直接返回 `Promise<T[]>`，不用 null | `web/src/features/admin/model/ports/audit.ts:20-23`：两条读轴直接返回非 null，失败抛错 |
+| **有**多种失败语义 | 返回**判别联合**（机器可读 reason / typed error） | §7.12 |
+| null 表示「本轴未接通 / 读失败」 | **具名化**：导出该轴的 `XxxUnavailable` 类型，把语义写成**轴级声明** | `web/src/features/admin/model/ports/user.ts:30`（`export type UserUnavailable = null`）+ 文件头「可用性表达」段（`:8`） |
+
+- 本轮实证（提交 `f0aef63b9` 时的状态；这些数字是**迁移面统计，不是判据**）：20 个列表读轴收窄为非 null、36 个 null 具名化；**9 条轴因冻结消费方受阻未收窄**——mock 以 `| null` 声明、`=== null` 判定，收窄需与该消费文件同批处理（冻结点示例见 `web/src/features/admin/model/ports/user.ts:12-13` 指向的 `ui/panes/users-pane.mount.test.tsx`）。
+- **受阻时怎么办**：列清**阻塞点**与**最小改法**交集成者；**不许**为了让类型通过而把 `=== null` 改成恒真 / 恒假骗过检查（§10「债务口径」：不得用 skip、放宽断言或只跑 happy path 转绿）。
+- **【在途】** admin 域端口失败语义收窄正在推进；本批确认后的状态见对应提交。
+
+### 10.4 过程侧：提交前自检清单
+
+- [ ] 读过 `AGENTS.md` 相关小节（§2.1 判据总则 + 本节），开工前就位。
+- [ ] 每个新文件能回答「我拥有哪一条轴」；文件名按轴的语义命名，无技术形态名、无波次编号。
+- [ ] 同一 union 的平行联合成员没有被拆成多个文件。
+- [ ] 导出面零变更已自证（逐项比对结果写进提交说明）。
+- [ ] 守卫复跑通过，且**条数变化有解释**（拆分前后各跑一次，对比输出）。
+- [ ] 未引入任何以数量为判据的规则（行数 / 方法数 / 文件数 / 符号数 / 接口数）。
+- [ ] 未手写生成物、未写声明清单的第二份副本。
+- [ ] 测试跟随到位：无删测试消音；原本没有覆盖的轴补了主路径 + 失败路径。
+- [ ] 改动包级共享可变状态的测试已逐项还原，不依赖文件执行顺序。
+- [ ] 越界改动已列清单交集成者，没有顺手改别人写域。
+
+### 10.5 本节与既有章节的关系（不新增判据）
+
+| 既有章节 | 与本节的关系 |
+| --- | --- |
+| §2.1 判据总则 | **判据的唯一来源**；本节只把它翻译成过程侧步骤，不新增、不放宽任何判据 |
+| §4 `S1`–`S6` / §4.1 | 结果侧约束，**不推翻**。只有一处需要说清：`S1` 的「一个子包一个 `<sub>.go`」指**门面唯一**（唯一构造入口 + 本不变量的操作集），**不是「一个子包只能有一个导出文件」**；`modules/` 域一个子包内多个导出文件合法（守卫口径 `backend/scripts/arch/g1_export_surface.go:127`），`capability/` 域导出仍须统一经 `<sub>.go` |
+| §6 守卫表 | **发现机制**；本节是**预防机制**，不能替代守卫——本节每条尽量配了守卫落点指针 |
+| §7.10 第 4 条 | 「拆分按不变量」的前端口径，与 §10.1 同源同口径 |
+| §7.12 | 「写操作返回可分类结果」的失败语义口径，与 §10.3 同源同口径 |
+| §10 既有条款 | 「代码 / 测试命名不带波次标签」「只跑窄测试」「测试是交付的一部分」「不做顺手跨模块改」与 §10.2 同源，**只加长不替换** |
+
+**规则清单仍然只从注册表派生**：后端 `backend/scripts/arch/rule.go:59` 的 `rules()`，前端 `web/scripts/guard.mjs:142` 的 `HARD_RULES` 与 `:182` 的 `ADVISORY_RULES`。**本节不复制任何规则 id 清单**；文中出现的单个规则 id 只作证据指针（带 `文件:行`），不构成清单。
+
+**数字在本节只作统计**（本轮拆分的轴数、条数、命中面），**不构成判据或阈值**（§2.1「数字的三种合法用法」）。
+
+**【口径出入·登记未改】** 顶部「守卫分层口径」条与 `backend/ARCHITECTURE.md` 的 G1 条都把「非 `<sub>.go` 文件只允许导出 const 与 `Err*`」写成对**所有域**一致硬判；当前实现只对 `capability/` 生效（`backend/scripts/arch/g1_export_surface.go:127`），`modules/` 不拦。本节按**实现口径**写（§10.1 第三步），该出入**待集成者统一两份文档**，本节不自行改写。
 
 ---
 
