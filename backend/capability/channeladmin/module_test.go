@@ -359,14 +359,15 @@ func TestImportExportRoundTripLegacyFormat(t *testing.T) {
 	}
 }
 
-func TestImportRejectsBadFormat(t *testing.T) {
+func TestImportAcceptsAnyFormatLabel(t *testing.T) {
 	ctx := context.Background()
 	mod, _ := New(contracttest.NewMemory().Deps())
 	payload := api.ChannelTransferFile{
-		Format: "evil.system-channels", Version: api.TransferVersion,
+		Format: "infinite-canvas.system-channels", Version: api.TransferVersion,
 		Channels: []api.ChannelTransferChannel{{Name: "x", BaseURL: "https://api.example.com", Models: []api.ChannelTransferModel{{ModelKey: "m", Capability: "text", Protocol: "p"}}}},
 	}
-	if _, err := mod.ImportChannels(ctx, "admin-1", payload); !errors.Is(err, api.ErrInvalidTransfer) {
-		t.Fatalf("bad format = %v", err)
+	result, err := mod.ImportChannels(ctx, "admin-1", payload)
+	if err != nil || len(result.CreatedChannels) != 1 || len(result.Errors) != 0 {
+		t.Fatalf("format label should not gate import: result=%+v err=%v", result, err)
 	}
 }
