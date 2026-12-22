@@ -6,7 +6,10 @@ import { useDevice } from '@/shared/device/device-context'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Segmented } from '@/shared/ui/segmented'
+import { Select } from '@/shared/ui/select'
+import { ConfirmDialog } from '@/shared/ui/dialog'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
+import { useLogMedia } from '../../hooks/use-log-media'
 import { LOG_PAGE_SIZE, emptyLogQuery } from '../../model/log-query'
 import type { AdminPorts } from '../../model/ports'
 import type {
@@ -47,6 +50,14 @@ const DETAIL_FIELDS: readonly { rowKey: keyof AdminRow; labelKey: MessageKey }[]
   { rowKey: 'providerRequestId', labelKey: 'admin.logs.detail.field.providerRequestId' },
   { rowKey: 'errorSummary', labelKey: 'admin.logs.detail.field.errorSummary' },
 ]
+
+/** 能力筛选项：与后端 capability 词汇对齐；列表项可按需增补。 */
+const CAPABILITY_OPTIONS = [
+  { value: 'text', labelKey: 'admin.logs.capability.text' },
+  { value: 'image', labelKey: 'admin.logs.capability.image' },
+  { value: 'video', labelKey: 'admin.logs.capability.video' },
+  { value: 'audio', labelKey: 'admin.logs.capability.audio' },
+] as const
 
 interface LogsNotice {
   tone: 'info' | 'warning' | 'danger'
@@ -100,23 +111,51 @@ export function LogsPane(props: {
   const [detailLoading, setDetailLoading] = useState(false)
   const [notice, setNotice] = useState<LogsNotice | null>(null)
   const [exporting, setExporting] = useState(false)
+  const media = useLogMedia(ports)
 
   // 筛选草稿：输入期间不请求；点“应用筛选”才提交并回到第一页。
   const [statusDraft, setStatusDraft] = useState(query.status ?? '')
   const [modelDraft, setModelDraft] = useState(query.model ?? '')
   const [userDraft, setUserDraft] = useState(query.user ?? '')
+  const [channelDraft, setChannelDraft] = useState(query.channel ?? '')
+  const [capabilityDraft, setCapabilityDraft] = useState(query.capability ?? '')
   const [keywordDraft, setKeywordDraft] = useState(query.keyword ?? '')
   const [fromDraft, setFromDraft] = useState(() => toLocalInputValue(query.from))
   const [toDraft, setToDraft] = useState(() => toLocalInputValue(query.to))
+  const [channelOptions, setChannelOptions] = useState<{ value: string; label: string }[]>([])
 
   useEffect(() => {
     setStatusDraft(query.status ?? '')
     setModelDraft(query.model ?? '')
     setUserDraft(query.user ?? '')
+    setChannelDraft(query.channel ?? '')
+    setCapabilityDraft(query.capability ?? '')
     setKeywordDraft(query.keyword ?? '')
     setFromDraft(toLocalInputValue(query.from))
     setToDraft(toLocalInputValue(query.to))
   }, [query])
+
+  // 渠道选项来自渠道目录；加载失败 / 空目录仅保留“全部渠道”，不阻断页面。
+  useEffect(() => {
+    let alive = true
+    void ports
+      .listChannels()
+      .then((page) => {
+        if (!alive || page === null) return
+        setChannelOptions(
+          page.rows.map((row) => ({
+            value: String(row.id ?? ''),
+            label: String(row.name ?? row.id ?? ''),
+          })),
+        )
+      })
+      .catch(() => {
+        if (alive) setChannelOptions([])
+      })
+    return () => {
+      alive = false
+    }
+  }, [ports])
 
   useEffect(() => {
     let alive = true
@@ -177,6 +216,18 @@ export function LogsPane(props: {
     setNotice({ tone: 'info', messageKey: 'admin.logs.notice.done' })
   }, [device, ports, query])
 
+  const handlePreview = async () => {
+    if (detail === null) return
+    const ok = await media.openPreview(detail)
+    if (!ok) setNotice({ tone: 'warning', messageKey: 'admin.logs.media.unavailable' })
+  }
+
+  const handleDownload = async () => {
+    if (detail === null) return
+    const ok = await media.download(detail)
+    if (!ok) setNotice({ tone: 'warning', messageKey: 'admin.logs.media.unavailable' })
+  }
+
   const applyFilters = () => {
     onQueryChange({
       ...query,
@@ -184,6 +235,8 @@ export function LogsPane(props: {
       status: statusDraft || null,
       model: modelDraft.trim() || null,
       user: userDraft.trim() || null,
+      channel: channelDraft || null,
+      capability: capabilityDraft || null,
       keyword: keywordDraft.trim() || null,
       from: toRfc3339(fromDraft),
       to: toRfc3339(toDraft),
@@ -194,6 +247,8 @@ export function LogsPane(props: {
     setStatusDraft('')
     setModelDraft('')
     setUserDraft('')
+    setChannelDraft('')
+    setCapabilityDraft('')
     setKeywordDraft('')
     setFromDraft('')
     setToDraft('')
@@ -261,6 +316,37 @@ export function LogsPane(props: {
             aria-label={t('admin.logs.filter.user')}
             value={userDraft}
             onChange={(event) => setUserDraft(event.target.value)}
+            className="w-36"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.channel')}</span>
+          <Select
+            aria-label={t('admin.logs.filter.channel')}
+            value={channelDraft || ''}
+            onValueChange={(next) => setChannelDraft(next)}
+            options={[
+              { value: '', label: t('admin.filter.all') },
+              ...channelOptions,
+            ]}
+            className="w-36"
+          />
+        </label>
+
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.logs.filter.capability')}</span>
+          <Select
+            aria-label={t('admin.logs.filter.capability')}
+            value={capabilityDraft || ''}
+            onValueChange={(next) => setCapabilityDraft(next)}
+            options={[
+              { value: '', label: t('admin.filter.all') },
+              ...CAPABILITY_OPTIONS.map((option) => ({
+                value: option.value,
+                label: t(option.labelKey),
+              })),
+            ]}
             className="w-36"
           />
         </label>
@@ -407,20 +493,68 @@ export function LogsPane(props: {
             ) : detail === null ? (
               <p className="px-4 py-6 text-caption text-muted">{t('admin.logs.detail.unavailable')}</p>
             ) : (
-              <dl className="grid min-h-0 gap-2 overflow-y-auto px-4 pb-3 sm:grid-cols-2">
-                {DETAIL_FIELDS.map((field) => (
-                  <div key={field.rowKey} className="flex items-start justify-between gap-2 text-caption">
-                    <dt className="shrink-0 text-muted">{t(field.labelKey)}</dt>
-                    <dd className="min-w-0 flex-1 break-words text-right font-mono text-fg">
-                      {cellText(detail, field.rowKey) || '—'}
-                    </dd>
+              <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 pb-3">
+                {cellText(detail, 'mediaKind') !== '' ? (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={media.loading}
+                      onClick={() => void handlePreview()}
+                    >
+                      {t('admin.logs.media.preview')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={media.loading}
+                      onClick={() => void handleDownload()}
+                    >
+                      {t('admin.logs.media.download')}
+                    </Button>
                   </div>
-                ))}
-              </dl>
+                ) : null}
+                <dl className="grid gap-2 sm:grid-cols-2">
+                  {DETAIL_FIELDS.map((field) => (
+                    <div key={field.rowKey} className="flex items-start justify-between gap-2 text-caption">
+                      <dt className="shrink-0 text-muted">{t(field.labelKey)}</dt>
+                      <dd className="min-w-0 flex-1 break-words text-right font-mono text-fg">
+                        {cellText(detail, field.rowKey) || '—'}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
             )}
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <ConfirmDialog
+        open={media.preview !== null}
+        title={media.preview?.filename ?? ''}
+        confirmLabel={t('admin.logs.media.download')}
+        cancelLabel={t('admin.logs.media.close')}
+        onConfirm={() => {
+          if (media.preview) {
+            void media.download({ id: media.preview.id, mediaName: media.preview.filename })
+          }
+        }}
+        onCancel={media.close}
+      >
+        {media.preview ? <LogMediaContent media={media.preview} /> : null}
+      </ConfirmDialog>
     </div>
   )
+}
+
+/** 预览媒体元素：按媒体类型分派；不夹带下载 / 关闭逻辑。 */
+function LogMediaContent({ media }: { media: { kind: string; url: string; filename: string } }) {
+  if (media.kind === 'image') {
+    return <img src={media.url} alt={media.filename} className="max-h-[60vh] max-w-full rounded-md" />
+  }
+  if (media.kind === 'video') {
+    return <video src={media.url} controls className="max-h-[60vh] max-w-full" />
+  }
+  return <audio src={media.url} controls className="w-full" />
 }

@@ -28,6 +28,9 @@ type Deps struct {
 	// (fail closed); the capability never substitutes a direct HTTP call.
 	Fetch UpstreamFetcher
 	Probe UpstreamProbe
+	// Media locates and reads the produced media attached to a call log. It may
+	// be nil (fail closed); the capability never opens a direct asset lookup.
+	Media CallLogMediaSource
 	// AllowInsecureBaseURL and AllowedProxyHosts are explicit construction-time
 	// policy values (default false/empty). They exist so a composition root can
 	// test or run an internal gateway without weakening the default URL policy.

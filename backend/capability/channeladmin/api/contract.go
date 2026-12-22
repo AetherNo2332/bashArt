@@ -180,6 +180,14 @@ type ApiCallLog struct {
 	LatencyMS         int64     `json:"latency_ms"`
 	ErrorSummary      string    `json:"error_summary,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
+
+	// MediaResourceID / MediaKind / MediaName are read-time projections only.
+	// They are never persisted (see migrations/00062_channeladmin.sql): the
+	// detail read resolves them from the task snapshot and assets on demand.
+	// The list axis deliberately does not backfill them to avoid an N+1 read.
+	MediaResourceID string `json:"media_resource_id,omitempty"`
+	MediaKind       string `json:"media_kind,omitempty"`
+	MediaName       string `json:"media_name,omitempty"`
 }
 
 // CallLogFilter is the admin read-axis filter for upstream call logs. Every
@@ -475,6 +483,38 @@ type CallLogReader interface {
 	CallLogs(ctx context.Context, filter CallLogFilter) (CallLogPage, error)
 	CallLogByID(ctx context.Context, id string) (ApiCallLog, error)
 	CallLogStats(ctx context.Context, filter CallLogFilter) (CallLogStats, error)
+}
+
+// LogMediaRef identifies the produced media attached to one call log. It is
+// resolved on read from the task snapshot and the assets record; no media
+// bytes or URL are persisted on the log row.
+type LogMediaRef struct {
+	ResourceID string
+	Kind       string
+	Name       string
+	MimeType   string
+	UserID     string
+}
+
+// CallLogMediaSource locates and reads the produced media for one call log.
+// The assembly adapter owns the task/assets wiring; an unwired port fails
+// closed. Owner mismatches and missing resources surface ErrNotFound.
+type CallLogMediaSource interface {
+	LocateLogMedia(ctx context.Context, log ApiCallLog) (LogMediaRef, error)
+	ReadLogMedia(ctx context.Context, ref LogMediaRef) ([]byte, error)
+}
+
+// CallLogMedia is the media projection served by the admin media endpoint.
+type CallLogMedia struct {
+	Kind     string
+	Name     string
+	MimeType string
+	Data     []byte
+}
+
+// CallLogMediaReader streams the produced media for one call log.
+type CallLogMediaReader interface {
+	CallLogMedia(ctx context.Context, id string) (CallLogMedia, error)
 }
 
 // CredentialReader is the only credential-returning port. It is consumed by the

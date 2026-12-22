@@ -13,7 +13,6 @@ import type {
   AdminStorageProbe,
   AdminStorageResourceStats,
   AnalyticsLogStats,
-  AnalyticsOverview,
   BillingBulkResolveResult,
   ChannelConfigImportResult,
   RedeemBatchCreateResult,
@@ -86,12 +85,6 @@ const EMPTY_BULK_RESOLVE: BillingBulkResolveResult = {
   failedCount: 0,
   skipped: 0,
   failed: [],
-}
-
-const UNAVAILABLE_OVERVIEW: AnalyticsOverview = {
-  quality: null,
-  queueSize: null,
-  cost: null,
 }
 
 const NULL_PROBE: Promise<AdminStorageProbe | null> = Promise.resolve(null)
@@ -212,10 +205,11 @@ listAffiliateCommissions: emptyPage,
     deleteBanner: async () => UNAVAILABLE_WRITE,
     listAgentLessons: emptyPage,
 
-    getAnalyticsOverview: async () => UNAVAILABLE_OVERVIEW,
+    getAnalyticsOverview: async () => null,
     listAnalyticsLogs: emptyPage,
     getCallLogDetail: nullRow,
     getCallLogStats: async (): Promise<AnalyticsLogStats | null> => null,
+    readCallLogMedia: nullBlob,
     exportCallLogsCsv: nullBlob,
   }
   return instance

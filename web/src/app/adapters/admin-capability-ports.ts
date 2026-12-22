@@ -27,6 +27,12 @@ import type {
   ChannelAdminPort,
   ChannelAdminError,
   CallLogAdminReadPort,
+  CallLogAnalytics,
+  CallLogAnalyticsFailureStat,
+  CallLogAnalyticsKpi,
+  CallLogAnalyticsModelStat,
+  CallLogAnalyticsTrendPoint,
+  CallLogAnalyticsUserStat,
   CallLogQuery,
   CallLogRecord,
   AdminChannelDTO,
@@ -64,8 +70,14 @@ import type {
   AdminStorageProbe as AdminProbeSummary,
   AdminStorageResourceQuery,
   AdminStorageResourceStats,
+  AnalyticsFailureStat,
+  AnalyticsKpi,
   AnalyticsLogQuery,
   AnalyticsLogStats,
+  AnalyticsModelStat,
+  AnalyticsOverview,
+  AnalyticsTrendPoint,
+  AnalyticsUserStat,
   AdminUserDetailView,
   AdminUserDraft,
   AdminUserGroupDraft,
@@ -993,13 +1005,17 @@ function detailFromWire(wire: AdminUserDetailWire): AdminUserDetailView {
   }
 }
 
-/** 域筛选查询 → 能力包筛选；空值省略不下发（不含分页）。 */
+/** 域筛选查询 → 能力包筛选；空值 / 空串省略不下发（不含分页）。 */
 function toCallLogFilters(query: AnalyticsLogQuery): CallLogQuery {
+  const empty = (value: string | null | undefined) =>
+    value === null || value === undefined || value.trim() === '' ? undefined : value.trim()
   return {
-    status: query.status ?? undefined,
-    model: query.model ?? undefined,
-    user_id: query.user ?? undefined,
-    keyword: query.keyword ?? undefined,
+    status: empty(query.status),
+    model: empty(query.model),
+    user_id: empty(query.user),
+    channel_id: empty(query.channel),
+    capability: empty(query.capability),
+    keyword: empty(query.keyword),
     from: query.from ?? undefined,
     to: query.to ?? undefined,
   }
@@ -1102,6 +1118,79 @@ function callLogToRow(record: CallLogRecord): AdminRow {
     method: record.method,
     endpointPath: record.endpoint_path,
     errorSummary: record.error_summary,
+    mediaResourceId: record.media_resource_id ?? '',
+    mediaKind: record.media_kind ?? '',
+    mediaName: record.media_name ?? '',
+  }
+}
+
+/** 分析聚合 wire → 域投影；空集合归一为 `[]`，不伪造指标。 */
+function analyticsKpiFromWire(kpi: CallLogAnalyticsKpi): AnalyticsKpi {
+  return {
+    total: kpi.total,
+    succeeded: kpi.succeeded,
+    failed: kpi.failed,
+    successRate: kpi.success_rate ?? null,
+    avgLatencyMs: kpi.avg_latency_ms,
+    p95LatencyMs: kpi.p95_latency_ms,
+    uniqueUsers: kpi.unique_users,
+  }
+}
+
+function analyticsTrendFromWire(row: CallLogAnalyticsTrendPoint): AnalyticsTrendPoint {
+  return {
+    day: row.day,
+    requests: row.requests,
+    succeeded: row.succeeded,
+    failed: row.failed,
+    successRate: row.success_rate,
+    avgLatencyMs: row.avg_latency_ms,
+  }
+}
+
+function analyticsModelFromWire(row: CallLogAnalyticsModelStat): AnalyticsModelStat {
+  return {
+    model: row.model,
+    capability: row.capability,
+    requests: row.requests,
+    succeeded: row.succeeded,
+    failed: row.failed,
+    successRate: row.success_rate,
+    uniqueUsers: row.unique_users,
+    avgLatencyMs: row.avg_latency_ms,
+  }
+}
+
+function analyticsUserFromWire(row: CallLogAnalyticsUserStat): AnalyticsUserStat {
+  return {
+    userId: row.user_id,
+    requests: row.requests,
+    succeeded: row.succeeded,
+    failed: row.failed,
+    successRate: row.success_rate,
+    lastSeenAt: row.last_seen_at,
+  }
+}
+
+function analyticsFailureFromWire(row: CallLogAnalyticsFailureStat): AnalyticsFailureStat {
+  return {
+    model: row.model,
+    capability: row.capability,
+    errorSummary: row.error_summary,
+    count: row.count,
+    lastSeenAt: row.last_seen_at,
+  }
+}
+
+function analyticsOverviewFromWire(wire: CallLogAnalytics): AnalyticsOverview {
+  return {
+    from: wire.from,
+    to: wire.to,
+    kpi: analyticsKpiFromWire(wire.kpi),
+    trend: (wire.trend ?? []).map(analyticsTrendFromWire),
+    models: (wire.models ?? []).map(analyticsModelFromWire),
+    users: (wire.users ?? []).map(analyticsUserFromWire),
+    failures: (wire.failures ?? []).map(analyticsFailureFromWire),
   }
 }
 
@@ -1124,7 +1213,11 @@ export function createAdminCapabilityPorts(
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
-  channelAdmin: ChannelAdminPort & Pick<CallLogAdminReadPort, 'listLogs' | 'logDetail' | 'logStats' | 'exportLogsCsv'>,
+  channelAdmin: ChannelAdminPort &
+    Pick<
+      CallLogAdminReadPort,
+      'listLogs' | 'logDetail' | 'logStats' | 'logMedia' | 'logAnalytics' | 'exportLogsCsv'
+    >,
   announcements: AnnouncementsAdminPort,
   workbench: Pick<WorkbenchAdapter, 'listAdminTools'>,
   protocol: ProtocolCatalogPort,
@@ -1889,6 +1982,26 @@ export function createAdminCapabilityPorts(
         )
       } catch {
         // 分类化失败（含 forbidden / 网络 / abort）归一为不可用，不吞成假文件。
+        return null
+      }
+    },
+
+    async getAnalyticsOverview(): Promise<AnalyticsOverview | null> {
+      try {
+        // 分析聚合缺省最近 30 天：不带筛选键，由后端取默认区间。
+        const overview = await channelAdmin.logAnalytics()
+        return analyticsOverviewFromWire(overview)
+      } catch {
+        // 分类化失败 / 未接通归一为 null，看板走空态，不造假指标。
+        return null
+      }
+    },
+
+    async readCallLogMedia(id: string): Promise<Blob | null> {
+      try {
+        return await channelAdmin.logMedia(id)
+      } catch {
+        // 无媒体 / 404 / 分类化失败归一为 null，UI 不假装成功。
         return null
       }
     },

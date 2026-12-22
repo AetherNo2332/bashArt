@@ -314,8 +314,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.overview.title',
     descriptionKey: 'admin.config.overview.description',
     kind: 'overview',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
     port: 'getAnalyticsOverview',
   },
   {

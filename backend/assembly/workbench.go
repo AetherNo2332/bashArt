@@ -165,6 +165,19 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	taskSQL, err := taskstore.New(taskstore.Deps{
+		DB: handle, Now: now, NewID: newID,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// callLogMedia resolves the produced media for an admin call-log read from
+	// the task snapshot and assets. It is injected as a narrow port so the
+	// channeladmin capability never imports another capability's implementation.
+	callLogMedia := callLogMediaSource{tasks: taskSQL, assets: slice1.Assets}
+
 	// Probe stays unwired this round: the upstream probe reuses the neutral
 	// provider/protocol execution transport and is registered as follow-up debt.
 	// POST /admin/channel-models/{id}/probe therefore fails closed with
@@ -173,6 +186,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	channelModule, err := channeladmin.New(channeladminapi.Deps{
 		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
 		Fetch: channelUpstreamFetch{client: outboundClient},
+		Media: callLogMedia,
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
 	})
 	if err != nil {
@@ -221,12 +235,6 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.Generation = generationModule
 
-	taskSQL, err := taskstore.New(taskstore.Deps{
-		DB: handle, Now: now, NewID: newID,
-	})
-	if err != nil {
-		return nil, err
-	}
 	authorizer, err := authorization.New(authorization.Deps{
 		Targets: slice1.Identity, Resolver: canvasTargetResolver{canvas: slice1.Canvas}, Now: now,
 	})
@@ -284,7 +292,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	callLogHandler, err := channelsurface.NewCallLogHandler(channelsurface.CallLogDeps{
-		Reader: channelModule, Authorize: adminHook,
+		Reader: channelModule, Media: channelModule, Analytics: channelModule, Authorize: adminHook,
 	})
 	if err != nil {
 		return nil, err

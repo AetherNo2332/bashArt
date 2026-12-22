@@ -320,6 +320,8 @@ export interface AdminPorts {
   getCallLogDetail(id: string): Promise<AdminRow | null>
   /** 调用日志聚合统计（总数 / 成功 / 失败 / 平均时延）。 */
   getCallLogStats(query: AnalyticsLogQuery): Promise<AnalyticsLogStats | null>
+  /** 读取日志关联媒体字节；未接通 / 无媒体 / 分类化失败归一为 null，不造假文件。 */
+  readCallLogMedia(id: string): Promise<Blob | null>
   /** 导出当前筛选的调用日志 CSV；未接通 / 分类化失败归一为 null，不造假文件。 */
   exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | null>
 }

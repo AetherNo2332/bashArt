@@ -965,6 +965,10 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
     const listQueries: CallLogQuery[] = []
     const statsQueries: CallLogQuery[] = []
     const exportQueries: CallLogQuery[] = []
+    const mediaCalls: string[] = []
+    const analyticsQueries: (CallLogQuery | undefined)[] = []
+    const mediaShouldFail = { value: false }
+    const analyticsShouldFail = { value: false }
     const channelAdmin = {
       async listLogs(query: CallLogQuery) {
         listQueries.push(query)
@@ -989,6 +993,9 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
               latency_ms: 120,
               error_summary: 'boom',
               created_at: '2026-12-19T10:00:00Z',
+              media_resource_id: 'media-1',
+              media_kind: 'image',
+              media_name: 'poster.png',
             },
           ],
           total: 1,
@@ -1006,8 +1013,42 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
       async logDetail() {
         throw new Error('unused')
       },
+      async logMedia(id: string) {
+        mediaCalls.push(id)
+        if (mediaShouldFail.value) throw new Error('boom')
+        return new Blob(['media'], { type: 'image/png' })
+      },
+      async logAnalytics(query: CallLogQuery | undefined) {
+        analyticsQueries.push(query)
+        if (analyticsShouldFail.value) throw new Error('boom')
+        return {
+          from: '2026-11-22T00:00:00Z',
+          to: '2026-12-22T00:00:00Z',
+          kpi: {
+            total: 10,
+            succeeded: 8,
+            failed: 2,
+            success_rate: 0.8,
+            avg_latency_ms: 120,
+            p95_latency_ms: 320,
+            unique_users: 3,
+          },
+          trend: [
+            { day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, success_rate: 0.75, avg_latency_ms: 110 },
+          ],
+          models: [
+            { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120 },
+          ],
+          users: [
+            { user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z' },
+          ],
+          failures: [
+            { model: 'm1', capability: 'image', error_summary: 'boom', count: 2, last_seen_at: '2026-12-21T10:00:00Z' },
+          ],
+        }
+      },
     } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
-    return { channelAdmin, listQueries, statsQueries, exportQueries }
+    return { channelAdmin, listQueries, statsQueries, exportQueries, mediaCalls, analyticsQueries, mediaShouldFail, analyticsShouldFail }
   }
 
   const query = {
@@ -1016,6 +1057,8 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
     status: 'failed',
     model: 'm1',
     user: 'u1',
+    channel: 'c1',
+    capability: 'image',
     keyword: 'timeout',
     from: '2026-12-19T00:00:00.000Z',
     to: '2026-12-19T23:59:59.000Z',
@@ -1045,6 +1088,8 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
         status: 'failed',
         model: 'm1',
         user_id: 'u1',
+        channel_id: 'c1',
+        capability: 'image',
         keyword: 'timeout',
         from: '2026-12-19T00:00:00.000Z',
         to: '2026-12-19T23:59:59.000Z',
@@ -1084,11 +1129,95 @@ describe('admin 适配器：调用日志筛选映射与导出', () => {
         status: 'failed',
         model: 'm1',
         user_id: 'u1',
+        channel_id: 'c1',
+        capability: 'image',
         keyword: 'timeout',
         from: '2026-12-19T00:00:00.000Z',
         to: '2026-12-19T23:59:59.000Z',
       },
     ])
+  })
+
+  test('readCallLogMedia 回传媒体 Blob；失败归一 null，日志行映射携带 media 字段', async () => {
+    const fake = fakeChannel()
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      fake.channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const blob = await ports.readCallLogMedia('log-1')
+    expect(blob).toBeInstanceOf(Blob)
+    expect(fake.mediaCalls).toEqual(['log-1'])
+
+    const page = await ports.listAnalyticsLogs(query)
+    expect(page?.rows[0]).toMatchObject({
+      mediaResourceId: 'media-1',
+      mediaKind: 'image',
+      mediaName: 'poster.png',
+    })
+
+    fake.mediaShouldFail.value = true
+    const failed = await ports.readCallLogMedia('log-1')
+    expect(failed).toBeNull()
+  })
+
+  test('getAnalyticsOverview 映射分析聚合 DTO 为域投影；失败归一 null', async () => {
+    const fake = fakeChannel()
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      fake.channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const overview = await ports.getAnalyticsOverview()
+    expect(overview).toEqual({
+      from: '2026-11-22T00:00:00Z',
+      to: '2026-12-22T00:00:00Z',
+      kpi: {
+        total: 10,
+        succeeded: 8,
+        failed: 2,
+        successRate: 0.8,
+        avgLatencyMs: 120,
+        p95LatencyMs: 320,
+        uniqueUsers: 3,
+      },
+      trend: [
+        { day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, successRate: 0.75, avgLatencyMs: 110 },
+      ],
+      models: [
+        { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, successRate: 0.8, uniqueUsers: 3, avgLatencyMs: 120 },
+      ],
+      users: [
+        { userId: 'u1', requests: 5, succeeded: 4, failed: 1, successRate: 0.8, lastSeenAt: '2026-12-21T10:00:00Z' },
+      ],
+      failures: [
+        { model: 'm1', capability: 'image', errorSummary: 'boom', count: 2, lastSeenAt: '2026-12-21T10:00:00Z' },
+      ],
+    })
+    // 分析聚合缺省最近 30 天：不传任何筛选键（参数为 undefined）。
+    expect(fake.analyticsQueries).toEqual([undefined])
+
+    fake.analyticsShouldFail.value = true
+    const nullOverview = await ports.getAnalyticsOverview()
+    expect(nullOverview).toBeNull()
   })
 })
 

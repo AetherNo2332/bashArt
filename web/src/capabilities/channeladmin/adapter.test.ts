@@ -422,4 +422,62 @@ describe('capabilities/channeladmin adapter', () => {
     )
     expect(await blob.text()).toBe(body)
   })
+
+  test('logMedia 读取日志媒体字节并保留 Content-Type；404 按现有分类抛错', async () => {
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.includes('missing')) {
+        return jsonResponse(404, { code: 'channeladmin.not_found', message: 'no media' })
+      }
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const blob = await adapter.logMedia('log-1')
+    expect(blob).toBeInstanceOf(Blob)
+    expect(blob.type).toBe('image/png')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/api-logs/log-1/media')
+
+    const missing = await adapter.logMedia('missing').catch((err) => err)
+    expect(missing.kind).toBe('not_found')
+    expect(missing.status).toBe(404)
+  })
+
+  test('logAnalytics 走分析聚合端点，丢弃 page/page_size 并原样回传 DTO', async () => {
+    const analytics = {
+      from: '2026-11-22T00:00:00Z',
+      to: '2026-12-22T00:00:00Z',
+      kpi: {
+        total: 10,
+        succeeded: 8,
+        failed: 2,
+        success_rate: 0.8,
+        avg_latency_ms: 120,
+        p95_latency_ms: 320,
+        unique_users: 3,
+      },
+      trend: [{ day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, success_rate: 0.75, avg_latency_ms: 110 }],
+      models: [{ model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120 }],
+      users: [{ user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z' }],
+      failures: [{ model: 'm1', capability: 'image', error_summary: 'boom', count: 2, last_seen_at: '2026-12-21T10:00:00Z' }],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, analytics))
+    const adapter = createChannelAdminAdapter({ baseUrl: '/api', fetchImpl })
+
+    const got = await adapter.logAnalytics({
+      page: 3,
+      page_size: 5,
+      model: 'm1',
+      status: 'succeeded',
+    })
+
+    expect(got).toEqual(analytics)
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/api/admin/api-logs/analytics?model=m1&status=succeeded')
+  })
 })

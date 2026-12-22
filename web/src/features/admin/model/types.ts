@@ -258,11 +258,67 @@ export interface AdminStorageResourceStats {
   failedDeletion: number
 }
 
-/** 分析总览占位指标（未接入时各值为 null）。 */
+/** 运行总览 KPI 汇总（域投影；`successRate` 0..1，无请求时为 null）。 */
+export interface AnalyticsKpi {
+  total: number
+  succeeded: number
+  failed: number
+  successRate: number | null
+  avgLatencyMs: number
+  p95LatencyMs: number
+  uniqueUsers: number
+}
+
+/** 运行总览按日趋势点。 */
+export interface AnalyticsTrendPoint {
+  day: string
+  requests: number
+  succeeded: number
+  failed: number
+  successRate: number
+  avgLatencyMs: number
+}
+
+/** 运行总览按模型聚合统计行。 */
+export interface AnalyticsModelStat {
+  model: string
+  capability: string
+  requests: number
+  succeeded: number
+  failed: number
+  successRate: number
+  uniqueUsers: number
+  avgLatencyMs: number
+}
+
+/** 运行总览按用户聚合统计行。 */
+export interface AnalyticsUserStat {
+  userId: string
+  requests: number
+  succeeded: number
+  failed: number
+  successRate: number
+  lastSeenAt: string
+}
+
+/** 运行总览失败归因聚合行。 */
+export interface AnalyticsFailureStat {
+  model: string
+  capability: string
+  errorSummary: string
+  count: number
+  lastSeenAt: string
+}
+
+/** 运行总览分析看板（域投影；空集合为 `[]`，models/users/failures 后端截断 ≤50）。 */
 export interface AnalyticsOverview {
-  quality: number | null
-  queueSize: number | null
-  cost: number | null
+  from: string
+  to: string
+  kpi: AnalyticsKpi
+  trend: AnalyticsTrendPoint[]
+  models: AnalyticsModelStat[]
+  users: AnalyticsUserStat[]
+  failures: AnalyticsFailureStat[]
 }
 
 /**
@@ -275,6 +331,8 @@ export interface AnalyticsLogQuery {
   status: string | null
   model: string | null
   user: string | null
+  channel: string | null
+  capability: string | null
   keyword?: string | null
   /** 起始时间（含），RFC3339；空 / null 不下发。 */
   from?: string | null

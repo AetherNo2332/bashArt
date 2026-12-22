@@ -81,7 +81,7 @@
 
 - **改动**：核实并补齐 `api_call_logs` 写链路（`assembly/calllog_recorder.go` best-effort 同步记录，不轮询/不起 goroutine/不重试，不阻断执行；6 处挂载）；channeladmin 调用日志管理读面（列表/详情/统计/CSV 导出），迁移 `00062_channeladmin.sql`；前端 admin logs 面板 + 详情抽屉接真实能力包。
 - **测试证据**：写链路挂载测试；calllog store SQLite 实库；读面 http 用例；前端面板/适配器窄测；后端 build/arch、前端 typecheck/lint/i18n/build 通过。
-- **遗留债务**：DEBT-FB-01 feedback 域空白（P1）；DEBT-DIAG-01 diagnostics 未建（P1）；DEBT-ANALYTICS-01 analytics 聚合大看板未建（P2）；DEBT-RECOVERY-01 失败任务恢复链路未做（P2）；DEBT-MEDIA-01 日志媒体预览/下载端点未做；DEBT-FILTER-01 前端筛选控件未接；DEBT-PG-01 PG 未验证；DEBT-PG-02 pg_live 装配测试基线编译缺口（归属 payment/assembly）。
+- **遗留债务**：DEBT-FB-01 feedback 域空白（P1）；DEBT-DIAG-01 diagnostics 未建（P1）；DEBT-ANALYTICS-01 analytics 聚合大看板部分完成（2026-12-22 已补日志维度 KPI/趋势/模型·用户·失败/CSV 看板；任务·账本·活跃用户维度仍未建，P2）；DEBT-RECOVERY-01 失败任务恢复链路未做（P2）；DEBT-PG-01 PG 未验证；DEBT-PG-02 pg_live 装配测试基线编译缺口（归属 payment/assembly）。**已关闭（2026-12-22）**：DEBT-FILTER-01（渠道/能力等全筛选控件接入）、DEBT-MEDIA-01（日志媒体读时投影 + `/admin/api-logs/{id}/media` 预览下载）；证据见 `logs-feedback.md` §10。
 
 ### 3.6 identity-access（`021950b18`）
 

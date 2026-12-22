@@ -918,6 +918,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     async exportLogsCsv() {
       throw new Error('unused')
     },
+    async logMedia() {
+      throw new Error('unused')
+    },
+    async logAnalytics() {
+      throw new Error('unused')
+    },
   }
   const unusedIdentity = {
     async listUsers() {
@@ -1832,6 +1838,8 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
         async logDetail() { throw new Error('unused') },
         async logStats() { throw new Error('unused') },
         async exportLogsCsv() { throw new Error('unused') },
+        async logMedia() { throw new Error('unused') },
+        async logAnalytics() { throw new Error('unused') },
       },
       announcementsFake,
       unusedWorkbench,
@@ -2435,6 +2443,8 @@ describe('identity admin → admin 目录写端口翻译', () => {
         async logDetail() { throw new Error('unused') },
         async logStats() { throw new Error('unused') },
         async exportLogsCsv() { throw new Error('unused') },
+        async logMedia() { throw new Error('unused') },
+        async logAnalytics() { throw new Error('unused') },
       },
       {
         async listAnnouncements() { return { items: [], total: 0, page: 1, page_size: 20 } },

@@ -21,6 +21,7 @@ import type {
   ChannelWriteDTO,
   ChannelTransferFileDTO,
   ChannelTransferResultDTO,
+  CallLogAnalytics,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
@@ -290,6 +291,41 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
           fetchImpl,
         ),
       )
+    },
+    async logMedia(id, signal) {
+      return run(async () => {
+        const response = await fetchImpl(
+          joinUrl(baseUrl, `/admin/api-logs/${encodeURIComponent(id)}/media`),
+          { method: 'GET', credentials: 'include', signal },
+        )
+        if (!response.ok) {
+          const text = await response.text()
+          let code = ''
+          let message = `HTTP ${response.status}`
+          try {
+            const body = JSON.parse(text) as { code?: unknown; message?: unknown }
+            code = typeof body.code === 'string' ? body.code : ''
+            message = typeof body.message === 'string' ? body.message : message
+          } catch {
+            // 非 JSON 错误体保留裸文本，分类落到 HTTP status。
+          }
+          throw classify(code, response.status, message)
+        }
+        const bytes = await response.arrayBuffer()
+        const contentType = response.headers.get('Content-Type') ?? ''
+        return new Blob([bytes], contentType ? { type: contentType } : undefined)
+      })
+    },
+    async logAnalytics(query, signal) {
+      return run(() => {
+        // 分析聚合不带分页键：page / page_size 只属于列表与导出端点。
+        const { page: _page, page_size: _pageSize, ...filters } = query ?? {}
+        return requestJson<CallLogAnalytics>(
+          joinUrl(baseUrl, `/admin/api-logs/analytics${suffix(filters)}`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+      })
     },
     async exportLogsCsv(query, signal) {
       return run(async () => {

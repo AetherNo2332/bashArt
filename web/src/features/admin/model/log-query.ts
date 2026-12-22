@@ -11,6 +11,8 @@ export function emptyLogQuery(): AnalyticsLogQuery {
     status: null,
     model: null,
     user: null,
+    channel: null,
+    capability: null,
     keyword: null,
     from: null,
     to: null,

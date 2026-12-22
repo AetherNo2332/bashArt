@@ -3,6 +3,7 @@ import type {
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
+  CallLogAnalytics,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
@@ -66,10 +67,14 @@ export interface ChannelAdminPort {
   importChannels(file: ChannelTransferFileDTO): Promise<ChannelTransferResultDTO>
 }
 
-/** 调用日志管理员读轴：分页列表、详情、聚合统计与 CSV 导出（非管理员 403）。 */
+/** 调用日志管理员读轴：分页列表、详情、聚合统计、媒体与 CSV 导出（非管理员 403）。 */
 export interface CallLogAdminReadPort {
   listLogs(query?: CallLogQuery, signal?: AbortSignal): Promise<CallLogPage>
   logDetail(id: string, signal?: AbortSignal): Promise<CallLogRecord>
   logStats(query?: CallLogQuery, signal?: AbortSignal): Promise<CallLogStats>
+  /** 读取日志关联媒体原始字节；无媒体 / 非 2xx 抛分类化 `ChannelAdminError`。 */
+  logMedia(id: string, signal?: AbortSignal): Promise<Blob>
+  /** 运行总览分析聚合；query 复用日志筛选，缺省最近 30 天。 */
+  logAnalytics(query?: CallLogQuery, signal?: AbortSignal): Promise<CallLogAnalytics>
   exportLogsCsv(query?: CallLogQuery, signal?: AbortSignal): Promise<Blob>
 }

@@ -10,6 +10,8 @@
 
 后端 `api_call_logs` 写链路已核实并补齐落库；channeladmin 调用日志管理读面（列表 / 详情 / 统计 / CSV 导出）已接通合同、store、HTTP 装配与 SQLite 实库测试；前端 admin logs 面板与详情抽屉已接真实能力包，未接轴保持空态、不造假。feedback 基础闭环、diagnostics、analytics 聚合看板、失败恢复链路按报告优先级后置，登记为遗留债务。
 
+> **2026-12-22 补齐复核**：`DEBT-FILTER-01`、`DEBT-MEDIA-01` 已关闭；`DEBT-ANALYTICS-01` 已补日志维度聚合看板（任务 / 账本维度仍未建，保留未关闭）；详见 §10。
+
 ## 2. 范围裁决
 
 | 项 | 报告优先级 | 本轮处理 |
@@ -123,10 +125,10 @@
 | --- | --- | --- | --- | --- | --- |
 | DEBT-FB-01 | feedback 域完全空白：无 `capability/feedback`、无迁移 / ownership；account `getFeedbacks`、admin `listFeedbacks` 保持 fallback 空态 | 后续 feedback lane（报告 §4.1 / P1） | 用户无法提交反馈，管理侧无反馈收件箱 | 前端保持空态外壳，不造假成功回执 | feedback 合同 → store → 迁移 → surface → 两端适配落地 |
 | DEBT-DIAG-01 | diagnostics 预览 / 导出 / 客户端事件采集未建；account `exportDiagnostics` 回退 null | 后续 diagnostics lane（报告 §4.4 / P1） | 用户无法导出诊断包 | 诊断 pane 空态占位 | 诊断聚合只读投影 + 脱敏 zip + 前端采集链路落地 |
-| DEBT-ANALYTICS-01 | analytics 聚合大看板未建；`getAnalyticsOverview` 仍 fallback；无 KPI / 趋势 / 模型·用户·失败表 | 后续 analytics lane（报告 §4.3 / P2） | 运营总览不可用 | overview 三卡空态 | 基于日志 / 任务 / 账本投影的聚合合同与导出落地 |
-| DEBT-RECOVERY-01 | 失败任务恢复链路（查询上游 / URL 转存 / 媒体重排 / 批量）未做；强依赖 task 执行域与 billing 重试 / 退款规则 | task / billing 协作域（报告 §6.1 / P2） | 失败视频任务不可在管理侧恢复 | 前端无恢复动作入口 | task 上游查询、URL 转存、媒体重排计费与退款约束明确后开放 |
-| DEBT-MEDIA-01 | 旧仓日志媒体预览 / 下载端点 `/admin/api-logs/:id/media` 未做；当前表无媒体投影字段 | channeladmin / assets（后续） | 日志内媒体不可预览下载 | 详情抽屉不展示媒体 | 媒体投影字段落库并复用 assets 访问面后补端点 |
-| DEBT-FILTER-01 | 前端 logs 列表未接关键词 / 渠道 / 能力 / 日期范围筛选输入控件；后端读轴已支持 filter，当前只透传默认 query | channeladmin 前端（后续小项） | 管理侧只能按默认分页浏览 | 面板展示全量默认分页 | 筛选控件接入 `CallLogFilter` 各字段 |
+| DEBT-ANALYTICS-01（部分完成） | **2026-12-22**：日志维度聚合已落地（`GET /admin/api-logs/analytics` 的 KPI / P95 / 趋势 / 模型·用户·失败排行 + 前端运行总览真实看板 + CSV 导出）；**仍缺**任务 / 账本投影与活跃用户口径，退出条件未完全满足 | 后续 analytics lane（报告 §4.3 / P2） | 任务 / 财务 / 活跃用户维度运营总览仍不可用 | 运行总览已显示日志维度真实聚合与空态，不造假指标 | 基于日志 / 任务 / 账本投影的完整聚合合同与导出落地 |
+| DEBT-RECOVERY-01 | **2026-12-22 复核仍开放**：失败任务恢复链路（查询上游 / URL 转存 / 媒体重排 / 批量）未做；强依赖 task 执行域与 billing 重试 / 退款规则，本轮未造恢复假入口 | task / billing 协作域（报告 §6.1 / P2） | 失败视频任务不可在管理侧恢复 | 前端无恢复动作入口 | task 上游查询、URL 转存、媒体重排计费与退款约束明确后开放 |
+| ~~DEBT-MEDIA-01~~ **已关闭（2026-12-22）** | 2026-12-22 补齐：详情读时从 task 快照 + assets 推导媒体投影（`media_resource_id / media_kind / media_name`，不落库，owner 双校验），新增 `GET /admin/api-logs/{id}/media`（Range / `?download=1` / `private, no-store`），前端详情抽屉媒体预览与下载；证据见 §10 | channeladmin + assembly + admin 前端 | 已消除 | — | 已验证通过（见 §10） |
+| ~~DEBT-FILTER-01~~ **已关闭（2026-12-22）** | 2026-12-22 补齐：状态 / 模型 / 用户 / 渠道 / 能力 / 关键词 / 时间范围筛选控件全部接入 `CallLogFilter`，adapter 映射 `channel_id` / `capability`；证据见 §10 | channeladmin 前端 | 已消除 | — | 已验证通过（见 §10） |
 | DEBT-PG-01 | PG 实库 DSN 未设置，SQL 变动仅经 SQLite 实库测试验证 | 集成 / 环境 | PG 方言行为未回归 | 迁移为加法列 + 标准索引，SQL 用 `?` 占位并经 sqltext 处理 | 环境补齐 `BASHART_TEST_PG_DSN` 后跑 PG 实库回归 |
 | DEBT-PG-02 | `assembly/pg_live_notify_retry_test.go` 在 pg_live tag 下编译缺口：`notifyGateway` 未实现 `payment/api.Gateway.Query`；基线 `742cee216` 即存在，与本 lane 改动无关 | payment / assembly 域 | pg_live 装配测试包不能整体编译（channeladmin 包不受影响） | 本 lane 未触碰该文件，未顺手修复 | 对应 payment/assembly lane 对齐 `Gateway` 接口后恢复 pg_live 编译 |
 
@@ -176,3 +178,27 @@
 - `c9f0599cc` — feat(backend): channeladmin 调用日志管理读面（合同 / store / HTTP / 装配 / 00062 迁移）
 - `145174687` — feat(front): admin 调用日志面板接线（能力包 / adapter / registry / 面板 / i18n）
 - 本报告文件本身随分支提交（HEAD 为 docs 提交），不在上表自引用哈希。
+
+## 10. 2026-12-22 请求明细补齐复核（债务勾销）
+
+承接「请求明细补齐施工」指令，在管理后台请求明细与运行总览面补齐以下内容并实测（架构落点仍为 `capability/channeladmin`，未新建 observability/requestlog 能力包，未改 `api_call_logs` 表结构）。
+
+### 10.1 补齐内容
+
+- **筛选补齐（关闭 DEBT-FILTER-01）**：`AnalyticsLogQuery` 增加 `channel` / `capability`，`emptyLogQuery()`、`use-admin-data` 依赖与 `toCallLogFilters` 同步映射 `channel_id` / `capability`；`logs-pane` 新增渠道（选项来自 `ports.listChannels()`，失败 / 空仅留“全部渠道”）与能力（全部 + text/image/video/audio）筛选控件，进入列表 / 统计 / 导出 query，重置清空。
+- **媒体投影与预览下载（关闭 DEBT-MEDIA-01）**：`ApiCallLog` 增加读时投影字段 `media_resource_id / media_kind / media_name`（不落库），详情读经注入端口 best-effort 从 task 快照 + assets 推导（`snapshot.UserID == log.UserID`、`resource.UserID == ref.UserID` 双校验，缺失 / 不匹配 404）；新增 `GET|HEAD /admin/api-logs/{id}/media`（`http.ServeContent` Range 206、`?download=1` 附件、`private, no-store`、安全文件名）；前端能力包增加 `logMedia`，admin 端口增加 `readCallLogMedia`，详情抽屉按 `mediaKind` 提供预览（`<img>` / `<video controls>` / `<audio controls>`）与下载，对象 URL 关闭 / 切换 / 卸载时回收，失败走 warning Notice。
+- **日志维度运行总览（DEBT-ANALYTICS-01 部分完成）**：新增 `GET /admin/api-logs/analytics`（复用 `CallLogFilter`，缺省最近 30 天、跨度上限 366 天、非法窗口 400），只读聚合 `api_call_logs`：KPI（total / succeeded / failed / success_rate / avg / P95 / unique_users）、UTC 日趋势、模型·用户·失败排行（各按次数降序 LIMIT 50，空数组为 `[]`，分母 0 时 success_rate 为 `null`；P95 用 `ORDER BY latency_ms LIMIT 1 OFFSET (total-1)*95/100`）；`api.Store` 未改，经窄接口 `CallLogAnalyticsStore` 断言接入。前端 `overview-pane` 替换为真实看板（6 张 KPI、趋势条形列表、模型 / 用户 / 失败表、请求明细 CSV 导出），`getAnalyticsOverview` 接真实 `logAnalytics()`，`registry` 移除 overview 占位 `gap: B-06`。**未做**任务 / 账本投影与活跃用户口径，故该债务保留未关闭。
+- **未做**：`DEBT-RECOVERY-01`（查询上游 / URL 转存 / 媒体重排 / 批量）仍依赖 task 执行域与 billing 规则，未造恢复入口。
+
+### 10.2 实测证据（2026-12-22）
+
+- 后端：`go test -count=1 ./capability/channeladmin/...` 全部 ok；`go test -count=1 ./assembly/ -run 'CallLog|Workbench|Admin'` ok（并行施工全量 `./assembly/` 亦 ok）；`go build ./...` exit 0；`go run ./scripts/arch` → `arch: OK (0 findings, no baseline, no exemptions)`。
+- 前端：`bun run i18n:check` → `3077 keys × 2 locales` 一致；`bun run typecheck` 无错误；`bun test --isolate src/features/admin src/capabilities/channeladmin src/app/adapters` → 320 pass / 0 fail；`bun run test` → 1597 pass / 0 fail（234 文件）；`bun run guard` 通过（1006 文件）；`bun run build` ✓ built。
+- 后端新增测试文件：`capability/channeladmin/store/calllog_analytics_sqlite_test.go`、`capability/channeladmin/module_media_analytics_test.go`、`capability/channeladmin/surface/http/calllogs_media_analytics_test.go`、`assembly/calllog_media_test.go`。
+- 未提交（本轮改动留在工作区，未 `git add/commit`；工作区其它 storage quota / OSS WIP 原样保留）。
+
+### 10.3 债务表变化
+
+- 关闭：`DEBT-FILTER-01`、`DEBT-MEDIA-01`（证据见 §10.2）。
+- 部分完成、仍开放：`DEBT-ANALYTICS-01`（日志维度已落地；任务 / 账本维度与活跃用户口径未做）。
+- 仍开放：`DEBT-FB-01`、`DEBT-DIAG-01`、`DEBT-RECOVERY-01`、`DEBT-PG-01`、`DEBT-PG-02`。

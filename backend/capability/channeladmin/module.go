@@ -23,6 +23,7 @@ type Module struct {
 	newID    func() (string, error)
 	fetch    api.UpstreamFetcher
 	probe    api.UpstreamProbe
+	media    api.CallLogMediaSource
 	channels *channels.T
 	pricing  *pricingtier.T
 	logs     *calllog.T
@@ -51,7 +52,7 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	return &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
-		fetch: deps.Fetch, probe: deps.Probe, channels: ch, pricing: pr, logs: cl, transfer: tr}, nil
+		fetch: deps.Fetch, probe: deps.Probe, media: deps.Media, channels: ch, pricing: pr, logs: cl, transfer: tr}, nil
 }
 
 func (m *Module) stamp() time.Time {
@@ -697,14 +698,75 @@ func (m *Module) CallLogs(ctx context.Context, filter api.CallLogFilter) (api.Ca
 	return api.CallLogPage{Items: items, Total: total, Page: page}, nil
 }
 
-// CallLogByID returns one call log by id.
+// CallLogByID returns one call log by id. When the media source is wired, the
+// detail read best-effort resolves the attached produced media projection; a
+// locate failure never fails the detail response.
 func (m *Module) CallLogByID(ctx context.Context, id string) (api.ApiCallLog, error) {
-	return m.store.CallLogByID(ctx, id)
+	entry, err := m.store.CallLogByID(ctx, id)
+	if err != nil {
+		return entry, err
+	}
+	if m.media != nil {
+		if ref, locateErr := m.media.LocateLogMedia(ctx, entry); locateErr == nil {
+			entry.MediaResourceID = ref.ResourceID
+			entry.MediaKind = ref.Kind
+			entry.MediaName = ref.Name
+		}
+	}
+	return entry, nil
+}
+
+// CallLogMedia resolves and reads the produced media for one call log. A nil
+// media source fails closed; owner mismatches and missing resources surface
+// ErrNotFound through the source.
+func (m *Module) CallLogMedia(ctx context.Context, id string) (api.CallLogMedia, error) {
+	if m.media == nil {
+		return api.CallLogMedia{}, api.ErrOutboundUnavailable
+	}
+	entry, err := m.store.CallLogByID(ctx, id)
+	if err != nil {
+		return api.CallLogMedia{}, err
+	}
+	ref, err := m.media.LocateLogMedia(ctx, entry)
+	if err != nil {
+		return api.CallLogMedia{}, err
+	}
+	data, err := m.media.ReadLogMedia(ctx, ref)
+	if err != nil {
+		return api.CallLogMedia{}, err
+	}
+	return api.CallLogMedia{Kind: ref.Kind, Name: ref.Name, MimeType: ref.MimeType, Data: data}, nil
 }
 
 // CallLogStats aggregates the filtered call log.
 func (m *Module) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
 	return m.store.CallLogStats(ctx, filter)
+}
+
+// analyticsMaxWindow bounds the analytics time span: a wider window is a
+// caller error (ErrInvalidCallLog, HTTP 400). It is an advisory upper bound on
+// the read window, not a structural split threshold.
+const analyticsMaxWindow = 366 * 24 * time.Hour
+
+// CallLogAnalytics resolves the default time window, validates it and delegates
+// the aggregate read to the analytics store. A store that does not implement
+// the narrow analytics port fails closed with ErrOutboundUnavailable (503).
+func (m *Module) CallLogAnalytics(ctx context.Context, filter api.CallLogFilter) (api.CallLogAnalytics, error) {
+	store, ok := m.store.(api.CallLogAnalyticsStore)
+	if !ok {
+		return api.CallLogAnalytics{}, fmt.Errorf("channeladmin: analytics store is not wired: %w", api.ErrOutboundUnavailable)
+	}
+	now := m.stamp()
+	if filter.To.IsZero() {
+		filter.To = now
+	}
+	if filter.From.IsZero() {
+		filter.From = filter.To.Add(-30 * 24 * time.Hour)
+	}
+	if filter.From.After(filter.To) || filter.To.Sub(filter.From) > analyticsMaxWindow {
+		return api.CallLogAnalytics{}, fmt.Errorf("%w: analytics time window is invalid", api.ErrInvalidCallLog)
+	}
+	return store.CallLogAnalytics(ctx, filter)
 }
 
 // ExportChannels builds a credential-free portable envelope for the selected
@@ -990,10 +1052,12 @@ func exportTier(tier api.PriceTier) api.ChannelTransferTier {
 }
 
 var (
-	_ api.Directory        = (*Module)(nil)
-	_ api.Admin            = (*Module)(nil)
-	_ api.CallLogger       = (*Module)(nil)
-	_ api.CallLogReader    = (*Module)(nil)
-	_ api.CredentialReader = (*Module)(nil)
-	_ api.AccessReader     = (*Module)(nil)
+	_ api.Directory          = (*Module)(nil)
+	_ api.Admin              = (*Module)(nil)
+	_ api.CallLogger         = (*Module)(nil)
+	_ api.CallLogReader      = (*Module)(nil)
+	_ api.CredentialReader   = (*Module)(nil)
+	_ api.AccessReader       = (*Module)(nil)
+	_ api.CallLogMediaReader = (*Module)(nil)
+	_ api.CallLogAnalyticsReader = (*Module)(nil)
 )

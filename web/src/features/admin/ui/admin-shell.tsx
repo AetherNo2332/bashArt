@@ -42,7 +42,9 @@ function ConfigBody(props: {
       </div>
     )
   }
-  if (props.config.kind === 'overview') return <OverviewPane config={props.config} data={props.data} />
+  if (props.config.kind === 'overview') {
+    return <OverviewPane config={props.config} data={props.data} ports={props.ports} />
+  }
   if (props.config.kind === 'logs') {
     return (
       <LogsPane

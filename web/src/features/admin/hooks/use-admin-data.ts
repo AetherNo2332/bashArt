@@ -159,6 +159,8 @@ export function useAdminConfigData(
     query.status,
     query.model,
     query.user,
+    query.channel,
+    query.capability,
     query.keyword,
     query.from,
     query.to,
