@@ -16,6 +16,9 @@ import type {
   AddRepresentationRequest,
   AddVersionRequest,
   AdminDeleteResult,
+  AdminDeletionJobPage,
+  AdminJobFilter,
+  AdminOffloadJobPage,
   AdminResourceFilter,
   AdminResourcePage,
   AdminStorageProbe,
@@ -30,7 +33,6 @@ import type {
   AssetsFolderFilter,
   AssetsFolderPage,
   AssetsProbeInfo,
-  AssetsQuotaStatus,
   AssetsResourceFilter,
   AssetsResourcePage,
   AssetsResourceScope,
@@ -44,12 +46,11 @@ import type {
   CreateFolderRequest,
   RegisterResourceRequest,
   ReserveUploadRequest,
+  SaveUserOSSRequest,
+  UserOSSConfig,
+  UserOSSSettingsView,
+  UserOSSTestResult,
 } from './contracts'
-
-/** 配额轴：读取当前账号配额读模型。 */
-export interface AssetQuotaPort {
-  status(signal?: AbortSignal): Promise<AssetsQuotaStatus>
-}
 
 /**
  * 资源访问轴：签出稳定读 URL、回读密封描述符、删除资源、取消未完成上传。
@@ -164,4 +165,21 @@ export interface AssetAdminPort {
   testPlatformStorage(signal?: AbortSignal): Promise<AdminStorageProbe>
   /** 跨用户读取一个资源的原始字节，供后台预览 / 下载；缺失资源抛 not_found。 */
   readResourceFile(resourceId: string, signal?: AbortSignal): Promise<Blob>
+  /** `GET /assets/admin/offload-jobs`：卸载 outbox 作业分页（status 空串匹配全部）。 */
+  listOffloadJobs(query?: AdminJobFilter, signal?: AbortSignal): Promise<AdminOffloadJobPage>
+  /** `GET /assets/admin/deletion-jobs`：删除 outbox 作业分页（status 空串匹配全部）。 */
+  listDeletionJobs(query?: AdminJobFilter, signal?: AbortSignal): Promise<AdminDeletionJobPage>
+}
+
+/**
+ * 用户自带 OSS 设置轴（`/assets/settings/oss`）：masked 读、追加修订保存、
+ * 已保存配置连通性自检。凭证只经提交草稿下行，读轴永不回显 secret。
+ */
+export interface UserOSSSettingsPort {
+  /** 读取当前生效 masked 配置与修订历史；从未保存时 Config 为 null。 */
+  getSettings(signal?: AbortSignal): Promise<UserOSSSettingsView>
+  /** 追加一条 OSS 修订；凭证成对留空保留既有密封凭证；成功返回保存后的 masked 配置。 */
+  saveSettings(req: SaveUserOSSRequest, signal?: AbortSignal): Promise<UserOSSConfig>
+  /** 对已保存配置跑一轮连通性自检；后端故障抛分类化错误。 */
+  testConnection(signal?: AbortSignal): Promise<UserOSSTestResult>
 }

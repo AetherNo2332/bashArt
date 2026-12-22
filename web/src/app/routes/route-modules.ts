@@ -109,12 +109,21 @@ export const DramaEpisodeWorkspacePage = dramaPage<Workspace & { episodeId: stri
 
 // assets
 export const AssetsPage = componentFrom<'assets', Record<string, never>>('assets', async (module) => {
-  const runtime = await import('../adapters/assets-runtime')
+  const [runtime, quotaRuntime] = await Promise.all([
+    import('../adapters/assets-runtime'),
+    import('../adapters/storage-quota-runtime'),
+  ])
   return function AssetsPageWithPorts(props) {
     const { profile } = useIdentitySession()
     const accountScope = profile?.user_id ?? ''
     const ports = useMemo(
-      () => createAssetsCapabilityPorts(runtime.appAssetsAdapter, module.createUnavailableAssetsPorts(), { accountScope }),
+      () =>
+        createAssetsCapabilityPorts(
+          runtime.appAssetsAdapter,
+          quotaRuntime.appStorageQuotaAdapter,
+          module.createUnavailableAssetsPorts(),
+          { accountScope },
+        ),
       [accountScope],
     )
     return createElement(module.AssetsPage, { ...props, ports })
@@ -180,17 +189,28 @@ export const EcommercePage = componentFrom('ecommerce', (module) => module.Ecomm
 
 // account（需要 identity / billing / policysettings 能力适配器提供真实端口）
 export const SettingsPage = componentFrom<'account', Record<string, never>>('account', async (module) => {
-  const [identityRuntime, billingRuntime, policyRuntime, logicalModelRuntime] = await Promise.all([
+  const [
+    identityRuntime,
+    billingRuntime,
+    policyRuntime,
+    logicalModelRuntime,
+    storageQuotaRuntime,
+    assetsRuntime,
+  ] = await Promise.all([
     import('../adapters/identity-runtime'),
     import('../adapters/billing-runtime'),
     import('../adapters/policysettings-runtime'),
     import('../adapters/logicalmodel-runtime'),
+    import('../adapters/storage-quota-runtime'),
+    import('../adapters/assets-runtime'),
   ])
   const ports = createAccountCapabilityPorts(
     identityRuntime.appIdentityAdapter,
     billingRuntime.appBillingAdapter,
     policyRuntime.appPolicySettingsAdapter,
     logicalModelRuntime.appLogicalModelAdapter,
+    storageQuotaRuntime.appStorageQuotaAdapter,
+    assetsRuntime.appAssetsAdapter,
     module.createUnavailableAccountPorts(),
   )
   return () => createElement(module.SettingsPage, { ports })
@@ -222,6 +242,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     channelAdminRuntime,
     workbenchRuntime,
     adminRuntime,
+    storageQuotaRuntime,
   ] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
@@ -236,6 +257,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     import('../adapters/channeladmin-runtime'),
     import('../adapters/workbench-runtime'),
     import('../adapters/admin-runtime'),
+    import('../adapters/storage-quota-runtime'),
   ])
   // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin / announcements → workbench / payment → billing → 未接通回退。
   const billingPorts = createBillingAdminPorts(
@@ -256,6 +278,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     workbenchRuntime.appWorkbenchAdapter,
     adminRuntime.appAdminProtocolAdapter,
     paymentPorts,
+    storageQuotaRuntime.appStorageQuotaAdapter,
   )
   return (props) => createElement(module.AdminPage, { ports, ...props })
 })

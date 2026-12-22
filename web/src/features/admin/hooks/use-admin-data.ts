@@ -62,6 +62,12 @@ async function invokePort(
       return { kind: 'record', row: await ports.getEmailConfig() }
     case 'listAnalyticsLogs':
       return { kind: 'list', page: await ports.listAnalyticsLogs(query) }
+    case 'getUserStorageOverview':
+      // 用户存储面板按管理员输入的用户 ID 按需加载；不在这里用缺省目标自动调用。
+      return { kind: 'list', page: null }
+    case 'getPlatformStorageConfig':
+      // 平台存储配置由专用面板（PlatformStoragePane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
     case 'listLoginLogs':
       // 登录日志只用分页 / 结果 / 时间等 audit 支持的筛选；默认 action 限定在适配器层。
       return {

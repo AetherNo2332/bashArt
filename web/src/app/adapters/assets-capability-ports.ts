@@ -11,6 +11,7 @@ import type {
   AssetsTrashResult,
   AssetsDeleteResult,
 } from '@/capabilities/assets'
+import type { StorageQuotaUserReadPort } from '@/capabilities/storage-quota'
 import { ASSET_KINDS } from '@/features/assets'
 import type {
   AssetCapabilityFlags,
@@ -32,8 +33,8 @@ import type {
 /**
  * assets 能力包 → assets 域端口翻译（装配层）。
  *
- * 已接通真实轴（对齐 `backend/capability/assets/surface/http/handler.go`）：
- * - `quota.status` ← `GET /assets/quota`；
+ * 已接通真实轴（对齐后端 handler）：
+ * - `quota.status` ← storage-quota 能力包 `GET /storage-quota/status`（配额 / 账本轴已迁出 assets）；
  * - `catalog.list` ← `GET /assets/resources`（活跃）/ `GET /assets/trash`（回收站，`filter.trashed`）；
  * - `catalog.folders` ← `GET /assets/catalog/folders`；
  * - `deletion.trash / restore / purge` ← `POST /assets/resources/{trash,restore}`、
@@ -61,7 +62,6 @@ import type {
 
 export type AssetsCapability = Pick<
   AssetsAdapter,
-  | 'status'
   | 'resolve'
   | 'reserve'
   | 'listOwnResources'
@@ -265,21 +265,23 @@ function fromScope(scope: AssetsResourceScope): AssetScope {
   return { type: scope.Type, id: scope.ID }
 }
 
-function toQuotaStatus(quota: Awaited<ReturnType<AssetsCapability['status']>>): QuotaStatus {
+/** storage-quota 读模型 → 域配额投影；有效额度映射为域口径的 grantedBytes。 */
+function toQuotaStatus(quota: Awaited<ReturnType<StorageQuotaUserReadPort['status']>>): QuotaStatus {
   return {
     known: true,
-    usedBytes: quota.UsedBytes,
-    grantedBytes: quota.GrantedBytes,
-    reservedBytes: quota.ReservedBytes,
-    dailyUsedBytes: quota.DailyUsedBytes,
-    dailyBudgetBytes: quota.DailyBudgetBytes,
-    overLimit: quota.OverLimit,
-    graceExpired: quota.GraceExpired,
+    usedBytes: quota.usedBytes,
+    grantedBytes: quota.effectiveBytes,
+    reservedBytes: quota.reservedBytes,
+    dailyUsedBytes: quota.dailyUsedBytes,
+    dailyBudgetBytes: quota.dailyBudgetBytes,
+    overLimit: quota.overLimit,
+    graceExpired: quota.graceExpired,
   }
 }
 
 export function createAssetsCapabilityPorts(
   assets: AssetsCapability,
+  quota: StorageQuotaUserReadPort,
   fallback: AssetsPorts,
   options?: AssetsCapabilityOptions,
 ): AssetsPorts {
@@ -305,7 +307,7 @@ export function createAssetsCapabilityPorts(
     },
     quota: {
       async status(signal) {
-        return toQuotaStatus(await assets.status(signal))
+        return toQuotaStatus(await quota.status(signal))
       },
     },
     access: {

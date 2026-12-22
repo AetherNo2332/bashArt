@@ -28,6 +28,8 @@ export type {
   UpstreamCandidateRow,
 } from './model/ports'
 export type { AdminConfigData } from './hooks/use-admin-data'
+/** 纯求值：额度账本行状态判定（无 IO / 无外部规则），经门面供装配层映射复用。 */
+export { resolveGrantStatus } from './model/grant-status'
 export type {
   AdminConfig,
   AdminRow,
@@ -68,13 +70,23 @@ ChannelModelWriteInput,
   RedeemBatchCreateResult,
   RedeemBatchDraft,
   GapId,
+  AdminStorageGrantDraft,
+  AdminStorageGrantRow,
+  AdminStorageGrantStatus,
+  AdminStorageOverviewView,
+  AdminPlatformStorageConfig,
+  AdminPlatformStorageDraft,
+  AdminPlatformStorageProbe,
   AdminStorageProbe,
   AdminStorageResourceStats,
   AdminStorageResourceSort,
   AdminStorageResourceState,
+  AdminStorageJobQuery,
+  AdminStorageJobRow,
   AdminChannelHealth,
   AdminChannelModelHealth,
   AdminChannelRecentFailure,
+  AdminReference,
   AdminResourceStat,
   AnalyticsFailureStat,
   AnalyticsKpi,

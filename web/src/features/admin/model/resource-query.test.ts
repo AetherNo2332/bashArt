@@ -16,6 +16,9 @@ const EMPTY: StorageResourceFilterDraft = {
   canvasId: '',
   scopeType: '',
   scopeId: '',
+  provider: '',
+  bucket: '',
+  status: '',
   page: 1,
   pageSize: 20,
 }
@@ -33,6 +36,9 @@ describe('存储资源筛选 → AdminStorageResourceQuery', () => {
       canvasId: undefined,
       scopeType: undefined,
       scopeId: undefined,
+      provider: undefined,
+      bucket: undefined,
+      status: undefined,
       page: 1,
       pageSize: 20,
     })
@@ -51,6 +57,9 @@ describe('存储资源筛选 → AdminStorageResourceQuery', () => {
       canvasId: ' c1 ',
       scopeType: ' task ',
       scopeId: ' t1 ',
+      provider: ' oss ',
+      bucket: ' bashart ',
+      status: 'blocked',
       page: 3,
       pageSize: 10,
     })
@@ -65,6 +74,9 @@ describe('存储资源筛选 → AdminStorageResourceQuery', () => {
       canvasId: 'c1',
       scopeType: 'task',
       scopeId: 't1',
+      provider: 'oss',
+      bucket: 'bashart',
+      status: 'blocked',
       page: 3,
       pageSize: 10,
     })

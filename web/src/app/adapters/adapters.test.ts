@@ -5,12 +5,13 @@ import { createUnavailableAdminPorts } from '@/features/admin'
 import type { AdminDirectoryPort, AdminUserDetailWire, IdentityAdapter, IdentityError, IdentityProfile, PublicAuthSettings } from '@/capabilities/identity'
 import type { AdminResource, AssetsAdapter } from '@/capabilities/assets'
 import type { LogicalModelDTO } from '@/capabilities/logicalmodel'
+import type { StorageQuotaGrant } from '@/capabilities/storage-quota'
 import type { PaymentAdminCapability } from './payment-admin-ports'
 import type { BillingAdminCapability } from './billing-admin-ports'
 import type { PolicySettingsError } from '@/capabilities/policysettings'
 import type { ChannelAdminAdapter, AdminChannelDTO, AdminChannelModelDTO } from '@/capabilities/channeladmin'
 import type { ProtocolCatalogPort } from '@/capabilities/protocol'
-import { createAccountCapabilityPorts } from './account-capability-ports'
+import { createAccountCapabilityPorts, type AccountStorageQuotaCapability } from './account-capability-ports'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
 import { createAuthCapabilityPorts } from './identity-auth-ports'
 import { createBillingAdminPorts } from './billing-admin-ports'
@@ -32,6 +33,9 @@ const fakeLogicalModel = {
   getDefault: async () => ({ modelId: '', scope: '', found: false, revision: 0 }),
   setDefault: async () => ({ modelId: '', scope: 'user', found: true, revision: 0 }),
 }
+
+/** 存储配额用户读轴占位：未测该轴时不触发，真调用即抛错。 */
+const unusedStorageQuota = {} as Parameters<typeof createAccountCapabilityPorts>[4]
 
 function identityError(kind: IdentityError['kind'], status = 400): IdentityError {
   return { kind, status, code: `identity.${kind}`, message: kind }
@@ -715,6 +719,8 @@ describe('identity → account 端口翻译', () => {
         },
       },
       fakeLogicalModel,
+      unusedStorageQuota,
+      {},
       fallback,
     )
 
@@ -809,6 +815,8 @@ describe('identity → account 端口翻译', () => {
       billing,
       policy(false, enabledOverrides),
       fakeLogicalModel,
+      unusedStorageQuota,
+      {},
       createUnavailableAccountPorts(),
     )
     expect(await unconfigured.getFeatureFlags()).toEqual({
@@ -824,6 +832,8 @@ describe('identity → account 端口翻译', () => {
       billing,
       policy(true, enabledOverrides),
       fakeLogicalModel,
+      unusedStorageQuota,
+      {},
       createUnavailableAccountPorts(),
     )
     expect(await configured.getFeatureFlags()).toEqual({
@@ -1034,6 +1044,13 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       Kind: 'image',
       ObjectKey: 'obj-1',
       StoredBytes: 2048,
+      MimeType: 'image/png',
+      SizeBytes: 2048,
+      Provider: 'local',
+      Bucket: '',
+      PublicURL: '',
+      Status: 'ready',
+      StorageLocID: '',
       IngestMode: 'direct',
       PlaybackStatus: '',
       PlaybackObjectKey: '',
@@ -1093,6 +1110,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
         async readResourceFile() {
+          throw new Error('unused')
+        },
+        async listOffloadJobs() {
+          throw new Error('unused')
+        },
+        async listDeletionJobs() {
           throw new Error('unused')
         },
       },
@@ -1156,6 +1179,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
         async readResourceFile() {
+          throw new Error('unused')
+        },
+        async listOffloadJobs() {
+          throw new Error('unused')
+        },
+        async listDeletionJobs() {
           throw new Error('unused')
         },
       },
@@ -1226,6 +1255,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         async readResourceFile() {
           throw new Error('unused')
         },
+        async listOffloadJobs() {
+          throw new Error('unused')
+        },
+        async listDeletionJobs() {
+          throw new Error('unused')
+        },
       },
       affiliateAdmin,
       mailAdmin,
@@ -1280,6 +1315,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
         async readResourceFile() {
+          throw new Error('unused')
+        },
+        async listOffloadJobs() {
+          throw new Error('unused')
+        },
+        async listDeletionJobs() {
           throw new Error('unused')
         },
       },
@@ -1354,6 +1395,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         async readResourceFile() {
           throw new Error('unused')
         },
+        async listOffloadJobs() {
+          throw new Error('unused')
+        },
+        async listDeletionJobs() {
+          throw new Error('unused')
+        },
       },
       affiliateAdmin,
       mailAdmin,
@@ -1411,6 +1458,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
         async readResourceFile() {
+          throw new Error('unused')
+        },
+        async listOffloadJobs() {
+          throw new Error('unused')
+        },
+        async listDeletionJobs() {
           throw new Error('unused')
         },
       },
@@ -1480,6 +1533,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
           throw new Error('unused')
         },
         async readResourceFile() {
+          throw new Error('unused')
+        },
+        async listOffloadJobs() {
+          throw new Error('unused')
+        },
+        async listDeletionJobs() {
           throw new Error('unused')
         },
       },
@@ -1556,6 +1615,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         async readResourceFile() {
           throw new Error('unused')
         },
+        async listOffloadJobs() {
+          throw new Error('unused')
+        },
+        async listDeletionJobs() {
+          throw new Error('unused')
+        },
       },
       affiliateAdmin,
       mailAdmin,
@@ -1610,12 +1675,26 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         },
         async deleteResources(ids) {
           expect(ids).toEqual(['res1'])
-          return { Deleted: ['res1'], Failed: [], Referenced: [], NotFound: [], Outcomes: [] }
+          return {
+            Deleted: ['res1'],
+            Failed: [],
+            Referenced: [],
+            NotFound: [],
+            Outcomes: [],
+            References: [],
+            ReferenceTotal: 0,
+          }
         },
         async testPlatformStorage() {
           throw new Error('unused')
         },
         async readResourceFile() {
+          throw new Error('unused')
+        },
+        async listOffloadJobs() {
+          throw new Error('unused')
+        },
+        async listDeletionJobs() {
           throw new Error('unused')
         },
       },
@@ -1630,7 +1709,21 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     const page = await ports.listStorageResources({ userId: 'u1', keyword: 'cat', kind: 'image', location: 'local', page: 1, pageSize: 20 })
     expect(page).toEqual({
       rows: [
-        { id: 'res1', user: 'u1', kind: 'image', storageLocation: 'local', size: 2048, time: '2026-12-18T00:00:00Z' },
+        {
+          id: 'res1',
+          user: 'u1',
+          kind: 'image',
+          storageLocation: 'local',
+          size: 2048,
+          time: '2026-12-18T00:00:00Z',
+          mimeType: 'image/png',
+          sizeBytes: 2048,
+          provider: 'local',
+          bucket: '',
+          publicUrl: '',
+          status: 'ready',
+          storageLocId: '',
+        },
       ],
       total: 1,
       page: 1,
@@ -1639,6 +1732,8 @@ describe('policysettings / assets → admin 域端口翻译', () => {
       deleted: ['res1'],
       failed: [],
       referenced: [],
+      references: [],
+      referenceTotal: 0,
     })
   })
 
@@ -1659,6 +1754,12 @@ describe('policysettings / assets → admin 域端口翻译', () => {
         throw new Error('unused')
       },
       async readResourceFile() {
+        throw new Error('unused')
+      },
+      async listOffloadJobs() {
+        throw new Error('unused')
+      },
+      async listDeletionJobs() {
         throw new Error('unused')
       },
     }
@@ -1812,6 +1913,8 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
         async deleteResources() { throw new Error('unused') },
         async testPlatformStorage() { throw new Error('unused') },
         async readResourceFile() { throw new Error('unused') },
+        async listOffloadJobs() { throw new Error('unused') },
+        async listDeletionJobs() { throw new Error('unused') },
       },
       { async commissions() { throw new Error('unused') } },
       mailFake,
@@ -2412,6 +2515,8 @@ describe('identity admin → admin 目录写端口翻译', () => {
         async deleteResources() { throw new Error('unused') },
         async testPlatformStorage() { throw new Error('unused') },
         async readResourceFile() { throw new Error('unused') },
+        async listOffloadJobs() { throw new Error('unused') },
+        async listDeletionJobs() { throw new Error('unused') },
       },
       { async commissions() { throw new Error('unused') } },
       {
@@ -2606,6 +2711,8 @@ describe('logicalmodel → account 模型默认设定端口翻译', () => {
         getDefault: async (capability: string) => defaults[capability] ?? noDefault,
         setDefault: async () => ({ modelId: '', scope: 'user', found: true, revision: 0 }),
       },
+      unusedStorageQuota,
+      {},
       createUnavailableAccountPorts(),
     )
 
@@ -2631,6 +2738,8 @@ describe('logicalmodel → account 模型默认设定端口翻译', () => {
           return { modelId, scope: 'user', found: true, revision: expectedRevision + 1 }
         },
       },
+      unusedStorageQuota,
+      {},
       createUnavailableAccountPorts(),
     )
 
@@ -2654,8 +2763,157 @@ describe('logicalmodel → account 模型默认设定端口翻译', () => {
         getDefault: async () => noDefault,
         setDefault: async () => ({ modelId: '', scope: 'user', found: true, revision: 0 }),
       },
+      unusedStorageQuota,
+      {},
       createUnavailableAccountPorts(),
     )
     await expect(ports.getModelDefaults()).resolves.toEqual([])
+  })
+})
+
+describe('storage-quota → account 用量 / 账本端口翻译', () => {
+  const fixedNow = Date.parse('2026-12-22T12:00:00Z')
+  const unusedIdentity = {} as Parameters<typeof createAccountCapabilityPorts>[0]
+  const unusedBilling = {} as Parameters<typeof createAccountCapabilityPorts>[1]
+  const unusedPolicy = {} as Parameters<typeof createAccountCapabilityPorts>[2]
+  const unusedLogicalModel = {} as Parameters<typeof createAccountCapabilityPorts>[3]
+
+  function grant(partial: Partial<StorageQuotaGrant> & { id: string }): StorageQuotaGrant {
+    return {
+      userId: 'u1',
+      source: 'admin',
+      paymentOrderId: '',
+      productId: '',
+      productName: '',
+      bytes: 0,
+      durationDays: 0,
+      startsAt: null,
+      expiresAt: null,
+      revokedAt: null,
+      revokedBy: '',
+      revokeReason: '',
+      referenceKey: '',
+      note: '',
+      createdBy: 'admin',
+      createdAt: null,
+      ...partial,
+    }
+  }
+
+  const quota: AccountStorageQuotaCapability = {
+    async status() {
+      return {
+        userId: 'u1',
+        usedBytes: 110,
+        reservedBytes: 20,
+        effectiveBytes: 100,
+        baseBytes: 50,
+        dailyUsedBytes: 10,
+        dailyBudgetBytes: 200,
+        overLimit: true,
+        graceExpired: false,
+        readOnly: false,
+        overLimitSince: '2026-12-20T00:00:00Z',
+      }
+    },
+    async listMyGrants() {
+      return [
+        grant({
+          id: 'g1',
+          source: 'payment',
+          productName: '年度扩容包',
+          bytes: 1_073_741_824,
+          durationDays: 365,
+          startsAt: '2026-12-01T00:00:00Z',
+          expiresAt: '2027-01-01T00:00:00Z',
+          note: 'n1',
+          createdAt: '2026-12-01T00:00:00Z',
+        }),
+        grant({
+          id: 'g2',
+          source: 'admin',
+          bytes: 536_870_912,
+          durationDays: 30,
+          startsAt: '2026-12-25T00:00:00Z',
+          createdAt: '2026-12-22T00:00:00Z',
+        }),
+        grant({
+          id: 'g3',
+          bytes: 268_435_456,
+          durationDays: 14,
+          startsAt: '2026-11-01T00:00:00Z',
+          expiresAt: '2026-12-01T00:00:00Z',
+        }),
+        grant({
+          id: 'g4',
+          bytes: 134_217_728,
+          durationDays: 7,
+          startsAt: '2026-12-01T00:00:00Z',
+          expiresAt: '2027-01-01T00:00:00Z',
+          revokedAt: '2026-12-10T00:00:00Z',
+          revokeReason: '误发',
+        }),
+      ]
+    },
+  }
+
+  test('status 投影为域用量形状，账本按起止 / 撤销时间归类并映射字段', async () => {
+    const ports = createAccountCapabilityPorts(
+      unusedIdentity,
+      unusedBilling,
+      unusedPolicy,
+      unusedLogicalModel,
+      quota,
+      {},
+      createUnavailableAccountPorts(),
+      { now: () => fixedNow },
+    )
+
+    await expect(ports.getStorageUsage()).resolves.toEqual({
+      usedBytes: 110,
+      reservedBytes: 20,
+      effectiveBytes: 100,
+      baseBytes: 50,
+      dailyUsedBytes: 10,
+      dailyBudgetBytes: 200,
+      overLimit: true,
+      graceExpired: false,
+      readOnly: false,
+      overLimitSince: '2026-12-20T00:00:00Z',
+    })
+
+    const grants = await ports.listStorageGrants()
+    expect(grants.map((row) => row.status)).toEqual(['active', 'pending', 'expired', 'revoked'])
+    expect(grants[0]).toMatchObject({
+      id: 'g1',
+      source: 'payment',
+      productName: '年度扩容包',
+      bytes: 1_073_741_824,
+      durationDays: 365,
+      note: 'n1',
+    })
+    expect(grants[3]).toMatchObject({ revokedAt: '2026-12-10T00:00:00Z', revokeReason: '误发' })
+  })
+
+  test('端口不可用时降级：用量 null、账本空数组，不造假', async () => {
+    const failing: AccountStorageQuotaCapability = {
+      async status() {
+        throw { kind: 'unavailable', status: 503, code: 'storagequota.unavailable', message: 'down' }
+      },
+      async listMyGrants() {
+        throw new Error('network')
+      },
+    }
+    const ports = createAccountCapabilityPorts(
+      unusedIdentity,
+      unusedBilling,
+      unusedPolicy,
+      unusedLogicalModel,
+      failing,
+      {},
+      createUnavailableAccountPorts(),
+    )
+    await expect(ports.getStorageUsage()).resolves.toBeNull()
+    await expect(ports.listStorageGrants()).resolves.toEqual([])
   })
 })

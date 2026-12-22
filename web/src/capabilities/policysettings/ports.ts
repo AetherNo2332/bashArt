@@ -10,6 +10,9 @@
 import type {
   DrawingEngine,
   FeaturesProjection,
+  MaskedPlatformStorageConfig,
+  PlatformStorageConfigInput,
+  PlatformStorageProbeVerdict,
   PolicySetting,
   PolicySettingStored,
   PublicAppearance,
@@ -60,4 +63,29 @@ export interface PolicySettingsPublicPort {
    * 消费方据此选择画布编辑器实现，不在本地猜测其它默认值。
    */
   drawingEngine(signal?: AbortSignal): Promise<DrawingEngine>
+}
+
+/**
+ * 平台存储配置管理面轴（`/admin/settings/storage`）：masked 读、CAS 保存、草稿自检。
+ * 凭据只经提交草稿下行，读轴永不回显；`expectedRevision` 为读到的 CAS 令牌。
+ */
+export interface PlatformStorageAdminPort {
+  /** 读取平台存储 masked 配置；缺行投影为零值，失败抛分类化错误。 */
+  getConfig(signal?: AbortSignal): Promise<MaskedPlatformStorageConfig>
+
+  /**
+   * CAS 保存平台存储配置；`expectedRevision` 为读到的乐观并发令牌，冲突由后端判 409。
+   * 成功返回保存后的 masked 投影（新 revision 与自检结论）。
+   */
+  saveConfig(
+    input: PlatformStorageConfigInput,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<MaskedPlatformStorageConfig>
+
+  /** 草稿自检：用提交草稿合并既有凭证跑一轮写 → 读回 → 删，结论不落库。 */
+  testConfig(
+    input: PlatformStorageConfigInput,
+    signal?: AbortSignal,
+  ): Promise<PlatformStorageProbeVerdict>
 }

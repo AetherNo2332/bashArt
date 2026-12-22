@@ -19,6 +19,9 @@ export interface StorageResourceFilterDraft {
   canvasId: string
   scopeType: string
   scopeId: string
+  provider: string
+  bucket: string
+  status: string
   page: number
   pageSize: number
 }
@@ -37,6 +40,9 @@ export function buildStorageResourceQuery(
     canvasId: draft.canvasId.trim() || undefined,
     scopeType: draft.scopeType.trim() || undefined,
     scopeId: draft.scopeId.trim() || undefined,
+    provider: draft.provider.trim() || undefined,
+    bucket: draft.bucket.trim() || undefined,
+    status: draft.status === '' ? undefined : draft.status,
     page: draft.page,
     pageSize: draft.pageSize,
   }

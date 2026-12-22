@@ -9,7 +9,10 @@ import type {
   AdminListPage,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
+  AdminPlatformStorageConfig,
+  AdminPlatformStorageProbe,
   AdminRow,
+  AdminStorageJobRow,
   AdminStorageProbe,
   AdminStorageResourceStats,
   AnalyticsLogStats,
@@ -28,7 +31,15 @@ import type {
 
 const EMPTY_PAGE: AdminListPage<AdminRow> = { rows: [], total: 0, page: 1 }
 
-const EMPTY_DELETE_SUMMARY: AdminDeleteSummary = { deleted: [], failed: [], referenced: [] }
+const EMPTY_JOB_PAGE: AdminListPage<AdminStorageJobRow> = { rows: [], total: 0, page: 1 }
+
+const EMPTY_DELETE_SUMMARY: AdminDeleteSummary = {
+  deleted: [],
+  failed: [],
+  referenced: [],
+  references: [],
+  referenceTotal: 0,
+}
 
 /** 未接入写路径：明确分类为 unavailable，不造假成功回执。 */
 const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', message: '' }
@@ -89,6 +100,8 @@ const EMPTY_BULK_RESOLVE: BillingBulkResolveResult = {
 
 const NULL_PROBE: Promise<AdminStorageProbe | null> = Promise.resolve(null)
 const NULL_STATS: Promise<AdminStorageResourceStats | null> = Promise.resolve(null)
+const NULL_PLATFORM_CONFIG: Promise<AdminPlatformStorageConfig | null> = Promise.resolve(null)
+const NULL_PLATFORM_PROBE: Promise<AdminPlatformStorageProbe | null> = Promise.resolve(null)
 
 let instance: AdminPorts | null = null
 
@@ -192,8 +205,16 @@ listAffiliateCommissions: emptyPage,
     listStorageResources: emptyPage,
     deleteStorageResources: async () => EMPTY_DELETE_SUMMARY,
     testStorageConnection: () => NULL_PROBE,
+    getPlatformStorageConfig: () => NULL_PLATFORM_CONFIG,
+    savePlatformStorageConfig: async () => UNAVAILABLE_WRITE,
+    testPlatformStorageConfig: () => NULL_PLATFORM_PROBE,
     storageStats: () => NULL_STATS,
     readStorageResourceFile: nullBlob,
+    listOffloadJobs: async () => EMPTY_JOB_PAGE,
+    listDeletionJobs: async () => EMPTY_JOB_PAGE,
+    getUserStorageOverview: nullRow,
+    issueUserStorageGrant: async () => UNAVAILABLE_WRITE,
+    revokeUserStorageGrant: async () => UNAVAILABLE_WRITE,
 
     listAnnouncements: emptyPage,
     listBannerAnnouncements: emptyPage,

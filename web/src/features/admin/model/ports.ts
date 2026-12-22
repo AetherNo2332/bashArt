@@ -4,12 +4,20 @@ import type {
   AdminChannelModelHealth,
   AdminListPage,
   AdminLoginLogQuery,
+  AdminReference,
   AdminPaymentOrderQuery,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
   AdminPaymentReconciliationItemQuery,
   AdminPaymentReconciliationQuery,
+  AdminPlatformStorageConfig,
+  AdminPlatformStorageDraft,
+  AdminPlatformStorageProbe,
   AdminRow,
+  AdminStorageGrantDraft,
+  AdminStorageJobQuery,
+  AdminStorageJobRow,
+  AdminStorageOverviewView,
   AdminStorageProbe,
   AdminStorageResourceSort,
   AdminStorageResourceState,
@@ -81,15 +89,22 @@ export interface AdminStorageResourceQuery {
   /** 任意类型 scope；type 与 id 必须成对给出（wire `scope_type` + `scope_id`）。 */
   scopeType?: string
   scopeId?: string
+  /** migration 00075 事实列过滤：供应商 / 桶 / 就绪状态；空值不下发。 */
+  provider?: string
+  bucket?: string
+  /** `ready` / `uploading` / `blocked`；空值不下发。 */
+  status?: string
   page?: number
   pageSize?: number
 }
 
-/** 批量删除仲裁摘要。 */
+/** 批量删除仲裁摘要；`references` 为被引用资源的引用方明细（截断展示，`referenceTotal` 为全量）。 */
 export interface AdminDeleteSummary {
   deleted: string[]
   failed: string[]
   referenced: string[]
+  references: AdminReference[]
+  referenceTotal: number
 }
 
 /** 上游模型候选行（admin 域纯类型，不含凭证）。 */
@@ -283,10 +298,32 @@ export interface AdminPorts {
   deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary>
   /** 平台存储连接自检结论；后端故障由装配层归一为 null / 分类结果。 */
   testStorageConnection(): Promise<AdminStorageProbe | null>
+  /** 读取平台存储 masked 配置；未接通 / 失败返回 null（不当作空配置）。 */
+  getPlatformStorageConfig(): Promise<AdminPlatformStorageConfig | null>
+  /**
+   * CAS 保存平台存储配置；`expectedRevision` 为读到的乐观并发令牌。
+   * 分类化回执：冲突 / 校验 / 不可用由 kind 与后端 message 表达，不伪造成功。
+   */
+  savePlatformStorageConfig(
+    draft: AdminPlatformStorageDraft,
+    expectedRevision: number,
+  ): Promise<AdminWriteResult>
+  /** 平台存储草稿自检；用草稿合并既有凭证跑一轮写 → 读回 → 删；失败返回 null。 */
+  testPlatformStorageConfig(draft: AdminPlatformStorageDraft): Promise<AdminPlatformStorageProbe | null>
   /** 读取存储容量与分布统计；未接通返回 null。 */
   storageStats(): Promise<AdminStorageResourceStats | null>
   /** 跨用户读取一个资源原始字节，供后台预览 / 下载；未接通返回 null。 */
   readStorageResourceFile(id: string): Promise<Blob | null>
+  /** 卸载 outbox 作业分页读轴；status 空串匹配全部，未接通 / 失败返回 null。 */
+  listOffloadJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null>
+  /** 删除 outbox 作业分页读轴；status 空串匹配全部，未接通 / 失败返回 null。 */
+  listDeletionJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null>
+  /** 按用户读取用量 / 有效额度 / 基础容量与账本；未接通或失败返回 null（不当作空账本）。 */
+  getUserStorageOverview(userId: string): Promise<AdminStorageOverviewView | null>
+  /** 向指定用户发放额度；分类化回执，不用 boolean/null 掩盖失败。 */
+  issueUserStorageGrant(userId: string, draft: AdminStorageGrantDraft): Promise<AdminWriteResult>
+  /** 撤销指定用户的一条额度；原因必填；分类化回执。 */
+  revokeUserStorageGrant(userId: string, grantId: string, reason: string): Promise<AdminWriteResult>
 
   // ── G 公告 / 资源 / 记忆 ────────────────────────────────────────────────
   listAnnouncements(): Promise<AdminListPage<AdminRow> | null>

@@ -4,9 +4,10 @@
  * 对齐口径（以后端源码为准，不凭想象改 wire）：
  * - 后端 api DTO **当前无 json tag**，`encoding/json` 按 Go 字段名序列化（PascalCase，
  *   如 `UsedBytes` / `ID` / `UserID`）；时间字段为 RFC3339 字符串；
- * - 响应外层包装键为 snake_case（`quota` / `reservation` / `session` / `resource` /
+ * - 响应外层包装键为 snake_case（`reservation` / `session` / `resource` /
  *   `result` / `descriptor` / `folder` / `asset` / `version` / `representation` / `probe` /
  *   `scope`）；分页列表响应直接是 `{items,total,page,page_size}`，不再额外包一层。
+ * - 配额 / 额度账本轴已迁出本包，归 `capabilities/storage-quota`（wire 见该包 contracts）。
  * - 错误体为 `{"code":"assets.xxx","message":"..."}`；
  * - 会话由 HttpOnly session cookie 维持，前端调用必须带 `credentials: 'include'`。
  *
@@ -17,20 +18,6 @@
 // ---------------------------------------------------------------------------
 // 响应 DTO（PascalCase wire，字段名与后端 Go 字段一致）
 // ---------------------------------------------------------------------------
-
-/** GET `/assets/quota` 外层 `{ quota: QuotaStatus }` 内的配额读模型。 */
-export interface AssetsQuotaStatus {
-  UserID: string
-  UsedBytes: number
-  ReservedBytes: number
-  GrantedBytes: number
-  DailyUsedBytes: number
-  DailyBudgetBytes: number
-  /** RFC3339 字符串；零值时为后端时间零值。 */
-  OverLimitSince: string
-  OverLimit: boolean
-  GraceExpired: boolean
-}
 
 /** 一条资源行（后端 `Resource`）。 */
 export interface AssetsResource {
@@ -63,6 +50,16 @@ export interface AssetsResource {
   TrashedAt: string
   DeletionPending: boolean
   DeletionError: string
+
+  // migration 00075/00076 事实列；未知事实保持空串 / 0，前端不推断。
+  MimeType: string
+  SizeBytes: number
+  Provider: string
+  Bucket: string
+  PublicURL: string
+  /** `ready` / `uploading` / `blocked`；未知事实为空串。 */
+  Status: string
+  StorageLocID: string
 }
 
 /** 上传预留（后端 `Reservation`）。 */
@@ -109,6 +106,17 @@ export interface AssetsDeleteResult {
   NotFound: string[]
   /** 按请求顺序逐 ID 分类。 */
   Outcomes: AssetsResourceOutcome[]
+  /** 被引用资源的引用方明细（后端截断前 N 条，`ReferenceTotal` 为全量条数）。 */
+  References: AdminReference[]
+  ReferenceTotal: number
+}
+
+/** 引用方明细（后端 `ResourceReference`）；取不到的字段留空，不编造。 */
+export interface AdminReference {
+  ResourceID: string
+  Kind: string
+  ID: string
+  Title: string
 }
 
 /** 移入回收站的分类结果（后端 `TrashResult`）。 */
@@ -280,6 +288,11 @@ export interface AdminResourceFilter extends AssetsResourceFilter {
   user_id?: string
   /** 结构化 ownership 过滤；与直接 scope 字段冲突时抛分类化 invalid。 */
   scopes?: AssetsResourceScope[]
+  /** migration 00075 事实列过滤：供应商 / 桶 / 就绪状态；空串表示不筛选。 */
+  provider?: string
+  bucket?: string
+  /** `ready` / `uploading` / `blocked`；空串表示不筛选。 */
+  status?: string
 }
 
 /** 一条管理面资源行；复用后端 `Resource` 形状（见上方 `AssetsResource`）。 */
@@ -295,14 +308,107 @@ export interface AdminResourceStat {
   StoredBytes: number
 }
 
+/** 卸载摘要（后端 `AdminStorageStats.Offload`）；无对应行时计数为 0、时间留空。 */
+export interface AdminOffloadSummary {
+  Pending: number
+  Failed: number
+  PendingBytes: number
+  OldestPending: string
+  LastErrorCode: string
+}
+
+/** 删除摘要（后端 `AdminStorageStats.Deletion`）。 */
+export interface AdminDeletionSummary {
+  Pending: number
+  Failed: number
+  OldestPending: string
+  LastErrorCode: string
+}
+
 /** `GET /assets/admin/resources/stats` 响应内的存储统计（后端 `AdminStorageStats`）。 */
 export interface AdminStorageStats {
   TotalResources: number
   TotalStoredBytes: number
   ByKind: AdminResourceStat[]
   ByLocation: AdminResourceStat[]
+  /** 按存储位置推导的供应商口径（无 provider 列时为 local / remote）。 */
+  ByProvider: AdminResourceStat[]
+  ReadyResources: number
+  UploadingResources: number
+  BlockedResources: number
+  Offload: AdminOffloadSummary
+  Deletion: AdminDeletionSummary
+  /** 旧字段别名：待卸载 = 待处理 + 失败；删除失败沿用失败计数。 */
   PendingOffload: number
   FailedDeletion: number
+  /** ready 状态头计数（与 ReadyResources 同口径）。 */
+  ReadyCount: number
+  /** Q7 口径：资源声明字节（size_bytes，未知 0 退化为持久化字节）。 */
+  LogicalBytes: number
+  /** 实际占用后端存储的持久化字节（SUM(stored_bytes)）。 */
+  PhysicalBytes: number
+  /** 物理字节按记录位置拆分：本地 / 远端。 */
+  LocalBytes: number
+  RemoteBytes: number
+}
+
+/**
+ * outbox 作业列表查询（`GET /assets/admin/offload-jobs`、`/deletion-jobs`）。
+ * `status` 空串匹配全部；`page` / `page_size` 后端兜底 1 / 20。
+ */
+export interface AdminJobFilter {
+  status?: string
+  page?: number
+  page_size?: number
+}
+
+/** 一条 OSS 卸载作业（后端 `OffloadJob`）。 */
+export interface AdminOffloadJob {
+  ID: string
+  ResourceID: string
+  UserID: string
+  LocalPath: string
+  Size: number
+  Status: string
+  Attempts: number
+  NextAttemptAt: string
+  LastError: string
+  LeaseOwner: string
+  LeaseExpiresAt: string
+  CreatedAt: string
+  UpdatedAt: string
+}
+
+/** 一条删除作业（后端 `DeletionJob`）。 */
+export interface AdminDeletionJob {
+  ID: string
+  ResourceID: string
+  UserID: string
+  ObjectKey: string
+  Status: string
+  Attempts: number
+  NextAttemptAt: string
+  LastError: string
+  LeaseOwner: string
+  LeaseExpiresAt: string
+  CreatedAt: string
+  UpdatedAt: string
+}
+
+/** 一页卸载作业。 */
+export interface AdminOffloadJobPage {
+  items: AdminOffloadJob[]
+  total: number
+  page: number
+  page_size: number
+}
+
+/** 一页删除作业。 */
+export interface AdminDeletionJobPage {
+  items: AdminDeletionJob[]
+  total: number
+  page: number
+  page_size: number
 }
 
 /** 管理面批量删除仲裁结果；复用本人删除的 `Deleted / Failed / Referenced` 形状。 */
@@ -316,7 +422,8 @@ export interface AdminStorageProbe {
   TestedAt: string
   Digest: string
   Bytes: number
-  /** 机器可读结论：`ok` 或 `read_back_mismatch`（见 `ASSETS_STORAGE_PROBE_*`）。 */
+  /** 机器可读结论：`ok` / `read_back_mismatch` / `credentials_invalid` / `bucket_not_found` /
+   *  `endpoint_unreachable` / `skipped`（见 `ASSETS_STORAGE_PROBE_*`）。 */
   Reason: string
 }
 
@@ -324,6 +431,79 @@ export interface AdminStorageProbe {
 export const ASSETS_STORAGE_PROBE_OK = 'ok'
 /** `StorageProbeResult.Reason` 的读回不一致值。 */
 export const ASSETS_STORAGE_PROBE_READ_BACK_MISMATCH = 'read_back_mismatch'
+/** 凭证被拒（AccessDenied / InvalidAccessKeyId 等）。 */
+export const ASSETS_STORAGE_PROBE_CREDENTIALS_INVALID = 'credentials_invalid'
+/** 桶不存在。 */
+export const ASSETS_STORAGE_PROBE_BUCKET_NOT_FOUND = 'bucket_not_found'
+/** 端点不可达（连接拒绝 / 超时 / 无主机）。 */
+export const ASSETS_STORAGE_PROBE_ENDPOINT_UNREACHABLE = 'endpoint_unreachable'
+/** 本地后端跳过远端往返（非成功也非失败）。 */
+export const ASSETS_STORAGE_PROBE_SKIPPED = 'skipped'
+
+/**
+ * 用户自带 OSS 提供方枚举（后端 `UserOSSProvider*`；`local` 属平台侧放置，
+ * 不在用户可选集合内，与库表 CHECK 约束一致）。
+ */
+export const USER_OSS_PROVIDERS = ['aliyun', 'tencent', 'qiniu', 'volcengine', 's3'] as const
+export type UserOSSProvider = (typeof USER_OSS_PROVIDERS)[number]
+
+/** 用户 OSS masked 读模型（后端 `UserOSSConfig`；secret 不回显，只报是否已配置）。 */
+export interface UserOSSConfig {
+  Provider: string
+  Enabled: boolean
+  Bucket: string
+  Endpoint: string
+  Region: string
+  PathPrefix: string
+  PublicBaseURL: string
+  CDNBaseURL: string
+  S3Preset: string
+  PathStyle: boolean
+  CredentialConfigured: boolean
+  LocationID: string
+  Version: number
+  CreatedAt: string
+}
+
+/** 一条历史修订记录（后端 `UserOSSVersionMeta`，非密历史）。 */
+export interface UserOSSVersionMeta {
+  Version: number
+  Provider: string
+  Enabled: boolean
+  LocationID: string
+  CreatedAt: string
+}
+
+/** 当前生效 masked 配置 + 修订历史（后端 `UserOSSSettingsView`；从未保存时 Config 为 null）。 */
+export interface UserOSSSettingsView {
+  Config: UserOSSConfig | null
+  History: UserOSSVersionMeta[]
+}
+
+/** 保存用户 OSS 请求体（后端 `SaveUserOSSRequest`；凭证成对留空保留既有密封凭证）。 */
+export interface SaveUserOSSRequest {
+  Provider: string
+  Enabled: boolean
+  Bucket: string
+  Endpoint: string
+  Region: string
+  PathPrefix: string
+  PublicBaseURL: string
+  CDNBaseURL: string
+  S3Preset: string
+  PathStyle: boolean
+  AccessKeyID: string
+  SecretAccessKey: string
+  SessionToken: string
+}
+
+/** 用户 OSS 连通性自检结论（后端 `UserOSSTestResult`；`Reason` 为稳定机器可读判定）。 */
+export interface UserOSSTestResult {
+  OK: boolean
+  Message: string
+  Reason: string
+  TestedAt: string
+}
 
 /** 媒体探测结论（后端 `ProbeInfo`）。 */
 export interface AssetsProbeInfo {

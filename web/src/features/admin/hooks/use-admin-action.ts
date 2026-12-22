@@ -1657,7 +1657,9 @@ const submitGroup = useCallback(
 
   const deleteResources = useCallback(
     async (ids: string[]): Promise<AdminDeleteSummary> => {
-      if (ids.length === 0) return { deleted: [], failed: [], referenced: [] }
+      if (ids.length === 0) {
+        return { deleted: [], failed: [], referenced: [], references: [], referenceTotal: 0 }
+      }
       return ports.deleteStorageResources(ids)
     },
     [ports],

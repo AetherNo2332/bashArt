@@ -13,6 +13,9 @@ import {
   normalizeDrawingEngine,
   type DrawingEngine,
   type FeaturesProjection,
+  type MaskedPlatformStorageConfig,
+  type PlatformStorageConfigInput,
+  type PlatformStorageProbeVerdict,
   type PolicySetting,
   type PolicySettingsError,
   type PolicySettingsErrorCode,
@@ -20,7 +23,11 @@ import {
   type PublicAppearance,
   type PublicFeatures,
 } from './contracts'
-import type { PolicySettingsAdminPort, PolicySettingsPublicPort } from './ports'
+import type {
+  PlatformStorageAdminPort,
+  PolicySettingsAdminPort,
+  PolicySettingsPublicPort,
+} from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
 export interface PolicySettingsAdapterDeps {
@@ -28,8 +35,10 @@ export interface PolicySettingsAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器即管理面轴 + 公开读轴端口；app 可直接注入。 */
-export type PolicySettingsAdapter = PolicySettingsAdminPort & PolicySettingsPublicPort
+/** 适配器即管理面轴 + 平台存储配置轴 + 公开读轴端口；app 可直接注入。 */
+export type PolicySettingsAdapter = PolicySettingsAdminPort &
+  PlatformStorageAdminPort &
+  PolicySettingsPublicPort
 
 /** GET 响应 wire（snake_case 键，与后端 `settingBody` 写出的一致）。 */
 interface PolicySettingWire {
@@ -220,6 +229,39 @@ function appearanceFromWire(wire: AppearanceWire): PublicAppearance {
   }
 }
 
+/** 平台存储 masked 读轴 wire（snake_case，后端 `MaskedPlatformStorageConfig`）。 */
+interface MaskedStorageWire {
+  driver?: string
+  bucket?: string
+  endpoint?: string
+  region?: string
+  path_prefix?: string
+  public_base_url?: string
+  cdn_base_url?: string
+  cdn_auth_mode?: string
+  require_cdn?: boolean
+  allow_private_proxy?: boolean
+  path_style?: boolean
+  s3_preset?: string
+  has_access_key_secret?: boolean
+  has_session_token?: boolean
+  tested_digest?: string
+  tested_at?: string
+  revision?: number
+  updated_by?: string
+  updated_at?: string
+}
+
+/** 草稿自检结论 wire（后端 `probeVerdict`）。 */
+interface ProbeVerdictWire {
+  ok?: boolean
+  reason?: string
+  message?: string
+  digest?: string
+  bytes?: number
+  tested_at?: string
+}
+
 interface FeaturesWire {
   configured?: boolean
   features?: Partial<Record<keyof PublicFeatures, unknown>>
@@ -232,6 +274,63 @@ function featuresFromWire(wire: FeaturesWire): FeaturesProjection {
     features[key] = boolFlag(source[key])
   }
   return { configured: wire.configured === true, features }
+}
+
+/** masked wire → 前端 camelCase 投影；缺行 / 缺字段按零值，不伪造凭证状态。 */
+function maskedFromWire(wire: MaskedStorageWire): MaskedPlatformStorageConfig {
+  return {
+    driver: wire.driver ?? '',
+    bucket: wire.bucket ?? '',
+    endpoint: wire.endpoint ?? '',
+    region: wire.region ?? '',
+    pathPrefix: wire.path_prefix ?? '',
+    publicBaseURL: wire.public_base_url ?? '',
+    cdnBaseURL: wire.cdn_base_url ?? '',
+    cdnAuthMode: wire.cdn_auth_mode ?? '',
+    requireCDN: wire.require_cdn === true,
+    allowPrivateProxy: wire.allow_private_proxy === true,
+    pathStyle: wire.path_style === true,
+    s3Preset: wire.s3_preset ?? '',
+    hasAccessKeySecret: wire.has_access_key_secret === true,
+    hasSessionToken: wire.has_session_token === true,
+    testedDigest: wire.tested_digest ?? '',
+    testedAt: wire.tested_at ?? '',
+    revision: typeof wire.revision === 'number' ? wire.revision : 0,
+    updatedBy: wire.updated_by ?? '',
+    updatedAt: wire.updated_at ?? '',
+  }
+}
+
+/** 前端提交草稿 → wire snake_case；空字符串字段下行，布尔原样透传。 */
+function inputToWire(input: PlatformStorageConfigInput): Record<string, unknown> {
+  return {
+    driver: input.driver,
+    bucket: input.bucket,
+    endpoint: input.endpoint,
+    region: input.region,
+    path_prefix: input.pathPrefix,
+    public_base_url: input.publicBaseURL,
+    cdn_base_url: input.cdnBaseURL,
+    cdn_auth_mode: input.cdnAuthMode,
+    require_cdn: input.requireCDN,
+    allow_private_proxy: input.allowPrivateProxy,
+    path_style: input.pathStyle,
+    s3_preset: input.s3Preset,
+    access_key_id: input.accessKeyID,
+    access_key_secret: input.accessKeySecret,
+    session_token: input.sessionToken,
+  }
+}
+
+function verdictFromWire(wire: ProbeVerdictWire): PlatformStorageProbeVerdict {
+  return {
+    ok: wire.ok === true,
+    reason: wire.reason ?? '',
+    message: wire.message ?? '',
+    digest: wire.digest ?? '',
+    bytes: typeof wire.bytes === 'number' ? wire.bytes : 0,
+    testedAt: wire.tested_at ?? '',
+  }
 }
 
 export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): PolicySettingsAdapter {
@@ -312,6 +411,58 @@ export function createPolicySettingsAdapter(deps: PolicySettingsAdapterDeps): Po
       } catch {
         // fail-closed：缺行 / 不可用 / 坏值回退 excalidraw，不猜测其它引擎。
         return normalizeDrawingEngine(null)
+      }
+    },
+
+    async getConfig(signal) {
+      try {
+        const body = await requestJson<MaskedStorageWire>(
+          joinUrl(baseUrl, '/admin/settings/storage'),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return maskedFromWire(body)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async saveConfig(input, expectedRevision, signal) {
+      const q = `?expected_revision=${encodeURIComponent(String(expectedRevision))}`
+      try {
+        const body = await requestJson<MaskedStorageWire>(
+          joinUrl(baseUrl, `/admin/settings/storage${q}`),
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify(inputToWire(input)),
+            signal,
+          },
+          fetchImpl,
+        )
+        return maskedFromWire(body)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async testConfig(input, signal) {
+      try {
+        const body = await requestJson<ProbeVerdictWire>(
+          joinUrl(baseUrl, '/admin/settings/storage/test'),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify(inputToWire(input)),
+            signal,
+          },
+          fetchImpl,
+        )
+        return verdictFromWire(body)
+      } catch (err) {
+        throw normalize(err)
       }
     },
   }

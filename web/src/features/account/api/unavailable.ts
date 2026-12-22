@@ -54,6 +54,21 @@ export function createUnavailableAccountPorts(): AccountPorts {
       async getWalletLedger() {
         return []
       },
+      async getStorageUsage() {
+        return null
+      },
+      async listStorageGrants() {
+        return []
+      },
+      async getUserOSS() {
+        return null
+      },
+      async saveUserOSS() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
+      async testUserOSS() {
+        return null
+      },
       async exportDiagnostics() {
         return null
       },

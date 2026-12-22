@@ -1,12 +1,21 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
 import { toFiniteNumber } from '@/foundation/normalize'
 import type {
+  AdminDeletionJob,
+  AdminOffloadJob,
+  AdminReference as AssetAdminReference,
   AdminResource,
   AdminResourceFilter,
   AdminStorageProbe,
   AdminStorageStats,
   AssetAdminPort,
 } from '@/capabilities/assets'
+import type {
+  StorageQuotaAdminReadPort,
+  StorageQuotaAdminWritePort,
+  StorageQuotaGrant,
+  StorageQuotaOverview,
+} from '@/capabilities/storage-quota'
 import type { AuditEntry, AuditLogPort } from '@/capabilities/audit'
 import type {
   AnnouncementDTO,
@@ -52,7 +61,12 @@ import type {
   ProtocolMetadataDTO,
 } from '@/capabilities/protocol'
 import type { WorkbenchAdapter, WorkbenchToolDTO } from '@/capabilities/workbench'
+import { resolveGrantStatus } from '@/features/admin'
 import type {
+  MaskedPlatformStorageConfig,
+  PlatformStorageAdminPort,
+  PlatformStorageConfigInput,
+  PlatformStorageProbeVerdict,
   PolicySetting,
   PolicySettingsAdminPort,
   PolicySettingsError,
@@ -65,8 +79,17 @@ import type {
   AdminDeleteSummary,
   AdminListPage,
   AdminLoginLogQuery,
+  AdminReference,
   AdminPorts,
+  AdminPlatformStorageConfig,
+  AdminPlatformStorageDraft,
+  AdminPlatformStorageProbe,
   AdminRow,
+  AdminStorageGrantDraft,
+  AdminStorageGrantRow,
+  AdminStorageJobQuery,
+  AdminStorageJobRow,
+  AdminStorageOverviewView,
   AdminStorageProbe as AdminProbeSummary,
   AdminStorageResourceQuery,
   AdminStorageResourceStats,
@@ -120,7 +143,9 @@ type LogicalModelDetailView = NonNullable<Awaited<ReturnType<AdminPorts['getLogi
  * - `getEmailConfig` / `saveEmailConfig` / `sendTestEmail` / `listEmailLogs` ← mail 能力包；
  * - 渠道 / 模型写轴、渠道健康读轴、逐模型健康读轴与调用日志读轴 ← channeladmin 能力包；
  * - `listWorkbenchTools` ← workbench 管理员全量工具目录 `/api/workbench/admin/tools`；
- * - `listProtocols` ← protocol 协议目录只读出口 `/admin/protocols`（DTO 同形薄转发）。
+ * - `listProtocols` ← protocol 协议目录只读出口 `/admin/protocols`（DTO 同形薄转发）；
+ * - `getUserStorageOverview` / `issueUserStorageGrant` / `revokeUserStorageGrant`
+ *   ← storage-quota 能力包 `/storage-quota/admin/users/{id}/storage*`（配额 / 账本轴已迁出 assets）。
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
 
@@ -155,6 +180,64 @@ function asString(value: unknown): string {
 
 function asBoolean(value: unknown): boolean {
   return value === true || value === '1'
+}
+
+/** 平台存储 masked 投影 → admin 域形状；只做 DTO 翻译，不重写后端规则。 */
+function platformConfigToAdmin(wire: MaskedPlatformStorageConfig): AdminPlatformStorageConfig {
+  return {
+    driver: wire.driver,
+    bucket: wire.bucket,
+    endpoint: wire.endpoint,
+    region: wire.region,
+    pathPrefix: wire.pathPrefix,
+    publicBaseURL: wire.publicBaseURL,
+    cdnBaseURL: wire.cdnBaseURL,
+    cdnAuthMode: wire.cdnAuthMode,
+    requireCDN: wire.requireCDN,
+    allowPrivateProxy: wire.allowPrivateProxy,
+    pathStyle: wire.pathStyle,
+    s3Preset: wire.s3Preset,
+    hasAccessKeySecret: wire.hasAccessKeySecret,
+    hasSessionToken: wire.hasSessionToken,
+    testedDigest: wire.testedDigest,
+    testedAt: wire.testedAt,
+    revision: wire.revision,
+    updatedBy: wire.updatedBy,
+    updatedAt: wire.updatedAt,
+  }
+}
+
+/** admin 域草稿 → 平台存储提交草稿；凭证留空由后端保留既有密封凭证。 */
+function platformDraftToInput(draft: AdminPlatformStorageDraft): PlatformStorageConfigInput {
+  return {
+    driver: draft.driver,
+    bucket: draft.bucket,
+    endpoint: draft.endpoint,
+    region: draft.region,
+    pathPrefix: draft.pathPrefix,
+    publicBaseURL: draft.publicBaseURL,
+    cdnBaseURL: draft.cdnBaseURL,
+    cdnAuthMode: draft.cdnAuthMode,
+    requireCDN: draft.requireCDN,
+    allowPrivateProxy: draft.allowPrivateProxy,
+    pathStyle: draft.pathStyle,
+    s3Preset: draft.s3Preset,
+    accessKeyID: draft.accessKeyID,
+    accessKeySecret: draft.accessKeySecret,
+    sessionToken: draft.sessionToken,
+  }
+}
+
+/** 自检结论 wire → admin 域形状；reason 透传后端稳定判定。 */
+function platformVerdictToAdmin(verdict: PlatformStorageProbeVerdict): AdminPlatformStorageProbe {
+  return {
+    ok: verdict.ok,
+    reason: verdict.reason,
+    message: verdict.message,
+    digest: verdict.digest,
+    bytes: verdict.bytes,
+    testedAt: verdict.testedAt,
+  }
 }
 
 /** 访问设置读取：跨多个 policysettings 键投影成一张表单草稿行；每键真实 revision 留在内部映射。 */
@@ -533,6 +616,13 @@ function resourceToRow(item: AdminResource): AdminRow {
     storageLocation: item.StorageLocation,
     size: item.StoredBytes,
     time: item.CreatedAt,
+    mimeType: item.MimeType,
+    sizeBytes: item.SizeBytes,
+    provider: item.Provider,
+    bucket: item.Bucket,
+    publicUrl: item.PublicURL,
+    status: item.Status,
+    storageLocId: item.StorageLocID,
   }
 }
 
@@ -806,6 +896,9 @@ function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | unde
     location: query.location,
     state: query.state,
     trashed: query.trashed,
+    provider: query.provider,
+    bucket: query.bucket,
+    status: query.status,
     sort: query.sort,
     project_id: query.projectId,
     canvas_id: query.canvasId,
@@ -823,13 +916,71 @@ function statsToSummary(stats: AdminStorageStats): AdminStorageResourceStats {
     resources: stat.Resources,
     storedBytes: stat.StoredBytes,
   })
+  const toOutbox = (summary: {
+    Pending: number
+    Failed: number
+    PendingBytes?: number
+    OldestPending: string
+    LastErrorCode: string
+  }) => ({
+    pending: summary.Pending,
+    failed: summary.Failed,
+    pendingBytes: summary.PendingBytes ?? 0,
+    oldestPending: summary.OldestPending ?? '',
+    lastErrorCode: summary.LastErrorCode ?? '',
+  })
   return {
     totalResources: stats.TotalResources,
     totalStoredBytes: stats.TotalStoredBytes,
     byKind: (stats.ByKind ?? []).map(toStat),
     byLocation: (stats.ByLocation ?? []).map(toStat),
+    byProvider: (stats.ByProvider ?? []).map(toStat),
+    readyResources: stats.ReadyResources ?? 0,
+    uploadingResources: stats.UploadingResources ?? 0,
+    blockedResources: stats.BlockedResources ?? 0,
+    offload: toOutbox(stats.Offload ?? { Pending: 0, Failed: 0, PendingBytes: 0, OldestPending: '', LastErrorCode: '' }),
+    deletion: toOutbox(stats.Deletion ?? { Pending: 0, Failed: 0, PendingBytes: 0, OldestPending: '', LastErrorCode: '' }),
     pendingOffload: stats.PendingOffload,
     failedDeletion: stats.FailedDeletion,
+    readyCount: stats.ReadyCount ?? 0,
+    logicalBytes: stats.LogicalBytes ?? 0,
+    physicalBytes: stats.PhysicalBytes ?? 0,
+    localBytes: stats.LocalBytes ?? 0,
+    remoteBytes: stats.RemoteBytes ?? 0,
+  }
+}
+
+/** 卸载作业 → 域投影行；本地路径作为位置事实，空串表示无记录。 */
+function offloadJobToRow(job: AdminOffloadJob): AdminStorageJobRow {
+  return {
+    id: job.ID,
+    resourceId: job.ResourceID,
+    userId: job.UserID,
+    location: job.LocalPath,
+    size: job.Size,
+    status: job.Status,
+    attempts: job.Attempts,
+    nextAttemptAt: job.NextAttemptAt,
+    lastError: job.LastError,
+    createdAt: job.CreatedAt,
+    updatedAt: job.UpdatedAt,
+  }
+}
+
+/** 删除作业 → 域投影行；对象键作为位置事实，空串表示无记录。 */
+function deletionJobToRow(job: AdminDeletionJob): AdminStorageJobRow {
+  return {
+    id: job.ID,
+    resourceId: job.ResourceID,
+    userId: job.UserID,
+    location: job.ObjectKey,
+    size: 0,
+    status: job.Status,
+    attempts: job.Attempts,
+    nextAttemptAt: job.NextAttemptAt,
+    lastError: job.LastError,
+    createdAt: job.CreatedAt,
+    updatedAt: job.UpdatedAt,
   }
 }
 
@@ -841,6 +992,53 @@ function probeToSummary(probe: AdminStorageProbe): AdminProbeSummary {
     testedAt: probe.TestedAt,
     digest: probe.Digest,
     bytes: probe.Bytes,
+  }
+}
+
+/** 后端额度账本行 → admin 域投影；状态由纯求值器按当前时刻推导，不重算额度规则。 */
+function grantToRow(grant: StorageQuotaGrant, now: Date): AdminStorageGrantRow {
+  const startsAt = grant.startsAt ?? ''
+  const expiresAt = grant.expiresAt ?? ''
+  const revokedAt = grant.revokedAt ?? ''
+  return {
+    id: grant.id,
+    userId: grant.userId,
+    source: grant.source,
+    productName: grant.productName,
+    bytes: grant.bytes,
+    durationDays: grant.durationDays,
+    startsAt,
+    expiresAt,
+    revokedAt,
+    revokedBy: grant.revokedBy,
+    revokeReason: grant.revokeReason,
+    referenceKey: grant.referenceKey,
+    note: grant.note,
+    createdBy: grant.createdBy,
+    createdAt: grant.createdAt ?? '',
+    status: resolveGrantStatus({ startsAt, expiresAt, revokedAt }, now),
+  }
+}
+
+/** 后端管理员概览 → admin 域投影；账本行逐行映射，空集合保持空数组。 */
+function overviewToView(overview: StorageQuotaOverview, now: Date): AdminStorageOverviewView {
+  return {
+    userId: overview.userId,
+    usedBytes: overview.usedBytes,
+    reservedBytes: overview.reservedBytes,
+    effectiveBytes: overview.effectiveBytes,
+    baseBytes: overview.baseBytes,
+    grants: overview.grants.map((grant) => grantToRow(grant, now)),
+  }
+}
+
+/** 配额账本轴分类错误归一为写操作失败结果；不解析字符串、不吞失败。 */
+function assetsGrantErrorToResult(err: unknown): AdminWriteResult {
+  const classified = err as Partial<{ kind: string; message: string }>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
   }
 }
 
@@ -1195,7 +1393,7 @@ function analyticsOverviewFromWire(wire: CallLogAnalytics): AnalyticsOverview {
 }
 
 export function createAdminCapabilityPorts(
-  policySettings: PolicySettingsAdminPort,
+  policySettings: PolicySettingsAdminPort & Partial<PlatformStorageAdminPort>,
   identityAdmin: Pick<
     AdminDirectoryPort,
     | 'listUsers'
@@ -1222,6 +1420,7 @@ export function createAdminCapabilityPorts(
   workbench: Pick<WorkbenchAdapter, 'listAdminTools'>,
   protocol: ProtocolCatalogPort,
   fallback: AdminPorts,
+  storageQuota?: StorageQuotaAdminReadPort & StorageQuotaAdminWritePort,
 ): AdminPorts {
   return {
     ...fallback,
@@ -1755,6 +1954,46 @@ export function createAdminCapabilityPorts(
       }
     },
 
+    async getPlatformStorageConfig(): Promise<AdminPlatformStorageConfig | null> {
+      if (!policySettings.getConfig) return null
+      try {
+        const config = await policySettings.getConfig()
+        return platformConfigToAdmin(config)
+      } catch {
+        return null
+      }
+    },
+
+    async savePlatformStorageConfig(
+      draft: AdminPlatformStorageDraft,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (!policySettings.saveConfig) return { ok: false, kind: 'unavailable', message: '' }
+      try {
+        const stored = await policySettings.saveConfig(platformDraftToInput(draft), expectedRevision)
+        return { ok: true, key: 'storage', revision: stored.revision }
+      } catch (err) {
+        const classified = err as Partial<PolicySettingsError>
+        return {
+          ok: false,
+          kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+          message: typeof classified.message === 'string' ? classified.message : '',
+        }
+      }
+    },
+
+    async testPlatformStorageConfig(
+      draft: AdminPlatformStorageDraft,
+    ): Promise<AdminPlatformStorageProbe | null> {
+      if (!policySettings.testConfig) return null
+      try {
+        const verdict = await policySettings.testConfig(platformDraftToInput(draft))
+        return platformVerdictToAdmin(verdict)
+      } catch {
+        return null
+      }
+    },
+
     async getEmailConfig(): Promise<AdminRow | null> {
       const config = await mail.getConfig()
       if (config === null) return null
@@ -1832,6 +2071,13 @@ export function createAdminCapabilityPorts(
         deleted: result.Deleted,
         failed: result.Failed,
         referenced: result.Referenced,
+        references: (result.References ?? []).map((reference: AssetAdminReference) => ({
+          resourceId: reference.ResourceID,
+          kind: reference.Kind,
+          id: reference.ID,
+          title: reference.Title,
+        })),
+        referenceTotal: result.ReferenceTotal ?? 0,
       }
     },
 
@@ -1857,6 +2103,75 @@ export function createAdminCapabilityPorts(
         return await assetsAdmin.readResourceFile(id)
       } catch {
         return null
+      }
+    },
+
+    async listOffloadJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
+      try {
+        const page = await assetsAdmin.listOffloadJobs({
+          status: query?.status,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return { rows: page.items.map(offloadJobToRow), total: page.total, page: page.page }
+      } catch {
+        return null
+      }
+    },
+
+    async listDeletionJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
+      try {
+        const page = await assetsAdmin.listDeletionJobs({
+          status: query?.status,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return { rows: page.items.map(deletionJobToRow), total: page.total, page: page.page }
+      } catch {
+        return null
+      }
+    },
+
+    async getUserStorageOverview(userId: string): Promise<AdminStorageOverviewView | null> {
+      if (storageQuota === undefined) return fallback.getUserStorageOverview(userId)
+      try {
+        const overview = await storageQuota.overview(userId)
+        return overviewToView(overview, new Date())
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假空账本。
+        return null
+      }
+    },
+
+    async issueUserStorageGrant(
+      userId: string,
+      draft: AdminStorageGrantDraft,
+    ): Promise<AdminWriteResult> {
+      if (storageQuota === undefined) return fallback.issueUserStorageGrant(userId, draft)
+      try {
+        const grant = await storageQuota.issueGrant(userId, {
+          bytes: draft.bytes,
+          durationDays: draft.durationDays,
+          note: draft.note.trim(),
+          ...(draft.referenceKey ? { referenceKey: draft.referenceKey.trim() } : {}),
+        })
+        return { ok: true, key: grant.id, revision: null }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async revokeUserStorageGrant(
+      userId: string,
+      grantId: string,
+      reason: string,
+    ): Promise<AdminWriteResult> {
+      if (storageQuota === undefined) return fallback.revokeUserStorageGrant(userId, grantId, reason)
+      try {
+        await storageQuota.revokeGrant(userId, grantId, reason.trim())
+        return { ok: true, key: grantId, revision: null }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
       }
     },
 

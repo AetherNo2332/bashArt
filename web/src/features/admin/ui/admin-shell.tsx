@@ -14,7 +14,9 @@ import { LogsPane } from './panes/logs-pane'
 import { OverviewPane } from './panes/overview-pane'
 import { UsersPane } from './panes/users-pane'
 import { PageFrame } from './page-frame'
+import { PlatformStoragePane } from './platform-storage-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
+import { UserStoragePanel } from './user-storage-panel'
 import { ChannelHealthSummary } from './channel-health-summary'
 import { ChannelModelHealthSummary } from './channel-model-health-summary'
 
@@ -32,6 +34,7 @@ function ConfigBody(props: {
   onLogQueryChange: (next: AnalyticsLogQuery) => void
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
+  if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
   if (props.config.id === 'channels') {
     // 渠道页顶部并列挂渠道级 / 模型级只读健康摘要（读时聚合，进入页面读一次，不轮询）。
     return (
@@ -55,6 +58,9 @@ function ConfigBody(props: {
         onQueryChange={props.onLogQueryChange}
       />
     )
+  }
+  if (props.config.kind === 'platform-storage') {
+    return <PlatformStoragePane ports={props.ports} />
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />

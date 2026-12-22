@@ -217,17 +217,6 @@ const EMAIL_FIELDS: readonly ConfigField[] = [
 ]
 
 /**
- * 存储设置字段，对齐后端 `storage.system` 校验形状 `{bucket, endpoint?, cdn_base_url?}`。
- * 凭证（AccessKey / SecretKey）只走环境变量，不进后台表单；provider / region 不属于
- * 本设置值，已移除（见 storage-s3-construction-2026-12-18 §1 / §3）。
- */
-const STORAGE_FIELDS: readonly ConfigField[] = [
-  { key: 'bucket', labelKey: 'admin.field.bucket', kind: 'text', required: true, placeholderKey: 'admin.field.bucket.placeholder' },
-  { key: 'endpoint', labelKey: 'admin.field.endpoint', kind: 'text', placeholderKey: 'admin.field.endpoint.placeholder' },
-  { key: 'cdnBaseUrl', labelKey: 'admin.field.cdnBaseUrl', kind: 'text', placeholderKey: 'admin.field.cdnBaseUrl.placeholder' },
-]
-
-/**
  * 用户自带 S3 开关：`allow_user_s3` 是独立的 bool 内置键，与 `storage.system` 对象
  * 形状分开；凭证仍只走环境变量，不在此表单录入。
  */
@@ -829,15 +818,9 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     route: '/admin/settings/storage',
     titleKey: 'admin.config.storage.title',
     descriptionKey: 'admin.config.storage.description',
-    kind: 'form',
-    port: 'getPolicySetting',
-    policyKey: 'storage.system',
-    fields: STORAGE_FIELDS,
-    actions: [
-      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
-      // 连接自检走 `POST /assets/admin/storage/test`（写 → 读回 → 删，结论不持久化）。
-      { key: 'probe', labelKey: 'admin.action.probe', variant: 'outline' },
-    ],
+    // 平台存储配置（后端 B9b）：masked 读 / CAS 保存 / 草稿自检，独立面板承载专用表单。
+    kind: 'platform-storage',
+    port: 'getPlatformStorageConfig',
   },
   {
     id: 'storage-access',
@@ -1004,5 +987,16 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     actions: [
       { key: 'delete', labelKey: 'admin.common.delete', variant: 'danger', intent: 'deleteStorageResources' },
     ],
+  },
+  {
+    id: 'user-storage',
+    group: 'G',
+    route: '/admin/user-storage',
+    titleKey: 'admin.config.user-storage.title',
+    descriptionKey: 'admin.config.user-storage.description',
+    kind: 'list',
+    port: 'getUserStorageOverview',
+    // 面板独立挂载：按用户 ID 查用量 / 额度账本，发放与撤销在 `user-storage-panel` 内完成；
+    // 行选择 / 二次确认 / 分类化失败均收敛在面板与 hook，不在这里声明通用列表列。
   },
 ]

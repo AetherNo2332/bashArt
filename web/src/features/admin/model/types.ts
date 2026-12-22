@@ -9,7 +9,7 @@
 export type GroupId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H'
 
 /** 配置对象页面形态：总览 / 日志 / 列表 / 表单。 */
-export type ConfigKind = 'overview' | 'logs' | 'list' | 'form'
+export type ConfigKind = 'overview' | 'logs' | 'list' | 'form' | 'platform-storage'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -180,11 +180,74 @@ export interface AdminStorageProbe {
   bytes: number
 }
 
+/**
+ * 平台存储配置提交草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。
+ * 凭证留空表示保留既有密封凭证；非空明文由后端 codec 密封后落库。
+ */
+export interface AdminPlatformStorageDraft {
+  driver: string
+  bucket: string
+  endpoint: string
+  region: string
+  pathPrefix: string
+  publicBaseURL: string
+  cdnBaseURL: string
+  cdnAuthMode: string
+  requireCDN: boolean
+  allowPrivateProxy: boolean
+  pathStyle: boolean
+  s3Preset: string
+  accessKeyID: string
+  accessKeySecret: string
+  sessionToken: string
+}
+
+/** 平台存储 masked 配置投影（管理面读轴；不回显 secret，只表达是否已配置）。 */
+export interface AdminPlatformStorageConfig {
+  driver: string
+  bucket: string
+  endpoint: string
+  region: string
+  pathPrefix: string
+  publicBaseURL: string
+  cdnBaseURL: string
+  cdnAuthMode: string
+  requireCDN: boolean
+  allowPrivateProxy: boolean
+  pathStyle: boolean
+  s3Preset: string
+  hasAccessKeySecret: boolean
+  hasSessionToken: boolean
+  testedDigest: string
+  testedAt: string
+  revision: number
+  updatedBy: string
+  updatedAt: string
+}
+
+/** 平台存储自检结论（域投影；reason 为后端稳定判定 token）。 */
+export interface AdminPlatformStorageProbe {
+  ok: boolean
+  reason: string
+  message: string
+  digest: string
+  bytes: number
+  testedAt: string
+}
+
 /** 一条按 kind / location 聚合的资源统计。 */
 export interface AdminResourceStat {
   key: string
   resources: number
   storedBytes: number
+}
+
+/** 被引用资源的引用方明细（取不到的字段留空，不编造）。 */
+export interface AdminReference {
+  resourceId: string
+  kind: string
+  id: string
+  title: string
 }
 
 /** 渠道健康汇总条目里的一条近期失败（脱敏后的调用日志摘要）。 */
@@ -248,14 +311,112 @@ export type AdminStorageResourceSort =
   | 'stored_bytes_desc'
   | 'stored_bytes_asc'
 
+/** 卸载 / 删除 outbox 摘要（对齐后端 `OffloadSummary` / `DeletionSummary`）。 */
+export interface AdminOutboxSummary {
+  pending: number
+  failed: number
+  pendingBytes: number
+  oldestPending: string
+  lastErrorCode: string
+}
+
 /** 存储容量与分布统计（后台资源面板头部指标）。 */
 export interface AdminStorageResourceStats {
   totalResources: number
   totalStoredBytes: number
   byKind: AdminResourceStat[]
   byLocation: AdminResourceStat[]
+  /** 按位置推导的供应商口径（local / remote）。 */
+  byProvider: AdminResourceStat[]
+  readyResources: number
+  uploadingResources: number
+  blockedResources: number
+  offload: AdminOutboxSummary
+  deletion: AdminOutboxSummary
   pendingOffload: number
   failedDeletion: number
+  /** ready 状态头计数（与 readyResources 同口径）。 */
+  readyCount: number
+  /** 资源声明字节（size_bytes，未知 0 退化为持久化字节）。 */
+  logicalBytes: number
+  /** 实际占用后端存储的持久化字节。 */
+  physicalBytes: number
+  /** 物理字节按记录位置拆分：本地 / 远端。 */
+  localBytes: number
+  remoteBytes: number
+}
+
+/** 卸载 / 删除 outbox 作业行（admin 域投影；时间 RFC3339，空串表示无记录）。 */
+export interface AdminStorageJobRow {
+  id: string
+  resourceId: string
+  userId: string
+  /** 卸载作业的本地路径 / 删除作业的对象键，按来源不同。 */
+  location: string
+  size: number
+  status: string
+  attempts: number
+  nextAttemptAt: string
+  lastError: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** outbox 作业列表查询（status 空串匹配全部）。 */
+export interface AdminStorageJobQuery {
+  status?: string
+  page?: number
+  pageSize?: number
+}
+
+/**
+ * 额度账本行状态（域派生；后端行不直接给状态枚举）。
+ * - `active`：未撤销、未过期、已生效；
+ * - `expired`：已过有效期且未撤销；
+ * - `revoked`：已被管理员撤销；
+ * - `pending`：生效时间尚在未来。
+ */
+export type AdminStorageGrantStatus = 'active' | 'expired' | 'revoked' | 'pending'
+
+/** 一条额度账本行（admin 域投影；时间为 RFC3339，空串表示未设置）。 */
+export interface AdminStorageGrantRow {
+  id: string
+  userId: string
+  source: string
+  productName: string
+  bytes: number
+  durationDays: number
+  startsAt: string
+  expiresAt: string
+  revokedAt: string
+  revokedBy: string
+  revokeReason: string
+  referenceKey: string
+  note: string
+  createdBy: string
+  createdAt: string
+  status: AdminStorageGrantStatus
+}
+
+/** 单用户存储用量概览（后台面板头部指标 + 账本列表）。 */
+export interface AdminStorageOverviewView {
+  userId: string
+  usedBytes: number
+  reservedBytes: number
+  effectiveBytes: number
+  baseBytes: number
+  grants: AdminStorageGrantRow[]
+}
+
+/** 发放额度草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface AdminStorageGrantDraft {
+  /** 字节数，必须 > 0。 */
+  bytes: number
+  /** 有效期天数 0..3650；0 表示永久。 */
+  durationDays: number
+  note: string
+  /** 可选幂等键；留空不下发。 */
+  referenceKey?: string
 }
 
 /** 运行总览 KPI 汇总（域投影；`successRate` 0..1，无请求时为 null）。 */
