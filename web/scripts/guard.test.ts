@@ -552,9 +552,9 @@ describe('架构守卫', () => {
     }
   })
 
-  test('端口声明在子目录下仍被扫描：model/ports/<轴>.ts 的 G24/G24b/G22a 照常生效，删掉即绿', () => {
+  test('端口声明在子目录下仍被扫描：model/axes/<轴>.ts 的 G24/G24b/G22a 照常生效，删掉即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-subdir-'))
-    const axis = join(dir, 'features', 'gamma', 'model', 'ports', 'catalog.ts')
+    const axis = join(dir, 'features', 'gamma', 'model', 'axes', 'catalog.ts')
     const body = [
       'export interface GammaCatalogPorts {',
       '  available: boolean',
@@ -569,7 +569,7 @@ describe('架构守卫', () => {
       expect(observed.status, observed.stdout + observed.stderr).toBe(0)
       const out = observed.stdout + observed.stderr
       for (const rule of ['G24', 'G24b', 'G22a']) {
-        expect(out, `${rule} should be observed in ports/<轴>.ts`).toContain(rule)
+        expect(out, `${rule} should be observed in axes/<轴>.ts`).toContain(rule)
       }
       expect(out).toContain('catalog.ts')
 
@@ -595,8 +595,8 @@ describe('架构守卫', () => {
 
   test('端口目录里的非端口辅助文件不被误扫：纯值类型聚合体不触发 G22a/G24/G24b，同目录端口文件仍生效', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-aux-'))
-    const aux = join(dir, 'features', 'gamma', 'model', 'ports', 'value-types.ts')
-    const axis = join(dir, 'features', 'gamma', 'model', 'ports', 'catalog.ts')
+    const aux = join(dir, 'features', 'gamma', 'model', 'axes', 'value-types.ts')
+    const axis = join(dir, 'features', 'gamma', 'model', 'axes', 'catalog.ts')
     try {
       mkdirSync(dirname(aux), { recursive: true })
       // 非端口性质的辅助文件：纯值类型聚合体（没有方法 → 不是端口契约）。
@@ -631,7 +631,7 @@ describe('架构守卫', () => {
 
   test('G21 端口类型纯洁：子目录端口文件引别域类型即红，改本域相对路径即绿', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g21-subdir-'))
-    const axis = join(dir, 'features', 'gamma', 'model', 'ports', 'catalog.ts')
+    const axis = join(dir, 'features', 'gamma', 'model', 'axes', 'catalog.ts')
     const types = join(dir, 'features', 'gamma', 'model', 'types.ts')
     try {
       mkdirSync(dirname(axis), { recursive: true })
@@ -660,8 +660,35 @@ describe('架构守卫', () => {
     const result = runGuard('scripts/fixtures/violations/src')
     const output = result.stdout + result.stderr
     expect(result.status).toBe(1)
-    expect(output).toContain('ports/bad-ports.ts')
+    expect(output).toContain('axes/bad-ports.ts')
     expect(output).toContain('G21')
+  })
+
+  test('G21 端口声明区目录名登记驱动：features/admin/model/axes/<轴>.ts 的 G21 覆盖仍在（引别域类型即红，改本域相对路径即绿）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-area-admin-'))
+    const axis = join(dir, 'features', 'admin', 'model', 'axes', 'audit.ts')
+    const types = join(dir, 'features', 'admin', 'model', 'types.ts')
+    try {
+      mkdirSync(dirname(axis), { recursive: true })
+      writeFileSync(types, 'export interface LocalDto { id: string }\n')
+      writeFileSync(
+        axis,
+        "import type { OtherDto } from '@/features/alpha/model/types'\nexport interface AdminAuditPorts {\n  inspect(item: OtherDto): void\n}\n",
+      )
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G21')
+      expect(red.stdout + red.stderr).toContain('audit.ts')
+
+      // 改本域相对路径 → 绿。
+      writeFileSync(
+        axis,
+        "import type { LocalDto } from '../types'\nexport interface AdminAuditPorts {\n  inspect(item: LocalDto): void\n}\n",
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test('G25 适配器落点：hooks 直连 services 即红；api 仅 services/api 线合同放行，其它 services 即红', () => {
@@ -998,8 +1025,8 @@ describe('架构守卫', () => {
       write('features/gamma/ui/panels/detail/panel.ts', 'export const panel = true\n')
       expect(runGuard(dir).status).toBe(0)
 
-      // ⑥ 域内合法形态：model/ports/（一轴一文件的端口声明目录形态）不判红 → 绿。
-      write('features/gamma/model/ports/axis.ts', 'export interface GammaAxisPort {\n  read(): number\n}\n')
+      // ⑥ 域内合法形态：model/axes/（一轴一文件的端口声明目录形态，目录名见 PORT_AREA_NAMES 登记）不判红 → 绿。
+      write('features/gamma/model/axes/axis.ts', 'export interface GammaAxisPort {\n  read(): number\n}\n')
       expect(runGuard(dir).status).toBe(0)
 
       // ⑥b 域内合法形态：model/run-request/（不变量目录：运行请求轴，原 model/adapters/ 消名后的新路径）
@@ -1008,6 +1035,32 @@ describe('架构守卫', () => {
       const greenRunRequest = runGuard(dir)
       expect(greenRunRequest.status, greenRunRequest.stdout + greenRunRequest.stderr).toBe(0)
       expect(greenRunRequest.stdout + greenRunRequest.stderr).not.toContain('G8')
+
+      // ⑥c depth≥2 的形态目录（技术分层名拆进子目录）→ 红：任意深度生效，depth≥2 不再是免检通道。
+      write('features/gamma/model/adapters/thing.ts', 'export const thing = true\n')
+      const redLayerBucket = runGuard(dir)
+      const layerBucketOut = redLayerBucket.stdout + redLayerBucket.stderr
+      expect(redLayerBucket.status, layerBucketOut).toBe(1)
+      expect(layerBucketOut).toContain('G8')
+      expect(layerBucketOut).toContain('forbidden technical-layer directory: adapters')
+      expect(layerBucketOut).toContain('features/gamma/model/adapters')
+
+      // ⑥d 删掉即绿。
+      rmSync(join(dir, 'features', 'gamma', 'model', 'adapters'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+
+      // ⑥e 域根直接子目录的老命中面不得回退：features/gamma/ports/ → 红。
+      write('features/gamma/ports/thing.ts', 'export const thing = true\n')
+      const redDomainRoot = runGuard(dir)
+      const domainRootOut = redDomainRoot.stdout + redDomainRoot.stderr
+      expect(redDomainRoot.status, domainRootOut).toBe(1)
+      expect(domainRootOut).toContain('G8')
+      expect(domainRootOut).toContain('forbidden domain-root directory: ports')
+      expect(domainRootOut).toContain('features/gamma/ports')
+
+      // ⑥f 删掉即绿。
+      rmSync(join(dir, 'features', 'gamma', 'ports'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
 
       // ⑦ 新锚点：`app/auth-scene/`（显式登记的域根，§7.12 与 13 个域同等看待）同样受黑名单约束 → 红。
       write('app/auth-scene/model/shared/placeholder.ts', 'export const placeholder = true\n')

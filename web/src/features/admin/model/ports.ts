@@ -2,10 +2,11 @@
  * admin 域端口（纯类型声明）。IO 一律经此注入，业务组件不直接访问 services / 持久化。
  *
  * 形状：一条能力轴一个文件、一个窄接口；本文件只做聚合与再导出，不再声明方法。
- * 21 条轴（见 ./ports/ 下同名文件）：user / user-group / user-inspection / affiliate /
+ * 21 条轴：user / user-group / user-inspection / affiliate /
  * audit / mail / provider / provider-probe / model-catalog / payment-order /
  * payment-channel / billing / skill-tool / ecommerce / policy-setting / asset-resource /
  * asset-job / platform-storage / storage-quota / announcement / analytics。
+ * 每条轴的端口契约声明在 ./axes/ 下的同名文件（目录 = 能力轴声明面：一个文件一条轴）。
  *
  * 后端合同未对齐的能力，端口按各轴自己的形状表达「未接通」（读轴用本轴具名的
  * XxxUnavailable 别名表达 / 抛错，写轴分类化回执 kind='unavailable'），页面据此
@@ -21,28 +22,28 @@
  * 可用性按能力轴表达，见各轴文件的「可用性表达」。
  */
 
-import type { AdminActionResult, AdminWriteResult } from './ports/shared'
-import type { UserPorts, UserUnavailable } from './ports/user'
-import type { UserGroupPorts, UserGroupUnavailable } from './ports/user-group'
-import type { UserInspectionPorts, UserInspectionUnavailable } from './ports/user-inspection'
-import type { AffiliatePorts, AffiliateUnavailable } from './ports/affiliate'
-import type { AuditPorts } from './ports/audit'
-import type { MailPorts, MailUnavailable } from './ports/mail'
-import type { ProviderPorts, ProviderUnavailable } from './ports/provider'
-import type { ProviderProbePorts, ProviderProbeUnavailable, UpstreamCandidateRow, ProbeRow } from './ports/provider-probe'
-import type { ModelCatalogPorts, ModelCatalogUnavailable } from './ports/model-catalog'
-import type { PaymentOrderPorts } from './ports/payment-order'
-import type { PaymentChannelPorts, PaymentChannelUnavailable } from './ports/payment-channel'
-import type { BillingPorts } from './ports/billing'
-import type { SkillToolPorts } from './ports/skill-tool'
-import type { EcommercePorts, EcommerceUnavailable } from './ports/ecommerce'
-import type { PolicySettingPorts, PolicySettingUnavailable } from './ports/policy-setting'
-import type { AssetResourcePorts, AssetResourceUnavailable, AdminDeleteSummary, AdminStorageResourceQuery } from './ports/asset-resource'
-import type { AssetJobPorts, AssetJobUnavailable } from './ports/asset-job'
-import type { PlatformStoragePorts, PlatformStorageUnavailable } from './ports/platform-storage'
-import type { StorageQuotaPorts, StorageQuotaUnavailable } from './ports/storage-quota'
-import type { AnnouncementPorts } from './ports/announcement'
-import type { AnalyticsPorts, AnalyticsUnavailable } from './ports/analytics'
+import type { AdminActionResult, AdminWriteResult } from './axes/shared'
+import type { UserPorts, UserUnavailable } from './axes/user'
+import type { UserGroupPorts, UserGroupUnavailable } from './axes/user-group'
+import type { UserInspectionPorts, UserInspectionUnavailable } from './axes/user-inspection'
+import type { AffiliatePorts, AffiliateUnavailable } from './axes/affiliate'
+import type { AuditPorts } from './axes/audit'
+import type { MailPorts, MailUnavailable } from './axes/mail'
+import type { ProviderPorts, ProviderUnavailable } from './axes/provider'
+import type { ProviderProbePorts, ProviderProbeUnavailable, UpstreamCandidateRow, ProbeRow } from './axes/provider-probe'
+import type { ModelCatalogPorts, ModelCatalogUnavailable } from './axes/model-catalog'
+import type { PaymentOrderPorts } from './axes/payment-order'
+import type { PaymentChannelPorts, PaymentChannelUnavailable } from './axes/payment-channel'
+import type { BillingPorts } from './axes/billing'
+import type { SkillToolPorts } from './axes/skill-tool'
+import type { EcommercePorts, EcommerceUnavailable } from './axes/ecommerce'
+import type { PolicySettingPorts, PolicySettingUnavailable } from './axes/policy-setting'
+import type { AssetResourcePorts, AssetResourceUnavailable, AdminDeleteSummary, AdminStorageResourceQuery } from './axes/asset-resource'
+import type { AssetJobPorts, AssetJobUnavailable } from './axes/asset-job'
+import type { PlatformStoragePorts, PlatformStorageUnavailable } from './axes/platform-storage'
+import type { StorageQuotaPorts, StorageQuotaUnavailable } from './axes/storage-quota'
+import type { AnnouncementPorts } from './axes/announcement'
+import type { AnalyticsPorts, AnalyticsUnavailable } from './axes/analytics'
 
 export type { AdminActionResult, AdminWriteResult }
 export type { UserPorts, UserUnavailable }

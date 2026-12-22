@@ -10,13 +10,16 @@
  *  G5 模块级 `t()` / `translate()`：模块顶层求值译文即失败（语言切换依赖渲染期求值）。
  *  G6 硬编码中文：`features/**`（messages 除外）出现中文字面量 / JSX 文本即失败。
  *  G7 门面只再导出：`features/<x>/index.ts` 只允许 export ... from。
- *  G8 目录名黑名单：域根 / 包根禁技术分层目录（domain/application/adapters/ports/shared/common/pkg/utils）；
- *      子包内任意深度禁共享桶（shared/common/pkg/utils）。扫描递归到任意深度，
- *      「把违规目录拆进子目录」不得成为免检通道（同 §10.2「拆分不得降低检查覆盖」）。
+ *  G8 目录名黑名单：域根 / 包根禁技术分层目录名（domain/application/adapters/ports/shared/
+ *      common/pkg/utils 八个名字一视同仁），且该判定递归到锚点内**任意深度**——depth≥2
+ *      不再是免检通道：「把违规目录拆进子目录」不得成为免检通道
+ *      （同 §10.2「拆分不得降低检查覆盖」）。
  *      锚点 = 全部真实域根 / 包根：`features/<x>/` 与 `capabilities/<x>/` 扫描派生 +
  *      显式登记的 `app/auth-scene/`（§7.12 与 13 个域同等看待）。架构自身登记的分层位置
  *      （`shared/` `services/` `lib/` `foundation/` `i18n/` `styles/` `app/` `capabilities/`）
  *      不按目录名判红——理由是「架构认这个位置」，不是「它碰巧叫 shared」。
+ *      `app/adapters/` 是**登记**的装配位置（AGENTS.md §7.12：app/ 是适配器唯一落点）：
+ *      登记 ≠ 豁免（登记 = 架构认这个位置，豁免 = 明知违规仍放过），真源见 SRC_LAYERS。
  *  G41 顶层分层清单：`web/src/` 下一级目录必须属于已登记的分层清单，清单外即红——
  *      新增顶层目录不得绕过全部 G8 检查。登记 ≠ 豁免：登记是「架构认这个位置」，
  *      待裁定层是「归属未裁决，故显式登记 + 每轮 observe 一次」。
@@ -52,9 +55,10 @@
  *  G19 跨域门面纯度：feature 生产文件值导入其它 feature 门面（`@/features/<other>` 或跨域相对路径）。
  *      `import type` 一律放行；值导入只有落在对方 `model/` 的纯值引用（函数/常量）可放行；
  *      落在 `ui/ hooks/ api/ messages/`、解析不到、默认导入或命名空间导入即红。
- *  G21 端口类型纯洁：各域端口声明文件（`model/ports.ts`、`api/ports.ts`，以及一轴一文件的
- *      `model/ports/<轴>.ts` 目录形态）的 import 必须是本域相对路径（`./` / `../` 且不出本域）；
- *      出现 `@/` 别域/服务/后端或第三方包即红。
+ *  G21 端口类型纯洁：各域端口声明文件（单文件形态 `model/ports.ts`、`api/ports.ts`，以及
+ *      一轴一文件的目录形态——目录名见 `PORT_AREA_NAMES` 登记，admin 域现为 `model/axes/`）的
+ *      import 必须是本域相对路径（`./` / `../` 且不出本域）；出现 `@/` 别域/服务/后端或
+ *      第三方包即红。
  *  G25 适配器落点：`hooks/ ui/ model/ messages/` 不得 import services 包；`api/` 只允许
  *      `@/services/api/` 线合同，其它 services 包（如 storage）即红。
  *
@@ -108,7 +112,8 @@
  *      `*Context*` 命名）不算端口轴。
  *
  *  端口类规则的扫描范围（G20 / G21 / G22a / G22b / G24 / G24b）：= feature 域的端口声明区——
- *      `model/ports.ts`、`api/ports.ts`，以及一轴一文件的 `ports/<轴>.ts` 目录形态。判定按性质：
+ *      位置形态由 `PORT_AREA_NAMES` 一处登记派生（单文件形态 `model/ports.ts`、`api/ports.ts`，
+ *      一轴一文件的目录形态 `model/<登记目录名>/<轴>.ts`）。判定按性质：
  *      位置事实（文件是否落在端口声明区）× 内容事实（是否声明了带方法的 interface 或端口轴聚合体）；
  *      非端口性质的辅助文件（纯值类型聚合体）不按端口声明处理。子目录拆分是合法形态，但拆分不得成为
  *      免检通道——扫描范围必须跟着端口声明走。
@@ -163,7 +168,7 @@ const HARD_RULES = new Map([
   ['G5', '模块级 t() / translate()'],
   ['G6', '硬编码中文（messages 除外）'],
   ['G7', '门面只再导出'],
-  ['G8', '目录名黑名单：域根 / 包根技术分层桶 + 子包内共享桶（递归任意深度）'],
+  ['G8', '目录名黑名单：八个技术分层 / 共享桶名，锚点内任意深度'],
   ['G9', 'i18n key 必须在注册表内'],
   ['G10', 'shared / services / lib 不得 import features'],
   ['G11', '双主题 token 齐备'],
@@ -859,19 +864,58 @@ const DATA_HOOK_RE = /\buse(?:Query|Mutation|InfiniteQuery|SuspenseQuery)\b/
 /**
  * 端口声明位置（性质事实，不枚举固定文件清单）：
  * 该文件是否落在「某 feature 域的端口声明区」——
- *   · 单文件形态：`features/<x>/<层>/ports.ts`（约定落点；api/ports.ts 由 G20 观测、G21 同样纯洁）；
- *   · 一轴一文件形态：`features/<x>/<层>/ports/**`（子目录拆分是合法形态，扫描范围必须覆盖它，
- *     否则「把端口声明挪进子目录」就成了一条绕过端口类规则的免检通道）。
+ *   · 单文件形态：`features/<x>/<层>/<单文件形态名>.ts`（约定落点；api/ports.ts 由 G20 观测、
+ *     G21 同样纯洁）；
+ *   · 一轴一文件形态：`features/<x>/<层>/<目录形态名>/<轴>.ts`（子目录拆分是合法形态，扫描范围
+ *     必须覆盖它，否则「把端口声明挪进子目录」就成了一条绕过端口类规则的免检通道）。
  * 只有 feature 域成立：capability / foundation 的端口是另一族合同，不在本组规则覆盖面内。
+ *
+ * 两种形态的名字在下面**一处登记**（`PORT_AREA_NAMES`）：扫描范围、锚点语义、G20 文案全部从它
+ * 派生。某个域把端口声明拆成一轴一文件时只改这一处登记——不按域的具体路径硬编码，也不在代码里
+ * 散落第二份正则。
  */
-const PORT_AREA_RE = /^features\/[^/]+\/([^/]+)\/ports(?:\.(?:ts|tsx)|\/.*\.(?:ts|tsx))$/
+const PORT_AREA_NAMES = {
+  /** 单文件形态的文件名（约定落点；聚合文件 `model/ports.ts` 的文件名沿用，不在本批改动范围）。 */
+  singleFile: ['ports'],
+  /** 一轴一文件目录形态的目录名（目录 = 能力轴声明面：一个文件一条能力轴）。 */
+  dir: ['axes'],
+}
+
+/** 登记名进正则前的转义（登记名按普通标识符登记，这层只兜底特殊字符）。 */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** 单文件形态的路径片段（`features/<域>/<层>/<名>.ts`）。 */
+const PORT_AREA_FILE_ALT = PORT_AREA_NAMES.singleFile
+  .map((name) => escapeRegExp(name) + '\\.(?:ts|tsx)')
+  .join('|')
+/** 目录形态的路径片段（`features/<域>/<层>/<名>/<轴>.ts`）。 */
+const PORT_AREA_DIR_ALT = PORT_AREA_NAMES.dir
+  .map((name) => escapeRegExp(name) + '/.*\\.(?:ts|tsx)')
+  .join('|')
+/** 端口声明区位置事实：域根下的端口声明区（捕获层名供 G20 用）。 */
+const PORT_AREA_RE = new RegExp(
+  '^features/[^/]+/([^/]+)/(?:' + PORT_AREA_FILE_ALT + '|' + PORT_AREA_DIR_ALT + ')$',
+)
+/** 端口约定锚点：文件名本身就是登记的单文件形态名（约定落点自证「这里放端口声明」）。 */
+const PORT_ANCHOR_FILE_RE = new RegExp(
+  '(?:^|/)(?:' + PORT_AREA_NAMES.singleFile.map(escapeRegExp).join('|') + ')\\.(?:ts|tsx)$',
+)
 /**
- * 端口声明区的锚点语义（命名 / 文件语义）：文件名是 `ports.*`，或落在 `ports/` 目录下。
+ * 端口声明区的锚点语义（命名 / 文件语义）：文件名是登记的单文件形态名，或落在登记的目录形态名下。
  * G40 判定「端口轴是否声明在端口文件」用这一口径：单文件形态与目录形态同义。
  */
-const PORT_ANCHOR_PATH_RE = /(^|\/)ports(?:\/|\.[tj]sx?$)/
-/** 端口约定锚点：文件名本身就是 `ports.ts`（约定落点自证「这里放端口声明」）。 */
-const PORT_ANCHOR_FILE_RE = /(?:^|\/)ports(?:\.(?:ts|tsx))$/
+const PORT_ANCHOR_PATH_RE = new RegExp(
+  '(?:^|/)(?:' +
+    PORT_AREA_NAMES.dir.map((name) => escapeRegExp(name) + '/').join('|') +
+    '|' +
+    PORT_AREA_NAMES.singleFile.map((name) => escapeRegExp(name) + '\\.[tj]sx?$').join('|') +
+    ')',
+)
+/** G20 文案用的约定落点（从登记派生，避免文案与登记漂移）。 */
+const PORT_AREA_HOME_HINT = [
+  ...PORT_AREA_NAMES.singleFile.map((name) => `model/${name}.ts`),
+  ...PORT_AREA_NAMES.dir.map((name) => `model/${name}/<轴>.ts`),
+].join(' 或 ')
 
 /**
  * 端口声明形态（内容事实）：文件是否声明了端口契约——
@@ -925,9 +969,9 @@ function extendsOnlyPortContracts(extendsClause, portNames) {
 
 /**
  * 端口声明文件判定：位置事实 ∧（内容事实 ∨ 锚点事实）。
- * - 位置事实：落在某 feature 域的端口声明区（PORT_AREA_RE）；
+ * - 位置事实：落在某 feature 域的端口声明区（PORT_AREA_RE，位置形态由 PORT_AREA_NAMES 登记派生）；
  * - 内容事实：声明了端口契约（带方法的 interface 或端口轴聚合体）；
- * - 锚点事实：文件名就是 `ports.ts`——约定落点自证「这里放端口声明」，
+ * - 锚点事实：文件名就是登记的单文件形态名（`ports.ts`）——约定落点自证「这里放端口声明」，
  *   扫描范围不得因为文件被拆分 / 改写而收缩（否则端口类规则就留了免检通道）。
  */
 function isPortDeclarationFile(rel, code) {
@@ -1467,7 +1511,7 @@ for (const file of files) {
   if (inFeature && !isTest) {
     const portLayer = rel.match(PORT_AREA_RE)?.[1]
     if (portLayer && portLayer !== 'model') {
-      observe(file, 1, 'G20', `端口声明落在 ${rel}，约定落点是 model/ports.ts 或 model/ports/<轴>.ts（评审归位）`)
+      observe(file, 1, 'G20', `端口声明落在 ${rel}，约定落点是 ${PORT_AREA_HOME_HINT}（评审归位）`)
     }
   }
 
@@ -1737,23 +1781,24 @@ for (const file of files) {
  * `docs/design/gen2/domain-package-discipline-2026-12-14.md`「域根无 domain/application/adapters/ports/
  * shared/common/pkg/utils；子包内无 shared/common/pkg/utils」。
  *
- * 前端不照抄后端的目录名清单：前端域内合法存在 `model/ports/`（一轴一文件的端口声明目录形态，
- * 见 G21 注释）与 `model/run-request/`（不变量目录：运行请求轴，取自本域自有声明类型；
- * 原 `model/adapters/` 形态目录已消名，见提交 3240c816b），技术分层桶名只在域根判。
+ * 前端不照抄后端的目录名清单：前端域内合法存在 `model/axes/`（一轴一文件的端口声明目录形态，
+ * 见 G21 注释与 `PORT_AREA_NAMES` 登记）与 `model/run-request/`（不变量目录：运行请求轴，取自
+ * 本域自有声明类型；原 `model/adapters/` 形态目录已消名，见提交 3240c816b）——这两个目录名都
+ * 不在八个黑名单名里，故任意深度都不判红。
  * 判据只依赖「黑名单名集合 + 作用域 + 锚点集合」三层声明，不依赖任何域内具体目录名——
  * 别的域再消名（换不变量目录名）不需要改守卫。
  *
  * 递归的意义：把共享桶目录拆进子目录不得成为免检通道（同 §10.2「拆分不得降低检查覆盖」）。
  */
 const FORBIDDEN_DIRS = [
-  { name: 'domain', scope: 'root' },
-  { name: 'application', scope: 'root' },
-  { name: 'adapters', scope: 'root' },
-  { name: 'ports', scope: 'root' },
-  { name: 'shared', scope: 'any' },
-  { name: 'common', scope: 'any' },
-  { name: 'pkg', scope: 'any' },
-  { name: 'utils', scope: 'any' },
+  { name: 'domain', scope: 'any', kind: 'layer-bucket' },
+  { name: 'application', scope: 'any', kind: 'layer-bucket' },
+  { name: 'adapters', scope: 'any', kind: 'layer-bucket' },
+  { name: 'ports', scope: 'any', kind: 'layer-bucket' },
+  { name: 'shared', scope: 'any', kind: 'shared-bucket' },
+  { name: 'common', scope: 'any', kind: 'shared-bucket' },
+  { name: 'pkg', scope: 'any', kind: 'shared-bucket' },
+  { name: 'utils', scope: 'any', kind: 'shared-bucket' },
 ]
 
 /**
@@ -1765,13 +1810,24 @@ const FORBIDDEN_DIRS = [
  *  - G8 锚点集合（真实域根 / 包根）：`role: 'domain-root-parent'` 的层，其每个一级子目录
  *    各算一个域根 / 包根（扫描派生，不硬编码域名个数）；`explicitAnchors` 是**显式登记**的
  *    域根（AGENTS.md §7.12 把 `app/auth-scene/` 与 13 个域同等看待）。
+ *  - `registeredAssemblyDirs`：该层**登记**的装配位置目录名（`app/adapters/`——AGENTS.md §7.12
+ *    定 app/ 是适配器唯一落点）。登记 ≠ 豁免：登记是「架构认这个位置」，豁免是「明知违规仍放过」。
  *
  * `status: 'pending-decision'` = **显式登记为待裁定层**（AGENTS.md §7.1 已登记的「规划外单文件层·
  * 归属待裁定」，四条候选口径并列）。这**不是 baseline 豁免**：豁免是「明知违规仍放过」，
  * 这里是「归属尚未裁决，故登记进清单（不判红），并每轮 observe 一次让待裁定状态保持可见」。
  */
 const SRC_LAYERS = [
-  { name: 'app', status: 'registered', note: '装配层（唯一认识全世界）', explicitAnchors: ['auth-scene'] },
+  {
+    name: 'app',
+    status: 'registered',
+    note: '装配层（唯一认识全世界）',
+    explicitAnchors: ['auth-scene'],
+    // 登记（不是豁免）：AGENTS.md §7.12 定 app/ 是适配器唯一落点，故 app/adapters/ 是架构认的
+    // 装配位置。登记 = 架构认这个位置（判定依据是位置合法性，不是目录名碰巧叫 adapters）；
+    // 豁免 = 明知违规仍放过。app/ 不是 G8 的锚点根，该位置本就不在目录名黑名单的判定面内。
+    registeredAssemblyDirs: ['adapters'],
+  },
   {
     name: 'capabilities',
     status: 'registered',
@@ -1844,14 +1900,17 @@ for (const layer of SRC_LAYERS) {
 
 // G8 目录名黑名单：锚点根一层 + 子包内递归任意深度。
 if (g8AnchorRoots.length > 0) {
-  const forbiddenDirScopes = new Map(FORBIDDEN_DIRS.map((entry) => [entry.name, entry.scope]))
+  const forbiddenDirs = new Map(FORBIDDEN_DIRS.map((entry) => [entry.name, entry]))
   const walkForbiddenDirs = (dir, depth, anchorRel) => {
     for (const entry of readdirSync(dir)) {
       const child = join(dir, entry)
       if (!statSync(child).isDirectory()) continue
-      const scope = forbiddenDirScopes.get(entry)
-      if (scope && (depth === 0 || scope === 'any')) {
-        const label = depth === 0 ? 'forbidden domain-root directory' : 'forbidden shared-bucket directory'
+      const rule = forbiddenDirs.get(entry)
+      if (rule && (depth === 0 || rule.scope === 'any')) {
+        // 域根一层 = 域根技术分层目录；域内任意深度 = 技术分层桶名或共享桶名（depth≥2 不再免检）。
+        let label = 'forbidden technical-layer directory'
+        if (depth === 0) label = 'forbidden domain-root directory'
+        else if (rule.kind === 'shared-bucket') label = 'forbidden shared-bucket directory'
         report(child, 0, 'G8', `${label}: ${entry}（锚点 ${anchorRel}）`)
         continue // 命中即不再深入（与后端 fs.SkipDir 同口径）
       }
