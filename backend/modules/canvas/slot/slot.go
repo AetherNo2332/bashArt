@@ -6,6 +6,12 @@
 //
 // 槽位 Kind 的取值词表归声明轴（node）：本包按符号引用它判定 kind 合法性，
 // 不在本包另写一份枚举（两份互不派生的枚举就是第二份词表）。
+//
+// 本文件是本子包的**导出面**与**槽位记录轴**：对外的包级函数与槽位/来源的记录
+// 形状都在这里。每个文件只回答"我拥有哪一条轴"：
+//
+//	sourcetype.go  来源类别值域轴：SourceType 与它的四个平行成员
+//	slot.go        槽位记录轴：Slot / Source 的形状与严格解析
 package slot
 
 import (
@@ -15,20 +21,6 @@ import (
 	"io"
 
 	"bashart/backend/modules/canvas/node"
-)
-
-// SourceType 是槽位来源类别。
-type SourceType string
-
-const (
-	// SourceNode 引用同一画布内的节点。
-	SourceNode SourceType = "node"
-	// SourceAsset 引用账号资产（钉住版本）。
-	SourceAsset SourceType = "asset"
-	// SourceLiteral 内联文本（仅允许用于 Kind=text 槽位）。
-	SourceLiteral SourceType = "literal"
-	// SourceEmpty 源已失效（节点被删等）：不携带额外来源字段。
-	SourceEmpty SourceType = "empty"
 )
 
 // KindText 是文本槽位 Kind（literal 源只允许用于该 Kind）。
