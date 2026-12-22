@@ -2,7 +2,7 @@ import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { Tag } from '@/shared/ui/tag'
-import { inboxTone } from '../../model/rules'
+import { inboxTone } from '../../model/inbox.rules'
 import type { InboxItem, InboxKind } from '../../model/types'
 
 const INBOX_KEYS: Record<InboxKind, MessageKey> = {

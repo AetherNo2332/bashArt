@@ -29,6 +29,9 @@ export type StageKey = 'script' | 'prompt' | 'confirm' | 'video' | 'render' | 'd
 /** 单段进度点色调：未开始 / 进行中 / 已完成 / 待审阅 / 错误 / 就绪。 */
 export type StageTone = 'idle' | 'active' | 'done' | 'review' | 'error' | 'ready'
 
+/** 中性语义色（与视图层 Tag tone 对齐；model 不引用 shared/ui，映射在视图层完成）。 */
+export type DramaTone = 'default' | 'success' | 'warning' | 'danger' | 'info'
+
 /** 项目卡片摘要（列表 / 详情头部共用）。 */
 export interface DramaProject {
   id: string
@@ -140,6 +143,9 @@ export interface DramaCanvasFocus {
   episodeId: string | null
   segmentId: string | null
 }
+
+/** 项目状态运行期清单（筛选徽标顺序用；与 DramaProjectStatus 声明同源）。 */
+export const PROJECT_STATUSES = ['running', 'paused', 'completed', 'draft'] as const
 
 /** 画幅可选档（老项目 9:16 / 16:9 / 1:1）。 */
 export const RATIO_OPTIONS: readonly Ratio[] = ['9:16', '16:9', '1:1']

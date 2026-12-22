@@ -1,7 +1,8 @@
 import { Clapperboard } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
-import { projectProgress, projectStatusKey } from '../../model/rules'
+import { projectStatusKey } from '../../model/labels'
+import { projectProgress } from '../../model/projects.rules'
 import type { DramaProject } from '../../model/types'
 import { StatusChip } from './status-chip'
 

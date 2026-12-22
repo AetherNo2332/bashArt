@@ -2,7 +2,7 @@ import { Image as ImageIcon } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Tag } from '@/shared/ui/tag'
-import { castKinds, groupCast } from '../../model/rules'
+import { castKinds, groupCast } from '../../model/cast.rules'
 import type { CastItem, CastKind } from '../../model/types'
 
 const CAST_KEYS: Record<CastKind, MessageKey> = {
