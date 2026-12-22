@@ -115,7 +115,7 @@
 - 前端注册表：`web/scripts/guard.mjs:137` 的 `HARD_RULES`（硬判）与 `web/scripts/guard.mjs:177` 的 `ADVISORY_RULES`（只观测）。**本文不复制其内容**。
 - 【已裁决】规则清单**从注册表派生**：`web/scripts/guard.mjs:189` 的 `--list-rules` 输出 JSON；`web/scripts/guard.test.ts:26-34` 的 `runGuardList()` 读它，`web/scripts/guard.test.ts:980-993` 的元测试要求**每条硬判规则都有夹具或用例覆盖**，并反向检查夹具报出的规则 id 必须已登记。
 - 【已裁决】新增硬判规则若缺夹具 → 元测试红；**规则清单不得在文档或测试里手写第二份**。
-- 当前前端守卫状态（2026-12-22 实跑 `node scripts/guard.mjs`）：通过，1044 个文件，退出码 0。
+- 当前前端守卫状态（2026-12-22 实跑 `node scripts/guard.mjs`）：通过，退出码 0；跨 feature 深引用与 `shared/` 端口轴两条硬判的当前命中面均为 0。
 
 ### 4.2 硬判规则
 
