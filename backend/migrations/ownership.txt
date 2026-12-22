@@ -47,6 +47,8 @@ payment_orders payment
 payment_notifications payment
 payment_reconciliation_runs payment
 payment_reconciliation_items payment
+payment_channel_configs payment
+payment_settings payment
 
 canvas_canvases canvas
 canvas_nodes canvas

@@ -46,8 +46,13 @@ type Memory struct {
 	runs     map[string]api.ReconciliationRun
 	runItems map[string][]api.ReconciliationItem
 
+	// Channel management plane state.
+	configs  map[string]api.ChannelConfigRecord
+	settings api.PaymentSettings
+
 	gateway *fakeGateway
 	audit   *fakeAudit
+	prober  *fakeProber
 }
 
 // inboxRow is the durable retry state of one notification inbox row. The
@@ -96,6 +101,34 @@ func (a *fakeAudit) AppendTx(_ context.Context, _ tx.Tx, entry auditmodel.Entry)
 	}
 	a.entries = append(a.entries, entry)
 	return nil
+}
+
+// fakeProber scripts the injected connection-test seam. A nil pointer passed
+// to deps means "no prober wired" and ProbeChannel fails closed.
+type fakeProber struct {
+	mu        sync.Mutex
+	result    api.ChannelProbeResult
+	err       error
+	calls     int
+	gotConfig map[string]string
+}
+
+func (p *fakeProber) Probe(_ context.Context, _ string, config map[string]string) (api.ChannelProbeResult, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	p.gotConfig = appendStringMap(nil, config)
+	return p.result, p.err
+}
+
+func appendStringMap(dst map[string]string, src map[string]string) map[string]string {
+	if dst == nil {
+		dst = map[string]string{}
+	}
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
 }
 
 func (a *fakeAudit) count() int {
@@ -149,8 +182,10 @@ func newMemory() *Memory {
 		reports:  map[string]api.ReconcileReport{},
 		runs:     map[string]api.ReconciliationRun{},
 		runItems: map[string][]api.ReconciliationItem{},
+		configs:  map[string]api.ChannelConfigRecord{},
 		gateway:  &fakeGateway{},
 		audit:    &fakeAudit{},
+		prober:   &fakeProber{},
 	}
 }
 
@@ -165,6 +200,10 @@ func (m *Memory) deps() api.Deps {
 		StorageGrant: m,
 		StorageGrantReclaimer: m,
 		Audit:       m.audit,
+		ChannelConfigs: m,
+		ShopProductWrite: m,
+		Prober:      m.prober,
+		CredentialKey: []byte("0123456789abcdef0123456789abcdef"),
 		Now:         func() time.Time { return m.now },
 		NewID:       m.newID,
 		Provider:    "testpay",
@@ -946,14 +985,174 @@ func (m *Memory) ReclaimByReference(referenceKey string) (api.StorageGrantReclai
 	return reclaim, ok
 }
 
+// ---- api.ChannelConfigs ----
+
+func (m *Memory) List(ctx context.Context) ([]api.ChannelConfigRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.ChannelConfigRecord, 0, len(m.configs))
+	for _, record := range m.configs {
+		out = append(out, record)
+	}
+	return out, nil
+}
+
+func (m *Memory) Get(ctx context.Context, channelID string) (api.ChannelConfigRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.configs[channelID], nil
+}
+
+func (m *Memory) Save(ctx context.Context, record api.ChannelConfigRecord) (api.ChannelConfigRecord, error) {
+	return m.SaveThen(ctx, record, nil)
+}
+
+func (m *Memory) SaveThen(_ context.Context, record api.ChannelConfigRecord, then func(tx.Tx) error) (api.ChannelConfigRecord, error) {
+	m.mu.Lock()
+	previous, had := m.configs[record.ChannelID]
+	m.configs[record.ChannelID] = record
+	m.mu.Unlock()
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			m.mu.Lock()
+			if had {
+				m.configs[record.ChannelID] = previous
+			} else {
+				delete(m.configs, record.ChannelID)
+			}
+			m.mu.Unlock()
+			return api.ChannelConfigRecord{}, err
+		}
+	}
+	return record, nil
+}
+
+func (m *Memory) GetSettings(ctx context.Context) (api.PaymentSettings, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.settings, nil
+}
+
+func (m *Memory) SaveSettings(ctx context.Context, settings api.PaymentSettings) (api.PaymentSettings, error) {
+	return m.SaveSettingsThen(ctx, settings, nil)
+}
+
+func (m *Memory) SaveSettingsThen(_ context.Context, settings api.PaymentSettings, then func(tx.Tx) error) (api.PaymentSettings, error) {
+	m.mu.Lock()
+	previous := m.settings
+	m.settings = settings
+	m.mu.Unlock()
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			m.mu.Lock()
+			m.settings = previous
+			m.mu.Unlock()
+			return api.PaymentSettings{}, err
+		}
+	}
+	return settings, nil
+}
+
+// ---- api.ShopProductWrite ----
+
+func (m *Memory) CreateProduct(_ context.Context, product api.Product, then func(tx.Tx) error) (api.Product, error) {
+	m.mu.Lock()
+	m.products[product.ID] = product
+	m.mu.Unlock()
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			m.mu.Lock()
+			delete(m.products, product.ID)
+			m.mu.Unlock()
+			return api.Product{}, err
+		}
+	}
+	return product, nil
+}
+
+func (m *Memory) UpdateProduct(_ context.Context, product api.Product, then func(tx.Tx) error) (api.Product, error) {
+	m.mu.Lock()
+	previous, ok := m.products[product.ID]
+	if !ok {
+		m.mu.Unlock()
+		return api.Product{}, api.ErrNotFound
+	}
+	m.products[product.ID] = product
+	m.mu.Unlock()
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			m.mu.Lock()
+			m.products[product.ID] = previous
+			m.mu.Unlock()
+			return api.Product{}, err
+		}
+	}
+	return product, nil
+}
+
+func (m *Memory) ActivateProduct(_ context.Context, id string, active bool, then func(tx.Tx) error) (api.Product, error) {
+	m.mu.Lock()
+	previous, ok := m.products[id]
+	if !ok {
+		m.mu.Unlock()
+		return api.Product{}, api.ErrNotFound
+	}
+	updated := previous
+	updated.Active = active
+	m.products[id] = updated
+	m.mu.Unlock()
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			m.mu.Lock()
+			m.products[id] = previous
+			m.mu.Unlock()
+			return api.Product{}, err
+		}
+	}
+	return updated, nil
+}
+
+// ChannelConfigCount reports how many channel configs are stored (the newest
+// version per channel), so a test can prove a refused write persisted nothing.
+func (m *Memory) ChannelConfigCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.configs)
+}
+
+// ConfigRecord returns the stored newest version of one channel.
+func (m *Memory) ConfigRecord(channelID string) (api.ChannelConfigRecord, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	record, ok := m.configs[channelID]
+	return record, ok
+}
+
+// StoredSettings returns the singleton settings row directly.
+func (m *Memory) StoredSettings() api.PaymentSettings {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.settings
+}
+
+// ConfigRecordDigest returns the config digest of one channel's newest version.
+func (m *Memory) ConfigRecordDigest(channelID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.configs[channelID].ConfigDigest
+}
+
 // bundle is one wired implementation over one fake.
 type bundle struct {
-	fake   *Memory
-	pay    api.Pay
-	main   api.Maintenance
-	admin  api.AdminRead
-	write  api.AdminWrite
-	export api.AdminExport
+	fake        *Memory
+	pay         api.Pay
+	main        api.Maintenance
+	admin       api.AdminRead
+	write       api.AdminWrite
+	export      api.AdminExport
+	channelRead api.AdminChannelRead
+	channelWrite api.AdminChannelWrite
+	productWrite api.AdminProductWrite
 }
 
 // Run exercises every contract with one positive and one decisive negative case.
@@ -988,7 +1187,20 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.AdminExport", built)
 		}
-		return &bundle{fake: fake, pay: pay, main: main, admin: admin, write: write, export: export}
+		channelRead, ok := asAny.(api.AdminChannelRead)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminChannelRead", built)
+		}
+		channelWrite, ok := asAny.(api.AdminChannelWrite)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminChannelWrite", built)
+		}
+		productWrite, ok := asAny.(api.AdminProductWrite)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminProductWrite", built)
+		}
+		return &bundle{fake: fake, pay: pay, main: main, admin: admin, write: write, export: export,
+			channelRead: channelRead, channelWrite: channelWrite, productWrite: productWrite}
 	}
 	ctx := context.Background()
 
@@ -1637,6 +1849,189 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		freshRow, err := b.fake.Find(ctx, "testpay", fresh.ProviderOrderID)
 		if err != nil || freshRow.Status != "pending" {
 			t.Fatalf("fresh = %+v, err %v, want pending", freshRow, err)
+		}
+	})
+
+	t.Run("channel_catalog_derived_from_manifests", func(t *testing.T) {
+		b := setup(t)
+		catalog, err := b.channelRead.ListChannelCatalog(ctx)
+		if err != nil {
+			t.Fatalf("catalog: %v", err)
+		}
+		want := map[string]bool{
+			"alipay-page-pay": false, "wechat-native": false, "xunhupay-aggregate": false,
+			"zhifufm-pay": false, "epay": false,
+		}
+		for _, entry := range catalog {
+			if _, ok := want[entry.ID]; !ok {
+				t.Fatalf("unexpected channel %q in catalog", entry.ID)
+			}
+			want[entry.ID] = true
+			if len(entry.Fields) == 0 || len(entry.CheckoutModeOptions) == 0 || len(entry.SettlementCurrencies) == 0 {
+				t.Fatalf("channel %q has no declarations: %+v", entry.ID, entry)
+			}
+			for _, field := range entry.Fields {
+				if field.Value != "" || field.Configured {
+					t.Fatalf("catalog field carried a value: %+v", field)
+				}
+			}
+		}
+		for id, seen := range want {
+			if !seen {
+				t.Fatalf("channel %q missing from catalog", id)
+			}
+		}
+	})
+
+	t.Run("channel_config_save_is_versioned_masked_and_audited", func(t *testing.T) {
+		b := setup(t)
+		view, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
+			ChannelID: "alipay-page-pay", Enabled: false,
+			Values: map[string]string{
+				"publicBaseUrl": "https://shop.example", "appId": "app-1", "sellerId": "seller-1",
+				"merchantPrivateKey": "super-secret-key", "alipayPublicKey": "alipay-public",
+			},
+		})
+		if err != nil {
+			t.Fatalf("save: %v", err)
+		}
+		if view.Version != 1 || view.Status != "disabled" {
+			t.Fatalf("view = %+v, want version 1 disabled", view)
+		}
+		for _, f := range view.Fields {
+			if f.Secret && (f.Value != "" || !f.Configured) {
+				t.Fatalf("secret field not masked: %+v", f)
+			}
+			if !f.Secret && f.Name == "appId" && f.Value != "app-1" {
+				t.Fatalf("non-secret field = %+v", f)
+			}
+		}
+		record, ok := b.fake.ConfigRecord("alipay-page-pay")
+		if !ok || strings.Contains(record.ConfigCipher, "super-secret-key") {
+			t.Fatalf("plaintext secret stored: %+v", record)
+		}
+		if record.ConfigDigest == "" {
+			t.Fatal("empty digest")
+		}
+		if b.fake.audit.count() != 1 {
+			t.Fatalf("audits = %d, want 1", b.fake.audit.count())
+		}
+		entry := b.fake.audit.last()
+		if entry.Action != "payment.channel_config_save" || entry.ActorUserID != "admin-1" {
+			t.Fatalf("audit = %+v", entry)
+		}
+
+		// A second save with an empty secret keeps the old value and appends a
+		// new version; the digest stays stable.
+		second, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
+			ChannelID: "alipay-page-pay", Enabled: false,
+			Values: map[string]string{
+				"publicBaseUrl": "https://shop.example", "appId": "app-1", "sellerId": "seller-1",
+				"merchantPrivateKey": "", "alipayPublicKey": "alipay-public",
+			},
+		})
+		if err != nil {
+			t.Fatalf("second save: %v", err)
+		}
+		if second.Version != 2 {
+			t.Fatalf("second view = %+v, want version 2", second)
+		}
+		if b.fake.ConfigRecordDigest("alipay-page-pay") != record.ConfigDigest {
+			t.Fatal("keep-old secret changed the plaintext digest")
+		}
+
+		// The masked read agrees with the write.
+		got, err := b.channelRead.GetChannelConfig(ctx, "alipay-page-pay")
+		if err != nil || got.Version != 2 || got.Status != "disabled" {
+			t.Fatalf("get = %+v, err %v", got, err)
+		}
+	})
+
+	t.Run("channel_enable_requires_configured_fields_and_actor", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.channelWrite.EnableChannel(ctx, "admin-1", "alipay-page-pay", true); !errors.Is(err, api.ErrChannelNotFound) {
+			t.Fatalf("enable unconfigured err = %v, want ErrChannelNotFound", err)
+		}
+		if _, err := b.channelWrite.EnableChannel(ctx, "", "alipay-page-pay", true); !errors.Is(err, api.ErrConfigInvalid) {
+			t.Fatalf("empty actor err = %v, want ErrConfigInvalid", err)
+		}
+		// A partial save (one required field missing) must be refused.
+		if _, err := b.channelWrite.SaveChannelConfig(ctx, "admin-1", api.ChannelConfigWrite{
+			ChannelID: "alipay-page-pay", Values: map[string]string{"appId": "app-1"},
+		}); !errors.Is(err, api.ErrConfigInvalid) {
+			t.Fatalf("partial save err = %v, want ErrConfigInvalid", err)
+		}
+		if b.fake.ChannelConfigCount() != 0 {
+			t.Fatal("a refused config write persisted a row")
+		}
+	})
+
+	t.Run("channel_probe_fails_closed_without_a_prober", func(t *testing.T) {
+		fake := newMemory()
+		deps := fake.deps()
+		deps.Prober = nil
+		built, err := newPayment(deps)
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		write, ok := any(built).(api.AdminChannelWrite)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminChannelWrite", built)
+		}
+		if _, err := write.ProbeChannel(ctx, "admin-1", "alipay-page-pay"); !errors.Is(err, api.ErrGatewayUnavailable) {
+			t.Fatalf("nil prober err = %v, want ErrGatewayUnavailable", err)
+		}
+	})
+
+	t.Run("settings_validation_and_audit", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.channelWrite.UpdatePaymentSettings(ctx, "admin-1", api.PaymentSettingsWrite{
+			DefaultCurrency: "EUR", USDCNYRateMicros: 1000000,
+		}); !errors.Is(err, api.ErrConfigInvalid) {
+			t.Fatalf("bad currency err = %v, want ErrConfigInvalid", err)
+		}
+		if _, err := b.channelWrite.UpdatePaymentSettings(ctx, "admin-1", api.PaymentSettingsWrite{
+			DefaultCurrency: "CNY", USDCNYRateMicros: 0,
+		}); !errors.Is(err, api.ErrConfigInvalid) {
+			t.Fatalf("zero rate err = %v, want ErrConfigInvalid", err)
+		}
+		stored, err := b.channelWrite.UpdatePaymentSettings(ctx, "admin-1", api.PaymentSettingsWrite{
+			DefaultCurrency: "CNY", USDCNYRateMicros: 7000000,
+		})
+		if err != nil || stored.USDCNYRateMicros != 7000000 || stored.UpdatedBy != "admin-1" {
+			t.Fatalf("settings = %+v, err %v", stored, err)
+		}
+		got, err := b.channelRead.GetPaymentSettings(ctx)
+		if err != nil || got.DefaultCurrency != "CNY" {
+			t.Fatalf("get settings = %+v, err %v", got, err)
+		}
+		entry := b.fake.audit.last()
+		if entry.Action != "payment.settings_update" {
+			t.Fatalf("audit = %+v", entry)
+		}
+	})
+
+	t.Run("product_writes_validate_and_audit", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.productWrite.CreateProduct(ctx, "admin-1", api.Product{}); !errors.Is(err, api.ErrConfigInvalid) {
+			t.Fatalf("empty product err = %v, want ErrConfigInvalid", err)
+		}
+		created, err := b.productWrite.CreateProduct(ctx, "admin-1", api.Product{
+			Name: "100 credits", PriceCents: 100, Currency: "CNY", Stock: 10,
+			Microcredits: *big.NewInt(1000000),
+		})
+		if err != nil || created.ID == "" {
+			t.Fatalf("create = %+v, err %v", created, err)
+		}
+		updated, err := b.productWrite.ActivateProduct(ctx, "admin-1", created.ID, false)
+		if err != nil || updated.Active {
+			t.Fatalf("set active = %+v, err %v", updated, err)
+		}
+		if _, err := b.productWrite.UpdateProduct(ctx, "admin-1", api.Product{Name: "no id"}); !errors.Is(err, api.ErrConfigInvalid) {
+			t.Fatalf("update without id err = %v, want ErrConfigInvalid", err)
+		}
+		if b.fake.audit.count() != 2 {
+			t.Fatalf("audits = %d, want 2 (create + active)", b.fake.audit.count())
 		}
 	})
 }
