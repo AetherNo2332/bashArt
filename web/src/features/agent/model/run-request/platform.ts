@@ -1,8 +1,12 @@
 import { baseModelRequirements } from '../context-usage'
 import type { AgentCapabilities, AgentRunRequest, AgentSelection } from '../types'
-import type { AgentPanelAdapter } from './types'
+import type { AgentPanelAdapter } from './contract'
 
-/** 平台适配器：固定 scope=platform/self，基础文本预算。 */
+/**
+ * 运行请求轴（run-request）· platform scope 的请求形状。
+ *
+ * 平台适配器：固定 scope=platform/self，基础文本预算。
+ */
 export function buildPlatformRequest(
   selection: AgentSelection,
   _capabilities: AgentCapabilities,

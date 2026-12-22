@@ -1,3 +1,4 @@
+/** 运行请求轴（run-request）· 窄测试：三个 scope 的请求形状 + configId 解析。 */
 import { describe, expect, test } from 'bun:test'
 import { platformAdapter } from './platform'
 import { dramaAdapter } from './drama'

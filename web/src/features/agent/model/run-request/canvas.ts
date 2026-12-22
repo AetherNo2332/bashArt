@@ -1,8 +1,10 @@
 import { baseModelRequirements } from '../context-usage'
 import type { AgentCapabilities, AgentRunRequest, AgentSelection } from '../types'
-import type { AgentPanelAdapter } from './types'
+import type { AgentPanelAdapter } from './contract'
 
 /**
+ * 运行请求轴（run-request）· canvas scope 的请求形状。
+ *
  * 画布适配器：scope=canvas/<画布 id>；是否需要工具调用能力由服务端 writeTools 决定，
  * 预算随 writeTools 数量上浮（基础预算 + 工具数）。
  */
