@@ -127,22 +127,37 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 
 ---
 
-## DEBT-CANVAS-AX-03 · @mention 解析器归属散居（住在 refs，实为提示词解析轴）
+## DEBT-CANVAS-AX-03 · @mention 解析器归属散居（落地前登记为「住在 refs，实为提示词解析轴」；已按 2026-12-23 裁决归位引用归一轴）
 
 **现象**
 
 **（落地前登记的病灶表述）** `@mention` 解析器住在 `refs` 包，当时的登记把它的语义判为「提示词解析」轴、**不是** `refs` 包的「引用生命周期」轴。**2026-12-23 用户裁决推翻了这一归轴前提**：@mention 与引用归一是同一条线上的相关功能（详见状态栏）。
 
+**（已落地，2026-12-23）**：归属口径既已按裁决订正，落地形态取**包内文件级拆分**——`refs` 包按「一轴一文件」拆为**导出面** + **引用归一轴实现** + **@ 解析子集**三个文件，**未新建独立子包**（详见状态栏）。
+
 **证据**（逐条实读核对）
+
+**（落地前证据，2026-12-22 登记；行号对应拆分前快照 `a7d39686f^` 的 `backend/modules/canvas/refs/refs.go`，本次逐条复核命中）**
 
 - `backend/modules/canvas/refs/refs.go:150` — `func ParseMentions(text string, slots map[string]slot.Slot) ([]Mention, error)`：纯文本 → 槽位命中的解析，输入是提示词正文。
 - `backend/modules/canvas/refs/refs.go:207` — `func ValidateMentions(text string, slots map[string]slot.Slot) error`：同一解析器的校验入口。
 - `backend/modules/canvas/refs/refs.go:214` — `func SlotsFromRaw(raw json.RawMessage) (map[string]slot.Slot, error)`：给 write 核用的薄封装（把 references 字段原值解析成槽位表）。
 - `backend/modules/canvas/refs/refs.go:1` — `refs` 包自述：「画布引用归一的唯一模块：槽位 / @ 别名引用 / 资产 → ref1..N」——包的自有轴是**引用归一**。
-- `backend/modules/canvas/refs/refs.go:421` — 引用归一路径（`expandPrompt`）内部调用 `ParseMentions(rawText, slots)`：解析器被**引用生命周期**复用。
-- `backend/modules/canvas/write/write.go:468` / `:476` — 写核 2.6 段（`backend/modules/canvas/write/write.go:456` 注释为「提示词 @ 别名引用校验」）调用 `refs.SlotsFromRaw` / `refs.ValidateMentions`：**写核为提示词校验依赖了引用归一包**。
+- `backend/modules/canvas/refs/refs.go:421` — 引用归一路径（`expandPrompt`，拆分前位于 `:399`）内部调用 `ParseMentions(rawText, slots)`：解析器被**引用生命周期**复用。
+
+**（落地后证据，2026-12-23 实读核对，提交 `a7d39686f`，逐条命中）**
+
+- `backend/modules/canvas/refs/refs.go:17` — 包自述：「**本包只有一条能力轴：引用归一**……@ 解析**不是**与它并列的第二条轴，而是这条轴的一个子集：@ 别名就是槽位别名……它的失败语义复用归一（invalid_command + mention_unresolved），不另开子码族、不自带声明真源」。
+- `backend/modules/canvas/refs/refs.go:22` — 「本文件是本子包的**导出面**：对外的包级函数都在这里，实现按能力轴分文件持有」；`:25` / `:26` 逐文件轴清单：`normalize.go` 引用归一轴 / `mention.go` 引用归一轴的 @ 解析**子集**（不是第二条轴）。
+- `backend/modules/canvas/refs/refs.go:40` / `:49` / `:54` / `:61` — 4 个对外函数改为**只做一次转发**：`Resolve` → `normalize`、`ParseMentions` → `parseMentions`、`ValidateMentions` → `validateMentions`、`SlotsFromRaw` → `slotsFromRaw`（4 条转发分别位于 `:40` / `:49` / `:54` / `:61`）。
+- `backend/modules/canvas/refs/normalize.go:1` — 文件自述「本文件拥有**引用归一轴**」；`:12` 「@ 解析不是另一条轴：它是这条轴的子集，住在 mention.go」；`:39` `normalize`；`:336` `slotsFromRaw`。
+- `backend/modules/canvas/refs/mention.go:1` — 文件自述「本文件承载**引用归一轴的 @ 解析子集**——**不是**与引用归一并列的第二条能力轴」；`:4` 「失败语义也复用归一（invalid_command + mention_unresolved），不另开子码族」；`:5` 「槽位与别名的真源仍在 node 声明 + slot 值模型，本文件不自带声明真源」；`:24` `Mention`；`:36` `parseMentions`；`:93` `validateMentions`；`:99` `expandPrompt`；`:121` 展开路径调用 `parseMentions(rawText, slots)`。
+- `backend/modules/canvas/write/write.go:468` / `:476` — 写核 2.6 段（`backend/modules/canvas/write/write.go:456` 注释为「提示词 @ 别名引用校验」）调用 `refs.SlotsFromRaw` / `refs.ValidateMentions`：**写核为提示词校验依赖了引用归一包**（拆分后调用点行号未变）。
+- `backend/modules/canvas/submission/submission.go:97` — 提交装配调用 `refs.Resolve(snap, nodeID)`（`:96` 注释「引用归一 + 提示词展开走唯一模块 refs（@ 展开只在这里发生）」）：**第二个消费方**。
 - `backend/modules/canvas/node/field.go:63` — 声明面的口径：「Mentions 标记提示词字段：写入与提交装配时按 @ 解析器校验 / 展开别名引用」——解析器的宿主字段域是**提示词**。
-- `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md:269` — 该行现载 **2026-12-23 裁决**：@mention 属引用归一轴、不作为独立能力轴，允许轴内拆细粒度子包；其前身是 2026-12-17 的「选 A，独立解析器（放 `refs` 或专门 `mention` 纯函数/子包）」——**当时就留了「或专门子包」这条未选的口径**，本题是它的延续。
+- `backend/modules/canvas/api/errors.go:42` — `SubcodeMentionUnresolved = "mention_unresolved"`：@ 解析失败复用归一的失败语义，未另开子码族。
+- `backend/scripts/arch/dag.txt:36` / `:37` — `canvas refs node` / `canvas refs slot`：**同域边集合无变化**（拆分前后逐字节一致，未新增第二份邻接清单）。
+- `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md:271` — 该行现载 **2026-12-23 裁决**：@mention 属引用归一轴、不作为独立能力轴，允许轴内拆细粒度子包；其前身是 2026-12-17 的「选 A，独立解析器（放 `refs` 或专门 `mention` 纯函数/子包）」——**当时就留了「或专门子包」这条未选的口径**，本题是它的延续。
 
 **违反的不变量或判据**（以下三节记录**落地前**的归轴论证、影响面与候选口径，保留作历史；当前状态见状态栏）
 
@@ -156,10 +171,12 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 
 **建议处置**
 
-两个候选口径：
+**（落地前登记的两个候选口径）**
 
 - **口径 A（维持现状，只修正自述）**：`refs` 包自述改为「引用归一 + 提示词 @ 解析」，并在包内按轴分文件（`refs` 域内允许一轴一文件）。代价最小，但「一条能力轴」判据上仍是一个包两条轴。
 - **口径 B（拆出独立 mention 纯函数子包）**：解析器独立成包，`refs` 只留引用归一，`write` 与 `refs` 各自依赖该包。代价是新增同域边与一次装配面改动；收益是解析轴有独立 owner、可独立测试。
+
+**实际落地（口径 A 的「包内按轴分文件」+ 裁决的归轴订正，未取口径 B）**：用户裁决先推翻了「两条轴」的归轴前提（@mention 属引用归一轴），再在轴内取**包内文件级拆分**落地——**不新建独立子包**。口径 B 的独立 `mention/` 子包**未被采纳**。
 
 **状态**
 
@@ -171,10 +188,29 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 2. **允许轴内细粒度子包**：若拆，该子包必须自述为引用归一轴的**子集 / 子不变量**。
 3. **失败语义仍复用引用归一**：@mention 解析失败复用 `invalid_command` + `mention_unresolved`（`backend/modules/canvas/api/errors.go:42`），不另开子码族。
 
-**当前代码形态（按实际代码结构，非预设）**：@mention 解析**全部留在 `refs` 包内**——`backend/modules/canvas/refs/refs.go:150` 的 `ParseMentions`、`:207` 的 `ValidateMentions`、`:399` 的 `expandPrompt`（内部调用点 `:421`）——**尚未拆出细粒度子包**。是否拆由后续施工决定；若拆，子包须自述为引用归一轴的子集 / 子不变量，并按 `AGENTS.md` §4.1 的口径在 `backend/scripts/arch/dag.txt` 登记新增同域边（该登记表是唯一真源，域内不留副本）。
+**已结项（提交 `a7d39686f`，2026-12-23）**：本条原为【待裁定】（修法需责任人先拍板），现口径已定、代码已落地，两态一并解除。
+
+**落地形态：包内文件级拆分（不是独立子包）**。裁决第 2 条允许「拆一个很细的子包」，实际落地取**更小的一步**——**不新建 `mention/` 子包**，而是在 `refs` 包**内部**按「一轴一文件」拆成三个文件：
+
+| 文件 | 角色 | 关键符号 |
+| --- | --- | --- |
+| `backend/modules/canvas/refs/refs.go`（61 行） | **导出面**：对外的包级函数都在这里，实现按能力轴分文件持有 | `Resolve` / `ParseMentions` / `ValidateMentions` / `SlotsFromRaw`（4 个函数改为只做一次转发：`Resolve` / `SlotsFromRaw` 是字面单行，`ParseMentions` / `ValidateMentions` 是单条 return 转发） |
+| `backend/modules/canvas/refs/normalize.go`（341 行） | **引用归一轴**实现 | `Result` / `normalize` / 快照索引 / 槽位解析 / `refKindOf` / `displayLabel` / `dedupeKey` / `slotsFromRaw` |
+| `backend/modules/canvas/refs/mention.go`（155 行） | **引用归一轴的 @ 解析子集（非第二条轴）** | `Mention` / `parseMentions` / `validateMentions` / `expandPrompt` |
+
+拆包前的 `backend/modules/canvas/refs/refs.go` 是单文件 **480 行**（拆分前快照 `a7d39686f^`），拆分后 `refs.go` 收为 **61 行**（该提交对 `refs.go` 的 diffstat「461」是**变更行数**，不是文件行数）。
+
+**为何选「包内拆分」而非「独立子包」（硬理由）**：`ParseMentions` / `ValidateMentions` / `Resolve` 的消费方 `backend/modules/canvas/write/write.go:468` / `:476` 与 `backend/modules/canvas/submission/submission.go:97` **在本次施工写域之外**——迁到独立子包必须改这两个消费方（新增 import 与依赖边）→ 越界。包内拆文件可同时满足「不产生第二条轴 / 不改导出面 / 不新增同域边」三项约束。
+
+**导出面零变化**：`refs` 包的对外符号集合拆分前后完全相同（6 个：`Result` / `Mention` / `Resolve` / `ParseMentions` / `ValidateMentions` / `SlotsFromRaw`；抽取比对 `missing=[]` / `extra=[]`）。17 个原声明体与落地后对应声明体**逐行**比对 `mismatch=0`——4 个原导出函数下沉为包内实现（`Resolve`→`normalize`、`ParseMentions`→`parseMentions`、`ValidateMentions`→`validateMentions`、`SlotsFromRaw`→`slotsFromRaw`），导出面同名转发补回，故对外形状零变化。
+
+**同域边无变化**：`backend/scripts/arch/dag.txt` 字节未变（`canvas refs node` / `canvas refs slot` 仍是既有登记），未新增第二份邻接清单。
+
+**变异测试**：临时移除 `canvas refs slot` 登记 → `TestSameDomainEdgesAreDeclared` **exit=1**，报 3 处（分别命中 `refs.go` / `normalize.go` / `mention.go`），arch 脚本同时出现 3 条 `G5-OBS-DAG-SOURCE`；字节级还原（sha256 与基线一致）后守卫回绿。
 
 **关联提交**
 
+- `a7d39686f` — `refactor(canvas): 画布 - @mention 解析归位引用归一轴，refs 包按一轴一文件拆分`：**本条结项的落地提交**（包内文件级拆分；未新建独立子包）。
 - `4290ad191` — `feat(canvas): 画布后端主干与订阅/提交/回写链路（阶段1+2）`：`ParseMentions` / `ValidateMentions` / `SlotsFromRaw` 的引入提交。
 
 ---
@@ -332,4 +368,4 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 
 - 本表**不重复**既有结论。`D-CANVAS-*`（节点类型批次）、`D-TIGHT-*`（子包纪律收紧）、`DEBT-PROTO-*`（协议）、`W-07`/`W-08`（外部能力接线）仍在各自原台账。
 - DEBT-CANVAS-AX-05 与 `D-TIGHT-05`（`docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md:226`）、`AGENTS.md:216` 是**同一议题的不同侧面**：D-TIGHT-05 记「双份邻接表」，本条记「本轮新增生产边无处登记」这一具体落点——两者**已同批结项**（提交 `538cf6c85`）。
-- DEBT-CANVAS-AX-02 已裁定并落地（词表真源归 `node`，新增同域边 `slot → node`，已登记）；DEBT-CANVAS-AX-03 已由用户裁定（@mention 属引用归一轴，不作为独立能力轴）。两者与 AX-05 同属「登记真源与边集合」的同一批收口。
+- DEBT-CANVAS-AX-02 已裁定并落地（词表真源归 `node`，新增同域边 `slot → node`，已登记）；DEBT-CANVAS-AX-03 已结项（@mention 属引用归一轴，不作为独立能力轴；落地为 `refs` **包内文件级拆分**，**未**新建独立子包——提交 `a7d39686f`；导出面零变化、同域边无变化）。两者与 AX-05 同属「登记真源与边集合」的同一批收口。

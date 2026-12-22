@@ -9,7 +9,7 @@ backend/internal/canvas2/
 ├── slot/        槽位值模型：Kind/Label/Role/Source 四字段与 Parse/Encode（值形状）；Kind 取值词表归声明轴 `node`（本包按符号引用）
 ├── constraint/  参考/关联字段约束求值：按 node 声明 `Field.Ref` 求值的纯引擎（无 IO、无类型分支；2026-12-17 裁决新增）
 ├── edge/        连线投影（只读，不落库）
-├── refs/        引用归一：槽位 + @ + 资产 → ref1..N（画布语义的最后一站；`@mention` 属引用归一轴，不作为独立能力轴——2026-12-23 裁决）
+├── refs/        引用归一：槽位 + @ + 资产 → ref1..N（画布语义的最后一站；`@mention` 属引用归一轴，不作为独立能力轴——2026-12-23 裁决；落地为**包内文件级拆分**：`refs.go` 导出面 + `normalize.go` 归一轴 + `mention.go` @ 解析子集，**未**新建独立子包——提交 `a7d39686f`）
 ├── submission/  提交视图（只读）：内容 + 设定 + ref1..N，供 task 提交生成任务读取（canvas 不直接连 generation）；并先判该节点类型**是否承载生成提交**——不承载即以 `not_submittable` 拒绝（判据取自 `node` 声明表事实，非 `offers` 引用源能力，见 `02` §5.1 补记）
 ├── write/       提交内核：幂等、CAS、回执、变更集
 ├── read/        读面：文档、历史

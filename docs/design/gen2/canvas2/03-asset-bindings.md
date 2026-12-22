@@ -80,6 +80,7 @@ type SlotSource struct {
 - 解析在**写入时**完成：提示词引用了不存在的槽位 → 写请求直接失败。不留到提交、不留到 worker。
 - 工具 / 技能 `@mention`（现在由 `task.MentionHost` 解析）**不属于画布**，由提交层处理。两者共用「@」符号但走不同解析器，互不兜底。
 - **2026-12-17 二次裁决（选 A）**：`@` 解析器独立（放 `refs` 或专门 `mention` 纯函数/子包），`write` 在写提示词字段时调用并复用 `invalid_command` + 子码；`constraint` 引擎不感知 `@`、不解析提示词文本。`@` 展开只允许在 `refs`（`07` §9）。见 `canvas-reference-constraint-module-2026-12-17.md` §10-4。
+- **2026-12-23 裁决（@mention 属引用归一轴）**：@mention 与引用归一是同一条线上的相关功能，**不作为与引用归一并列的独立能力轴**——不得自带规则、失败语义族或声明真源。**落地形态 = `refs` 包内文件级拆分**（`refs.go` 导出面 / `normalize.go` 引用归一轴 / `mention.go` @ 解析**子集**），**未新建独立 `mention/` 子包**；`write` 仍在写提示词字段时调用并复用 `invalid_command` + `mention_unresolved`（`api/errors.go:42`），`constraint` 引擎仍不感知 `@`。见 `../technical-debt-ledger.md` DEBT-CANVAS-AX-03（已结项，提交 `a7d39686f`）。
 
 ## 6. 校验
 
