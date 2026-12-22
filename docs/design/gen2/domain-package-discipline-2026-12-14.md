@@ -204,7 +204,7 @@
 
 ## 4. 【新·目标】子包级：S1–S6
 
-> **本章给原则，§4A 给可执行细则**：S1–S6 回答“子包该多窄”，§4A（12 项 + 2 模板）回答“窄到多少、签名长什么样、用什么 AST 检查”。**两者冲突时以 §4A 的具体形态为准。**
+> **本章给原则，§4A 给可执行细则**：S1–S6 回答“子包该多窄”，§4A（13 项 + 2 模板）回答“窄到多少、签名长什么样、用什么 AST 检查”。**两者冲突时以 §4A 的具体形态为准。**
 
 ### 4.1 【新·目标】域根只允许三类条目（先把形状定死）
 
@@ -294,6 +294,12 @@ modules/<域>/
 
 > **这张图是“门面边”的允许清单，不是全部同域消费**。白名单内的边 = 允许在 `internal/` 函数内直接 import 兄弟门面（§4A.5 门面边，只触及它的不变量操作、不存字段）；白名单外的兄弟能力不是“不能用”，而是**必须改走端口边**（在自己 `Deps` 声明窄接口，由装配注入）。判断是否要加进这张图，用 §4A.5 的一句话：**“单测里我需要 fake 它吗？”** 需要 → 端口边，不进图；不需要 → 门面边，进图并受 §7 白名单守卫。
 
+**同域邻接表的唯一真源（2026-12-22 收紧）**：本节模板是**形态示例**，不是登记清单。**登记真源是 `backend/scripts/arch/dag.txt`**——守卫按它判定 `internal/` 的门面边是否合法（`backend/scripts/arch/g5_subpackage_discipline.go:363`）。因此：
+
+- **一份邻接表**：同域子包之间的允许边只在 `dag.txt` 登记一次；**包内不得另建一份等价邻接表**（第二份邻接表 = 第二份真源，改一处不会红）。
+- **现状缺口**：`dag.txt` 当前只登记了 2 条边（`identity scopeauthz principal`、`billing order pricing`）；`backend/modules/canvas/internal/archguard/archguard_test.go:29-58` 另有一份与它平行的 `importWhitelist` map。实测同域兄弟边远多于此：`modules/canvas` 15 条子包↔子包边（另有 8 条域根→子包边）、`modules/drama` 7 条、`modules/workbench` 4 条。
+- **【待裁定】**：`AGENTS.md §4.1` 的 canvas DAG 模板与实际 DAG 不一致（模板缺 `write→refs`、缺 `read→view`，且未涵盖 `writeback` / `subscribe` / `resourceref` / `lifecycle` 四个子包）。两种可选口径——① 改文档对齐现状；② 改代码对齐模板。**倾向 ①**，理由：`dag.txt` 才是唯一真源，且按模板改代码等于删四个子包的能力。倾向不得当裁决引用；裁决过程见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §6 T2。
+
 ### 4.3 【新·目标】新增子包前的六个问题
 
 1. 它拥有的**不变量**是什么？一句话说不出来 → 不要建。
@@ -305,7 +311,9 @@ modules/<域>/
 
 ## 4A. 【新·目标】包内实现约束（子包门面化的完整规范）
 
-> **与 §4 的关系**：§4 给原则（S1–S6：门面窄、内脏隔离、值域归口、只经 `New(Deps)`），§4A 给**可执行细则**（12 项 + 2 模板）；**两者冲突时以 §4A 的具体形态为准**——S 系列只说“要窄”，§4A 说“窄到多少、怎么机械检查”。
+> **与 §4 的关系**：§4 给原则（S1–S6：门面窄、内脏隔离、值域归口、只经 `New(Deps)`），§4A 给**可执行细则**（13 项 + 2 模板）；**两者冲突时以 §4A 的具体形态为准**——S 系列只说“要窄”，§4A 说“窄到多少、怎么机械检查”。
+>
+> **2026-12-22 收紧（子包纪律收紧批次）**：§4A.1 扩了「门面纯度」的判定面（从域根 `facade.go` 扩到不变量子包 `<sub>.go`），新增 §4A.13「子包文件级性质判定」（IO 名册硬接线 / SQL 归属 / 生成物标记 / 同域邻接表唯一真源），§4.2 补了同域邻接表的唯一真源口径。完整裁决与迁移批次见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md`。
 >
 > 每一项统一写成「**规则 → 为什么（机制） → 检查手段 → 正例签名 / 反例签名**」，目标是**评审时能直接对着代码判对错**，不依赖个人口味。
 
@@ -314,6 +322,8 @@ modules/<域>/
 - **规则**：一个子包一个门面文件 `<sub>.go`。门面导出白名单只有四类：**唯一构造函数（`New`）**、**本不变量的操作集**、**必要的导出值类型**（入参/出参）、**本子包作为提供方的那一个 interface**。其余一律进 `internal/`。判据是能力轴：门面只守一条不变量、一种失败语义；需要别人提供的东西一律走 `Deps`，不在门面里再声明一份"我要什么"的接口。
 - **为什么**：门面窄的物理含义是"它只能承接一条不变量"——轴一混，方法就变成能力并集入口，`canvas.Host` 就是这么长到 12 个方法的。导出 interface 若同时是"我提供"和"我需要"，双向依赖立刻成环。方法个数只是轴是否混了的表象，不是判据本身。
 - **检查**：AST 查四件事：① 是否出现第二个构造函数；② 导出方法与 interface 是否同轴（跨轴签名、跨域具名类型、单一消费者私有语义即跨轴）；③ 导出 interface 是否与本包 `T` 双向并存；④ 门面内是否出现分支、可变状态或业务规则。导出符号数只输出报告，不作失败条件。
+- **门面纯度的判定面（2026-12-22 收紧）**：第 ④ 项的纯度判定必须**同时**覆盖两类门面——域根 `facade.go` 与不变量子包的 `<sub>.go`。**现状缺口**：当前守卫的纯度判定只对 `facade.go` 生效（`backend/scripts/arch/g5_subpackage_discipline.go:63` 的条件是 `sf.Name == "facade.go"`），101 个不变量子包的 `<sub>.go` 里的分支**不在守卫视野内**；`<sub>.go` 目前只被检查「零兄弟 import」与「门面外禁导出函数」。**裁决**：该缺口按 observe 通道先量化命中面，清零后转硬判（迁移批次见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §3.3）。
+- **「未导出」不等于「无职责」（2026-12-22 收紧）**：一个子包只允许**一个**门面文件；**第二个根级 `.go` 文件即使全部声明未导出，也仍然承担了职责**，仍应被记入该子包（判据是职责归属，不是导出与否）。现状缺口：当前守卫对非门面文件只拦「导出函数」（`backend/scripts/arch/g5_subpackage_discipline.go:229-236`），未导出声明不受检；同口径补齐前先走 observe 通道。
 - **正例**
   ```go
   // modules/canvas/node/node.go
@@ -544,6 +554,36 @@ modules/<域>/
   write: 同时导出 ApplyMedia / ApplyText / ApplyLayout
          → 媒体 / 文本 / 布局是三条能力轴，判为第二份实现，回能力包或拆子包
   ```
+
+#### 4A.13 子包文件级性质判定（2026-12-22 收紧）
+
+本项把「子包里哪些东西不许出现」落成**性质判据 + 机械检查**，并明确**每条是硬判还是 observe**。规则注册表是唯一真源（`backend/scripts/arch/rule.go:59` 的 `rules()`），本节**不复制规则 id 清单**，只给出性质与落点指针。
+
+**硬判（命中即红，零豁免）**：
+
+| 性质判据 | 作用对象 | 落点指针 |
+| --- | --- | --- |
+| **IO 能力名册必须真正参与判定**——名册上的能力只能经注入端口到达，不得被 `internal/` 直接 import；**已登记的 DAG 边不能授权一个 IO 能力** | `internal/` 文件 | `backend/scripts/arch/g5_subpackage_props.go:39`；名册本体 `backend/scripts/arch/g5_subpackage_discipline.go:36` |
+| **子包根不得持有 HTTP 传输**——唯一豁免是传输中立的 `http.SameSite*` 值引用（按选择器判定，不按路径或文件名） | 不变量子包根文件 | `backend/scripts/arch/g5_subpackage_props.go:86`、豁免判定 `:113` |
+| **裸 SQL 只能住在 `store/`**——不变量层经 `Deps` 收值，不携带语句 | 除 `store/` / `surface/` / `migrations/` / 生成器目录外的生产文件 | `backend/scripts/arch/g5_subpackage_props.go:159`、作用域 `:181` |
+| **生成物必须声明它的生成器**——命名像生成物却没有 `// Code generated … DO NOT EDIT.` 标记，即「手写的第二份生成真源」 | 文件名为 `generated.go` / `*_gen.go` / `zz_generated*` 的文件 | `backend/scripts/arch/g5_subpackage_props.go:218`、标记正则 `:204` |
+
+**IO 名册是硬接线，不是「登记即生效」（2026-12-22 口径修正）**：§7.1 第 5 步原写作「名册是显式清单……新增 IO 门面必须同步登记，否则守卫在 step 5 漏判」——这句只描述了**名册内容**的要求，没说**名册有没有接进判定**。现状：名册的读取点已从「零调用点」变为硬接线（`backend/scripts/arch/g5_subpackage_props.go:74`），`internal/` 直接 import 名册上的能力即红。**因此新增 IO 门面必须同步登记名册，否则守卫确实漏判**——但漏判的是**新增项**，不是整个名册。
+
+**observe（只报不拦，措辞一律用「候选」）**：
+
+| 性质判据 | 作用对象 | 现状缺口 |
+| --- | --- | --- |
+| **子包门面纯度**——`<sub>.go` 与 `facade.go` 同口径（无 `if` / `switch` / 循环 / 赋值 / 命名字段） | 不变量子包根文件 | 纯度判定当前只对 `facade.go` 生效（`backend/scripts/arch/g5_subpackage_discipline.go:63`），101 个不变量子包 `<sub>.go` 里的分支不在守卫视野内 |
+| **域根 `module.go` 纯度** | 域根 `module.go` | 属域根第三类条目，不在 `facade.go` 纯度判定范围内 |
+| **一文件多能力轴候选**（判据是**引用连通性**，不是导出条数） | 子包根与域内规则文件 | 无守卫；先以 observe 候选量化 |
+| **域根多余根级文件**——域根只允许 `api/` + `facade.go` + `module.go` | 域根 `*.go` | 命中面（统计）：`backend/capability/agentgateway/` 根级 5 个生产文件（且该域无 `api/`、无 `facade.go`、无 `module.go`）、`backend/capability/identity/` 根级 2 个、`backend/capability/policysettings/` 根级 1 个、`backend/modules/drama/` 根级 3 个 |
+| **子包根第二门面文件**——一个子包只允许一个门面文件，**未导出声明也算职责** | 不变量子包根 | 当前只拦非门面文件的「导出函数」（`backend/scripts/arch/g5_subpackage_discipline.go:229-236`），未导出声明不受检 |
+| **同域 DAG 边未登记** | 同域兄弟 import 边 | 登记真源 `backend/scripts/arch/dag.txt` 当前仅 2 条边；实测 `modules/canvas` 15 条子包↔子包边、`modules/drama` 7 条、`modules/workbench` 4 条 |
+
+**元测试纪律（2026-12-22 收紧）**：注册表里新增的硬判规则，**必须**自带一条「写错即红、删掉即绿」的夹具，否则 `backend/scripts/arch/g5_subpackage_props_test.go:172` 的 `TestHardRules_EveryHardRuleHasFixture` 失败；该测试同时反向检查「有夹具但未注册」的规则 id（`:188`）。**规则清单不得在文档或测试里手写第二份。**
+
+**迁移批次与前置裁决**见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §6（`capability/agentgateway` 归属 / `AGENTS.md §4.1` DAG 模板对齐 / `modules/` 侧 23 个子包补 `internal/` 骨架 / 同域邻接表唯一真源）。
 
 #### 4A.T1 子包文件模板（可直接复制）
 
@@ -882,6 +922,9 @@ LLM 上游 token 由 `agent` 记（它持有上游连接与用量）；工具产
 | 子包依赖表形态 | `New` 只有 1 个参数且为本包 `Deps`；`Deps` 每 interface 只含一条外部能力轴；**禁止 func 字段依赖表、依赖袋参数、变参/可选依赖**（§4A.2–§4A.3） | AST 查 `New` 签名 + `Deps` 字段类型 + 黑名单（`init` / 包级可变 `var` / `sync.Once` / `Set*` 后置注入 / 依赖入 `context`） |
 | **同域子包 import 白名单** | 子包 `internal/` 只能 import §4.2 DAG 白名单内的兄弟门面；**门面文件 `<sub>.go` 零兄弟 import**；禁 import 兄弟 `internal/`（编译期已拦，AST 兜底） | AST 扫每个子包 import 边 + 门面文件 import；越出白名单矩阵、或门面文件出现兄弟 import → 失败 |
 | **门面边 / 端口边分流** | `Deps` 字段若为兄弟包**纯值类型**（struct / alias，非 interface / 非 func）→ 应改走门面边直接 import；`T` 字段若为兄弟包具名类型 → 两种边都禁；**IO 能力名册**（`store` / `billing` / `assets` / `task` / `generation` / `audit` / `eventbus` 等会碰库、网络、账本、上游的门面）在 `internal/` 被直接 import 调用而非经 `Deps` → 失败 | AST 解析 `Deps` / `T` 字段类型所属包与种类；维护 IO 能力名册，扫 `internal/` 的 import + 调用形态；命中即报错并提示应改用的边 |
+| **子包文件级性质判定**（§4A.13，2026-12-22） | ① 不变量子包根持 HTTP 传输（唯一豁免：传输中立的 `http.SameSite*` 值引用）；② SQL **语句字面量**出现在 `store/` 之外（`import "database/sql"` 之外的第二条路径，走 `foundation/sqldb` + `tx.Tx` 也拦）；③ 命名像生成物却没有 `// Code generated … DO NOT EDIT.` 标记 | AST + 文本扫描；落点见 `backend/scripts/arch/g5_subpackage_props.go`（`rule.go` 注册表内三条独立规则） |
+| **同域邻接表唯一真源**（§4.2，2026-12-22） | 同域兄弟边在 `backend/scripts/arch/dag.txt` 之外再登记一份等价邻接表 → 第二份真源 | 包内邻接表与 `dag.txt` 双向比对；**登记真源只有 `dag.txt` 一处** |
+| **门面纯度判定面**（§4A.1 / §4A.13，2026-12-22） | 不变量子包 `<sub>.go` 出现分支 / 赋值 / 命名字段；域根 `module.go` 出现同类形状 | **observe 通道**：当前纯度判定只对 `facade.go` 生效（`backend/scripts/arch/g5_subpackage_discipline.go:63`），先量化命中面再转硬判 |
 | 跨域 import 图 | 只允许 `A → B/api`；禁 `A → B` 的任何非 `api/` 子包（含 `B/internal`、`B/store`、`B/node`） | `go list -f '{{.ImportPath}} {{join .Imports " "}}' ./modules/... ./capability/...` → 邻接表白名单 |
 | blast radius | **通用判据（适用于域内任一子包的 PR）**：命中兄弟子包 = 0；命中 `api/` = 需标注。canvas 的具体口径：改 `modules/canvas/view/` 时，`git diff` **不得命中 `view/` 之外任何子包（含 `write/`、`submission/`、`read/`）**；**唯一例外**是 `api/` 下 DTO 的变更，且必须在 PR 说明里显式标注“契约变更，消费方需同步”。否则视为“读面被写核拉动”，退回重切 | `git diff --name-only` 前缀映射到“域根条目名”（`node/`、`store/`、`surface/http/` …） |
 | 单包可构建 | 每域独立 job `go build && go test ./modules/<x>/...`；能力包同理 `./capability/<x>/...` | CI matrix，不跑 `./...` |

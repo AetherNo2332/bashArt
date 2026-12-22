@@ -17,9 +17,9 @@ bun run verify     # i18n:check → typecheck → test → build → guard → s
 | `dev` / `build` / `preview` | Vite（build 前先 `tsc --noEmit`） |
 | `typecheck` | TS strict，无 emit |
 | `test` | `bun test --isolate`，窄单测（model / api / fake / i18n / 守卫自测）；每文件独立全局与模块注册表，`mock.module` / happy-dom / i18n 单例不跨文件泄漏 |
-| `guard` / `lint` | 架构守卫（G1–G10），零 baseline |
+| `guard` / `lint` | 架构守卫，零 baseline；**规则清单的唯一真源是 `scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`**（本 README 不复制规则 id 清单；`node scripts/guard.mjs --list-rules` 可打印注册表） |
 | `i18n:gen` / `i18n:check` | 文案注册表 codegen / 一致性校验 |
-| `size` / `size:update` | 构建产物 gzip 基线对比 / 更新基线 |
+| `size` | **结构**体检（`scripts/bundle-guard.mjs`）：B1 业务模块归属 / B2 vendor 纯净 / B3 入口轻壳。**只查结构不查体积数字**，数值仅体检不判红（脚本自述见 `scripts/bundle-guard.mjs:3`）。`size-baseline.json` 记录 gzip 数值，但**当前没有任何脚本消费它**；本工作树也没有 `scripts/size-baseline.mjs` |
 
 后端开关：默认 `DEV` 使用内存 fake；`VITE_CANVAS_BACKEND=http` 走真实 HTTP，`VITE_API_BASE` 改前缀。
 
@@ -33,7 +33,7 @@ src/
 ├── shared/ui/      无业务语义的 UI 原子
 ├── i18n/           唯一语言内核 + 生成注册表
 └── main.tsx        启动 gate
-scripts/            guard.mjs、gen-i18n.mjs、size-baseline.mjs、fixtures/、守卫自测
+scripts/            guard.mjs、bundle-guard.mjs、gen-i18n.mjs、design-tokens.mjs、first-screen-policy.mjs、visibility-guard.mjs、i18n-drift.mjs、fixtures/、守卫自测
 ```
 
 - **唯一适配面**：`features/canvas/{ui,hooks,model,messages}` 不认识 wire；`services/api/canvas.ts` 是 wire 合同，`features/canvas/api/http-transport.ts` 是 wire↔model 映射。后端字段名 / 端点 / `reason` 枚举变化只改这两处。
@@ -47,7 +47,7 @@ scripts/            guard.mjs、gen-i18n.mjs、size-baseline.mjs、fixtures/、�
 
 ## 已验证 / 未验证
 
-已验证（可复跑）：`bun run verify` 六项全绿——i18n 注册表比对（186 keys × 2 locales）、类型检查、96 个窄单测、生产构建、守卫（G1–G16，真实源码 0 违规 + 违规夹具逐条报红）、体积基线（total 256317 B gzip）。开发链路：建 text 节点 → 编辑 → 提交 → fake 生成事件 → 订阅安装 → 清草稿；同 `opId` 重放返回原回执且不发事件；`baseVersion` 落后返回 `superseded` 且写入仍生效；写已删节点 `entity_deleted`；写运行域字段 `invalid_command`。P1 设计系统与外壳：`light` / `dark` / `system` 三档切换只改 `<html class="dark">` + `color-scheme`，不 reload、不重建子树（有挂载计数用例）；首屏 paint 前由 `index.html` 内联脚本定档防闪烁；两套 token 齐备由 G11 守、硬编码色值由 G12/G13 守、主题状态单一实现由 G14 守。
+已验证（可复跑）：`bun run verify` 六项全绿——i18n 注册表比对（186 keys × 2 locales）、类型检查、96 个窄单测、生产构建、守卫（规则清单见 `scripts/guard.mjs` 的 `HARD_RULES`；真实源码 0 违规 + 违规夹具逐条报红）、结构体检（`scripts/bundle-guard.mjs` B1/B2/B3；体积数值只进报告不判红）。开发链路：建 text 节点 → 编辑 → 提交 → fake 生成事件 → 订阅安装 → 清草稿；同 `opId` 重放返回原回执且不发事件；`baseVersion` 落后返回 `superseded` 且写入仍生效；写已删节点 `entity_deleted`；写运行域字段 `invalid_command`。P1 设计系统与外壳：`light` / `dark` / `system` 三档切换只改 `<html class="dark">` + `color-scheme`，不 reload、不重建子树（有挂载计数用例）；首屏 paint 前由 `index.html` 内联脚本定档防闪烁；两套 token 齐备、硬编码色值、主题状态单一实现各有独立守卫（规则 id 见 `scripts/guard.mjs` 的 `HARD_RULES`）。
 
 P2–P5 画布交互批次（真实渲染取证，脚本 `web/.tmp-shots/capture.mjs` 用本机 Edge 无头 + CDP 驱动真实指针/键盘事件，产物在 `web/.tmp-shots/*.png` 与 `report.json`）：三处创建入口（右键菜单 / 双击空白 / dock 添加菜单 + 左面板）各建出真实节点并自动选中（340×240 文本、720×405 图片壳）；双击节点开浮动面板（352×534，读到"节点设置/内容/位置与尺寸"），`Esc` 关闭；拖标题栏位移 160/110 px 且落一条命令；滚轮 73% ↔ 137%（0.05–2 夹取、以指针为锚），`Mod+2` 适配回 100%；点选后 `Delete` 删节点（3 → 2）；主题 `dark → light` 不 reload、缩放与节点数保持、`localStorage` 记 `light`；小地图与缩放控件随主题重绘。
 

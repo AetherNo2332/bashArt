@@ -7,6 +7,8 @@
 | 文档 | 内容 |
 | --- | --- |
 | `domain-package-discipline-2026-12-14.md` | 域包与子包纪律：R1–R6、S1–S6、§4A 可执行细则、三种边、扩展点、退化检测、判定手册 |
+| `subpackage-discipline-tightening-2026-12-22.md` | 子包纪律收紧：判据总则（禁/许的判据）、「单文件尽量小」的可判定翻译、前后端规则清单（硬判 / observe）、零 baseline 原则、迁移批次与前置裁决、改判台账 |
+| `declaration-ledger.md` | 跨端清单台账：三件套准入、每条清单的真源 / 生成物 / 陈旧检查 / 欠账、域内自有枚举表 vs 跨端声明镜像的区分口径 |
 | `frontend-greenfield-construction-standard-2026-12-14.md` | 前端施工单：技术栈裁决、资源与加载时序、i18n、严格架构与守卫、13 域切分、P0–P5 |
 | `canvas2/` | 画布模块设计定稿（README + 01–09）：模块图、节点模型、槽位、投影边、门面、切换、refs、设定字段、前端本地施工 |
 | `agent-sdk-v2.md` / `agent-sdk-v2-interfaces.md` | Agent SDK 2.0：门面边界、工具与上下文合同、面板管理 API、生产桥、守卫 |

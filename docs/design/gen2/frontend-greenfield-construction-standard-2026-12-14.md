@@ -372,11 +372,18 @@ src/
 │   ├── api/             # wire 合同与 http 门面；不依赖 JSX / 路由 / UI 库
 │   └── <副作用>/        # 媒体、同步、缓存、Agent 适配（IO 能力名册）
 ├── lib/                 # 纯函数、协议转换、设计 token；可独立测试
-├── stores/              # 最小原子真源；服务端事实与大对象不进（见 §6.4）
+├── contracts/           # 【规划外单文件层，归属待裁定】跨域 wire 合同（现仅 drama-limits.ts）
 └── i18n/                # 唯一运行时内核 + codegen 注册表 + 门禁（见 §5.4）
 ```
 
 **边界口径**：老项目的 `pages/**` / `components/**` / `lib/canvas/**` 只用来判断"哪些功能要做"，不作为新项目目录来源（【老项目·侦察】：`lib/canvas` 277 个 ts/tsx 是业务域包却冒称能力包——见 §2.4）。新目录从上表第一版就是最终形态。
+
+**现状校正（2026-12-22 登记）**：本节目录表与仓库现状有两处偏差，**本轮只登记、不单方面裁定**——
+
+- **`stores/` 目录不存在**（规划存在，实现不存在）：各域真源实际落在各域 `model/store*.ts`。本表原先把 `stores/` 列为顶层目录，现改为记录真源归属现状；是否补建该目录属**待裁定**。
+- **`contracts/` 是规划外的单文件层**：`web/src/contracts/` 目前只有 `drama-limits.ts` 一个文件，**归属待裁定**（候选口径：① 归 `features/drama/api/`（域内 wire 合同）；② 归 `services/api/`（跨域 wire 合同）；③ 保留顶层但补准入判据）。
+
+倾向与理由见 `docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md` §6。
 
 ### 6.3 依赖边判定：门面边 vs 端口边（迁移 domain-package-discipline §4A.5 / §7.1）
 
@@ -463,7 +470,11 @@ PR12 文档用两套标记维持"旧事实 ≠ 新目标"：**时态分离**（`
 | 声明生成物 | 跨语言清单两边各写一份；生成物与真源不一致；前端出现 `path:` 字面量 | `go test ./node`（逐字节陈旧检查）+ `guard.mjs` 的 `declaration-mirror` | 零 |
 | i18n key | 裸 key / 模块级 `translate()` / 缺 key / 聚合模块生产 import | §6.5 门面守卫 + CI | 零 |
 | 合同冻结 | 跨 feature DTO / 事件未按版本 + Schema | fixture + 守卫，改合同显式双改 | 零 |
-| 体积预算 | 入口 JS/CSS 字节 + 依赖数量 | 基线只收紧 | 计数可降不可升 |
+| 体积体检 | **只查结构不查体积数字**：B1 业务模块归属（每个 feature chunk 只含本 feature 内部模块，门面 `index.ts` 除外）、B2 vendor 纯净（`vendor-react` 不得混入 `src/` 业务模块）、B3 入口轻壳（入口 chunk + 静态 imports 递归闭包不得含 feature 实现模块） | `web/scripts/bundle-guard.mjs`（`bun run size`）；**数值只进报告不判红**（脚本自述见 `web/scripts/bundle-guard.mjs:3`、输出口径见 `:120`） | 零豁免（结构判据）；**无体积数字闸门** |
+| 跨 feature 深引用 | 跨域依赖只经 `@/features/<x>` 门面出口；一个检测器覆盖三形态：静态别名深路径（由既有深导入检查报告，不重复报）、动态 `import()`、相对路径跨 feature 深路径 | `web/scripts/guard.mjs`（注册表指针见该文件 `:170`；实现 `:1036-1057`） | 零 |
+| `shared/` 端口轴 | `shared/**` 不得声明端口轴（端口形态 = interface 成员全是函数型成员，或全是同文件端口 interface 的引用；React Context 形态排除）；端口轴真源在 `foundation/<axis>/ports.ts` | `web/scripts/guard.mjs`（注册表指针 `:171`；实现 `:1059-1066`、形态判定 `:564-661`） | 零 |
+| 疑似端口轴（命名未按约定） | `shared/` 内形态是端口、但命名未按 `*Port(s)` / `ports.ts` 约定 | `web/scripts/guard.mjs`（advisory 注册表指针 `:186`） | 提示（不判红） |
+| **规则清单元纪律** | **规则 id 清单不得手写**：守卫自测从守卫自身的注册表派生（`--list-rules` 输出 JSON）；新增硬判规则若缺夹具 → 元测试红；夹具报出的未登记规则 id → 同样红 | `web/scripts/guard.test.ts:26-34`（取注册表）、`:980-993`（元测试） | 零 |
 | 提示层 | 非阻断的能力门面事项 | report 模式（默认退出 0） | 提示 |
 
 **CI**：新项目从零建同构命令，每批收尾跑类型检查 + 窄测试 + build + 全部守卫 + 体积对比（见 §8）；改 feature 时其余 feature 零命中（`git diff` 前缀映射），例外需显式标"契约变更"。
@@ -633,6 +644,29 @@ PR12 文档用两套标记维持"旧事实 ≠ 新目标"：**时态分离**（`
 | 批次收尾 | 订阅的变更事件带 `final` 批次收尾标志，区分"连写中 / 已完成"；按批次收尾渲染，减少按单事件渲染与整份读回 |
 | 读面过滤 | 支持 `types` / `query` / `node_ids` / `include_results` 过滤（**需与后端合同确认后启用**；未确认前不写死进前端类型） |
 | 冲突 UI | `conflicts[]` 一律给三项明确动作：采用服务端版本 / 保留本地草稿重试 / 导出未保存草稿；三项都二次确认 + `flight ref` 防重复提交（呼应 `canvas2/09` 的 `conflicts[]` 契约）。注意语义：同字段并发是**服务端 LWW 覆盖**（写入不拒绝，`superseded` 只是事后通知），只有删除-编辑、`scopeId` 移动、运行态指针 CAS 这类结构冲突才阻断写入 |
+
+### 6.11 视图层不得成为第二个模型层 + 标签轴唯一 owner（2026-12-22 裁决）
+
+§6.4 的六层表规定 `ui/` 只做「呈现与交互」、`model/` 负责「领域规则 + 真源装配」。本轮把这条从**描述**收紧为**可判定口径**，并补齐 §7.10「一层一文件」在标签轴上的落点。
+
+**规则一：`ui/` 不得成为第二个 `model/`**。
+
+- **hook / 持久化 / 领域判定不得留在视图层**：视图层只做呈现与接线；取数走 `api/` 或注入端口；领域判定走 `model/`；文案走 `messages/`。
+- **理由**：视图层一旦开始算领域结论，同一条结论就有第二个产地；面板、命令、守卫三处会各自漂移。
+- **与 §7.10 的关系**：§7.10「一层一文件 + 禁共现」管的是**层归属**；本条管的是**层内职责**——`ui/` 文件里出现持久化或领域判定，即使仍在 `ui/` 层，也判「职能混用」。
+
+**规则二：域内标签轴唯一 owner 在该域 `model/labels.ts`**。
+
+- 域内自有枚举（任务状态、素材类型、短剧阶段等）的 key→文案映射**允许存在**，但**只能有一份**，位置在该域 `model/labels.ts`；不得在 `ui/` / `hooks/` / `api/` 各留一份。
+- **当前落地形态**：`web/src/features/drama/model/labels.ts:1-20` 已是该域唯一 owner（`errorKeys` / `stageKeys` 等分区映射）；`web/src/features/tasks/ui/task-labels.ts:5-8` 与 `web/src/features/assets/ui/asset-labels.ts` 是同形状但仍住在 `ui/`——**待迁往各域 `model/labels.ts`**。
+- **与「跨端声明镜像」的区分**：判据是「**这份清单的另一个产地，是不是跨语言 / 跨包的同一份形状**」。是 → 跨端声明镜像，**禁止手写**，必须走生成链（唯一真源 → 字节稳定生成命令 → 陈旧检查 + 禁手写守卫）；否 → 域内自有枚举表，单一 owner 即可。完整口径见 `docs/design/gen2/declaration-ledger.md` §8.1。
+
+**规则三：规则清单与规则 id 不许手写第二份**。
+
+- 前端规则注册表是 `web/scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`（**唯一真源**）；守卫自测从守卫自身的 `--list-rules` 输出派生规则清单（`web/scripts/guard.test.ts:26-34`）。
+- **新增硬判规则若缺夹具 → 元测试红**（`web/scripts/guard.test.ts:980-993`）；夹具报出的未登记规则 id 同样红。
+
+**本节不引入任何数字阈值**（§6.1 / 根 `AGENTS.md §2.1`）：以上三条全是性质判据。
 
 ---
 
