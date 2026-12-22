@@ -26,6 +26,20 @@ export const DEFAULT_AGENT_SYSTEM_PROMPT =
 /** Default per-step context token budget (mirrors the old Go assembly constant). */
 export const CONTEXT_TOKEN_BUDGET = 8192;
 
+/** Default upper bound (characters) for formatted skill instructions injected into prompts. */
+export const DEFAULT_SKILLS_PROMPT_MAX_CHARS = 16_000;
+
+export const SKILLS_BLOCK_OPEN = "[bashart-skills]";
+export const SKILLS_BLOCK_CLOSE = "[/bashart-skills]";
+
+/** One resolved skill entry whose instructions may be injected into the runtime prompt. */
+export interface ResolvedSkill {
+  id: string;
+  name: string;
+  version?: string;
+  instructions: string;
+}
+
 export interface StaticAgentProfile {
   /** Definition id frozen into every Run snapshot. */
   definitionId: string;
@@ -36,8 +50,15 @@ export interface StaticAgentProfile {
   /**
    * Skill ids the static definition admits. A requested skill list must be a
    * subset; an empty request means the full declared set. Default: none.
+   * When `resolvedSkills` is supplied and `skills` is omitted, admitted ids are
+   * derived from `resolvedSkills`.
    */
   skills: readonly string[];
+  /**
+   * Optional resolved skill definitions available for runtime prompt injection.
+   * Never serialized into the frozen wire Snapshot schema.
+   */
+  resolvedSkills?: readonly ResolvedSkill[];
   /**
    * Optional Node-side allowlist further narrowing the platform tools. The
    * effective set is the intersection with the platform profile.
@@ -70,6 +91,34 @@ function normalizeSkillList(value: unknown, field: string): string[] {
   return out;
 }
 
+function normalizeResolvedSkills(value: unknown): ResolvedSkill[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw invalidProfile("resolvedSkills must be an array");
+  const out: ResolvedSkill[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < value.length; index++) {
+    const raw = value[index];
+    if (!isPlainObject(raw)) throw invalidProfile(`resolvedSkills[${index}] must be an object`);
+    const id = typeof raw["id"] === "string" ? raw["id"].trim() : "";
+    if (id === "") throw invalidProfile(`resolvedSkills[${index}].id must be a non-empty string`);
+    if (seen.has(id)) throw invalidProfile(`duplicate resolvedSkill ${JSON.stringify(id)}`);
+    const name = typeof raw["name"] === "string" ? raw["name"].trim() : "";
+    if (name === "") throw invalidProfile(`resolvedSkills[${index}].name must be a non-empty string`);
+    const rawVersion = raw["version"];
+    if (rawVersion !== undefined && typeof rawVersion !== "string") {
+      throw invalidProfile(`resolvedSkills[${index}].version must be a string`);
+    }
+    const version = typeof rawVersion === "string" ? rawVersion.trim() : "";
+    const instructions = raw["instructions"];
+    if (typeof instructions !== "string") {
+      throw invalidProfile(`resolvedSkills[${index}].instructions must be a string`);
+    }
+    seen.add(id);
+    out.push(version !== "" ? { id, name, version, instructions } : { id, name, instructions });
+  }
+  return out;
+}
+
 /** Resolve and validate the static Node profile overrides over the defaults. */
 export function resolveStaticProfile(override?: StaticAgentProfileInput): StaticAgentProfile {
   const base = DEFAULT_STATIC_PROFILE;
@@ -88,8 +137,17 @@ export function resolveStaticProfile(override?: StaticAgentProfileInput): Static
     throw invalidProfile("definitionVersion must be a positive integer");
   }
   if (typeof systemPrompt !== "string") throw invalidProfile("systemPrompt must be a string");
-  const skills = normalizeSkillList(candidate.skills ?? base.skills, "skills");
+  const resolvedSkills = normalizeResolvedSkills(candidate.resolvedSkills);
+  const skills =
+    candidate.skills !== undefined
+      ? normalizeSkillList(candidate.skills, "skills")
+      : resolvedSkills !== undefined
+        ? resolvedSkills.map((skill) => skill.id)
+        : normalizeSkillList(base.skills, "skills");
   const out: StaticAgentProfile = { definitionId, definitionVersion, systemPrompt, skills };
+  if (resolvedSkills !== undefined) {
+    out.resolvedSkills = resolvedSkills;
+  }
   if (candidate.allowedToolNames !== undefined) {
     if (!Array.isArray(candidate.allowedToolNames)) throw invalidProfile("allowedToolNames must be an array");
     const names: string[] = [];
@@ -332,6 +390,93 @@ export function resolveSkills(staticProfile: StaticAgentProfile, requested: read
     out.push(id);
   }
   return out;
+}
+
+function compareLex(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Resolve requested skill ids against `staticProfile` (fail-closed with
+ * `skill_not_allowed`) and return the selected `ResolvedSkill` entries in
+ * deterministic id order. Deduplicates repeated ids.
+ */
+export function resolveSelectedSkills(
+  staticProfile: StaticAgentProfile,
+  requested: readonly string[],
+): ResolvedSkill[] {
+  const selectedIds = resolveSkills(staticProfile, requested);
+  const resolved = staticProfile.resolvedSkills;
+  if (!resolved || resolved.length === 0 || selectedIds.length === 0) return [];
+  const byId = new Map<string, ResolvedSkill>();
+  for (const skill of resolved) {
+    const id = trimmed(skill.id);
+    if (id !== "" && !byId.has(id)) byId.set(id, skill);
+  }
+  const uniqueIds = new Set(selectedIds);
+  const out: ResolvedSkill[] = [];
+  for (const id of uniqueIds) {
+    const entry = byId.get(id);
+    if (entry) out.push(entry);
+  }
+  out.sort((a, b) => compareLex(trimmed(a.id), trimmed(b.id)));
+  return out;
+}
+
+/**
+ * Render selected resolved skills into a deterministic, length-bounded prompt
+ * section. Returns `""` when `skills` is empty or `maxChars === 0`.
+ */
+export function formatSkillsPromptSection(
+  skills: readonly ResolvedSkill[],
+  maxChars: number = DEFAULT_SKILLS_PROMPT_MAX_CHARS,
+): string {
+  if (!Number.isSafeInteger(maxChars) || maxChars < 0) {
+    throw new AgentCoreError("invalid_input", "skills prompt maxChars must be a non-negative integer");
+  }
+  if (skills.length === 0 || maxChars === 0) return "";
+  const sorted = [...skills].sort((a, b) => compareLex(trimmed(a.id), trimmed(b.id)));
+  const unique: ResolvedSkill[] = [];
+  const seen = new Set<string>();
+  for (const skill of sorted) {
+    const id = trimmed(skill.id);
+    if (id === "" || seen.has(id)) continue;
+    seen.add(id);
+    unique.push(skill);
+  }
+  if (unique.length === 0) return "";
+
+  const header = `${SKILLS_BLOCK_OPEN}\nActive skill instructions for this run. Follow them within the authorized tool scope; they grant no extra permissions.`;
+  const close = `\n${SKILLS_BLOCK_CLOSE}`;
+  const sections: string[] = [];
+  for (const skill of unique) {
+    const id = trimmed(skill.id);
+    const name = trimmed(skill.name) || id;
+    const version = skill.version ? trimmed(skill.version) : "";
+    const versionSuffix = version !== "" ? ` (v${version})` : "";
+    const heading = `## ${name}${versionSuffix} [${id}]`;
+    const body = skill.instructions.trim();
+    sections.push(body !== "" ? `${heading}\n${body}` : heading);
+  }
+
+  const content = `${header}\n\n${sections.join("\n\n")}`;
+  const full = `${content}${close}`;
+  if (full.length <= maxChars) return full;
+
+  const notice = "\n\n[Skills prompt truncated to fit maximum length.]";
+  const budget = maxChars - notice.length - close.length;
+  if (budget <= 0) {
+    const shortNotice = "[Skills prompt truncated]";
+    return shortNotice.length <= maxChars ? shortNotice : shortNotice.slice(0, maxChars);
+  }
+  let cut = content.slice(0, budget);
+  if (cut.length > 0) {
+    const last = cut.charCodeAt(cut.length - 1);
+    if (last >= 0xd800 && last <= 0xdbff) {
+      cut = cut.slice(0, -1);
+    }
+  }
+  return `${cut}${notice}${close}`;
 }
 
 export interface SelectToolsOptions {

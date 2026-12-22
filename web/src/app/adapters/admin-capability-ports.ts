@@ -3,6 +3,8 @@ import type {
   AffiliateAdminPromoterPort,
   AffiliateSettingsPort,
 } from '@/capabilities/affiliate'
+import type { FeedbackAdminPort } from '@/capabilities/feedback'
+import type { SkillsAdminConfigPort, SkillsAdminPort } from '@/capabilities/skills'
 import { toFiniteNumber } from '@/foundation/normalize'
 import type {
   AdminDeletionJob,
@@ -1569,6 +1571,9 @@ export function createAdminCapabilityPorts(
    * `getUserLedger` 返回 null。
    */
   billingRead?: BillingAdminReadPort,
+  feedbackAdmin?: Pick<FeedbackAdminPort, 'listAdminFeedbacks'>,
+  skillsAdmin?: Pick<SkillsAdminPort, 'listAdminSkills'> &
+    Pick<SkillsAdminConfigPort, 'getAdminCuration'>,
 ): AdminPorts {  // ── UserPorts 轴实现 ───────────────────────────────────────────
   const axisUser: UserPorts = {
     async listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow>> {
@@ -1926,7 +1931,25 @@ export function createAdminCapabilityPorts(
       return listMergedLoginLogs(audit, LOGIN_AUDIT_ACTIONS, filter, page, pageSize)
     },
 
-    listFeedbacks: fallback.listFeedbacks,
+    async listFeedbacks(): Promise<AdminListPage<AdminRow>> {
+      if (feedbackAdmin === undefined) return fallback.listFeedbacks()
+      const page = await feedbackAdmin.listAdminFeedbacks({ page: 1, pageSize: 50 })
+      return {
+        rows: page.items.map((item) => ({
+          id: item.id,
+          title: item.title,
+          kind: item.category,
+          status: item.status,
+          time: item.createdAt,
+          userId: item.userId,
+          content: item.content,
+          adminReply: item.adminReply,
+          revision: item.revision,
+        })),
+        total: page.total,
+        page: page.page,
+      }
+    },
   }
 
   // ── MailPorts 轴实现 ───────────────────────────────────────────
@@ -2378,8 +2401,39 @@ export function createAdminCapabilityPorts(
     },
 
     listPoseLibrary: fallback.listPoseLibrary,
-    listSkills: fallback.listSkills,
-    listSkillCategories: fallback.listSkillCategories,
+    async listSkills(): Promise<AdminListPage<AdminRow>> {
+      if (skillsAdmin === undefined) return fallback.listSkills()
+      const page = await skillsAdmin.listAdminSkills({ page: 1, pageSize: 50 })
+      return {
+        rows: page.items.map((item) => ({
+          id: item.id,
+          name: item.name,
+          kind: item.scope,
+          status: item.status,
+          time: item.updatedAt,
+          summary: item.summary,
+          slug: item.slug,
+          versionLabel: item.versionLabel,
+          revision: item.revision,
+        })),
+        total: page.total,
+        page: page.page,
+      }
+    },
+    async listSkillCategories(): Promise<AdminListPage<AdminRow>> {
+      if (skillsAdmin === undefined) return fallback.listSkillCategories()
+      const curation = await skillsAdmin.getAdminCuration()
+      const rows: AdminRow[] = curation.categories.map((cat) => ({
+        id: cat.id,
+        name: cat.name,
+        kind: cat.rootTag,
+        description: cat.enabled ? 'enabled' : 'disabled',
+        rootTag: cat.rootTag,
+        sortOrder: cat.sortOrder,
+        enabled: cat.enabled,
+      }))
+      return { rows, total: rows.length, page: 1 }
+    },
     listPromptTemplates: fallback.listPromptTemplates,
     listAgentLessons: fallback.listAgentLessons,
   }

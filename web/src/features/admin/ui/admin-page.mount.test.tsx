@@ -159,7 +159,6 @@ describe('admin 页面外壳（未接入回退）', () => {
     }
 
     const missing: Array<[string, string]> = [
-      ['/admin/skills', zh['admin.gap.B-05']],
       ['/admin/settings/agent', zh['admin.gap.B-05']],
     ]
     for (const [path, gapText] of missing) {

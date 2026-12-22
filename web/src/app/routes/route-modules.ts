@@ -261,6 +261,8 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     storageQuotaRuntime,
     capabilityRuntime,
     taskCapability,
+    feedbackRuntime,
+    skillsRuntime,
   ] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
@@ -278,6 +280,8 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     import('../adapters/storage-quota-runtime'),
     import('../adapters/capability-runtime'),
     import('@/capabilities/task'),
+    import('../adapters/feedback-runtime'),
+    import('../adapters/skills-runtime'),
   ])
   const taskAdapter = taskCapability.createTaskAdapter(capabilityRuntime.createCapabilityRuntime())
   // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin / announcements → workbench / payment → billing → 未接通回退。
@@ -305,6 +309,8 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     taskAdapter,
     billingPorts,
     billingRuntime.appBillingAdapter,
+    feedbackRuntime.appFeedbackAdapter,
+    skillsRuntime.appSkillsAdapter,
   )
   return (props) => createElement(module.AdminPage, { ports, ...props })
 })
@@ -322,15 +328,20 @@ type AgentPanelHostProps = {
  * 仍优先演示端口，不污染生产链路。未接通的子轴由 agent-capability-ports 诚实回退。
  */
 export const AgentPanelHost = componentFrom<'agent', AgentPanelHostProps>('agent', async (module) => {
-  const [runtime, capabilityPorts] = await Promise.all([
+  const [runtime, skillsRuntime, capabilityPorts] = await Promise.all([
     import('../adapters/agent-runtime'),
+    import('../adapters/skills-runtime'),
     import('../adapters/agent-capability-ports'),
   ])
   return function AgentPanelHostWithPorts(props) {
     const { profile } = useIdentitySession()
     const accountScope = profile?.user_id ?? ''
     const productionPorts = useMemo(
-      () => capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, { accountScope }),
+      () =>
+        capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, {
+          accountScope,
+          skills: skillsRuntime.appSkillsAdapter,
+        }),
       [accountScope],
     )
     return createElement(module.AgentPanelHost, { ...props, ports: props.ports ?? productionPorts })

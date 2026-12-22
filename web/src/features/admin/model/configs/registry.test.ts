@@ -126,6 +126,9 @@ describe('admin 配置对象注册表', () => {
       'workbench-tools',
       'billing-auto-refund',
       'referral-settings',
+      'feedbacks',
+      'skills',
+      'skill-curation',
       'overview',
     ]
     for (const id of wired) {
@@ -136,12 +139,9 @@ describe('admin 配置对象注册表', () => {
     }
 
     const missing: Array<[string, GapId, string]> = [
-      ['feedbacks', 'B-06', 'admin.gap.B-06'],
       ['plugins', 'B-05', 'admin.gap.B-05'],
       ['pose-library', 'B-06', 'admin.gap.B-06'],
-      ['skills', 'B-05', 'admin.gap.B-05'],
       ['skill-edit', 'B-05', 'admin.gap.B-05'],
-      ['skill-curation', 'B-05', 'admin.gap.B-05'],
       ['prompt-templates', 'B-05', 'admin.gap.B-05'],
       ['ecommerce-agent', 'B-06', 'admin.gap.B-06'],
       ['ecommerce-library', 'B-06', 'admin.gap.B-06'],
