@@ -1,0 +1,98 @@
+package migrations
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+// TestFeedbackMigration_UserFeedbackSchema runs the full migration set twice on
+// a real SQLite database. 00080 must be embedded, user_feedback must exist with
+// the self-owned columns and defaults, the kind/status CHECK vocabularies must
+// be enforced, and the three list-shape indexes must be present exactly once in
+// the ledger.
+func TestFeedbackMigration_UserFeedbackSchema(t *testing.T) {
+	ctx := context.Background()
+
+	embedded := false
+	for _, migration := range mustAll(t) {
+		if migration.Version == "00080" && migration.Name == "feedback" {
+			embedded = true
+		}
+	}
+	if !embedded {
+		t.Fatal("00080_feedback.sql is not embedded")
+	}
+
+	db := openSQLite(t)
+	for run := 1; run <= 2; run++ {
+		if err := ApplyDialect(ctx, db, "sqlite"); err != nil {
+			t.Fatalf("ApplyDialect run %d: %v", run, err)
+		}
+	}
+
+	cols := billingRedeemColumns(t, ctx, db, "user_feedback")
+	for _, want := range []string{
+		"id", "user_id", "title", "content", "kind", "status", "admin_note",
+		"handled_by", "handled_at", "attachment_resource_ids", "created_at", "updated_at",
+	} {
+		if !cols[want] {
+			t.Fatalf("user_feedback columns = %v, want %q", cols, want)
+		}
+	}
+
+	// Defaults: an omitted row takes kind=other, status=pending, empty note and
+	// an empty attachment array.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO user_feedback (id, user_id, title, created_at, updated_at)
+		 VALUES ('fb-defaults', 'u1', '标题', '2026-12-23T00:00:00Z', '2026-12-23T00:00:00Z')`); err != nil {
+		t.Fatalf("insert row with defaults: %v", err)
+	}
+	var kind, status, note, handledBy, attachments string
+	var handledAt any
+	if err := db.QueryRowContext(ctx,
+		`SELECT kind, status, admin_note, handled_by, attachment_resource_ids, handled_at
+		 FROM user_feedback WHERE id = 'fb-defaults'`).
+		Scan(&kind, &status, &note, &handledBy, &attachments, &handledAt); err != nil {
+		t.Fatalf("read defaults: %v", err)
+	}
+	if kind != "other" || status != "pending" || note != "" || handledBy != "" || attachments != "[]" {
+		t.Fatalf("defaults = kind %q status %q note %q handled_by %q attachments %q, want other/pending/''/''/[]",
+			kind, status, note, handledBy, attachments)
+	}
+	if handledAt != nil {
+		t.Fatalf("handled_at default = %v, want NULL", handledAt)
+	}
+
+	// CHECK vocabularies reject a value outside the module's own vocabulary.
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO user_feedback (id, user_id, title, kind, created_at, updated_at)
+		 VALUES ('fb-bad-kind', 'u1', 't', 'complaint', 'now', 'now')`); err == nil {
+		t.Fatal("CHECK kind vocabulary was not enforced")
+	}
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO user_feedback (id, user_id, title, status, created_at, updated_at)
+		 VALUES ('fb-bad-status', 'u1', 't', 'done', 'now', 'now')`); err == nil {
+		t.Fatal("CHECK status vocabulary was not enforced")
+	}
+
+	// Indexes: the caller page, the admin status filter and the admin kind
+	// filter each have their own list-shape index.
+	for name, wantColumn := range map[string]string{
+		"idx_user_feedback_user_created":   "user_id",
+		"idx_user_feedback_status_created": "status",
+		"idx_user_feedback_kind_created":   "kind",
+	} {
+		stmt := billingIndexSQL(t, ctx, db, name)
+		if stmt == "" || !strings.Contains(stmt, wantColumn) || !strings.Contains(stmt, "created_at") {
+			t.Fatalf("index %q = %q, want (%s, created_at)", name, stmt, wantColumn)
+		}
+	}
+
+	// Ledger: 00080 recorded exactly once after the double apply.
+	var ledgerRows int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = '00080'`).
+		Scan(&ledgerRows); err != nil || ledgerRows != 1 {
+		t.Fatalf("00080 ledger rows = %d err %v, want 1", ledgerRows, err)
+	}
+}

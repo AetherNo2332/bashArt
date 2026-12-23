@@ -1,0 +1,134 @@
+// axis: feedback.api.contract | root: Feedback
+
+// Package api is the only public surface of capability/feedback: the user
+// submission axis (submit one item, page the caller's own items), the
+// administrator triage axis (page every item, handle one item) and the
+// delete-arbitration read projection over attachment resource ids. It exports
+// no entities, no store types and no functions.
+package api
+
+import (
+	"context"
+	"time"
+)
+
+// Feedback kind vocabulary. A kind is a triage category, never an
+// authorization decision.
+const (
+	KindBug         = "bug"
+	KindFeature     = "feature"
+	KindImprovement = "improvement"
+	KindOther       = "other"
+)
+
+// Feedback lifecycle vocabulary. pending is the row's initial state, resolved
+// is the terminal "acted on" state and closed is the terminal "won't act"
+// state; processing is the intermediate "under review" state.
+const (
+	StatusPending    = "pending"
+	StatusProcessing = "processing"
+	StatusResolved   = "resolved"
+	StatusClosed     = "closed"
+)
+
+// Pagination bounds shared by both listings.
+const (
+	DefaultPageSize = 20
+	MaxPageSize     = 100
+)
+
+// Feedback is one user feedback row. AttachmentResourceIDs holds stored asset
+// resource ids only: the capability never stores a payload, a URL or a file
+// name, so an attachment whose resource is gone is detectable by the owner.
+type Feedback struct {
+	ID                    string     `json:"id"`
+	UserID                string     `json:"user_id"`
+	Title                 string     `json:"title"`
+	Content               string     `json:"content"`
+	Kind                  string     `json:"kind"`
+	Status                string     `json:"status"`
+	AdminNote             string     `json:"admin_note,omitempty"`
+	HandledBy             string     `json:"handled_by,omitempty"`
+	HandledAt             *time.Time `json:"handled_at,omitempty"`
+	AttachmentResourceIDs []string   `json:"attachment_resource_ids"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
+}
+
+// FeedbackPage is one page of feedback rows plus the total matching count.
+type FeedbackPage struct {
+	Items    []Feedback `json:"items"`
+	Total    int64      `json:"total"`
+	Page     int        `json:"page"`
+	PageSize int        `json:"page_size"`
+}
+
+// MyFeedbackQuery pages the authenticated caller's own listing. Page is
+// 1-based.
+type MyFeedbackQuery struct {
+	Page     int
+	PageSize int
+}
+
+// AdminFeedbackQuery pages the administrator listing. Page is 1-based; an
+// empty Status or Kind matches every row.
+type AdminFeedbackQuery struct {
+	Page     int
+	PageSize int
+	Status   string
+	Kind     string
+}
+
+// SubmitFeedbackInput is the caller's submission payload. The owner is always
+// the resolved session, never a field of this payload.
+type SubmitFeedbackInput struct {
+	Title                 string
+	Content               string
+	Kind                  string
+	AttachmentResourceIDs []string
+}
+
+// HandleFeedbackInput is the administrator's triage payload: the new status
+// plus an optional note. A nil AdminNote leaves the stored note unchanged.
+type HandleFeedbackInput struct {
+	Status    string
+	AdminNote *string
+}
+
+// HandlingUpdate is the triage write: the administrator's decision plus the
+// handling stamp. Only the mutable triage columns are carried; the submitted
+// title, content, kind and attachment ids are never rewritten here.
+type HandlingUpdate struct {
+	ID        string
+	Status    string
+	AdminNote string
+	HandledBy string
+	HandledAt time.Time
+	UpdatedAt time.Time
+}
+
+// FeedbackSubmitter is the authenticated caller's write axis.
+type FeedbackSubmitter interface {
+	SubmitFeedback(ctx context.Context, userID string, in SubmitFeedbackInput) (Feedback, error)
+}
+
+// FeedbackReader is the authenticated caller's own read axis.
+type FeedbackReader interface {
+	MyFeedbacks(ctx context.Context, userID string, query MyFeedbackQuery) (FeedbackPage, error)
+}
+
+// FeedbackAdmin is the administrator's triage axis.
+type FeedbackAdmin interface {
+	PageFeedbacks(ctx context.Context, query AdminFeedbackQuery) (FeedbackPage, error)
+	HandleFeedback(ctx context.Context, actor, id string, in HandleFeedbackInput) (Feedback, error)
+}
+
+// ResourceReferenceCheck is the delete-arbitration read projection: whether any
+// feedback row still names one stored resource as an attachment. It is a
+// system-level existence check, not a caller-facing read: it takes no caller,
+// returns no content and grants nothing. capability/assets has already verified
+// ownership and only uses the answer to decide whether physical deletion is
+// safe, so any read error fails closed.
+type ResourceReferenceCheck interface {
+	ResourceReferenced(ctx context.Context, resourceID string) (bool, error)
+}

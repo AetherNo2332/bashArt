@@ -109,3 +109,5 @@ agent_platform_operations agentgateway
 announcements announcements
 user_announcement_reads announcements
 banner_announcements announcements
+
+user_feedback feedback
