@@ -1,0 +1,195 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/observability/api"
+)
+
+// fakeReader serves the configured snapshot and records how often it was read.
+type fakeReader struct {
+	snapshot api.Snapshot
+	err      error
+	calls    int
+}
+
+func (f *fakeReader) ProcessSnapshot() api.ProcessSnapshot { return f.snapshot.ProcessSnapshot }
+
+func (f *fakeReader) Snapshot(context.Context) (api.Snapshot, error) {
+	f.calls++
+	if f.err != nil {
+		return api.Snapshot{}, f.err
+	}
+	return f.snapshot, nil
+}
+
+func sampleSnapshot() api.Snapshot {
+	collected := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	return api.Snapshot{
+		ProcessSnapshot: api.ProcessSnapshot{
+			CollectedAt: collected,
+			Process:     api.ProcessRuntime{UptimeSeconds: 3600, GoVersion: "go1.26", Goroutines: 12},
+			Build:       api.BuildSummary{Version: "v1", DatabaseDriver: "sqlite"},
+		},
+		Database: api.DatabaseStats{MaxOpenConnections: 20, InUse: 3},
+		Redis:    api.RedisStats{Version: "7.2.4", HitRatePercent: 75},
+	}
+}
+
+func newTestHandler(t *testing.T, reader api.SnapshotReader) *Handler {
+	t.Helper()
+	handler, err := New(Deps{
+		Snapshots: reader,
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
+	})
+	if err != nil {
+		t.Fatalf("new handler: %v", err)
+	}
+	return handler
+}
+
+func serve(handler *Handler, method, path string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(method, path, nil))
+	return recorder
+}
+
+func decodeBody(t *testing.T, recorder *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", recorder.Body.String(), err)
+	}
+	return body
+}
+
+func TestSnapshotRoute_ServesEveryAxis(t *testing.T) {
+	reader := &fakeReader{snapshot: sampleSnapshot()}
+	recorder := serve(newTestHandler(t, reader), http.MethodGet, mountPath)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
+	}
+	body := decodeBody(t, recorder)
+	for _, axis := range []string{"collected_at", "process", "build", "database", "redis"} {
+		if _, ok := body[axis]; !ok {
+			t.Fatalf("body %v lacks the %q axis", body, axis)
+		}
+	}
+	if reader.calls != 1 {
+		t.Fatalf("snapshot reads = %d, want 1", reader.calls)
+	}
+}
+
+func TestSnapshotRoute_MapsAMissingPortToA503(t *testing.T) {
+	reader := &fakeReader{err: api.ErrUnavailable}
+	recorder := serve(newTestHandler(t, reader), http.MethodGet, mountPath+"/")
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", recorder.Code)
+	}
+	if code := decodeBody(t, recorder)["code"]; code != "observability.unavailable" {
+		t.Fatalf("code = %v, want observability.unavailable", code)
+	}
+}
+
+func TestSnapshotRoute_KeepsTheCodeOfTheFailingAxis(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		code string
+	}{
+		{"database", api.ErrDatabaseUnavailable, "observability.database.unavailable"},
+		{"redis", api.ErrRedisUnavailable, "observability.redis.unavailable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := &fakeReader{err: tc.err}
+			recorder := serve(newTestHandler(t, reader), http.MethodGet, mountPath)
+			if recorder.Code != http.StatusServiceUnavailable {
+				t.Fatalf("status = %d, want 503", recorder.Code)
+			}
+			if code := decodeBody(t, recorder)["code"]; code != tc.code {
+				t.Fatalf("code = %v, want %s", code, tc.code)
+			}
+		})
+	}
+}
+
+func TestProcessRoute_ServesTheRuntimeWithoutAnyPort(t *testing.T) {
+	reader := &fakeReader{snapshot: sampleSnapshot()}
+	recorder := serve(newTestHandler(t, reader), http.MethodGet, processPath)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
+	}
+	process, ok := decodeBody(t, recorder)["process"].(map[string]any)
+	if !ok {
+		t.Fatalf("body %s lacks the process axis", recorder.Body.String())
+	}
+	if process["goroutines"] != float64(12) {
+		t.Fatalf("goroutines = %v, want 12", process["goroutines"])
+	}
+	if reader.calls != 0 {
+		t.Fatalf("the process route must not read the ports, reads = %d", reader.calls)
+	}
+}
+
+func TestRoutes_RejectEveryNonAdministrator(t *testing.T) {
+	reader := &fakeReader{snapshot: sampleSnapshot()}
+	for _, authorize := range []func(context.Context, *http.Request) (string, error){
+		func(context.Context, *http.Request) (string, error) { return "", errors.New("no session") },
+		func(context.Context, *http.Request) (string, error) { return "   ", nil },
+	} {
+		handler, err := New(Deps{Snapshots: reader, Authorize: authorize})
+		if err != nil {
+			t.Fatalf("new handler: %v", err)
+		}
+		for _, path := range []string{mountPath, processPath, "/admin/system/unknown"} {
+			recorder := serve(handler, http.MethodGet, path)
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("%s: status = %d, want 403", path, recorder.Code)
+			}
+			if code := decodeBody(t, recorder)["code"]; code != "observability.forbidden" {
+				t.Fatalf("%s: code = %v, want observability.forbidden", path, code)
+			}
+		}
+	}
+}
+
+func TestRoutes_AllowOnlyGet(t *testing.T) {
+	handler := newTestHandler(t, &fakeReader{snapshot: sampleSnapshot()})
+	for _, path := range []string{mountPath, processPath} {
+		for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+			recorder := serve(handler, method, path)
+			if recorder.Code != http.StatusMethodNotAllowed {
+				t.Fatalf("%s %s: status = %d, want 405", method, path, recorder.Code)
+			}
+			if allow := recorder.Header().Get("Allow"); allow != http.MethodGet {
+				t.Fatalf("%s %s: Allow = %q, want GET", method, path, allow)
+			}
+		}
+	}
+}
+
+func TestRoutes_RejectUnknownPaths(t *testing.T) {
+	recorder := serve(newTestHandler(t, &fakeReader{snapshot: sampleSnapshot()}), http.MethodGet, "/admin/system/performance/unknown")
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", recorder.Code)
+	}
+	if code := decodeBody(t, recorder)["code"]; code != "observability.route" {
+		t.Fatalf("code = %v, want observability.route", code)
+	}
+}
+
+func TestNew_RequiresBothDependencies(t *testing.T) {
+	if _, err := New(Deps{}); err == nil {
+		t.Fatal("New accepted a dependency statement without a reader")
+	}
+	if _, err := New(Deps{Snapshots: &fakeReader{}}); err == nil {
+		t.Fatal("New accepted a dependency statement without an authorizer")
+	}
+}
