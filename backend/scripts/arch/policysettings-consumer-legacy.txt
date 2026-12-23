@@ -20,10 +20,7 @@ type PlatformStorageConfigInput  # owner: assets/infra; batch: B3
 type PlatformStorageRuntime      # owner: assets/infra; batch: B3
 type ProviderCredentials         # owner: assets/infra; batch: B3
 type PublicAppearance            # owner: policysettings (site_appearance projection); review: B3
-type QuotaPlanCapacity           # owner: storagequota; batch: B3
-type QuotaUserOverride           # owner: storagequota; batch: B3
 type RegistrationPolicy          # owner: identity; batch: B3
-type StorageQuotaPolicy          # owner: storagequota; batch: B3
 const KeyAutoRefundEnabled           # owner: billing; batch: B3
 const KeyEmailDomainWhitelist        # owner: mail; batch: B3
 const KeyAllowUserS3                 # owner: assets; batch: B3
@@ -42,7 +39,6 @@ const KeyAgreementContent            # owner: identity; batch: B3
 const KeyLinuxDOEnabled              # owner: identity; batch: B3
 const KeyLinuxDOConfig               # owner: identity; batch: B3
 const KeySiteAppearance              # owner: policysettings (retained)
-const KeyStorageQuotaPolicy          # owner: storagequota; batch: B3
 const LoginModeModal                 # owner: identity; batch: B3
 const LoginModePage                  # owner: identity; batch: B3
 const DriverLocal                    # owner: assets/infra; batch: B3

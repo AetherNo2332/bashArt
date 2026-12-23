@@ -587,7 +587,7 @@ func TestServeHTTP_CatalogListsBuiltinAndInjectedKeysWithoutValues(t *testing.T)
 		api.KeyDrawingEngine, api.KeyResponseInterception,
 		api.KeyRequireEmailOnRegister, api.KeyVerificationCodeEnabled, api.KeyLoginMode,
 		api.KeyAgreementTitle, api.KeyAgreementContent, api.KeyLinuxDOEnabled,
-		api.KeyLinuxDOConfig, api.KeySiteAppearance, api.KeyStorageQuotaPolicy,
+		api.KeyLinuxDOConfig, api.KeySiteAppearance,
 		"storage.system", "storage.setting.",
 	} {
 		descriptor, ok := byKey[key]
@@ -621,7 +621,6 @@ func TestServeHTTP_CatalogListsBuiltinAndInjectedKeysWithoutValues(t *testing.T)
 		api.KeyLinuxDOEnabled:          "identity",
 		api.KeyLinuxDOConfig:           "identity",
 		api.KeySiteAppearance:          "policysettings",
-		api.KeyStorageQuotaPolicy:      "storagequota",
 		"storage.system":               "assets",
 		"storage.setting.":             "assets",
 	} {

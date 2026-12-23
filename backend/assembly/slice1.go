@@ -428,7 +428,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 		Exclusion: quotaExclusion,
 		Now:       now,
 		NewID:     newID,
-		Policy:    &quotaPolicyStore{policy: policyModule},
+		Policy:    &storageQuotaPolicyStore{policy: policyModule},
 	})
 	if err != nil {
 		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.storagequota", "storagequota module wiring failed", err)

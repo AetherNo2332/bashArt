@@ -13,6 +13,8 @@ import (
 	policysettingsapi "bashart/backend/capability/policysettings/api"
 	providerapi "bashart/backend/capability/provider/api"
 	providerpolicy "bashart/backend/capability/provider/policy"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
+	storagequotapolicy "bashart/backend/capability/storagequota/policy"
 	taskapi "bashart/backend/capability/task/api"
 	taskpolicy "bashart/backend/capability/task/policy"
 )
@@ -28,6 +30,7 @@ func capabilityPolicySettingSpecs() []policysettingsapi.KeySpec {
 		{Key: identityapi.KeyIdentityPolicy, Kind: "json", Owner: "identity"},
 		{Key: assetsapi.KeyAssetsPolicy, Kind: "json", Owner: "assets"},
 		{Key: providerapi.KeyProviderPolicy, Kind: "json", Owner: "provider"},
+		{Key: storagequotaapi.KeyStorageQuotaPolicy, Kind: "json", Owner: "storagequota"},
 	}
 }
 
@@ -170,4 +173,30 @@ func (s *providerPolicyStore) Save(ctx context.Context, actorID string, policy p
 // Reset persists the provider capability's built-in default policy under CAS.
 func (s *providerPolicyStore) Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
 	return savePolicyDocument(ctx, s.policy, providerapi.KeyProviderPolicy, actorID, providerpolicy.DefaultPolicy(), expectedRevision)
+}
+
+// storageQuotaPolicyStore adapts the raw storage.quota_policy document in
+// policysettings to the storagequota capability's PolicyStore port. It is a
+// thin JSON mapping plus forwarding: defaults, normalization and validation
+// stay in capability/storagequota/policy, so policysettings carries no
+// same-shaped quota DTO.
+type storageQuotaPolicyStore struct {
+	policy policyDocumentSettings
+}
+
+var _ storagequotaapi.PolicyStore = (*storageQuotaPolicyStore)(nil)
+
+// Load reads the persisted capacity policy document and its revision.
+func (s *storageQuotaPolicyStore) Load(ctx context.Context) (storagequotaapi.StorageQuotaPolicy, int64, error) {
+	return loadPolicyDocument[storagequotaapi.StorageQuotaPolicy](ctx, s.policy, storagequotaapi.KeyStorageQuotaPolicy)
+}
+
+// Save forwards one normalized capacity policy document under CAS.
+func (s *storageQuotaPolicyStore) Save(ctx context.Context, actorID string, policy storagequotaapi.StorageQuotaPolicy, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, storagequotaapi.KeyStorageQuotaPolicy, actorID, policy, expectedRevision)
+}
+
+// Reset persists the storagequota capability's built-in default policy under CAS.
+func (s *storageQuotaPolicyStore) Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, storagequotaapi.KeyStorageQuotaPolicy, actorID, storagequotapolicy.DefaultPolicy(), expectedRevision)
 }

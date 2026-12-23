@@ -139,11 +139,6 @@ const (
 	// axis projects only the safe public fields; no internal-only setting lives
 	// in this key.
 	KeySiteAppearance = "site_appearance"
-	// KeyStorageQuotaPolicy holds the capacity policy document: base capacity,
-	// grace window, daily/upload limits, plan tiers and per-user overrides. The
-	// typed reader serves the built-in default when the row is absent; the
-	// document is range/identifier/uniqueness validated before it is persisted.
-	KeyStorageQuotaPolicy = "storage.quota_policy"
 )
 
 // LoginMode constants accepted by the KeyLoginMode key.
@@ -343,36 +338,3 @@ type PublicAppearance struct {
 	PurchaseLink     string `json:"purchase_link,omitempty"`
 }
 
-// QuotaPlanCapacity is one plan tier in the capacity policy: the plan code
-// maps to a base capacity for accounts whose resolved plan matches.
-type QuotaPlanCapacity struct {
-	PlanCode  string `json:"plan_code"`
-	BaseBytes int64  `json:"base_bytes"`
-}
-
-// QuotaUserOverride is a per-account capacity override. BaseBytes replaces the
-// plan/default base when set; MaxBytes tightens the effective ceiling when set.
-// Both are optional pointers so an unset field can be told apart from a
-// deliberate zero.
-type QuotaUserOverride struct {
-	UserID    string `json:"user_id"`
-	BaseBytes *int64 `json:"base_bytes,omitempty"`
-	MaxBytes  *int64 `json:"max_bytes,omitempty"`
-}
-
-// StorageQuotaPolicy is the administrator-configurable capacity policy document.
-// Resolution order for one account's base capacity is: per-user override →
-// plan tier → DefaultBaseBytes. Effective capacity is min(MaxUserBytes, base +
-// Σ active grants, per-user MaxBytes override). Zero/negative leaves are filled
-// from the built-in defaults on read; the document is validated before it is
-// persisted. This DTO mirrors the storagequota policy contract one field to
-// one; assembly maps between the two (the capability does not import its peer).
-type StorageQuotaPolicy struct {
-	DefaultBaseBytes int64               `json:"default_base_bytes"`
-	GracePeriodDays  int                 `json:"grace_period_days"`
-	DailyUploadBytes int64               `json:"daily_upload_bytes"`
-	MaxUploadBytes   int64               `json:"max_upload_bytes"`
-	MaxUserBytes     int64               `json:"max_user_bytes"`
-	Plans            []QuotaPlanCapacity `json:"plans,omitempty"`
-	Overrides        []QuotaUserOverride `json:"overrides,omitempty"`
-}
