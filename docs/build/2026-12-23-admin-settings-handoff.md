@@ -240,3 +240,22 @@
 - CI 触发点：把 `go run ./scripts/arch --decl`（与可选 `--isolated`）挂进流水线；仓库当前无 `.github/`，集成者需按部署平台补 job。
 - 6 条待裁定项（见 gen2 §7.1），裁定后按包派工。
 - feedback 迁移 00080 与 store 的 PG live 验证（需 `BASHART_TEST_PG_DSN` 环境）。
+
+## 13. 第五轮：provider 策略面 / feedback 处置扩展 / 响应拦截编辑器 / CI（2026-12-23 深夜，已提交）
+
+> 用户裁定：**workbench / drama / ecommerce 三块暂缓**（产品形态待重设计），本轮不派工；CI 采用 **GitHub Actions**。三个子 agent 并行（provider 后端 / feedback 后端 / 前端响应拦截），集成者做挂载、集成测试与流水线。
+
+| 批次 | 内容 | 关键事实 |
+| --- | --- | --- |
+| provider 策略面 | `provider.policy` 管理员读写 | 新建 `capability/provider/surface/http`：`GET/PUT /provider/admin/policy`、`POST .../reset`；响应形状与 task/identity/assets 一致（`{policy, revision}` / `{policy, expected_revision}`）；403 先于方法判定，400 `provider.invalid_policy`、409 `provider.revision_conflict`、503 未注入；assembly 挂载两行、`providerModule` 零适配器直注 |
+| feedback 处置扩展 | 关键字 / 答复 / 删除 | 迁移 `00081_feedback.sql` 加 `reply`（NOT NULL DEFAULT ''）与 `replied_at`（可空，无索引：前导通配 LIKE 用不上 B-tree）；`q` 走 title/content 双 LIKE（`ESCAPE '\'`）；`PATCH` 支持 `reply`（nil 不改 / `""` 清空并清戳）；`DELETE /admin/feedback/{id}` → 204；用户侧新增投影清空 `admin_note`，**不泄露内部备注**（`TestMyFeedbacks_NeverLeaksTheAdminNote`） |
+| 响应拦截编辑器 | JSON 文本框 → 规则表 + 预览 | 纯函数 `previewInterception` 与后端 `ApplyInterception` 同序（开关 → 规则数 → 空样本 → trim + 大小写不敏感首条命中）；保存仍走既有策略端点与 `expected_revision`，冲突提示不假成功；路由/id/键未变 |
+| CI | GitHub Actions 守卫流水线 | `.github/workflows/guards.yml`：checkout → setup-go(backend/go.mod) → setup-bun → `bun install --frozen-lockfile` → `go build ./...` → `arch --quiet` → `arch --decl` → `bun run verify`；`--decl` 含前端两条检查，故先装 web 依赖 |
+
+**验证证据**：`cd backend && go build ./... && go run ./scripts/arch --quiet` → `arch: OK`；`go test ./capability/provider/... ./capability/feedback/... ./migrations/... -count=1` 全绿；新增 `assembly/provider_policy_http_test.go` 走真实组合根覆盖 403/200/409/404 与 reset 后 revision 递增；`cd web && bun run verify` → 退出 0（i18n 3583 keys × 2、`bun test --isolate` 1846 pass、guard 1132 文件、bundle 守卫通过），`bun test scripts/guard.test.ts` → 44 pass。
+
+**仍未接**：
+- feedback 前端尚未消费 `reply` / `q` / `DELETE`（下一前端批次）；`admin_note` 与 `reply` 的展示分层要在 UI 上明确（内部 vs 用户可见）。
+- 待裁定：性能缓存清理写面、`appearance.logoFrameEnabled`、登录日志详情抽屉、服务商目录向导。
+- workbench / drama / ecommerce 随用户裁定挂起，重设计后另立批次。
+- feedback 迁移 00080/00081 的 PG live 仍需 `BASHART_TEST_PG_DSN` 环境补验。

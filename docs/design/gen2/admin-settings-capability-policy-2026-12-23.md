@@ -322,6 +322,8 @@
 | `appearance.logoFrameEnabled` | 老站独立开关；本仓无字段、无 GAP 登记（`brandSlug` 已判零消费删除） | 补字段还是明确不迁 |
 | 细节体验债 | 登录日志详情抽屉、服务商目录向导、响应拦截规则编辑器（老站行内表格+本地预览，本仓 JSON 文本） | 是否进入后续批次（均需新合同或纯前端工作量） |
 
+**2026-12-23 晚更新（用户裁定 + 第五轮落地）**：①**workbench** 与 **drama** / **ecommerce** 一并由用户裁定「暂缓，待产品形态重设计后再开发」，本轮不派工（workbench-tools 写面随该裁定挂起）；②**feedback 处置**按「缩减口径 + 答复 / 关键字 / 删除」落地（提交 `7c2f7592f`：`reply` / `replied_at` 用户可见、`q` 关键字、`DELETE /admin/feedback/{id}` → 204；归档仍由 `closed` 状态承担，不做独立归档）；③**provider 策略管理面**已提供（提交 `c065db27f`：`GET/PUT /provider/admin/policy` + `POST /provider/admin/policy/reset`，挂载于 `backend/assembly/workbench.go`）；④**响应拦截编辑器**已还债（提交 `e20245b40`：规则表 + 本地预览 + CAS 冲突提示）；⑤CI 触发点已接（提交 `255ea65e4`：`.github/workflows/guards.yml` 跑 `arch --quiet` / `arch --decl` / `bun run verify`）。**仍待裁定**：性能缓存清理写面、`appearance.logoFrameEnabled`、登录日志详情抽屉、服务商目录向导；feedback 前端消费 `reply`/`q`/删除的能力留待下一前端批次。
+
 ## 8. 关联文档与提交
 
 - 缺口来源：`docs/build/2026-12-19-admin-settings-gap-landing.md`（十域矩阵 `:20-31`、施工波次 `:79-81`、待裁决 `:84`、开发落地与仍开债务 `:224-239`）。
