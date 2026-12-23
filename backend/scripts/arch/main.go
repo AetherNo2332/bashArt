@@ -68,6 +68,7 @@ func main() {
 		runObjectKeyAdvisory(p, *scope)
 		runPathTraversalAdvisory(p, *scope)
 		runSubpackageObserveAdvisory(p, *scope)
+		runAxisDeclarationAdvisory(p, *scope)
 	}
 
 	if *isolated {

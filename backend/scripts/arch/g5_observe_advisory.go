@@ -57,6 +57,15 @@ const (
 	obsDomainFiles  = "G5-OBS-DOMAIN-FILES"
 	obsSecondFacade = "G5-OBS-SECOND-FACADE"
 	obsDagSource    = "G5-OBS-DAG-SOURCE"
+
+	// Axis declaration channel (2026-12-23): the axis ownership of a
+	// carrying unit is registered by the file head of the unit itself, and
+	// the notes report the migration surface of that registration.
+	obsAxisUndeclared  = "G5-OBS-AXIS-UNDECLARED"
+	obsAxisSpread      = "G5-OBS-AXIS-SPREAD"
+	obsAxisRootMissing = "G5-OBS-AXIS-ROOT-MISSING"
+	obsAxisRootDup     = "G5-OBS-AXIS-ROOT-DUP"
+	obsAxisMultiDecl   = "G5-OBS-AXIS-MULTI-DECL"
 )
 
 // observeNote is one migration signal: the rule id, the file it was found in
