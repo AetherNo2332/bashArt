@@ -86,6 +86,8 @@ export type {
   AdminPaymentOrderQuery,
   AdminPaymentOrderResult,
   AdminPaymentOrderView,
+  AdminPaymentProduct,
+  AdminPaymentProductQuery,
   AdminPaymentReconcileReport,
   AdminPaymentReconcileResult,
   AdminPaymentReconciliationItemQuery,

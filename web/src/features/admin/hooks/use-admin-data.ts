@@ -78,6 +78,9 @@ async function invokePort(
     case 'getAssetsPolicy':
       // 资产运行策略由专用面板（AssetsPolicyPane）经自身 hook 加载；这里不重复取数。
       return { kind: 'list', page: null }
+    case 'listPaymentProducts':
+      // 商品目录由专用面板（PaymentProductsPane）经自身分页加载；这里不重复取数。
+      return { kind: 'list', page: null }
     case 'listLoginLogs':
       // 登录日志只用分页 / 结果 / 时间等 audit 支持的筛选；默认 action 限定在适配器层。
       return {

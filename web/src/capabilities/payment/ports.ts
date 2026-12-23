@@ -22,6 +22,8 @@ import type {
   PaymentSettings,
   PaymentSettingsWrite,
   Product,
+  ProductPage,
+  ProductQuery,
   ReconcileReport,
   ReconciliationItemPage,
   ReconciliationItemQuery,
@@ -126,8 +128,16 @@ export interface PaymentSettingsPort {
 }
 
 /**
- * 管理面商品写轴。后端无商品列表 GET 路由，故不声明读端口；
- * 写回执即后端真实 `Product`，不伪造商品目录。
+ * 管理面商品读轴：分页浏览已存充值商品目录（`GET /payment/admin/products`）。
+ * 后端按 `page` / `page_size` 分页，`active` 为精确开关过滤，`keyword` 按 id / 名称子串匹配。
+ */
+export interface PaymentProductAdminPort {
+  listProducts(query?: ProductQuery, signal?: AbortSignal): Promise<ProductPage>
+}
+
+/**
+ * 管理面商品写轴。读写共用同一 `Product` wire 形状；写回执即后端真实 `Product`，
+ * 失败抛分类化 `PaymentError`，不伪造商品或成功回执。
  */
 export interface PaymentProductWritePort {
   createProduct(product: Product, signal?: AbortSignal): Promise<Product>

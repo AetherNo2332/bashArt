@@ -1112,7 +1112,15 @@ export interface AdminPaymentSettingsWrite {
   usdCnyRateMicros: number
 }
 
-/** 充值商品（后端无商品读接口，只有写回执投影）。 */
+/** 充值商品目录筛选（映射为 payment 能力包 ProductQuery；`active` 缺省不过滤上下架）。 */
+export interface AdminPaymentProductQuery {
+  keyword?: string
+  active?: boolean
+  page?: number
+  pageSize?: number
+}
+
+/** 充值商品（后端读写共用同一 DTO；域投影由装配层字段改名）。 */
 export interface AdminPaymentProduct {
   id: string
   name: string

@@ -298,7 +298,7 @@ describe('admin 页面外壳（未接入回退）', () => {
 
     const cases: Array<[string, string, string | null]> = [
       ['/admin/payment-channels', zh['admin.config.payment-channels.title'], null],
-      ['/admin/payment-products', zh['admin.config.payment-products.title'], zh['admin.gap.paymentProductsRead']],
+      ['/admin/payment-products', zh['admin.config.payment-products.title'], null],
       ['/admin/payment-settings', zh['admin.config.payment-settings.title'], null],
     ]
     const ports = createUnavailableAdminPorts()
@@ -322,6 +322,8 @@ describe('admin 页面外壳（未接入回退）', () => {
       const text = win.document.body.textContent ?? ''
       expect(text).toContain(title)
       if (gapText !== null) expect(text).toContain(gapText)
+      // 商品目录读面已接通：B-06 缺口提示不再出现（端口不可用由面板自身提示）。
+      if (path === '/admin/payment-products') expect(text).not.toContain(zh['admin.gap.B-06'])
       root.unmount()
       host.remove()
     }

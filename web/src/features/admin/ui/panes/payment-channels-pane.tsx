@@ -19,6 +19,7 @@ import type {
   AdminPaymentProduct,
   AdminPaymentSettings,
   AdminRow,
+  AdminRowValue,
 } from '../../model/types'
 import { StatusBadge } from '../controls/status-badge'
 import { PaymentChannelDialog } from '../dialogs/payment-channel-dialog'
@@ -310,7 +311,7 @@ export function PaymentChannelsPane(props: { ports: AdminPorts }) {
   )
 }
 
-// ── 商品写面（后端无商品列表 GET）───────────────────────────────────────────
+// ── 商品目录（读面 + 写面）──────────────────────────────────────────────────
 
 const EMPTY_PRODUCT: AdminPaymentProduct = {
   id: '',
@@ -326,15 +327,93 @@ const EMPTY_PRODUCT: AdminPaymentProduct = {
   perUserLimit: 0,
 }
 
+/** 商品分页大小：后端默认 30 / 上限 100，管理员页取 20。 */
+const PRODUCT_PAGE_SIZE = 20
+
+/** 列表行 → 编辑草稿；行由 payment 端口按 wire 字段投影，这里只做形状搬运。 */
+function draftFromRow(row: AdminRow): AdminPaymentProduct {
+  const text = (value: AdminRowValue | undefined): string =>
+    value === null || value === undefined ? '' : String(value)
+  const num = (value: AdminRowValue | undefined): number => {
+    const parsed = Number(value ?? 0)
+    return Number.isFinite(parsed) ? parsed : 0
+  }
+  const microcredits = row.microcredits
+  return {
+    id: text(row.id),
+    name: text(row.name),
+    kind: text(row.kind),
+    microcredits:
+      typeof microcredits === 'number' || typeof microcredits === 'string' ? microcredits : 0,
+    priceCents: num(row.priceCents),
+    currency: text(row.currency),
+    stock: num(row.stock),
+    active: row.active === true,
+    storageBytes: num(row.storageBytes),
+    storageDays: num(row.storageDays),
+    perUserLimit: num(row.perUserLimit),
+  }
+}
+
 export function PaymentProductsPane(props: { ports: AdminPorts }) {
   const t = useT()
+  const config = configById('payment-products')
+  const [rows, setRows] = useState<AdminRow[]>([])
+  const [total, setTotal] = useState(0)
+  const [page, setPage] = useState(1)
+  const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading')
+  const [reloadKey, setReloadKey] = useState(0)
   const [draft, setDraft] = useState<AdminPaymentProduct>(EMPTY_PRODUCT)
   const [active, setActive] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [toast, setToast] = useState<Toast>(null)
 
+  useEffect(() => {
+    let alive = true
+    setStatus('loading')
+    void (async () => {
+      try {
+        const result = await props.ports.listPaymentProducts({
+          page,
+          pageSize: PRODUCT_PAGE_SIZE,
+        })
+        if (!alive) return
+        if (result === null) {
+          setRows([])
+          setTotal(0)
+          setStatus('unavailable')
+          return
+        }
+        setRows(result.rows)
+        setTotal(result.total)
+        setStatus('ready')
+      } catch {
+        if (!alive) return
+        setRows([])
+        setTotal(0)
+        setStatus('unavailable')
+      }
+    })()
+    return () => {
+      alive = false
+    }
+  }, [props.ports, page, reloadKey])
+
+  const columns = config?.columns ?? []
+  const toolbarActions = config?.actions ?? []
+  const rowActions = config?.rowActions ?? []
+  const totalPages = Math.max(1, Math.ceil(total / PRODUCT_PAGE_SIZE))
+
+  const reload = () => setReloadKey((key) => key + 1)
+
   const patch = <K extends keyof AdminPaymentProduct>(key: K, value: AdminPaymentProduct[K]) =>
     setDraft((current) => ({ ...current, [key]: value }))
+
+  const resetDraft = () => {
+    setDraft(EMPTY_PRODUCT)
+    setActive(true)
+    setToast(null)
+  }
 
   const submit = async () => {
     setSubmitting(true)
@@ -361,6 +440,7 @@ export function PaymentProductsPane(props: { ports: AdminPorts }) {
               }),
             },
       )
+      if (result.ok) reload()
     } catch (err) {
       setToast({
         tone: 'danger',
@@ -390,6 +470,7 @@ export function PaymentProductsPane(props: { ports: AdminPorts }) {
               }),
             },
       )
+      if (result.ok) reload()
     } catch (err) {
       setToast({
         tone: 'danger',
@@ -402,10 +483,165 @@ export function PaymentProductsPane(props: { ports: AdminPorts }) {
     }
   }
 
+  const handleRowAction = async (intent: string | undefined, row: AdminRow) => {
+    if (intent === 'updatePaymentProduct') {
+      setDraft(draftFromRow(row))
+      setToast(null)
+      return
+    }
+    if (intent === 'activatePaymentProduct') {
+      const id = String(row.id ?? '').trim()
+      if (id === '') return
+      setSubmitting(true)
+      setToast(null)
+      try {
+        const result = await props.ports.activatePaymentProduct(id, row.active !== true)
+        setToast(
+          result.ok
+            ? { tone: 'info', text: t('admin.dialog.paymentProduct.activated') }
+            : {
+                tone: 'danger',
+                text: t('admin.dialog.paymentProduct.failed', {
+                  detail: failureText(result, 'admin.dialog.paymentProduct.failed'),
+                }),
+              },
+        )
+        if (result.ok) reload()
+      } catch (err) {
+        setToast({
+          tone: 'danger',
+          text: t('admin.dialog.paymentProduct.failed', {
+            detail: err instanceof Error ? err.message : String(err),
+          }),
+        })
+      } finally {
+        setSubmitting(false)
+      }
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      <Notice tone="warning">{t('admin.gap.paymentProductsRead')}</Notice>
+      {toolbarActions.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {toolbarActions.map((action) => (
+            <Button
+              key={action.key}
+              variant={action.variant ?? 'outline'}
+              size="sm"
+              disabled={status !== 'ready' || action.disabled === true}
+              onClick={
+                action.intent === 'createPaymentProduct' ? resetDraft : undefined
+              }
+            >
+              {t(action.labelKey as MessageKey)}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+
       {toast ? <Notice tone={toast.tone}>{toast.text}</Notice> : null}
+      {status === 'unavailable' ? (
+        <Notice tone="warning">{t('admin.dialog.paymentChannel.unavailable')}</Notice>
+      ) : null}
+
+      {rows.length === 0 ? (
+        <EmptyState
+          variant="prominent"
+          title={t('admin.common.emptyTitle')}
+          description={t('admin.common.emptyHint')}
+        />
+      ) : (
+        <div className="overflow-x-auto rounded-md border border-line bg-surface">
+          <table className="w-full border-collapse text-ui">
+            <thead>
+              <tr className="border-b border-line bg-raised">
+                {columns.map((column) => (
+                  <th
+                    key={column.key}
+                    className="px-3 py-2 text-left text-caption font-semibold text-muted"
+                  >
+                    {t(column.labelKey as MessageKey)}
+                  </th>
+                ))}
+                {rowActions.length > 0 ? (
+                  <th className="px-3 py-2 text-right text-caption font-semibold text-muted">
+                    {t('admin.column.actions')}
+                  </th>
+                ) : null}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, rowIndex) => (
+                <tr
+                  key={String(row.id ?? rowIndex)}
+                  className="h-11 border-b border-line last:border-b-0 hover:bg-raised"
+                >
+                  {columns.map((column) => {
+                    const value = row[column.key] ?? null
+                    const text = value === null ? '' : String(value)
+                    return (
+                      <td key={column.key} className="max-w-64 truncate px-3 py-2 text-fg">
+                        {column.toneKey === 'badge' ? <StatusBadge status={text} /> : text}
+                      </td>
+                    )
+                  })}
+                  {rowActions.length > 0 ? (
+                    <td className="px-3 py-2">
+                      <div className="flex justify-end gap-1.5">
+                        {rowActions.map((action) => (
+                          <Button
+                            key={action.key}
+                            variant={action.variant ?? 'outline'}
+                            size="sm"
+                            disabled={status !== 'ready' || submitting}
+                            onClick={() => void handleRowAction(action.intent, row)}
+                          >
+                            {t(action.labelKey as MessageKey)}
+                          </Button>
+                        ))}
+                      </div>
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {status === 'ready' ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-caption text-muted">
+            {t('admin.pagination.summary', {
+              page: String(page),
+              pages: String(totalPages),
+              total: String(total),
+            })}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting || page <= 1}
+              onClick={() => setPage((current) => Math.max(1, current - 1))}
+            >
+              {t('admin.pagination.prev')}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={submitting || page >= totalPages}
+              onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
+            >
+              {t('admin.pagination.next')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <hr className="border-line" />
+
       <div className="grid gap-4 sm:grid-cols-2">
         <FieldRow label={t('admin.column.id')} htmlFor="payment-product-id">
           <Input

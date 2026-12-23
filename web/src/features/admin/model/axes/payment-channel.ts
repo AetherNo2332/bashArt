@@ -15,6 +15,7 @@ import type {
   AdminPaymentChannelCatalog,
   AdminPaymentChannelConfig,
   AdminPaymentChannelWrite,
+  AdminPaymentProductQuery,
   AdminPaymentProbeResult,
   AdminPaymentProduct,
   AdminPaymentSettings,
@@ -38,7 +39,9 @@ export interface PaymentChannelPorts {
   probePaymentChannel(channelId: string): Promise<AdminPaymentProbeResult | PaymentChannelUnavailable>
   getPaymentSettings(): Promise<AdminPaymentSettings | PaymentChannelUnavailable>
   updatePaymentSettings(write: AdminPaymentSettingsWrite): Promise<AdminWriteResult>
-  listPaymentProducts(): Promise<AdminListPage<AdminRow> | PaymentChannelUnavailable>
+  listPaymentProducts(
+    query?: AdminPaymentProductQuery,
+  ): Promise<AdminListPage<AdminRow> | PaymentChannelUnavailable>
   createPaymentProduct(product: AdminPaymentProduct): Promise<AdminWriteResult>
   updatePaymentProduct(id: string, product: AdminPaymentProduct): Promise<AdminWriteResult>
   activatePaymentProduct(id: string, active: boolean): Promise<AdminWriteResult>

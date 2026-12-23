@@ -1318,11 +1318,10 @@ const messages = {
   'admin.users.detail.adminActions.actionFailed': '操作失败，请稍后重试',
 
   // ── 支付渠道配置管理面（P1a）───────────────────────────────────────────────
-  'admin.gap.paymentProductsRead': '后端暂无商品列表读接口；此处仅提供商品新建 / 更新 / 启停写入口，不展示伪造商品目录。',
   'admin.config.payment-channels.title': '支付渠道配置',
   'admin.config.payment-channels.description': '按 manifest 声明动态配置支付渠道、启停与连通性探测',
   'admin.config.payment-products.title': '支付商品配置',
-  'admin.config.payment-products.description': '新建 / 更新充值商品与上下架（后端暂无商品列表读接口）',
+  'admin.config.payment-products.description': '浏览充值商品目录，新建 / 更新商品与上下架',
   'admin.config.payment-settings.title': '支付货币与汇率',
   'admin.config.payment-settings.description': '设置默认结算币种与 USD/CNY 定点汇率',
 
@@ -1335,6 +1334,7 @@ const messages = {
   'admin.column.paymentMethods': '支付方式',
   'admin.column.version': '版本',
   'admin.column.stock': '库存',
+  'admin.column.price': '价格',
 
   'admin.field.defaultCurrency': '默认币种',
   'admin.field.usdCnyRateMicros': 'USD/CNY 汇率（微比率）',

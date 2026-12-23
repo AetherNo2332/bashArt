@@ -51,6 +51,7 @@ const COL_MISMATCHED: ConfigColumn = { key: 'mismatched', labelKey: 'admin.colum
 const COL_PAYMENT_METHODS: ConfigColumn = { key: 'paymentMethods', labelKey: 'admin.column.paymentMethods' }
 const COL_VERSION: ConfigColumn = { key: 'version', labelKey: 'admin.column.version' }
 const COL_STOCK: ConfigColumn = { key: 'stock', labelKey: 'admin.column.stock' }
+const COL_PRICE: ConfigColumn = { key: 'price', labelKey: 'admin.column.price' }
 
 const PAYMENT_SETTINGS_FIELDS: readonly ConfigField[] = [
   { key: 'defaultCurrency', labelKey: 'admin.field.defaultCurrency', kind: 'text', required: true },
@@ -573,12 +574,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.payment-products.title',
     descriptionKey: 'admin.config.payment-products.description',
     kind: 'list',
-    // 后端仅提供商品写路由（POST /products、PUT /products/{id}、POST /products/{id}/active），
-    // 无商品列表 GET；读轴诚实标记为缺口，不伪造商品目录。
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.paymentProductsRead',
+    // 商品目录读面已接通（GET /payment/admin/products，分页 + active / keyword 筛选）；
+    // 后端 Product 无 CreatedAt / UpdatedAt，故不声明时间列，改列价格 / 库存 / 上下架状态。
+    // 写面（新建 / 更新 / 启停）按后端既有路由保持可用。
     port: 'listPaymentProducts',
-    columns: [COL_NAME, COL_KIND, COL_AMOUNT, COL_CURRENCY, COL_STOCK, COL_STATUS, COL_TIME],
+    columns: [COL_NAME, COL_KIND, COL_PRICE, COL_STOCK, COL_STATUS],
     actions: [
       {
         key: 'new',

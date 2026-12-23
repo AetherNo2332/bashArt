@@ -107,6 +107,7 @@ describe('admin 配置对象注册表', () => {
       'logical-models',
       'payments',
       'payment-reconciliations',
+      'payment-products',
       'credit-operations',
       'redemption-codes',
       'referral',
@@ -362,7 +363,7 @@ describe('admin 配置对象注册表', () => {
         route: '/admin/payment-products',
         kind: 'list',
         port: 'listPaymentProducts',
-        gap: 'B-06',
+        gap: undefined,
       },
       {
         id: 'payment-settings',
@@ -400,7 +401,14 @@ describe('admin 配置对象注册表', () => {
     expect(configById('payment-channels')?.actions?.map((action) => action.intent)).toEqual([
       'refreshPaymentChannelCatalog',
     ])
-    expect(configById('payment-products')?.gapLabelKey).toBe('admin.gap.paymentProductsRead')
+    expect(configById('payment-products')?.gapLabelKey).toBeUndefined()
+    expect(configById('payment-products')?.columns?.map((column) => column.key)).toEqual([
+      'name',
+      'kind',
+      'price',
+      'stock',
+      'status',
+    ])
     expect(configById('payment-settings')?.fields?.map((field) => field.key)).toEqual([
       'defaultCurrency',
       'usdCnyRateMicros',
@@ -408,6 +416,27 @@ describe('admin 配置对象注册表', () => {
     expect(configById('payment-settings')?.actions).toEqual([
       { key: 'save', labelKey: 'admin.action.updatePaymentSettings', variant: 'default', intent: 'updatePaymentSettings' },
     ])
+  })
+
+  test('payment-products 已接通商品目录读面：无时间列，写面动作保留', () => {
+    const config = configById('payment-products')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(config?.port).toBe('listPaymentProducts')
+    // 后端 Product 没有时间字段，列必须是 price / stock / status 等有数据来源的字段。
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'name',
+      'kind',
+      'price',
+      'stock',
+      'status',
+    ])
+    expect(config?.actions?.map((action) => action.intent)).toEqual(['createPaymentProduct'])
+    expect(config?.rowActions?.map((action) => action.intent)).toEqual([
+      'updatePaymentProduct',
+      'activatePaymentProduct',
+    ])
+    expect(config?.actions?.some((action) => action.disabled === true)).toBe(false)
   })
 
   test('storage-quota 配置对象：F 组 / 专用策略面板 / 策略端口 / 无过时缺口', () => {

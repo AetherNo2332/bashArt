@@ -20,8 +20,9 @@
  *   - 管理面：`GET /payment/admin/channels/catalog`、`GET /payment/admin/channels`、
  *     `GET /payment/admin/channels/{id}`、`PUT /payment/admin/channels/{id}/config`、
  *     `POST /payment/admin/channels/{id}/enable`、`POST /payment/admin/channels/{id}/probe`、
- *     `GET|PUT /payment/admin/settings`、`POST /payment/admin/products`、
- *     `PUT /payment/admin/products/{id}`、`POST /payment/admin/products/{id}/active`。
+ *     `GET|PUT /payment/admin/settings`、`GET /payment/admin/products`（分页 + `active` / `keyword`
+ *     筛选）、`POST /payment/admin/products`、`PUT /payment/admin/products/{id}`、
+ *     `POST /payment/admin/products/{id}/active`。
  * - 订单 / 对账 / 错误体为后端 `writeJSON` 直接编码 Go api struct（无 json tag），JSON key 是
  *   Go 导出字段名 PascalCase（如 `Orders` / `Total` / `Page` / `PageSize` / `ID` / `UserID`）；
  *   管理面 DTO 则带 snake_case json tag（`api/channel.go`），`Product` 沿用 PascalCase
@@ -301,8 +302,7 @@ export interface PaymentSettingsWrite {
 /**
  * 充值商品（后端 `api.Product`，无 json tag，wire 为 PascalCase）。
  * `Microcredits` 为后端 big.Int，保留 `number | string` 兼容形状，前端不换算。
- * 后端仅提供商品写路由（POST /products、PUT /products/{id}、POST /products/{id}/active），
- * 没有商品列表读接口；前端不得凭空造商品列表。
+ * 后端没有商品时间字段（无 CreatedAt / UpdatedAt），列表列不得凭空造时间列。
  */
 export interface Product {
   ID: string
@@ -316,4 +316,23 @@ export interface Product {
   StorageBytes: number
   StorageDays: number
   PerUserLimit: number
+}
+
+/**
+ * 商品列表查询参数（后端 `api.ProductQuery`；wire query key 为 snake_case，空值由适配器省略）。
+ * `active` 为精确开关过滤，缺省表示上架与下架商品都返回。
+ */
+export interface ProductQuery {
+  keyword?: string
+  active?: boolean
+  page?: number
+  page_size?: number
+}
+
+/** 一页充值商品（后端 `api.ProductPage`）。 */
+export interface ProductPage {
+  Products: Product[] | null
+  Total: number
+  Page: number
+  PageSize: number
 }

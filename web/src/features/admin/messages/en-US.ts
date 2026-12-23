@@ -1318,11 +1318,10 @@ const messages = {
   'admin.users.detail.adminActions.actionFailed': 'Action failed, please try again later',
 
   // ── Payment channel management plane (P1a) ────────────────────────────────
-  'admin.gap.paymentProductsRead': 'The backend has no product list GET endpoint. Only create / update / activate writes are available here; no fabricated catalog is shown.',
   'admin.config.payment-channels.title': 'Payment channel configuration',
   'admin.config.payment-channels.description': 'Configure payment channels dynamically from manifest declarations, toggle them and probe connectivity',
   'admin.config.payment-products.title': 'Payment product configuration',
-  'admin.config.payment-products.description': 'Create / update top-up products and toggle availability (no product list read endpoint)',
+  'admin.config.payment-products.description': 'Browse the top-up product catalogue, create / update products and toggle availability',
   'admin.config.payment-settings.title': 'Payment currency & rate',
   'admin.config.payment-settings.description': 'Set the default settlement currency and fixed-point USD/CNY rate',
 
@@ -1335,6 +1334,7 @@ const messages = {
   'admin.column.paymentMethods': 'Payment methods',
   'admin.column.version': 'Version',
   'admin.column.stock': 'Stock',
+  'admin.column.price': 'Price',
 
   'admin.field.defaultCurrency': 'Default currency',
   'admin.field.usdCnyRateMicros': 'USD/CNY rate (micros)',
