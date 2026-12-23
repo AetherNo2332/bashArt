@@ -1,16 +1,15 @@
 // axis: policysettings.policy | root: Policy
 
-// Package policy holds the composite runtime-policy value shapes: the feature
-// availability switches, the drawing engine, the response-interception rules
-// and the runtime budget policy. It is a pure value package — no IO, no port,
-// no cache — so the caller decides when a fresh read happens.
+// Package policy holds the composite policy value shapes: the feature
+// availability switches, the drawing engine and the response-interception
+// rules. It is a pure value package — no IO, no port, no cache — so the caller
+// decides when a fresh read happens.
 package policy
 
 import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/policy/internal"
@@ -100,39 +99,6 @@ type InterceptionSetting struct {
 	Rules   []InterceptionRule `json:"rules"`
 }
 
-// RuntimePolicy is the composite runtime budget. The four groups are loose
-// maps: no typed consumer exists yet, so the validator checks the structural
-// shape and rejects negative numeric leaves rather than mirroring every
-// historical limit field.
-type RuntimePolicy struct {
-	Resource map[string]any `json:"resource"`
-	Storage  map[string]any `json:"storage"`
-	Task     map[string]any `json:"task"`
-	Request  map[string]any `json:"request"`
-}
-
-// Runtime policy bounds and defaults (fail-closed). Only the fields this lane
-// consumes are typed; unknown leaves stay in the loose maps and remain future
-// migration debt.
-const (
-	// DefaultUpstreamRequestTimeoutSeconds bounds one outbound provider/upstream
-	// request when the row is absent or corrupt.
-	DefaultUpstreamRequestTimeoutSeconds = 300
-	// MinUpstreamRequestTimeoutSeconds floors the configured timeout so a bad
-	// value cannot turn the bound into an immediate failure.
-	MinUpstreamRequestTimeoutSeconds = 10
-	// MaxUpstreamRequestTimeoutSeconds caps the configured timeout so a bad value
-	// cannot hang an upstream call for the whole process lifetime.
-	MaxUpstreamRequestTimeoutSeconds = 600
-)
-
-// RuntimePolicyView is the typed projection of the runtime_policy composite.
-// It carries only the limits this lane actually consumes; a missing or corrupt
-// row resolves to DefaultRuntimePolicyView rather than a zero value.
-type RuntimePolicyView struct {
-	UpstreamRequestTimeoutSeconds int64
-}
-
 // Capacity policy defaults and bounds (fail-closed). They mirror the legacy
 // hard-coded caliber so an unpinned deployment behaves as before.
 const (
@@ -149,36 +115,6 @@ const (
 	// MaxQuotaGracePeriodDays bounds a configured grace window.
 	MaxQuotaGracePeriodDays = 365
 )
-
-// DefaultRuntimePolicyView returns the fail-closed runtime budget used when the
-// row is absent or malformed.
-func DefaultRuntimePolicyView() RuntimePolicyView {
-	return RuntimePolicyView{UpstreamRequestTimeoutSeconds: DefaultUpstreamRequestTimeoutSeconds}
-}
-
-// UpstreamRequestTimeout translates the configured request bound to a duration.
-func (v RuntimePolicyView) UpstreamRequestTimeout() time.Duration {
-	seconds := v.UpstreamRequestTimeoutSeconds
-	if seconds < MinUpstreamRequestTimeoutSeconds {
-		seconds = MinUpstreamRequestTimeoutSeconds
-	}
-	if seconds > MaxUpstreamRequestTimeoutSeconds {
-		seconds = MaxUpstreamRequestTimeoutSeconds
-	}
-	return time.Duration(seconds) * time.Second
-}
-
-// clampTimeoutSeconds floors and caps a configured timeout within the safe
-// bounds; a non-positive value falls back to the minimum.
-func clampTimeoutSeconds(seconds int64) int64 {
-	if seconds < MinUpstreamRequestTimeoutSeconds {
-		return MinUpstreamRequestTimeoutSeconds
-	}
-	if seconds > MaxUpstreamRequestTimeoutSeconds {
-		return MaxUpstreamRequestTimeoutSeconds
-	}
-	return seconds
-}
 
 // DefaultFeatureAvailability seeds the surface switches. Frontend models and
 // the two workbenches stay closed until an operator opens them; the rest keep
@@ -212,20 +148,6 @@ func (p *Policy) DefaultDrawingEngine() json.RawMessage {
 // list.
 func (p *Policy) DefaultInterception() json.RawMessage {
 	return mustMarshal(InterceptionSetting{Enabled: false, Rules: []InterceptionRule{}})
-}
-
-// DefaultRuntimePolicy seeds the four runtime budget groups as empty objects.
-// The validator requires every group to be present, so an unseeded row would
-// leave the administrator form with nothing it could save; the empty groups are
-// a valid starting point that every typed consumer reads through its own
-// fail-closed default until an operator fills a limit in.
-func (p *Policy) DefaultRuntimePolicy() json.RawMessage {
-	return mustMarshal(RuntimePolicy{
-		Resource: map[string]any{},
-		Storage:  map[string]any{},
-		Task:     map[string]any{},
-		Request:  map[string]any{},
-	})
 }
 
 // ValidateFeatureAvailability decodes and checks the switches: every field a
@@ -278,32 +200,6 @@ func (p *Policy) ValidateInterception(raw json.RawMessage) error {
 	return nil
 }
 
-// ValidateRuntimePolicy checks the four budget groups are present objects and
-// that no numeric leaf is negative.
-func (p *Policy) ValidateRuntimePolicy(raw json.RawMessage) error {
-	value, err := internal.DecodeStrict[RuntimePolicy](raw)
-	if err != nil {
-		return err
-	}
-	groups := map[string]map[string]any{
-		"resource": value.Resource,
-		"storage":  value.Storage,
-		"task":     value.Task,
-		"request":  value.Request,
-	}
-	for name, group := range groups {
-		if group == nil {
-			return fmt.Errorf("%w: runtime_policy.%s group is required", api.ErrInvalidValue, name)
-		}
-		for key, leaf := range group {
-			if number, ok := leaf.(float64); ok && number < 0 {
-				return fmt.Errorf("%w: runtime_policy.%s.%s must be non-negative", api.ErrInvalidValue, name, key)
-			}
-		}
-	}
-	return nil
-}
-
 // DecodeFeatureAvailability parses one row into the typed switches. A missing
 // row is reported by the caller; a corrupt row fails closed here.
 func (p *Policy) DecodeFeatureAvailability(raw json.RawMessage) (FeatureAvailability, error) {
@@ -318,22 +214,6 @@ func (p *Policy) DecodeDrawingEngine(raw json.RawMessage) (DrawingEngine, error)
 // DecodeInterception parses one row into the interception setting.
 func (p *Policy) DecodeInterception(raw json.RawMessage) (InterceptionSetting, error) {
 	return internal.DecodeStrict[InterceptionSetting](raw)
-}
-
-// DecodeRuntimePolicy parses one row into the typed runtime view. Unknown leaves
-// stay in the loose RuntimePolicy maps and are not mirrored onto the typed
-// surface; a non-positive or out-of-bound numeric leaf is clamped to the safe
-// bounds rather than failing the whole read.
-func (p *Policy) DecodeRuntimePolicy(raw json.RawMessage) (RuntimePolicyView, error) {
-	loose, err := internal.DecodeStrict[RuntimePolicy](raw)
-	if err != nil {
-		return RuntimePolicyView{}, err
-	}
-	view := DefaultRuntimePolicyView()
-	if seconds, ok := loose.Request["upstream_request_timeout_seconds"].(float64); ok {
-		view.UpstreamRequestTimeoutSeconds = clampTimeoutSeconds(int64(seconds))
-	}
-	return view, nil
 }
 
 // DefaultStorageQuotaPolicy returns the built-in fail-safe capacity policy used

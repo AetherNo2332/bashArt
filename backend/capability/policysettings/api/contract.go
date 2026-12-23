@@ -105,20 +105,6 @@ const (
 	// supplied through Deps.Keys by the composition root, not built into the
 	// capability; a missing or malformed row fails closed in the consumer.
 	KeyWorkbenchVideoEnabled = "workbench.video.enabled"
-	// KeyTaskExecutionTimeoutSeconds bounds one task execution. It is supplied
-	// through Deps.Keys by the composition root, not built into the capability;
-	// the consumer owns its value and fails closed when the row is absent.
-	KeyTaskExecutionTimeoutSeconds = "task.execution_timeout_seconds"
-	// KeyTaskMaxConcurrency caps concurrent task execution. It is supplied
-	// through Deps.Keys by the composition root, not built into the capability;
-	// the consumer fails closed when the row is absent or malformed.
-	KeyTaskMaxConcurrency = "task.max_concurrency"
-	// KeyRuntimePolicy is the composite runtime budget policy (resource /
-	// storage / task / request groups). It is a built-in catalogue key: the
-	// row is seeded with the four empty groups so the admin form always reads
-	// and saves a structurally valid value; consumers still fall back to their
-	// own defaults for absent or corrupt rows.
-	KeyRuntimePolicy = "runtime_policy"
 	// KeyFeatureAvailability is the composite set of user-facing surface
 	// switches. The public read axis projects only its availability booleans.
 	KeyFeatureAvailability = "feature_availability"

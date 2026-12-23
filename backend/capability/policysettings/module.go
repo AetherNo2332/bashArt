@@ -101,12 +101,11 @@ func (c keyCatalog) seedable() []api.KeySpec {
 }
 
 // builtinKeySpecs is the immutable built-in catalogue: the five product
-// switches, the runtime-policy composites (feature availability, drawing
-// engine, response interception, runtime policy), the system storage
-// bucket and the storage profile prefix family. Keys the composition root
-// supplies through Deps.Keys — including the S2 workbench image/video switches
-// and the task limits — are not built in and become usable only when a Module
-// is constructed with those specs.
+// switches, the policy composites (feature availability, drawing engine,
+// response interception), the system storage bucket and the storage profile
+// prefix family. Keys the composition root supplies through Deps.Keys
+// (including the S2 workbench image/video switches) are not built in and become
+// usable only when a Module is constructed with those specs.
 func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 	return []api.KeySpec{
 		{Key: api.KeyAutoRefundEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "billing"},
@@ -117,7 +116,6 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyFeatureAvailability, Kind: kindJSON, Default: p.DefaultFeatureAvailability(), Validate: p.ValidateFeatureAvailability, Owner: "policysettings"},
 		{Key: api.KeyDrawingEngine, Kind: kindJSON, Default: p.DefaultDrawingEngine(), Validate: p.ValidateDrawingEngine, Owner: "policysettings"},
 		{Key: api.KeyResponseInterception, Kind: kindJSON, Default: p.DefaultInterception(), Validate: p.ValidateInterception, Owner: "policysettings"},
-		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Default: p.DefaultRuntimePolicy(), Validate: p.ValidateRuntimePolicy, Owner: "policysettings"},
 		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
 		{Key: api.KeyVerificationCodeEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
 		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode, Owner: "identity"},
@@ -514,24 +512,6 @@ func (m *Module) Interception(ctx context.Context) (policy.InterceptionSetting, 
 		return disabled, nil
 	}
 	return value, nil
-}
-
-// RuntimePolicy reads the typed runtime budget. A missing or malformed row
-// resolves to the fail-closed default view; a store failure still surfaces so
-// a consumer cannot silently run on guessed limits.
-func (m *Module) RuntimePolicy(ctx context.Context) (policy.RuntimePolicyView, error) {
-	setting, ok, err := m.deps.Values.Get(ctx, api.KeyRuntimePolicy)
-	if err != nil {
-		return policy.RuntimePolicyView{}, storeError(err)
-	}
-	if !ok {
-		return policy.DefaultRuntimePolicyView(), nil
-	}
-	view, err := m.policy.DecodeRuntimePolicy(setting.Value)
-	if err != nil {
-		return policy.DefaultRuntimePolicyView(), nil
-	}
-	return view, nil
 }
 
 // GetStorageQuotaPolicy reads the capacity policy document and its revision. An

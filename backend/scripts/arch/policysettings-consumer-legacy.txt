@@ -31,9 +31,6 @@ const KeySMSEmailRegistration        # owner: identity; batch: B3
 const KeyWorkbenchEnabled            # owner: workbench; batch: B3
 const KeyWorkbenchImageEnabled       # owner: workbench; batch: B3
 const KeyWorkbenchVideoEnabled       # owner: workbench; batch: B3
-const KeyTaskExecutionTimeoutSeconds # owner: task; batch: B3
-const KeyTaskMaxConcurrency          # owner: task; batch: B3
-const KeyRuntimePolicy               # owner: policysettings (retiring per OD-2026-12-23-13); batch: B3
 const KeyFeatureAvailability         # owner: policysettings (retained)
 const KeyDrawingEngine               # owner: policysettings (retained)
 const KeyResponseInterception        # owner: policysettings (retained)

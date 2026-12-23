@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"bashart/backend/capability/policysettings/api"
 )
@@ -83,43 +82,17 @@ func TestValidateInterception(t *testing.T) {
 	}
 }
 
-func TestValidateRuntimePolicy(t *testing.T) {
-	p := newPolicy(t)
-	valid := json.RawMessage(`{
-		"resource":{"uploadMB":10,"assetCount":5},
-		"storage":{"ttlSeconds":3600},
-		"task":{"concurrency":8},
-		"request":{"ratePerMinute":60}
-	}`)
-	if err := p.ValidateRuntimePolicy(valid); err != nil {
-		t.Fatalf("valid runtime policy rejected: %v", err)
-	}
-	bad := []string{
-		`{"resource":{},"storage":{},"task":{},"request":null}`,
-		`{"resource":{"uploadMB":-1},"storage":{},"task":{},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{},"request":{},"surprise":{}}`,
-		`["resource"]`,
-	}
-	for _, raw := range bad {
-		if err := p.ValidateRuntimePolicy(json.RawMessage(raw)); !errors.Is(err, api.ErrInvalidValue) {
-			t.Fatalf("%q: want ErrInvalidValue, got %v", raw, err)
-		}
-	}
-}
-
 func TestDefaultsPassTheirOwnValidator(t *testing.T) {
 	p := newPolicy(t)
 	defaults := map[string]json.RawMessage{
 		api.KeyFeatureAvailability:  p.DefaultFeatureAvailability(),
 		api.KeyDrawingEngine:        p.DefaultDrawingEngine(),
 		api.KeyResponseInterception: p.DefaultInterception(),
-		api.KeyRuntimePolicy:        p.DefaultRuntimePolicy(),
 	}
 	validators := map[string]func(json.RawMessage) error{
 		api.KeyFeatureAvailability:  p.ValidateFeatureAvailability,
 		api.KeyDrawingEngine:        p.ValidateDrawingEngine,
 		api.KeyResponseInterception: p.ValidateInterception,
-		api.KeyRuntimePolicy:        p.ValidateRuntimePolicy,
 	}
 	for key, raw := range defaults {
 		if err := validators[key](raw); err != nil {
@@ -136,12 +109,6 @@ func TestDefaultsPassTheirOwnValidator(t *testing.T) {
 	}
 	if !feat.WelcomeEnabled {
 		t.Fatal("welcome surface must default to open")
-	}
-	if string(defaults[api.KeyRuntimePolicy]) != `{"resource":{},"storage":{},"task":{},"request":{}}` {
-		t.Fatalf("runtime policy default = %s, want four empty groups", defaults[api.KeyRuntimePolicy])
-	}
-	if view, err := p.DecodeRuntimePolicy(defaults[api.KeyRuntimePolicy]); err != nil || view.UpstreamRequestTimeoutSeconds != DefaultUpstreamRequestTimeoutSeconds {
-		t.Fatalf("runtime policy default decodes to (%+v, %v), want the fail-closed default view", view, err)
 	}
 }
 
@@ -193,38 +160,3 @@ func TestApplyInterception_FirstMatchWinsCaseInsensitiveWholeReplacement(t *test
 	}
 }
 
-func TestDecodeRuntimePolicy_ClampsAndDefaults(t *testing.T) {
-	p := newPolicy(t)
-
-	// Out-of-bound low value falls back to the minimum.
-	view, err := p.DecodeRuntimePolicy(json.RawMessage(`{"request":{"upstream_request_timeout_seconds":2}}`))
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if view.UpstreamRequestTimeoutSeconds != MinUpstreamRequestTimeoutSeconds {
-		t.Fatalf("floored timeout = %d, want %d", view.UpstreamRequestTimeoutSeconds, MinUpstreamRequestTimeoutSeconds)
-	}
-
-	// Out-of-bound high value falls back to the maximum.
-	view, err = p.DecodeRuntimePolicy(json.RawMessage(`{"request":{"upstream_request_timeout_seconds":99999}}`))
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if view.UpstreamRequestTimeoutSeconds != MaxUpstreamRequestTimeoutSeconds {
-		t.Fatalf("capped timeout = %d, want %d", view.UpstreamRequestTimeoutSeconds, MaxUpstreamRequestTimeoutSeconds)
-	}
-
-	// In-bound value translates to a duration.
-	view, err = p.DecodeRuntimePolicy(json.RawMessage(`{"request":{"upstream_request_timeout_seconds":120}}`))
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if view.UpstreamRequestTimeout() != 120*time.Second {
-		t.Fatalf("duration = %s, want 120s", view.UpstreamRequestTimeout())
-	}
-
-	// Corrupt shape fails closed as ErrInvalidValue.
-	if _, err := p.DecodeRuntimePolicy(json.RawMessage(`"yes"`)); !errors.Is(err, api.ErrInvalidValue) {
-		t.Fatalf("corrupt = %v, want ErrInvalidValue", err)
-	}
-}

@@ -584,7 +584,7 @@ func TestServeHTTP_CatalogListsBuiltinAndInjectedKeysWithoutValues(t *testing.T)
 	for _, key := range []string{
 		api.KeyAutoRefundEnabled, api.KeyEmailDomainWhitelist, api.KeyAllowUserS3,
 		api.KeySMSEmailRegistration, api.KeyWorkbenchEnabled, api.KeyFeatureAvailability,
-		api.KeyDrawingEngine, api.KeyResponseInterception, api.KeyRuntimePolicy,
+		api.KeyDrawingEngine, api.KeyResponseInterception,
 		api.KeyRequireEmailOnRegister, api.KeyVerificationCodeEnabled, api.KeyLoginMode,
 		api.KeyAgreementTitle, api.KeyAgreementContent, api.KeyLinuxDOEnabled,
 		api.KeyLinuxDOConfig, api.KeySiteAppearance, api.KeyStorageQuotaPolicy,
@@ -613,7 +613,6 @@ func TestServeHTTP_CatalogListsBuiltinAndInjectedKeysWithoutValues(t *testing.T)
 		api.KeyFeatureAvailability:     "policysettings",
 		api.KeyDrawingEngine:           "policysettings",
 		api.KeyResponseInterception:    "policysettings",
-		api.KeyRuntimePolicy:           "policysettings",
 		api.KeyRequireEmailOnRegister:  "identity",
 		api.KeyVerificationCodeEnabled: "identity",
 		api.KeyLoginMode:               "identity",

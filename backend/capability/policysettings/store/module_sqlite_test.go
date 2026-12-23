@@ -431,8 +431,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 15 {
-		t.Fatalf("inserted = %d, want 15", inserted)
+	if inserted != 14 {
+		t.Fatalf("inserted = %d, want 14", inserted)
 	}
 	want := map[string]string{
 		api.KeyAutoRefundEnabled:       `false`,
@@ -447,8 +447,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		api.KeyAgreementContent:        `""`,
 		api.KeyLinuxDOEnabled:          `false`,
 	}
-	if got := f.countRows(t); got != 15 {
-		t.Fatalf("rows = %d, want 15", got)
+	if got := f.countRows(t); got != 14 {
+		t.Fatalf("rows = %d, want 14", got)
 	}
 	for key, value := range want {
 		got, ok, err := f.s.Get(ctx, key)
@@ -470,14 +470,6 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		if got.Revision != 1 || got.UpdatedBy != "system:seed" {
 			t.Fatalf("seeded row %q = %+v", key, got)
 		}
-	}
-	runtimePolicy, ok, err := f.s.Get(ctx, api.KeyRuntimePolicy)
-	if err != nil || !ok {
-		t.Fatalf("runtime_policy must be seeded: ok=%v err=%v", ok, err)
-	}
-	if string(runtimePolicy.Value) != `{"resource":{},"storage":{},"task":{},"request":{}}` ||
-		runtimePolicy.Revision != 1 || runtimePolicy.UpdatedBy != "system:seed" {
-		t.Fatalf("seeded runtime_policy = %+v, want four empty groups at revision 1 by system:seed", runtimePolicy)
 	}
 	for _, storageKey := range []string{"storage.system", "storage.setting.avatar"} {
 		if _, ok, _ := f.s.Get(ctx, storageKey); ok {

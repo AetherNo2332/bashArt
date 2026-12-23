@@ -7,6 +7,7 @@
 # RuntimePolicyView is red until this aggregate key is gone.
 #
 # Format: <module-relative path>
-capability/policysettings/api/contract.go
-capability/policysettings/module.go
-capability/policysettings/policy/policy.go
+#
+# 2026-12-23 retirement complete: runtime_policy and its typed projection are
+# deleted from capability/policysettings, so no production file references the
+# aggregate key any more. The allowlist is deliberately empty; keep it that way.
