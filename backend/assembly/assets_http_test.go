@@ -791,12 +791,15 @@ func TestAssetsHTTP_ResolveDecodes(t *testing.T) {
 		http.StatusNotFound, "assets.not_found")
 
 	// A tampered token fails authentication; the surface maps that to 400 and
-	// never leaks the descriptor.
+	// never leaks the descriptor. Flip a base64 character in the middle: the
+	// trailing character may only carry padding bits and decode to the very
+	// same bytes, so it is not a reliable tamper.
 	tampered := []byte(token)
-	if tampered[len(tampered)-1] == 'A' {
-		tampered[len(tampered)-1] = 'B'
+	mid := len(tampered) / 2
+	if tampered[mid] == 'A' {
+		tampered[mid] = 'B'
 	} else {
-		tampered[len(tampered)-1] = 'A'
+		tampered[mid] = 'A'
 	}
 	assetsExpectError(t, g.jsonCall(http.MethodGet, "/assets/resolve?d="+url.QueryEscape(string(tampered)), &g.alice, nil),
 		http.StatusBadRequest, "assets.invalid_input")

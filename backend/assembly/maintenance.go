@@ -82,7 +82,7 @@ type maintenanceJob struct {
 	nextAllowed time.Time
 }
 
-// NewMaintenance validates the wiring and freezes the nine-job schedule. The
+// NewMaintenance validates the wiring and freezes the ten-job schedule. The
 // owner id ("maint:<uuid>") is minted once here and stays the same for every
 // sweep this runtime runs.
 func NewMaintenance(graph *Slice1, deps MaintenanceDeps) (*MaintenanceRuntime, error) {
@@ -358,7 +358,7 @@ func BillingThresholdsFromDurations(reviewStaleAfter, autoRefundCutoff time.Dura
 	}
 }
 
-// buildMaintenanceJobs freezes the nine real sweeps. Every Run closure calls
+// buildMaintenanceJobs freezes the ten real sweeps. Every Run closure calls
 // the capability's existing public maintenance method and logs counts only; no
 // business sweep logic is duplicated here.
 //
@@ -398,6 +398,26 @@ func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []J
 					return fmt.Errorf("retry deletions: %w", err)
 				}
 				log.Printf("maintenance: job=assets_retry_deletions retried=%d", retried)
+				return nil
+			},
+		},
+		{
+			// The recycle-bin retention sweep. assets.policy
+			// recycle_bin_retention_days decides the cutoff (nil -> 30 days,
+			// explicit 0 -> the sweep is skipped entirely); the sweep itself is
+			// idempotent and defers failures to assets_retry_deletions.
+			Name:        "assets_reclaim_trash",
+			Interval:    time.Hour,
+			Timeout:     5 * time.Minute,
+			LeaseKey:    maintenanceLeasePrefix + "assets_reclaim_trash",
+			LeaseTTL:    6 * time.Minute,
+			BackoffBase: 30 * time.Second,
+			Run: func(ctx context.Context) error {
+				reclaimed, err := graph.Assets.ReclaimTrash(ctx, assets.ReclaimBatch)
+				if err != nil {
+					return fmt.Errorf("reclaim trash: %w", err)
+				}
+				log.Printf("maintenance: job=assets_reclaim_trash reclaimed=%d", reclaimed)
 				return nil
 			},
 		},

@@ -404,7 +404,9 @@ func (r *WorkerRuntime) generationRequest(ctx context.Context, lease taskapi.Lea
 	for _, ref := range input.References {
 		media := protocolapi.MediaReference{ID: ref.ResourceID, Kind: ref.Kind, Role: ref.Role}
 		if strings.TrimSpace(ref.ResourceID) != "" {
-			resolved, err := r.assets.ResolveURL(ctx, lease.UserID, ref.ResourceID, "file")
+			// The URL is handed to the upstream provider, so it uses the
+			// provider lifetime rather than the browser one.
+			resolved, err := r.assets.ResolveProviderURL(ctx, lease.UserID, ref.ResourceID, "file")
 			if err != nil {
 				return protocolapi.GenerationRequest{}, err
 			}

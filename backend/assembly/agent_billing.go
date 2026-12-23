@@ -537,7 +537,8 @@ func (r *agentModelStepRunner) completeModelStep(ctx context.Context, lease task
 // task owner through the Assets public API. The model request and the worker
 // never supply the owner, a URL or a version replacement: Pin checks ownership
 // and the exact version, Get checks the catalog kind, Resource checks resource
-// ownership and ResolveURL signs a short-lived read URL for that owner only.
+// ownership and ResolveProviderURL signs a provider-lifetime read URL (the
+// assets provider_access_url_ttl_seconds policy leaf) for that owner only.
 func (r *agentModelStepRunner) textAssetResolver(ownerUserID string) textadapter.AssetResolver {
 	return func(ctx context.Context, ref, version, kind string) (textadapter.ResolvedAsset, error) {
 		if r == nil || r.assets == nil || strings.TrimSpace(ownerUserID) == "" {
@@ -565,7 +566,7 @@ func (r *agentModelStepRunner) textAssetResolver(ownerUserID string) textadapter
 			!strings.EqualFold(strings.TrimSpace(resource.Kind), kind) {
 			return textadapter.ResolvedAsset{}, errors.New("model-step asset resource is not owned by the run owner or has a different kind")
 		}
-		resolved, err := r.assets.ResolveURL(ctx, ownerUserID, resource.ID, "file")
+		resolved, err := r.assets.ResolveProviderURL(ctx, ownerUserID, resource.ID, "file")
 		if err != nil || strings.TrimSpace(resolved.URL) == "" {
 			return textadapter.ResolvedAsset{}, errors.New("model-step asset read URL is unavailable")
 		}
