@@ -33,18 +33,18 @@ import (
 // built by newPGGraph. Only the gateway and the ledger/commission seams are
 // scripted.
 type pgNotifyFixture struct {
-	t       *testing.T
-	ctx     context.Context
-	graph   *adminSurfaceGraph
-	store   *paymentstore.S
-	module  *payment.Module
-	gateway *notifyGateway
-	clockMu sync.Mutex
-	now     time.Time
-	idMu    sync.Mutex
-	seq     int
+	t        *testing.T
+	ctx      context.Context
+	graph    *adminSurfaceGraph
+	store    *paymentstore.S
+	module   *payment.Module
+	gateway  *notifyGateway
+	clockMu  sync.Mutex
+	now      time.Time
+	idMu     sync.Mutex
+	seq      int
 	creditMu sync.Mutex
-	credits []paymentapi.TopupCredit
+	credits  []paymentapi.TopupCredit
 }
 
 func newPGNotifyFixture(t *testing.T) *pgNotifyFixture {
@@ -63,16 +63,19 @@ func newPGNotifyFixture(t *testing.T) *pgNotifyFixture {
 	}
 	f.store = store
 	deps := paymentapi.Deps{
-		Payments:    store,
-		Shop:        store,
-		Gateway:     f.gateway,
-		Patrol:      store,
-		Creditor:    f,
-		Commissions: f,
-		Audit:       g.graph.Audit,
-		Now:         f.nowFn,
-		NewID:       f.newID,
-		Provider:    "testpay",
+		Payments:         store,
+		Shop:             store,
+		Gateway:          f.gateway,
+		Patrol:           store,
+		Creditor:         f,
+		Commissions:      f,
+		Audit:            g.graph.Audit,
+		ChannelConfigs:   store,
+		ShopProductWrite: store,
+		CredentialKey:    []byte("0123456789abcdef0123456789abcdef"),
+		Now:              f.nowFn,
+		NewID:            f.newID,
+		Provider:         "testpay",
 	}
 	module, err := payment.New(deps)
 	if err != nil {
