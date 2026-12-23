@@ -34,8 +34,8 @@ type skillsIDGen struct{ newID func() (string, error) }
 func (g skillsIDGen) NewID() (string, error) { return g.newID() }
 
 // wireSkills builds the skills marketplace, curation and agent defaults module
-// and mounts its HTTP surface. Remote GitHub/ZIP installs stay fail-closed
-// (ErrUnsupported / 501) until a RemoteFetcher is explicitly injected.
+// and mounts its HTTP surface with the bounded, SSRF-guarded RemoteFetcher for
+// GitHub and ZIP installs.
 func wireSkills(
 	handle *sqldb.DB,
 	now func() time.Time,
@@ -47,12 +47,17 @@ func wireSkills(
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.skills.store", "skills store wiring failed", err)
 	}
+	remoteFetcher, err := newSkillsRemoteFetcher()
+	if err != nil {
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.skills.remote", "skills remote fetcher wiring failed", err)
+	}
 	module, err := skills.New(skillsapi.Deps{
-		Store:      store,
-		Clock:      skillsClock{now: now},
-		IDGen:      skillsIDGen{newID: newID},
-		Audit:      auditModule,
-		Authorizer: auth,
+		Store:         store,
+		Clock:         skillsClock{now: now},
+		IDGen:         skillsIDGen{newID: newID},
+		Audit:         auditModule,
+		Authorizer:    auth,
+		RemoteFetcher: remoteFetcher,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.skills", "skills module wiring failed", err)

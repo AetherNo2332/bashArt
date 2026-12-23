@@ -120,15 +120,23 @@ func TestSQLite_RequeueFailedTaskBumpsEpochRecordsAttemptAndRejectsStaleLease(t 
 		t.Fatalf("stale finish err = %v, want ErrLeaseLost", err)
 	}
 
-	// Durable attempt and retry request rows were written.
+	// Durable attempt and retry request rows were written: attempt 1 records the
+	// failed execution and attempt 2 is pre-inserted as queued for the requeue.
 	attempts, err := s.ListAttempts(ctx, "rq-1")
-	if err != nil || len(attempts) != 1 {
+	if err != nil || len(attempts) != 2 {
 		t.Fatalf("attempts = %+v err=%v", attempts, err)
 	}
-	if attempts[0].TaskID != "rq-1" || attempts[0].AttemptNo != 2 || attempts[0].LeaseEpoch != 3 ||
-		attempts[0].Status != "queued" || attempts[0].WorkerID != "" {
+	if attempts[0].TaskID != "rq-1" || attempts[0].AttemptNo != 1 || attempts[0].LeaseEpoch != 2 ||
+		attempts[0].Status != "failed" || attempts[0].WorkerID != "worker-1" ||
+		attempts[0].ErrorMessage != "upstream timeout" || attempts[0].StartedAt.IsZero() || attempts[0].FinishedAt.IsZero() {
 		t.Fatalf("attempt[0] = %+v", attempts[0])
 	}
+	if attempts[1].TaskID != "rq-1" || attempts[1].AttemptNo != 2 || attempts[1].LeaseEpoch != 3 ||
+		attempts[1].Status != "queued" || attempts[1].WorkerID != "" ||
+		!attempts[1].StartedAt.IsZero() || !attempts[1].FinishedAt.IsZero() {
+		t.Fatalf("attempt[1] = %+v", attempts[1])
+	}
+	queuedAttemptID := attempts[1].AttemptID
 	if n := countRows(t, db, "task_retry_requests"); n != 1 {
 		t.Fatalf("task_retry_requests = %d, want 1", n)
 	}
@@ -154,8 +162,16 @@ func TestSQLite_RequeueFailedTaskBumpsEpochRecordsAttemptAndRejectsStaleLease(t 
 	if execAfterReplay.TaskEpoch != 4 || execAfterReplay.Status != "running" {
 		t.Fatalf("replay mutated live task: %+v", execAfterReplay)
 	}
-	if n := countRows(t, db, "task_attempts"); n != 1 {
-		t.Fatalf("task_attempts after replay = %d, want 1", n)
+	if n := countRows(t, db, "task_attempts"); n != 2 {
+		t.Fatalf("task_attempts after replay = %d, want 2", n)
+	}
+	attemptsAfterReclaim, err := s.ListAttempts(ctx, "rq-1")
+	if err != nil || len(attemptsAfterReclaim) != 2 ||
+		attemptsAfterReclaim[1].AttemptID != queuedAttemptID ||
+		attemptsAfterReclaim[1].Status != "running" ||
+		attemptsAfterReclaim[1].WorkerID != "worker-2" ||
+		attemptsAfterReclaim[1].LeaseEpoch != 4 {
+		t.Fatalf("attempts after reclaim = %+v err=%v", attemptsAfterReclaim, err)
 	}
 	if n := countRows(t, db, "task_retry_requests"); n != 1 {
 		t.Fatalf("task_retry_requests after replay = %d, want 1", n)
@@ -173,7 +189,10 @@ func TestSQLite_RequeueFailedTaskBumpsEpochRecordsAttemptAndRejectsStaleLease(t 
 		t.Fatalf("second requeue = %+v err=%v", res2, err)
 	}
 	attempts, err = s.ListAttempts(ctx, "rq-1")
-	if err != nil || len(attempts) != 2 || attempts[0].AttemptNo != 2 || attempts[1].AttemptNo != 3 {
+	if err != nil || len(attempts) != 3 ||
+		attempts[0].AttemptNo != 1 || attempts[0].Status != "failed" ||
+		attempts[1].AttemptNo != 2 || attempts[1].Status != "failed" ||
+		attempts[2].AttemptNo != 3 || attempts[2].Status != "queued" {
 		t.Fatalf("attempts after second requeue = %+v err=%v", attempts, err)
 	}
 }
@@ -278,8 +297,8 @@ func TestSQLite_RequeueTxRollsBackWithCallerAndConcurrentReplayResolvesOnce(t *t
 	if n := countRows(t, db, "task_retry_requests"); n != 0 {
 		t.Fatalf("rollback leaked retry request: %d", n)
 	}
-	if n := countRows(t, db, "task_attempts"); n != 0 {
-		t.Fatalf("rollback leaked attempt: %d", n)
+	if n := countRows(t, db, "task_attempts"); n != 1 {
+		t.Fatalf("rollback leaked attempt (expected only failed attempt 1): %d", n)
 	}
 
 	// Concurrent requeues with the same idempotency key produce exactly one
@@ -312,7 +331,7 @@ func TestSQLite_RequeueTxRollsBackWithCallerAndConcurrentReplayResolvesOnce(t *t
 	if n := countRows(t, db, "task_retry_requests"); n != 1 {
 		t.Fatalf("retry requests after race = %d, want 1", n)
 	}
-	if n := countRows(t, db, "task_attempts"); n != 1 {
-		t.Fatalf("attempts after race = %d, want 1", n)
+	if n := countRows(t, db, "task_attempts"); n != 2 {
+		t.Fatalf("attempts after race = %d, want 2", n)
 	}
 }
