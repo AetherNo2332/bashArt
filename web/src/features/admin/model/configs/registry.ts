@@ -884,6 +884,17 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getIdentityPolicy',
   },
   {
+    id: 'assets-policy',
+    group: 'F',
+    route: '/admin/settings/assets-policy',
+    titleKey: 'admin.config.assets-policy.title',
+    descriptionKey: 'admin.config.assets-policy.description',
+    // 资产运行策略（assets 能力包）：assets.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
+    // 字段清单与区间 / 默认值 / 可空性由能力包元数据声明，注册表只声明页面形态与取数端口。
+    kind: 'assets-policy',
+    port: 'getAssetsPolicy',
+  },
+  {
     id: 'storage-access',
     group: 'F',
     route: '/admin/settings/storage-access',

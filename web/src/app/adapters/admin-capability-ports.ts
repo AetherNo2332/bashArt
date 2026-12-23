@@ -13,6 +13,7 @@ import type {
   AdminStorageProbe,
   AdminStorageStats,
   AssetAdminPort,
+  AssetsPolicyAdminPort,
 } from '@/capabilities/assets'
 import type {
   StorageQuotaAdminReadPort,
@@ -126,6 +127,8 @@ import type {
   TaskPolicyUnavailable,
   IdentityPolicyPorts,
   IdentityPolicyUnavailable,
+  AssetsPolicyPorts,
+  AssetsPolicyUnavailable,
   AnnouncementPorts,
   AnalyticsPorts,
   AnalyticsUnavailable,
@@ -141,6 +144,8 @@ import type {
   AdminTaskPolicySnapshot,
   AdminIdentityPolicy,
   AdminIdentityPolicySnapshot,
+  AdminAssetsPolicy,
+  AdminAssetsPolicySnapshot,
   AdminStorageJobQuery,
   AdminStorageJobRow,
   AdminStorageOverviewView,
@@ -1528,7 +1533,11 @@ export function createAdminCapabilityPorts(
     Pick<LogicalModelAdminPort, 'listModels'> &
     LogicalModelAdminWritePort &
     LogicalModelAdminDetailPort,
-  assetsAdmin: AssetAdminPort,
+  /**
+   * assets 管理面；同一适配器还承载 assets.policy 策略管理轴（`AssetsPolicyAdminPort`）：
+   * 策略方法按需探测（`typeof ... === 'function'`），未实现时沿用 fallback 的诚实不可用回退。
+   */
+  assetsAdmin: AssetAdminPort & Partial<AssetsPolicyAdminPort>,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
   channelAdmin: ChannelAdminPort &
@@ -2727,6 +2736,49 @@ export function createAdminCapabilityPorts(
 
   }
 
+  // ── AssetsPolicyPorts 轴实现 ───────────────────────────────────────────
+  const axisAssetsPolicy: AssetsPolicyPorts = {
+    async getAssetsPolicy(): Promise<AdminAssetsPolicySnapshot | AssetsPolicyUnavailable> {
+      if (typeof assetsAdmin.getPolicy !== 'function') {
+        return fallback.getAssetsPolicy()
+      }
+      try {
+        return await assetsAdmin.getPolicy()
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假默认策略。
+        return null
+      }
+    },
+
+    async saveAssetsPolicy(
+      policy: AdminAssetsPolicy,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (typeof assetsAdmin.savePolicy !== 'function') {
+        return fallback.saveAssetsPolicy(policy, expectedRevision)
+      }
+      try {
+        const snapshot = await assetsAdmin.savePolicy(policy, expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async resetAssetsPolicy(expectedRevision: number): Promise<AdminWriteResult> {
+      if (typeof assetsAdmin.resetPolicy !== 'function') {
+        return fallback.resetAssetsPolicy(expectedRevision)
+      }
+      try {
+        const snapshot = await assetsAdmin.resetPolicy(expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+  }
+
   // ── AnnouncementPorts 轴实现 ───────────────────────────────────────────
   const axisAnnouncement: AnnouncementPorts = {
     async listAnnouncements(): Promise<AdminListPage<AdminRow>> {
@@ -2890,6 +2942,7 @@ export function createAdminCapabilityPorts(
     ...axisStorageQuotaPolicy,
     ...axisTaskPolicy,
     ...axisIdentityPolicy,
+    ...axisAssetsPolicy,
     ...axisAnnouncement,
     ...axisAnalytics,
   }

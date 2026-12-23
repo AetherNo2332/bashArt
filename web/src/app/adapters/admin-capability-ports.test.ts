@@ -23,6 +23,7 @@ import type {
   StorageQuotaPolicyPorts,
   TaskPolicyPorts,
   IdentityPolicyPorts,
+  AssetsPolicyPorts,
   AnnouncementPorts,
   AnalyticsPorts,
   AdminRow,
@@ -2363,6 +2364,113 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
   })
 })
 
+describe('admin 适配器：assets.policy 策略轴（资产运行策略）', () => {
+  const POLICY = {
+    transferTimeoutSeconds: 120,
+    accessUrlTtlSeconds: 14_400,
+    providerAccessUrlTtlSeconds: 14_400,
+    nonSeekableBufferMb: 64,
+    errorBodyKb: 1,
+    recycleBinRetentionDays: null,
+  }
+
+  function makeAssetsPorts(
+    assetsAdmin: Parameters<typeof createAdminCapabilityPorts>[4],
+    fallback: AdminPorts,
+  ): AdminPorts {
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      assetsAdmin,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol,
+      fallback,
+    )
+  }
+
+  test('注入策略方法时读轴透传快照、写轴回传新 revision；可空叶子 null 原样传参', async () => {
+    const saved: Array<[unknown, number]> = []
+    const reset: number[] = []
+    const assetsAdmin = {
+      async getPolicy() {
+        return { policy: POLICY, revision: 4 }
+      },
+      async savePolicy(policy: unknown, expectedRevision: number) {
+        saved.push([policy, expectedRevision])
+        return { policy: { ...POLICY, transferTimeoutSeconds: 300 }, revision: 5 }
+      },
+      async resetPolicy(expectedRevision: number) {
+        reset.push(expectedRevision)
+        return { policy: POLICY, revision: 6 }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[4]
+    const ports = makeAssetsPorts(assetsAdmin, {} as AdminPorts)
+
+    await expect(ports.getAssetsPolicy()).resolves.toEqual({ policy: POLICY, revision: 4 })
+    await expect(
+      ports.saveAssetsPolicy({ ...POLICY, transferTimeoutSeconds: 300 }, 4),
+    ).resolves.toEqual({ ok: true, key: 'policy', revision: 5 })
+    expect(saved).toEqual([[{ ...POLICY, transferTimeoutSeconds: 300 }, 4]])
+    await expect(ports.resetAssetsPolicy(5)).resolves.toEqual({
+      ok: true,
+      key: 'policy',
+      revision: 6,
+    })
+    expect(reset).toEqual([5])
+  })
+
+  test('未注入策略方法时沿用 fallback 的诚实不可用：读轴 null、写轴 unavailable', async () => {
+    const ports = makeAssetsPorts(
+      { listResources: async () => ({ items: [], total: 0, page: 1, page_size: 20 }) } as never,
+      {
+        ...createUnavailableAdminPorts(),
+      } as AdminPorts,
+    )
+
+    await expect(ports.getAssetsPolicy()).resolves.toBeNull()
+    await expect(ports.saveAssetsPolicy(POLICY, 1)).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: '',
+    })
+    await expect(ports.resetAssetsPolicy(1)).resolves.toMatchObject({ ok: false, kind: 'unavailable' })
+  })
+
+  test('读轴抛错时归一为 null（不造假默认策略）；写轴 409 冲突保留 conflict kind 与后端原因', async () => {
+    const conflict = { kind: 'conflict', status: 409, code: 'assets.revision_conflict', message: 'policy revision conflict' }
+    const assetsAdmin = {
+      async getPolicy() {
+        throw new Error('assets.unavailable')
+      },
+      async savePolicy() {
+        throw conflict
+      },
+      async resetPolicy() {
+        throw conflict
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[4]
+    const ports = makeAssetsPorts(assetsAdmin, {} as AdminPorts)
+
+    await expect(ports.getAssetsPolicy()).resolves.toBeNull()
+    await expect(ports.saveAssetsPolicy(POLICY, 1)).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'policy revision conflict',
+    })
+    await expect(ports.resetAssetsPolicy(1)).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'policy revision conflict',
+    })
+  })
+})
+
 describe('admin 适配器：按能力轴拆分后的端口面与失败语义', () => {
   /** 编译期断言：适配器返回值同时满足每条能力轴的窄接口（拆轴后没有轴掉队）。 */
   function assertAxisCoverage(ports: AdminPorts): number {
@@ -2388,12 +2496,13 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       StorageQuotaPolicyPorts,
       TaskPolicyPorts,
       IdentityPolicyPorts,
+      AssetsPolicyPorts,
       AnnouncementPorts,
       AnalyticsPorts,
     ] = [
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
-      ports,
+      ports, ports,
     ]
     return axes.length
   }
@@ -2451,8 +2560,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(131)
-    expect(assertAxisCoverage(ports)).toBe(23)
+    expect(Object.keys(ports).length).toBe(134)
+    expect(assertAxisCoverage(ports)).toBe(24)
   })
 
   test('列表读轴失败直接抛错，不返回 null：邮件 / 公告 / 分组 / 登录日志 / 分析日志 / 渠道 / 资源目录', async () => {

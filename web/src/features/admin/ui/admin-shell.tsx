@@ -18,6 +18,7 @@ import { PlatformStoragePane } from './platform-storage-pane'
 import { StorageQuotaPolicyPane } from './storage-quota-policy-pane'
 import { TaskPolicyPane } from './task-policy-pane'
 import { IdentityPolicyPane } from './identity-policy-pane'
+import { AssetsPolicyPane } from './assets-policy-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
 import { ChannelHealthSummary } from './channel-health-summary'
@@ -77,6 +78,9 @@ function ConfigBody(props: {
   }
   if (props.config.kind === 'identity-policy') {
     return <IdentityPolicyPane ports={props.ports} />
+  }
+  if (props.config.kind === 'assets-policy') {
+    return <AssetsPolicyPane ports={props.ports} />
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />

@@ -18,6 +18,7 @@ export type ConfigKind =
   | 'storage-quota-policy'
   | 'task-policy'
   | 'identity-policy'
+  | 'assets-policy'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -969,6 +970,17 @@ export type {
   IdentityPolicyFieldKey as AdminIdentityPolicyFieldKey,
   IdentityPolicySnapshot as AdminIdentityPolicySnapshot,
 } from '@/capabilities/identity'
+
+/**
+ * 资产运行策略类型：复用 `@/capabilities/assets` 的 `assets.policy` 合同形状（仅 type，不引入实现）。
+ * `recycleBinRetentionDays` 为 `number | null`（null = 不下发该叶子，后端按默认填充）；
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  AssetsPolicy as AdminAssetsPolicy,
+  AssetsPolicyFieldKey as AdminAssetsPolicyFieldKey,
+  AssetsPolicySnapshot as AdminAssetsPolicySnapshot,
+} from '@/capabilities/assets'
 
 export interface AdminUserCreditAccountView {
   userId: string
