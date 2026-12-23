@@ -19,6 +19,11 @@ import { PageFrame } from './page-frame'
 import { PlatformStoragePane } from './platform-storage-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
+import { FeedbacksPanel } from './feedbacks-panel'
+import { SkillsAdminPanel } from './skills-admin-panel'
+import { SkillEditPanel } from './skill-edit-panel'
+import { SkillCurationPanel } from './skill-curation-panel'
+import { CreditPolicyPanel } from './credit-policy-panel'
 import { ChannelHealthSummary } from './channel-health-summary'
 import { ChannelModelHealthSummary } from './channel-model-health-summary'
 import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
@@ -30,6 +35,7 @@ import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from '.
 
 function ConfigBody(props: {
   config: AdminConfig
+  params: Record<string, string>
   data: AdminConfigData
   ports: AdminPorts
   onReload: () => void
@@ -39,6 +45,28 @@ function ConfigBody(props: {
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
+  if (props.config.id === 'feedbacks') return <FeedbacksPanel ports={props.ports} />
+  if (props.config.id === 'skills') {
+    return <SkillsAdminPanel ports={props.ports} onNavigate={props.onNavigate} />
+  }
+  if (props.config.id === 'skill-edit') {
+    return (
+      <SkillEditPanel
+        skillId={props.params.skillId ?? ''}
+        ports={props.ports}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
+  if (props.config.id === 'skill-curation') return <SkillCurationPanel ports={props.ports} />
+  if (props.config.id === 'credit-operations') {
+    return (
+      <div className="flex flex-col gap-4">
+        <CreditPolicyPanel ports={props.ports} />
+        <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
+      </div>
+    )
+  }
   if (props.config.id === 'payment-channels') return <PaymentChannelsPane ports={props.ports} />
   if (props.config.id === 'payment-products') return <PaymentProductsPane ports={props.ports} />
   if (props.config.id === 'payment-settings') return <PaymentSettingsPane ports={props.ports} />
@@ -105,6 +133,7 @@ export function AdminShell(props: {
     <PageFrame config={props.route.config}>
       <ConfigBody
         config={props.route.config}
+        params={props.route.params}
         data={data}
         ports={resolvedPorts}
         onReload={reload}

@@ -7,18 +7,126 @@ import (
 	"testing"
 
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/tx"
 )
 
 type fakeStore struct {
-	max        int64
-	set, media bool
-	orderID    string
-	found      bool
-	err        error
+	max           int64
+	set, media    bool
+	orderID       string
+	found         bool
+	err           error
+	taskSnap      api.TaskSnapshot
+	readErr       error
+	readCalls     int
+	replays       map[string]api.RequeueResult
+	getReplayErr  error
+	requeueResult api.RequeueResult
+	requeueErr    error
+	requeueCalls  int
+	requeueTxCall int
+	lastDraft     api.RequeueDraft
+	attempts      []api.AttemptRecord
+	attemptsErr   error
+	attemptsCalls int
+}
+
+func (s *fakeStore) ReadTask(context.Context, string) (api.TaskSnapshot, error) {
+	s.readCalls++
+	if s.readErr != nil {
+		return api.TaskSnapshot{}, s.readErr
+	}
+	return s.taskSnap, nil
 }
 
 func (s *fakeStore) LoadRetry(context.Context, string, string) (int64, bool, bool, string, bool, error) {
 	return s.max, s.set, s.media, s.orderID, s.found, s.err
+}
+
+func (s *fakeStore) GetRetryRequest(_ context.Context, taskID, key string) (api.RequeueResult, bool, error) {
+	if s.getReplayErr != nil {
+		return api.RequeueResult{}, false, s.getReplayErr
+	}
+	res, ok := s.replays[taskID+"\x00"+key]
+	if !ok {
+		return api.RequeueResult{}, false, nil
+	}
+	res.Replayed = true
+	return res, true, nil
+}
+
+func (s *fakeStore) RequeueTx(_ context.Context, txn tx.Tx, draft api.RequeueDraft) (api.RequeueResult, error) {
+	s.requeueTxCall++
+	s.lastDraft = draft
+	if txn == nil {
+		return api.RequeueResult{}, api.ErrInvalid
+	}
+	if s.requeueErr != nil {
+		return api.RequeueResult{}, s.requeueErr
+	}
+	return s.requeueResult, nil
+}
+
+func (s *fakeStore) RequeueTask(_ context.Context, draft api.RequeueDraft) (api.RequeueResult, error) {
+	s.requeueCalls++
+	s.lastDraft = draft
+	if s.requeueErr != nil {
+		return api.RequeueResult{}, s.requeueErr
+	}
+	return s.requeueResult, nil
+}
+
+func (s *fakeStore) ListAttempts(context.Context, string) ([]api.AttemptRecord, error) {
+	s.attemptsCalls++
+	if s.attemptsErr != nil {
+		return nil, s.attemptsErr
+	}
+	return s.attempts, nil
+}
+
+type fakeTx struct{}
+
+func (fakeTx) Exec(context.Context, string, ...any) (int64, error) { return 0, nil }
+func (fakeTx) Query(context.Context, string, ...any) (tx.Rows, error) {
+	return nil, nil
+}
+
+type fakeRetryPreparer struct {
+	calls          int
+	lastOrderID    string
+	lastTaskID     string
+	lastKey        string
+	err            error
+	skipThen       bool
+	thenErr        error
+}
+
+func (p *fakeRetryPreparer) PrepareRetry(ctx context.Context, orderID, taskID, key string, then func(tx.Tx) error) error {
+	p.calls++
+	p.lastOrderID = orderID
+	p.lastTaskID = taskID
+	p.lastKey = key
+	if p.err != nil {
+		return p.err
+	}
+	if !p.skipThen {
+		if err := then(fakeTx{}); err != nil {
+			p.thenErr = err
+			return err
+		}
+	}
+	return nil
+}
+
+type fakeWake struct {
+	calls  int
+	lastID string
+}
+
+func (w *fakeWake) Wake(_ context.Context, taskID string) error {
+	w.calls++
+	w.lastID = taskID
+	return nil
 }
 
 type fakeBilling struct {
@@ -389,5 +497,156 @@ func TestNew_RequiresEveryRetryDependency(t *testing.T) {
 		if _, err := New(deps); !errors.Is(err, api.ErrInvalid) {
 			t.Fatalf("%s missing: err=%v", name, err)
 		}
+	}
+}
+
+func TestRequeue_AuthorizesCapsRequeuesAndWakes(t *testing.T) {
+	svc, store, billing, snapshots, authorizer := retryGateFixture()
+	store.requeueResult = api.RequeueResult{TaskID: "task-1", Status: "queued", AttemptNo: 2, LeaseEpoch: 3}
+	wake := &fakeWake{}
+	svc.wake = wake
+	principal := api.Principal{UserID: "user-1", OwnerKind: "user"}
+
+	res, err := svc.Requeue(context.Background(), principal, api.RequeueRequest{
+		TaskID: " task-1 ", IdempotencyKey: " retry-key-1 ", Reason: " transient failure ",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res != (api.RequeueResult{TaskID: "task-1", Status: "queued", AttemptNo: 2, LeaseEpoch: 3}) {
+		t.Fatalf("result = %+v", res)
+	}
+	if store.requeueCalls != 1 || store.requeueTxCall != 0 || wake.calls != 1 || wake.lastID != "task-1" {
+		t.Fatalf("calls requeue=%d requeueTx=%d wake=%d(%s)", store.requeueCalls, store.requeueTxCall, wake.calls, wake.lastID)
+	}
+	if store.lastDraft.TaskID != "task-1" || store.lastDraft.UserID != "user-1" ||
+		store.lastDraft.IdempotencyKey != "retry-key-1" || store.lastDraft.ActorUserID != "user-1" ||
+		store.lastDraft.Reason != "transient failure" {
+		t.Fatalf("draft = %+v", store.lastDraft)
+	}
+	if authorizer.calls != 1 || billing.calls != 1 || snapshots.calls != 1 {
+		t.Fatalf("port calls auth=%d billing=%d snap=%d", authorizer.calls, billing.calls, snapshots.calls)
+	}
+}
+
+func TestRequeue_ReplayReturnsStoredResultEvenAfterTaskProgressed(t *testing.T) {
+	svc, store, billing, snapshots, _ := retryGateFixture()
+	snapshots.snapshot = retryGateSnapshot("running", "running", false, false, "")
+	store.replays = map[string]api.RequeueResult{
+		"task-1\x00retry-key-1": {TaskID: "task-1", Status: "queued", AttemptNo: 2, LeaseEpoch: 3},
+	}
+	preparer := &fakeRetryPreparer{}
+	wake := &fakeWake{}
+	svc.retryPreparer = preparer
+	svc.wake = wake
+
+	res, err := svc.Requeue(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, api.RequeueRequest{
+		TaskID: "task-1", IdempotencyKey: "retry-key-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Replayed || res.AttemptNo != 2 || res.LeaseEpoch != 3 || res.Status != "queued" {
+		t.Fatalf("replay result = %+v", res)
+	}
+	if billing.calls != 0 || preparer.calls != 0 || store.requeueCalls != 0 || store.requeueTxCall != 0 || wake.calls != 0 {
+		t.Fatalf("replay had side effects: billing=%d prep=%d requeue=%d tx=%d wake=%d",
+			billing.calls, preparer.calls, store.requeueCalls, store.requeueTxCall, wake.calls)
+	}
+}
+
+func TestRequeue_UsesRetryPreparerTransactionAndPropagatesFailure(t *testing.T) {
+	svc, store, _, _, _ := retryGateFixture()
+	store.requeueResult = api.RequeueResult{TaskID: "task-1", Status: "queued", AttemptNo: 2, LeaseEpoch: 3}
+	preparer := &fakeRetryPreparer{}
+	wake := &fakeWake{}
+	svc.retryPreparer = preparer
+	svc.wake = wake
+	principal := api.Principal{UserID: "user-1", OwnerKind: "user"}
+
+	res, err := svc.Requeue(context.Background(), principal, api.RequeueRequest{
+		TaskID: "task-1", IdempotencyKey: "retry-key-tx",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preparer.calls != 1 || preparer.lastOrderID != "order-1" || preparer.lastTaskID != "task-1" || preparer.lastKey != "retry-key-tx" {
+		t.Fatalf("preparer = %+v", preparer)
+	}
+	if store.requeueTxCall != 1 || store.requeueCalls != 0 || wake.calls != 1 || res.LeaseEpoch != 3 {
+		t.Fatalf("tx requeue=%d direct=%d wake=%d res=%+v", store.requeueTxCall, store.requeueCalls, wake.calls, res)
+	}
+
+	boom := errors.New("billing prepare failed")
+	preparer.err = boom
+	if _, err := svc.Requeue(context.Background(), principal, api.RequeueRequest{
+		TaskID: "task-1", IdempotencyKey: "retry-key-fail",
+	}); !errors.Is(err, boom) {
+		t.Fatalf("preparer error = %v, want boom", err)
+	}
+	if wake.calls != 1 {
+		t.Fatalf("failed preparer woke worker: %d", wake.calls)
+	}
+}
+
+func TestRequeue_RefusesInvalidStateDeniedActorAndUnavailableCap(t *testing.T) {
+	principal := api.Principal{UserID: "user-1", OwnerKind: "user"}
+	svc, store, _, snapshots, _ := retryGateFixture()
+
+	for name, req := range map[string]api.RequeueRequest{
+		"blank_task": {IdempotencyKey: "k"},
+		"blank_key":  {TaskID: "task-1"},
+	} {
+		if _, err := svc.Requeue(context.Background(), principal, req); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("%s err = %v, want ErrInvalid", name, err)
+		}
+	}
+	if _, err := svc.Requeue(context.Background(), principal, api.RequeueRequest{
+		TaskID: "task-1", IdempotencyKey: "k", ActorUserID: "user-2",
+	}); !errors.Is(err, api.ErrDenied) {
+		t.Fatalf("mismatched actor err = %v, want ErrDenied", err)
+	}
+
+	for _, status := range []string{"queued", "running", "succeeded"} {
+		snapshots.snapshot = retryGateSnapshot(status, "reserved", false, false, "")
+		if _, err := svc.Requeue(context.Background(), principal, api.RequeueRequest{
+			TaskID: "task-1", IdempotencyKey: "k-" + status,
+		}); !errors.Is(err, api.ErrConflict) {
+			t.Fatalf("status %q err = %v, want ErrConflict", status, err)
+		}
+	}
+
+	svc, store, billing, snapshots, _ := retryGateFixture()
+	snapshots.snapshot = retryGateSnapshot("failed", "settled", false, false, "not in-flight")
+	billing.order.Status = "settled"
+	if _, err := svc.Requeue(context.Background(), principal, api.RequeueRequest{
+		TaskID: "task-1", IdempotencyKey: "k-settled",
+	}); !errors.Is(err, api.ErrRetryCapUnavailable) {
+		t.Fatalf("settled order err = %v, want ErrRetryCapUnavailable", err)
+	}
+	if store.requeueCalls != 0 {
+		t.Fatalf("rejected requeue reached store: %d", store.requeueCalls)
+	}
+}
+
+func TestListAttempts_OwnerScoped(t *testing.T) {
+	svc, store, _, _, _ := retryGateFixture()
+	store.taskSnap = api.TaskSnapshot{ID: "task-1", UserID: "user-1"}
+	store.attempts = nil
+	items, err := svc.ListAttempts(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, " task-1 ")
+	if err != nil || items == nil || len(items) != 0 {
+		t.Fatalf("empty attempts = %#v err=%v", items, err)
+	}
+	if _, err := svc.ListAttempts(context.Background(), api.Principal{UserID: "user-2", OwnerKind: "user"}, "task-1"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("foreign attempts err = %v, want ErrNotFound", err)
+	}
+	if store.attemptsCalls != 1 {
+		t.Fatalf("foreign read reached ListAttempts: %d", store.attemptsCalls)
+	}
+	if _, err := svc.ListAttempts(context.Background(), api.Principal{}, "task-1"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("blank principal err = %v", err)
+	}
+	if _, err := svc.ListAttempts(context.Background(), api.Principal{UserID: "user-1", OwnerKind: "user"}, "  "); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("blank task err = %v", err)
 	}
 }

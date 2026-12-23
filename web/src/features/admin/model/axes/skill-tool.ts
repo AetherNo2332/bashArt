@@ -11,16 +11,47 @@
  */
 
 import type {
+  AdminAgentSkillDefaultsResult,
+  AdminAgentSkillDefaultsSnapshot,
+  AdminAgentSkillDefaultsUpdateDraft,
   AdminListPage,
   AdminRow,
+  AdminSkillCurationResult,
+  AdminSkillCurationSnapshot,
+  AdminSkillCurationUpdateDraft,
+  AdminSkillDefaultScope,
+  AdminSkillDetail,
+  AdminSkillDetailResult,
+  AdminSkillFilesResult,
+  AdminSkillFilesSaveResult,
+  AdminSkillQuery,
+  AdminSkillSaveFilesDraft,
+  AdminSkillStatus,
+  AdminSkillSummaryResult,
+  AdminSkillUpdateDraft,
 } from '../types'
+import type { AdminActionResult } from './shared'
 
 /** 技能、工具与提示素材轴的端口：只含本轴操作，实现由 app 装配层注入。 */
 export interface SkillToolPorts {
   listPlugins(): Promise<AdminListPage<AdminRow>>
   listWorkbenchTools(): Promise<AdminListPage<AdminRow>>
   listPoseLibrary(): Promise<AdminListPage<AdminRow>>
-  listSkills(): Promise<AdminListPage<AdminRow>>
+  listSkills(query?: AdminSkillQuery): Promise<AdminListPage<AdminRow>>
+  getAdminSkill(id: string): Promise<AdminSkillDetail | null>
+  updateAdminSkill(id: string, draft: AdminSkillUpdateDraft): Promise<AdminSkillDetailResult>
+  updateAdminSkillStatus(
+    id: string,
+    status: AdminSkillStatus,
+    expectedRevision?: number,
+  ): Promise<AdminSkillSummaryResult>
+  deleteAdminSkill(id: string): Promise<AdminActionResult>
+  readAdminSkillFiles(id: string): Promise<AdminSkillFilesResult | null>
+  saveAdminSkillFiles(id: string, draft: AdminSkillSaveFilesDraft): Promise<AdminSkillFilesSaveResult>
+  getAdminCuration(): Promise<AdminSkillCurationSnapshot | null>
+  updateAdminCuration(draft: AdminSkillCurationUpdateDraft): Promise<AdminSkillCurationResult>
+  getAgentSkillDefaults(scope?: AdminSkillDefaultScope): Promise<AdminAgentSkillDefaultsSnapshot | null>
+  updateAgentSkillDefaults(draft: AdminAgentSkillDefaultsUpdateDraft): Promise<AdminAgentSkillDefaultsResult>
   listSkillCategories(): Promise<AdminListPage<AdminRow>>
   listPromptTemplates(): Promise<AdminListPage<AdminRow>>
   listAgentLessons(): Promise<AdminListPage<AdminRow>>

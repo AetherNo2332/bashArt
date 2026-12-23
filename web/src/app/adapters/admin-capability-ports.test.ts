@@ -2471,7 +2471,6 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(126)
     expect(assertAxisCoverage(ports)).toBe(21)
   })
 

@@ -21,6 +21,8 @@ export interface RunSessionFactoryInput {
   lease: Lease;
   snapshot: Snapshot;
   workRoot: string;
+  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
+  systemPrompt?: string;
 }
 
 export type RunSessionFactory = (input: RunSessionFactoryInput) => RunSession;
@@ -31,6 +33,8 @@ export interface ExecuteClaimedRunOptions {
   bridge: RunBridge;
   claim: Claim;
   workRoot: string;
+  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
+  systemPrompt?: string;
   /**
    * Hard-stop signal fired once the drain grace has elapsed. It only aborts
    * local work: the run stays recoverable (no terminal/cancel write).
@@ -55,6 +59,7 @@ function defaultSessionFactory(input: RunSessionFactoryInput): RunSession {
     bridge: input.bridge,
     lease: input.lease,
     workRoot: input.workRoot,
+    ...(input.systemPrompt !== undefined ? { systemPrompt: input.systemPrompt } : {}),
   });
 }
 
@@ -113,7 +118,13 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
     if (snapshot.cancel_requested) return;
 
     const factory = options.createSession ?? defaultSessionFactory;
-    session = factory({ bridge, lease, snapshot, workRoot });
+    session = factory({
+      bridge,
+      lease,
+      snapshot,
+      workRoot,
+      ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
+    });
     outcome = await session.execute(requestSignal);
   } catch (error) {
     runError = error;

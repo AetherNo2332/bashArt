@@ -78,14 +78,27 @@ export interface MemoryItem {
   updatedAt: number
 }
 
-export type FeedbackStatus = 'open' | 'archived'
+export type FeedbackCategory = 'bug' | 'feature' | 'billing' | 'other'
+export type FeedbackStatus = 'open' | 'in_progress' | 'resolved' | 'archived'
+
+export interface FeedbackDraft {
+  category: FeedbackCategory
+  title: string
+  content: string
+}
 
 export interface FeedbackItem {
   id: string
-  type: string
-  status: FeedbackStatus
+  category: string
   title: string
+  content: string
+  status: FeedbackStatus
+  adminReply: string
+  repliedAt: number | null
+  archivedAt: number | null
+  revision: number
   createdAt: number
+  updatedAt: number
 }
 
 /** 钱包余额（积分单位；由后端微积分换算，前端不做金额换算）。 */

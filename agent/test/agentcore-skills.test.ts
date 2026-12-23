@@ -1,0 +1,291 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  AgentCoreError,
+  DEFAULT_AGENT_SYSTEM_PROMPT,
+  SKILLS_BLOCK_CLOSE,
+  SKILLS_BLOCK_OPEN,
+  buildInitialSnapshot,
+  createSnapshotBuilder,
+  formatSkillsPromptSection,
+  resolveStaticProfile,
+  type AgentCoreErrorCode,
+  type ResolvedSkill,
+} from "../src/agentcore/index.js";
+import type { ModelRequest } from "../src/frames.js";
+import { PROTOCOL, validateRawFrame } from "../src/protocol.js";
+import type { SnapshotBuildRequest } from "../src/scheduler/types.js";
+import { createModelStream } from "../src/worker/model.js";
+import { PiRunSession, type OpenPiSessionInput, type PiSessionHost } from "../src/worker/pi-session.js";
+import {
+  MESSAGE,
+  OWNER,
+  RUN,
+  SESSION,
+  makeMessage,
+  makePlatform,
+  makeSession,
+  makeStore,
+} from "./agentcore-helpers.js";
+
+function buildInput(
+  platform: SnapshotBuildRequest["platform"],
+  overrides: { message?: Partial<ReturnType<typeof makeMessage>>; session?: Partial<ReturnType<typeof makeSession>> } = {},
+): SnapshotBuildRequest {
+  return {
+    runId: RUN,
+    ownerUserId: OWNER,
+    sessionId: SESSION,
+    messageId: MESSAGE,
+    session: makeSession(overrides.session),
+    message: makeMessage(overrides.message),
+    delegation: "delegation.token",
+    store: makeStore().store,
+    platform,
+  };
+}
+
+async function expectCodeAsync(fn: () => Promise<unknown>, code: AgentCoreErrorCode): Promise<void> {
+  await assert.rejects(fn, (error: unknown) => error instanceof AgentCoreError && error.code === code);
+}
+
+const SKILL_ALPHA: ResolvedSkill = {
+  id: "alpha",
+  name: "Alpha Critique",
+  version: "1.2.0",
+  instructions: "Check composition, framing, and lighting balance.",
+};
+
+const SKILL_BETA: ResolvedSkill = {
+  id: "beta",
+  name: "Beta Script",
+  instructions: "Keep dialogue crisp and character-driven.",
+};
+
+const SKILL_GAMMA: ResolvedSkill = {
+  id: "gamma",
+  name: "Gamma Color",
+  version: "2",
+  instructions: "Prefer restrained filmic contrast.",
+};
+
+test("skills: empty or unconfigured skills keep snapshot output byte-for-byte unchanged", async () => {
+  const fake = makePlatform();
+  const baseline = await buildInitialSnapshot(buildInput(fake.platform));
+  const withEmpty = await buildInitialSnapshot(buildInput(fake.platform), {
+    staticProfile: { resolvedSkills: [] },
+  });
+  const withIdsOnly = await buildInitialSnapshot(
+    buildInput(fake.platform, { message: { skillIdsJson: '["alpha"]' } }),
+    { staticProfile: { skills: ["alpha"] } },
+  );
+
+  assert.deepEqual(Object.keys(baseline), ["snapshot", "snapshotJson"]);
+  assert.deepEqual(Object.keys(withEmpty), ["snapshot", "snapshotJson"]);
+  assert.deepEqual(Object.keys(withIdsOnly), ["snapshot", "snapshotJson"]);
+  assert.equal("systemPrompt" in baseline, false);
+  assert.equal("systemPrompt" in withEmpty, false);
+  assert.equal("systemPrompt" in withIdsOnly, false);
+  assert.equal(withEmpty.snapshotJson, baseline.snapshotJson);
+  assert.equal(withIdsOnly.snapshotJson, baseline.snapshotJson);
+});
+
+test("skills: resolvedSkills derives admitted skills when skills is omitted", () => {
+  const profile = resolveStaticProfile({ resolvedSkills: [SKILL_BETA, SKILL_ALPHA] });
+  assert.deepEqual(profile.skills, ["beta", "alpha"]);
+  assert.equal(profile.resolvedSkills?.length, 2);
+
+  const narrowed = resolveStaticProfile({
+    skills: ["alpha"],
+    resolvedSkills: [SKILL_BETA, SKILL_ALPHA],
+  });
+  assert.deepEqual(narrowed.skills, ["alpha"]);
+});
+
+test("skills: valid subset injects only selected skill instructions without mutating wire snapshot", async () => {
+  const fake = makePlatform();
+  const baseline = await buildInitialSnapshot(buildInput(fake.platform));
+  const built = await buildInitialSnapshot(
+    buildInput(fake.platform, { message: { skillIdsJson: '["beta"]' } }),
+    { staticProfile: { resolvedSkills: [SKILL_ALPHA, SKILL_BETA, SKILL_GAMMA] } },
+  );
+
+  assert.equal(built.snapshotJson, baseline.snapshotJson);
+  assert.equal("skills" in (built.snapshot as unknown as Record<string, unknown>), false);
+  assert.equal(
+    validateRawFrame(JSON.stringify({ type: "snapshot.result", protocol: PROTOCOL, snapshot: built.snapshot })).valid,
+    true,
+  );
+  assert.equal(typeof built.systemPrompt, "string");
+  assert.ok(built.systemPrompt!.startsWith(DEFAULT_AGENT_SYSTEM_PROMPT));
+  assert.ok(built.systemPrompt!.includes(SKILLS_BLOCK_OPEN));
+  assert.ok(built.systemPrompt!.includes(SKILLS_BLOCK_CLOSE));
+  assert.ok(built.systemPrompt!.includes(SKILL_BETA.instructions));
+  assert.equal(built.systemPrompt!.includes(SKILL_ALPHA.instructions), false);
+  assert.equal(built.systemPrompt!.includes(SKILL_GAMMA.instructions), false);
+
+  // Builder passes the same runtime-only systemPrompt through while staying BuildSnapshot-compatible.
+  const builder = createSnapshotBuilder({
+    platform: fake.platform,
+    staticProfile: { resolvedSkills: [SKILL_ALPHA, SKILL_BETA] },
+  });
+  const fromBuilder = await builder(buildInput(fake.platform, { message: { skillIdsJson: '["alpha"]' } }));
+  assert.equal(fromBuilder.snapshotJson, baseline.snapshotJson);
+  assert.equal((fromBuilder as { systemPrompt?: string }).systemPrompt?.includes(SKILL_ALPHA.instructions), true);
+  assert.equal((fromBuilder as { systemPrompt?: string }).systemPrompt?.includes(SKILL_BETA.instructions), false);
+});
+
+test("skills: unallowed skill fails closed with skill_not_allowed", async () => {
+  const fake = makePlatform();
+  await expectCodeAsync(
+    () =>
+      buildInitialSnapshot(
+        buildInput(fake.platform, { message: { skillIdsJson: '["alpha","unknown"]' } }),
+        { staticProfile: { resolvedSkills: [SKILL_ALPHA] } },
+      ),
+    "skill_not_allowed",
+  );
+  // Explicit skills list further narrows resolvedSkills.
+  await expectCodeAsync(
+    () =>
+      buildInitialSnapshot(
+        buildInput(fake.platform, { message: { skillIdsJson: '["beta"]' } }),
+        { staticProfile: { skills: ["alpha"], resolvedSkills: [SKILL_ALPHA, SKILL_BETA] } },
+      ),
+    "skill_not_allowed",
+  );
+});
+
+test("skills: formatSkillsPromptSection orders deterministically by id and deduplicates", () => {
+  const first = formatSkillsPromptSection([SKILL_GAMMA, SKILL_ALPHA, SKILL_BETA, SKILL_ALPHA]);
+  const second = formatSkillsPromptSection([SKILL_BETA, SKILL_GAMMA, SKILL_ALPHA]);
+  assert.equal(first, second);
+  assert.equal(formatSkillsPromptSection([]), "");
+
+  const alphaIdx = first.indexOf("[alpha]");
+  const betaIdx = first.indexOf("[beta]");
+  const gammaIdx = first.indexOf("[gamma]");
+  assert.ok(alphaIdx > 0 && alphaIdx < betaIdx && betaIdx < gammaIdx);
+  assert.equal(first.match(/\[alpha\]/g)?.length, 1);
+  assert.ok(first.includes("## Alpha Critique (v1.2.0) [alpha]"));
+  assert.ok(first.includes("## Beta Script [beta]"));
+  assert.ok(first.includes("## Gamma Color (v2) [gamma]"));
+});
+
+test("skills: empty request injects full admitted resolved set in deterministic order", async () => {
+  const fake = makePlatform();
+  const built = await buildInitialSnapshot(buildInput(fake.platform), {
+    staticProfile: { resolvedSkills: [SKILL_GAMMA, SKILL_ALPHA] },
+  });
+  assert.equal(typeof built.systemPrompt, "string");
+  const alphaIdx = built.systemPrompt!.indexOf("[alpha]");
+  const gammaIdx = built.systemPrompt!.indexOf("[gamma]");
+  assert.ok(alphaIdx > 0 && alphaIdx < gammaIdx);
+});
+
+test("skills: formatSkillsPromptSection enforces maxChars truncation cap", () => {
+  const largeSkill: ResolvedSkill = {
+    id: "large",
+    name: "Large Skill",
+    instructions: "X".repeat(2000),
+  };
+  const capped = formatSkillsPromptSection([largeSkill], 320);
+  assert.ok(capped.length <= 320);
+  assert.ok(capped.includes("truncated"));
+  assert.ok(capped.endsWith(SKILLS_BLOCK_CLOSE));
+
+  const tiny = formatSkillsPromptSection([largeSkill], 12);
+  assert.ok(tiny.length <= 12);
+  assert.equal(formatSkillsPromptSection([largeSkill], 0), "");
+
+  assert.throws(
+    () => formatSkillsPromptSection([largeSkill], -1),
+    (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_input",
+  );
+});
+
+test("skills: resolveStaticProfile rejects malformed or duplicate resolvedSkills", () => {
+  assert.throws(
+    () => resolveStaticProfile({ resolvedSkills: [SKILL_ALPHA, { ...SKILL_ALPHA }] }),
+    (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_profile",
+  );
+  assert.throws(
+    () => resolveStaticProfile({ resolvedSkills: [{ id: "", name: "Bad", instructions: "x" }] }),
+    (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_profile",
+  );
+  assert.throws(
+    () => resolveStaticProfile({ resolvedSkills: [{ id: "a", name: "", instructions: "x" }] }),
+    (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_profile",
+  );
+});
+
+test("skills: BuiltSnapshotWithPrompt.systemPrompt flows into PiRunSession and model-step request without entering snapshotJson", async () => {
+  const fake = makePlatform();
+  const built = await buildInitialSnapshot(
+    buildInput(fake.platform, { message: { skillIdsJson: '["alpha"]' } }),
+    { staticProfile: { resolvedSkills: [SKILL_ALPHA, SKILL_BETA], allowedToolNames: [] } },
+  );
+  assert.equal(built.snapshotJson.includes("systemPrompt"), false);
+  assert.equal(built.snapshotJson.includes(SKILL_ALPHA.instructions), false);
+  assert.ok(built.systemPrompt?.includes(SKILL_ALPHA.instructions));
+
+  const base = await mkdtemp(join(tmpdir(), "bashart-skills-wire-"));
+  try {
+    const modelRequests: ModelRequest[] = [];
+    let capturedHostInput: OpenPiSessionInput | undefined;
+    const host: PiSessionHost = async (input) => {
+      capturedHostInput = input;
+      return {
+        async prompt(text: string): Promise<void> {
+          const stream = input.stream.streamSimple(
+            { api: "x", provider: "test", id: "model_a", name: "model_a" } as never,
+            { messages: [{ role: "system", content: "must not leak", timestamp: 0 }, { role: "user", content: text, timestamp: 1 }] } as never,
+            {} as never,
+          );
+          for await (const _event of stream as AsyncIterable<unknown>) {
+            // Drain stream events so modelStep completes.
+          }
+        },
+        async abort(): Promise<void> {},
+        dispose(): void {},
+        finalAssistant() {
+          return { text: "ok", stopReason: "stop" };
+        },
+      };
+    };
+    const session = new PiRunSession({
+      snapshot: built.snapshot,
+      ...(built.systemPrompt !== undefined ? { systemPrompt: built.systemPrompt } : {}),
+      bridge: {
+        async modelStep(_lease, stepId, _stepIndex, request) {
+          modelRequests.push(request);
+          return {
+            type: "model-step.result",
+            protocol: PROTOCOL,
+            step_id: stepId,
+            status: "completed",
+            message: { text: "ok", tool_calls: [] },
+            usage: { input_tokens: 1, output_tokens: 1 },
+            stop_reason: "stop",
+            cost_microcredits: 0,
+          };
+        },
+      },
+      lease: { run_id: built.snapshot.run_id, lease_id: "lease_01", fence: 1 },
+      workRoot: join(base, "work"),
+      host,
+      createModelStream,
+    });
+    const outcome = await session.execute(new AbortController().signal);
+    assert.deepEqual(outcome, { status: "succeeded", finalText: "ok" });
+    assert.equal(capturedHostInput?.systemPrompt, built.systemPrompt);
+    assert.equal(modelRequests.length, 1);
+    assert.equal(modelRequests[0]?.system, built.systemPrompt);
+    await session.dispose();
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});

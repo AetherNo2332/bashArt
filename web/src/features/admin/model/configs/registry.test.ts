@@ -126,6 +126,10 @@ describe('admin 配置对象注册表', () => {
       'workbench-tools',
       'billing-auto-refund',
       'referral-settings',
+      'feedbacks',
+      'skills',
+      'skill-edit',
+      'skill-curation',
       'overview',
     ]
     for (const id of wired) {
@@ -136,12 +140,8 @@ describe('admin 配置对象注册表', () => {
     }
 
     const missing: Array<[string, GapId, string]> = [
-      ['feedbacks', 'B-06', 'admin.gap.B-06'],
       ['plugins', 'B-05', 'admin.gap.B-05'],
       ['pose-library', 'B-06', 'admin.gap.B-06'],
-      ['skills', 'B-05', 'admin.gap.B-05'],
-      ['skill-edit', 'B-05', 'admin.gap.B-05'],
-      ['skill-curation', 'B-05', 'admin.gap.B-05'],
       ['prompt-templates', 'B-05', 'admin.gap.B-05'],
       ['ecommerce-agent', 'B-06', 'admin.gap.B-06'],
       ['ecommerce-library', 'B-06', 'admin.gap.B-06'],
@@ -161,15 +161,13 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('真缺后端的 8 个 disabled:true 动作保持不变', () => {
+  test('真缺后端的 6 个 disabled:true 动作保持不变', () => {
     const disabled = ADMIN_CONFIGS.flatMap((config) =>
       (config.actions ?? [])
         .filter((action) => action.disabled === true)
         .map((action) => `${config.id}:${action.key}`),
     )
     expect(disabled).toEqual([
-      'skill-edit:save',
-      'skill-edit:delete',
       'ecommerce-agent:save',
       'agent:save',
       'ark-private-assets:save',
@@ -215,18 +213,25 @@ describe('admin 配置对象注册表', () => {
     )
   })
 
-  test('runtime-policy 已接通：无 capability 缺口，JSON 字段必填', () => {
+  test('runtime-policy 已接通：无 capability 缺口，8 个强类型数字字段对齐 policy.go', () => {
     const config = configById('runtime-policy')
     expect(config?.gap).toBeUndefined()
     expect(config?.gapLabelKey).toBeUndefined()
-    expect(config?.fields).toEqual([
-      {
-        key: 'policy',
-        labelKey: 'admin.field.runtimePolicy',
-        kind: 'json',
-        required: true,
-        placeholderKey: 'admin.field.runtimePolicy.placeholder',
-      },
+    expect(config?.fields?.map((field) => ({
+      key: field.key,
+      policyKey: field.policyKey,
+      kind: field.kind,
+      min: field.min,
+      max: field.max,
+    }))).toEqual([
+      { key: 'upstreamRequestTimeoutSeconds', policyKey: 'request.upstream_request_timeout_seconds', kind: 'number', min: 10, max: 600 },
+      { key: 'requestMaxErrorBodyKB', policyKey: 'request.max_error_body_kb', kind: 'number', min: 4, max: 1024 },
+      { key: 'taskExecutionTimeoutSeconds', policyKey: 'task.execution_timeout_seconds', kind: 'number', min: 10, max: 3600 },
+      { key: 'taskMaxConcurrency', policyKey: 'task.max_concurrency', kind: 'number', min: 1, max: 999 },
+      { key: 'agentMaxStepsPerTurn', policyKey: 'task.agent_max_steps_per_turn', kind: 'number', min: 1, max: 100 },
+      { key: 'agentMaxToolCallsPerStep', policyKey: 'task.agent_max_tool_calls_per_step', kind: 'number', min: 1, max: 64 },
+      { key: 'agentMaxQueuePerSession', policyKey: 'task.agent_max_queue_per_session', kind: 'number', min: 1, max: 100 },
+      { key: 'agentMaxQueuePerUser', policyKey: 'task.agent_max_queue_per_user', kind: 'number', min: 1, max: 200 },
     ])
   })
 

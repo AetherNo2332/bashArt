@@ -14,6 +14,7 @@ import type {
   AgentSessionMessageToolCallDTO,
   AgentSessionTraceDTO,
 } from '@/capabilities/agent'
+import type { SkillsCatalogPort } from '@/capabilities/skills'
 import {
   createUnavailableAgentPorts,
   isTerminalRunStatus,
@@ -43,6 +44,7 @@ import {
   type ModelOption,
   type QueueEntryStatus,
   type SendMode,
+  type SkillSummary,
   type ToolCallEntry,
 } from '@/features/agent'
 
@@ -70,6 +72,8 @@ export interface AgentCapabilityPortsOptions {
   /** 当前登录账号 scope；变化时 Host 会关闭面板并清会话态。 */
   accountScope: string
   fallback?: AgentPorts
+  /** 可选技能目录端口（`GET /skills/resolved`）；未注入时沿用 fallback 空实现。 */
+  skills?: Pick<SkillsCatalogPort, 'resolveSkills'>
   /** 提交幂等键生成器；测试可注入稳定实现。 */
   newId?: () => string
   now?: () => number
@@ -818,7 +822,20 @@ export function createAgentCapabilityPorts(
     subscribeEvents,
     decideApproval,
     listModels,
-    listSkills: (scope, signal) => fallbackTransport.listSkills(scope, signal),
+    listSkills: async (scope, signal) => {
+      if (options.skills === undefined) return fallbackTransport.listSkills(scope, signal)
+      const snapshot = await options.skills.resolveSkills(scope.kind, signal)
+      return snapshot.items.map(
+        (item): SkillSummary => ({
+          id: item.skillId,
+          label: item.name,
+          description: item.summary,
+          locked: item.source === 'default',
+          version: item.versionLabel,
+          source: item.source === 'default' ? 'default' : 'installed',
+        }),
+      )
+    },
     listSessions,
     listRuns,
     getRun,

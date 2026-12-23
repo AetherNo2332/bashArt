@@ -647,6 +647,7 @@ func TestWorkerPoll_EffectiveTimeoutCapsAtMinimum(t *testing.T) {
 }
 
 type workerTestPolicy struct {
+	mu    sync.Mutex
 	limit int64
 	err   error
 	calls atomic.Int32
@@ -654,10 +655,19 @@ type workerTestPolicy struct {
 
 func (p *workerTestPolicy) Limit(context.Context, string) (int64, error) {
 	p.calls.Add(1)
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.err != nil {
 		return 0, p.err
 	}
 	return p.limit, nil
+}
+
+func (p *workerTestPolicy) set(limit int64, err error) {
+	p.mu.Lock()
+	p.limit = limit
+	p.err = err
+	p.mu.Unlock()
 }
 
 func TestWorkerTaskExecutionTimeout_MissingRowUsesConsumerDefault(t *testing.T) {
@@ -759,8 +769,8 @@ func TestWorkerRunExecutionController_UsesPolicyLimit(t *testing.T) {
 	if got := atomic.LoadInt32(&calls); got != 3 {
 		t.Fatalf("runOnce calls = %d, want 3", got)
 	}
-	if policy.calls.Load() != 1 {
-		t.Fatalf("policy calls = %d, want one concurrency read for the pool", policy.calls.Load())
+	if policy.calls.Load() < 1 {
+		t.Fatalf("policy calls = %d, want at least one concurrency read", policy.calls.Load())
 	}
 	cancel()
 	select {
@@ -770,6 +780,305 @@ func TestWorkerRunExecutionController_UsesPolicyLimit(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&peak); got != 3 {
 		t.Fatalf("peak concurrency = %d, want policy limit 3", got)
+	}
+}
+
+func TestWorkerConcurrency_HotScaleUp(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	policy := &workerTestPolicy{limit: 1}
+	worker := &WorkerRuntime{policy: policy}
+	started := make(chan struct{}, 10)
+	runOnce := func(ctx context.Context) (bool, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.runExecutionController(ctx, 2*time.Millisecond, runOnce)
+	}()
+
+	waitForSignals(t, started, 1, "initial limit 1")
+	select {
+	case <-started:
+		t.Fatal("controller started more than 1 slot at initial limit")
+	case <-time.After(25 * time.Millisecond):
+	}
+
+	policy.set(3, nil)
+	waitForSignals(t, started, 2, "scaled limit 3")
+	select {
+	case <-started:
+		t.Fatal("controller started more than 3 slots after scale-up")
+	case <-time.After(25 * time.Millisecond):
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("execution controller leaked slots after cancellation")
+	}
+}
+
+func TestWorkerConcurrency_HotScaleDownGraceful(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	policy := &workerTestPolicy{limit: 3}
+	worker := &WorkerRuntime{policy: policy}
+
+	type inflightCall struct {
+		ctx     context.Context
+		release chan struct{}
+	}
+	entered := make(chan inflightCall, 10)
+	var canceledBeforeRelease atomic.Int32
+	runOnce := func(ctx context.Context) (bool, error) {
+		call := inflightCall{ctx: ctx, release: make(chan struct{})}
+		entered <- call
+		<-call.release
+		if ctx.Err() != nil {
+			canceledBeforeRelease.Add(1)
+		}
+		return false, nil
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.runExecutionController(ctx, 2*time.Millisecond, runOnce)
+	}()
+
+	firstWave := make([]inflightCall, 3)
+	for i := range firstWave {
+		select {
+		case firstWave[i] = <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("expected 3 initial slots, got %d", i)
+		}
+	}
+
+	// Lower limit to 1 while all 3 tasks are still in flight.
+	policy.set(1, nil)
+	time.Sleep(25 * time.Millisecond)
+
+	for i, call := range firstWave {
+		if call.ctx.Err() != nil {
+			t.Fatalf("in-flight slot %d was canceled during hot scale-down: %v", i, call.ctx.Err())
+		}
+	}
+
+	// Release all 3 in-flight tasks; only 1 surviving slot should re-enter.
+	for _, call := range firstWave {
+		close(call.release)
+	}
+	var survivor inflightCall
+	select {
+	case survivor = <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("surviving slot did not re-enter after scale-down")
+	}
+	select {
+	case extra := <-entered:
+		close(extra.release)
+		t.Fatal("scaled-down slot started another runOnce instead of exiting")
+	case <-time.After(40 * time.Millisecond):
+	}
+	if got := canceledBeforeRelease.Load(); got != 0 {
+		t.Fatalf("in-flight calls canceled before release = %d, want 0", got)
+	}
+
+	cancel()
+	close(survivor.release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("execution controller did not drain after cancellation")
+	}
+}
+
+func TestWorkerConcurrency_PolicyErrorKeepsRunningPool(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	policy := &workerTestPolicy{limit: 2}
+	var reports atomic.Int32
+	worker := &WorkerRuntime{policy: policy, Report: func(error) { reports.Add(1) }}
+
+	started := make(chan struct{}, 10)
+	runOnce := func(ctx context.Context) (bool, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		worker.runExecutionController(ctx, 2*time.Millisecond, runOnce)
+	}()
+
+	waitForSignals(t, started, 2, "initial limit 2")
+	policy.set(0, errors.New("policy store unavailable"))
+
+	deadline := time.Now().Add(2 * time.Second)
+	for reports.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := reports.Load(); got < 2 {
+		t.Fatalf("policy failure reports = %d, want repeated reports while running", got)
+	}
+	select {
+	case <-started:
+		t.Fatal("controller spawned an extra slot during policy error")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	// Recovering the policy at limit 3 adds one more slot.
+	policy.set(3, nil)
+	waitForSignals(t, started, 1, "recovered limit 3")
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("execution controller did not drain after cancellation")
+	}
+}
+
+func TestWorkerAcquireChannelSlot(t *testing.T) {
+	ctx := context.Background()
+	w := &WorkerRuntime{}
+	rel, err := w.acquireChannelSlot(ctx, "ch-1")
+	if err != nil {
+		t.Fatalf("nil limiter acquireChannelSlot = %v", err)
+	}
+	rel()
+
+	limiter := NewChannelLimiter()
+	w = &WorkerRuntime{
+		Limiter: limiter,
+		ChannelLimit: func(_ context.Context, channelID string) (int, error) {
+			if channelID == "err" {
+				return 0, errors.New("lookup failed")
+			}
+			return 1, nil
+		},
+	}
+	if _, err := w.acquireChannelSlot(ctx, "err"); err == nil {
+		t.Fatal("expected ChannelLimit lookup error")
+	}
+	rel, err = w.acquireChannelSlot(ctx, "")
+	if err != nil {
+		t.Fatalf("empty channelID acquireChannelSlot = %v", err)
+	}
+	rel()
+
+	rel1, err := w.acquireChannelSlot(ctx, "ch-1")
+	if err != nil {
+		t.Fatalf("first acquireChannelSlot = %v", err)
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer cancel()
+	if _, err := w.acquireChannelSlot(waitCtx, "ch-1"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second acquireChannelSlot err = %v, want context.DeadlineExceeded", err)
+	}
+	rel1()
+	assertLimiterEmpty(t, limiter)
+}
+
+func TestRunAdditionalWorkers_HonorsConcurrencyPolicy(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	policy := &workerTestPolicy{limit: 2}
+	canvasReader := newBlockingClaimReader()
+	dramaReader := newBlockingClaimReader()
+	platform := &Platform{
+		extraWorkers: []*WorkerRuntime{
+			{consumerKind: "canvas", policy: policy, tasks: canvasReader},
+			{consumerKind: "drama", policy: policy, tasks: dramaReader},
+		},
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		platform.RunAdditionalWorkers(ctx, 2*time.Millisecond)
+	}()
+
+	waitForSignals(t, canvasReader.entered, 2, "canvas limit 2")
+	waitForSignals(t, dramaReader.entered, 2, "drama limit 2")
+	select {
+	case <-canvasReader.entered:
+		t.Fatal("canvas extra worker exceeded policy limit 2")
+	case <-dramaReader.entered:
+		t.Fatal("drama extra worker exceeded policy limit 2")
+	case <-time.After(30 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunAdditionalWorkers did not return after cancellation")
+	}
+	if got := canvasReader.peak.Load(); got != 2 {
+		t.Fatalf("canvas peak concurrency = %d, want 2", got)
+	}
+	if got := dramaReader.peak.Load(); got != 2 {
+		t.Fatalf("drama peak concurrency = %d, want 2", got)
+	}
+}
+
+type blockingClaimReader struct {
+	entered chan struct{}
+	active  atomic.Int32
+	peak    atomic.Int32
+}
+
+func newBlockingClaimReader() *blockingClaimReader {
+	return &blockingClaimReader{entered: make(chan struct{}, 10)}
+}
+
+func (b *blockingClaimReader) DeliverPending(context.Context, string, int) (int, error) {
+	return 0, nil
+}
+
+func (b *blockingClaimReader) ClaimScoped(ctx context.Context, _, _, _, _ string, _ time.Duration) (taskapi.Claim, error) {
+	cur := b.active.Add(1)
+	updatePeak(&b.peak, cur)
+	b.entered <- struct{}{}
+	<-ctx.Done()
+	b.active.Add(-1)
+	return taskapi.Claim{}, ctx.Err()
+}
+
+func (b *blockingClaimReader) FenceClaimed(context.Context, string, string) (taskapi.Lease, error) {
+	return taskapi.Lease{}, nil
+}
+
+func (b *blockingClaimReader) RenewClaimed(context.Context, taskapi.Lease, time.Duration) (taskapi.Lease, error) {
+	return taskapi.Lease{}, nil
+}
+
+func (b *blockingClaimReader) MarkAccepted(context.Context, taskapi.Lease, string) error {
+	return nil
+}
+
+func (b *blockingClaimReader) CompleteClaimed(context.Context, taskapi.Lease, taskapi.Completion) error {
+	return nil
+}
+
+func (b *blockingClaimReader) FailClaimed(context.Context, taskapi.Lease, string, string) error {
+	return nil
+}
+
+func (b *blockingClaimReader) FailClaimedWithEvidence(context.Context, taskapi.Lease, taskapi.Completion) error {
+	return nil
+}
+
+func waitForSignals(t *testing.T, ch <-chan struct{}, count int, label string) {
+	t.Helper()
+	for i := 0; i < count; i++ {
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for signal %d/%d (%s)", i+1, count, label)
+		}
 	}
 }
 

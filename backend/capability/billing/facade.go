@@ -10,17 +10,21 @@ import "bashart/backend/capability/billing/api"
 type (
 	Quoter              = api.Quoter
 	OrderManager        = api.OrderManager
+	RetryPreparer       = api.RetryPreparer
 	Wallet              = api.Wallet
 	AdminRead           = api.AdminRead
 	AdminAccountsReader = api.AdminAccountsReader
+	CreditPolicyManager = api.CreditPolicyManager
 
-	Quote        = api.Quote
-	QuoteLine    = api.QuoteLine
-	QuoteRequest = api.QuoteRequest
-	Order        = api.Order
-	Account      = api.Account
-	LedgerEntry  = api.LedgerEntry
-	Thresholds   = api.Thresholds
+	Quote               = api.Quote
+	QuoteLine           = api.QuoteLine
+	QuoteRequest        = api.QuoteRequest
+	Order               = api.Order
+	PrepareRetryRequest = api.PrepareRetryRequest
+	Account             = api.Account
+	LedgerEntry         = api.LedgerEntry
+	Thresholds          = api.Thresholds
+	CreditPolicy        = api.CreditPolicy
 
 	LedgerQuery      = api.LedgerQuery
 	LedgerPage       = api.LedgerPage

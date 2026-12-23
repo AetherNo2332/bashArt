@@ -16,10 +16,11 @@ import type { BuildSnapshot, BuiltSnapshot, SnapshotBuildRequest } from "../sche
 import type { Message, Session } from "../store/index.js";
 import { AgentCoreError } from "./errors.js";
 import {
+  formatSkillsPromptSection,
   normalizeProfile,
   parseSkillIdsJson,
   resolveBudgetMicrocredits,
-  resolveSkills,
+  resolveSelectedSkills,
   resolveStaticProfile,
   selectProfileModel,
   selectProfileTools,
@@ -38,6 +39,15 @@ export interface SnapshotBuildOptions {
 }
 
 export interface SnapshotBuilderOptions extends SnapshotBuildOptions {}
+
+/**
+ * Extended snapshot build result carrying the runtime-only system prompt when
+ * resolved skills are selected for the run. The frozen wire `snapshot` and
+ * `snapshotJson` are never modified.
+ */
+export interface BuiltSnapshotWithPrompt extends BuiltSnapshot {
+  systemPrompt?: string;
+}
 
 export interface SnapshotSelection {
   id: string;
@@ -146,7 +156,7 @@ function userRecoveryEntry(id: string, parentId: string | null, runId: string, m
 export async function buildInitialSnapshot(
   input: SnapshotBuildRequest,
   options: SnapshotBuildOptions = {},
-): Promise<BuiltSnapshot> {
+): Promise<BuiltSnapshotWithPrompt> {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     throw new AgentCoreError("invalid_input", "snapshot build input must be an object");
   }
@@ -182,9 +192,11 @@ export async function buildInitialSnapshot(
   const budget = resolveBudgetMicrocredits(normalized, input.message.budgetMicrocredits);
   const selections = parseSelectionsJson(input.message.selectionsJson);
   const requestedSkills = parseSkillIdsJson(input.message.skillIdsJson);
-  // Validation only: the frozen Snapshot schema has no skills field; the run
-  // row already stores the message's skill ids.
-  resolveSkills(staticProfile, requestedSkills);
+  // Fail-closed validation against the static profile. The frozen wire Snapshot
+  // schema has no skills/prompt field, so formatted instructions for selected
+  // resolved skills are attached only to the runtime-only `systemPrompt` field.
+  const selectedSkills = resolveSelectedSkills(staticProfile, requestedSkills);
+  const skillsSection = formatSkillsPromptSection(selectedSkills);
   const tools: ToolSpec[] = selectProfileTools(normalized, { scopeType, staticProfile });
 
   // Continuation recovery (prior terminal runs of this session), if any.
@@ -260,7 +272,12 @@ export async function buildInitialSnapshot(
       `built snapshot violates agentprotocol (${validation.code}): ${validation.message}`,
     );
   }
-  return { snapshot, snapshotJson };
+  if (skillsSection === "") {
+    return { snapshot, snapshotJson };
+  }
+  const basePrompt = staticProfile.systemPrompt;
+  const systemPrompt = basePrompt.trim() !== "" ? `${basePrompt}\n\n${skillsSection}` : skillsSection;
+  return { snapshot, snapshotJson, systemPrompt };
 }
 
 /**

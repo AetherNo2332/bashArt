@@ -60,6 +60,8 @@ export interface RunModelContext {
   signal: AbortSignal;
   /** Next step index after the assistant turns restored from recovery. */
   firstStepIndex: number;
+  /** Optional runtime-only system prompt sent as `request.system` (never from Pi's local default prompt). */
+  systemPrompt?: string;
   /** Confirmed event outbox for this run (omitted by narrow fakes). */
   events?: EventOutbox;
   /** R09: registers the ordered tool calls of one completed model step. */

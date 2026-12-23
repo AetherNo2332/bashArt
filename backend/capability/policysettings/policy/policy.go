@@ -9,6 +9,7 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -100,10 +101,12 @@ type InterceptionSetting struct {
 	Rules   []InterceptionRule `json:"rules"`
 }
 
-// RuntimePolicy is the composite runtime budget. The four groups are loose
-// maps: no typed consumer exists yet, so the validator checks the structural
-// shape and rejects negative numeric leaves rather than mirroring every
-// historical limit field.
+// RuntimePolicy is the composite runtime budget. The four groups remain loose
+// maps for backward compatibility and unknown-leaf preservation; storage
+// capacity and upload limits (default_base_bytes, daily_upload_bytes,
+// max_upload_bytes, grace_period_days, etc.) are owned by
+// capability/storagequota and are intentionally not duplicated onto
+// RuntimePolicyView.
 type RuntimePolicy struct {
 	Resource map[string]any `json:"resource"`
 	Storage  map[string]any `json:"storage"`
@@ -111,9 +114,9 @@ type RuntimePolicy struct {
 	Request  map[string]any `json:"request"`
 }
 
-// Runtime policy bounds and defaults (fail-closed). Only the fields this lane
-// consumes are typed; unknown leaves stay in the loose maps and remain future
-// migration debt.
+// Runtime policy bounds and defaults (fail-closed) for non-storage operational
+// limits. Storage capacity and upload limits live in capability/storagequota.
+// Unknown leaves stay untouched in the loose RuntimePolicy maps.
 const (
 	// DefaultUpstreamRequestTimeoutSeconds bounds one outbound provider/upstream
 	// request when the row is absent or corrupt.
@@ -124,13 +127,151 @@ const (
 	// MaxUpstreamRequestTimeoutSeconds caps the configured timeout so a bad value
 	// cannot hang an upstream call for the whole process lifetime.
 	MaxUpstreamRequestTimeoutSeconds = 600
+
+	// DefaultRequestMaxErrorBodyKB bounds how much upstream error body is read.
+	DefaultRequestMaxErrorBodyKB = 64
+	MinRequestMaxErrorBodyKB     = 4
+	MaxRequestMaxErrorBodyKB     = 1024
+
+	// DefaultTaskExecutionTimeoutSeconds bounds one task execution attempt.
+	DefaultTaskExecutionTimeoutSeconds = 300
+	MinTaskExecutionTimeoutSeconds     = 10
+	MaxTaskExecutionTimeoutSeconds     = 3600
+
+	// DefaultTaskMaxConcurrency bounds concurrent task executions.
+	DefaultTaskMaxConcurrency = 8
+	MinTaskMaxConcurrency     = 1
+	MaxTaskMaxConcurrency     = 999
+
+	// DefaultAgentMaxStepsPerTurn bounds reasoning/tool iterations per agent turn.
+	DefaultAgentMaxStepsPerTurn = 12
+	MinAgentMaxStepsPerTurn     = 1
+	MaxAgentMaxStepsPerTurn     = 100
+
+	// DefaultAgentMaxToolCallsPerStep bounds tool calls emitted in one agent step.
+	DefaultAgentMaxToolCallsPerStep = 8
+	MinAgentMaxToolCallsPerStep     = 1
+	MaxAgentMaxToolCallsPerStep     = 64
+
+	// DefaultAgentMaxQueuePerSession bounds queued turns per agent session.
+	DefaultAgentMaxQueuePerSession = 10
+	MinAgentMaxQueuePerSession     = 1
+	MaxAgentMaxQueuePerSession     = 100
+
+	// DefaultAgentMaxQueuePerUser bounds queued turns per user across sessions.
+	DefaultAgentMaxQueuePerUser = 20
+	MinAgentMaxQueuePerUser     = 1
+	MaxAgentMaxQueuePerUser     = 200
 )
 
-// RuntimePolicyView is the typed projection of the runtime_policy composite.
-// It carries only the limits this lane actually consumes; a missing or corrupt
-// row resolves to DefaultRuntimePolicyView rather than a zero value.
+// RuntimePolicyView is the typed projection of the runtime_policy composite for
+// non-storage operational limits. Storage capacity and upload limits live in
+// capability/storagequota and are intentionally excluded here. A missing or
+// corrupt row resolves to DefaultRuntimePolicyView rather than a zero value.
 type RuntimePolicyView struct {
 	UpstreamRequestTimeoutSeconds int64
+	RequestMaxErrorBodyKB         int64
+	TaskExecutionTimeoutSeconds   int64
+	TaskMaxConcurrency            int64
+	AgentMaxStepsPerTurn          int64
+	AgentMaxToolCallsPerStep      int64
+	AgentMaxQueuePerSession       int64
+	AgentMaxQueuePerUser          int64
+}
+
+type runtimeIntSpec struct {
+	group string
+	key   string
+	min   int64
+	max   int64
+	def   int64
+	field func(*RuntimePolicyView) *int64
+}
+
+// runtimeIntSpecs is the single source of truth shared by validation and
+// decoding for the typed non-storage runtime limits.
+func runtimeIntSpecs() []runtimeIntSpec {
+	return []runtimeIntSpec{
+		{
+			group: "request",
+			key:   "upstream_request_timeout_seconds",
+			min:   MinUpstreamRequestTimeoutSeconds,
+			max:   MaxUpstreamRequestTimeoutSeconds,
+			def:   DefaultUpstreamRequestTimeoutSeconds,
+			field: func(v *RuntimePolicyView) *int64 { return &v.UpstreamRequestTimeoutSeconds },
+		},
+		{
+			group: "request",
+			key:   "max_error_body_kb",
+			min:   MinRequestMaxErrorBodyKB,
+			max:   MaxRequestMaxErrorBodyKB,
+			def:   DefaultRequestMaxErrorBodyKB,
+			field: func(v *RuntimePolicyView) *int64 { return &v.RequestMaxErrorBodyKB },
+		},
+		{
+			group: "task",
+			key:   "execution_timeout_seconds",
+			min:   MinTaskExecutionTimeoutSeconds,
+			max:   MaxTaskExecutionTimeoutSeconds,
+			def:   DefaultTaskExecutionTimeoutSeconds,
+			field: func(v *RuntimePolicyView) *int64 { return &v.TaskExecutionTimeoutSeconds },
+		},
+		{
+			group: "task",
+			key:   "max_concurrency",
+			min:   MinTaskMaxConcurrency,
+			max:   MaxTaskMaxConcurrency,
+			def:   DefaultTaskMaxConcurrency,
+			field: func(v *RuntimePolicyView) *int64 { return &v.TaskMaxConcurrency },
+		},
+		{
+			group: "task",
+			key:   "agent_max_steps_per_turn",
+			min:   MinAgentMaxStepsPerTurn,
+			max:   MaxAgentMaxStepsPerTurn,
+			def:   DefaultAgentMaxStepsPerTurn,
+			field: func(v *RuntimePolicyView) *int64 { return &v.AgentMaxStepsPerTurn },
+		},
+		{
+			group: "task",
+			key:   "agent_max_tool_calls_per_step",
+			min:   MinAgentMaxToolCallsPerStep,
+			max:   MaxAgentMaxToolCallsPerStep,
+			def:   DefaultAgentMaxToolCallsPerStep,
+			field: func(v *RuntimePolicyView) *int64 { return &v.AgentMaxToolCallsPerStep },
+		},
+		{
+			group: "task",
+			key:   "agent_max_queue_per_session",
+			min:   MinAgentMaxQueuePerSession,
+			max:   MaxAgentMaxQueuePerSession,
+			def:   DefaultAgentMaxQueuePerSession,
+			field: func(v *RuntimePolicyView) *int64 { return &v.AgentMaxQueuePerSession },
+		},
+		{
+			group: "task",
+			key:   "agent_max_queue_per_user",
+			min:   MinAgentMaxQueuePerUser,
+			max:   MaxAgentMaxQueuePerUser,
+			def:   DefaultAgentMaxQueuePerUser,
+			field: func(v *RuntimePolicyView) *int64 { return &v.AgentMaxQueuePerUser },
+		},
+	}
+}
+
+func runtimeGroup(value RuntimePolicy, name string) map[string]any {
+	switch name {
+	case "resource":
+		return value.Resource
+	case "storage":
+		return value.Storage
+	case "task":
+		return value.Task
+	case "request":
+		return value.Request
+	default:
+		return nil
+	}
 }
 
 // Capacity policy defaults and bounds (fail-closed). They mirror the legacy
@@ -153,31 +294,51 @@ const (
 // DefaultRuntimePolicyView returns the fail-closed runtime budget used when the
 // row is absent or malformed.
 func DefaultRuntimePolicyView() RuntimePolicyView {
-	return RuntimePolicyView{UpstreamRequestTimeoutSeconds: DefaultUpstreamRequestTimeoutSeconds}
+	var view RuntimePolicyView
+	for _, spec := range runtimeIntSpecs() {
+		*spec.field(&view) = spec.def
+	}
+	return view
 }
 
 // UpstreamRequestTimeout translates the configured request bound to a duration.
 func (v RuntimePolicyView) UpstreamRequestTimeout() time.Duration {
-	seconds := v.UpstreamRequestTimeoutSeconds
-	if seconds < MinUpstreamRequestTimeoutSeconds {
-		seconds = MinUpstreamRequestTimeoutSeconds
-	}
-	if seconds > MaxUpstreamRequestTimeoutSeconds {
-		seconds = MaxUpstreamRequestTimeoutSeconds
-	}
+	seconds := clampInt64(
+		v.UpstreamRequestTimeoutSeconds,
+		MinUpstreamRequestTimeoutSeconds,
+		MaxUpstreamRequestTimeoutSeconds,
+	)
 	return time.Duration(seconds) * time.Second
 }
 
-// clampTimeoutSeconds floors and caps a configured timeout within the safe
-// bounds; a non-positive value falls back to the minimum.
-func clampTimeoutSeconds(seconds int64) int64 {
-	if seconds < MinUpstreamRequestTimeoutSeconds {
-		return MinUpstreamRequestTimeoutSeconds
+// TaskExecutionTimeout translates the configured task execution bound to a duration.
+func (v RuntimePolicyView) TaskExecutionTimeout() time.Duration {
+	seconds := clampInt64(
+		v.TaskExecutionTimeoutSeconds,
+		MinTaskExecutionTimeoutSeconds,
+		MaxTaskExecutionTimeoutSeconds,
+	)
+	return time.Duration(seconds) * time.Second
+}
+
+func clampInt64(value, minVal, maxVal int64) int64 {
+	if value < minVal {
+		return minVal
 	}
-	if seconds > MaxUpstreamRequestTimeoutSeconds {
-		return MaxUpstreamRequestTimeoutSeconds
+	if value > maxVal {
+		return maxVal
 	}
-	return seconds
+	return value
+}
+
+func clampFloat64ToInt64(value float64, minVal, maxVal int64) int64 {
+	if math.IsNaN(value) || value <= float64(minVal) {
+		return minVal
+	}
+	if value >= float64(maxVal) {
+		return maxVal
+	}
+	return int64(value)
 }
 
 // DefaultFeatureAvailability seeds the surface switches. Frontend models and
@@ -278,24 +439,35 @@ func (p *Policy) ValidateInterception(raw json.RawMessage) error {
 	return nil
 }
 
-// ValidateRuntimePolicy checks the four budget groups are present objects and
-// that no numeric leaf is negative.
+// ValidateRuntimePolicy checks the four budget groups are present objects,
+// validates every known typed leaf is an integer within its safe bounds, and
+// rejects negative numeric values on unknown leaves (keeping them allowed).
 func (p *Policy) ValidateRuntimePolicy(raw json.RawMessage) error {
 	value, err := internal.DecodeStrict[RuntimePolicy](raw)
 	if err != nil {
 		return err
 	}
-	groups := map[string]map[string]any{
-		"resource": value.Resource,
-		"storage":  value.Storage,
-		"task":     value.Task,
-		"request":  value.Request,
-	}
-	for name, group := range groups {
-		if group == nil {
+	for _, name := range []string{"resource", "storage", "task", "request"} {
+		if runtimeGroup(value, name) == nil {
 			return fmt.Errorf("%w: runtime_policy.%s group is required", api.ErrInvalidValue, name)
 		}
-		for key, leaf := range group {
+	}
+	for _, spec := range runtimeIntSpecs() {
+		leaf, exists := runtimeGroup(value, spec.group)[spec.key]
+		if !exists {
+			continue
+		}
+		number, ok := leaf.(float64)
+		if !ok || math.IsNaN(number) || math.IsInf(number, 0) || math.Trunc(number) != number ||
+			number < float64(spec.min) || number > float64(spec.max) {
+			return fmt.Errorf(
+				"%w: runtime_policy.%s.%s must be an integer in [%d, %d]",
+				api.ErrInvalidValue, spec.group, spec.key, spec.min, spec.max,
+			)
+		}
+	}
+	for _, name := range []string{"resource", "storage", "task", "request"} {
+		for key, leaf := range runtimeGroup(value, name) {
 			if number, ok := leaf.(float64); ok && number < 0 {
 				return fmt.Errorf("%w: runtime_policy.%s.%s must be non-negative", api.ErrInvalidValue, name, key)
 			}
@@ -330,8 +502,10 @@ func (p *Policy) DecodeRuntimePolicy(raw json.RawMessage) (RuntimePolicyView, er
 		return RuntimePolicyView{}, err
 	}
 	view := DefaultRuntimePolicyView()
-	if seconds, ok := loose.Request["upstream_request_timeout_seconds"].(float64); ok {
-		view.UpstreamRequestTimeoutSeconds = clampTimeoutSeconds(int64(seconds))
+	for _, spec := range runtimeIntSpecs() {
+		if number, ok := runtimeGroup(loose, spec.group)[spec.key].(float64); ok {
+			*spec.field(&view) = clampFloat64ToInt64(number, spec.min, spec.max)
+		}
 	}
 	return view, nil
 }

@@ -6,6 +6,11 @@ import type {
   UserOSSSettingsView,
   UserOSSTestResult,
 } from '@/capabilities/assets'
+import type {
+  FeedbackItem as CapabilityFeedbackItem,
+  FeedbackStatus,
+  FeedbackUserPort,
+} from '@/capabilities/feedback'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
 import type {
   LogicalModelCatalogPort,
@@ -32,6 +37,10 @@ import {
   type AccountUserOSSProbe,
   type AccountUserOSSSettings,
   type AccountWriteResult,
+  type FeedbackDraft,
+  type FeedbackItem,
+  type FeedbackListResult,
+  type FeedbackSubmitResult,
   type ModelDefaultOption,
   type ModelUnit,
   type WalletBalance,
@@ -50,8 +59,9 @@ import {
  * - `POST /identity/oauth/begin`：第三方重绑定跳转；
  * - billing `GET /billing/account`（本人余额）与 `GET /billing/ledger`（本人流水）。
  *
- * 其余账号能力（偏好 / 模型默认 / 提示词模板 / Agent 记忆 / 反馈 / 推广 / 诊断）在
- * identity 合同无对应端点，保持 fallback（不伪造成功）。
+ * 其余账号能力（偏好 / 提示词模板 / Agent 记忆 / 诊断）在当前装配无对应端点，
+ * 保持 fallback（不伪造成功）。反馈（`POST /feedbacks` / `GET /feedbacks/mine`）经可选
+ * 尾部参数 `feedback?: FeedbackUserPort` 注入，未传时回落 fallback。
  *
  * 头像 blob URL 的生命周期由面板在读取头像时装配；端口不持有 object URL。
  */
@@ -211,6 +221,29 @@ function toGrantEntry(grant: StorageQuotaGrant, now: Date): AccountStorageGrantE
   }
 }
 
+function toEpochMs(iso: string | null | undefined): number | null {
+  if (!iso) return null
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) ? ms : null
+}
+
+/** feedback 能力包投影 → account 域反馈条目；时间字段统一转 epoch ms。 */
+function feedbackToDomain(item: CapabilityFeedbackItem): FeedbackItem {
+  return {
+    id: item.id,
+    category: item.category,
+    title: item.title,
+    content: item.content,
+    status: item.status,
+    adminReply: item.adminReply ?? '',
+    repliedAt: toEpochMs(item.repliedAt),
+    archivedAt: toEpochMs(item.archivedAt),
+    revision: item.revision,
+    createdAt: toEpochMs(item.createdAt) ?? 0,
+    updatedAt: toEpochMs(item.updatedAt) ?? 0,
+  }
+}
+
 export function createAccountCapabilityPorts(
   identity: AccountIdentityCapability,
   billing: AccountBillingCapability,
@@ -220,6 +253,7 @@ export function createAccountCapabilityPorts(
   assets: AccountOssCapability,
   fallback: AccountPorts,
   options: { now?: () => number; redirect?: (url: string) => void } = {},
+  feedback?: FeedbackUserPort,
 ): AccountPorts {
   const now = options.now ?? (() => Date.now())
   const redirect = options.redirect ?? ((url: string) => {
@@ -423,6 +457,45 @@ export function createAccountCapabilityPorts(
         return ossProbeToDomain(await assets.testConnection())
       } catch {
         return null
+      }
+    },
+
+    async listFeedbacks(
+      query?: { page?: number; pageSize?: number; status?: FeedbackStatus },
+      signal?: AbortSignal,
+    ): Promise<FeedbackListResult> {
+      if (!feedback) return fallback.listFeedbacks(query, signal)
+      try {
+        const page = await feedback.listMyFeedbacks(query, signal)
+        return {
+          ok: true,
+          items: page.items.map(feedbackToDomain),
+          total: page.total,
+          page: page.page,
+          pageSize: page.pageSize,
+        }
+      } catch (err) {
+        return failure(err)
+      }
+    },
+
+    async submitFeedback(
+      draft: FeedbackDraft,
+      signal?: AbortSignal,
+    ): Promise<FeedbackSubmitResult> {
+      if (!feedback) return fallback.submitFeedback(draft, signal)
+      try {
+        const created = await feedback.createFeedback(
+          {
+            category: draft.category,
+            title: draft.title,
+            content: draft.content,
+          },
+          signal,
+        )
+        return { ok: true, item: feedbackToDomain(created) }
+      } catch (err) {
+        return failure(err)
       }
     },
   }

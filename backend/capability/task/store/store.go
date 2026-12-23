@@ -402,8 +402,42 @@ WHERE t.consumer_kind = ?
 				return errClaimContended
 			}
 			if _, err := txn.Exec(ctx, `UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`,
-				newEpoch, sqldb.TimeText(now), chosen.TaskID); err != nil {
+				newEpoch, nowStamp, chosen.TaskID); err != nil {
 				return err
+			}
+			nextAttemptNo := chosen.Attempts + 1
+			if chosen.Status == "running" {
+				if _, err := txn.Exec(ctx, `UPDATE task_attempts
+SET status = 'released',
+    error_code = CASE WHEN error_code = '' THEN 'lease_expired' ELSE error_code END,
+    error_message = CASE WHEN error_message = '' THEN 'execution lease expired' ELSE error_message END,
+    finished_at = ?
+WHERE task_id = ? AND attempt_no = ? AND status = 'running'`,
+					nowStamp, chosen.TaskID, chosen.Attempts); err != nil {
+					return fmt.Errorf("task/store: release expired attempt: %w", err)
+				}
+			}
+			// RequeueTx pre-inserts a queued attempt row for nextAttemptNo; promote
+			// it in place instead of colliding on idx_task_attempts_task_no.
+			attemptAffected, err := txn.Exec(ctx, `UPDATE task_attempts
+SET worker_id = ?, lease_epoch = ?, status = 'running',
+    error_code = '', error_message = '', started_at = ?, finished_at = ''
+WHERE task_id = ? AND attempt_no = ? AND status = 'queued'`,
+				workerID, newEpoch, nowStamp, chosen.TaskID, nextAttemptNo)
+			if err != nil {
+				return fmt.Errorf("task/store: start queued attempt: %w", err)
+			}
+			if attemptAffected == 0 {
+				attemptID, idErr := s.newID()
+				if idErr != nil || strings.TrimSpace(attemptID) == "" {
+					return fmt.Errorf("task/store: mint attempt id: %w", errOrEmpty(idErr))
+				}
+				if _, err := txn.Exec(ctx, `INSERT INTO task_attempts
+(attempt_id, task_id, attempt_no, worker_id, lease_epoch, status, error_code, error_message, started_at, finished_at)
+VALUES (?, ?, ?, ?, ?, 'running', '', '', ?, '')`,
+					attemptID, chosen.TaskID, nextAttemptNo, workerID, newEpoch, nowStamp); err != nil {
+					return fmt.Errorf("task/store: insert running attempt: %w", err)
+				}
 			}
 			updated := *chosen
 			updated.TaskEpoch = newEpoch
@@ -412,7 +446,7 @@ WHERE t.consumer_kind = ?
 			updated.LeaseExpiresAt = newExpiry
 			updated.Status = "running"
 			updated.Stage = "claimed"
-			updated.Attempts++
+			updated.Attempts = nextAttemptNo
 			claim = api.Claim{Task: updated, Lease: leaseFromTask(updated)}
 			claimed = true
 			return nil
@@ -606,14 +640,25 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
  delivery_state = 'pending', delivery_attempts = 0, delivery_next_attempt_at = ?, delivery_lease_owner = '',
  delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = ''
  WHERE id = ? AND lease_owner = ? AND control_epoch = ? AND status = 'running'`
+	nowStamp := sqldb.TimeText(now)
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
 		affected, err := txn.Exec(ctx, query, status, stage, resultJSON, errorText,
-			sqldb.TimeText(now), sqldb.TimeText(now), providerSucceeded, resultPersistenceFailed, sqldb.TimeText(now), taskID, workerID, epoch)
+			nowStamp, nowStamp, providerSucceeded, resultPersistenceFailed, nowStamp, taskID, workerID, epoch)
 		if err != nil {
 			return fmt.Errorf("task/store: finish task: %w", err)
 		}
 		if affected == 0 {
 			return api.ErrLeaseLost
+		}
+		_, attemptNo, err := readTaskEpochAndAttemptTx(ctx, txn, taskID, "finish task")
+		if err != nil {
+			return err
+		}
+		if _, err := txn.Exec(ctx, `UPDATE task_attempts
+SET status = ?, error_code = '', error_message = ?, finished_at = ?
+WHERE task_id = ? AND attempt_no = ? AND lease_epoch = ? AND status = 'running'`,
+			status, errorText, nowStamp, taskID, attemptNo, epoch); err != nil {
+			return fmt.Errorf("task/store: finish attempt: %w", err)
 		}
 		return nil
 	})
@@ -622,42 +667,30 @@ func (s *S) FinishTask(ctx context.Context, taskID, workerID string, epoch int64
 // ReleaseLease returns a failed fence to the queue and invalidates the old
 // epoch on both rows in one transaction.
 func (s *S) ReleaseLease(ctx context.Context, taskID, workerID string, now time.Time) error {
+	nowStamp := sqldb.TimeText(now)
 	return s.db.Atomic(ctx, func(txn tx.Tx) error {
 		affected, err := txn.Exec(ctx, `UPDATE tasks SET status = 'queued', stage = 'lease_released',
  lease_owner = '', lease_expires_at = NULL, control_epoch = control_epoch + 1, updated_at = ?
- WHERE id = ? AND lease_owner = ? AND status = 'running'`, sqldb.TimeText(now), taskID, workerID)
+ WHERE id = ? AND lease_owner = ? AND status = 'running'`, nowStamp, taskID, workerID)
 		if err != nil {
 			return err
 		}
 		if affected == 0 {
 			return nil
 		}
-		rows, err := txn.Query(ctx, `SELECT control_epoch FROM tasks WHERE id = ?`, taskID)
+		epoch, attemptNo, err := readTaskEpochAndAttemptTx(ctx, txn, taskID, "release lease")
 		if err != nil {
 			return err
 		}
-		if !rows.Next() {
-			if err := rows.Err(); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			_ = rows.Close()
-			return fmt.Errorf("task/store: release lease: task disappeared")
-		}
-		var epoch int64
-		if err := rows.Scan(&epoch); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
 		if _, err := txn.Exec(ctx, `UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`,
-			epoch, sqldb.TimeText(now), taskID); err != nil {
+			epoch, nowStamp, taskID); err != nil {
 			return err
+		}
+		if _, err := txn.Exec(ctx, `UPDATE task_attempts
+SET status = 'released', error_code = '', error_message = '', finished_at = ?
+WHERE task_id = ? AND attempt_no = ? AND worker_id = ? AND lease_epoch = ? AND status = 'running'`,
+			nowStamp, taskID, attemptNo, workerID, epoch-1); err != nil {
+			return fmt.Errorf("task/store: release attempt: %w", err)
 		}
 		return nil
 	})
@@ -676,6 +709,7 @@ func (s *S) FinishCanceled(ctx context.Context, taskID string, epoch int64, from
 	if errorText == "" {
 		errorText = "canceled by owner"
 	}
+	nowStamp := sqldb.TimeText(now)
 	changed := false
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		affected, err := txn.Exec(ctx, `UPDATE tasks
@@ -687,39 +721,28 @@ SET status = 'canceled', stage = 'canceled', completed_at = ?, updated_at = ?,
     delivery_state = 'pending', delivery_attempts = 0, delivery_next_attempt_at = ?, delivery_lease_owner = '',
     delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = ''
 WHERE id = ? AND status = ? AND control_epoch = ?`,
-			sqldb.TimeText(now), sqldb.TimeText(now), errorText, sqldb.TimeText(now), errorText, actor, sqldb.TimeText(now), taskID, fromStatus, epoch)
+			nowStamp, nowStamp, errorText, nowStamp, errorText, actor, nowStamp, taskID, fromStatus, epoch)
 		if err != nil {
 			return fmt.Errorf("task/store: finish canceled: %w", err)
 		}
 		if affected == 0 {
 			return nil
 		}
-		rows, err := txn.Query(ctx, `SELECT control_epoch FROM tasks WHERE id = ?`, taskID)
+		newEpoch, attemptNo, err := readTaskEpochAndAttemptTx(ctx, txn, taskID, "finish canceled")
 		if err != nil {
 			return err
 		}
-		if !rows.Next() {
-			if err := rows.Err(); err != nil {
-				_ = rows.Close()
-				return err
-			}
-			_ = rows.Close()
-			return fmt.Errorf("task/store: finish canceled: task disappeared")
-		}
-		var newEpoch int64
-		if err := rows.Scan(&newEpoch); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
 		if _, err := txn.Exec(ctx, `UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`,
-			newEpoch, sqldb.TimeText(now), taskID); err != nil {
+			newEpoch, nowStamp, taskID); err != nil {
 			return err
+		}
+		if fromStatus == "running" {
+			if _, err := txn.Exec(ctx, `UPDATE task_attempts
+SET status = 'canceled', error_code = '', error_message = ?, finished_at = ?
+WHERE task_id = ? AND attempt_no = ? AND lease_epoch = ? AND status = 'running'`,
+				errorText, nowStamp, taskID, attemptNo, epoch); err != nil {
+				return fmt.Errorf("task/store: cancel attempt: %w", err)
+			}
 		}
 		changed = true
 		return nil
@@ -728,6 +751,37 @@ WHERE id = ? AND status = ? AND control_epoch = ?`,
 		return false, err
 	}
 	return changed, nil
+}
+
+func readTaskEpochAndAttemptTx(ctx context.Context, txn tx.Tx, taskID, op string) (int64, int, error) {
+	rows, err := txn.Query(ctx, `SELECT control_epoch, attempts FROM tasks WHERE id = ?`, taskID)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return 0, 0, err
+		}
+		_ = rows.Close()
+		return 0, 0, fmt.Errorf("task/store: %s: task disappeared", op)
+	}
+	var (
+		epoch     int64
+		attemptNo int
+	)
+	if err := rows.Scan(&epoch, &attemptNo); err != nil {
+		_ = rows.Close()
+		return 0, 0, err
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return 0, 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, 0, err
+	}
+	return epoch, attemptNo, nil
 }
 
 // RequestCancel records the durable cancellation request for a running task

@@ -188,6 +188,57 @@ func (t *T) Refund(ctx context.Context, orderID string, amountMicrocredits big.I
 	})
 }
 
+// PrepareRetry re-arms a reserved or running order in place for a task retry
+// without creating a second hold or ledger movement. It reuses
+// CommitTransitionThen with no ledger entries so the conditional
+// WHERE id = ? AND status = ? update holds the row lock inside s.db.Atomic
+// while req.Then runs (rolling back updated_at and all callback writes if
+// req.Then returns an error).
+//
+// Settled, uncertain and refunded orders are refused with ErrRetryNotAllowed.
+// A concurrent reserved -> running transition is retried once; a concurrent
+// move to settled, uncertain or refunded returns ErrRetryNotAllowed.
+//
+// Because billing_orders has no retry-log table and PrepareRetry moves no
+// ledger entry, req.IdempotencyKey is validated non-empty here while durable
+// deduplication belongs to the caller's transactional req.Then callback.
+func (t *T) PrepareRetry(ctx context.Context, req api.PrepareRetryRequest) (api.Order, error) {
+	if strings.TrimSpace(req.IdempotencyKey) == "" {
+		return api.Order{}, internal.Invalid("order: prepare retry idempotency_key is required")
+	}
+	now := req.Now.UTC()
+	if req.Now.IsZero() {
+		now = t.now().UTC()
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		current, err := t.load(ctx, req.OrderID)
+		if err != nil {
+			return api.Order{}, err
+		}
+		if !internal.CanPrepareRetry(current.Status) {
+			return api.Order{}, internal.RetryNotAllowed("order: retry of %s is only allowed from reserved or running, not %s", current.ID, current.Status)
+		}
+		updated := current
+		updated.UpdatedAt = now
+		stored, err := t.orders.CommitTransitionThen(ctx, current.Status, updated, nil, req.Then)
+		if err == nil {
+			return stored, nil
+		}
+		if errors.Is(err, api.ErrIllegalTransition) {
+			latest, loadErr := t.load(ctx, current.ID)
+			if loadErr != nil {
+				return api.Order{}, loadErr
+			}
+			if !internal.CanPrepareRetry(latest.Status) {
+				return api.Order{}, internal.RetryNotAllowed("order: retry of %s is only allowed from reserved or running, not %s", latest.ID, latest.Status)
+			}
+			continue
+		}
+		return api.Order{}, internal.StoreError(err)
+	}
+	return api.Order{}, internal.Illegal("order: prepare retry for %s conflicted with concurrent status updates", strings.TrimSpace(req.OrderID))
+}
+
 // ReviewStale reports every in-flight order that crossed its capability's
 // patrol clock. It is an alarm, not a refund filter.
 func (t *T) ReviewStale(ctx context.Context, now time.Time) (ReviewStats, error) {

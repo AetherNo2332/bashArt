@@ -485,4 +485,157 @@ describe('capabilities/billing adapter', () => {
       code: '',
     })
   })
+
+  test('getCreditPolicy GET /billing/admin/credit-policy 并解码 policy + revision', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        policy: {
+          signup_bonus_microcredits: 1_500_000,
+          checkin_bonus_microcredits: 200_000,
+          enabled: true,
+          daily_checkin_enabled: false,
+        },
+        revision: 4,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const snapshot = await adapter.getCreditPolicy(controller.signal)
+
+    expect(snapshot).toEqual({
+      policy: {
+        signupBonusMicrocredits: 1_500_000,
+        checkinBonusMicrocredits: 200_000,
+        enabled: true,
+        dailyCheckinEnabled: false,
+      },
+      revision: 4,
+    })
+    expect(calls[0]?.input).toBe('/api/billing/admin/credit-policy')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('saveCreditPolicy PUT snake_case policy + expected_revision 并返回最新快照', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        policy: {
+          signup_bonus_microcredits: 2_000_000,
+          checkin_bonus_microcredits: 100_000,
+          enabled: true,
+          daily_checkin_enabled: true,
+        },
+        revision: 5,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const snapshot = await adapter.saveCreditPolicy(
+      {
+        signupBonusMicrocredits: 2_000_000,
+        checkinBonusMicrocredits: 100_000,
+        enabled: true,
+        dailyCheckinEnabled: true,
+      },
+      4,
+    )
+
+    expect(snapshot.revision).toBe(5)
+    expect(snapshot.policy).toEqual({
+      signupBonusMicrocredits: 2_000_000,
+      checkinBonusMicrocredits: 100_000,
+      enabled: true,
+      dailyCheckinEnabled: true,
+    })
+    expect(calls[0]?.input).toBe('/billing/admin/credit-policy')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({
+        policy: {
+          signup_bonus_microcredits: 2_000_000,
+          checkin_bonus_microcredits: 100_000,
+          enabled: true,
+          daily_checkin_enabled: true,
+        },
+        expected_revision: 4,
+      }),
+    )
+  })
+
+  test('resetCreditPolicy POST expected_revision 并解码重置后快照', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        policy: {
+          signup_bonus_microcredits: 0,
+          checkin_bonus_microcredits: 0,
+          enabled: true,
+          daily_checkin_enabled: false,
+        },
+        revision: 6,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const snapshot = await adapter.resetCreditPolicy(5)
+
+    expect(snapshot).toEqual({
+      policy: {
+        signupBonusMicrocredits: 0,
+        checkinBonusMicrocredits: 0,
+        enabled: true,
+        dailyCheckinEnabled: false,
+      },
+      revision: 6,
+    })
+    expect(calls[0]?.input).toBe('/billing/admin/credit-policy/reset')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ expected_revision: 5 }))
+  })
+
+  test('creditPolicy 信封缺失或 503/409 错误正确归一', async () => {
+    const missing = fakeFetch(() => jsonResponse(200, { policy: null, revision: 1 }))
+    await expect(makeAdapter(missing.fetchImpl).getCreditPolicy()).rejects.toMatchObject({
+      kind: 'network',
+      status: 0,
+      code: '',
+    })
+
+    const missingRev = fakeFetch(() =>
+      jsonResponse(200, {
+        policy: {
+          signup_bonus_microcredits: 0,
+          checkin_bonus_microcredits: 0,
+          enabled: true,
+          daily_checkin_enabled: false,
+        },
+      }),
+    )
+    await expect(makeAdapter(missingRev.fetchImpl).getCreditPolicy()).rejects.toMatchObject({
+      kind: 'network',
+      status: 0,
+      code: '',
+    })
+
+    const unavailable = fakeFetch(() =>
+      jsonResponse(503, { code: 'billing.unavailable', message: 'credit policy service unavailable' }),
+    )
+    await expect(makeAdapter(unavailable.fetchImpl).getCreditPolicy()).rejects.toMatchObject({
+      kind: 'unavailable',
+      status: 503,
+      code: 'billing.unavailable',
+    })
+
+    const conflict = fakeFetch(() =>
+      jsonResponse(409, { code: 'billing.illegal_transition', message: 'stale revision' }),
+    )
+    await expect(makeAdapter(conflict.fetchImpl).resetCreditPolicy(1)).rejects.toMatchObject({
+      kind: 'conflict',
+      status: 409,
+      code: 'billing.illegal_transition',
+    })
+  })
 })

@@ -12,6 +12,8 @@
 
 import type {
   CreateRedeemBatchInput,
+  CreditPolicyDTO,
+  CreditPolicySnapshot,
   GrantCreditsInput,
   LedgerPage,
   LedgerQuery,
@@ -72,6 +74,17 @@ export interface BillingAdminWritePort {
   grantCredits(input: GrantCreditsInput, signal?: AbortSignal): Promise<WalletAccount>
   disableBatch(batchId: string, note?: string, signal?: AbortSignal): Promise<RedeemBatch>
   disableCode(codeId: string, note?: string, signal?: AbortSignal): Promise<RedeemCode>
+}
+
+/** 管理员积分发放策略轴：读取 / CAS 保存 / CAS 重置（非管理员 403；未挂载返回 503）。 */
+export interface BillingAdminCreditPolicyPort {
+  getCreditPolicy(signal?: AbortSignal): Promise<CreditPolicySnapshot>
+  saveCreditPolicy(
+    policy: CreditPolicyDTO,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<CreditPolicySnapshot>
+  resetCreditPolicy(expectedRevision: number, signal?: AbortSignal): Promise<CreditPolicySnapshot>
 }
 
 /** 本人读轴：当前会话账户余额与本人账本流水（非管理员 403）。 */

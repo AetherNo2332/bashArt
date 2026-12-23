@@ -103,6 +103,8 @@ const NULL_STATS: Promise<AdminStorageResourceStats | null> = Promise.resolve(nu
 const NULL_PLATFORM_CONFIG: Promise<AdminPlatformStorageConfig | null> = Promise.resolve(null)
 const NULL_PLATFORM_PROBE: Promise<AdminPlatformStorageProbe | null> = Promise.resolve(null)
 
+const UNAVAILABLE_MUTATION = { ok: false as const, ...UNAVAILABLE_FAILURE }
+
 let instance: AdminPorts | null = null
 
 export function createUnavailableAdminPorts(): AdminPorts {
@@ -134,6 +136,10 @@ export function createUnavailableAdminPorts(): AdminPorts {
     listLoginLogs: emptyPage,
     listEmailLogs: emptyPage,
     listFeedbacks: emptyPage,
+    getFeedback: async () => null,
+    updateFeedback: async () => UNAVAILABLE_MUTATION,
+    archiveFeedback: async () => UNAVAILABLE_MUTATION,
+    deleteFeedback: async () => UNAVAILABLE_ACTION,
 
     listChannels: emptyPage,
     listModels: emptyPage,
@@ -200,6 +206,9 @@ listAffiliateCommissions: emptyPage,
     resolveBillingOrder: async () => UNAVAILABLE_WRITE,
     resolveBillingOrdersBatch: async () => EMPTY_BULK_RESOLVE,
     grantCredits: async () => UNAVAILABLE_WRITE,
+    getCreditPolicy: async () => null,
+    saveCreditPolicy: async () => UNAVAILABLE_WRITE,
+    resetCreditPolicy: async () => UNAVAILABLE_WRITE,
     // 用户详情分域读轴未接通回退：空账户集合 / null 分页，不造假积分、任务或审计数据。
     getUserCreditAccounts: async () => [],
     getUserLedger: async () => null,
@@ -210,6 +219,16 @@ listAffiliateCommissions: emptyPage,
     listWorkbenchTools: emptyPage,
     listPoseLibrary: emptyPage,
     listSkills: emptyPage,
+    getAdminSkill: async () => null,
+    updateAdminSkill: async () => UNAVAILABLE_MUTATION,
+    updateAdminSkillStatus: async () => UNAVAILABLE_MUTATION,
+    deleteAdminSkill: async () => UNAVAILABLE_ACTION,
+    readAdminSkillFiles: async () => null,
+    saveAdminSkillFiles: async () => UNAVAILABLE_MUTATION,
+    getAdminCuration: async () => null,
+    updateAdminCuration: async () => UNAVAILABLE_MUTATION,
+    getAgentSkillDefaults: async () => null,
+    updateAgentSkillDefaults: async () => UNAVAILABLE_MUTATION,
     listSkillCategories: emptyPage,
     listPromptTemplates: emptyPage,
 

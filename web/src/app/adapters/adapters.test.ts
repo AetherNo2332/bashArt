@@ -1495,9 +1495,15 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     })
   })
 
-  test('runtime_policy：seed 的四组默认对象可在表单 JSON 文本与 wire 对象之间互转', async () => {
+  test('runtime_policy：投影 8 个强类型非存储字段并在保存时保留未知叶与 storage/resource 分组', async () => {
     const calls: Array<{ scope: string; value: unknown }> = []
-    const seeded = { resource: {}, storage: {}, task: {}, request: {} }
+    const seeded = {
+      resource: { max_items: 50 },
+      storage: { legacy_bucket_mode: 'dual' },
+      task: { custom_flag: true, max_concurrency: 4 },
+      request: { custom_header_limit: 32 },
+      extra_root: 'keep-me',
+    }
     const policySettings = {
       async get() {
         return {
@@ -1552,14 +1558,45 @@ describe('policysettings / assets → admin 域端口翻译', () => {
 
     const row = await ports.getPolicySetting('runtime_policy')
     expect(row).toEqual({
-      policy: JSON.stringify(seeded),
       revision: 1,
+      rawPolicy: seeded,
+      upstreamRequestTimeoutSeconds: 300,
+      requestMaxErrorBodyKB: 64,
+      taskExecutionTimeoutSeconds: 300,
+      taskMaxConcurrency: 4,
+      agentMaxStepsPerTurn: 12,
+      agentMaxToolCallsPerStep: 8,
+      agentMaxQueuePerSession: 10,
+      agentMaxQueuePerUser: 20,
     })
 
-    const next = { resource: { uploadMB: 20 }, storage: {}, task: { concurrency: 8 }, request: {} }
-    await ports.savePolicySetting('runtime_policy', { policy: JSON.stringify(next), revision: 1 })
+    await ports.savePolicySetting('runtime_policy', {
+      ...row,
+      upstreamRequestTimeoutSeconds: 180,
+      taskMaxConcurrency: 16,
+    })
     expect(calls).toHaveLength(1)
-    expect(calls[0]?.value).toEqual(next)
+    expect(calls[0]?.value).toEqual({
+      resource: { max_items: 50 },
+      storage: { legacy_bucket_mode: 'dual' },
+      task: {
+        custom_flag: true,
+        execution_timeout_seconds: 300,
+        max_concurrency: 16,
+        agent_max_steps_per_turn: 12,
+        agent_max_tool_calls_per_step: 8,
+        agent_max_queue_per_session: 10,
+        agent_max_queue_per_user: 20,
+      },
+      request: {
+        custom_header_limit: 32,
+        upstream_request_timeout_seconds: 180,
+        max_error_body_kb: 64,
+      },
+      extra_root: 'keep-me',
+    })
+    // 确保保存未原地变异读取快照
+    expect(seeded.task.max_concurrency).toBe(4)
   })
 
   test('admin access：验证码总开关读写 verification_code_enabled，不再读写旧键', async () => {

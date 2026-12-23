@@ -13,12 +13,27 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/tx"
 )
 
 type store interface {
+	ReadTask(ctx context.Context, taskID string) (api.TaskSnapshot, error)
 	LoadRetry(ctx context.Context, userID, taskID string) (maxCharge int64, maxChargeSet, mediaRecovery bool, billingOrderID string, found bool, err error)
+	GetRetryRequest(ctx context.Context, taskID, idempotencyKey string) (api.RequeueResult, bool, error)
+	RequeueTx(ctx context.Context, txn tx.Tx, draft api.RequeueDraft) (api.RequeueResult, error)
+	RequeueTask(ctx context.Context, draft api.RequeueDraft) (api.RequeueResult, error)
+	ListAttempts(ctx context.Context, taskID string) ([]api.AttemptRecord, error)
+}
+
+type retryPreparer interface {
+	PrepareRetry(ctx context.Context, orderID, taskID, idempotencyKey string, then func(tx.Tx) error) error
+}
+
+type wake interface {
+	Wake(ctx context.Context, taskID string) error
 }
 
 type billing interface {
@@ -38,20 +53,28 @@ type authorizer interface {
 // task's semantic capability.
 const identityWriteCapability = "write"
 
-// Deps is the retry facade's dependency statement.
+// Deps is the retry facade's dependency statement. RetryPreparer, Wake and Now
+// are optional so standalone callers and existing retry-gate tests stay intact;
+// module.go always supplies Wake and Now, and assembly/ may wire RetryPreparer.
 type Deps struct {
-	Store      store
-	Billing    billing
-	Snapshots  snapshots
-	Authorizer authorizer
+	Store         store
+	Billing       billing
+	Snapshots     snapshots
+	Authorizer    authorizer
+	RetryPreparer retryPreparer
+	Wake          wake
+	Now           func() time.Time
 }
 
 // T is the retry-cap facade.
 type T struct {
-	store      store
-	billing    billing
-	snapshots  snapshots
-	authorizer authorizer
+	store         store
+	billing       billing
+	snapshots     snapshots
+	authorizer    authorizer
+	retryPreparer retryPreparer
+	wake          wake
+	now           func() time.Time
 }
 
 // New validates the retry dependencies.
@@ -59,7 +82,15 @@ func New(deps Deps) (*T, error) {
 	if deps.Store == nil || deps.Billing == nil || deps.Snapshots == nil || deps.Authorizer == nil {
 		return nil, fmt.Errorf("%w: retry Store, Billing, Snapshots and Authorizer are required", api.ErrInvalid)
 	}
-	return &T{store: deps.Store, billing: deps.Billing, snapshots: deps.Snapshots, authorizer: deps.Authorizer}, nil
+	now := deps.Now
+	if now == nil {
+		now = time.Now
+	}
+	return &T{
+		store: deps.Store, billing: deps.Billing, snapshots: deps.Snapshots,
+		authorizer: deps.Authorizer, retryPreparer: deps.RetryPreparer,
+		wake: deps.Wake, now: now,
+	}, nil
 }
 
 // ApplyRetryCap returns the approved maximum charge or a classified error.
@@ -147,29 +178,132 @@ func (t *T) Retry(ctx context.Context, principal api.Principal, taskID string) (
 		}
 		return api.RetryAuthorization{}, err
 	}
-	action, found := retryAction(snapshot.Actions)
-	if !found {
-		return api.RetryAuthorization{}, fmt.Errorf("%w: task status %q is not retryable", api.ErrConflict, snapshot.Execution.Status)
-	}
-	if !action.Enabled {
-		if snapshot.Execution.Unbilled {
-			return api.RetryAuthorization{}, fmt.Errorf("%w: control lease carries no billing order", api.ErrRetryCapUnavailable)
-		}
-		// A disabled retry action still routes through the retry ceiling so a
-		// refunded media-recovery task keeps its distinct classified refusal.
-		// Approval from the ceiling can never override a disabled action.
-		if _, capErr := t.ApplyRetryCap(ctx, principal.UserID, taskID, snapshot.Billing.OrderID, snapshot.Billing.Amount); capErr != nil {
-			return api.RetryAuthorization{}, capErr
-		}
-		return api.RetryAuthorization{}, fmt.Errorf("%w: retry is disabled for this task", api.ErrRetryCapUnavailable)
-	}
-	maxCharge, err := t.ApplyRetryCap(ctx, principal.UserID, taskID, snapshot.Billing.OrderID, snapshot.Billing.Amount)
+	maxCharge, err := t.authorizeRetryCap(ctx, principal.UserID, taskID, snapshot)
 	if err != nil {
 		return api.RetryAuthorization{}, err
 	}
 	return api.RetryAuthorization{
 		TaskID: taskID, OrderID: snapshot.Billing.OrderID, Status: snapshot.Execution.Status, MaxChargeMicrocredits: maxCharge,
 	}, nil
+}
+
+// Requeue authorizes the owner, replays an already recorded (task_id,
+// idempotency_key) without mutating task state or epoch, otherwise verifies the
+// retry action and billing retry cap and atomically transitions failed/canceled
+// -> queued while recording task_retry_requests and the next queued
+// task_attempts row. When RetryPreparer is wired, billing preparation and the
+// task requeue execute inside one transaction.
+func (t *T) Requeue(ctx context.Context, principal api.Principal, req api.RequeueRequest) (api.RequeueResult, error) {
+	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
+		return api.RequeueResult{}, fmt.Errorf("%w: an owner user principal is required", api.ErrInvalid)
+	}
+	taskID := strings.TrimSpace(req.TaskID)
+	if taskID == "" {
+		return api.RequeueResult{}, fmt.Errorf("%w: task id is required", api.ErrInvalid)
+	}
+	key := strings.TrimSpace(req.IdempotencyKey)
+	if key == "" {
+		return api.RequeueResult{}, fmt.Errorf("%w: idempotency_key is required", api.ErrInvalid)
+	}
+	actor := strings.TrimSpace(req.ActorUserID)
+	if actor == "" {
+		actor = principal.UserID
+	} else if actor != principal.UserID {
+		return api.RequeueResult{}, fmt.Errorf("%w: actor_user_id must match authenticated principal", api.ErrDenied)
+	}
+	snapshot, err := t.snapshots.Snapshot(ctx, principal, taskID)
+	if err != nil {
+		return api.RequeueResult{}, err
+	}
+	if err := t.authorizer.AuthorizeCancel(ctx, principal,
+		api.Target{Kind: snapshot.TargetKind, ID: snapshot.TargetID}, snapshot.ConsumerKind, identityWriteCapability); err != nil {
+		if errors.Is(err, api.ErrDenied) {
+			return api.RequeueResult{}, fmt.Errorf("%w: %w", api.ErrDenied, err)
+		}
+		return api.RequeueResult{}, err
+	}
+	// Check idempotent replay before state/cap checks so a retried request with
+	// the same key still succeeds after the task moved to queued/running/done.
+	if existing, found, err := t.store.GetRetryRequest(ctx, taskID, key); err != nil {
+		return api.RequeueResult{}, err
+	} else if found {
+		return existing, nil
+	}
+	if _, err := t.authorizeRetryCap(ctx, principal.UserID, taskID, snapshot); err != nil {
+		return api.RequeueResult{}, err
+	}
+	draft := api.RequeueDraft{
+		TaskID:         taskID,
+		UserID:         principal.UserID,
+		IdempotencyKey: key,
+		ActorUserID:    actor,
+		Reason:         strings.TrimSpace(req.Reason),
+		Now:            t.now().UTC(),
+	}
+	var res api.RequeueResult
+	if t.retryPreparer != nil {
+		err = t.retryPreparer.PrepareRetry(ctx, snapshot.Billing.OrderID, taskID, key, func(txn tx.Tx) error {
+			var txErr error
+			res, txErr = t.store.RequeueTx(ctx, txn, draft)
+			return txErr
+		})
+	} else {
+		res, err = t.store.RequeueTask(ctx, draft)
+	}
+	if err != nil {
+		return api.RequeueResult{}, err
+	}
+	if !res.Replayed && t.wake != nil {
+		_ = t.wake.Wake(ctx, res.TaskID)
+	}
+	return res, nil
+}
+
+// ListAttempts returns the owner-scoped execution attempt history for one task.
+// Foreign and missing tasks both answer ErrNotFound.
+func (t *T) ListAttempts(ctx context.Context, principal api.Principal, taskID string) ([]api.AttemptRecord, error) {
+	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
+		return nil, fmt.Errorf("%w: an owner user principal is required", api.ErrInvalid)
+	}
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return nil, fmt.Errorf("%w: task id is required", api.ErrInvalid)
+	}
+	snapshot, err := t.store.ReadTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot.UserID != principal.UserID {
+		return nil, api.ErrNotFound
+	}
+	items, err := t.store.ListAttempts(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		return []api.AttemptRecord{}, nil
+	}
+	return items, nil
+}
+
+func (t *T) authorizeRetryCap(ctx context.Context, userID, taskID string, snapshot api.TaskSnapshot) (int64, error) {
+	action, found := retryAction(snapshot.Actions)
+	if !found {
+		return 0, fmt.Errorf("%w: task status %q is not retryable", api.ErrConflict, snapshot.Execution.Status)
+	}
+	if !action.Enabled {
+		if snapshot.Execution.Unbilled {
+			return 0, fmt.Errorf("%w: control lease carries no billing order", api.ErrRetryCapUnavailable)
+		}
+		// A disabled retry action still routes through the retry ceiling so a
+		// refunded media-recovery task keeps its distinct classified refusal.
+		// Approval from the ceiling can never override a disabled action.
+		if _, capErr := t.ApplyRetryCap(ctx, userID, taskID, snapshot.Billing.OrderID, snapshot.Billing.Amount); capErr != nil {
+			return 0, capErr
+		}
+		return 0, fmt.Errorf("%w: retry is disabled for this task", api.ErrRetryCapUnavailable)
+	}
+	return t.ApplyRetryCap(ctx, userID, taskID, snapshot.Billing.OrderID, snapshot.Billing.Amount)
 }
 
 // retryAction reads the canonical retry action the unified snapshot advertises.

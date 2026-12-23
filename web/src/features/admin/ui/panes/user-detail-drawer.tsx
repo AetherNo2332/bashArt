@@ -3,7 +3,9 @@ import { useEffect, useState } from 'react'
 import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
+import { cn } from '@/shared/ui/cn'
 import { Notice } from '@/shared/ui/notice'
+import { UserStoragePanel } from '../user-storage-panel'
 import type { AdminPorts } from '../../model/ports'
 import type { AdminUserDetailView } from '../../model/types'
 import { PromoterHint } from '../promoter/promoter-hint'
@@ -17,6 +19,7 @@ import { UserTasksTab } from '../user-detail/user-tasks-tab'
 type DetailTab =
   | 'overview'
   | 'promoter'
+  | 'storage'
   | 'creditLedger'
   | 'tasks'
   | 'audit'
@@ -25,6 +28,7 @@ type DetailTab =
 const TABS: ReadonlyArray<{ id: DetailTab; labelKey: MessageKey }> = [
   { id: 'overview', labelKey: 'admin.users.detail.tab.overview' },
   { id: 'promoter', labelKey: 'admin.users.detail.tab.promoter' },
+  { id: 'storage', labelKey: 'admin.config.user-storage.title' },
   { id: 'creditLedger', labelKey: 'admin.users.detail.tab.creditLedger' },
   { id: 'tasks', labelKey: 'admin.users.detail.tab.tasks' },
   { id: 'audit', labelKey: 'admin.users.detail.tab.audit' },
@@ -154,12 +158,17 @@ export function UserDetailDrawer(props: {
     <Dialog.Root open onOpenChange={(next) => (next ? undefined : onClose())}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay" />
-        <Dialog.Content className="fixed right-0 top-0 z-modal flex h-full w-[min(420px,calc(100vw-2rem))] flex-col gap-3 border-l border-line bg-elevated shadow-xl">
+        <Dialog.Content
+          className={cn(
+            'fixed right-0 top-0 z-modal flex h-full flex-col gap-3 border-l border-line bg-elevated shadow-xl',
+            tab === 'storage' ? 'w-[min(880px,calc(100vw-2rem))]' : 'w-[min(420px,calc(100vw-2rem))]',
+          )}
+        >
           <Dialog.Title className="px-4 pt-3 text-heading font-semibold text-fg">
             {t('admin.users.detail.title')}
           </Dialog.Title>
 
-          <div role="tablist" aria-label={t('admin.users.detail.title')} className="grid grid-cols-3 gap-1 px-4">
+          <div role="tablist" aria-label={t('admin.users.detail.title')} className="grid grid-cols-4 gap-1 px-4">
             {TABS.map((item) => (
               <Button
                 key={item.id}
@@ -228,6 +237,15 @@ export function UserDetailDrawer(props: {
               </section>
             ) : null}
 
+            {tab === 'storage' ? (
+              <div className="flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3 rounded-md border border-line bg-surface px-3 py-2">
+                  <span className="text-caption text-muted">{t('admin.userStorage.targetUser.label')}</span>
+                  <code className="font-mono text-caption text-fg">{userId}</code>
+                </div>
+                <UserStoragePanel key={userId} ports={ports} initialUserId={userId} />
+              </div>
+            ) : null}
             {tab === 'creditLedger' ? <CreditLedgerTab userId={userId} ports={ports} /> : null}
             {tab === 'tasks' ? <UserTasksTab userId={userId} ports={ports} /> : null}
             {tab === 'audit' ? <AuditEventsTab userId={userId} ports={ports} /> : null}

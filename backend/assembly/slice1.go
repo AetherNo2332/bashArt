@@ -39,6 +39,7 @@ import (
 	billingapi "bashart/backend/capability/billing/api"
 	billingstore "bashart/backend/capability/billing/store"
 	billingsurface "bashart/backend/capability/billing/surface/http"
+	"bashart/backend/capability/feedback"
 	"bashart/backend/capability/identity"
 	identityapi "bashart/backend/capability/identity/api"
 	identitysession "bashart/backend/capability/identity/session"
@@ -57,6 +58,7 @@ import (
 	policypolicy "bashart/backend/capability/policysettings/policy"
 	policystore "bashart/backend/capability/policysettings/store"
 	policysurface "bashart/backend/capability/policysettings/surface/http"
+	"bashart/backend/capability/skills"
 	"bashart/backend/capability/storagequota"
 	storagequotaapi "bashart/backend/capability/storagequota/api"
 	quotastore "bashart/backend/capability/storagequota/store"
@@ -215,6 +217,8 @@ type Slice1 struct {
 	Payment       *payment.Module
 	Canvas        *canvas.Module
 	Announcements *announcements.Module
+	Feedback      *feedback.Module
+	Skills        *skills.Module
 	// StorageQuota is the storage-capacity capability: grant ledger, upload
 	// admission and the used-counter lifecycle. assets consumes it through the
 	// assembly quota adapter; payment reaches the grant ledger through its own
@@ -361,6 +365,28 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// for every request before any directory method runs.
 	out.Routes.Handle("/admin/users", identityHandler)
 	out.Routes.Handle("/admin/users/", identityHandler)
+
+	feedbackModule, feedbackHandler, err := wireFeedback(handle, now, newID, identityModule, auditModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Feedback = feedbackModule
+	out.Routes.Handle("/feedbacks", feedbackHandler)
+	out.Routes.Handle("/feedbacks/", feedbackHandler)
+	out.Routes.Handle("/admin/feedbacks", feedbackHandler)
+	out.Routes.Handle("/admin/feedbacks/", feedbackHandler)
+
+	skillsModule, skillsHandler, err := wireSkills(handle, now, newID, identityModule, auditModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Skills = skillsModule
+	out.Routes.Handle("/skills", skillsHandler)
+	out.Routes.Handle("/skills/", skillsHandler)
+	out.Routes.Handle("/admin/skills", skillsHandler)
+	out.Routes.Handle("/admin/skills/", skillsHandler)
+	out.Routes.Handle("/admin/skill-curation", skillsHandler)
+	out.Routes.Handle("/admin/agent/skill-defaults", skillsHandler)
 
 	catalog, err := newCanvasModelCatalogFromHandle(handle)
 	if err != nil {
@@ -565,7 +591,7 @@ func wirePolicysettings(handle *sqldb.DB, now func() time.Time, newID func() (st
 	}
 	module, err := policysettings.New(policysettingsapi.Deps{
 		Values: store, Now: now, NewID: newID, Audit: audit, CredentialCodec: codec,
-		Keys: append(s2SettingSpecs(), affiliateSettingSpecs()...),
+		Keys: append(append(s2SettingSpecs(), affiliateSettingSpecs()...), creditPolicySettingSpecs()...),
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)
@@ -1120,16 +1146,17 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing.store", "billing store wiring failed", err)
 	}
 	module, err := billing.New(billingapi.Deps{
-		Ledger:     store,
-		Orders:     store,
-		Patrol:     store,
-		Backoff:    billingBackoff{kv: deps.KV, now: now},
-		Shop:       store,
-		Audit:      audit,
-		Now:        now,
-		NewID:      newID,
-		Thresholds: billingThresholds(policy, deps.Billing.Thresholds),
-		Facts:      facts,
+		Ledger:       store,
+		Orders:       store,
+		Patrol:       store,
+		Backoff:      billingBackoff{kv: deps.KV, now: now},
+		Shop:         store,
+		Audit:        audit,
+		Now:          now,
+		NewID:        newID,
+		Thresholds:   billingThresholds(policy, deps.Billing.Thresholds),
+		Facts:        facts,
+		CreditPolicy: &creditPolicyStore{policy: policy},
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing", "billing module wiring failed", err)
@@ -1140,6 +1167,7 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		Orders:        module,
 		Admin:         module,
 		AdminAccounts: module,
+		CreditPolicy:  module,
 		UserID:        sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) {
 			return authorizeAdmin(r.Context(), r)

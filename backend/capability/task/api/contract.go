@@ -27,6 +27,14 @@ type ControlPlane interface {
 	TypeForCapability(capability string) string
 }
 
+// RetryRequeuer is the additive requeue and attempt-history contract.
+// *task.Module implements it alongside ControlPlane so existing consumer fakes
+// stay intact.
+type RetryRequeuer interface {
+	RequeueTask(ctx context.Context, principal Principal, req RequeueRequest) (RequeueResult, error)
+	ListAttempts(ctx context.Context, principal Principal, taskID string) ([]AttemptRecord, error)
+}
+
 // Principal is the resolved user subject. The adapter in assembly converts the
 // identity capability's principal into this value at the contract boundary.
 type Principal struct {
@@ -392,6 +400,63 @@ type RetryAuthorization struct {
 	OrderID               string `json:"order_id"`
 	Status                string `json:"status"`
 	MaxChargeMicrocredits int64  `json:"max_charge_microcredits"`
+}
+
+// AttemptRecord is one durable execution attempt row of a task.
+type AttemptRecord struct {
+	AttemptID    string    `json:"attempt_id"`
+	TaskID       string    `json:"task_id"`
+	AttemptNo    int       `json:"attempt_no"`
+	WorkerID     string    `json:"worker_id,omitempty"`
+	LeaseEpoch   int64     `json:"lease_epoch"`
+	Status       string    `json:"status"`
+	ErrorCode    string    `json:"error_code,omitempty"`
+	ErrorMessage string    `json:"error_message,omitempty"`
+	StartedAt    time.Time `json:"started_at,omitempty"`
+	FinishedAt   time.Time `json:"finished_at,omitempty"`
+}
+
+// RetryRequestRecord is one durable idempotent requeue request row.
+type RetryRequestRecord struct {
+	RequestID      string    `json:"request_id"`
+	TaskID         string    `json:"task_id"`
+	IdempotencyKey string    `json:"idempotency_key"`
+	ActorUserID    string    `json:"actor_user_id"`
+	AttemptNo      int       `json:"attempt_no"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// RequeueRequest asks to requeue a failed or canceled task idempotently.
+// IdempotencyKey is scoped per task_id; ActorUserID must match the live
+// principal when supplied (or is defaulted from it when blank).
+type RequeueRequest struct {
+	TaskID         string `json:"task_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+	ActorUserID    string `json:"actor_user_id"`
+	Reason         string `json:"reason,omitempty"`
+}
+
+// RequeueResult is the durable outcome of RequeueTask / RequeueTx. Replayed is
+// true when an existing (task_id, idempotency_key) row answered the call
+// without bumping the epoch or creating a second attempt.
+type RequeueResult struct {
+	TaskID     string `json:"task_id"`
+	Status     string `json:"status"`
+	AttemptNo  int    `json:"attempt_no"`
+	LeaseEpoch int64  `json:"lease_epoch"`
+	Replayed   bool   `json:"replayed"`
+}
+
+// RequeueDraft is the single-transaction input to Store.RequeueTx. It runs
+// inside either the optional billing PrepareRetry callback's tx.Tx or the
+// store's own Atomic transaction.
+type RequeueDraft struct {
+	TaskID         string
+	UserID         string
+	IdempotencyKey string
+	ActorUserID    string
+	Reason         string
+	Now            time.Time
 }
 
 // ExecutionTask is the worker's fenced view of one task and its binding. An

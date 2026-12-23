@@ -12,6 +12,7 @@ import { useIdentitySession } from '../providers/identity-session'
 import type { AgentPanelBindings, AgentPanelDeclaration, AgentPorts } from '@/features/agent'
 import type { CanvasLibraryPorts } from '@/features/canvas'
 import type { CreationPorts } from '@/features/creation'
+import type { SkillIdePageProps, SkillsPageProps } from '@/features/skills'
 import type { TasksPageProps } from '@/features/tasks'
 import type { PublicAppearance } from '@/capabilities/policysettings'
 import { loadFeature, type FeatureModule } from './route-loaders'
@@ -191,8 +192,45 @@ export const VideoWorkbenchPage = componentFrom<'workbench', Record<string, neve
 )
 
 // skills
-export const SkillsPage = componentFrom('skills', (module) => module.SkillsPage)
-export const SkillIdePage = componentFrom('skills', (module) => module.SkillIdePage)
+async function loadSkillsRuntime() {
+  return Promise.all([
+    import('../adapters/skills-runtime'),
+    import('../adapters/skills-capability-ports'),
+  ])
+}
+
+export const SkillsPage = componentFrom<'skills', SkillsPageProps>('skills', async (module) => {
+  const [runtime, capabilityPorts] = await loadSkillsRuntime()
+  return function SkillsPageWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const ports = useMemo(
+      () =>
+        capabilityPorts.createSkillsCapabilityPorts(runtime.appSkillsAdapter, {
+          accountScope,
+          fallback: module.createUnavailableSkillsPorts(),
+        }),
+      [accountScope],
+    )
+    return createElement(module.SkillsPage, { ...props, ports: props.ports ?? ports })
+  }
+})
+export const SkillIdePage = componentFrom<'skills', SkillIdePageProps>('skills', async (module) => {
+  const [runtime, capabilityPorts] = await loadSkillsRuntime()
+  return function SkillIdePageWithPorts(props) {
+    const { profile } = useIdentitySession()
+    const accountScope = profile?.user_id ?? ''
+    const ports = useMemo(
+      () =>
+        capabilityPorts.createSkillsCapabilityPorts(runtime.appSkillsAdapter, {
+          accountScope,
+          fallback: module.createUnavailableSkillsPorts(),
+        }),
+      [accountScope],
+    )
+    return createElement(module.SkillIdePage, { ...props, ports: props.ports ?? ports })
+  }
+})
 export const PluginsPage = componentFrom('skills', (module) => module.PluginsPage)
 
 // ecommerce
@@ -207,6 +245,7 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
     logicalModelRuntime,
     storageQuotaRuntime,
     assetsRuntime,
+    feedbackRuntime,
   ] = await Promise.all([
     import('../adapters/identity-runtime'),
     import('../adapters/billing-runtime'),
@@ -214,6 +253,7 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
     import('../adapters/logicalmodel-runtime'),
     import('../adapters/storage-quota-runtime'),
     import('../adapters/assets-runtime'),
+    import('../adapters/feedback-runtime'),
   ])
   const ports = createAccountCapabilityPorts(
     identityRuntime.appIdentityAdapter,
@@ -223,6 +263,8 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
     storageQuotaRuntime.appStorageQuotaAdapter,
     assetsRuntime.appAssetsAdapter,
     module.createUnavailableAccountPorts(),
+    undefined,
+    feedbackRuntime.appFeedbackAdapter,
   )
   return () => createElement(module.SettingsPage, { ports })
 })
@@ -261,6 +303,8 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     storageQuotaRuntime,
     capabilityRuntime,
     taskCapability,
+    feedbackRuntime,
+    skillsRuntime,
   ] = await Promise.all([
     import('../adapters/policysettings-runtime'),
     import('../adapters/assets-runtime'),
@@ -278,6 +322,8 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     import('../adapters/storage-quota-runtime'),
     import('../adapters/capability-runtime'),
     import('@/capabilities/task'),
+    import('../adapters/feedback-runtime'),
+    import('../adapters/skills-runtime'),
   ])
   const taskAdapter = taskCapability.createTaskAdapter(capabilityRuntime.createCapabilityRuntime())
   // 组合链：policysettings / identity / audit / logicalmodel / assets / affiliate / mail / channeladmin / announcements → workbench / payment → billing → 未接通回退。
@@ -305,6 +351,8 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     taskAdapter,
     billingPorts,
     billingRuntime.appBillingAdapter,
+    feedbackRuntime.appFeedbackAdapter,
+    skillsRuntime.appSkillsAdapter,
   )
   return (props) => createElement(module.AdminPage, { ports, ...props })
 })
@@ -322,15 +370,20 @@ type AgentPanelHostProps = {
  * 仍优先演示端口，不污染生产链路。未接通的子轴由 agent-capability-ports 诚实回退。
  */
 export const AgentPanelHost = componentFrom<'agent', AgentPanelHostProps>('agent', async (module) => {
-  const [runtime, capabilityPorts] = await Promise.all([
+  const [runtime, skillsRuntime, capabilityPorts] = await Promise.all([
     import('../adapters/agent-runtime'),
+    import('../adapters/skills-runtime'),
     import('../adapters/agent-capability-ports'),
   ])
   return function AgentPanelHostWithPorts(props) {
     const { profile } = useIdentitySession()
     const accountScope = profile?.user_id ?? ''
     const productionPorts = useMemo(
-      () => capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, { accountScope }),
+      () =>
+        capabilityPorts.createAgentCapabilityPorts(runtime.appAgentAdapter, {
+          accountScope,
+          skills: skillsRuntime.appSkillsAdapter,
+        }),
       [accountScope],
     )
     return createElement(module.AgentPanelHost, { ...props, ports: props.ports ?? productionPorts })

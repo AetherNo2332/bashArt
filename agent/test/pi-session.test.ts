@@ -687,3 +687,69 @@ test("a recovered pending tool batch resumes via toolAdvance and injects the too
     await session.dispose();
   });
 });
+
+test("runtime systemPrompt flows to OpenPiSessionInput and RunModelContext, while omitted or blank stays undefined", async () => {
+  await withBaseDir(async (base) => {
+    const prompt = "You are bashArt.\n\n[bashart-skills]\nBe concise.\n[/bashart-skills]";
+    const streamPrompts: Array<string | undefined> = [];
+    const captures: Captured[] = [];
+    const withPrompt = new PiRunSession({
+      snapshot: snapshotOf(freshRecovery),
+      bridge: unusedBridge,
+      lease,
+      workRoot: join(base, "work-with"),
+      systemPrompt: prompt,
+      host: fakeHost(captures),
+      createModelStream: (context) => {
+        streamPrompts.push(context.systemPrompt);
+        return unusedStream(context);
+      },
+    });
+    const out1 = await withPrompt.execute(new AbortController().signal);
+    assert.deepEqual(out1, { status: "succeeded", finalText: "answer" });
+    assert.equal(captures[0]?.input.systemPrompt, prompt);
+    assert.deepEqual(streamPrompts, [prompt]);
+    await withPrompt.dispose();
+
+    const omittedCaptures: Captured[] = [];
+    const omittedStreamPrompts: Array<{ present: boolean; value: string | undefined }> = [];
+    const omitted = new PiRunSession({
+      snapshot: snapshotOf(freshRecovery),
+      bridge: unusedBridge,
+      lease,
+      workRoot: join(base, "work-omitted"),
+      host: fakeHost(omittedCaptures),
+      createModelStream: (context) => {
+        omittedStreamPrompts.push({ present: "systemPrompt" in context, value: context.systemPrompt });
+        return unusedStream(context);
+      },
+    });
+    const out2 = await omitted.execute(new AbortController().signal);
+    assert.deepEqual(out2, { status: "succeeded", finalText: "answer" });
+    assert.equal("systemPrompt" in (omittedCaptures[0]?.input ?? {}), false);
+    assert.equal(omittedCaptures[0]?.input.systemPrompt, undefined);
+    assert.deepEqual(omittedStreamPrompts, [{ present: false, value: undefined }]);
+    await omitted.dispose();
+
+    const blankCaptures: Captured[] = [];
+    const blankStreamPrompts: Array<string | undefined> = [];
+    const blank = new PiRunSession({
+      snapshot: snapshotOf(freshRecovery),
+      bridge: unusedBridge,
+      lease,
+      workRoot: join(base, "work-blank"),
+      systemPrompt: "   \n  ",
+      host: fakeHost(blankCaptures),
+      createModelStream: (context) => {
+        blankStreamPrompts.push(context.systemPrompt);
+        return unusedStream(context);
+      },
+    });
+    const out3 = await blank.execute(new AbortController().signal);
+    assert.deepEqual(out3, { status: "succeeded", finalText: "answer" });
+    assert.equal("systemPrompt" in (blankCaptures[0]?.input ?? {}), false);
+    assert.equal(blankCaptures[0]?.input.systemPrompt, undefined);
+    assert.deepEqual(blankStreamPrompts, [undefined]);
+    await blank.dispose();
+  });
+});

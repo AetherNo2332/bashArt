@@ -36,4 +36,23 @@ export interface BillingPorts {
   resolveBillingOrder(draft: BillingResolveDraft): Promise<AdminWriteResult>
   resolveBillingOrdersBatch(items: BillingResolveDraft[]): Promise<BillingBulkResolveResult>
   grantCredits(userId: string, amountMicrocredits: number, memo?: string): Promise<AdminWriteResult>
+  getCreditPolicy(): Promise<{
+    policy: {
+      signupBonusMicrocredits: number
+      checkinBonusMicrocredits: number
+      enabled: boolean
+      dailyCheckinEnabled: boolean
+    }
+    revision: number
+  } | null>
+  saveCreditPolicy(
+    policy: {
+      signupBonusMicrocredits: number
+      checkinBonusMicrocredits: number
+      enabled: boolean
+      dailyCheckinEnabled: boolean
+    },
+    expectedRevision: number,
+  ): Promise<AdminWriteResult>
+  resetCreditPolicy(expectedRevision: number): Promise<AdminWriteResult>
 }
