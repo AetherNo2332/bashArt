@@ -462,8 +462,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - **声明行格式**（唯一）：`// axis: <轴ID> | root: <锚符号>`，写在文件**首个注释块的第一行**（同一文件只允许一条）；`// axis: none` 是合法声明（表示本单元不承载业务轴）。
 - **两套判定单位**：capability 不变量子包**一子包一轴**（轴 ID = `<能力包>.<子包目录名>`，声明写在门面 `<sub>.go`，子包内其它生产文件是同轴实现、不另声明）；modules 域内实现文件与 `api/` 契约面**一文件一轴**（轴 ID = `<域>.<scope>.<slug>`，声明写在文件自己的文件头）。
 - **锚符号**：必须是本单元内真实存在的类型/常量；capability 子包的锚 scope 是**门面包**（不含 `internal/**`）——锚是本单元对外可见的实体；本单元确实无锚时写 `root: none`。
-- **守卫**：`backend/scripts/arch/g5_axis_declaration.go`，五类迁移面（声明缺失 / 同一轴被多个单元声明 / 锚符号不在本单元 / 同一包内锚符号被两个轴声明 / 一个文件写了多条声明）。**跨包同名锚符号不报**（不同包的同名类型是不同符号）。**永不产生 Finding、永不改退出码**。
-- **`api/` 两阶段**：api 目录**只校验已有声明行、不报缺声明**；存量分流清单见 `docs/design/gen2/api-contract-axis-split-2026-12-23.md`。
+- **守卫**：`backend/scripts/arch/g5_axis_declaration.go`，六类迁移面（声明缺失 / 同一轴被多个单元声明 / 锚符号不在本单元 / 同一包内锚符号被两个轴声明 / 一个文件写了多条声明 / **新增 api 契约文件缺声明**（`G5-OBS-AXIS-API-UNDECLARED`，存量冻结清单 `backend/scripts/arch/api-axis-legacy.txt`））。**跨包同名锚符号不报**（不同包的同名类型是不同符号）。**永不产生 Finding、永不改退出码**。
+- **`api/` 两阶段**：api 目录**只校验已有声明行、存量缺声明不报**（冻结清单 `backend/scripts/arch/api-axis-legacy.txt`）；新增 api 文件缺声明报 `G5-OBS-AXIS-API-UNDECLARED`（只 observe）；存量分流清单见 `docs/design/gen2/api-contract-axis-split-2026-12-23.md`。
 
 ### 当前阻塞了哪批施工
 
@@ -471,12 +471,12 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ### 结项条件
 
-立项并落地：声明真源存在 + observe 通道读它 + 夹具证明「一个文件混两条记录形状轴」会被报出（**记号**：报告条数变化要有解释，同 §10.2 第 4 条）。**已满足**——声明真源 = 文件头自述，observe 通道读文件头，夹具覆盖五类迁移面且**只 observe 不判红**。本条**已结项**。
+立项并落地：声明真源存在 + observe 通道读它 + 夹具证明「一个文件混两条记录形状轴」会被报出（**记号**：报告条数变化要有解释，同 §10.2 第 4 条）。**已满足**——声明真源 = 文件头自述，observe 通道读文件头，夹具覆盖六类迁移面且**只 observe 不判红**。本条**已结项**。
 
 ### 关联提交
 
 - `a7d39686f` — `refactor(canvas): 画布 - @mention 解析归位引用归一轴，refs 包按一轴一文件拆分`（一轴一文件判据的首次大范围落地）。
-- `f20c70af6` — `feat(arch): 架构守卫 - 轴声明 observe 规则与夹具`（守卫侧：五类迁移面 + 8 个夹具用例）。
+- `f20c70af6` — `feat(arch): 架构守卫 - 轴声明 observe 规则与夹具`（守卫侧：六类迁移面 + 9 个夹具用例）。
 - `9a2a5c23c` — `docs(capability): 能力包 - A-L 域不变量子包补轴声明行`（capability A–L 域 32 个子包门面）。
 - `cef4e4c31` — `docs(capability): 能力包 - assets/identity/affiliate 的 api 契约面补轴声明行`（已拆轴三域 api 面 52 个文件）。
 - `e91133094` — `docs(capability): 能力包 - M-Z 域不变量子包补轴声明行`（capability M–Z 域 45 个子包门面）。

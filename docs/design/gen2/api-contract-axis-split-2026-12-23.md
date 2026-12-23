@@ -1,6 +1,6 @@
 # api 契约面按能力轴拆分 · 存量分流清单（2026-12-23）
 
-> **定位**：OD-2026-12-23-09 的**第二阶段产物**。第一阶段已落地「轴归属的唯一登记处 = 文件头自描述」（`// axis: <轴ID> | root: <锚符号>`，见根 `AGENTS.md` §10.1 第四步）；本清单是该口径在 `api/` 契约面上的**存量分流取证**——按「两阶段」口径，`api/` 目录**只校验已有声明行、不报缺声明**，缺声明是已知欠账，由本清单承载。
+> **定位**：OD-2026-12-23-09 的**第二阶段产物**。第一阶段已落地「轴归属的唯一登记处 = 文件头自描述」（`// axis: <轴ID> | root: <锚符号>`，见根 `AGENTS.md` §10.1 第四步）；本清单是该口径在 `api/` 契约面上的**存量分流取证**——按「两阶段」口径，`api/` 目录**只校验已有声明行**；**存量**缺声明冻结不报（清单 `backend/scripts/arch/api-axis-legacy.txt`，欠账由本清单承载），**新增 api 文件缺声明报 `G5-OBS-AXIS-API-UNDECLARED`**（只 observe 不判红）。
 >
 > **判定单位**：api 文件级（一个文件 = 一条轴）。判据是「这条规则 / 事实归哪个实体、哪种失败语义」（`AGENTS.md` §2.1「一条能力轴」行），**不是**类型数、struct 数、接口数、方法数。
 >
@@ -9,6 +9,21 @@
 > **取证方法**：两轮。第一轮用 PowerShell 脚本（写在临时目录，未落仓库）按类型体块引用建无向图、union-find 求连通分量，得到混轴候选文件清单——**该数字只用于决定先读哪些文件，不作为结论**。第二轮**实读**每个候选文件（抽取「声明 + 前置文档注释首行」的紧凑语义视图逐文件读），并在有分歧处回读源码原文。**结论的唯一依据是第二轮实读**。
 >
 > **仓库只读**：本次取证未改任何仓库文件、未提交、未跑全量测试。
+
+---
+
+## 零、裁定（2026-12-23 用户拍板）：存量冻结 · 不硬拆 · 增量一轴一文件
+
+本条口径是 OD-2026-12-23-09 裁定 3 / 4（api 纳入但两阶段、只 observe 不硬判）在本清单上的**落地结论**：
+
+1. **存量冻结**：现有 `api/` 契约文件**保持原样、不硬拆**。理由：api 包是纯声明面，把 `contract.go` 拆成 5–10 个文件**不改包边界、import 面、可见性，对运行时零影响**，收益只是 review 体验的边际改善；而成本是 17 个域、~130–140 个新文件，且非纯搬迁——drama 限额表真源就是 `modules/drama/api/contract.go` 的 const 块（下游接 `web/src/features/drama/model/generated/drama-limits.json` 生成物 + 禁手写守卫，见 `declaration-ledger.md`）；provider 17 个类型由 `capability/provider/contract_mirror_test.go` 锁结构一致；canvas `Cursor` 类型在 `contract.go`、编解码在 `dto.go` 的跨文件耦合；`contracttest/` 引用面未核；基线构建未跑。
+2. **增量守一轴一文件**：**新增**的 api 文件一律一轴一文件，并在文件头带 `// axis: <轴ID> | root: <锚符号>` 声明行（与根 `AGENTS.md` §10.1 第四步的两阶段口径衔接）。存量文件缺声明**不补、不判红**；**新增 api 文件缺声明进 observe**（`G5-OBS-AXIS-API-UNDECLARED`，存量冻结清单 `backend/scripts/arch/api-axis-legacy.txt`，只报不判红）。
+3. **机会式偿还**：某域下次**真要动**某个存量 `contract.go` / `dto.go` 时**顺手**按本清单的轴边界拆，**不排期、不专门动**。
+4. **本清单的读法**：下面 §一 ~ §四 的「建议拆成 / 置信度 / 易先拆的 5 个」是**存量取证记录 + 机会式偿还时的参考**，**不是待办 backlog、不是排期依据**；守卫不据此判红，也不据「欠账条数」考核。
+5. **不随冻结的三类（与拆不拆文件无关，另立项）**：
+   - **接口级混轴**：billing `OrderManager` / `Wallet` 挂兑换码方法、workbench `Service` 同时目录读 + 提交写、project `Service` 同时本域 CRUD 与资产关联——拆文件解决不了，属 API 形状问题。
+   - **跨包等价契约**：`policysettings` 与 `storagequota` 两份容量策略契约（§2.1「第二份实现」判据），须先裁真源归属（§五 第 3 条仍未裁）。
+   - **错放在端口面的业务 DTO**：`modules/drama/api/deps.go` 混入的业务轴 DTO（§二「两处 `deps.go` 溢出」）——那不是「混装」而是错放，会误读依赖方向，成本低、收益明确，可单独做。
 
 ---
 
@@ -213,6 +228,8 @@
 
 ## 五、待裁口径（仓库级，域负责人单方不能定）
 
+> 三条**仍待裁**（§零 的存量冻结裁定不代裁这三条；第 3 条即 §零 第 5 条的跨包等价契约）。
+
 1. **文件命名口径**：仓库既有范式是**小写连写**（`resourcemanager.go` / `oauthstate.go` / `adminresources.go`），不是 kebab-case。本清单按既有范式给建议；若改用 kebab-case，已拆的 assets / identity / affiliate 三包（41 个文件）也要跟着改名，否则全仓两套命名并存。
 2. **provider 镜像口径**：见上表 provider 条——建议只拆 `executor.go`，镜像部分整体留在 `contract.go`。
 3. **容量策略真源归属**：`policysettings` 与 `storagequota` 的等价契约二选一——倾向真源在 `storagequota`。
@@ -231,4 +248,4 @@
 
 - **上游**：`docs/design/gen2/open-decisions-2026-12-23.md` 的 OD-2026-12-23-09（轴归属声明真源 —— 本清单是它的第二阶段产物）。
 - **口径真源**：根 `AGENTS.md` §10.1 第四步（`// axis:` 声明行格式与两套判定单位）、§2.1 判据总则。
-- **守卫侧**：后端 observe 通道只校验已有声明行、**不报缺声明**（欠账由本清单承载），实现见 `backend/scripts/arch/g5_axis_declaration.go`。
+- **守卫侧**：后端 observe 通道对存量 api 文件只校验已有声明行、**存量缺声明不报**（冻结清单 `backend/scripts/arch/api-axis-legacy.txt`，欠账由本清单承载）；**新增 api 文件缺声明报 `G5-OBS-AXIS-API-UNDECLARED`**（只 observe 不判红）。实现见 `backend/scripts/arch/g5_axis_declaration.go`。

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"io/fs"
 	"path"
 	"regexp"
 	"sort"
@@ -28,11 +29,12 @@ import (
 //
 // This channel only reports the MIGRATION SURFACE of that convention:
 //
-//	G5-OBS-AXIS-UNDECLARED  the unit carries no declaration line
-//	G5-OBS-AXIS-SPREAD      one axis id is declared by two different units
-//	G5-OBS-AXIS-ROOT-MISSING the declared anchor symbol does not exist
-//	G5-OBS-AXIS-ROOT-DUP     one anchor symbol is declared by two axes
-//	G5-OBS-AXIS-MULTI-DECL  one file carries more than one declaration line
+//	G5-OBS-AXIS-UNDECLARED      the unit carries no declaration line
+//	G5-OBS-AXIS-SPREAD          one axis id is declared by two different units
+//	G5-OBS-AXIS-ROOT-MISSING    the declared anchor symbol does not exist
+//	G5-OBS-AXIS-ROOT-DUP        one anchor symbol is declared by two axes
+//	G5-OBS-AXIS-MULTI-DECL      one file carries more than one declaration line
+//	G5-OBS-AXIS-API-UNDECLARED  a NEW api/ contract file carries no declaration
 //
 // Two hard limits apply to this channel:
 //   - it never produces a Finding and never changes the exit code;
@@ -41,9 +43,12 @@ import (
 //     exists, the declaration is unique, the anchor really exists, the anchor
 //     has exactly one owner) and every note names the next move.
 //
-// The api/ contract face is NOT asked for a declaration: splitting the
-// contract face by axis is still an open debt, carried by the split list, so
-// only the declarations that ARE already there get checked there.
+// The api/ contract face is frozen for stock files and checked for new files
+// (ruling of 2026-12-23, docs/design/gen2/api-contract-axis-split-2026-12-23.md
+// §0): stock api/ files are listed in scripts/arch/api-axis-legacy.txt and are
+// never asked for a declaration, while a NEW api/ file (not in that ledger)
+// that carries no declaration line is reported as G5-OBS-AXIS-API-UNDECLARED
+// (observe only). Declarations that ARE already there get checked either way.
 
 // Two readings of the declaration are fixed here:
 //   - "// axis: none" is a REAL declaration ("this unit carries no business
@@ -59,6 +64,32 @@ import (
 // (a pure aggregate or a forwarding facade). It is a real declaration, so
 // it never counts as an undeclared unit and never spreads.
 const axisNone = "none"
+
+// apiAxisLegacyFile is the stock api/ freeze ledger: one module-relative path
+// per line, "#" starts a comment. A file listed here may carry no declaration
+// line without a note (stock freeze); a new api/ file is not listed and must
+// declare its axis. This is an observe-channel freeze ledger, NOT a baseline
+// for hard rules (hard rules keep zero baseline).
+const apiAxisLegacyFile = "scripts/arch/api-axis-legacy.txt"
+
+// apiAxisLegacySet reads the stock api/ freeze ledger from the module tree.
+// A missing ledger simply means "no stock file is frozen": every undeclared
+// api/ file is reported (the channel only observes).
+func apiAxisLegacySet(p *Project) map[string]bool {
+	out := map[string]bool{}
+	body, err := fs.ReadFile(p.FS, path.Join(p.Root, apiAxisLegacyFile))
+	if err != nil {
+		return out
+	}
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out[line] = true
+	}
+	return out
+}
 
 // axisDeclPattern matches the one declaration line format:
 //
@@ -91,8 +122,9 @@ type axisDeclaration struct {
 //
 // The unit is the registration slot: a capability invariant subpackage
 // (declared by its facade) or a modules production file (declared by
-// itself). The api/ contract files are units too, but they are only checked
-// when they already carry a declaration.
+// itself). The api/ contract files are units too: a stock file (in the
+// freeze ledger) is only checked when it already carries a declaration, and
+// a new api/ file (not in the ledger) is reported when it declares none.
 type axisUnit struct {
 	kind        string // "capability-subpackage" | "modules-file" | "api-file"
 	key         string // stable identity of the unit
@@ -121,6 +153,7 @@ func axisDeclarationObserveNotes(p *Project, scope string) []string {
 	var notes []observeNote
 
 	units := axisUnits(p)
+	legacy := apiAxisLegacySet(p)
 	var declared []declaredAxis
 
 	for _, u := range units {
@@ -130,8 +163,11 @@ func axisDeclarationObserveNotes(p *Project, scope string) []string {
 			notes = append(notes, axisMultiDeclNote(u, decls))
 			continue
 		case len(decls) == 0:
-			if u.mustDeclare {
+			switch {
+			case u.mustDeclare:
 				notes = append(notes, axisUndeclaredNote(u, ""))
+			case u.kind == "api-file" && !legacy[u.key]:
+				notes = append(notes, axisAPIUndeclaredNote(u))
 			}
 			continue
 		}
@@ -191,7 +227,8 @@ func axisUnits(p *Project) []axisUnit {
 
 // capabilityAxisUnits collects the units of a capability package: the
 // invariant subpackage (declared by its facade) and the api/ contract files
-// (checked only when they already declare an axis).
+// (stock files are checked only when they already declare an axis; a new api
+// file must declare one).
 func capabilityAxisUnits(pkg *Package) []axisUnit {
 	var out []axisUnit
 	if Entry(pkg.Rel) == "api" {
@@ -237,7 +274,8 @@ func capabilityAxisUnits(pkg *Package) []axisUnit {
 // modulesAxisUnits collects the units of a modules package: every production
 // file of the domain except the adapter layers (api/, store/, surface/,
 // internal/) and the domain root facade.go / module.go, plus the api/
-// contract files (checked only when they already declare an axis).
+// contract files (stock files are checked only when they already declare an
+// axis; a new api file must declare one).
 func modulesAxisUnits(pkg *Package) []axisUnit {
 	var out []axisUnit
 	if Entry(pkg.Rel) == "api" {
@@ -442,6 +480,14 @@ func suggestedAxisID(u axisUnit) string {
 			return mod + "." + sub
 		}
 		return mod + "." + sub + "." + file
+	case "api-file":
+		domain := path.Base(DomainRoot(u.key))
+		sub := Entry(u.key)
+		file := strings.TrimSuffix(path.Base(u.key), ".go")
+		if sub == file {
+			return domain + "." + sub
+		}
+		return domain + "." + sub + "." + file
 	}
 	return ""
 }
@@ -456,6 +502,15 @@ func axisUndeclaredNote(u axisUnit, reason string) observeNote {
 			reason, "// axis: "+want+" | root: <symbol>", u.key)
 	}
 	return observeNote{rule: obsAxisUndeclared, path: u.declFile.Rel, text: text}
+}
+
+// axisAPIUndeclaredNote reports a NEW api/ contract file (not in the stock
+// freeze ledger) without a declaration line.
+func axisAPIUndeclaredNote(u axisUnit) observeNote {
+	want := suggestedAxisID(u)
+	text := fmt.Sprintf("candidate (候选): this new api/ contract file is not in the stock freeze ledger %s and declares no axis: add the line %q at the top of the file (a pure index / port / error-classification file writes \"// axis: none\") (file: %s; criterion: a new api file holds one axis per file and registers it in the file head — stock files are frozen, a new file is not; the next move is to declare the axis this file owns)",
+		apiAxisLegacyFile, "// axis: "+want+" | root: <symbol>", u.key)
+	return observeNote{rule: obsAxisAPIUndeclared, path: u.declFile.Rel, text: text}
 }
 
 // axisMultiDeclNote reports a file that carries more than one declaration.

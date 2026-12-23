@@ -307,7 +307,7 @@ type Entry struct{}
 	// observe channel never produces a Finding and never changes the exit
 	// code.
 	for _, r := range rules() {
-		for _, id := range []string{obsAxisUndeclared, obsAxisSpread, obsAxisRootMissing, obsAxisRootDup, obsAxisMultiDecl} {
+		for _, id := range []string{obsAxisUndeclared, obsAxisSpread, obsAxisRootMissing, obsAxisRootDup, obsAxisMultiDecl, obsAxisAPIUndeclared} {
 			if r.ID == id {
 				t.Errorf("the axis declaration channel must stay an observe channel, but %q is a registered hard rule", id)
 			}
@@ -324,5 +324,54 @@ type Entry struct{}
 		if strings.Contains(note, "违规") {
 			t.Errorf("an observe note must never call the unit a violation, got:\n%s", note)
 		}
+	}
+}
+
+// TestAxisDeclaration_APIUndeclared proves the NEW api/ contract signal
+// (ruling of 2026-12-23): a new api file (not listed in the stock freeze
+// ledger) that carries no declaration line is reported as
+// G5-OBS-AXIS-API-UNDECLARED, a stock file listed in the ledger is not
+// reported, and declaring the axis (or "// axis: none") closes the signal.
+func TestAxisDeclaration_APIUndeclared(t *testing.T) {
+	files := map[string]string{
+		"scripts/arch/api-axis-legacy.txt": "# stock freeze\ncapability/audit/api/contract.go\n",
+		"capability/audit/api/contract.go": `package api
+
+type Recorder interface{ Append() error }
+`,
+		"capability/audit/api/order.go": `package api
+
+type Order struct{}
+`,
+	}
+	notes := axisDeclarationObserveNotes(fixture(t, files), "")
+	got := notesOfRule(notes, obsAxisAPIUndeclared)
+	if len(got) != 1 {
+		t.Fatalf("expected the new undeclared api file to be reported once, got %v", got)
+	}
+	if notePath(got[0]) != "capability/audit/api/order.go" {
+		t.Errorf("the note must name the new api file, got:\n%s", got[0])
+	}
+	if !strings.Contains(got[0], "audit.api.order") {
+		t.Errorf("the note must suggest the axis id, got:\n%s", got[0])
+	}
+	for _, note := range got {
+		if strings.Contains(note, "api/contract.go") {
+			t.Errorf("a stock api file listed in the freeze ledger must not be reported, got:\n%s", note)
+		}
+	}
+
+	// Declare the axis: the note goes.
+	files["capability/audit/api/order.go"] = "// axis: audit.api.order | root: Order\n\npackage api\n\ntype Order struct{}\n"
+	notes = axisDeclarationObserveNotes(fixture(t, files), "")
+	for _, note := range notesOfRule(notes, obsAxisAPIUndeclared) {
+		t.Errorf("a declared new api file is not an undeclared one, got:\n%s", note)
+	}
+
+	// "// axis: none" is a real declaration and closes the signal as well.
+	files["capability/audit/api/deps.go"] = "// axis: none\n\npackage api\n\ntype Ports struct{}\n"
+	notes = axisDeclarationObserveNotes(fixture(t, files), "")
+	for _, note := range notesOfRule(notes, obsAxisAPIUndeclared) {
+		t.Errorf("an api file that declares axis none is declared, got:\n%s", note)
 	}
 }
