@@ -6,7 +6,8 @@
 
 ## 0. 当前状态（接手先看）
 
-- 工作区：2026-12-23 第二轮（执行点接线 + B5 首批）改动**未提交**，散在 `backend/capability/{assets,task,identity,payment}/**`、`backend/assembly/{maintenance.go,workbench_worker.go,agent_billing.go,workbench_adapters.go,assets_http_test.go,maintenance_test.go,maintenance_jobs_test.go}`、`backend/modules/canvas/surface/http/submit_handler.go`、`web/**` 与本文件；另有未跟踪目录 .codegraph/、.mcode-src-probe/。提交时按包分批 `git add <显式路径>`，勿整仓暂存。
+- 工作区：HEAD `d6b58509b`，工作树干净（仅未跟踪 .codegraph/、.mcode-src-probe/）。§10 所述第二轮改动已按包分批提交；**第三轮（2026-12-23）新增 8 个提交，见 §11**（B5 首批三项 + infra 调优接线 + G5-PS-CONSUMER-INDEX 守卫）。
+- 第三轮验证（集成者复跑）：`go build ./...` → 0；`go run ./scripts/arch --quiet` → `arch: OK (0 findings, no baseline, no exemptions)`；`go test ./... -count=1` 全绿（assembly 166s、cmd/server 8.7s）；`cd web && bun run i18n:gen && bun run verify` 由子 agent 复跑 → 3490 keys × 2 locales、1820 tests、`bun test scripts/guard.test.ts` 44 pass。
 - 已通过：
   - cd backend && go build ./...
   - cd backend && go test ./assembly/... -count=1（64s 级）
@@ -193,6 +194,25 @@
 - 集成修正：`assembly/assets_http_test.go` 的「篡改 token」改为翻转 token **中部** 字符（末位 base64 字符可能只承载填充位，翻转后解码字节不变，属测试脆弱假设）。
 
 **仍未接（下一批次）**：
-- infra 驱动层四项（transfer timeout / error body / non-seekable buffer / qiniu 死常量），见 §5。
+- infra 驱动层四项 → **已在第三轮落地（见 §11）**。
 - B5 其余 12 个占位（agent/skills 相关已交外部协作者）；归属裁定建议见 gen2 文档 §4 与本次研究结论，需先出 OD 裁定再派工。
 - 守卫补强（G44 的 `scope ===` 特判盲区、G5-PS-KEY-SOURCE 裸键覆盖）与 DEBT-DECL-01 在仓流水线。
+- observability / feedback 的前端页（后端面已就绪：`/admin/system/performance{/process}`、`/api/feedback`、`/admin/feedback{/{id}}`）。
+
+## 11. 第三轮：B5 首批三项 + infra 调优接线（2026-12-23，已提交）
+
+> 四个子 agent 按包并行（infra / observability / feedback / 前端 model-defaults），集成者做 assembly 挂载、策略投影接线、迁移落位与测试同步。**提交（按时间序）**：`36e0106b5`（守卫）、`f131f1d76`（infra）、`934d8696f`（observability）、`824507f41`（feedback）、`e22c381e0`（前端 model-defaults）、`ca7307d56`（assembly 接线）、`d6b58509b`（cmd/server 测试同步）、本条文档提交。
+
+| 批次 | 内容 | 写域 | 关键事实 |
+| --- | --- | --- | --- |
+| G5-PS-CONSUMER-INDEX | 策略 key 的跨包消费关系冻结 | `backend/scripts/arch/{g5_policysettings.go,rule.go,g5_subpackage_props_test.go,policysettings-consumers.txt}`、`backend/modules/drama/api/contract.go` | 从 AST 计算 `(key, 消费域)` 边并与台账双向校验（新增消费须显式改台账，死账即红）；基线 17 条；同时把 `FeatureDramaEnabled` 正名为 `KeyDramaEnabled`（键值不变），删除 `policysettings-key-legacy.txt` 的 `custom drama.enabled` 豁免 |
+| infra 调优 | 对象存储驱动上限配置化 | `backend/cmd/server/infra/**` | 新增 `StorageTuning{TransferTimeout, MaxErrorBodyBytes, MaxBufferedUploadBytes}` + `StorageConfig.Tuning`；零值逐位保持原行为；删除死常量 `qiniuDefaultPresignTTL`；未导出构造辅助，`NewXxxStore` 签名不变 |
+| observability | 只读系统性能快照能力包 | `backend/capability/observability/**` | 四轴（进程 runtime / DB 池 / Redis INFO / 装配摘要）；端口 `DatabaseProbe`、`RedisProbe`；`GET /admin/system/performance` 与 `.../process`；端口缺席或上游失败 → 503（不返回零值冒充健康）；无 ticker / 无持久化 / 无缓存清理 |
+| feedback | 用户反馈能力包 + 迁移 00080 | `backend/capability/feedback/**`、`backend/migrations/{00080_feedback.sql,feedback_migration_test.go,ownership.txt}` | 表 `user_feedback`（附件只存 assets ResourceID + JSON 列，三索引）；用户提交/我的列表、管理列表/状态处理；实现 assets 引用检查，附件未清理前素材删除只进 `Referenced` |
+| 前端 model-defaults | 模型默认值管理员页 | `web/src/capabilities/logicalmodel/**`、`web/src/features/admin/**`、`web/src/app/adapters/**`、`web/src/app/routes/**` | 接通既有 `GET/PUT /admin/model-defaults`；逐槽位 CAS 保存与冲突提示；registry 新条目 `/admin/model-defaults`（唯一、无 gap）；i18n 3490 keys；端口面 25 轴 / 136 方法 |
+| assembly 接线 | 两张新面挂载 + 策略投影 | `backend/assembly/{feedback.go,observability.go,resource_refs.go,slice1.go}`、`backend/cmd/server/{main.go,infra/resp.go}` | feedback 路由 `/api/feedback`、`/admin/feedback{/}`；性能面 `/admin/system/performance{/process}`；`resourceReferences.attachFeedback`；`resolveStorageTuning` 把 `assets.policy` 投影成 `assembly.StorageTuning` 交给 shell builder（每次建驱动重新解析，改策略无需重启）；`RESPClient.Info` 提供 Redis INFO 文本 |
+
+**已知边界（不阻塞）**：
+- feedback 迁移 00080 与 store 的 PG 路径只跑了 SQLite 实库（本机无 `BASHART_TEST_PG_DSN`），需在有 DSN 环境补 PG live。
+- observability 的 Redis 轴只在 `BASHART_REDIS_DRIVER=redis` 时有 INFO；`memory` 驱动下汇总端点 503、`/process` 仍可用（刻意 fail-closed）。
+- `active_task_limit` 计数与提交非同一事务（TOCTOU）、identity `peerIP` 仅取 `RemoteAddr`（反代共享预算）仍为已登记残余风险。

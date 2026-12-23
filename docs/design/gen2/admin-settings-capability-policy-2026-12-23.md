@@ -1,6 +1,6 @@
 # 管理员设置面与 runtime_policy 聚合键归属——设计裁定（2026-12-23）
 
-> 状态：**已裁决（含施工授权）**。本批为文档裁定登记，不改代码；施工按第 5 节批次派发。当前进度：B1/B2/B3（含 assembly 接线，提交 `045ad4591`）与后端守卫 A/B/C 已落地，B4/B5/B6 待开始。
+> 状态：**已裁决（含施工授权）**。本批为文档裁定登记，不改代码；施工按第 5 节批次派发。当前进度：B1/B2/B3（含 assembly 接线，提交 `045ad4591`）与后端守卫 A/B/C 已落地；**B5 首批三项已落地（2026-12-23 第三轮：model-defaults 前端 `e22c381e0` / `capability/observability` `934d8696f`+`ca7307d56` / `capability/feedback` `824507f41`+`ca7307d56`）**；新增守卫 `G5-PS-CONSUMER-INDEX`（`36e0106b5`）；B4 已落地（`a0bc94c7a`），B5 其余项与 B6 待开始。
 > 证据基线：本仓 HEAD `1a3cdbca9`；老项目只读取证 `F:/Trae projects/open-ai-canvas-pr3`（HEAD `ac650b6e6`）。行号以取证时仓库为准，漂移即失效需重核。
 > 用户口径（2026-12-23 拍板，原文）：**「设定本身留在各能力包，前端只做接线整合，方便在一个页面里集成各能力包设置」**；`runtime_policy` 聚合键退场、不做兼容层（`AGENTS.md:24` 未上线无存量、禁兼容层）。
 
@@ -187,7 +187,7 @@
 | 裁定 | 项 | 一句话理由 |
 | --- | --- | --- |
 | 已闭环 | `payment-products`（GAP-11） | 后端 `GET /payment/admin/products` + 前端端口/页/去 gap（提交 `b65c9eeb9`、`b928ba76b`） |
-| 首批建包/复用 | `model-defaults`（GAP-33，复用 logicalmodel）→ `system-performance`（GAP-25，新建 `capability/observability`，只读快照）→ `feedbacks`（GAP-10，新建小包） | 后端读面已存在或零数据模型；`feedbacks` 已有账户侧死入口，闭环节省一次返工 |
+| 首批建包/复用 | `model-defaults`（GAP-33，复用 logicalmodel）→ `system-performance`（GAP-25，新建 `capability/observability`，只读快照）→ `feedbacks`（GAP-10，新建小包） | 后端读面已存在或零数据模型；`feedbacks` 已有账户侧死入口，闭环节省一次返工。**三项均已落地（2026-12-23 第三轮）**：model-defaults 前端页 `e22c381e0`、observability `934d8696f`、feedback `824507f41`（前端页未做）、assembly 挂载 `ca7307d56` |
 | 单独立项 | `ark-private-assets`（GAP-23） | 4 表 + 26 端点 + 上游控制面/审核/计费冻结，塞进 assets 会污染其定位 |
 | 复用（不建包） | welcome 内容/贡献者（GAP-40） | 老项目贡献者也是静态数据，creation 补内容即可，不该建表 |
 | 不迁 | `plugins`（GAP-12） | 无插件运行时且归属已判给 skills 域；与外部协作者写域冲突 |
@@ -337,3 +337,9 @@
 - 前端 identity 策略页：`64d7aefcc`（`feat(admin-web): identity.policy 管理员策略页`）。
 - 前端 assets 策略页：`c06daab68`（`feat(admin-web): assets.policy 管理员策略页`）。
 - 前端测试去竞态：`cf26062f4`（`test(drama): 消除全量并发下 use-drama-studio 用例的固定 sleep 竞态`）。
+- 跨包消费台账守卫：`36e0106b5`（`feat(arch): 新增 G5-PS-CONSUMER-INDEX 跨包消费台账守卫并正名 drama.enabled 键声明`；台账 `backend/scripts/arch/policysettings-consumers.txt`，基线 17 条）。
+- infra 调优：`f131f1d76`（`feat(infra): 对象存储驱动的传输超时/错误体/非 seekable 缓冲上限改为 StorageTuning 注入`；删除死常量 `qiniuDefaultPresignTTL`）。
+- observability 能力包：`934d8696f`（`feat(observability): 新增只读系统性能快照能力包（进程/DB 池/Redis/装配摘要）`）。
+- feedback 能力包：`824507f41`（`feat(feedback): 新增用户反馈能力包与 00080 迁移（提交/我的列表/管理列表/状态处理）`）。
+- 前端 model-defaults 页：`e22c381e0`（`feat(admin-web): 模型默认值管理员页接通 /admin/model-defaults`）。
+- 第三轮 assembly 接线：`ca7307d56`（`feat(assembly): 接线 feedback 与只读性能快照面，并把 assets.policy 存储调优投影给 infra 驱动`；`d6b58509b` 同步 cmd/server 维护任务表断言 10→11）。
