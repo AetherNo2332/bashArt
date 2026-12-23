@@ -46,6 +46,12 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
     const code = errors[key]
     return code === undefined ? null : t(ERROR_KEY[code])
   }
+  // 字段错误与输入框建立 aria 关联：错误展示时标 aria-invalid 并指向对应错误文本节点。
+  const errorAria = (
+    key: string,
+    errorId: string,
+  ): { 'aria-invalid'?: true; 'aria-describedby'?: string } =>
+    fieldError(key) === null ? {} : { 'aria-invalid': true, 'aria-describedby': errorId }
 
   return (
     <div className="flex flex-col gap-4">
@@ -67,10 +73,13 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
               value={form.defaultBaseGb}
               disabled={locked}
               aria-label={t('admin.storageQuotaPolicy.defaultBaseGb')}
+              {...errorAria('defaultBaseGb', 'sqp-default-base-error')}
               onChange={(event) => ctrl.patchScalar('defaultBaseGb', event.target.value)}
             />
             {fieldError('defaultBaseGb') ? (
-              <p className="text-caption text-danger">{fieldError('defaultBaseGb')}</p>
+              <p id="sqp-default-base-error" className="text-caption text-danger">
+                {fieldError('defaultBaseGb')}
+              </p>
             ) : null}
           </FieldRow>
           <FieldRow label={t('admin.storageQuotaPolicy.gracePeriodDays')} htmlFor="sqp-grace-days">
@@ -80,10 +89,13 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
               value={form.gracePeriodDays}
               disabled={locked}
               aria-label={t('admin.storageQuotaPolicy.gracePeriodDays')}
+              {...errorAria('gracePeriodDays', 'sqp-grace-days-error')}
               onChange={(event) => ctrl.patchScalar('gracePeriodDays', event.target.value)}
             />
             {fieldError('gracePeriodDays') ? (
-              <p className="text-caption text-danger">{fieldError('gracePeriodDays')}</p>
+              <p id="sqp-grace-days-error" className="text-caption text-danger">
+                {fieldError('gracePeriodDays')}
+              </p>
             ) : null}
           </FieldRow>
           <FieldRow label={t('admin.storageQuotaPolicy.dailyUploadGb')} htmlFor="sqp-daily-upload">
@@ -93,10 +105,13 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
               value={form.dailyUploadGb}
               disabled={locked}
               aria-label={t('admin.storageQuotaPolicy.dailyUploadGb')}
+              {...errorAria('dailyUploadGb', 'sqp-daily-upload-error')}
               onChange={(event) => ctrl.patchScalar('dailyUploadGb', event.target.value)}
             />
             {fieldError('dailyUploadGb') ? (
-              <p className="text-caption text-danger">{fieldError('dailyUploadGb')}</p>
+              <p id="sqp-daily-upload-error" className="text-caption text-danger">
+                {fieldError('dailyUploadGb')}
+              </p>
             ) : null}
           </FieldRow>
           <FieldRow label={t('admin.storageQuotaPolicy.maxUploadGb')} htmlFor="sqp-max-upload">
@@ -106,10 +121,13 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
               value={form.maxUploadGb}
               disabled={locked}
               aria-label={t('admin.storageQuotaPolicy.maxUploadGb')}
+              {...errorAria('maxUploadGb', 'sqp-max-upload-error')}
               onChange={(event) => ctrl.patchScalar('maxUploadGb', event.target.value)}
             />
             {fieldError('maxUploadGb') ? (
-              <p className="text-caption text-danger">{fieldError('maxUploadGb')}</p>
+              <p id="sqp-max-upload-error" className="text-caption text-danger">
+                {fieldError('maxUploadGb')}
+              </p>
             ) : null}
           </FieldRow>
           <FieldRow label={t('admin.storageQuotaPolicy.maxUserGb')} htmlFor="sqp-max-user">
@@ -119,10 +137,13 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
               value={form.maxUserGb}
               disabled={locked}
               aria-label={t('admin.storageQuotaPolicy.maxUserGb')}
+              {...errorAria('maxUserGb', 'sqp-max-user-error')}
               onChange={(event) => ctrl.patchScalar('maxUserGb', event.target.value)}
             />
             {fieldError('maxUserGb') ? (
-              <p className="text-caption text-danger">{fieldError('maxUserGb')}</p>
+              <p id="sqp-max-user-error" className="text-caption text-danger">
+                {fieldError('maxUserGb')}
+              </p>
             ) : null}
           </FieldRow>
         </div>
@@ -150,10 +171,11 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
                   value={plan.planCode}
                   disabled={locked}
                   aria-label={t('admin.storageQuotaPolicy.planCode')}
+                  {...errorAria('plans.' + index + '.planCode', 'sqp-plan-' + index + '-code-error')}
                   onChange={(event) => ctrl.patchPlan(index, 'planCode', event.target.value)}
                 />
                 {fieldError('plans.' + index + '.planCode') ? (
-                  <span className="text-caption text-danger">
+                  <span id={'sqp-plan-' + index + '-code-error'} className="text-caption text-danger">
                     {fieldError('plans.' + index + '.planCode')}
                   </span>
                 ) : null}
@@ -167,10 +189,11 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
                   inputMode="decimal"
                   disabled={locked}
                   aria-label={t('admin.storageQuotaPolicy.planBaseGb')}
+                  {...errorAria('plans.' + index + '.baseGb', 'sqp-plan-' + index + '-base-error')}
                   onChange={(event) => ctrl.patchPlan(index, 'baseGb', event.target.value)}
                 />
                 {fieldError('plans.' + index + '.baseGb') ? (
-                  <span className="text-caption text-danger">
+                  <span id={'sqp-plan-' + index + '-base-error'} className="text-caption text-danger">
                     {fieldError('plans.' + index + '.baseGb')}
                   </span>
                 ) : null}
@@ -212,10 +235,11 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
                   value={override.userId}
                   disabled={locked}
                   aria-label={t('admin.storageQuotaPolicy.overrideUserId')}
+                  {...errorAria('overrides.' + index + '.userId', 'sqp-override-' + index + '-user-error')}
                   onChange={(event) => ctrl.patchOverride(index, 'userId', event.target.value)}
                 />
                 {fieldError('overrides.' + index + '.userId') ? (
-                  <span className="text-caption text-danger">
+                  <span id={'sqp-override-' + index + '-user-error'} className="text-caption text-danger">
                     {fieldError('overrides.' + index + '.userId')}
                   </span>
                 ) : null}
@@ -230,10 +254,11 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
                   placeholder={t('admin.storageQuotaPolicy.optional')}
                   disabled={locked}
                   aria-label={t('admin.storageQuotaPolicy.overrideBaseGb')}
+                  {...errorAria('overrides.' + index + '.baseGb', 'sqp-override-' + index + '-base-error')}
                   onChange={(event) => ctrl.patchOverride(index, 'baseGb', event.target.value)}
                 />
                 {fieldError('overrides.' + index + '.baseGb') ? (
-                  <span className="text-caption text-danger">
+                  <span id={'sqp-override-' + index + '-base-error'} className="text-caption text-danger">
                     {fieldError('overrides.' + index + '.baseGb')}
                   </span>
                 ) : null}
@@ -248,10 +273,11 @@ export function StorageQuotaPolicyPane(props: { ports: AdminPorts }) {
                   placeholder={t('admin.storageQuotaPolicy.optional')}
                   disabled={locked}
                   aria-label={t('admin.storageQuotaPolicy.overrideMaxGb')}
+                  {...errorAria('overrides.' + index + '.maxGb', 'sqp-override-' + index + '-max-error')}
                   onChange={(event) => ctrl.patchOverride(index, 'maxGb', event.target.value)}
                 />
                 {fieldError('overrides.' + index + '.maxGb') ? (
-                  <span className="text-caption text-danger">
+                  <span id={'sqp-override-' + index + '-max-error'} className="text-caption text-danger">
                     {fieldError('overrides.' + index + '.maxGb')}
                   </span>
                 ) : null}

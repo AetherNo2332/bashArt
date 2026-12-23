@@ -430,4 +430,17 @@ describe('admin 配置对象注册表', () => {
       { key: 'save', labelKey: 'admin.action.updatePaymentSettings', variant: 'default', intent: 'updatePaymentSettings' },
     ])
   })
+
+  test('storage-quota 配置对象：F 组 / 专用策略面板 / 策略端口 / 无过时缺口', () => {
+    const config = configById('storage-quota')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.route).toBe('/admin/settings/storage-quota')
+    expect(config?.titleKey).toBe('admin.config.storage-quota.title')
+    expect(config?.descriptionKey).toBe('admin.config.storage-quota.description')
+    expect(config?.kind).toBe('storage-quota-policy')
+    expect(config?.port).toBe('getStorageQuotaPolicy')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+  })
 })

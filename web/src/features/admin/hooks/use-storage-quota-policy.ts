@@ -79,12 +79,14 @@ export function useStorageQuotaPolicy(ports: AdminPorts): StorageQuotaPolicyCont
   const [notice, setNotice] = useState<StorageQuotaPolicyNotice | null>(null)
   const aliveRef = useRef(true)
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode 会挂载 → 清理 → 再挂载：每次挂载都要复位存活标记，
+    // 否则首次清理置 false 后异步读轴结果全被丢弃，页面永久停在加载态。
+    aliveRef.current = true
+    return () => {
       aliveRef.current = false
-    },
-    [],
-  )
+    }
+  }, [])
 
   const load = useCallback(
     async (keepNotice: boolean) => {

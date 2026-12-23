@@ -54,9 +54,12 @@ export interface StorageQuotaPolicyEvaluation {
   errors: Record<string, StorageQuotaPolicyFieldError>
 }
 
-/** 字节数 → 可回读的 GB 字符串（除以 2^30 为二进制精确运算，String 最短表示可无损还原）。 */
+/** 字节数 → 可回读的 GB 字符串（除以 2^30 为二进制精确运算；极小值展开为普通小数，避免科学计数法被 parseGb 拒收）。 */
 export function formatGb(bytes: number): string {
-  return String(bytes / BYTES_PER_GB)
+  const gb = bytes / BYTES_PER_GB
+  const text = String(gb)
+  if (!text.includes('e') && !text.includes('E')) return text
+  return gb.toFixed(30).replace(/\.?0+$/, '')
 }
 
 /** GB 字符串 → 字节数；非数字 / 负数 / 溢出返回 null。 */
