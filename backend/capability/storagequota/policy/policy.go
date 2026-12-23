@@ -1,4 +1,6 @@
-// Package policy owns the capacity-policy invariant: resolving one account's
+// axis: storagequota.policy | root: T
+
+// Package policy enforces the capacity-policy invariant: resolving one account's
 // base capacity from the policy document, capping the effective capacity,
 // translating the grace window, and validating a document before it is saved.
 // Evaluation is pure; the persistence slice is injected by assembly, and the

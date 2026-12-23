@@ -1,7 +1,9 @@
+// axis: task.retry | root: T
+
 // Package retry hardens the retry ceiling. A retry without an idempotency row,
 // without an explicitly authorized maximum charge, or without a valid billing
 // order fails closed. There is no silent nil return in those cases. The same
-// package owns the authorized retry gate: it re-checks the live target owner
+// package enforces the authorized retry gate: it re-checks the live target owner
 // and permission, reads the unified snapshot for the canonical retry action
 // and applies the ceiling. It never changes task state or money.
 package retry

@@ -1,4 +1,6 @@
-// Package channels owns the channel-configuration management plane: the
+// axis: payment.channels | root: T
+
+// Package channels manages the channel-configuration management plane: the
 // manifest-derived catalog, immutable masked configuration versions, enable
 // flips, connection probes and the administrator product writes. It declares
 // its own narrow ports; the module root wires the api.Deps ports onto them and

@@ -1,4 +1,6 @@
-// Package execution owns the fenced worker lifecycle. A claim is useless until
+// axis: task.execution | root: Command
+
+// Package execution runs the fenced worker lifecycle. A claim is useless until
 // FenceClaimed succeeds; both FenceClaimed and every later write validate the
 // durable binding, the task epoch, the live lease and the control grant.
 package execution

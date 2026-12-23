@@ -1,4 +1,6 @@
-// Package session owns the server-side session lifecycle: issuance (serialized
+// axis: identity.session | root: T
+
+// Package session runs the server-side session lifecycle: issuance (serialized
 // by a row lock in the store adapter), token resolution and the batch revocation
 // that every credential rotation must be atomic with.
 package session

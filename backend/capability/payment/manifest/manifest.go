@@ -1,3 +1,5 @@
+// axis: payment.manifest | root: T
+
 // Package manifest parses and validates one payment channel declaration.
 // Parsing is pure: the document is supplied as bytes, never read from disk,
 // network or database.

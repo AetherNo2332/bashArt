@@ -1,3 +1,5 @@
+// axis: logicalmodel.group | root: T
+
 package group
 
 import (

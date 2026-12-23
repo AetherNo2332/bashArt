@@ -1,4 +1,6 @@
-// Package cancel owns the single authorized cancellation entry of capability/
+// axis: task.cancel | root: T
+
+// Package cancel handles the single authorized cancellation entry of capability/
 // task. It is a compare-and-set state machine over the durable task facts:
 // queued work (or a running task whose lease already expired) becomes terminal
 // canceled at once; a running task with a live lease records a durable cancel

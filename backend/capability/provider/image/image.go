@@ -1,3 +1,5 @@
+// axis: provider.image | root: Adapter
+
 package image
 
 import (

@@ -1,4 +1,6 @@
-// Package policy owns the composite runtime-policy value shapes: the feature
+// axis: policysettings.policy | root: Policy
+
+// Package policy holds the composite runtime-policy value shapes: the feature
 // availability switches, the drawing engine, the response-interception rules
 // and the runtime budget policy. It is a pure value package — no IO, no port,
 // no cache — so the caller decides when a fresh read happens.

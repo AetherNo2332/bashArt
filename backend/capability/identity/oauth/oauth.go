@@ -1,4 +1,6 @@
-// Package oauth owns the federated login flow: one provider table (OIDC and
+// axis: identity.oauth | root: Result
+
+// Package oauth runs the federated login flow: one provider table (OIDC and
 // Linux.do are rows, not branches), PKCE S256, HTTPS-only endpoints, one-shot
 // state and code exchange through the injected outbound client. It never merges
 // accounts by email; that decision belongs to the identity module and is refused

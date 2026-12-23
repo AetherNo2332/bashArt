@@ -1,4 +1,6 @@
-// Package admin is the administrator read axis over one user's tasks. It
+// axis: task.admin | root: T
+
+// Package admin is the administrator read projection over one user's tasks. It
 // projects one user's task-owned rows into a page. User existence and roles
 // stay in identity and are never read or duplicated here; this package owns no
 // SQL, no users table and no write path.

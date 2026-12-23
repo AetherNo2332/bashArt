@@ -1,4 +1,6 @@
-// Package quota owns the admission invariant: effective capacity, the daily
+// axis: storagequota.quota | root: T
+
+// Package quota enforces the admission invariant: effective capacity, the daily
 // upload budget, the over-limit grace clock, and the reservation lifecycle.
 // Persistence lives behind the narrow RowsPort; the evaluation rules live in
 // internal/ and stay pure. Capacity facts are resolved through the injected

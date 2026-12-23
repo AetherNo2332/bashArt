@@ -1,4 +1,6 @@
-// Package logs owns the owner-scoped read of one task's durable run log. The
+// axis: task.logs | root: T
+
+// Package logs serves the owner-scoped read of one task's durable run log. The
 // authenticated principal must own the durable task row; a foreign or missing
 // task answers the same ErrNotFound, so the read never discloses existence.
 // Pagination is normalized here and the store only receives validated values.

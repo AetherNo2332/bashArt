@@ -1,4 +1,6 @@
-// Package snapshot owns one invariant: a dynamic switch is parsed into a strong
+// axis: policysettings.snapshot | root: Snapshot
+
+// Package snapshot enforces one invariant: a dynamic switch is parsed into a strong
 // type or the read fails. It is a pure value package — it performs no IO, takes
 // no port, and holds no cache, so the caller always decides when a fresh read
 // happens.

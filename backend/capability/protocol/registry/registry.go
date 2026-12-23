@@ -1,3 +1,5 @@
+// axis: protocol.registry | root: T
+
 package registry
 
 import (

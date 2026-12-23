@@ -1,4 +1,6 @@
-// Package settings owns the singleton payment currency/rate setting: the
+// axis: payment.settings | root: T
+
+// Package settings holds the singleton payment currency/rate setting: the
 // default currency (CNY or USD) and the fixed-point USD->CNY rate. It declares
 // its own narrow persistence port; the module root wires the api.ChannelConfigs
 // port onto it. The governance audit entry rides the same transaction as the

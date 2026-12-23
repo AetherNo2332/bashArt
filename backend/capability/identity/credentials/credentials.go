@@ -1,4 +1,6 @@
-// Package credentials owns one invariant: what a username/password pair is
+// axis: identity.credentials | root: T
+
+// Package credentials enforces one invariant: what a username/password pair is
 // allowed to look like, and how it is hashed. Both registration and password
 // change call Validate, so the 72-byte UTF-8 limit cannot drift between paths.
 package credentials

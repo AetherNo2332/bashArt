@@ -1,3 +1,5 @@
+// axis: logicalmodel.catalog | root: T
+
 package catalog
 
 import (

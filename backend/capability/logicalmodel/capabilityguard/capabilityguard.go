@@ -1,4 +1,6 @@
-// Package capabilityguard provides the pure capability-coverage invariant:
+// axis: logicalmodel.capabilityguard | root: T
+
+// Package capabilityguard enforces the pure capability-coverage invariant:
 // a revision's product promise must be covered by the channel's physical
 // capability facts (promised subset of actual). Both sides are generation
 // capability specs. The package performs no IO and holds no state.

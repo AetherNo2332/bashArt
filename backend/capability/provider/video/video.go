@@ -1,3 +1,5 @@
+// axis: provider.video | root: Adapter
+
 package video
 
 import (

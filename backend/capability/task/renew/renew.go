@@ -1,4 +1,6 @@
-// Package renew owns the fenced lease renewal of capability/task. It is a
+// axis: task.renew | root: T
+
+// Package renew runs the fenced lease renewal of capability/task. It is a
 // separate invariant from claim and terminal apply: only the original holder
 // and epoch, while the task is running and the lease and control grant are
 // already live, may extend a lease. The store performs the comparison and the

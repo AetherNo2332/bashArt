@@ -1,3 +1,5 @@
+// axis: provider.text | root: Adapter
+
 package text
 
 import (

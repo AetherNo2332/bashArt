@@ -1,4 +1,6 @@
-// Package workergrant owns the worker credential: a short-lived HMAC-SHA256
+// axis: identity.workergrant | root: Key
+
+// Package workergrant enforces the worker credential rules: a short-lived HMAC-SHA256
 // bearer token bound to one run or task and to the body it presents. Verification
 // is fail-closed — unknown key, tampered signature, expired claim, mismatched
 // body or a replayed nonce are all refusals.
