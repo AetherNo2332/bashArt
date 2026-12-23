@@ -250,6 +250,7 @@
 - **`storage.quota_policy` 同形 DTO 退场**（提交 `bbebd9324`）：storagequota 自持键常量 `storagequotaapi.KeyStorageQuotaPolicy`；assembly 以通用 `{Key, Kind: "json", Owner: "storagequota"}` KeySpec + `storageQuotaPolicyStore`（`policy_document_adapter.go`）取代原 DTO 映射，删除 `assembly/quota_policy_adapter.go` 及其测试；policysettings 删除 `StorageQuotaPolicy`/`QuotaPlanCapacity`/`QuotaUserOverride`、三个 typed 方法与第二套默认/校验，`G5-PS-API-FREEZE`/`G5-PS-KEY-SOURCE` 台账相应收缩。
 - **前端 task 策略页**（提交 `81e8069ca`）：`web/src/capabilities/task/policy.ts` 声明 `TASK_POLICY_FIELDS` 元数据（key/wire/区间/默认），`features/admin` 的轴、hook、表单、面板与 registry 条目（kind `task-policy`）全部由其派生，`mapperFor` 零改动（无新增 G44 key）；端口面 22 轴 / 128 方法；i18n 3376 → 3408 keys。`identity.policy` 页与 `assets.policy` 页为后续同构施工。
 - **前端 identity 策略页**（提交 `64d7aefcc`）：与 task 页同构，`web/src/capabilities/identity/policy.ts` 声明四个频控字段元数据（`register_per_hour` 30、`email_code_per_hour` 60、`login_ip_per_ten_minutes` 50、`login_account_per_ten_minutes` 10，区间 1..999999）；`mapperFor` 零改动；端口面 23 轴 / 131 方法；i18n 3408 → 3437 keys。
+- **前端 assets 策略页**（提交 `c06daab68`）：`web/src/capabilities/assets/policy.ts` 声明六个存储策略字段（`transfer_timeout_seconds` 120/[10,3600]、`access_url_ttl_seconds` 14400/[60,86400]、`provider_access_url_ttl_seconds` 14400/[300,86400]、`non_seekable_buffer_mb` 64/[1,999]、`error_body_kb` 1/[1,1024]、`recycle_bin_retention_days` 30/[0,365] 且可空——留空下发 `null`（等价省略、后端按默认 30），显式 `0` 保留为「永不清理」）；`assets.invalid_policy` → invalid、`assets.revision_conflict` → conflict；`mapperFor` 零改动；端口面 24 轴 / 134 方法；i18n 3437 → 3470 keys。
 - **前端测试去竞态**（提交 `cf26062f4`）：`web/src/features/drama/hooks/use-drama-studio.test.tsx` 的固定 `sleep(20)` 改为等待派生门（`studio.confirm`/`advance` 就绪），消除全量并发下既有 flake。
 
 ---
@@ -314,4 +315,5 @@
 - quota 同形 DTO 退场：`bbebd9324`（`refactor(policysettings): 退场 storage.quota_policy 同形 DTO，真源归 storagequota`）。
 - 前端 task 策略页：`81e8069ca`（`feat(admin-web): task.policy 管理员策略页`）。
 - 前端 identity 策略页：`64d7aefcc`（`feat(admin-web): identity.policy 管理员策略页`）。
+- 前端 assets 策略页：`c06daab68`（`feat(admin-web): assets.policy 管理员策略页`）。
 - 前端测试去竞态：`cf26062f4`（`test(drama): 消除全量并发下 use-drama-studio 用例的固定 sleep 竞态`）。

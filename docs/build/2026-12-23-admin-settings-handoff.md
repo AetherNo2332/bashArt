@@ -43,6 +43,7 @@
 | storage.quota_policy 退场 | bbebd9324 | storagequota 自持 `KeyStorageQuotaPolicy`；assembly 通用 json KeySpec + storageQuotaPolicyStore；删 quota_policy_adapter 与 policysettings 同形 DTO |
 | 前端 task 策略页 | 81e8069ca | `web/src/capabilities/task/policy.ts` 字段元数据 + 端口/适配器/表单/面板；registry kind `task-policy`；i18n 3408 keys；verify 绿 |
 | 前端 identity 策略页 | 64d7aefcc | 同构页（4 个频控字段）；端口面 23 轴 / 131 方法；i18n 3437 keys；verify 1769 tests 绿 |
+| 前端 assets 策略页 | c06daab68 | 同构页（6 个存储策略字段，`recycle_bin_retention_days` 可空：留空下发 null、显式 0 保留）；端口面 24 轴 / 134 方法；i18n 3470 keys；verify 1789 tests 绿 |
 | 前端测试去竞态 | cf26062f4 | `use-drama-studio.test.tsx` 固定 sleep 改为等待派生门（全量并发下的既有 flake） |
 
 新增策略键与端点现状：
@@ -99,7 +100,7 @@
 
 ## 4. P1 — 前端后续（策略页接线 + 占位清理）
 
-> 进度（2026-12-23 本轮）：`task.policy` 页已落地（提交 `81e8069ca`，仿 storage-quota 三层，字段元数据放 `web/src/capabilities/task/policy.ts`，`mapperFor` 零改动；i18n 3376 → 3408 keys）；`identity.policy` 页已落地（提交 `64d7aefcc`，同构，i18n → 3437 keys，端口面 23 轴 / 131 方法）；`assets.policy` 页施工中。全量并发下 `use-drama-studio` 用例的固定 sleep 竞态已修（提交 `cf26062f4`）。G44 剩余 5 个 legacy mapper key 与 13 个 gap 占位未动。
+> 进度（2026-12-23 本轮）：`task.policy`（`81e8069ca`）、`identity.policy`（`64d7aefcc`）、`assets.policy`（`c06daab68`）三张管理员策略页均已落地，均把字段元数据放 `web/src/capabilities/<pkg>/policy.ts`、`mapperFor` 零改动；端口面 24 轴 / 134 方法；i18n 3376 → 3470 keys；`bun run verify` 1789 tests 全绿。全量并发下 `use-drama-studio` 用例的固定 sleep 竞态已修（提交 `cf26062f4`）。G44 剩余 5 个 legacy mapper key 与 13 个 gap 占位未动。
 
 1. 三包策略页接线（仿 storage-quota 先例，OD-13 裁定 4 三层结构）：
    - 先例文件：web/src/capabilities/storage-quota/{ports,adapter}.ts（StorageQuotaPolicyAdminPort）；features/admin/model/axes/storage-quota-policy.ts、hooks/use-storage-quota-policy.ts、ui/storage-quota-policy-pane.tsx、model/storage-quota-policy-form.ts；registry 条目 storage-quota（kind storage-quota-policy）；admin-shell.tsx:70-72 分派。
@@ -112,7 +113,7 @@
 2. G44 legacy 继续收缩：web/scripts/guard.mjs:1311 ADMIN_POLICY_ENTRY_LEGACY 已为 new Set()；:1317-1323 ADMIN_POLICY_MAPPER_LEGACY 仍含 storage.system、allow_user_s3、auto_refund_enabled、response_interception、site_appearance（后续按包迁移逐个删）。规则测试与夹具在 web/scripts/guard.test.ts、web/scripts/fixtures/violations/**。
 3. 文档措辞：web/DEPENDENCIES.md:142 仍写「B4 删除后须同步移除 ADMIN_POLICY_ENTRY_LEGACY 与 ADMIN_POLICY_MAPPER_LEGACY」，已过时，改为记录 ENTRY 已空、MAPPER 余 5 key。
 4. 剩余 13 个 gap 占位（registry.ts，E 组 4 个 ecommerce 已删）：feedbacks、payment-products、plugins、pose-library、skills、skill-edit、skill-curation、prompt-templates、agent、ark-private-assets、system-update、system-performance、agent-lessons。逐条归属与动作见 gen2 文档 §4.2（GAP-10~26）。
-5. 当前分组：7 组（E 组已删除）；配置对象 45 条；i18n 3376 keys × 2 locales。
+5. 当前分组：7 组（E 组已删除）；配置对象 45 → 48 条（新增 task/identity/assets 三张策略页）；i18n 3470 keys × 2 locales。
 6. 验证：cd web && bun run i18n:gen && bun run verify；bun test scripts/guard.test.ts。
 
 ## 5. 已知行为变更与未接执行点（不阻塞上面的批次，但需逐项收口）
