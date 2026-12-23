@@ -89,6 +89,9 @@ type Fake struct {
 
 	// Failure injection and local-disk simulation for the negative cases.
 	DeleteErr      error
+	// ObjectDeleteErrs fails the physical delete of one object key only, so a
+	// sweep can be shown to survive a single failing resource.
+	ObjectDeleteErrs map[string]error
 	PutErr         error
 	VerifyErr      error
 	VerifyMismatch bool
@@ -225,6 +228,9 @@ func (o fakeObjects) Delete(_ context.Context, key string) error {
 	defer o.f.mu.Unlock()
 	if o.f.DeleteErr != nil {
 		return o.f.DeleteErr
+	}
+	if err := o.f.ObjectDeleteErrs[key]; err != nil {
+		return err
 	}
 	delete(o.f.Objects, key)
 	return nil
@@ -994,6 +1000,52 @@ func (f *Fake) ListProbeCandidates(_ context.Context, afterID string, limit int)
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	if limit >= 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows, nil
+}
+
+// ListReclaimCandidates returns the trashed resources whose seal is at or
+// before cutoff, oldest seal first then by id, skipping a row a pending/failed
+// deletion job still owns. A non-positive limit returns no candidate, matching
+// the store's LIMIT 0.
+func (f *Fake) ListReclaimCandidates(_ context.Context, cutoff time.Time, limit int) ([]api.Resource, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	type candidate struct {
+		sealedAt time.Time
+		resource api.Resource
+	}
+	var candidates []candidate
+	for _, r := range f.Resources {
+		raw := f.Sealed[r.ID]
+		if raw == "" {
+			continue
+		}
+		sealedAt, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil || sealedAt.After(cutoff) {
+			continue
+		}
+		enriched := f.enrichResource(r)
+		if enriched.DeletionPending {
+			continue
+		}
+		candidates = append(candidates, candidate{sealedAt: sealedAt, resource: enriched})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if !candidates[i].sealedAt.Equal(candidates[j].sealedAt) {
+			return candidates[i].sealedAt.Before(candidates[j].sealedAt)
+		}
+		return candidates[i].resource.ID < candidates[j].resource.ID
+	})
+	rows := make([]api.Resource, 0, len(candidates))
+	for _, c := range candidates {
+		rows = append(rows, c.resource)
+	}
+	if len(rows) > limit {
 		rows = rows[:limit]
 	}
 	return rows, nil

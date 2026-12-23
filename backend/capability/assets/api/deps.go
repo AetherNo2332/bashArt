@@ -124,6 +124,11 @@ type Store interface {
 	// deletion outbox job owns it. A missing/foreign row is ErrNotFound; a row
 	// owned by the deletion outbox is ErrDeletionPending.
 	RestoreResource(ctx context.Context, ownerUserID, resourceID string) error
+	// ListReclaimCandidates returns up to limit recycle-bin resources whose trash
+	// seal is at or before cutoff, ordered by trash seal then id ascending. The
+	// cutoff is inclusive. A row a pending/failed deletion outbox job still owns
+	// is not returned: the outbox retry sweep owns it.
+	ListReclaimCandidates(ctx context.Context, cutoff time.Time, limit int) ([]Resource, error)
 	// CommitResource inserts the resource row. The used-counter move and the
 	// reservation consumption belong to the injected storagequota capability,
 	// called after the row lands. A unique (user_id, upload_key) conflict leaves

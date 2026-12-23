@@ -1055,6 +1055,28 @@ func (s *S) RestoreResource(ctx context.Context, ownerUserID, resourceID string)
 	})
 }
 
+// ListReclaimCandidates returns up to limit recycle-bin resources whose trash
+// seal is at or before cutoff, oldest trash seal first and then by id. The
+// cutoff is inclusive: a row sealed exactly at the cutoff is a candidate. A row
+// a pending/failed deletion job still owns is never returned - the outbox retry
+// sweep owns it. An empty result is a nil slice.
+func (s *S) ListReclaimCandidates(ctx context.Context, cutoff time.Time, limit int) ([]api.Resource, error) {
+	rows, err := s.rows(ctx, selectReclaimCandidatesSQL, query.Timestamp(cutoff), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Resource
+	for rows.Next() {
+		r, err := scanResource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // BindResourceScope records one opaque ownership scope binding of an owned,
 // active resource. It locks the resource row, refuses a sealed (trashed or
 // deleting) resource, and is idempotent on the ledger key.

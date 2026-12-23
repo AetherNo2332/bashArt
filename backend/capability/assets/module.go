@@ -122,6 +122,20 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Signed-URL lifetimes are read from the assets runtime policy on every sign
+	// call, so an administrator change applies to the next URL without a restart
+	// and no second caliber is cached here. policy.T.Policy answers the built-in
+	// default document when the policy store is absent or its load fails, so
+	// signing stays at the api default lifetime (fail-open) instead of failing
+	// the read because the policy store is unavailable.
+	accessURLTTL := func(ctx context.Context) time.Duration {
+		doc, _, _ := policyT.Policy(ctx)
+		return policyT.AccessURLTTL(doc)
+	}
+	providerAccessURLTTL := func(ctx context.Context) time.Duration {
+		doc, _, _ := policyT.Policy(ctx)
+		return policyT.ProviderAccessURLTTL(doc)
+	}
 	accessT, err := access.New(access.Deps{
 		Resources:      deps.Store,
 		Resolver:       locationT,
@@ -129,7 +143,8 @@ func New(deps api.Deps) (*Module, error) {
 		System:         deps.SystemStorageSetting,
 		Now:            deps.Clock.Now,
 		SealKey:        deps.SealKey,
-		TTL:            SignedURLTTL,
+		TTL:            accessURLTTL,
+		ProviderTTL:    providerAccessURLTTL,
 		Divisor:        SigningWindowDivisor,
 	})
 	if err != nil {
@@ -958,9 +973,19 @@ func (m *Module) ReleaseAssetReference(ctx context.Context, ownerUserID, refID s
 	return m.store.ReleaseAssetReference(ctx, ownerUserID, refID)
 }
 
-// ResolveURL signs one stable read URL.
+// ResolveURL signs one stable read URL for the browser. The lifetime is the
+// assets access_url_ttl_seconds policy leaf.
 func (m *Module) ResolveURL(ctx context.Context, userID, resourceID, mode string) (api.ResolvedURL, error) {
 	return m.access.Sign(ctx, userID, resourceID, mode)
+}
+
+// ResolveProviderURL signs one stable read URL for an external provider
+// (generation input, model asset input): the caller hands the URL to an upstream
+// service, never to the browser. The lifetime is the assets
+// provider_access_url_ttl_seconds policy leaf. Ownership, the signing window and
+// the sealed descriptor are the same rules ResolveURL applies.
+func (m *Module) ResolveProviderURL(ctx context.Context, userID, resourceID, mode string) (api.ResolvedURL, error) {
+	return m.access.SignForProvider(ctx, userID, resourceID, mode)
 }
 
 // DecodeReadToken authenticates a sealed read descriptor (the `?d=` parameter
@@ -1196,6 +1221,27 @@ func (m *Module) DrainOffloads(ctx context.Context, owner string, limit int) (in
 // instance holds the distributed lease.
 func (m *Module) BackfillProbe(ctx context.Context, owner string) (int, error) {
 	return m.probe.Backfill(ctx, owner)
+}
+
+// ReclaimTrash runs one recycle-bin retention sweep and returns the number of
+// resources that were permanently deleted. The retention window comes from the
+// assets runtime policy read at call time: an absent (nil) or negative
+// recycle_bin_retention_days resolves to the 30-day default, and an explicit 0
+// means "never clean up", which skips the sweep entirely. A policy store that
+// cannot be read keeps the default caliber (the policy facade never fails a read
+// closed), so an unreachable settings store does not stop trash from expiring.
+//
+// Each candidate is purged through the existing deletion path (object first,
+// then row), so a failed physical delete becomes a retryable outbox job and one
+// failing resource never aborts the batch.
+func (m *Module) ReclaimTrash(ctx context.Context, limit int) (int, error) {
+	doc, _, _ := m.policy.Policy(ctx)
+	days := m.policy.RecycleBinRetentionDays(doc)
+	if days <= 0 {
+		return 0, nil
+	}
+	cutoff := m.now().Add(-time.Duration(days) * 24 * time.Hour)
+	return m.deletion.ReclaimTrash(ctx, cutoff, limit)
 }
 
 // ListMigrationJobs returns one ordered page of storage migration jobs.

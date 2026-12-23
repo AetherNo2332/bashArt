@@ -37,6 +37,10 @@ type rows interface {
 	// foreign row is ErrNotFound, a row owned by a failed deletion job is
 	// ErrDeletionPending and an already active row is an idempotent no-op.
 	RestoreResource(ctx context.Context, ownerUserID, resourceID string) error
+	// ListReclaimCandidates returns the recycle-bin rows whose trash seal is at
+	// or before cutoff, oldest seal first, capped at limit. A row a pending/failed
+	// deletion job still owns is not returned: the retry sweep owns it.
+	ListReclaimCandidates(ctx context.Context, cutoff time.Time, limit int) ([]api.Resource, error)
 }
 
 // objects is the narrow physical-delete port.
@@ -364,6 +368,41 @@ func (t *T) Restore(ctx context.Context, userID string, resourceIDs []string) (a
 		}
 	}
 	return result, nil
+}
+
+// ReclaimTrash permanently deletes the recycle-bin resources whose trash seal is
+// at or before cutoff. It is the retention sweep: it lists one limited batch of
+// candidates (oldest seal first) and purges each one through Delete, so the
+// object-first-then-row order, the reference arbitration, the usage reclaim, the
+// audit entry and the failed-outbox classification stay exactly the purge rules.
+// A resource another sweep already removed is not found and is not a failure.
+// One candidate failing never stops the batch: its row keeps the trash seal (and
+// a failed outbox job when the physical delete failed), and the first non-fatal
+// failure is returned so the caller can log it while the rest of the batch has
+// already been reclaimed.
+func (t *T) ReclaimTrash(ctx context.Context, cutoff time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		limit = t.batch
+	}
+	candidates, err := t.rows.ListReclaimCandidates(ctx, cutoff, limit)
+	if err != nil {
+		return 0, internal.StoreError(err)
+	}
+	reclaimed := 0
+	var firstErr error
+	for _, candidate := range candidates {
+		result, deleteErr := t.Delete(ctx, candidate.UserID, []string{candidate.ID})
+		if deleteErr != nil {
+			if firstErr == nil {
+				firstErr = deleteErr
+			}
+			continue
+		}
+		if len(result.Deleted) == 1 {
+			reclaimed++
+		}
+	}
+	return reclaimed, firstErr
 }
 
 // RetryDue claims due jobs with a lease and retries the physical delete. It is
