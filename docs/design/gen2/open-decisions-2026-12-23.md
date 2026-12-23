@@ -590,7 +590,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - `backend/capability/policysettings/api/contract.go:358-388` 与 `policy/policy.go:341-455` — `storage.quota_policy` 在 policysettings 侧的同形 DTO 与第二套默认/规范化/校验；真源在 `backend/capability/storagequota/api/contract.go:171-179` 与 `backend/capability/storagequota/policy/internal/logic.go:143`；两侧映射 `backend/assembly/quota_policy_adapter.go:15-94`。
 - `backend/assembly/workbench.go:215-221` — 新项目目前唯一消费 `runtime_policy` 的字段 `request.upstream_request_timeout_seconds`；`backend/assembly/slice1.go:1256`（`auto_refund_enabled`）、`:620`（`email_domain_whitelist`）、`backend/assembly/s2_settings.go:19-51`（workbench/task 键）、`backend/assembly/affiliate.go:39-57`（affiliate 键）为业务键消费点。
 - `web/src/app/adapters/admin-capability-ports.ts:695-727` — `RUNTIME_POLICY_MAPPER`/`mapperFor` 的 key→形状硬编码；`web/src/features/admin/model/configs/registry.ts:115-123,860-871` — `runtime-policy` 原始 JSON 表单页；`registry.ts:55-308` — 字段元数据仍手写在框架层。
-- `web/src/capabilities/storage-quota/ports.ts:23-50` — storage-quota 前端包无 policy 端口（后端已有 `GET/PUT /storage-quota/admin/policy`、`POST .../reset`，`backend/capability/storagequota/surface/http/handler.go:115-140,264,276,301`）。
+- `web/src/capabilities/storage-quota/ports.ts:23-50` — storage-quota 前端包无 policy 端口（后端已有 `GET/PUT /storage-quota/admin/policy`、`POST .../reset`，`backend/capability/storagequota/surface/http/handler.go:115-140,264,276,301`）。（基线取证时状态；B2 已于提交 `6bd04457c` 落地 `StorageQuotaPolicyAdminPort` 与 `/admin/settings/storage-quota` 页面，见本节「当前阻塞了哪批施工」与「关联提交」。）
 - `web/src/features/admin/model/configs/registry.ts` 共 17 个 gap 占位对象（`:396-406`、`:585-594`、`:696-704`、`:719-727`、`:731-739`、`:743-755`、`:759-767`、`:771-779`、`:785-794`、`:798-806`、`:810-818`、`:822-830`、`:885-896`、`:946-956`、`:995-1007`、`:1011-1020`、`:1071-1079`）；49 条配置对象 route 全部唯一（`web/src/features/admin/model/configs/registry.test.ts:8-10`）。
 - 老项目 `F:/Trae projects/open-ai-canvas-pr3`：`backend/internal/platform/runtime_policy.go:73-159` — `RuntimePolicySetting` 52 字段；老页 `web/src/pages/admin/settings/runtime-policy-settings-page.tsx:24-133,136-165` — 7 分区 51 渲染字段（差 `agentMaxSessions`，结构体 `:110-112` 自述仅兼容保留）；`libtv-settings-page.tsx:8,15`、`agent-settings-page.tsx:12-17`、`web/src/services/api/admin-agent-settings.ts:12-23` 为老项目独有设置面。
 - `docs/build/2026-12-19-admin-settings-gap-landing.md:20-31,224-239` — 十域矩阵与仍开债务；`docs/design/gen2/declaration-ledger.md:12-21,25-44,129-141` — 跨端声明三件套、台账与 DEBT-DECL-01。
@@ -611,9 +611,10 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ### 当前阻塞了哪批施工
 
-- **B1**（后端 policysettings 只读目录端点，`backend/capability/policysettings/**`）与 **B2**（前端 storage-quota 策略端口+页面，`web/src/capabilities/storage-quota/**`、`web/src/features/admin/**`、`web/src/app/adapters/**`）：**本轮已派**。
-- **B3**（各能力包 `runtime_policy` 字段策略落地，按包逐个子 agent，assembly 由集成者改）与 **B4**（前端 admin 重整、删 `runtime_policy` 页/mapper、gap 页处理）：**等本裁定后派发**。
-- **B5**（缺口补齐批次）与 **B6**（文档口径回写，含 G12/G14 出处待集成者确认、`declaration-ledger.md` 补登）：待逐包派发/待收口。
+- **B1**（后端 policysettings 只读目录端点，`backend/capability/policysettings/**`）与 **B2**（前端 storage-quota 策略端口+页面，`web/src/capabilities/storage-quota/**`、`web/src/features/admin/**`、`web/src/app/adapters/**`）：**已落地**——B1 提交 `8ac0acefe`（`GET /admin/settings/catalog`、`KeyDescriptor`、`KeySpec.Owner`；目录测试见 `backend/capability/policysettings/surface/http/handler_test.go:522,664`、`module_test.go:1373`）；B2 提交 `6bd04457c`（`StorageQuotaPolicyAdminPort`、`/admin/settings/storage-quota` 专用面板，CAS/reset；当前为专用面板 + 自带表单求值，字段级控件元数据仍需各包声明，属过渡态）。
+- **B3**（task / identity / assets 能力包自持策略）、**后端 A/B/C 守卫**、**前端 E/F 守卫**、**B2 前端测试补齐**：**正在并行施工中（尚未提交）**。
+- **B4**（前端 admin 重整、删 `runtime_policy` 页/mapper、gap 页处理）、**B5**（缺口补齐批次）、**B6**（文档口径回写，含 G12/G14 出处待集成者确认、`declaration-ledger.md` 补登）：**待开始**，待 B3 与守卫完成后开始。
+- **assembly 接线与迁移**：由后续独立子 agent 统一做。
 
 ### 结项条件
 
@@ -623,8 +624,10 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ### 关联提交
 
-- 本批文档提交（登记本条与 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md`；提交后回填哈希）。
-- B1~B6 施工提交：待各批完成后回填。
+- `64a618d51` — `docs(design): 管理员设置面与 runtime_policy 聚合键归属裁定登记（OD-2026-12-23-13）`（本条与 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md` 的裁定登记提交）。
+- `8ac0acefe` — `feat(policysettings): 管理员只读 key 目录端点 GET /admin/settings/catalog - KeyDescriptor 投影与目录测试`（B1：`KeyDescriptor`、`KeySpec.Owner`、`GET /admin/settings/catalog` 与目录/路径冲突测试）。
+- `6bd04457c` — `feat(admin): 接通存储配额策略管理页（storage-quota policy）`（B2：`StorageQuotaPolicyAdminPort`、`/admin/settings/storage-quota` 专用面板与 CAS/reset；字段级控件元数据仍待各包声明，属过渡态）。
+- B3~B6 施工提交：待各批完成后回填（B3、后端 A/B/C 守卫、前端 E/F 守卫、B2 前端测试补齐正在并行施工，尚未提交）。
 
 ---
 
