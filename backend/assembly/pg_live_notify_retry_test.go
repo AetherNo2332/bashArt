@@ -16,6 +16,7 @@ package assembly_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -32,18 +33,18 @@ import (
 // built by newPGGraph. Only the gateway and the ledger/commission seams are
 // scripted.
 type pgNotifyFixture struct {
-	t       *testing.T
-	ctx     context.Context
-	graph   *adminSurfaceGraph
-	store   *paymentstore.S
-	module  *payment.Module
-	gateway *notifyGateway
-	clockMu sync.Mutex
-	now     time.Time
-	idMu    sync.Mutex
-	seq     int
+	t        *testing.T
+	ctx      context.Context
+	graph    *adminSurfaceGraph
+	store    *paymentstore.S
+	module   *payment.Module
+	gateway  *notifyGateway
+	clockMu  sync.Mutex
+	now      time.Time
+	idMu     sync.Mutex
+	seq      int
 	creditMu sync.Mutex
-	credits []paymentapi.TopupCredit
+	credits  []paymentapi.TopupCredit
 }
 
 func newPGNotifyFixture(t *testing.T) *pgNotifyFixture {
@@ -62,15 +63,19 @@ func newPGNotifyFixture(t *testing.T) *pgNotifyFixture {
 	}
 	f.store = store
 	deps := paymentapi.Deps{
-		Payments:    store,
-		Shop:        store,
-		Gateway:     f.gateway,
-		Patrol:      store,
-		Creditor:    f,
-		Commissions: f,
-		Now:         f.nowFn,
-		NewID:       f.newID,
-		Provider:    "testpay",
+		Payments:         store,
+		Shop:             store,
+		Gateway:          f.gateway,
+		Patrol:           store,
+		Creditor:         f,
+		Commissions:      f,
+		Audit:            g.graph.Audit,
+		ChannelConfigs:   store,
+		ShopProductWrite: store,
+		CredentialKey:    []byte("0123456789abcdef0123456789abcdef"),
+		Now:              f.nowFn,
+		NewID:            f.newID,
+		Provider:         "testpay",
 	}
 	module, err := payment.New(deps)
 	if err != nil {
@@ -183,6 +188,21 @@ func (g *notifyGateway) Parse(_ context.Context, notification paymentapi.Notific
 	if fail != nil {
 		return paymentapi.Notification{}, fmt.Errorf("provider timeout #%d", g.nextSeq())
 	}
+	if notification.Status == "" && len(notification.Raw) > 0 {
+		var body struct {
+			TradeNo         string `json:"trade_no"`
+			ProviderOrderID string `json:"provider_order_id"`
+		}
+		if err := json.Unmarshal(notification.Raw, &body); err == nil {
+			notification.TradeNo = body.TradeNo
+			if notification.ProviderOrderID == "" {
+				notification.ProviderOrderID = body.ProviderOrderID
+			}
+			notification.PaidCents = 100
+			notification.Currency = "CNY"
+			notification.Status = "paid"
+		}
+	}
 	return notification, nil
 }
 
@@ -232,6 +252,7 @@ func TestPG_Live_NotifyRetry(t *testing.T) {
 	f := newPGNotifyFixture(t)
 	order := f.createOrder("pg-notify-k-1")
 	callback := notifyCallback(order, "pg-trade-notify-1")
+	f.gateway.setFailure(errors.New("provider timeout"))
 
 	if _, err := f.module.HandleNotify(ctx, callback); err == nil {
 		t.Fatal("HandleNotify succeeded while the gateway was failing")
@@ -378,6 +399,7 @@ func TestPG_Live_NotifyRetryConcurrentSameEvent(t *testing.T) {
 	f := newPGNotifyFixture(t)
 	order := f.createOrder("pg-notify-concurrent")
 	callback := notifyCallback(order, "pg-trade-notify-concurrent")
+	f.gateway.setFailure(errors.New("provider timeout"))
 
 	start := make(chan struct{})
 	errs := make(chan error, 2)

@@ -242,16 +242,18 @@ func (t *T) Delete(ctx context.Context, userID string, resourceIDs []string) (ap
 			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeleteCommitFailed})
 			continue
 		}
-		if err := t.quota.ReclaimUsed(ctx, resource.UserID, resource.StoredBytes); err != nil {
-			// The row is gone; record the failure and let the retry sweep seal
-			// the absent row and close the job. The reclaim is idempotent and
-			// clamps at zero on the quota side.
-			if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
-				return result, internal.StoreError(jobErr)
+		if resource.StoredBytes > 0 {
+			if err := t.quota.ReclaimUsed(ctx, resource.UserID, resource.StoredBytes); err != nil {
+				// The row is gone; record the failure and let the retry sweep seal
+				// the absent row and close the job. The reclaim is idempotent and
+				// clamps at zero on the quota side.
+				if jobErr := t.jobs.FailDeletionJob(ctx, t.failedJob(resource, 1, now, err)); jobErr != nil {
+					return result, internal.StoreError(jobErr)
+				}
+				result.Failed = append(result.Failed, id)
+				result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeleteCommitFailed})
+				continue
 			}
-			result.Failed = append(result.Failed, id)
-			result.Outcomes = append(result.Outcomes, api.ResourceOutcome{ResourceID: id, Outcome: api.OutcomeFailed, Reason: api.ReasonDeleteCommitFailed})
-			continue
 		}
 		if err := t.jobs.DoneDeletionJob(ctx, resource.ID); err != nil {
 			return result, internal.StoreError(err)

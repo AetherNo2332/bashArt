@@ -237,7 +237,9 @@ func TestPG_Live_AssetsDeleteAuditRollback(t *testing.T) {
 		t.Fatalf("delete after recovery: %v", err)
 	}
 	if len(retried.Deleted) != 1 || retried.Deleted[0] != resourceID {
-		t.Fatalf("retry result = %+v, want the resource deleted", retried)
+		var lastErr string
+		_ = g.db.QueryRowContext(ctx, `SELECT COALESCE(last_error, '') FROM resource_deletion_jobs WHERE resource_id = $1 ORDER BY attempts DESC LIMIT 1`, resourceID).Scan(&lastErr)
+		t.Fatalf("retry result = %+v (last_error=%q), want the resource deleted", retried, lastErr)
 	}
 	if got := pgAuditCount(t, g.db, `SELECT COUNT(*) FROM resources WHERE id = $1`, resourceID); got != 0 {
 		t.Fatalf("resource rows after recovery = %d, want 0", got)
