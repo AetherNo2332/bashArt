@@ -96,6 +96,11 @@ export const CONFIG_ICONS: Readonly<Record<string, LucideIcon>> = {
   'banner-announcements': Pin,
   'agent-lessons': Brain,
   resources: Database,
+  'logical-models': Layers,
+  'payment-channels': CreditCard,
+  'payment-products': ShoppingBag,
+  'payment-settings': SlidersHorizontal,
+  'user-storage': HardDrive,
 }
 
 const GROUP_ICONS: Readonly<Record<GroupId, LucideIcon>> = {

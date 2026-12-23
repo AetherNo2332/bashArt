@@ -2002,12 +2002,12 @@ export function createAdminCapabilityPorts(
   // ── ProviderPorts 轴实现 ───────────────────────────────────────────
   const axisProvider: ProviderPorts = {
     async listChannels(): Promise<AdminListPage<AdminRow>> {
-      const items = await channelAdmin.listChannels()
+      const items = (await channelAdmin.listChannels()) ?? []
       return { rows: items.map(channelToRow), total: items.length, page: 1 }
     },
 
     async listModels(): Promise<AdminListPage<AdminRow>> {
-      const items = await channelAdmin.listChannelModels()
+      const items = (await channelAdmin.listChannelModels()) ?? []
       return { rows: items.map(channelModelToRow), total: items.length, page: 1 }
     },
 
@@ -2141,7 +2141,7 @@ export function createAdminCapabilityPorts(
   const axisProviderProbe: ProviderProbePorts = {
     async listChannelHealth(): Promise<AdminChannelHealth[] | ProviderProbeUnavailable> {
       try {
-        const items = await channelAdmin.listChannelHealth()
+        const items = (await channelAdmin.listChannelHealth()) ?? []
         return items.map(channelHealthFromDto)
       } catch {
         // 健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
@@ -2151,7 +2151,7 @@ export function createAdminCapabilityPorts(
 
     async listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealth[] | ProviderProbeUnavailable> {
       try {
-        const items = await channelAdmin.listChannelModelHealth(channelId)
+        const items = (await channelAdmin.listChannelModelHealth(channelId)) ?? []
         return items.map(channelModelHealthFromDto)
       } catch {
         // 逐模型健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
@@ -2161,7 +2161,7 @@ export function createAdminCapabilityPorts(
 
     async fetchUpstreamModels(channelId: string): Promise<UpstreamCandidateRow[] | ProviderProbeUnavailable> {
       try {
-        const items = await channelAdmin.fetchUpstreamModels(channelId)
+        const items = (await channelAdmin.fetchUpstreamModels(channelId)) ?? []
         return items.map(candidateToRow)
       } catch {
         return null
