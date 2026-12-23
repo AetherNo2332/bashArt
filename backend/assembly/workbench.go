@@ -208,18 +208,23 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.LogicalModel = logicalModule
 
-	// Upstream request timeout is policy-driven through the runtime_policy reader:
-	// a missing/corrupt row or a reader failure lets the transport fall back to
-	// its own fail-closed default. The resolver runs per Execute call, so an
-	// operator change takes effect without a process restart.
+	// Upstream request timeout is provider-owned (provider.policy): a missing
+	// document or a load failure fails closed to the built-in 300 second
+	// default inside UpstreamRequestTimeout. The resolver runs per Execute call,
+	// so an operator change takes effect without a process restart.
+	var providerModule *provider.Module
 	providerRequestTimeout := func() time.Duration {
-		view, err := slice1.Policy.RuntimePolicy(context.Background())
+		timeout, err := providerModule.UpstreamRequestTimeout(context.Background())
 		if err != nil {
 			return 0
 		}
-		return view.UpstreamRequestTimeout()
+		return timeout
 	}
-	providerModule, err := provider.New(providerapi.Deps{Fetch: providerFetch{client: outboundClient}, RequestTimeout: providerRequestTimeout})
+	providerModule, err = provider.New(providerapi.Deps{
+		Fetch:          providerFetch{client: outboundClient},
+		Policy:         &providerPolicyStore{policy: slice1.Policy},
+		RequestTimeout: providerRequestTimeout,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -329,6 +334,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		AdminActor: func(r *http.Request) (string, error) {
 			return adminActor(slice1.Identity)(r.Context(), r)
 		},
+		Policy: taskModule,
 	})
 	if err != nil {
 		return nil, err
@@ -353,6 +359,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/protocols", protocolHandler)
 	out.Routes.Handle("/admin/protocols/", protocolHandler)
 	out.Routes.Handle("/admin/tasks", taskHandler)
+	// The task policy routes are exact paths served by the same handler; the
+	// handler matches them verbatim inside ServeHTTP (capability/task/surface/http
+	// adminPolicyPath / adminPolicyResetPath).
+	out.Routes.Handle("/admin/policy", taskHandler)
+	out.Routes.Handle("/admin/policy/reset", taskHandler)
 	out.Routes.Handle("/api/models", logicalHandler)
 	out.Routes.Handle("/api/models/", logicalHandler)
 	out.Routes.Handle("/api/model-defaults", logicalHandler)

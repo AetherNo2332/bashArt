@@ -11,6 +11,8 @@ import (
 	identitypolicy "bashart/backend/capability/identity/policy"
 	"bashart/backend/capability/policysettings"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	providerapi "bashart/backend/capability/provider/api"
+	providerpolicy "bashart/backend/capability/provider/policy"
 	taskapi "bashart/backend/capability/task/api"
 	taskpolicy "bashart/backend/capability/task/policy"
 )
@@ -25,6 +27,7 @@ func capabilityPolicySettingSpecs() []policysettingsapi.KeySpec {
 		{Key: taskapi.KeyTaskPolicy, Kind: "json", Owner: "task"},
 		{Key: identityapi.KeyIdentityPolicy, Kind: "json", Owner: "identity"},
 		{Key: assetsapi.KeyAssetsPolicy, Kind: "json", Owner: "assets"},
+		{Key: providerapi.KeyProviderPolicy, Kind: "json", Owner: "provider"},
 	}
 }
 
@@ -142,4 +145,29 @@ func (s *assetsPolicyStore) Save(ctx context.Context, actorID string, policy ass
 // Reset persists the assets capability's built-in default policy under CAS.
 func (s *assetsPolicyStore) Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
 	return savePolicyDocument(ctx, s.policy, assetsapi.KeyAssetsPolicy, actorID, assetspolicy.DefaultPolicy(), expectedRevision)
+}
+
+// providerPolicyStore adapts the raw provider.policy document in policysettings
+// to the provider capability's PolicyStore port. It is a thin JSON mapping plus
+// forwarding: defaults, normalization and validation stay in
+// capability/provider/policy.
+type providerPolicyStore struct {
+	policy policyDocumentSettings
+}
+
+var _ providerapi.PolicyStore = (*providerPolicyStore)(nil)
+
+// Load reads the persisted provider policy document and its revision.
+func (s *providerPolicyStore) Load(ctx context.Context) (providerapi.ProviderPolicy, int64, error) {
+	return loadPolicyDocument[providerapi.ProviderPolicy](ctx, s.policy, providerapi.KeyProviderPolicy)
+}
+
+// Save forwards one normalized provider policy document under CAS.
+func (s *providerPolicyStore) Save(ctx context.Context, actorID string, policy providerapi.ProviderPolicy, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, providerapi.KeyProviderPolicy, actorID, policy, expectedRevision)
+}
+
+// Reset persists the provider capability's built-in default policy under CAS.
+func (s *providerPolicyStore) Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, providerapi.KeyProviderPolicy, actorID, providerpolicy.DefaultPolicy(), expectedRevision)
 }

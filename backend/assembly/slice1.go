@@ -722,7 +722,7 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 	avatars := avatarStore{objects: deps.Assets.Objects, profile: module.Profile}
 	handler, err := identitysurface.New(identitysurface.Deps{
 		Auth: module, Issuer: module, Avatars: avatars, PublicSettings: module,
-		Admin: module, Authorize: adminActor(module),
+		Admin: module, Authorize: adminActor(module), Policy: module,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity.surface", "identity http wiring failed", err)
@@ -790,6 +790,7 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 		Maintenance: module,
 		ReadTokens:  module,
 		Migration:   module,
+		Policy:      module,
 		UserID:      userID,
 		AdminActor: func(r *http.Request) (string, error) {
 			return adminActor(auth)(r.Context(), r)

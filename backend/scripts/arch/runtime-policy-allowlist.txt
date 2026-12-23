@@ -7,7 +7,6 @@
 # RuntimePolicyView is red until this aggregate key is gone.
 #
 # Format: <module-relative path>
-assembly/workbench.go
 capability/policysettings/api/contract.go
 capability/policysettings/module.go
 capability/policysettings/policy/policy.go
