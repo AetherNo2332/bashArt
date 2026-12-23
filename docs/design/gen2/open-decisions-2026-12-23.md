@@ -622,7 +622,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 - B1~B6 按 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md` 第 5~6 节的写域与验收标准闭环：`runtime_policy` 键/类型/默认/校验/读取/前端页/mapper 在全部 owner 迁移后删除，无兼容层、无双读、无过渡开关（退场后 `backend/scripts/arch/runtime-policy-allowlist.txt` 与 policysettings 两份 legacy 台账的存量项同步清零，三条 `G5-PS-*` 硬规则保持 0 findings）；`policysettings` 只保留通用持久化与 4 个站点级键；`GET /admin/settings/catalog` 有测试断言无 `value`、无凭证、路径冲突规则；storagequota 策略前端端口与页面接通；第 4 节缺口逐项闭环或有明确「不迁/删除」裁定。
 - 验证：后端 `cd backend && go test ./...` 与 `go run ./scripts/arch --quiet` 0 findings；前端 `cd web && bun run i18n:gen && bun run verify`；SQL/迁移改动补 PG live（`BASHART_TEST_PG_DSN`）。
-- 文档回写：`declaration-ledger.md` 补登目录跨端声明；G12/G14 口径有出处。
+- 文档回写：`declaration-ledger.md` 补登目录跨端声明（**已完成**，2026-12-23）；G12/G14 口径**裁定为无出处、删除该要求**（本仓 `docs/design/gen2/`、`docs/build/` 实读均无编号定义）。
 
 ### 关联提交
 
