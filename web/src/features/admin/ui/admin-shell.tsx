@@ -20,6 +20,8 @@ import { TaskPolicyPane } from './task-policy-pane'
 import { IdentityPolicyPane } from './identity-policy-pane'
 import { ModelDefaultsPane } from './model-defaults-pane'
 import { AssetsPolicyPane } from './assets-policy-pane'
+import { SystemPerformancePane } from './system-performance-pane'
+import { FeedbackInboxPane } from './feedback-inbox-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
 import { ChannelHealthSummary } from './channel-health-summary'
@@ -85,6 +87,12 @@ function ConfigBody(props: {
   }
   if (props.config.kind === 'model-defaults') {
     return <ModelDefaultsPane ports={props.ports} />
+  }
+  if (props.config.kind === 'system-performance') {
+    return <SystemPerformancePane ports={props.ports} />
+  }
+  if (props.config.kind === 'feedback-inbox') {
+    return <FeedbackInboxPane ports={props.ports} />
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />

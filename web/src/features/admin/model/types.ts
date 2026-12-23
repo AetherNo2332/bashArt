@@ -5,6 +5,19 @@
  * 不在 UI 里另写一份 section → 文案 / 控件映射。
  */
 
+import type {
+  FeedbackDTO as AdminFeedbackRow,
+  FeedbackPageDTO as AdminFeedbackPage,
+} from '@/capabilities/feedback'
+import type {
+  BuildSummaryDTO as AdminBuildSummary,
+  DatabaseStatsDTO as AdminDatabaseStats,
+  PerformanceSnapshotDTO as AdminPerformanceSnapshot,
+  ProcessRuntimeDTO as AdminProcessRuntime,
+  ProcessSnapshotDTO as AdminProcessSnapshot,
+  RedisStatsDTO as AdminRedisStats,
+} from '@/capabilities/observability'
+
 /** 七个配置对象组（侦察报告 §1 分组 A–H，E 电商配置已退役）。 */
 export type GroupId = 'A' | 'B' | 'C' | 'D' | 'F' | 'G' | 'H'
 
@@ -20,6 +33,8 @@ export type ConfigKind =
   | 'identity-policy'
   | 'assets-policy'
   | 'model-defaults'
+  | 'system-performance'
+  | 'feedback-inbox'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -1165,3 +1180,50 @@ export interface AdminPaymentProduct {
   storageDays: number
   perUserLimit: number
 }
+
+/**
+ * 系统性能快照类型：复用 `@/capabilities/observability` 合同形状（仅 type，不引入实现）。
+ * 快照字段的唯一真源是后端 `capability/observability/api`，域内不再复制一份字段元数据。
+ */
+export type {
+  AdminBuildSummary,
+  AdminDatabaseStats,
+  AdminPerformanceSnapshot,
+  AdminProcessRuntime,
+  AdminProcessSnapshot,
+  AdminRedisStats,
+}
+
+/**
+ * 系统性能完整快照读取回执：503 时携带后端 wire code（如
+ * `observability.database.unavailable`）供页面说明哪条上游不可用，
+ * 不用零值快照冒充健康。
+ */
+export type AdminPerformanceSnapshotResult =
+  | { ok: true; snapshot: AdminPerformanceSnapshot }
+  | ({ ok: false } & AdminFailure)
+
+/**
+ * 反馈类型：复用 `@/capabilities/feedback` 合同形状（仅 type，不引入实现）。
+ * 行字段唯一真源是后端 `capability/feedback/api`。
+ */
+export type { AdminFeedbackRow, AdminFeedbackPage }
+
+/** 管理端反馈列表筛选；status / kind 为 null 即不过滤（空串同样不下发）。 */
+export interface AdminFeedbackQuery {
+  page: number
+  pageSize: number
+  status: string | null
+  kind: string | null
+}
+
+/** 反馈处置草稿（管理员表单）：新状态 + 备注；空备注字符串表示显式清空。 */
+export interface AdminFeedbackHandleDraft {
+  status: string
+  note: string
+}
+
+/** 反馈处置回执：成功携带后端返回的整行；失败保留分类化原因。 */
+export type AdminFeedbackHandleResult =
+  | { ok: true; row: AdminFeedbackRow }
+  | ({ ok: false } & AdminFailure)

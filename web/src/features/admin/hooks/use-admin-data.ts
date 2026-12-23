@@ -81,6 +81,12 @@ async function invokePort(
     case 'getModelDefaults':
       // 系统默认模型由专用面板（ModelDefaultsPane）经自身 hook 加载；这里不重复取数。
       return { kind: 'list', page: null }
+    case 'getSystemPerformance':
+      // 系统性能由专用面板（SystemPerformancePane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
+    case 'listFeedbacks':
+      // 反馈收件箱由专用面板（FeedbackInboxPane）经自身 hook 分页加载；这里不重复取数。
+      return { kind: 'list', page: null }
     case 'listPaymentProducts':
       // 商品目录由专用面板（PaymentProductsPane）经自身分页加载；这里不重复取数。
       return { kind: 'list', page: null }

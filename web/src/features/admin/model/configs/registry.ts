@@ -281,12 +281,7 @@ const INTERCEPTION_FIELDS: readonly ConfigField[] = [
   { key: 'rules', labelKey: 'admin.field.rules', kind: 'json', placeholderKey: 'admin.field.rules.placeholder' },
 ]
 
-const SYSTEM_PERFORMANCE_FIELDS: readonly ConfigField[] = [
-  { key: 'cpuLimit', labelKey: 'admin.field.cpuLimit', kind: 'number', min: 0, max: 100 },
-  { key: 'memoryLimit', labelKey: 'admin.field.memoryLimit', kind: 'number', min: 0, max: 100 },
-  { key: 'cacheEnabled', labelKey: 'admin.field.cacheEnabled', kind: 'switch' },
-  { key: 'queueLimit', labelKey: 'admin.field.queueLimit', kind: 'number', min: 0, max: 10000 },
-]
+// 系统性能没有配置字段：observability 能力包只提供只读快照（无写端点、无缓存清理端点）。
 
 // ── 配置对象注册表 ──────────────────────────────────────────────────────────
 
@@ -379,11 +374,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     route: '/admin/feedbacks',
     titleKey: 'admin.config.feedbacks.title',
     descriptionKey: 'admin.config.feedbacks.description',
-    kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
+    // 反馈收件箱（feedback 能力包）：管理端分页读 + 行内处置（改状态 / 写备注），独立面板承载；
+    // 筛选词表与列由面板与能力包投影派生，注册表只声明页面形态与取数端口。
+    kind: 'feedback-inbox',
     port: 'listFeedbacks',
-    columns: [COL_TITLE, COL_KIND, COL_STATUS, COL_TIME],
   },
 
   // ── B 渠道 / 模型 ──────────────────────────────────────────────────────────
@@ -932,12 +926,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     route: '/admin/settings/system-performance',
     titleKey: 'admin.config.system-performance.title',
     descriptionKey: 'admin.config.system-performance.description',
-    kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'getPolicySetting',
-    fields: SYSTEM_PERFORMANCE_FIELDS,
-    actions: [{ key: 'clearCache', labelKey: 'admin.action.clearCache', variant: 'outline', disabled: true }],
+    // 系统性能（observability 能力包）：只读快照（进程 / 装配摘要 / 数据库连接池 / Redis），
+    // 独立面板承载；后端没有写端点与缓存清理端点，故不声明字段与动作。
+    kind: 'system-performance',
+    port: 'getSystemPerformance',
   },
 
   // ── G 公告 / 资源 / 记忆 ──────────────────────────────────────────────────

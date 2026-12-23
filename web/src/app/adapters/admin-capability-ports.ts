@@ -69,6 +69,8 @@ import type {
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
+import type { ObservabilitySnapshotPort } from '@/capabilities/observability'
+import type { FeedbackAdminPort } from '@/capabilities/feedback'
 import type {
   ProtocolCatalogPort,
   ProtocolListQuery,
@@ -143,6 +145,10 @@ import type {
   AnnouncementPorts,
   AnalyticsPorts,
   AnalyticsUnavailable,
+  SystemPerformancePorts,
+  SystemPerformanceUnavailable,
+  FeedbackAdminPorts,
+  FeedbackUnavailable,
   AdminPlatformStorageConfig,
   AdminPlatformStorageDraft,
   AdminPlatformStorageProbe,
@@ -158,6 +164,12 @@ import type {
   AdminModelDefaultsView,
   AdminAssetsPolicy,
   AdminAssetsPolicySnapshot,
+  AdminPerformanceSnapshotResult,
+  AdminProcessSnapshot,
+  AdminFeedbackQuery,
+  AdminFeedbackPage,
+  AdminFeedbackHandleDraft,
+  AdminFeedbackHandleResult,
   AdminStorageJobQuery,
   AdminStorageJobRow,
   AdminStorageOverviewView,
@@ -1181,6 +1193,30 @@ function classifiedAction(err: unknown): AdminActionResult {
   }
 }
 
+/**
+ * 系统性能完整快照读取失败 → 分类回执（保留 wire code 供页面说明哪条上游不可用）。
+ * 不返回零值快照：503 是「某项后端不可用」的事实，不是健康。
+ */
+function performanceFailure(err: unknown): AdminPerformanceSnapshotResult {
+  const classified = err as Partial<{ kind: string; message: string; code: string }>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
+    code: typeof classified.code === 'string' ? classified.code : '',
+  }
+}
+
+/** 反馈处置失败 → 分类回执；不伪造更新后的行。 */
+function feedbackHandleFailure(err: unknown): AdminFeedbackHandleResult {
+  const classified = err as Partial<{ kind: string; message: string }>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
+  }
+}
+
 /** 详情 wire → 域投影；绑定提供方 / 用户名 / 头像透传，不补默认值。 */
 function detailFromWire(wire: AdminUserDetailWire): AdminUserDetailView {
   return {
@@ -1469,6 +1505,17 @@ export function createAdminCapabilityPorts(
    * （`typeof ... === 'function'`），未注入时沿用 fallback 的诚实不可用回退。
    */
   modelDefaults?: Partial<LogicalModelDefaultsAdminPort>,
+  /**
+   * 系统性能只读快照轴（observability capability）。由主 agent 在 `route-modules.ts`
+   * 注入该能力包的真实适配器；方法按需探测（`typeof ... === 'function'`），
+   * 未注入时沿用 fallback 的诚实不可用回退（快照分类失败、进程子集 null）。
+   */
+  observability?: Partial<ObservabilitySnapshotPort>,
+  /**
+   * 反馈处置轴（feedback capability 管理端面）。由主 agent 在 `route-modules.ts` 注入真实适配器；
+   * 方法按需探测，未注入时读轴返回 null（不当作空收件箱）、写轴返回 unavailable。
+   */
+  feedbackAdmin?: Partial<FeedbackAdminPort>,
 ): AdminPorts {
   // ── UserPorts 轴实现 ───────────────────────────────────────────
   const axisUser: UserPorts = {
@@ -1827,7 +1874,76 @@ export function createAdminCapabilityPorts(
       return listMergedLoginLogs(audit, LOGIN_AUDIT_ACTIONS, filter, page, pageSize)
     },
 
-    listFeedbacks: fallback.listFeedbacks,
+  }
+
+  // ── FeedbackAdminPorts 轴实现 ──────────────────────────────────────────
+  const axisFeedback: FeedbackAdminPorts = {
+    async listFeedbacks(query: AdminFeedbackQuery): Promise<AdminFeedbackPage | FeedbackUnavailable> {
+      if (feedbackAdmin === undefined || typeof feedbackAdmin.pageFeedbacks !== 'function') {
+        return fallback.listFeedbacks(query)
+      }
+      try {
+        return await feedbackAdmin.pageFeedbacks({
+          page: query.page,
+          page_size: query.pageSize,
+          status: query.status ?? '',
+          kind: query.kind ?? '',
+        })
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不把「读不到」当成空收件箱。
+        return null
+      }
+    },
+
+    async handleFeedback(
+      id: string,
+      draft: AdminFeedbackHandleDraft,
+    ): Promise<AdminFeedbackHandleResult> {
+      if (feedbackAdmin === undefined || typeof feedbackAdmin.handleFeedback !== 'function') {
+        return fallback.handleFeedback(id, draft)
+      }
+      try {
+        const row = await feedbackAdmin.handleFeedback(id, {
+          status: draft.status,
+          admin_note: draft.note,
+        })
+        return { ok: true, row }
+      } catch (err) {
+        return feedbackHandleFailure(err)
+      }
+    },
+
+  }
+
+  // ── SystemPerformancePorts 轴实现 ──────────────────────────────────────
+  const axisSystemPerformance: SystemPerformancePorts = {
+    async getSystemPerformance(): Promise<AdminPerformanceSnapshotResult> {
+      if (observability === undefined || typeof observability.getSnapshot !== 'function') {
+        return fallback.getSystemPerformance()
+      }
+      try {
+        return { ok: true, snapshot: await observability.getSnapshot() }
+      } catch (err) {
+        // 503 / 403 分类回执原样上报（含 wire code），不返回零值快照冒充健康。
+        return performanceFailure(err)
+      }
+    },
+
+    async getSystemPerformanceProcess(): Promise<AdminProcessSnapshot | SystemPerformanceUnavailable> {
+      if (
+        observability === undefined ||
+        typeof observability.getProcessSnapshot !== 'function'
+      ) {
+        return fallback.getSystemPerformanceProcess()
+      }
+      try {
+        return await observability.getProcessSnapshot()
+      } catch {
+        // 进程子集也读不到：null（面板落不可用空态），不造进程指标。
+        return null
+      }
+    },
+
   }
 
   // ── MailPorts 轴实现 ───────────────────────────────────────────
@@ -2888,5 +3004,7 @@ export function createAdminCapabilityPorts(
     ...axisAssetsPolicy,
     ...axisAnnouncement,
     ...axisAnalytics,
+    ...axisFeedback,
+    ...axisSystemPerformance,
   }
 }

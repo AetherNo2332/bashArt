@@ -2,11 +2,11 @@
  * admin 域端口（纯类型声明）。IO 一律经此注入，业务组件不直接访问 services / 持久化。
  *
  * 形状：一条能力轴一个文件、一个窄接口；本文件只做聚合与再导出，不再声明方法。
- * 25 条轴：user / user-group / user-inspection / affiliate /
+ * 27 条轴：user / user-group / user-inspection / affiliate /
  * audit / mail / provider / provider-probe / model-catalog / model-default / payment-order /
  * payment-channel / billing / skill-tool / policy-setting / asset-resource /
  * asset-job / platform-storage / storage-quota / storage-quota-policy / task-policy /
- * identity-policy / assets-policy / announcement / analytics。
+ * identity-policy / assets-policy / announcement / analytics / system-performance / feedback。
  * 每条轴的端口契约声明在 ./axes/ 下的同名文件（目录 = 能力轴声明面：一个文件一条轴）。
  *
  * 后端合同未对齐的能力，端口按各轴自己的形状表达「未接通」（读轴用本轴具名的
@@ -49,6 +49,8 @@ import type { ModelDefaultsPorts, ModelDefaultsUnavailable } from './axes/model-
 import type { AssetsPolicyPorts, AssetsPolicyUnavailable } from './axes/assets-policy'
 import type { AnnouncementPorts } from './axes/announcement'
 import type { AnalyticsPorts, AnalyticsUnavailable } from './axes/analytics'
+import type { SystemPerformancePorts, SystemPerformanceUnavailable } from './axes/system-performance'
+import type { FeedbackAdminPorts, FeedbackUnavailable } from './axes/feedback'
 
 export type { AdminActionResult, AdminWriteResult }
 export type { UserPorts, UserUnavailable }
@@ -76,6 +78,8 @@ export type { ModelDefaultsPorts, ModelDefaultsUnavailable }
 export type { AssetsPolicyPorts, AssetsPolicyUnavailable }
 export type { AnnouncementPorts }
 export type { AnalyticsPorts, AnalyticsUnavailable }
+export type { SystemPerformancePorts, SystemPerformanceUnavailable }
+export type { FeedbackAdminPorts, FeedbackUnavailable }
 
 /**
  * admin 域端口聚合体：各能力轴窄接口的交集。
@@ -109,4 +113,6 @@ export interface AdminPorts extends
   ModelDefaultsPorts,
   AssetsPolicyPorts,
   AnnouncementPorts,
-  AnalyticsPorts {}
+  AnalyticsPorts,
+  SystemPerformancePorts,
+  FeedbackAdminPorts {}

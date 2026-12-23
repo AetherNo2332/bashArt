@@ -6,9 +6,11 @@ import type {
 } from '../model/ports'
 import type {
   AdminFailure,
+  AdminFeedbackHandleResult,
   AdminListPage,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
+  AdminPerformanceSnapshotResult,
   AdminPlatformStorageConfig,
   AdminPlatformStorageProbe,
   AdminRow,
@@ -44,8 +46,23 @@ const EMPTY_DELETE_SUMMARY: AdminDeleteSummary = {
 /** 未接入写路径：明确分类为 unavailable，不造假成功回执。 */
 const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', message: '' }
 
-/** 未接入动作结果：明确分类为 unavailable，不造假成功回执。 */
+/** 未接通动作结果：明确分类为 unavailable，不造假成功回执。 */
 const UNAVAILABLE_ACTION: AdminActionResult = { ok: false, kind: 'unavailable', message: '' }
+
+/** 系统性能完整快照未接通：分类化失败（code 为空），不返回零值快照冒充健康。 */
+const UNAVAILABLE_PERFORMANCE: AdminPerformanceSnapshotResult = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+  code: '',
+}
+
+/** 反馈处置未接通：失败回执，不伪造更新后的行。 */
+const UNAVAILABLE_FEEDBACK_HANDLE: AdminFeedbackHandleResult = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+}
 
 /** 导出类端口的未接通失败：以分类化对象抛出，不返回 null 假 Blob。 */
 const UNAVAILABLE_FAILURE: AdminFailure = {
@@ -133,7 +150,12 @@ export function createUnavailableAdminPorts(): AdminPorts {
     updateUserGroupChannels: async () => UNAVAILABLE_ACTION,
     listLoginLogs: emptyPage,
     listEmailLogs: emptyPage,
-    listFeedbacks: emptyPage,
+    // 反馈收件箱未接通回退：读轴返回 null（不当作空收件箱）、写轴返回 unavailable。
+    listFeedbacks: async () => null,
+    handleFeedback: async () => UNAVAILABLE_FEEDBACK_HANDLE,
+    // 系统性能只读轴未接通回退：完整快照分类失败、进程子集 null，不造假指标。
+    getSystemPerformance: async () => UNAVAILABLE_PERFORMANCE,
+    getSystemPerformanceProcess: nullRow,
 
     listChannels: emptyPage,
     listModels: emptyPage,

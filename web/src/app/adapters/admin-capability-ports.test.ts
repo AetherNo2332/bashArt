@@ -27,6 +27,8 @@ import type {
   ModelDefaultsPorts,
   AnnouncementPorts,
   AnalyticsPorts,
+  SystemPerformancePorts,
+  FeedbackAdminPorts,
   AdminRow,
   AdminUserGroupDraft,
   LogicalModelDraft,
@@ -2609,10 +2611,12 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       ModelDefaultsPorts,
       AnnouncementPorts,
       AnalyticsPorts,
+      SystemPerformancePorts,
+      FeedbackAdminPorts,
     ] = [
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
-      ports, ports, ports,
+      ports, ports, ports, ports, ports,
     ]
     return axes.length
   }
@@ -2642,6 +2646,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       channel?: unknown
       announcements?: unknown
       storageQuota?: unknown
+      observability?: unknown
+      feedback?: unknown
     } = {},
   ) {
     return createAdminCapabilityPorts(
@@ -2663,6 +2669,9 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       undefined,
       undefined,
       undefined,
+      undefined,
+      parts.observability as never,
+      parts.feedback as never,
     )
   }
 
@@ -2670,8 +2679,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(133)
-    expect(assertAxisCoverage(ports)).toBe(25)
+    expect(Object.keys(ports).length).toBe(136)
+    expect(assertAxisCoverage(ports)).toBe(27)
   })
 
   test('列表读轴失败直接抛错，不返回 null：邮件 / 公告 / 分组 / 登录日志 / 分析日志 / 渠道 / 资源目录', async () => {
@@ -2732,6 +2741,73 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const fallback = createUnavailableAdminPorts()
     await expect(fallback.listSkills()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     await expect(fallback.listAgentLessons()).resolves.toEqual({ rows: [], total: 0, page: 1 })
-    await expect(fallback.listFeedbacks()).resolves.toEqual({ rows: [], total: 0, page: 1 })
+    // 反馈读轴未接通返回 null（不当作空收件箱）；处置写轴分类 unavailable。
+    await expect(fallback.listFeedbacks({ page: 1, pageSize: 20, status: null, kind: null })).resolves.toBeNull()
+    await expect(fallback.handleFeedback('fb-1', { status: 'resolved', note: '' })).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: '',
+    })
+  })
+
+  test('系统性能：完整快照 503 保留 wire code，进程子集仍可独立读取', async () => {
+    const unavailable = { kind: 'unavailable', status: 503, code: 'observability.redis.unavailable', message: 'redis down' }
+    const process = {
+      collected_at: '2026-12-23T00:00:00Z',
+      process: {
+        uptime_seconds: 1,
+        go_version: 'go1.26.0',
+        os: 'linux',
+        arch: 'amd64',
+        num_cpu: 2,
+        gomaxprocs: 2,
+        goroutines: 7,
+        heap_alloc_bytes: 1,
+        heap_sys_bytes: 2,
+        heap_objects: 1,
+        sys_bytes: 3,
+        gc_count: 0,
+      },
+      build: { version: 'v', revision: 'r', database_driver: 'postgres' },
+    }
+    const ports = portsWith({
+      observability: {
+        async getSnapshot() {
+          throw unavailable
+        },
+        async getProcessSnapshot() {
+          return process
+        },
+      },
+    })
+
+    await expect(ports.getSystemPerformance()).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: 'redis down',
+      code: 'observability.redis.unavailable',
+    })
+    await expect(ports.getSystemPerformanceProcess()).resolves.toEqual(process)
+  })
+
+  test('反馈：读轴失败归一为 null（不当作空收件箱），处置失败保留分类 kind', async () => {
+    const forbidden = { kind: 'forbidden', status: 403, code: 'feedback.forbidden', message: 'denied' }
+    const ports = portsWith({
+      feedback: {
+        async pageFeedbacks() {
+          throw new Error('feedback.unavailable')
+        },
+        async handleFeedback() {
+          throw forbidden
+        },
+      },
+    })
+
+    await expect(ports.listFeedbacks({ page: 1, pageSize: 20, status: 'pending', kind: null })).resolves.toBeNull()
+    await expect(ports.handleFeedback('fb-1', { status: 'closed', note: 'n' })).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
   })
 })

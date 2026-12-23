@@ -126,6 +126,8 @@ describe('admin 配置对象注册表', () => {
       'billing-auto-refund',
       'referral-settings',
       'overview',
+      'feedbacks',
+      'system-performance',
     ]
     for (const id of wired) {
       const config = configById(id)
@@ -135,13 +137,11 @@ describe('admin 配置对象注册表', () => {
     }
 
     const missing: Array<[string, GapId, string]> = [
-      ['feedbacks', 'B-06', 'admin.gap.B-06'],
       ['skills', 'B-05', 'admin.gap.B-05'],
       ['skill-edit', 'B-05', 'admin.gap.B-05'],
       ['skill-curation', 'B-05', 'admin.gap.B-05'],
       ['agent', 'B-05', 'admin.gap.B-05'],
       ['ark-private-assets', 'B-06', 'admin.gap.B-06'],
-      ['system-performance', 'B-06', 'admin.gap.B-06'],
       ['agent-lessons', 'B-06', 'admin.gap.B-06'],
     ]
     for (const [id, gap, labelKey] of missing) {
@@ -152,7 +152,7 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('真缺后端的 5 个 disabled:true 动作保持不变', () => {
+  test('真缺后端的 4 个 disabled:true 动作保持不变', () => {
     const disabled = ADMIN_CONFIGS.flatMap((config) =>
       (config.actions ?? [])
         .filter((action) => action.disabled === true)
@@ -163,8 +163,32 @@ describe('admin 配置对象注册表', () => {
       'skill-edit:delete',
       'agent:save',
       'ark-private-assets:save',
-      'system-performance:clearCache',
     ])
+  })
+
+  test('system-performance 改为只读专用面板：无缺口 / 无字段 / 无动作', () => {
+    const config = configById('system-performance')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.kind).toBe('system-performance')
+    expect(config?.port).toBe('getSystemPerformance')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    // 后端没有写端点与缓存清理端点，故不声明字段与动作。
+    expect(config?.fields).toBeUndefined()
+    expect(config?.actions).toBeUndefined()
+  })
+
+  test('feedbacks 改为专用收件箱面板：无缺口 / 列表读端口 / 唯一路由', () => {
+    const config = configById('feedbacks')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('A')
+    expect(config?.kind).toBe('feedback-inbox')
+    expect(config?.port).toBe('listFeedbacks')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/feedbacks')).toHaveLength(1)
+    expect(ADMIN_CONFIGS.filter((item) => item.id === 'feedbacks')).toHaveLength(1)
   })
 
   test('access 表单用「使用验证码」总开关，不出现旧的 requireVerification 字段', () => {
