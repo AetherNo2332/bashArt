@@ -1,0 +1,238 @@
+# 管理员设置面与 runtime_policy 聚合键归属——设计裁定（2026-12-23）
+
+> 状态：**已裁决（含施工授权）**。本批为文档裁定登记，不改代码；施工按第 5 节批次派发。
+> 证据基线：本仓 HEAD `1a3cdbca9`；老项目只读取证 `F:/Trae projects/open-ai-canvas-pr3`（HEAD `ac650b6e6`）。行号以取证时仓库为准，漂移即失效需重核。
+> 用户口径（2026-12-23 拍板，原文）：**「设定本身留在各能力包，前端只做接线整合，方便在一个页面里集成各能力包设置」**；`runtime_policy` 聚合键退场、不做兼容层（`AGENTS.md:24` 未上线无存量、禁兼容层）。
+
+## 1. 状态与用户口径
+
+- 状态：**已裁决**，含施工授权（B1/B2 本轮已派；B3/B4 等本裁定后派发）。
+- 裁定对象：管理员设置面的归属（`policysettings` 与各能力包）、`runtime_policy` 聚合键退场、前端 admin 三层形态、目录读面、以及相对老项目的功能缺口登记。
+- 用户口径：设定（策略键、DTO、校验、默认值、语义）留在各能力包；`policysettings` 只做通用持久化与只读目录；前端只做接线整合，在一个页面里按能力包分组集成设置；`runtime_policy` 聚合键退场，不建兼容层、不双读、不留过渡开关。
+- 判据来源：`AGENTS.md:46-77`（按性质判，不按数字判）、`AGENTS.md:96-130`（能力包厚、业务域薄）、`AGENTS.md:132-155`（持久化样板与消费包对齐）、`AGENTS.md:159-199`（子包纪律）。本文不新增判据。
+
+## 2. 五条裁定
+
+### 2.1 裁定 1 · 策略归属
+
+**裁定**：`policysettings` 收敛为**通用持久化**（KV + revision CAS + 同事务审计 + fail-closed 快照 + 只读目录元数据），只保留它自身拥有的站点级公开开关/外观键（`feature_availability`、`site_appearance`、`drawing_engine`、`response_interception`）；其余键与 DTO/语义回各能力包。
+
+**现状证据（通用持久化底座）**：
+
+- 持久化与 CAS：`backend/capability/policysettings/store/store.go:1-12`（唯一写路径，单事务提交 revision 守卫写、回读与审计回调）、`:89-138`（`Set` 的 CAS 事务与 `then` 回滚语义）。
+- 同事务审计：`backend/capability/policysettings/module.go:271-336`（`Set` 校验 actor/key/value/revision 后调用 store），审计回调在 `:315`（`Audit.AppendTx`）；`backend/capability/policysettings/storageconfig.go:149,222` 同样走同事务审计。
+- fail-closed 快照：`backend/capability/policysettings/snapshot/snapshot.go:1-5`（解析失败即错，不返回零值）、`:30-52`（`Bool/Int64/Strings/String` 缺键/坏值报错）；`backend/capability/policysettings/api/contract.go:45-51`（缺键即配置洞）。
+- 内置键目录：`backend/capability/policysettings/module.go:106-129`（构造期冻结，无运行时注册）；键常量见 `backend/capability/policysettings/api/contract.go:85-157`。
+
+**键与 DTO/语义归属表**：
+
+| 键 / 键族 | 现位置证据 | 裁定归属 | 处置 |
+| --- | --- | --- | --- |
+| `feature_availability`、`site_appearance`、`drawing_engine`、`response_interception` | `api/contract.go:118-124,147-151`；`module.go:113-115,124` | policysettings 保留 | 站点级公开开关/外观键，留 policysettings；公开投影仍走 `surface/http/features.go:41-72`、`surface/http/public.go:55-57` |
+| `auto_refund_enabled` | `api/contract.go:86-87`；`module.go:108`；消费 `backend/assembly/slice1.go:1256` | billing | 键、DTO/语义、校验回 billing；policysettings 只保留通用 kind 校验或由 billing 提供 Validate |
+| `email_domain_whitelist` | `api/contract.go:88-89`；`module.go:109`；消费 `backend/assembly/slice1.go:620` | mail | 域名白名单准入语义回 mail（`mail` 已具备 `EmailAllowed` 能力，见 `AGENTS.md:118`） |
+| `allow_user_s3` | `api/contract.go:90-91`；`module.go:110`；前端 `web/src/features/admin/model/configs/registry.ts:934-944`；assets 侧提及 `backend/capability/assets/oss/oss.go:4` | assets | 键与用户自带 OSS 语义回 assets；是否消费/是否开放待 B5 复核 |
+| `sms_email_registration`、`require_email_on_register`、`verification_code_enabled`、`login_mode`、`agreement_title`、`agreement_content`、`linuxdo_enabled`、`linuxdo_oauth` | `api/contract.go:92-93,125-146`；`module.go:111,117-123`；投影 `module.go:968-1072`；前端 `registry.ts:159-212` | identity | 注册/登录/LinuxDO 键、DTO/语义回 identity；`LinuxDOConfig` 等 DTO 一并迁出 policysettings |
+| `workbench.enabled`、`workbench.image.enabled`、`workbench.video.enabled` | `api/contract.go:94-103`；`assembly/s2_settings.go:19-51`；消费 `backend/modules/workbench/governance/governance.go:66-83` | workbench（`modules/workbench`） | 键与语义回 workbench；`Deps.Keys` 注入清单随迁 |
+| `task.execution_timeout_seconds`、`task.max_concurrency` | `api/contract.go:104-111`；`assembly/s2_settings.go:32-40`；消费 `backend/assembly/workbench_worker.go:123,249` | task | 键与语义回 task；并按裁定 3 将超时升级为按生成类型 |
+| `affiliate.enabled`、`affiliate.mode`、`affiliate.rate_bps` | `backend/assembly/affiliate.go:39-57`（键声明在 assembly 构造期注入） | affiliate | 键与校验回 affiliate（`affiliateapi.SettingKey*` 与 `MaxRateBPS` 由 affiliate 拥有）；assembly 只做接线 |
+| `storage.quota_policy` | `api/contract.go:152-156`；同形 DTO `api/contract.go:358-388`；第二套默认/校验 `policy/policy.go:341-455`；storagequota 自有 DTO `backend/capability/storagequota/api/contract.go:171-179`、校验 `backend/capability/storagequota/policy/internal/logic.go:143`；两侧映射 `backend/assembly/quota_policy_adapter.go:15-94` | storagequota（真源） | 策略真源归 storagequota；policysettings 只保留通用 kind 校验或由 owner 提供 Validate；**删除同形 DTO 与第二套默认/规范化/校验**；`quota_policy_adapter.go` 收窄为装配接线 |
+| `storage.system`、`storage.setting.*` | 键形状 `module.go:33-35`；DTO `api/contract.go:256-332`；校验 `storageconfig.go:513`；masked 投影 `storageconfig.go:449`；自检结论 `storageconfig.go:176`；HTTP 面 `surface/http/storage.go:22-25,92-109`；assets 侧自检 `backend/capability/assets/surface/http/handler.go:327` | 存储位置暂留 policysettings；配置 DTO/校验/自检结论归 assets/infra | 存储位置暂留 policysettings；`PlatformStorageConfig`/`MaskedPlatformStorageConfig`/`PlatformStorageConfigInput`、校验与自检结论迁到 assets/infra；驱动实现留 `cmd/server/infra`（`AGENTS.md:111`） |
+
+**通用持久化边界**：policysettings 不再拥有业务键的 DTO、默认值、校验器与消费语义；`KeySpec` 的 `Validate` 仅作为可选附加门（`api/contract.go:74-76`），默认值由 owner 提供或仅保留通用 kind 校验；`normaliseValue`/`validateKind`（`module.go:741-809`）只做通用 kind 校验。不建兼容层（`AGENTS.md:24`）。
+
+### 2.2 裁定 2 · 作用域
+
+**裁定**：`policysettings` 保持**全局单一作用域**，**明确拒绝**引入 user/tenant scope。用户级差异归各能力包：storagequota overrides、logicalmodel system/user。
+
+**现状证据**：
+
+- policysettings 的 `Setting`/`Store` 只有 key，没有 scope 字段：`backend/capability/policysettings/api/contract.go:19-43`；store 读写按 key（`store/store.go:53-177`）；目录 `keyCatalog` 只有 exact/prefix（`module.go:63-66`）。
+- storagequota 用户覆盖：`backend/capability/storagequota/api/contract.go:159-179`（`UserCapacityOverride` 与 `StorageQuotaPolicy.Overrides`）；策略裁决 `docs/design/gen2/storage-capacity-policy-2026-12-22.md:29-46`。
+- logicalmodel system/user：`docs/design/gen2/model-defaults-settings-2026-12-21.md:62-65`；端点 `/admin/model-defaults`（system）与 `/api/model-defaults`（user）在 `backend/capability/logicalmodel/surface/http/handler.go:326,341`；前端端口 `web/src/capabilities/logicalmodel/ports.ts:77-92`。
+
+**拒绝理由**：在 policysettings 加 scope 会让用户级策略出现第二个 owner，违反「归属唯一」（`AGENTS.md:54`）；user/tenant 级差异由拥有该事实的能力包自行建模（storagequota overrides、logicalmodel system/user），policysettings 只做全局 KV。
+
+### 2.3 裁定 3 · `runtime_policy` 退场与字段 owner 映射
+
+**裁定**：`runtime_policy` 聚合键退场，不做兼容层；52 字段逐个 owner 映射见第 3 节。**先迁后删**：各 owner 落地自有策略后，再删 policysettings 侧 `KeyRuntimePolicy`、`RuntimePolicy` 类型/默认/校验、`RuntimePolicyView` 读取与前端页/mapper。
+
+**现状证据**：
+
+- 键与内置规格：`backend/capability/policysettings/api/contract.go:112-117`；`module.go:116`。
+- 默认与校验：`backend/capability/policysettings/policy/policy.go:222-229`（四组空对象默认）、`:283-305`（仅结构与非负校验）。
+- 类型化读面：`policy/policy.go:129-134`（`RuntimePolicyView`）、`:327-337`（只投影 `request.upstream_request_timeout_seconds`，`:333`）。
+- 新项目消费点：`backend/assembly/workbench.go:215-221`（provider 请求超时读取 `RuntimePolicy`）。
+- 前端页与 mapper：`web/src/features/admin/model/configs/registry.ts:115-123,860-871`；`web/src/app/adapters/admin-capability-ports.ts:695-727`。
+- 测试：`backend/capability/policysettings/module_test.go:1254-1299`、`backend/capability/policysettings/store/module_sqlite_test.go:476-480`、`web/src/app/adapters/adapters.test.ts:1498-1560`。
+
+**新项目自有字段**：`request.upstream_request_timeout_seconds`（`policy.go:333`）不在老 52 字段内，由 `assembly/workbench.go:215-221` 消费；随 `runtime_policy` 退场一并迁到 provider 出站策略，不保留在 policysettings。
+
+### 2.4 裁定 4 · 前端三层
+
+**裁定**：前端分三层，设定元数据下沉能力包，框架层只做声明驱动渲染与 CAS 通用交互，整合层按能力包分组。
+
+1. **包层 `web/src/capabilities/<pkg>`**：每包策略 contracts/ports/adapter + 字段元数据。现状：`web/src/capabilities/` 已 18 包（affiliate/agent/announcements/assets/audit/billing/channeladmin/drama/identity/logicalmodel/mail/payment/policysettings/project/protocol/storage-quota/task/workbench）；`policysettings` 有 contracts/ports/adapter（`web/src/capabilities/policysettings/ports.ts:28-90`、`adapter.ts:336-460`），但字段元数据仍在 `web/src/features/admin/model/configs/registry.ts:55-308`；`storage-quota` 无 policy 端口（`web/src/capabilities/storage-quota/ports.ts:23-50`）。
+2. **框架层 `web/src/features/admin`**：导航、页面框架、按声明渲染的通用策略表单、CAS 保存/重置通用交互；**删除 `RUNTIME_POLICY_MAPPER`/`mapperFor` 这类 key→形状硬编码**。现状：导航 `web/src/features/admin/ui/admin-top-bar.tsx:85-89`、路由解析 `web/src/features/admin/model/route.ts:51-84`、缺口提示 `web/src/features/admin/ui/page-frame.tsx:18,36-37`、通用表单 `web/src/features/admin/ui/config-form.tsx:133,163`、取数 `web/src/features/admin/hooks/use-admin-data.ts:59-60`；硬编码 key→形状在 `web/src/app/adapters/admin-capability-ports.ts:695-727`；外壳按 id 硬分派在 `web/src/features/admin/ui/admin-shell.tsx:37-42`。
+3. **整合层「资源与策略」入口**：按能力包分组。现状只有一个 `runtime-policy` 原始 JSON 表单入口（`registry.ts:115-123,860-871`）。**先迁后删** `runtime_policy` 页与键；gap 占位页按「不复刻菜单」原则（`AGENTS.md:26`）接通对应能力包策略或删除。
+
+### 2.5 裁定 5 · 目录读面
+
+**裁定**：`policysettings` 暴露管理员只读 key 目录端点，形式以 `GET /admin/settings/catalog` 为准；只返回 `key/kind/default/prefix/owner?` 等元数据，**永不返回 value、不泄露 storage 凭证**。
+
+- **路径冲突**：`catalog` 是合法 key（`isKeyByte` 允许字母数字与 `_-. :`，`module.go:1096-1104`）；当前读取先取 `?key=` 再取路径 `{key}`（`surface/http/handler.go:71-79`、`keyFromPath:121-129`）。裁定：**精确匹配目录路径优先**于 `GET /admin/settings/{key}`；同时把 `catalog` 列为保留键（`buildCatalog` 拒绝注册同名键），消除二义；若集成者评审选择不冲突路径（如 `/admin/settings-catalog`），须在 B1 同批改文档与测试。当前无目录端点（grep `settings/catalog` 无命中；`handler.go:52-68` 只分派 GET/PUT）。
+- **元数据来源**：`KeySpec` 现有 `Key/Prefix/Kind/Default/Validate`（`api/contract.go:62-77`），无 `Owner`；B1 增 `Owner` 元数据并只从构造期冻结目录派生（`module.go:63-66,106-129`），不调用 `Values.Get`。当前行 DTO 含 `Value`（`api/contract.go:34-43`）；目录响应不得复用该形状。
+- **不泄露凭证**：`storage.system` 密封凭证见 `storageconfig.go:24-25,420-445`；通用读轴仅对 LinuxDO 做值脱敏（`surface/http/handler.go:150-171`）；目录不读值即可避免泄露，B1 测试须断言响应无 `value` 字段且不触发 store 读取。
+- **跨端声明**：若暂以运行时目录为真源，须按 `docs/design/gen2/declaration-ledger.md:12-21` 三件套登记（唯一真源 / 生成命令 / 陈旧检查+禁手写守卫），并在 §2 台账（`:25-44`）补行。当前前端字段元数据在 `registry.ts:55-308` 手写、policyKey 字面量在 `registry.ts:160-211`，属跨端清单手写镜像；本批写域不含 `declaration-ledger.md`，转 B6/集成者补登；CI 执行者缺位见 DEBT-DECL-01（`declaration-ledger.md:129-141`）。
+
+## 3. `runtime_policy` 字段 owner 映射表
+
+> 口径：老仓 `open-ai-canvas-pr3` 结构体 `RuntimePolicySetting` 共 **52** 字段（`backend/internal/platform/runtime_policy.go:73-159`）；老页 `runtime-policy-settings-page.tsx` 7 分区实际渲染 **51** 个字段（`:24-133`、`:136-165`），差异字段为 `agentMaxSessions`（结构体 `:110-112` 自述仅兼容保留、不参与准入，老页未渲染）。下表按 7 分区列全 52 字段，并单独标出 `agentMaxSessions` 与新项目自有 `upstream_request_timeout_seconds`。
+
+| 老分区 | 老字段（照抄） | 老项目证据 | 新项目 owner / 落点 | 处置 | 备注（新项目现状） |
+| --- | --- | --- | --- | --- | --- |
+| resource（policy-resource） | `resourceUploadMB`、`generatedFileMB`、`dailyUploadMB`、`storedFileGB` | 页 `:25-28`；结构体 `:74-77` | storagequota（`backend/capability/storagequota/policy`） | 扩展进 storagequota policy（现字段 `storagequota/api/contract.go:171-179`：default_base/daily_upload/max_upload/max_user/plans/overrides；generatedFile 等由 storagequota 定义） | 现 policysettings 无这四键；`storedFileGB` 对账号容量扩展 |
+| resource（policy-resource） | `structuredDataMB`、`taskDataGB`、`assetCount`、`canvasCount`、`taskCount`、`apiCallLogCount` | 页 `:29-34`；结构体 `:78-83` | 各对象 owner：canvas / assets / task / 调用日志 owner | 按对象拆成各自策略，不建聚合配额；`apiCallLogCount` owner 待复核（用户口径「workbench 日志」；新项目调用日志在 `backend/capability/channeladmin/calllog/calllog.go`，管理路由 `/admin/api-logs` `backend/assembly/workbench.go:343`） | 新项目未建聚合配额（storagequota policy 仅容量 `contract.go:171-179`） |
+| resource（policy-resource） | `recycleBinRetentionDays` | 页 `:35`；结构体 `:84` | assets 生命周期策略 | 归 assets deletion/retention 策略（assets 现有 deletion/offload 管理面 `backend/capability/assets/surface/http/handler.go:304-339`） | 新项目无该策略字段 |
+| storage（policy-storage） | `transferTimeoutSeconds`、`accessURLTTLSeconds`、`providerAccessURLTTLSeconds`、`nonSeekableBufferMB`、`errorBodyKB` | 页 `:39-43`；结构体 `:88-92` | assets 对象访问/读写策略 | 归 assets 策略；驱动实现留 `cmd/server/infra`（`AGENTS.md:111`） | 新项目 assets 有 admin 资源/自检面（`assets/surface/http/handler.go:304-339`），无这 5 项策略 |
+| task（policy-concurrency） | `workerConcurrency`、`activeTaskLimit` | 页 `:46,48`；结构体 `:96,98` | task | 归 task 策略；现 `task.max_concurrency`（`policysettings/api/contract.go:108-111`，消费 `assembly/workbench_worker.go:249`）为单一并发键，需扩展账号活动任务上限 | 新项目无 `activeTaskLimit` |
+| task（policy-concurrency） | `channelConcurrency` | 页 `:47`；结构体 `:97` | provider（渠道调度与健康） | 归 provider 渠道调度策略 | 新项目 provider 仅有请求超时注入（`assembly/workbench.go:222`），无渠道并发策略 |
+| task（policy-timeout） | `imageTimeoutMinutes`、`textTimeoutMinutes`、`audioTimeoutMinutes`、`videoTimeoutMinutes`、`defaultTimeoutMinutes` | 页 `:52-55,57`；结构体 `:99-102,104` | task | 从单一 `task.execution_timeout_seconds`（`policysettings/api/contract.go:104-107`，消费 `assembly/workbench_worker.go:123`）升级为按生成类型超时 + 默认 | 新项目仅单一超时键 |
+| task（policy-timeout） | `storyboardTimeoutMinutes` | 页 `:56`；结构体 `:103` | 无（删除） | 删除；老项目无消费点（grep 仅见 `runtime_policy.go:103,217,264,486` 定义/默认/校验与页 `:56`，无运行时读取） | 不迁 |
+| task（policy-agent） | `agentStepMaxOutputTokens`、`agentStepTimeoutSeconds`、`agentMaxToolCallsPerStep`、`agentMaxReadToolCallsPerRun`、`agentMaxStepsPerRun`、`agentMaxQueuedMessagesPerConversation`、`agentMaxQueuedMessagesPerUser` | 页 `:63,72,82,91,100,107-108`；结构体 `:107-108,114-119` | 不迁不预建（新项目尚无云端 Agent 运行时，落地时归属该包） | 删除后不建键；待云端 Agent 运行时能力包落地时再定 owner | 新项目 `web/src/capabilities/agent` 是会话管理端口（`web/src/capabilities/agent/ports.ts:26-...`），不是调度运行时 |
+| task（结构体独有，老页未渲染） | `agentMaxSessions` | 结构体 `:110-112`（注释：仅兼容保留，不参与准入；fork 云端 Agent 并发/常驻由 AgentSchedulerSetting 控制） | 无（删除） | 删除 | 老页未渲染（老页字段计数 51）；新项目无 AgentScheduler |
+| request（policy-rate） | `registerPerHour`、`emailCodePerHour`、`loginIPPerTenMinutes`、`loginAccountPerTenMinutes` | 页 `:117-120`；结构体 `:145-148` | identity | 把常量外置为 identity 自有策略（identity 现有注册门 `assembly/slice1.go:711`，未外置频控） | 新项目无对应策略键 |
+| request（policy-rate） | `taskCreatePerMinute` | 页 `:112`；结构体 `:140` | task | 归 task 写入方策略；执行器作为横切能力另行裁定（不塞进 policysettings） | 新项目无该策略 |
+| request（policy-rate） | `resourceUploadPerMinute`、`resourceImportPerMinute`、`assetWritePerMinute` | 页 `:113-115`；结构体 `:141-143` | assets | 归 assets 写入方策略；执行器另行裁定 | 新项目无该策略 |
+| request（policy-rate） | `canvasWritePerMinute` | 页 `:116`；结构体 `:144` | canvas（`modules/canvas`） | 归 canvas 写入方策略；执行器另行裁定 | 新项目无该策略 |
+| request（policy-rate） | `systemRelayPerMinute`、`customRelayPerMinute` | 页 `:121-122`；结构体 `:149-150` | generation/provider 出站策略 | 新项目若尚未做中转则不预建；落地中转时归 generation/provider | 新项目无中转频控 |
+| request（policy-relay） | `customRelayConcurrency`、`customRelayRequestMB`、`customRelayResponseMB`、`customRelayTimeoutMinutes`、`systemRelayRequestMB`、`systemRelayResponseMB` | 页 `:126-131`；结构体 `:151-156` | generation/provider 出站策略 | 新项目若尚未做中转则不预建 | 新项目无中转 |
+| request（policy-relay；结构体在 request） | `channelCircuitFailureCount`、`channelCircuitOpenSeconds` | 页 `:132-133`；结构体 `:157-158` | provider（渠道调度与健康） | 归 provider 熔断/健康策略 | 新项目无该策略 |
+| 新项目自有（非老 52 字段） | `request.upstream_request_timeout_seconds` | `policysettings/policy/policy.go:333`；消费 `assembly/workbench.go:215-221` | provider 出站策略 | 随 `runtime_policy` 退场迁到 provider；不保留在 policysettings | 新项目目前唯一消费的 runtime_policy 字段（`policy.go:333`） |
+
+字段计数核对：11（resource）+ 5（storage）+ 3（policy-concurrency）+ 6（policy-timeout）+ 7（policy-agent）+ 11（policy-rate）+ 8（policy-relay）= **51 个上页字段**；加上结构体独有 `agentMaxSessions` = **52 个结构体字段**。
+
+## 4. 其他与老项目的功能缺口登记表
+
+> 说明：本节**只登记缺口，不声称已实现**。2026-12-19 后新建/变更的能力包（announcements、channeladmin、payment、protocol、storagequota、agentgateway、mail、logicalmodel、identity、audit 等）在施工前必须按最新代码复核是否已闭环；下表「新项目现状」以本次实读为基线。
+
+### 4.1 十域矩阵尚未闭环的 admin/settings 功能
+
+来源：`docs/build/2026-12-19-admin-settings-gap-landing.md:20-31`（十域矩阵）、`:235-239`（仍开债务与范围排除）。
+
+| 编号 | 缺口 | 老项目证据 / 来源 | 新项目现状（实读证据） | 建议归属能力包 | 建议动作 | 优先级 |
+| --- | --- | --- | --- | --- | --- | --- |
+| GAP-01 | ARK 私域素材库 | gap 落档 `:23`；老页 `web/src/pages/admin/settings/ark-private-assets-settings-page.tsx` 与 `ark-assets/*`（git ls-files） | 无 ark 后端（grep 仅见 account 占位）；`web/src/features/account/ui/panes/ark-assets-pane.tsx:12` 占位；`web/src/app/adapters/account-capability-ports.ts:244` `arkAssetsEnabled:false`；注册表 `ark-private-assets` gap B-06 `registry.ts:946-956` | `assets` 子包（privateasset）或新 `capability/arkasset`（待裁决） | B5 先裁归属，再建合同/表/上游适配/HTTP/前端端口 | P2 |
+| GAP-02 | 渠道/逻辑模型聚合读面与上游拉取/测试（含服务商目录向导、线路模拟/报价） | gap 落档 `:24`；报告 `03-channels-models.md` | `channeladmin` 已建并有 admin 路由（`backend/capability/channeladmin/surface/http/handler.go:54-174`，含 export/import/upstream-fetch/upstream-import）；前端 `capabilities/channeladmin`，adapter `listChannels` 真实（`admin-capability-ports.ts:2004-2005`）；注册表 `channels/models/logical-models` 无 gap（`registry.ts:410-478`）。**2026-12-19 后已新建/变更，施工前复核**：服务商目录向导、线路模拟/报价、公共目录投影未在本轮实读命中 | channeladmin / logicalmodel / provider / protocol | B5 复核已闭环项；未闭环的 providercatalog/模拟/报价另立合同 | P2 |
+| GAP-03 | 支付管理写面/导出 | gap 落档 `:25`；债务 `docs/design/gen2/payment-admin-wiring-2026-12-18.md:251-259`（转引 gap 落档 `:135-143`） | `payment` 后端 admin 路由见 `backend/capability/payment/surface/http/handler.go:13-32`（订单/导出/对账/渠道/设置/商品）；前端 `capabilities/payment/ports.ts:33-132` 有端口；但 admin adapter 的 `axisPaymentOrder`/`axisPaymentChannel` **全部 fallback**（`admin-capability-ports.ts:2325-2350`），管理页仍不可用；`payment-products` gap B-06（`registry.ts:585-593`，无商品列表 GET） | payment / billing | B5 接通 adapter 与商品读面，复核 D-1~D-8 债务 | P1 |
+| GAP-04 | identity 用户目录与登录日志 | gap 落档 `:26`；报告 `05-identity-access.md` | `/admin/users`（`backend/capability/identity/surface/http/admin.go:13-15`；`assembly/slice1.go:362-363`）；`/admin/audit`（`backend/capability/audit/surface/http/handler.go:29`；`assembly/slice1.go:282`）；前端 adapter `listUsers` 真实（`admin-capability-ports.ts:1574`）、`listLoginLogs` 真实（`:1899`）；注册表 `login-logs` 无 gap（`registry.ts:368-376`）。**2026-12-19 后已建/变更，施工前复核**用户详情、分组编辑、登录日志详情是否闭环 | identity / audit | B5 复核并补详情/分组编辑缺口 | P2 |
+| GAP-05 | mail 后台配置/模板/订阅 | gap 落档 `:27`；报告 `06-mail.md` | 配置/测试/日志路由存在（`backend/capability/mail/surface/http/handler.go:66-74`）；前端 `capabilities/mail/ports.ts:18`；adapter `getEmailConfig` 真实（`admin-capability-ports.ts:1934`）、`listEmailLogs` 真实（`:1983`）；注册表 `email`/`email-logs` 无 gap（`registry.ts:910-922,378-394`）。模板/订阅未建（grep 仅见投递 DTO 的 `Template` 字段 `mail/api/contract.go:24`，无模板管理/订阅端点） | mail | B5 复核配置/日志；补模板/订阅或明确不迁 | P2 |
+| GAP-06 | 站点外观/公告/Banner/欢迎页/灵感 | gap 落档 `:28`；报告 `07-site-appearance-announcements.md` | 外观经 policysettings（`registry.ts:836-846`；`policysettings/module.go:639`）；公告/Banner 能力包已建（`backend/capability/announcements/surface/http/handler.go:64-72`），adapter `listAnnouncements`/`listBannerAnnouncements` 真实（`admin-capability-ports.ts:2608-2613`），注册表无 gap（`registry.ts:1026-1069`）；欢迎页存在但内容占位（`web/src/features/creation/ui/welcome-page.tsx:17-23`），路由门禁 `creation-route.tsx:63-70`；灵感页缺失（仅开关 `registry.ts:134`、`public-settings-provider.tsx:51`）。**announcements 2026-12-19 后已建，施工前复核**素材选择器/分段样式等细项 | policysettings / announcements / creation（欢迎页内容）/ 新 inspiration 包 | B5 复核已闭环项；补 welcome 内容与 inspirations | P2 |
+| GAP-07 | skills/plugins/pose-library/prompt-templates/agent memory | gap 落档 `:30`；报告 `09-skills-tools-extensions.md` | 无对应后端能力包（grep 仅见 `policysettings/policy/policy.go:53-54` 的插件中心开关；`backend/capability` 实读无 skills/tools/plugins/poselibrary/prompts/agentmemory）；注册表 17 个 gap 占位（`registry.ts:696-781,1071-1081`）；adapter 全 fallback（`admin-capability-ports.ts:2373-2384`） | skills / tools（目标清单见 `AGENTS.md:38`，尚未建目录）/ plugins / poselibrary / prompts / agentmemory | B5 按包逐个建合同/表/HTTP/前端端口 | P2 |
+| GAP-08 | analytics/feedback/diagnostics | gap 落档 `:31`；报告 `10-analytics-logs-feedback.md` | 分析/调用日志由 channeladmin calllog 提供，adapter `getAnalyticsOverview`/`listAnalyticsLogs` 真实（`admin-capability-ports.ts:2693,2704`），注册表 `logs` 无 gap（`registry.ts:324-332`）；feedback 无后端（grep backend/capability 无 feedback），注册表 `feedbacks` gap B-06（`registry.ts:396-406`）；diagnostics 无后端 | channeladmin / 新 feedback / 新 diagnostics | B5 复核分析已闭环项；建 feedback/diagnostics 或明确不迁 | P2 |
+| GAP-09 | 系统更新/系统性能/响应拦截/LibTV（第三方参数） | gap 落档 `:29`；报告 `08-policy-runtime-ops.md` | 响应拦截已由 policysettings 实现（`policy/policy.go:98-101`；`module.go:465-482`；注册表 `:959-969`）；system-update/system-performance 无后端，注册表 gap B-06（`registry.ts:995-1022`）；LibTV 无后端、无注册表项（grep 无 libtv） | infra / 新 systemupdate / 新 observability / 新 thirdparty（LibTV） | B5 建包或按「不复刻菜单」裁决不迁 | P2 |
+
+### 4.2 新项目前端注册表现存 gap 占位
+
+来源：`web/src/features/admin/model/configs/registry.ts`（17 个 gap 对象）；`registry.test.ts:137-160` 固定清单；`registry.test.ts:163-179` 固定 8 个 disabled 动作。
+
+| 编号 | 注册表 id | gap | 注册表证据 | 新项目现状/说明 | 建议归属能力包 | 建议动作 | 优先级 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GAP-10 | `feedbacks` | B-06 | `registry.ts:396-406` | 无 feedback 后端；adapter fallback `admin-capability-ports.ts:1929` | 新 feedback | B5 建合同/表/HTTP/前端端口 | P2 |
+| GAP-11 | `payment-products` | B-06 | `registry.ts:585-594`（gapLabelKey `admin.gap.paymentProductsRead`） | payment 有商品写路由（`payment/surface/http/handler.go:31-32`），无商品列表 GET（注册表注释 `:591-592`）；adapter fallback `:2347` | payment | B5 补商品读面并接通 adapter | P1 |
+| GAP-12 | `plugins` | B-05 | `registry.ts:696-704` | 无 plugins 后端；adapter fallback `:2373` | plugins（新包） | B5 裁决建包或删除占位 | P2 |
+| GAP-13 | `pose-library` | B-06 | `registry.ts:719-727` | 无 pose library 后端；adapter fallback `:2380` | assets/pose（新包） | B5 建包或删除占位 | P2 |
+| GAP-14 | `skills` | B-05 | `registry.ts:731-739` | 无 skills 能力包（`backend/capability` 无 skills；`AGENTS.md:38` 目标清单有 skills/tools）；adapter fallback `:2381` | skills/tools | B5 建包 | P2 |
+| GAP-15 | `skill-edit` | B-05 | `registry.ts:743-755`（save/delete disabled） | 同 GAP-14；无后端 | skills | 随 GAP-14 | P2 |
+| GAP-16 | `skill-curation` | B-05 | `registry.ts:759-767` | 同 GAP-14；adapter fallback `:2382` | skills | 随 GAP-14 | P2 |
+| GAP-17 | `prompt-templates` | B-05 | `registry.ts:771-779` | 无 prompts 后端；adapter fallback `:2383` | prompts（新包） | B5 建包 | P2 |
+| GAP-18 | `ecommerce-agent` | B-06 | `registry.ts:785-794`（save disabled） | 无 ecommerce admin 后端；adapter fallback `:2389` | ecommerce | B4 按「不复刻菜单」评估删除占位，不派 B5（退役口径待集成者确认） | P3 |
+| GAP-19 | `ecommerce-library` | B-06 | `registry.ts:798-806` | 同上；adapter fallback `:2390` | ecommerce | 同上 | P3 |
+| GAP-20 | `library-skills` | B-06 | `registry.ts:810-818` | 同上；adapter fallback `:2391` | ecommerce | 同上 | P3 |
+| GAP-21 | `library-categories` | B-06 | `registry.ts:822-830` | 同上；adapter fallback `:2392` | ecommerce | 同上 | P3 |
+| GAP-22 | `agent` | B-05 | `registry.ts:885-896`（save disabled）；`AGENT_FIELDS` `:142-149` | 无 agent 调度后端；`AGENT_FIELDS` 的 slotCount/residentEnabled/canvasLimit/dynamicSubagents/webSearch/defaultSkills 与老调度字段不一致 | agent / agentgateway（AgentScheduler 未建） | B5 先裁 AgentScheduler 归属，再建端口/页并核对字段 | P2 |
+| GAP-23 | `ark-private-assets` | B-06 | `registry.ts:946-955`（save disabled） | 无 ark 后端；account 占位 `features/account/ui/panes/ark-assets-pane.tsx:12`；adapter `arkAssetsEnabled:false` `:244` | assets 子包或新 arkasset | B5 先裁归属 | P2 |
+| GAP-24 | `system-update` | B-06 | `registry.ts:995-1007`（check/rollback disabled） | 无 system update 后端 | 新 systemupdate | B5 建包或明确不迁 | P2 |
+| GAP-25 | `system-performance` | B-06 | `registry.ts:1011-1020`（clearCache disabled） | 无 system performance 后端 | 新 observability | B5 建包或明确不迁 | P2 |
+| GAP-26 | `agent-lessons` | B-06 | `registry.ts:1071-1079` | 无 agent memory 后端；adapter fallback `:2384` | 新 agentmemory | B5 建包 | P2 |
+
+### 4.3 老项目存在而新项目注册表缺失的管理设置面
+
+| 编号 | 缺口 | 老项目证据 | 新项目现状（实读证据） | 建议归属能力包 | 建议动作 | 优先级 |
+| --- | --- | --- | --- | --- | --- | --- |
+| GAP-30 | `/admin/settings/third-party`（LibTV 参数配置） | 老页 `web/src/pages/admin/settings/libtv-settings-page.tsx:8,15`（`LibTVSettingsPage`，get/update/testAdminLibTV）；老路由 `web/src/router.tsx:46,316,319`（`/admin/settings/third-party`；`/admin/settings/libtv` 重定向）；老导航 `web/src/pages/admin/components/admin-shell.tsx:145` | 无 LibTV 后端/前端（grep `libtv` 无命中）；注册表无 `third-party` 项（ids 列表无） | 新 thirdparty（或 provider 第三方参数子包，待裁决） | B5 建合同/页；不在 B4 用空壳占位 | P2 |
+| GAP-31 | Agent 调度设置（调度并发/驻留会话） | 老页 `web/src/pages/admin/settings/agent-settings-page.tsx:12-17`（dispatchConcurrency/maxResidentSessions/maxResidentPerUser/maxResidentPerCanvas）；老 API `web/src/services/api/admin-agent-settings.ts:12-23`（`/admin/settings/agent-scheduler`、`/status`）；老路由 `router.tsx:310`；老导航 `admin-shell.tsx:119` | 无 `agent-scheduler`/`AgentScheduler`（grep 无命中）；注册表 `agent` gap B-05（`registry.ts:885-896`），但 `AGENT_FIELDS`（`:142-149`）与老调度字段不一致；无端口/页面 | 未建 `AgentScheduler` 能力（可能归 agent/agentgateway，待裁决） | B5 先裁归属，建端口/页面，再核对 AGENT_FIELDS | P2 |
+| GAP-32 | `storage-quota` 策略前端页 | 老页 `runtime-policy-settings-page.tsx:24-44`（容量字段）；`docs/design/gen2/storage-capacity-policy-2026-12-22.md:46`（前端策略页后续接） | 后端已有 `GET/PUT /storage-quota/admin/policy`、`POST /storage-quota/admin/policy/reset`（`backend/capability/storagequota/surface/http/handler.go:115-140,264,276,301`）、`PolicyAdmin`（`storagequota/api/contract.go:271-280`）、`PolicyStore`（`storagequota/api/deps.go:67-75`）；前端 `capabilities/storage-quota/ports.ts:23-50` 无 policy 端口；`features/admin/model/axes/storage-quota.ts:25-29` 无 policy；注册表无该页 | storage-quota | **B2 本轮已派**（端口+页面） | P1 |
+| GAP-33 | `model-defaults` 管理员页 | 老项目默认模型散落（`docs/design/gen2/model-defaults-settings-2026-12-21.md:22-28`）；新设计 system/user 两级（同文 `:62-65`） | 后端 `/admin/model-defaults` GET/PUT（`backend/capability/logicalmodel/surface/http/handler.go:326,341`；挂载 `assembly/workbench.go:360-361`）；前端 `capabilities/logicalmodel/ports.ts:77-92` 只有用户 `/api/model-defaults`；注册表 grep `model-defaults` 为 0 | logicalmodel | B5 补管理员页/端口（system 级） | P2 |
+
+### 4.4 老项目非 admin 功能面缺口
+
+| 编号 | 缺口 | 老项目证据 | 新项目现状（实读证据） | 建议归属能力包 | 建议动作 | 优先级 |
+| --- | --- | --- | --- | --- | --- | --- |
+| GAP-40 | welcome 欢迎页内容/贡献者 | 老 `web/src/pages/welcome/index.tsx`、`contributors-card.tsx`、`story-reel.tsx`、`story.ts`（git ls-files）；gap 落档 `:28` | `web/src/features/creation/ui/welcome-page.tsx:17-23` 已有页面，路由 `creation-route.tsx:63-70` 已有 `RequireFeature feature="welcomeEnabled"`；页面注释自述「作品 / 贡献者占位」且「门禁合同（B-06）接入后由路由侧裁决可达性」（注释与现状不一致，需复核） | creation | B5 补贡献者/叙事内容与数据，或按「不复刻菜单」裁决删减 | P2 |
+| GAP-41 | inspirations 灵感页 | 老 `web/src/pages/inspirations/index.tsx`、`inspiration-detail-modal.tsx`、`inspiration-editor-modal.tsx`（git ls-files）；gap 落档 `:28` | 无 `features/inspirations` 目录（`web/src/features` 实读无）；仅有开关 `inspirationSourcesVisible`（`registry.ts:134`；`public-settings-provider.tsx:51`；`capabilities/policysettings/contracts.ts:71`） | 新 inspiration capability/module（或 creation 子域，待裁决） | B5 先裁归属，再建合同/表/页面/端口 | P2 |
+
+> 已裁定退役的 ecommerce/shortplay **不登记为缺口**；但注册表仍有 ecommerce gap 占位（GAP-18~21），由 B4 按「不复刻菜单」处理。
+
+### 4.5 重复 route 核对
+
+| 编号 | 核对项 | 实读结论 | 证据 | 标注 |
+| --- | --- | --- | --- | --- |
+| GAP-50 | `logs`/`overview`、`login-logs`/`email-logs`、`access`/`email`、`storage`/`storage-access`、`workbench-tools`/`pose-library` 是否共用 route | **未发现重复 route**：49 条配置对象 route 全部唯一；五对实际路径分别为 `/admin` vs `/admin/logs`、`/admin/login-logs` vs `/admin/email-logs`、`/admin/settings/access` vs `/admin/settings/email`、`/admin/settings/storage` vs `/admin/settings/storage-access`、`/admin/workbench-tools` vs `/admin/pose-library` | `registry.ts:315-332,368-394,708-729,899-944`；`registry.test.ts:8-10`（`routeTemplatesUnique`）；`route.ts:51-61`（顺序匹配、未命中 `matched=false`）；`registry.ts:7`（老地址重定向不迁） | **非缺陷**；无别名/重定向层；老项目 `/admin/settings/libtv` 重定向（`router.tsx:319`）未迁；若后续要保留老地址需显式声明，不在本裁定范围 |
+
+## 5. 施工批次与写域
+
+> 写域纪律：同一文件同一时间只能有一个 owner；共享文件（`AGENTS.md`、`docs/**`、`go.mod`、`cmd/server/**`、`assembly/**`、守卫脚本与白名单、根配置）只由集成者修改（`AGENTS.md:44`）。子 agent 完成后立即 `git commit`（`AGENTS.md:530`）。
+
+| 批次 | 目标 | 前置决策 | 写域 | 验证命令 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| **B1** | 后端 policysettings 只读 key 目录端点（`GET /admin/settings/catalog`；精确路径优先 + 保留键 `catalog`；只返回 key/kind/default/prefix/owner?，不返回 value/凭证） | 裁定 5；`KeySpec` 增 `Owner` 元数据；目录不调用 `Values.Get` | `backend/capability/policysettings/**`（含测试；路由挂载如需改 `backend/assembly/**`，由集成者改） | `cd backend && go test ./capability/policysettings/... -count=1 && go test ./assembly/... -count=1 && go run ./scripts/arch --quiet`；若涉 SQL/迁移另跑 PG live | **本轮已派** |
+| **B2** | 前端 storage-quota 策略端口 + 页面（策略读写/重置，CAS） | 裁定 3（`resourceUploadMB`/`generatedFileMB`/`dailyUploadMB`/`storedFileGB` 扩展进 storagequota policy）；裁定 4（包层端口+页面接线）；后端端点已存在（`storagequota/surface/http/handler.go:115-140`） | `web/src/capabilities/storage-quota/**`、`web/src/features/admin/**`、`web/src/app/adapters/**` | `cd web && bun run i18n:gen && bun run verify` | **本轮已派** |
+| **B3** | 各能力包 `runtime_policy` 字段策略落地（按第 3 节 owner 映射逐包实现；先迁后删；assembly 接线由集成者统一改） | 裁定 3 映射表；各包自有 DTO/校验/默认；不建兼容层；policysettings 侧 `runtime_policy` 键/DTO/读取在全部 owner 迁移完成后由 policysettings owner/集成者删除 | 按包逐个派，每包一子 agent：`backend/capability/billing/**`、`mail/**`、`assets/**`、`identity/**`、`task/**`、`provider/**`、`storagequota/**`、`backend/modules/workbench/**`、`backend/modules/canvas/**` 等；`backend/assembly/**` 仅集成者改；`backend/capability/policysettings/**` 删键由集成者收口 | 每包：`cd backend && go test ./capability/<pkg>/... -count=1`（或 `./modules/<mod>/...`）；收口：`go test ./assembly/... -count=1 && go run ./scripts/arch --quiet`；若涉迁移另跑 PG live | **待 B3/B4 裁定后派发**（等本裁定） |
+| **B4** | 前端 admin 按能力包重整：删 `RUNTIME_POLICY_MAPPER`/`mapperFor` 与 `runtime_policy` 页/键；按能力包分组「资源与策略」；gap 占位页按「不复刻菜单」接通对应能力包策略或删除 | 裁定 4；B3 各包策略合同；B1 目录元数据；`AGENTS.md:26` | `web/src/capabilities/**`、`web/src/features/admin/**`、`web/src/app/adapters/**`、`web/src/app/routes/**`（若需路由调整） | `cd web && bun run i18n:gen && bun run verify` | **待 B3 后派发** |
+| **B5** | 缺口补齐批次（按第 4 节表逐包派；含 ARK、payment、mail 模板/订阅、skills/plugins/pose/prompts/agent memory、analytics/feedback/diagnostics、system-update/performance/LibTV、third-party、AgentScheduler、model-defaults、inspirations 等） | 第 4 节缺口表；施工前复核 2026-12-19 后新建包（announcements/channeladmin/payment/protocol/storagequota/agentgateway 等）是否已闭环；每项先裁归属 | 按包逐个派：各 `backend/capability/<pkg>/**` / `backend/modules/<mod>/**` + 对应前端 `web/src/capabilities/<pkg>/**`、`web/src/features/**`、`web/src/app/adapters/**`；共享文件仅集成者改 | 后端按包 `go test ./capability/<pkg>/...`（或 `./modules/<mod>/...`）；前端 `cd web && bun run i18n:gen && bun run verify`；涉迁移另跑 PG live | **待逐包派发** |
+| **B6** | 文档口径回写（G12 自检落库口径、G14 文档债；目录跨端声明补登 `declaration-ledger.md` §2） | B1~B5 结果；`declaration-ledger.md:12-21` 三件套；G12/G14 编号出处待集成者确认（本仓 `docs/design/gen2/` 实读未见该两项定义） | `docs/design/gen2/**`（文档 owner/集成者；本批子 agent 不写） | 文档事实核对（`git diff --check`；逐条 `文件:行` 复核）；无需代码测试 | **待 B1~B5 收口** |
+
+## 6. 验证 / 结项条件
+
+**全局命令**：
+
+- 后端：`cd backend && go test ./...`；架构守卫 `go run ./scripts/arch`（收口以 `go run ./scripts/arch --quiet` 0 findings 为准，见 `AGENTS.md:269`）。
+- 前端：`cd web && bun run i18n:gen && bun run verify`（`verify` 依次执行 `i18n:check` / `typecheck` / `test` / `build` / `guard` / `size`，见 `web/package.json:16`）。
+- SQL/迁移改动：必须补 PG live 验证（设置 `BASHART_TEST_PG_DSN` 并运行对应 `pg_live` 用例；现状债务见 `docs/build/2026-12-19-admin-settings-gap-landing.md:237`）。
+- 本批文档自身：只需事实核对（逐条 `文件:行` 实读），不跑代码测试。
+
+**各批验收标准**：
+
+| 批次 | 验收标准 |
+| --- | --- |
+| B1 | 目录端点只返回元数据（无 `value`、无 storage 凭证）；`catalog` 路径冲突规则有测试；`go test ./capability/policysettings/...` 与 `go test ./assembly/...` 通过；`go run ./scripts/arch --quiet` 0 findings；若涉 SQL/迁移则 PG live 通过 |
+| B2 | storage-quota policy 端口（GET/PUT/reset，CAS）与页面接通；`bun run i18n:gen && bun run verify` 通过；不伪造成功/不重写后端规则 |
+| B3 | 第 3 节每个 owner 字段在对应包落地（含 DTO/校验/默认/消费）；`runtime_policy` 在全部 owner 迁移后删除，无兼容层/双读/过渡开关；各包窄测 + `go test ./assembly/...` + `go run ./scripts/arch --quiet` 通过；迁移改动 PG live 通过 |
+| B4 | 前端三层落地：字段元数据回包层；`RUNTIME_POLICY_MAPPER`/`mapperFor` 删除；`runtime_policy` 页/键删除；gap 占位页接通或删除；`bun run i18n:gen && bun run verify` 通过 |
+| B5 | 第 4 节每个缺口按优先级闭环或有明确「不迁/删除」裁定；对应包窄测与前端 verify 通过；迁移改动 PG live 通过 |
+| B6 | 文档口径回写完成；`declaration-ledger.md` 补登目录跨端声明行；G12/G14 口径有出处；逐条证据可回溯 |
+
+## 7. 未核实 / 待复核事项
+
+- **老页字段计数**：老页渲染 51 字段、结构体 52 字段（含未上页的 `agentMaxSessions`），差异已在第 3 节标明；若以老页为唯一口径，需确认 `agentMaxSessions` 的删除是否只删结构体字段。
+- **2026-12-19 后新建包是否闭环**：announcements、channeladmin、payment、protocol、storagequota、agentgateway、mail、logicalmodel、identity、audit 等在本轮只做基线实读，B5 施工前必须按最新代码复核。
+- **`G12 自检落库口径` / `G14 文档债`**：本仓 `docs/design/gen2/` 与 `docs/build/` 实读未见该两项编号定义（grep `G12`/`G14` 仅命中前端守卫的色值字面量/主题单一实现）；B6 施工前需集成者给出出处与准确口径。
+- **`apiCallLogCount` owner**：用户口径记作「workbench 日志」，新项目调用日志在 `backend/capability/channeladmin/calllog/calllog.go`、管理路由 `/admin/api-logs`（`assembly/workbench.go:343`）；B3 需确认归 channeladmin 还是 workbench。
+- **`structuredDataMB` / `taskDataGB`**：是跨对象聚合配额，新项目未建聚合账本；B3 需裁决拆给 canvas/assets/task 的方式，避免再造第二份聚合配额。
+- **`upstream_request_timeout_seconds`**：新项目自有字段，不在老 52 字段内；B3 需确保随 `runtime_policy` 退场迁到 provider 出站策略。
+- **`allow_user_s3` 消费**：assets 侧 `backend/capability/assets/oss/oss.go:4` 提及 gate，但前端与消费链未在本轮完整核对；B5 复核后再决定是否保留键与页面。
+- **payment 前端 adapter**：后端 admin 路由与前端 `capabilities/payment` 端口存在，但 `admin-capability-ports.ts:2325-2350` 全 fallback；需复核是未注入还是端口未接，不能按「后端已建=已闭环」处理。
+- **welcome 注释与现状不一致**：`welcome-page.tsx:21` 自述门禁 B-06 待接，但 `creation-route.tsx:63-70` 已有 `RequireFeature feature="welcomeEnabled"`；B5 复核后订正。
+- **重复 route 疑点**：已实读确认 49 条 route 无重复、无别名/重定向层；如后续要保留老地址（如 `/admin/settings/libtv`），需另行显式声明。
+- **`storage.system`/`storage.setting.*` 交接**：DTO/校验/自检结论从 policysettings 迁 assets/infra 时，需与 assets 既有 `/assets/admin/storage/test`（`assets/surface/http/handler.go:327`）合并口径，避免两套自检。
+
+## 8. 关联文档与提交
+
+- 缺口来源：`docs/build/2026-12-19-admin-settings-gap-landing.md`（十域矩阵 `:20-31`、施工波次 `:79-81`、待裁决 `:84`、开发落地与仍开债务 `:224-239`）。
+- 跨端声明台账：`docs/design/gen2/declaration-ledger.md`（§1 三件套 `:12-21`、§2 台账 `:25-44`、DEBT-DECL-01 `:129-141`）。
+- 存储容量策略：`docs/design/gen2/storage-capacity-policy-2026-12-22.md`；存储配额能力包：`docs/design/gen2/storage-quota-capability-2026-12-22.md`。
+- 模型默认设定：`docs/design/gen2/model-defaults-settings-2026-12-21.md`。
+- 未决清单：`docs/design/gen2/open-decisions-2026-12-23.md`（本裁定登记为 OD-2026-12-23-13）。
+- 老项目只读取证：`F:/Trae projects/open-ai-canvas-pr3`（HEAD `ac650b6e6`）。
+- 本批文档提交：本批为文档裁定登记（提交信息含「管理员设置面与 runtime_policy 聚合键归属」）；提交哈希见 `git log`。

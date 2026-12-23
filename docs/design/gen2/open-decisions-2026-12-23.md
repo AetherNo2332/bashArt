@@ -577,6 +577,57 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ---
 
+## OD-2026-12-23-13 · 管理员设置面与 `runtime_policy` 聚合键归属——已裁决
+
+### 事项
+
+管理员设置面的归属存在两种口径：设定留在 `policysettings` 集中管理，还是各能力包自持、前端只做接线整合。新项目 `policysettings` 仍携带 `runtime_policy` 聚合键与多条业务键（注册/登录、workbench/task、affiliate、`storage.quota_policy`、`storage.system` 等），前端 `web/src/features/admin` 仍保留 `RUNTIME_POLICY_MAPPER`/`mapperFor` 硬编码 key→形状；同时相对老项目存在一批管理设置功能缺口。2026-12-23 用户拍板：**「设定本身留在各能力包，前端只做接线整合，方便在一个页面里集成各能力包设置」**，`runtime_policy` 聚合键退场、不做兼容层。本条登记五条裁定、52 字段 owner 映射、缺口登记与施工批次；**详录见 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md`**。
+
+### 现象 / 证据（逐条实读核对）
+
+- `backend/capability/policysettings/module.go:106-129` — 内置键目录在构造期冻结，含 `auto_refund_enabled`、`email_domain_whitelist`、`allow_user_s3`、注册/登录/LinuxDO 键、`workbench.*`/`task.*`、`runtime_policy` 等业务键；键常量见 `backend/capability/policysettings/api/contract.go:85-157`。
+- `backend/capability/policysettings/api/contract.go:112-117` — `KeyRuntimePolicy` 聚合键；`backend/capability/policysettings/policy/policy.go:222-229`（四组空对象默认）、`:283-305`（仅结构与负值校验）、`:129-134`（`RuntimePolicyView`）、`:327-337`（仅投影 `request.upstream_request_timeout_seconds`，`:333`）。
+- `backend/capability/policysettings/api/contract.go:358-388` 与 `policy/policy.go:341-455` — `storage.quota_policy` 在 policysettings 侧的同形 DTO 与第二套默认/规范化/校验；真源在 `backend/capability/storagequota/api/contract.go:171-179` 与 `backend/capability/storagequota/policy/internal/logic.go:143`；两侧映射 `backend/assembly/quota_policy_adapter.go:15-94`。
+- `backend/assembly/workbench.go:215-221` — 新项目目前唯一消费 `runtime_policy` 的字段 `request.upstream_request_timeout_seconds`；`backend/assembly/slice1.go:1256`（`auto_refund_enabled`）、`:620`（`email_domain_whitelist`）、`backend/assembly/s2_settings.go:19-51`（workbench/task 键）、`backend/assembly/affiliate.go:39-57`（affiliate 键）为业务键消费点。
+- `web/src/app/adapters/admin-capability-ports.ts:695-727` — `RUNTIME_POLICY_MAPPER`/`mapperFor` 的 key→形状硬编码；`web/src/features/admin/model/configs/registry.ts:115-123,860-871` — `runtime-policy` 原始 JSON 表单页；`registry.ts:55-308` — 字段元数据仍手写在框架层。
+- `web/src/capabilities/storage-quota/ports.ts:23-50` — storage-quota 前端包无 policy 端口（后端已有 `GET/PUT /storage-quota/admin/policy`、`POST .../reset`，`backend/capability/storagequota/surface/http/handler.go:115-140,264,276,301`）。
+- `web/src/features/admin/model/configs/registry.ts` 共 17 个 gap 占位对象（`:396-406`、`:585-594`、`:696-704`、`:719-727`、`:731-739`、`:743-755`、`:759-767`、`:771-779`、`:785-794`、`:798-806`、`:810-818`、`:822-830`、`:885-896`、`:946-956`、`:995-1007`、`:1011-1020`、`:1071-1079`）；49 条配置对象 route 全部唯一（`web/src/features/admin/model/configs/registry.test.ts:8-10`）。
+- 老项目 `F:/Trae projects/open-ai-canvas-pr3`：`backend/internal/platform/runtime_policy.go:73-159` — `RuntimePolicySetting` 52 字段；老页 `web/src/pages/admin/settings/runtime-policy-settings-page.tsx:24-133,136-165` — 7 分区 51 渲染字段（差 `agentMaxSessions`，结构体 `:110-112` 自述仅兼容保留）；`libtv-settings-page.tsx:8,15`、`agent-settings-page.tsx:12-17`、`web/src/services/api/admin-agent-settings.ts:12-23` 为老项目独有设置面。
+- `docs/build/2026-12-19-admin-settings-gap-landing.md:20-31,224-239` — 十域矩阵与仍开债务；`docs/design/gen2/declaration-ledger.md:12-21,25-44,129-141` — 跨端声明三件套、台账与 DEBT-DECL-01。
+
+### 候选口径与用户拍板
+
+- **口径 ①（被否决）**：设定继续集中留在 `policysettings`，各能力包只读它；`runtime_policy` 保留并逐步补字段。
+- **口径 ②（被否决）**：过渡期双读（`runtime_policy` 与各包自有策略并存）或保留兼容层。
+- **口径 ③（用户拍板）**：设定本身留在各能力包（策略键、DTO、默认值、校验、消费语义）；`policysettings` 收敛为通用持久化（KV + revision CAS + 同事务审计 + fail-closed 快照 + 只读目录元数据）；前端只做接线整合，在一个页面里按能力包分组集成设置；`runtime_policy` 聚合键退场、不做兼容层（`AGENTS.md:24` 未上线无存量、禁兼容层）。
+
+**五条裁定（2026-12-23 用户拍板，原文口径不变）**：
+
+1. **策略归属**：`policysettings` 只保留 `feature_availability`、`site_appearance`、`drawing_engine`、`response_interception`；`auto_refund_enabled`→billing、`email_domain_whitelist`→mail、`allow_user_s3`→assets、注册/登录/LinuxDO 键→identity、`workbench.*`/`task.*`→workbench/task、`affiliate.*`→affiliate、`storage.quota_policy` 真源→storagequota（删除同形 DTO 与第二套默认/校验）；`storage.system`/`storage.setting.*` 存储位置暂留 policysettings，DTO/校验/自检结论归 assets/infra，驱动实现留 `cmd/server/infra`（`AGENTS.md:111`）。
+2. **作用域**：`policysettings` 保持全局单一作用域，**明确拒绝** user/tenant scope；用户级差异归 storagequota overrides、logicalmodel system/user。
+3. **`runtime_policy` 退场**：先迁后删；52 字段逐个 owner 映射（resource→storagequota/各对象 owner/assets；storage 5 项→assets 策略；task：`workerConcurrency`/`activeTaskLimit`→task、`channelConcurrency`/`channelCircuitFailureCount`/`channelCircuitOpenSeconds`→provider、类型超时→task（从 `task.execution_timeout_seconds` 升级）、`storyboardTimeoutMinutes` 删除、Agent 7 项不迁不预建、`agentMaxSessions` 删除；request：4 注册/登录频控→identity、5 写入频控→各写入方 owner（执行器另行裁定）、relay 8+2 项→generation/provider 不预建）；新项目自有 `request.upstream_request_timeout_seconds` 随退场迁 provider。
+4. **前端三层**：包层 `web/src/capabilities/<pkg>`（策略 contracts/ports/adapter + 字段元数据）；框架层 `web/src/features/admin`（删 `RUNTIME_POLICY_MAPPER`/`mapperFor` 这类 key→形状硬编码）；整合层「资源与策略」按能力包分组；先迁后删；gap 占位页按「不复刻菜单」（`AGENTS.md:26`）接通对应能力包策略或删除。
+5. **目录读面**：`GET /admin/settings/catalog` 只读目录（`key/kind/default/prefix/owner?`），永不返回 value、不泄露 storage 凭证；精确匹配目录路径优先于 `GET /admin/settings/{key}`，`catalog` 列为保留键；目录只从构造期冻结目录派生、不调用 `Values.Get`；跨端声明按 `declaration-ledger.md` 三件套登记（暂以运行时目录为真源须补登，转 B6/集成者）。
+
+### 当前阻塞了哪批施工
+
+- **B1**（后端 policysettings 只读目录端点，`backend/capability/policysettings/**`）与 **B2**（前端 storage-quota 策略端口+页面，`web/src/capabilities/storage-quota/**`、`web/src/features/admin/**`、`web/src/app/adapters/**`）：**本轮已派**。
+- **B3**（各能力包 `runtime_policy` 字段策略落地，按包逐个子 agent，assembly 由集成者改）与 **B4**（前端 admin 重整、删 `runtime_policy` 页/mapper、gap 页处理）：**等本裁定后派发**。
+- **B5**（缺口补齐批次）与 **B6**（文档口径回写，含 G12/G14 出处待集成者确认、`declaration-ledger.md` 补登）：待逐包派发/待收口。
+
+### 结项条件
+
+- B1~B6 按 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md` 第 5~6 节的写域与验收标准闭环：`runtime_policy` 键/类型/默认/校验/读取/前端页/mapper 在全部 owner 迁移后删除，无兼容层、无双读、无过渡开关；`policysettings` 只保留通用持久化与 4 个站点级键；`GET /admin/settings/catalog` 有测试断言无 `value`、无凭证、路径冲突规则；storagequota 策略前端端口与页面接通；第 4 节缺口逐项闭环或有明确「不迁/删除」裁定。
+- 验证：后端 `cd backend && go test ./...` 与 `go run ./scripts/arch --quiet` 0 findings；前端 `cd web && bun run i18n:gen && bun run verify`；SQL/迁移改动补 PG live（`BASHART_TEST_PG_DSN`）。
+- 文档回写：`declaration-ledger.md` 补登目录跨端声明；G12/G14 口径有出处。
+
+### 关联提交
+
+- 本批文档提交（登记本条与 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md`；提交后回填哈希）。
+- B1~B6 施工提交：待各批完成后回填。
+
+---
+
 ## 附：本文与既有台账的关系
 
 - 本文**只收跨域未决项**；canvas 域内轴散居类债务在 `technical-debt-ledger.md`（DEBT-CANVAS-AX-01 ~ AX-05），跨端清单台账在 `declaration-ledger.md`，拍板范式在 `debt-rulings-2026-12-21.md`。**互不重叠、不复制。**
