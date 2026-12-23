@@ -206,12 +206,9 @@ listAffiliateCommissions: emptyPage,
     getUserTasks: async () => null,
     getUserAuditEvents: async () => null,
 
-    listPlugins: emptyPage,
     listWorkbenchTools: emptyPage,
-    listPoseLibrary: emptyPage,
     listSkills: emptyPage,
     listSkillCategories: emptyPage,
-    listPromptTemplates: emptyPage,
 
     getPolicySetting: nullRow,
     savePolicySetting: async () => UNAVAILABLE_WRITE,

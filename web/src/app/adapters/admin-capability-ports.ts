@@ -2271,17 +2271,14 @@ export function createAdminCapabilityPorts(
 
   // ── SkillToolPorts 轴实现 ───────────────────────────────────────────
   const axisSkillTool: SkillToolPorts = {
-    listPlugins: fallback.listPlugins,
     async listWorkbenchTools(): Promise<AdminListPage<AdminRow>> {
       // 管理员全量目录（含 disabled）；失败分类错误原样抛出，由取数 hook 落 unavailable 空态。
       const tools = await workbench.listAdminTools()
       return { rows: tools.map(workbenchToolToRow), total: tools.length, page: 1 }
     },
 
-    listPoseLibrary: fallback.listPoseLibrary,
     listSkills: fallback.listSkills,
     listSkillCategories: fallback.listSkillCategories,
-    listPromptTemplates: fallback.listPromptTemplates,
     listAgentLessons: fallback.listAgentLessons,
   }
 

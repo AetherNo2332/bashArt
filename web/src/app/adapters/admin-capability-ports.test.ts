@@ -2670,7 +2670,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(136)
+    expect(Object.keys(ports).length).toBe(133)
     expect(assertAxisCoverage(ports)).toBe(25)
   })
 
@@ -2730,7 +2730,6 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
 
   test('未接通轴由回退给出诚实空态：不伪造技能 / 反馈数据', async () => {
     const fallback = createUnavailableAdminPorts()
-    await expect(fallback.listPlugins()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     await expect(fallback.listSkills()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     await expect(fallback.listAgentLessons()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     await expect(fallback.listFeedbacks()).resolves.toEqual({ rows: [], total: 0, page: 1 })

@@ -281,11 +281,6 @@ const INTERCEPTION_FIELDS: readonly ConfigField[] = [
   { key: 'rules', labelKey: 'admin.field.rules', kind: 'json', placeholderKey: 'admin.field.rules.placeholder' },
 ]
 
-const SYSTEM_UPDATE_FIELDS: readonly ConfigField[] = [
-  { key: 'updateChannel', labelKey: 'admin.field.updateChannel', kind: 'select', options: [] },
-  { key: 'autoUpdate', labelKey: 'admin.field.autoUpdate', kind: 'switch' },
-]
-
 const SYSTEM_PERFORMANCE_FIELDS: readonly ConfigField[] = [
   { key: 'cpuLimit', labelKey: 'admin.field.cpuLimit', kind: 'number', min: 0, max: 100 },
   { key: 'memoryLimit', labelKey: 'admin.field.memoryLimit', kind: 'number', min: 0, max: 100 },
@@ -690,18 +685,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
 
   // ── D 技能 / 扩展 ─────────────────────────────────────────────────────────
   {
-    id: 'plugins',
-    group: 'D',
-    route: '/admin/plugins',
-    titleKey: 'admin.config.plugins.title',
-    descriptionKey: 'admin.config.plugins.description',
-    kind: 'list',
-    gap: 'B-05',
-    gapLabelKey: 'admin.gap.B-05',
-    port: 'listPlugins',
-    columns: [COL_NAME, COL_KIND, COL_STATUS, COL_TIME],
-  },
-  {
     id: 'workbench-tools',
     group: 'D',
     route: '/admin/workbench-tools',
@@ -711,18 +694,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     // 管理员全量工具目录（含 disabled）经 workbench 能力包 `/api/workbench/admin/tools` 接通。
     port: 'listWorkbenchTools',
     columns: [COL_NAME, COL_KIND, COL_STATUS],
-  },
-  {
-    id: 'pose-library',
-    group: 'D',
-    route: '/admin/pose-library',
-    titleKey: 'admin.config.pose-library.title',
-    descriptionKey: 'admin.config.pose-library.description',
-    kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'listPoseLibrary',
-    columns: [COL_NAME, COL_STATUS, COL_TIME],
   },
   {
     id: 'skills',
@@ -763,18 +734,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     gapLabelKey: 'admin.gap.B-05',
     port: 'listSkillCategories',
     columns: [COL_NAME, COL_KIND, COL_DESC],
-  },
-  {
-    id: 'prompt-templates',
-    group: 'D',
-    route: '/admin/prompt-templates',
-    titleKey: 'admin.config.prompt-templates.title',
-    descriptionKey: 'admin.config.prompt-templates.description',
-    kind: 'list',
-    gap: 'B-05',
-    gapLabelKey: 'admin.gap.B-05',
-    port: 'listPromptTemplates',
-    columns: [COL_TITLE, COL_KIND, COL_TIME],
   },
 
   // ── F 系统设置 ────────────────────────────────────────────────────────────
@@ -966,22 +925,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getPolicySetting',
     fields: REFERRAL_SETTINGS_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'system-update',
-    group: 'F',
-    route: '/admin/settings/system-update',
-    titleKey: 'admin.config.system-update.title',
-    descriptionKey: 'admin.config.system-update.description',
-    kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'getPolicySetting',
-    fields: SYSTEM_UPDATE_FIELDS,
-    actions: [
-      { key: 'check', labelKey: 'admin.action.checkUpdate', variant: 'outline', disabled: true },
-      { key: 'rollback', labelKey: 'admin.action.rollback', variant: 'ghost', disabled: true },
-    ],
   },
   {
     id: 'system-performance',

@@ -136,15 +136,11 @@ describe('admin 配置对象注册表', () => {
 
     const missing: Array<[string, GapId, string]> = [
       ['feedbacks', 'B-06', 'admin.gap.B-06'],
-      ['plugins', 'B-05', 'admin.gap.B-05'],
-      ['pose-library', 'B-06', 'admin.gap.B-06'],
       ['skills', 'B-05', 'admin.gap.B-05'],
       ['skill-edit', 'B-05', 'admin.gap.B-05'],
       ['skill-curation', 'B-05', 'admin.gap.B-05'],
-      ['prompt-templates', 'B-05', 'admin.gap.B-05'],
       ['agent', 'B-05', 'admin.gap.B-05'],
       ['ark-private-assets', 'B-06', 'admin.gap.B-06'],
-      ['system-update', 'B-06', 'admin.gap.B-06'],
       ['system-performance', 'B-06', 'admin.gap.B-06'],
       ['agent-lessons', 'B-06', 'admin.gap.B-06'],
     ]
@@ -156,7 +152,7 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('真缺后端的 7 个 disabled:true 动作保持不变', () => {
+  test('真缺后端的 5 个 disabled:true 动作保持不变', () => {
     const disabled = ADMIN_CONFIGS.flatMap((config) =>
       (config.actions ?? [])
         .filter((action) => action.disabled === true)
@@ -167,8 +163,6 @@ describe('admin 配置对象注册表', () => {
       'skill-edit:delete',
       'agent:save',
       'ark-private-assets:save',
-      'system-update:check',
-      'system-update:rollback',
       'system-performance:clearCache',
     ])
   })
