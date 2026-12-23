@@ -276,11 +276,6 @@ const ARK_FIELDS: readonly ConfigField[] = [
   { key: 'grantEnabled', labelKey: 'admin.field.grantEnabled', kind: 'switch' },
 ]
 
-const INTERCEPTION_FIELDS: readonly ConfigField[] = [
-  { key: 'interceptEnabled', labelKey: 'admin.field.interceptEnabled', kind: 'switch' },
-  { key: 'rules', labelKey: 'admin.field.rules', kind: 'json', placeholderKey: 'admin.field.rules.placeholder' },
-]
-
 // 系统性能没有配置字段：observability 能力包只提供只读快照（无写端点、无缓存清理端点）。
 
 // ── 配置对象注册表 ──────────────────────────────────────────────────────────
@@ -890,11 +885,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     route: '/admin/settings/response-interception',
     titleKey: 'admin.config.response-interception.title',
     descriptionKey: 'admin.config.response-interception.description',
-    kind: 'form',
+    // 响应拦截（policysettings `response_interception` 键）：开关 + 有序规则数组的读 /
+    // CAS 写由策略端点承载，独立面板渲染行内规则表与本地预览；字段形状归能力包
+    // `capabilities/policysettings/policy.ts`，注册表只声明页面形态与取数端口。
+    kind: 'response-interception',
     port: 'getPolicySetting',
     policyKey: 'response_interception',
-    fields: INTERCEPTION_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'billing-auto-refund',

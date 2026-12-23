@@ -67,7 +67,10 @@ export const ALLOW_USER_S3_SHAPE: ScalarBoolPolicyShape = {
   rowKey: 'allowUserS3',
 }
 
-/** `response_interception`：开关 + 规则数组；规则在表单里以 JSON 文本编辑。 */
+/**
+ * `response_interception`：开关 + 规则数组；规则在管理面行里仍以 JSON 文本承载
+ * （`kind: 'jsonArray'` 是端口边界的值类别），管理面面板在其上渲染规则表与本地预览。
+ */
 export const RESPONSE_INTERCEPTION_SHAPE: ObjectPolicyShape = {
   scope: 'response_interception',
   mode: 'object',

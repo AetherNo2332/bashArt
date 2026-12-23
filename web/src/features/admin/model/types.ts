@@ -35,6 +35,7 @@ export type ConfigKind =
   | 'model-defaults'
   | 'system-performance'
   | 'feedback-inbox'
+  | 'response-interception'
 
 /** 表单字段控件种类。 */
 export type FieldKind =

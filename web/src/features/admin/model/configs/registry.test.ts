@@ -470,6 +470,22 @@ describe('admin 配置对象注册表', () => {
     expect(config?.gapLabelKey).toBeUndefined()
   })
 
+  test('response-interception 改为专用面板：行内规则表 + 本地预览，不再声明原始 JSON 字段', () => {
+    const config = configById('response-interception')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.route).toBe('/admin/settings/response-interception')
+    expect(config?.kind).toBe('response-interception')
+    expect(config?.port).toBe('getPolicySetting')
+    expect(config?.policyKey).toBe('response_interception')
+    expect(config?.gap).toBeUndefined()
+    // 规则字段形状归能力包 `RESPONSE_INTERCEPTION_SHAPE`，注册表不再用 kind: 'json' 文本框承载规则。
+    expect(config?.fields).toBeUndefined()
+    expect(config?.actions).toBeUndefined()
+    expect(
+      ADMIN_CONFIGS.filter((item) => item.route === '/admin/settings/response-interception'),
+    ).toHaveLength(1)
+  })
   test('model-defaults 配置对象：B 组 / 系统默认模型面板 / 唯一路由与端口 / 无过时缺口', () => {
     const config = configById('model-defaults')
     expect(config).toBeDefined()

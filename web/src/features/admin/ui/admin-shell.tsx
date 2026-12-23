@@ -22,6 +22,7 @@ import { ModelDefaultsPane } from './model-defaults-pane'
 import { AssetsPolicyPane } from './assets-policy-pane'
 import { SystemPerformancePane } from './system-performance-pane'
 import { FeedbackInboxPane } from './feedback-inbox-pane'
+import { ResponseInterceptionPane } from './response-interception-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
 import { ChannelHealthSummary } from './channel-health-summary'
@@ -93,6 +94,11 @@ function ConfigBody(props: {
   }
   if (props.config.kind === 'feedback-inbox') {
     return <FeedbackInboxPane ports={props.ports} />
+  }
+  if (props.config.kind === 'response-interception') {
+    return (
+      <ResponseInterceptionPane config={props.config} data={props.data} ports={props.ports} />
+    )
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />
