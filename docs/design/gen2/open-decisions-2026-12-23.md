@@ -641,6 +641,10 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - provider 策略：`7febabf14` — `feat(provider): 自持出站请求超时策略 provider.policy（替代 runtime_policy.request 读取）`（`upstream_request_timeout_seconds` 默认 300、`[10,600]`；无 HTTP 端点）。
 - assembly 收口：`47093e4ae` — `feat(assembly): 收口 identity/assets/task 策略注入与 provider.policy 接线，卸载 runtime_policy 读取`（恢复 `go test ./assembly/...` 全绿，`runtime-policy-allowlist.txt` 删 `assembly/workbench.go`）。
 - 交接文档：`4db384e44` — `docs(build): 管理员设置面迁移交接与后续待办`（`docs/build/2026-12-23-admin-settings-handoff.md`）。
+- policysettings 退场：`7ce653664` — `refactor(policysettings): 退场 runtime_policy 聚合键与旧 task 键常量`（allowlist 归零）。
+- quota 同形 DTO 退场：`bbebd9324` — `refactor(policysettings): 退场 storage.quota_policy 同形 DTO，真源归 storagequota`。
+- 前端 task 策略页：`81e8069ca` — `feat(admin-web): task.policy 管理员策略页`。
+- 前端测试去竞态：`cf26062f4` — `test(drama): 消除全量并发下 use-drama-studio 用例的固定 sleep 竞态`。
 - B5/B6 施工提交：待完成后回填。
 
 ---

@@ -9,11 +9,11 @@
 - 工作区：仅剩未跟踪目录 .codegraph/、.mcode-src-probe/；无未提交改动。
 - 已通过：
   - cd backend && go build ./...
-  - cd backend && go test ./capability/provider/... ./capability/task/... ./capability/identity/... ./capability/assets/... -count=1
+  - cd backend && go test ./assembly/... -count=1（64s 级）
+  - cd backend && go test ./capability/provider/... ./capability/task/... ./capability/identity/... ./capability/assets/... ./capability/policysettings/... ./capability/storagequota/... -count=1
   - cd backend && go run ./scripts/arch --quiet → arch: OK (0 findings, no baseline, no exemptions)
-- **未通过（P0）**：cd backend && go test ./assembly/... -count=1 当前失败，统一报错：
-  assembly.identity.surface: identity http wiring failed: identity/http: Deps.Policy is required for the admin policy endpoints
-  原因：c32f24406 使 identity/http.Deps.Policy 成为必填，但 assembly/slice1.go:723-726 尚未注入；同批 assets/task 策略端点也未注入，provider 策略未接入 assembly，assembly/workbench.go:211-221 仍在读 RuntimePolicy。
+  - cd web && bun run i18n:gen && bun run verify（3408 keys × 2 locales；1756 tests）；bun test scripts/guard.test.ts → 44 pass
+- **P0 已收口（上一轮红灯已消）**：提交 `47093e4ae` 补齐 identity/assets/task 三处 `Policy` 注入、挂载 task 两条 `/admin/policy*` 路由、接入 `provider.policy`（`providerPolicyStore` + `UpstreamRequestTimeout`），并把 `runtime-policy-allowlist.txt` 中的 `assembly/workbench.go` 删除。原文所述 `identity/http: Deps.Policy is required for the admin policy endpoints` 装配红灯已不再复现。
 - 前端：最后一次完整验证在 a0bc94c7a（bun run i18n:gen && bun run verify 退出 0；i18n 3376 keys × 2 locales；bun test scripts/guard.test.ts 44 pass）。其后只有后端提交，前端未再改动。
 - 7febabf14（provider）是在子 agent 连续无效工具调用失败后，由集成者修复 module_policy_test.go 中 4 处非法字面量 []byte({}) → []byte(反引号包裹的 {}) 后手工提交；provider 测试、go vet、架构守卫均已复跑通过。
 
@@ -38,19 +38,27 @@
 | identity 策略端点 | c32f24406 | GET/PUT /identity/admin/policy、POST /identity/admin/policy/reset；Deps.Policy 必填；400 identity.invalid / 409 identity.conflict |
 | task 策略端点 | a3ac89edb | GET/PUT /admin/policy、POST /admin/policy/reset（task handler 常量 handler.go:50-51）；400 task.invalid_policy / 409 task.revision_conflict |
 | provider 策略 | 7febabf14 | provider.policy（upstream_request_timeout_seconds 默认 300、[10,600]）；GetProviderPolicy/SaveProviderPolicy/ResetProviderPolicy 与 UpstreamRequestTimeout；无 HTTP 端点 |
+| P0 assembly 收口 | 47093e4ae | identity/assets/task 三处 Policy 注入 + task 两条 `/admin/policy*` 路由 + provider.policy KeySpec/适配器 + `UpstreamRequestTimeout` 替换 runtime_policy 读取；allowlist 删 workbench.go |
+| policysettings 退场 | 7ce653664 | 删 runtime_policy 聚合键（键/类型/视图/默认/校验/解码）与两个旧 task 键常量；runtime-policy-allowlist 归零 |
+| storage.quota_policy 退场 | bbebd9324 | storagequota 自持 `KeyStorageQuotaPolicy`；assembly 通用 json KeySpec + storageQuotaPolicyStore；删 quota_policy_adapter 与 policysettings 同形 DTO |
+| 前端 task 策略页 | 81e8069ca | `web/src/capabilities/task/policy.ts` 字段元数据 + 端口/适配器/表单/面板；registry kind `task-policy`；i18n 3408 keys；verify 绿 |
+| 前端测试去竞态 | cf26062f4 | `use-drama-studio.test.tsx` 固定 sleep 改为等待派生门（全量并发下的既有 flake） |
 
 新增策略键与端点现状：
 
 | 键 | Owner | 能力包端点 | assembly 挂载 / 注入状态 |
 | --- | --- | --- | --- |
-| task.policy | task | task handler：GET/PUT /admin/policy、POST /admin/policy/reset | 未注入 Policy、未挂载路由 |
-| identity.policy | identity | GET/PUT /identity/admin/policy、POST /identity/admin/policy/reset | /identity/ 已挂载（slice1.go:358）；surface Deps.Policy 未注入（当前致测试红） |
-| assets.policy | assets | GET/PUT /assets/admin/policy、POST /assets/admin/policy/reset | /assets/admin/ 已挂载（slice1.go:470）；surface Deps.Policy 未注入（运行期 503） |
-| provider.policy | provider | 无 HTTP 端点 | KeySpec 未注册、Policy 未注入、RequestTimeout 仍读 runtime_policy |
+| task.policy | task | task handler：GET/PUT /admin/policy、POST /admin/policy/reset | 已注入 `Policy: taskModule`、两条精确路由已挂载（workbench.go:331-338、361-366） |
+| identity.policy | identity | GET/PUT /identity/admin/policy、POST /identity/admin/policy/reset | 已注入 `Policy: module`（slice1.go:723-726，必填）；/identity/ 已挂载（slice1.go:358） |
+| assets.policy | assets | GET/PUT /assets/admin/policy、POST /assets/admin/policy/reset | 已注入 `Policy: module`（slice1.go:785-797）；/assets/admin/ 已挂载（slice1.go:470） |
+| provider.policy | provider | 无 HTTP 端点 | KeySpec 已注册、`providerPolicyStore` 已注入、RequestTimeout 改读 `UpstreamRequestTimeout`（workbench.go:211-226） |
+| storage.quota_policy | storagequota | GET/PUT /storage-quota/admin/policy、POST .../reset | 已改为通用 json KeySpec + `storageQuotaPolicyStore`（bbebd9324），policysettings 不再持同形 DTO |
 
 说明：identity 真实装配下 CAS 冲突由 identityPolicyStore 透传 policysettings.ErrRevisionConflict，经 writeClassified 兜底为 409 policysettings.conflict（与 storagequota 现有行为一致）。
 
-## 2. P0 — assembly 收口（先恢复绿）
+## 2. P0 — assembly 收口（已完成，提交 47093e4ae）
+
+> 本节清单已全部落地：三处 `Policy` 注入、task 两条 `/admin/policy*` 路由、provider KeySpec + `providerPolicyStore` + `UpstreamRequestTimeout` 闭包替换、allowlist 删除 `assembly/workbench.go`；`go test ./assembly/...` 全绿，`arch: OK`。
 
 写域：backend/assembly/**。完成后应让 go test ./assembly/... 全绿，并让 runtime-policy-allowlist.txt 收缩。
 
@@ -66,7 +74,9 @@
    - 完成后从 backend/scripts/arch/runtime-policy-allowlist.txt 删除 assembly/workbench.go（只剩 policysettings 三文件）。
 5. 验证：cd backend && go test ./assembly/... -count=1 && go test ./capability/provider/... -count=1 && go run ./scripts/arch --quiet。
 
-## 3. P1 — policysettings 退场清理（runtime_policy / 旧键 / 配额同形 DTO）
+## 3. P1 — policysettings 退场清理（已完成：7ce653664、bbebd9324）
+
+> 实际落地：`7ce653664` 删除 `KeyRuntimePolicy` / `RuntimePolicy` / `RuntimePolicyView` / 两个旧 task 键常量与其校验/解码/默认，`runtime-policy-allowlist.txt` 归零（保留文件与头注释）；`bbebd9324` 删除 `storage.quota_policy` 同形 DTO 与第二套默认/校验，真源归 storagequota（新增 `storagequota/api` 的 `KeyStorageQuotaPolicy`），assembly 改注册通用 json KeySpec + `storageQuotaPolicyStore`，删除 `assembly/quota_policy_adapter.go` 及其测试。`policysettings` 生产代码已无 `Quota`/`quota_policy`/`RuntimePolicy` 引用；两份 legacy 台账同步收缩。
 
 前置：P0 的 provider 接入完成，assembly 不再读 RuntimePolicy。写域：backend/capability/policysettings/** 与守卫台账；以下行号来自 045ad4591 实读，改动前复核。
 
@@ -88,6 +98,8 @@
 
 ## 4. P1 — 前端后续（策略页接线 + 占位清理）
 
+> 进度（2026-12-23 本轮）：`task.policy` 页已落地（提交 `81e8069ca`，仿 storage-quota 三层，字段元数据放 `web/src/capabilities/task/policy.ts`，`mapperFor` 零改动；i18n 3376 → 3408 keys；`bun run verify` 绿）；全量并发下 `use-drama-studio` 用例的固定 sleep 竞态已修（提交 `cf26062f4`，`bun test --isolate --parallel=1` 与 verify 均绿）。`identity.policy` 页进行中，`assets.policy` 页待做；G44 剩余 5 个 legacy mapper key 与 13 个 gap 占位未动。
+
 1. 三包策略页接线（仿 storage-quota 先例，OD-13 裁定 4 三层结构）：
    - 先例文件：web/src/capabilities/storage-quota/{ports,adapter}.ts（StorageQuotaPolicyAdminPort）；features/admin/model/axes/storage-quota-policy.ts、hooks/use-storage-quota-policy.ts、ui/storage-quota-policy-pane.tsx、model/storage-quota-policy-form.ts；registry 条目 storage-quota（kind storage-quota-policy）；admin-shell.tsx:70-72 分派。
    - 端点 contract（响应统一 {"policy": 归一化策略对象, "revision": N}；PUT body {"policy":{...},"expected_revision":N}；reset body {"expected_revision":N} 可空）：
@@ -108,14 +120,14 @@
 - identity：email_code_per_hour（默认 60）、login_ip_per_ten_minutes（默认 50）无执行点；register_per_hour（默认 30）当前按提交标识（邮箱，缺省用户名）而非 per IP；登录窗口 15m→10m；注册默认 10→30。
 - assets：策略只注入端口未切换运行时消费：SignedURLTTL 1h 与策略 access_url_ttl_seconds 默认 14400（4h）不等价；provider URL TTL；cmd/server/infra 的 http.Client{} 未设超时（aliyun.go:67、qiniu.go:215、tencent.go:70）与 64KB 错误体上限未消费 transfer_timeout_seconds / error_body_kb；回收站清理 worker 缺失（recycle_bin_retention_days 默认 30，*int 区分显式 0）。
 - assembly worker 行为变更：RunOnce 中超时策略读取失败/非正数时，原「claim 前返回错误」改为 r.fail 结束任务（045ad4591；如需恢复旧路径需评估租约占住问题）。
-- provider：策略模块已就绪但未接 assembly（见 P0）；无管理员 HTTP 端点。
+- provider：策略模块已接入 assembly（47093e4ae），出站超时逐次从 `provider.policy` 解析；仍无管理员 HTTP 端点。
 - 守卫/口径遗留：
   - drama.enabled 的声明名为 FeatureDramaEnabled（非 Key*/SettingKey*），在 policysettings-key-legacy.txt 的 custom 冻结；后续统一命名或保持冻结。
   - PublicAppearance 仍列在 policysettings-consumer-legacy.txt，复核是否保留。
   - G44 只静态识别 mapperFor 内 case '<key>': 形态；access / referral-settings 这类 scope === 特判（admin-capability-ports.ts 约 2401-2438，readAccess/saveAccess、readReferralSettings/saveReferralSettings）不在扫描面，考虑补守卫。
   - 裁定 5 原文「catalog 列为保留键」与实现（目录路径优先、注册真实 key catalog 时回落普通键）不一致，保留实现并订正措辞。
   - G5-PS-KEY-SOURCE 的裸字面量扫描只覆盖已知策略键集合；全新裸键未注册前不会命中（已记录风险）。
-  - G5-PS-RUNTIME-FREEZE 是文件级 allowlist，allowlist 文件内新增引用不会被拦；退场收口后应清空 allowlist。
+  - G5-PS-RUNTIME-FREEZE 是文件级 allowlist；退场已收口（7ce653664 后 allowlist 为空，仅保留文件与头注释），新增引用即红，不得再登记文件。
 
 ## 6. P2 — B5 缺口批次（按包派发）
 
