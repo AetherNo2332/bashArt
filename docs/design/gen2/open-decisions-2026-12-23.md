@@ -594,6 +594,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - `web/src/features/admin/model/configs/registry.ts` 共 17 个 gap 占位对象（`:396-406`、`:585-594`、`:696-704`、`:719-727`、`:731-739`、`:743-755`、`:759-767`、`:771-779`、`:785-794`、`:798-806`、`:810-818`、`:822-830`、`:885-896`、`:946-956`、`:995-1007`、`:1011-1020`、`:1071-1079`）；49 条配置对象 route 全部唯一（`web/src/features/admin/model/configs/registry.test.ts:8-10`）。
 - 老项目 `F:/Trae projects/open-ai-canvas-pr3`：`backend/internal/platform/runtime_policy.go:73-159` — `RuntimePolicySetting` 52 字段；老页 `web/src/pages/admin/settings/runtime-policy-settings-page.tsx:24-133,136-165` — 7 分区 51 渲染字段（差 `agentMaxSessions`，结构体 `:110-112` 自述仅兼容保留）；`libtv-settings-page.tsx:8,15`、`agent-settings-page.tsx:12-17`、`web/src/services/api/admin-agent-settings.ts:12-23` 为老项目独有设置面。
 - `docs/build/2026-12-19-admin-settings-gap-landing.md:20-31,224-239` — 十域矩阵与仍开债务；`docs/design/gen2/declaration-ledger.md:12-21,25-44,129-141` — 跨端声明三件套、台账与 DEBT-DECL-01。
+- **B3 三包与前端守卫落地状态（2026-12-23 实读）**：task / identity / assets 三包已各自落地自持策略键与 `policy` 不变量子包——`task.policy`（`backend/capability/task/api/policy.go:10`，`task/module.go:260-292`）、`identity.policy`（`backend/capability/identity/api/policy.go:11`，`identity/module.go:1381-1405`）、`assets.policy`（`backend/capability/assets/api/policy.go:12`，`assets/module.go:1255-1270`）；前端守卫 G43/G44 已落地（`web/scripts/guard.mjs:219-220` 登记、`:1505` / `:1534` / `:1564` 实现，`web/scripts/guard.test.ts:1396` / `:1439` 夹具），提交 `bc5a02517`。策略消费点、旧键与 policysettings 侧 `runtime_policy` 删除仍待 assembly 接线批次。
 
 ### 候选口径与用户拍板
 
@@ -612,9 +613,10 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 ### 当前阻塞了哪批施工
 
 - **B1**（后端 policysettings 只读目录端点，`backend/capability/policysettings/**`）与 **B2**（前端 storage-quota 策略端口+页面，`web/src/capabilities/storage-quota/**`、`web/src/features/admin/**`、`web/src/app/adapters/**`）：**已落地**——B1 提交 `8ac0acefe`（`GET /admin/settings/catalog`、`KeyDescriptor`、`KeySpec.Owner`；目录测试见 `backend/capability/policysettings/surface/http/handler_test.go:522,664`、`module_test.go:1373`）；B2 提交 `6bd04457c`（`StorageQuotaPolicyAdminPort`、`/admin/settings/storage-quota` 专用面板，CAS/reset；当前为专用面板 + 自带表单求值，字段级控件元数据仍需各包声明，属过渡态）。
-- **B3**（task / identity / assets 能力包自持策略）、**后端 A/B/C 守卫**、**前端 E/F 守卫**、**B2 前端测试补齐**：**正在并行施工中（尚未提交）**。
-- **B4**（前端 admin 重整、删 `runtime_policy` 页/mapper、gap 页处理）、**B5**（缺口补齐批次）、**B6**（文档口径回写，含 G12/G14 出处待集成者确认、`declaration-ledger.md` 补登）：**待开始**，待 B3 与守卫完成后开始。
-- **assembly 接线与迁移**：由后续独立子 agent 统一做。
+- **B3**（task / identity / assets 能力包自持策略）：**三包已落地**——task 提交 `c7f0cf703`、identity 提交 `bc5a02517`（该提交实际同时含 10 个 `backend/capability/identity/**` 文件与前端 G43/G44 守卫，并行暂存区混入）、assets 提交 `afacae859`。**B2 前端测试补齐**已落地（提交 `cc5a2d050`：存储配额策略页测试，修复 StrictMode 加载与极小 GB 回读）。**前端 E/F 守卫 G43/G44** 已落地（提交 `bc5a02517`：`web/scripts/guard.mjs:219-220` 登记，`:1505` G43 / `:1534,1564` G44；`web/scripts/guard.test.ts:1396,1439` 夹具；`node scripts/guard.mjs` 1077 文件通过，`bun test scripts/guard.test.ts` 44 pass）。
+- **后端 A/B/C 守卫**：仍在并行施工中（尚未提交），待回填。
+- **B4**（前端 admin 重整、删 `runtime_policy` 页/mapper、gap 页处理）、**B5**（缺口补齐批次）、**B6**（文档口径回写，含 G12/G14 出处待集成者确认、`declaration-ledger.md` 补登）：**待开始**，待 assembly 接线与后端守卫完成后开始。
+- **assembly 接线与迁移**：由后续独立子 agent 统一做（进行中 / 待完成）；策略消费点、`task.max_concurrency` / `task.execution_timeout_seconds` 旧 KeySpec 与 policysettings 侧 `runtime_policy` 删除由该批次收口。
 
 ### 结项条件
 
@@ -627,7 +629,12 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - `64a618d51` — `docs(design): 管理员设置面与 runtime_policy 聚合键归属裁定登记（OD-2026-12-23-13）`（本条与 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md` 的裁定登记提交）。
 - `8ac0acefe` — `feat(policysettings): 管理员只读 key 目录端点 GET /admin/settings/catalog - KeyDescriptor 投影与目录测试`（B1：`KeyDescriptor`、`KeySpec.Owner`、`GET /admin/settings/catalog` 与目录/路径冲突测试）。
 - `6bd04457c` — `feat(admin): 接通存储配额策略管理页（storage-quota policy）`（B2：`StorageQuotaPolicyAdminPort`、`/admin/settings/storage-quota` 专用面板与 CAS/reset；字段级控件元数据仍待各包声明，属过渡态）。
-- B3~B6 施工提交：待各批完成后回填（B3、后端 A/B/C 守卫、前端 E/F 守卫、B2 前端测试补齐正在并行施工，尚未提交）。
+- `21186d212` — `docs(design): 管理员设置面裁定 - 回填 B1/B2 落地事实与关联提交哈希`（上一批文档回填：B1/B2 落地事实与关联提交）。
+- `cc5a2d050` — `test(admin): 补存储配额策略页测试，修复 StrictMode 加载与极小 GB 回读`（B2 前端测试补齐）。
+- `afacae859` — `feat(assets): 自持运行时策略键 assets.policy 与 policy 不变量子包`（B3：assets 策略键与 `policy` 子包）。
+- `c7f0cf703` — `feat(task): task 能力包自持 runtime 策略（task.policy 键 + policy 不变量子包）`（B3：task 策略键与 `policy` 子包）。
+- `bc5a02517` — `feat(web): 前端守卫 - 管理员配置注册表完整性与策略入口冻结（G43/G44）`（前端 E/F 守卫 G43/G44 落地；**该提交实际同时含 10 个 `backend/capability/identity/**` 文件——并行暂存区混入，identity 策略落地即在此提交内**）。
+- B4~B6 施工提交、**后端 A/B/C 守卫**与 **assembly 接线**提交：待完成后回填（后端守卫 A/B/C 仍在并行施工未提交；assembly 接线子 agent 进行中 / 待完成）。
 
 ---
 

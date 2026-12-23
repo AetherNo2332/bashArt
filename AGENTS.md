@@ -445,6 +445,17 @@ index.ts ── 门面：只再导出窄接口
 
 **守卫落点**：前端注册表 `web/scripts/guard.mjs`（`HARD_RULES` / `ADVISORY_RULES` 两张表）；元测试 `web/scripts/guard.test.ts`（从 `--list-rules` 派生清单、逐条硬判规则必须有夹具覆盖）。口径全文见 `docs/design/gen2/frontend-greenfield-construction-standard-2026-12-14.md` §6.11。
 
+### 7.15 管理员配置注册表完整性与策略入口冻结（2026-12-23 裁决，G43 / G44）
+
+依据 `docs/design/gen2/open-decisions-2026-12-23.md` 的 OD-2026-12-23-13 与 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md`：`runtime_policy` 聚合键退场、各能力包自持策略，前端 admin 在 B4 重整前先冻结入口。两条都是**性质判据**，不设数量闸门；**规则清单唯一真源仍是 `web/scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`**，本节不复制规则 id 清单，只给证据指针（`文件:行` 以实读为准，漂移即重核）。
+
+- **G43 管理员配置注册表完整性**：扫 `web/src/features/admin/model/configs/registry.ts` 的导出表 `ADMIN_CONFIGS`，每条声明的 `id` 与 `route` 模板必须各自全局唯一（只认字符串字面量，可靠静态判定）。疑似重复对（`logs`/`overview`、`login-logs`/`email-logs`、`access`/`email`、`storage`/`storage-access`、`workbench-tools`/`pose-library`）实读均为不同路径，不是别名 / 重定向；注册表不维护老地址重定向，故按 route 模板字面值判唯一。落点：登记（硬判表）`web/scripts/guard.mjs:219`；实现 `:1505`（判据注释 `:118-122`）；夹具用例 `web/scripts/guard.test.ts:1396`。
+- **G44 管理员策略入口冻结（OD-2026-12-23-13，待 B4 收口）**：两侧——
+  1. registry 侧：`ADMIN_CONFIGS` 新增条目出现 `policyKey === 'runtime_policy'`，或 `fields` 仅含单个 `kind: 'json'` 文本域承载复合策略 → 判红；存量 legacy 清单 `ADMIN_POLICY_ENTRY_LEGACY` 只含 `runtime-policy`（`web/scripts/guard.mjs:1311`），清单外一律视为新增。
+  2. adapter 侧：`web/src/app/adapters/admin-capability-ports.ts` 的 `mapperFor` 按策略 key 分支的硬编码形状映射冻结——注释（`web/scripts/guard.mjs:126-129`）自述静态判定边界为 `case '<key>':` 与 `scope === '<key>'` 两种显式分支，**实际实现只扫函数体里的 `case '<key>':`（`:1573`），`scope ===` 形态未实现**（以代码为准；补该形态需另开批次）。存量 legacy 为 6 个 key：`storage.system` / `allow_user_s3` / `auto_refund_enabled` / `response_interception` / `runtime_policy` / `site_appearance`（`web/scripts/guard.mjs:1316-1323`）；清单外新增 key→形状映射即红。
+  - 落点：登记 `web/scripts/guard.mjs:220`；实现 `:1534`（registry 侧）/ `:1564`（adapter 侧，判据注释 `:123-129`）；夹具用例 `web/scripts/guard.test.ts:1439`。
+  - **B4 义务**：`runtime_policy` 页/键与 `RUNTIME_POLICY_MAPPER`/`mapperFor` 删除后，同步移除 `ADMIN_POLICY_ENTRY_LEGACY` 的 `runtime-policy` 与 `ADMIN_POLICY_MAPPER_LEGACY` 的 6 个 key（legacy 清空即全量冻结）；元测试 `web/scripts/guard.test.ts:1572` 要求每条硬判规则都有夹具覆盖。
+
 ---
 
 ## 8. canvas2 模块合同（前后端共同遵守）

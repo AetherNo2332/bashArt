@@ -133,3 +133,10 @@
 - **删除零生产引用共享原语**：`shared/ui/{hover-border-gradient,badge,card}.tsx`、`features/creation/ui/landing/{agent-entry,template-gallery}.tsx`、`features/creation/hooks/use-template-gallery.ts` 均先经生产引用扫描为 0 后删除（测试断言同步收敛）；`shared/ui/avatar.tsx` 保留并由 `app/layout/top-nav-account.tsx` 的账户菜单真实消费（`Avatar` + `AvatarFallback`）。`radix-ui` 当前生产消费方为 `shared/ui/select.tsx` 与 `shared/ui/avatar.tsx`；`class-variance-authority` 仅 `shared/ui/texture-button.tsx`；`motion` 消费方不含已删除的 `hover-border-gradient`。
 - **构建基线（2026-12-20 实测）**：`bun run build` 后 `dist/assets/*.{js,css}` 按 gzip level 9 统计，JS+CSS 合计 `699,246 B`（JS `594,377 B` / CSS `104,869 B`），字体 `208 files / 10,680,504 B`。相对上一版首页 V2 基线 `698,347 B` 为 `+899 B`（JS `+1,097 B` / CSS `-198 B`），主要来自游客认证绑定、切号重置与顶栏 Avatar 消费；没有新增依赖，也没有放宽体积或守卫门禁。`web/size-baseline.json` 已同步为按真实构建结果记录的当前值。
 - **测试台账**：`bun run i18n:check`、`bun run typecheck`、`bun run guard`（913 files pass）、`bun run build`、`bun run size`（B1/B2/B3 通过）均通过；Go `go test ./capability/policysettings/... ./modules/canvas/... ./assembly/...` 全过。Web 新增窄测覆盖游客不发 `GET /api/canvases`、已登录真实 `accountScope`、切换账号重置重拉、401/403 分类。全量 `bun run test` 的隔离失败与修复合账见交付报告（本地 Bun 1.3.9 不识别 `--isolate`，跨文件 happy-dom/mock.module 泄漏会在全量并发下互相污染；各真实缺陷已按单文件隔离复核）。
+
+## 2026-12-23 · 管理员设置面 B3 / 前端守卫 · 本轮无新增依赖
+
+依据：`docs/design/gen2/open-decisions-2026-12-23.md` 的 OD-2026-12-23-13；`docs/design/gen2/admin-settings-capability-policy-2026-12-23.md`。本轮**没有新增任何依赖**（`package.json` / `bun.lock` 未变）。
+
+- **前端守卫验证（2026-12-23 实测）**：`node scripts/guard.mjs` 通过（1077 文件）；`bun test scripts/guard.test.ts` 44 pass / 0 fail。新增硬判规则 G43 / G44（管理员配置注册表完整性、管理员策略入口冻结）已登记并带夹具（提交 `bc5a02517`；该提交同时混入 10 个 `backend/capability/identity/**` 文件，见 OD-2026-12-23-13 关联提交）。
+- **关联**：OD-2026-12-23-13 / B4。B4 删除 `runtime_policy` 页/键与 `mapperFor` 后，须同步移除 `web/scripts/guard.mjs` 的 `ADMIN_POLICY_ENTRY_LEGACY` 与 `ADMIN_POLICY_MAPPER_LEGACY` 存量 legacy 清单。
