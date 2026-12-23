@@ -95,8 +95,9 @@ func TestChangePassword_ConcurrentLoginCannotRestoreOldHash(t *testing.T) {
 }
 
 // TestLogin_RateLimited proves the shared KV counter throttles password login
-// per presented identifier: the first loginAttemptLimit attempts may fail with
-// the uniform credential error, the next one is api.ErrRateLimited (even with
+// per presented identifier: the first api.DefaultLoginAccountPerTenMinutes
+// attempts may fail with the uniform credential error, the next one is
+// api.ErrRateLimited (even with
 // the right password), and an identifier with no account reaches the same
 // threshold after the same number of attempts (no enumeration through 429).
 func TestLogin_RateLimited(t *testing.T) {
@@ -108,7 +109,7 @@ func TestLogin_RateLimited(t *testing.T) {
 	if _, err := module.Register(ctx, "bob", "bob@example.com", "correct-horse", "Bob"); err != nil {
 		t.Fatalf("register bob: %v", err)
 	}
-	for attempt := 1; attempt <= int(loginAttemptLimit); attempt++ {
+	for attempt := 1; attempt <= int(api.DefaultLoginAccountPerTenMinutes); attempt++ {
 		if _, err := module.Login(ctx, "alice", "wrong-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Fatalf("failed login %d = %v, want ErrUnauthenticated", attempt, err)
 		}
@@ -119,7 +120,7 @@ func TestLogin_RateLimited(t *testing.T) {
 
 	// A login identifier with no account pays the same attempt budget; the
 	// threshold itself therefore says nothing about whether the account exists.
-	for attempt := 1; attempt <= int(loginAttemptLimit); attempt++ {
+	for attempt := 1; attempt <= int(api.DefaultLoginAccountPerTenMinutes); attempt++ {
 		if _, err := module.Login(ctx, "nobody@example.com", "wrong-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Fatalf("unknown login %d = %v, want ErrUnauthenticated", attempt, err)
 		}
@@ -149,7 +150,7 @@ func TestRegisterAndChangePassword_RateLimited(t *testing.T) {
 		t.Fatalf("alice: %v", err)
 	}
 
-	for attempt := 1; attempt <= int(registerAttemptLimit); attempt++ {
+	for attempt := 1; attempt <= int(api.DefaultRegisterPerHour); attempt++ {
 		// A wrong verify_email code fails inside Redeem, but only after the
 		// registration attempt was counted against target@example.com.
 		if _, err := module.RegisterVerified(ctx, "target", "target@example.com", "target-password-1", "", "000000", true); !errors.Is(err, api.ErrInvalid) {

@@ -145,6 +145,21 @@ type PolicySource interface {
 	RegistrationPolicy(ctx context.Context) (RegistrationPolicy, error)
 }
 
+// PolicyStore is the persistence slice for the identity rate-limit strategy
+// document. The adapter is assembled by assembly over the policysettings typed
+// settings key (KeyIdentityPolicy); identity never imports that sibling's
+// implementation. A nil store, or a load failure, falls back to the built-in
+// legacy defaults rather than failing authentication closed.
+type PolicyStore interface {
+	// Load reads the current policy document and its revision. An absent row
+	// reports the built-in default at revision 0.
+	Load(ctx context.Context) (IdentityPolicy, int64, error)
+	// Save persists one normalized, validated policy under CAS.
+	Save(ctx context.Context, actorID string, policy IdentityPolicy, expectedRevision int64) (int64, error)
+	// Reset restores the built-in default policy under CAS.
+	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
+}
+
 // Deps is the complete dependency statement of the identity capability: eight
 // ports, three injected funcs (clock, id and the hardened outbound client),
 // the provider table, the registered authorization scopes and the optional
@@ -167,6 +182,12 @@ type Deps struct {
 	// source fails closed at construction instead of admitting a registration or
 	// projecting a hardcoded policy.
 	Policy PolicySource
+
+	// RatePolicy is the persistence port of the identity rate-limit strategy
+	// (registerPerHour / emailCodePerHour / loginIPPerTenMinutes /
+	// loginAccountPerTenMinutes). Optional: a nil store serves the built-in
+	// legacy defaults.
+	RatePolicy PolicyStore
 
 	// Audit records administrator actions and identity events. Required: an admin
 	// write that cannot record who acted must fail closed at construction.

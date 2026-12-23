@@ -14,6 +14,7 @@ import (
 	"bashart/backend/capability/identity/avatar"
 	"bashart/backend/capability/identity/credentials"
 	"bashart/backend/capability/identity/oauth"
+	"bashart/backend/capability/identity/policy"
 	"bashart/backend/capability/identity/principal"
 	"bashart/backend/capability/identity/scopeauthz"
 	"bashart/backend/capability/identity/session"
@@ -48,15 +49,16 @@ const profileReauthenticationTTL = 5 * time.Minute
 // caller presented (never by whether an account exists), so every instance
 // enforces the same budget and the limit itself cannot enumerate accounts.
 // A counter is bumped on entry; a count above the limit is api.ErrRateLimited.
+// The register and login-account budgets read their limit from the identity
+// rate-limit policy (its defaults mirror the legacy runtime_policy request
+// group); the password and reset budgets stay local to this capability.
 const (
-	loginAttemptLimit     int64 = 10
-	loginAttemptWindow          = 15 * time.Minute
-	registerAttemptLimit  int64 = 10
-	registerAttemptWindow       = time.Hour
-	passwordAttemptLimit  int64 = 10
-	passwordAttemptWindow       = 15 * time.Minute
-	resetAttemptLimit     int64 = 5
-	resetAttemptWindow          = 15 * time.Minute
+	loginAttemptWindow     = 10 * time.Minute
+	registerAttemptWindow  = time.Hour
+	passwordAttemptLimit   int64 = 10
+	passwordAttemptWindow        = 15 * time.Minute
+	resetAttemptLimit      int64 = 5
+	resetAttemptWindow           = 15 * time.Minute
 )
 
 // dummyPasswordHash is a real bcrypt hash of a password nobody knows. It is used
@@ -68,6 +70,7 @@ const dummyPasswordHash = "$2a$10$HYKSq7pzJ.XP5tPCxQ7Ya.drYy3Qc9sx6/IdeYpc6XtFra
 // composes the invariant subpackages. It holds only immutable references.
 type Module struct {
 	deps       api.Deps
+	rates      *policy.T
 	avatar     *avatar.T
 	grants     *workergrant.T
 	principals *principal.Factory
@@ -83,6 +86,7 @@ var (
 	_ api.PrincipalIssuer    = (*Module)(nil)
 	_ api.TargetAuthorizer   = (*Module)(nil)
 	_ api.WorkerGrantManager = (*Module)(nil)
+	_ api.PolicyAdmin        = (*Module)(nil)
 )
 
 // New is the only constructor of the identity capability. Every port and every
@@ -99,6 +103,9 @@ func New(deps api.Deps) (*Module, error) {
 	now := deps.Now
 	module := &Module{deps: deps}
 	var err error
+	if module.rates, err = policy.New(policy.Deps{Store: deps.RatePolicy}); err != nil {
+		return nil, wiringError(err)
+	}
 	if module.passwords, err = credentials.New(credentials.Deps{}); err != nil {
 		return nil, wiringError(err)
 	}
@@ -327,7 +334,11 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 	if subject == "" {
 		subject = username
 	}
-	if err := m.allowAttempt(ctx, "register", subject, registerAttemptLimit, registerAttemptWindow); err != nil {
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Session{}, err
+	}
+	if err := m.allowAttempt(ctx, "register", subject, limits.RegisterPerHour, registerAttemptWindow); err != nil {
 		return api.Session{}, err
 	}
 	hash, err := m.passwords.Hash(password)
@@ -480,7 +491,11 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 	if strings.Contains(login, "@") {
 		login = normalizeEmail(login)
 	}
-	if err := m.allowAttempt(ctx, "login", strings.ToLower(login), loginAttemptLimit, loginAttemptWindow); err != nil {
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Session{}, err
+	}
+	if err := m.allowAttempt(ctx, "login", strings.ToLower(login), limits.LoginAccountPerTenMinutes, loginAttemptWindow); err != nil {
 		return api.Session{}, err
 	}
 	user, err := m.deps.Directory.UserByLogin(ctx, login)
@@ -1361,6 +1376,32 @@ func (m *Module) authorizeProfileChange(user api.User, current api.Session, curr
 func credentialHash(passwordHash string) string {
 	sum := sha256.Sum256([]byte(passwordHash))
 	return hex.EncodeToString(sum[:])
+}
+
+// ratePolicy resolves the identity rate-limit policy. A missing or failing
+// store falls back to the built-in legacy defaults inside the policy facade.
+func (m *Module) ratePolicy(ctx context.Context) (api.IdentityPolicy, error) {
+	limits, _, err := m.rates.Policy(ctx)
+	if err != nil {
+		return api.IdentityPolicy{}, fmt.Errorf("%w: rate policy unavailable", api.ErrUnavailable)
+	}
+	return limits, nil
+}
+
+// GetPolicy reads the current identity rate-limit policy and its revision.
+func (m *Module) GetPolicy(ctx context.Context) (api.IdentityPolicy, int64, error) {
+	return m.rates.Policy(ctx)
+}
+
+// SavePolicy validates, normalizes and persists one identity rate-limit policy
+// document under CAS, returning the new revision.
+func (m *Module) SavePolicy(ctx context.Context, actorID string, limits api.IdentityPolicy, expectedRevision int64) (int64, error) {
+	return m.rates.SavePolicy(ctx, actorID, limits, expectedRevision)
+}
+
+// ResetPolicy restores the built-in default identity rate-limit policy under CAS.
+func (m *Module) ResetPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return m.rates.ResetPolicy(ctx, actorID, expectedRevision)
 }
 
 // allowAttempt bumps the shared KV attempt counter of one scope+subject and

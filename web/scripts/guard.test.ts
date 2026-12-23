@@ -1393,6 +1393,182 @@ describe('架构守卫', () => {
     }
   })
 
+  test('G43 管理员配置注册表完整性：重复 id / route 模板即红，唯一声明即绿', () => {
+    const fixture = runGuard('scripts/fixtures/violations/src')
+    const fixtureOut = fixture.stdout + fixture.stderr
+    expect(reportedRuleIds(fixture).has('G43')).toBe(true)
+    expect(fixtureOut).toContain('管理员配置对象 id 重复')
+    expect(fixtureOut).toContain('管理员配置对象 route 模板重复')
+
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g43-'))
+    const file = join(dir, 'features', 'admin', 'model', 'configs', 'registry.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(
+        file,
+        [
+          'export const ADMIN_CONFIGS = [',
+          "  { id: 'alpha', route: '/admin/alpha' },",
+          "  { id: 'alpha', route: '/admin/alpha' },",
+          ']',
+          '',
+        ].join('\n'),
+      )
+      const red = runGuard(dir)
+      const redOut = red.stdout + red.stderr
+      expect(red.status, redOut).toBe(1)
+      expect(reportedRuleIds(red).has('G43')).toBe(true)
+
+      writeFileSync(
+        file,
+        [
+          'export const ADMIN_CONFIGS = [',
+          "  { id: 'alpha', route: '/admin/alpha' },",
+          "  { id: 'beta', route: '/admin/beta' },",
+          ']',
+          '',
+        ].join('\n'),
+      )
+      const green = runGuard(dir)
+      expect(green.status, green.stdout + green.stderr).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G44 管理员策略入口冻结：新增 runtime_policy / 单 json 文本域 / mapperFor 清单外 key 分支即红，存量 legacy 即绿', () => {
+    const fixture = runGuard('scripts/fixtures/violations/src')
+    const fixtureOut = fixture.stdout + fixture.stderr
+    expect(reportedRuleIds(fixture).has('G44')).toBe(true)
+    expect(fixtureOut).toContain('新增管理员配置条目使用 runtime_policy 聚合键')
+    expect(fixtureOut).toContain("单个 kind: 'json' 文本域承载复合策略")
+    expect(fixtureOut).toContain('mapperFor 新增策略 key→形状分支：new_hardcoded_scope')
+
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g44-'))
+    const registry = join(dir, 'features', 'admin', 'model', 'configs', 'registry.ts')
+    const ports = join(dir, 'app', 'adapters', 'admin-capability-ports.ts')
+    try {
+      mkdirSync(dirname(registry), { recursive: true })
+      mkdirSync(dirname(ports), { recursive: true })
+
+      const jsonFields = [
+        'const PAYLOAD_FIELDS = [',
+        "  { key: 'payload', labelKey: 'admin.field.payload', kind: 'json' },",
+        ']',
+        '',
+      ].join('\n')
+      writeFileSync(
+        registry,
+        [
+          jsonFields,
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'runtime-policy',",
+          "    route: '/admin/settings/runtime-policy',",
+          "    policyKey: 'runtime_policy',",
+          '    fields: PAYLOAD_FIELDS,',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      writeFileSync(
+        ports,
+        [
+          'function mapperFor(scope: string) {',
+          '  switch (scope) {',
+          "    case 'site_appearance':",
+          '      return APPEARANCE_MAPPER',
+          "    case 'runtime_policy':",
+          '      return RUNTIME_POLICY_MAPPER',
+          '    default:',
+          '      return PASSTHROUGH_MAPPER',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const legacy = runGuard(dir)
+      expect(legacy.status, legacy.stdout + legacy.stderr).toBe(0)
+
+      writeFileSync(
+        registry,
+        [
+          jsonFields,
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'runtime-policy-v2',",
+          "    route: '/admin/settings/runtime-policy-v2',",
+          "    policyKey: 'runtime_policy',",
+          '    fields: PAYLOAD_FIELDS,',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      const redPolicy = runGuard(dir)
+      expect(redPolicy.status, redPolicy.stdout + redPolicy.stderr).toBe(1)
+      expect(reportedRuleIds(redPolicy).has('G44')).toBe(true)
+
+      writeFileSync(
+        registry,
+        [
+          jsonFields,
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'composite-v2',",
+          "    route: '/admin/settings/composite-v2',",
+          '    fields: PAYLOAD_FIELDS,',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      const redJson = runGuard(dir)
+      expect(redJson.status, redJson.stdout + redJson.stderr).toBe(1)
+      expect(reportedRuleIds(redJson).has('G44')).toBe(true)
+
+      writeFileSync(
+        registry,
+        [
+          jsonFields,
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'runtime-policy',",
+          "    route: '/admin/settings/runtime-policy',",
+          "    policyKey: 'runtime_policy',",
+          '    fields: PAYLOAD_FIELDS,',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      writeFileSync(
+        ports,
+        [
+          'function mapperFor(scope: string) {',
+          '  switch (scope) {',
+          "    case 'site_appearance':",
+          '      return APPEARANCE_MAPPER',
+          "    case 'new_hardcoded_scope':",
+          '      return NEW_MAPPER',
+          '    default:',
+          '      return PASSTHROUGH_MAPPER',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const redMapper = runGuard(dir)
+      const redMapperOut = redMapper.stdout + redMapper.stderr
+      expect(redMapper.status, redMapperOut).toBe(1)
+      expect(reportedRuleIds(redMapper).has('G44')).toBe(true)
+      expect(redMapperOut).toContain('new_hardcoded_scope')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('元测试：每条硬判规则都有夹具覆盖（新增硬判规则缺夹具即红）', () => {
     const listed = runGuardList()
     const hardIds = listed.hard.map((rule) => rule.id)
