@@ -1,11 +1,11 @@
 // Package http is the HTTP surface of the payment capability: the provider
-// callback, the administrator read routes (orders, reconciliation runs and
-// items), the administrator export routes (orders, reconciliation runs,
-// reconciliation items and the legacy daily reconciliation export), the
-// administrator write routes (manual reconciliation, order query, order close),
-// the channel configuration management routes (catalog, masked config, enable,
-// probe), the singleton settings routes, the product write routes and their
-// error mapping. It owns no business rule of its own.
+// callback, the administrator read routes (orders, reconciliation runs, items
+// and the product catalogue), the administrator export routes (orders,
+// reconciliation runs, reconciliation items and the legacy daily reconciliation
+// export), the administrator write routes (manual reconciliation, order query,
+// order close), the channel configuration management routes (catalog, masked
+// config, enable, probe), the singleton settings routes, the product write
+// routes and their error mapping. It owns no business rule of its own.
 //
 // Canonical routes:
 //
@@ -28,6 +28,7 @@
 //	POST /payment/admin/channels/{id}/probe
 //	GET  /payment/admin/settings
 //	PUT  /payment/admin/settings
+//	GET  /payment/admin/products
 //	POST /payment/admin/products
 //	PUT  /payment/admin/products/{id}
 //	POST /payment/admin/products/{id}/active
@@ -842,16 +843,59 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// products serves POST /payment/admin/products (create).
+// products serves /payment/admin/products: GET lists the stored catalogue,
+// POST creates one.
 func (h *Handler) products(w http.ResponseWriter, r *http.Request) {
 	actor, ok := h.requireAdmin(w, r)
 	if !ok {
 		return
 	}
-	if r.Method != http.MethodPost {
-		methodNotAllowed(w, "POST")
+	switch r.Method {
+	case http.MethodGet:
+		h.listProducts(w, r)
+	case http.MethodPost:
+		h.createProduct(w, r, actor)
+	default:
+		methodNotAllowed(w, "GET, POST")
+	}
+}
+
+// listProducts serves GET /payment/admin/products. The optional active filter
+// is an exact flag match; keyword is a literal substring over id and name.
+func (h *Handler) listProducts(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	page, ok := queryInt(w, query.Get("page"), "page")
+	if !ok {
 		return
 	}
+	pageSize, ok := queryInt(w, query.Get("page_size"), "page_size")
+	if !ok {
+		return
+	}
+	var active *bool
+	if raw := strings.TrimSpace(query.Get("active")); raw != "" {
+		flag, err := strconv.ParseBool(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "payment.query", "active must be true or false")
+			return
+		}
+		active = &flag
+	}
+	pageResult, err := h.admin.ListProducts(r.Context(), api.ProductQuery{
+		Keyword:  query.Get("keyword"),
+		Active:   active,
+		Page:     page,
+		PageSize: pageSize,
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, pageResult)
+}
+
+// createProduct serves POST /payment/admin/products.
+func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request, actor string) {
 	if h.adminProductWrite == nil {
 		writeError(w, http.StatusServiceUnavailable, "payment.unavailable", "product writes are not wired")
 		return

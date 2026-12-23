@@ -146,6 +146,18 @@ func normalizeItemFilters(query api.ReconciliationItemQuery) (api.Reconciliation
 	return query, nil
 }
 
+// NormalizeProductQuery validates the administrator product list query: the
+// keyword is trimmed and the pagination defaults and bounds are applied.
+func NormalizeProductQuery(query api.ProductQuery) (api.ProductQuery, error) {
+	query.Keyword = strings.TrimSpace(query.Keyword)
+	page, pageSize, err := normalizePage(query.Page, query.PageSize)
+	if err != nil {
+		return api.ProductQuery{}, err
+	}
+	query.Page, query.PageSize = page, pageSize
+	return query, nil
+}
+
 func normalizePage(page, pageSize int) (int, int, error) {
 	if page < 0 {
 		return 0, 0, Invalid("payment: page must be positive")

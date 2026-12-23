@@ -112,13 +112,9 @@ func productMoney(product api.Product) (int64, error) {
 	return query.Money(product.Microcredits)
 }
 
-// scanProductRow decodes the product column list on an open cursor. It closes
-// the cursor so SetActive can reuse the same scan shape as Product.
-func scanProductRow(rows tx.Rows) (api.Product, error) {
-	defer rows.Close()
-	if !rows.Next() {
-		return api.Product{}, rows.Err()
-	}
+// scanProduct decodes the product column list on an open cursor without
+// closing it, so the single-product read and the paged list share one scan.
+func scanProduct(rows tx.Rows) (api.Product, error) {
 	var (
 		product  api.Product
 		credited int64
@@ -131,7 +127,17 @@ func scanProductRow(rows tx.Rows) (api.Product, error) {
 	}
 	product.Microcredits = query.FromInt64(credited)
 	product.Active = active
-	return product, rows.Err()
+	return product, nil
+}
+
+// scanProductRow decodes the product column list on an open cursor and closes
+// it, so SetActive can reuse the same scan shape as Product.
+func scanProductRow(rows tx.Rows) (api.Product, error) {
+	defer rows.Close()
+	if !rows.Next() {
+		return api.Product{}, rows.Err()
+	}
+	return scanProduct(rows)
 }
 
 const (

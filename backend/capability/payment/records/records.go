@@ -2,9 +2,9 @@
 
 // Package records is the administrator read subpackage of
 // capability/payment. It validates and normalizes the paginated order /
-// reconciliation queries, guards the reconciliation-run state of the item
-// export and forwards the reads to the persistence seam; it owns no SQL and no
-// accounting rule. CSV rendering lives in internal/csv.go over the single
+// reconciliation / product queries, guards the reconciliation-run state of the
+// item export and forwards the reads to the persistence seams; it owns no SQL
+// and no accounting rule. CSV rendering lives in internal/csv.go over the single
 // foundation/httpx sanitizer.
 package records
 
@@ -30,22 +30,34 @@ type queries interface {
 	ExportReconciliationItems(ctx context.Context, query api.ReconciliationItemQuery, limit int) ([]api.ReconciliationItem, error)
 }
 
+// products is the narrow product-catalogue read seam the records facade owns:
+// one paged read of the stored top-up products, structurally satisfied by the
+// payment store through the api.ShopProduct port.
+type products interface {
+	ListProducts(ctx context.Context, query api.ProductQuery) (api.ProductPage, error)
+}
+
 // Deps is the records facade's dependency statement.
 type Deps struct {
-	Queries queries
+	Queries  queries
+	Products products
 }
 
 // T is the records facade. It holds no state beyond the immutable Deps.
 type T struct {
-	queries queries
+	queries  queries
+	products products
 }
 
-// New validates the read seam and freezes it.
+// New validates the read seams and freezes them.
 func New(deps Deps) (*T, error) {
 	if deps.Queries == nil {
 		return nil, errors.New("payment/records: Deps.Queries is required")
 	}
-	return &T{queries: deps.Queries}, nil
+	if deps.Products == nil {
+		return nil, errors.New("payment/records: Deps.Products is required")
+	}
+	return &T{queries: deps.Queries, products: deps.Products}, nil
 }
 
 // ListOrders validates the administrator order query and returns one page.
@@ -83,6 +95,21 @@ func (t *T) ListReconciliationItems(ctx context.Context, query api.Reconciliatio
 	page, err := t.queries.ListReconciliationItems(ctx, normalized)
 	if err != nil {
 		return api.ReconciliationItemPage{}, internal.StoreError(err)
+	}
+	return page, nil
+}
+
+// ListProducts validates the administrator product query and returns one page
+// of the stored catalogue. The rows carry the same Product DTO the write routes
+// return; this facade adds no second product shape.
+func (t *T) ListProducts(ctx context.Context, query api.ProductQuery) (api.ProductPage, error) {
+	normalized, err := internal.NormalizeProductQuery(query)
+	if err != nil {
+		return api.ProductPage{}, err
+	}
+	page, err := t.products.ListProducts(ctx, normalized)
+	if err != nil {
+		return api.ProductPage{}, internal.StoreError(err)
 	}
 	return page, nil
 }

@@ -88,7 +88,7 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	reads, err := records.New(records.Deps{Queries: deps.Payments})
+	reads, err := records.New(records.Deps{Queries: deps.Payments, Products: deps.Shop})
 	if err != nil {
 		return nil, err
 	}
@@ -198,6 +198,11 @@ func (m *Module) ListReconciliations(ctx context.Context, query api.Reconciliati
 // ListReconciliationItems returns one page of the item rows of one run.
 func (m *Module) ListReconciliationItems(ctx context.Context, query api.ReconciliationItemQuery) (api.ReconciliationItemPage, error) {
 	return m.records.ListReconciliationItems(ctx, query)
+}
+
+// ListProducts returns one page of the stored top-up product catalogue.
+func (m *Module) ListProducts(ctx context.Context, query api.ProductQuery) (api.ProductPage, error) {
+	return m.records.ListProducts(ctx, query)
 }
 
 // ExportOrdersCSV renders the matching payment orders as CSV for export.
