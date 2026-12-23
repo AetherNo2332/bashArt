@@ -6,7 +6,7 @@
 
 ## 0. 当前状态（接手先看）
 
-- 工作区：仅剩未跟踪目录 .codegraph/、.mcode-src-probe/；无未提交改动。
+- 工作区：2026-12-23 第二轮（执行点接线 + B5 首批）改动**未提交**，散在 `backend/capability/{assets,task,identity,payment}/**`、`backend/assembly/{maintenance.go,workbench_worker.go,agent_billing.go,workbench_adapters.go,assets_http_test.go,maintenance_test.go,maintenance_jobs_test.go}`、`backend/modules/canvas/surface/http/submit_handler.go`、`web/**` 与本文件；另有未跟踪目录 .codegraph/、.mcode-src-probe/。提交时按包分批 `git add <显式路径>`，勿整仓暂存。
 - 已通过：
   - cd backend && go build ./...
   - cd backend && go test ./assembly/... -count=1（64s 级）
@@ -100,7 +100,9 @@
 
 ## 4. P1 — 前端后续（策略页接线 + 占位清理）
 
-> 进度（2026-12-23 本轮）：`task.policy`（`81e8069ca`）、`identity.policy`（`64d7aefcc`）、`assets.policy`（`c06daab68`）三张管理员策略页均已落地，均把字段元数据放 `web/src/capabilities/<pkg>/policy.ts`、`mapperFor` 零改动；端口面 24 轴 / 134 方法；i18n 3376 → 3470 keys；`bun run verify` 1789 tests 全绿。全量并发下 `use-drama-studio` 用例的固定 sleep 竞态已修（提交 `cf26062f4`）。G44 剩余 5 个 legacy mapper key 与 13 个 gap 占位未动。
+> 进度（2026-12-23 本轮）：`task.policy`（`81e8069ca`）、`identity.policy`（`64d7aefcc`）、`assets.policy`（`c06daab68`）三张管理员策略页均已落地，均把字段元数据放 `web/src/capabilities/<pkg>/policy.ts`、`mapperFor` 零改动；端口面 24 轴 / 134 方法；i18n 3376 → 3470 keys；`bun run verify` 1789 tests 全绿。全量并发下 `use-drama-studio` 用例的固定 sleep 竞态已修（提交 `cf26062f4`）。
+>
+> 第二轮（执行点接线 + B5 首批，工作区改动、待集成提交）：`assets` 签名 TTL/回收站回收、`task.active_task_limit`、identity 两项频控已接生产调用点；G44 的 5 个 legacy mapper key 已下沉到能力包（白名单清空）；`payment-products` 前后端已接通。事实见 §5 与 §10。
 
 1. 三包策略页接线（仿 storage-quota 先例，OD-13 裁定 4 三层结构）：
    - 先例文件：web/src/capabilities/storage-quota/{ports,adapter}.ts（StorageQuotaPolicyAdminPort）；features/admin/model/axes/storage-quota-policy.ts、hooks/use-storage-quota-policy.ts、ui/storage-quota-policy-pane.tsx、model/storage-quota-policy-form.ts；registry 条目 storage-quota（kind storage-quota-policy）；admin-shell.tsx:70-72 分派。
@@ -110,17 +112,18 @@
      - assets：/assets/admin/policy 与 /assets/admin/policy/reset。
    - 字段元数据放能力包（避免再写 key→形状硬编码）；G44 会拦截 mapperFor 新增分支。
    - provider 暂无 HTTP 端点，若要管理页需先在 provider 增加 surface/http 策略端点并挂载。
-2. G44 legacy 继续收缩：web/scripts/guard.mjs:1311 ADMIN_POLICY_ENTRY_LEGACY 已为 new Set()；:1317-1323 ADMIN_POLICY_MAPPER_LEGACY 仍含 storage.system、allow_user_s3、auto_refund_enabled、response_interception、site_appearance（后续按包迁移逐个删）。规则测试与夹具在 web/scripts/guard.test.ts、web/scripts/fixtures/violations/**。
+2. G44 legacy 已收缩完成：5 个 key（`storage.system`、`allow_user_s3`、`auto_refund_enabled`、`response_interception`、`site_appearance`）的形状元数据下沉到 `web/src/capabilities/policysettings/policy.ts` 与 `web/src/capabilities/billing/policy.ts`，`mapperFor`/5 个 mapper 常量已删除，adapter 改走 `POLICY_SHAPE_BY_SCOPE` 查表；`ADMIN_POLICY_MAPPER_LEGACY` 与 `ADMIN_POLICY_ENTRY_LEGACY` 现均为空集，规则判据未放宽（`guard.mjs:1311,1319,1560-1583`），夹具改为「legacy key 分支也判红」。
 3. 文档措辞：web/DEPENDENCIES.md:142 仍写「B4 删除后须同步移除 ADMIN_POLICY_ENTRY_LEGACY 与 ADMIN_POLICY_MAPPER_LEGACY」，已过时，改为记录 ENTRY 已空、MAPPER 余 5 key。
-4. 剩余 13 个 gap 占位（registry.ts，E 组 4 个 ecommerce 已删）：feedbacks、payment-products、plugins、pose-library、skills、skill-edit、skill-curation、prompt-templates、agent、ark-private-assets、system-update、system-performance、agent-lessons。逐条归属与动作见 gen2 文档 §4.2（GAP-10~26）。
+4. 剩余 12 个 gap 占位（registry.ts，E 组 4 个 ecommerce 已删，`payment-products` 已接通）：feedbacks、plugins、pose-library、skills、skill-edit、skill-curation、prompt-templates、agent、ark-private-assets、system-update、system-performance、agent-lessons。逐条归属与动作见 gen2 文档 §4.2（GAP-10~26）；其中 agent/skills 相关（skills、skill-edit、skill-curation、agent、agent-lessons）已交外部协作者，不在本仓派工。
 5. 当前分组：7 组（E 组已删除）；配置对象 45 → 48 条（新增 task/identity/assets 三张策略页）；i18n 3470 keys × 2 locales。
 6. 验证：cd web && bun run i18n:gen && bun run verify；bun test scripts/guard.test.ts。
 
 ## 5. 已知行为变更与未接执行点（不阻塞上面的批次，但需逐项收口）
 
-- task：active_task_limit（1..999，默认 5）只有策略可读，执行点未做（需终态计数与错误映射）；worker_concurrency 与按任务类型 ExecutionTimeout 已在 assembly 045ad4591 接入。
-- identity：email_code_per_hour（默认 60）、login_ip_per_ten_minutes（默认 50）无执行点；register_per_hour（默认 30）当前按提交标识（邮箱，缺省用户名）而非 per IP；登录窗口 15m→10m；注册默认 10→30。
-- assets：策略只注入端口未切换运行时消费：SignedURLTTL 1h 与策略 access_url_ttl_seconds 默认 14400（4h）不等价；provider URL TTL；cmd/server/infra 的 http.Client{} 未设超时（aliyun.go:67、qiniu.go:215、tencent.go:70）与 64KB 错误体上限未消费 transfer_timeout_seconds / error_body_kb；回收站清理 worker 缺失（recycle_bin_retention_days 默认 30，*int 区分显式 0）。
+- task：`active_task_limit` 已接执行点——`intake.Submit` 在幂等 replay 之后、计费之前检查；计数 `user_id + status ∈ (queued,running) + billing_kind <> 'none'`（排除控制租约），超限 `api.ErrActiveTaskLimitExceeded` → task HTTP 409 `task.active_task_limit_exceeded`，canvas 提交与 workbench 适配层映射为 409 conflict。已知差异：计数与提交不同事务（TOCTOU），并发极限下可能多放行 1 个。
+- identity：`email_code_per_hour`（`RequestCode`/`RequestAccountCode`，key `email_code:<peerIP>`，1h）与 `login_ip_per_ten_minutes`（`Login`/`LoginWithCode`，key `login_ip:<peerIP>`，10m）已接执行点；api 签名增加 `RequestFingerprint`，HTTP surface 传 `RemoteAddr`。**风险**：`peerIP` 只取 `RemoteAddr`，反代部署下全站共享出口 IP 预算（默认 60 发码/h、50 登录/10m），需另裁受信代理头解析。`register_per_hour` 仍为 per 提交标识（未改），登录窗口 10m 不变。
+- assets：签名 URL 生命周期已切策略——`SignedURLTTL` 常量删除，`ResolveURL` 走 `access_url_ttl_seconds`、新增 `ResolveProviderURL` 走 `provider_access_url_ttl_seconds`，签名窗口仍 `ttl/4`；assembly 的 `workbench_worker.go:407`（任务输入引用）与 `agent_billing.go:568`（model-step 素材）已改调 `ResolveProviderURL`，策略读取失败按 `api.Default*`（4h）回落。回收站：`Module.ReclaimTrash` 按 `recycle_bin_retention_days` 扫描 `delete_sealed_at`（显式 0 跳过、nil/负数按 30），已注册维护任务 `assets_reclaim_trash`（`assembly/maintenance.go`，1h 间隔、5m 超时、租约 6m），失败条目转既有 `failed` deletion job 由 `assets_retry_deletions` 重试。
+- assets 仍开（infra 驱动层，`backend/cmd/server/infra/**`）：`http.Client{}` 未设超时（`aliyun.go:67`、`qiniu.go:215`、`tencent.go:70`）未消费 `transfer_timeout_seconds`；64KB 错误体上限（`aliyun.go:30`、`qiniu.go:31`）未消费 `error_body_kb`；`s3.go` 的 `DefaultS3MaxBufferedUploadSize` 未消费 `non_seekable_buffer_mb`；`qiniu.go:39` 的 `qiniuDefaultPresignTTL` 为无引用死常量。
 - assembly worker 行为变更：RunOnce 中超时策略读取失败/非正数时，原「claim 前返回错误」改为 r.fail 结束任务（045ad4591；如需恢复旧路径需评估租约占住问题）。
 - provider：策略模块已接入 assembly（47093e4ae），出站超时逐次从 `provider.policy` 解析；仍无管理员 HTTP 端点。
 - 守卫/口径遗留：
@@ -136,7 +139,7 @@
 详细清单见 docs/design/gen2/admin-settings-capability-policy-2026-12-14-工作... 见：docs/design/gen2/admin-settings-capability-policy-2026-12-23.md §4 与 docs/build/2026-12-19-admin-settings-gap-landing.md：
 
 - §4.1 GAP-01~09（老项目他域缺口：公告/邮件模板与订阅、payment 等，按包补）。
-- §4.2 GAP-10~26 及登记表：其中 GAP-18~21（ecommerce 4 项）已随 B4 退役删除，不再迁；其余 13 个对应前端占位。
+- §4.2 GAP-10~26 及登记表：其中 GAP-18~21（ecommerce 4 项）已随 B4 退役删除，不再迁；GAP-11（`payment-products`）已接通（后端 `GET /payment/admin/products` + 前端端口/页/去 gap）；其余 12 个对应前端占位。
 - §4.3 GAP-30~33：GAP-32（storage-quota 页）已由 B2 落地；其余 third-party/LibTV、AgentScheduler、logicalmodel model-defaults 管理员页待做。
 - §4.4 GAP-40~41：welcome 内容/贡献者、inspirations 灵感页（先裁归属）。
 - §4.5 GAP-50：重复 route 核对为非缺陷，无需处理。
@@ -167,3 +170,28 @@
 - 共享文件写域纪律：AGENTS.md、docs/**、go.mod、cmd/server/**、assembly/**、守卫脚本与白名单、根配置由集成者或专门 agent 改；子 agent 只 git add 显式列出自己的路径并 commit，提交前 git diff --cached --name-only 核对，严禁 rebase/reset/checkout/restore 还原他人文件。此前 bc5a02517 曾因共享暂存区混入 identity 文件。
 - 后台子 agent 工具偶发连续无效调用（run_mcp / run_code）导致失败；派发时提示使用普通读写工具、先查 git status 残留，完成后核对提交与测试再汇报。
 - 环境为 Windows PowerShell：Select-String 正则需转义括号，避免在双引号字符串内嵌复杂引号。
+
+## 10. 第二轮：执行点接线与 B5 首批（2026-12-23，工作区改动）
+
+> 六个子 agent 按包并行施工（互不写同一文件），集成者完成 assembly/infra 侧接线、测试同步与文档回填。提交：assets `cd71b1b4d`、task `e0ffed945`、identity `e744aadb4`、payment 后端 `b65c9eeb9`、G44 前端 `5fa6e99d5`、payment 前端 `b928ba76b`。
+
+| 批次 | 内容 | 写域 | 关键事实 |
+| --- | --- | --- | --- |
+| A1 assets 签名 TTL | 策略驱动的访问 URL 生命周期 | `backend/capability/assets/{access,facade,module}.go` | `SignedURLTTL` 删除；`access.Deps.TTL/ProviderTTL` 改为调用期解析；新增 `Module.ResolveProviderURL`；策略读取失败回落 `api.Default*`（4h）；签名窗口 `ttl/4` 不变 |
+| A2 assets 回收站 worker | `ReclaimTrash` + 维护任务 | `assets/{store,deletion,api,module}` + `assembly/maintenance.go` | 候选 `delete_sealed_at <= cutoff` 且未被 deletion job 占用；显式 0 跳过、nil/负数按 30；任务 `assets_reclaim_trash` 1h/5m/租约 6m；失败转 `assets_retry_deletions` |
+| A3 task 限额 | `active_task_limit` 执行点 | `backend/capability/task/**` + canvas/workbench 映射 | 检查在幂等 replay 后、计费前；计数排除 `billing_kind='none'`；新错误 `ErrActiveTaskLimitExceeded` → 409；TOCTOU 差异已登记 |
+| A4 identity 频控 | 发码与登录 IP 预算 | `backend/capability/identity/**` | `email_code:<peerIP>` 1h、`login_ip:<peerIP>` 10m；api 增 `RequestFingerprint`；`peerIP` 仅 `RemoteAddr`，反代风险已登记；`register_per_hour` 不变 |
+| A5 G44 收缩 | 5 个 legacy key 下沉 | `web/src/capabilities/{policysettings,billing}` + `admin-capability-ports.ts` + `guard.mjs` | `mapperFor` 与 5 个 mapper 删除；`POLICY_SHAPE_BY_SCOPE` 查表；两套 legacy 白名单均为空集；wire 形状/字段顺序/CAS 语义零变化 |
+| A6 payment 商品读面 | GAP-11 前后端接通 | `backend/capability/payment/**` + `web/src/capabilities/payment/**`、registry、adapter | `GET /payment/admin/products`（page/page_size/active/keyword）；前端列表 + 行内编辑/上下架；时间列无数据来源 → 换 price/stock/status 列 |
+
+**验证证据（集成者复跑）**：
+- `cd backend && go build ./...` → 0；`go run ./scripts/arch --quiet` → `arch: OK (0 findings, no baseline, no exemptions)`。
+- `cd backend && go test ./assembly/... ./modules/canvas/... -count=1` → 全绿（含维护任务表由 9→11 条的断言同步）。
+- 各包窄测：`./capability/assets/...`、`./capability/task/...`、`./capability/identity/...`、`./capability/payment/...` 全绿（子 agent 报告 + 集成复跑）。
+- `cd web && bun run i18n:gen && bun run verify` → 1803 tests 全绿；`bun test scripts/guard.test.ts` → 44 pass。
+- 集成修正：`assembly/assets_http_test.go` 的「篡改 token」改为翻转 token **中部** 字符（末位 base64 字符可能只承载填充位，翻转后解码字节不变，属测试脆弱假设）。
+
+**仍未接（下一批次）**：
+- infra 驱动层四项（transfer timeout / error body / non-seekable buffer / qiniu 死常量），见 §5。
+- B5 其余 12 个占位（agent/skills 相关已交外部协作者）；归属裁定建议见 gen2 文档 §4 与本次研究结论，需先出 OD 裁定再派工。
+- 守卫补强（G44 的 `scope ===` 特判盲区、G5-PS-KEY-SOURCE 裸键覆盖）与 DEBT-DECL-01 在仓流水线。
