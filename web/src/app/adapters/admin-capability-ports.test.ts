@@ -21,6 +21,7 @@ import type {
   AssetJobPorts,
   PlatformStoragePorts,
   StorageQuotaPorts,
+  StorageQuotaPolicyPorts,
   AnnouncementPorts,
   AnalyticsPorts,
   AdminRow,
@@ -2384,11 +2385,12 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       AssetJobPorts,
       PlatformStoragePorts,
       StorageQuotaPorts,
+      StorageQuotaPolicyPorts,
       AnnouncementPorts,
       AnalyticsPorts,
     ] = [
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
-      ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
+      ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
     ]
     return axes.length
   }
@@ -2446,8 +2448,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(126)
-    expect(assertAxisCoverage(ports)).toBe(21)
+    expect(Object.keys(ports).length).toBe(129)
+    expect(assertAxisCoverage(ports)).toBe(22)
   })
 
   test('列表读轴失败直接抛错，不返回 null：邮件 / 公告 / 分组 / 登录日志 / 分析日志 / 渠道 / 资源目录', async () => {

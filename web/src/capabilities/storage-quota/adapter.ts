@@ -21,12 +21,21 @@ import type {
   StorageQuotaGrantWire,
   StorageQuotaOverview,
   StorageQuotaOverviewWire,
+  StorageQuotaPolicy,
+  StorageQuotaPolicyEnvelopeWire,
+  StorageQuotaPolicyOverride,
+  StorageQuotaPolicyOverrideWire,
+  StorageQuotaPolicyPlan,
+  StorageQuotaPolicyPlanWire,
+  StorageQuotaPolicySnapshot,
+  StorageQuotaPolicyWire,
   StorageQuotaStatus,
   StorageQuotaStatusWire,
 } from './contracts'
 import type {
   StorageQuotaAdminReadPort,
   StorageQuotaAdminWritePort,
+  StorageQuotaPolicyAdminPort,
   StorageQuotaUserReadPort,
 } from './ports'
 
@@ -40,13 +49,15 @@ export interface StorageQuotaAdapterDeps {
 export interface StorageQuotaAdapter
   extends StorageQuotaUserReadPort,
     StorageQuotaAdminReadPort,
-    StorageQuotaAdminWritePort {}
+    StorageQuotaAdminWritePort,
+    StorageQuotaPolicyAdminPort {}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): StorageQuotaError {
   let kind: StorageQuotaErrorCode
   switch (code) {
     case 'storagequota.invalid_input':
+    case 'storagequota.invalid_policy':
     case 'storagequota.json':
     case 'storagequota.reason_required':
     case 'storagequota.body':
@@ -62,6 +73,7 @@ function classify(code: string, status: number, message: string): StorageQuotaEr
       kind = 'not_found'
       break
     case 'storagequota.grant_reference_key_taken':
+    case 'storagequota.revision_conflict':
       kind = 'conflict'
       break
     case 'storagequota.quota_exceeded':
@@ -185,6 +197,56 @@ function overviewFromWire(wire: StorageQuotaOverviewWire): StorageQuotaOverview 
   }
 }
 
+/** 计划档位 wire → 前端投影。 */
+function policyPlanFromWire(wire: StorageQuotaPolicyPlanWire): StorageQuotaPolicyPlan {
+  return { planCode: wire.plan_code, baseBytes: wire.base_bytes }
+}
+
+/** 单用户覆盖 wire → 前端投影；未下发的可选容量字段归一为 null。 */
+function policyOverrideFromWire(wire: StorageQuotaPolicyOverrideWire): StorageQuotaPolicyOverride {
+  return {
+    userId: wire.user_id,
+    baseBytes: typeof wire.base_bytes === 'number' ? wire.base_bytes : null,
+    maxBytes: typeof wire.max_bytes === 'number' ? wire.max_bytes : null,
+  }
+}
+
+/** 策略文档 wire → 前端投影；空集合保持空数组。 */
+function policyFromWire(wire: StorageQuotaPolicyWire): StorageQuotaPolicy {
+  return {
+    defaultBaseBytes: wire.default_base_bytes,
+    gracePeriodDays: wire.grace_period_days,
+    dailyUploadBytes: wire.daily_upload_bytes,
+    maxUploadBytes: wire.max_upload_bytes,
+    maxUserBytes: wire.max_user_bytes,
+    plans: (wire.plans ?? []).map(policyPlanFromWire),
+    overrides: (wire.overrides ?? []).map(policyOverrideFromWire),
+  }
+}
+
+/** 策略信封 wire（`{ policy, revision }`）→ 快照投影。 */
+function policySnapshotFromWire(wire: StorageQuotaPolicyEnvelopeWire): StorageQuotaPolicySnapshot {
+  return { policy: policyFromWire(wire.policy), revision: wire.revision }
+}
+
+/** 策略文档投影 → wire snake_case 体；null 覆盖字段不下发（对应后端 omitempty）。 */
+function policyToWire(policy: StorageQuotaPolicy): StorageQuotaPolicyWire {
+  return {
+    default_base_bytes: policy.defaultBaseBytes,
+    grace_period_days: policy.gracePeriodDays,
+    daily_upload_bytes: policy.dailyUploadBytes,
+    max_upload_bytes: policy.maxUploadBytes,
+    max_user_bytes: policy.maxUserBytes,
+    plans: policy.plans.map((plan) => ({ plan_code: plan.planCode, base_bytes: plan.baseBytes })),
+    overrides: policy.overrides.map((override) => {
+      const entry: StorageQuotaPolicyOverrideWire = { user_id: override.userId }
+      if (override.baseBytes !== null) entry.base_bytes = override.baseBytes
+      if (override.maxBytes !== null) entry.max_bytes = override.maxBytes
+      return entry
+    }),
+  }
+}
+
 /** 发放请求 → wire snake_case 体；空可选字段不下发，备注按.trim 归一。 */
 function issueBody(req: IssueGrantRequest): Record<string, unknown> {
   const body: Record<string, unknown> = {
@@ -213,6 +275,20 @@ export function createStorageQuotaAdapter(deps: StorageQuotaAdapterDeps): Storag
       joinUrl(baseUrl, path),
       {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+        signal,
+      },
+      fetchImpl,
+    )
+  }
+
+  async function putJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(body),
@@ -273,6 +349,41 @@ export function createStorageQuotaAdapter(deps: StorageQuotaAdapterDeps): Storag
           { reason: reason.trim() },
           signal,
         )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async getPolicy(signal) {
+      try {
+        const wire = await getJson<StorageQuotaPolicyEnvelopeWire>('/storage-quota/admin/policy', signal)
+        return policySnapshotFromWire(wire)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async savePolicy(draft, expectedRevision, signal) {
+      try {
+        const wire = await putJson<StorageQuotaPolicyEnvelopeWire>(
+          '/storage-quota/admin/policy',
+          { policy: policyToWire(draft), expected_revision: expectedRevision },
+          signal,
+        )
+        return policySnapshotFromWire(wire)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async resetPolicy(expectedRevision, signal) {
+      try {
+        const wire = await postJson<StorageQuotaPolicyEnvelopeWire>(
+          '/storage-quota/admin/policy/reset',
+          { expected_revision: expectedRevision },
+          signal,
+        )
+        return policySnapshotFromWire(wire)
       } catch (err) {
         throw normalize(err)
       }

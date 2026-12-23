@@ -68,6 +68,9 @@ async function invokePort(
     case 'getPlatformStorageConfig':
       // 平台存储配置由专用面板（PlatformStoragePane）经自身 hook 加载；这里不重复取数。
       return { kind: 'list', page: null }
+    case 'getStorageQuotaPolicy':
+      // 存储配额策略由专用面板（StorageQuotaPolicyPane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
     case 'listLoginLogs':
       // 登录日志只用分页 / 结果 / 时间等 audit 支持的筛选；默认 action 限定在适配器层。
       return {

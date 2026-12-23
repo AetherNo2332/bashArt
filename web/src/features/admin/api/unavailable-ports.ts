@@ -236,6 +236,10 @@ listAffiliateCommissions: emptyPage,
     getUserStorageOverview: nullRow,
     issueUserStorageGrant: async () => UNAVAILABLE_WRITE,
     revokeUserStorageGrant: async () => UNAVAILABLE_WRITE,
+    // 存储配额策略未接通回退：读轴返回 null、写轴返回 unavailable，不造假默认策略。
+    getStorageQuotaPolicy: nullRow,
+    saveStorageQuotaPolicy: async () => UNAVAILABLE_WRITE,
+    resetStorageQuotaPolicy: async () => UNAVAILABLE_WRITE,
 
     listAnnouncements: emptyPage,
     listBannerAnnouncements: emptyPage,

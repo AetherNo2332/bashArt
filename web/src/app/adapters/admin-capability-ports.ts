@@ -19,6 +19,7 @@ import type {
   StorageQuotaAdminWritePort,
   StorageQuotaGrant,
   StorageQuotaOverview,
+  StorageQuotaPolicyAdminPort,
 } from '@/capabilities/storage-quota'
 import type { AuditEntry, AuditLogPort } from '@/capabilities/audit'
 import type { BillingAdminAccountsPort, BillingAdminReadPort } from '@/capabilities/billing'
@@ -119,6 +120,8 @@ import type {
   PlatformStorageUnavailable,
   StorageQuotaPorts,
   StorageQuotaUnavailable,
+  StorageQuotaPolicyPorts,
+  StorageQuotaPolicyUnavailable,
   AnnouncementPorts,
   AnalyticsPorts,
   AnalyticsUnavailable,
@@ -128,6 +131,8 @@ import type {
   AdminRow,
   AdminStorageGrantDraft,
   AdminStorageGrantRow,
+  AdminStorageQuotaPolicy,
+  AdminStorageQuotaPolicySnapshot,
   AdminStorageJobQuery,
   AdminStorageJobRow,
   AdminStorageOverviewView,
@@ -1540,7 +1545,7 @@ export function createAdminCapabilityPorts(
   workbench: Pick<WorkbenchAdapter, 'listAdminTools'>,
   protocol: ProtocolCatalogPort,
   fallback: AdminPorts,
-  storageQuota?: StorageQuotaAdminReadPort & StorageQuotaAdminWritePort,
+  storageQuota?: StorageQuotaAdminReadPort & StorageQuotaAdminWritePort & StorageQuotaPolicyAdminPort,
   /**
    * 推广人读轴注入（独立可选参数，与既有 `affiliate` 佣金轴并列，不改动其它端口实现）。
    * 未注入 / 调用失败 / 403 时 getAdminPromoter / getAffiliateSettings 诚实返回 null。
@@ -2603,6 +2608,49 @@ export function createAdminCapabilityPorts(
 
   }
 
+  // ── StorageQuotaPolicyPorts 轴实现 ─────────────────────────────────────
+  const axisStorageQuotaPolicy: StorageQuotaPolicyPorts = {
+    async getStorageQuotaPolicy(): Promise<AdminStorageQuotaPolicySnapshot | StorageQuotaPolicyUnavailable> {
+      if (storageQuota === undefined || typeof storageQuota.getPolicy !== 'function') {
+        return fallback.getStorageQuotaPolicy()
+      }
+      try {
+        return await storageQuota.getPolicy()
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假默认策略。
+        return null
+      }
+    },
+
+    async saveStorageQuotaPolicy(
+      policy: AdminStorageQuotaPolicy,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (storageQuota === undefined || typeof storageQuota.savePolicy !== 'function') {
+        return fallback.saveStorageQuotaPolicy(policy, expectedRevision)
+      }
+      try {
+        const snapshot = await storageQuota.savePolicy(policy, expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async resetStorageQuotaPolicy(expectedRevision: number): Promise<AdminWriteResult> {
+      if (storageQuota === undefined || typeof storageQuota.resetPolicy !== 'function') {
+        return fallback.resetStorageQuotaPolicy(expectedRevision)
+      }
+      try {
+        const snapshot = await storageQuota.resetPolicy(expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+  }
+
   // ── AnnouncementPorts 轴实现 ───────────────────────────────────────────
   const axisAnnouncement: AnnouncementPorts = {
     async listAnnouncements(): Promise<AdminListPage<AdminRow>> {
@@ -2764,6 +2812,7 @@ export function createAdminCapabilityPorts(
     ...axisAssetJob,
     ...axisPlatformStorage,
     ...axisStorageQuota,
+    ...axisStorageQuotaPolicy,
     ...axisAnnouncement,
     ...axisAnalytics,
   }

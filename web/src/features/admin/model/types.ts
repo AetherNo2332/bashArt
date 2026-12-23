@@ -8,8 +8,8 @@
 /** 八个配置对象组（侦察报告 §1 分组 A–H）。 */
 export type GroupId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H'
 
-/** 配置对象页面形态：总览 / 日志 / 列表 / 表单。 */
-export type ConfigKind = 'overview' | 'logs' | 'list' | 'form' | 'platform-storage'
+/** 配置对象页面形态：总览 / 日志 / 列表 / 表单 / 专用面板。 */
+export type ConfigKind = 'overview' | 'logs' | 'list' | 'form' | 'platform-storage' | 'storage-quota-policy'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -930,6 +930,17 @@ export type {
   ProtocolListQuery,
   ProtocolMetadataDTO,
 } from '@/capabilities/protocol'
+
+/**
+ * 存储配额策略类型：复用 `@/capabilities/storage-quota` 合同形状（仅 type，不引入实现）。
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  StorageQuotaPolicy as AdminStorageQuotaPolicy,
+  StorageQuotaPolicyOverride as AdminStorageQuotaPolicyOverride,
+  StorageQuotaPolicyPlan as AdminStorageQuotaPolicyPlan,
+  StorageQuotaPolicySnapshot as AdminStorageQuotaPolicySnapshot,
+} from '@/capabilities/storage-quota'
 
 export interface AdminUserCreditAccountView {
   userId: string

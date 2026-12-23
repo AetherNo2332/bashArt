@@ -931,6 +931,16 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getPlatformStorageConfig',
   },
   {
+    id: 'storage-quota',
+    group: 'F',
+    route: '/admin/settings/storage-quota',
+    titleKey: 'admin.config.storage-quota.title',
+    descriptionKey: 'admin.config.storage-quota.description',
+    // 存储配额策略（storagequota 能力包）：策略文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单。
+    kind: 'storage-quota-policy',
+    port: 'getStorageQuotaPolicy',
+  },
+  {
     id: 'storage-access',
     group: 'F',
     route: '/admin/settings/storage-access',
