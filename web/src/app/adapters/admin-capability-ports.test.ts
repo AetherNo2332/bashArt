@@ -24,6 +24,7 @@ import type {
   TaskPolicyPorts,
   IdentityPolicyPorts,
   AssetsPolicyPorts,
+  ModelDefaultsPorts,
   AnnouncementPorts,
   AnalyticsPorts,
   AdminRow,
@@ -2471,6 +2472,114 @@ describe('admin 适配器：assets.policy 策略轴（资产运行策略）', ()
   })
 })
 
+describe('admin 适配器：model-defaults 轴（系统默认模型）', () => {
+  function makeModelDefaultsPorts(
+    modelDefaults: Parameters<typeof createAdminCapabilityPorts>[18],
+    fallback: AdminPorts,
+    models: AdminModelDTO[] = [],
+  ): AdminPorts {
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups(models).port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol,
+      fallback,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      modelDefaults,
+    )
+  }
+
+  test('注入能力包轴时读轴合并已存默认与模型候选，写轴透传槽位与 CAS 版本', async () => {
+    const saved: Array<[string, string, number]> = []
+    const modelDefaults = {
+      async listSystemDefaults() {
+        return [
+          { modelId: 'lm-video', scope: 'system', scopeId: '', capability: 'video', revision: 2 },
+        ]
+      },
+      async setSystemDefault(capability: string, modelId: string, expectedRevision: number) {
+        saved.push([capability, modelId, expectedRevision])
+        return {
+          modelId,
+          scope: 'system',
+          scopeId: '',
+          capability,
+          revision: expectedRevision + 1,
+        }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[18]
+    const ports = makeModelDefaultsPorts(modelDefaults, createUnavailableAdminPorts(), [
+      {
+        id: 'lm-image',
+        code: 'img-a',
+        name: 'Image A',
+        capability: 'image',
+        enabled: true,
+        revision_sequence: 1,
+        updated_at: '2026-12-23T00:00:00Z',
+      },
+    ])
+
+    const view = await ports.getModelDefaults()
+    expect(view?.defaults).toEqual([
+      { capability: 'video', modelId: 'lm-video', revision: 2 },
+    ])
+    expect(view?.options).toEqual([
+      { id: 'lm-image', code: 'img-a', name: 'Image A', capability: 'image', enabled: true },
+    ])
+
+    await expect(ports.saveModelDefault('image', 'lm-image', 0)).resolves.toEqual({
+      ok: true,
+      key: 'image',
+      revision: 1,
+    })
+    expect(saved).toEqual([['image', 'lm-image', 0]])
+  })
+
+  test('读轴失败归一为 null（不把“读不到”当成全部未设置）；写轴 409 保留 conflict', async () => {
+    const conflict = { kind: 'conflict', status: 409, code: 'logicalmodel.error', message: 'revision conflict' }
+    const modelDefaults = {
+      async listSystemDefaults() {
+        throw new Error('logicalmodel.unavailable')
+      },
+      async setSystemDefault() {
+        throw conflict
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[18]
+    const ports = makeModelDefaultsPorts(modelDefaults, createUnavailableAdminPorts())
+
+    await expect(ports.getModelDefaults()).resolves.toBeNull()
+    await expect(ports.saveModelDefault('image', 'lm-image', 1)).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'revision conflict',
+    })
+  })
+
+  test('未注入轴时沿用 fallback 的诚实不可用：读轴 null、写轴 unavailable', async () => {
+    const ports = makeModelDefaultsPorts(undefined, createUnavailableAdminPorts())
+
+    await expect(ports.getModelDefaults()).resolves.toBeNull()
+    await expect(ports.saveModelDefault('image', 'lm-image', 0)).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: '',
+    })
+  })
+})
+
 describe('admin 适配器：按能力轴拆分后的端口面与失败语义', () => {
   /** 编译期断言：适配器返回值同时满足每条能力轴的窄接口（拆轴后没有轴掉队）。 */
   function assertAxisCoverage(ports: AdminPorts): number {
@@ -2497,12 +2606,13 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       TaskPolicyPorts,
       IdentityPolicyPorts,
       AssetsPolicyPorts,
+      ModelDefaultsPorts,
       AnnouncementPorts,
       AnalyticsPorts,
     ] = [
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
-      ports, ports,
+      ports, ports, ports,
     ]
     return axes.length
   }
@@ -2560,8 +2670,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(134)
-    expect(assertAxisCoverage(ports)).toBe(24)
+    expect(Object.keys(ports).length).toBe(136)
+    expect(assertAxisCoverage(ports)).toBe(25)
   })
 
   test('列表读轴失败直接抛错，不返回 null：邮件 / 公告 / 分组 / 登录日志 / 分析日志 / 渠道 / 资源目录', async () => {

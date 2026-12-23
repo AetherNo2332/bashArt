@@ -41,6 +41,7 @@ import type {
   LogicalModelAdminDetailPort,
   LogicalModelAdminPort,
   LogicalModelAdminWritePort,
+  LogicalModelDefaultsAdminPort,
   LogicalModelDetailDTO,
   UserGroup,
 } from '@/capabilities/logicalmodel'
@@ -135,6 +136,8 @@ import type {
   TaskPolicyUnavailable,
   IdentityPolicyPorts,
   IdentityPolicyUnavailable,
+  ModelDefaultsPorts,
+  ModelDefaultsUnavailable,
   AssetsPolicyPorts,
   AssetsPolicyUnavailable,
   AnnouncementPorts,
@@ -152,6 +155,7 @@ import type {
   AdminTaskPolicySnapshot,
   AdminIdentityPolicy,
   AdminIdentityPolicySnapshot,
+  AdminModelDefaultsView,
   AdminAssetsPolicy,
   AdminAssetsPolicySnapshot,
   AdminStorageJobQuery,
@@ -1459,7 +1463,14 @@ export function createAdminCapabilityPorts(
    * `getUserLedger` 返回 null。
    */
   billingRead?: BillingAdminReadPort,
-): AdminPorts {  // ── UserPorts 轴实现 ───────────────────────────────────────────
+  /**
+   * 系统默认模型轴（logicalmodel capability）。由主 agent 在 `route-modules.ts`
+   * 注入 `logicalModelRuntime.appLogicalModelAdapter`；方法按需探测
+   * （`typeof ... === 'function'`），未注入时沿用 fallback 的诚实不可用回退。
+   */
+  modelDefaults?: Partial<LogicalModelDefaultsAdminPort>,
+): AdminPorts {
+  // ── UserPorts 轴实现 ───────────────────────────────────────────
   const axisUser: UserPorts = {
     async listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow>> {
       const page = await identityAdmin.listUsers(query)
@@ -2620,6 +2631,56 @@ export function createAdminCapabilityPorts(
 
   }
 
+  // ── ModelDefaultsPorts 轴实现 ─────────────────────────────────────────
+  const axisModelDefaults: ModelDefaultsPorts = {
+    async getModelDefaults(): Promise<AdminModelDefaultsView | ModelDefaultsUnavailable> {
+      if (modelDefaults === undefined || typeof modelDefaults.listSystemDefaults !== 'function') {
+        return fallback.getModelDefaults()
+      }
+      try {
+        // 默认行与模型候选并行读；任一失败即整轴不可用（不拿半份数据造槽位）。
+        const [defaults, models] = await Promise.all([
+          modelDefaults.listSystemDefaults(),
+          groups.listModels(),
+        ])
+        return {
+          defaults: defaults.map((row) => ({
+            capability: row.capability,
+            modelId: row.modelId,
+            revision: row.revision,
+          })),
+          options: models.map((model) => ({
+            id: model.id,
+            code: model.code,
+            name: model.name,
+            capability: model.capability,
+            enabled: model.enabled,
+          })),
+        }
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不把「读不到」当成「全部未设置」。
+        return null
+      }
+    },
+
+    async saveModelDefault(
+      capability: string,
+      modelId: string,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (modelDefaults === undefined || typeof modelDefaults.setSystemDefault !== 'function') {
+        return fallback.saveModelDefault(capability, modelId, expectedRevision)
+      }
+      try {
+        const row = await modelDefaults.setSystemDefault(capability, modelId, expectedRevision)
+        return { ok: true, key: row.capability, revision: row.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+  }
+
   // ── AssetsPolicyPorts 轴实现 ───────────────────────────────────────────
   const axisAssetsPolicy: AssetsPolicyPorts = {
     async getAssetsPolicy(): Promise<AdminAssetsPolicySnapshot | AssetsPolicyUnavailable> {
@@ -2826,6 +2887,7 @@ export function createAdminCapabilityPorts(
     ...axisStorageQuotaPolicy,
     ...axisTaskPolicy,
     ...axisIdentityPolicy,
+    ...axisModelDefaults,
     ...axisAssetsPolicy,
     ...axisAnnouncement,
     ...axisAnalytics,

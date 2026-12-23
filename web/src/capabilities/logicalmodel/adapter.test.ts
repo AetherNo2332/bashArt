@@ -720,3 +720,81 @@ describe('capabilities/logicalmodel 模型默认设定端口', () => {
     expect(calls).toHaveLength(0)
   })
 })
+
+describe('capabilities/logicalmodel 系统默认模型管理端口', () => {
+  test('listSystemDefaults 走 /admin/model-defaults?scope=system 并投影行字段', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, [
+        { model_id: 'lm-image', scope: 'system', scope_id: '', capability: 'image', revision: 3 },
+      ]),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const rows = await adapter.listSystemDefaults(controller.signal)
+
+    expect(rows).toEqual([
+      { modelId: 'lm-image', scope: 'system', scopeId: '', capability: 'image', revision: 3 },
+    ])
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).toBe('/api/admin/model-defaults?scope=system')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('listSystemDefaults 空载荷归一为 []，不伪造槽位', async () => {
+    const { fetchImpl } = fakeFetch(() => jsonResponse(200, null))
+    await expect(makeAdapter(fetchImpl).listSystemDefaults()).resolves.toEqual([])
+  })
+
+  test('setSystemDefault 下发 system 作用域与 CAS 期望版本，回执带新 revision', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        model_id: 'lm-video',
+        scope: 'system',
+        scope_id: '',
+        capability: 'video',
+        revision: 5,
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const written = await adapter.setSystemDefault('video', 'lm-video', 4)
+
+    expect(written).toEqual({
+      modelId: 'lm-video',
+      scope: 'system',
+      scopeId: '',
+      capability: 'video',
+      revision: 5,
+    })
+    expect(calls[0]?.input).toBe('/api/admin/model-defaults')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      scope: 'system',
+      scope_id: '',
+      capability: 'video',
+      model_id: 'lm-video',
+      expected_revision: 4,
+    })
+  })
+
+  test('setSystemDefault 409 归一为 conflict（CAS 冲突不吞成成功）', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(409, { code: 'logicalmodel.error', message: 'revision conflict' }),
+    )
+    await expect(
+      makeAdapter(fetchImpl).setSystemDefault('video', 'lm-video', 1),
+    ).rejects.toMatchObject({ kind: 'conflict', status: 409 })
+  })
+
+  test('系统默认写轴空 capability / model_id 本地拒绝，不发请求', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, {}))
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.setSystemDefault('  ', 'lm1', 0)).rejects.toMatchObject({ kind: 'invalid' })
+    await expect(adapter.setSystemDefault('image', '  ', 0)).rejects.toMatchObject({ kind: 'invalid' })
+    expect(calls).toHaveLength(0)
+  })
+})

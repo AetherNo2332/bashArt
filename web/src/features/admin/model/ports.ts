@@ -2,8 +2,8 @@
  * admin 域端口（纯类型声明）。IO 一律经此注入，业务组件不直接访问 services / 持久化。
  *
  * 形状：一条能力轴一个文件、一个窄接口；本文件只做聚合与再导出，不再声明方法。
- * 24 条轴：user / user-group / user-inspection / affiliate /
- * audit / mail / provider / provider-probe / model-catalog / payment-order /
+ * 25 条轴：user / user-group / user-inspection / affiliate /
+ * audit / mail / provider / provider-probe / model-catalog / model-default / payment-order /
  * payment-channel / billing / skill-tool / policy-setting / asset-resource /
  * asset-job / platform-storage / storage-quota / storage-quota-policy / task-policy /
  * identity-policy / assets-policy / announcement / analytics。
@@ -45,6 +45,7 @@ import type { StorageQuotaPorts, StorageQuotaUnavailable } from './axes/storage-
 import type { StorageQuotaPolicyPorts, StorageQuotaPolicyUnavailable } from './axes/storage-quota-policy'
 import type { TaskPolicyPorts, TaskPolicyUnavailable } from './axes/task-policy'
 import type { IdentityPolicyPorts, IdentityPolicyUnavailable } from './axes/identity-policy'
+import type { ModelDefaultsPorts, ModelDefaultsUnavailable } from './axes/model-default'
 import type { AssetsPolicyPorts, AssetsPolicyUnavailable } from './axes/assets-policy'
 import type { AnnouncementPorts } from './axes/announcement'
 import type { AnalyticsPorts, AnalyticsUnavailable } from './axes/analytics'
@@ -71,6 +72,7 @@ export type { StorageQuotaPorts, StorageQuotaUnavailable }
 export type { StorageQuotaPolicyPorts, StorageQuotaPolicyUnavailable }
 export type { TaskPolicyPorts, TaskPolicyUnavailable }
 export type { IdentityPolicyPorts, IdentityPolicyUnavailable }
+export type { ModelDefaultsPorts, ModelDefaultsUnavailable }
 export type { AssetsPolicyPorts, AssetsPolicyUnavailable }
 export type { AnnouncementPorts }
 export type { AnalyticsPorts, AnalyticsUnavailable }
@@ -104,6 +106,7 @@ export interface AdminPorts extends
   StorageQuotaPolicyPorts,
   TaskPolicyPorts,
   IdentityPolicyPorts,
+  ModelDefaultsPorts,
   AssetsPolicyPorts,
   AnnouncementPorts,
   AnalyticsPorts {}

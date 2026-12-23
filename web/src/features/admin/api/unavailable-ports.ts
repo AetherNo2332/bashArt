@@ -243,6 +243,9 @@ listAffiliateCommissions: emptyPage,
     getIdentityPolicy: nullRow,
     saveIdentityPolicy: async () => UNAVAILABLE_WRITE,
     resetIdentityPolicy: async () => UNAVAILABLE_WRITE,
+    // 系统默认模型未接通回退：读轴返回 null、写轴返回 unavailable，不造假槽位或成功回执。
+    getModelDefaults: nullRow,
+    saveModelDefault: async () => UNAVAILABLE_WRITE,
     // 资产运行策略未接通回退：读轴返回 null、写轴返回 unavailable，不造假默认策略。
     getAssetsPolicy: nullRow,
     saveAssetsPolicy: async () => UNAVAILABLE_WRITE,

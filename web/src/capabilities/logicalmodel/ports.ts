@@ -6,6 +6,7 @@ import type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  ModelDefaultSettingView,
   ModelDefaultView,
   LogicalPriceSKUWriteInput,
   LogicalRevisionPublishInput,
@@ -90,6 +91,29 @@ export interface LogicalModelDefaultsPort {
     expectedRevision: number,
     signal?: AbortSignal,
   ): Promise<ModelDefaultView>
+}
+
+/**
+ * 系统默认模型管理轴：`GET /admin/model-defaults?scope=system` 与
+ * `PUT /admin/model-defaults`（管理员端点，按 capability 槽位做 revision-CAS 写）。
+ *
+ * 与 `LogicalModelDefaultsPort` 分开：后者是当前登录用户的解析结果与 user 级写回，
+ * 本轴只读写 system 作用域，普通用户不可达（非管理员 403，由后端会话判定）。
+ * 后端没有 system 默认的删除 / 重置端点，故本轴不提供 reset。
+ */
+export interface LogicalModelDefaultsAdminPort {
+  /** 列出 system 作用域的已存默认行（每个 capability 至多一行）；失败抛分类化 `LogicalModelError`。 */
+  listSystemDefaults(signal?: AbortSignal): Promise<ModelDefaultSettingView[]>
+  /**
+   * 写 system 作用域的单个 capability 槽位；模型须存在、启用且 capability 匹配，
+   * 否则后端 ErrDefaultModelInvalid；`expectedRevision` 为 CAS 期望版本（未设置过为 0）。
+   */
+  setSystemDefault(
+    capability: string,
+    modelId: string,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<ModelDefaultSettingView>
 }
 
 /** 用户分组写轴：后台新建 / 编辑 / 删除分组（非管理员 403，由后端会话判定）。 */

@@ -78,6 +78,9 @@ async function invokePort(
     case 'getAssetsPolicy':
       // 资产运行策略由专用面板（AssetsPolicyPane）经自身 hook 加载；这里不重复取数。
       return { kind: 'list', page: null }
+    case 'getModelDefaults':
+      // 系统默认模型由专用面板（ModelDefaultsPane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
     case 'listPaymentProducts':
       // 商品目录由专用面板（PaymentProductsPane）经自身分页加载；这里不重复取数。
       return { kind: 'list', page: null }

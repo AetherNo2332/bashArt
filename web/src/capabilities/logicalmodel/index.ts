@@ -11,6 +11,7 @@ export type {
   LogicalModelAdminPort,
   LogicalModelAdminWritePort,
   LogicalModelCatalogPort,
+  LogicalModelDefaultsAdminPort,
   LogicalModelDefaultsPort,
 } from './ports'
 export type {
@@ -25,6 +26,7 @@ export type {
   LogicalModelWriteInput,
   ModelDefaultResolveWire,
   ModelDefaultRowWire,
+  ModelDefaultSettingView,
   ModelDefaultView,
   LogicalPriceSKUWriteInput,
   LogicalRevisionPublishInput,

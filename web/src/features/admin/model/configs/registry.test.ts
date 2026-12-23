@@ -451,4 +451,20 @@ describe('admin 配置对象注册表', () => {
     expect(config?.gap).toBeUndefined()
     expect(config?.gapLabelKey).toBeUndefined()
   })
+
+  test('model-defaults 配置对象：B 组 / 系统默认模型面板 / 唯一路由与端口 / 无过时缺口', () => {
+    const config = configById('model-defaults')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('B')
+    expect(config?.route).toBe('/admin/model-defaults')
+    expect(config?.titleKey).toBe('admin.config.model-defaults.title')
+    expect(config?.descriptionKey).toBe('admin.config.model-defaults.description')
+    expect(config?.kind).toBe('model-defaults')
+    expect(config?.port).toBe('getModelDefaults')
+    // `/admin/model-defaults` 已由 logicalmodel 能力包后端端点接通，不再声明缺口占位。
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/model-defaults')).toHaveLength(1)
+    expect(ADMIN_CONFIGS.filter((item) => item.id === 'model-defaults')).toHaveLength(1)
+  })
 })

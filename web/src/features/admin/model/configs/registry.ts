@@ -461,6 +461,18 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     ],
   },
 
+  {
+    id: 'model-defaults',
+    group: 'B',
+    route: '/admin/model-defaults',
+    titleKey: 'admin.config.model-defaults.title',
+    descriptionKey: 'admin.config.model-defaults.description',
+    // 系统默认模型（logicalmodel 能力包）：`/admin/model-defaults` 的 system 作用域读 / 按槽位 CAS 写，
+    // 独立面板承载槽位表单；槽位轴与模型候选由能力包投影派生，注册表只声明页面形态与取数端口。
+    kind: 'model-defaults',
+    port: 'getModelDefaults',
+  },
+
   // ── C 支付 / 额度 ─────────────────────────────────────────────────────────
   {
     id: 'payments',

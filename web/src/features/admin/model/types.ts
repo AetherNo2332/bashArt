@@ -19,6 +19,7 @@ export type ConfigKind =
   | 'task-policy'
   | 'identity-policy'
   | 'assets-policy'
+  | 'model-defaults'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -885,8 +886,38 @@ export interface LogicalModelDetailView {
   }>
 }
 
-export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'
+/**
+ * 系统默认模型槽位（logicalmodel `/admin/model-defaults?scope=system` 行的域投影）。
+ * `modelId` 为空串表示该槽位未设置任何默认；`revision` 是该行的 CAS 水位（未设置过为 0）。
+ */
+export interface AdminModelDefaultSlot {
+  capability: string
+  modelId: string
+  revision: number
+}
 
+/**
+ * 可指派给默认槽位的模型候选（logicalmodel 后台模型投影的域投影）。
+ * `enabled` 由视图层过滤：停用模型不出现在可选列表，但仍用于回显已有默认的名字。
+ */
+export interface AdminModelDefaultOption {
+  id: string
+  code: string
+  name: string
+  capability: string
+  enabled: boolean
+}
+
+/**
+ * 系统默认模型读轴结果：已存默认行 + 后台模型候选。
+ * 槽位轴（哪些 capability 需要展示）由 model 层从两者派生，适配器只做 wire 翻译、不另写槽位清单。
+ */
+export interface AdminModelDefaultsView {
+  defaults: AdminModelDefaultSlot[]
+  options: AdminModelDefaultOption[]
+}
+
+export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'
 /** 单订单核对草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
 export interface BillingResolveDraft {
   orderId: string

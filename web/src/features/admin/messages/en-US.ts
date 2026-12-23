@@ -429,6 +429,8 @@ const messages = {
   'admin.config.models.description': 'Front display, supply lines, capabilities and defaults',
   'admin.config.logical-models.title': 'Logical model directory',
   'admin.config.logical-models.description': 'Frontend model codes, capabilities and published revisions',
+  'admin.config.model-defaults.title': 'System default models',
+  'admin.config.model-defaults.description': 'Default model per capability slot used when users have no personal override',
 
   // ── Logical model directory writes ──────────────────────────────────────
   'admin.logicalModel.action.publish': 'Publish revision',
@@ -737,6 +739,26 @@ const messages = {
   'admin.assetsPolicy.notice.conflict': 'Assets runtime policy was updated by someone else. Refresh and retry.',
   'admin.assetsPolicy.notice.resetSuccess': 'Restored to built-in default policy.',
   'admin.assetsPolicy.notice.resetFailed': 'Failed to restore default policy',
+
+  // ── System default models ───────────────────────────────────────────────
+  'admin.modelDefaults.unavailable': 'System default models are unavailable',
+  'admin.modelDefaults.description': 'System default model per capability slot. A user personal default takes precedence over it.',
+  'admin.modelDefaults.hint.system': 'These are system-level defaults. A user personal default wins; the backend revalidates that every model exists, is enabled and matches the slot capability.',
+  'admin.modelDefaults.section.slots': 'Default model per slot',
+  'admin.modelDefaults.slot.revision': 'Revision {revision}',
+  'admin.modelDefaults.picker.placeholder': 'Select a model',
+  'admin.modelDefaults.save': 'Save',
+  'admin.modelDefaults.saving': 'Saving…',
+  'admin.modelDefaults.retry': 'Reload',
+  'admin.modelDefaults.empty': 'No capability slot is available: publish an enabled logical model first.',
+  'admin.modelDefaults.dirtyHint': 'Unsaved changes. Save each edited slot before leaving.',
+  'admin.modelDefaults.error.empty': 'Select a model for this slot',
+  'admin.modelDefaults.error.notSelectable': 'This model cannot be assigned to the slot',
+  'admin.modelDefaults.error.noOptions': 'No enabled model matches this capability',
+  'admin.modelDefaults.notice.invalid': 'The selected model is not assignable; fix it before saving.',
+  'admin.modelDefaults.notice.saveSuccess': 'Saved {capability} default to {model}.',
+  'admin.modelDefaults.notice.saveFailed': 'Failed to save the system default model',
+  'admin.modelDefaults.notice.conflict': 'The system default model was updated by someone else. Reload and retry.',
 
   // ── Storage resources panel ──────────────────────────────────────────────
   'admin.resources.filter.keyword': 'Search by resource ID or object key',

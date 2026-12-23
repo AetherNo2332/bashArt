@@ -289,6 +289,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     taskAdapter,
     billingPorts,
     billingRuntime.appBillingAdapter,
+    logicalModelRuntime.appLogicalModelAdapter,
   )
   return (props) => createElement(module.AdminPage, { ports, ...props })
 })
