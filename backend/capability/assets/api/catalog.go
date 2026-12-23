@@ -1,3 +1,5 @@
+// axis: assets.api.catalog | root: AssetCatalog
+
 package api
 
 import (

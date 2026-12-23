@@ -1,3 +1,5 @@
+// axis: none
+
 // Package api is the only public surface of capability/affiliate: the
 // affiliate policy keys, the value types, the outward contract interfaces and
 // the error classification. It exports no functions, no entities and no store

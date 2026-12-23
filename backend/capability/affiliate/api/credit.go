@@ -1,3 +1,5 @@
+// axis: affiliate.api.credit | root: CreditRequest
+
 package api
 
 import (
@@ -5,8 +7,8 @@ import (
 	"time"
 )
 
-// Axis: the billing ledger-credit vocabulary. The credit facts and the applied
-// verdict are one invariant: one ledger credit per order reference.
+// The credit facts and the applied verdict are one invariant: one ledger credit
+// per order reference.
 
 // CreditRequest is the ledger credit submitted to billing's public credit
 // contract. Billing owns the entry type ("referral_commission"), the account

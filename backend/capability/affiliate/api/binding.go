@@ -1,3 +1,5 @@
+// axis: affiliate.api.binding | root: Binder
+
 package api
 
 import (

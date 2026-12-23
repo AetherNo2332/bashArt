@@ -1,12 +1,13 @@
+// axis: assets.api.user-oss | root: UserOSSConfig
+
 package api
 
 import (
 	"time"
 )
 
-// Axis: the user-owned OSS setting vocabulary. The masked config, its revision
-// history, the save body, the persisted revision row and the connectivity verdict
-// are one invariant: one user's own OSS placement.
+// The masked config, its revision history, the save body, the persisted revision
+// row and the connectivity verdict are one invariant: one user's own OSS placement.
 
 // User OSS provider vocabulary. local is a platform-side placement, never a
 // user choice, and is absent from the user_oss_settings CHECK constraint.

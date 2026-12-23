@@ -1,3 +1,5 @@
+// axis: identity.api.outbound | root: OutboundRequest
+
 package api
 
 // OutboundRequest is the transport-neutral egress request the capability hands to

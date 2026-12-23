@@ -1,3 +1,5 @@
+// axis: identity.api.request-fingerprint | root: RequestFingerprint
+
 package api
 
 // RequestFingerprint is the transport evidence identity records on the audit

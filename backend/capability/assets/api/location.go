@@ -1,3 +1,5 @@
+// axis: assets.api.location | root: StorageLocation
+
 package api
 
 import (

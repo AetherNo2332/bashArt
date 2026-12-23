@@ -1,8 +1,10 @@
+// axis: identity.api.public-auth | root: PublicAuthSettings
+
 package api
 
-// Axis: the public login projection. The login configuration snapshot, the OIDC
-// provider views and the bound public identity are one invariant: what an
-// unauthenticated caller may know before a session exists.
+// The login configuration snapshot, the OIDC provider views and the bound public
+// identity are one invariant: what an unauthenticated caller may know before a
+// session exists.
 
 // PublicAuthUser is the public projection of a bound federated identity. When no
 // identity is bound both Provider and Subject stay empty — the raw account is

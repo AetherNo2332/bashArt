@@ -1,3 +1,5 @@
+// axis: identity.api.identity | root: Identity
+
 package api
 
 import (

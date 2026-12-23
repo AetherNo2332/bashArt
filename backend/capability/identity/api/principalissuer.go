@@ -1,3 +1,5 @@
+// axis: identity.api.principal-issuer | root: PrincipalIssuer
+
 package api
 
 import (

@@ -1,12 +1,13 @@
+// axis: identity.api.oauth | root: Provider
+
 package api
 
 import (
 	"time"
 )
 
-// Axis: the federated-login vocabulary. The provider row, the begin and complete
-// requests and the redirect URL are one invariant: one PKCE authorization-code
-// flow.
+// The provider row, the begin and complete requests and the redirect URL are one
+// invariant: one PKCE authorization-code flow.
 
 // Client authentication methods accepted at the OAuth token endpoint. They
 // only take effect when the provider row carries a client secret; a public

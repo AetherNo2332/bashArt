@@ -1,3 +1,5 @@
+// axis: assets.api.offload | root: OffloadJob
+
 package api
 
 import (

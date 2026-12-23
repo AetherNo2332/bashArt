@@ -1,3 +1,5 @@
+// axis: assets.api.migration | root: MigrationJob
+
 package api
 
 import (

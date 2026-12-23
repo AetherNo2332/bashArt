@@ -1,3 +1,5 @@
+// axis: identity.api.session | root: Session
+
 package api
 
 import (

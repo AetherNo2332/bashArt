@@ -1,3 +1,5 @@
+// axis: identity.api.admin-directory | root: AdminDirectory
+
 package api
 
 import (

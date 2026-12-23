@@ -1,12 +1,14 @@
+// axis: identity.api.principal | root: Principal
+
 package api
 
 import (
 	"bashart/backend/foundation/identity"
 )
 
-// Axis: the authorization subject vocabulary. The permission ladder, the resolved
-// principal and the access request are one invariant: one authorization decision
-// reads all three. The three shapes are declared once in foundation/identity so a
+// The permission ladder, the resolved principal and the access request are one
+// invariant: one authorization decision reads all three. The three shapes are
+// declared once in foundation/identity so a
 // consumer domain can name them without an api→api import edge.
 
 // Capability is the single permission axis of a principal. The four values are

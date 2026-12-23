@@ -1,3 +1,5 @@
+// axis: identity.api.registration | root: RegistrationPolicy
+
 package api
 
 // RegistrationPolicy is the access registration facts that govern both

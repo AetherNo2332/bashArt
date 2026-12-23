@@ -1,3 +1,5 @@
+// axis: identity.api.oauth-state | root: OAuthState
+
 package api
 
 import (

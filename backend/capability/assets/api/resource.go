@@ -1,3 +1,5 @@
+// axis: assets.api.resource | root: Resource
+
 package api
 
 import (

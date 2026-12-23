@@ -1,11 +1,13 @@
+// axis: identity.api.code | root: Code
+
 package api
 
 import (
 	"time"
 )
 
-// Axis: the verification-code vocabulary. The stored row and its caller-facing
-// projection are one invariant: a challenge never carries the secret.
+// The stored row and its caller-facing projection are one invariant: a challenge
+// never carries the secret.
 
 // Code is one verification-code row. CodeHash never leaves the process.
 type Code struct {

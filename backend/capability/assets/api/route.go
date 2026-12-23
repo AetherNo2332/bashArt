@@ -1,3 +1,5 @@
+// axis: assets.api.route | root: RouteDecision
+
 package api
 
 // Write route targets selected by the routing decision for a new resource.

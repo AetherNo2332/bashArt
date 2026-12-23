@@ -1,3 +1,5 @@
+// axis: affiliate.api.commission-listing | root: CommissionReader
+
 package api
 
 import (

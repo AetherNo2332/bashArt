@@ -1,3 +1,5 @@
+// axis: assets.api.resource-reader | root: ResourceReader
+
 package api
 
 import (

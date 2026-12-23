@@ -1,3 +1,5 @@
+// axis: assets.api.media-probe | root: MediaProber
+
 package api
 
 // MediaProber inspects media bytes with a pure-Go parser (no ffmpeg, no shell).

@@ -1,3 +1,5 @@
+// axis: assets.api.location-backend | root: LocationBackend
+
 package api
 
 // LocationBackend is the resolved object-storage backend that owns the bytes of

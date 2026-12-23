@@ -1,3 +1,5 @@
+// axis: affiliate.api.policy | root: Settings
+
 package api
 
 import (

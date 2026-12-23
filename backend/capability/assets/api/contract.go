@@ -1,3 +1,5 @@
+// axis: none
+
 // Package api is the only public surface of capability/assets: the storage and
 // media capability of bashArt. It owns object ingest (direct, server-side and
 // chunked), signed read URLs, deletion arbitration, the OSS-offload outbox,

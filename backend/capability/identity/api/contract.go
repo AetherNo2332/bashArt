@@ -1,3 +1,5 @@
+// axis: none
+
 // Package api is the only public surface of capability/identity: principals and
 // session resolution, target authorization, worker grants and the account
 // workflows (local credentials, verification codes, federated login, profile and

@@ -1,3 +1,5 @@
+// axis: identity.api.delivery | root: Delivery
+
 package api
 
 import (

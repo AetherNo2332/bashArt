@@ -1,3 +1,5 @@
+// axis: affiliate.api.admin | root: AdminPromoterReader
+
 package api
 
 import (

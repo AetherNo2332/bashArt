@@ -1,3 +1,5 @@
+// axis: identity.api.target-authorizer | root: TargetAuthorizer
+
 package api
 
 import (

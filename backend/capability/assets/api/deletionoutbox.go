@@ -1,3 +1,5 @@
+// axis: assets.api.deletion-outbox | root: DeletionJob
+
 package api
 
 import (

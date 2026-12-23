@@ -1,3 +1,5 @@
+// axis: assets.api.resource-scope | root: ResourceScope
+
 package api
 
 // ResourceScope is one opaque ownership scope of a resource. Type names the

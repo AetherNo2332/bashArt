@@ -1,3 +1,5 @@
+// axis: identity.api.profile | root: Profile
+
 package api
 
 import (

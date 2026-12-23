@@ -1,3 +1,5 @@
+// axis: assets.api.resource-manager | root: ResourceManager
+
 package api
 
 import (

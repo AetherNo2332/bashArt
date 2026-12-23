@@ -1,3 +1,5 @@
+// axis: none
+
 package api
 
 import (

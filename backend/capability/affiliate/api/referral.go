@@ -1,3 +1,5 @@
+// axis: affiliate.api.referral | root: OverviewReader
+
 package api
 
 import (

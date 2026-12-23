@@ -1,11 +1,13 @@
+// axis: identity.api.grant | root: GrantRequest
+
 package api
 
 import (
 	"time"
 )
 
-// Axis: the grant vocabulary. The request, the issued bearer token and the verified
-// claims are one invariant: a grant is only meaningful as that triple.
+// The request, the issued bearer token and the verified claims are one invariant:
+// a grant is only meaningful as that triple.
 
 // GrantRequest asks for one grant. For a worker grant (run lease or task grant)
 // Body is the payload the grant is bound to: verifying a different body fails.

@@ -1,3 +1,5 @@
+// axis: affiliate.api.commission | root: Commissioner
+
 package api
 
 import (

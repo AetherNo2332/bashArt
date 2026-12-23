@@ -1,3 +1,5 @@
+// axis: assets.api.usage-scope | root: UserScopeUsage
+
 package api
 
 import (

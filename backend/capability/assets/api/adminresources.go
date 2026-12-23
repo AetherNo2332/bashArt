@@ -1,3 +1,5 @@
+// axis: assets.api.admin-resources | root: AdminResources
+
 package api
 
 import (

@@ -1,12 +1,13 @@
+// axis: assets.api.quota | root: QuotaStatus
+
 package api
 
 import (
 	"time"
 )
 
-// Axis: the storage-quota admission vocabulary this capability mirrors. The quota
-// status read model and the reservation request are one invariant: both describe
-// one account's admission against the injected storagequota port.
+// The quota status read model and the reservation request are one invariant:
+// both describe one account's admission against the injected storagequota port.
 
 // QuotaStatus is the read model handed back by the injected storagequota
 // port. Fields mirror the storagequota contract; assembly maps the capability's

@@ -1,3 +1,5 @@
+// axis: assets.api.deletion | root: ResourceOutcome
+
 package api
 
 // ResourceOutcome classifies one requested resource in a delete, trash or

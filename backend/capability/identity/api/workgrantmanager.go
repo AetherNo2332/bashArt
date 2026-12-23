@@ -1,3 +1,5 @@
+// axis: identity.api.work-grant-manager | root: WorkerGrantManager
+
 package api
 
 import (

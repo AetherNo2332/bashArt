@@ -1,3 +1,5 @@
+// axis: identity.api.authenticator | root: Authenticator
+
 package api
 
 import (
