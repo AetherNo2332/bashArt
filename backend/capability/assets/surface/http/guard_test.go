@@ -213,6 +213,8 @@ func TestWriteClassified_MapsTheCapabilityErrors(t *testing.T) {
 		{"quota unavailable", api.ErrQuotaUnavailable, http.StatusServiceUnavailable, "assets.quota_unavailable"},
 		{"too many sessions", api.ErrTooManySessions, http.StatusTooManyRequests, "assets.too_many_sessions"},
 		{"store unavailable", api.ErrStoreUnavailable, http.StatusServiceUnavailable, "assets.unavailable"},
+		{"policy revision conflict", api.ErrRevisionConflict, http.StatusConflict, "assets.revision_conflict"},
+		{"invalid assets policy", api.ErrInvalidPolicy, http.StatusBadRequest, "assets.invalid_policy"},
 	}
 	for _, tc := range cases {
 		for _, variant := range []struct {
