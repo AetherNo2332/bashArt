@@ -139,4 +139,4 @@
 依据：`docs/design/gen2/open-decisions-2026-12-23.md` 的 OD-2026-12-23-13；`docs/design/gen2/admin-settings-capability-policy-2026-12-23.md`。本轮**没有新增任何依赖**（`package.json` / `bun.lock` 未变）。
 
 - **前端守卫验证（2026-12-23 实测）**：`node scripts/guard.mjs` 通过（1077 文件）；`bun test scripts/guard.test.ts` 44 pass / 0 fail。新增硬判规则 G43 / G44（管理员配置注册表完整性、管理员策略入口冻结）已登记并带夹具（提交 `bc5a02517`；该提交同时混入 10 个 `backend/capability/identity/**` 文件，见 OD-2026-12-23-13 关联提交）。
-- **关联**：OD-2026-12-23-13 / B4。B4 删除 `runtime_policy` 页/键与 `mapperFor` 后，须同步移除 `web/scripts/guard.mjs` 的 `ADMIN_POLICY_ENTRY_LEGACY` 与 `ADMIN_POLICY_MAPPER_LEGACY` 存量 legacy 清单。
+- **关联**：OD-2026-12-23-13 / B4。B4（提交 `a0bc94c7a`）删除 `runtime_policy` 页/键与 `mapperFor` 的 `runtime_policy` 分支后，`web/scripts/guard.mjs` 的 `ADMIN_POLICY_ENTRY_LEGACY` 已为 `new Set()`；`ADMIN_POLICY_MAPPER_LEGACY` 尚余 5 个 key（`storage.system`、`allow_user_s3`、`auto_refund_enabled`、`response_interception`、`site_appearance`），待各能力包逐包迁移后逐个删除，不再要求随 `runtime_policy` 一并清空。
