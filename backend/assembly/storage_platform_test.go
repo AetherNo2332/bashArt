@@ -50,7 +50,7 @@ func newPlatformStorageGraph(t *testing.T) *assembly.Platform {
 				Objects: objects,
 				Local:   objects,
 				SealKey: bytes.Repeat([]byte("s"), 32),
-				LocationDriverBuilder: func(cfg assembly.PlacementDriverConfig) (assembly.Objects, error) {
+				LocationDriverBuilder: func(cfg assembly.PlacementDriverConfig, _ assembly.StorageTuning) (assembly.Objects, error) {
 					return objects, nil
 				},
 			},

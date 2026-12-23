@@ -180,6 +180,22 @@ func (c *RESPClient) Ping(ctx context.Context) error {
 	return nil
 }
 
+// Info returns the raw INFO reply of the server, clients, memory and stats
+// sections. It is a read-only diagnostic command: the projection onto typed
+// fields belongs to the observability capability, so this adapter runs exactly
+// one command and returns its text.
+func (c *RESPClient) Info(ctx context.Context) (string, error) {
+	reply, err := c.do(ctx, "INFO", "server", "clients", "memory", "stats")
+	if err != nil {
+		return "", err
+	}
+	text, ok := reply.(string)
+	if !ok {
+		return "", fmt.Errorf("%w: INFO reply %T", ErrRESP, reply)
+	}
+	return text, nil
+}
+
 // do writes one command and reads exactly one reply. A broken connection is
 // dropped and reported, never retried: replaying INCR/EVAL blindly would break
 // the counter contract.

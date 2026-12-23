@@ -62,6 +62,8 @@ func run() error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// The process start instant is the uptime origin of the performance surface.
+	startedAt := time.Now()
 
 	db, err := infra.OpenDatabase(cfg.Database)
 	if err != nil {
@@ -85,6 +87,10 @@ func run() error {
 	log.Printf("server: redis driver=%s", cfg.Redis.Driver)
 	var cmd infra.Commander
 	var closeRedis func() error
+	// Redis INFO is the read-only diagnostic axis of the administrator
+	// performance surface. Only the RESP driver can answer it; the in-process
+	// memory commander has no such command, so that axis stays unwired.
+	var redisInfo func(context.Context) (string, error)
 	switch cfg.Redis.Driver {
 	case "memory":
 		memoryCmd := infra.NewMemoryCommander()
@@ -97,6 +103,7 @@ func run() error {
 		}
 		cmd = redisClient
 		closeRedis = redisClient.Close
+		redisInfo = redisClient.Info
 	}
 	defer func() {
 		if err := closeRedis(); err != nil {
@@ -171,8 +178,8 @@ func run() error {
 					SealKey: descriptorKey(),
 					// ActiveStorageBuilder maps the persisted platform runtime onto
 					// the infra drivers; assembly owns the persisted-vs-env decision.
-					ActiveStorageBuilder: func(snap assembly.PlatformStorageSnapshot) (assembly.Objects, assembly.Local, error) {
-						built, err := infra.NewStorage(platformSnapshotToStorageConfig(snap), localRoot, freeBudget)
+					ActiveStorageBuilder: func(snap assembly.PlatformStorageSnapshot, tuning assembly.StorageTuning) (assembly.Objects, assembly.Local, error) {
+						built, err := infra.NewStorage(platformSnapshotToStorageConfig(snap, tuning), localRoot, freeBudget)
 						if err != nil {
 							return nil, nil, err
 						}
@@ -180,8 +187,8 @@ func run() error {
 					},
 					// LocationDriverBuilder maps one decoded placement snapshot onto
 					// its driver. The resolver opens the sealed credential copy first.
-					LocationDriverBuilder: func(cfg assembly.PlacementDriverConfig) (assembly.Objects, error) {
-						built, err := infra.NewStorage(placementToStorageConfig(cfg), localRoot, freeBudget)
+					LocationDriverBuilder: func(cfg assembly.PlacementDriverConfig, tuning assembly.StorageTuning) (assembly.Objects, error) {
+						built, err := infra.NewStorage(placementToStorageConfig(cfg, tuning), localRoot, freeBudget)
 						if err != nil {
 							return nil, err
 						}
@@ -202,6 +209,14 @@ func run() error {
 					// overlays the live auto_refund_enabled policysettings switch.
 					Thresholds: assembly.BillingThresholdsFromDurations(cfg.BillingReviewStaleAfter, cfg.BillingAutoRefundCutoff),
 					Location:   location,
+				},
+				// The administrator performance surface reads the process itself:
+				// the database pool through the shared handle, and Redis INFO when
+				// the RESP driver is active (the memory driver has no INFO, so that
+				// axis fails closed instead of reporting zeros).
+				Observability: assembly.ObservabilityDeps{
+					RedisInfo: redisInfo,
+					StartedAt: startedAt,
 				},
 			},
 			ProviderOutbound:            providerOutbound,
@@ -331,7 +346,7 @@ func checkStorageConsistency(ctx context.Context, graph *assembly.Platform) erro
 // platformSnapshotToStorageConfig maps the persisted platform runtime onto the
 // infra StorageConfig shape. It only projects fields; driver rules and
 // validation stay in infra.NewStorage.
-func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot) infra.StorageConfig {
+func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot, tuning assembly.StorageTuning) infra.StorageConfig {
 	delivery := infra.Delivery{
 		Provider:          snap.Driver,
 		CDNBaseURL:        snap.CDNBaseURL,
@@ -340,9 +355,14 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot) infr
 		AllowPrivateProxy: snap.AllowPrivateProxy,
 		PathPrefix:        snap.PathPrefix,
 	}
+	tuningOut := infra.StorageTuning{
+		TransferTimeout:        tuning.TransferTimeout,
+		MaxErrorBodyBytes:      tuning.MaxErrorBodyBytes,
+		MaxBufferedUploadBytes: tuning.MaxBufferedUploadBytes,
+	}
 	switch snap.Driver {
 	case "local":
-		return infra.StorageConfig{Driver: "local", Local: infra.LocalConfig{PublicBaseURL: snap.PublicBaseURL}, Delivery: delivery}
+		return infra.StorageConfig{Driver: "local", Local: infra.LocalConfig{PublicBaseURL: snap.PublicBaseURL}, Delivery: delivery, Tuning: tuningOut}
 	case "s3":
 		return infra.StorageConfig{Driver: "s3", S3: infra.S3Config{
 			Endpoint:          snap.Endpoint,
@@ -356,7 +376,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot) infr
 			PathStyleExplicit: snap.PathStyle,
 			CDNBaseURL:        snap.CDNBaseURL,
 			Secure:            !strings.HasPrefix(snap.Endpoint, "http://"),
-		}, Delivery: delivery}
+		}, Delivery: delivery, Tuning: tuningOut}
 	case "aliyun":
 		return infra.StorageConfig{Driver: "aliyun", Aliyun: infra.AliyunConfig{
 			Endpoint:        snap.Endpoint,
@@ -364,7 +384,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot) infr
 			AccessKeyID:     snap.AccessKeyID,
 			SecretAccessKey: snap.AccessKeySecret,
 			CDNBaseURL:      snap.CDNBaseURL,
-		}, Delivery: delivery}
+		}, Delivery: delivery, Tuning: tuningOut}
 	case "tencent":
 		return infra.StorageConfig{Driver: "tencent", Tencent: infra.TencentConfig{
 			Endpoint:        snap.Endpoint,
@@ -373,7 +393,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot) infr
 			AccessKeyID:     snap.AccessKeyID,
 			SecretAccessKey: snap.AccessKeySecret,
 			CDNBaseURL:      snap.CDNBaseURL,
-		}, Delivery: delivery}
+		}, Delivery: delivery, Tuning: tuningOut}
 	case "volcengine":
 		return infra.StorageConfig{Driver: "volcengine", Volcengine: infra.VolcengineConfig{
 			Endpoint:        snap.Endpoint,
@@ -382,7 +402,7 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot) infr
 			AccessKeyID:     snap.AccessKeyID,
 			SecretAccessKey: snap.AccessKeySecret,
 			CDNBaseURL:      snap.CDNBaseURL,
-		}, Delivery: delivery}
+		}, Delivery: delivery, Tuning: tuningOut}
 	case "qiniu":
 		return infra.StorageConfig{Driver: "qiniu", Qiniu: infra.QiniuConfig{
 			Endpoint:        snap.Endpoint,
@@ -391,16 +411,16 @@ func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot) infr
 			AccessKeyID:     snap.AccessKeyID,
 			SecretAccessKey: snap.AccessKeySecret,
 			CDNBaseURL:      snap.CDNBaseURL,
-		}, Delivery: delivery}
+		}, Delivery: delivery, Tuning: tuningOut}
 	default:
-		return infra.StorageConfig{Driver: snap.Driver, Delivery: delivery}
+		return infra.StorageConfig{Driver: snap.Driver, Delivery: delivery, Tuning: tuningOut}
 	}
 }
 
 // placementToStorageConfig maps one decoded placement snapshot onto the infra
 // StorageConfig shape. Fields the snapshot does not carry (region for some
 // drivers, s3 preset, path style, CDN auth mode) stay at infra defaults.
-func placementToStorageConfig(cfg assembly.PlacementDriverConfig) infra.StorageConfig {
+func placementToStorageConfig(cfg assembly.PlacementDriverConfig, tuning assembly.StorageTuning) infra.StorageConfig {
 	snap := assembly.PlatformStorageSnapshot{
 		Driver:            cfg.Provider,
 		Bucket:            cfg.Bucket,
@@ -418,7 +438,7 @@ func placementToStorageConfig(cfg assembly.PlacementDriverConfig) infra.StorageC
 		S3Preset:          cfg.S3Preset,
 		PathStyle:         cfg.PathStyle,
 	}
-	return platformSnapshotToStorageConfig(snap)
+	return platformSnapshotToStorageConfig(snap, tuning)
 }
 
 func validateGrantKeyEnv(raw string, required bool) error {
