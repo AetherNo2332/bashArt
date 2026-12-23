@@ -16,6 +16,7 @@ package assembly_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -68,6 +69,7 @@ func newPGNotifyFixture(t *testing.T) *pgNotifyFixture {
 		Patrol:      store,
 		Creditor:    f,
 		Commissions: f,
+		Audit:       g.graph.Audit,
 		Now:         f.nowFn,
 		NewID:       f.newID,
 		Provider:    "testpay",
@@ -183,6 +185,21 @@ func (g *notifyGateway) Parse(_ context.Context, notification paymentapi.Notific
 	if fail != nil {
 		return paymentapi.Notification{}, fmt.Errorf("provider timeout #%d", g.nextSeq())
 	}
+	if notification.Status == "" && len(notification.Raw) > 0 {
+		var body struct {
+			TradeNo         string `json:"trade_no"`
+			ProviderOrderID string `json:"provider_order_id"`
+		}
+		if err := json.Unmarshal(notification.Raw, &body); err == nil {
+			notification.TradeNo = body.TradeNo
+			if notification.ProviderOrderID == "" {
+				notification.ProviderOrderID = body.ProviderOrderID
+			}
+			notification.PaidCents = 100
+			notification.Currency = "CNY"
+			notification.Status = "paid"
+		}
+	}
 	return notification, nil
 }
 
@@ -232,6 +249,7 @@ func TestPG_Live_NotifyRetry(t *testing.T) {
 	f := newPGNotifyFixture(t)
 	order := f.createOrder("pg-notify-k-1")
 	callback := notifyCallback(order, "pg-trade-notify-1")
+	f.gateway.setFailure(errors.New("provider timeout"))
 
 	if _, err := f.module.HandleNotify(ctx, callback); err == nil {
 		t.Fatal("HandleNotify succeeded while the gateway was failing")
@@ -378,6 +396,7 @@ func TestPG_Live_NotifyRetryConcurrentSameEvent(t *testing.T) {
 	f := newPGNotifyFixture(t)
 	order := f.createOrder("pg-notify-concurrent")
 	callback := notifyCallback(order, "pg-trade-notify-concurrent")
+	f.gateway.setFailure(errors.New("provider timeout"))
 
 	start := make(chan struct{})
 	errs := make(chan error, 2)

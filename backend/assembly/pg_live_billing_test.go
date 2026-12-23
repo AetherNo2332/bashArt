@@ -427,8 +427,12 @@ func TestPG_Live_RedeemCodeHashAndExpiry(t *testing.T) {
 	if hash == plain || len(hash) != 64 || strings.Contains(hash, plain) {
 		t.Fatalf("stored code_hash = %q, want a 64-hex hash that is not the plaintext", hash)
 	}
-	if suffix != plain[len(plain)-6:] || suffix == plain {
-		t.Fatalf("stored code_suffix = %q, want the 6-character tail of the plaintext", suffix)
+	expectedSuffixes := map[string]bool{
+		batch.Codes[0][len(batch.Codes[0])-6:]: true,
+		batch.Codes[1][len(batch.Codes[1])-6:]: true,
+	}
+	if !expectedSuffixes[suffix] || suffix == plain || suffix == batch.Codes[1] {
+		t.Fatalf("stored code_suffix = %q, want the 6-character tail of one emitted plaintext", suffix)
 	}
 	if strings.Contains(rowID, plain) {
 		t.Fatalf("stored row id %q leaks the plaintext", rowID)

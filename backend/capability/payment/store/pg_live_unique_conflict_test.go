@@ -21,6 +21,7 @@ import (
 
 	"bashart/backend/capability/payment/api"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/migrations"
 )
 
@@ -42,7 +43,13 @@ func TestPG_Live_PaymentUniqueConflictClassification(t *testing.T) {
 	if err := migrations.ApplyDialect(ctx, db, "postgres"); err != nil {
 		t.Fatalf("apply migrations on postgres: %v", err)
 	}
-	seedProduct(t, db, "prod-1", 10)
+	now := fixedClock.Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(ctx,
+		sqltext.Rebind(`INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, kind, storage_bytes, storage_days, per_user_limit, created_at, updated_at)
+		 VALUES (?, ?, 1000000, 100, 'CNY', ?, TRUE, 'credits', 0, 0, 0, ?, ?)`, "postgres"),
+		"prod-1", "prod-1", int64(10), now, now); err != nil {
+		t.Fatalf("seed product prod-1 on postgres: %v", err)
+	}
 
 	handle, err := sqldb.Open(db, "postgres")
 	if err != nil {

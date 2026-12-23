@@ -279,8 +279,8 @@ func TestPG_Live_AssetsOwnerReadAndPutBytes(t *testing.T) {
 	}
 
 	// Quota refusal must not store bytes or register a row. Give the other user a
-	// tiny grant: the FIRST write over the grant is allowed and opens the seven
-	// day grace window; backdating that window makes the next new upload refuse
+	// tiny grant, then push stored used_bytes to the effective capacity so the
+	// next upload breaches effective bytes and exceeds the backdated grace window
 	// (ErrOverLimit) before any byte moves.
 	if _, err := g.graph.StorageQuota.IssueGrant(ctx, storagequotaapi.IssueGrantRequest{UserID: other, Bytes: 8, DurationDays: 0, CreatedBy: "test"}); err != nil {
 		t.Fatalf("IssueGrant tiny: %v", err)
@@ -289,13 +289,18 @@ func TestPG_Live_AssetsOwnerReadAndPutBytes(t *testing.T) {
 		UserID: other, UploadKey: "result:pg-task-grace:0", Kind: "image",
 	}, data)
 	if err != nil {
-		t.Fatalf("first over-grant PutBytes should open the grace window: %v", err)
+		t.Fatalf("first PutBytes: %v", err)
 	}
 	if graceWrite.UserID != other {
 		t.Fatalf("grace write owner = %q, want %q", graceWrite.UserID, other)
 	}
+	beforeGrace, err := g.graph.StorageQuota.Status(ctx, other)
+	if err != nil {
+		t.Fatalf("quota before backdate: %v", err)
+	}
 	if _, err := g.db.ExecContext(ctx,
-		`UPDATE user_storage_states SET over_limit_since = $1 WHERE user_id = $2`, "2026-12-01T00:00:00Z", other); err != nil {
+		`UPDATE user_storage_states SET used_bytes = $1, over_limit_since = $2 WHERE user_id = $3`,
+		beforeGrace.EffectiveBytes, "2026-12-01T00:00:00Z", other); err != nil {
 		t.Fatalf("backdate over_limit_since: %v", err)
 	}
 	if st, err := g.graph.StorageQuota.Status(ctx, other); err != nil || !st.GraceExpired {

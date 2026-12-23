@@ -110,6 +110,9 @@ func TestPG_Live_IdentityOIDCCompleteAndSubjectRoundTrip(t *testing.T) {
 	module, err := identity.New(identityapi.Deps{
 		Directory: st, Registrar: st, Sessions: st, Identities: st, Codes: st, States: st,
 		KV: oauthTestKV{}, Mail: oauthTestMail{},
+		Policy:           oauthTestPolicy{},
+		Audit:            oauthTestAudit{},
+		Admin:            st,
 		Now:              func() time.Time { return now },
 		NewID:            func() (string, error) { nextID++; return fmt.Sprintf("00000000-0000-7000-8000-%012d", nextID), nil },
 		Fetch:            fetch,
