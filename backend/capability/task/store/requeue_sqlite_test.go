@@ -13,7 +13,7 @@ import (
 )
 
 // pendingTaskMigration00080 mirrors the exact DDL returned for
-// backend/migrations/00080_task.sql so real SQLite tests exercise requeue and
+// backend/migrations/00081_task.sql so real SQLite tests exercise requeue and
 // attempts before the integrator commits the migration file.
 const pendingTaskMigration00080 = `
 CREATE TABLE IF NOT EXISTS task_attempts (

@@ -166,9 +166,9 @@ async function mount(options: {
     })
   }
   const tabButton = (label: string) => {
-    const group = win.document.querySelector('[role="group"]')
-    if (group === null) return undefined
-    return Array.from(group.querySelectorAll('button')).find(
+    const dialog = win.document.querySelector('[role="dialog"]')
+    if (dialog === null) return undefined
+    return Array.from(dialog.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === label,
     ) as HTMLButtonElement | undefined
   }
@@ -261,21 +261,24 @@ describe('UserDetailDrawer 分页签渲染', () => {
       await view.renderWithUser('u-2')
       expect(view.detailCalls).toEqual(['u-1', 'u-2'])
       expect(view.dialog()?.textContent).toContain('user-u-2')
-      expect(view.tabButton(zh['admin.users.detail.title'])?.getAttribute('aria-pressed')).toBe('true')
+      expect(view.tabButton(zh['admin.users.detail.tab.overview'])?.getAttribute('aria-selected')).toBe('true')
     } finally {
       await view.cleanup()
     }
   })
 
-  test('未接通的账本与任务页签如实展示 subpanelsPending 提示', async () => {
+  test('账本 / 任务 / 审计页签挂载各自子面板', async () => {
     const zh = await loadMessages()
     const view = await mount()
     try {
-      await view.click(view.tabButton(zh['admin.group.billing'])!)
-      expect(view.dialog()?.textContent).toContain(zh['admin.users.detail.subpanelsPending'])
+      await view.click(view.tabButton(zh['admin.users.detail.tab.creditLedger'])!)
+      expect(view.dialog()?.textContent).toContain(zh['admin.users.credit.ledgerTitle'])
 
-      await view.click(view.tabButton(zh['admin.field.taskCenterEnabled'])!)
-      expect(view.dialog()?.textContent).toContain(zh['admin.users.detail.subpanelsPending'])
+      await view.click(view.tabButton(zh['admin.users.detail.tab.tasks'])!)
+      expect(view.dialog()?.textContent).toContain(zh['admin.users.tasks.title'])
+
+      await view.click(view.tabButton(zh['admin.users.detail.tab.audit'])!)
+      expect(view.dialog()?.textContent).toContain(zh['admin.users.audit.title'])
     } finally {
       await view.cleanup()
     }

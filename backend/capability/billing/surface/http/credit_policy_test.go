@@ -65,10 +65,11 @@ func (f *fakeCreditPolicy) ResetCreditPolicy(_ context.Context, actorUserID stri
 func newCreditPolicyHandler(t *testing.T, cp api.CreditPolicyManager) *Handler {
 	t.Helper()
 	h, err := New(Deps{
-		Wallet:       &fakeWallet{},
-		Orders:       &fakeOrders{},
-		Admin:        &fakeAdmin{},
-		CreditPolicy: cp,
+		Wallet:        &fakeWallet{},
+		Orders:        &fakeOrders{},
+		Admin:         &fakeAdmin{},
+		AdminAccounts: &fakeAdminAccounts{},
+		CreditPolicy:  cp,
 		UserID: func(r *http.Request) (string, bool) {
 			id, _ := r.Context().Value(callerKey{}).(string)
 			return id, id != ""

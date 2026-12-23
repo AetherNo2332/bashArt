@@ -12,7 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// skillsTestDDL mirrors the exact SQL DDL proposed for backend/migrations/00081_skills.sql.
+// skillsTestDDL mirrors the exact SQL DDL proposed for backend/migrations/00082_skills.sql.
 const skillsTestDDL = `
 CREATE TABLE IF NOT EXISTS skills (
   id                 TEXT PRIMARY KEY,
