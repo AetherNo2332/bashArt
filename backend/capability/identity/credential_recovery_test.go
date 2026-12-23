@@ -27,18 +27,18 @@ func TestChangeEmail_RequiresReauthAndBoundCode(t *testing.T) {
 	}
 
 	// The anonymous code endpoint never mints a change-email code.
-	if _, err := module.RequestCode(ctx, "new@example.com", "email", "change_email"); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := module.RequestCode(ctx, "new@example.com", "email", "change_email", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("anonymous change_email request = %v, want ErrUnauthenticated", err)
 	}
 
 	// Requesting the code needs the current password.
-	if _, err := module.RequestAccountCode(ctx, alice.UserID, alice.ID, "new@example.com", "email", "change_email", ""); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := module.RequestAccountCode(ctx, alice.UserID, alice.ID, "new@example.com", "email", "change_email", "", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("change_email request without a password = %v, want ErrUnauthenticated", err)
 	}
-	if _, err := module.RequestAccountCode(ctx, alice.UserID, alice.ID, "new@example.com", "email", "change_email", "wrong-password"); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := module.RequestAccountCode(ctx, alice.UserID, alice.ID, "new@example.com", "email", "change_email", "wrong-password", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("change_email request with a wrong password = %v, want ErrUnauthenticated", err)
 	}
-	if _, err := module.RequestAccountCode(ctx, alice.UserID, alice.ID, "new@example.com", "email", "change_email", "alice-password-1"); err != nil {
+	if _, err := module.RequestAccountCode(ctx, alice.UserID, alice.ID, "new@example.com", "email", "change_email", "alice-password-1", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("change_email request with the right password: %v", err)
 	}
 	code := codeFor(t, backend, "new@example.com", "change_email")
@@ -107,7 +107,7 @@ func TestChangeEmail_RequiresReauthAndBoundCode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("register carol: %v", err)
 		}
-		if _, err := module.RequestAccountCode(ctx, carol.UserID, carol.ID, "carol-new@example.com", "email", "change_email", "carol-password-1"); err != nil {
+		if _, err := module.RequestAccountCode(ctx, carol.UserID, carol.ID, "carol-new@example.com", "email", "change_email", "carol-password-1", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("request change_email code: %v", err)
 		}
 		code := codeFor(t, backend, "carol-new@example.com", "change_email")
@@ -145,7 +145,7 @@ func TestChangeEmail_RequiresReauthAndBoundCode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("issue stale session: %v", err)
 		}
-		if _, err := module.RequestAccountCode(ctx, federated.ID, stale.ID, "fed-new@example.com", "email", "change_email", ""); !errors.Is(err, api.ErrUnauthenticated) {
+		if _, err := module.RequestAccountCode(ctx, federated.ID, stale.ID, "fed-new@example.com", "email", "change_email", "", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Fatalf("passwordless account without reauth = %v, want ErrUnauthenticated", err)
 		}
 
@@ -153,7 +153,7 @@ func TestChangeEmail_RequiresReauthAndBoundCode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("issue reauthenticated session: %v", err)
 		}
-		if _, err := module.RequestAccountCode(ctx, federated.ID, reauth.ID, "fed-new@example.com", "email", "change_email", ""); err != nil {
+		if _, err := module.RequestAccountCode(ctx, federated.ID, reauth.ID, "fed-new@example.com", "email", "change_email", "", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("passwordless account with a reauthenticated session: %v", err)
 		}
 		code := codeFor(t, backend, "fed-new@example.com", "change_email")
@@ -169,7 +169,7 @@ func TestChangeEmail_RequiresReauthAndBoundCode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("issue second reauthenticated session: %v", err)
 		}
-		if _, err := module.RequestAccountCode(ctx, federated.ID, reauth2.ID, "fed-new2@example.com", "email", "change_email", ""); err != nil {
+		if _, err := module.RequestAccountCode(ctx, federated.ID, reauth2.ID, "fed-new2@example.com", "email", "change_email", "", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("request with refreshed reauth: %v", err)
 		}
 		code2 := codeFor(t, backend, "fed-new2@example.com", "change_email")
@@ -198,7 +198,7 @@ func TestChangeEmail_RequiresReauthAndBoundCode(t *testing.T) {
 		if fresh.ReauthenticatedAt.IsZero() {
 			t.Fatal("ChangePassword did not mark the fresh session reauthenticated")
 		}
-		if _, err := module.RequestAccountCode(ctx, dave.UserID, fresh.ID, "dave-new@example.com", "email", "change_email", ""); !errors.Is(err, api.ErrUnauthenticated) {
+		if _, err := module.RequestAccountCode(ctx, dave.UserID, fresh.ID, "dave-new@example.com", "email", "change_email", "", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Fatalf("password account with a reauthenticated session but no password = %v, want ErrUnauthenticated", err)
 		}
 	})
@@ -235,7 +235,7 @@ func TestResetPassword_NoAccountEnumeration(t *testing.T) {
 	// answer, store no row and trigger no delivery.
 	for _, target := range []string{"ghost@example.com", "suspended@example.com", "oauth@example.com"} {
 		beforeDeliveries, beforeCodes := deliveryCount(backend), codeRowCount(backend)
-		challenge, err := module.RequestCode(ctx, target, "email", "reset_password")
+		challenge, err := module.RequestCode(ctx, target, "email", "reset_password", api.RequestFingerprint{})
 		if err != nil {
 			t.Fatalf("reset code for %q = %v, want a silent fake ticket", target, err)
 		}
@@ -267,7 +267,7 @@ func TestResetPassword_NoAccountEnumeration(t *testing.T) {
 	}
 
 	// A real reset code: wrong code and weak password do not spend it.
-	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password"); err != nil {
+	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request reset code: %v", err)
 	}
 	code := codeFor(t, backend, "alice@example.com", "reset_password")
@@ -299,19 +299,19 @@ func TestResetPassword_NoAccountEnumeration(t *testing.T) {
 	t.Run("fake_tickets_share_the_throttle", func(t *testing.T) {
 		enabled := true
 		module, backend := newGatedModule(t, &enabled)
-		if _, err := module.RequestCode(ctx, "ghost@example.com", "email", "reset_password"); err != nil {
+		if _, err := module.RequestCode(ctx, "ghost@example.com", "email", "reset_password", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("first fake ticket: %v", err)
 		}
-		if _, err := module.RequestCode(ctx, "ghost@example.com", "email", "reset_password"); !errors.Is(err, api.ErrRateLimited) {
+		if _, err := module.RequestCode(ctx, "ghost@example.com", "email", "reset_password", api.RequestFingerprint{}); !errors.Is(err, api.ErrRateLimited) {
 			t.Fatalf("second fake ticket = %v, want ErrRateLimited (same throttle as a real account)", err)
 		}
 		if _, err := module.Register(ctx, "alice", "alice@example.com", "alice-password-1", ""); err != nil {
 			t.Fatalf("register alice: %v", err)
 		}
-		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password"); err != nil {
+		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("first real reset ticket: %v", err)
 		}
-		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password"); !errors.Is(err, api.ErrRateLimited) {
+		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password", api.RequestFingerprint{}); !errors.Is(err, api.ErrRateLimited) {
 			t.Fatalf("second real reset ticket = %v, want ErrRateLimited", err)
 		}
 		_ = backend
@@ -324,7 +324,7 @@ func TestResetPassword_NoAccountEnumeration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("register alice: %v", err)
 		}
-		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password"); err != nil {
+		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("request reset code: %v", err)
 		}
 		code := codeFor(t, backend, "alice@example.com", "reset_password")

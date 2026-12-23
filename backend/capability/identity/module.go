@@ -49,12 +49,16 @@ const profileReauthenticationTTL = 5 * time.Minute
 // caller presented (never by whether an account exists), so every instance
 // enforces the same budget and the limit itself cannot enumerate accounts.
 // A counter is bumped on entry; a count above the limit is api.ErrRateLimited.
-// The register and login-account budgets read their limit from the identity
+// The register, email-code and login budgets read their limit from the identity
 // rate-limit policy (its defaults mirror the legacy runtime_policy request
 // group); the password and reset budgets stay local to this capability.
+// The email-code and login budgets are additionally keyed by the requesting
+// peer address (policy email_code_per_hour / login_ip_per_ten_minutes), which is
+// the dimension the legacy surface enforced per client IP.
 const (
 	loginAttemptWindow     = 10 * time.Minute
 	registerAttemptWindow  = time.Hour
+	emailCodeAttemptWindow = time.Hour
 	passwordAttemptLimit   int64 = 10
 	passwordAttemptWindow        = 15 * time.Minute
 	resetAttemptLimit      int64 = 5
@@ -495,6 +499,9 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 	if err != nil {
 		return api.Session{}, err
 	}
+	if err := m.allowPeerAttempt(ctx, "login_ip", fingerprint.IP, limits.LoginIPPerTenMinutes, loginAttemptWindow); err != nil {
+		return api.Session{}, err
+	}
 	if err := m.allowAttempt(ctx, "login", strings.ToLower(login), limits.LoginAccountPerTenMinutes, loginAttemptWindow); err != nil {
 		return api.Session{}, err
 	}
@@ -558,7 +565,16 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 // same challenge-shaped answer and the same shared throttle as a real one, but
 // nothing is stored and no message leaves the process. "verify_email" is the
 // pre-registration code and follows the registration switch and address rules.
-func (m *Module) RequestCode(ctx context.Context, target, channel, purpose string) (api.Challenge, error) {
+// Every purpose is charged to the requesting peer's email_code_per_hour budget
+// before it is dispatched, so no send path is reachable without paying it.
+func (m *Module) RequestCode(ctx context.Context, target, channel, purpose string, fingerprint api.RequestFingerprint) (api.Challenge, error) {
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Challenge{}, err
+	}
+	if err := m.allowPeerAttempt(ctx, "email_code", fingerprint.IP, limits.EmailCodePerHour, emailCodeAttemptWindow); err != nil {
+		return api.Challenge{}, err
+	}
 	switch purpose {
 	case verification.PurposeChangeEmail:
 		return api.Challenge{}, fmt.Errorf("%w: change-email codes require an authenticated request", api.ErrUnauthenticated)
@@ -584,8 +600,16 @@ func (m *Module) RequestCode(ctx context.Context, target, channel, purpose strin
 // "verify_email" verifies the account's own unverified address and needs no
 // second factor. The generated row copies the user id, session id and the
 // credential snapshot (hash of the stored password hash), and Redeem refuses it
-// unless the caller presents the very same binding.
-func (m *Module) RequestAccountCode(ctx context.Context, userID, sessionID, target, channel, purpose, currentPassword string) (api.Challenge, error) {
+// unless the caller presents the very same binding. The send is charged to the
+// caller's peer email_code_per_hour budget, like every anonymous send path.
+func (m *Module) RequestAccountCode(ctx context.Context, userID, sessionID, target, channel, purpose, currentPassword string, fingerprint api.RequestFingerprint) (api.Challenge, error) {
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Challenge{}, err
+	}
+	if err := m.allowPeerAttempt(ctx, "email_code", fingerprint.IP, limits.EmailCodePerHour, emailCodeAttemptWindow); err != nil {
+		return api.Challenge{}, err
+	}
 	user, current, err := m.accountSession(ctx, userID, sessionID)
 	if err != nil {
 		return api.Challenge{}, err
@@ -649,13 +673,23 @@ func (m *Module) RequestAccountCode(ctx context.Context, userID, sessionID, targ
 	}
 }
 
-// LoginWithCode redeems a login code and issues a session.
+// LoginWithCode redeems a login code and issues a session. The peer address is
+// charged to the login_ip_per_ten_minutes budget first, so a single address
+// cannot walk the code space of many accounts; a spent budget is the same
+// ErrRateLimited the password login returns.
 func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string, fingerprint api.RequestFingerprint) (api.Session, error) {
 	target = strings.TrimSpace(target)
 	// Email login targets are canonicalized the same way registration stores and
 	// RequestCode binds them; an SMS phone target keeps its literal value.
 	if channel == verification.ChannelEmail {
 		target = normalizeEmail(target)
+	}
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Session{}, err
+	}
+	if err := m.allowPeerAttempt(ctx, "login_ip", fingerprint.IP, limits.LoginIPPerTenMinutes, loginAttemptWindow); err != nil {
+		return api.Session{}, err
 	}
 	if err := m.codes.Redeem(ctx, verification.Request{
 		Target: target, Channel: channel, Purpose: verification.PurposeLogin, Code: code,
@@ -1417,6 +1451,21 @@ func (m *Module) allowAttempt(ctx context.Context, scope, subject string, limit 
 		return fmt.Errorf("%w: too many attempts", api.ErrRateLimited)
 	}
 	return nil
+}
+
+// allowPeerAttempt applies one per-peer-address budget. An empty address means
+// the caller had no transport request (an in-process caller, or a surface that
+// recorded no peer): the dimension is skipped rather than collapsed into one
+// shared "unknown" bucket that every process-local caller would drain. HTTP
+// callers always carry a peer address (RemoteAddr), so the budget is real on
+// the wire; the account- or target-scoped budgets still apply to in-process
+// callers.
+func (m *Module) allowPeerAttempt(ctx context.Context, scope, ip string, limit int64, window time.Duration) error {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return nil
+	}
+	return m.allowAttempt(ctx, scope, ip, limit, window)
 }
 
 // requireDeps validates the whole dependency statement before anything is built.

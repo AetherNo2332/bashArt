@@ -139,7 +139,7 @@ func TestRegister_RequireVerificationImpliesEmail(t *testing.T) {
 	}
 
 	// The bootstrap can request its verify_email code and register with it.
-	if _, err := module.RequestCode(ctx, "root@example.com", "email", "verify_email"); err != nil {
+	if _, err := module.RequestCode(ctx, "root@example.com", "email", "verify_email", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request bootstrap code: %v", err)
 	}
 	rootCode := codeFor(t, backend, "root@example.com", "verify_email")
@@ -159,7 +159,7 @@ func TestRegister_RequireVerificationImpliesEmail(t *testing.T) {
 	}
 
 	// Second account: code mandatory, wrong code refused, right code verifies.
-	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); err != nil {
+	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request alice code: %v", err)
 	}
 	aliceCode := codeFor(t, backend, "alice@example.com", "verify_email")
@@ -195,7 +195,7 @@ func TestRegister_SuppliedCodeRedeemedWhenVerificationOptional(t *testing.T) {
 	// requires verification; enable it just for minting, then relax again to
 	// prove a supplied optional code is still redeemed.
 	backend.policy = api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}
-	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); err != nil {
+	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request code: %v", err)
 	}
 	code := codeFor(t, backend, "alice@example.com", "verify_email")
@@ -242,7 +242,7 @@ func TestRegistrationPolicy_ErrorsFailClosed(t *testing.T) {
 	if _, err := module.PublicSettings(ctx); !errors.Is(err, api.ErrUnavailable) {
 		t.Fatalf("public settings with failing policy = %v, want ErrUnavailable", err)
 	}
-	if _, err := module.RequestCode(ctx, "root@example.com", "email", "verify_email"); !errors.Is(err, api.ErrUnavailable) {
+	if _, err := module.RequestCode(ctx, "root@example.com", "email", "verify_email", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnavailable) {
 		t.Fatalf("registration code with failing policy = %v, want ErrUnavailable", err)
 	}
 
@@ -289,7 +289,7 @@ func TestRequestRegistrationCode_DisabledVerificationFailsClosed(t *testing.T) {
 	}
 	beforeDeliveries := deliveryCount(backend)
 	beforeRows := codeRowCount(backend)
-	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); !errors.Is(err, api.ErrDenied) {
+	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email", api.RequestFingerprint{}); !errors.Is(err, api.ErrDenied) {
 		t.Fatalf("registration code with verification off = %v, want ErrDenied", err)
 	}
 	if deliveryCount(backend) != beforeDeliveries || codeRowCount(backend) != beforeRows {
@@ -299,16 +299,16 @@ func TestRequestRegistrationCode_DisabledVerificationFailsClosed(t *testing.T) {
 
 	// Requiring an email address does not turn the verification code back on.
 	backend.policy = api.RegistrationPolicy{RequireEmail: true}
-	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); !errors.Is(err, api.ErrDenied) {
+	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email", api.RequestFingerprint{}); !errors.Is(err, api.ErrDenied) {
 		t.Fatalf("registration code with email-only policy = %v, want ErrDenied", err)
 	}
 
 	// Password reset stays available with the registration switch off.
-	if _, err := module.RequestCode(ctx, "ghost@example.com", "email", "reset_password"); err != nil {
+	if _, err := module.RequestCode(ctx, "ghost@example.com", "email", "reset_password", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("password reset code with verification off: %v", err)
 	}
 	// The signed-in account can still verify its own address.
-	if _, err := module.RequestAccountCode(ctx, admin.UserID, admin.ID, "", "email", "verify_email", ""); err != nil {
+	if _, err := module.RequestAccountCode(ctx, admin.UserID, admin.ID, "", "email", "verify_email", "", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("account-bound verify_email code with registration switch off: %v", err)
 	}
 }

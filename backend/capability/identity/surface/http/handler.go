@@ -334,14 +334,14 @@ func (h *Handler) requestCode(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		challenge, err := h.auth.RequestAccountCode(r.Context(), principal.UserID, principal.SessionID,
-			body.Target, body.Channel, body.Purpose, body.CurrentPassword)
+			body.Target, body.Channel, body.Purpose, body.CurrentPassword, clientFingerprint(r))
 		if err != nil {
 			return err
 		}
 		writeJSON(w, http.StatusAccepted, challenge)
 		return nil
 	}
-	challenge, err := h.auth.RequestCode(r.Context(), body.Target, body.Channel, body.Purpose)
+	challenge, err := h.auth.RequestCode(r.Context(), body.Target, body.Channel, body.Purpose, clientFingerprint(r))
 	if err != nil {
 		return err
 	}

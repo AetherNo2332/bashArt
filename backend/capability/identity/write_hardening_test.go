@@ -218,7 +218,7 @@ func TestResetPassword_NoEnumeration(t *testing.T) {
 	// ticket, stores no row and delivers no message.
 	for _, target := range []string{"ghost@example.com", "suspended@example.com", "oauth@example.com"} {
 		beforeDeliveries, beforeCodes := deliveryCount(backend), codeRowCount(backend)
-		challenge, err := module.RequestCode(ctx, target, "email", "reset_password")
+		challenge, err := module.RequestCode(ctx, target, "email", "reset_password", api.RequestFingerprint{})
 		if err != nil {
 			t.Fatalf("reset code request for %q = %v, want a silent fake ticket", target, err)
 		}
@@ -243,7 +243,7 @@ func TestResetPassword_NoEnumeration(t *testing.T) {
 	// The real account gets a reset code. From here on, a wrong code on the real
 	// account and any code on a target with no row must behave identically at
 	// every attempt, including the 429 threshold.
-	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password"); err != nil {
+	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "reset_password", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request reset code for alice: %v", err)
 	}
 	aliceCode := codeFor(t, backend, "alice@example.com", "reset_password")
@@ -275,7 +275,7 @@ func TestResetPassword_NoEnumeration(t *testing.T) {
 
 	// A freshly issued code still resets the password: redeem the code and only
 	// then look the account up, rotate the hash and revoke every session.
-	if _, err := module.RequestCode(ctx, "bob@example.com", "email", "reset_password"); err != nil {
+	if _, err := module.RequestCode(ctx, "bob@example.com", "email", "reset_password", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request reset code for bob: %v", err)
 	}
 	bobCode := codeFor(t, backend, "bob@example.com", "reset_password")
