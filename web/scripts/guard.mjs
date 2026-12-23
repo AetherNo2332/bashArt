@@ -953,6 +953,10 @@ const COLOR_LITERAL = [
 const PALETTE_CLASS =
   /\b(?:bg|text|border|ring|from|to|via|divide|outline|fill|stroke|shadow|decoration|accent|caret|placeholder)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-(?:50|[1-9]00|950)\b/
 const PALETTE_MONO = /\b(?:bg|text|border|ring|fill|stroke)-(?:white|black)\b/
+/** G13b：硬编码圆角像素（一律走 --r-* 语义圆角：rounded-xs/sm/md/chip/lg/2xl/shell/full）。
+ *  同心阶梯纹理原语 texture-card/texture-button 逐像素递减，单独豁免。 */
+const ARBITRARY_RADIUS_PX = /\brounded(?:-[trblse]{1,2})?-\[\d+(?:\.\d+)?px\]/
+const ARBITRARY_RADIUS_ALLOW = new Set(['shared/ui/texture-card.tsx', 'shared/ui/texture-button.tsx'])
 /**
  * W4 `no-hardcoded-type`：字号 / 行高只走 token。
  * - `text-[13px]` / `leading-[18px]`：任意值绕开 `--fs-*` / `--lh-*`；
@@ -1421,6 +1425,12 @@ for (const file of files) {
     if (paletteLine !== -1) report(file, paletteLine, 'G13', 'Tailwind palette class; use semantic token utilities')
     const monoLine = findLine(code, PALETTE_MONO)
     if (monoLine !== -1) report(file, monoLine, 'G13', 'Tailwind palette class; use semantic token utilities')
+    if (!ARBITRARY_RADIUS_ALLOW.has(rel)) {
+      const radiusLine = findLine(code, ARBITRARY_RADIUS_PX)
+      if (radiusLine !== -1) {
+        report(file, radiusLine, 'G13b', 'hardcoded radius px; use --r-* semantic radius utilities (rounded-xs/sm/md/chip/lg/2xl/shell/full)')
+      }
+    }
     for (const [pattern, label, owner] of THEME_OWNERSHIP) {
         if (rel === owner) continue
         const line = findLine(code, pattern)

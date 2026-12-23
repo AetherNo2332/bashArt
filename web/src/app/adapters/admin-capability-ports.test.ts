@@ -1533,6 +1533,31 @@ describe('admin 适配器：渠道健康读轴', () => {
     })
     await expect(ports.listChannelHealth()).resolves.toBeNull()
   })
+
+  test('空渠道目录（后端空切片的 null JSON）归一为空列表，不当作不可用', async () => {
+    const channelAdmin = {
+      listChannels: async () => null,
+      listChannelModels: async () => null,
+      listChannelHealth: async () => null,
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      {} as never,
+      {} as AdminPorts,
+    )
+    await expect(ports.listChannels()).resolves.toEqual({ rows: [], total: 0, page: 1 })
+    await expect(ports.listModels()).resolves.toEqual({ rows: [], total: 0, page: 1 })
+    await expect(ports.listChannelHealth()).resolves.toEqual([])
+  })
 })
 
 describe('admin 适配器：逐模型健康读轴', () => {

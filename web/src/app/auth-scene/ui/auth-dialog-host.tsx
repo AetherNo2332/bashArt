@@ -33,30 +33,34 @@ export function AuthDialogHost({ ports }: AuthDialogHostProps) {
   // profile 失效重取会让 RequireAuth 自动放行，无需（也无法，Router 之外）navigate。
   const nextPath = next ?? '/'
   const onSuccess = useCallback(() => {
-    closeDialog()
+    closeDialog('success')
     void refreshIdentitySession()
   }, [closeDialog, refreshIdentitySession])
+
+  const onDismiss = useCallback(() => {
+    closeDialog('dismiss')
+  }, [closeDialog])
 
   // 弹窗内切换登录 / 注册 / 找回密码：只改视图，不改开合与 next。
   const onNavigate = useCallback((nextView: AuthView) => setView(nextView), [setView])
 
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => (!next ? closeDialog() : undefined)}>
+    <Dialog.Root open={open} onOpenChange={(nextOpen) => (!nextOpen ? onDismiss() : undefined)}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-modal w-[min(var(--modal-width-standard),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-line bg-elevated shadow-xl">
+        <Dialog.Overlay className="bc-dialog-overlay fixed inset-0 z-overlay bg-overlay" />
+        <Dialog.Content className="bc-dialog-content fixed left-1/2 top-1/2 z-modal w-[min(var(--modal-width-wide),calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-line bg-elevated shadow-xl">
           <Dialog.Title className="sr-only">{t('auth.dialog.title')}</Dialog.Title>
           <button
             type="button"
             aria-label={t('auth.dialog.close')}
-            onClick={closeDialog}
-            className="absolute right-3 top-3 inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle hover:text-fg"
+            onClick={onDismiss}
+            className="absolute right-4 top-4 z-10 inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors duration-[var(--motion-dur-fast)] hover:bg-line-subtle hover:text-fg"
           >
             <X className="size-4" />
           </button>
-          <div className="grid md:grid-cols-[minmax(0,1fr)_minmax(420px,1fr)]">
+          <div className="grid max-h-[calc(100dvh-2rem)] overflow-y-auto md:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)]">
             <BrandStage variant="dialog" />
-            <div className="flex min-h-0 flex-col gap-5 p-6">
+            <div className="flex min-h-0 flex-col justify-center gap-5 p-6 pt-12 sm:p-8 sm:pt-12">
               <SettingsNotices status={status} settings={settings} error={error} reload={reload} />
               <AuthPanel
                 view={view}

@@ -26,6 +26,7 @@ async function renderFooter(props: {
   icpNumber?: string
 }) {
   const { act, createElement } = await import('react')
+  const { MemoryRouter } = await import('react-router-dom')
   const { createRoot } = await import('react-dom/client')
   const { initI18n, changeLocale } = await import('@/i18n')
   const { HomeFooter } = await import('./home-footer')
@@ -36,7 +37,7 @@ async function renderFooter(props: {
   win.document.body.appendChild(host)
   const root = createRoot(host as unknown as HTMLDivElement)
   await act(async () => {
-    root.render(createElement(HomeFooter, props))
+    root.render(createElement(MemoryRouter, null, createElement(HomeFooter, props)))
   })
   return {
     host,

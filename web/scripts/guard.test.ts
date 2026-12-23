@@ -943,8 +943,9 @@ describe('架构守卫', () => {
           '  return (',
           '    <div>',
           `      <button className="rounded-md bg-control-surface-disabled text-ui text-muted disabled:opacity-50">x</button>`,
-          `      <span className="bg-line-subtle px-2 text-label text-faint">y</span>`,
+          `      <span className="bg-sunken px-2 text-label text-accent-fg">y</span>`,
           `      <span className="text-label opacity-50 text-muted">z</span>`,
+          `      <div className="rounded-[9px] bg-surface">r</div>`,
           '    </div>',
           '  )',
           '}',
@@ -954,7 +955,7 @@ describe('架构守卫', () => {
       const red = runGuard(dir)
       const out = red.stdout + red.stderr
       expect(red.status, out).toBe(1)
-      for (const rule of ['G34', 'G35', 'G36']) {
+      for (const rule of ['G34', 'G35', 'G36', 'G13b']) {
         expect(out, `${rule} should be reported`).toContain(rule)
       }
 

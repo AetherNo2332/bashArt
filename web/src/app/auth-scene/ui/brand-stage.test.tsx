@@ -124,3 +124,19 @@ describe('BrandStage loginAutoplay', () => {
     }
   })
 })
+
+describe('BrandStage ASCII 回退舞台', () => {
+  test('无登录视频/海报时渲染字符艺术舞台，不渲染假媒体', async () => {
+    const view = await mountStage({})
+    try {
+      expect(view.host.querySelector('[data-brand-stage]')?.getAttribute('data-brand-stage')).toBe('scene')
+      const stage = view.host.querySelector('[data-ascii-brand-stage]')
+      expect(stage).not.toBeNull()
+      expect(['canvas', 'static']).toContain(stage?.getAttribute('data-ascii-brand-stage') ?? '')
+      expect(view.host.querySelector('video')).toBeNull()
+      expect(view.host.querySelector('img')).toBeNull()
+    } finally {
+      await view.cleanup()
+    }
+  })
+})

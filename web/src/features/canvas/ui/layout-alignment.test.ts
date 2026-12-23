@@ -73,7 +73,7 @@ describe('底部 dock：inset-x 居中胶囊', () => {
   test('Dock 子按钮半径与容器同心：容器 12 / 命令 8（32px）/ 开关轨道 10 / 滑块 8（28px）', () => {
     const src = source('canvas-toolbar.tsx')
     expect(src).toContain('inline-flex size-8 shrink-0 items-center justify-center rounded-md')
-    expect(src).toContain('inline-flex items-center gap-0.5 rounded-[10px] bg-canvas-toolbar-item-hover p-0.5')
+    expect(src).toContain('inline-flex items-center gap-0.5 rounded-chip bg-canvas-toolbar-item-hover p-0.5')
     expect(src).toContain('relative grid size-7 place-items-center rounded-md')
     expect(src).not.toContain('rounded-full px-1.5 py-1.5')
   })
@@ -83,7 +83,7 @@ describe('底部 dock：inset-x 居中胶囊', () => {
     expect(src).toContain('role="radiogroup"')
     expect(src).toContain('role="radio"')
     expect(src).toContain('aria-checked={checked}')
-    expect(src).toContain('items-center gap-0.5 rounded-[10px] bg-canvas-toolbar-item-hover p-0.5')
+    expect(src).toContain('items-center gap-0.5 rounded-chip bg-canvas-toolbar-item-hover p-0.5')
     expect(src).toContain('bg-canvas-toolbar-thumb text-canvas-toolbar-thumb-fg')
     expect(src).toContain('text-canvas-toolbar-item opacity-[0.62]')
     // 普通命令 hover/active 走 canvas-toolbar 语义色

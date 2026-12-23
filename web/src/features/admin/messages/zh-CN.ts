@@ -5,7 +5,10 @@
 const messages = {
   // ── 外壳 ────────────────────────────────────────────────────────────────
   'admin.shell.label': '后台导航',
-  'admin.shell.searchPlaceholder': '搜索配置对象',
+  'admin.shell.searchPlaceholder': '搜索后台页面或功能...',
+  'admin.shell.openNav': '打开后台导航',
+  'admin.shell.closeNav': '关闭后台导航',
+  'admin.shell.accountFallback': '管理员',
   'admin.shell.area': '管理后台',
   'admin.shell.categories': '业务分类',
   'admin.shell.changelog': '更新日志',
@@ -14,13 +17,13 @@ const messages = {
   'admin.shell.backToWorkspace': '返回工作台',
 
   // ── 分组 ───────────────────────────────────────────────────────────────
-  'admin.group.users': '用户 / 权限',
-  'admin.group.users.desc': '用户、用户组与各类日志',
-  'admin.group.channels': '渠道 / 模型',
+  'admin.group.users': '用户与反馈',
+  'admin.group.users.desc': '用户目录、用户组与反馈收件箱',
+  'admin.group.channels': '模型与渠道',
   'admin.group.channels.desc': '渠道连接与前台模型目录',
-  'admin.group.billing': '支付 / 额度',
-  'admin.group.billing.desc': '充值、积分运营、兑换码与推广',
-  'admin.group.skills': '技能 / 扩展',
+  'admin.group.billing': '支付与积分',
+  'admin.group.billing.desc': '支付充值、对账、积分运营、兑换码与推广',
+  'admin.group.skills': '技能与扩展',
   'admin.group.skills.desc': '插件、工具、技能与提示词模板',
   'admin.group.ecommerce': '电商配置',
   'admin.group.ecommerce.desc': '电商 Agent 配置与知识技能库',
@@ -28,8 +31,8 @@ const messages = {
   'admin.group.settings.desc': '外观、引擎、策略、访问与服务',
   'admin.group.notices': '公告 / 资源 / 记忆',
   'admin.group.notices.desc': '公告、常驻通知、记忆与存储资源',
-  'admin.group.analytics': '分析看板',
-  'admin.group.analytics.desc': '运行总览与请求明细',
+  'admin.group.analytics': '运营监控',
+  'admin.group.analytics.desc': '运行总览、请求明细与系统运行记录',
 
   // ── 缺口说明 ────────────────────────────────────────────────────────────
   'admin.gap.capability': '对应能力包合同已就位；若返回空或不可用，请核对后端接入状态。',

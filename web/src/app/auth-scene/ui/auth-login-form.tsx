@@ -167,15 +167,17 @@ export function AuthLoginForm({ ports, settings, nextPath, onSuccess, onNavigate
         />
       </div>
 
-      <Segmented
-        value={method}
-        onValueChange={(next) => setMethod(next)}
-        aria-label={t('auth.login.methodLabel')}
-        options={methods.map((option) => ({
-          value: option,
-          label: t(METHOD_LABEL_KEY[option] as Parameters<typeof t>[0]),
-        }))}
-      />
+      {methods.length > 1 ? (
+        <Segmented
+          value={method}
+          onValueChange={(next) => setMethod(next)}
+          aria-label={t('auth.login.methodLabel')}
+          options={methods.map((option) => ({
+            value: option,
+            label: t(METHOD_LABEL_KEY[option] as Parameters<typeof t>[0]),
+          }))}
+        />
+      ) : null}
 
       {method === 'password' ? (
         <div className="flex flex-col gap-1.5">
@@ -225,7 +227,7 @@ export function AuthLoginForm({ ports, settings, nextPath, onSuccess, onNavigate
           checked={agreementAccepted}
           disabled={formDisabled}
           onChange={(event) => setAgreementAccepted(event.target.checked)}
-          className="mt-1 size-4"
+          className="mt-0.5 size-4 rounded-xs border-line accent-accent"
         />
         <span>
           {t('auth.login.agreementPrefix')}
@@ -249,38 +251,40 @@ export function AuthLoginForm({ ports, settings, nextPath, onSuccess, onNavigate
         {submitting ? t('auth.login.submitting') : t('auth.login.submit')}
       </Button>
 
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-3">
-          <span className="h-px flex-1 bg-line-subtle" />
-          <span className="text-caption text-muted">{t('auth.login.thirdPartyDivider')}</span>
-          <span className="h-px flex-1 bg-line-subtle" />
+      {settings.oidcProviders.length > 0 || settings.linuxDoEnabled ? (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-3">
+            <span className="h-px flex-1 bg-line-subtle" />
+            <span className="text-caption text-muted">{t('auth.login.thirdPartyDivider')}</span>
+            <span className="h-px flex-1 bg-line-subtle" />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {settings.oidcProviders.map((provider) => (
+              <Button
+                key={provider.id}
+                type="button"
+                variant="outline"
+                size="md"
+                disabled={formDisabled}
+                onClick={() => beginOAuthFlow(provider.id)}
+              >
+                {provider.label}
+              </Button>
+            ))}
+            {settings.linuxDoEnabled ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                disabled={formDisabled}
+                onClick={() => beginOAuthFlow('linuxdo')}
+              >
+                {t('auth.login.linuxDoProvider')}
+              </Button>
+            ) : null}
+          </div>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          {settings.oidcProviders.map((provider) => (
-            <Button
-              key={provider.id}
-              type="button"
-              variant="outline"
-              size="md"
-              disabled={formDisabled}
-              onClick={() => beginOAuthFlow(provider.id)}
-            >
-              {provider.label}
-            </Button>
-          ))}
-          {settings.linuxDoEnabled ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="md"
-              disabled={formDisabled}
-              onClick={() => beginOAuthFlow('linuxdo')}
-            >
-              {t('auth.login.linuxDoProvider')}
-            </Button>
-          ) : null}
-        </div>
-      </div>
+      ) : null}
 
       <div className="flex items-center justify-between text-ui">
         <button

@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 
 /**
- * admin 页面外壳挂载回归：未接入回退端口下，半透明顶栏与子路由配置对象
- * 都要能完整渲染；无固定左侧栏，不接真实后端、不造假数据。
+ * admin 页面外壳挂载回归：未接入回退端口下，左侧分组导航（搜索 + 配置对象目录 +
+ * 账户 / 日志 / 返回工作台）与子路由配置对象都要能完整渲染；不接真实后端、不造假数据。
  */
 
 const win = new Window({ url: 'http://localhost:5274/admin' })
@@ -29,7 +29,7 @@ scope.cancelAnimationFrame = (handle: number) => clearTimeout(handle)
 scope.IS_REACT_ACT_ENVIRONMENT = true
 
 describe('admin 页面外壳（未接入回退）', () => {
-  test('AdminPage 渲染半透明顶栏（品牌/搜索/分类/日志/账户/返回）且没有固定左侧栏', async () => {
+  test('AdminPage 渲染左侧分组导航（品牌/搜索/日志/返回）与主区，不再挂旧顶栏', async () => {
     const { act, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { MemoryRouter } = await import('react-router-dom')
@@ -55,17 +55,20 @@ describe('admin 页面外壳（未接入回退）', () => {
       )
     })
 
-    const topbar = win.document.querySelector('[data-admin-topbar]')
-    expect(topbar).not.toBeNull()
-    expect(topbar?.querySelector('input[aria-label]')).not.toBeNull()
-    expect(topbar?.textContent).toContain('bashArt')
-    expect(win.document.querySelector('aside')).toBeNull()
-    expect(win.document.querySelector('nav[aria-label]')).toBeNull()
+    const sidebar = win.document.querySelector('[data-admin-sidebar]')
+    expect(sidebar).not.toBeNull()
+    expect(sidebar?.tagName).toBe('ASIDE')
+    expect(sidebar?.querySelector('input[aria-label]')).not.toBeNull()
+    expect(sidebar?.textContent).toContain('bashArt')
+    expect(sidebar?.querySelector('nav[aria-label]')).not.toBeNull()
+    expect(sidebar?.textContent).toContain('bashArt')
+    expect(win.document.querySelector('[data-admin-topbar]')).toBeNull()
+    expect(win.document.querySelector('[data-admin-main]')).not.toBeNull()
     const zh = (await import('../messages/zh-CN')).default
     expect(win.document.body.textContent).toContain(zh['admin.config.overview.title'])
-    expect(topbar?.textContent).toContain(zh['admin.shell.area'])
-    expect(topbar?.textContent).toContain(zh['admin.shell.changelog'])
-    expect(topbar?.textContent).toContain(zh['admin.shell.backToWorkspace'])
+    expect(sidebar?.textContent).toContain(zh['admin.shell.area'])
+    expect(sidebar?.textContent).toContain(zh['admin.shell.changelog'])
+    expect(sidebar?.textContent).toContain(zh['admin.shell.backToWorkspace'])
     root.unmount()
   })
 
@@ -101,8 +104,8 @@ describe('admin 页面外壳（未接入回退）', () => {
 
     const zh = (await import('../messages/zh-CN')).default
     expect(win.document.body.textContent).toContain(zh['admin.config.users.title'])
-    expect(win.document.querySelector('[data-admin-topbar]')).not.toBeNull()
-    expect(win.document.querySelector('aside')).toBeNull()
+    expect(win.document.querySelector('[data-admin-sidebar]')).not.toBeNull()
+    expect(win.document.querySelector('[data-admin-topbar]')).toBeNull()
     // 用户目录写面工具栏：批量禁用按钮在未接通回退下也随面板渲染。
     expect(win.document.body.textContent).toContain(zh['admin.action.bulkDisable'])
     root.unmount()

@@ -62,7 +62,7 @@ export function DropdownItem(props: {
         props.destructive ? 'text-danger' : 'text-fg',
       )}
     >
-      <span className="min-w-0 flex-1 truncate">{props.children}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-2 truncate">{props.children}</span>
       {props.shortcut ? <span className="shrink-0 font-mono text-caption text-faint">{props.shortcut}</span> : null}
     </DropdownPrimitive.Item>
   )

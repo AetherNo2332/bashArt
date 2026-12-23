@@ -133,3 +133,18 @@
 - **删除零生产引用共享原语**：`shared/ui/{hover-border-gradient,badge,card}.tsx`、`features/creation/ui/landing/{agent-entry,template-gallery}.tsx`、`features/creation/hooks/use-template-gallery.ts` 均先经生产引用扫描为 0 后删除（测试断言同步收敛）；`shared/ui/avatar.tsx` 保留并由 `app/layout/top-nav-account.tsx` 的账户菜单真实消费（`Avatar` + `AvatarFallback`）。`radix-ui` 当前生产消费方为 `shared/ui/select.tsx` 与 `shared/ui/avatar.tsx`；`class-variance-authority` 仅 `shared/ui/texture-button.tsx`；`motion` 消费方不含已删除的 `hover-border-gradient`。
 - **构建基线（2026-12-20 实测）**：`bun run build` 后 `dist/assets/*.{js,css}` 按 gzip level 9 统计，JS+CSS 合计 `699,246 B`（JS `594,377 B` / CSS `104,869 B`），字体 `208 files / 10,680,504 B`。相对上一版首页 V2 基线 `698,347 B` 为 `+899 B`（JS `+1,097 B` / CSS `-198 B`），主要来自游客认证绑定、切号重置与顶栏 Avatar 消费；没有新增依赖，也没有放宽体积或守卫门禁。`web/size-baseline.json` 已同步为按真实构建结果记录的当前值。
 - **测试台账**：`bun run i18n:check`、`bun run typecheck`、`bun run guard`（913 files pass）、`bun run build`、`bun run size`（B1/B2/B3 通过）均通过；Go `go test ./capability/policysettings/... ./modules/canvas/... ./assembly/...` 全过。Web 新增窄测覆盖游客不发 `GET /api/canvases`、已登录真实 `accountScope`、切换账号重置重拉、401/403 分类。全量 `bun run test` 的隔离失败与修复合账见交付报告（本地 Bun 1.3.9 不识别 `--isolate`，跨文件 happy-dom/mock.module 泄漏会在全量并发下互相污染；各真实缺陷已按单文件隔离复核）。
+
+## 2026-12-21 · 登录侧栏 ASCII 点阵动画轮换（用户直接指令：使用开源字符艺术库）
+
+- 用户直接要求在登录侧栏放整块好看的字符/点阵动画并轮换不同动画，明确可使用 ascii.rest 仓库里的最佳实践；本条覆盖此前"UI 动效只用 motion + CSS"的一般口径仅限该装饰动画。它是字符画**内容**渲染，不引入第二套 UI 动画/状态库，也不接管页面转场、浮层或手势动效。
+- 消费方只有 `app/auth-scene/`：`hooks/use-ascii-stage.ts` 并行懒加载 5 个作品帧函数并绘制到侧栏 canvas（64 列等宽，作品按各自 meta 网格居中 + 本页慢闪星点铺四周；24 fps 节流、卸载清理 rAF/ResizeObserver）；`ui/ascii-brand-stage.tsx` 负责整块侧栏铺底、reduced-motion/失败退回静态点阵；`features` 业务域零引用。
+- 轮换顺序与时长：`galaxy → aurora → jellyfish → fireworks → starfield`，每 **10 秒**切换一次，**760ms 交叉淡入淡出**（旧作继续走完过渡后由新作完全覆盖），50 秒一轮回；首帧从 25% alpha 淡入。五个作品均来自 ascii.rest 包（MIT）。
+- 选型过程：先试过 `whale`（浮出、喷气、拱背、尾鳍潜入，静态停留较久），浏览器实看"变化不够明显"后改 `galaxy` 并应要求扩展为五作轮换。另试过把虎鲸视频帧用 `ascii.rest/kit` 的 `drawing()` 转逐帧字符（88 帧、71×28）；噪点重且增大产物，用户澄清只需好看的点阵动画后全部删除，无残余数据/脚本/依赖。
+
+| 包 | 版本 | 消费方 | 为什么不能手写 | 维护 | 静态成本 |
+| --- | --- | --- | --- | --- | --- |
+| `ascii.rest`（仅 `pieces/{galaxy,aurora,jellyfish,fireworks,starfield}` 五个子路径） | 0.4.0 | `app/auth-scene/hooks/use-ascii-stage.ts` | 五个作品都是已编排好的字符动画（旋转星系、极光、脉动水母、烟花、星流），手写同质量需要另造整套字符艺术与运动节奏；页面只做居中落位、星点背景与轮换 | 活跃开源项目（ascii.rest，245 pieces，TypeScript strict，MIT，作者 bas3line，npm 0.4.0） | 无运行时依赖（peer `react >=18` 已满足）；五个懒加载 chunk 合计 **11,428 B raw / 6,276 B gzip**（galaxy 1003 / aurora 1155 / jellyfish 1560 / fireworks 1757 / starfield 801 B gzip），不进首屏入口/预载图；不新增 UI 动画库 |
+
+- `package.json` 精确版本 `ascii.rest: 0.4.0`；`bun.lock` 已登记（resolved + integrity）；`THIRD_PARTY_NOTICES.md` 收录 MIT 全文并逐项列出五个作品与作者。
+- 接入遵守既有限制：只在无登录视频/海报且非 reduced-motion 时启用；`useReducedMotion` 为真或任一路加载失败时渲染静态点阵占位，不阻断登录表单；`aria-hidden=true`（装饰动画）；rAF/ResizeObserver 在卸载时清理；无 setInterval/自递归 setTimeout（G37 不触发）。
+- 体积基线（`bun run build` 后 gzip level 9，2026-12-21，branch `preview/pr44-pr45`）：JS+CSS 合计 **745,101 B**（JS **639,215 B** / CSS **105,886 B**），字体 208 files / 10,680,504 B 不变。相对 `size-baseline.json` 上一版记录的 699,246 B 为 **+45,855 B**（JS +44,838 / CSS +1,017）；覆盖 PR #44 首页/登录弹窗视觉、PR #45 admin 接线与本次五段字符动画，并非单一依赖增量；轮换相对单 galaxy 版（739,530 B）增 **+5,571 B**（五个作品 chunk 共 6,276 B 减去被合并/共享的 galaxy 等与 auth-scene 代码变化，整体以实测为准）。
