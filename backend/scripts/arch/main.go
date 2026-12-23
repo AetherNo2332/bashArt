@@ -13,6 +13,7 @@ import (
 //	cd backend
 //	go run ./scripts/arch                 # G1..G6 + G8 static sweep
 //	go run ./scripts/arch --isolated      # G1..G8 (builds and race-tests every package)
+//	go run ./scripts/arch --decl          # also run the declaration stale checks (DEBT-DECL-01)
 //	go run ./scripts/arch --scope capability/identity
 //	go run ./scripts/arch --list-rules    # the registered rules, then exit
 //
@@ -21,6 +22,7 @@ func main() {
 	root := flag.String("root", "", "module root (default: nearest ancestor of cwd holding go.mod)")
 	scope := flag.String("scope", "", "only report findings under this module-relative path")
 	isolated := flag.Bool("isolated", false, "also run G7: go build + go test -race per foundation/capability/modules package")
+	decl := flag.Bool("decl", false, "also run G5-DECL-STALE: the registered declaration staleness checks (backend tests + frontend checks)")
 	listRules := flag.Bool("list-rules", false, "print the registered guard rules and exit")
 	jsonOut := flag.Bool("json", false, "emit findings as JSON")
 	quiet := flag.Bool("quiet", false, "print only failures")
@@ -94,6 +96,20 @@ func main() {
 		findings = append(findings, got...)
 	}
 
+	// DEBT-DECL-01: the declaration stale checks are test runs, so they only
+	// execute when asked, exactly like G7. Without --decl the status stays
+	// SKIPPED instead of pretending the checks passed.
+	if *decl {
+		progress := func(msg string) {
+			if !*jsonOut {
+				fmt.Println(msg)
+			}
+		}
+		got := runDeclarationStaleChecks(p, moduleDir, progress)
+		perRule[ruleDeclStale] = len(got)
+		findings = append(findings, got...)
+	}
+
 	sortFindings(findings)
 
 	if *jsonOut {
@@ -109,7 +125,7 @@ func main() {
 	if !*quiet {
 		fmt.Printf("arch: module %s (%s)\n", p.Module, moduleDir)
 		for _, r := range rules() {
-			fmt.Printf("arch: %s %-46s %s\n", r.ID, r.Desc, ruleStatus(r.ID, perRule[r.ID], *isolated))
+			fmt.Printf("arch: %s %-46s %s\n", r.ID, r.Desc, ruleStatus(r.ID, perRule[r.ID], *isolated, *decl))
 		}
 	}
 	for _, f := range findings {

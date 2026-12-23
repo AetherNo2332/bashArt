@@ -225,6 +225,41 @@ func TestG5PSKeySource_RedsOnUnresolvedOrDuplicateKeyAndGoesGreenWhenSingle(t *t
 	wantFinding(t, got, "storage.system")
 }
 
+// The composition root is a consumer of the policy keys like any other package:
+// a bare literal there is a second hand-written copy of the key value that keeps
+// working after the owning constant is renamed, so it is red in every position
+// (KeySpec Key, comparison, map key, read path) — not just for storage keys.
+func TestG5PSKeySource_RedsOnAssemblyBareKeyLiteralAnywhere(t *testing.T) {
+	files := psKeySourceFixture()
+	wantClean(t, runRule(t, "G5-PS-KEY-SOURCE", files))
+
+	// A KeySpec Key written as a literal is red even when the literal matches
+	// the single api/ constant: the constant is the one source, not a lookalike.
+	files["assembly/specs.go"] = strings.Replace(files["assembly/specs.go"], "fooapi.KeyFoo", "\"foo.key\"", 1)
+	got := runRule(t, "G5-PS-KEY-SOURCE", files)
+	wantFinding(t, got, "bare policysettings key literal")
+	wantFinding(t, got, "foo.key")
+	atLiteral := false
+	for _, f := range got {
+		if f.Path == "assembly/specs.go" && f.Line > 0 {
+			atLiteral = true
+		}
+	}
+	if !atLiteral {
+		t.Fatalf("the finding must point at the KeySpec literal in assembly/specs.go, got %v", got)
+	}
+
+	// A comparison outside any KeySpec is the same second copy.
+	files = psKeySourceFixture()
+	files["assembly/consumer.go"] = "package assembly\n\nfunc wants(k string) bool { return k == \"bar.key\" }\n"
+	wantFinding(t, runRule(t, "G5-PS-KEY-SOURCE", files), "bare policysettings key literal")
+
+	// Freezing the stock literal keeps it green: the ledger lane is the only
+	// exception and it only shrinks.
+	files["scripts/arch/policysettings-key-legacy.txt"] += "literal assembly/consumer.go bar.key # legacy\n"
+	wantClean(t, runRule(t, "G5-PS-KEY-SOURCE", files))
+}
+
 func TestG5PSRuntimeFreeze_RedsOnNewReferenceAndGoesGreenWhenFrozen(t *testing.T) {
 	files := map[string]string{
 		"scripts/arch/runtime-policy-allowlist.txt": "capability/policysettings/module.go\n",
@@ -302,13 +337,20 @@ var newHardRuleFixtures = map[string]func(*testing.T){
 // suite: a hard rule registered in rules() outside the pre-subpackage set
 // must ship a "write wrong -> red, delete -> green" fixture, and that
 // fixture must actually go red.
+//
+// The two out-of-sweep rules (G7 under --isolated, G5-DECL-STALE under --decl)
+// are exempt from the in-process fixture map because their real work spawns
+// builds and tests: their proof is the registry validation in
+// declaration_stale_test.go and the isolated-build target list. They are still
+// checked in the other direction — an id in outOfSweepRuleIDs must be a
+// registered rule.
 func TestHardRules_EveryHardRuleHasFixture(t *testing.T) {
 	registered := map[string]bool{}
 	for _, r := range rules() {
 		registered[r.ID] = true
 	}
 	for id := range registered {
-		if preSubpackageRuleIDs[id] {
+		if preSubpackageRuleIDs[id] || outOfSweepRuleIDs[id] {
 			continue
 		}
 		fixture, ok := newHardRuleFixtures[id]
@@ -321,6 +363,11 @@ func TestHardRules_EveryHardRuleHasFixture(t *testing.T) {
 	for id := range newHardRuleFixtures {
 		if !registered[id] {
 			t.Errorf("fixture registered for unknown rule %q", id)
+		}
+	}
+	for id := range outOfSweepRuleIDs {
+		if !registered[id] {
+			t.Errorf("out-of-sweep rule %q is not registered in rules()", id)
 		}
 	}
 }

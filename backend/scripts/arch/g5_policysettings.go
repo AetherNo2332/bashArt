@@ -280,8 +280,10 @@ func g5PSKeySource(p *Project) []Finding {
 	known := psKnownPolicyKeys(p, apiKeys, uses)
 	out = append(out, psConsumerLiteralFindings(p, known)...)
 
-	// 4. assembly storage.system / storage.setting. literals are legacy-only.
-	out = append(out, psAssemblyStorageLiteralFindings(p, legacy)...)
+	// 4. assembly is a consumer too: a bare literal of a known policy key is red
+	// wherever it appears (KeySpec Key, comparison, map key, read path), and the
+	// stock storage literals are the only frozen ones.
+	out = append(out, psAssemblyBareKeyFindings(p, known, legacy)...)
 	return out
 }
 
@@ -615,7 +617,14 @@ func psConsumerLiteralFindings(p *Project, known map[string]bool) []Finding {
 	return out
 }
 
-func psAssemblyStorageLiteralFindings(p *Project, legacy psKeyLegacy) []Finding {
+// psAssemblyBareKeyFindings reports bare policy-key literals anywhere under
+// assembly/. The composition root is a consumer like any other: a KeySpec Key,
+// a key comparison, a map key or a read path all have to name the owning api/
+// constant, otherwise the literal is a second hand-written copy of the key value
+// that keeps working after the constant is renamed. Stock storage literals are
+// the frozen exception (ledger lane "literal <file> <value>"), and that lane
+// only shrinks.
+func psAssemblyBareKeyFindings(p *Project, known map[string]bool, legacy psKeyLegacy) []Finding {
 	var out []Finding
 	for _, pkg := range p.Packages {
 		if pkg.Rel != "assembly" && !strings.HasPrefix(pkg.Rel, "assembly/") {
@@ -629,17 +638,17 @@ func psAssemblyStorageLiteralFindings(p *Project, legacy psKeyLegacy) []Finding 
 					return true
 				}
 				v, ok := unquoteGoString(lit.Value)
-				if !ok {
+				if !ok || legacy.literals[sf.Rel+" "+v] {
 					return true
 				}
-				if v != "storage.system" && v != "storage.setting." && !strings.HasPrefix(v, "storage.setting.") {
-					return true
+				switch {
+				case v == "storage.system" || strings.HasPrefix(v, "storage.setting."):
+					out = append(out, Finding{Rule: rulePSKeySource, Path: sf.Rel, Line: lineOf(sf, lit),
+						Detail: fmtStr(detailPSAssemblyStorageLiteral, v)})
+				case known[v]:
+					out = append(out, Finding{Rule: rulePSKeySource, Path: sf.Rel, Line: lineOf(sf, lit),
+						Detail: fmtStr(detailPSBareConsumerLiteral, v)})
 				}
-				if legacy.literals[sf.Rel+" "+v] {
-					return true
-				}
-				out = append(out, Finding{Rule: rulePSKeySource, Path: sf.Rel, Line: lineOf(sf, lit),
-					Detail: fmtStr(detailPSAssemblyStorageLiteral, v)})
 				return true
 			})
 		}

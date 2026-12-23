@@ -80,6 +80,7 @@ func rules() []Rule {
 		{"G5-PS-KEY-SOURCE", "policysettings-key-source: every assembly KeySpec key has exactly one exported Key*/SettingKey* api constant; stock foreign built-in keys and storage literals are frozen; no bare key literals in consumer code", g5PSKeySource},
 		{"G5-PS-RUNTIME-FREEZE", "runtime-policy-freeze: production .go references to runtime_policy / RuntimePolicy* are frozen to scripts/arch/runtime-policy-allowlist.txt; no new references (OD-2026-12-23-13)", g5PSRuntimeFreeze},
 		{"G5-PS-CONSUMER-INDEX", "policysettings-consumer-index: every (policy key, consumer domain) pair must be declared in scripts/arch/policysettings-consumers.txt; the computed index and the ledger must match in both directions", g5PSConsumerIndex},
+		{"G5-DECL-STALE", "declaration-staleness: every cross-end declaration list's byte-level stale check is registered and run by --decl (DEBT-DECL-01)", g5DeclStaleReport},
 		{"G6", "migration-ownership: one owner prefix per file, no cross-domain REFERENCES/FOREIGN KEY", g6MigrationOwnership},
 		{"G6-sql-owner", "sql-owner: SQL in a domain's production code may only name tables that domain owns in migrations/ownership.txt", g6SQLOwner},
 		{"G8-error-hygiene", "error-hygiene: no string matching on *.Error(), no direct err ==/!= Err*, errclass.Code callers need errclass.* sentinels", g8ErrorHygiene},
@@ -102,15 +103,33 @@ var preSubpackageRuleIDs = map[string]bool{
 	"G7": true, "G8": true,
 }
 
+// outOfSweepRuleIDs are the hard rules whose real work happens outside the
+// static sweep, because it spawns builds and tests: G7 builds and race-tests
+// every package (--isolated) and G5-DECL-STALE runs the declaration stale
+// checks (--decl). Their fixture requirement is the registry validation in
+// declaration_stale_test.go and the isolated-build test, so they are exempt from
+// the in-process "write wrong -> red, delete -> green" fixture map — but they
+// are still subject to the SKIPPED status below, so a sweep never reports "0"
+// for work it did not do.
+var outOfSweepRuleIDs = map[string]bool{
+	ruleDeclStale: true,
+}
+
 // ruleStatus renders the status of one rule in the sweep table.
 //
 // G7 (the isolated build) does NOT run inside a normal sweep: it spawns a
 // build and a race test per package, which a static sweep must never do. The
 // rule therefore reports SKIPPED unless --isolated asked for it, so nobody
 // reads a "0" as "the isolated build passed".
-func ruleStatus(id string, count int, isolated bool) string {
+//
+// G5-DECL-STALE reads the same way: its checks are test runs, so it stays
+// SKIPPED until --decl asks for them.
+func ruleStatus(id string, count int, isolated, decl bool) string {
 	if id == ruleIsolatedBuild && !isolated {
 		return "SKIPPED (--isolated runs it)"
+	}
+	if id == ruleDeclStale && !decl {
+		return "SKIPPED (--decl runs it)"
 	}
 	if count > 0 {
 		return itoa(count) + " FINDING(S)"
