@@ -1,3 +1,5 @@
+// axis: generation.submission | root: T
+
 package submission
 
 import (

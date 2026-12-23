@@ -1,4 +1,6 @@
-// Package admin is the administrator read axis over affiliate-owned promoter
+// axis: affiliate.admin | root: T
+
+// Package admin is the administrator read projection over affiliate-owned promoter
 // facts. It projects one promoter's profile, referral stats and policy
 // snapshot; identity's is_promoter flag stays owned by identity and is never
 // read or duplicated here.

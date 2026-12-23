@@ -1,4 +1,6 @@
-// Package banner owns the persistent banner notification invariant: admin
+// axis: announcements.banner | root: T
+
+// Package banner enforces the persistent banner notification invariant: admin
 // create/update/delete/list and the public active-axis projection. It holds no
 // persistence of its own; the banner store port is injected by the capability
 // root.

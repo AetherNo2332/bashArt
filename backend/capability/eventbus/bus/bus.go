@@ -1,4 +1,6 @@
-// Package bus owns one invariant: a bus is a topic-keyed, coalescing wake hub.
+// axis: eventbus.bus | root: T
+
+// Package bus enforces one invariant: a bus is a topic-keyed, coalescing wake hub.
 // It holds no domain semantics and no durable state.
 package bus
 

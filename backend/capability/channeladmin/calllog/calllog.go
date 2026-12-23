@@ -1,3 +1,5 @@
+// axis: channeladmin.calllog | root: T
+
 package calllog
 
 import (

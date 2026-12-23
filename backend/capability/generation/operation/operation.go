@@ -1,3 +1,5 @@
+// axis: generation.operation | root: T
+
 package operation
 
 import (

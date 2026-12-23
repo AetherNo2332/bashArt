@@ -1,4 +1,6 @@
-// Package records is the administrator read invariant subpackage of
+// axis: billing.records | root: T
+
+// Package records is the administrator read subpackage of
 // capability/billing. It validates and normalizes the cross-user ledger and
 // redeem batch/code queries and forwards them to the persistence seams; it
 // owns no SQL and no accounting rule.

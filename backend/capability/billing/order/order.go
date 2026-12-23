@@ -1,4 +1,6 @@
-// Package order owns the billing order state machine
+// axis: billing.order | root: Command
+
+// Package order enforces the billing order state machine
 // (reserved | running | settled | refunded | uncertain) and the two operations
 // clocks. An illegal transition is an error; the money movement that belongs to
 // a transition is committed through the Orders port's CommitNew (reserve) or

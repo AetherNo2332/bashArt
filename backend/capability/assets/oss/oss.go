@@ -1,4 +1,6 @@
-// Package oss owns the user-brought OSS settings axis: the append-only revision
+// axis: assets.oss | root: Module
+
+// Package oss holds the user-brought OSS settings rules: the append-only revision
 // rows, the sealed user-scope placement snapshot, the allow_user_s3 gate and the
 // user OSS → platform → local write routing decision. The seal/open codec and
 // the backend resolver are injected seams; this subpackage never writes a

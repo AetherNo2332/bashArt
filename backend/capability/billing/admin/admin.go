@@ -1,4 +1,6 @@
-// Package admin owns the administrator account-snapshot invariant of
+// axis: billing.admin | root: T
+
+// Package admin enforces the administrator account-snapshot invariant of
 // capability/billing: a bounded, read-only projection of billing-owned
 // account rows for a set of user IDs. It never reads identity's users table.
 package admin

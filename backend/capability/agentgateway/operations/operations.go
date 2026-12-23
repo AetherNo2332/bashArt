@@ -1,5 +1,7 @@
+// axis: agentgateway.operations | root: Intent
+
 // Package operations is the Go platform operation journal for the Node Agent
-// worker tool path (B02 section 3.2). It owns one invariant: a business tool
+// worker tool path (B02 section 3.2). It enforces one invariant: a business tool
 // effect is attempted at most once per (owner_user_id, idem_key), with the
 // intent durably recorded before the provider is called and the real business
 // result recorded afterwards.

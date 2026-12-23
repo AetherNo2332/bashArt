@@ -1,3 +1,5 @@
+// axis: generation.polling | root: T
+
 package polling
 
 import (

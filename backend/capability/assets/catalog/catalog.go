@@ -1,4 +1,6 @@
-// Package catalog owns one invariant: a reference may only be committed against
+// axis: assets.catalog | root: T
+
+// Package catalog enforces one invariant: a reference may only be committed against
 // an asset version that exists. Pin validates the version (and loads its
 // representations) before a consumer stores the reference.
 package catalog

@@ -1,4 +1,6 @@
-// Package transfer owns the portable channel configuration envelope rules:
+// axis: channeladmin.transfer | root: Version
+
+// Package transfer enforces the portable channel configuration envelope rules:
 // version gatekeeping, size bounds, credential-free serialization shape and
 // wire codec. All rules are deterministic and IO-free; persistence and upsert
 // orchestration live in the channeladmin Module.

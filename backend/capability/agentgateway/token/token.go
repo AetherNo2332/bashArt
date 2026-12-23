@@ -1,6 +1,8 @@
-// Package token is the credential axis of the agent gateway capability.
+// axis: agentgateway.token | root: T
+
+// Package token holds the credential rules of the agent gateway capability.
 //
-// It owns one invariant: a caller may only act under a credential the
+// It enforces one invariant: a caller may only act under a credential the
 // capability itself signed, and a caller may only act on what it owns. It
 // holds the frozen HS256 AgentDelegation / AgentApproval wire codec, the
 // platform v1 authentication order (contract version, service credential,

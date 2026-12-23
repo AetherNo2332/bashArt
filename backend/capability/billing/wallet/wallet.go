@@ -1,4 +1,6 @@
-// Package wallet owns the balance invariant of capability/billing: every credit
+// axis: billing.wallet | root: Result
+
+// Package wallet enforces the balance invariant of capability/billing: every credit
 // change is one append-only ledger entry with a unique reference key, the
 // available+reserved snapshot chain must stay consistent with the entries, and
 // the "income" filter keeps its documented meaning.

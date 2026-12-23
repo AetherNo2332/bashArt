@@ -1,3 +1,5 @@
+// axis: channeladmin.channels | root: T
+
 package channels
 
 import (
