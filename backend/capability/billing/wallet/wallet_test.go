@@ -112,15 +112,23 @@ type fakeShop struct {
 	amount int64
 }
 
-func (f *fakeShop) ClaimCode(_ context.Context, code, _ string, _ time.Time) (big.Int, error) {
+func (f *fakeShop) ClaimCode(_ context.Context, code, _ string, _ time.Time) (api.RedeemClaim, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	amount, ok := f.codes[code]
 	if !ok {
-		return big.Int{}, api.ErrNotFound
+		return api.RedeemClaim{}, api.ErrNotFound
 	}
 	delete(f.codes, code)
-	return bigOf(amount), nil
+	suffix := code
+	if len(suffix) > 6 {
+		suffix = suffix[len(suffix)-6:]
+	}
+	return api.RedeemClaim{
+		AmountMicrocredits: bigOf(amount),
+		CodeHash:           "hash-" + suffix,
+		CodeSuffix:         suffix,
+	}, nil
 }
 
 func (f *fakeShop) PublishBatch(_ context.Context, batch api.RedeemBatch) error {
@@ -305,7 +313,7 @@ func TestAdminGrant_ClassifiesPositiveAndNegativeAdjustments(t *testing.T) {
 
 // TestCreateRedeemBatch_BoundsAndCodeShape covers 32 characters and the 5000 cap.
 func TestCreateRedeemBatch_BoundsAndCodeShape(t *testing.T) {
-	inner, _, _ := newWallet(t)
+	inner, ledger, _ := newWallet(t)
 	ctx := context.Background()
 	if _, err := inner.Apply(ctx, api.WalletCommand{Kind: "batch", ActorUserID: "admin", Microcredits: bigOf(10), Count: 5001}); !errors.Is(err, api.ErrLimitExceeded) {
 		t.Fatalf("5001 codes accepted: %v", err)
@@ -325,8 +333,48 @@ func TestCreateRedeemBatch_BoundsAndCodeShape(t *testing.T) {
 	if _, err := inner.Apply(ctx, api.WalletCommand{Kind: "redeem", UserID: "u1", Code: result.Batch.Codes[0]}); err != nil {
 		t.Fatalf("redeem: %v", err)
 	}
+	redeemEntry := ledger.entries[len(ledger.entries)-1]
+	codeSuffix := result.Batch.Codes[0][len(result.Batch.Codes[0])-6:]
+	if redeemEntry.ReferenceKey != "redeem:hash-"+codeSuffix {
+		t.Fatalf("redeem reference key = %q, want the store hash, not the plaintext", redeemEntry.ReferenceKey)
+	}
+	if strings.Contains(redeemEntry.ReferenceKey, result.Batch.Codes[0]) || strings.Contains(redeemEntry.Memo, result.Batch.Codes[0]) {
+		t.Fatalf("redeem ledger row leaked the plaintext code: %+v", redeemEntry)
+	}
 	if _, err := inner.Apply(ctx, api.WalletCommand{Kind: "redeem", UserID: "u1", Code: "short"}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("short code accepted: %v", err)
+	}
+}
+
+// TestCreateRedeemBatch_Expiry pins the optional batch expiry rule and that a
+// future instant reaches the published batch unchanged.
+func TestCreateRedeemBatch_Expiry(t *testing.T) {
+	inner, _, _ := newWallet(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	if _, err := inner.Apply(ctx, api.WalletCommand{
+		Kind: "batch", ActorUserID: "admin", Microcredits: bigOf(10), Count: 1, ExpiresAt: now.Add(-time.Second),
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("past expires_at accepted: %v", err)
+	}
+	if _, err := inner.Apply(ctx, api.WalletCommand{
+		Kind: "batch", ActorUserID: "admin", Microcredits: bigOf(10), Count: 1, ExpiresAt: now,
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("expires_at == now accepted: %v", err)
+	}
+	expiresAt := now.Add(2 * time.Hour)
+	result, err := inner.Apply(ctx, api.WalletCommand{
+		Kind: "batch", ActorUserID: "admin", Microcredits: bigOf(10), Count: 1, ExpiresAt: expiresAt,
+	})
+	if err != nil {
+		t.Fatalf("future expires_at rejected: %v", err)
+	}
+	if !result.Batch.ExpiresAt.Equal(expiresAt) {
+		t.Fatalf("batch ExpiresAt = %v, want %v", result.Batch.ExpiresAt, expiresAt)
+	}
+	forever, err := inner.Apply(ctx, api.WalletCommand{Kind: "batch", ActorUserID: "admin", Microcredits: bigOf(10), Count: 1})
+	if err != nil || !forever.Batch.ExpiresAt.IsZero() {
+		t.Fatalf("no-expiry batch = %+v err %v", forever.Batch, err)
 	}
 }
 

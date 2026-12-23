@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/foundation/tx"
 )
 
 // Bundle is the consumer-facing contract set.
@@ -23,12 +24,14 @@ type Bundle struct {
 	Router    api.Router
 	Groups    api.Groups
 	Attempts  api.Attempts
+	Defaults  api.Defaults
 }
 
 type channelModel struct {
-	channelID, id  string
-	modelEnabled   bool
-	channelEnabled bool
+	channelID, id        string
+	modelEnabled         bool
+	channelEnabled       bool
+	capabilityConfigJSON string
 }
 
 // Memory is an in-memory Store + Audit double.
@@ -42,6 +45,7 @@ type Memory struct {
 	grants        map[string][]string
 	attempts      map[string]api.RouteAttempt
 	channelModels map[string]channelModel
+	defaults      map[string]api.ModelDefault
 	audits        int
 	seq           int
 }
@@ -50,20 +54,36 @@ type Memory struct {
 func NewMemory() *Memory {
 	return &Memory{models: map[string]api.LogicalModel{}, revisions: map[string]api.Revision{}, routes: map[string]api.Route{},
 		skus: map[string]api.PriceSKU{}, groups: map[string]api.UserGroup{}, grants: map[string][]string{},
-		attempts: map[string]api.RouteAttempt{}, channelModels: map[string]channelModel{}}
+		attempts: map[string]api.RouteAttempt{}, channelModels: map[string]channelModel{},
+		defaults: map[string]api.ModelDefault{}}
+}
+
+var _ api.DefaultStore = (*Memory)(nil)
+
+// defaultKey encodes the model-default storage key used by the fake store.
+func defaultKey(scope, scopeID, capability string) string {
+	return scope + "|" + scopeID + "|" + capability
 }
 
 // BindChannelModel registers channel-side facts used by the candidate join.
-func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled, channelEnabled bool) {
+// capabilityConfigJSON is optional; when supplied it is projected verbatim
+// into ChannelAccess as the read-only capability fact snapshot. Existing
+// callers that omit it keep the zero value.
+func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled, channelEnabled bool, capabilityConfigJSON ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.channelModels[channelModelID] = channelModel{channelID: channelID, id: channelModelID, modelEnabled: modelEnabled, channelEnabled: channelEnabled}
+	cm := channelModel{channelID: channelID, id: channelModelID, modelEnabled: modelEnabled, channelEnabled: channelEnabled}
+	if len(capabilityConfigJSON) > 0 {
+		cm.capabilityConfigJSON = capabilityConfigJSON[0]
+	}
+	m.channelModels[channelModelID] = cm
 }
 
 // Deps returns the fake dependency bundle.
 func (m *Memory) Deps() api.Deps {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	return api.Deps{Store: m, Audit: m, Channels: m, Now: func() time.Time { return now },
+		DefaultStore: m, ValidateModel: m.ValidateModel,
 		NewID: func() (string, error) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
@@ -83,6 +103,7 @@ func (m *Memory) ChannelAccess(_ context.Context, channelModelID string) (api.Ch
 	}
 	return api.ChannelAccess{
 		ChannelID: cm.channelID, ChannelEnabled: cm.channelEnabled, ChannelModelEnabled: cm.modelEnabled,
+		CapabilityConfigJSON: cm.capabilityConfigJSON,
 	}, nil
 }
 
@@ -101,6 +122,79 @@ func (m *Memory) Record(_ context.Context, actor, action, targetType, targetID, 
 		return errors.New("bad audit entry")
 	}
 	m.audits++
+	return nil
+}
+
+// ValidateModel is the injected catalog predicate used by Defaults.Set and
+// Resolve. It fails closed on absent, archived, disabled or mismatched models.
+func (m *Memory) ValidateModel(_ context.Context, modelID, capability string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	model, ok := m.models[modelID]
+	if !ok || !model.ArchivedAt.IsZero() || !model.Enabled {
+		return false, nil
+	}
+	return strings.EqualFold(strings.TrimSpace(model.Capability), strings.TrimSpace(capability)), nil
+}
+
+// Default implements api.DefaultStore.
+func (m *Memory) Default(_ context.Context, scope, scopeID, capability string) (api.ModelDefault, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, ok := m.defaults[defaultKey(scope, scopeID, capability)]
+	if !ok {
+		return api.ModelDefault{}, api.ErrDefaultNotFound
+	}
+	return row, nil
+}
+
+// Defaults implements api.DefaultStore.
+func (m *Memory) Defaults(_ context.Context, scope, scopeID string) ([]api.ModelDefault, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prefix := scope + "|" + scopeID + "|"
+	out := make([]api.ModelDefault, 0)
+	for key, row := range m.defaults {
+		if strings.HasPrefix(key, prefix) {
+			out = append(out, row)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Capability < out[j].Capability })
+	return out, nil
+}
+
+// SaveDefault implements api.DefaultStore with revision CAS. The then callback
+// runs before the row is committed, so a callback error leaves the row intact.
+func (m *Memory) SaveDefault(_ context.Context, row api.ModelDefault, expectedRevision int64, then func(tx.Tx) error) (api.ModelDefault, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := defaultKey(row.Scope, row.ScopeID, row.Capability)
+	current, exists := m.defaults[key]
+	if !exists && expectedRevision != 0 {
+		return api.ModelDefault{}, api.ErrDefaultRevisionConflict
+	}
+	if exists && current.Revision != expectedRevision {
+		return api.ModelDefault{}, api.ErrDefaultRevisionConflict
+	}
+	if then != nil {
+		if err := then(nil); err != nil {
+			return api.ModelDefault{}, err
+		}
+	}
+	row.Revision = expectedRevision + 1
+	m.defaults[key] = row
+	return row, nil
+}
+
+// DeleteDefault implements api.DefaultStore.
+func (m *Memory) DeleteDefault(_ context.Context, scope, scopeID, capability string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	key := defaultKey(scope, scopeID, capability)
+	if _, ok := m.defaults[key]; !ok {
+		return api.ErrDefaultNotFound
+	}
+	delete(m.defaults, key)
 	return nil
 }
 

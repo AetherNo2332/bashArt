@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 
+	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/httpx"
 	"bashart/backend/modules/canvas/api"
 )
@@ -269,23 +270,6 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	return httpx.DecodeJSON(w, r, dst, maxBody)
 }
 
-func statusFor(reason api.Reason) int {
-	switch reason {
-	case api.ReasonInvalidCommand:
-		return http.StatusBadRequest
-	case api.ReasonOperationIDReused, api.ReasonRevisionMismatch, api.ReasonConflict:
-		return http.StatusConflict
-	case api.ReasonEntityDeleted:
-		return http.StatusNotFound
-	case api.ReasonUnauthorized:
-		return http.StatusForbidden
-	case api.ReasonNotSupported:
-		return http.StatusNotImplemented
-	default:
-		return http.StatusInternalServerError
-	}
-}
-
 func writeClassified(w http.ResponseWriter, err error) {
 	var classified *api.Error
 	if !errors.As(err, &classified) {
@@ -295,8 +279,9 @@ func writeClassified(w http.ResponseWriter, err error) {
 		})
 		return
 	}
+	ce, _ := errclass.Classify(classified)
 	body := map[string]any{
-		"code":    "canvas." + string(classified.Reason),
+		"code":    ce.Code,
 		"reason":  string(classified.Reason),
 		"message": classified.Error(),
 	}
@@ -306,7 +291,12 @@ func writeClassified(w http.ResponseWriter, err error) {
 	if conflicts := classified.Conflicts; len(conflicts) > 0 {
 		body["conflicts"] = conflicts
 	}
-	writeJSON(w, statusFor(classified.Reason), body)
+	status := errclass.ClassOf(classified).HTTPStatus()
+	// errclass has no 501 class; the not_supported transport case is preserved.
+	if classified.Reason == api.ReasonNotSupported {
+		status = http.StatusNotImplemented
+	}
+	writeJSON(w, status, body)
 }
 
 func writeError(w http.ResponseWriter, status int, code, reason, message string) {

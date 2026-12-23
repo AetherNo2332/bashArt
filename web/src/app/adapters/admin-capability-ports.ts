@@ -1,35 +1,72 @@
 import type { AffiliateAdminPort } from '@/capabilities/affiliate'
 import { toFiniteNumber } from '@/foundation/normalize'
 import type {
+  AdminDeletionJob,
+  AdminOffloadJob,
+  AdminReference as AssetAdminReference,
   AdminResource,
   AdminResourceFilter,
   AdminStorageProbe,
   AdminStorageStats,
   AssetAdminPort,
 } from '@/capabilities/assets'
-import type { AuditLogPort } from '@/capabilities/audit'
+import type {
+  StorageQuotaAdminReadPort,
+  StorageQuotaAdminWritePort,
+  StorageQuotaGrant,
+  StorageQuotaOverview,
+} from '@/capabilities/storage-quota'
+import type { AuditEntry, AuditLogPort } from '@/capabilities/audit'
 import type {
   AnnouncementDTO,
   AnnouncementsAdminPort,
   AnnouncementsError,
   BannerDTO,
 } from '@/capabilities/announcements'
-import type { GroupDirectoryAdminPort, UserGroup } from '@/capabilities/logicalmodel'
+import type {
+  GroupDirectoryAdminPort,
+  LogicalModelAdminDetailPort,
+  LogicalModelAdminPort,
+  LogicalModelAdminWritePort,
+  LogicalModelDetailDTO,
+  UserGroup,
+} from '@/capabilities/logicalmodel'
 import type { AdminDirectoryPort, AdminUserDetailWire } from '@/capabilities/identity'
 import type {
   ChannelAdminPort,
   ChannelAdminError,
   CallLogAdminReadPort,
+  CallLogAnalytics,
+  CallLogAnalyticsFailureStat,
+  CallLogAnalyticsKpi,
+  CallLogAnalyticsModelStat,
+  CallLogAnalyticsTrendPoint,
+  CallLogAnalyticsUserStat,
   CallLogQuery,
   CallLogRecord,
   AdminChannelDTO,
+  AdminChannelHealthDTO,
   AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
+  ChannelTransferFileDTO,
+  ChannelTransferResultDTO,
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
 import type {
+  ProtocolCatalogPort,
+  ProtocolListQuery,
+  ProtocolMetadataDTO,
+} from '@/capabilities/protocol'
+import type { WorkbenchAdapter, WorkbenchToolDTO } from '@/capabilities/workbench'
+import { resolveGrantStatus } from '@/features/admin'
+import type {
+  MaskedPlatformStorageConfig,
+  PlatformStorageAdminPort,
+  PlatformStorageConfigInput,
+  PlatformStorageProbeVerdict,
   PolicySetting,
   PolicySettingsAdminPort,
   PolicySettingsError,
@@ -37,16 +74,33 @@ import type {
 import type {
   AdminActionResult,
   AdminBulkDisableResult,
+  AdminChannelHealth,
+  AdminChannelModelHealth,
   AdminDeleteSummary,
   AdminListPage,
   AdminLoginLogQuery,
+  AdminReference,
   AdminPorts,
+  AdminPlatformStorageConfig,
+  AdminPlatformStorageDraft,
+  AdminPlatformStorageProbe,
   AdminRow,
+  AdminStorageGrantDraft,
+  AdminStorageGrantRow,
+  AdminStorageJobQuery,
+  AdminStorageJobRow,
+  AdminStorageOverviewView,
   AdminStorageProbe as AdminProbeSummary,
   AdminStorageResourceQuery,
   AdminStorageResourceStats,
+  AnalyticsFailureStat,
+  AnalyticsKpi,
   AnalyticsLogQuery,
   AnalyticsLogStats,
+  AnalyticsModelStat,
+  AnalyticsOverview,
+  AnalyticsTrendPoint,
+  AnalyticsUserStat,
   AdminUserDetailView,
   AdminUserDraft,
   AdminUserGroupDraft,
@@ -61,6 +115,16 @@ import type {
   UpstreamCandidateRow,
 } from '@/features/admin'
 
+/** 渠道配置导入回执域类型：由门面已导出的 AdminPorts 签名派生，避免越写域改 features/admin/index.ts。 */
+type ChannelConfigImportResult = Awaited<ReturnType<AdminPorts['importChannelsConfig']>>
+
+/** 逻辑模型写 / 详情相关域类型：同样从门面 AdminPorts 签名派生，不在装配层深 import 子模块。 */
+type LogicalModelDraft = Parameters<AdminPorts['createLogicalModel']>[0]
+type LogicalRevisionDraft = Parameters<AdminPorts['publishLogicalRevision']>[1]
+type LogicalRouteDraft = Parameters<AdminPorts['saveLogicalRoute']>[0]
+type LogicalPriceSKUDraft = Parameters<AdminPorts['saveLogicalPriceSKU']>[0]
+type LogicalModelDetailView = NonNullable<Awaited<ReturnType<AdminPorts['getLogicalModelDetail']>>>
+
 /**
  * 能力包 → admin 域端口翻译（装配层薄转发）。
  *
@@ -68,13 +132,20 @@ import type {
  * 本轮接通：
  * - `listUsers` ← identity 管理目录 `/admin/users`；
  * - `listUserGroups` ← logicalmodel `/admin/user-groups`；
+ * - listLogicalModels ← logicalmodel /admin/logical-models（后台逻辑模型目录只读投影）；
+ * - 逻辑模型目录写轴（create/update/archive/publish/saveRoute/saveSKU 及各自 delete）
+ *   与详情读轴 ← logicalmodel 管理面（草稿与写 input 同形薄转发，详情 snake_case→域形状）；
  * - `listLoginLogs` ← audit 台账 `/admin/audit`（登录 / 登出 / 注册 / OAuth 事件复用）；
- * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（访问设置多键投影、
- *   storage.system / allow_user_s3 与 policy-runtime 复合键）；
+ * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（访问设置与推广返佣多键投影、
+ *   storage.system / allow_user_s3 / auto_refund_enabled 与 policy-runtime 复合键）；
  * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
  * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`；
  * - `getEmailConfig` / `saveEmailConfig` / `sendTestEmail` / `listEmailLogs` ← mail 能力包；
- * - 渠道 / 模型写轴与调用日志读轴 ← channeladmin 能力包。
+ * - 渠道 / 模型写轴、渠道健康读轴、逐模型健康读轴与调用日志读轴 ← channeladmin 能力包；
+ * - `listWorkbenchTools` ← workbench 管理员全量工具目录 `/api/workbench/admin/tools`；
+ * - `listProtocols` ← protocol 协议目录只读出口 `/admin/protocols`（DTO 同形薄转发）；
+ * - `getUserStorageOverview` / `issueUserStorageGrant` / `revokeUserStorageGrant`
+ *   ← storage-quota 能力包 `/storage-quota/admin/users/{id}/storage*`（配额 / 账本轴已迁出 assets）。
  * 其余能力轴沿用 fallback（未接通回退，不伪造成功）。
  */
 
@@ -94,7 +165,7 @@ const ACCESS_KEYS = [
 ] as const
 
 /** 每键真实 revision 的内部映射行键；不进表单草稿字段，写轴按它传 expectedRevision。 */
-const ACCESS_REVISION_MAP_KEY = 'revisionByKey'
+const POLICY_REVISION_MAP_KEY = 'revisionByKey'
 
 /** 后端设置值解析为普通对象；非对象 / 数组 / null 退化为空对象。 */
 function valueObject(value: unknown): Record<string, unknown> {
@@ -109,6 +180,64 @@ function asString(value: unknown): string {
 
 function asBoolean(value: unknown): boolean {
   return value === true || value === '1'
+}
+
+/** 平台存储 masked 投影 → admin 域形状；只做 DTO 翻译，不重写后端规则。 */
+function platformConfigToAdmin(wire: MaskedPlatformStorageConfig): AdminPlatformStorageConfig {
+  return {
+    driver: wire.driver,
+    bucket: wire.bucket,
+    endpoint: wire.endpoint,
+    region: wire.region,
+    pathPrefix: wire.pathPrefix,
+    publicBaseURL: wire.publicBaseURL,
+    cdnBaseURL: wire.cdnBaseURL,
+    cdnAuthMode: wire.cdnAuthMode,
+    requireCDN: wire.requireCDN,
+    allowPrivateProxy: wire.allowPrivateProxy,
+    pathStyle: wire.pathStyle,
+    s3Preset: wire.s3Preset,
+    hasAccessKeySecret: wire.hasAccessKeySecret,
+    hasSessionToken: wire.hasSessionToken,
+    testedDigest: wire.testedDigest,
+    testedAt: wire.testedAt,
+    revision: wire.revision,
+    updatedBy: wire.updatedBy,
+    updatedAt: wire.updatedAt,
+  }
+}
+
+/** admin 域草稿 → 平台存储提交草稿；凭证留空由后端保留既有密封凭证。 */
+function platformDraftToInput(draft: AdminPlatformStorageDraft): PlatformStorageConfigInput {
+  return {
+    driver: draft.driver,
+    bucket: draft.bucket,
+    endpoint: draft.endpoint,
+    region: draft.region,
+    pathPrefix: draft.pathPrefix,
+    publicBaseURL: draft.publicBaseURL,
+    cdnBaseURL: draft.cdnBaseURL,
+    cdnAuthMode: draft.cdnAuthMode,
+    requireCDN: draft.requireCDN,
+    allowPrivateProxy: draft.allowPrivateProxy,
+    pathStyle: draft.pathStyle,
+    s3Preset: draft.s3Preset,
+    accessKeyID: draft.accessKeyID,
+    accessKeySecret: draft.accessKeySecret,
+    sessionToken: draft.sessionToken,
+  }
+}
+
+/** 自检结论 wire → admin 域形状；reason 透传后端稳定判定。 */
+function platformVerdictToAdmin(verdict: PlatformStorageProbeVerdict): AdminPlatformStorageProbe {
+  return {
+    ok: verdict.ok,
+    reason: verdict.reason,
+    message: verdict.message,
+    digest: verdict.digest,
+    bytes: verdict.bytes,
+    testedAt: verdict.testedAt,
+  }
 }
 
 /** 访问设置读取：跨多个 policysettings 键投影成一张表单草稿行；每键真实 revision 留在内部映射。 */
@@ -142,6 +271,8 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
     linuxdoEnabled: asBoolean(linuxdoEnabled?.value),
     linuxdoClientAuthMethod: asString(cfg.client_auth_method),
     linuxdoClientId: asString(cfg.client_id),
+    // 回显只说“已配置”；已存 secret 永不进草稿行（服务端也只返回该布尔）。
+    linuxdoHasClientSecret: cfg.has_client_secret === true,
     linuxdoAuthorizationUrl: asString(cfg.authorization_url),
     linuxdoTokenUrl: asString(cfg.token_url),
     linuxdoUserInfoUrl: asString(cfg.user_info_url),
@@ -153,7 +284,7 @@ async function readAccess(policySettings: PolicySettingsAdminPort): Promise<Admi
     linuxdoEmailField: asString(cfg.email_field),
     linuxdoAvatarField: asString(cfg.avatar_field),
     allowedDomains: domainList.map(asString).filter(Boolean).join(', '),
-    [ACCESS_REVISION_MAP_KEY]: revisionByKey,
+    [POLICY_REVISION_MAP_KEY]: revisionByKey,
   }
 }
 
@@ -163,8 +294,12 @@ async function saveAccess(
   draft: AdminRow,
   expectedByKey?: Record<string, number>,
 ): Promise<AdminWriteResult> {
+  // secret 只存不回显：草稿里的 linuxdoClientSecret 默认空串，只有用户输入了
+  // 非空值才放进 wire 对象；留空时后端保留既有 secret。其余字段按非空值组装，
+  // 若一个 linuxdo 字段都没有，就不写 linuxdo_oauth 键（空对象会被后端 Validate 拒绝）。
   const linuxdoConfig: Record<string, string> = {}
   const linuxdoFields: ReadonlyArray<[string, string]> = [
+    ['client_secret', 'linuxdoClientSecret'],
     ['client_auth_method', 'linuxdoClientAuthMethod'],
     ['client_id', 'linuxdoClientId'],
     ['authorization_url', 'linuxdoAuthorizationUrl'],
@@ -188,7 +323,7 @@ async function saveAccess(
     .map((part) => part.trim())
     .filter(Boolean)
 
-  const writes: ReadonlyArray<[string, unknown]> = [
+  const writes: Array<[string, unknown]> = [
     ['sms_email_registration', asBoolean(draft.registrationEnabled)],
     ['require_email_on_register', asBoolean(draft.requireEmail)],
     ['verification_code_enabled', asBoolean(draft.useVerificationCode)],
@@ -196,9 +331,12 @@ async function saveAccess(
     ['agreement_title', asString(draft.agreementTitle)],
     ['agreement_content', asString(draft.agreementContent)],
     ['linuxdo_enabled', asBoolean(draft.linuxdoEnabled)],
-    ['linuxdo_oauth', linuxdoConfig],
     ['email_domain_whitelist', domainWhitelist],
   ]
+  if (Object.keys(linuxdoConfig).length > 0) {
+    // 保持 linuxdo_oauth 在 linuxdo_enabled 之后、白名单之前的既有写入顺序。
+    writes.splice(writes.length - 1, 0, ['linuxdo_oauth', linuxdoConfig])
+  }
 
   const storedRevisions: number[] = []
   for (const [key, value] of writes) {
@@ -218,12 +356,84 @@ async function saveAccess(
   return { ok: true, key: 'access', revision }
 }
 
+// ── 推广返佣设置多键投影（affiliate.*）──────────────────────────────────────────
+
+/** affiliate.* 三键的固定顺序；key 含点号，policysettings 的 key 路由与校验均接受点号。 */
+const REFERRAL_SETTINGS_KEYS = [
+  'affiliate.enabled',
+  'affiliate.mode',
+  'affiliate.rate_bps',
+] as const
+
+const REFERRAL_SETTINGS_SCOPE = 'referral-settings'
+
+/**
+ * 推广设置读取：三个 policysettings 键投影成一张表单行，每键真实 revision 留在内部映射。
+ * 缺行时按后端 affiliate 策略的 fail-closed 口径展示（disabled / all / rate 空），不伪造默认比率。
+ */
+async function readReferralSettings(policySettings: PolicySettingsAdminPort): Promise<AdminRow> {
+  const settings = await Promise.all(REFERRAL_SETTINGS_KEYS.map((key) => policySettings.get(key)))
+  const byKey = new Map<string, PolicySetting>()
+  const revisionByKey: Record<string, number> = {}
+  for (const setting of settings) {
+    if (setting === null) continue
+    byKey.set(setting.key, setting)
+    revisionByKey[setting.key] = setting.revision
+  }
+  const rate = byKey.get('affiliate.rate_bps')?.value
+  return {
+    affiliateEnabled: asBoolean(byKey.get('affiliate.enabled')?.value),
+    affiliateMode: asString(byKey.get('affiliate.mode')?.value) || 'all',
+    // 缺行 / 非数值时留空由表单校验拦截，不把缺失比率静默当成 0。
+    affiliateRateBps: typeof rate === 'number' && Number.isFinite(rate) ? rate : null,
+    [POLICY_REVISION_MAP_KEY]: revisionByKey,
+  }
+}
+
+/**
+ * 推广设置保存：草稿行拆回三个标量键并逐键带读到的真实 revision 做 CAS。
+ * 任一键失败即返回带键名的分类结果（与 access 多键保存同口径，不伪造部分成功）。
+ */
+async function saveReferralSettings(
+  policySettings: PolicySettingsAdminPort,
+  draft: AdminRow,
+  expectedByKey?: Record<string, number>,
+): Promise<AdminWriteResult> {
+  const rate = draft.affiliateRateBps
+  if (typeof rate !== 'number' || !Number.isFinite(rate)) {
+    return { ok: false, kind: 'invalid', message: 'affiliate.rate_bps: must be a number' }
+  }
+  const writes: Array<[string, unknown]> = [
+    ['affiliate.enabled', asBoolean(draft.affiliateEnabled)],
+    ['affiliate.mode', asString(draft.affiliateMode) || 'all'],
+    ['affiliate.rate_bps', rate],
+  ]
+  const storedRevisions: number[] = []
+  for (const [key, value] of writes) {
+    try {
+      const stored = await policySettings.set(key, value, expectedByKey?.[key])
+      storedRevisions.push(stored.revision)
+    } catch (err) {
+      const classified = err as Partial<PolicySettingsError>
+      const kind = typeof classified.kind === 'string' ? classified.kind : 'unknown'
+      const message = typeof classified.message === 'string' ? classified.message : ''
+      return { ok: false, kind, message: `${key}: ${message}` }
+    }
+  }
+  return {
+    ok: true,
+    key: REFERRAL_SETTINGS_SCOPE,
+    revision: storedRevisions.length > 0 ? Math.max(...storedRevisions) : null,
+  }
+}
+
 // ── 单键复合键翻译器 ───────────────────────────────────────────────────────────
 
 /** 一个 policyKey 的行 ↔ wire 值翻译器；适配器只做形状搬运，不写后端规则。 */
 interface PolicyMapper {
   toRow(setting: PolicySetting): AdminRow
-  toValue(draft: AdminRow): Record<string, unknown>
+  /** 后端值可以是对象也可以是标量（如 `allow_user_s3` 的 bool）；形状由对应后端键决定。 */
+  toValue(draft: AdminRow): unknown
 }
 
 function recordOf(value: unknown): Record<string, unknown> {
@@ -277,7 +487,6 @@ const APPEARANCE_FIELDS: ReadonlyArray<{
   kind: 'string' | 'bool'
 }> = [
   { rowKey: 'brandName', wireKey: 'brand_name', kind: 'string' },
-  { rowKey: 'brandSlug', wireKey: 'brand_slug', kind: 'string' },
   { rowKey: 'loginTitle', wireKey: 'login_title', kind: 'string' },
   { rowKey: 'loginDescription', wireKey: 'login_description', kind: 'string' },
   { rowKey: 'logoLight', wireKey: 'logo_light', kind: 'string' },
@@ -326,7 +535,14 @@ const APPEARANCE_MAPPER: PolicyMapper = {
 /** `allow_user_s3` 内置键在 policysettings 中是标量 bool，与 `storage.system` 对象形状分开。 */
 const ALLOW_USER_S3_MAPPER: PolicyMapper = {
   toRow: (setting) => ({ allowUserS3: setting.value === true, revision: setting.revision }),
-  toValue: (draft) => ({ allowUserS3: draft.allowUserS3 === true }),
+  // 后端 `KeyAllowUserS3` 是 kindBool：只接受 JSON boolean 标量，不能包成对象。
+  toValue: (draft) => draft.allowUserS3 === true,
+}
+
+/** `auto_refund_enabled` 内置键是标量 bool；表单单字段 `autoRefundEnabled` ↔ wire 布尔。 */
+const AUTO_REFUND_MAPPER: PolicyMapper = {
+  toRow: (setting) => ({ autoRefundEnabled: setting.value === true, revision: setting.revision }),
+  toValue: (draft) => draft.autoRefundEnabled === true,
 }
 
 function parseRuleList(text: unknown): unknown[] {
@@ -378,6 +594,8 @@ function mapperFor(scope: string): PolicyMapper {
       return STORAGE_MAPPER
     case 'allow_user_s3':
       return ALLOW_USER_S3_MAPPER
+    case 'auto_refund_enabled':
+      return AUTO_REFUND_MAPPER
     case 'response_interception':
       return INTERCEPTION_MAPPER
     case 'runtime_policy':
@@ -398,6 +616,13 @@ function resourceToRow(item: AdminResource): AdminRow {
     storageLocation: item.StorageLocation,
     size: item.StoredBytes,
     time: item.CreatedAt,
+    mimeType: item.MimeType,
+    sizeBytes: item.SizeBytes,
+    provider: item.Provider,
+    bucket: item.Bucket,
+    publicUrl: item.PublicURL,
+    status: item.Status,
+    storageLocId: item.StorageLocID,
   }
 }
 
@@ -521,6 +746,66 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
   }
 }
 
+/** 后端零值时间（`0001-01-01T00:00:00Z`）表示尚无失败记录，映射为空串而不是展示假日期。 */
+function nonZeroTime(value: string): string {
+  return value.startsWith('0001-01-01') ? '' : value
+}
+
+/** 渠道健康汇总 DTO → admin 域投影；字段一一搬运，不重算聚合。 */
+function channelHealthFromDto(item: AdminChannelHealthDTO): AdminChannelHealth {
+  return {
+    channelId: item.channel_id,
+    channelName: item.channel_name,
+    enabled: item.enabled,
+    calls24h: item.calls_24h,
+    success24h: item.success_24h,
+    failure24h: item.failure_24h,
+    calls7d: item.calls_7d,
+    success7d: item.success_7d,
+    failure7d: item.failure_7d,
+    lastFailureAt: nonZeroTime(item.last_failure_at ?? ''),
+    recentFailures: (item.recent_failures ?? []).map((failure) => ({
+      modelKey: failure.model_key,
+      failureCode: failure.failure_code,
+      summary: failure.summary,
+      createdAt: failure.created_at,
+    })),
+  }
+}
+
+/** 逐模型健康 DTO → admin 域投影；字段一一搬运，不重算聚合。omitempty 字段归一为 null / 空串 / 空数组。 */
+function channelModelHealthFromDto(item: AdminChannelModelHealthDTO): AdminChannelModelHealth {
+  return {
+    channelId: item.channel_id,
+    channelName: item.channel_name,
+    modelKey: item.model_key,
+    requests24h: item.requests_24h,
+    succeeded24h: item.succeeded_24h,
+    failed24h: item.failed_24h,
+    successRate24h: item.success_rate_24h ?? null,
+    requests7d: item.requests_7d,
+    succeeded7d: item.succeeded_7d,
+    failed7d: item.failed_7d,
+    successRate7d: item.success_rate_7d ?? null,
+    p95LatencyMs24h: item.p95_latency_ms_24h,
+    recentResults: item.recent_results ?? [],
+    lastErrorCode: item.last_error_code ?? '',
+    lastFailedAt: item.last_failed_at ?? '',
+    lastCalledAt: item.last_called_at ?? '',
+  }
+}
+
+/** workbench 管理员工具目录行 → AdminRow；列键与注册表声明（name / kind / status）对应。 */
+function workbenchToolToRow(tool: WorkbenchToolDTO): AdminRow {
+  return {
+    id: tool.id,
+    name: tool.name,
+    kind: tool.kind,
+    status: tool.enabled ? 'enabled' : 'disabled',
+    time: tool.updated_at,
+  }
+}
+
 /** 上游候选 DTO → admin 行。 */
 function candidateToRow(item: UpstreamCandidateDTO): UpstreamCandidateRow {
   return {
@@ -592,6 +877,16 @@ function writeResultFromError(err: unknown): AdminWriteResult {
   }
 }
 
+/** 渠道配置导入失败 → 分类回执；沿用 ChannelAdminError 的 kind / message 提取，不吞失败。 */
+function configImportFailure(err: unknown): ChannelConfigImportResult {
+  const e = err as Partial<ChannelAdminError>
+  return {
+    ok: false,
+    kind: typeof e.kind === 'string' ? e.kind : 'unknown',
+    message: typeof e.message === 'string' ? e.message : '',
+  }
+}
+
 function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | undefined {
   if (!query) return undefined
   return {
@@ -599,6 +894,16 @@ function toFilter(query?: AdminStorageResourceQuery): AdminResourceFilter | unde
     keyword: query.keyword,
     kind: query.kind,
     location: query.location,
+    state: query.state,
+    trashed: query.trashed,
+    provider: query.provider,
+    bucket: query.bucket,
+    status: query.status,
+    sort: query.sort,
+    project_id: query.projectId,
+    canvas_id: query.canvasId,
+    scope_type: query.scopeType,
+    scope_id: query.scopeId,
     page: query.page,
     page_size: query.pageSize,
   }
@@ -611,13 +916,71 @@ function statsToSummary(stats: AdminStorageStats): AdminStorageResourceStats {
     resources: stat.Resources,
     storedBytes: stat.StoredBytes,
   })
+  const toOutbox = (summary: {
+    Pending: number
+    Failed: number
+    PendingBytes?: number
+    OldestPending: string
+    LastErrorCode: string
+  }) => ({
+    pending: summary.Pending,
+    failed: summary.Failed,
+    pendingBytes: summary.PendingBytes ?? 0,
+    oldestPending: summary.OldestPending ?? '',
+    lastErrorCode: summary.LastErrorCode ?? '',
+  })
   return {
     totalResources: stats.TotalResources,
     totalStoredBytes: stats.TotalStoredBytes,
     byKind: (stats.ByKind ?? []).map(toStat),
     byLocation: (stats.ByLocation ?? []).map(toStat),
+    byProvider: (stats.ByProvider ?? []).map(toStat),
+    readyResources: stats.ReadyResources ?? 0,
+    uploadingResources: stats.UploadingResources ?? 0,
+    blockedResources: stats.BlockedResources ?? 0,
+    offload: toOutbox(stats.Offload ?? { Pending: 0, Failed: 0, PendingBytes: 0, OldestPending: '', LastErrorCode: '' }),
+    deletion: toOutbox(stats.Deletion ?? { Pending: 0, Failed: 0, PendingBytes: 0, OldestPending: '', LastErrorCode: '' }),
     pendingOffload: stats.PendingOffload,
     failedDeletion: stats.FailedDeletion,
+    readyCount: stats.ReadyCount ?? 0,
+    logicalBytes: stats.LogicalBytes ?? 0,
+    physicalBytes: stats.PhysicalBytes ?? 0,
+    localBytes: stats.LocalBytes ?? 0,
+    remoteBytes: stats.RemoteBytes ?? 0,
+  }
+}
+
+/** 卸载作业 → 域投影行；本地路径作为位置事实，空串表示无记录。 */
+function offloadJobToRow(job: AdminOffloadJob): AdminStorageJobRow {
+  return {
+    id: job.ID,
+    resourceId: job.ResourceID,
+    userId: job.UserID,
+    location: job.LocalPath,
+    size: job.Size,
+    status: job.Status,
+    attempts: job.Attempts,
+    nextAttemptAt: job.NextAttemptAt,
+    lastError: job.LastError,
+    createdAt: job.CreatedAt,
+    updatedAt: job.UpdatedAt,
+  }
+}
+
+/** 删除作业 → 域投影行；对象键作为位置事实，空串表示无记录。 */
+function deletionJobToRow(job: AdminDeletionJob): AdminStorageJobRow {
+  return {
+    id: job.ID,
+    resourceId: job.ResourceID,
+    userId: job.UserID,
+    location: job.ObjectKey,
+    size: 0,
+    status: job.Status,
+    attempts: job.Attempts,
+    nextAttemptAt: job.NextAttemptAt,
+    lastError: job.LastError,
+    createdAt: job.CreatedAt,
+    updatedAt: job.UpdatedAt,
   }
 }
 
@@ -629,6 +992,53 @@ function probeToSummary(probe: AdminStorageProbe): AdminProbeSummary {
     testedAt: probe.TestedAt,
     digest: probe.Digest,
     bytes: probe.Bytes,
+  }
+}
+
+/** 后端额度账本行 → admin 域投影；状态由纯求值器按当前时刻推导，不重算额度规则。 */
+function grantToRow(grant: StorageQuotaGrant, now: Date): AdminStorageGrantRow {
+  const startsAt = grant.startsAt ?? ''
+  const expiresAt = grant.expiresAt ?? ''
+  const revokedAt = grant.revokedAt ?? ''
+  return {
+    id: grant.id,
+    userId: grant.userId,
+    source: grant.source,
+    productName: grant.productName,
+    bytes: grant.bytes,
+    durationDays: grant.durationDays,
+    startsAt,
+    expiresAt,
+    revokedAt,
+    revokedBy: grant.revokedBy,
+    revokeReason: grant.revokeReason,
+    referenceKey: grant.referenceKey,
+    note: grant.note,
+    createdBy: grant.createdBy,
+    createdAt: grant.createdAt ?? '',
+    status: resolveGrantStatus({ startsAt, expiresAt, revokedAt }, now),
+  }
+}
+
+/** 后端管理员概览 → admin 域投影；账本行逐行映射，空集合保持空数组。 */
+function overviewToView(overview: StorageQuotaOverview, now: Date): AdminStorageOverviewView {
+  return {
+    userId: overview.userId,
+    usedBytes: overview.usedBytes,
+    reservedBytes: overview.reservedBytes,
+    effectiveBytes: overview.effectiveBytes,
+    baseBytes: overview.baseBytes,
+    grants: overview.grants.map((grant) => grantToRow(grant, now)),
+  }
+}
+
+/** 配额账本轴分类错误归一为写操作失败结果；不解析字符串、不吞失败。 */
+function assetsGrantErrorToResult(err: unknown): AdminWriteResult {
+  const classified = err as Partial<{ kind: string; message: string }>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
   }
 }
 
@@ -651,6 +1061,7 @@ function userToRow(item: {
   role: string
   status: string
   userGroup: string
+  isPromoter: boolean
   lastLoginAt?: string
   createdAt: string
 }): AdminRow {
@@ -662,6 +1073,7 @@ function userToRow(item: {
     group: item.userGroup,
     email: item.email,
     time: item.lastLoginAt || item.createdAt,
+    isPromoter: item.isPromoter === true,
   }
 }
 
@@ -672,12 +1084,66 @@ function groupToRow(group: UserGroup): AdminRow {
     name: group.name,
     code: group.code,
     description: group.description,
+    badgeLabel: group.badgeLabel,
+    badgeStyle: group.badgeStyle,
+    sortOrder: group.sortOrder,
     rate: group.ratioBasisPoints,
     ratioBasisPoints: group.ratioBasisPoints,
     pointsPerUsd: group.pointsPerUsd,
     pointsPerCny: group.pointsPerCny,
     allChannels: group.allChannels,
+    modelOverridesJson: group.modelOverridesJson,
     currency: group.pointsPerUsd > 0 ? 'USD' : 'CNY',
+  }
+}
+
+/**
+ * logicalmodel 后台详情 wire → admin 域编辑视图。
+ * 仅做 snake_case→camelCase 形状搬运：路由 revision id、SKU 价格字段逐项归一；
+ * 缺省 revision 保持 undefined，缺集合按空数组（UI 不必判空）。
+ */
+function logicalDetailFromDto(dto: LogicalModelDetailDTO): LogicalModelDetailView {
+  return {
+    model: {
+      id: dto.model.id,
+      code: dto.model.code,
+      name: dto.model.name,
+      capability: dto.model.capability,
+      enabled: dto.model.enabled,
+      revisionSequence: dto.model.revision_sequence,
+      updatedAt: dto.model.updated_at,
+    },
+    revision:
+      dto.revision === undefined
+        ? undefined
+        : {
+            id: dto.revision.id,
+            version: dto.revision.version,
+            capabilitySpecJson: dto.revision.capability_spec_json,
+            defaultOptionsJson: dto.revision.default_options_json,
+          },
+    routes: (dto.routes ?? []).map((route) => ({
+      id: route.id,
+      revisionId: route.logical_model_revision_id,
+      channelModelId: route.channel_model_id,
+      enabled: route.enabled,
+      priority: route.priority,
+      weight: route.weight,
+    })),
+    priceSkus: (dto.price_skus ?? []).map((sku) => ({
+      id: sku.id,
+      code: sku.code,
+      name: sku.name,
+      selectorKey: sku.selector_key,
+      selectorJson: sku.selector_json,
+      billingMode: sku.billing_mode,
+      unitPrice: sku.unit_price_microcredits,
+      inputPrice: sku.input_token_price_microcredits,
+      outputPrice: sku.output_token_price_microcredits,
+      cachedPrice: sku.cached_token_price_microcredits,
+      priority: sku.priority,
+      enabled: sku.enabled,
+    })),
   }
 }
 
@@ -737,13 +1203,98 @@ function detailFromWire(wire: AdminUserDetailWire): AdminUserDetailView {
   }
 }
 
-/** 域筛选查询 → 能力包查询；空值省略不下发。 */
+/** 域筛选查询 → 能力包筛选；空值 / 空串省略不下发（不含分页）。 */
+function toCallLogFilters(query: AnalyticsLogQuery): CallLogQuery {
+  const empty = (value: string | null | undefined) =>
+    value === null || value === undefined || value.trim() === '' ? undefined : value.trim()
+  return {
+    status: empty(query.status),
+    model: empty(query.model),
+    user_id: empty(query.user),
+    channel_id: empty(query.channel),
+    capability: empty(query.capability),
+    keyword: empty(query.keyword),
+    from: query.from ?? undefined,
+    to: query.to ?? undefined,
+  }
+}
+
+/** 域筛选查询 → 能力包分页查询；空值省略不下发。 */
 function toCallLogQuery(query: AnalyticsLogQuery): CallLogQuery {
   return {
+    ...toCallLogFilters(query),
     page: query.page,
-    status: query.status ?? undefined,
-    model: query.model ?? undefined,
-    user_id: query.user ?? undefined,
+    page_size: query.pageSize,
+  }
+}
+
+/** 导出单次最多读取的行数（对齐后端 `callLogMaxPageSize`；筛选透传、不受当前页码限制）。 */
+const CALL_LOG_EXPORT_LIMIT = 200
+
+/**
+ * 登录日志默认覆盖的审计 action（与 identity `recordEvent` 写线逐字一致）：
+ * 登录成功 / 失败、OAuth 登录（含 OAuth 注册）、登出、账号注册。
+ * 管理面其它治理动作（如 user_group.* / logical_model.*）不进登录日志。
+ */
+const LOGIN_AUDIT_ACTIONS = [
+  'identity.login_success',
+  'identity.login_failure',
+  'identity.oauth_login',
+  'identity.logout',
+  'identity.register',
+] as const
+
+/** 审计单次查询上限（与后端 `audit.api.MaxPageLimit` 一致）。 */
+const AUDIT_PAGE_LIMIT = 100
+
+interface AuditFilterBase {
+  actorUserId?: string
+  result?: string
+  ip?: string
+  from?: string
+  to?: string
+}
+
+/**
+ * 汇总多个 action 的登录事件并做真实分页：每个 action 单独读足前 `page * pageSize` 条
+ * （审计端口每次最多 100 条，必要时按 offset 续读），合并按时间倒序切片。
+ * 总数取各 action `total` 之和（同一过滤条件下的真实并集计数），不拿本页条数冒充总数。
+ */
+async function listMergedLoginLogs(
+  audit: Pick<AuditLogPort, 'list'>,
+  actions: readonly string[],
+  filter: AuditFilterBase,
+  page: number,
+  pageSize: number,
+): Promise<AdminListPage<AdminRow>> {
+  const needed = page * pageSize
+  const perAction = await Promise.all(
+    actions.map(async (action) => {
+      const entries: AuditEntry[] = []
+      let total = 0
+      let offset = 0
+      while (offset < needed) {
+        const limit = Math.min(AUDIT_PAGE_LIMIT, needed - offset)
+        const result = await audit.list({ ...filter, action, limit, offset })
+        total = result.total
+        entries.push(...result.entries)
+        if (result.entries.length < limit || entries.length >= total) break
+        offset += limit
+      }
+      return { entries, total }
+    }),
+  )
+  const total = perAction.reduce((sum, item) => sum + item.total, 0)
+  const merged = perAction.flatMap((item) => item.entries)
+  merged.sort((left, right) => {
+    const byTime = Date.parse(right.createdAt) - Date.parse(left.createdAt)
+    if (Number.isFinite(byTime) && byTime !== 0) return byTime
+    return right.id < left.id ? -1 : right.id > left.id ? 1 : 0
+  })
+  return {
+    rows: merged.slice((page - 1) * pageSize, needed).map(auditToRow),
+    total,
+    page,
   }
 }
 
@@ -765,11 +1316,84 @@ function callLogToRow(record: CallLogRecord): AdminRow {
     method: record.method,
     endpointPath: record.endpoint_path,
     errorSummary: record.error_summary,
+    mediaResourceId: record.media_resource_id ?? '',
+    mediaKind: record.media_kind ?? '',
+    mediaName: record.media_name ?? '',
+  }
+}
+
+/** 分析聚合 wire → 域投影；空集合归一为 `[]`，不伪造指标。 */
+function analyticsKpiFromWire(kpi: CallLogAnalyticsKpi): AnalyticsKpi {
+  return {
+    total: kpi.total,
+    succeeded: kpi.succeeded,
+    failed: kpi.failed,
+    successRate: kpi.success_rate ?? null,
+    avgLatencyMs: kpi.avg_latency_ms,
+    p95LatencyMs: kpi.p95_latency_ms,
+    uniqueUsers: kpi.unique_users,
+  }
+}
+
+function analyticsTrendFromWire(row: CallLogAnalyticsTrendPoint): AnalyticsTrendPoint {
+  return {
+    day: row.day,
+    requests: row.requests,
+    succeeded: row.succeeded,
+    failed: row.failed,
+    successRate: row.success_rate,
+    avgLatencyMs: row.avg_latency_ms,
+  }
+}
+
+function analyticsModelFromWire(row: CallLogAnalyticsModelStat): AnalyticsModelStat {
+  return {
+    model: row.model,
+    capability: row.capability,
+    requests: row.requests,
+    succeeded: row.succeeded,
+    failed: row.failed,
+    successRate: row.success_rate,
+    uniqueUsers: row.unique_users,
+    avgLatencyMs: row.avg_latency_ms,
+  }
+}
+
+function analyticsUserFromWire(row: CallLogAnalyticsUserStat): AnalyticsUserStat {
+  return {
+    userId: row.user_id,
+    requests: row.requests,
+    succeeded: row.succeeded,
+    failed: row.failed,
+    successRate: row.success_rate,
+    lastSeenAt: row.last_seen_at,
+  }
+}
+
+function analyticsFailureFromWire(row: CallLogAnalyticsFailureStat): AnalyticsFailureStat {
+  return {
+    model: row.model,
+    capability: row.capability,
+    errorSummary: row.error_summary,
+    count: row.count,
+    lastSeenAt: row.last_seen_at,
+  }
+}
+
+function analyticsOverviewFromWire(wire: CallLogAnalytics): AnalyticsOverview {
+  return {
+    from: wire.from,
+    to: wire.to,
+    kpi: analyticsKpiFromWire(wire.kpi),
+    trend: (wire.trend ?? []).map(analyticsTrendFromWire),
+    models: (wire.models ?? []).map(analyticsModelFromWire),
+    users: (wire.users ?? []).map(analyticsUserFromWire),
+    failures: (wire.failures ?? []).map(analyticsFailureFromWire),
   }
 }
 
 export function createAdminCapabilityPorts(
-  policySettings: PolicySettingsAdminPort,
+  policySettings: PolicySettingsAdminPort & Partial<PlatformStorageAdminPort>,
   identityAdmin: Pick<
     AdminDirectoryPort,
     | 'listUsers'
@@ -780,13 +1404,23 @@ export function createAdminCapabilityPorts(
     | 'bulkDisableUsers'
   >,
   audit: Pick<AuditLogPort, 'list'>,
-  groups: GroupDirectoryAdminPort,
+  groups: GroupDirectoryAdminPort &
+    Pick<LogicalModelAdminPort, 'listModels'> &
+    LogicalModelAdminWritePort &
+    LogicalModelAdminDetailPort,
   assetsAdmin: AssetAdminPort,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
-  channelAdmin: ChannelAdminPort & Pick<CallLogAdminReadPort, 'listLogs' | 'logDetail' | 'logStats' | 'exportLogsCsv'>,
+  channelAdmin: ChannelAdminPort &
+    Pick<
+      CallLogAdminReadPort,
+      'listLogs' | 'logDetail' | 'logStats' | 'logMedia' | 'logAnalytics' | 'exportLogsCsv'
+    >,
   announcements: AnnouncementsAdminPort,
+  workbench: Pick<WorkbenchAdapter, 'listAdminTools'>,
+  protocol: ProtocolCatalogPort,
   fallback: AdminPorts,
+  storageQuota?: StorageQuotaAdminReadPort & StorageQuotaAdminWritePort,
 ): AdminPorts {
   return {
     ...fallback,
@@ -803,6 +1437,7 @@ export function createAdminCapabilityPorts(
             role: item.role,
             status: item.status,
             userGroup: item.user_group,
+            isPromoter: item.is_promoter === true,
             lastLoginAt: item.last_login_at,
             createdAt: item.created_at,
           }),
@@ -875,13 +1510,14 @@ export function createAdminCapabilityPorts(
           code: input.code,
           name: input.name,
           description: input.description,
-          badgeLabel: '',
-          badgeStyle: '',
-          sortOrder: 0,
+          badgeLabel: input.badgeLabel,
+          badgeStyle: input.badgeStyle,
+          sortOrder: input.sortOrder,
           ratioBasisPoints: input.ratioBasisPoints,
           pointsPerUsd: input.pointsPerUsd,
           pointsPerCny: input.pointsPerCny,
           allChannels: input.allChannels,
+          modelOverridesJson: input.modelOverridesJson,
         })
         return { ok: true }
       } catch (err) {
@@ -895,13 +1531,14 @@ export function createAdminCapabilityPorts(
           code: input.code,
           name: input.name,
           description: input.description,
-          badgeLabel: '',
-          badgeStyle: '',
-          sortOrder: 0,
+          badgeLabel: input.badgeLabel,
+          badgeStyle: input.badgeStyle,
+          sortOrder: input.sortOrder,
           ratioBasisPoints: input.ratioBasisPoints,
           pointsPerUsd: input.pointsPerUsd,
           pointsPerCny: input.pointsPerCny,
           allChannels: input.allChannels,
+          modelOverridesJson: input.modelOverridesJson,
         })
         return { ok: true }
       } catch (err) {
@@ -918,24 +1555,52 @@ export function createAdminCapabilityPorts(
       }
     },
 
+    async listUserGroupChannels(groupId: string): Promise<string[] | null> {
+      try {
+        return await groups.listGroupChannels(groupId)
+      } catch {
+        // 读取失败不等于“没有授权”；返回 null，调用方据此不改写现有授权。
+        return null
+      }
+    },
+
+    async updateUserGroupChannels(groupId: string, channelIds: string[]): Promise<AdminActionResult> {
+      try {
+        await groups.replaceGroupChannels(groupId, channelIds)
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
+      }
+    },
+
     async listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null> {
       const pageSize = query?.pageSize ?? DEFAULT_PAGE_SIZE
-      const page = query?.page ?? 1
-      const result = await audit.list({
+      const page = Math.max(1, query?.page ?? 1)
+      const filter: AuditFilterBase = {
         actorUserId: query?.actorUserId,
-        action: query?.action,
         result: query?.result,
         ip: query?.ip,
         from: query?.from,
         to: query?.to,
-        limit: pageSize,
-        offset: (page - 1) * pageSize,
-      })
-      return {
-        rows: result.entries.map(auditToRow),
-        total: result.total,
-        page,
       }
+      // 显式指定 action 时沿用单 action 端口能力（offset 分页，一次请求）。
+      if (query?.action !== undefined && query.action.trim() !== '') {
+        const action = query.action.trim()
+        const result = await audit.list({
+          ...filter,
+          action,
+          limit: pageSize,
+          offset: (page - 1) * pageSize,
+        })
+        return {
+          rows: result.entries.map(auditToRow),
+          total: result.total,
+          page,
+        }
+      }
+      // 未指定 action：登录日志只显示登录相关事件；audit 端口只支持单 action，
+      // 按 identity 写线实际 action 名称逐个查询并合并，默认不显示其余治理台账。
+      return listMergedLoginLogs(audit, LOGIN_AUDIT_ACTIONS, filter, page, pageSize)
     },
 
     async listChannels(): Promise<AdminListPage<AdminRow>> {
@@ -946,6 +1611,153 @@ export function createAdminCapabilityPorts(
     async listModels(): Promise<AdminListPage<AdminRow>> {
       const items = await channelAdmin.listChannelModels()
       return { rows: items.map(channelModelToRow), total: items.length, page: 1 }
+    },
+
+    async listProtocols(query?: ProtocolListQuery): Promise<ProtocolMetadataDTO[]> {
+      // DTO 与域只读形状一致：薄转发，不翻译、不伪造能力声明；失败原样抛出由 hook 降级。
+      return protocol.listProtocols(query)
+    },
+
+    async listLogicalModels(): Promise<AdminListPage<AdminRow> | null> {
+      const items = await groups.listModels()
+      // 能力事实归渠道：逻辑模型投影只带 source_channel_model_id，协议 id 由渠道模型目录按 id 查得。
+      // 渠道目录读取失败时不伪造协议来源，发布弹窗据缺省的 protocolId 降级为 Textarea。
+      let protocolByChannelModel = new Map<string, string>()
+      try {
+        const channelModels = await channelAdmin.listChannelModels()
+        protocolByChannelModel = new Map(
+          channelModels.map((model) => [model.channel_model_id, model.protocol]),
+        )
+      } catch {
+        // 非致命：渠道目录不可用时保留模型目录，仅不携带协议 id。
+      }
+      return {
+        rows: items.map((m) => {
+          const protocolId = m.source_channel_model_id
+            ? protocolByChannelModel.get(m.source_channel_model_id)
+            : undefined
+          return {
+            id: m.id,
+            name: m.name,
+            code: m.code,
+            capability: m.capability,
+            status: m.enabled ? 'enabled' : 'disabled',
+            revision: m.revision_sequence,
+            time: m.updated_at,
+            ...(protocolId ? { protocolId } : {}),
+          }
+        }),
+        total: items.length,
+        page: 1,
+      }
+    },
+
+    async createLogicalModel(input: LogicalModelDraft): Promise<AdminWriteResult> {
+      try {
+        // 草稿与能力包 input 同形，薄转发不重排字段；回执键取服务端返回实体 id。
+        const created = await groups.createModel(input)
+        return { ok: true, key: created.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async updateLogicalModel(id: string, input: LogicalModelDraft): Promise<AdminWriteResult> {
+      try {
+        const updated = await groups.updateModel(id, input)
+        return { ok: true, key: updated.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async archiveLogicalModel(id: string): Promise<AdminWriteResult> {
+      try {
+        await groups.archiveModel(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async publishLogicalRevision(
+      modelId: string,
+      input: LogicalRevisionDraft,
+    ): Promise<AdminWriteResult> {
+      try {
+        const revision = await groups.publishRevision(modelId, input)
+        return { ok: true, key: revision.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async getLogicalModelDetail(id: string): Promise<LogicalModelDetailView | null> {
+      // 读轴失败原样抛出，由取数 hook 落 unavailable，不伪造空详情。
+      const dto = await groups.getAdminModelDetail(id)
+      return logicalDetailFromDto(dto)
+    },
+
+    async saveLogicalRoute(input: LogicalRouteDraft): Promise<AdminWriteResult> {
+      try {
+        const route = await groups.saveRoute(input)
+        return { ok: true, key: route.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteLogicalRoute(id: string): Promise<AdminWriteResult> {
+      try {
+        await groups.deleteRoute(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async saveLogicalPriceSKU(input: LogicalPriceSKUDraft): Promise<AdminWriteResult> {
+      try {
+        const sku = await groups.savePriceSKU(input)
+        return { ok: true, key: sku.id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async deleteLogicalPriceSKU(id: string): Promise<AdminWriteResult> {
+      try {
+        await groups.deletePriceSKU(id)
+        return { ok: true, key: id, revision: null }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async listChannelHealth(): Promise<AdminChannelHealth[] | null> {
+      try {
+        const items = await channelAdmin.listChannelHealth()
+        return items.map(channelHealthFromDto)
+      } catch {
+        // 健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
+        return null
+      }
+    },
+
+    async listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealth[] | null> {
+      try {
+        const items = await channelAdmin.listChannelModelHealth(channelId)
+        return items.map(channelModelHealthFromDto)
+      } catch {
+        // 逐模型健康读轴失败 / 未接通：返回 null，页面展示不可用，不造假健康数据。
+        return null
+      }
+    },
+
+    async listWorkbenchTools(): Promise<AdminListPage<AdminRow>> {
+      // 管理员全量目录（含 disabled）；失败分类错误原样抛出，由取数 hook 落 unavailable 空态。
+      const tools = await workbench.listAdminTools()
+      return { rows: tools.map(workbenchToolToRow), total: tools.length, page: 1 }
     },
 
     async toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult> {
@@ -1057,6 +1869,43 @@ export function createAdminCapabilityPorts(
       }
     },
 
+    async exportChannelsConfig(): Promise<Blob | null> {
+      try {
+        // 不传 ids：导出系统全部渠道配置（凭证无关信封）。
+        const file: ChannelTransferFileDTO = await channelAdmin.exportChannels()
+        const text = JSON.stringify(file, null, 2)
+        return new Blob([text], { type: 'application/json;charset=utf-8' })
+      } catch {
+        // 导出失败返回 null，不伪造配置文件。
+        return null
+      }
+    },
+
+    async importChannelsConfig(file: File): Promise<ChannelConfigImportResult> {
+      let parsed: ChannelTransferFileDTO
+      try {
+        const text = await file.text()
+        parsed = JSON.parse(text) as ChannelTransferFileDTO
+      } catch (err) {
+        // 文件内容不是合法 JSON：分类为 invalid，不抛裸异常。
+        const message = err instanceof Error ? err.message : ''
+        return { ok: false, kind: 'invalid', message }
+      }
+      try {
+        const result: ChannelTransferResultDTO = await channelAdmin.importChannels(parsed)
+        return {
+          ok: true,
+          created: result.createdChannels,
+          updated: result.updatedChannels,
+          savedModels: result.savedModels,
+          savedTiers: result.savedTiers,
+          errors: result.errors,
+        }
+      } catch (err) {
+        return configImportFailure(err)
+      }
+    },
+
     async probeChannelModel(id: string): Promise<ProbeRow | null> {
       try {
         const result = await channelAdmin.probeChannelModel(id)
@@ -1071,6 +1920,7 @@ export function createAdminCapabilityPorts(
 
     async getPolicySetting(scope: string): Promise<AdminRow | null> {
       if (scope === 'access') return readAccess(policySettings)
+      if (scope === REFERRAL_SETTINGS_SCOPE) return readReferralSettings(policySettings)
       const setting = await policySettings.get(scope)
       return setting === null ? null : mapperFor(scope).toRow(setting)
     },
@@ -1085,6 +1935,11 @@ export function createAdminCapabilityPorts(
           typeof expectedRevision === 'object' && expectedRevision !== null ? expectedRevision : undefined
         return saveAccess(policySettings, draft, expectedByKey)
       }
+      if (scope === REFERRAL_SETTINGS_SCOPE) {
+        const expectedByKey =
+          typeof expectedRevision === 'object' && expectedRevision !== null ? expectedRevision : undefined
+        return saveReferralSettings(policySettings, draft, expectedByKey)
+      }
       try {
         const expected = typeof expectedRevision === 'number' ? expectedRevision : undefined
         const stored = await policySettings.set(scope, mapperFor(scope).toValue(draft), expected)
@@ -1096,6 +1951,46 @@ export function createAdminCapabilityPorts(
           kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
           message: typeof classified.message === 'string' ? classified.message : '',
         }
+      }
+    },
+
+    async getPlatformStorageConfig(): Promise<AdminPlatformStorageConfig | null> {
+      if (!policySettings.getConfig) return null
+      try {
+        const config = await policySettings.getConfig()
+        return platformConfigToAdmin(config)
+      } catch {
+        return null
+      }
+    },
+
+    async savePlatformStorageConfig(
+      draft: AdminPlatformStorageDraft,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (!policySettings.saveConfig) return { ok: false, kind: 'unavailable', message: '' }
+      try {
+        const stored = await policySettings.saveConfig(platformDraftToInput(draft), expectedRevision)
+        return { ok: true, key: 'storage', revision: stored.revision }
+      } catch (err) {
+        const classified = err as Partial<PolicySettingsError>
+        return {
+          ok: false,
+          kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+          message: typeof classified.message === 'string' ? classified.message : '',
+        }
+      }
+    },
+
+    async testPlatformStorageConfig(
+      draft: AdminPlatformStorageDraft,
+    ): Promise<AdminPlatformStorageProbe | null> {
+      if (!policySettings.testConfig) return null
+      try {
+        const verdict = await policySettings.testConfig(platformDraftToInput(draft))
+        return platformVerdictToAdmin(verdict)
+      } catch {
+        return null
       }
     },
 
@@ -1158,6 +2053,9 @@ export function createAdminCapabilityPorts(
         subject: log.subject,
         time: log.createdAt,
         error: log.error,
+        stage: log.stage,
+        durationMs: log.durationMs,
+        smtpHost: log.smtpHost,
       }))
       return { rows, total: page.total, page: page.page }
     },
@@ -1173,6 +2071,13 @@ export function createAdminCapabilityPorts(
         deleted: result.Deleted,
         failed: result.Failed,
         referenced: result.Referenced,
+        references: (result.References ?? []).map((reference: AssetAdminReference) => ({
+          resourceId: reference.ResourceID,
+          kind: reference.Kind,
+          id: reference.ID,
+          title: reference.Title,
+        })),
+        referenceTotal: result.ReferenceTotal ?? 0,
       }
     },
 
@@ -1198,6 +2103,75 @@ export function createAdminCapabilityPorts(
         return await assetsAdmin.readResourceFile(id)
       } catch {
         return null
+      }
+    },
+
+    async listOffloadJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
+      try {
+        const page = await assetsAdmin.listOffloadJobs({
+          status: query?.status,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return { rows: page.items.map(offloadJobToRow), total: page.total, page: page.page }
+      } catch {
+        return null
+      }
+    },
+
+    async listDeletionJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null> {
+      try {
+        const page = await assetsAdmin.listDeletionJobs({
+          status: query?.status,
+          page: query?.page,
+          page_size: query?.pageSize,
+        })
+        return { rows: page.items.map(deletionJobToRow), total: page.total, page: page.page }
+      } catch {
+        return null
+      }
+    },
+
+    async getUserStorageOverview(userId: string): Promise<AdminStorageOverviewView | null> {
+      if (storageQuota === undefined) return fallback.getUserStorageOverview(userId)
+      try {
+        const overview = await storageQuota.overview(userId)
+        return overviewToView(overview, new Date())
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假空账本。
+        return null
+      }
+    },
+
+    async issueUserStorageGrant(
+      userId: string,
+      draft: AdminStorageGrantDraft,
+    ): Promise<AdminWriteResult> {
+      if (storageQuota === undefined) return fallback.issueUserStorageGrant(userId, draft)
+      try {
+        const grant = await storageQuota.issueGrant(userId, {
+          bytes: draft.bytes,
+          durationDays: draft.durationDays,
+          note: draft.note.trim(),
+          ...(draft.referenceKey ? { referenceKey: draft.referenceKey.trim() } : {}),
+        })
+        return { ok: true, key: grant.id, revision: null }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async revokeUserStorageGrant(
+      userId: string,
+      grantId: string,
+      reason: string,
+    ): Promise<AdminWriteResult> {
+      if (storageQuota === undefined) return fallback.revokeUserStorageGrant(userId, grantId, reason)
+      try {
+        await storageQuota.revokeGrant(userId, grantId, reason.trim())
+        return { ok: true, key: grantId, revision: null }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
       }
     },
 
@@ -1232,18 +2206,26 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult> {
+    async updateAnnouncement(
+      id: string,
+      input: AnnouncementWriteInput,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
       try {
-        const updated = await announcements.updateAnnouncement(id, announcementToWire(input))
+        const updated = await announcements.updateAnnouncement(
+          id,
+          announcementToWire(input),
+          expectedRevision,
+        )
         return { ok: true, key: updated.id, revision: updated.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
       }
     },
 
-    async closeAnnouncement(id: string): Promise<AdminWriteResult> {
+    async closeAnnouncement(id: string, expectedRevision: number): Promise<AdminWriteResult> {
       try {
-        const closed = await announcements.closeAnnouncement(id)
+        const closed = await announcements.closeAnnouncement(id, expectedRevision)
         return { ok: true, key: closed.id, revision: closed.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
@@ -1259,9 +2241,17 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult> {
+    async updateBanner(
+      id: string,
+      input: BannerWriteInput,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
       try {
-        const updated = await announcements.updateBanner(id, bannerToWire(input))
+        const updated = await announcements.updateBanner(
+          id,
+          bannerToWire(input),
+          expectedRevision,
+        )
         return { ok: true, key: updated.id, revision: updated.revision }
       } catch (err) {
         return announcementsErrorToResult(err)
@@ -1300,9 +2290,33 @@ export function createAdminCapabilityPorts(
 
     async exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | null> {
       try {
-        return await channelAdmin.exportLogsCsv(toCallLogQuery(query), signal)
+        // 导出按当前筛选导出全部命中行（后端上限 200 行 / 次），不把当前页当作筛选条件。
+        return await channelAdmin.exportLogsCsv(
+          { ...toCallLogFilters(query), page: 1, page_size: CALL_LOG_EXPORT_LIMIT },
+          signal,
+        )
       } catch {
         // 分类化失败（含 forbidden / 网络 / abort）归一为不可用，不吞成假文件。
+        return null
+      }
+    },
+
+    async getAnalyticsOverview(): Promise<AnalyticsOverview | null> {
+      try {
+        // 分析聚合缺省最近 30 天：不带筛选键，由后端取默认区间。
+        const overview = await channelAdmin.logAnalytics()
+        return analyticsOverviewFromWire(overview)
+      } catch {
+        // 分类化失败 / 未接通归一为 null，看板走空态，不造假指标。
+        return null
+      }
+    },
+
+    async readCallLogMedia(id: string): Promise<Blob | null> {
+      try {
+        return await channelAdmin.logMedia(id)
+      } catch {
+        // 无媒体 / 404 / 分类化失败归一为 null，UI 不假装成功。
         return null
       }
     },

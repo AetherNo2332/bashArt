@@ -10,6 +10,8 @@ import (
 	"bashart/backend/capability/task/delivery"
 	"bashart/backend/capability/task/execution"
 	"bashart/backend/capability/task/intake"
+	"bashart/backend/capability/task/logs"
+	"bashart/backend/capability/task/providerquery"
 	"bashart/backend/capability/task/renew"
 	"bashart/backend/capability/task/retry"
 	"bashart/backend/capability/task/view"
@@ -26,6 +28,8 @@ type Module struct {
 	delivery  *delivery.T
 	view      *view.T
 	retry     *retry.T
+	logs      *logs.T
+	provider  *providerquery.T
 }
 
 // New is the only constructor of capability/task.
@@ -70,8 +74,17 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	logsSvc, err := logs.New(logs.Deps{Store: deps.Store})
+	if err != nil {
+		return nil, err
+	}
+	providerSvc, err := providerquery.New(providerquery.Deps{Store: deps.Store})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, cancel: cancelSvc,
-		renew: renewSvc, delivery: deliverySvc, view: viewSvc, retry: retrySvc}, nil
+		renew: renewSvc, delivery: deliverySvc, view: viewSvc, retry: retrySvc,
+		logs: logsSvc, provider: providerSvc}, nil
 }
 
 // TypeForCapability is the single task-type naming rule.
@@ -105,6 +118,21 @@ func (m *Module) Snapshot(ctx context.Context, principal api.Principal, taskID s
 // row is never visible.
 func (m *Module) ListTasks(ctx context.Context, principal api.Principal, query api.TaskListQuery) (api.TaskListPage, error) {
 	return m.view.ListTasks(ctx, principal, query)
+}
+
+// TaskLogs returns one owner-scoped page of the caller's task run log. A
+// foreign or missing task answers ErrNotFound; the read never discloses
+// existence and never writes task, lease or billing state.
+func (m *Module) TaskLogs(ctx context.Context, principal api.Principal, taskID string, query api.TaskLogQuery) (api.TaskLogPage, error) {
+	return m.logs.TaskLogs(ctx, principal, taskID, query)
+}
+
+// ProviderQuery returns the read-only provider fact view built from the
+// durable task snapshot (provider_request_id, provider_cancel_status, ...).
+// It sends no upstream request and mutates nothing; a foreign or missing task
+// answers ErrNotFound.
+func (m *Module) ProviderQuery(ctx context.Context, principal api.Principal, taskID string) (api.ProviderQuery, error) {
+	return m.provider.Query(ctx, principal, taskID)
 }
 
 // InFlight lists the caller's non-terminal tasks for one target. Nil error

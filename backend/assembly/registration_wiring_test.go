@@ -9,9 +9,9 @@ package assembly_test
 //     store: unset (or unreadable) is closed after the bootstrap account, true
 //     opens registration, and flipping the switch takes effect on the next
 //     request;
-//   - MailDeps.Sender is the single outbound path that carries the
-//     verification code through capability/mail; a nil sender keeps the
-//     documented 503 contract.
+//   - MailDeps.SenderFactory supplies the transport built from the persisted
+//     mail_config row; the env bootstrap seeds that row once, and a nil factory
+//     keeps the documented 503 contract.
 
 import (
 	"bytes"
@@ -33,6 +33,7 @@ import (
 	"bashart/backend/assembly"
 	"bashart/backend/capability/identity"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	mailmodel "bashart/backend/foundation/mail"
 	"bashart/backend/migrations"
 )
 
@@ -94,8 +95,10 @@ type registrationWiringGraph struct {
 }
 
 // newRegistrationWiringGraph builds the real composition root over a temporary
-// SQLite file migrated by the production migrations. A nil mail argument leaves
-// MailDeps.Sender unwired so the fail-closed transport path can be exercised too.
+// SQLite file migrated by the production migrations. A non-nil mail capture is
+// wired as the transport factory and seeded as an enabled bootstrap config; a
+// nil argument leaves MailDeps.SenderFactory unwired so the fail-closed
+// transport path can be exercised too.
 func newRegistrationWiringGraph(t *testing.T, mail *registrationMailCapture) *registrationWiringGraph {
 	t.Helper()
 	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
@@ -120,7 +123,14 @@ func newRegistrationWiringGraph(t *testing.T, mail *registrationMailCapture) *re
 		return fmt.Sprintf("00000000-0000-7000-8000-%012d", nextID), nil
 	}
 	if mail != nil {
-		deps.Mail.Sender = mail
+		deps.Mail.SenderFactory = func(mailmodel.TransportConfig) (mailmodel.Sender, error) {
+			return mail, nil
+		}
+		deps.Mail.Bootstrap = &assembly.MailBootstrapConfig{
+			Host: "smtp.example.com",
+			Port: 587,
+			From: "noreply@example.com",
+		}
 	}
 	graph, err := assembly.BuildSlice1(deps)
 	if err != nil {
@@ -222,7 +232,7 @@ func (g *registrationWiringGraph) registrationBootstrapAdmin() (*http.Cookie, re
 // for C1: with no sms_email_registration row the second account is refused (403
 // identity.denied) for both the verify_email code request and registration; the
 // admin surface opening the switch makes the code request deliver through the
-// injected MailDeps.Sender and registration succeed; closing it again shuts both
+// injected MailDeps.SenderFactory and registration succeed; closing it again shuts both
 // routes on the next request.
 func TestSlice1_RegistrationGateIsWiredThroughPolicy(t *testing.T) {
 	mail := &registrationMailCapture{}
@@ -286,7 +296,7 @@ func TestSlice1_RegistrationGateIsWiredThroughPolicy(t *testing.T) {
 	registrationExpectStatus(t, rec, http.StatusOK)
 
 	// 4) Both switches open: the verify_email code request goes through the injected
-	// MailDeps.Sender. The delivered message is the only place the plaintext code is.
+	// MailDeps.SenderFactory. The delivered message is the only place the plaintext code is.
 	rec = g.postJSON("/identity/codes", map[string]any{
 		"target": "alice@example.com", "channel": "email", "purpose": "verify_email",
 	}, nil)
@@ -385,11 +395,11 @@ func TestSlice1_RegistrationGateFailsClosedWhenPolicyIsUnreadable(t *testing.T) 
 }
 
 // TestSlice1_UnwiredMailTransportKeepsThe503Contract is the other half of C1 through
-// the composition root: with no MailDeps.Sender wired, an open registration switch is
+// the composition root: with no MailDeps.SenderFactory wired, an open registration switch is
 // not enough — the code request answers 503 identity.unavailable instead of
 // pretending a message went out.
 func TestSlice1_UnwiredMailTransportKeepsThe503Contract(t *testing.T) {
-	g := newRegistrationWiringGraph(t, nil) // MailDeps.Sender left nil
+	g := newRegistrationWiringGraph(t, nil) // MailDeps.SenderFactory left nil
 	ctx := context.Background()
 	const switchKey = policysettingsapi.KeySMSEmailRegistration
 	admin, adminProfile := g.registrationBootstrapAdmin()

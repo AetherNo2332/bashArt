@@ -1,6 +1,7 @@
 import { describe, expect, test, mock } from 'bun:test'
 import { Window } from 'happy-dom'
 import { act, createElement, type ReactElement } from 'react'
+import type { CanvasModelCapability, CanvasModelChoice } from '../model/model-capability'
 import type { FieldDeclaration } from '../model/field-declarations'
 import type { CanvasNode, NodeType } from '../model/types'
 
@@ -88,7 +89,12 @@ const NODE: CanvasNode = {
 }
 
 /** 用声明里不存在的 key：若实现按字段名分派，下面断言必然失败。 */
-function decl(key: string, control: FieldDeclaration['control'], values?: readonly string[]): FieldDeclaration {
+function decl(
+  key: string,
+  control: FieldDeclaration['control'],
+  values?: readonly string[],
+  optionsFrom?: FieldDeclaration['optionsFrom'],
+): FieldDeclaration {
   return {
     key,
     path: key,
@@ -99,9 +105,12 @@ function decl(key: string, control: FieldDeclaration['control'], values?: readon
         : control === 'switch'
           ? 'bool'
           : control === 'select' || control === 'ratio'
-            ? 'enum'
+            ? optionsFrom
+              ? 'string'
+              : 'enum'
             : 'string',
     control,
+    optionsFrom,
     values,
     readers: ['user'],
     writers: ['user'],
@@ -110,7 +119,13 @@ function decl(key: string, control: FieldDeclaration['control'], values?: readon
 
 type Commit = (nodeId: string, path: string, value: string | number | boolean | null) => void
 
-async function mount(fields: FieldDeclaration[], onCommitField: Commit = () => {}, nodeType: NodeType = 'text') {
+async function mount(
+  fields: FieldDeclaration[],
+  onCommitField: Commit = () => {},
+  nodeType: NodeType = 'text',
+  node: CanvasNode = NODE,
+  models: { choices?: readonly CanvasModelChoice[]; capabilities?: CanvasModelCapability[] } = {},
+) {
   const { createRoot } = await import('react-dom/client')
   const { initI18n } = await import('@/i18n')
   const { useCanvasStore } = await import('../model/store')
@@ -118,8 +133,16 @@ async function mount(fields: FieldDeclaration[], onCommitField: Commit = () => {
 
   await initI18n()
   useCanvasStore.setState({
-    document: { canvasId: 'c1', revision: 1, nodes: { n1: NODE } },
+    document: { canvasId: 'c1', revision: 1, nodes: { n1: node } },
     drafts: {},
+    modelCatalogChoices: [...(models.choices ?? [])],
+    modelCatalogStatus: 'ready',
+    modelCapabilities: Object.fromEntries(
+      (models.capabilities ?? []).map((capability) => [
+        capability.modelRef,
+        { status: 'ready' as const, capability },
+      ]),
+    ),
   })
 
   const host = win.document.createElement('div')
@@ -198,6 +221,29 @@ describe('字段控件按 control 分派到 shared/ui 通用件', () => {
     }
   })
 
+  test('sizeSource：新增声明字段按 select 渲染，候选取自生成物 values', async () => {
+    const { findDeclaration } = await import('../model/field-declarations')
+    const field = findDeclaration('image', 'sizeSource')
+    if (!field) throw new Error('sizeSource declaration missing from generated artifact')
+    expect(field.control).toBe('select')
+    expect(field.values).toEqual(['default', 'manual', 'reference'])
+
+    const commits: [string, string, unknown][] = []
+    const { host, click, cleanup } = await mount([field], (nodeId, path, value) => {
+      commits.push([nodeId, path, value])
+    }, 'image')
+    try {
+      const options = [...host.querySelectorAll('[data-option]')] as unknown as HTMLElement[]
+      expect(options.map((node) => node.dataset.option)).toEqual(['default', 'manual', 'reference'])
+      // 枚举候选项文案由约定 key `canvas.field.<key>.<value>` 派生，缺译文时回落原值。
+      expect(options.map((node) => node.textContent)).toEqual(['默认', '手动指定', '跟随参考图'])
+      click('[data-option="reference"]')
+      expect(commits).toEqual([['n1', 'sizeSource', 'reference']])
+    } finally {
+      await cleanup()
+    }
+  })
+
   test('ratio：候选来自声明 values，当前值 aria-pressed，点击经 onCommitField 提交', async () => {
     const commits: [string, string, unknown][] = []
     const { host, click, cleanup } = await mount([decl('zz_ratio', 'ratio', ['1:1', '16:9'])], (nodeId, path, value) => {
@@ -210,6 +256,153 @@ describe('字段控件按 control 分派到 shared/ui 通用件', () => {
       expect(options[1]?.getAttribute('aria-pressed')).toBe('false')
       click('[data-ratio-option="16:9"]')
       expect(commits).toEqual([['n1', 'zz_ratio', '16:9']])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  test('capability 候选：ratio / quality 候选来自当前模型能力（不读声明 values），默认值展示但不写回', async () => {
+    const commits: [string, string, unknown][] = []
+    const capability: CanvasModelCapability = {
+      modelRef: 'canvas-image',
+      capability: 'image',
+      options: {
+        zz_ratio: { values: ['1:1', '21:9'], default: '21:9' },
+        zz_quality: { values: ['low', 'high'], default: 'high' },
+      },
+    }
+    const node: CanvasNode = {
+      ...NODE,
+      type: 'image',
+      rawType: 'image',
+      fields: { zz_num: 2, zz_sel: 'a', zz_flag: false, zz_more: '# hi', zz_count: 2 },
+      settings: { model: 'canvas-image' },
+    }
+    const fields = [decl('model', 'select', undefined, 'modelCatalog'), decl('zz_ratio', 'ratio', undefined, 'capability'), decl('zz_quality', 'select', undefined, 'capability')]
+    const { host, click, cleanup } = await mount(
+      fields,
+      (nodeId, path, value) => {
+        commits.push([nodeId, path, value])
+      },
+      'image',
+      node,
+      {
+        choices: [
+          { ref: 'canvas-image', id: 'lm-image', code: 'canvas-image', name: '画布图像', capability: 'image', enabled: true },
+          { ref: 'canvas-video', id: 'lm-video', code: 'canvas-video', name: '画布视频', capability: 'video', enabled: true },
+        ],
+        capabilities: [capability],
+      },
+    )
+    try {
+      const ratios = [...host.querySelectorAll('[data-ratio-option]')] as unknown as HTMLElement[]
+      expect(ratios.map((item) => item.dataset.ratioOption)).toEqual(['1:1', '21:9'])
+      // 未设值时展示模型能力默认（21:9），但不提交写回。
+      expect(ratios[1]?.getAttribute('aria-pressed')).toBe('true')
+      const selects = [...host.querySelectorAll('[data-w1="select"]')] as unknown as HTMLElement[]
+      expect(selects.map((item) => item.dataset.value)).toEqual(['canvas-image', 'high'])
+      const modelOptions = [...(selects[0]?.querySelectorAll('[data-option]') ?? [])] as unknown as HTMLElement[]
+      expect(modelOptions.map((item) => item.dataset.option)).toEqual(['canvas-image'])
+      expect(modelOptions.map((item) => item.textContent)).toEqual(['画布图像'])
+      const quality = [...(selects[1]?.querySelectorAll('[data-option]') ?? [])] as unknown as HTMLElement[]
+      expect(quality.map((item) => item.dataset.option)).toEqual(['low', 'high'])
+      // modelCatalog 字段只列同能力轴模型（当前节点 image），不出现 video 模型。
+      expect(host.textContent).not.toContain('画布视频')
+      click('[data-ratio-option="1:1"]')
+      expect(commits).toEqual([['n1', 'zz_ratio', '1:1']])
+    } finally {
+      await cleanup()
+    }
+  })
+
+  test('切模型预检：目标模型支持当前 ratio 则提交切换；不支持则报错且不提交', async () => {
+    const commits: [string, string, unknown][] = []
+    const node: CanvasNode = {
+      ...NODE,
+      type: 'image',
+      rawType: 'image',
+      fields: {},
+      settings: { model: 'model-a', ratio: '16:9' },
+    }
+    const choices: CanvasModelChoice[] = [
+      { ref: 'model-a', id: 'lm-a', code: 'model-a', name: '模型A', capability: 'image', enabled: true },
+      { ref: 'model-b', id: 'lm-b', code: 'model-b', name: '模型B', capability: 'image', enabled: true },
+      { ref: 'model-c', id: 'lm-c', code: 'model-c', name: '模型C', capability: 'image', enabled: true },
+    ]
+    const capabilities: CanvasModelCapability[] = [
+      { modelRef: 'model-a', capability: 'image', options: { ratio: { values: ['1:1', '16:9'] } } },
+      { modelRef: 'model-b', capability: 'image', options: { ratio: { values: ['1:1', '16:9'] } } },
+      { modelRef: 'model-c', capability: 'image', options: { ratio: { values: ['1:1'] } } },
+    ]
+    const { host, click, cleanup } = await mount(
+      [decl('model', 'select', undefined, 'modelCatalog')],
+      (nodeId, path, value) => {
+        commits.push([nodeId, path, value])
+      },
+      'image',
+      node,
+      { choices, capabilities },
+    )
+    try {
+      // b 也支持 16:9：提交切换，ratio 保持原样（这里只提交 model 字段，不重写 ratio）。
+      click('[data-option="model-b"]')
+      expect(commits).toEqual([['n1', 'model', 'model-b']])
+      expect(host.querySelector('[data-model-switch-error]')).toBeNull()
+
+      // c 不支持 16:9：报错、不提交切换；错误里点明模型与字段值。
+      click('[data-option="model-c"]')
+      expect(commits).toEqual([['n1', 'model', 'model-b']])
+      const alert = host.querySelector('[data-model-switch-error]')
+      expect(alert?.textContent).toContain('模型C')
+      expect(alert?.textContent).toContain('比例=16:9')
+      expect(host.querySelector('[data-w1="select"]')?.getAttribute('data-value')).toBe('model-a')
+    } finally {
+      await cleanup()
+    }
+  })
+
+  test('切模型预检：模型能力未加载时提示加载中且不提交', async () => {
+    const commits: [string, string, unknown][] = []
+    const node: CanvasNode = {
+      ...NODE,
+      type: 'image',
+      rawType: 'image',
+      fields: {},
+      settings: { model: 'model-a' },
+    }
+    const choices: CanvasModelChoice[] = [
+      { ref: 'model-a', id: 'lm-a', code: 'model-a', name: '模型A', capability: 'image', enabled: true },
+      { ref: 'model-d', id: 'lm-d', code: 'model-d', name: '模型D', capability: 'image', enabled: true },
+    ]
+    const { host, click, cleanup } = await mount(
+      [decl('model', 'select', undefined, 'modelCatalog')],
+      (nodeId, path, value) => {
+        commits.push([nodeId, path, value])
+      },
+      'image',
+      node,
+      { choices, capabilities: [{ modelRef: 'model-a', capability: 'image', options: { ratio: { values: ['1:1'] } } }] },
+    )
+    try {
+      click('[data-option="model-d"]')
+      expect(commits).toEqual([])
+      expect(host.querySelector('[data-model-switch-error]')?.textContent).toContain('模型能力加载中')
+    } finally {
+      await cleanup()
+    }
+  })
+
+  test('capability 候选字段：模型能力未加载 / 不支持该维度时不渲染控件', async () => {
+    const node: CanvasNode = { ...NODE, type: 'image', rawType: 'image', settings: { model: 'canvas-image' } }
+    const { host, cleanup } = await mount(
+      [decl('zz_quality', 'select', undefined, 'capability')],
+      () => {},
+      'image',
+      node,
+      { capabilities: [{ modelRef: 'canvas-image', capability: 'image', options: {} }] },
+    )
+    try {
+      expect(host.querySelector('[data-w1="select"]')).toBeNull()
     } finally {
       await cleanup()
     }

@@ -4,7 +4,10 @@
 // modules/project and is reached only through the ProjectWriteGate port.
 package api
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // Caller is the trusted subject, minted by the transport. Its fields are never
 // decoded from a request body.
@@ -652,4 +655,20 @@ type EpisodeContext struct {
 	Prompts    []Version `json:"prompts,omitempty"`
 	Cuts       []Cut     `json:"cuts,omitempty"`
 	ScriptHash string    `json:"script_hash,omitempty"`
+}
+
+// ResourceReferenceCheck is the delete-arbitration read projection: whether any
+// durable Drama document still names one stored resource. It is a system-level
+// existence check, not a caller-facing read: it takes no Caller, returns no
+// content and grants nothing. The caller (capability/assets deletion
+// arbitration) has already verified ownership and only uses the answer to
+// decide whether physical deletion is safe.
+//
+// Durable references covered: shot reference bindings (resource_id), cuts,
+// job pinned_refs_json, export artifacts and package manifests
+// (source_resource_id / zip_resource_id). Retained stale cuts and historical
+// jobs still count: those rows are deliberately kept and still name the
+// resource. Any read or decode error is returned so deletion fails closed.
+type ResourceReferenceCheck interface {
+	ResourceReferenced(ctx context.Context, resourceID string) (bool, error)
 }

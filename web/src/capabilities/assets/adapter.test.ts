@@ -29,27 +29,6 @@ function makeAdapter(fetchImpl: FetchLike, baseUrl = ''): AssetsAdapter {
 }
 
 describe('capabilities/assets adapter', () => {
-  test('status 读取配额读模型，外层 {quota} 解包，PascalCase 字段保留', async () => {
-    const quota = {
-      UserID: 'u1',
-      UsedBytes: 1024,
-      ReservedBytes: 256,
-      GrantedBytes: 20_000_000_000,
-      DailyUsedBytes: 512,
-      DailyBudgetBytes: 1_000_000_000,
-      OverLimitSince: '0001-01-01T00:00:00Z',
-      OverLimit: false,
-      GraceExpired: false,
-    }
-    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { quota }))
-    const adapter = makeAdapter(fetchImpl)
-
-    const got = await adapter.status()
-    expect(got).toEqual(quota)
-    expect(calls[0]?.init.method).toBe('GET')
-    expect(calls[0]?.input).toBe('/assets/quota')
-  })
-
   test('resolve 按 resource_id + mode 签出 URL；resolveDescriptor 按 d 回读描述符', async () => {
     const resolved = { URL: 'https://cdn.example/obj?d=tok', ExpiresAt: '2026-12-17T01:00:00Z' }
     const descriptor = {
@@ -132,6 +111,13 @@ describe('capabilities/assets adapter', () => {
       Kind: 'image',
       ObjectKey: 'obj-1',
       StoredBytes: 2048,
+      MimeType: 'image/png',
+      SizeBytes: 2048,
+      Provider: 'local',
+      Bucket: '',
+      PublicURL: '',
+      Status: 'ready',
+      StorageLocID: '',
       IngestMode: 'direct',
       PlaybackStatus: '',
       PlaybackObjectKey: '',
@@ -227,7 +213,15 @@ describe('capabilities/assets adapter', () => {
   })
 
   test('remove 200 解包 {result}；referenced / not_found / unavailable 分别分类', async () => {
-    const result = { Deleted: ['res1'], Failed: [], Referenced: [], NotFound: [], Outcomes: [] }
+    const result = {
+      Deleted: ['res1'],
+      Failed: [],
+      Referenced: [],
+      NotFound: [],
+      Outcomes: [],
+      References: [],
+      ReferenceTotal: 0,
+    }
     const ok = fakeFetch(() => jsonResponse(200, { result }))
     const okAdapter = makeAdapter(ok.fetchImpl)
     await expect(okAdapter.remove('res1')).resolves.toEqual(result)
@@ -268,7 +262,7 @@ describe('capabilities/assets adapter', () => {
     for (const [status, code, kind] of cases) {
       const { fetchImpl } = fakeFetch(() => jsonResponse(status, { code, message: 'm' }))
       const adapter = makeAdapter(fetchImpl)
-      await expect(adapter.status()).rejects.toMatchObject({ kind, status, code })
+      await expect(adapter.listOwnResources()).rejects.toMatchObject({ kind, status, code })
     }
   })
 
@@ -279,6 +273,13 @@ describe('capabilities/assets adapter', () => {
       Kind: 'image',
       ObjectKey: 'obj-1',
       StoredBytes: 2048,
+      MimeType: 'image/png',
+      SizeBytes: 2048,
+      Provider: 'local',
+      Bucket: '',
+      PublicURL: '',
+      Status: 'ready',
+      StorageLocID: '',
       IngestMode: 'direct',
       PlaybackStatus: '',
       PlaybackObjectKey: '',
@@ -316,6 +317,17 @@ describe('capabilities/assets adapter', () => {
       TotalStoredBytes: 4096,
       ByKind: [{ Key: 'image', Resources: 10, StoredBytes: 3000 }],
       ByLocation: [{ Key: 'local', Resources: 12, StoredBytes: 4096 }],
+      ByProvider: [{ Key: 'local', Resources: 12, StoredBytes: 4096 }],
+      ReadyResources: 10,
+      UploadingResources: 1,
+      BlockedResources: 1,
+      ReadyCount: 10,
+      LogicalBytes: 4096,
+      PhysicalBytes: 4096,
+      LocalBytes: 4096,
+      RemoteBytes: 0,
+      Offload: { Pending: 1, Failed: 1, PendingBytes: 1024, OldestPending: '2026-12-18T00:00:00Z', LastErrorCode: 'boom' },
+      Deletion: { Pending: 1, Failed: 1, OldestPending: '2026-12-18T00:00:00Z', LastErrorCode: 'del boom' },
       PendingOffload: 2,
       FailedDeletion: 1,
     }
@@ -328,7 +340,15 @@ describe('capabilities/assets adapter', () => {
   })
 
   test('管理面 deleteResources POST {resource_ids}，解包 {result} 仲裁结果', async () => {
-    const result = { Deleted: ['res1'], Failed: [], Referenced: ['res2'], NotFound: [], Outcomes: [] }
+    const result = {
+      Deleted: ['res1'],
+      Failed: [],
+      Referenced: ['res2'],
+      NotFound: [],
+      Outcomes: [],
+      References: [],
+      ReferenceTotal: 0,
+    }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { result }))
     const adapter = makeAdapter(fetchImpl)
 
@@ -351,12 +371,12 @@ describe('capabilities/assets adapter', () => {
   })
 
   test('AbortSignal 透传；credentials include；baseUrl 拼接端点', async () => {
-    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { quota: { UserID: 'u1' } }))
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { items: [], total: 0, page: 1, page_size: 20 }))
     const adapter = makeAdapter(fetchImpl, '/api')
     const controller = new AbortController()
 
-    await adapter.status(controller.signal)
-    expect(calls[0]?.input).toBe('/api/assets/quota')
+    await adapter.listOwnResources(undefined, controller.signal)
+    expect(calls[0]?.input).toBe('/api/assets/resources')
     expect(calls[0]?.init.signal).toBe(controller.signal)
     expect(calls[0]?.init.credentials).toBe('include')
   })
@@ -369,6 +389,13 @@ describe('capabilities/assets PR#40 资源列表 / 回收站 / 文件夹 / scope
     Kind: 'image',
     ObjectKey: 'objects/u1/res1.png',
     StoredBytes: 2048,
+    MimeType: 'image/png',
+    SizeBytes: 2048,
+    Provider: 'local',
+    Bucket: '',
+    PublicURL: '',
+    Status: 'ready',
+    StorageLocID: '',
     IngestMode: 'direct',
     PlaybackStatus: '',
     PlaybackObjectKey: '',
@@ -462,6 +489,8 @@ describe('capabilities/assets PR#40 资源列表 / 回收站 / 文件夹 / scope
         { ResourceID: 'r3', Outcome: 'referenced', Reason: 'referenced' },
         { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
       ],
+      References: [],
+      ReferenceTotal: 0,
     }
     const { fetchImpl, calls } = fakeFetch((input) => {
       if (input === '/assets/resources/trash') return jsonResponse(200, { result: trashResult })
@@ -599,5 +628,112 @@ describe('capabilities/assets PR#40 资源列表 / 回收站 / 文件夹 / scope
     await expect(adapter.testPlatformStorage()).resolves.toEqual(probe)
     expect(calls[0]?.input).toBe('/assets/admin/storage/test')
     expect(calls[0]?.init.method).toBe('POST')
+  })
+
+  test('getSettings 解包 {settings}：Config 为 null 保留 null；History 逐条映射 PascalCase', async () => {
+    const view = {
+      Config: {
+        Provider: 'aliyun',
+        Enabled: true,
+        Bucket: 'bashart',
+        Endpoint: 'oss-cn.example.com',
+        Region: 'cn-hangzhou',
+        PathPrefix: 'media/',
+        PublicBaseURL: 'https://pub.example.com',
+        CDNBaseURL: 'https://cdn.example.com',
+        S3Preset: '',
+        PathStyle: false,
+        CredentialConfigured: true,
+        LocationID: 'loc-1',
+        Version: 3,
+        CreatedAt: '2026-12-21T00:00:00Z',
+      },
+      History: [
+        {
+          Version: 3,
+          Provider: 'aliyun',
+          Enabled: true,
+          LocationID: 'loc-1',
+          CreatedAt: '2026-12-21T00:00:00Z',
+        },
+        {
+          Version: 2,
+          Provider: 'tencent',
+          Enabled: false,
+          LocationID: 'loc-2',
+          CreatedAt: '2026-12-20T00:00:00Z',
+        },
+      ],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { settings: view }))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.getSettings()
+    expect(got).toEqual(view)
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.input).toBe('/assets/settings/oss')
+
+    const emptyFetch = fakeFetch(() => jsonResponse(200, { settings: { Config: null, History: [] } }))
+    const empty = await makeAdapter(emptyFetch.fetchImpl).getSettings()
+    expect(empty.Config).toBeNull()
+    expect(empty.History).toEqual([])
+  })
+
+  test('saveSettings 以 PascalCase 草稿 PUT，回投保存后的 Config', async () => {
+    const req = {
+      Provider: 's3',
+      Enabled: true,
+      Bucket: 'r2-bucket',
+      Endpoint: 'https://r2.example.com',
+      Region: '',
+      PathPrefix: 'assets/',
+      PublicBaseURL: '',
+      CDNBaseURL: '',
+      S3Preset: 'r2',
+      PathStyle: true,
+      AccessKeyID: 'ak-id',
+      SecretAccessKey: 'ak-secret',
+      SessionToken: '',
+    }
+    const stored = {
+      Provider: 's3',
+      Enabled: true,
+      Bucket: 'r2-bucket',
+      Endpoint: 'https://r2.example.com',
+      Region: '',
+      PathPrefix: 'assets/',
+      PublicBaseURL: '',
+      CDNBaseURL: '',
+      S3Preset: 'r2',
+      PathStyle: true,
+      CredentialConfigured: true,
+      LocationID: 'loc-9',
+      Version: 4,
+      CreatedAt: '2026-12-22T00:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { settings: stored }))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.saveSettings(req)
+    expect(got).toEqual(stored)
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.input).toBe('/assets/settings/oss')
+    expect(calls[0]?.init.body).toBe(JSON.stringify(req))
+  })
+
+  test('testConnection 对已保存配置自检 POST 到 /test，解包 {probe} 并保留 Reason', async () => {
+    const probe = {
+      OK: true,
+      Message: '',
+      Reason: 'ok',
+      TestedAt: '2026-12-22T01:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { probe }))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.testConnection()
+    expect(got).toEqual(probe)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/assets/settings/oss/test')
   })
 })

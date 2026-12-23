@@ -1,5 +1,6 @@
 // Package api is the only public contract of capability/task: one submission
 // gate, one owner-scoped task listing and snapshot read, one quote read, the
+// owner-scoped run-log read, the read-only local provider fact view, the
 // authorized cancel and retry gates and the fenced execution vocabulary. It
 // deliberately imports only the standard library and foundation pure values
 // (foundation/tx, foundation/submission).

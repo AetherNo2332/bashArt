@@ -53,6 +53,21 @@ function makeManagement(
     listSessions: async () => ({ sessions: [] }),
     getSession: unused,
     sessionHistory: async () => ({ runs: [] }),
+    sessionMessages: async () => ({ messages: [] }),
+    getSessionContext: async () => ({
+      session_id: '',
+      measured: false,
+      used: 0,
+      budget: 0,
+      remaining: 0,
+      cache_hit_ratio: null,
+    }),
+    getSessionTrace: async () => ({
+      session_id: '',
+      scope: 'run_total',
+      rows: [],
+      stats: { requests: 0, total_used: 0, cache_hit_ratio: null },
+    }),
     renameSession: unused,
     sendMessage: unused,
     getQueue: unused,
@@ -329,7 +344,8 @@ describe('createAgentCapabilityPorts', () => {
     expect(ports.accountScope).toBe('u1')
   })
 
-  test('openSession 只带出进行中的 run；终态 run 不伪装成消息历史', async () => {
+  test('openSession 通过只读路由加载真实消息/上下文/轨迹；终态 run 不进入 SSE 续订', async () => {
+    const messageCalls: unknown[] = []
     const management = makeManagement({
       async listSessions() {
         return { sessions: [session({ id: 's-done' })] }
@@ -339,6 +355,124 @@ describe('createAgentCapabilityPorts', () => {
       },
       async getRun() {
         return { run: run({ id: 'r-done', status: 'succeeded', latest_seq: 2 }), approvals: [] }
+      },
+      async sessionMessages(sessionId, query) {
+        messageCalls.push([sessionId, query])
+        if (query?.cursor === undefined) {
+          return {
+            messages: [
+              {
+                id: 'm1',
+                session_id: 's-done',
+                kind: 'user',
+                author: 'user',
+                text: 'hello',
+                created_at: '2026-12-20T00:00:00Z',
+                status: 'completed',
+              },
+              {
+                id: 'run:r-done',
+                session_id: 's-done',
+                kind: 'assistant',
+                author: 'agent',
+                text: 'Working\n\nDone',
+                created_at: '2026-12-20T00:00:01Z',
+                run_id: 'r-done',
+                run_status: 'succeeded',
+                tool_calls: [
+                  {
+                    id: 'call-1',
+                    name: 'canvas.read',
+                    result_status: 'ok',
+                    result_text: 'node list',
+                  },
+                  {
+                    id: 'call-2',
+                    name: 'canvas.write',
+                    result_status: 'pending_approval',
+                  },
+                ],
+              },
+            ],
+            next_cursor: 'page-2',
+          }
+        }
+        return {
+          messages: [
+            {
+              id: 'm2',
+              session_id: 's-done',
+              kind: 'user',
+              author: 'user',
+              text: 'second',
+              created_at: '2026-12-20T00:01:00Z',
+              status: 'completed',
+            },
+            {
+              id: 'run:r-failed',
+              session_id: 's-done',
+              kind: 'assistant',
+              author: 'agent',
+              text: '',
+              created_at: '2026-12-20T00:01:01Z',
+              run_id: 'r-failed',
+              run_status: 'failed',
+              error: { code: 'provider_error', message: 'upstream failed', retryable: false },
+            },
+          ],
+        }
+      },
+      async getSessionContext(sessionId) {
+        expect(sessionId).toBe('s-done')
+        return {
+          session_id: 's-done',
+          measured: true,
+          used: 500,
+          budget: 2000,
+          remaining: 1500,
+          cache_hit_ratio: 0.1,
+          source: 'provider',
+          run_id: 'r-done',
+        }
+      },
+      async getSessionTrace(sessionId) {
+        expect(sessionId).toBe('s-done')
+        return {
+          session_id: 's-done',
+          scope: 'run_total',
+          rows: [
+            {
+              id: 'run:r-done',
+              run_id: 'r-done',
+              model_id: 'model-b',
+              used: 500,
+              input_tokens: 500,
+              output_tokens: 20,
+              cache_hit_ratio: 0.1,
+              at: '2026-12-20T00:00:05Z',
+              phase: 'after',
+            },
+            {
+              id: 'run:r-old',
+              run_id: 'r-old',
+              model_id: 'model-a',
+              used: 400,
+              input_tokens: 400,
+              output_tokens: 50,
+              cached_tokens: 100,
+              cache_hit_ratio: 0.25,
+              at: '2026-12-20T00:00:02Z',
+              phase: 'after',
+            },
+          ],
+          stats: {
+            requests: 2,
+            total_used: 900,
+            cache_hit_ratio: 150 / 900,
+            recent_input_tokens: 500,
+            recent_cache_hit_ratio: 0.1,
+          },
+        }
       },
     })
     const ports = createAgentCapabilityPorts(management, { accountScope: 'u1' })
@@ -351,7 +485,231 @@ describe('createAgentCapabilityPorts', () => {
     })
     expect(snapshot.sessionId).toBe('s-done')
     expect(snapshot.run).toBeUndefined()
+    expect(messageCalls).toEqual([
+      ['s-done', { limit: 200 }],
+      ['s-done', { limit: 200, cursor: 'page-2' }],
+    ])
+    expect(snapshot.messages).toEqual([
+      {
+        id: 'm1',
+        kind: 'user',
+        author: 'user',
+        text: 'hello',
+        reasoning: [],
+        toolCalls: [],
+        attachments: [],
+        createdAt: Date.parse('2026-12-20T00:00:00Z'),
+      },
+      {
+        id: 'run:r-done',
+        kind: 'assistant',
+        author: 'agent',
+        text: 'Working\n\nDone',
+        reasoning: [],
+        toolCalls: [
+          {
+            id: 'call-1',
+            toolName: 'canvas.read',
+            status: 'done',
+            summary: 'node list',
+          },
+          {
+            id: 'call-2',
+            toolName: 'canvas.write',
+            status: 'pending',
+            summary: 'canvas.write',
+          },
+        ],
+        attachments: [],
+        createdAt: Date.parse('2026-12-20T00:00:01Z'),
+        streaming: false,
+        status: 'completed',
+      },
+      {
+        id: 'm2',
+        kind: 'user',
+        author: 'user',
+        text: 'second',
+        reasoning: [],
+        toolCalls: [],
+        attachments: [],
+        createdAt: Date.parse('2026-12-20T00:01:00Z'),
+      },
+      {
+        id: 'run:r-failed:error',
+        kind: 'error',
+        author: 'system',
+        text: 'upstream failed',
+        reasoning: [],
+        toolCalls: [],
+        attachments: [],
+        createdAt: Date.parse('2026-12-20T00:01:01Z'),
+        status: 'failed',
+        error: {
+          runId: 'r-failed',
+          message: 'upstream failed',
+          diagnostic: 'provider_error',
+          severity: 'error',
+        },
+      },
+    ])
+    expect(snapshot.context).toEqual({
+      measured: true,
+      used: 500,
+      budget: 2000,
+      remaining: 1500,
+      cacheHitRatio: 0.1,
+      breakdown: [],
+      source: 'provider',
+    })
+    expect(snapshot.trace).toEqual({
+      stats: {
+        requests: 2,
+        totalUsed: 900,
+        cacheHitRatio: 150 / 900,
+        recentInputTokens: 500,
+        recentCacheHitRatio: 0.1,
+      },
+      rows: [
+        {
+          id: 'run:r-done',
+          modelId: 'model-b',
+          used: 500,
+          at: Date.parse('2026-12-20T00:00:05Z'),
+          phase: 'after',
+          cacheHitRatio: 0.1,
+          inputTokens: 500,
+          runId: 'r-done',
+        },
+        {
+          id: 'run:r-old',
+          modelId: 'model-a',
+          used: 400,
+          cached: 100,
+          at: Date.parse('2026-12-20T00:00:02Z'),
+          phase: 'after',
+          cacheHitRatio: 0.25,
+          inputTokens: 400,
+          runId: 'r-old',
+        },
+      ],
+    })
+    // 未上报 cached_tokens 的行不补 0；未持久化的步骤字段保持缺席。
+    expect('cached' in snapshot.trace.rows[0]!).toBe(false)
+    expect('step' in snapshot.trace.rows[0]!).toBe(false)
+    expect('requestId' in snapshot.trace.rows[0]!).toBe(false)
+    expect('recentDelta' in snapshot.trace.stats).toBe(false)
+    expect(snapshot.capabilities.available).toBe(false)
+  })
+
+  test('openSession 保留进行中 run 的 SSE 续订，并跳过其部分助手回合避免重放重复', async () => {
+    const management = makeManagement({
+      async listSessions() {
+        return { sessions: [session({ id: 's-live' })] }
+      },
+      async sessionHistory() {
+        return { runs: [run({ id: 'r-active', status: 'running', latest_seq: 1 })] }
+      },
+      async getRun() {
+        return { run: run({ id: 'r-active', status: 'running', latest_seq: 1 }), approvals: [] }
+      },
+      async sessionMessages() {
+        return {
+          messages: [
+            {
+              id: 'm-old',
+              session_id: 's-live',
+              kind: 'user',
+              author: 'user',
+              text: 'old question',
+              created_at: '2026-12-20T00:00:00Z',
+              status: 'completed',
+            },
+            {
+              id: 'run:r-old',
+              session_id: 's-live',
+              kind: 'assistant',
+              author: 'agent',
+              text: 'old answer',
+              created_at: '2026-12-20T00:00:01Z',
+              run_id: 'r-old',
+              run_status: 'succeeded',
+            },
+            {
+              id: 'm-live',
+              session_id: 's-live',
+              kind: 'user',
+              author: 'user',
+              text: 'live question',
+              created_at: '2026-12-20T00:01:00Z',
+              status: 'completed',
+            },
+            {
+              id: 'run:r-active',
+              session_id: 's-live',
+              kind: 'assistant',
+              author: 'agent',
+              text: 'partial answer',
+              created_at: '2026-12-20T00:01:01Z',
+              run_id: 'r-active',
+              run_status: 'running',
+            },
+          ],
+        }
+      },
+    })
+    const ports = createAgentCapabilityPorts(management, { accountScope: 'u1' })
+    const snapshot = await ports.transport.openSession({
+      configId: 'platform',
+      businessType: 'platform',
+      definitionId: 'platform.default',
+      scope: { kind: 'platform', id: 'self' },
+      enabled: true,
+    })
+    expect(snapshot.sessionId).toBe('s-live')
+    expect(snapshot.run).toMatchObject({ runId: 'r-active', status: 'running' })
+    expect(snapshot.messages.map((message) => message.id)).toEqual([
+      'm-old',
+      'run:r-old',
+      'm-live',
+    ])
+    // 进行中 run 的助手消息由挂载后的 SSE 重放（seq 0 起）重建，这里不预置。
+    expect(snapshot.messages.some((message) => message.id === 'run:r-active')).toBe(false)
+  })
+
+  test('openSession 三个新读轴失败时各自降级为空态，不拖空会话/审批/其他轴', async () => {
+    const unavailable = async (): Promise<never> => {
+      throw { kind: 'unavailable', status: 503, code: '', message: 'down' }
+    }
+    const management = makeManagement({
+      async listSessions() {
+        return { sessions: [session({ id: 's-degraded' })] }
+      },
+      async sessionHistory() {
+        return { runs: [run({ id: 'r1', status: 'succeeded' })] }
+      },
+      async getRun() {
+        return { run: run({ id: 'r1', status: 'succeeded' }), approvals: [] }
+      },
+      sessionMessages: unavailable,
+      getSessionContext: unavailable,
+      getSessionTrace: unavailable,
+    })
+    const ports = createAgentCapabilityPorts(management, { accountScope: 'u1' })
+    const snapshot = await ports.transport.openSession({
+      configId: 'platform',
+      businessType: 'platform',
+      definitionId: 'platform.default',
+      scope: { kind: 'platform', id: 'self' },
+      enabled: true,
+    })
+    expect(snapshot.sessionId).toBe('s-degraded')
     expect(snapshot.messages).toEqual([])
+    expect(snapshot.context.measured).toBe(false)
+    expect(snapshot.trace).toEqual({
+      stats: { requests: 0, totalUsed: 0, cacheHitRatio: null },
+      rows: [],
+    })
   })
 
   test('sendMessage：同一提交失败重试复用幂等键，成功后轮换；不同提交不同键；model_id 随请求上送', async () => {

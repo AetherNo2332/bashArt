@@ -3,6 +3,7 @@ package access
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,18 @@ func (f *fakeResources) Resource(_ context.Context, userID, resourceID string) (
 		return api.Resource{}, api.ErrNotFound
 	}
 	return row, nil
+}
+
+// fakeResolver returns a legacy backend with no object handle: the access
+// invariant keeps the existing current-default setting fallback. Tests that
+// exercise a bound backend inject a resolver returning its own driver instead.
+type fakeResolver struct {
+	backend api.LocationBackend
+	err     error
+}
+
+func (f *fakeResolver) Resolve(_ context.Context, _ api.Resource) (api.LocationBackend, error) {
+	return f.backend, f.err
 }
 
 type level struct {
@@ -56,6 +69,7 @@ func newAccess(t *testing.T, res *fakeResources, set *fakeSettings, now time.Tim
 	t.Helper()
 	inner, err := New(Deps{
 		Resources:      res,
+		Resolver:       &fakeResolver{backend: api.LocationBackend{Legacy: true}},
 		StorageSetting: set.StorageSetting,
 		System:         set.System,
 		Now:            func() time.Time { return now },
@@ -90,6 +104,15 @@ func TestNew_RequiresPortsAndA32ByteKey(t *testing.T) {
 	}); err == nil {
 		t.Fatal("missing setting lookups accepted")
 	}
+	if _, err := New(Deps{
+		Resources:      &fakeResources{},
+		StorageSetting: set.StorageSetting,
+		System:         set.System,
+		Now:            time.Now,
+		SealKey:        sealKey(),
+	}); err == nil {
+		t.Fatal("missing location resolver accepted")
+	}
 }
 
 func TestSign_IsStableInsideOneWindowAndChangesAcrossWindows(t *testing.T) {
@@ -114,7 +137,9 @@ func TestSign_IsStableInsideOneWindowAndChangesAcrossWindows(t *testing.T) {
 	if a.URL != b.URL {
 		t.Fatalf("URL changed inside one window:\n%s\n%s", a.URL, b.URL)
 	}
-	if !strings.HasPrefix(a.URL, "https://cdn.example.com/objects/u1/k1?d=") {
+	// The legacy fallback level carries no explicit CDN auth mode yet, so its
+	// configured CDN base is not treated as a fronted CDN; the endpoint wins.
+	if !strings.HasPrefix(a.URL, "https://oss.example.com/b/objects/u1/k1?d=") {
 		t.Fatalf("url = %s", a.URL)
 	}
 
@@ -248,7 +273,7 @@ func TestStorageLookup_TwoLevels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign with system setting: %v", err)
 	}
-	if !strings.HasPrefix(got.URL, "https://cdn-2.example.com/objects/u1/k1?d=") {
+	if !strings.HasPrefix(got.URL, "https://oss-2.example.com/b2/objects/u1/k1?d=") {
 		t.Fatalf("system level not used: %s", got.URL)
 	}
 
@@ -284,6 +309,7 @@ func TestSign_StorageProfileLookupIsNotKeyedByUserID(t *testing.T) {
 	}
 	inner, err := New(Deps{
 		Resources:      res,
+		Resolver:       &fakeResolver{backend: api.LocationBackend{Legacy: true}},
 		StorageSetting: storage,
 		System:         system,
 		Now:            func() time.Time { return windowStart },
@@ -303,5 +329,259 @@ func TestSign_StorageProfileLookupIsNotKeyedByUserID(t *testing.T) {
 	}
 	if !strings.HasPrefix(got.URL, "https://oss-system.example.com/system-bucket/objects/u1/k1?d=") {
 		t.Fatalf("url = %s, want the system default", got.URL)
+	}
+}
+
+// boundObjects is the non-nil object handle the access resolver returns for a
+// bound snapshot; Sign only carries its placement facts, it never calls the
+// handle from the access invariant.
+type boundObjects struct{}
+
+func (boundObjects) Put(context.Context, string, []byte) error    { return nil }
+func (boundObjects) Read(context.Context, string) ([]byte, error) { return nil, nil }
+func (boundObjects) Delete(context.Context, string) error         { return nil }
+func (boundObjects) Join(context.Context, string, []string) error { return nil }
+func (boundObjects) ReadHead(context.Context, string, int64) ([]byte, error) {
+	return nil, nil
+}
+func (boundObjects) Verify(context.Context, string, []byte) (bool, string, int64, error) {
+	return false, "", 0, nil
+}
+func (boundObjects) ReadStream(_ context.Context, _ string, start, length int64) (io.ReadCloser, int64, error) {
+	lastStreamStart, lastStreamLength = start, length
+	return io.NopCloser(strings.NewReader("stream-bytes")), 13, nil
+}
+
+var lastStreamStart, lastStreamLength int64
+
+// A resource bound to location A signs through A's own placement facts; the
+// current-default setting lookup is not consulted for its coordinates.
+func TestSign_BoundBackendSignsWithItsOwnPlacement(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", StorageLocation: "object_storage", StorageLocID: "loc-a"},
+	}}
+	set := &fakeSettings{}
+	inner, err := New(Deps{
+		Resources: res,
+		Resolver: &fakeResolver{backend: api.LocationBackend{
+			Objects:     boundObjects{},
+			Bucket:      "media-a",
+			Endpoint:    "https://oss-a.example.com",
+			CDNBaseURL:  "https://cdn-a.example.com",
+			CDNAuthMode: "public",
+		}},
+		StorageSetting: set.StorageSetting,
+		System:         set.System,
+		Now:            func() time.Time { return now },
+		SealKey:        sealKey(),
+		TTL:            time.Hour,
+		Divisor:        4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	got, err := inner.Sign(context.Background(), "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	if !strings.HasPrefix(got.URL, "https://cdn-a.example.com/objects/u1/r1?d=") {
+		t.Fatalf("url = %s, want the bound placement with its CDN", got.URL)
+	}
+}
+
+// A location that cannot be resolved fails the sign call with the classified
+// error; it never silently falls back to the current provider's coordinates.
+func TestSign_FailsClosedWhenLocationResolutionFails(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", StorageLocation: "object_storage", StorageLocID: "loc-a"},
+	}}
+	set := &fakeSettings{}
+	inner, err := New(Deps{
+		Resources:      res,
+		Resolver:       &fakeResolver{err: api.ErrLocationUnavailable},
+		StorageSetting: set.StorageSetting,
+		System:         set.System,
+		Now:            func() time.Time { return now },
+		SealKey:        sealKey(),
+		TTL:            time.Hour,
+		Divisor:        4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if _, err := inner.Sign(context.Background(), "u1", "r1", "file"); !errors.Is(err, api.ErrLocationUnavailable) {
+		t.Fatalf("sign = %v, want ErrLocationUnavailable", err)
+	}
+}
+
+// plainObjects implements the Objects port without the streaming extension; a
+// backend like this must fail closed on ReadStream instead of loading the
+// whole object into memory.
+type plainObjects struct{}
+
+func (plainObjects) Put(context.Context, string, []byte) error    { return nil }
+func (plainObjects) Read(context.Context, string) ([]byte, error) { return nil, nil }
+func (plainObjects) Delete(context.Context, string) error         { return nil }
+func (plainObjects) Join(context.Context, string, []string) error { return nil }
+func (plainObjects) ReadHead(context.Context, string, int64) ([]byte, error) {
+	return nil, nil
+}
+func (plainObjects) Verify(context.Context, string, []byte) (bool, string, int64, error) {
+	return false, "", 0, nil
+}
+
+func TestReadStream_OpensBackendStream(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", StorageLocation: "object_storage", StorageLocID: "loc-a"},
+	}}
+	inner, err := New(Deps{
+		Resources: res,
+		Resolver:  &fakeResolver{backend: api.LocationBackend{Objects: boundObjects{}, CDNAuthMode: "public"}},
+		StorageSetting: func(context.Context, string) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		System: func(context.Context) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		Now:     func() time.Time { return now },
+		SealKey: sealKey(),
+		TTL:     time.Hour,
+		Divisor: 4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	handle, err := inner.ReadStream(context.Background(), "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("read stream: %v", err)
+	}
+	defer handle.ReadCloser.Close()
+	if handle.Size != 13 {
+		t.Fatalf("size = %d", handle.Size)
+	}
+	body, err := io.ReadAll(handle.ReadCloser)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if string(body) != "stream-bytes" {
+		t.Fatalf("body = %q", body)
+	}
+}
+
+func TestReadStreamRange_ForwardsResolvedBounds(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", StorageLocation: "object_storage", StorageLocID: "loc-a"},
+	}}
+	inner, err := New(Deps{
+		Resources: res,
+		Resolver:  &fakeResolver{backend: api.LocationBackend{Objects: boundObjects{}, CDNAuthMode: "public"}},
+		StorageSetting: func(context.Context, string) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		System: func(context.Context) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		Now:     func() time.Time { return now },
+		SealKey: sealKey(),
+		TTL:     time.Hour,
+		Divisor: 4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	handle, err := inner.ReadStreamRange(context.Background(), "u1", "r1", "file", 20, 100)
+	if err != nil {
+		t.Fatalf("read stream range: %v", err)
+	}
+	defer handle.ReadCloser.Close()
+	if lastStreamStart != 20 || lastStreamLength != 100 {
+		t.Fatalf("stream bounds = (%d, %d), want (20, 100)", lastStreamStart, lastStreamLength)
+	}
+}
+
+func TestReadStream_FailsClosedWhenBackendCannotStream(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", StorageLocation: "object_storage", StorageLocID: "loc-a"},
+	}}
+	inner, err := New(Deps{
+		Resources: res,
+		Resolver:  &fakeResolver{backend: api.LocationBackend{Objects: plainObjects{}}},
+		StorageSetting: func(context.Context, string) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		System: func(context.Context) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		Now:     func() time.Time { return now },
+		SealKey: sealKey(),
+		TTL:     time.Hour,
+		Divisor: 4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if _, err := inner.ReadStream(context.Background(), "u1", "r1", "file"); !errors.Is(err, api.ErrLocationUnavailable) {
+		t.Fatalf("read stream = %v, want ErrLocationUnavailable", err)
+	}
+}
+
+func TestSign_RequireCDNRefusesOriginFallback(t *testing.T) {
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1", StorageLocation: "object_storage", StorageLocID: "loc-a"},
+	}}
+	inner, err := New(Deps{
+		Resources: res,
+		Resolver: &fakeResolver{backend: api.LocationBackend{
+			Objects: boundObjects{}, Endpoint: "https://oss.example.com", RequireCDN: true,
+		}},
+		StorageSetting: func(context.Context, string) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		System: func(context.Context) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		Now:     time.Now,
+		SealKey: sealKey(),
+		TTL:     time.Hour,
+		Divisor: 4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if _, err := inner.Sign(context.Background(), "u1", "r1", "file"); !errors.Is(err, api.ErrLocationUnavailable) {
+		t.Fatalf("sign = %v, want ErrLocationUnavailable", err)
+	}
+}
+
+func TestSign_QiniuModeRejectedOnOtherProvider(t *testing.T) {
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1"},
+	}}
+	inner, err := New(Deps{
+		Resources: res,
+		Resolver: &fakeResolver{backend: api.LocationBackend{
+			Objects: boundObjects{}, Provider: "aliyun", CDNBaseURL: "https://cdn.example.com", CDNAuthMode: "qiniu",
+		}},
+		StorageSetting: func(context.Context, string) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		System: func(context.Context) (string, string, string, bool, error) {
+			return "", "", "", false, nil
+		},
+		Now:     time.Now,
+		SealKey: sealKey(),
+		TTL:     time.Hour,
+		Divisor: 4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	if _, err := inner.Sign(context.Background(), "u1", "r1", "file"); !errors.Is(err, api.ErrInvalidInput) {
+		t.Fatalf("sign = %v, want ErrInvalidInput", err)
 	}
 }

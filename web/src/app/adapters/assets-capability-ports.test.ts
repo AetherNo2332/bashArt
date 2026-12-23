@@ -6,6 +6,7 @@ import {
   type AssetsPorts,
 } from '@/features/assets'
 import type { AssetsResource } from '@/capabilities/assets'
+import type { StorageQuotaUserReadPort } from '@/capabilities/storage-quota'
 import { createAssetsCapabilityPorts, type AssetsCapability } from './assets-capability-ports'
 
 function resource(overrides: Partial<AssetsResource> = {}): AssetsResource {
@@ -15,6 +16,13 @@ function resource(overrides: Partial<AssetsResource> = {}): AssetsResource {
     Kind: 'image',
     ObjectKey: 'objects/u1/res1.png',
     StoredBytes: 2048,
+    MimeType: 'image/png',
+    SizeBytes: 2048,
+    Provider: 'local',
+    Bucket: '',
+    PublicURL: '',
+    Status: 'ready',
+    StorageLocID: '',
     IngestMode: 'direct',
     PlaybackStatus: '',
     PlaybackObjectKey: '',
@@ -59,21 +67,29 @@ function filter(patch: Partial<AssetFilter> = {}): AssetFilter {
   }
 }
 
-const quota = {
-  UserID: 'u1',
-  UsedBytes: 10,
-  ReservedBytes: 2,
-  GrantedBytes: 100,
-  DailyUsedBytes: 3,
-  DailyBudgetBytes: 50,
-  OverLimitSince: '',
-  OverLimit: false,
-  GraceExpired: false,
+const quotaStatus = {
+  userId: 'u1',
+  usedBytes: 10,
+  reservedBytes: 2,
+  effectiveBytes: 100,
+  baseBytes: 200,
+  dailyUsedBytes: 3,
+  dailyBudgetBytes: 50,
+  overLimitSince: null,
+  overLimit: false,
+  graceExpired: false,
+  readOnly: false,
+}
+
+function fakeQuota(): StorageQuotaUserReadPort {
+  return {
+    status: async () => quotaStatus,
+    listMyGrants: async () => [],
+  }
 }
 
 function fakeCapability(overrides: Partial<AssetsCapability> = {}): AssetsCapability {
   return {
-    status: async () => quota,
     resolve: async () => ({ URL: 'https://files.example/x', ExpiresAt: '2026-12-20T01:00:00Z' }),
     reserve: async () => ({
       ID: 'r1',
@@ -88,7 +104,15 @@ function fakeCapability(overrides: Partial<AssetsCapability> = {}): AssetsCapabi
     listTrash: async () => page(),
     trash: async () => ({ Trashed: [], Failed: [], Referenced: [], NotFound: [], Outcomes: [] }),
     restore: async () => ({ Restored: [], Failed: [], NotFound: [], Outcomes: [] }),
-    purge: async () => ({ Deleted: [], Failed: [], Referenced: [], NotFound: [], Outcomes: [] }),
+    purge: async () => ({
+      Deleted: [],
+      Failed: [],
+      Referenced: [],
+      NotFound: [],
+      Outcomes: [],
+      References: [],
+      ReferenceTotal: 0,
+    }),
     listFolders: async () => ({ items: [], total: 0, page: 1, page_size: 20 }),
     bindScope: async (_id, scope) => scope,
     unbindScope: async () => undefined,
@@ -101,9 +125,12 @@ function makePorts(
   options?: { accountScope?: string; fallback?: AssetsPorts },
 ): { ports: AssetsPorts; fallback: AssetsPorts } {
   const fallback = options?.fallback ?? createUnavailableAssetsPorts()
-  const ports = createAssetsCapabilityPorts(fakeCapability(overrides), fallback, {
-    accountScope: options?.accountScope,
-  })
+  const ports = createAssetsCapabilityPorts(
+    fakeCapability(overrides),
+    fakeQuota(),
+    fallback,
+    { accountScope: options?.accountScope },
+  )
   return { ports, fallback }
 }
 
@@ -358,6 +385,8 @@ describe('assets capability → domain ports', () => {
           { ResourceID: 'r3', Outcome: 'referenced', Reason: 'referenced' },
           { ResourceID: 'r4', Outcome: 'not_found', Reason: 'not_found' },
         ],
+        References: [],
+        ReferenceTotal: 0,
       }),
     })
 

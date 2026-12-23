@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"bashart/backend/capability/billing/api"
 )
@@ -30,7 +31,7 @@ func newAdminReadHandler(t *testing.T) (*Handler, *fakeAdmin, *fakeWallet) {
 		},
 		codePage: api.RedeemCodePage{
 			Codes: []api.RedeemCode{{
-				ID: "c1", BatchID: "b1", Code: "abc", AmountMicrocredits: *big.NewInt(500),
+				ID: "c1", BatchID: "b1", CodeSuffix: "abc", AmountMicrocredits: *big.NewInt(500),
 				Status: api.RedeemCodeUnredeemed,
 			}},
 			Total:    1,
@@ -168,7 +169,7 @@ func TestBillingHTTP_AdminRedeemCodesRoute(t *testing.T) {
 	if admin.codeQuery != (api.RedeemCodeQuery{Status: "unredeemed", Page: 2, PageSize: 20}) {
 		t.Fatalf("codes query = %+v", admin.codeQuery)
 	}
-	if !strings.Contains(rec.Body.String(), `"Code":"abc"`) {
+	if !strings.Contains(rec.Body.String(), `"CodeSuffix":"abc"`) || strings.Contains(rec.Body.String(), `"Code":"`) {
 		t.Fatalf("codes body = %s", rec.Body.String())
 	}
 
@@ -196,5 +197,49 @@ func TestBillingHTTP_AdminRedeemCodesRoute(t *testing.T) {
 		if rec := serve(handler, adminRequest(http.MethodGet, path, "")); rec.Code != http.StatusNotFound {
 			t.Fatalf("%s status = %d, want 404", path, rec.Code)
 		}
+	}
+}
+
+// TestBillingHTTP_AdminRedeemBatchExpiresAt pins the optional expires_at wire
+// field: an RFC3339 UTC instant reaches the wallet unchanged, omission and an
+// empty string mean no expiry, a malformed or non-UTC value is a classified
+// 400 and never reaches the wallet.
+func TestBillingHTTP_AdminRedeemBatchExpiresAt(t *testing.T) {
+	handler, _, wallet := newAdminReadHandler(t)
+	want := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	rec := serve(handler, adminRequest(http.MethodPost, "/billing/admin/redeem-batches",
+		`{"microcredits":500,"count":2,"note":"campaign","expires_at":"2027-01-02T03:04:05Z"}`))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expiring batch status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(wallet.calls) != 1 || !wallet.calls[0].expiry.Equal(want) {
+		t.Fatalf("expiry forwarded = %+v, want %v", wallet.calls, want)
+	}
+
+	rec = serve(handler, adminRequest(http.MethodPost, "/billing/admin/redeem-batches",
+		`{"microcredits":500,"count":2,"note":"campaign","expires_at":""}`))
+	if rec.Code != http.StatusOK || len(wallet.calls) != 2 || !wallet.calls[1].expiry.IsZero() {
+		t.Fatalf("empty expires_at = status %d calls %+v", rec.Code, wallet.calls)
+	}
+	rec = serve(handler, adminRequest(http.MethodPost, "/billing/admin/redeem-batches",
+		`{"microcredits":500,"count":2,"note":"campaign"}`))
+	if rec.Code != http.StatusOK || len(wallet.calls) != 3 || !wallet.calls[2].expiry.IsZero() {
+		t.Fatalf("omitted expires_at = status %d calls %+v", rec.Code, wallet.calls)
+	}
+
+	calls := len(wallet.calls)
+	for name, raw := range map[string]string{
+		"malformed": "not-a-time",
+		"no zone":   "2027-01-02T03:04:05",
+		"non-utc":   "2027-01-02T11:04:05+08:00",
+	} {
+		body := `{"microcredits":500,"count":2,"note":"campaign","expires_at":"` + raw + `"}`
+		rec := serve(handler, adminRequest(http.MethodPost, "/billing/admin/redeem-batches", body))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"billing.invalid_request"`) {
+			t.Fatalf("%s expires_at: status = %d body=%s, want classified 400", name, rec.Code, rec.Body.String())
+		}
+	}
+	if len(wallet.calls) != calls {
+		t.Fatalf("invalid expires_at reached the wallet: calls %d -> %d", calls, len(wallet.calls))
 	}
 }

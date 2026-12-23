@@ -1,3 +1,4 @@
+import { modelRefOfNode } from './model-capability'
 import type { CanvasStoreState } from './store'
 import type { CanvasNode, FieldValue } from './types'
 
@@ -194,6 +195,26 @@ export function selectEdges(state: CanvasStoreState): DisplayEdge[] {
   const value = same ? previous : computed
   edgesMemo = { nodes, value }
   return value
+}
+
+let modelRefsMemo: RefMemo<string[]> | null = null
+
+/**
+ * 当前画布里各节点引用到的模型清单（去重排序；只跟 document.nodes 引用走）。
+ * 供模型能力拉取 hook 订阅：空数组在同一 nodes 引用下保持同一引用，不触发重渲染循环。
+ */
+export function selectModelRefs(state: CanvasStoreState): string[] {
+  const nodes = state.document.nodes
+  const memo = memoByRefs(modelRefsMemo, [nodes], () => {
+    const refs = new Set<string>()
+    for (const node of Object.values(nodes)) {
+      const ref = modelRefOfNode(node)
+      if (ref) refs.add(ref)
+    }
+    return [...refs].sort()
+  })
+  modelRefsMemo = memo
+  return memo.value
 }
 
 export function selectNodeCount(state: CanvasStoreState): number {

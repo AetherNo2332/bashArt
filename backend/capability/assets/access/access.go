@@ -11,6 +11,7 @@ package access
 import (
 	"context"
 	"fmt"
+	"io"
 	"time"
 
 	"bashart/backend/capability/assets/access/internal"
@@ -20,6 +21,20 @@ import (
 // resources is the narrow resource read port (satisfied by api.Store).
 type resources interface {
 	Resource(ctx context.Context, userID, resourceID string) (api.Resource, error)
+}
+
+// resolver resolves the object-storage backend bound to a resource (location
+// invariant). It returns a legacy backend with no object handle when the
+// resource keeps the existing current-default path.
+type resolver interface {
+	Resolve(ctx context.Context, resource api.Resource) (api.LocationBackend, error)
+}
+
+// objectStream is the local narrow streaming port. A bound backend satisfies it
+// when it implements the optional streaming read extension; the assertion
+// stays on this declared seam rather than naming the api port from a subpackage.
+type objectStream interface {
+	ReadStream(ctx context.Context, key string, start, length int64) (io.ReadCloser, int64, error)
 }
 
 // Descriptor is the sealed payload of a signed URL: the storage coordinates and
@@ -36,6 +51,7 @@ type Descriptor struct {
 // lookups are injected functions because the levels live in other capabilities.
 type Deps struct {
 	Resources      resources
+	Resolver       resolver
 	StorageSetting func(ctx context.Context, id string) (bucket, endpoint, cdn string, ok bool, err error)
 	System         func(ctx context.Context) (bucket, endpoint, cdn string, ok bool, err error)
 	Now            func() time.Time
@@ -47,6 +63,7 @@ type Deps struct {
 // T is the access facade. Its fields are frozen at construction.
 type T struct {
 	resources      resources
+	resolver       resolver
 	storageSetting func(ctx context.Context, id string) (bucket, endpoint, cdn string, ok bool, err error)
 	system         func(ctx context.Context) (bucket, endpoint, cdn string, ok bool, err error)
 	now            func() time.Time
@@ -59,6 +76,9 @@ type T struct {
 func New(deps Deps) (*T, error) {
 	if deps.Resources == nil {
 		return nil, fmt.Errorf("%w: access needs Resources", api.ErrInvalidInput)
+	}
+	if deps.Resolver == nil {
+		return nil, fmt.Errorf("%w: access needs the location Resolver", api.ErrInvalidInput)
 	}
 	if deps.StorageSetting == nil || deps.System == nil {
 		return nil, fmt.Errorf("%w: access needs the StorageSetting and System lookups", api.ErrInvalidInput)
@@ -79,6 +99,7 @@ func New(deps Deps) (*T, error) {
 	}
 	return &T{
 		resources:      deps.Resources,
+		resolver:       deps.Resolver,
 		storageSetting: deps.StorageSetting,
 		system:         deps.System,
 		now:            deps.Now,
@@ -115,7 +136,11 @@ func (t *T) Sign(ctx context.Context, userID, resourceID, mode string) (api.Reso
 	if objectKey == "" {
 		return api.ResolvedURL{}, fmt.Errorf("%w: resource %s has no %s object", api.ErrNotFound, resourceID, mode)
 	}
-	setting, err := t.resolve(ctx)
+	backend, err := t.resolver.Resolve(ctx, resource)
+	if err != nil {
+		return api.ResolvedURL{}, err
+	}
+	setting, err := t.settingFor(ctx, backend)
 	if err != nil {
 		return api.ResolvedURL{}, err
 	}
@@ -136,6 +161,80 @@ func (t *T) Sign(ctx context.Context, userID, resourceID, mode string) (api.Reso
 		return api.ResolvedURL{}, err
 	}
 	return api.ResolvedURL{URL: url, ExpiresAt: expiresAt}, nil
+}
+
+// StreamHandle is an open object reader handed to the admin/file read path.
+// The caller owns the ReadCloser and must close it. Size is the whole object
+// size when known, negative otherwise.
+type StreamHandle struct {
+	ReadCloser io.ReadCloser
+	Size       int64
+}
+
+// ReadStream opens the bounded reader for one owner-scoped resource's whole
+// object. It resolves the bound backend the same way Sign does and asserts the
+// optional streaming extension; a backend that cannot stream fails closed
+// instead of loading the whole object into memory.
+func (t *T) ReadStream(ctx context.Context, userID, resourceID, mode string) (StreamHandle, error) {
+	return t.ReadStreamRange(ctx, userID, resourceID, mode, 0, 0)
+}
+
+// ReadStreamRange opens the bounded reader for the object byte range
+// [start, start+length). length <= 0 means read from start to EOF. The handler
+// parses the Range header with ParseRange and forwards the resolved bounds here;
+// an unsatisfiable range surfaces from the backend as a classified error.
+func (t *T) ReadStreamRange(ctx context.Context, userID, resourceID, mode string, start, length int64) (StreamHandle, error) {
+	if userID == "" || resourceID == "" {
+		return StreamHandle{}, fmt.Errorf("%w: user_id and resource_id are required", api.ErrInvalidInput)
+	}
+	mode, err := normaliseMode(mode)
+	if err != nil {
+		return StreamHandle{}, err
+	}
+	resource, err := t.resources.Resource(ctx, userID, resourceID)
+	if err != nil {
+		return StreamHandle{}, internal.StoreError(err)
+	}
+	if resource.UserID != userID {
+		return StreamHandle{}, fmt.Errorf("%w: resource %s", api.ErrNotFound, resourceID)
+	}
+	objectKey := resource.ObjectKey
+	if mode == modePlayback {
+		objectKey = resource.PlaybackObjectKey
+	}
+	if objectKey == "" {
+		return StreamHandle{}, fmt.Errorf("%w: resource %s has no %s object", api.ErrNotFound, resourceID, mode)
+	}
+	backend, err := t.resolver.Resolve(ctx, resource)
+	if err != nil {
+		return StreamHandle{}, err
+	}
+	if backend.Objects == nil {
+		return StreamHandle{}, fmt.Errorf("%w: bound backend has no object port", api.ErrLocationUnavailable)
+	}
+	streamer, ok := backend.Objects.(objectStream)
+	if !ok {
+		return StreamHandle{}, fmt.Errorf("%w: bound backend does not support streaming", api.ErrLocationUnavailable)
+	}
+	reader, size, err := streamer.ReadStream(ctx, objectKey, start, length)
+	if err != nil {
+		return StreamHandle{}, internal.StoreError(err)
+	}
+	return StreamHandle{ReadCloser: reader, Size: size}, nil
+}
+
+// ParseRange delegates the RFC 7231 byte-range parse to the internal pure
+// helper; the handler maps ok=false to 416.
+func ParseRange(header string, total int64) (start, length int64, ok bool) {
+	return internal.ParseRange(header, total)
+}
+
+// SanitizeDownloadFilename derives a safe disposition filename from an object key.
+func SanitizeDownloadFilename(key string) string { return internal.SanitizeDownloadFilename(key) }
+
+// ContentDisposition builds a RFC 5987 Content-Disposition header value.
+func ContentDisposition(disposition, filename string) string {
+	return internal.ContentDisposition(disposition, filename)
 }
 
 // Seal encrypts a descriptor with AES-256-GCM.
@@ -162,6 +261,24 @@ func (t *T) Open(token string) (Descriptor, error) {
 		Mode:       sealed.Mode,
 		ExpiresAt:  sealed.ExpiresAt,
 	}, nil
+}
+
+// settingFor picks the storage coordinates for the signed URL. A bound backend
+// supplies its own bucket/endpoint/CDN; a legacy resource with no recorded facts
+// keeps the existing current-default fallback (StorageSetting -> System).
+func (t *T) settingFor(ctx context.Context, backend api.LocationBackend) (internal.Setting, error) {
+	if backend.Objects != nil {
+		return internal.Setting{
+			Bucket:            backend.Bucket,
+			Endpoint:          backend.Endpoint,
+			CDNBaseURL:        backend.CDNBaseURL,
+			Provider:          backend.Provider,
+			CDNAuthMode:       backend.CDNAuthMode,
+			RequireCDN:        backend.RequireCDN,
+			AllowPrivateProxy: backend.AllowPrivateProxy,
+		}, nil
+	}
+	return t.resolve(ctx)
 }
 
 // resolve runs the Slice 1 storage fallback: the named storage profile, then

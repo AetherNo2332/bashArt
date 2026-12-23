@@ -1,11 +1,12 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useT } from '@/i18n/react'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { createUnavailableAdminPorts } from '../api/unavailable-ports'
 import { useAdminConfigData, type AdminConfigData } from '../hooks/use-admin-data'
+import { emptyLogQuery } from '../model/log-query'
 import { configById, type ResolvedRoute } from '../model/route'
 import type { AdminPorts } from '../model/ports'
-import type { AdminConfig } from '../model/types'
+import type { AdminConfig, AnalyticsLogQuery } from '../model/types'
 import { AdminTopBar } from './admin-top-bar'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
@@ -13,7 +14,11 @@ import { LogsPane } from './panes/logs-pane'
 import { OverviewPane } from './panes/overview-pane'
 import { UsersPane } from './panes/users-pane'
 import { PageFrame } from './page-frame'
+import { PlatformStoragePane } from './platform-storage-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
+import { UserStoragePanel } from './user-storage-panel'
+import { ChannelHealthSummary } from './channel-health-summary'
+import { ChannelModelHealthSummary } from './channel-model-health-summary'
 
 /**
  * 后台外壳：半透明顶栏（品牌 / 当前区域 / 搜索 / 分类下拉 / 更新日志 / 账户 / 返回工作台）
@@ -25,10 +30,38 @@ function ConfigBody(props: {
   data: AdminConfigData
   ports: AdminPorts
   onReload: () => void
+  logQuery: AnalyticsLogQuery
+  onLogQueryChange: (next: AnalyticsLogQuery) => void
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
-  if (props.config.kind === 'overview') return <OverviewPane config={props.config} data={props.data} />
-  if (props.config.kind === 'logs') return <LogsPane config={props.config} data={props.data} ports={props.ports} />
+  if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
+  if (props.config.id === 'channels') {
+    // 渠道页顶部并列挂渠道级 / 模型级只读健康摘要（读时聚合，进入页面读一次，不轮询）。
+    return (
+      <div className="flex flex-col gap-4">
+        <ChannelHealthSummary ports={props.ports} />
+        <ChannelModelHealthSummary ports={props.ports} />
+        <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
+      </div>
+    )
+  }
+  if (props.config.kind === 'overview') {
+    return <OverviewPane config={props.config} data={props.data} ports={props.ports} />
+  }
+  if (props.config.kind === 'logs') {
+    return (
+      <LogsPane
+        config={props.config}
+        data={props.data}
+        ports={props.ports}
+        query={props.logQuery}
+        onQueryChange={props.onLogQueryChange}
+      />
+    )
+  }
+  if (props.config.kind === 'platform-storage') {
+    return <PlatformStoragePane ports={props.ports} />
+  }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />
   return <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
@@ -43,12 +76,25 @@ export function AdminShell(props: {
   const t = useT()
   const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
   const activeConfig = props.route.config ?? configById('overview')
-  const data = useAdminConfigData(activeConfig, resolvedPorts, undefined)
+  // 调用日志筛选 / 分页是当前日志页的真实读轴查询：由外壳持有，传入取数 hook 与 LogsPane。
+  const [logQuery, setLogQuery] = useState<AnalyticsLogQuery>(() => emptyLogQuery())
+  const data = useAdminConfigData(
+    activeConfig,
+    resolvedPorts,
+    activeConfig?.kind === 'logs' ? logQuery : undefined,
+  )
   const reload = () => data.reload?.()
 
   const content: ReactNode = props.route.config ? (
     <PageFrame config={props.route.config}>
-      <ConfigBody config={props.route.config} data={data} ports={resolvedPorts} onReload={reload} />
+      <ConfigBody
+        config={props.route.config}
+        data={data}
+        ports={resolvedPorts}
+        onReload={reload}
+        logQuery={logQuery}
+        onLogQueryChange={setLogQuery}
+      />
     </PageFrame>
   ) : (
     <EmptyState variant="prominent" title={t('admin.notFound.title')} description={t('admin.notFound.body')} />

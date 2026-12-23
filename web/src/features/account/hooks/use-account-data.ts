@@ -4,6 +4,8 @@ import type {
   AccountFeatureFlags,
   AccountPreferences,
   AccountProfile,
+  AccountStorageGrantEntry,
+  AccountStorageUsage,
   FeedbackItem,
   MemoryItem,
   ModelDefaultOption,
@@ -26,6 +28,8 @@ export interface AccountData {
   feedbacks: FeedbackItem[]
   wallet: WalletBalance | null
   walletEntries: WalletLedgerEntry[]
+  storageUsage: AccountStorageUsage | null
+  storageGrants: AccountStorageGrantEntry[]
 }
 
 const INITIAL: AccountData = {
@@ -39,6 +43,8 @@ const INITIAL: AccountData = {
   feedbacks: [],
   wallet: null,
   walletEntries: [],
+  storageUsage: null,
+  storageGrants: [],
 }
 
 /**
@@ -52,18 +58,31 @@ export function useAccountData(ports: AccountPorts): AccountData {
     let alive = true
 
     void (async () => {
-      const [flags, profile, preferences, models, prompts, memory, feedbacks, wallet, walletEntries] =
-        await Promise.all([
-          ports.getFeatureFlags().catch(() => null),
-          ports.getProfile().catch(() => null),
-          ports.getPreferences().catch(() => null),
-          ports.getModelDefaults().catch(() => []),
-          ports.getPromptTemplates().catch(() => []),
-          ports.getAgentMemory().catch(() => []),
-          ports.getFeedbacks().catch(() => []),
-          ports.getWalletBalance().catch(() => null),
-          ports.getWalletLedger({ limit: 20, offset: 0 }).catch(() => []),
-        ])
+      const [
+        flags,
+        profile,
+        preferences,
+        models,
+        prompts,
+        memory,
+        feedbacks,
+        wallet,
+        walletEntries,
+        storageUsage,
+        storageGrants,
+      ] = await Promise.all([
+        ports.getFeatureFlags().catch(() => null),
+        ports.getProfile().catch(() => null),
+        ports.getPreferences().catch(() => null),
+        ports.getModelDefaults().catch(() => []),
+        ports.getPromptTemplates().catch(() => []),
+        ports.getAgentMemory().catch(() => []),
+        ports.getFeedbacks().catch(() => []),
+        ports.getWalletBalance().catch(() => null),
+        ports.getWalletLedger({ limit: 20, offset: 0 }).catch(() => []),
+        ports.getStorageUsage().catch(() => null),
+        ports.listStorageGrants().catch(() => []),
+      ])
       if (!alive) return
       setData({
         status: 'ready',
@@ -76,6 +95,8 @@ export function useAccountData(ports: AccountPorts): AccountData {
         feedbacks,
         wallet,
         walletEntries,
+        storageUsage,
+        storageGrants,
       })
     })()
 

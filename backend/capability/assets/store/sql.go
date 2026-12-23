@@ -5,7 +5,9 @@ package store
 const (
 	resourceColumns = `id, user_id, kind, object_key, stored_bytes, ingest_mode,
 	playback_status, playback_object_key, thumbnail_status, upload_key, created_at,
-	storage_location, container, video_codec, audio_codec, width, height, duration_ms,
+	storage_location, mime_type, size_bytes, provider, bucket, public_url, status,
+	storage_location_id,
+	container, video_codec, audio_codec, width, height, duration_ms,
 	fast_start, needs_transcode, probed_at, probe_error, delete_sealed_at,
 	(SELECT COUNT(*) FROM resource_deletion_jobs j
 	 WHERE j.resource_id = resources.id AND j.status IN ('pending', 'failed')) AS deletion_pending,
@@ -14,8 +16,9 @@ const (
 	 ORDER BY j.updated_at DESC, j.id DESC LIMIT 1), '') AS deletion_error`
 
 	insertResourceSQL = `INSERT INTO resources
-	(id, user_id, kind, object_key, stored_bytes, ingest_mode, playback_status, playback_object_key, thumbnail_status, upload_key, created_at, updated_at, storage_location)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	(id, user_id, kind, object_key, stored_bytes, ingest_mode, playback_status, playback_object_key, thumbnail_status, upload_key, created_at, updated_at, storage_location,
+	 mime_type, size_bytes, provider, bucket, public_url, status, storage_location_id)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	selectResourceByIDSQL = `SELECT ` + resourceColumns + `
 	FROM resources WHERE user_id = ? AND id = ?`
@@ -37,7 +40,12 @@ const (
 	resourceOrderCreatedAscSQL  = `ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?`
 	resourceOrderBytesDescSQL   = `ORDER BY stored_bytes DESC, id DESC LIMIT ? OFFSET ?`
 	resourceOrderBytesAscSQL    = `ORDER BY stored_bytes ASC, id ASC LIMIT ? OFFSET ?`
-	adminResourceTotalsSQL      = `SELECT COUNT(*), COALESCE(SUM(stored_bytes), 0) FROM resources`
+	adminResourceTotalsSQL      = `SELECT COUNT(*),
+		COALESCE(SUM(stored_bytes), 0),
+		COALESCE(SUM(CASE WHEN size_bytes > 0 THEN size_bytes ELSE stored_bytes END), 0),
+		COALESCE(SUM(CASE WHEN storage_location = 'local' THEN stored_bytes ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN storage_location <> 'local' THEN stored_bytes ELSE 0 END), 0)
+		FROM resources`
 	adminResourceByKindSQL      = `SELECT kind, COUNT(*), COALESCE(SUM(stored_bytes), 0)
 	FROM resources GROUP BY kind`
 	adminResourceByLocationSQL = `SELECT storage_location, COUNT(*), COALESCE(SUM(stored_bytes), 0)
@@ -46,13 +54,85 @@ const (
 	WHERE status IN ('pending', 'failed')`
 	adminFailedDeletionSQL = `SELECT COUNT(*) FROM resource_deletion_jobs WHERE status = 'failed'`
 
+	// adminResourceByProviderSQL groups by the facts column provider. An empty
+	// provider degrades to "local" when the location is local and "remote"
+	// otherwise: a missing fact is not fabricated into a concrete provider name.
+	adminResourceByProviderSQL = `SELECT
+	CASE WHEN NULLIF(provider, '') <> '' THEN provider
+     WHEN storage_location = 'local' THEN 'local'
+     ELSE 'remote' END,
+	COUNT(*), COALESCE(SUM(stored_bytes), 0)
+	FROM resources GROUP BY 1`
+
+	// adminResourceStatusSQL derives the ready/blocked/uploading counters from
+	// existing columns: a sealed, probe-failed or deletion-owned row is blocked;
+	// an unsealed, healthy row with an object key is ready; rows still flagged as
+	// uploading are not yet materialised.
+	adminResourceBlockedSQL = `SELECT COUNT(*) FROM resources r
+	WHERE r.delete_sealed_at <> '' OR r.probe_error <> ''
+	OR EXISTS (SELECT 1 FROM resource_deletion_jobs j
+		WHERE j.resource_id = r.id AND j.status IN ('pending', 'failed'))`
+	adminResourceReadySQL = `SELECT COUNT(*) FROM resources r
+	WHERE r.delete_sealed_at = '' AND r.probe_error = '' AND r.object_key <> ''
+	AND NOT EXISTS (SELECT 1 FROM resource_deletion_jobs j
+		WHERE j.resource_id = r.id AND j.status IN ('pending', 'failed'))`
+	// In-flight uploads are the assets-owned chunk sessions still open and not
+	// expired; the reservation ledger moved to the storagequota capability and
+	// its tables are never read here.
+	adminUploadingSQL = `SELECT COUNT(*) FROM chunk_upload_sessions
+WHERE status = 'open' AND expires_at > ?`
+
+	// selectUserScopeBoundBytesSQL sums the ready resources bound to the caller's
+	// own (user-scope) OSS location. It reads only assets-owned tables; the quota
+	// tables are never touched here.
+	selectUserScopeBoundBytesSQL = `SELECT COALESCE(SUM(r.stored_bytes), 0)
+	FROM resources r
+	WHERE r.user_id = ? AND r.status = 'ready' AND r.storage_location_id <> ''
+	AND EXISTS (SELECT 1 FROM storage_locations l
+		WHERE l.id = r.storage_location_id AND l.scope = 'user')`
+
+	// adminOffloadSummarySQL aggregates the offload outbox: pending/failed
+	// counts, pending bytes, the oldest pending job and the last failure cause.
+	adminOffloadSummarySQL = `SELECT
+	COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN status = 'pending' THEN size ELSE 0 END), 0),
+	COALESCE(MIN(CASE WHEN status = 'pending' THEN next_attempt_at END), ''),
+	COALESCE(MAX(CASE WHEN status = 'failed' THEN last_error END), '')
+	FROM resource_offload_jobs`
+
+	// adminDeletionSummarySQL aggregates the deletion outbox the same way.
+	adminDeletionSummarySQL = `SELECT
+	COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0),
+	COALESCE(MIN(CASE WHEN status = 'pending' THEN next_attempt_at END), ''),
+	COALESCE(MAX(CASE WHEN status = 'failed' THEN last_error END), '')
+	FROM resource_deletion_jobs`
+
+	// referenceLedgerSQL lists durable consumer bindings of one resource,
+	// excluding the reserved scope: index rows (they are an ownership index, not
+	// a content reference). The asset name is the title; an external-only ref
+	// has no local row here and is not fabricated.
+	referenceLedgerSQL = `SELECT ar.ref_id, ar.kind, COALESCE(a.name, '')
+	FROM asset_references ar
+	LEFT JOIN assets a ON a.id = ar.asset_id
+	WHERE ar.resource_id = ? AND substr(ar.kind, 1, 6) <> 'scope:'`
+	referenceVersionSQL = `SELECT v.id, 'version', COALESCE(a.name, '')
+	FROM asset_versions v LEFT JOIN assets a ON a.id = v.asset_id
+	WHERE v.resource_id = ?`
+	referenceRepresentationSQL = `SELECT r.id, 'representation', COALESCE(a.name, '')
+	FROM asset_representations r
+	JOIN asset_versions v ON v.id = r.asset_version_id
+	LEFT JOIN assets a ON a.id = v.asset_id
+	WHERE r.resource_id = ?`
+
 	selectResourceForDeleteSQL = `SELECT user_id, stored_bytes FROM resources WHERE id = ?`
 
 	deleteResourceSQL = `DELETE FROM resources WHERE id = ?`
 
 	// unsealResourceSQL clears the trash seal of one owned row. The caller has
 	// already locked the row and checked that no failed deletion job owns it.
-	unsealResourceSQL = `UPDATE resources SET delete_sealed_at = '', updated_at = ?
+	unsealResourceSQL = `UPDATE resources SET delete_sealed_at = '', status = 'ready', updated_at = ?
 	WHERE id = ? AND user_id = ? AND delete_sealed_at <> ''`
 
 	// deletionJobPendingSQL counts failed/pending outbox rows of a resource: a
@@ -67,7 +147,7 @@ const (
 
 	updateResourceProbeSQL = `UPDATE resources SET
 	container = ?, video_codec = ?, audio_codec = ?, width = ?, height = ?,
-	duration_ms = ?, fast_start = ?, needs_transcode = ?, probed_at = ?, probe_error = ?,
+	duration_ms = ?, fast_start = ?, needs_transcode = ?, probed_at = ?, probe_error = ?, status = ?,
 	updated_at = ?
 	WHERE id = ?`
 
@@ -123,46 +203,13 @@ const (
 
 	selectDeleteSealSQL = `SELECT user_id, delete_sealed_at FROM resources WHERE id = ?`
 
-	sealResourceForDeleteSQL = `UPDATE resources SET delete_sealed_at = ?, updated_at = ?
+	sealResourceForDeleteSQL = `UPDATE resources SET delete_sealed_at = ?, status = 'blocked', updated_at = ?
 	WHERE id = ? AND delete_sealed_at = ''`
 
 	referenceCountForResourceSQL = `SELECT
 	(SELECT COUNT(*) FROM asset_references WHERE resource_id = ? AND substr(kind, 1, 6) <> 'scope:') +
 	(SELECT COUNT(*) FROM asset_versions WHERE resource_id = ?) +
 	(SELECT COUNT(*) FROM asset_representations WHERE resource_id = ?)`
-
-	upsertUsageSQL = `INSERT INTO user_storage_states (user_id, used_bytes, updated_at)
-	VALUES (?, ?, ?)
-	ON CONFLICT (user_id) DO UPDATE SET used_bytes = user_storage_states.used_bytes + ?, updated_at = ?`
-
-	// markOverLimitSQL starts the grace clock on the first over-limit state.
-	// The effective grant is granted_bytes when positive, else the finite
-	// default base grant: a missing or zero grant row is not unlimited.
-	markOverLimitSQL = `UPDATE user_storage_states SET over_limit_since = ?
-	WHERE user_id = ? AND over_limit_since IS NULL
-	  AND used_bytes > COALESCE(
-	    (SELECT CASE WHEN granted_bytes > 0 THEN granted_bytes ELSE ? END FROM user_storage_grants WHERE user_id = ?),
-	    ?)`
-
-	// clearOverLimitSQL removes the grace clock once the account is back within
-	// its effective grant (a delete reclaimed bytes, or a grant was raised).
-	clearOverLimitSQL = `UPDATE user_storage_states SET over_limit_since = NULL, updated_at = ?
-	WHERE user_id = ? AND over_limit_since IS NOT NULL
-	  AND used_bytes <= COALESCE(
-	    (SELECT CASE WHEN granted_bytes > 0 THEN granted_bytes ELSE ? END FROM user_storage_grants WHERE user_id = ?),
-	    ?)`
-
-	// reclaimUsageSQL subtracts one deleted resource's bytes, clamping at zero
-	// so a row that was never committed cannot drive the counter negative.
-	reclaimUsageSQL = `UPDATE user_storage_states
-	SET used_bytes = CASE WHEN used_bytes >= ? THEN used_bytes - ? ELSE 0 END, updated_at = ?
-	WHERE user_id = ?`
-
-	selectOverSinceSQL = `SELECT COALESCE(over_limit_since, '') FROM user_storage_states WHERE user_id = ?`
-
-	upsertGrantSQL = `INSERT INTO user_storage_grants (user_id, granted_bytes, created_at, updated_at)
-	VALUES (?, ?, ?, ?)
-	ON CONFLICT (user_id) DO UPDATE SET granted_bytes = excluded.granted_bytes, updated_at = excluded.updated_at`
 
 	selectSessionSQL = `SELECT id, user_id, upload_key, total_size, chunk_size, status, parts_json, expires_at
 	FROM chunk_upload_sessions WHERE user_id = ? AND upload_key = ?`
@@ -245,6 +292,87 @@ const (
 	SET status = ?, last_error = ?, attempts = ?, next_attempt_at = ?, lease_owner = '', lease_expires_at = NULL, updated_at = ?
 	WHERE id = ?`
 
+	// Admin operational read surface for the two outboxes. The optional status
+	// filter is appended as a single WHERE clause (see ListOffloadJobs /
+	// ListDeletionJobs); the default order is created_at DESC, id DESC.
+	offloadJobCountSQL  = `SELECT COUNT(*) FROM resource_offload_jobs`
+	offloadJobListSQL   = `SELECT id, resource_id, user_id, local_path, size, status, attempts,
+		COALESCE(lease_owner, ''), COALESCE(lease_expires_at, ''), next_attempt_at, COALESCE(last_error, ''),
+		created_at, updated_at
+		FROM resource_offload_jobs`
+	deletionJobCountSQL = `SELECT COUNT(*) FROM resource_deletion_jobs`
+	deletionJobListSQL  = `SELECT id, resource_id, user_id, object_key, status, attempts,
+		COALESCE(lease_owner, ''), COALESCE(lease_expires_at, ''), next_attempt_at, COALESCE(last_error, ''),
+		created_at, updated_at
+		FROM resource_deletion_jobs`
+	jobOrderListSQL     = `ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+
+	// --- storage_migration_jobs (B17b) -------------------------------------
+	// A move is queued once per (resource_id, target_location_id): a repeated
+	// backfill or enqueue hits the unique index and is a no-op.
+	insertMigrationJobSQL = `INSERT INTO storage_migration_jobs
+		(id, resource_id, user_id, source_location_id, target_location_id, source_object_key, target_object_key,
+		 status, attempts, lease_owner, lease_expires_at, next_attempt_at, last_error, created_at, updated_at, completed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (resource_id, target_location_id) DO NOTHING`
+
+	claimMigrationJobsSQL = `UPDATE storage_migration_jobs
+		SET status = 'running', lease_owner = ?, lease_expires_at = ?, updated_at = ?
+		WHERE id IN (
+		  SELECT id FROM storage_migration_jobs
+		  WHERE next_attempt_at <= ?
+		    AND (lease_owner = '' OR lease_expires_at IS NULL OR lease_expires_at <= ?)
+		    AND (status IN ('pending', 'failed') OR status = 'running')
+		  ORDER BY next_attempt_at
+		  LIMIT ?
+		)`
+
+	selectClaimedMigrationJobsSQL = `SELECT id, resource_id, user_id, source_location_id, target_location_id,
+		source_object_key, target_object_key, status, attempts, COALESCE(lease_owner, ''), COALESCE(lease_expires_at, ''),
+		next_attempt_at, COALESCE(last_error, ''), created_at, updated_at, COALESCE(completed_at, '')
+		FROM storage_migration_jobs WHERE lease_owner = ? ORDER BY next_attempt_at LIMIT ?`
+
+	finishMigrationJobSQL = `UPDATE storage_migration_jobs
+		SET status = ?, last_error = ?, attempts = ?, next_attempt_at = ?, lease_owner = '', lease_expires_at = NULL,
+		    completed_at = ?, updated_at = ?
+		WHERE id = ?`
+
+	// succeedMigrationResourceSQL switches the resource binding to the target
+	// snapshot only while the row still sits at the source (or stays unbound);
+	// a concurrently moved/deleted row is left alone. The job close runs in the
+	// same transaction (see SucceedMigrationJob).
+	succeedMigrationResourceSQL = `UPDATE resources SET
+		storage_location_id = ?, provider = ?, bucket = ?, public_url = ?, updated_at = ?
+		WHERE id = ? AND (storage_location_id = ? OR storage_location_id = '')`
+
+	succeedMigrationJobSQL = `UPDATE storage_migration_jobs
+		SET status = 'succeeded', last_error = '', attempts = ?, completed_at = ?, lease_owner = '',
+		    lease_expires_at = NULL, updated_at = ?
+		WHERE id = ? AND status = 'running'`
+
+	migrationJobCountSQL = `SELECT COUNT(*) FROM storage_migration_jobs`
+	migrationJobListSQL  = `SELECT id, resource_id, user_id, source_location_id, target_location_id,
+		source_object_key, target_object_key, status, attempts, COALESCE(lease_owner, ''), COALESCE(lease_expires_at, ''),
+		next_attempt_at, COALESCE(last_error, ''), created_at, updated_at, COALESCE(completed_at, '')
+		FROM storage_migration_jobs`
+	selectMigrationJobByIDSQL = `SELECT id, resource_id, user_id, source_location_id, target_location_id,
+		source_object_key, target_object_key, status, attempts, COALESCE(lease_owner, ''), COALESCE(lease_expires_at, ''),
+		next_attempt_at, COALESCE(last_error, ''), created_at, updated_at, COALESCE(completed_at, '')
+		FROM storage_migration_jobs WHERE id = ?`
+	resetMigrationJobSQL = `UPDATE storage_migration_jobs
+		SET status = 'pending', attempts = 0, last_error = '', lease_owner = '', lease_expires_at = NULL,
+		    next_attempt_at = ?, completed_at = '', updated_at = ?
+		WHERE id = ? AND status = 'failed'`
+
+	// selectResourcesForMigrationSQL lists backfill candidates: ready resources
+	// with an object key, not sealed for deletion, and either unbound or still
+	// bound to another location than the target.
+	selectResourcesForMigrationSQL = `SELECT ` + resourceColumns + `
+		FROM resources
+		WHERE object_key <> '' AND status = 'ready' AND delete_sealed_at = ''
+		AND (storage_location_id = '' OR storage_location_id <> ?)
+		ORDER BY created_at ASC, id ASC LIMIT ?`
+
 	insertAssetSQL = `INSERT INTO assets (id, owner_user_id, folder_id, name, kind, status, created_at, updated_at)
 	VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 
@@ -287,21 +415,78 @@ ORDER BY av.created_at ASC, av.id ASC LIMIT 1`
 	assetFolderOrderNameAscSQL     = `ORDER BY name ASC, id ASC LIMIT ? OFFSET ?`
 	assetFolderOrderNameDescSQL    = `ORDER BY name DESC, id DESC LIMIT ? OFFSET ?`
 
-	insertReservationSQL = `INSERT INTO upload_reservations (id, user_id, size, day, upload_key, expires_at, created_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?)`
+	// locationColumns lists the storage_locations columns. value_json is the
+	// opaque placement snapshot (sealed credential copy included); the read path
+	// never scans it into a public DTO.
+	locationColumns = `id, scope, owner_id, provider, location_digest, value_json,
+		tested_digest, tested_at, active, created_at, updated_at`
 
-	selectReservationSQL = `SELECT id, user_id, size, day, upload_key, expires_at, created_at
-	FROM upload_reservations WHERE user_id = ? AND upload_key = ?`
+	insertLocationSQL = `INSERT INTO storage_locations
+		(id, scope, owner_id, provider, location_digest, value_json, tested_digest, tested_at, active, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-	deleteReservationSQL = `DELETE FROM upload_reservations WHERE user_id = ? AND upload_key = ?`
+	selectLocationByIDSQL = `SELECT ` + locationColumns + ` FROM storage_locations WHERE id = ?`
 
-	selectUsageSQL = `SELECT
-	COALESCE(SUM(CASE WHEN expires_at > ? THEN size ELSE 0 END), 0),
-	COALESCE(SUM(CASE WHEN expires_at > ? AND day = ? THEN size ELSE 0 END), 0)
-	FROM upload_reservations WHERE user_id = ?`
+	// selectLocationByDigestSQL reads the existing snapshot of one
+	// (scope, owner_id, provider, location_digest) for the idempotent reuse path.
+	selectLocationByDigestSQL = `SELECT ` + locationColumns + ` FROM storage_locations
+		WHERE scope = ? AND owner_id = ? AND provider = ? AND location_digest = ?`
 
-	selectStateSQL = `SELECT
-	COALESCE((SELECT used_bytes FROM user_storage_states WHERE user_id = ?), 0),
-	COALESCE((SELECT granted_bytes FROM user_storage_grants WHERE user_id = ?), 0),
-	COALESCE((SELECT over_limit_since FROM user_storage_states WHERE user_id = ?), '')`
+	// deactivateLocationSiblingsSQL clears the active flag of every other snapshot
+	// of the same (scope, owner_id, provider): at most one active row per group.
+	deactivateLocationSiblingsSQL = `UPDATE storage_locations SET active = 0, updated_at = ?
+		WHERE scope = ? AND owner_id = ? AND provider = ? AND active = 1`
+
+	activateLocationSQL = `UPDATE storage_locations SET active = 1, updated_at = ? WHERE id = ?`
+
+	deactivateLocationSQL = `UPDATE storage_locations SET active = 0, updated_at = ? WHERE id = ?`
+
+	// refreshLocationSnapshotSQL updates the stored snapshot of an existing row in
+	// place: credential rotation refreshes value_json on the same row ID and
+	// never opens a second location for the placement.
+	refreshLocationSnapshotSQL = `UPDATE storage_locations
+		SET value_json = ?, updated_at = ?
+		WHERE id = ?`
+
+	recordLocationTestSQL = `UPDATE storage_locations
+		SET tested_digest = ?, tested_at = ?, updated_at = ?
+		WHERE id = ?`
+
+	referencedResourceCountSQL = `SELECT COUNT(*) FROM resources WHERE storage_location_id = ?`
+
+	locationHistoryCountSQL = `SELECT COUNT(*) FROM storage_locations
+		WHERE scope = ? AND owner_id = ? AND provider = ?`
+
+	// legacyLocationByProviderSQL narrows the legacy placement fallback by provider;
+	// the bucket/endpoint match is applied over the decoded value_json in Go, so
+	// an unknown placement fact never fabricates a location.
+	listLocationsSQL = `SELECT ` + locationColumns + ` FROM storage_locations`
+
+	legacyLocationByProviderSQL = `SELECT ` + locationColumns + ` FROM storage_locations
+		WHERE provider = ?`
+
+	// activePlatformLocationSQL reads the single active platform snapshot a new
+	// resource binds to. owner_id is '' for platform rows.
+	activePlatformLocationSQL = `SELECT ` + locationColumns + ` FROM storage_locations
+		WHERE scope = ? AND owner_id = ? AND active = 1
+		ORDER BY created_at DESC, id DESC LIMIT ?`
+
+	locationOrderCreatedDescSQL = `ORDER BY created_at DESC, id DESC`
+
+	// user OSS settings are append-only: every save inserts a new version row,
+	// existing rows are never updated or deleted. The latest row carries the
+	// active configuration; List returns every revision newest first.
+	insertUserOSSSettingSQL = `INSERT INTO user_oss_settings
+		(id, user_id, version, provider, enabled, location_id, credentials_enc, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+	latestUserOSSSettingSQL = `SELECT id, user_id, version, provider, enabled, location_id, credentials_enc, created_at
+		FROM user_oss_settings WHERE user_id = ?
+		ORDER BY version DESC, created_at DESC, id DESC LIMIT 1`
+
+	listUserOSSSettingsSQL = `SELECT id, user_id, version, provider, enabled, location_id, credentials_enc, created_at
+		FROM user_oss_settings WHERE user_id = ?
+		ORDER BY version DESC, created_at DESC, id DESC`
+
+	maxUserOSSVersionSQL = `SELECT COALESCE(MAX(version), 0) FROM user_oss_settings WHERE user_id = ?`
 )

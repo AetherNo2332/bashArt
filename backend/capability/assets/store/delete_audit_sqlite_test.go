@@ -82,9 +82,6 @@ func seedDeletableResource(t *testing.T, s *S, id string, storedBytes int64) {
 	if err := s.InsertResource(ctx, resource); err != nil {
 		t.Fatalf("insert resource: %v", err)
 	}
-	if _, err := s.CommitUsage(ctx, "usr-1", storedBytes, at); err != nil {
-		t.Fatalf("commit usage: %v", err)
-	}
 }
 
 func deleteAuditCallback(sink *deleteAuditSink, actor, resourceID string, storedBytes int64) func(tx.Tx) error {
@@ -104,10 +101,10 @@ func deleteAuditCallback(sink *deleteAuditSink, actor, resourceID string, stored
 	return func(txn tx.Tx) error { return sink.AppendTx(context.Background(), txn, entry) }
 }
 
-// TestDeleteResourceRowThen_AuditFailureKeepsResourceAndUsage: a failing audit
-// INSERT rolls the row delete and the used_bytes reclaim back; dropping the
-// trigger lets the same delete commit both the row and the audit row.
-func TestDeleteResourceRowThen_AuditFailureKeepsResourceAndUsage(t *testing.T) {
+// TestDeleteResourceRowThen_AuditFailureKeepsResource: a failing audit INSERT
+// rolls back the row delete; the used_bytes reclaim belongs to the injected
+// storagequota capability, not this row port.
+func TestDeleteResourceRowThen_AuditFailureKeepsResource(t *testing.T) {
 	ctx := context.Background()
 	s := openSQLiteStore(t)
 	seedDeletableResource(t, s, "res-1", 1000)
@@ -124,9 +121,6 @@ func TestDeleteResourceRowThen_AuditFailureKeepsResourceAndUsage(t *testing.T) {
 	if _, err := s.Resource(ctx, "usr-1", "res-1"); err != nil {
 		t.Fatalf("resource row vanished with the failed audit: %v", err)
 	}
-	if used := rawInt(t, s, `SELECT used_bytes FROM user_storage_states WHERE user_id = ?`, "usr-1"); used != 1000 {
-		t.Fatalf("used_bytes after rollback = %d, want 1000", used)
-	}
 	if got := rawInt(t, s, `SELECT COUNT(*) FROM admin_audit_events`); got != 0 {
 		t.Fatalf("audit rows after trigger failure = %d, want 0", got)
 	}
@@ -139,9 +133,6 @@ func TestDeleteResourceRowThen_AuditFailureKeepsResourceAndUsage(t *testing.T) {
 	}
 	if _, err := s.Resource(ctx, "usr-1", "res-1"); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("resource after successful delete = %v, want ErrNotFound", err)
-	}
-	if used := rawInt(t, s, `SELECT used_bytes FROM user_storage_states WHERE user_id = ?`, "usr-1"); used != 0 {
-		t.Fatalf("used_bytes after successful delete = %d, want 0", used)
 	}
 	if got := rawInt(t, s, `SELECT COUNT(*) FROM admin_audit_events`); got != 1 {
 		t.Fatalf("audit rows after success = %d, want 1", got)

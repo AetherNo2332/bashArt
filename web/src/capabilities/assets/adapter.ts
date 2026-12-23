@@ -17,6 +17,9 @@ import type {
   AddRepresentationRequest,
   AddVersionRequest,
   AdminDeleteResult,
+  AdminDeletionJobPage,
+  AdminJobFilter,
+  AdminOffloadJobPage,
   AdminResourceFilter,
   AdminResourcePage,
   AdminStorageProbe,
@@ -33,7 +36,6 @@ import type {
   AssetsFolderFilter,
   AssetsFolderPage,
   AssetsProbeInfo,
-  AssetsQuotaStatus,
   AssetsResourceFilter,
   AssetsResourcePage,
   AssetsResourceScope,
@@ -47,6 +49,10 @@ import type {
   CreateFolderRequest,
   RegisterResourceRequest,
   ReserveUploadRequest,
+  SaveUserOSSRequest,
+  UserOSSConfig,
+  UserOSSSettingsView,
+  UserOSSTestResult,
 } from './contracts'
 import type {
   AssetAdminPort,
@@ -54,11 +60,11 @@ import type {
   AssetFolderListPort,
   AssetIngestPort,
   AssetProbePort,
-  AssetQuotaPort,
   AssetRecycleBinPort,
   AssetResourceListPort,
   AssetResourcePort,
   AssetScopePort,
+  UserOSSSettingsPort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
@@ -69,8 +75,7 @@ export interface AssetsAdapterDeps {
 
 /** 适配器聚合全部能力轴端口；app 可按需取其中任一轴注入。 */
 export interface AssetsAdapter
-  extends AssetQuotaPort,
-    AssetResourcePort,
+  extends AssetResourcePort,
     AssetResourceListPort,
     AssetRecycleBinPort,
     AssetFolderListPort,
@@ -78,7 +83,8 @@ export interface AssetsAdapter
     AssetIngestPort,
     AssetCatalogPort,
     AssetProbePort,
-    AssetAdminPort {}
+    AssetAdminPort,
+    UserOSSSettingsPort {}
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
 function readErrorBody(status: number, text: string): { code: string; message: string } {
@@ -225,6 +231,12 @@ function resourceFilterParams(filter?: AssetsResourceFilter): Record<string, str
   if (filter?.location) params.location = filter.location
   if (filter?.state) params.state = filter.state
   if (filter?.trashed !== undefined) params.trashed = filter.trashed ? 'true' : 'false'
+  const adminProvider = (filter as AdminResourceFilter).provider
+  if (adminProvider) params.provider = adminProvider
+  const adminBucket = (filter as AdminResourceFilter).bucket
+  if (adminBucket) params.bucket = adminBucket
+  const adminStatus = (filter as AdminResourceFilter).status
+  if (adminStatus) params.status = adminStatus
   if (filter?.project_id) params.project_id = filter.project_id
   if (filter?.canvas_id) params.canvas_id = filter.canvas_id
   if (filter?.scope_type) params.scope_type = filter.scope_type
@@ -267,6 +279,16 @@ function resourceFilterParams(filter?: AssetsResourceFilter): Record<string, str
   return params
 }
 
+/** outbox 作业筛选 → query 参数；`status` 空串匹配全部，分页缺省由后端兜底。 */
+function jobFilterParams(filter?: AdminJobFilter): Record<string, string> {
+  const params: Record<string, string> = {}
+  if (!filter) return params
+  if (filter.status) params.status = filter.status
+  if (filter.page !== undefined) params.page = String(filter.page)
+  if (filter.page_size !== undefined) params.page_size = String(filter.page_size)
+  return params
+}
+
 /** 目录文件夹筛选 → query 参数；缺省 / 空值不带入。 */
 function folderFilterParams(filter?: AssetsFolderFilter): Record<string, string> {
   const params: Record<string, string> = {}
@@ -293,6 +315,20 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
       joinUrl(baseUrl, path),
       {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+        signal,
+      },
+      fetchImpl,
+    )
+  }
+
+  async function putJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(body),
@@ -343,11 +379,6 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
 
 
   const adapter: AssetsAdapter = {
-    async status(signal) {
-      const body = await getJson<{ quota: AssetsQuotaStatus }>('/assets/quota', signal)
-      return body.quota
-    },
-
     async resolve(resourceId, mode, signal) {
       const q = query({ resource_id: resourceId, mode })
       return getJson<AssetsResolvedURL>(`/assets/resolve${q}`, signal)
@@ -562,6 +593,42 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
       }
       return response.blob()
     },
+
+    async listOffloadJobs(filter, signal) {
+      const q = query(jobFilterParams(filter))
+      return getJson<AdminOffloadJobPage>(`/assets/admin/offload-jobs${q}`, signal)
+    },
+
+    async listDeletionJobs(filter, signal) {
+      const q = query(jobFilterParams(filter))
+      return getJson<AdminDeletionJobPage>(`/assets/admin/deletion-jobs${q}`, signal)
+    },
+
+    async getSettings(signal) {
+      const body = await getJson<{ settings: UserOSSSettingsView }>(
+        '/assets/settings/oss',
+        signal,
+      )
+      return body.settings
+    },
+
+    async saveSettings(req, signal) {
+      const body = await putJson<{ settings: UserOSSConfig }>(
+        '/assets/settings/oss',
+        req,
+        signal,
+      )
+      return body.settings
+    },
+
+    async testConnection(signal) {
+      const body = await postJson<{ probe: UserOSSTestResult }>(
+        '/assets/settings/oss/test',
+        {},
+        signal,
+      )
+      return body.probe
+    },
   }
 
   return wrap(adapter)
@@ -579,7 +646,6 @@ function wrap(adapter: AssetsAdapter): AssetsAdapter {
       throw normalize(err)
     })
   return {
-    status: (signal) => run(() => adapter.status(signal)),
     resolve: (resourceId, mode, signal) => run(() => adapter.resolve(resourceId, mode, signal)),
     resolveDescriptor: (token, signal) => run(() => adapter.resolveDescriptor(token, signal)),
     remove: (resourceId, signal) => run(() => adapter.remove(resourceId, signal)),
@@ -610,5 +676,10 @@ function wrap(adapter: AssetsAdapter): AssetsAdapter {
     deleteResources: (ids, signal) => run(() => adapter.deleteResources(ids, signal)),
     testPlatformStorage: (signal) => run(() => adapter.testPlatformStorage(signal)),
     readResourceFile: (resourceId, signal) => run(() => adapter.readResourceFile(resourceId, signal)),
+    listOffloadJobs: (filter, signal) => run(() => adapter.listOffloadJobs(filter, signal)),
+    listDeletionJobs: (filter, signal) => run(() => adapter.listDeletionJobs(filter, signal)),
+    getSettings: (signal) => run(() => adapter.getSettings(signal)),
+    saveSettings: (req, signal) => run(() => adapter.saveSettings(req, signal)),
+    testConnection: (signal) => run(() => adapter.testConnection(signal)),
   }
 }

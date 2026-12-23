@@ -326,6 +326,14 @@ type Store interface {
 	Packages(ctx context.Context, workID string) ([]Package, error)
 	InsertExportArtifact(ctx context.Context, a ExportArtifact) error
 	ExportArtifacts(ctx context.Context, packageID string) ([]ExportArtifact, error)
+
+	// ResourceReferenced reports whether any durable Drama row still names the
+	// stored resource: reference bindings, cuts, job pinned refs, export
+	// artifacts or package manifests (source/zip resource id). It is the
+	// persistence answer behind ResourceReferenceCheck for delete arbitration:
+	// a system-level existence read, not a caller-authorized one. Read/decode
+	// failures return an error so the caller fails closed.
+	ResourceReferenced(ctx context.Context, resourceID string) (bool, error)
 }
 
 // Deps is the complete dependency statement of modules/drama.

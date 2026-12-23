@@ -20,8 +20,8 @@ import { NodePanelSettingsPopover } from './node-panel-settings-popover'
  * 底栏控件统一 32px 高（`h-8`）、8px 圆角（`--r-md`，styles.css 只有 `--r-md`，
  * 没有 `--button-radius` 投影），配色全走 token。从左到右：
  *
- * 1. 模型胶囊（`Sparkles`）：disabled 占位——真实候选目录归 generation/model-catalog，未接，
- *    缺口原因收进 `title`，不再像旧实现那样占两行正文（D-B02）；
+ * 1. 模型胶囊（`Sparkles`）：disabled 占位——模型 / 比例 / 画质等能力候选已由
+ *    logicalmodel 目录经 `NodeFieldForm` 在设置浮层中渲染；本占位只提示去设置面板选择；
  * 2. 媒体节点：相机按钮（disabled 占位，挂 catalog 缺口 `title`）；
  *    文本节点（`editableContent`）：老文本 composer 的「文本」占位标签 + 份数 1 占位 +
  *    最右智能引用（`SlidersHorizontal`）占位；全部 disabled，不写未声明的 schema 字段；

@@ -73,13 +73,13 @@ func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
 		if _, err := bundle.Accounts.Register(ctx, "bob", "bob@example.com", "correct-horse", ""); err != nil {
 			t.Fatalf("register: %v", err)
 		}
-		if _, err := bundle.Accounts.Login(ctx, "bob", "wrong-horse"); !errors.Is(err, api.ErrUnauthenticated) {
+		if _, err := bundle.Accounts.Login(ctx, "bob", "wrong-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Fatalf("wrong password = %v", err)
 		}
-		if _, err := bundle.Accounts.Login(ctx, "nobody", "correct-horse"); !errors.Is(err, api.ErrUnauthenticated) {
+		if _, err := bundle.Accounts.Login(ctx, "nobody", "correct-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Fatalf("unknown account = %v", err)
 		}
-		if _, err := bundle.Accounts.Login(ctx, "bob", "correct-horse"); err != nil {
+		if _, err := bundle.Accounts.Login(ctx, "bob", "correct-horse", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("correct password: %v", err)
 		}
 	})
@@ -90,7 +90,7 @@ func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
 		if err != nil {
 			t.Fatalf("register: %v", err)
 		}
-		second, err := bundle.Accounts.Login(ctx, "carol", "correct-horse")
+		second, err := bundle.Accounts.Login(ctx, "carol", "correct-horse", api.RequestFingerprint{})
 		if err != nil {
 			t.Fatalf("login: %v", err)
 		}
@@ -106,7 +106,7 @@ func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
 		if _, err := bundle.Principals.ResolveSession(ctx, fresh.Token); err != nil {
 			t.Fatalf("fresh session: %v", err)
 		}
-		if _, err := bundle.Accounts.Login(ctx, "carol", "correct-horse"); !errors.Is(err, api.ErrUnauthenticated) {
+		if _, err := bundle.Accounts.Login(ctx, "carol", "correct-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 			t.Fatalf("old password still works: %v", err)
 		}
 	})
@@ -264,18 +264,18 @@ func newModule(t *testing.T, newBundle func(Deps) (Bundle, error)) (Bundle, *fix
 
 // fixture is the in-memory implementation of all eight ports.
 type fixture struct {
-	mu         sync.Mutex
-	users      map[string]api.User
-	sessions   map[string]api.Session
-	identities map[string]api.Identity
-	codes      map[string]api.Code
-	states     map[string]api.OAuthState
-	nonces     map[string]bool
-	counters   map[string]int64
-	deliveries []api.Delivery
+	mu           sync.Mutex
+	users        map[string]api.User
+	sessions     map[string]api.Session
+	identities   map[string]api.Identity
+	codes        map[string]api.Code
+	states       map[string]api.OAuthState
+	nonces       map[string]bool
+	counters     map[string]int64
+	deliveries   []api.Delivery
 	auditEntries []auditmodel.Entry
-	now        time.Time
-	nextID     int
+	now          time.Time
+	nextID       int
 }
 
 func newFixture() *fixture {
@@ -398,7 +398,7 @@ func (f *fixture) List(_ context.Context, query api.AdminUserQuery) (api.AdminUs
 			DisplayName: user.DisplayName, Role: user.Role, Status: user.Status,
 			UserGroup: user.UserGroup, IsPromoter: user.IsPromoter,
 			EmailVerified: !user.EmailVerifiedAt.IsZero(),
-			CreatedAt: user.CreatedAt, LastLoginAt: user.LastLoginAt,
+			CreatedAt:     user.CreatedAt, LastLoginAt: user.LastLoginAt,
 		})
 	}
 	return page, nil

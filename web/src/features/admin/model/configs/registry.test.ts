@@ -104,6 +104,7 @@ describe('admin 配置对象注册表', () => {
       'email-logs',
       'channels',
       'models',
+      'logical-models',
       'payments',
       'payment-reconciliations',
       'credit-operations',
@@ -111,6 +112,7 @@ describe('admin 配置对象注册表', () => {
       'referral',
       'appearance',
       'drawing-engine',
+      'runtime-policy',
       'features',
       'access',
       'email',
@@ -120,6 +122,10 @@ describe('admin 配置对象注册表', () => {
       'announcements',
       'banner-announcements',
       'resources',
+      'workbench-tools',
+      'billing-auto-refund',
+      'referral-settings',
+      'overview',
     ]
     for (const id of wired) {
       const config = configById(id)
@@ -129,10 +135,8 @@ describe('admin 配置对象注册表', () => {
     }
 
     const missing: Array<[string, GapId, string]> = [
-      ['overview', 'B-06', 'admin.gap.B-06'],
       ['feedbacks', 'B-06', 'admin.gap.B-06'],
       ['plugins', 'B-05', 'admin.gap.B-05'],
-      ['workbench-tools', 'B-05', 'admin.gap.B-05'],
       ['pose-library', 'B-06', 'admin.gap.B-06'],
       ['skills', 'B-05', 'admin.gap.B-05'],
       ['skill-edit', 'B-05', 'admin.gap.B-05'],
@@ -142,7 +146,6 @@ describe('admin 配置对象注册表', () => {
       ['ecommerce-library', 'B-06', 'admin.gap.B-06'],
       ['library-skills', 'B-06', 'admin.gap.B-06'],
       ['library-categories', 'B-06', 'admin.gap.B-06'],
-      ['runtime-policy', 'capability', 'admin.gap.capability'],
       ['agent', 'B-05', 'admin.gap.B-05'],
       ['ark-private-assets', 'B-06', 'admin.gap.B-06'],
       ['system-update', 'B-06', 'admin.gap.B-06'],
@@ -157,14 +160,13 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('真缺后端的 9 个 disabled:true 动作保持不变', () => {
+  test('真缺后端的 8 个 disabled:true 动作保持不变', () => {
     const disabled = ADMIN_CONFIGS.flatMap((config) =>
       (config.actions ?? [])
         .filter((action) => action.disabled === true)
         .map((action) => `${config.id}:${action.key}`),
     )
     expect(disabled).toEqual([
-      'channels:export',
       'skill-edit:save',
       'skill-edit:delete',
       'ecommerce-agent:save',
@@ -191,6 +193,54 @@ describe('admin 配置对象注册表', () => {
     expect(fields.some((item) => item.policyKey === 'require_verification_on_register')).toBe(false)
   })
 
+  test('appearance 表单不保留零消费的 brandSlug 死字段，其余已消费字段仍在', () => {
+    const appearance = configById('appearance')
+    const keys = (appearance?.fields ?? []).map((field) => field.key)
+    expect(keys).not.toContain('brandSlug')
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        'brandName',
+        'logoLight',
+        'logoDark',
+        'loginVideo',
+        'loginPoster',
+        'loginAutoplay',
+        'seoTitle',
+        'seoDescription',
+        'seoKeywords',
+        'icpEnabled',
+        'icpNumber',
+      ]),
+    )
+  })
+
+  test('runtime-policy 已接通：无 capability 缺口，JSON 字段必填', () => {
+    const config = configById('runtime-policy')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(config?.fields).toEqual([
+      {
+        key: 'policy',
+        labelKey: 'admin.field.runtimePolicy',
+        kind: 'json',
+        required: true,
+        placeholderKey: 'admin.field.runtimePolicy.placeholder',
+      },
+    ])
+  })
+
+  test('access 表单含密码型 Client Secret 字段：留空保持不变，只在输入时下发', () => {
+    const field = configById('access')?.fields?.find((item) => item.key === 'linuxdoClientSecret')
+    expect(field).toEqual({
+      key: 'linuxdoClientSecret',
+      labelKey: 'admin.field.linuxdoClientSecret',
+      kind: 'password',
+      policyKey: 'linuxdo_oauth.client_secret',
+      placeholderKey: 'admin.field.linuxdoClientSecret.placeholder',
+      hintKey: 'admin.field.linuxdoClientSecret.hint',
+    })
+  })
+
   test('payment-reconciliations 配置对象：C 组 / list / 对账读端口 / 列声明', () => {
     const config = configById('payment-reconciliations')
     expect(config).toBeDefined()
@@ -208,5 +258,114 @@ describe('admin 配置对象注册表', () => {
     expect(config?.actions?.map((action) => action.key)).toEqual(['runReconciliation', 'exportRuns'])
     expect(config?.detail?.port).toBe('listPaymentReconciliationItems')
     expect(config?.detail?.rowIdKey).toBe('id')
+  })
+
+  test('logical-models 声明新建 / 编辑 / 发布修订 / 路由 / SKU / 归档动作', () => {
+    const config = configById('logical-models')
+    expect(config).toBeDefined()
+    expect(config?.actions?.map((action) => action.intent)).toEqual(['createLogicalModel'])
+    expect(config?.rowActions?.map((action) => action.key)).toEqual([
+      'edit',
+      'publish',
+      'routes',
+      'skus',
+      'archive',
+    ])
+    expect(config?.rowActions?.map((action) => action.intent)).toEqual([
+      'editLogicalModel',
+      'publishLogicalRevision',
+      'manageLogicalRoutes',
+      'manageLogicalSkus',
+      'archiveLogicalModel',
+    ])
+  })
+
+  test('models 声明 moveUp / moveDown 行内排序动作（与 channels 同 intent，走模型排序轴）', () => {
+    const models = configById('models')
+    expect(models?.rowActions?.map((action) => action.key)).toEqual([
+      'moveUp',
+      'moveDown',
+      'toggle',
+      'probe',
+      'edit',
+      'delete',
+    ])
+    expect(models?.rowActions?.slice(0, 2)).toEqual([
+      { key: 'moveUp', labelKey: 'admin.action.moveUp', variant: 'ghost', intent: 'reorderChannelUp' },
+      { key: 'moveDown', labelKey: 'admin.action.moveDown', variant: 'ghost', intent: 'reorderChannelDown' },
+    ])
+  })
+
+  test('billing-auto-refund 表单映射 auto_refund_enabled 标量键并声明可保存', () => {
+    const config = configById('billing-auto-refund')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.kind).toBe('form')
+    expect(config?.route).toBe('/admin/settings/billing-auto-refund')
+    expect(config?.port).toBe('getPolicySetting')
+    expect(config?.policyKey).toBe('auto_refund_enabled')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(config?.fields).toEqual([
+      {
+        key: 'autoRefundEnabled',
+        labelKey: 'admin.field.autoRefundEnabled',
+        kind: 'switch',
+        hintKey: 'admin.field.autoRefundEnabled.hint',
+      },
+    ])
+    expect(config?.actions).toEqual([
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+    ])
+  })
+
+  test('referral-settings 表单覆盖 affiliate.enabled / mode / rate_bps 三个策略键', () => {
+    const config = configById('referral-settings')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.kind).toBe('form')
+    expect(config?.route).toBe('/admin/settings/referral')
+    expect(config?.port).toBe('getPolicySetting')
+    expect(config?.gap).toBeUndefined()
+    // 多键投影 scope（affiliate.enabled / affiliate.mode / affiliate.rate_bps）由适配器按 id 分派。
+    expect(config?.policyKey).toBeUndefined()
+    expect(config?.fields?.map((field) => field.key)).toEqual([
+      'affiliateEnabled',
+      'affiliateMode',
+      'affiliateRateBps',
+    ])
+    expect(config?.fields?.[1]?.options).toEqual([
+      { value: 'all', labelKey: 'admin.field.affiliateMode.all' },
+      { value: 'assigned', labelKey: 'admin.field.affiliateMode.assigned' },
+    ])
+    expect(config?.fields?.[2]).toMatchObject({ kind: 'number', min: 0, max: 5000 })
+    expect(config?.actions).toEqual([
+      { key: 'save', labelKey: 'admin.common.save', variant: 'default' },
+    ])
+  })
+
+  test('workbench-tools 已接通：管理员全量目录端口与列声明，不残留 B-05 缺口', () => {
+    const config = configById('workbench-tools')
+    expect(config).toBeDefined()
+    expect(config?.port).toBe('listWorkbenchTools')
+    expect(config?.columns?.map((column) => column.key)).toEqual(['name', 'kind', 'status'])
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+  })
+
+  test('email-logs 列声明含投递阶段 / 耗时 / SMTP 主机', () => {
+    const config = configById('email-logs')
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'recipient',
+      'kind',
+      'status',
+      'stage',
+      'durationMs',
+      'smtpHost',
+      'time',
+    ])
+    expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.stage')
+    expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.durationMs')
+    expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.smtpHost')
   })
 })

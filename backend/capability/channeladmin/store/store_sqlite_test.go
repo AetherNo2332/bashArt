@@ -42,6 +42,85 @@ func newStore(t *testing.T, db *sql.DB) *S {
 	return s
 }
 
+func TestStore_ChannelModelHealthAggregate(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	s := newStore(t, db)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://a.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: true, Name: "Backup", BaseURL: "https://b.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	logs := []api.ApiCallLog{
+		{ID: "m1", ChannelID: "c1", Model: "gpt-4o", Status: "succeeded", HTTPStatus: 200, LatencyMS: 100, CreatedAt: now},
+		{ID: "m2", ChannelID: "c1", Model: "gpt-4o", Status: "succeeded", HTTPStatus: 200, LatencyMS: 200, CreatedAt: now.Add(-time.Hour)},
+		{ID: "m3", ChannelID: "c1", Model: "gpt-4o", Status: "failed", HTTPStatus: 500, LatencyMS: 900, ErrorSummary: "boom", CreatedAt: now.Add(-2 * time.Hour)},
+		{ID: "m4", ChannelID: "c1", Model: "gpt-4o", Status: "succeeded", HTTPStatus: 200, LatencyMS: 300, CreatedAt: now.Add(-3 * 24 * time.Hour)},
+		{ID: "m5", ChannelID: "c2", Model: "gpt-4o", Status: "failed", HTTPStatus: 503, LatencyMS: 50, ErrorSummary: "down", CreatedAt: now.Add(-time.Hour)},
+	}
+	for _, log := range logs {
+		if err := s.InsertCallLog(ctx, log); err != nil {
+			t.Fatal(err)
+		}
+	}
+	since24h := now.Add(-24 * time.Hour)
+	since7d := now.Add(-7 * 24 * time.Hour)
+
+	all, err := s.ChannelModelHealth(ctx, since24h, since7d, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("all groups = %+v", all)
+	}
+	var primary *api.ChannelModelHealthSnapshot
+	for i := range all {
+		if all[i].ChannelID == "c1" && all[i].ModelKey == "gpt-4o" {
+			primary = &all[i]
+		}
+	}
+	if primary == nil || primary.ChannelName != "Primary" {
+		t.Fatalf("primary group = %+v", primary)
+	}
+	if primary.Requests24h != 3 || primary.Succeeded24h != 2 || primary.Failed24h != 1 || primary.Requests7d != 4 {
+		t.Fatalf("counts = %+v", primary)
+	}
+	if primary.SuccessRate24h == nil || *primary.SuccessRate24h != 2.0/3.0 {
+		t.Fatalf("success rate 24h = %v", primary.SuccessRate24h)
+	}
+	if primary.SuccessRate7d == nil || *primary.SuccessRate7d != 0.75 {
+		t.Fatalf("success rate 7d = %v", primary.SuccessRate7d)
+	}
+	// 24h latencies sorted [100,200,900]; ceil(0.95*3)-1 = 2 -> 900.
+	if primary.P95LatencyMs24h != 900 {
+		t.Fatalf("p95 = %d", primary.P95LatencyMs24h)
+	}
+	if len(primary.RecentResults) != 4 || !primary.RecentResults[0] || !primary.RecentResults[1] || primary.RecentResults[2] || !primary.RecentResults[3] {
+		t.Fatalf("recent results = %v", primary.RecentResults)
+	}
+	if primary.LastErrorCode != "failed" || primary.LastFailedAt.IsZero() || primary.LastCalledAt.IsZero() {
+		t.Fatalf("last error/failure/call = %q %v %v", primary.LastErrorCode, primary.LastFailedAt, primary.LastCalledAt)
+	}
+
+	filtered, err := s.ChannelModelHealth(ctx, since24h, since7d, "c2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered) != 1 || filtered[0].ChannelID != "c2" || filtered[0].Requests7d != 1 || filtered[0].Succeeded7d != 0 {
+		t.Fatalf("filtered = %+v", filtered)
+	}
+
+	empty, err := s.ChannelModelHealth(ctx, since24h, since7d, "missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("empty = %+v", empty)
+	}
+}
+
 func TestStore_ChannelCRUDAndSecretIsolation(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)

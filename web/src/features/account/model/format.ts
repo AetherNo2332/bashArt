@@ -3,6 +3,8 @@
  * 不接服务端事实、不做持久化。
  */
 
+import { isStorageZeroTime } from './storage-grant'
+
 const compactCount = new Intl.NumberFormat(undefined, {
   notation: 'compact',
   maximumFractionDigits: 1,
@@ -48,4 +50,32 @@ export function formatPercent(rate: number): string {
 export function formatRecordTime(timestamp: number): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return ''
   return recordTime.format(new Date(timestamp))
+}
+
+/** 把字节数格式化为可读大小；空值 / NaN 占位为 `—`。 */
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = bytes / 1024
+  let index = 0
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024
+    index += 1
+  }
+  return `${value.toFixed(1)} ${units[index]}`
+}
+
+/** RFC3339 时间 → 本地日期时间；null / 零值 / 不可解析占位为 `—`。 */
+export function formatStorageDateTime(value: string | null): string {
+  if (isStorageZeroTime(value)) return '—'
+  const time = Date.parse(value ?? '')
+  if (Number.isNaN(time)) return '—'
+  return new Date(time).toLocaleString(undefined, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 }

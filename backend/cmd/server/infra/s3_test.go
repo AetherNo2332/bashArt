@@ -326,7 +326,7 @@ func TestS3Store_RejectsUnsafeKeys(t *testing.T) {
 }
 
 func TestNewStorage_LocalSharesLocalStore(t *testing.T) {
-	st, err := NewStorage(StorageConfig{}, t.TempDir(), 0)
+	st, err := NewStorage(StorageConfig{Local: LocalConfig{PublicBaseURL: "https://local.example.com"}}, t.TempDir(), 0)
 	if err != nil {
 		t.Fatalf("NewStorage: %v", err)
 	}

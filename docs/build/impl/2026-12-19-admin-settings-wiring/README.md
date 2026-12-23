@@ -1,5 +1,7 @@
 # admin 设置 → 能力包接线补齐 · 集成总报告（2026-12-19）
 
+> **2026-12-21 更新（PR #45 draft）**：本文件是 2026-12-19 快照。后续闭环与剩余项见 [2026-12-21-admin-wiring-closure.md](../2026-12-21-admin-wiring-closure.md)。口径更正：当前 ADMIN_CONFIGS 42 条（报告写 41 系旧稿）；	hird-party/libtv 已随 969b8c54 退役删除；shortplayEnabled 已删（15→14 开关）；equire_verification_on_register 已被 erification_code_enabled 取代；llow_user_s3 保存曾在重构中回退为发对象（已在 PR #45 修复）。
+
 > 基线：`5758703fd`（其上 `7f2fcab46` 为 foundation dialect sink 收口）；共享写回执合同基线提交 `439b85f17`（`AdminWriteResult` 成功分支 `revision: number | null`，禁止伪造 0）。
 > 集成分支：`feat/admin-wiring-integration`（从基线拉出，已合并 7 条 lane 分支，未 push，未触碰主工作区未提交批次）。
 > 方法：从老仓 `F:\Trae projects\open-ai-canvas` 的 `web/src/pages/admin/**` 与后台接口倒推，两路只读侦察产出“设置/动作 → 能力包缺口矩阵”，再按功能域拆独立 worktree lane 并行施工，总协调做语义合并、验证与落档。

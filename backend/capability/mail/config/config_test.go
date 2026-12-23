@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"net/mail"
 	"testing"
 	"time"
 
@@ -133,5 +134,30 @@ func TestProject_NeverExposesPassword(t *testing.T) {
 	}
 	if public.Username != "relay" {
 		t.Fatalf("username = %q", public.Username)
+	}
+}
+
+func TestFrom_RendersAddressAndOptionalDisplayName(t *testing.T) {
+	facade := newFacade(t)
+	plain, err := facade.From(api.ConfigRow{FromEmail: "ops@example.com"})
+	if err != nil {
+		t.Fatalf("from without name: %v", err)
+	}
+	if plain != "ops@example.com" {
+		t.Fatalf("from without name = %q", plain)
+	}
+	named, err := facade.From(api.ConfigRow{FromEmail: "ops@example.com", FromName: "Ops Team"})
+	if err != nil {
+		t.Fatalf("from with name: %v", err)
+	}
+	parsed, err := mail.ParseAddress(named)
+	if err != nil {
+		t.Fatalf("rendered from %q is not a valid address: %v", named, err)
+	}
+	if parsed.Address != "ops@example.com" || parsed.Name != "Ops Team" {
+		t.Fatalf("rendered from = %+v", parsed)
+	}
+	if _, err := facade.From(api.ConfigRow{FromEmail: "not-an-address"}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("invalid from email error = %v, want api.ErrInvalid", err)
 	}
 }

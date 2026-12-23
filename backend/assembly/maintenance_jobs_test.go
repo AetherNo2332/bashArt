@@ -30,6 +30,7 @@ import (
 	"bashart/backend/capability/billing"
 	billingapi "bashart/backend/capability/billing/api"
 	billingstore "bashart/backend/capability/billing/store"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 	"bashart/backend/foundation/audit"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
@@ -290,13 +291,15 @@ func maintenancePNG(t *testing.T, width, height int) []byte {
 	return buf.Bytes()
 }
 
-// TestMaintenance_JobTableIsTheNineScheduledSweeps: the runtime exposes exactly
-// the nine real sweeps, sorted, including the durable notification retry job.
-func TestMaintenance_JobTableIsTheNineScheduledSweeps(t *testing.T) {
+// TestMaintenance_JobTableIsTheTenScheduledSweeps: the runtime exposes exactly
+// the ten real sweeps, sorted, including the durable notification retry job and
+// the storage migration drain sweep.
+func TestMaintenance_JobTableIsTheTenScheduledSweeps(t *testing.T) {
 	g := newMaintenanceGraph(t)
 	runtime := g.newRuntime(t, time.UTC)
 	want := []string{
 		"assets_backfill_probe",
+		"assets_drain_migrations",
 		"assets_drain_offloads",
 		"assets_retry_deletions",
 		"billing_auto_refund",
@@ -393,7 +396,7 @@ func TestMaintenance_MailSweepDeletesOldEmailLogs(t *testing.T) {
 func TestMaintenance_RetryDeletionsRuns(t *testing.T) {
 	g := newMaintenanceGraph(t)
 	ctx := context.Background()
-	if err := g.graph.Assets.GrantStorage(ctx, "u1", 1<<20); err != nil {
+	if _, err := g.graph.StorageQuota.IssueGrant(ctx, storagequotaapi.IssueGrantRequest{UserID: "u1", Bytes: 1 << 20, DurationDays: 0, CreatedBy: "test"}); err != nil {
 		t.Fatalf("grant storage: %v", err)
 	}
 	resource, err := g.graph.Assets.RegisterDirect(ctx, assets.UploadRequest{
@@ -422,7 +425,7 @@ func TestMaintenance_RetryDeletionsRuns(t *testing.T) {
 	if got := g.count(`SELECT COUNT(*) FROM resource_deletion_jobs WHERE resource_id = ? AND status = 'done'`, resource.ID); got != 1 {
 		t.Fatalf("done deletion jobs = %d, want 1", got)
 	}
-	status, err := g.graph.Assets.Status(ctx, "u1")
+	status, err := g.graph.StorageQuota.Status(ctx, "u1")
 	if err != nil {
 		t.Fatalf("quota status: %v", err)
 	}

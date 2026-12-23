@@ -94,6 +94,13 @@ func (t *T) ApplyRetryCap(ctx context.Context, userID, taskID, orderID string, r
 		}
 		return 0, fmt.Errorf("%w: refunded billing order is not a valid retry base", api.ErrRetryCapUnavailable)
 	}
+	// Only an in-flight hold (reserved or running) can back a retry ceiling: a
+	// settled order is terminal and an uncertain order is parked for review;
+	// neither can be reserved, marked running or settled again, so approving a
+	// retry against them would authorize work the current order cannot pay for.
+	if order.Status != "reserved" && order.Status != "running" {
+		return 0, fmt.Errorf("%w: billing order status %q is not an in-flight retry base", api.ErrRetryCapUnavailable, order.Status)
+	}
 	if order.ReservedMicrocredits <= 0 {
 		return 0, fmt.Errorf("%w: billing order holds no positive reservation", api.ErrRetryCapUnavailable)
 	}
@@ -114,8 +121,10 @@ func (t *T) ApplyRetryCap(ctx context.Context, userID, taskID, orderID string, r
 // identity write permission, requires the snapshot's canonical retry action
 // and applies the existing authorized retry ceiling against the charge
 // authorized at submission. A queued/running/succeeded task is ErrConflict; a
-// control lease carries no billing order; refunded work keeps the existing
-// classified refusal (including ErrMediaRecoveryRefunded). Nothing is mutated:
+// control lease carries no billing order; only an in-flight billing order
+// (reserved or running) with a recorded cap and positive hold is a valid retry
+// base; refunded, settled and uncertain orders fail closed (refunded media
+// recovery keeps the classified ErrMediaRecoveryRefunded). Nothing is mutated:
 // no task status, epoch, order or money changes in this gate.
 func (t *T) Retry(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error) {
 	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {

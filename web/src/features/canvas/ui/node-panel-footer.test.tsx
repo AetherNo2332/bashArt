@@ -12,6 +12,7 @@ scope.window = win
 scope.document = win.document
 scope.navigator = win.navigator
 scope.HTMLElement = win.HTMLElement
+scope.HTMLFormElement = win.HTMLFormElement
 scope.Element = win.Element
 scope.Node = win.Node
 scope.NodeFilter = win.NodeFilter

@@ -1,8 +1,9 @@
 # 08 设定字段：切模型保留/回退，与统一默认值读取
 
 > 状态：**提案，待用户裁定**（§8 三条）。本文只补 `02-node-model.md` 没展开的两件事：
-> ① 生成设定字段在切换模型时的「支持则保留、不支持回退默认」规则；
+> ① 生成设定字段在切换模型时的「支持则保留、不支持报错」规则；
 > ② canvas 侧「外部默认值读取」只能有一个入口。
+> **2026-12-21 用户裁定（覆盖本文原「回退默认」提案）**：切模型时旧值被新模型支持则原样保留；不支持则整条命令报错 `unsupported_value`（不静默回退/覆盖）；显式写 A 类字段同样按当前模型能力校验；前端切模型预检与选项渲染只消费 logicalmodel 发布能力，目录与能力前端一次缓存，切换不重复请求。
 > 现状证据来自 2026-12-14 三路只读侦察（前端保留链路 / 前端默认值读取面 / 后端能力目录），结论均带 `文件:行号`。
 
 ## 1. 一句话
@@ -60,14 +61,14 @@
 | 未设置（字段行不存在） | — | 保持未设置（读/提交时按 §3.3 解析默认） |
 | `""` 或 `auto`/`any` | — | 保留（画布不把「让模型决定」改成具体值；同上游 `capability_view.go:61-63` 口径） |
 | `v ∈ supported(k, M2)` | 支持 | **原样保留**（字节不变，不重写、不改写大小写） |
-| `v ∉ supported(k, M2)` | 不支持 | 替换为 `default(k, M2)`（§3.3）；无默认且 `Required` → 清空并记 `missing_required` |
-| 本请求显式带了 `k` | — | 以显式值为准，只做「是否支持」校验，不回退 |
+| `v ∉ supported(k, M2)` | 不支持 | **报错 `unsupported_value`**：整条命令拒绝，旧模型与旧值保持原样（用户 2026-12-21 裁定；不再回退默认） |
+| 本请求显式带了 `k` | — | 以显式值为准，只做「是否支持」校验；不支持 → `unsupported_value` |
 | `settings.sizeSource = reference` | — | 尺寸不参与本规则，由参考图规则重算（见 §8 D3） |
 
 不变量：
 
 1. **保留优先**：能保留就不动，避免用户在切模型时丢端口/画幅意图。
-2. **无静默改写**：每次回退都出现在回执 `changes[]` 里（`reason=capability_reconcile`），前端与 Agent 都能看到「哪个字段被换掉了」。这与「静默回落」的现状（`web/src/lib/model-capabilities.ts:695-794` 只在请求前改值、不回写）相反。
+2. **不支持即报错、不静默改写**：切模型或显式写入不支持的 A 类值时返回 `unsupported_value`，命令整体不提交；前端切模型前用已缓存的后端模型能力预检并在控件下报错，服务端写核仍是最终权威。
 3. **幂等**：同一 `opId` 重放产出同一组 changes；reconcile 输入输出都是字段值，不依赖时钟。
 4. **只对 `model` 变更触发**：普通字段 write 不做回退，只做值域校验（§3.4）。
 
@@ -84,7 +85,7 @@ default(k, model, nodeType)
 
 ### 3.4 与提交时校验的关系（不推翻 `02` §5）
 
-- **写入时**：静态枚举/类型 + **当前模型能力**（仅当节点已有 `model`）：不合规值返回 `unsupported_value`；模型变更走 §3.2 归一而不是拒绝。
+- **写入时**：静态类型 + **当前/目标模型能力**（仅当节点已有或正在设置 `model`）：不合规值返回 `unsupported_value`（含模型切换保留值与显式值）；模型变更同样按 §3.2 校验，不支持即拒绝。
 - **提交时**：`generation` 仍按 `02` §5 用能力硬校验（数量/时长/比例），失败在入队前返回、不入队、不扣费。reconcile 不替代它——它只保证「草稿里不留必然失败的组合」，不保证「一定可提交」。
 - **禁止继承 canvas1 的 fail-open**：`task_capability.go:518-524`（无渠道 profile 的自定义视频直通）、`task_capability_image.go:46-50`（nil 图片 profile 直通）在 canvas2 提交前校验里应当是「无法判定 → 拒绝」，不是放行。
 
@@ -96,7 +97,7 @@ default(k, model, nodeType)
 | --- | --- | --- |
 | `node` | `SettingField` 扩为 `{Key, Path, Domain, Kind, Values, Min, Max, Step, Default, Required, Readers, Writers}`（与 `02` §5 的字段声明同形）；新增 `Capability` / `OptionCapability` 自有类型；新增纯函数 `Defaults(fields, cap) map[string]string` 与 `ReconcileSettings(fields, current, cap, explicit) (writes, notes)` | 只依赖 foundation；不 import `generation`/`logicalmodel`/`provider`/`channeladmin`；不持端口；**字段归属面由 `Readers` / `Writers` 声明，不另设 agent 可编辑清单** |
 | `port` | `ModelCatalog.Capabilities(ctx, modelID) (node.Capability, error)` | 参数与返回值都是 canvas2 自有类型（`01` §3 已有该端口，只是要扩返回形状）；模型能力事实来自 `logicalmodel` 已发布能力规格 |
-| `write` | 在 `Command.FieldWrites` 命中 `settings.model` 时：取能力 → 调 `node.ReconcileSettings` → 同事务应用 → 回执 changes 标注 `capability_reconcile`；能力不可用 → 整个命令失败 `capability_unavailable`（fail closed） | 写核不自己做归一，只编排 |
+| `write` | 按节点解析当前/目标模型能力（同命令多节点各取各的能力）：切模型与普通写 A 类字段均经 `node.UnsupportedSettings` 校验，不支持 → 整条命令 `unsupported_value`；能力不可用 → `capability_unavailable`（fail closed）；支持的值不重写 | 写核不自己维护候选或回退，只编排 |
 | `view` | 只装配字段行；`Defaults` 供 UI 展示「未设时是什么」，不做写回 | 不 normalize、不落库 |
 | `submission` | 冻结时用 `node.Defaults` 补齐缺省（不进画布） | 快照归 task |
 | `adapters`（`cmd/server`） | `logicalmodel` 已发布能力规格 + 默认值 → `node.Capability` | 唯一认识外部类型的地方；模型能力事实来自 `logicalmodel`（不是 `generation`），外部泛化只改这里 |

@@ -192,7 +192,10 @@ func TestSendTestEmail_RateLimited(t *testing.T) {
 
 func TestListLogs_ReturnsPage(t *testing.T) {
 	ports := &fakePorts{logs: api.EmailLogPage{
-		Logs:     []api.EmailLog{{ID: "log-1", ToAddress: "alice@example.com", Purpose: "login_code", Status: "sent"}},
+		Logs: []api.EmailLog{{
+			ID: "log-1", ToAddress: "alice@example.com", Purpose: "login_code", Status: "failed",
+			Error: "smtp: 535", Reason: "smtp: 535", Stage: "auth", DurationMS: 42, SMTPHost: "smtp.example.com",
+		}},
 		Total:    1,
 		Page:     1,
 		PageSize: 20,
@@ -211,6 +214,18 @@ func TestListLogs_ReturnsPage(t *testing.T) {
 	}
 	if body["total"] != float64(1) {
 		t.Fatalf("body = %#v", body)
+	}
+	logs, ok := body["logs"].([]any)
+	if !ok || len(logs) != 1 {
+		t.Fatalf("logs = %#v", body["logs"])
+	}
+	entry, ok := logs[0].(map[string]any)
+	if !ok {
+		t.Fatalf("log row = %#v", logs[0])
+	}
+	if entry["stage"] != "auth" || entry["duration_ms"] != float64(42) ||
+		entry["smtp_host"] != "smtp.example.com" || entry["reason"] != "smtp: 535" {
+		t.Fatalf("log row metadata = %#v", entry)
 	}
 }
 

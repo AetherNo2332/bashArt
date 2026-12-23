@@ -23,6 +23,7 @@ import (
 	billingapi "bashart/backend/capability/billing/api"
 	identityapi "bashart/backend/capability/identity/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 	"bashart/backend/foundation/tx"
 )
 
@@ -1011,8 +1012,8 @@ func TestFakeConsumer_TaskRegistersResultThroughAssets(t *testing.T) {
 		t.Fatalf("foreign read after PutBytes err = %v, want ErrNotFound", err)
 	}
 	// Quota refusal is an error and leaves no resource behind.
-	denied := &assetsManagerFake{failPut: assetsapi.ErrQuotaExceeded}
-	if _, err := registerTaskResult(ctx, denied, "u1", "task-2", 0, "video", data); !errors.Is(err, assetsapi.ErrQuotaExceeded) {
+	denied := &assetsManagerFake{failPut: storagequotaapi.ErrQuotaExceeded}
+	if _, err := registerTaskResult(ctx, denied, "u1", "task-2", 0, "video", data); !errors.Is(err, storagequotaapi.ErrQuotaExceeded) {
 		t.Fatalf("over-quota PutBytes err = %v, want ErrQuotaExceeded", err)
 	}
 	if denied.created != 0 {

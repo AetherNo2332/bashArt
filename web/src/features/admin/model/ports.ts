@@ -1,14 +1,26 @@
 import type {
   AdminBulkDisableResult,
+  AdminChannelHealth,
+  AdminChannelModelHealth,
   AdminListPage,
   AdminLoginLogQuery,
+  AdminReference,
   AdminPaymentOrderQuery,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
   AdminPaymentReconciliationItemQuery,
   AdminPaymentReconciliationQuery,
+  AdminPlatformStorageConfig,
+  AdminPlatformStorageDraft,
+  AdminPlatformStorageProbe,
   AdminRow,
+  AdminStorageGrantDraft,
+  AdminStorageJobQuery,
+  AdminStorageJobRow,
+  AdminStorageOverviewView,
   AdminStorageProbe,
+  AdminStorageResourceSort,
+  AdminStorageResourceState,
   AdminStorageResourceStats,
   AdminUserDetailView,
   AdminUserDraft,
@@ -20,10 +32,18 @@ import type {
   AnalyticsOverview,
   AnnouncementWriteInput,
   BannerWriteInput,
+  ChannelConfigImportResult,
 ChannelModelWriteInput,
   ChannelWriteInput,
   BillingBulkResolveResult,
   BillingResolveDraft,
+  LogicalModelDetailView,
+  LogicalModelDraft,
+  LogicalPriceSKUDraft,
+  ProtocolListQuery,
+  ProtocolMetadataDTO,
+  LogicalRevisionDraft,
+  LogicalRouteDraft,
   RedeemBatchCreateResult,
   RedeemBatchDraft,
 } from './types'
@@ -48,21 +68,43 @@ export type AdminWriteResult =
   | { ok: true; key: string; revision: number | null }
   | { ok: false; kind: string; message: string }
 
-/** 存储资源查询筛选（对齐 assets 管理面端口）。 */
+/**
+ * 存储资源查询筛选（对齐 assets 管理面 `AdminResourceFilter` 的可表达字段）。
+ * 空值不下发；`state` 与 `trashed` 同时给出且语义冲突时由后端返回 400。
+ */
 export interface AdminStorageResourceQuery {
   userId?: string
   keyword?: string
   kind?: string
   location?: string
+  /** active / trashed / all；管理面缺省（不过滤）等价 all。 */
+  state?: AdminStorageResourceState
+  /** 回收站布尔过滤（与 state 二选一；面板用 state 表达）。 */
+  trashed?: boolean
+  sort?: AdminStorageResourceSort
+  /** 项目 scope（wire `project_id`）。 */
+  projectId?: string
+  /** 画布 scope（wire `canvas_id`）。 */
+  canvasId?: string
+  /** 任意类型 scope；type 与 id 必须成对给出（wire `scope_type` + `scope_id`）。 */
+  scopeType?: string
+  scopeId?: string
+  /** migration 00075 事实列过滤：供应商 / 桶 / 就绪状态；空值不下发。 */
+  provider?: string
+  bucket?: string
+  /** `ready` / `uploading` / `blocked`；空值不下发。 */
+  status?: string
   page?: number
   pageSize?: number
 }
 
-/** 批量删除仲裁摘要。 */
+/** 批量删除仲裁摘要；`references` 为被引用资源的引用方明细（截断展示，`referenceTotal` 为全量）。 */
 export interface AdminDeleteSummary {
   deleted: string[]
   failed: string[]
   referenced: string[]
+  references: AdminReference[]
+  referenceTotal: number
 }
 
 /** 上游模型候选行（admin 域纯类型，不含凭证）。 */
@@ -97,6 +139,10 @@ export interface AdminPorts {
   updateUserGroup(id: string, input: AdminUserGroupDraft): Promise<AdminActionResult>
   /** 按 id 删除用户分组；`default` 分组受后端保护。 */
   deleteUserGroup(id: string): Promise<AdminActionResult>
+  /** 读取分组当前显式渠道授权；读取失败 / 未接通返回 null（不当作空授权）。 */
+  listUserGroupChannels(groupId: string): Promise<string[] | null>
+  /** 以给定集合整体替换分组显式渠道授权；分类化回执。 */
+  updateUserGroupChannels(groupId: string, channelIds: string[]): Promise<AdminActionResult>
   listLoginLogs(query?: AdminLoginLogQuery): Promise<AdminListPage<AdminRow> | null>
   listEmailLogs(): Promise<AdminListPage<AdminRow> | null>
   listFeedbacks(): Promise<AdminListPage<AdminRow> | null>
@@ -104,6 +150,36 @@ export interface AdminPorts {
   // ── B 渠道 / 模型（B-03）────────────────────────────────────────────────
   listChannels(): Promise<AdminListPage<AdminRow> | null>
   listModels(): Promise<AdminListPage<AdminRow> | null>
+  /**
+   * 协议目录只读轴（`GET /admin/protocols`）：可按消费面 / 生成能力过滤。
+   * 失败由装配层抛出分类化错误，调用方降级为空目录；不伪造协议行或能力声明。
+   */
+  listProtocols(query?: ProtocolListQuery): Promise<ProtocolMetadataDTO[]>
+  /** 逻辑模型目录读轴（后台活跃模型投影）；未接通 / 失败返回 null，不造假数据。 */
+  listLogicalModels(): Promise<AdminListPage<AdminRow> | null>
+  // ── 逻辑模型目录写轴 / 详情读轴 ──────────────────────────────────────────
+  /** 新建逻辑模型；草稿与能力包写 input 同形，异常自然抛出由 hook 落 failed。 */
+  createLogicalModel(input: LogicalModelDraft): Promise<AdminWriteResult>
+  /** 按 id 编辑逻辑模型（全列更新，草稿须带齐真实字段）。 */
+  updateLogicalModel(id: string, input: LogicalModelDraft): Promise<AdminWriteResult>
+  /** 归档逻辑模型（软删除）。 */
+  archiveLogicalModel(id: string): Promise<AdminWriteResult>
+  /** 发布一个不可变 revision（capability spec / default options JSON）。 */
+  publishLogicalRevision(modelId: string, input: LogicalRevisionDraft): Promise<AdminWriteResult>
+  /** 读取后台编辑详情；未接通 / 失败由 hook 落 unavailable，返回 null。 */
+  getLogicalModelDetail(id: string): Promise<LogicalModelDetailView | null>
+  /** 保存一条路由（id 缺省即新建）；供详情弹窗内部直接调用。 */
+  saveLogicalRoute(input: LogicalRouteDraft): Promise<AdminWriteResult>
+  /** 删除一条路由。 */
+  deleteLogicalRoute(id: string): Promise<AdminWriteResult>
+  /** 保存一条价格 SKU（id 缺省即新建）。 */
+  saveLogicalPriceSKU(input: LogicalPriceSKUDraft): Promise<AdminWriteResult>
+  /** 删除一条价格 SKU。 */
+  deleteLogicalPriceSKU(id: string): Promise<AdminWriteResult>
+  /** 渠道健康汇总（读时聚合、不轮询）；读取失败 / 未接通返回 null，不造假健康数据。 */
+  listChannelHealth(): Promise<AdminChannelHealth[] | null>
+  /** 逐模型健康度读轴（读时聚合，不轮询）；channelId 为空读全部渠道。失败 / 未接通返回 null。 */
+  listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealth[] | null>
   /** 启停一个渠道模型。 */
   toggleChannelModel(id: string, enabled: boolean): Promise<AdminWriteResult>
   /** 按给定 id 顺序重排全部系统渠道。 */
@@ -131,6 +207,10 @@ export interface AdminPorts {
   updateChannelModel(id: string, input: ChannelModelWriteInput): Promise<AdminWriteResult>
   /** 删除一个渠道模型；无实体版本，回执 revision 为 null。 */
   deleteChannelModel(id: string): Promise<AdminWriteResult>
+  /** 导出系统渠道配置为凭证无关的 JSON Blob；失败返回 null（不伪造文件）。 */
+  exportChannelsConfig(): Promise<Blob | null>
+  /** 导入渠道配置文件（File）；逐渠道成败如实返回，分类化失败不吞。 */
+  importChannelsConfig(file: File): Promise<ChannelConfigImportResult>
 
   // ── C 支付 / 额度 ───────────────────────────────────────────────────────
   /** 支付订单列表；query 按后端真实筛选项（含 page / pageSize）透传，空值不下发。 */
@@ -218,24 +298,54 @@ export interface AdminPorts {
   deleteStorageResources(ids: string[]): Promise<AdminDeleteSummary>
   /** 平台存储连接自检结论；后端故障由装配层归一为 null / 分类结果。 */
   testStorageConnection(): Promise<AdminStorageProbe | null>
+  /** 读取平台存储 masked 配置；未接通 / 失败返回 null（不当作空配置）。 */
+  getPlatformStorageConfig(): Promise<AdminPlatformStorageConfig | null>
+  /**
+   * CAS 保存平台存储配置；`expectedRevision` 为读到的乐观并发令牌。
+   * 分类化回执：冲突 / 校验 / 不可用由 kind 与后端 message 表达，不伪造成功。
+   */
+  savePlatformStorageConfig(
+    draft: AdminPlatformStorageDraft,
+    expectedRevision: number,
+  ): Promise<AdminWriteResult>
+  /** 平台存储草稿自检；用草稿合并既有凭证跑一轮写 → 读回 → 删；失败返回 null。 */
+  testPlatformStorageConfig(draft: AdminPlatformStorageDraft): Promise<AdminPlatformStorageProbe | null>
   /** 读取存储容量与分布统计；未接通返回 null。 */
   storageStats(): Promise<AdminStorageResourceStats | null>
   /** 跨用户读取一个资源原始字节，供后台预览 / 下载；未接通返回 null。 */
   readStorageResourceFile(id: string): Promise<Blob | null>
+  /** 卸载 outbox 作业分页读轴；status 空串匹配全部，未接通 / 失败返回 null。 */
+  listOffloadJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null>
+  /** 删除 outbox 作业分页读轴；status 空串匹配全部，未接通 / 失败返回 null。 */
+  listDeletionJobs(query?: AdminStorageJobQuery): Promise<AdminListPage<AdminStorageJobRow> | null>
+  /** 按用户读取用量 / 有效额度 / 基础容量与账本；未接通或失败返回 null（不当作空账本）。 */
+  getUserStorageOverview(userId: string): Promise<AdminStorageOverviewView | null>
+  /** 向指定用户发放额度；分类化回执，不用 boolean/null 掩盖失败。 */
+  issueUserStorageGrant(userId: string, draft: AdminStorageGrantDraft): Promise<AdminWriteResult>
+  /** 撤销指定用户的一条额度；原因必填；分类化回执。 */
+  revokeUserStorageGrant(userId: string, grantId: string, reason: string): Promise<AdminWriteResult>
 
   // ── G 公告 / 资源 / 记忆 ────────────────────────────────────────────────
   listAnnouncements(): Promise<AdminListPage<AdminRow> | null>
   listBannerAnnouncements(): Promise<AdminListPage<AdminRow> | null>
   /** 发布一条公告；返回分类化写结果，不用 boolean/null 掩盖失败。 */
   createAnnouncement(input: AnnouncementWriteInput): Promise<AdminWriteResult>
-  /** 局部更新一条公告。 */
-  updateAnnouncement(id: string, input: AnnouncementWriteInput): Promise<AdminWriteResult>
-  /** 关闭一条公告。 */
-  closeAnnouncement(id: string): Promise<AdminWriteResult>
+  /** 局部更新一条公告；expectedRevision 取行内 revision，冲突返回 conflict。 */
+  updateAnnouncement(
+    id: string,
+    input: AnnouncementWriteInput,
+    expectedRevision: number,
+  ): Promise<AdminWriteResult>
+  /** 关闭一条公告；必须携带行内 revision。 */
+  closeAnnouncement(id: string, expectedRevision: number): Promise<AdminWriteResult>
   /** 新建一条常驻横幅。 */
   createBanner(input: BannerWriteInput): Promise<AdminWriteResult>
-  /** 更新一条常驻横幅。 */
-  updateBanner(id: string, input: BannerWriteInput): Promise<AdminWriteResult>
+  /** 更新一条常驻横幅；expectedRevision 取行内 revision，冲突返回 conflict。 */
+  updateBanner(
+    id: string,
+    input: BannerWriteInput,
+    expectedRevision: number,
+  ): Promise<AdminWriteResult>
   /** 删除一条常驻横幅。 */
   deleteBanner(id: string): Promise<AdminWriteResult>
   listAgentLessons(): Promise<AdminListPage<AdminRow> | null>
@@ -247,6 +357,8 @@ export interface AdminPorts {
   getCallLogDetail(id: string): Promise<AdminRow | null>
   /** 调用日志聚合统计（总数 / 成功 / 失败 / 平均时延）。 */
   getCallLogStats(query: AnalyticsLogQuery): Promise<AnalyticsLogStats | null>
+  /** 读取日志关联媒体字节；未接通 / 无媒体 / 分类化失败归一为 null，不造假文件。 */
+  readCallLogMedia(id: string): Promise<Blob | null>
   /** 导出当前筛选的调用日志 CSV；未接通 / 分类化失败归一为 null，不造假文件。 */
   exportCallLogsCsv(query: AnalyticsLogQuery, signal?: AbortSignal): Promise<Blob | null>
 }

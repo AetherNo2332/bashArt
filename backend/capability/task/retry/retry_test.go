@@ -142,6 +142,24 @@ func TestApplyRetryCap_RefundedMediaRecoveryCannotRechargeAutomatically(t *testi
 	}
 }
 
+func TestApplyRetryCap_OnlyInFlightOrdersAreValidRetryBases(t *testing.T) {
+	for _, status := range []string{"settled", "uncertain", "canceled", ""} {
+		svc, _, billing := retryFixture()
+		billing.order.Status = status
+		if _, err := svc.ApplyRetryCap(context.Background(), "user-1", "task-1", "order-1", 500); !errors.Is(err, api.ErrRetryCapUnavailable) {
+			t.Fatalf("order status %q err = %v, want ErrRetryCapUnavailable", status, err)
+		}
+	}
+	for _, status := range []string{"reserved", "running"} {
+		svc, _, billing := retryFixture()
+		billing.order.Status = status
+		max, err := svc.ApplyRetryCap(context.Background(), "user-1", "task-1", "order-1", 500)
+		if err != nil || max != 1000 {
+			t.Fatalf("order status %q max=%d err=%v", status, max, err)
+		}
+	}
+}
+
 func TestApplyRetryCap_OverCapAndWrongOrderRejected(t *testing.T) {
 	svc, _, billing := retryFixture()
 	if _, err := svc.ApplyRetryCap(context.Background(), "user-1", "task-1", "order-1", 1001); !errors.Is(err, api.ErrChargeLimitExceeded) {

@@ -3,6 +3,7 @@ import { useT } from '@/i18n/react'
 import { ConfirmDialog } from '@/shared/ui/dialog'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+import { Segmented } from '@/shared/ui/segmented'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
 import type { AdminPorts, AdminActionResult } from '../../model/ports'
 import type { AdminConfig, AdminRow } from '../../model/types'
@@ -21,10 +22,13 @@ interface NoticeState {
   text: string
 }
 
+const USERS_PAGE_SIZE = 20
+
 /**
- * 用户目录管理面：列表筛选 / 行选择 / 新建 / 编辑 / 停用 / 批量停用 / 详情抽屉。
- * 写链路经 `AdminPorts` 注入 identity 管理目录能力包；失败按分类 kind + 后端 message 提示，
- * 未接通端口由 fallback 返回不可用结果，面板不造本地假成功提交链路。
+ * 用户目录管理面：列表筛选（search / role / status / group + 分页）/ 行选择 / 新建 / 编辑 /
+ * 停用 / 批量停用 / 详情抽屉。写链路经 `AdminPorts` 注入 identity 管理目录能力包；
+ * 失败按分类 kind + 后端 message 提示，未接通端口由 fallback 返回不可用结果，面板不造本地
+ * 假成功提交链路。批量停用抛错时保留选中与确认态，直接展示分类化失败原因。
  */
 export function UsersPane(props: {
   config: AdminConfig
@@ -39,6 +43,11 @@ export function UsersPane(props: {
   const [notice, setNotice] = useState<NoticeState | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [search, setSearch] = useState('')
+  const [roleFilter, setRoleFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [groupFilter, setGroupFilter] = useState('')
+  const [page, setPage] = useState(1)
+  const [total, setTotal] = useState(data.total ?? data.rows.length)
   const [editor, setEditor] = useState<EditorState>(null)
   const [confirm, setConfirm] = useState<ConfirmState>(null)
   const [detailUserId, setDetailUserId] = useState<string | null>(null)
@@ -51,24 +60,43 @@ export function UsersPane(props: {
     let cancelled = false
     setLoading(true)
     ports
-      .listUsers({ search: search.trim() || undefined, page: 1, pageSize: 20 })
-      .then((page) => {
+      .listUsers({
+        search: search.trim() || undefined,
+        role: roleFilter || undefined,
+        status: statusFilter || undefined,
+        group: groupFilter.trim() || undefined,
+        page,
+        pageSize: USERS_PAGE_SIZE,
+      })
+      .then((result) => {
         if (cancelled) return
-        setRows(page?.rows ?? [])
+        const nextRows = result?.rows ?? []
+        const nextTotal = result?.total ?? 0
+        setRows(nextRows)
+        setTotal(nextTotal)
         setLoading(false)
+        // 当前页可能因筛选 / 停用后总数缩小而越界：回退到最后一页（触发一次重读）。
+        const lastPage = Math.max(1, Math.ceil(nextTotal / USERS_PAGE_SIZE))
+        if (page > lastPage) setPage(lastPage)
       })
       .catch(() => {
         if (cancelled) return
         setRows([])
+        setTotal(0)
         setLoading(false)
         setNotice({ tone: 'danger', text: t('admin.users.loadFailed') })
       })
     return () => {
       cancelled = true
     }
-  }, [ports, search, reloadTick, t])
+  }, [ports, search, roleFilter, statusFilter, groupFilter, page, reloadTick, t])
 
   const rowById = (rowId: string) => rows.find((row) => String(row.id) === rowId)
+
+  const resetPaging = () => {
+    setPage(1)
+    setSelected(new Set())
+  }
 
   const toggleSelect = (rowId: string) => {
     setSelected((prev) => {
@@ -140,7 +168,21 @@ export function UsersPane(props: {
 
   async function confirmBulkDisable() {
     if (confirm?.type !== 'bulk') return
-    const result = await ports.bulkDisableUsers([...selected])
+    let result: Awaited<ReturnType<AdminPorts['bulkDisableUsers']>>
+    try {
+      result = await ports.bulkDisableUsers([...selected])
+    } catch (err) {
+      const classified = err as Partial<{ kind: string; message: string }>
+      // 失败时保留选中行与确认弹窗，用户可直接重试或取消；展示机器可读 kind 与后端原文。
+      setNotice({
+        tone: 'danger',
+        text: t('admin.users.bulkDisableFailed', {
+          kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+          detail: typeof classified.message === 'string' ? classified.message : '',
+        }),
+      })
+      return
+    }
     setConfirm(null)
     setSelected(new Set())
     setNotice({
@@ -157,15 +199,61 @@ export function UsersPane(props: {
   const confirmTargetName =
     confirm?.type === 'single' ? (rowById(confirm.userId)?.name ?? '') : ''
 
+  const totalPages = Math.max(1, Math.ceil(Math.max(0, total) / USERS_PAGE_SIZE))
+  const goPage = (next: number) => {
+    if (loading || next < 1 || next > totalPages || next === page) return
+    setPage(next)
+    setSelected(new Set())
+  }
+
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Input
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            setSearch(event.target.value)
+            resetPaging()
+          }}
           placeholder={t('admin.users.searchPlaceholder')}
           aria-label={t('admin.users.searchPlaceholder')}
           className="max-w-64"
+        />
+        <Segmented
+          aria-label={t('admin.users.filter.role')}
+          value={roleFilter || 'all'}
+          onValueChange={(next) => {
+            setRoleFilter(next === 'all' ? '' : next)
+            resetPaging()
+          }}
+          options={[
+            { value: 'all', label: t('admin.filter.all') },
+            { value: 'member', label: t('admin.filter.role.member') },
+            { value: 'admin', label: t('admin.filter.role.admin') },
+          ]}
+        />
+        <Segmented
+          aria-label={t('admin.users.filter.status')}
+          value={statusFilter || 'all'}
+          onValueChange={(next) => {
+            setStatusFilter(next === 'all' ? '' : next)
+            resetPaging()
+          }}
+          options={[
+            { value: 'all', label: t('admin.filter.all') },
+            { value: 'active', label: t('admin.filter.status.active') },
+            { value: 'disabled', label: t('admin.filter.status.disabled') },
+          ]}
+        />
+        <Input
+          value={groupFilter}
+          onChange={(event) => {
+            setGroupFilter(event.target.value)
+            resetPaging()
+          }}
+          placeholder={t('admin.users.filter.groupPlaceholder')}
+          aria-label={t('admin.users.filter.group')}
+          className="max-w-40"
         />
         <div className="flex-1" />
         <Button variant="default" size="sm" onClick={openCreate}>
@@ -183,7 +271,9 @@ export function UsersPane(props: {
 
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
 
-      {rows.length === 0 && !loading ? (
+      {loading ? (
+        <p className="text-caption text-muted">{t('admin.common.loading')}</p>
+      ) : rows.length === 0 ? (
         <EmptyState variant="prominent" title={t('admin.common.emptyTitle')} description={t('admin.common.emptyHint')} />
       ) : (
         <div className="overflow-x-auto rounded-md border border-line bg-surface">
@@ -273,6 +363,34 @@ export function UsersPane(props: {
           {t('admin.users.selectedCount', { count: String(selectedRows.length) })}
         </p>
       ) : null}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-caption text-muted">
+          {t('admin.pagination.summary', {
+            page: String(page),
+            pages: String(totalPages),
+            total: String(total),
+          })}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={loading || page <= 1}
+            onClick={() => goPage(page - 1)}
+          >
+            {t('admin.pagination.prev')}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={loading || page >= totalPages}
+            onClick={() => goPage(page + 1)}
+          >
+            {t('admin.pagination.next')}
+          </Button>
+        </div>
+      </div>
 
       <UsersFormDialog
         open={editor !== null}

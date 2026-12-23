@@ -147,15 +147,70 @@ func Window(now time.Time, ttl time.Duration, divisor int) (start, expiresAt tim
 	return start, start.Add(ttl)
 }
 
-// Setting is one object-storage location plus its CDN base URL.
+// Setting is one object-storage location plus its CDN base URL and the read-exit
+// delivery policy decoded from the placement snapshot.
 type Setting struct {
 	Bucket     string
 	Endpoint   string
 	CDNBaseURL string
+	Provider   string
+	// Delivery policy: CDNAuthMode is "" / public / qiniu; RequireCDN forbids
+	// an origin fallback; AllowPrivateProxy opens the private-origin proxy read.
+	CDNAuthMode       string
+	RequireCDN        bool
+	AllowPrivateProxy bool
 }
 
 // Empty reports whether a level carries no location at all.
 func (s Setting) Empty() bool { return s.Bucket == "" && s.Endpoint == "" }
+
+// DeliveryPolicy is the read-exit delivery evaluation on the capability side;
+// it mirrors the infra Delivery judgment without importing the leaf package.
+type DeliveryPolicy struct {
+	Provider          string
+	CDNBaseURL        string
+	CDNAuthMode       string
+	RequireCDN        bool
+	AllowPrivateProxy bool
+}
+
+// CDNEnabled reports whether a CDN fronts this placement: a non-empty CDN base
+// URL plus a recognized public/qiniu auth mode.
+func (p DeliveryPolicy) CDNEnabled() bool {
+	if strings.TrimSpace(p.CDNBaseURL) == "" {
+		return false
+	}
+	switch p.CDNAuthMode {
+	case "public", "qiniu":
+		return true
+	}
+	return false
+}
+
+// Validate rejects an unknown auth mode and the qiniu mode on a non-Kodo
+// provider. It fails closed rather than producing an unclassified link.
+func (p DeliveryPolicy) Validate() error {
+	switch p.CDNAuthMode {
+	case "", "public", "qiniu":
+	default:
+		return fmt.Errorf("%w: CDNAuthMode %q must be \"\", public or qiniu", api.ErrInvalidInput, p.CDNAuthMode)
+	}
+	if p.CDNAuthMode == "qiniu" && p.Provider != "qiniu" {
+		return fmt.Errorf("%w: qiniu CDN auth mode applies only to the qiniu/Kodo provider, got %q", api.ErrInvalidInput, p.Provider)
+	}
+	return nil
+}
+
+// policy projects the setting onto the delivery policy.
+func (s Setting) policy() DeliveryPolicy {
+	return DeliveryPolicy{
+		Provider:          s.Provider,
+		CDNBaseURL:        s.CDNBaseURL,
+		CDNAuthMode:       s.CDNAuthMode,
+		RequireCDN:        s.RequireCDN,
+		AllowPrivateProxy: s.AllowPrivateProxy,
+	}
+}
 
 // Resolve applies the fallback over the supplied levels (Slice 1 wires
 // StorageSetting -> System and passes an empty middle level per D12). When the
@@ -196,16 +251,25 @@ func Resolve(storage, history, system Setting) (Setting, error) {
 }
 
 // URL builds the read URL for an object. The sealed descriptor travels in the
-// query string; the CDN base wins when it is set.
+// query string; the CDN base wins when the delivery policy fronts a CDN. A
+// placement that RequireCDN but has no usable public CDN base fails closed:
+// no silent origin fallback is minted here.
 func URL(setting Setting, objectKey, token string) (string, error) {
 	if objectKey == "" {
 		return "", fmt.Errorf("%w: object key is required", api.ErrInvalidInput)
 	}
+	policy := setting.policy()
+	if err := policy.Validate(); err != nil {
+		return "", err
+	}
+	if policy.CDNEnabled() {
+		return strings.TrimRight(setting.CDNBaseURL, "/") + "/" + strings.TrimLeft(objectKey, "/") + "?d=" + token, nil
+	}
+	if policy.RequireCDN {
+		return "", fmt.Errorf("%w: CDN is required but no public CDN base URL is configured", api.ErrLocationUnavailable)
+	}
 	if setting.Endpoint == "" {
 		return "", fmt.Errorf("%w: object storage endpoint is required", api.ErrInvalidInput)
-	}
-	if setting.CDNBaseURL != "" {
-		return strings.TrimRight(setting.CDNBaseURL, "/") + "/" + strings.TrimLeft(objectKey, "/") + "?d=" + token, nil
 	}
 	base := strings.TrimRight(setting.Endpoint, "/")
 	if setting.Bucket != "" {

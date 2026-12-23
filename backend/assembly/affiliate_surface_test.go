@@ -34,6 +34,7 @@ import (
 	billingapi "bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/api/contracttest"
 	billingstore "bashart/backend/capability/billing/store"
+	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/payment"
 	paymentapi "bashart/backend/capability/payment/api"
 	paymentstore "bashart/backend/capability/payment/store"
@@ -451,7 +452,7 @@ func TestAffiliate_RegistrationWithReferralBindsThroughSlot(t *testing.T) {
 		t.Fatalf("seed affiliate profile: %v", err)
 	}
 	session, err := graph.Identity.RegisterVerifiedWithReferral(ctx,
-		"root", "root@example.com", "root-password-1", "Root", "", true, " PROMO ")
+		"root", "root@example.com", "root-password-1", "Root", "", true, " PROMO ", identityapi.RequestFingerprint{})
 	if err != nil {
 		t.Fatalf("register with referral: %v", err)
 	}

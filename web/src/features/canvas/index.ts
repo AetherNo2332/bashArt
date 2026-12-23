@@ -26,11 +26,18 @@ export type {
   CanvasLibraryCommandPort,
   CanvasLibraryPorts,
   CanvasLibraryReadPort,
+  CanvasModelCatalogPort,
   CanvasSessionPorts,
   CanvasTransport,
   CanvasViewportPreferenceStore,
   FieldDraft,
 } from './model/ports'
+
+export type {
+  CanvasModelCapability,
+  CanvasModelCapabilityOption,
+  CanvasModelChoice,
+} from './model/model-capability'
 
 export { CanvasPortsProvider, useCanvasPorts } from './hooks/use-canvas-ports'
 export { resolveDrawingEditor, type CanvasDrawingEditorKind } from './model/engine'

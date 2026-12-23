@@ -46,6 +46,4 @@ export interface CreationPorts {
   /** 转画布交接（B-01/B-08：canvas 三端口 + Surface=program 回写；未接入返回 null）。 */
   handoffToCanvas(conversationId: string): Promise<CanvasHandoff | null>
 
-  /** 公开欢迎页门禁（B-06：`/public/welcome` 合同未定义；未接入按可用渲染外壳）。 */
-  welcomeEnabled(signal?: AbortSignal): Promise<boolean>
 }

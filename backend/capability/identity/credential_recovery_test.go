@@ -54,7 +54,7 @@ func TestChangeEmail_RequiresReauthAndBoundCode(t *testing.T) {
 
 	// The code is bound to the session that requested it: another session of
 	// the same account cannot redeem it, even with the right password.
-	other, err := module.Login(ctx, "alice", "alice-password-1")
+	other, err := module.Login(ctx, "alice", "alice-password-1", api.RequestFingerprint{})
 	if err != nil {
 		t.Fatalf("second login: %v", err)
 	}
@@ -94,7 +94,7 @@ func TestChangeEmail_RequiresReauthAndBoundCode(t *testing.T) {
 			t.Fatalf("%s session still resolves after the email change: %v", name, err)
 		}
 	}
-	if _, err := module.Login(ctx, "new@example.com", "alice-password-1"); err != nil {
+	if _, err := module.Login(ctx, "new@example.com", "alice-password-1", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("login with the new address: %v", err)
 	}
 
@@ -282,10 +282,10 @@ func TestResetPassword_NoAccountEnumeration(t *testing.T) {
 	}
 
 	// Old password is dead, new password works, every session was revoked.
-	if _, err := module.Login(ctx, "alice", "alice-password-1"); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := module.Login(ctx, "alice", "alice-password-1", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("old password after reset = %v, want ErrUnauthenticated", err)
 	}
-	if _, err := module.Login(ctx, "alice", "alice-password-2"); err != nil {
+	if _, err := module.Login(ctx, "alice", "alice-password-2", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("new password after reset: %v", err)
 	}
 	if _, err := module.ResolveSession(ctx, alice.Token); !errors.Is(err, api.ErrUnauthenticated) {
@@ -334,7 +334,7 @@ func TestResetPassword_NoAccountEnumeration(t *testing.T) {
 		if err := module.ResetPassword(ctx, "alice@example.com", code, "alice-password-3"); !errors.Is(err, api.ErrInvalid) {
 			t.Fatalf("reset code issued before the password rotation = %v, want ErrInvalid", err)
 		}
-		if _, err := module.Login(ctx, "alice", "alice-password-2"); err != nil {
+		if _, err := module.Login(ctx, "alice", "alice-password-2", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("the rotated password must still work: %v", err)
 		}
 	})
@@ -356,7 +356,7 @@ func TestResetPassword_NoAccountEnumeration(t *testing.T) {
 		if err := module.ResetPassword(ctx, "alice@example.com", legacy, "alice-password-2"); !errors.Is(err, api.ErrInvalid) {
 			t.Fatalf("unbound reset code = %v, want ErrInvalid", err)
 		}
-		if _, err := module.Login(ctx, "alice", "alice-password-1"); err != nil {
+		if _, err := module.Login(ctx, "alice", "alice-password-1", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("the account password must be unchanged: %v", err)
 		}
 	})

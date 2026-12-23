@@ -3,6 +3,8 @@ package api
 import (
 	"errors"
 	"fmt"
+
+	"bashart/backend/foundation/errclass"
 )
 
 // Reason 是机器可读的失败分类。消费方按 reason 分支，不解析错误字符串。
@@ -25,6 +27,12 @@ const (
 	ReasonUnauthorized Reason = "unauthorized"
 	// ReasonNotSupported 请求了本阶段未支持的形状（例如未接线的槽位、未声明的节点类型）。
 	ReasonNotSupported Reason = "not_supported"
+	// ReasonCapabilityUnavailable 切模型或写设定时目标模型的 A 类能力不可解析
+	// （目录不可用 / 模型未登记 / 规格损坏）。整条命令失败，不保留未判定的草稿值（08 D2）。
+	ReasonCapabilityUnavailable Reason = "capability_unavailable"
+	// ReasonUnsupportedValue 显式写入或切模型后保留的 A 类设定值不在当前模型能力支持集内。
+	// 整条命令失败，不静默回退或覆盖（unique source = logicalmodel 发布能力）。
+	ReasonUnsupportedValue Reason = "unsupported_value"
 )
 
 // 机器可读子码：进一步区分同一 reason 下的具体失败面（出网为 "subcode" 字段）。
@@ -86,13 +94,36 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("canvas/%s: %s: %v", e.Reason, e.msg, e.cause)
 }
 
-// Unwrap 暴露底层原因。
-func (e *Error) Unwrap() error { return e.cause }
+// Unwrap 把 canvas 分类错误投影成 errclass 形状，并把底层原因挂在其后：
+// errors.As(err, *errclass.ClassifiedError) 因此能取到统一的 class/code，
+// errors.Is(err, cause) 仍沿 ClassifiedError.Unwrap 命中底层原因。
+func (e *Error) Unwrap() error {
+	return errclass.Wrap(reasonClass(e.Reason), "canvas."+string(e.Reason), e.msg, e.cause)
+}
 
 // Is 让 errors.Is(err, api.ErrInvalidCommand) 这类判定按 reason 成立。
 func (e *Error) Is(target error) bool {
 	t, ok := target.(*Error)
 	return ok && t.Reason == e.Reason
+}
+
+// reasonClass 把 canvas 的 reason 映射到 errclass 的统一分类。这样 surface
+// 用 ClassOf 读取分类来源，而不再维护第二套 reason→status 开关。
+func reasonClass(r Reason) errclass.Class {
+	switch r {
+	case ReasonInvalidCommand, ReasonCapabilityUnavailable, ReasonUnsupportedValue:
+		return errclass.ClassInvalid // 400：参照 invalid_command 的客户端错误分类
+	case ReasonOperationIDReused, ReasonRevisionMismatch, ReasonConflict:
+		return errclass.ClassConflict
+	case ReasonEntityDeleted:
+		return errclass.ClassNotFound
+	case ReasonUnauthorized:
+		return errclass.ClassDenied
+	case ReasonNotSupported:
+		return errclass.ClassInternal // canvas 用 501，属于 transport 例外
+	default:
+		return errclass.ClassInternal
+	}
 }
 
 // 哨兵错误：只用于 errors.Is 判定，不带消息与原因。

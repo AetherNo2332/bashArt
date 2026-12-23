@@ -4,7 +4,67 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/id"
 )
+
+// TestKeyHashUsesHashHex locks the idempotency-key hash to the single
+// length-prefixed rule: the user scope and the trimmed key are distinct parts,
+// so a boundary shift cannot collide, and the value equals foundation/id.HashHex.
+func TestKeyHashUsesHashHex(t *testing.T) {
+	const user = "user-1"
+	if got, want := KeyHash(user, "  replay-1  "), id.HashHex("task.idempotency", user, "replay-1"); got != want {
+		t.Fatalf("KeyHash = %q, want HashHex = %q", got, want)
+	}
+	if KeyHash("ab", "c") == KeyHash("a", "bc") {
+		t.Fatal("KeyHash collides across a part boundary; length prefix is required")
+	}
+	if KeyHash(user, "a") == KeyHash(user, "b") {
+		t.Fatal("KeyHash must be sensitive to the key")
+	}
+}
+
+// TestFingerprintUsesHashHex locks the submission fingerprint to HashHex and
+// keeps the transport idempotency fields excluded from the hashed value.
+func TestFingerprintUsesHashHex(t *testing.T) {
+	base := api.Submission{
+		Target:       api.Target{Kind: "canvas_image", ID: "asset-1"},
+		ConsumerKind: "canvas",
+		Intent:       api.Intent{Capability: "image", Model: "m", Prompt: "a cat"},
+	}
+	a, err := Fingerprint(base)
+	if err != nil {
+		t.Fatalf("Fingerprint: %v", err)
+	}
+	b, err := Fingerprint(base)
+	if err != nil {
+		t.Fatalf("Fingerprint second: %v", err)
+	}
+	if a != b || a == "" {
+		t.Fatalf("fingerprint not deterministic: %q vs %q", a, b)
+	}
+	transportChanged := base
+	transportChanged.IdempotencyKey = "different"
+	transportChanged.ClientID = "client-2"
+	transportChanged.OperationID = "op-2"
+	c, err := Fingerprint(transportChanged)
+	if err != nil {
+		t.Fatalf("Fingerprint(transportChanged): %v", err)
+	}
+	if c != a {
+		t.Fatal("transport idempotency fields must not change the fingerprint")
+	}
+	contentChanged := base
+	contentChanged.Intent.Prompt = "a dog"
+	d, err := Fingerprint(contentChanged)
+	if err != nil {
+		t.Fatalf("Fingerprint(contentChanged): %v", err)
+	}
+	if d == a {
+		t.Fatal("fingerprint must be sensitive to request content")
+	}
+}
 
 // ProtectText is foundation/redact.Text: one sanitizer for bearer tokens,
 // key=value credentials and URL userinfo/query. Every credential family the

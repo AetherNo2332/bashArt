@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import { useT } from '@/i18n/react'
 import { Input } from '@/shared/ui/input'
 import { InputNumber } from '@/shared/ui/input-number'
@@ -7,7 +7,15 @@ import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
 import type { FieldDeclaration } from '../model/field-declarations'
 import { clampGenerationCount, GENERATION_COUNT_MAX } from '../model/generation-count'
-import { fieldLabelKey } from '../model/panel-fields'
+import {
+  capabilityIncompatibilities,
+  fieldDisplayDefault,
+  fieldOptionsFor,
+  modelRefOfNode,
+  type CanvasModelCapability,
+  type CanvasModelChoice,
+} from '../model/model-capability'
+import { fieldLabelKey, resolveFieldLabel, resolveFieldOptionLabel } from '../model/panel-fields'
 import { descriptorFor } from '../model/registry'
 import { selectFieldValue } from '../model/selectors'
 import { useCanvasStore } from '../model/store'
@@ -40,6 +48,13 @@ export function NodeFieldForm(props: {
   longtextVariant?: 'default' | 'composer'
   onCommitField(nodeId: string, path: string, value: FieldValue): void
 }): ReactElement | null {
+  // 当前节点所选模型的能力（外部 logicalmodel 数据经 store 投影；无模型 / 未加载 = undefined）。
+  const capability = useCanvasStore((state) => {
+    const node = state.document.nodes[props.nodeId]
+    const ref = node ? modelRefOfNode(node) : undefined
+    return ref ? state.modelCapabilities[ref]?.capability : undefined
+  })
+  const modelChoices = useCanvasStore((state) => state.modelCatalogChoices)
   if (props.fields.length === 0) return null
 
   return (
@@ -52,6 +67,8 @@ export function NodeFieldForm(props: {
           field={field}
           panelWidth={props.panelWidth}
           longtextVariant={props.longtextVariant}
+          capability={capability}
+          modelChoices={modelChoices}
           onCommitField={props.onCommitField}
         />
       ))}
@@ -65,6 +82,8 @@ interface FieldProps {
   field: FieldDeclaration
   panelWidth?: number
   longtextVariant?: 'default' | 'composer'
+  capability?: CanvasModelCapability
+  modelChoices: readonly CanvasModelChoice[]
   onCommitField(nodeId: string, path: string, value: FieldValue): void
 }
 
@@ -77,6 +96,7 @@ function FieldControl(props: FieldProps) {
     case 'number':
       return <NumberField {...props} />
     case 'select':
+      if (props.field.optionsFrom === 'modelCatalog') return <ModelCatalogField {...props} />
       return <SelectField {...props} />
     case 'ratio':
       return <RatioField {...props} />
@@ -235,13 +255,75 @@ function NumberField(props: FieldProps) {
   )
 }
 
-function SelectField(props: FieldProps) {
-  const { nodeId, field } = props
+/**
+ * 模型选择：候选来自 logicalmodel 公共目录（`modelChoices`，经端口投影进 store），
+ * 按节点类型声明的模型能力轴过滤；目录未接通 / 无候选时退回文本输入，不写死模型清单。
+ */
+function ModelCatalogField(props: FieldProps) {
+  const { nodeId, nodeType, field, modelChoices, onCommitField } = props
   const t = useT()
   const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
-  // D-B02：候选目前是声明里的静态枚举；真实候选目录（模型 / 比例 / 尺寸）归 logicalmodel，未接。
-  const options = field.values ?? []
+  const node = useCanvasStore((state) => state.document.nodes[nodeId])
+  const modelCapabilities = useCanvasStore((state) => state.modelCapabilities)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const axis = descriptorFor(nodeType)?.modelCapability
+  const choices = modelChoices.filter(
+    (choice) => choice.enabled && (axis === undefined || choice.capability === axis),
+  )
+  if (choices.length === 0) return <TextField {...props} />
   const selected = typeof value === 'string' && value.length > 0 ? value : undefined
+
+  const handleSelect = (next: string) => {
+    if (next === selected) return
+    const entry = modelCapabilities[next]
+    if (!entry || entry.status === 'loading') {
+      setError(t('canvas.modelSwitch.capabilityLoading'))
+      return
+    }
+    if (entry.status !== 'ready' || !entry.capability) {
+      setError(t('canvas.modelSwitch.capabilityFailed'))
+      return
+    }
+    // 以后端发布的模型能力做切模型预检：支持的值保持原样；不支持的直接报错、不提交。
+    const conflicts = node ? capabilityIncompatibilities(node, entry.capability) : []
+    if (conflicts.length > 0) {
+      const values = conflicts.map((item) => `${resolveFieldLabel(item.key, t)}=${item.value}`).join(', ')
+      const choice = choices.find((item) => item.ref === next)
+      setError(t('canvas.modelSwitch.unsupported', { model: choice?.name || choice?.code || next, values }))
+      return
+    }
+    setError(undefined)
+    onCommitField(nodeId, field.key, next)
+  }
+
+  return (
+    <div className="block">
+      <FieldLabel field={field} />
+      <Select
+        value={selected}
+        onValueChange={handleSelect}
+        options={choices.map((choice) => ({ value: choice.ref, label: choice.name || choice.code }))}
+        placeholder={t(fieldLabelKey(field))}
+        className="w-full"
+      />
+      {error ? (
+        <p role="alert" data-model-switch-error className="mt-1 text-caption text-danger">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function SelectField(props: FieldProps) {
+  const { nodeId, field, capability } = props
+  const t = useT()
+  const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
+  const options = fieldOptionsFor(field, capability)
+  // 能力候选字段：模型未选 / 能力尚未加载 / 该模型不支持此维度时不渲染控件。
+  if (field.optionsFrom === 'capability' && options.length === 0) return null
+  const selected =
+    typeof value === 'string' && value.length > 0 ? value : fieldDisplayDefault(field, capability)
 
   return (
     <div className="block">
@@ -249,7 +331,10 @@ function SelectField(props: FieldProps) {
       <Select
         value={selected}
         onValueChange={(next: string) => props.onCommitField(nodeId, field.key, next)}
-        options={options.map((option) => ({ value: option, label: option }))}
+        options={options.map((option) => ({
+          value: option,
+          label: resolveFieldOptionLabel(field, option, t),
+        }))}
         placeholder={t(fieldLabelKey(field))}
         className="w-full"
       />
@@ -258,21 +343,25 @@ function SelectField(props: FieldProps) {
 }
 
 /**
- * 比例选择：候选仍是声明里的静态枚举 `field.values`，外观换成等比矩形图标网格（老 ImageSizePicker）。
+ * 比例选择：候选取字段声明 `values` 或当前模型能力 `capability.options[field.key]`
+ * （模型支持哪些比例归 logicalmodel，canvas 不维护清单）；外观是等比矩形图标网格。
  * 选中即提交（与 select 同一条即时写路径，不走草稿）。
  */
 function RatioField(props: FieldProps) {
-  const { nodeId, field, onCommitField } = props
+  const { nodeId, field, capability, onCommitField } = props
   const t = useT()
   const value = useCanvasStore((state) => selectFieldValue(state, nodeId, field.key))
-  const selected = typeof value === 'string' && value.length > 0 ? value : undefined
+  const options = fieldOptionsFor(field, capability)
+  if (field.optionsFrom === 'capability' && options.length === 0) return null
+  const selected =
+    typeof value === 'string' && value.length > 0 ? value : fieldDisplayDefault(field, capability)
 
   return (
     <div className="block">
       <FieldLabel field={field} />
       <RatioPicker
         value={selected}
-        options={field.values ?? []}
+        options={options}
         ariaLabel={t(fieldLabelKey(field))}
         onValueChange={(next) => onCommitField(nodeId, field.key, next)}
       />

@@ -31,11 +31,16 @@ describe('字段写入预检', () => {
     })
   })
 
-  test('enum_invalid：枚举取值不在声明表内', () => {
-    expect(evaluateFieldWrite('image', 'ratio', '3:2', 'user')).toEqual({
+  test('enum_invalid：静态枚举取值不在声明表内（B 类开关 sizeSource）', () => {
+    expect(evaluateFieldWrite('image', 'sizeSource', 'guess', 'user')).toEqual({
       ok: false,
       reason: 'enum_invalid',
     })
+    expect(evaluateFieldWrite('image', 'sizeSource', 'manual', 'user')).toEqual({ ok: true })
+  })
+
+  test('外部候选字段（ratio 等）不在本地按静态枚举拒绝：取值合法性由模型能力与服务端写核判定', () => {
+    expect(evaluateFieldWrite('image', 'ratio', '3:2', 'user')).toEqual({ ok: true })
   })
 
   test('required_empty：必填字段为空', () => {

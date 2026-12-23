@@ -11,6 +11,7 @@ package assembly_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -26,6 +27,7 @@ import (
 	"bashart/backend/capability/assets"
 	assetsapi "bashart/backend/capability/assets/api"
 	identityapi "bashart/backend/capability/identity/api"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
 )
 
 // ------------------------------------------------------------ wire envelopes
@@ -90,14 +92,32 @@ func (g *assetsSurfaceGraph) chunkCall(session *identityapi.Session, uploadKey s
 	return g.do(http.MethodPost, target, session, string(data))
 }
 
-func (g *assetsSurfaceGraph) grant(admin *identityapi.Session, userID string, granted int64) assetsapi.QuotaStatus {
+// issueGrant issues one permanent admin grant through the real admin endpoint
+// and returns the recorded ledger row.
+func (g *assetsSurfaceGraph) issueGrant(admin *identityapi.Session, userID string, bytes int64) grantWire {
 	g.t.Helper()
-	rec := g.jsonCall(http.MethodPost, "/assets/admin/grants", admin, map[string]any{
-		"user_id":       userID,
-		"granted_bytes": granted,
-	})
-	assetsExpectStatus(g.t, rec, http.StatusOK)
-	return decodeAssetsBody[assetsQuotaBody](g.t, rec).Quota
+	rec := g.jsonCall(http.MethodPost, "/storage-quota/admin/users/"+url.QueryEscape(userID)+"/storage-grants", admin,
+		map[string]any{"bytes": bytes, "duration_days": 0})
+	assetsExpectStatus(g.t, rec, http.StatusCreated)
+	return decodeAssetsBody[grantWire](g.t, rec)
+}
+
+// seedOverLimit inserts a states row already over the finite base with the grace
+// clock backdated by backdate, bypassing admission to pre-seed the over-limit
+// state the admission tests verify against.
+func (g *assetsSurfaceGraph) seedOverLimit(userID string, used int64, backdate time.Duration) {
+	g.t.Helper()
+	ts := g.now.Add(-backdate).UTC().Format("2006-01-02T15:04:05.000000000Z07:00")
+	if _, err := g.db.ExecContext(context.Background(),
+		`INSERT INTO user_storage_states (user_id, used_bytes, over_limit_since, updated_at)
+		  VALUES (?, ?, ?, ?)
+		  ON CONFLICT(user_id) DO UPDATE SET
+		    used_bytes = excluded.used_bytes,
+		    over_limit_since = excluded.over_limit_since,
+		    updated_at = excluded.updated_at`,
+		userID, used, ts, ts); err != nil {
+		g.t.Fatalf("seed over-limit state: %v", err)
+	}
 }
 
 func (g *assetsSurfaceGraph) register(session *identityapi.Session, uploadKey string, size int64, kind string) assetsapi.Resource {
@@ -111,11 +131,11 @@ func (g *assetsSurfaceGraph) register(session *identityapi.Session, uploadKey st
 	return decodeAssetsBody[assetsResourceBody](g.t, rec).Resource
 }
 
-func (g *assetsSurfaceGraph) quota(session *identityapi.Session) assetsapi.QuotaStatus {
+func (g *assetsSurfaceGraph) quota(session *identityapi.Session) quotaWire {
 	g.t.Helper()
-	rec := g.jsonCall(http.MethodGet, "/assets/quota", session, nil)
+	rec := g.jsonCall(http.MethodGet, "/storage-quota/status", session, nil)
 	assetsExpectStatus(g.t, rec, http.StatusOK)
-	return decodeAssetsBody[assetsQuotaBody](g.t, rec).Quota
+	return decodeAssetsBody[quotaWire](g.t, rec)
 }
 
 func (g *assetsSurfaceGraph) createFolder(session *identityapi.Session, parentID, name string) assetsapi.AssetFolder {
@@ -203,40 +223,45 @@ func TestAssetsHTTP_RequiresAuth(t *testing.T) {
 	g := newAssetsSurfaceGraph(t)
 
 	anonymous := []struct {
-		name   string
-		method string
-		target string
-		body   string
+		name       string
+		method     string
+		target     string
+		body       string
+		anonStatus int
+		anonCode   string
+		adminCode  string
 	}{
-		{"quota read", http.MethodGet, "/assets/quota", ""},
-		{"resolve issue", http.MethodGet, "/assets/resolve?resource_id=r1&mode=file", ""},
-		{"resolve decode", http.MethodGet, "/assets/resolve?d=not-a-token", ""},
-		{"catalog asset read", http.MethodGet, "/assets/catalog/assets/a1", ""},
-		{"catalog version pin", http.MethodGet, "/assets/catalog/assets/a1/versions/1", ""},
-		{"reserve upload", http.MethodPost, "/assets/uploads/reserve", `{"upload_key":"k1","total_size":10}`},
-		{"chunk upload", http.MethodPost, "/assets/uploads/chunk?upload_key=k1&index=0&total_size=10", "0123456789"},
-		{"complete upload", http.MethodPost, "/assets/uploads/complete", `{"upload_key":"k1","total_size":10}`},
-		{"register resource", http.MethodPost, "/assets/register", `{"upload_key":"k1","total_size":10}`},
-		{"probe media", http.MethodPost, "/assets/probe", "not media"},
-		{"release upload", http.MethodDelete, "/assets/uploads/k1", ""},
-		{"delete resource", http.MethodDelete, "/assets/resources/r1", ""},
-		{"create folder", http.MethodPost, "/assets/catalog/folders", `{"name":"f"}`},
-		{"create asset", http.MethodPost, "/assets/catalog/assets", `{"name":"a"}`},
-		{"add version", http.MethodPost, "/assets/catalog/assets/a1/versions", `{"resource_id":"r1"}`},
-		{"add representation", http.MethodPost, "/assets/catalog/versions/v1/representations", `{"kind":"thumbnail","resource_id":"r1"}`},
-		{"admin quota", http.MethodGet, "/assets/admin/quota?user_id=u1", ""},
-		{"admin grant", http.MethodPost, "/assets/admin/grants", `{"user_id":"u1","granted_bytes":1}`},
-		{"admin deletion retry", http.MethodPost, "/assets/admin/deletions/retry", ""},
-		{"admin offload drain", http.MethodPost, "/assets/admin/offload/drain", ""},
-		{"admin probe backfill", http.MethodPost, "/assets/admin/probe/backfill", ""},
+		{"quota read", http.MethodGet, "/storage-quota/status", "", http.StatusUnauthorized, "storagequota.unauthenticated", ""},
+		{"resolve issue", http.MethodGet, "/assets/resolve?resource_id=r1&mode=file", "", http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"resolve decode", http.MethodGet, "/assets/resolve?d=not-a-token", "", http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"catalog asset read", http.MethodGet, "/assets/catalog/assets/a1", "", http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"catalog version pin", http.MethodGet, "/assets/catalog/assets/a1/versions/1", "", http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"reserve upload", http.MethodPost, "/assets/uploads/reserve", `{"upload_key":"k1","total_size":10}`, http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"chunk upload", http.MethodPost, "/assets/uploads/chunk?upload_key=k1&index=0&total_size=10", "0123456789", http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"complete upload", http.MethodPost, "/assets/uploads/complete", `{"upload_key":"k1","total_size":10}`, http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"register resource", http.MethodPost, "/assets/register", `{"upload_key":"k1","total_size":10}`, http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"probe media", http.MethodPost, "/assets/probe", "not media", http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"release upload", http.MethodDelete, "/assets/uploads/k1", "", http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"delete resource", http.MethodDelete, "/assets/resources/r1", "", http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"create folder", http.MethodPost, "/assets/catalog/folders", `{"name":"f"}`, http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"create asset", http.MethodPost, "/assets/catalog/assets", `{"name":"a"}`, http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"add version", http.MethodPost, "/assets/catalog/assets/a1/versions", `{"resource_id":"r1"}`, http.StatusUnauthorized, "assets.unauthenticated", ""},
+		{"add representation", http.MethodPost, "/assets/catalog/versions/v1/representations", `{"kind":"thumbnail","resource_id":"r1"}`, http.StatusUnauthorized, "assets.unauthenticated", ""},
+		// The storagequota admin axis authenticates before authorizing:
+		// anonymous callers get 401 and a signed-in non-administrator gets 403.
+		{"admin overview", http.MethodGet, "/storage-quota/admin/users/u1/storage", "", http.StatusUnauthorized, "storagequota.unauthenticated", "storagequota.forbidden"},
+		{"admin issue grant", http.MethodPost, "/storage-quota/admin/users/u1/storage-grants", `{"bytes":1}`, http.StatusUnauthorized, "storagequota.unauthenticated", "storagequota.forbidden"},
+		{"admin deletion retry", http.MethodPost, "/assets/admin/deletions/retry", "", http.StatusUnauthorized, "assets.unauthenticated", "assets.forbidden"},
+		{"admin offload drain", http.MethodPost, "/assets/admin/offload/drain", "", http.StatusUnauthorized, "assets.unauthenticated", "assets.forbidden"},
+		{"admin probe backfill", http.MethodPost, "/assets/admin/probe/backfill", "", http.StatusUnauthorized, "assets.unauthenticated", "assets.forbidden"},
 		// The legacy shape from the old guard test: an unauthenticated write on
 		// an unknown path is still refused by the guard with 401.
-		{"legacy write shape", http.MethodPost, "/assets/upload", ""},
+		{"legacy write shape", http.MethodPost, "/assets/upload", "", http.StatusUnauthorized, "assets.unauthenticated", ""},
 	}
 	for _, tc := range anonymous {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := g.do(tc.method, tc.target, nil, tc.body)
-			assetsExpectError(t, rec, http.StatusUnauthorized, "assets.unauthenticated")
+			assetsExpectError(t, rec, tc.anonStatus, tc.anonCode)
 		})
 	}
 
@@ -244,7 +269,7 @@ func TestAssetsHTTP_RequiresAuth(t *testing.T) {
 	for _, tc := range anonymous[16:21] {
 		t.Run("non-admin "+tc.name, func(t *testing.T) {
 			rec := g.do(tc.method, tc.target, &g.bob, tc.body)
-			assetsExpectError(t, rec, http.StatusForbidden, "assets.forbidden")
+			assetsExpectError(t, rec, http.StatusForbidden, tc.adminCode)
 		})
 	}
 
@@ -301,16 +326,15 @@ func TestAssetsHTTP_OwnerScoped(t *testing.T) {
 	aliceResource := g.register(&g.alice, "alice-photo", 10, "image")
 	bobResource := g.register(&g.bob, "bob-photo", 10, "image")
 
-	// Quota is self-scoped: alice sees her own 10 bytes only, and naming bob is
-	// refused rather than answered.
+	// Quota is self-scoped: each caller reads only its own 10 bytes. The status
+	// endpoint resolves the caller itself; there is no user_id query to name
+	// another account.
 	if got := g.quota(&g.alice); got.UsedBytes != 10 || got.UserID != g.alice.UserID {
 		t.Fatalf("alice quota = %+v", got)
 	}
 	if got := g.quota(&g.bob); got.UsedBytes != 10 || got.UserID != g.bob.UserID {
 		t.Fatalf("bob quota = %+v", got)
 	}
-	assetsExpectError(t, g.jsonCall(http.MethodGet, "/assets/quota?user_id="+url.QueryEscape(g.bob.UserID), &g.alice, nil),
-		http.StatusForbidden, "assets.forbidden")
 
 	// Resolve is owner scoped: bob cannot mint a URL for alice's resource.
 	assetsExpectError(t, g.jsonCall(http.MethodGet, "/assets/resolve?resource_id="+url.QueryEscape(aliceResource.ID)+"&mode=file", &g.bob, nil),
@@ -396,18 +420,15 @@ func TestAssetsHTTP_OwnerScoped(t *testing.T) {
 func TestAssetsHTTP_UploadOverQuotaWritesNothing(t *testing.T) {
 	g := newAssetsSurfaceGraph(t)
 	// The quota rule admits the first breach that starts the grace window; once
-	// that window is over, writes are refused. Raise the account into that state
-	// with real rows: 1000 used bytes and a grant lowered to 100, then the clock
-	// moves past the seven-day grace.
-	if quota := g.grant(&g.admin, g.alice.UserID, 1000); quota.GrantedBytes != 1000 {
-		t.Fatalf("granted bytes = %d, want 1000", quota.GrantedBytes)
-	}
+	// that window is over, writes are refused. Pre-seed the account over the finite
+	// base with the grace clock already backdated past the seven-day window.
 	seed := g.register(&g.alice, "seed-photo", 1000, "image")
-	g.grant(&g.admin, g.alice.UserID, 100)
-	*g.now = g.now.Add(assets.StorageOverLimitGracePeriod + time.Minute)
+	used := storagequotaapi.DefaultBaseBytes + 1000
+	g.seedOverLimit(g.alice.UserID, used, storagequotaapi.StorageOverLimitGracePeriod+time.Minute)
+	*g.now = g.now.Add(storagequotaapi.StorageOverLimitGracePeriod + time.Minute)
 	// Seven days later the old sessions are past their lifetime.
 	g.refreshSessions(t)
-	if status := g.quota(&g.alice); !status.OverLimit || !status.GraceExpired || status.UsedBytes != 1000 {
+	if status := g.quota(&g.alice); !status.OverLimit || !status.GraceExpired || status.UsedBytes != used {
 		t.Fatalf("quota before over-quota writes = %+v", status)
 	}
 	objectsBefore := g.objectCount()
@@ -452,13 +473,13 @@ func TestAssetsHTTP_UploadOverQuotaWritesNothing(t *testing.T) {
 	if got := g.scalar(`SELECT COUNT(*) FROM resources WHERE id = ?`, seed.ID); got != 1 {
 		t.Fatalf("seed resource rows = %d, want 1", got)
 	}
-	if got := g.usedBytes(g.alice.UserID); got != 1000 {
-		t.Fatalf("alice used_bytes after over-quota uploads = %d, want unchanged 1000", got)
+	if got := g.usedBytes(g.alice.UserID); got != used {
+		t.Fatalf("alice used_bytes after over-quota uploads = %d, want unchanged %d", got, used)
 	}
 	if got := g.objectCount(); got != objectsBefore {
 		t.Fatalf("stored objects after over-quota uploads = %d, want %d", got, objectsBefore)
 	}
-	if got := g.quota(&g.alice); got.UsedBytes != 1000 || got.ReservedBytes != 0 {
+	if got := g.quota(&g.alice); got.UsedBytes != used || got.ReservedBytes != 0 {
 		t.Fatalf("quota after over-quota uploads = %+v", got)
 	}
 
@@ -466,11 +487,11 @@ func TestAssetsHTTP_UploadOverQuotaWritesNothing(t *testing.T) {
 	// request above the daily upload budget passes the status guard and is
 	// refused by the capability's admission check, with no row written.
 	rec = g.jsonCall(http.MethodPost, "/assets/uploads/reserve", &g.bob,
-		map[string]any{"upload_key": "daily-over", "total_size": assets.DailyUploadBudgetBytes + 1})
-	assetsExpectError(t, rec, 507, "assets.over_limit")
+		map[string]any{"upload_key": "daily-over", "total_size": storagequotaapi.DailyUploadBudgetBytes + 1})
+	assetsExpectError(t, rec, 507, "storagequota.daily_budget_exceeded")
 	rec = g.jsonCall(http.MethodPost, "/assets/register", &g.bob,
-		map[string]any{"upload_key": "daily-over-direct", "total_size": assets.DailyUploadBudgetBytes + 1, "kind": "image"})
-	assetsExpectError(t, rec, 507, "assets.over_limit")
+		map[string]any{"upload_key": "daily-over-direct", "total_size": storagequotaapi.DailyUploadBudgetBytes + 1, "kind": "image"})
+	assetsExpectError(t, rec, 507, "storagequota.daily_budget_exceeded")
 	if got := g.scalar(`SELECT COUNT(*) FROM upload_reservations WHERE user_id = ?`, g.bob.UserID); got != 0 {
 		t.Fatalf("bob reservation rows = %d, want 0", got)
 	}
@@ -488,15 +509,11 @@ func TestAssetsHTTP_UploadOverQuotaWritesNothing(t *testing.T) {
 
 func TestAssetsHTTP_DeleteAllowedWhenOverLimit(t *testing.T) {
 	g := newAssetsSurfaceGraph(t)
-	g.grant(&g.admin, g.alice.UserID, 1000)
 	resource := g.register(&g.alice, "photo", 1000, "image")
-	if got := g.usedBytes(g.alice.UserID); got != 1000 {
-		t.Fatalf("used_bytes before lowering the grant = %d, want 1000", got)
-	}
-
-	// Lower the grant below usage: the seven-day grace clock starts now.
-	g.grant(&g.admin, g.alice.UserID, 100)
-	*g.now = g.now.Add(assets.StorageOverLimitGracePeriod + time.Minute)
+	// Pre-seed the account over the finite base with the grace clock backdated.
+	used := storagequotaapi.DefaultBaseBytes + 1000
+	g.seedOverLimit(g.alice.UserID, used, storagequotaapi.StorageOverLimitGracePeriod+time.Minute)
+	*g.now = g.now.Add(storagequotaapi.StorageOverLimitGracePeriod + time.Minute)
 	g.refreshSessions(t)
 
 	status := g.quota(&g.alice)
@@ -523,12 +540,14 @@ func TestAssetsHTTP_DeleteAllowedWhenOverLimit(t *testing.T) {
 		t.Fatalf("assets written while over limit = %d, want 0", got)
 	}
 
-	// An administrator can still read the quota while the account is over limit:
-	// the admin routes are not behind the write guard.
-	rec = g.do(http.MethodGet, "/assets/admin/quota?user_id="+url.QueryEscape(g.alice.UserID), &g.admin, "")
+	// An administrator can still read the storage overview while the account is
+	// over limit: the admin routes are not behind the write guard. The overview
+	// projects usage/effective/base and the grant ledger, not the grace flags
+	// (those stay on the self status read model).
+	rec = g.do(http.MethodGet, "/storage-quota/admin/users/"+url.QueryEscape(g.alice.UserID)+"/storage", &g.admin, "")
 	assetsExpectStatus(t, rec, http.StatusOK)
-	if got := decodeAssetsBody[assetsQuotaBody](t, rec).Quota; !got.OverLimit || !got.GraceExpired {
-		t.Fatalf("admin quota = %+v, want over limit with expired grace", got)
+	if got := decodeAssetsBody[overviewWire](t, rec); got.UsedBytes != used {
+		t.Fatalf("admin overview = %+v, want used bytes %d", got, used)
 	}
 
 	// DELETE is the guard's explicit exemption: the over-limit account can free
@@ -539,8 +558,8 @@ func TestAssetsHTTP_DeleteAllowedWhenOverLimit(t *testing.T) {
 	if len(result.Deleted) != 1 || result.Deleted[0] != resource.ID {
 		t.Fatalf("delete result = %+v", result)
 	}
-	if got := g.usedBytes(g.alice.UserID); got != 0 {
-		t.Fatalf("used_bytes after delete = %d, want 0", got)
+	if got := g.usedBytes(g.alice.UserID); got != storagequotaapi.DefaultBaseBytes {
+		t.Fatalf("used_bytes after delete = %d, want the finite base %d", got, storagequotaapi.DefaultBaseBytes)
 	}
 	if got := g.scalar(`SELECT COUNT(*) FROM resources WHERE id = ?`, resource.ID); got != 0 {
 		t.Fatalf("resource row survived delete: %d", got)
@@ -549,7 +568,7 @@ func TestAssetsHTTP_DeleteAllowedWhenOverLimit(t *testing.T) {
 		t.Fatal("object bytes survived delete")
 	}
 	after := g.quota(&g.alice)
-	if after.OverLimit || after.GraceExpired || after.UsedBytes != 0 {
+	if after.OverLimit || after.GraceExpired || after.UsedBytes != storagequotaapi.DefaultBaseBytes {
 		t.Fatalf("quota after delete = %+v, want writable again", after)
 	}
 
@@ -734,7 +753,12 @@ func TestAssetsHTTP_ResolveDecodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse resolved url: %v", err)
 	}
-	if parsed.Scheme != "https" || parsed.Host != "cdn.example.test" || parsed.Path != "/objects/"+g.alice.UserID+"/photo.png" {
+	// The storage.system row written above carries no cdn_auth_mode, so the
+	// delivery policy reads the origin directly: the URL is the endpoint plus
+	// bucket-path style object key, still sealed with the ?d= descriptor token.
+	// A CDN link requires an explicit public/qiniu cdn_auth_mode on the
+	// platform storage configuration.
+	if parsed.Scheme != "https" || parsed.Host != "oss.example.test" || parsed.Path != "/assets/objects/"+g.alice.UserID+"/photo.png" {
 		t.Fatalf("resolved url = %q", resolved.URL)
 	}
 	token := tokenFromURL(t, resolved.URL)
@@ -917,23 +941,27 @@ func TestAssetsHTTP_ProbeAdminAndMaintenance(t *testing.T) {
 	rec = g.do(http.MethodPost, "/assets/probe", &g.alice, "not media")
 	assetsExpectStatus(t, rec, http.StatusBadRequest)
 
-	// Admin quota/grant routes: live admin succeeds, a non-admin is refused.
-	if got := g.grant(&g.admin, g.alice.UserID, 500); got.GrantedBytes != 500 || got.UserID != g.alice.UserID {
-		t.Fatalf("grant response = %+v", got)
+	// Admin grant ledger routes: live admin succeeds, a non-admin is refused.
+	grant := g.issueGrant(&g.admin, g.alice.UserID, 500)
+	if grant.Bytes != 500 || grant.UserID != g.alice.UserID {
+		t.Fatalf("grant response = %+v", grant)
 	}
-	rec = g.do(http.MethodGet, "/assets/admin/quota?user_id="+url.QueryEscape(g.alice.UserID), &g.admin, "")
+	rec = g.do(http.MethodGet, "/storage-quota/admin/users/"+url.QueryEscape(g.alice.UserID)+"/storage", &g.admin, "")
 	assetsExpectStatus(t, rec, http.StatusOK)
-	if got := decodeAssetsBody[assetsQuotaBody](t, rec).Quota; got.GrantedBytes != 500 || got.UserID != g.alice.UserID {
-		t.Fatalf("admin quota read = %+v", got)
+	overview := decodeAssetsBody[overviewWire](t, rec)
+	if overview.BaseBytes != storagequotaapi.DefaultBaseBytes ||
+		overview.EffectiveBytes != storagequotaapi.DefaultBaseBytes+500 ||
+		len(overview.Grants) != 1 || overview.Grants[0].Bytes != 500 {
+		t.Fatalf("admin storage overview = %+v", overview)
 	}
-	assetsExpectError(t, g.jsonCall(http.MethodGet, "/assets/admin/quota?user_id="+url.QueryEscape(g.alice.UserID), &g.bob, nil),
-		http.StatusForbidden, "assets.forbidden")
-	assetsExpectError(t, g.jsonCall(http.MethodGet, "/assets/admin/quota", &g.admin, nil),
-		http.StatusBadRequest, "assets.invalid_input")
-	assetsExpectError(t, g.jsonCall(http.MethodPost, "/assets/admin/grants", &g.admin,
-		map[string]any{"user_id": g.alice.UserID}), http.StatusBadRequest, "assets.invalid_input")
-	assetsExpectError(t, g.jsonCall(http.MethodPost, "/assets/admin/grants", &g.admin,
-		map[string]any{"user_id": g.alice.UserID, "granted_bytes": -1}), http.StatusBadRequest, "assets.invalid_input")
+	// The admin overview route refuses a non-administrator.
+	assetsExpectError(t, g.jsonCall(http.MethodGet, "/storage-quota/admin/users/"+url.QueryEscape(g.alice.UserID)+"/storage", &g.bob, nil),
+		http.StatusForbidden, "storagequota.forbidden")
+	// Grant issuance validation: bytes are required and positive.
+	assetsExpectError(t, g.jsonCall(http.MethodPost, "/storage-quota/admin/users/"+url.QueryEscape(g.alice.UserID)+"/storage-grants", &g.admin,
+		map[string]any{"duration_days": 0}), http.StatusBadRequest, "storagequota.invalid_input")
+	assetsExpectError(t, g.jsonCall(http.MethodPost, "/storage-quota/admin/users/"+url.QueryEscape(g.alice.UserID)+"/storage-grants", &g.admin,
+		map[string]any{"bytes": -1, "duration_days": 0}), http.StatusBadRequest, "storagequota.invalid_input")
 
 	// Maintenance sweeps: each is the capability's existing rule, triggered as
 	// the live administrator. With no due work they report zero.

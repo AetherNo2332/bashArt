@@ -204,19 +204,24 @@ func (h *Handler) adminAnnouncementUpdate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var body struct {
-		Title           *string `json:"title"`
-		Content         *string `json:"content"`
-		ImageResourceID *string `json:"image_resource_id"`
-		Level           *string `json:"level"`
-		Pinned          *bool   `json:"pinned"`
+		Title            *string `json:"title"`
+		Content          *string `json:"content"`
+		ImageResourceID  *string `json:"image_resource_id"`
+		Level            *string `json:"level"`
+		Pinned           *bool   `json:"pinned"`
+		ExpectedRevision *int64  `json:"expected_revision"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON announcement patch")
 		return
 	}
+	expectedRevision, ok := parseExpectedRevision(w, body.ExpectedRevision)
+	if !ok {
+		return
+	}
 	updated, err := h.announcements.UpdateAnnouncement(r.Context(), actor, id, api.UpdateAnnouncementInput{
 		Title: body.Title, Content: body.Content, ImageResourceID: body.ImageResourceID,
-		Level: body.Level, Pinned: body.Pinned,
+		Level: body.Level, Pinned: body.Pinned, ExpectedRevision: expectedRevision,
 	})
 	if err != nil {
 		writeClassified(w, err)
@@ -235,7 +240,18 @@ func (h *Handler) adminAnnouncementClose(w http.ResponseWriter, r *http.Request,
 		methodNotAllowed(w, "POST")
 		return
 	}
-	closed, err := h.announcements.CloseAnnouncement(r.Context(), actor, id)
+	var body struct {
+		ExpectedRevision *int64 `json:"expected_revision"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON announcement close request")
+		return
+	}
+	expectedRevision, ok := parseExpectedRevision(w, body.ExpectedRevision)
+	if !ok {
+		return
+	}
+	closed, err := h.announcements.CloseAnnouncement(r.Context(), actor, id, expectedRevision)
 	if err != nil {
 		writeClassified(w, err)
 		return
@@ -345,17 +361,22 @@ func (h *Handler) adminBannerUpdate(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 	var body struct {
-		Title      *string              `json:"title"`
-		TitleRuns  []api.BannerTitleRun `json:"title_runs"`
-		NoticeType *string              `json:"notice_type"`
-		Link       *string              `json:"link"`
-		Status     *string              `json:"status"`
-		SortOrder  *int                 `json:"sort_order"`
-		StartsAt   *string              `json:"starts_at"`
-		EndsAt     *string              `json:"ends_at"`
+		Title            *string              `json:"title"`
+		TitleRuns        []api.BannerTitleRun `json:"title_runs"`
+		NoticeType       *string              `json:"notice_type"`
+		Link             *string              `json:"link"`
+		Status           *string              `json:"status"`
+		SortOrder        *int                 `json:"sort_order"`
+		StartsAt         *string              `json:"starts_at"`
+		EndsAt           *string              `json:"ends_at"`
+		ExpectedRevision *int64               `json:"expected_revision"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "announcements.body", "request body must be a JSON banner patch")
+		return
+	}
+	expectedRevision, ok := parseExpectedRevision(w, body.ExpectedRevision)
+	if !ok {
 		return
 	}
 	var startsAt, endsAt *time.Time
@@ -369,6 +390,7 @@ func (h *Handler) adminBannerUpdate(w http.ResponseWriter, r *http.Request, id s
 	updated, err := h.banners.UpdateBanner(r.Context(), actor, id, api.UpdateBannerInput{
 		Title: body.Title, TitleRuns: body.TitleRuns, NoticeType: body.NoticeType, Link: body.Link,
 		Status: body.Status, SortOrder: body.SortOrder, StartsAt: startsAt, EndsAt: endsAt,
+		ExpectedRevision: expectedRevision,
 	})
 	if err != nil {
 		writeClassified(w, err)
@@ -449,6 +471,21 @@ func parseOptionalWindow(startsAt, endsAt *string) (*time.Time, *time.Time, erro
 	return starts, ends, nil
 }
 
+// parseExpectedRevision requires every compare-and-swap write to carry the
+// positive revision the administrator read. A missing or non-positive value
+// never reaches the capability and is rejected as a 400.
+func parseExpectedRevision(w http.ResponseWriter, raw *int64) (int64, bool) {
+	if raw == nil {
+		httpx.WriteError(w, http.StatusBadRequest, "announcements.revision", "expected_revision is required")
+		return 0, false
+	}
+	if *raw < 1 {
+		httpx.WriteError(w, http.StatusBadRequest, "announcements.revision", "expected_revision must be a positive integer")
+		return 0, false
+	}
+	return *raw, true
+}
+
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	return httpx.DecodeJSON(w, r, dst, maxJSONBody)
 }
@@ -469,6 +506,8 @@ func classify(err error) (errclass.Class, string, string) {
 		return errclass.ClassInvalid, "announcements.invalid", err.Error()
 	case errors.Is(err, api.ErrNotFound):
 		return errclass.ClassNotFound, "announcements.not_found", "announcement does not exist"
+	case errors.Is(err, api.ErrRevisionConflict):
+		return errclass.ClassConflict, "announcements.conflict", "announcement revision is stale"
 	case errors.Is(err, api.ErrStoreUnavailable):
 		return errclass.ClassUnavailable, "announcements.unavailable", "announcements store unavailable"
 	}

@@ -2,11 +2,11 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
 
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 	"bashart/backend/modules/project/api"
 )
@@ -80,7 +80,7 @@ WHERE project_id = ? AND asset_id = ? AND asset_version_id = ?`,
 		if err == nil {
 			return fmt.Errorf("%w: this asset version is already linked to the project", api.ErrConflict)
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, sqldb.ErrNoRows) {
 			return err
 		}
 		now := event.At
@@ -156,7 +156,7 @@ WHERE id = ? AND project_id = ? AND owner_user_id = ?`, []any{linkID, projectID,
 		l, scanErr = scanAssetLink(rows)
 		return scanErr
 	})
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sqldb.ErrNoRows) {
 		return api.AssetLink{}, api.ErrNotFound
 	}
 	if err != nil {

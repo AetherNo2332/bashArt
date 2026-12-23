@@ -59,6 +59,7 @@ func TestPG_Live_CanvasSurface(t *testing.T) {
 	module, err := canvas.New(api.Deps{
 		Store:        store,
 		Directory:    store,
+		References:   store,
 		Authorizer:   contracttest.AllowAll{},
 		ChangeSink:   &contracttest.RecordingSink{},
 		ChangeSource: contracttest.NeverWake{},

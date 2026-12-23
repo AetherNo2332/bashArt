@@ -12,7 +12,10 @@ import (
 	"bashart/backend/foundation/httpx"
 )
 
-const maxBody = 1 << 20
+const (
+	maxBody     = 1 << 20
+	maxTransfer = 8 << 20 // import envelopes can carry many channels/models/tiers
+)
 
 // Deps is the surface dependency statement. Authorize is supplied by the
 // composition root from identity and must reject non-administrators.
@@ -71,6 +74,35 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeResult(w, map[string]string{"status": "reordered"}, h.admin.ReorderChannels(r.Context(), actor, body.IDs))
+	// Configuration transfer endpoints must precede the generic /admin/channels/{id}
+	// branch. GET /admin/channels/export returns a credential-free envelope;
+	// POST /admin/channels/import upserts one.
+	case path == "/admin/channels/export":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		var ids []string
+		if raw := r.URL.Query().Get("ids"); raw != "" {
+			for _, part := range strings.Split(raw, ",") {
+				if part = strings.TrimSpace(part); part != "" {
+					ids = append(ids, part)
+				}
+			}
+		}
+		file, err := h.admin.ExportChannels(r.Context(), actor, ids)
+		writeResult(w, file, err)
+	case path == "/admin/channels/import":
+		if r.Method != http.MethodPost {
+			methodNotAllowed(w, "POST")
+			return
+		}
+		var file api.ChannelTransferFile
+		if !decodeSized(w, r, &file, maxTransfer) {
+			return
+		}
+		result, err := h.admin.ImportChannels(r.Context(), actor, file)
+		writeResult(w, result, err)
 	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/concurrency") && r.Method == http.MethodPut:
 		id := segment(path, "/admin/channels/", "/concurrency")
 		var body struct {
@@ -107,6 +139,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		items, err := h.directory.ChannelHealth(r.Context())
+		writeResult(w, items, err)
+	case path == "/admin/channel-models/health":
+		if r.Method != http.MethodGet {
+			methodNotAllowed(w, "GET")
+			return
+		}
+		items, err := h.directory.ChannelModelHealth(r.Context(), r.URL.Query().Get("channel_id"))
 		writeResult(w, items, err)
 	case strings.HasPrefix(path, "/admin/channels/") && strings.HasSuffix(path, "/upstream-fetch") && r.Method == http.MethodPost:
 		id := segment(path, "/admin/channels/", "/upstream-fetch")
@@ -197,7 +236,11 @@ func segment(path, prefix, suffix string) string {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
-	if err := httpx.DecodeJSON(w, r, target, maxBody); err != nil {
+	return decodeSized(w, r, target, maxBody)
+}
+
+func decodeSized(w http.ResponseWriter, r *http.Request, target any, limit int64) bool {
+	if err := httpx.DecodeJSON(w, r, target, limit); err != nil {
 		if httpx.IsTooLarge(err) {
 			writeError(w, http.StatusRequestEntityTooLarge, "channeladmin.body", "request body is too large")
 			return false
@@ -221,7 +264,8 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 		case errors.Is(err, api.ErrScopeForbidden), errors.Is(err, api.ErrSecretRequired):
 			code = http.StatusBadRequest
 		case errors.Is(err, api.ErrInvalidChannel), errors.Is(err, api.ErrUnsafeURL), errors.Is(err, api.ErrUnsafeProxy),
-			errors.Is(err, api.ErrInvalidModel), errors.Is(err, api.ErrInvalidPriceTier), errors.Is(err, api.ErrInvalidCallLog):
+			errors.Is(err, api.ErrInvalidModel), errors.Is(err, api.ErrInvalidPriceTier), errors.Is(err, api.ErrInvalidCallLog),
+			errors.Is(err, api.ErrInvalidTransfer):
 			code = http.StatusBadRequest
 		case errors.Is(err, api.ErrConflict):
 			code = http.StatusConflict

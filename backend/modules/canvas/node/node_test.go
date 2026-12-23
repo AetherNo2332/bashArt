@@ -130,8 +130,11 @@ func TestTypeFieldPaths(t *testing.T) {
 			"count":           "content.count",
 			"model":           "settings.model",
 			"ratio":           "settings.ratio",
+			"resolution":      "settings.resolution",
+			"quality":         "settings.quality",
 			"size":            "settings.size",
 			"seed":            "settings.seed",
+			"sizeSource":      "settings.sizeSource",
 			"references":      "slots",
 			"x":               "geometry.x",
 			"y":               "geometry.y",
@@ -151,9 +154,12 @@ func TestTypeFieldPaths(t *testing.T) {
 			"count":           "content.count",
 			"model":           "settings.model",
 			"ratio":           "settings.ratio",
+			"resolution":      "settings.resolution",
+			"quality":         "settings.quality",
 			"seed":            "settings.seed",
 			"duration":        "settings.duration",
 			"size":            "settings.size",
+			"sizeSource":      "settings.sizeSource",
 			"references":      "slots",
 			"x":               "geometry.x",
 			"y":               "geometry.y",
@@ -172,6 +178,7 @@ func TestTypeFieldPaths(t *testing.T) {
 			"prompt":          "content.prompt",
 			"count":           "content.count",
 			"model":           "settings.model",
+			"voice":           "settings.voice",
 			"seed":            "settings.seed",
 			"duration":        "settings.duration",
 			"references":      "slots",
@@ -244,25 +251,41 @@ func TestRuntimeFieldsOnlyInGeneratableMedia(t *testing.T) {
 	}
 }
 
-func TestRatioEnumAndRequired(t *testing.T) {
+func TestCapabilitySettingsAreExternalCandidates(t *testing.T) {
 	for _, typ := range []string{"image", "video"} {
-		f, ok := FieldOf(typ, "ratio")
-		if !ok {
-			t.Fatalf("%s 缺少 ratio", typ)
+		for _, key := range []string{"ratio", "resolution", "quality"} {
+			f, ok := FieldOf(typ, key)
+			if !ok {
+				t.Fatalf("%s 缺少 %s", typ, key)
+			}
+			if f.Kind != KindString {
+				t.Fatalf("%s/%s kind = %q，期望 string（候选来自模型能力）", typ, key, f.Kind)
+			}
+			if f.OptionsFrom != OptionsSourceCapability {
+				t.Fatalf("%s/%s optionsFrom = %q，期望 capability", typ, key, f.OptionsFrom)
+			}
+			if len(f.Values) != 0 {
+				t.Fatalf("%s/%s 不得声明静态候选 values：%v", typ, key, f.Values)
+			}
 		}
-		if f.Kind != KindEnum {
-			t.Fatalf("%s/ratio kind = %q，期望 enum", typ, f.Kind)
-		}
-		if !reflect.DeepEqual(f.Values, ratioValues) {
-			t.Fatalf("%s/ratio 枚举 = %v，期望 %v", typ, f.Values, ratioValues)
-		}
-		if f.Default != "1:1" || !f.Required {
-			t.Fatalf("%s/ratio 默认值/Required = %q/%v", typ, f.Default, f.Required)
+		ratio, _ := FieldOf(typ, "ratio")
+		if ratio.Default != "1:1" || !ratio.Required {
+			t.Fatalf("%s/ratio 默认值/Required = %q/%v", typ, ratio.Default, ratio.Required)
 		}
 	}
-	for _, key := range []string{"ratio", "size"} {
+	voice, ok := FieldOf("audio", "voice")
+	if !ok || voice.OptionsFrom != OptionsSourceCapability || len(voice.Values) != 0 {
+		t.Fatalf("audio/voice 应声明为能力候选字段，实际 %+v (ok=%v)", voice, ok)
+	}
+	for _, key := range []string{"ratio", "size", "resolution", "quality"} {
 		if _, ok := FieldOf("audio", key); ok {
 			t.Fatalf("audio 不应有 %s", key)
+		}
+	}
+	for _, typ := range []string{"image", "video", "audio"} {
+		model, ok := FieldOf(typ, KeyModel)
+		if !ok || model.OptionsFrom != OptionsSourceModelCatalog || model.Control != ControlSelect {
+			t.Fatalf("%s/model 应声明为 modelCatalog 候选，实际 %+v (ok=%v)", typ, model, ok)
 		}
 	}
 }
@@ -618,8 +641,10 @@ func TestDeclaredControlShapes(t *testing.T) {
 		"image": {
 			"prompt":          ControlLongText,
 			"count":           ControlStepper,
-			"model":           ControlText,
+			"model":           ControlSelect,
 			"ratio":           ControlRatio,
+			"resolution":      ControlSelect,
+			"quality":         ControlSelect,
 			"size":            ControlText,
 			"seed":            ControlNumber,
 			"outputs":         ControlNone,

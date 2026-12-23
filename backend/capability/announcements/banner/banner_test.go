@@ -36,7 +36,14 @@ func (s *fakeBannerStore) CreateBanner(_ context.Context, banner api.BannerAnnou
 	return banner, nil
 }
 
-func (s *fakeBannerStore) UpdateBanner(_ context.Context, banner api.BannerAnnouncement, then func(tx.Tx) error) (api.BannerAnnouncement, error) {
+func (s *fakeBannerStore) UpdateBanner(_ context.Context, banner api.BannerAnnouncement, expectedRevision int64, then func(tx.Tx) error) (api.BannerAnnouncement, error) {
+	current, ok := s.banners[banner.ID]
+	if !ok {
+		return api.BannerAnnouncement{}, api.ErrNotFound
+	}
+	if current.Revision != expectedRevision {
+		return api.BannerAnnouncement{}, api.ErrRevisionConflict
+	}
 	s.banners[banner.ID] = banner
 	if then != nil {
 		if err := then(nil); err != nil {
@@ -127,13 +134,17 @@ func TestUpdateBannerMergesFields(t *testing.T) {
 	created, _ := f.Create(context.Background(), "admin-1", api.CreateBannerInput{Title: "旧标题"})
 
 	updated, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateBannerInput{
-		Title: strPtr("新标题"),
+		Title:            strPtr("新标题"),
+		ExpectedRevision: created.Revision,
 	})
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	if updated.Title != "新标题" {
 		t.Fatalf("updated = %+v", updated)
+	}
+	if updated.Revision != 2 {
+		t.Fatalf("updated revision = %d, want 2", updated.Revision)
 	}
 }
 
@@ -152,9 +163,48 @@ func TestDeleteBannerRemovesRow(t *testing.T) {
 
 func TestUnknownBannerReturnsNotFound(t *testing.T) {
 	f, _ := newTestFacade(t, newFakeBannerStore())
-	_, err := f.Update(context.Background(), "admin-1", "missing", api.UpdateBannerInput{})
+	_, err := f.Update(context.Background(), "admin-1", "missing", api.UpdateBannerInput{ExpectedRevision: 1})
 	if !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("err = %v; want ErrNotFound", err)
+	}
+}
+
+func TestUpdateBannerRejectsStaleRevision(t *testing.T) {
+	store := newFakeBannerStore()
+	f, _ := newTestFacade(t, store)
+	created, _ := f.Create(context.Background(), "admin-1", api.CreateBannerInput{Title: "旧标题"})
+
+	first, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateBannerInput{
+		Title:            strPtr("第一次更新"),
+		ExpectedRevision: created.Revision,
+	})
+	if err != nil {
+		t.Fatalf("first update: %v", err)
+	}
+	if first.Revision != 2 {
+		t.Fatalf("first revision = %d, want 2", first.Revision)
+	}
+
+	_, err = f.Update(context.Background(), "admin-1", created.ID, api.UpdateBannerInput{
+		Title:            strPtr("旧版本覆盖"),
+		ExpectedRevision: created.Revision,
+	})
+	if !errors.Is(err, api.ErrRevisionConflict) {
+		t.Fatalf("stale update err = %v; want ErrRevisionConflict", err)
+	}
+	got, _, _ := store.GetBanner(context.Background(), created.ID)
+	if got.Title != "第一次更新" || got.Revision != 2 {
+		t.Fatalf("stale update overwrote winner: %+v", got)
+	}
+}
+
+func TestUpdateBannerRequiresExpectedRevision(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeBannerStore())
+	created, _ := f.Create(context.Background(), "admin-1", api.CreateBannerInput{Title: "横幅"})
+	if _, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateBannerInput{
+		Title: strPtr("缺版本"),
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("update without expected_revision err = %v; want ErrInvalidRequest", err)
 	}
 }
 

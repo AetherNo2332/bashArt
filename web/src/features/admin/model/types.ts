@@ -9,11 +9,12 @@
 export type GroupId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H'
 
 /** 配置对象页面形态：总览 / 日志 / 列表 / 表单。 */
-export type ConfigKind = 'overview' | 'logs' | 'list' | 'form'
+export type ConfigKind = 'overview' | 'logs' | 'list' | 'form' | 'platform-storage'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
   | 'text'
+  | 'password'
   | 'number'
   | 'switch'
   | 'select'
@@ -94,6 +95,14 @@ export type AdminActionIntent =
   | 'runPaymentReconciliation'
   | 'queryPaymentOrder'
   | 'closePaymentOrder'
+  | 'exportChannelsConfig'
+  | 'importChannelsConfig'
+  | 'createLogicalModel'
+  | 'editLogicalModel'
+  | 'archiveLogicalModel'
+  | 'publishLogicalRevision'
+  | 'manageLogicalRoutes'
+  | 'manageLogicalSkus'
 
 export interface ConfigAction {
   key: string
@@ -171,11 +180,144 @@ export interface AdminStorageProbe {
   bytes: number
 }
 
+/**
+ * 平台存储配置提交草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。
+ * 凭证留空表示保留既有密封凭证；非空明文由后端 codec 密封后落库。
+ */
+export interface AdminPlatformStorageDraft {
+  driver: string
+  bucket: string
+  endpoint: string
+  region: string
+  pathPrefix: string
+  publicBaseURL: string
+  cdnBaseURL: string
+  cdnAuthMode: string
+  requireCDN: boolean
+  allowPrivateProxy: boolean
+  pathStyle: boolean
+  s3Preset: string
+  accessKeyID: string
+  accessKeySecret: string
+  sessionToken: string
+}
+
+/** 平台存储 masked 配置投影（管理面读轴；不回显 secret，只表达是否已配置）。 */
+export interface AdminPlatformStorageConfig {
+  driver: string
+  bucket: string
+  endpoint: string
+  region: string
+  pathPrefix: string
+  publicBaseURL: string
+  cdnBaseURL: string
+  cdnAuthMode: string
+  requireCDN: boolean
+  allowPrivateProxy: boolean
+  pathStyle: boolean
+  s3Preset: string
+  hasAccessKeySecret: boolean
+  hasSessionToken: boolean
+  testedDigest: string
+  testedAt: string
+  revision: number
+  updatedBy: string
+  updatedAt: string
+}
+
+/** 平台存储自检结论（域投影；reason 为后端稳定判定 token）。 */
+export interface AdminPlatformStorageProbe {
+  ok: boolean
+  reason: string
+  message: string
+  digest: string
+  bytes: number
+  testedAt: string
+}
+
 /** 一条按 kind / location 聚合的资源统计。 */
 export interface AdminResourceStat {
   key: string
   resources: number
   storedBytes: number
+}
+
+/** 被引用资源的引用方明细（取不到的字段留空，不编造）。 */
+export interface AdminReference {
+  resourceId: string
+  kind: string
+  id: string
+  title: string
+}
+
+/** 渠道健康汇总条目里的一条近期失败（脱敏后的调用日志摘要）。 */
+export interface AdminChannelRecentFailure {
+  modelKey: string
+  failureCode: string
+  summary: string
+  createdAt: string
+}
+
+/**
+ * 渠道健康汇总（`GET /admin/channel-health` 的域投影）。
+ * 后端按已存调用日志读时聚合，前端只在进入渠道页时读一次，不做轮询。
+ * `lastFailureAt` 为空串表示尚无失败记录（后端零值时间不直接展示）。
+ */
+export interface AdminChannelHealth {
+  channelId: string
+  channelName: string
+  enabled: boolean
+  calls24h: number
+  success24h: number
+  failure24h: number
+  calls7d: number
+  success7d: number
+  failure7d: number
+  lastFailureAt: string
+  recentFailures: AdminChannelRecentFailure[]
+}
+
+/**
+ * 逐模型健康度快照（`GET /admin/channel-models/health` 的域投影）。
+ * 后端按已存调用日志读时聚合，前端只在进入渠道模型页时读一次，不做轮询。
+ * `successRate24h` / `successRate7d` 为 null 表示窗口内无请求；可选字符串归一为空串。
+ */
+export interface AdminChannelModelHealth {
+  channelId: string
+  channelName: string
+  modelKey: string
+  requests24h: number
+  succeeded24h: number
+  failed24h: number
+  successRate24h: number | null
+  requests7d: number
+  succeeded7d: number
+  failed7d: number
+  successRate7d: number | null
+  p95LatencyMs24h: number
+  recentResults: boolean[]
+  lastErrorCode: string
+  lastFailedAt: string
+  lastCalledAt: string
+}
+
+/** 资源列表状态筛选（对齐 assets `AdminResourceFilter.state`；`all` 等价不过滤状态）。 */
+export type AdminStorageResourceState = 'active' | 'trashed' | 'all'
+
+/** 资源列表排序白名单（对齐 assets `ASSETS_RESOURCE_SORTS`）。 */
+export type AdminStorageResourceSort =
+  | 'created_at_desc'
+  | 'created_at_asc'
+  | 'stored_bytes_desc'
+  | 'stored_bytes_asc'
+
+/** 卸载 / 删除 outbox 摘要（对齐后端 `OffloadSummary` / `DeletionSummary`）。 */
+export interface AdminOutboxSummary {
+  pending: number
+  failed: number
+  pendingBytes: number
+  oldestPending: string
+  lastErrorCode: string
 }
 
 /** 存储容量与分布统计（后台资源面板头部指标）。 */
@@ -184,23 +326,179 @@ export interface AdminStorageResourceStats {
   totalStoredBytes: number
   byKind: AdminResourceStat[]
   byLocation: AdminResourceStat[]
+  /** 按位置推导的供应商口径（local / remote）。 */
+  byProvider: AdminResourceStat[]
+  readyResources: number
+  uploadingResources: number
+  blockedResources: number
+  offload: AdminOutboxSummary
+  deletion: AdminOutboxSummary
   pendingOffload: number
   failedDeletion: number
+  /** ready 状态头计数（与 readyResources 同口径）。 */
+  readyCount: number
+  /** 资源声明字节（size_bytes，未知 0 退化为持久化字节）。 */
+  logicalBytes: number
+  /** 实际占用后端存储的持久化字节。 */
+  physicalBytes: number
+  /** 物理字节按记录位置拆分：本地 / 远端。 */
+  localBytes: number
+  remoteBytes: number
 }
 
-/** 分析总览占位指标（未接入时各值为 null）。 */
+/** 卸载 / 删除 outbox 作业行（admin 域投影；时间 RFC3339，空串表示无记录）。 */
+export interface AdminStorageJobRow {
+  id: string
+  resourceId: string
+  userId: string
+  /** 卸载作业的本地路径 / 删除作业的对象键，按来源不同。 */
+  location: string
+  size: number
+  status: string
+  attempts: number
+  nextAttemptAt: string
+  lastError: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** outbox 作业列表查询（status 空串匹配全部）。 */
+export interface AdminStorageJobQuery {
+  status?: string
+  page?: number
+  pageSize?: number
+}
+
+/**
+ * 额度账本行状态（域派生；后端行不直接给状态枚举）。
+ * - `active`：未撤销、未过期、已生效；
+ * - `expired`：已过有效期且未撤销；
+ * - `revoked`：已被管理员撤销；
+ * - `pending`：生效时间尚在未来。
+ */
+export type AdminStorageGrantStatus = 'active' | 'expired' | 'revoked' | 'pending'
+
+/** 一条额度账本行（admin 域投影；时间为 RFC3339，空串表示未设置）。 */
+export interface AdminStorageGrantRow {
+  id: string
+  userId: string
+  source: string
+  productName: string
+  bytes: number
+  durationDays: number
+  startsAt: string
+  expiresAt: string
+  revokedAt: string
+  revokedBy: string
+  revokeReason: string
+  referenceKey: string
+  note: string
+  createdBy: string
+  createdAt: string
+  status: AdminStorageGrantStatus
+}
+
+/** 单用户存储用量概览（后台面板头部指标 + 账本列表）。 */
+export interface AdminStorageOverviewView {
+  userId: string
+  usedBytes: number
+  reservedBytes: number
+  effectiveBytes: number
+  baseBytes: number
+  grants: AdminStorageGrantRow[]
+}
+
+/** 发放额度草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
+export interface AdminStorageGrantDraft {
+  /** 字节数，必须 > 0。 */
+  bytes: number
+  /** 有效期天数 0..3650；0 表示永久。 */
+  durationDays: number
+  note: string
+  /** 可选幂等键；留空不下发。 */
+  referenceKey?: string
+}
+
+/** 运行总览 KPI 汇总（域投影；`successRate` 0..1，无请求时为 null）。 */
+export interface AnalyticsKpi {
+  total: number
+  succeeded: number
+  failed: number
+  successRate: number | null
+  avgLatencyMs: number
+  p95LatencyMs: number
+  uniqueUsers: number
+}
+
+/** 运行总览按日趋势点。 */
+export interface AnalyticsTrendPoint {
+  day: string
+  requests: number
+  succeeded: number
+  failed: number
+  successRate: number
+  avgLatencyMs: number
+}
+
+/** 运行总览按模型聚合统计行。 */
+export interface AnalyticsModelStat {
+  model: string
+  capability: string
+  requests: number
+  succeeded: number
+  failed: number
+  successRate: number
+  uniqueUsers: number
+  avgLatencyMs: number
+}
+
+/** 运行总览按用户聚合统计行。 */
+export interface AnalyticsUserStat {
+  userId: string
+  requests: number
+  succeeded: number
+  failed: number
+  successRate: number
+  lastSeenAt: string
+}
+
+/** 运行总览失败归因聚合行。 */
+export interface AnalyticsFailureStat {
+  model: string
+  capability: string
+  errorSummary: string
+  count: number
+  lastSeenAt: string
+}
+
+/** 运行总览分析看板（域投影；空集合为 `[]`，models/users/failures 后端截断 ≤50）。 */
 export interface AnalyticsOverview {
-  quality: number | null
-  queueSize: number | null
-  cost: number | null
+  from: string
+  to: string
+  kpi: AnalyticsKpi
+  trend: AnalyticsTrendPoint[]
+  models: AnalyticsModelStat[]
+  users: AnalyticsUserStat[]
+  failures: AnalyticsFailureStat[]
 }
 
-/** 分析明细行筛选。 */
+/**
+ * 调用日志筛选（对齐后端 `readCallLogFilter` 的 query 参数）。
+ * `null` 表示未设置该筛选项；装配层映射时省略不下发。
+ */
 export interface AnalyticsLogQuery {
   page: number
+  pageSize?: number
   status: string | null
   model: string | null
   user: string | null
+  channel: string | null
+  capability: string | null
+  keyword?: string | null
+  /** 起始时间（含），RFC3339；空 / null 不下发。 */
+  from?: string | null
+  /** 结束时间（含），RFC3339；空 / null 不下发。 */
+  to?: string | null
 }
 
 /** 调用日志聚合统计（后端 `CallLogStats` 的域投影）。 */
@@ -317,15 +615,24 @@ export type AdminPaymentOrderResult =
   | { ok: true; order: AdminPaymentOrderView }
   | ({ ok: false } & AdminFailure)
 
-/** 新建 / 编辑用户分组草稿（管理员表单；camelCase，适配器翻译成 wire snake_case）。 */
+/**
+ * 新建 / 编辑用户分组草稿（管理员表单；camelCase，适配器翻译成 wire snake_case）。
+ * 后端 `SaveGroup` 是全列 UPDATE：草稿必须带齐真实字段，不能以空默认覆盖徽章 / 排序 /
+ * 单模型倍率覆盖。`channelIds` 仅在编辑态且成功读到现有显式授权时出现；缺省表示不改授权。
+ */
 export interface AdminUserGroupDraft {
   code: string
   name: string
   description: string
+  badgeLabel: string
+  badgeStyle: string
+  sortOrder: number
   ratioBasisPoints: number
   pointsPerUsd: number
   pointsPerCny: number
   allChannels: boolean
+  modelOverridesJson: string
+  channelIds?: string[]
 }
 
 /** 新建用户草稿（管理员表单；凭据由后台创建，不经过自助注册链路）。 */
@@ -444,6 +751,99 @@ export interface ChannelModelWriteInput {
   enabled: boolean
 }
 
+/**
+ * 逻辑模型目录写草稿（admin 域，字段与 capabilities/logicalmodel 写 input 同 camelCase，
+ * 装配层薄转发不再翻译；后端为全列更新，草稿须带齐真实字段）。
+ */
+export interface LogicalModelDraft {
+  code: string
+  name: string
+  icon: string
+  description: string
+  capability: string
+  enabled: boolean
+  sortOrder: number
+  pricePolicy: string
+  billingMode: string
+}
+
+/** 发布 revision 草稿（能力/默认选项两份 JSON 以文本编辑，后端按原样持久化）。 */
+export interface LogicalRevisionDraft {
+  capabilitySpecJson: string
+  defaultOptionsJson: string
+}
+
+/** 逻辑模型路由写草稿；id 缺省即新建。 */
+export interface LogicalRouteDraft {
+  id?: string
+  logicalModelRevisionId: string
+  channelModelId: string
+  enabled: boolean
+  priority: number
+  weight: number
+}
+
+/** 逻辑模型价格 SKU 写草稿；id 缺省即新建，价格字段为 microcredits。 */
+export interface LogicalPriceSKUDraft {
+  id?: string
+  logicalModelRevisionId: string
+  code: string
+  name: string
+  selectorKey: string
+  selectorJson: string
+  billingMode: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  priority: number
+  enabled: boolean
+}
+
+/**
+ * 逻辑模型后台详情视图（装配层从 wire snake_case DTO 翻译，供编辑表单预填）。
+ * `revision` 缺省表示模型尚无已发布版本；routes / priceSkus 恒为数组不需要可选判空。
+ */
+export interface LogicalModelDetailView {
+  model: {
+    id: string
+    code: string
+    name: string
+    capability: string
+    enabled: boolean
+    revisionSequence: number
+    updatedAt: string
+  }
+  revision?: {
+    id: string
+    version: number
+    capabilitySpecJson: string
+    defaultOptionsJson: string
+  }
+  routes: Array<{
+    id: string
+    revisionId: string
+    channelModelId: string
+    enabled: boolean
+    priority: number
+    weight: number
+  }>
+  priceSkus: Array<{
+    id: string
+    code: string
+    name: string
+    selectorKey: string
+    selectorJson: string
+    billingMode: string
+    unitPrice: number
+    inputPrice: number
+    outputPrice: number
+    cachedPrice: number
+    priority: number
+    enabled: boolean
+  }>
+}
+
 export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'
 
 /** 单订单核对草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
@@ -470,14 +870,31 @@ export interface BillingBulkResolveResult {
   failed: BillingBulkResolveFailure[]
 }
 
-/** 新建兑换码批次草稿（管理员表单；有效期为 P1 债务，本轮不暴露）。 */
+/** 新建兑换码批次草稿（管理员表单；有效期为可选 RFC3339 UTC 字符串，缺省不过期）。 */
 export interface RedeemBatchDraft {
   microcredits: number
   count: number
   note?: string
+  expiresAt?: string
 }
 
-/** 新建批次写回执：成功携带一次性明文码清单（关闭后不可回显、不落列表）。 */
+/** 新建批次写回执：成功携带一次性明文码清单与批次有效期（关闭后不可回显、不落列表）。 */
 export type RedeemBatchCreateResult =
-  | { ok: true; key: string; revision: number | null; codes: string[] }
+  | { ok: true; key: string; revision: number | null; codes: string[]; expiresAt: string }
   | { ok: false; kind: string; message: string }
+
+/** 渠道配置文件导入回执：逐渠道成败与计数如实返回。 */
+export type ChannelConfigImportResult =
+  | { ok: true; created: string[]; updated: string[]; savedModels: number; savedTiers: number; errors: string[] }
+  | { ok: false; kind: string; message: string }
+
+/**
+ * 协议目录只读类型：复用 `@/capabilities/protocol` 的 wire 合同形状（仅 type，不引入实现）。
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  ProtocolCapabilitySpecDTO,
+  ProtocolFieldSpecDTO,
+  ProtocolListQuery,
+  ProtocolMetadataDTO,
+} from '@/capabilities/protocol'

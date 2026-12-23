@@ -323,3 +323,42 @@ type CommissionRequest struct {
 	OrderID          string
 	BaseMicrocredits big.Int
 }
+
+// StorageGrantRequest is one storage-capacity entitlement to land after a paid
+// storage product order. Its field vocabulary mirrors the storagequota
+// IssueGrantRequest contract; the assembly seam maps it onto the storagequota
+// grant ledger (payment does not import storagequota api types). The reference
+// key is "payment:<orderID>": a repeat call with the same key finds the
+// already issued grant and writes nothing a second time, so a callback retry or
+// a reconciliation repair cannot double-issue capacity.
+type StorageGrantRequest struct {
+	UserID         string
+	Source         string
+	PaymentOrderID string
+	ProductID      string
+	ProductName    string
+	Bytes          int64
+	DurationDays   int64
+	Note           string
+	ReferenceKey   string
+	CreatedBy      string
+}
+
+// StorageGrantResult reports whether the entitlement was already issued under
+// the same reference key.
+type StorageGrantResult struct {
+	AlreadyIssued bool
+}
+
+// StorageGrantReclaimRequest identifies one issued entitlement to reclaim
+// after a refund or order reversal. The reference key mirrors the issuance key
+// ("payment:<orderID>"); RevokedBy and Reason record the reclaim actor. This
+// DTO is payment-owned: the assembly adapter translates it onto the
+// storagequota by-reference revoke contract; payment does not import
+// storagequota api types.
+type StorageGrantReclaimRequest struct {
+	ReferenceKey string
+	RevokedBy    string
+	Reason       string
+}
+

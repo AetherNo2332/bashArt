@@ -249,6 +249,54 @@ func (s *MemoryStore) History(ctx context.Context, ownerScope, canvasID string, 
 	return page, nil
 }
 
+// OutputFieldRows implements api.Store: the cross-owner read behind the
+// delete-arbitration reference projection. Soft-deleted canvases and nodes are
+// skipped, matching the SQL store's join filter; the order is deterministic.
+func (s *MemoryStore) OutputFieldRows(ctx context.Context, path string) ([]api.OutputFieldRow, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return nil, fmt.Errorf("contracttest: path 不得为空")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys := make([]canvasKey, 0, len(s.canvases))
+	for key := range s.canvases {
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if keys[i].ownerScope != keys[j].ownerScope {
+			return keys[i].ownerScope < keys[j].ownerScope
+		}
+		return keys[i].canvasID < keys[j].canvasID
+	})
+	out := []api.OutputFieldRow{}
+	for _, key := range keys {
+		st := s.canvases[key]
+		if st.deleted {
+			continue
+		}
+		nodeIDs := make([]string, 0, len(st.nodes))
+		for id := range st.nodes {
+			nodeIDs = append(nodeIDs, id)
+		}
+		sort.Strings(nodeIDs)
+		for _, id := range nodeIDs {
+			n := st.nodes[id]
+			if n.Deleted {
+				continue
+			}
+			row, ok := st.fields[id][path]
+			if !ok {
+				continue
+			}
+			out = append(out, api.OutputFieldRow{NodeType: n.Type, Value: row.Value})
+		}
+	}
+	return out, nil
+}
+
 func (s *MemoryStore) mustCanvas(ownerScope, canvasID string) *canvasState {
 	st, ok := s.canvases[canvasKey{ownerScope: ownerScope, canvasID: canvasID}]
 	if !ok {

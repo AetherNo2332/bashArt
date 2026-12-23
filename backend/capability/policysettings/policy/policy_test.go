@@ -113,11 +113,13 @@ func TestDefaultsPassTheirOwnValidator(t *testing.T) {
 		api.KeyFeatureAvailability:  p.DefaultFeatureAvailability(),
 		api.KeyDrawingEngine:        p.DefaultDrawingEngine(),
 		api.KeyResponseInterception: p.DefaultInterception(),
+		api.KeyRuntimePolicy:        p.DefaultRuntimePolicy(),
 	}
 	validators := map[string]func(json.RawMessage) error{
 		api.KeyFeatureAvailability:  p.ValidateFeatureAvailability,
 		api.KeyDrawingEngine:        p.ValidateDrawingEngine,
 		api.KeyResponseInterception: p.ValidateInterception,
+		api.KeyRuntimePolicy:        p.ValidateRuntimePolicy,
 	}
 	for key, raw := range defaults {
 		if err := validators[key](raw); err != nil {
@@ -134,6 +136,12 @@ func TestDefaultsPassTheirOwnValidator(t *testing.T) {
 	}
 	if !feat.WelcomeEnabled {
 		t.Fatal("welcome surface must default to open")
+	}
+	if string(defaults[api.KeyRuntimePolicy]) != `{"resource":{},"storage":{},"task":{},"request":{}}` {
+		t.Fatalf("runtime policy default = %s, want four empty groups", defaults[api.KeyRuntimePolicy])
+	}
+	if view, err := p.DecodeRuntimePolicy(defaults[api.KeyRuntimePolicy]); err != nil || view.UpstreamRequestTimeoutSeconds != DefaultUpstreamRequestTimeoutSeconds {
+		t.Fatalf("runtime policy default decodes to (%+v, %v), want the fail-closed default view", view, err)
 	}
 }
 

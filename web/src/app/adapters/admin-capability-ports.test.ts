@@ -3,17 +3,48 @@ import type {
   AdminPorts,
   AdminRow,
   AdminUserGroupDraft,
+  LogicalModelDraft,
+  LogicalPriceSKUDraft,
+  LogicalRevisionDraft,
+  LogicalRouteDraft,
 } from '@/features/admin'
 import type {
+  AdminModelDTO,
   GroupDirectoryAdminPort,
+  LogicalModelAdminDetailPort,
+  LogicalModelAdminPort,
+  LogicalModelAdminWritePort,
+  LogicalModelDetailDTO,
   UserGroup,
   UserGroupWriteInput,
 } from '@/capabilities/logicalmodel'
+import { createPolicySettingsAdapter } from '@/capabilities/policysettings'
+import type { AuditEntry } from '@/capabilities/audit'
+import type {
+  AdminChannelHealthDTO,
+  AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
+  CallLogQuery,
+} from '@/capabilities/channeladmin'
+import type { WorkbenchToolDTO } from '@/capabilities/workbench'
+import type { FetchLike } from '@/foundation/http'
 import type {
   PolicySettingsAdminPort,
   PolicySettingsError,
 } from '@/capabilities/policysettings'
+import type { MailAdminPort } from '@/capabilities/mail'
+import type { ProtocolCatalogPort, ProtocolMetadataDTO } from '@/capabilities/protocol'
 import { createAdminCapabilityPorts } from './admin-capability-ports'
+
+/** 未在本 describe 使用 workbench 管理员读轴时的占位依赖（真调用即抛错）。 */
+const unusedWorkbench = {
+  async listAdminTools() {
+    throw new Error('unused')
+  },
+}
+
+/** 协议目录读轴占位：多数用例不消费目录，真调用返回空目录。 */
+const fakeProtocol: ProtocolCatalogPort = { listProtocols: async () => [] }
 
 interface StoredRow {
   value: unknown
@@ -69,18 +100,30 @@ function groupFromInput(input: UserGroupWriteInput): UserGroup {
     pointsPerUsd: input.pointsPerUsd,
     pointsPerCny: input.pointsPerCny,
     allChannels: input.allChannels,
-    modelOverridesJson: '',
+    modelOverridesJson: input.modelOverridesJson,
     createdAt: '',
     updatedAt: '',
   }
 }
 
-/** 内存分组目录假端口：记录 create / update / delete 调用，可按需抛分类错误。 */
-function fakeGroups() {
+type AdminGroupsPort = GroupDirectoryAdminPort &
+  Pick<LogicalModelAdminPort, 'listModels'> &
+  LogicalModelAdminWritePort &
+  LogicalModelAdminDetailPort
+
+/** 内存分组目录假端口：记录 create / update / delete 与渠道授权调用，可按需抛分类错误。 */
+function fakeGroups(models: AdminModelDTO[] = []) {
   const calls: Array<{ method: string; id?: string; input?: UserGroupWriteInput }> = []
-  const port: GroupDirectoryAdminPort = {
+  const channelCalls: Array<{ method: 'list' | 'replace'; id: string; channelIds?: string[] }> = []
+  const writeCalls: Array<{ method: string; id?: string; input?: unknown }> = []
+  const grants = new Map<string, string[]>()
+  let detail: LogicalModelDetailDTO = { model: {} } as LogicalModelDetailDTO
+  const port: AdminGroupsPort = {
     async listGroups() {
       return []
+    },
+    async listModels() {
+      return models
     },
     async createGroup(input) {
       calls.push({ method: 'create', input })
@@ -93,12 +136,109 @@ function fakeGroups() {
     async deleteGroup(id) {
       calls.push({ method: 'delete', id })
     },
+    async listGroupChannels(groupId) {
+      channelCalls.push({ method: 'list', id: groupId })
+      return [...(grants.get(groupId) ?? [])]
+    },
+    async replaceGroupChannels(groupId, channelIds) {
+      channelCalls.push({ method: 'replace', id: groupId, channelIds: [...channelIds] })
+      grants.set(groupId, [...channelIds])
+    },
+    async createModel(input) {
+      writeCalls.push({ method: 'createModel', input })
+      return { id: 'lm-created' } as Awaited<ReturnType<LogicalModelAdminWritePort['createModel']>>
+    },
+    async updateModel(id, input) {
+      writeCalls.push({ method: 'updateModel', id, input })
+      return { id } as Awaited<ReturnType<LogicalModelAdminWritePort['updateModel']>>
+    },
+    async archiveModel(id) {
+      writeCalls.push({ method: 'archiveModel', id })
+    },
+    async publishRevision(modelId, input) {
+      writeCalls.push({ method: 'publishRevision', id: modelId, input })
+      return { id: 'rev-created' } as Awaited<ReturnType<LogicalModelAdminWritePort['publishRevision']>>
+    },
+    async saveRoute(input) {
+      writeCalls.push({ method: 'saveRoute', input })
+      return { id: 'route-created' } as Awaited<ReturnType<LogicalModelAdminWritePort['saveRoute']>>
+    },
+    async deleteRoute(id) {
+      writeCalls.push({ method: 'deleteRoute', id })
+    },
+    async savePriceSKU(input) {
+      writeCalls.push({ method: 'savePriceSKU', input })
+      return { id: 'sku-created' } as Awaited<ReturnType<LogicalModelAdminWritePort['savePriceSKU']>>
+    },
+    async deletePriceSKU(id) {
+      writeCalls.push({ method: 'deletePriceSKU', id })
+    },
+    async getAdminModelDetail(id) {
+      writeCalls.push({ method: 'getAdminModelDetail', id })
+      return detail
+    },
   }
-  return { port, calls }
+  return {
+    port,
+    calls,
+    channelCalls,
+    writeCalls,
+    grants,
+    setDetail(next: LogicalModelDetailDTO) {
+      detail = next
+    },
+  }
 }
 
-function makePorts(policy: PolicySettingsAdminPort, groups: GroupDirectoryAdminPort) {
+const LOGICAL_DRAFT: LogicalModelDraft = {
+  code: 'gpt-x',
+  name: 'GPT X',
+  icon: 'sparkles',
+  description: '旗舰对话模型',
+  capability: 'chat',
+  enabled: true,
+  sortOrder: 3,
+  pricePolicy: 'per_token',
+  billingMode: 'per_call',
+}
+
+const REVISION_DRAFT: LogicalRevisionDraft = {
+  capabilitySpecJson: '{"maxTokens":8192}',
+  defaultOptionsJson: '{"temperature":0.7}',
+}
+
+const ROUTE_DRAFT: LogicalRouteDraft = {
+  logicalModelRevisionId: 'rev-4',
+  channelModelId: 'cm-1',
+  enabled: true,
+  priority: 5,
+  weight: 9,
+}
+
+const SKU_DRAFT: LogicalPriceSKUDraft = {
+  logicalModelRevisionId: 'rev-4',
+  code: 'base',
+  name: '基础档',
+  selectorKey: 'plan',
+  selectorJson: '{"plan":"free"}',
+  billingMode: 'per_call',
+  unitPriceMicrocredits: 100,
+  inputTokenPriceMicrocredits: 200,
+  outputTokenPriceMicrocredits: 300,
+  cachedTokenPriceMicrocredits: 40,
+  priority: 1,
+  enabled: true,
+}
+
+function makePorts(
+  policy: PolicySettingsAdminPort,
+  groups: AdminGroupsPort,
+  channelModels: AdminChannelModelDTO[] = [],
+) {
   const fallback = {} as AdminPorts
+  const channelAdmin = {
+    listChannelModels: async () => channelModels,
+  } as never
   return createAdminCapabilityPorts(
     policy,
     {} as never,
@@ -107,9 +247,10 @@ function makePorts(policy: PolicySettingsAdminPort, groups: GroupDirectoryAdminP
     {} as never,
     {} as never,
     {} as never,
+    channelAdmin,
     {} as never,
-    {} as never,
-    fallback,
+    unusedWorkbench,
+    fakeProtocol, fallback,
   )
 }
 
@@ -140,10 +281,14 @@ const GROUP_DRAFT: AdminUserGroupDraft = {
   code: 'vip',
   name: 'VIP 分组',
   description: '高价用户分组',
+  badgeLabel: 'VIP',
+  badgeStyle: 'solid',
+  sortOrder: 3,
   ratioBasisPoints: 12000,
   pointsPerUsd: 2,
   pointsPerCny: 200,
   allChannels: false,
+  modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
 }
 
 describe('admin 适配器：access 多键投影', () => {
@@ -270,6 +415,151 @@ describe('admin 适配器：access 多键投影', () => {
     const result = await ports.savePolicySetting('access', emptyDraft, undefined)
     expect(result.ok).toBe(true)
   })
+
+  test('读轴永不回显 secret：只投影 has_client_secret 布尔，草稿行不含密钥', async () => {
+    const store = new Map<string, StoredRow>([
+      [
+        'linuxdo_oauth',
+        {
+          // 即便旧后端把 client_secret 混进 wire，前端也只读布尔、不把密钥放进草稿。
+          value: {
+            client_id: 'cid',
+            client_secret: 'leaked-in-wire',
+            has_client_secret: true,
+          },
+          revision: 7,
+        },
+      ],
+    ])
+    const { port } = fakePolicySettings(store)
+    const ports = makePorts(port, fakeGroups().port)
+
+    const row = await ports.getPolicySetting('access')
+    expect(row?.linuxdoClientId).toBe('cid')
+    expect(row?.linuxdoHasClientSecret).toBe(true)
+    expect(row?.linuxdoClientSecret).toBeUndefined()
+    expect(JSON.stringify(row)).not.toContain('leaked-in-wire')
+
+    // 服务端未声明 has_client_secret 时按 false 投影，不猜成已配置。
+    store.set('linuxdo_oauth', { value: { client_id: 'cid' }, revision: 7 })
+    const rowWithoutFlag = await ports.getPolicySetting('access')
+    expect(rowWithoutFlag?.linuxdoHasClientSecret).toBe(false)
+  })
+
+  test('保存留空 secret 不下发 client_secret；填写新值才发送；无任何 linuxdo 字段时不写 linuxdo_oauth', async () => {
+    const stored = (): Map<string, StoredRow> =>
+      new Map<string, StoredRow>([
+        ['sms_email_registration', { value: true, revision: 3 }],
+        [
+          'linuxdo_oauth',
+          {
+            value: {
+              client_auth_method: 'client_secret_post',
+              client_id: 'cid',
+              authorization_url: 'https://auth.example.com/oauth/authorize',
+              token_url: 'https://auth.example.com/oauth/token',
+              user_info_url: 'https://auth.example.com/oauth/userinfo',
+              redirect_url: 'https://app.example.com/oauth/linuxdo',
+              has_client_secret: true,
+            },
+            revision: 7,
+          },
+        ],
+        ['email_domain_whitelist', { value: ['a.com'], revision: 2 }],
+      ])
+    const baseline = {
+      sms_email_registration: 3,
+      require_email_on_register: 3,
+      verification_code_enabled: 3,
+      login_mode: 3,
+      agreement_title: 3,
+      agreement_content: 3,
+      linuxdo_enabled: 3,
+      linuxdo_oauth: 7,
+      email_domain_whitelist: 2,
+    }
+    const linuxdoCall = (calls: SetCall[]) => calls.find((call) => call.key === 'linuxdo_oauth')
+
+    // 1) 留空 = 保持不变：wire 对象里没有 client_secret，其余字段照常回写，expectedRevision 仍是 7。
+    const kept = fakePolicySettings(stored())
+    const keptPorts = makePorts(kept.port, fakeGroups().port)
+    const keptResult = await keptPorts.savePolicySetting(
+      'access',
+      { ...ACCESS_DRAFT, linuxdoClientSecret: '' },
+      baseline,
+    )
+    expect(keptResult.ok).toBe(true)
+    const keptCall = linuxdoCall(kept.setCalls)
+    expect(keptCall).toBeDefined()
+    expect(keptCall?.expectedRevision).toBe(7)
+    expect(keptCall?.value).toMatchObject({ client_id: 'cid', client_auth_method: 'client_secret_post' })
+    expect(Object.prototype.hasOwnProperty.call(keptCall?.value, 'client_secret')).toBe(false)
+
+    // 2) 只有空白的 secret 也视为未输入，不发 client_secret。
+    const blank = fakePolicySettings(stored())
+    const blankResult = await makePorts(blank.port, fakeGroups().port).savePolicySetting(
+      'access',
+      { ...ACCESS_DRAFT, linuxdoClientSecret: '   ' },
+      baseline,
+    )
+    expect(blankResult.ok).toBe(true)
+    expect(Object.prototype.hasOwnProperty.call(linuxdoCall(blank.setCalls)?.value, 'client_secret')).toBe(false)
+
+    // 3) 用户输入了非空 secret：只在此时放进 linuxdo_oauth 的 wire 对象。
+    const replaced = fakePolicySettings(stored())
+    const replacedResult = await makePorts(replaced.port, fakeGroups().port).savePolicySetting(
+      'access',
+      { ...ACCESS_DRAFT, linuxdoClientSecret: ' new-secret ' },
+      baseline,
+    )
+    expect(replacedResult.ok).toBe(true)
+    expect(linuxdoCall(replaced.setCalls)?.value).toMatchObject({
+      client_id: 'cid',
+      client_secret: 'new-secret',
+    })
+
+    // 4) 草稿里没有任何 linuxdo 字段 / secret：不写 linuxdo_oauth（避免空对象被后端 Validate 拒绝）。
+    const emptyLinuxdoDraft: AdminRow = {
+      ...ACCESS_DRAFT,
+      linuxdoClientAuthMethod: '',
+      linuxdoClientId: '',
+      linuxdoClientSecret: '',
+      linuxdoAuthorizationUrl: '',
+      linuxdoTokenUrl: '',
+      linuxdoUserInfoUrl: '',
+      linuxdoRedirectUrl: '',
+      linuxdoScopes: '',
+      linuxdoSubjectField: '',
+      linuxdoUsernameField: '',
+      linuxdoDisplayNameField: '',
+      linuxdoEmailField: '',
+      linuxdoAvatarField: '',
+    }
+    const omitted = fakePolicySettings(stored())
+    const omittedResult = await makePorts(omitted.port, fakeGroups().port).savePolicySetting(
+      'access',
+      emptyLinuxdoDraft,
+      baseline,
+    )
+    expect(omittedResult.ok).toBe(true)
+    expect(linuxdoCall(omitted.setCalls)).toBeUndefined()
+    // 其它键照常逐键 CAS 写入。
+    expect(omitted.setCalls.some((call) => call.key === 'linuxdo_enabled')).toBe(true)
+    expect(omitted.setCalls.some((call) => call.key === 'email_domain_whitelist')).toBe(true)
+  })
+
+  test('无 linuxdo 字段时其余键首写（无基线）也不带 linuxdo_oauth', async () => {
+    const { port, setCalls } = fakePolicySettings(new Map())
+    const ports = makePorts(port, fakeGroups().port)
+    const result = await ports.savePolicySetting('access', {
+      registrationEnabled: false,
+      loginMode: 'modal',
+      allowedDomains: '',
+    })
+    expect(result.ok).toBe(true)
+    expect(setCalls.some((call) => call.key === 'linuxdo_oauth')).toBe(false)
+    expect(setCalls.find((call) => call.key === 'login_mode')?.expectedRevision).toBeUndefined()
+  })
 })
 
 describe('admin 适配器：用户分组写面', () => {
@@ -305,5 +595,1468 @@ describe('admin 适配器：用户分组写面', () => {
     const result = await ports.createUserGroup(GROUP_DRAFT)
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.kind).toBe('forbidden')
+  })
+})
+
+describe('admin 适配器：allow_user_s3 标量布尔保存', () => {
+  test('读轴回显标量 bool；保存 PUT body 是 true/false 而不是对象，并透传 expectedRevision', async () => {
+    interface FetchCall {
+      input: string
+      init: RequestInit
+    }
+    const calls: FetchCall[] = []
+    const fetchImpl = (async (input: string, init: RequestInit) => {
+      calls.push({ input, init })
+      if (init.method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            key: 'allow_user_s3',
+            value: true,
+            updated_by: 'admin',
+            created_at: '2026-12-19T00:00:00Z',
+            updated_at: '2026-12-19T00:00:00Z',
+            revision: 7,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(
+        JSON.stringify({ status: 'stored', key: 'allow_user_s3', revision: 8 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as unknown as FetchLike
+    const policy = createPolicySettingsAdapter({ fetchImpl })
+    const ports = makePorts(policy, fakeGroups().port)
+
+    const row = await ports.getPolicySetting('allow_user_s3')
+    expect(row).toEqual({ allowUserS3: true, revision: 7 })
+
+    const savedTrue = await ports.savePolicySetting('allow_user_s3', { allowUserS3: true }, 7)
+    expect(savedTrue).toEqual({ ok: true, key: 'allow_user_s3', revision: 8 })
+    const putTrue = calls.find((call) => call.init.method === 'PUT')
+    expect(putTrue?.input).toBe('/admin/settings/allow_user_s3?expected_revision=7')
+    expect(putTrue?.init.body).toBe('true')
+
+    calls.length = 0
+    const savedFalse = await ports.savePolicySetting('allow_user_s3', { allowUserS3: false }, 8)
+    expect(savedFalse).toEqual({ ok: true, key: 'allow_user_s3', revision: 8 })
+    const putFalse = calls.find((call) => call.init.method === 'PUT')
+    expect(putFalse?.input).toBe('/admin/settings/allow_user_s3?expected_revision=8')
+    expect(putFalse?.init.body).toBe('false')
+  })
+})
+
+describe('admin 适配器：用户目录 isPromoter 投影', () => {
+  test('listUsers 转发完整筛选并带出真实 isPromoter（编辑不再清空推广员）', async () => {
+    const queries: unknown[] = []
+    const identity = {
+      async listUsers(query: unknown) {
+        queries.push(query)
+        return {
+          items: [
+            {
+              user_id: 'u1',
+              username: 'alice',
+              email: 'alice@example.com',
+              display_name: 'Alice',
+              role: 'member',
+              status: 'active',
+              user_group: 'vip',
+              is_promoter: true,
+              email_verified: true,
+              created_at: '2026-12-01T00:00:00Z',
+              last_login_at: '2026-12-02T00:00:00Z',
+            },
+          ],
+          total: 1,
+          page: 2,
+          page_size: 10,
+        }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[1]
+    const withIdentity = createAdminCapabilityPorts(
+      {} as never,
+      identity,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const page = await withIdentity.listUsers({
+      search: 'ali',
+      role: 'member',
+      status: 'active',
+      group: 'vip',
+      page: 2,
+      pageSize: 10,
+    })
+    expect(queries[0]).toEqual({
+      search: 'ali',
+      role: 'member',
+      status: 'active',
+      group: 'vip',
+      page: 2,
+      pageSize: 10,
+    })
+    expect(page?.rows[0]).toMatchObject({ id: 'u1', name: 'Alice', group: 'vip', isPromoter: true })
+    expect(page?.total).toBe(1)
+    expect(page?.page).toBe(2)
+  })
+})
+
+describe('admin 适配器：用户分组真实字段回传与渠道授权', () => {
+  test('listUserGroups 带出 badge / sort / modelOverrides；update 写轴不发送空默认', async () => {
+    const groups = fakeGroups()
+    groups.port.listGroups = async () => [
+      {
+        id: 'g1',
+        code: 'vip',
+        name: 'VIP 分组',
+        description: '高价用户分组',
+        badgeLabel: 'VIP',
+        badgeStyle: 'solid',
+        sortOrder: 3,
+        ratioBasisPoints: 12000,
+        pointsPerUsd: 2,
+        pointsPerCny: 200,
+        allChannels: false,
+        modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+        createdAt: '',
+        updatedAt: '',
+      },
+    ]
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    const page = await ports.listUserGroups()
+    expect(page?.rows[0]).toMatchObject({
+      id: 'g1',
+      code: 'vip',
+      badgeLabel: 'VIP',
+      badgeStyle: 'solid',
+      sortOrder: 3,
+      allChannels: false,
+      modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+    })
+
+    const updated = await ports.updateUserGroup('g1', GROUP_DRAFT)
+    expect(updated.ok).toBe(true)
+    const call = groups.calls.find((entry) => entry.method === 'update')
+    expect(call?.input).toMatchObject({
+      code: 'vip',
+      badgeLabel: 'VIP',
+      badgeStyle: 'solid',
+      sortOrder: 3,
+      modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+      allChannels: false,
+    })
+  })
+
+  test('渠道授权读写经分组端口；读取失败返回 null，替换失败分类返回动作失败', async () => {
+    const groups = fakeGroups()
+    groups.grants.set('g1', ['ch-1'])
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    await expect(ports.listUserGroupChannels('g1')).resolves.toEqual(['ch-1'])
+    const replaced = await ports.updateUserGroupChannels('g1', ['ch-2', 'ch-3'])
+    expect(replaced.ok).toBe(true)
+    expect(groups.channelCalls).toEqual([
+      { method: 'list', id: 'g1' },
+      { method: 'replace', id: 'g1', channelIds: ['ch-2', 'ch-3'] },
+    ])
+    await expect(ports.listUserGroupChannels('g1')).resolves.toEqual(['ch-2', 'ch-3'])
+
+    groups.port.listGroupChannels = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    await expect(ports.listUserGroupChannels('g1')).resolves.toBeNull()
+
+    groups.port.replaceGroupChannels = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    const failed = await ports.updateUserGroupChannels('g1', [])
+    expect(failed).toEqual({ ok: false, kind: 'forbidden', message: 'denied' })
+  })
+})
+
+describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
+  const entry = (
+    id: string,
+    action: string,
+    createdAt: string,
+    result: string,
+    method: string,
+  ): AuditEntry => ({
+    id,
+    actorUserId: 'u1',
+    action,
+    targetType: 'identity_session',
+    targetId: '',
+    summary: '',
+    reason: '',
+    metadata: {},
+    createdAt,
+    method,
+    result,
+  })
+
+  const LOGIN_ACTIONS = [
+    'identity.login_success',
+    'identity.login_failure',
+    'identity.oauth_login',
+    'identity.logout',
+    'identity.register',
+  ] as const
+
+  function fakeAudit(entries: AuditEntry[]) {
+    const calls: Array<Record<string, unknown>> = []
+    const port = {
+      async list(query: { action?: string; limit?: number; offset?: number } = {}) {
+        calls.push(query)
+        // 模拟后端 audit 读轴：按 created_at DESC, id DESC 排序后再分页。
+        const matching = entries
+          .filter((item) => item.action === query.action)
+          .slice()
+          .sort(
+            (left, right) =>
+              Date.parse(right.createdAt) - Date.parse(left.createdAt) ||
+              (right.id < left.id ? -1 : right.id > left.id ? 1 : 0),
+          )
+        const offset = query.offset ?? 0
+        const limit = query.limit ?? 50
+        return { entries: matching.slice(offset, offset + limit), total: matching.length }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[2]
+    return { port, calls }
+  }
+
+  const entries: AuditEntry[] = [
+    entry('e1', 'identity.login_success', '2026-12-19T10:00:00Z', 'success', 'password'),
+    entry('e2', 'identity.login_failure', '2026-12-19T10:01:00Z', 'failure', 'password'),
+    entry('e3', 'identity.oauth_login', '2026-12-19T10:02:00Z', 'success', 'linuxdo'),
+    entry('e4', 'identity.logout', '2026-12-19T10:03:00Z', 'success', 'session'),
+    entry('e5', 'identity.register', '2026-12-19T10:04:00Z', 'success', 'password'),
+    entry('e6', 'identity.login_success', '2026-12-19T10:05:00Z', 'success', 'password'),
+    // 非登录治理事件：不能出现在 login-logs。
+    entry('x1', 'user_group.update', '2026-12-19T10:06:00Z', 'success', 'session'),
+    entry('x2', 'logical_model.update', '2026-12-19T10:07:00Z', 'success', 'session'),
+  ]
+
+  test('默认只查五个登录相关 action，合并按时间倒序并返回真实并集总数', async () => {
+    const audit = fakeAudit(entries)
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      audit.port,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const page = await ports.listLoginLogs({ page: 1, pageSize: 2 })
+    const queriedActions = audit.calls.map((call) => call.action).sort()
+    expect(queriedActions).toEqual([...LOGIN_ACTIONS].sort())
+    // 每个 action 都按 top-N 窗口读取（page*pageSize = 2），不是整页全量。
+    for (const call of audit.calls) {
+      expect(call.limit).toBe(2)
+      expect(call.offset).toBe(0)
+    }
+    expect(page?.rows.map((row) => row.id)).toEqual(['e6', 'e5'])
+    expect(page?.rows.some((row) => row.id === 'x1' || row.id === 'x2')).toBe(false)
+    expect(page?.total).toBe(
+      entries.filter((item) => (LOGIN_ACTIONS as readonly string[]).includes(item.action)).length,
+    )
+    expect(page?.page).toBe(1)
+    // 行上的 kind/device/status 来自 audit 条目。
+    expect(page?.rows[0]).toMatchObject({ kind: 'identity.login_success', status: 'success', device: 'password' })
+  })
+
+  test('第二页合并切片正确；显式 action 时走单 action offset 分页', async () => {
+    const audit = fakeAudit(entries)
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      audit.port,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const page2 = await ports.listLoginLogs({ page: 2, pageSize: 2 })
+    expect(page2?.rows.map((row) => row.id)).toEqual(['e4', 'e3'])
+    expect(page2?.total).toBe(6)
+    for (const call of audit.calls) {
+      expect(call.limit).toBe(4)
+      expect(call.offset).toBe(0)
+    }
+
+    audit.calls.length = 0
+    const onlyFailures = await ports.listLoginLogs({
+      page: 2,
+      pageSize: 1,
+      action: 'identity.login_failure',
+    })
+    expect(audit.calls).toHaveLength(1)
+    expect(audit.calls[0]).toEqual({
+      action: 'identity.login_failure',
+      limit: 1,
+      offset: 1,
+    })
+    expect(onlyFailures?.total).toBe(1)
+    expect(onlyFailures?.rows).toEqual([])
+  })
+
+  test('每 action 超过审计单页上限时按 offset 续读，不丢后续页', async () => {
+    const many: AuditEntry[] = Array.from({ length: 130 }, (_, index) =>
+      entry(
+        `s-${String(130 - index).padStart(3, '0')}`,
+        'identity.login_success',
+        new Date(Date.UTC(2026, 11, 19, 0, 0, index)).toISOString(),
+        'success',
+        'password',
+      ),
+    )
+    const audit = fakeAudit(many)
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      audit.port,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const page = await ports.listLoginLogs({ page: 6, pageSize: 20 })
+    // 需要 120 条：先读 100，再按 offset=100 续读 20；其它 action 为空。
+    const successCalls = audit.calls.filter((call) => call.action === 'identity.login_success')
+    expect(successCalls).toEqual([
+      expect.objectContaining({ limit: 100, offset: 0 }),
+      expect.objectContaining({ limit: 20, offset: 100 }),
+    ])
+    expect(page?.rows).toHaveLength(20)
+    expect(page?.rows[0]?.id).toBe('s-101')
+    expect(page?.rows[19]?.id).toBe('s-120')
+    expect(page?.total).toBe(130)
+  })
+})
+
+describe('admin 适配器：调用日志筛选映射与导出', () => {
+  function fakeChannel() {
+    const listQueries: CallLogQuery[] = []
+    const statsQueries: CallLogQuery[] = []
+    const exportQueries: CallLogQuery[] = []
+    const mediaCalls: string[] = []
+    const analyticsQueries: (CallLogQuery | undefined)[] = []
+    const mediaShouldFail = { value: false }
+    const analyticsShouldFail = { value: false }
+    const channelAdmin = {
+      async listLogs(query: CallLogQuery) {
+        listQueries.push(query)
+        return {
+          items: [
+            {
+              id: 'log-1',
+              user_id: 'u1',
+              trace_id: 't1',
+              request_id: 'r1',
+              channel_id: 'ch-1',
+              task_id: 'task-1',
+              provider_request_id: 'p1',
+              capability: 'image',
+              protocol: 'openai',
+              model: 'm1',
+              operation: 'generate',
+              method: 'POST',
+              endpoint_path: '/v1/images',
+              status: 'failed',
+              http_status: 500,
+              latency_ms: 120,
+              error_summary: 'boom',
+              created_at: '2026-12-19T10:00:00Z',
+              media_resource_id: 'media-1',
+              media_kind: 'image',
+              media_name: 'poster.png',
+            },
+          ],
+          total: 1,
+          page: query.page ?? 1,
+        }
+      },
+      async logStats(query: CallLogQuery) {
+        statsQueries.push(query)
+        return { total: 1, succeeded: 0, failed: 1, avg_latency_ms: 120 }
+      },
+      async exportLogsCsv(query: CallLogQuery) {
+        exportQueries.push(query)
+        return new Blob(['id\nlog-1'], { type: 'text/csv' })
+      },
+      async logDetail() {
+        throw new Error('unused')
+      },
+      async logMedia(id: string) {
+        mediaCalls.push(id)
+        if (mediaShouldFail.value) throw new Error('boom')
+        return new Blob(['media'], { type: 'image/png' })
+      },
+      async logAnalytics(query: CallLogQuery | undefined) {
+        analyticsQueries.push(query)
+        if (analyticsShouldFail.value) throw new Error('boom')
+        return {
+          from: '2026-11-22T00:00:00Z',
+          to: '2026-12-22T00:00:00Z',
+          kpi: {
+            total: 10,
+            succeeded: 8,
+            failed: 2,
+            success_rate: 0.8,
+            avg_latency_ms: 120,
+            p95_latency_ms: 320,
+            unique_users: 3,
+          },
+          trend: [
+            { day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, success_rate: 0.75, avg_latency_ms: 110 },
+          ],
+          models: [
+            { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120 },
+          ],
+          users: [
+            { user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z' },
+          ],
+          failures: [
+            { model: 'm1', capability: 'image', error_summary: 'boom', count: 2, last_seen_at: '2026-12-21T10:00:00Z' },
+          ],
+        }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
+    return { channelAdmin, listQueries, statsQueries, exportQueries, mediaCalls, analyticsQueries, mediaShouldFail, analyticsShouldFail }
+  }
+
+  const query = {
+    page: 2,
+    pageSize: 10,
+    status: 'failed',
+    model: 'm1',
+    user: 'u1',
+    channel: 'c1',
+    capability: 'image',
+    keyword: 'timeout',
+    from: '2026-12-19T00:00:00.000Z',
+    to: '2026-12-19T23:59:59.000Z',
+  }
+
+  test('list / stats 将完整筛选透传为 CallLogQuery（含 from/to/keyword/page_size）', async () => {
+    const fake = fakeChannel()
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      fake.channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const page = await ports.listAnalyticsLogs(query)
+    expect(fake.listQueries).toEqual([
+      {
+        page: 2,
+        page_size: 10,
+        status: 'failed',
+        model: 'm1',
+        user_id: 'u1',
+        channel_id: 'c1',
+        capability: 'image',
+        keyword: 'timeout',
+        from: '2026-12-19T00:00:00.000Z',
+        to: '2026-12-19T23:59:59.000Z',
+      },
+    ])
+    expect(page?.rows[0]).toMatchObject({ id: 'log-1', model: 'm1', user: 'u1', status: 'failed' })
+    expect(page?.total).toBe(1)
+    expect(page?.page).toBe(2)
+
+    const stats = await ports.getCallLogStats(query)
+    expect(fake.statsQueries).toEqual(fake.listQueries)
+    expect(stats).toEqual({ total: 1, succeeded: 0, failed: 1, avgLatencyMs: 120 })
+  })
+
+  test('export 透传当前筛选（不受当前页码限制，按后端单次上限 200 行导出）', async () => {
+    const fake = fakeChannel()
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      fake.channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const blob = await ports.exportCallLogsCsv(query)
+    expect(blob).not.toBeNull()
+    expect(fake.exportQueries).toEqual([
+      {
+        page: 1,
+        page_size: 200,
+        status: 'failed',
+        model: 'm1',
+        user_id: 'u1',
+        channel_id: 'c1',
+        capability: 'image',
+        keyword: 'timeout',
+        from: '2026-12-19T00:00:00.000Z',
+        to: '2026-12-19T23:59:59.000Z',
+      },
+    ])
+  })
+
+  test('readCallLogMedia 回传媒体 Blob；失败归一 null，日志行映射携带 media 字段', async () => {
+    const fake = fakeChannel()
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      fake.channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const blob = await ports.readCallLogMedia('log-1')
+    expect(blob).toBeInstanceOf(Blob)
+    expect(fake.mediaCalls).toEqual(['log-1'])
+
+    const page = await ports.listAnalyticsLogs(query)
+    expect(page?.rows[0]).toMatchObject({
+      mediaResourceId: 'media-1',
+      mediaKind: 'image',
+      mediaName: 'poster.png',
+    })
+
+    fake.mediaShouldFail.value = true
+    const failed = await ports.readCallLogMedia('log-1')
+    expect(failed).toBeNull()
+  })
+
+  test('getAnalyticsOverview 映射分析聚合 DTO 为域投影；失败归一 null', async () => {
+    const fake = fakeChannel()
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      {} as never,
+      {} as never,
+      {} as never,
+      fake.channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+
+    const overview = await ports.getAnalyticsOverview()
+    expect(overview).toEqual({
+      from: '2026-11-22T00:00:00Z',
+      to: '2026-12-22T00:00:00Z',
+      kpi: {
+        total: 10,
+        succeeded: 8,
+        failed: 2,
+        successRate: 0.8,
+        avgLatencyMs: 120,
+        p95LatencyMs: 320,
+        uniqueUsers: 3,
+      },
+      trend: [
+        { day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, successRate: 0.75, avgLatencyMs: 110 },
+      ],
+      models: [
+        { model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, successRate: 0.8, uniqueUsers: 3, avgLatencyMs: 120 },
+      ],
+      users: [
+        { userId: 'u1', requests: 5, succeeded: 4, failed: 1, successRate: 0.8, lastSeenAt: '2026-12-21T10:00:00Z' },
+      ],
+      failures: [
+        { model: 'm1', capability: 'image', errorSummary: 'boom', count: 2, lastSeenAt: '2026-12-21T10:00:00Z' },
+      ],
+    })
+    // 分析聚合缺省最近 30 天：不传任何筛选键（参数为 undefined）。
+    expect(fake.analyticsQueries).toEqual([undefined])
+
+    fake.analyticsShouldFail.value = true
+    const nullOverview = await ports.getAnalyticsOverview()
+    expect(nullOverview).toBeNull()
+  })
+})
+
+describe('admin 适配器：邮件日志观测字段', () => {
+  test('listEmailLogs 映射 stage / durationMs / smtpHost，并保留既有列', async () => {
+    let receivedQuery: unknown
+    const mail: MailAdminPort = {
+      async getConfig() {
+        return null
+      },
+      async saveConfig() {
+        throw new Error('unused')
+      },
+      async sendTestEmail() {
+        return { sent: true }
+      },
+      async listLogs(query) {
+        receivedQuery = query
+        return {
+          logs: [
+            {
+              id: 'log-1',
+              userId: 'u1',
+              toAddress: 'alice@example.com',
+              template: 'verify_email',
+              purpose: 'verify_email',
+              subject: 'your code',
+              status: 'failed',
+              error: 'smtp: 535',
+              stage: 'auth',
+              reason: 'smtp: 535',
+              durationMs: 42,
+              smtpHost: 'smtp.example.com',
+              createdAt: '2026-12-19T10:00:00Z',
+            },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 20,
+          last24h: { failed: 1 },
+        }
+      },
+    }
+    const fallback = {} as AdminPorts
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      mail,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, fallback,
+    )
+
+    const page = await ports.listEmailLogs()
+    expect(receivedQuery).toEqual({ page: 1, pageSize: 20 })
+    expect(page).toEqual({
+      rows: [
+        {
+          id: 'log-1',
+          recipient: 'alice@example.com',
+          kind: 'verify_email',
+          status: 'failed',
+          subject: 'your code',
+          time: '2026-12-19T10:00:00Z',
+          error: 'smtp: 535',
+          stage: 'auth',
+          durationMs: 42,
+          smtpHost: 'smtp.example.com',
+        },
+      ],
+      total: 1,
+      page: 1,
+    })
+  })
+})
+
+describe('admin 适配器：auto_refund_enabled 标量设置', () => {
+  test('读轴回显 bool 与真实 revision；保存下发标量 bool 并透传 expectedRevision', async () => {
+    const store = new Map<string, StoredRow>([['auto_refund_enabled', { value: false, revision: 3 }]])
+    const { port, setCalls } = fakePolicySettings(store)
+    const ports = makePorts(port, {} as never)
+
+    await expect(ports.getPolicySetting('auto_refund_enabled')).resolves.toEqual({
+      autoRefundEnabled: false,
+      revision: 3,
+    })
+    await expect(
+      ports.savePolicySetting('auto_refund_enabled', { autoRefundEnabled: true }, 3),
+    ).resolves.toEqual({ ok: true, key: 'auto_refund_enabled', revision: 4 })
+    expect(setCalls).toEqual([{ key: 'auto_refund_enabled', value: true, expectedRevision: 3 }])
+  })
+})
+
+describe('admin 适配器：推广返佣设置多键投影（affiliate.*）', () => {
+  const SETTINGS: Array<[string, StoredRow]> = [
+    ['affiliate.enabled', { value: true, revision: 2 }],
+    ['affiliate.mode', { value: 'assigned', revision: 5 }],
+    ['affiliate.rate_bps', { value: 1250, revision: 4 }],
+  ]
+
+  test('读轴逐键读取并保留真实 revision；表单行只含域字段与 revisionByKey', async () => {
+    const { port } = fakePolicySettings(new Map(SETTINGS))
+    const ports = makePorts(port, {} as never)
+
+    await expect(ports.getPolicySetting('referral-settings')).resolves.toEqual({
+      affiliateEnabled: true,
+      affiliateMode: 'assigned',
+      affiliateRateBps: 1250,
+      revisionByKey: {
+        'affiliate.enabled': 2,
+        'affiliate.mode': 5,
+        'affiliate.rate_bps': 4,
+      },
+    })
+  })
+
+  test('缺行按 fail-closed 展示（disabled / all / rate 留空），不伪造返佣比例', async () => {
+    const { port } = fakePolicySettings(new Map())
+    const ports = makePorts(port, {} as never)
+
+    await expect(ports.getPolicySetting('referral-settings')).resolves.toEqual({
+      affiliateEnabled: false,
+      affiliateMode: 'all',
+      affiliateRateBps: null,
+      revisionByKey: {},
+    })
+  })
+
+  test('保存逐键带读到的 expectedRevision 做 CAS；回执 revision 取各键最大值', async () => {
+    const { port, setCalls } = fakePolicySettings(new Map(SETTINGS))
+    const ports = makePorts(port, {} as never)
+
+    const saved = await ports.savePolicySetting(
+      'referral-settings',
+      { affiliateEnabled: false, affiliateMode: 'all', affiliateRateBps: 2000 },
+      { 'affiliate.enabled': 2, 'affiliate.mode': 5, 'affiliate.rate_bps': 4 },
+    )
+    expect(saved).toEqual({ ok: true, key: 'referral-settings', revision: 6 })
+    expect(setCalls).toEqual([
+      { key: 'affiliate.enabled', value: false, expectedRevision: 2 },
+      { key: 'affiliate.mode', value: 'all', expectedRevision: 5 },
+      { key: 'affiliate.rate_bps', value: 2000, expectedRevision: 4 },
+    ])
+  })
+
+  test('任一键冲突即分类失败并标明键名，不伪造成功', async () => {
+    const { port } = fakePolicySettings(new Map(SETTINGS))
+    const ports = makePorts(port, {} as never)
+
+    const saved = await ports.savePolicySetting(
+      'referral-settings',
+      { affiliateEnabled: true, affiliateMode: 'all', affiliateRateBps: 1250 },
+      { 'affiliate.enabled': 2, 'affiliate.mode': 1, 'affiliate.rate_bps': 4 },
+    )
+    expect(saved).toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'affiliate.mode: revision conflict',
+    })
+  })
+
+  test('费率缺失或非数值时本地拒绝，不发任何设置写入', async () => {
+    const { port, setCalls } = fakePolicySettings(new Map(SETTINGS))
+    const ports = makePorts(port, {} as never)
+
+    const saved = await ports.savePolicySetting(
+      'referral-settings',
+      { affiliateEnabled: true, affiliateMode: 'all', affiliateRateBps: null },
+      {},
+    )
+    expect(saved).toEqual({
+      ok: false,
+      kind: 'invalid',
+      message: 'affiliate.rate_bps: must be a number',
+    })
+    expect(setCalls).toEqual([])
+  })
+})
+
+describe('admin 适配器：渠道健康读轴', () => {
+  const HEALTH_ROWS: AdminChannelHealthDTO[] = [
+    {
+      channel_id: 'c1',
+      channel_name: 'Primary',
+      enabled: true,
+      calls_24h: 5,
+      success_24h: 4,
+      failure_24h: 1,
+      calls_7d: 20,
+      success_7d: 18,
+      failure_7d: 2,
+      last_failure_at: '2026-12-20T10:00:00Z',
+      recent_failures: [
+        {
+          model_key: 'm1',
+          failure_code: 'timeout',
+          summary: 'upstream timeout',
+          created_at: '2026-12-20T10:00:00Z',
+        },
+      ],
+    },
+    {
+      channel_id: 'c2',
+      channel_name: 'Idle',
+      enabled: false,
+      calls_24h: 0,
+      success_24h: 0,
+      failure_24h: 0,
+      calls_7d: 0,
+      success_7d: 0,
+      failure_7d: 0,
+      last_failure_at: '0001-01-01T00:00:00Z',
+      recent_failures: [],
+    },
+  ]
+
+  function healthPorts(list: () => Promise<AdminChannelHealthDTO[]>) {
+    const channelAdmin = {
+      listChannelHealth: list,
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+  }
+
+  test('listChannelHealth 映射读时聚合字段与近期失败；零值时间归一为空串', async () => {
+    const ports = healthPorts(async () => HEALTH_ROWS)
+    await expect(ports.listChannelHealth()).resolves.toEqual([
+      {
+        channelId: 'c1',
+        channelName: 'Primary',
+        enabled: true,
+        calls24h: 5,
+        success24h: 4,
+        failure24h: 1,
+        calls7d: 20,
+        success7d: 18,
+        failure7d: 2,
+        lastFailureAt: '2026-12-20T10:00:00Z',
+        recentFailures: [
+          {
+            modelKey: 'm1',
+            failureCode: 'timeout',
+            summary: 'upstream timeout',
+            createdAt: '2026-12-20T10:00:00Z',
+          },
+        ],
+      },
+      {
+        channelId: 'c2',
+        channelName: 'Idle',
+        enabled: false,
+        calls24h: 0,
+        success24h: 0,
+        failure24h: 0,
+        calls7d: 0,
+        success7d: 0,
+        failure7d: 0,
+        lastFailureAt: '',
+        recentFailures: [],
+      },
+    ])
+  })
+
+  test('健康读轴失败返回 null（由 UI 如实展示不可用），不造假健康数据', async () => {
+    const ports = healthPorts(async () => {
+      throw { kind: 'forbidden', status: 403, code: 'channeladmin.forbidden', message: 'denied' }
+    })
+    await expect(ports.listChannelHealth()).resolves.toBeNull()
+  })
+})
+
+describe('admin 适配器：逐模型健康读轴', () => {
+  const FULL_ROW: AdminChannelModelHealthDTO = {
+    channel_id: 'c1',
+    channel_name: 'Primary',
+    model_key: 'gpt-4o',
+    requests_24h: 10,
+    succeeded_24h: 8,
+    failed_24h: 2,
+    success_rate_24h: 0.8,
+    requests_7d: 70,
+    succeeded_7d: 60,
+    failed_7d: 10,
+    success_rate_7d: 0.857,
+    p95_latency_ms_24h: 1234,
+    recent_results: [true, false, true],
+    last_error_code: 'timeout',
+    last_failed_at: '2026-12-20T10:00:00Z',
+    last_called_at: '2026-12-21T08:00:00Z',
+  }
+
+  function modelHealthPorts(
+    list: (channelId?: string) => Promise<AdminChannelModelHealthDTO[]>,
+  ) {
+    const calledWith: Array<string | undefined> = []
+    const channelAdmin = {
+      async listChannelModelHealth(channelId?: string) {
+        calledWith.push(channelId)
+        return list(channelId)
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      channelAdmin,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+    return { ports, calledWith }
+  }
+
+  test('listChannelModelHealth 翻译读时聚合字段并透传 channelId', async () => {
+    const { ports, calledWith } = modelHealthPorts(async () => [FULL_ROW])
+    await expect(ports.listChannelModelHealth('c1')).resolves.toEqual([
+      {
+        channelId: 'c1',
+        channelName: 'Primary',
+        modelKey: 'gpt-4o',
+        requests24h: 10,
+        succeeded24h: 8,
+        failed24h: 2,
+        successRate24h: 0.8,
+        requests7d: 70,
+        succeeded7d: 60,
+        failed7d: 10,
+        successRate7d: 0.857,
+        p95LatencyMs24h: 1234,
+        recentResults: [true, false, true],
+        lastErrorCode: 'timeout',
+        lastFailedAt: '2026-12-20T10:00:00Z',
+        lastCalledAt: '2026-12-21T08:00:00Z',
+      },
+    ])
+    expect(calledWith).toEqual(['c1'])
+    // 不传 channelId：原样透传 undefined（读全部渠道）。
+    await ports.listChannelModelHealth()
+    expect(calledWith).toEqual(['c1', undefined])
+  })
+
+  test('optional 字段归一：成功率 null/undefined→null，recent_results→[]，可选字符串→空串', async () => {
+    const sparse = {
+      channel_id: 'c2',
+      channel_name: 'Idle',
+      model_key: 'm-idle',
+      requests_24h: 0,
+      succeeded_24h: 0,
+      failed_24h: 0,
+      success_rate_24h: null,
+      requests_7d: 0,
+      succeeded_7d: 0,
+      failed_7d: 0,
+      success_rate_7d: undefined,
+      p95_latency_ms_24h: 0,
+      // recent_results / last_error_code / last_failed_at / last_called_at 全部缺省。
+    } as unknown as AdminChannelModelHealthDTO
+    const { ports } = modelHealthPorts(async () => [sparse])
+    const rows = await ports.listChannelModelHealth()
+    expect(rows?.[0]).toEqual({
+      channelId: 'c2',
+      channelName: 'Idle',
+      modelKey: 'm-idle',
+      requests24h: 0,
+      succeeded24h: 0,
+      failed24h: 0,
+      successRate24h: null,
+      requests7d: 0,
+      succeeded7d: 0,
+      failed7d: 0,
+      successRate7d: null,
+      p95LatencyMs24h: 0,
+      recentResults: [],
+      lastErrorCode: '',
+      lastFailedAt: '',
+      lastCalledAt: '',
+    })
+  })
+
+  test('健康读轴失败返回 null（由 UI 如实展示不可用），不造假健康数据', async () => {
+    const { ports } = modelHealthPorts(async () => {
+      throw { kind: 'forbidden', status: 403, code: 'channeladmin.forbidden', message: 'denied' }
+    })
+    await expect(ports.listChannelModelHealth()).resolves.toBeNull()
+  })
+})
+
+describe('admin 适配器：workbench 管理员工具目录', () => {
+  function tool(overrides: Partial<WorkbenchToolDTO>): WorkbenchToolDTO {
+    return {
+      id: 't1',
+      kind: 'image',
+      name: 'Tool',
+      sort_order: 0,
+      capability_json: '{}',
+      enabled: true,
+      version: 1,
+      created_at: '2026-12-20T00:00:00Z',
+      updated_at: '2026-12-20T00:00:00Z',
+      ...overrides,
+    }
+  }
+
+  function workbenchPorts(list: () => Promise<WorkbenchToolDTO[]>) {
+    const workbench = { listAdminTools: list }
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      workbench,
+      fakeProtocol, {} as AdminPorts,
+    )
+  }
+
+  test('listWorkbenchTools 映射管理员全量目录（含 disabled）为 AdminRow', async () => {
+    const ports = workbenchPorts(async () => [
+      tool({ id: 't1', name: 'Image Cutout', kind: 'image', enabled: true }),
+      tool({
+        id: 't2',
+        name: 'Video Cleanup',
+        kind: 'video',
+        enabled: false,
+        updated_at: '2026-12-20T01:00:00Z',
+      }),
+    ])
+    await expect(ports.listWorkbenchTools()).resolves.toEqual({
+      rows: [
+        { id: 't1', name: 'Image Cutout', kind: 'image', status: 'enabled', time: '2026-12-20T00:00:00Z' },
+        { id: 't2', name: 'Video Cleanup', kind: 'video', status: 'disabled', time: '2026-12-20T01:00:00Z' },
+      ],
+      total: 2,
+      page: 1,
+    })
+  })
+
+  test('管理员目录 403 分类错误向上抛出（取数 hook 落 unavailable），不伪造空目录', async () => {
+    const denied = { kind: 'denied', status: 403, code: 'workbench.denied', message: 'denied' }
+    const ports = workbenchPorts(async () => {
+      throw denied
+    })
+    await expect(ports.listWorkbenchTools()).rejects.toMatchObject(denied)
+  })
+})
+
+describe('admin 适配器：逻辑模型目录只读投影', () => {
+  const model = (overrides: Partial<AdminModelDTO> = {}): AdminModelDTO => ({
+    id: 'lm-1',
+    code: 'gpt-x',
+    name: 'GPT X',
+    capability: 'chat',
+    enabled: true,
+    revision_sequence: 7,
+    active_revision_id: 'rev-7',
+    updated_at: '2026-12-20T10:00:00Z',
+    ...overrides,
+  })
+  const channelModel = (overrides: Partial<AdminChannelModelDTO> = {}): AdminChannelModelDTO => ({
+    channel_id: 'c1',
+    channel_name: 'Primary',
+    channel_enabled: true,
+    channel_model_id: 'cm-1',
+    model_key: 'model-key',
+    display_name: 'Model 1',
+    capability: 'chat',
+    protocol: 'acme.video.v1',
+    enabled: true,
+    sort_order: 0,
+    unit_price_microcredits: 0,
+    input_token_price_microcredits: 0,
+    output_token_price_microcredits: 0,
+    cached_token_price_microcredits: 0,
+    cache_write_token_price_microcredits: 0,
+    price_configured: false,
+    revision: 1,
+    updated_at: '2026-12-20T10:00:00Z',
+    ...overrides,
+  })
+
+  test('listLogicalModels 映射 enabled→status、revision_sequence→revision、updated_at→time，并按 source_channel_model_id 解析 protocolId', async () => {
+    const groups = fakeGroups([
+      model({ id: 'lm-1', enabled: true, revision_sequence: 7, updated_at: '2026-12-20T10:00:00Z', source_channel_model_id: 'cm-1' }),
+      model({ id: 'lm-2', enabled: false, revision_sequence: 3, updated_at: '2026-12-19T09:00:00Z', source_channel_model_id: 'cm-2' }),
+      model({ id: 'lm-3', enabled: false, revision_sequence: 1, updated_at: '2026-12-18T09:00:00Z' }),
+    ])
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port, [
+      channelModel({ channel_model_id: 'cm-1', protocol: 'acme.video.v1' }),
+      channelModel({ channel_model_id: 'cm-2', protocol: 'openai.v1' }),
+    ])
+
+    await expect(ports.listLogicalModels()).resolves.toEqual({
+      rows: [
+        {
+          id: 'lm-1',
+          name: 'GPT X',
+          code: 'gpt-x',
+          capability: 'chat',
+          status: 'enabled',
+          revision: 7,
+          time: '2026-12-20T10:00:00Z',
+          protocolId: 'acme.video.v1',
+        },
+        {
+          id: 'lm-2',
+          name: 'GPT X',
+          code: 'gpt-x',
+          capability: 'chat',
+          status: 'disabled',
+          revision: 3,
+          time: '2026-12-19T09:00:00Z',
+          protocolId: 'openai.v1',
+        },
+        {
+          id: 'lm-3',
+          name: 'GPT X',
+          code: 'gpt-x',
+          capability: 'chat',
+          status: 'disabled',
+          revision: 1,
+          time: '2026-12-18T09:00:00Z',
+        },
+      ],
+      total: 3,
+      page: 1,
+    })
+    // 只走 groups.listModels 与 channelAdmin.listChannelModels，未触碰分组/用户等其它端口。
+    expect(groups.calls).toEqual([])
+    expect(groups.channelCalls).toEqual([])
+  })
+
+  test('listLogicalModels 在渠道目录不可读时不伪造协议 id，模型目录仍可用', async () => {
+    const groups = fakeGroups([
+      model({ id: 'lm-1', source_channel_model_id: 'cm-1' }),
+    ])
+    const fallback = {} as AdminPorts
+    const ports = createAdminCapabilityPorts(
+      fakePolicySettings(new Map()).port,
+      {} as never,
+      {} as never,
+      groups.port,
+      {} as never,
+      {} as never,
+      {} as never,
+      { listChannelModels: async () => { throw { kind: 'unavailable', message: 'down' } } } as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol,
+      fallback,
+    )
+
+    const page = await ports.listLogicalModels()
+    expect(page?.rows[0]).not.toHaveProperty('protocolId')
+    expect(page?.total).toBe(1)
+  })
+
+  test('listLogicalModels 读取失败时异常向上抛出（由取数 hook 落 unavailable），不伪造空目录', async () => {
+    const groups = fakeGroups()
+    groups.port.listModels = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    await expect(ports.listLogicalModels()).rejects.toMatchObject({ kind: 'forbidden' })
+  })
+})
+
+describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
+  const DETAIL_DTO = {
+    model: {
+      id: 'lm-1',
+      code: 'gpt-x',
+      name: 'GPT X',
+      capability: 'chat',
+      enabled: true,
+      revision_sequence: 4,
+      updated_at: '2026-12-20T10:00:00Z',
+    },
+    revision: {
+      id: 'rev-4',
+      version: 4,
+      capability_spec_json: '{"maxTokens":8192}',
+      default_options_json: '{"temperature":0.7}',
+    },
+    routes: [
+      {
+        id: 'route-1',
+        logical_model_revision_id: 'rev-4',
+        channel_model_id: 'cm-1',
+        enabled: true,
+        priority: 5,
+        weight: 9,
+      },
+    ],
+    price_skus: [
+      {
+        id: 'sku-1',
+        code: 'base',
+        name: '基础档',
+        selector_key: 'plan',
+        selector_json: '{"plan":"free"}',
+        billing_mode: 'per_call',
+        unit_price_microcredits: 100,
+        input_token_price_microcredits: 200,
+        output_token_price_microcredits: 300,
+        cached_token_price_microcredits: 40,
+        priority: 1,
+        enabled: true,
+      },
+    ],
+  } as unknown as LogicalModelDetailDTO
+
+  test('getLogicalModelDetail 把 snake_case 翻译为域形状（revision / routes / priceSkus）', async () => {
+    const groups = fakeGroups()
+    groups.setDetail(DETAIL_DTO)
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    await expect(ports.getLogicalModelDetail('lm-1')).resolves.toEqual({
+      model: {
+        id: 'lm-1',
+        code: 'gpt-x',
+        name: 'GPT X',
+        capability: 'chat',
+        enabled: true,
+        revisionSequence: 4,
+        updatedAt: '2026-12-20T10:00:00Z',
+      },
+      revision: {
+        id: 'rev-4',
+        version: 4,
+        capabilitySpecJson: '{"maxTokens":8192}',
+        defaultOptionsJson: '{"temperature":0.7}',
+      },
+      routes: [
+        {
+          id: 'route-1',
+          revisionId: 'rev-4',
+          channelModelId: 'cm-1',
+          enabled: true,
+          priority: 5,
+          weight: 9,
+        },
+      ],
+      priceSkus: [
+        {
+          id: 'sku-1',
+          code: 'base',
+          name: '基础档',
+          selectorKey: 'plan',
+          selectorJson: '{"plan":"free"}',
+          billingMode: 'per_call',
+          unitPrice: 100,
+          inputPrice: 200,
+          outputPrice: 300,
+          cachedPrice: 40,
+          priority: 1,
+          enabled: true,
+        },
+      ],
+    })
+    expect(groups.writeCalls).toEqual([{ method: 'getAdminModelDetail', id: 'lm-1' }])
+  })
+
+  test('缺 revision / 缺集合时详情视图给 undefined / 空数组，不伪造内容', async () => {
+    const groups = fakeGroups()
+    groups.setDetail({
+      model: {
+        id: 'lm-2',
+        code: 'bare',
+        name: 'Bare',
+        capability: 'text',
+        enabled: false,
+        revision_sequence: 0,
+        updated_at: '2026-12-19T00:00:00Z',
+      },
+    } as unknown as LogicalModelDetailDTO)
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    const view = await ports.getLogicalModelDetail('lm-2')
+    expect(view?.revision).toBeUndefined()
+    expect(view?.routes).toEqual([])
+    expect(view?.priceSkus).toEqual([])
+  })
+
+  test('详情读轴失败原样抛出（由取数 hook 落 unavailable），不伪造空详情', async () => {
+    const groups = fakeGroups()
+    groups.port.getAdminModelDetail = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+    await expect(ports.getLogicalModelDetail('lm-1')).rejects.toMatchObject({ kind: 'forbidden' })
+  })
+
+  test('写方法薄转发草稿并返回实体 id 回执；分类错误归一为 AdminWriteResult', async () => {
+    const groups = fakeGroups()
+    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
+
+    await expect(ports.createLogicalModel(LOGICAL_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'lm-created',
+      revision: null,
+    })
+    await expect(ports.updateLogicalModel('lm-1', LOGICAL_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'lm-1',
+      revision: null,
+    })
+    await expect(ports.archiveLogicalModel('lm-1')).resolves.toEqual({
+      ok: true,
+      key: 'lm-1',
+      revision: null,
+    })
+    await expect(ports.publishLogicalRevision('lm-1', REVISION_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'rev-created',
+      revision: null,
+    })
+    await expect(ports.saveLogicalRoute(ROUTE_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'route-created',
+      revision: null,
+    })
+    await expect(ports.deleteLogicalRoute('route-1')).resolves.toEqual({
+      ok: true,
+      key: 'route-1',
+      revision: null,
+    })
+    await expect(ports.saveLogicalPriceSKU(SKU_DRAFT)).resolves.toEqual({
+      ok: true,
+      key: 'sku-created',
+      revision: null,
+    })
+    await expect(ports.deleteLogicalPriceSKU('sku-1')).resolves.toEqual({
+      ok: true,
+      key: 'sku-1',
+      revision: null,
+    })
+
+    // 草稿原样转发，无字段遗漏 / 重排 / 默认值。
+    expect(groups.writeCalls).toEqual([
+      { method: 'createModel', input: LOGICAL_DRAFT },
+      { method: 'updateModel', id: 'lm-1', input: LOGICAL_DRAFT },
+      { method: 'archiveModel', id: 'lm-1' },
+      { method: 'publishRevision', id: 'lm-1', input: REVISION_DRAFT },
+      { method: 'saveRoute', input: ROUTE_DRAFT },
+      { method: 'deleteRoute', id: 'route-1' },
+      { method: 'savePriceSKU', input: SKU_DRAFT },
+      { method: 'deletePriceSKU', id: 'sku-1' },
+    ])
+
+    groups.port.createModel = async () => {
+      throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+    }
+    await expect(ports.createLogicalModel(LOGICAL_DRAFT)).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
+  })
+})
+
+describe('admin 适配器：协议目录只读轴', () => {
+  const row: ProtocolMetadataDTO = {
+    id: 'acme.video.v1',
+    version: '1',
+    name: 'Acme Video',
+    vendor: 'acme',
+    categories: ['video'],
+    scopes: ['admin.system-channel'],
+    enabled: true,
+    capabilities: { quality: { control: 'select', kind: 'quality', values: ['high'] } },
+  }
+
+  test('listProtocols 原样薄转发查询与目录行（含 capabilities），失败原样抛出', async () => {
+    const queries: unknown[] = []
+    const protocol: ProtocolCatalogPort = {
+      async listProtocols(query) {
+        queries.push(query)
+        return [row]
+      },
+    }
+    const ports = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      protocol,
+      {} as AdminPorts,
+    )
+
+    const query = { surface: 'admin.system-channel', capability: 'video' }
+    await expect(ports.listProtocols(query)).resolves.toEqual([row])
+    expect(queries).toEqual([query])
+
+    const failure = { kind: 'unavailable', status: 503, code: 'protocol.unavailable', message: 'down' }
+    const failing = createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      { listProtocols: async () => { throw failure } },
+      {} as AdminPorts,
+    )
+    await expect(failing.listProtocols()).rejects.toEqual(failure)
   })
 })

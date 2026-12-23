@@ -56,9 +56,12 @@ export interface ModelDefaultOption {
   label: string
   /** 能力轴（图片 / 视频 / 文本 / 音频…），按它分组渲染单选网格。 */
   capability: string
+  /** system 表示当前生效的是系统默认（只读）；custom 表示可写回的个人默认候选。 */
   scope: ModelScope
   unit: ModelUnit
   selected: boolean
+  /** CAS 期望版本：由能力包 getDefault 带出；未设置或系统默认时为 0。 */
+  revision: number
 }
 
 export interface PromptTemplate {
@@ -101,5 +104,96 @@ export interface WalletLedgerEntry {
   referenceKey: string
   orderId: string
   createdAt: number
+}
+
+/** 本人存储配额读模型投影（用量 / 额度 / 宽限 / 只读；时间为 RFC3339 字符串）。 */
+export interface AccountStorageUsage {
+  usedBytes: number
+  reservedBytes: number
+  effectiveBytes: number
+  baseBytes: number
+  dailyUsedBytes: number
+  dailyBudgetBytes: number
+  overLimit: boolean
+  graceExpired: boolean
+  readOnly: boolean
+  overLimitSince: string | null
+}
+
+/** 账本行当前状态：生效 / 未开始 / 已过期 / 已撤销。 */
+export type AccountStorageGrantStatus = 'active' | 'pending' | 'expired' | 'revoked'
+
+/** 本人自带 OSS masked 配置（读模型；secret 不回显，只报是否已配置）。 */
+export interface AccountUserOSSConfig {
+  provider: string
+  enabled: boolean
+  bucket: string
+  endpoint: string
+  region: string
+  pathPrefix: string
+  publicBaseURL: string
+  cdnBaseURL: string
+  s3Preset: string
+  pathStyle: boolean
+  credentialConfigured: boolean
+  locationID: string
+  version: number
+  createdAt: string
+}
+
+/** 一条 OSS 历史修订记录（非密历史）。 */
+export interface AccountUserOSSVersionMeta {
+  version: number
+  provider: string
+  enabled: boolean
+  locationID: string
+  createdAt: string
+}
+
+/** 当前生效 masked 配置 + 修订历史；从未保存时 config 为 null。 */
+export interface AccountUserOSSSettings {
+  config: AccountUserOSSConfig | null
+  history: AccountUserOSSVersionMeta[]
+}
+
+/** 保存用户 OSS 草稿；凭证成对留空保留既有密封凭证。 */
+export interface AccountUserOSSDraft {
+  provider: string
+  enabled: boolean
+  bucket: string
+  endpoint: string
+  region: string
+  pathPrefix: string
+  publicBaseURL: string
+  cdnBaseURL: string
+  s3Preset: string
+  pathStyle: boolean
+  accessKeyID: string
+  secretAccessKey: string
+  sessionToken: string
+}
+
+/** 用户 OSS 连通性自检结论；`reason` 为后端稳定机器可读判定。 */
+export interface AccountUserOSSProbe {
+  ok: boolean
+  message: string
+  reason: string
+  testedAt: string
+}
+
+/** 一条本人额度账本行（展示投影；null 时间表示未设置）。 */
+export interface AccountStorageGrantEntry {
+  id: string
+  source: string
+  productName: string
+  bytes: number
+  durationDays: number
+  startsAt: string | null
+  expiresAt: string | null
+  revokedAt: string | null
+  note: string
+  revokeReason: string
+  createdAt: string | null
+  status: AccountStorageGrantStatus
 }
 

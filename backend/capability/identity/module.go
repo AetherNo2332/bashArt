@@ -129,13 +129,14 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, wiringError(err)
 	}
 	if module.federation, err = oauth.New(oauth.Deps{
-		States:    deps.States,
-		Fetch:     deps.Fetch,
-		HasAdmin:  deps.Directory.HasAdmin,
-		Providers: deps.Providers,
-		Now:       now,
-		NewID:     deps.NewID,
-		Rand:      rnd,
+		States:         deps.States,
+		Fetch:          deps.Fetch,
+		HasAdmin:       deps.Directory.HasAdmin,
+		Providers:      deps.Providers,
+		ProviderSource: deps.OAuthProviderSource,
+		Now:            now,
+		NewID:          deps.NewID,
+		Rand:           rnd,
 	}); err != nil {
 		return nil, wiringError(err)
 	}
@@ -282,14 +283,14 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 // the first-account bootstrap as well as every later registration. A redeemed
 // code marks the address verified.
 func (m *Module) RegisterVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool) (api.Session, error) {
-	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, "")
+	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, "", api.RequestFingerprint{})
 }
 
 // RegisterVerifiedWithReferral is RegisterVerified plus the affiliate code the
 // registration carried. The binding is attempted after the account exists and
 // is best-effort: a binding failure never fails or rolls back the registration.
-func (m *Module) RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
-	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, referralCode)
+func (m *Module) RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string, fingerprint api.RequestFingerprint) (api.Session, error) {
+	return m.registerVerified(ctx, username, email, password, displayName, code, acceptedTerms, referralCode, fingerprint)
 }
 
 // registerVerified is the single self-service admission path. The effective
@@ -298,7 +299,7 @@ func (m *Module) RegisterVerifiedWithReferral(ctx context.Context, username, ema
 // as every later registration. Terms, throttling, referral binding and the audit
 // event are policy independent. The registration switch still separates the
 // first account (always admitted) from later self-registrations.
-func (m *Module) registerVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
+func (m *Module) registerVerified(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string, fingerprint api.RequestFingerprint) (api.Session, error) {
 	username = strings.TrimSpace(username)
 	email = normalizeEmail(email)
 	if !acceptedTerms {
@@ -378,7 +379,7 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 				return api.Session{}, err
 			}
 			m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
-				map[string]string{"method": "password", "result": "success"})
+				map[string]string{"method": "password", "result": "success"}, withSessionRef(fingerprint, account.ID))
 			return account, nil
 		}
 		// Another instance created the first account between the count and the
@@ -410,7 +411,7 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		return api.Session{}, err
 	}
 	m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
-		map[string]string{"method": "password", "result": "success"})
+		map[string]string{"method": "password", "result": "success"}, withSessionRef(fingerprint, account.ID))
 	return account, nil
 }
 
@@ -471,7 +472,7 @@ func (m *Module) bindPromoterBestEffort(ctx context.Context, userID, code string
 
 // Login checks a password and issues a session. Every failure is the same
 // unauthenticated error, and a missing account still spends a bcrypt compare.
-func (m *Module) Login(ctx context.Context, login, password string) (api.Session, error) {
+func (m *Module) Login(ctx context.Context, login, password string, fingerprint api.RequestFingerprint) (api.Session, error) {
 	login = strings.TrimSpace(login)
 	// The login field accepts a username, an email address or a phone number.
 	// Usernames never contain "@", so an address-shaped login is the email the
@@ -486,8 +487,8 @@ func (m *Module) Login(ctx context.Context, login, password string) (api.Session
 	if err != nil {
 		if errors.Is(err, api.ErrUnauthenticated) {
 			_ = m.passwords.Verify(dummyPasswordHash, password)
-			m.recordEvent(ctx, "", "identity.login_failure", "identity_session", "", "login failed: unknown account",
-				map[string]string{"method": "password", "result": "failure", "reason": "unknown_account"})
+			m.recordEvent(ctx, anonymousActor, "identity.login_failure", "identity_session", "", "login failed: unknown account",
+				map[string]string{"method": "password", "result": "failure", "reason": "unknown_account"}, fingerprint)
 			return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 		}
 		return api.Session{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
@@ -495,17 +496,17 @@ func (m *Module) Login(ctx context.Context, login, password string) (api.Session
 	if user.PasswordHash == "" {
 		_ = m.passwords.Verify(dummyPasswordHash, password)
 		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: passwordless account",
-			map[string]string{"method": "password", "result": "failure", "reason": "passwordless"})
+			map[string]string{"method": "password", "result": "failure", "reason": "passwordless"}, fingerprint)
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if err := m.passwords.Verify(user.PasswordHash, password); err != nil {
 		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: bad credentials",
-			map[string]string{"method": "password", "result": "failure", "reason": "bad_credentials"})
+			map[string]string{"method": "password", "result": "failure", "reason": "bad_credentials"}, fingerprint)
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if user.Status != statusActive {
 		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: account suspended",
-			map[string]string{"method": "password", "result": "failure", "reason": "suspended"})
+			map[string]string{"method": "password", "result": "failure", "reason": "suspended"}, fingerprint)
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
 	}
 	// The account row read above is the credential snapshot this login proved.
@@ -529,7 +530,7 @@ func (m *Module) Login(ctx context.Context, login, password string) (api.Session
 		return api.Session{}, err
 	}
 	m.recordEvent(ctx, user.ID, "identity.login_success", "identity_session", account.ID, "login success",
-		map[string]string{"method": "password", "result": "success"})
+		map[string]string{"method": "password", "result": "success"}, withSessionRef(fingerprint, account.ID))
 	return account, nil
 }
 
@@ -634,7 +635,7 @@ func (m *Module) RequestAccountCode(ctx context.Context, userID, sessionID, targ
 }
 
 // LoginWithCode redeems a login code and issues a session.
-func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string) (api.Session, error) {
+func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string, fingerprint api.RequestFingerprint) (api.Session, error) {
 	target = strings.TrimSpace(target)
 	// Email login targets are canonicalized the same way registration stores and
 	// RequestCode binds them; an SMS phone target keeps its literal value.
@@ -656,7 +657,13 @@ func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string
 	if user.Status != statusActive {
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
 	}
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	if err != nil {
+		return api.Session{}, err
+	}
+	m.recordEvent(ctx, user.ID, "identity.login_success", "identity_session", account.ID, "login success",
+		map[string]string{"method": channel, "result": "success"}, withSessionRef(fingerprint, account.ID))
+	return account, nil
 }
 
 // ChangePassword rotates the password and revokes every session atomically. The
@@ -898,7 +905,7 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 			return api.Session{}, err
 		}
 		m.recordEvent(ctx, user.ID, "identity.oauth_login", "identity_session", account.ID, "OAuth login success",
-			map[string]string{"method": result.Provider, "result": "success"})
+			map[string]string{"method": result.Provider, "result": "success"}, withSessionRef(request.Fingerprint, account.ID))
 		return account, nil
 	}
 	created, err := m.createFederatedAccount(ctx, result)
@@ -910,7 +917,7 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 		return api.Session{}, err
 	}
 	m.recordEvent(ctx, created.ID, "identity.oauth_login", "identity_user", created.ID, "OAuth account registered",
-		map[string]string{"method": result.Provider, "result": "success"})
+		map[string]string{"method": result.Provider, "result": "success"}, withSessionRef(request.Fingerprint, account.ID))
 	return account, nil
 }
 
@@ -1156,9 +1163,9 @@ func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (
 }
 
 // Logout revokes every session of the account.
-func (m *Module) Logout(ctx context.Context, userID string) error {
+func (m *Module) Logout(ctx context.Context, userID string, fingerprint api.RequestFingerprint) error {
 	m.recordEvent(ctx, userID, "identity.logout", "identity_session", "", "logout",
-		map[string]string{"method": "session", "result": "success"})
+		map[string]string{"method": "session", "result": "success"}, fingerprint)
 	return m.sessions.RevokeAll(ctx, userID, "logout")
 }
 

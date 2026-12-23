@@ -4,6 +4,10 @@ import type {
   CanvasWriteResult,
 } from './library'
 import type {
+  CanvasModelCapability,
+  CanvasModelChoice,
+} from './model-capability'
+import type {
   CanvasView,
   ChangeBatch,
   Command,
@@ -74,6 +78,17 @@ export interface CanvasLibraryPorts {
 }
 
 /**
+ * 模型目录 / 模型能力读轴：数据归 logicalmodel 能力包所有，canvas 只消费。
+ * - `listModels`：公共模型目录候选（节点 `model` 选择控件）；
+ * - `capability`：某一模型当前发布修订的能力候选（ratio / resolution / quality …）。
+ * 失败按 `Promise` reject 传播（调用方转 unavailable 态，不伪造候选）。
+ */
+export interface CanvasModelCatalogPort {
+  listModels(signal?: AbortSignal): Promise<CanvasModelChoice[]>
+  capability(modelRef: string, signal?: AbortSignal): Promise<CanvasModelCapability>
+}
+
+/**
  * 画布编辑器引擎选择。与 policysettings 公开读轴返回的 `DrawingEngine` 对齐；
  * 本域只持有窄字面量，归一化 / fail-closed 回退在装配层完成。
  */
@@ -93,6 +108,8 @@ export interface CanvasSessionPorts {
   drawingEngine: CanvasDrawingEngine
   /** 画布目录（列表页）端口；未接入时由页面缺省回退未接入占位。 */
   library?: CanvasLibraryPorts
+  /** 模型目录与模型能力读轴（外部 logicalmodel 数据）；未接时面板不伪造候选。 */
+  modelCatalog?: CanvasModelCatalogPort
 }
 
 export type FieldDraft = {

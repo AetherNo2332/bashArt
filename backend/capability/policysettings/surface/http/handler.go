@@ -128,17 +128,46 @@ func keyFromPath(path string) string {
 	return strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
 }
 
-// settingBody is the wire projection of one row; the value stays raw so an
-// operator sees exactly what is stored.
+// settingBody is the wire projection of one row. Every value stays raw so an
+// operator sees exactly what is stored, except the Linux.do connection: its
+// client secret is never echoed, only whether one is stored.
 func settingBody(setting api.Setting) map[string]any {
 	return map[string]any{
 		"key":        setting.Key,
-		"value":      setting.Value,
+		"value":      redactSettingValue(setting.Key, setting.Value),
 		"updated_by": setting.UpdatedBy,
 		"created_at": setting.CreatedAt,
 		"updated_at": setting.UpdatedAt,
 		"revision":   setting.Revision,
 	}
+}
+
+// redactSettingValue is the single redaction point of the admin read axis. The
+// Linux.do row is projected field by field without client_secret, reporting
+// only has_client_secret; every other row is returned verbatim. A value that is
+// not a JSON object is dropped instead of being echoed, so a malformed row can
+// never smuggle a secret back onto the wire.
+func redactSettingValue(key string, value json.RawMessage) any {
+	if key != api.KeyLinuxDOConfig {
+		return value
+	}
+	out := map[string]any{"has_client_secret": false}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(value, &fields); err != nil {
+		return out
+	}
+	hasSecret := false
+	if raw, ok := fields["client_secret"]; ok {
+		var secret string
+		hasSecret = json.Unmarshal(raw, &secret) == nil && strings.TrimSpace(secret) != ""
+	}
+	delete(fields, "client_secret")
+	delete(fields, "has_client_secret")
+	for name, raw := range fields {
+		out[name] = raw
+	}
+	out["has_client_secret"] = hasSecret
+	return out
 }
 
 // writeClassified maps the capability's sentinels onto errclass classes and then

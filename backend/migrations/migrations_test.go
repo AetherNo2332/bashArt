@@ -141,6 +141,7 @@ func TestApply_CreatesEveryTableOnSQLite(t *testing.T) {
 		"resources", "resource_deletion_jobs", "resource_offload_jobs", "upload_reservations",
 		"chunk_upload_sessions", "user_storage_grants", "user_storage_states",
 		"asset_folders", "assets", "asset_versions", "asset_representations",
+		"storage_locations", "user_oss_settings", "storage_migration_jobs",
 		"credit_accounts", "credit_ledger_entries", "billing_orders", "redeem_batches", "redeem_codes",
 		"topup_products", "payment_orders",
 		"payment_notifications", "payment_reconciliation_runs", "payment_reconciliation_items",
@@ -397,9 +398,9 @@ func TestApplySQLite_RetriesWhileAnotherWriterHoldsTheLock(t *testing.T) {
 
 // TestApplySQLite_LedgerConflictIsTreatedAsApplied forces the exact race a
 // second starter sees: it read the ledger before the first starter committed,
-// then its own idempotent DDL runs and the ledger INSERT hits the primary key.
-// The conflict must be recognised, the ledger re-read, and the version treated
-// as applied rather than returned as an error.
+// then its ledger INSERT hits the primary key before any DDL runs. The conflict
+// must be recognised, the ledger re-read, and the version treated as applied
+// rather than returned as an error.
 func TestApplySQLite_LedgerConflictIsTreatedAsApplied(t *testing.T) {
 	ctx := context.Background()
 	all := mustAll(t)

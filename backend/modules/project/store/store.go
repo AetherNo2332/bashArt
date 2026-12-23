@@ -7,7 +7,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -71,7 +70,7 @@ func queryOne(ctx context.Context, q querier, statement string, args []any, scan
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		return sql.ErrNoRows
+		return sqldb.ErrNoRows
 	}
 	return scan(rows)
 }
@@ -129,7 +128,7 @@ VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 		}
 		// A conflicting row exists: only the same owner+create_key is a replay.
 		existing, err := scanProjectRow(ctx, txn, `SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE owner_user_id = ? AND create_key = ?`, project.OwnerUserID, createKey)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, sqldb.ErrNoRows) {
 			return fmt.Errorf("%w: project could not be created", api.ErrConflict)
 		}
 		if err != nil {
@@ -186,7 +185,7 @@ type projectWithFingerprint struct {
 // Project loads one owner-scoped project. A foreign project is ErrNotFound.
 func (s *S) Project(ctx context.Context, ownerUserID, projectID string) (api.Project, error) {
 	row, err := scanProjectRow(ctx, s.db, `SELECT `+projectColumns+`, create_fingerprint FROM project_projects WHERE id = ? AND owner_user_id = ?`, projectID, ownerUserID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sqldb.ErrNoRows) {
 		return api.Project{}, api.ErrNotFound
 	}
 	if err != nil {
@@ -206,7 +205,7 @@ func (s *S) lockProject(ctx context.Context, txn tx.Tx, ownerUserID, projectID s
 	stmt := `SELECT ` + projectColumns + `, create_fingerprint FROM project_projects WHERE id = ? AND owner_user_id = ?`
 	if d == sqldb.Postgres {
 		row, err := scanProjectRow(ctx, txn, stmt+sqldb.LockRow(stmt, d), projectID, ownerUserID)
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, sqldb.ErrNoRows) {
 			return api.Project{}, api.ErrNotFound
 		}
 		if err != nil {
@@ -222,7 +221,7 @@ func (s *S) lockProject(ctx context.Context, txn tx.Tx, ownerUserID, projectID s
 	// write transaction still holds it (and cannot observe this txn's state in
 	// any pool size).
 	row, err := scanProjectRow(ctx, txn, stmt, projectID, ownerUserID)
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sqldb.ErrNoRows) {
 		return api.Project{}, api.ErrNotFound
 	}
 	if err != nil {
@@ -510,7 +509,7 @@ func (s *S) CommitWrite(ctx context.Context, ownerUserID, claimID string, event 
 		err := queryOne(ctx, txn, `SELECT project_id, owner_user_id FROM project_write_claims WHERE id = ?`, []any{claimID}, func(rows tx.Rows) error {
 			return rows.Scan(&projectID, &projectOwner)
 		})
-		if errors.Is(err, sql.ErrNoRows) || projectOwner != ownerUserID {
+		if errors.Is(err, sqldb.ErrNoRows) || projectOwner != ownerUserID {
 			return api.ErrNotFound
 		}
 		if err != nil {
@@ -576,7 +575,7 @@ func (s *S) AbortWrite(ctx context.Context, ownerUserID, claimID string, event a
 		err := queryOne(ctx, txn, `SELECT project_id, owner_user_id FROM project_write_claims WHERE id = ?`, []any{claimID}, func(rows tx.Rows) error {
 			return rows.Scan(&projectID, &projectOwner)
 		})
-		if errors.Is(err, sql.ErrNoRows) || projectOwner != ownerUserID {
+		if errors.Is(err, sqldb.ErrNoRows) || projectOwner != ownerUserID {
 			return api.ErrNotFound
 		}
 		if err != nil {
@@ -645,7 +644,7 @@ func (s *S) BeginDelete(ctx context.Context, ownerUserID, projectID, claimID str
 		if err == nil {
 			return fmt.Errorf("%w: a deletion claim is already active", api.ErrWriteBusy)
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
+		if !errors.Is(err, sqldb.ErrNoRows) {
 			return err
 		}
 		if _, err := txn.Exec(ctx, `INSERT INTO project_delete_claims (project_id, owner_user_id, claim_id, created_at) VALUES (?, ?, ?, ?)`,
@@ -700,7 +699,7 @@ func (s *S) FinalizeDelete(ctx context.Context, ownerUserID, projectID, claimID 
 		err = queryOne(ctx, txn, `SELECT claim_id FROM project_delete_claims WHERE project_id = ?`, []any{projectID}, func(rows tx.Rows) error {
 			return rows.Scan(&held)
 		})
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && held != claimID) {
+		if errors.Is(err, sqldb.ErrNoRows) || (err == nil && held != claimID) {
 			return fmt.Errorf("%w: deletion claim does not match", api.ErrConflict)
 		}
 		if err != nil {

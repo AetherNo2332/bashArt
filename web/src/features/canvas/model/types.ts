@@ -121,6 +121,25 @@ export interface Command {
   fieldWrites: FieldWrite[]
 }
 
+/**
+ * 切模型归一回执标注（与后端 `api.SettingNote` / `ChangeOp.Notes` 同形）。
+ * - `capability_reconcile`：不支持原值 → 回退到能力 / 节点默认值；
+ * - `missing_required`：无默认且必填 → 清空，需用户重新选择；
+ * - `unknown`：后端新增的未知原因，保留字段与值供 UI 兜底展示。
+ */
+export interface SettingNote {
+  reason: 'capability_reconcile' | 'missing_required' | 'unknown'
+  field: string
+  from?: string
+  to?: string
+}
+
+/** 已安装批次里的标注（带来源节点）：供 store 层落成可关闭提示。 */
+export interface AppliedSettingNote {
+  nodeId: string
+  note: SettingNote
+}
+
 export type ChangeOp =
   | {
       type: 'node.upsert'
@@ -132,6 +151,8 @@ export type ChangeOp =
       fields?: FieldRecord
       settings?: SettingRecord
       runtime?: RuntimeRecord
+      /** 本 op 内由切模型归一产生的标注（权威事件携带，用于提示用户哪些字段被调整）。 */
+      notes?: SettingNote[]
     }
   | { type: 'node.delete'; nodeId: string }
   /** 通知类变更：只更新可观测状态，不触发全量读，也不改变字段。 */
@@ -155,6 +176,8 @@ export type ReasonCode =
   | 'entity_deleted'
   | 'unauthorized'
   | 'not_supported'
+  | 'capability_unavailable'
+  | 'unsupported_value'
 
 export type ReceiptConflict =
   | {

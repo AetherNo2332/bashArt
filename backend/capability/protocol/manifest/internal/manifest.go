@@ -53,6 +53,7 @@ type document struct {
 	LegacyAliases []string       `json:"legacyAliases"`
 	Enabled       *bool          `json:"enabled"`
 	Execution     string         `json:"execution"`
+	Capabilities  *capabilities  `json:"capabilities,omitempty"`
 	Create        operation      `json:"create"`
 	Poll          operation      `json:"poll"`
 	Cancel        *operation     `json:"cancel"`
@@ -60,22 +61,80 @@ type document struct {
 }
 
 type operation struct {
-	Method  string            `json:"method"`
-	Path    string            `json:"path"`
-	Headers map[string]string `json:"headers"`
-	Query   map[string]string `json:"query"`
-	Body    any               `json:"body"`
+	Method      string            `json:"method"`
+	Path        string            `json:"path"`
+	ContentType string            `json:"contentType,omitempty"`
+	Headers     map[string]string `json:"headers"`
+	Query       map[string]string `json:"query"`
+	Body        any               `json:"body"`
 }
 
+// responseConfig keeps the original single-path fields for backwards
+// compatibility and adds ordered candidate lists. When a candidate list is
+// present the first candidate with a non-empty value wins (coalesce); without
+// one the original single-path, first-hit behavior is unchanged.
 type responseConfig struct {
-	TaskIDPath string            `json:"taskIdPath"`
-	StatusPath string            `json:"statusPath"`
-	StatusMap  map[string]string `json:"statusMap"`
-	ImagesPath string            `json:"imagesPath"`
-	VideosPath string            `json:"videosPath"`
-	AudiosPath string            `json:"audiosPath"`
-	TextPath   string            `json:"textPath"`
-	UsagePath  string            `json:"usagePath"`
+	TaskIDPath   string            `json:"taskIdPath"`
+	TaskIDPaths  []string          `json:"taskIdPaths,omitempty"`
+	StatusPath   string            `json:"statusPath"`
+	StatusPaths  []string          `json:"statusPaths,omitempty"`
+	StatusMap    map[string]string `json:"statusMap"`
+	ImagesPath   string            `json:"imagesPath"`
+	ImagesPaths  []string          `json:"imagesPaths,omitempty"`
+	VideosPath   string            `json:"videosPath"`
+	VideosPaths  []string          `json:"videosPaths,omitempty"`
+	AudiosPath   string            `json:"audiosPath"`
+	AudiosPaths  []string          `json:"audiosPaths,omitempty"`
+	TextPath     string            `json:"textPath"`
+	TextPaths    []string          `json:"textPaths,omitempty"`
+	UsagePath    string            `json:"usagePath"`
+	UsagePaths   []string          `json:"usagePaths,omitempty"`
+	MessagePath  string            `json:"messagePath"`
+	MessagePaths []string          `json:"messagePaths,omitempty"`
+}
+
+// lookupValue resolves a response field. With no candidate list it is exactly
+// the legacy single-path lookup; with a list it returns the first non-empty
+// candidate. The single path, when set, is tried first in both modes.
+func (r responseConfig) lookupValue(root any, single string, multi []string) (any, bool) {
+	if len(multi) == 0 {
+		return lookup(root, single)
+	}
+	paths := make([]string, 0, len(multi)+1)
+	if strings.TrimSpace(single) != "" {
+		paths = append(paths, single)
+	}
+	for _, candidate := range multi {
+		candidate = strings.TrimSpace(candidate)
+		if candidate != "" {
+			paths = append(paths, candidate)
+		}
+	}
+	return lookupFirst(root, paths)
+}
+
+func lookupFirst(root any, paths []string) (any, bool) {
+	for _, path := range paths {
+		if value, ok := lookup(root, path); ok && !emptyResponseValue(value) {
+			return value, true
+		}
+	}
+	return nil, false
+}
+
+func emptyResponseValue(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return true
+	case string:
+		return strings.TrimSpace(typed) == ""
+	case []any:
+		return len(typed) == 0
+	case map[string]any:
+		return len(typed) == 0
+	default:
+		return false
+	}
 }
 
 func validateDocument(doc *document) error {
@@ -95,6 +154,9 @@ func validateDocument(doc *document) error {
 		}
 		doc.Categories[i] = string(value)
 	}
+	if err := validateCapabilities(doc.Capabilities); err != nil {
+		return err
+	}
 	if err := validateOperation("create", doc.Create, true); err != nil {
 		return err
 	}
@@ -106,8 +168,22 @@ func validateDocument(doc *document) error {
 			return err
 		}
 	}
-	if strings.Contains(doc.Response.TaskIDPath, "..") || strings.Contains(doc.Response.StatusPath, "..") {
-		return fmt.Errorf("%w: invalid response path", api.ErrInvalidManifest)
+	paths := [][]string{
+		{strings.TrimSpace(doc.Response.TaskIDPath)}, doc.Response.TaskIDPaths,
+		{strings.TrimSpace(doc.Response.StatusPath)}, doc.Response.StatusPaths,
+		{strings.TrimSpace(doc.Response.ImagesPath)}, doc.Response.ImagesPaths,
+		{strings.TrimSpace(doc.Response.VideosPath)}, doc.Response.VideosPaths,
+		{strings.TrimSpace(doc.Response.AudiosPath)}, doc.Response.AudiosPaths,
+		{strings.TrimSpace(doc.Response.TextPath)}, doc.Response.TextPaths,
+		{strings.TrimSpace(doc.Response.UsagePath)}, doc.Response.UsagePaths,
+		{strings.TrimSpace(doc.Response.MessagePath)}, doc.Response.MessagePaths,
+	}
+	for _, group := range paths {
+		for _, path := range group {
+			if strings.Contains(path, "..") {
+				return fmt.Errorf("%w: invalid response path", api.ErrInvalidManifest)
+			}
+		}
 	}
 	return nil
 }
@@ -131,7 +207,18 @@ func validateOperation(name string, op operation, requireBodyMethod bool) error 
 			return fmt.Errorf("%w: %s header contains control characters", api.ErrInvalidManifest, name)
 		}
 	}
+	if strings.TrimSpace(op.ContentType) != "" && !validContentType(op.ContentType) {
+		return fmt.Errorf("%w: %s has unsupported contentType %q", api.ErrInvalidManifest, name, op.ContentType)
+	}
 	return nil
+}
+
+func validContentType(value string) bool {
+	switch value {
+	case "application/json", "multipart/form-data", "application/x-www-form-urlencoded":
+		return true
+	}
+	return false
 }
 
 type adapter struct {
@@ -164,7 +251,7 @@ func (a *adapter) Metadata() api.Metadata {
 }
 
 func (a *adapter) BuildCreate(_ context.Context, c api.RequestContext) (api.RequestSpec, error) {
-	return a.build(a.doc.Create, templateValues(c.Request, ""))
+	return a.build(a.doc.Create, templateValues(c.Request, ""), c.Request)
 }
 
 func (a *adapter) ParseCreate(_ context.Context, body []byte) (api.CreateResult, error) {
@@ -176,7 +263,7 @@ func (a *adapter) ParseCreate(_ context.Context, body []byte) (api.CreateResult,
 }
 
 func (a *adapter) BuildPoll(_ context.Context, c api.PollContext) (api.RequestSpec, error) {
-	return a.build(a.doc.Poll, templateValues(c.Request, c.TaskID))
+	return a.build(a.doc.Poll, templateValues(c.Request, c.TaskID), c.Request)
 }
 
 func (a *adapter) ParsePoll(_ context.Context, _ api.PollContext, body []byte) (api.PollResult, error) {
@@ -191,10 +278,10 @@ func (a *adapter) BuildCancel(_ context.Context, c api.PollContext) (api.Request
 	if a.doc.Cancel == nil {
 		return api.RequestSpec{}, fmt.Errorf("%w: cancel is not declared", api.ErrInvalidManifest)
 	}
-	return a.build(*a.doc.Cancel, templateValues(c.Request, c.TaskID))
+	return a.build(*a.doc.Cancel, templateValues(c.Request, c.TaskID), c.Request)
 }
 
-func (a *adapter) build(op operation, values map[string]string) (api.RequestSpec, error) {
+func (a *adapter) build(op operation, values map[string]string, request api.GenerationRequest) (api.RequestSpec, error) {
 	path := expand(op.Path, values)
 	if strings.Contains(path, "{{") {
 		return api.RequestSpec{}, fmt.Errorf("%w: unresolved path placeholder", api.ErrInvalidManifest)
@@ -213,12 +300,20 @@ func (a *adapter) build(op operation, values map[string]string) (api.RequestSpec
 			query[k] = []string{expand(v, values)}
 		}
 	}
+	contentType := "application/json"
+	if strings.TrimSpace(op.ContentType) != "" {
+		contentType = op.ContentType
+	}
 	spec := api.RequestSpec{
 		Method: strings.ToUpper(op.Method), Path: path, Headers: headers, Query: query,
-		ContentType: "application/json",
+		ContentType: contentType,
 	}
 	if op.Body != nil {
-		spec.Body = expandValue(op.Body, values)
+		body, err := evaluateBody(expandValue(op.Body, values), request)
+		if err != nil {
+			return api.RequestSpec{}, err
+		}
+		spec.Body = body
 	}
 	return spec, nil
 }
@@ -229,10 +324,10 @@ func (a *adapter) parse(body []byte, poll bool) (api.CreateResult, error) {
 		return api.CreateResult{}, fmt.Errorf("%w: decode response: %v", api.ErrInvalidManifest, err)
 	}
 	out := api.CreateResult{}
-	if value, ok := lookup(root, a.doc.Response.TaskIDPath); ok {
+	if value, ok := a.doc.Response.lookupValue(root, a.doc.Response.TaskIDPath, a.doc.Response.TaskIDPaths); ok {
 		out.TaskID = scalarString(value)
 	}
-	if value, ok := lookup(root, a.doc.Response.StatusPath); ok {
+	if value, ok := a.doc.Response.lookupValue(root, a.doc.Response.StatusPath, a.doc.Response.StatusPaths); ok {
 		raw := strings.ToLower(strings.TrimSpace(scalarString(value)))
 		if mapped, exists := a.doc.Response.StatusMap[raw]; exists {
 			raw = mapped
@@ -244,25 +339,28 @@ func (a *adapter) parse(body []byte, poll bool) (api.CreateResult, error) {
 			out.Status = api.StatusProcessing
 		}
 	}
+	if value, ok := a.doc.Response.lookupValue(root, a.doc.Response.MessagePath, a.doc.Response.MessagePaths); ok {
+		out.Message = scalarString(value)
+	}
 	result := &api.Result{}
 	hasResult := false
-	if value, ok := lookup(root, a.doc.Response.ImagesPath); ok {
+	if value, ok := a.doc.Response.lookupValue(root, a.doc.Response.ImagesPath, a.doc.Response.ImagesPaths); ok {
 		result.Images = extractMedia(value, "image")
 		hasResult = hasResult || len(result.Images) > 0
 	}
-	if value, ok := lookup(root, a.doc.Response.VideosPath); ok {
+	if value, ok := a.doc.Response.lookupValue(root, a.doc.Response.VideosPath, a.doc.Response.VideosPaths); ok {
 		result.Videos = extractMedia(value, "video")
 		hasResult = hasResult || len(result.Videos) > 0
 	}
-	if value, ok := lookup(root, a.doc.Response.AudiosPath); ok {
+	if value, ok := a.doc.Response.lookupValue(root, a.doc.Response.AudiosPath, a.doc.Response.AudiosPaths); ok {
 		result.Audios = extractMedia(value, "audio")
 		hasResult = hasResult || len(result.Audios) > 0
 	}
-	if value, ok := lookup(root, a.doc.Response.TextPath); ok {
+	if value, ok := a.doc.Response.lookupValue(root, a.doc.Response.TextPath, a.doc.Response.TextPaths); ok {
 		result.Text = scalarString(value)
 		hasResult = hasResult || result.Text != ""
 	}
-	if value, ok := lookup(root, a.doc.Response.UsagePath); ok {
+	if value, ok := a.doc.Response.lookupValue(root, a.doc.Response.UsagePath, a.doc.Response.UsagePaths); ok {
 		if usage, ok := value.(map[string]any); ok {
 			result.Usage = usage
 		}
@@ -428,7 +526,7 @@ func extractMedia(value any, kind string) []api.MediaReference {
 			out = append(out, ref)
 		case map[string]any:
 			ref := api.MediaReference{Kind: kind}
-			for _, key := range []string{"url", "URL"} {
+			for _, key := range []string{"url", "URL", "video_url", "videoUrl", "output_url", "outputUrl", "result_url", "resultUrl"} {
 				if text, ok := typed[key].(string); ok && strings.TrimSpace(text) != "" {
 					ref.URL = text
 				}

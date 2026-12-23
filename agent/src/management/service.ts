@@ -46,10 +46,19 @@ import {
   type RunDTO,
   type RunPageDTO,
   type SendResultDTO,
+  type SessionContextDTO,
   type SessionDTO,
+  type SessionMessagePageDTO,
   type SessionPageDTO,
+  type SessionTraceDTO,
 } from './dto.js';
 import { resolveManagementConfig, type ManagementConfig, type ResolvedManagementConfig } from './config.js';
+import {
+  buildSessionContext,
+  buildSessionTrace,
+  buildSessionTranscript,
+  pageTranscript,
+} from './session-reads.js';
 import { resolveSendWireDefaults } from '../agentcore/profile.js';
 import { isAgentCoreError } from '../agentcore/errors.js';
 import type { PlatformPort } from '../platform/index.js';
@@ -353,6 +362,48 @@ export class ManagementService {
     await this.store.sessions.getSession(ownerUserId, sessionId);
     const page = await this.store.runs.listSessionRunsPage(ownerUserId, sessionId, options);
     return runPageDTO(page.runs, page.nextCursor);
+  }
+
+  /**
+   * Conversation transcript of one session: owner-scoped user message rows
+   * plus assistant turns rebuilt from public run events, merged in creation
+   * order and keyset-paged. Withdrawn user messages and internal run events
+   * are never part of the result.
+   */
+  async sessionMessages(
+    ownerUserId: string,
+    sessionId: string,
+    options: { cursor?: string; limit?: number } = {},
+  ): Promise<SessionMessagePageDTO> {
+    await this.store.sessions.getSession(ownerUserId, sessionId);
+    const [messages, runs, events] = await Promise.all([
+      this.store.sessions.listSessionMessages(ownerUserId, sessionId),
+      this.store.runs.listSessionRunsAscending(ownerUserId, sessionId),
+      this.store.runs.listSessionRunEvents(ownerUserId, sessionId),
+    ]);
+    return pageTranscript(buildSessionTranscript(messages, runs, events), options);
+  }
+
+  /** Context usage projection over the session's latest provider-usage reading. */
+  async sessionContext(ownerUserId: string, sessionId: string): Promise<SessionContextDTO> {
+    await this.store.sessions.getSession(ownerUserId, sessionId);
+    const [runs, events, snapshots] = await Promise.all([
+      this.store.runs.listSessionRunsAscending(ownerUserId, sessionId),
+      this.store.runs.listSessionRunEvents(ownerUserId, sessionId),
+      this.store.runs.listSessionRunSnapshots(ownerUserId, sessionId),
+    ]);
+    return buildSessionContext(sessionId, runs, events, snapshots);
+  }
+
+  /** Run-aggregate trace projection over the session's terminal provider usage. */
+  async sessionTrace(ownerUserId: string, sessionId: string): Promise<SessionTraceDTO> {
+    await this.store.sessions.getSession(ownerUserId, sessionId);
+    const [runs, events, snapshots] = await Promise.all([
+      this.store.runs.listSessionRunsAscending(ownerUserId, sessionId),
+      this.store.runs.listSessionRunEvents(ownerUserId, sessionId),
+      this.store.runs.listSessionRunSnapshots(ownerUserId, sessionId),
+    ]);
+    return buildSessionTrace(sessionId, runs, events, snapshots);
   }
 
   /** `Sessions.Rename`: changes only the owner's non-deleted session title. */

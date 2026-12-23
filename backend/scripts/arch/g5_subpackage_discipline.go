@@ -24,7 +24,7 @@ const (
 	detailPrint             = "%s.%s outside surface/ and store/: logging goes through an injected Log port with the fixed key set"
 	detailEnvRead           = "%s.%s inside a capability/domain package: configuration arrives through Deps/policysettings, never from the process environment"
 	detailSQLInInternal     = "internal/ imports database/sql: only store/ owns SQL; internal logic receives values through Deps"
-	detailSQLOutsideAdapter = "non-adapter package imports database/sql: only store/ and surface/ own the driver; domain code reaches it through the injected tx.DB port"
+	detailSQLOutsideAdapter = "non-adapter package imports database/sql: only surface/ owns the driver; store and domain code reach it through foundation/sqldb and the injected tx.DB port"
 	detailHTTPInInternal    = "internal/ may not import net/http (%q): the only egress is the injected Fetch port with neutral request/response types"
 	detailTestIO            = "subpackage test uses %q: subpackage tests run on fake Deps only (no DB, HTTP, sockets or filesystem)"
 	detailTestSkip          = "t.Skip in a subpackage test: skipped invariants are not allowed; register a debt entry instead"
@@ -392,15 +392,17 @@ func g5InternalImports(p *Project, sf *SourceFile) []Finding {
 }
 
 // g5SQLOutsideAdapter bans database/sql in capability/module production files
-// outside the store/ and surface/ adapter directories. During the store
-// transition the old stores keep database/sql (store/ exemption); surface/
-// already owns HTTP and driver wiring. Subpackage roots, facades, module/api
-// and internal/ packages reach the database only through the injected tx.DB
-// port, so a driver-level error such as sql.ErrNoRows never leaks into an
+// outside the surface/ adapter directory. The store/ transition exemption is
+// GONE (2026-12-21): all store production files now use foundation/sqldb's
+// NullString/NullFloat64/ErrNoRows wrappers, so store/ is scanned like any
+// other capability/module package. surface/ still owns HTTP and driver wiring
+// and keeps its exemption. Subpackage roots, facades, module/api, internal/ and
+// store/ reach the database only through foundation/sqldb and the injected
+// tx.DB port, so a driver-level error such as sql.ErrNoRows never leaks into an
 // invariant layer.
 func g5SQLOutsideAdapter(pkg *Package, sf *SourceFile) []Finding {
 	var out []Finding
-	if InStore(sf.Rel) || InSurface(sf.Rel) {
+	if InSurface(sf.Rel) {
 		return out
 	}
 	for _, imp := range imports(sf) {

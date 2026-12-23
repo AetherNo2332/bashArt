@@ -18,6 +18,14 @@ import type { FieldRecord, FieldValue, NodeType, SettingRecord, Surface } from '
 
 export type FieldDomain = 'structural' | 'content' | 'setting' | 'runtime'
 
+/**
+ * 候选来源（来自声明 `optionsFrom`）：
+ * - `capability`：当前节点所选模型的发布能力（`modelCapability.options[field.key]`）；
+ * - `modelCatalog`：logicalmodel 公共模型目录（节点 `model` 字段）。
+ * 缺省 = 静态枚举 `values`（canvas 自持的 B 类开关，如 sizeSource）。
+ */
+export type FieldOptionsFrom = 'capability' | 'modelCatalog'
+
 export type FieldKind = 'string' | 'number' | 'bool' | 'enum' | 'json'
 
 /**
@@ -59,6 +67,8 @@ export interface FieldDeclaration {
   kind: FieldKind
   /** 编辑控件形状；`none` 表示不在面板编辑（运行域回写、笔迹、归属事实）。 */
   control: FieldControl
+  /** 外部候选来源；缺省 = 静态 `values`。外部来源时 `values` 必为空。 */
+  optionsFrom?: FieldOptionsFrom
   values?: readonly string[]
   /** 字符串化默认值；缺省表示无默认。 */
   defaultValue?: string
@@ -69,13 +79,14 @@ export interface FieldDeclaration {
   ref?: FieldRefDeclaration
 }
 
-/** 生成物 v3 的形状（与后端 `node/declgen_test.go` 的 artifactDoc 对应）。 */
+/** 生成物 v4 的形状（与后端 `node/declgen_test.go` 的 artifactDoc 对应）。 */
 interface GeneratedField {
   key: string
   path: string
   domain: FieldDomain
   kind: FieldKind
   control: FieldControl
+  optionsFrom?: FieldOptionsFrom
   values?: readonly string[]
   defaultValue?: string
   required?: boolean
@@ -126,6 +137,11 @@ export function isContainerType(type: NodeType): boolean {
 
 export function findDeclaration(type: NodeType, key: string): FieldDeclaration | undefined {
   return declarationsFor(type).find((field) => field.key === key)
+}
+
+/** 取类型的模型引用字段（声明 `optionsFrom=modelCatalog`）；没有则该类型不携带模型选择。 */
+export function modelFieldDeclaration(type: NodeType): FieldDeclaration | undefined {
+  return declarationsFor(type).find((field) => field.optionsFrom === 'modelCatalog')
 }
 
 export function isKnownField(type: NodeType, key: string): boolean {

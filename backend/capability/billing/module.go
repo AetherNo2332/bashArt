@@ -623,8 +623,11 @@ func (m *Module) Redeem(ctx context.Context, userID, code, clientIP string) (api
 	return result.Account, nil
 }
 
-// CreateRedeemBatch generates at most 5000 codes.
-func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string) (api.RedeemBatch, error) {
+// CreateRedeemBatch generates at most 5000 codes. expiresAt is optional: the
+// zero time means the batch never expires; a non-zero instant must be in the
+// future. The plaintext codes are returned once in RedeemBatch.Codes and are
+// never stored; expiry is batch-level and enforced by the claim update.
+func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string, expiresAt time.Time) (api.RedeemBatch, error) {
 	actor, err := adminActor(actorUserID, "create redeem batch")
 	if err != nil {
 		return api.RedeemBatch{}, err
@@ -652,6 +655,9 @@ func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amou
 			"batch_id":            batchID,
 		},
 	}
+	if !expiresAt.IsZero() {
+		entry.Metadata["expires_at"] = expiresAt.UTC().Format(time.RFC3339)
+	}
 	then := func(txn tx.Tx) error { return m.audit.AppendTx(ctx, txn, entry) }
 	result, err := m.wallet.Apply(ctx, api.WalletCommand{
 		Kind:         "batch",
@@ -660,6 +666,7 @@ func (m *Module) CreateRedeemBatch(ctx context.Context, actorUserID string, amou
 		Count:        count,
 		Note:         note,
 		BatchID:      batchID,
+		ExpiresAt:    expiresAt,
 		Then:         then,
 	})
 	if err != nil {

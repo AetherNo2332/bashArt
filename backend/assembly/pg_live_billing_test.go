@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -360,4 +361,157 @@ func TestPG_Live_PerUserLimitConcurrent(t *testing.T) {
 		}
 	}
 	t.Logf("PG_LIVE_PER_USER_LIMIT_OK")
+}
+
+// TestPG_Live_RedeemCodeHashAndExpiry is the PostgreSQL round-trip for
+// D-BILL-02 / D-BILL-01: the migrated schema stores no plaintext column, the
+// admin projections expose only the suffix, the claim reads/writes by hash, and
+// the expiry predicate on the conditional UPDATE refuses an expired batch with
+// ErrRedeemCodeExpired while a no-expiry batch stays claimable.
+func TestPG_Live_RedeemCodeHashAndExpiry(t *testing.T) {
+	ctx := context.Background()
+	g := newPGGraph(t)
+	before, err := g.graph.Billing.Account(ctx, g.user.UserID)
+	if err != nil {
+		t.Fatalf("account before: %v", err)
+	}
+
+	// The migrated schema has code_hash/code_suffix/expires_at and no plaintext
+	// code column.
+	columns := map[string]bool{}
+	rows, err := g.db.QueryContext(ctx,
+		`SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'redeem_codes'`)
+	if err != nil {
+		t.Fatalf("read redeem_codes columns: %v", err)
+	}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			t.Fatalf("scan redeem_codes column: %v", err)
+		}
+		columns[name] = true
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatalf("close columns rows: %v", err)
+	}
+	if columns["code"] || !columns["code_hash"] || !columns["code_suffix"] {
+		t.Fatalf("redeem_codes columns = %v, want code_hash/code_suffix and no code", columns)
+	}
+	var expiresColumns int
+	if err := g.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'redeem_batches' AND column_name = 'expires_at'`).Scan(&expiresColumns); err != nil {
+		t.Fatalf("read redeem_batches columns: %v", err)
+	}
+	if expiresColumns != 1 {
+		t.Fatalf("redeem_batches.expires_at columns = %d, want 1", expiresColumns)
+	}
+
+	expiry := g.now.Add(time.Hour)
+	batch, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, *big.NewInt(5000), 2, "pg hash expiry", expiry)
+	if err != nil {
+		t.Fatalf("create timed batch: %v", err)
+	}
+	if len(batch.Codes) != 2 || !batch.ExpiresAt.Equal(expiry) {
+		t.Fatalf("timed batch = codes %d expires %v", len(batch.Codes), batch.ExpiresAt)
+	}
+
+	// The database row holds a 64-hex hash and a 6-character tail, not the code.
+	plain := batch.Codes[0]
+	var hash, suffix, rowID string
+	if err := g.db.QueryRowContext(ctx,
+		`SELECT code_hash, code_suffix, id FROM redeem_codes WHERE batch_id = $1 ORDER BY id LIMIT 1`, batch.ID).
+		Scan(&hash, &suffix, &rowID); err != nil {
+		t.Fatalf("read stored redeem code: %v", err)
+	}
+	if hash == plain || len(hash) != 64 || strings.Contains(hash, plain) {
+		t.Fatalf("stored code_hash = %q, want a 64-hex hash that is not the plaintext", hash)
+	}
+	expectedSuffixes := map[string]bool{
+		batch.Codes[0][len(batch.Codes[0])-6:]: true,
+		batch.Codes[1][len(batch.Codes[1])-6:]: true,
+	}
+	if !expectedSuffixes[suffix] || suffix == plain || suffix == batch.Codes[1] {
+		t.Fatalf("stored code_suffix = %q, want the 6-character tail of one emitted plaintext", suffix)
+	}
+	if strings.Contains(rowID, plain) {
+		t.Fatalf("stored row id %q leaks the plaintext", rowID)
+	}
+	var plaintextRows int
+	if err := g.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM redeem_codes WHERE batch_id = $1 AND (code_hash = $2 OR code_suffix = $2 OR id = $2)`,
+		batch.ID, plain).Scan(&plaintextRows); err != nil {
+		t.Fatalf("plaintext lookup: %v", err)
+	}
+	if plaintextRows != 0 {
+		t.Fatalf("plaintext lookup matched %d rows, want 0", plaintextRows)
+	}
+
+	// Administrator projections carry only the suffix and the effective expiry.
+	adminCodes, err := g.graph.Billing.ListRedeemCodes(ctx, batch.ID, billingapi.RedeemCodeQuery{})
+	if err != nil || len(adminCodes.Codes) != 2 {
+		t.Fatalf("admin codes = %+v err %v", adminCodes, err)
+	}
+	tails := map[string]bool{
+		batch.Codes[0][len(batch.Codes[0])-6:]: true,
+		batch.Codes[1][len(batch.Codes[1])-6:]: true,
+	}
+	for _, item := range adminCodes.Codes {
+		if len(item.CodeSuffix) != 6 || !tails[item.CodeSuffix] {
+			t.Fatalf("admin code suffix = %q, want a 6-character tail", item.CodeSuffix)
+		}
+		if item.CodeSuffix == batch.Codes[0] || item.CodeSuffix == batch.Codes[1] {
+			t.Fatalf("admin code detail echoed a full code")
+		}
+		if !item.ExpiresAt.Equal(expiry) {
+			t.Fatalf("admin code ExpiresAt = %v, want %v", item.ExpiresAt, expiry)
+		}
+	}
+	detail, err := g.graph.Billing.GetRedeemCode(ctx, adminCodes.Codes[0].ID)
+	if err != nil || detail.CodeSuffix != adminCodes.Codes[0].CodeSuffix || !detail.ExpiresAt.Equal(expiry) {
+		t.Fatalf("admin code detail = %+v err %v", detail, err)
+	}
+	listedBatches, err := g.graph.Billing.ListRedeemBatches(ctx, billingapi.RedeemBatchQuery{})
+	if err != nil || len(listedBatches.Batches) != 1 || !listedBatches.Batches[0].ExpiresAt.Equal(expiry) {
+		t.Fatalf("admin batches = %+v err %v", listedBatches, err)
+	}
+
+	// Before expiry the code claims normally through the hash lookup.
+	if _, err := g.graph.Billing.Redeem(ctx, g.user.UserID, batch.Codes[1], "127.0.0.1"); err != nil {
+		t.Fatalf("claim before expiry: %v", err)
+	}
+	afterClaim, err := g.graph.Billing.Account(ctx, g.user.UserID)
+	if err != nil || afterClaim.AvailableMicrocredits.Cmp(new(big.Int).Add(&before.AvailableMicrocredits, big.NewInt(5000))) != 0 {
+		t.Fatalf("account after claim = %+v err %v, want +5000", afterClaim, err)
+	}
+
+	// Move the stored expiry into the past: the conditional claim now refuses
+	// the remaining code with the classified expiry error and credits nothing.
+	if _, err := g.db.ExecContext(ctx, `UPDATE redeem_batches SET expires_at = $1 WHERE id = $2`,
+		sqldb.TimeText(g.now.Add(-time.Second)), batch.ID); err != nil {
+		t.Fatalf("expire batch: %v", err)
+	}
+	if _, err := g.graph.Billing.Redeem(ctx, g.user.UserID, batch.Codes[0], "127.0.0.1"); !errors.Is(err, billingapi.ErrRedeemCodeExpired) {
+		t.Fatalf("expired claim = %v, want ErrRedeemCodeExpired", err)
+	}
+	afterExpired, err := g.graph.Billing.Account(ctx, g.user.UserID)
+	if err != nil || afterExpired.AvailableMicrocredits.Cmp(&afterClaim.AvailableMicrocredits) != 0 {
+		t.Fatalf("expired claim moved the balance: before %s after %s err %v",
+			afterClaim.AvailableMicrocredits.String(), afterExpired.AvailableMicrocredits.String(), err)
+	}
+
+	// A batch created without expires_at stays claimable even after the clock
+	// that expired the previous batch.
+	forever, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, *big.NewInt(700), 1, "pg forever", time.Time{})
+	if err != nil || !forever.ExpiresAt.IsZero() {
+		t.Fatalf("no-expiry batch = %+v err %v", forever, err)
+	}
+	if _, err := g.graph.Billing.Redeem(ctx, g.user.UserID, forever.Codes[0], "127.0.0.1"); err != nil {
+		t.Fatalf("claim no-expiry batch: %v", err)
+	}
+	final, err := g.graph.Billing.Account(ctx, g.user.UserID)
+	if err != nil || final.AvailableMicrocredits.Cmp(new(big.Int).Add(&afterExpired.AvailableMicrocredits, big.NewInt(700))) != 0 {
+		t.Fatalf("account after no-expiry claim = %+v err %v, want +700", final, err)
+	}
+	t.Logf("PG_LIVE_REDEEM_HASH_EXPIRY_OK hash=%s suffix=%s", hash[:12], suffix)
 }

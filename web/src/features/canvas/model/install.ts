@@ -1,5 +1,5 @@
 import { applyChangeOps, documentFromView, type CanvasDocument } from './document'
-import type { CanvasView, ChangeBatch, Cursor } from './types'
+import type { AppliedSettingNote, CanvasView, ChangeBatch, Cursor } from './types'
 
 /**
  * 订阅安装（消费侧七条不变量，docs/gen2/canvas2/06 §4）。
@@ -29,6 +29,8 @@ export type InstallOutcome =
       /** 与本地未提交草稿冲突的字段（`nodeId:path`）。 */
       deferred: string[]
       touched: string[]
+      /** 本批权威事件携带的切模型归一标注（仅成功安装的批次产出）。 */
+      notes: AppliedSettingNote[]
     }
   | { kind: 'ignored'; reason: 'stale-revision' | 'foreign-canvas'; state: InstallState }
   | { kind: 'failed'; reason: 'unorderable' | 'apply-failed'; detail: string; state: InstallState }
@@ -83,6 +85,11 @@ export function installBatch(
 
   const deferred = result.touched.filter((key) => dirtyKeys.has(key))
   const gapDetected = state.gapDetected || batch.revision - state.lastRevision > 1
+  const notes: AppliedSettingNote[] = []
+  for (const op of batch.ops) {
+    if (op.type !== 'node.upsert' || op.notes === undefined) continue
+    for (const note of op.notes) notes.push({ nodeId: op.nodeId, note })
+  }
 
   return {
     kind: 'installed',
@@ -95,5 +102,6 @@ export function installBatch(
     },
     deferred,
     touched: result.touched,
+    notes,
   }
 }

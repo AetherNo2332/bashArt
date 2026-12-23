@@ -66,6 +66,13 @@ type commissions interface {
 	RecordCommission(ctx context.Context, request api.CommissionRequest) error
 }
 
+// storageGrant is the idempotent storage-capacity ledger seam owned by
+// capability/storagequota. A nil seam means storage products stay refused at
+// checkout.
+type storageGrant interface {
+	IssueStorageGrant(ctx context.Context, grant api.StorageGrantRequest) (api.StorageGrantResult, error)
+}
+
 // Deps is the checkout facade's dependency statement: six narrow ports plus
 // the governance audit sink and the injected pure functions and provider name.
 // There is no option bag and no post-construction injection.
@@ -76,6 +83,8 @@ type Deps struct {
 	Patrol      patrol
 	Creditor    creditor
 	Commissions commissions
+	// StorageGrant is the storage-capacity ledger seam; optional, see api.Deps.
+	StorageGrant storageGrant
 	// Audit receives the governance entry of an administrator write inside the
 	// write's own transaction. Required: an administrator write must never run
 	// unaudited, so New refuses a nil sink instead of skipping the append.
@@ -92,16 +101,17 @@ type Deps struct {
 
 // T is the checkout facade. It holds no state beyond the immutable Deps.
 type T struct {
-	payments    payments
-	shop        shop
-	gateway     gateway
-	patrol      patrol
-	creditor    creditor
-	commissions commissions
-	audit       auditmodel.Sink
-	provider    string
-	now         func() time.Time
-	newID       func() (string, error)
+	payments     payments
+	shop         shop
+	gateway      gateway
+	patrol       patrol
+	creditor     creditor
+	commissions  commissions
+	storageGrant storageGrant
+	audit        auditmodel.Sink
+	provider     string
+	now          func() time.Time
+	newID        func() (string, error)
 }
 
 // New validates the ports and freezes them.
@@ -119,16 +129,17 @@ func New(deps Deps) (*T, error) {
 		return nil, internal.Invalid("payment: Deps.Provider is required")
 	}
 	return &T{
-		payments:    deps.Payments,
-		shop:        deps.Shop,
-		gateway:     deps.Gateway,
-		patrol:      deps.Patrol,
-		creditor:    deps.Creditor,
-		commissions: deps.Commissions,
-		audit:       deps.Audit,
-		provider:    deps.Provider,
-		now:         deps.Now,
-		newID:       deps.NewID,
+		payments:     deps.Payments,
+		shop:         deps.Shop,
+		gateway:      deps.Gateway,
+		patrol:       deps.Patrol,
+		creditor:     deps.Creditor,
+		commissions:  deps.Commissions,
+		storageGrant: deps.StorageGrant,
+		audit:        deps.Audit,
+		provider:     deps.Provider,
+		now:          deps.Now,
+		newID:        deps.NewID,
 	}, nil
 }
 
@@ -147,14 +158,16 @@ func (t *T) CreateOrder(ctx context.Context, userID, productID, idempotencyKey s
 	if !product.Active {
 		return api.PaymentOrder{}, internal.NotFound("payment: product %s is not on sale", productID)
 	}
-	// The storage entitlement write belongs to capability/assets and needs a
-	// cross-capability grant port (additive, expiring grants). Until that port
-	// exists a storage product is refused before any order or stock is written
-	// rather than charging the user for an entitlement nobody grants.
+	// A storage product grants capacity through the storagequota ledger seam,
+	// which assembly injects. With no seam the storage product is refused before
+	// any order or stock is written rather than charging the user for an
+	// entitlement nobody grants.
 	switch product.Kind {
 	case "", internal.ProductKindCredits:
 	case internal.ProductKindStorage:
-		return api.PaymentOrder{}, internal.Invalid("payment: storage product %s is not on sale until the assets storage-grant port is wired", productID)
+		if t.storageGrant == nil {
+			return api.PaymentOrder{}, internal.Invalid("payment: storage product %s is not on sale until the storagequota grant port is wired", productID)
+		}
 	default:
 		return api.PaymentOrder{}, internal.Invalid("payment: product %s has unknown kind %q", productID, product.Kind)
 	}
@@ -635,18 +648,31 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 		return api.PaymentOrder{}, internal.Invalid("payment: order %s is %s and cannot be credited from a paid callback", order.ID, order.Status)
 	}
 	now := t.now().UTC()
-	credit := api.TopupCredit{
-		UserID:             order.UserID,
-		OrderID:            order.ID,
-		ReferenceKey:       internal.ReferencePayment + order.ID,
-		AmountMicrocredits: order.CreditedMicrocredits,
-		Memo:               "payment " + order.Provider + " " + order.ProviderOrderID,
+	product, err := t.shop.Product(ctx, order.ProductID)
+	if err != nil {
+		return api.PaymentOrder{}, internal.StoreError(err)
 	}
-	if _, err := t.creditor.CreditTopup(ctx, credit); err != nil {
-		if errors.Is(err, api.ErrInvalidRequest) {
+	if product.ID == "" {
+		return api.PaymentOrder{}, internal.NotFound("payment: product %s does not exist", order.ProductID)
+	}
+	if product.Kind == internal.ProductKindStorage {
+		if err := t.issueStorageGrant(ctx, order, product); err != nil {
 			return api.PaymentOrder{}, err
 		}
-		return api.PaymentOrder{}, internal.StoreError(err)
+	} else {
+		credit := api.TopupCredit{
+			UserID:             order.UserID,
+			OrderID:            order.ID,
+			ReferenceKey:       internal.ReferencePayment + order.ID,
+			AmountMicrocredits: order.CreditedMicrocredits,
+			Memo:               "payment " + order.Provider + " " + order.ProviderOrderID,
+		}
+		if _, err := t.creditor.CreditTopup(ctx, credit); err != nil {
+			if errors.Is(err, api.ErrInvalidRequest) {
+				return api.PaymentOrder{}, err
+			}
+			return api.PaymentOrder{}, internal.StoreError(err)
+		}
 	}
 	updated := order
 	updated.Status = internal.StatusPaid
@@ -695,6 +721,35 @@ func (t *T) commission(ctx context.Context, order api.PaymentOrder) error {
 	}
 	if err := t.commissions.RecordCommission(ctx, req); err != nil {
 		if errors.Is(err, api.ErrStoreUnavailable) || errors.Is(err, api.ErrInvalidRequest) || errors.Is(err, api.ErrNotFound) {
+			return err
+		}
+		return internal.StoreError(err)
+	}
+	return nil
+}
+
+// issueStorageGrant lands one storage-capacity entitlement after a paid storage
+// product order. The reference key "payment:<orderID>" makes the call
+// idempotent: a redelivered callback or a repair replay against the same order
+// finds the already issued grant and writes nothing a second time. The grant
+// ledger rule (validity window, idempotency) stays in storagequota; this seam
+// only carries the payment-owned facts.
+func (t *T) issueStorageGrant(ctx context.Context, order api.PaymentOrder, product api.Product) error {
+	req := api.StorageGrantRequest{
+		UserID:         order.UserID,
+		Source:         internal.GrantSourcePayment,
+		PaymentOrderID: order.ID,
+		ProductID:      product.ID,
+		ProductName:    product.Name,
+		Bytes:          product.StorageBytes,
+		DurationDays:   product.StorageDays,
+		ReferenceKey:   internal.ReferencePayment + order.ID,
+		Note:           "payment order " + order.Provider + " " + order.ProviderOrderID,
+		CreatedBy:      internal.GrantCreatedByPayment,
+	}
+	_, err := t.storageGrant.IssueStorageGrant(ctx, req)
+	if err != nil {
+		if errors.Is(err, api.ErrInvalidRequest) {
 			return err
 		}
 		return internal.StoreError(err)

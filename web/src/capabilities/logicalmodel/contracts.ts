@@ -58,14 +58,38 @@ export interface LogicalModelRouteDTO {
   updated_at: string
 }
 
+/** 后台价格 SKU wire（后端 `api.PriceSKU`，price_skus 行）。 */
+export interface LogicalModelPriceSKUDTO {
+  id: string
+  logical_model_revision_id: string
+  code: string
+  name: string
+  selector_key: string
+  selector_json: string
+  billing_mode: string
+  unit_price_microcredits: number
+  input_token_price_microcredits: number
+  output_token_price_microcredits: number
+  cached_token_price_microcredits: number
+  priority: number
+  enabled: boolean
+  version: number
+  created_at: string
+  updated_at: string
+}
+
 /**
- * 公共模型详情（`GET /api/models/{code}`）。
- * 后端仅在模型有 active revision 且 revision / routes 可读时附带 `revision` / `routes`。
+ * 模型详情：公共详情（`GET /api/models/{code}`）与后台详情（`GET /admin/logical-models/{id}/detail`）共用。
+ *
+ * - 公共详情：后端仅在有 active revision 且 revision / routes 可读时附带 `revision` / `routes`；
+ *   公共端点不下发 `price_skus`，消费方按空数组处理。
+ * - 后台详情：`routes` / `price_skus` 由适配器归一化为数组（后端给 null 时补 `[]`），`revision` 可选原样。
  */
 export interface LogicalModelDetailDTO {
   model: LogicalModelDTO
   revision?: LogicalModelRevisionDTO
-  routes?: LogicalModelRouteDTO[]
+  routes: LogicalModelRouteDTO[]
+  price_skus: LogicalModelPriceSKUDTO[]
 }
 
 /** 后台模型投影行（`GET /admin/logical-models`），不含归档行与原始 revision 载荷。 */
@@ -81,6 +105,52 @@ export interface AdminModelDTO {
   price_policy?: string
   billing_mode?: string
   updated_at: string
+}
+
+/** 模型写输入（admin camelCase；适配器翻译成 wire snake_case）。 */
+export interface LogicalModelWriteInput {
+  code: string
+  name: string
+  icon: string
+  description: string
+  capability: string
+  enabled: boolean
+  sortOrder: number
+  pricePolicy: string
+  billingMode: string
+}
+
+/** 发布修订写输入（空串原样下发，后端补 `{}`）。 */
+export interface LogicalRevisionPublishInput {
+  capabilitySpecJson: string
+  defaultOptionsJson: string
+}
+
+/** 路由写输入（admin camelCase；`id` 有值才下发，新建时后端忽略）。 */
+export interface LogicalRouteWriteInput {
+  id?: string
+  logicalModelRevisionId: string
+  channelModelId: string
+  enabled: boolean
+  priority: number
+  weight: number
+}
+
+/** 价格 SKU 写输入（admin camelCase；`id` 有值才下发，新建时后端忽略）。 */
+export interface LogicalPriceSKUWriteInput {
+  id?: string
+  logicalModelRevisionId: string
+  code: string
+  name: string
+  selectorKey: string
+  selectorJson: string
+  billingMode: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  priority: number
+  enabled: boolean
 }
 
 /** 一个用户分组 wire（后端 `UserGroup`）。 */
@@ -113,6 +183,8 @@ export interface UserGroupWriteInput {
   pointsPerUsd: number
   pointsPerCny: number
   allChannels: boolean
+  /** 单模型倍率覆盖 JSON；后端按原样持久化，空串等价 `[]`。 */
+  modelOverridesJson: string
 }
 
 /** 一个用户分组在前端的投影。 */
@@ -132,6 +204,41 @@ export interface UserGroup {
   createdAt: string
   updatedAt: string
 }
+
+/**
+ * `GET /api/model-defaults` 的解析结果 wire：未设置时 found=false 且 model_id 为空串。
+ * 后端当前不下发 revision；若后续补字段则优先采用该字段，
+ * 否则由适配器用写回响应的 revision 做会话内续写（见 adapter.getDefault）。
+ */
+export interface ModelDefaultResolveWire {
+  model_id: string
+  scope: string
+  found: boolean
+  revision?: number
+}
+
+/** 写回 / 管理端点返回的存储行 wire（`defaultRowDTO`）。 */
+export interface ModelDefaultRowWire {
+  model_id: string
+  scope: string
+  scope_id: string
+  capability: string
+  revision: number
+}
+
+/** 模型默认端口投影：revision 供下一次 CAS 写回；未设置时为 0。 */
+export interface ModelDefaultView {
+  modelId: string
+  scope: string
+  found: boolean
+  revision: number
+}
+
+/** 后端 wire scope 值（对齐 api.ScopeSystem / api.ScopeUser），不是前端字段清单。 */
+export const MODEL_DEFAULT_SCOPE = {
+  system: 'system',
+  user: 'user',
+} as const
 
 export type LogicalModelErrorCode =
   | 'invalid'

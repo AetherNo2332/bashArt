@@ -2,12 +2,16 @@ import type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
+  CallLogAnalytics,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
   CallLogStats,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
+  ChannelTransferFileDTO,
+  ChannelTransferResultDTO,
   ProbeResultDTO,
   UpstreamCandidateDTO,
 } from './contracts'
@@ -26,6 +30,8 @@ export interface ChannelAdminPort {
   listChannelModels(): Promise<AdminChannelModelDTO[]>
   /** 读取渠道健康汇总（读时聚合）。 */
   listChannelHealth(): Promise<AdminChannelHealthDTO[]>
+  /** 读取模型级健康快照（读时聚合）；channelId 有值时按渠道过滤。 */
+  listChannelModelHealth(channelId?: string): Promise<AdminChannelModelHealthDTO[]>
 
   /** 启停一个渠道模型。 */
   toggleChannelModel(id: string, enabled: boolean): Promise<AdminChannelModelDTO>
@@ -55,12 +61,20 @@ export interface ChannelAdminPort {
   updateChannelModel(id: string, input: ChannelModelWriteDTO): Promise<AdminChannelModelDTO>
   /** 删除一个渠道模型（软删除）。 */
   deleteChannelModel(id: string): Promise<void>
+  /** 导出系统渠道配置为凭证无关的可移植信封；ids 为空导出全部。 */
+  exportChannels(ids?: string[]): Promise<ChannelTransferFileDTO>
+  /** 导入配置文件信封；format 门禁由后端 fail-closed。 */
+  importChannels(file: ChannelTransferFileDTO): Promise<ChannelTransferResultDTO>
 }
 
-/** 调用日志管理员读轴：分页列表、详情、聚合统计与 CSV 导出（非管理员 403）。 */
+/** 调用日志管理员读轴：分页列表、详情、聚合统计、媒体与 CSV 导出（非管理员 403）。 */
 export interface CallLogAdminReadPort {
   listLogs(query?: CallLogQuery, signal?: AbortSignal): Promise<CallLogPage>
   logDetail(id: string, signal?: AbortSignal): Promise<CallLogRecord>
   logStats(query?: CallLogQuery, signal?: AbortSignal): Promise<CallLogStats>
+  /** 读取日志关联媒体原始字节；无媒体 / 非 2xx 抛分类化 `ChannelAdminError`。 */
+  logMedia(id: string, signal?: AbortSignal): Promise<Blob>
+  /** 运行总览分析聚合；query 复用日志筛选，缺省最近 30 天。 */
+  logAnalytics(query?: CallLogQuery, signal?: AbortSignal): Promise<CallLogAnalytics>
   exportLogsCsv(query?: CallLogQuery, signal?: AbortSignal): Promise<Blob>
 }

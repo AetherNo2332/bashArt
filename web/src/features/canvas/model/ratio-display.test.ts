@@ -23,4 +23,11 @@ describe('ratioIconBox 比例图标几何换算', () => {
     expect(ratioIconBox('0:9')).toBeNull()
     expect(ratioIconBox('16:-9')).toBeNull()
   })
+
+  test('宽x高像素串（protocol capabilities 的 Sora 比例形状）按同一几何换算', () => {
+    expect(ratioIconBox('1280x720')).toEqual({ width: 24, height: 13.5 })
+    expect(ratioIconBox('720x1280')).toEqual({ width: 13.5, height: 24 })
+    expect(ratioIconBox('1024×1024')).toEqual({ width: 24, height: 24 })
+    expect(ratioIconBox('0x720')).toBeNull()
+  })
 })

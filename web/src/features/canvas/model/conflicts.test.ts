@@ -34,6 +34,7 @@ describe('冲突三动作', () => {
   test('未知 reason 回落到 unknown 文案', () => {
     expect(reasonLabel('something_new')).toBe('canvas.error.unknown')
     expect(reasonLabel('unauthorized')).toBe('canvas.error.unauthorized')
+    expect(reasonLabel('capability_unavailable')).toBe('canvas.error.capability_unavailable')
   })
 })
 

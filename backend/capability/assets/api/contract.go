@@ -1,7 +1,12 @@
 // Package api is the only public surface of capability/assets: the storage and
 // media capability of bashArt. It owns object ingest (direct, server-side and
-// chunked), storage quota accounting, signed read URLs, deletion arbitration,
-// the OSS-offload outbox, media probing and the asset catalog.
+// chunked), signed read URLs, deletion arbitration, the OSS-offload outbox,
+// media probing and the asset catalog. Storage quota accounting (grant ledger,
+// admission, reservation and used-counter lifecycle) lives in the
+// storagequota capability; assets consumes it through the injected StorageQuota
+// port. The port's own DTOs mirror the storagequota contract field-by-field;
+// assembly maps between them and forwards to the concrete capability (thin
+// forward, no second quota rule).
 //
 // The contract is deliberately made of narrow ports (one capability each) plus
 // plain value types. Multi-instance state is never a field of an implementation:
@@ -10,35 +15,21 @@ package api
 
 import (
 	"context"
+	"io"
 	"time"
 )
-
-// StorageOverLimitGracePeriod is the fixed write grace after a user first goes
-// over their storage grant. Writes stay allowed during the window so the user
-// can free space; after it they are refused.
-const StorageOverLimitGracePeriod = 7 * 24 * time.Hour
-
-// DefaultStorageGrantBytes is the finite base grant of a user with no positive
-// user_storage_grants row. A zero/missing grant is NOT unlimited: the quota
-// rule always applies a concrete capacity. A positive grant row replaces this
-// default and GrantStorage(0) resets the user to it. The value mirrors the
-// legacy default StoredFileGB=20 so a fresh account can still upload while
-// policies are not yet injected; lead wiring can later replace it with a
-// policy-provided base.
-const DefaultStorageGrantBytes int64 = 20 << 30
 
 // ResourceManager owns the lifecycle of stored objects: reserve, ingest, delete
 // and resolve. Every method is idempotent on (user_id, upload_key) so a retried
 // request never creates a second resource or a second session.
 type ResourceManager interface {
-	// ReserveUpload checks quota and records one reservation before bytes move.
-	// It is idempotent on (user_id, upload_key): a live reservation of the same
-	// size is returned unchanged, a live reservation of another size is
-	// ErrInvalidInput, and an expired one is released and replaced. An upload
-	// that already materialised a resource is never reserved again: the zero
-	// Reservation (empty ID and Size, UserID/UploadKey set) is returned with nil
-	// error. Registration consumes the reservation in the same transaction that
-	// inserts the resource.
+	// ReserveUpload records the upload admission reservation through the injected
+	// storagequota port. It is idempotent on (user_id, upload_key): a live
+	// reservation of the same size is returned unchanged, a live reservation of
+	// another size is ErrInvalidInput, and an expired one is released and
+	// replaced. An upload that already materialised a resource is never reserved
+	// again: the zero Reservation (empty ID and Size, UserID/UploadKey set) is
+	// returned with nil error.
 	ReserveUpload(ctx context.Context, req UploadRequest) (Reservation, error)
 	// ReleaseUpload releases the reservation of an upload that will not be
 	// completed (cancel, failure, expiry sweep), restoring its share of the
@@ -114,25 +105,13 @@ type ResourceReader interface {
 	ReadResource(ctx context.Context, userID, resourceID string) ([]byte, error)
 }
 
-// QuotaChecker answers the question every write path asks (may these bytes be
-// written right now), reports the quota read model, and owns the one write path
-// to user_storage_grants: GrantStorage.
-type QuotaChecker interface {
-	// Status reports capacity, reserved and daily usage plus the grace state.
-	Status(ctx context.Context, userID string) (QuotaStatus, error)
-	// CanWrite returns ErrDailyBudgetExceeded, ErrQuotaExceeded or ErrOverLimit
-	// when the write must be refused, and nil when it may proceed. size is the
-	// number of bytes about to be added; size 0 asks whether the account is
-	// currently writable without adding anything (ingest uses it when the
-	// upload's own live reservation already covers the bytes, which are already
-	// counted in reserved and the daily usage).
-	CanWrite(ctx context.Context, userID string, size int64) error
-	// GrantStorage sets the user's storage grant in bytes (>= 0). It is the
-	// only write path to user_storage_grants: a positive value replaces the
-	// default base grant, zero resets the user to the default. Raising the
-	// grant above current usage clears over_limit_since; lowering it below
-	// usage starts the grace clock when none was running yet.
-	GrantStorage(ctx context.Context, userID string, grantedBytes int64) error
+// UserScopeUsage supplies bytes that must be kept out of the account quota net
+// caliber: ready resources bound to the caller's own (user-scope) OSS location.
+// The resources and storage_locations tables are owned by assets; this narrow
+// port keeps the injected storagequota capability from reading another domain's
+// tables directly (R6). Q3c wires it to storagequota's UsageExclusion.
+type UserScopeUsage interface {
+	UserScopeBoundBytes(ctx context.Context, userID string) (int64, error)
 }
 
 // AssetCatalog owns the catalog: assets, folders, versions and representations.
@@ -191,6 +170,87 @@ type AdminResources interface {
 	// or a failed backing read is ErrStoreUnavailable. A missing resource is
 	// ErrNotFound.
 	ReadResourceAsAdmin(ctx context.Context, resourceID string) (Resource, []byte, error)
+	// ReadResourceStreamAsAdmin opens a bounded reader for one resource across
+	// users. mode is "file" or "playback"; start/length are the requested byte
+	// range (length <= 0 means to EOF). The caller owns the returned ReadCloser
+	// and must close it. size is the whole object size when known, negative
+	// otherwise. A bound backend that cannot stream fails closed as
+	// ErrLocationUnavailable; a missing resource is ErrNotFound.
+	ReadResourceStreamAsAdmin(ctx context.Context, resourceID, mode string, start, length int64) (Resource, io.ReadCloser, int64, error)
+	// ListOffloadJobs applies the outbox filter and returns one ordered page of
+	// offload jobs (pending/failed/done/removed/terminal). It is the admin
+	// operational read surface for the local-to-remote outbox.
+	ListOffloadJobs(ctx context.Context, filter JobFilter) (OffloadJobPage, error)
+	// ListDeletionJobs applies the outbox filter and returns one ordered page of
+	// deletion jobs (pending/failed/done). It is the admin operational read
+	// surface for the deletion outbox.
+	ListDeletionJobs(ctx context.Context, filter JobFilter) (DeletionJobPage, error)
+}
+
+// MigrationJob is one row of the storage migration outbox: an explicit,
+// admin-triggered move of one object from its bound location snapshot to
+// another. The resource binding switches only on a successful job; a failed
+// job keeps the source binding and records the classified cause.
+type MigrationJob struct {
+	ID               string
+	ResourceID       string
+	UserID           string
+	SourceLocationID string
+	TargetLocationID string
+	SourceObjectKey  string
+	TargetObjectKey  string
+	// Status is one of "pending", "running", "succeeded", "failed".
+	Status        string
+	Attempts      int
+	LastError     string
+	LastErrorCode string
+	LeaseOwner    string
+	LeaseExpiresAt time.Time
+	NextAttemptAt  time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	CompletedAt   time.Time
+}
+
+// MigrationFilter narrows the migration job listing. Empty fields match every
+// job. Page defaults to 1 and PageSize to 20, clamped by the store adapter.
+type MigrationFilter struct {
+	Status           string
+	ResourceID       string
+	SourceLocationID string
+	TargetLocationID string
+	Page             int
+	PageSize         int
+}
+
+// MigrationPage is one page of migration jobs plus its total.
+type MigrationPage struct {
+	Items    []MigrationJob
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// MigrationAdmin is the storage-migration operational surface: one ability axis
+// (batch move between location snapshots). List/Backfill/Retry are admin
+// triggers; DrainMigrations is the worker sweep seam consumed by the assembly
+// scheduler. The surface never re-implements the copy, verify or binding switch
+// rules owned by the migration invariant.
+type MigrationAdmin interface {
+	// ListMigrationJobs applies the filter and returns one ordered page.
+	ListMigrationJobs(ctx context.Context, filter MigrationFilter) (MigrationPage, error)
+	// BackfillMigration enqueues pending jobs for the still-unmigrated
+	// candidates of the target location. It only creates jobs; a candidate whose
+	// source location cannot be resolved is skipped fail-closed. Returns the
+	// number of jobs enqueued and skipped.
+	BackfillMigration(ctx context.Context, targetLocationID string, limit int) (enqueued, skipped int, err error)
+	// RetryMigration resets one terminal failed job back to pending so the
+	// worker can retry it. A job that is absent, pending, running or succeeded
+	// is refused with ErrInvalidInput; the source binding is untouched.
+	RetryMigration(ctx context.Context, jobID string) error
+	// DrainMigrations claims one batch of due jobs for one owner and executes
+	// them. It is the worker sweep seam; it returns the number processed.
+	DrainMigrations(ctx context.Context, owner string, limit int) (int, error)
 }
 
 // StorageProbeResult is the admin-facing connection self-check verdict.
@@ -226,6 +286,17 @@ const (
 	SortNameDesc        = "name_desc"
 )
 
+// Resource lifecycle status values recorded on resources.status (migration
+// 00075). ready: committed and usable; uploading: a reservation/session still
+// owns the in-flight bytes; blocked: sealed for deletion or owned by a failed
+// deletion retry. An unknown fact degrades to ""; the read model must not
+// fabricate a status.
+const (
+	ResourceStatusReady     = "ready"
+	ResourceStatusUploading = "uploading"
+	ResourceStatusBlocked   = "blocked"
+)
+
 // ResourceOutcome classifies one requested resource in a delete, trash or
 // restore call. Outcome is one of the Outcome* constants; Reason is a stable
 // machine-readable cause code ("" for a plain success).
@@ -259,8 +330,15 @@ const (
 
 // Storage probe verdict reasons carried by StorageProbeResult.Reason.
 const (
-	StorageProbeOK               = "ok"
-	StorageProbeReadBackMismatch = "read_back_mismatch"
+	StorageProbeOK                  = "ok"
+	StorageProbeReadBackMismatch    = "read_back_mismatch"
+	StorageProbeCredentialsInvalid  = "credentials_invalid"
+	StorageProbeBucketNotFound      = "bucket_not_found"
+	StorageProbeEndpointUnreachable = "endpoint_unreachable"
+	// StorageProbeSkipped marks a self-check that does not exercise a remote
+	// backing store (for example the local driver): the verdict is not a
+	// success or a failure of the remote round-trip.
+	StorageProbeSkipped = "skipped"
 )
 
 // AdminResourceFilter narrows the caller-facing or admin resource listing.
@@ -277,6 +355,11 @@ type AdminResourceFilter struct {
 	Kind     string
 	Location string // "local" | "object_storage" | ""
 	State    string // "" | ResourceStateActive | ResourceStateTrashed
+	// Provider / Bucket / Status narrow by the migration 00075 fact columns.
+	// Empty matches everything. Status is one of the ResourceStatus* constants.
+	Provider string
+	Bucket   string
+	Status   string
 	Scopes   []ResourceScope
 	Sort     string
 	Page     int // default 1
@@ -326,14 +409,60 @@ type AssetFolderPage struct {
 	PageSize int
 }
 
+// OffloadSummary is the offload-outbox read model: pending/failed counts, the
+// pending bytes still occupying local disk, the oldest pending job and the last
+// recorded failure cause.
+type OffloadSummary struct {
+	Pending       int64
+	Failed        int64
+	PendingBytes  int64
+	OldestPending string
+	LastErrorCode string
+}
+
+// DeletionSummary is the deletion-outbox read model: pending/failed counts, the
+// oldest pending job and the last recorded failure cause.
+type DeletionSummary struct {
+	Pending       int64
+	Failed        int64
+	OldestPending string
+	LastErrorCode string
+}
+
 // AdminStorageStats is the aggregate storage read model for the admin surface.
+// Byte breakdowns follow the Q7 admin-OSS parity shape:
+//   - LogicalBytes: bytes the resource declares (size_bytes; unknown 0 degrades
+//     to StoredBytes, the persisted size).
+//   - PhysicalBytes: persisted bytes actually occupying backing storage
+//     (SUM(stored_bytes)); LocalBytes/RemoteBytes split PhysicalBytes by the
+//     recorded storage location.
+//   - ByProvider groups by the facts column provider; an empty provider degrades
+//     to "local" when the location is local and "remote" otherwise, per the
+//     read-model derivation below.
 type AdminStorageStats struct {
 	TotalResources   int64
 	TotalStoredBytes int64
 	ByKind           []AdminResourceStat // Key = kind
 	ByLocation       []AdminResourceStat // Key = storage_location
-	PendingOffload   int64               // offload outbox pending+failed rows
-	FailedDeletion   int64               // deletion outbox failed rows
+	// ByProvider groups by the facts column provider; an empty provider degrades
+	// to "local"/"remote" from the recorded location. It remains a read-model
+	// derivation, not a provider registry.
+	ByProvider []AdminResourceStat
+	// ReadyCount mirrors ReadyResources (the ready-status head count).
+	ReadyCount         int64
+	LogicalBytes       int64
+	PhysicalBytes      int64
+	LocalBytes         int64
+	RemoteBytes        int64
+	ReadyResources     int64
+	UploadingResources int64
+	BlockedResources   int64
+	Offload            OffloadSummary
+	Deletion           DeletionSummary
+	// PendingOffload / FailedDeletion are kept as legacy wire aliases of the
+	// offload/deletion summaries.
+	PendingOffload int64
+	FailedDeletion int64
 }
 
 // AdminResourceStat is one group of the breakdown: a kind or a storage location.
@@ -341,6 +470,17 @@ type AdminResourceStat struct {
 	Key         string
 	Resources   int64
 	StoredBytes int64
+}
+
+// ResourceReference is one durable consumer binding or catalog reference of a
+// referenced resource, surfaced for the admin delete arbitration. Title is the
+// asset name when the catalog owns the reference; it is empty when only the
+// external RefChecker knows about the reference (no title is fabricated).
+type ResourceReference struct {
+	ResourceID string
+	Kind       string
+	ID         string
+	Title      string
 }
 
 // Resource is one row of the resources table.
@@ -385,6 +525,19 @@ type Resource struct {
 	// completes. DeletionError carries the last recorded failure cause.
 	DeletionPending bool
 	DeletionError   string
+
+	// Fact columns added by migration 00075/00076. They record what the ingest or
+	// upload path actually knew: an unknown fact stays empty/0 instead of being
+	// inferred. Provider/Bucket/PublicURL are filled by the placement path
+	// (storage_locations binding is wired in the B7b batch); until then they
+	// degrade on read.
+	MimeType     string
+	SizeBytes    int64
+	Provider     string
+	Bucket       string
+	PublicURL    string
+	Status       string
+	StorageLocID string
 }
 
 // UploadRequest is the identity of one upload. Mode selects direct, store or
@@ -396,6 +549,7 @@ type UploadRequest struct {
 	Mode      string
 	ObjectKey string
 	Kind      string
+	MimeType  string
 }
 
 // ChunkRequest carries one chunk. Data is nil on the completing call.
@@ -424,9 +578,34 @@ type ChunkState struct {
 	ExpiresAt     time.Time
 }
 
-// Reservation is one row of upload_reservations: bytes promised but not yet
-// materialised as a resource. UploadKey binds it to the upload it was made
-// for; the registration transaction deletes that row when the resource lands.
+// DeleteResult reports which resources were removed and which were kept because
+// the physical delete failed (their outbox job is now failed and retrying).
+// Referenced lists the resources that were skipped because a reference still
+// points at them: only the shared resources are left out, every other target
+// of the same call is still deleted (the old purge semantics). NotFound lists
+// targets that do not exist or do not belong to the caller (never confirmed as
+// existing). Outcomes classifies every requested id (deleted / failed /
+// referenced / not_found) with a stable reason, in request order.
+// QuotaStatus is the read model handed back by the injected storagequota
+// port. Fields mirror the storagequota contract; assembly maps the capability's
+// own status into this shape.
+type QuotaStatus struct {
+	UserID           string
+	UsedBytes        int64
+	ReservedBytes    int64
+	EffectiveBytes   int64
+	BaseBytes        int64
+	DailyUsedBytes   int64
+	DailyBudgetBytes int64
+	OverLimitSince   time.Time
+	OverLimit        bool
+	GraceExpired     bool
+	ReadOnly         bool
+}
+
+// Reservation is one upload admission reservation handed back by the injected
+// storagequota port. UploadKey binds it to the upload it was made for; the
+// registration path consumes the reservation when the bytes are committed.
 type Reservation struct {
 	ID        string
 	UserID    string
@@ -437,20 +616,25 @@ type Reservation struct {
 	CreatedAt time.Time
 }
 
-// DeleteResult reports which resources were removed and which were kept because
-// the physical delete failed (their outbox job is now failed and retrying).
-// Referenced lists the resources that were skipped because a reference still
-// points at them: only the shared resources are left out, every other target
-// of the same call is still deleted (the old purge semantics). NotFound lists
-// targets that do not exist or do not belong to the caller (never confirmed as
-// existing). Outcomes classifies every requested id (deleted / failed /
-// referenced / not_found) with a stable reason, in request order.
+// ReserveRequest is the identity and size of one upload being reserved.
+type ReserveRequest struct {
+	UserID    string
+	UploadKey string
+	SizeBytes int64
+}
+
 type DeleteResult struct {
 	Deleted    []string
 	Failed     []string
 	Referenced []string
 	NotFound   []string
 	Outcomes   []ResourceOutcome
+	// References carries the consumer detail for the resources that stayed
+	// referenced (kind/id/title), capped and totaled by the HTTP surface.
+	References []ResourceReference
+	// ReferenceTotal is the full count of reference details before the wire
+	// cap; the surface keeps the first four for the summary.
+	ReferenceTotal int
 }
 
 // TrashResult is the classified outcome of moving resources into the recycle
@@ -484,19 +668,6 @@ type RestoreResult struct {
 type ResolvedURL struct {
 	URL       string
 	ExpiresAt time.Time
-}
-
-// QuotaStatus is the read model of the quota invariant.
-type QuotaStatus struct {
-	UserID           string
-	UsedBytes        int64
-	ReservedBytes    int64
-	GrantedBytes     int64
-	DailyUsedBytes   int64
-	DailyBudgetBytes int64
-	OverLimitSince   time.Time
-	OverLimit        bool
-	GraceExpired     bool
 }
 
 // Asset is one catalog entry.
@@ -563,6 +734,8 @@ type DeletionJob struct {
 	LastError      string
 	LeaseOwner     string
 	LeaseExpiresAt time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // OffloadJob is one row of the OSS-offload outbox: a local copy waiting for a
@@ -579,4 +752,334 @@ type OffloadJob struct {
 	LastError      string
 	LeaseOwner     string
 	LeaseExpiresAt time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// JobFilter narrows an outbox admin listing. Status "" matches every job; the
+// other values are the outbox row statuses (pending/failed/done/removed). Page
+// defaults to 1 and PageSize to 20, clamped to 1..100.
+type JobFilter struct {
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// OffloadJobPage is one page of offload outbox rows plus its total.
+type OffloadJobPage struct {
+	Items    []OffloadJob
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// DeletionJobPage is one page of deletion outbox rows plus its total.
+type DeletionJobPage struct {
+	Items    []DeletionJob
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// Location scope values recorded on storage_locations.scope. A platform row
+// carries owner_id = ""; a user row carries the owning user id.
+const (
+	LocationScopePlatform = "platform"
+	LocationScopeUser     = "user"
+)
+
+// StorageLocation is one immutable placement snapshot bound to resources. The
+// sealed credential copy lives in the row's value_json and is never surfaced on
+// this DTO: a listing or a read model must not expose the secret.
+type StorageLocation struct {
+	ID             string
+	Scope          string
+	OwnerID        string
+	Provider       string
+	LocationDigest string
+	TestedDigest   string
+	TestedAt       time.Time
+	Active         bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// LocationPublicInfo is the admin read model of one snapshot: the resources
+// still bound to it and the history of snapshots sharing its
+// (scope, owner_id, provider).
+type LocationPublicInfo struct {
+	StorageLocation
+	ReferencedResourceCount int64
+	HistoryCount            int64
+}
+
+// UpsertLocationRequest is one placement snapshot to persist. ValueJSON holds
+// the opaque placement snapshot (an enc:v1: ciphertext copy when it carries
+// credentials); this batch stores it verbatim and never seals or opens it.
+// Bucket/Endpoint/PublicBaseURL are the non-secret placement facts recorded
+// alongside the snapshot; an unknown fact stays empty rather than fabricated.
+// Region/S3Preset/PathStyle/PathPrefix and the delivery policy
+// (CDNAuthMode/RequireCDN/AllowPrivateProxy) are non-secret placement facts
+// decoded back into the snapshot; they do not recompute any platform rule.
+type UpsertLocationRequest struct {
+	Scope             string
+	OwnerID           string
+	Provider          string
+	LocationDigest    string
+	ValueJSON         string
+	Bucket            string
+	Endpoint          string
+	PublicBaseURL     string
+	CDNBaseURL        string
+	Region            string
+	S3Preset          string
+	PathStyle         bool
+	PathPrefix        string
+	CDNAuthMode       string
+	RequireCDN        bool
+	AllowPrivateProxy bool
+}
+
+// RecordLocationTestRequest records the digest and instant of the last
+// successful connectivity test on an existing snapshot.
+type RecordLocationTestRequest struct {
+	LocationID   string
+	TestedDigest string
+	TestedAt     time.Time
+}
+
+// LocationFilter narrows the admin location listing. Empty fields match
+// everything. Active is "" (any), "active" or "inactive".
+type LocationFilter struct {
+	Scope    string
+	OwnerID  string
+	Provider string
+	Active   string
+}
+
+// LocationPlacement is the non-secret placement facts of the active snapshot a
+// new resource binds to. The sealed credential copy stays on the location row;
+// only the facts needed to record the resource row leave the snapshot.
+type LocationPlacement struct {
+	LocationID    string
+	Provider      string
+	Bucket        string
+	Endpoint      string
+	PublicBaseURL string
+	Region        string
+	S3Preset      string
+	PathStyle     bool
+	PathPrefix    string
+}
+
+// LocationSnapshot is the immutable placement snapshot a bound resource carries
+// into reads, signed-URLs, deletes and offloads. The sealed credential copy
+// rides in Credentials as an enc:v1: token; the capability never opens it, the
+// assembly-side backend resolver does. A missing fact stays empty, never fabricated.
+type LocationSnapshot struct {
+	LocationID    string
+	Provider      string
+	Active        bool
+	Bucket        string
+	Endpoint      string
+	PublicBaseURL string
+	// CDNBaseURL is the public CDN base the placement is fronted by; when
+	// empty the read exit falls back to the origin (unless RequireCDN is set).
+	CDNBaseURL  string
+	Credentials string
+	// Region/S3Preset/PathStyle/PathPrefix are the non-secret S3-compatible
+	// placement facts decoded from the snapshot; they mirror the persisted
+	// driver block without recomputing a preset or endpoint rule.
+	Region     string
+	S3Preset   string
+	PathStyle  bool
+	PathPrefix string
+	// Delivery policy carried by the snapshot: CDNAuthMode is "" / public /
+	// qiniu; RequireCDN forbids an origin fallback; AllowPrivateProxy opens the
+	// private-origin proxy read path. These are read-exit facts, not storage
+	// form fields.
+	CDNAuthMode       string
+	RequireCDN        bool
+	AllowPrivateProxy bool
+}
+
+// LocationBackend is the resolved object-storage backend that owns the bytes of
+// one resource. Objects is nil only for a legacy resource that carried no
+// placement facts: the caller then keeps its existing current-default path,
+// never silently reassigns the row to another provider. Bucket/Endpoint/CDNBaseURL
+// are the non-secret placement facts the bound snapshot recorded; CDNBaseURL is
+// empty when the bound snapshot no longer matches the active platform placement
+// (the read falls back to the origin).
+type LocationBackend struct {
+	Objects    Objects
+	Bucket     string
+	Endpoint   string
+	CDNBaseURL string
+	// Provider and delivery policy are the read-exit facts decoded from the
+	// bound snapshot. CDNAuthMode is "" / public / qiniu; RequireCDN forbids an
+	// origin fallback; AllowPrivateProxy opens the private-origin proxy read.
+	Provider          string
+	CDNAuthMode       string
+	RequireCDN        bool
+	AllowPrivateProxy bool
+	// Legacy marks an unbound resource that recorded no placement facts: its
+	// bytes are served from the existing current default and the fact is
+	// reported, never fabricated as a bound snapshot.
+	Legacy bool
+}
+
+// LocationAdmin owns the immutable placement snapshots: upsert (idempotent on
+// digest), activate/deactivate, connectivity-test recording, reference
+// counting and the legacy placement fallback lookup. One capability axis:
+// where a resource's bytes live. Reads resolve through the snapshot bound to
+// the resource, not through the current live configuration.
+type LocationAdmin interface {
+	// UpsertLocation persists one snapshot. The same (scope, owner, provider,
+	// digest) row is reused idempotently; a new digest activated here deactivates
+	// every previous active row of the same (scope, owner, provider) without
+	// deleting it. A replay of the same digest refreshes the stored snapshot in
+	// place on the same row ID (credential rotation never opens a second location).
+	UpsertLocation(ctx context.Context, req UpsertLocationRequest) (StorageLocation, error)
+	// ActivateLocation activates one snapshot and deactivates its siblings under
+	// the same (scope, owner, provider). A missing row is ErrNotFound.
+	ActivateLocation(ctx context.Context, locationID string) error
+	// DeactivateLocation marks one snapshot inactive. A row still referenced by a
+	// resource is refused with ErrLocationInUse: a referenced snapshot can only
+	// be deactivated after every resource moves off it; the row is never deleted.
+	DeactivateLocation(ctx context.Context, locationID string) error
+	// RecordLocationTest stamps the tested digest/instant of an existing snapshot.
+	// A missing row is ErrNotFound.
+	RecordLocationTest(ctx context.Context, req RecordLocationTestRequest) error
+	// ListLocations applies the filter and returns the snapshots, newest first.
+	ListLocations(ctx context.Context, filter LocationFilter) ([]LocationPublicInfo, error)
+	// ReferencedResourceCount counts the resources bound to one snapshot.
+	ReferencedResourceCount(ctx context.Context, locationID string) (int64, error)
+	// ResolveLocationByID reads one snapshot by identity. A missing row is
+	// ErrNotFound.
+	ResolveLocationByID(ctx context.Context, locationID string) (StorageLocation, error)
+	// FindLegacyLocationByPlacement resolves an unbound legacy resource by its
+	// recorded provider/endpoint/bucket facts. It returns ErrNotFound when no
+	// snapshot matches; the caller marks the resource legacy instead of
+	// fabricating a location.
+	FindLegacyLocationByPlacement(ctx context.Context, provider, endpoint, bucket string) (StorageLocation, error)
+	// ActivePlatformLocation reads the single active platform snapshot a new
+	// resource binds to. A missing active location returns ok=false: the resource
+	// stays unbound and the legacy read path keeps its existing behaviour.
+	ActivePlatformLocation(ctx context.Context) (LocationPlacement, bool, error)
+	// ResolveSnapshotByID reads one snapshot with its decoded placement facts and
+	// sealed credential copy. A missing row is ErrNotFound.
+	ResolveSnapshotByID(ctx context.Context, locationID string) (LocationSnapshot, error)
+	// FindLegacySnapshotByPlacement resolves an unbound legacy resource by its
+	// recorded provider/endpoint/bucket facts, returning the snapshot facts and
+	// sealed credential copy. ErrNotFound when no snapshot matches.
+	FindLegacySnapshotByPlacement(ctx context.Context, provider, endpoint, bucket string) (LocationSnapshot, error)
+	// ActivePlatformSnapshot reads the single active platform snapshot with its
+	// decoded facts and sealed credential copy. A missing active location returns
+	// ok=false.
+	ActivePlatformSnapshot(ctx context.Context) (LocationSnapshot, bool, error)
+}
+
+// User OSS provider vocabulary. local is a platform-side placement, never a
+// user choice, and is absent from the user_oss_settings CHECK constraint.
+const (
+	UserOSSProviderAliyun     = "aliyun"
+	UserOSSProviderTencent    = "tencent"
+	UserOSSProviderQiniu      = "qiniu"
+	UserOSSProviderVolcengine = "volcengine"
+	UserOSSProviderS3         = "s3"
+)
+
+// UserOSSConfig is the masked read model of one user's own OSS setting. The
+// secret access key never leaves the capability; only whether a credential is
+// configured is reported.
+type UserOSSConfig struct {
+	Provider             string
+	Enabled              bool
+	Bucket               string
+	Endpoint             string
+	Region               string
+	PathPrefix           string
+	PublicBaseURL        string
+	CDNBaseURL           string
+	S3Preset             string
+	PathStyle            bool
+	CredentialConfigured bool
+	LocationID           string
+	Version              int32
+	CreatedAt            time.Time
+}
+
+// UserOSSVersionMeta is the non-secret history record of one saved revision.
+type UserOSSVersionMeta struct {
+	Version    int32
+	Provider   string
+	Enabled    bool
+	LocationID string
+	CreatedAt  time.Time
+}
+
+// UserOSSSettingsView is the current effective masked config plus the revision
+// history. Config is nil when the user never saved a setting.
+type UserOSSSettingsView struct {
+	Config  *UserOSSConfig
+	History []UserOSSVersionMeta
+}
+
+// SaveUserOSSRequest is the user OSS save body. AccessKeyID/SecretAccessKey are
+// the credentials to seal; leaving both empty preserves the sealed credential
+// carried by the latest revision. SessionToken is an optional STS token.
+type SaveUserOSSRequest struct {
+	Provider        string
+	Enabled         bool
+	Bucket          string
+	Endpoint        string
+	Region          string
+	PathPrefix      string
+	PublicBaseURL   string
+	CDNBaseURL      string
+	S3Preset        string
+	PathStyle       bool
+	AccessKeyID     string
+	SecretAccessKey string
+	SessionToken    string
+}
+
+// UserOSSTestResult is the connectivity self-check verdict of the saved config.
+// Reason carries the stable machine-readable verdict (StorageProbeOK /
+// StorageProbeCredentialsInvalid / ...); a backing-store failure surfaces as a
+// classified error, not an OK=false result.
+type UserOSSTestResult struct {
+	OK       bool
+	Message  string
+	Reason   string
+	TestedAt time.Time
+}
+
+// UserOSSSetting is the persisted append-only version row. Each save inserts a
+// new row; existing rows are never updated or deleted. A resource bound to an
+// older revision keeps resolving against that revision's snapshot.
+type UserOSSSetting struct {
+	ID             string
+	UserID         string
+	Version        int32
+	Provider       string
+	Enabled        bool
+	LocationID     string
+	CredentialsEnc string
+	CreatedAt      time.Time
+}
+
+// Write route targets selected by the routing decision for a new resource.
+const (
+	RouteTargetUserOSS  = "user_oss"
+	RouteTargetPlatform = "platform"
+	RouteTargetLocal    = "local"
+)
+
+// RouteDecision is where a new resource's bytes are written. Snapshot carries
+// the resolved placement facts for the user OSS or platform target; it is the
+// zero value for local.
+type RouteDecision struct {
+	Target   string
+	Snapshot LocationSnapshot
 }

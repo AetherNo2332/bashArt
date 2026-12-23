@@ -76,6 +76,26 @@ func (t *T) Project(row api.ConfigRow) api.AdminConfig {
 	}
 }
 
+// From renders the RFC 5322 From header the outbound transport sends. The
+// configured from email is the address; a configured from name is applied as
+// its display name (and RFC 2047 encoded by net/mail when needed). Validation
+// happens in Merge; this repeats the parse so a hand-built row fails closed
+// instead of handing an unusable sender configuration to the transport.
+func (t *T) From(row api.ConfigRow) (string, error) {
+	parsed, err := mail.ParseAddress(strings.TrimSpace(row.FromEmail))
+	if err != nil {
+		return "", fmt.Errorf("%w: from email is not a valid address", api.ErrInvalid)
+	}
+	name := strings.TrimSpace(row.FromName)
+	if name == "" {
+		if parsed.Name == "" {
+			return parsed.Address, nil
+		}
+		return parsed.String(), nil
+	}
+	return (&mail.Address{Name: name, Address: parsed.Address}).String(), nil
+}
+
 func normalizeEncryption(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case EncryptionStartTLS:

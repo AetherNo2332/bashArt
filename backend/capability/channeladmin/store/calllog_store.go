@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 
 	"bashart/backend/capability/channeladmin/api"
@@ -89,7 +88,7 @@ func (s *S) CallLogs(ctx context.Context, filter api.CallLogFilter) ([]api.ApiCa
 		return nil, 0, err
 	}
 
-	statement := callLogSelect + f.clause() + ` ORDER BY created_at DESC, id DESC`
+	statement := callLogSelect + f.clause() + ` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
 	offset := (page - 1) * pageSize
 	rows, err := s.query(ctx, statement, append(f.args, pageSize, offset)...)
 	if err != nil {
@@ -138,7 +137,7 @@ func (s *S) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.Cal
 		return api.CallLogStats{}, rows.Err()
 	}
 	var stats api.CallLogStats
-	var avg sql.NullFloat64
+	var avg sqldb.NullFloat64
 	if err := rows.Scan(&stats.Total, &stats.Succeeded, &stats.Failed, &avg); err != nil {
 		return api.CallLogStats{}, err
 	}

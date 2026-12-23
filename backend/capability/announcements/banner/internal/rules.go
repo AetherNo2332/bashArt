@@ -32,6 +32,9 @@ func ValidateCreate(in api.CreateBannerInput) error {
 
 // ValidateUpdate checks a partial banner update.
 func ValidateUpdate(in api.UpdateBannerInput) error {
+	if err := ValidateExpectedRevision(in.ExpectedRevision); err != nil {
+		return err
+	}
 	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
 		return invalid("title must not be empty")
 	}
@@ -44,6 +47,15 @@ func ValidateUpdate(in api.UpdateBannerInput) error {
 		if err := validateRuns(in.TitleRuns); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// ValidateExpectedRevision rejects a missing or non-positive expected revision.
+// CAS writes always carry the revision the administrator read.
+func ValidateExpectedRevision(expectedRevision int64) error {
+	if expectedRevision < 1 {
+		return invalid("expected_revision must be a positive integer")
 	}
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/httpx"
 	"bashart/backend/modules/workbench/api"
 )
@@ -272,29 +273,11 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 }
 
 func writeClassified(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	code := "workbench.error"
-	switch {
-	case errors.Is(err, api.ErrInvalid):
-		status, code = http.StatusBadRequest, "workbench.invalid"
-	case errors.Is(err, api.ErrDenied):
-		status, code = http.StatusForbidden, "workbench.denied"
-	case errors.Is(err, api.ErrNotFound):
-		status, code = http.StatusNotFound, "workbench.not_found"
-	case errors.Is(err, api.ErrConflict):
-		status, code = http.StatusConflict, "workbench.conflict"
-	case errors.Is(err, api.ErrBatchConflict):
-		status, code = http.StatusConflict, "workbench.batch_conflict"
-	case errors.Is(err, api.ErrFingerprintMismatch):
-		status, code = http.StatusConflict, "workbench.fingerprint_mismatch"
-	case errors.Is(err, api.ErrChargeLimitExceeded):
-		status, code = http.StatusConflict, "workbench.charge_limit_exceeded"
-	case errors.Is(err, api.ErrDisabled):
-		status, code = http.StatusConflict, "workbench.disabled"
-	case errors.Is(err, api.ErrUnavailable):
-		status, code = http.StatusServiceUnavailable, "workbench.unavailable"
+	code := errclass.Code(err)
+	if code == "" {
+		code = "workbench.error"
 	}
-	writeError(w, status, code, "workbench request failed")
+	writeError(w, errclass.ClassOf(err).HTTPStatus(), code, "workbench request failed")
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 
+	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/httpx"
 	"bashart/backend/modules/drama/api"
 )
@@ -158,28 +159,15 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 }
 
 func writeClassified(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	code := "drama.internal"
-	switch {
-	case errors.Is(err, api.ErrInvalid), errors.Is(err, api.ErrInvalidTransition), errors.Is(err, api.ErrPromptTooShort),
-		errors.Is(err, api.ErrPromptTooLong), errors.Is(err, api.ErrCondenseRequired), errors.Is(err, api.ErrLimitExceeded):
-		status, code = http.StatusBadRequest, "drama.invalid"
-	case errors.Is(err, api.ErrDenied):
-		status, code = http.StatusForbidden, "drama.denied"
-	case errors.Is(err, api.ErrFeatureDisabled):
-		status, code = http.StatusForbidden, "drama.feature_disabled"
-	case errors.Is(err, api.ErrNotFound):
-		status, code = http.StatusNotFound, "drama.not_found"
-	case errors.Is(err, api.ErrConflict), errors.Is(err, api.ErrCrossWork), errors.Is(err, api.ErrShotInFlight),
-		errors.Is(err, api.ErrConfirmationRequired), errors.Is(err, api.ErrConfirmationStale),
-		errors.Is(err, api.ErrEpisodesLocked), errors.Is(err, api.ErrImportConflict):
-		status, code = http.StatusConflict, "drama.conflict"
-	case errors.Is(err, api.ErrInsufficientBalance):
-		status, code = http.StatusPaymentRequired, "drama.insufficient_balance"
-	case errors.Is(err, api.ErrDeferred):
-		status, code = http.StatusAccepted, "drama.deferred"
-	case errors.Is(err, api.ErrUnavailable):
-		status, code = http.StatusServiceUnavailable, "drama.unavailable"
+	code := errclass.Code(err)
+	if code == "" {
+		code = "drama.internal"
+	}
+	status := errclass.ClassOf(err).HTTPStatus()
+	// errclass has no class for 202; the deferred acknowledgement stays a
+	// transport-level exception while its code still comes from errclass.
+	if errors.Is(err, api.ErrDeferred) {
+		status = http.StatusAccepted
 	}
 	writeError(w, status, code, err.Error())
 }

@@ -2,6 +2,14 @@ import type {
   AdminModelDTO,
   LogicalModelDTO,
   LogicalModelDetailDTO,
+  LogicalModelPriceSKUDTO,
+  LogicalModelRevisionDTO,
+  LogicalModelRouteDTO,
+  LogicalModelWriteInput,
+  ModelDefaultView,
+  LogicalPriceSKUWriteInput,
+  LogicalRevisionPublishInput,
+  LogicalRouteWriteInput,
   UserGroup,
   UserGroupWriteInput,
 } from './contracts'
@@ -14,6 +22,39 @@ import type {
 export interface LogicalModelAdminPort {
   /** 列出后台可见的活跃模型投影；signal 用于透传取消。 */
   listModels(signal?: AbortSignal): Promise<AdminModelDTO[]>
+}
+
+/**
+ * 逻辑模型后台写轴：模型 CRUD + 发布修订 + 路由 / 价格 SKU save/delete。
+ * 全部走 `/admin/*` 管理员端点（非管理员 403，由后端会话判定）；失败抛分类化 `LogicalModelError`。
+ */
+export interface LogicalModelAdminWritePort {
+  /** 新建模型；code 唯一、name 非空、capability ∈ {text,image,video,audio}，冲突 ErrConflict。 */
+  createModel(input: LogicalModelWriteInput, signal?: AbortSignal): Promise<LogicalModelDTO>
+  /** 按 id 更新模型；后端强制 body.ID=路径 id。 */
+  updateModel(id: string, input: LogicalModelWriteInput, signal?: AbortSignal): Promise<LogicalModelDTO>
+  /** 按 id 归档模型（软删除）；成功后返回 void。 */
+  archiveModel(id: string, signal?: AbortSignal): Promise<void>
+  /** 为模型发布一条不可变修订；空串字段由后端补 `{}`。 */
+  publishRevision(
+    modelId: string,
+    input: LogicalRevisionPublishInput,
+    signal?: AbortSignal,
+  ): Promise<LogicalModelRevisionDTO>
+  /** 保存路由（新建或更新）；channel_model_id / revision_id 非空、weight>0。 */
+  saveRoute(input: LogicalRouteWriteInput, signal?: AbortSignal): Promise<LogicalModelRouteDTO>
+  /** 按 id 删除路由；成功后返回 void。 */
+  deleteRoute(id: string, signal?: AbortSignal): Promise<void>
+  /** 保存价格 SKU（新建或更新）；revision_id / code 非空、价格非负。 */
+  savePriceSKU(input: LogicalPriceSKUWriteInput, signal?: AbortSignal): Promise<LogicalModelPriceSKUDTO>
+  /** 按 id 删除价格 SKU；成功后返回 void。 */
+  deletePriceSKU(id: string, signal?: AbortSignal): Promise<void>
+}
+
+/** 逻辑模型后台详情读轴：一次取回模型 + 可选 active revision + 路由 + 价格 SKU。 */
+export interface LogicalModelAdminDetailPort {
+  /** 按 id 读取后台详情；routes / price_skus 缺字段或 null 归一化为 `[]`。 */
+  getAdminModelDetail(id: string, signal?: AbortSignal): Promise<LogicalModelDetailDTO>
 }
 
 /**
@@ -32,6 +73,25 @@ export interface LogicalModelCatalogPort {
   getCatalogModel(code: string, signal?: AbortSignal): Promise<LogicalModelDetailDTO>
 }
 
+/**
+ * 模型默认设定读写轴：当前登录用户的解析结果 `GET /api/model-defaults`
+ * 与 user 级写回 `PUT /api/model-defaults`（后端强制 scope=user，body 里的 scope 被忽略）。
+ *
+ * system 级默认只经 getDefault 的 scope 投影只读展示，本端口不提供 system 写轴；
+ * 模型候选来自 `LogicalModelCatalogPort.listCatalog`，不在此重复目录规则。
+ */
+export interface LogicalModelDefaultsPort {
+  /** 读取当前用户的有效默认（user → system → found=false）；revision 供下一次 CAS 写回。 */
+  getDefault(capability: string, signal?: AbortSignal): Promise<ModelDefaultView>
+  /** 写 user 级默认；`expectedRevision` 为 CAS 期望版本（新建为 0），失败抛分类化 `LogicalModelError`。 */
+  setDefault(
+    capability: string,
+    modelId: string,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<ModelDefaultView>
+}
+
 /** 用户分组写轴：后台新建 / 编辑 / 删除分组（非管理员 403，由后端会话判定）。 */
 export interface GroupDirectoryWritePort {
   /** 新建分组；后端校验 code 唯一、名称非空。 */
@@ -40,6 +100,18 @@ export interface GroupDirectoryWritePort {
   updateGroup(id: string, input: UserGroupWriteInput, signal?: AbortSignal): Promise<UserGroup>
   /** 按 id 删除分组；`default` 分组受后端保护。 */
   deleteGroup(id: string, signal?: AbortSignal): Promise<void>
+}
+
+/**
+ * 分组显式渠道授权轴：读取 / 替换 `user_group_channels`。
+ * 与分组 CRUD 分开：`all_channels=true` 时授权仍可能存在但不参与路由过滤，
+ * 关闭全渠道后恢复生效，因此读写单独成轴，避免编辑分组时顺带改写授权。
+ */
+export interface GroupChannelGrantPort {
+  /** 读取分组当前显式渠道授权（id 列表）；失败抛分类化 `LogicalModelError`。 */
+  listGroupChannels(groupId: string, signal?: AbortSignal): Promise<string[]>
+  /** 以给定 channel id 集合整体替换分组显式授权；空数组即清空。 */
+  replaceGroupChannels(groupId: string, channelIds: string[], signal?: AbortSignal): Promise<void>
 }
 
 /** 用户分组目录轴：后台读取全量分组目录（非管理员 403，由后端会话判定）。 */
@@ -52,5 +124,8 @@ export interface GroupDirectoryPort {
   listGroups(signal?: AbortSignal): Promise<UserGroup[]>
 }
 
-/** 目录读轴 + 分组写轴聚合；app 可按需取其中任一轴注入。 */
-export interface GroupDirectoryAdminPort extends GroupDirectoryPort, GroupDirectoryWritePort {}
+/** 目录读轴 + 分组写轴 + 渠道授权轴聚合；app 可按需取其中任一轴注入。 */
+export interface GroupDirectoryAdminPort
+  extends GroupDirectoryPort,
+    GroupDirectoryWritePort,
+    GroupChannelGrantPort {}

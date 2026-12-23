@@ -1,18 +1,34 @@
 import { ChevronDown, Menu } from 'lucide-react'
+import { useMemo, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import type { AnnouncementsBannerPort, AnnouncementsFeedPort } from '@/features/announcements'
+import { usePublicAppearance, usePublicFeatureState } from '../providers/public-settings-provider'
+import { useTheme } from '../providers/theme-provider'
 import { AnnouncementsBannerSlot, ConnectedAnnouncementsFeed } from './announcements-mount'
 import { ProductControls } from './product-controls'
 import { TopNavAccount } from './top-nav-account'
-import { TOP_NAV_GROUPS, activeTopNavGroupId, isTopNavPathActive } from './top-nav-groups'
+import {
+  activeTopNavGroupId,
+  isTopNavPathActive,
+  visibleTopNavGroups,
+  type TopNavGroup,
+  type TopNavItem,
+} from './top-nav-groups'
 
 /** Optional port injection for tests / alternate assembly; production loads the runtime lazily. */
 export interface AppTopNavAnnouncements {
   bannerPort?: AnnouncementsBannerPort
   feedPort?: AnnouncementsFeedPort
+}
+
+/** 把站点外观配置的 logo 地址安全写入 CSS 变量；缺省返回 undefined 走默认 `--bc-brand-logo`。 */
+function brandLogoStyle(logo: string): CSSProperties | undefined {
+  const value = logo.trim()
+  if (!value) return undefined
+  return { '--bc-brand-logo': `url("${encodeURI(value)}")` } as CSSProperties
 }
 
 /**
@@ -30,21 +46,29 @@ export function AppTopNav({
   const t = useT()
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const currentGroupId = activeTopNavGroupId(pathname)
+  const appearance = usePublicAppearance()
+  const { resolved: resolvedTheme } = useTheme()
+  const { configured, flags } = usePublicFeatureState()
+  const groups = useMemo(() => visibleTopNavGroups(configured, flags), [configured, flags])
+  const currentGroupId = activeTopNavGroupId(pathname, groups)
+  const brandName = appearance.brandName.trim() || t('app.brand.name')
+  const logoSrc = resolvedTheme === 'dark' ? appearance.logoDark : appearance.logoLight
+  const logoStyle = brandLogoStyle(logoSrc)
 
-  const renderItems = (groupId: string) =>
-    TOP_NAV_GROUPS.find((group) => group.id === groupId)?.items.map((item) => {
-      const Icon = item.icon
-      const active = isTopNavPathActive(pathname, item.to)
-      return (
-        <DropdownItem key={item.to} selected={active} onSelect={() => navigate(item.to)}>
-          <span className="studio-navigation-menu-item">
-            <Icon aria-hidden />
-            <span>{t(item.labelKey)}</span>
-          </span>
-        </DropdownItem>
-      )
-    })
+  const renderItem = (item: TopNavItem) => {
+    const Icon = item.icon
+    const active = isTopNavPathActive(pathname, item.to)
+    return (
+      <DropdownItem key={item.to} selected={active} onSelect={() => navigate(item.to)}>
+        <span className="studio-navigation-menu-item">
+          <Icon aria-hidden />
+          <span>{t(item.labelKey)}</span>
+        </span>
+      </DropdownItem>
+    )
+  }
+
+  const renderItems = (group: TopNavGroup) => group.items.map(renderItem)
 
   return (
     <>
@@ -52,14 +76,14 @@ export function AppTopNav({
         <div className="studio-navigation-inner">
           <Link to="/" className="studio-navigation-brand" onMouseEnter={() => undefined}>
             <span className="studio-navigation-logo" aria-hidden="true">
-              <span className="studio-navigation-logo-glyph" />
+              <span className="studio-navigation-logo-glyph" style={logoStyle} />
             </span>
-            <span>{t('app.brand.name')}</span>
+            <span>{brandName}</span>
           </Link>
 
           <nav className="studio-navigation-menus" aria-label={t('app.nav.label')}>
             <div className="studio-navigation-desktop">
-              {TOP_NAV_GROUPS.map((group) => (
+              {groups.map((group) => (
                 <Dropdown
                   key={group.id}
                   className="studio-navigation-menu"
@@ -75,7 +99,7 @@ export function AppTopNav({
                     </Button>
                   }
                 >
-                  {renderItems(group.id)}
+                  {renderItems(group)}
                 </Dropdown>
               ))}
             </div>
@@ -89,21 +113,10 @@ export function AppTopNav({
                   </Button>
                 }
               >
-                {TOP_NAV_GROUPS.map((group) => (
+                {groups.map((group) => (
                   <div key={group.id} className="studio-navigation-mobile-group">
                     <div className="studio-navigation-group-toggle">{t(group.labelKey)}</div>
-                    {group.items.map((item) => {
-                      const Icon = item.icon
-                      const active = isTopNavPathActive(pathname, item.to)
-                      return (
-                        <DropdownItem key={item.to} selected={active} onSelect={() => navigate(item.to)}>
-                          <span className="studio-navigation-menu-item">
-                            <Icon aria-hidden />
-                            <span>{t(item.labelKey)}</span>
-                          </span>
-                        </DropdownItem>
-                      )
-                    })}
+                    {group.items.map(renderItem)}
                   </div>
                 ))}
               </Dropdown>

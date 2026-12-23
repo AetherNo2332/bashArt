@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"time"
 
 	"bashart/backend/capability/billing/api"
 )
@@ -254,6 +255,20 @@ func ValidateBatch(count int, amount big.Int) error {
 	return nil
 }
 
+// ValidateExpiry applies the optional redeem-batch expiry: the zero time means
+// the batch never expires, while a non-zero instant must be strictly after
+// now. A past (or equal) instant is rejected instead of publishing a batch
+// that is already expired and therefore unclaimable.
+func ValidateExpiry(expiresAt, now time.Time) error {
+	if expiresAt.IsZero() {
+		return nil
+	}
+	if !expiresAt.After(now) {
+		return Invalid("wallet: expires_at must be in the future")
+	}
+	return nil
+}
+
 // Code derives a 32-character redeem code from a minted identifier. It is
 // deterministic so the batch generator is testable with a fake id source.
 func Code(raw string) (string, error) {
@@ -289,12 +304,14 @@ func NormalizeCode(code string) (string, error) {
 	return trimmed, nil
 }
 
-// MaskCode keeps a code out of logs while staying debuggable.
-func MaskCode(code string) string {
-	if len(code) <= 6 {
+// MaskSuffix renders the display-only tail of a redeem code for ledger memos.
+// After the claim the full plaintext is no longer available (only its hash and
+// suffix are stored), so the memo carries the masked suffix and nothing else.
+func MaskSuffix(suffix string) string {
+	if suffix == "" {
 		return "***"
 	}
-	return code[:3] + "***" + code[len(code)-3:]
+	return "****" + suffix
 }
 
 // Invalid classifies a caller mistake.
@@ -316,7 +333,7 @@ func StoreError(err error) error {
 	for _, sentinel := range []error{
 		api.ErrStoreUnavailable, api.ErrInvalidRequest, api.ErrLimitExceeded,
 		api.ErrNotFound, api.ErrIllegalTransition, api.ErrRefundExceeds,
-		api.ErrInsufficientCredits,
+		api.ErrInsufficientCredits, api.ErrRedeemCodeExpired,
 	} {
 		if errors.Is(err, sentinel) {
 			return err

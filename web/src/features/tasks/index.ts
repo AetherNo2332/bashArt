@@ -48,6 +48,7 @@ export type {
 } from './model/types'
 
 export {
+  TASK_LOG_PAGE_SIZE,
   TASK_KINDS,
   TASK_PAGE_SIZE,
   TASK_STATUSES,

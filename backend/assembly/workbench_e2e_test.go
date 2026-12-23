@@ -521,7 +521,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 		failedBeforeRefund.Billing.Charged != 0 || failedBeforeRefund.Billing.Refunded != 0 {
 		t.Fatalf("failed snapshot before refund unexpected: %+v", failedBeforeRefund)
 	}
-	quotaStatus, err := graph.Slice1.Assets.Status(ctx, adminID)
+	quotaStatus, err := graph.Slice1.StorageQuota.Status(ctx, adminID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,12 +3,14 @@ import type { ReactElement } from 'react'
 import { createElement } from 'react'
 import { Window } from 'happy-dom'
 import type { IdentityProfile } from '@/capabilities/identity'
+import type { FeaturesProjection, PublicAppearance } from '@/capabilities/policysettings'
 import type { AnnouncementsBannerPort, AnnouncementsFeedPort } from '@/features/announcements'
 import type {
   AnnouncementBannersResult,
   AnnouncementFeedResult,
   AnnouncementItem,
 } from '@/features/announcements'
+import type { PublicSettingsLoader } from '../providers/public-settings-provider'
 
 /**
  * Workspace top-nav regression:
@@ -116,6 +118,8 @@ async function renderTopNav(options: {
   profile: IdentityProfile | null
   feedPort: AnnouncementsFeedPort
   bannerPort: AnnouncementsBannerPort
+  loadSettings?: PublicSettingsLoader
+  theme?: 'light' | 'dark'
 }) {
   const { act } = await import('react')
   const { createRoot } = await import('react-dom/client')
@@ -125,8 +129,12 @@ async function renderTopNav(options: {
   const { TooltipProvider } = await import('@/shared/ui/tooltip')
   const { ThemeProvider } = await import('../providers/theme-provider')
   const { IdentitySessionProvider } = await import('../providers/identity-session')
+  const { PublicSettingsProvider } = await import('../providers/public-settings-provider')
+  const { THEME_STORAGE_KEY } = await import('../providers/theme-storage')
   const { AppTopNav } = await import('./app-top-nav')
 
+  win.localStorage.removeItem(THEME_STORAGE_KEY)
+  if (options.theme) win.localStorage.setItem(THEME_STORAGE_KEY, options.theme)
   await initI18n()
   await changeLocale('zh-CN')
   const zh = (await import('../messages/zh-CN')).default
@@ -137,6 +145,21 @@ async function renderTopNav(options: {
     const location = useLocation()
     return createElement('output', { 'data-path': location.pathname }, location.pathname)
   }
+  const routed = createElement(
+    MemoryRouter,
+    { initialEntries: ['/'] },
+    createElement(LocationProbe),
+    createElement(AppTopNav, {
+      scrolled: false,
+      announcements: { feedPort: options.feedPort, bannerPort: options.bannerPort },
+    }),
+  )
+  const withPublicSettings = options.loadSettings
+    ? createElement(PublicSettingsProvider, {
+        loadSettings: options.loadSettings,
+        children: routed,
+      })
+    : routed
   const element: ReactElement = createElement(
     ThemeProvider,
     null,
@@ -150,15 +173,7 @@ async function renderTopNav(options: {
           IdentitySessionProvider,
           {
             loadProfile: async () => options.profile,
-            children: createElement(
-              MemoryRouter,
-              { initialEntries: ['/'] },
-              createElement(LocationProbe),
-              createElement(AppTopNav, {
-                scrolled: false,
-                announcements: { feedPort: options.feedPort, bannerPort: options.bannerPort },
-              }),
-            ),
+            children: withPublicSettings,
           },
         ),
       ),
@@ -211,10 +226,71 @@ async function renderTopNav(options: {
     container.remove()
     host.remove()
     win.document.body.innerHTML = ''
+    win.localStorage.removeItem(THEME_STORAGE_KEY)
+    win.document.documentElement.classList.remove('dark')
   }
 
   return { container, queryClient, act, flush, waitFor, click, menuItem, cleanup, zh, featureZh }
 }
+
+const EMPTY_APPEARANCE: PublicAppearance = {
+  brandName: '',
+  loginTitle: '',
+  loginDescription: '',
+  logoLight: '',
+  logoDark: '',
+  loginVideo: '',
+  loginPoster: '',
+  loginAutoplay: false,
+  seoTitle: '',
+  seoDescription: '',
+  seoKeywords: '',
+  footerCopyright: '',
+  icpEnabled: false,
+  icpNumber: '',
+  purchaseLink: '',
+}
+
+function disabledFlags(): FeaturesProjection['features'] {
+  return {
+    welcomeEnabled: false,
+    creditsEnabled: false,
+    customChannelsEnabled: false,
+    frontendModelsEnabled: false,
+    taskCenterEnabled: false,
+    pluginCenterEnabled: false,
+    systemPluginsVisibleToUsers: false,
+    inspirationSourcesVisible: false,
+    timelineTranscriptionEnabled: false,
+    shortDramaEnabled: false,
+    imageWorkbenchEnabled: false,
+    videoWorkbenchEnabled: false,
+    ecommerceEnabled: false,
+    ecommerceVideoEnabled: false,
+  }
+}
+
+function publicSettingsLoader(options: {
+  appearance?: Partial<PublicAppearance>
+  flags?: Partial<FeaturesProjection['features']>
+  configured?: boolean
+}): PublicSettingsLoader {
+  return async () => ({
+    appearance: { ...EMPTY_APPEARANCE, ...options.appearance },
+    features: {
+      configured: options.configured ?? true,
+      features: { ...disabledFlags(), ...options.flags },
+    },
+  })
+}
+
+const navTrigger = (container: HTMLElement, label: string): HTMLElement | undefined =>
+  [...container.querySelectorAll<HTMLElement>('.studio-navigation-desktop button')].find(
+    (button) => (button.textContent ?? '').includes(label),
+  )
+
+const menuTexts = (): string[] =>
+  [...win.document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent ?? '')
 
 describe('workspace top-nav announcements + account menu', () => {
   test('已登录：横幅/公告入口渲染，账户菜单含钱包与推广中心并真实跳转', async () => {
@@ -359,6 +435,159 @@ describe('workspace top-nav announcements + account menu', () => {
       expect(view.container.textContent ?? '').not.toContain('公告暂时无法加载')
     } finally {
       await view.cleanup()
+    }
+  })
+})
+
+describe('workspace top-nav feature flags + appearance', () => {
+  test('已加载特性：仅展示已启用域的入口，未启用域不出现', async () => {
+    const feed = makeFeedPort({ status: 'ok', feed: { items: [], unreadCount: 0 } })
+    const banner = makeBannerPort({ status: 'ok', banners: [] })
+    const view = await renderTopNav({
+      profile: profile('viewer'),
+      feedPort: feed.port,
+      bannerPort: banner.port,
+      loadSettings: publicSettingsLoader({
+        flags: {
+          taskCenterEnabled: true,
+          imageWorkbenchEnabled: true,
+          shortDramaEnabled: false,
+          videoWorkbenchEnabled: false,
+        },
+      }),
+    })
+    try {
+      await view.waitFor(() => navTrigger(view.container, '历史') !== undefined, 'history trigger')
+      expect(navTrigger(view.container, '创作')).toBeDefined()
+      expect(navTrigger(view.container, '工具')).toBeDefined()
+      expect(navTrigger(view.container, '资源')).toBeDefined()
+
+      // 短剧未启用：创作菜单只剩画布。
+      await view.click(navTrigger(view.container, '创作'))
+      await view.waitFor(() => menuTexts().some((text) => text.includes('画布')), 'create menu')
+      expect(menuTexts().some((text) => text.includes('短剧'))).toBe(false)
+
+      // 工具菜单：图片工作台可见、视频工作台不可见；未门控的电商保持现状。
+      await view.click(navTrigger(view.container, '工具'))
+      await view.waitFor(() => menuTexts().some((text) => text.includes('图片工作台')), 'tools menu')
+      expect(menuTexts().some((text) => text.includes('视频工作台'))).toBe(false)
+      expect(menuTexts().some((text) => text.includes('电商'))).toBe(true)
+
+      // 任务中心启用：历史组入口可见。
+      await view.click(navTrigger(view.container, '历史'))
+      await view.waitFor(() => menuTexts().some((text) => text.includes('任务')), 'history menu')
+      expect(menuTexts().some((text) => text.includes('任务'))).toBe(true)
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('首次加载 pending 与 configured=false 均 fail-closed：不闪现门控入口', async () => {
+    const feed = makeFeedPort({ status: 'ok', feed: { items: [], unreadCount: 0 } })
+    const banner = makeBannerPort({ status: 'ok', banners: [] })
+
+    const pending = new Promise<Awaited<ReturnType<PublicSettingsLoader>>>(() => undefined)
+    const loadingView = await renderTopNav({
+      profile: profile('viewer'),
+      feedPort: feed.port,
+      bannerPort: banner.port,
+      loadSettings: () => pending,
+    })
+    try {
+      await loadingView.flush()
+      expect(navTrigger(loadingView.container, '历史')).toBeUndefined()
+      await loadingView.click(navTrigger(loadingView.container, '创作'))
+      await loadingView.waitFor(() => menuTexts().some((text) => text.includes('画布')), 'loading create menu')
+      expect(menuTexts().some((text) => text.includes('短剧'))).toBe(false)
+    } finally {
+      await loadingView.cleanup()
+    }
+
+    const unconfiguredView = await renderTopNav({
+      profile: profile('viewer'),
+      feedPort: feed.port,
+      bannerPort: banner.port,
+      loadSettings: publicSettingsLoader({
+        configured: false,
+        appearance: { brandName: 'Unconfigured Brand' },
+        flags: {
+          taskCenterEnabled: true,
+          shortDramaEnabled: true,
+          imageWorkbenchEnabled: true,
+          videoWorkbenchEnabled: true,
+        },
+      }),
+    })
+    try {
+      await unconfiguredView.waitFor(
+        () => (unconfiguredView.container.querySelector('.studio-navigation-brand')?.textContent ?? '').includes('Unconfigured Brand'),
+        'unconfigured snapshot loaded',
+      )
+      expect(navTrigger(unconfiguredView.container, '历史')).toBeUndefined()
+      await unconfiguredView.click(navTrigger(unconfiguredView.container, '创作'))
+      await unconfiguredView.waitFor(() => menuTexts().some((text) => text.includes('画布')), 'unconfigured create menu')
+      expect(menuTexts().some((text) => text.includes('短剧'))).toBe(false)
+      await unconfiguredView.click(navTrigger(unconfiguredView.container, '工具'))
+      await unconfiguredView.waitFor(() => menuTexts().some((text) => text.includes('电商')), 'unconfigured tools menu')
+      expect(menuTexts().some((text) => text.includes('图片工作台'))).toBe(false)
+      expect(menuTexts().some((text) => text.includes('视频工作台'))).toBe(false)
+    } finally {
+      await unconfiguredView.cleanup()
+    }
+  })
+
+  test('品牌名来自 appearance.brandName（trim），按主题选择 logo；空资产回退默认品牌', async () => {
+    const feed = makeFeedPort({ status: 'ok', feed: { items: [], unreadCount: 0 } })
+    const banner = makeBannerPort({ status: 'ok', banners: [] })
+    const loader = publicSettingsLoader({
+      appearance: {
+        brandName: '  Acme  ',
+        logoLight: '/brand-light.svg',
+        logoDark: '/brand-dark.svg',
+      },
+    })
+
+    for (const [theme, expected, other] of [
+      ['light', 'brand-light.svg', 'brand-dark.svg'],
+      ['dark', 'brand-dark.svg', 'brand-light.svg'],
+    ] as const) {
+      const view = await renderTopNav({
+        profile: profile('viewer'),
+        feedPort: feed.port,
+        bannerPort: banner.port,
+        loadSettings: loader,
+        theme,
+      })
+      try {
+        await view.waitFor(
+          () => (view.container.querySelector('.studio-navigation-brand')?.textContent ?? '').includes('Acme'),
+          `${theme} appearance loaded`,
+        )
+        expect(view.container.querySelector('.studio-navigation-brand')?.textContent).toBe('Acme')
+        const style =
+          view.container.querySelector('.studio-navigation-logo-glyph')?.getAttribute('style') ?? ''
+        expect(style).toContain(expected)
+        expect(style).not.toContain(other)
+      } finally {
+        await view.cleanup()
+      }
+    }
+
+    const fallback = await renderTopNav({
+      profile: profile('viewer'),
+      feedPort: feed.port,
+      bannerPort: banner.port,
+      loadSettings: publicSettingsLoader({ appearance: { brandName: '   ' } }),
+      theme: 'dark',
+    })
+    try {
+      await fallback.flush()
+      expect(fallback.container.querySelector('.studio-navigation-brand')?.textContent).toBe('bashArt')
+      const style =
+        fallback.container.querySelector('.studio-navigation-logo-glyph')?.getAttribute('style') ?? ''
+      expect(style).not.toContain('url(')
+    } finally {
+      await fallback.cleanup()
     }
   })
 })

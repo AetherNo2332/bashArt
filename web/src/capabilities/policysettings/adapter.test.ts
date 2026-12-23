@@ -107,22 +107,16 @@ describe('capabilities/policysettings adapter', () => {
     }
   })
 
-  test('welcomeEnabled 读取公开门禁；body 非 true 或请求失败均 fail-closed 返回 false', async () => {
-    const enabledFetch = fakeFetch(() => jsonResponse(200, { welcome_enabled: true }))
-    const enabledAdapter = makeAdapter(enabledFetch.fetchImpl)
-    await expect(enabledAdapter.welcomeEnabled()).resolves.toBe(true)
-    expect(enabledFetch.calls[0]?.input).toBe('/public/welcome')
-
-    const disabledFetch = fakeFetch(() => jsonResponse(200, { welcome_enabled: false }))
-    await expect(makeAdapter(disabledFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
-
-    const brokenFetch = fakeFetch(() => {
-      throw new Error('network down')
-    })
-    await expect(makeAdapter(brokenFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
-
-    const failedFetch = fakeFetch(() => jsonResponse(503, { code: 'policysettings.unavailable', message: 'm' }))
-    await expect(makeAdapter(failedFetch.fetchImpl).welcomeEnabled()).resolves.toBe(false)
+  test('公开读轴不再有 /public/welcome：欢迎门禁只来自 /features', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { configured: true, features: { welcomeEnabled: true } }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+    // 独立门禁端口已删除；/features 投影是唯一公开读轴。
+    expect('welcomeEnabled' in adapter).toBe(false)
+    const projection = await adapter.getFeatures()
+    expect(projection.features.welcomeEnabled).toBe(true)
+    expect(calls.map((call) => call.input)).toEqual(['/features'])
   })
 
   test('getPublicAppearance 投影 snake_case 外观 wire；失败 / 缺行返回安全空外观', async () => {
@@ -146,7 +140,6 @@ describe('capabilities/policysettings adapter', () => {
 
     await expect(adapter.getPublicAppearance()).resolves.toEqual({
       brandName: 'Demo',
-      brandSlug: '',
       loginTitle: '欢迎登录',
       loginDescription: '演示站点',
       logoLight: '',
@@ -267,5 +260,171 @@ describe('capabilities/policysettings adapter', () => {
 
     const failedFetch = fakeFetch(() => jsonResponse(503, { code: 'policysettings.unavailable', message: 'm' }))
     await expect(makeAdapter(failedFetch.fetchImpl).drawingEngine()).resolves.toBe('excalidraw')
+  })
+
+  test('getConfig 读 masked 平台存储配置，snake_case wire 映射为 camelCase 投影', async () => {
+    const wire = {
+      driver: 'aliyun',
+      bucket: 'bashart',
+      endpoint: 'oss-cn.example.com',
+      region: 'cn-hangzhou',
+      path_prefix: 'media/',
+      public_base_url: 'https://pub.example.com',
+      cdn_base_url: 'https://cdn.example.com',
+      cdn_auth_mode: 'public',
+      require_cdn: true,
+      allow_private_proxy: false,
+      path_style: false,
+      s3_preset: 'aws',
+      has_access_key_secret: true,
+      has_session_token: false,
+      tested_digest: 'digest-1',
+      tested_at: '2026-12-22T00:00:00Z',
+      revision: 7,
+      updated_by: 'admin',
+      updated_at: '2026-12-22T01:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, wire))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.getConfig()
+    expect(got).toEqual({
+      driver: 'aliyun',
+      bucket: 'bashart',
+      endpoint: 'oss-cn.example.com',
+      region: 'cn-hangzhou',
+      pathPrefix: 'media/',
+      publicBaseURL: 'https://pub.example.com',
+      cdnBaseURL: 'https://cdn.example.com',
+      cdnAuthMode: 'public',
+      requireCDN: true,
+      allowPrivateProxy: false,
+      pathStyle: false,
+      s3Preset: 'aws',
+      hasAccessKeySecret: true,
+      hasSessionToken: false,
+      testedDigest: 'digest-1',
+      testedAt: '2026-12-22T00:00:00Z',
+      revision: 7,
+      updatedBy: 'admin',
+      updatedAt: '2026-12-22T01:00:00Z',
+    })
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.input).toBe('/admin/settings/storage')
+  })
+
+  test('saveConfig 以草稿 snake_case 体 PUT，携带 expected_revision，回投 masked 投影；409 分类冲突', async () => {
+    const draft = {
+      driver: 's3',
+      bucket: 'r2-bucket',
+      endpoint: 'https://r2.example.com',
+      region: '',
+      pathPrefix: 'assets/',
+      publicBaseURL: '',
+      cdnBaseURL: '',
+      cdnAuthMode: 'qiniu',
+      requireCDN: false,
+      allowPrivateProxy: true,
+      pathStyle: true,
+      s3Preset: 'r2',
+      accessKeyID: 'ak-id',
+      accessKeySecret: 'ak-secret',
+      sessionToken: '',
+    }
+    const stored = {
+      driver: 's3',
+      bucket: 'r2-bucket',
+      endpoint: 'https://r2.example.com',
+      region: '',
+      path_prefix: 'assets/',
+      public_base_url: '',
+      cdn_base_url: '',
+      cdn_auth_mode: 'qiniu',
+      require_cdn: false,
+      allow_private_proxy: true,
+      path_style: true,
+      s3_preset: 'r2',
+      has_access_key_secret: true,
+      has_session_token: false,
+      tested_digest: '',
+      tested_at: '',
+      revision: 8,
+      updated_by: 'admin',
+      updated_at: '2026-12-22T02:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, stored))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.saveConfig(draft, 7)
+    expect(got.revision).toBe(8)
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.input).toBe('/admin/settings/storage?expected_revision=7')
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({
+        driver: 's3',
+        bucket: 'r2-bucket',
+        endpoint: 'https://r2.example.com',
+        region: '',
+        path_prefix: 'assets/',
+        public_base_url: '',
+        cdn_base_url: '',
+        cdn_auth_mode: 'qiniu',
+        require_cdn: false,
+        allow_private_proxy: true,
+        path_style: true,
+        s3_preset: 'r2',
+        access_key_id: 'ak-id',
+        access_key_secret: 'ak-secret',
+        session_token: '',
+      }),
+    )
+
+    const conflictFetch = fakeFetch(() => jsonResponse(409, { code: 'policysettings.conflict', message: 'stale' }))
+    await expect(makeAdapter(conflictFetch.fetchImpl).saveConfig(draft, 7)).rejects.toMatchObject({
+      kind: 'conflict',
+      status: 409,
+    })
+  })
+
+  test('testConfig 草稿自检 POST 到 /test，结论 verdict 映射；skipped 原因原样保留', async () => {
+    const draft = {
+      driver: 'local',
+      bucket: '',
+      endpoint: '',
+      region: '',
+      pathPrefix: '',
+      publicBaseURL: '',
+      cdnBaseURL: '',
+      cdnAuthMode: '',
+      requireCDN: false,
+      allowPrivateProxy: false,
+      pathStyle: false,
+      s3Preset: '',
+      accessKeyID: '',
+      accessKeySecret: '',
+      sessionToken: '',
+    }
+    const verdict = {
+      ok: true,
+      reason: 'skipped',
+      message: '本地驱动跳过远端往返',
+      digest: '',
+      bytes: 0,
+      tested_at: '2026-12-22T03:00:00Z',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, verdict))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.testConfig(draft)
+    expect(got).toEqual({
+      ok: true,
+      reason: 'skipped',
+      message: '本地驱动跳过远端往返',
+      digest: '',
+      bytes: 0,
+      testedAt: '2026-12-22T03:00:00Z',
+    })
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/admin/settings/storage/test')
   })
 })

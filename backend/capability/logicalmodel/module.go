@@ -10,9 +10,12 @@ import (
 
 	"bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/capability/logicalmodel/attempts"
+	"bashart/backend/capability/logicalmodel/capabilityguard"
 	"bashart/backend/capability/logicalmodel/catalog"
+	"bashart/backend/capability/logicalmodel/defaultmodels"
 	"bashart/backend/capability/logicalmodel/group"
 	"bashart/backend/capability/logicalmodel/routing"
+	"bashart/backend/foundation/tx"
 )
 
 // Module is the logicalmodel aggregate. All mutable facts live in the injected
@@ -20,12 +23,14 @@ import (
 type Module struct {
 	store    api.Store
 	audit    api.Audit
+	channels api.ChannelDirectory
 	now      func() time.Time
 	newID    func() (string, error)
 	group    *group.T
 	catalog  *catalog.T
 	routing  *routing.T
 	attempts *attempts.T
+	defaults api.Defaults
 }
 
 // New is the only constructor of capability/logicalmodel.
@@ -45,14 +50,59 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
-		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc}
-	routingSvc, err := routing.New(routing.Deps{Source: deps.Store, Channels: deps.Channels, Policy: m.Policy})
+	m := &Module{store: deps.Store, audit: deps.Audit, channels: deps.Channels, now: deps.Now, newID: deps.NewID,
+		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc, defaults: unavailableDefaults{}}
+	if deps.DefaultStore != nil && deps.ValidateModel != nil {
+		defaultsSvc, err := defaultmodels.New(defaultmodels.Deps{
+			Store:         deps.DefaultStore,
+			ValidateModel: deps.ValidateModel,
+			Audit: func(ctx context.Context, _ tx.Tx, actor, action, targetType, targetID, summary string, metadata map[string]string) error {
+				return m.record(ctx, actor, action, targetType, targetID, summary, metadata)
+			},
+			Now: deps.Now,
+		})
+		if err != nil {
+			return nil, err
+		}
+		m.defaults = defaultsSvc
+	}
+	routingSvc, err := routing.New(routing.Deps{Source: deps.Store, Channels: deps.Channels, Policy: m.Policy, Covers: capabilityguard.Covers})
 	if err != nil {
 		return nil, err
 	}
 	m.routing = routingSvc
 	return m, nil
+}
+
+// Defaults exposes the model-default invariant. When assembly has not supplied
+// DefaultStore and ValidateModel yet, the returned surface fails closed instead
+// of panicking or inventing defaults.
+func (m *Module) Defaults() api.Defaults { return m.defaults }
+
+// unavailableDefaults is the fail-closed surface used before assembly injects
+// the model-default ports. It is replaced by defaultmodels.T in New.
+type unavailableDefaults struct{}
+
+var _ api.Defaults = unavailableDefaults{}
+
+func defaultsUnavailable() error {
+	return fmt.Errorf("%w: model defaults are not configured", api.ErrInvalid)
+}
+
+func (unavailableDefaults) Resolve(context.Context, string, string) (api.ModelDefault, bool, error) {
+	return api.ModelDefault{}, false, defaultsUnavailable()
+}
+
+func (unavailableDefaults) Get(context.Context, string, string, string) (api.ModelDefault, bool, error) {
+	return api.ModelDefault{}, false, defaultsUnavailable()
+}
+
+func (unavailableDefaults) List(context.Context, string, string) ([]api.ModelDefault, error) {
+	return nil, defaultsUnavailable()
+}
+
+func (unavailableDefaults) Set(context.Context, string, string, string, string, string, int64) (api.ModelDefault, error) {
+	return api.ModelDefault{}, defaultsUnavailable()
 }
 
 func (m *Module) stamp() time.Time { return m.now().UTC() }
@@ -233,8 +283,23 @@ func (m *Module) SaveRoute(ctx context.Context, actor string, route api.Route) (
 	if route.Weight <= 0 {
 		return api.Route{}, fmt.Errorf("%w: route weight must be positive", api.ErrInvalid)
 	}
-	if _, err := m.store.Revision(ctx, route.LogicalModelRevisionID); err != nil {
+	rev, err := m.store.Revision(ctx, route.LogicalModelRevisionID)
+	if err != nil {
 		return api.Route{}, err
+	}
+	// 发布期覆盖校验（fail-closed）：revision 承诺必须被渠道能力事实覆盖。
+	// 只读不写：绝不改写 revision（INV-2），不匹配时直接返回，不落 store、不记成功审计。
+	access, err := m.channels.ChannelAccess(ctx, route.ChannelModelID)
+	if errors.Is(err, api.ErrNotFound) {
+		// 渠道模型不存在/不可路由时保持既有语义（不在此处拒绝绑定）：
+		// 该事实由路由期 Candidates 的 ErrNotFound 过滤兜底；若在这里 fail-closed，
+		// 会改变未绑定渠道模型的历史绑定行为，且契约测试依赖该行为。
+	} else if err != nil {
+		// 非 ErrNotFound 的读失败照原样传播。
+		return api.Route{}, err
+	} else if !capabilityguard.Covers(access.CapabilityConfigJSON, rev.CapabilitySpecJSON) {
+		return api.Route{}, fmt.Errorf("%w: revision %s not covered by channel model %s",
+			api.ErrCapabilityMismatch, route.LogicalModelRevisionID, route.ChannelModelID)
 	}
 	if strings.TrimSpace(route.ID) == "" {
 		id, err := m.newID()
@@ -450,15 +515,16 @@ func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api
 	if err != nil {
 		return api.UserGroup{}, err
 	}
-	if existing.Code == "default" {
-		g.Code = "default"
-	}
-	if strings.TrimSpace(g.Code) == "" {
-		g.Code = existing.Code
+	// 分组 code 是路由策略 / 用户组绑定的稳定键，创建后不可改。
+	// 任何与现有 code 不同的输入（含留空）都拒绝，不做静默回写或改名。
+	g.Code = strings.TrimSpace(g.Code)
+	if g.Code != existing.Code {
+		return api.UserGroup{}, fmt.Errorf("%w: group code cannot be changed after creation", api.ErrInvalid)
 	}
 	if err := m.validateGroup(g); err != nil {
 		return api.UserGroup{}, err
 	}
+	g.Code = existing.Code
 	g.CreatedAt = existing.CreatedAt
 	g.UpdatedAt = m.stamp()
 	if strings.TrimSpace(g.ModelOverridesJSON) == "" {
@@ -567,6 +633,17 @@ func (m *Module) UpdateChannels(ctx context.Context, actor, groupID string, chan
 		return api.UserGroup{}, err
 	}
 	return group, nil
+}
+
+// GroupChannels lists the explicit channel grants recorded for one group.
+func (m *Module) GroupChannels(ctx context.Context, groupID string) ([]string, error) {
+	if strings.TrimSpace(groupID) == "" {
+		return nil, fmt.Errorf("%w: group id is required", api.ErrInvalid)
+	}
+	if _, err := m.store.GroupByID(ctx, groupID); err != nil {
+		return nil, err
+	}
+	return m.store.GroupChannels(ctx, groupID)
 }
 
 // Start idempotently creates one dispatch journal entry.

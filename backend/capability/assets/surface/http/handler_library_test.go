@@ -55,6 +55,8 @@ type libraryServices struct {
 
 	probeResult api.StorageProbeResult
 	probeErr    error
+
+	ossUserOSS UserOSS
 }
 
 func (s *libraryServices) ListResources(_ context.Context, filter api.AdminResourceFilter) (api.AdminResourcePage, error) {
@@ -122,12 +124,12 @@ func newLibraryHandler(t *testing.T, services *libraryServices) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
 		Resources:   services,
-		Quota:       services,
 		Catalog:     services,
 		Media:       services,
 		Maintenance: services,
 		ReadTokens:  services,
 		Admin:       services,
+		UserOSS:     services.ossUserOSS,
 		UserID: func(r *http.Request) (string, bool) {
 			user := r.Header.Get("X-User-ID")
 			return user, user != ""

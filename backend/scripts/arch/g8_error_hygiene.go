@@ -12,14 +12,16 @@ import (
 //  1. error classification never inspects err.Error() with strings.Contains /
 //     HasPrefix / HasSuffix / ToLower (nor a variable holding that text);
 //  2. a sentinel comparison is errors.Is, never `err == Err*` / `err != Err*`;
-//  3. when a capability's surface calls errclass.Code, every Err* sentinel in
-//     that capability's api/errors.go is built through errclass.* (a bare
-//     errors.New would leave errclass.Code returning "").
+//  3. when any domain's surface (capability/* OR modules/*) calls errclass.Code,
+//     every Err* sentinel in that domain's api/errors.go is built through
+//     errclass.* (a bare errors.New would leave errclass.Code returning "").
 //
 // Scope: capability/* and modules/* production files (test files and
 // api/contracttest test scaffolding are excluded). The module shell
 // (assembly/, cmd/, migrations/) is not domain logic and keeps its own driver
-// error classification.
+// error classification. Rule 3 is symmetric across capability and modules:
+// modules do not call errclass.Code today, so widening the scope keeps the
+// guard at zero findings while closing the "capability-only" loophole.
 
 const (
 	ruleErrorHygiene = "G8-error-hygiene"
@@ -295,38 +297,46 @@ func isErrSentinelName(name string) bool {
 
 // --- 3. errclass.Code callers need errclass.* sentinels --------------------
 
+// g8ErrclassFindings applies rule 3 to every domain that owns a surface, not
+// just capability/*. The domain is keyed by its full root ("capability/x" or
+// "modules/x") and the errors.go path is derived from that root, so a module
+// surface that adopts errclass.Code is held to the same sentinel discipline.
+// Today no module surface calls errclass.Code, so widening the scope yields
+// zero findings and changes no runtime behaviour.
 func g8ErrclassFindings(p *Project) []Finding {
 	errclassPath := p.Module + "/foundation/errclass"
-	classified := map[string]bool{}
+	classified := map[string]bool{} // keyed by domain root, e.g. capability/billing
 	for _, pkg := range p.Packages {
-		if ClassOf(pkg.Rel) != ClassCapability {
+		c := ClassOf(pkg.Rel)
+		if c != ClassCapability && c != ClassModules {
 			continue
 		}
-		name := path.Base(DomainRoot(pkg.Rel))
-		if name == "" || classified[name] {
+		root := DomainRoot(pkg.Rel)
+		if root == "" || classified[root] {
 			continue
 		}
 		for _, sf := range pkg.Files {
 			if inDomainSurface(sf.Rel) && fileCallsErrclassCode(sf, errclassPath) {
-				classified[name] = true
+				classified[root] = true
 				break
 			}
 		}
 	}
 	var out []Finding
 	for _, pkg := range p.Packages {
-		if ClassOf(pkg.Rel) != ClassCapability {
+		c := ClassOf(pkg.Rel)
+		if c != ClassCapability && c != ClassModules {
 			continue
 		}
-		name := path.Base(DomainRoot(pkg.Rel))
-		if !classified[name] {
+		root := DomainRoot(pkg.Rel)
+		if !classified[root] {
 			continue
 		}
 		for _, sf := range pkg.Files {
-			if sf.Rel != "capability/"+name+"/api/errors.go" {
+			if sf.Rel != root+"/api/errors.go" {
 				continue
 			}
-			out = append(out, errclassSentinelFindings(sf, name, errclassPath)...)
+			out = append(out, errclassSentinelFindings(sf, path.Base(root), errclassPath)...)
 		}
 	}
 	return out

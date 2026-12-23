@@ -1,0 +1,326 @@
+package oss
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"bashart/backend/capability/assets/api"
+)
+
+// fakeSettings holds the in-memory append-only OSS revision rows.
+type fakeSettings struct {
+	rows      map[string][]api.UserOSSSetting
+	insertErr error
+}
+
+func (f *fakeSettings) LatestUserOSSSetting(_ context.Context, userID string) (api.UserOSSSetting, error) {
+	rows := f.rows[userID]
+	if len(rows) == 0 {
+		return api.UserOSSSetting{}, api.ErrNotFound
+	}
+	latest := rows[0]
+	for _, row := range rows[1:] {
+		if row.Version > latest.Version {
+			latest = row
+		}
+	}
+	return latest, nil
+}
+
+func (f *fakeSettings) ListUserOSSSettings(_ context.Context, userID string) ([]api.UserOSSSetting, error) {
+	return f.rows[userID], nil
+}
+
+func (f *fakeSettings) InsertUserOSSSetting(_ context.Context, setting api.UserOSSSetting) (api.UserOSSSetting, error) {
+	if f.insertErr != nil {
+		return api.UserOSSSetting{}, f.insertErr
+	}
+	if f.rows == nil {
+		f.rows = map[string][]api.UserOSSSetting{}
+	}
+	setting.Version = int32(len(f.rows[setting.UserID]) + 1)
+	f.rows[setting.UserID] = append(f.rows[setting.UserID], setting)
+	return setting, nil
+}
+
+// fakeLocations holds the in-memory placement snapshots.
+type fakeLocations struct {
+	platform   api.LocationSnapshot
+	platformOK bool
+	userByID   map[string]api.LocationSnapshot
+	upserts    []api.UpsertLocationRequest
+}
+
+func (f *fakeLocations) ActivePlatformSnapshot(_ context.Context) (api.LocationSnapshot, bool, error) {
+	return f.platform, f.platformOK, nil
+}
+
+func (f *fakeLocations) UpsertLocation(_ context.Context, req api.UpsertLocationRequest) (api.StorageLocation, error) {
+	f.upserts = append(f.upserts, req)
+	return api.StorageLocation{
+		ID:       "loc-" + req.Provider,
+		Scope:    req.Scope,
+		OwnerID:  req.OwnerID,
+		Provider: req.Provider,
+		Active:   true,
+	}, nil
+}
+
+func (f *fakeLocations) ResolveSnapshotByID(_ context.Context, locationID string) (api.LocationSnapshot, error) {
+	if snap, ok := f.userByID[locationID]; ok {
+		return snap, nil
+	}
+	return api.LocationSnapshot{}, api.ErrNotFound
+}
+
+type fakeObjects struct {
+	verifyOK  bool
+	verifyErr error
+}
+
+func (o *fakeObjects) Put(context.Context, string, []byte) error         { return nil }
+func (o *fakeObjects) Read(context.Context, string) ([]byte, error)      { return nil, nil }
+func (o *fakeObjects) Delete(context.Context, string) error              { return nil }
+func (o *fakeObjects) Join(context.Context, string, []string) error      { return nil }
+func (o *fakeObjects) ReadHead(context.Context, string, int64) ([]byte, error) { return nil, nil }
+func (o *fakeObjects) Verify(_ context.Context, _ string, _ []byte) (bool, string, int64, error) {
+	if o.verifyErr != nil {
+		return false, "", 0, o.verifyErr
+	}
+	return o.verifyOK, "digest", 16, nil
+}
+
+type fakeResolver struct {
+	objects *fakeObjects
+}
+
+func (r *fakeResolver) Backend(_ context.Context, _ api.LocationSnapshot) (api.LocationBackend, error) {
+	return api.LocationBackend{Objects: r.objects}, nil
+}
+
+type fakeCodec struct {
+	sealed  []string
+	plain   []string
+	sealErr error
+}
+
+func (c *fakeCodec) Seal(_, plaintext string) (string, error) {
+	if c.sealErr != nil {
+		return "", c.sealErr
+	}
+	c.plain = append(c.plain, plaintext)
+	token := "enc:v1:sealed-" + plaintext
+	c.sealed = append(c.sealed, token)
+	return token, nil
+}
+
+func (c *fakeCodec) Open(_, token string) (string, error) { return token, nil }
+
+func newTestModule(t *testing.T, settings *fakeSettings, locations *fakeLocations, resolver *fakeResolver, codec codec, gate bool) *Module {
+	t.Helper()
+	allow := func(context.Context) (bool, error) { return gate, nil }
+	m, err := New(Deps{
+		Settings:    settings,
+		Locations:   locations,
+		Resolver:    resolver,
+		Codec:       codec,
+		AllowUserS3: allow,
+		Now:         time.Now,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return m
+}
+
+func completeUserRequest() api.SaveUserOSSRequest {
+	return api.SaveUserOSSRequest{
+		Provider:  api.UserOSSProviderAliyun,
+		Enabled:   true,
+		Bucket:    "media",
+		Endpoint:  "https://oss.example.com",
+		Region:    "cn-east-1",
+		AccessKeyID:     "ak-123",
+		SecretAccessKey: "sk-456",
+	}
+}
+
+// TestSave_AppendsRevisionAndPreservesSealedCredentialOnBlank proves append-only
+// history: a second save adds a new row without touching the old one, and a
+// blank credential pair preserves the previously sealed token.
+func TestSave_AppendsRevisionAndPreservesSealedCredentialOnBlank(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{}}
+	locations := &fakeLocations{userByID: map[string]api.LocationSnapshot{}}
+	codec := &fakeCodec{}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, codec, true)
+
+	first, err := m.Save(ctx, "usr-1", completeUserRequest())
+	if err != nil {
+		t.Fatalf("first save: %v", err)
+	}
+	if !first.CredentialConfigured {
+		t.Fatal("first config should report a configured credential")
+	}
+
+	secondReq := completeUserRequest()
+	secondReq.Bucket = "media-v2"
+	secondReq.AccessKeyID = ""
+	secondReq.SecretAccessKey = ""
+	second, err := m.Save(ctx, "usr-1", secondReq)
+	if err != nil {
+		t.Fatalf("second save: %v", err)
+	}
+
+	history, err := settings.ListUserOSSSettings(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(history) != 2 {
+		t.Fatalf("history rows = %d, want 2", len(history))
+	}
+	if history[0].Version != 1 || history[1].Version != 2 {
+		t.Fatalf("versions = %d, %d", history[0].Version, history[1].Version)
+	}
+	// The old row keeps its sealed credential and snapshot binding; only the new
+	// row records the rotated bucket (held in the location snapshot, not the row).
+	if history[0].LocationID == "" || history[0].CredentialsEnc == "" {
+		t.Fatalf("old row lost its facts: %+v", history[0])
+	}
+	if history[1].CredentialsEnc != history[0].CredentialsEnc {
+		t.Fatal("blank credential pair did not preserve the previous sealed token")
+	}
+	if second.Version != 2 || second.Bucket != "media-v2" {
+		t.Fatalf("second config = %+v", second)
+	}
+	if len(codec.sealed) != 1 {
+		t.Fatalf("seal calls = %d, want 1 (blank pair preserves)", len(codec.sealed))
+	}
+}
+
+// TestSave_NoCodecFailsClosed proves a missing codec refuses to seal a new
+// credential instead of writing a plaintext secret.
+func TestSave_NoCodecFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{}}
+	locations := &fakeLocations{}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, nil, true)
+
+	if _, err := m.Save(ctx, "usr-1", completeUserRequest()); !errors.Is(err, api.ErrCredentialsUnavailable) {
+		t.Fatalf("save = %v, want ErrCredentialsUnavailable", err)
+	}
+	if rows, _ := settings.ListUserOSSSettings(ctx, "usr-1"); len(rows) != 0 {
+		t.Fatalf("no row should be appended on fail-closed: %+v", rows)
+	}
+}
+
+// TestRoute_UserOSSCompleteRoutesUser routes a complete, enabled non-S3 setting
+// to the user OSS placement.
+func TestRoute_UserOSSCompleteRoutesUser(t *testing.T) {
+	ctx := context.Background()
+	userSnap := api.LocationSnapshot{
+		LocationID: "loc-user", Provider: api.UserOSSProviderAliyun, Active: true,
+		Bucket: "media", Endpoint: "https://oss.example.com", Credentials: "enc:v1:token",
+	}
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{userByID: map[string]api.LocationSnapshot{"loc-user": userSnap}}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, true)
+
+	decision, err := m.Route(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	if decision.Target != api.RouteTargetUserOSS {
+		t.Fatalf("target = %q, want %q", decision.Target, api.RouteTargetUserOSS)
+	}
+	if decision.Snapshot.LocationID != "loc-user" {
+		t.Fatalf("snapshot = %+v", decision.Snapshot)
+	}
+}
+
+// TestRoute_UserS3GateFalseFallsBackPlatform proves a gated-off user S3 setting
+// is treated as unavailable and falls through to the platform route (no error).
+func TestRoute_UserS3GateFalseFallsBackPlatform(t *testing.T) {
+	ctx := context.Background()
+	platformSnap := api.LocationSnapshot{
+		LocationID: "loc-platform", Provider: api.UserOSSProviderS3, Active: true,
+		Bucket: "plat", Endpoint: "https://plat.example.com", Credentials: "enc:v1:ptoken",
+	}
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderS3, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{
+		platform:   platformSnap,
+		platformOK: true,
+		userByID:   map[string]api.LocationSnapshot{"loc-user": {LocationID: "loc-user", Provider: api.UserOSSProviderS3, Bucket: "media", Endpoint: "https://oss.example.com", Credentials: "enc:v1:token"}},
+	}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, false)
+
+	decision, err := m.Route(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	if decision.Target != api.RouteTargetPlatform {
+		t.Fatalf("target = %q, want %q", decision.Target, api.RouteTargetPlatform)
+	}
+}
+
+// TestRoute_EnabledIncompleteFailsClosed proves an enabled-but-incomplete user
+// placement fails closed with ErrUserOSSIncomplete and does not fall back to the
+// platform.
+func TestRoute_EnabledIncompleteFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{
+		platform:   api.LocationSnapshot{LocationID: "loc-platform", Provider: "local", Bucket: "local", Credentials: "enc:v1:ptoken"},
+		platformOK: true,
+		userByID:   map[string]api.LocationSnapshot{"loc-user": {LocationID: "loc-user", Provider: api.UserOSSProviderAliyun, Bucket: "", Endpoint: "", Credentials: "enc:v1:token"}},
+	}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, true)
+
+	if _, err := m.Route(ctx, "usr-1"); !errors.Is(err, api.ErrUserOSSIncomplete) {
+		t.Fatalf("route = %v, want ErrUserOSSIncomplete", err)
+	}
+}
+
+// TestRoute_NoPlatformRoutesLocal proves the local fallback route when neither a
+// usable user setting nor an active platform location exists.
+func TestRoute_NoPlatformRoutesLocal(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{}}
+	locations := &fakeLocations{}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{}}, &fakeCodec{}, true)
+
+	decision, err := m.Route(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("route: %v", err)
+	}
+	if decision.Target != api.RouteTargetLocal {
+		t.Fatalf("target = %q, want %q", decision.Target, api.RouteTargetLocal)
+	}
+}
+
+// TestTestConnection_VerifyRoundTrip proves the saved-config probe forwards the
+// driver verify verdict.
+func TestTestConnection_VerifyRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	settings := &fakeSettings{rows: map[string][]api.UserOSSSetting{
+		"usr-1": {{ID: "s1", UserID: "usr-1", Version: 1, Provider: api.UserOSSProviderAliyun, Enabled: true, LocationID: "loc-user", CredentialsEnc: "enc:v1:token"}},
+	}}
+	locations := &fakeLocations{userByID: map[string]api.LocationSnapshot{"loc-user": {LocationID: "loc-user", Provider: api.UserOSSProviderAliyun, Bucket: "media", Endpoint: "https://oss.example.com", Credentials: "enc:v1:token"}}}
+	m := newTestModule(t, settings, locations, &fakeResolver{objects: &fakeObjects{verifyOK: true}}, &fakeCodec{}, true)
+
+	result, err := m.TestConnection(ctx, "usr-1")
+	if err != nil {
+		t.Fatalf("test: %v", err)
+	}
+	if !result.OK || result.Reason != api.StorageProbeOK {
+		t.Fatalf("result = %+v", result)
+	}
+}

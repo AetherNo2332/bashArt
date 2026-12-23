@@ -4,8 +4,9 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
+	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -59,7 +60,7 @@ func parseTS(raw string) time.Time {
 	return parsed
 }
 
-func parseNullTS(raw sql.NullString) time.Time {
+func parseNullTS(raw sqldb.NullString) time.Time {
 	if !raw.Valid {
 		return time.Time{}
 	}
@@ -641,11 +642,11 @@ func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]a
 
 // channelHealthLog is the narrow read shape aggregated for one channel.
 type channelHealthLog struct {
-	ModelKey    string
-	Status      string
-	HTTPStatus  int
+	ModelKey     string
+	Status       string
+	HTTPStatus   int
 	ErrorSummary string
-	CreatedAt   time.Time
+	CreatedAt    time.Time
 }
 
 // ChannelHealth computes the on-read health aggregate for every live channel
@@ -712,6 +713,128 @@ func (s *S) ChannelHealth(ctx context.Context, since24h, since7d time.Time) ([]a
 		snapshot.RecentFailures = recent
 		out = append(out, snapshot)
 	}
+	return out, nil
+}
+
+// channelModelHealthKey identifies one (channel, model) aggregation bucket.
+type channelModelHealthKey struct {
+	channelID string
+	model     string
+}
+
+// channelModelHealthLog is the narrow read shape aggregated for one model.
+type channelModelHealthLog struct {
+	status     string
+	httpStatus int
+	latencyMS  int64
+	createdAt  time.Time
+}
+
+// ChannelModelHealth computes the on-read per-model health aggregate from
+// stored call logs. When channelID is non-empty only that channel is included.
+// No polling: figures are projected whenever the admin directory is read.
+func (s *S) ChannelModelHealth(ctx context.Context, since24h, since7d time.Time, channelID string) ([]api.ChannelModelHealthSnapshot, error) {
+	channels, err := s.Channels(ctx, api.ScopeSystem, true)
+	if err != nil {
+		return nil, err
+	}
+	channelNames := make(map[string]string, len(channels))
+	for _, channel := range channels {
+		channelNames[channel.ID] = channel.Name
+	}
+
+	statement := `SELECT channel_id, model, status, http_status, latency_ms, created_at
+		FROM api_call_logs WHERE created_at >= ?`
+	args := []any{ts(since7d)}
+	if strings.TrimSpace(channelID) != "" {
+		statement += ` AND channel_id = ?`
+		args = append(args, channelID)
+	}
+	statement += ` ORDER BY created_at DESC`
+
+	rows, err := s.query(ctx, statement, args...)
+	if err != nil {
+		return nil, err
+	}
+	byGroup := map[channelModelHealthKey][]channelModelHealthLog{}
+	for rows.Next() {
+		var group channelModelHealthKey
+		var log channelModelHealthLog
+		var status, created string
+		if err := rows.Scan(&group.channelID, &group.model, &status, &log.httpStatus, &log.latencyMS, &created); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		log.status = status
+		log.createdAt = parseTS(created)
+		byGroup[group] = append(byGroup[group], log)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+
+	out := make([]api.ChannelModelHealthSnapshot, 0, len(byGroup))
+	for key, logs := range byGroup {
+		snapshot := api.ChannelModelHealthSnapshot{
+			ChannelID: key.channelID, ChannelName: channelNames[key.channelID],
+			ModelKey: key.model, RecentResults: []bool{},
+		}
+		var latencies24h []int64
+		for _, log := range logs {
+			success := callSuccess(log.status, log.httpStatus)
+			snapshot.Requests7d++
+			if success {
+				snapshot.Succeeded7d++
+			} else {
+				snapshot.Failed7d++
+			}
+			if snapshot.LastCalledAt.IsZero() || log.createdAt.After(snapshot.LastCalledAt) {
+				snapshot.LastCalledAt = log.createdAt
+			}
+			if len(snapshot.RecentResults) < 10 {
+				snapshot.RecentResults = append(snapshot.RecentResults, success)
+			}
+			if !success && (snapshot.LastErrorCode == "" || log.createdAt.After(snapshot.LastFailedAt)) {
+				snapshot.LastErrorCode = log.status
+				snapshot.LastFailedAt = log.createdAt
+			}
+			if !log.createdAt.IsZero() && log.createdAt.After(since24h) {
+				snapshot.Requests24h++
+				if success {
+					snapshot.Succeeded24h++
+				} else {
+					snapshot.Failed24h++
+				}
+				latencies24h = append(latencies24h, log.latencyMS)
+			}
+		}
+		if snapshot.Requests24h > 0 {
+			rate := float64(snapshot.Succeeded24h) / float64(snapshot.Requests24h)
+			snapshot.SuccessRate24h = &rate
+		}
+		if snapshot.Requests7d > 0 {
+			rate := float64(snapshot.Succeeded7d) / float64(snapshot.Requests7d)
+			snapshot.SuccessRate7d = &rate
+		}
+		if len(latencies24h) > 0 {
+			sort.Slice(latencies24h, func(i, j int) bool { return latencies24h[i] < latencies24h[j] })
+			idx := int(math.Ceil(0.95*float64(len(latencies24h)))) - 1
+			if idx < 0 {
+				idx = 0
+			}
+			if idx >= len(latencies24h) {
+				idx = len(latencies24h) - 1
+			}
+			snapshot.P95LatencyMs24h = latencies24h[idx]
+		}
+		out = append(out, snapshot)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ChannelID != out[j].ChannelID {
+			return out[i].ChannelID < out[j].ChannelID
+		}
+		return out[i].ModelKey < out[j].ModelKey
+	})
 	return out, nil
 }
 

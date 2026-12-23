@@ -8,10 +8,18 @@ export { createUnavailableAccountPorts } from './api/unavailable'
 
 export type { AccountPorts, AccountWriteResult } from './model/ports'
 export { microcreditsToCredits } from './model/format'
+export { resolveStorageGrantStatus } from './model/storage-grant'
 export type {
   AccountFeatureFlags,
   AccountPreferences,
   AccountProfile,
+  AccountStorageGrantEntry,
+  AccountStorageGrantStatus,
+  AccountStorageUsage,
+  AccountUserOSSConfig,
+  AccountUserOSSDraft,
+  AccountUserOSSProbe,
+  AccountUserOSSSettings,
   FeedbackItem,
   FeedbackStatus,
   MemoryItem,

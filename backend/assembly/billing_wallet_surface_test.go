@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	billingapi "bashart/backend/capability/billing/api"
 )
@@ -298,7 +299,7 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 	}
 
 	// Create one batch and redeem one code so the derived status/counts are real.
-	batch, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, *big.NewInt(5000), 2, "campaign")
+	batch, err := g.graph.Billing.CreateRedeemBatch(ctx, g.admin.UserID, *big.NewInt(5000), 2, "campaign", time.Time{})
 	if err != nil {
 		t.Fatalf("create batch: %v", err)
 	}
@@ -372,6 +373,16 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 		codes.Codes[0].RedeemedBy != g.user.UserID || codes.Codes[0].AmountMicrocredits.Int64() != 5000 ||
 		codes.Codes[0].BatchID != batch.ID {
 		t.Fatalf("redeemed codes = total %d codes %+v", codes.Total, codes.Codes)
+	}
+	// The admin projection returns only the display suffix: neither the
+	// plaintext list nor a single full code may appear in the wire body.
+	if codes.Codes[0].CodeSuffix != batch.Codes[0][len(batch.Codes[0])-6:] {
+		t.Fatalf("admin code suffix = %q, want the tail of the claimed code", codes.Codes[0].CodeSuffix)
+	}
+	for _, plain := range batch.Codes {
+		if strings.Contains(rec.Body.String(), plain) {
+			t.Fatalf("admin code list leaked a full plaintext code")
+		}
 	}
 	rec = serveSlice1(g.graph, cookieRequest(http.MethodGet, "/billing/admin/redeem-batches/unknown-batch/codes", "", &g.admin))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Total":0`) || !strings.Contains(rec.Body.String(), `"Codes":[]`) {

@@ -23,6 +23,7 @@ import (
 	"bashart/backend/assembly"
 	"bashart/backend/cmd/server/infra"
 	"bashart/backend/foundation/clock"
+	"bashart/backend/foundation/credential"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
@@ -42,6 +43,13 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// Persisted credentials (the admin mail_config SMTP password) are sealed
+	// with this key. Serving without it would either write cleartext or make
+	// every saved credential unreadable, so a missing key stops startup before
+	// the database or listener is touched.
+	if len(cfg.CredentialKey) != credential.KeySize {
+		return fmt.Errorf("%w: BASHART_CREDENTIAL_KEY is required (64 hex characters)", infra.ErrInvalidConfig)
+	}
 	if err := requireStableKeys(os.Getenv); err != nil {
 		return err
 	}
@@ -51,12 +59,6 @@ func run() error {
 	location, err := clock.Zone(cfg.Timezone, infra.DefaultTimezone)
 	if err != nil {
 		return fmt.Errorf("timezone wiring: %w", err)
-	}
-	// Mail is built before anything else: an invalid SMTP block must stop the
-	// process instead of surfacing as a 503 on the first verification code.
-	mailSender, err := newMailSender(cfg.SMTP)
-	if err != nil {
-		return fmt.Errorf("smtp wiring: %w", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -108,8 +110,12 @@ func run() error {
 
 	// Storage pairs the final-object backend (local volume by default, or an
 	// S3-compatible endpoint when BASHART_STORAGE_DRIVER=s3) with the local
-	// staging volume used by the offload fallback and probing.
-	storage, err := infra.NewStorage(cfg.Storage, valueOr(os.Getenv("BASHART_STORAGE_LOCAL_ROOT"), "./data/objects"), intEnv("BASHART_STORAGE_FREE_BUDGET_BYTES"))
+	// staging volume used by the offload fallback and probing. This env block
+	// is the first-bootstrap default: a persisted storage.system row overrides
+	// the active backend through the builders below.
+	localRoot := valueOr(os.Getenv("BASHART_STORAGE_LOCAL_ROOT"), "./data/objects")
+	freeBudget := intEnv("BASHART_STORAGE_FREE_BUDGET_BYTES")
+	storage, err := infra.NewStorage(cfg.Storage, localRoot, freeBudget)
 	if err != nil {
 		return err
 	}
@@ -132,24 +138,55 @@ func run() error {
 		log.Printf("server: WARNING %s", providerWarning)
 	}
 
-	// Capability/mail's Sender port is the *infra.SMTPMailer; a disabled SMTP
-	// block leaves the interface nil so mail fails closed without a log row.
-	mailDeps := assembly.MailDeps{}
-	if mailSender != nil {
-		mailDeps.Sender = mailSender
+	// Runtime delivery is driven by the persisted mail_config row: the mail
+	// capability reads it and calls this factory on every attempt, so an admin
+	// save takes effect without a restart and a disabled/absent row fails closed.
+	// The optional BASHART_SMTP_* block is only a bootstrap default for the first
+	// startup, when no row exists yet.
+	mailDeps := assembly.MailDeps{
+		SenderFactory: infra.NewSMTPSender,
+		ConfigKey:     cfg.CredentialKey,
+	}
+	if cfg.SMTP != (infra.SMTPConfig{}) {
+		mailDeps.Bootstrap = &assembly.MailBootstrapConfig{
+			Host:     cfg.SMTP.Host,
+			Port:     cfg.SMTP.Port,
+			Username: cfg.SMTP.Username,
+			Password: cfg.SMTP.Password,
+			From:     cfg.SMTP.From,
+		}
 	}
 	platformDeps := assembly.PlatformDeps{
 		Workbench: assembly.WorkbenchDeps{
 			Slice1: assembly.Slice1Deps{
-				DB:         db,
-				SQLDialect: cfg.Database.Driver,
-				KV:         kvAdapter{redis: redis},
-				Now:        time.Now,
-				NewID:      randomID,
+				DB:            db,
+				SQLDialect:    cfg.Database.Driver,
+				KV:            kvAdapter{redis: redis},
+				Now:           time.Now,
+				NewID:         randomID,
+				CredentialKey: cfg.CredentialKey,
 				Assets: assembly.AssetsDeps{
 					Objects: storage.Objects,
 					Local:   storage.Local,
 					SealKey: descriptorKey(),
+					// ActiveStorageBuilder maps the persisted platform runtime onto
+					// the infra drivers; assembly owns the persisted-vs-env decision.
+					ActiveStorageBuilder: func(snap assembly.PlatformStorageSnapshot) (assembly.Objects, assembly.Local, error) {
+						built, err := infra.NewStorage(platformSnapshotToStorageConfig(snap), localRoot, freeBudget)
+						if err != nil {
+							return nil, nil, err
+						}
+						return built.Objects, built.Local, nil
+					},
+					// LocationDriverBuilder maps one decoded placement snapshot onto
+					// its driver. The resolver opens the sealed credential copy first.
+					LocationDriverBuilder: func(cfg assembly.PlacementDriverConfig) (assembly.Objects, error) {
+						built, err := infra.NewStorage(placementToStorageConfig(cfg), localRoot, freeBudget)
+						if err != nil {
+							return nil, err
+						}
+						return built.Objects, nil
+					},
 				},
 				Identity: assembly.IdentityDeps{
 					Providers:         providers,
@@ -176,10 +213,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	// S-03: the process env storage block and the persisted system storage
-	// descriptor must not disagree. A mismatch fails closed at startup rather
-	// than silently drifting; an absent persisted row leaves env as the source.
-	if err := checkStorageConsistency(ctx, graph, cfg.Storage); err != nil {
+	// The persisted storage.system row, when present, is the active backend
+	// authority; the env block is bootstrap-only. This check only surfaces a
+	// failed persisted-row read.
+	if err := checkStorageConsistency(ctx, graph); err != nil {
 		return err
 	}
 	// The Node-owned Agent worker is the only Agent writer. Go mounts the
@@ -278,37 +315,110 @@ func requireStableKeys(lookup func(string) string) error {
 	return nil
 }
 
-// checkStorageConsistency compares the process env storage block against the
-// persisted storage.system descriptor. The two sources must not disagree: a
-// mismatch is a fail-closed startup conflict, not a silent runtime drift. An
-// absent persisted row leaves env as the source; only a non-empty persisted
-// descriptor is compared.
-func checkStorageConsistency(ctx context.Context, graph *assembly.Platform, env infra.StorageConfig) error {
-	policyBucket, policyEndpoint, _, ok, err := graph.Slice1.SystemStorageSetting(ctx)
+// checkStorageConsistency verifies the persisted storage.system row is readable.
+// The persisted row is the runtime authority: BASHART_STORAGE_* is only the
+// first-bootstrap default, so a persisted row no longer has to agree with env.
+// An absent row leaves the env bootstrap backend in place; a read failure fails
+// closed. There is no hot reload: a persisted change takes effect on restart.
+func checkStorageConsistency(ctx context.Context, graph *assembly.Platform) error {
+	_, _, _, _, err := graph.Slice1.SystemStorageSetting(ctx)
 	if err != nil {
 		return fmt.Errorf("storage consistency: read storage.system: %w", err)
 	}
-	if !ok {
-		return nil
-	}
-	envBucket := strings.TrimSpace(env.S3.Bucket)
-	envEndpoint := strings.TrimSpace(env.S3.Endpoint)
-	policyBucket = strings.TrimSpace(policyBucket)
-	policyEndpoint = strings.TrimSpace(policyEndpoint)
-	switch env.Driver {
-	case "local":
-		if policyBucket != "" || policyEndpoint != "" {
-			return fmt.Errorf("%w: storage.system declares remote bucket/endpoint but BASHART_STORAGE_DRIVER=local", infra.ErrInvalidConfig)
-		}
-	default: // "s3" — LoadConfig already whitelisted the driver.
-		if envBucket != "" && policyBucket != "" && envBucket != policyBucket {
-			return fmt.Errorf("%w: storage.system bucket %q disagrees with BASHART_STORAGE_S3_BUCKET %q", infra.ErrInvalidConfig, policyBucket, envBucket)
-		}
-		if envEndpoint != "" && policyEndpoint != "" && envEndpoint != policyEndpoint {
-			return fmt.Errorf("%w: storage.system endpoint %q disagrees with BASHART_STORAGE_S3_ENDPOINT %q", infra.ErrInvalidConfig, policyEndpoint, envEndpoint)
-		}
-	}
 	return nil
+}
+
+// platformSnapshotToStorageConfig maps the persisted platform runtime onto the
+// infra StorageConfig shape. It only projects fields; driver rules and
+// validation stay in infra.NewStorage.
+func platformSnapshotToStorageConfig(snap assembly.PlatformStorageSnapshot) infra.StorageConfig {
+	delivery := infra.Delivery{
+		Provider:          snap.Driver,
+		CDNBaseURL:        snap.CDNBaseURL,
+		CDNAuthMode:       snap.CDNAuthMode,
+		RequireCDN:        snap.RequireCDN,
+		AllowPrivateProxy: snap.AllowPrivateProxy,
+		PathPrefix:        snap.PathPrefix,
+	}
+	switch snap.Driver {
+	case "local":
+		return infra.StorageConfig{Driver: "local", Local: infra.LocalConfig{PublicBaseURL: snap.PublicBaseURL}, Delivery: delivery}
+	case "s3":
+		return infra.StorageConfig{Driver: "s3", S3: infra.S3Config{
+			Endpoint:          snap.Endpoint,
+			Region:            snap.Region,
+			Bucket:            snap.Bucket,
+			AccessKeyID:       snap.AccessKeyID,
+			SecretAccessKey:   snap.AccessKeySecret,
+			SessionToken:      snap.SessionToken,
+			Preset:            snap.S3Preset,
+			PathStyle:         snap.PathStyle,
+			PathStyleExplicit: snap.PathStyle,
+			CDNBaseURL:        snap.CDNBaseURL,
+			Secure:            !strings.HasPrefix(snap.Endpoint, "http://"),
+		}, Delivery: delivery}
+	case "aliyun":
+		return infra.StorageConfig{Driver: "aliyun", Aliyun: infra.AliyunConfig{
+			Endpoint:        snap.Endpoint,
+			Bucket:          snap.Bucket,
+			AccessKeyID:     snap.AccessKeyID,
+			SecretAccessKey: snap.AccessKeySecret,
+			CDNBaseURL:      snap.CDNBaseURL,
+		}, Delivery: delivery}
+	case "tencent":
+		return infra.StorageConfig{Driver: "tencent", Tencent: infra.TencentConfig{
+			Endpoint:        snap.Endpoint,
+			Region:          snap.Region,
+			Bucket:          snap.Bucket,
+			AccessKeyID:     snap.AccessKeyID,
+			SecretAccessKey: snap.AccessKeySecret,
+			CDNBaseURL:      snap.CDNBaseURL,
+		}, Delivery: delivery}
+	case "volcengine":
+		return infra.StorageConfig{Driver: "volcengine", Volcengine: infra.VolcengineConfig{
+			Endpoint:        snap.Endpoint,
+			Region:          snap.Region,
+			Bucket:          snap.Bucket,
+			AccessKeyID:     snap.AccessKeyID,
+			SecretAccessKey: snap.AccessKeySecret,
+			CDNBaseURL:      snap.CDNBaseURL,
+		}, Delivery: delivery}
+	case "qiniu":
+		return infra.StorageConfig{Driver: "qiniu", Qiniu: infra.QiniuConfig{
+			Endpoint:        snap.Endpoint,
+			Region:          snap.Region,
+			Bucket:          snap.Bucket,
+			AccessKeyID:     snap.AccessKeyID,
+			SecretAccessKey: snap.AccessKeySecret,
+			CDNBaseURL:      snap.CDNBaseURL,
+		}, Delivery: delivery}
+	default:
+		return infra.StorageConfig{Driver: snap.Driver, Delivery: delivery}
+	}
+}
+
+// placementToStorageConfig maps one decoded placement snapshot onto the infra
+// StorageConfig shape. Fields the snapshot does not carry (region for some
+// drivers, s3 preset, path style, CDN auth mode) stay at infra defaults.
+func placementToStorageConfig(cfg assembly.PlacementDriverConfig) infra.StorageConfig {
+	snap := assembly.PlatformStorageSnapshot{
+		Driver:            cfg.Provider,
+		Bucket:            cfg.Bucket,
+		Endpoint:          cfg.Endpoint,
+		Region:            cfg.Region,
+		PathPrefix:        cfg.PathPrefix,
+		PublicBaseURL:     cfg.PublicBaseURL,
+		CDNBaseURL:        cfg.CDNBaseURL,
+		CDNAuthMode:       cfg.CDNAuthMode,
+		RequireCDN:        cfg.RequireCDN,
+		AllowPrivateProxy: cfg.AllowPrivateProxy,
+		AccessKeyID:       cfg.AccessKeyID,
+		AccessKeySecret:   cfg.AccessKeySecret,
+		SessionToken:      cfg.SessionToken,
+		S3Preset:          cfg.S3Preset,
+		PathStyle:         cfg.PathStyle,
+	}
+	return platformSnapshotToStorageConfig(snap)
 }
 
 func validateGrantKeyEnv(raw string, required bool) error {
@@ -386,15 +496,6 @@ func agentWorkerAuthenticator(lookup func(string) string) func(context.Context, 
 		}
 		return workerID, nil
 	}
-}
-
-// newMailSender turns the SMTP configuration into the process mail transport
-// (capability/mail's Sender port). An unconfigured block yields (nil, nil):
-// mail then keeps its fail-closed 503 path and writes no delivery-log row. A
-// configured block yields the concrete mailer; package main never names the
-// capability interface.
-func newMailSender(cfg infra.SMTPConfig) (*infra.SMTPMailer, error) {
-	return infra.NewSMTPMailer(cfg)
 }
 
 // applyMigrations is the boot-time schema step: every pending embedded

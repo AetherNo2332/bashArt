@@ -2,7 +2,9 @@ package channeladmin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -168,8 +170,10 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const fact = `{"video":{"aspect_ratio":{"values":["16:9"]}}}`
 	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
-		ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark", Enabled: true,
+		ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark",
+		CapabilityConfigJSON: fact, Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -177,6 +181,9 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 	access, err := module.ChannelModelAccess(ctx, model.ID)
 	if err != nil || access.ChannelID != channel.ID || !access.ChannelEnabled || !access.ChannelModelEnabled {
 		t.Fatalf("access = %+v err=%v", access, err)
+	}
+	if access.CapabilityConfigJSON != fact {
+		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfigJSON, fact)
 	}
 	if _, err := module.UpdateChannelEnabled(ctx, "admin", channel.ID, false); err != nil {
 		t.Fatal(err)
@@ -215,5 +222,151 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 	}
 	if _, err := scoped.ChannelModelAccess(ctx, "cm-custom"); !errors.Is(err, api.ErrNotFound) {
 		t.Fatalf("non-system scope access = %v, want ErrNotFound", err)
+	}
+}
+
+func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.T) {
+	ctx := context.Background()
+
+	// Reflection guard: the projection DTO must stay restricted to non-secret
+	// access facts. Fail loudly if a credential-like field is ever added.
+	want := map[string]bool{
+		"ChannelID": true, "ChannelModelEnabled": true, "ChannelEnabled": true, "CapabilityConfigJSON": true,
+	}
+	typ := reflect.TypeOf(api.ChannelModelAccess{})
+	if typ.NumField() != len(want) {
+		t.Fatalf("ChannelModelAccess has %d fields, want %d", typ.NumField(), len(want))
+	}
+	secretHints := []string{"apikey", "api_key", "secret", "header", "token", "credential", "password", "authorization"}
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		if !want[f.Name] {
+			t.Fatalf("unexpected ChannelModelAccess field %q", f.Name)
+		}
+		tag := strings.ToLower(f.Tag.Get("json"))
+		name := strings.ToLower(f.Name)
+		for _, hint := range secretHints {
+			if strings.Contains(tag, hint) || strings.Contains(name, hint) {
+				t.Fatalf("ChannelModelAccess field %q looks like a credential (json=%q)", f.Name, f.Tag.Get("json"))
+			}
+		}
+	}
+	if f, ok := typ.FieldByName("CapabilityConfigJSON"); !ok || f.Tag.Get("json") != "capability_config_json,omitempty" {
+		t.Fatalf("CapabilityConfigJSON json tag = %q, want capability_config_json,omitempty", f.Tag.Get("json"))
+	}
+
+	const fact = `{"video":{"aspect_ratio":{"values":["16:9","4:3"]}}}`
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := module.CreateChannel(ctx, "admin", api.ChannelWrite{
+		Name: "Primary", BaseURL: "https://api.example.com", APIKey: "must-never-leak",
+		SecretKey: "must-never-leak", HeadersJSON: `{"Authorization":"must-never-leak"}`, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
+		ChannelID: channel.ID, ModelKey: "video-fact", Capability: "video", Protocol: "video.ark",
+		CapabilityConfigJSON: fact, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, err := module.ChannelModelAccess(ctx, model.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access.CapabilityConfigJSON != fact {
+		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfigJSON, fact)
+	}
+	raw, err := json.Marshal(access)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leaked := range []string{"must-never-leak", "api_key", "secret_key", "headers_json", "authorization"} {
+		if strings.Contains(string(raw), leaked) {
+			t.Fatalf("access JSON leaks %q: %s", leaked, raw)
+		}
+	}
+
+	// Fail-closed: a non-system scope is never projected, even with a valid fact.
+	if _, err := memory.SaveChannelModel(ctx, api.ChannelModel{
+		ID: "cm-outside", ChannelID: "outside-channel", ModelKey: "outside", Capability: "video", Protocol: "video.ark",
+		CapabilityConfigJSON: fact, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	deps := memory.Deps()
+	deps.Store = scopeStubStore{Store: memory, channel: api.Channel{ID: "outside-channel", Scope: "custom", Enabled: true}}
+	scoped, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scoped.ChannelModelAccess(ctx, "cm-outside"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("non-system scope access = %v, want ErrNotFound", err)
+	}
+}
+
+func TestImportExportRoundTripLegacyFormat(t *testing.T) {
+	ctx := context.Background()
+	mem := contracttest.NewMemory()
+	mod, err := New(mem.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := api.ChannelTransferFile{
+		Format: api.FormatLegacyYingce, Version: api.TransferVersion,
+		Channels: []api.ChannelTransferChannel{{
+			Name: "legacy-bridge", BaseURL: "https://api.example.com", APIFormat: "openai", Enabled: true,
+			Models: []api.ChannelTransferModel{{
+				ModelKey: "models/gpt-x", DisplayName: "GPT-X", Capability: "text", Protocol: "chat-completion", Enabled: true,
+				Tiers: []api.ChannelTransferTier{{UnitPriceMicrocredits: 10, PriceConfigured: true, Enabled: true}},
+			}},
+		}},
+	}
+	result, err := mod.ImportChannels(ctx, "admin-1", payload)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if len(result.CreatedChannels) != 1 || result.SavedModels != 1 || result.SavedTiers != 1 || len(result.Errors) != 0 {
+		t.Fatalf("import result = %+v", result)
+	}
+
+	// New channels created from an envelope carry no secret and are still enabled.
+	channels, err := mod.Channels(ctx, api.ScopeSystem, true)
+	if err != nil || len(channels) != 1 || !channels[0].Enabled {
+		t.Fatalf("channels = %+v err=%v", channels, err)
+	}
+	creds, err := mod.Credentials(ctx, channels[0].ID)
+	if err != nil || creds.APIKey != "" {
+		t.Fatalf("imported channel should have empty key: %+v err=%v", creds, err)
+	}
+
+	// Export emits the bashart format and never carries credentials.
+	exported, err := mod.ExportChannels(ctx, "admin-1", nil)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if exported.Format != api.FormatBashart || len(exported.Channels) != 1 {
+		t.Fatalf("export = %+v", exported)
+	}
+	// import normalizes away the "models/" prefix, matching legacy semantics
+	if exported.Channels[0].Models[0].ModelKey != "gpt-x" {
+		t.Fatalf("model key lost: %+v", exported.Channels[0].Models[0])
+	}
+}
+
+func TestImportRejectsBadFormat(t *testing.T) {
+	ctx := context.Background()
+	mod, _ := New(contracttest.NewMemory().Deps())
+	payload := api.ChannelTransferFile{
+		Format: "evil.system-channels", Version: api.TransferVersion,
+		Channels: []api.ChannelTransferChannel{{Name: "x", BaseURL: "https://api.example.com", Models: []api.ChannelTransferModel{{ModelKey: "m", Capability: "text", Protocol: "p"}}}},
+	}
+	if _, err := mod.ImportChannels(ctx, "admin-1", payload); !errors.Is(err, api.ErrInvalidTransfer) {
+		t.Fatalf("bad format = %v", err)
 	}
 }

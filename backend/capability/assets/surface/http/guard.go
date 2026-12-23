@@ -109,8 +109,11 @@ func WriteClassified(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "assets.referenced", "resource is still referenced")
 	case errors.Is(err, api.ErrDeletionPending):
 		writeError(w, http.StatusConflict, "assets.deletion_pending", "resource has a pending deletion retry")
-	case errors.Is(err, api.ErrQuotaExceeded), errors.Is(err, api.ErrDailyBudgetExceeded), errors.Is(err, api.ErrOverLimit):
-		writeError(w, StatusInsufficientStorage, "assets.over_limit", err.Error())
+	case errclass.Is(err, errclass.ClassQuotaExceeded):
+		// Storagequota admission failures (grant / daily budget / over limit) and
+		// the local offload budget refusal both land on the 507 status, matching
+		// the pre-split behaviour. The quota rule itself stays in storagequota.
+		writeError(w, StatusInsufficientStorage, assetCode(err, "assets.over_limit"), err.Error())
 	case errors.Is(err, api.ErrTooManySessions):
 		writeError(w, http.StatusTooManyRequests, "assets.too_many_sessions", "too many active upload sessions")
 	case errors.Is(err, api.ErrStorageConnectionFailed):

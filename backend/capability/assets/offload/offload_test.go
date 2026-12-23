@@ -26,6 +26,18 @@ func (f *fakeObjects) Put(_ context.Context, key string, _ []byte) error {
 	return nil
 }
 
+// fakeResolver returns a legacy backend with no object handle: the offload
+// invariant keeps the injected current-default driver. Bound-backend tests
+// inject a resolver returning their own driver.
+type fakeResolver struct {
+	backend api.LocationBackend
+	err     error
+}
+
+func (f *fakeResolver) Resolve(_ context.Context, _ api.Resource) (api.LocationBackend, error) {
+	return f.backend, f.err
+}
+
 type fakeLocal struct {
 	mu        sync.Mutex
 	free      int64
@@ -188,6 +200,7 @@ type harness struct {
 	counters  *fakeCounters
 	jobs      *fakeJobs
 	resources *fakeResources
+	resolver  resolver
 	now       time.Time
 }
 
@@ -198,6 +211,7 @@ func newHarness(t *testing.T) *harness {
 		local:    &fakeLocal{free: 100 << 30, data: []byte("bytes")},
 		counters: &fakeCounters{values: map[string]int64{}},
 		jobs:     &fakeJobs{},
+		resolver: &fakeResolver{backend: api.LocationBackend{Legacy: true}},
 		resources: &fakeResources{rows: map[string]api.Resource{
 			"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/r1", StorageLocation: "local",
 				PlaybackStatus: "ready", PlaybackObjectKey: "playback/r1"},
@@ -212,6 +226,7 @@ func (h *harness) offload(t *testing.T) *T {
 	var mu sync.Mutex
 	inner, err := New(Deps{
 		Objects:   h.objects,
+		Resolver:  h.resolver,
 		Local:     h.local,
 		Counters:  h.counters,
 		Jobs:      h.jobs,
@@ -316,8 +331,8 @@ func TestFallback_RefusesWhenLocalBudgetIsFull(t *testing.T) {
 	}
 	inner := h.offload(t)
 	_, err := inner.Fallback(context.Background(), request())
-	if !errors.Is(err, api.ErrQuotaExceeded) {
-		t.Fatalf("want ErrQuotaExceeded, got %v", err)
+	if !errors.Is(err, api.ErrOffloadBudgetExceeded) {
+		t.Fatalf("want ErrOffloadBudgetExceeded, got %v", err)
 	}
 	if len(h.objects.puts) != 0 {
 		t.Fatal("transferred although the local budget is full")
@@ -332,8 +347,8 @@ func TestFallback_RefusesWhenDiskReserveWouldBeEaten(t *testing.T) {
 	h.local.free = 5 << 30
 	inner := h.offload(t)
 	_, err := inner.Fallback(context.Background(), request())
-	if !errors.Is(err, api.ErrQuotaExceeded) {
-		t.Fatalf("want ErrQuotaExceeded, got %v", err)
+	if !errors.Is(err, api.ErrOffloadBudgetExceeded) {
+		t.Fatalf("want ErrOffloadBudgetExceeded, got %v", err)
 	}
 }
 
@@ -391,7 +406,7 @@ func TestFallback_OpenBreakerStillHonoursTheLocalBudget(t *testing.T) {
 		"seed": {ID: "seed", Status: "done", Size: 10 << 30},
 	}
 	inner := h.offload(t)
-	if _, err := inner.Fallback(context.Background(), request()); !errors.Is(err, api.ErrQuotaExceeded) {
+	if _, err := inner.Fallback(context.Background(), request()); !errors.Is(err, api.ErrOffloadBudgetExceeded) {
 		t.Fatalf("open breaker bypassed the budget: %v", err)
 	}
 	if len(h.jobs.enqueued) != 0 {
@@ -409,7 +424,7 @@ func TestFallback_OpenBreakerStillHonoursTheDiskReserve(t *testing.T) {
 	h.counters.values["assets:offload:breaker_open"] = 1
 	h.local.free = 5 << 30
 	inner := h.offload(t)
-	if _, err := inner.Fallback(context.Background(), request()); !errors.Is(err, api.ErrQuotaExceeded) {
+	if _, err := inner.Fallback(context.Background(), request()); !errors.Is(err, api.ErrOffloadBudgetExceeded) {
 		t.Fatalf("open breaker bypassed the disk reserve: %v", err)
 	}
 	if len(h.jobs.enqueued) != 0 {
@@ -471,5 +486,74 @@ func TestFallback_ReportsAResourceThatNoLongerMatches(t *testing.T) {
 	}
 	if len(h.jobs.enqueued) != 1 || h.jobs.enqueued[0].Status != "failed" {
 		t.Fatalf("jobs = %+v", h.jobs.enqueued)
+	}
+}
+
+// driverObjects is a full api.Objects handle for the bound-backend test: the
+// narrow fakeObjects above only implements the put port this invariant uses.
+type driverObjects struct {
+	mu   sync.Mutex
+	puts []string
+}
+
+func (f *driverObjects) Put(_ context.Context, key string, _ []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.puts = append(f.puts, key)
+	return nil
+}
+func (f *driverObjects) Read(context.Context, string) ([]byte, error)     { return nil, nil }
+func (f *driverObjects) Delete(context.Context, string) error               { return nil }
+func (f *driverObjects) Join(context.Context, string, []string) error      { return nil }
+func (f *driverObjects) ReadHead(context.Context, string, int64) ([]byte, error) {
+	return nil, nil
+}
+func (f *driverObjects) Verify(context.Context, string, []byte) (bool, string, int64, error) {
+	return false, "", 0, nil
+}
+
+// A drain retry for a resource bound to location A writes through A's own driver
+// after the platform moved to B; the current-default driver B must not be touched.
+func TestDrain_OffloadsThroughBoundLocationDriver(t *testing.T) {
+	h := newHarness(t)
+	driverA := &driverObjects{}
+	h.resolver = &fakeResolver{backend: api.LocationBackend{Objects: driverA, Bucket: "media-a", Endpoint: "https://oss-a.example.com"}}
+	inner := h.offload(t)
+	h.jobs.claimed = []api.OffloadJob{{ID: "j1", ResourceID: "r1", UserID: "u1", LocalPath: "/var/lib/assets/r1", Status: "failed", Attempts: 1}}
+	n, err := inner.Drain(context.Background(), "owner-a", 10)
+	if err != nil || n != 1 {
+		t.Fatalf("drain = %d, %v", n, err)
+	}
+	if len(driverA.puts) != 1 || driverA.puts[0] != "objects/u1/r1" {
+		t.Fatalf("driver A puts = %v, want the bound location's driver", driverA.puts)
+	}
+	if len(h.objects.puts) != 0 {
+		t.Fatalf("current-default driver B was touched: %v", h.objects.puts)
+	}
+}
+
+// When the bound location cannot be resolved, the fallback keeps the bytes local
+// and records a failed retry job with the classified cause; the row is never
+// switched to the current provider and the default driver is not contacted.
+func TestFallback_KeepsLocalWhenLocationResolutionFails(t *testing.T) {
+	h := newHarness(t)
+	h.resolver = &fakeResolver{err: api.ErrLocationUnavailable}
+	inner := h.offload(t)
+	got, err := inner.Fallback(context.Background(), request())
+	if err != nil {
+		t.Fatalf("fallback: %v", err)
+	}
+	if got.Offloaded || got.Reason != "object_store_failed" {
+		t.Fatalf("result = %+v", got)
+	}
+	if len(h.objects.puts) != 0 {
+		t.Fatalf("default driver was contacted after a location resolution failure: %v", h.objects.puts)
+	}
+	if len(h.jobs.enqueued) != 1 || h.jobs.enqueued[0].Status != "failed" {
+		t.Fatalf("failed retry job = %+v", h.jobs.enqueued)
+	}
+	row, _ := h.resources.Resource(context.Background(), "u1", "r1")
+	if row.StorageLocation != "local" {
+		t.Fatalf("row switched despite the unavailable location: %+v", row)
 	}
 }

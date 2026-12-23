@@ -25,6 +25,10 @@ var (
 	ErrIllegalTransition = errclass.NewError(errclass.ClassConflict, "billing.illegal_transition", "illegal order transition")
 	// ErrNotFound covers an unknown order or redeem code.
 	ErrNotFound = errclass.NewError(errclass.ClassNotFound, "billing.not_found", "not found")
+	// ErrRedeemCodeExpired covers a redeem code whose batch expiry is at or
+	// before the claim instant. It is a conflict with the code's current state,
+	// distinct from a malformed request or an already claimed/disabled code.
+	ErrRedeemCodeExpired = errclass.NewError(errclass.ClassConflict, "billing.redeem_code_expired", "redeem code expired")
 	// ErrLimitExceeded covers the size and count caps: a redeem batch above
 	// 5000, a page above its limit.
 	ErrLimitExceeded = errclass.NewError(errclass.ClassRateLimited, "billing.limit_exceeded", "limit exceeded")

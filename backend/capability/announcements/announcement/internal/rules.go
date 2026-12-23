@@ -30,6 +30,9 @@ func ValidateCreate(in api.CreateAnnouncementInput) error {
 
 // ValidateUpdate checks a partial update; nil pointers leave a field untouched.
 func ValidateUpdate(in api.UpdateAnnouncementInput) error {
+	if err := ValidateExpectedRevision(in.ExpectedRevision); err != nil {
+		return err
+	}
 	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
 		return invalid("title must not be empty")
 	}
@@ -38,6 +41,15 @@ func ValidateUpdate(in api.UpdateAnnouncementInput) error {
 	}
 	if in.ImageResourceID != nil && len(*in.ImageResourceID) > 200 {
 		return invalid("image resource id is too long")
+	}
+	return nil
+}
+
+// ValidateExpectedRevision rejects a missing or non-positive expected revision.
+// CAS writes always carry the revision the administrator read.
+func ValidateExpectedRevision(expectedRevision int64) error {
+	if expectedRevision < 1 {
+		return invalid("expected_revision must be a positive integer")
 	}
 	return nil
 }

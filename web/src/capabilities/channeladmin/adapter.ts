@@ -14,10 +14,14 @@ import type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
   ChannelAdminError,
   ChannelAdminErrorCode,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
+  ChannelTransferFileDTO,
+  ChannelTransferResultDTO,
+  CallLogAnalytics,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
@@ -192,6 +196,10 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
     async listChannelHealth() {
       return run(() => getJson<AdminChannelHealthDTO[]>('/admin/channel-health'))
     },
+    async listChannelModelHealth(channelId) {
+      const query = channelId ? `?channel_id=${encodeURIComponent(channelId)}` : ''
+      return run(() => getJson<AdminChannelModelHealthDTO[]>(`/admin/channel-models/health${query}`))
+    },
 
     async toggleChannelModel(id, enabled) {
       return run(() =>
@@ -249,6 +257,14 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
       await run(() => deleteJson<{ status: string }>(`/admin/channel-models/${encodeURIComponent(id)}`))
     },
 
+    async exportChannels(ids) {
+      const query = ids && ids.length > 0 ? `?ids=${encodeURIComponent(ids.join(','))}` : ''
+      return run(() => getJson<ChannelTransferFileDTO>(`/admin/channels/export${query}`))
+    },
+    async importChannels(file) {
+      return run(() => postJson<ChannelTransferResultDTO>('/admin/channels/import', file))
+    },
+
     async listLogs(query, signal) {
       return run(() =>
         requestJson<CallLogPage>(
@@ -276,10 +292,48 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
         ),
       )
     },
-    async exportLogsCsv(query, signal) {
+    async logMedia(id, signal) {
       return run(async () => {
         const response = await fetchImpl(
-          joinUrl(baseUrl, `/admin/api-logs/export.csv${suffix(query ?? {})}`),
+          joinUrl(baseUrl, `/admin/api-logs/${encodeURIComponent(id)}/media`),
+          { method: 'GET', credentials: 'include', signal },
+        )
+        if (!response.ok) {
+          const text = await response.text()
+          let code = ''
+          let message = `HTTP ${response.status}`
+          try {
+            const body = JSON.parse(text) as { code?: unknown; message?: unknown }
+            code = typeof body.code === 'string' ? body.code : ''
+            message = typeof body.message === 'string' ? body.message : message
+          } catch {
+            // 非 JSON 错误体保留裸文本，分类落到 HTTP status。
+          }
+          throw classify(code, response.status, message)
+        }
+        const bytes = await response.arrayBuffer()
+        const contentType = response.headers.get('Content-Type') ?? ''
+        return new Blob([bytes], contentType ? { type: contentType } : undefined)
+      })
+    },
+    async logAnalytics(query, signal) {
+      return run(() => {
+        // 分析聚合不带分页键：page / page_size 只属于列表与导出端点。
+        const { page: _page, page_size: _pageSize, ...filters } = query ?? {}
+        return requestJson<CallLogAnalytics>(
+          joinUrl(baseUrl, `/admin/api-logs/analytics${suffix(filters)}`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+      })
+    },
+    async exportLogsCsv(query, signal) {
+      return run(async () => {
+        // Exports cover the full filtered result set. Pagination fields belong
+        // to the list endpoint only and must never trim the downloaded CSV.
+        const { page: _page, page_size: _pageSize, ...filters } = query ?? {}
+        const response = await fetchImpl(
+          joinUrl(baseUrl, `/admin/api-logs/export.csv${suffix(filters)}`),
           { method: 'GET', credentials: 'include', signal },
         )
         if (!response.ok) {

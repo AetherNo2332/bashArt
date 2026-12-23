@@ -2,7 +2,7 @@
 // every write path of the capability and speaks the neutral foundation/tx DB
 // port, so the SQL logic is testable without a live database. Concurrency
 // safety comes from the schema's unique indexes (reference_key,
-// (user_id, idempotency_key), redeem_codes.code), from the Postgres row locks
+// (user_id, idempotency_key), redeem_codes.code_hash), from the Postgres row locks
 // the two read-then-conditional-write paths take, and from row arithmetic
 // inside one transaction — never from a process mutex. Affiliate tables live in
 // capability/affiliate/store.
@@ -18,10 +18,12 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/store/internal/query"
+	idgen "bashart/backend/foundation/id"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/tx"
 )
@@ -639,7 +641,9 @@ func (s *S) PublishBatch(ctx context.Context, batch api.RedeemBatch) error {
 
 // PublishBatchThen is PublishBatch with a callback run last inside the same
 // transaction; the batch, its codes and the callback commit or roll back
-// together.
+// together. The plaintext codes exist only in memory for this call: each row
+// stores the SHA-256 lookup hash, a short display suffix and an id derived from
+// the hash (never from the plaintext).
 func (s *S) PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then func(tx.Tx) error) error {
 	amount, err := query.Money(batch.Microcredits)
 	if err != nil {
@@ -647,12 +651,14 @@ func (s *S) PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then fu
 	}
 	return s.db.Atomic(ctx, func(tx tx.Tx) error {
 		if _, err := tx.Exec(ctx, s.sql(insertBatchSQL),
-			batch.ID, batch.CreatedBy, batch.Count, amount, batch.Note, sqldb.TimeText(batch.CreatedAt)); err != nil {
+			batch.ID, batch.CreatedBy, batch.Count, amount, batch.Note, sqldb.TimeText(batch.CreatedAt),
+			sqldb.NullableTime(batch.ExpiresAt)); err != nil {
 			return err
 		}
 		for _, code := range batch.Codes {
+			hash := redeemCodeHash(code)
 			if _, err := tx.Exec(ctx, s.sql(insertCodeSQL),
-				batch.ID+"-"+code, batch.ID, code, amount, sqldb.TimeText(batch.CreatedAt)); err != nil {
+				batch.ID+"-"+hash[:16], batch.ID, hash, redeemCodeSuffix(code), amount, sqldb.TimeText(batch.CreatedAt)); err != nil {
 				return err
 			}
 		}
@@ -663,36 +669,99 @@ func (s *S) PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then fu
 	})
 }
 
-// ClaimCode marks one code redeemed; the conditional update is the atomic claim.
-func (s *S) ClaimCode(ctx context.Context, code, userID string, at time.Time) (big.Int, error) {
-	affected, err := s.db.Exec(ctx, s.sql(claimCodeSQL), userID, sqldb.TimeText(at), code)
+// redeemCodeSuffixLen is the number of trailing characters kept for the
+// administrator list. It is display-only; identity stays the row id / hash.
+const redeemCodeSuffixLen = 6
+
+// normalizeStoredCode is the normalisation used before hashing a redeem code.
+// The wallet already validates and lowercases presented codes; the store
+// repeats the normalisation so a direct store caller and PublishBatch agree on
+// the same hash.
+func normalizeStoredCode(code string) string {
+	return strings.ToLower(strings.TrimSpace(code))
+}
+
+// redeemCodeHash is the one hashing rule for redeem codes: a length-prefixed,
+// domain-separated SHA-256 (foundation/id.HashHex) of the normalised code. The
+// code is a 32-hex-character UUIDv7 value (~74 random bits), so a fast
+// unsalted hash is sufficient and no server-side pepper/key management is
+// invented here. The plaintext is never stored.
+func redeemCodeHash(code string) string {
+	return idgen.HashHex("billing.redeem_code", normalizeStoredCode(code))
+}
+
+// redeemCodeSuffix keeps the last redeemCodeSuffixLen characters of the
+// normalised code for display only. A short test code is kept whole.
+func redeemCodeSuffix(code string) string {
+	normalized := normalizeStoredCode(code)
+	if len(normalized) <= redeemCodeSuffixLen {
+		return normalized
+	}
+	return normalized[len(normalized)-redeemCodeSuffixLen:]
+}
+
+// ClaimCode hashes the presented code and marks it redeemed; the conditional
+// update is the atomic claim. The same update requires the owning batch to be
+// unexpired at `at` (NULL expiry means no expiry), so expired codes can never
+// be claimed even under a race with another claimer. The plaintext is not
+// looked up or returned: the result carries the stored hash and suffix.
+func (s *S) ClaimCode(ctx context.Context, code, userID string, at time.Time) (api.RedeemClaim, error) {
+	hash := redeemCodeHash(code)
+	stamp := sqldb.TimeText(at)
+	affected, err := s.db.Exec(ctx, claimCodeSQL(sqldb.DialectOf(s.db)), userID, stamp, hash, stamp)
 	if err != nil {
-		return big.Int{}, err
+		return api.RedeemClaim{}, err
 	}
 	if affected == 0 {
-		rows, queryErr := s.db.Query(ctx, s.sql("SELECT amount_microcredits, redeemed_by FROM redeem_codes WHERE code = ?"), code)
+		rows, queryErr := s.db.Query(ctx, s.sql(selectClaimRefusalSQL), hash)
 		if queryErr != nil {
-			return big.Int{}, queryErr
+			return api.RedeemClaim{}, queryErr
 		}
 		defer rows.Close()
 		if !rows.Next() {
-			return big.Int{}, api.ErrNotFound
+			return api.RedeemClaim{}, api.ErrNotFound
 		}
-		return big.Int{}, api.ErrInvalidRequest
+		var redeemedBy, expiresAt string
+		var disabled bool
+		if scanErr := rows.Scan(&redeemedBy, &disabled, &expiresAt); scanErr != nil {
+			return api.RedeemClaim{}, scanErr
+		}
+		if err := rows.Err(); err != nil {
+			return api.RedeemClaim{}, err
+		}
+		if redeemedBy != "" || disabled {
+			return api.RedeemClaim{}, api.ErrInvalidRequest
+		}
+		if expiresAt != "" {
+			expiry, parseErr := sqldb.ParseTimeText(expiresAt)
+			if parseErr != nil {
+				return api.RedeemClaim{}, parseErr
+			}
+			if !expiry.After(at) {
+				return api.RedeemClaim{}, api.ErrRedeemCodeExpired
+			}
+		}
+		return api.RedeemClaim{}, api.ErrInvalidRequest
 	}
-	rows, err := s.db.Query(ctx, s.sql("SELECT amount_microcredits FROM redeem_codes WHERE code = ?"), code)
+	rows, err := s.db.Query(ctx, s.sql(selectClaimedCodeSQL), hash)
 	if err != nil {
-		return big.Int{}, err
+		return api.RedeemClaim{}, err
 	}
 	defer rows.Close()
 	if !rows.Next() {
-		return big.Int{}, api.ErrNotFound
+		return api.RedeemClaim{}, api.ErrNotFound
 	}
-	var amount int64
-	if err := rows.Scan(&amount); err != nil {
-		return big.Int{}, err
+	var (
+		amount int64
+		suffix string
+	)
+	if err := rows.Scan(&amount, &suffix); err != nil {
+		return api.RedeemClaim{}, err
 	}
-	return query.FromInt64(amount), rows.Err()
+	if err := rows.Err(); err != nil {
+		return api.RedeemClaim{}, err
+	}
+	return api.RedeemClaim{AmountMicrocredits: query.FromInt64(amount), CodeHash: hash, CodeSuffix: suffix}, nil
 }
 
 // scanOrder reads one order from a rows handle.
@@ -837,12 +906,30 @@ const (
 	started_at = ?, settled_at = ?, refunded_at = ?, updated_at = ?
 	WHERE id = ? AND status = ?`
 
-	insertBatchSQL = `INSERT INTO redeem_batches (id, created_by, code_count, amount_microcredits, note, created_at)
+	insertBatchSQL = `INSERT INTO redeem_batches (id, created_by, code_count, amount_microcredits, note, created_at, expires_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?)`
+
+	insertCodeSQL = `INSERT INTO redeem_codes (id, batch_id, code_hash, code_suffix, amount_microcredits, created_at)
 	VALUES (?, ?, ?, ?, ?, ?)`
 
-	insertCodeSQL = `INSERT INTO redeem_codes (id, batch_id, code, amount_microcredits, created_at)
-	VALUES (?, ?, ?, ?, ?)`
+	// selectClaimRefusalSQL diagnoses why the conditional claim matched no row.
+	selectClaimRefusalSQL = `SELECT c.redeemed_by, COALESCE(c.disabled, FALSE), COALESCE(b.expires_at, '')
+	FROM redeem_codes c LEFT JOIN redeem_batches b ON b.id = c.batch_id WHERE c.code_hash = ?`
 
-	claimCodeSQL = `UPDATE redeem_codes SET redeemed_by = ?, redeemed_at = ?
-	WHERE code = ? AND redeemed_by = '' AND disabled = FALSE`
+	// selectClaimedCodeSQL reads back the value and display suffix of the row
+	// this claim just updated (the caller proved affected = 1).
+	selectClaimedCodeSQL = `SELECT amount_microcredits, code_suffix FROM redeem_codes WHERE code_hash = ?`
 )
+
+// claimCodeSQL is the atomic claim. The expiry predicate uses the same dialect
+// time comparison as the rest of the store and is part of the UPDATE's WHERE
+// clause: a batch whose expires_at is at or before `at` cannot be claimed, and
+// NULL (never expires) passes. The time comparison is rendered by
+// foundation/sqldb rather than as a local SQLite/Postgres branch.
+func claimCodeSQL(dialect sqldb.Dialect) string {
+	return `UPDATE redeem_codes SET redeemed_by = ?, redeemed_at = ?
+	WHERE code_hash = ? AND redeemed_by = '' AND disabled = FALSE
+	AND EXISTS (SELECT 1 FROM redeem_batches b
+		WHERE b.id = redeem_codes.batch_id
+		  AND (b.expires_at IS NULL OR ` + sqldb.TimeAfter("b.expires_at", dialect) + `))`
+}

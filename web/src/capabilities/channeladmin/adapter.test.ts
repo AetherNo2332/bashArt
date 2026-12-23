@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import type { FetchLike } from '@/foundation/http'
 import { createChannelAdminAdapter } from './adapter'
-import type { AdminChannelDTO, AdminChannelModelDTO } from './contracts'
+import type {
+  AdminChannelDTO,
+  AdminChannelModelDTO,
+  AdminChannelModelHealthDTO,
+} from './contracts'
 
 interface Call {
   input: string
@@ -63,6 +67,53 @@ describe('capabilities/channeladmin adapter', () => {
       '/admin/channel-models/snapshot?include_disabled=true',
       '/admin/channel-health',
     ])
+  })
+
+  test('listChannelModelHealth 无 channelId 时请求不带查询串并原样回传 DTO 数组', async () => {
+    const snapshot: AdminChannelModelHealthDTO = {
+      channel_id: 'c1',
+      channel_name: 'Primary',
+      model_key: 'model-key',
+      requests_24h: 10,
+      succeeded_24h: 9,
+      failed_24h: 1,
+      requests_7d: 70,
+      succeeded_7d: 65,
+      failed_7d: 5,
+      p95_latency_ms_24h: 320,
+      recent_results: [true, false, true],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [snapshot]))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const got = await adapter.listChannelModelHealth()
+
+    expect(got).toEqual([snapshot])
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/channel-models/health')
+  })
+
+  test('listChannelModelHealth 带 channelId 时编码查询参数', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, []))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    await adapter.listChannelModelHealth('c1')
+    await adapter.listChannelModelHealth('c 1')
+
+    expect(calls[0]?.input).toBe('/admin/channel-models/health?channel_id=c1')
+    expect(calls[1]?.input).toBe('/admin/channel-models/health?channel_id=c%201')
+  })
+
+  test('listChannelModelHealth 错误走现有 run 分类：503 归 unavailable', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(503, { code: 'channeladmin.error', message: 'outbound unavailable' }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const err = await adapter.listChannelModelHealth('c1').catch((e) => e)
+    expect(err.kind).toBe('unavailable')
+    expect(err.status).toBe(503)
   })
 
   test('toggle 投递启停状态并回写渠道模型 DTO', async () => {
@@ -295,5 +346,138 @@ describe('capabilities/channeladmin adapter', () => {
     await adapter.deleteChannelModel('m1')
     expect(calls[5]?.init.method).toBe('DELETE')
     expect(calls[5]?.input).toBe('/admin/channel-models/m1')
+  })
+
+  test('exportChannels 走 GET /admin/channels/export，ids 以逗号拼接', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z', channels: [] }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+    const file = await adapter.exportChannels(['c1', 'c2'])
+    expect(file.format).toBe('bashart.system-channels')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/channels/export?ids=c1%2Cc2')
+  })
+
+  test('exportChannels 无 ids 时不带查询串', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { format: 'bashart.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z', channels: [] }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+    await adapter.exportChannels()
+    expect(calls[0]?.input).toBe('/admin/channels/export')
+  })
+
+  test('importChannels 走 POST /admin/channels/import 回传信封', async () => {
+    const result = { createdChannels: ['legacy'], updatedChannels: [], savedModels: 2, savedTiers: 1, errors: [] }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, result))
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+    const file = {
+      format: 'yingce.system-channels', version: 1, exportedAt: '2026-12-21T00:00:00Z',
+      channels: [],
+    }
+    const got = await adapter.importChannels(file)
+    expect(got).toEqual(result)
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.input).toBe('/admin/channels/import')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual(file)
+  })
+
+  test('importChannels 分类化 400 错误为 invalid', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(400, { code: 'channeladmin.error', message: 'unaccepted format' }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+    try {
+      await adapter.importChannels({ format: 'evil', version: 1, exportedAt: '', channels: [] })
+      throw new Error('should have thrown')
+    } catch (err) {
+      expect((err as { kind: string }).kind).toBe('invalid')
+    }
+  })
+
+  test('exportLogsCsv 不携带 page/page_size，保留筛选条件并返回 CSV Blob', async () => {
+    const body = 'id,model\ncl-1,model-a\n'
+    const { fetchImpl, calls } = fakeFetch(
+      () =>
+        new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/csv; charset=utf-8' },
+        }),
+    )
+    const adapter = createChannelAdminAdapter({ baseUrl: '/api', fetchImpl })
+
+    const blob = await adapter.exportLogsCsv({
+      page: 3,
+      page_size: 5,
+      model: 'model-a',
+      status: 'succeeded',
+    })
+
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe(
+      '/api/admin/api-logs/export.csv?model=model-a&status=succeeded',
+    )
+    expect(await blob.text()).toBe(body)
+  })
+
+  test('logMedia 读取日志媒体字节并保留 Content-Type；404 按现有分类抛错', async () => {
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.includes('missing')) {
+        return jsonResponse(404, { code: 'channeladmin.not_found', message: 'no media' })
+      }
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/png' },
+      })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const blob = await adapter.logMedia('log-1')
+    expect(blob).toBeInstanceOf(Blob)
+    expect(blob.type).toBe('image/png')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/admin/api-logs/log-1/media')
+
+    const missing = await adapter.logMedia('missing').catch((err) => err)
+    expect(missing.kind).toBe('not_found')
+    expect(missing.status).toBe(404)
+  })
+
+  test('logAnalytics 走分析聚合端点，丢弃 page/page_size 并原样回传 DTO', async () => {
+    const analytics = {
+      from: '2026-11-22T00:00:00Z',
+      to: '2026-12-22T00:00:00Z',
+      kpi: {
+        total: 10,
+        succeeded: 8,
+        failed: 2,
+        success_rate: 0.8,
+        avg_latency_ms: 120,
+        p95_latency_ms: 320,
+        unique_users: 3,
+      },
+      trend: [{ day: '2026-12-21', requests: 4, succeeded: 3, failed: 1, success_rate: 0.75, avg_latency_ms: 110 }],
+      models: [{ model: 'm1', capability: 'image', requests: 10, succeeded: 8, failed: 2, success_rate: 0.8, unique_users: 3, avg_latency_ms: 120 }],
+      users: [{ user_id: 'u1', requests: 5, succeeded: 4, failed: 1, success_rate: 0.8, last_seen_at: '2026-12-21T10:00:00Z' }],
+      failures: [{ model: 'm1', capability: 'image', error_summary: 'boom', count: 2, last_seen_at: '2026-12-21T10:00:00Z' }],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, analytics))
+    const adapter = createChannelAdminAdapter({ baseUrl: '/api', fetchImpl })
+
+    const got = await adapter.logAnalytics({
+      page: 3,
+      page_size: 5,
+      model: 'm1',
+      status: 'succeeded',
+    })
+
+    expect(got).toEqual(analytics)
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.input).toBe('/api/admin/api-logs/analytics?model=m1&status=succeeded')
   })
 })

@@ -85,7 +85,6 @@ func TestPG_Live_Assets(t *testing.T) {
 	// (objects, filesystem Local, KV, clock, ids, refs) are in-memory/real-disk.
 	local := newDiskLocal(t)
 	fake, deps := contracttest.NewFake()
-	fake.States["u1"] = contracttest.State{Granted: 1 << 30}
 	handle, err := sqldb.Open(db, "postgres")
 	if err != nil {
 		t.Fatalf("sqldb open: %v", err)
@@ -95,31 +94,21 @@ func TestPG_Live_Assets(t *testing.T) {
 		t.Fatalf("new store: %v", err)
 	}
 	deps.Store = st
-	deps.Reservations = st
 	deps.Local = local
 	module, err := assets.New(deps)
 	if err != nil {
 		t.Fatalf("new assets module: %v", err)
 	}
 
-	// --- quota + registration: CommitResource transaction, reservation consume,
-	// --- used_bytes scan, UpdateResourceProbe's 22-column scanResourc e ---
-	if err := module.GrantStorage(ctx, "u1", 1<<30); err != nil {
-		t.Fatalf("grant storage: %v", err)
-	}
+	// --- registration: CommitResource transaction, UpdateResourceProbe's 22-column
+	// --- scanResource. The quota grant / reservation / used_bytes ledger belongs
+	// --- to the injected storagequota capability and is exercised there.
 	if _, err := module.ReserveUpload(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "pg-k-res", TotalSize: 1000, Mode: assets.IngestDirect}); err != nil {
 		t.Fatalf("reserve upload: %v", err)
 	}
 	res, err := module.RegisterDirect(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "pg-k-res", TotalSize: 1000, Mode: assets.IngestDirect})
 	if err != nil {
 		t.Fatalf("register direct: %v", err)
-	}
-	if got := pgLiveCount(t, db, `SELECT COUNT(*) FROM upload_reservations WHERE user_id = 'u1' AND upload_key = 'pg-k-res'`); got != 0 {
-		t.Fatalf("reservation not consumed by the PG commit: %d row(s)", got)
-	}
-	status, err := module.Status(ctx, "u1")
-	if err != nil || status.UsedBytes != 1000 || status.ReservedBytes != 0 {
-		t.Fatalf("status after registration = %+v, %v; want used 1000 reserved 0", status, err)
 	}
 
 	// --- catalog write side on PG: CreateFolder / AddVersion / AddRepresentation /
@@ -329,28 +318,19 @@ func TestPG_Live_Assets(t *testing.T) {
 	if _, ok := fake.Objects["objects/u1/r-free"]; ok {
 		t.Fatal("unreferenced object survived delete")
 	}
-	// DeleteResourceRow reclaims used_bytes in the same PG transaction: register
-	// then delete a fresh resource and see used go back to its prior value. (The
-	// raw-seeded r-pinned/r-free rows above were never committed to used_bytes,
-	// but deleting r-free still ran the reclaim path, so the baseline is whatever
-	// Status reports now rather than the original 1000.)
-	beforeReclaim, err := module.Status(ctx, "u1")
-	if err != nil {
-		t.Fatalf("status before reclaim: %v", err)
-	}
+	// Register then delete a fresh resource on PG: the row lands and the deletion
+	// path runs. The used_bytes reclaim itself is the injected storagequota
+	// capability's ledger, asserted there rather than on this assets store.
 	reclaim, err := module.RegisterDirect(ctx, assets.UploadRequest{UserID: "u1", UploadKey: "pg-k-reclaim", TotalSize: 50, Mode: assets.IngestDirect})
 	if err != nil {
 		t.Fatalf("register reclaim: %v", err)
-	}
-	if got, err := module.Status(ctx, "u1"); err != nil || got.UsedBytes != beforeReclaim.UsedBytes+50 {
-		t.Fatalf("used before reclaim = %+v, %v; want %d", got, err, beforeReclaim.UsedBytes+50)
 	}
 	fake.Objects["objects/u1/"+reclaim.ID] = []byte("reclaim")
 	if out, err := module.DeleteResources(ctx, "u1", []string{reclaim.ID}); err != nil || len(out.Deleted) != 1 {
 		t.Fatalf("delete reclaim = %+v, %v; want deleted", out, err)
 	}
-	if got, err := module.Status(ctx, "u1"); err != nil || got.UsedBytes != beforeReclaim.UsedBytes {
-		t.Fatalf("used after reclaim = %+v, %v; want %d", got, err, beforeReclaim.UsedBytes)
+	if _, err := st.Resource(ctx, "u1", reclaim.ID); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("reclaim row survived delete: %v", err)
 	}
 	// Deletion outbox claim/delete on PG (ClaimDeletionJobs UPDATE..RETURNING path).
 	if err := st.InsertResource(ctx, assets.Resource{
@@ -404,8 +384,8 @@ func TestPG_Live_Assets(t *testing.T) {
 		t.Fatalf("PG delete after release = %+v err=%v", out, err)
 	}
 
-	fmt.Printf("PG_LIVE_OK assets migrations=%d probed=%s/%dx%d versions={2,3} offload_removed=true references=[r-pinned] used=%d\n",
-		len(all), video.VideoCodec, video.Width, video.Height, beforeReclaim.UsedBytes)
+	fmt.Printf("PG_LIVE_OK assets migrations=%d probed=%s/%dx%d versions={2,3} offload_removed=true references=[r-pinned]\n",
+		len(all), video.VideoCodec, video.Width, video.Height)
 }
 
 // TestPG_Live_AssetsLibrary exercises the resource listing/scope/trash/restore/
@@ -435,19 +415,14 @@ func TestPG_Live_AssetsLibrary(t *testing.T) {
 		t.Fatalf("sqldb open: %v", err)
 	}
 	fake, deps := contracttest.NewFake()
-	fake.States["u1"] = contracttest.State{Granted: 1 << 30}
 	st, err := assetstore.New(assetstore.Deps{DB: handle, Now: fake.Now})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
 	deps.Store = st
-	deps.Reservations = st
 	module, err := assets.New(deps)
 	if err != nil {
 		t.Fatalf("new assets module: %v", err)
-	}
-	if err := module.GrantStorage(ctx, "u1", 1<<30); err != nil {
-		t.Fatalf("grant: %v", err)
 	}
 
 	r1, err := module.PutBytes(ctx, api.UploadRequest{UserID: "u1", UploadKey: "pg-lib-1", Kind: "image"}, make([]byte, 100))
@@ -517,10 +492,6 @@ func TestPG_Live_AssetsLibrary(t *testing.T) {
 	}
 	if got := pgLiveCount(t, db, `SELECT COUNT(*) FROM asset_references WHERE resource_id = $1`, r2.ID); got != 0 {
 		t.Fatalf("PG scope rows left after purge = %d, want 0", got)
-	}
-	status, err := module.Status(ctx, "u1")
-	if err != nil || status.UsedBytes != 400 {
-		t.Fatalf("PG used after purge = %d err=%v, want 400", status.UsedBytes, err)
 	}
 
 	if err := st.InsertAssetFolder(ctx, api.AssetFolder{ID: "pg-f1", OwnerUserID: "u1", Name: "Inbox", CreatedAt: fake.NowTime}); err != nil {

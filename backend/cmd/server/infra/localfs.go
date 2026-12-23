@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,10 +28,14 @@ var ErrFreeSpaceUnknown = errors.New("infra: free space budget is not declared")
 type LocalStore struct {
 	root       string
 	freeBudget int64
+	publicBase string
 }
 
-// NewLocalStore prepares the root directory and freezes the optional budget.
-func NewLocalStore(root string, freeBudgetBytes int64) (*LocalStore, error) {
+// NewLocalStore prepares the root directory and freezes the optional budget. The
+// public base URL is validated when non-empty; an empty value leaves PublicURL
+// unable to build a browser link (the local driver wiring fails closed on a
+// missing base URL).
+func NewLocalStore(root, publicBaseURL string, freeBudgetBytes int64) (*LocalStore, error) {
 	if strings.TrimSpace(root) == "" {
 		return nil, fmt.Errorf("%w: root is required", ErrLocalStorage)
 	}
@@ -41,7 +46,20 @@ func NewLocalStore(root string, freeBudgetBytes int64) (*LocalStore, error) {
 	if err := os.MkdirAll(abs, 0o750); err != nil {
 		return nil, fmt.Errorf("%w: create root: %v", ErrLocalStorage, err)
 	}
-	return &LocalStore{root: abs, freeBudget: freeBudgetBytes}, nil
+	base, err := normalizePublicBaseURL(publicBaseURL)
+	if err != nil {
+		return nil, err
+	}
+	return &LocalStore{root: abs, freeBudget: freeBudgetBytes, publicBase: base}, nil
+}
+
+// normalizePublicBaseURL accepts an empty base URL (no browser link) and
+// validates any non-empty value against the public base URL rule.
+func normalizePublicBaseURL(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return "", nil
+	}
+	return ValidatePublicResourceBaseURL(raw)
 }
 
 // Put writes the whole object atomically (temp file then rename).
@@ -175,6 +193,35 @@ func (s *LocalStore) ReadHead(_ context.Context, path string, limit int64) ([]by
 	return body, nil
 }
 
+// ReadStream opens a section reader over the local object for the requested
+// range. The file is seekable, so the requested byte window is served without
+// holding the whole object in memory; size is the on-disk object size.
+func (s *LocalStore) ReadStream(_ context.Context, path string, start, length int64) (io.ReadCloser, int64, error) {
+	dest, err := s.resolve(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	info, err := os.Stat(dest)
+	if err != nil {
+		return nil, 0, fmt.Errorf("%w: stat: %w", ErrLocalStorage, err)
+	}
+	size := info.Size()
+	start, length, ok := clampRange(start, length, size)
+	if !ok {
+		return nil, size, fmt.Errorf("%w: range start %d is past the %d-byte object", ErrLocalStorage, start, size)
+	}
+	file, err := os.Open(dest)
+	if err != nil {
+		return nil, size, fmt.Errorf("%w: open: %w", ErrLocalStorage, err)
+	}
+	if _, err := file.Seek(start, io.SeekStart); err != nil {
+		_ = file.Close()
+		return nil, size, fmt.Errorf("%w: seek: %w", ErrLocalStorage, err)
+	}
+	section := io.NewSectionReader(file, start, length)
+	return &sectionReadCloser{reader: section, closer: file}, size, nil
+}
+
 // Verify writes the probe sample, reads it back, compares the bytes and drops
 // the probe object. A read-back mismatch reports ok=false; a backing-store
 // failure is returned as a classified error. The probe object is never left
@@ -198,6 +245,11 @@ func (s *LocalStore) Verify(ctx context.Context, key string, sample []byte) (boo
 	return ok, hexDigest, size, nil
 }
 
+// IsLocalBackend reports whether the driver is the local volume backend. The
+// local driver owns the staging disk, so its verify cycle is a local disk
+// round-trip rather than a remote backing-store self-check.
+func (s *LocalStore) IsLocalBackend() bool { return true }
+
 // Remove drops a local copy (retention window expiry).
 func (s *LocalStore) Remove(_ context.Context, path string) error {
 	return s.Delete(context.Background(), path)
@@ -220,15 +272,35 @@ func (s *LocalStore) FreeBytes(_ context.Context, dir string) (int64, error) {
 // Root reports the absolute root (startup logging and health output).
 func (s *LocalStore) Root() string { return s.root }
 
+// PublicURL joins the configured public base URL to the object key. The key
+// runs through the shared traversal invariant and is re-escaped per segment so
+// spaces and reserved characters cannot break the URL; absolute paths, ".."
+// segments and NUL bytes are rejected. It returns "" when no public base URL is
+// configured. Local objects carry no signature here: expiry and the TTL policy
+// are owned by the access layer / policysettings (later batch), so this method
+// deliberately writes no second TTL rule.
+func (s *LocalStore) PublicURL(key string) (string, error) {
+	if s.publicBase == "" {
+		return "", nil
+	}
+	if err := validateObjectKey(key); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrLocalStorage, err)
+	}
+	parts := strings.Split(strings.TrimLeft(key, "/"), "/")
+	escaped := make([]string, len(parts))
+	for i, seg := range parts {
+		escaped[i] = url.PathEscape(seg)
+	}
+	return s.publicBase + "/" + strings.Join(escaped, "/"), nil
+}
+
 func (s *LocalStore) resolve(key string) (string, error) {
-	if strings.TrimSpace(key) == "" {
-		return "", fmt.Errorf("%w: empty key", ErrLocalStorage)
+	// Shared traversal invariant; every store rejects the same key shapes.
+	if err := validateObjectKey(key); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrLocalStorage, err)
 	}
-	if filepath.IsAbs(key) || filepath.VolumeName(key) != "" ||
-		strings.HasPrefix(key, "/") || strings.HasPrefix(key, "\\") ||
-		strings.Contains(key, "..") {
-		return "", fmt.Errorf("%w: key %q escapes the root", ErrLocalStorage, key)
-	}
+	// Local-only resolution: join under the root and re-check with filepath.Rel
+	// as defence in depth (also catches platform-specific path oddities).
 	dest := filepath.Join(s.root, filepath.FromSlash(key))
 	rel, err := filepath.Rel(s.root, dest)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

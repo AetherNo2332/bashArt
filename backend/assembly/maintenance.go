@@ -418,6 +418,22 @@ func buildMaintenanceJobs(graph *Slice1, deps MaintenanceDeps, owner string) []J
 			},
 		},
 		{
+			Name:        "assets_drain_migrations",
+			Interval:    30 * time.Second,
+			Timeout:     time.Minute,
+			LeaseKey:    maintenanceLeasePrefix + "assets_drain_migrations",
+			LeaseTTL:    2 * time.Minute,
+			BackoffBase: 10 * time.Second,
+			Run: func(ctx context.Context) error {
+				drained, err := graph.Assets.DrainMigrations(ctx, owner, assets.MigrationClaimBatch)
+				if err != nil {
+					return fmt.Errorf("drain migrations: %w", err)
+				}
+				log.Printf("maintenance: job=assets_drain_migrations drained=%d", drained)
+				return nil
+			},
+		},
+		{
 			Name:        "assets_backfill_probe",
 			Interval:    6 * time.Hour,
 			Timeout:     10 * time.Minute,

@@ -40,6 +40,8 @@ type Memory struct {
 	inbox    map[string]inboxRow
 	credits  map[string]api.TopupCredit
 	commits  []api.CommissionRequest
+	grants   map[string]api.StorageGrantRequest
+	reclaims map[string]api.StorageGrantReclaimRequest
 	reports  map[string]api.ReconcileReport
 	runs     map[string]api.ReconciliationRun
 	runItems map[string][]api.ReconciliationItem
@@ -142,6 +144,8 @@ func newMemory() *Memory {
 		orderKey: map[string]string{},
 		inbox:    map[string]inboxRow{},
 		credits:  map[string]api.TopupCredit{},
+		grants:   map[string]api.StorageGrantRequest{},
+		reclaims: map[string]api.StorageGrantReclaimRequest{},
 		reports:  map[string]api.ReconcileReport{},
 		runs:     map[string]api.ReconciliationRun{},
 		runItems: map[string][]api.ReconciliationItem{},
@@ -158,6 +162,8 @@ func (m *Memory) deps() api.Deps {
 		Patrol:      m,
 		Creditor:    m,
 		Commissions: m,
+		StorageGrant: m,
+		StorageGrantReclaimer: m,
 		Audit:       m.audit,
 		Now:         func() time.Time { return m.now },
 		NewID:       m.newID,
@@ -185,6 +191,22 @@ func (m *Memory) CommissionCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.commits)
+}
+
+// GrantCount records how many storage entitlements the grant seam accepted; a
+// repeat reference key never adds a second row.
+func (m *Memory) GrantCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.grants)
+}
+
+// GrantByReference returns the stored grant under the reference key, if any.
+func (m *Memory) GrantByReference(referenceKey string) (api.StorageGrantRequest, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	grant, ok := m.grants[referenceKey]
+	return grant, ok
 }
 
 // seedProduct inserts one catalogue row. A credits product carries the credited
@@ -882,6 +904,46 @@ func (m *Memory) RecordCommission(_ context.Context, request api.CommissionReque
 	}
 	m.commits = append(m.commits, request)
 	return nil
+}
+
+// ---- api.StorageGrant ----
+
+func (m *Memory) IssueStorageGrant(_ context.Context, grant api.StorageGrantRequest) (api.StorageGrantResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.grants[grant.ReferenceKey]; ok {
+		return api.StorageGrantResult{AlreadyIssued: true}, nil
+	}
+	m.grants[grant.ReferenceKey] = grant
+	return api.StorageGrantResult{}, nil
+}
+
+// RevokeStorageGrant records one entitlement reclaim under the reference key.
+// A repeat call against the same key is idempotent: it overwrites the recorded
+// reclaim and writes nothing a second time.
+func (m *Memory) RevokeStorageGrant(_ context.Context, request api.StorageGrantReclaimRequest) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if request.ReferenceKey == "" {
+		return api.ErrInvalidRequest
+	}
+	m.reclaims[request.ReferenceKey] = request
+	return nil
+}
+
+// ReclaimCount records how many entitlements the reclaim seam accepted.
+func (m *Memory) ReclaimCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.reclaims)
+}
+
+// ReclaimByReference returns the stored reclaim under the reference key, if any.
+func (m *Memory) ReclaimByReference(referenceKey string) (api.StorageGrantReclaimRequest, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reclaim, ok := m.reclaims[referenceKey]
+	return reclaim, ok
 }
 
 // bundle is one wired implementation over one fake.

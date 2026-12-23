@@ -48,8 +48,9 @@ func TestPlatform_CanvasSubmitAndWritebackSQLite(t *testing.T) {
 	spec, _ := json.Marshal(map[string]any{
 		"version": 1, "capability": "image", "operations": []string{"text_to_image"},
 		"options": map[string]any{
-			"count": map[string]any{"min": 1, "max": 4},
-			"ratio": map[string]any{"values": []string{"1:1", "16:9"}},
+			"count":      map[string]any{"min": 1, "max": 4},
+			"ratio":      map[string]any{"values": []string{"1:1", "16:9"}},
+			"sizeSource": map[string]any{"values": []string{"default", "manual", "reference"}},
 		},
 	})
 	model, err := g.graph.LogicalModel.CreateModel(g.ctx, adminID, logicalmodelapi.LogicalModel{

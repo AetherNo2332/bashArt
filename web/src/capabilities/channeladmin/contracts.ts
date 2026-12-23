@@ -124,6 +124,29 @@ export interface AdminChannelHealthDTO {
   recent_failures: AdminRecentFailureDTO[]
 }
 
+/**
+ * 模型级健康快照（`GET /admin/channel-models/health`），按 channel_id 可选过滤。
+ * 成功率为 omitempty（无请求时不下发），recent_results 以 newest first 排列。
+ */
+export interface AdminChannelModelHealthDTO {
+  channel_id: string
+  channel_name: string
+  model_key: string
+  requests_24h: number
+  succeeded_24h: number
+  failed_24h: number
+  success_rate_24h?: number | null
+  requests_7d: number
+  succeeded_7d: number
+  failed_7d: number
+  success_rate_7d?: number | null
+  p95_latency_ms_24h: number
+  recent_results: boolean[]
+  last_error_code?: string
+  last_failed_at?: string
+  last_called_at?: string
+}
+
 /** 上游模型候选（`POST /admin/channels/{id}/upstream-fetch`）。 */
 export interface UpstreamCandidateDTO {
   model_key: string
@@ -163,6 +186,12 @@ export interface CallLogRecord {
   latency_ms: number
   error_summary: string
   created_at: string
+  /** 关联媒体资源标识；无媒体记录时缺省。 */
+  media_resource_id?: string
+  /** 媒体类型：image / video / audio。 */
+  media_kind?: string
+  /** 媒体原始文件名。 */
+  media_name?: string
 }
 
 /** 分页回执（后端 `CallLogPage`）。 */
@@ -180,6 +209,73 @@ export interface CallLogStats {
   avg_latency_ms: number
 }
 
+// ---------------------------------------------------------------------------
+// 运行总览分析 DTO（`GET /admin/api-logs/analytics`）
+// ---------------------------------------------------------------------------
+
+/** 总览 KPI 汇总；`success_rate` 0..1，无请求时为 null。 */
+export interface CallLogAnalyticsKpi {
+  total: number
+  succeeded: number
+  failed: number
+  success_rate: number | null
+  avg_latency_ms: number
+  p95_latency_ms: number
+  unique_users: number
+}
+
+/** 按日趋势点。 */
+export interface CallLogAnalyticsTrendPoint {
+  day: string
+  requests: number
+  succeeded: number
+  failed: number
+  success_rate: number
+  avg_latency_ms: number
+}
+
+/** 按模型聚合统计行。 */
+export interface CallLogAnalyticsModelStat {
+  model: string
+  capability: string
+  requests: number
+  succeeded: number
+  failed: number
+  success_rate: number
+  unique_users: number
+  avg_latency_ms: number
+}
+
+/** 按用户聚合统计行。 */
+export interface CallLogAnalyticsUserStat {
+  user_id: string
+  requests: number
+  succeeded: number
+  failed: number
+  success_rate: number
+  last_seen_at: string
+}
+
+/** 失败归因聚合行。 */
+export interface CallLogAnalyticsFailureStat {
+  model: string
+  capability: string
+  error_summary: string
+  count: number
+  last_seen_at: string
+}
+
+/** 运行总览分析回执；空集合为 `[]`，models/users/failures 后端截断 ≤50。 */
+export interface CallLogAnalytics {
+  from: string
+  to: string
+  kpi: CallLogAnalyticsKpi
+  trend: CallLogAnalyticsTrendPoint[]
+  models: CallLogAnalyticsModelStat[]
+  users: CallLogAnalyticsUserStat[]
+  failures: CallLogAnalyticsFailureStat[]
+}
+
 /** 调用日志读轴筛选；空值 / 未定义 / 空串省略不下发。 */
 export interface CallLogQuery {
   page?: number
@@ -190,6 +286,93 @@ export interface CallLogQuery {
   capability?: string
   status?: string
   keyword?: string
+  /** 起始时间（含），RFC3339 / RFC3339Nano；后端解析失败会回 400。 */
+  from?: string
+  /** 结束时间（含），RFC3339 / RFC3339Nano。 */
+  to?: string
+}
+
+// ---------------------------------------------------------------------------
+// 配置导入导出（凭证无关的可移植信封，camelCase 对齐后端 wire）
+// ---------------------------------------------------------------------------
+
+/** 后台渠道配置导出信封顶层。 */
+export interface ChannelTransferFileDTO {
+  format: string
+  version: number
+  exportedAt: string
+  channels: ChannelTransferChannelDTO[]
+}
+
+/** 导出信封中的单个渠道（不含任何凭证）。 */
+export interface ChannelTransferChannelDTO {
+  name: string
+  baseUrl: string
+  apiFormat?: string
+  sortOrder: number
+  enabled: boolean
+  concurrencyLimit: number
+  proxyUrl?: string
+  catalogProviderId?: string
+  models: ChannelTransferModelDTO[]
+}
+
+/** 导出信封中的单个渠道模型。 */
+export interface ChannelTransferModelDTO {
+  modelKey: string
+  providerModelKey?: string
+  displayName: string
+  channelLabel?: string
+  tags?: string
+  description?: string
+  icon?: string
+  sortOrder: number
+  capability: string
+  protocol: string
+  billingMode?: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  cacheWriteTokenPriceMicrocredits: number
+  referenceVideoUnitPriceMicrocredits?: number
+  referenceVideoOutputTokenPriceMicrocredits?: number
+  priceConfigured: boolean
+  enabled: boolean
+  priceCurrency?: string
+  capabilityConfig?: string
+  referenceVideoBilling?: string
+  priceTiers?: ChannelTransferTierDTO[]
+}
+
+/** 导出信封中的单个定价档。 */
+export interface ChannelTransferTierDTO {
+  selector?: string
+  resolution?: string
+  videoSeconds?: number
+  providerModelKey?: string
+  billingMode?: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  cacheWriteTokenPriceMicrocredits: number
+  tokenPriceRulesEnabled: boolean
+  tokenPriceRules?: string
+  referenceVideoUnitPriceMicrocredits?: number
+  referenceVideoOutputTokenPriceMicrocredits?: number
+  priceConfigured: boolean
+  enabled: boolean
+  priceVersion?: number
+}
+
+/** 导入回执：逐渠道成败与计数，不以 boolean 含糊表达。 */
+export interface ChannelTransferResultDTO {
+  createdChannels: string[]
+  updatedChannels: string[]
+  savedModels: number
+  savedTiers: number
+  errors: string[]
 }
 
 // ---------------------------------------------------------------------------

@@ -1,8 +1,16 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { FakeDevicePorts } from '@/foundation/device'
+import type { ProtocolMetadataDTO } from '@/capabilities/protocol'
 import type { AdminPorts } from '../model/ports'
-import type { AdminPaymentOrderView, AdminRow, ConfigAction } from '../model/types'
+import type {
+  AdminPaymentOrderView,
+  AdminRow,
+  ConfigAction,
+  LogicalModelDetailView,
+  LogicalModelDraft,
+  LogicalRouteDraft,
+} from '../model/types'
 import type { useAdminAction } from './use-admin-action'
 
 /**
@@ -36,6 +44,7 @@ let DeviceProvider: typeof import('@/shared/device/device-context')['DeviceProvi
 let createFakeDevicePorts: typeof import('@/foundation/device')['createFakeDevicePorts']
 let createUnavailableAdminPorts: typeof import('../api/unavailable-ports')['createUnavailableAdminPorts']
 let useAdminActionHook: typeof useAdminAction
+let capabilityOfFn: typeof import('./use-admin-action')['capabilityOf']
 
 beforeAll(async () => {
   const react = await import('react')
@@ -45,7 +54,7 @@ beforeAll(async () => {
   ;({ DeviceProvider } = await import('@/shared/device/device-context'))
   ;({ createFakeDevicePorts } = await import('@/foundation/device'))
   ;({ createUnavailableAdminPorts } = await import('../api/unavailable-ports'))
-  ;({ useAdminAction: useAdminActionHook } = await import('./use-admin-action'))
+  ;({ useAdminAction: useAdminActionHook, capabilityOf: capabilityOfFn } = await import('./use-admin-action'))
 })
 
 const EXPORT_ACTION: ConfigAction = {
@@ -81,6 +90,89 @@ const ORDER_EXPORT_ACTION: ConfigAction = {
   labelKey: 'admin.action.exportOrders',
   variant: 'outline',
   intent: 'exportPaymentOrders',
+}
+
+const EXPORT_CHANNELS_CONFIG_ACTION: ConfigAction = {
+  key: 'export',
+  labelKey: 'admin.action.export',
+  variant: 'ghost',
+  intent: 'exportChannelsConfig',
+}
+
+const IMPORT_CHANNELS_CONFIG_ACTION: ConfigAction = {
+  key: 'import',
+  labelKey: 'admin.action.import',
+  variant: 'ghost',
+  intent: 'importChannelsConfig',
+}
+
+const CREATE_LOGICAL_MODEL_ACTION: ConfigAction = {
+  key: 'new',
+  labelKey: 'admin.common.new',
+  variant: 'default',
+  intent: 'createLogicalModel',
+}
+
+const PUBLISH_LOGICAL_REVISION_ACTION: ConfigAction = {
+  key: 'publish',
+  labelKey: 'admin.logicalModel.action.publish',
+  variant: 'outline',
+  intent: 'publishLogicalRevision',
+}
+
+const MANAGE_LOGICAL_ROUTES_ACTION: ConfigAction = {
+  key: 'routes',
+  labelKey: 'admin.logicalModel.action.routes',
+  variant: 'ghost',
+  intent: 'manageLogicalRoutes',
+}
+
+const ARCHIVE_LOGICAL_MODEL_ACTION: ConfigAction = {
+  key: 'archive',
+  labelKey: 'admin.common.delete',
+  variant: 'danger',
+  intent: 'archiveLogicalModel',
+}
+
+const MODEL_ROW: AdminRow = {
+  id: 'lm-1',
+  code: 'gpt-x',
+  name: 'GPT X',
+  capability: 'chat',
+  status: 'active',
+  time: '2026-12-21T00:00:00Z',
+}
+
+const MODEL_DETAIL: LogicalModelDetailView = {
+  model: {
+    id: 'lm-1',
+    code: 'gpt-x',
+    name: 'GPT X',
+    capability: 'chat',
+    enabled: true,
+    revisionSequence: 2,
+    updatedAt: '2026-12-21T00:00:00Z',
+  },
+  revision: {
+    id: 'rev-1',
+    version: 2,
+    capabilitySpecJson: '{}',
+    defaultOptionsJson: '{}',
+  },
+  routes: [],
+  priceSkus: [],
+}
+
+const MODEL_DRAFT: LogicalModelDraft = {
+  code: 'gpt-x',
+  name: 'GPT X',
+  icon: '',
+  description: '',
+  capability: 'chat',
+  enabled: true,
+  sortOrder: 0,
+  pricePolicy: 'per_token',
+  billingMode: 'usage',
 }
 
 const ORDER_ROW: AdminRow = {
@@ -708,6 +800,550 @@ describe('useAdminAction', () => {
         messageKey: 'admin.payment.notice.failed',
         detail: 'unavailable: payment provider unavailable',
       })
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('公告/横幅编辑与关闭把行内 revision 作为 expected_revision 传给写端口', async () => {
+    const calls: unknown[] = []
+    let reloads = 0
+    const h = mount(
+      {
+        updateAnnouncement: async (id, _input, expectedRevision) => {
+          calls.push(['updateAnnouncement', id, expectedRevision])
+          return { ok: true, key: id, revision: expectedRevision + 1 }
+        },
+        closeAnnouncement: async (id, expectedRevision) => {
+          calls.push(['closeAnnouncement', id, expectedRevision])
+          return { ok: true, key: id, revision: expectedRevision + 1 }
+        },
+        updateBanner: async (id, _input, expectedRevision) => {
+          calls.push(['updateBanner', id, expectedRevision])
+          return { ok: true, key: id, revision: expectedRevision + 1 }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    const announcementRow: AdminRow = { id: 'a1', revision: 3, title: '公告' }
+    const bannerRow: AdminRow = { id: 'b1', revision: 5, title: '横幅' }
+    try {
+      act(() =>
+        h.api.triggerAction(
+          { key: 'edit', labelKey: 'admin.common.edit', intent: 'editAnnouncement' },
+          announcementRow,
+        ),
+      )
+      await runAction(() =>
+        h.api.submitAnnouncement({
+          title: '新公告',
+          content: '内容',
+          imageResourceId: '',
+          level: 'info',
+          pinned: false,
+        }),
+      )
+      expect(h.api.announcementDialog).toBeNull()
+
+      act(() =>
+        h.api.triggerAction(
+          { key: 'close', labelKey: 'admin.common.close', intent: 'closeAnnouncement' },
+          announcementRow,
+        ),
+      )
+      await runAction(() => h.api.confirmRowAction())
+      expect(h.api.confirmState).toBeNull()
+
+      act(() =>
+        h.api.triggerAction(
+          { key: 'edit', labelKey: 'admin.common.edit', intent: 'editBanner' },
+          bannerRow,
+        ),
+      )
+      await runAction(() =>
+        h.api.submitBanner({
+          title: '新横幅',
+          titleRuns: [],
+          noticeType: 'notice',
+          link: '',
+          status: 'active',
+          sortOrder: 0,
+          startsAt: null,
+          endsAt: null,
+        }),
+      )
+      expect(h.api.bannerDialog).toBeNull()
+
+      expect(calls).toEqual([
+        ['updateAnnouncement', 'a1', 3],
+        ['closeAnnouncement', 'a1', 3],
+        ['updateBanner', 'b1', 5],
+      ])
+      expect(reloads).toBe(3)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('公告/横幅写冲突落 conflict 提示，不伪造成功、不刷新列表', async () => {
+    let reloads = 0
+    const conflict = { ok: false as const, kind: 'conflict', message: 'announcement revision is stale' }
+    const h = mount(
+      {
+        updateAnnouncement: async () => conflict,
+        closeAnnouncement: async () => conflict,
+        updateBanner: async () => conflict,
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    const announcementRow: AdminRow = { id: 'a1', revision: 1, title: '公告' }
+    const bannerRow: AdminRow = { id: 'b1', revision: 1, title: '横幅' }
+    try {
+      act(() =>
+        h.api.triggerAction(
+          { key: 'edit', labelKey: 'admin.common.edit', intent: 'editAnnouncement' },
+          announcementRow,
+        ),
+      )
+      await runAction(() =>
+        h.api.submitAnnouncement({
+          title: '新公告',
+          content: '内容',
+          imageResourceId: '',
+          level: 'info',
+          pinned: false,
+        }),
+      )
+      expect(h.api.announcementDialog).not.toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.action.notice.conflict',
+      })
+
+      act(() =>
+        h.api.triggerAction(
+          { key: 'close', labelKey: 'admin.common.close', intent: 'closeAnnouncement' },
+          announcementRow,
+        ),
+      )
+      await runAction(() => h.api.confirmRowAction())
+      expect(h.api.confirmState).not.toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.action.notice.conflict',
+      })
+
+      act(() =>
+        h.api.triggerAction(
+          { key: 'edit', labelKey: 'admin.common.edit', intent: 'editBanner' },
+          bannerRow,
+        ),
+      )
+      await runAction(() =>
+        h.api.submitBanner({
+          title: '新横幅',
+          titleRuns: [],
+          noticeType: 'notice',
+          link: '',
+          status: 'active',
+          sortOrder: 0,
+          startsAt: null,
+          endsAt: null,
+        }),
+      )
+      expect(h.api.bannerDialog).not.toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.action.notice.conflict',
+      })
+      expect(reloads).toBe(0)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('渠道配置导出：真实 Blob 经设备端口下载 channels.json，成功落 info Notice', async () => {
+    const blob = new Blob(['{"format":"bashart.system-channels"}'], { type: 'application/json' })
+    const h = mount({ exportChannelsConfig: async () => blob })
+    try {
+      await runAction(() => h.api.triggerAction(EXPORT_CHANNELS_CONFIG_ACTION))
+      expect(h.device.downloads).toEqual([
+        { url: 'blob:fake-device/1', filename: 'channels.json' },
+      ])
+      expect(h.device.activeObjectUrls.size).toBe(0)
+      expect(h.device.revokedObjectUrls).toEqual(['blob:fake-device/1'])
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.channel.exportConfig.done',
+      })
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('渠道配置导出：端口返回 null / 抛异常落不可用提示，不落假文件', async () => {
+    for (const override of [
+      { exportChannelsConfig: async () => null },
+      {
+        exportChannelsConfig: async () => {
+          throw new Error('offline')
+        },
+      },
+    ]) {
+      const h = mount(override)
+      try {
+        await runAction(() => h.api.triggerAction(EXPORT_CHANNELS_CONFIG_ACTION))
+        expect(h.device.downloads).toEqual([])
+        expect(h.api.notice).toEqual({
+          tone: 'warning',
+          messageKey: 'admin.channel.exportConfig.unavailable',
+        })
+      } finally {
+        h.dispose()
+      }
+    }
+  })
+
+  test('渠道配置导入：intent 只清 Notice，文件由 importChannelsConfigFile 交给端口', async () => {
+    let reloads = 0
+    const h = mount(
+      {
+        importChannelsConfig: async () => ({
+          ok: true,
+          created: ['c1'],
+          updated: ['c2'],
+          savedModels: 3,
+          savedTiers: 2,
+          errors: [],
+        }),
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    const file = new win.File(['{}'], 'channels.json', { type: 'application/json' }) as unknown as File
+    try {
+      act(() => h.api.triggerAction(IMPORT_CHANNELS_CONFIG_ACTION))
+      expect(h.api.notice).toBeNull()
+      await runAction(() => h.api.importChannelsConfigFile(file))
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.channel.importConfig.done',
+        params: { created: 1, updated: 1, models: 3, tiers: 2, failed: 0 },
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('渠道配置导入：部分成功落 warning（含失败计数），失败 / 异常保留真实明细不刷新', async () => {
+    let reloads = 0
+    const h = mount(
+      {
+        importChannelsConfig: async (file) => {
+          if (file.name === 'partial.json') {
+            return {
+              ok: true,
+              created: [],
+              updated: ['c1'],
+              savedModels: 0,
+              savedTiers: 1,
+              errors: ['skip: bad channel'],
+            }
+          }
+          if (file.name === 'failed.json') {
+            return { ok: false, kind: 'invalid_format', message: 'bad format' }
+          }
+          throw new Error('offline')
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      await runAction(() =>
+        h.api.importChannelsConfigFile(
+          new win.File(['{}'], 'partial.json', { type: 'application/json' }) as unknown as File,
+        ),
+      )
+      expect(h.api.notice).toEqual({
+        tone: 'warning',
+        messageKey: 'admin.channel.importConfig.partial',
+        params: { created: 0, updated: 1, models: 0, tiers: 1, failed: 1 },
+      })
+      expect(reloads).toBe(1)
+
+      await runAction(() =>
+        h.api.importChannelsConfigFile(
+          new win.File(['{}'], 'failed.json', { type: 'application/json' }) as unknown as File,
+        ),
+      )
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.channel.importConfig.failed',
+        detail: 'bad format',
+      })
+      expect(reloads).toBe(1)
+
+      await runAction(() =>
+        h.api.importChannelsConfigFile(
+          new win.File(['{}'], 'throws.json', { type: 'application/json' }) as unknown as File,
+        ),
+      )
+      expect(h.api.notice).toEqual({
+        tone: 'danger',
+        messageKey: 'admin.channel.importConfig.failed',
+        detail: '',
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('逻辑模型新建：intent 打开编辑器，提交走 create 端口并在成功后关闭刷新', async () => {
+    const calls: LogicalModelDraft[] = []
+    let reloads = 0
+    const h = mount(
+      {
+        createLogicalModel: async (input) => {
+          calls.push(input)
+          return { ok: true, key: 'lm-1', revision: null }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(CREATE_LOGICAL_MODEL_ACTION))
+      expect(h.api.logicalModelDialog).toEqual({
+        intent: 'createLogicalModel',
+        row: null,
+        submitting: false,
+      })
+      await runAction(() => h.api.submitLogicalModel(MODEL_DRAFT))
+      expect(calls).toEqual([MODEL_DRAFT])
+      expect(h.api.logicalModelDialog).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.logicalModel.notice.created',
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('发布修订：行内动作打开发布弹窗并按行 id 提交 JSON', async () => {
+    const calls: Array<{ modelId: string; input: { capabilitySpecJson: string; defaultOptionsJson: string } }> = []
+    let reloads = 0
+    const h = mount(
+      {
+        publishLogicalRevision: async (modelId, input) => {
+          calls.push({ modelId, input })
+          return { ok: true, key: 'rev-1', revision: 2 }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(PUBLISH_LOGICAL_REVISION_ACTION, MODEL_ROW))
+      expect(h.api.publishDialog).toEqual({
+        modelId: 'lm-1',
+        code: 'gpt-x',
+        submitting: false,
+      })
+      const input = { capabilitySpecJson: '{"chat":true}', defaultOptionsJson: '{"temp":0.7}' }
+      await runAction(() => h.api.submitLogicalRevision(input))
+      expect(calls).toEqual([{ modelId: 'lm-1', input }])
+      expect(h.api.publishDialog).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.logicalModel.notice.published',
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('归档逻辑模型：确认后调 archive 端口，成功落 archived 提示并刷新', async () => {
+    const calls: string[] = []
+    let reloads = 0
+    const h = mount(
+      {
+        archiveLogicalModel: async (id) => {
+          calls.push(id)
+          return { ok: true, key: id, revision: null }
+        },
+      },
+      { onReload: () => (reloads += 1) },
+    )
+    try {
+      act(() => h.api.triggerAction(ARCHIVE_LOGICAL_MODEL_ACTION, MODEL_ROW))
+      expect(h.api.confirmState?.intent).toBe('archiveLogicalModel')
+      await runAction(() => h.api.confirmRowAction())
+      expect(calls).toEqual(['lm-1'])
+      expect(h.api.confirmState).toBeNull()
+      expect(h.api.notice).toEqual({
+        tone: 'info',
+        messageKey: 'admin.logicalModel.notice.archived',
+      })
+      expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('路由动作拉取详情并冻结 revisionId：保存时覆盖过期入参并刷新 detail', async () => {
+    const calls: LogicalRouteDraft[] = []
+    let detailReads = 0
+    const refreshed: LogicalModelDetailView = {
+      ...MODEL_DETAIL,
+      routes: [
+        { id: 'r1', revisionId: 'rev-1', channelModelId: 'cm-1', enabled: true, priority: 1, weight: 1 },
+      ],
+    }
+    const h = mount({
+      getLogicalModelDetail: async () => {
+        detailReads += 1
+        return detailReads === 1 ? MODEL_DETAIL : refreshed
+      },
+      saveLogicalRoute: async (input) => {
+        calls.push(input)
+        return { ok: true, key: 'r1', revision: null }
+      },
+    })
+    try {
+      await runAction(() =>
+        h.api.triggerRowAction(MANAGE_LOGICAL_ROUTES_ACTION, MODEL_ROW, [MODEL_ROW], 'model'),
+      )
+      expect(h.api.logicDetailDialog).toMatchObject({
+        mode: 'routes',
+        modelId: 'lm-1',
+        code: 'gpt-x',
+        revisionId: 'rev-1',
+        loading: false,
+        submitting: false,
+      })
+      expect(h.api.logicDetailDialog?.detail).toEqual(MODEL_DETAIL)
+
+      await runAction(() =>
+        h.api.saveLogicRoute({
+          id: 'r1',
+          logicalModelRevisionId: 'stale-revision',
+          channelModelId: 'cm-1',
+          enabled: true,
+          priority: 1,
+          weight: 1,
+        }),
+      )
+      expect(calls).toEqual([
+        {
+          id: 'r1',
+          logicalModelRevisionId: 'rev-1',
+          channelModelId: 'cm-1',
+          enabled: true,
+          priority: 1,
+          weight: 1,
+        },
+      ])
+      expect(h.api.logicDetailDialog?.detail).toEqual(refreshed)
+      expect(h.api.notice).toEqual({ tone: 'info', messageKey: 'admin.logicalModel.notice.saved' })
+      expect(detailReads).toBe(2)
+
+      act(() => h.api.cancelLogicDialog())
+      expect(h.api.logicDetailDialog).toBeNull()
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('模型未发布修订时禁止写路由 / SKU：落 noRevision 且不发请求', async () => {
+    let writes = 0
+    const h = mount({
+      getLogicalModelDetail: async () => ({ ...MODEL_DETAIL, revision: undefined }),
+      saveLogicalRoute: async () => {
+        writes += 1
+        return { ok: true, key: 'r1', revision: null }
+      },
+      saveLogicalPriceSKU: async () => {
+        writes += 1
+        return { ok: true, key: 'sku-1', revision: null }
+      },
+    })
+    try {
+      await runAction(() =>
+        h.api.triggerRowAction(MANAGE_LOGICAL_ROUTES_ACTION, MODEL_ROW, [MODEL_ROW], 'model'),
+      )
+      expect(h.api.logicDetailDialog?.revisionId).toBeNull()
+      await runAction(() =>
+        h.api.saveLogicRoute({
+          logicalModelRevisionId: 'rev-9',
+          channelModelId: 'cm-1',
+          enabled: true,
+          priority: 0,
+          weight: 1,
+        }),
+      )
+      expect(writes).toBe(0)
+      expect(h.api.notice).toEqual({
+        tone: 'warning',
+        messageKey: 'admin.logicalModel.notice.noRevision',
+      })
+      expect(h.api.logicDetailDialog).not.toBeNull()
+    } finally {
+      h.dispose()
+    }
+  })
+})
+
+describe('use-admin-action：协议目录按需加载与能力规格查表', () => {
+  const CREATE_CHANNEL_MODEL: ConfigAction = {
+    key: 'createChannelModel',
+    labelKey: 'admin.action.createChannelModel',
+    intent: 'createChannelModel',
+  }
+  const PUBLISH_ACTION: ConfigAction = {
+    key: 'publishLogicalRevision',
+    labelKey: 'admin.action.publishLogicalRevision',
+    intent: 'publishLogicalRevision',
+  }
+  const PROTOCOL_ROW: ProtocolMetadataDTO = {
+    id: 'acme.video.v1',
+    version: '1',
+    name: 'Acme Video',
+    vendor: 'acme',
+    categories: ['video'],
+    scopes: ['admin.system-channel'],
+    enabled: true,
+    capabilities: { quality: { control: 'select', kind: 'quality', values: ['high'] } },
+  }
+
+  test('打开渠道模型弹窗读一次目录并缓存；按协议 id 查能力规格', async () => {
+    let calls = 0
+    const h = mount({
+      listProtocols: async () => {
+        calls += 1
+        return [PROTOCOL_ROW]
+      },
+    })
+    try {
+      await runAction(() => h.api.triggerAction(CREATE_CHANNEL_MODEL))
+      expect(calls).toBe(1)
+      expect(h.api.protocols).toEqual([PROTOCOL_ROW])
+
+      await runAction(() => h.api.triggerAction(CREATE_CHANNEL_MODEL))
+      expect(calls).toBe(1)
+
+      expect(capabilityOfFn(h.api.protocols, 'acme.video.v1')).toEqual(PROTOCOL_ROW.capabilities)
+      expect(capabilityOfFn(h.api.protocols, 'missing')).toBeUndefined()
+      expect(capabilityOfFn(h.api.protocols, undefined)).toBeUndefined()
+
+      // 行携带协议 id（装配层按 source_channel_model_id 解析）时发布弹窗拿到能力规格；
+      // 缺省行降级为 undefined（Textarea）。
+      await runAction(() => h.api.triggerAction(PUBLISH_ACTION, { ...MODEL_ROW, protocolId: PROTOCOL_ROW.id }))
+      expect(h.api.publishDialog?.protocolId).toBe(PROTOCOL_ROW.id)
+      expect(h.api.publishCapabilitySpec).toEqual(PROTOCOL_ROW.capabilities)
+      await runAction(() => h.api.triggerAction(PUBLISH_ACTION, MODEL_ROW))
+      expect(h.api.publishCapabilitySpec).toBeUndefined()
     } finally {
       h.dispose()
     }

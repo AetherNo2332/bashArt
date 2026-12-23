@@ -4,11 +4,14 @@
 package infra
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
+
+	"bashart/backend/foundation/credential"
 )
 
 // Config is the complete process configuration. Values arrive from the
@@ -23,9 +26,10 @@ type Config struct {
 	Timezone        string
 	Database        DatabaseConfig
 	Redis           RedisConfig
-	// SMTP is the outbound mail transport. Entirely empty means mail is not
-	// configured (identity's mail port keeps answering 503); a partial block is
-	// a configuration error, never a silently disabled mailer.
+	// SMTP is the optional env bootstrap default for the admin-managed mail
+	// transport. Entirely empty means no bootstrap row is seeded (runtime mail
+	// still reads the persisted mail_config row and fails closed when absent or
+	// disabled); a partial block is a configuration error.
 	SMTP SMTPConfig
 	// BillingProvider is the active payment provider name. It arrives from
 	// BASHART_BILLING_PROVIDER and is injected into billing.New; the capability
@@ -41,25 +45,116 @@ type Config struct {
 	// endpoint). The zero value is the local backend; a partial S3 block is a
 	// configuration error, never a silently degraded object store.
 	Storage StorageConfig
+	// CredentialKey is the AES-256 key (hex, 64 characters in BASHART_CREDENTIAL_KEY)
+	// that seals persisted secrets such as the mail_config SMTP password. It is
+	// decoded here but required by the process startup (main.run), so hand-built
+	// test configurations may leave it nil; any non-empty value must be exactly
+	// 32 bytes or LoadConfig fails closed.
+	CredentialKey []byte
 }
 
 // StorageConfig selects the object-store backend and carries the S3-compatible
-// endpoint settings. Driver is "local" (default) or "s3".
+// endpoint settings. Driver is "local" (default), "s3", "aliyun", "tencent",
+// "volcengine" or "qiniu".
 type StorageConfig struct {
-	Driver string
-	S3     S3Config
+	Driver     string
+	Local      LocalConfig
+	S3         S3Config
+	Aliyun     AliyunConfig
+	Tencent    TencentConfig
+	Volcengine VolcengineConfig
+	Qiniu      QiniuConfig
+	// Delivery carries the read-exit policy resolved for the active placement.
+	// It is a neutral fact set shared across drivers; infra recomputes no rule.
+	Delivery Delivery
+}
+
+// LocalConfig describes the local-volume driver: the staging disk and the
+// public origin used when no remote OSS is enabled. PublicBaseURL is the
+// public root URL the browser fetches local objects from; it is required for
+// the local driver. It must be an http/https root without credentials, query
+// or fragment, and without an /api suffix.
+type LocalConfig struct {
+	PublicBaseURL string
 }
 
 // S3Config describes the S3-compatible object-store driver. Region defaults
-// to us-east-1 when empty; Secure defaults to true, PathStyle defaults to true.
+// to us-east-1 when empty; Secure defaults to true. PathStyle is resolved by
+// the preset/endpoint rule unless PathStyleExplicit records an operator override.
 type S3Config struct {
 	Endpoint        string
 	Region          string
 	Bucket          string
 	AccessKeyID     string
 	SecretAccessKey string
-	Secure          bool
-	PathStyle       bool
+	// SessionToken is the optional temporary STS session token. Empty means a
+	// long-term AK/SK pair; it is passed as the third static-V4 credential.
+	SessionToken string
+	// Preset selects the S3-compatible service: aws, r2, b2, rustfs or custom.
+	// The preset supplies default region/endpoint/bucket-lookup style; custom
+	// applies no preset default.
+	Preset string
+	Secure bool
+	// PathStyle is the resolved bucket-lookup style. PathStyleExplicit marks it
+	// as an explicit operator override; when false the preset/endpoint rule
+	// selects the style.
+	PathStyle         bool
+	PathStyleExplicit bool
+	// AllowedPrivateHosts are exact-match hostnames permitted on plain http://
+	// endpoints in addition to loopback/private addresses.
+	AllowedPrivateHosts []string
+	// CDNBaseURL is the optional public CDN origin/base URL that fronts the
+	// bucket. It mirrors the persisted storage.system cdn_base_url setting.
+	CDNBaseURL string
+}
+
+// AliyunConfig describes the Alibaba Cloud OSS native V1-signature driver. It
+// carries no SDK: the driver builds and signs OSS requests by hand.
+type AliyunConfig struct {
+	Endpoint        string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+	CDNBaseURL      string
+}
+
+// TencentConfig describes the Tencent Cloud COS v5-signature driver. It
+// carries no SDK: the driver builds and signs COS requests by hand.
+type TencentConfig struct {
+	Endpoint        string
+	Region          string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+	CDNBaseURL      string
+}
+
+// VolcengineConfig describes the Volcengine TOS driver. TOS reuses the SigV4
+// S3-compatible path (minio-go); no TOS SDK is imported. TOS keeps long-term
+// AK/SK only: the persisted config carries no session token and no path-style
+// toggle — the driver forces virtual-hosted access and drops the session token
+// at construction.
+type VolcengineConfig struct {
+	Endpoint        string
+	Region          string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+	CDNBaseURL      string
+}
+
+// QiniuConfig describes the Qiniu Kodo driver. Uploads use the hand-signed
+// Kodo FormUploader token (standard library, no SDK); private reads use the
+// Kodo private-domain v2 signature or the reused S3-compatible SigV4 path.
+// Region is one of the accepted Kodo zones; Endpoint is an optional upload-host
+// override, falling back to the zone's default upload host.
+type QiniuConfig struct {
+	Endpoint        string
+	Region          string
+	Bucket          string
+	AccessKeyID     string
+	SecretAccessKey string
+	CDNBaseURL      string
 }
 
 // DatabaseConfig describes the SQL pool.
@@ -112,6 +207,38 @@ const (
 	envStorageS3Region          = "BASHART_STORAGE_S3_REGION"
 	envStorageS3Secure          = "BASHART_STORAGE_S3_SECURE"
 	envStorageS3PathStyle       = "BASHART_STORAGE_S3_PATH_STYLE"
+	envStorageS3SessionToken     = "BASHART_STORAGE_S3_SESSION_TOKEN"
+	envStorageS3Preset          = "BASHART_STORAGE_S3_PRESET"
+	envStorageS3AllowedHosts    = "BASHART_STORAGE_S3_ALLOWED_PRIVATE_HOSTS"
+	envStorageS3CDNBaseURL     = "BASHART_STORAGE_CDN_BASE_URL"
+	envStorageAliyunEndpoint   = "BASHART_STORAGE_ALIYUN_ENDPOINT"
+	envStorageAliyunBucket     = "BASHART_STORAGE_ALIYUN_BUCKET"
+	envStorageAliyunAccessKey  = "BASHART_STORAGE_ALIYUN_ACCESS_KEY_ID"
+	envStorageAliyunSecretKey  = "BASHART_STORAGE_ALIYUN_SECRET_ACCESS_KEY"
+	envStorageAliyunCDNBaseURL = "BASHART_STORAGE_ALIYUN_CDN_BASE_URL"
+	envStorageTencentEndpoint  = "BASHART_STORAGE_TENCENT_ENDPOINT"
+	envStorageTencentRegion     = "BASHART_STORAGE_TENCENT_REGION"
+	envStorageTencentBucket     = "BASHART_STORAGE_TENCENT_BUCKET"
+	envStorageTencentAccessKey  = "BASHART_STORAGE_TENCENT_ACCESS_KEY_ID"
+	envStorageTencentSecretKey  = "BASHART_STORAGE_TENCENT_SECRET_ACCESS_KEY"
+	envStorageTencentCDNBaseURL = "BASHART_STORAGE_TENCENT_CDN_BASE_URL"
+	envStorageVolcengineEndpoint   = "BASHART_STORAGE_VOLCENGINE_ENDPOINT"
+	envStorageVolcengineRegion      = "BASHART_STORAGE_VOLCENGINE_REGION"
+	envStorageVolcengineBucket      = "BASHART_STORAGE_VOLCENGINE_BUCKET"
+	envStorageVolcengineAccessKey   = "BASHART_STORAGE_VOLCENGINE_ACCESS_KEY_ID"
+	envStorageVolcengineSecretKey   = "BASHART_STORAGE_VOLCENGINE_SECRET_ACCESS_KEY"
+	envStorageVolcengineCDNBaseURL  = "BASHART_STORAGE_VOLCENGINE_CDN_BASE_URL"
+	envStorageQiniuEndpoint         = "BASHART_STORAGE_QINIU_ENDPOINT"
+	envStorageQiniuRegion           = "BASHART_STORAGE_QINIU_REGION"
+	envStorageQiniuBucket           = "BASHART_STORAGE_QINIU_BUCKET"
+	envStorageQiniuAccessKey        = "BASHART_STORAGE_QINIU_ACCESS_KEY_ID"
+	envStorageQiniuSecretKey        = "BASHART_STORAGE_QINIU_SECRET_ACCESS_KEY"
+	envStorageQiniuCDNBaseURL       = "BASHART_STORAGE_QINIU_CDN_BASE_URL"
+	envStorageLocalPublicBaseURL    = "BASHART_STORAGE_LOCAL_PUBLIC_BASE_URL"
+	envStorageCDNAuthMode           = "BASHART_STORAGE_CDN_AUTH_MODE"
+	envStorageRequireCDN            = "BASHART_STORAGE_REQUIRE_CDN"
+	envStorageAllowPrivateProxy     = "BASHART_STORAGE_ALLOW_PRIVATE_PROXY"
+	envCredentialKey                = "BASHART_CREDENTIAL_KEY"
 )
 
 // s3EnvNames is the full BASHART_STORAGE_S3_* roster. A local driver must not
@@ -125,6 +252,63 @@ var s3EnvNames = []string{
 	envStorageS3Region,
 	envStorageS3Secure,
 	envStorageS3PathStyle,
+	envStorageS3SessionToken,
+	envStorageS3Preset,
+	envStorageS3AllowedHosts,
+	envStorageS3CDNBaseURL,
+}
+
+// aliyunEnvNames is the full BASHART_STORAGE_ALIYUN_* roster. A local driver
+// must not have any of them set: a stray Aliyun variable on a local deployment
+// would be silently ignored otherwise.
+var aliyunEnvNames = []string{
+	envStorageAliyunEndpoint,
+	envStorageAliyunBucket,
+	envStorageAliyunAccessKey,
+	envStorageAliyunSecretKey,
+	envStorageAliyunCDNBaseURL,
+}
+
+// tencentEnvNames is the full BASHART_STORAGE_TENCENT_* roster. A local driver
+// must not have any of them set: a stray Tencent variable on a local
+// deployment would be silently ignored otherwise.
+var tencentEnvNames = []string{
+	envStorageTencentEndpoint,
+	envStorageTencentRegion,
+	envStorageTencentBucket,
+	envStorageTencentAccessKey,
+	envStorageTencentSecretKey,
+	envStorageTencentCDNBaseURL,
+}
+
+// volcengineEnvNames is the full BASHART_STORAGE_VOLCENGINE_* roster. A local
+// driver must not have any of them set: a stray Volcengine variable on a local
+// deployment would be silently ignored otherwise.
+var volcengineEnvNames = []string{
+	envStorageVolcengineEndpoint,
+	envStorageVolcengineRegion,
+	envStorageVolcengineBucket,
+	envStorageVolcengineAccessKey,
+	envStorageVolcengineSecretKey,
+	envStorageVolcengineCDNBaseURL,
+}
+
+// qiniuEnvNames is the full BASHART_STORAGE_QINIU_* roster. A local driver must
+// not have any of them set: a stray Qiniu variable on a local deployment would
+// be silently ignored otherwise.
+var qiniuEnvNames = []string{
+	envStorageQiniuEndpoint,
+	envStorageQiniuRegion,
+	envStorageQiniuBucket,
+	envStorageQiniuAccessKey,
+	envStorageQiniuSecretKey,
+	envStorageQiniuCDNBaseURL,
+}
+
+// localEnvNames is the BASHART_STORAGE_LOCAL_* roster. These variables belong
+// to the local driver; the remote-driver rosters above are rejected on local.
+var localEnvNames = []string{
+	envStorageLocalPublicBaseURL,
 }
 
 // DefaultS3Region is the fallback region when BASHART_STORAGE_S3_REGION is
@@ -162,6 +346,11 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 		// never that the provider name is optional.
 		BillingProvider: valueOr(strings.TrimSpace(lookup("BASHART_BILLING_PROVIDER")), "disabled"),
 	}
+	credentialKey, err := loadCredentialKey(lookup)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.CredentialKey = credentialKey
 	reviewStaleAfter, err := positiveDurationEnv(lookup, "BASHART_BILLING_REVIEW_STALE_AFTER", DefaultBillingReviewStaleAfter)
 	if err != nil {
 		return Config{}, err
@@ -209,9 +398,9 @@ func LoadConfig(lookup func(string) string) (Config, error) {
 	return cfg, nil
 }
 
-// loadSMTPConfig reads the BASHART_SMTP_* block. All five variables empty means
-// mail is intentionally disabled and yields the zero config. Anything else must
-// be a complete transport: Host, Port (1..65535) and From are required; Username
+// loadSMTPConfig reads the BASHART_SMTP_* bootstrap block. All five variables
+// empty yields the zero config (no bootstrap row seeded). Anything else must be
+// a complete transport: Host, Port (1..65535) and From are required; Username
 // and Password are either both set (PLAIN auth) or both empty.
 func loadSMTPConfig(lookup func(string) string) (SMTPConfig, error) {
 	cfg := SMTPConfig{
@@ -274,7 +463,27 @@ func (c Config) Validate() error {
 	if err := validateStorageConfig(c.Storage); err != nil {
 		return err
 	}
+	if len(c.CredentialKey) != 0 && len(c.CredentialKey) != credential.KeySize {
+		return fmt.Errorf("%w: CredentialKey must be %d bytes", ErrInvalidConfig, credential.KeySize)
+	}
 	return nil
+}
+
+// loadCredentialKey reads BASHART_CREDENTIAL_KEY. Unset is returned as nil so
+// LoadConfig stays usable for tests and for callers that only inspect other
+// sections; startup (main.run) requires the key. Any present value must be
+// exactly 64 hex characters (32 bytes), otherwise LoadConfig fails closed
+// naming the variable instead of silently running without encryption.
+func loadCredentialKey(lookup func(string) string) ([]byte, error) {
+	raw := strings.TrimSpace(lookup(envCredentialKey))
+	if raw == "" {
+		return nil, nil
+	}
+	key, err := hex.DecodeString(raw)
+	if err != nil || len(key) != credential.KeySize {
+		return nil, fmt.Errorf("%w: %s must be %d hex characters (%d bytes)", ErrInvalidConfig, envCredentialKey, credential.KeySize*2, credential.KeySize)
+	}
+	return key, nil
 }
 
 func valueOr(v, fallback string) string {
@@ -311,18 +520,127 @@ func loadStorageConfig(lookup func(string) string) (StorageConfig, error) {
 		driver = "local"
 	}
 	switch driver {
-	case "local", "s3":
+	case "local", "s3", "aliyun", "tencent", "volcengine", "qiniu":
 	default:
-		return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_DRIVER %q must be local or s3", ErrInvalidConfig, driver)
+		return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_DRIVER %q must be local, s3, aliyun, tencent, volcengine or qiniu", ErrInvalidConfig, driver)
+	}
+
+	delivery, err := loadDeliveryConfig(lookup)
+	if err != nil {
+		return StorageConfig{}, err
 	}
 
 	if driver == "local" {
-		for _, name := range s3EnvNames {
+		for _, name := range append(append(append(append(append([]string{}, s3EnvNames...), aliyunEnvNames...), tencentEnvNames...), volcengineEnvNames...), qiniuEnvNames...) {
 			if lookup(name) != "" {
 				return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_DRIVER=local must not set %s", ErrInvalidConfig, name)
 			}
 		}
-		return StorageConfig{Driver: "local"}, nil
+		base := strings.TrimSpace(lookup(envStorageLocalPublicBaseURL))
+		if base != "" {
+			normalized, err := ValidatePublicResourceBaseURL(base)
+			if err != nil {
+				return StorageConfig{}, err
+			}
+			base = normalized
+		}
+		return StorageConfig{Driver: "local", Local: LocalConfig{PublicBaseURL: base}, Delivery: delivery}, nil
+	}
+
+	if driver == "tencent" {
+		cos := TencentConfig{
+			Endpoint:        strings.TrimSpace(lookup(envStorageTencentEndpoint)),
+			Region:          strings.TrimSpace(lookup(envStorageTencentRegion)),
+			Bucket:          strings.TrimSpace(lookup(envStorageTencentBucket)),
+			AccessKeyID:     strings.TrimSpace(lookup(envStorageTencentAccessKey)),
+			SecretAccessKey: lookup(envStorageTencentSecretKey),
+			CDNBaseURL:      strings.TrimSpace(lookup(envStorageTencentCDNBaseURL)),
+		}
+		switch {
+		case cos.Endpoint == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_TENCENT_ENDPOINT is required for driver=tencent", ErrInvalidConfig)
+		case cos.Bucket == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_TENCENT_BUCKET is required for driver=tencent", ErrInvalidConfig)
+		case cos.AccessKeyID == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_TENCENT_ACCESS_KEY_ID is required for driver=tencent", ErrInvalidConfig)
+		case cos.SecretAccessKey == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_TENCENT_SECRET_ACCESS_KEY is required for driver=tencent", ErrInvalidConfig)
+		}
+		return StorageConfig{Driver: "tencent", Tencent: cos, Delivery: delivery}, nil
+	}
+
+	if driver == "aliyun" {
+		ali := AliyunConfig{
+			Endpoint:        strings.TrimSpace(lookup(envStorageAliyunEndpoint)),
+			Bucket:          strings.TrimSpace(lookup(envStorageAliyunBucket)),
+			AccessKeyID:     strings.TrimSpace(lookup(envStorageAliyunAccessKey)),
+			SecretAccessKey: lookup(envStorageAliyunSecretKey),
+			CDNBaseURL:      strings.TrimSpace(lookup(envStorageAliyunCDNBaseURL)),
+		}
+		switch {
+		case ali.Endpoint == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_ALIYUN_ENDPOINT is required for driver=aliyun", ErrInvalidConfig)
+		case ali.Bucket == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_ALIYUN_BUCKET is required for driver=aliyun", ErrInvalidConfig)
+		case ali.AccessKeyID == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_ALIYUN_ACCESS_KEY_ID is required for driver=aliyun", ErrInvalidConfig)
+		case ali.SecretAccessKey == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_ALIYUN_SECRET_ACCESS_KEY is required for driver=aliyun", ErrInvalidConfig)
+		}
+		return StorageConfig{Driver: "aliyun", Aliyun: ali, Delivery: delivery}, nil
+	}
+
+	if driver == "volcengine" {
+		vol := VolcengineConfig{
+			Endpoint:        strings.TrimSpace(lookup(envStorageVolcengineEndpoint)),
+			Region:          strings.TrimSpace(lookup(envStorageVolcengineRegion)),
+			Bucket:          strings.TrimSpace(lookup(envStorageVolcengineBucket)),
+			AccessKeyID:     strings.TrimSpace(lookup(envStorageVolcengineAccessKey)),
+			SecretAccessKey: lookup(envStorageVolcengineSecretKey),
+			CDNBaseURL:      strings.TrimSpace(lookup(envStorageVolcengineCDNBaseURL)),
+		}
+		switch {
+		case vol.Endpoint == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_VOLCENGINE_ENDPOINT is required for driver=volcengine", ErrInvalidConfig)
+		case vol.Bucket == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_VOLCENGINE_BUCKET is required for driver=volcengine", ErrInvalidConfig)
+		case vol.AccessKeyID == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_VOLCENGINE_ACCESS_KEY_ID is required for driver=volcengine", ErrInvalidConfig)
+		case vol.SecretAccessKey == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_VOLCENGINE_SECRET_ACCESS_KEY is required for driver=volcengine", ErrInvalidConfig)
+		}
+		// Normalize the official TOS endpoint to its S3-compatible domain and
+		// derive the region from the host when unset; the factory re-validates
+		// official-domain and region-consistency rules.
+		vol = normalizeVolcengineTOSLocation(vol)
+		if err := ValidateVolcengineTOSLocation(vol); err != nil {
+			return StorageConfig{}, err
+		}
+		return StorageConfig{Driver: "volcengine", Volcengine: vol, Delivery: delivery}, nil
+	}
+
+	if driver == "qiniu" {
+		qn := QiniuConfig{
+			Endpoint:        strings.TrimSpace(lookup(envStorageQiniuEndpoint)),
+			Region:          strings.TrimSpace(lookup(envStorageQiniuRegion)),
+			Bucket:          strings.TrimSpace(lookup(envStorageQiniuBucket)),
+			AccessKeyID:     strings.TrimSpace(lookup(envStorageQiniuAccessKey)),
+			SecretAccessKey: lookup(envStorageQiniuSecretKey),
+			CDNBaseURL:      strings.TrimSpace(lookup(envStorageQiniuCDNBaseURL)),
+		}
+		switch {
+		case qn.AccessKeyID == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_QINIU_ACCESS_KEY_ID is required for driver=qiniu", ErrInvalidConfig)
+		case qn.SecretAccessKey == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_QINIU_SECRET_ACCESS_KEY is required for driver=qiniu", ErrInvalidConfig)
+		case qn.Bucket == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_QINIU_BUCKET is required for driver=qiniu", ErrInvalidConfig)
+		case qn.Region == "":
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_QINIU_REGION is required for driver=qiniu", ErrInvalidConfig)
+		case !QiniuRegionValid(qn.Region):
+			return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_QINIU_REGION %q is not a recognized Kodo zone", ErrInvalidConfig, qn.Region)
+		}
+		return StorageConfig{Driver: "qiniu", Qiniu: qn, Delivery: delivery}, nil
 	}
 
 	s3 := S3Config{
@@ -331,9 +649,10 @@ func loadStorageConfig(lookup func(string) string) (StorageConfig, error) {
 		AccessKeyID:     strings.TrimSpace(lookup(envStorageS3AccessKeyID)),
 		SecretAccessKey: lookup(envStorageS3SecretAccessKey),
 		Region:          strings.TrimSpace(lookup(envStorageS3Region)),
-	}
-	if s3.Region == "" {
-		s3.Region = DefaultS3Region
+		SessionToken:    strings.TrimSpace(lookup(envStorageS3SessionToken)),
+		Preset:          strings.TrimSpace(lookup(envStorageS3Preset)),
+		CDNBaseURL:      strings.TrimSpace(lookup(envStorageS3CDNBaseURL)),
+		AllowedPrivateHosts: splitCommaEnv(lookup(envStorageS3AllowedHosts)),
 	}
 
 	// The endpoint scheme derives Secure: http:// means plain HTTP, https://
@@ -352,11 +671,20 @@ func loadStorageConfig(lookup func(string) string) (StorageConfig, error) {
 		s3.Secure = secure
 	}
 
-	pathStyle, err := boolEnv(lookup, envStorageS3PathStyle, true)
+	if rawPathStyle := strings.TrimSpace(lookup(envStorageS3PathStyle)); rawPathStyle != "" {
+		pathStyle, err := strconv.ParseBool(rawPathStyle)
+		if err != nil {
+			return StorageConfig{}, fmt.Errorf("%w: %s must be a boolean", ErrInvalidConfig, envStorageS3PathStyle)
+		}
+		s3.PathStyle = pathStyle
+		s3.PathStyleExplicit = true
+	}
+
+	normalized, err := resolveS3Config(s3)
 	if err != nil {
 		return StorageConfig{}, err
 	}
-	s3.PathStyle = pathStyle
+	s3 = normalized
 
 	switch {
 	case s3.Endpoint == "":
@@ -368,7 +696,10 @@ func loadStorageConfig(lookup func(string) string) (StorageConfig, error) {
 	case s3.SecretAccessKey == "":
 		return StorageConfig{}, fmt.Errorf("%w: BASHART_STORAGE_S3_SECRET_ACCESS_KEY is required for driver=s3", ErrInvalidConfig)
 	}
-	return StorageConfig{Driver: "s3", S3: s3}, nil
+	if err := validateS3EndpointLocation(s3); err != nil {
+		return StorageConfig{}, err
+	}
+	return StorageConfig{Driver: "s3", S3: s3, Delivery: delivery}, nil
 }
 
 // validateStorageConfig accepts the zero value (local backend) and rejects
@@ -381,25 +712,122 @@ func validateStorageConfig(cfg StorageConfig) error {
 	}
 	switch driver {
 	case "local":
-		if cfg.S3.Endpoint != "" || cfg.S3.Bucket != "" || cfg.S3.AccessKeyID != "" || cfg.S3.SecretAccessKey != "" {
-			return fmt.Errorf("%w: local driver must not configure S3 endpoint/bucket/credentials", ErrInvalidConfig)
+		if cfg.S3.Endpoint != "" || cfg.S3.Bucket != "" || cfg.S3.AccessKeyID != "" || cfg.S3.SecretAccessKey != "" || cfg.S3.CDNBaseURL != "" ||
+			cfg.Aliyun.Endpoint != "" || cfg.Aliyun.Bucket != "" || cfg.Aliyun.AccessKeyID != "" || cfg.Aliyun.SecretAccessKey != "" || cfg.Aliyun.CDNBaseURL != "" ||
+			cfg.Tencent.Endpoint != "" || cfg.Tencent.Bucket != "" || cfg.Tencent.AccessKeyID != "" || cfg.Tencent.SecretAccessKey != "" || cfg.Tencent.CDNBaseURL != "" ||
+			cfg.Volcengine.Endpoint != "" || cfg.Volcengine.Bucket != "" || cfg.Volcengine.AccessKeyID != "" || cfg.Volcengine.SecretAccessKey != "" || cfg.Volcengine.CDNBaseURL != "" ||
+			cfg.Qiniu.Endpoint != "" || cfg.Qiniu.Region != "" || cfg.Qiniu.Bucket != "" || cfg.Qiniu.AccessKeyID != "" || cfg.Qiniu.SecretAccessKey != "" || cfg.Qiniu.CDNBaseURL != "" {
+			return fmt.Errorf("%w: local driver must not configure S3/Aliyun/Tencent/Volcengine/Qiniu endpoint/bucket/credentials/CDN base URL", ErrInvalidConfig)
+		}
+		if cfg.Local.PublicBaseURL != "" {
+			if _, err := ValidatePublicResourceBaseURL(cfg.Local.PublicBaseURL); err != nil {
+				return err
+			}
 		}
 		return nil
 	case "s3":
+		normalized, err := resolveS3Config(cfg.S3)
+		if err != nil {
+			return err
+		}
 		switch {
-		case cfg.S3.Endpoint == "":
+		case normalized.Endpoint == "":
 			return fmt.Errorf("%w: S3.Endpoint is required for driver=s3", ErrInvalidConfig)
-		case cfg.S3.Bucket == "":
+		case normalized.Bucket == "":
 			return fmt.Errorf("%w: S3.Bucket is required for driver=s3", ErrInvalidConfig)
-		case cfg.S3.AccessKeyID == "":
+		case normalized.AccessKeyID == "":
 			return fmt.Errorf("%w: S3.AccessKeyID is required for driver=s3", ErrInvalidConfig)
-		case cfg.S3.SecretAccessKey == "":
+		case normalized.SecretAccessKey == "":
 			return fmt.Errorf("%w: S3.SecretAccessKey is required for driver=s3", ErrInvalidConfig)
+		}
+		return validateS3EndpointLocation(normalized)
+	case "aliyun":
+		switch {
+		case cfg.Aliyun.Endpoint == "":
+			return fmt.Errorf("%w: Aliyun.Endpoint is required for driver=aliyun", ErrInvalidConfig)
+		case cfg.Aliyun.Bucket == "":
+			return fmt.Errorf("%w: Aliyun.Bucket is required for driver=aliyun", ErrInvalidConfig)
+		case cfg.Aliyun.AccessKeyID == "":
+			return fmt.Errorf("%w: Aliyun.AccessKeyID is required for driver=aliyun", ErrInvalidConfig)
+		case cfg.Aliyun.SecretAccessKey == "":
+			return fmt.Errorf("%w: Aliyun.SecretAccessKey is required for driver=aliyun", ErrInvalidConfig)
+		}
+		return nil
+	case "tencent":
+		switch {
+		case cfg.Tencent.Endpoint == "":
+			return fmt.Errorf("%w: Tencent.Endpoint is required for driver=tencent", ErrInvalidConfig)
+		case cfg.Tencent.Bucket == "":
+			return fmt.Errorf("%w: Tencent.Bucket is required for driver=tencent", ErrInvalidConfig)
+		case cfg.Tencent.AccessKeyID == "":
+			return fmt.Errorf("%w: Tencent.AccessKeyID is required for driver=tencent", ErrInvalidConfig)
+		case cfg.Tencent.SecretAccessKey == "":
+			return fmt.Errorf("%w: Tencent.SecretAccessKey is required for driver=tencent", ErrInvalidConfig)
+		}
+		return nil
+	case "volcengine":
+		switch {
+		case cfg.Volcengine.Endpoint == "":
+			return fmt.Errorf("%w: Volcengine.Endpoint is required for driver=volcengine", ErrInvalidConfig)
+		case cfg.Volcengine.Bucket == "":
+			return fmt.Errorf("%w: Volcengine.Bucket is required for driver=volcengine", ErrInvalidConfig)
+		case cfg.Volcengine.AccessKeyID == "":
+			return fmt.Errorf("%w: Volcengine.AccessKeyID is required for driver=volcengine", ErrInvalidConfig)
+		case cfg.Volcengine.SecretAccessKey == "":
+			return fmt.Errorf("%w: Volcengine.SecretAccessKey is required for driver=volcengine", ErrInvalidConfig)
+		}
+		return ValidateVolcengineTOSLocation(cfg.Volcengine)
+	case "qiniu":
+		switch {
+		case cfg.Qiniu.AccessKeyID == "":
+			return fmt.Errorf("%w: Qiniu.AccessKeyID is required for driver=qiniu", ErrInvalidConfig)
+		case cfg.Qiniu.SecretAccessKey == "":
+			return fmt.Errorf("%w: Qiniu.SecretAccessKey is required for driver=qiniu", ErrInvalidConfig)
+		case cfg.Qiniu.Bucket == "":
+			return fmt.Errorf("%w: Qiniu.Bucket is required for driver=qiniu", ErrInvalidConfig)
+		case cfg.Qiniu.Region == "":
+			return fmt.Errorf("%w: Qiniu.Region is required for driver=qiniu", ErrInvalidConfig)
+		case !QiniuRegionValid(cfg.Qiniu.Region):
+			return fmt.Errorf("%w: Qiniu.Region %q is not a recognized Kodo zone", ErrInvalidConfig, cfg.Qiniu.Region)
 		}
 		return nil
 	default:
-		return fmt.Errorf("%w: Storage.Driver %q must be local or s3", ErrInvalidConfig, cfg.Driver)
+		return fmt.Errorf("%w: Storage.Driver %q must be local, s3, aliyun, tencent, volcengine or qiniu", ErrInvalidConfig, cfg.Driver)
 	}
+}
+
+// splitCommaEnv splits a comma-separated host list, trimming spaces and
+// dropping empty entries.
+// loadDeliveryConfig reads the generic read-exit delivery switches. The auth
+// mode must be "", public or qiniu; the two booleans default to false. These
+// switches are bootstrap facts only: the persisted placement snapshot overrides
+// them through the builders in main.go.
+func loadDeliveryConfig(lookup func(string) string) (Delivery, error) {
+	mode := strings.TrimSpace(lookup(envStorageCDNAuthMode))
+	requireCDN, err := boolEnv(lookup, envStorageRequireCDN, false)
+	if err != nil {
+		return Delivery{}, err
+	}
+	allowProxy, err := boolEnv(lookup, envStorageAllowPrivateProxy, false)
+	if err != nil {
+		return Delivery{}, err
+	}
+	delivery := Delivery{CDNAuthMode: mode, RequireCDN: requireCDN, AllowPrivateProxy: allowProxy}
+	if err := delivery.Validate(); err != nil {
+		return Delivery{}, err
+	}
+	return delivery, nil
+}
+
+func splitCommaEnv(raw string) []string {
+	parts := strings.Split(raw, ",")
+	var out []string
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 // boolEnv reads an optional bool variable: unset means the fallback, a

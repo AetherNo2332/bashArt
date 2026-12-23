@@ -51,6 +51,7 @@ func newTestServer(t *testing.T) *testServer {
 	module, err := canvas.New(api.Deps{
 		Store:        store,
 		Directory:    store,
+		References:   store,
 		Authorizer:   contracttest.AllowAll{},
 		ChangeSink:   &contracttest.RecordingSink{},
 		ChangeSource: contracttest.NeverWake{},

@@ -507,7 +507,8 @@ export interface AgentTraceRow {
   id: string
   modelId: string
   used: number
-  cached: number
+  /** 缓存命中 token 数；后端未上报 cached_tokens 时缺席（不是 0）。 */
+  cached?: number
   at: number
   step?: number
   phase?: 'after' | 'before'

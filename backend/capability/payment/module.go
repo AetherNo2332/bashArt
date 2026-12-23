@@ -42,6 +42,7 @@ func New(deps api.Deps) (*Module, error) {
 		Patrol:      deps.Patrol,
 		Creditor:    deps.Creditor,
 		Commissions: deps.Commissions,
+		StorageGrant: deps.StorageGrant,
 		Audit:       deps.Audit,
 		Now:         deps.Now,
 		NewID:       deps.NewID,

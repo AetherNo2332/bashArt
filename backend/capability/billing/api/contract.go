@@ -226,7 +226,11 @@ type Wallet interface {
 	// entry type.
 	Ledger(ctx context.Context, userID, entryType string, limit, offset int) ([]LedgerEntry, int64, error)
 	Redeem(ctx context.Context, userID, code, clientIP string) (Account, error)
-	CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string) (RedeemBatch, error)
+	// CreateRedeemBatch generates at most 5000 codes. expiresAt is optional:
+	// the zero time means the batch never expires; a non-zero instant must be
+	// in the future. The plaintext codes are returned once in RedeemBatch.Codes
+	// and are never stored; see RedeemCode.CodeSuffix for the admin projection.
+	CreateRedeemBatch(ctx context.Context, actorUserID string, amountMicrocredits big.Int, count int, note string, expiresAt time.Time) (RedeemBatch, error)
 	AdminGrant(ctx context.Context, actorUserID, userID string, amountMicrocredits big.Int, memo string) (Account, error)
 }
 
@@ -288,10 +292,10 @@ type OrderFilter struct {
 
 // ResolveItem is one order to settle or refund in a batch resolve.
 type ResolveItem struct {
-	OrderID           string
-	Action            string
+	OrderID            string
+	Action             string
 	AmountMicrocredits big.Int
-	Note              string
+	Note               string
 }
 
 // ResolveOutcome is the per-order result of a batch resolve. Status is
@@ -307,11 +311,11 @@ type ResolveOutcome struct {
 
 // ResolveBatchResult is the batch resolve summary with one outcome per item.
 type ResolveBatchResult struct {
-	Outcomes  []ResolveOutcome
-	Settled   int
-	Refunded  int
-	Failed    int
-	Skipped   int
+	Outcomes []ResolveOutcome
+	Settled  int
+	Refunded int
+	Failed   int
+	Skipped  int
 }
 
 // LedgerQuery is the administrator cross-user ledger query.
@@ -365,12 +369,16 @@ type RedeemCodeQuery struct {
 	PageSize int
 }
 
-// RedeemCode is one redeem code as the administrator read returns it. Status
+// RedeemCode is one redeem code as the administrator read returns it. The
+// plaintext code is never part of this projection: CodeSuffix is the display
+// tail and the full secret is only returned once by CreateRedeemBatch. Status
 // is derived: "redeemed" once a user claimed it, "unredeemed" otherwise.
+// ExpiresAt is the effective expiry of the owning batch; the zero time means
+// the batch never expires.
 type RedeemCode struct {
 	ID                 string
 	BatchID            string
-	Code               string
+	CodeSuffix         string
 	AmountMicrocredits big.Int
 	Status             string
 	Disabled           bool
@@ -379,6 +387,17 @@ type RedeemCode struct {
 	DisabledAt         time.Time
 	DisabledBy         string
 	CreatedAt          time.Time
+	ExpiresAt          time.Time
+}
+
+// RedeemClaim is the store's confirmation of one claimed redeem code. It
+// carries the amount plus the stored lookup digest and display suffix so the
+// wallet can build the ledger reference key and memo without ever handling the
+// plaintext again: ReferenceKey uses CodeHash, the memo uses CodeSuffix only.
+type RedeemClaim struct {
+	AmountMicrocredits big.Int
+	CodeHash           string
+	CodeSuffix         string
 }
 
 // RedeemCodePage is one page of redeem codes.
@@ -723,6 +742,9 @@ type WalletCommand struct {
 	Count        int
 	Note         string
 	ReferenceKey string
+	// ExpiresAt is the optional batch expiry of a "batch" command. The zero
+	// time means the batch never expires.
+	ExpiresAt time.Time
 	// BatchID is the pre-generated id of a "batch" command. The Module mints it
 	// before the write so its audit entry can name the same batch; the wallet
 	// falls back to a fresh id when it is empty.
@@ -735,8 +757,9 @@ type WalletCommand struct {
 // RedeemBatch is one generated batch of redeem codes. On the administrator
 // list read RedeemedCount and Status are filled from the codes table (Status
 // is derived: "redeemed" when RedeemedCount equals Count, "active" otherwise;
-// Codes stays empty there). On creation Codes carries the generated codes and
-// Status is "active".
+// Codes stays empty there). On creation Codes carries the generated plaintext
+// codes once and Status is "active"; they are not stored and no later read
+// returns them. ExpiresAt is optional; the zero time means no expiry.
 type RedeemBatch struct {
 	ID            string
 	CreatedBy     string
@@ -749,6 +772,7 @@ type RedeemBatch struct {
 	CreatedAt     time.Time
 	DisabledAt    time.Time
 	DisabledBy    string
+	ExpiresAt     time.Time
 	Codes         []string
 }
 

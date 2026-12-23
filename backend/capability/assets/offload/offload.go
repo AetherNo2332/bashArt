@@ -20,6 +20,13 @@ type objects interface {
 	Put(ctx context.Context, key string, data []byte) error
 }
 
+// resolver resolves the object-storage backend bound to a resource (location
+// invariant). It returns a legacy backend with no object handle when the
+// resource keeps the existing current-default path.
+type resolver interface {
+	Resolve(ctx context.Context, resource api.Resource) (api.LocationBackend, error)
+}
+
 // local is the narrow local-disk port.
 type local interface {
 	FreeBytes(ctx context.Context, dir string) (int64, error)
@@ -77,6 +84,7 @@ type Result struct {
 // Deps is the subpackage's complete dependency statement.
 type Deps struct {
 	Objects      objects
+	Resolver     resolver
 	Local        local
 	Counters     counters
 	Jobs         jobs
@@ -93,6 +101,7 @@ type Deps struct {
 // T is the offload facade. Its fields are frozen at construction.
 type T struct {
 	objects      objects
+	resolver     resolver
 	local        local
 	counters     counters
 	jobs         jobs
@@ -125,11 +134,15 @@ func New(deps Deps) (*T, error) {
 	if deps.Objects == nil || deps.Local == nil || deps.Counters == nil || deps.Jobs == nil || deps.Resources == nil {
 		return nil, fmt.Errorf("%w: offload needs Objects, Local, Counters, Jobs and Resources", api.ErrInvalidInput)
 	}
+	if deps.Resolver == nil {
+		return nil, fmt.Errorf("%w: offload needs the location Resolver", api.ErrInvalidInput)
+	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: offload needs Now and NewID", api.ErrInvalidInput)
 	}
 	t := &T{
 		objects:      deps.Objects,
+		resolver:     deps.Resolver,
 		local:        deps.Local,
 		counters:     deps.Counters,
 		jobs:         deps.Jobs,
@@ -177,7 +190,8 @@ func (t *T) Fallback(ctx context.Context, req Request) (Result, error) {
 	// must not overwrite the existing `done` outbox row with `failed`. The bytes
 	// are already remote; the retained local copy stays owned by that row and is
 	// cleaned after its retention window.
-	if current, readErr := t.resources.Resource(ctx, req.UserID, req.ResourceID); readErr == nil && current.StorageLocation == storageLocationObjectStorage {
+	current, readErr := t.resources.Resource(ctx, req.UserID, req.ResourceID)
+	if readErr == nil && current.StorageLocation == storageLocationObjectStorage {
 		return Result{Offloaded: true, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "already_transferred"}, nil
 	}
 
@@ -191,7 +205,7 @@ func (t *T) Fallback(ctx context.Context, req Request) (Result, error) {
 	}
 	if internal.BudgetExceeded(used, req.Size, t.budgetBytes) {
 		return Result{}, fmt.Errorf("%w: offload budget %d bytes, used %d, requested %d",
-			api.ErrQuotaExceeded, t.budgetBytes, used, req.Size)
+			api.ErrOffloadBudgetExceeded, t.budgetBytes, used, req.Size)
 	}
 	free, err := t.local.FreeBytes(ctx, req.Dir)
 	if err != nil {
@@ -199,7 +213,7 @@ func (t *T) Fallback(ctx context.Context, req Request) (Result, error) {
 	}
 	if internal.DiskTooSmall(free, req.Size, t.minFreeBytes) {
 		return Result{}, fmt.Errorf("%w: local disk free %d bytes, reserve %d, requested %d",
-			api.ErrQuotaExceeded, free, t.minFreeBytes, req.Size)
+			api.ErrOffloadBudgetExceeded, free, t.minFreeBytes, req.Size)
 	}
 
 	if internal.BreakerOpen(ctx, t.counters) {
@@ -209,11 +223,26 @@ func (t *T) Fallback(ctx context.Context, req Request) (Result, error) {
 		return Result{Offloaded: false, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "breaker_open"}, nil
 	}
 
+	backend, err := t.resolver.Resolve(ctx, current)
+	if err != nil {
+		// The bound location cannot be resolved: keep the bytes local and record a
+		// failed retry. The row is never reassigned to the current provider.
+		internal.RecordFailure(ctx, t.counters)
+		if jobErr := t.enqueue(ctx, req, statusFailed, 1, now.Add(t.retention), err.Error()); jobErr != nil {
+			return Result{}, jobErr
+		}
+		return Result{Offloaded: false, LocalPath: req.LocalPath, KeepUntil: keepUntil, Reason: "object_store_failed"}, nil
+	}
+	putter := t.objects
+	if backend.Objects != nil {
+		putter = backend.Objects
+	}
+
 	data, err := t.local.Read(ctx, req.LocalPath)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
 	}
-	if err := t.objects.Put(ctx, req.ObjectKey, data); err != nil {
+	if err := putter.Put(ctx, req.ObjectKey, data); err != nil {
 		internal.RecordFailure(ctx, t.counters)
 		if jobErr := t.enqueue(ctx, req, statusFailed, 1, now.Add(t.retention), err.Error()); jobErr != nil {
 			return Result{}, jobErr
@@ -313,6 +342,19 @@ func (t *T) Drain(ctx context.Context, owner string, limit int) (int, error) {
 			}
 			continue
 		}
+		backend, err := t.resolver.Resolve(ctx, resource)
+		if err != nil {
+			// The bound location cannot be resolved: keep the local copy and fail
+			// the retry with the classified cause; do not switch the row.
+			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, nextBackoff); finishErr != nil {
+				return processed, internal.StoreError(finishErr)
+			}
+			continue
+		}
+		putter := t.objects
+		if backend.Objects != nil {
+			putter = backend.Objects
+		}
 		data, err := t.local.Read(ctx, job.LocalPath)
 		if err != nil {
 			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, nextBackoff); finishErr != nil {
@@ -320,7 +362,7 @@ func (t *T) Drain(ctx context.Context, owner string, limit int) (int, error) {
 			}
 			continue
 		}
-		if err := t.objects.Put(ctx, resource.ObjectKey, data); err != nil {
+		if err := putter.Put(ctx, resource.ObjectKey, data); err != nil {
 			internal.RecordFailure(ctx, t.counters)
 			if finishErr := t.jobs.FinishOffloadJob(ctx, job.ID, statusFailed, err.Error(), attempts, nextBackoff); finishErr != nil {
 				return processed, internal.StoreError(finishErr)

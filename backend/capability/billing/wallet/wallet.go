@@ -37,7 +37,7 @@ type ledger interface {
 // shop is the redeem-code port. Only the two methods the wallet needs are
 // declared, even though the assembled adapter implements all of api.Shop.
 type shop interface {
-	ClaimCode(ctx context.Context, code, userID string, at time.Time) (big.Int, error)
+	ClaimCode(ctx context.Context, code, userID string, at time.Time) (api.RedeemClaim, error)
 	PublishBatchThen(ctx context.Context, batch api.RedeemBatch, then func(tx.Tx) error) error
 }
 
@@ -179,26 +179,26 @@ func (t *T) redeem(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 		return Result{}, err
 	}
 	now := t.now().UTC()
-	amount, err := t.shop.ClaimCode(ctx, code, cmd.UserID, now)
+	claim, err := t.shop.ClaimCode(ctx, code, cmd.UserID, now)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
 	}
 	entry := api.LedgerEntry{
 		UserID:       cmd.UserID,
 		EntryType:    internal.EntryTypeRedeem,
-		ReferenceKey: internal.ReferenceRedeem + code,
+		ReferenceKey: internal.ReferenceRedeem + claim.CodeHash,
 		ActorUserID:  cmd.UserID,
-		Memo:         "redeem code " + internal.MaskCode(code),
+		Memo:         "redeem code " + internal.MaskSuffix(claim.CodeSuffix),
 		CreatedAt:    now,
 	}
-	entry.AmountMicrocredits = amount
+	entry.AmountMicrocredits = claim.AmountMicrocredits
 	id, err := t.newID()
 	if err != nil {
 		return Result{}, err
 	}
 	entry.ID = id
 	zero := big.Int{}
-	account, _, err := t.ledger.Apply(ctx, entry, amount, zero)
+	account, _, err := t.ledger.Apply(ctx, entry, claim.AmountMicrocredits, zero)
 	if err != nil {
 		return Result{}, internal.StoreError(err)
 	}
@@ -258,6 +258,14 @@ func (t *T) batch(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 	if err := internal.ValidateBatch(cmd.Count, cmd.Microcredits); err != nil {
 		return Result{}, err
 	}
+	now := t.now().UTC()
+	if err := internal.ValidateExpiry(cmd.ExpiresAt, now); err != nil {
+		return Result{}, err
+	}
+	expiresAt := cmd.ExpiresAt
+	if !expiresAt.IsZero() {
+		expiresAt = expiresAt.UTC()
+	}
 	batchID := cmd.BatchID
 	if batchID == "" {
 		var err error
@@ -285,7 +293,8 @@ func (t *T) batch(ctx context.Context, cmd api.WalletCommand) (Result, error) {
 		Status:       api.RedeemBatchActive,
 		Microcredits: cmd.Microcredits,
 		Note:         cmd.Note,
-		CreatedAt:    t.now().UTC(),
+		CreatedAt:    now,
+		ExpiresAt:    expiresAt,
 		Codes:        codes,
 	}
 	if err := t.shop.PublishBatchThen(ctx, batch, cmd.Then); err != nil {

@@ -379,7 +379,10 @@ func TestScopeChildPointsToFrame(t *testing.T) {
 	}
 }
 
-func TestCreateImageWithIllegalRatioRejected(t *testing.T) {
+func TestCreateImageWithRatioWithoutStaticEnumAccepted(t *testing.T) {
+	// ratio 候选归模型能力（外部目录），canvas 声明不再保留静态值域：
+	// 没有 model 的节点创建时无法按能力判定，写核不做静态枚举拒绝（由面板控件与
+	// 带 model 的写入 / 提交期能力校验兜底）。
 	f := newFixture(t, nil)
 	f.seq++
 	cmd := api.Command{
@@ -387,10 +390,12 @@ func TestCreateImageWithIllegalRatioRejected(t *testing.T) {
 		BaseRevision: f.store.Revision(f.principal.UserID, f.canvasID),
 		Creates: []api.NodeCreate{{Type: "image", Fields: map[string]json.RawMessage{
 			"prompt": json.RawMessage(`"a cat"`),
-			"ratio":  json.RawMessage(`"1:2"`),
+			"ratio":  json.RawMessage(`"21:9"`),
 		}}},
 	}
-	assertReason(t, f.applyErr(cmd), api.ReasonInvalidCommand)
+	if rec := f.apply(cmd); rec.Revision == 0 {
+		t.Fatal("ratio 不应再被静态枚举拒绝")
+	}
 }
 
 func TestShapeRejections(t *testing.T) {

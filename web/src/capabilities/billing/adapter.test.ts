@@ -80,7 +80,7 @@ describe('capabilities/billing adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
         Batches: [
-          { ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 1, Status: 'active', Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z', Codes: null },
+          { ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 1, Status: 'active', Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z', Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: '2027-01-01T00:00:00Z', Codes: null },
         ],
         Total: 1,
         Page: 1,
@@ -100,7 +100,7 @@ describe('capabilities/billing adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
         Codes: [
-          { ID: 'c1', BatchID: 'b1', Code: 'abc', AmountMicrocredits: 500, Status: 'unredeemed', RedeemedBy: '', RedeemedAt: '', CreatedAt: '2026-12-18T00:00:00Z' },
+          { ID: 'c1', BatchID: 'b1', CodeSuffix: '000abc', AmountMicrocredits: 500, Status: 'unredeemed', Disabled: false, RedeemedBy: '', RedeemedAt: '', DisabledAt: '', DisabledBy: '', CreatedAt: '2026-12-18T00:00:00Z', ExpiresAt: '2027-01-01T00:00:00Z' },
         ],
         Total: 1,
         Page: 1,
@@ -137,15 +137,16 @@ describe('capabilities/billing adapter', () => {
   test('getRedeemCode 解包 {code} 信封', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        code: { ID: 'c1', BatchID: 'b1', Code: 'abc', AmountMicrocredits: 500, Status: 'unredeemed',
+        code: { ID: 'c1', BatchID: 'b1', CodeSuffix: '000abc', AmountMicrocredits: 500, Status: 'unredeemed',
           Disabled: false, RedeemedBy: '', RedeemedAt: '', DisabledAt: '', DisabledBy: '',
-          CreatedAt: '2026-12-18T00:00:00Z' },
+          CreatedAt: '2026-12-18T00:00:00Z', ExpiresAt: '2027-01-01T00:00:00Z' },
       }),
     )
     const adapter = makeAdapter(fetchImpl)
 
     const code = await adapter.getRedeemCode('c1')
     expect(code.ID).toBe('c1')
+    expect(code.CodeSuffix).toBe('000abc')
     expect(calls[0]?.input).toBe('/billing/admin/redeem-codes/c1')
   })
 
@@ -154,7 +155,7 @@ describe('capabilities/billing adapter', () => {
       jsonResponse(200, {
         batch: { ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 0, Status: 'active',
           Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', Codes: null },
+          Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', ExpiresAt: '', Codes: null },
       }),
     )
     const adapter = makeAdapter(fetchImpl)
@@ -169,9 +170,9 @@ describe('capabilities/billing adapter', () => {
   test('disableCode POST 备注并解包 {code} 信封', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {
-        code: { ID: 'c1', BatchID: 'b1', Code: 'abc', AmountMicrocredits: 500, Status: 'unredeemed',
+        code: { ID: 'c1', BatchID: 'b1', CodeSuffix: '000abc', AmountMicrocredits: 500, Status: 'unredeemed',
           Disabled: true, RedeemedBy: '', RedeemedAt: '', DisabledAt: '2026-12-18T01:00:00Z',
-          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z' },
+          DisabledBy: 'admin-1', CreatedAt: '2026-12-18T00:00:00Z', ExpiresAt: '' },
       }),
     )
     const adapter = makeAdapter(fetchImpl)
@@ -188,7 +189,7 @@ describe('capabilities/billing adapter', () => {
         batch: {
           ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 0, Status: 'active',
           Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z',
-          Disabled: false, DisabledAt: '', DisabledBy: '', Codes: ['CODE-1', 'CODE-2'],
+          Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: '', Codes: ['CODE-1', 'CODE-2'],
         },
       }),
     )
@@ -200,6 +201,36 @@ describe('capabilities/billing adapter', () => {
     expect(calls[0]?.init.method).toBe('POST')
     expect(calls[0]?.init.body).toBe(
       JSON.stringify({ microcredits: 500, count: 2, note: 'campaign' }),
+    )
+  })
+
+  test('createRedeemBatch 可选 expiresAt 映射为 wire 字段 expires_at', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        batch: {
+          ID: 'b1', CreatedBy: 'admin-1', Count: 2, RedeemedCount: 0, Status: 'active',
+          Microcredits: 500, Note: 'campaign', CreatedAt: '2026-12-18T00:00:00Z',
+          Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: '2027-01-01T00:00:00Z',
+          Codes: ['CODE-1', 'CODE-2'],
+        },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const batch = await adapter.createRedeemBatch({
+      microcredits: 500,
+      count: 2,
+      note: 'campaign',
+      expiresAt: '2027-01-01T00:00:00.000Z',
+    })
+    expect(batch.ExpiresAt).toBe('2027-01-01T00:00:00Z')
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({
+        microcredits: 500,
+        count: 2,
+        note: 'campaign',
+        expires_at: '2027-01-01T00:00:00.000Z',
+      }),
     )
   })
 
@@ -356,6 +387,7 @@ describe('capabilities/billing adapter', () => {
       [404, 'billing.route', 'route'],
       [405, 'billing.method', 'method'],
       [409, 'billing.illegal_transition', 'conflict'],
+      [409, 'billing.redeem_code_expired', 'code_expired'],
       [429, 'billing.limit_exceeded', 'too_many_requests'],
       [402, 'billing.insufficient_credits', 'payment_required'],
       [503, 'billing.unavailable', 'unavailable'],

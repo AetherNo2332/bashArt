@@ -62,6 +62,9 @@ Every request must carry the B02 §2 gateway headers:
 | `GET /agent/sessions` | `Sessions.List`: owner-scoped keyset page (`scope_type`, `scope_id`, `cursor`, `limit`; default 50, max 200); deleted rows excluded |
 | `GET /agent/sessions/{sid}` | `Sessions.Get`: owner-scoped `Session` (cross-owner is the same 404 `session_not_found`) |
 | `GET /agent/sessions/{sid}/history` | `Sessions.History`: keyset page of the session's runs (`cursor`, `limit`); `{runs,next_cursor?}` |
+| `GET /agent/sessions/{sid}/messages` | session transcript: user rows from `agent_messages` plus one assistant turn per run rebuilt from public events only (`text_delta`/`tool_call`/`tool_result`/`terminal`); ascending keyset page (`cursor`, `limit`; default 50, max 200); `{messages,next_cursor?}`; withdrawn messages and internal events are not exposed |
+| `GET /agent/sessions/{sid}/context` | context usage projection: `measured` is true only with a real reading — a single-model-request run's provider input tokens (`source: "provider"`) or the run's latest checkpoint estimate (`source: "estimate"`); otherwise the unmeasured empty shape while raw `usage`/`model` stays visible; model facts come only from the frozen snapshot's `model` block, never the whole snapshot |
+| `GET /agent/sessions/{sid}/trace` | run-aggregate trace (`scope: "run_total"`): one row per run that recorded terminal provider usage (newest first) plus stats; per-step/request fields that are not persisted stay absent; a session without terminal usage returns `rows: []` and zero/`null` stats, not synthetic rows |
 | `PATCH /agent/sessions/{sid}` | `Sessions.Rename`: body `{"title":"..."}`; trims the title, rejects empty/wrong-typed titles; returns `Session` |
 | `GET /agent/sessions/{sid}/runs` | `{runs}` (Run DTOs, no events) |
 | `GET /agent/runs/{rid}` | `{run, approvals}` (credential-free views; no events/lease state) |
@@ -85,7 +88,8 @@ mapping `invalid 400`, `owner_inactive 403`, `not_found 404`,
 `run_list_failed`, `run_not_found`, `approval_read_failed`, `cancel_failed`,
 `approval_decision_failed`, `invalid_after`, `session_list_failed`,
 `session_history_failed`, `session_rename_failed`, `invalid_cursor`,
-`invalid_limit`, `invalid_title`, ...). The internal introspection
+`invalid_limit`, `invalid_title`, `session_messages_failed`, `session_context_failed`,
+`session_trace_failed`, ...). The internal introspection
 route uses `{"error":{"code","message","retryable"}}` (`unauthorized`,
 `contract_version_unsupported`, `not_found`, `internal`).
 
@@ -115,6 +119,17 @@ route uses `{"error":{"code","message","retryable"}}` (`unauthorized`,
   `store.delegations.saveSessionDelegation` (on new sends and replays; a replay
   after session deletion still returns its receipt, save skipped on
   `not_found`). `issuedAt/expiresAt` come from the token `iat/exp`.
+- Session read projections (`session-reads.ts`) use only the owner-scoped
+  store rows (`listSessionMessages`, `listSessionRunsAscending`,
+  `listSessionRunEvents`, `listSessionRunSnapshots`). The transcript merges
+  user rows and run-derived assistant turns in creation order (`created_at`,
+  then tie-breakers; opaque base64url JSON cursor). Context and trace parse
+  only the frozen snapshot's `model` block and the `terminal` payload's
+  `usage` (`input_tokens` already includes cached tokens); a `checkpoint`
+  payload supplies `tokens_before`/`tokens_after`. Missing or malformed data
+  leaves the field absent/unmeasured; nothing is defaulted to a successful
+  zero. Approval credentials, delegation tokens, internal event payloads and
+  snapshot `recovery` entries never enter these DTOs.
 
 ## SSE
 
@@ -161,8 +176,10 @@ require a worker guard.
 `test/auth-tokens.test.ts` (pure token/header contract, includes a Go-gateway
 signed token vector and a Go-generated send-fingerprint vector),
 `test/management-http.test.ts`, `test/management-sse.test.ts` (real B03 SQLite
-store via `test/store-helpers.ts`). `test/auth-helpers.ts` holds token/HTTP/SSE
-helpers (not a `*.test.ts`).
+store via `test/store-helpers.ts`), `test/management-session-reads.test.ts`
+(transcript/context/trace reads, pagination, owner isolation, secret
+non-leakage). `test/auth-helpers.ts` holds token/HTTP/SSE helpers (not a
+`*.test.ts`).
 
 VM3/main:
 
@@ -170,5 +187,5 @@ VM3/main:
 cd agent
 npm ci
 npm run build
-node --test --test-timeout=120000 dist/test/auth-tokens.test.js dist/test/management-http.test.js dist/test/management-sse.test.js
+node --test --test-timeout=120000 dist/test/auth-tokens.test.js dist/test/management-http.test.js dist/test/management-sse.test.js dist/test/management-session-reads.test.js
 ```

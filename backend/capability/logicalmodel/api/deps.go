@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"time"
+
+	"bashart/backend/foundation/tx"
 )
 
 // Store is the persistence port for logicalmodel-owned tables only. Channel
@@ -46,6 +48,26 @@ type ChannelDirectory interface {
 	ChannelAccess(ctx context.Context, channelModelID string) (ChannelAccess, error)
 }
 
+// DefaultStore is the persistence port for the logicalmodel-owned
+// model_defaults table. It is declared here and injected by assembly; no
+// consumer imports the SQL adapter. Keys are the (Scope, ScopeID, Capability)
+// triple. A point read that finds no row returns ErrDefaultNotFound.
+type DefaultStore interface {
+	// Default returns one row by its exact key. Not found is ErrDefaultNotFound.
+	Default(ctx context.Context, scope, scopeID, capability string) (ModelDefault, error)
+	// Defaults lists every row under a scope, ordered by capability.
+	Defaults(ctx context.Context, scope, scopeID string) ([]ModelDefault, error)
+	// SaveDefault writes one row using revision CAS: expectedRevision must
+	// equal the stored revision (0 for a newly created row), otherwise it
+	// returns ErrDefaultRevisionConflict and writes nothing. The then callback,
+	// when non-nil, runs inside the same transaction as the write so an audit
+	// failure rolls the value write back. It returns the persisted row.
+	SaveDefault(ctx context.Context, row ModelDefault, expectedRevision int64, then func(tx.Tx) error) (ModelDefault, error)
+	// DeleteDefault removes one row by its exact key. Not found is
+	// ErrDefaultNotFound.
+	DeleteDefault(ctx context.Context, scope, scopeID, capability string) error
+}
+
 // Deps is the complete dependency statement of capability/logicalmodel.
 type Deps struct {
 	Store    Store
@@ -53,4 +75,13 @@ type Deps struct {
 	Channels ChannelDirectory
 	Now      func() time.Time
 	NewID    func() (string, error)
+
+	// DefaultStore is the model_defaults persistence port.
+	DefaultStore DefaultStore
+	// ValidateModel is the injected pure existence/enabled/capability predicate
+	// over the logical model catalog. It is a func value (not a sibling import)
+	// so the defaultmodels facade stays free of sibling packages. A default is
+	// only written or resolved when this returns true; a false or error fails
+	// closed. It is required (non-nil) at construction.
+	ValidateModel func(ctx context.Context, modelID, capability string) (bool, error)
 }

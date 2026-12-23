@@ -127,6 +127,7 @@ describe('admin 页面外壳（未接入回退）', () => {
       '/admin/settings/access',
       '/admin/settings/appearance',
       '/admin/settings/email',
+      '/admin/settings/runtime-policy',
       '/admin/announcements',
     ]
     const gapTexts = [
@@ -156,7 +157,6 @@ describe('admin 页面外壳（未接入回退）', () => {
 
     const missing: Array<[string, string]> = [
       ['/admin/skills', zh['admin.gap.B-05']],
-      ['/admin/settings/runtime-policy', zh['admin.gap.capability']],
       ['/admin/settings/agent', zh['admin.gap.B-05']],
     ]
     for (const [path, gapText] of missing) {
@@ -177,5 +177,109 @@ describe('admin 页面外壳（未接入回退）', () => {
       root.unmount()
       host.remove()
     }
+  })
+
+  test('channels 页挂真实健康摘要（只读一次）；workbench-tools 页渲染管理员目录行且不留 B-05 缺口', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { MemoryRouter } = await import('react-router-dom')
+    const { initI18n, changeLocale } = await import('@/i18n')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
+    const { createUnavailableAdminPorts } = await import('../api/unavailable-ports')
+    const { AdminPage } = await import('./admin-page')
+    const zh = (await import('../messages/zh-CN')).default
+
+    await initI18n()
+    await changeLocale('zh-CN')
+
+    let healthCalls = 0
+    const channelsPorts = {
+      ...createUnavailableAdminPorts(),
+      listChannels: async () => ({ rows: [], total: 0, page: 1 }),
+      listChannelHealth: async () => {
+        healthCalls += 1
+        return [
+          {
+            channelId: 'c1',
+            channelName: 'Primary',
+            enabled: true,
+            calls24h: 5,
+            success24h: 4,
+            failure24h: 1,
+            calls7d: 20,
+            success7d: 18,
+            failure7d: 2,
+            lastFailureAt: '2026-12-20T10:00:00Z',
+            recentFailures: [],
+          },
+        ]
+      },
+    }
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    await act(async () => {
+      root.render(
+        createElement(
+          DeviceProvider,
+          { ports: createFakeDevicePorts() },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ['/admin/channels'] },
+            createElement(AdminPage, { ports: channelsPorts }),
+          ),
+        ),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const channelsText = win.document.body.textContent ?? ''
+    expect(channelsText).toContain(zh['admin.config.channels.title'])
+    expect(channelsText).toContain(zh['admin.channelHealth.title'])
+    expect(channelsText).toContain('Primary')
+    expect(channelsText).toContain('2026-12-20T10:00:00Z')
+    expect(healthCalls).toBe(1)
+    root.unmount()
+    host.remove()
+
+    const workbenchPorts = {
+      ...createUnavailableAdminPorts(),
+      listWorkbenchTools: async () => ({
+        rows: [
+          { id: 't1', name: 'White BG', kind: 'image', status: 'enabled', time: '2026-12-20T00:00:00Z' },
+        ],
+        total: 1,
+        page: 1,
+      }),
+    }
+    const host2 = win.document.createElement('div')
+    win.document.body.appendChild(host2)
+    const root2 = createRoot(host2 as unknown as HTMLDivElement)
+    await act(async () => {
+      root2.render(
+        createElement(
+          DeviceProvider,
+          { ports: createFakeDevicePorts() },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ['/admin/workbench-tools'] },
+            createElement(AdminPage, { ports: workbenchPorts }),
+          ),
+        ),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const workbenchText = win.document.body.textContent ?? ''
+    expect(workbenchText).toContain(zh['admin.config.workbench-tools.title'])
+    expect(workbenchText).toContain('White BG')
+    expect(workbenchText).not.toContain(zh['admin.gap.B-05'])
+    root2.unmount()
+    host2.remove()
   })
 })

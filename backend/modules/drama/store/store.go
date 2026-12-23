@@ -6,7 +6,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,7 +55,7 @@ func oneRow(ctx context.Context, q queryer, statement string, scan func(tx.Rows)
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		return sql.ErrNoRows
+		return sqldb.ErrNoRows
 	}
 	return scan(rows)
 }
@@ -68,7 +67,7 @@ func parseStamp(raw string) (time.Time, error) {
 }
 
 func notFound(err error) error {
-	if errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sqldb.ErrNoRows) {
 		return fmt.Errorf("%w: %v", api.ErrNotFound, err)
 	}
 	return err

@@ -32,8 +32,6 @@ export function createUnavailableCreationPorts(): CreationPorts {
       exportConversation: () => Promise.resolve(null),
       estimateQuote: () => Promise.resolve(unavailableQuote()),
       handoffToCanvas: () => Promise.resolve(null),
-      // 门禁未接通时 fail-closed：按未启用处理，不掩盖未接通（路由侧裁决可达性）。
-      welcomeEnabled: () => Promise.resolve(false),
     }
   }
   return instance

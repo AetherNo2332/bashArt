@@ -134,6 +134,10 @@ const (
 	ReasonUnauthorized = api.ReasonUnauthorized
 	// ReasonNotSupported 本阶段未支持的形状。
 	ReasonNotSupported = api.ReasonNotSupported
+	// ReasonCapabilityUnavailable 模型能力不可解析（fail-closed）。
+	ReasonCapabilityUnavailable = api.ReasonCapabilityUnavailable
+	// ReasonUnsupportedValue 设定值不在当前模型能力支持集内。
+	ReasonUnsupportedValue = api.ReasonUnsupportedValue
 )
 
 // 错误子码（配合 reason 给出机器可读细分）。

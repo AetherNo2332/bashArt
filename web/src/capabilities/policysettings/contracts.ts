@@ -43,7 +43,6 @@ export interface PolicySettingStored {
  */
 export interface PublicAppearance {
   brandName: string
-  brandSlug: string
   loginTitle: string
   loginDescription: string
   logoLight: string
@@ -82,6 +81,92 @@ export interface PublicFeatures {
 export interface FeaturesProjection {
   configured: boolean
   features: PublicFeatures
+}
+
+// ---------------------------------------------------------------------------
+// 平台存储配置（B9b 管理面：masked 读 / CAS 保存 / 草稿自检）
+// ---------------------------------------------------------------------------
+
+/** 平台存储驱动枚举；与后端 `policy.Driver*` 常量对齐。 */
+export const PLATFORM_STORAGE_DRIVERS = [
+  'local',
+  'aliyun',
+  'tencent',
+  'qiniu',
+  'volcengine',
+  's3',
+] as const
+
+export type PlatformStorageDriver = (typeof PLATFORM_STORAGE_DRIVERS)[number]
+
+/** CDN 鉴权模式枚举；与后端 `policy.CDNAuth*` 常量对齐。 */
+export const CDN_AUTH_MODES = ['public', 'qiniu'] as const
+
+export type CdnAuthMode = (typeof CDN_AUTH_MODES)[number]
+
+/** S3 兼容预设枚举；与后端 `policy.Preset*` 常量对齐。 */
+export const S3_PRESETS = ['aws', 'r2', 'b2', 'rustfs', 'custom'] as const
+
+export type S3Preset = (typeof S3_PRESETS)[number]
+
+/**
+ * 平台存储配置提交草稿（前端 camelCase；适配器在边界翻译成 wire snake_case）。
+ * 凭证留空表示保留既有密封凭证；非空明文由后端注入的 codec 密封后落库。
+ */
+export interface PlatformStorageConfigInput {
+  driver: string
+  bucket: string
+  endpoint: string
+  region: string
+  pathPrefix: string
+  publicBaseURL: string
+  cdnBaseURL: string
+  cdnAuthMode: string
+  requireCDN: boolean
+  allowPrivateProxy: boolean
+  pathStyle: boolean
+  s3Preset: string
+  accessKeyID: string
+  accessKeySecret: string
+  sessionToken: string
+}
+
+/**
+ * 平台存储配置 masked 投影（管理面读轴，绝不回显 secret）。
+ * `hasAccessKeySecret` / `hasSessionToken` 只表达是否已配置；`testedDigest` / `testedAt`
+ * 为最近一次自检结论；`revision` 是 CAS 乐观并发令牌。
+ */
+export interface MaskedPlatformStorageConfig {
+  driver: string
+  bucket: string
+  endpoint: string
+  region: string
+  pathPrefix: string
+  publicBaseURL: string
+  cdnBaseURL: string
+  cdnAuthMode: string
+  requireCDN: boolean
+  allowPrivateProxy: boolean
+  pathStyle: boolean
+  s3Preset: string
+  hasAccessKeySecret: boolean
+  hasSessionToken: boolean
+  testedDigest: string
+  testedAt: string
+  revision: number
+  updatedBy: string
+  updatedAt: string
+}
+
+/** 一次草稿自检结论（写 → 读回 → 删；结论不持久化，失败不覆盖既有 digest）。 */
+export interface PlatformStorageProbeVerdict {
+  /** 后端稳定判定：`ok` / `read_back_mismatch` / `skipped`；空串表示无结论。 */
+  ok: boolean
+  reason: string
+  message: string
+  digest: string
+  bytes: number
+  testedAt: string
 }
 
 // ---------------------------------------------------------------------------

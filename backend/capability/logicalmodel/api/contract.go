@@ -22,6 +22,22 @@ const (
 	CurrencyCNY     = "CNY"
 )
 
+// Scope kinds of a model default. Only these two levels exist; business-domain
+// scopes (project/canvas/tenant) are deliberately not part of this contract.
+const (
+	ScopeSystem = "system"
+	ScopeUser   = "user"
+)
+
+// Capability values a model default may point at. This is the single source of
+// truth shared by catalog validation and the defaultmodels invariant logic.
+const (
+	CapabilityText  = "text"
+	CapabilityImage = "image"
+	CapabilityVideo = "video"
+	CapabilityAudio = "audio"
+)
+
 // DispatchState is the route-attempt dispatch journal. A stale worker must
 // never turn submission_unknown into a second create call.
 type DispatchState string
@@ -57,6 +73,19 @@ type LogicalModel struct {
 	ArchivedAt                  time.Time `json:"archived_at,omitempty"`
 	CreatedAt                   time.Time `json:"created_at"`
 	UpdatedAt                   time.Time `json:"updated_at"`
+}
+
+// ModelDefault is one system/user default pointer to a logical model. It holds
+// only the stable logical model ID; no display string, channel key or snapshot.
+type ModelDefault struct {
+	Scope      string
+	ScopeID    string
+	Capability string
+	ModelID    string
+	Revision   int64
+	UpdatedBy  string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 // Revision is an immutable published model version.
@@ -137,11 +166,16 @@ type RouteCandidate struct {
 
 // ChannelAccess is the channel-side access fact of one channel model used by
 // route resolution. It is a read-only snapshot owned by the logicalmodel
-// contract: it carries no channel configuration, credentials, or scope rules.
+// contract. CapabilityConfigJSON is a capability fact snapshot copied verbatim
+// from the channel model (the sole source of capability facts); it lets release
+// and routing time checks compare the revision's promised capability spec
+// against what the channel can actually do. ChannelAccess still carries no
+// channel configuration, credentials, or scope rules, and is never writable.
 type ChannelAccess struct {
-	ChannelID           string `json:"channel_id"`
-	ChannelEnabled      bool   `json:"channel_enabled"`
-	ChannelModelEnabled bool   `json:"channel_model_enabled"`
+	ChannelID            string `json:"channel_id"`
+	ChannelEnabled       bool   `json:"channel_enabled"`
+	ChannelModelEnabled  bool   `json:"channel_model_enabled"`
+	CapabilityConfigJSON string `json:"capability_config_json,omitempty"`
 }
 
 // ResolvedRoute is the complete route snapshot a task locks.
@@ -248,6 +282,7 @@ type Groups interface {
 	EffectiveMultiplier(ctx context.Context, code, modelKey string) (int64, error)
 	ConvertPrice(ctx context.Context, code string, priceMicrocredits int64, currency, modelKey string) (int64, error)
 	UpdateChannels(ctx context.Context, actor, groupID string, channelIDs []string) (UserGroup, error)
+	GroupChannels(ctx context.Context, groupID string) ([]string, error)
 }
 
 // Attempts owns the dispatch journal and the stale-worker uncertainty guard.
@@ -255,6 +290,16 @@ type Attempts interface {
 	Start(ctx context.Context, attempt RouteAttempt) (RouteAttempt, error)
 	Advance(ctx context.Context, id string, state DispatchState, providerRequestID, code, message string) (RouteAttempt, error)
 	Recover(ctx context.Context, taskID string, routeRun, attempts int) (RouteAttempt, bool, error)
+}
+
+// Defaults owns the system/user default model pointers. Resolve applies the
+// user -> system -> unset priority; Set is a revision-CAS write that validates
+// the model before it lands.
+type Defaults interface {
+	Resolve(ctx context.Context, capability, userID string) (ModelDefault, bool, error)
+	Get(ctx context.Context, scope, scopeID, capability string) (ModelDefault, bool, error)
+	List(ctx context.Context, scope, scopeID string) ([]ModelDefault, error)
+	Set(ctx context.Context, actor, scope, scopeID, capability, modelID string, expectedRevision int64) (ModelDefault, error)
 }
 
 // Audit is the narrow audit sink adapted by assembly to audit.Recorder.

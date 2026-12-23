@@ -25,9 +25,18 @@ const fixedUTCFormat = "2006-01-02T15:04:05.000000000Z"
 
 const redeemBatchSelectSQL = `SELECT b.id, b.created_by, b.code_count, b.amount_microcredits, b.note, b.created_at,
 	COALESCE(SUM(CASE WHEN c.redeemed_by <> '' THEN 1 ELSE 0 END), 0) AS redeemed_count,
-	COALESCE(b.disabled, FALSE), COALESCE(b.disabled_at, ''), COALESCE(b.disabled_by, '')
+	COALESCE(b.disabled, FALSE), COALESCE(b.disabled_at, ''), COALESCE(b.disabled_by, ''), COALESCE(b.expires_at, '')
 	FROM redeem_batches b LEFT JOIN redeem_codes c ON c.batch_id = b.id
-	GROUP BY b.id, b.created_by, b.code_count, b.amount_microcredits, b.note, b.created_at, b.disabled, b.disabled_at, b.disabled_by`
+	GROUP BY b.id, b.created_by, b.code_count, b.amount_microcredits, b.note, b.created_at, b.disabled, b.disabled_at, b.disabled_by, b.expires_at`
+
+// redeemCodeSelectSQL is the single code projection used by every read of a
+// code row. The plaintext column no longer exists: CodeSuffix is display-only
+// and ExpiresAt is the owning batch's expiry (NULL = never expires), read via a
+// correlated subquery so a code never stores a second copy of it.
+const redeemCodeSelectSQL = `SELECT id, batch_id, code_suffix, amount_microcredits, redeemed_by, COALESCE(redeemed_at, ''), created_at,
+	COALESCE(disabled, FALSE), COALESCE(disabled_at, ''), COALESCE(disabled_by, ''),
+	COALESCE((SELECT b.expires_at FROM redeem_batches b WHERE b.id = redeem_codes.batch_id), '')
+	FROM redeem_codes`
 
 const redeemBatchRedeemedExpr = `COALESCE(SUM(CASE WHEN c.redeemed_by <> '' THEN 1 ELSE 0 END), 0)`
 
@@ -162,9 +171,7 @@ func (s *S) ListRedeemCodes(ctx context.Context, batchID, status string, limit, 
 		return nil, 0, err
 	}
 	pageArgs := append(append([]any{}, args...), limit, offset)
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, batch_id, code, amount_microcredits, redeemed_by, COALESCE(redeemed_at, ''), created_at,
-	COALESCE(disabled, FALSE), COALESCE(disabled_at, ''), COALESCE(disabled_by, '')
-	FROM redeem_codes`+where+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"), pageArgs...)
+	rows, err := s.db.Query(ctx, s.sql(redeemCodeSelectSQL+where+" ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?"), pageArgs...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -313,9 +320,7 @@ func (s *S) GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCode, e
 	if codeID == "" {
 		return api.RedeemCode{}, fmt.Errorf("%w: code id is required", api.ErrInvalidRequest)
 	}
-	rows, err := s.db.Query(ctx, s.sql(`SELECT id, batch_id, code, amount_microcredits, redeemed_by, COALESCE(redeemed_at, ''), created_at,
-	COALESCE(disabled, FALSE), COALESCE(disabled_at, ''), COALESCE(disabled_by, '')
-	FROM redeem_codes WHERE id = ?`), codeID)
+	rows, err := s.db.Query(ctx, s.sql(redeemCodeSelectSQL+" WHERE id = ?"), codeID)
 	if err != nil {
 		return api.RedeemCode{}, err
 	}
@@ -415,7 +420,7 @@ func (s *S) DisableCodeThen(ctx context.Context, codeID, actor, note string, at 
 // redeemBatchSelectSQL it carries no GROUP BY, so a WHERE id = ? clause is valid.
 const selectBatchByIDSQL = `SELECT b.id, b.created_by, b.code_count, b.amount_microcredits, b.note, b.created_at,
 	COALESCE((SELECT COUNT(*) FROM redeem_codes c WHERE c.batch_id = b.id AND c.redeemed_by <> ''), 0),
-	COALESCE(b.disabled, FALSE), COALESCE(b.disabled_at, ''), COALESCE(b.disabled_by, '')
+	COALESCE(b.disabled, FALSE), COALESCE(b.disabled_at, ''), COALESCE(b.disabled_by, ''), COALESCE(b.expires_at, '')
 	FROM redeem_batches b WHERE b.id = ?`
 
 // readBatchTx reads one batch through the open transaction handle.
@@ -433,9 +438,7 @@ func (s *S) readBatchTx(ctx context.Context, txn tx.Tx, batchID string) (api.Red
 
 // readCodeTx reads one code through the open transaction handle.
 func (s *S) readCodeTx(ctx context.Context, txn tx.Tx, codeID string) (api.RedeemCode, error) {
-	rows, err := txn.Query(ctx, s.sql(`SELECT id, batch_id, code, amount_microcredits, redeemed_by, COALESCE(redeemed_at, ''), created_at,
-	COALESCE(disabled, FALSE), COALESCE(disabled_at, ''), COALESCE(disabled_by, '')
-	FROM redeem_codes WHERE id = ?`), codeID)
+	rows, err := txn.Query(ctx, s.sql(redeemCodeSelectSQL+" WHERE id = ?"), codeID)
 	if err != nil {
 		return api.RedeemCode{}, err
 	}
@@ -480,9 +483,10 @@ func scanRedeemBatchRow(rows Rows) (api.RedeemBatch, error) {
 		disabled   bool
 		disabledAt string
 		disabledBy string
+		expiresAt  string
 	)
 	if err := rows.Scan(&batch.ID, &batch.CreatedBy, &batch.Count, &amount, &batch.Note, &created, &redeemed,
-		&disabled, &disabledAt, &disabledBy); err != nil {
+		&disabled, &disabledAt, &disabledBy, &expiresAt); err != nil {
 		return api.RedeemBatch{}, err
 	}
 	batch.Microcredits = query.FromInt64(amount)
@@ -499,6 +503,10 @@ func scanRedeemBatchRow(rows Rows) (api.RedeemBatch, error) {
 	}
 	batch.DisabledAt = disabledAtParsed
 	batch.DisabledBy = disabledBy
+	batch.ExpiresAt, err = sqldb.ParseTimeText(expiresAt)
+	if err != nil {
+		return api.RedeemBatch{}, err
+	}
 	batch.Status = api.RedeemBatchActive
 	if batch.RedeemedCount == batch.Count {
 		batch.Status = api.RedeemBatchRedeemed
@@ -508,16 +516,17 @@ func scanRedeemBatchRow(rows Rows) (api.RedeemBatch, error) {
 
 func scanRedeemCodeRow(rows Rows) (api.RedeemCode, error) {
 	var (
-		code        api.RedeemCode
-		amount      int64
-		redeemedAt  string
-		created     string
-		disabled    bool
-		disabledAt  string
-		disabledBy  string
+		code       api.RedeemCode
+		amount     int64
+		redeemedAt string
+		created    string
+		disabled   bool
+		disabledAt string
+		disabledBy string
+		expiresAt  string
 	)
-	if err := rows.Scan(&code.ID, &code.BatchID, &code.Code, &amount, &code.RedeemedBy, &redeemedAt, &created,
-		&disabled, &disabledAt, &disabledBy); err != nil {
+	if err := rows.Scan(&code.ID, &code.BatchID, &code.CodeSuffix, &amount, &code.RedeemedBy, &redeemedAt, &created,
+		&disabled, &disabledAt, &disabledBy, &expiresAt); err != nil {
 		return api.RedeemCode{}, err
 	}
 	code.AmountMicrocredits = query.FromInt64(amount)
@@ -538,6 +547,10 @@ func scanRedeemCodeRow(rows Rows) (api.RedeemCode, error) {
 	}
 	code.DisabledAt = parsedDisabledAt
 	code.DisabledBy = disabledBy
+	code.ExpiresAt, err = sqldb.ParseTimeText(expiresAt)
+	if err != nil {
+		return api.RedeemCode{}, err
+	}
 	code.Status = api.RedeemCodeUnredeemed
 	if code.RedeemedBy != "" {
 		code.Status = api.RedeemCodeRedeemed

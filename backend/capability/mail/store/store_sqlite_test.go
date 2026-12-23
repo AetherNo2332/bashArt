@@ -6,14 +6,17 @@ package store
 // case proves the statements are valid and produce the documented rows.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
 	_ "modernc.org/sqlite"
 
 	"bashart/backend/capability/mail/api"
+	"bashart/backend/foundation/credential"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
@@ -21,6 +24,10 @@ import (
 var sqliteNow = time.Date(2026, 12, 14, 9, 30, 0, 0, time.UTC)
 
 func openMailStore(t *testing.T) (*S, *sql.DB) {
+	return openMailStoreWithKey(t, nil)
+}
+
+func openMailStoreWithKey(t *testing.T, key []byte) (*S, *sql.DB) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := sql.Open("sqlite", ":memory:")
@@ -36,11 +43,31 @@ func openMailStore(t *testing.T) (*S, *sql.DB) {
 	if err != nil {
 		t.Fatalf("sqldb open: %v", err)
 	}
-	s, err := New(Deps{DB: handle})
+	s, err := New(Deps{DB: handle, Key: key})
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
 	return s, db
+}
+
+func rawConfigPassword(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	rows, err := db.QueryContext(context.Background(), `SELECT password FROM mail_config WHERE id = ?`, configRowID)
+	if err != nil {
+		t.Fatalf("query mail_config.password: %v", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("mail_config row missing")
+	}
+	var password string
+	if err := rows.Scan(&password); err != nil {
+		t.Fatalf("scan mail_config.password: %v", err)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows mail_config.password: %v", err)
+	}
+	return password
 }
 
 func countRows(t *testing.T, db *sql.DB, statement string, args ...any) int {
@@ -113,7 +140,8 @@ func TestSQLite_EmailLogsAreWrittenAndPurgedByTheRetentionCutoff(t *testing.T) {
 }
 
 func TestSQLite_ConfigIsUpsertedAndRoundTrips(t *testing.T) {
-	s, _ := openMailStore(t)
+	key := bytes.Repeat([]byte{0x5a}, credential.KeySize)
+	s, db := openMailStoreWithKey(t, key)
 	ctx := context.Background()
 
 	if _, ok, err := s.GetConfig(ctx); err != nil || ok {
@@ -137,6 +165,13 @@ func TestSQLite_ConfigIsUpsertedAndRoundTrips(t *testing.T) {
 	if err := s.SaveConfig(ctx, row); err != nil {
 		t.Fatalf("save config: %v", err)
 	}
+	stored := rawConfigPassword(t, db)
+	if stored == "stored-secret" || !credential.IsSealed(stored) {
+		t.Fatalf("mail_config.password stored %q, want a sealed token", stored)
+	}
+	if plain, err := credential.Open(key, passwordAssociation, stored); err != nil || plain != "stored-secret" {
+		t.Fatalf("stored password opens to (%q, %v), want the plaintext", plain, err)
+	}
 	loaded, ok, err := s.GetConfig(ctx)
 	if err != nil || !ok {
 		t.Fatalf("get config = ok=%v, err=%v", ok, err)
@@ -157,6 +192,13 @@ func TestSQLite_ConfigIsUpsertedAndRoundTrips(t *testing.T) {
 	if err := s.SaveConfig(ctx, row); err != nil {
 		t.Fatalf("upsert config: %v", err)
 	}
+	resaved := rawConfigPassword(t, db)
+	if resaved == stored {
+		t.Fatal("the second save reused the previous ciphertext; each write must draw a fresh nonce")
+	}
+	if resaved == "stored-secret" || !credential.IsSealed(resaved) {
+		t.Fatalf("mail_config.password after update = %q, want a sealed token", resaved)
+	}
 	loaded, ok, err = s.GetConfig(ctx)
 	if err != nil || !ok {
 		t.Fatalf("get config after upsert = ok=%v, err=%v", ok, err)
@@ -166,6 +208,90 @@ func TestSQLite_ConfigIsUpsertedAndRoundTrips(t *testing.T) {
 	}
 	if loaded.Revision != 2 {
 		t.Fatalf("second save revision = %d, want 2", loaded.Revision)
+	}
+}
+
+// A row written before encryption existed holds a plaintext password. The
+// first read through a keyed store must hand the plaintext to the trusted
+// caller while sealing the stored column in place, and later reads must not
+// rewrite it again. Without a key the same row fails closed.
+func TestSQLite_LegacyPlaintextPasswordIsReEncryptedOnRead(t *testing.T) {
+	key := bytes.Repeat([]byte{0x6b}, credential.KeySize)
+	s, db := openMailStoreWithKey(t, key)
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `INSERT INTO mail_config
+		(id, enabled, host, port, username, password, encryption, from_email, from_name, updated_by, revision, created_at, updated_at)
+		VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		configRowID, "smtp.example.com", 587, "relay", "legacy-plaintext", "starttls",
+		"ops@example.com", "Ops", "admin", "2026-12-14T09:30:00.000Z", "2026-12-14T09:30:00.000Z"); err != nil {
+		t.Fatalf("seed legacy row: %v", err)
+	}
+	if got := rawConfigPassword(t, db); got != "legacy-plaintext" {
+		t.Fatalf("seeded password = %q, want plaintext", got)
+	}
+
+	loaded, ok, err := s.GetConfig(ctx)
+	if err != nil || !ok {
+		t.Fatalf("legacy get config = ok=%v err=%v", ok, err)
+	}
+	if loaded.Password != "legacy-plaintext" {
+		t.Fatalf("loaded password = %q, want the legacy plaintext for this read", loaded.Password)
+	}
+	sealed := rawConfigPassword(t, db)
+	if sealed == "legacy-plaintext" || !credential.IsSealed(sealed) {
+		t.Fatalf("password column after first read = %q, want a sealed token", sealed)
+	}
+	if plain, err := credential.Open(key, passwordAssociation, sealed); err != nil || plain != "legacy-plaintext" {
+		t.Fatalf("sealed legacy password opens to (%q, %v)", plain, err)
+	}
+	if loaded.Revision != 1 {
+		t.Fatalf("legacy revision = %d, want 1", loaded.Revision)
+	}
+
+	again, ok, err := s.GetConfig(ctx)
+	if err != nil || !ok || again.Password != "legacy-plaintext" {
+		t.Fatalf("second legacy get config = (%q, %v, %v)", again.Password, ok, err)
+	}
+	if got := rawConfigPassword(t, db); got != sealed {
+		t.Fatalf("second read rewrote the ciphertext: %q -> %q", sealed, got)
+	}
+	if again.Revision != loaded.Revision || !again.CreatedAt.Equal(loaded.CreatedAt) || !again.UpdatedAt.Equal(loaded.UpdatedAt) {
+		t.Fatalf("re-encryption disturbed the metadata: before=%+v after=%+v", loaded, again)
+	}
+
+	// Without the key the same legacy row must not be decrypted or returned.
+	// Seed another plaintext row (a legacy database read before any keyed
+	// store re-encrypted it) and confirm the keyless handle refuses it.
+	if _, err := db.ExecContext(ctx, `UPDATE mail_config SET password = 'legacy-plaintext' WHERE id = ?`, configRowID); err != nil {
+		t.Fatalf("restore legacy plaintext row: %v", err)
+	}
+	keylessHandle, err := sqldb.Open(db, "sqlite")
+	if err != nil {
+		t.Fatalf("open keyless handle: %v", err)
+	}
+	keyless, err := New(Deps{DB: keylessHandle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := keyless.GetConfig(ctx); !errors.Is(err, ErrCredentialKey) || ok {
+		t.Fatalf("keyless legacy get config = ok=%v err=%v, want ErrCredentialKey", ok, err)
+	}
+}
+
+// Without a credential key the store refuses to persist a password instead of
+// silently writing plaintext.
+func TestSQLite_SaveConfigWithoutKeyFailsClosed(t *testing.T) {
+	s, db := openMailStore(t)
+	row := api.ConfigRow{
+		Enabled: true, Host: "smtp.example.com", Port: 587, Username: "relay",
+		Password: "must-not-persist", Encryption: "starttls", FromEmail: "ops@example.com",
+		Revision: 1, CreatedAt: sqliteNow, UpdatedAt: sqliteNow,
+	}
+	if err := s.SaveConfig(context.Background(), row); !errors.Is(err, ErrCredentialKey) {
+		t.Fatalf("save without key error = %v, want ErrCredentialKey", err)
+	}
+	if count := countRows(t, db, "SELECT COUNT(*) FROM mail_config"); count != 0 {
+		t.Fatalf("mail_config rows = %d, want 0 after a refused write", count)
 	}
 }
 

@@ -108,6 +108,110 @@ export interface AgentRunPageDTO {
   next_cursor?: string
 }
 
+/** One tool call inside a stored assistant message (`GET /agent/sessions/{id}/messages`). */
+export interface AgentSessionMessageToolCallDTO {
+  id: string
+  call_id?: string
+  name: string
+  call_text?: string
+  result_status?: string
+  result_text?: string
+}
+
+/** `GET /agent/sessions/{id}/messages` 的会话消息行。 */
+export interface AgentSessionMessageDTO {
+  id: string
+  session_id: string
+  kind: 'user' | 'assistant'
+  author: 'user' | 'agent'
+  text: string
+  created_at: string
+  status?: string
+  run_id?: string
+  run_status?: string
+  error?: AgentRunErrorDTO
+  tool_calls?: AgentSessionMessageToolCallDTO[]
+}
+
+/** `GET /agent/sessions/{id}/messages` 的 keyset 页（按创建顺序升序）。 */
+export interface AgentSessionMessagePageDTO {
+  messages: AgentSessionMessageDTO[]
+  next_cursor?: string
+}
+
+/** `GET /agent/sessions/{id}/messages` 的 query。 */
+export interface AgentSessionMessagesQuery {
+  cursor?: string
+  limit?: number
+}
+
+export interface AgentSessionContextModelDTO {
+  id: string
+  context_window: number
+  max_output_tokens: number
+}
+
+export interface AgentSessionUsageDTO {
+  input_tokens: number
+  output_tokens: number
+  cached_tokens?: number
+  cache_write_tokens?: number
+}
+
+export interface AgentSessionCheckpointDTO {
+  tokens_before: number
+  tokens_after: number
+  created_at: string
+}
+
+/**
+ * `GET /agent/sessions/{id}/context` 的上下文读数。
+ * 只有真实读数存在时 `measured=true`；否则为空/未测量形状。
+ */
+export interface AgentSessionContextDTO {
+  session_id: string
+  measured: boolean
+  used: number
+  budget: number
+  remaining: number
+  cache_hit_ratio: number | null
+  source?: 'provider' | 'estimate'
+  run_id?: string
+  model?: AgentSessionContextModelDTO
+  usage?: AgentSessionUsageDTO
+  checkpoint?: AgentSessionCheckpointDTO
+}
+
+/** `GET /agent/sessions/{id}/trace` 的运行级实测行（非单步请求明细）。 */
+export interface AgentSessionTraceRowDTO {
+  id: string
+  run_id: string
+  model_id: string
+  used: number
+  input_tokens: number
+  output_tokens: number
+  cached_tokens?: number
+  cache_write_tokens?: number
+  cache_hit_ratio: number | null
+  at: string
+  phase: 'after'
+}
+
+export interface AgentSessionTraceStatsDTO {
+  requests: number
+  total_used: number
+  cache_hit_ratio: number | null
+  recent_input_tokens?: number
+  recent_cache_hit_ratio?: number | null
+}
+
+export interface AgentSessionTraceDTO {
+  session_id: string
+  scope: 'run_total'
+  rows: AgentSessionTraceRowDTO[]
+  stats: AgentSessionTraceStatsDTO
+}
+
 /** `GET /agent/sessions` 的 query；空字段省略，由服务端决定默认值/上限。 */
 export interface AgentListSessionsQuery {
   scope_type?: string

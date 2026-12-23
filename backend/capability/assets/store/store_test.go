@@ -94,8 +94,9 @@ func (f *fakeDB) Query(_ context.Context, statement string, args ...any) (Rows, 
 }
 
 // Atomic is not supported by the statement-shape fake: the transaction paths
-// (CommitResource, DeleteResourceRowThen, Release, Grant) are covered against
-// real SQLite in store_sqlite_test.go and the accounting test file.
+// (CommitResource, DeleteResourceRowThen) are covered against real SQLite in
+// store_sqlite_test.go. The quota ledger, grant and reservation accounting
+// belong to the storagequota capability and have no store surface here.
 func (f *fakeDB) Atomic(context.Context, func(tx.Tx) error) error {
 	return errors.New("fakeDB: transactions are covered by the SQLite tests")
 }
@@ -139,7 +140,7 @@ func TestInsertResource_BindsEveryArgument(t *testing.T) {
 		t.Fatalf("execs = %d", len(db.execs))
 	}
 	args := db.execArgs[0]
-	if len(args) != 13 {
+	if len(args) != 20 {
 		t.Fatalf("args = %d", len(args))
 	}
 	if args[0] != "r1" || args[1] != "u1" || args[4] != int64(42) || args[10] != "2026-12-14T10:00:00.000000000Z" {
@@ -147,6 +148,9 @@ func TestInsertResource_BindsEveryArgument(t *testing.T) {
 	}
 	if args[12] != "local" {
 		t.Fatalf("storage_location default = %#v, want local", args[12])
+	}
+	if args[18] != api.ResourceStatusReady {
+		t.Fatalf("status default = %#v, want ready", args[18])
 	}
 }
 
@@ -166,7 +170,8 @@ func TestResource_ScansEveryColumn(t *testing.T) {
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{{
 				"r1", "u1", "video", "objects/u1/k", int64(42), "direct", "ready", "objects/u1/p", "none", "k", at.Format(time.RFC3339Nano),
-				"local", "mp4:isom", "avc1", "mp4a", int64(640), int64(480), int64(5000), int64(1), int64(0), at.Format(time.RFC3339Nano), "",
+				"local", "video/mp4", int64(42), "", "", "", "ready", "",
+				"mp4:isom", "avc1", "mp4a", int64(640), int64(480), int64(5000), int64(1), int64(0), at.Format(time.RFC3339Nano), "",
 				"", int64(0), "",
 			}}}, nil
 		},
@@ -182,29 +187,11 @@ func TestResource_ScansEveryColumn(t *testing.T) {
 		!got.FastStart || got.NeedsTranscode || got.ProbedAt.IsZero() {
 		t.Fatalf("probe/location columns not scanned: %+v", got)
 	}
+	if got.MimeType != "video/mp4" || got.SizeBytes != 42 || got.Status != api.ResourceStatusReady {
+		t.Fatalf("fact columns not scanned: %+v", got)
+	}
 	if !got.TrashedAt.IsZero() || got.DeletionPending || got.DeletionError != "" {
 		t.Fatalf("trash/deletion columns not scanned: %+v", got)
-	}
-}
-
-func TestCommitUsage_StartsTheGraceClockOnlyOnFirstBreach(t *testing.T) {
-	at := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
-	db := &fakeDB{script: []func() (Rows, error){
-		func() (Rows, error) { return &fakeRows{data: [][]any{{at.Format(time.RFC3339Nano)}}}, nil },
-	}}
-	s := newStore(t, db)
-	overSince, err := s.CommitUsage(context.Background(), "u1", 100, at)
-	if err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-	if !overSince.Equal(at) {
-		t.Fatalf("over since = %v", overSince)
-	}
-	if len(db.execs) != 2 {
-		t.Fatalf("execs = %d", len(db.execs))
-	}
-	if !strings.Contains(db.execs[0], "user_storage_states") || !strings.Contains(db.execs[1], "over_limit_since") {
-		t.Fatalf("unexpected statements: %#v", db.execs)
 	}
 }
 
@@ -265,27 +252,6 @@ func TestClaimDeletionJobs_LeasesAndReturnsTheJobs(t *testing.T) {
 	}
 	if !strings.HasSuffix(db.queries[0], "LIMIT ?") {
 		t.Fatalf("claim select missing portable limit: %s", db.queries[0])
-	}
-}
-
-func TestUsageAndState_ScanBothAggregates(t *testing.T) {
-	db := &fakeDB{script: []func() (Rows, error){
-		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(30), int64(10)}}}, nil },
-		func() (Rows, error) {
-			return &fakeRows{data: [][]any{{int64(100), int64(500), "2026-12-01T00:00:00Z"}}}, nil
-		},
-	}}
-	s := newStore(t, db)
-	capacity, daily, err := s.Usage(context.Background(), "u1", "2026-12-14", time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC))
-	if err != nil || capacity != 30 || daily != 10 {
-		t.Fatalf("usage = %d/%d %v", capacity, daily, err)
-	}
-	used, granted, overSince, err := s.State(context.Background(), "u1")
-	if err != nil || used != 100 || granted != 500 {
-		t.Fatalf("state = %d/%d %v", used, granted, err)
-	}
-	if overSince.IsZero() {
-		t.Fatal("over limit start not parsed")
 	}
 }
 

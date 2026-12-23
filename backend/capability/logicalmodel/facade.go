@@ -10,7 +10,9 @@ type (
 	Router         = api.Router
 	Groups         = api.Groups
 	Attempts       = api.Attempts
+	Defaults       = api.Defaults
 	LogicalModel   = api.LogicalModel
+	ModelDefault   = api.ModelDefault
 	Revision       = api.Revision
 	Route          = api.Route
 	PriceSKU       = api.PriceSKU
@@ -29,6 +31,14 @@ const (
 	CurrencyCredits      = api.CurrencyCredits
 	CurrencyUSD          = api.CurrencyUSD
 	CurrencyCNY          = api.CurrencyCNY
+
+	ScopeSystem = api.ScopeSystem
+	ScopeUser   = api.ScopeUser
+
+	CapabilityText  = api.CapabilityText
+	CapabilityImage = api.CapabilityImage
+	CapabilityVideo = api.CapabilityVideo
+	CapabilityAudio = api.CapabilityAudio
 
 	DispatchNotSent           = api.DispatchNotSent
 	DispatchSubmissionUnknown = api.DispatchSubmissionUnknown

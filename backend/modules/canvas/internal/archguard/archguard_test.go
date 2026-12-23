@@ -39,6 +39,9 @@ var importWhitelist = map[string]map[string]bool{
 	"lifecycle": {"api": true},
 	// refs 是唯一引用归一模块：槽位 + @mention 解析 + 资产事实，只依赖声明与槽位值模型。
 	"refs": {"api": true, "node": true, "slot": true},
+	// resourceref 是删除仲裁用的只读引用投影：活节点 outputs[] 是否仍指向某存储资源。
+	// 只读声明与输出 schema，不参与引用归一（refs），也不写画布。
+	"resourceref": {"api": true, "node": true},
 	// submission 是只读提交视图：读快照 + 授权 + refs 归一，不改画布不调 task。
 	"submission": {"api": true, "node": true, "refs": true},
 	// subscribe 是订阅门面：命令日志追平 + 唤醒源，不信任唤醒载荷。
@@ -50,7 +53,7 @@ var importWhitelist = map[string]map[string]bool{
 	// store 是本域的持久适配层（AGENTS.md §4）：只依赖契约 api，落 database/sql
 	// 的规范本地适配器。业务核（node/view/read/write）仍零 IO，见 forbiddenImports。
 	"store":              {"api": true},
-	".":                  {"api": true, "node": true, "read": true, "write": true, "lifecycle": true, "subscribe": true, "submission": true, "writeback": true},
+	".":                  {"api": true, "node": true, "read": true, "write": true, "lifecycle": true, "subscribe": true, "submission": true, "writeback": true, "resourceref": true},
 	"internal/archguard": {"api": true, "node": true},
 }
 

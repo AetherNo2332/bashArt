@@ -127,13 +127,14 @@ func TestSQLite_AdminRedeemBatchAndCodeQueries(t *testing.T) {
 	day1 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	claimAt := day2.Add(time.Hour)
+	expiry := day1.Add(72 * time.Hour)
 
 	c1 := "00000000000000000000000000000001"
 	c2 := "00000000000000000000000000000002"
 	c3 := "00000000000000000000000000000003"
 	if err := s.PublishBatch(ctx, api.RedeemBatch{
 		ID: "b1", CreatedBy: "admin", Count: 2, Microcredits: bigOf(500),
-		Note: "promo", CreatedAt: day1, Codes: []string{c1, c2},
+		Note: "promo", CreatedAt: day1, ExpiresAt: expiry, Codes: []string{c1, c2},
 	}); err != nil {
 		t.Fatalf("publish b1: %v", err)
 	}
@@ -158,10 +159,12 @@ func TestSQLite_AdminRedeemBatchAndCodeQueries(t *testing.T) {
 		t.Fatalf("batch order = %s, %s; want b2, b1", batches[0].ID, batches[1].ID)
 	}
 	if batches[0].Status != api.RedeemBatchRedeemed || batches[0].RedeemedCount != 1 || batches[0].Count != 1 ||
-		batches[0].Microcredits.Int64() != 900 || batches[0].CreatedBy != "admin" || batches[0].Note != "single" || !batches[0].CreatedAt.Equal(day2) {
+		batches[0].Microcredits.Int64() != 900 || batches[0].CreatedBy != "admin" || batches[0].Note != "single" || !batches[0].CreatedAt.Equal(day2) ||
+		!batches[0].ExpiresAt.IsZero() {
 		t.Fatalf("b2 = %+v", batches[0])
 	}
-	if batches[1].Status != api.RedeemBatchActive || batches[1].RedeemedCount != 1 || batches[1].Count != 2 || batches[1].Microcredits.Int64() != 500 {
+	if batches[1].Status != api.RedeemBatchActive || batches[1].RedeemedCount != 1 || batches[1].Count != 2 || batches[1].Microcredits.Int64() != 500 ||
+		!batches[1].ExpiresAt.Equal(expiry) {
 		t.Fatalf("b1 = %+v", batches[1])
 	}
 	if batches[0].Codes != nil {
@@ -186,23 +189,36 @@ func TestSQLite_AdminRedeemBatchAndCodeQueries(t *testing.T) {
 	if err != nil || total != 2 || len(codes) != 2 {
 		t.Fatalf("codes = %d total %d err %v; want 2", len(codes), total, err)
 	}
-	if codes[0].ID != "b1-"+c2 || codes[0].Code != c2 || codes[0].Status != api.RedeemCodeUnredeemed ||
-		codes[0].RedeemedBy != "" || !codes[0].RedeemedAt.IsZero() || codes[0].AmountMicrocredits.Int64() != 500 || !codes[0].CreatedAt.Equal(day1) {
-		t.Fatalf("newest code = %+v", codes[0])
+	id1, id2 := "b1-"+redeemCodeHash(c1)[:16], "b1-"+redeemCodeHash(c2)[:16]
+	bySuffix := map[string]api.RedeemCode{}
+	for _, item := range codes {
+		bySuffix[item.CodeSuffix] = item
 	}
-	if codes[1].ID != "b1-"+c1 || codes[1].Status != api.RedeemCodeRedeemed || codes[1].RedeemedBy != "u1" || !codes[1].RedeemedAt.Equal(claimAt) {
-		t.Fatalf("claimed code = %+v", codes[1])
+	c1Row, c2Row := bySuffix[redeemCodeSuffix(c1)], bySuffix[redeemCodeSuffix(c2)]
+	if c2Row.ID != id2 || c2Row.Status != api.RedeemCodeUnredeemed || c2Row.RedeemedBy != "" || !c2Row.RedeemedAt.IsZero() ||
+		c2Row.AmountMicrocredits.Int64() != 500 || !c2Row.CreatedAt.Equal(day1) || !c2Row.ExpiresAt.Equal(expiry) {
+		t.Fatalf("unredeemed code = %+v", c2Row)
+	}
+	if c1Row.ID != id1 || c1Row.Status != api.RedeemCodeRedeemed || c1Row.RedeemedBy != "u1" ||
+		!c1Row.RedeemedAt.Equal(claimAt) || !c1Row.ExpiresAt.Equal(expiry) {
+		t.Fatalf("claimed code = %+v", c1Row)
 	}
 	claimed, total, err := s.ListRedeemCodes(ctx, "b1", api.RedeemCodeRedeemed, 10, 0)
-	if err != nil || total != 1 || len(claimed) != 1 || claimed[0].Code != c1 {
+	if err != nil || total != 1 || len(claimed) != 1 || claimed[0].CodeSuffix != redeemCodeSuffix(c1) {
 		t.Fatalf("redeemed codes = %+v total %d err %v", claimed, total, err)
 	}
 	unclaimed, total, err := s.ListRedeemCodes(ctx, "b1", api.RedeemCodeUnredeemed, 10, 0)
-	if err != nil || total != 1 || len(unclaimed) != 1 || unclaimed[0].Code != c2 {
+	if err != nil || total != 1 || len(unclaimed) != 1 || unclaimed[0].CodeSuffix != redeemCodeSuffix(c2) {
 		t.Fatalf("unredeemed codes = %+v total %d err %v", unclaimed, total, err)
 	}
 	codePage, total, err := s.ListRedeemCodes(ctx, "b1", "", 1, 1)
-	if err != nil || total != 2 || len(codePage) != 1 || codePage[0].Code != c1 {
+	// Both codes share created_at, so the second row of the id DESC page is the
+	// smaller hash-derived id (order does not depend on the plaintext).
+	wantPageID := id1
+	if id2 < id1 {
+		wantPageID = id2
+	}
+	if err != nil || total != 2 || len(codePage) != 1 || codePage[0].ID != wantPageID {
 		t.Fatalf("code page = %+v total %d err %v", codePage, total, err)
 	}
 

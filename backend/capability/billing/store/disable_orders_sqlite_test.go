@@ -51,7 +51,7 @@ func TestSQLite_DisableBatchFlagsUnredeemedCodesAndIsIdempotent(t *testing.T) {
 	}
 	byCode := map[string]api.RedeemCode{}
 	for _, code := range stored {
-		byCode[code.Code] = code
+		byCode[code.CodeSuffix] = code
 	}
 	if byCode["c1"].RedeemedBy != "u1" || byCode["c1"].Disabled {
 		t.Fatalf("redeemed c1 = %+v, want redeemed and not disabled", byCode["c1"])
@@ -108,7 +108,7 @@ func TestSQLite_DisableAuditRollsBack(t *testing.T) {
 	}
 	for _, code := range stored {
 		if code.Disabled {
-			t.Fatalf("%s disabled after rollback", code.Code)
+			t.Fatalf("%s disabled after rollback", code.CodeSuffix)
 		}
 	}
 }
@@ -173,7 +173,7 @@ func codeID(t *testing.T, s *S, batchID, code string) string {
 		t.Fatalf("list codes: %v", err)
 	}
 	for _, row := range stored {
-		if row.Code == code {
+		if row.CodeSuffix == redeemCodeSuffix(code) {
 			return row.ID
 		}
 	}

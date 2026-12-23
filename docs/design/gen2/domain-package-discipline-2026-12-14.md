@@ -1084,7 +1084,7 @@ modules/canvas/
   - 约束：本稿**不落具体设计、不改代码**；**不在 R1–R6 / S1–S6 里为它开写路径例外**——它是组合层，纪律只要求它不破坏两级边界，不给它补条款。
 - `inspirations`、`poselibrary`、`jianying` 归属：像素材类 capability，也可能该并进 `assets` / `workbench`，需要一次数据所有权核对再定。
 - `timeline` / `durablejob` / `retrypolicy` 与 `task` 的关系：若它们是 task 的租约与重试的公共实现，应作为 `task/internal/*` 或独立 capability，不宜与 `task` 平级。
-- `drama` 与 `shortplay` 是否应共享一个 `episodes` 域：两者都有“集”的概念，但写路径与产物不同，暂按两个域处理。
+- ~~`drama` 与 `shortplay` 是否应共享一个 `episodes` 域~~ **已关闭（2026-12-21）：shortplay 已退役，统一由 drama 承担，共享 episodes 问题不适用**（见 `debt-rulings-2026-12-21.md` §5）。
 - `creationplatform` 两条存疑（`/platform/v1` 是否对外承诺；`creation_submissions` 的 Run 入口是否存在）见 §9.3.6。
 
 ## 10. 新实现第一天做 / 不做 与债务口径

@@ -3,6 +3,11 @@ import type {
   AccountFeatureFlags,
   AccountPreferences,
   AccountProfile,
+  AccountStorageGrantEntry,
+  AccountStorageUsage,
+  AccountUserOSSDraft,
+  AccountUserOSSProbe,
+  AccountUserOSSSettings,
   FeedbackItem,
   MemoryItem,
   ModelDefaultOption,
@@ -26,15 +31,44 @@ export type AccountWriteResult =
   | { ok: true }
   | { ok: false; kind: string; message: string }
 
-export interface AccountPorts {
+/** 存储用量读轴：本人配额读模型；未接入 / 不可用返回 null。 */
+export interface StorageUsagePort {
+  getStorageUsage(signal?: AbortSignal): Promise<AccountStorageUsage | null>
+}
+
+/** 额度账本读轴：本人发放记录（最新在前）；未接入返回空数组。 */
+export interface StorageGrantsPort {
+  listStorageGrants(signal?: AbortSignal): Promise<AccountStorageGrantEntry[]>
+}
+
+/** 本人自带 OSS 设置轴：masked 读、追加修订保存、已保存配置自检。 */
+export interface UserOSSPort {
+  /** 读取当前生效 masked 配置与修订历史；未接入 / 不可用返回 null。 */
+  getUserOSS(): Promise<AccountUserOSSSettings | null>
+  /** 追加一条 OSS 修订；凭证成对留空保留既有密封凭证；失败返回分类化 kind 与 message。 */
+  saveUserOSS(draft: AccountUserOSSDraft): Promise<AccountWriteResult>
+  /** 对已保存配置跑一轮连通性自检；后端故障返回 null。 */
+  testUserOSS(): Promise<AccountUserOSSProbe | null>
+}
+
+export interface AccountPorts extends StorageUsagePort, StorageGrantsPort, UserOSSPort {
   /** 功能开关快照（policysettings）。 */
   getFeatureFlags(): Promise<AccountFeatureFlags>
   /** 当前账号资料；未接入返回 null。 */
   getProfile(): Promise<AccountProfile | null>
   /** 偏好投影；未接入返回 null。 */
   getPreferences(): Promise<AccountPreferences | null>
-  /** 模型默认候选（按能力分组）；未接入返回空数组。 */
+  /** 模型默认候选（按能力分组，候选来自公共目录、选中态来自默认值）；未接入返回空数组。 */
   getModelDefaults(): Promise<ModelDefaultOption[]>
+  /**
+   * 写当前用户的默认模型（user 级）；expectedRevision 为 CAS 期望版本（新建为 0）。
+   * 失败返回分类化 kind 与后端 message，不伪造成功回执。
+   */
+  updateModelDefault(
+    capability: string,
+    modelID: string,
+    expectedRevision: number,
+  ): Promise<AccountWriteResult>
   /** 提示词模板；未接入返回空数组。 */
   getPromptTemplates(): Promise<PromptTemplate[]>
   /** Agent 记忆条目；未接入返回空数组。 */

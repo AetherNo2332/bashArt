@@ -29,11 +29,12 @@ import (
 // 每次重试都会重新读快照并重新校验，不是盲目重放。同一 op 的幂等由 OpID 保证。
 const maxAttempts = 5
 
-// Deps 是写核的外部能力清单：持久化、授权、变更通知各一条能力轴。
+// Deps 是写核的外部能力清单：持久化、授权、变更通知、模型能力目录各一条能力轴。
 type Deps struct {
 	Store      api.Store
 	Authorizer api.Authorizer
 	ChangeSink api.ChangeSink
+	Catalog    api.ModelCatalog
 }
 
 // Applier 是写核。它无跨请求状态：所有判定输入来自快照与命令本身。
@@ -41,9 +42,21 @@ type Applier struct {
 	store      api.Store
 	authorizer api.Authorizer
 	sink       api.ChangeSink
+	catalog    api.ModelCatalog
 }
 
-// New 是写核唯一构造入口。缺端口即拒绝构造（fail-closed）。
+// unavailableCatalog 是缺 Catalog 时的恒失败兜底：任何能力解析都返回 ErrCapabilityUnavailable，
+// 让切模型命令 fail-closed（reason=capability_unavailable），而不是静默放行未判定的草稿值。
+// 它不是"降级实现"——无 model 变更的命令根本不会碰它，行为不变。
+type unavailableCatalog struct{}
+
+func (unavailableCatalog) Capabilities(ctx context.Context, modelID string) (api.ModelCapability, error) {
+	return api.ModelCapability{}, api.ErrCapabilityUnavailable
+}
+
+// New 是写核唯一构造入口。持久 / 授权 / 通知端口缺一即拒绝构造（fail-closed）。
+// Catalog 允许缺省（兼容尚未接入生成能力的构造点），缺省时用恒失败兜底：
+// 仅当命令触发切模型归一才失败，不带 model 变更的写入行为完全不变。
 func New(d Deps) (*Applier, error) {
 	if d.Store == nil {
 		return nil, errors.New("canvas/write: Deps.Store 未注入")
@@ -54,7 +67,11 @@ func New(d Deps) (*Applier, error) {
 	if d.ChangeSink == nil {
 		return nil, errors.New("canvas/write: Deps.ChangeSink 未注入")
 	}
-	return &Applier{store: d.Store, authorizer: d.Authorizer, sink: d.ChangeSink}, nil
+	catalog := d.Catalog
+	if catalog == nil {
+		catalog = unavailableCatalog{}
+	}
+	return &Applier{store: d.Store, authorizer: d.Authorizer, sink: d.ChangeSink, catalog: catalog}, nil
 }
 
 // Apply 应用一条命令。
@@ -103,7 +120,15 @@ func (a *Applier) Apply(ctx context.Context, p api.Principal, cmd api.Command) (
 			return api.Receipt{}, api.NewError(api.ReasonOperationIDReused, "opId %s 已被另一条命令占用", cmd.OpID)
 		}
 
-		tx, change, err := plan(snap, cmd, body)
+		// 能力解析放在幂等判定之后：同 opId 重放直接返回原回执，不因目录临时不可用
+		// 而把已应用的命令变成失败。caps 以 nodeID 为键：每个节点按自己的当前/目标模型
+		// 取能力（同命令多节点切不同模型时互不串用）。未涉及 A 类设定或模型变更的节点不在表内。
+		caps, err := a.resolveCapabilities(ctx, snap, cmd)
+		if err != nil {
+			return api.Receipt{}, err
+		}
+
+		tx, change, err := plan(snap, cmd, body, caps)
 		if err != nil {
 			return api.Receipt{}, err
 		}
@@ -173,7 +198,8 @@ func checkShape(cmd api.Command) error {
 }
 
 // plan 把命令规划成一次事务 + 一帧变更通知。它是纯函数式的：只读快照、不改外部状态。
-func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, error) {
+// caps 以 nodeID 为键：切模型节点用于校验/保留设定值，普通写 A 类字段的节点用于校验显式值。
+func plan(snap api.Snapshot, cmd api.Command, body string, caps map[string]*node.Capability) (api.Tx, api.Change, error) {
 	rev := snap.Canvas.Revision + 1
 
 	nodes := make(map[string]api.NodeRecord, len(snap.Nodes))
@@ -263,6 +289,89 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 
 	// Non-nil empty slices keep the wire JSON shaped as [] instead of null.
 	conflicts := make([]api.Conflict, 0)
+
+	// 2.4) 模型能力校验（唯一真源 = logicalmodel 发布能力）：
+	//   - 切模型：当前节点 A 类设定（含本命令显式值）必须都被新模型支持；任一不支持返回
+	//     unsupported_value，整条命令拒绝、旧模型与旧值保持原样；支持的值不重写（字节不变）。
+	//   - 普通写 A 类字段：显式写入值必须被当前节点所选模型支持；节点没有 model 时不判。
+	//     能力不可解析（目录缺失/模型未登记/规格损坏）一律 capability_unavailable（fail-closed）。
+	aKeys := node.CapabilitySettingKeys()
+	isA := func(k string) bool {
+		for _, x := range aKeys {
+			if x == k {
+				return true
+			}
+		}
+		return false
+	}
+	modelNodes := map[string]struct{}{}
+	for _, fw := range cmd.FieldWrites {
+		if fw.Path == node.KeyModel && !fw.Op.IsUnset() {
+			modelNodes[fw.NodeID] = struct{}{}
+		}
+	}
+	for nodeID, cap := range caps {
+		n, ok := nodes[nodeID]
+		if !ok || n.Deleted || cap == nil {
+			continue
+		}
+		if _, switching := modelNodes[nodeID]; switching {
+			current := map[string]string{}
+			// 当前字段行：存储路径按声明反查成扁平 key，只收 A 类键与 sizeSource 旁路开关。
+			for path, row := range rows[nodeID] {
+				f, ok := node.FieldByPath(n.Type, path)
+				if !ok || (!isA(f.Key) && f.Key != node.KeySizeSource) {
+					continue
+				}
+				if s, ok := settingString(row.Value); ok {
+					current[f.Key] = s
+				}
+			}
+			// 叠加本命令显式写入：set 覆盖、unset 删除。
+			for _, fw := range cmd.FieldWrites {
+				if fw.NodeID != nodeID || (!isA(fw.Path) && fw.Path != node.KeySizeSource) {
+					continue
+				}
+				if fw.Op.IsUnset() {
+					delete(current, fw.Path)
+					continue
+				}
+				if s, ok := settingString(fw.Value); ok {
+					current[fw.Path] = s
+				}
+			}
+			if bad := node.UnsupportedSettings(current, *cap); len(bad) > 0 {
+				return api.Tx{}, api.Change{}, unsupportedValueError(*cap, bad)
+			}
+			continue
+		}
+		// 普通字段写入：只校验本命令显式给出的 A 类值，不重新判定历史其它设定值。
+		explicitValues := map[string]string{}
+		for _, fw := range cmd.FieldWrites {
+			if fw.NodeID != nodeID || !isA(fw.Path) || fw.Op.IsUnset() {
+				continue
+			}
+			if s, ok := settingString(fw.Value); ok {
+				explicitValues[fw.Path] = s
+			}
+		}
+		if len(explicitValues) == 0 {
+			continue
+		}
+		if src, ok := settingValueFromRows(rows[nodeID], n.Type, node.KeySizeSource); ok {
+			explicitValues[node.KeySizeSource] = src
+		}
+		for _, fw := range cmd.FieldWrites {
+			if fw.NodeID == nodeID && fw.Path == node.KeySizeSource && !fw.Op.IsUnset() {
+				if s, ok := settingString(fw.Value); ok {
+					explicitValues[node.KeySizeSource] = s
+				}
+			}
+		}
+		if bad := node.UnsupportedSettings(explicitValues, *cap); len(bad) > 0 {
+			return api.Tx{}, api.Change{}, unsupportedValueError(*cap, bad)
+		}
+	}
 
 	// 2.5) 运行域规则：outputs[] 形状、currentOutputId 指向与其改指向 CAS。
 	//     CAS 不一致只跳过该指针写入（同命令里的 outputs 追加照常），并回报 pointer_cas。
@@ -457,8 +566,9 @@ func plan(snap api.Snapshot, cmd api.Command, body string) (api.Tx, api.Change, 
 	for _, id := range order {
 		nm := perNode[id]
 		sort.Strings(nm.unset)
+		op := api.ChangeOp{Seq: rev, Type: api.ChangeNodeUpsert, NodeID: id, NodeType: nm.nodeType, Fields: nm.fields, Unset: nm.unset}
 		txNodes = append(txNodes, api.NodeWrite{ID: id, Type: nm.nodeType, Version: nodes[id].Version + 1})
-		changes = append(changes, api.ChangeOp{Seq: rev, Type: api.ChangeNodeUpsert, NodeID: id, NodeType: nm.nodeType, Fields: nm.fields, Unset: nm.unset})
+		changes = append(changes, op)
 	}
 
 	// 3) 软删 + 级联一层：scopeId 指向被删容器的子节点同批软删。
@@ -627,6 +737,190 @@ func canonicalValue(v json.RawMessage) (string, error) {
 }
 
 func sortedKeys(m map[string]json.RawMessage) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// resolveCapabilities 为需要能力判定的节点解析当前/目标模型能力（唯一真源 = ModelCatalog）：
+//   - FieldWrite 设置 model 的节点：按命令里的目标模型解析（切模型校验）；
+//   - 普通写 A 类字段的节点：按节点当前已保存的 model 解析（显式值校验）；无 model 则跳过。
+//
+// 同一模型引用只调用一次目录；目录不可用 / 查不到 / 规格损坏时 fail-closed 返回 capability_unavailable。
+func (a *Applier) resolveCapabilities(ctx context.Context, snap api.Snapshot, cmd api.Command) (map[string]*node.Capability, error) {
+	aKeys := node.CapabilitySettingKeys()
+	isA := func(k string) bool {
+		for _, x := range aKeys {
+			if x == k {
+				return true
+			}
+		}
+		return false
+	}
+	nodes := make(map[string]api.NodeRecord, len(snap.Nodes))
+	for _, n := range snap.Nodes {
+		nodes[n.ID] = n
+	}
+	rowsByNode := make(map[string]map[string]api.FieldRecord, len(snap.Fields))
+	for _, row := range snap.Fields {
+		m := rowsByNode[row.NodeID]
+		if m == nil {
+			m = map[string]api.FieldRecord{}
+			rowsByNode[row.NodeID] = m
+		}
+		m[row.Path] = row
+	}
+
+	modelRefs := map[string]string{}
+	needCurrent := map[string]struct{}{}
+	for _, fw := range cmd.FieldWrites {
+		n, ok := nodes[fw.NodeID]
+		if !ok || n.Deleted {
+			continue
+		}
+		decl, ok := node.FieldOf(n.Type, fw.Path)
+		if !ok || !decl.WritableBy(cmd.Surface) {
+			continue // 静态校验错误留给 plan 统一报 invalid_command
+		}
+		if !fw.Op.IsUnset() {
+			if err := decl.Validate(fw.Value); err != nil {
+				continue
+			}
+		}
+		if fw.Path == node.KeyModel {
+			if fw.Op.IsUnset() {
+				continue
+			}
+			if s, ok := settingString(fw.Value); ok && strings.TrimSpace(s) != "" {
+				modelRefs[fw.NodeID] = strings.TrimSpace(s)
+			}
+			continue
+		}
+		if isA(fw.Path) && !fw.Op.IsUnset() {
+			needCurrent[fw.NodeID] = struct{}{}
+		}
+	}
+	for nodeID := range needCurrent {
+		if _, ok := modelRefs[nodeID]; ok {
+			continue
+		}
+		n, ok := nodes[nodeID]
+		if !ok {
+			continue
+		}
+		if s, ok := settingValueFromRows(rowsByNode[nodeID], n.Type, node.KeyModel); ok {
+			if ref := strings.TrimSpace(s); ref != "" {
+				modelRefs[nodeID] = ref
+			}
+		}
+	}
+	if len(modelRefs) == 0 {
+		return nil, nil
+	}
+
+	byRef := map[string]*node.Capability{}
+	out := make(map[string]*node.Capability, len(modelRefs))
+	for nodeID, ref := range modelRefs {
+		cap, ok := byRef[ref]
+		if !ok {
+			mc, err := a.catalog.Capabilities(ctx, ref)
+			if err != nil {
+				return nil, api.NewError(api.ReasonCapabilityUnavailable, "capability unavailable for model %s", ref).Wrap(err)
+			}
+			translated := translateModelCapability(mc)
+			cap = &translated
+			byRef[ref] = cap
+		}
+		out[nodeID] = cap
+	}
+	return out, nil
+}
+
+// settingValueFromRows 读取某节点已保存的扁平设定字符串值；缺失或类型不符返回 false。
+func settingValueFromRows(rows map[string]api.FieldRecord, nodeType, key string) (string, bool) {
+	decl, ok := node.FieldOf(nodeType, key)
+	if !ok {
+		return "", false
+	}
+	row, ok := rows[decl.Path]
+	if !ok {
+		return "", false
+	}
+	return settingString(row.Value)
+}
+
+// unsupportedValueError 构造 unsupported_value 分类错误，列出所有不被当前模型支持的设定。
+func unsupportedValueError(cap node.Capability, bad []node.UnsupportedSetting) error {
+	parts := make([]string, 0, len(bad))
+	for _, item := range bad {
+		parts = append(parts, item.Field+"="+item.Value)
+	}
+	return api.NewError(api.ReasonUnsupportedValue, "模型 %s 不支持设定值 %s", cap.ModelID, strings.Join(parts, ", "))
+}
+
+// translateModelCapability 把 api 的同形 DTO 翻译成 node 自有类型（08 §4.1）。
+// 它是两种形状之间唯一的翻译点，只搬值、不重算任何能力规则。
+func translateModelCapability(mc api.ModelCapability) node.Capability {
+	cap := node.Capability{
+		ModelID: mc.ModelID,
+		Mode:    node.Mode(mc.Mode),
+		Options: make(map[string]node.OptionCapability, len(mc.Options)),
+		Inputs: node.InputCapability{
+			MinReferences: mc.Inputs.MinReferences,
+			MaxReferences: mc.Inputs.MaxReferences,
+			MaxBytes:      mc.Inputs.MaxBytes,
+			MaxDuration:   mc.Inputs.MaxDuration,
+			Roles:         append([]string(nil), mc.Inputs.Roles...),
+		},
+		Operations:       append([]string(nil), mc.Operations...),
+		DefaultOperation: mc.DefaultOperation,
+	}
+	for k, oc := range mc.Options {
+		noc := node.OptionCapability{
+			Values:   append([]string(nil), oc.Values...),
+			Min:      oc.Min,
+			Max:      oc.Max,
+			Step:     oc.Step,
+			Default:  oc.Default,
+			Required: oc.Required,
+		}
+		for _, opt := range oc.Options {
+			noc.Options = append(noc.Options, node.Option{
+				Value: opt.Value, Label: opt.Label, Scene: opt.Scene, Language: opt.Language,
+			})
+		}
+		cap.Options[k] = noc
+	}
+	return cap
+}
+
+// settingString 把设定字段的 JSON 值读成归一可比的字符串：字符串取原值，
+// 数字取字面量（duration 等数字键参与 A 类归一），其余形状不纳入 current。
+func settingString(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return "", false
+	}
+	switch x := v.(type) {
+	case string:
+		return x, true
+	case json.Number:
+		return string(x), true
+	default:
+		return "", false
+	}
+}
+
+// sortedStringKeys 返回键的字典序切片，保证归一写入与 notes 顺序稳定（幂等）。
+func sortedStringKeys(m map[string]string) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)

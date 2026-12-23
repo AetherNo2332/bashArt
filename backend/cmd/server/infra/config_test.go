@@ -402,3 +402,35 @@ func TestLoadConfig_RedisDriverRejectsUnknown(t *testing.T) {
 		t.Fatalf("err = %v, want it to name Redis.Driver", err)
 	}
 }
+
+// BASHART_CREDENTIAL_KEY is optional to LoadConfig so config-only callers keep
+// working, and startup (main.run) refuses to serve without it. When present it
+// must decode to exactly 32 bytes; anything else fails closed naming the var.
+func TestLoadConfig_CredentialKey(t *testing.T) {
+	cfg, err := LoadConfig(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("load without credential key: %v", err)
+	}
+	if cfg.CredentialKey != nil {
+		t.Fatalf("CredentialKey = %v, want nil when unset", cfg.CredentialKey)
+	}
+
+	raw := strings.Repeat("ab", 32)
+	cfg, err = LoadConfig(lookupFrom(map[string]string{"BASHART_CREDENTIAL_KEY": " " + raw + " "}))
+	if err != nil {
+		t.Fatalf("load with valid credential key: %v", err)
+	}
+	if len(cfg.CredentialKey) != 32 || cfg.CredentialKey[0] != 0xab || cfg.CredentialKey[31] != 0xab {
+		t.Fatalf("CredentialKey = %x, want 32 bytes of 0xab", cfg.CredentialKey)
+	}
+
+	for _, bad := range []string{"abcd", strings.Repeat("zz", 32), strings.Repeat("ab", 31)} {
+		_, err := LoadConfig(lookupFrom(map[string]string{"BASHART_CREDENTIAL_KEY": bad}))
+		if !errors.Is(err, ErrInvalidConfig) {
+			t.Fatalf("BASHART_CREDENTIAL_KEY=%q error = %v, want ErrInvalidConfig", bad, err)
+		}
+		if !strings.Contains(err.Error(), "BASHART_CREDENTIAL_KEY") {
+			t.Fatalf("error = %v, want it to name BASHART_CREDENTIAL_KEY", err)
+		}
+	}
+}

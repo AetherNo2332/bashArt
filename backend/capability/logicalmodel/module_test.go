@@ -142,3 +142,152 @@ func TestLogicalModelSentinelChecksUseErrorsIs(t *testing.T) {
 		t.Fatalf("create model lookup failure = %v, want propagated error", err)
 	}
 }
+
+type failingChannels struct{ err error }
+
+func (c failingChannels) ChannelAccess(context.Context, string) (api.ChannelAccess, error) {
+	return api.ChannelAccess{}, c.err
+}
+
+func newSaveRouteFixture(t *testing.T, specJSON, actualJSON string) (*contracttest.Memory, *Module, api.Revision) {
+	t.Helper()
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev, err := module.PublishRevision(ctx, "admin", model.ID, specJSON, "{}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actualJSON == "" {
+		memory.BindChannelModel("cm-1", "ch-1", true, true)
+	} else {
+		memory.BindChannelModel("cm-1", "ch-1", true, true, actualJSON)
+	}
+	return memory, module, rev
+}
+
+func saveTestRoute(revID string) api.Route {
+	return api.Route{LogicalModelRevisionID: revID, ChannelModelID: "cm-1", Enabled: true, Priority: 5, Weight: 100}
+}
+
+func TestSaveRoute_CapabilityMismatchRejected(t *testing.T) {
+	ctx := context.Background()
+	const spec = `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`
+	const actual = `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720}]}`
+	memory, module, rev := newSaveRouteFixture(t, spec, actual)
+	auditsBefore := memory.Audits()
+
+	_, err := module.SaveRoute(ctx, "admin", saveTestRoute(rev.ID))
+	if !errors.Is(err, api.ErrCapabilityMismatch) {
+		t.Fatalf("save route with insufficient channel capability = %v, want ErrCapabilityMismatch", err)
+	}
+	// No store write and no success audit: Routes and audit count stay unchanged.
+	routes, err := memory.Routes(ctx, rev.ID)
+	if err != nil || len(routes) != 0 {
+		t.Fatalf("routes after rejected binding = %+v err=%v", routes, err)
+	}
+	if memory.Audits() != auditsBefore {
+		t.Fatalf("success audit recorded for rejected binding: before=%d after=%d", auditsBefore, memory.Audits())
+	}
+}
+
+func TestSaveRoute_CapabilityCoveredAllowed(t *testing.T) {
+	ctx := context.Background()
+	const spec = `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`
+	const actual = `{"version":1,"capability":"video","resolutions":[{"name":"720p","width":1280,"height":720},{"name":"1080p","width":1920,"height":1080}]}`
+	memory, module, rev := newSaveRouteFixture(t, spec, actual)
+
+	saved, err := module.SaveRoute(ctx, "admin", saveTestRoute(rev.ID))
+	if err != nil {
+		t.Fatalf("save covered route: %v", err)
+	}
+	routes, err := memory.Routes(ctx, rev.ID)
+	if err != nil || saved.ID == "" || len(routes) != 1 || routes[0].ID != saved.ID {
+		t.Fatalf("saved route = %+v, routes = %+v err=%v", saved, routes, err)
+	}
+}
+
+func TestSaveRoute_EmptySpecAllowed(t *testing.T) {
+	ctx := context.Background()
+	// INV-6: empty promise is unconstrained and must not be blocked by an
+	// empty actual capability fact.
+	memory, module, rev := newSaveRouteFixture(t, `{"version":1,"capability":"video"}`, "")
+
+	if _, err := module.SaveRoute(ctx, "admin", saveTestRoute(rev.ID)); err != nil {
+		t.Fatalf("save route with empty spec: %v", err)
+	}
+	routes, _ := memory.Routes(ctx, rev.ID)
+	if len(routes) != 1 {
+		t.Fatalf("routes = %+v, want 1", routes)
+	}
+}
+
+func TestSaveRoute_ChannelReadFailurePropagated(t *testing.T) {
+	_, module, rev := newSaveRouteFixture(t, `{"version":1,"capability":"video","resolutions":[{"name":"1080p","width":1920,"height":1080}]}`, "")
+	readErr := errors.New("channel read failed")
+	module.channels = failingChannels{err: readErr}
+
+	if _, err := module.SaveRoute(context.Background(), "admin", saveTestRoute(rev.ID)); !errors.Is(err, readErr) {
+		t.Fatalf("channel read failure = %v, want propagated error", err)
+	}
+}
+
+func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "vip", Name: "VIP", RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
+		AllChannels: true, BadgeLabel: "VIP", BadgeStyle: "solid", SortOrder: 3,
+		ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`,
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+
+	renamed := group
+	renamed.Code = "vip2"
+	renamed.Name = "Renamed"
+	if _, err := module.Update(ctx, "admin", renamed); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("changing group code = %v, want api.ErrInvalid", err)
+	}
+	missingCode := group
+	missingCode.Code = ""
+	if _, err := module.Update(ctx, "admin", missingCode); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("empty group code = %v, want api.ErrInvalid", err)
+	}
+	stored, err := module.Group(ctx, "vip")
+	if err != nil || stored.Code != "vip" || stored.Name != "VIP" {
+		t.Fatalf("group after rejected update = %+v err=%v", stored, err)
+	}
+
+	saved, err := module.Update(ctx, "admin", group)
+	if err != nil {
+		t.Fatalf("same-code update: %v", err)
+	}
+	if saved.Code != "vip" || saved.BadgeLabel != "VIP" || saved.SortOrder != 3 ||
+		saved.ModelOverridesJSON != group.ModelOverridesJSON {
+		t.Fatalf("saved group lost fields: %+v", saved)
+	}
+
+	if _, err := module.UpdateChannels(ctx, "admin", group.ID, []string{"ch-1", "ch-2"}); err != nil {
+		t.Fatalf("update channels: %v", err)
+	}
+	channels, err := module.GroupChannels(ctx, group.ID)
+	if err != nil || len(channels) != 2 || channels[0] != "ch-1" || channels[1] != "ch-2" {
+		t.Fatalf("group channels = %v err=%v", channels, err)
+	}
+	if _, err := module.GroupChannels(ctx, ""); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("empty group id = %v, want api.ErrInvalid", err)
+	}
+}

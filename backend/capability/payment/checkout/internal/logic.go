@@ -33,6 +33,15 @@ const (
 	ReferencePayment  = "payment:"
 )
 
+// GrantSourcePayment marks the storage grant ledger row issued by a completed
+// payment order (the storagequota GrantSourcePayment vocabulary).
+const GrantSourcePayment = "payment"
+
+// GrantCreatedByPayment marks a storage grant issued by a completed payment
+// order: the payment system is the issuer, the provider/channel is recorded
+// on the grant note.
+const GrantCreatedByPayment = "payment"
+
 // Reconciliation item kinds.
 const (
 	KindMatched      = "matched"

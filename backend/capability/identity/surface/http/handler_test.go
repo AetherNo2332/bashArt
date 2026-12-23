@@ -27,6 +27,8 @@ type fakeAuth struct {
 	lastTerms       bool
 	lastCurrentPass string
 	profile         api.Profile
+	lastFingerprint api.RequestFingerprint
+	lastOAuth       api.OAuthComplete
 }
 
 func (f *fakeAuth) session(userID string) api.Session {
@@ -44,19 +46,21 @@ func (f *fakeAuth) Register(_ context.Context, _, _, _, _ string) (api.Session, 
 }
 
 func (f *fakeAuth) RegisterVerified(_ context.Context, _, _, _, _, code string, acceptedTerms bool) (api.Session, error) {
-	return f.RegisterVerifiedWithReferral(context.Background(), "", "", "", "", code, acceptedTerms, "")
+	return f.RegisterVerifiedWithReferral(context.Background(), "", "", "", "", code, acceptedTerms, "", api.RequestFingerprint{})
 }
 
-func (f *fakeAuth) RegisterVerifiedWithReferral(_ context.Context, _, _, _, _, code string, acceptedTerms bool, referralCode string) (api.Session, error) {
+func (f *fakeAuth) RegisterVerifiedWithReferral(_ context.Context, _, _, _, _, code string, acceptedTerms bool, referralCode string, fingerprint api.RequestFingerprint) (api.Session, error) {
 	f.lastEmailCode = code
 	f.lastTerms = acceptedTerms
+	f.lastFingerprint = fingerprint
 	if f.registerErr != nil {
 		return api.Session{}, f.registerErr
 	}
 	return f.session("u1"), nil
 }
 
-func (f *fakeAuth) Login(_ context.Context, _, _ string) (api.Session, error) {
+func (f *fakeAuth) Login(_ context.Context, _, _ string, fingerprint api.RequestFingerprint) (api.Session, error) {
+	f.lastFingerprint = fingerprint
 	if f.loginErr != nil {
 		return api.Session{}, f.loginErr
 	}
@@ -74,7 +78,8 @@ func (f *fakeAuth) RequestAccountCode(_ context.Context, userID, sessionID, targ
 	return api.Challenge{ID: "c2", Target: target, Channel: channel, Purpose: purpose}, nil
 }
 
-func (f *fakeAuth) LoginWithCode(_ context.Context, _, _, _ string) (api.Session, error) {
+func (f *fakeAuth) LoginWithCode(_ context.Context, _, _, _ string, fingerprint api.RequestFingerprint) (api.Session, error) {
+	f.lastFingerprint = fingerprint
 	return f.session("u1"), nil
 }
 
@@ -102,7 +107,8 @@ func (f *fakeAuth) BeginOAuth(_ context.Context, _ api.OAuthBegin) (api.AuthURL,
 	return api.AuthURL{URL: "https://idp.example.com/authorize", State: "st"}, nil
 }
 
-func (f *fakeAuth) CompleteOAuth(_ context.Context, _ api.OAuthComplete) (api.Session, error) {
+func (f *fakeAuth) CompleteOAuth(_ context.Context, request api.OAuthComplete) (api.Session, error) {
+	f.lastOAuth = request
 	return f.session("u1"), nil
 }
 
@@ -129,8 +135,9 @@ func (f *fakeAuth) UpdateAvatar(_ context.Context, userID string, data []byte) (
 	return profile, nil
 }
 
-func (f *fakeAuth) Logout(_ context.Context, userID string) error {
+func (f *fakeAuth) Logout(_ context.Context, userID string, fingerprint api.RequestFingerprint) error {
 	f.lastUserID = userID
+	f.lastFingerprint = fingerprint
 	return nil
 }
 
@@ -143,7 +150,7 @@ func (f fakeIssuer) ResolveSession(_ context.Context, rawToken string) (api.Prin
 	if rawToken != "good" {
 		return api.Principal{}, fmt.Errorf("%w: unknown token", api.ErrUnauthenticated)
 	}
-	return api.Principal{UserID: "u1", OwnerKind: "user", Actor: "user", Status: "active"}, nil
+	return api.Principal{UserID: "u1", SessionID: "s1", OwnerKind: "user", Actor: "user", Status: "active"}, nil
 }
 
 func (f fakeIssuer) TaskPrincipal(_ context.Context, userID string) (api.Principal, error) {
@@ -256,8 +263,10 @@ func (fakeAdmin) Detail(context.Context, string) (api.AdminUserDetail, error) {
 func (fakeAdmin) Create(context.Context, string, api.AdminUserCreateRequest) (api.AdminUserDetail, error) {
 	return api.AdminUserDetail{}, nil
 }
-func (fakeAdmin) Update(context.Context, string, string, api.AdminUserUpdateRequest) error { return nil }
-func (fakeAdmin) Disable(context.Context, string, string) error                          { return nil }
+func (fakeAdmin) Update(context.Context, string, string, api.AdminUserUpdateRequest) error {
+	return nil
+}
+func (fakeAdmin) Disable(context.Context, string, string) error { return nil }
 func (fakeAdmin) BulkDisable(context.Context, string, []string) (api.BulkDisableResult, error) {
 	return api.BulkDisableResult{}, nil
 }
@@ -557,5 +566,115 @@ func TestSettings_NonGetIsMethodNotAllowed(t *testing.T) {
 	}
 	if allow := recorder.Header().Get("Allow"); allow != http.MethodGet {
 		t.Fatalf("Allow = %q, want GET", allow)
+	}
+}
+
+// requestWithClient sends one request with an explicit peer address, User-Agent
+// and cookies so the fingerprint extraction can be asserted end to end through
+// the handler.
+func requestWithClient(t *testing.T, handler *Handler, method, path, body, remoteAddr, userAgent string, headers map[string]string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.RemoteAddr = remoteAddr
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
+	}
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
+	for _, cookie := range cookies {
+		req.AddCookie(cookie)
+	}
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	return recorder
+}
+
+// TestAuthEvents_CarryPeerFingerprintNotForwardedHeaders pins the transport
+// evidence the HTTP surface hands to the capability: IP comes from RemoteAddr
+// (X-Forwarded-For / X-Real-IP are ignored), User-Agent is the request header,
+// and logout carries the resolved session id as SessionRef.
+func TestAuthEvents_CarryPeerFingerprintNotForwardedHeaders(t *testing.T) {
+	auth := &fakeAuth{}
+	handler := newHandler(t, auth, fakeIssuer{}, newFakeAvatars())
+	spoofed := map[string]string{
+		"X-Forwarded-For": "198.51.100.7",
+		"X-Real-IP":       "198.51.100.8",
+	}
+
+	rec := requestWithClient(t, handler, http.MethodPost, "/identity/login",
+		`{"login":"alice","password":"pw"}`, "203.0.113.9:54321", "BashartTest/1.0", spoofed)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login status = %d body=%s", rec.Code, rec.Body)
+	}
+	if auth.lastFingerprint.IP != "203.0.113.9" || auth.lastFingerprint.UserAgent != "BashartTest/1.0" {
+		t.Fatalf("login fingerprint = %+v, want peer ip and user agent", auth.lastFingerprint)
+	}
+	if auth.lastFingerprint.SessionRef != "" {
+		t.Fatalf("login fingerprint session ref = %q, want empty before a session exists", auth.lastFingerprint.SessionRef)
+	}
+
+	rec = requestWithClient(t, handler, http.MethodPost, "/identity/logout", "", "203.0.113.10:1234",
+		"BashartTest/2.0", nil, &http.Cookie{Name: session.CookieName, Value: "good"})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("logout status = %d body=%s", rec.Code, rec.Body)
+	}
+	if auth.lastFingerprint.IP != "203.0.113.10" || auth.lastFingerprint.UserAgent != "BashartTest/2.0" ||
+		auth.lastFingerprint.SessionRef != "s1" {
+		t.Fatalf("logout fingerprint = %+v, want peer ip, user agent and resolved session ref", auth.lastFingerprint)
+	}
+
+	rec = requestWithClient(t, handler, http.MethodPost, "/identity/register",
+		`{"username":"alice","email":"a@b.com","password":"correct-horse","accepted_terms":true}`,
+		"203.0.113.11:1234", "BashartTest/3.0", nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("register status = %d body=%s", rec.Code, rec.Body)
+	}
+	if auth.lastFingerprint.IP != "203.0.113.11" || auth.lastFingerprint.UserAgent != "BashartTest/3.0" {
+		t.Fatalf("register fingerprint = %+v", auth.lastFingerprint)
+	}
+
+	rec = requestWithClient(t, handler, http.MethodPost, "/identity/codes/login",
+		`{"target":"alice@example.com","channel":"email","code":"123456"}`,
+		"203.0.113.12:1234", "BashartTest/4.0", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code login status = %d body=%s", rec.Code, rec.Body)
+	}
+	if auth.lastFingerprint.IP != "203.0.113.12" || auth.lastFingerprint.UserAgent != "BashartTest/4.0" {
+		t.Fatalf("code login fingerprint = %+v", auth.lastFingerprint)
+	}
+
+	stateCookie := &http.Cookie{
+		Name:  "__Host-bashart-oidc-state",
+		Value: fmt.Sprintf("st.%d", time.Now().Add(time.Minute).Unix()),
+	}
+	rec = requestWithClient(t, handler, http.MethodPost, "/identity/oauth/complete",
+		`{"provider":"oidc","code":"code-1","state":"st"}`,
+		"203.0.113.13:1234", "BashartTest/5.0", spoofed, stateCookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("oauth complete status = %d body=%s", rec.Code, rec.Body)
+	}
+	if auth.lastOAuth.Fingerprint.IP != "203.0.113.13" || auth.lastOAuth.Fingerprint.UserAgent != "BashartTest/5.0" {
+		t.Fatalf("oauth fingerprint = %+v", auth.lastOAuth.Fingerprint)
+	}
+}
+
+func TestPeerIP_UsesRemoteAddrHostOnly(t *testing.T) {
+	cases := []struct {
+		remote string
+		want   string
+	}{
+		{"203.0.113.9:54321", "203.0.113.9"},
+		{"[2001:db8::1]:443", "2001:db8::1"},
+		{"203.0.113.9", "203.0.113.9"},
+		{"  203.0.113.9:80  ", "203.0.113.9"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/identity/login", nil)
+		req.RemoteAddr = tc.remote
+		if got := peerIP(req); got != tc.want {
+			t.Fatalf("peerIP(%q) = %q, want %q", tc.remote, got, tc.want)
+		}
 	}
 }

@@ -420,6 +420,29 @@ func (c *fakeCommission) RecordCommission(_ context.Context, request api.Commiss
 	return nil
 }
 
+type fakeStorageGrant struct {
+	mu       sync.Mutex
+	requests []api.StorageGrantRequest
+	seen     map[string]bool
+	err      error
+	calls    int
+}
+
+func (g *fakeStorageGrant) IssueStorageGrant(_ context.Context, request api.StorageGrantRequest) (api.StorageGrantResult, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.calls++
+	if g.err != nil {
+		return api.StorageGrantResult{}, g.err
+	}
+	if g.seen[request.ReferenceKey] {
+		return api.StorageGrantResult{AlreadyIssued: true}, nil
+	}
+	g.seen[request.ReferenceKey] = true
+	g.requests = append(g.requests, request)
+	return api.StorageGrantResult{}, nil
+}
+
 type harness struct {
 	t          *T
 	payments   *fakePayments
@@ -428,6 +451,7 @@ type harness struct {
 	patrol     *fakePatrol
 	creditor   *fakeCreditor
 	commission *fakeCommission
+	storage    *fakeStorageGrant
 	audit      *fakeAudit
 	calls      *callLog
 	now        time.Time
@@ -445,6 +469,7 @@ func newHarness(t *testing.T) *harness {
 	patrol := &fakePatrol{payments: payments}
 	creditor := &fakeCreditor{entries: map[string]api.TopupCredit{}}
 	commission := &fakeCommission{seen: map[string]bool{}}
+	storage := &fakeStorageGrant{seen: map[string]bool{}}
 	audit := &fakeAudit{}
 	seq := 0
 	newID := func() (string, error) {
@@ -458,6 +483,7 @@ func newHarness(t *testing.T) *harness {
 		Patrol:      patrol,
 		Creditor:    creditor,
 		Commissions: commission,
+		StorageGrant: storage,
 		Audit:       audit,
 		Now:         func() time.Time { return now },
 		NewID:       newID,
@@ -474,6 +500,7 @@ func newHarness(t *testing.T) *harness {
 		patrol:     patrol,
 		creditor:   creditor,
 		commission: commission,
+		storage:    storage,
 		audit:      audit,
 		calls:      calls,
 		now:        now,
@@ -493,6 +520,23 @@ func (h *harness) seedProduct(t *testing.T, id string, stock int64, active bool)
 		Stock:        stock,
 		Active:       active,
 		Kind:         "credits",
+	}
+}
+
+// seedStorageProduct seeds one storage entitlement product with its byte and
+// duration entitlement; it carries no credited microcredits.
+func (h *harness) seedStorageProduct(t *testing.T, id string, stock int64, active bool, bytes, days int64) {
+	t.Helper()
+	h.shop.products[id] = api.Product{
+		ID:           id,
+		Name:         id,
+		Kind:         "storage",
+		PriceCents:   100,
+		Currency:     "CNY",
+		Stock:        stock,
+		Active:       active,
+		StorageBytes: bytes,
+		StorageDays:  days,
 	}
 }
 
@@ -613,6 +657,141 @@ func TestHandleNotify_CreditsOnceAndReplays(t *testing.T) {
 	}
 	if len(h.creditor.entries) != 1 {
 		t.Fatalf("ledger entries = %d, want 1", len(h.creditor.entries))
+	}
+}
+
+// TestCreateOrder_StorageOnSaleWhenGrantPortWired proves a storage product can
+// be ordered once the storagequota ledger seam is injected: the reservation and
+// gateway checkout run the same path as a credits product.
+func TestCreateOrder_StorageOnSaleWhenGrantPortWired(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedStorageProduct(t, "storage-100gb", 10, true, 100<<30, 30)
+
+	order, err := h.t.CreateOrder(ctx, "u1", "storage-100gb", "key-1")
+	if err != nil {
+		t.Fatalf("create storage order: %v", err)
+	}
+	if order.Status != "pending" || order.ProviderOrderID == "" || order.PayURL == "" {
+		t.Fatalf("order = %+v", order)
+	}
+}
+
+// TestHandleNotify_StorageProductGrantsOnceAndReplays proves a paid storage
+// order lands one storagequota grant with the product's bytes and duration under
+// reference key payment:<orderID>, and a redelivered callback writes nothing a
+// second time.
+func TestHandleNotify_StorageProductGrantsOnceAndReplays(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedStorageProduct(t, "storage-100gb", 10, true, 100<<30, 30)
+	order := h.seedOrder(t, "order-1", "u1", "storage-100gb", "pending", h.now)
+
+	notify := api.Notification{
+		Provider: "testpay", ProviderOrderID: order.ProviderOrderID,
+		TradeNo: "t-1", PaidCents: 100, Currency: "CNY", Status: "paid",
+	}
+	paid, err := h.t.HandleNotify(ctx, notify)
+	if err != nil {
+		t.Fatalf("handle notify: %v", err)
+	}
+	if paid.Status != "paid" || paid.TradeNo != "t-1" {
+		t.Fatalf("paid = %+v", paid)
+	}
+	if h.creditor.calls != 0 {
+		t.Fatalf("creditor calls = %d, want 0 (a storage product grants capacity, not credits)", h.creditor.calls)
+	}
+	if h.storage.calls != 1 || len(h.storage.requests) != 1 {
+		t.Fatalf("grant calls = %d, requests = %d, want 1", h.storage.calls, len(h.storage.requests))
+	}
+	grant := h.storage.requests[0]
+	if grant.UserID != "u1" || grant.PaymentOrderID != order.ID || grant.ProductID != "storage-100gb" ||
+		grant.ProductName != "storage-100gb" || grant.Bytes != 100<<30 || grant.DurationDays != 30 ||
+		grant.ReferenceKey != "payment:"+order.ID || grant.Source != "payment" || grant.CreatedBy != "payment" {
+		t.Fatalf("grant = %+v", grant)
+	}
+
+	// A redelivered callback on the already-paid order issues no second grant.
+	replayed, err := h.t.HandleNotify(ctx, notify)
+	if err != nil {
+		t.Fatalf("replay notify: %v", err)
+	}
+	if replayed.Status != "paid" {
+		t.Fatalf("replayed = %+v", replayed)
+	}
+	if h.storage.calls != 1 || len(h.storage.requests) != 1 {
+		t.Fatalf("grant calls = %d, requests = %d, want 1 (replay does not re-grant)", h.storage.calls, len(h.storage.requests))
+	}
+}
+
+// TestHandleNotify_StorageGrantFailureKeepsOrderPendingForRetry proves a transient
+// ledger failure leaves the order pending: the callback is retried, and the
+// second healthy call issues the grant exactly once.
+func TestHandleNotify_StorageGrantFailureKeepsOrderPendingForRetry(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedStorageProduct(t, "storage-100gb", 10, true, 100<<30, 30)
+	order := h.seedOrder(t, "order-1", "u1", "storage-100gb", "pending", h.now)
+
+	notify := api.Notification{
+		Provider: "testpay", ProviderOrderID: order.ProviderOrderID,
+		TradeNo: "t-1", PaidCents: 100, Currency: "CNY", Status: "paid",
+	}
+	h.storage.err = api.ErrStoreUnavailable
+	if _, err := h.t.HandleNotify(ctx, notify); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("first grant err = %v, want ErrStoreUnavailable", err)
+	}
+	current, err := h.payments.Find(ctx, "testpay", order.ProviderOrderID)
+	if err != nil || current.Status != "pending" {
+		t.Fatalf("current = %+v, err %v, want pending", current, err)
+	}
+
+	h.storage.err = nil
+	if _, err := h.t.HandleNotify(ctx, notify); err != nil {
+		t.Fatalf("retry grant: %v", err)
+	}
+	if h.storage.calls != 2 || len(h.storage.requests) != 1 {
+		t.Fatalf("grant calls = %d, requests = %d, want 2 calls / 1 row", h.storage.calls, len(h.storage.requests))
+	}
+}
+
+// TestCreateOrder_StorageRefusedWithoutGrantPort proves the fail-closed seam:
+// with no storage-grant port injected, a storage product is refused before any
+// order or stock is written.
+func TestCreateOrder_StorageRefusedWithoutGrantPort(t *testing.T) {
+	payments := newFakePayments()
+	shop := &fakeShop{products: map[string]api.Product{
+		"storage-100gb": {
+			ID: "storage-100gb", Name: "storage-100gb", Kind: "storage",
+			PriceCents: 100, Currency: "CNY", Stock: 10, Active: true,
+			StorageBytes: 100 << 30, StorageDays: 30,
+		},
+	}}
+	gateway := &fakeGateway{}
+	patrol := &fakePatrol{payments: payments}
+	creditor := &fakeCreditor{entries: map[string]api.TopupCredit{}}
+	commission := &fakeCommission{seen: map[string]bool{}}
+	facade, err := New(Deps{
+		Payments:    payments,
+		Shop:        shop,
+		Gateway:     gateway,
+		Patrol:      patrol,
+		Creditor:    creditor,
+		Commissions: commission,
+		StorageGrant: nil,
+		Audit:       &fakeAudit{},
+		Now:         time.Now,
+		NewID:       func() (string, error) { return "order-1", nil },
+		Provider:    "testpay",
+	})
+	if err != nil {
+		t.Fatalf("new checkout: %v", err)
+	}
+	if _, err := facade.CreateOrder(context.Background(), "u1", "storage-100gb", "key-1"); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("storage order err = %v, want ErrInvalidRequest", err)
+	}
+	if active, _ := payments.ActivePayments(context.Background(), "u1"); active != 0 {
+		t.Fatalf("active = %d, want 0 (refused product reserves no stock)", active)
 	}
 }
 

@@ -73,12 +73,12 @@ func TestIdentity_LoginNormalizesEmailAndPreservesUnavailable(t *testing.T) {
 	if _, err := module.Register(ctx, "alice", "alice@example.com", "alice-password-1", "Alice"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	if _, err := module.Login(ctx, "  Alice@Example.COM  ", "alice-password-1"); err != nil {
+	if _, err := module.Login(ctx, "  Alice@Example.COM  ", "alice-password-1", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("mixed-case email login: %v", err)
 	}
 
 	backend.userByLoginErr = errors.New("sql: connection refused")
-	_, err := module.Login(ctx, "alice@example.com", "alice-password-1")
+	_, err := module.Login(ctx, "alice@example.com", "alice-password-1", api.RequestFingerprint{})
 	if !errors.Is(err, api.ErrUnavailable) {
 		t.Fatalf("login with failed directory = %v, want ErrUnavailable", err)
 	}
@@ -87,7 +87,7 @@ func TestIdentity_LoginNormalizesEmailAndPreservesUnavailable(t *testing.T) {
 	}
 	backend.userByLoginErr = nil
 
-	if _, err := module.Login(ctx, "ghost@example.com", "whatever-password"); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := module.Login(ctx, "ghost@example.com", "whatever-password", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("unknown login = %v, want ErrUnauthenticated", err)
 	}
 }
@@ -113,7 +113,7 @@ func TestIdentity_LoginWithCodeNormalizesEmailAndPreservesUnavailable(t *testing
 	}
 	backend.userByLoginErr = errors.New("sql: connection refused")
 	bobCode := codeFor(t, backend, "bob@example.com", "login")
-	if _, err := module.LoginWithCode(ctx, " BOB@example.com ", "email", bobCode); !errors.Is(err, api.ErrUnavailable) {
+	if _, err := module.LoginWithCode(ctx, " BOB@example.com ", "email", bobCode, api.RequestFingerprint{}); !errors.Is(err, api.ErrUnavailable) {
 		t.Fatalf("LoginWithCode with failed directory = %v, want ErrUnavailable", err)
 	} else if errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("LoginWithCode store failure reported as unauthenticated: %v", err)
@@ -121,7 +121,7 @@ func TestIdentity_LoginWithCodeNormalizesEmailAndPreservesUnavailable(t *testing
 	backend.userByLoginErr = nil
 
 	code := codeFor(t, backend, "alice@example.com", "login")
-	session, err := module.LoginWithCode(ctx, "  ALICE@Example.com  ", "email", code)
+	session, err := module.LoginWithCode(ctx, "  ALICE@Example.com  ", "email", code, api.RequestFingerprint{})
 	if err != nil {
 		t.Fatalf("mixed-case LoginWithCode: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestIdentity_LoginWithCodeNormalizesEmailAndPreservesUnavailable(t *testing
 		t.Fatalf("request code for unknown address: %v", err)
 	}
 	ghostCode := codeFor(t, backend, "ghost@example.com", "login")
-	if _, err := module.LoginWithCode(ctx, "ghost@example.com", "email", ghostCode); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := module.LoginWithCode(ctx, "ghost@example.com", "email", ghostCode, api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("LoginWithCode for missing account = %v, want ErrUnauthenticated", err)
 	}
 }

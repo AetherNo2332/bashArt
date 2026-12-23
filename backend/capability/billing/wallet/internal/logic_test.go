@@ -351,8 +351,28 @@ func TestNormalizeCode_IsCaseInsensitive(t *testing.T) {
 			t.Errorf("%q accepted: %v", bad, err)
 		}
 	}
-	if MaskCode(code) == code {
-		t.Fatal("mask leaked the whole code")
+	if MaskSuffix("abcdef") == "abcdef" || !strings.Contains(MaskSuffix("abcdef"), "abcdef") {
+		t.Fatalf("mask suffix = %q, want a masked tail", MaskSuffix("abcdef"))
+	}
+}
+
+// TestValidateExpiry_OptionalFutureOnly pins the batch expiry rule: zero means
+// never expires; a non-zero instant must be strictly after now.
+func TestValidateExpiry_OptionalFutureOnly(t *testing.T) {
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	if err := ValidateExpiry(time.Time{}, now); err != nil {
+		t.Fatalf("zero expiry rejected: %v", err)
+	}
+	if err := ValidateExpiry(now.Add(time.Hour), now); err != nil {
+		t.Fatalf("future expiry rejected: %v", err)
+	}
+	for name, at := range map[string]time.Time{
+		"equal": now,
+		"past":  now.Add(-time.Nanosecond),
+	} {
+		if err := ValidateExpiry(at, now); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("%s expiry: err = %v, want ErrInvalidRequest", name, err)
+		}
 	}
 }
 

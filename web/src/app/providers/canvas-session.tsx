@@ -3,6 +3,7 @@ import { CanvasPortsProvider } from '@/features/canvas'
 import type {
   CanvasFileSink,
   CanvasLibraryPorts,
+  CanvasModelCatalogPort,
   CanvasSessionPorts,
   CanvasTransport,
   CanvasViewportPreferenceStore,
@@ -62,18 +63,31 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
       try {
         let transport: CanvasTransport
         let library: CanvasLibraryPorts | undefined
+        let modelCatalog: CanvasModelCatalogPort
         if (import.meta.env.DEV && import.meta.env.VITE_CANVAS_BACKEND !== 'http') {
-          const [{ createFakeCanvasTransport }, { createFakeCanvasLibraryPorts }] = await Promise.all([
-            import('@/app/mock/canvas-fake'),
-            import('@/app/mock/canvas-library-fake'),
-          ])
+          const [{ createFakeCanvasTransport }, { createFakeCanvasLibraryPorts }, { createFakeCanvasModelCatalog }] =
+            await Promise.all([
+              import('@/app/mock/canvas-fake'),
+              import('@/app/mock/canvas-library-fake'),
+              import('@/app/mock/canvas-model-catalog-fake'),
+            ])
           transport = createFakeCanvasTransport()
+          modelCatalog = createFakeCanvasModelCatalog()
           // 列表与编辑器复用同一个 transport 实例，nodeCount 与 fake 画布同源。
           if (accountScope !== null) library = createFakeCanvasLibraryPorts(transport, accountScope)
         } else {
-          const { createCanvasHttpLibraryPorts, createCanvasHttpTransport } = await import('@/features/canvas')
+          const [
+            { createCanvasHttpLibraryPorts, createCanvasHttpTransport },
+            { createCanvasModelCatalogAdapter },
+            { appLogicalModelAdapter },
+          ] = await Promise.all([
+            import('@/features/canvas'),
+            import('../adapters/canvas-model-catalog'),
+            import('../adapters/logicalmodel-runtime'),
+          ])
           const baseUrl = import.meta.env.VITE_API_BASE ?? '/api'
           transport = createCanvasHttpTransport({ baseUrl })
+          modelCatalog = createCanvasModelCatalogAdapter(appLogicalModelAdapter)
           // 游客不注入目录端口：首页不会在未登录时发 GET /api/canvases 并落入 401 错误态。
           if (accountScope !== null) library = createCanvasHttpLibraryPorts({ baseUrl, accountScope })
         }
@@ -96,6 +110,7 @@ export function CanvasSessionProvider({ children }: { children: ReactNode }) {
           viewportPreference: createViewportPreferenceStore(),
           accountScope: accountScope ?? 'unauthenticated',
           drawingEngine,
+          modelCatalog,
           ...(library ? { library } : {}),
         })
       } catch (cause) {

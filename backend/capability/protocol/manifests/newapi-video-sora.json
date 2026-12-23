@@ -1,0 +1,60 @@
+{
+  "apiVersion": "bashart.protocol/v1",
+  "id": "newapi-video-sora",
+  "version": "2.0.0",
+  "name": "NewAPI OpenAI Videos (Sora)",
+  "vendor": "newapi",
+  "description": "NewAPI /v1/videos multipart Sora wire profile.",
+  "categories": ["video"],
+  "scopes": ["admin.system-channel", "user.custom-channel", "canvas", "creation", "agent"],
+  "enabled": true,
+  "capabilities": {
+    "video": {
+      "ratios": {
+        "control": "select",
+        "kind": "ratio",
+        "values": ["1280x720", "720x1280", "1024x1024", "1920x1080", "1080x1920"],
+        "default": "1280x720"
+      },
+      "durations": {
+        "control": "number",
+        "kind": "duration",
+        "min": 1,
+        "max": 20,
+        "step": 1,
+        "default": 8
+      },
+      "references": {
+        "promptMaxChars": {"control": "number", "kind": "reference", "min": 0, "max": 8000, "step": 1, "default": 8000},
+        "maxImages": {"control": "number", "kind": "reference", "min": 0, "max": 1, "default": 1},
+        "maxVideos": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxAudios": {"control": "number", "kind": "reference", "min": 0, "max": 0, "default": 0},
+        "maxImageBytes": {"control": "number", "kind": "reference", "min": 0, "max": 31457280, "default": 31457280}
+      },
+      "parameters": {
+        "size": {"control": "text", "kind": "parameter", "default": "1280x720"}
+      }
+    }
+  },
+  "create": {
+    "method": "POST",
+    "path": "/v1/videos",
+    "contentType": "multipart/form-data",
+    "body": {
+      "model": {"$ref": "request.model"},
+      "prompt": {"$ref": "request.prompt"},
+      "seconds": {"$omitEmpty": {"$if": {"condition": {"$gt": [{"$ref": "request.duration"}, 0]}, "then": {"$toString": {"$ref": "request.duration"}}, "else": ""}}},
+      "size": {"$omitEmpty": {"$coalesce": [{"$ref": "request.aspectRatio"}, {"$ref": "request.parameters.size"}]}},
+      "input_reference": {"$omitEmpty": {"$map": {"from": {"$sortByOrder": {"$ref": "request.images"}}, "as": "media", "in": {"$ref": "media.value"}}}}
+    }
+  },
+  "poll": {"method": "GET", "path": "/v1/videos/{{task_id}}"},
+  "response": {
+    "statusMap": {"queued": "pending", "in_progress": "processing", "completed": "succeeded", "failed": "failed", "cancelled": "cancelled"},
+    "taskIdPaths": ["id", "task_id", "taskId", "data.id"],
+    "statusPaths": ["status", "state", "data.status"],
+    "videosPaths": ["video_url", "videoUrl", "result_url", "url", "data.video_url", "data.videoUrl", "data.result_url", "data.url", "data.videos", "videos", "data.output.url", "output.url"],
+    "messagePaths": ["error.message", "message", "fail_reason", "data.fail_reason", "data.error.message"],
+    "usagePath": "usage"
+  }
+}

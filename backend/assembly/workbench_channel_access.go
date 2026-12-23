@@ -35,5 +35,6 @@ func (a logicalModelChannelAccess) ChannelAccess(ctx context.Context, channelMod
 	}
 	return logicalmodelapi.ChannelAccess{
 		ChannelID: access.ChannelID, ChannelEnabled: access.ChannelEnabled, ChannelModelEnabled: access.ChannelModelEnabled,
+		CapabilityConfigJSON: access.CapabilityConfigJSON,
 	}, nil
 }

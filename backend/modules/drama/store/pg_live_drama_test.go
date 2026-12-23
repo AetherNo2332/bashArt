@@ -140,6 +140,10 @@ func TestPG_Live_DramaStore(t *testing.T) {
 	if err := s.InsertJob(ctx, job); err != nil {
 		t.Fatalf("insert job: %v", err)
 	}
+	job.PinnedRefs = []api.ReferenceBinding{{ID: "pin-pg", AssetID: "a1", AssetVersion: 1, ResourceID: "res-pinned-pg"}}
+	if err := s.SaveJob(ctx, job); err != nil {
+		t.Fatalf("save pinned refs: %v", err)
+	}
 	wins := 0
 	mu := sync.Mutex{}
 	wg := sync.WaitGroup{}
@@ -208,6 +212,51 @@ func TestPG_Live_DramaStore(t *testing.T) {
 	}
 	if workCount != 1 || chapterCount != 2 || jobCount != 2 {
 		t.Fatalf("unexpected PG row counts: works=%d chapters=%d jobs=%d", workCount, chapterCount, jobCount)
+	}
+	// Delete-arbitration reference projection on real PostgreSQL: the count
+	// query and the LIKE/ESCAPE + exact JSON decode paths must work on PG too.
+	if err := s.ReplaceReferenceBindings(ctx, "w1", "e1", "s1", []api.ReferenceBinding{{
+		ID: "pg-bind", WorkID: "w1", EpisodeID: "e1", ShotID: "s1", Kind: "image", Ordinal: 1,
+		AssetID: "a1", AssetVersion: 1, ResourceID: "res-binding-pg", CreatedAt: now,
+	}}); err != nil {
+		t.Fatalf("insert binding for reference projection: %v", err)
+	}
+	if err := s.UpsertCut(ctx, api.Cut{
+		ID: "pg-cut", WorkID: "w1", EpisodeID: "e1", ShotID: "s1", Kind: api.CutClip,
+		AssetID: "a1", AssetVersion: 1, ResourceID: "res-cut-pg", State: api.CutStale,
+		CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("insert cut for reference projection: %v", err)
+	}
+	if err := s.InsertExportArtifact(ctx, api.ExportArtifact{
+		ID: "pg-art", WorkID: "w1", PackageID: "pg-pkg", AssetID: "a1", AssetVersion: 1,
+		ResourceID: "res-artifact-pg", CreatedAt: now,
+	}); err != nil {
+		t.Fatalf("insert export artifact for reference projection: %v", err)
+	}
+	if err := s.InsertPackage(ctx, api.Package{
+		ID: "pg-pkg", WorkID: "w1", OwnerUserID: "u1", Direction: api.PackageExport, State: api.PackageSucceeded,
+		ManifestJSON: `{"work_id":"w1","zip_resource_id":"res-zip-pg","source_resource_id":"res-source-pg"}`,
+		CreatedAt:    now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("insert package for reference projection: %v", err)
+	}
+	for _, resourceID := range []string{
+		"res-binding-pg", "res-cut-pg", "res-pinned-pg", "res-artifact-pg", "res-zip-pg", "res-source-pg",
+	} {
+		referenced, err := s.ResourceReferenced(ctx, resourceID)
+		if err != nil || !referenced {
+			t.Fatalf("ResourceReferenced(%q) on PG = %v, %v; want true", resourceID, referenced, err)
+		}
+	}
+	if referenced, err := s.ResourceReferenced(ctx, "res-pg-none"); err != nil || referenced {
+		t.Fatalf("ResourceReferenced(unknown) on PG = %v, %v; want false", referenced, err)
+	}
+	if err := s.ReplaceReferenceBindings(ctx, "w1", "e1", "s1", nil); err != nil {
+		t.Fatalf("clear binding for reference projection: %v", err)
+	}
+	if referenced, err := s.ResourceReferenced(ctx, "res-binding-pg"); err != nil || referenced {
+		t.Fatalf("ResourceReferenced(cleared binding) on PG = %v, %v; want false", referenced, err)
 	}
 	t.Logf("PG_LIVE_DRAMA_ROUNDTRIP_OK wins=%d receipts=1 migrations=%d", wins, migrated)
 }

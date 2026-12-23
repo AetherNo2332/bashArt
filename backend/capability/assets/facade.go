@@ -13,7 +13,6 @@ import (
 type (
 	ResourceManager     = api.ResourceManager
 	ResourceReader      = api.ResourceReader
-	QuotaChecker        = api.QuotaChecker
 	AssetCatalog        = api.AssetCatalog
 	MediaProber         = api.MediaProber
 	AdminResources      = api.AdminResources
@@ -21,10 +20,8 @@ type (
 	UploadRequest       = api.UploadRequest
 	ChunkRequest        = api.ChunkRequest
 	ChunkState          = api.ChunkState
-	Reservation         = api.Reservation
 	DeleteResult        = api.DeleteResult
 	ResolvedURL         = api.ResolvedURL
-	QuotaStatus         = api.QuotaStatus
 	Asset               = api.Asset
 	AssetVersion        = api.AssetVersion
 	AssetFolder         = api.AssetFolder
@@ -36,14 +33,11 @@ type (
 	AdminResourcePage   = api.AdminResourcePage
 	AdminStorageStats   = api.AdminStorageStats
 	AdminResourceStat   = api.AdminResourceStat
+	MigrationAdmin      = api.MigrationAdmin
+	MigrationJob        = api.MigrationJob
+	MigrationFilter     = api.MigrationFilter
+	MigrationPage       = api.MigrationPage
 )
-
-// StorageOverLimitGracePeriod is the fixed seven day write grace.
-const StorageOverLimitGracePeriod = api.StorageOverLimitGracePeriod
-
-// DefaultStorageGrantBytes is the finite base grant used when a user has no
-// positive user_storage_grants row. A zero/missing grant is never unlimited.
-const DefaultStorageGrantBytes = api.DefaultStorageGrantBytes
 
 // Ingest modes. One value per registration path so a resource row always states
 // how its bytes arrived.
@@ -68,12 +62,6 @@ const (
 	ChunkSizeTolerance     int64 = 64 << 10
 	ChunkSessionTTL              = 90 * time.Minute
 	MaxActiveChunkSessions       = 32
-)
-
-// Quota defaults: the daily upload budget and the reservation lifetime.
-const (
-	DailyUploadBudgetBytes int64 = 20 << 30
-	ReservationTTL               = 90 * time.Minute
 )
 
 // Deletion outbox: 32 jobs per 15 s sweep, a two minute lease and the
@@ -125,3 +113,13 @@ const (
 // BackfillLeaseTTL is the distributed lease every startup backfill must hold
 // before it touches a single row.
 const BackfillLeaseTTL = 10 * time.Minute
+
+// Storage migration outbox: 32 jobs per sweep, a two minute lease, five
+// automatic retries and the 2^(min(attempts-1, 4)) * 15 s retry backoff.
+const (
+	MigrationClaimBatch      = 32
+	MigrationLease          = 2 * time.Minute
+	MigrationMaxRetries     = 5
+	MigrationBackoffUnit    = 15 * time.Second
+	MigrationBackoffMaxShift = 4
+)

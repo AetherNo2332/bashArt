@@ -61,7 +61,7 @@ func TestRegisterAndChangePassword_RejectOverlongUTF8Password(t *testing.T) {
 		t.Fatalf("change password to a 73-byte password = %v", err)
 	}
 	// The old password must still work: the rejected change wrote nothing.
-	if _, err := module.Login(ctx, "alice", atLimit); err != nil {
+	if _, err := module.Login(ctx, "alice", atLimit, api.RequestFingerprint{}); err != nil {
 		t.Fatalf("old password stopped working after a rejected change: %v", err)
 	}
 	if _, err := module.ChangePassword(ctx, account.UserID, atLimit, strings.Repeat("a", 72)); err != nil {
@@ -79,7 +79,7 @@ func TestChangePassword_RevokesEverySessionInOnePortCall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	second, err := module.Login(ctx, "bob", "correct-horse")
+	second, err := module.Login(ctx, "bob", "correct-horse", api.RequestFingerprint{})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -102,10 +102,10 @@ func TestChangePassword_RevokesEverySessionInOnePortCall(t *testing.T) {
 	if _, err := module.ResolveSession(ctx, fresh.Token); err != nil {
 		t.Fatalf("post-rotation session: %v", err)
 	}
-	if _, err := module.Login(ctx, "bob", "correct-horse"); !errors.Is(err, api.ErrUnauthenticated) {
+	if _, err := module.Login(ctx, "bob", "correct-horse", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Fatalf("old password still accepted: %v", err)
 	}
-	if _, err := module.Login(ctx, "bob", "different-horse"); err != nil {
+	if _, err := module.Login(ctx, "bob", "different-horse", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("new password rejected: %v", err)
 	}
 }

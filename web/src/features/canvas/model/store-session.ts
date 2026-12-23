@@ -120,6 +120,7 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
       drafts: {},
       serverChangedWhileDirty: {},
       conflicts: [],
+      settingNotices: [],
       selection: [],
     })
   },
@@ -193,6 +194,7 @@ export const createSessionSlice: StateCreator<CanvasStoreState, [], [], SessionS
         status: outcome.state.gapDetected ? 'degraded' : 'live',
         error: null,
       })
+      if (outcome.notes.length > 0) get().pushSettingNotices(outcome.notes)
       return
     }
     if (outcome.kind === 'ignored') return

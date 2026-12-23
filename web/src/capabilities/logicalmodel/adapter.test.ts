@@ -3,10 +3,16 @@ import type { FetchLike } from '@/foundation/http'
 import { createLogicalModelAdapter, type LogicalModelAdapter } from './adapter'
 import type {
   AdminModelDTO,
+  LogicalModelError,
   LogicalModelDTO,
   LogicalModelDetailDTO,
+  LogicalModelPriceSKUDTO,
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
+  LogicalModelWriteInput,
+  LogicalPriceSKUWriteInput,
+  LogicalRevisionPublishInput,
+  LogicalRouteWriteInput,
   UserGroupWire,
   UserGroupWriteInput,
 } from './contracts'
@@ -98,6 +104,37 @@ const PUBLIC_ROUTE: LogicalModelRouteDTO = {
   updated_at: '2026-12-14T12:31:00Z',
 }
 
+const PRICE_SKU: LogicalModelPriceSKUDTO = {
+  id: 'sku-1',
+  logical_model_revision_id: 'rev-1',
+  code: 'standard',
+  name: '标准',
+  selector_key: 'duration',
+  selector_json: '{"lte":5}',
+  billing_mode: 'per_call',
+  unit_price_microcredits: 120000,
+  input_token_price_microcredits: 1,
+  output_token_price_microcredits: 2,
+  cached_token_price_microcredits: 3,
+  priority: 10,
+  enabled: true,
+  version: 1,
+  created_at: '2026-12-14T12:31:00Z',
+  updated_at: '2026-12-14T12:31:00Z',
+}
+
+const MODEL_INPUT: LogicalModelWriteInput = {
+  code: 'hero-video',
+  name: 'Hero Video',
+  icon: 'sparkles',
+  description: 'cinematic video model',
+  capability: 'video',
+  enabled: true,
+  sortOrder: 2,
+  pricePolicy: 'channel',
+  billingMode: 'per_call',
+}
+
 describe('capabilities/logicalmodel adapter', () => {
   test('listCatalog 读取公共 /api/models，不经过管理员端点并保留公共 DTO 字段', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [PUBLIC_MODEL]))
@@ -142,6 +179,7 @@ describe('capabilities/logicalmodel adapter', () => {
       model: PUBLIC_MODEL,
       revision: PUBLIC_REVISION,
       routes: [PUBLIC_ROUTE],
+      price_skus: [],
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, detail))
     const adapter = makeAdapter(fetchImpl)
@@ -274,6 +312,7 @@ describe('capabilities/logicalmodel adapter', () => {
     pointsPerUsd: 2,
     pointsPerCny: 200,
     allChannels: false,
+    modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
   }
 
   test('createGroup POST /admin/user-groups 并把 wire 投影回 camelCase', async () => {
@@ -311,6 +350,7 @@ describe('capabilities/logicalmodel adapter', () => {
       points_per_usd: 2,
       points_per_cny: 200,
       all_channels: false,
+      model_overrides_json: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
     })
   })
 
@@ -345,5 +385,338 @@ describe('capabilities/logicalmodel adapter', () => {
       kind: 'conflict',
       status: 409,
     })
+  })
+
+  test('listGroupChannels GET /admin/user-groups/:id/channels 读取显式授权（缺字段回落空数组）', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { channel_ids: ['ch-1', 'ch-2'] }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const grants = await adapter.listGroupChannels('g1')
+    expect(grants).toEqual(['ch-1', 'ch-2'])
+    expect(calls[0]?.input).toBe('/api/admin/user-groups/g1/channels')
+    expect(calls[0]?.init.method).toBe('GET')
+
+    const missingFetch = fakeFetch(() => jsonResponse(200, {}))
+    await expect(makeAdapter(missingFetch.fetchImpl).listGroupChannels('g1')).resolves.toEqual([])
+  })
+
+  test('replaceGroupChannels PUT /admin/user-groups/:id/channels 提交 channel_ids', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { id: 'g1' }))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    await adapter.replaceGroupChannels('g1', ['ch-1', 'ch-2'])
+    expect(calls[0]?.input).toBe('/api/admin/user-groups/g1/channels')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ channel_ids: ['ch-1', 'ch-2'] })
+  })
+
+  test('createModel POST /admin/logical-models，camelCase 写表单翻译为 snake_case 并返回 DTO', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(201, PUBLIC_MODEL))
+    const adapter = makeAdapter(fetchImpl)
+    const controller = new AbortController()
+
+    const got = await adapter.createModel(MODEL_INPUT, controller.signal)
+
+    expect(got).toEqual(PUBLIC_MODEL)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).toBe('/admin/logical-models')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+    const body = JSON.parse(String(calls[0]?.init.body))
+    expect(body).toMatchObject({
+      code: 'hero-video',
+      name: 'Hero Video',
+      icon: 'sparkles',
+      description: 'cinematic video model',
+      capability: 'video',
+      enabled: true,
+      sort_order: 2,
+      price_policy: 'channel',
+      billing_mode: 'per_call',
+      unit_price_microcredits: 0,
+      input_price_microcredits: 0,
+      output_price_microcredits: 0,
+      cached_price_microcredits: 0,
+      cache_write_price_microcredits: 0,
+    })
+    expect(body).not.toHaveProperty('sortOrder')
+    expect(body).not.toHaveProperty('id')
+  })
+
+  test('updateModel PUT /admin/logical-models/:id，id 经 encode 且 body 含翻译字段', async () => {
+    const updated = { ...PUBLIC_MODEL, name: 'New Name' }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, updated))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const got = await adapter.updateModel('model/1', MODEL_INPUT)
+
+    expect(got.name).toBe('New Name')
+    expect(calls[0]?.input).toBe('/api/admin/logical-models/model%2F1')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.init.credentials).toBe('include')
+    const body = JSON.parse(String(calls[0]?.init.body))
+    expect(body).toMatchObject({
+      code: 'hero-video',
+      name: 'Hero Video',
+      sort_order: 2,
+      enabled: true,
+    })
+    expect(body).not.toHaveProperty('sortOrder')
+  })
+
+  test('publishRevision POST .../revisions，body 用 capability_spec_json/default_options_json 且空串原样下发', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(201, PUBLIC_REVISION))
+    const adapter = makeAdapter(fetchImpl)
+    const input: LogicalRevisionPublishInput = {
+      capabilitySpecJson: '{"capability":"video"}',
+      defaultOptionsJson: '',
+    }
+
+    const got = await adapter.publishRevision('lm1', input)
+
+    expect(got).toEqual(PUBLIC_REVISION)
+    expect(calls[0]?.input).toBe('/admin/logical-models/lm1/revisions')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      capability_spec_json: '{"capability":"video"}',
+      default_options_json: '',
+    })
+  })
+
+  test('saveRoute POST /admin/logical-routes，wire 字段 snake_case 且 id 有值才下发', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, PUBLIC_ROUTE))
+    const adapter = makeAdapter(fetchImpl)
+    const input: LogicalRouteWriteInput = {
+      id: 'route-1',
+      logicalModelRevisionId: 'rev-1',
+      channelModelId: 'channel-model-1',
+      enabled: true,
+      priority: 10,
+      weight: 100,
+    }
+
+    const got = await adapter.saveRoute(input)
+
+    expect(got).toEqual(PUBLIC_ROUTE)
+    expect(calls[0]?.input).toBe('/admin/logical-routes')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      id: 'route-1',
+      logical_model_revision_id: 'rev-1',
+      channel_model_id: 'channel-model-1',
+      enabled: true,
+      priority: 10,
+      weight: 100,
+    })
+
+    const fresh = fakeFetch(() => jsonResponse(200, PUBLIC_ROUTE))
+    await makeAdapter(fresh.fetchImpl).saveRoute({ ...input, id: undefined })
+    expect(JSON.parse(String(fresh.calls[0]?.init.body))).not.toHaveProperty('id')
+  })
+
+  test('savePriceSKU POST /admin/logical-price-skus，价格字段 snake_case 且 id 有值才下发', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, PRICE_SKU))
+    const adapter = makeAdapter(fetchImpl)
+    const input: LogicalPriceSKUWriteInput = {
+      id: 'sku-1',
+      logicalModelRevisionId: 'rev-1',
+      code: 'standard',
+      name: '标准',
+      selectorKey: 'duration',
+      selectorJson: '{"lte":5}',
+      billingMode: 'per_call',
+      unitPriceMicrocredits: 120000,
+      inputTokenPriceMicrocredits: 1,
+      outputTokenPriceMicrocredits: 2,
+      cachedTokenPriceMicrocredits: 3,
+      priority: 10,
+      enabled: true,
+    }
+
+    const got = await adapter.savePriceSKU(input)
+
+    expect(got).toEqual(PRICE_SKU)
+    expect(calls[0]?.input).toBe('/admin/logical-price-skus')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      id: 'sku-1',
+      logical_model_revision_id: 'rev-1',
+      code: 'standard',
+      name: '标准',
+      selector_key: 'duration',
+      selector_json: '{"lte":5}',
+      billing_mode: 'per_call',
+      unit_price_microcredits: 120000,
+      input_token_price_microcredits: 1,
+      output_token_price_microcredits: 2,
+      cached_token_price_microcredits: 3,
+      priority: 10,
+      enabled: true,
+    })
+  })
+
+  test('archiveModel / deleteRoute / deletePriceSKU 走 DELETE 且 id 经 encode', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { status: 'archived' }))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    await expect(adapter.archiveModel('lm/1')).resolves.toBeUndefined()
+    await expect(adapter.deleteRoute('route/1')).resolves.toBeUndefined()
+    await expect(adapter.deletePriceSKU('sku/1')).resolves.toBeUndefined()
+
+    expect(calls.map((c) => c.input)).toEqual([
+      '/api/admin/logical-models/lm%2F1',
+      '/api/admin/logical-routes/route%2F1',
+      '/api/admin/logical-price-skus/sku%2F1',
+    ])
+    expect(calls.every((c) => c.init.method === 'DELETE')).toBe(true)
+    expect(calls.every((c) => c.init.credentials === 'include')).toBe(true)
+  })
+
+  test('getAdminModelDetail GET .../detail，routes/price_skus 归一化且 revision 可选', async () => {
+    const full: LogicalModelDetailDTO = {
+      model: PUBLIC_MODEL,
+      revision: PUBLIC_REVISION,
+      routes: [PUBLIC_ROUTE],
+      price_skus: [PRICE_SKU],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, full))
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const got = await adapter.getAdminModelDetail('lm1', controller.signal)
+
+    expect(got).toEqual(full)
+    expect(calls[0]?.input).toBe('/api/admin/logical-models/lm1/detail')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+
+    const nullFetch = fakeFetch(() =>
+      jsonResponse(200, { model: PUBLIC_MODEL, routes: null, price_skus: null }),
+    )
+    const normalized = await makeAdapter(nullFetch.fetchImpl).getAdminModelDetail('lm1')
+    expect(normalized.routes).toEqual([])
+    expect(normalized.price_skus).toEqual([])
+    expect(normalized.revision).toBeUndefined()
+  })
+
+  test('写端点 409 分类为 conflict，不吞错、不假成功', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(409, { code: 'logicalmodel.error', message: 'code already exists' }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+    await expect(adapter.createModel(MODEL_INPUT)).rejects.toMatchObject({
+      kind: 'conflict',
+      status: 409,
+      code: 'logicalmodel.error',
+    })
+  })
+})
+
+describe('capabilities/logicalmodel 模型默认设定端口', () => {
+  test('getDefault 走公共 /api/model-defaults?capability=，解析 found/model_id/scope', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { model_id: 'lm1', scope: 'user', found: true }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const got = await adapter.getDefault('image', controller.signal)
+
+    expect(got).toEqual({ modelId: 'lm1', scope: 'user', found: true, revision: 0 })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).toBe('/api/model-defaults?capability=image')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+  })
+
+  test('getDefault 未设置返回 found=false 且 revision=0，不伪造默认', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(200, { model_id: '', scope: '', found: false }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.getDefault('video')).resolves.toEqual({
+      modelId: '',
+      scope: '',
+      found: false,
+      revision: 0,
+    })
+  })
+
+  test('setDefault 写 user 级并带出 revision，连续写不复用 0 触发 CAS 冲突', async () => {
+    const { fetchImpl, calls } = fakeFetch((input, init) => {
+      if (init.method === 'GET') {
+        return jsonResponse(200, { model_id: 'lm1', scope: 'user', found: true })
+      }
+      return jsonResponse(200, {
+        model_id: 'lm2',
+        scope: 'user',
+        scope_id: 'u1',
+        capability: 'image',
+        revision: 1,
+      })
+    })
+    const adapter = makeAdapter(fetchImpl, '/api')
+    const controller = new AbortController()
+
+    const written = await adapter.setDefault('image', 'lm2', 0, controller.signal)
+
+    expect(written).toEqual({ modelId: 'lm2', scope: 'user', found: true, revision: 1 })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).toBe('/api/model-defaults')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(controller.signal)
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      capability: 'image',
+      model_id: 'lm2',
+      expected_revision: 0,
+    })
+
+    // 后端 GET 尚未下发 revision：适配器用写回水位续写，避免第二次写仍用 0。
+    const current = await adapter.getDefault('image')
+    expect(current.revision).toBe(1)
+    expect(calls[1]?.input).toBe('/api/model-defaults?capability=image')
+  })
+
+  test('getDefault 优先采用 wire 下发的 revision（后端补字段后无需改前端）', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(200, { model_id: 'lm1', scope: 'user', found: true, revision: 7 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+    await expect(adapter.getDefault('image')).resolves.toMatchObject({ revision: 7 })
+  })
+
+  test('setDefault 400 / 409 / 401 归一为 invalid / conflict / unauthenticated', async () => {
+    const cases: Array<[number, LogicalModelError['kind']]> = [
+      [400, 'invalid'],
+      [409, 'conflict'],
+      [401, 'unauthenticated'],
+    ]
+    for (const [status, kind] of cases) {
+      const { fetchImpl } = fakeFetch(() =>
+        jsonResponse(status, { code: 'logicalmodel.error', message: kind }),
+      )
+      const adapter = makeAdapter(fetchImpl)
+      await expect(adapter.setDefault('image', 'lm1', 0)).rejects.toMatchObject({
+        kind,
+        status,
+        code: 'logicalmodel.error',
+      })
+    }
+  })
+
+  test('空 capability / model_id 本地拒绝，不发请求', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, {}))
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.getDefault('  ')).rejects.toMatchObject({ kind: 'invalid' })
+    await expect(adapter.setDefault('image', '  ', 0)).rejects.toMatchObject({ kind: 'invalid' })
+    expect(calls).toHaveLength(0)
   })
 })

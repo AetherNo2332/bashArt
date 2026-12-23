@@ -42,7 +42,6 @@
 | **canvas** | 画布/14 类节点/连线/槽位/预设/分镜/预演/批处理/图层/历史/性能/Agent（`recon/old-canvas-frontend-recon` §1–13） | ✅ 骨架已建（api/hooks/model/ui/messages 齐） | ⚠️ 域内核已建，**三端口无实现** | P6 收口（等后端） | B-01/B-02/B-03 |
 | creation | 创作首页/灵感流/Agent 创作/会话历史/图文生成（`frontend-standard §6.8.1`） | ❌ 未建 | ❌ 无 module | M2 | B-03/B-04/B-06 |
 | drama | 短剧制作台 项目→剧集→分镜→选角→配音→成片 | ❌ 未建 | ❌ 无 module | M3 | B-03/B-04/B-05 |
-| shortplay | 短剧工作台 列表/新建/详情 | ❌ 未建 | ❌ 无 module | M3 | B-04/B-05 |
 | ecommerce | 电商 Agent 创作流/营销素材/品类知识库/导出 | ❌ 未建 | ❌ 无 module | M4 | B-03/B-04/B-05 |
 | workbench | 图片/视频工作台/批量/预设/场景库 | ❌ 未建 | ❌ 无 module | M2 | B-03/B-04 |
 | agent（横切） | 公共 AI 面板 + canvas/drama/platform 适配器/会话/能力/模型选择/上下文预算/审批 | ❌ 未建 | ❌ 无 module（仅 `foundation/toolapi`） | M1（其他域前置） | B-03/B-06/B-07 |
@@ -53,7 +52,7 @@
 | admin（横切） | 40+ 后台子页 | ❌ 未建 | ⚠️ identity/billing 有 admin 面 | M4 | B-08 |
 | foundation | i18n/services/shared/lib | ✅ 已建（i18n/shared/ui 14 件/services wire/lib） | ✅ foundation 10 包 | 随各域 | — |
 
-**迁移顺序建议**：M1 横切底座（agent/assets/tasks/account 契约与门面）→ M2 creation/workbench → M3 drama/shortplay → M4 ecommerce/skills/admin。canvas 独立按 P6 收口，不阻塞其他域。
+**迁移顺序建议**：M1 横切底座（agent/assets/tasks/account 契约与门面）→ M2 creation/workbench → M3 drama → M4 ecommerce/skills/admin。canvas 独立按 P6 收口，不阻塞其他域。（shortplay 已退役 2026-12-20，统一由 drama 承担）
 
 ---
 
@@ -69,7 +68,7 @@
 | **B-03** | `generation` + `logicalmodel`/`provider` 能力包不存在，模型目录与能力探测缺位 | 外部 + 合同 | `backend/capability/` 无 generation/logicalmodel/provider | 模型选择、比例/时长/数量候选、提交前能力约束；对应 G-01/G-02、W-02 | 外部给 `Capabilities(ctx, modelID)` 与模型目录合同 → canvas 补端口 → 前端放开候选 |
 | **B-04** | `task` 能力包不存在，`POST /tasks` 提交/冻结/fingerprint/进度/取消/查询缺位 | 外部 + 合同 | `backend/capability/` 无 task；`parity-plan` G-01/G-03 挂起 | 生成按钮 disabled、任务面板无条目、结果无法经 `Surface=program` 回填；对应 W-05/W-06 | 外部给 task 提交/查询合同 + `foundation/submission.Submission` → 前端接提交、删 G-01/G-03 |
 | **B-05** | `skills` + `tools` 能力包不存在（仅 `foundation/toolapi` 基础件），技能库/插件中心/agent 工具调用无后端 | 外部 | `backend/capability/` 无 skills/tools；`foundation/toolapi` 仅协议基础 | skills 域、agent 工具调用、plugin center | 立 `capability/skills`、`capability/tools`，提供 skill 目录 + 工具契约与执行；前端 skills 域据此建 |
-| **B-06** | 其余业务域 module 缺失：creation/drama/shortplay/ecommerce/workbench/agent/tasks/account/admin 均无后端域包 | 外部 | `backend/modules/` 仅 canvas；`assembly/slice1.go` 只接 assets/billing/identity/policysettings | §2 中除 canvas 外 12 个前端域全部无法起真数据 | 按 §2 迁移顺序逐域立 `modules/<域>`（api/deps.go + 门面 + store）+ assembly 注入；一域一契约测试 |
+| **B-06** | 其余业务域 module 缺失：creation/drama/ecommerce/workbench/agent/tasks/account/admin 均无后端域包 | 外部 | `backend/modules/` 仅 canvas；`assembly/slice1.go` 只接 assets/billing/identity/policysettings | §2 中除 canvas 外 11 个前端域全部无法起真数据（shortplay 已退役） | 按 §2 迁移顺序逐域立 `modules/<域>`（api/deps.go + 门面 + store）+ assembly 注入；一域一契约测试 |
 | **B-07** | canvas 提交视图 `submission` 子包未实现，generation 读出口未定义 | canvas 内 + 合同 | `modules/canvas/` 无 `submission/`；`13-canvas-gap-vs-gen2.md` A5 | 生成链路从画布端断开；对应 W-05 | 实现 `submission` 视图（依赖 refs），generation 冻结函数只读该视图，两端契约测试通过 |
 | **B-08** | `Surface=program` 回写缺实际调用方，`outputs[]`/`currentOutputId` 形状未裁决 | 合同 + 外部 | `modules/canvas/node` 已声明 runtime 字段与 `SurfaceProgram`，无 task 侧调用；对应 W-06/R1 | 生成完成后节点停在"生成中" | 裁决形状 → task 实现 `Surface=program` 回写 → 端到端回填通过 |
 

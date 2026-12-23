@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '@/i18n'
+import type { ProtocolCapabilitySpecDTO, ProtocolMetadataDTO } from '@/capabilities/protocol'
 import { useDevice } from '@/shared/device/device-context'
 import {
   exportReconciliationFilename,
   failureOf,
   formatFailure,
   previousBusinessDay,
+  rowRevision,
   validateExportDay,
   validateTestRecipient,
   type ExportDayError,
@@ -33,6 +35,11 @@ ChannelModelWriteInput,
   ConfigRowAction,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
+  LogicalModelDraft,
+  LogicalModelDetailView,
+  LogicalPriceSKUDraft,
+  LogicalRevisionDraft,
+  LogicalRouteDraft,
   RedeemBatchCreateResult,
   RedeemBatchDraft,
 } from '../model/types'
@@ -123,9 +130,57 @@ export interface ChannelModelDialogState {
   submitting: boolean
 }
 
-/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型）。 */
+/** 逻辑模型编辑器弹窗态（创建 / 编辑共用；row 为编辑时的预填行）。 */
+export interface LogicalModelDialogState {
+  intent: 'createLogicalModel' | 'editLogicalModel'
+  row: AdminRow | null
+  submitting: boolean
+}
+
+/** 发布逻辑模型修订弹窗态（capability spec + defaults JSON）。 */
+export interface PublishDialogState {
+  modelId: string
+  code: string
+  /** 发布目标渠道模型的协议 id（由 source_channel_model_id 解析）；无来源时省略，能力编辑器走 Textarea 降级。 */
+  protocolId?: string
+  submitting: boolean
+}
+
+/**
+ * 纯查表：按协议 id 从目录取能力规格。
+ * 不按 id 硬编码分支，找不到 / 无声明一律 undefined（由弹窗降级为 Textarea）。
+ */
+export function capabilityOf(
+  protocols: readonly ProtocolMetadataDTO[],
+  protocolId: string | undefined,
+): ProtocolCapabilitySpecDTO | undefined {
+  if (protocolId === undefined || protocolId === '') return undefined
+  return protocols.find((protocol) => protocol.id === protocolId)?.capabilities
+}
+
+/**
+ * 逻辑模型路由 / 价格 SKU 详情弹窗态。
+ * `revisionId` 来自 detail.revision.id（冻结修订），未发布修订时为 null 并禁止写入。
+ */
+export interface LogicDetailDialogState {
+  mode: 'routes' | 'skus'
+  modelId: string
+  code: string
+  revisionId: string | null
+  detail: LogicalModelDetailView | null
+  loading: boolean
+  submitting: boolean
+}
+
+/** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型 / 归档逻辑模型）。 */
 export interface ConfirmState {
-  intent: 'closeAnnouncement' | 'deleteBanner' | 'deleteUserGroup' | 'deleteChannel' | 'deleteChannelModel'
+  intent:
+    | 'closeAnnouncement'
+    | 'deleteBanner'
+    | 'deleteUserGroup'
+    | 'deleteChannel'
+    | 'deleteChannelModel'
+    | 'archiveLogicalModel'
   row: AdminRow
   submitting: boolean
 }
@@ -184,6 +239,13 @@ export interface AdminActionController {
 groupDialog: GroupDialogState | null
   channelDialog: ChannelDialogState | null
   channelModelDialog: ChannelModelDialogState | null
+  logicalModelDialog: LogicalModelDialogState | null
+  publishDialog: PublishDialogState | null
+  /** 按需加载并缓存的协议目录；未加载 / 读取失败为空数组。 */
+  protocols: readonly ProtocolMetadataDTO[]
+  /** 当前发布目标协议的能力规格；无协议 id / 无声明时为 undefined。 */
+  publishCapabilitySpec: ProtocolCapabilitySpecDTO | undefined
+  logicDetailDialog: LogicDetailDialogState | null
   confirmState: ConfirmState | null
   createBatchDialog: CreateBatchDialogState | null
   reconcileDialog: ReconcileDialogState | null
@@ -209,10 +271,24 @@ groupDialog: GroupDialogState | null
 submitGroup: (input: AdminUserGroupDraft) => Promise<void>
   submitChannel: (input: ChannelWriteInput) => Promise<void>
   submitChannelModel: (input: ChannelModelWriteInput) => Promise<void>
+  /** 新建 / 编辑逻辑模型：按 dialog.intent 调 create / update，成功关弹窗并刷新列表。 */
+  submitLogicalModel: (input: LogicalModelDraft) => Promise<void>
+  /** 发布逻辑模型修订：把 capability spec + defaults JSON 写到冻结修订。 */
+  submitLogicalRevision: (input: LogicalRevisionDraft) => Promise<void>
+  /** 打开路由 / SKU 管理详情：拉取 detail，revisionId 取 revision.id（未发布为 null）。 */
+  openLogicDetail: (mode: 'routes' | 'skus', row: AdminRow) => Promise<void>
+  saveLogicRoute: (input: LogicalRouteDraft) => Promise<void>
+  deleteLogicRoute: (id: string) => Promise<void>
+  saveLogicSku: (input: LogicalPriceSKUDraft) => Promise<void>
+  deleteLogicSku: (id: string) => Promise<void>
+  /** 清空逻辑模型相关三个弹窗。 */
+  cancelLogicDialog: () => void
   confirmRowAction: () => Promise<void>
   dismissNotice: () => void
   /** 导出指定批次的对账明细 CSV（抽屉上下文携带 runId）。 */
   exportItems: (runId: string) => void
+  /** 把用户选中的渠道配置文件交给端口导入；结果经分类化 Notice 回执，成功后重读列表。 */
+  importChannelsConfigFile: (file: File) => Promise<void>
   /** 禁用兑换码批次；返回是否成功（成功后由调用方重读父列表）。 */
   disableBatch: (id: string, note?: string) => Promise<boolean>
   /** 禁用单条兑换码；返回是否成功。 */
@@ -258,6 +334,12 @@ function doneKeyForIntent(intent: AdminActionIntent): MessageKey {
     case 'editChannelModel':
     case 'deleteChannelModel':
       return 'admin.channelModel.notice.done'
+    case 'createLogicalModel':
+      return 'admin.logicalModel.notice.created'
+    case 'editLogicalModel':
+      return 'admin.logicalModel.notice.updated'
+    case 'publishLogicalRevision':
+      return 'admin.logicalModel.notice.published'
     default:
       return ANNOUNCEMENT_DONE_KEY
   }
@@ -304,6 +386,9 @@ export function useAdminAction(
 const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(null)
   const [channelModelDialog, setChannelModelDialog] = useState<ChannelModelDialogState | null>(null)
+  const [logicalModelDialog, setLogicalModelDialog] = useState<LogicalModelDialogState | null>(null)
+  const [publishDialog, setPublishDialog] = useState<PublishDialogState | null>(null)
+  const [logicDetailDialog, setLogicDetailDialog] = useState<LogicDetailDialogState | null>(null)
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
   const [createBatchDialog, setCreateBatchDialog] = useState<CreateBatchDialogState | null>(null)
   const [reconcileDialog, setReconcileDialog] = useState<ReconcileDialogState | null>(null)
@@ -313,6 +398,34 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [grantDialog, setGrantDialog] = useState<GrantDialogState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+
+  // 协议目录：首次打开渠道模型 / 发布修订弹窗时读一次并缓存；不轮询，失败静默降级为空目录。
+  const [protocols, setProtocols] = useState<readonly ProtocolMetadataDTO[]>([])
+  const protocolsLoadRef = useRef<Promise<readonly ProtocolMetadataDTO[]> | null>(null)
+  const protocolsAliveRef = useRef(true)
+
+  useEffect(
+    () => () => {
+      protocolsAliveRef.current = false
+    },
+    [],
+  )
+
+  const loadProtocols = useCallback(() => {
+    if (protocolsLoadRef.current !== null) return protocolsLoadRef.current
+    const pending = ports
+      .listProtocols()
+      .then((rows) => {
+        if (protocolsAliveRef.current) setProtocols(rows)
+        return rows
+      })
+      .catch(() => {
+        if (protocolsAliveRef.current) setProtocols([])
+        return [] as readonly ProtocolMetadataDTO[]
+      })
+    protocolsLoadRef.current = pending
+    return pending
+  }, [ports])
 
   // 卸载时中止在途导出；结果回调据 signal.aborted 直接退出，不再写状态。
   useEffect(
@@ -333,6 +446,9 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
 setGroupDialog(null)
     setChannelDialog(null)
     setChannelModelDialog(null)
+    setLogicalModelDialog(null)
+    setPublishDialog(null)
+    setLogicDetailDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
     setReconcileDialog(null)
@@ -377,6 +493,30 @@ setGroupDialog(null)
     },
     [device],
   )
+
+  // 渠道配置导出：端口返回 JSON Blob（无 signal）；真实 Blob 经设备端口下载，
+  // null / 非 Blob / 异常一律落不可用提示，不伪造下载文件。
+  const runConfigExport = useCallback(async () => {
+    setNotice(null)
+    let blob: Blob | null
+    try {
+      blob = await ports.exportChannelsConfig()
+    } catch {
+      setNotice({ tone: 'warning', messageKey: 'admin.channel.exportConfig.unavailable' })
+      return
+    }
+    if (!(blob instanceof Blob)) {
+      setNotice({ tone: 'warning', messageKey: 'admin.channel.exportConfig.unavailable' })
+      return
+    }
+    const url = device.download.createObjectUrl(blob)
+    try {
+      device.download.triggerDownload(url, 'channels.json')
+    } finally {
+      device.download.revokeObjectUrl(url)
+    }
+    setNotice({ tone: 'info', messageKey: 'admin.channel.exportConfig.done' })
+  }, [device, ports])
 
   // 写轴：分类化回执归一为成功 / 失败 Notice；异常同样落失败回执，不抛给视图。
   const runWrite = useCallback(
@@ -445,6 +585,15 @@ setGroupDialog(null)
           setNotice({ tone: 'warning', messageKey: 'admin.exportReconciliation.notice.unavailable' })
           return
         }
+        case 'exportChannelsConfig': {
+          void runConfigExport()
+          return
+        }
+        case 'importChannelsConfig': {
+          // 文件选择由视图层触发；这里只清瞬时状态，选中后调 importChannelsConfigFile。
+          setNotice(null)
+          return
+        }
         case 'runPaymentReconciliation': {
           abortRef.current?.abort()
           abortRef.current = null
@@ -487,13 +636,34 @@ case 'createUserGroup':
         case 'createChannelModel':
         case 'editChannelModel':
           clearTransient()
+          void loadProtocols()
           setChannelModelDialog({ intent, row, submitting: false })
           return
+        case 'createLogicalModel':
+        case 'editLogicalModel':
+          clearTransient()
+          setLogicalModelDialog({ intent, row, submitting: false })
+          return
+        case 'publishLogicalRevision': {
+          if (row === null) return
+          clearTransient()
+          void loadProtocols()
+          setPublishDialog({
+            modelId: String(row.id),
+            code: String(row.code ?? row.name ?? ''),
+            // 协议 id 由装配层按 source_channel_model_id 从渠道模型目录解析后随行携带；
+            // 无来源（渠道模型未关联 / 目录不可读）时省略，能力编辑器降级为 Textarea。
+            ...(typeof row.protocolId === 'string' ? { protocolId: row.protocolId } : {}),
+            submitting: false,
+          })
+          return
+        }
         case 'closeAnnouncement':
         case 'deleteBanner':
         case 'deleteUserGroup':
         case 'deleteChannel':
         case 'deleteChannelModel':
+        case 'archiveLogicalModel':
           if (row === null) return
           clearTransient()
           setConfirmState({ intent, row, submitting: false })
@@ -525,7 +695,7 @@ case 'createUserGroup':
           return
       }
     },
-    [clearTransient, now, ports, runDirectExport],
+    [clearTransient, device, loadProtocols, now, ports, runConfigExport, runDirectExport],
   )
 
   const triggerAction = useCallback(
@@ -564,6 +734,9 @@ case 'createUserGroup':
 setGroupDialog(null)
     setChannelDialog(null)
     setChannelModelDialog(null)
+    setLogicalModelDialog(null)
+    setPublishDialog(null)
+    setLogicDetailDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
     setReconcileDialog(null)
@@ -625,7 +798,13 @@ setGroupDialog(null)
 
   const runReorder = useCallback(
     async (row: AdminRow, rows: AdminRow[], delta: -1 | 1, target: 'channel' | 'model') => {
-      const ids = rows.map((entry) => String(entry.id))
+      // 模型列表是跨渠道快照（按渠道排序分组）；后端重排要求传入该渠道的全部模型 id，
+      // 所以模型排序只在本行 channelId 的行内交换，不把其它渠道的行混进 ids。
+      const scopedRows =
+        target === 'channel'
+          ? rows
+          : rows.filter((entry) => String(entry.channelId ?? '') === String(row.channelId ?? ''))
+      const ids = scopedRows.map((entry) => String(entry.id))
       const index = ids.indexOf(String(row.id))
       const swapIndex = index + delta
       if (index < 0 || swapIndex < 0 || swapIndex >= ids.length) return
@@ -670,6 +849,147 @@ setGroupDialog(null)
     [ports],
   )
 
+  // ── 逻辑模型目录：路由 / 价格 SKU 冻结修订保护 ─────────────────────────────
+
+  /**
+   * 取当前详情弹窗的冻结 revision。路由 / SKU 只能挂在已发布修订上；
+   * 未发布（revision 为 null）一律落 noRevision 提示且不发写请求。
+   */
+  const frozenRevisionId = useCallback((): string | null => {
+    const revisionId = logicDetailDialog?.revisionId ?? null
+    if (logicDetailDialog === null || revisionId === null) {
+      setNotice({ tone: 'warning', messageKey: 'admin.logicalModel.notice.noRevision' })
+      return null
+    }
+    return revisionId
+  }, [logicDetailDialog])
+
+  /** 打开路由 / SKU 详情：真实拉取 detail，revisionId 取 revision.id（冻结）。 */
+  const openLogicDetail = useCallback(
+    async (mode: 'routes' | 'skus', row: AdminRow): Promise<void> => {
+      const modelId = String(row.id)
+      const code = String(row.code ?? row.name ?? '')
+      clearTransient()
+      setNotice(null)
+      setLogicDetailDialog({
+        mode,
+        modelId,
+        code,
+        revisionId: null,
+        detail: null,
+        loading: true,
+        submitting: false,
+      })
+      let detail: LogicalModelDetailView | null
+      try {
+        detail = await ports.getLogicalModelDetail(modelId)
+      } catch (err) {
+        setLogicDetailDialog(null)
+        setNotice({
+          tone: 'danger',
+          messageKey: 'admin.action.notice.failed',
+          detail: formatFailure(failureOf(err)),
+        })
+        return
+      }
+      if (detail === null) {
+        setLogicDetailDialog(null)
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
+        return
+      }
+      setLogicDetailDialog({
+        mode,
+        modelId,
+        code,
+        revisionId: detail.revision?.id ?? null,
+        detail,
+        loading: false,
+        submitting: false,
+      })
+    },
+    [clearTransient, ports],
+  )
+
+  /**
+   * 路由 / SKU 写动作共用：revisionId 由冻结 revision 覆盖入参，避免视图传入过期 id；
+   * 成功后重读 detail 刷新弹窗（revision 不变），失败保留弹窗 submitting:false。
+   */
+  const runLogicWrite = useCallback(
+    async (
+      fn: (revisionId: string) => Promise<AdminWriteResult>,
+      doneKey: MessageKey,
+    ): Promise<void> => {
+      const revisionId = frozenRevisionId()
+      if (revisionId === null || logicDetailDialog === null) return
+      const current = logicDetailDialog
+      setLogicDetailDialog({ ...current, submitting: true })
+      let result: AdminWriteResult
+      try {
+        result = await fn(revisionId)
+      } catch (err) {
+        setLogicDetailDialog({ ...current, submitting: false })
+        setNotice({
+          tone: 'danger',
+          messageKey: 'admin.action.notice.failed',
+          detail: formatFailure(failureOf(err)),
+        })
+        return
+      }
+      if (!result.ok) {
+        setLogicDetailDialog({ ...current, submitting: false })
+        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
+        return
+      }
+      setNotice({ tone: 'info', messageKey: doneKey })
+      let detail: LogicalModelDetailView | null = null
+      try {
+        detail = await ports.getLogicalModelDetail(current.modelId)
+      } catch {
+        // 写已成功；刷新失败保留当前 detail，不伪造新数据。
+      }
+      setLogicDetailDialog({
+        ...current,
+        revisionId: detail === null ? current.revisionId : (detail.revision?.id ?? null),
+        detail: detail ?? current.detail,
+        loading: false,
+        submitting: false,
+      })
+      onReload?.()
+    },
+    [frozenRevisionId, logicDetailDialog, ports, onReload],
+  )
+
+  const saveLogicRoute = useCallback(
+    (input: LogicalRouteDraft) =>
+      runLogicWrite(
+        (revisionId) => ports.saveLogicalRoute({ ...input, logicalModelRevisionId: revisionId }),
+        'admin.logicalModel.notice.saved',
+      ),
+    [ports, runLogicWrite],
+  )
+
+  const deleteLogicRoute = useCallback(
+    (id: string) =>
+      runLogicWrite(() => ports.deleteLogicalRoute(id), 'admin.logicalModel.notice.deleted'),
+    [ports, runLogicWrite],
+  )
+
+  const saveLogicSku = useCallback(
+    (input: LogicalPriceSKUDraft) =>
+      runLogicWrite(
+        (revisionId) =>
+          ports.saveLogicalPriceSKU({ ...input, logicalModelRevisionId: revisionId }),
+        'admin.logicalModel.notice.saved',
+      ),
+    [ports, runLogicWrite],
+  )
+
+  const deleteLogicSku = useCallback(
+    (id: string) =>
+      runLogicWrite(() => ports.deleteLogicalPriceSKU(id), 'admin.logicalModel.notice.deleted'),
+    [ports, runLogicWrite],
+  )
+
   const triggerRowAction = useCallback(
     (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => {
       if (('disabled' in action && action.disabled === true) || action.intent === undefined) return
@@ -693,14 +1013,23 @@ case 'editChannel':
         case 'editChannelModel':
         case 'deleteChannel':
         case 'deleteChannelModel':
+        case 'editLogicalModel':
+        case 'archiveLogicalModel':
+        case 'publishLogicalRevision':
         case 'resolveBillingOrder':
           openIntent(action, row)
+          return
+        case 'manageLogicalRoutes':
+          void openLogicDetail('routes', row)
+          return
+        case 'manageLogicalSkus':
+          void openLogicDetail('skus', row)
           return
         default:
           return
       }
     },
-    [runToggle, runProbe, runReorder, runFetch, openIntent],
+    [runToggle, runProbe, runReorder, runFetch, openIntent, openLogicDetail],
   )
 
   const confirmImport = useCallback(async () => {
@@ -723,6 +1052,44 @@ case 'editChannel':
     }
   }, [importDialog, ports, onReload])
 
+  // 渠道配置文件导入：把视图选中的 File 交给端口，按真实回执分类落 Notice；
+  // 部分成功（有 errors）用 warning，全成功用 info，失败 / 异常保留真实 message。
+  const importChannelsConfigFile = useCallback(
+    async (file: File) => {
+      setNotice(null)
+      let result: Awaited<ReturnType<AdminPorts['importChannelsConfig']>>
+      try {
+        result = await ports.importChannelsConfig(file)
+      } catch {
+        setNotice({ tone: 'danger', messageKey: 'admin.channel.importConfig.failed', detail: '' })
+        return
+      }
+      if (result.ok) {
+        const failed = result.errors.length
+        setNotice({
+          tone: failed > 0 ? 'warning' : 'info',
+          messageKey:
+            failed > 0 ? 'admin.channel.importConfig.partial' : 'admin.channel.importConfig.done',
+          params: {
+            created: result.created.length,
+            updated: result.updated.length,
+            models: result.savedModels,
+            tiers: result.savedTiers,
+            failed,
+          },
+        })
+        onReload?.()
+      } else {
+        setNotice({
+          tone: 'danger',
+          messageKey: 'admin.channel.importConfig.failed',
+          detail: result.message,
+        })
+      }
+    },
+    [ports, onReload],
+  )
+
   // ── 公告 / 横幅写轴 ──────────────────────────────────────────────────────
 
   /** 写结果 → Notice；成功后重读列表。 */
@@ -739,11 +1106,70 @@ case 'editChannel':
         messageKey:
           result.kind === 'unavailable'
             ? 'admin.action.notice.unavailable'
-            : 'admin.action.notice.failed',
+            : result.kind === 'conflict'
+              ? 'admin.action.notice.conflict'
+              : 'admin.action.notice.failed',
       })
     },
     [onReload],
   )
+
+  // ── 逻辑模型目录：新建 / 编辑 / 发布修订 ────────────────────────────────────
+
+  const submitLogicalModel = useCallback(
+    async (input: LogicalModelDraft) => {
+      if (logicalModelDialog === null) return
+      const { intent, row } = logicalModelDialog
+      setLogicalModelDialog({ ...logicalModelDialog, submitting: true })
+      let result: AdminWriteResult
+      try {
+        result =
+          row === null
+            ? await ports.createLogicalModel(input)
+            : await ports.updateLogicalModel(String(row.id), input)
+      } catch (err) {
+        setLogicalModelDialog({ ...logicalModelDialog, submitting: false })
+        setNotice({
+          tone: 'danger',
+          messageKey: 'admin.action.notice.failed',
+          detail: formatFailure(failureOf(err)),
+        })
+        return
+      }
+      if (!result.ok) setLogicalModelDialog({ ...logicalModelDialog, submitting: false })
+      resolveWriteResult(intent, result, () => setLogicalModelDialog(null))
+    },
+    [logicalModelDialog, ports, resolveWriteResult],
+  )
+
+  const submitLogicalRevision = useCallback(
+    async (input: LogicalRevisionDraft) => {
+      if (publishDialog === null) return
+      const { modelId } = publishDialog
+      setPublishDialog({ ...publishDialog, submitting: true })
+      let result: AdminWriteResult
+      try {
+        result = await ports.publishLogicalRevision(modelId, input)
+      } catch (err) {
+        setPublishDialog({ ...publishDialog, submitting: false })
+        setNotice({
+          tone: 'danger',
+          messageKey: 'admin.action.notice.failed',
+          detail: formatFailure(failureOf(err)),
+        })
+        return
+      }
+      if (!result.ok) setPublishDialog({ ...publishDialog, submitting: false })
+      resolveWriteResult('publishLogicalRevision', result, () => setPublishDialog(null))
+    },
+    [publishDialog, ports, resolveWriteResult],
+  )
+
+  const cancelLogicDialog = useCallback(() => {
+    setLogicalModelDialog(null)
+    setPublishDialog(null)
+    setLogicDetailDialog(null)
+  }, [])
 
   const submitAnnouncement = useCallback(
     async (input: AnnouncementWriteInput) => {
@@ -755,7 +1181,7 @@ case 'editChannel':
         result =
           row === null
             ? await ports.createAnnouncement(input)
-            : await ports.updateAnnouncement(String(row.id), input)
+            : await ports.updateAnnouncement(String(row.id), input, rowRevision(row))
       } catch {
         setAnnouncementDialog({ ...announcementDialog, submitting: false })
         setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
@@ -776,7 +1202,7 @@ case 'editChannel':
         result =
           row === null
             ? await ports.createBanner(input)
-            : await ports.updateBanner(String(row.id), input)
+            : await ports.updateBanner(String(row.id), input, rowRevision(row))
       } catch {
         setBannerDialog({ ...bannerDialog, submitting: false })
         setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
@@ -804,6 +1230,25 @@ const submitGroup = useCallback(
         return
       }
       if (result.ok) {
+        if (row !== null && input.channelIds !== undefined) {
+          let grants: AdminActionResult
+          try {
+            grants = await ports.updateUserGroupChannels(String(row.id), input.channelIds)
+          } catch {
+            grants = { ok: false, kind: 'unknown', message: '' }
+          }
+          if (!grants.ok) {
+            // 分组字段已落库；授权替换失败时保留弹窗（可重试 / 取消），不假报整体成功。
+            setGroupDialog({ ...groupDialog, submitting: false })
+            setNotice({
+              tone: 'danger',
+              messageKey: 'admin.group.notice.channelsFailed',
+              detail: grants.message,
+            })
+            onReload?.()
+            return
+          }
+        }
         setGroupDialog(null)
         setNotice({ tone: 'info', messageKey: 'admin.group.notice.done' })
         onReload?.()
@@ -880,11 +1325,34 @@ const submitGroup = useCallback(
       setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
       return
     }
+    if (intent === 'archiveLogicalModel') {
+      let result: AdminWriteResult
+      try {
+        result = await ports.archiveLogicalModel(String(row.id))
+      } catch (err) {
+        setConfirmState({ ...confirmState, submitting: false })
+        setNotice({
+          tone: 'danger',
+          messageKey: 'admin.action.notice.failed',
+          detail: formatFailure(failureOf(err)),
+        })
+        return
+      }
+      if (result.ok) {
+        setConfirmState(null)
+        setNotice({ tone: 'info', messageKey: 'admin.logicalModel.notice.archived' })
+        onReload?.()
+        return
+      }
+      setConfirmState({ ...confirmState, submitting: false })
+      setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
+      return
+    }
     let result: AdminWriteResult
     try {
       switch (intent) {
         case 'closeAnnouncement':
-          result = await ports.closeAnnouncement(String(row.id))
+          result = await ports.closeAnnouncement(String(row.id), rowRevision(row))
           break
         case 'deleteBanner':
           result = await ports.deleteBanner(String(row.id))
@@ -1189,7 +1657,9 @@ const submitGroup = useCallback(
 
   const deleteResources = useCallback(
     async (ids: string[]): Promise<AdminDeleteSummary> => {
-      if (ids.length === 0) return { deleted: [], failed: [], referenced: [] }
+      if (ids.length === 0) {
+        return { deleted: [], failed: [], referenced: [], references: [], referenceTotal: 0 }
+      }
       return ports.deleteStorageResources(ids)
     },
     [ports],
@@ -1326,6 +1796,9 @@ const submitGroup = useCallback(
     [ports, onReload],
   )
 
+  // 发布目标能力规格纯查表；渲染期求值，无 t() 模块级调用。
+  const publishCapabilitySpec = capabilityOf(protocols, publishDialog?.protocolId)
+
   return {
     dialog,
     importDialog,
@@ -1334,6 +1807,11 @@ const submitGroup = useCallback(
 groupDialog,
     channelDialog,
     channelModelDialog,
+    logicalModelDialog,
+    publishDialog,
+    protocols,
+    publishCapabilitySpec,
+    logicDetailDialog,
     confirmState,
     createBatchDialog,
     reconcileDialog,
@@ -1359,9 +1837,18 @@ groupDialog,
 submitGroup,
     submitChannel,
     submitChannelModel,
+    submitLogicalModel,
+    submitLogicalRevision,
+    openLogicDetail,
+    saveLogicRoute,
+    deleteLogicRoute,
+    saveLogicSku,
+    deleteLogicSku,
+    cancelLogicDialog,
     confirmRowAction,
     dismissNotice,
     exportItems,
+    importChannelsConfigFile,
     disableBatch,
     disableCode,
     deleteResources,

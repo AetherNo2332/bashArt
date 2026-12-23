@@ -29,6 +29,7 @@ import {
   type Receipt,
   type ReceiptConflict,
   type RuntimeRecord,
+  type SettingNote,
   type SettingRecord,
   type Surface,
 } from '../model/types'
@@ -47,6 +48,8 @@ const REASONS: readonly ReasonCode[] = [
   'entity_deleted',
   'unauthorized',
   'not_supported',
+  'capability_unavailable',
+  'unsupported_value',
 ]
 
 const KNOWN_NODE_TYPES: readonly KnownNodeType[] = [
@@ -103,6 +106,25 @@ export function mapWireView(view: WireView): CanvasView {
   }
 }
 
+function mapSettingNote(note: {
+  reason: string
+  field: string
+  from?: string
+  to?: string
+}): SettingNote | null {
+  if (note.field.trim() === '') return null
+  const reason =
+    note.reason === 'capability_reconcile' || note.reason === 'missing_required'
+      ? note.reason
+      : 'unknown'
+  return {
+    reason,
+    field: note.field,
+    ...(note.from === undefined ? {} : { from: note.from }),
+    ...(note.to === undefined ? {} : { to: note.to }),
+  }
+}
+
 function mapOp(op: WireChangeOp): ChangeOp | null {
   switch (op.type) {
     case 'node.upsert': {
@@ -123,6 +145,9 @@ function mapOp(op: WireChangeOp): ChangeOp | null {
           if (Object.keys(grouped.runtime).length > 0) runtime = grouped.runtime as RuntimeRecord
         }
       }
+      const notes = (op.notes ?? [])
+        .map(mapSettingNote)
+        .filter((note): note is SettingNote => note !== null)
       return {
         type: 'node.upsert',
         nodeId: op.nodeId,
@@ -130,6 +155,7 @@ function mapOp(op: WireChangeOp): ChangeOp | null {
         ...(fields === undefined ? {} : { fields }),
         ...(settings === undefined ? {} : { settings }),
         ...(runtime === undefined ? {} : { runtime }),
+        ...(notes.length === 0 ? {} : { notes }),
       }
     }
     case 'node.delete': {

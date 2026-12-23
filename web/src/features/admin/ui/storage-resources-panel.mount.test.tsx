@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { ReactElement } from 'react'
 import type { FakeDevicePorts } from '@/foundation/device'
-import type { AdminPorts } from '../model/ports'
+import type { AdminDeleteSummary, AdminPorts, AdminStorageResourceQuery } from '../model/ports'
 import type { AdminRow } from '../model/types'
 
 /**
@@ -75,16 +75,18 @@ beforeAll(async () => {
 })
 
 const ROWS: AdminRow[] = [
-  { id: 'res1', user: 'u1', kind: 'image', storageLocation: 'local', size: 1024, time: '2026-12-18T00:00:00Z' },
-  { id: 'res2', user: 'u2', kind: 'video', storageLocation: 'object_storage', size: 2048, time: '2026-12-18T01:00:00Z' },
+  { id: 'res1', user: 'u1', kind: 'image', storageLocation: 'local', size: 1024, sizeBytes: 1024, status: 'ready', provider: 'local', bucket: '', mimeType: 'image/png', time: '2026-12-18T00:00:00Z' },
+  { id: 'res2', user: 'u2', kind: 'video', storageLocation: 'object_storage', size: 2048, sizeBytes: 2048, status: 'ready', provider: 'oss', bucket: 'bashart', mimeType: 'video/mp4', time: '2026-12-18T01:00:00Z' },
+  { id: 'res3', user: 'u3', kind: 'image', storageLocation: 'object_storage', size: 512, sizeBytes: 512, status: 'blocked', provider: 'oss', bucket: 'bashart', mimeType: 'image/jpeg', time: '2026-12-18T02:00:00Z' },
 ]
 
 interface FakePorts {
   listCalls: number
   statsCalls: number
   deleteCalls: string[][]
-  deleteSummary: { deleted: string[]; failed: string[]; referenced: string[] }
+  deleteSummary: AdminDeleteSummary
   deleteShouldReject: boolean
+  queries: AdminStorageResourceQuery[]
 }
 
 async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePorts> = {}) {
@@ -93,14 +95,16 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
     listCalls: 0,
     statsCalls: 0,
     deleteCalls: [],
-    deleteSummary: { deleted: [], failed: [], referenced: [] },
+    deleteSummary: { deleted: [], failed: [], referenced: [], references: [], referenceTotal: 0 },
     deleteShouldReject: false,
+    queries: [],
     ...fake,
   }
   const ports: AdminPorts = {
     ...createUnavailableAdminPorts(),
-    listStorageResources: async () => {
+    listStorageResources: async (query?: AdminStorageResourceQuery) => {
       state.listCalls += 1
+      state.queries.push(query ?? {})
       return { rows: ROWS, total: ROWS.length, page: 1 }
     },
     storageStats: async () => {
@@ -110,8 +114,22 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
         totalStoredBytes: 3072,
         byKind: [],
         byLocation: [],
+        byProvider: [
+          { key: 'local', resources: 1, storedBytes: 1024 },
+          { key: 'oss', resources: 2, storedBytes: 2560 },
+        ],
+        readyResources: 2,
+        uploadingResources: 0,
+        blockedResources: 0,
+        offload: { pending: 0, failed: 0, pendingBytes: 0, oldestPending: '', lastErrorCode: '' },
+        deletion: { pending: 0, failed: 0, pendingBytes: 0, oldestPending: '', lastErrorCode: '' },
         pendingOffload: 0,
         failedDeletion: 0,
+        readyCount: 2,
+        logicalBytes: 3072,
+        physicalBytes: 3072,
+        localBytes: 1024,
+        remoteBytes: 2048,
       }
     },
     deleteStorageResources: async (ids: string[]) => {
@@ -137,17 +155,36 @@ async function mount(overrides: Partial<AdminPorts> = {}, fake: Partial<FakePort
   }
   const checkboxByAria = (aria: string) =>
     win.document.querySelector(`input[aria-label="${aria}"]`) as HTMLInputElement | null
+  const inputByAria = (aria: string) =>
+    win.document.querySelector(`input[aria-label="${aria}"]`) as HTMLInputElement | null
+  const buttonByAria = (aria: string) =>
+    win.document.querySelector(`button[aria-label="${aria}"]`) as HTMLButtonElement | null
+  const setInputValue = async (input: HTMLInputElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!
+    await _act(async () => {
+      setter.call(input, value)
+      input.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+    })
+  }
   const deleteButton = () =>
     Array.from(win.document.querySelectorAll('button')).find((button) =>
       button.textContent?.includes('删除所选'),
     ) as HTMLButtonElement | undefined
+  const rowDeleteButtons = () =>
+    Array.from(win.document.querySelectorAll('button')).filter((button) =>
+      button.textContent?.includes('删除该行'),
+    )
 
   return {
     device,
     state,
     click,
     checkboxByAria,
+    inputByAria,
+    buttonByAria,
+    setInputValue,
     deleteButton,
+    rowDeleteButtons,
     dialog: () => win.document.querySelector('[role="dialog"]') as HTMLElement | null,
     cleanup: async () => {
       await _act(async () => {
@@ -194,7 +231,7 @@ describe('StorageResourcesPanel 批量删除闭环', () => {
       expect(pageCheckbox?.indeterminate).toBe(false)
       expect(pageCheckbox?.checked).toBe(true)
       button = view.deleteButton()
-      expect(button?.textContent).toContain('2')
+      expect(button?.textContent).toContain('3')
       expect(win.document.body.textContent).toContain('清空选择')
     } finally {
       await view.cleanup()
@@ -204,7 +241,13 @@ describe('StorageResourcesPanel 批量删除闭环', () => {
   test('确认删除后调用真实端口、展示全量删除摘要、清空选择并重读列表与统计', async () => {
     const zh = await loadMessages()
     const view = await mount({}, {
-      deleteSummary: { deleted: ['res1', 'res2'], failed: [], referenced: [] },
+      deleteSummary: {
+        deleted: ['res1', 'res2'],
+        failed: [],
+        referenced: [],
+        references: [],
+        referenceTotal: 0,
+      },
     })
     try {
       await view.click(view.checkboxByAria('选择资源 res1'))
@@ -233,7 +276,13 @@ describe('StorageResourcesPanel 批量删除闭环', () => {
   test('部分失败与被引用资源如实展示为警告摘要，已删除项不再保留选择', async () => {
     const zh = await loadMessages()
     const view = await mount({}, {
-      deleteSummary: { deleted: ['res1'], failed: ['res2'], referenced: [] },
+      deleteSummary: {
+        deleted: ['res1'],
+        failed: ['res2'],
+        referenced: [],
+        references: [],
+        referenceTotal: 0,
+      },
     })
     try {
       await view.click(view.checkboxByAria('选择资源 res1'))
@@ -273,6 +322,288 @@ describe('StorageResourcesPanel 批量删除闭环', () => {
       expect(view.state.statsCalls).toBe(1)
     } finally {
       await view.cleanup()
+    }
+  })
+})
+
+describe('StorageResourcesPanel 筛选完整化', () => {
+  test('默认首屏只带分页；状态 / 排序下拉暴露默认项，文本筛选全量透传并回到第 1 页', async () => {
+    const view = await mount()
+    try {
+      expect(view.state.queries[0]).toEqual({ page: 1, pageSize: 20 })
+      // 状态 / 排序用 Radix Select（内容打开时才挂载），断言控件以 aria-label 暴露且可聚焦。
+      const stateTrigger = win.document.querySelector(
+        'button[aria-label="按资源状态筛选"]',
+      ) as HTMLButtonElement | null
+      const sortTrigger = win.document.querySelector(
+        'button[aria-label="排序方式"]',
+      ) as HTMLButtonElement | null
+      expect(stateTrigger).not.toBeNull()
+      expect(sortTrigger).not.toBeNull()
+      expect(stateTrigger?.disabled).toBe(false)
+      expect(sortTrigger?.disabled).toBe(false)
+
+      const userId = view.inputByAria('按用户 ID 筛选')
+      const projectId = view.inputByAria('按项目 ID 筛选')
+      const canvasId = view.inputByAria('按画布 ID 筛选')
+      const scopeType = view.inputByAria('scope 类型（如 project / canvas）')
+      const scopeId = view.inputByAria('scope ID')
+      expect(userId).not.toBeNull()
+      expect(projectId).not.toBeNull()
+      expect(canvasId).not.toBeNull()
+      expect(scopeType).not.toBeNull()
+      expect(scopeId).not.toBeNull()
+
+      await view.setInputValue(userId!, ' u1 ')
+      await view.setInputValue(projectId!, 'p1')
+      await view.setInputValue(canvasId!, 'c1')
+      await view.setInputValue(scopeType!, 'task')
+      await view.setInputValue(scopeId!, 't1')
+      await _act(async () => undefined)
+
+      const last = view.state.queries[view.state.queries.length - 1]
+      expect(last).toMatchObject({
+        userId: 'u1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        scopeType: 'task',
+        scopeId: 't1',
+        page: 1,
+        pageSize: 20,
+      })
+      expect(last?.keyword).toBeUndefined()
+      expect(last?.state).toBeUndefined()
+      expect(last?.sort).toBeUndefined()
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('scope 只填一半时不发请求并提示补齐；补齐后恢复读取', async () => {
+    const zh = await loadMessages()
+    const view = await mount()
+    try {
+      const before = view.state.queries.length
+      const scopeType = view.inputByAria('scope 类型（如 project / canvas）')!
+      const scopeId = view.inputByAria('scope ID')!
+      await view.setInputValue(scopeType, 'task')
+      await _act(async () => undefined)
+      expect(view.state.queries.length).toBe(before)
+      expect(win.document.body.textContent).toContain(zh['admin.resources.scope.incomplete'])
+
+      await view.setInputValue(scopeId, 't1')
+      await _act(async () => undefined)
+      expect(view.state.queries.length).toBe(before + 1)
+      expect(view.state.queries[view.state.queries.length - 1]).toMatchObject({
+        scopeType: 'task',
+        scopeId: 't1',
+        page: 1,
+      })
+      expect(win.document.body.textContent).not.toContain(zh['admin.resources.scope.incomplete'])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('端口抛错或返回 null 时提示读取失败，不渲染假空态', async () => {
+    const zh = await loadMessages()
+    const failed = await mount({
+      listStorageResources: async () => {
+        throw new Error('assets.invalid_input')
+      },
+    })
+    try {
+      expect(win.document.body.textContent).toContain(zh['admin.resources.loadFailed'])
+      expect(win.document.body.textContent).not.toContain(zh['admin.common.emptyTitle'])
+    } finally {
+      await failed.cleanup()
+    }
+
+    const unavailable = await mount({ listStorageResources: async () => null })
+    try {
+      expect(win.document.body.textContent).toContain(zh['admin.resources.loadFailed'])
+      expect(win.document.body.textContent).not.toContain(zh['admin.common.emptyTitle'])
+    } finally {
+      await unavailable.cleanup()
+    }
+  })
+})
+
+describe('StorageResourcesPanel 行内删除 / 筛选芯片 / 页大小', () => {
+  test('单行删除经二次确认后只提交该行 ID，不触碰选择集', async () => {
+    const zh = await loadMessages()
+    const view = await mount()
+    try {
+      const rowButtons = view.rowDeleteButtons()
+      expect(rowButtons.length).toBe(3)
+      await view.click(rowButtons[0])
+
+      const dialog = view.dialog()
+      expect(dialog).not.toBeNull()
+      const confirm = Array.from(dialog!.querySelectorAll('button')).pop() as HTMLButtonElement
+      await view.click(confirm)
+      await _act(async () => undefined)
+
+      expect(view.state.deleteCalls).toEqual([['res1']])
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('关键词筛选芯片出现后可移除；移除后输入框复位并回到第 1 页', async () => {
+    const zh = await loadMessages()
+    const view = await mount()
+    try {
+      const keywordInput = view.inputByAria(zh['admin.resources.filter.keyword'])!
+      await view.setInputValue(keywordInput, 'cat')
+      await _act(async () => undefined)
+
+      expect(win.document.body.textContent).toContain('cat')
+      const remove = win.document.querySelector(
+        `button[aria-label="${zh['admin.resources.filter.chipRemove']}"]`,
+      ) as HTMLButtonElement | null
+      expect(remove).not.toBeNull()
+      await view.click(remove!)
+      await _act(async () => undefined)
+
+      expect(keywordInput.value).toBe('')
+      expect(win.document.body.textContent).not.toContain('cat')
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('页大小切换控件暴露 20 / 50 / 100 三档', async () => {
+    const zh = await loadMessages()
+    const view = await mount()
+    try {
+      const pageSizeTrigger = win.document.querySelector(
+        `button[aria-label="${zh['admin.resources.pagination.pageSize'].replace('{size}', '20')}"]`,
+      ) as HTMLButtonElement | null
+      expect(pageSizeTrigger).not.toBeNull()
+      expect(pageSizeTrigger?.textContent).toContain('20')
+    } finally {
+      await view.cleanup()
+    }
+  })
+})
+
+describe('StorageResourcesPanel B18b 新读面对齐', () => {
+  test('统计卡展示新口径字段（就绪 / 逻辑 / 物理 / 本地 / 远端 / 按厂商），blocked 行有明确徽标', async () => {
+    const zh = await loadMessages()
+    const view = await mount()
+    try {
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain(zh['admin.resources.stats.readyCount'])
+      expect(body).toContain(zh['admin.resources.stats.logicalBytes'])
+      expect(body).toContain(zh['admin.resources.stats.physicalBytes'])
+      expect(body).toContain(zh['admin.resources.stats.localBytes'])
+      expect(body).toContain(zh['admin.resources.stats.remoteBytes'])
+      expect(body).toContain(zh['admin.resources.stats.byProvider'])
+      expect(body).toContain('oss')
+      // blocked 徽标：第三行状态单元格呈现 blocked 文案。
+      const blockedBadge = Array.from(win.document.querySelectorAll('td')).find((cell) =>
+        cell.textContent?.trim() === 'blocked',
+      )
+      expect(blockedBadge).not.toBeNull()
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('provider / bucket 文本筛选与就绪状态下拉透传进查询参数', async () => {
+    const view = await mount()
+    try {
+      const providerInput = view.inputByAria('按厂商筛选')
+      const bucketInput = view.inputByAria('按存储桶筛选')
+      const readinessTrigger = view.buttonByAria('按就绪状态筛选')
+      expect(providerInput).not.toBeNull()
+      expect(bucketInput).not.toBeNull()
+      expect(readinessTrigger).not.toBeNull()
+
+      await view.setInputValue(providerInput!, 'oss')
+      await view.setInputValue(bucketInput!, 'bashart')
+      await _act(async () => undefined)
+
+      const last = view.state.queries[view.state.queries.length - 1]
+      expect(last).toMatchObject({ provider: 'oss', bucket: 'bashart' })
+    } finally {
+      await view.cleanup()
+    }
+  })
+
+  test('展开任务区后列出卸载 / 删除作业与最近错误；两条读轴同时失败时提示失败', async () => {
+    const zh = await loadMessages()
+    const jobs = {
+      listOffloadJobs: async () => ({
+        rows: [
+          {
+            id: 'j1',
+            resourceId: 'res2',
+            userId: 'u2',
+            location: '/data/res2',
+            size: 2048,
+            status: 'pending',
+            attempts: 1,
+            nextAttemptAt: '2026-12-19T00:00:00Z',
+            lastError: '',
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+        total: 1,
+        page: 1,
+      }),
+      listDeletionJobs: async () => ({
+        rows: [
+          {
+            id: 'j2',
+            resourceId: 'res3',
+            userId: 'u3',
+            location: 'bashart/res3.jpg',
+            size: 512,
+            status: 'failed',
+            attempts: 3,
+            nextAttemptAt: '',
+            lastError: 'store offline',
+            createdAt: '',
+            updatedAt: '',
+          },
+        ],
+        total: 1,
+        page: 1,
+      }),
+    }
+    const view = await mount(jobs)
+    try {
+      const expand = view.buttonByAria(zh['admin.resources.jobs.title'])
+      expect(expand).not.toBeNull()
+      await view.click(expand!)
+      await _act(async () => undefined)
+
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain('res2')
+      expect(body).toContain('res3')
+      expect(body).toContain('store offline')
+    } finally {
+      await view.cleanup()
+    }
+
+    const failed = await mount({
+      listOffloadJobs: async () => {
+        throw new Error('assets.unavailable')
+      },
+      listDeletionJobs: async () => {
+        throw new Error('assets.unavailable')
+      },
+    })
+    try {
+      const expand = failed.buttonByAria(zh['admin.resources.jobs.title'])
+      await failed.click(expand!)
+      await _act(async () => undefined)
+      expect(win.document.body.textContent).toContain(zh['admin.resources.jobs.loadFailed'])
+    } finally {
+      await failed.cleanup()
     }
   })
 })

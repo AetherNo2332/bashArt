@@ -1,10 +1,13 @@
 package assets
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"bashart/backend/capability/assets/access"
@@ -12,39 +15,46 @@ import (
 	"bashart/backend/capability/assets/catalog"
 	"bashart/backend/capability/assets/deletion"
 	"bashart/backend/capability/assets/ingest"
+	"bashart/backend/capability/assets/location"
+	"bashart/backend/capability/assets/migrate"
 	"bashart/backend/capability/assets/offload"
+	"bashart/backend/capability/assets/oss"
 	"bashart/backend/capability/assets/probe"
-	"bashart/backend/capability/assets/quota"
 	"bashart/backend/foundation/errclass"
 )
 
 // Module is the assets aggregate. It holds the seven invariant subpackages and
-// implements api.ResourceManager, api.ResourceReader, api.QuotaChecker,
-// api.AssetCatalog, api.MediaProber and api.AdminResources. It has no state of
-// its own: every
-// mutable fact is behind an injected port, so a second Module over the same
-// ports is the same capability.
+// implements api.ResourceManager, api.ResourceReader, api.AssetCatalog,
+// api.MediaProber, api.AdminResources and api.UserScopeUsage. It has no state of
+// its own: every mutable fact is behind an injected port, so a second Module
+// over the same ports is the same capability.
 type Module struct {
-	quota    *quota.T
 	ingest   *ingest.T
 	access   *access.T
 	deletion *deletion.T
 	offload  *offload.T
 	probe    *probe.T
 	catalog  *catalog.T
+	location *location.T
+	oss      *oss.Module
+	migrate  *migrate.T
 
-	// Granting capacity is an admin write to user_storage_grants that does not
-	// belong to a single invariant subpackage facade; it is expressed over the
-	// same reservations port the quota subpackage uses. Releasing a reservation
-	// (durable row + shared day-counter rollback) is owned by quota.Release.
-	// store is kept for ReserveUpload's idempotent short-circuit on an upload
-	// that already materialised a resource.
-	reservations api.Reservations
-	store        api.Store
-	objects      api.Objects
-	local        api.Local
-	now          func() time.Time
-	newID        func() (string, error)
+	// quota is the injected storagequota capability contract (QuotaReader +
+	// ReservationBooker). assets owns no second quota rule, grant ledger or used
+	// counter; the fail-closed requirement lives in the constructor.
+	quota     api.StorageQuota
+	store     api.Store
+	locations api.LocationAdmin
+	objects   api.Objects
+	local     api.Local
+	kv        api.KV
+	now       func() time.Time
+	newID     func() (string, error)
+
+	// probeMu serializes the platform self-check: a concurrent second check must
+	// not race the probe write/read-back/delete cycle against the same backing
+	// store. The probe rate limit is a sliding window over the KV port.
+	probeMu sync.Mutex
 }
 
 // New is the only constructor of the assets capability. It validates every port
@@ -55,10 +65,12 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, wiring("api.Deps.Objects is required")
 	case deps.KV == nil:
 		return nil, wiring("api.Deps.KV is required")
-	case deps.Reservations == nil:
-		return nil, wiring("api.Deps.Reservations is required")
+	case deps.StorageQuota == nil:
+		return nil, wiring("api.Deps.StorageQuota is required")
 	case deps.Store == nil:
 		return nil, wiring("api.Deps.Store is required")
+	case deps.Locations == nil:
+		return nil, wiring("api.Deps.Locations is required")
 	case deps.Refs == nil:
 		return nil, wiring("api.Deps.Refs is required")
 	case deps.Clock == nil:
@@ -67,6 +79,8 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, wiring("api.Deps.IDGen is required")
 	case deps.Local == nil:
 		return nil, wiring("api.Deps.Local is required")
+	case deps.LocationBackendResolver == nil:
+		return nil, wiring("api.Deps.LocationBackendResolver is required")
 	// D12: there is no user storage-history source in Slice 1, so the access
 	// fallback is StorageSetting -> System and no user-level lookup exists.
 	case deps.StorageSetting == nil || deps.SystemStorageSetting == nil:
@@ -75,36 +89,33 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, wiring("api.Deps.Audit is required")
 	}
 
-	quotaT, err := quota.New(quota.Deps{
-		Reservations:   deps.Reservations,
-		Counters:       deps.KV,
-		Now:            deps.Clock.Now,
-		NewID:          deps.IDGen.NewID,
-		DailyBudget:    DailyUploadBudgetBytes,
-		ReservationTTL: ReservationTTL,
+	locationT, err := location.New(location.Deps{
+		Snapshots: deps.Locations,
+		Backends:  deps.LocationBackendResolver,
 	})
 	if err != nil {
 		return nil, err
 	}
 	ingestT, err := ingest.New(ingest.Deps{
-		Sessions:     deps.Store,
-		Active:       deps.Store,
-		Objects:      deps.Objects,
-		Resources:    deps.Store,
-		Quota:        quotaT,
-		Reservations: deps.Reservations,
-		Now:          deps.Clock.Now,
-		NewID:        deps.IDGen.NewID,
-		ChunkSize:    ChunkSize,
-		Tolerance:    ChunkSizeTolerance,
-		SessionTTL:   ChunkSessionTTL,
-		MaxActive:    MaxActiveChunkSessions,
+		Sessions:  deps.Store,
+		Active:    deps.Store,
+		Objects:   deps.Objects,
+		Resources: deps.Store,
+		Locations: deps.Locations,
+		Quota:     deps.StorageQuota,
+		Now:       deps.Clock.Now,
+		NewID:     deps.IDGen.NewID,
+		ChunkSize: ChunkSize,
+		Tolerance: ChunkSizeTolerance,
+		SessionTTL: ChunkSessionTTL,
+		MaxActive: MaxActiveChunkSessions,
 	})
 	if err != nil {
 		return nil, err
 	}
 	accessT, err := access.New(access.Deps{
 		Resources:      deps.Store,
+		Resolver:       locationT,
 		StorageSetting: deps.StorageSetting,
 		System:         deps.SystemStorageSetting,
 		Now:            deps.Clock.Now,
@@ -119,8 +130,10 @@ func New(deps api.Deps) (*Module, error) {
 		Refs:        compositeRefs{external: deps.Refs, catalog: deps.Store},
 		Rows:        deps.Store,
 		Objects:     deps.Objects,
+		Resolver:    locationT,
 		Jobs:        deps.Store,
 		Audit:       deps.Audit,
+		Quota:       deps.StorageQuota,
 		Now:         deps.Clock.Now,
 		NewID:       deps.IDGen.NewID,
 		Batch:       DeletionClaimBatch,
@@ -133,6 +146,7 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	offloadT, err := offload.New(offload.Deps{
 		Objects:      deps.Objects,
+		Resolver:     locationT,
 		Local:        deps.Local,
 		Counters:     deps.KV,
 		Jobs:         deps.Store,
@@ -175,29 +189,70 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	ossT, err := oss.New(oss.Deps{
+		Settings:    deps.Store,
+		Locations:   deps.Locations,
+		Resolver:    deps.LocationBackendResolver,
+		Codec:       deps.CredentialCodec,
+		AllowUserS3: deps.AllowUserS3,
+		Now:         deps.Clock.Now,
+		NewID:       deps.IDGen.NewID,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// The migration outbox rides the same row store as the other outboxes. A
+	// store that does not yet expose the migration jobs port leaves the
+	// subpackage unwired; the migration admin/worker methods then fail closed
+	// instead of fabricating a second persistence path.
+	var migrateT *migrate.T
+	if jobs, ok := deps.Store.(migrationJobsStore); ok {
+		migrateT, err = migrate.New(migrate.Deps{
+			Jobs:        jobs,
+			Resources:   deps.Store,
+			Snapshots:   deps.Locations,
+			Backends:    deps.LocationBackendResolver,
+			Now:         deps.Clock.Now,
+			NewID:       deps.IDGen.NewID,
+			Batch:       MigrationClaimBatch,
+			Lease:       MigrationLease,
+			MaxRetries:  MigrationMaxRetries,
+			BackoffUnit: MigrationBackoffUnit,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	return &Module{
-		quota:        quotaT,
-		ingest:       ingestT,
-		access:       accessT,
-		deletion:     deletionT,
-		offload:      offloadT,
-		probe:        probeT,
-		catalog:      catalogT,
-		reservations: deps.Reservations,
-		store:        deps.Store,
-		objects:      deps.Objects,
-		local:        deps.Local,
-		now:          deps.Clock.Now,
-		newID:        deps.IDGen.NewID,
+		ingest:    ingestT,
+		access:    accessT,
+		deletion:  deletionT,
+		offload:   offloadT,
+		probe:     probeT,
+		catalog:   catalogT,
+		location:  locationT,
+		oss:       ossT,
+		migrate:   migrateT,
+		quota:     deps.StorageQuota,
+		store:     deps.Store,
+		locations: deps.Locations,
+		objects:   deps.Objects,
+		local:     deps.Local,
+		kv:        deps.KV,
+		now:       deps.Clock.Now,
+		newID:     deps.IDGen.NewID,
 	}, nil
 }
 
-// ReserveUpload checks quota and records the reservation of one upload. It is
-// idempotent on (user_id, upload_key): a live reservation of the same size is
-// returned unchanged; an upload that already materialised a resource is never
-// reserved again (the zero Reservation is returned and any ghost reservation
-// left for that key is released); a live reservation of another size is
-// ErrInvalidInput; an expired one is released and replaced.
+// ReserveUpload records the upload admission reservation through the injected
+// storagequota port. It is idempotent on (user_id, upload_key): a live
+// reservation of the same size is returned unchanged; an upload that already
+// materialised a resource is never reserved again (the zero Reservation is
+// returned and any ghost reservation left for that key is released); a live
+// reservation of another size is ErrInvalidInput; an expired one is released
+// and replaced.
 func (m *Module) ReserveUpload(ctx context.Context, req api.UploadRequest) (api.Reservation, error) {
 	if req.UserID == "" || req.UploadKey == "" {
 		return api.Reservation{}, fmt.Errorf("%w: user_id and upload_key are required", api.ErrInvalidInput)
@@ -218,16 +273,25 @@ func (m *Module) ReserveUpload(ctx context.Context, req api.UploadRequest) (api.
 	} else if !errors.Is(err, api.ErrNotFound) {
 		return api.Reservation{}, storeError(err)
 	}
-	return m.quota.Reserve(ctx, req)
+	return m.quota.ReserveUpload(ctx, api.ReserveRequest{
+		UserID:    req.UserID,
+		UploadKey: req.UploadKey,
+		SizeBytes: req.TotalSize,
+	})
 }
 
 // ReleaseUpload releases the reservation of an upload that will not complete
-// and subtracts only its share from the shared day counter, so the day's other
-// (and already consumed) usage survives. Releasing an absent reservation is a
-// no-op (release is idempotent). The durable row release and the day-counter
-// rollback (key, TTL and clamp) are owned by the quota subpackage.
+// (cancel, failure, expiry sweep). Releasing an absent reservation is a
+// no-op. The durable row release and the usage counter rollback belong to the
+// injected storagequota capability.
 func (m *Module) ReleaseUpload(ctx context.Context, userID, uploadKey string) error {
-	return m.quota.Release(ctx, userID, uploadKey)
+	return m.quota.ReleaseUpload(ctx, userID, uploadKey)
+}
+
+// UserScopeBoundBytes sums the ready resources bound to the caller's own
+// (user-scope) OSS location for the storagequota net-caliber exclusion.
+func (m *Module) UserScopeBoundBytes(ctx context.Context, userID string) (int64, error) {
+	return m.store.UserScopeBoundBytes(ctx, userID)
 }
 
 // UploadChunk stores one chunk of a chunked upload.
@@ -273,6 +337,20 @@ func (m *Module) Resource(ctx context.Context, userID, resourceID string) (api.R
 	return resource, nil
 }
 
+// objectBackend resolves the bound object-storage backend for one resource. A
+// legacy resource with no recorded facts keeps the injected current-default
+// driver; a classified location/credential failure passes through unchanged.
+func (m *Module) objectBackend(ctx context.Context, resource api.Resource) (api.Objects, error) {
+	backend, err := m.location.Resolve(ctx, resource)
+	if err != nil {
+		return nil, err
+	}
+	if backend.Objects != nil {
+		return backend.Objects, nil
+	}
+	return m.objects, nil
+}
+
 // ReadResource returns the stored bytes of one owner-scoped resource. The row's
 // StorageLocation decides where the bytes come from: local resources read
 // through the local port, object_storage resources read through the
@@ -295,10 +373,14 @@ func (m *Module) ReadResource(ctx context.Context, userID, resourceID string) ([
 		}
 		return data, nil
 	case StorageLocationObjectStorage:
-		if m.objects == nil {
+		backend, err := m.objectBackend(ctx, resource)
+		if err != nil {
+			return nil, storeError(err)
+		}
+		if backend == nil {
 			return nil, fmt.Errorf("%w: object storage is not wired for resource %s", api.ErrStoreUnavailable, resourceID)
 		}
-		data, err := m.objects.Read(ctx, resource.ObjectKey)
+		data, err := backend.Read(ctx, resource.ObjectKey)
 		if err != nil {
 			return nil, fmt.Errorf("%w: read object-storage resource %s: %w", api.ErrStoreUnavailable, resourceID, err)
 		}
@@ -441,6 +523,145 @@ func (m *Module) StorageStats(ctx context.Context) (api.AdminStorageStats, error
 	return stats, nil
 }
 
+// ListOffloadJobs returns one ordered page of offload outbox jobs for the admin
+// operational read surface.
+func (m *Module) ListOffloadJobs(ctx context.Context, filter api.JobFilter) (api.OffloadJobPage, error) {
+	page, err := m.store.ListOffloadJobs(ctx, filter)
+	if err != nil {
+		return api.OffloadJobPage{}, storeError(err)
+	}
+	return page, nil
+}
+
+// ListDeletionJobs returns one ordered page of deletion outbox jobs for the
+// admin operational read surface.
+func (m *Module) ListDeletionJobs(ctx context.Context, filter api.JobFilter) (api.DeletionJobPage, error) {
+	page, err := m.store.ListDeletionJobs(ctx, filter)
+	if err != nil {
+		return api.DeletionJobPage{}, storeError(err)
+	}
+	return page, nil
+}
+
+// UpsertLocation persists one immutable placement snapshot. The same
+// (scope, owner, provider, digest) row is reused idempotently; a credential
+// rotation refreshes the snapshot in place on the same row ID.
+func (m *Module) UpsertLocation(ctx context.Context, req api.UpsertLocationRequest) (api.StorageLocation, error) {
+	location, err := m.locations.UpsertLocation(ctx, req)
+	if err != nil {
+		return api.StorageLocation{}, storeError(err)
+	}
+	return location, nil
+}
+
+// ActivateLocation activates one snapshot and deactivates its siblings under the
+// same (scope, owner, provider).
+func (m *Module) ActivateLocation(ctx context.Context, locationID string) error {
+	return storeError(m.locations.ActivateLocation(ctx, locationID))
+}
+
+// DeactivateLocation marks one snapshot inactive. A row still referenced by a
+// resource is refused with ErrLocationInUse; the row is never deleted.
+func (m *Module) DeactivateLocation(ctx context.Context, locationID string) error {
+	return storeError(m.locations.DeactivateLocation(ctx, locationID))
+}
+
+// RecordLocationTest stamps the tested digest/instant of an existing snapshot.
+func (m *Module) RecordLocationTest(ctx context.Context, req api.RecordLocationTestRequest) error {
+	return storeError(m.locations.RecordLocationTest(ctx, req))
+}
+
+// ListLocations applies the filter and returns the snapshots with reference and
+// history counts.
+func (m *Module) ListLocations(ctx context.Context, filter api.LocationFilter) ([]api.LocationPublicInfo, error) {
+	items, err := m.locations.ListLocations(ctx, filter)
+	if err != nil {
+		return nil, storeError(err)
+	}
+	return items, nil
+}
+
+// ReferencedResourceCount counts the resources bound to one snapshot.
+func (m *Module) ReferencedResourceCount(ctx context.Context, locationID string) (int64, error) {
+	return m.locations.ReferencedResourceCount(ctx, locationID)
+}
+
+// ResolveLocationByID reads one snapshot by identity.
+func (m *Module) ResolveLocationByID(ctx context.Context, locationID string) (api.StorageLocation, error) {
+	location, err := m.locations.ResolveLocationByID(ctx, locationID)
+	if err != nil {
+		return api.StorageLocation{}, storeError(err)
+	}
+	return location, nil
+}
+
+// FindLegacyLocationByPlacement resolves an unbound legacy resource by its
+// recorded provider/endpoint/bucket facts.
+func (m *Module) FindLegacyLocationByPlacement(ctx context.Context, provider, endpoint, bucket string) (api.StorageLocation, error) {
+	location, err := m.locations.FindLegacyLocationByPlacement(ctx, provider, endpoint, bucket)
+	if err != nil {
+		return api.StorageLocation{}, storeError(err)
+	}
+	return location, nil
+}
+
+// ActivePlatformLocation reads the single active platform snapshot a new
+// resource binds to. A missing active location returns ok=false.
+func (m *Module) ActivePlatformLocation(ctx context.Context) (api.LocationPlacement, bool, error) {
+	return m.locations.ActivePlatformLocation(ctx)
+}
+
+// ResolveSnapshotByID reads one snapshot with its decoded facts and sealed
+// credential copy.
+func (m *Module) ResolveSnapshotByID(ctx context.Context, locationID string) (api.LocationSnapshot, error) {
+	snapshot, err := m.locations.ResolveSnapshotByID(ctx, locationID)
+	if err != nil {
+		return api.LocationSnapshot{}, storeError(err)
+	}
+	return snapshot, nil
+}
+
+// FindLegacySnapshotByPlacement resolves an unbound legacy resource by its
+// recorded provider/endpoint/bucket facts.
+func (m *Module) FindLegacySnapshotByPlacement(ctx context.Context, provider, endpoint, bucket string) (api.LocationSnapshot, error) {
+	snapshot, err := m.locations.FindLegacySnapshotByPlacement(ctx, provider, endpoint, bucket)
+	if err != nil {
+		return api.LocationSnapshot{}, storeError(err)
+	}
+	return snapshot, nil
+}
+
+// ActivePlatformSnapshot reads the single active platform snapshot with its
+// decoded facts and sealed credential copy. A missing active location returns
+// ok=false.
+func (m *Module) ActivePlatformSnapshot(ctx context.Context) (api.LocationSnapshot, bool, error) {
+	return m.locations.ActivePlatformSnapshot(ctx)
+}
+
+// CurrentUserOSS returns the caller's active (newest) masked OSS config plus the
+// non-secret revision history.
+func (m *Module) CurrentUserOSS(ctx context.Context, userID string) (api.UserOSSSettingsView, error) {
+	return m.oss.Current(ctx, userID)
+}
+
+// SaveUserOSS appends one OSS revision. A blank credential pair preserves the
+// previous sealed credential; an enabled-but-incomplete placement fails closed.
+func (m *Module) SaveUserOSS(ctx context.Context, userID string, req api.SaveUserOSSRequest) (api.UserOSSConfig, error) {
+	return m.oss.Save(ctx, userID, req)
+}
+
+// TestUserOSS exercises the saved configuration over a write → read-back →
+// delete probe cycle.
+func (m *Module) TestUserOSS(ctx context.Context, userID string) (api.UserOSSTestResult, error) {
+	return m.oss.TestConnection(ctx, userID)
+}
+
+// RouteResourceWrite decides where a new resource's bytes are written: user OSS
+// → platform → local.
+func (m *Module) RouteResourceWrite(ctx context.Context, userID string) (api.RouteDecision, error) {
+	return m.oss.Route(ctx, userID)
+}
+
 // DeleteResourcesAsAdmin resolves each ID across users and runs the existing
 // deletion arbitration per owner. A missing resource is reported in Failed; a
 // referenced resource stays in Referenced; a physically undeletable resource
@@ -484,8 +705,40 @@ func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []strin
 		result.NotFound = append(result.NotFound, owned.NotFound...)
 		result.Outcomes = append(result.Outcomes, owned.Outcomes...)
 	}
+	// Attach the durable binding/catalog detail for every resource that stayed
+	// referenced. External-only refs have no local row; their title/detail is
+	// left empty rather than fabricated.
+	for _, referencedID := range result.Referenced {
+		details, err := m.store.ReferenceDetails(ctx, referencedID)
+		if err != nil {
+			return result, storeError(err)
+		}
+		result.References = append(result.References, details...)
+	}
+	result.ReferenceTotal = len(result.References)
 	return result, nil
 }
+
+// localBackendProbe is an optional marker the local backend driver exposes: its
+// verify cycle touches local disk, not a remote backing store, so the admin
+// self-check reports skipped rather than a remote round-trip verdict. The
+// capability never imports the driver package; the assertion is duck-typed.
+type localBackendProbe interface {
+	IsLocalBackend() bool
+}
+
+// reasonClassifier classifies a backing-store failure into a stable probe
+// reason token without the capability importing the driver package.
+type reasonClassifier interface {
+	ClassifyReason(error) string
+}
+
+// probeRateLimitPerMinute bounds the platform self-check to the old admin
+// console's 6-per-minute cadence; probeRateWindow is the sliding window.
+const (
+	probeRateLimitPerMinute = 6
+	probeRateWindow         = time.Minute
+)
 
 // TestPlatformStorage exercises one write → read-back → delete cycle over the
 // active backing store. The probe key and sample are minted here; the verdict
@@ -493,11 +746,35 @@ func (m *Module) DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []strin
 // A backing-store failure is classified as ErrStorageConnectionFailed (wire
 // code assets.storage_unavailable), never a false OK; a read-back mismatch
 // reports OK=false with Reason read_back_mismatch. The probe object is removed
-// on every path, so no test residue persists.
+// on every path, so no test residue persists. The check is serialized behind a
+// mutex and limited to probeRateLimitPerMinute per sliding window.
 func (m *Module) TestPlatformStorage(ctx context.Context) (api.StorageProbeResult, error) {
+	m.probeMu.Lock()
+	defer m.probeMu.Unlock()
+
 	if m.objects == nil {
 		return api.StorageProbeResult{}, fmt.Errorf("%w: object storage is not wired", api.ErrStorageConnectionFailed)
 	}
+
+	// Local backend: the verify cycle is a local disk round-trip, not a remote
+	// backing-store self-check; report skipped instead of a false OK or failure.
+	if local, ok := m.objects.(localBackendProbe); ok && local.IsLocalBackend() {
+		return api.StorageProbeResult{
+			OK:       false,
+			TestedAt: m.now(),
+			Reason:   api.StorageProbeSkipped,
+			Message:  "local backend: no remote backing store to self-check",
+		}, nil
+	}
+
+	count, err := m.kv.Incr(ctx, "probe:platform:storage", 1, probeRateWindow)
+	if err != nil {
+		return api.StorageProbeResult{}, fmt.Errorf("%w: probe rate-limit counter: %w", api.ErrStorageConnectionFailed, err)
+	}
+	if count > probeRateLimitPerMinute {
+		return api.StorageProbeResult{}, fmt.Errorf("%w: storage self-check rate limited (%d per minute)", api.ErrInvalidInput, probeRateLimitPerMinute)
+	}
+
 	id, err := m.newID()
 	if err != nil {
 		return api.StorageProbeResult{}, err
@@ -505,7 +782,11 @@ func (m *Module) TestPlatformStorage(ctx context.Context) (api.StorageProbeResul
 	sample := []byte("bashart storage self-check probe")
 	ok, digest, size, err := m.objects.Verify(ctx, "probe/"+id, sample)
 	if err != nil {
-		return api.StorageProbeResult{}, fmt.Errorf("%w: %v", api.ErrStorageConnectionFailed, err)
+		reason := ""
+		if c, ok := m.objects.(reasonClassifier); ok {
+			reason = c.ClassifyReason(err)
+		}
+		return api.StorageProbeResult{}, fmt.Errorf("%w: %s: %w", api.ErrStorageConnectionFailed, reason, err)
 	}
 	result := api.StorageProbeResult{
 		OK:       ok,
@@ -548,10 +829,14 @@ func (m *Module) ReadResourceAsAdmin(ctx context.Context, resourceID string) (ap
 		}
 		return resource, data, nil
 	case StorageLocationObjectStorage:
-		if m.objects == nil {
+		backend, err := m.objectBackend(ctx, resource)
+		if err != nil {
+			return api.Resource{}, nil, storeError(err)
+		}
+		if backend == nil {
 			return api.Resource{}, nil, fmt.Errorf("%w: object storage is not wired for resource %s", api.ErrStoreUnavailable, resourceID)
 		}
-		data, err := m.objects.Read(ctx, resource.ObjectKey)
+		data, err := backend.Read(ctx, resource.ObjectKey)
 		if err != nil {
 			return api.Resource{}, nil, fmt.Errorf("%w: read object-storage resource %s: %w", api.ErrStoreUnavailable, resourceID, err)
 		}
@@ -560,6 +845,83 @@ func (m *Module) ReadResourceAsAdmin(ctx context.Context, resourceID string) (ap
 		return api.Resource{}, nil, fmt.Errorf("%w: resource %s has unknown storage location %q",
 			api.ErrStoreUnavailable, resourceID, resource.StorageLocation)
 	}
+}
+
+// ReadResourceStreamAsAdmin opens a bounded reader for one resource across
+// users. The location rule mirrors ReadResourceAsAdmin: local reads through
+// the local port (the whole local object is buffered behind the reader),
+// object_storage through the object-storage streamer; a backend that cannot
+// stream fails closed as ErrLocationUnavailable. A missing resource is
+// ErrNotFound. The caller owns the returned ReadCloser.
+func (m *Module) ReadResourceStreamAsAdmin(ctx context.Context, resourceID, mode string, start, length int64) (api.Resource, io.ReadCloser, int64, error) {
+	resourceID = strings.TrimSpace(resourceID)
+	if resourceID == "" {
+		return api.Resource{}, nil, 0, fmt.Errorf("%w: resource_id is required", api.ErrInvalidInput)
+	}
+	resource, err := m.store.ResourceByID(ctx, resourceID)
+	if errors.Is(err, api.ErrNotFound) {
+		return api.Resource{}, nil, 0, fmt.Errorf("%w: resource %s", api.ErrNotFound, resourceID)
+	}
+	if err != nil {
+		return api.Resource{}, nil, 0, storeError(err)
+	}
+	key := resource.ObjectKey
+	if strings.EqualFold(strings.TrimSpace(mode), "playback") && resource.PlaybackObjectKey != "" {
+		key = resource.PlaybackObjectKey
+	}
+	switch resource.StorageLocation {
+	case "", StorageLocationLocal:
+		if m.local == nil {
+			return api.Resource{}, nil, 0, fmt.Errorf("%w: local store is not wired for resource %s", api.ErrStoreUnavailable, resourceID)
+		}
+		data, err := m.local.Read(ctx, key)
+		if err != nil {
+			return api.Resource{}, nil, 0, fmt.Errorf("%w: read local resource %s: %w", api.ErrStoreUnavailable, resourceID, err)
+		}
+		reader, size, err := boundedSectionReader(bytes.NewReader(data), start, length)
+		if err != nil {
+			return api.Resource{}, nil, 0, err
+		}
+		return resource, io.NopCloser(reader), size, nil
+	case StorageLocationObjectStorage:
+		backend, err := m.objectBackend(ctx, resource)
+		if err != nil {
+			return api.Resource{}, nil, 0, storeError(err)
+		}
+		if backend == nil {
+			return api.Resource{}, nil, 0, fmt.Errorf("%w: object storage is not wired for resource %s", api.ErrStoreUnavailable, resourceID)
+		}
+		streamer, ok := backend.(api.ObjectsStream)
+		if !ok {
+			return api.Resource{}, nil, 0, fmt.Errorf("%w: bound object-storage backend does not support streaming", api.ErrLocationUnavailable)
+		}
+		reader, size, err := streamer.ReadStream(ctx, key, start, length)
+		if err != nil {
+			return api.Resource{}, nil, 0, fmt.Errorf("%w: read object-storage resource %s: %w", api.ErrStoreUnavailable, resourceID, err)
+		}
+		return resource, reader, size, nil
+	default:
+		return api.Resource{}, nil, 0, fmt.Errorf("%w: resource %s has unknown storage location %q",
+			api.ErrStoreUnavailable, resourceID, resource.StorageLocation)
+	}
+}
+
+// boundedSectionReader returns a reader over the [start, start+length) section
+// of data, plus the whole object size. length <= 0 reads to EOF. A negative or
+// out-of-range start is rejected as invalid input rather than silently truncated.
+func boundedSectionReader(data *bytes.Reader, start, length int64) (io.Reader, int64, error) {
+	total := data.Size()
+	if start < 0 || start > total {
+		return nil, total, fmt.Errorf("%w: range start %d exceeds the %d-byte object", api.ErrInvalidInput, start, total)
+	}
+	if _, err := data.Seek(start, io.SeekStart); err != nil {
+		return nil, total, err
+	}
+	var reader io.Reader = data
+	if length > 0 {
+		reader = io.LimitReader(data, length)
+	}
+	return reader, total, nil
 }
 
 // AcquireAssetReference records one durable consumer binding before that
@@ -610,32 +972,6 @@ func (m *Module) DecodeReadToken(ctx context.Context, userID, token string) (acc
 	return descriptor, nil
 }
 
-// Status reports the storage quota of one user.
-func (m *Module) Status(ctx context.Context, userID string) (api.QuotaStatus, error) {
-	return m.quota.Status(ctx, userID)
-}
-
-// CanWrite admits or refuses one write.
-func (m *Module) CanWrite(ctx context.Context, userID string, size int64) error {
-	return m.quota.CanWrite(ctx, userID, size)
-}
-
-// GrantStorage is the write path to user_storage_grants: it sets the user's
-// storage grant in bytes. A positive value replaces the finite default base
-// grant, zero resets the user to that default. Raising the grant above usage
-// clears the over-limit clock; lowering it below usage starts the grace clock.
-func (m *Module) GrantStorage(ctx context.Context, userID string, grantedBytes int64) error {
-	if userID == "" {
-		return fmt.Errorf("%w: user_id is required", api.ErrInvalidInput)
-	}
-	if grantedBytes < 0 {
-		return fmt.Errorf("%w: granted_bytes must be >= 0", api.ErrInvalidInput)
-	}
-	if err := m.reservations.Grant(ctx, userID, grantedBytes, m.now()); err != nil {
-		return storeError(err)
-	}
-	return nil
-}
 
 // Create registers one catalog asset.
 func (m *Module) Create(ctx context.Context, ownerUserID, folderID, name, kind string) (api.Asset, error) {
@@ -712,7 +1048,7 @@ func (m *Module) CreateFolder(ctx context.Context, ownerUserID, parentID, name s
 // to a resource of the same owner. This is the write-side gap the catalog had:
 // Pin could never succeed because no version row could ever be written. The
 // catalog facade is G1-capped at three methods, so the write lives on the
-// aggregate over the same api.Store port (like GrantStorage / ReleaseUpload).
+// aggregate over the same api.Store port (like ReleaseUpload).
 func (m *Module) AddVersion(ctx context.Context, ownerUserID, assetID, resourceID string) (api.AssetVersion, error) {
 	ownerUserID = strings.TrimSpace(ownerUserID)
 	assetID = strings.TrimSpace(assetID)
@@ -852,6 +1188,97 @@ func (m *Module) BackfillProbe(ctx context.Context, owner string) (int, error) {
 	return m.probe.Backfill(ctx, owner)
 }
 
+// ListMigrationJobs returns one ordered page of storage migration jobs.
+func (m *Module) ListMigrationJobs(ctx context.Context, filter api.MigrationFilter) (api.MigrationPage, error) {
+	if m.migrate == nil {
+		return api.MigrationPage{}, fmt.Errorf("%w: storage migration is not wired", api.ErrStoreUnavailable)
+	}
+	page, err := m.migrate.List(ctx, migrate.Filter{
+		Status:           filter.Status,
+		ResourceID:       filter.ResourceID,
+		SourceLocationID: filter.SourceLocationID,
+		TargetLocationID: filter.TargetLocationID,
+		Page:             filter.Page,
+		PageSize:         filter.PageSize,
+	})
+	if err != nil {
+		return api.MigrationPage{}, err
+	}
+	out := api.MigrationPage{
+		Items:    make([]api.MigrationJob, 0, len(page.Items)),
+		Total:    page.Total,
+		Page:     page.Page,
+		PageSize: page.PageSize,
+	}
+	for _, job := range page.Items {
+		out.Items = append(out.Items, migrateJobDTO(job))
+	}
+	return out, nil
+}
+
+// BackfillMigration enqueues pending migration jobs for the still-unmigrated
+// candidates of the target location.
+func (m *Module) BackfillMigration(ctx context.Context, targetLocationID string, limit int) (int, int, error) {
+	if m.migrate == nil {
+		return 0, 0, fmt.Errorf("%w: storage migration is not wired", api.ErrStoreUnavailable)
+	}
+	return m.migrate.Backfill(ctx, targetLocationID, limit)
+}
+
+// RetryMigration resets one terminal failed migration job back to pending.
+func (m *Module) RetryMigration(ctx context.Context, jobID string) error {
+	if m.migrate == nil {
+		return fmt.Errorf("%w: storage migration is not wired", api.ErrStoreUnavailable)
+	}
+	return m.migrate.Retry(ctx, jobID)
+}
+
+// DrainMigrations claims one batch of due migration jobs for one owner and
+// executes them. It is the worker sweep seam consumed by the assembly scheduler.
+func (m *Module) DrainMigrations(ctx context.Context, owner string, limit int) (int, error) {
+	if m.migrate == nil {
+		return 0, fmt.Errorf("%w: storage migration is not wired", api.ErrStoreUnavailable)
+	}
+	return m.migrate.Drain(ctx, owner, limit)
+}
+
+// migrationJobsStore is the persistence seam the migration outbox consumes. It
+// mirrors the store adapter; the row port exposes migration facts as api DTOs so
+// the internal job/filter types never leave the capability.
+type migrationJobsStore interface {
+	InsertMigrationJob(ctx context.Context, job migrate.Job) (bool, error)
+	ClaimMigrationJobs(ctx context.Context, owner string, now time.Time, limit int, lease time.Duration) ([]migrate.Job, error)
+	FinishMigrationJob(ctx context.Context, id, status, lastError, lastErrorCode string, attempts int, next, completedAt time.Time) error
+	SucceedMigrationJob(ctx context.Context, job migrate.Job, snapshot api.LocationSnapshot, now time.Time) (bool, error)
+	ListMigrationJobs(ctx context.Context, filter migrate.Filter) (migrate.Page, error)
+	ListResourcesForMigration(ctx context.Context, targetLocationID string, limit int) ([]api.Resource, error)
+	GetMigrationJob(ctx context.Context, id string) (migrate.Job, error)
+	ResetMigrationJob(ctx context.Context, id string, next time.Time) error
+}
+
+// migrateJobDTO projects one internal migration row onto the api DTO.
+func migrateJobDTO(job migrate.Job) api.MigrationJob {
+	return api.MigrationJob{
+		ID:               job.ID,
+		ResourceID:       job.ResourceID,
+		UserID:           job.UserID,
+		SourceLocationID: job.SourceLocationID,
+		TargetLocationID: job.TargetLocationID,
+		SourceObjectKey:  job.SourceObjectKey,
+		TargetObjectKey:  job.TargetObjectKey,
+		Status:           job.Status,
+		Attempts:         job.Attempts,
+		LastError:         job.LastError,
+		LastErrorCode:    job.LastErrorCode,
+		LeaseOwner:       job.LeaseOwner,
+		LeaseExpiresAt:   job.LeaseExpiresAt,
+		NextAttemptAt:    job.NextAttemptAt,
+		CreatedAt:        job.CreatedAt,
+		UpdatedAt:        job.UpdatedAt,
+		CompletedAt:      job.CompletedAt,
+	}
+}
+
 // compositeRefs combines the externally injected cross-domain reference checker
 // with the capability's own catalog reference source (asset versions and
 // representations). A resource is referenced when either says so: an injected
@@ -893,14 +1320,16 @@ func wiring(message string) error {
 }
 
 // storeError wraps a persistence failure in the capability sentinel while
-// keeping its already-classified errors (see quota/internal.StoreError).
+// keeping its already-classified errors.
 func storeError(err error) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, api.ErrStoreUnavailable) || errors.Is(err, api.ErrNotFound) ||
 		errors.Is(err, api.ErrInvalidInput) || errors.Is(err, api.ErrDeletionPending) ||
-		errors.Is(err, api.ErrReferenced) || errors.Is(err, api.ErrStorageConnectionFailed) {
+		errors.Is(err, api.ErrReferenced) || errors.Is(err, api.ErrStorageConnectionFailed) ||
+		errors.Is(err, api.ErrLocationInUse) ||
+		errors.Is(err, api.ErrLocationUnavailable) || errors.Is(err, api.ErrCredentialsUnavailable) {
 		return err
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)

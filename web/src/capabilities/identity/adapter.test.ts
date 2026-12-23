@@ -323,4 +323,22 @@ describe('capabilities/identity adapter', () => {
       code: 'identity.unavailable',
     } satisfies Partial<IdentityError>)
   })
+
+  test('updateUser 以 PATCH 提交可选字段：显式空串 / false 保留，未传字段不下发', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => new Response(null, { status: 204 }))
+    const adapter = makeAdapter(fetchImpl)
+
+    await adapter.updateUser('u1', { display_name: '', user_group: '', is_promoter: false })
+    expect(calls[0]?.input).toBe('/admin/users/u1')
+    expect(calls[0]?.init.method).toBe('PATCH')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({ display_name: '', user_group: '', is_promoter: false }),
+    )
+
+    // Only display_name is provided: the omitted fields are absent from the JSON
+    // body so the backend keeps their stored values.
+    await adapter.updateUser('u1', { display_name: 'Renamed' })
+    expect(calls[1]?.init.body).toBe(JSON.stringify({ display_name: 'Renamed' }))
+  })
 })

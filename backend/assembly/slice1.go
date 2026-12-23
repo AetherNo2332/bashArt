@@ -21,6 +21,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"bashart/backend/capability/affiliate"
@@ -56,6 +57,10 @@ import (
 	policypolicy "bashart/backend/capability/policysettings/policy"
 	policystore "bashart/backend/capability/policysettings/store"
 	policysurface "bashart/backend/capability/policysettings/surface/http"
+	"bashart/backend/capability/storagequota"
+	storagequotaapi "bashart/backend/capability/storagequota/api"
+	quotastore "bashart/backend/capability/storagequota/store"
+	storagequotasurface "bashart/backend/capability/storagequota/surface/http"
 	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/id"
@@ -78,10 +83,19 @@ type KV interface {
 	Publish(ctx context.Context, channel, payload string) error
 }
 
+// Objects and Local are the assembly aliases for the assets capability ports.
+// The process shell supplies the infra-backed implementations; aliasing here
+// keeps the shell free of an assets-api import under G2.
+type (
+	Objects = assetsapi.Objects
+	Local   = assetsapi.Local
+)
+
 // AssetsDeps are the process adapters the assets capability cannot build itself:
 // the object store, the local fallback, the cross-domain reference check and the
 // storage setting lookups (StorageSetting -> System; D12 has no user history
-// level in Slice 1).
+// level in Slice 1). Refs is optional: nil uses the composition root's real
+// canvas+drama projection; tests may inject a fake instead.
 type AssetsDeps struct {
 	Objects assetsapi.Objects
 	Local   assetsapi.Local
@@ -90,6 +104,22 @@ type AssetsDeps struct {
 
 	StorageSetting       func(ctx context.Context, storageID string) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
 	SystemStorageSetting func(ctx context.Context) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
+
+	// ActiveStorageBuilder builds the active object backend from the persisted
+	// platform storage runtime (storage.system). It is the shell's infra seam:
+	// assembly owns the persisted-vs-env bootstrap decision, the shell owns the
+	// driver construction. A nil builder leaves the injected Objects/Local
+	// adapters in place; a persisted row without a builder fails closed rather
+	// than silently keeping the env bootstrap backend.
+	ActiveStorageBuilder func(PlatformStorageSnapshot) (Objects, Local, error)
+
+	// LocationDriverBuilder builds one object driver from already-decoded
+	// placement facts. The per-location resolver opens the sealed credential
+	// copy, classifies the failures and hands this builder a plaintext fact
+	// set; assembly never imports a driver package. A nil builder fails closed
+	// with ErrLocationUnavailable. The factory must never fall back to the
+	// current active provider.
+	LocationDriverBuilder func(PlacementDriverConfig) (Objects, error)
 }
 
 // IdentityDeps are the process adapters identity needs: the federated provider
@@ -106,11 +136,31 @@ type IdentityDeps struct {
 	Outbound *outbound.Client
 }
 
-// MailDeps is the process mail transport handed to capability/mail. Sender is
-// optional: nil means SMTP is not configured and the mail capability keeps its
-// fail-closed 503 path without writing a delivery-log row.
+// MailBootstrapConfig is the optional env-provided SMTP default. When present
+// and no persisted mail_config row exists yet, wireMail seeds the row once;
+// later admin saves own the configuration and the env block is never consulted
+// again. From is the ready-to-validate From address (the BASHART_SMTP_FROM
+// value); Encryption is "starttls" so an env-seeded relay never silently sends
+// credentials in cleartext.
+type MailBootstrapConfig struct {
+	Host     string
+	Port     int
+	Username string
+	Password string
+	From     string
+}
+
+// MailDeps is the process mail configuration handed to capability/mail.
+// SenderFactory builds the outbound transport from the persisted mail_config
+// row on every delivery attempt; nil means no transport is wired and delivery
+// fails closed without a delivery-log row. ConfigKey is the 32-byte credential
+// key the mail store uses to seal the persisted SMTP password at rest; nil is
+// allowed for wiring tests that never store a credential, and every credential
+// operation then fails closed. Bootstrap optionally seeds the first row.
 type MailDeps struct {
-	Sender mailapi.Sender
+	SenderFactory mailapi.SenderFactory
+	ConfigKey     []byte
+	Bootstrap     *MailBootstrapConfig
 }
 
 // Slice1Deps is what the process shell hands to the composition root: already
@@ -125,10 +175,14 @@ type Slice1Deps struct {
 	// route-level fail-closed behaviour without the startup seed query. The
 	// process shell never sets it: a real startup always seeds built-in policy.
 	SkipPolicySeed bool
-	Assets         AssetsDeps
-	Identity       IdentityDeps
-	Billing        BillingDeps
-	Mail           MailDeps
+	// CredentialKey is the AES-256 key sealing persisted storage/mail secrets.
+	// Nil for wiring tests: the injected codec then fails closed on a credential
+	// write or open.
+	CredentialKey []byte
+	Assets        AssetsDeps
+	Identity      IdentityDeps
+	Billing       BillingDeps
+	Mail          MailDeps
 }
 
 // BillingDeps is the operational configuration of billing: the active payment
@@ -150,17 +204,32 @@ type BillingDeps struct {
 // Slice1 is the wired Day-0 graph. Every field is an aggregate whose own
 // dependencies are already fixed by this file.
 type Slice1 struct {
-	Audit     *audit.Module
-	Policy    *policysettings.Module
-	Mail      *mail.Module
-	Assets    *assets.Module
-	Identity  *identity.Module
-	Billing   *billing.Module
-	Affiliate    *affiliate.Module
-	Payment      *payment.Module
-	Canvas       *canvas.Module
+	Audit         *audit.Module
+	Policy        *policysettings.Module
+	Mail          *mail.Module
+	Assets        *assets.Module
+	Identity      *identity.Module
+	Billing       *billing.Module
+	Affiliate     *affiliate.Module
+	Payment       *payment.Module
+	Canvas        *canvas.Module
 	Announcements *announcements.Module
+	// StorageQuota is the storage-capacity capability: grant ledger, upload
+	// admission and the used-counter lifecycle. assets consumes it through the
+	// assembly quota adapter; payment reaches the grant ledger through its own
+	// adapter.
+	StorageQuota *storagequota.Module
 	Routes       *http.ServeMux
+
+	// resourceRefs is the real cross-domain reference checker when the default
+	// was used (nil when a test injected AssetsDeps.Refs). BuildPlatform
+	// attaches the drama projection to it once the drama module exists.
+	resourceRefs *resourceReferences
+
+	// codec seals/opens persisted storage credentials. It backs both the
+	// policysettings platform row and the per-location snapshot copies; nil when
+	// the shell injected no 32-byte key.
+	codec *storageCodec
 }
 
 // BuildSlice1 constructs the Slice 1 capabilities and mounts their HTTP surfaces.
@@ -194,6 +263,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	}
 
 	out := &Slice1{Routes: http.NewServeMux()}
+	out.codec = newStorageCodec(deps.CredentialKey)
 
 	// identity is constructed below, after policysettings. The admin gate is a
 	// closure over the per-process module pointer: every request resolves the
@@ -210,11 +280,29 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Audit = auditModule
 	out.Routes.Handle("/admin/audit", auditHandler)
 
-	policyModule, policyHandler, err := wirePolicysettings(handle, now, newID, auditModule, authorizeAdmin)
+	policyModule, policyHandler, err := wirePolicysettings(handle, now, newID, auditModule, authorizeAdmin, out.codec)
 	if err != nil {
 		return nil, err
 	}
 	out.Policy = policyModule
+
+	// The persisted storage.system row is the runtime authority; the env
+	// storage block is the first-bootstrap default. Read the typed runtime once
+	// before assets is wired so the active backend can adopt the persisted
+	// configuration when a row exists. SkipPolicySeed wiring tests use a broken
+	// pool and never touch persisted state.
+	var (
+		platformSnap  PlatformStorageSnapshot
+		platformFound bool
+	)
+	if !deps.SkipPolicySeed {
+		platformCtx, cancelPlatform := context.WithTimeout(context.Background(), 5*time.Second)
+		platformSnap, platformFound, err = readPlatformStorage(platformCtx, policyModule)
+		cancelPlatform()
+		if err != nil {
+			return nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.platform", "read persisted storage.system failed", err)
+		}
+	}
 	out.Routes.Handle("/admin/settings", policyHandler)
 	out.Routes.Handle("/admin/settings/", policyHandler)
 
@@ -230,14 +318,12 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 
 	policyPublicHandler, err := policysurface.NewPublic(policysurface.PublicDeps{
 		Appearance:    policyModule,
-		Welcome:       policyModule,
 		DrawingEngine: policyModule,
 	})
 	if err != nil {
 		return nil, err
 	}
 	out.Routes.Handle("/public/appearance", policyPublicHandler)
-	out.Routes.Handle("/public/welcome", policyPublicHandler)
 	out.Routes.Handle("/public/drawing-engine", policyPublicHandler)
 
 	mailModule, mailHandler, err := wireMail(deps, handle, now, newID, policyModule, authorizeAdmin)
@@ -275,7 +361,11 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/users", identityHandler)
 	out.Routes.Handle("/admin/users/", identityHandler)
 
-	canvasModule, canvasHandler, err := wireCanvas(handle, identityModule)
+	catalog, err := newCanvasModelCatalogFromHandle(handle)
+	if err != nil {
+		return nil, err
+	}
+	canvasModule, canvasHandler, err := wireCanvas(handle, identityModule, catalog)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +391,120 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// wired above.
 	binderSlot.set(affiliateModule)
 
-	paymentModule, paymentHandler, err := wirePayment(deps, handle, now, newID, identityModule, billingModule, affiliateModule, auditModule)
+	// The cross-domain reference checker is the data-integrity gate of assets
+	// deletion arbitration. Default: the real projection assembled from this
+	// graph's domains (canvas now; BuildPlatform attaches drama once built). An
+	// explicitly injected AssetsDeps.Refs (tests) replaces the default.
+	refs := deps.Assets.Refs
+	if refs == nil {
+		resourceRefs, refsErr := newResourceReferences(canvasModule)
+		if refsErr != nil {
+			return nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.refs", "assets reference checker wiring failed", refsErr)
+		}
+		refs = resourceRefs
+		out.resourceRefs = resourceRefs
+	}
+
+	// storagequota owns the grant ledger, upload admission and the used-counter
+	// lifecycle. assets consumes it through the quota adapter; the quota
+	// net-caliber exclusion reads assets-owned rows through the deferred assets
+	// pointer, so the two modules construct without a wiring cycle.
+	var (
+		quotaModule   *storagequota.Module
+		assetsModule  *assets.Module
+		assetsHandler *assetssurface.Handler
+		assetsGuard   *assetssurface.Guard
+	)
+	quotaExclusion := storageExclusionAdapter{assets: func() *assets.Module { return assetsModule }}
+	quotaAdapter := &assetsQuotaAdapter{quota: func() *storagequota.Module { return quotaModule }}
+
+	quotaStore, err := quotastore.New(quotastore.Deps{DB: handle, Now: now, NewID: newID})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.storagequota.store", "storagequota store wiring failed", err)
+	}
+	quotaModule, err = storagequota.New(storagequotaapi.Deps{
+		Store:     quotaStore,
+		Exclusion: quotaExclusion,
+		Now:       now,
+		NewID:     newID,
+		Policy:    &quotaPolicyStore{policy: policyModule},
+	})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.storagequota", "storagequota module wiring failed", err)
+	}
+	out.StorageQuota = quotaModule
+
+	quotaHandler, err := storagequotasurface.New(storagequotasurface.Deps{
+		Ports:      quotaModule,
+		UserID:     sessionUserID(identityModule),
+		AdminActor: func(r *http.Request) (string, error) { return adminActor(identityModule)(r.Context(), r) },
+	})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.storagequota.surface", "storagequota http wiring failed", err)
+	}
+	out.Routes.Handle("/storage-quota/", quotaHandler)
+
+	assetsModule, assetsHandler, assetsGuard, err = wireAssets(deps, handle, now, newID, policyModule, identityModule, auditModule, refs, out.codec, platformSnap, platformFound, quotaAdapter)
+	if err != nil {
+		return nil, err
+	}
+	out.Assets = assetsModule
+
+	// Mirror the active persisted platform configuration onto its platform
+	// placement snapshot. A missing storage.system row leaves the placement
+	// table untouched; the startup seed and this reconcile share the same
+	// bounded context so a half-wired policy cannot serve a half-bound asset.
+	if !deps.SkipPolicySeed {
+		reconcileCtx, cancelReconcile := context.WithTimeout(context.Background(), 5*time.Second)
+		err := reconcilePlatformLocation(reconcileCtx, assetsModule, policyModule, out.codec)
+		cancelReconcile()
+		if err != nil {
+			return nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.platform", "platform location snapshot reconcile failed", err)
+		}
+	}
+	// The administrator routes skip the write guard (raising a grant must stay
+	// possible for an account that is over its limit); the guarded handler
+	// covers every caller-facing route, where DELETE is the guard's explicit
+	// exemption.
+	out.Routes.Handle("/assets/admin/", http.HandlerFunc(assetsHandler.ServeAdminHTTP))
+	out.Routes.Handle("/assets/", assetsGuard.Wrap(assetsHandler))
+
+	// Platform storage configuration admin axis: masked read, CAS save followed
+	// by the platform location snapshot reconcile, and a draft self-check. The
+	// probe builder turns the draft runtime into a temporary driver through the
+	// same ActiveStorageBuilder the startup active backend uses; a missing builder
+	// fails closed instead of inventing an OK verdict.
+	probeBuilder := func(rt policysettingsapi.PlatformStorageRuntime) (policysurface.ProbeRunner, error) {
+		if deps.Assets.ActiveStorageBuilder == nil {
+			return nil, errclass.NewError(errclass.ClassUnavailable, "assembly.assets", "active storage builder is not wired")
+		}
+		objects, _, err := deps.Assets.ActiveStorageBuilder(projectPlatformRuntime(rt))
+		if err != nil {
+			return nil, err
+		}
+		return objects, nil
+	}
+	storageHandler, err := policysurface.NewStorageHandler(policysurface.StorageDeps{
+		Service:      policyModule,
+		Authorize:    adminActorAuthFirst(identityModule),
+		ProbeBuilder: probeBuilder,
+		Reconcile:    out.ReconcilePlatformLocation,
+		NewID:        newID,
+	})
+	if err != nil {
+		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.storage", "storage config http wiring failed", err)
+	}
+	out.Routes.Handle(policysurface.StorageRoute, storageHandler)
+	out.Routes.Handle(policysurface.StorageTestRoute, storageHandler)
+
+	// Compile-time alignment: the assets Objects port satisfies the probe runner
+	// seam verbatim, so the builder injects the real backend with no adapter.
+	var _ policysurface.ProbeRunner = (assetsapi.Objects)(nil)
+	// The policy module satisfies the storage admin service port verbatim; inject
+	// it directly instead of wrapping it in an adapter.
+	var _ policysurface.StorageService = (*policysettings.Module)(nil)
+
+	paymentModule, paymentHandler, err := wirePayment(deps, handle, now, newID, identityModule, billingModule, affiliateModule, auditModule, quotaModule)
 	if err != nil {
 		return nil, err
 	}
@@ -310,18 +513,6 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// (POST /payment/notify) and the administrator read routes
 	// (/payment/admin/*). No legacy /billing/* alias is kept.
 	out.Routes.Handle("/payment/", paymentHandler)
-
-	assetsModule, assetsHandler, assetsGuard, err := wireAssets(deps, handle, now, newID, policyModule, identityModule, auditModule)
-	if err != nil {
-		return nil, err
-	}
-	out.Assets = assetsModule
-	// The administrator routes skip the write guard (raising a grant must stay
-	// possible for an account that is over its limit); the guarded handler
-	// covers every caller-facing route, where DELETE is the guard's explicit
-	// exemption.
-	out.Routes.Handle("/assets/admin/", http.HandlerFunc(assetsHandler.ServeAdminHTTP))
-	out.Routes.Handle("/assets/", assetsGuard.Wrap(assetsHandler))
 
 	out.Routes.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -364,7 +555,7 @@ func wireAudit(handle *sqldb.DB, now func() time.Time, newID func() (string, err
 
 // wirePolicysettings adapts the settings store.
 func wirePolicysettings(handle *sqldb.DB, now func() time.Time, newID func() (string, error), audit *audit.Module,
-	authorize func(context.Context, *http.Request) (string, error)) (*policysettings.Module, http.Handler, error) {
+	authorize func(context.Context, *http.Request) (string, error), codec *storageCodec) (*policysettings.Module, http.Handler, error) {
 	store, err := policystore.New(policystore.Deps{
 		DB: handle,
 	})
@@ -372,7 +563,8 @@ func wirePolicysettings(handle *sqldb.DB, now func() time.Time, newID func() (st
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings.store", "settings store wiring failed", err)
 	}
 	module, err := policysettings.New(policysettingsapi.Deps{
-		Values: store, Now: now, NewID: newID, Audit: audit, Keys: append(s2SettingSpecs(), affiliateSettingSpecs()...),
+		Values: store, Now: now, NewID: newID, Audit: audit, CredentialCodec: codec,
+		Keys: append(s2SettingSpecs(), affiliateSettingSpecs()...),
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)
@@ -413,15 +605,16 @@ func wireMail(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID fun
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.mail", "policy module is required for the email domain whitelist")
 	}
 	store, err := mailstore.New(mailstore.Deps{
-		DB: handle,
+		DB:  handle,
+		Key: deps.Mail.ConfigKey,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.store", "mail store wiring failed", err)
 	}
 	module, err := mail.New(mailapi.Deps{
-		Store:  store,
-		Lease:  mailLease{kv: deps.KV},
-		Sender: deps.Mail.Sender,
+		Store:         store,
+		Lease:         mailLease{kv: deps.KV},
+		SenderFactory: deps.Mail.SenderFactory,
 		Whitelist: func(ctx context.Context) ([]string, error) {
 			return policy.List(ctx, policysettingsapi.KeyEmailDomainWhitelist)
 		},
@@ -431,11 +624,45 @@ func wireMail(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID fun
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail", "mail module wiring failed", err)
 	}
+	if err := seedMailBootstrap(store, module, deps.Mail.Bootstrap); err != nil {
+		return nil, nil, err
+	}
 	handler, err := mailsurface.New(mailsurface.Deps{Ports: module, Authorize: authorize})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.mail.http", "mail http surface wiring failed", err)
 	}
 	return module, handler, nil
+}
+
+// seedMailBootstrap writes the env-provided SMTP default into mail_config only
+// when no row exists yet. It runs through the capability's own admin-config
+// write so validation, revision=1 and password sealing are the same path the
+// admin panel uses. A read or write failure stops wiring; an existing row is
+// left untouched (the admin-managed config is the source of truth).
+func seedMailBootstrap(store mailapi.Store, module *mail.Module, bootstrap *MailBootstrapConfig) error {
+	if bootstrap == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, ok, err := store.GetConfig(ctx); err != nil {
+		return errclass.Wrap(errclass.ClassInternal, "assembly.mail.bootstrap", "mail bootstrap config read failed", err)
+	} else if ok {
+		return nil
+	}
+	_, err := module.UpdateAdminConfig(ctx, "env-bootstrap", mailapi.AdminConfigRequest{
+		Enabled:    true,
+		Host:       bootstrap.Host,
+		Port:       bootstrap.Port,
+		Username:   bootstrap.Username,
+		Password:   bootstrap.Password,
+		Encryption: "starttls",
+		FromEmail:  bootstrap.From,
+	})
+	if err != nil {
+		return errclass.Wrap(errclass.ClassInternal, "assembly.mail.bootstrap", "mail bootstrap config seed failed", err)
+	}
+	return nil
 }
 
 // wireIdentity adapts the identity store, the shared KV, the mail capability
@@ -458,26 +685,27 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 		rnd = rand.Reader
 	}
 	module, err := identity.New(identityapi.Deps{
-		Directory:         store,
-		Registrar:         store,
-		Sessions:          store,
-		Identities:        store,
-		Codes:             store,
-		States:            store,
-		KV:                identityKV{kv: deps.KV},
-		Mail:              mailModule,
-		PromoterBinder:    promoterBinder,
-		Policy:            policySource{policy: policy},
-		Audit:             auditModule,
-		Admin:             store,
-		Now:               now,
-		NewID:             newID,
-		Fetch:             identityFetch(deps.Identity.Outbound),
-		Rand:              rnd,
-		Providers:         deps.Identity.Providers,
-		Scopes:            deps.Identity.Scopes,
-		GrantKeys:         deps.Identity.GrantKeys,
-		AcceptedGrantKeys: deps.Identity.AcceptedGrantKeys,
+		Directory:           store,
+		Registrar:           store,
+		Sessions:            store,
+		Identities:          store,
+		Codes:               store,
+		States:              store,
+		KV:                  identityKV{kv: deps.KV},
+		Mail:                mailModule,
+		PromoterBinder:      promoterBinder,
+		Policy:              policySource{policy: policy},
+		Audit:               auditModule,
+		Admin:               store,
+		Now:                 now,
+		NewID:               newID,
+		Fetch:               identityFetch(deps.Identity.Outbound),
+		Rand:                rnd,
+		Providers:           deps.Identity.Providers,
+		OAuthProviderSource: oauthProviderSource(policy, deps.Identity.Providers),
+		Scopes:              deps.Identity.Scopes,
+		GrantKeys:           deps.Identity.GrantKeys,
+		AcceptedGrantKeys:   deps.Identity.AcceptedGrantKeys,
 		RegistrationGate: func(ctx context.Context) (bool, error) {
 			enabled, err := policy.Feature(ctx, policysettingsapi.KeySMSEmailRegistration)
 			if errors.Is(err, policysettingsapi.ErrMissingKey) {
@@ -503,13 +731,26 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 // wireAssets adapts the assets store, the injected storage adapters and the
 // bucket lookups, whose top level is the policysettings module, then builds the
 // assets HTTP surface and its write guard over the same module.
-func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
-	if deps.Assets.Objects == nil || deps.Assets.Local == nil {
-		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "AssetsDeps.Objects and AssetsDeps.Local are required")
-	}
-	refs := deps.Assets.Refs
+func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module, refs assetsapi.RefChecker, codec *storageCodec, snap PlatformStorageSnapshot, snapFound bool, quota assetsapi.StorageQuota) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
 	if refs == nil {
-		refs = noReferences{}
+		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "assets reference checker is required (fail-closed)")
+	}
+	// The persisted storage.system row, when present, is the active backend
+	// authority. The env bootstrap adapters stay in place only for the
+	// first-boot path with no persisted row.
+	objects, local := deps.Assets.Objects, deps.Assets.Local
+	if snapFound {
+		if deps.Assets.ActiveStorageBuilder == nil {
+			return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "persisted storage.system requires an ActiveStorageBuilder")
+		}
+		builtObjects, builtLocal, err := deps.Assets.ActiveStorageBuilder(snap)
+		if err != nil {
+			return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets", "build persisted platform storage backend failed", err)
+		}
+		objects, local = builtObjects, builtLocal
+	}
+	if objects == nil || local == nil {
+		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "AssetsDeps.Objects and AssetsDeps.Local are required")
 	}
 	store, err := assetstore.New(assetstore.Deps{
 		DB: handle,
@@ -518,18 +759,21 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.store", "assets store wiring failed", err)
 	}
 	module, err := assets.New(assetsapi.Deps{
-		Objects:              deps.Assets.Objects,
-		KV:                   assetsKV{kv: deps.KV},
-		Reservations:         store,
-		Store:                store,
-		Refs:                 refs,
-		Clock:                clockAdapter{now: now},
-		IDGen:                idAdapter{newID: newID},
-		Local:                deps.Assets.Local,
-		Audit:                audit,
-		StorageSetting:       lookupFromPolicy(policy, "storage.setting."),
-		SystemStorageSetting: systemLookup(policy),
-		SealKey:              deps.Assets.SealKey,
+		Objects:                 objects,
+		KV:                      assetsKV{kv: deps.KV},
+		StorageQuota:            quota,
+		Store:                   store,
+		Locations:               store,
+		Refs:                    refs,
+		Clock:                   clockAdapter{now: now},
+		IDGen:                   idAdapter{newID: newID},
+		Local:                   local,
+		Audit:                   audit,
+		CredentialCodec:         codec,
+		StorageSetting:          lookupFromPolicy(policy, "storage.setting."),
+		SystemStorageSetting:    systemLookup(policy),
+		SealKey:                 deps.Assets.SealKey,
+		LocationBackendResolver: newLocationBackendResolver(codec, deps.Assets.LocationDriverBuilder),
 	})
 	if err != nil {
 		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets", "assets module wiring failed", err)
@@ -538,11 +782,11 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 	handler, err := assetssurface.New(assetssurface.Deps{
 		Resources:   module,
 		Admin:       module,
-		Quota:       module,
 		Catalog:     module,
 		Media:       module,
 		Maintenance: module,
 		ReadTokens:  module,
+		Migration:   module,
 		UserID:      userID,
 		AdminActor: func(r *http.Request) (string, error) {
 			return adminActor(auth)(r.Context(), r)
@@ -551,11 +795,191 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 	if err != nil {
 		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.surface", "assets http wiring failed", err)
 	}
-	guard, err := assetssurface.NewGuard(assetssurface.GuardDeps{Quota: module, UserID: userID})
+	guard, err := assetssurface.NewGuard(assetssurface.GuardDeps{Quota: quota, UserID: userID})
 	if err != nil {
 		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.surface", "assets guard wiring failed", err)
 	}
 	return module, handler, guard, nil
+}
+
+// knownPlacementProviders are the drivers a placement snapshot may bind to.
+// The list mirrors the persisted storage.system driver vocabulary; an unknown
+// provider fails closed instead of reaching the driver builder.
+var knownPlacementProviders = map[string]bool{
+	policysettingsapi.DriverLocal:      true,
+	policysettingsapi.DriverS3:         true,
+	policysettingsapi.DriverAliyun:     true,
+	policysettingsapi.DriverTencent:    true,
+	policysettingsapi.DriverQiniu:      true,
+	policysettingsapi.DriverVolcengine: true,
+}
+
+// locationBackendResolver is the assembly-side LocationBackendResolver: it maps
+// a placement snapshot to its live object driver through the injected builder,
+// caching one driver per snapshot. The resolver opens the sealed credential
+// copy, classifies the failure and hands the builder a plaintext fact set; it
+// never reuses the current active provider when a snapshot cannot be resolved.
+// A nil builder fails closed with ErrLocationUnavailable.
+type locationBackendResolver struct {
+	codec   *storageCodec
+	builder func(PlacementDriverConfig) (Objects, error)
+	mu      sync.Mutex
+	cache   map[string]Objects
+}
+
+func newLocationBackendResolver(codec *storageCodec, builder func(PlacementDriverConfig) (Objects, error)) *locationBackendResolver {
+	return &locationBackendResolver{codec: codec, builder: builder, cache: map[string]Objects{}}
+}
+
+func (r *locationBackendResolver) Backend(_ context.Context, snapshot assetsapi.LocationSnapshot) (assetsapi.LocationBackend, error) {
+	if r.builder == nil {
+		return assetsapi.LocationBackend{}, fmt.Errorf("%w: per-location backend is not wired", assetsapi.ErrLocationUnavailable)
+	}
+	if !knownPlacementProviders[snapshot.Provider] {
+		return assetsapi.LocationBackend{}, fmt.Errorf("%w: unknown provider %q", assetsapi.ErrLocationUnavailable, snapshot.Provider)
+	}
+
+	var creds locationCredentialsDoc
+	if strings.TrimSpace(snapshot.Credentials) != "" {
+		var err error
+		creds, err = openLocationCredentials(r.codec, snapshot.LocationID, snapshot.Credentials)
+		if err != nil {
+			return assetsapi.LocationBackend{}, fmt.Errorf("%w: open location credential: %v", assetsapi.ErrCredentialsUnavailable, err)
+		}
+	} else if snapshot.Provider != policysettingsapi.DriverLocal {
+		return assetsapi.LocationBackend{}, fmt.Errorf("%w: location %s has no sealed credential", assetsapi.ErrCredentialsUnavailable, snapshot.LocationID)
+	}
+
+	cdnBaseURL := snapshot.CDNBaseURL
+	if cdnBaseURL == "" && snapshot.Provider == "local" {
+		// The local driver has no separate CDN field: its public origin is
+		// the browser-facing base it serves objects from.
+		cdnBaseURL = snapshot.PublicBaseURL
+	}
+	r.mu.Lock()
+	driver, ok := r.cache[snapshot.LocationID]
+	r.mu.Unlock()
+	if !ok {
+		cfg := PlacementDriverConfig{
+			Provider:          snapshot.Provider,
+			Bucket:            snapshot.Bucket,
+			Endpoint:          snapshot.Endpoint,
+			Region:            snapshot.Region,
+			PathPrefix:        snapshot.PathPrefix,
+			PublicBaseURL:     snapshot.PublicBaseURL,
+			CDNBaseURL:        cdnBaseURL,
+			CDNAuthMode:       snapshot.CDNAuthMode,
+			RequireCDN:        snapshot.RequireCDN,
+			AllowPrivateProxy: snapshot.AllowPrivateProxy,
+			AccessKeyID:       creds.AccessKeyID,
+			AccessKeySecret:   creds.AccessKeySecret,
+			SessionToken:      creds.SessionToken,
+			S3Preset:          snapshot.S3Preset,
+			PathStyle:         snapshot.PathStyle,
+		}
+		var err error
+		driver, err = r.builder(cfg)
+		if err != nil {
+			return assetsapi.LocationBackend{}, err
+		}
+		r.mu.Lock()
+		r.cache[snapshot.LocationID] = driver
+		r.mu.Unlock()
+	}
+	return assetsapi.LocationBackend{
+		Objects:           driver,
+		Bucket:            snapshot.Bucket,
+		Endpoint:          snapshot.Endpoint,
+		CDNBaseURL:        cdnBaseURL,
+		CDNAuthMode:       snapshot.CDNAuthMode,
+		RequireCDN:        snapshot.RequireCDN,
+		AllowPrivateProxy: snapshot.AllowPrivateProxy,
+	}, nil
+}
+
+// readPlatformStorage projects the persisted storage.system runtime onto the
+// neutral snapshot. A missing row reports ok=false; a corrupt row or an
+// unopenable sealed credential fails closed.
+func readPlatformStorage(ctx context.Context, policy *policysettings.Module) (PlatformStorageSnapshot, bool, error) {
+	if policy == nil {
+		return PlatformStorageSnapshot{}, false, nil
+	}
+	runtime, ok, err := policy.GetPlatformStorageConfig(ctx)
+	if err != nil || !ok {
+		return PlatformStorageSnapshot{}, false, err
+	}
+	return projectPlatformRuntime(runtime), true, nil
+}
+
+// reconcilePlatformLocation mirrors the active persisted platform storage
+// configuration onto one scope=platform placement snapshot and activates it.
+// The same (scope, provider, digest) row is reused idempotently; a new digest
+// keeps the previous row inactive instead of deleting it. An absent
+// storage.system row leaves the placement table untouched.
+func reconcilePlatformLocation(ctx context.Context, locations assetsapi.LocationAdmin, policy *policysettings.Module, codec *storageCodec) error {
+	if policy == nil {
+		return nil
+	}
+	runtime, ok, err := policy.GetPlatformStorageConfig(ctx)
+	if err != nil || !ok {
+		return err
+	}
+	provider := strings.TrimSpace(runtime.Driver)
+	if provider == "" {
+		// Legacy bucket-only row: no driver identity to bind a snapshot to.
+		return nil
+	}
+	digest := platformLocationDigest(runtime)
+	first := assetsapi.UpsertLocationRequest{
+		Scope:             assetsapi.LocationScopePlatform,
+		Provider:          provider,
+		LocationDigest:    digest,
+		Bucket:            runtime.Bucket,
+		Endpoint:          runtime.Endpoint,
+		PublicBaseURL:     runtime.PublicBaseURL,
+		CDNBaseURL:        runtime.CDNBaseURL,
+		Region:            runtime.Region,
+		S3Preset:          runtime.S3Preset,
+		PathStyle:         runtime.PathStyle,
+		PathPrefix:        runtime.PathPrefix,
+		CDNAuthMode:       runtime.CDNAuthMode,
+		RequireCDN:        runtime.RequireCDN,
+		AllowPrivateProxy: runtime.AllowPrivateProxy,
+		ValueJSON:         "{}",
+	}
+	row, err := locations.UpsertLocation(ctx, first)
+	if err != nil {
+		return err
+	}
+	sealed, err := sealLocationCredentials(codec, row.ID, runtime.AccessKeyID, runtime.AccessKeySecretPlain, runtime.SessionTokenPlain)
+	if err != nil {
+		return err
+	}
+	valueDoc := map[string]string{}
+	if sealed != "" {
+		valueDoc["credentials"] = sealed
+	}
+	valueJSON, err := json.Marshal(valueDoc)
+	if err != nil {
+		return err
+	}
+	second := first
+	second.ValueJSON = string(valueJSON)
+	if _, err := locations.UpsertLocation(ctx, second); err != nil {
+		return err
+	}
+	return locations.ActivateLocation(ctx, row.ID)
+}
+
+// ReconcilePlatformLocation re-mirrors the current persisted platform storage
+// configuration onto its platform placement snapshot. It runs at startup and
+// may be reused after an admin save (the B9b HTTP axis); a missing row leaves
+// existing snapshots untouched.
+func (s *Slice1) ReconcilePlatformLocation(ctx context.Context) error {
+	if s.Assets == nil || s.Policy == nil {
+		return nil
+	}
+	return reconcilePlatformLocation(ctx, s.Assets, s.Policy, s.codec)
 }
 
 // oauthProviderConfig is the decode-only wire shape of one row of
@@ -575,23 +999,27 @@ type oauthProviderConfig struct {
 	RedirectURL  string `json:"redirect_url"`
 	ClientID     string `json:"client_id"`
 	ClientSecret string `json:"client_secret"`
-	Scopes       string `json:"scopes"`
-	Issuer       string `json:"issuer"`
-	JWKSURL      string `json:"jwks_url"`
+	// ClientAuthMethod selects client_secret_post (default) or
+	// client_secret_basic at the token endpoint.
+	ClientAuthMethod string `json:"client_auth_method"`
+	Scopes           string `json:"scopes"`
+	Issuer           string `json:"issuer"`
+	JWKSURL          string `json:"jwks_url"`
 }
 
 func (c oauthProviderConfig) provider() identityapi.Provider {
 	return identityapi.Provider{
-		Name:         c.Name,
-		AuthorizeURL: c.AuthorizeURL,
-		TokenURL:     c.TokenURL,
-		UserInfoURL:  c.UserInfoURL,
-		RedirectURL:  c.RedirectURL,
-		ClientID:     c.ClientID,
-		ClientSecret: c.ClientSecret,
-		Scopes:       c.Scopes,
-		Issuer:       c.Issuer,
-		JWKSURL:      c.JWKSURL,
+		Name:             c.Name,
+		AuthorizeURL:     c.AuthorizeURL,
+		TokenURL:         c.TokenURL,
+		UserInfoURL:      c.UserInfoURL,
+		RedirectURL:      c.RedirectURL,
+		ClientID:         c.ClientID,
+		ClientSecret:     c.ClientSecret,
+		ClientAuthMethod: c.ClientAuthMethod,
+		Scopes:           c.Scopes,
+		Issuer:           c.Issuer,
+		JWKSURL:          c.JWKSURL,
 	}
 }
 
@@ -599,19 +1027,20 @@ func (c oauthProviderConfig) provider() identityapi.Provider {
 // serialized, even if a config value is logged or copied as JSON.
 func (c oauthProviderConfig) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
-		Name         string `json:"name"`
-		AuthorizeURL string `json:"authorize_url"`
-		TokenURL     string `json:"token_url"`
-		UserInfoURL  string `json:"user_info_url"`
-		RedirectURL  string `json:"redirect_url"`
-		ClientID     string `json:"client_id"`
-		Scopes       string `json:"scopes"`
-		Issuer       string `json:"issuer"`
-		JWKSURL      string `json:"jwks_url"`
+		Name             string `json:"name"`
+		AuthorizeURL     string `json:"authorize_url"`
+		TokenURL         string `json:"token_url"`
+		UserInfoURL      string `json:"user_info_url"`
+		RedirectURL      string `json:"redirect_url"`
+		ClientID         string `json:"client_id"`
+		ClientAuthMethod string `json:"client_auth_method,omitempty"`
+		Scopes           string `json:"scopes"`
+		Issuer           string `json:"issuer"`
+		JWKSURL          string `json:"jwks_url"`
 	}{
 		Name: c.Name, AuthorizeURL: c.AuthorizeURL, TokenURL: c.TokenURL,
 		UserInfoURL: c.UserInfoURL, RedirectURL: c.RedirectURL, ClientID: c.ClientID,
-		Scopes: c.Scopes, Issuer: c.Issuer, JWKSURL: c.JWKSURL,
+		ClientAuthMethod: c.ClientAuthMethod, Scopes: c.Scopes, Issuer: c.Issuer, JWKSURL: c.JWKSURL,
 	})
 }
 
@@ -624,6 +1053,7 @@ func (c oauthProviderConfig) String() string {
 		", redirect_url=" + strconv.Quote(c.RedirectURL) +
 		", client_id=" + strconv.Quote(c.ClientID) +
 		", client_secret=<redacted>" +
+		", client_auth_method=" + strconv.Quote(c.ClientAuthMethod) +
 		", scopes=" + strconv.Quote(c.Scopes) +
 		", issuer=" + strconv.Quote(c.Issuer) +
 		", jwks_url=" + strconv.Quote(c.JWKSURL) + "}"
@@ -729,7 +1159,8 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 // satisfies foundation/audit.Sink, so an administrator write appends its entry
 // inside the payment write transaction with no adapter in between.
 func wirePayment(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), auth *identity.Module,
-	billingModule *billing.Module, affiliateModule *affiliate.Module, auditModule *audit.Module) (*payment.Module, http.Handler, error) {
+	billingModule *billing.Module, affiliateModule *affiliate.Module, auditModule *audit.Module,
+	quotaModule *storagequota.Module) (*payment.Module, http.Handler, error) {
 	store, err := paymentstore.New(paymentstore.Deps{
 		DB:       handle,
 		Now:      now,
@@ -739,16 +1170,18 @@ func wirePayment(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment.store", "payment store wiring failed", err)
 	}
 	module, err := payment.New(paymentapi.Deps{
-		Payments:    store,
-		Shop:        store,
-		Gateway:     paymentGateway{provider: deps.Billing.Provider},
-		Patrol:      store,
-		Creditor:    billingCreditor{module: billingModule},
-		Commissions: affiliateCommissionSink{module: affiliateModule},
-		Audit:       auditModule,
-		Now:         now,
-		NewID:       newID,
-		Provider:    deps.Billing.Provider,
+		Payments:              store,
+		Shop:                  store,
+		Gateway:               paymentGateway{provider: deps.Billing.Provider},
+		Patrol:                store,
+		Creditor:              billingCreditor{module: billingModule},
+		Commissions:           affiliateCommissionSink{module: affiliateModule},
+		StorageGrant:          paymentStorageGrant{quota: quotaModule},
+		StorageGrantReclaimer: paymentStorageGrant{quota: quotaModule},
+		Audit:                 auditModule,
+		Now:                   now,
+		NewID:                 newID,
+		Provider:              deps.Billing.Provider,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment", "payment module wiring failed", err)
@@ -916,6 +1349,144 @@ func (s affiliateCommissionSink) RecordCommission(ctx context.Context, req payme
 	return err
 }
 
+// assetsQuotaAdapter adapts the storagequota module onto the assets-owned
+// StorageQuota port and the assets HTTP write-guard Quota port. It maps the
+// DTOs field by field and forwards every method; no second quota rule, grant
+// ledger or used counter lives here. The module pointer is deferred so assets
+// and storagequota can construct without a wiring cycle.
+type assetsQuotaAdapter struct{ quota func() *storagequota.Module }
+
+// Compile-time alignment: the adapter satisfies both the assets capability port
+// and the assets guard's narrow Status port.
+var (
+	_ assetsapi.StorageQuota = (*assetsQuotaAdapter)(nil)
+	_ assetssurface.Quota    = (*assetsQuotaAdapter)(nil)
+)
+
+func (a *assetsQuotaAdapter) Status(ctx context.Context, userID string) (assetsapi.QuotaStatus, error) {
+	st, err := a.quota().Status(ctx, userID)
+	if err != nil {
+		return assetsapi.QuotaStatus{}, err
+	}
+	return assetsapi.QuotaStatus{
+		UserID:           st.UserID,
+		UsedBytes:        st.UsedBytes,
+		ReservedBytes:    st.ReservedBytes,
+		EffectiveBytes:   st.EffectiveBytes,
+		BaseBytes:        st.BaseBytes,
+		DailyUsedBytes:   st.DailyUsedBytes,
+		DailyBudgetBytes: st.DailyBudgetBytes,
+		OverLimitSince:   st.OverLimitSince,
+		OverLimit:        st.OverLimit,
+		GraceExpired:     st.GraceExpired,
+		ReadOnly:         st.ReadOnly,
+	}, nil
+}
+
+func (a *assetsQuotaAdapter) ReserveUpload(ctx context.Context, req assetsapi.ReserveRequest) (assetsapi.Reservation, error) {
+	res, err := a.quota().ReserveUpload(ctx, storagequotaapi.ReserveRequest{
+		UserID:    req.UserID,
+		UploadKey: req.UploadKey,
+		SizeBytes: req.SizeBytes,
+	})
+	if err != nil {
+		return assetsapi.Reservation{}, err
+	}
+	return assetsapi.Reservation{
+		ID:        res.ID,
+		UserID:    res.UserID,
+		UploadKey: res.UploadKey,
+		Size:      res.Size,
+		Day:       res.Day,
+		ExpiresAt: res.ExpiresAt,
+		CreatedAt: res.CreatedAt,
+	}, nil
+}
+
+func (a *assetsQuotaAdapter) ReleaseUpload(ctx context.Context, userID, uploadKey string) error {
+	return a.quota().ReleaseUpload(ctx, userID, uploadKey)
+}
+
+func (a *assetsQuotaAdapter) CommitUpload(ctx context.Context, userID, uploadKey string, sizeBytes int64) error {
+	return a.quota().CommitUpload(ctx, userID, uploadKey, sizeBytes)
+}
+
+func (a *assetsQuotaAdapter) ReclaimUsed(ctx context.Context, userID string, sizeBytes int64) error {
+	return a.quota().ReclaimUsed(ctx, userID, sizeBytes)
+}
+
+// storageExclusionAdapter feeds the storagequota net-caliber exclusion with the
+// assets-owned ready-resource bytes. The assets module pointer is deferred so
+// the two capabilities construct without a cycle; the read happens at runtime.
+type storageExclusionAdapter struct{ assets func() *assets.Module }
+
+var _ storagequotaapi.UsageExclusion = storageExclusionAdapter{}
+
+func (e storageExclusionAdapter) UserScopeBoundBytes(ctx context.Context, userID string) (int64, error) {
+	return e.assets().UserScopeBoundBytes(ctx, userID)
+}
+
+// paymentStorageGrant adapts the payment storage-grant port onto the storagequota
+// grant ledger. The reference key is "payment:<orderID>"; a repeat call applies
+// nothing a second time. Payment owns the checkout and callback; storagequota
+// owns the grant ledger. A reference-key conflict is the idempotent replay, not
+// a failure, so it normalizes to AlreadyIssued instead of propagating an error.
+type paymentStorageGrant struct{ quota *storagequota.Module }
+
+// Compile-time alignment: the adapter satisfies both halves of the
+// payment-owned storage port.
+var (
+	_ paymentapi.StorageGrant          = paymentStorageGrant{}
+	_ paymentapi.StorageGrantReclaimer = paymentStorageGrant{}
+)
+
+func (a paymentStorageGrant) IssueStorageGrant(ctx context.Context, req paymentapi.StorageGrantRequest) (paymentapi.StorageGrantResult, error) {
+	source := req.Source
+	if source == "" {
+		source = storagequotaapi.GrantSourcePayment
+	}
+	_, err := a.quota.IssueGrant(ctx, storagequotaapi.IssueGrantRequest{
+		UserID:         req.UserID,
+		Source:         source,
+		PaymentOrderID: req.PaymentOrderID,
+		ProductID:      req.ProductID,
+		ProductName:    req.ProductName,
+		Bytes:          req.Bytes,
+		DurationDays:   int32(req.DurationDays),
+		Note:           req.Note,
+		ReferenceKey:   req.ReferenceKey,
+		CreatedBy:      req.CreatedBy,
+	})
+	if err != nil {
+		if errors.Is(err, storagequotaapi.ErrGrantReferenceKeyTaken) {
+			return paymentapi.StorageGrantResult{AlreadyIssued: true}, nil
+		}
+		if errors.Is(err, storagequotaapi.ErrInvalidInput) {
+			return paymentapi.StorageGrantResult{}, fmt.Errorf("%w: %v", paymentapi.ErrInvalidRequest, err)
+		}
+		return paymentapi.StorageGrantResult{}, err
+	}
+	return paymentapi.StorageGrantResult{}, nil
+}
+
+// RevokeStorageGrant maps the payment-owned reclaim request onto the
+// storagequota by-reference revoke. The storagequota ledger owns whether the
+// grant may be reclaimed (payment source only, idempotent on a repeated
+// revoke, row kept with revoked_at/by/reason).
+func (a paymentStorageGrant) RevokeStorageGrant(ctx context.Context, req paymentapi.StorageGrantReclaimRequest) error {
+	err := a.quota.RevokeGrantByReference(ctx, req.ReferenceKey, req.RevokedBy, req.Reason)
+	if err != nil {
+		if errors.Is(err, storagequotaapi.ErrNotFound) {
+			return fmt.Errorf("%w: %v", paymentapi.ErrNotFound, err)
+		}
+		if errors.Is(err, storagequotaapi.ErrInvalidInput) {
+			return fmt.Errorf("%w: %v", paymentapi.ErrInvalidRequest, err)
+		}
+		return err
+	}
+	return nil
+}
+
 // noEvidence reports no task/media evidence for any order.
 func noEvidence(context.Context, []string) ([]billingapi.Incident, error) { return nil, nil }
 
@@ -1068,13 +1639,6 @@ func sessionUserID(auth *identity.Module) func(r *http.Request) (string, bool) {
 		return principal.UserID, true
 	}
 }
-
-// noReferences is the Slice 1 reference checker: no canvas/drama document exists
-// yet, so nothing can reference a resource. Slice 3 replaces this with the canvas
-// reference projection.
-type noReferences struct{}
-
-func (noReferences) Referenced(context.Context, string) (bool, error) { return false, nil }
 
 // storageSettingValue is the JSON shape stored in policysettings for a bucket.
 type storageSettingValue struct {

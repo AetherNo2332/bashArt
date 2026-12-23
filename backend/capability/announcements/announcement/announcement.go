@@ -20,8 +20,8 @@ import (
 // store is the announcement subpackage's own narrow persistence port.
 type store interface {
 	Create(ctx context.Context, ann api.Announcement, then func(tx.Tx) error) (api.Announcement, error)
-	Update(ctx context.Context, ann api.Announcement, then func(tx.Tx) error) (api.Announcement, error)
-	Close(ctx context.Context, id string, closedAt time.Time, then func(tx.Tx) error) (api.Announcement, error)
+	Update(ctx context.Context, ann api.Announcement, expectedRevision int64, then func(tx.Tx) error) (api.Announcement, error)
+	Close(ctx context.Context, id string, closedAt time.Time, expectedRevision int64, then func(tx.Tx) error) (api.Announcement, error)
 	Page(ctx context.Context, query api.AdminAnnouncementQuery) ([]api.Announcement, int64, error)
 	Feed(ctx context.Context, userID string) ([]api.AnnouncementFeedItem, int64, error)
 	MarkRead(ctx context.Context, userID string, ids []string, at time.Time) error
@@ -98,7 +98,9 @@ func (t *T) Create(ctx context.Context, actor string, in api.CreateAnnouncementI
 	return created, nil
 }
 
-// Update merges a partial update onto the existing announcement.
+// Update merges a partial update onto the existing announcement. The write is
+// a compare-and-swap on the stored revision: a stale expected revision returns
+// ErrRevisionConflict and never overwrites the winner.
 func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateAnnouncementInput) (api.Announcement, error) {
 	if err := internal.ValidateUpdate(in); err != nil {
 		return api.Announcement{}, err
@@ -109,6 +111,9 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateAnnouncem
 	}
 	if !ok {
 		return api.Announcement{}, api.ErrNotFound
+	}
+	if existing.Revision != in.ExpectedRevision {
+		return api.Announcement{}, api.ErrRevisionConflict
 	}
 	if in.Title != nil {
 		existing.Title = strings.TrimSpace(*in.Title)
@@ -126,7 +131,7 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateAnnouncem
 		existing.Pinned = *in.Pinned
 	}
 	existing.UpdatedAt = t.now().UTC()
-	existing.Revision = nextRevision(existing.Revision)
+	existing.Revision = nextRevision(in.ExpectedRevision)
 	then := func(txn tx.Tx) error {
 		return t.audit.AppendTx(ctx, txn, audit.Entry{
 			ActorUserID: actor,
@@ -136,7 +141,7 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateAnnouncem
 			Summary:     "update announcement",
 		})
 	}
-	updated, err := t.store.Update(ctx, existing, then)
+	updated, err := t.store.Update(ctx, existing, in.ExpectedRevision, then)
 	if err != nil {
 		return api.Announcement{}, storeErr(err)
 	}
@@ -144,14 +149,22 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateAnnouncem
 }
 
 // Close marks an active announcement closed. A closed announcement stays in
-// the admin listing but leaves the authenticated feed.
-func (t *T) Close(ctx context.Context, actor, id string) (api.Announcement, error) {
+// the admin listing but leaves the authenticated feed. Closing requires the
+// revision the administrator read; an already-closed announcement at that
+// revision is returned unchanged, while a stale revision is a conflict.
+func (t *T) Close(ctx context.Context, actor, id string, expectedRevision int64) (api.Announcement, error) {
+	if err := internal.ValidateExpectedRevision(expectedRevision); err != nil {
+		return api.Announcement{}, err
+	}
 	existing, ok, err := t.store.GetAnnouncement(ctx, id)
 	if err != nil {
 		return api.Announcement{}, storeErr(err)
 	}
 	if !ok {
 		return api.Announcement{}, api.ErrNotFound
+	}
+	if existing.Revision != expectedRevision {
+		return api.Announcement{}, api.ErrRevisionConflict
 	}
 	if existing.Status == api.StatusClosed {
 		return existing, nil
@@ -166,7 +179,7 @@ func (t *T) Close(ctx context.Context, actor, id string) (api.Announcement, erro
 			Summary:     "close announcement",
 		})
 	}
-	closed, err := t.store.Close(ctx, id, closedAt, then)
+	closed, err := t.store.Close(ctx, id, closedAt, expectedRevision, then)
 	if err != nil {
 		return api.Announcement{}, storeErr(err)
 	}
@@ -234,15 +247,19 @@ func nextRevision(current int64) int64 {
 }
 
 // storeErr classifies a port error for the invariant layer: the store
-// translates a missing row into api.ErrNotFound, which passes through
-// unchanged; every other persistence failure wraps as ErrStoreUnavailable.
-// The facade never inspects driver-level errors such as sql.ErrNoRows.
+// translates a missing row into api.ErrNotFound and a lost compare-and-swap
+// into api.ErrRevisionConflict, both of which pass through unchanged; every
+// other persistence failure wraps as ErrStoreUnavailable. The facade never
+// inspects driver-level errors such as sql.ErrNoRows.
 func storeErr(err error) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, api.ErrNotFound) {
 		return api.ErrNotFound
+	}
+	if errors.Is(err, api.ErrRevisionConflict) {
+		return api.ErrRevisionConflict
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
 }

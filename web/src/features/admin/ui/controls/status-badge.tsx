@@ -5,9 +5,9 @@ import { Tag, type TagTone } from '@/shared/ui/tag'
  * 配色只走 tag 语义 token，不写色值字面量。
  */
 
-const SUCCESS = new Set(['success', 'active', 'enabled', 'online', 'approved', 'paid'])
-const WARNING = new Set(['warning', 'pending', 'review', 'queued', 'partial'])
-const DANGER = new Set(['danger', 'error', 'failed', 'disabled', 'offline', 'rejected', 'archived'])
+const SUCCESS = new Set(['success', 'active', 'enabled', 'online', 'approved', 'paid', 'ready'])
+const WARNING = new Set(['warning', 'pending', 'review', 'queued', 'partial', 'uploading'])
+const DANGER = new Set(['danger', 'error', 'failed', 'disabled', 'offline', 'rejected', 'archived', 'blocked'])
 const INFO = new Set(['info', 'processing', 'running'])
 
 export function statusTone(status: string | null | undefined): TagTone {

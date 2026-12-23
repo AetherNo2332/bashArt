@@ -9,12 +9,15 @@ import type {
   AdminListPage,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
+  AdminPlatformStorageConfig,
+  AdminPlatformStorageProbe,
   AdminRow,
+  AdminStorageJobRow,
   AdminStorageProbe,
   AdminStorageResourceStats,
   AnalyticsLogStats,
-  AnalyticsOverview,
   BillingBulkResolveResult,
+  ChannelConfigImportResult,
   RedeemBatchCreateResult,
 } from '../model/types'
 
@@ -28,7 +31,15 @@ import type {
 
 const EMPTY_PAGE: AdminListPage<AdminRow> = { rows: [], total: 0, page: 1 }
 
-const EMPTY_DELETE_SUMMARY: AdminDeleteSummary = { deleted: [], failed: [], referenced: [] }
+const EMPTY_JOB_PAGE: AdminListPage<AdminStorageJobRow> = { rows: [], total: 0, page: 1 }
+
+const EMPTY_DELETE_SUMMARY: AdminDeleteSummary = {
+  deleted: [],
+  failed: [],
+  referenced: [],
+  references: [],
+  referenceTotal: 0,
+}
 
 /** 未接入写路径：明确分类为 unavailable，不造假成功回执。 */
 const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', message: '' }
@@ -70,6 +81,13 @@ const UNAVAILABLE_BATCH_CREATE: RedeemBatchCreateResult = {
   message: '',
 }
 
+/** 渠道配置导入未接通：明确分类 unavailable，不伪造逐渠道成功回执。 */
+const UNAVAILABLE_CHANNEL_CONFIG_IMPORT: ChannelConfigImportResult = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+}
+
 /** 未接通批量核对：空汇总，不造假成功条目。 */
 const EMPTY_BULK_RESOLVE: BillingBulkResolveResult = {
   resolved: 0,
@@ -80,14 +98,10 @@ const EMPTY_BULK_RESOLVE: BillingBulkResolveResult = {
   failed: [],
 }
 
-const UNAVAILABLE_OVERVIEW: AnalyticsOverview = {
-  quality: null,
-  queueSize: null,
-  cost: null,
-}
-
 const NULL_PROBE: Promise<AdminStorageProbe | null> = Promise.resolve(null)
 const NULL_STATS: Promise<AdminStorageResourceStats | null> = Promise.resolve(null)
+const NULL_PLATFORM_CONFIG: Promise<AdminPlatformStorageConfig | null> = Promise.resolve(null)
+const NULL_PLATFORM_PROBE: Promise<AdminPlatformStorageProbe | null> = Promise.resolve(null)
 
 let instance: AdminPorts | null = null
 
@@ -112,12 +126,28 @@ export function createUnavailableAdminPorts(): AdminPorts {
     createUserGroup: async () => UNAVAILABLE_ACTION,
     updateUserGroup: async () => UNAVAILABLE_ACTION,
     deleteUserGroup: async () => UNAVAILABLE_ACTION,
+    listUserGroupChannels: async () => null,
+    updateUserGroupChannels: async () => UNAVAILABLE_ACTION,
     listLoginLogs: emptyPage,
     listEmailLogs: emptyPage,
     listFeedbacks: emptyPage,
 
     listChannels: emptyPage,
     listModels: emptyPage,
+    // 协议目录未接通回退：空目录，不伪造协议行或能力声明。
+    listProtocols: async () => [],
+    listLogicalModels: async () => null,
+    createLogicalModel: async () => UNAVAILABLE_WRITE,
+    updateLogicalModel: async () => UNAVAILABLE_WRITE,
+    archiveLogicalModel: async () => UNAVAILABLE_WRITE,
+    publishLogicalRevision: async () => UNAVAILABLE_WRITE,
+    getLogicalModelDetail: async () => null,
+    saveLogicalRoute: async () => UNAVAILABLE_WRITE,
+    deleteLogicalRoute: async () => UNAVAILABLE_WRITE,
+    saveLogicalPriceSKU: async () => UNAVAILABLE_WRITE,
+    deleteLogicalPriceSKU: async () => UNAVAILABLE_WRITE,
+    listChannelHealth: async () => null,
+    listChannelModelHealth: async () => null,
     toggleChannelModel: async () => UNAVAILABLE_WRITE,
     reorderChannels: async () => UNAVAILABLE_WRITE,
     reorderChannelModels: async () => UNAVAILABLE_WRITE,
@@ -130,6 +160,8 @@ export function createUnavailableAdminPorts(): AdminPorts {
     createChannelModel: async () => UNAVAILABLE_WRITE,
     updateChannelModel: async () => UNAVAILABLE_WRITE,
     deleteChannelModel: async () => UNAVAILABLE_WRITE,
+    exportChannelsConfig: async () => null,
+    importChannelsConfig: async () => UNAVAILABLE_CHANNEL_CONFIG_IMPORT,
 
     listPayments: emptyPage,
     listCreditOperations: emptyPage,
@@ -173,8 +205,16 @@ listAffiliateCommissions: emptyPage,
     listStorageResources: emptyPage,
     deleteStorageResources: async () => EMPTY_DELETE_SUMMARY,
     testStorageConnection: () => NULL_PROBE,
+    getPlatformStorageConfig: () => NULL_PLATFORM_CONFIG,
+    savePlatformStorageConfig: async () => UNAVAILABLE_WRITE,
+    testPlatformStorageConfig: () => NULL_PLATFORM_PROBE,
     storageStats: () => NULL_STATS,
     readStorageResourceFile: nullBlob,
+    listOffloadJobs: async () => EMPTY_JOB_PAGE,
+    listDeletionJobs: async () => EMPTY_JOB_PAGE,
+    getUserStorageOverview: nullRow,
+    issueUserStorageGrant: async () => UNAVAILABLE_WRITE,
+    revokeUserStorageGrant: async () => UNAVAILABLE_WRITE,
 
     listAnnouncements: emptyPage,
     listBannerAnnouncements: emptyPage,
@@ -186,10 +226,11 @@ listAffiliateCommissions: emptyPage,
     deleteBanner: async () => UNAVAILABLE_WRITE,
     listAgentLessons: emptyPage,
 
-    getAnalyticsOverview: async () => UNAVAILABLE_OVERVIEW,
+    getAnalyticsOverview: async () => null,
     listAnalyticsLogs: emptyPage,
     getCallLogDetail: nullRow,
     getCallLogStats: async (): Promise<AnalyticsLogStats | null> => null,
+    readCallLogMedia: nullBlob,
     exportCallLogsCsv: nullBlob,
   }
   return instance

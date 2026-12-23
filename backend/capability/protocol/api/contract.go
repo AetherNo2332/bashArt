@@ -176,6 +176,40 @@ type Metadata = struct {
 	IdempotentCreate        bool         `json:"-"`
 }
 
+// CapabilitySpec is one protocol-level capability specification carried by the
+// catalog. It is the runtime wire projection of a manifest declaration: the
+// JSON files remain the single source of truth.
+type CapabilitySpec = struct {
+	Ratios      *FieldSpec            `json:"ratios,omitempty"`
+	Resolutions *FieldSpec            `json:"resolutions,omitempty"`
+	Durations   *FieldSpec            `json:"durations,omitempty"`
+	Voices      *FieldSpec            `json:"voices,omitempty"`
+	Quality     *FieldSpec            `json:"quality,omitempty"`
+	MaxOutputs  *FieldSpec            `json:"maxOutputs,omitempty"`
+	References  map[string]*FieldSpec `json:"references,omitempty"`
+	Parameters  map[string]*FieldSpec `json:"parameters,omitempty"`
+}
+
+// FieldSpec declares one selector: its control, semantic kind, value domain,
+// numeric bounds, default and required flag. Control and Kind are closed sets
+// validated when the declaration is parsed.
+type FieldSpec = struct {
+	Control  string   `json:"control"`
+	Kind     string   `json:"kind"`
+	Values   []string `json:"values,omitempty"`
+	Default  any      `json:"default,omitempty"`
+	Min      *float64 `json:"min,omitempty"`
+	Max      *float64 `json:"max,omitempty"`
+	Step     *float64 `json:"step,omitempty"`
+	Required bool     `json:"required,omitempty"`
+}
+
+// CapabilityProvider serves protocol-level capability declarations by id. It
+// is a read-only facet of the catalog; a miss returns nil.
+type CapabilityProvider interface {
+	Capabilities(id string) *CapabilitySpec
+}
+
 // AgentRequestContext is the optional tool-capable text request.
 type AgentRequestContext = struct {
 	BaseURL string

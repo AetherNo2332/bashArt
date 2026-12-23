@@ -196,8 +196,9 @@ func TestGuard_FailsClosedWhenQuotaIsUnavailable(t *testing.T) {
 
 // TestWriteClassified_MapsTheCapabilityErrors pins the public wire contract:
 // each sentinel keeps its status and code, whether passed directly or wrapped.
-// The three quota sentinels carry distinct errclass codes for callers, but the
-// assets surface deliberately collapses them to 507 assets.over_limit.
+// The offload-budget refusal is the assets-local ClassQuotaExceeded case and
+// maps to 507; the injected quota port failing closed maps to 503. The account
+// quota ledger itself lives in storagequota.
 func TestWriteClassified_MapsTheCapabilityErrors(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -208,9 +209,8 @@ func TestWriteClassified_MapsTheCapabilityErrors(t *testing.T) {
 		{"invalid input", api.ErrInvalidInput, http.StatusBadRequest, "assets.invalid_input"},
 		{"not found", api.ErrNotFound, http.StatusNotFound, "assets.not_found"},
 		{"referenced", api.ErrReferenced, http.StatusConflict, "assets.referenced"},
-		{"quota exceeded", api.ErrQuotaExceeded, StatusInsufficientStorage, "assets.over_limit"},
-		{"daily budget exceeded", api.ErrDailyBudgetExceeded, StatusInsufficientStorage, "assets.over_limit"},
-		{"over limit", api.ErrOverLimit, StatusInsufficientStorage, "assets.over_limit"},
+		{"offload budget exceeded", api.ErrOffloadBudgetExceeded, StatusInsufficientStorage, "assets.offload_budget_exceeded"},
+		{"quota unavailable", api.ErrQuotaUnavailable, http.StatusServiceUnavailable, "assets.quota_unavailable"},
 		{"too many sessions", api.ErrTooManySessions, http.StatusTooManyRequests, "assets.too_many_sessions"},
 		{"store unavailable", api.ErrStoreUnavailable, http.StatusServiceUnavailable, "assets.unavailable"},
 	}

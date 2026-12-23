@@ -27,10 +27,6 @@ function publicModel(
   }
 }
 
-const publicReader = {
-  welcomeEnabled: async () => true,
-}
-
 const SUBMISSION: SubmissionRequest = {
   mode: 'image',
   prompt: 'a cup on a table',
@@ -64,7 +60,6 @@ describe('app/adapters creation capability ports', () => {
       },
     }
     const ports = createCreationCapabilityPorts(
-      publicReader,
       createUnavailableCreationPorts(),
       catalog,
     )
@@ -87,7 +82,6 @@ describe('app/adapters creation capability ports', () => {
   test('available 保持 false，提交 / 报价 / 历史等未接轴沿用 fallback 诚实降级', async () => {
     const models = [publicModel({ id: 'lm-1', code: 'flux-image', name: 'Flux Image', capability: 'image' })]
     const ports = createCreationCapabilityPorts(
-      publicReader,
       createUnavailableCreationPorts(),
       { listCatalog: async () => models },
     )
@@ -108,10 +102,11 @@ describe('app/adapters creation capability ports', () => {
     await expect(ports.deleteConversation('c1')).resolves.toBe(false)
     await expect(ports.exportConversation('c1')).resolves.toBeNull()
     await expect(ports.handoffToCanvas('c1')).resolves.toBeNull()
-    await expect(ports.welcomeEnabled()).resolves.toBe(true)
+    // 欢迎页门禁没有独立端口轴：/welcome 路由只读 /features 的 welcomeEnabled。
+    expect('welcomeEnabled' in ports).toBe(false)
   })
 
-  test('保留现有两参签名：默认经公共 /api/models 读取，不请求管理员端点', async () => {
+  test('默认经公共 /api/models 读取，不请求管理员端点', async () => {
     const originalFetch = globalThis.fetch
     const calls: Array<{ input: string; init: RequestInit }> = []
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -130,7 +125,6 @@ describe('app/adapters creation capability ports', () => {
     }) as typeof fetch
     try {
       const ports: CreationPorts = createCreationCapabilityPorts(
-        publicReader,
         createUnavailableCreationPorts(),
       )
       const controller = new AbortController()

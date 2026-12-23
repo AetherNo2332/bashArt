@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,17 +17,77 @@ import (
 )
 
 type fakeCallLogReader struct {
-	items  []api.ApiCallLog
-	stats  api.CallLogStats
-	byID   map[string]api.ApiCallLog
+	items   []api.ApiCallLog
+	stats   api.CallLogStats
+	byID    map[string]api.ApiCallLog
 	listErr error
+	calls   []api.CallLogFilter
+	onCall  func(api.CallLogFilter)
 }
 
 func (f *fakeCallLogReader) CallLogs(_ context.Context, filter api.CallLogFilter) (api.CallLogPage, error) {
+	f.calls = append(f.calls, filter)
+	if f.onCall != nil {
+		f.onCall(filter)
+	}
 	if f.listErr != nil {
 		return api.CallLogPage{}, f.listErr
 	}
-	return api.CallLogPage{Items: f.items, Total: int64(len(f.items)), Page: filter.Page}, nil
+	matched := make([]api.ApiCallLog, 0, len(f.items))
+	for _, entry := range f.items {
+		if !callLogMatchesFakeFilter(entry, filter) {
+			continue
+		}
+		matched = append(matched, entry)
+	}
+	page, pageSize := filter.Page, filter.PageSize
+	if page < 1 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 20
+	}
+	total := int64(len(matched))
+	start := (page - 1) * pageSize
+	if start > len(matched) {
+		start = len(matched)
+	}
+	end := start + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return api.CallLogPage{Items: matched[start:end], Total: total, Page: page}, nil
+}
+
+// callLogMatchesFakeFilter mirrors the store's equality, time-window and
+// keyword predicates closely enough for the export surface tests.
+func callLogMatchesFakeFilter(entry api.ApiCallLog, filter api.CallLogFilter) bool {
+	switch {
+	case filter.UserID != "" && entry.UserID != filter.UserID:
+		return false
+	case filter.ChannelID != "" && entry.ChannelID != filter.ChannelID:
+		return false
+	case filter.Model != "" && entry.Model != filter.Model:
+		return false
+	case filter.Capability != "" && entry.Capability != filter.Capability:
+		return false
+	case filter.Status != "" && entry.Status != filter.Status:
+		return false
+	case !filter.From.IsZero() && entry.CreatedAt.Before(filter.From):
+		return false
+	case !filter.To.IsZero() && entry.CreatedAt.After(filter.To):
+		return false
+	}
+	if keyword := strings.ToLower(filter.Keyword); keyword != "" {
+		haystack := strings.ToLower(strings.Join([]string{
+			entry.ID, entry.UserID, entry.ChannelID, entry.Model, entry.RequestID,
+			entry.TaskID, entry.ProviderRequestID, entry.EndpointPath, entry.ErrorSummary,
+		}, "\x00"))
+		if !strings.Contains(haystack, keyword) {
+			return false
+		}
+	}
+	return true
 }
 func (f *fakeCallLogReader) CallLogByID(_ context.Context, id string) (api.ApiCallLog, error) {
 	if entry, ok := f.byID[id]; ok {
@@ -192,5 +253,163 @@ func TestCallLogCSVExportSanitizesFormulaFields(t *testing.T) {
 	}
 	if got := rec.Header().Get("Content-Disposition"); got != `attachment; filename="api-call-logs.csv"` {
 		t.Fatalf("disposition = %q", got)
+	}
+}
+
+// seedCallLogs builds n call logs in slice order; callers pass the prefix so
+// multiple seeds never share ids.
+func seedCallLogs(prefix string, n int, model string) []api.ApiCallLog {
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	out := make([]api.ApiCallLog, 0, n)
+	for i := 0; i < n; i++ {
+		out = append(out, api.ApiCallLog{
+			ID: fmt.Sprintf("%s-%03d", prefix, i+1), UserID: "u1", ChannelID: "c1",
+			Model: model, Capability: "image", Operation: "create", Status: "succeeded",
+			HTTPStatus: 200, LatencyMS: int64(i + 1),
+			CreatedAt: base.Add(time.Duration(n-1-i) * time.Second),
+		})
+	}
+	return out
+}
+
+func readExportedCSV(t *testing.T, rec *httptest.ResponseRecorder) [][]string {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rows, err := csv.NewReader(bytes.NewReader(rec.Body.Bytes())).ReadAll()
+	if err != nil {
+		t.Fatalf("parse csv: %v body=%s", err, rec.Body.String())
+	}
+	return rows
+}
+
+// TestCallLogCSVExportCoversAllMatchingRows pins the export bug: 45 matching
+// rows must all reach the CSV even though the list endpoint defaults to 20,
+// and page/page_size query parameters must not page the export.
+func TestCallLogCSVExportCoversAllMatchingRows(t *testing.T) {
+	reader := &fakeCallLogReader{items: seedCallLogs("cl", 45, "model-a")}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		"/admin/api-logs/export.csv?page=3&page_size=5", nil))
+	rows := readExportedCSV(t, rec)
+	if len(rows) != 46 {
+		t.Fatalf("csv rows = %d, want 46 (header + 45)", len(rows))
+	}
+	seen := map[string]bool{}
+	for _, row := range rows[1:] {
+		if seen[row[0]] {
+			t.Fatalf("duplicate exported id %q", row[0])
+		}
+		seen[row[0]] = true
+	}
+	if len(seen) != 45 || !seen["cl-001"] || !seen["cl-045"] {
+		t.Fatalf("exported %d unique ids, missing first/last rows", len(seen))
+	}
+	if len(reader.calls) != 1 {
+		t.Fatalf("reader calls = %d, want 1 bounded page for 45 rows", len(reader.calls))
+	}
+	if reader.calls[0].Page != 1 || reader.calls[0].PageSize != exportCallLogPageSize {
+		t.Fatalf("export filter = %+v, want page 1 with bounded export page size", reader.calls[0])
+	}
+}
+
+// TestCallLogCSVExportWalksAllPages exercises the multi-page loop: 450 rows
+// span three bounded reads (200 + 200 + 50) and every row lands in the CSV.
+func TestCallLogCSVExportWalksAllPages(t *testing.T) {
+	reader := &fakeCallLogReader{items: seedCallLogs("cl", 450, "model-a")}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs/export.csv", nil))
+	rows := readExportedCSV(t, rec)
+	if len(rows) != 451 {
+		t.Fatalf("csv rows = %d, want 451 (header + 450)", len(rows))
+	}
+	seen := map[string]bool{}
+	for _, row := range rows[1:] {
+		seen[row[0]] = true
+	}
+	if len(seen) != 450 {
+		t.Fatalf("exported %d unique ids, want 450", len(seen))
+	}
+	if len(reader.calls) != 3 {
+		t.Fatalf("reader calls = %d, want 3 pages", len(reader.calls))
+	}
+	for i, call := range reader.calls {
+		if call.Page != i+1 || call.PageSize != exportCallLogPageSize {
+			t.Fatalf("call %d filter = %+v", i, call)
+		}
+	}
+}
+
+func TestCallLogCSVExportWithFilterOnlyMatchingRows(t *testing.T) {
+	items := append(seedCallLogs("a", 30, "model-a"), seedCallLogs("b", 15, "model-b")...)
+	reader := &fakeCallLogReader{items: items}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
+		"/admin/api-logs/export.csv?model=model-a&status=succeeded", nil))
+	rows := readExportedCSV(t, rec)
+	if len(rows) != 31 {
+		t.Fatalf("csv rows = %d, want 31 (header + 30 matching rows)", len(rows))
+	}
+	for _, row := range rows[1:] {
+		if row[4] != "model-a" || row[9] != "succeeded" {
+			t.Fatalf("non-matching row exported: %v", row)
+		}
+	}
+}
+
+// TestCallLogCSVExportStopsWhenContextCanceled proves cancellation stops the
+// page loop after the current page instead of walking every remaining page.
+func TestCallLogCSVExportStopsWhenContextCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	reader := &fakeCallLogReader{
+		items: seedCallLogs("cl", 450, "model-a"),
+		onCall: func(filter api.CallLogFilter) {
+			if filter.Page == 1 {
+				cancel()
+			}
+		},
+	}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/admin/api-logs/export.csv", nil).WithContext(ctx)
+	h.ServeHTTP(rec, request)
+	rows := readExportedCSV(t, rec)
+	if len(rows) != 1+exportCallLogPageSize {
+		t.Fatalf("csv rows = %d, want %d (only the first page before cancellation)", len(rows), 1+exportCallLogPageSize)
+	}
+	if len(reader.calls) != 1 {
+		t.Fatalf("reader calls = %d, want 1 (cancelled context must stop paging)", len(reader.calls))
+	}
+}
+
+func TestCallLogCSVExportFirstPageErrorReturnsJSON(t *testing.T) {
+	reader := &fakeCallLogReader{listErr: errors.New("boom")}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs/export.csv", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"channeladmin.error"`) {
+		t.Fatalf("body = %s", rec.Body.String())
 	}
 }

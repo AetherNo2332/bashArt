@@ -20,7 +20,7 @@ import (
 // store is the banner subpackage's own narrow persistence port.
 type store interface {
 	CreateBanner(ctx context.Context, banner api.BannerAnnouncement, then func(tx.Tx) error) (api.BannerAnnouncement, error)
-	UpdateBanner(ctx context.Context, banner api.BannerAnnouncement, then func(tx.Tx) error) (api.BannerAnnouncement, error)
+	UpdateBanner(ctx context.Context, banner api.BannerAnnouncement, expectedRevision int64, then func(tx.Tx) error) (api.BannerAnnouncement, error)
 	DeleteBanner(ctx context.Context, id string, then func(tx.Tx) error) error
 	PageBanners(ctx context.Context, query api.AdminBannerQuery) ([]api.BannerAnnouncement, int64, error)
 	ActiveBanners(ctx context.Context, now time.Time) ([]api.BannerAnnouncement, error)
@@ -97,7 +97,9 @@ func (t *T) Create(ctx context.Context, actor string, in api.CreateBannerInput) 
 	return created, nil
 }
 
-// Update merges a partial update onto the existing banner.
+// Update merges a partial update onto the existing banner. The write is a
+// compare-and-swap on the stored revision: a stale expected revision returns
+// ErrRevisionConflict and never overwrites the winner.
 func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateBannerInput) (api.BannerAnnouncement, error) {
 	if err := internal.ValidateUpdate(in); err != nil {
 		return api.BannerAnnouncement{}, err
@@ -108,6 +110,9 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateBannerInp
 	}
 	if !ok {
 		return api.BannerAnnouncement{}, api.ErrNotFound
+	}
+	if existing.Revision != in.ExpectedRevision {
+		return api.BannerAnnouncement{}, api.ErrRevisionConflict
 	}
 	if in.Title != nil {
 		existing.Title = strings.TrimSpace(*in.Title)
@@ -137,7 +142,7 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateBannerInp
 		return api.BannerAnnouncement{}, err
 	}
 	existing.UpdatedAt = t.now().UTC()
-	existing.Revision = nextRevision(existing.Revision)
+	existing.Revision = nextRevision(in.ExpectedRevision)
 	then := func(txn tx.Tx) error {
 		return t.audit.AppendTx(ctx, txn, audit.Entry{
 			ActorUserID: actor,
@@ -147,7 +152,7 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateBannerInp
 			Summary:     "update banner",
 		})
 	}
-	updated, err := t.store.UpdateBanner(ctx, existing, then)
+	updated, err := t.store.UpdateBanner(ctx, existing, in.ExpectedRevision, then)
 	if err != nil {
 		return api.BannerAnnouncement{}, storeErr(err)
 	}
@@ -208,8 +213,6 @@ func (t *T) Active(ctx context.Context) ([]api.BannerAnnouncement, error) {
 	return rows, nil
 }
 
-// storeErr classifies a port error for the invariant layer: the store
-// translates a missing row into api.ErrNotFound, which passes through
 // nextRevision returns the next optimistic-version number. A zero or negative
 // value (a row created before the revision column existed) seeds at 1; every
 // later write bumps the stored number by one.
@@ -220,14 +223,20 @@ func nextRevision(current int64) int64 {
 	return current + 1
 }
 
-// unchanged; every other persistence failure wraps as ErrStoreUnavailable.
-// The facade never inspects driver-level errors such as sql.ErrNoRows.
+// storeErr classifies a port error for the invariant layer: the store
+// translates a missing row into api.ErrNotFound and a lost compare-and-swap
+// into api.ErrRevisionConflict, both of which pass through unchanged; every
+// other persistence failure wraps as ErrStoreUnavailable. The facade never
+// inspects driver-level errors such as sql.ErrNoRows.
 func storeErr(err error) error {
 	if err == nil {
 		return nil
 	}
 	if errors.Is(err, api.ErrNotFound) {
 		return api.ErrNotFound
+	}
+	if errors.Is(err, api.ErrRevisionConflict) {
+		return api.ErrRevisionConflict
 	}
 	return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
 }

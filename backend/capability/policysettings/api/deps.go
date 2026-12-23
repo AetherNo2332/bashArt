@@ -23,6 +23,19 @@ type Values interface {
 	Snapshot(ctx context.Context, keys []string) (map[string]Setting, error)
 }
 
+// CredentialCodec seals and opens one platform credential at rest. The
+// composition root wires it over foundation/credential (enc:v1: AES-GCM); the
+// capability never implements the cipher itself. A nil codec means no plaintext
+// secret may be written: a submission carrying one fails closed, and a sealed
+// credential already stored cannot be opened for the runtime view.
+type CredentialCodec interface {
+	// Seal encrypts plaintext under the codec's key. association binds the
+	// token to its field/domain; Open must receive the same value.
+	Seal(association, plaintext string) (string, error)
+	// Open authenticates and decrypts one sealed token produced by Seal.
+	Open(association, sealed string) (string, error)
+}
+
 // Deps is the complete dependency statement of the capability: the persistence
 // port, the audit recorder every governance write must reach, the optional
 // extra key definitions supplied at construction time, and the injected clock.
@@ -39,6 +52,9 @@ type Deps struct {
 	// fail closed at construction, not write an unattributed row. The sink is
 	// foundation's one-method view of capability/audit's Recorder.
 	Audit auditmodel.Sink
+	// CredentialCodec seals platform storage credentials at rest. Optional: when
+	// nil the platform storage write axis rejects plaintext secrets fail-closed.
+	CredentialCodec CredentialCodec
 	// Keys are extra key definitions merged with the built-in catalogue at
 	// construction. They cannot override a built-in key.
 	Keys []KeySpec

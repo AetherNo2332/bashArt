@@ -153,7 +153,40 @@ describe('wire → model 映射', () => {
   test('reason 机器可读，UI 不解析 message', () => {
     const mapped = mapTransportError(new HttpError(404, 'gone', 'entity_deleted'))
     expect(mapped.reason).toBe('entity_deleted')
+    expect(mapTransportError(new HttpError(400, 'no capability', 'capability_unavailable')).reason).toBe(
+      'capability_unavailable',
+    )
     expect(mapTransportError(new HttpError(500, 'boom', 'weird_new_reason')).reason).toBe('unknown')
+  })
+
+  test('ChangeOp.notes 映射为切模型归一标注，未知 reason 保留字段并收敛为 unknown', () => {
+    const batch = mapWireFrame({
+      cursor: 'r5',
+      revision: 5,
+      final: true,
+      surface: 'user',
+      ops: [
+        {
+          type: 'node.upsert',
+          nodeId: 'n2',
+          nodeType: 'image',
+          fields: { model: 'm2', ratio: '1:1' },
+          notes: [
+            { reason: 'capability_reconcile', field: 'ratio', from: '16:9', to: '1:1' },
+            { reason: 'missing_required', field: 'resolution', from: '4k' },
+            { reason: 'future_reason', field: 'quality', from: 'high', to: 'low' },
+            { reason: 'capability_reconcile', field: '   ' },
+          ],
+        },
+      ],
+    })
+    const op = batch.ops[0]
+    if (op?.type !== 'node.upsert') throw new Error('expected upsert')
+    expect(op.notes).toEqual([
+      { reason: 'capability_reconcile', field: 'ratio', from: '16:9', to: '1:1' },
+      { reason: 'missing_required', field: 'resolution', from: '4k' },
+      { reason: 'unknown', field: 'quality', from: 'high', to: 'low' },
+    ])
   })
 
   test('http transport 只做映射：read / apply / head', async () => {

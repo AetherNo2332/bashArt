@@ -577,9 +577,9 @@ func TestMaintenanceRuntime_JobTimeoutCancelsJob(t *testing.T) {
 	}
 }
 
-// TestMaintenanceRuntime_JobSchedule pins the nine-job table: every job has its
+// TestMaintenanceRuntime_JobSchedule pins the ten-job table: every job has its
 // own interval, timeout, lease key/TTL and backoff base, including the durable
-// payment-notification retry sweep.
+// payment-notification retry sweep and the storage migration drain sweep.
 func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 	deps := MaintenanceDeps{
 		Now:      time.Now,
@@ -594,6 +594,7 @@ func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 		"mail_sweep":             {time.Hour, 5 * time.Minute, 6 * time.Minute, 10 * time.Second, "bashart:maintenance:mail_sweep"},
 		"assets_retry_deletions": {15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Second, "bashart:maintenance:assets_retry_deletions"},
 		"assets_drain_offloads":  {30 * time.Second, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:assets_drain_offloads"},
+		"assets_drain_migrations": {30 * time.Second, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:assets_drain_migrations"},
 		"assets_backfill_probe":  {6 * time.Hour, 10 * time.Minute, 15 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_backfill_probe"},
 		"billing_patrol":         {15 * time.Minute, 2 * time.Minute, 3 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_patrol"},
 		"billing_auto_refund":    {time.Minute, 2 * time.Minute, 3 * time.Minute, 10 * time.Second, "bashart:maintenance:billing_auto_refund"},
@@ -628,7 +629,7 @@ func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 			t.Fatalf("job %q missing from the schedule", name)
 		}
 	}
-	for _, name := range []string{"mail_sweep", "assets_retry_deletions", "assets_drain_offloads", "assets_backfill_probe", "billing_patrol", "billing_auto_refund", "billing_close_expired", "billing_reconcile", "billing_notify_retry"} {
+	for _, name := range []string{"mail_sweep", "assets_retry_deletions", "assets_drain_offloads", "assets_drain_migrations", "assets_backfill_probe", "billing_patrol", "billing_auto_refund", "billing_close_expired", "billing_reconcile", "billing_notify_retry"} {
 		if !seen[name] {
 			t.Fatalf("real job %q missing", name)
 		}

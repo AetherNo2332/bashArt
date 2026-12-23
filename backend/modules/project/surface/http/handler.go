@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/httpx"
 	"bashart/backend/modules/project/api"
 )
@@ -446,32 +447,11 @@ func decode(w http.ResponseWriter, r *http.Request, target any, optional bool) b
 }
 
 func writeClassified(w http.ResponseWriter, err error) {
-	status := http.StatusInternalServerError
-	code := "project.error"
-	switch {
-	case errors.Is(err, api.ErrInvalid):
-		status, code = http.StatusBadRequest, "project.invalid"
-	case errors.Is(err, api.ErrDenied):
-		status, code = http.StatusForbidden, "project.denied"
-	case errors.Is(err, api.ErrNotFound):
-		status, code = http.StatusNotFound, "project.not_found"
-	case errors.Is(err, api.ErrArchived):
-		status, code = http.StatusConflict, "project.archived"
-	case errors.Is(err, api.ErrRevisionConflict):
-		status, code = http.StatusConflict, "project.revision_conflict"
-	case errors.Is(err, api.ErrWriteBusy):
-		status, code = http.StatusConflict, "project.write_busy"
-	case errors.Is(err, api.ErrWriteExpired):
-		status, code = http.StatusConflict, "project.write_expired"
-	case errors.Is(err, api.ErrInUse):
-		status, code = http.StatusConflict, "project.in_use"
-	case errors.Is(err, api.ErrUndecidable):
-		status, code = http.StatusConflict, "project.occupancy_undecidable"
-	case errors.Is(err, api.ErrConflict):
-		status, code = http.StatusConflict, "project.conflict"
-	case errors.Is(err, api.ErrUnavailable):
-		status, code = http.StatusServiceUnavailable, "project.unavailable"
+	code := errclass.Code(err)
+	if code == "" {
+		code = "project.error"
 	}
+	status := errclass.ClassOf(err).HTTPStatus()
 	message := err.Error()
 	if status == http.StatusInternalServerError {
 		message = "project request failed"

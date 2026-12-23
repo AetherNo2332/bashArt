@@ -24,6 +24,7 @@ import (
 	"bashart/backend/capability/policysettings/policy"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
+	protocolsurface "bashart/backend/capability/protocol/surface/http"
 	"bashart/backend/capability/provider"
 	providerapi "bashart/backend/capability/provider/api"
 	"bashart/backend/capability/task"
@@ -164,6 +165,19 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	taskSQL, err := taskstore.New(taskstore.Deps{
+		DB: handle, Now: now, NewID: newID,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// callLogMedia resolves the produced media for an admin call-log read from
+	// the task snapshot and assets. It is injected as a narrow port so the
+	// channeladmin capability never imports another capability's implementation.
+	callLogMedia := callLogMediaSource{tasks: taskSQL, assets: slice1.Assets}
+
 	// Probe stays unwired this round: the upstream probe reuses the neutral
 	// provider/protocol execution transport and is registered as follow-up debt.
 	// POST /admin/channel-models/{id}/probe therefore fails closed with
@@ -172,6 +186,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	channelModule, err := channeladmin.New(channeladminapi.Deps{
 		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
 		Fetch: channelUpstreamFetch{client: outboundClient},
+		Media: callLogMedia,
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
 	})
 	if err != nil {
@@ -185,6 +200,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	logicalModule, err := logicalmodel.New(logicalmodelapi.Deps{
 		Store: logicalStore, Audit: auditSink, Channels: NewLogicalModelChannelAccess(channelModule), Now: now, NewID: newID,
+		DefaultStore:  logicalStore,
+		ValidateModel: logicalModelDefaultValidator(logicalStore),
 	})
 	if err != nil {
 		return nil, err
@@ -218,12 +235,6 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.Generation = generationModule
 
-	taskSQL, err := taskstore.New(taskstore.Deps{
-		DB: handle, Now: now, NewID: newID,
-	})
-	if err != nil {
-		return nil, err
-	}
 	authorizer, err := authorization.New(authorization.Deps{
 		Targets: slice1.Identity, Resolver: canvasTargetResolver{canvas: slice1.Canvas}, Now: now,
 	})
@@ -281,13 +292,27 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	callLogHandler, err := channelsurface.NewCallLogHandler(channelsurface.CallLogDeps{
-		Reader: channelModule, Authorize: adminHook,
+		Reader: channelModule, Media: channelModule, Analytics: channelModule, Authorize: adminHook,
 	})
 	if err != nil {
 		return nil, err
 	}
 	logicalHandler, err := logicalsurface.New(logicalsurface.Deps{
 		Directory: logicalModule, Admin: logicalModule, Groups: logicalModule, Authorize: adminHook,
+		Defaults: logicalModule.Defaults(),
+		Principal: func(r *http.Request) (string, error) {
+			principal, err := resolveRequestPrincipal(slice1.Identity, r)
+			if err != nil {
+				return "", err
+			}
+			return principal.UserID, nil
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	protocolHandler, err := protocolsurface.New(protocolsurface.Deps{
+		Registry: protocolModule, Authorize: adminHook, Capabilities: protocolModule,
 	})
 	if err != nil {
 		return nil, err
@@ -321,8 +346,14 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/logical-price-skus/", logicalHandler)
 	out.Routes.Handle("/admin/user-groups", logicalHandler)
 	out.Routes.Handle("/admin/user-groups/", logicalHandler)
+	out.Routes.Handle("/admin/protocols", protocolHandler)
+	out.Routes.Handle("/admin/protocols/", protocolHandler)
 	out.Routes.Handle("/api/models", logicalHandler)
 	out.Routes.Handle("/api/models/", logicalHandler)
+	out.Routes.Handle("/api/model-defaults", logicalHandler)
+	out.Routes.Handle("/api/model-defaults/", logicalHandler)
+	out.Routes.Handle("/admin/model-defaults", logicalHandler)
+	out.Routes.Handle("/admin/model-defaults/", logicalHandler)
 	out.Routes.Handle("/api/workbench/", workbenchHandler)
 	out.Routes.Handle(taskhttp.BasePath, taskHandler)
 	out.Routes.Handle(taskhttp.BasePath+"/", taskHandler)
