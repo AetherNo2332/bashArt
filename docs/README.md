@@ -20,6 +20,12 @@
 | --- | --- |
 | `canvas-construction-plan-2026-12-14.md` | canvas 前后端模块划分：包清单与 DAG、端口、表、HTTP 端点、前端六层与组件子树、跨端合同 v1、S0–S6 批次与写集、并行分工、待裁定项 |
 
+## product/ —— 产品业务手册
+
+| 文档 | 内容 |
+| --- | --- |
+| `agent-product-business-prd-manual.md` | 基于 `legacy/main` 侦察的 Agent 产品业务 PRD 手册：面板、会话、队列、工具、审批、生成、Skill/记忆、画布/短剧/平台/电商与验收口径 |
+
 ## 使用方式
 
 - 施工前先读根 `AGENTS.md`（纪律摘要），再按上表查原文章节。
