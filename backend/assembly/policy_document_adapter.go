@@ -1,0 +1,145 @@
+package assembly
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	assetsapi "bashart/backend/capability/assets/api"
+	assetspolicy "bashart/backend/capability/assets/policy"
+	identityapi "bashart/backend/capability/identity/api"
+	identitypolicy "bashart/backend/capability/identity/policy"
+	"bashart/backend/capability/policysettings"
+	policysettingsapi "bashart/backend/capability/policysettings/api"
+	taskapi "bashart/backend/capability/task/api"
+	taskpolicy "bashart/backend/capability/task/policy"
+)
+
+// capabilityPolicySettingSpecs registers the capability-owned runtime policy
+// documents in policysettings' construction-time catalogue. The keys come from
+// each capability's api constants; defaults, normalization and range validation
+// stay in the owning capability's policy package, so the policysettings entries
+// only declare the generic JSON document shape and its owner.
+func capabilityPolicySettingSpecs() []policysettingsapi.KeySpec {
+	return []policysettingsapi.KeySpec{
+		{Key: taskapi.KeyTaskPolicy, Kind: "json", Owner: "task"},
+		{Key: identityapi.KeyIdentityPolicy, Kind: "json", Owner: "identity"},
+		{Key: assetsapi.KeyAssetsPolicy, Kind: "json", Owner: "assets"},
+	}
+}
+
+// policyDocumentSettings is the narrow policysettings surface the policy
+// document adapters need: one raw read and one revision-guarded write. The
+// policysettings module satisfies it verbatim.
+type policyDocumentSettings interface {
+	Get(ctx context.Context, key string) (policysettingsapi.Setting, bool, error)
+	Set(ctx context.Context, actorID, key string, rawJSON json.RawMessage, expectedRevision int64) (policysettingsapi.Setting, error)
+}
+
+var _ policyDocumentSettings = (*policysettings.Module)(nil)
+
+// loadPolicyDocument reads one raw policy row and decodes it onto the
+// capability-owned DTO. An absent row is the capability's default state at
+// revision 0; the capability's policy facade fills its built-in defaults.
+func loadPolicyDocument[T any](ctx context.Context, settings policyDocumentSettings, key string) (T, int64, error) {
+	var doc T
+	setting, ok, err := settings.Get(ctx, key)
+	if err != nil {
+		return doc, 0, err
+	}
+	if !ok {
+		return doc, 0, nil
+	}
+	if err := json.Unmarshal(setting.Value, &doc); err != nil {
+		return doc, 0, fmt.Errorf("assembly.policy %s: decode: %w", key, err)
+	}
+	return doc, setting.Revision, nil
+}
+
+// savePolicyDocument encodes the capability-owned DTO and forwards the CAS
+// write. The returned revision comes from policysettings.
+func savePolicyDocument[T any](ctx context.Context, settings policyDocumentSettings, key, actorID string, doc T, expectedRevision int64) (int64, error) {
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return 0, fmt.Errorf("assembly.policy %s: encode: %w", key, err)
+	}
+	stored, err := settings.Set(ctx, actorID, key, raw, expectedRevision)
+	if err != nil {
+		return 0, err
+	}
+	return stored.Revision, nil
+}
+
+// taskPolicyStore adapts the raw task.policy document in policysettings to the
+// task capability's PolicyStore port. It is a thin JSON mapping plus forwarding:
+// defaults, normalization and validation stay in capability/task/policy.
+type taskPolicyStore struct {
+	policy policyDocumentSettings
+}
+
+var _ taskapi.PolicyStore = (*taskPolicyStore)(nil)
+
+// Load reads the persisted task policy document and its revision.
+func (s *taskPolicyStore) Load(ctx context.Context) (taskapi.TaskPolicy, int64, error) {
+	return loadPolicyDocument[taskapi.TaskPolicy](ctx, s.policy, taskapi.KeyTaskPolicy)
+}
+
+// Save forwards one normalized task policy document under CAS.
+func (s *taskPolicyStore) Save(ctx context.Context, actorID string, policy taskapi.TaskPolicy, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, taskapi.KeyTaskPolicy, actorID, policy, expectedRevision)
+}
+
+// Reset persists the task capability's built-in default policy under CAS.
+func (s *taskPolicyStore) Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, taskapi.KeyTaskPolicy, actorID, taskpolicy.DefaultPolicy(), expectedRevision)
+}
+
+// identityPolicyStore adapts the raw identity.policy document in policysettings
+// to the identity capability's PolicyStore port. It is a thin JSON mapping plus
+// forwarding: defaults, normalization and validation stay in
+// capability/identity/policy.
+type identityPolicyStore struct {
+	policy policyDocumentSettings
+}
+
+var _ identityapi.PolicyStore = (*identityPolicyStore)(nil)
+
+// Load reads the persisted identity policy document and its revision.
+func (s *identityPolicyStore) Load(ctx context.Context) (identityapi.IdentityPolicy, int64, error) {
+	return loadPolicyDocument[identityapi.IdentityPolicy](ctx, s.policy, identityapi.KeyIdentityPolicy)
+}
+
+// Save forwards one normalized identity policy document under CAS.
+func (s *identityPolicyStore) Save(ctx context.Context, actorID string, policy identityapi.IdentityPolicy, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, identityapi.KeyIdentityPolicy, actorID, policy, expectedRevision)
+}
+
+// Reset persists the identity capability's built-in default policy under CAS.
+func (s *identityPolicyStore) Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, identityapi.KeyIdentityPolicy, actorID, identitypolicy.DefaultPolicy(), expectedRevision)
+}
+
+// assetsPolicyStore adapts the raw assets.policy document in policysettings to
+// the assets capability's PolicyStore port. It is a thin JSON mapping plus
+// forwarding: defaults, normalization and validation stay in
+// capability/assets/policy.
+type assetsPolicyStore struct {
+	policy policyDocumentSettings
+}
+
+var _ assetsapi.PolicyStore = (*assetsPolicyStore)(nil)
+
+// Load reads the persisted assets policy document and its revision.
+func (s *assetsPolicyStore) Load(ctx context.Context) (assetsapi.AssetsPolicy, int64, error) {
+	return loadPolicyDocument[assetsapi.AssetsPolicy](ctx, s.policy, assetsapi.KeyAssetsPolicy)
+}
+
+// Save forwards one normalized assets policy document under CAS.
+func (s *assetsPolicyStore) Save(ctx context.Context, actorID string, policy assetsapi.AssetsPolicy, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, assetsapi.KeyAssetsPolicy, actorID, policy, expectedRevision)
+}
+
+// Reset persists the assets capability's built-in default policy under CAS.
+func (s *assetsPolicyStore) Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return savePolicyDocument(ctx, s.policy, assetsapi.KeyAssetsPolicy, actorID, assetspolicy.DefaultPolicy(), expectedRevision)
+}

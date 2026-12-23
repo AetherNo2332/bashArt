@@ -12,7 +12,6 @@ import (
 
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"
-	policysettingsapi "bashart/backend/capability/policysettings/api"
 	policypolicy "bashart/backend/capability/policysettings/policy"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
@@ -646,74 +645,74 @@ func TestWorkerPoll_EffectiveTimeoutCapsAtMinimum(t *testing.T) {
 	}
 }
 
-type workerTestPolicy struct {
-	limit int64
-	err   error
-	calls atomic.Int32
+type workerTestTasks struct {
+	recordingTaskWriter
+	concurrency      int
+	concurrencyErr   error
+	timeout          time.Duration
+	timeoutErr       error
+	concurrencyCalls atomic.Int32
+	timeoutCalls     atomic.Int32
+	lastTaskType     string
 }
 
-func (p *workerTestPolicy) Limit(context.Context, string) (int64, error) {
-	p.calls.Add(1)
-	if p.err != nil {
-		return 0, p.err
+func (t *workerTestTasks) WorkerConcurrency(context.Context) (int, error) {
+	t.concurrencyCalls.Add(1)
+	if t.concurrencyErr != nil {
+		return 0, t.concurrencyErr
 	}
-	return p.limit, nil
+	return t.concurrency, nil
 }
 
-func TestWorkerTaskExecutionTimeout_MissingRowUsesConsumerDefault(t *testing.T) {
-	worker := &WorkerRuntime{policy: &workerTestPolicy{err: policysettingsapi.ErrMissingKey}}
-	got, err := worker.taskExecutionTimeout(context.Background())
-	if err != nil {
-		t.Fatalf("taskExecutionTimeout with missing row = (_, %v), want (default, nil)", err)
+func (t *workerTestTasks) ExecutionTimeout(_ context.Context, taskType string) (time.Duration, error) {
+	t.timeoutCalls.Add(1)
+	t.lastTaskType = taskType
+	if t.timeoutErr != nil {
+		return 0, t.timeoutErr
 	}
-	if got != defaultTaskExecutionTimeout {
-		t.Fatalf("taskExecutionTimeout = %s, want consumer default %s", got, defaultTaskExecutionTimeout)
-	}
-	if got <= 0 || got > 5*time.Minute {
-		t.Fatalf("consumer default %s must be positive and bounded", got)
-	}
+	return t.timeout, nil
 }
 
-func TestWorkerTaskExecutionTimeout_UsesStoredRowValue(t *testing.T) {
-	for _, seconds := range []int64{1, 30, 300} {
-		worker := &WorkerRuntime{policy: &workerTestPolicy{limit: seconds}}
-		got, err := worker.taskExecutionTimeout(context.Background())
-		want := time.Duration(seconds) * time.Second
-		if err != nil || got != want {
-			t.Fatalf("stored timeout %ds = (%s, %v), want (%s, nil)", seconds, got, err, want)
-		}
+func TestWorkerTaskExecutionTimeout_UsesTaskTypePolicy(t *testing.T) {
+	tasks := &workerTestTasks{timeout: 5 * time.Minute}
+	worker := &WorkerRuntime{tasks: tasks}
+	got, err := worker.taskExecutionTimeout(context.Background(), "canvas_video")
+	if err != nil || got != 5*time.Minute {
+		t.Fatalf("taskExecutionTimeout = (%s, %v), want (5m, nil)", got, err)
+	}
+	if tasks.lastTaskType != "canvas_video" {
+		t.Fatalf("task type = %q, want canvas_video", tasks.lastTaskType)
 	}
 }
 
 func TestWorkerTaskExecutionTimeout_OtherErrorsAreNotSwallowed(t *testing.T) {
-	for _, readErr := range []error{policysettingsapi.ErrInvalidValue, errors.New("policy store unavailable")} {
-		worker := &WorkerRuntime{policy: &workerTestPolicy{err: readErr}}
-		if _, err := worker.taskExecutionTimeout(context.Background()); !errors.Is(err, readErr) {
-			t.Fatalf("taskExecutionTimeout with %v = %v, want the original error", readErr, err)
-		}
+	readErr := errors.New("policy store unavailable")
+	worker := &WorkerRuntime{tasks: &workerTestTasks{timeoutErr: readErr}}
+	if _, err := worker.taskExecutionTimeout(context.Background(), "canvas_image"); !errors.Is(err, readErr) {
+		t.Fatalf("taskExecutionTimeout with %v = %v, want the original error", readErr, err)
 	}
-	worker := &WorkerRuntime{policy: &workerTestPolicy{limit: 0}}
-	if _, err := worker.taskExecutionTimeout(context.Background()); err == nil {
-		t.Fatal("non-positive stored timeout was accepted")
+	worker = &WorkerRuntime{tasks: &workerTestTasks{timeout: 0}}
+	if _, err := worker.taskExecutionTimeout(context.Background(), "canvas_image"); err == nil {
+		t.Fatal("non-positive task timeout was accepted")
 	}
 }
 
 func TestWorkerConcurrencyLimit_ValidatesPolicy(t *testing.T) {
 	ctx := context.Background()
-	policy := &workerTestPolicy{limit: 3}
-	worker := &WorkerRuntime{policy: policy}
+	tasks := &workerTestTasks{concurrency: 3}
+	worker := &WorkerRuntime{tasks: tasks}
 	got, err := worker.concurrencyLimit(ctx)
 	if err != nil || got != 3 {
 		t.Fatalf("concurrencyLimit = (%d, %v), want (3, nil)", got, err)
 	}
-	if policy.calls.Load() != 1 {
-		t.Fatalf("policy calls = %d, want 1", policy.calls.Load())
+	if tasks.concurrencyCalls.Load() != 1 {
+		t.Fatalf("concurrency calls = %d, want 1", tasks.concurrencyCalls.Load())
 	}
-	worker.policy = &workerTestPolicy{limit: 0}
+	worker.tasks = &workerTestTasks{concurrency: 0}
 	if _, err := worker.concurrencyLimit(ctx); err == nil {
 		t.Fatal("max concurrency 0 was accepted")
 	}
-	worker.policy = &workerTestPolicy{err: errors.New("policy store unavailable")}
+	worker.tasks = &workerTestTasks{concurrencyErr: errors.New("policy store unavailable")}
 	if _, err := worker.concurrencyLimit(ctx); err == nil {
 		t.Fatal("policy read failure was ignored")
 	}
@@ -721,8 +720,8 @@ func TestWorkerConcurrencyLimit_ValidatesPolicy(t *testing.T) {
 
 func TestWorkerRunExecutionController_UsesPolicyLimit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	policy := &workerTestPolicy{limit: 3}
-	worker := &WorkerRuntime{policy: policy}
+	tasks := &workerTestTasks{concurrency: 3}
+	worker := &WorkerRuntime{tasks: tasks}
 	started := make(chan struct{}, 3)
 	var active, peak, calls int32
 	runOnce := func(ctx context.Context) (bool, error) {
@@ -759,8 +758,8 @@ func TestWorkerRunExecutionController_UsesPolicyLimit(t *testing.T) {
 	if got := atomic.LoadInt32(&calls); got != 3 {
 		t.Fatalf("runOnce calls = %d, want 3", got)
 	}
-	if policy.calls.Load() != 1 {
-		t.Fatalf("policy calls = %d, want one concurrency read for the pool", policy.calls.Load())
+	if tasks.concurrencyCalls.Load() != 1 {
+		t.Fatalf("concurrency calls = %d, want one concurrency read for the pool", tasks.concurrencyCalls.Load())
 	}
 	cancel()
 	select {
@@ -824,9 +823,9 @@ func TestWorkerRunExecutionPool_FreeSlotKeepsClaiming(t *testing.T) {
 
 func TestWorkerRunExecutionController_ReportsAndRetriesPolicyFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	policy := &workerTestPolicy{err: errors.New("policy store unavailable")}
+	tasks := &workerTestTasks{concurrencyErr: errors.New("policy store unavailable")}
 	var reports atomic.Int32
-	worker := &WorkerRuntime{policy: policy, Report: func(error) { reports.Add(1) }}
+	worker := &WorkerRuntime{tasks: tasks, Report: func(error) { reports.Add(1) }}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -842,8 +841,8 @@ func TestWorkerRunExecutionController_ReportsAndRetriesPolicyFailure(t *testing.
 	case <-time.After(2 * time.Second):
 		t.Fatal("execution controller did not return after cancellation")
 	}
-	if got := policy.calls.Load(); got < 2 {
-		t.Fatalf("policy reads = %d, want retries on the idle cadence", got)
+	if got := tasks.concurrencyCalls.Load(); got < 2 {
+		t.Fatalf("concurrency reads = %d, want retries on the idle cadence", got)
 	}
 	if got := reports.Load(); got < 2 {
 		t.Fatalf("policy failure reports = %d, want retries reported", got)
@@ -895,6 +894,14 @@ type recordingTaskWriter struct {
 
 func (f *recordingTaskWriter) DeliverPending(context.Context, string, int) (int, error) {
 	return 0, nil
+}
+
+func (f *recordingTaskWriter) WorkerConcurrency(context.Context) (int, error) {
+	return 1, nil
+}
+
+func (f *recordingTaskWriter) ExecutionTimeout(context.Context, string) (time.Duration, error) {
+	return time.Minute, nil
 }
 
 func (f *recordingTaskWriter) ClaimScoped(context.Context, string, string, string, string, time.Duration) (taskapi.Claim, error) {

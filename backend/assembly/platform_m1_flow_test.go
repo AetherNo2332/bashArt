@@ -20,25 +20,6 @@ import (
 	dramaapi "bashart/backend/modules/drama/api"
 )
 
-func (g *platformTestGraph) setIntPolicy(t *testing.T, key string, value int64) {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	setting, ok, err := g.graph.Slice1.Policy.Get(g.ctx, key)
-	if err != nil {
-		t.Fatalf("policy get %s: %v", key, err)
-	}
-	expected := int64(0)
-	if ok {
-		expected = setting.Revision
-	}
-	if _, err := g.graph.Slice1.Policy.Set(g.ctx, g.admin.UserID, key, raw, expected); err != nil {
-		t.Fatalf("policy set %s=%d revision=%d: %v", key, value, expected, err)
-	}
-}
-
 func mustJSONString(value string) string {
 	encoded, _ := json.Marshal(value)
 	return string(encoded)

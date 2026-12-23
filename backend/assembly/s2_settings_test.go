@@ -3,28 +3,30 @@ package assembly_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 
+	assetsapi "bashart/backend/capability/assets/api"
+	identityapi "bashart/backend/capability/identity/api"
 	policysettingsapi "bashart/backend/capability/policysettings/api"
+	taskapi "bashart/backend/capability/task/api"
 )
 
 // TestSlice1_S2SettingsCatalogue proves the S2 key definitions reach the real
-// composition root: BuildSlice1 seeds the closed workbench switches and the
-// documented concurrency default, leaves the timeout absent, rejects values
-// outside the declared domains, and keeps an admin write durable through the
-// ordinary revision-checked policy path.
+// composition root: BuildWorkbench seeds the closed workbench switches, registers
+// the three capability-owned policy documents as custom JSON keys with their
+// owner (without seeding a default), and keeps an admin write durable through
+// the capability's own revision-checked policy path.
 func TestSlice1_S2SettingsCatalogue(t *testing.T) {
-	g := newAdminSurfaceGraph(t)
+	g := newAdminMountsGraph(t)
 	ctx := context.Background()
+	policy := g.graph.Slice1.Policy
 
 	seeded := map[string]string{
 		policysettingsapi.KeyWorkbenchImageEnabled: `false`,
 		policysettingsapi.KeyWorkbenchVideoEnabled: `false`,
-		policysettingsapi.KeyTaskMaxConcurrency:    `8`,
 	}
 	for key, want := range seeded {
-		setting, ok, err := g.graph.Policy.Get(ctx, key)
+		setting, ok, err := policy.Get(ctx, key)
 		if err != nil || !ok {
 			t.Fatalf("%s seeded: ok=%v err=%v", key, ok, err)
 		}
@@ -33,45 +35,64 @@ func TestSlice1_S2SettingsCatalogue(t *testing.T) {
 				key, setting.Value, setting.Revision, setting.UpdatedBy, want)
 		}
 	}
-	if setting, ok, err := g.graph.Policy.Get(ctx, policysettingsapi.KeyTaskExecutionTimeoutSeconds); err != nil || ok {
-		t.Fatalf("task timeout was unexpectedly seeded: setting=%+v ok=%v err=%v", setting, ok, err)
-	}
 
-	// The timeout is a create-only first write (expected revision 0) and must be
-	// a positive integer.
-	created, err := g.graph.Policy.Set(ctx, g.admin.UserID, policysettingsapi.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`30`), 0)
-	if err != nil || created.Revision != 1 {
-		t.Fatalf("create task timeout = (%+v, err=%v), want revision 1", created, err)
+	// The three capability-owned policy documents are registered through
+	// Deps.Keys, carry their owner in the read-only catalogue and have no seed
+	// default: a fresh install reports the capability's built-in defaults at
+	// revision 0 without inventing a row.
+	owners := map[string]string{
+		taskapi.KeyTaskPolicy:         "task",
+		identityapi.KeyIdentityPolicy: "identity",
+		assetsapi.KeyAssetsPolicy:     "assets",
 	}
-	if _, err := g.graph.Policy.Set(ctx, g.admin.UserID, policysettingsapi.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`0`), created.Revision); !errors.Is(err, policysettingsapi.ErrInvalidValue) {
-		t.Fatalf("task timeout 0 err = %v, want ErrInvalidValue", err)
+	catalog := map[string]policysettingsapi.KeyDescriptor{}
+	for _, entry := range policy.KeyCatalog() {
+		catalog[entry.Key] = entry
 	}
-	if _, err := g.graph.Policy.Set(ctx, g.admin.UserID, policysettingsapi.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`"30"`), created.Revision); !errors.Is(err, policysettingsapi.ErrInvalidValue) {
-		t.Fatalf("task timeout string err = %v, want ErrInvalidValue", err)
-	}
-
-	// max_concurrency is bounded 1..999 and advances the revision when accepted.
-	cur, ok, err := g.graph.Policy.Get(ctx, policysettingsapi.KeyTaskMaxConcurrency)
-	if err != nil || !ok {
-		t.Fatalf("read max_concurrency: ok=%v err=%v", ok, err)
-	}
-	for _, raw := range []string{`0`, `1000`, `"8"`, `8.5`} {
-		if _, err := g.graph.Policy.Set(ctx, g.admin.UserID, policysettingsapi.KeyTaskMaxConcurrency, json.RawMessage(raw), cur.Revision); !errors.Is(err, policysettingsapi.ErrInvalidValue) {
-			t.Fatalf("max_concurrency %s err = %v, want ErrInvalidValue", raw, err)
+	for key, owner := range owners {
+		entry, ok := catalog[key]
+		if !ok {
+			t.Fatalf("%s is not in the policysettings catalogue", key)
+		}
+		if entry.Kind != "json" || entry.Prefix || entry.Builtin || entry.Owner != owner {
+			t.Fatalf("%s descriptor = %+v, want json custom non-prefix owner %q", key, entry, owner)
+		}
+		if len(entry.Default) != 0 {
+			t.Fatalf("%s descriptor default = %s, want none", key, entry.Default)
+		}
+		if setting, ok, err := policy.Get(ctx, key); err != nil || ok {
+			t.Fatalf("%s was unexpectedly seeded: setting=%+v ok=%v err=%v", key, setting, ok, err)
 		}
 	}
-	updated, err := g.graph.Policy.Set(ctx, g.admin.UserID, policysettingsapi.KeyTaskMaxConcurrency, json.RawMessage(`12`), cur.Revision)
-	if err != nil || updated.Revision != cur.Revision+1 || string(updated.Value) != `12` {
-		t.Fatalf("update max_concurrency = (%+v, err=%v), want value 12 at revision %d", updated, err, cur.Revision+1)
+
+	// The task policy document is writable through the task module under CAS.
+	created, err := g.graph.Task.SaveTaskPolicy(ctx, g.admin.UserID, taskapi.TaskPolicy{WorkerConcurrency: 12}, 0)
+	if err != nil || created != 1 {
+		t.Fatalf("save task policy = (%d, %v), want revision 1", created, err)
+	}
+	taskPolicy, revision, err := g.graph.Task.GetTaskPolicy(ctx)
+	if err != nil || revision != 1 || taskPolicy.WorkerConcurrency != 12 {
+		t.Fatalf("get task policy = (%+v, %d, %v), want worker concurrency 12 at revision 1", taskPolicy, revision, err)
+	}
+	raw, ok, err := policy.Get(ctx, taskapi.KeyTaskPolicy)
+	if err != nil || !ok {
+		t.Fatalf("read persisted task.policy: ok=%v err=%v", ok, err)
+	}
+	var decoded taskapi.TaskPolicy
+	if err := json.Unmarshal(raw.Value, &decoded); err != nil || decoded.WorkerConcurrency != 12 {
+		t.Fatalf("persisted task.policy = %s (err=%v), want worker concurrency 12", raw.Value, err)
+	}
+	if _, err := g.graph.Task.SaveTaskPolicy(ctx, g.admin.UserID, taskapi.TaskPolicy{WorkerConcurrency: 13}, 0); err == nil {
+		t.Fatal("stale revision create on existing task.policy was accepted")
 	}
 
 	// A second seed must not overwrite the admin's value nor insert anything.
-	inserted, err := g.graph.Policy.SeedDefaults(ctx)
+	inserted, err := policy.SeedDefaults(ctx)
 	if err != nil || inserted != 0 {
 		t.Fatalf("second SeedDefaults = (inserted=%d, err=%v), want (0, nil)", inserted, err)
 	}
-	after, ok, err := g.graph.Policy.Get(ctx, policysettingsapi.KeyTaskMaxConcurrency)
-	if err != nil || !ok || string(after.Value) != `12` || after.Revision != updated.Revision {
-		t.Fatalf("max_concurrency after reseed = (%+v, ok=%v, err=%v), want value 12 unchanged", after, ok, err)
+	after, ok, err := policy.Get(ctx, taskapi.KeyTaskPolicy)
+	if err != nil || !ok || after.Revision != raw.Revision {
+		t.Fatalf("task.policy after reseed = (%+v, ok=%v, err=%v), want unchanged at revision %d", after, ok, err, raw.Revision)
 	}
 }

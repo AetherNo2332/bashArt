@@ -185,8 +185,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	// Fetch lists upstream models through the hardened outbound client.
 	channelModule, err := channeladmin.New(channeladminapi.Deps{
 		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
-		Fetch: channelUpstreamFetch{client: outboundClient},
-		Media: callLogMedia,
+		Fetch:                channelUpstreamFetch{client: outboundClient},
+		Media:                callLogMedia,
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
 	})
 	if err != nil {
@@ -253,8 +253,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	taskModule, err := task.New(taskapi.Deps{
 		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
 		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
-		Sinks: taskSinks,
-		Now:   now, NewID: newID,
+		Sinks: taskSinks, Policy: &taskPolicyStore{policy: slice1.Policy},
+		Now: now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
@@ -394,7 +394,6 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		// task row or a provider response. This worker class only ever sees
 		// the workbench consumer queue.
 		consumerKind: "workbench",
-		policy:       slice1.Policy,
 		interceptor:  policyInterceptor,
 		Report: func(err error) {
 			log.Printf("assembly: worker: %v", err)

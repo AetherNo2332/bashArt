@@ -21,7 +21,6 @@ import (
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"
-	policysettingsapi "bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/protocol"
 	protocolapi "bashart/backend/capability/protocol/api"
 	"bashart/backend/capability/provider"
@@ -55,7 +54,6 @@ type WorkerRuntime struct {
 	// execution timeout as the only cap; the effective timeout is the smaller
 	// of the two.
 	pollTimeout time.Duration
-	policy      workerPolicy
 	// interceptor rewrites only the user-visible failure reason before it is
 	// persisted as the task completion error. It never sees the upstream body,
 	// the recorded call log entry or the audit record. A nil interceptor passes
@@ -66,17 +64,13 @@ type WorkerRuntime struct {
 	Report func(error)
 }
 
-// workerPolicy is the narrow policy reader the worker validates its task
-// execution limits through.
-type workerPolicy interface {
-	Limit(ctx context.Context, key string) (int64, error)
-}
-
 // taskRuntime is the narrow task-aggregate surface the worker drives. The
 // concrete *task.Module satisfies it; tests inject a recording double so the
 // failure-reason projection can be asserted without a real store.
 type taskRuntime interface {
 	DeliverPending(ctx context.Context, workerID string, limit int) (int, error)
+	WorkerConcurrency(ctx context.Context) (int, error)
+	ExecutionTimeout(ctx context.Context, taskType string) (time.Duration, error)
 	ClaimScoped(ctx context.Context, consumerKind, capability, taskType, workerID string, lease time.Duration) (taskapi.Claim, error)
 	FenceClaimed(ctx context.Context, taskID, workerID string) (taskapi.Lease, error)
 	RenewClaimed(ctx context.Context, lease taskapi.Lease, extend time.Duration) (taskapi.Lease, error)
@@ -103,38 +97,26 @@ func (r *WorkerRuntime) interceptReason(ctx context.Context, reason string) stri
 	return r.interceptor.Intercept(ctx, reason)
 }
 
-// defaultTaskExecutionTimeout is the worker-owned fallback for one task
-// execution when task.execution_timeout_seconds has no row. W5 deliberately
-// left that key unseeded in s2SettingSpecs because the consuming capability
-// owns its timeout policy. A missing row on a fresh install must still bound
-// execution: 30s is positive and small enough to fail a stuck task instead of
-// waiting forever, and it matches the 30s value the S2 flow tests write through
-// the real policy module. It is intentionally not a policysettings default.
-const defaultTaskExecutionTimeout = 30 * time.Second
-
-// taskExecutionTimeout reads the worker's execution timeout policy. A missing
-// row is an expected fresh-install state, so it resolves to the consumer-owned
-// bound; every other result keeps fail-closed behaviour and is returned to the
-// caller for reporting instead of being silently replaced.
-func (r *WorkerRuntime) taskExecutionTimeout(ctx context.Context) (time.Duration, error) {
-	if r.policy == nil {
-		return 0, errors.New("worker: task policy is not wired")
+// taskExecutionTimeout resolves one claimed task's execution wall clock through
+// the task capability's policy. The timeout is selected by task type (image,
+// video, audio, text, default), so it is read after the claim rather than once
+// per worker wave. A non-positive or unreadable policy fails closed.
+func (r *WorkerRuntime) taskExecutionTimeout(ctx context.Context, taskType string) (time.Duration, error) {
+	if r.tasks == nil {
+		return 0, errors.New("worker: task runtime is not wired")
 	}
-	seconds, err := r.policy.Limit(ctx, policysettingsapi.KeyTaskExecutionTimeoutSeconds)
-	if errors.Is(err, policysettingsapi.ErrMissingKey) {
-		return defaultTaskExecutionTimeout, nil
-	}
+	timeout, err := r.tasks.ExecutionTimeout(ctx, taskType)
 	if err != nil {
-		return 0, fmt.Errorf("worker: task execution timeout setting: %w", err)
+		return 0, fmt.Errorf("worker: task execution timeout policy: %w", err)
 	}
-	if seconds <= 0 {
-		return 0, errors.New("worker: task execution timeout setting must be positive")
+	if timeout <= 0 {
+		return 0, errors.New("worker: task execution timeout policy must be positive")
 	}
-	return time.Duration(seconds) * time.Second, nil
+	return timeout, nil
 }
 
-// Run does two jobs concurrently until ctx is cancelled: it runs up to
-// KeyTaskMaxConcurrency independent claim/execute loops, and it runs one
+// Run does two jobs concurrently until ctx is cancelled: it runs up to the task
+// policy's worker concurrency in independent claim/execute loops, and it runs one
 // maintenance loop that applies due refunds and pending terminal deliveries.
 // The concurrency limit is read once when the execution pool starts; each
 // loop is a standard library goroutine that drains before Run returns.
@@ -162,7 +144,7 @@ func (r *WorkerRuntime) Run(ctx context.Context, idle time.Duration) {
 	wg.Wait()
 }
 
-// runExecutionController reads KeyTaskMaxConcurrency and starts that many
+// runExecutionController reads the task policy worker concurrency and starts that many
 // claim/execute loops. A policy read failure is reported and retried on the
 // idle cadence; maintenance keeps running independently. Once started, the
 // pool runs until ctx is cancelled.
@@ -239,21 +221,21 @@ func (r *WorkerRuntime) runMaintenanceLoop(ctx context.Context, idle time.Durati
 	}
 }
 
-// concurrencyLimit reads and validates the task max concurrency policy. Run
+// concurrencyLimit reads the task capability's worker concurrency policy. Run
 // reads it once per execution wave; RunOnce also reads it so a direct one-shot
 // caller rejects an invalid setting before claiming a task.
 func (r *WorkerRuntime) concurrencyLimit(ctx context.Context) (int, error) {
-	if r.policy == nil {
-		return 0, errors.New("worker: task policy is not wired")
+	if r.tasks == nil {
+		return 0, errors.New("worker: task runtime is not wired")
 	}
-	maxConcurrency, err := r.policy.Limit(ctx, policysettingsapi.KeyTaskMaxConcurrency)
+	limit, err := r.tasks.WorkerConcurrency(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("worker: task max concurrency setting: %w", err)
+		return 0, fmt.Errorf("worker: task concurrency policy: %w", err)
 	}
-	if maxConcurrency < 1 {
-		return 0, errors.New("worker: task max concurrency setting must be at least 1")
+	if limit < 1 {
+		return 0, errors.New("worker: task concurrency policy must be at least 1")
 	}
-	return int(maxConcurrency), nil
+	return limit, nil
 }
 
 func (r *WorkerRuntime) report(err error) {
@@ -265,10 +247,6 @@ func (r *WorkerRuntime) report(err error) {
 // RunOnce claims at most one task, fences it before any provider call, executes
 // it, and returns processed=true when a task was claimed.
 func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
-	executionTimeout, err := r.taskExecutionTimeout(ctx)
-	if err != nil {
-		return false, err
-	}
 	if _, err := r.concurrencyLimit(ctx); err != nil {
 		return false, err
 	}
@@ -298,6 +276,13 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 	}
 	if lease.CancelRequested {
 		return true, r.cancel(ctx, lease, "canceled by owner")
+	}
+	// The execution timeout is selected by the claimed task's type, so it is
+	// resolved after the claim instead of once per worker wave. An unreadable
+	// policy fails the claimed task instead of stranding its lease.
+	executionTimeout, err := r.taskExecutionTimeout(ctx, rule.TaskType)
+	if err != nil {
+		return true, r.fail(ctx, lease, "task execution timeout policy is unavailable")
 	}
 	var input preparedInput
 	var plan preparedPlan
@@ -363,7 +348,7 @@ func (r *WorkerRuntime) RunOnce(ctx context.Context) (bool, error) {
 			Capability: plan.Capability, Protocol: plan.Protocol, Model: plan.Model,
 			Operation: "create", Method: createSpec.Method, EndpointPath: createSpec.Path,
 			ProviderRequestID: strings.TrimSpace(created.TaskID),
-			Status: "succeeded", HTTPStatus: wire.Status, LatencyMS: elapsed,
+			Status:            "succeeded", HTTPStatus: wire.Status, LatencyMS: elapsed,
 		})
 		status := strings.ToLower(string(created.Status))
 		switch status {
@@ -715,7 +700,7 @@ func (r *WorkerRuntime) executePollAttempt(ctx context.Context, adapter protocol
 		Capability: plan.Capability, Protocol: plan.Protocol, Model: plan.Model,
 		Operation: "poll", Method: pollSpec.Method, EndpointPath: pollSpec.Path,
 		ProviderRequestID: providerTaskID,
-		Status: callLogStatus(execErr), HTTPStatus: wire.Status, LatencyMS: elapsed,
+		Status:            callLogStatus(execErr), HTTPStatus: wire.Status, LatencyMS: elapsed,
 		ErrorSummary: callLogErrorSummary(execErr),
 	})
 	if execErr != nil {
