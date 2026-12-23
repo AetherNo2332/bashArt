@@ -104,10 +104,22 @@ type Store interface {
 	RecordDeliveryFailure(ctx context.Context, taskID, workerID, state, lastError string, next, now time.Time) (bool, error)
 }
 
+// PolicyStore is the persistence slice for the task runtime policy
+// document (api.KeyTaskPolicy). The adapter is assembled by assembly over the
+// policysettings typed settings key; this capability never imports that
+// sibling implementation (R2). A nil store, or a load failure, falls back to
+// the built-in default policy.
+type PolicyStore interface {
+	Load(ctx context.Context) (TaskPolicy, int64, error)
+	Save(ctx context.Context, actorID string, policy TaskPolicy, expectedRevision int64) (int64, error)
+	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
+}
+
 // Deps is the complete dependency statement of capability/task. The clock and
 // id generator are the only function fields; the rest are narrow ports.
 type Deps struct {
 	Store            Store
+	Policy           PolicyStore
 	Authorizer       authorizer
 	CancelAuthorizer cancelAuthorizer
 	Preparer         preparer
