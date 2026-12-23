@@ -1436,7 +1436,7 @@ describe('架构守卫', () => {
     }
   })
 
-  test('G44 管理员策略入口冻结：新增 runtime_policy / 单 json 文本域 / mapperFor 清单外 key 分支即红，存量 legacy 即绿', () => {
+  test('G44 管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 清单外 key 分支即红，存量 legacy 映射即绿', () => {
     const fixture = runGuard('scripts/fixtures/violations/src')
     const fixtureOut = fixture.stdout + fixture.stderr
     expect(reportedRuleIds(fixture).has('G44')).toBe(true)
@@ -1457,6 +1457,41 @@ describe('架构守卫', () => {
         ']',
         '',
       ].join('\n')
+
+      // 存量 legacy 映射（site_appearance / storage.system 仍在清单）即绿。
+      writeFileSync(
+        registry,
+        [
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'appearance',",
+          "    route: '/admin/settings/appearance',",
+          "    policyKey: 'site_appearance',",
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      writeFileSync(
+        ports,
+        [
+          'function mapperFor(scope: string) {',
+          '  switch (scope) {',
+          "    case 'site_appearance':",
+          '      return APPEARANCE_MAPPER',
+          "    case 'storage.system':",
+          '      return STORAGE_MAPPER',
+          '    default:',
+          '      return PASSTHROUGH_MAPPER',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const legacy = runGuard(dir)
+      expect(legacy.status, legacy.stdout + legacy.stderr).toBe(0)
+
+      // runtime_policy 聚合键已退场：原存量 id 也不在 legacy 里，出现即红。
       writeFileSync(
         registry,
         [
@@ -1472,44 +1507,11 @@ describe('架构守卫', () => {
           '',
         ].join('\n'),
       )
-      writeFileSync(
-        ports,
-        [
-          'function mapperFor(scope: string) {',
-          '  switch (scope) {',
-          "    case 'site_appearance':",
-          '      return APPEARANCE_MAPPER',
-          "    case 'runtime_policy':",
-          '      return RUNTIME_POLICY_MAPPER',
-          '    default:',
-          '      return PASSTHROUGH_MAPPER',
-          '  }',
-          '}',
-          '',
-        ].join('\n'),
-      )
-      const legacy = runGuard(dir)
-      expect(legacy.status, legacy.stdout + legacy.stderr).toBe(0)
-
-      writeFileSync(
-        registry,
-        [
-          jsonFields,
-          'export const ADMIN_CONFIGS = [',
-          '  {',
-          "    id: 'runtime-policy-v2',",
-          "    route: '/admin/settings/runtime-policy-v2',",
-          "    policyKey: 'runtime_policy',",
-          '    fields: PAYLOAD_FIELDS,',
-          '  },',
-          ']',
-          '',
-        ].join('\n'),
-      )
       const redPolicy = runGuard(dir)
       expect(redPolicy.status, redPolicy.stdout + redPolicy.stderr).toBe(1)
       expect(reportedRuleIds(redPolicy).has('G44')).toBe(true)
 
+      // 单个 kind: 'json' 文本域承载复合策略即红。
       writeFileSync(
         registry,
         [
@@ -1528,16 +1530,15 @@ describe('架构守卫', () => {
       expect(redJson.status, redJson.stdout + redJson.stderr).toBe(1)
       expect(reportedRuleIds(redJson).has('G44')).toBe(true)
 
+      // mapperFor 清单外新增 key→形状分支即红；删掉该分支（只留存量 legacy）即绿。
       writeFileSync(
         registry,
         [
-          jsonFields,
           'export const ADMIN_CONFIGS = [',
           '  {',
-          "    id: 'runtime-policy',",
-          "    route: '/admin/settings/runtime-policy',",
-          "    policyKey: 'runtime_policy',",
-          '    fields: PAYLOAD_FIELDS,',
+          "    id: 'appearance',",
+          "    route: '/admin/settings/appearance',",
+          "    policyKey: 'site_appearance',",
           '  },',
           ']',
           '',
@@ -1564,6 +1565,23 @@ describe('架构守卫', () => {
       expect(redMapper.status, redMapperOut).toBe(1)
       expect(reportedRuleIds(redMapper).has('G44')).toBe(true)
       expect(redMapperOut).toContain('new_hardcoded_scope')
+
+      writeFileSync(
+        ports,
+        [
+          'function mapperFor(scope: string) {',
+          '  switch (scope) {',
+          "    case 'site_appearance':",
+          '      return APPEARANCE_MAPPER',
+          '    default:',
+          '      return PASSTHROUGH_MAPPER',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const greenAgain = runGuard(dir)
+      expect(greenAgain.status, greenAgain.stdout + greenAgain.stderr).toBe(0)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

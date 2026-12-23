@@ -213,11 +213,6 @@ listAffiliateCommissions: emptyPage,
     listSkillCategories: emptyPage,
     listPromptTemplates: emptyPage,
 
-    getEcommerceAgentConfig: nullRow,
-    listEcommerceKnowledge: emptyPage,
-    listEcommerceSkills: emptyPage,
-    listEcommerceCategories: emptyPage,
-
     getPolicySetting: nullRow,
     savePolicySetting: async () => UNAVAILABLE_WRITE,
     getEmailConfig: nullRow,

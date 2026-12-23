@@ -2,9 +2,9 @@
  * admin 域端口（纯类型声明）。IO 一律经此注入，业务组件不直接访问 services / 持久化。
  *
  * 形状：一条能力轴一个文件、一个窄接口；本文件只做聚合与再导出，不再声明方法。
- * 22 条轴：user / user-group / user-inspection / affiliate /
+ * 21 条轴：user / user-group / user-inspection / affiliate /
  * audit / mail / provider / provider-probe / model-catalog / payment-order /
- * payment-channel / billing / skill-tool / ecommerce / policy-setting / asset-resource /
+ * payment-channel / billing / skill-tool / policy-setting / asset-resource /
  * asset-job / platform-storage / storage-quota / storage-quota-policy / announcement / analytics。
  * 每条轴的端口契约声明在 ./axes/ 下的同名文件（目录 = 能力轴声明面：一个文件一条轴）。
  *
@@ -36,7 +36,6 @@ import type { PaymentOrderPorts } from './axes/payment-order'
 import type { PaymentChannelPorts, PaymentChannelUnavailable } from './axes/payment-channel'
 import type { BillingPorts } from './axes/billing'
 import type { SkillToolPorts } from './axes/skill-tool'
-import type { EcommercePorts, EcommerceUnavailable } from './axes/ecommerce'
 import type { PolicySettingPorts, PolicySettingUnavailable } from './axes/policy-setting'
 import type { AssetResourcePorts, AssetResourceUnavailable, AdminDeleteSummary, AdminStorageResourceQuery } from './axes/asset-resource'
 import type { AssetJobPorts, AssetJobUnavailable } from './axes/asset-job'
@@ -60,7 +59,6 @@ export type { PaymentOrderPorts }
 export type { PaymentChannelPorts, PaymentChannelUnavailable }
 export type { BillingPorts }
 export type { SkillToolPorts }
-export type { EcommercePorts, EcommerceUnavailable }
 export type { PolicySettingPorts, PolicySettingUnavailable }
 export type { AssetResourcePorts, AssetResourceUnavailable, AdminDeleteSummary, AdminStorageResourceQuery }
 export type { AssetJobPorts, AssetJobUnavailable }
@@ -91,7 +89,6 @@ export interface AdminPorts extends
   PaymentChannelPorts,
   BillingPorts,
   SkillToolPorts,
-  EcommercePorts,
   PolicySettingPorts,
   AssetResourcePorts,
   AssetJobPorts,

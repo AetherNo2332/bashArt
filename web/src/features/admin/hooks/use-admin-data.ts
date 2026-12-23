@@ -54,8 +54,6 @@ async function invokePort(
   switch (config.port) {
     case 'getAnalyticsOverview':
       return { kind: 'overview', overview: await ports.getAnalyticsOverview() }
-    case 'getEcommerceAgentConfig':
-      return { kind: 'record', row: await ports.getEcommerceAgentConfig() }
     case 'getPolicySetting':
       return { kind: 'record', row: await ports.getPolicySetting(config.policyKey ?? config.id) }
     case 'getEmailConfig':

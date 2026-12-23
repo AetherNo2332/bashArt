@@ -5,8 +5,8 @@
  * 不在 UI 里另写一份 section → 文案 / 控件映射。
  */
 
-/** 八个配置对象组（侦察报告 §1 分组 A–H）。 */
-export type GroupId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H'
+/** 七个配置对象组（侦察报告 §1 分组 A–H，E 电商配置已退役）。 */
+export type GroupId = 'A' | 'B' | 'C' | 'D' | 'F' | 'G' | 'H'
 
 /** 配置对象页面形态：总览 / 日志 / 列表 / 表单 / 专用面板。 */
 export type ConfigKind = 'overview' | 'logs' | 'list' | 'form' | 'platform-storage' | 'storage-quota-policy'

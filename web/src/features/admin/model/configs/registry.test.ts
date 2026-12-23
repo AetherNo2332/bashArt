@@ -9,7 +9,7 @@ describe('admin 配置对象注册表', () => {
     expect(routeTemplatesUnique()).toBe(true)
   })
 
-  test('每条配置对象的组都在 A–H 内', () => {
+  test('每条配置对象的组都在已登记分组内（A–H 不含已退役 E）', () => {
     expect(allGroupsKnown()).toBe(true)
   })
 
@@ -19,7 +19,7 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('A–H 每组都有配置对象', () => {
+  test('已登记每组都有配置对象', () => {
     for (const group of GROUP_IDS) {
       expect(configsByGroup(group).length).toBeGreaterThan(0)
     }
@@ -112,7 +112,6 @@ describe('admin 配置对象注册表', () => {
       'referral',
       'appearance',
       'drawing-engine',
-      'runtime-policy',
       'features',
       'access',
       'email',
@@ -142,10 +141,6 @@ describe('admin 配置对象注册表', () => {
       ['skill-edit', 'B-05', 'admin.gap.B-05'],
       ['skill-curation', 'B-05', 'admin.gap.B-05'],
       ['prompt-templates', 'B-05', 'admin.gap.B-05'],
-      ['ecommerce-agent', 'B-06', 'admin.gap.B-06'],
-      ['ecommerce-library', 'B-06', 'admin.gap.B-06'],
-      ['library-skills', 'B-06', 'admin.gap.B-06'],
-      ['library-categories', 'B-06', 'admin.gap.B-06'],
       ['agent', 'B-05', 'admin.gap.B-05'],
       ['ark-private-assets', 'B-06', 'admin.gap.B-06'],
       ['system-update', 'B-06', 'admin.gap.B-06'],
@@ -160,7 +155,7 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('真缺后端的 8 个 disabled:true 动作保持不变', () => {
+  test('真缺后端的 7 个 disabled:true 动作保持不变', () => {
     const disabled = ADMIN_CONFIGS.flatMap((config) =>
       (config.actions ?? [])
         .filter((action) => action.disabled === true)
@@ -169,7 +164,6 @@ describe('admin 配置对象注册表', () => {
     expect(disabled).toEqual([
       'skill-edit:save',
       'skill-edit:delete',
-      'ecommerce-agent:save',
       'agent:save',
       'ark-private-assets:save',
       'system-update:check',
@@ -212,21 +206,6 @@ describe('admin 配置对象注册表', () => {
         'icpNumber',
       ]),
     )
-  })
-
-  test('runtime-policy 已接通：无 capability 缺口，JSON 字段必填', () => {
-    const config = configById('runtime-policy')
-    expect(config?.gap).toBeUndefined()
-    expect(config?.gapLabelKey).toBeUndefined()
-    expect(config?.fields).toEqual([
-      {
-        key: 'policy',
-        labelKey: 'admin.field.runtimePolicy',
-        kind: 'json',
-        required: true,
-        placeholderKey: 'admin.field.runtimePolicy.placeholder',
-      },
-    ])
   })
 
   test('access 表单含密码型 Client Secret 字段：留空保持不变，只在输入时下发', () => {

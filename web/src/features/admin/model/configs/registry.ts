@@ -73,11 +73,6 @@ const SKILL_EDIT_FIELDS: readonly ConfigField[] = [
   { key: 'instructions', labelKey: 'admin.field.instructions', kind: 'textarea', placeholderKey: 'admin.field.instructions.placeholder' },
 ]
 
-const ECOMMERCE_AGENT_FIELDS: readonly ConfigField[] = [
-  { key: 'stageModel', labelKey: 'admin.field.stageModel', kind: 'select', options: [] },
-  { key: 'checklist', labelKey: 'admin.field.checklist', kind: 'textarea', placeholderKey: 'admin.field.checklist.placeholder' },
-]
-
 /**
  * 站点外观字段，对齐后端 `site_appearance` 公开安全投影形状；主题态只归 theme-provider，
  * 本表单不暴露任何皮肤主题选项（主题纪律：token 只在 styles.css）。
@@ -109,16 +104,6 @@ const DRAWING_ENGINE_FIELDS: readonly ConfigField[] = [
       { value: 'excalidraw', labelKey: 'admin.field.engine.excalidraw' },
       { value: 'tldraw', labelKey: 'admin.field.engine.tldraw' },
     ],
-  },
-]
-
-const RUNTIME_POLICY_FIELDS: readonly ConfigField[] = [
-  {
-    key: 'policy',
-    labelKey: 'admin.field.runtimePolicy',
-    kind: 'json',
-    required: true,
-    placeholderKey: 'admin.field.runtimePolicy.placeholder',
   },
 ]
 
@@ -780,57 +765,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     columns: [COL_TITLE, COL_KIND, COL_TIME],
   },
 
-  // ── E 电商配置 ─────────────────────────────────────────────────────────────
-  {
-    id: 'ecommerce-agent',
-    group: 'E',
-    route: '/admin/ecommerce/agent',
-    titleKey: 'admin.config.ecommerce-agent.title',
-    descriptionKey: 'admin.config.ecommerce-agent.description',
-    kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'getEcommerceAgentConfig',
-    fields: ECOMMERCE_AGENT_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
-  },
-  {
-    id: 'ecommerce-library',
-    group: 'E',
-    route: '/admin/ecommerce/library',
-    titleKey: 'admin.config.ecommerce-library.title',
-    descriptionKey: 'admin.config.ecommerce-library.description',
-    kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'listEcommerceKnowledge',
-    columns: [COL_TITLE, COL_KIND, COL_STATUS, COL_TIME],
-  },
-  {
-    id: 'library-skills',
-    group: 'E',
-    route: '/admin/library/skills',
-    titleKey: 'admin.config.library-skills.title',
-    descriptionKey: 'admin.config.library-skills.description',
-    kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'listEcommerceSkills',
-    columns: [COL_NAME, COL_KIND, COL_STATUS],
-  },
-  {
-    id: 'library-categories',
-    group: 'E',
-    route: '/admin/library/categories',
-    titleKey: 'admin.config.library-categories.title',
-    descriptionKey: 'admin.config.library-categories.description',
-    kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'listEcommerceCategories',
-    columns: [COL_NAME, COL_KIND, COL_DESC],
-  },
-
   // ── F 系统设置 ────────────────────────────────────────────────────────────
   {
     id: 'appearance',
@@ -854,19 +788,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getPolicySetting',
     policyKey: 'drawing_engine',
     fields: DRAWING_ENGINE_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'runtime-policy',
-    group: 'F',
-    route: '/admin/settings/runtime-policy',
-    titleKey: 'admin.config.runtime-policy.title',
-    descriptionKey: 'admin.config.runtime-policy.description',
-    kind: 'form',
-    // 后端 SeedDefaults 已写入四组空对象的合法默认行；表单读到即可编辑保存。
-    port: 'getPolicySetting',
-    policyKey: 'runtime_policy',
-    fields: RUNTIME_POLICY_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {

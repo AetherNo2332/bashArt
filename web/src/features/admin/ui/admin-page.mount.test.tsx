@@ -127,7 +127,6 @@ describe('admin 页面外壳（未接入回退）', () => {
       '/admin/settings/access',
       '/admin/settings/appearance',
       '/admin/settings/email',
-      '/admin/settings/runtime-policy',
       '/admin/announcements',
     ]
     const gapTexts = [

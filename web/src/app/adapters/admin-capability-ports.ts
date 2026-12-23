@@ -109,7 +109,6 @@ import type {
   PaymentChannelPorts,
   BillingPorts,
   SkillToolPorts,
-  EcommercePorts,
   PolicySettingPorts,
   PolicySettingUnavailable,
   AssetResourcePorts,
@@ -697,22 +696,6 @@ const INTERCEPTION_MAPPER: PolicyMapper = {
   }),
 }
 
-/** runtime_policy：整份复合对象在表单里以 JSON 文本编辑。 */
-const RUNTIME_POLICY_MAPPER: PolicyMapper = {
-  toRow: (setting) => ({
-    policy: JSON.stringify(recordOf(setting.value)),
-    revision: setting.revision,
-  }),
-  toValue: (draft) => {
-    if (typeof draft.policy !== 'string' || draft.policy.trim() === '') return {}
-    try {
-      return recordOf(JSON.parse(draft.policy))
-    } catch {
-      return {}
-    }
-  },
-}
-
 function mapperFor(scope: string): PolicyMapper {
   switch (scope) {
     case 'storage.system':
@@ -723,8 +706,6 @@ function mapperFor(scope: string): PolicyMapper {
       return AUTO_REFUND_MAPPER
     case 'response_interception':
       return INTERCEPTION_MAPPER
-    case 'runtime_policy':
-      return RUNTIME_POLICY_MAPPER
     case 'site_appearance':
       return APPEARANCE_MAPPER
     default:
@@ -2389,14 +2370,6 @@ export function createAdminCapabilityPorts(
     listAgentLessons: fallback.listAgentLessons,
   }
 
-  // ── EcommercePorts 轴实现 ───────────────────────────────────────────
-  const axisEcommerce: EcommercePorts = {
-    getEcommerceAgentConfig: fallback.getEcommerceAgentConfig,
-    listEcommerceKnowledge: fallback.listEcommerceKnowledge,
-    listEcommerceSkills: fallback.listEcommerceSkills,
-    listEcommerceCategories: fallback.listEcommerceCategories,
-  }
-
   // ── PolicySettingPorts 轴实现 ───────────────────────────────────────────
   const axisPolicySetting: PolicySettingPorts = {
     async getPolicySetting(scope: string): Promise<AdminRow | PolicySettingUnavailable> {
@@ -2806,7 +2779,6 @@ export function createAdminCapabilityPorts(
     ...axisPaymentChannel,
     ...axisBilling,
     ...axisSkillTool,
-    ...axisEcommerce,
     ...axisPolicySetting,
     ...axisAssetResource,
     ...axisAssetJob,

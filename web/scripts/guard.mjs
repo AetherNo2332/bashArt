@@ -120,12 +120,12 @@
  *      疑似重复对（logs/overview、login-logs/email-logs、access/email、storage/storage-access、
  *      workbench-tools/pose-library）实读均为不同路径，不是别名 / 重定向；注册表不维护老地址
  *      重定向，因此按 route 模板字面值判唯一、不同路径一律允许。
- *  G44 管理员策略入口冻结（OD-2026-12-23-13，待 B4）：扫 registry.ts 条目——新增条目出现
- *      `policyKey === 'runtime_policy'`，或 `fields` 仅含单个 `kind: 'json'` 文本域承载
- *      复合策略 → 判红；存量 `runtime-policy` 条目登记在显式 legacy（未知 id 一律视为新增）。
+ *  G44 管理员策略入口冻结（OD-2026-12-23-13，B4 已退场 runtime_policy）：扫 registry.ts 条目——
+ *      出现 `policyKey === 'runtime_policy'`（该聚合键已退场，出现即红），或 `fields` 仅含单个
+ *      `kind: 'json'` 文本域承载复合策略 → 判红；存量条目 legacy 清单已清空，任何条目均按新增判。
  *      同时对 `app/adapters/admin-capability-ports.ts` 的 `mapperFor` 按策略 key 分支的
- *      硬编码形状映射做冻结：当前 key 清单固化进 legacy，出现清单外新增 key→形状映射即判红
- *      （含 `RUNTIME_POLICY_MAPPER` 这类存量 mapper 被新 key 复用）。静态判定的边界：只认
+ *      硬编码形状映射做冻结：存量 key 清单固化进 legacy（后续能力包迁移再逐个收缩），
+ *      出现清单外新增 key→形状映射即判红。静态判定的边界：只认
  *      `mapperFor` 函数体里的 `case '<key>':` 与 `scope === '<key>'` 两种显式分支。
  *
  *  端口类规则的扫描范围（G20 / G21 / G22a / G22b / G24 / G24b）：= feature 域的端口声明区——
@@ -217,7 +217,7 @@ const HARD_RULES = new Map([
   ['G40', 'shared/ 不得声明端口轴'],
   ['G41', '顶层目录必须属于已登记的分层清单'],
   ['G43', '管理员配置注册表完整性：registry.ts 的 id 与 route 模板唯一'],
-  ['G44', '管理员策略入口冻结：runtime_policy / 单 json 文本域 / mapperFor 清单外 key 映射'],
+  ['G44', '管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 清单外 key 映射'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
   ['handwritten-limit-mirror', '手写跨端数值清单（真源在后端生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
@@ -1305,12 +1305,13 @@ const ADMIN_PORTS_REL = 'app/adapters/admin-capability-ports.ts'
  */
 
 /**
- * G44 存量 legacy（B4 收口后删除）：允许保留的 runtime_policy 入口 config id。
- * 存量条目写进显式 legacy，清单外任何新增条目命中 runtime_policy / 单 json 复合域即判红。
+ * G44 存量 legacy：runtime_policy 聚合键已退场（B4），入口清单清空——任何条目命中
+ * runtime_policy / 单 json 复合域即判红。
  */
-const ADMIN_POLICY_ENTRY_LEGACY = new Set(['runtime-policy'])
+const ADMIN_POLICY_ENTRY_LEGACY = new Set()
 /**
- * G44 存量 legacy（B4 收口后删除）：mapperFor 里既有的 key→形状分支。
+ * G44 存量 legacy：mapperFor 里既有的 key→形状分支（runtime_policy 已随 B4 退场删除；
+ * 其余存量 key 保留，后续能力包迁移再逐个收缩）。
  * 出现清单外新增 key→形状映射即判红；不改写既有分支，避免把存量与新增混为一谈。
  */
 const ADMIN_POLICY_MAPPER_LEGACY = new Set([
@@ -1318,7 +1319,6 @@ const ADMIN_POLICY_MAPPER_LEGACY = new Set([
   'allow_user_s3',
   'auto_refund_enabled',
   'response_interception',
-  'runtime_policy',
   'site_appearance',
 ])
 
@@ -1531,7 +1531,7 @@ for (const file of files) {
         }
       }
     }
-    // G44 registry 侧：新增条目使用 runtime_policy 聚合键，或 fields 仅含单个 kind: 'json' 文本域即红。
+    // G44 registry 侧：条目使用已退场的 runtime_policy 聚合键，或 fields 仅含单个 kind: 'json' 文本域即红。
     if (entries !== null) {
       for (const entry of entries) {
         const legacy = entry.id !== null && ADMIN_POLICY_ENTRY_LEGACY.has(entry.id)
@@ -1542,7 +1542,7 @@ for (const file of files) {
             file,
             entry.policyKeyLine,
             'G44',
-            `新增管理员配置条目使用 runtime_policy 聚合键：${label}（该聚合键待 B4 退场，不得新增入口）`,
+            `新增管理员配置条目使用 runtime_policy 聚合键：${label}（该聚合键已退场，不得出现入口）`,
           )
         }
         if (
