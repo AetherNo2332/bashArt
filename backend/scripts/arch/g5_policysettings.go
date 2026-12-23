@@ -1,0 +1,680 @@
+package main
+
+import (
+	"go/ast"
+	"go/token"
+	"io/fs"
+	"path"
+	"sort"
+	"strings"
+)
+
+// policysettings consumer-contract and policy-key guards (2026-12-23).
+//
+// Ruling: docs/design/gen2/admin-settings-capability-policy-2026-12-23.md
+// (OD-2026-12-23-13). Policy definitions (keys, DTOs, validation, defaults)
+// belong to the capability that owns the policy; policysettings is generic KV
+// persistence + revision CAS + audit + fail-closed snapshot + read-only
+// catalogue only. These three guards freeze the stock migration surface with
+// explicit ledgers and make any new consumer-specific surface red.
+
+const (
+	rulePSAPIFreeze     = "G5-PS-API-FREEZE"
+	rulePSKeySource     = "G5-PS-KEY-SOURCE"
+	rulePSRuntimeFreeze = "G5-PS-RUNTIME-FREEZE"
+
+	psAPIDir           = "capability/policysettings/api"
+	psAPILegacyFile    = "scripts/arch/policysettings-consumer-legacy.txt"
+	psKeyLegacyFile    = "scripts/arch/policysettings-key-legacy.txt"
+	psRuntimeAllowFile = "scripts/arch/runtime-policy-allowlist.txt"
+)
+
+// psGenericAPITypes are generic KV / persistence-port / key-catalogue
+// vocabulary that any api/ contract may legitimately declare; they are NOT
+// consumer-specific policy DTOs and therefore never need a freeze entry:
+//   - Deps / Store / Values: every capability api declares its own Deps and
+//     persistence ports (Store/Values); the same name in two api packages is
+//     the normal port shape, not a duplicated policy contract.
+//   - Snapshot: the generic multi-key read value (a requested key missing from
+//     Values is a configuration hole), not a business policy DTO.
+//   - CredentialCodec: the transport-neutral seal/open port shared with
+//     capability/assets/api.
+//   - KeySpec / Setting / KeyDescriptor: the generic key-catalogue vocabulary
+//     (catalogue entry, one KV row, read-only catalogue projection). The newly
+//     added catalog DTO KeyDescriptor and the KeySpec.Owner field are generic
+//     catalogue metadata and must not be mistaken for a consumer policy DTO.
+var psGenericAPITypes = map[string]bool{
+	"Deps":            true,
+	"Store":           true,
+	"Values":          true,
+	"Snapshot":        true,
+	"CredentialCodec": true,
+	"KeySpec":         true,
+	"Setting":         true,
+	"KeyDescriptor":   true,
+}
+
+// psGenericAPIConsts are generic contract constants (the snapshot fan-out cap).
+var psGenericAPIConsts = map[string]bool{
+	"MaxSnapshotKeys": true,
+}
+
+const (
+	detailPSAPIConsumerType        = "exported type %q in capability/policysettings/api is consumer-specific and not frozen: policy DTOs belong to their owning capability api/ (OD-2026-12-23-13); move it in B3 or list it in " + psAPILegacyFile
+	detailPSAPIConsumerTypeCollide = "exported type %q in capability/policysettings/api is consumer-specific and collides with the same exported type in %s; it is not frozen — move it to the owning capability api/ (OD-2026-12-23-13)"
+	detailPSAPIConsumerConst       = "exported constant %q in capability/policysettings/api is not frozen: new policy keys/constants must live in the owning capability api/ (OD-2026-12-23-13); list only stock entries in " + psAPILegacyFile
+	detailPSKeyUnresolved          = "cannot resolve the Key expression of a policysettingsapi.KeySpec in assembly: the key must resolve to an exported Key*/SettingKey* constant declared in a capability/*/api or modules/*/api package"
+	detailPSKeyNotSingle           = "custom policy key %q has %d exported Key*/SettingKey* declaration(s) in capability/*/api or modules/*/api (want exactly one): %s"
+	detailPSBuiltinForeign         = "policysettings built-in key %q is owned by %q and is not frozen in " + psKeyLegacyFile + ": foreign built-in keys are stock-only; do not add new ones"
+	detailPSBareConsumerLiteral    = "bare policysettings key literal %q in consumer code: reference the owning api/ constant instead of a string literal"
+	detailPSAssemblyStorageLiteral = "bare storage key literal %q in assembly is not frozen: storage.system / storage.setting. literals are legacy-only in " + psKeyLegacyFile
+	detailPSRuntimeRef             = "runtime_policy reference (%s) outside the freeze allowlist (" + psRuntimeAllowFile + "): runtime_policy is retiring (OD-2026-12-23-13); do not add new references"
+)
+
+// psIsAPIDir reports whether rel is a capability/*/api or modules/*/api dir.
+func psIsAPIDir(rel string) bool {
+	d := DomainRoot(rel)
+	return d != "" && rel == d+"/api"
+}
+
+// psReadLedgerLines reads a module-relative ledger and returns its non-empty,
+// non-comment lines.
+func psReadLedgerLines(p *Project, rel string) []string {
+	body, err := fs.ReadFile(p.FS, path.Join(p.Root, rel))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(body), "\n") {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+func psReadLineSet(p *Project, rel string) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range psReadLedgerLines(p, rel) {
+		out[line] = true
+	}
+	return out
+}
+
+// psReadAPILegacy reads the freeze ledger of G5-PS-API-FREEZE: each entry is
+// "<kind> <name>" (kind is "type" or "const"); trailing "# ..." annotations
+// name the owning capability and the B3 migration batch.
+func psReadAPILegacy(p *Project) map[string]bool {
+	out := map[string]bool{}
+	for _, line := range psReadLedgerLines(p, psAPILegacyFile) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		out[fields[0]+" "+fields[1]] = true
+	}
+	return out
+}
+
+// --- G5-PS-API-FREEZE -------------------------------------------------------
+
+func g5PSAPIFreeze(p *Project) []Finding {
+	var out []Finding
+	legacy := psReadAPILegacy(p)
+	collisions := psOtherAPIExportedTypes(p)
+	pkg := p.Package(psAPIDir)
+	if pkg == nil {
+		return nil
+	}
+	for _, sf := range pkg.Files {
+		for _, d := range exportedDecls(sf) {
+			switch d.kind {
+			case declType:
+				if psGenericAPITypes[d.name] {
+					continue
+				}
+				if legacy["type "+d.name] {
+					continue
+				}
+				detail := fmtStr(detailPSAPIConsumerType, d.name)
+				if pkgs := collisions[d.name]; len(pkgs) > 0 {
+					detail = fmtStr(detailPSAPIConsumerTypeCollide, d.name, strings.Join(pkgs, ", "))
+				}
+				out = append(out, Finding{Rule: rulePSAPIFreeze, Path: sf.Rel, Line: lineOf(sf, d.node), Detail: detail})
+			case declConst:
+				if psGenericAPIConsts[d.name] {
+					continue
+				}
+				if legacy["const "+d.name] {
+					continue
+				}
+				out = append(out, Finding{Rule: rulePSAPIFreeze, Path: sf.Rel, Line: lineOf(sf, d.node),
+					Detail: fmtStr(detailPSAPIConsumerConst, d.name)})
+			}
+		}
+	}
+	return out
+}
+
+// psOtherAPIExportedTypes maps every exported type name declared by another
+// capability/*/api or modules/*/api package to the packages declaring it.
+func psOtherAPIExportedTypes(p *Project) map[string][]string {
+	out := map[string][]string{}
+	for _, pkg := range p.Packages {
+		if !psIsAPIDir(pkg.Rel) || pkg.Rel == psAPIDir {
+			continue
+		}
+		for _, sf := range pkg.Files {
+			for _, d := range exportedDecls(sf) {
+				if d.kind != declType {
+					continue
+				}
+				out[d.name] = append(out[d.name], pkg.Rel)
+			}
+		}
+	}
+	for name, pkgs := range out {
+		sort.Strings(pkgs)
+		out[name] = pkgs
+	}
+	return out
+}
+
+// --- G5-PS-KEY-SOURCE -------------------------------------------------------
+
+// psKeyLegacy is the freeze ledger of the key single-source rule.
+type psKeyLegacy struct {
+	builtinKeys map[string]bool // policysettings built-in keys owned by others
+	customKeys  map[string]bool // stock assembly custom keys frozen as-is
+	literals    map[string]bool // "assembly/<file> <literal>" storage literals
+}
+
+func psReadKeyLegacy(p *Project) psKeyLegacy {
+	l := psKeyLegacy{
+		builtinKeys: map[string]bool{},
+		customKeys:  map[string]bool{},
+		literals:    map[string]bool{},
+	}
+	for _, line := range psReadLedgerLines(p, psKeyLegacyFile) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		switch fields[0] {
+		case "builtin":
+			l.builtinKeys[fields[1]] = true
+		case "custom":
+			l.customKeys[fields[1]] = true
+		case "literal":
+			if len(fields) >= 3 {
+				l.literals[fields[1]+" "+fields[2]] = true
+			}
+		}
+	}
+	return l
+}
+
+type psKeyDecl struct {
+	pkg  string
+	name string
+	file string
+	line int
+}
+
+type psKeyUse struct {
+	key      string
+	file     string
+	line     int
+	resolved bool
+}
+
+type psBuiltinKey struct {
+	key   string
+	owner string
+	file  string
+	line  int
+}
+
+func g5PSKeySource(p *Project) []Finding {
+	var out []Finding
+	legacy := psReadKeyLegacy(p)
+	apiKeys := psAPIKeyConsts(p)
+	uses := psAssemblyKeySpecKeys(p)
+
+	// 1. Every custom key passed through assembly KeySpec{Key: ...} must have
+	// exactly one exported Key*/SettingKey* declaration in an api/ package.
+	for _, u := range uses {
+		if !u.resolved {
+			out = append(out, Finding{Rule: rulePSKeySource, Path: u.file, Line: u.line, Detail: detailPSKeyUnresolved})
+			continue
+		}
+		decls := apiKeys[u.key]
+		if len(decls) == 1 || legacy.customKeys[u.key] {
+			continue
+		}
+		out = append(out, Finding{Rule: rulePSKeySource, Path: u.file, Line: u.line,
+			Detail: fmtStr(detailPSKeyNotSingle, u.key, len(decls), psFormatKeyDecls(decls))})
+	}
+
+	// 2. policysettings built-in keys owned by another capability are frozen:
+	// the stock rows are allowed, any new foreign built-in key is red.
+	for _, b := range psPolicysettingsBuiltinKeys(p) {
+		if b.owner == "" || b.owner == "policysettings" || legacy.builtinKeys[b.key] {
+			continue
+		}
+		out = append(out, Finding{Rule: rulePSKeySource, Path: b.file, Line: b.line,
+			Detail: fmtStr(detailPSBuiltinForeign, b.key, b.owner)})
+	}
+
+	// 3. capability/** and modules/** production code may not use bare string
+	// literals of a known policy key; the owning api/ constant is the one source.
+	known := psKnownPolicyKeys(p, apiKeys, uses)
+	out = append(out, psConsumerLiteralFindings(p, known)...)
+
+	// 4. assembly storage.system / storage.setting. literals are legacy-only.
+	out = append(out, psAssemblyStorageLiteralFindings(p, legacy)...)
+	return out
+}
+
+// psAPIKeyConsts indexes every exported Key*/SettingKey* string constant of
+// every capability/*/api and modules/*/api package by its value.
+func psAPIKeyConsts(p *Project) map[string][]psKeyDecl {
+	out := map[string][]psKeyDecl{}
+	for _, pkg := range p.Packages {
+		if !psIsAPIDir(pkg.Rel) {
+			continue
+		}
+		consts := packageStringConsts(pkg)
+		for _, sf := range pkg.Files {
+			for _, d := range exportedDecls(sf) {
+				if d.kind != declConst {
+					continue
+				}
+				if !psIsKeyConstName(d.name) {
+					continue
+				}
+				v, ok := consts[d.name]
+				if !ok {
+					continue
+				}
+				out[v] = append(out[v], psKeyDecl{pkg: pkg.Rel, name: d.name, file: sf.Rel, line: lineOf(sf, d.node)})
+			}
+		}
+	}
+	return out
+}
+
+// psIsKeyConstName reports whether name is an exported setting-key constant:
+// Key* (policysettings and other capabilities) or SettingKey* (affiliate).
+// The owning api package's Key*/SettingKey* constant is the single declaration
+// of a policy key; a stock key declared under another name (drama's
+// FeatureDramaEnabled) is frozen in the legacy ledger, never accepted silently.
+func psIsKeyConstName(name string) bool {
+	return strings.HasPrefix(name, "Key") || strings.HasPrefix(name, "SettingKey")
+}
+
+func psFormatKeyDecls(decls []psKeyDecl) string {
+	if len(decls) == 0 {
+		return "(none declared)"
+	}
+	parts := make([]string, 0, len(decls))
+	for _, d := range decls {
+		parts = append(parts, d.pkg+"."+d.name+" ("+d.file+":"+itoa(d.line)+")")
+	}
+	return strings.Join(parts, ", ")
+}
+
+func psKnownPolicyKeys(p *Project, apiKeys map[string][]psKeyDecl, uses []psKeyUse) map[string]bool {
+	known := map[string]bool{}
+	for k := range apiKeys {
+		known[k] = true
+	}
+	for _, b := range psPolicysettingsBuiltinKeys(p) {
+		if b.key != "" {
+			known[b.key] = true
+		}
+	}
+	for _, u := range uses {
+		if u.resolved && u.key != "" {
+			known[u.key] = true
+		}
+	}
+	known["storage.system"] = true
+	known["storage.setting."] = true
+	return known
+}
+
+func psIsKeySpecType(expr ast.Expr) bool {
+	if expr == nil {
+		return false
+	}
+	switch e := unparenExpr(expr).(type) {
+	case *ast.Ident:
+		return e.Name == "KeySpec"
+	case *ast.SelectorExpr:
+		return e.Sel.Name == "KeySpec"
+	}
+	return false
+}
+
+func psResolveStringExpr(p *Project, sf *SourceFile, pkg *Package, expr ast.Expr) (string, bool) {
+	if expr == nil {
+		return "", false
+	}
+	switch e := unparenExpr(expr).(type) {
+	case *ast.BasicLit:
+		if e.Kind == token.STRING {
+			return unquoteGoString(e.Value)
+		}
+	case *ast.Ident:
+		if pkg != nil {
+			if v, ok := packageStringConsts(pkg)[e.Name]; ok {
+				return v, true
+			}
+		}
+	case *ast.SelectorExpr:
+		id, ok := e.X.(*ast.Ident)
+		if !ok {
+			return "", false
+		}
+		target := p.PackageByImport(aliasPath(sf)[id.Name])
+		if target == nil {
+			return "", false
+		}
+		if v, ok := packageStringConsts(target)[e.Sel.Name]; ok {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+func psExtractKeySpecKey(p *Project, sf *SourceFile, pkg *Package, cl *ast.CompositeLit) (psKeyUse, bool) {
+	for _, elt := range cl.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		id, ok := kv.Key.(*ast.Ident)
+		if !ok || id.Name != "Key" {
+			continue
+		}
+		val, resolved := psResolveStringExpr(p, sf, pkg, kv.Value)
+		return psKeyUse{key: val, file: sf.Rel, line: lineOf(sf, kv), resolved: resolved}, true
+	}
+	return psKeyUse{}, false
+}
+
+// psAssemblyKeySpecKeys collects every KeySpec{Key: ...} literal under
+// assembly/, including the elided element form inside []policysettingsapi.KeySpec.
+func psAssemblyKeySpecKeys(p *Project) []psKeyUse {
+	var out []psKeyUse
+	for _, pkg := range p.Packages {
+		if pkg.Rel != "assembly" && !strings.HasPrefix(pkg.Rel, "assembly/") {
+			continue
+		}
+		for _, sf := range pkg.Files {
+			ast.Inspect(sf.AST, func(n ast.Node) bool {
+				cl, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				if psIsKeySpecType(cl.Type) {
+					if use, ok := psExtractKeySpecKey(p, sf, pkg, cl); ok {
+						out = append(out, use)
+					}
+					return false
+				}
+				if at, ok := cl.Type.(*ast.ArrayType); ok && psIsKeySpecType(at.Elt) {
+					for _, elt := range cl.Elts {
+						inner, ok := elt.(*ast.CompositeLit)
+						if !ok {
+							continue
+						}
+						if use, ok := psExtractKeySpecKey(p, sf, pkg, inner); ok {
+							out = append(out, use)
+						}
+					}
+					return false
+				}
+				return true
+			})
+		}
+	}
+	return out
+}
+
+func psExtractBuiltin(p *Project, sf *SourceFile, pkg *Package, cl *ast.CompositeLit) (psBuiltinKey, bool) {
+	b := psBuiltinKey{file: sf.Rel, line: lineOf(sf, cl)}
+	foundKey := false
+	for _, elt := range cl.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		id, ok := kv.Key.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		switch id.Name {
+		case "Key":
+			v, ok := psResolveStringExpr(p, sf, pkg, kv.Value)
+			if !ok {
+				return psBuiltinKey{}, false
+			}
+			b.key = v
+			b.line = lineOf(sf, kv)
+			foundKey = true
+		case "Owner":
+			if lit, ok := unparenExpr(kv.Value).(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if v, ok := unquoteGoString(lit.Value); ok {
+					b.owner = v
+				}
+			}
+		}
+	}
+	return b, foundKey
+}
+
+// psPolicysettingsBuiltinKeys reads builtinKeySpecs in capability/policysettings
+// and returns each built-in key with its declared Owner tag.
+func psPolicysettingsBuiltinKeys(p *Project) []psBuiltinKey {
+	var out []psBuiltinKey
+	pkg := p.Package("capability/policysettings")
+	if pkg == nil {
+		return nil
+	}
+	for _, sf := range pkg.Files {
+		for _, d := range sf.AST.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Name.Name != "builtinKeySpecs" || fd.Body == nil {
+				continue
+			}
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				cl, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				if psIsKeySpecType(cl.Type) {
+					if b, ok := psExtractBuiltin(p, sf, pkg, cl); ok {
+						out = append(out, b)
+					}
+					return false
+				}
+				if at, ok := cl.Type.(*ast.ArrayType); ok && psIsKeySpecType(at.Elt) {
+					for _, elt := range cl.Elts {
+						inner, ok := elt.(*ast.CompositeLit)
+						if !ok {
+							continue
+						}
+						if b, ok := psExtractBuiltin(p, sf, pkg, inner); ok {
+							out = append(out, b)
+						}
+					}
+					return false
+				}
+				return true
+			})
+		}
+	}
+	return out
+}
+
+// psSkipLiteralPositions marks string literals that are not bare key uses:
+// import paths, struct tags and exported const declarations in api/ packages
+// (the single-source declaration itself).
+func psSkipLiteralPositions(sf *SourceFile, isAPI bool) map[token.Pos]bool {
+	skip := map[token.Pos]bool{}
+	for _, imp := range sf.AST.Imports {
+		if imp.Path != nil {
+			skip[imp.Path.Pos()] = true
+		}
+	}
+	ast.Inspect(sf.AST, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.StructType:
+			if x.Fields != nil {
+				for _, f := range x.Fields.List {
+					if f.Tag != nil {
+						skip[f.Tag.Pos()] = true
+					}
+				}
+			}
+		case *ast.GenDecl:
+			if !isAPI || x.Tok != token.CONST {
+				return true
+			}
+			for _, spec := range x.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				exported := false
+				for _, nm := range vs.Names {
+					if isExported(nm.Name) {
+						exported = true
+						break
+					}
+				}
+				if !exported {
+					continue
+				}
+				for _, v := range vs.Values {
+					if lit, ok := v.(*ast.BasicLit); ok {
+						skip[lit.Pos()] = true
+					}
+				}
+			}
+		}
+		return true
+	})
+	return skip
+}
+
+func psConsumerLiteralFindings(p *Project, known map[string]bool) []Finding {
+	var out []Finding
+	for _, pkg := range p.Packages {
+		cl := ClassOf(pkg.Rel)
+		if cl != ClassCapability && cl != ClassModules {
+			continue
+		}
+		if strings.HasPrefix(pkg.Rel, "capability/policysettings") {
+			continue
+		}
+		isAPI := psIsAPIDir(pkg.Rel)
+		for _, sf := range pkg.Files {
+			skip := psSkipLiteralPositions(sf, isAPI)
+			ast.Inspect(sf.AST, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING || skip[lit.Pos()] {
+					return true
+				}
+				v, ok := unquoteGoString(lit.Value)
+				if !ok {
+					return true
+				}
+				if !known[v] && !strings.HasPrefix(v, "storage.setting.") {
+					return true
+				}
+				out = append(out, Finding{Rule: rulePSKeySource, Path: sf.Rel, Line: lineOf(sf, lit),
+					Detail: fmtStr(detailPSBareConsumerLiteral, v)})
+				return true
+			})
+		}
+	}
+	return out
+}
+
+func psAssemblyStorageLiteralFindings(p *Project, legacy psKeyLegacy) []Finding {
+	var out []Finding
+	for _, pkg := range p.Packages {
+		if pkg.Rel != "assembly" && !strings.HasPrefix(pkg.Rel, "assembly/") {
+			continue
+		}
+		for _, sf := range pkg.Files {
+			skip := psSkipLiteralPositions(sf, false)
+			ast.Inspect(sf.AST, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING || skip[lit.Pos()] {
+					return true
+				}
+				v, ok := unquoteGoString(lit.Value)
+				if !ok {
+					return true
+				}
+				if v != "storage.system" && v != "storage.setting." && !strings.HasPrefix(v, "storage.setting.") {
+					return true
+				}
+				if legacy.literals[sf.Rel+" "+v] {
+					return true
+				}
+				out = append(out, Finding{Rule: rulePSKeySource, Path: sf.Rel, Line: lineOf(sf, lit),
+					Detail: fmtStr(detailPSAssemblyStorageLiteral, v)})
+				return true
+			})
+		}
+	}
+	return out
+}
+
+// --- G5-PS-RUNTIME-FREEZE ---------------------------------------------------
+
+func g5PSRuntimeFreeze(p *Project) []Finding {
+	var out []Finding
+	allow := psReadLineSet(p, psRuntimeAllowFile)
+	for _, pkg := range p.Packages {
+		if ClassOf(pkg.Rel) == ClassScripts {
+			continue
+		}
+		for _, sf := range pkg.Files {
+			if allow[sf.Rel] {
+				continue
+			}
+			lines := map[int]string{}
+			ast.Inspect(sf.AST, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.Ident:
+					if strings.Contains(x.Name, "RuntimePolicy") {
+						lines[lineOf(sf, x)] = x.Name
+					}
+				case *ast.BasicLit:
+					if x.Kind == token.STRING {
+						if v, ok := unquoteGoString(x.Value); ok && strings.Contains(v, "runtime_policy") {
+							lines[lineOf(sf, x)] = "runtime_policy"
+						}
+					}
+				}
+				return true
+			})
+			for ln, tok := range lines {
+				out = append(out, Finding{Rule: rulePSRuntimeFreeze, Path: sf.Rel, Line: ln,
+					Detail: fmtStr(detailPSRuntimeRef, tok)})
+			}
+		}
+	}
+	return out
+}

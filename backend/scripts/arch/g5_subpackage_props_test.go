@@ -155,14 +155,114 @@ func TestG5GenMark_RedsOnUnmarkedGeneratedFileAndGoesGreenWhenMarked(t *testing.
 	wantClean(t, runRule(t, "G5-GEN-MARK", files))
 }
 
+// --- policysettings consumer-contract / key-source / runtime-policy guards ---
+
+func TestG5PSAPIFreeze_RedsOnNewConsumerSurfaceAndGoesGreenWhenFrozen(t *testing.T) {
+	files := map[string]string{
+		"scripts/arch/policysettings-consumer-legacy.txt": "# stock freeze\ntype StockDTO # owner: identity; batch: B3\nconst KeyStock # owner: identity; batch: B3\n",
+		"capability/policysettings/api/contract.go": "package api\n\ntype Deps struct{}\ntype Store interface{}\ntype Values interface{}\ntype Snapshot struct{}\ntype CredentialCodec interface{}\ntype KeySpec struct{}\ntype Setting struct{}\ntype KeyDescriptor struct{}\ntype StockDTO struct{}\n\nconst KeyStock = \"stock.key\"\nconst MaxSnapshotKeys = 64\n",
+	}
+	wantClean(t, runRule(t, "G5-PS-API-FREEZE", files))
+
+	// A new consumer-specific type and a new constant are red until frozen.
+	files["capability/policysettings/api/contract.go"] += "\ntype NewConsumerDTO struct{}\nconst KeyNewConsumer = \"new.consumer\"\n"
+	got := runRule(t, "G5-PS-API-FREEZE", files)
+	wantFinding(t, got, "NewConsumerDTO")
+	wantFinding(t, got, "KeyNewConsumer")
+
+	// A consumer type colliding with another api package names the collision.
+	files["capability/policysettings/api/contract.go"] = "package api\n\ntype RegistrationPolicy struct{}\n"
+	files["capability/identity/api/contract.go"] = "package api\n\ntype RegistrationPolicy struct{}\n"
+	got = runRule(t, "G5-PS-API-FREEZE", files)
+	wantFinding(t, got, "collides")
+	wantFinding(t, got, "capability/identity/api")
+}
+
+func psKeySourceFixture() map[string]string {
+	return map[string]string{
+		"scripts/arch/policysettings-key-legacy.txt": "# freeze\nbuiltin foreign.key # owner: foo; batch: B3\nliteral assembly/slice1.go storage.system # legacy\n",
+		"capability/foo/api/policy.go":               "package api\n\nconst KeyFoo = \"foo.key\"\n",
+		"modules/bar/api/contract.go":                "package api\n\nconst SettingKeyBar = \"bar.key\"\n",
+		"assembly/specs.go": "package assembly\n\nimport (\n\tfooapi \"example.test/backend/capability/foo/api\"\n\tbarapi \"example.test/backend/modules/bar/api\"\n\tpolicysettingsapi \"example.test/backend/capability/policysettings/api\"\n)\n\nfunc specs() []policysettingsapi.KeySpec {\n\treturn []policysettingsapi.KeySpec{\n\t\t{Key: fooapi.KeyFoo},\n\t\t{Key: barapi.SettingKeyBar},\n\t}\n}\n",
+		"assembly/slice1.go": "package assembly\n\nconst systemKey = \"storage.system\"\n",
+		"capability/policysettings/module.go": "package policysettings\n\nfunc builtinKeySpecs() []KeySpec {\n\treturn []KeySpec{\n\t\t{Key: \"foreign.key\", Kind: \"bool\", Owner: \"foo\"},\n\t}\n}\n",
+	}
+}
+
+func TestG5PSKeySource_RedsOnUnresolvedOrDuplicateKeyAndGoesGreenWhenSingle(t *testing.T) {
+	files := psKeySourceFixture()
+	wantClean(t, runRule(t, "G5-PS-KEY-SOURCE", files))
+
+	// A bare literal Key with no api constant is red.
+	files["assembly/specs.go"] = strings.Replace(files["assembly/specs.go"], "fooapi.KeyFoo", "\"bare.key\"", 1)
+	got := runRule(t, "G5-PS-KEY-SOURCE", files)
+	wantFinding(t, got, "bare.key")
+
+	// A second declaration of the same key value is red.
+	files = psKeySourceFixture()
+	files["capability/foo/api/dup.go"] = "package api\n\nconst SettingKeyFooDup = \"foo.key\"\n"
+	got = runRule(t, "G5-PS-KEY-SOURCE", files)
+	wantFinding(t, got, "foo.key")
+	wantFinding(t, got, "has 2 exported")
+
+	// A new foreign built-in key is red until frozen.
+	files = psKeySourceFixture()
+	files["scripts/arch/policysettings-key-legacy.txt"] = "# freeze\n"
+	got = runRule(t, "G5-PS-KEY-SOURCE", files)
+	wantFinding(t, got, "foreign.key")
+	wantFinding(t, got, "owned by")
+
+	// A bare key literal in consumer code is red.
+	files = psKeySourceFixture()
+	files["capability/foo/thing/thing.go"] = "package thing\n\nconst x = \"foo.key\"\n"
+	got = runRule(t, "G5-PS-KEY-SOURCE", files)
+	wantFinding(t, got, "bare policysettings key literal")
+
+	// A new storage.system literal in assembly is red until frozen.
+	files = psKeySourceFixture()
+	files["assembly/other.go"] = "package assembly\n\nconst k = \"storage.system\"\n"
+	got = runRule(t, "G5-PS-KEY-SOURCE", files)
+	wantFinding(t, got, "storage.system")
+}
+
+func TestG5PSRuntimeFreeze_RedsOnNewReferenceAndGoesGreenWhenFrozen(t *testing.T) {
+	files := map[string]string{
+		"scripts/arch/runtime-policy-allowlist.txt": "capability/policysettings/module.go\n",
+		"capability/policysettings/module.go":       "package policysettings\n\nfunc RuntimePolicy() {}\n",
+		"assembly/workbench.go":                     "package assembly\n\nfunc timeout() { _ = RuntimePolicyView{} }\n",
+	}
+	got := runRule(t, "G5-PS-RUNTIME-FREEZE", files)
+	wantFinding(t, got, "RuntimePolicyView")
+	foundPath := false
+	for _, f := range got {
+		if f.Path == "assembly/workbench.go" {
+			foundPath = true
+		}
+	}
+	if !foundPath {
+		t.Fatalf("the finding must name assembly/workbench.go, got %v", got)
+	}
+	for _, f := range got {
+		if f.Path == "capability/policysettings/module.go" {
+			t.Fatalf("allowlisted file must be frozen: %v", f)
+		}
+	}
+	files["assembly/workbench.go"] = "package assembly\n"
+	files["assembly/workbench_test.go"] = "package assembly\n\nfunc TestX(t *testing.T) { _ = RuntimePolicyView{} }\n"
+	wantClean(t, runRule(t, "G5-PS-RUNTIME-FREEZE", files))
+}
+
 // newHardRuleFixtures binds every hard rule added after the pre-subpackage
 // guard set to its fixture. The meta test below fails when a new hard rule
 // is registered without one.
 var newHardRuleFixtures = map[string]func(*testing.T){
-	"G5-IO-ROSTER": TestG5IORoster_RedsOnRosterSiblingAndGoesGreenWhenRemoved,
-	"G5-SUB-HTTP":  TestG5SubHTTP_RedsOnHTTPInSubpackageRootAndGoesGreenWhenRemoved,
-	"G5-SQL-SINK":  TestG5SQLSink_RedsOnStatementOutsideStoreAndGoesGreenWhenMoved,
-	"G5-GEN-MARK":  TestG5GenMark_RedsOnUnmarkedGeneratedFileAndGoesGreenWhenMarked,
+	"G5-IO-ROSTER":         TestG5IORoster_RedsOnRosterSiblingAndGoesGreenWhenRemoved,
+	"G5-SUB-HTTP":          TestG5SubHTTP_RedsOnHTTPInSubpackageRootAndGoesGreenWhenRemoved,
+	"G5-SQL-SINK":          TestG5SQLSink_RedsOnStatementOutsideStoreAndGoesGreenWhenMoved,
+	"G5-GEN-MARK":          TestG5GenMark_RedsOnUnmarkedGeneratedFileAndGoesGreenWhenMarked,
+	"G5-PS-API-FREEZE":     TestG5PSAPIFreeze_RedsOnNewConsumerSurfaceAndGoesGreenWhenFrozen,
+	"G5-PS-KEY-SOURCE":     TestG5PSKeySource_RedsOnUnresolvedOrDuplicateKeyAndGoesGreenWhenSingle,
+	"G5-PS-RUNTIME-FREEZE": TestG5PSRuntimeFreeze_RedsOnNewReferenceAndGoesGreenWhenFrozen,
 }
 
 // TestHardRules_EveryHardRuleHasFixture is the meta guard of the guard

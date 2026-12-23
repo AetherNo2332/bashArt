@@ -1,0 +1,13 @@
+# Freeze allowlist for G5-PS-RUNTIME-FREEZE (2026-12-23).
+#
+# Ruling: OD-2026-12-23-13 — runtime_policy is retiring (migrate first, then
+# delete; no compatibility layer). The files below are the MEASURED stock
+# references in production .go files. Do not add files: a new production file
+# referencing runtime_policy / KeyRuntimePolicy / RuntimePolicy /
+# RuntimePolicyView is red until this aggregate key is gone.
+#
+# Format: <module-relative path>
+assembly/workbench.go
+capability/policysettings/api/contract.go
+capability/policysettings/module.go
+capability/policysettings/policy/policy.go
