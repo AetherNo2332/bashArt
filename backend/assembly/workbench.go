@@ -27,6 +27,7 @@ import (
 	protocolsurface "bashart/backend/capability/protocol/surface/http"
 	"bashart/backend/capability/provider"
 	providerapi "bashart/backend/capability/provider/api"
+	providersurface "bashart/backend/capability/provider/surface/http"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/capability/task/authorization"
@@ -229,6 +230,19 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	out.Provider = providerModule
+	// The provider outbound policy document has exactly one administrator read /
+	// write surface: the upstream request timeout. The capability module is the
+	// port, so no adapter is needed; the actor gate is the shared administrator
+	// resolver.
+	providerPolicyHandler, err := providersurface.New(providersurface.Deps{
+		Policy: providerModule,
+		AdminActor: func(r *http.Request) (string, error) {
+			return adminActor(slice1.Identity)(r.Context(), r)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
 	protocolModule, err := protocol.New(protocolapi.Deps{Adapters: providerModule.Adapters()})
 	if err != nil {
 		return nil, err
@@ -358,6 +372,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/user-groups/", logicalHandler)
 	out.Routes.Handle("/admin/protocols", protocolHandler)
 	out.Routes.Handle("/admin/protocols/", protocolHandler)
+	out.Routes.Handle(providersurface.AdminPolicyRoute, providerPolicyHandler)
+	out.Routes.Handle(providersurface.AdminPolicyResetRoute, providerPolicyHandler)
 	out.Routes.Handle("/admin/tasks", taskHandler)
 	// The task policy routes are exact paths served by the same handler; the
 	// handler matches them verbatim inside ServeHTTP (capability/task/surface/http
