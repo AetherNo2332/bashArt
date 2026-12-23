@@ -644,6 +644,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - policysettings 退场：`7ce653664` — `refactor(policysettings): 退场 runtime_policy 聚合键与旧 task 键常量`（allowlist 归零）。
 - quota 同形 DTO 退场：`bbebd9324` — `refactor(policysettings): 退场 storage.quota_policy 同形 DTO，真源归 storagequota`。
 - 前端 task 策略页：`81e8069ca` — `feat(admin-web): task.policy 管理员策略页`。
+- 前端 identity 策略页：`64d7aefcc` — `feat(admin-web): identity.policy 管理员策略页`。
 - 前端测试去竞态：`cf26062f4` — `test(drama): 消除全量并发下 use-drama-studio 用例的固定 sleep 竞态`。
 - B5/B6 施工提交：待完成后回填。
 

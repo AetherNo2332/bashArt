@@ -249,6 +249,7 @@
 - **policysettings 退场收口**（提交 `7ce653664`）：删除 `KeyRuntimePolicy` / `RuntimePolicy` / `RuntimePolicyView` 与两个旧 task 键常量（`KeyTaskMaxConcurrency`、`KeyTaskExecutionTimeoutSeconds`）及其默认/归一化/校验/解码与测试；`backend/scripts/arch/runtime-policy-allowlist.txt` 归零（保留文件与头注释），两份 legacy 台账同步收缩。
 - **`storage.quota_policy` 同形 DTO 退场**（提交 `bbebd9324`）：storagequota 自持键常量 `storagequotaapi.KeyStorageQuotaPolicy`；assembly 以通用 `{Key, Kind: "json", Owner: "storagequota"}` KeySpec + `storageQuotaPolicyStore`（`policy_document_adapter.go`）取代原 DTO 映射，删除 `assembly/quota_policy_adapter.go` 及其测试；policysettings 删除 `StorageQuotaPolicy`/`QuotaPlanCapacity`/`QuotaUserOverride`、三个 typed 方法与第二套默认/校验，`G5-PS-API-FREEZE`/`G5-PS-KEY-SOURCE` 台账相应收缩。
 - **前端 task 策略页**（提交 `81e8069ca`）：`web/src/capabilities/task/policy.ts` 声明 `TASK_POLICY_FIELDS` 元数据（key/wire/区间/默认），`features/admin` 的轴、hook、表单、面板与 registry 条目（kind `task-policy`）全部由其派生，`mapperFor` 零改动（无新增 G44 key）；端口面 22 轴 / 128 方法；i18n 3376 → 3408 keys。`identity.policy` 页与 `assets.policy` 页为后续同构施工。
+- **前端 identity 策略页**（提交 `64d7aefcc`）：与 task 页同构，`web/src/capabilities/identity/policy.ts` 声明四个频控字段元数据（`register_per_hour` 30、`email_code_per_hour` 60、`login_ip_per_ten_minutes` 50、`login_account_per_ten_minutes` 10，区间 1..999999）；`mapperFor` 零改动；端口面 23 轴 / 131 方法；i18n 3408 → 3437 keys。
 - **前端测试去竞态**（提交 `cf26062f4`）：`web/src/features/drama/hooks/use-drama-studio.test.tsx` 的固定 `sleep(20)` 改为等待派生门（`studio.confirm`/`advance` 就绪），消除全量并发下既有 flake。
 
 ---
@@ -312,4 +313,5 @@
 - policysettings 退场：`7ce653664`（`refactor(policysettings): 退场 runtime_policy 聚合键与旧 task 键常量`）。
 - quota 同形 DTO 退场：`bbebd9324`（`refactor(policysettings): 退场 storage.quota_policy 同形 DTO，真源归 storagequota`）。
 - 前端 task 策略页：`81e8069ca`（`feat(admin-web): task.policy 管理员策略页`）。
+- 前端 identity 策略页：`64d7aefcc`（`feat(admin-web): identity.policy 管理员策略页`）。
 - 前端测试去竞态：`cf26062f4`（`test(drama): 消除全量并发下 use-drama-studio 用例的固定 sleep 竞态`）。

@@ -42,6 +42,7 @@
 | policysettings 退场 | 7ce653664 | 删 runtime_policy 聚合键（键/类型/视图/默认/校验/解码）与两个旧 task 键常量；runtime-policy-allowlist 归零 |
 | storage.quota_policy 退场 | bbebd9324 | storagequota 自持 `KeyStorageQuotaPolicy`；assembly 通用 json KeySpec + storageQuotaPolicyStore；删 quota_policy_adapter 与 policysettings 同形 DTO |
 | 前端 task 策略页 | 81e8069ca | `web/src/capabilities/task/policy.ts` 字段元数据 + 端口/适配器/表单/面板；registry kind `task-policy`；i18n 3408 keys；verify 绿 |
+| 前端 identity 策略页 | 64d7aefcc | 同构页（4 个频控字段）；端口面 23 轴 / 131 方法；i18n 3437 keys；verify 1769 tests 绿 |
 | 前端测试去竞态 | cf26062f4 | `use-drama-studio.test.tsx` 固定 sleep 改为等待派生门（全量并发下的既有 flake） |
 
 新增策略键与端点现状：
@@ -98,7 +99,7 @@
 
 ## 4. P1 — 前端后续（策略页接线 + 占位清理）
 
-> 进度（2026-12-23 本轮）：`task.policy` 页已落地（提交 `81e8069ca`，仿 storage-quota 三层，字段元数据放 `web/src/capabilities/task/policy.ts`，`mapperFor` 零改动；i18n 3376 → 3408 keys；`bun run verify` 绿）；全量并发下 `use-drama-studio` 用例的固定 sleep 竞态已修（提交 `cf26062f4`，`bun test --isolate --parallel=1` 与 verify 均绿）。`identity.policy` 页进行中，`assets.policy` 页待做；G44 剩余 5 个 legacy mapper key 与 13 个 gap 占位未动。
+> 进度（2026-12-23 本轮）：`task.policy` 页已落地（提交 `81e8069ca`，仿 storage-quota 三层，字段元数据放 `web/src/capabilities/task/policy.ts`，`mapperFor` 零改动；i18n 3376 → 3408 keys）；`identity.policy` 页已落地（提交 `64d7aefcc`，同构，i18n → 3437 keys，端口面 23 轴 / 131 方法）；`assets.policy` 页施工中。全量并发下 `use-drama-studio` 用例的固定 sleep 竞态已修（提交 `cf26062f4`）。G44 剩余 5 个 legacy mapper key 与 13 个 gap 占位未动。
 
 1. 三包策略页接线（仿 storage-quota 先例，OD-13 裁定 4 三层结构）：
    - 先例文件：web/src/capabilities/storage-quota/{ports,adapter}.ts（StorageQuotaPolicyAdminPort）；features/admin/model/axes/storage-quota-policy.ts、hooks/use-storage-quota-policy.ts、ui/storage-quota-policy-pane.tsx、model/storage-quota-policy-form.ts；registry 条目 storage-quota（kind storage-quota-policy）；admin-shell.tsx:70-72 分派。
