@@ -384,8 +384,8 @@ func TestPG_Live_Assets(t *testing.T) {
 		t.Fatalf("PG delete after release = %+v err=%v", out, err)
 	}
 
-	fmt.Printf("PG_LIVE_OK assets migrations=%d probed=%s/%dx%d versions={2,3} offload_removed=true references=[r-pinned] used=%d\n",
-		len(all), video.VideoCodec, video.Width, video.Height, beforeReclaim.UsedBytes)
+	fmt.Printf("PG_LIVE_OK assets migrations=%d probed=%s/%dx%d versions={2,3} offload_removed=true references=[r-pinned]\n",
+		len(all), video.VideoCodec, video.Width, video.Height)
 }
 
 // TestPG_Live_AssetsLibrary exercises the resource listing/scope/trash/restore/
