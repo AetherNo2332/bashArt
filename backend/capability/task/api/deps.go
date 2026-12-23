@@ -82,6 +82,13 @@ type Store interface {
 	// non-empty slice is occupied, and any error is unknown (callers must not
 	// treat an error as clear).
 	ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]TaskSnapshot, error)
+	// ActiveCount returns how many of one owner's tasks are non-terminal
+	// (queued or running). It is the only occupancy read of the per-account
+	// submission ceiling (active_task_limit). Unbilled control-lease tasks are
+	// excluded: agent.run control work is limited by the agent scheduler, never
+	// by the per-account generation ceiling. An error is unknown and the caller
+	// must not treat it as zero.
+	ActiveCount(ctx context.Context, userID string) (int, error)
 	// ListTasks returns one page of one owner's tasks matching the normalized
 	// query plus the total match count for that owner. The store scopes every
 	// row by userID, never trusts an owner from the query and returns an empty,

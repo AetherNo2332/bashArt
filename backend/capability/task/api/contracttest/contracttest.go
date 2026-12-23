@@ -329,6 +329,23 @@ func (s *memoryStore) ListInFlightByTarget(context.Context, string, string, stri
 	return []api.TaskSnapshot{}, nil
 }
 
+// ActiveCount derives the owner's non-terminal task count from the fake task
+// rows, the same wording the SQL store counts: queued or running, and never the
+// unbilled control-lease task. It adds no call-log event so existing
+// wantEvents sequences stay exact.
+func (s *memoryStore) ActiveCount(_ context.Context, userID string) (int, error) {
+	count := 0
+	for _, snap := range s.tasks {
+		if snap.UserID != userID || snap.Execution.Unbilled {
+			continue
+		}
+		if snap.Execution.Status == "queued" || snap.Execution.Status == "running" {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (s *memoryStore) ListTasks(_ context.Context, userID string, query api.TaskListQuery) (api.TaskListPage, error) {
 	s.listCalls++
 	s.lastListUser = userID

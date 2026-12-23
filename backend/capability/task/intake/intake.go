@@ -1,7 +1,8 @@
 // axis: task.intake | root: T
 
 // Package intake runs the single consumer submission gate. Its invariant is the
-// order of decisions: validate principal, authorize/mint the control grant, then
+// order of decisions: validate principal, authorize/mint the control grant,
+// answer an idempotent replay, check the per-account active task ceiling, then
 // preflight (routing and pricing), protect secrets, and only then commit.
 package intake
 
@@ -21,6 +22,14 @@ type store interface {
 	CheckIdempotency(ctx context.Context, keyHash, fingerprint string) (api.Handle, bool, error)
 	InsertSubmitted(ctx context.Context, txn tx.Tx, draft api.Draft) error
 	InsertControlTask(ctx context.Context, draft api.Draft) error
+	ActiveCount(ctx context.Context, userID string) (int, error)
+}
+
+// activeLimits is the per-account active task ceiling source (task policy
+// active_task_limit). The policy facade is injected; intake never reads a
+// settings key and never keeps a second default.
+type activeLimits interface {
+	ActiveTaskLimit(ctx context.Context) (int, error)
 }
 
 type authorizer interface {
@@ -52,8 +61,12 @@ type Deps struct {
 	Preparer   preparer
 	Billing    billing
 	Wake       wake
-	Now        func() time.Time
-	NewID      func() (string, error)
+	// Limits is the per-account active task ceiling source. It is required: a
+	// missing source fails closed instead of silently admitting unbounded
+	// concurrent tasks.
+	Limits activeLimits
+	Now    func() time.Time
+	NewID  func() (string, error)
 }
 
 // T is the submission gate facade.
@@ -63,6 +76,7 @@ type T struct {
 	preparer   preparer
 	billing    billing
 	wake       wake
+	limits     activeLimits
 	now        func() time.Time
 	newID      func() (string, error)
 }
@@ -72,10 +86,14 @@ func New(deps Deps) (*T, error) {
 	if deps.Store == nil || deps.Authorizer == nil || deps.Preparer == nil || deps.Billing == nil || deps.Wake == nil {
 		return nil, fmt.Errorf("%w: intake Store, Authorizer, Preparer, Billing and Wake are required", api.ErrInvalid)
 	}
+	if deps.Limits == nil {
+		return nil, fmt.Errorf("%w: intake Limits is required", api.ErrInvalid)
+	}
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: intake Now and NewID are required", api.ErrInvalid)
 	}
-	return &T{store: deps.Store, authorizer: deps.Authorizer, preparer: deps.Preparer, billing: deps.Billing, wake: deps.Wake, now: deps.Now, newID: deps.NewID}, nil
+	return &T{store: deps.Store, authorizer: deps.Authorizer, preparer: deps.Preparer, billing: deps.Billing, wake: deps.Wake,
+		limits: deps.Limits, now: deps.Now, newID: deps.NewID}, nil
 }
 
 // Submit runs the fixed decision sequence and commits one task together with
@@ -122,7 +140,15 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 		return existing, nil
 	}
 
-	// 3. Preflight is the only route/price resolution point.
+	// 3. The per-account active task ceiling runs after the replay answer and
+	// before preflight: an already committed task is never refused because of
+	// its own occupancy, and a refused submission resolves no route, prices
+	// nothing, reserves no credit and writes no task row.
+	if err := t.enforceActiveTaskLimit(ctx, principal.UserID); err != nil {
+		return api.Handle{}, err
+	}
+
+	// 4. Preflight is the only route/price resolution point.
 	prepared, err := t.preparer.Prepare(ctx, prepareRequestOf(taskID, principal.UserID, submission))
 	if err != nil {
 		return api.Handle{}, err
@@ -138,11 +164,11 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 			prepared.Reserve.Microcredits, submission.Intent.MaxChargeMicrocredits)
 	}
 
-	// 4. ProtectTaskSecrets before any text can reach the durable task row.
+	// 5. ProtectTaskSecrets before any text can reach the durable task row.
 	prepared.InputJSON = internal.ProtectJSON(prepared.InputJSON)
 	prepared.PlanJSON = internal.ProtectJSON(prepared.PlanJSON)
 
-	// 5. Mint the billing order id, then commit Reserve(order+hold) + task +
+	// 6. Mint the billing order id, then commit Reserve(order+hold) + task +
 	// binding + idempotency atomically. Billing owns the transaction and runs
 	// InsertSubmitted inside its Then callback.
 	orderID, err := t.newID()
@@ -263,6 +289,27 @@ func (t *T) SubmitControlLease(ctx context.Context, principal api.Principal, sub
 	handle := api.Handle{TaskID: taskID, Status: "queued"}
 	_ = t.wake.Wake(ctx, handle.TaskID)
 	return handle, nil
+}
+
+// enforceActiveTaskLimit refuses a submission while the owner already holds
+// active_task_limit queued or running tasks. The ceiling comes from the task
+// policy and the occupancy from the store; both reads happen before preflight,
+// so a refused submission creates neither a billing order nor a task row. An
+// unreadable ceiling or count fails closed: it is never treated as free.
+func (t *T) enforceActiveTaskLimit(ctx context.Context, userID string) error {
+	limit, err := t.limits.ActiveTaskLimit(ctx)
+	if err != nil {
+		return err
+	}
+	active, err := t.store.ActiveCount(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if active >= limit {
+		return fmt.Errorf("%w: %d queued or running tasks reached the limit of %d",
+			api.ErrActiveTaskLimitExceeded, active, limit)
+	}
+	return nil
 }
 
 func prepareRequestOf(taskID, userID string, submission api.Submission) api.PrepareRequest {

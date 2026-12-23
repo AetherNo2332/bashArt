@@ -846,6 +846,37 @@ func (s *S) ListInFlightByTarget(ctx context.Context, userID, targetKind, target
 	return out, nil
 }
 
+// ActiveCount returns how many of one owner's tasks are still non-terminal
+// (queued or running). The wording matches the legacy active-task ceiling: a
+// queued task occupies a slot until it reaches a terminal state, so a completed,
+// failed or canceled task frees it. Unbilled control-lease tasks (billing_kind
+// 'none', the agent.run control path) are excluded for the same reason the
+// legacy count skipped agent-internal operations: an agent run is limited by
+// the agent scheduler, and counting its control task against the per-account
+// generation ceiling would block the very step that drives the run.
+func (s *S) ActiveCount(ctx context.Context, userID string) (int, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return 0, fmt.Errorf("%w: active count requires an owner user id", api.ErrInvalid)
+	}
+	rows, err := s.db.Query(ctx, `SELECT COUNT(*) FROM tasks
+ WHERE user_id = ? AND status IN ('queued', 'running') AND billing_kind <> 'none'`, userID)
+	if err != nil {
+		return 0, fmt.Errorf("task/store: active count: %w", err)
+	}
+	defer rows.Close()
+	total := 0
+	if rows.Next() {
+		if err := rows.Scan(&total); err != nil {
+			return 0, fmt.Errorf("task/store: scan active count: %w", err)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("task/store: active count: %w", err)
+	}
+	return total, nil
+}
+
 // ListTasks returns one owner-scoped page of task summaries matching the
 // normalized query, newest first with the stable id tie-breaker, plus the
 // total matching count for that owner. Canvas scope must already be resolved

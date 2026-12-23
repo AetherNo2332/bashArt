@@ -609,6 +609,8 @@ func classify(err error) (int, string, string) {
 		return http.StatusConflict, "task.fingerprint_mismatch", "task idempotency key was used with a different request"
 	case errors.Is(err, api.ErrChargeLimitExceeded):
 		return http.StatusConflict, "task.charge_limit_exceeded", "task charge exceeds the authorized limit"
+	case errors.Is(err, api.ErrActiveTaskLimitExceeded):
+		return http.StatusConflict, "task.active_task_limit_exceeded", "too many tasks are queued or running for this account"
 	case errors.Is(err, api.ErrRetryCapUnavailable):
 		return http.StatusConflict, "task.retry_cap_unavailable", "retry is not available for this task"
 	case errors.Is(err, api.ErrMediaRecoveryRefunded):

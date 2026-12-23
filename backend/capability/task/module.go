@@ -45,9 +45,13 @@ func New(deps api.Deps) (*Module, error) {
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: task Now and NewID are required", api.ErrInvalid)
 	}
+	policySvc, err := policy.New(policy.Deps{Store: deps.Policy})
+	if err != nil {
+		return nil, err
+	}
 	intakeSvc, err := intake.New(intake.Deps{
 		Store: deps.Store, Authorizer: deps.Authorizer, Preparer: deps.Preparer,
-		Billing: deps.Billing, Wake: deps.Wake, Now: deps.Now, NewID: deps.NewID,
+		Billing: deps.Billing, Wake: deps.Wake, Limits: policySvc, Now: deps.Now, NewID: deps.NewID,
 	})
 	if err != nil {
 		return nil, err
@@ -87,10 +91,6 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	adminSvc, err := admin.New(admin.Deps{Reader: deps.Store})
-	if err != nil {
-		return nil, err
-	}
-	policySvc, err := policy.New(policy.Deps{Store: deps.Policy})
 	if err != nil {
 		return nil, err
 	}
