@@ -213,7 +213,8 @@ func newHandlerWithSettings(t *testing.T, auth api.Authenticator, issuer api.Pri
 	t.Helper()
 	handler, err := New(Deps{
 		Auth: auth, Issuer: issuer, Avatars: avatars, PublicSettings: settings,
-		Admin: fakeAdmin{}, Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
+		Admin: fakeAdmin{}, Policy: fakePolicyAdmin{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
 	})
 	if err != nil {
 		t.Fatalf("new: %v", err)
@@ -269,6 +270,20 @@ func (fakeAdmin) Update(context.Context, string, string, api.AdminUserUpdateRequ
 func (fakeAdmin) Disable(context.Context, string, string) error { return nil }
 func (fakeAdmin) BulkDisable(context.Context, string, []string) (api.BulkDisableResult, error) {
 	return api.BulkDisableResult{}, nil
+}
+
+// fakePolicyAdmin is the no-op administrator policy port used by the surface
+// tests that do not exercise the /identity/admin/policy routes.
+type fakePolicyAdmin struct{}
+
+func (fakePolicyAdmin) GetPolicy(context.Context) (api.IdentityPolicy, int64, error) {
+	return api.IdentityPolicy{}, 0, nil
+}
+func (fakePolicyAdmin) SavePolicy(context.Context, string, api.IdentityPolicy, int64) (int64, error) {
+	return 0, nil
+}
+func (fakePolicyAdmin) ResetPolicy(context.Context, string, int64) (int64, error) {
+	return 0, nil
 }
 
 func TestRegister_SetsTheExportedCookiePolicy(t *testing.T) {
