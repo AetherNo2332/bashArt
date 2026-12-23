@@ -256,6 +256,7 @@ func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status s
 
 var _ api.ControlPlane = (*Module)(nil)
 var _ api.AdminUserTaskReader = (*Module)(nil)
+var _ api.PolicyAdmin = (*Module)(nil)
 
 // GetTaskPolicy reads the task runtime policy document and its revision. A
 // nil policy store or a load failure answers the built-in default policy at

@@ -43,6 +43,14 @@ const BasePath = "/api/tasks"
 // on the same handler; unlike BasePath it is actor-gated and user_id-filtered.
 const adminTasksPath = "/admin/tasks"
 
+// adminPolicyPath and adminPolicyResetPath are the administrator policy routes
+// (GET/PUT the task runtime policy and POST restore defaults). They share the
+// same handler and the same auth-first admin gate as /admin/tasks.
+const (
+	adminPolicyPath      = "/admin/policy"
+	adminPolicyResetPath = "/admin/policy/reset"
+)
+
 // Tasks is the task capability contract the surface projects. *task.Module
 // implements it; the surface never reaches a store or a state rule directly.
 type Tasks interface {
@@ -71,15 +79,20 @@ type Deps struct {
 	// AdminActor resolves the administrator identity from the request. It is
 	// the only gate for /admin/tasks: an error or an empty actor is 403.
 	AdminActor func(*http.Request) (string, error)
+	// Policy is the administrator read/write port of the task runtime policy
+	// document. A nil port fails closed on the /admin/policy routes instead of
+	// serving a fabricated document.
+	Policy api.PolicyAdmin
 }
 
 // Handler serves the user-facing /api/tasks routes and the administrator
-// /admin/tasks read route.
+// /admin/tasks read route plus the /admin/policy routes.
 type Handler struct {
 	tasks       Tasks
 	userID      func(*http.Request) (string, bool)
 	adminReader api.AdminUserTaskReader
 	adminActor  func(*http.Request) (string, error)
+	policy      api.PolicyAdmin
 }
 
 // New validates the surface dependencies.
@@ -96,7 +109,8 @@ func New(deps Deps) (*Handler, error) {
 	if deps.AdminActor == nil {
 		return nil, errors.New("task/http: Deps.AdminActor is required")
 	}
-	return &Handler{tasks: deps.Tasks, userID: deps.UserID, adminReader: deps.AdminTasks, adminActor: deps.AdminActor}, nil
+	return &Handler{tasks: deps.Tasks, userID: deps.UserID, adminReader: deps.AdminTasks,
+		adminActor: deps.AdminActor, policy: deps.Policy}, nil
 }
 
 // ServeHTTP routes the user-facing task endpoints. A trailing slash is ignored
@@ -110,6 +124,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
+	if path == adminPolicyPath {
+		h.adminPolicy(w, r)
+		return
+	}
+	if path == adminPolicyResetPath {
+		h.adminPolicyReset(w, r)
+		return
+	}
 	if path == BasePath {
 		h.serveList(w, r)
 		return
@@ -190,6 +212,131 @@ func (h *Handler) adminTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// adminPolicyActor enforces the auth-first admin gate shared by the
+// /admin/policy routes: a resolvable session is required first (401), then the
+// injected admin gate must release an actor id (403). The actor id comes from
+// the gate, never from a request field or body.
+func (h *Handler) adminPolicyActor(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if _, ok := h.authenticate(w, r); !ok {
+		return "", false
+	}
+	actor, err := h.adminActor(r)
+	if err != nil || strings.TrimSpace(actor) == "" {
+		writeError(w, http.StatusForbidden, "task.forbidden", "administrator access is required")
+		return "", false
+	}
+	return actor, true
+}
+
+// adminPolicy serves GET/PUT on /admin/policy: GET returns the normalized
+// policy document plus its revision (a missing row is the built-in default at
+// revision 0, never 404) and PUT persists one document under CAS.
+func (h *Handler) adminPolicy(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.adminPolicyActor(w, r)
+	if !ok {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		h.getAdminPolicy(w, r)
+	case http.MethodPut:
+		h.putAdminPolicy(w, r, actor)
+	default:
+		methodNotAllowed(w, "GET, PUT")
+	}
+}
+
+// adminPolicyReset serves POST /admin/policy/reset: restore the built-in
+// default policy under CAS. The body is optional; an absent expected_revision
+// is 0.
+func (h *Handler) adminPolicyReset(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.adminPolicyActor(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	if !h.policyReady(w) {
+		return
+	}
+	var body struct {
+		ExpectedRevision int64 `json:"expected_revision"`
+	}
+	if !decodeOptionalJSON(w, r, &body) {
+		return
+	}
+	revision, err := h.policy.ResetTaskPolicy(r.Context(), actor, body.ExpectedRevision)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	policy, _, err := h.policy.GetTaskPolicy(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, adminPolicyWire(policy, revision))
+}
+
+// getAdminPolicy returns the normalized policy document plus its revision. A
+// missing row is the built-in default at revision 0, never a 404.
+func (h *Handler) getAdminPolicy(w http.ResponseWriter, r *http.Request) {
+	if !h.policyReady(w) {
+		return
+	}
+	policy, revision, err := h.policy.GetTaskPolicy(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, adminPolicyWire(policy, revision))
+}
+
+// putAdminPolicy saves one policy document under CAS as the live
+// administrator. Validation failures are 400 and a stale expected_revision is
+// 409; the response projects the stored document with the new revision.
+func (h *Handler) putAdminPolicy(w http.ResponseWriter, r *http.Request, actor string) {
+	if !h.policyReady(w) {
+		return
+	}
+	var body struct {
+		Policy           api.TaskPolicy `json:"policy"`
+		ExpectedRevision int64          `json:"expected_revision"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	revision, err := h.policy.SaveTaskPolicy(r.Context(), actor, body.Policy, body.ExpectedRevision)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	policy, _, err := h.policy.GetTaskPolicy(r.Context())
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, adminPolicyWire(policy, revision))
+}
+
+// policyReady reports whether the policy port is wired. A missing port fails
+// closed as unavailable rather than serving a fabricated policy.
+func (h *Handler) policyReady(w http.ResponseWriter) bool {
+	if h.policy == nil {
+		writeClassified(w, api.ErrPolicyStoreUnavailable)
+		return false
+	}
+	return true
+}
+
+// adminPolicyWire pins the snake_case envelope the administrator web adapter
+// consumes: {"policy": {...}, "revision": N}.
+func adminPolicyWire(policy api.TaskPolicy, revision int64) map[string]any {
+	return map[string]any{"policy": policy, "revision": revision}
 }
 
 // serveList returns one owner-scoped page of the caller's tasks. All filters
@@ -366,6 +513,24 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request) (api.Prin
 	return api.Principal{UserID: userID, OwnerKind: "user"}, true
 }
 
+// decodeJSON accepts one required bounded JSON object with no unknown fields
+// and no trailing data.
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := httpx.DecodeJSON(w, r, dst, maxJSONBody); err != nil {
+		if httpx.IsTooLarge(err) {
+			writeError(w, http.StatusRequestEntityTooLarge, "task.body_too_large", "request body is too large")
+			return false
+		}
+		if errors.Is(err, httpx.ErrTrailingData) {
+			writeError(w, http.StatusBadRequest, "task.body", "request body must contain a single JSON object")
+			return false
+		}
+		writeError(w, http.StatusBadRequest, "task.body", "request body is not valid JSON")
+		return false
+	}
+	return true
+}
+
 // decodeOptionalJSON accepts an empty body as the zero value, otherwise one
 // bounded JSON object with no unknown fields and no trailing data.
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
@@ -450,6 +615,12 @@ func classify(err error) (int, string, string) {
 		return http.StatusConflict, "task.media_recovery_refunded", "refunded media recovery requires a new authorized submission"
 	case errors.Is(err, api.ErrBillingUnavailable):
 		return http.StatusServiceUnavailable, "task.billing_unavailable", "task billing evidence is unavailable"
+	case errors.Is(err, api.ErrInvalidPolicy):
+		return http.StatusBadRequest, "task.invalid_policy", "task policy is invalid"
+	case errors.Is(err, api.ErrRevisionConflict), errclass.Is(err, errclass.ClassConflict):
+		return http.StatusConflict, "task.revision_conflict", "task policy revision conflict"
+	case errors.Is(err, api.ErrPolicyStoreUnavailable):
+		return http.StatusServiceUnavailable, "task.unavailable", "task policy store is unavailable"
 	case errclass.Is(err, errclass.ClassUnavailable):
 		return http.StatusServiceUnavailable, "task.unavailable", "task store is unavailable"
 	default:

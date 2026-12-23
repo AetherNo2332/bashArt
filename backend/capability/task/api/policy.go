@@ -2,6 +2,8 @@
 
 package api
 
+import "context"
+
 // KeyTaskPolicy is the single task-owned policy document key. It replaces the
 // legacy policysettings keys task.max_concurrency and
 // task.execution_timeout_seconds and carries the task runtime policy as one
@@ -51,4 +53,19 @@ type TaskPolicy struct {
 	AudioTimeoutMinutes   int `json:"audio_timeout_minutes"`
 	VideoTimeoutMinutes   int `json:"video_timeout_minutes"`
 	DefaultTimeoutMinutes int `json:"default_timeout_minutes"`
+}
+
+// PolicyAdmin owns the administrator read/write path for the task runtime
+// policy document. Reads return the normalized policy plus its revision;
+// writes are CAS: a stale expected revision is a conflict, an out-of-range
+// document is ErrInvalidPolicy.
+type PolicyAdmin interface {
+	// GetTaskPolicy reads the current policy document and its revision.
+	GetTaskPolicy(ctx context.Context) (TaskPolicy, int64, error)
+	// SaveTaskPolicy validates, normalizes and persists one policy document
+	// under CAS, returning the new revision.
+	SaveTaskPolicy(ctx context.Context, actorID string, policy TaskPolicy, expectedRevision int64) (int64, error)
+	// ResetTaskPolicy restores the built-in default policy under CAS, returning
+	// the new revision.
+	ResetTaskPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
 }

@@ -18,5 +18,6 @@ var (
 	ErrNoTask                 = errors.New("task: no claimable task")
 	ErrBillingUnavailable     = errors.New("task: billing evidence unavailable")
 	ErrInvalidPolicy          = errors.New("task: invalid policy")
+	ErrRevisionConflict       = errors.New("task: policy revision conflict")
 	ErrPolicyStoreUnavailable = errors.New("task: policy store unavailable")
 )
