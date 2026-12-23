@@ -1,4 +1,4 @@
-// axis: provider.video | root: Adapter
+// axis: provider.video | root: Deps
 
 package video
 

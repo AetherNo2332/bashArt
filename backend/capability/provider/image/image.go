@@ -1,4 +1,4 @@
-// axis: provider.image | root: Adapter
+// axis: provider.image | root: Deps
 
 package image
 

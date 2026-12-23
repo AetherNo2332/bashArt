@@ -1,4 +1,4 @@
-// axis: provider.text | root: Adapter
+// axis: provider.text | root: Deps
 
 package text
 

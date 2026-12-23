@@ -1,4 +1,4 @@
-// axis: provider.audio | root: Adapter
+// axis: provider.audio | root: Deps
 
 package audio
 

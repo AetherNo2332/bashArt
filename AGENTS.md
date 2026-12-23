@@ -264,6 +264,7 @@ modules/<域>/
 | 子包文件级性质判定 | 子包根（非 `internal/`）不得 import `net/http`——**唯一豁免是传输中立的 `http.SameSite*` 值引用**，按该文件实际选择器判定，不按路径或文件名猜；生产 `.go` 的 **SQL 语句字面量只住 `store/`**（豁免 `store/`、`surface/`、`migrations/`、生成器目录与测试文件）；命名像生成物的文件（`generated.go` / `*_gen.go` / `zz_generated*.go`）必须带 `// Code generated … DO NOT EDIT.` 标记，否则等于允许「手写的第二份生成真源」。**已知缺口**：语句常量住在 `store/`、但**引用与执行仍留在不变量层**这一形态**尚未被覆盖**，登记为待补守卫（细节见 `backend/ARCHITECTURE.md`） |
 | 同域邻接表唯一真源 | 唯一真源是 `backend/scripts/arch/dag.txt`；包内不得另建等价邻接表。**已落地（提交 `538cf6c85`）**：该表现登记 25 条同域边（`identity` 与 `billing` 各 1 条 + `canvas` 23 条），表头作用域已从「`internal/` code」扩到「`internal/` 代码域 + 子包根域」（`backend/scripts/arch/dag.txt:4-8`），**子包根→兄弟的边已被硬判**；canvas 域内那份**平行邻接表已整块删除**（Go 侧 `importWhitelist` map），域内守卫改为读**同一份**仓库级登记表（`backend/modules/canvas/internal/archguard/archguard_test.go:35`），**缺失即 fail-closed 判红、坏行也判红**。**一个表三个消费者**：仓库级 G5 硬判、仓库级 observe 通道、canvas 域内守卫。**语义收紧（如实登记）**：旧白名单预授权但**未被使用**的 `read → node` 不再预授权（`read` 实际只依赖 `api` 与 `view`），未登记的同域 import 依旧判红。**代价（如实登记）**：canvas 域内守卫现在依赖仓库级数据文件 `scripts/arch/dag.txt`——整目录单独外协时须把登记表一并带走，否则守卫 fail-closed 判红（这是「只有一份真源」的必然代价；另一条路就是留两份表＝本轮修掉的违规）。台账 **DEBT-CANVAS-AX-05** 与 `D-TIGHT-05` 随之结项 |
 | 子包 observe 通道（只报不拦） | `G5-OBS-*` 六类**迁移面候选**：子包门面轴归属 / 域根 `module.go` 轴归属 / 一文件多能力轴候选 / 域根多余根级文件 / 一文件多轴（子包根第二门面文件）/ 同域边未登记与第二份邻接表。措辞一律「候选」，**永不产生 Finding、永不改退出码**；id 唯一真源是 `backend/scripts/arch/g5_observe_advisory.go:53-60` 的常量块，后端每次运行都跑（`backend/scripts/arch/main.go:70`）。**判据统一为「词表口径」**（`g5_observe_advisory.go:27-33`）：同一 union 的并列词项（`Domain` / `Kind` / `Control` / `OptionsSource` / `RefKind`）**算一条轴**，只有承载**多于一条互不相同**的业务能力轴（各有独立失败语义 / 独立生命周期 / 独立具名状态字段）才报——**文件内部的引用连通性不是判据**。**四条轴规则按「角色」分区**（`g5_observe_advisory.go:35-43`）：门面 → `SUB-FACADE` / 子包其余文件 → `SECOND-FACADE` / 域根 `module.go` → `MODULE-PURITY` / 其余生产文件 → `MULTI-AXIS`，**同一文件只由一条轴规则报告**。**命中面（2026-12-22 实跑 `go run ./scripts/arch`）**：`SUB-FACADE` 78 / `MULTI-AXIS` 3 / `DOMAIN-FILES` 11 / `DAG-SOURCE` 17；`SECOND-FACADE` 与 `MODULE-PURITY` 为 **0**——**这是「判据窄 + 作用域窄」的正常结果，不是坏掉的规则**（前者作用域排除门面文件、当前唯一混两词表的生产文件恰好是门面；后者作用域只有域根 `module.go`，而域根只声明 Deps / handle 记录、永不含词表） |
+| 轴声明 observe 通道（只报不拦，2026-12-23） | 轴归属的**唯一登记处 = 承载单元的文件头**：`// axis: <轴ID> | root: <锚符号>`（`// axis: none` 亦为合法声明）。**不建中心映射表**——那与文件头构成第二份真源（§2.1）；包文档里的「文件 → 轴」清单同样禁止。**判定单位两套**：capability 不变量子包**一子包一轴**（声明写在门面 `<sub>.go`，子包内其它生产文件不另声明）；modules 域内实现文件与 `api/` 契约面**一文件一轴**。实现 `backend/scripts/arch/g5_axis_declaration.go`，id 唯一真源是 `backend/scripts/arch/g5_observe_advisory.go` 的常量块。五类**迁移面候选**：声明缺失（含写了但解析不了）/ 同一轴被多个单元声明 / 锚符号不在本单元（capability 锚 scope = 门面包，**不含 `internal/`**）/ **同一包内**锚符号被两个轴声明（**跨包同名不报**）/ 一个文件写了多条声明。措辞一律「候选」，**永不产生 Finding、永不改退出码**；判据全是性质，条数只作命中面统计。**`api/` 目录只校验已有声明行、不报缺声明**——契约面按轴拆分是已知欠账，由 `docs/design/gen2/api-contract-axis-split-2026-12-23.md` 的存量分流清单承载 |
 | G1–G8 之外的同族硬判 | 出站 URL 校验 / 脱敏词表 / SQL 表归属 / 错误卫生四类硬判**已实现且会判红**，但不在「八条守卫」表内；**id 与判据的唯一真源是 `backend/scripts/arch/rule.go:59` 的 `rules()`**，行为描述与落点见 `backend/ARCHITECTURE.md`「G1–G8 之外的同族硬判」段 |
 | 后端守卫运行入口（呈现口径） | `go run ./scripts/arch` 跑静态扫描；**G7 未传 `--isolated` 时在扫描表里印 `SKIPPED (--isolated runs it)` 而不是 `0`**（`backend/scripts/arch/rule.go:107` 的 `ruleStatus`）——G7 要逐包起 `go build` + `go test -race`，静态扫描跑不了，**没跑 ≠ 跑过且通过**；`--isolated` 才真跑并印真实计数（目标数按 `--scope` 过滤后再打印，`backend/scripts/arch/main.go:80`）。**规则清单从注册表派生**：`go run ./scripts/arch --list-rules` 打印注册表里的规则行后退出（`backend/scripts/arch/rule.go:120` 的 `listRulesLines`），**没有第二份手写 id 清单** |
 | 元测试纪律 | 新增硬判规则必须自带「写错即红、删掉即绿」夹具，缺夹具即元测试红；**规则清单只从注册表派生**（后端 `backend/scripts/arch/rule.go` 的 `rules()`，前端 `web/scripts/guard.mjs` 的 `HARD_RULES`）——文档、注释与测试都不许手写第二份规则 id 清单 |
@@ -551,7 +552,7 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 3. 同一个文件里出现两个归属 → 该文件承载两条轴 → 拆。
 
 - **反例（实证）**：`backend/modules/canvas/node/node.go` 拆分前 1128 行，同一个文件同时承载**声明 / 字段 / 设置 / 规则**四条轴（拆分前的文件见提交 `6fd673454^`）。
-- **正例（实证）**：拆后每个文件只回答一个问题「我拥有哪条轴」，由包文档逐行列出（`backend/modules/canvas/node/node.go:11-18`）；`backend/modules/canvas/node/vocabulary.go:1` 起只承载**字段词汇轴**（一条字段用哪些词描述自己），`declarations.go` 只承载**节点类型登记轴**。
+- **正例（实证）**：拆后每个文件只回答一个问题「我拥有哪条轴」，由各承载文件在文件头自行声明（`backend/modules/canvas/node/vocabulary.go:1` 起）；`backend/modules/canvas/node/vocabulary.go:1` 起只承载**字段词汇轴**（一条字段用哪些词描述自己），`declarations.go` 只承载**节点类型登记轴**。
 
 **第二步：认平行联合成员——同一 union 的并列取值算一条轴（本轮最易踩的坑）。**
 
@@ -572,11 +573,18 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 - 名字必须能回答「我拥有哪条轴」：`vocabulary.go` / `field.go` / `declarations.go` / `reference.go` / `output.go` / `settings.go`（实证目录 `backend/modules/canvas/node/`）。
 - **禁止技术形态名**：`part2.go` / `helpers.go` / `utils.go` / `misc.go`（与 §7.10 第 4 条「禁止拆成 `components/`、`helpers/`、`part2` 这类碎片群」同口径；目录层的 `utils` / `common` 黑名单见 §4）。
 - **禁止波次编号进文件名**：§10 既有「代码 / 测试命名不带波次标签」在**子包文件层**的延伸——`W0`–`W5` 之类施工批次编号不得进任何文件名、测试名或标识符。
-- 文件头第一句写「本文件拥有 X 轴」——这是 §10.4 自检第一问的落点。
+- **文件头写机器可读的轴声明——这是轴归属的唯一登记处**：`// axis: <轴ID> | root: <锚符号>`，写在文件**首个注释块的第一行**（同一文件只允许一条）。
+  - `<轴ID>`：kebab-case 语义名、域限定。判定单位两套规则：
+    - **capability 不变量子包 = 一条轴（子包/门面级）**：轴ID = `<能力包>.<子包目录名>`（如 `billing.order`）；声明写在子包门面 `<sub>.go` 的文件头；同子包内其它生产文件是同轴实现，不另声明。
+    - **modules 域内实现文件与 `api/` 契约面 = 一条轴一个文件（文件级）**：轴ID = `<域>.<scope>.<slug>`（如 `canvas.node.field`、`billing.api.catalog`）；声明写在该文件自己的文件头。
+  - `<锚符号>`：本单元内的锚（真实存在的类型/常量），必须定义在本单元内；本单元确实无锚符号时写 `root: none`（该单元跳过锚符号交叉检查）。
+  - **不再另建「轴 → 文件」映射表**：那种表与文件头构成第二份真源（§2.1）。**禁止在包文档里再列「哪个文件承载哪条轴」的清单**（`backend/modules/canvas/node/node.go` 旧有的逐文件轴清单已删）；散文职责描述保留，但**不再用「本文件拥有 X 轴」重复认领**——认领只由 `// axis:` 行承担。
+  - **守卫侧一律 observe，不硬判**：声明缺失、同一轴被多处声明、锚符号不在本单元、同一包内锚符号被两个轴声明、一个文件写了多条声明——都是**迁移面报告**（`arch: observe`），**不判红、不改退出码、也不要求当场拆分**；拆分与否由域负责人按 §2.1 判据自行决定（登记 ≠ 豁免，observe ≠ 已违规）。**跨包同名锚符号不是冲突**（不同包的同名类型是不同符号；锚归属唯一性只在包内成立），不报。
+  - **`api/` 契约面按两阶段走**：api 目录**只校验已有声明行**，**不报缺声明**——契约面按轴拆分仍是已知欠账，由 `docs/design/gen2/api-contract-axis-split-2026-12-23.md` 的存量分流清单承载（该清单是 OD-2026-12-23-09 的第二阶段产物）。
 
 **第五步：聚合门面怎么留。**
 
-- 后端范本：`backend/modules/canvas/node/node.go`（88 行，其中 `:1-18` 是包文档与逐文件的轴清单，其余是导出函数），函数体只有单行转发：`func Fields(nodeType string) ([]Field, bool) { return declaredFields(nodeType) }`。
+- 后端范本：`backend/modules/canvas/node/node.go`（子包门面；各能力轴由同子包各承载文件在文件头自行声明 `// axis:`，包文档不再列「文件 → 轴」映射清单），函数体只有单行转发：`func Fields(nodeType string) ([]Field, bool) { return declaredFields(nodeType) }`。
 - 前端范本：`web/src/features/admin/model/ports.ts:1-23`（文件头自述本文件拥有哪条轴与形状）+ `:25` 起的再导出（只做聚合与再导出，不再声明方法）与 `web/src/features/drama/model/rules.ts:1-17`（只聚合再导出，不含实现、不含分支）。
 
 ### 10.2 过程侧：拆分必做项与禁止项
@@ -619,7 +627,7 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 ### 10.4 过程侧：提交前自检清单
 
 - [ ] 读过 `AGENTS.md` 相关小节（§2.1 判据总则 + 本节），开工前就位。
-- [ ] 每个新文件能回答「我拥有哪一条轴」；文件名按轴的语义命名，无技术形态名、无波次编号。
+- [ ] 每个新文件能回答「我拥有哪一条轴」；文件名按轴的语义命名，无技术形态名、无波次编号；文件头已写 `// axis: <轴ID> | root: <锚符号>` 声明行。
 - [ ] 同一 union 的平行联合成员没有被拆成多个文件。
 - [ ] 导出面零变更已自证（逐项比对结果写进提交说明）。
 - [ ] 守卫复跑通过，且**条数变化有解释**（拆分前后各跑一次，对比输出）。
@@ -656,7 +664,8 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 | `frontend-greenfield-construction-standard-2026-12-14.md` | 前端技术栈裁决、资源与加载时序、i18n、严格架构与守卫、13 域切分、分批 P0–P5 |
 | `declaration-ledger.md` | 跨端清单台账：三件套准入、当前每条清单的真源/生成物/守卫/欠账——**已登记跨端声明镜像两条**：canvas 节点字段声明链（`declaration-mirror`）与 **drama 限额表**（真源 `backend/modules/drama/api/contract.go` 的限额 const 块 → 生成物 `web/src/features/drama/model/generated/drama-limits.json` → 逐字节陈旧检查 + 禁手写守卫 `web/scripts/guard.mjs` 的 `handwritten-limit-mirror`），后者 2026-12-23 已收敛 |
 | `technical-debt-ledger.md` | 技术债务台账（**只收 canvas 跨子包轴散居分析**挖出的条目；范围声明见该文第 4 行）：DEBT-CANVAS-AX-01 ~ AX-05 各条的现象 / 证据 / 影响面 / 候选口径与状态——**AX-01 = outputs 写入非原子**（仍为【待裁定 + 待修】，需域负责人拍板）；**AX-02 = 槽位 Kind 词表两份**（已裁定并落地：词表真源归 `node`、方向 `slot → node`）；**AX-03 = @mention 解析器归属**（已结项，提交 `a7d39686f`：@mention 属引用归一轴、不作为独立能力轴；落地为 `refs` **包内文件级拆分**——`refs.go` 导出面 / `normalize.go` 归一轴 / `mention.go` @ 解析子集，**未**新建独立子包；**导出面零变化**、同域边无变化）；**AX-04 = 节点能力派生与生成提交承载判定分轴**（已结项，提交 `6af9d0668`：承载判据改取声明表事实——该类型是否声明模型选择字段；`offers` 回归「引用源能力」单一语义；新增声明表自洽规则 fail-closed；**导出面零变化**，声明面未改故前端镜像字节一致）；**AX-05 = 同域邻接登记真源收敛**（已结项，提交 `538cf6c85`：唯一真源 `dag.txt` 增列 canvas 子包根→兄弟边、canvas 域内平行邻接表删除），与本文 §4.1 的对应条目、D-TIGHT-05 同批结项。**跨域未决项不在本台账**，见下一行 |
-| `open-decisions-2026-12-23.md` | **本轮跨域未决项的唯一清单载体**（与 `technical-debt-ledger.md` 分工：后者只收 canvas 域内已定位缺陷）：共 12 条（`OD-2026-12-23-01` ~ `OD-2026-12-23-12`，末条是指向台账 DEBT-CANVAS-AX-01 的指针行），每条固定给出编号 / 事项 / 现象与证据（`文件:行`，逐条实读核对）/ 候选口径并列 / 倾向（显式标注为倾向 + 拍板人）/ 当前阻塞的施工批次 / 结项条件 / 关联提交；其中 **01–03 与 10 为已结项**（agentgateway 归属、`web/src/contracts/` 归属与守卫登记清理、admin `model/ports`→`model/axes` 与 G8 任意深度档、生成镜像 eol 覆盖守卫 `G42`），04–08 为**待裁定**、09 为**待施工**、11 为**观察项** |
+| `open-decisions-2026-12-23.md` | **本轮跨域未决项的唯一清单载体**（与 `technical-debt-ledger.md` 分工：后者只收 canvas 域内已定位缺陷）：共 12 条（`OD-2026-12-23-01` ~ `OD-2026-12-23-12`，末条是指向台账 DEBT-CANVAS-AX-01 的指针行），每条固定给出编号 / 事项 / 现象与证据（`文件:行`，逐条实读核对）/ 候选口径并列 / 倾向（显式标注为倾向 + 拍板人）/ 当前阻塞的施工批次 / 结项条件 / 关联提交；其中 **01–03、09 与 10 为已结项**（agentgateway 归属、`web/src/contracts/` 归属与守卫登记清理、admin `model/ports`→`model/axes` 与 G8 任意深度档、**轴归属声明真源（口径 ①′：文件头自述为唯一登记处，中心映射表方案已推翻；守卫侧只 observe 不硬判）**、生成镜像 eol 覆盖守卫 `G42`），04–08 为**待裁定**、11 为**观察项**；09 的第二阶段产物（api 契约面存量分流清单）见 `api-contract-axis-split-2026-12-23.md` |
+| `api-contract-axis-split-2026-12-23.md` | **api 契约面按能力轴拆分的存量分流清单**（OD-2026-12-23-09 的第二阶段产物）：判定单位 = api 文件级，已落地范式取自 assets / identity / affiliate 三包；逐域给出「当前承载的轴 → 建议拆成」与置信度，含各域 `deps.go` 溢出顺带清理项、欠账规模汇总、易先拆的 5 个、以及**三条仓库级待裁口径**（文件命名 kebab-vs-连写 / provider 镜像是否跟随拆分 / 容量策略真源归属） |
 | `subpackage-discipline-tightening-2026-12-22.md` | 子包纪律收紧：判据总则（禁/许的判据）、「单文件尽量小」的可判定翻译、前后端规则清单（硬判 / observe）、零 baseline 原则、迁移批次与前置裁决、改判台账 |
 | `canvas2/README.md` | canvas2 为什么另起、范围、首批节点、决策台账 |
 | `canvas2/01-module-map.md` | 分包、依赖 DAG、端口、数据表、与外部关系 |
