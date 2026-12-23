@@ -67,6 +67,30 @@ type StorageConfig struct {
 	// Delivery carries the read-exit policy resolved for the active placement.
 	// It is a neutral fact set shared across drivers; infra recomputes no rule.
 	Delivery Delivery
+	// Tuning carries the operator-tunable transfer ceilings. The composition
+	// root projects it from assets.policy; every zero field keeps the historical
+	// driver behaviour.
+	Tuning StorageTuning
+}
+
+// StorageTuning carries the object-store transfer ceilings that used to be
+// hard-coded in this package. The values are projected by the composition root
+// from assets.policy (transfer_timeout_seconds / error_body_kb /
+// non_seekable_buffer_mb); this package never imports a capability, never reads
+// a policy and never reads the environment — it receives resolved values.
+//
+// Every zero value reproduces today's behaviour, so an un-wired composition
+// root keeps the current drivers unchanged.
+type StorageTuning struct {
+	// TransferTimeout bounds one driver HTTP round-trip. 0 leaves the client
+	// without a timeout (today's behaviour).
+	TransferTimeout time.Duration
+	// MaxErrorBodyBytes caps the bytes retained from a non-2xx driver error
+	// body. 0 keeps the internal 64 KiB ceiling.
+	MaxErrorBodyBytes int64
+	// MaxBufferedUploadBytes caps the memory buffered for one non-seekable S3
+	// upload. 0 keeps DefaultS3MaxBufferedUploadSize.
+	MaxBufferedUploadBytes int64
 }
 
 // LocalConfig describes the local-volume driver: the staging disk and the

@@ -24,8 +24,9 @@ import (
 // failure wraps this sentinel so callers classify with errors.Is.
 var ErrTencentCOS = errors.New("infra: tencent cos object storage")
 
-// cosErrorBodyLimit caps the bytes read from a non-2xx COS error body so a
-// hostile endpoint cannot stream an unbounded body into the driver.
+// cosErrorBodyLimit is the internal fallback for the bytes read from a non-2xx
+// COS error body so a hostile endpoint cannot stream an unbounded body into the
+// driver. StorageTuning.MaxErrorBodyBytes overrides it.
 const cosErrorBodyLimit = 64 * 1024
 
 // cosSignWindow is the validity window for one hand-signed COS request.
@@ -36,20 +37,28 @@ const cosSignWindow = 15 * time.Minute
 // imported: the request is built and signed by hand. It holds only immutable
 // configuration, so one instance is safe for concurrent use.
 type TencentStore struct {
-	endpoint string
-	region   string
-	bucket   string
-	ak       string
-	sk       string
-	cdnBase  string
-	httpc    *http.Client
+	endpoint       string
+	region         string
+	bucket         string
+	ak             string
+	sk             string
+	cdnBase        string
+	httpc          *http.Client
+	errorBodyLimit int64
 }
 
-// NewTencentStore validates the COS block and freezes the configuration. No
+// NewTencentStore validates the COS block and freezes the configuration with
+// the default tuning (no transfer timeout, 64 KiB error body ceiling). No
 // network call is made here; endpoint/credential problems surface on the first
 // IO call. The constructor receives an explicit config struct and never reads
 // the process environment.
 func NewTencentStore(cfg TencentConfig) (*TencentStore, error) {
+	return newTencentStore(cfg, StorageTuning{})
+}
+
+// newTencentStore is the tuning-aware constructor used by NewStorage. Tuning is
+// frozen at construction: there is deliberately no post-construction setter.
+func newTencentStore(cfg TencentConfig, tuning StorageTuning) (*TencentStore, error) {
 	switch {
 	case strings.TrimSpace(cfg.Endpoint) == "":
 		return nil, fmt.Errorf("%w: Tencent.Endpoint is required", ErrInvalidConfig)
@@ -61,13 +70,14 @@ func NewTencentStore(cfg TencentConfig) (*TencentStore, error) {
 		return nil, fmt.Errorf("%w: Tencent.SecretAccessKey is required", ErrInvalidConfig)
 	}
 	store := &TencentStore{
-		endpoint: strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/"),
-		region:   strings.TrimSpace(cfg.Region),
-		bucket:   strings.TrimSpace(cfg.Bucket),
-		ak:       strings.TrimSpace(cfg.AccessKeyID),
-		sk:       cfg.SecretAccessKey,
-		cdnBase:  strings.TrimRight(strings.TrimSpace(cfg.CDNBaseURL), "/"),
-		httpc:    &http.Client{},
+		endpoint:       strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/"),
+		region:         strings.TrimSpace(cfg.Region),
+		bucket:         strings.TrimSpace(cfg.Bucket),
+		ak:             strings.TrimSpace(cfg.AccessKeyID),
+		sk:             cfg.SecretAccessKey,
+		cdnBase:        strings.TrimRight(strings.TrimSpace(cfg.CDNBaseURL), "/"),
+		httpc:          tuning.transferHTTPClient(),
+		errorBodyLimit: tuning.errorBodyLimit(cosErrorBodyLimit),
 	}
 	if store.region == "" {
 		store.region = store.regionFromEndpoint()
@@ -264,7 +274,7 @@ func (s *TencentStore) do(req *http.Request, allow404 bool) (*http.Response, err
 	if allow404 && resp.StatusCode == http.StatusNotFound {
 		return resp, nil
 	}
-	detail, _ := io.ReadAll(io.LimitReader(resp.Body, cosErrorBodyLimit))
+	detail, _ := io.ReadAll(io.LimitReader(resp.Body, s.errorBodyLimit))
 	_ = resp.Body.Close()
 	return nil, &cosStatusError{
 		statusCode: resp.StatusCode,
