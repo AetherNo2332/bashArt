@@ -82,6 +82,8 @@ export interface OpenPiSessionInput {
   agentDir: string;
   stream: RunModelStream;
   restoreEntries: SessionEntry[];
+  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
+  systemPrompt?: string;
   /** R09 frozen tool definitions registered with Pi. */
   customTools?: ToolDefinition[];
   toolNames?: string[];
@@ -184,17 +186,16 @@ export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput
     cwd,
     agentDir,
     settingsManager,
-    // No host/global discovery: the snapshot does not yet carry frozen
-    // system prompts, skills or context files, so nothing may leak in from disk.
-    // Pi will synthesize its own default coding prompt locally, but the
-    // text-only model port deliberately sends no `system` field because the
-    // frozen Snapshot has none. A future prompt field belongs to the model port.
+    // No host/global discovery: only the caller-supplied runtime-only
+    // systemPrompt (when present) may enter, so nothing leaks in from disk.
+    // The model stream likewise ignores transcript system messages and only
+    // forwards the explicit runtime-only `systemPrompt` as `request.system`.
     noExtensions: true,
     noSkills: true,
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
-    systemPrompt: "",
+    systemPrompt: input.systemPrompt ?? "",
   });
   await resourceLoader.reload();
 
@@ -221,6 +222,8 @@ export interface PiRunSessionOptions {
   bridge: ModelStepBridge;
   lease: Lease;
   workRoot: string;
+  /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
+  systemPrompt?: string;
   createModelStream?: RunModelStreamFactory;
   host?: PiSessionHost;
   /** Context usage percentage that triggers one confirmed native compaction. */
@@ -326,6 +329,10 @@ export class PiRunSession implements RunSession {
       const agentDir = join(this.workDir, "agent");
       await mkdir(cwd, { recursive: true, mode: 0o700 });
       await mkdir(agentDir, { recursive: true, mode: 0o700 });
+      const systemPrompt =
+        typeof this.options.systemPrompt === "string" && this.options.systemPrompt.trim() !== ""
+          ? this.options.systemPrompt
+          : undefined;
       const createStream = this.options.createModelStream ?? createModelStream;
       const modelStream = createStream({
         bridge: this.options.bridge,
@@ -333,6 +340,7 @@ export class PiRunSession implements RunSession {
         snapshot,
         signal,
         firstStepIndex: assistantTurnsOnBranch(plan),
+        ...(systemPrompt !== undefined ? { systemPrompt } : {}),
         ...(this.outbox ? { events: this.outbox } : {}),
         ...(this.tools
           ? {
@@ -349,6 +357,7 @@ export class PiRunSession implements RunSession {
         agentDir,
         stream: modelStream,
         restoreEntries,
+        ...(systemPrompt !== undefined ? { systemPrompt } : {}),
         ...(customTools ? { customTools } : {}),
         ...(snapshot.tools.length > 0 ? { toolNames: snapshot.tools.map((tool) => tool.name) } : {}),
       });

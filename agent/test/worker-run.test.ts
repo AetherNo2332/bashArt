@@ -551,3 +551,39 @@ test("terminal retry stops at the configured attempt cap and logs failure", asyn
   assert.ok(logs.includes("terminal report retry scheduled"));
   assert.ok(logs.includes("terminal report failed"));
 });
+
+test("runtime systemPrompt is forwarded to RunSessionFactoryInput and omitted when absent", async () => {
+  const bridge = bridgeWith({
+    async snapshot() {
+      return snapshotOf();
+    },
+    async terminal(_lease, input) {
+      return { type: "terminal.result", protocol: PROTOCOL, status: input.status, duplicate: false } as TerminalResult;
+    },
+  });
+  const captured: Array<{ present: boolean; value: string | undefined }> = [];
+  const prompt = "Runtime system prompt";
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    systemPrompt: prompt,
+    createSession: (input) => {
+      captured.push({ present: "systemPrompt" in input, value: input.systemPrompt });
+      return sessionWith({ status: "succeeded", finalText: "done" })(input);
+    },
+  });
+  await executeClaimedRun({
+    bridge,
+    claim: claimOf(),
+    workRoot: "unused",
+    createSession: (input) => {
+      captured.push({ present: "systemPrompt" in input, value: input.systemPrompt });
+      return sessionWith({ status: "succeeded", finalText: "done" })(input);
+    },
+  });
+  assert.deepEqual(captured, [
+    { present: true, value: prompt },
+    { present: false, value: undefined },
+  ]);
+});

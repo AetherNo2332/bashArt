@@ -275,6 +275,10 @@ export function createModelStream(
   const retryBaseDelayMs = Math.max(0, Math.floor(streamOptions.retryBaseDelayMs ?? 250));
   const sleep = streamOptions.sleep ?? waitUnlessAborted;
   const emitOptions: EmitOptions = { maxAttempts, retryBaseDelayMs, sleep };
+  const systemPrompt =
+    typeof context.systemPrompt === "string" && context.systemPrompt.trim() !== ""
+      ? context.systemPrompt
+      : undefined;
   const fingerprints = new Map<string, string>();
   let nextStepIndex = context.firstStepIndex;
   let lastFailure: TerminalErrorInfo | undefined;
@@ -312,9 +316,11 @@ export function createModelStream(
         const request: ModelRequest = { messages, max_output_tokens: maxTokens };
         const toolNames = context.snapshot.tools.map((tool) => tool.name);
         if (toolNames.length > 0) request.tools = toolNames;
+        if (systemPrompt !== undefined) request.system = systemPrompt;
 
-        // The frozen Snapshot carries no system prompt; never leak Pi's local
-        // default coding prompt into the Go-owned model step.
+        // Never leak Pi's local default coding prompt (transcript system
+        // messages) into the Go-owned model step; only the explicit
+        // runtime-only `context.systemPrompt` is sent as `request.system`.
         const fingerprint = requestFingerprint(context.lease.run_id, stepId, stepIndex, request);
         const previousFingerprint = fingerprints.get(stepId);
         if (previousFingerprint !== undefined && previousFingerprint !== fingerprint) {

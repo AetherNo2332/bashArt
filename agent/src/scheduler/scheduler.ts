@@ -77,6 +77,7 @@ interface ActiveRun {
 
 const MAX_LIMIT = 50;
 const MAX_LOGGED_KEYS = 512;
+const MAX_RUN_SYSTEM_PROMPTS = 1024;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -118,6 +119,7 @@ export class NodeScheduler {
   private readonly log: (line: string) => void;
   private readonly active = new Map<string, ActiveRun>();
   private readonly submitted = new Map<string, string>();
+  private readonly runSystemPrompts = new Map<string, string>();
   private readonly lastLogAt = new Map<string, number>();
   private readonly hardStop = new AbortController();
   private started = false;
@@ -154,6 +156,7 @@ export class NodeScheduler {
               bridge: input.bridge,
               lease: input.lease,
               workRoot: input.workRoot,
+              ...(input.systemPrompt !== undefined ? { systemPrompt: input.systemPrompt } : {}),
               approvalPollMs: options.approvalPollMs,
             })
         : undefined);
@@ -427,6 +430,10 @@ export class NodeScheduler {
         isRecord(parsedJson["model"]) && typeof parsedJson["model"]["id"] === "string"
           ? (parsedJson["model"]["id"] as string)
           : "";
+      const runtimeSystemPrompt =
+        typeof built.systemPrompt === "string" && built.systemPrompt.trim() !== ""
+          ? built.systemPrompt
+          : undefined;
 
       if (mustClaim) {
         try {
@@ -458,6 +465,9 @@ export class NodeScheduler {
         // picks it up durably on a later pass.
         this.logLimited(`run start skipped: ${errorLabel(error)}`, `start-run:${item.messageId}`);
         return;
+      }
+      if (runtimeSystemPrompt !== undefined) {
+        this.setRunSystemPrompt(runId, runtimeSystemPrompt);
       }
       this.wake(0);
     } catch (error) {
@@ -669,12 +679,14 @@ export class NodeScheduler {
       fence: claim.fence,
       lease_expires_at: writeExpiresAt,
     };
+    const systemPrompt = this.runSystemPrompts.get(run.id);
     const options: ExecuteClaimedRunOptions = {
       bridge,
       claim: claimFrames,
       workRoot: this.workRoot,
       stopSignal,
       now: this.now,
+      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
       ...(this.leaseRenewMs !== undefined ? { renewEveryMs: this.leaseRenewMs } : {}),
       ...(this.createSession ? { createSession: this.createSession } : {}),
       log: (event: string, detail?: Record<string, string | number | boolean | undefined>) => {
@@ -696,6 +708,7 @@ export class NodeScheduler {
       })
       .finally(() => {
         this.active.delete(run.id);
+        if (!stopSignal.aborted) this.runSystemPrompts.delete(run.id);
         if (!this.stopping) this.wake(0);
       });
     this.active.set(run.id, { runId: run.id, claim, guard, stop, promise });
@@ -723,6 +736,7 @@ export class NodeScheduler {
    * release trace so maintenance keeps retrying). Never executes.
    */
   private async releaseTerminalClaim(claim: PlatformClaim, run: Run): Promise<void> {
+    this.runSystemPrompts.delete(claim.run_id);
     const status: TerminalRunStatus = isTerminalRunStatus(run.status) ? run.status : "failed";
     const reason = run.control.releaseReason.trim() !== "" ? run.control.releaseReason : run.errorMessage.trim() !== "" ? run.errorMessage : status;
     let converged = false;
@@ -776,6 +790,16 @@ export class NodeScheduler {
     this.log(
       `maintenance cleaned=${report.cleanedSessions} releases_converged=${report.pendingReleasesConverged} releases_failed=${report.pendingReleasesFailed} releases_abandoned=${report.pendingReleasesAbandoned} approvals_expired=${report.expiredApprovals} errors=${report.errors.length}`,
     );
+  }
+
+  private setRunSystemPrompt(runId: string, systemPrompt: string): void {
+    this.runSystemPrompts.delete(runId);
+    while (this.runSystemPrompts.size >= MAX_RUN_SYSTEM_PROMPTS) {
+      const oldest = this.runSystemPrompts.keys().next().value;
+      if (oldest === undefined) break;
+      this.runSystemPrompts.delete(oldest);
+    }
+    this.runSystemPrompts.set(runId, systemPrompt);
   }
 
   private logLimited(line: string, key: string, intervalMs = 30_000): void {

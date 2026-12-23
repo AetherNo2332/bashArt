@@ -484,3 +484,39 @@ test("a mismatched step_id result is invalid_frame", async () => {
   await run(stream, { messages: [userMessage("hi")] });
   assert.equal(stream.failure()?.code, "invalid_frame");
 });
+
+test("runtime systemPrompt is sent as request.system while transcript system messages remain ignored", async () => {
+  const seen: ModelRequest[] = [];
+  const bridge: ModelStepBridge = {
+    async modelStep(_lease, stepId, _stepIndex, request) {
+      seen.push(request);
+      return resultOf(stepId);
+    },
+  };
+  const prompt = "You are bashArt.\n\n[bashart-skills]\nUse crisp dialogue.\n[/bashart-skills]";
+  const stream = createModelStream(contextWith(bridge, { systemPrompt: prompt }));
+  const events = await run(stream, {
+    messages: [{ role: "system", content: "pi local default must not leak", timestamp: 0 }, userMessage("hello")],
+  });
+  assert.ok(events.some((event) => event.type === "done"));
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.system, prompt);
+  assert.deepEqual(seen[0]?.messages, [{ role: "user", content: "hello" }]);
+
+  // Blank or whitespace-only runtime systemPrompt stays omitted so wire validation never sees an empty string.
+  const blankSeen: ModelRequest[] = [];
+  const blankBridge: ModelStepBridge = {
+    async modelStep(_lease, stepId, _stepIndex, request) {
+      blankSeen.push(request);
+      return resultOf(stepId);
+    },
+  };
+  await run(createModelStream(contextWith(blankBridge, { systemPrompt: "   " })), { messages: [userMessage("hi")] });
+  assert.equal("system" in (blankSeen[0] ?? {}), false);
+  assert.equal(blankSeen[0]?.system, undefined);
+
+  const stepId = stepIdFor("run_01", 0);
+  const withoutSys: ModelRequest = { messages: [{ role: "user", content: "hi" }], max_output_tokens: 10 };
+  const withSys: ModelRequest = { ...withoutSys, system: prompt };
+  assert.notEqual(requestFingerprint("run_01", stepId, 0, withoutSys), requestFingerprint("run_01", stepId, 0, withSys));
+});

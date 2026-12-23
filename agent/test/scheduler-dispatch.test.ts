@@ -417,3 +417,88 @@ test("NodeScheduler refuses to construct without a snapshot builder (fail closed
     });
   }, /buildSnapshot/);
 });
+
+test("runtime-only systemPrompt flows from buildSnapshot to executeRun without entering the frozen snapshot", async () => {
+  const env = await createTestEnv();
+  try {
+    const prompt = "You are bashArt.\n\n[bashart-skills]\nBe concise.\n[/bashart-skills]";
+    const seeded = await seedQueuedMessage(env, "alice", "hello with prompt", { delegation: "deleg-sp-1" });
+    const executed: ExecuteClaimedRunOptions[] = [];
+    let claimServed = false;
+    const fake = createFakePlatform({
+      async controlClaim() {
+        if (claimServed) return { claim: null, retry_after_ms: 0 };
+        const claim = await claimFromRun(env, seeded.sessionId, { fence: 9 });
+        if (claim) claimServed = true;
+        return { claim, retry_after_ms: claim ? 0 : 1000 };
+      },
+    });
+    const buildSnapshot = async (input: Parameters<ReturnType<typeof createSnapshotBuilder>["buildSnapshot"]>[0]) => {
+      const snapshot = makeSnapshot(input.runId, input.sessionId, input.ownerUserId, input.message.text);
+      return { snapshot, snapshotJson: JSON.stringify(snapshot), systemPrompt: prompt };
+    };
+    const executeRun = async (options: ExecuteClaimedRunOptions): Promise<void> => {
+      executed.push(options);
+      await options.bridge.terminal(
+        { run_id: options.claim.run_id, lease_id: options.claim.lease_id, fence: options.claim.fence },
+        { status: "succeeded", final_text: "done" },
+      );
+    };
+    const { scheduler } = makeScheduler(env, fake.platform, buildSnapshot, executeRun);
+    await scheduler.maintenance.firstSweep.catch(() => undefined);
+
+    await scheduler.tick();
+    await scheduler.whenIdle();
+
+    const runs = await env.store.runs.listSessionRuns("alice", seeded.sessionId, 10);
+    assert.equal(runs.length, 1);
+    const run = runs[0]!;
+    const rawSnapshot = await env.store.runs.getRunSnapshot("alice", run.id);
+    assert.equal(rawSnapshot.includes("systemPrompt"), false);
+    assert.equal(rawSnapshot.includes("[bashart-skills]"), false);
+    assert.deepEqual(JSON.parse(rawSnapshot), makeSnapshot(run.id, seeded.sessionId, "alice", "hello with prompt"));
+    assert.equal(executed.length, 1);
+    assert.equal(executed[0]?.systemPrompt, prompt);
+
+    await scheduler.stop();
+  } finally {
+    await env.close();
+  }
+
+  // Omitted systemPrompt keeps executeRun options free of systemPrompt.
+  const env2 = await createTestEnv();
+  try {
+    const seeded = await seedQueuedMessage(env2, "alice", "hello plain", { delegation: "deleg-sp-2" });
+    const probe = createSnapshotBuilder();
+    const executed: ExecuteClaimedRunOptions[] = [];
+    let claimServed = false;
+    const fake = createFakePlatform({
+      async controlClaim() {
+        if (claimServed) return { claim: null, retry_after_ms: 0 };
+        const claim = await claimFromRun(env2, seeded.sessionId, { fence: 10 });
+        if (claim) claimServed = true;
+        return { claim, retry_after_ms: claim ? 0 : 1000 };
+      },
+    });
+    const executeRun = async (options: ExecuteClaimedRunOptions): Promise<void> => {
+      executed.push(options);
+      await options.bridge.terminal(
+        { run_id: options.claim.run_id, lease_id: options.claim.lease_id, fence: options.claim.fence },
+        { status: "succeeded", final_text: "done" },
+      );
+    };
+    const { scheduler } = makeScheduler(env2, fake.platform, probe.buildSnapshot, executeRun);
+    await scheduler.maintenance.firstSweep.catch(() => undefined);
+
+    await scheduler.tick();
+    await scheduler.whenIdle();
+
+    assert.equal(executed.length, 1);
+    assert.equal("systemPrompt" in (executed[0] ?? {}), false);
+    assert.equal(executed[0]?.systemPrompt, undefined);
+
+    await scheduler.stop();
+  } finally {
+    await env2.close();
+  }
+});

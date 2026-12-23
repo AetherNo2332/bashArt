@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   AgentCoreError,
   DEFAULT_AGENT_SYSTEM_PROMPT,
@@ -12,8 +15,11 @@ import {
   type AgentCoreErrorCode,
   type ResolvedSkill,
 } from "../src/agentcore/index.js";
+import type { ModelRequest } from "../src/frames.js";
 import { PROTOCOL, validateRawFrame } from "../src/protocol.js";
 import type { SnapshotBuildRequest } from "../src/scheduler/types.js";
+import { createModelStream } from "../src/worker/model.js";
+import { PiRunSession, type OpenPiSessionInput, type PiSessionHost } from "../src/worker/pi-session.js";
 import {
   MESSAGE,
   OWNER,
@@ -214,4 +220,72 @@ test("skills: resolveStaticProfile rejects malformed or duplicate resolvedSkills
     () => resolveStaticProfile({ resolvedSkills: [{ id: "a", name: "", instructions: "x" }] }),
     (error: unknown) => error instanceof AgentCoreError && error.code === "invalid_profile",
   );
+});
+
+test("skills: BuiltSnapshotWithPrompt.systemPrompt flows into PiRunSession and model-step request without entering snapshotJson", async () => {
+  const fake = makePlatform();
+  const built = await buildInitialSnapshot(
+    buildInput(fake.platform, { message: { skillIdsJson: '["alpha"]' } }),
+    { staticProfile: { resolvedSkills: [SKILL_ALPHA, SKILL_BETA], allowedToolNames: [] } },
+  );
+  assert.equal(built.snapshotJson.includes("systemPrompt"), false);
+  assert.equal(built.snapshotJson.includes(SKILL_ALPHA.instructions), false);
+  assert.ok(built.systemPrompt?.includes(SKILL_ALPHA.instructions));
+
+  const base = await mkdtemp(join(tmpdir(), "bashart-skills-wire-"));
+  try {
+    const modelRequests: ModelRequest[] = [];
+    let capturedHostInput: OpenPiSessionInput | undefined;
+    const host: PiSessionHost = async (input) => {
+      capturedHostInput = input;
+      return {
+        async prompt(text: string): Promise<void> {
+          const stream = input.stream.streamSimple(
+            { api: "x", provider: "test", id: "model_a", name: "model_a" } as never,
+            { messages: [{ role: "system", content: "must not leak", timestamp: 0 }, { role: "user", content: text, timestamp: 1 }] } as never,
+            {} as never,
+          );
+          for await (const _event of stream as AsyncIterable<unknown>) {
+            // Drain stream events so modelStep completes.
+          }
+        },
+        async abort(): Promise<void> {},
+        dispose(): void {},
+        finalAssistant() {
+          return { text: "ok", stopReason: "stop" };
+        },
+      };
+    };
+    const session = new PiRunSession({
+      snapshot: built.snapshot,
+      ...(built.systemPrompt !== undefined ? { systemPrompt: built.systemPrompt } : {}),
+      bridge: {
+        async modelStep(_lease, stepId, _stepIndex, request) {
+          modelRequests.push(request);
+          return {
+            type: "model-step.result",
+            protocol: PROTOCOL,
+            step_id: stepId,
+            status: "completed",
+            message: { text: "ok", tool_calls: [] },
+            usage: { input_tokens: 1, output_tokens: 1 },
+            stop_reason: "stop",
+            cost_microcredits: 0,
+          };
+        },
+      },
+      lease: { run_id: built.snapshot.run_id, lease_id: "lease_01", fence: 1 },
+      workRoot: join(base, "work"),
+      host,
+      createModelStream,
+    });
+    const outcome = await session.execute(new AbortController().signal);
+    assert.deepEqual(outcome, { status: "succeeded", finalText: "ok" });
+    assert.equal(capturedHostInput?.systemPrompt, built.systemPrompt);
+    assert.equal(modelRequests.length, 1);
+    assert.equal(modelRequests[0]?.system, built.systemPrompt);
+    await session.dispose();
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
 });
