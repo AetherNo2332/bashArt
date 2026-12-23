@@ -19,6 +19,7 @@ import (
 	"bashart/backend/capability/assets/migrate"
 	"bashart/backend/capability/assets/offload"
 	"bashart/backend/capability/assets/oss"
+	"bashart/backend/capability/assets/policy"
 	"bashart/backend/capability/assets/probe"
 	"bashart/backend/foundation/errclass"
 )
@@ -38,6 +39,7 @@ type Module struct {
 	location *location.T
 	oss      *oss.Module
 	migrate  *migrate.T
+	policy   *policy.T
 
 	// quota is the injected storagequota capability contract (QuotaReader +
 	// ReservationBooker). assets owns no second quota rule, grant ledger or used
@@ -56,6 +58,9 @@ type Module struct {
 	// store. The probe rate limit is a sliding window over the KV port.
 	probeMu sync.Mutex
 }
+
+// Compile-time contract assertion for the assets runtime policy read/write face.
+var _ api.PolicyAdmin = (*Module)(nil)
 
 // New is the only constructor of the assets capability. It validates every port
 // and builds the subpackages; a wiring mistake fails here, not at first use.
@@ -89,6 +94,10 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, wiring("api.Deps.Audit is required")
 	}
 
+	policyT, err := policy.New(policy.Deps{Store: deps.Policy})
+	if err != nil {
+		return nil, err
+	}
 	locationT, err := location.New(location.Deps{
 		Snapshots: deps.Locations,
 		Backends:  deps.LocationBackendResolver,
@@ -235,6 +244,7 @@ func New(deps api.Deps) (*Module, error) {
 		location:  locationT,
 		oss:       ossT,
 		migrate:   migrateT,
+		policy:    policyT,
 		quota:     deps.StorageQuota,
 		store:     deps.Store,
 		locations: deps.Locations,
@@ -1240,6 +1250,23 @@ func (m *Module) DrainMigrations(ctx context.Context, owner string, limit int) (
 		return 0, fmt.Errorf("%w: storage migration is not wired", api.ErrStoreUnavailable)
 	}
 	return m.migrate.Drain(ctx, owner, limit)
+}
+
+// GetPolicy reads the current assets runtime policy document and its revision.
+// An absent row or a store failure serves the built-in default at revision 0.
+func (m *Module) GetPolicy(ctx context.Context) (api.AssetsPolicy, int64, error) {
+	return m.policy.Policy(ctx)
+}
+
+// SavePolicy validates, normalizes and persists one assets runtime policy
+// document under CAS, returning the new revision.
+func (m *Module) SavePolicy(ctx context.Context, actorID string, doc api.AssetsPolicy, expectedRevision int64) (int64, error) {
+	return m.policy.SavePolicy(ctx, actorID, doc, expectedRevision)
+}
+
+// ResetPolicy restores the built-in default assets runtime policy under CAS.
+func (m *Module) ResetPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return m.policy.ResetPolicy(ctx, actorID, expectedRevision)
 }
 
 // migrationJobsStore is the persistence seam the migration outbox consumes. It

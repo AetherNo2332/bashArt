@@ -32,6 +32,8 @@ func TestErrorSentinels_AreClassified(t *testing.T) {
 		{"location unavailable", ErrLocationUnavailable, errclass.ClassUnavailable, "assets.location_unavailable"},
 		{"credentials unavailable", ErrCredentialsUnavailable, errclass.ClassUnavailable, "assets.credentials_unavailable"},
 		{"location in use", ErrLocationInUse, errclass.ClassConflict, "assets.location_in_use"},
+		{"policy revision conflict", ErrRevisionConflict, errclass.ClassConflict, "assets.revision_conflict"},
+		{"invalid assets policy", ErrInvalidPolicy, errclass.ClassInvalid, "assets.invalid_policy"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

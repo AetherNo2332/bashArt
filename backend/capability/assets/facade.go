@@ -37,6 +37,8 @@ type (
 	MigrationJob        = api.MigrationJob
 	MigrationFilter     = api.MigrationFilter
 	MigrationPage       = api.MigrationPage
+	PolicyAdmin         = api.PolicyAdmin
+	AssetsPolicy        = api.AssetsPolicy
 )
 
 // Ingest modes. One value per registration path so a resource row always states
