@@ -124,8 +124,8 @@
  *      出现 `policyKey === 'runtime_policy'`（该聚合键已退场，出现即红），或 `fields` 仅含单个
  *      `kind: 'json'` 文本域承载复合策略 → 判红；存量条目 legacy 清单已清空，任何条目均按新增判。
  *      同时对 `app/adapters/admin-capability-ports.ts` 的 `mapperFor` 按策略 key 分支的
- *      硬编码形状映射做冻结：存量 key 清单固化进 legacy（后续能力包迁移再逐个收缩），
- *      出现清单外新增 key→形状映射即判红。静态判定的边界：只认
+ *      硬编码形状映射做冻结：存量 legacy 清单已清空（5 个存量 key 的形状元数据已下沉到
+ *      `capabilities/<pkg>/policy.ts`），出现任何 key→形状映射即判红。静态判定的边界：只认
  *      `mapperFor` 函数体里的 `case '<key>':` 与 `scope === '<key>'` 两种显式分支。
  *
  *  端口类规则的扫描范围（G20 / G21 / G22a / G22b / G24 / G24b）：= feature 域的端口声明区——
@@ -217,7 +217,7 @@ const HARD_RULES = new Map([
   ['G40', 'shared/ 不得声明端口轴'],
   ['G41', '顶层目录必须属于已登记的分层清单'],
   ['G43', '管理员配置注册表完整性：registry.ts 的 id 与 route 模板唯一'],
-  ['G44', '管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 清单外 key 映射'],
+  ['G44', '管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 任意 key 形状分支'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
   ['handwritten-limit-mirror', '手写跨端数值清单（真源在后端生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
@@ -1310,17 +1310,13 @@ const ADMIN_PORTS_REL = 'app/adapters/admin-capability-ports.ts'
  */
 const ADMIN_POLICY_ENTRY_LEGACY = new Set()
 /**
- * G44 存量 legacy：mapperFor 里既有的 key→形状分支（runtime_policy 已随 B4 退场删除；
- * 其余存量 key 保留，后续能力包迁移再逐个收缩）。
- * 出现清单外新增 key→形状映射即判红；不改写既有分支，避免把存量与新增混为一谈。
+ * G44 存量 legacy：mapperFor 里既有的 key→形状分支。runtime_policy 已随 B4 退场删除，
+ * 其余 5 个存量 key（storage.system / allow_user_s3 / auto_refund_enabled /
+ * response_interception / site_appearance）已把形状元数据下沉到能力包
+ * （`capabilities/policysettings/policy.ts`、`capabilities/billing/policy.ts`），
+ * 适配器不再有 key→形状分支，清单随之清空：mapperFor 里出现任何 key 分支即判红。
  */
-const ADMIN_POLICY_MAPPER_LEGACY = new Set([
-  'storage.system',
-  'allow_user_s3',
-  'auto_refund_enabled',
-  'response_interception',
-  'site_appearance',
-])
+const ADMIN_POLICY_MAPPER_LEGACY = new Set()
 
 /** 跳过字符串字面量，返回闭合引号后的下标（未闭合返回源码末尾）。 */
 function skipQuoted(code, index) {
@@ -1561,7 +1557,7 @@ for (const file of files) {
     }
   }
 
-  // G44 adapter 侧：mapperFor 的 key 分支冻结——存量 key 清单写进显式 legacy，清单外新增 key→形状映射即红。
+  // G44 adapter 侧：mapperFor 的 key 分支冻结——legacy 清单已清空，出现任何 key→形状分支即红。
   if (rel === ADMIN_PORTS_REL) {
     const fnMatch = /\bfunction\s+mapperFor\s*\(/.exec(code)
     if (fnMatch) {
@@ -1579,7 +1575,7 @@ for (const file of files) {
             file,
             lineOf(code, braceIndex + matched.index),
             'G44',
-            `mapperFor 新增策略 key→形状分支：${key}（存量 key 清单已冻结为 legacy；新策略形状归能力包，不得在适配器新增硬编码映射）`,
+            `mapperFor 新增策略 key→形状分支：${key}（legacy 清单已清空；策略形状归能力包 policy.ts，不得在适配器写硬编码映射）`,
           )
         }
       }

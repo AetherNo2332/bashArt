@@ -9,6 +9,22 @@
 export * from './contracts'
 export * from './ports'
 export {
+  ALLOW_USER_S3_SHAPE,
+  POLICY_SETTING_SHAPES,
+  RESPONSE_INTERCEPTION_SHAPE,
+  SITE_APPEARANCE_SHAPE,
+  STORAGE_SYSTEM_SHAPE,
+  policyShapeToRow,
+  policyShapeToValue,
+  type ObjectPolicyShape,
+  type PolicyShape,
+  type PolicyShapeField,
+  type PolicyShapeFieldKind,
+  type PolicyShapeRow,
+  type PolicyShapeValue,
+  type ScalarBoolPolicyShape,
+} from './policy'
+export {
   createPolicySettingsAdapter,
   type PolicySettingsAdapter,
   type PolicySettingsAdapterDeps,

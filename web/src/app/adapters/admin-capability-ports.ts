@@ -23,7 +23,11 @@ import type {
   StorageQuotaPolicyAdminPort,
 } from '@/capabilities/storage-quota'
 import type { AuditEntry, AuditLogPort } from '@/capabilities/audit'
-import type { BillingAdminAccountsPort, BillingAdminReadPort } from '@/capabilities/billing'
+import {
+  BILLING_POLICY_SHAPES,
+  type BillingAdminAccountsPort,
+  type BillingAdminReadPort,
+} from '@/capabilities/billing'
 import type { TaskAdminReadPort, TaskPolicyAdminPort } from '@/capabilities/task/ports'
 import type { IdentityPolicyAdminPort } from '@/capabilities/identity/ports'
 import type {
@@ -71,14 +75,18 @@ import type {
 } from '@/capabilities/protocol'
 import type { WorkbenchAdapter, WorkbenchToolDTO } from '@/capabilities/workbench'
 import { resolveGrantStatus } from '@/features/admin'
-import type {
-  MaskedPlatformStorageConfig,
-  PlatformStorageAdminPort,
-  PlatformStorageConfigInput,
-  PlatformStorageProbeVerdict,
-  PolicySetting,
-  PolicySettingsAdminPort,
-  PolicySettingsError,
+import {
+  POLICY_SETTING_SHAPES,
+  policyShapeToRow,
+  policyShapeToValue,
+  type MaskedPlatformStorageConfig,
+  type PlatformStorageAdminPort,
+  type PlatformStorageConfigInput,
+  type PlatformStorageProbeVerdict,
+  type PolicySetting,
+  type PolicySettingsAdminPort,
+  type PolicySettingsError,
+  type PolicyShape,
 } from '@/capabilities/policysettings'
 import type {
   AdminActionResult,
@@ -275,7 +283,8 @@ type LogicalModelDetailView = NonNullable<Awaited<ReturnType<AdminPorts['getLogi
  *   与详情读轴 ← logicalmodel 管理面（草稿与写 input 同形薄转发，详情 snake_case→域形状）；
  * - `listLoginLogs` ← audit 台账 `/admin/audit`（登录 / 登出 / 注册 / OAuth 事件复用）；
  * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（访问设置与推广返佣多键投影、
- *   storage.system / allow_user_s3 / auto_refund_enabled 与 policy-runtime 复合键）；
+ *   以及各能力包自持形状的策略键：`storage.system` / `allow_user_s3` / `response_interception` /
+ *   `site_appearance` 归 policysettings，`auto_refund_enabled` 归 billing）；
  * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
  * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`；
  * - `getEmailConfig` / `saveEmailConfig` / `sendTestEmail` / `listEmailLogs` ← mail 能力包；
@@ -565,14 +574,16 @@ async function saveReferralSettings(
   }
 }
 
-// ── 单键复合键翻译器 ───────────────────────────────────────────────────────────
+// ── 策略键形状表（形状元数据归各能力包，装配层只查表） ─────────────────────────
 
-/** 一个 policyKey 的行 ↔ wire 值翻译器；适配器只做形状搬运，不写后端规则。 */
-interface PolicyMapper {
-  toRow(setting: PolicySetting): AdminRow
-  /** 后端值可以是对象也可以是标量（如 `allow_user_s3` 的 bool）；形状由对应后端键决定。 */
-  toValue(draft: AdminRow): unknown
-}
+/**
+ * scope → 策略键形状：条目全部由能力包自持（`policysettings` 的
+ * `POLICY_SETTING_SHAPES` 与 `billing` 的 `BILLING_POLICY_SHAPES`），装配层只做合并，
+ * 不写 key → 形状分支（守卫 G44）。
+ */
+const POLICY_SHAPE_BY_SCOPE: ReadonlyMap<string, PolicyShape> = new Map(
+  [...POLICY_SETTING_SHAPES, ...BILLING_POLICY_SHAPES].map((shape) => [shape.scope, shape]),
+)
 
 function recordOf(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -589,142 +600,9 @@ function stripRevision(draft: AdminRow): Record<string, unknown> {
   return value
 }
 
-/** 扁平布尔 / 字符串复合键：wire 字段与草稿行同名，逐键搬运。 */
-const PASSTHROUGH_MAPPER: PolicyMapper = {
-  toRow: (setting) => ({ ...recordOf(setting.value), revision: setting.revision }),
-  toValue: (draft) => stripRevision(draft),
-}
-
-/** storage.system `{bucket, endpoint?, cdn_base_url?}` ↔ 表单草稿行。 */
-const STORAGE_MAPPER: PolicyMapper = {
-  toRow: (setting) => {
-    const raw = recordOf(setting.value)
-    return {
-      bucket: typeof raw.bucket === 'string' ? raw.bucket : '',
-      endpoint: typeof raw.endpoint === 'string' ? raw.endpoint : '',
-      cdnBaseUrl: typeof raw.cdn_base_url === 'string' ? raw.cdn_base_url : '',
-      revision: setting.revision,
-    }
-  },
-  toValue: (draft) => {
-    const value: Record<string, string> = {}
-    const bucket = typeof draft.bucket === 'string' ? draft.bucket.trim() : ''
-    const endpoint = typeof draft.endpoint === 'string' ? draft.endpoint.trim() : ''
-    const cdnBaseUrl = typeof draft.cdnBaseUrl === 'string' ? draft.cdnBaseUrl.trim() : ''
-    if (bucket) value.bucket = bucket
-    if (endpoint) value.endpoint = endpoint
-    if (cdnBaseUrl) value.cdn_base_url = cdnBaseUrl
-    return value
-  },
-}
-
-/** 表单草稿行键 ↔ 后端 site_appearance JSON 键（camelCase ↔ snake_case；字段形状分字符串 / 布尔）。 */
-const APPEARANCE_FIELDS: ReadonlyArray<{
-  rowKey: string
-  wireKey: string
-  kind: 'string' | 'bool'
-}> = [
-  { rowKey: 'brandName', wireKey: 'brand_name', kind: 'string' },
-  { rowKey: 'loginTitle', wireKey: 'login_title', kind: 'string' },
-  { rowKey: 'loginDescription', wireKey: 'login_description', kind: 'string' },
-  { rowKey: 'logoLight', wireKey: 'logo_light', kind: 'string' },
-  { rowKey: 'logoDark', wireKey: 'logo_dark', kind: 'string' },
-  { rowKey: 'loginVideo', wireKey: 'login_video', kind: 'string' },
-  { rowKey: 'loginPoster', wireKey: 'login_poster', kind: 'string' },
-  { rowKey: 'loginAutoplay', wireKey: 'login_autoplay', kind: 'bool' },
-  { rowKey: 'seoTitle', wireKey: 'seo_title', kind: 'string' },
-  { rowKey: 'seoDescription', wireKey: 'seo_description', kind: 'string' },
-  { rowKey: 'seoKeywords', wireKey: 'seo_keywords', kind: 'string' },
-  { rowKey: 'footerCopyright', wireKey: 'footer_copyright', kind: 'string' },
-  { rowKey: 'icpEnabled', wireKey: 'icp_enabled', kind: 'bool' },
-  { rowKey: 'icpNumber', wireKey: 'icp_number', kind: 'string' },
-  { rowKey: 'purchaseLink', wireKey: 'purchase_link', kind: 'string' },
-]
-
-/** `site_appearance` 整包：品牌文案 / 引用 / SEO 投影；空字符串不下发，布尔原样投影。 */
-const APPEARANCE_MAPPER: PolicyMapper = {
-  toRow: (setting) => {
-    const raw = recordOf(setting.value)
-    const row: AdminRow = { revision: setting.revision }
-    for (const field of APPEARANCE_FIELDS) {
-      if (field.kind === 'bool') {
-        row[field.rowKey] = raw[field.wireKey] === true
-      } else {
-        row[field.rowKey] =
-          typeof raw[field.wireKey] === 'string' ? (raw[field.wireKey] as string) : ''
-      }
-    }
-    return row
-  },
-  toValue: (draft) => {
-    const value: Record<string, unknown> = {}
-    for (const field of APPEARANCE_FIELDS) {
-      if (field.kind === 'bool') {
-        value[field.wireKey] = draft[field.rowKey] === true
-      } else {
-        const v = typeof draft[field.rowKey] === 'string' ? (draft[field.rowKey] as string).trim() : ''
-        if (v) value[field.wireKey] = v
-      }
-    }
-    return value
-  },
-}
-
-/** `allow_user_s3` 内置键在 policysettings 中是标量 bool，与 `storage.system` 对象形状分开。 */
-const ALLOW_USER_S3_MAPPER: PolicyMapper = {
-  toRow: (setting) => ({ allowUserS3: setting.value === true, revision: setting.revision }),
-  // 后端 `KeyAllowUserS3` 是 kindBool：只接受 JSON boolean 标量，不能包成对象。
-  toValue: (draft) => draft.allowUserS3 === true,
-}
-
-/** `auto_refund_enabled` 内置键是标量 bool；表单单字段 `autoRefundEnabled` ↔ wire 布尔。 */
-const AUTO_REFUND_MAPPER: PolicyMapper = {
-  toRow: (setting) => ({ autoRefundEnabled: setting.value === true, revision: setting.revision }),
-  toValue: (draft) => draft.autoRefundEnabled === true,
-}
-
-function parseRuleList(text: unknown): unknown[] {
-  if (typeof text !== 'string' || text.trim() === '') return []
-  try {
-    const parsed: unknown = JSON.parse(text)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
-
-/** response_interception：开关 + 规则数组；规则在表单里以 JSON 文本编辑。 */
-const INTERCEPTION_MAPPER: PolicyMapper = {
-  toRow: (setting) => {
-    const raw = recordOf(setting.value)
-    const rules = Array.isArray(raw.rules) ? raw.rules : []
-    return {
-      interceptEnabled: raw.enabled === true,
-      rules: JSON.stringify(rules),
-      revision: setting.revision,
-    }
-  },
-  toValue: (draft) => ({
-    enabled: draft.interceptEnabled === true,
-    rules: parseRuleList(draft.rules),
-  }),
-}
-
-function mapperFor(scope: string): PolicyMapper {
-  switch (scope) {
-    case 'storage.system':
-      return STORAGE_MAPPER
-    case 'allow_user_s3':
-      return ALLOW_USER_S3_MAPPER
-    case 'auto_refund_enabled':
-      return AUTO_REFUND_MAPPER
-    case 'response_interception':
-      return INTERCEPTION_MAPPER
-    case 'site_appearance':
-      return APPEARANCE_MAPPER
-    default:
-      return PASSTHROUGH_MAPPER
-  }
+/** 未登记形状的扁平键：wire 字段与草稿行同名，原样摊入草稿行。 */
+function passthroughRow(setting: PolicySetting): AdminRow {
+  return { ...recordOf(setting.value), revision: setting.revision }
 }
 
 /** 管理面资源行 → AdminRow；列键与注册表声明一一对应。 */
@@ -2402,7 +2280,11 @@ export function createAdminCapabilityPorts(
       if (scope === 'access') return readAccess(policySettings)
       if (scope === REFERRAL_SETTINGS_SCOPE) return readReferralSettings(policySettings)
       const setting = await policySettings.get(scope)
-      return setting === null ? null : mapperFor(scope).toRow(setting)
+      if (setting === null) return null
+      const shape = POLICY_SHAPE_BY_SCOPE.get(scope)
+      return shape === undefined
+        ? passthroughRow(setting)
+        : policyShapeToRow(shape, setting.value, setting.revision)
     },
 
     async savePolicySetting(
@@ -2422,7 +2304,9 @@ export function createAdminCapabilityPorts(
       }
       try {
         const expected = typeof expectedRevision === 'number' ? expectedRevision : undefined
-        const stored = await policySettings.set(scope, mapperFor(scope).toValue(draft), expected)
+        const shape = POLICY_SHAPE_BY_SCOPE.get(scope)
+        const value = shape === undefined ? stripRevision(draft) : policyShapeToValue(shape, draft)
+        const stored = await policySettings.set(scope, value, expected)
         return { ok: true, key: stored.key, revision: stored.revision }
       } catch (err) {
         const classified = err as Partial<PolicySettingsError>
