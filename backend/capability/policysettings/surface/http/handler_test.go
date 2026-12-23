@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"bashart/backend/capability/policysettings"
 	"bashart/backend/capability/policysettings/api"
+	"bashart/backend/capability/policysettings/api/contracttest"
 	"bashart/backend/foundation/errclass"
 )
 
@@ -457,5 +459,304 @@ func TestServeHTTP_ReadLinuxDOConfigNeverEchoesClientSecret(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// catalogStore is a fake Store that also exposes the read-only key catalogue.
+type catalogStore struct {
+	*fakeStore
+	descriptors  []api.KeyDescriptor
+	catalogCalls int
+}
+
+func (c *catalogStore) KeyCatalog() []api.KeyDescriptor {
+	c.catalogCalls++
+	return c.descriptors
+}
+
+// TestServeHTTP_CatalogRequiresAdmin: the catalogue is an administrator-only
+// read; a rejected or empty authorization never reaches the catalogue or the
+// store.
+func TestServeHTTP_CatalogRequiresAdmin(t *testing.T) {
+	cases := []struct {
+		name      string
+		authorize func(context.Context, *http.Request) (string, error)
+	}{
+		{"authorization rejected", func(context.Context, *http.Request) (string, error) {
+			return "", errors.New("administrator authorization is required")
+		}},
+		{"empty actor", func(context.Context, *http.Request) (string, error) {
+			return "  ", nil
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &catalogStore{
+				fakeStore:   &fakeStore{found: true, getErr: errors.New("store must not be reached before authorization")},
+				descriptors: []api.KeyDescriptor{{Key: "flag", Kind: "bool", Builtin: true}},
+			}
+			handler, err := New(Deps{Store: store, Authorize: tc.authorize})
+			if err != nil {
+				t.Fatalf("new: %v", err)
+			}
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/admin/settings/catalog", nil))
+			if response.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403 (body=%s)", response.Code, response.Body.String())
+			}
+			if !strings.Contains(response.Body.String(), "policysettings.forbidden") {
+				t.Fatalf("body = %s", response.Body.String())
+			}
+			if store.catalogCalls != 0 || store.setCalls != 0 || store.key != "" {
+				t.Fatalf("unauthorized request reached the store: catalogCalls=%d setCalls=%d key=%q", store.catalogCalls, store.setCalls, store.key)
+			}
+		})
+	}
+}
+
+// TestServeHTTP_CatalogListsBuiltinAndInjectedKeysWithoutValues covers the
+// read-only catalogue endpoint end to end over a real Module: built-in keys and
+// Deps.Keys-injected keys are both listed with their kind/default/owner tags,
+// and planted policy rows (including storage.system and linuxdo_oauth secrets)
+// never appear in the response.
+func TestServeHTTP_CatalogListsBuiltinAndInjectedKeysWithoutValues(t *testing.T) {
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Keys = []api.KeySpec{
+		{Key: "workbench.image.enabled", Kind: "bool", Default: json.RawMessage(`false`)},
+		{Key: "custom.flag", Kind: "bool", Default: json.RawMessage(`true`), Owner: "task"},
+	}
+	module, err := policysettings.New(deps)
+	if err != nil {
+		t.Fatalf("new module: %v", err)
+	}
+	memory.Plant("storage.system", json.RawMessage(`{"bucket":"secret-bucket","access_key_secret":"enc:v1:super-secret"}`))
+	memory.Plant(api.KeyLinuxDOConfig, json.RawMessage(`{"client_id":"cid","client_secret":"linuxdo-secret"}`))
+	memory.Plant(api.KeyAutoRefundEnabled, json.RawMessage(`true`))
+	handler := newHandler(t, module)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/admin/settings/catalog", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if content := response.Header().Get("Content-Type"); !strings.HasPrefix(content, "application/json") {
+		t.Fatalf("content-type = %q", content)
+	}
+	body := response.Body.String()
+	for _, forbidden := range []string{"super-secret", "linuxdo-secret", "secret-bucket", "enc:v1:"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("catalogue response leaked %q: %s", forbidden, body)
+		}
+	}
+	var rawBody map[string]json.RawMessage
+	if err := json.Unmarshal(response.Body.Bytes(), &rawBody); err != nil {
+		t.Fatalf("decode raw response: %v (body=%s)", err, body)
+	}
+	if _, leaked := rawBody["value"]; leaked {
+		t.Fatalf("catalogue response carries a top-level value field: %s", body)
+	}
+	var rawKeys []map[string]json.RawMessage
+	if err := json.Unmarshal(rawBody["keys"], &rawKeys); err != nil {
+		t.Fatalf("decode raw keys: %v (body=%s)", err, body)
+	}
+	for i, rawKey := range rawKeys {
+		if _, leaked := rawKey["value"]; leaked {
+			t.Fatalf("catalogue key descriptor %d carries a value field: %s", i, body)
+		}
+	}
+	var wire struct {
+		Keys []api.KeyDescriptor `json:"keys"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &wire); err != nil {
+		t.Fatalf("decode response: %v (body=%s)", err, body)
+	}
+	if len(wire.Keys) != len(module.KeyCatalog()) {
+		t.Fatalf("keys = %d, want %d", len(wire.Keys), len(module.KeyCatalog()))
+	}
+	byKey := make(map[string]api.KeyDescriptor, len(wire.Keys))
+	for _, descriptor := range wire.Keys {
+		if _, dup := byKey[descriptor.Key]; dup {
+			t.Fatalf("key %q listed more than once", descriptor.Key)
+		}
+		byKey[descriptor.Key] = descriptor
+	}
+	for _, key := range []string{
+		api.KeyAutoRefundEnabled, api.KeyEmailDomainWhitelist, api.KeyAllowUserS3,
+		api.KeySMSEmailRegistration, api.KeyWorkbenchEnabled, api.KeyFeatureAvailability,
+		api.KeyDrawingEngine, api.KeyResponseInterception, api.KeyRuntimePolicy,
+		api.KeyRequireEmailOnRegister, api.KeyVerificationCodeEnabled, api.KeyLoginMode,
+		api.KeyAgreementTitle, api.KeyAgreementContent, api.KeyLinuxDOEnabled,
+		api.KeyLinuxDOConfig, api.KeySiteAppearance, api.KeyStorageQuotaPolicy,
+		"storage.system", "storage.setting.",
+	} {
+		descriptor, ok := byKey[key]
+		if !ok {
+			t.Fatalf("built-in key %q missing from the catalogue response", key)
+		}
+		if !descriptor.Builtin {
+			t.Fatalf("built-in key %q reported builtin=false", key)
+		}
+	}
+	if descriptor := byKey["storage.setting."]; !descriptor.Prefix || descriptor.Kind != "storage" || descriptor.Default != nil {
+		t.Fatalf("prefix descriptor = %+v", descriptor)
+	}
+	if descriptor := byKey["storage.system"]; descriptor.Prefix || descriptor.Kind != "storage" || descriptor.Default != nil {
+		t.Fatalf("storage.system descriptor = %+v", descriptor)
+	}
+	for key, wantOwner := range map[string]string{
+		api.KeyAutoRefundEnabled:       "billing",
+		api.KeyEmailDomainWhitelist:    "mail",
+		api.KeyAllowUserS3:             "assets",
+		api.KeySMSEmailRegistration:    "identity",
+		api.KeyWorkbenchEnabled:        "workbench",
+		api.KeyFeatureAvailability:     "policysettings",
+		api.KeyDrawingEngine:           "policysettings",
+		api.KeyResponseInterception:    "policysettings",
+		api.KeyRuntimePolicy:           "policysettings",
+		api.KeyRequireEmailOnRegister:  "identity",
+		api.KeyVerificationCodeEnabled: "identity",
+		api.KeyLoginMode:               "identity",
+		api.KeyAgreementTitle:          "identity",
+		api.KeyAgreementContent:        "identity",
+		api.KeyLinuxDOEnabled:          "identity",
+		api.KeyLinuxDOConfig:           "identity",
+		api.KeySiteAppearance:          "policysettings",
+		api.KeyStorageQuotaPolicy:      "storagequota",
+		"storage.system":               "assets",
+		"storage.setting.":             "assets",
+	} {
+		if got := byKey[key].Owner; got != wantOwner {
+			t.Fatalf("owner of %q = %q, want %q", key, got, wantOwner)
+		}
+	}
+	// The seed default is reported from the KeySpec, never the planted row.
+	if descriptor := byKey[api.KeyAutoRefundEnabled]; string(descriptor.Default) != `false` {
+		t.Fatalf("auto_refund_enabled default = %s, want false", descriptor.Default)
+	}
+	if descriptor := byKey[api.KeyLinuxDOConfig]; descriptor.Default != nil {
+		t.Fatalf("linuxdo_oauth default = %s, want none", descriptor.Default)
+	}
+	// Injected keys are listed with builtin=false and their declared owner (if any).
+	if descriptor := byKey["workbench.image.enabled"]; descriptor.Builtin || descriptor.Owner != "" || descriptor.Kind != "bool" || string(descriptor.Default) != `false` {
+		t.Fatalf("injected descriptor = %+v", descriptor)
+	}
+	if descriptor := byKey["custom.flag"]; descriptor.Builtin || descriptor.Owner != "task" || string(descriptor.Default) != `true` {
+		t.Fatalf("injected owner descriptor = %+v", descriptor)
+	}
+	// A trailing slash addresses the same catalogue endpoint.
+	slash := httptest.NewRecorder()
+	handler.ServeHTTP(slash, httptest.NewRequest(http.MethodGet, "/admin/settings/catalog/", nil))
+	if slash.Code != http.StatusOK || !strings.Contains(slash.Body.String(), `"keys"`) {
+		t.Fatalf("catalog/: status = %d body=%s", slash.Code, slash.Body.String())
+	}
+	// An explicit ?key= still reads that key instead of the catalogue.
+	query := httptest.NewRecorder()
+	handler.ServeHTTP(query, httptest.NewRequest(http.MethodGet, "/admin/settings/catalog?key="+api.KeyAutoRefundEnabled, nil))
+	if query.Code != http.StatusOK || !strings.Contains(query.Body.String(), `"value":true`) {
+		t.Fatalf("catalog?key=: status = %d body=%s", query.Code, query.Body.String())
+	}
+}
+
+// TestServeHTTP_CatalogPathReadsRealKeyWhenRegistered: if a key named "catalog"
+// is registered, GET /admin/settings/catalog keeps reading that real key and PUT
+// keeps writing it, so a real key read never degrades.
+func TestServeHTTP_CatalogPathReadsRealKeyWhenRegistered(t *testing.T) {
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Keys = []api.KeySpec{{Key: "catalog", Kind: "bool", Default: json.RawMessage(`false`)}}
+	module, err := policysettings.New(deps)
+	if err != nil {
+		t.Fatalf("new module: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := module.Set(ctx, "admin-1", "catalog", json.RawMessage(`true`), 0); err != nil {
+		t.Fatalf("set real catalog key: %v", err)
+	}
+	handler := newHandler(t, module)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/admin/settings/catalog", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	body := response.Body.String()
+	if strings.Contains(body, `"keys":`) {
+		t.Fatalf("registered catalog key was shadowed by the catalogue endpoint: %s", body)
+	}
+	var wire struct {
+		Key   string          `json:"key"`
+		Value json.RawMessage `json:"value"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &wire); err != nil {
+		t.Fatalf("decode response: %v (body=%s)", err, body)
+	}
+	if wire.Key != "catalog" || string(wire.Value) != `true` {
+		t.Fatalf("real key read = %+v", wire)
+	}
+
+	write := httptest.NewRecorder()
+	handler.ServeHTTP(write, httptest.NewRequest(http.MethodPut, "/admin/settings/catalog?expected_revision=1", strings.NewReader(`false`)))
+	if write.Code != http.StatusOK || !strings.Contains(write.Body.String(), `"status":"stored"`) {
+		t.Fatalf("PUT real catalog key: status = %d body=%s", write.Code, write.Body.String())
+	}
+}
+
+// TestServeHTTP_CatalogPathWithoutCatalogueFallsBackToKeyRead: a Store that
+// does not implement CatalogReader keeps the plain /admin/settings/{key} read.
+func TestServeHTTP_CatalogPathWithoutCatalogueFallsBackToKeyRead(t *testing.T) {
+	store := &fakeStore{
+		found: true,
+		setting: api.Setting{
+			Key:      "catalog",
+			Value:    json.RawMessage(`true`),
+			Revision: 2,
+		},
+	}
+	handler := newHandler(t, store)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/admin/settings/catalog", nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if store.key != "catalog" {
+		t.Fatalf("key = %q, want catalog", store.key)
+	}
+	if !strings.Contains(response.Body.String(), `"value":true`) {
+		t.Fatalf("body = %s", response.Body.String())
+	}
+}
+
+// TestServeHTTP_CatalogMethodNotAllowed: the catalogue endpoint is read-only
+// (Allow: GET), while other settings paths keep the GET, PUT surface.
+func TestServeHTTP_CatalogMethodNotAllowed(t *testing.T) {
+	store := &catalogStore{
+		fakeStore:   &fakeStore{},
+		descriptors: []api.KeyDescriptor{{Key: "flag", Kind: "bool", Builtin: true}},
+	}
+	handler := newHandler(t, store)
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(method, "/admin/settings/catalog", strings.NewReader(`true`)))
+		if response.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s catalog: status = %d, want 405 (body=%s)", method, response.Code, response.Body.String())
+		}
+		if allow := response.Header().Get("Allow"); allow != "GET" {
+			t.Fatalf("%s catalog: allow = %q, want GET", method, allow)
+		}
+		if !strings.Contains(response.Body.String(), "policysettings.method") {
+			t.Fatalf("%s catalog: body = %s", method, response.Body.String())
+		}
+	}
+	if store.setCalls != 0 {
+		t.Fatalf("catalog method rejection reached the store: setCalls=%d", store.setCalls)
+	}
+	other := httptest.NewRecorder()
+	handler.ServeHTTP(other, httptest.NewRequest(http.MethodDelete, "/admin/settings/flag", nil))
+	if other.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("flag delete: status = %d, want 405", other.Code)
+	}
+	if allow := other.Header().Get("Allow"); allow != "GET, PUT" {
+		t.Fatalf("flag delete: allow = %q, want GET, PUT", allow)
 	}
 }

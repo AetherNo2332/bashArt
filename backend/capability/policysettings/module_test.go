@@ -1365,3 +1365,42 @@ func TestSet_LinuxDOConfigRejectsUnknownClientAuthMethod(t *testing.T) {
 		t.Fatal("rejected client_auth_method reached the table")
 	}
 }
+
+// TestKeyCatalog_DerivesFromFrozenCatalogueWithoutReadingRows: the read-only
+// catalogue is a pure projection of the construction-time key catalogue. It
+// lists built-in and Deps.Keys-injected keys with their metadata and still
+// succeeds when the store is unavailable, proving it never calls Values.Get.
+func TestKeyCatalog_DerivesFromFrozenCatalogueWithoutReadingRows(t *testing.T) {
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Keys = []api.KeySpec{
+		{Key: "custom.flag", Kind: "bool", Default: json.RawMessage(`true`), Owner: "task"},
+	}
+	module, err := New(deps)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	memory.FailGet = errors.New("store must not be read by the catalogue")
+	descriptors := module.KeyCatalog()
+	byKey := make(map[string]api.KeyDescriptor, len(descriptors))
+	for _, descriptor := range descriptors {
+		if _, dup := byKey[descriptor.Key]; dup {
+			t.Fatalf("key %q listed more than once", descriptor.Key)
+		}
+		byKey[descriptor.Key] = descriptor
+	}
+	if descriptor, ok := byKey[api.KeyAutoRefundEnabled]; !ok || !descriptor.Builtin || descriptor.Kind != "bool" || descriptor.Owner != "billing" || string(descriptor.Default) != `false` {
+		t.Fatalf("built-in descriptor = %+v (ok=%v)", descriptor, ok)
+	}
+	if descriptor, ok := byKey["storage.setting."]; !ok || !descriptor.Builtin || !descriptor.Prefix || descriptor.Kind != "storage" || descriptor.Default != nil {
+		t.Fatalf("prefix descriptor = %+v (ok=%v)", descriptor, ok)
+	}
+	if descriptor, ok := byKey["custom.flag"]; !ok || descriptor.Builtin || descriptor.Owner != "task" || string(descriptor.Default) != `true` {
+		t.Fatalf("injected descriptor = %+v (ok=%v)", descriptor, ok)
+	}
+	for i := 1; i < len(descriptors); i++ {
+		if descriptors[i-1].Key > descriptors[i].Key {
+			t.Fatalf("descriptors are not sorted by key: %q before %q", descriptors[i-1].Key, descriptors[i].Key)
+		}
+	}
+}

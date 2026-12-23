@@ -68,6 +68,10 @@ type KeySpec struct {
 	// Kind selects the built-in value validator: "bool", "strings", "int",
 	// "json" or "storage".
 	Kind string
+	// Owner names the capability or module the key belongs to. Optional: an
+	// empty value means no owner was declared. It is read-only metadata for the
+	// admin key catalogue and never affects validation.
+	Owner string
 	// Default, when non-nil, is seeded by SeedDefaults and must itself pass the
 	// spec's validation. nil means "no default; do not seed".
 	Default json.RawMessage

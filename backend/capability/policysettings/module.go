@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -63,6 +64,9 @@ type prefixRule struct {
 type keyCatalog struct {
 	exact    map[string]api.KeySpec
 	prefixes []prefixRule
+	// builtin marks the keys that came from builtinKeySpecs rather than from
+	// Deps.Keys. It only feeds the read-only admin catalogue projection.
+	builtin map[string]bool
 }
 
 // lookup resolves one key to its definition: an exact key first, then the
@@ -105,37 +109,38 @@ func (c keyCatalog) seedable() []api.KeySpec {
 // is constructed with those specs.
 func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 	return []api.KeySpec{
-		{Key: api.KeyAutoRefundEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{Key: api.KeyEmailDomainWhitelist, Kind: kindStrings, Default: json.RawMessage(`[]`)},
-		{Key: api.KeyAllowUserS3, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{Key: api.KeySMSEmailRegistration, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{Key: api.KeyWorkbenchEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{Key: api.KeyFeatureAvailability, Kind: kindJSON, Default: p.DefaultFeatureAvailability(), Validate: p.ValidateFeatureAvailability},
-		{Key: api.KeyDrawingEngine, Kind: kindJSON, Default: p.DefaultDrawingEngine(), Validate: p.ValidateDrawingEngine},
-		{Key: api.KeyResponseInterception, Kind: kindJSON, Default: p.DefaultInterception(), Validate: p.ValidateInterception},
-		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Default: p.DefaultRuntimePolicy(), Validate: p.ValidateRuntimePolicy},
-		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{Key: api.KeyVerificationCodeEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode},
-		{Key: api.KeyAgreementTitle, Kind: kindString, Default: json.RawMessage(`""`)},
-		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`)},
-		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig},
-		{Key: api.KeySiteAppearance, Kind: kindJSON, Validate: validateAppearance},
-		{Key: api.KeyStorageQuotaPolicy, Kind: kindJSON, Validate: p.ValidateQuotaPolicyRaw},
-		{Key: storageSystemKey, Kind: kindStorage},
-		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage},
+		{Key: api.KeyAutoRefundEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "billing"},
+		{Key: api.KeyEmailDomainWhitelist, Kind: kindStrings, Default: json.RawMessage(`[]`), Owner: "mail"},
+		{Key: api.KeyAllowUserS3, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "assets"},
+		{Key: api.KeySMSEmailRegistration, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
+		{Key: api.KeyWorkbenchEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "workbench"},
+		{Key: api.KeyFeatureAvailability, Kind: kindJSON, Default: p.DefaultFeatureAvailability(), Validate: p.ValidateFeatureAvailability, Owner: "policysettings"},
+		{Key: api.KeyDrawingEngine, Kind: kindJSON, Default: p.DefaultDrawingEngine(), Validate: p.ValidateDrawingEngine, Owner: "policysettings"},
+		{Key: api.KeyResponseInterception, Kind: kindJSON, Default: p.DefaultInterception(), Validate: p.ValidateInterception, Owner: "policysettings"},
+		{Key: api.KeyRuntimePolicy, Kind: kindJSON, Default: p.DefaultRuntimePolicy(), Validate: p.ValidateRuntimePolicy, Owner: "policysettings"},
+		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
+		{Key: api.KeyVerificationCodeEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
+		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode, Owner: "identity"},
+		{Key: api.KeyAgreementTitle, Kind: kindString, Default: json.RawMessage(`""`), Owner: "identity"},
+		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`), Owner: "identity"},
+		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
+		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig, Owner: "identity"},
+		{Key: api.KeySiteAppearance, Kind: kindJSON, Validate: validateAppearance, Owner: "policysettings"},
+		{Key: api.KeyStorageQuotaPolicy, Kind: kindJSON, Validate: p.ValidateQuotaPolicyRaw, Owner: "storagequota"},
+		{Key: storageSystemKey, Kind: kindStorage, Owner: "assets"},
+		{Key: storageSettingPrefix, Prefix: true, Kind: kindStorage, Owner: "assets"},
 	}
 }
 
 // buildCatalog merges the built-in definitions with the caller's extra keys and
 // validates every entry once, at construction.
 func buildCatalog(custom []api.KeySpec, p *policy.Policy) (keyCatalog, error) {
-	catalog := keyCatalog{exact: map[string]api.KeySpec{}}
+	catalog := keyCatalog{exact: map[string]api.KeySpec{}, builtin: map[string]bool{}}
 	for _, spec := range builtinKeySpecs(p) {
 		if err := validateSpecShape(spec, true); err != nil {
 			return keyCatalog{}, fmt.Errorf("policysettings: built-in key %q: %w", spec.Key, err)
 		}
+		catalog.builtin[spec.Key] = true
 		if spec.Prefix {
 			catalog.prefixes = append(catalog.prefixes, prefixRule{spec: spec, validID: isStorageSettingID})
 			continue
@@ -247,6 +252,39 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, errclass.Wrap(errclass.ClassInternal, "policysettings.wiring", "invalid key catalogue", err)
 	}
 	return &Module{deps: deps, catalog: catalog, policy: policyFacade}, nil
+}
+
+// KeyCatalog projects the frozen key catalogue onto read-only descriptors in
+// key order: every exact key and every built-in prefix family, with the built-in
+// flag derived from construction. It never reads a stored row, so no policy
+// value (and no credential) can leave through this axis; the only default it
+// reports is the KeySpec seed default itself.
+func (m *Module) KeyCatalog() []api.KeyDescriptor {
+	out := make([]api.KeyDescriptor, 0, len(m.catalog.exact)+len(m.catalog.prefixes))
+	for _, spec := range m.catalog.exact {
+		out = append(out, keyDescriptorOf(spec, m.catalog.builtin[spec.Key]))
+	}
+	for _, rule := range m.catalog.prefixes {
+		out = append(out, keyDescriptorOf(rule.spec, m.catalog.builtin[rule.spec.Key]))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+// keyDescriptorOf projects one catalogue entry onto its wire descriptor. The
+// validator function is deliberately dropped: it is not serialisable metadata.
+func keyDescriptorOf(spec api.KeySpec, builtin bool) api.KeyDescriptor {
+	descriptor := api.KeyDescriptor{
+		Key:     spec.Key,
+		Kind:    spec.Kind,
+		Prefix:  spec.Prefix,
+		Builtin: builtin,
+		Owner:   spec.Owner,
+	}
+	if spec.Default != nil {
+		descriptor.Default = append(json.RawMessage(nil), spec.Default...)
+	}
+	return descriptor
 }
 
 // Get reads one setting exactly as stored.
