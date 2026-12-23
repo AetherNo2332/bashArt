@@ -7,5 +7,6 @@
  */
 
 export * from './contracts'
+export * from './policy'
 export * from './ports'
 export { createIdentityAdapter, type IdentityAdapter, type IdentityAdapterDeps } from './adapter'

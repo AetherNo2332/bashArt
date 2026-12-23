@@ -873,6 +873,17 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getTaskPolicy',
   },
   {
+    id: 'identity-policy',
+    group: 'F',
+    route: '/admin/settings/identity-policy',
+    titleKey: 'admin.config.identity-policy.title',
+    descriptionKey: 'admin.config.identity-policy.description',
+    // 身份运行策略（identity 能力包）：identity.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
+    // 字段清单与区间 / 默认值由能力包元数据声明，注册表只声明页面形态与取数端口。
+    kind: 'identity-policy',
+    port: 'getIdentityPolicy',
+  },
+  {
     id: 'storage-access',
     group: 'F',
     route: '/admin/settings/storage-access',

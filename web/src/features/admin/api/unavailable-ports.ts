@@ -239,6 +239,10 @@ listAffiliateCommissions: emptyPage,
     getTaskPolicy: nullRow,
     saveTaskPolicy: async () => UNAVAILABLE_WRITE,
     resetTaskPolicy: async () => UNAVAILABLE_WRITE,
+    // 身份运行策略未接通回退：读轴返回 null、写轴返回 unavailable，不造假默认策略。
+    getIdentityPolicy: nullRow,
+    saveIdentityPolicy: async () => UNAVAILABLE_WRITE,
+    resetIdentityPolicy: async () => UNAVAILABLE_WRITE,
 
     listAnnouncements: emptyPage,
     listBannerAnnouncements: emptyPage,

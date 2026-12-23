@@ -17,6 +17,7 @@ export type ConfigKind =
   | 'platform-storage'
   | 'storage-quota-policy'
   | 'task-policy'
+  | 'identity-policy'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -958,6 +959,16 @@ export type {
   TaskPolicyFieldKey as AdminTaskPolicyFieldKey,
   TaskPolicySnapshot as AdminTaskPolicySnapshot,
 } from '@/capabilities/task'
+
+/**
+ * 身份运行策略类型：复用 `@/capabilities/identity` 的 `identity.policy` 合同形状（仅 type，不引入实现）。
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  IdentityPolicy as AdminIdentityPolicy,
+  IdentityPolicyFieldKey as AdminIdentityPolicyFieldKey,
+  IdentityPolicySnapshot as AdminIdentityPolicySnapshot,
+} from '@/capabilities/identity'
 
 export interface AdminUserCreditAccountView {
   userId: string

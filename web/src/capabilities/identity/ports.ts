@@ -2,7 +2,7 @@
  * identity 能力包客户端端口（按能力轴拆分，不打包依赖袋）。
  *
  * - 一条能力轴一个接口；消费方只注入自己需要的端口；
- * - 端口参数 / 返回值只收本包自有类型（`contracts.ts`），不引用 features / app /
+ * - 端口参数 / 返回值只收本包自有类型（`contracts.ts` / `policy.ts`），不引用 features / app /
  *   其它能力包类型；
  * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
  *
@@ -11,6 +11,7 @@
  * 属服务端装配链路，前端不调用。
  */
 
+import type { IdentityPolicy, IdentityPolicySnapshot } from './policy'
 import type {
   AdminUserCreateRequest,
   AdminUserDetailWire,
@@ -102,4 +103,18 @@ export interface AdminDirectoryPort {
   disableUser(userId: string, signal?: AbortSignal): Promise<void>
   /** 批量停用；回执区分已停用与跳过目标。 */
   bulkDisableUsers(userIds: string[], signal?: AbortSignal): Promise<BulkDisableResultWire>
+}
+
+/** 策略管理轴：`identity.policy` 文档的读取 / CAS 保存 / 恢复默认（非管理员 403 `identity.denied`）。 */
+export interface IdentityPolicyAdminPort {
+  /** `GET /identity/admin/policy`：读取归一化策略文档与 revision。 */
+  getPolicy(signal?: AbortSignal): Promise<IdentityPolicySnapshot>
+  /** `PUT /identity/admin/policy`：按 expected_revision 做 CAS 保存，返回新快照。 */
+  savePolicy(
+    draft: IdentityPolicy,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<IdentityPolicySnapshot>
+  /** `POST /identity/admin/policy/reset`：按 expected_revision 恢复内置默认策略，返回新快照。 */
+  resetPolicy(expectedRevision: number, signal?: AbortSignal): Promise<IdentityPolicySnapshot>
 }

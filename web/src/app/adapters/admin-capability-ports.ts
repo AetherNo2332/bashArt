@@ -24,6 +24,7 @@ import type {
 import type { AuditEntry, AuditLogPort } from '@/capabilities/audit'
 import type { BillingAdminAccountsPort, BillingAdminReadPort } from '@/capabilities/billing'
 import type { TaskAdminReadPort, TaskPolicyAdminPort } from '@/capabilities/task/ports'
+import type { IdentityPolicyAdminPort } from '@/capabilities/identity/ports'
 import type {
   AnnouncementDTO,
   AnnouncementsAdminPort,
@@ -123,6 +124,8 @@ import type {
   StorageQuotaPolicyUnavailable,
   TaskPolicyPorts,
   TaskPolicyUnavailable,
+  IdentityPolicyPorts,
+  IdentityPolicyUnavailable,
   AnnouncementPorts,
   AnalyticsPorts,
   AnalyticsUnavailable,
@@ -136,6 +139,8 @@ import type {
   AdminStorageQuotaPolicySnapshot,
   AdminTaskPolicy,
   AdminTaskPolicySnapshot,
+  AdminIdentityPolicy,
+  AdminIdentityPolicySnapshot,
   AdminStorageJobQuery,
   AdminStorageJobRow,
   AdminStorageOverviewView,
@@ -1504,6 +1509,10 @@ function analyticsOverviewFromWire(wire: CallLogAnalytics): AnalyticsOverview {
 
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort & Partial<PlatformStorageAdminPort>,
+  /**
+   * identity 管理目录轴；同一适配器还承载 identity.policy 策略管理轴（`IdentityPolicyAdminPort`）：
+   * 策略方法按需探测（`typeof ... === 'function'`），未实现时沿用 fallback 的诚实不可用回退。
+   */
   identityAdmin: Pick<
     AdminDirectoryPort,
     | 'listUsers'
@@ -1512,7 +1521,8 @@ export function createAdminCapabilityPorts(
     | 'updateUser'
     | 'disableUser'
     | 'bulkDisableUsers'
-  >,
+  > &
+    Partial<IdentityPolicyAdminPort>,
   audit: Pick<AuditLogPort, 'list'>,
   groups: GroupDirectoryAdminPort &
     Pick<LogicalModelAdminPort, 'listModels'> &
@@ -2674,6 +2684,49 @@ export function createAdminCapabilityPorts(
 
   }
 
+  // ── IdentityPolicyPorts 轴实现 ─────────────────────────────────────────
+  const axisIdentityPolicy: IdentityPolicyPorts = {
+    async getIdentityPolicy(): Promise<AdminIdentityPolicySnapshot | IdentityPolicyUnavailable> {
+      if (typeof identityAdmin.getPolicy !== 'function') {
+        return fallback.getIdentityPolicy()
+      }
+      try {
+        return await identityAdmin.getPolicy()
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假默认策略。
+        return null
+      }
+    },
+
+    async saveIdentityPolicy(
+      policy: AdminIdentityPolicy,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (typeof identityAdmin.savePolicy !== 'function') {
+        return fallback.saveIdentityPolicy(policy, expectedRevision)
+      }
+      try {
+        const snapshot = await identityAdmin.savePolicy(policy, expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async resetIdentityPolicy(expectedRevision: number): Promise<AdminWriteResult> {
+      if (typeof identityAdmin.resetPolicy !== 'function') {
+        return fallback.resetIdentityPolicy(expectedRevision)
+      }
+      try {
+        const snapshot = await identityAdmin.resetPolicy(expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+  }
+
   // ── AnnouncementPorts 轴实现 ───────────────────────────────────────────
   const axisAnnouncement: AnnouncementPorts = {
     async listAnnouncements(): Promise<AdminListPage<AdminRow>> {
@@ -2836,6 +2889,7 @@ export function createAdminCapabilityPorts(
     ...axisStorageQuota,
     ...axisStorageQuotaPolicy,
     ...axisTaskPolicy,
+    ...axisIdentityPolicy,
     ...axisAnnouncement,
     ...axisAnalytics,
   }

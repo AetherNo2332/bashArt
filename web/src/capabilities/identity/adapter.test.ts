@@ -362,3 +362,75 @@ describe('capabilities/identity adapter', () => {
     expect(calls[1]?.init.body).toBe(JSON.stringify({ display_name: 'Renamed' }))
   })
 })
+
+const POLICY_WIRE = {
+  register_per_hour: 30,
+  email_code_per_hour: 60,
+  login_ip_per_ten_minutes: 50,
+  login_account_per_ten_minutes: 10,
+}
+
+const POLICY = {
+  registerPerHour: 30,
+  emailCodePerHour: 60,
+  loginIpPerTenMinutes: 50,
+  loginAccountPerTenMinutes: 10,
+}
+
+describe('identity.policy 管理员策略轴', () => {
+  test('getPolicy 调 GET /identity/admin/policy 并把 {policy, revision} 投影为 camelCase 快照', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { policy: POLICY_WIRE, revision: 3 }))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const snapshot = await adapter.getPolicy(signal)
+    expect(snapshot).toEqual({ policy: POLICY, revision: 3 })
+    expect(calls[0]?.input).toBe('/api/identity/admin/policy')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(signal)
+  })
+
+  test('savePolicy 用 PUT 下发 snake_case 文档 + expected_revision，0 原样保留', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { policy: { ...POLICY_WIRE, register_per_hour: 45 }, revision: 4 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const snapshot = await adapter.savePolicy({ ...POLICY, emailCodePerHour: 0 }, 3)
+    expect(calls[0]?.input).toBe('/identity/admin/policy')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.init.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      policy: { ...POLICY_WIRE, email_code_per_hour: 0 },
+      expected_revision: 3,
+    })
+    expect(snapshot.revision).toBe(4)
+    expect(snapshot.policy.registerPerHour).toBe(45)
+  })
+
+  test('resetPolicy 用 POST /identity/admin/policy/reset 携带 expected_revision', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { policy: POLICY_WIRE, revision: 5 }))
+    const adapter = makeAdapter(fetchImpl)
+
+    const snapshot = await adapter.resetPolicy(4)
+    expect(calls[0]?.input).toBe('/identity/admin/policy/reset')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ expected_revision: 4 })
+    expect(snapshot.revision).toBe(5)
+  })
+
+  test('策略面错误分类：invalid → invalid、409 → conflict、unauthenticated / denied 如实保留', async () => {
+    const cases: Array<[string, number, string]> = [
+      ['identity.invalid', 400, 'invalid'],
+      ['identity.conflict', 409, 'conflict'],
+      ['identity.unauthenticated', 401, 'unauthenticated'],
+      ['identity.denied', 403, 'denied'],
+    ]
+    for (const [code, status, kind] of cases) {
+      const { fetchImpl } = fakeFetch(() => jsonResponse(status, { code, message: code }))
+      const adapter = makeAdapter(fetchImpl)
+      await expect(adapter.getPolicy()).rejects.toMatchObject({ kind, status, code })
+    }
+  })
+})
