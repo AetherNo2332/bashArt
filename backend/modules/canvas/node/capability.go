@@ -1,4 +1,6 @@
-// 本文件定义 canvas2 自有的模型能力值类型（08 §4.2 / §4.4）。
+// axis: canvas.node.capability | root: Capability
+
+// canvas2 自有的模型能力值类型（08 §4.2 / §4.4）。
 //
 // 这些类型是端口与写核之间唯一的形状：ModelCatalog 返回 Capability，
 // write/view/submission 只消费它。本包不 import generation / logicalmodel /

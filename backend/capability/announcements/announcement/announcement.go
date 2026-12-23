@@ -1,4 +1,6 @@
-// Package announcement owns the system announcement invariant: publish,
+// axis: announcements.announcement | root: T
+
+// Package announcement enforces the system announcement invariant: publish,
 // update, close, the authenticated feed and the per-user read marks. It holds
 // no persistence of its own; the announcement store port is injected by the
 // capability root.

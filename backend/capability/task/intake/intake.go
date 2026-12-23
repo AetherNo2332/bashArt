@@ -1,4 +1,6 @@
-// Package intake owns the single consumer submission gate. Its invariant is the
+// axis: task.intake | root: T
+
+// Package intake runs the single consumer submission gate. Its invariant is the
 // order of decisions: validate principal, authorize/mint the control grant, then
 // preflight (routing and pricing), protect secrets, and only then commit.
 package intake

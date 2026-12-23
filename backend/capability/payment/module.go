@@ -9,32 +9,69 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
+	"bashart/backend/capability/payment/channels"
 	"bashart/backend/capability/payment/checkout"
+	"bashart/backend/capability/payment/manifest"
+	"bashart/backend/capability/payment/manifests"
 	records "bashart/backend/capability/payment/records"
+	"bashart/backend/capability/payment/settings"
 )
 
 // Module is the payment aggregate. It implements api.Pay, api.Maintenance,
-// api.AdminRead and api.AdminWrite; the write/accounting path (including the
-// audited administrator writes) is the checkout facade, the administrator read
-// path is the records facade.
+// api.AdminRead, api.AdminWrite, api.AdminExport and the channel management
+// contracts; the write/accounting path (including the audited administrator
+// writes) is the checkout facade, the administrator read path is the records
+// facade, and the configuration plane is the channels + settings facades.
 type Module struct {
 	checkout *checkout.T
 	records  *records.T
+	channels *channels.T
+	settings *settings.T
 }
 
 // Compile-time alignment: the module root is the single implementation of the
 // public contracts.
 var (
-	_ api.Pay         = (*Module)(nil)
-	_ api.Maintenance = (*Module)(nil)
-	_ api.AdminRead   = (*Module)(nil)
-	_ api.AdminWrite  = (*Module)(nil)
-	_ api.AdminExport = (*Module)(nil)
+	_ api.Pay              = (*Module)(nil)
+	_ api.Maintenance      = (*Module)(nil)
+	_ api.AdminRead        = (*Module)(nil)
+	_ api.AdminWrite       = (*Module)(nil)
+	_ api.AdminExport      = (*Module)(nil)
+	_ api.AdminChannelRead = (*Module)(nil)
+	_ api.AdminChannelWrite = (*Module)(nil)
+	_ api.AdminProductWrite = (*Module)(nil)
 )
 
 // New is the only constructor of the payment capability. It wires the api.Deps
-// ports onto the checkout and records facades' local narrow interfaces.
+// ports onto the checkout, records, channels and settings facades' local narrow
+// interfaces, and derives the channel catalog from the installed manifests.
 func New(deps api.Deps) (*Module, error) {
+	catalog, err := channelCatalog()
+	if err != nil {
+		return nil, err
+	}
+	ch, err := channels.New(channels.Deps{
+		Catalog:       catalog,
+		Configs:       deps.ChannelConfigs,
+		Prober:        deps.Prober,
+		Shop:          deps.ShopProductWrite,
+		Audit:         deps.Audit,
+		Now:           deps.Now,
+		NewID:         deps.NewID,
+		CredentialKey: deps.CredentialKey,
+	})
+	if err != nil {
+		return nil, err
+	}
+	set, err := settings.New(settings.Deps{
+		Store: deps.ChannelConfigs,
+		Audit: deps.Audit,
+		Now:   deps.Now,
+		NewID: deps.NewID,
+	})
+	if err != nil {
+		return nil, err
+	}
 	t, err := checkout.New(checkout.Deps{
 		Payments:    deps.Payments,
 		Shop:        deps.Shop,
@@ -55,7 +92,56 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Module{checkout: t, records: reads}, nil
+	return &Module{checkout: t, records: reads, channels: ch, settings: set}, nil
+}
+
+// channelCatalog is the single derivation of channel metadata: it parses the
+// installed manifests (the generated Documents set) into the catalog DTOs the
+// capability consumes. Field declarations, payment methods and capabilities
+// all come from the manifests, never a hand-written second list.
+func channelCatalog() ([]api.ChannelCatalogView, error) {
+	docs := manifests.Documents()
+	out := make([]api.ChannelCatalogView, 0, len(docs))
+	for _, doc := range docs {
+		parsed, err := manifest.New(manifest.Deps{Data: doc})
+		if err != nil {
+			return nil, api.ErrInvalidRequest
+		}
+		out = append(out, projectCatalog(parsed))
+	}
+	return out, nil
+}
+
+func projectCatalog(parsed *manifest.T) api.ChannelCatalogView {
+	fields := make([]api.ChannelConfigField, 0, len(parsed.Fields()))
+	for _, f := range parsed.Fields() {
+		fields = append(fields, api.ChannelConfigField{
+			Name: f.Name, Type: f.Type, Secret: f.Secret, Required: f.Required,
+			Default: f.Default, Options: append([]string(nil), f.Options...),
+		})
+	}
+	byVersion := make(map[string]api.ChannelCapabilities, len(parsed.CapabilitiesByVersion()))
+	for version, caps := range parsed.CapabilitiesByVersion() {
+		byVersion[version] = api.ChannelCapabilities{
+			QueryOrder: caps.QueryOrder, CloseOrder: caps.CloseOrder, TradeBill: caps.TradeBill,
+		}
+	}
+	base := parsed.Capabilities()
+	policy := parsed.ExpiryPolicy()
+	return api.ChannelCatalogView{
+		ID: parsed.ID(), Label: parsed.Label(), Icon: parsed.Icon(),
+		CheckoutMode: parsed.CheckoutMode(), CheckoutModeOptions: parsed.CheckoutModeOptions(),
+		Capabilities: api.ChannelCapabilities{
+			QueryOrder: base.QueryOrder, CloseOrder: base.CloseOrder, TradeBill: base.TradeBill,
+		},
+		CapabilitiesByVersion: byVersion,
+		SettlementCurrencies:  parsed.SettlementCurrencies(),
+		IdentityFields:        parsed.IdentityFields(),
+		ExpiryPolicy: api.ChannelExpiryPolicy{
+			DefaultMinutes: policy.DefaultMinutes, MinMinutes: policy.MinMinutes, MaxMinutes: policy.MaxMinutes,
+		},
+		Fields: fields, PaymentMethods: parsed.PaymentMethods(), MethodsField: parsed.MethodsField(),
+	}
 }
 
 // CreateOrder starts one top-up checkout.
@@ -143,4 +229,59 @@ func (m *Module) QueryOrder(ctx context.Context, actorUserID, orderID string) (a
 // CloseOrder closes one unpaid order after confirming its channel state.
 func (m *Module) CloseOrder(ctx context.Context, actorUserID, orderID string) (api.PaymentOrder, error) {
 	return m.checkout.AdminCloseOrder(ctx, actorUserID, orderID)
+}
+
+// ListChannelCatalog returns the manifest-derived channel declarations.
+func (m *Module) ListChannelCatalog(ctx context.Context) ([]api.ChannelCatalogView, error) {
+	return m.channels.ListChannelCatalog(ctx)
+}
+
+// ListChannelConfigs returns every channel's masked current configuration.
+func (m *Module) ListChannelConfigs(ctx context.Context) ([]api.ChannelConfigView, error) {
+	return m.channels.ListChannelConfigs(ctx)
+}
+
+// GetChannelConfig returns one channel's masked configuration.
+func (m *Module) GetChannelConfig(ctx context.Context, channelID string) (api.ChannelConfigView, error) {
+	return m.channels.GetChannelConfig(ctx, channelID)
+}
+
+// GetPaymentSettings returns the singleton currency/rate settings.
+func (m *Module) GetPaymentSettings(ctx context.Context) (api.PaymentSettings, error) {
+	return m.settings.GetPaymentSettings(ctx)
+}
+
+// SaveChannelConfig persists a new immutable, masked channel configuration.
+func (m *Module) SaveChannelConfig(ctx context.Context, actorUserID string, w api.ChannelConfigWrite) (api.ChannelConfigView, error) {
+	return m.channels.SaveChannelConfig(ctx, actorUserID, w)
+}
+
+// EnableChannel flips a channel's enabled flag in a new version.
+func (m *Module) EnableChannel(ctx context.Context, actorUserID, channelID string, enabled bool) (api.ChannelConfigView, error) {
+	return m.channels.EnableChannel(ctx, actorUserID, channelID, enabled)
+}
+
+// ProbeChannel tests one channel's wiring through the injected prober.
+func (m *Module) ProbeChannel(ctx context.Context, actorUserID, channelID string) (api.ChannelProbeResult, error) {
+	return m.channels.ProbeChannel(ctx, actorUserID, channelID)
+}
+
+// UpdatePaymentSettings validates and stores the singleton settings.
+func (m *Module) UpdatePaymentSettings(ctx context.Context, actorUserID string, w api.PaymentSettingsWrite) (api.PaymentSettings, error) {
+	return m.settings.UpdatePaymentSettings(ctx, actorUserID, w)
+}
+
+// CreateProduct stores a new top-up product.
+func (m *Module) CreateProduct(ctx context.Context, actorUserID string, p api.Product) (api.Product, error) {
+	return m.channels.CreateProduct(ctx, actorUserID, p)
+}
+
+// UpdateProduct replaces an existing top-up product.
+func (m *Module) UpdateProduct(ctx context.Context, actorUserID string, p api.Product) (api.Product, error) {
+	return m.channels.UpdateProduct(ctx, actorUserID, p)
+}
+
+// ActivateProduct flips a product's on-sale flag.
+func (m *Module) ActivateProduct(ctx context.Context, actorUserID, id string, active bool) (api.Product, error) {
+	return m.channels.ActivateProduct(ctx, actorUserID, id, active)
 }

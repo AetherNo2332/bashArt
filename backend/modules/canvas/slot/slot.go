@@ -1,8 +1,16 @@
+// axis: canvas.slot | root: Slot
+
 // Package slot 拥有参考/关联槽位的值模型与严格解析。
 //
 // 槽位只有 Kind / Label / Role / Source 四个字段，不带任何生成参数；本包只做
 // 形状与词表解析，不做跨节点判定（那是 constraint 引擎的职责）。
-// 本包零 IO、无状态、无构造实例：纯值 + 纯函数，只依赖标准库。
+// 本包零 IO、无状态、无构造实例：纯值 + 纯函数。
+//
+// 槽位 Kind 的取值词表归声明轴（node）：本包按符号引用它判定 kind 合法性，
+// 不在本包另写一份枚举（两份互不派生的枚举就是第二份词表）。
+//
+// 本文件是本子包的**导出面**：对外的包级函数与槽位/来源的记录形状都在这里。
+// 各承载文件在文件头自行声明 `// axis:` 行。
 package slot
 
 import (
@@ -10,33 +18,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-)
 
-// SourceType 是槽位来源类别。
-type SourceType string
-
-const (
-	// SourceNode 引用同一画布内的节点。
-	SourceNode SourceType = "node"
-	// SourceAsset 引用账号资产（钉住版本）。
-	SourceAsset SourceType = "asset"
-	// SourceLiteral 内联文本（仅允许用于 Kind=text 槽位）。
-	SourceLiteral SourceType = "literal"
-	// SourceEmpty 源已失效（节点被删等）：不携带额外来源字段。
-	SourceEmpty SourceType = "empty"
+	"bashart/backend/modules/canvas/node"
 )
 
 // KindText 是文本槽位 Kind（literal 源只允许用于该 Kind）。
-const KindText = "text"
-
-// 槽位 Kind 词表；scope 槽位已禁止实现，不在词表内。
-var slotKinds = map[string]struct{}{
-	"media.image": {},
-	"media.video": {},
-	"media.audio": {},
-	"character":   {},
-	"text":        {},
-}
+// 它是声明轴槽位 Kind 词表里文本项的别名，取值不在本包另写。
+const KindText = node.SlotKindText
 
 // Source 是槽位来源。一个槽位只有一个来源；按 Type 取用对应身份字段。
 type Source struct {
@@ -54,7 +42,7 @@ type Source struct {
 
 // Slot 是一个参考/关联槽位。
 type Slot struct {
-	// Kind 是槽位类别（media.image / media.video / media.audio / character / text）。
+	// Kind 是槽位类别（取值见声明轴的槽位 Kind 词表）。
 	Kind string
 	// Label 是槽位别名（提示词 @ 指向它）；可空。
 	Label string
@@ -108,7 +96,7 @@ func ParseSlot(raw json.RawMessage) (Slot, error) {
 	if err != nil {
 		return Slot{}, err
 	}
-	if _, ok := slotKinds[kind]; !ok {
+	if !node.IsSlotKind(kind) {
 		return Slot{}, fmt.Errorf("非法槽位 Kind %q（scope 槽位已禁止）", kind)
 	}
 	label, err := requireString(fields, "label", false)

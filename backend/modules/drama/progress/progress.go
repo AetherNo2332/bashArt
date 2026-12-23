@@ -1,3 +1,5 @@
+// axis: drama.progress | root: ConfirmCheck
+
 // Package progress owns the persistent Drama progress state machine: the
 // ordered episode stages (script -> prompt -> confirm -> video -> render ->
 // done), the three production modes and the version-bound confirmation gate.

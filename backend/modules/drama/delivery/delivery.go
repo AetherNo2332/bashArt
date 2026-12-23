@@ -1,3 +1,5 @@
+// axis: drama.delivery | root: ArchiveManifest
+
 // Package delivery owns the D09 import/export bounds: an export archive is at
 // most 8GB, a cover at most 20MB, and an import never overwrites a work owned
 // by somebody else. The real archive executor arrives through the Packager

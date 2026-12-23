@@ -18,10 +18,12 @@ import (
 //     satisfies the port structurally (the canvas ↔ identity pattern): inject
 //     it directly in assembly and pin it with a compile-time assertion instead
 //     of writing a translation / projection / cache adapter;
-//  2. capability/<x>/api/contract.go interfaces — when a contract interface has
+//  2. capability/<x>/api contract interfaces — when a contract interface has
 //     the same method shape, the consumer should align its port to that
-//     capability contract. Capability DTOs stay in capability/<x>/api and are
-//     NOT moved into foundation/ (foundation holds business-neutral pure values
+//     capability contract. The whole api package is scanned, because the
+//     contract is split per capability axis (one file per axis) and the scan
+//     must not depend on a file name. Capability DTOs stay in capability/<x>/api
+//     and are NOT moved into foundation/ (foundation holds business-neutral pure values
 //     or lower-level shared contracts only); if the capability surface is
 //     insufficient, extend the capability package's own api contract and
 //     implementation instead. Keep a thin forwarding adapter in assembly only
@@ -144,6 +146,19 @@ func collectCapabilities(p *Project) []alignCapability {
 	return out
 }
 
+// isDependencyDeclFile reports whether a file is the dependency-declaration
+// file of a package (api/deps.go). It declares the ports a package REQUIRES
+// from the outside, not the contract it offers, so it is never read as the
+// contract surface — on the consumer side the same convention selects the
+// consumer's declared ports (see collectConsumerPorts).
+func isDependencyDeclFile(name string) bool {
+	return name == "deps.go"
+}
+
+// collectContractInterfaces collects every exported interface declared by the
+// capability's api package, whatever file it lives in. The capability contract
+// is split per capability axis (one file per axis), so scanning a fixed file
+// name would silently miss every interface that moved to an axis file.
 func collectContractInterfaces(p *Project, domain string) []alignContractIface {
 	var out []alignContractIface
 	for _, pkg := range p.Packages {
@@ -151,7 +166,7 @@ func collectContractInterfaces(p *Project, domain string) []alignContractIface {
 			continue
 		}
 		for _, sf := range pkg.Files {
-			if sf.Name != "contract.go" {
+			if isDependencyDeclFile(sf.Name) {
 				continue
 			}
 			for _, decl := range sf.AST.Decls {
@@ -189,7 +204,7 @@ func collectConsumerPorts(p *Project) []alignPort {
 			continue
 		}
 		for _, sf := range pkg.Files {
-			if sf.Name != "deps.go" {
+			if !isDependencyDeclFile(sf.Name) {
 				continue
 			}
 			for _, decl := range sf.AST.Decls {

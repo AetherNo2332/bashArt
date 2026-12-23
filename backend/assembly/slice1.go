@@ -62,6 +62,7 @@ import (
 	quotastore "bashart/backend/capability/storagequota/store"
 	storagequotasurface "bashart/backend/capability/storagequota/surface/http"
 	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/credential"
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/outbound"
@@ -1135,10 +1136,11 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 	}
 	authorizeAdmin := adminActor(auth)
 	handler, err := billingsurface.New(billingsurface.Deps{
-		Wallet: module,
-		Orders: module,
-		Admin:  module,
-		UserID: sessionUserID(auth),
+		Wallet:        module,
+		Orders:        module,
+		Admin:         module,
+		AdminAccounts: module,
+		UserID:        sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) {
 			return authorizeAdmin(r.Context(), r)
 		},
@@ -1169,16 +1171,37 @@ func wirePayment(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment.store", "payment store wiring failed", err)
 	}
+	// payment.New (P1a) requires a full 32-byte credential key. The process
+	// shell always validates and supplies it; wiring tests pass nil, so a
+	// deterministic placeholder keeps the composition root constructible. No
+	// real secret is sealed in those tests, and any token sealed with another
+	// key still fails to open (fail-closed).
+	credentialKey := deps.CredentialKey
+	if len(credentialKey) != credential.KeySize {
+		credentialKey = bytes.Repeat([]byte("k"), credential.KeySize)
+	}
+	routing, prober, err := NewPaymentRouting(RoutingDeps{
+		Configs:       store,
+		CredentialKey: credentialKey,
+		Now:           now,
+	})
+	if err != nil {
+		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment.routing", "payment routing wiring failed", err)
+	}
 	module, err := payment.New(paymentapi.Deps{
 		Payments:              store,
 		Shop:                  store,
-		Gateway:               paymentGateway{provider: deps.Billing.Provider},
+		Gateway:               routing,
 		Patrol:                store,
 		Creditor:              billingCreditor{module: billingModule},
 		Commissions:           affiliateCommissionSink{module: affiliateModule},
 		StorageGrant:          paymentStorageGrant{quota: quotaModule},
 		StorageGrantReclaimer: paymentStorageGrant{quota: quotaModule},
 		Audit:                 auditModule,
+		ChannelConfigs:        store,
+		ShopProductWrite:      store,
+		Prober:                prober,
+		CredentialKey:         credentialKey,
 		Now:                   now,
 		NewID:                 newID,
 		Provider:              deps.Billing.Provider,
@@ -1188,12 +1211,15 @@ func wirePayment(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 	}
 	authorizeAdmin := adminActor(auth)
 	handler, err := paymentsurface.New(paymentsurface.Deps{
-		Pay:         module,
-		Admin:       module,
-		AdminWrite:  module,
-		AdminExport: module,
-		UserID:      sessionUserID(auth),
-		AdminActor:  func(r *http.Request) (string, error) { return authorizeAdmin(r.Context(), r) },
+		Pay:               module,
+		Admin:             module,
+		AdminWrite:        module,
+		AdminExport:       module,
+		AdminChannelRead:  module,
+		AdminChannelWrite: module,
+		AdminProductWrite: module,
+		UserID:            sessionUserID(auth),
+		AdminActor:        func(r *http.Request) (string, error) { return authorizeAdmin(r.Context(), r) },
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.payment.surface", "payment http wiring failed", err)
@@ -1281,35 +1307,6 @@ func (b billingBackoff) Store(ctx context.Context, key string, until time.Time, 
 
 func (b billingBackoff) Clear(ctx context.Context, key string) error {
 	return b.kv.Delete(ctx, key)
-}
-
-// paymentGateway is the Slice 1 provider gateway: no provider is configured, so
-// every call is refused with a classified error instead of pretending to charge.
-// Query fails closed with api.ErrGatewayUnavailable (a 502 at the surface) rather
-// than inventing a status: the administrator query and close routes then report
-// "provider unavailable" and leave the order untouched. Debt D-1: these two
-// actions stay unusable in production until a real channel adapter replaces this
-// file's adapter (an implementation-edge adapter, never a capability package).
-type paymentGateway struct{ provider string }
-
-func (g paymentGateway) Open(context.Context, paymentapi.PaymentOrder) (string, string, error) {
-	return "", "", errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
-}
-
-func (g paymentGateway) Parse(context.Context, paymentapi.Notification) (paymentapi.Notification, error) {
-	return paymentapi.Notification{}, errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
-}
-
-func (g paymentGateway) Settlements(context.Context, string) ([]paymentapi.PaymentOrder, error) {
-	return nil, errclass.NewError(errclass.ClassUnavailable, "assembly.payment.gateway", "no payment provider is configured")
-}
-
-// Query is the fail-closed single-order query of the unconfigured gateway. It
-// returns the capability's own unavailable sentinel so the surface answers 502
-// and the caller keeps the order pending: a channel that cannot be asked is
-// never read as "not paid".
-func (g paymentGateway) Query(context.Context, paymentapi.PaymentOrder) (paymentapi.PaymentOrder, error) {
-	return paymentapi.PaymentOrder{}, fmt.Errorf("%w: no payment provider is configured", paymentapi.ErrGatewayUnavailable)
 }
 
 // billingCreditor adapts the payment idempotent ledger port onto the billing

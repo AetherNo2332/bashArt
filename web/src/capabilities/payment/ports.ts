@@ -12,9 +12,16 @@
  */
 
 import type {
+  ChannelCatalogView,
+  ChannelConfigView,
+  ChannelConfigWrite,
+  ChannelProbeResult,
   OrderPage,
   OrderQuery,
   PaymentOrder,
+  PaymentSettings,
+  PaymentSettingsWrite,
+  Product,
   ReconcileReport,
   ReconciliationItemPage,
   ReconciliationItemQuery,
@@ -81,4 +88,49 @@ export interface PaymentAdminWritePort {
    * 后端先查渠道再决定入账 / 关单；渠道不可用 502 拒绝关闭，返回真实 `PaymentOrder`。
    */
   closeOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder>
+}
+
+// ---------------------------------------------------------------------------
+// 渠道配置管理面（P1a）：一条能力轴一个窄接口
+// ---------------------------------------------------------------------------
+
+/** 管理面读轴：manifest 派生目录 / 脱敏配置列表 / 单渠道脱敏配置。 */
+export interface PaymentChannelCatalogPort {
+  listChannelCatalog(signal?: AbortSignal): Promise<ChannelCatalogView[]>
+  listChannelConfigs(signal?: AbortSignal): Promise<ChannelConfigView[]>
+  getChannelConfig(channelId: string, signal?: AbortSignal): Promise<ChannelConfigView>
+}
+
+/** 管理面渠道写轴：保存新版本配置 / 启停 / 连通性探测；失败抛分类化 `PaymentError`。 */
+export interface PaymentChannelWritePort {
+  saveChannelConfig(
+    channelId: string,
+    write: ChannelConfigWrite,
+    signal?: AbortSignal,
+  ): Promise<ChannelConfigView>
+  enableChannel(
+    channelId: string,
+    enabled: boolean,
+    signal?: AbortSignal,
+  ): Promise<ChannelConfigView>
+  probeChannel(channelId: string, signal?: AbortSignal): Promise<ChannelProbeResult>
+}
+
+/** 管理面单币种 / 汇率设置轴。 */
+export interface PaymentSettingsPort {
+  getSettings(signal?: AbortSignal): Promise<PaymentSettings>
+  updateSettings(
+    write: PaymentSettingsWrite,
+    signal?: AbortSignal,
+  ): Promise<PaymentSettings>
+}
+
+/**
+ * 管理面商品写轴。后端无商品列表 GET 路由，故不声明读端口；
+ * 写回执即后端真实 `Product`，不伪造商品目录。
+ */
+export interface PaymentProductWritePort {
+  createProduct(product: Product, signal?: AbortSignal): Promise<Product>
+  updateProduct(id: string, product: Product, signal?: AbortSignal): Promise<Product>
+  activateProduct(id: string, active: boolean, signal?: AbortSignal): Promise<Product>
 }

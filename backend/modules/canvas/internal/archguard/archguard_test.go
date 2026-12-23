@@ -1,7 +1,8 @@
 // Package archguard 是 canvas 模块的架构守卫：零 baseline、零豁免，写错就红。
 //
-// 它跟目录走（用 go/parser 读源码，不依赖仓库级脚本与外部工具），
-// 因此整目录落进外协仓库时守卫同样生效。
+// 它跟目录走（用 go/parser 读源码，不依赖仓库级脚本与外部工具）；同域邻接的登记
+// 真源是仓库级的 scripts/arch/dag.txt（域内不留第二份邻接表），登记表缺失即
+// fail-closed 判红。
 package archguard
 
 import (
@@ -18,43 +19,59 @@ import (
 	"bashart/backend/modules/canvas/node"
 )
 
-// importWhitelist 是同域 import 白名单（AGENTS.md §3.2 DAG，按能力轴写死）。
+// sharedDAG 读同域邻接登记表（scripts/arch/dag.txt），返回本域已登记的同域边，
+// 键是 "<from> <to>"：from / to 都是相对域根的包路径（域根是 "."，扁平子包是裸名）。
+//
+// 登记真源只有这一份：域内不留第二张邻接表（第二份清单 = 第二真源）。登记表缺失 =
+// 一条边都没登记，按 fail-closed 处理（每个同域边都判红）。
 //
 // 口径：
-//   - api 是契约包（纯声明），所有包都可 import 它；
-//   - node 是声明与纯函数，除 api 外不依赖任何同域包，也不被 api 反向依赖；
+//   - api 是契约包（纯声明），域内任何包都可 import 它——这是结构规则，不是登记条目；
+//   - 其余同域边（子包→兄弟）必须在登记表里逐条登记，没登记即违规（没有默认放行）；
 //   - §3.2 的"任意子包不得 import facade.go / 兄弟 internal"里，"任意子包"只指不变量子包，
-//     域根（module.go）与装配面除外——本 module 的域根就是 "."；
-//   - 跨层捷径（read→write、write→view、view→read、任何包→contracttest）一律不允许。
-var importWhitelist = map[string]map[string]bool{
-	"api":              {},
-	"api/contracttest": {"api": true},
-	"node":             {"api": true},
-	"slot":             {"api": true},
-	"constraint":       {"api": true, "node": true, "slot": true},
-	"view":             {"api": true, "node": true},
-	"read":             {"api": true, "node": true, "view": true},
-	"write":            {"api": true, "node": true, "slot": true, "constraint": true, "refs": true},
-	// lifecycle 只守画布目录 / 生命周期一条轴：授权 + 目录端口 + 标题校验。
-	"lifecycle": {"api": true},
-	// refs 是唯一引用归一模块：槽位 + @mention 解析 + 资产事实，只依赖声明与槽位值模型。
-	"refs": {"api": true, "node": true, "slot": true},
-	// resourceref 是删除仲裁用的只读引用投影：活节点 outputs[] 是否仍指向某存储资源。
-	// 只读声明与输出 schema，不参与引用归一（refs），也不写画布。
-	"resourceref": {"api": true, "node": true},
-	// submission 是只读提交视图：读快照 + 授权 + refs 归一，不改画布不调 task。
-	"submission": {"api": true, "node": true, "refs": true},
-	// subscribe 是订阅门面：命令日志追平 + 唤醒源，不信任唤醒载荷。
-	"subscribe": {"api": true},
-	// writeback 是运行态回写：把 task 终态折算成一条 program 面命令，经 Write 落库。
-	"writeback": {"api": true, "node": true},
-	// surface/http 是 HTTP 适配面，只依赖契约 api（不 import 任何业务子包）。
-	"surface/http": {"api": true},
-	// store 是本域的持久适配层（AGENTS.md §4）：只依赖契约 api，落 database/sql
-	// 的规范本地适配器。业务核（node/view/read/write）仍零 IO，见 forbiddenImports。
-	"store":              {"api": true},
-	".":                  {"api": true, "node": true, "read": true, "write": true, "lifecycle": true, "subscribe": true, "submission": true, "writeback": true, "resourceref": true},
-	"internal/archguard": {"api": true, "node": true},
+//     域根（module.go）与装配面除外——本域的域根就是 "."；
+//   - 跨层捷径（read→write、write→view、view→read、任何包→contracttest）一律不允许：
+//     它们在登记表里没有条目，因此判红。
+func sharedDAG(t *testing.T, domainRoot string) map[string]bool {
+	t.Helper()
+	registry := filepath.Join(goModuleDir(t), "scripts", "arch", "dag.txt")
+	body, err := os.ReadFile(registry)
+	if err != nil {
+		t.Fatalf("读不到同域邻接登记表 %s：%v（真源只有这一份，域内不留第二张邻接表；缺失即 fail-closed）", registry, err)
+	}
+	domain := filepath.Base(domainRoot)
+	out := map[string]bool{}
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			t.Fatalf("登记表 %s 有坏行 %q：每行必须是 <domain> <from> <to>", registry, line)
+		}
+		if fields[0] != domain {
+			continue
+		}
+		out[fields[1]+" "+fields[2]] = true
+	}
+	return out
+}
+
+// goModuleDir 返回含 go.mod 的目录（Go 模块根）；同域邻接登记表在它的 scripts/arch/ 下。
+func goModuleDir(t *testing.T) string {
+	t.Helper()
+	dir := mustGetwd(t)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatalf("从 %s 向上找不到 go.mod", mustGetwd(t))
+		}
+		dir = parent
+	}
 }
 
 // forbiddenDirNames 是域根与技术分层目录黑名单（AGENTS.md §4、§6）。
@@ -74,25 +91,12 @@ var forbiddenImports = map[string]string{
 // pathPrefixes 是只允许出现在 node 声明表里的存储路径前缀（散落路径字面量守卫）。
 var pathPrefixes = []string{"geometry.", "content.", "settings.", "structural."}
 
-func TestImportWhitelistIsComplete(t *testing.T) {
-	root, _ := moduleInfo(t)
-	pkgs := loadPackages(t, root)
-	for rel := range pkgs {
-		if _, ok := importWhitelist[rel]; !ok {
-			t.Errorf("包 %q 未登记在 import 白名单里：新增包必须同批登记它的可依赖面（没有默认放行）", rel)
-		}
-	}
-	for rel := range importWhitelist {
-		if _, ok := pkgs[rel]; !ok {
-			t.Errorf("白名单里的包 %q 在源码里不存在：删掉预留条目，不留空登记", rel)
-		}
-	}
-}
-
-func TestImportsFollowDAG(t *testing.T) {
+// TestSameDomainEdgesAreDeclared：同域边（子包→兄弟）必须在唯一真源
+// scripts/arch/dag.txt 里逐条登记；域内不留第二张邻接表。
+func TestSameDomainEdgesAreDeclared(t *testing.T) {
 	root, modPath := moduleInfo(t)
+	dag := sharedDAG(t, root)
 	for rel, p := range loadPackages(t, root) {
-		allowed := importWhitelist[rel]
 		for _, imp := range p.imports {
 			dep, inModule := inModulePath(imp, modPath)
 			if !inModule {
@@ -101,9 +105,39 @@ func TestImportsFollowDAG(t *testing.T) {
 			if dep == rel {
 				continue
 			}
-			if !allowed[dep] {
-				t.Errorf("%s import %s：不在该包的 DAG 白名单 %v 内（跨层捷径一律禁止）", rel, dep, sortedKeys(allowed))
+			if !sameDomainEdgeAllowed(dag, rel, dep) {
+				t.Errorf("%s import %s：同域边未在 scripts/arch/dag.txt 登记（真源只有一份，域内不留第二张邻接表；已登记：%v）",
+					rel, dep, sortedKeys(dag))
 			}
+		}
+	}
+}
+
+// sameDomainEdgeAllowed 判定一条同域边是否被允许：
+//   - 契约包 api 是结构规则：域内任何包都可 import 它（它不在登记表里）；
+//   - 其余同域边必须在登记表里逐条登记，没有默认放行。
+func sameDomainEdgeAllowed(dag map[string]bool, from, to string) bool {
+	if to == "api" && from != "api" {
+		return true
+	}
+	return dag[from+" "+to]
+}
+
+// TestDeclaredEdgesPointAtRealPackages：登记的每条边都指向真实存在的包，
+// 不留预留条目（登记即事实）。
+func TestDeclaredEdgesPointAtRealPackages(t *testing.T) {
+	root, _ := moduleInfo(t)
+	pkgs := loadPackages(t, root)
+	for key := range sharedDAG(t, root) {
+		from, to, ok := strings.Cut(key, " ")
+		if !ok {
+			t.Fatalf("登记表条目 %q 不是 <from> <to> 形状", key)
+		}
+		if _, ok := pkgs[from]; !ok {
+			t.Errorf("登记表里的包 %q 在源码里不存在：删掉预留条目，不留空登记", from)
+		}
+		if _, ok := pkgs[to]; !ok {
+			t.Errorf("登记表里的包 %q 在源码里不存在：删掉预留条目，不留空登记", to)
 		}
 	}
 }
@@ -460,25 +494,18 @@ func moduleInfo(t *testing.T) (root, modPath string) {
 	root = domainRoot
 
 	// Walk further up to go.mod to read the module path.
-	modDir := root
+	modDir := goModuleDir(t)
+	src, err := os.ReadFile(filepath.Join(modDir, "go.mod"))
+	if err != nil {
+		t.Fatalf("读 %s 失败: %v", filepath.Join(modDir, "go.mod"), err)
+	}
 	var module string
-	for {
-		src, err := os.ReadFile(filepath.Join(modDir, "go.mod"))
-		if err == nil {
-			for _, line := range strings.Split(string(src), "\n") {
-				line = strings.TrimSpace(line)
-				if strings.HasPrefix(line, "module ") {
-					module = strings.TrimSpace(strings.TrimPrefix(line, "module "))
-					break
-				}
-			}
+	for _, line := range strings.Split(string(src), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "module ") {
+			module = strings.TrimSpace(strings.TrimPrefix(line, "module "))
 			break
 		}
-		parent := filepath.Dir(modDir)
-		if parent == modDir {
-			t.Fatalf("从 %s 向上找不到 go.mod", root)
-		}
-		modDir = parent
 	}
 	if module == "" {
 		t.Fatalf("go.mod 缺少 module 声明")

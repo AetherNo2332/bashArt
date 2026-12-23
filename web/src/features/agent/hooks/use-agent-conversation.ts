@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useT } from '@/i18n/react'
 import { isUnavailableTransport } from '../api/unavailable-ports'
 import type { ApprovalDecision, AgentPorts } from '../api/ports'
-import type { AgentPanelAdapter } from '../model/adapters/types'
+import type { AgentPanelAdapter } from '../model/run-request/contract'
 import {
   addQueueEntry,
   editQueueEntry,

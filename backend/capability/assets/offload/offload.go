@@ -1,4 +1,6 @@
-// Package offload owns one invariant: when object storage is unhealthy, bytes
+// axis: assets.offload | root: Result
+
+// Package offload enforces one invariant: when object storage is unhealthy, bytes
 // are kept on local disk inside a fixed budget and a minimum free-space reserve,
 // a shared sliding-window breaker stops hammering the store, and a successful
 // transfer keeps the local copy for fifteen more minutes. The breaker is a

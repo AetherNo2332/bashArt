@@ -11,7 +11,7 @@ import type {
   TaskViewMode,
 } from '../model/types'
 import { TASK_KINDS, TASK_STATUS_FILTERS } from '../model/types'
-import { TASK_LABEL_KEYS } from './task-labels'
+import { TASK_LABEL_KEYS } from '../model/labels'
 
 export interface ToolbarProps {
   status: TaskStatusFilter

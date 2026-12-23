@@ -1,4 +1,6 @@
-// Package delivery owns one invariant: every Deliver call sends through the
+// axis: mail.delivery | root: T
+
+// Package delivery enforces one invariant: every Deliver call sends through the
 // transport resolved for that attempt and appends exactly one delivery-log row
 // recording the outcome (status sent/failed, the failing/success stage, the
 // round-trip duration, the SMTP host and the transport error text). A failing

@@ -10,7 +10,19 @@
  *  G5 模块级 `t()` / `translate()`：模块顶层求值译文即失败（语言切换依赖渲染期求值）。
  *  G6 硬编码中文：`features/**`（messages 除外）出现中文字面量 / JSX 文本即失败。
  *  G7 门面只再导出：`features/<x>/index.ts` 只允许 export ... from。
- *  G8 域根禁技术分层目录（domain/application/adapters/ports/shared/common/pkg/utils）。
+ *  G8 目录名黑名单：域根 / 包根禁技术分层目录名（domain/application/adapters/ports/shared/
+ *      common/pkg/utils 八个名字一视同仁），且该判定递归到锚点内**任意深度**——depth≥2
+ *      不再是免检通道：「把违规目录拆进子目录」不得成为免检通道
+ *      （同 §10.2「拆分不得降低检查覆盖」）。
+ *      锚点 = 全部真实域根 / 包根：`features/<x>/` 与 `capabilities/<x>/` 扫描派生 +
+ *      显式登记的 `app/auth-scene/`（§7.12 与 13 个域同等看待）。架构自身登记的分层位置
+ *      （`shared/` `services/` `lib/` `foundation/` `i18n/` `styles/` `app/` `capabilities/`）
+ *      不按目录名判红——理由是「架构认这个位置」，不是「它碰巧叫 shared」。
+ *      `app/adapters/` 是**登记**的装配位置（AGENTS.md §7.12：app/ 是适配器唯一落点）：
+ *      登记 ≠ 豁免（登记 = 架构认这个位置，豁免 = 明知违规仍放过），真源见 SRC_LAYERS。
+ *  G41 顶层分层清单：`web/src/` 下一级目录必须属于已登记的分层清单，清单外即红——
+ *      新增顶层目录不得绕过全部 G8 检查。登记 ≠ 豁免：登记是「架构认这个位置」，
+ *      待裁定层是「归属未裁决，故显式登记 + 每轮 observe 一次」。
  *  G9 i18n key：`t('literal')` 必须是注册表 key；禁止模板字符串 key。
  *  G10 方向：`services/**`、`shared/**` 不得 import features；`lib/**` 不得 import features。
  *  G11 双主题 token 齐备：`styles.css` 的 `--bc-*` / `--canvas-*` 颜色型变量必须 light / dark 两套同名齐备。
@@ -30,6 +42,11 @@
  *      ① 手写字段清单（无 generated import / `path: '<字面量>'`）即失败；
  *      ② 面板标签走 `canvas.nodePanel.field.*` 这类 key→文案映射表即失败（约定是 `canvas.field.<key>`）；
  *      ③ `field.key === '<声明字段名>'` 这类按字段名分派即失败（控件/分区必须从 `control` / `domain` 派生）。
+ *  handwritten-limit-mirror：跨端数值清单（限额表）的唯一真源是后端生成物。
+ *      形态判据：源文件里出现「生成物派生键名 → 字面量数值」的对象属性赋值即失败——
+ *      那是手写的第二份清单。属性读取（`limits.maxConcurrency` / `DRAMA_LIMITS.maxConcurrency`）、
+ *      解构 / 函数调用 / 模板串里的键名、字符串里出现的键名都不算。
+ *      键名集合从生成物现场读出（登记见 CROSS_END_LIMIT_ARTIFACTS），守卫里不写死任何键名。
  *  G17 帧调度单点（canvas）：`requestAnimationFrame/cancelAnimationFrame` 只允许出现在
  *      `features/canvas/hooks/use-frame-scheduler.ts`（每画布唯一 rAF 循环）。
  *  G18 双通道依赖方向（canvas）：`features/canvas/model/viewport-controller.ts` 只允许依赖
@@ -43,8 +60,10 @@
  *  G19 跨域门面纯度：feature 生产文件值导入其它 feature 门面（`@/features/<other>` 或跨域相对路径）。
  *      `import type` 一律放行；值导入只有落在对方 `model/` 的纯值引用（函数/常量）可放行；
  *      落在 `ui/ hooks/ api/ messages/`、解析不到、默认导入或命名空间导入即红。
- *  G21 端口类型纯洁：各域 `model/ports.ts`、`api/ports.ts` 的 import 必须是
- *      本域相对路径（`./` / `../` 且不出本域）；出现 `@/` 别域/服务/后端或第三方包即红。
+ *  G21 端口类型纯洁：各域端口声明文件（单文件形态 `model/ports.ts`、`api/ports.ts`，以及
+ *      一轴一文件的目录形态——目录名见 `PORT_AREA_NAMES` 登记，admin 域现为 `model/axes/`）的
+ *      import 必须是本域相对路径（`./` / `../` 且不出本域）；出现 `@/` 别域/服务/后端或
+ *      第三方包即红。
  *  G25 适配器落点：`hooks/ ui/ model/ messages/` 不得 import services 包；`api/` 只允许
  *      `@/services/api/` 线合同，其它 services 包（如 storage）即红。
  *
@@ -81,6 +100,29 @@
  *      `@layer utilities` 的 `text-*` / `bg-*` 工具类，按钮前景色退化成继承色与底色撞色；
  *      基础重置统一放 `@layer base`。
  *
+ *  G39 深路径引用（§7.3 / §7.12「禁止深层路径」）：feature 内部路径只经 feature 门面出口。
+ *      §7.3 是无条件口径——深路径 import 本身就是问题，与是否跨 feature 无关；故相对形态的
+ *      判定放宽到「任何层深进 feature 内部」（app/ shared/ services/ lib/ i18n/ foundation/
+ *      capabilities/ 里的相对深引用同样命中）。
+ *      三种形态同一口径判定：① 静态别名深路径 `@/features/<x>/<sub>`（沿用既有 G1 报告，
+ *      不改既有编号与语义）；② 动态别名深路径 `import('@/features/<x>/<sub>')`；
+ *      ③ 相对深路径（解析后落在 `features/<y>/<sub>/`）。
+ *      放行：`features/<y>` 与 `features/<y>/index`（门面出口）；同 feature 内部引用
+ *      （域内相对引用是既有惯例，不改成新报错）；导入方在 `i18n/generated/**`（声明生成链的
+ *      既定出口，与别名形态同一白名单，未扩大）。
+ *  G40 `shared/` 不得声明端口轴（§7.1 / §7.13）：端口轴真源在 `foundation/<axis>/ports.ts`，
+ *      `shared/` 只许 React 注入接线与注册表。端口形态 = 成员全是函数型成员的 interface，
+ *      或成员全是「同文件端口 interface」引用的端口轴聚合类型；命名 / 文件语义为 `*Port(s)`
+ *      结尾或落在 `ports.ts`。React 上下文（`extends` 外部类型 / `createContext<X>` 实参 /
+ *      `*Context*` 命名）不算端口轴。
+ *
+ *  端口类规则的扫描范围（G20 / G21 / G22a / G22b / G24 / G24b）：= feature 域的端口声明区——
+ *      位置形态由 `PORT_AREA_NAMES` 一处登记派生（单文件形态 `model/ports.ts`、`api/ports.ts`，
+ *      一轴一文件的目录形态 `model/<登记目录名>/<轴>.ts`）。判定按性质：
+ *      位置事实（文件是否落在端口声明区）× 内容事实（是否声明了带方法的 interface 或端口轴聚合体）；
+ *      非端口性质的辅助文件（纯值类型聚合体）不按端口声明处理。子目录拆分是合法形态，但拆分不得成为
+ *      免检通道——扫描范围必须跟着端口声明走。
+ *
  * advisory（观测，不判红；存量清零后逐项升硬判）：
  *  G20  端口文件落点：端口声明出现在 `model/ports.ts` 之外（如 `api/ports.ts`）→ 列出文件/行。
  *  G22a 整域 `available` 布尔：端口接口顶层字段 `available: boolean` → 列出文件/接口/行。
@@ -95,10 +137,15 @@
  *      同源原语改走 foundation/device、canvas owner 清理（FE712-11）后随 G32 升硬判）。
  *  G27  主题态直读观测：`classList.contains('dark'|'light')` 等直读主题态信号 → 清单
  *      （待 canvas owner 清理（FE712-11）后升硬判）。
+ *  G42  生成镜像 eol 覆盖：核对 web/src 下实际存在的 generated 目录是否都被根
+ *      `.gitattributes` 的 eol 规则覆盖（漏配 → Windows 上逐字节陈旧检查误红）。只报告，不改
+ *      `.gitattributes`（那是集成者的写域）。
  *
  * 用法：
  *   node scripts/guard.mjs                 # 扫 src
  *   node scripts/guard.mjs --root <dir>    # 扫指定根（守卫自测用）
+ *   node scripts/guard.mjs --styles <file> # 换一份 styles.css（守卫自测用；默认唯一真源 src/styles.css）
+ *   node scripts/guard.mjs --list-rules    # 打印硬判 / advisory 规则注册表（JSON；守卫自测由此派生规则清单）
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
@@ -110,8 +157,82 @@ const here = dirname(fileURLToPath(import.meta.url))
 const webRoot = resolve(here, '..')
 const argRootIndex = process.argv.indexOf('--root')
 const scanRoot = argRootIndex === -1 ? join(webRoot, 'src') : resolve(webRoot, process.argv[argRootIndex + 1])
+const argStylesIndex = process.argv.indexOf('--styles')
+const stylesFile =
+  argStylesIndex === -1 ? join(webRoot, 'src', 'styles.css') : resolve(webRoot, process.argv[argStylesIndex + 1])
 const registryFile = join(webRoot, 'src', 'i18n', 'generated', 'registry.ts')
-const stylesFile = join(webRoot, 'src', 'styles.css')
+
+/**
+ * 硬判规则注册表（唯一真源）：`--list-rules` 输出它，守卫自测的元测试由此派生规则清单，
+ * 测试里不再手写一份会漂移的 id 列表；`report()` 遇到未登记的 id 会在收尾时报出来。
+ *
+ * 说明：G33「适配器落点复核」是 G25 / G29 的复核口径，本身不单独产出违规，故不在表内。
+ */
+const HARD_RULES = new Map([
+  ['G1', '深层 feature import：只允许 @/features/<x> 门面'],
+  ['G2', 'feature 不得 import 装配层 @/app'],
+  ['G3', '子模块依赖方向：model / ui / hooks 各层边界'],
+  ['G4', 'IO 名册：features 内不得直连 IO'],
+  ['G5', '模块级 t() / translate()'],
+  ['G6', '硬编码中文（messages 除外）'],
+  ['G7', '门面只再导出'],
+  ['G8', '目录名黑名单：八个技术分层 / 共享桶名，锚点内任意深度'],
+  ['G9', 'i18n key 必须在注册表内'],
+  ['G10', 'shared / services / lib 不得 import features'],
+  ['G11', '双主题 token 齐备'],
+  ['G12', '硬编码色值'],
+  ['G13', 'Tailwind 调色板旁路'],
+  ['G14', '主题单一实现'],
+  ['G15', 'token 引用必须已声明'],
+  ['G15b', '运行时样式变量必须登记'],
+  ['G16', '单一职责：禁共现对 + 层归属 + 主导出唯一'],
+  ['G17', '帧调度单点（canvas）'],
+  ['G18', '双通道依赖方向（canvas）'],
+  ['G19', '跨域门面纯度'],
+  ['G21', '端口类型纯洁'],
+  ['G25', '适配器落点'],
+  ['G28', 'foundation 不反向依赖'],
+  ['G29', 'capabilities 方向 + 包间禁互引实现'],
+  ['G30', 'capabilities 禁 JSX'],
+  ['G31', 'feature 不直连能力包实现'],
+  ['G32', '浏览器 / 设备 API 落点'],
+  ['G34', '禁用态整钮压暗'],
+  ['G35', '低对比配色'],
+  ['G36', '文字叠透明度'],
+  ['G37', '禁轮询'],
+  ['G38', '色彩级联'],
+  ['G39', '深路径引用：feature 内部路径只经 feature 门面出口'],
+  ['G40', 'shared/ 不得声明端口轴'],
+  ['G41', '顶层目录必须属于已登记的分层清单'],
+  ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
+  ['handwritten-limit-mirror', '手写跨端数值清单（真源在后端生成物）'],
+  ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
+])
+
+/** advisory 观测规则注册表：只进观测清单，不判红、不阻塞退出。 */
+const ADVISORY_RULES = new Map([
+  ['G20', '端口文件落点（约定 model/ports.ts）'],
+  ['G22a', '整域 available 布尔'],
+  ['G22b', '端口轴混合'],
+  ['G23', 'feature 路由耦合'],
+  ['G24', '写操作含蓄返回'],
+  ['G24b', '非写动词读方法返回 null 联合'],
+  ['G26', 'IO 名册补全观测'],
+  ['G27', '主题态直读观测'],
+  ['G40a', 'shared 内疑似端口轴 interface（命名未按端口约定）'],
+  ['G41a', '待裁定分层：显式登记的待裁定层（归属未裁决）'],
+  ['G42', '生成镜像 eol 覆盖：根 .gitattributes 是否漏配生成镜像'],
+])
+
+if (process.argv.includes('--list-rules')) {
+  console.log(
+    JSON.stringify({
+      hard: [...HARD_RULES].map(([id, title]) => ({ id, title })),
+      advisory: [...ADVISORY_RULES].map(([id, title]) => ({ id, title })),
+    }),
+  )
+  process.exit(0)
+}
 
 const violations = []
 const warnings = []
@@ -119,10 +240,14 @@ const warnings = []
 const observations = []
 /** G16 规模统计（纯报告项：始终打印 top-10，>400 行点名解释）。 */
 const fileSizes = []
+/** 未在规则注册表登记的规则 id：收尾时报出来，避免规则清单与实现漂移。 */
+const unregisteredRuleIds = new Set()
 const report = (file, line, rule, message) => {
+  if (!HARD_RULES.has(rule)) unregisteredRuleIds.add(rule)
   violations.push({ file: relative(webRoot, file).split(sep).join('/'), line, rule, message })
 }
 const observe = (file, line, rule, message) => {
+  if (!ADVISORY_RULES.has(rule)) unregisteredRuleIds.add(rule)
   observations.push({ file: relative(webRoot, file).split(sep).join('/'), line, rule, message })
 }
 
@@ -156,6 +281,128 @@ const DECLARED_NODE_TYPES = (() => {
   const doc = JSON.parse(readFileSync(artifact, 'utf8'))
   return new Set((doc.types ?? []).map((type) => type.type).filter((type) => typeof type === 'string'))
 })()
+
+/**
+ * 跨端数值清单生成物登记（唯一真源；**位置事实登记**，不是键值清单）。
+ *
+ * 这里只登记「哪些后端生成物是跨端数值清单」——**不登记任何键名 / 数值**：
+ * 键名在运行时从生成物现场读出（见 CROSS_END_LIMIT_KEYS），守卫里不留第二份清单。
+ * 新增生成镜像只改这一处。
+ *
+ * 形态：生成物是「键名 → 数值」的扁平 JSON 对象（顶层键即键名，值为数值）。
+ */
+const CROSS_END_LIMIT_ARTIFACTS = [
+  { path: 'src/features/drama/model/generated/drama-limits.json', label: 'drama 限额表' },
+]
+
+/**
+ * 生成物派生出的「键名 → 生成物登记项」（从 webRoot 读，不用 scanRoot：
+ * 夹具扫描也要用同一份真源）。
+ */
+const CROSS_END_LIMIT_KEYS = (() => {
+  const keys = new Map()
+  for (const entry of CROSS_END_LIMIT_ARTIFACTS) {
+    const artifact = join(webRoot, entry.path)
+    if (!existsSync(artifact)) continue
+    const doc = JSON.parse(readFileSync(artifact, 'utf8'))
+    for (const [key, value] of Object.entries(doc)) {
+      if (typeof value !== 'number') continue
+      if (!keys.has(key)) keys.set(key, entry)
+    }
+  }
+  return keys
+})()
+
+/**
+ * 对象属性赋值形态：`<属性名> : <数字字面量>`。
+ * 属性名必须是标识符（不加引号），且紧跟 `{` 或 `,`（即对象字面量里的属性位）：
+ *  - 属性读取 `limits.maxConcurrency` 没有冒号 → 不匹配；
+ *  - 解构 `const { maxConcurrency } = limits` 没有冒号 → 不匹配；
+ *  - 字符串里出现的键名 → 字符串内容已在 codeView 里抹平 → 不匹配。
+ * 结尾负向断言：数字后面不能再跟标识符字符（`16n` / `16px` 不算数字字面量赋值）。
+ */
+const LIMIT_ASSIGN_RE =
+  /(?<=[{,])\s*([A-Za-z_$][\w$]*)\s*:\s*(-?(?:0[xX][0-9a-fA-F][0-9a-fA-F_]*|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?))(?![A-Za-z0-9_$])/g
+
+/**
+ * 代码视图：把注释与字符串**内容**抹成等长空格（保留引号与偏移）。
+ * 用途：区分「代码里的属性赋值」与「字符串里出现的键名」。
+ * 未闭合的引号（JSX 文本里的撇号等）不当字符串处理，避免误吞整段代码。
+ */
+function codeView(source) {
+  const out = new Array(source.length)
+  let i = 0
+  while (i < source.length) {
+    const ch = source[i]
+    if (ch === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') {
+        out[i] = ' '
+        i += 1
+      }
+      continue
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2)
+      const stop = end === -1 ? source.length : end + 2
+      while (i < stop) {
+        out[i] = source[i] === '\n' ? '\n' : ' '
+        i += 1
+      }
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch
+      let j = i + 1
+      let closed = false
+      while (j < source.length) {
+        const c = source[j]
+        if (c === '\\') {
+          j += 2
+          continue
+        }
+        if (c === quote) {
+          closed = true
+          j += 1
+          break
+        }
+        j += 1
+      }
+      if (!closed) {
+        out[i] = ch
+        i += 1
+        continue
+      }
+      out[i] = quote
+      for (let k = i + 1; k < j - 1; k += 1) out[k] = source[k] === '\n' ? '\n' : ' '
+      if (j - 1 > i) out[j - 1] = quote
+      i = j
+      continue
+    }
+    out[i] = ch
+    i += 1
+  }
+  return out.join('')
+}
+
+/**
+ * 跨端数值清单：找「生成物派生键名 → 字面量数值」的对象属性赋值（= 手写了第二份清单）。
+ *
+ * 性质判据（不是数量判据）：**属性名 → 字面量数值**这一种赋值形态。
+ * 不算违规：属性读取（`limits.maxConcurrency`）、解构 / 函数调用 / 模板串里的键名、
+ * 字符串里出现的键名。
+ *
+ * 键名集合来自生成物（现场读出），守卫里不写死任何键名 / 数值。
+ */
+function findHandwrittenLimitAssignments(source, keys) {
+  if (keys.size === 0) return null
+  const view = codeView(source)
+  for (const match of view.matchAll(LIMIT_ASSIGN_RE)) {
+    const key = match[1]
+    if (!keys.has(key)) continue
+    return { key, index: match.index + match[0].indexOf(key) }
+  }
+  return null
+}
 
 /**
  * 找"按节点类型字面量分派"的行：`node.type === 'video'` / `'text' !== type` 等。
@@ -451,6 +698,185 @@ if (existsSync(stylesFile)) {
   report(stylesFile, 0, 'G11', 'styles.css 不存在：设计系统 token 唯一真源缺失')
 }
 
+/* ---------- G39 / G40：跨 feature 深引用与 shared 端口轴 ---------- */
+
+/** G39：feature 深路径别名形态（静态 import 与动态 import 同口径）。 */
+const FEATURE_DEEP_ALIAS_RE = /^@\/features\/([^/]+)\/(.+)$/
+/** G39：动态 import 形态（静态 import 由 IMPORT_RE 覆盖；动态形态 IMPORT_RE 解析不到）。 */
+const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*(['"`])([^'"`]+)\1\s*\)/g
+
+/**
+ * G39：相对 spec 解析后是否落到 feature 内部的深路径。
+ *
+ * §7.3「禁止深层路径」是无条件口径：深路径 import 本身就是问题，与是否跨 feature 无关。
+ * 因此相对形态的判定放宽到「任何层深进 feature 内部」：`app/`、`shared/`、`services/`、
+ * `lib/`、`i18n/`、`foundation/`、`capabilities/` 里深进 `features/<y>/<sub>/` 同样命中。
+ *
+ * 放行：
+ * - `features/<y>` 与 `features/<y>/index`（门面出口）；
+ * - 同 feature 内部引用（`features/<x>/...` → `features/<x>/...`）：域内相对引用是既有惯例，不改成新报错；
+ * - 导入方在 `i18n/generated/**`（声明生成链的既定出口，与别名形态同一白名单，未扩大）。
+ */
+function deepFeatureTarget(file, spec, ownFeature) {
+  if (!spec.startsWith('.')) return null
+  const resolved = resolve(dirname(file), spec)
+  const relRes = relative(scanRoot, resolved).split(sep).join('/').replace(/\/index(\.[a-z]+)?$/, '')
+  const hit = relRes.match(/^features\/([^/]+)(?:\/(.+))?$/)
+  if (!hit) return null
+  const feature = hit[1]
+  const sub = hit[2]
+  if (!sub) return null
+  if (ownFeature && feature === ownFeature) return null
+  return { feature, sub }
+}
+
+/** G40：interface 成员起始形态（用于在顶层换行处切分成员）。 */
+const MEMBER_START_RE = /^\s*(?:readonly\s+)?(?:[A-Za-z_$][\w$]*\s*\??\s*[:(]|\[)/
+/** G40：方法型成员（`name(...)` 或匿名调用签名）。 */
+const METHOD_MEMBER_RE = /^(?:readonly\s+)?(?:[A-Za-z_$][\w$]*\s*\??\s*)?(?:<[^<>]*>\s*)?\(/
+/** G40：数据型成员（`name: Type` / `name?: Type`）。 */
+const PROPERTY_MEMBER_RE = /^(?:readonly\s+)?[A-Za-z_$][\w$]*\s*\??\s*:/
+
+/**
+ * G40：把 interface 体切成成员块。
+ * 顶层 `;` 或「顶层换行且下一行以成员声明开头」都是成员边界；括号 / 方括号 / 花括号内的换行不算。
+ */
+function splitInterfaceMembers(body) {
+  const members = []
+  let depth = 0
+  let current = ''
+  const lines = body.split(/\r?\n/)
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    if (index > 0) {
+      if (depth === 0 && current.trim() !== '' && MEMBER_START_RE.test(line)) {
+        members.push(current)
+        current = ''
+      }
+      current += '\n'
+    }
+    for (const ch of line) {
+      if (ch === '(' || ch === '[' || ch === '{') depth += 1
+      else if (ch === ')' || ch === ']' || ch === '}') depth -= 1
+      if (ch === ';' && depth === 0) {
+        members.push(current)
+        current = ''
+        continue
+      }
+      current += ch
+    }
+  }
+  if (current.trim() !== '') members.push(current)
+  return members.map((member) => member.trim()).filter((member) => member !== '')
+}
+
+/** G40：成员是否全是函数型成员（零数据属性）。 */
+function isMethodOnlyInterface(body) {
+  const members = splitInterfaceMembers(body)
+  if (members.length === 0) return false
+  return members.every((member) => METHOD_MEMBER_RE.test(member) && !/^new\s/.test(member))
+}
+
+/** G40：成员是否全是「同文件端口 interface」的引用（端口轴聚合）。 */
+function isPortAxisAggregation(body, portNames) {
+  const members = splitInterfaceMembers(body)
+  if (members.length === 0) return false
+  return members.every((member) => {
+    const hit = member.match(/^(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*\??\s*:\s*([A-Za-z_$][\w$]*)\s*$/)
+    return hit !== null && portNames.has(hit[2])
+  })
+}
+
+/** G40：解析 interface 声明（含 extends 子句）。 */
+function parseInterfaceDecls(code) {
+  const out = []
+  const re = /(?:export\s+)?interface\s+([A-Za-z_$][\w$]*)\s*(?:<[^<>]*>\s*)?(extends\s+[^{]+)?\{/g
+  let match
+  while ((match = re.exec(code))) {
+    const open = code.indexOf('{', match.index)
+    const close = matchPair(code, open)
+    if (close === -1) continue
+    out.push({
+      name: match[1],
+      extendsClause: (match[2] ?? '').trim() || null,
+      body: code.slice(open + 1, close),
+      startLine: lineOf(code, match.index),
+    })
+  }
+  return out
+}
+
+/** G40：解析 `export type X = { ... }` 对象字面量别名。 */
+function parseTypeAliasObjects(code) {
+  const out = []
+  const re = /export\s+type\s+([A-Za-z_$][\w$]*)\s*=\s*\{/g
+  let match
+  while ((match = re.exec(code))) {
+    const open = code.indexOf('{', match.index)
+    const close = matchPair(code, open)
+    if (close === -1) continue
+    out.push({ name: match[1], body: code.slice(open + 1, close), startLine: lineOf(code, match.index) })
+  }
+  return out
+}
+
+/** G40：React 上下文类型不算端口轴。 */
+function isReactContextType(code, name) {
+  if (/Context(Value)?$/.test(name)) return true
+  return new RegExp(`createContext\\s*<\\s*${name}\\b`).test(code)
+}
+
+/**
+ * G40：找出 `shared/**` 里的端口轴声明。
+ *
+ * 端口形态（按性质判，不按数量）：成员全是函数型成员的 interface，或成员全是「同文件端口
+ * interface」引用的端口轴聚合类型；命名 / 文件语义为 `*Port(s)` 结尾或落在 `ports.ts`；
+ * `extends` 外部类型与 React 上下文不算端口轴。命名未按约定但形态是端口的，只作观测。
+ */
+function findPortAxisDeclarations(code, rel) {
+  const decls = []
+  const interfaces = parseInterfaceDecls(code)
+  const portNames = new Set()
+  for (const iface of interfaces) {
+    if (iface.extendsClause) continue
+    if (isMethodOnlyInterface(iface.body)) portNames.add(iface.name)
+  }
+  const inPortsFile = PORT_ANCHOR_PATH_RE.test(rel)
+  const candidates = [
+    ...interfaces.map((iface) => ({
+      name: iface.name,
+      body: iface.body,
+      startLine: iface.startLine,
+      extendsClause: iface.extendsClause,
+    })),
+    ...parseTypeAliasObjects(code).map((alias) => ({ ...alias, extendsClause: null })),
+  ]
+  for (const candidate of candidates) {
+    if (candidate.extendsClause) continue
+    if (isReactContextType(code, candidate.name)) continue
+    const methodOnly = isMethodOnlyInterface(candidate.body)
+    const aggregation = isPortAxisAggregation(candidate.body, portNames)
+    if (!methodOnly && !aggregation) continue
+    const namedPort = /Ports?$/.test(candidate.name)
+    if (namedPort || inPortsFile) {
+      decls.push({
+        name: candidate.name,
+        line: candidate.startLine,
+        level: 'hard',
+        kind: methodOnly ? '端口 interface' : '端口轴聚合类型',
+      })
+    } else {
+      decls.push({
+        name: candidate.name,
+        line: candidate.startLine,
+        level: 'advisory',
+        kind: '疑似端口 interface（命名未按 *Port(s) 约定）',
+      })
+    }
+  }
+  return decls
+}
+
 const IMPORT_RE = /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"]([^'"]+)['"]/g
 const IO_PATTERNS = [
   [/\bfetch\s*\(/, 'fetch('],
@@ -567,10 +993,125 @@ const DATA_HOOK_RE = /\buse(?:Query|Mutation|InfiniteQuery|SuspenseQuery)\b/
 
 /* ---------- §7.12 补口：G19–G27 ---------- */
 
-/** 端口声明文件：model/ports.ts 为约定落点；api/ports.ts 由 G20 观测、G21 同样纯洁。 */
-const PORT_FILE_RE = /^features\/[^/]+\/(model|api)\/ports\.ts$/
-/** 端口文件所在子层（G20：非 model 落点观测）。 */
-const PORT_LAYER_RE = /^features\/[^/]+\/([^/]+)\/ports\.ts$/
+/**
+ * 端口声明位置（性质事实，不枚举固定文件清单）：
+ * 该文件是否落在「某 feature 域的端口声明区」——
+ *   · 单文件形态：`features/<x>/<层>/<单文件形态名>.ts`（约定落点；api/ports.ts 由 G20 观测、
+ *     G21 同样纯洁）；
+ *   · 一轴一文件形态：`features/<x>/<层>/<目录形态名>/<轴>.ts`（子目录拆分是合法形态，扫描范围
+ *     必须覆盖它，否则「把端口声明挪进子目录」就成了一条绕过端口类规则的免检通道）。
+ * 只有 feature 域成立：capability / foundation 的端口是另一族合同，不在本组规则覆盖面内。
+ *
+ * 两种形态的名字在下面**一处登记**（`PORT_AREA_NAMES`）：扫描范围、锚点语义、G20 文案全部从它
+ * 派生。某个域把端口声明拆成一轴一文件时只改这一处登记——不按域的具体路径硬编码，也不在代码里
+ * 散落第二份正则。
+ */
+const PORT_AREA_NAMES = {
+  /** 单文件形态的文件名（约定落点；聚合文件 `model/ports.ts` 的文件名沿用，不在本批改动范围）。 */
+  singleFile: ['ports'],
+  /** 一轴一文件目录形态的目录名（目录 = 能力轴声明面：一个文件一条能力轴）。 */
+  dir: ['axes'],
+}
+
+/** 登记名进正则前的转义（登记名按普通标识符登记，这层只兜底特殊字符）。 */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** 单文件形态的路径片段（`features/<域>/<层>/<名>.ts`）。 */
+const PORT_AREA_FILE_ALT = PORT_AREA_NAMES.singleFile
+  .map((name) => escapeRegExp(name) + '\\.(?:ts|tsx)')
+  .join('|')
+/** 目录形态的路径片段（`features/<域>/<层>/<名>/<轴>.ts`）。 */
+const PORT_AREA_DIR_ALT = PORT_AREA_NAMES.dir
+  .map((name) => escapeRegExp(name) + '/.*\\.(?:ts|tsx)')
+  .join('|')
+/** 端口声明区位置事实：域根下的端口声明区（捕获层名供 G20 用）。 */
+const PORT_AREA_RE = new RegExp(
+  '^features/[^/]+/([^/]+)/(?:' + PORT_AREA_FILE_ALT + '|' + PORT_AREA_DIR_ALT + ')$',
+)
+/** 端口约定锚点：文件名本身就是登记的单文件形态名（约定落点自证「这里放端口声明」）。 */
+const PORT_ANCHOR_FILE_RE = new RegExp(
+  '(?:^|/)(?:' + PORT_AREA_NAMES.singleFile.map(escapeRegExp).join('|') + ')\\.(?:ts|tsx)$',
+)
+/**
+ * 端口声明区的锚点语义（命名 / 文件语义）：文件名是登记的单文件形态名，或落在登记的目录形态名下。
+ * G40 判定「端口轴是否声明在端口文件」用这一口径：单文件形态与目录形态同义。
+ */
+const PORT_ANCHOR_PATH_RE = new RegExp(
+  '(?:^|/)(?:' +
+    PORT_AREA_NAMES.dir.map((name) => escapeRegExp(name) + '/').join('|') +
+    '|' +
+    PORT_AREA_NAMES.singleFile.map((name) => escapeRegExp(name) + '\\.[tj]sx?$').join('|') +
+    ')',
+)
+/** G20 文案用的约定落点（从登记派生，避免文案与登记漂移）。 */
+const PORT_AREA_HOME_HINT = [
+  ...PORT_AREA_NAMES.singleFile.map((name) => `model/${name}.ts`),
+  ...PORT_AREA_NAMES.dir.map((name) => `model/${name}/<轴>.ts`),
+].join(' 或 ')
+
+/**
+ * 端口声明形态（内容事实）：文件是否声明了端口契约——
+ *   · 方法型 interface（成员里带方法 = 一条端口轴）；
+ *   · 端口轴聚合体（成员引用形态或 extends 形态，基类型全是端口契约）。
+ * 纯值类型 / DTO 聚合等非端口性质的辅助文件两者都不满足 → 不按端口声明处理，
+ * 端口类规则（G21 / G22a / G22b / G24 / G24b）不对它们下判定。
+ */
+function declaresPortContract(code) {
+  const interfaces = parseInterfaceDecls(code)
+  const declaredPortNames = new Set()
+  for (const iface of interfaces) {
+    if (hasMethodMember(iface.body)) declaredPortNames.add(iface.name)
+  }
+  const importedPortNames = importedPortContractNames(code)
+  if (declaredPortNames.size > 0) return true
+  const portNames = new Set([...declaredPortNames, ...importedPortNames])
+  for (const iface of interfaces) {
+    if (isPortAxisAggregation(iface.body, portNames)) return true
+    if (iface.extendsClause && extendsOnlyPortContracts(iface.extendsClause, portNames)) return true
+  }
+  return false
+}
+
+/** interface 成员里是否含方法（端口轴的形态事实：带方法的契约）。 */
+function hasMethodMember(body) {
+  return splitInterfaceMembers(body).some((member) => METHOD_MEMBER_RE.test(member) && !/^new\s/.test(member))
+}
+
+/** import 进来的 `*Port(s)` 契约类型名（端口轴聚合体的成员引用口径）。 */
+function importedPortContractNames(code) {
+  const names = new Set()
+  for (const match of code.matchAll(NAMED_IMPORT_RE)) {
+    for (const raw of match[1].split(',')) {
+      const local = raw.replace(/^\s*type\s+/, '').split(/\s+as\s+/).pop()?.trim() ?? ''
+      if (/Ports?$/.test(local)) names.add(local)
+    }
+  }
+  return names
+}
+
+/** extends 子句里的基类型是否全是端口契约（端口轴聚合体的 extends 形态）。 */
+function extendsOnlyPortContracts(extendsClause, portNames) {
+  const names = extendsClause
+    .split(',')
+    .map((part) => part.replace(/<[^<>]*>/g, '').trim())
+    .filter(Boolean)
+  if (names.length === 0) return false
+  return names.every((name) => portNames.has(name))
+}
+
+/**
+ * 端口声明文件判定：位置事实 ∧（内容事实 ∨ 锚点事实）。
+ * - 位置事实：落在某 feature 域的端口声明区（PORT_AREA_RE，位置形态由 PORT_AREA_NAMES 登记派生）；
+ * - 内容事实：声明了端口契约（带方法的 interface 或端口轴聚合体）；
+ * - 锚点事实：文件名就是登记的单文件形态名（`ports.ts`）——约定落点自证「这里放端口声明」，
+ *   扫描范围不得因为文件被拆分 / 改写而收缩（否则端口类规则就留了免检通道）。
+ */
+function isPortDeclarationFile(rel, code) {
+  if (!PORT_AREA_RE.test(rel)) return false
+  if (PORT_ANCHOR_FILE_RE.test(rel)) return true
+  return declaresPortContract(code)
+}
+
 /** G19：已知子层（落在 model 才放行）。 */
 const KNOWN_LAYERS = ['model', 'hooks', 'ui', 'api', 'messages']
 
@@ -776,6 +1317,38 @@ for (const file of files) {
     }
   }
 
+  // G39 跨 feature 深引用（§7.3 / §7.12「禁止深层路径」）：跨域依赖必须经 feature 门面出口。
+  // 三种形态同一口径：静态别名深路径由既有 G1 报告（不重复报），此处补动态别名与相对跨 feature 两种形态。
+  if (!isGeneratedRegistry) {
+    for (const match of code.matchAll(DYNAMIC_IMPORT_RE)) {
+      const spec = match[2]
+      if (FEATURE_DEEP_ALIAS_RE.test(spec)) {
+        report(file, lineOf(code, match.index), 'G39', `跨 feature 深引用（动态 import）：${spec}（跨域只经门面 @/features/<x>）`)
+        continue
+      }
+      const deep = deepFeatureTarget(file, spec, featureName)
+      if (deep) {
+        report(file, lineOf(code, match.index), 'G39', `深路径引用（动态 import 相对路径）：${spec} → features/${deep.feature}/${deep.sub}（feature 内部路径只经门面 @/features/<x>）`)
+      }
+    }
+    for (const match of code.matchAll(IMPORT_RE)) {
+      const spec = match[1]
+      const deep = deepFeatureTarget(file, spec, featureName)
+      if (deep) {
+        report(file, lineOf(code, match.index), 'G39', `深路径引用（相对路径）：${spec} → features/${deep.feature}/${deep.sub}（feature 内部路径只经门面 @/features/<x>）`)
+      }
+    }
+  }
+
+  // G40 `shared/` 不得声明端口轴（§7.1 / §7.13）：端口轴真源在 `foundation/<axis>/ports.ts`。
+  if (rel.startsWith('shared/')) {
+    for (const decl of findPortAxisDeclarations(code, rel)) {
+      const message = `shared/ 不得声明端口轴：${decl.name}（${decl.kind}）；端口轴真源在 foundation/<axis>/ports.ts，shared/ 只许 React 注入接线与注册表`
+      if (decl.level === 'hard') report(file, decl.line, 'G40', message)
+      else observe(file, decl.line, 'G40a', message)
+    }
+  }
+
   // G4 IO 名册（features 全域）
   if (inFeature) {
     for (const [pattern, label] of IO_PATTERNS) {
@@ -954,8 +1527,8 @@ for (const file of files) {
     }
   }
 
-  // G21 端口类型纯洁：ports.ts 的 import 必须是本域相对路径（`./` / `../` 且不出本域）。
-  if (PORT_FILE_RE.test(rel)) {
+  // G21 端口类型纯洁：端口声明文件的 import 必须是本域相对路径（`./` / `../` 且不出本域）。
+  if (isPortDeclarationFile(rel, code)) {
     for (const match of code.matchAll(IMPORT_RE)) {
       const spec = match[1]
       if (spec.startsWith('@/')) {
@@ -1068,14 +1641,14 @@ for (const file of files) {
 
   // G20 端口文件落点（advisory）：端口声明出现在 model/ports.ts 之外。
   if (inFeature && !isTest) {
-    const portLayer = rel.match(PORT_LAYER_RE)?.[1]
+    const portLayer = rel.match(PORT_AREA_RE)?.[1]
     if (portLayer && portLayer !== 'model') {
-      observe(file, 1, 'G20', `端口声明落在 ${portLayer}/ports.ts，约定落点是 model/ports.ts（评审归位）`)
+      observe(file, 1, 'G20', `端口声明落在 ${rel}，约定落点是 ${PORT_AREA_HOME_HINT}（评审归位）`)
     }
   }
 
-  // G22a / G22b / G24 / G24b 端口签名观测（advisory，不判红）。
-  if (PORT_FILE_RE.test(rel)) {
+  // G22a / G22b / G24 / G24b 端口签名观测（advisory，不判红；扫描范围 = 端口声明区，见 PORT_AREA_RE）。
+  if (isPortDeclarationFile(rel, code)) {
     for (const iface of parseInterfaces(code)) {
       const ifaceMethods = extractMethods(iface.body)
       const hasRegularMethods = ifaceMethods.some((m) => !CROSS_AXIS_RE.test(m.name))
@@ -1303,6 +1876,22 @@ for (const file of files) {
         )
       }
     }
+    // handwritten-limit-mirror：跨端数值清单（限额表）的唯一真源是后端生成物。
+    // 形态判据：源文件里出现「生成物派生键名 → 字面量数值」的对象属性赋值 = 手写了第二份清单。
+    // 生成物本体（*.json）与 generated/** 下的任何文件不算（那里就是真源，不是副本）。
+    if (!/(?:^|\/)generated\//.test(rel) && CROSS_END_LIMIT_KEYS.size > 0) {
+      const mirror = findHandwrittenLimitAssignments(source, CROSS_END_LIMIT_KEYS)
+      if (mirror !== null) {
+        const artifact = CROSS_END_LIMIT_KEYS.get(mirror.key)
+        report(
+          file,
+          lineOf(source, mirror.index),
+          'handwritten-limit-mirror',
+          `手写跨端数值清单（第二份清单）：键名 ${mirror.key} 被赋成字面量数值；` +
+            `真源在后端生成物 ${artifact.path}，改用该生成物（import 后适配），禁止前端硬写数值`,
+        )
+      }
+    }
 
     // 疑似第二套规则表：只警告不判红（§2.1 显式举例 + 性质解释）。
     // `>= 3` 是触发评审的观测阈值，不是判红线：出现第二张常量表通常意味着第二套规则，
@@ -1319,16 +1908,283 @@ for (const file of files) {
   fileSizes.push({ file, rel, lines: rawLines.length, bytes: Buffer.byteLength(source, 'utf8') })
 }
 
-// G8 域根禁目录
-const featuresRoot = join(scanRoot, 'features')
-if (existsSync(featuresRoot)) {
-  const forbidden = new Set(['domain', 'application', 'adapters', 'ports', 'shared', 'common', 'pkg', 'utils'])
-  for (const feature of readdirSync(featuresRoot)) {
-    const dir = join(featuresRoot, feature)
-    if (!statSync(dir).isDirectory()) continue
+/**
+ * G8 目录名黑名单（唯一真源：一份声明、同一批目录名）。
+ *
+ * 每条带作用域，判的是目录名的语义（技术分层桶 / 共享桶），不是放置位置：
+ *   - `root`：只在域根 / 包根（锚点目录的直接子目录）禁——技术分层桶；
+ *   - `any`：域根 / 包根与子包内任意深度都禁——共享桶。
+ *
+ * 锚点集合（真实域根 / 包根）不是硬编码的域名清单：它从「前端分层位置登记」`SRC_LAYERS`
+ * 派生——`features/` 与 `capabilities/` 的每个一级子目录各算一个域根 / 包根（扫描派生），
+ * 另加**显式登记**的 `app/auth-scene/`（AGENTS.md §7.12 把它与 13 个域同等看待）。
+ *
+ * 架构自身登记的分层位置（`shared/` `services/` `lib/` `foundation/` `i18n/` `styles/`
+ * `app/` `capabilities/`）**不按目录名判红**——理由是「架构认这个位置」，
+ * 不是「它碰巧叫 shared」。这与「豁免」性质不同：豁免是明知违规仍放过，
+ * 登记是「这个位置在架构里有名字、有职责」，因此它根本不是违规候选。
+ *
+ * 口径来源（与后端 G5 同形）：根 `AGENTS.md §6`「目录黑名单（后端）= 域根无技术分层目录；
+ * 子包内无 shared / common / pkg / utils；递归任意深度扫描」，
+ * `docs/design/gen2/domain-package-discipline-2026-12-14.md`「域根无 domain/application/adapters/ports/
+ * shared/common/pkg/utils；子包内无 shared/common/pkg/utils」。
+ *
+ * 前端不照抄后端的目录名清单：前端域内合法存在 `model/axes/`（一轴一文件的端口声明目录形态，
+ * 见 G21 注释与 `PORT_AREA_NAMES` 登记）与 `model/run-request/`（不变量目录：运行请求轴，取自
+ * 本域自有声明类型；原 `model/adapters/` 形态目录已消名，见提交 3240c816b）——这两个目录名都
+ * 不在八个黑名单名里，故任意深度都不判红。
+ * 判据只依赖「黑名单名集合 + 作用域 + 锚点集合」三层声明，不依赖任何域内具体目录名——
+ * 别的域再消名（换不变量目录名）不需要改守卫。
+ *
+ * 递归的意义：把共享桶目录拆进子目录不得成为免检通道（同 §10.2「拆分不得降低检查覆盖」）。
+ */
+const FORBIDDEN_DIRS = [
+  { name: 'domain', scope: 'any', kind: 'layer-bucket' },
+  { name: 'application', scope: 'any', kind: 'layer-bucket' },
+  { name: 'adapters', scope: 'any', kind: 'layer-bucket' },
+  { name: 'ports', scope: 'any', kind: 'layer-bucket' },
+  { name: 'shared', scope: 'any', kind: 'shared-bucket' },
+  { name: 'common', scope: 'any', kind: 'shared-bucket' },
+  { name: 'pkg', scope: 'any', kind: 'shared-bucket' },
+  { name: 'utils', scope: 'any', kind: 'shared-bucket' },
+]
+
+/**
+ * 前端分层位置登记（唯一真源：`web/src/` 下一级目录清单）。
+ *
+ * 这一份声明同时派生两件事，**不手抄两份**：
+ *  - G41 顶层分层清单：`web/src/` 下一级目录必须命中本清单，清单外即红
+ *    （新增顶层目录不得绕过全部 G8 检查）；
+ *  - G8 锚点集合（真实域根 / 包根）：`role: 'domain-root-parent'` 的层，其每个一级子目录
+ *    各算一个域根 / 包根（扫描派生，不硬编码域名个数）；`explicitAnchors` 是**显式登记**的
+ *    域根（AGENTS.md §7.12 把 `app/auth-scene/` 与 13 个域同等看待）。
+ *  - `registeredAssemblyDirs`：该层**登记**的装配位置目录名（`app/adapters/`——AGENTS.md §7.12
+ *    定 app/ 是适配器唯一落点）。登记 ≠ 豁免：登记是「架构认这个位置」，豁免是「明知违规仍放过」。
+ *
+ * `status: 'pending-decision'` = **显式登记为待裁定层**。这**不是 baseline 豁免**：豁免是
+ * 「明知违规仍放过」，这里是「归属尚未裁决，故登记进清单（不判红），并每轮 observe 一次让待裁定
+ * 状态保持可见」。机制保留：将来别的层进入待裁定状态时，在本清单登记即可。
+ * 当前清单里没有待裁定层——`contracts/` 已裁定归并 drama 域并随该层一起移除；
+ * 谁再新建 `contracts/`，会被 G41 当成「清单外顶层目录」判红（无豁免）。
+ */
+const SRC_LAYERS = [
+  {
+    name: 'app',
+    status: 'registered',
+    note: '装配层（唯一认识全世界）',
+    explicitAnchors: ['auth-scene'],
+    // 登记（不是豁免）：AGENTS.md §7.12 定 app/ 是适配器唯一落点，故 app/adapters/ 是架构认的
+    // 装配位置。登记 = 架构认这个位置（判定依据是位置合法性，不是目录名碰巧叫 adapters）；
+    // 豁免 = 明知违规仍放过。app/ 不是 G8 的锚点根，该位置本就不在目录名黑名单的判定面内。
+    registeredAssemblyDirs: ['adapters'],
+  },
+  {
+    name: 'capabilities',
+    status: 'registered',
+    note: '能力包层（与后端 capability/* 同名同边界）',
+    role: 'domain-root-parent',
+  },
+  { name: 'features', status: 'registered', note: '业务域层', role: 'domain-root-parent' },
+  { name: 'foundation', status: 'registered', note: '基础包层（无业务语义）' },
+  { name: 'i18n', status: 'registered', note: '运行时内核层' },
+  { name: 'lib', status: 'registered', note: '纯函数 / 协议转换 / 设计 token' },
+  { name: 'services', status: 'registered', note: 'wire 合同 + IO 能力名册' },
+  { name: 'shared', status: 'registered', note: '无业务语义内核（端口 / 纯函数 / 注册表 / DTO）' },
+  { name: 'styles', status: 'registered', note: '样式层' },
+]
+
+/** G41 顶层分层清单 + G8 锚点集合：均从 `SRC_LAYERS` 派生，各只声明一次。 */
+const SRC_LAYER_NAMES = SRC_LAYERS.map((layer) => layer.name)
+const SRC_LAYER_NAME_SET = new Set(SRC_LAYER_NAMES)
+
+// G41：下一级目录必须属于已登记的分层清单（清单外即红：新增顶层不得绕过全部检查）。
+if (existsSync(scanRoot)) {
+  for (const entry of readdirSync(scanRoot)) {
+    const child = join(scanRoot, entry)
+    if (!statSync(child).isDirectory()) continue
+    if (SRC_LAYER_NAME_SET.has(entry)) continue
+    report(
+      child,
+      0,
+      'G41',
+      `顶层目录不在已登记分层清单：${entry}（下一级目录必须属于：${SRC_LAYER_NAMES.join(' / ')}）`,
+    )
+  }
+}
+
+// 待裁定层：显式登记的待裁定分层每轮 observe 一次（显式登记 ≠ baseline 豁免）。
+for (const layer of SRC_LAYERS) {
+  if (layer.status !== 'pending-decision') continue
+  const dir = join(scanRoot, layer.name)
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) continue
+  observe(
+    dir,
+    0,
+    'G41a',
+    `${layer.name}/ 是已显式登记的待裁定分层（${layer.note}）：显式登记 ≠ baseline 豁免`,
+  )
+}
+
+// G8 锚点集合：全部真实域根 / 包根（扫描派生 + 显式登记）。
+const g8AnchorRoots = []
+for (const layer of SRC_LAYERS) {
+  if (layer.role === 'domain-root-parent') {
+    const parent = join(scanRoot, layer.name)
+    if (!existsSync(parent)) continue
+    for (const entry of readdirSync(parent)) {
+      const dir = join(parent, entry)
+      if (!statSync(dir).isDirectory()) continue
+      g8AnchorRoots.push(dir)
+    }
+  }
+  for (const explicit of layer.explicitAnchors ?? []) {
+    const dir = join(scanRoot, layer.name, explicit)
+    if (existsSync(dir) && statSync(dir).isDirectory()) g8AnchorRoots.push(dir)
+  }
+}
+
+// G8 目录名黑名单：锚点根一层 + 子包内递归任意深度。
+if (g8AnchorRoots.length > 0) {
+  const forbiddenDirs = new Map(FORBIDDEN_DIRS.map((entry) => [entry.name, entry]))
+  const walkForbiddenDirs = (dir, depth, anchorRel) => {
     for (const entry of readdirSync(dir)) {
-      if (forbidden.has(entry) && statSync(join(dir, entry)).isDirectory()) {
-        report(join(dir, entry), 0, 'G8', `forbidden domain-root directory: ${entry}`)
+      const child = join(dir, entry)
+      if (!statSync(child).isDirectory()) continue
+      const rule = forbiddenDirs.get(entry)
+      if (rule && (depth === 0 || rule.scope === 'any')) {
+        // 域根一层 = 域根技术分层目录；域内任意深度 = 技术分层桶名或共享桶名（depth≥2 不再免检）。
+        let label = 'forbidden technical-layer directory'
+        if (depth === 0) label = 'forbidden domain-root directory'
+        else if (rule.kind === 'shared-bucket') label = 'forbidden shared-bucket directory'
+        report(child, 0, 'G8', `${label}: ${entry}（锚点 ${anchorRel}）`)
+        continue // 命中即不再深入（与后端 fs.SkipDir 同口径）
+      }
+      walkForbiddenDirs(child, depth + 1, anchorRel)
+    }
+  }
+  for (const anchor of g8AnchorRoots) {
+    const anchorRel = relative(scanRoot, anchor).split(sep).join('/')
+    walkForbiddenDirs(anchor, 0, anchorRel)
+  }
+}
+
+/* ---------- G42 生成镜像 eol 覆盖（advisory）：根 .gitattributes 是否漏配生成镜像 ---------- */
+
+/**
+ * 向上找含 `.gitattributes` 的祖先目录（仓库根）。
+ * 从 webRoot 往上找，不写死层级数。
+ */
+function findRepoRoot(start) {
+  let dir = start
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (existsSync(join(dir, '.gitattributes'))) return dir
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return null
+}
+
+/** .gitattributes 模式 → 正则（`**` 跨目录、`*` 单段、`?` 单字符；前导 `/` 锚定到仓库根）。 */
+function gitAttrPatternToRegExp(pattern) {
+  let body = pattern
+  let prefix = '^'
+  if (body.startsWith('/')) body = body.slice(1)
+  else if (!body.includes('/')) prefix = '(?:^|.*/)'
+  let out = ''
+  let i = 0
+  while (i < body.length) {
+    const ch = body[i]
+    if (ch === '*' && body[i + 1] === '*') {
+      if (body[i + 2] === '/') {
+        out += '(?:.*/)?'
+        i += 3
+        continue
+      }
+      out += '.*'
+      i += 2
+      continue
+    }
+    if (ch === '*') {
+      out += '[^/]*'
+      i += 1
+      continue
+    }
+    if (ch === '?') {
+      out += '[^/]'
+      i += 1
+      continue
+    }
+    out += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    i += 1
+  }
+  return new RegExp(prefix + out + '$')
+}
+
+/** 根 .gitattributes 里「固定 LF」的规则（eol=lf 且按文本处理）。 */
+function loadLfRules(repoRoot) {
+  const file = join(repoRoot, '.gitattributes')
+  if (!existsSync(file)) return null
+  const rules = []
+  for (const raw of readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const line = raw.trim()
+    if (line === '' || line.startsWith('#')) continue
+    const parts = line.split(/\s+/)
+    const pattern = parts.shift()
+    if (!pattern) continue
+    if (!parts.includes('eol=lf')) continue
+    if (parts.includes('-text')) continue
+    const isText = parts.includes('text') || parts.some((attr) => attr.startsWith('text='))
+    if (!isText) continue
+    rules.push(gitAttrPatternToRegExp(pattern))
+  }
+  return rules
+}
+
+/** web/src 下真实存在的所有 `generated/` 目录（生成镜像落点）。 */
+function collectGeneratedDirs(srcRoot) {
+  const dirs = []
+  const walkDirs = (dir) => {
+    for (const entry of readdirSync(dir)) {
+      const full = join(dir, entry)
+      if (!statSync(full).isDirectory()) continue
+      if (entry === 'generated') dirs.push(full)
+      else walkDirs(full)
+    }
+  }
+  if (existsSync(srcRoot)) walkDirs(srcRoot)
+  return dirs
+}
+
+{
+  const repoRoot = findRepoRoot(webRoot)
+  if (repoRoot === null) {
+    observe(webRoot, 0, 'G42', '仓库根 .gitattributes 未找到：无法核对生成镜像的行尾口径')
+  } else {
+    const rules = loadLfRules(repoRoot)
+    const srcRoot = join(webRoot, 'src')
+    for (const dir of collectGeneratedDirs(srcRoot)) {
+      const uncovered = []
+      const walkFiles = (current) => {
+        for (const entry of readdirSync(current)) {
+          const full = join(current, entry)
+          if (statSync(full).isDirectory()) {
+            walkFiles(full)
+            continue
+          }
+          const relPath = relative(repoRoot, full).split(sep).join('/')
+          if (!rules.some((rule) => rule.test(relPath))) uncovered.push(relPath)
+        }
+      }
+      walkFiles(dir)
+      if (uncovered.length > 0) {
+        observe(
+          dir,
+          0,
+          'G42',
+          `生成镜像未被根 .gitattributes 的 eol=lf 规则覆盖：${uncovered.join('、')}` +
+            '（Windows 上逐字节陈旧检查会误红；请在根 .gitattributes 补一条对应规则）',
+        )
       }
     }
   }
@@ -1391,6 +2247,12 @@ if (observations.length > 0) {
   for (const item of observations) {
     console.log(`  - [${item.rule}] ${item.file}:${item.line} ${item.message}`)
   }
+}
+
+if (unregisteredRuleIds.size > 0) {
+  console.error(
+    `[guard] 规则 id 未在注册表登记（请登记到 HARD_RULES / ADVISORY_RULES）：${[...unregisteredRuleIds].join(', ')}`,
+  )
 }
 
 if (violations.length === 0) {

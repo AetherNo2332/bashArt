@@ -1,4 +1,6 @@
-// Package records is the administrator read invariant subpackage of
+// axis: payment.records | root: T
+
+// Package records is the administrator read subpackage of
 // capability/payment. It validates and normalizes the paginated order /
 // reconciliation queries, guards the reconciliation-run state of the item
 // export and forwards the reads to the persistence seam; it owns no SQL and no

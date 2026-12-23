@@ -75,7 +75,7 @@ export function createBillingAdminPorts(
   return {
     ...fallback,
 
-    async listCreditOperations(): Promise<AdminListPage<AdminRow> | null> {
+    async listCreditOperations(): Promise<AdminListPage<AdminRow>> {
       const page = await billing.adminLedger()
       const entries = page.Entries ?? []
       const rows: AdminRow[] = entries.map((entry) => ({
@@ -92,7 +92,7 @@ export function createBillingAdminPorts(
       return { rows, total: page.Total, page: page.Page }
     },
 
-    async listRedemptionCodes(): Promise<AdminListPage<AdminRow> | null> {
+    async listRedemptionCodes(): Promise<AdminListPage<AdminRow>> {
       const page = await billing.redeemBatches()
       const batches = page.Batches ?? []
       const rows: AdminRow[] = batches.map((batch) => ({
@@ -109,7 +109,7 @@ export function createBillingAdminPorts(
       return { rows, total: page.Total, page: page.Page }
     },
 
-    async listRedeemCodes(batchId: string): Promise<AdminListPage<AdminRow> | null> {
+    async listRedeemCodes(batchId: string): Promise<AdminListPage<AdminRow>> {
       const page = await billing.redeemCodes(batchId)
       const codes = page.Codes ?? []
       const rows: AdminRow[] = codes.map((code) => ({
@@ -127,7 +127,7 @@ export function createBillingAdminPorts(
       return { rows, total: page.Total, page: page.Page }
     },
 
-    async listBillingOrders(): Promise<AdminListPage<AdminRow> | null> {
+    async listBillingOrders(): Promise<AdminListPage<AdminRow>> {
       const page = await billing.listOrders()
       const orders = page.Orders ?? []
       const rows: AdminRow[] = orders.map((order) => ({

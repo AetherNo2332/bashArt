@@ -19,13 +19,13 @@ export {
   UNDECLARED_CONFIG_IDS,
 } from './model/panel-config'
 
-// 适配器注册表（统一选择形状 → 业务运行请求）
+// 运行请求轴 · 适配器注册表（统一选择形状 → 业务运行请求）
 export {
   registerAgentPanelAdapter,
   getAgentPanelAdapter,
   listRegisteredAdapterIds,
-} from './model/adapters/registry'
-export type { AgentPanelAdapter } from './model/adapters/types'
+} from './model/run-request/registry'
+export type { AgentPanelAdapter } from './model/run-request/contract'
 
 // 端口声明
 export type {

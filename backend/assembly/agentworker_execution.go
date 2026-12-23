@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/agentgateway"
+	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	"bashart/backend/capability/identity"
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/task"
@@ -273,11 +274,11 @@ func (h *AgentWorkerExecutionHandler) Register(mux *http.ServeMux) error {
 // five POST paths and answers every other request with a classified envelope.
 func (h *AgentWorkerExecutionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h == nil {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "internal error", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "internal error", false))
 		return
 	}
 	if r == nil || r.Method != http.MethodPost {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
 		return
 	}
 	switch r.URL.Path {
@@ -292,7 +293,7 @@ func (h *AgentWorkerExecutionHandler) ServeHTTP(w http.ResponseWriter, r *http.R
 	case agentWorkerExecutionPathModelStep:
 		h.handleModelStep(w, r)
 	default:
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusNotFound, "not_found", "route not found", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusNotFound, "not_found", "route not found", false))
 	}
 }
 
@@ -307,7 +308,7 @@ func (h *AgentWorkerExecutionHandler) nowUTC() time.Time {
 // unless allowServiceOnly, requires a valid user delegation. A supplied
 // delegation is always verified even on service-only endpoints.
 func (h *AgentWorkerExecutionHandler) authenticate(r *http.Request, allowServiceOnly bool) (agentgateway.DelegationClaims, error) {
-	claims, perr := agentgateway.VerifyPlatformAuth(r, h.platformToken, []byte(h.delegationKey), h.nowUTC(), h.clockSkew, allowServiceOnly)
+	claims, perr := agentgatewayhttp.VerifyPlatformAuth(r, h.platformToken, []byte(h.delegationKey), h.nowUTC(), h.clockSkew, allowServiceOnly)
 	if perr != nil {
 		return agentgateway.DelegationClaims{}, perr
 	}
@@ -317,25 +318,25 @@ func (h *AgentWorkerExecutionHandler) authenticate(r *http.Request, allowService
 // decodeAgentWorkerRequest strictly decodes one bounded JSON object.
 func decodeAgentWorkerRequest(r *http.Request, dst any, maxBytes int64) error {
 	if r == nil || r.Body == nil {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 	if err != nil {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body could not be read", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body could not be read", false)
 	}
 	if int64(len(body)) > maxBytes {
-		return agentgateway.NewPlatformError(http.StatusRequestEntityTooLarge, "invalid", "request body is too large", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusRequestEntityTooLarge, "invalid", "request body is too large", false)
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is invalid", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body is invalid", false)
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body must contain a single JSON object", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body must contain a single JSON object", false)
 	}
 	return nil
 }
@@ -346,29 +347,29 @@ func agentWorkerExecutionValidID(value string) bool {
 
 func requireAgentWorkerExecutionField(field, value string) error {
 	if !agentWorkerExecutionValidID(value) {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", field+" is required and must be a trimmed non-empty string", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", field+" is required and must be a trimmed non-empty string", false)
 	}
 	return nil
 }
 
 func agentWorkerExecutionOwnerInactiveError() *agentgateway.PlatformError {
-	return agentgateway.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner account is not active", false)
+	return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner account is not active", false)
 }
 
 func agentWorkerExecutionForbiddenError(message string) *agentgateway.PlatformError {
-	return agentgateway.NewPlatformError(http.StatusForbidden, "forbidden", message, false)
+	return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "forbidden", message, false)
 }
 
 func agentWorkerExecutionLeaseLostError(message string) *agentgateway.PlatformError {
-	return agentgateway.NewPlatformError(http.StatusConflict, "lease_lost", message, false)
+	return agentgatewayhttp.NewPlatformError(http.StatusConflict, "lease_lost", message, false)
 }
 
 func agentWorkerExecutionInvalidError(message string) *agentgateway.PlatformError {
-	return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", message, false)
+	return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", message, false)
 }
 
 func agentWorkerExecutionUnavailableError(message string) *agentgateway.PlatformError {
-	return agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", message, true)
+	return agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", message, true)
 }
 
 // requireActiveOwner mints the current background principal for owner and
@@ -476,7 +477,7 @@ func agentWorkerClaimFromClaim(claim taskapi.Claim, workerID string) (*agentWork
 		lease.TargetKind != agentWorkerExecutionControlTargetKind || lease.TargetID != task.UserID ||
 		strings.TrimSpace(lease.BillingOrderID) != "" || lease.AuthorizedMicrocredits != 0 ||
 		lease.ExpiresAt.IsZero() {
-		return nil, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "claimed task is not a valid agent control lease", false)
+		return nil, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "claimed task is not a valid agent control lease", false)
 	}
 	return &agentWorkerClaim{
 		TaskID: lease.TaskID, LeaseID: lease.TaskID, Fence: lease.Epoch, RunID: task.BusinessRef,

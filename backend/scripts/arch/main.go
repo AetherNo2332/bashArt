@@ -14,15 +14,24 @@ import (
 //	go run ./scripts/arch                 # G1..G6 + G8 static sweep
 //	go run ./scripts/arch --isolated      # G1..G8 (builds and race-tests every package)
 //	go run ./scripts/arch --scope capability/identity
+//	go run ./scripts/arch --list-rules    # the registered rules, then exit
 //
 // Exit code 1 on any finding. There is no baseline file and no ignore list.
 func main() {
 	root := flag.String("root", "", "module root (default: nearest ancestor of cwd holding go.mod)")
 	scope := flag.String("scope", "", "only report findings under this module-relative path")
 	isolated := flag.Bool("isolated", false, "also run G7: go build + go test -race per foundation/capability/modules package")
+	listRules := flag.Bool("list-rules", false, "print the registered guard rules and exit")
 	jsonOut := flag.Bool("json", false, "emit findings as JSON")
 	quiet := flag.Bool("quiet", false, "print only failures")
 	flag.Parse()
+
+	if *listRules {
+		for _, line := range listRulesLines() {
+			fmt.Println(line)
+		}
+		return
+	}
 
 	moduleDir := *root
 	if moduleDir == "" {
@@ -58,6 +67,8 @@ func main() {
 		runIdemHashAdvisory(p, *scope)
 		runObjectKeyAdvisory(p, *scope)
 		runPathTraversalAdvisory(p, *scope)
+		runSubpackageObserveAdvisory(p, *scope)
+		runAxisDeclarationAdvisory(p, *scope)
 	}
 
 	if *isolated {
@@ -65,17 +76,20 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		if len(targets) == 0 {
-			findings = append(findings, Finding{Rule: ruleIsolatedBuild, Path: ".", Detail: "no build targets found: foundation/, capability/ or modules/ is empty"})
+		// The printed target count must describe what is actually built, so
+		// the scope is applied before the count is printed.
+		scoped := scopedTargets(targets, *scope)
+		if len(scoped) == 0 {
+			findings = append(findings, Finding{Rule: ruleIsolatedBuild, Path: ".", Detail: "no build targets found: foundation/, capability/ or modules/ is empty, or the scope matches no package"})
 		} else if !*quiet && !*jsonOut {
-			fmt.Printf("arch: G7 isolated build over %d targets\n", len(targets))
+			fmt.Printf("arch: G7 isolated build over %d targets\n", len(scoped))
 		}
 		progress := func(msg string) {
 			if !*jsonOut {
 				fmt.Println(msg)
 			}
 		}
-		got := runIsolated(moduleDir, targets, *scope, progress)
+		got := runIsolated(moduleDir, scoped, *scope, progress)
 		perRule[ruleIsolatedBuild] = len(got)
 		findings = append(findings, got...)
 	}
@@ -95,11 +109,7 @@ func main() {
 	if !*quiet {
 		fmt.Printf("arch: module %s (%s)\n", p.Module, moduleDir)
 		for _, r := range rules() {
-			status := "0"
-			if perRule[r.ID] > 0 {
-				status = fmt.Sprintf("%d FINDING(S)", perRule[r.ID])
-			}
-			fmt.Printf("arch: %s %-46s %s\n", r.ID, r.Desc, status)
+			fmt.Printf("arch: %s %-46s %s\n", r.ID, r.Desc, ruleStatus(r.ID, perRule[r.ID], *isolated))
 		}
 	}
 	for _, f := range findings {

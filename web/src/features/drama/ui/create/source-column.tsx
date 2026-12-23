@@ -2,7 +2,7 @@ import { useT } from '@/i18n/react'
 import { InputNumber } from '@/shared/ui/input-number'
 import { Segmented } from '@/shared/ui/segmented'
 import { Textarea } from '@/shared/ui/textarea'
-import type { DraftIssue } from '../../model/rules'
+import type { DraftIssue } from '../../model/draft.rules'
 import type { DramaDraft } from '../../model/types'
 import { FieldLabel, SectionCard } from './compose-controls'
 

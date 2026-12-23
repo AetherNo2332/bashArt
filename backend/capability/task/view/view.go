@@ -1,4 +1,6 @@
-// Package view owns the one unified task snapshot. Execution facts, the live
+// axis: task.view | root: T
+
+// Package view serves the one unified task snapshot. Execution facts, the live
 // billing order, produced resources and available actions are joined for the
 // owner only; another principal receives the same not-found answer as a missing
 // task and cannot probe existence.

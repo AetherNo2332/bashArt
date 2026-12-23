@@ -277,6 +277,7 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
     if (query.role) params.set('role', query.role)
     if (query.status) params.set('status', query.status)
     if (query.group) params.set('group', query.group)
+    if (typeof query.promoter === 'boolean') params.set('promoter', String(query.promoter))
     if (typeof query.page === 'number') params.set('page', String(query.page))
     if (typeof query.pageSize === 'number') params.set('page_size', String(query.pageSize))
     const raw = params.toString()

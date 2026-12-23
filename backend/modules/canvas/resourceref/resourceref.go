@@ -1,3 +1,5 @@
+// axis: canvas.resourceref | root: T
+
 // Package resourceref 是删除仲裁用的只读引用投影：回答"某个存储资源是否仍被
 // 现行画布文档引用"。
 //

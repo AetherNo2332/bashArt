@@ -12,7 +12,7 @@ import { cn } from '@/shared/ui/cn'
 import type { AssetCapabilityFlags } from '../model/ports'
 import type { AssetFolder, AssetKind } from '../model/types'
 import { ASSET_KINDS } from '../model/types'
-import { ASSET_LABEL_KEYS } from './asset-labels'
+import { ASSET_LABEL_KEYS } from '../model/labels'
 
 export interface FilterRailProps {
   activeKind: AssetKind | null

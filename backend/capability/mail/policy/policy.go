@@ -1,4 +1,6 @@
-// Package policy owns the email-domain admission invariant: a recipient is
+// axis: mail.policy | root: T
+
+// Package policy enforces the email-domain admission invariant: a recipient is
 // allowed by exact domain or parent-domain suffix against the configured
 // whitelist; an explicit empty whitelist means no restriction, and an
 // unreadable source fails closed (never allow-all).

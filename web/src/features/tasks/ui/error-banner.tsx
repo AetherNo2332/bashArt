@@ -1,7 +1,7 @@
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
 import type { TaskFailure } from '../model/errors'
-import { TASK_LABEL_KEYS } from './task-labels'
+import { TASK_LABEL_KEYS } from '../model/labels'
 
 export interface TaskErrorBannerProps {
   failure: TaskFailure

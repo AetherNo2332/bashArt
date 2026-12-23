@@ -1,3 +1,5 @@
+// axis: channeladmin.pricingtier | root: T
+
 package pricingtier
 
 import (

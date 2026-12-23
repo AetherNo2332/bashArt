@@ -110,6 +110,55 @@ type AdminWrite interface {
 	CloseOrder(ctx context.Context, actorUserID, orderID string) (PaymentOrder, error)
 }
 
+// AdminChannelRead is the channel-configuration read axis: the manifest-derived
+// catalog, the masked current configuration of every channel and of one
+// channel, and the singleton currency/rate settings. It is a separate axis
+// from the order/reconciliation reads (AdminRead) because it owns a different
+// invariant: declarations come only from manifests and secrets never leave the
+// capability in plaintext.
+type AdminChannelRead interface {
+	// ListChannelCatalog returns the declarations of the installed channels,
+	// derived from their manifests. Field values are never populated.
+	ListChannelCatalog(ctx context.Context) ([]ChannelCatalogView, error)
+	// ListChannelConfigs returns the masked current configuration of every
+	// channel that has a persisted version.
+	ListChannelConfigs(ctx context.Context) ([]ChannelConfigView, error)
+	// GetChannelConfig returns one channel's masked configuration. An unknown
+	// channel is ErrChannelNotFound.
+	GetChannelConfig(ctx context.Context, channelID string) (ChannelConfigView, error)
+	// GetPaymentSettings returns the singleton currency/rate settings.
+	GetPaymentSettings(ctx context.Context) (PaymentSettings, error)
+}
+
+// AdminChannelWrite is the channel-configuration write axis: persist a new
+// immutable configuration version, flip a channel's enabled flag, probe its
+// wiring and update the singleton settings. Every method takes the live
+// administrator actor resolved by the surface, validates it, and appends a
+// governance audit entry inside the same transaction as the state change.
+type AdminChannelWrite interface {
+	// SaveChannelConfig persists a new immutable version of one channel's
+	// configuration. Secret fields are sealed with a per-field association; an
+	// empty secret value keeps the previous version's sealed value.
+	SaveChannelConfig(ctx context.Context, actorUserID string, w ChannelConfigWrite) (ChannelConfigView, error)
+	// EnableChannel flips a channel's enabled flag in a new version. A
+	// channel whose required fields are not configured cannot be enabled.
+	EnableChannel(ctx context.Context, actorUserID, channelID string, enabled bool) (ChannelConfigView, error)
+	// ProbeChannel tests one channel's wiring. A nil prober fails closed with
+	// ErrGatewayUnavailable; the probe never changes stored state.
+	ProbeChannel(ctx context.Context, actorUserID, channelID string) (ChannelProbeResult, error)
+	// UpdatePaymentSettings validates and stores the singleton currency/rate.
+	UpdatePaymentSettings(ctx context.Context, actorUserID string, w PaymentSettingsWrite) (PaymentSettings, error)
+}
+
+// AdminProductWrite is the administrator top-up product write axis. It reuses
+// the existing topup_products table and Product DTO; it validates the required
+// fields and records a governance audit entry for each state change.
+type AdminProductWrite interface {
+	CreateProduct(ctx context.Context, actorUserID string, p Product) (Product, error)
+	UpdateProduct(ctx context.Context, actorUserID string, p Product) (Product, error)
+	ActivateProduct(ctx context.Context, actorUserID, id string, active bool) (Product, error)
+}
+
 // OrderQuery filters the administrator payment orders list. Status and
 // Provider are exact matches; Keyword is a substring match on id, trade_no,
 // provider_order_id or user_id; TimeField selects the timestamp range column

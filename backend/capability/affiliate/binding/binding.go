@@ -1,4 +1,6 @@
-// Package binding owns the affiliate attribution invariant: one account binds
+// axis: affiliate.binding | root: T
+
+// Package binding enforces the affiliate attribution invariant: one account binds
 // to at most one promoter, repeating the same binding is idempotent, self-bind
 // and a rebind to a different promoter are refused. It holds no persistence of
 // its own; the profiles port is injected by the capability root.

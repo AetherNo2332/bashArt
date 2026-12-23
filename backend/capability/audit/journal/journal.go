@@ -1,4 +1,6 @@
-// Package journal owns one invariant: an audit entry is valid, redacted and
+// axis: audit.journal | root: Store
+
+// Package journal enforces one invariant: an audit entry is valid, redacted and
 // append-only. It is the only place that decides what a stored entry looks like.
 package journal
 

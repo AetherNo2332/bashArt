@@ -1,4 +1,6 @@
-// Package checkout owns the top-up checkout, the provider callback accounting
+// axis: payment.checkout | root: T
+
+// Package checkout runs the top-up checkout, the provider callback accounting
 // and the T+1 reconciliation: the order lifecycle, the once-only ledger credit
 // and the durable notification inbox. It declares its own narrow ports; the
 // module root wires the api.Deps ports onto these local interfaces.

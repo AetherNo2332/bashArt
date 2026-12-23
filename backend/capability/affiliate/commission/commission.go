@@ -1,4 +1,6 @@
-// Package commission owns the affiliate commission invariant: floor(base * bps
+// axis: affiliate.commission | root: T
+
+// Package commission enforces the affiliate commission invariant: floor(base * bps
 // / 10000) microcredits, one commission row and one ledger credit per order
 // reference, gated by the policysettings snapshot (enabled / mode / rate). The
 // credit itself is written only through billing's public credit contract.

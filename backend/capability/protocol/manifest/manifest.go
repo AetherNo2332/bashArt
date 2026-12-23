@@ -1,3 +1,5 @@
+// axis: protocol.manifest | root: T
+
 package manifest
 
 import (

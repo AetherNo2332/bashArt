@@ -1,3 +1,5 @@
+// axis: workbench.catalog | root: Command
+
 // Package catalog owns the workbench tools and presets: CRUD, ordering,
 // input-contract validation and reference-slot rules. It never computes a price.
 package catalog

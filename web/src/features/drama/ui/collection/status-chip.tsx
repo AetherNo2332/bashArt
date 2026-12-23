@@ -1,6 +1,6 @@
 import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
-import { projectStatusKey } from '../../model/rules'
+import { projectStatusKey } from '../../model/labels'
 import type { DramaProjectStatus } from '../../model/types'
 
 const BADGE_CLASS: Record<DramaProjectStatus, string> = {

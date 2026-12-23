@@ -103,6 +103,14 @@ export type AdminActionIntent =
   | 'publishLogicalRevision'
   | 'manageLogicalRoutes'
   | 'manageLogicalSkus'
+  | 'editPaymentChannelConfig'
+  | 'enablePaymentChannel'
+  | 'probePaymentChannel'
+  | 'refreshPaymentChannelCatalog'
+  | 'createPaymentProduct'
+  | 'updatePaymentProduct'
+  | 'activatePaymentProduct'
+  | 'updatePaymentSettings'
 
 export interface ConfigAction {
   key: string
@@ -515,8 +523,32 @@ export interface AdminUserQuery {
   role?: string
   status?: string
   group?: string
+  /** 推广人三态筛选：true=仅推广人，false=非推广人，undefined=不过滤。 */
+  promoter?: boolean
   page?: number
   pageSize?: number
+}
+
+/**
+ * 单用户推广人投影（后台详情推广人区消费；由注入端口提供，未接通返回 null）。
+ * 数值保留端口原义：bps 为基点、佣金为微积分，视图不在此重算单价与账本。
+ */
+export interface AdminPromoterView {
+  code: string
+  rateBps: number
+  enabled: boolean
+  mode: string
+  referredCount: number
+  paidInviteeCount: number
+  commissionCount: number
+  totalCommissionMicrocredits: number
+}
+
+/** 返佣策略快照（推广人资格联动语义的来源；未接通返回 null）。 */
+export interface AffiliateSettingsView {
+  enabled: boolean
+  mode: string
+  rateBps: number
 }
 
 /** 登录日志筛选（复用 audit 台账；method/result 取自 metadata）。 */
@@ -898,3 +930,148 @@ export type {
   ProtocolListQuery,
   ProtocolMetadataDTO,
 } from '@/capabilities/protocol'
+
+export interface AdminUserCreditAccountView {
+  userId: string
+  availableMicrocredits: number
+  reservedMicrocredits: number
+}
+export interface AdminUserLedgerEntryView {
+  id: string
+  userId: string
+  entryType: string
+  amountMicrocredits: number
+  availableAfterMicrocredits: number
+  reservedAfterMicrocredits: number
+  memo: string
+  createdAt: string
+}
+export interface AdminUserLedgerPageView {
+  entries: AdminUserLedgerEntryView[]
+  total: number
+  page: number
+  pageSize: number
+}
+export interface AdminUserTaskItemView {
+  id: string
+  type: string
+  capability: string
+  status: string
+  stage: string
+  progress: number
+  model: string
+  error: string
+  createdAt: string
+  updatedAt: string
+}
+export interface AdminUserTaskPageView {
+  items: AdminUserTaskItemView[]
+  total: number
+  page: number
+  pageSize: number
+}
+export interface AdminUserAuditEntryView {
+  id: string
+  actorUserId: string
+  action: string
+  targetType: string
+  targetId: string
+  summary: string
+  reason: string
+  createdAt: string
+}
+export interface AdminUserAuditPageView {
+  entries: AdminUserAuditEntryView[]
+  total: number
+}
+
+// ---------------------------------------------------------------------------
+// 支付渠道配置管理面（P1a；域 camelCase 投影，由装配层翻译 wire）
+// ---------------------------------------------------------------------------
+
+/** 一条渠道配置字段声明 + 脱敏值；字段清单唯一真源是后端 catalog 的 fields。 */
+export interface AdminPaymentChannelField {
+  name: string
+  /** text | password | textarea | select | tags-multiselect */
+  type: string
+  secret: boolean
+  required: boolean
+  default?: string
+  options?: string[]
+  value?: string
+  configured: boolean
+}
+
+export interface AdminPaymentChannelCapabilities {
+  queryOrder: boolean
+  closeOrder: boolean
+  tradeBill: boolean
+}
+
+export interface AdminPaymentChannelCatalog {
+  id: string
+  label: string
+  icon: string
+  checkoutMode: string
+  checkoutModeOptions: string[]
+  capabilities: AdminPaymentChannelCapabilities
+  capabilitiesByVersion: Record<string, AdminPaymentChannelCapabilities>
+  settlementCurrencies: string[]
+  identityFields: string[]
+  expiryPolicy: { defaultMinutes: number; minMinutes: number; maxMinutes: number }
+  fields: AdminPaymentChannelField[]
+  paymentMethods: Record<string, string>
+  methodsField: string
+}
+
+/** 一个渠道的脱敏当前配置（status: available | disabled | unconfigured）。 */
+export interface AdminPaymentChannelConfig {
+  channelId: string
+  enabled: boolean
+  version: number
+  closeAfterMinutes: number
+  fields: AdminPaymentChannelField[]
+  status: 'available' | 'disabled' | 'unconfigured'
+  updatedAt: string
+  updatedBy: string
+}
+
+/** 保存新版本配置；secret 字段空串表示保留既有密封值。 */
+export interface AdminPaymentChannelWrite {
+  enabled: boolean
+  closeAfterMinutes: number
+  values: Record<string, string>
+}
+
+export interface AdminPaymentProbeResult {
+  ok: boolean
+  message: string
+}
+
+/** 单币种 / 汇率设置；`usdCnyRateMicros` 为定点微比率（1_000_000 = 1 USD 兑 1 CNY）。 */
+export interface AdminPaymentSettings {
+  defaultCurrency: string
+  usdCnyRateMicros: number
+  updatedAt: string
+  updatedBy: string
+}
+
+export interface AdminPaymentSettingsWrite {
+  defaultCurrency: string
+  usdCnyRateMicros: number
+}
+
+/** 充值商品（后端无商品读接口，只有写回执投影）。 */
+export interface AdminPaymentProduct {
+  id: string
+  name: string
+  kind: string
+  microcredits: number | string
+  priceCents: number
+  currency: string
+  stock: number
+  active: boolean
+  storageBytes: number
+  storageDays: number
+  perUserLimit: number
+}

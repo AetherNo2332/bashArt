@@ -6,7 +6,7 @@
  *   其它能力包类型；
  * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
  *
- * 本包只暴露管理员读轴：跨用户账本流水、兑换码批次、单批次兑换码明细；
+ * 本包只暴露管理员读轴：跨用户账本流水、批量账户余额、兑换码批次、单批次兑换码明细；
  * 账本写入 / 兑换 / 人工调账属后端写轴，不在前端能力包内复刻。
  */
 
@@ -41,6 +41,14 @@ export interface BillingAdminReadPort {
     query?: RedeemCodeQuery,
     signal?: AbortSignal,
   ): Promise<RedeemCodePage>
+}
+
+/**
+ * 管理员账户余额批量读轴：`GET /billing/admin/accounts?user_ids=...`。
+ * 一条能力轴一个接口；返回按 user id 键控的真实账户快照（非管理员 403）。
+ */
+export interface BillingAdminAccountsPort {
+  adminAccounts(userIds: string[], signal?: AbortSignal): Promise<Record<string, WalletAccount>>
 }
 
 /** 管理员账单订单读轴：订单列表与单码明细。 */

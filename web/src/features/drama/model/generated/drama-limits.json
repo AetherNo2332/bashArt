@@ -1,0 +1,23 @@
+{
+  "minChapters": 1,
+  "maxChapters": 3000,
+  "maxChapterChars": 60000,
+  "maxBookChars": 6000000,
+  "maxNameChars": 80,
+  "maxEpisodeChapters": 12,
+  "maxEpisodeChars": 40000,
+  "minConcurrency": 1,
+  "maxConcurrency": 16,
+  "defaultConcurrency": 4,
+  "productionWindow": 6,
+  "maxReferenceImages": 20,
+  "minSegmentSeconds": 4,
+  "maxSegmentSeconds": 60,
+  "maxShotSeconds": 60,
+  "minPromptChars": 300,
+  "maxCondenseAttempts": 2,
+  "defaultPromptMax": 2000,
+  "maxPromptMax": 8000,
+  "maxExportZipBytes": 8589934592,
+  "maxCoverBytes": 20971520
+}

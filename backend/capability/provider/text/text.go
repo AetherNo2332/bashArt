@@ -1,3 +1,5 @@
+// axis: provider.text | root: Deps
+
 package text
 
 import (

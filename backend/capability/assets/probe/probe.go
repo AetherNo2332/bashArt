@@ -1,4 +1,6 @@
-// Package probe owns one invariant: a media file is judged by its own bytes
+// axis: assets.probe | root: Limits
+
+// Package probe enforces one invariant: a media file is judged by its own bytes
 // (moov/stsd), never by a filename or a shell call, and a startup backfill only
 // runs while it holds the distributed lease.
 package probe

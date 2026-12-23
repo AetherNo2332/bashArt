@@ -354,6 +354,12 @@ func g5InternalImports(p *Project, sf *SourceFile) []Finding {
 		if reason == "" {
 			continue
 		}
+		if _, isIO := p.rosterSibling(sf, imp); isIO {
+			// The IO capability roster owns this edge (G5-IO-ROSTER): a roster
+			// package is reached through an injected Deps port, and a registered
+			// DAG facade edge does not authorize it. G5 does not report it twice.
+			continue
+		}
 		if reason == "sibling" && dag[domain+" "+from+" "+Entry(rel)] {
 			continue
 		}

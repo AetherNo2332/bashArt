@@ -15,7 +15,7 @@ import type { AssetCapabilityFlags } from '../model/ports'
 import type { AssetDensity, AssetSort } from '../model/types'
 import { ASSET_SORTS } from '../model/types'
 import { DENSITY_TIERS } from '../model/density'
-import { ASSET_LABEL_KEYS } from './asset-labels'
+import { ASSET_LABEL_KEYS } from '../model/labels'
 
 export interface ToolbarProps {
   keyword: string

@@ -1,4 +1,4 @@
-import type { DraftIssue } from '../../model/rules'
+import type { DraftIssue } from '../../model/draft.rules'
 import type { DramaDraft, DramaQuote, ModelOption } from '../../model/types'
 import { MaterialColumn } from './material-column'
 import { SettingsColumn } from './settings-column'

@@ -282,4 +282,49 @@ describe('admin 页面外壳（未接入回退）', () => {
     root2.unmount()
     host2.remove()
   })
+
+  test('支付渠道配置 / 商品配置 / 货币汇率三页挂载冒烟', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { MemoryRouter } = await import('react-router-dom')
+    const { initI18n, changeLocale } = await import('@/i18n')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
+    const { createUnavailableAdminPorts } = await import('../api/unavailable-ports')
+    const { AdminPage } = await import('./admin-page')
+    const zh = (await import('../messages/zh-CN')).default
+
+    await initI18n()
+    await changeLocale('zh-CN')
+
+    const cases: Array<[string, string, string | null]> = [
+      ['/admin/payment-channels', zh['admin.config.payment-channels.title'], null],
+      ['/admin/payment-products', zh['admin.config.payment-products.title'], zh['admin.gap.paymentProductsRead']],
+      ['/admin/payment-settings', zh['admin.config.payment-settings.title'], null],
+    ]
+    const ports = createUnavailableAdminPorts()
+    for (const [path, title, gapText] of cases) {
+      const host = win.document.createElement('div')
+      win.document.body.appendChild(host)
+      const root = createRoot(host as unknown as HTMLDivElement)
+      await act(async () => {
+        root.render(
+          createElement(
+            DeviceProvider,
+            { ports: createFakeDevicePorts() },
+            createElement(MemoryRouter, { initialEntries: [path] }, createElement(AdminPage, { ports })),
+          ),
+        )
+      })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      const text = win.document.body.textContent ?? ''
+      expect(text).toContain(title)
+      if (gapText !== null) expect(text).toContain(gapText)
+      root.unmount()
+      host.remove()
+    }
+  })
 })

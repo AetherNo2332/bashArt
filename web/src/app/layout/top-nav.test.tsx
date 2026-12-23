@@ -10,6 +10,7 @@ import type {
   AnnouncementFeedResult,
   AnnouncementItem,
 } from '@/features/announcements'
+import { t } from '@/i18n'
 import type { PublicSettingsLoader } from '../providers/public-settings-provider'
 
 /**
@@ -138,7 +139,6 @@ async function renderTopNav(options: {
   await initI18n()
   await changeLocale('zh-CN')
   const zh = (await import('../messages/zh-CN')).default
-  const featureZh = (await import('../../features/announcements/messages/zh-CN')).default
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function LocationProbe() {
@@ -230,7 +230,7 @@ async function renderTopNav(options: {
     win.document.documentElement.classList.remove('dark')
   }
 
-  return { container, queryClient, act, flush, waitFor, click, menuItem, cleanup, zh, featureZh }
+  return { container, queryClient, act, flush, waitFor, click, menuItem, cleanup, zh }
 }
 
 const EMPTY_APPEARANCE: PublicAppearance = {
@@ -316,9 +316,8 @@ describe('workspace top-nav announcements + account menu', () => {
       // signed-in feed loaded once, entry shows unread count
       expect(feed.spy.loads).toBe(1)
       const entry = view.container.querySelector('[data-announcements-entry]') as HTMLElement | null
-      expect(entry?.getAttribute('aria-label')).toBe(
-        view.featureZh['announcements.entry.unreadLabel'].replace('{count}', '1'),
-      )
+      // 译文走 i18n 层出口（`t()`）：feature 的文案包不外借，app 层只认注册表 key。
+      expect(entry?.getAttribute('aria-label')).toBe(t('announcements.entry.unreadLabel', { count: 1 }))
       expect(view.container.querySelector('[data-announcements-unread]')?.textContent).toBe('1')
 
       // existing theme / language controls and Avatar survive

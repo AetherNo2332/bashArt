@@ -35,4 +35,19 @@ var (
 	// ErrStoreUnavailable wraps every persistence failure so callers never
 	// parse SQL driver strings to decide what happened.
 	ErrStoreUnavailable = errclass.NewError(errclass.ClassUnavailable, "payment.unavailable", "store unavailable")
+	// ErrChannelNotFound covers a channel id that is not in the manifest
+	// catalog or has no persisted configuration.
+	ErrChannelNotFound = errclass.NewError(errclass.ClassNotFound, "payment.channel_not_found", "channel not found")
+	// ErrConfigInvalid is a channel-configuration or settings field that fails
+	// validation: an unknown field, a value outside a select's options, a
+	// close-after-minutes outside the manifest expiry policy, a missing required
+	// field on enable, or an unsupported currency/rate.
+	ErrConfigInvalid = errclass.NewError(errclass.ClassInvalid, "payment.config_invalid", "configuration invalid")
+	// ErrUnsupportedOperation is an operation a channel's manifest declares it
+	// does not support (for example closing a channel without close_order, or
+	// querying one without query_order).
+	ErrUnsupportedOperation = errclass.NewError(errclass.ClassInvalid, "payment.unsupported_operation", "channel does not support this operation")
+	// ErrVersionConflict is a configuration write that lost a concurrent race
+	// on the channel's current version.
+	ErrVersionConflict = errclass.NewError(errclass.ClassConflict, "payment.version_conflict", "configuration version conflict")
 )

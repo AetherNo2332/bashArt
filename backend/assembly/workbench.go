@@ -325,6 +325,10 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	taskHandler, err := taskhttp.New(taskhttp.Deps{
 		Tasks: taskModule, UserID: sessionUserID(slice1.Identity),
+		AdminTasks: taskModule,
+		AdminActor: func(r *http.Request) (string, error) {
+			return adminActor(slice1.Identity)(r.Context(), r)
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -348,6 +352,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/user-groups/", logicalHandler)
 	out.Routes.Handle("/admin/protocols", protocolHandler)
 	out.Routes.Handle("/admin/protocols/", protocolHandler)
+	out.Routes.Handle("/admin/tasks", taskHandler)
 	out.Routes.Handle("/api/models", logicalHandler)
 	out.Routes.Handle("/api/models/", logicalHandler)
 	out.Routes.Handle("/api/model-defaults", logicalHandler)

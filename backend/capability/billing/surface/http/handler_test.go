@@ -243,9 +243,10 @@ func (f *fakeAdmin) ListBillingOrders(_ context.Context, query api.OrderQuery) (
 func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
-		Wallet: wallet,
-		Orders: orders,
-		Admin:  &fakeAdmin{},
+		Wallet:        wallet,
+		Orders:        orders,
+		Admin:         &fakeAdmin{},
+		AdminAccounts: &fakeAdminAccounts{},
 		UserID: func(r *http.Request) (string, bool) {
 			id, _ := r.Context().Value(callerKey{}).(string)
 			return id, id != ""
@@ -269,7 +270,7 @@ func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handl
 func newHandlerWithPorts(t *testing.T, wallet api.Wallet, orders api.OrderManager,
 	userID func(*http.Request) (string, bool), adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, UserID: userID, AdminActor: adminActor})
+	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, UserID: userID, AdminActor: adminActor})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -295,7 +296,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 	allowUser := func(*http.Request) (string, bool) { return userOneID, true }
 	allowAdmin := func(*http.Request) (string, error) { return adminUserID, nil }
 	valid := func() Deps {
-		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, UserID: allowUser, AdminActor: allowAdmin}
+		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, UserID: allowUser, AdminActor: allowAdmin}
 	}
 	cases := []struct {
 		name    string
@@ -305,6 +306,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 		{"wallet", func(d *Deps) { d.Wallet = nil }, "Deps.Wallet"},
 		{"orders", func(d *Deps) { d.Orders = nil }, "Deps.Orders"},
 		{"admin read", func(d *Deps) { d.Admin = nil }, "Deps.Admin is required"},
+		{"admin accounts", func(d *Deps) { d.AdminAccounts = nil }, "Deps.AdminAccounts is required"},
 		{"user id resolver", func(d *Deps) { d.UserID = nil }, "Deps.UserID is required"},
 		{"admin actor resolver", func(d *Deps) { d.AdminActor = nil }, "Deps.AdminActor is required"},
 	}

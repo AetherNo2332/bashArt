@@ -1216,3 +1216,42 @@ body {
 @utility animate-drama-dot {
   animation: drama-dot-breathe 1.6s var(--motion-ease-in-out) infinite;
 }
+
+/* ---------- 画布节点状态角标动效（唯一真源；组件只引用类名） ---------- */
+@keyframes bc-status-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes bc-done-chip {
+  0% {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.92);
+  }
+  10%,
+  78% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+@layer components {
+  /* loading 角标：6px 圆点脉冲（1.4s ease-in-out infinite）。 */
+  .bc-node-badge-pulse {
+    animation: bc-status-pulse 1.4s ease-in-out infinite;
+  }
+
+  /* success 角标：整枚 chip 入场 / 退场（2.4s ease-out both）。 */
+  .bc-node-badge-done {
+    animation: bc-done-chip 2.4s var(--motion-ease-out) both;
+  }
+}

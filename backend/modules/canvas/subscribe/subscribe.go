@@ -1,3 +1,5 @@
+// axis: canvas.subscribe | root: Subscriber
+
 // Package subscribe 是 canvas 订阅门面实现（api.Subscribe）。
 //
 // 不变量：订阅事件的唯一权威是命令日志（Store.History），ChangeSource 只负责唤醒。

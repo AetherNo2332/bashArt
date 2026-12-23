@@ -320,8 +320,8 @@ type ProbeResult struct {
 const (
 	// FormatBashart is the envelope format emitted by this deployment.
 	FormatBashart = "bashart.system-channels"
-	// FormatLegacyYingce is accepted on import for wire compatibility with the
-	// legacy export files. It is never emitted.
+	// FormatLegacyYingce is the label emitted by the legacy deployment. The
+	// format field is a provenance hint on import, not a validation gate.
 	FormatLegacyYingce = "yingce.system-channels"
 	// TransferVersion is the current envelope schema version.
 	TransferVersion = 1

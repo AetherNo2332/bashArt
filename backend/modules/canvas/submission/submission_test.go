@@ -3,6 +3,7 @@ package submission
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	fsubmission "bashart/backend/foundation/submission"
@@ -115,6 +116,9 @@ func TestAssembleFailsClosed(t *testing.T) {
 		{"non media type", func(s *api.Snapshot) {
 			s.Nodes = append(s.Nodes, api.NodeRecord{ID: "txt", Type: "text", Version: 1})
 		}, "txt", api.ReasonInvalidCommand, api.SubcodeNotSubmittable},
+		{"draw 节点不承载生成提交", func(s *api.Snapshot) {
+			s.Nodes = append(s.Nodes, api.NodeRecord{ID: "drw", Type: "draw", Version: 1})
+		}, "drw", api.ReasonInvalidCommand, api.SubcodeNotSubmittable},
 		{"missing model", func(s *api.Snapshot) {
 			out := s.Fields[:0]
 			for _, f := range s.Fields {
@@ -151,6 +155,34 @@ func TestAssembleFailsClosed(t *testing.T) {
 				t.Fatalf("err %v is not ErrEntityDeleted", err)
 			}
 		})
+	}
+}
+
+// TestAssembleRejectsDrawBeforeModelCheck 锁定 DEBT-CANVAS-AX-04 的修复：
+// draw 是 media.image 引用源（笔迹可被别的节点引用为图像），但它不承载生成提交。
+//
+// 修复前：生成能力派生自 offers，draw 通过"是否承载生成提交"这道门，
+// 之后才在模型为空处被 model_missing 挡下——失败语义答非所问（它压根不该提交）。
+// 修复后：draw 在能力这道门就被 early 拒绝（not_submittable）。
+//
+// 本用例就是"早期"的证据：draw 节点没有任何字段，若代码走到模型检查，
+// 必然得到 model_missing；这里拿到的是 not_submittable，说明拒绝发生在更早的位置。
+func TestAssembleRejectsDrawBeforeModelCheck(t *testing.T) {
+	snap := snapshot()
+	snap.Nodes = append(snap.Nodes, api.NodeRecord{ID: "drw", Type: "draw", Version: 1})
+
+	_, err := Assemble(snap, "drw")
+	if err == nil {
+		t.Fatal("draw 节点被装配成提交视图，期望被拒")
+	}
+	if got := api.ReasonOf(err); got != api.ReasonInvalidCommand {
+		t.Fatalf("reason = %q，期望 %q（%v）", got, api.ReasonInvalidCommand, err)
+	}
+	if got := api.SubcodeOf(err); got != api.SubcodeNotSubmittable {
+		t.Fatalf("subcode = %q，期望 %q（%v）", got, api.SubcodeNotSubmittable, err)
+	}
+	if !strings.Contains(err.Error(), "不承载生成提交") {
+		t.Fatalf("错误 %q 未说明「不承载生成提交」", err.Error())
 	}
 }
 

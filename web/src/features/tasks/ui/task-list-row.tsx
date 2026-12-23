@@ -13,7 +13,7 @@ import type { TaskItem } from '../model/types'
 import { KindIcon } from './kind-icon'
 import { ProgressBar } from './progress-bar'
 import { TaskStatusBadge } from './task-status-badge'
-import { TASK_LABEL_KEYS } from './task-labels'
+import { TASK_LABEL_KEYS } from '../model/labels'
 
 export interface TaskListRowProps {
   task: TaskItem

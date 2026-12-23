@@ -1,0 +1,44 @@
+{
+  "api_version": "bashart.payment.channel/v1",
+  "id": "alipay-page-pay",
+  "label": "支付宝电脑网站",
+  "icon": "alipay",
+  "checkout_mode": "redirect",
+  "checkout_mode_options": ["redirect"],
+  "capabilities": {
+    "query_order": true,
+    "close_order": true,
+    "trade_bill": true
+  },
+  "capabilities_by_version": {},
+  "settlement_currencies": ["CNY"],
+  "identity_fields": ["appId", "sellerId"],
+  "expiry_policy": {
+    "min_minutes": 5,
+    "default_minutes": 30,
+    "max_minutes": 1440
+  },
+  "configuration": {
+    "fields": [
+      {"name": "publicBaseUrl", "type": "text", "secret": false, "required": true},
+      {"name": "appId", "type": "text", "secret": false, "required": true},
+      {"name": "sellerId", "type": "text", "secret": false, "required": true},
+      {"name": "merchantPrivateKey", "type": "textarea", "secret": true, "required": true},
+      {"name": "alipayPublicKey", "type": "textarea", "secret": true, "required": true},
+      {"name": "gateway", "type": "text", "secret": false, "required": true, "default": "https://openapi.alipay.com/gateway.do"}
+    ]
+  },
+  "payment_methods": {},
+  "methods_field": "",
+  "notification": {
+    "success_values": ["TRADE_SUCCESS", "TRADE_FINISHED"],
+    "closed_values": [],
+    "signature_algorithm": "RSA2",
+    "signature_algorithms_by_version": {},
+    "encryption_algorithm": "",
+    "constant_time_compare": false,
+    "timestamp_tolerance": 0,
+    "success_response": {"status_code": 200, "content_type": "text/plain; charset=utf-8", "body": "success"},
+    "failure_response": {"status_code": 400, "content_type": "text/plain; charset=utf-8", "body": "failure"}
+  }
+}

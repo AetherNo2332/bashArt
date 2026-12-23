@@ -4,7 +4,7 @@ import { Button } from '@/shared/ui/button'
 import { Tag } from '@/shared/ui/tag'
 import type { Studio } from '../../hooks/use-drama-studio'
 import { actionKeys, confirmKeys, stageKeys as stageLabelKeys } from '../../model/labels'
-import { promptText } from '../../model/rules'
+import { promptText } from '../../model/prompt.rules'
 import { StagePips } from './stage-pips'
 
 export function EpisodeViews({ studio: s }: { studio: Studio }) {

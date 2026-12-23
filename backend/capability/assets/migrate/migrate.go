@@ -1,4 +1,6 @@
-// Package migrate owns one invariant: an explicit, admin-triggered batch move
+// axis: assets.migrate | root: Job
+
+// Package migrate enforces one invariant: an explicit, admin-triggered batch move
 // of one object from its bound storage location snapshot to another. The move
 // never rewrites the read path: while the job is in flight the resource still
 // resolves against its source location. A success switches the resource row to

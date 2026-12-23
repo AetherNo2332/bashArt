@@ -1,3 +1,5 @@
+// axis: canvas.submission | root: Service
+
 // Package submission 是 canvas 的只读提交视图门面实现：把某个可生成节点装配成
 // 泛化提交快照（内容 + 有序设定 + ref1..N + fingerprint）与画布本地的提交投影。
 //
@@ -83,6 +85,10 @@ func Assemble(snap api.Snapshot, nodeID string) (api.SubmissionView, error) {
 		return api.SubmissionView{}, api.NewError(api.ReasonEntityDeleted, "画布快照缺少归属")
 	}
 
+	// 承载生成提交的判据来自节点声明面（node.CapabilityOf：该类型声明了模型选择字段）：
+	// 不承载生成的 kind（例如 draw——它是 media.image 引用源，却不承载生成）在这里
+	// 就被拒（not_submittable），不拖到模型为空才以 model_missing 挡下——后者答非所问
+	// （DEBT-CANVAS-AX-04）。
 	capability, ok := node.CapabilityOf(target.Type)
 	if !ok {
 		return api.SubmissionView{}, api.NewError(api.ReasonInvalidCommand,

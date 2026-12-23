@@ -1,4 +1,6 @@
-// Package deletion owns one invariant: a resource is removed only when nothing
+// axis: assets.deletion | root: T
+
+// Package deletion enforces one invariant: a resource is removed only when nothing
 // references it, and its physical object is deleted before its database row. A
 // failed physical delete keeps the row and records a failed outbox job, so a
 // retry (with 2^(attempts-1) * 15 s backoff and a two minute lease) can finish

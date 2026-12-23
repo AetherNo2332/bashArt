@@ -1,3 +1,5 @@
+// axis: canvas.write | root: Applier
+
 // Package write 是 canvas 的写核：一条 Command = 一个 op = 一次 Apply。
 //
 // 它只做编排与不变量判定，不做持久化：读快照、提交事务、通知订阅都经端口。
@@ -28,6 +30,20 @@ import (
 // maxAttempts 是提交 CAS 冲突的重试上限：冲突由"读到快照后、提交前被别人抢先"造成，
 // 每次重试都会重新读快照并重新校验，不是盲目重放。同一 op 的幂等由 OpID 保证。
 const maxAttempts = 5
+
+// ---- 运行域产出字段的写规则（实现见 runtime.go） ----
+
+// AppendOutputs 把一批新产出追加到既有 outputs[] 上：合并 + 去重 + 顺序保持。
+// 去重键是产出自身的 (taskId, assetId)：既有产出优先，同一批里的重复资源只留第一条。
+// 返回值 = 既有产出 ++ 本批实际新增（既有顺序在前，新增按批内顺序在后）。
+// 纯函数：无 IO、无时钟、无端口。
+func AppendOutputs(existing []node.Output, added []node.Output) []node.Output {
+	return appendOutputs(existing, added)
+}
+
+// OutputID 是产出条目的 ID 铸造规则：out_<taskID>_<n>（n 从 1 起）。
+// n 是产出在任务终态资源列表里的序号（被跳过的资源也占号），所以重放时 ID 稳定不变。
+func OutputID(taskID string, n int) string { return outputID(taskID, n) }
 
 // Deps 是写核的外部能力清单：持久化、授权、变更通知、模型能力目录各一条能力轴。
 type Deps struct {

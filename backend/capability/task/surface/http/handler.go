@@ -22,6 +22,7 @@ import (
 
 	"bashart/backend/capability/task"
 	"bashart/backend/capability/task/api"
+	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/httpx"
 )
 
@@ -37,6 +38,10 @@ const maxJSONBody = 1 << 20
 //	POST /api/tasks/{id}/cancel  authorized cancellation, optional {"reason": "..."}
 //	POST /api/tasks/{id}/retry   authorized retry gate (no state mutation)
 const BasePath = "/api/tasks"
+
+// adminTasksPath is the administrator read route. It is mounted by assembly
+// on the same handler; unlike BasePath it is actor-gated and user_id-filtered.
+const adminTasksPath = "/admin/tasks"
 
 // Tasks is the task capability contract the surface projects. *task.Module
 // implements it; the surface never reaches a store or a state rule directly.
@@ -60,12 +65,21 @@ type Deps struct {
 	// or bearer token). It is required: a nil port fails closed in New and an
 	// unresolved caller is 401 before any capability call.
 	UserID func(*http.Request) (string, bool)
+	// AdminTasks is the administrator read axis over one user's tasks. It is
+	// required and is reached only through the /admin/tasks branch.
+	AdminTasks api.AdminUserTaskReader
+	// AdminActor resolves the administrator identity from the request. It is
+	// the only gate for /admin/tasks: an error or an empty actor is 403.
+	AdminActor func(*http.Request) (string, error)
 }
 
-// Handler serves the user-facing /api/tasks routes.
+// Handler serves the user-facing /api/tasks routes and the administrator
+// /admin/tasks read route.
 type Handler struct {
-	tasks  Tasks
-	userID func(*http.Request) (string, bool)
+	tasks       Tasks
+	userID      func(*http.Request) (string, bool)
+	adminReader api.AdminUserTaskReader
+	adminActor  func(*http.Request) (string, error)
 }
 
 // New validates the surface dependencies.
@@ -76,12 +90,25 @@ func New(deps Deps) (*Handler, error) {
 	if deps.UserID == nil {
 		return nil, errors.New("task/http: Deps.UserID is required")
 	}
-	return &Handler{tasks: deps.Tasks, userID: deps.UserID}, nil
+	if deps.AdminTasks == nil {
+		return nil, errors.New("task/http: Deps.AdminTasks is required")
+	}
+	if deps.AdminActor == nil {
+		return nil, errors.New("task/http: Deps.AdminActor is required")
+	}
+	return &Handler{tasks: deps.Tasks, userID: deps.UserID, adminReader: deps.AdminTasks, adminActor: deps.AdminActor}, nil
 }
 
 // ServeHTTP routes the user-facing task endpoints. A trailing slash is ignored
 // on every path; an unknown path or a task id with extra segments is 404.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// The administrator read route is mounted on the same handler by the
+	// assembly root. It is gated by the admin actor, not by the session UserID
+	// port used by every /api/tasks route below.
+	if r.URL.Path == adminTasksPath {
+		h.adminTasks(w, r)
+		return
+	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	if path == BasePath {
 		h.serveList(w, r)
@@ -117,6 +144,52 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		h.routeNotFound(w)
 	}
+}
+
+// adminTasks serves the administrator read route. The admin actor gate runs
+// first (403 before any capability call), then method, user_id and filter
+// parsing. The surface never checks identity facts: it only reads task-owned
+// rows through the injected reader and forwards invalid inputs as 400.
+func (h *Handler) adminTasks(w http.ResponseWriter, r *http.Request) {
+	actor, err := h.adminActor(r)
+	if err != nil || strings.TrimSpace(actor) == "" {
+		writeError(w, http.StatusForbidden, "task.forbidden", "administrator access is required")
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	values := r.URL.Query()
+	userID := strings.TrimSpace(values.Get("user_id"))
+	if userID == "" {
+		writeError(w, http.StatusBadRequest, "task.invalid_request", "user_id is required")
+		return
+	}
+	status := strings.TrimSpace(values.Get("status"))
+	switch status {
+	case "", "queued", "running", "succeeded", "failed", "canceled":
+	default:
+		writeError(w, http.StatusBadRequest, "task.invalid_request", "status is invalid")
+		return
+	}
+	page, pageSize, ok := httpx.ParsePageParams(values.Get("page"), values.Get("page_size"), 0, 0)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "task.invalid_request", "page and page_size must be integers")
+		return
+	}
+	if page < 0 || pageSize < 0 || pageSize > api.MaxTaskPageSize {
+		writeError(w, http.StatusBadRequest, "task.invalid_request", "page or page_size is out of range")
+		return
+	}
+	result, err := h.adminReader.AdminUserTasks(r.Context(), userID, api.AdminTaskQuery{
+		Status: status, Page: page, PageSize: pageSize,
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // serveList returns one owner-scoped page of the caller's tasks. All filters
@@ -377,6 +450,8 @@ func classify(err error) (int, string, string) {
 		return http.StatusConflict, "task.media_recovery_refunded", "refunded media recovery requires a new authorized submission"
 	case errors.Is(err, api.ErrBillingUnavailable):
 		return http.StatusServiceUnavailable, "task.billing_unavailable", "task billing evidence is unavailable"
+	case errclass.Is(err, errclass.ClassUnavailable):
+		return http.StatusServiceUnavailable, "task.unavailable", "task store is unavailable"
 	default:
 		return http.StatusInternalServerError, "task.internal", "task request failed"
 	}

@@ -11,7 +11,7 @@
 - 任务给定基准为 HEAD `131b2f56d`、分支 `feat/canvas-greenfield-capability-wiring`；实际工作树 HEAD 为 `78a181d4beff797e24145f65823853f3fd979b14`，分支 `feat/admin-settings-gap-integration`（`feat/canvas-greenfield-capability-wiring` 指向同一提交），`131b2f56d` 是其祖先提交。本报告所有行号均对应当前 HEAD `78a181d4b` 的真实代码，未引旧记忆行号。
 - PG 实库 DSN（`BASHART_TEST_PG_DSN`）本机未设置；所有 SQL 目前仅经 SQLite 实库测试覆盖，`pg_live_*_test.go` 在无 DSN 时不执行。这一事实影响 B 部分对 PG 风险与验证深度的评估（见 §6.4、§7）。
 - 现状：后端共 **19 个 store 包**（14 个 capability + 5 个 modules，清单见 §6.1），每个都自带 `WrapSQL/sqlDB/sqlTx` 本地适配器、方言校验与 `sqltext.Rebind` 调用；时间/bool/行锁/LIKE 转义等方言分支在 store 内重复 10–19 份不等。
-- 治理约束（不可越过）：`foundation/` 不得 import `database/sql`（`backend/scripts/arch/g2_import_graph.go:59-66`）；foundation 不得依赖业务能力包（同文件 `:75-79`）；§3.1 通用层准入三条判据（`AGENTS.md:88-115`）；§5 接线只统一字节布局、失败语义留调用点（`AGENTS.md:200-215`）；store-adapter-onboarding 当前裁决为「不建 foundation DB 适配、本地 WrapSQL 模板」（`docs/design/gen2/store-adapter-onboarding-2026-12-16.md:1-40,118-151`）。
+- 治理约束（不可越过）：`foundation/` 不得 import `database/sql`（`backend/scripts/arch/g2_import_graph.go:59-66`）；foundation 不得依赖业务能力包（同文件 `:75-79`）；§3.1 通用层准入三条判据（`AGENTS.md` §3.1「通用层准入判据」）；§5 接线只统一字节布局、失败语义留调用点（`AGENTS.md` §5「接线只统一字节布局」）；store-adapter-onboarding 当前裁决为「不建 foundation DB 适配、本地 WrapSQL 模板」（`docs/design/gen2/store-adapter-onboarding-2026-12-16.md:1-40,118-151`）。
 
 ### 0.2 A 部分一句话结论
 
@@ -42,19 +42,19 @@
 ### 1.1 核查方式
 
 - 逐文件 Read/Grep 后端 store、surface、foundation、assembly、守卫脚本与迁移；前端 `web/src/foundation`、`web/src/capabilities`、`web/src/app/adapters`、`web/src/features`。
-- 每条候选给出：证据 `path:line`、复用面（实际消费文件）、按 `AGENTS.md §3.1`（`AGENTS.md:88-115`）三条判据的命中情况、建议归属、取舍结论与理由。
+- 每条候选给出：证据 `path:line`、复用面（实际消费文件）、按 `AGENTS.md` §3.1（§3.1「通用层准入判据」）三条判据的命中情况、建议归属、取舍结论与理由。
 - 静态推断（未跑构建/测试验证行为）的结论在文中标注「静态推断」。
 
-### 1.2 准入判据（来自 `AGENTS.md:88-115`）
+### 1.2 准入判据（来自 `AGENTS.md` §3.1「通用层准入判据」）
 
 1. **自有且须单点守护的不变量**：被多份复制会破坏一致性、必须唯一来源的规则。
 2. **多个域以相同形状消费的同构协议**：接口/形状在不同域重复出现且可互换。
 3. **真实复用且不携带消费方私有语义**：抽走后不残留某域的专有名词、专有校验或私有 DTO 形状。
-- 拒绝：预留式抽象、只增不删、「以后可能有人用」；也拒绝把业务失败语义（错误分类、鉴权判定、默认值）一并下沉（`AGENTS.md:200-215`）。
+- 拒绝：预留式抽象、只增不删、「以后可能有人用」；也拒绝把业务失败语义（错误分类、鉴权判定、默认值）一并下沉（`AGENTS.md` §5「接线只统一字节布局」）。
 
 ### 1.3 已读治理输入
 
-- `AGENTS.md` §2.1 判据总则（`:42-72`）、§3.1 薄厚原则与通用层准入（`:88-115`）、§3.2 持久化样板（`:116-141`）、§4 子包纪律（`:142-199`）、§5 接线字节布局（`:200-215`）、§6 守卫（`:216-239`）、§7.12/§7.13 前端边界（`:367-393`）、§10 施工纪律（`:470-486`）。
+- `AGENTS.md` §2.1 判据总则、§3.1 薄厚原则与通用层准入、§3.2 持久化样板、§4 子包纪律、§5 接线字节布局、§6 守卫、§7.12/§7.13 前端边界、§10 施工纪律。
 - `backend/ARCHITECTURE.md`：G1–G8、Store 适配器归属与模板、双数据库硬要求、已登记取舍（`backend/ARCHITECTURE.md:1-260`，本报告引用具体段落在 §3、§5 给出）。
 - `docs/design/gen2/store-adapter-onboarding-2026-12-16.md` §1 当前裁决（`:1-40`）、§2 本地模板（`:42-116`）、§7 FAQ 与退出条件（`:118-151`）。
 - `docs/build/impl/2026-12-19-admin-settings-gap/README.md`（8 lane 新增/扩展的 store、子包、HTTP surface、前端 adapter 清单，`:1-220`）。
@@ -226,7 +226,7 @@
 | `requireAdmin`（解析管理员 actor） | `billing/handler.go:861-873`、`payment/handler.go:532-544` | 依赖身份端口/会话，是业务接线 | **不抽** |
 | CSV 序列化 + 公式注入净化 | 净化实现：`payment/records/records.go:157-189` `renderCSV/csvField`（剥离前导空格/控制符/BOM，中和 `= + - @ \t \r`）；`payment/surface/http/handler.go:525` `writeCSV`（响应头）；`channeladmin/surface/http/calllogs.go:52-80` 另一套 CSV 写出（**未做公式注入净化**，静态推断为缺口） | 行序列化/净化是纯字节规则；列定义与表头是业务 | **部分抽**：共享 CSV 写出器（含净化 + 行上限）下沉；列/表头留调用点；channeladmin 补齐净化 |
 
-**判据备注**：按 `AGENTS.md §5`（`:200-215`），下沉只统一字节布局（JSON 体形状、CSV 转义、分页数字解析）；错误分类结果、鉴权 actor、业务默认值必须留在调用点。
+**判据备注**：按 `AGENTS.md` §5「接线只统一字节布局」，下沉只统一字节布局（JSON 体形状、CSV 转义、分页数字解析）；错误分类结果、鉴权 actor、业务默认值必须留在调用点。
 
 ### 2.4 前端可抽件（候选 A4）
 
@@ -243,7 +243,7 @@
 | adapter `HttpError`→业务错误码映射 | 各 adapter `classify` 块（如 `announcements/adapter.ts:100-120`） | 11 adapter | **不抽**：码表是业务语义，按 §7.12/7.13 跨域只走端口边 |
 | i18n / 错误文案 | 走既有 `messages/*` 与 i18n:gen 机制（declaration-ledger `:35`） | 全前端 | 不新增基础层，沿用现机制 |
 
-**边界提醒**：前端跨域共享只允许落在 `shared/`（UI 原语）或 `foundation/`（无 React、无 IO 原语）；禁止 capability 间直接依赖（`AGENTS.md:367-393`）。
+**边界提醒**：前端跨域共享只允许落在 `shared/`（UI 原语）或 `foundation/`（无 React、无 IO 原语）；禁止 capability 间直接依赖（`AGENTS.md` §7.13 前端基础包 / 能力包与后端对齐）。
 
 ### 2.5 候选决策矩阵总表
 
@@ -514,7 +514,7 @@ func IsUniqueViolation(err error) bool { return sqltext.IsUniqueViolation(err) }
 
 | 文档 | 拟更新要点 |
 | --- | --- |
-| `AGENTS.md §3.2 持久化样板`（`:116-141`） | 改写：store 持久化样板从「本地 WrapSQL 模板 + 自持方言」改为「注入 `sqldb` 句柄；codec 走基础包；ErrNoRows 由端口翻译」；补充布尔/时间列规范（§4.2/4.3）。 |
+| `AGENTS.md` §3.2 持久化样板 | 改写：store 持久化样板从「本地 WrapSQL 模板 + 自持方言」改为「注入 `sqldb` 句柄；codec 走基础包；ErrNoRows 由端口翻译」；补充布尔/时间列规范（§4.2/4.3）。 |
 | `backend/ARCHITECTURE.md` | G2 段注明 `database/sql` 白名单仅 `foundation/sqldb`；Store 适配器归属段更新为 sqldb 标准库实现；双库硬要求补「PG 实库验证未覆盖」现状注记。 |
 | `docs/design/gen2/store-adapter-onboarding-2026-12-16.md` §1/§7 | 登记裁决变更：从「不建 foundation DB 适配、本地模板」改为「建 `foundation/sqldb` 执行面，本地模板删除」；写明退出条件（19 store 迁移完成、G-1..G-5 绿、pg_live 通过）。 |
 | `docs/design/gen2/declaration-ledger.md` §2 | 登记一条：方言/codec 复用为单源（sqldb），不涉及跨语言 codegen；若未来第三语言接 SQL，再走三件套。 |

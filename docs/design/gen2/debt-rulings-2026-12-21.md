@@ -128,7 +128,7 @@
 
 **退役确认**：关闭 `domain-package-discipline-2026-12-14.md` §9.4 的"drama 与 shortplay 是否共享 episodes 域"债务（作废，不适用）。清理仍把 shortplay 当**目标域/待建/待拍板**的过期文档条目（已正确标注"退役"的记录保留不动）：
 
-- `AGENTS.md:33,257`（§2 目标形状删 shortplay、13 域改 12）；
+- `AGENTS.md` §2 目标仓库形状、§7.1 前端目录（§2 目标形状删 shortplay、13 域改 12）；
 - `domain-package-discipline-2026-12-14.md:1087`（债务关闭）；
 - `frontend-migration-backlog-2026-12-16.md:45,56,72`（shortplay 行/迁移顺序/B-06）；
 - `higgsfield-mcp-agent-capability-recon-2026-12-20.md:218,222-226,259`（B3.3 目标域/待拍板问题 3 关闭）。

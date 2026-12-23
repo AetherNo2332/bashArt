@@ -3,7 +3,7 @@ import { useT } from '@/i18n/react'
 import { cn } from '@/shared/ui/cn'
 import { Input } from '@/shared/ui/input'
 import { stageKeys as stageLabelKeys } from '../../model/labels'
-import { episodeActiveStage } from '../../model/rules'
+import { episodeActiveStage } from '../../model/episodes.rules'
 import type { DramaEpisode } from '../../model/types'
 import { StagePips } from './stage-pips'
 

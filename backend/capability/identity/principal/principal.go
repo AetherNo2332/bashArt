@@ -1,4 +1,6 @@
-// Package principal is the zero-port value subpackage of identity: it owns the
+// axis: identity.principal | root: Factory
+
+// Package principal is the zero-port value subpackage of identity: it holds the
 // vocabulary of an authorization subject (owner kind, actor kind, capability
 // ladder) and the pure factory that mints one, capped by the account role.
 //

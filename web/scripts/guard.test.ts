@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -13,6 +13,61 @@ function runGuard(root?: string) {
     cwd: webRoot,
     encoding: 'utf8',
   })
+}
+
+/** 守卫自测：换一份 styles.css 扫（默认唯一真源是 src/styles.css）。 */
+function runGuardWithStyles(root: string, styles: string) {
+  return spawnSync('node', ['scripts/guard.mjs', '--root', root, '--styles', styles], {
+    cwd: webRoot,
+    encoding: 'utf8',
+  })
+}
+
+/** 守卫自测：取守卫自己的规则注册表（硬判 / advisory），不在测试里手写规则 id 清单。 */
+function runGuardList() {
+  const result = spawnSync('node', ['scripts/guard.mjs', '--list-rules'], {
+    cwd: webRoot,
+    encoding: 'utf8',
+  })
+  expect(result.status, result.stdout + result.stderr).toBe(0)
+  return JSON.parse(result.stdout) as { hard: { id: string }[]; advisory: { id: string }[] }
+}
+
+/** 守卫自测：解析守卫输出里的规则 id（违规走 stderr；stdout 上的警告 / 观测不算规则）。 */
+function reportedRuleIds(result: { stdout: string; stderr: string }): Set<string> {
+  const ids = new Set<string>()
+  for (const line of result.stderr.split(/\r?\n/)) {
+    const match = line.match(/^\s*-\s+([A-Za-z][A-Za-z0-9-]*)\s/)
+    if (match) ids.add(match[1])
+  }
+  return ids
+}
+
+/**
+ * 守卫自测：从本文件的测试标题里抽规则 id（覆盖点）。
+ * `G34–G36` 这类区间写法会展开成 G34 / G35 / G36；非 G 前缀的 id 按字面出现判定。
+ */
+function ruleIdsFromTestTitles(registryIds: string[]): Set<string> {
+  const source = readFileSync(join(import.meta.dir, 'guard.test.ts'), 'utf8')
+  const ids = new Set<string>()
+  const plainIds = registryIds.filter((id) => !id.startsWith('G'))
+  for (const match of source.matchAll(/\btest\(\s*'([^']*)'/g)) {
+    const title = match[1]
+    for (const hit of title.matchAll(/G(\d+[a-z]?)(?:\s*[–\-—~]\s*G?(\d+[a-z]?))?/g)) {
+      ids.add(`G${hit[1]}`)
+      if (hit[2]) {
+        const from = Number.parseInt(hit[1], 10)
+        const to = Number.parseInt(hit[2], 10)
+        if (Number.isFinite(from) && Number.isFinite(to) && to > from) {
+          for (let step = from + 1; step <= to; step += 1) ids.add(`G${step}`)
+        }
+      }
+    }
+    for (const id of plainIds) {
+      if (title.includes(id)) ids.add(id)
+    }
+  }
+  return ids
 }
 
 describe('架构守卫', () => {
@@ -48,6 +103,8 @@ describe('架构守卫', () => {
       'G30',
       'G31',
       'G37',
+      'G39',
+      'G40',
       'declaration-mirror',
       'no-hardcoded-type',
     ]) {
@@ -495,6 +552,145 @@ describe('架构守卫', () => {
     }
   })
 
+  test('端口声明在子目录下仍被扫描：model/axes/<轴>.ts 的 G24/G24b/G22a 照常生效，删掉即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-subdir-'))
+    const axis = join(dir, 'features', 'gamma', 'model', 'axes', 'catalog.ts')
+    const body = [
+      'export interface GammaCatalogPorts {',
+      '  available: boolean',
+      '  listItems(): Promise<Item[] | null>',
+      '  saveItem(): Promise<boolean>',
+      '}',
+    ].join('\n')
+    try {
+      mkdirSync(dirname(axis), { recursive: true })
+      writeFileSync(axis, body)
+      const observed = runGuard(dir)
+      expect(observed.status, observed.stdout + observed.stderr).toBe(0)
+      const out = observed.stdout + observed.stderr
+      for (const rule of ['G24', 'G24b', 'G22a']) {
+        expect(out, `${rule} should be observed in axes/<轴>.ts`).toContain(rule)
+      }
+      expect(out).toContain('catalog.ts')
+
+      // 同一份声明挪回单文件形态 → 覆盖面不变（拆分不得降低检查覆盖）。
+      const single = join(dir, 'features', 'gamma', 'model', 'ports.ts')
+      writeFileSync(single, body)
+      rmSync(axis)
+      const sameOut = runGuard(dir).stdout
+      for (const rule of ['G24', 'G24b', 'G22a']) {
+        expect(sameOut, `${rule} should be observed in model/ports.ts`).toContain(rule)
+      }
+
+      // 删掉端口声明 → 观测消失（删掉即绿）。
+      rmSync(single)
+      const clean = runGuard(dir).stdout
+      for (const rule of ['G24', 'G24b', 'G22a']) {
+        expect(clean, `${rule} should disappear`).not.toContain(rule)
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('端口目录里的非端口辅助文件不被误扫：纯值类型聚合体不触发 G22a/G24/G24b，同目录端口文件仍生效', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-aux-'))
+    const aux = join(dir, 'features', 'gamma', 'model', 'axes', 'value-types.ts')
+    const axis = join(dir, 'features', 'gamma', 'model', 'axes', 'catalog.ts')
+    try {
+      mkdirSync(dirname(aux), { recursive: true })
+      // 非端口性质的辅助文件：纯值类型聚合体（没有方法 → 不是端口契约）。
+      writeFileSync(
+        aux,
+        ['export interface GammaValueTypes {', '  available: boolean', '  id: string', '}'].join('\n'),
+      )
+      // 同目录的端口声明文件：照常生效。
+      writeFileSync(
+        axis,
+        [
+          'export interface GammaCatalogPorts {',
+          '  available: boolean',
+          '  listItems(): Promise<Item[] | null>',
+          '}',
+        ].join('\n'),
+      )
+      const result = runGuard(dir)
+      const out = result.stdout + result.stderr
+      // 只看端口类规则的观测行（体检报告里的文件清单不算规则命中）。
+      const portObservations = out
+        .split(/\r?\n/)
+        .filter((line) => /\[(?:G20|G21|G22a|G22b|G24|G24b)\]/.test(line))
+        .join('\n')
+      expect(portObservations).toContain('G22a')
+      expect(portObservations).toContain('catalog.ts')
+      expect(portObservations, '非端口性质的端口目录辅助文件不应被端口类规则扫到').not.toContain('value-types.ts')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G21 端口类型纯洁：子目录端口文件引别域类型即红，改本域相对路径即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g21-subdir-'))
+    const axis = join(dir, 'features', 'gamma', 'model', 'axes', 'catalog.ts')
+    const types = join(dir, 'features', 'gamma', 'model', 'types.ts')
+    try {
+      mkdirSync(dirname(axis), { recursive: true })
+      writeFileSync(types, 'export interface LocalDto { id: string }\n')
+      writeFileSync(
+        axis,
+        "import type { OtherDto } from '@/features/alpha/model/types'\nexport interface GammaCatalogPorts {\n  inspect(item: OtherDto): void\n}\n",
+      )
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G21')
+      expect(red.stdout + red.stderr).toContain('catalog.ts')
+
+      // 改本域相对路径 → 绿。
+      writeFileSync(
+        axis,
+        "import type { LocalDto } from '../types'\nexport interface GammaCatalogPorts {\n  inspect(item: LocalDto): void\n}\n",
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('端口声明在子目录下仍被扫描：违规夹具里的子目录端口文件照常报出（拆进子目录不得免检）', () => {
+    const result = runGuard('scripts/fixtures/violations/src')
+    const output = result.stdout + result.stderr
+    expect(result.status).toBe(1)
+    expect(output).toContain('axes/bad-ports.ts')
+    expect(output).toContain('G21')
+  })
+
+  test('G21 端口声明区目录名登记驱动：features/admin/model/axes/<轴>.ts 的 G21 覆盖仍在（引别域类型即红，改本域相对路径即绿）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-port-area-admin-'))
+    const axis = join(dir, 'features', 'admin', 'model', 'axes', 'audit.ts')
+    const types = join(dir, 'features', 'admin', 'model', 'types.ts')
+    try {
+      mkdirSync(dirname(axis), { recursive: true })
+      writeFileSync(types, 'export interface LocalDto { id: string }\n')
+      writeFileSync(
+        axis,
+        "import type { OtherDto } from '@/features/alpha/model/types'\nexport interface AdminAuditPorts {\n  inspect(item: OtherDto): void\n}\n",
+      )
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G21')
+      expect(red.stdout + red.stderr).toContain('audit.ts')
+
+      // 改本域相对路径 → 绿。
+      writeFileSync(
+        axis,
+        "import type { LocalDto } from '../types'\nexport interface AdminAuditPorts {\n  inspect(item: LocalDto): void\n}\n",
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('G25 适配器落点：hooks 直连 services 即红；api 仅 services/api 线合同放行，其它 services 即红', () => {
     const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g25-'))
     const hooks = join(dir, 'features', 'gamma', 'hooks', 'use-x.ts')
@@ -783,5 +979,432 @@ describe('架构守卫', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  test('G8 目录名黑名单：域根一层与子包内任意深度都禁，改名 / 删目录即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g8-'))
+    const write = (rel: string, content: string) => {
+      const target = join(dir, rel)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, content)
+    }
+    try {
+      // ① 域根一层：共享桶目录即红（既有语义不变）。
+      write('features/gamma/shared/placeholder.ts', 'export const placeholder = true\n')
+      const redRoot = runGuard(dir)
+      const rootOut = redRoot.stdout + redRoot.stderr
+      expect(redRoot.status, rootOut).toBe(1)
+      expect(rootOut).toContain('G8')
+      expect(rootOut).toContain('forbidden domain-root directory: shared')
+      expect(rootOut).toContain('features/gamma/shared')
+
+      // ② 删掉域根违规目录 → 绿。
+      rmSync(join(dir, 'features', 'gamma', 'shared'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+
+      // ③ 子包内：共享桶目录拆进子目录不得成为免检通道 → 红。
+      write('features/gamma/model/utils/helper.ts', 'export const helper = 1\n')
+      const redDeep = runGuard(dir)
+      const deepOut = redDeep.stdout + redDeep.stderr
+      expect(redDeep.status, deepOut).toBe(1)
+      expect(deepOut).toContain('G8')
+      expect(deepOut).toContain('forbidden shared-bucket directory: utils')
+      expect(deepOut).toContain('features/gamma/model/utils')
+
+      // ④ 再深一层同样判红（递归到任意深度）。
+      rmSync(join(dir, 'features', 'gamma', 'model', 'utils'), { recursive: true, force: true })
+      write('features/gamma/ui/panels/common/panel.ts', 'export const panel = true\n')
+      const redDeeper = runGuard(dir)
+      const deeperOut = redDeeper.stdout + redDeeper.stderr
+      expect(redDeeper.status, deeperOut).toBe(1)
+      expect(deeperOut).toContain('G8')
+      expect(deeperOut).toContain('features/gamma/ui/panels/common')
+
+      // ⑤ 改名即绿（判据是目录名语义，不是放置位置）。
+      rmSync(join(dir, 'features', 'gamma', 'ui', 'panels', 'common'), { recursive: true, force: true })
+      write('features/gamma/ui/panels/detail/panel.ts', 'export const panel = true\n')
+      expect(runGuard(dir).status).toBe(0)
+
+      // ⑥ 域内合法形态：model/axes/（一轴一文件的端口声明目录形态，目录名见 PORT_AREA_NAMES 登记）不判红 → 绿。
+      write('features/gamma/model/axes/axis.ts', 'export interface GammaAxisPort {\n  read(): number\n}\n')
+      expect(runGuard(dir).status).toBe(0)
+
+      // ⑥b 域内合法形态：model/run-request/（不变量目录：运行请求轴，原 model/adapters/ 消名后的新路径）
+      // 不判红 → 绿（改名不得变成新的黑名单命中）。
+      write('features/gamma/model/run-request/contract.ts', 'export const contract = true\n')
+      const greenRunRequest = runGuard(dir)
+      expect(greenRunRequest.status, greenRunRequest.stdout + greenRunRequest.stderr).toBe(0)
+      expect(greenRunRequest.stdout + greenRunRequest.stderr).not.toContain('G8')
+
+      // ⑥c depth≥2 的形态目录（技术分层名拆进子目录）→ 红：任意深度生效，depth≥2 不再是免检通道。
+      write('features/gamma/model/adapters/thing.ts', 'export const thing = true\n')
+      const redLayerBucket = runGuard(dir)
+      const layerBucketOut = redLayerBucket.stdout + redLayerBucket.stderr
+      expect(redLayerBucket.status, layerBucketOut).toBe(1)
+      expect(layerBucketOut).toContain('G8')
+      expect(layerBucketOut).toContain('forbidden technical-layer directory: adapters')
+      expect(layerBucketOut).toContain('features/gamma/model/adapters')
+
+      // ⑥d 删掉即绿。
+      rmSync(join(dir, 'features', 'gamma', 'model', 'adapters'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+
+      // ⑥e 域根直接子目录的老命中面不得回退：features/gamma/ports/ → 红。
+      write('features/gamma/ports/thing.ts', 'export const thing = true\n')
+      const redDomainRoot = runGuard(dir)
+      const domainRootOut = redDomainRoot.stdout + redDomainRoot.stderr
+      expect(redDomainRoot.status, domainRootOut).toBe(1)
+      expect(domainRootOut).toContain('G8')
+      expect(domainRootOut).toContain('forbidden domain-root directory: ports')
+      expect(domainRootOut).toContain('features/gamma/ports')
+
+      // ⑥f 删掉即绿。
+      rmSync(join(dir, 'features', 'gamma', 'ports'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+
+      // ⑦ 新锚点：`app/auth-scene/`（显式登记的域根，§7.12 与 13 个域同等看待）同样受黑名单约束 → 红。
+      write('app/auth-scene/model/shared/placeholder.ts', 'export const placeholder = true\n')
+      const redAuthScene = runGuard(dir)
+      const authSceneOut = redAuthScene.stdout + redAuthScene.stderr
+      expect(redAuthScene.status, authSceneOut).toBe(1)
+      expect(authSceneOut).toContain('G8')
+      expect(authSceneOut).toContain('forbidden shared-bucket directory: shared')
+      expect(authSceneOut).toContain('app/auth-scene/model/shared')
+
+      // ⑧ 删掉即绿。
+      rmSync(join(dir, 'app', 'auth-scene', 'model', 'shared'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+
+      // ⑨ 新锚点：`capabilities/<name>/`（能力包根，扫描派生不硬编码名字）同样受黑名单约束 → 红。
+      write('capabilities/gamma/shared/placeholder.ts', 'export const placeholder = true\n')
+      const redCapability = runGuard(dir)
+      const capabilityOut = redCapability.stdout + redCapability.stderr
+      expect(redCapability.status, capabilityOut).toBe(1)
+      expect(capabilityOut).toContain('G8')
+      expect(capabilityOut).toContain('forbidden domain-root directory: shared')
+      expect(capabilityOut).toContain('capabilities/gamma/shared')
+
+      // ⑩ 删掉即绿。
+      rmSync(join(dir, 'capabilities', 'gamma', 'shared'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G41 顶层分层清单：清单外顶层目录即红（新增顶层不得绕过全部检查），已登记分层位置即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g41-'))
+    const write = (rel: string, content: string) => {
+      const target = join(dir, rel)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, content)
+    }
+    try {
+      // ① 已登记的分层位置 `shared/`：不按目录名判红（理由是架构认这个位置）→ 绿。
+      write('shared/placeholder.ts', 'export const placeholder = true\n')
+      const greenShared = runGuard(dir)
+      expect(greenShared.status, greenShared.stdout + greenShared.stderr).toBe(0)
+
+      // ② 已登记的装配位置 `app/adapters/`（目录名在黑名单内，但 `app/` 是已登记分层）→ 绿。
+      write('app/adapters/thing.ts', 'export const thing = true\n')
+      const greenAdapters = runGuard(dir)
+      expect(greenAdapters.status, greenAdapters.stdout + greenAdapters.stderr).toBe(0)
+
+      // ③ 清单外顶层目录 → 红（新增顶层不得绕过全部 G8 检查）。
+      write('roguelayer/thing.ts', 'export const thing = true\n')
+      const redTop = runGuard(dir)
+      const topOut = redTop.stdout + redTop.stderr
+      expect(redTop.status, topOut).toBe(1)
+      expect(topOut).toContain('G41')
+      expect(topOut).toContain('顶层目录不在已登记分层清单：roguelayer')
+      expect(topOut).toContain('roguelayer')
+
+      // ④ 删掉清单外顶层目录即绿。
+      rmSync(join(dir, 'roguelayer'), { recursive: true, force: true })
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G41 待裁定层已裁定：contracts/ 不再是登记层，清单外顶层目录即红（G41a 机制保留）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g41-'))
+    try {
+      mkdirSync(join(dir, 'contracts'), { recursive: true })
+      writeFileSync(join(dir, 'contracts', 'limits.ts'), 'export const limit = 1\n')
+      const red = runGuard(dir)
+      const out = red.stdout + red.stderr
+      expect(red.status, out).toBe(1)
+      expect(out).toContain('G41')
+      expect(out).toContain('顶层目录不在已登记分层清单：contracts')
+      // contracts 层已裁定归并 drama 域：不再 observe，直接判红（无豁免）。
+      expect(out).not.toContain('G41a')
+      // G41a 机制保留：待裁定层的 observe 通道仍在注册表里（当前清单没有待裁定层）。
+      expect(runGuardList().advisory.map((rule) => rule.id)).toContain('G41a')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  test('handwritten-limit-mirror：手写跨端数值清单即红，改读后端生成物即绿', () => {
+    const fixture = runGuard('scripts/fixtures/violations/src')
+    const fixtureIds = reportedRuleIds(fixture)
+    expect(fixtureIds.has('handwritten-limit-mirror')).toBe(true)
+    expect(fixture.stdout + fixture.stderr).toContain('handwritten-limits.ts')
+
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-mirror-'))
+    const file = join(dir, 'features', 'beta', 'model', 'limits.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      // ① 手写一份「键名 → 字面量数值」= 第二份清单 → 红。
+      writeFileSync(file, 'export const LIMITS = {\n  maxConcurrency: 16,\n  maxChapterChars: 60000,\n}\n')
+      const red = runGuard(dir)
+      const redOut = red.stdout + red.stderr
+      expect(red.status, redOut).toBe(1)
+      expect(reportedRuleIds(red).has('handwritten-limit-mirror')).toBe(true)
+      expect(redOut).toContain('maxConcurrency')
+      expect(redOut).toContain('drama-limits.json')
+
+      // ② 改成从后端生成物 import + 只做适配 → 不再手写数值 → 该规则不命中（删掉即绿）。
+      //    近似形态一并验证不误报：属性读取、从生成物派生的键值、字符串里的键名。
+      writeFileSync(
+        file,
+        [
+          "import artifact from './generated/drama-limits.json'",
+          '',
+          'export const LIMITS = artifact',
+          '',
+          'export const DERIVED = { maxConcurrency: LIMITS.maxConcurrency }',
+          '',
+          "export function limitOf(key: 'maxConcurrency'): number {",
+          '  return LIMITS[key]',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const green = runGuard(dir)
+      const greenOut = green.stdout + green.stderr
+      expect(reportedRuleIds(green).has('handwritten-limit-mirror')).toBe(false)
+      expect(green.status, greenOut).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G9 i18n key：未注册 key 即红，注册 key 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g9-'))
+    const file = join(dir, 'features', 'gamma', 'ui', 'label.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, "export function label(): string {\n  return t('no.such.key')\n}\n")
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G9')
+
+      writeFileSync(file, "export function label(): string {\n  return t('canvas.a11y.grid')\n}\n")
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G10 方向：shared 引 features 即红，引 foundation 即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g10-'))
+    const file = join(dir, 'shared', 'thing.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, "import { alpha } from '@/features/alpha'\n\nexport const thing = alpha\n")
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G10')
+
+      writeFileSync(file, "import { alpha } from '@/foundation/alpha'\n\nexport const thing = alpha\n")
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G11 / G15b / G38 设计系统：缺 dark 档 / 未登记运行时变量 / 未分层基础规则即红，修好即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-styles-'))
+    const styles = join(dir, 'styles.css')
+    const marker = join(dir, 'features', 'gamma', 'ui', 'marker.tsx')
+    try {
+      mkdirSync(dirname(marker), { recursive: true })
+
+      // G11：缺 dark 档（颜色 token 只有 light 一套）→ 红。
+      writeFileSync(styles, ':root {\n  --bc-fg: #101014;\n}\n')
+      const missingDark = runGuardWithStyles(dir, styles)
+      expect(missingDark.status, missingDark.stdout + missingDark.stderr).toBe(1)
+      expect(missingDark.stdout + missingDark.stderr).toContain('G11')
+
+      // G15b：运行时变量未登记 RUNTIME_STYLE_VARS → 红。
+      writeFileSync(styles, ':root {\n  --bc-fg: #101014;\n}\n\n.dark {\n  --bc-fg: #f5f5f7;\n}\n')
+      writeFileSync(marker, "export function Marker() {\n  return <div style={{ width: 'var(--vp-missing)' }} />\n}\n")
+      const runtimeVar = runGuardWithStyles(dir, styles)
+      expect(runtimeVar.status, runtimeVar.stdout + runtimeVar.stderr).toBe(1)
+      expect(runtimeVar.stdout + runtimeVar.stderr).toContain('G15b')
+
+      // G38：未分层的元素基础规则声明 color → 红。
+      rmSync(marker)
+      writeFileSync(
+        styles,
+        ':root {\n  --bc-fg: #101014;\n}\n\n.dark {\n  --bc-fg: #f5f5f7;\n}\n\nbutton {\n  color: #ff0000;\n}\n',
+      )
+      const cascade = runGuardWithStyles(dir, styles)
+      expect(cascade.status, cascade.stdout + cascade.stderr).toBe(1)
+      expect(cascade.stdout + cascade.stderr).toContain('G38')
+
+      // 三处都修好 → 绿。
+      writeFileSync(styles, ':root {\n  --bc-fg: #101014;\n}\n\n.dark {\n  --bc-fg: #f5f5f7;\n}\n')
+      expect(runGuardWithStyles(dir, styles).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G39 跨 feature 深引用：动态 import / 相对跨 feature 深路径即红，走门面即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g39-'))
+    const consumer = join(dir, 'features', 'alpha', 'ui', 'consumer.ts')
+    try {
+      mkdirSync(dirname(consumer), { recursive: true })
+      mkdirSync(join(dir, 'features', 'beta', 'model'), { recursive: true })
+      writeFileSync(join(dir, 'features', 'beta', 'model', 'pure.ts'), 'export function pureFn(): number {\n  return 1\n}\n')
+      writeFileSync(join(dir, 'features', 'beta', 'index.ts'), "export { pureFn } from './model/pure'\n")
+
+      // 动态别名深路径 → 红。
+      writeFileSync(consumer, "export async function load() {\n  return import('@/features/beta/ui/internal')\n}\n")
+      const redDynamic = runGuard(dir)
+      expect(redDynamic.status, redDynamic.stdout + redDynamic.stderr).toBe(1)
+      expect(redDynamic.stdout + redDynamic.stderr).toContain('G39')
+
+      // 相对跨 feature 深路径 → 红。
+      writeFileSync(consumer, "import { linkApi } from '../../beta/ui/internal'\n\nexport const value = linkApi\n")
+      const redRelative = runGuard(dir)
+      expect(redRelative.status, redRelative.stdout + redRelative.stderr).toBe(1)
+      expect(redRelative.stdout + redRelative.stderr).toContain('G39')
+
+      // 跨域只经门面 @/features/<x> → 绿。
+      writeFileSync(consumer, "import { pureFn } from '@/features/beta'\n\nexport const value = pureFn\n")
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G39 深路径引用：相对形态放宽到任何层深进 feature 内部即红；门面出口与同 feature 内部引用放行', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g39-scope-'))
+    const write = (rel: string, content: string) => {
+      const target = join(dir, rel)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, content)
+    }
+    try {
+      // 目标 feature：门面出口 + 内部深路径 + 本地化包。
+      write('features/beta/model/pure.ts', 'export function pureFn(): number {\n  return 1\n}\n')
+      write('features/beta/index.ts', "export { pureFn } from './model/pure'\n")
+      write('features/alpha/model/pure.ts', 'export function pureFn(): number {\n  return 1\n}\n')
+      write('features/alpha/index.ts', "export { pureFn } from './model/pure'\n")
+
+      // ① 任何层深进 feature 内部 → 红（相对形态，逐层验）。
+      const layers: [string, string][] = [
+        ['app/layout/consumer.ts', '../../features/beta/ui/internal'],
+        ['shared/device/consumer.ts', '../../features/beta/ui/internal'],
+        ['services/api/consumer.ts', '../../features/beta/ui/internal'],
+        ['lib/consumer.ts', '../features/beta/ui/internal'],
+        ['foundation/device/consumer.ts', '../../features/beta/ui/internal'],
+        ['capabilities/assets/consumer.ts', '../../features/beta/ui/internal'],
+        ['i18n/consumer.ts', '../features/beta/ui/internal'],
+      ]
+      for (const [rel, spec] of layers) {
+        write(rel, `import { linkApi } from '${spec}'\n\nexport const value = linkApi\n`)
+        const result = runGuard(dir)
+        expect(result.status, `${rel} → ${spec} 应判红：${result.stdout}${result.stderr}`).toBe(1)
+        expect(result.stdout + result.stderr, rel).toContain('G39')
+        rmSync(join(dir, rel))
+      }
+
+      // ② 动态相对形态同样判红（任何层）。
+      write('app/layout/consumer.ts', "export async function load() {\n  return import('../../features/beta/ui/internal')\n}\n")
+      const redDynamic = runGuard(dir)
+      expect(redDynamic.status, redDynamic.stdout + redDynamic.stderr).toBe(1)
+      expect(redDynamic.stdout + redDynamic.stderr).toContain('G39')
+      rmSync(join(dir, 'app/layout/consumer.ts'))
+
+      // ③ 同 feature 内部相对深引用 → 绿（域内相对引用是既有惯例）。
+      write('features/alpha/ui/consumer.ts', "import { pureFn } from '../model/pure'\n\nexport const value = pureFn\n")
+      expect(runGuard(dir).status, '同 feature 内部相对引用不应判红').toBe(0)
+      rmSync(join(dir, 'features/alpha/ui/consumer.ts'))
+
+      // ④ feature 门面相对引用 → 绿（门面出口放行）。
+      write('app/layout/consumer.ts', "import { pureFn } from '../../features/beta'\n\nexport const value = pureFn\n")
+      expect(runGuard(dir).status, 'feature 门面相对引用不应判红').toBe(0)
+      rmSync(join(dir, 'app/layout/consumer.ts'))
+
+      // ⑤ 跨 feature 门面相对引用 → 绿。
+      write('features/alpha/ui/consumer.ts', "import { pureFn } from '../../beta'\n\nexport const value = pureFn\n")
+      expect(runGuard(dir).status, '跨 feature 门面相对引用不应判红').toBe(0)
+      rmSync(join(dir, 'features/alpha/ui/consumer.ts'))
+
+      // ⑥ 本地化包：声明生成链内（既有白名单）放行，链外判红。
+      write('i18n/generated/registry.ts', "import type messages from '../../features/beta/messages/zh-CN'\n\nexport const value = messages\n")
+      expect(runGuard(dir).status, '声明生成链内的本地化包引用不应判红').toBe(0)
+      rmSync(join(dir, 'i18n/generated/registry.ts'))
+      write('app/layout/consumer.ts', "import type messages from '../../features/beta/messages/zh-CN'\n\nexport const value = messages\n")
+      const redMessages = runGuard(dir)
+      expect(redMessages.status, redMessages.stdout + redMessages.stderr).toBe(1)
+      expect(redMessages.stdout + redMessages.stderr).toContain('G39')
+      rmSync(join(dir, 'app/layout/consumer.ts'))
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G40 shared 端口轴：shared 内声明端口 interface 即红，搬回 foundation 只留接线即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g40-'))
+    const ports = join(dir, 'shared', 'device', 'ports.ts')
+    try {
+      mkdirSync(dirname(ports), { recursive: true })
+      writeFileSync(ports, 'export interface ClipboardPort {\n  writeText(text: string): Promise<void>\n}\n')
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(red.stdout + red.stderr).toContain('G40')
+
+      // 端口轴真源搬回 foundation/<axis>/ports.ts，shared 只留 React 注入接线 → 绿。
+      rmSync(ports)
+      writeFileSync(
+        join(dir, 'shared', 'device', 'device-context.tsx'),
+        [
+          "import { createContext, useContext } from 'react'",
+          "import type { ClipboardPort } from '@/foundation/device'",
+          '',
+          'const ClipboardContext = createContext<ClipboardPort | null>(null)',
+          '',
+          'export function useClipboard(): ClipboardPort {',
+          '  const ports = useContext(ClipboardContext)',
+          "  if (ports === null) throw new Error('provider missing')",
+          '  return ports',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      expect(runGuard(dir).status).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('元测试：每条硬判规则都有夹具覆盖（新增硬判规则缺夹具即红）', () => {
+    const listed = runGuardList()
+    const hardIds = listed.hard.map((rule) => rule.id)
+    expect(hardIds.length).toBeGreaterThan(0)
+
+    const fixtureIds = reportedRuleIds(runGuard('scripts/fixtures/violations/src'))
+    const titleIds = ruleIdsFromTestTitles(hardIds)
+    const uncovered = hardIds.filter((id) => !fixtureIds.has(id) && !titleIds.has(id))
+    expect(uncovered, `未覆盖的硬判规则（需补夹具或用例）：${uncovered.join(', ')}`).toEqual([])
+
+    // 反向检查：夹具报出的规则 id 必须已登记，避免规则清单与实现漂移。
+    const unregistered = [...fixtureIds].filter((id) => !hardIds.includes(id))
+    expect(unregistered, `夹具报出未登记的规则 id：${unregistered.join(', ')}`).toEqual([])
   })
 })

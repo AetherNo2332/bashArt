@@ -5,10 +5,12 @@ package http
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
 	"bashart/backend/capability/channeladmin/api"
+	"bashart/backend/capability/channeladmin/transfer"
 	"bashart/backend/foundation/httpx"
 )
 
@@ -97,8 +99,26 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			methodNotAllowed(w, "POST")
 			return
 		}
-		var file api.ChannelTransferFile
-		if !decodeSized(w, r, &file, maxTransfer) {
+		// Read the bounded raw envelope and hand it to the transfer codec: the
+		// strict generic JSON decoder rejects legacy structured fields and
+		// reports only "invalid JSON body", hiding the actual reason.
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxTransfer))
+		if err != nil {
+			if httpx.IsTooLarge(err) {
+				writeError(w, http.StatusRequestEntityTooLarge, "channeladmin.body", "import file is too large (max 8 MiB)")
+				return
+			}
+			writeError(w, http.StatusBadRequest, "channeladmin.json", "failed to read import file")
+			return
+		}
+		codec, err := transfer.New(transfer.Deps{})
+		if err != nil {
+			writeResult(w, nil, err)
+			return
+		}
+		file, err := codec.Decode(raw)
+		if err != nil {
+			writeResult(w, nil, err)
 			return
 		}
 		result, err := h.admin.ImportChannels(r.Context(), actor, file)

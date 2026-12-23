@@ -1,0 +1,16 @@
+# 根级 .gitattributes —— 跨端声明镜像生成物的行尾口径。
+#
+# 作用域严格限定在「生成物路径」，本文件不含任何 * text=auto / * text 之类的全局行尾规则
+# （那会造成全仓行尾 churn）。
+#
+# 背景：仓库 core.autocrlf=true，此前根级与全局都没有任何 .gitattributes。
+# 跨端声明镜像（canvas 节点声明、drama 限额、i18n 镜像）的生成器一律以 LF 写出，
+# 陈旧检查是逐字节比对（Go: bytes.Equal；Node: 字符串 !==）。
+# 在 Windows 全新 clone 上 git 会把索引里的 LF 落成 CRLF，逐字节检查必然误红 ——
+# 闸门只在作者机器上绿，等于没有闸门。
+#
+# 口径：这些文件在索引里存规范化的 LF，工作树也固定落 LF（text eol=lf）。
+# 因此全新 checkout 的字节与生成器输出逐字节一致，陈旧检查跨平台恒绿。
+
+/web/src/features/**/generated/*.json text eol=lf
+/web/src/i18n/generated/** text eol=lf

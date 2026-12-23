@@ -1,4 +1,6 @@
-// Package scopeauthz owns the single authorization decision of the capability:
+// axis: identity.scopeauthz | root: T
+
+// Package scopeauthz enforces the single authorization decision of the capability:
 // may this principal reach this target kind, this owner and this capability? It
 // is fail-closed — every rule it cannot positively confirm is a denial — and it
 // re-reads the account status before allowing anything.

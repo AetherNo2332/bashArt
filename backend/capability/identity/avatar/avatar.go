@@ -1,4 +1,6 @@
-// Package avatar owns the profile-image invariant: a bounded, decodable image
+// axis: identity.avatar | root: Info
+
+// Package avatar enforces the profile-image invariant: a bounded, decodable image
 // that is re-encoded to a PNG no larger than 512px on its longest side. It never
 // touches storage: the caller persists the returned bytes.
 package avatar

@@ -157,15 +157,15 @@
 
 | 文档:行号 | 条目 | 剩余内容（摘要） | 快照备注 |
 | --- | --- | --- | --- |
-| `docs/superpowers/plans/2026-12-18-r02b-consolidation-ruling.md:100` | **DEBT-R02B-01** | 跨端清单缺单源 manifest/codegen/陈旧检查（仅 `cases.json` 部分向量） | 未关闭；同步登记于 `docs/design/gen2/declaration-ledger.md:38` |
+| `docs/superpowers/plans/2026-12-18-r02b-consolidation-ruling.md:100` | **DEBT-R02B-01** | 跨端清单缺单源 manifest/codegen/陈旧检查（仅 `cases.json` 部分向量） | 未关闭；同步登记于 `docs/design/gen2/declaration-ledger.md:39` |
 | `docs/superpowers/plans/2026-12-18-r02b-consolidation-ruling.md:101` | **DEBT-R02B-02** | `capability/agentgateway` 缺 `api/`/`facade.go`/`module.go`/`surface/http/`，`operations` 根包嵌 SQL | 未关闭 |
 | `docs/superpowers/plans/2026-12-18-r02b-consolidation-ruling.md:102` | **DEBT-R02B-03** | Node 活跃路径仍复用 `agentprotocol/v1` / `BridgeError` / `frames.ts` | 未关闭 |
 | `docs/superpowers/plans/2026-12-18-r02b-consolidation-ruling.md:129` | 裁决未实施项 | D9–D12/T1、D13–D16/T2、D17–D19/T3 仍未实施（仅 T0 + 方案 A 已做） |
 | `docs/superpowers/plans/2026-12-17-parallel-delivery-ledger.md:172-173` | B07/B08/B09 已知边界 | B07/B08 计划交接仅 expiry 接管（无 seal API）、无 in-flight 端点时 cleanup 保守保留；B09 Snapshot 无 system_prompt、skills 默认空、工具 description 不进快照、去重缓存仅内存 | 已知边界，未关闭 |
 | `docs/superpowers/plans/2026-12-17-parallel-delivery-ledger.md:176` | 仍待 | B11 跨库迁移/回退演练、B12 新边界 V2、B13 退役旧 Go Agent 实现与守卫同步、B14 V3 与硬门/F1；D09 未裁定项 | 未完成 |
-| `docs/design/gen2/declaration-ledger.md:33` | **D-CANVAS-09** | 前端 `KnownNodeType`/`KNOWN_TYPES` 仍手写，未从生成物派生 | 未关闭 |
-| `docs/design/gen2/declaration-ledger.md:37` | **DEBT-EVENTBUS-01** | 阶段 1 仅进程内唤醒总线（无 OwnerScope/Sequence/Cursor/持久化/contracttest/跨实例 Redis fanout），多实例前补齐 | 未关闭 |
-| `docs/design/gen2/declaration-ledger.md:38` | **DEBT-R02B-01** | 同上，R02b 跨端清单 | 同源条目 |
+| `docs/design/gen2/declaration-ledger.md:34` | **D-CANVAS-09** | 前端 `KnownNodeType`/`KNOWN_TYPES` 仍手写，未从生成物派生 | 未关闭 |
+| `docs/design/gen2/declaration-ledger.md:38` | **DEBT-EVENTBUS-01** | 阶段 1 仅进程内唤醒总线（无 OwnerScope/Sequence/Cursor/持久化/contracttest/跨实例 Redis fanout），多实例前补齐 | 未关闭 |
+| `docs/design/gen2/declaration-ledger.md:39` | **DEBT-R02B-01** | 同上，R02b 跨端清单 | 同源条目 |
 
 ### 6.5 画布（canvas）相关债务
 

@@ -16,7 +16,7 @@
    - **系统公告**：级别/置顶/状态/已读未读、图片上传、发布/更新/关闭、管理分页（`services/api/announcements.ts:11-79`）；
    - **常驻通知（banner）**：标题分段、通知类型、外链/站内路径、启停、排序、有效期（`services/api/announcements.ts:81-134`）；
    - **灵感上新**：上游定时同步条目、开关、同步状态与手动触发（`services/api/inspiration-feed.ts`）。
-4. **主题纪律已裁决，复刻外观不得触碰**：全应用只有一套 token（`web/src/styles.css` 的 `:root` / `.dark` / `@theme`，画布 `--canvas-*`），主题态只由 `app/providers/theme-provider.tsx` 持有（light/dark/system）。旧仓皮肤编辑器产出的 `appearance.activeSkin` 属于**前台品牌配置**，新架构不得让后台控件随之变色，也不得新建第二套主题变量、第二份主题 store 或 `data-theme` 双机制（`AGENTS.md:295`）。
+4. **主题纪律已裁决，复刻外观不得触碰**：全应用只有一套 token（`web/src/styles.css` 的 `:root` / `.dark` / `@theme`，画布 `--canvas-*`），主题态只由 `app/providers/theme-provider.tsx` 持有（light/dark/system）。旧仓皮肤编辑器产出的 `appearance.activeSkin` 属于**前台品牌配置**，新架构不得让后台控件随之变色，也不得新建第二套主题变量、第二份主题 store 或 `data-theme` 双机制（`AGENTS.md` §7.5 技术栈「统一设计系统 + 深浅双主题」）。
 5. **建议路线**：
    - 外观结构化配置可复用 `policysettings` KV（扩 `json` 外观包键 + revision 乐观锁 + 审计），素材复用现有 `assets` 能力包；
    - 公告 / 常驻通知 / 灵感上新是**独立表域**，建议各自成能力包子域（`announcements`、`banner` 可并入同一包、`inspiration` 另立），按域前缀建迁移并在 `ownership.txt` 登记；
@@ -222,7 +222,7 @@
 | --- | --- | --- | --- | --- |
 | 1 | 站点品牌名 / slug / 登录页标题 / 描述 | **半实现** | admin 注册表 `registry.ts:56-62`（`APPEARANCE_FIELDS`：brandName/loginTitle/loginVideo/seo/skinTheme）；条目 `:492-504`（id `appearance`，组 F，form，B-06，port `getPolicySetting`，save `disabled: true`，**无 policyKey**）；文案 `messages/zh-CN.ts:185-186,229-231,283-285` | 表单外壳与字段就位；无后端合同、无真实读写链路；适配器 `settingToRow` 只映射 storage 三字段（见 §5.1），品牌字段会被丢弃 |
 | 2 | 浅 / 深色 Logo、Logo 外框、登录页视频 / 海报 / 自动播放 | **缺失** | 注册表字段未含 logo/darkLogo/video/poster/自动播放（`registry.ts:56-62`）；前端无素材选择/上传端口；后端无素材引用与投递合同 | 旧仓素材经 appearance 专属槽位上传；新架构应复用 `assets` 能力包（资源上传/投递/删除），不在外观域另建存储 |
-| 3 | 皮肤主题（多套可编辑皮肤：色板/变量/选中态） | **缺失**（且不得按旧仓形态复刻为第二套主题机制） | 后端无皮肤键/模型；前端 `theme-provider.tsx:41-63` 唯一主题态；`canvas/model/theme.ts:1-22` 仅 token 映射；注册表仅 `skinTheme` 下拉占位（`registry.ts:61`） | 旧仓 `activeSkin` 属前台品牌配置；新架构若保留皮肤定制，须落在既有 token 体系内，禁止 feature 自建主题 store / 第二套变量 / `data-theme` 并存（`AGENTS.md:295`）。是否需要皮肤编辑器，**待产品裁决** |
+| 3 | 皮肤主题（多套可编辑皮肤：色板/变量/选中态） | **缺失**（且不得按旧仓形态复刻为第二套主题机制） | 后端无皮肤键/模型；前端 `theme-provider.tsx:41-63` 唯一主题态；`canvas/model/theme.ts:1-22` 仅 token 映射；注册表仅 `skinTheme` 下拉占位（`registry.ts:61`） | 旧仓 `activeSkin` 属前台品牌配置；新架构若保留皮肤定制，须落在既有 token 体系内，禁止 feature 自建主题 store / 第二套变量 / `data-theme` 并存（`AGENTS.md` §7.5 技术栈「统一设计系统 + 深浅双主题」）。是否需要皮肤编辑器，**待产品裁决** |
 | 4 | 画布外观（CanvasAppearance） | **缺失** | 注册表无画布外观字段；后端无对应配置键；`features/canvas` 无外观配置端口 | 旧仓 `CanvasAppearance` 与皮肤同包存于 `appearance`；新架构归属（canvas 模块编排 or 外观配置）需按 G2/G6 裁决 |
 | 5 | SEO 标题 / 描述 / 关键词、页尾版权、ICP 备案开关/编号、购买链接 | **半实现** | 注册表 `seo` 文本域占位（`registry.ts:60`；文案 `zh-CN.ts:232,233,286`）；无备案/版权/购买链接字段；后端无公开读轴投影文档 title/meta/页尾 | 公开投影（document title、meta、footer、ICP 展示）当前仓完全缺失 |
 | 6 | 更新公告（挂在外观包内的站内更新通知，含图/视频素材） | **缺失** | 后端无公告模型/端点；前端无更新公告编辑器与消费端；注册表无对应条目 | 与 §3.2-7 系统公告是两条旧仓链路，复刻时需先归并合同（更新公告素材可复用 assets） |
@@ -356,7 +356,7 @@
 
 ### 5.4 主题纪律红线（复刻外观时必须遵守）
 
-- 全应用 token 唯一：`web/src/styles.css`（`:root` light / `.dark` dark / `@theme`），画布语义变量 `--canvas-*` 同文件（`AGENTS.md:295`）。
+- 全应用 token 唯一：`web/src/styles.css`（`:root` light / `.dark` dark / `@theme`），画布语义变量 `--canvas-*` 同文件（`AGENTS.md` §7.5 技术栈「统一设计系统 + 深浅双主题」）。
 - 主题态只归 `app/providers/theme-provider.tsx`（light/dark/system；`theme-storage` / `theme-runtime` 分层）；禁止 feature 自建主题 store、第二套变量、组件手写主题分支、`data-theme` 与 `.dark` 并存、切主题 reload 丢画布状态。
 - 旧仓皮肤编辑器产出的 `activeSkin` 是前台品牌配置，**不得让后台控件随之变色**；皮肤定制是否保留、以何种 token 内形态保留，待产品/设计裁决。
 

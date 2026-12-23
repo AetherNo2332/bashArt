@@ -1,4 +1,6 @@
-// Package authorization owns the task capability's target-authorization
+// axis: task.authorization | root: TargetAuthorizer
+
+// Package authorization holds the task capability's target-authorization
 // coordination. Identity remains the authority that checks the live principal
 // and issues control grants; the consuming domain resolves the target owner
 // and epoch through TargetResolver. No business module is imported here.

@@ -72,12 +72,58 @@ func rules() []Rule {
 		{"G5-dialect-rawn", "dialect-raw-placeholder: no raw $n placeholder in production SQL literals; '?' is rebound once inside foundation/sqldb", g5RawDollarPlaceholder},
 		{"G5-rebind-reskin", "rebind-reskin: no hand-rolled ?->$n rebinding outside foundation/sqltext (a renamed Rebind copy)", g5RebindReskin},
 		{"G5-unique-sink", "unique-sink: single uniqueness-violation predicate in foundation/sqltext; no second driver-code implementation, sqldb re-export stays a pure delegate", g5UniqueSink},
+		{"G5-IO-ROSTER", "io-roster: internal/ may not import an IO capability sibling (store/billing/assets/task/generation/audit/eventbus/policysettings/identity/db/sql); a registered DAG edge does not authorize an IO capability", g5IORoster},
+		{"G5-SUB-HTTP", "sub-http: an invariant subpackage root may not import net/http; the only allowed reference is the transport-neutral http.SameSite* value", g5SubHTTP},
+		{"G5-SQL-SINK", "sql-sink: SQL statement literals live in store/ only; the invariant layer receives values through Deps", g5SQLSink},
+		{"G5-GEN-MARK", "gen-mark: a file named like a generated artifact must carry the // Code generated ... DO NOT EDIT. marker", g5GenMark},
 		{"G6", "migration-ownership: one owner prefix per file, no cross-domain REFERENCES/FOREIGN KEY", g6MigrationOwnership},
 		{"G6-sql-owner", "sql-owner: SQL in a domain's production code may only name tables that domain owns in migrations/ownership.txt", g6SQLOwner},
 		{"G8-error-hygiene", "error-hygiene: no string matching on *.Error(), no direct err ==/!= Err*, errclass.Code callers need errclass.* sentinels", g8ErrorHygiene},
 		{"G7", "isolated-build: build + race-test each capability/foundation/modules package separately (--isolated)", g7IsolatedBuildReport},
 		{"G8", "no-polling: capability/ and modules/ must not run time.Ticker/Tick/After/NewTimer/AfterFunc polling loops (publish/consume via eventbus); roster: capability/generation/polling/", g8NoPolling},
 	}
+}
+
+// preSubpackageRuleIDs are the hard rules that existed before the
+// subpackage/file-level property guards were added. Every hard rule registered
+// in rules() outside this set must ship a "write wrong -> red, delete ->
+// green" fixture; the guard test suite enforces that
+// (TestHardRules_EveryHardRuleHasFixture).
+var preSubpackageRuleIDs = map[string]bool{
+	"G1": true, "G2": true, "G2-outbound": true, "G2-redact": true,
+	"G3": true, "G4": true, "G5": true, "G5-template": true,
+	"G5-rebind": true, "G5-dialect": true, "G5-dialect-string": true,
+	"G5-dialect-rawn": true, "G5-rebind-reskin": true, "G5-unique-sink": true,
+	"G6": true, "G6-sql-owner": true, "G8-error-hygiene": true,
+	"G7": true, "G8": true,
+}
+
+// ruleStatus renders the status of one rule in the sweep table.
+//
+// G7 (the isolated build) does NOT run inside a normal sweep: it spawns a
+// build and a race test per package, which a static sweep must never do. The
+// rule therefore reports SKIPPED unless --isolated asked for it, so nobody
+// reads a "0" as "the isolated build passed".
+func ruleStatus(id string, count int, isolated bool) string {
+	if id == ruleIsolatedBuild && !isolated {
+		return "SKIPPED (--isolated runs it)"
+	}
+	if count > 0 {
+		return itoa(count) + " FINDING(S)"
+	}
+	return "0"
+}
+
+// listRulesLines renders the registered rules. The list is derived from the
+// registry (rules()), never from a second hand-written id list, so it cannot
+// drift away from the rules that actually run.
+func listRulesLines() []string {
+	registered := rules()
+	out := make([]string, 0, len(registered))
+	for _, r := range registered {
+		out = append(out, r.ID+"\t"+r.Desc)
+	}
+	return out
 }
 
 // filterScope keeps findings under a path prefix and returns them.

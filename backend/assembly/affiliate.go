@@ -198,11 +198,12 @@ func wireAffiliate(handle *sqldb.DB, now func() time.Time, newID func() (string,
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.affiliate", "affiliate module wiring failed", err)
 	}
 	handler, err := affiliatesurface.New(affiliatesurface.Deps{
-		Binder:      module,
-		Settings:    module,
-		Commissions: module,
-		Overview:    module,
-		UserID:      sessionUserID(auth),
+		Binder:        module,
+		Settings:      module,
+		Commissions:   module,
+		Overview:      module,
+		AdminPromoter: module,
+		UserID:        sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) {
 			return adminActor(auth)(r.Context(), r)
 		},

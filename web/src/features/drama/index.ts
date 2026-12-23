@@ -52,6 +52,7 @@ export type { DraftIssue, DramaTone, ProjectFilter } from './model/rules'
 export {
   canCreate,
   countByStatus,
+  DRAMA_LIMITS,
   draftIssues,
   episodeProgress,
   episodeStageTones,

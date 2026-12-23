@@ -1,4 +1,6 @@
-// 本文件是设定字段的默认值解析与切模型归一规则（08 §3.2 / §3.3 / §4.2）。
+// axis: canvas.node.settings | root: UnsupportedSetting
+
+// 设定字段的默认值解析与切模型归一规则（08 §3.2 / §3.3 / §4.2）。
 //
 // 两个函数都是纯函数：无 IO、无状态、无 context 依赖；输入字段值与能力，
 // 输出待写字段与回执 note。写核在 settings.model 变更时编排它们，

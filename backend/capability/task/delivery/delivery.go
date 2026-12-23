@@ -1,4 +1,6 @@
-// Package delivery owns the dispatch side of capability/task's durable
+// axis: task.delivery | root: Router
+
+// Package delivery runs the dispatch side of capability/task's durable
 // terminal-result outbox. The terminal task write enqueues the result in the
 // same transaction; this facade claims due rows with a lease, calls the
 // consumer sink registered by assembly, then marks delivered or records a

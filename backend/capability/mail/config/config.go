@@ -1,4 +1,6 @@
-// Package config owns the admin mail-transport configuration invariant:
+// axis: mail.config | root: T
+
+// Package config enforces the admin mail-transport configuration invariant:
 // normalize and validate one saved request, keep the credential when the
 // request leaves it empty, and project the secret-free display shape. It holds
 // no IO: persistence and the clock are handed in by the module.

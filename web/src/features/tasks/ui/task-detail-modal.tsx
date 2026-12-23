@@ -1,11 +1,11 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import type { MessageKey } from '@/i18n/index'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Tag, type TagTone } from '@/shared/ui/tag'
 import { useCopyText } from '../hooks/use-copy-text'
 import type { TaskFailure } from '../model/errors'
 import { formatCredits, formatLogTime, formatTaskTime, progressPercent, showsProgress } from '../model/format'
+import { TASK_LABEL_KEYS, TAB_LABEL_KEY } from '../model/labels'
 import type {
   TaskAxisAvailability,
   TaskCancelResult,
@@ -22,17 +22,6 @@ import { TaskErrorBanner } from './error-banner'
 import { KindIcon } from './kind-icon'
 import { ProgressBar } from './progress-bar'
 import { TaskStatusBadge } from './task-status-badge'
-import { TASK_LABEL_KEYS } from './task-labels'
-
-type DetailTab = 'gallery' | 'prompt' | 'logs' | 'facts' | 'rawResult'
-
-const TAB_LABEL_KEY: Record<DetailTab, MessageKey> = {
-  gallery: 'tasks.detail.gallery',
-  prompt: 'tasks.detail.prompt',
-  logs: 'tasks.detail.logs',
-  facts: 'tasks.detail.facts',
-  rawResult: 'tasks.detail.rawResult',
-}
 
 const LOG_TONE: Record<TaskLogLevel, TagTone> = {
   info: 'default',

@@ -1,4 +1,6 @@
-// Package access owns one invariant: a read URL is signed once per window and
+// axis: assets.access | root: Descriptor
+
+// Package access enforces one invariant: a read URL is signed once per window and
 // the storage coordinates it carries are sealed, never readable or forgeable by
 // the client. It also owns the object-storage setting fallback.
 //

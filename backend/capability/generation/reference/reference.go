@@ -1,3 +1,5 @@
+// axis: generation.reference | root: T
+
 package reference
 
 import (

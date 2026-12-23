@@ -1,4 +1,6 @@
-// Package refund owns the automatic refund rule: which in-flight order is
+// axis: billing.refund | root: Candidate
+
+// Package refund enforces the automatic refund rule: which in-flight order is
 // allowed to be released, when, and how a failed attempt is retried with a
 // backoff that lives in the injected KV rather than in a process map.
 package refund

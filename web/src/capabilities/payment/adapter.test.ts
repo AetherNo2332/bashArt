@@ -398,3 +398,263 @@ describe('capabilities/payment adapter', () => {
     })
   })
 })
+
+// ---------------------------------------------------------------------------
+// P1a 管理面四轴窄测：目录 / 渠道写 / 设置 / 商品写
+// ---------------------------------------------------------------------------
+
+const CATALOG_ENTRY = {
+  id: 'alipay',
+  label: '支付宝',
+  icon: 'alipay',
+  checkout_mode: 'redirect',
+  checkout_mode_options: ['redirect', 'qrcode'],
+  capabilities: { query_order: true, close_order: true, trade_bill: true },
+  capabilities_by_version: { v1: { query_order: true, close_order: true, trade_bill: false } },
+  settlement_currencies: ['CNY'],
+  identity_fields: ['app_id'],
+  expiry_policy: { default_minutes: 30, min_minutes: 5, max_minutes: 120 },
+  fields: [
+    { name: 'app_id', type: 'text', secret: false, required: true, configured: false },
+    { name: 'private_key', type: 'password', secret: true, required: true, configured: false },
+    { name: 'methods', type: 'tags-multiselect', secret: false, required: false, options: ['web', 'wap'], configured: false },
+  ],
+  payment_methods: { web: '网站支付', wap: '手机网站支付' },
+  methods_field: 'methods',
+}
+
+const CONFIG_VIEW = {
+  channel_id: 'alipay',
+  enabled: true,
+  version: 3,
+  close_after_minutes: 30,
+  fields: CATALOG_ENTRY.fields.map((field) => ({
+    ...field,
+    value: field.secret ? '' : 'demo',
+    configured: field.secret,
+  })),
+  status: 'available',
+  updated_at: '2026-12-22T00:00:00Z',
+  updated_by: 'admin-1',
+}
+
+const SETTINGS = {
+  default_currency: 'CNY',
+  usd_cny_rate_micros: 7000000,
+  updated_at: '2026-12-22T00:00:00Z',
+  updated_by: 'admin-1',
+}
+
+const PRODUCT = {
+  ID: 'credits-100',
+  Name: '100 积分',
+  Kind: 'credits',
+  Microcredits: 100000000,
+  PriceCents: 1000,
+  Currency: 'CNY',
+  Stock: 100,
+  Active: true,
+  StorageBytes: 0,
+  StorageDays: 0,
+  PerUserLimit: 0,
+}
+
+describe('capabilities/payment 管理面四轴', () => {
+  test('PaymentChannelCatalogPort 三条读路由与 wire 解码', async () => {
+    const calls: Call[] = []
+    const { fetchImpl } = fakeFetch((input, init) => {
+      calls.push({ input, init })
+      if (input.endsWith('/catalog')) return jsonResponse(200, [CATALOG_ENTRY])
+      if (input.endsWith('/channels')) return jsonResponse(200, [CONFIG_VIEW])
+      return jsonResponse(200, CONFIG_VIEW)
+    })
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const catalog = await adapter.listChannelCatalog()
+    expect(catalog[0]?.fields.map((field) => field.name)).toEqual(['app_id', 'private_key', 'methods'])
+    expect(catalog[0]?.payment_methods).toEqual({ web: '网站支付', wap: '手机网站支付' })
+    const configs = await adapter.listChannelConfigs()
+    expect(configs[0]?.version).toBe(3)
+    const one = await adapter.getChannelConfig('alipay')
+    expect(one.status).toBe('available')
+    expect(calls.map((call) => call.input)).toEqual([
+      '/api/payment/admin/channels/catalog',
+      '/api/payment/admin/channels',
+      '/api/payment/admin/channels/alipay',
+    ])
+    expect(calls.every((call) => call.init.credentials === 'include')).toBe(true)
+  })
+
+  test('PaymentChannelWritePort 保存 / 启停 / 探测的 method/path/body 精确对齐', async () => {
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.endsWith('/probe')) return jsonResponse(200, { ok: true, message: 'reachable' })
+      return jsonResponse(200, CONFIG_VIEW)
+    })
+    const adapter = makeAdapter(fetchImpl)
+
+    const saved = await adapter.saveChannelConfig('alipay', {
+      enabled: true,
+      close_after_minutes: 30,
+      values: { app_id: 'demo', private_key: '' },
+    })
+    expect(saved.version).toBe(3)
+    const enabled = await adapter.enableChannel('alipay', false)
+    expect(enabled.enabled).toBe(true)
+    const probe = await adapter.probeChannel('alipay')
+    expect(probe).toEqual({ ok: true, message: 'reachable' })
+
+    expect(calls[0]?.input).toBe('/payment/admin/channels/alipay/config')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      enabled: true,
+      close_after_minutes: 30,
+      values: { app_id: 'demo', private_key: '' },
+    })
+    expect(calls[1]?.input).toBe('/payment/admin/channels/alipay/enable')
+    expect(calls[1]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ enabled: false })
+    expect(calls[2]?.input).toBe('/payment/admin/channels/alipay/probe')
+    expect(calls[2]?.init.method).toBe('POST')
+    expect(calls[2]?.init.body).toBeUndefined()
+  })
+
+  test('PaymentSettingsPort 读取与更新设置', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, SETTINGS))
+    const adapter = makeAdapter(fetchImpl)
+
+    expect((await adapter.getSettings()).usd_cny_rate_micros).toBe(7000000)
+    expect(
+      (await adapter.updateSettings({ default_currency: 'CNY', usd_cny_rate_micros: 7000000 }))
+        .default_currency,
+    ).toBe('CNY')
+    expect(calls[0]?.input).toBe('/payment/admin/settings')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[1]?.input).toBe('/payment/admin/settings')
+    expect(calls[1]?.init.method).toBe('PUT')
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({
+      default_currency: 'CNY',
+      usd_cny_rate_micros: 7000000,
+    })
+  })
+
+  test('PaymentProductWritePort 新建 / 更新 / 启停的 PascalCase body 与路径', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, PRODUCT))
+    const adapter = makeAdapter(fetchImpl)
+
+    expect((await adapter.createProduct(PRODUCT)).ID).toBe('credits-100')
+    expect((await adapter.updateProduct('credits-100', PRODUCT)).Name).toBe('100 积分')
+    expect((await adapter.activateProduct('credits-100', false)).Active).toBe(true)
+
+    expect(calls[0]?.input).toBe('/payment/admin/products')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual(PRODUCT)
+    expect(calls[1]?.input).toBe('/payment/admin/products/credits-100')
+    expect(calls[1]?.init.method).toBe('PUT')
+    expect(calls[2]?.input).toBe('/payment/admin/products/credits-100/active')
+    expect(calls[2]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[2]?.init.body))).toEqual({ active: false })
+  })
+
+  test('管理面四轴失败码分类化，保留 status / code / message', async () => {
+    const cases: Array<{
+      call: (adapter: PaymentAdapter) => Promise<unknown>
+      status: number
+      code: string
+      kind: PaymentErrorCode
+    }> = [
+      {
+        call: (adapter) => adapter.listChannelCatalog(),
+        status: 403,
+        code: 'payment.forbidden',
+        kind: 'forbidden',
+      },
+      {
+        call: (adapter) => adapter.getChannelConfig('unknown'),
+        status: 404,
+        code: 'payment.channel_not_found',
+        kind: 'not_found',
+      },
+      {
+        call: (adapter) =>
+          adapter.saveChannelConfig('alipay', { enabled: true, close_after_minutes: 0, values: {} }),
+        status: 400,
+        code: 'payment.config_invalid',
+        kind: 'invalid',
+      },
+      {
+        call: (adapter) => adapter.enableChannel('alipay', true),
+        status: 409,
+        code: 'payment.version_conflict',
+        kind: 'conflict',
+      },
+      {
+        call: (adapter) => adapter.probeChannel('alipay'),
+        status: 502,
+        code: 'payment.provider_unavailable',
+        kind: 'unavailable',
+      },
+      {
+        call: (adapter) => adapter.getSettings(),
+        status: 503,
+        code: 'payment.unavailable',
+        kind: 'unavailable',
+      },
+      {
+        call: (adapter) =>
+          adapter.updateSettings({ default_currency: 'CNY', usd_cny_rate_micros: 1 }),
+        status: 400,
+        code: 'payment.body',
+        kind: 'invalid',
+      },
+      {
+        call: (adapter) => adapter.createProduct(PRODUCT),
+        status: 429,
+        code: 'payment.limit_exceeded',
+        kind: 'too_many_requests',
+      },
+      {
+        call: (adapter) => adapter.updateProduct('credits-100', PRODUCT),
+        status: 404,
+        code: 'payment.not_found',
+        kind: 'not_found',
+      },
+      {
+        call: (adapter) => adapter.activateProduct('credits-100', true),
+        status: 400,
+        code: 'payment.unsupported_operation',
+        kind: 'invalid',
+      },
+    ]
+    for (const entry of cases) {
+      const { fetchImpl } = fakeFetch(() =>
+        jsonResponse(entry.status, { code: entry.code, message: 'denied' }),
+      )
+      await expect(entry.call(makeAdapter(fetchImpl))).rejects.toMatchObject({
+        kind: entry.kind,
+        status: entry.status,
+        code: entry.code,
+        message: 'denied',
+      } satisfies Partial<PaymentError>)
+    }
+  })
+
+  test('管理面四轴 abort / 网络失败保留分类语义', async () => {
+    const aborted = fakeFetch(() => {
+      throw new DOMException('aborted', 'AbortError')
+    })
+    await expect(makeAdapter(aborted.fetchImpl).listChannelConfigs()).rejects.toMatchObject({
+      kind: 'aborted',
+      status: 0,
+      code: '',
+    })
+
+    const offline = fakeFetch(() => {
+      throw new Error('network down')
+    })
+    await expect(makeAdapter(offline.fetchImpl).probeChannel('alipay')).rejects.toMatchObject({
+      kind: 'network',
+      status: 0,
+      code: '',
+    })
+  })
+})

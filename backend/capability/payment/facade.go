@@ -14,3 +14,14 @@ type AdminRead = api.AdminRead
 // AdminWrite is the administrator write axis: run a reconciliation by hand,
 // query one order at the provider, close one unpaid order.
 type AdminWrite = api.AdminWrite
+
+// AdminChannelRead is the channel-configuration read axis: the manifest-derived
+// catalog, masked current configurations and the singleton settings.
+type AdminChannelRead = api.AdminChannelRead
+
+// AdminChannelWrite is the channel-configuration write axis: save a config
+// version, flip enabled, probe wiring and update the settings.
+type AdminChannelWrite = api.AdminChannelWrite
+
+// AdminProductWrite is the administrator top-up product write axis.
+type AdminProductWrite = api.AdminProductWrite

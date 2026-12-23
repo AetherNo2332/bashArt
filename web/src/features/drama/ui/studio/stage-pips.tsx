@@ -1,5 +1,5 @@
 import { cn } from '@/shared/ui/cn'
-import { episodeStageTones, tonesForStage } from '../../model/rules'
+import { episodeStageTones, tonesForStage } from '../../model/episodes.rules'
 import type { DramaEpisode, StageKey, StageTone } from '../../model/types'
 
 const TONE_CLASS: Record<StageTone, string> = {

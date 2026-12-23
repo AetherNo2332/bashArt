@@ -16,11 +16,18 @@
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
+  ChannelCatalogView,
+  ChannelConfigView,
+  ChannelConfigWrite,
+  ChannelProbeResult,
   OrderPage,
   OrderQuery,
   PaymentError,
   PaymentErrorCode,
   PaymentOrder,
+  PaymentSettings,
+  PaymentSettingsWrite,
+  Product,
   ReconcileReport,
   ReconciliationItemPage,
   ReconciliationItemQuery,
@@ -31,7 +38,11 @@ import type {
   PaymentAdminExportPort,
   PaymentAdminReadPort,
   PaymentAdminWritePort,
+  PaymentChannelCatalogPort,
+  PaymentChannelWritePort,
+  PaymentProductWritePort,
   PaymentReconciliationPort,
+  PaymentSettingsPort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
@@ -40,12 +51,16 @@ export interface PaymentAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合对账导出轴、管理员 CSV 导出轴、管理员读轴与管理员写轴；app 可按需取任一轴注入。 */
+/** 适配器聚合对账 / 管理员读写 / CSV 导出与管理面配置轴；app 可按需取任一轴注入。 */
 export interface PaymentAdapter
   extends PaymentReconciliationPort,
     PaymentAdminExportPort,
     PaymentAdminReadPort,
-    PaymentAdminWritePort {}
+    PaymentAdminWritePort,
+    PaymentChannelCatalogPort,
+    PaymentChannelWritePort,
+    PaymentSettingsPort,
+    PaymentProductWritePort {}
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
 function readErrorBody(status: number, text: string): { code: string; message: string } {
@@ -66,6 +81,9 @@ function classify(code: string, status: number, message: string): PaymentError {
   let kind: PaymentErrorCode
   switch (code) {
     case 'payment.invalid_request':
+    case 'payment.signature_invalid':
+    case 'payment.config_invalid':
+    case 'payment.unsupported_operation':
     case 'payment.body':
     case 'payment.day':
     case 'payment.query':
@@ -78,12 +96,14 @@ function classify(code: string, status: number, message: string): PaymentError {
       kind = 'forbidden'
       break
     case 'payment.not_found':
+    case 'payment.channel_not_found':
       kind = 'not_found'
       break
     case 'payment.route':
       kind = 'route'
       break
     case 'payment.illegal_transition':
+    case 'payment.version_conflict':
       kind = 'conflict'
       break
     case 'payment.method':
@@ -297,6 +317,129 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     )
   }
 
+  /** 发送带 JSON body 的 admin PUT；响应体按 wire JSON 解包。 */
+  async function putJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal,
+      },
+      fetchImpl,
+    )
+  }
+
+  // ── 管理面读轴：目录 / 脱敏配置 / 单渠道配置 ─────────────────────────────
+
+  async function listChannelCatalog(signal?: AbortSignal): Promise<ChannelCatalogView[]> {
+    return requestJson<ChannelCatalogView[]>(
+      joinUrl(baseUrl, '/payment/admin/channels/catalog'),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  async function listChannelConfigs(signal?: AbortSignal): Promise<ChannelConfigView[]> {
+    return requestJson<ChannelConfigView[]>(
+      joinUrl(baseUrl, '/payment/admin/channels'),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  async function getChannelConfig(
+    channelId: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelConfigView> {
+    return requestJson<ChannelConfigView>(
+      joinUrl(baseUrl, `/payment/admin/channels/${encodeURIComponent(channelId)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  // ── 管理面写轴：配置版本 / 启停 / 探测 ───────────────────────────────────
+
+  async function saveChannelConfig(
+    channelId: string,
+    write: ChannelConfigWrite,
+    signal?: AbortSignal,
+  ): Promise<ChannelConfigView> {
+    return putJson<ChannelConfigView>(
+      `/payment/admin/channels/${encodeURIComponent(channelId)}/config`,
+      write,
+      signal,
+    )
+  }
+
+  async function enableChannel(
+    channelId: string,
+    enabled: boolean,
+    signal?: AbortSignal,
+  ): Promise<ChannelConfigView> {
+    return postJson<ChannelConfigView>(
+      `/payment/admin/channels/${encodeURIComponent(channelId)}/enable`,
+      { enabled },
+      signal,
+    )
+  }
+
+  async function probeChannel(
+    channelId: string,
+    signal?: AbortSignal,
+  ): Promise<ChannelProbeResult> {
+    return postWithoutBody<ChannelProbeResult>(
+      `/payment/admin/channels/${encodeURIComponent(channelId)}/probe`,
+      signal,
+    )
+  }
+
+  // ── 管理面单币种 / 汇率设置 ──────────────────────────────────────────────
+
+  async function getSettings(signal?: AbortSignal): Promise<PaymentSettings> {
+    return requestJson<PaymentSettings>(
+      joinUrl(baseUrl, '/payment/admin/settings'),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  async function updateSettings(
+    write: PaymentSettingsWrite,
+    signal?: AbortSignal,
+  ): Promise<PaymentSettings> {
+    return putJson<PaymentSettings>('/payment/admin/settings', write, signal)
+  }
+
+  // ── 管理面商品写轴（后端无商品列表 GET）──────────────────────────────────
+
+  async function createProduct(product: Product, signal?: AbortSignal): Promise<Product> {
+    return postJson<Product>('/payment/admin/products', product, signal)
+  }
+
+  async function updateProduct(
+    id: string,
+    product: Product,
+    signal?: AbortSignal,
+  ): Promise<Product> {
+    return putJson<Product>(`/payment/admin/products/${encodeURIComponent(id)}`, product, signal)
+  }
+
+  async function activateProduct(
+    id: string,
+    active: boolean,
+    signal?: AbortSignal,
+  ): Promise<Product> {
+    return postJson<Product>(
+      `/payment/admin/products/${encodeURIComponent(id)}/active`,
+      { active },
+      signal,
+    )
+  }
+
   const run = <T>(fn: () => Promise<T>): Promise<T> =>
     fn().catch((err) => {
       throw normalize(err)
@@ -314,5 +457,18 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     runReconciliation: (day, signal) => run(() => runReconciliation(day, signal)),
     queryOrder: (id, signal) => run(() => queryOrder(id, signal)),
     closeOrder: (id, signal) => run(() => closeOrder(id, signal)),
+    listChannelCatalog: (signal) => run(() => listChannelCatalog(signal)),
+    listChannelConfigs: (signal) => run(() => listChannelConfigs(signal)),
+    getChannelConfig: (channelId, signal) => run(() => getChannelConfig(channelId, signal)),
+    saveChannelConfig: (channelId, write, signal) =>
+      run(() => saveChannelConfig(channelId, write, signal)),
+    enableChannel: (channelId, enabled, signal) =>
+      run(() => enableChannel(channelId, enabled, signal)),
+    probeChannel: (channelId, signal) => run(() => probeChannel(channelId, signal)),
+    getSettings: (signal) => run(() => getSettings(signal)),
+    updateSettings: (write, signal) => run(() => updateSettings(write, signal)),
+    createProduct: (product, signal) => run(() => createProduct(product, signal)),
+    updateProduct: (id, product, signal) => run(() => updateProduct(id, product, signal)),
+    activateProduct: (id, active, signal) => run(() => activateProduct(id, active, signal)),
   }
 }

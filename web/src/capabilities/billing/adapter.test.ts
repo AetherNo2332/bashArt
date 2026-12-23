@@ -76,6 +76,57 @@ describe('capabilities/billing adapter', () => {
     expect(calls[0]?.init.credentials).toBe('include')
   })
 
+  test('adminAccounts 逐个编码 user id 并解包 {accounts} 信封', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, {
+        accounts: {
+          'u 1': { UserID: 'u 1', AvailableMicrocredits: 1200, ReservedMicrocredits: 30, Version: 2 },
+          'u/2': { UserID: 'u/2', AvailableMicrocredits: '900', ReservedMicrocredits: 0, Version: 1 },
+        },
+      }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const accounts = await adapter.adminAccounts(['u 1', 'u/2'], signal)
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.input).toBe('/api/billing/admin/accounts?user_ids=u%201,u%2F2')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(signal)
+    expect(accounts['u 1']).toEqual({
+      UserID: 'u 1',
+      AvailableMicrocredits: 1200,
+      ReservedMicrocredits: 30,
+      Version: 2,
+    })
+    expect(accounts['u/2']?.AvailableMicrocredits).toBe('900')
+  })
+
+  test('adminAccounts 空数组不发请求并直接返回空表', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { accounts: {} }))
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.adminAccounts([])).resolves.toEqual({})
+    expect(calls).toHaveLength(0)
+  })
+
+  test('adminAccounts 把 403 / 缺少 accounts 信封归一为分类错误', async () => {
+    const forbidden = fakeFetch(() => jsonResponse(403, { code: 'billing.forbidden', message: 'denied' }))
+    await expect(makeAdapter(forbidden.fetchImpl).adminAccounts(['u1'])).rejects.toMatchObject({
+      kind: 'forbidden',
+      status: 403,
+      code: 'billing.forbidden',
+    })
+
+    const broken = fakeFetch(() => jsonResponse(200, {}))
+    await expect(makeAdapter(broken.fetchImpl).adminAccounts(['u1'])).rejects.toMatchObject({
+      kind: 'network',
+      status: 0,
+    })
+  })
+
   test('redeemBatches 打 /billing/admin/redeem-batches 并解码批次页', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       jsonResponse(200, {

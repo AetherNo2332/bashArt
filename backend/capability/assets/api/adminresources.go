@@ -1,0 +1,203 @@
+// axis: assets.api.admin-resources | root: AdminResources
+
+package api
+
+import (
+	"context"
+	"io"
+	"time"
+)
+
+// AdminResources is the administrative storage-management surface: cross-user
+// resource listing, aggregate storage statistics and an administrator delete
+// that resolves resources by ID and runs the existing deletion arbitration.
+// The surface carries no per-user ownership rule of its own; the capability's
+// arbitration still decides which referenced or sealed resources stay.
+type AdminResources interface {
+	// ListResources applies the filter and returns one ordered page.
+	ListResources(ctx context.Context, filter AdminResourceFilter) (AdminResourcePage, error)
+	// StorageStats returns the aggregate resource and outbox counters.
+	StorageStats(ctx context.Context) (AdminStorageStats, error)
+	// DeleteResourcesAsAdmin resolves each ID across users and arbitrates the
+	// delete. A referenced resource stays in Result.Referenced; a missing or
+	// physically undeletable resource lands in Result.Failed. An empty input is
+	// ErrInvalidInput.
+	DeleteResourcesAsAdmin(ctx context.Context, resourceIDs []string) (DeleteResult, error)
+	// TestPlatformStorage exercises one write → read-back → delete cycle over
+	// the active backing store and reports the probe verdict. The probe object
+	// and its verdict are not persisted; the verdict only reports round-trip
+	// health. A backing-store failure surfaces as a classified error.
+	TestPlatformStorage(ctx context.Context) (StorageProbeResult, error)
+	// ReadResourceAsAdmin returns one resource across users and its stored bytes.
+	// The location rule mirrors ResourceReader: "local" reads through the local
+	// port, "object_storage" through the object-storage port; an unknown location
+	// or a failed backing read is ErrStoreUnavailable. A missing resource is
+	// ErrNotFound.
+	ReadResourceAsAdmin(ctx context.Context, resourceID string) (Resource, []byte, error)
+	// ReadResourceStreamAsAdmin opens a bounded reader for one resource across
+	// users. mode is "file" or "playback"; start/length are the requested byte
+	// range (length <= 0 means to EOF). The caller owns the returned ReadCloser
+	// and must close it. size is the whole object size when known, negative
+	// otherwise. A bound backend that cannot stream fails closed as
+	// ErrLocationUnavailable; a missing resource is ErrNotFound.
+	ReadResourceStreamAsAdmin(ctx context.Context, resourceID, mode string, start, length int64) (Resource, io.ReadCloser, int64, error)
+	// ListOffloadJobs applies the outbox filter and returns one ordered page of
+	// offload jobs (pending/failed/done/removed/terminal). It is the admin
+	// operational read surface for the local-to-remote outbox.
+	ListOffloadJobs(ctx context.Context, filter JobFilter) (OffloadJobPage, error)
+	// ListDeletionJobs applies the outbox filter and returns one ordered page of
+	// deletion jobs (pending/failed/done). It is the admin operational read
+	// surface for the deletion outbox.
+	ListDeletionJobs(ctx context.Context, filter JobFilter) (DeletionJobPage, error)
+}
+
+// StorageProbeResult is the admin-facing connection self-check verdict.
+// TestedAt stamps the check; Message carries a human-readable verdict when OK
+// is false. The probe object is removed on every path, so no test residue
+// persists in the backing store.
+type StorageProbeResult struct {
+	OK       bool
+	Message  string
+	TestedAt time.Time
+	Digest   string
+	Bytes    int64
+	// Reason is the machine-readable verdict: StorageProbeOK on a successful
+	// round-trip or StorageProbeReadBackMismatch when the read-back bytes
+	// differed from the sample. A failed backing store returns a classified
+	// error (ErrStorageConnectionFailed), not an OK=false result.
+	Reason string
+}
+
+// Resource listing state values accepted by AdminResourceFilter.State.
+const (
+	ResourceStateActive  = "active"
+	ResourceStateTrashed = "trashed"
+)
+
+// Resource listing sort values. Empty selects SortCreatedAtDesc.
+const (
+	SortCreatedAtDesc   = "created_at_desc"
+	SortCreatedAtAsc    = "created_at_asc"
+	SortStoredBytesDesc = "stored_bytes_desc"
+	SortStoredBytesAsc  = "stored_bytes_asc"
+	SortNameAsc         = "name_asc"
+	SortNameDesc        = "name_desc"
+)
+
+// Storage probe verdict reasons carried by StorageProbeResult.Reason.
+const (
+	StorageProbeOK                  = "ok"
+	StorageProbeReadBackMismatch    = "read_back_mismatch"
+	StorageProbeCredentialsInvalid  = "credentials_invalid"
+	StorageProbeBucketNotFound      = "bucket_not_found"
+	StorageProbeEndpointUnreachable = "endpoint_unreachable"
+	// StorageProbeSkipped marks a self-check that does not exercise a remote
+	// backing store (for example the local driver): the verdict is not a
+	// success or a failure of the remote round-trip.
+	StorageProbeSkipped = "skipped"
+)
+
+// AdminResourceFilter narrows the caller-facing or admin resource listing.
+// Empty fields match everything. Keyword matches the resource id or object key
+// as a substring. State is "" (any row), ResourceStateActive or
+// ResourceStateTrashed. Scopes requires every entry to match one ownership
+// scope binding of the resource; each ResourceScope is an opaque (Type, ID)
+// pair chosen by the calling domain, so assets never interprets a project or
+// canvas. Sort is one of the Sort* constants (empty means SortCreatedAtDesc).
+// Page defaults to 1 and PageSize to 20, clamped to 1..100.
+type AdminResourceFilter struct {
+	UserID   string
+	Keyword  string
+	Kind     string
+	Location string // "local" | "object_storage" | ""
+	State    string // "" | ResourceStateActive | ResourceStateTrashed
+	// Provider / Bucket / Status narrow by the migration 00075 fact columns.
+	// Empty matches everything. Status is one of the ResourceStatus* constants.
+	Provider string
+	Bucket   string
+	Status   string
+	Scopes   []ResourceScope
+	Sort     string
+	Page     int // default 1
+	PageSize int // default 20, clamp 1..100
+}
+
+// AdminResourcePage is one page of the admin resource listing plus its totals.
+type AdminResourcePage struct {
+	Items    []Resource
+	Total    int64
+	Page     int
+	PageSize int
+}
+
+// AdminStorageStats is the aggregate storage read model for the admin surface.
+// Byte breakdowns follow the Q7 admin-OSS parity shape:
+//   - LogicalBytes: bytes the resource declares (size_bytes; unknown 0 degrades
+//     to StoredBytes, the persisted size).
+//   - PhysicalBytes: persisted bytes actually occupying backing storage
+//     (SUM(stored_bytes)); LocalBytes/RemoteBytes split PhysicalBytes by the
+//     recorded storage location.
+//   - ByProvider groups by the facts column provider; an empty provider degrades
+//     to "local" when the location is local and "remote" otherwise, per the
+//     read-model derivation below.
+type AdminStorageStats struct {
+	TotalResources   int64
+	TotalStoredBytes int64
+	ByKind           []AdminResourceStat // Key = kind
+	ByLocation       []AdminResourceStat // Key = storage_location
+	// ByProvider groups by the facts column provider; an empty provider degrades
+	// to "local"/"remote" from the recorded location. It remains a read-model
+	// derivation, not a provider registry.
+	ByProvider []AdminResourceStat
+	// ReadyCount mirrors ReadyResources (the ready-status head count).
+	ReadyCount         int64
+	LogicalBytes       int64
+	PhysicalBytes      int64
+	LocalBytes         int64
+	RemoteBytes        int64
+	ReadyResources     int64
+	UploadingResources int64
+	BlockedResources   int64
+	Offload            OffloadSummary
+	Deletion           DeletionSummary
+	// PendingOffload / FailedDeletion are kept as legacy wire aliases of the
+	// offload/deletion summaries.
+	PendingOffload int64
+	FailedDeletion int64
+}
+
+// AdminResourceStat is one group of the breakdown: a kind or a storage location.
+type AdminResourceStat struct {
+	Key         string
+	Resources   int64
+	StoredBytes int64
+}
+
+// JobFilter narrows an outbox admin listing. Status "" matches every job; the
+// other values are the outbox row statuses (pending/failed/done/removed). Page
+// defaults to 1 and PageSize to 20, clamped to 1..100.
+type JobFilter struct {
+	Status   string
+	Page     int
+	PageSize int
+}
+
+// OffloadSummary is the offload-outbox read model: pending/failed counts, the
+// pending bytes still occupying local disk, the oldest pending job and the last
+// recorded failure cause.
+type OffloadSummary struct {
+	Pending       int64
+	Failed        int64
+	PendingBytes  int64
+	OldestPending string
+	LastErrorCode string
+}
+
+// DeletionSummary is the deletion-outbox read model: pending/failed counts, the
+// oldest pending job and the last recorded failure cause.
+type DeletionSummary struct {
+	Pending       int64
+	Failed        int64
+	OldestPending string
+	LastErrorCode string
+}

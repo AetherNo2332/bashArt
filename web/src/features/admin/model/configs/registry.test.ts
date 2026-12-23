@@ -368,4 +368,66 @@ describe('admin 配置对象注册表', () => {
     expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.durationMs')
     expect(config?.columns?.map((column) => column.labelKey)).toContain('admin.column.smtpHost')
   })
+
+  test('C 组新增三个支付管理面配置对象：唯一路由 / 前缀 / 端口 / 动作', () => {
+    const expected = [
+      {
+        id: 'payment-channels',
+        route: '/admin/payment-channels',
+        kind: 'list',
+        port: 'listPaymentChannelConfigs',
+        gap: undefined,
+      },
+      {
+        id: 'payment-products',
+        route: '/admin/payment-products',
+        kind: 'list',
+        port: 'listPaymentProducts',
+        gap: 'B-06',
+      },
+      {
+        id: 'payment-settings',
+        route: '/admin/payment-settings',
+        kind: 'form',
+        port: 'getPaymentSettings',
+        gap: undefined,
+      },
+    ] as const
+    const routes = ADMIN_CONFIGS.map((item) => item.route)
+    for (const entry of expected) {
+      const config = configById(entry.id)
+      expect(config).toBeDefined()
+      expect(config?.group).toBe('C')
+      expect(config?.route).toBe(entry.route)
+      expect(routes.filter((route) => route === entry.route)).toHaveLength(1)
+      expect(config?.titleKey).toBe(`admin.config.${entry.id}.title`)
+      expect(config?.descriptionKey).toBe(`admin.config.${entry.id}.description`)
+      expect(config?.kind).toBe(entry.kind)
+      expect(config?.port).toBe(entry.port)
+      expect(config?.gap).toBe(entry.gap)
+    }
+    expect(configById('payment-channels')?.columns?.map((column) => column.key)).toEqual([
+      'channel',
+      'status',
+      'paymentMethods',
+      'version',
+      'time',
+    ])
+    expect(configById('payment-channels')?.rowActions?.map((action) => action.intent)).toEqual([
+      'editPaymentChannelConfig',
+      'enablePaymentChannel',
+      'probePaymentChannel',
+    ])
+    expect(configById('payment-channels')?.actions?.map((action) => action.intent)).toEqual([
+      'refreshPaymentChannelCatalog',
+    ])
+    expect(configById('payment-products')?.gapLabelKey).toBe('admin.gap.paymentProductsRead')
+    expect(configById('payment-settings')?.fields?.map((field) => field.key)).toEqual([
+      'defaultCurrency',
+      'usdCnyRateMicros',
+    ])
+    expect(configById('payment-settings')?.actions).toEqual([
+      { key: 'save', labelKey: 'admin.action.updatePaymentSettings', variant: 'default', intent: 'updatePaymentSettings' },
+    ])
+  })
 })

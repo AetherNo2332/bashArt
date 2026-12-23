@@ -57,6 +57,8 @@ type fakeAdmin struct {
 	toggleID      string
 	toggleEnabled bool
 	importedFile  api.ChannelTransferFile
+	importResult  api.ChannelTransferResult
+	importErr     error
 	exportIDs     []string
 }
 
@@ -105,6 +107,12 @@ func (f *fakeAdmin) ExportChannels(_ context.Context, _ string, ids []string) (a
 }
 func (f *fakeAdmin) ImportChannels(_ context.Context, _ string, file api.ChannelTransferFile) (api.ChannelTransferResult, error) {
 	f.importedFile = file
+	if f.importErr != nil {
+		return api.ChannelTransferResult{}, f.importErr
+	}
+	if f.importResult.Errors != nil || f.importResult.CreatedChannels != nil || f.importResult.UpdatedChannels != nil {
+		return f.importResult, nil
+	}
 	return api.ChannelTransferResult{CreatedChannels: []string{}, UpdatedChannels: []string{}, Errors: []string{}}, nil
 }
 
@@ -324,5 +332,98 @@ func TestServeHTTPImportWrongMethod(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/channels/import", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status=%d", rec.Code)
+	}
+}
+
+func TestServeHTTPImportNormalizesLegacyStructuredFields(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	body := `{"format":"infinite-canvas.system-channels","version":1,"exportedAt":"2026-11-05T02:55:28Z","channels":[{"name":"official","baseUrl":"https://api.example.com","models":[{"modelKey":"m1","capability":"text","protocol":"chat-completion","tags":["hot"],"capabilityConfig":{"version":1},"priceTiers":[{"selector":{},"tokenPriceRules":{},"unitPriceMicrocredits":10}]}]}]}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channels/import", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	model := admin.importedFile.Channels[0].Models[0]
+	if model.TagsJSON != `["hot"]` || model.CapabilityConfigJSON != `{"version":1}` {
+		t.Fatalf("legacy fields were not normalized: %+v", model)
+	}
+	if len(model.Tiers) != 1 || model.Tiers[0].SelectorJSON != `{}` || model.Tiers[0].TokenPriceRulesJSON != `{}` {
+		t.Fatalf("legacy tier fields were not normalized: %+v", model.Tiers)
+	}
+}
+
+func TestServeHTTPImportReportsConcreteDecodeReasons(t *testing.T) {
+	cases := []struct {
+		name   string
+		body   string
+		status int
+		reason string
+	}{
+		{"invalid json", `{"version":1`, http.StatusBadRequest, "invalid channel export file"},
+		{"top level array", `[]`, http.StatusBadRequest, "expected a JSON object with channels"},
+		{"channels not array", `{"version":1,"channels":{}}`, http.StatusBadRequest, "channels must be an array"},
+		{"not a channel export", `{"hello":"world"}`, http.StatusBadRequest, "missing channels array (not a channel export file)"},
+		{"unsupported version", `{"version":2,"channels":[{"name":"c","baseUrl":"https://api.example.com"}]}`, http.StatusBadRequest, "unsupported version 2"},
+		{"invalid legacy field kind", `{"version":1,"channels":[{"name":"c","baseUrl":"https://api.example.com","models":[{"modelKey":"m","capability":"text","protocol":"p","tags":123}]}]}`, http.StatusBadRequest, `channel "c" model "m": field "tags" must be object, array or string`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			admin := &fakeAdmin{}
+			h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
+				return "admin-1", nil
+			}})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channels/import", strings.NewReader(tc.body)))
+			if rec.Code != tc.status {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			var body struct {
+				Message string `json:"message"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(body.Message, tc.reason) {
+				t.Fatalf("reason %q missing from message=%q", tc.reason, body.Message)
+			}
+		})
+	}
+}
+
+func TestServeHTTPImportTooLargeReportsReason(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channels/import", strings.NewReader(strings.Repeat("x", maxTransfer+1))))
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "import file is too large") {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestServeHTTPImportPreservesPartialErrors(t *testing.T) {
+	admin := &fakeAdmin{importResult: api.ChannelTransferResult{
+		CreatedChannels: []string{"good"}, UpdatedChannels: []string{}, SavedModels: 1, SavedTiers: 0,
+		Errors: []string{"channel bad: unsafe baseUrl", "channel good model m1 tier 0: prices must be non-negative"},
+	}}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	body := `{"format":"bashart.system-channels","version":1,"channels":[{"name":"good","baseUrl":"https://api.example.com","models":[{"modelKey":"m1","capability":"text","protocol":"p"}]}]}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channels/import", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var result api.ChannelTransferResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Errors) != 2 || result.Errors[0] != admin.importResult.Errors[0] || result.Errors[1] != admin.importResult.Errors[1] {
+		t.Fatalf("partial errors lost: %+v", result.Errors)
 	}
 }

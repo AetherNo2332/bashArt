@@ -1,3 +1,5 @@
+// axis: drama.prompt | root: Verdict
+
 // Package prompt owns the D07 prompt and media-segment bounds: a video prompt
 // must still carry at least 300 characters after the reference-image header,
 // an over-long prompt may be condensed at most twice, and a segment lasts

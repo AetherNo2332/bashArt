@@ -6,11 +6,11 @@
 backend/internal/canvas2/
 ├── node/        节点类型与字段声明（唯一声明源）+ 字段级写入与校验（FieldWrite / Validate）
 ├── view/        字段行 → 节点视图（读模型装配）+ 字段版本区间
-├── slot/        槽位值模型：Kind/Label/Role/Source 四字段与 Parse/Encode（值形状）
+├── slot/        槽位值模型：Kind/Label/Role/Source 四字段与 Parse/Encode（值形状）；Kind 取值词表归声明轴 `node`（本包按符号引用）
 ├── constraint/  参考/关联字段约束求值：按 node 声明 `Field.Ref` 求值的纯引擎（无 IO、无类型分支；2026-12-17 裁决新增）
 ├── edge/        连线投影（只读，不落库）
-├── refs/        引用归一：槽位 + @ + 资产 → ref1..N（画布语义的最后一站）
-├── submission/  提交视图（只读）：内容 + 设定 + ref1..N，供 task 提交生成任务读取（canvas 不直接连 generation）
+├── refs/        引用归一：槽位 + @ + 资产 → ref1..N（画布语义的最后一站；`@mention` 属引用归一轴，不作为独立能力轴——2026-12-23 裁决；落地为**包内文件级拆分**：`refs.go` 导出面 + `normalize.go` 归一轴 + `mention.go` @ 解析子集，**未**新建独立子包——提交 `a7d39686f`）
+├── submission/  提交视图（只读）：内容 + 设定 + ref1..N，供 task 提交生成任务读取（canvas 不直接连 generation）；并先判该节点类型**是否承载生成提交**——不承载即以 `not_submittable` 拒绝（判据取自 `node` 声明表事实，非 `offers` 引用源能力，见 `02` §5.1 补记）
 ├── write/       提交内核：幂等、CAS、回执、变更集
 ├── read/        读面：文档、历史
 ├── port/        端口接口（model catalog / eventbus / assets / authz）
@@ -46,7 +46,7 @@ backend/internal/canvas2/
 硬约束：
 
 1. `node` 只依赖 `model` / `identity` 这类 foundation 包，不依赖 canvas2 内其他包。
-2. `view`、`slot`、`edge` 只向下依赖 `node`，彼此不互相 import（`edge` 同时要 node + slot 时，由调用方传入已解析的 slot，不反向依赖 `slot` 的实现）。
+2. `view`、`slot`、`edge` 只向下依赖 `node`，彼此不互相 import（`edge` 同时要 node + slot 时，由调用方传入已解析的 slot，不反向依赖 `slot` 的实现）。`slot → node` 现已是**生产边**（槽位 Kind 词表归位声明轴，提交 `5fe0fca24`），登记条目在唯一真源 `backend/scripts/arch/dag.txt:63`。
 3. `write`、`read` 可以依赖 `node`、`view`、`slot`、`refs`，但**不得依赖 `edge`**（投影不是写路径输入，也不是解析输入）。
 3a. `constraint`（2026-12-17 裁决新增）只依赖 `node` 与 `slot`；`write` 额外依赖 `constraint`（纯门面边，写核不写规则）；`view` / `read` / `refs` / `submission` / `edge` 不 import `constraint`。细则见 `docs/design/gen2/canvas-reference-constraint-module-2026-12-17.md`。
 4. `refs` 只依赖 `node` 与 `slot`：它是"槽位 → ref1..N"的唯一实现，不得 import `edge` / `view` / `write`（详见 `07`）。
@@ -105,7 +105,7 @@ task / generation / eventbus / assets / authz ──► adapters
 | --- | --- |
 | `node` | 新写；字段清单可对照 `capability/builtin.go` 重排，不搬 Descriptor 结构 |
 | `view` | 新写；只做"字段行 → 节点视图 + 字段版本区间"，不搬 canvas1 的 Document/快照差分 |
-| `slot` | 新写（canvas1 没有统一模型）：槽位值模型 `Slot{Kind,Label,Role,Source}` 与解析（`slot.Parse/Encode`） |
+| `slot` | 新写（canvas1 没有统一模型）：槽位值模型 `Slot{Kind,Label,Role,Source}` 与解析（`slot.Parse/Encode`）；**Kind 取值词表归声明轴 `node`**（`node.SlotKind*` 常量 + `node.IsSlotKind`），本包按符号引用、不另写一份枚举 |
 | `constraint` | 新写（2026-12-17 裁决）：节点参考/关联关系字段的声明驱动纯求值引擎；规则来自 `node` 的 `Field.Ref` / `offers`，替代 canvas1 `connection.Validate` + `references.reconcile` + 前端镜像的四处校验；写核在 `plan` 内调用，违规整条拒绝（见 `canvas-reference-constraint-module-2026-12-17.md`） |
 | `edge` | 新写；`canvas/connection` 只作输入格式参考 |
 | `submission` | 参考 `canvas/references` 的解析思路，新写；只产出视图，不做冻结 |

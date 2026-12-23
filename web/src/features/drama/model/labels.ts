@@ -1,3 +1,5 @@
+import type { DramaProjectStatus } from './types'
+
 export const errorKeys = {
   featureDisabled: 'drama.error.featureDisabled',
   conflict: 'drama.error.conflict',
@@ -51,3 +53,15 @@ export const actionKeys = {
   reconcile: 'drama.reconcile',
   advance: 'drama.advance',
 } as const
+
+/** 项目状态 → 文案键。 */
+export function projectStatusKey(status: DramaProjectStatus) {
+  return (
+    {
+      running: 'drama.status.running',
+      paused: 'drama.status.paused',
+      draft: 'drama.status.draft',
+      completed: 'drama.status.completed',
+    } as const
+  )[status]
+}

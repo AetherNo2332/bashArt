@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"bashart/backend/capability/billing/admin"
 	"bashart/backend/capability/billing/api"
 	"bashart/backend/capability/billing/order"
 	"bashart/backend/capability/billing/pricing"
@@ -37,17 +38,22 @@ type Module struct {
 	// order facade writes through.
 	orderStore api.Orders
 	// shop is the redeem-code seam retained for the administrator disable axis.
-	shop    api.Shop
-	refunds *refund.T
-	records *records.T
-	ledger  api.Ledger
-	audit   auditmodel.Sink
-	now     func() time.Time
-	newID   func() (string, error)
+	shop     api.Shop
+	refunds  *refund.T
+	records  *records.T
+	accounts *admin.T
+	ledger   api.Ledger
+	audit    auditmodel.Sink
+	now      func() time.Time
+	newID    func() (string, error)
 }
 
-// The administrator read contract is implemented by forwarding to records.
-var _ api.AdminRead = (*Module)(nil)
+// The administrator read contracts are implemented by forwarding to records
+// and to the dedicated admin account-snapshot subpackage.
+var (
+	_ api.AdminRead           = (*Module)(nil)
+	_ api.AdminAccountsReader = (*Module)(nil)
+)
 
 // New is the only constructor of the billing capability.
 func New(deps api.Deps) (*Module, error) {
@@ -99,6 +105,10 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	accountsT, err := admin.New(admin.Deps{Ledger: deps.Ledger})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{
 		pricing:    pricingT,
 		wallet:     walletT,
@@ -107,6 +117,7 @@ func New(deps api.Deps) (*Module, error) {
 		shop:       deps.Shop,
 		refunds:    refundT,
 		records:    recordsT,
+		accounts:   accountsT,
 		ledger:     deps.Ledger,
 		audit:      deps.Audit,
 		now:        deps.Now,
@@ -804,6 +815,12 @@ func (m *Module) GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCo
 // ListBillingOrders pages the administrator billing order list.
 func (m *Module) ListBillingOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
 	return m.records.ListBillingOrders(ctx, query)
+}
+
+// AdminAccounts projects balance snapshots for a bounded set of user IDs from
+// billing-owned account rows only.
+func (m *Module) AdminAccounts(ctx context.Context, userIDs []string) (map[string]api.Account, error) {
+	return m.accounts.Snapshots(ctx, userIDs)
 }
 
 // DisableRedeemBatch disables one unredeemed batch and its unredeemed codes,

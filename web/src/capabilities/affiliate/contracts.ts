@@ -51,6 +51,20 @@ export interface AffiliateSettings {
   rate_bps: number
 }
 
+/**
+ * 管理端推广者详情 wire（GET `/affiliate/admin/promoters/:user_id` 200）。
+ * `stats` 复用用户侧同名聚合统计 `AffiliateReferralStats`，不另写镜像类型；
+ * 策略快照（`enabled` / `mode` / `rate_bps`）复用既有 `AffiliateSettings` 字段口径。
+ */
+export interface AffiliateAdminPromoterWire {
+  user_id: string
+  code: string
+  rate_bps: number
+  enabled: boolean
+  mode: string
+  stats: AffiliateReferralStats
+}
+
 /** 后台佣金列表的一行（后端 CommissionRecord DTO）。 */
 export interface AffiliateCommissionRecord {
   id: string

@@ -1,3 +1,5 @@
+// axis: drama.packages | root: none
+
 package drama
 
 import (

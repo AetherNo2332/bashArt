@@ -3,7 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { keys } from './queries'
 import type { DramaWorkspacePorts } from '../model/ports'
 import type { Summary } from '../model/types'
-import { filterEpisodes, failureReason, episodeActions, lifecycle } from '../model/rules'
+import { filterEpisodes } from '../model/episodes.rules'
+import { failureReason } from '../model/errors.rules'
+import { episodeActions, lifecycle } from '../model/lifecycle.rules'
 
 export function useDramaStudio(ports: DramaWorkspacePorts, id: string, episodeId?: string) {
   const { userScope: user = 'isolated', projectRead, episodeFlow, workCommand, dispatch } = ports

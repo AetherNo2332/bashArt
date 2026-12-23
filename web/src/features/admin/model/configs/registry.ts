@@ -48,6 +48,21 @@ const COL_LOCATION: ConfigColumn = { key: 'storageLocation', labelKey: 'admin.co
 const COL_DAY: ConfigColumn = { key: 'day', labelKey: 'admin.column.day' }
 const COL_CHECKED: ConfigColumn = { key: 'checked', labelKey: 'admin.column.checked' }
 const COL_MISMATCHED: ConfigColumn = { key: 'mismatched', labelKey: 'admin.column.mismatched' }
+const COL_PAYMENT_METHODS: ConfigColumn = { key: 'paymentMethods', labelKey: 'admin.column.paymentMethods' }
+const COL_VERSION: ConfigColumn = { key: 'version', labelKey: 'admin.column.version' }
+const COL_STOCK: ConfigColumn = { key: 'stock', labelKey: 'admin.column.stock' }
+
+const PAYMENT_SETTINGS_FIELDS: readonly ConfigField[] = [
+  { key: 'defaultCurrency', labelKey: 'admin.field.defaultCurrency', kind: 'text', required: true },
+  {
+    key: 'usdCnyRateMicros',
+    labelKey: 'admin.field.usdCnyRateMicros',
+    kind: 'number',
+    required: true,
+    min: 1,
+    hintKey: 'admin.field.usdCnyRateMicros.hint',
+  },
+]
 
 // ── 表单字段定义 ────────────────────────────────────────────────────────────
 
@@ -526,6 +541,99 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
         { key: 'memo', labelKey: 'admin.column.memo' },
       ],
     },
+  },
+  {
+    id: 'payment-channels',
+    group: 'C',
+    route: '/admin/payment-channels',
+    titleKey: 'admin.config.payment-channels.title',
+    descriptionKey: 'admin.config.payment-channels.description',
+    kind: 'list',
+    // 渠道目录（字段声明 / 支付方式 / 能力 / 过期策略）与脱敏配置全由后端 manifest 派生。
+    port: 'listPaymentChannelConfigs',
+    columns: [COL_CHANNEL, COL_STATUS, COL_PAYMENT_METHODS, COL_VERSION, COL_TIME],
+    actions: [
+      {
+        key: 'refreshCatalog',
+        labelKey: 'admin.action.refreshPaymentChannelCatalog',
+        variant: 'ghost',
+        intent: 'refreshPaymentChannelCatalog',
+      },
+    ],
+    rowActions: [
+      {
+        key: 'configure',
+        labelKey: 'admin.action.configurePaymentChannel',
+        variant: 'outline',
+        intent: 'editPaymentChannelConfig',
+      },
+      {
+        key: 'enable',
+        labelKey: 'admin.action.enable',
+        variant: 'outline',
+        intent: 'enablePaymentChannel',
+      },
+      {
+        key: 'probe',
+        labelKey: 'admin.action.probe',
+        variant: 'ghost',
+        intent: 'probePaymentChannel',
+      },
+    ],
+  },
+  {
+    id: 'payment-products',
+    group: 'C',
+    route: '/admin/payment-products',
+    titleKey: 'admin.config.payment-products.title',
+    descriptionKey: 'admin.config.payment-products.description',
+    kind: 'list',
+    // 后端仅提供商品写路由（POST /products、PUT /products/{id}、POST /products/{id}/active），
+    // 无商品列表 GET；读轴诚实标记为缺口，不伪造商品目录。
+    gap: 'B-06',
+    gapLabelKey: 'admin.gap.paymentProductsRead',
+    port: 'listPaymentProducts',
+    columns: [COL_NAME, COL_KIND, COL_AMOUNT, COL_CURRENCY, COL_STOCK, COL_STATUS, COL_TIME],
+    actions: [
+      {
+        key: 'new',
+        labelKey: 'admin.action.createPaymentProduct',
+        variant: 'default',
+        intent: 'createPaymentProduct',
+      },
+    ],
+    rowActions: [
+      {
+        key: 'edit',
+        labelKey: 'admin.common.edit',
+        variant: 'outline',
+        intent: 'updatePaymentProduct',
+      },
+      {
+        key: 'activate',
+        labelKey: 'admin.action.activate',
+        variant: 'outline',
+        intent: 'activatePaymentProduct',
+      },
+    ],
+  },
+  {
+    id: 'payment-settings',
+    group: 'C',
+    route: '/admin/payment-settings',
+    titleKey: 'admin.config.payment-settings.title',
+    descriptionKey: 'admin.config.payment-settings.description',
+    kind: 'form',
+    port: 'getPaymentSettings',
+    fields: PAYMENT_SETTINGS_FIELDS,
+    actions: [
+      {
+        key: 'save',
+        labelKey: 'admin.action.updatePaymentSettings',
+        variant: 'default',
+        intent: 'updatePaymentSettings',
+      },
+    ],
   },
   {
     id: 'credit-operations',

@@ -1,7 +1,9 @@
-// Package transfer owns the portable channel configuration envelope rules:
-// format/version gatekeeping, size bounds, credential-free serialization shape
-// and wire codec. All rules are deterministic and IO-free; persistence and
-// upsert orchestration live in the channeladmin Module.
+// axis: channeladmin.transfer | root: Version
+
+// Package transfer enforces the portable channel configuration envelope rules:
+// version gatekeeping, size bounds, credential-free serialization shape and
+// wire codec. All rules are deterministic and IO-free; persistence and upsert
+// orchestration live in the channeladmin Module.
 package transfer
 
 import (
@@ -12,8 +14,8 @@ import (
 const (
 	// FormatBashart is the envelope format this deployment emits.
 	FormatBashart = api.FormatBashart
-	// FormatLegacyYingce is accepted on import for wire compatibility with the
-	// legacy "yingce.system-channels" export files. It is never emitted.
+	// FormatLegacyYingce is the label emitted by the legacy deployment. The
+	// format field is accepted on import but never used as a gate.
 	FormatLegacyYingce = api.FormatLegacyYingce
 	// Version is the current envelope schema version.
 	Version = api.TransferVersion
@@ -39,10 +41,7 @@ func New(deps Deps) (*T, error) {
 	return &T{inner: inner}, nil
 }
 
-// IsAcceptedFormat reports whether the format label is admitted on import.
-func (t *T) IsAcceptedFormat(format string) bool { return t.inner.IsAcceptedFormat(format) }
-
-// ValidateEnvelope checks format/version/size/name invariants. It returns
+// ValidateEnvelope checks version/size/name invariants. It returns
 // api.ErrInvalidTransfer for any violation.
 func (t *T) ValidateEnvelope(payload api.ChannelTransferFile) error {
 	return t.inner.ValidateEnvelope(payload)

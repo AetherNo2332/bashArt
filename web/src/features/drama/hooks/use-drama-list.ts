@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { keys } from './queries'
+import { failureReason } from '../model/errors.rules'
 import {
-  failureReason,
+  countByStatus,
   emptyProjectFilter,
   filterProjects,
   sortProjects,
-  countByStatus,
   type ProjectFilter,
-} from '../model/rules'
+} from '../model/projects.rules'
 import type { DramaProjectReadPort } from '../model/ports'
 import type { DramaProject, DramaProjectStatus } from '../model/types'
 export interface DramaListApi {

@@ -1,4 +1,6 @@
-// Package retention owns the delivery-log retention job: rows older than 90
+// axis: mail.retention | root: Swept
+
+// Package retention runs the delivery-log retention job: rows older than 90
 // days are deleted, and only the instance that holds the shared lease may run
 // the delete.
 package retention

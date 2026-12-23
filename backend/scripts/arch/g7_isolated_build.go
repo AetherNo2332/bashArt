@@ -54,6 +54,23 @@ func isolatedTargets(fsys fs.FS, root string) ([]string, error) {
 	return out, nil
 }
 
+// scopedTargets keeps the targets that live under the scope prefix. The
+// printed target count must describe what is really built, so the scope is
+// applied before the count is printed.
+func scopedTargets(targets []string, scope string) []string {
+	prefix := strings.Trim(scope, "/")
+	if prefix == "" {
+		return targets
+	}
+	var out []string
+	for _, rel := range targets {
+		if strings.HasPrefix(rel, prefix) {
+			out = append(out, rel)
+		}
+	}
+	return out
+}
+
 // runIsolated executes `go build` then `go test -race` per target package.
 func runIsolated(moduleDir string, targets []string, scope string, progress func(string)) []Finding {
 	var out []Finding

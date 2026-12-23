@@ -1,0 +1,76 @@
+# Stock api/ contract files frozen on 2026-12-23.
+#
+# Ruling (docs/design/gen2/api-contract-axis-split-2026-12-23.md §0):
+# stock api files stay as they are (no hard split); a NEW api file holds one
+# axis per file and declares it with "// axis: <axis id> | root: <anchor>".
+#
+# Read by the axis declaration observe channel (g5_axis_declaration.go): an api
+# file listed here may carry no declaration line without a note; an api file
+# NOT listed here that carries no declaration line is reported as
+# G5-OBS-AXIS-API-UNDECLARED (observe only, never a Finding).
+#
+# This is a FREEZE LEDGER for this observe channel, not a baseline for hard
+# rules (hard rules keep zero baseline). Do not add entries: new api files
+# must declare their axis. Remove a line when the stock file declares one.
+capability/agentgateway/api/contract.go
+capability/agentgateway/api/deps.go
+capability/agentgateway/api/errors.go
+capability/announcements/api/contract.go
+capability/announcements/api/deps.go
+capability/announcements/api/errors.go
+capability/audit/api/contract.go
+capability/audit/api/deps.go
+capability/audit/api/errors.go
+capability/billing/api/contract.go
+capability/billing/api/deps.go
+capability/billing/api/errors.go
+capability/channeladmin/api/analytics.go
+capability/channeladmin/api/contract.go
+capability/channeladmin/api/deps.go
+capability/channeladmin/api/errors.go
+capability/eventbus/api/contract.go
+capability/eventbus/api/deps.go
+capability/eventbus/api/errors.go
+capability/generation/api/contract.go
+capability/generation/api/deps.go
+capability/generation/api/errors.go
+capability/logicalmodel/api/contract.go
+capability/logicalmodel/api/deps.go
+capability/logicalmodel/api/errors.go
+capability/mail/api/contract.go
+capability/mail/api/deps.go
+capability/mail/api/errors.go
+capability/payment/api/channel.go
+capability/payment/api/contract.go
+capability/payment/api/deps.go
+capability/payment/api/errors.go
+capability/policysettings/api/contract.go
+capability/policysettings/api/deps.go
+capability/policysettings/api/errors.go
+capability/protocol/api/contract.go
+capability/protocol/api/deps.go
+capability/protocol/api/errors.go
+capability/provider/api/contract.go
+capability/provider/api/deps.go
+capability/provider/api/errors.go
+capability/storagequota/api/contract.go
+capability/storagequota/api/deps.go
+capability/storagequota/api/errors.go
+capability/task/api/contract.go
+capability/task/api/deps.go
+capability/task/api/errors.go
+capability/task/api/logs.go
+capability/task/api/providerquery.go
+modules/canvas/api/contract.go
+modules/canvas/api/deps.go
+modules/canvas/api/dto.go
+modules/canvas/api/errors.go
+modules/drama/api/contract.go
+modules/drama/api/deps.go
+modules/drama/api/errors.go
+modules/project/api/contract.go
+modules/project/api/deps.go
+modules/project/api/errors.go
+modules/workbench/api/contract.go
+modules/workbench/api/deps.go
+modules/workbench/api/errors.go

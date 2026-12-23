@@ -1,4 +1,6 @@
-// Package location owns one invariant: a read, signed-URL, delete or offload
+// axis: assets.location | root: T
+
+// Package location enforces one invariant: a read, signed-URL, delete or offload
 // operation is resolved to the object-storage backend bound to the resource's
 // immutable placement snapshot. The capability decides which snapshot applies;
 // the backend resolver (assembly side) opens the sealed credential and builds

@@ -16,7 +16,9 @@ import (
 	"unicode/utf8"
 
 	"bashart/backend/capability/agentgateway"
+	agentgatewayapi "bashart/backend/capability/agentgateway/api"
 	"bashart/backend/capability/agentgateway/operations"
+	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/toolapi"
@@ -146,59 +148,59 @@ func agentWorkerCanonicalArguments(raw json.RawMessage) (json.RawMessage, error)
 func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, r *http.Request) {
 	claims, err := h.authenticate(r)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	var req agentWorkerToolInvokeRequest
 	if err := agentWorkerDecodeJSON(r, agentWorkerMaxInvokeBodyBytes, &req); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	owner := strings.TrimSpace(req.OwnerUserID)
 	if owner == "" {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
 		return
 	}
 	if err := agentgateway.RequireDelegatedOwner(claims, owner); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	runID := strings.TrimSpace(req.RunID)
 	if runID == "" || len(runID) > agentWorkerMaxRunIDLength {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "run_id is required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "run_id is required", false))
 		return
 	}
 	operationID := strings.TrimSpace(req.OperationID)
 	if operationID == "" || len(operationID) > agentWorkerMaxOperationIDLength {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "operation_id is required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "operation_id is required", false))
 		return
 	}
 	idemKey := strings.TrimSpace(req.IdemKey)
 	if idemKey == "" || len(idemKey) > agentWorkerMaxIdemKeyLength {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "idem_key is required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "idem_key is required", false))
 		return
 	}
 	toolName := strings.TrimSpace(req.ToolName)
 	if toolName == "" || len(toolName) > agentWorkerMaxToolNameLength {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "tool_name is required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "tool_name is required", false))
 		return
 	}
 	if req.ToolVersion < 1 {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "tool_version must be positive", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "tool_version must be positive", false))
 		return
 	}
 	if req.Scope == nil || strings.TrimSpace(req.Scope.Type) == "" || strings.TrimSpace(req.Scope.ID) == "" {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope.type and scope.id are required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "scope.type and scope.id are required", false))
 		return
 	}
 	scope := agentWorkerScopeRef{Type: strings.TrimSpace(req.Scope.Type), ID: strings.TrimSpace(req.Scope.ID)}
 	if len(scope.Type) > 64 || len(scope.ID) > agentWorkerMaxScopeIDLength {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope is invalid", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "scope is invalid", false))
 		return
 	}
 	if req.Control == nil || strings.TrimSpace(req.Control.WorkerID) == "" || strings.TrimSpace(req.Control.LeaseID) == "" ||
 		req.Control.Fence < 1 || len(req.Control.WorkerID) > agentWorkerMaxWorkerIDLength || len(req.Control.LeaseID) > agentWorkerMaxRunIDLength {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "control worker_id, lease_id and fence are required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "control worker_id, lease_id and fence are required", false))
 		return
 	}
 	control := AgentWorkerControlRef{
@@ -208,11 +210,11 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 	}
 	args, aerr := agentWorkerCanonicalArguments(req.Args)
 	if aerr != nil {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "args must be a JSON object", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "args must be a JSON object", false))
 		return
 	}
 	if len(args) > 1<<20 {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "args are too large", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "args are too large", false))
 		return
 	}
 
@@ -224,14 +226,14 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 			return
 		}
 		if errors.Is(oerr, identityapi.ErrDenied) || errors.Is(oerr, identityapi.ErrUnauthenticated) {
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
 			return
 		}
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "owner directory is unavailable", true))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "owner directory is unavailable", true))
 		return
 	}
 	if principal.Status != "active" || principal.UserID != owner {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
 		return
 	}
 
@@ -242,10 +244,10 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		}
 		var platformErr *agentgateway.PlatformError
 		if errors.As(verr, &platformErr) && platformErr != nil {
-			agentgateway.WritePlatformError(w, platformErr)
+			agentgatewayhttp.WritePlatformError(w, platformErr)
 			return
 		}
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusConflict, "lease_lost", "control lease verification failed", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusConflict, "lease_lost", "control lease verification failed", false))
 		return
 	}
 
@@ -253,15 +255,15 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 	// silently upgraded or resolved to another provider.
 	spec, provider, rerr := h.catalog.Resolve(toolapi.Name(toolName), req.ToolVersion)
 	if rerr != nil || provider == nil {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "tool is not available at the requested version", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "tool is not available at the requested version", false))
 		return
 	}
 	if !agentWorkerToolSurfaceMatches(spec.Surfaces) {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "forbidden", "tool is not available on the agent surface", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "forbidden", "tool is not available on the agent surface", false))
 		return
 	}
 	if !agentWorkerScopeEnabled(scope.Type) || !agentWorkerToolScopeMatches(spec.Scopes, scope.Type) {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "scope_not_enabled", "scope is not enabled for this tool", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "scope_not_enabled", "scope is not enabled for this tool", false))
 		return
 	}
 
@@ -269,7 +271,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 	// the business provider still authorizes the concrete target itself.
 	targetKind := agentWorkerIdentityTargetKind(scope.Type)
 	if targetKind == "" {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "scope_not_enabled", "scope is not enabled", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "scope_not_enabled", "scope is not enabled", false))
 		return
 	}
 	capability := identityapi.Capability("read")
@@ -283,22 +285,22 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 			return
 		}
 		if errors.Is(aerr, identityapi.ErrUnavailable) {
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "scope target authorization is unavailable", true))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "scope target authorization is unavailable", true))
 			return
 		}
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "forbidden", "scope target is not authorized", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "forbidden", "scope target is not authorized", false))
 		return
 	}
 
 	// Input schema is a platform validation: invalid args never become a
 	// provider call, a business result or a durable intent.
 	if err := validateAgentWorkerToolArgs(spec.InputSchema, args); err != nil {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "args do not match the tool input schema", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "args do not match the tool input schema", false))
 		return
 	}
 	argsDigest, derr := agentWorkerArgsDigest(args)
 	if derr != nil {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "args are invalid", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "args are invalid", false))
 		return
 	}
 	bindingDigest, bderr := agentWorkerOperationBindingDigest(agentWorkerOperationBinding{
@@ -306,7 +308,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		ToolVersion: req.ToolVersion, ArgsDigest: argsDigest, Scope: scope,
 	})
 	if bderr != nil {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "operation binding could not be computed", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "operation binding could not be computed", false))
 		return
 	}
 	scopeJSONBytes, _ := json.Marshal(scope)
@@ -319,12 +321,12 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		if r.Context().Err() != nil {
 			return
 		}
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "operation journal is unavailable", true))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "operation journal is unavailable", true))
 		return
 	}
 	if found {
 		if !agentWorkerOperationMatches(existing, owner, runID, operationID, toolName, req.ToolVersion, bindingDigest, scopeJSON) {
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idem_key was reused with a different request", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idem_key was reused with a different request", false))
 			return
 		}
 		h.writeAgentWorkerExistingOperation(w, existing)
@@ -335,7 +337,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 	// valid Go-signed credential bound to this exact operation. There is no
 	// by_policy auto-allow and no fallback to Node's own approved flag.
 	if err := h.checkAgentWorkerToolApproval(&req, owner, scope, spec, argsDigest); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 
@@ -346,7 +348,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		Args:   args, IdemKey: idemKey,
 	}
 	if err := toolapi.ValidateCall(call); err != nil {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "tool call is invalid", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "tool call is invalid", false))
 		return
 	}
 
@@ -362,11 +364,11 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		}
 		switch {
 		case errors.Is(berr, operations.ErrIdempotencyConflict):
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idem_key was reused with a different request", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idem_key was reused with a different request", false))
 		case errors.Is(berr, operations.ErrInvalid):
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "operation intent is invalid", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "operation intent is invalid", false))
 		default:
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "operation intent could not be recorded", true))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "operation intent could not be recorded", true))
 		}
 		return
 	}
@@ -374,7 +376,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 		// A concurrent request recorded (or completed) this operation first.
 		// Never call the provider a second time.
 		if !agentWorkerOperationMatches(entry, owner, runID, operationID, toolName, req.ToolVersion, bindingDigest, scopeJSON) {
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idem_key was reused with a different request", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idem_key was reused with a different request", false))
 			return
 		}
 		h.writeAgentWorkerExistingOperation(w, entry)
@@ -412,11 +414,11 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolInvoke(w http.ResponseWriter, 
 	if persistErr != nil {
 		switch {
 		case errors.Is(persistErr, operations.ErrIdempotencyConflict):
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idem_key was reused with a different request", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusConflict, "idempotency_conflict", "idem_key was reused with a different request", false))
 		default:
 			// The provider may have committed. Keep the row as intent and tell
 			// the caller to reconcile through /tools/result before retrying.
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "tool result was not recorded; query tools/result before retrying", true))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "tool result was not recorded; query tools/result before retrying", true))
 		}
 		return
 	}
@@ -435,30 +437,30 @@ func (h *AgentWorkerPlatform) writeAgentWorkerExistingOperation(w http.ResponseW
 	case operations.StatusSucceeded, operations.StatusFailed:
 		writeAgentWorkerStoredBusinessResult(w, entry.ResultJSON)
 	case operations.StatusIntent:
-		agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerToolResultResponse{Found: true, Status: operations.StatusIntent})
+		agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerToolResultResponse{Found: true, Status: operations.StatusIntent})
 	default:
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "stored operation state is invalid", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "stored operation state is invalid", false))
 	}
 }
 
 func (h *AgentWorkerPlatform) serveAgentWorkerToolResult(w http.ResponseWriter, r *http.Request) {
 	claims, err := h.authenticate(r)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	var req agentWorkerToolResultRequest
 	if err := agentWorkerDecodeJSON(r, agentWorkerMaxResultBodyBytes, &req); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	owner := strings.TrimSpace(req.OwnerUserID)
 	if owner == "" {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
 		return
 	}
 	if err := agentgateway.RequireDelegatedOwner(claims, owner); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	runID := strings.TrimSpace(req.RunID)
@@ -466,7 +468,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolResult(w http.ResponseWriter, 
 	idemKey := strings.TrimSpace(req.IdemKey)
 	if runID == "" || len(runID) > agentWorkerMaxRunIDLength || operationID == "" || len(operationID) > agentWorkerMaxOperationIDLength ||
 		idemKey == "" || len(idemKey) > agentWorkerMaxIdemKeyLength {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "run_id, operation_id and idem_key are required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "run_id, operation_id and idem_key are required", false))
 		return
 	}
 	entry, found, gerr := h.journal.Get(r.Context(), owner, idemKey)
@@ -474,35 +476,35 @@ func (h *AgentWorkerPlatform) serveAgentWorkerToolResult(w http.ResponseWriter, 
 		if r.Context().Err() != nil {
 			return
 		}
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "operation journal is unavailable", true))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "operation journal is unavailable", true))
 		return
 	}
 	// Cross-owner rows are keyed by owner and cannot be found. A row for a
 	// different run/operation is not the requested operation and is reported
 	// as not found, never as a result.
 	if !found || entry.OwnerUserID != owner || entry.RunID != runID || entry.OperationID != operationID {
-		agentgateway.WritePlatformJSON(w, http.StatusOK, map[string]any{"found": false})
+		agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, map[string]any{"found": false})
 		return
 	}
 	switch entry.Status {
 	case operations.StatusIntent:
-		agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerToolResultResponse{Found: true, Status: operations.StatusIntent})
+		agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerToolResultResponse{Found: true, Status: operations.StatusIntent})
 	case operations.StatusSucceeded, operations.StatusFailed:
 		if !json.Valid([]byte(entry.ResultJSON)) || strings.TrimSpace(entry.ResultJSON) == "" {
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "stored tool result is corrupt", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "stored tool result is corrupt", false))
 			return
 		}
-		agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerToolResultResponse{
+		agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerToolResultResponse{
 			Found: true, Status: entry.Status, Result: json.RawMessage(entry.ResultJSON),
 		})
 	default:
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "stored operation state is invalid", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "stored operation state is invalid", false))
 	}
 }
 
 func writeAgentWorkerStoredBusinessResult(w http.ResponseWriter, resultJSON string) {
 	if !json.Valid([]byte(resultJSON)) || strings.TrimSpace(resultJSON) == "" {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "stored tool result is corrupt", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "stored tool result is corrupt", false))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -511,7 +513,7 @@ func writeAgentWorkerStoredBusinessResult(w http.ResponseWriter, resultJSON stri
 }
 
 func writeAgentWorkerJSON(w http.ResponseWriter, body any) {
-	agentgateway.WritePlatformJSON(w, http.StatusOK, body)
+	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, body)
 }
 
 func agentWorkerOperationMatches(existing operations.Entry, owner, runID, operationID, toolName string, toolVersion int, bindingDigest, scopeJSON string) bool {
@@ -539,22 +541,22 @@ func (h *AgentWorkerPlatform) checkAgentWorkerToolApproval(req *agentWorkerToolI
 		return nil
 	}
 	if credential == "" {
-		return agentgateway.NewPlatformError(http.StatusForbidden, "approval_required", "an approval credential is required for this tool", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "approval_required", "an approval credential is required for this tool", false)
 	}
 	claims, err := agentgateway.VerifyApproval(credential, h.approvalKey, h.now(), h.skew)
 	if err != nil {
 		// The shared verifier classifies an expired credential with a sentinel
 		// distinct from malformed, forged or wrongly-bound tokens.
-		if errors.Is(err, agentgateway.ErrApprovalExpired) {
-			return agentgateway.NewPlatformError(http.StatusForbidden, "approval_expired", "approval credential has expired", false)
+		if errors.Is(err, agentgatewayapi.ErrApprovalExpired) {
+			return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "approval_expired", "approval credential has expired", false)
 		}
-		return agentgateway.NewPlatformError(http.StatusForbidden, "approval_invalid", "approval credential is invalid", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "approval_invalid", "approval credential is invalid", false)
 	}
 	if claims.OwnerUserID != owner || claims.RunID != req.RunID || claims.OperationID != req.OperationID ||
 		claims.ToolName != req.ToolName || claims.ToolVersion != req.ToolVersion ||
 		claims.CallDigest != argsDigest || claims.Target.Type != scope.Type || claims.Target.ID != scope.ID ||
 		claims.DefinitionID != h.definitionID || claims.DefinitionVersion != h.definitionVersion {
-		return agentgateway.NewPlatformError(http.StatusForbidden, "approval_invalid", "approval credential does not match the operation", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusForbidden, "approval_invalid", "approval credential does not match the operation", false)
 	}
 	return nil
 }

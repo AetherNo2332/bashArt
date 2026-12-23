@@ -70,6 +70,8 @@ type Ref struct {
 | `literal` 不可解析 | `invalid_reference` | `refs` |
 | 提示词里的 `@` 指向不存在的槽位 | 写入即失败 | `write`（见 `03` §4） |
 | 数量 / 时长 / 比例超出模型能力 | `capability_unsupported` | `generation` |
+| 节点类型**不承载生成提交**（如 `draw`——它是 `media.image` 引用源，却不承载生成） | `not_submittable` | `submission`（判据：该类型声明了模型选择字段，见 `02` §5.1 补记） |
+| 承载生成提交但没选出模型 | `model_missing` | `submission` |
 
 `refs` 不补空位、不吞掉坏引用、不静默降级：少一个就整体失败。让 worker 收到"第 3 张不存在"是最贵的失败方式。
 
@@ -88,6 +90,7 @@ task          :  只存 ref1..N + 冻结 settings + fingerprint
 - `refs` 只依赖 `node` 与 `slot`；不得 import `edge`、`view`、`write`。
 - 交给 `task` 的结构体不得出现 `nodeId` / `slotId` / `canvasId` / `scopeId` 字段名，沿用形状泄漏检查（出现即拒）。
 - `@` 展开只允许在 `refs`；其它包出现"`@` + 字符串替换"视为第二实现。
+- **`@mention` 解析是引用归一轴的子集，不是第二条轴（2026-12-23 裁决，已落地）**：包内按「一轴一文件」拆分——`refs.go` 导出面、`normalize.go` 归一轴、`mention.go` 承载 @ 解析**子集**（**未**新建独立子包）。`mention.go` 不自带声明真源，失败语义复用归一（`invalid_command` + `mention_unresolved`）。见 `../technical-debt-ledger.md` DEBT-CANVAS-AX-03（提交 `a7d39686f`）。
 - **写入期约束不归 `refs`（2026-12-17 裁决，见 `canvas-reference-constraint-module-2026-12-17.md`）**：参考/关联关系字段的写入期校验（槽位形状、Kind/Role/Source/上限、自连/重复/成环、`scopeId` 容器目标）由域内纯引擎 `constraint` 按 `node` 声明 `Field.Ref` 求值，`write.plan` 在入事务前调用；`refs` / `submission` / `edge` 不 import `constraint`，也不重复这些检查。`refs` 只做提交前快照层的归一与失效判定（`stale_binding` / `invalid_reference`），与写入期约束分层不重叠。
 
 ## 10. 与 05 的关系

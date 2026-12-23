@@ -13,6 +13,7 @@ import (
 
 	"bashart/backend/capability/agentgateway"
 	"bashart/backend/capability/agentgateway/operations"
+	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/foundation/toolapi"
@@ -213,12 +214,12 @@ func (h *AgentWorkerPlatform) Register(mux *http.ServeMux) {
 // is written to the response.
 func (h *AgentWorkerPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h == nil {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusInternalServerError, "internal", "agent worker platform is not wired", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusInternalServerError, "internal", "agent worker platform is not wired", false))
 		return
 	}
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
 		return
 	}
 	switch r.URL.Path {
@@ -231,14 +232,14 @@ func (h *AgentWorkerPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	case agentgateway.PlatformBasePath + "/context/fetch":
 		h.serveAgentWorkerContextFetch(w, r)
 	default:
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusNotFound, "not_found", "unknown platform endpoint", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusNotFound, "not_found", "unknown platform endpoint", false))
 	}
 }
 
 // authenticate validates the shared service identity, contract version and
 // required user delegation. A service token never replaces delegation here.
 func (h *AgentWorkerPlatform) authenticate(r *http.Request) (agentgateway.DelegationClaims, error) {
-	claims, err := agentgateway.VerifyPlatformAuth(r, h.serviceToken, h.delegationKey, h.now(), h.skew, false)
+	claims, err := agentgatewayhttp.VerifyPlatformAuth(r, h.serviceToken, h.delegationKey, h.now(), h.skew, false)
 	if err != nil {
 		return agentgateway.DelegationClaims{}, err
 	}
@@ -379,30 +380,30 @@ func agentWorkerToolViewFromSpec(spec toolapi.Spec, scopeType string) agentWorke
 func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *http.Request) {
 	claims, err := h.authenticate(r)
 	if err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	var req agentWorkerProfileRequest
 	if err := agentWorkerDecodeJSON(r, agentWorkerMaxProfileBodyBytes, &req); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	owner := strings.TrimSpace(req.OwnerUserID)
 	if owner == "" {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id is required", false))
 		return
 	}
 	if err := agentgateway.RequireDelegatedOwner(claims, owner); err != nil {
-		agentgateway.WritePlatformError(w, err)
+		agentgatewayhttp.WritePlatformError(w, err)
 		return
 	}
 	if req.Scope == nil || strings.TrimSpace(req.Scope.Type) == "" {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope.type is required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "scope.type is required", false))
 		return
 	}
 	scope := agentWorkerScopeRef{Type: strings.TrimSpace(req.Scope.Type), ID: strings.TrimSpace(req.Scope.ID)}
 	if scope.ID == "" || len(scope.ID) > agentWorkerMaxScopeIDLength {
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "scope.id is required", false))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "scope.id is required", false))
 		return
 	}
 
@@ -412,14 +413,14 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 			return
 		}
 		if errors.Is(err, identityapi.ErrDenied) || errors.Is(err, identityapi.ErrUnauthenticated) {
-			agentgateway.WritePlatformJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
+			agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
 			return
 		}
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "owner directory is unavailable", true))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "owner directory is unavailable", true))
 		return
 	}
 	if principal.Status != "active" || principal.UserID != owner {
-		agentgateway.WritePlatformJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
+		agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, h.agentWorkerInactiveProfile())
 		return
 	}
 
@@ -428,7 +429,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 		if r.Context().Err() != nil {
 			return
 		}
-		agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "model catalog is unavailable", true))
+		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "model catalog is unavailable", true))
 		return
 	}
 	eligible := make([]logicalmodelapi.LogicalModel, 0, len(allModels))
@@ -473,7 +474,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 			return tools[i].Version < tools[j].Version
 		})
 	}
-	agentgateway.WritePlatformJSON(w, http.StatusOK, agentWorkerProfileResponse{
+	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerProfileResponse{
 		OwnerActive: true, ScopeEnabled: scopeEnabled, Models: models,
 		Limits: h.limits, Tools: tools,
 	})
@@ -490,23 +491,23 @@ func (h *AgentWorkerPlatform) agentWorkerInactiveProfile() agentWorkerProfileRes
 // trailing values are rejected so a client cannot smuggle an alternate shape.
 func agentWorkerDecodeJSON(r *http.Request, maxBytes int64, dst any) error {
 	if r == nil || r.Body == nil {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body is required", false)
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBytes+1))
 	if err != nil {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body could not be read", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body could not be read", false)
 	}
 	if int64(len(body)) > maxBytes {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is too large", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body is too large", false)
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body is invalid", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body is invalid", false)
 	}
 	var extra any
 	if err := dec.Decode(&extra); err != io.EOF {
-		return agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "request body has trailing content", false)
+		return agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "request body has trailing content", false)
 	}
 	return nil
 }

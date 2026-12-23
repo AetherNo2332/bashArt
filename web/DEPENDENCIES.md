@@ -8,7 +8,21 @@
 1. **谁消费**：真实复用，且不携带某个业务域的私有语义（或属于全应用基础设施）。
 2. **为什么不能手写**：手写会增加风险或维护面，而不是"少写几十行"。
 3. **谁维护**：活跃维护的库；CLI 工具不进 `dependencies`。
-4. **静态成本**：不进首屏 `modulepreload` 图；gzip 增量进 `size-baseline.json`。
+4. **静态成本**：不进首屏 `modulepreload` 图；gzip 数值**只进报告、不作闸门**（当前口径见上文「体积口径（2026-12-22 校正）」）。
+
+## 体积口径（2026-12-22 校正）
+
+本文档此前多处按「体积基线 = 一条会红的闸门」表述，与当前工作树不符。此节把口径改成与现实一致，**不改任何代码**。
+
+| 事实 | 证据 |
+| --- | --- |
+| **体积检查脚本是 `scripts/bundle-guard.mjs`**，`bun run size` 指向它 | `web/package.json:15`：`"size": "node scripts/bundle-guard.mjs"` |
+| **它查结构、不查体积数字**：B1 业务模块归属、B2 vendor 纯净、B3 入口轻壳；脚本自述「查结构（模块归属是否符合分层意图），不查体积数字」 | `web/scripts/bundle-guard.mjs:3`；规则实现 `:58` / `:77` / `:87`；输出标题「结构体检报告（数字仅体检，不判红）」见 `:120` |
+| **`scripts/size-baseline.mjs` 不存在** | 全仓检索：`web/scripts/` 下只有 `bundle-guard.mjs` / `design-tokens.mjs` / `first-screen-policy.mjs` / `gen-i18n.mjs` / `guard.mjs` / `i18n-drift.mjs` / `visibility-guard.mjs` |
+| **`size-baseline.json` 当前没有任何消费方** | 全仓检索只命中 markdown 文档引用，无脚本读取；`package.json` 无 `size:update` 脚本 |
+| **结论** | 体积**数值只进报告、不作闸门**；体积相关的结构约束由 `bundle-guard.mjs` 承担 |
+
+**处置**：`size-baseline.json` **保留在原地**（删除属代码面改动，不在本文档面），但本台账中所有「基线」「`size:update`」的表述一律按本节上表口径理解——它是**记录**与**报告依据**，不是闸门。若后续要恢复体积数字闸门，须先补回消费脚本并把口径写进 `docs/design/gen2/declaration-ledger.md`，不得靠改基线数值过闸。
 
 ## 本轮新增（2026-12-14 · P1 设计系统与外壳）
 
@@ -53,14 +67,14 @@
 | `tw-animate-css`                      | 1.5.0 | `styles.css` @import；Dropdown/Select 的 `animate-in/fade-in-0/zoom-in-95` | legacy Radix 浮层的进出场动画；纯 CSS keyframes，不引入第二套 JS 动画引擎        | 仅 CSS 工具类，不增加 JS runtime                              |
 | `radix-ui`                            | 1.9.1 | `select.tsx` (`Select`)、`avatar.tsx` (`Avatar`，由 `app/layout/top-nav-account.tsx` 消费) | shadcn/legacy 同源原语，保留无障碍 focus/dismiss 行为                            | 单包聚合仍可 tree-shake；仅共享 UI 使用，不进 canvas 静态入口 |
 
-`motion` 保持 15.0.2；`tw-animate-css` 只提供 CSS 动效，不并存 framer-motion。自托管字体与 tw-animate 包均为本地 @import，不触碰 `first-screen-policy` 的远程字体 / 远程 CSS 禁令。未调整 `guard.mjs`、`bundle-guard.mjs` 或任何 G1–G10、G16–G33、G37 规则；新增架构代码全部通过原有守卫。体积基线见 `size-baseline.json`（本工作树原有文档提到该文件但基线工具不在本分支；本轮按真实 `vite build` gzip 结果建档并登记）。
+`motion` 保持 15.0.2；`tw-animate-css` 只提供 CSS 动效，不并存 framer-motion。自托管字体与 tw-animate 包均为本地 @import，不触碰 `first-screen-policy` 的远程字体 / 远程 CSS 禁令。未调整 `guard.mjs`、`bundle-guard.mjs` 或任何已登记规则（规则清单的唯一真源是 `scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`，本表不复制规则 id 清单）；新增架构代码全部通过原有守卫。体积数值见 `size-baseline.json`（**该文件当前无消费方**，见上文「体积口径（2026-12-22 校正）」；本工作树原有文档提到该文件但基线工具不在本分支，本轮按真实 `vite build` gzip 结果建档并登记）。
 
-**实测静态成本（2026-12-19 最终构建）**：`dist/assets/*.{js,css}` gzip-9 合计 **616,661 B**（JS 511,984 B / CSS 104,677 B）；自托管字体 215 个 woff2、10,899,344 B。主要增量来自 5 个 Fontsource 可变字体的 unicode-range `@font-face` 清单（本地资产，按字符分片按需下载），以及 `drama`（12,177 B gzip）和 `styles.css` 的 legacy 视觉原语；首屏 HTML 仍无远程字体、无 modulepreload 图、无新增静态入口 feature 模块。完整记录见 `size-baseline.json`。本文档下文是历史批次（P1/P2–P5）当时记录，不代表本轮当前总量。
+**实测静态成本（2026-12-19 最终构建）**：`dist/assets/*.{js,css}` gzip-9 合计 **616,661 B**（JS 511,984 B / CSS 104,677 B）；自托管字体 215 个 woff2、10,899,344 B。主要增量来自 5 个 Fontsource 可变字体的 unicode-range `@font-face` 清单（本地资产，按字符分片按需下载），以及 `drama`（12,177 B gzip）和 `styles.css` 的 legacy 视觉原语；首屏 HTML 仍无远程字体、无 modulepreload 图、无新增静态入口 feature 模块。完整记录见 `size-baseline.json`（**该文件当前无消费方**；数值只作历史记录与报告口径，不构成闸门，见上文）。本文档下文是历史批次（P1/P2–P5）当时记录，不代表本轮当前总量。
 
 ## 版本策略
 
 - 全部依赖精确版本（本轮从 `^x.y.z` / `"19"` 收紧）；升级必须单独一批提交并重跑 `bun run verify`。
-- 新增依赖同批提交：本表一行 + `size-baseline.json` 更新 + 体积对比。
+- 新增依赖同批提交：本表一行 + 体积**数值**记录（当前记在 `size-baseline.json`；该文件无消费方，见下节）+ 结构体检对比（`bun run size` → `scripts/bundle-guard.mjs`）。
 
 ## 体积基线变更（2026-12-14 · P1）
 
@@ -78,7 +92,7 @@
 
 ## 体积基线变更（2026-12-14 · P2–P5 画布交互批次）
 
-基线 `totalGzip` **243,979 → 256,317 B gzip（+12,338 B / +5.1%）**，同批已 `node scripts/size-baseline.mjs --update`。**本轮没有新增任何依赖**，增量全部是业务代码：
+基线 `totalGzip` **243,979 → 256,317 B gzip（+12,338 B / +5.1%）**，同批已 `node scripts/size-baseline.mjs --update`（**历史记录：该脚本不在当前工作树**；当前工作树没有 `size-baseline.mjs`，体积检查由 `scripts/bundle-guard.mjs` 承担，见上文「体积口径（2026-12-22 校正）」）。**本轮没有新增任何依赖**，增量全部是业务代码：
 
 | 产物               | 前 → 后（gzip）                              | 增量来源                                                                                                                                                                                                                                            |
 | ------------------ | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -100,6 +100,53 @@ type ShopProduct interface {
 	Product(ctx context.Context, productID string) (Product, error)
 }
 
+// ShopProductWrite is the administrator write seam of the top-up product
+// catalogue. It is a distinct capability axis from the ShopProduct read: the
+// store owns the topup_products table and the conditional writes, while the
+// capability owns validation and audit. The optional then callback runs inside
+// the same transaction as the write, so the governance audit entry commits or
+// rolls back together with the product row.
+type ShopProductWrite interface {
+	// CreateProduct stores a new product. Identity is minted by the capability.
+	CreateProduct(ctx context.Context, product Product, then func(tx.Tx) error) (Product, error)
+	// UpdateProduct replaces an existing product; an unknown id is ErrNotFound.
+	UpdateProduct(ctx context.Context, product Product, then func(tx.Tx) error) (Product, error)
+	// ActivateProduct flips only the active flag; an unknown id is ErrNotFound.
+	ActivateProduct(ctx context.Context, id string, active bool, then func(tx.Tx) error) (Product, error)
+}
+
+// ChannelConfigs is the persistence seam of the channel configuration plane.
+// It stores only ciphertext: the capability seals secret fields before Save
+// and the store never sees a plaintext secret. Every version is an immutable
+// row keyed by (channel_id, version); Save appends the next version and leaves
+// older rows untouched. The *Then variants run the governance audit callback
+// inside the same transaction as the write.
+type ChannelConfigs interface {
+	// List returns the newest version of every channel that has one.
+	List(ctx context.Context) ([]ChannelConfigRecord, error)
+	// Get returns the newest version of one channel; an unknown channel is the
+	// zero record (ChannelID == "").
+	Get(ctx context.Context, channelID string) (ChannelConfigRecord, error)
+	// Save appends one immutable version.
+	Save(ctx context.Context, record ChannelConfigRecord) (ChannelConfigRecord, error)
+	// SaveThen is Save plus a callback run inside the same transaction.
+	SaveThen(ctx context.Context, record ChannelConfigRecord, then func(tx.Tx) error) (ChannelConfigRecord, error)
+	// GetSettings returns the singleton settings; an unset row is the zero value.
+	GetSettings(ctx context.Context) (PaymentSettings, error)
+	// SaveSettings stores the singleton settings.
+	SaveSettings(ctx context.Context, settings PaymentSettings) (PaymentSettings, error)
+	// SaveSettingsThen is SaveSettings plus a callback in the same transaction.
+	SaveSettingsThen(ctx context.Context, settings PaymentSettings, then func(tx.Tx) error) (PaymentSettings, error)
+}
+
+// ChannelProber tests one channel's wiring with the given decrypted config.
+// The concrete adapter lives in assembly/ (it owns transport and the provider
+// SDK); payment owns only the result vocabulary. A nil port makes ProbeChannel
+// fail closed so a channel is never reported healthy without a real test.
+type ChannelProber interface {
+	Probe(ctx context.Context, channelID string, config map[string]string) (ChannelProbeResult, error)
+}
+
 // Gateway is the payment provider ABI seam (signature verification, checkout
 // creation, settlement pulls). The concrete adapter owns transport and retry;
 // this capability owns the accounting.
@@ -204,6 +251,21 @@ type Deps struct {
 	// directly, so assembly injects it without an adapter. Required: New fails
 	// when it is nil rather than letting a governance action go unaudited.
 	Audit auditmodel.Sink
+
+	// ChannelConfigs is the channel-configuration and settings persistence
+	// seam. Required: New fails when it is nil so a management plane can never
+	// be mounted without a store.
+	ChannelConfigs ChannelConfigs
+	// ShopProductWrite is the administrator product-write seam. Required: the
+	// product write routes need it, and New fails when it is nil.
+	ShopProductWrite ShopProductWrite
+	// Prober tests a channel's wiring. Optional: a nil port makes ProbeChannel
+	// fail closed with ErrGatewayUnavailable.
+	Prober ChannelProber
+	// CredentialKey is the 32-byte AES-256 key used to seal channel secrets.
+	// Required: New fails when it is nil or not credential.KeySize bytes, so a
+	// channel configuration is never stored with a weak or absent key.
+	CredentialKey []byte
 
 	// Now is injected so every timestamp is deterministic in tests.
 	Now func() time.Time

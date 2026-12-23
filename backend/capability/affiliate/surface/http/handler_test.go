@@ -31,6 +31,10 @@ type fakeSurface struct {
 	lastInvitee api.ReferralInviteeQuery
 	lastOwn     api.CommissionQuery
 	lastUser    string
+
+	adminSummary  api.AdminPromoterSummary
+	adminErr      error
+	adminLastUser string
 }
 
 func (f *fakeSurface) Bind(_ context.Context, req api.BindRequest) (string, error) {
@@ -65,13 +69,19 @@ func (f *fakeSurface) OwnCommissions(_ context.Context, userID string, query api
 	return f.own, f.ownErr
 }
 
+func (f *fakeSurface) AdminPromoter(_ context.Context, userID string) (api.AdminPromoterSummary, error) {
+	f.adminLastUser = userID
+	return f.adminSummary, f.adminErr
+}
+
 func newHandler(t *testing.T, fake *fakeSurface, caller string, admin bool) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
-		Binder:      fake,
-		Settings:    fake,
-		Commissions: fake,
-		Overview:    fake,
+		Binder:        fake,
+		Settings:      fake,
+		Commissions:   fake,
+		Overview:      fake,
+		AdminPromoter: fake,
 		UserID: func(*http.Request) (string, bool) {
 			if caller == "" {
 				return "", false
@@ -274,5 +284,75 @@ func TestUserReadsMapStoreUnavailable(t *testing.T) {
 		if rec.Code != http.StatusServiceUnavailable {
 			t.Fatalf("%s status = %d, want 503", route, rec.Code)
 		}
+	}
+}
+
+func TestAdminPromoterRouteRequiresAdminAndForwardsSingleUserID(t *testing.T) {
+	fake := &fakeSurface{adminSummary: api.AdminPromoterSummary{
+		UserID: "p1", Code: "promo", RateBPS: 1500, Enabled: true, Mode: api.ModeAll,
+	}}
+	handler := newHandler(t, fake, "u1", false)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/admin/promoters/p1", nil))
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"affiliate.forbidden"`) {
+		t.Fatalf("non-admin status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	handler = newHandler(t, fake, "admin-1", true)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/admin/promoters/p1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if fake.adminLastUser != "p1" {
+		t.Fatalf("forwarded user = %q, want p1", fake.adminLastUser)
+	}
+	body := rec.Body.String()
+	for _, fragment := range []string{`"user_id":"p1"`, `"code":"promo"`, `"rate_bps":1500`, `"enabled":true`, `"stats":{`} {
+		if !strings.Contains(body, fragment) {
+			t.Fatalf("body %s missing %s", body, fragment)
+		}
+	}
+}
+
+func TestAdminPromoterRouteRejectsExtraSegmentsAndNonGET(t *testing.T) {
+	handler := newHandler(t, &fakeSurface{}, "admin-1", true)
+	for _, path := range []string{
+		"/affiliate/admin/promoters/",
+		"/affiliate/admin/promoters/p1/extra",
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d, want 404", path, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/affiliate/admin/promoters/p1", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST status = %d, want 405", rec.Code)
+	}
+}
+
+func TestAdminPromoterRouteMapsStoreUnavailable(t *testing.T) {
+	fake := &fakeSurface{adminErr: api.ErrStoreUnavailable}
+	handler := newHandler(t, fake, "admin-1", true)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/admin/promoters/p1", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+}
+
+func TestNewRequiresAdminPromoter(t *testing.T) {
+	_, err := New(Deps{
+		Binder: &fakeSurface{}, Settings: &fakeSurface{}, Commissions: &fakeSurface{}, Overview: &fakeSurface{},
+		UserID: func(*http.Request) (string, bool) { return "u1", true },
+		AdminActor: func(*http.Request) (string, error) {
+			return "admin-1", nil
+		},
+	})
+	if err == nil {
+		t.Fatal("New accepted a nil AdminPromoter")
 	}
 }

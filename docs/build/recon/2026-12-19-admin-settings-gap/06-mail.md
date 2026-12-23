@@ -154,7 +154,7 @@
 
 ## 4. 缺口明细：Go 缺失包与子包（按 gen2 架构建议）
 
-> 归属判断：依 `AGENTS.md:109`，mail 域内自调 SMTP、自写 `email_logs`、自判域名白名单、自做 90 天清理；**不新建 capability**，在 `capability/mail` 内扩子包。
+> 归属判断：依 `AGENTS.md:118`，mail 域内自调 SMTP、自写 `email_logs`、自判域名白名单、自做 90 天清理；**不新建 capability**，在 `capability/mail` 内扩子包。
 
 ### 4.1 邮件配置面（对应 M1/H2）
 

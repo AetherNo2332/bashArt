@@ -172,6 +172,52 @@ describe('capabilities/task adapter：真实路由', () => {
     expect(bareCalls[0]?.url).toBe('/tasks')
   })
 
+  test('adminUserTasks 编码 user_id 并序列化 status/page/page_size，原样返回 TaskListPageDTO', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleListPage))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+
+    const page = await adapter.adminUserTasks(
+      'u 1/x',
+      { status: 'failed', page: 2, page_size: 20 },
+      signal,
+    )
+
+    expect(page).toEqual(sampleListPage)
+    expect(calls[0]?.url).toBe('/api/admin/tasks?user_id=u%201%2Fx&status=failed&page=2&page_size=20')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(signal)
+    expect(calls[0]?.init.body).toBeUndefined()
+  })
+
+  test('adminUserTasks 省略空 query，空 user_id 不发请求并分类为 invalid', async () => {
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleListPage))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+
+    await adapter.adminUserTasks('u1', { status: '', page: undefined })
+    expect(calls[0]?.url).toBe('/api/admin/tasks?user_id=u1')
+
+    await expect(adapter.adminUserTasks('   ')).rejects.toMatchObject({
+      kind: 'invalid',
+      status: 0,
+      code: 'task.invalid',
+    })
+    expect(calls).toHaveLength(1)
+  })
+
+  test('adminUserTasks 403 / 未知 code 均走错误分类归一化链', async () => {
+    const { fetchImpl } = makeFetch(() => jsonResponse({ code: 'task.forbidden', message: 'denied' }, 403))
+    await expect(
+      createTaskAdapter({ fetchImpl }).adminUserTasks('u1'),
+    ).rejects.toMatchObject({ kind: 'forbidden', status: 403, code: 'task.forbidden' })
+
+    const unknown = makeFetch(() => jsonResponse({ code: 'task.admin.other', message: 'odd' }, 503))
+    await expect(
+      createTaskAdapter({ fetchImpl: unknown.fetchImpl }).adminUserTasks('u1'),
+    ).rejects.toMatchObject({ kind: 'unavailable', status: 503, code: 'task.admin.other' })
+  })
+
   test('snapshot 用编码后的任务 id 调 GET /tasks/{id} 并返回快照 DTO', async () => {
     const signal = new AbortController().signal
     const { fetchImpl, calls } = makeFetch(() => jsonResponse(sampleSnapshot))

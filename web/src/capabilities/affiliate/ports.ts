@@ -8,6 +8,7 @@
  */
 
 import type {
+  AffiliateAdminPromoterWire,
   AffiliateBindRequest,
   AffiliateBindResult,
   AffiliateCommissionPage,
@@ -31,6 +32,14 @@ export interface AffiliateSettingsPort {
 /** 后台佣金读轴：管理员分页查看佣金记录（非管理员 403）。 */
 export interface AffiliateAdminPort {
   commissions(query?: AffiliateCommissionQuery, signal?: AbortSignal): Promise<AffiliateCommissionPage>
+}
+
+/**
+ * 管理端推广者读轴：按 user_id 读取单个推广者的推广码 / 策略快照 / 聚合统计
+ * （独立于佣金分页轴，非管理员 403）。
+ */
+export interface AffiliateAdminPromoterPort {
+  adminPromoter(userId: string, signal?: AbortSignal): Promise<AffiliateAdminPromoterWire>
 }
 
 /**

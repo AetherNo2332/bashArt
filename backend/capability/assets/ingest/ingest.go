@@ -1,4 +1,6 @@
-// Package ingest owns one invariant: every stored object is registered exactly
+// axis: assets.ingest | root: T
+
+// Package ingest enforces one invariant: every stored object is registered exactly
 // once from an upload identity (user_id, upload_key), whether the bytes arrived
 // directly, were fetched server-side, or were uploaded in chunks. The chunk
 // session is a database row plus shared counters — never a process map — so a

@@ -16,9 +16,16 @@
  *   - `POST /payment/admin/orders/{id}/query`：admin 查单，无请求体，回执为
  *     `PaymentOrder`（terminal 订单原样返回；渠道不可用 502 `payment.provider_unavailable`）；
  *   - `POST /payment/admin/orders/{id}/close`：admin 关单，无请求体，回执为
- *     `PaymentOrder`（先查渠道再按凭据关单；渠道不可用 502 拒绝关闭，未知订单 404）。
- * - 后端 handler 直接 `writeJSON` 编码 Go api struct（无 json tag），JSON key 是
+ *     `PaymentOrder`（先查渠道再按凭据关单；渠道不可用 502 拒绝关闭，未知订单 404）；
+ *   - 管理面：`GET /payment/admin/channels/catalog`、`GET /payment/admin/channels`、
+ *     `GET /payment/admin/channels/{id}`、`PUT /payment/admin/channels/{id}/config`、
+ *     `POST /payment/admin/channels/{id}/enable`、`POST /payment/admin/channels/{id}/probe`、
+ *     `GET|PUT /payment/admin/settings`、`POST /payment/admin/products`、
+ *     `PUT /payment/admin/products/{id}`、`POST /payment/admin/products/{id}/active`。
+ * - 订单 / 对账 / 错误体为后端 `writeJSON` 直接编码 Go api struct（无 json tag），JSON key 是
  *   Go 导出字段名 PascalCase（如 `Orders` / `Total` / `Page` / `PageSize` / `ID` / `UserID`）；
+ *   管理面 DTO 则带 snake_case json tag（`api/channel.go`），`Product` 沿用 PascalCase
+ *   （`api/contract.go` 无 json tag）；管理面写请求经 `httpx.DecodeJSON` 严格拒绝未知字段；
  * - 错误体为 `{"code":"payment.xxx","message":"..."}`（`writeError` / `writeClassified`）；
  * - 会话由 HttpOnly session cookie 维持，前端调用必须带 `credentials: 'include'`；
  * - big.Int 金额字段按后端 `*big.Int` 序列化先例保留 `number | string` 兼容形状，
@@ -35,13 +42,14 @@
  *
  * | 后端 sentinel / 来源 | HTTP | wire code（handler 字面量或 errclass.Code） | kind |
  * | --- | --- | --- | --- |
- * | ErrInvalidRequest / ErrSignatureInvalid | 400 | payment.invalid_request / payment.body | invalid |
+ * | ErrInvalidRequest / ErrSignatureInvalid | 400 | payment.invalid_request / payment.body / payment.signature_invalid | invalid |
  * | 缺 day 参数 / 分页参数非整数 | 400 | payment.day / payment.query | invalid |
+ * | ErrConfigInvalid / ErrUnsupportedOperation | 400 | payment.config_invalid / payment.unsupported_operation | invalid |
  * | 未认证 | 401 | payment.unauthenticated | unauthenticated |
  * | 越权 / 非 admin | 403 | payment.forbidden | forbidden |
  * | 未知路由 | 404 | payment.route | route |
- * | ErrNotFound | 404 | payment.not_found | not_found |
- * | ErrIllegalTransition | 409 | payment.illegal_transition | conflict |
+ * | ErrNotFound / ErrChannelNotFound | 404 | payment.not_found / payment.channel_not_found | not_found |
+ * | ErrIllegalTransition / ErrVersionConflict | 409 | payment.illegal_transition / payment.version_conflict | conflict |
  * | ErrGatewayUnavailable | 502 | payment.provider_unavailable | unavailable |
  * | 方法不允许 | 405 | payment.method | method |
  * | ErrLimitExceeded | 429 | payment.limit_exceeded | too_many_requests |
@@ -186,4 +194,126 @@ export interface ReconcileReport {
   Checked: number
   Mismatched: number
   Items: string[] | null
+}
+
+// ---------------------------------------------------------------------------
+// 渠道配置管理面 DTO（wire snake_case，对齐后端 `api/channel.go` 的 json tag）
+// ---------------------------------------------------------------------------
+//
+// 字段清单的唯一真源是后端 manifest 派生出的 `ChannelCatalogView.fields` 与
+// `ChannelConfigView.fields`；前端不另写渠道字段清单或 key→控件映射表。
+// secret 字段读回时 `Value` 恒为空，`Configured` 表示已存密封值；写回时空串
+// 表示“保留旧值”，由后端按 (channel, field) 关联重新密封。
+
+/** 后端 manifest 字段类型；前端按该声明动态渲染控件。 */
+export type ChannelConfigFieldType =
+  | 'text'
+  | 'password'
+  | 'textarea'
+  | 'select'
+  | 'tags-multiselect'
+
+/** 一条字段声明 + 当前配置视图上的脱敏值。 */
+export interface ChannelConfigField {
+  name: string
+  type: ChannelConfigFieldType
+  secret: boolean
+  required: boolean
+  default?: string
+  options?: string[]
+  value?: string
+  configured: boolean
+}
+
+/** 渠道订单操作能力声明。 */
+export interface ChannelCapabilities {
+  query_order: boolean
+  close_order: boolean
+  trade_bill: boolean
+}
+
+/** 渠道未支付订单自动关闭分钟数边界。 */
+export interface ChannelExpiryPolicy {
+  default_minutes: number
+  min_minutes: number
+  max_minutes: number
+}
+
+/** 一个渠道的 manifest 声明（catalog 接口逐条返回）。 */
+export interface ChannelCatalogView {
+  id: string
+  label: string
+  icon: string
+  checkout_mode: string
+  checkout_mode_options: string[]
+  capabilities: ChannelCapabilities
+  capabilities_by_version: Record<string, ChannelCapabilities>
+  settlement_currencies: string[]
+  identity_fields: string[]
+  expiry_policy: ChannelExpiryPolicy
+  fields: ChannelConfigField[]
+  payment_methods: Record<string, string>
+  methods_field: string
+}
+
+/** 一个渠道的脱敏当前配置（status: available | disabled | unconfigured）。 */
+export interface ChannelConfigView {
+  channel_id: string
+  enabled: boolean
+  version: number
+  close_after_minutes: number
+  fields: ChannelConfigField[]
+  status: 'available' | 'disabled' | 'unconfigured'
+  updated_at: string
+  updated_by: string
+}
+
+/**
+ * 渠道配置写入体。channel_id 由路径携带，后端严格拒绝未知字段，故 body 不含 channel_id；
+ * `values` 为字段名 → 值，secret 字段空串表示保留既有密封值。
+ */
+export interface ChannelConfigWrite {
+  enabled: boolean
+  close_after_minutes: number
+  values: Record<string, string>
+}
+
+/** 渠道连通性探测回执。 */
+export interface ChannelProbeResult {
+  ok: boolean
+  message: string
+}
+
+/** 单币种 / 汇率设置；`usd_cny_rate_micros` 为定点微比率（1_000_000 = 1 USD 兑 1 CNY）。 */
+export interface PaymentSettings {
+  default_currency: string
+  usd_cny_rate_micros: number
+  updated_at: string
+  updated_by: string
+}
+
+/** 设置写入体。 */
+export interface PaymentSettingsWrite {
+  default_currency: string
+  usd_cny_rate_micros: number
+}
+
+/**
+ * 充值商品（后端 `api.Product`，无 json tag，wire 为 PascalCase）。
+ * `Microcredits` 为后端 big.Int，保留 `number | string` 兼容形状，前端不换算。
+ * 后端仅提供商品写路由（POST /products、PUT /products/{id}、POST /products/{id}/active），
+ * 没有商品列表读接口；前端不得凭空造商品列表。
+ */
+export interface Product {
+  ID: string
+  Name: string
+  Kind: string
+  Microcredits: number | string
+  PriceCents: number
+  Currency: string
+  Stock: number
+  Active: boolean
+  StorageBytes: number
+  StorageDays: number
+  PerUserLimit: number
 }

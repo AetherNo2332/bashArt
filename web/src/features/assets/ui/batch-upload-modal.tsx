@@ -8,7 +8,7 @@ import { Tag } from '@/shared/ui/tag'
 import { formatBytes } from '../model/format'
 import type { AssetFolder, UploadStatus } from '../model/types'
 import type { BatchUploadApi } from '../hooks/use-batch-upload'
-import { ASSET_LABEL_KEYS } from './asset-labels'
+import { ASSET_LABEL_KEYS } from '../model/labels'
 
 export interface BatchUploadModalProps {
   open: boolean

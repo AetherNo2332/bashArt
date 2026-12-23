@@ -1,4 +1,5 @@
 import type {
+  AdminTaskQueryDTO,
   TaskCancelRequestDTO,
   TaskHandleDTO,
   TaskLogPageDTO,
@@ -23,6 +24,18 @@ import type {
 /** 列表读轴：`GET /api/tasks`。 */
 export interface TaskListReadPort {
   listTasks(query: TaskListQueryDTO, signal?: AbortSignal): Promise<TaskListPageDTO>
+}
+
+/**
+ * 管理端跨用户任务读轴：`GET /admin/tasks?user_id=...`（非管理员 403）。
+ * 与所有者作用域列表读轴分属不同能力轴，不复用 `TaskListReadPort`。
+ */
+export interface TaskAdminReadPort {
+  adminUserTasks(
+    userId: string,
+    query?: AdminTaskQueryDTO,
+    signal?: AbortSignal,
+  ): Promise<TaskListPageDTO>
 }
 
 /** 详情读轴：`GET /api/tasks/{id}`（所有者作用域统一快照）。 */

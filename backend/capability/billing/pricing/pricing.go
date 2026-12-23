@@ -1,4 +1,6 @@
-// Package pricing owns the single pricing implementation of the repository:
+// axis: billing.pricing | root: T
+
+// Package pricing holds the single pricing implementation of the repository:
 // token quotes (text and the Seedance video formula), fixed-price quotes,
 // per-second quotes and multiplier fusion. It is a pure function of its input —
 // zero ports, zero IO, zero state — so the same numbers come out of a unit

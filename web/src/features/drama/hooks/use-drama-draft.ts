@@ -5,8 +5,7 @@ import type {
   DramaProjectCommandPort,
   DramaQuotePort,
 } from '../model/ports'
-import type { DraftIssue } from '../model/rules'
-import { canCreate, draftIssues, initialDraft, unavailableQuote } from '../model/rules'
+import { canCreate, draftIssues, initialDraft, unavailableQuote, type DraftIssue } from '../model/draft.rules'
 import type { DramaDraft, DramaQuote, ModelOption } from '../model/types'
 
 /**

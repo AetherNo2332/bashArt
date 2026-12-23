@@ -1,3 +1,5 @@
+// axis: drama.billing | root: Decision
+
 // Package billing owns the Drama cost-item and reconciliation invariants. It
 // never computes a price: amounts are observations returned by capability/task
 // and capability/billing. It decides when a result must be deferred (billing

@@ -862,9 +862,9 @@ func (m *Module) ImportChannels(ctx context.Context, actor string, payload api.C
 				continue
 			}
 			result.SavedModels++
-			for _, tier := range importedModel.Tiers {
+			for ti, tier := range importedModel.Tiers {
 				if err := m.importOneTier(ctx, saved.ID, tier); err != nil {
-					result.Errors = append(result.Errors, fmt.Sprintf("channel %s model %s tier: %v", name, importedModel.ModelKey, err))
+					result.Errors = append(result.Errors, fmt.Sprintf("channel %s model %s tier %d: %v", name, importedModel.ModelKey, ti, err))
 					continue
 				}
 				result.SavedTiers++

@@ -1,10 +1,21 @@
 import type {
+  ChannelCatalogView,
+  ChannelConfigField,
+  ChannelConfigView,
+  ChannelConfigWrite,
   OrderQuery,
   PaymentAdminExportPort,
   PaymentAdminReadPort,
   PaymentAdminWritePort,
+  PaymentChannelCatalogPort,
+  PaymentChannelWritePort,
   PaymentOrder,
+  PaymentProductWritePort,
   PaymentReconciliationPort,
+  PaymentSettings,
+  PaymentSettingsPort,
+  PaymentSettingsWrite,
+  Product,
   ReconcileReport,
   ReconciliationItemQuery,
   ReconciliationQuery,
@@ -21,7 +32,26 @@ import type {
   AdminPaymentReconciliationQuery,
   AdminPorts,
   AdminRow,
+  AdminWriteResult,
+  PaymentChannelUnavailable,
 } from '@/features/admin'
+// 域 DTO 由 AdminPorts 方法签名反推，避免跨门面深层 import（G1）；
+// 真源仍是 `features/admin/model/types.ts`，由 `model/ports.ts` 引用并经门面导出。
+type AdminPaymentChannelCatalog = NonNullable<
+  Awaited<ReturnType<AdminPorts['listPaymentChannelCatalog']>>
+>[number]
+type AdminPaymentChannelConfig = NonNullable<
+  Awaited<ReturnType<AdminPorts['listPaymentChannelConfigs']>>
+>[number]
+type AdminPaymentChannelField = AdminPaymentChannelCatalog['fields'][number]
+type AdminPaymentChannelWrite = Parameters<AdminPorts['savePaymentChannelConfig']>[1]
+type AdminPaymentProbeResult = NonNullable<
+  Awaited<ReturnType<AdminPorts['probePaymentChannel']>>
+>
+type AdminPaymentProduct = Parameters<AdminPorts['createPaymentProduct']>[0]
+type AdminPaymentSettings = NonNullable<Awaited<ReturnType<AdminPorts['getPaymentSettings']>>>
+type AdminPaymentSettingsWrite = Parameters<AdminPorts['updatePaymentSettings']>[0]
+type AdminPaymentChannelCapabilities = AdminPaymentChannelCatalog['capabilities']
 
 /**
  * payment 能力包 → admin 域端口翻译（装配层薄转发）。
@@ -47,7 +77,14 @@ import type {
 export type PaymentAdminCapability = Pick<PaymentReconciliationPort, 'exportCsv'> &
   Pick<PaymentAdminReadPort, 'listOrders' | 'listReconciliations' | 'listReconciliationItems'> &
   PaymentAdminExportPort &
-  PaymentAdminWritePort
+  PaymentAdminWritePort &
+  // 管理面四轴可选：旧装配 / 窄测 mock 未提供时 fail-closed 到 fallback，不破坏存量调用。
+  Partial<
+    PaymentChannelCatalogPort &
+      PaymentChannelWritePort &
+      PaymentSettingsPort &
+      PaymentProductWritePort
+  >
 
 /** 域查询 → 能力包 OrderQuery（只搬运已声明字段，不补后端不存在的筛选）。 */
 function toOrderQuery(query: AdminPaymentOrderQuery = {}): OrderQuery {
@@ -143,6 +180,122 @@ function reportToView(report: ReconcileReport): AdminPaymentReconcileReport {
   }
 }
 
+// ── 管理面 wire ↔ 域投影（只做字段改名，不重算规则）────────────────────────
+
+const UNAVAILABLE_WRITE_RESULT: AdminWriteResult = {
+  ok: false,
+  kind: 'unavailable',
+  message: '',
+}
+
+function channelFieldToView(field: ChannelConfigField): AdminPaymentChannelField {
+  return {
+    name: field.name,
+    type: field.type,
+    secret: field.secret,
+    required: field.required,
+    ...(field.default !== undefined ? { default: field.default } : {}),
+    ...(field.options !== undefined ? { options: [...field.options] } : {}),
+    ...(field.value !== undefined ? { value: field.value } : {}),
+    configured: field.configured,
+  }
+}
+
+function capabilitiesToView(cap: ChannelCatalogView['capabilities']): AdminPaymentChannelCapabilities {
+  return {
+    queryOrder: cap.query_order,
+    closeOrder: cap.close_order,
+    tradeBill: cap.trade_bill,
+  }
+}
+
+function catalogToView(entry: ChannelCatalogView): AdminPaymentChannelCatalog {
+  const capabilitiesByVersion: Record<string, AdminPaymentChannelCapabilities> = {}
+  for (const [version, cap] of Object.entries(entry.capabilities_by_version ?? {})) {
+    capabilitiesByVersion[version] = capabilitiesToView(cap)
+  }
+  return {
+    id: entry.id,
+    label: entry.label,
+    icon: entry.icon,
+    checkoutMode: entry.checkout_mode,
+    checkoutModeOptions: [...(entry.checkout_mode_options ?? [])],
+    capabilities: capabilitiesToView(entry.capabilities),
+    capabilitiesByVersion,
+    settlementCurrencies: [...(entry.settlement_currencies ?? [])],
+    identityFields: [...(entry.identity_fields ?? [])],
+    expiryPolicy: {
+      defaultMinutes: entry.expiry_policy.default_minutes,
+      minMinutes: entry.expiry_policy.min_minutes,
+      maxMinutes: entry.expiry_policy.max_minutes,
+    },
+    fields: (entry.fields ?? []).map(channelFieldToView),
+    paymentMethods: { ...(entry.payment_methods ?? {}) },
+    methodsField: entry.methods_field,
+  }
+}
+
+function configToView(view: ChannelConfigView): AdminPaymentChannelConfig {
+  return {
+    channelId: view.channel_id,
+    enabled: view.enabled,
+    version: view.version,
+    closeAfterMinutes: view.close_after_minutes,
+    fields: (view.fields ?? []).map(channelFieldToView),
+    status: view.status,
+    updatedAt: view.updated_at,
+    updatedBy: view.updated_by,
+  }
+}
+
+function settingsToView(settings: PaymentSettings): AdminPaymentSettings {
+  return {
+    defaultCurrency: settings.default_currency,
+    usdCnyRateMicros: settings.usd_cny_rate_micros,
+    updatedAt: settings.updated_at,
+    updatedBy: settings.updated_by,
+  }
+}
+
+function settingsToWire(write: AdminPaymentSettingsWrite): PaymentSettingsWrite {
+  return {
+    default_currency: write.defaultCurrency,
+    usd_cny_rate_micros: write.usdCnyRateMicros,
+  }
+}
+
+function productToView(product: Product): AdminPaymentProduct {
+  return {
+    id: product.ID,
+    name: product.Name,
+    kind: product.Kind,
+    microcredits: product.Microcredits,
+    priceCents: product.PriceCents,
+    currency: product.Currency,
+    stock: product.Stock,
+    active: product.Active,
+    storageBytes: product.StorageBytes,
+    storageDays: product.StorageDays,
+    perUserLimit: product.PerUserLimit,
+  }
+}
+
+function productToWire(product: AdminPaymentProduct): Product {
+  return {
+    ID: product.id,
+    Name: product.name,
+    Kind: product.kind,
+    Microcredits: product.microcredits,
+    PriceCents: product.priceCents,
+    Currency: product.currency,
+    Stock: product.stock,
+    Active: product.active,
+    StorageBytes: product.storageBytes,
+    StorageDays: product.storageDays,
+    PerUserLimit: product.perUserLimit,
+  }
+}
+
 export function createPaymentAdminPorts(
   payment: PaymentAdminCapability,
   fallback: AdminPorts,
@@ -152,7 +305,7 @@ export function createPaymentAdminPorts(
 
     async listPayments(
       query?: AdminPaymentOrderQuery,
-    ): Promise<AdminListPage<AdminRow> | null> {
+    ): Promise<AdminListPage<AdminRow>> {
       const page = await payment.listOrders(toOrderQuery(query))
       const orders = page.Orders ?? []
       const rows: AdminRow[] = orders.map((order) => ({
@@ -167,7 +320,7 @@ export function createPaymentAdminPorts(
 
     async listPaymentReconciliations(
       query?: AdminPaymentReconciliationQuery,
-    ): Promise<AdminListPage<AdminRow> | null> {
+    ): Promise<AdminListPage<AdminRow>> {
       const page = await payment.listReconciliations(toReconciliationQuery(query))
       const runs = page.Runs ?? []
       const rows: AdminRow[] = runs.map((run) => ({
@@ -184,7 +337,7 @@ export function createPaymentAdminPorts(
     async listPaymentReconciliationItems(
       runId: string,
       query?: AdminPaymentReconciliationItemQuery,
-    ): Promise<AdminListPage<AdminRow> | null> {
+    ): Promise<AdminListPage<AdminRow>> {
       const page = await payment.listReconciliationItems(runId, toItemQuery(query))
       const items = page.Items ?? []
       const rows: AdminRow[] = items.map((item) => ({
@@ -245,6 +398,117 @@ export function createPaymentAdminPorts(
       try {
         const order = await payment.closeOrder(orderId, signal)
         return { ok: true, order: orderToView(order) }
+      } catch (err) {
+        return { ok: false, ...toFailure(err) }
+      }
+    },
+
+    // ── 管理面四轴：读轴分类化错误原样上抛；写轴归一为 AdminWriteResult ────────
+
+    async listPaymentChannelCatalog(): Promise<AdminPaymentChannelCatalog[] | PaymentChannelUnavailable> {
+      if (payment.listChannelCatalog === undefined) return null
+      const entries = await payment.listChannelCatalog()
+      return entries.map(catalogToView)
+    },
+
+    async listPaymentChannelConfigs(): Promise<AdminPaymentChannelConfig[] | PaymentChannelUnavailable> {
+      if (payment.listChannelConfigs === undefined) return null
+      const configs = await payment.listChannelConfigs()
+      return configs.map(configToView)
+    },
+
+    async getPaymentChannelConfig(channelId: string): Promise<AdminPaymentChannelConfig | PaymentChannelUnavailable> {
+      if (payment.getChannelConfig === undefined) return null
+      return configToView(await payment.getChannelConfig(channelId))
+    },
+
+    async savePaymentChannelConfig(
+      channelId: string,
+      write: AdminPaymentChannelWrite,
+    ): Promise<AdminWriteResult> {
+      if (payment.saveChannelConfig === undefined) return UNAVAILABLE_WRITE_RESULT
+      const wire: ChannelConfigWrite = {
+        enabled: write.enabled,
+        close_after_minutes: write.closeAfterMinutes,
+        values: write.values,
+      }
+      try {
+        const view = await payment.saveChannelConfig(channelId, wire)
+        return { ok: true, key: view.channel_id, revision: view.version }
+      } catch (err) {
+        return { ok: false, ...toFailure(err) }
+      }
+    },
+
+    async enablePaymentChannel(channelId: string, enabled: boolean): Promise<AdminWriteResult> {
+      if (payment.enableChannel === undefined) return UNAVAILABLE_WRITE_RESULT
+      try {
+        const view = await payment.enableChannel(channelId, enabled)
+        return { ok: true, key: view.channel_id, revision: view.version }
+      } catch (err) {
+        return { ok: false, ...toFailure(err) }
+      }
+    },
+
+    async probePaymentChannel(channelId: string): Promise<AdminPaymentProbeResult | PaymentChannelUnavailable> {
+      if (payment.probeChannel === undefined) return null
+      try {
+        const result = await payment.probeChannel(channelId)
+        return { ok: result.ok, message: result.message }
+      } catch {
+        // 探测失败以 null 表达不可用，不伪造 ok:true。
+        return null
+      }
+    },
+
+    async getPaymentSettings(): Promise<AdminPaymentSettings | PaymentChannelUnavailable> {
+      if (payment.getSettings === undefined) return null
+      return settingsToView(await payment.getSettings())
+    },
+
+    async updatePaymentSettings(write: AdminPaymentSettingsWrite): Promise<AdminWriteResult> {
+      if (payment.updateSettings === undefined) return UNAVAILABLE_WRITE_RESULT
+      try {
+        await payment.updateSettings(settingsToWire(write))
+        return { ok: true, key: 'payment-settings', revision: null }
+      } catch (err) {
+        return { ok: false, ...toFailure(err) }
+      }
+    },
+
+    // 后端无 GET /payment/admin/products，列表读轴恒定返回 null（诚实缺口，不造假数据）。
+    async listPaymentProducts(): Promise<AdminListPage<AdminRow> | PaymentChannelUnavailable> {
+      return null
+    },
+
+    async createPaymentProduct(product: AdminPaymentProduct): Promise<AdminWriteResult> {
+      if (payment.createProduct === undefined) return UNAVAILABLE_WRITE_RESULT
+      try {
+        const created = await payment.createProduct(productToWire(product))
+        return { ok: true, key: created.ID, revision: null }
+      } catch (err) {
+        return { ok: false, ...toFailure(err) }
+      }
+    },
+
+    async updatePaymentProduct(
+      id: string,
+      product: AdminPaymentProduct,
+    ): Promise<AdminWriteResult> {
+      if (payment.updateProduct === undefined) return UNAVAILABLE_WRITE_RESULT
+      try {
+        const updated = await payment.updateProduct(id, productToWire(product))
+        return { ok: true, key: updated.ID, revision: null }
+      } catch (err) {
+        return { ok: false, ...toFailure(err) }
+      }
+    },
+
+    async activatePaymentProduct(id: string, active: boolean): Promise<AdminWriteResult> {
+      if (payment.activateProduct === undefined) return UNAVAILABLE_WRITE_RESULT
+      try {
+        const updated = await payment.activateProduct(id, active)
+        return { ok: true, key: updated.ID, revision: null }
       } catch (err) {
         return { ok: false, ...toFailure(err) }
       }

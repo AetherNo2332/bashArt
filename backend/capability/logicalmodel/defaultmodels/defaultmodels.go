@@ -1,4 +1,6 @@
-// Package defaultmodels is the facade of the model-default setting invariant.
+// axis: logicalmodel.defaultmodels | root: T
+
+// Package defaultmodels is the facade of the model-default setting.
 // It exposes one constructor and the api.Defaults surface, forwarding every
 // call to the pure logic in internal/. It imports only api and its own
 // internal subtree: the model predicate is injected (never a sibling import).

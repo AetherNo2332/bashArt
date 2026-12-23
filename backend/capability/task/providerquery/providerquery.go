@@ -1,4 +1,6 @@
-// Package providerquery owns the read-only provider fact view of one task.
+// axis: task.providerquery | root: T
+
+// Package providerquery serves the read-only provider fact view of one task.
 // It reads only the durable task snapshot through the store port: there is no
 // provider, outbound or billing dependency, so answering a query can never
 // send an upstream request or move task, order or lease state. The

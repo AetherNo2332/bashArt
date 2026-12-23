@@ -1,4 +1,6 @@
-// Package verification owns one invariant: a verification code is single-use,
+// axis: identity.verification | root: T
+
+// Package verification enforces one invariant: a verification code is single-use,
 // expires, has a bounded number of attempts and cannot be requested faster than
 // the shared throttle allows. Every piece of that state lives behind an injected
 // port, so a second instance sees exactly the same limits.

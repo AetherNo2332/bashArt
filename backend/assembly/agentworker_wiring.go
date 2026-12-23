@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"bashart/backend/capability/agentgateway"
+	agentgatewayapi "bashart/backend/capability/agentgateway/api"
+	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
 	taskapi "bashart/backend/capability/task/api"
 )
@@ -109,7 +111,7 @@ func AgentWorkerWiringConfigFromEnv(lookup func(string) string) (AgentWorkerWiri
 // Agent execution through the private management listener and calls back into
 // the Go platform ports for Task/Billing/model/tools/context authority.
 type AgentWorkerRuntime struct {
-	Gateway    *agentgateway.AgentWorkerGateway
+	Gateway    http.Handler
 	Execution  *AgentWorkerExecutionHandler
 	Platform   *AgentWorkerPlatform
 	OwnerCheck http.Handler
@@ -150,8 +152,8 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 		return nil, errors.New("assembly: AttachAgentWorker requires Node URL, platform token, delegation key and approval key")
 	}
 
-	gateway, err := agentgateway.New(agentgateway.Deps{
-		Config: agentgateway.Config{
+	gatewayModule, err := agentgateway.New(agentgatewayapi.Deps{
+		Config: agentgatewayapi.Config{
 			NodeBaseURL:   cfg.NodeBaseURL,
 			PlatformToken: cfg.PlatformToken,
 			DelegationKey: []byte(cfg.DelegationKey),
@@ -161,14 +163,20 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 			ClockSkew:     cfg.ClockSkew,
 			ClockSkewSet:  true,
 		},
-		Now: cfg.Now,
-		ResolveRequest: func(r *http.Request) (identityapi.Principal, error) {
-			return resolveRequestPrincipal(p.Workbench.Slice1.Identity, r)
-		},
+		Now:           cfg.Now,
 		OwnerIdentity: p.Workbench.Slice1.Identity,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("assembly: agent worker gateway: %w", err)
+	}
+	gateway, err := agentgatewayhttp.New(agentgatewayhttp.Deps{
+		Module: gatewayModule,
+		ResolveRequest: func(r *http.Request) (identityapi.Principal, error) {
+			return resolveRequestPrincipal(p.Workbench.Slice1.Identity, r)
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("assembly: agent worker gateway surface: %w", err)
 	}
 
 	execution, err := NewAgentWorkerExecutionHandler(AgentWorkerExecutionDeps{
@@ -317,36 +325,36 @@ func newAgentWorkerInFlightHandler(p *Platform, cfg AgentWorkerWiringConfig) htt
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusMethodNotAllowed, "invalid", "method not allowed", false))
 			return
 		}
-		claims, perr := agentgateway.VerifyPlatformAuth(r, cfg.PlatformToken, []byte(cfg.DelegationKey), cfg.Now(), cfg.ClockSkew, true)
+		claims, perr := agentgatewayhttp.VerifyPlatformAuth(r, cfg.PlatformToken, []byte(cfg.DelegationKey), cfg.Now(), cfg.ClockSkew, true)
 		if perr != nil {
-			agentgateway.WritePlatformError(w, perr)
+			agentgatewayhttp.WritePlatformError(w, perr)
 			return
 		}
 		var req agentWorkerInflightRequest
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, agentWorkerExecutionMaxControlBody))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&req); err != nil {
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "invalid request body", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "invalid request body", false))
 			return
 		}
 		req.OwnerUserID = strings.TrimSpace(req.OwnerUserID)
 		req.RunID = strings.TrimSpace(req.RunID)
 		if req.OwnerUserID == "" || req.RunID == "" {
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id and run_id are required", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "owner_user_id and run_id are required", false))
 			return
 		}
 		if claims.Sub != "" && claims.Sub != req.OwnerUserID {
-			agentgateway.WritePlatformError(w, agentgateway.NewPlatformError(http.StatusForbidden, "forbidden", "owner does not match the delegated subject", false))
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "forbidden", "owner does not match the delegated subject", false))
 			return
 		}
 		inFlight, err := (agentTaskRunOccupancy{tasks: p.Workbench.Task}).InFlightForRun(r.Context(), req.OwnerUserID, req.RunID)
 		if err != nil {
-			agentgateway.WritePlatformError(w, agentWorkerExecutionUnavailableError("task in-flight read is unavailable"))
+			agentgatewayhttp.WritePlatformError(w, agentWorkerExecutionUnavailableError("task in-flight read is unavailable"))
 			return
 		}
-		agentgateway.WritePlatformJSON(w, http.StatusOK, map[string]any{"in_flight": inFlight})
+		agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, map[string]any{"in_flight": inFlight})
 	})
 }

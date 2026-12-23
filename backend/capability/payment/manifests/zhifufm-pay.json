@@ -1,0 +1,49 @@
+{
+  "api_version": "bashart.payment.channel/v1",
+  "id": "zhifufm-pay",
+  "label": "支付FM",
+  "icon": "zhifufm",
+  "checkout_mode": "redirect",
+  "checkout_mode_options": ["redirect", "qr_code"],
+  "capabilities": {
+    "query_order": false,
+    "close_order": false,
+    "trade_bill": false
+  },
+  "capabilities_by_version": {},
+  "settlement_currencies": ["CNY"],
+  "identity_fields": ["merchantNum"],
+  "expiry_policy": {
+    "min_minutes": 3,
+    "default_minutes": 10,
+    "max_minutes": 15
+  },
+  "configuration": {
+    "fields": [
+      {"name": "publicBaseUrl", "type": "text", "secret": false, "required": true},
+      {"name": "merchantNum", "type": "text", "secret": false, "required": true},
+      {"name": "secretKey", "type": "password", "secret": true, "required": true},
+      {"name": "gateway", "type": "text", "secret": false, "required": true, "default": "https://api-5a0zvlcbi80.zhifu.fm.it88168.com/api"},
+      {"name": "payType", "type": "select", "secret": false, "required": false, "default": "alipay", "options": ["alipay", "wechat", "aloop", "tloop"]},
+      {"name": "checkoutMode", "type": "select", "secret": false, "required": false, "default": "redirect", "options": ["redirect", "qr_code"]}
+    ]
+  },
+  "payment_methods": {
+    "alipay": "支付宝",
+    "wechat": "微信支付",
+    "aloop": "支付宝轮询池",
+    "tloop": "微信轮询池"
+  },
+  "methods_field": "payType",
+  "notification": {
+    "success_values": ["1"],
+    "closed_values": [],
+    "signature_algorithm": "MD5",
+    "signature_algorithms_by_version": {},
+    "encryption_algorithm": "",
+    "constant_time_compare": false,
+    "timestamp_tolerance": 0,
+    "success_response": {"status_code": 200, "content_type": "text/plain; charset=utf-8", "body": "success"},
+    "failure_response": {"status_code": 400, "content_type": "text/plain; charset=utf-8", "body": "fail"}
+  }
+}

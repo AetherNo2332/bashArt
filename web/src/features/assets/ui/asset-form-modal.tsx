@@ -9,7 +9,7 @@ import { Textarea } from '@/shared/ui/textarea'
 import { validateArkAssetId } from '../model/format'
 import type { AssetFormDraft, AssetItem, AssetKind } from '../model/types'
 import { ASSET_KINDS } from '../model/types'
-import { ASSET_LABEL_KEYS } from './asset-labels'
+import { ASSET_LABEL_KEYS } from '../model/labels'
 
 export interface AssetFormModalProps {
   open: boolean

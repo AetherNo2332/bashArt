@@ -19,6 +19,7 @@ import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
 import { ChannelHealthSummary } from './channel-health-summary'
 import { ChannelModelHealthSummary } from './channel-model-health-summary'
+import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
 
 /**
  * 后台外壳：半透明顶栏（品牌 / 当前区域 / 搜索 / 分类下拉 / 更新日志 / 账户 / 返回工作台）
@@ -35,6 +36,9 @@ function ConfigBody(props: {
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
+  if (props.config.id === 'payment-channels') return <PaymentChannelsPane ports={props.ports} />
+  if (props.config.id === 'payment-products') return <PaymentProductsPane ports={props.ports} />
+  if (props.config.id === 'payment-settings') return <PaymentSettingsPane ports={props.ports} />
   if (props.config.id === 'channels') {
     // 渠道页顶部并列挂渠道级 / 模型级只读健康摘要（读时聚合，进入页面读一次，不轮询）。
     return (

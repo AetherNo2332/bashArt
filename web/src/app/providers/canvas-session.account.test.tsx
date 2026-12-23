@@ -113,7 +113,7 @@ async function mountCanvasSession(loadProfile: ProfileLoader) {
   const { IdentitySessionProvider, IDENTITY_PROFILE_QUERY_KEY } = await import('./identity-session')
   const { CanvasSessionProvider } = await import('./canvas-session')
   const { useCanvasPorts } = await import('@/features/canvas')
-  const { RecentCanvases } = await import('@/features/creation/ui/landing/recent-canvases')
+  const { HomePage } = await import('@/features/creation')
   const { initI18n, changeLocale } = await import('@/i18n')
   await initI18n()
   await changeLocale('zh-CN')
@@ -122,7 +122,7 @@ async function mountCanvasSession(loadProfile: ProfileLoader) {
   function Probe() {
     const ports = useCanvasPorts()
     latestPorts = ports
-    return createElement(RecentCanvases, { ports: ports.library })
+    return createElement(HomePage, { canvasLibrary: ports.library })
   }
 
   const device = createFakeDevicePorts()

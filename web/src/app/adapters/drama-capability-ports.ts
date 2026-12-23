@@ -7,8 +7,7 @@ import type {
   DramaProjectReadPort,
   DramaWorkspacePorts,
 } from '@/features/drama'
-import { STAGE_KEYS, failureReason, splitSource } from '@/features/drama'
-import { DRAMA_LIMITS } from '@/capabilities/drama'
+import { DRAMA_LIMITS, STAGE_KEYS, failureReason, splitSource } from '@/features/drama'
 
 const dateValue = (value: string) => Date.parse(value) || 0
 const status = (value: DramaWork['status']): DramaProject['status'] => value

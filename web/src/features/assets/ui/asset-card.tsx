@@ -10,7 +10,7 @@ import { cn } from '@/shared/ui/cn'
 import type { AssetCapabilityFlags } from '../model/ports'
 import type { AssetItem } from '../model/types'
 import { assetIcon } from './asset-icon'
-import { ASSET_LABEL_KEYS } from './asset-labels'
+import { ASSET_LABEL_KEYS } from '../model/labels'
 
 export interface AssetCardProps {
   asset: AssetItem
