@@ -1,3 +1,5 @@
+// axis: workbench.governance | root: T
+
 // Package governance is the workbench's thin policy gate seam. It owns no gate
 // implementation: admin access, resource ownership, feature flags and audit are
 // all delegated to the capability ports injected through workbench/api/deps.go.

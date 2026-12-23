@@ -1,3 +1,5 @@
+// axis: drama.schedule | root: none
+
 // Package schedule owns the D05 dispatch ordering invariants: concurrency
 // 1..16 (default 4), a six-episode production window, priority first then
 // arrival order, dependency waiting, and at most one in-flight job per shot.

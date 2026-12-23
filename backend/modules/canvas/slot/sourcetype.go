@@ -1,4 +1,6 @@
-// 本文件拥有**来源类别值域轴**：一个槽位的来源属于哪一类。
+// axis: canvas.slot.source-type | root: SourceType
+
+// 一个槽位的来源属于哪一类。
 //
 // SourceType 是这条轴的唯一词汇：node / asset / literal / empty 是同一个联合里的
 // 平行成员，属同一条轴（不是一个轴四个）。取值集合到此为止：解析侧按符号引用它，

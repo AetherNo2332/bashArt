@@ -1,3 +1,5 @@
+// axis: canvas.submission | root: Service
+
 // Package submission 是 canvas 的只读提交视图门面实现：把某个可生成节点装配成
 // 泛化提交快照（内容 + 有序设定 + ref1..N + fingerprint）与画布本地的提交投影。
 //

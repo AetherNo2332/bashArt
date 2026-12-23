@@ -1,5 +1,5 @@
-// 本文件拥有**字段词汇轴**：一条字段用哪些词描述自己。
-//
+// axis: canvas.node.vocabulary | root: Domain
+
 // Domain（归属域）/ Kind（值形状）/ Control（编辑控件）/ OptionsSource（候选来源）/
 // RefKind（参考字段的判别位）是字段声明表的五支词汇：它们是同一个联合里的平行成员，
 // 声明表、字段工厂与守卫规则都从这里取值。

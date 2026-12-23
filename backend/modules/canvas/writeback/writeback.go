@@ -1,3 +1,5 @@
+// axis: canvas.writeback | root: Service
+
 // Package writeback 是 canvas 运行态回写门面实现：把 task 终态折算成一条 program 面命令，
 // 经唯一写入口 Write.Apply 落库（outputs 追加、currentOutputId 带 BaseVersion CAS 改指向、
 // status / error / lastTaskId）。

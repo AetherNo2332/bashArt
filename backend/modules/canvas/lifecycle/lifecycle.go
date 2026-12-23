@@ -1,3 +1,5 @@
+// axis: canvas.lifecycle | root: Service
+
 // Package lifecycle 是 canvas 的目录 / 生命周期门面实现：列出、创建、重命名、删除画布。
 //
 // 它只做授权接线、标题校验、id / 时间戳生成与错误口径翻译；画布行的持久化经

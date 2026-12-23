@@ -1,3 +1,5 @@
+// axis: drama.catalog | root: none
+
 // Package catalog owns the Drama catalog invariants: work settings, chapter
 // import bounds, chapter selection and automatic episode splitting. Every rule
 // is a pure function; persistence and authorization stay in the domain root.

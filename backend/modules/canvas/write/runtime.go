@@ -1,14 +1,16 @@
+// axis: canvas.write.runtime | root: none
+
 package write
 
-// 本文件拥有运行域两个特殊字段（outputs / currentOutputId）的写核规则：
+// 运行域两个特殊字段（outputs / currentOutputId）的写核规则：
 //   - outputs[] 严格按 node.ParseOutputs 校验（D-CANVAS-07 定形：id + assetId + version + 参数快照）；
 //   - currentOutputId 必须指向写后 outputs[] 里的条目；
 //   - currentOutputId "改指向"（已有非空旧值且新值不同）要求 BaseVersion 等于旧字段行版本（CAS）。
 //     CAS 不一致时不拒绝整条命令：该指针写入被跳过并回报 ConflictPointerCAS，同命令里的
 //     outputs 追加仍照常生效（"追加永远允许；改指向要带 BaseVersion，不一致只追加、不改指向"）。
 //
-// **追加语义**（合并 + 去重 + 产出 ID 铸造）也归本文件：AppendOutputs 与 OutputID 是
-// 这条轴的唯一实现，调用方（writeback）只负责把任务终态折算成一批新产出再交给它们。
+// **追加语义**（合并 + 去重 + 产出 ID 铸造）：AppendOutputs 与 OutputID 是这条轴的
+// 唯一实现，调用方（writeback）只负责把任务终态折算成一批新产出再交给它们。
 //
 // 已知缺口（债务登记，本批不做 B2）：上面的 CAS 只覆盖**指针** currentOutputId；
 // outputs[] 的写入是 LWW 整体覆盖——写核对 outputs 只校验形状、不校验基线。两个并发

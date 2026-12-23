@@ -1,5 +1,5 @@
-// 本文件拥有**声明表守卫轴**：这张声明表自己合不合法。
-//
+// axis: canvas.node.declaration-guard | root: none
+
 // 守卫入口是 Check：装配期（module.New）与架构守卫测试都调用它，
 // 任何一条不成立即拒绝启动。检查分两层：
 //   - checkTable：一张字段表内部的自洽（key/path 唯一、域与形状合法、

@@ -1,11 +1,8 @@
-// 本文件承载**引用归一轴的 @ 解析子集**——**不是**与引用归一并列的第二条能力轴。
-//
+// axis: canvas.refs.normalize | root: Mention
+
 // @ 别名就是槽位别名：命中区间只是归一链路上的一步（槽位 → ref1..N → 展开正文），
 // 失败语义也复用归一（invalid_command + mention_unresolved），不另开子码族；
 // 槽位与别名的真源仍在 node 声明 + slot 值模型，本文件不自带声明真源。
-//
-// 拆文件只为一轴一文件（一个文件只回答"我拥有哪一条轴"）：归一本身在 normalize.go，
-// 对外导出面在 refs.go。
 package refs
 
 import (

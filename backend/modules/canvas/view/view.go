@@ -1,3 +1,5 @@
+// axis: canvas.view | root: none
+
 // Package view 是 canvas 读面的纯装配层：把 Store 的一致快照按 node 包字段声明表
 // 装配成 api.View。
 //

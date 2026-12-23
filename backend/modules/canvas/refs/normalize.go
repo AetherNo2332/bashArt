@@ -1,5 +1,5 @@
-// 本文件拥有**引用归一轴**：画布上的引用意图怎么折算成 ref1..N。
-//
+// axis: canvas.refs.normalize | root: Result
+
 // Result 是折算结果（refs 列表 + 展开后的提示词正文 + 结构化片段）；snapshotIndex
 // 是快照索引（节点 / 字段行 / 槽位表）；resolveSlot 把一条槽位折算成具体媒体事实
 // （连同来源标识，供去重与排序）；nodeCurrentMedia 把源节点的 currentOutputId 折算成
@@ -9,7 +9,7 @@
 // （Kind + 来源身份 + Role）都在这里；全序第一键 roleRank 由 node 声明轴给出，
 // 本文件不另立排序口径。
 //
-// @ 解析不是另一条轴：它是这条轴的子集，住在 mention.go（见那里的自述）。
+// @ 解析不是另一条轴：它是这条轴的子集，住在 mention.go。
 package refs
 
 import (

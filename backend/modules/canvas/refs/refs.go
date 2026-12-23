@@ -1,3 +1,5 @@
+// axis: none | root: none
+
 // Package refs 是画布引用归一的唯一模块：槽位 / @ 别名引用 / 资产 → ref1..N。
 //
 // 它是画布语义的最后一站：出域只剩 foundation/submission 的 Ref（Kind/Role/Media/Label）
@@ -20,10 +22,7 @@
 // 归一（invalid_command + mention_unresolved），不另开子码族、不自带声明真源。
 //
 // 本文件是本子包的**导出面**：对外的包级函数都在这里，实现按能力轴分文件持有。
-// 每个文件只回答"我拥有哪一条轴"：
-//
-//	normalize.go  引用归一轴：Result、快照索引、槽位 → ref1..N 的折算 / 去重 / 全序
-//	mention.go    引用归一轴的 @ 解析**子集**（不是第二条轴）：Mention、@ 命中与展开
+// 各承载文件在文件头自行声明 `// axis:` 行。
 package refs
 
 import (

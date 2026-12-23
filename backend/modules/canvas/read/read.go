@@ -1,3 +1,5 @@
+// axis: canvas.read | root: Reader
+
 // Package read 是 canvas 读门面实现：授权 fail-closed → 调 view 装配视图 / 回放历史。
 //
 // 本包不认识节点语义：字段裁剪、域分组、节点排序全部在 view 完成；

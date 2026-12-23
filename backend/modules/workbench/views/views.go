@@ -1,3 +1,5 @@
+// axis: workbench.views | root: T
+
 // Package views projects workbench history rows together with the unified task
 // snapshot. It is read-only and never pulls a write-side authority into the
 // workbench domain.

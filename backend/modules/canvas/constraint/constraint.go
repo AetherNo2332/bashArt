@@ -1,3 +1,5 @@
+// axis: canvas.constraint | root: Violation
+
 // Package constraint 是参考/关联字段的纯求值引擎：按 node 声明校验写入期不变量。
 //
 // 引擎只读快照 + 本命令写后态，零 IO、无状态、无缓存；不含任何节点类型名或字段名

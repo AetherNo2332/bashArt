@@ -1,5 +1,5 @@
-// 本文件拥有**字段形状与取值规则轴**：一条字段长什么样、值合不合法。
-//
+// axis: canvas.node.field | root: Field
+
 // Field 是字段声明的一行：扁平 key、存储路径、域、值形状、控件、候选来源、
 // 默认值、读写面与参考约束。字段工厂（structural / contentField / settingField…）
 // 是这张形状的唯一写法：声明表只经它们产出字段，不手写结构体字面量。

@@ -1,3 +1,5 @@
+// axis: workbench.batch | root: T
+
 // Package batch owns the workbench batch grouping vocabulary. The rules are
 // pure: the store enforces the unique slot, while this package decides whether
 // a slot is valid and whether a replay is identical or conflicting.

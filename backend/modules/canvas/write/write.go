@@ -1,3 +1,5 @@
+// axis: canvas.write | root: Applier
+
 // Package write 是 canvas 的写核：一条 Command = 一个 op = 一次 Apply。
 //
 // 它只做编排与不变量判定，不做持久化：读快照、提交事务、通知订阅都经端口。

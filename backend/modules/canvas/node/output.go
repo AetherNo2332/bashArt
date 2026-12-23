@@ -1,5 +1,5 @@
-// 本文件拥有**运行域产出轴**：任务回写下来的产出事实是什么形状、怎么读。
-//
+// axis: canvas.node.output | root: Output
+
 // Output 是 runtime.outputs[] 的一个元素快照（id + assetId + version + 可选参数快照）；
 // parseOutputs 是它的严格解析：数组、已知键、必填非空、version 为正、id 不重复。
 //

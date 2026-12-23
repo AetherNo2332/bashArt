@@ -1,3 +1,5 @@
+// axis: none | root: none
+
 // Package node 拥有 canvas 的节点类型与**字段声明表**——字段存在性、形状与操作面归属的唯一声明源。
 //
 // 下游（写核校验、读视图裁剪、agent 工具 schema、前端类型与候选枚举、默认值解析）
@@ -6,16 +8,7 @@
 // 本包只依赖 api 的契约词汇（Surface）与标准库：纯值 + 纯函数，无 IO、无状态、无端口。
 //
 // 本文件是本子包的**导出面**：对外的包级函数都在这里，实现按能力轴分文件持有。
-// 每个文件只回答"我拥有哪一条轴"：
-//
-//	vocabulary.go      字段词汇轴：Domain / Kind / Control / OptionsSource / RefKind
-//	field.go           字段形状轴：Field、字段工厂、字段的静态取值校验
-//	declarations.go    节点类型登记轴：类型 → 字段表 / 容器资格 / 可引用槽位
-//	reference.go       参考关联轴：RefSpec、槽位与来源与角色词表、角色排序秩
-//	output.go          运行域产出轴：Output 快照与它的严格解析
-//	declarationguard.go 声明表守卫轴：Check 与这张表的自洽规则
-//	capability.go      模型能力轴：Capability / OptionCapability（模型侧能力事实）
-//	settings.go        设定轴：默认值解析与切模型归一（纯规则 + 对外转发）
+// 各承载文件在文件头自行声明 `// axis:` 行。
 package node
 
 import "encoding/json"

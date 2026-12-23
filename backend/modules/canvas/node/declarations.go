@@ -1,5 +1,5 @@
-// 本文件拥有**节点类型登记轴**：有哪些节点类型，每个类型登记了什么。
-//
+// axis: canvas.node.declarations | root: none
+
 // 三张类型级登记表都在本文件：
 //   - declarations：类型 → 字段表（字段存在性的唯一真源）；
 //   - containerTypes：谁能承担归属（scopeId 的目标必须是容器）；
