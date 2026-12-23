@@ -172,11 +172,11 @@ func TestPlatform_M1NonCanvasHTTPEntry(t *testing.T) {
 	if rec := g.request(http.MethodGet, "/api/drama/works", g.user.Token, ""); rec.Code != http.StatusForbidden {
 		t.Fatalf("drama while disabled = %d %s, want 403", rec.Code, rec.Body.String())
 	}
-	setting, ok, err := g.graph.Slice1.Policy.Get(g.ctx, dramaapi.FeatureDramaEnabled)
+	setting, ok, err := g.graph.Slice1.Policy.Get(g.ctx, dramaapi.KeyDramaEnabled)
 	if err != nil || !ok {
 		t.Fatalf("drama.enabled policy row: ok=%v err=%v", ok, err)
 	}
-	if _, err := g.graph.Slice1.Policy.Set(g.ctx, g.admin.UserID, dramaapi.FeatureDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
+	if _, err := g.graph.Slice1.Policy.Set(g.ctx, g.admin.UserID, dramaapi.KeyDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
 		t.Fatalf("enable drama: %v", err)
 	}
 	if rec := g.request(http.MethodGet, "/api/drama/works", g.user.Token, ""); rec.Code != http.StatusOK {

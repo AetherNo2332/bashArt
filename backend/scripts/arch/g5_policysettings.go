@@ -15,18 +15,20 @@ import (
 // (OD-2026-12-23-13). Policy definitions (keys, DTOs, validation, defaults)
 // belong to the capability that owns the policy; policysettings is generic KV
 // persistence + revision CAS + audit + fail-closed snapshot + read-only
-// catalogue only. These three guards freeze the stock migration surface with
+// catalogue only. These four guards freeze the stock migration surface with
 // explicit ledgers and make any new consumer-specific surface red.
 
 const (
 	rulePSAPIFreeze     = "G5-PS-API-FREEZE"
 	rulePSKeySource     = "G5-PS-KEY-SOURCE"
 	rulePSRuntimeFreeze = "G5-PS-RUNTIME-FREEZE"
+	rulePSConsumerIndex = "G5-PS-CONSUMER-INDEX"
 
-	psAPIDir           = "capability/policysettings/api"
-	psAPILegacyFile    = "scripts/arch/policysettings-consumer-legacy.txt"
-	psKeyLegacyFile    = "scripts/arch/policysettings-key-legacy.txt"
-	psRuntimeAllowFile = "scripts/arch/runtime-policy-allowlist.txt"
+	psAPIDir             = "capability/policysettings/api"
+	psAPILegacyFile      = "scripts/arch/policysettings-consumer-legacy.txt"
+	psKeyLegacyFile      = "scripts/arch/policysettings-key-legacy.txt"
+	psRuntimeAllowFile   = "scripts/arch/runtime-policy-allowlist.txt"
+	psConsumerLegacyFile = "scripts/arch/policysettings-consumers.txt"
 )
 
 // psGenericAPITypes are generic KV / persistence-port / key-catalogue
@@ -69,6 +71,8 @@ const (
 	detailPSBareConsumerLiteral    = "bare policysettings key literal %q in consumer code: reference the owning api/ constant instead of a string literal"
 	detailPSAssemblyStorageLiteral = "bare storage key literal %q in assembly is not frozen: storage.system / storage.setting. literals are legacy-only in " + psKeyLegacyFile
 	detailPSRuntimeRef             = "runtime_policy reference (%s) outside the freeze allowlist (" + psRuntimeAllowFile + "): runtime_policy is retiring (OD-2026-12-23-13); do not add new references"
+	detailPSNewConsumer            = "new consumer %q of policy key %q is not declared in " + psConsumerLegacyFile + " (OD-2026-12-23-13: the pair must be reviewed and frozen)"
+	detailPSStaleConsumer          = "stale consumer %q of policy key %q is declared but no code references it; remove the ledger line"
 )
 
 // psIsAPIDir reports whether rel is a capability/*/api or modules/*/api dir.
@@ -312,8 +316,10 @@ func psAPIKeyConsts(p *Project) map[string][]psKeyDecl {
 // psIsKeyConstName reports whether name is an exported setting-key constant:
 // Key* (policysettings and other capabilities) or SettingKey* (affiliate).
 // The owning api package's Key*/SettingKey* constant is the single declaration
-// of a policy key; a stock key declared under another name (drama's
-// FeatureDramaEnabled) is frozen in the legacy ledger, never accepted silently.
+// of a policy key. The prefix is what makes the declaration discoverable from
+// the AST alone: a stock key declared under any other name cannot be tied to
+// its key value by name, so it would have to be frozen in the legacy ledger
+// instead of being found automatically. Keys never rely on that escape hatch.
 func psIsKeyConstName(name string) bool {
 	return strings.HasPrefix(name, "Key") || strings.HasPrefix(name, "SettingKey")
 }
@@ -675,6 +681,158 @@ func g5PSRuntimeFreeze(p *Project) []Finding {
 					Detail: fmtStr(detailPSRuntimeRef, tok)})
 			}
 		}
+	}
+	return out
+}
+
+// --- G5-PS-CONSUMER-INDEX ---------------------------------------------------
+
+// psConsumerPair is one (policy key, consumer domain) edge. Because a consumer
+// may only reference the owning api/ constant, the edge is computable from the
+// AST: selector <alias>.<Key*> whose import path is the declaring api package.
+type psConsumerPair struct {
+	key      string
+	consumer string
+	file     string
+	line     int
+}
+
+func psConsumerPairID(key, consumer string) string { return key + "\x00" + consumer }
+
+// psKeyConstIndex indexes the api key declarations by package dir and constant
+// name: index[<pkg rel>][<const name>] = key value.
+func psKeyConstIndex(keys map[string][]psKeyDecl) map[string]map[string]string {
+	out := map[string]map[string]string{}
+	for k, decls := range keys {
+		for _, d := range decls {
+			m := out[d.pkg]
+			if m == nil {
+				m = map[string]string{}
+				out[d.pkg] = m
+			}
+			m[d.name] = k
+		}
+	}
+	return out
+}
+
+// psKeyOwners maps every key to the domains declaring it (a key with more than
+// one declaration is already red under G5-PS-KEY-SOURCE; here every declaring
+// domain counts as an owner so self-consumption stays excluded).
+func psKeyOwners(keys map[string][]psKeyDecl) map[string]map[string]bool {
+	out := map[string]map[string]bool{}
+	for k, decls := range keys {
+		for _, d := range decls {
+			if out[k] == nil {
+				out[k] = map[string]bool{}
+			}
+			out[k][DomainRoot(d.pkg)] = true
+		}
+	}
+	return out
+}
+
+// psConsumerDomain names the consumer of a package dir: its domain root when it
+// lives under capability/ or modules/, otherwise its first path segment
+// (assembly, cmd).
+func psConsumerDomain(rel string) string {
+	if d := DomainRoot(rel); d != "" {
+		return d
+	}
+	if i := strings.IndexByte(rel, '/'); i >= 0 {
+		return rel[:i]
+	}
+	return rel
+}
+
+// g5PSConsumerIndex freezes the cross-package consumer index of the policy
+// keys: every (key, consumer domain) pair computed from the AST must be
+// declared in the ledger, and every ledger line must still have a reference.
+// Test files are out of scope and self-consumption is not a cross-package
+// relation, so neither produces a pair.
+func g5PSConsumerIndex(p *Project) []Finding {
+	var out []Finding
+	decls := psAPIKeyConsts(p)
+	byPkg := psKeyConstIndex(decls)
+	owners := psKeyOwners(decls)
+
+	computed := map[string]psConsumerPair{}
+	for _, pkg := range p.Packages {
+		if ClassOf(pkg.Rel) == ClassScripts {
+			continue
+		}
+		consumer := psConsumerDomain(pkg.Rel)
+		if consumer == "" {
+			continue
+		}
+		for _, sf := range pkg.Files {
+			forEachSelector(sf, func(sel *ast.SelectorExpr, importPath string) {
+				rel, ok := p.RelOfImport(importPath)
+				if !ok {
+					return
+				}
+				key, ok := byPkg[rel][sel.Sel.Name]
+				if !ok || owners[key][consumer] {
+					return
+				}
+				id := psConsumerPairID(key, consumer)
+				if _, dup := computed[id]; dup {
+					return
+				}
+				computed[id] = psConsumerPair{key: key, consumer: consumer, file: sf.Rel, line: lineOf(sf, sel)}
+			})
+		}
+	}
+
+	pairs := make([]psConsumerPair, 0, len(computed))
+	for _, pair := range computed {
+		pairs = append(pairs, pair)
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].key != pairs[j].key {
+			return pairs[i].key < pairs[j].key
+		}
+		return pairs[i].consumer < pairs[j].consumer
+	})
+
+	declared := []psConsumerPair{}
+	for _, line := range psReadLedgerLines(p, psConsumerLegacyFile) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		declared = append(declared, psConsumerPair{key: fields[0], consumer: fields[1]})
+	}
+
+	frozen := map[string]bool{}
+	for _, pair := range declared {
+		frozen[psConsumerPairID(pair.key, pair.consumer)] = true
+	}
+
+	for _, pair := range pairs {
+		if frozen[psConsumerPairID(pair.key, pair.consumer)] {
+			continue
+		}
+		out = append(out, Finding{Rule: rulePSConsumerIndex, Path: pair.file, Line: pair.line,
+			Detail: fmtStr(detailPSNewConsumer, pair.consumer, pair.key)})
+	}
+
+	var stale []psConsumerPair
+	for _, pair := range declared {
+		if _, ok := computed[psConsumerPairID(pair.key, pair.consumer)]; ok {
+			continue
+		}
+		stale = append(stale, pair)
+	}
+	sort.Slice(stale, func(i, j int) bool {
+		if stale[i].key != stale[j].key {
+			return stale[i].key < stale[j].key
+		}
+		return stale[i].consumer < stale[j].consumer
+	})
+	for _, pair := range stale {
+		out = append(out, Finding{Rule: rulePSConsumerIndex, Path: psConsumerLegacyFile,
+			Detail: fmtStr(detailPSStaleConsumer, pair.consumer, pair.key)})
 	}
 	return out
 }

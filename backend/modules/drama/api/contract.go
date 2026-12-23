@@ -16,9 +16,11 @@ type Caller struct {
 	TenantID string `json:"-"`
 }
 
-// FeatureDramaEnabled is the policy settings switch that gates this surface.
+// KeyDramaEnabled is the policy settings switch that gates this surface. The
+// key value is the durable row name and never changes; the Key prefix marks it
+// as the single declaration of this policy key (G5-PS-KEY-SOURCE).
 // A missing or unreadable switch is an error (fail closed).
-const FeatureDramaEnabled = "drama.enabled"
+const KeyDramaEnabled = "drama.enabled"
 
 // Modes of a work: sample confirmation, per-episode confirmation, or fully
 // automatic production.

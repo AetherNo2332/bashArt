@@ -31,7 +31,7 @@ func s2SettingSpecs() []policysettingsapi.KeySpec {
 			// Drama owns the switch key; the catalogue entry lives in the
 			// composition root so the capability package keeps its frozen
 			// built-in table. Closed by default until an administrator opts in.
-			Key:     dramaapi.FeatureDramaEnabled,
+			Key:     dramaapi.KeyDramaEnabled,
 			Kind:    "bool",
 			Default: json.RawMessage(`false`),
 		},

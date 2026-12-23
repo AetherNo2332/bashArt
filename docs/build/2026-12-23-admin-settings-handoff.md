@@ -127,7 +127,8 @@
 - assembly worker 行为变更：RunOnce 中超时策略读取失败/非正数时，原「claim 前返回错误」改为 r.fail 结束任务（045ad4591；如需恢复旧路径需评估租约占住问题）。
 - provider：策略模块已接入 assembly（47093e4ae），出站超时逐次从 `provider.policy` 解析；仍无管理员 HTTP 端点。
 - 守卫/口径遗留：
-  - drama.enabled 的声明名为 FeatureDramaEnabled（非 Key*/SettingKey*），在 policysettings-key-legacy.txt 的 custom 冻结；后续统一命名或保持冻结。
+  - drama.enabled 的声明已正名为 `KeyDramaEnabled`（键值 `drama.enabled` 不变），`policysettings-key-legacy.txt` 的 `custom drama.enabled` 冻结行同步删除；该 key 现由 G5-PS-KEY-SOURCE 自动发现，不再依赖台账豁免。
+  - 新增 `G5-PS-CONSUMER-INDEX`：从 AST 计算 `(策略 key, 消费域)` 边并与 `scripts/arch/policysettings-consumers.txt` 双向校验（新增消费须显式改台账，死账即红）。当前基线 17 条，其中 14 条消费域为 `assembly` —— 反映 B3 迁移未收口时跨包消费仍集中在组合根，该索引现测的是**接线点**而非影响面；`allow_user_s3` 因零消费方仍不出现，需另立「孤儿键」判据才能显式化。
   - PublicAppearance 仍列在 policysettings-consumer-legacy.txt，复核是否保留。
   - G44 只静态识别 mapperFor 内 case '<key>': 形态；access / referral-settings 这类 scope === 特判（admin-capability-ports.ts 约 2401-2438，readAccess/saveAccess、readReferralSettings/saveReferralSettings）不在扫描面，考虑补守卫。
   - 裁定 5 原文「catalog 列为保留键」与实现（目录路径优先、注册真实 key catalog 时回落普通键）不一致，保留实现并订正措辞。

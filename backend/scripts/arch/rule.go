@@ -79,6 +79,7 @@ func rules() []Rule {
 		{"G5-PS-API-FREEZE", "policysettings-api-freeze: capability/policysettings/api exports only generic KV vocabulary; stock consumer-specific types/constants are frozen in scripts/arch/policysettings-consumer-legacy.txt", g5PSAPIFreeze},
 		{"G5-PS-KEY-SOURCE", "policysettings-key-source: every assembly KeySpec key has exactly one exported Key*/SettingKey* api constant; stock foreign built-in keys and storage literals are frozen; no bare key literals in consumer code", g5PSKeySource},
 		{"G5-PS-RUNTIME-FREEZE", "runtime-policy-freeze: production .go references to runtime_policy / RuntimePolicy* are frozen to scripts/arch/runtime-policy-allowlist.txt; no new references (OD-2026-12-23-13)", g5PSRuntimeFreeze},
+		{"G5-PS-CONSUMER-INDEX", "policysettings-consumer-index: every (policy key, consumer domain) pair must be declared in scripts/arch/policysettings-consumers.txt; the computed index and the ledger must match in both directions", g5PSConsumerIndex},
 		{"G6", "migration-ownership: one owner prefix per file, no cross-domain REFERENCES/FOREIGN KEY", g6MigrationOwnership},
 		{"G6-sql-owner", "sql-owner: SQL in a domain's production code may only name tables that domain owns in migrations/ownership.txt", g6SQLOwner},
 		{"G8-error-hygiene", "error-hygiene: no string matching on *.Error(), no direct err ==/!= Err*, errclass.Code callers need errclass.* sentinels", g8ErrorHygiene},

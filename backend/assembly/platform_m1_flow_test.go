@@ -178,11 +178,11 @@ func TestPlatform_ProjectOccupancyReportsDramaRelated(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Project.ID == "" {
 		t.Fatalf("decode project: %v body=%s", err, rec.Body.String())
 	}
-	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.FeatureDramaEnabled)
+	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.KeyDramaEnabled)
 	if err != nil || !ok {
 		t.Fatalf("drama.enabled policy: ok=%v err=%v", ok, err)
 	}
-	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.FeatureDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
+	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.KeyDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
 		t.Fatalf("enable drama: %v", err)
 	}
 	if _, err := g.graph.Drama.CreateWork(ctx, dramaapi.Caller{UserID: g.user.UserID}, dramaapi.CreateWorkRequest{
@@ -205,11 +205,11 @@ func TestPlatform_DramaPackageRoundtripFlow(t *testing.T) {
 	g := newPlatformTestGraph(t)
 	ctx := g.ctx
 	userID := g.user.UserID
-	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.FeatureDramaEnabled)
+	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.KeyDramaEnabled)
 	if err != nil || !ok {
 		t.Fatalf("drama.enabled policy: ok=%v err=%v", ok, err)
 	}
-	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.FeatureDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
+	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.KeyDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
 		t.Fatalf("enable drama: %v", err)
 	}
 	caller := dramaapi.Caller{UserID: userID}
@@ -317,11 +317,11 @@ func TestPlatform_DramaComposeRendererFlow(t *testing.T) {
 	g := newPlatformTestGraph(t)
 	ctx := g.ctx
 	userID := g.user.UserID
-	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.FeatureDramaEnabled)
+	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.KeyDramaEnabled)
 	if err != nil || !ok {
 		t.Fatalf("drama.enabled policy: ok=%v err=%v", ok, err)
 	}
-	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.FeatureDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
+	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.KeyDramaEnabled, json.RawMessage(`true`), setting.Revision); err != nil {
 		t.Fatalf("enable drama: %v", err)
 	}
 	caller := dramaapi.Caller{UserID: userID}

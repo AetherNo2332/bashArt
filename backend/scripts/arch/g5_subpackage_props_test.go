@@ -252,6 +252,38 @@ func TestG5PSRuntimeFreeze_RedsOnNewReferenceAndGoesGreenWhenFrozen(t *testing.T
 	wantClean(t, runRule(t, "G5-PS-RUNTIME-FREEZE", files))
 }
 
+func TestG5PSConsumerIndex_RedsOnUndeclaredPairAndGoesGreenWhenFrozen(t *testing.T) {
+	files := map[string]string{
+		"capability/foo/api/policy.go": "package api\n\nconst KeyFoo = \"foo.enabled\"\n",
+		"capability/consumer/thing/thing.go": `package thing
+
+import fooapi "example.test/backend/capability/foo/api"
+
+func key() string { return fooapi.KeyFoo }
+`,
+	}
+	got := runRule(t, "G5-PS-CONSUMER-INDEX", files)
+	wantFinding(t, got, "new consumer")
+	wantFinding(t, got, `"capability/consumer"`)
+	wantFinding(t, got, `"foo.enabled"`)
+
+	// A test-only reference is not a production consumer relation.
+	files["capability/consumer/thing/thing_test.go"] = "package thing\n\nimport fooapi \"example.test/backend/capability/foo/api\"\n\nvar _ = fooapi.KeyFoo\n"
+	if got := runRule(t, "G5-PS-CONSUMER-INDEX", files); len(got) != 1 {
+		t.Fatalf("test files must not add consumer pairs, got %v", got)
+	}
+
+	// Freezing the pair goes green.
+	files["scripts/arch/policysettings-consumers.txt"] = "# freeze\nfoo.enabled capability/consumer\n"
+	wantClean(t, runRule(t, "G5-PS-CONSUMER-INDEX", files))
+
+	// A ledger line no code backs is stale: the ledger may not keep dead rows.
+	files["scripts/arch/policysettings-consumers.txt"] = "# freeze\nfoo.enabled capability/consumer\nfoo.enabled capability/ghost\n"
+	got = runRule(t, "G5-PS-CONSUMER-INDEX", files)
+	wantFinding(t, got, "stale consumer")
+	wantFinding(t, got, `"capability/ghost"`)
+}
+
 // newHardRuleFixtures binds every hard rule added after the pre-subpackage
 // guard set to its fixture. The meta test below fails when a new hard rule
 // is registered without one.
@@ -263,6 +295,7 @@ var newHardRuleFixtures = map[string]func(*testing.T){
 	"G5-PS-API-FREEZE":     TestG5PSAPIFreeze_RedsOnNewConsumerSurfaceAndGoesGreenWhenFrozen,
 	"G5-PS-KEY-SOURCE":     TestG5PSKeySource_RedsOnUnresolvedOrDuplicateKeyAndGoesGreenWhenSingle,
 	"G5-PS-RUNTIME-FREEZE": TestG5PSRuntimeFreeze_RedsOnNewReferenceAndGoesGreenWhenFrozen,
+	"G5-PS-CONSUMER-INDEX": TestG5PSConsumerIndex_RedsOnUndeclaredPairAndGoesGreenWhenFrozen,
 }
 
 // TestHardRules_EveryHardRuleHasFixture is the meta guard of the guard

@@ -23,6 +23,5 @@ builtin linuxdo_enabled          # owner: identity; batch: B3
 builtin linuxdo_oauth            # owner: identity; batch: B3
 builtin storage.system           # owner: assets/infra; batch: B3
 builtin storage.setting.         # owner: assets/infra; batch: B3
-custom drama.enabled             # owner: drama; stock key declared as FeatureDramaEnabled (not Key*/SettingKey*); rename/legacy-review in B3
 literal assembly/slice1.go storage.system     # legacy storage lookup
 literal assembly/slice1.go storage.setting.   # legacy storage profile prefix
