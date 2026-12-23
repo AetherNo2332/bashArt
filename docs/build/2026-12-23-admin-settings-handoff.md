@@ -1,0 +1,155 @@
+# 管理员设置面迁移 — 交接与后续待办（2026-12-23）
+
+> 分支：feat/admin-settings-gap-integration；交接基线 HEAD：7febabf14。
+> 权威裁定：docs/design/gen2/admin-settings-capability-policy-2026-12-23.md、docs/design/gen2/open-decisions-2026-12-23.md（OD-2026-12-23-13）。本文只登记「当前事实 + 后续待办 + 接手入口」，不复制裁定全文；行号以 7febabf14 实读为准，改动前请重新实读。
+> 老项目只读取证见 gen2 文档（取证仓 open-ai-canvas-pr3，HEAD ac650b6e6）。
+
+## 0. 当前状态（接手先看）
+
+- 工作区：仅剩未跟踪目录 .codegraph/、.mcode-src-probe/；无未提交改动。
+- 已通过：
+  - cd backend && go build ./...
+  - cd backend && go test ./capability/provider/... ./capability/task/... ./capability/identity/... ./capability/assets/... -count=1
+  - cd backend && go run ./scripts/arch --quiet → arch: OK (0 findings, no baseline, no exemptions)
+- **未通过（P0）**：cd backend && go test ./assembly/... -count=1 当前失败，统一报错：
+  assembly.identity.surface: identity http wiring failed: identity/http: Deps.Policy is required for the admin policy endpoints
+  原因：c32f24406 使 identity/http.Deps.Policy 成为必填，但 assembly/slice1.go:723-726 尚未注入；同批 assets/task 策略端点也未注入，provider 策略未接入 assembly，assembly/workbench.go:211-221 仍在读 RuntimePolicy。
+- 前端：最后一次完整验证在 a0bc94c7a（bun run i18n:gen && bun run verify 退出 0；i18n 3376 keys × 2 locales；bun test scripts/guard.test.ts 44 pass）。其后只有后端提交，前端未再改动。
+- 7febabf14（provider）是在子 agent 连续无效工具调用失败后，由集成者修复 module_policy_test.go 中 4 处非法字面量 []byte({}) → []byte(反引号包裹的 {}) 后手工提交；provider 测试、go vet、架构守卫均已复跑通过。
+
+## 1. 已完成批次（按提交）
+
+| 批次 / 内容 | 提交 | 要点 |
+| --- | --- | --- |
+| 设计裁定 OD-2026-12-23-13 | 64a618d51 | 五条裁定、52 字段 owner 映射、GAP 登记、B1~B6 批次 |
+| B1 只读 key 目录 | 8ac0acefe | GET /admin/settings/catalog；KeyDescriptor；目录路径优先、真实 key catalog 回落；PUT 405 |
+| B2 storage-quota 策略页 | 6bd04457c、cc5a2d050 | StorageQuotaPolicyAdminPort + /admin/settings/storage-quota 专用面板与测试 |
+| 文档回填 B1/B2 | 21186d212 | gen2 文档与 OD-13 |
+| 前端守卫 G43/G44 | bc5a02517 | 该提交因共享暂存区混入 identity 10 个文件（identity.policy 即在此提交内） |
+| B3 assets | afacae859 | assets.policy + policy 子包；仅注入端口，未切换运行时消费 |
+| B3 task | c7f0cf703 | task.policy + policy 子包；worker_concurrency 与按任务类型 ExecutionTimeout |
+| B3 identity | bc5a02517 内 | identity.policy + policy 子包；注册/登录预算已接 |
+| 后端守卫 A/B/C | c26d158fa | G5-PS-API-FREEZE / G5-PS-KEY-SOURCE / G5-PS-RUNTIME-FREEZE（rule.go:79-81） |
+| 文档回填 B3 / 守卫 | c97a12233、c2746d975 | |
+| assembly 第一轮接线 | 045ad4591 | 三包 KeySpec（assembly/policy_document_adapter.go:23-29）、三个 PolicyStore 适配器、slice1/workbench 注入、worker 切 task.policy |
+| 文档回填 assembly | 19d7a00c2 | |
+| B4 前端退场 | a0bc94c7a | 删 runtime-policy 页与 RUNTIME_POLICY_MAPPER / mapperFor 的 runtime_policy 分支、4 个已退役 ecommerce 占位与空 E 组；G44 legacy 收缩（ENTRY 已空，MAPPER 余 5 key）；夹具/测试同步；web/src 已无 runtime_policy 残留 |
+| assets 策略端点 | e4f7a315b | GET/PUT /assets/admin/policy、POST /assets/admin/policy/reset；400 assets.invalid_policy / 409 assets.revision_conflict；未注入 Policy 时 503 assets.unavailable |
+| identity 策略端点 | c32f24406 | GET/PUT /identity/admin/policy、POST /identity/admin/policy/reset；Deps.Policy 必填；400 identity.invalid / 409 identity.conflict |
+| task 策略端点 | a3ac89edb | GET/PUT /admin/policy、POST /admin/policy/reset（task handler 常量 handler.go:50-51）；400 task.invalid_policy / 409 task.revision_conflict |
+| provider 策略 | 7febabf14 | provider.policy（upstream_request_timeout_seconds 默认 300、[10,600]）；GetProviderPolicy/SaveProviderPolicy/ResetProviderPolicy 与 UpstreamRequestTimeout；无 HTTP 端点 |
+
+新增策略键与端点现状：
+
+| 键 | Owner | 能力包端点 | assembly 挂载 / 注入状态 |
+| --- | --- | --- | --- |
+| task.policy | task | task handler：GET/PUT /admin/policy、POST /admin/policy/reset | 未注入 Policy、未挂载路由 |
+| identity.policy | identity | GET/PUT /identity/admin/policy、POST /identity/admin/policy/reset | /identity/ 已挂载（slice1.go:358）；surface Deps.Policy 未注入（当前致测试红） |
+| assets.policy | assets | GET/PUT /assets/admin/policy、POST /assets/admin/policy/reset | /assets/admin/ 已挂载（slice1.go:470）；surface Deps.Policy 未注入（运行期 503） |
+| provider.policy | provider | 无 HTTP 端点 | KeySpec 未注册、Policy 未注入、RequestTimeout 仍读 runtime_policy |
+
+说明：identity 真实装配下 CAS 冲突由 identityPolicyStore 透传 policysettings.ErrRevisionConflict，经 writeClassified 兜底为 409 policysettings.conflict（与 storagequota 现有行为一致）。
+
+## 2. P0 — assembly 收口（先恢复绿）
+
+写域：backend/assembly/**。完成后应让 go test ./assembly/... 全绿，并让 runtime-policy-allowlist.txt 收缩。
+
+1. identity 注入（修复当前红）：backend/assembly/slice1.go:723-726 的 identitysurface.New(identitysurface.Deps{...}) 增加 Policy: module（module 已实现 identity api.PolicyAdmin）。
+2. assets 注入：backend/assembly/slice1.go:785-797 的 assetssurface.New(assetssurface.Deps{...}) 增加 Policy: module（module 已实现 assets api.PolicyAdmin；不加则 /assets/admin/policy 运行期 503 assets.unavailable）。
+3. task 注入与挂载：
+   - backend/assembly/workbench.go:326-332 的 taskhttp.Deps 增加 Policy: taskModule。
+   - 在 workbench.go:355 附近为 taskHandler 增加两条路由：out.Routes.Handle("/admin/policy", taskHandler) 与 out.Routes.Handle("/admin/policy/reset", taskHandler)（task handler 在 ServeHTTP 内精确匹配这两个路径，见 task/surface/http/handler.go:50-51、127-132）。
+   - 风险：task 策略端点目前是不带 capability 前缀的 /admin/policy*，挂载前确认 ServeMux 无冲突，并评估是否让 task owner 改名为 /admin/tasks/policy*（需同批改 task handler 与测试）。
+4. provider 接入：
+   - backend/assembly/policy_document_adapter.go：新增 providerPolicyStore（Load/Save/Reset 走 loadPolicyDocument/savePolicyDocument，键 providerapi.KeyProviderPolicy，Reset 用 provider 的 DefaultPolicy），编译期断言 providerapi.PolicyStore；在 capabilityPolicySettingSpecs()（:23-29）加 {Key: providerapi.KeyProviderPolicy, Kind: "json", Owner: "provider"}（G5-PS-KEY-SOURCE 要求 KeySpec 键对应唯一 Key* 常量，KeyProviderPolicy 已存在）。
+   - backend/assembly/workbench.go:211-222：删除读取 slice1.Policy.RuntimePolicy 的 providerRequestTimeout 闭包；向 provider.New 传 Policy: &providerPolicyStore{policy: slice1.Policy}，RequestTimeout 闭包改为调用 providerModule.UpstreamRequestTimeout(context.Background())（该函数已 fail-closed 到 300s，不用 ctx 传播错误）。注意构造顺序：可先声明 var providerModule *provider.Module，再用闭包捕获；transport 每次 Execute 调 RequestTimeout。
+   - 完成后从 backend/scripts/arch/runtime-policy-allowlist.txt 删除 assembly/workbench.go（只剩 policysettings 三文件）。
+5. 验证：cd backend && go test ./assembly/... -count=1 && go test ./capability/provider/... -count=1 && go run ./scripts/arch --quiet。
+
+## 3. P1 — policysettings 退场清理（runtime_policy / 旧键 / 配额同形 DTO）
+
+前置：P0 的 provider 接入完成，assembly 不再读 RuntimePolicy。写域：backend/capability/policysettings/** 与守卫台账；以下行号来自 045ad4591 实读，改动前复核。
+
+1. 删除 runtime_policy 聚合键：
+   - api/contract.go:116-121 KeyRuntimePolicy；module.go:120 KeySpec；module.go:519-534 Module.RuntimePolicy。
+   - policy/policy.go:103-112（RuntimePolicy）、114-127（边界常量）、129-134（RuntimePolicyView）、153-181（默认/超时换算）、217-229（DefaultRuntimePolicy）、281-305（校验）、323-337（DecodeRuntimePolicy）。
+   - 测试：policy/policy_test.go:86-145、196-229；module_test.go:917、931、1058-1087、1253-1301；store/module_sqlite_test.go:474-480；surface/http/handler_test.go:587、616。
+   - 台账：policysettings-consumer-legacy.txt:36 删 KeyRuntimePolicy；runtime-policy-allowlist.txt 应归零（保留文件与头注释，规则仍生效）；完成后 runtime_policy 全仓生产代码应零引用（守卫 G5-PS-RUNTIME-FREEZE 仍会拦住新增）。
+2. 删除两个旧 task 键常量：
+   - api/contract.go:108-115（KeyTaskMaxConcurrency、KeyTaskExecutionTimeoutSeconds）；生产代码已无引用。
+   - 测试：key_catalogue_test.go:22-54（externallyInjectedKeySpecs）、module_test.go:376-377、420-427、452-501。
+   - 台账：policysettings-consumer-legacy.txt:34-35。
+3. 删除 storage.quota_policy 同形副本（按 OD-13 裁定 1：真源归 storagequota）：
+   - policysettings api/contract.go:156-160（KeyStorageQuotaPolicy）、360-392（QuotaPlanCapacity / QuotaUserOverride / StorageQuotaPolicy）；module.go:129（KeySpec，ValidateQuotaPolicyRaw）、537-669（Get/Save/ResetStorageQuotaPolicy）；policy/policy.go:138-151、341-455（第二套默认/归一化/校验）。
+   - 消费：assembly/quota_policy_adapter.go:15-101（quotaPolicyStore 与 DTO 映射）、slice1.go:431；测试 assembly/quota_policy_adapter_test.go、policysettings/store/module_sqlite_test.go:616-700、surface/http/handler_test.go:590、625。
+   - 台账：policysettings-consumer-legacy.txt:23-24、26、48；policysettings-key-legacy.txt:24（builtin storage.quota_policy）。
+   - 方向：storagequota 侧已有自持 DTO/校验（capability/storagequota/policy），清理前先复核 storagequota 的键常量与 PolicyStore 适配方式；policysettings 只保留通用 kind 校验或由 owner 提供 Validate；assembly quota 适配器收窄为原始 JSON 透传或改为直接落 storagequota 自有键。同步收缩上述台账。
+4. 验证：cd backend && go test ./capability/policysettings/... ./capability/storagequota/... ./assembly/... -count=1 && go run ./scripts/arch --quiet。
+
+## 4. P1 — 前端后续（策略页接线 + 占位清理）
+
+1. 三包策略页接线（仿 storage-quota 先例，OD-13 裁定 4 三层结构）：
+   - 先例文件：web/src/capabilities/storage-quota/{ports,adapter}.ts（StorageQuotaPolicyAdminPort）；features/admin/model/axes/storage-quota-policy.ts、hooks/use-storage-quota-policy.ts、ui/storage-quota-policy-pane.tsx、model/storage-quota-policy-form.ts；registry 条目 storage-quota（kind storage-quota-policy）；admin-shell.tsx:70-72 分派。
+   - 端点 contract（响应统一 {"policy": 归一化策略对象, "revision": N}；PUT body {"policy":{...},"expected_revision":N}；reset body {"expected_revision":N} 可空）：
+     - task：挂载后的 /admin/policy 与 /admin/policy/reset；
+     - identity：/identity/admin/policy 与 /identity/admin/policy/reset；
+     - assets：/assets/admin/policy 与 /assets/admin/policy/reset。
+   - 字段元数据放能力包（避免再写 key→形状硬编码）；G44 会拦截 mapperFor 新增分支。
+   - provider 暂无 HTTP 端点，若要管理页需先在 provider 增加 surface/http 策略端点并挂载。
+2. G44 legacy 继续收缩：web/scripts/guard.mjs:1311 ADMIN_POLICY_ENTRY_LEGACY 已为 new Set()；:1317-1323 ADMIN_POLICY_MAPPER_LEGACY 仍含 storage.system、allow_user_s3、auto_refund_enabled、response_interception、site_appearance（后续按包迁移逐个删）。规则测试与夹具在 web/scripts/guard.test.ts、web/scripts/fixtures/violations/**。
+3. 文档措辞：web/DEPENDENCIES.md:142 仍写「B4 删除后须同步移除 ADMIN_POLICY_ENTRY_LEGACY 与 ADMIN_POLICY_MAPPER_LEGACY」，已过时，改为记录 ENTRY 已空、MAPPER 余 5 key。
+4. 剩余 13 个 gap 占位（registry.ts，E 组 4 个 ecommerce 已删）：feedbacks、payment-products、plugins、pose-library、skills、skill-edit、skill-curation、prompt-templates、agent、ark-private-assets、system-update、system-performance、agent-lessons。逐条归属与动作见 gen2 文档 §4.2（GAP-10~26）。
+5. 当前分组：7 组（E 组已删除）；配置对象 45 条；i18n 3376 keys × 2 locales。
+6. 验证：cd web && bun run i18n:gen && bun run verify；bun test scripts/guard.test.ts。
+
+## 5. 已知行为变更与未接执行点（不阻塞上面的批次，但需逐项收口）
+
+- task：active_task_limit（1..999，默认 5）只有策略可读，执行点未做（需终态计数与错误映射）；worker_concurrency 与按任务类型 ExecutionTimeout 已在 assembly 045ad4591 接入。
+- identity：email_code_per_hour（默认 60）、login_ip_per_ten_minutes（默认 50）无执行点；register_per_hour（默认 30）当前按提交标识（邮箱，缺省用户名）而非 per IP；登录窗口 15m→10m；注册默认 10→30。
+- assets：策略只注入端口未切换运行时消费：SignedURLTTL 1h 与策略 access_url_ttl_seconds 默认 14400（4h）不等价；provider URL TTL；cmd/server/infra 的 http.Client{} 未设超时（aliyun.go:67、qiniu.go:215、tencent.go:70）与 64KB 错误体上限未消费 transfer_timeout_seconds / error_body_kb；回收站清理 worker 缺失（recycle_bin_retention_days 默认 30，*int 区分显式 0）。
+- assembly worker 行为变更：RunOnce 中超时策略读取失败/非正数时，原「claim 前返回错误」改为 r.fail 结束任务（045ad4591；如需恢复旧路径需评估租约占住问题）。
+- provider：策略模块已就绪但未接 assembly（见 P0）；无管理员 HTTP 端点。
+- 守卫/口径遗留：
+  - drama.enabled 的声明名为 FeatureDramaEnabled（非 Key*/SettingKey*），在 policysettings-key-legacy.txt 的 custom 冻结；后续统一命名或保持冻结。
+  - PublicAppearance 仍列在 policysettings-consumer-legacy.txt，复核是否保留。
+  - G44 只静态识别 mapperFor 内 case '<key>': 形态；access / referral-settings 这类 scope === 特判（admin-capability-ports.ts 约 2401-2438，readAccess/saveAccess、readReferralSettings/saveReferralSettings）不在扫描面，考虑补守卫。
+  - 裁定 5 原文「catalog 列为保留键」与实现（目录路径优先、注册真实 key catalog 时回落普通键）不一致，保留实现并订正措辞。
+  - G5-PS-KEY-SOURCE 的裸字面量扫描只覆盖已知策略键集合；全新裸键未注册前不会命中（已记录风险）。
+  - G5-PS-RUNTIME-FREEZE 是文件级 allowlist，allowlist 文件内新增引用不会被拦；退场收口后应清空 allowlist。
+
+## 6. P2 — B5 缺口批次（按包派发）
+
+详细清单见 docs/design/gen2/admin-settings-capability-policy-2026-12-14-工作... 见：docs/design/gen2/admin-settings-capability-policy-2026-12-23.md §4 与 docs/build/2026-12-19-admin-settings-gap-landing.md：
+
+- §4.1 GAP-01~09（老项目他域缺口：公告/邮件模板与订阅、payment 等，按包补）。
+- §4.2 GAP-10~26 及登记表：其中 GAP-18~21（ecommerce 4 项）已随 B4 退役删除，不再迁；其余 13 个对应前端占位。
+- §4.3 GAP-30~33：GAP-32（storage-quota 页）已由 B2 落地；其余 third-party/LibTV、AgentScheduler、logicalmodel model-defaults 管理员页待做。
+- §4.4 GAP-40~41：welcome 内容/贡献者、inspirations 灵感页（先裁归属）。
+- §4.5 GAP-50：重复 route 核对为非缺陷，无需处理。
+- 另：payment 前端 adapter 仍有 fallback（admin-capability-ports.ts 约 2325-2350），需复核是未注入还是未接；welcome-page.tsx:21 注释与 creation-route.tsx:63-70 现状不一致待订正。
+
+## 7. B6 文档待回填
+
+- 把 a0bc94c7a、e4f7a315b、c32f24406、a3ac89edb、7febabf14 回填到 docs/design/gen2/admin-settings-capability-policy-2026-12-23.md（§5 B4 行、新 §5.3 策略端点与 provider 策略、§8 关联提交）与 open-decisions-2026-12-23.md（OD-13 的 B4/B5/B6 状态与关联提交）。
+- docs/design/gen2/declaration-ledger.md §2：补登 catalog 与各策略键的跨端声明行（唯一真源 / 生成命令 / 陈旧检查+禁手写守卫），并登记 DEBT-DECL-01（CI 执行者缺位）。
+- 订正 web/DEPENDENCIES.md:142 的 G44 收口措辞。
+- B6 验收标准中的「G12 自检落库口径 / G14 文档债」在本仓 docs/design/gen2 与 docs/build 实读找不到定义，需集成者给出出处或删除该口径。
+
+## 8. 关键文件与命令
+
+- 设计与台账：docs/design/gen2/admin-settings-capability-policy-2026-12-23.md、docs/design/gen2/open-decisions-2026-12-23.md、docs/design/gen2/declaration-ledger.md、web/DEPENDENCIES.md、docs/build/2026-12-19-admin-settings-gap-landing.md。
+- 后端 policysettings：capability/policysettings/{api/contract.go,api/keycatalog.go,module.go,policy/policy.go,surface/http/handler.go}。
+- 后端能力包策略：capability/{task,identity,assets,provider}/api/policy.go 与 policy/ 子包；storagequota 自带策略。
+- 装配：assembly/policy_document_adapter.go、assembly/slice1.go（identitysurface.New :723、assetssurface.New :785、路由 :358/:470）、assembly/workbench.go（provider :211-222、taskhttp :326-332、/admin/tasks :355）、assembly/quota_policy_adapter.go。
+- 后端守卫：scripts/arch/rule.go（rules() :79-81）、g5_policysettings.go、g5_subpackage_props_test.go、policysettings-consumer-legacy.txt、policysettings-key-legacy.txt、runtime-policy-allowlist.txt。
+- 前端：features/admin/model/configs/registry.ts（45 条配置、groups.ts 7 组）、app/adapters/admin-capability-ports.ts（mapperFor 与 axisPolicySetting 约 :2400-2438）、features/admin/ui/admin-shell.tsx（ConfigBody 分派 :30-76）、scripts/guard.mjs（G43/G44 :1505-1587）、scripts/guard.test.ts、scripts/fixtures/violations/**。
+- 验证命令：
+  - 后端：cd backend && go test ./...；go build ./...；go run ./scripts/arch --quiet（期望 arch: OK (0 findings, no baseline, no exemptions)）。
+  - 前端：cd web && bun run i18n:gen && bun run verify；bun test scripts/guard.test.ts。
+  - 涉 SQL/迁移需补 PG live（BASHART_TEST_PG_DSN）；本批策略键复用 policysettings 现有 KV 表，未新增迁移。
+
+## 9. 协作与工具注意
+
+- 共享文件写域纪律：AGENTS.md、docs/**、go.mod、cmd/server/**、assembly/**、守卫脚本与白名单、根配置由集成者或专门 agent 改；子 agent 只 git add 显式列出自己的路径并 commit，提交前 git diff --cached --name-only 核对，严禁 rebase/reset/checkout/restore 还原他人文件。此前 bc5a02517 曾因共享暂存区混入 identity 文件。
+- 后台子 agent 工具偶发连续无效调用（run_mcp / run_code）导致失败；派发时提示使用普通读写工具、先查 git status 残留，完成后核对提交与测试再汇报。
+- 环境为 Windows PowerShell：Select-String 正则需转义括号，避免在双引号字符串内嵌复杂引号。
