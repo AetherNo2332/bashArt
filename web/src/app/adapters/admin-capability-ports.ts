@@ -23,7 +23,7 @@ import type {
 } from '@/capabilities/storage-quota'
 import type { AuditEntry, AuditLogPort } from '@/capabilities/audit'
 import type { BillingAdminAccountsPort, BillingAdminReadPort } from '@/capabilities/billing'
-import type { TaskAdminReadPort } from '@/capabilities/task/ports'
+import type { TaskAdminReadPort, TaskPolicyAdminPort } from '@/capabilities/task/ports'
 import type {
   AnnouncementDTO,
   AnnouncementsAdminPort,
@@ -121,6 +121,8 @@ import type {
   StorageQuotaUnavailable,
   StorageQuotaPolicyPorts,
   StorageQuotaPolicyUnavailable,
+  TaskPolicyPorts,
+  TaskPolicyUnavailable,
   AnnouncementPorts,
   AnalyticsPorts,
   AnalyticsUnavailable,
@@ -132,6 +134,8 @@ import type {
   AdminStorageGrantRow,
   AdminStorageQuotaPolicy,
   AdminStorageQuotaPolicySnapshot,
+  AdminTaskPolicy,
+  AdminTaskPolicySnapshot,
   AdminStorageJobQuery,
   AdminStorageJobRow,
   AdminStorageOverviewView,
@@ -1542,8 +1546,11 @@ export function createAdminCapabilityPorts(
    * 管理端跨用户任务读轴（task capability）。由主 agent 在 `route-modules.ts`
    * 注入 `taskCapability.createTaskAdapter(runtime)` 的返回；未注入 / 失败 / 403
    * 时 `getUserTasks` 返回 null。
+   *
+   * 同一适配器还承载 task.policy 策略管理轴（`TaskPolicyAdminPort`）：策略方法按需探测
+   * （`typeof ... === 'function'`），未实现时沿用 fallback 的诚实不可用回退。
    */
-  taskAdmin?: TaskAdminReadPort,
+  taskAdmin?: TaskAdminReadPort & Partial<TaskPolicyAdminPort>,
   /**
    * 手工调额写轴透传：由主 agent 注入 `createBillingAdminPorts(...)` 返回的
    * `billingPorts`（已含真实 `grantCredits`）；未注入时保留 fallback 的诚实不可用实现。
@@ -2624,6 +2631,49 @@ export function createAdminCapabilityPorts(
 
   }
 
+  // ── TaskPolicyPorts 轴实现 ─────────────────────────────────────────────
+  const axisTaskPolicy: TaskPolicyPorts = {
+    async getTaskPolicy(): Promise<AdminTaskPolicySnapshot | TaskPolicyUnavailable> {
+      if (taskAdmin === undefined || typeof taskAdmin.getPolicy !== 'function') {
+        return fallback.getTaskPolicy()
+      }
+      try {
+        return await taskAdmin.getPolicy()
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假默认策略。
+        return null
+      }
+    },
+
+    async saveTaskPolicy(
+      policy: AdminTaskPolicy,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (taskAdmin === undefined || typeof taskAdmin.savePolicy !== 'function') {
+        return fallback.saveTaskPolicy(policy, expectedRevision)
+      }
+      try {
+        const snapshot = await taskAdmin.savePolicy(policy, expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async resetTaskPolicy(expectedRevision: number): Promise<AdminWriteResult> {
+      if (taskAdmin === undefined || typeof taskAdmin.resetPolicy !== 'function') {
+        return fallback.resetTaskPolicy(expectedRevision)
+      }
+      try {
+        const snapshot = await taskAdmin.resetPolicy(expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+  }
+
   // ── AnnouncementPorts 轴实现 ───────────────────────────────────────────
   const axisAnnouncement: AnnouncementPorts = {
     async listAnnouncements(): Promise<AdminListPage<AdminRow>> {
@@ -2785,6 +2835,7 @@ export function createAdminCapabilityPorts(
     ...axisPlatformStorage,
     ...axisStorageQuota,
     ...axisStorageQuotaPolicy,
+    ...axisTaskPolicy,
     ...axisAnnouncement,
     ...axisAnalytics,
   }

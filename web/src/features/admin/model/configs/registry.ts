@@ -862,6 +862,17 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getStorageQuotaPolicy',
   },
   {
+    id: 'task-policy',
+    group: 'F',
+    route: '/admin/settings/task-policy',
+    titleKey: 'admin.config.task-policy.title',
+    descriptionKey: 'admin.config.task-policy.description',
+    // 任务运行策略（task 能力包）：task.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
+    // 字段清单与区间 / 默认值由能力包元数据声明，注册表只声明页面形态与取数端口。
+    kind: 'task-policy',
+    port: 'getTaskPolicy',
+  },
+  {
     id: 'storage-access',
     group: 'F',
     route: '/admin/settings/storage-access',

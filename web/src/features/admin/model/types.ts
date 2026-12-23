@@ -9,7 +9,14 @@
 export type GroupId = 'A' | 'B' | 'C' | 'D' | 'F' | 'G' | 'H'
 
 /** 配置对象页面形态：总览 / 日志 / 列表 / 表单 / 专用面板。 */
-export type ConfigKind = 'overview' | 'logs' | 'list' | 'form' | 'platform-storage' | 'storage-quota-policy'
+export type ConfigKind =
+  | 'overview'
+  | 'logs'
+  | 'list'
+  | 'form'
+  | 'platform-storage'
+  | 'storage-quota-policy'
+  | 'task-policy'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -941,6 +948,16 @@ export type {
   StorageQuotaPolicyPlan as AdminStorageQuotaPolicyPlan,
   StorageQuotaPolicySnapshot as AdminStorageQuotaPolicySnapshot,
 } from '@/capabilities/storage-quota'
+
+/**
+ * 任务运行策略类型：复用 `@/capabilities/task` 的 `task.policy` 合同形状（仅 type，不引入实现）。
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  TaskPolicy as AdminTaskPolicy,
+  TaskPolicyFieldKey as AdminTaskPolicyFieldKey,
+  TaskPolicySnapshot as AdminTaskPolicySnapshot,
+} from '@/capabilities/task'
 
 export interface AdminUserCreditAccountView {
   userId: string
