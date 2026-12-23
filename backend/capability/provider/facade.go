@@ -30,7 +30,13 @@ type (
 	Result              = protocolapi.Result
 	AgentRequestContext = protocolapi.AgentRequestContext
 	AgentResult         = protocolapi.AgentResult
+
+	PolicyAdmin    = providerapi.PolicyAdmin
+	ProviderPolicy = providerapi.ProviderPolicy
 )
+
+// KeyProviderPolicy is the provider outbound policy document key.
+const KeyProviderPolicy = providerapi.KeyProviderPolicy
 
 // Service is the root-level service contract: the neutral executor plus the
 // explicit built-in adapter table.
