@@ -13,6 +13,10 @@ import (
 // maxAdminNoteLength bounds one administrator note.
 const maxAdminNoteLength = 2000
 
+// maxReplyLength bounds one user-visible administrator reply. It matches the
+// internal note ceiling: both are prose the administrator writes by hand.
+const maxReplyLength = 2000
+
 // ValidateActor rejects a triage write whose administrator was not resolved.
 func ValidateActor(actor string) error {
 	if strings.TrimSpace(actor) == "" {
@@ -48,6 +52,18 @@ func ValidateNote(note *string) error {
 	}
 	if len(strings.TrimSpace(*note)) > maxAdminNoteLength {
 		return invalid("admin_note is too long")
+	}
+	return nil
+}
+
+// ValidateReply bounds the optional user-visible administrator reply. A nil
+// reply leaves the stored answer unchanged; an empty one clears it.
+func ValidateReply(reply *string) error {
+	if reply == nil {
+		return nil
+	}
+	if len(strings.TrimSpace(*reply)) > maxReplyLength {
+		return invalid("reply is too long")
 	}
 	return nil
 }

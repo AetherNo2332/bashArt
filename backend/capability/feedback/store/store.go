@@ -51,7 +51,8 @@ func (s *S) Create(ctx context.Context, feedback api.Feedback) (api.Feedback, er
 	}
 	if _, err := s.db.Exec(ctx, insertFeedbackSQL,
 		feedback.ID, feedback.UserID, feedback.Title, feedback.Content, feedback.Kind,
-		feedback.Status, feedback.AdminNote, feedback.HandledBy, nilTime(feedback.HandledAt),
+		feedback.Status, feedback.AdminNote, feedback.Reply, nilTime(feedback.RepliedAt),
+		feedback.HandledBy, nilTime(feedback.HandledAt),
 		attachments, sqldb.TimeText(feedback.CreatedAt), sqldb.TimeText(feedback.UpdatedAt),
 	); err != nil {
 		return api.Feedback{}, err
@@ -83,9 +84,9 @@ func (s *S) PageByUser(ctx context.Context, userID string, page, pageSize int) (
 }
 
 // Page returns one administrator page plus the total number of matching rows,
-// newest first. Status and kind are optional filters.
+// newest first. Status, kind and the free-text keyword are optional filters.
 func (s *S) Page(ctx context.Context, query api.AdminFeedbackQuery) ([]api.Feedback, int64, error) {
-	where, args := adminWhere(query.Status, query.Kind)
+	where, args := adminWhere(query.Status, query.Kind, query.Keyword)
 	total, err := count(ctx, s.db, countFeedbackSQL+where, args...)
 	if err != nil {
 		return nil, 0, err
@@ -108,8 +109,8 @@ func (s *S) UpdateHandling(ctx context.Context, update api.HandlingUpdate) (api.
 	var stored api.Feedback
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
 		affected, err := txn.Exec(ctx, updateHandlingSQL,
-			update.Status, update.AdminNote, update.HandledBy,
-			nilTime(&update.HandledAt), sqldb.TimeText(update.UpdatedAt), update.ID,
+			update.Status, update.AdminNote, update.Reply, nilTime(update.RepliedAt),
+			update.HandledBy, nilTime(&update.HandledAt), sqldb.TimeText(update.UpdatedAt), update.ID,
 		)
 		if err != nil {
 			return err
@@ -131,6 +132,21 @@ func (s *S) UpdateHandling(ctx context.Context, update api.HandlingUpdate) (api.
 		return api.Feedback{}, err
 	}
 	return stored, nil
+}
+
+// Delete hard-deletes one row. A missing row is ErrNotFound. The row's
+// attachment ids stop being referenced, so the delete arbitration in
+// capability/assets no longer sees them; that is the intended semantics of an
+// explicit administrator delete.
+func (s *S) Delete(ctx context.Context, id string) error {
+	affected, err := s.db.Exec(ctx, deleteFeedbackSQL, id)
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return api.ErrNotFound
+	}
+	return nil
 }
 
 // ResourceReferenced reports whether any feedback row still lists resourceID as
@@ -216,14 +232,15 @@ func count(ctx context.Context, q querier, statement string, args ...any) (int64
 func scanFeedback(rows tx.Rows) (api.Feedback, error) {
 	var (
 		feedback       api.Feedback
+		repliedAtRaw   sqldb.NullString
 		handledAtRaw   sqldb.NullString
 		attachmentsRaw string
 		createdAt      string
 		updatedAt      string
 	)
 	if err := rows.Scan(&feedback.ID, &feedback.UserID, &feedback.Title, &feedback.Content,
-		&feedback.Kind, &feedback.Status, &feedback.AdminNote, &feedback.HandledBy,
-		&handledAtRaw, &attachmentsRaw, &createdAt, &updatedAt); err != nil {
+		&feedback.Kind, &feedback.Status, &feedback.AdminNote, &feedback.Reply, &repliedAtRaw,
+		&feedback.HandledBy, &handledAtRaw, &attachmentsRaw, &createdAt, &updatedAt); err != nil {
 		return api.Feedback{}, err
 	}
 	var err error
@@ -233,12 +250,11 @@ func scanFeedback(rows tx.Rows) (api.Feedback, error) {
 	if feedback.UpdatedAt, err = sqldb.ParseTimeText(updatedAt); err != nil {
 		return api.Feedback{}, err
 	}
-	if handledAtRaw.Valid && strings.TrimSpace(handledAtRaw.String) != "" {
-		handledAt, err := sqldb.ParseTimeText(handledAtRaw.String)
-		if err != nil {
-			return api.Feedback{}, err
-		}
-		feedback.HandledAt = &handledAt
+	if feedback.RepliedAt, err = nullableTimeText(repliedAtRaw); err != nil {
+		return api.Feedback{}, err
+	}
+	if feedback.HandledAt, err = nullableTimeText(handledAtRaw); err != nil {
+		return api.Feedback{}, err
 	}
 	if feedback.AttachmentResourceIDs, err = decodeAttachments(attachmentsRaw); err != nil {
 		return api.Feedback{}, err
@@ -250,7 +266,11 @@ func scanFeedback(rows tx.Rows) (api.Feedback, error) {
 // Query builders and statements
 // ---------------------------------------------------------------------------
 
-func adminWhere(status, kind string) (string, []any) {
+// adminWhere builds the administrator listing predicate. Every filter is
+// optional and they combine with AND. The keyword arm matches title or content
+// through the shared escaped LIKE pattern; both arms carry the same two args so
+// the placeholders stay in lockstep.
+func adminWhere(status, kind, keyword string) (string, []any) {
 	var clauses []string
 	var args []any
 	if status = strings.TrimSpace(status); status != "" {
@@ -260,6 +280,11 @@ func adminWhere(status, kind string) (string, []any) {
 	if kind = strings.TrimSpace(kind); kind != "" {
 		clauses = append(clauses, "kind = ?")
 		args = append(args, kind)
+	}
+	if keyword = strings.TrimSpace(keyword); keyword != "" {
+		like := "%" + sqldb.EscapeLike(keyword) + "%"
+		clauses = append(clauses, "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')")
+		args = append(args, like, like)
 	}
 	if len(clauses) == 0 {
 		return "", args
@@ -274,13 +299,13 @@ func offsetOf(page, pageSize int) int {
 	return (page - 1) * pageSize
 }
 
-const feedbackColumns = `id, user_id, title, content, kind, status, admin_note, handled_by,
-	handled_at, attachment_resource_ids, created_at, updated_at`
+const feedbackColumns = `id, user_id, title, content, kind, status, admin_note, reply, replied_at,
+	handled_by, handled_at, attachment_resource_ids, created_at, updated_at`
 
 const (
 	insertFeedbackSQL = `INSERT INTO user_feedback
-		(id, user_id, title, content, kind, status, admin_note, handled_by, handled_at, attachment_resource_ids, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		(id, user_id, title, content, kind, status, admin_note, reply, replied_at, handled_by, handled_at, attachment_resource_ids, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	getFeedbackSQL = `SELECT ` + feedbackColumns + ` FROM user_feedback WHERE id = ?`
 
@@ -294,8 +319,10 @@ const (
 	countFeedbackSQL = `SELECT COUNT(*) FROM user_feedback`
 
 	updateHandlingSQL = `UPDATE user_feedback
-		SET status = ?, admin_note = ?, handled_by = ?, handled_at = ?, updated_at = ?
+		SET status = ?, admin_note = ?, reply = ?, replied_at = ?, handled_by = ?, handled_at = ?, updated_at = ?
 		WHERE id = ?`
+
+	deleteFeedbackSQL = `DELETE FROM user_feedback WHERE id = ?`
 
 	selectAttachmentIDsSQL = `SELECT attachment_resource_ids FROM user_feedback
 		WHERE attachment_resource_ids LIKE ? ESCAPE '\'`
@@ -340,4 +367,17 @@ func nilTime(t *time.Time) any {
 		return nil
 	}
 	return sqldb.TimeText(*t)
+}
+
+// nullableTimeText reads a nullable timestamp column back. A NULL column and an
+// empty string both mean "no instant".
+func nullableTimeText(raw sqldb.NullString) (*time.Time, error) {
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil, nil
+	}
+	parsed, err := sqldb.ParseTimeText(raw.String)
+	if err != nil {
+		return nil, err
+	}
+	return &parsed, nil
 }

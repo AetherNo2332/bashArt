@@ -40,6 +40,10 @@ const (
 // Feedback is one user feedback row. AttachmentResourceIDs holds stored asset
 // resource ids only: the capability never stores a payload, a URL or a file
 // name, so an attachment whose resource is gone is detectable by the owner.
+//
+// AdminNote is internal: it never reaches the submitter's projection. Reply is
+// the administrator answer the submitter may read, and RepliedAt is the instant
+// that answer was written (nil while Reply is empty).
 type Feedback struct {
 	ID                    string     `json:"id"`
 	UserID                string     `json:"user_id"`
@@ -48,6 +52,8 @@ type Feedback struct {
 	Kind                  string     `json:"kind"`
 	Status                string     `json:"status"`
 	AdminNote             string     `json:"admin_note,omitempty"`
+	Reply                 string     `json:"reply,omitempty"`
+	RepliedAt             *time.Time `json:"replied_at,omitempty"`
 	HandledBy             string     `json:"handled_by,omitempty"`
 	HandledAt             *time.Time `json:"handled_at,omitempty"`
 	AttachmentResourceIDs []string   `json:"attachment_resource_ids"`
@@ -71,12 +77,14 @@ type MyFeedbackQuery struct {
 }
 
 // AdminFeedbackQuery pages the administrator listing. Page is 1-based; an
-// empty Status or Kind matches every row.
+// empty Status, Kind or Keyword matches every row. Keyword is a free-text
+// substring matched against title and content.
 type AdminFeedbackQuery struct {
 	Page     int
 	PageSize int
 	Status   string
 	Kind     string
+	Keyword  string
 }
 
 // SubmitFeedbackInput is the caller's submission payload. The owner is always
@@ -89,19 +97,25 @@ type SubmitFeedbackInput struct {
 }
 
 // HandleFeedbackInput is the administrator's triage payload: the new status
-// plus an optional note. A nil AdminNote leaves the stored note unchanged.
+// plus optional note and reply. A nil AdminNote leaves the stored internal note
+// unchanged; a nil Reply leaves the stored answer unchanged, while a non-nil
+// empty Reply clears both the answer and its stamp.
 type HandleFeedbackInput struct {
 	Status    string
 	AdminNote *string
+	Reply     *string
 }
 
 // HandlingUpdate is the triage write: the administrator's decision plus the
 // handling stamp. Only the mutable triage columns are carried; the submitted
-// title, content, kind and attachment ids are never rewritten here.
+// title, content, kind and attachment ids are never rewritten here. RepliedAt is
+// nil exactly when Reply is empty.
 type HandlingUpdate struct {
 	ID        string
 	Status    string
 	AdminNote string
+	Reply     string
+	RepliedAt *time.Time
 	HandledBy string
 	HandledAt time.Time
 	UpdatedAt time.Time
@@ -121,6 +135,11 @@ type FeedbackReader interface {
 type FeedbackAdmin interface {
 	PageFeedbacks(ctx context.Context, query AdminFeedbackQuery) (FeedbackPage, error)
 	HandleFeedback(ctx context.Context, actor, id string, in HandleFeedbackInput) (Feedback, error)
+	// DeleteFeedback hard-deletes one row. Nothing is archived: closed is the
+	// terminal lifecycle state and an explicit delete is final. The row's
+	// attachment ids stop being referenced, so capability/assets delete
+	// arbitration no longer sees them.
+	DeleteFeedback(ctx context.Context, actor, id string) error
 }
 
 // ResourceReferenceCheck is the delete-arbitration read projection: whether any

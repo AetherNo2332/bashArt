@@ -1,9 +1,10 @@
 // axis: feedback.triage | root: T
 
 // Package triage enforces the administrator triage invariant: page every
-// submission under the status / kind filter and record one handling decision
-// (status, note, handler, handling instant). It holds no persistence of its own;
-// the feedback store port is injected by the capability root.
+// submission under the status / kind / keyword filter, record one handling
+// decision (status, internal note, user-visible reply, handler, handling
+// instant) and hard-delete one row. It holds no persistence of its own; the
+// feedback store port is injected by the capability root.
 package triage
 
 import (
@@ -22,6 +23,7 @@ type store interface {
 	Get(ctx context.Context, id string) (api.Feedback, bool, error)
 	Page(ctx context.Context, query api.AdminFeedbackQuery) ([]api.Feedback, int64, error)
 	UpdateHandling(ctx context.Context, update api.HandlingUpdate) (api.Feedback, error)
+	Delete(ctx context.Context, id string) error
 }
 
 // Deps is the triage invariant's dependency statement.
@@ -48,9 +50,9 @@ func New(deps Deps) (*T, error) {
 	return &T{store: deps.Store, now: deps.Now}, nil
 }
 
-// Page returns one administrator page filtered by status and/or kind. An
-// unknown filter value is refused so a typo cannot masquerade as an empty
-// result.
+// Page returns one administrator page filtered by status, kind and/or a
+// free-text keyword. An unknown filter value is refused so a typo cannot
+// masquerade as an empty result; an empty keyword matches every row.
 func (t *T) Page(ctx context.Context, query api.AdminFeedbackQuery) (api.FeedbackPage, error) {
 	status, kind, err := internal.NormalizeFilters(query.Status, query.Kind)
 	if err != nil {
@@ -59,6 +61,7 @@ func (t *T) Page(ctx context.Context, query api.AdminFeedbackQuery) (api.Feedbac
 	page, pageSize := normalizePage(query.Page, query.PageSize)
 	rows, total, err := t.store.Page(ctx, api.AdminFeedbackQuery{
 		Page: page, PageSize: pageSize, Status: status, Kind: kind,
+		Keyword: strings.TrimSpace(query.Keyword),
 	})
 	if err != nil {
 		return api.FeedbackPage{}, storeErr(err)
@@ -69,9 +72,11 @@ func (t *T) Page(ctx context.Context, query api.AdminFeedbackQuery) (api.Feedbac
 	return api.FeedbackPage{Items: rows, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
-// Handle records one triage decision: the new status, the optional note, the
-// administrator actor and the handling instant. A missing row is ErrNotFound
-// and nothing is written.
+// Handle records one triage decision: the new status, the optional internal
+// note, the optional user-visible reply, the administrator actor and the
+// handling instant. A nil Reply keeps the stored answer; a non-nil empty Reply
+// clears both the answer and its stamp. A missing row is ErrNotFound and
+// nothing is written.
 func (t *T) Handle(ctx context.Context, actor, id string, in api.HandleFeedbackInput) (api.Feedback, error) {
 	if err := internal.ValidateActor(actor); err != nil {
 		return api.Feedback{}, err
@@ -86,6 +91,9 @@ func (t *T) Handle(ctx context.Context, actor, id string, in api.HandleFeedbackI
 	if err := internal.ValidateNote(in.AdminNote); err != nil {
 		return api.Feedback{}, err
 	}
+	if err := internal.ValidateReply(in.Reply); err != nil {
+		return api.Feedback{}, err
+	}
 	existing, ok, err := t.store.Get(ctx, strings.TrimSpace(id))
 	if err != nil {
 		return api.Feedback{}, storeErr(err)
@@ -93,19 +101,43 @@ func (t *T) Handle(ctx context.Context, actor, id string, in api.HandleFeedbackI
 	if !ok {
 		return api.Feedback{}, api.ErrNotFound
 	}
+	now := t.now().UTC()
 	note := existing.AdminNote
 	if in.AdminNote != nil {
 		note = strings.TrimSpace(*in.AdminNote)
 	}
-	now := t.now().UTC()
+	reply, repliedAt := existing.Reply, existing.RepliedAt
+	if in.Reply != nil {
+		if reply = strings.TrimSpace(*in.Reply); reply == "" {
+			repliedAt = nil
+		} else {
+			repliedAt = &now
+		}
+	}
 	updated, err := t.store.UpdateHandling(ctx, api.HandlingUpdate{
 		ID: existing.ID, Status: status, AdminNote: note,
+		Reply: reply, RepliedAt: repliedAt,
 		HandledBy: actor, HandledAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		return api.Feedback{}, storeErr(err)
 	}
 	return updated, nil
+}
+
+// Delete hard-deletes one row. Nothing is archived: closed is the terminal
+// lifecycle state, so an explicit delete is final. A missing row is ErrNotFound.
+func (t *T) Delete(ctx context.Context, actor, id string) error {
+	if err := internal.ValidateActor(actor); err != nil {
+		return err
+	}
+	if err := internal.ValidateID(id); err != nil {
+		return err
+	}
+	if err := t.store.Delete(ctx, strings.TrimSpace(id)); err != nil {
+		return storeErr(err)
+	}
+	return nil
 }
 
 // storeErr classifies a port error for the invariant layer: a missing row

@@ -3,6 +3,7 @@ package triage
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,9 +22,12 @@ type fakeStore struct {
 	pageQuery   api.AdminFeedbackQuery
 	update      api.HandlingUpdate
 	updateErr   error
+	deletedID   string
+	deleteErr   error
 	getCalls    int
 	pageCalls   int
 	updateCalls int
+	deleteCalls int
 }
 
 func (f *fakeStore) Get(_ context.Context, id string) (api.Feedback, bool, error) {
@@ -52,8 +56,15 @@ func (f *fakeStore) UpdateHandling(_ context.Context, update api.HandlingUpdate)
 	return api.Feedback{
 		ID: update.ID, UserID: f.existing.UserID, Title: f.existing.Title, Content: f.existing.Content,
 		Kind: f.existing.Kind, Status: update.Status, AdminNote: update.AdminNote,
+		Reply: update.Reply, RepliedAt: update.RepliedAt,
 		HandledBy: update.HandledBy, HandledAt: &update.HandledAt, UpdatedAt: update.UpdatedAt,
 	}, nil
+}
+
+func (f *fakeStore) Delete(_ context.Context, id string) error {
+	f.deleteCalls++
+	f.deletedID = id
+	return f.deleteErr
 }
 
 func newTestTriage(t *testing.T, store *fakeStore) *T {
@@ -136,16 +147,144 @@ func TestHandle_RefusesInvalidDecisionsBeforeTheStore(t *testing.T) {
 	}
 }
 
+func TestHandle_ReplyIsSeparateFromTheInternalNote(t *testing.T) {
+	store := &fakeStore{existing: api.Feedback{
+		ID: "fb-1", UserID: "u1", Title: "标题", Kind: api.KindBug,
+		Status: api.StatusPending, AdminNote: "内部备注",
+	}, found: true}
+	axis := newTestTriage(t, store)
+
+	reply := "  下一版修复  "
+	updated, err := axis.Handle(context.Background(), "admin-1", "fb-1", api.HandleFeedbackInput{
+		Status: api.StatusProcessing, Reply: &reply,
+	})
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	// The internal note survives untouched while the answer is written, and the
+	// answer is stamped with the injected clock.
+	if store.update.AdminNote != "内部备注" {
+		t.Fatalf("admin_note = %q, want the stored note", store.update.AdminNote)
+	}
+	if updated.Reply != "下一版修复" {
+		t.Fatalf("reply = %q, want the trimmed answer", updated.Reply)
+	}
+	if updated.RepliedAt == nil || !updated.RepliedAt.Equal(fixedClock()) {
+		t.Fatalf("replied_at = %v, want the injected clock", updated.RepliedAt)
+	}
+}
+
+func TestHandle_NilReplyKeepsTheStoredAnswer(t *testing.T) {
+	stamped := fixedClock().Add(-time.Hour)
+	store := &fakeStore{existing: api.Feedback{
+		ID: "fb-1", UserID: "u1", Kind: api.KindBug, Status: api.StatusProcessing,
+		Reply: "先前的答复", RepliedAt: &stamped,
+	}, found: true}
+	axis := newTestTriage(t, store)
+
+	updated, err := axis.Handle(context.Background(), "admin-1", "fb-1", api.HandleFeedbackInput{Status: api.StatusResolved})
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if updated.Reply != "先前的答复" {
+		t.Fatalf("reply = %q, want the stored answer", updated.Reply)
+	}
+	if updated.RepliedAt == nil || !updated.RepliedAt.Equal(stamped) {
+		t.Fatalf("replied_at = %v, want the original stamp %v", updated.RepliedAt, stamped)
+	}
+}
+
+func TestHandle_EmptyReplyClearsTheAnswerAndItsStamp(t *testing.T) {
+	stamped := fixedClock().Add(-time.Hour)
+	store := &fakeStore{existing: api.Feedback{
+		ID: "fb-1", UserID: "u1", Kind: api.KindBug, Status: api.StatusProcessing,
+		Reply: "先前的答复", RepliedAt: &stamped,
+	}, found: true}
+	axis := newTestTriage(t, store)
+
+	empty := ""
+	updated, err := axis.Handle(context.Background(), "admin-1", "fb-1", api.HandleFeedbackInput{
+		Status: api.StatusClosed, Reply: &empty,
+	})
+	if err != nil {
+		t.Fatalf("handle: %v", err)
+	}
+	if updated.Reply != "" || updated.RepliedAt != nil {
+		t.Fatalf("reply=%q replied_at=%v, want both cleared", updated.Reply, updated.RepliedAt)
+	}
+}
+
+func TestHandle_RefusesAnOverlongReplyBeforeTheStore(t *testing.T) {
+	store := &fakeStore{existing: api.Feedback{ID: "fb-1"}, found: true}
+	axis := newTestTriage(t, store)
+
+	reply := strings.Repeat("长", 2001)
+	if _, err := axis.Handle(context.Background(), "admin-1", "fb-1", api.HandleFeedbackInput{
+		Status: api.StatusResolved, Reply: &reply,
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v, want ErrInvalidRequest", err)
+	}
+	if store.getCalls != 0 || store.updateCalls != 0 {
+		t.Fatalf("getCalls=%d updateCalls=%d, want 0", store.getCalls, store.updateCalls)
+	}
+}
+
+func TestDelete_HardDeletesOneRow(t *testing.T) {
+	store := &fakeStore{}
+	axis := newTestTriage(t, store)
+
+	if err := axis.Delete(context.Background(), "admin-1", " fb-1 "); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if store.deletedID != "fb-1" {
+		t.Fatalf("deleted id = %q, want the trimmed id", store.deletedID)
+	}
+	if store.updateCalls != 0 {
+		t.Fatalf("updateCalls = %d, want 0", store.updateCalls)
+	}
+}
+
+func TestDelete_MissingRowIsNotFound(t *testing.T) {
+	store := &fakeStore{deleteErr: api.ErrNotFound}
+	axis := newTestTriage(t, store)
+
+	if err := axis.Delete(context.Background(), "admin-1", "fb-absent"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestDelete_RefusesInvalidArgumentsBeforeTheStore(t *testing.T) {
+	cases := map[string]struct{ actor, id string }{
+		"blank actor": {"  ", "fb-1"},
+		"blank id":    {"admin-1", "  "},
+	}
+	for name, tc := range cases {
+		store := &fakeStore{}
+		axis := newTestTriage(t, store)
+		if err := axis.Delete(context.Background(), tc.actor, tc.id); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("%s: err = %v, want ErrInvalidRequest", name, err)
+		}
+		if store.deleteCalls != 0 {
+			t.Fatalf("%s: deleteCalls = %d, want 0", name, store.deleteCalls)
+		}
+	}
+}
+
 func TestPage_NormalizesTheFilterAndClampsThePage(t *testing.T) {
 	store := &fakeStore{pageTotal: 2}
 	axis := newTestTriage(t, store)
 
-	page, err := axis.Page(context.Background(), api.AdminFeedbackQuery{Page: -3, PageSize: 0, Status: " RESOLVED ", Kind: "Bug"})
+	page, err := axis.Page(context.Background(), api.AdminFeedbackQuery{
+		Page: -3, PageSize: 0, Status: " RESOLVED ", Kind: "Bug", Keyword: "  导出  ",
+	})
 	if err != nil {
 		t.Fatalf("page: %v", err)
 	}
 	if store.pageQuery.Status != api.StatusResolved || store.pageQuery.Kind != api.KindBug {
 		t.Fatalf("query = %+v, want resolved/bug", store.pageQuery)
+	}
+	if store.pageQuery.Keyword != "导出" {
+		t.Fatalf("keyword = %q, want the trimmed keyword", store.pageQuery.Keyword)
 	}
 	if store.pageQuery.Page != 1 || store.pageQuery.PageSize != api.DefaultPageSize {
 		t.Fatalf("page = %d/%d, want 1/%d", store.pageQuery.Page, store.pageQuery.PageSize, api.DefaultPageSize)

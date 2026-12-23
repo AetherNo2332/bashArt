@@ -83,6 +83,11 @@ func (m *Module) HandleFeedback(ctx context.Context, actor, id string, in api.Ha
 	return m.triage.Handle(ctx, actor, id, in)
 }
 
+// DeleteFeedback hard-deletes one submission.
+func (m *Module) DeleteFeedback(ctx context.Context, actor, id string) error {
+	return m.triage.Delete(ctx, actor, id)
+}
+
 // ---------------------------------------------------------------------------
 // Delete-arbitration projection
 // ---------------------------------------------------------------------------

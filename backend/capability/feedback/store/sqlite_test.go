@@ -251,6 +251,134 @@ func TestSQLite_ResourceReferencedMatchesExactAttachmentID(t *testing.T) {
 	}
 }
 
+func TestSQLite_PageFiltersByKeyword(t *testing.T) {
+	s := openSQLiteStore(t)
+	ctx := context.Background()
+	at := fixedClock()
+	seed := func(id, title, content, status string, minute int) {
+		t.Helper()
+		if _, err := s.Create(ctx, api.Feedback{
+			ID: id, UserID: "u1", Title: title, Content: content,
+			Kind: api.KindBug, Status: status,
+			CreatedAt: at.Add(time.Duration(minute) * time.Minute),
+			UpdatedAt: at.Add(time.Duration(minute) * time.Minute),
+		}); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+	seed("fb-1", "导出失败", "点了没反应", api.StatusPending, 1)
+	seed("fb-2", "加载很慢", "导出按钮也慢", api.StatusResolved, 2)
+	seed("fb-3", "100% 卡住", "进度停在 100%", api.StatusPending, 3)
+
+	// The keyword matches title and content.
+	titleMatch, total, err := s.Page(ctx, api.AdminFeedbackQuery{Page: 1, PageSize: 10, Keyword: "导出"})
+	if err != nil {
+		t.Fatalf("page by keyword: %v", err)
+	}
+	if total != 2 || len(titleMatch) != 2 || titleMatch[0].ID != "fb-2" {
+		t.Fatalf("keyword=导出 total=%d items=%v, want fb-2 fb-1", total, idsOf(titleMatch))
+	}
+
+	// The keyword combines with the status filter.
+	combined, total, err := s.Page(ctx, api.AdminFeedbackQuery{
+		Page: 1, PageSize: 10, Keyword: "导出", Status: api.StatusPending,
+	})
+	if err != nil {
+		t.Fatalf("page by keyword+status: %v", err)
+	}
+	if total != 1 || len(combined) != 1 || combined[0].ID != "fb-1" {
+		t.Fatalf("keyword=导出 status=pending total=%d items=%v, want fb-1", total, idsOf(combined))
+	}
+
+	// The LIKE wildcards in the keyword are matched literally, not as wildcards.
+	literal, total, err := s.Page(ctx, api.AdminFeedbackQuery{Page: 1, PageSize: 10, Keyword: "100%"})
+	if err != nil {
+		t.Fatalf("page by literal wildcard: %v", err)
+	}
+	if total != 1 || len(literal) != 1 || literal[0].ID != "fb-3" {
+		t.Fatalf("keyword=100%% total=%d items=%v, want only fb-3", total, idsOf(literal))
+	}
+
+	// An empty keyword is not a filter at all.
+	all, total, err := s.Page(ctx, api.AdminFeedbackQuery{Page: 1, PageSize: 10, Keyword: "   "})
+	if err != nil {
+		t.Fatalf("page with a blank keyword: %v", err)
+	}
+	if total != 3 || len(all) != 3 {
+		t.Fatalf("blank keyword total=%d items=%v, want every row", total, idsOf(all))
+	}
+}
+
+func TestSQLite_UpdateHandlingWritesAndClearsTheReply(t *testing.T) {
+	s := openSQLiteStore(t)
+	ctx := context.Background()
+	seedFeedback(t, s, "fb-1", "u1", api.KindBug, api.StatusPending, 1)
+
+	stamped := fixedClock().Add(2 * time.Hour)
+	updated, err := s.UpdateHandling(ctx, api.HandlingUpdate{
+		ID: "fb-1", Status: api.StatusProcessing, AdminNote: "内部备注",
+		Reply: "下一版修复", RepliedAt: &stamped,
+		HandledBy: "admin-1", HandledAt: stamped, UpdatedAt: stamped,
+	})
+	if err != nil {
+		t.Fatalf("update handling: %v", err)
+	}
+	if updated.Reply != "下一版修复" || updated.AdminNote != "内部备注" {
+		t.Fatalf("updated = %+v, want the answer and the note side by side", updated)
+	}
+	if updated.RepliedAt == nil || !updated.RepliedAt.Equal(stamped) {
+		t.Fatalf("replied_at = %v, want %v", updated.RepliedAt, stamped)
+	}
+
+	// Clearing the answer clears the stamp with it; the internal note survives.
+	cleared, err := s.UpdateHandling(ctx, api.HandlingUpdate{
+		ID: "fb-1", Status: api.StatusClosed, AdminNote: "内部备注",
+		HandledBy: "admin-1", HandledAt: stamped, UpdatedAt: stamped,
+	})
+	if err != nil {
+		t.Fatalf("clear reply: %v", err)
+	}
+	if cleared.Reply != "" || cleared.RepliedAt != nil {
+		t.Fatalf("reply=%q replied_at=%v, want both cleared", cleared.Reply, cleared.RepliedAt)
+	}
+	if cleared.AdminNote != "内部备注" {
+		t.Fatalf("admin_note = %q, want the internal note untouched", cleared.AdminNote)
+	}
+}
+
+func TestSQLite_DeleteRemovesTheRowAndItsReference(t *testing.T) {
+	s := openSQLiteStore(t)
+	ctx := context.Background()
+	at := fixedClock()
+	if _, err := s.Create(ctx, api.Feedback{
+		ID: "fb-attached", UserID: "u1", Title: "带图", Kind: api.KindOther, Status: api.StatusPending,
+		AttachmentResourceIDs: []string{"res-gone"}, CreatedAt: at, UpdatedAt: at,
+	}); err != nil {
+		t.Fatalf("create attached: %v", err)
+	}
+
+	if err := s.Delete(ctx, "fb-attached"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, ok, err := s.Get(ctx, "fb-attached"); err != nil || ok {
+		t.Fatalf("get after delete ok=%v err=%v, want ok=false", ok, err)
+	}
+
+	// The row is the only thing that named the attachment, so the delete
+	// arbitration now sees the resource as free.
+	referenced, err := s.ResourceReferenced(ctx, "res-gone")
+	if err != nil {
+		t.Fatalf("reference check: %v", err)
+	}
+	if referenced {
+		t.Fatal("res-gone must not be referenced after the feedback row is deleted")
+	}
+
+	if err := s.Delete(ctx, "fb-attached"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("delete absent row err = %v, want ErrNotFound", err)
+	}
+}
+
 func idsOf(items []api.Feedback) []string {
 	ids := make([]string, 0, len(items))
 	for _, item := range items {

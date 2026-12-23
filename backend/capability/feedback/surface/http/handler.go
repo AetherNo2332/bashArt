@@ -104,7 +104,7 @@ func (h *Handler) myFeedbacks(w http.ResponseWriter, r *http.Request, caller str
 		writeClassified(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, result)
+	httpx.WriteJSON(w, http.StatusOK, callerProjection(result))
 }
 
 func (h *Handler) submit(w http.ResponseWriter, r *http.Request, caller string) {
@@ -126,7 +126,7 @@ func (h *Handler) submit(w http.ResponseWriter, r *http.Request, caller string) 
 		writeClassified(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusCreated, created)
+	httpx.WriteJSON(w, http.StatusCreated, callerFeedbackProjection(created))
 }
 
 // ---------------------------------------------------------------------------
@@ -149,8 +149,9 @@ func (h *Handler) adminFeedback(w http.ResponseWriter, r *http.Request) {
 	params := r.URL.Query()
 	result, err := h.admin.PageFeedbacks(r.Context(), api.AdminFeedbackQuery{
 		Page: page, PageSize: pageSize,
-		Status: strings.TrimSpace(params.Get("status")),
-		Kind:   strings.TrimSpace(params.Get("kind")),
+		Status:  strings.TrimSpace(params.Get("status")),
+		Kind:    strings.TrimSpace(params.Get("kind")),
+		Keyword: strings.TrimSpace(params.Get("q")),
 	})
 	if err != nil {
 		writeClassified(w, err)
@@ -170,26 +171,63 @@ func (h *Handler) adminFeedbackByID(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusNotFound, "feedback.route", "unknown feedback route")
 		return
 	}
-	if r.Method != http.MethodPatch {
-		methodNotAllowed(w, "PATCH")
-		return
+	switch r.Method {
+	case http.MethodPatch:
+		h.handleByID(w, r, actor, id)
+	case http.MethodDelete:
+		if err := h.admin.DeleteFeedback(r.Context(), actor, id); err != nil {
+			writeClassified(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		methodNotAllowed(w, "PATCH, DELETE")
 	}
+}
+
+// handleByID applies one triage decision. The optional reply is the
+// user-visible answer: nil leaves it unchanged, an empty string clears it.
+func (h *Handler) handleByID(w http.ResponseWriter, r *http.Request, actor, id string) {
 	var body struct {
 		Status    string  `json:"status"`
 		AdminNote *string `json:"admin_note"`
+		Reply     *string `json:"reply"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "feedback.body", "request body must be a JSON feedback handling object")
 		return
 	}
 	updated, err := h.admin.HandleFeedback(r.Context(), actor, id, api.HandleFeedbackInput{
-		Status: body.Status, AdminNote: body.AdminNote,
+		Status: body.Status, AdminNote: body.AdminNote, Reply: body.Reply,
 	})
 	if err != nil {
 		writeClassified(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, updated)
+}
+
+// ---------------------------------------------------------------------------
+// Caller-facing projection
+// ---------------------------------------------------------------------------
+
+// callerFeedbackProjection blanks the internal administrator note of one row
+// before it is written to the submitter. admin_note is the administrator's
+// private working note; reply is the answer the submitter is meant to read, so
+// the shared api.Feedback JSON shape must be scrubbed on this side only.
+func callerFeedbackProjection(feedback api.Feedback) api.Feedback {
+	feedback.AdminNote = ""
+	return feedback
+}
+
+// callerProjection applies the submitter projection to one page.
+func callerProjection(page api.FeedbackPage) api.FeedbackPage {
+	items := make([]api.Feedback, 0, len(page.Items))
+	for _, item := range page.Items {
+		items = append(items, callerFeedbackProjection(item))
+	}
+	page.Items = items
+	return page
 }
 
 // ---------------------------------------------------------------------------

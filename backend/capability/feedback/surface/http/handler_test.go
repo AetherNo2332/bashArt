@@ -31,10 +31,14 @@ type fakeFeedback struct {
 	handledInput api.HandleFeedbackInput
 	handleResult api.Feedback
 	handleErr    error
+	deletedID    string
+	deletedActor string
+	deleteErr    error
 	submitCalls  int
 	myCalls      int
 	adminCalls   int
 	handleCalls  int
+	deleteCalls  int
 }
 
 func (f *fakeFeedback) SubmitFeedback(_ context.Context, userID string, in api.SubmitFeedbackInput) (api.Feedback, error) {
@@ -65,6 +69,13 @@ func (f *fakeFeedback) HandleFeedback(_ context.Context, actor, id string, in ap
 	f.handledID = id
 	f.handledInput = in
 	return f.handleResult, f.handleErr
+}
+
+func (f *fakeFeedback) DeleteFeedback(_ context.Context, actor, id string) error {
+	f.deleteCalls++
+	f.deletedActor = actor
+	f.deletedID = id
+	return f.deleteErr
 }
 
 func newTestHandler(t *testing.T, fake *fakeFeedback) *Handler {
@@ -202,6 +213,7 @@ func TestAdminFeedback_ForbidsANonAdministrator(t *testing.T) {
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodGet, "/admin/feedback", ""},
 		{http.MethodPatch, "/admin/feedback/fb-1", `{"status":"resolved"}`},
+		{http.MethodDelete, "/admin/feedback/fb-1", ""},
 	} {
 		recorder := serveFeedbackRequest(handler, request.method, request.path, request.body)
 		if recorder.Code != http.StatusForbidden {
@@ -211,8 +223,9 @@ func TestAdminFeedback_ForbidsANonAdministrator(t *testing.T) {
 			t.Fatalf("%s %s code = %q, want feedback.forbidden", request.method, request.path, code)
 		}
 	}
-	if fake.adminCalls != 0 || fake.handleCalls != 0 {
-		t.Fatalf("adminCalls=%d handleCalls=%d, want 0 (authorization runs first)", fake.adminCalls, fake.handleCalls)
+	if fake.adminCalls != 0 || fake.handleCalls != 0 || fake.deleteCalls != 0 {
+		t.Fatalf("adminCalls=%d handleCalls=%d deleteCalls=%d, want 0 (authorization runs first)",
+			fake.adminCalls, fake.handleCalls, fake.deleteCalls)
 	}
 }
 
@@ -222,12 +235,15 @@ func TestAdminFeedback_ListsEveryRowUnderTheFilter(t *testing.T) {
 	}}
 	handler := newTestHandler(t, fake)
 
-	recorder := serveFeedbackRequest(handler, http.MethodGet, "/admin/feedback?status=resolved&kind=bug", "")
+	recorder := serveFeedbackRequest(handler, http.MethodGet, "/admin/feedback?status=resolved&kind=bug&q=%E5%AF%BC%E5%87%BA", "")
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
 	}
 	if fake.adminQuery.Status != "resolved" || fake.adminQuery.Kind != "bug" || fake.adminQuery.Page != 1 {
 		t.Fatalf("query = %+v, want status resolved kind bug page 1", fake.adminQuery)
+	}
+	if fake.adminQuery.Keyword != "导出" {
+		t.Fatalf("keyword = %q, want 导出", fake.adminQuery.Keyword)
 	}
 }
 
@@ -264,6 +280,125 @@ func TestAdminFeedbackByID_ForwardsTheTriageDecision(t *testing.T) {
 	}
 	if fake.handledInput.AdminNote == nil || *fake.handledInput.AdminNote != note {
 		t.Fatalf("admin_note forwarded = %v, want %q", fake.handledInput.AdminNote, note)
+	}
+	if fake.handledInput.Reply != nil {
+		t.Fatalf("reply forwarded = %v, want nil (an absent field leaves the answer unchanged)", *fake.handledInput.Reply)
+	}
+}
+
+func TestAdminFeedbackByID_ForwardsTheUserVisibleReply(t *testing.T) {
+	fake := &fakeFeedback{handleResult: api.Feedback{ID: "fb-1", UserID: "user-1", Reply: "下一版修复"}}
+	handler := newTestHandler(t, fake)
+
+	recorder := serveFeedbackRequest(handler, http.MethodPatch, "/admin/feedback/fb-1",
+		`{"status":"processing","reply":"下一版修复"}`)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
+	}
+	if fake.handledInput.Reply == nil || *fake.handledInput.Reply != "下一版修复" {
+		t.Fatalf("reply forwarded = %v, want 下一版修复", fake.handledInput.Reply)
+	}
+
+	// An explicit empty reply is forwarded as a non-nil empty string: that is the
+	// clear-the-answer instruction, not "leave unchanged".
+	serveFeedbackRequest(handler, http.MethodPatch, "/admin/feedback/fb-1", `{"status":"closed","reply":""}`)
+	if fake.handledInput.Reply == nil || *fake.handledInput.Reply != "" {
+		t.Fatalf("clearing reply forwarded = %v, want a non-nil empty string", fake.handledInput.Reply)
+	}
+}
+
+func TestAdminFeedbackByID_RejectsAnOverlongReplyWith400(t *testing.T) {
+	fake := &fakeFeedback{handleErr: api.ErrInvalidRequest}
+	handler := newTestHandler(t, fake)
+
+	recorder := serveFeedbackRequest(handler, http.MethodPatch, "/admin/feedback/fb-1",
+		`{"status":"resolved","reply":"太长的答复"}`)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400 (body %s)", recorder.Code, recorder.Body.String())
+	}
+	if code := decodeErrorCode(t, recorder); code != "feedback.invalid" {
+		t.Fatalf("code = %q, want feedback.invalid", code)
+	}
+}
+
+func TestAdminFeedbackByID_DeletesAndAnswers204(t *testing.T) {
+	fake := &fakeFeedback{}
+	handler := newTestHandler(t, fake)
+
+	recorder := serveFeedbackRequest(handler, http.MethodDelete, "/admin/feedback/fb-1", "")
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204 (body %s)", recorder.Code, recorder.Body.String())
+	}
+	if body := recorder.Body.String(); body != "" {
+		t.Fatalf("204 body = %q, want empty", body)
+	}
+	if fake.deletedID != "fb-1" || fake.deletedActor != "admin-1" {
+		t.Fatalf("forwarded id=%q actor=%q", fake.deletedID, fake.deletedActor)
+	}
+	if fake.handleCalls != 0 {
+		t.Fatalf("handleCalls = %d, want 0 (delete is not a triage write)", fake.handleCalls)
+	}
+}
+
+func TestAdminFeedbackByID_DeletingAMissingRowIs404(t *testing.T) {
+	fake := &fakeFeedback{deleteErr: api.ErrNotFound}
+	handler := newTestHandler(t, fake)
+
+	recorder := serveFeedbackRequest(handler, http.MethodDelete, "/admin/feedback/fb-absent", "")
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (body %s)", recorder.Code, recorder.Body.String())
+	}
+	if code := decodeErrorCode(t, recorder); code != "feedback.not_found" {
+		t.Fatalf("code = %q, want feedback.not_found", code)
+	}
+}
+
+func TestAdminFeedbackByID_RefusesAnUnsupportedMethod(t *testing.T) {
+	fake := &fakeFeedback{}
+	handler := newTestHandler(t, fake)
+
+	recorder := serveFeedbackRequest(handler, http.MethodPost, "/admin/feedback/fb-1", `{}`)
+	if recorder.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", recorder.Code)
+	}
+	if allow := recorder.Header().Get("Allow"); allow != "PATCH, DELETE" {
+		t.Fatalf("Allow = %q, want %q", allow, "PATCH, DELETE")
+	}
+}
+
+// TestMyFeedbacks_NeverLeaksTheAdminNote pins the caller-facing projection: the
+// submitter sees the administrator's reply (and its stamp) but never the
+// internal admin_note, even though both surfaces share one api.Feedback DTO.
+func TestMyFeedbacks_NeverLeaksTheAdminNote(t *testing.T) {
+	repliedAt := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	fake := &fakeFeedback{myResult: api.FeedbackPage{
+		Items: []api.Feedback{{
+			ID: "fb-1", UserID: "user-1", Title: "导出失败", Status: api.StatusResolved,
+			AdminNote: "内部备注：怀疑前端缓存", Reply: "下一版修复", RepliedAt: &repliedAt,
+			HandledBy: "admin-1",
+		}},
+		Total: 1, Page: 1, PageSize: 20,
+	}}
+	handler := newTestHandler(t, fake)
+
+	recorder := serveFeedbackRequest(handler, http.MethodGet, "/api/feedback", "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	if strings.Contains(body, "admin_note") || strings.Contains(body, "内部备注") {
+		t.Fatalf("the caller listing leaked the internal note: %s", body)
+	}
+	var page api.FeedbackPage
+	if err := json.Unmarshal(recorder.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode page: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].AdminNote != "" {
+		t.Fatalf("items = %+v, want one row with an empty admin_note", page.Items)
+	}
+	if page.Items[0].Reply != "下一版修复" || page.Items[0].RepliedAt == nil {
+		t.Fatalf("reply = %q replied_at = %v, want the answer forwarded to the submitter",
+			page.Items[0].Reply, page.Items[0].RepliedAt)
 	}
 }
 
