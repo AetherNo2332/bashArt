@@ -180,6 +180,25 @@
 | --- | --- | --- | --- | --- |
 | GAP-50 | `logs`/`overview`、`login-logs`/`email-logs`、`access`/`email`、`storage`/`storage-access`、`workbench-tools`/`pose-library` 是否共用 route | **未发现重复 route**：49 条配置对象 route 全部唯一；五对实际路径分别为 `/admin` vs `/admin/logs`、`/admin/login-logs` vs `/admin/email-logs`、`/admin/settings/access` vs `/admin/settings/email`、`/admin/settings/storage` vs `/admin/settings/storage-access`、`/admin/workbench-tools` vs `/admin/pose-library` | `registry.ts:315-332,368-394,708-729,899-944`；`registry.test.ts:8-10`（`routeTemplatesUnique`）；`route.ts:51-61`（顺序匹配、未命中 `matched=false`）；`registry.ts:7`（老地址重定向不迁） | **非缺陷**；无别名/重定向层；老项目 `/admin/settings/libtv` 重定向（`router.tsx:319`）未迁；若后续要保留老地址需显式声明，不在本裁定范围 |
 
+### 4.6 B5 归属裁定（2026-12-23 集成者，按建议执行）
+
+> 依据：本文件 §4.1–§4.4 与老仓只读复核（`F:/Trae projects/open-ai-canvas` HEAD `d2a9b092a`）。`agent` / `skills` 相关项已交外部协作者，不在本裁定内。
+
+| 裁定 | 项 | 一句话理由 |
+| --- | --- | --- |
+| 已闭环 | `payment-products`（GAP-11） | 后端 `GET /payment/admin/products` + 前端端口/页/去 gap（提交 `b65c9eeb9`、`b928ba76b`） |
+| 首批建包/复用 | `model-defaults`（GAP-33，复用 logicalmodel）→ `system-performance`（GAP-25，新建 `capability/observability`，只读快照）→ `feedbacks`（GAP-10，新建小包） | 后端读面已存在或零数据模型；`feedbacks` 已有账户侧死入口，闭环节省一次返工 |
+| 单独立项 | `ark-private-assets`（GAP-23） | 4 表 + 26 端点 + 上游控制面/审核/计费冻结，塞进 assets 会污染其定位 |
+| 复用（不建包） | welcome 内容/贡献者（GAP-40） | 老项目贡献者也是静态数据，creation 补内容即可，不该建表 |
+| 不迁 | `plugins`（GAP-12） | 无插件运行时且归属已判给 skills 域；与外部协作者写域冲突 |
+| 不迁 | `pose-library`（GAP-13） | 功能位已被 workbench 场景库占据，重复建=第二份目录 |
+| 不迁 | `prompt-templates`（GAP-17） | 价值在 operation 目录与提示词编译器，随 agent/分镜立项 |
+| 不迁 | `system-update`（GAP-24） | 属发布管线；当前部署 compose+nginx，移植即第二套部署事实源 |
+| 不迁 | LibTV（GAP-30） | 唯一消费方是未迁的 canvas 项目导入；单建凭据页即空壳 |
+| 不迁 | `inspirations`（GAP-41） | 迁的是运营流程（静态目录 + 译审 + 定时同步）；保留开关即可 |
+
+不迁项仍需按「不复刻菜单」清理注册表占位与 `registry.test.ts` 固定清单（施工时同步 `bun run i18n:gen` 与 G43/G44）。
+
 ## 5. 施工批次与写域
 
 > 写域纪律：同一文件同一时间只能有一个 owner；共享文件（`AGENTS.md`、`docs/**`、`go.mod`、`cmd/server/**`、`assembly/**`、守卫脚本与白名单、根配置）只由集成者修改（`AGENTS.md:44`）。子 agent 完成后立即 `git commit`（`AGENTS.md:530`）。
