@@ -5,7 +5,10 @@
 const messages = {
   // ── Shell ───────────────────────────────────────────────────────────────
   'admin.shell.label': 'Admin navigation',
-  'admin.shell.searchPlaceholder': 'Search configuration',
+  'admin.shell.searchPlaceholder': 'Search pages or features...',
+  'admin.shell.openNav': 'Open admin navigation',
+  'admin.shell.closeNav': 'Close admin navigation',
+  'admin.shell.accountFallback': 'Administrator',
   'admin.shell.area': 'Admin',
   'admin.shell.categories': 'Categories',
   'admin.shell.changelog': 'Changelog',
@@ -14,12 +17,12 @@ const messages = {
   'admin.shell.backToWorkspace': 'Back to workspace',
 
   // ── Groups ──────────────────────────────────────────────────────────────
-  'admin.group.users': 'Users & access',
-  'admin.group.users.desc': 'Users, groups and logs',
-  'admin.group.channels': 'Channels & models',
+  'admin.group.users': 'Users & feedback',
+  'admin.group.users.desc': 'Users, groups and feedback inbox',
+  'admin.group.channels': 'Models & channels',
   'admin.group.channels.desc': 'Channel connections and catalog',
-  'admin.group.billing': 'Billing & quota',
-  'admin.group.billing.desc': 'Top-up, credits, codes and referral',
+  'admin.group.billing': 'Billing & credits',
+  'admin.group.billing.desc': 'Top-ups, reconciliation, credits, codes and referral',
   'admin.group.skills': 'Skills & extensions',
   'admin.group.skills.desc': 'Plugins, tools, skills and prompts',
   'admin.group.ecommerce': 'Ecommerce',
@@ -28,8 +31,8 @@ const messages = {
   'admin.group.settings.desc': 'Appearance, engine, policy and services',
   'admin.group.notices': 'Notices & resources',
   'admin.group.notices.desc': 'Announcements, memory and storage',
-  'admin.group.analytics': 'Analytics',
-  'admin.group.analytics.desc': 'Overview and request logs',
+  'admin.group.analytics': 'Operations',
+  'admin.group.analytics.desc': 'Overview, request logs and system activity',
 
   // ── Gap notes ───────────────────────────────────────────────────────────
   'admin.gap.capability': 'The matching capability contract is in place; if data is empty, check the backend integration status.',

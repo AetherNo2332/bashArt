@@ -65,6 +65,11 @@ export function configById(id: string): AdminConfig | undefined {
   return ADMIN_CONFIGS.find((config) => config.id === id)
 }
 
+/** 后台首页路由（运行总览）；品牌/返回入口统一从这里取，不在各组件重复回退。 */
+export function adminHomeRoute(): string {
+  return configById('overview')?.route ?? '/admin'
+}
+
 export function configsByGroup(group: GroupId): AdminConfig[] {
   return ADMIN_CONFIGS.filter((config) => config.group === group)
 }

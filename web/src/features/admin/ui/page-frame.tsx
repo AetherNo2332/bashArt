@@ -19,13 +19,13 @@ export function PageFrame(props: {
   const noticeTone = gap === 'capability' ? 'info' : 'warning'
 
   return (
-    <div className="flex flex-col gap-4">
-      <header className="flex items-start justify-between gap-3">
+    <div className="flex flex-col gap-5">
+      <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-title font-semibold text-fg">
+          <h1 className="text-title font-semibold tracking-[-0.02em] text-fg">
             {t(props.config.titleKey as MessageKey)}
           </h1>
-          <p className="mt-1 text-ui leading-[var(--lh-body)] text-muted">
+          <p className="mt-1.5 max-w-3xl text-ui leading-[var(--lh-body)] text-muted">
             {t(props.config.descriptionKey as MessageKey)}
           </p>
         </div>

@@ -2,7 +2,7 @@ import type { ComponentType } from 'react'
 import { Check, ChevronDown, Languages, Monitor, Moon, Sun } from 'lucide-react'
 import { useTheme, type ThemeMode } from '@/app/providers/theme-provider'
 import { AnimatedThemeToggler } from '@/shared/ui/animated-theme-toggler'
-import { Button } from '@/shared/ui/button'
+import { Button, buttonVariants } from '@/shared/ui/button'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { Tooltip } from '@/shared/ui/tooltip'
 import { LOCALE_LABELS, SUPPORTED_LOCALES, type MessageKey } from '@/i18n'
@@ -36,14 +36,17 @@ function ThemeControls() {
         <Dropdown
           align="end"
           trigger={
-            <Button
-              variant="ghost"
-              size="icon"
-              className="studio-navigation-icon app-theme-mode-trigger"
+            <button
+              type="button"
+              className={buttonVariants({
+                variant: 'ghost',
+                size: 'sm',
+                className: 'h-8 w-5 justify-center rounded-l-none rounded-r-md px-0 text-muted hover:text-fg',
+              })}
               aria-label={t('app.theme.label')}
             >
-              <ChevronDown aria-hidden className="app-theme-mode-chevron" />
-            </Button>
+              <ChevronDown aria-hidden className="size-3" />
+            </button>
           }
         >
           {THEME_ITEMS.map(({ mode: item, icon: Icon, labelKey }) => (
@@ -70,7 +73,12 @@ function LanguageControls() {
       <Dropdown
         align="end"
         trigger={
-          <Button variant="ghost" size="sm" className="studio-navigation-language" aria-label={t('app.language.label')}>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="studio-navigation-language h-8 px-2"
+            aria-label={t('app.language.label')}
+          >
             <Languages aria-hidden className="size-4" />
             <span className="language-menu-label">{LOCALE_LABELS[locale]}</span>
             <ChevronDown aria-hidden className="language-menu-chevron size-3" />

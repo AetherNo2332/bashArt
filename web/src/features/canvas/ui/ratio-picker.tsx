@@ -43,7 +43,7 @@ export function RatioPicker(props: {
             {box ? (
               <span
                 aria-hidden
-                className="block rounded-[4px] border border-current opacity-60"
+                className="block rounded-xs border border-current opacity-60"
                 style={{ width: box.width, height: box.height }}
               />
             ) : null}

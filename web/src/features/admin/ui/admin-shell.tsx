@@ -1,13 +1,15 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Menu } from 'lucide-react'
 import { useT } from '@/i18n/react'
+import type { MessageKey } from '@/i18n'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { createUnavailableAdminPorts } from '../api/unavailable-ports'
 import { useAdminConfigData, type AdminConfigData } from '../hooks/use-admin-data'
 import { emptyLogQuery } from '../model/log-query'
-import { configById, type ResolvedRoute } from '../model/route'
+import { adminHomeRoute, configById, type ResolvedRoute } from '../model/route'
 import type { AdminPorts } from '../model/ports'
 import type { AdminConfig, AnalyticsLogQuery } from '../model/types'
-import { AdminTopBar } from './admin-top-bar'
+import { AdminSidebar } from './admin-sidebar'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
 import { LogsPane } from './panes/logs-pane'
@@ -22,8 +24,8 @@ import { ChannelModelHealthSummary } from './channel-model-health-summary'
 import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
 
 /**
- * 后台外壳：半透明顶栏（品牌 / 当前区域 / 搜索 / 分类下拉 / 更新日志 / 账户 / 返回工作台）
- * + 主区 PageFrame。业务分类与搜索从配置注册表派生；页面不再挂固定左侧栏或账户区。
+ * 后台外壳：左侧固定分组导航（< lg 为抽屉）+ 右侧可滚动主区。
+ * 侧栏分组、顺序与配置对象都从注册表派生；点击后由路由接管。
  */
 
 function ConfigBody(props: {
@@ -33,6 +35,7 @@ function ConfigBody(props: {
   onReload: () => void
   logQuery: AnalyticsLogQuery
   onLogQueryChange: (next: AnalyticsLogQuery) => void
+  onNavigate?: (to: string) => void
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
@@ -76,18 +79,27 @@ export function AdminShell(props: {
   ports?: AdminPorts
   headerAccount?: ReactNode
   onNavigate?: (to: string) => void
+  onOpenWorkspace?: () => void
+  onOpenSettings?: () => void
 }) {
   const t = useT()
   const resolvedPorts = props.ports ?? createUnavailableAdminPorts()
   const activeConfig = props.route.config ?? configById('overview')
+  const homeRoute = adminHomeRoute()
   // 调用日志筛选 / 分页是当前日志页的真实读轴查询：由外壳持有，传入取数 hook 与 LogsPane。
   const [logQuery, setLogQuery] = useState<AnalyticsLogQuery>(() => emptyLogQuery())
+  const [navOpen, setNavOpen] = useState(false)
   const data = useAdminConfigData(
     activeConfig,
     resolvedPorts,
     activeConfig?.kind === 'logs' ? logQuery : undefined,
   )
   const reload = () => data.reload?.()
+
+  // 路由切换后收起移动端抽屉；桌面端状态不受影响。
+  useEffect(() => {
+    setNavOpen(false)
+  }, [activeConfig?.id])
 
   const content: ReactNode = props.route.config ? (
     <PageFrame config={props.route.config}>
@@ -98,6 +110,7 @@ export function AdminShell(props: {
         onReload={reload}
         logQuery={logQuery}
         onLogQueryChange={setLogQuery}
+        onNavigate={props.onNavigate}
       />
     </PageFrame>
   ) : (
@@ -105,15 +118,52 @@ export function AdminShell(props: {
   )
 
   return (
-    <div data-admin-shell className="flex h-full min-h-0 flex-col bg-app text-fg">
-      <AdminTopBar
+    <div data-admin-shell className="flex h-full min-h-0 overflow-hidden bg-app text-fg">
+      <AdminSidebar
         activeConfig={activeConfig ?? null}
         headerAccount={props.headerAccount}
+        open={navOpen}
+        onClose={() => setNavOpen(false)}
         onNavigate={props.onNavigate}
+        onOpenWorkspace={props.onOpenWorkspace}
+        onOpenSettings={props.onOpenSettings}
       />
-      <main className="min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="mx-auto w-full max-w-[1600px]">{content}</div>
-      </main>
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line-subtle px-3 lg:hidden">
+          <button
+            type="button"
+            aria-label={t('admin.shell.openNav')}
+            aria-controls="admin-sidebar"
+            aria-expanded={navOpen}
+            onClick={() => setNavOpen(true)}
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-surface hover:text-fg"
+          >
+            <Menu aria-hidden className="size-4.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => props.onNavigate?.(homeRoute)}
+            className="inline-flex items-center gap-1.5 text-ui font-semibold text-fg"
+          >
+            {t('app.brand.name')}
+          </button>
+          {activeConfig ? (
+            <>
+              <span className="text-faint">/</span>
+              <span className="min-w-0 truncate text-ui text-muted">
+                {t(activeConfig.titleKey as MessageKey)}
+              </span>
+            </>
+          ) : null}
+        </header>
+
+        <main data-admin-main className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto w-full max-w-[1500px] px-4 py-5 sm:px-6 sm:py-6 lg:px-9 lg:py-8">
+            {content}
+          </div>
+        </main>
+      </div>
     </div>
   )
 }

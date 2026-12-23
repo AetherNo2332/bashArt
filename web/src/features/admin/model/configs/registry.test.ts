@@ -110,6 +110,7 @@ describe('admin 配置对象注册表', () => {
       'credit-operations',
       'redemption-codes',
       'referral',
+      'overview',
       'appearance',
       'drawing-engine',
       'runtime-policy',

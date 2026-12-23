@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "capturedAt": "2026-12-20",
-  "branch": "feat/p2-0-p1-gate",
+  "capturedAt": "2026-12-21",
+  "branch": "preview/pr44-pr45",
   "command": "bun run build; gzip level 9 over dist/assets/*.{js,css}",
-  "note": "P2-0 closeout gate measured from baseline 2681dd23a on feat/p2-0-p1-gate: guest auth/accountScope binding, shortplay/Eagle/LibTV retirement cleanup, six zero-production-reference shared primitives removed (avatar retained and consumed by the top-nav account menu), and legacy-visual transition rules moved out of @layer components. No new dependencies; no budget gate was weakened. Versus the previous home-v2 measurement of 698,347 B gzip this is +899 B total (+1,097 B JS / -198 B CSS); font assets are unchanged at 208 files / 10,680,504 bytes.",
+  "note": "Combined local preview: PR44 home/auth visual polish + PR45 admin wiring closure + login sidebar rotating ascii.rest animations + admin console UI rewrite (grouped sidebar shell + operations overview dashboard), after Antigravity review fixes. Measured 2026-12-21 after bun run build: JS+CSS gzip 757,324 B (JS 651,250 B / CSS 106,074 B), fonts unchanged at 208 files / 10,680,504 B. Versus the previous P2-0 closeout baseline (699,246 B) this is +58,078 B total (+56,873 B JS / +1,205 B CSS); versus the pre-admin build (745,101 B) the admin UI batch adds 12,223 B (JS +12,035 / CSS +188), mostly in the admin route chunk (38,674 B gzip). New runtime dependency remains ascii.rest@0.4.0 only (five lazily loaded pieces). No budget gate was weakened.",
   "previousCleanup": {
     "totalJsCssGzip": 697157,
     "jsGzip": 592285,
@@ -19,29 +19,36 @@
     "fontBytes": 10680504
   },
   "current": {
+    "totalJsCssGzip": 757324,
+    "jsGzip": 651250,
+    "cssGzip": 106074,
+    "fontFiles": 208,
+    "fontBytes": 10680504
+  },
+  "largestAssetsGzip": {
+    "canvas-xuwUTabO.js": 109822,
+    "index-CujB1TK7.css": 106074,
+    "vendor-react-D9PSJiRo.js": 101386,
+    "mount-DTExYaBA.js": 39876,
+    "admin-BFBMi_-L.js": 38674,
+    "agent-B2NrzhYE.js": 33719,
+    "select-CMuod3JW.js": 20864,
+    "floating-ui.react-dom-BHt4UD0D.js": 13034,
+    "drama-DhnDzp-8.js": 13028,
+    "zh-CN-Ce3CYb2U.js": 12861
+  },
+  "dominantDelta": [
+    "Admin console UI rewrite: removed the translucent top bar, added a grouped left sidebar (collapsible iconized groups, global search, account / changelog / back-to-workspace footer, mobile drawer) and a full operations overview dashboard (range/filter/date toolbar, 4×2 KPI cards, inline SVG trend chart with Usage/Quality/Latency tabs, needs-attention and shortcuts rail, CSV export) fed by existing real read axes.",
+    "PR44 combined preview: home V2 / auth dialog visual polish (auth-scene and login modal chunks).",
+    "PR45 admin wiring closure: admin adapters, tasks/agent capability clients, mail credential crypto, policysettings/runtime defaults, announcements CAS, assets RefChecker and billing redeem-code migrations.",
+    "New ascii.rest@0.4.0 dependency: five lazily loaded piece chunks (galaxy, aurora, jellyfish, fireworks, starfield; 6,276 B gzip total) for the login sidebar rotation. CSS growth includes the admin shell/dashboard; fonts unchanged: 208 files / 10,680,504 bytes. No existing budget gate was weakened."
+  ],
+  "guardAdjustments": [],
+  "previousP20": {
     "totalJsCssGzip": 699246,
     "jsGzip": 594377,
     "cssGzip": 104869,
     "fontFiles": 208,
     "fontBytes": 10680504
-  },
-  "largestAssetsGzip": {
-    "canvas-Cc6VNWMb.js": 110629,
-    "index-D2bjd5DG.css": 104869,
-    "vendor-react-D9PSJiRo.js": 101386,
-    "mount-B1XORwcx.js": 35751,
-    "agent-DbERuwy-.js": 29493,
-    "admin-CcJxYPz3.js": 25131,
-    "select-i8ftaW7J.js": 20862,
-    "drama-DW8JwoQN.js": 13057,
-    "floating-ui.react-dom-BHt4UD0D.js": 13034,
-    "skills-B49w44HF.js": 11856
-  },
-  "dominantDelta": [
-    "Guest home is no longer issued a canvas library fetch: CanvasSessionProvider injects the HTTP library only for an authenticated profile.user_id and rebuilds it on account switches (+1,097 B JS total across the affected session/creation chunks).",
-    "Top-nav account menu now consumes Avatar + AvatarFallback instead of a hand-written span; mount chunk grows while admin/select chunks shrink slightly after removing the libtv config and retired shortplay/Eagle strings.",
-    "Deleted six zero-production-consumer shared primitives (agent-entry, template-gallery, use-template-gallery, hover-border-gradient, badge, card) and moved ::view-transition-* / html[data-*] rules out of @layer components.",
-    "Font assets unchanged: 208 files / 10,680,504 bytes. No dependencies were added or removed in this batch; no budget gate was weakened."
-  ],
-  "guardAdjustments": []
+  }
 }

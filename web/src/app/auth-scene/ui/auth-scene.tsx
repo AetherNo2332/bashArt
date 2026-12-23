@@ -69,7 +69,7 @@ export function AuthScene({ view, ports, onSuccess, onNavigate }: AuthSceneProps
 
   return (
     <div className="grid h-dvh lg:grid-cols-[minmax(0,1.32fr)_minmax(520px,1fr)]">
-      <div className="hidden lg:block">
+      <div className="hidden h-full lg:block">
         <BrandStage variant="scene" />
       </div>
 
