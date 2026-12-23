@@ -588,7 +588,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - `backend/capability/policysettings/module.go:106-129` — 内置键目录在构造期冻结，含 `auto_refund_enabled`、`email_domain_whitelist`、`allow_user_s3`、注册/登录/LinuxDO 键、`workbench.*`/`task.*`、`runtime_policy` 等业务键；键常量见 `backend/capability/policysettings/api/contract.go:85-157`。
 - `backend/capability/policysettings/api/contract.go:112-117` — `KeyRuntimePolicy` 聚合键；`backend/capability/policysettings/policy/policy.go:222-229`（四组空对象默认）、`:283-305`（仅结构与负值校验）、`:129-134`（`RuntimePolicyView`）、`:327-337`（仅投影 `request.upstream_request_timeout_seconds`，`:333`）。
 - `backend/capability/policysettings/api/contract.go:358-388` 与 `policy/policy.go:341-455` — `storage.quota_policy` 在 policysettings 侧的同形 DTO 与第二套默认/规范化/校验；真源在 `backend/capability/storagequota/api/contract.go:171-179` 与 `backend/capability/storagequota/policy/internal/logic.go:143`；两侧映射 `backend/assembly/quota_policy_adapter.go:15-94`。
-- `backend/assembly/workbench.go:215-221` — 新项目目前唯一消费 `runtime_policy` 的字段 `request.upstream_request_timeout_seconds`；`backend/assembly/slice1.go:1256`（`auto_refund_enabled`）、`:620`（`email_domain_whitelist`）、`backend/assembly/s2_settings.go:19-51`（workbench/task 键）、`backend/assembly/affiliate.go:39-57`（affiliate 键）为业务键消费点。
+- `backend/assembly/workbench.go:215-221` — 新项目目前唯一消费 `runtime_policy` 的字段 `request.upstream_request_timeout_seconds`；`backend/assembly/slice1.go:1256`（`auto_refund_enabled`）、`:620`（`email_domain_whitelist`）、`backend/assembly/s2_settings.go:19-51`（workbench/task 键；HEAD `c26d158fa` 快照，assembly 接线进行中）、`backend/assembly/affiliate.go:39-57`（affiliate 键）为业务键消费点。
 - `web/src/app/adapters/admin-capability-ports.ts:695-727` — `RUNTIME_POLICY_MAPPER`/`mapperFor` 的 key→形状硬编码；`web/src/features/admin/model/configs/registry.ts:115-123,860-871` — `runtime-policy` 原始 JSON 表单页；`registry.ts:55-308` — 字段元数据仍手写在框架层。
 - `web/src/capabilities/storage-quota/ports.ts:23-50` — storage-quota 前端包无 policy 端口（后端已有 `GET/PUT /storage-quota/admin/policy`、`POST .../reset`，`backend/capability/storagequota/surface/http/handler.go:115-140,264,276,301`）。（基线取证时状态；B2 已于提交 `6bd04457c` 落地 `StorageQuotaPolicyAdminPort` 与 `/admin/settings/storage-quota` 页面，见本节「当前阻塞了哪批施工」与「关联提交」。）
 - `web/src/features/admin/model/configs/registry.ts` 共 17 个 gap 占位对象（`:396-406`、`:585-594`、`:696-704`、`:719-727`、`:731-739`、`:743-755`、`:759-767`、`:771-779`、`:785-794`、`:798-806`、`:810-818`、`:822-830`、`:885-896`、`:946-956`、`:995-1007`、`:1011-1020`、`:1071-1079`）；49 条配置对象 route 全部唯一（`web/src/features/admin/model/configs/registry.test.ts:8-10`）。
@@ -614,13 +614,13 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 - **B1**（后端 policysettings 只读目录端点，`backend/capability/policysettings/**`）与 **B2**（前端 storage-quota 策略端口+页面，`web/src/capabilities/storage-quota/**`、`web/src/features/admin/**`、`web/src/app/adapters/**`）：**已落地**——B1 提交 `8ac0acefe`（`GET /admin/settings/catalog`、`KeyDescriptor`、`KeySpec.Owner`；目录测试见 `backend/capability/policysettings/surface/http/handler_test.go:522,664`、`module_test.go:1373`）；B2 提交 `6bd04457c`（`StorageQuotaPolicyAdminPort`、`/admin/settings/storage-quota` 专用面板，CAS/reset；当前为专用面板 + 自带表单求值，字段级控件元数据仍需各包声明，属过渡态）。
 - **B3**（task / identity / assets 能力包自持策略）：**三包已落地**——task 提交 `c7f0cf703`、identity 提交 `bc5a02517`（该提交实际同时含 10 个 `backend/capability/identity/**` 文件与前端 G43/G44 守卫，并行暂存区混入）、assets 提交 `afacae859`。**B2 前端测试补齐**已落地（提交 `cc5a2d050`：存储配额策略页测试，修复 StrictMode 加载与极小 GB 回读）。**前端 E/F 守卫 G43/G44** 已落地（提交 `bc5a02517`：`web/scripts/guard.mjs:219-220` 登记，`:1505` G43 / `:1534,1564` G44；`web/scripts/guard.test.ts:1396,1439` 夹具；`node scripts/guard.mjs` 1077 文件通过，`bun test scripts/guard.test.ts` 44 pass）。
-- **后端 A/B/C 守卫**：仍在并行施工中（尚未提交），待回填。
-- **B4**（前端 admin 重整、删 `runtime_policy` 页/mapper、gap 页处理）、**B5**（缺口补齐批次）、**B6**（文档口径回写，含 G12/G14 出处待集成者确认、`declaration-ledger.md` 补登）：**待开始**，待 assembly 接线与后端守卫完成后开始。
-- **assembly 接线与迁移**：由后续独立子 agent 统一做（进行中 / 待完成）；策略消费点、`task.max_concurrency` / `task.execution_timeout_seconds` 旧 KeySpec 与 policysettings 侧 `runtime_policy` 删除由该批次收口。
+- **后端 A/B/C 守卫**：**已落地**（提交 `c26d158fa`，`feat(arch): 守卫 - policysettings 消费方契约冻结/策略键单一真源/runtime_policy 冻结三条 hard 规则`）：三条 hard 规则 `G5-PS-API-FREEZE` / `G5-PS-KEY-SOURCE` / `G5-PS-RUNTIME-FREEZE` 登记在 `backend/scripts/arch/rule.go:79-81`，实现 `backend/scripts/arch/g5_policysettings.go:126` / `:243` / `:646`，冻结台账 `backend/scripts/arch/policysettings-consumer-legacy.txt` / `policysettings-key-legacy.txt` / `runtime-policy-allowlist.txt`，夹具 `backend/scripts/arch/g5_subpackage_props_test.go:160` / `:192` / `:228`（`newHardRuleFixtures` `:258-266`）；该提交只含上述 6 个 `backend/scripts/arch/**` 文件，未混入并行暂存文件。
+- **B4**（前端 admin 重整、删 `runtime_policy` 页/mapper、gap 页处理）、**B5**（缺口补齐批次）、**B6**（文档口径回写，含 G12/G14 出处待集成者确认、`declaration-ledger.md` 补登）：**待开始**，后端守卫已落地，待 assembly 接线完成后开始。
+- **assembly 接线与迁移**：**进行中 / 待回填**——截至本次核对 `git log` 尚无 assembly 接线提交；工作区已有并行子 agent 对 `backend/assembly/**` 的未提交改动（含新增未跟踪文件），属其写域，本次未触碰。按 HEAD `c26d158fa` 快照：策略消费点、`task.max_concurrency` / `task.execution_timeout_seconds` 旧 KeySpec（`backend/assembly/s2_settings.go:32-41`，消费 `backend/assembly/workbench_worker.go:123,249`）与 policysettings 侧 `runtime_policy`（`backend/capability/policysettings/api/contract.go:116-121`、`module.go:120,522-535`、`policy/policy.go:107,132,222,283,327`）删除仍待该批次提交后收口并回填哈希。
 
 ### 结项条件
 
-- B1~B6 按 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md` 第 5~6 节的写域与验收标准闭环：`runtime_policy` 键/类型/默认/校验/读取/前端页/mapper 在全部 owner 迁移后删除，无兼容层、无双读、无过渡开关；`policysettings` 只保留通用持久化与 4 个站点级键；`GET /admin/settings/catalog` 有测试断言无 `value`、无凭证、路径冲突规则；storagequota 策略前端端口与页面接通；第 4 节缺口逐项闭环或有明确「不迁/删除」裁定。
+- B1~B6 按 `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md` 第 5~6 节的写域与验收标准闭环：`runtime_policy` 键/类型/默认/校验/读取/前端页/mapper 在全部 owner 迁移后删除，无兼容层、无双读、无过渡开关（退场后 `backend/scripts/arch/runtime-policy-allowlist.txt` 与 policysettings 两份 legacy 台账的存量项同步清零，三条 `G5-PS-*` 硬规则保持 0 findings）；`policysettings` 只保留通用持久化与 4 个站点级键；`GET /admin/settings/catalog` 有测试断言无 `value`、无凭证、路径冲突规则；storagequota 策略前端端口与页面接通；第 4 节缺口逐项闭环或有明确「不迁/删除」裁定。
 - 验证：后端 `cd backend && go test ./...` 与 `go run ./scripts/arch --quiet` 0 findings；前端 `cd web && bun run i18n:gen && bun run verify`；SQL/迁移改动补 PG live（`BASHART_TEST_PG_DSN`）。
 - 文档回写：`declaration-ledger.md` 补登目录跨端声明；G12/G14 口径有出处。
 
@@ -634,7 +634,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - `afacae859` — `feat(assets): 自持运行时策略键 assets.policy 与 policy 不变量子包`（B3：assets 策略键与 `policy` 子包）。
 - `c7f0cf703` — `feat(task): task 能力包自持 runtime 策略（task.policy 键 + policy 不变量子包）`（B3：task 策略键与 `policy` 子包）。
 - `bc5a02517` — `feat(web): 前端守卫 - 管理员配置注册表完整性与策略入口冻结（G43/G44）`（前端 E/F 守卫 G43/G44 落地；**该提交实际同时含 10 个 `backend/capability/identity/**` 文件——并行暂存区混入，identity 策略落地即在此提交内**）。
-- B4~B6 施工提交、**后端 A/B/C 守卫**与 **assembly 接线**提交：待完成后回填（后端守卫 A/B/C 仍在并行施工未提交；assembly 接线子 agent 进行中 / 待完成）。
+- `c26d158fa` — `feat(arch): 守卫 - policysettings 消费方契约冻结/策略键单一真源/runtime_policy 冻结三条 hard 规则`（后端守卫 A/B/C 已落地：`G5-PS-API-FREEZE` / `G5-PS-KEY-SOURCE` / `G5-PS-RUNTIME-FREEZE`，均为 hard 存量冻结规则，详见「当前阻塞了哪批施工」）。
+- B4~B6 施工提交与 **assembly 接线**提交：待完成后回填（assembly 接线进行中，尚无提交）。
 
 ---
 
