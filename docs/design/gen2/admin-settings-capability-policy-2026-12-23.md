@@ -197,7 +197,7 @@
 | 不迁 | LibTV（GAP-30） | 唯一消费方是未迁的 canvas 项目导入；单建凭据页即空壳 |
 | 不迁 | `inspirations`（GAP-41） | 迁的是运营流程（静态目录 + 译审 + 定时同步）；保留开关即可 |
 
-不迁项仍需按「不复刻菜单」清理注册表占位与 `registry.test.ts` 固定清单（施工时同步 `bun run i18n:gen` 与 G43/G44）。
+不迁项仍需按「不复刻菜单」清理注册表占位与 `registry.test.ts` 固定清单（施工时同步 `bun run i18n:gen` 与 G43/G44）。**已落地（2026-12-23 第四轮，提交 `faaf00321`）**：`plugins` / `pose-library` / `prompt-templates` / `system-update` 四条占位与文案已删（LibTV / inspirations 本就无注册表条目），gap 由 12 降至 8；随后 `18c4dcace` 接通 feedback 与 system-performance 两页，gap 降至 6（余 agent/skills 4 条 + ark-private-assets + agent-lessons）。
 
 ## 5. 施工批次与写域
 
@@ -308,6 +308,19 @@
 - **welcome 注释与现状不一致**：`welcome-page.tsx:21` 自述门禁 B-06 待接，但 `creation-route.tsx:63-70` 已有 `RequireFeature feature="welcomeEnabled"`；B5 复核后订正。
 - **重复 route 疑点**：已实读确认 49 条 route 无重复、无别名/重定向层；如后续要保留老地址（如 `/admin/settings/libtv`），需另行显式声明。
 - **`storage.system`/`storage.setting.*` 交接**：DTO/校验/自检结论从 policysettings 迁 assets/infra 时，需与 assets 既有 `/assets/admin/storage/test`（`assets/surface/http/handler.go:327`）合并口径，避免两套自检。
+
+### 7.1 第四轮产生的待裁定（2026-12-23 晚，旧站对照所得）
+
+> 证据来源：只读老仓 `F:/Trae projects/open-ai-canvas` + 本仓实读（旧站 dev `http://127.0.0.1:3000/admin/` 的 `/api/admin/users` 返回 401，无凭据未登录，页面级渲染未证实）。
+
+| 事项 | 现状 | 需要裁定什么 |
+| --- | --- | --- |
+| workbench-tools 写面 | 后端 `modules/workbench/surface/http/handler.go:69-74` 已有 POST/PUT/DELETE，前端包层 `web/src/capabilities/workbench/{ports,adapter}.ts` 已有写方法，但注册表条目零 actions（只读） | 补写面（零后端、单包前端）还是显式收敛为只读；gen2 §4 GAP 表此前未登记该项 |
+| feedback 处置能力 | 新契约仅 `status/kind` 过滤 + `status/admin_note` 写；老站有归档 / 删除 / 答复 / 关键字 | 缩减口径（推荐，前端已按此落地）还是扩后端补 4 项能力 |
+| system-performance 缓存清理 | 老站 `POST /admin/system-performance/cache/clear`；本仓 observability 刻意只读 | 该运维动作是否永久缺失（若要做，需先在 observability 增写端点与审计） |
+| `provider.policy` 管理面 | 键与 assembly 适配器已存在，**无 HTTP 端点、无页面** | 补 provider 策略端点+页，还是显式登记「provider 策略不提供管理面」 |
+| `appearance.logoFrameEnabled` | 老站独立开关；本仓无字段、无 GAP 登记（`brandSlug` 已判零消费删除） | 补字段还是明确不迁 |
+| 细节体验债 | 登录日志详情抽屉、服务商目录向导、响应拦截规则编辑器（老站行内表格+本地预览，本仓 JSON 文本） | 是否进入后续批次（均需新合同或纯前端工作量） |
 
 ## 8. 关联文档与提交
 

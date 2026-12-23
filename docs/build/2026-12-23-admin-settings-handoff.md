@@ -6,7 +6,7 @@
 
 ## 0. 当前状态（接手先看）
 
-- 工作区：HEAD `d6b58509b`，工作树干净（仅未跟踪 .codegraph/、.mcode-src-probe/）。§10 所述第二轮改动已按包分批提交；**第三轮（2026-12-23）新增 8 个提交，见 §11**（B5 首批三项 + infra 调优接线 + G5-PS-CONSUMER-INDEX 守卫）。
+- 工作区：工作树干净（仅未跟踪 .codegraph/、.mcode-src-probe/）。§10 第二轮、§11 第三轮、§12 第四轮改动均已按包分批提交；**第四轮结束时管理员面 gap 占位由 12 降至 6**（余 agent/skills 4 条 + ark-private-assets + agent-lessons）。
 - 第三轮验证（集成者复跑）：`go build ./...` → 0；`go run ./scripts/arch --quiet` → `arch: OK (0 findings, no baseline, no exemptions)`；`go test ./... -count=1` 全绿（assembly 166s、cmd/server 8.7s）；`cd web && bun run i18n:gen && bun run verify` 由子 agent 复跑 → 3490 keys × 2 locales、1820 tests、`bun test scripts/guard.test.ts` 44 pass。
 - 已通过：
   - cd backend && go build ./...
@@ -216,3 +216,27 @@
 - feedback 迁移 00080 与 store 的 PG 路径只跑了 SQLite 实库（本机无 `BASHART_TEST_PG_DSN`），需在有 DSN 环境补 PG live。
 - observability 的 Redis 轴只在 `BASHART_REDIS_DRIVER=redis` 时有 INFO；`memory` 驱动下汇总端点 503、`/process` 仍可用（刻意 fail-closed）。
 - `active_task_limit` 计数与提交非同一事务（TOCTOU）、identity `peerIP` 仅取 `RemoteAddr`（反代共享预算）仍为已登记残余风险。
+
+## 12. 第四轮：不迁项清理 / 双页接通 / 守卫补强（2026-12-23 晚，已提交）
+
+> 三个子 agent 并行（前端清理 / 后端守卫 / 旧站只读研究），前端严格串行（两个前端批次先后施工，避免 registry/i18n 冲突）。**提交**：`faaf00321`（不迁项清理）、`d28db7413`（守卫补强）、`18c4dcace`（性能页 + 反馈收件箱）。
+
+| 批次 | 内容 | 关键事实 |
+| --- | --- | --- |
+| 不迁项清理 | 删 4 条占位 + 文案 + 固定清单 | `plugins` / `pose-library` / `prompt-templates` / `system-update` 注册表条目、端口轴方法、`unavailable-ports` 回退与 12 个 i18n key 删除；LibTV / inspirations 本就无条目（inspirations 保留功能开关）；gap 12→8，i18n 3490→3478 |
+| 守卫补强 A | `G5-PS-KEY-SOURCE` assembly 裸键覆盖 | `psAssemblyStorageLiteralFindings` → `psAssemblyBareKeyFindings`：assembly 任意位置的**已知策略键裸字面量**即红，`storage.*` 保留原台账车道；台账未增行；新增夹具「写错即红 / 加台账回绿」；实测当前仓库 0 违规 |
+| 守卫补强 B | `G5-DECL-STALE` 声明陈旧检查 | 新增 `scripts/arch/declaration_stale.go`：6 条后端 Go 陈旧检查 + 2 条前端（`gen-i18n --check`、`guard.test.ts`）；默认 sweep 印 `SKIPPED (--decl runs it)`，`--decl` 真跑；已接入 `check.ps1` / `check.sh` 默认入口；**缺 CI 触发点**（仓库无 workflow，需集成者/运维补 job） |
+| 性能页 | 系统性能只读面板 | 删掉占位字段（cpuLimit/memoryLimit/cacheEnabled/queueLimit，后端并不存在）与 disabled `clearCache`；四段展示（进程 / 装配 / DB 池 / Redis）；汇总 503 时回退 `/process` 子集并显式提示后端 wire code，不把失败渲染成零值 |
+| 反馈收件箱 | 用户反馈管理员页 | 真实分页 + 状态/类型过滤 + 处置抽屉（改状态 + 管理员备注 + 附件资源 id 只读列表）；`listFeedbacks` 从 audit 轴迁到 feedback 轴并升级为分页签名；gap 8→6，disabled 动作 5→4，i18n 3478→3550 |
+
+**验证证据**：`cd backend && go build ./... && go test ./scripts/arch/... -count=1 && go run ./scripts/arch --quiet` → 全绿 / `arch: OK`；`gofmt` 空。`cd web && bun run verify` → 退出 0（i18n:check + typecheck + `bun test --isolate` 1832 pass + build + guard 1128 文件 + size）；`bun test scripts/guard.test.ts` → 44 pass。注意：**裸 `bun test`（无 `--isolate`）会有既有跨文件状态污染（user-detail 积分用例 52 失败），验收口径以 `bun run verify` 的 `--isolate` 为准**。
+
+**旧站对照结论**（只读研究，证据全部来自老仓源码）：
+- 旧站 dev `http://127.0.0.1:3000/admin/` 页面 200 但 `/api/admin/users` 401，**无凭据未登录**，页面级渲染无法证实；如需页面证据，需提供可用管理员账号或改由老仓源码取证。
+- 老站 6 组 38 条管理员菜单中，**已接通 28 条**、已裁定不迁 6 条、占位待接 2 类（agent/skills 归外部协作者、ark-private-assets 单独立项）。
+- 新增待裁定项 6 条（workbench-tools 写面、feedback 处置能力、缓存清理、provider 策略管理面、`logoFrameEnabled`、三处体验债），已登记在 gen2 文档 §7.1。
+
+**仍未接（下一批次）**：
+- CI 触发点：把 `go run ./scripts/arch --decl`（与可选 `--isolated`）挂进流水线；仓库当前无 `.github/`，集成者需按部署平台补 job。
+- 6 条待裁定项（见 gen2 §7.1），裁定后按包派工。
+- feedback 迁移 00080 与 store 的 PG live 验证（需 `BASHART_TEST_PG_DSN` 环境）。
