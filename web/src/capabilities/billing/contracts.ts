@@ -296,3 +296,29 @@ export interface SelfLedgerPage {
   entries: LedgerEntry[] | null
   total: number
 }
+
+// ---------------------------------------------------------------------------
+// 管理员积分策略 DTO（`/billing/admin/credit-policy`、`/billing/admin/credit-policy/reset`）
+// ---------------------------------------------------------------------------
+
+/** 积分发放策略 wire 形状（后端 `api.CreditPolicy`，snake_case JSON）。 */
+export interface CreditPolicyWire {
+  signup_bonus_microcredits: number
+  checkin_bonus_microcredits: number
+  enabled: boolean
+  daily_checkin_enabled: boolean
+}
+
+/** 积分发放策略 camelCase DTO（微积分整数，前端不换算）。 */
+export interface CreditPolicyDTO {
+  signupBonusMicrocredits: number
+  checkinBonusMicrocredits: number
+  enabled: boolean
+  dailyCheckinEnabled: boolean
+}
+
+/** 积分发放策略快照：策略正文 + 后端 CAS 版本号。 */
+export interface CreditPolicySnapshot {
+  policy: CreditPolicyDTO
+  revision: number
+}

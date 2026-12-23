@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  FEEDBACK_CONTENT_MAX_LENGTH,
+  FEEDBACK_TITLE_MAX_LENGTH,
   clampInt,
   validateChannelDraft,
   validateEmail,
+  validateFeedbackDraft,
   validateMemoryItem,
   validatePassword,
 } from './validation'
@@ -59,5 +62,29 @@ describe('资料与渠道校验', () => {
     expect(clampInt(20, 1, 9)).toBe(9)
     expect(clampInt(4.6, 1, 9)).toBe(5)
     expect(clampInt(Number.NaN, 1, 9)).toBe(1)
+  })
+
+  test('反馈草稿校验：必填与按码点长度上限', () => {
+    expect(validateFeedbackDraft({ category: 'bug', title: '   ', content: '' })).toEqual({
+      title: 'empty',
+      content: 'empty',
+    })
+    expect(
+      validateFeedbackDraft({
+        category: 'feature',
+        title: 'a'.repeat(FEEDBACK_TITLE_MAX_LENGTH + 1),
+        content: 'b'.repeat(FEEDBACK_CONTENT_MAX_LENGTH + 1),
+      }),
+    ).toEqual({
+      title: 'tooLong',
+      content: 'tooLong',
+    })
+    expect(
+      validateFeedbackDraft({
+        category: 'billing',
+        title: '😀'.repeat(FEEDBACK_TITLE_MAX_LENGTH),
+        content: 'ok',
+      }),
+    ).toEqual({})
   })
 })

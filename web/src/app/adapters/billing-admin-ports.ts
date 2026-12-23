@@ -1,4 +1,5 @@
 import type {
+  BillingAdminCreditPolicyPort,
   BillingAdminOrderReadPort,
   BillingAdminReadPort,
   BillingAdminWritePort,
@@ -35,7 +36,8 @@ export type BillingAdminCapability = Pick<
   'adminLedger' | 'redeemBatches' | 'redeemCodes'
 > &
   Pick<BillingAdminOrderReadPort, 'listOrders'> &
-  BillingAdminWritePort
+  BillingAdminWritePort &
+  Partial<BillingAdminCreditPolicyPort>
 
 /** 分类化错误归一为机器可读 kind + 后端 message；未识别归 unknown。 */
 function classifyError(err: unknown): { kind: string; message: string } {
@@ -249,6 +251,41 @@ export function createBillingAdminPorts(
         const account = await billing.grantCredits({ userId, amountMicrocredits, memo })
         // Account 是 billing 域唯一携带真实 CAS 版本的实体：回执版本取自后端快照。
         return writeSuccess(account.UserID, account.Version)
+      } catch (err) {
+        const { kind, message } = classifyError(err)
+        return writeFailure(kind, message)
+      }
+    },
+
+    async getCreditPolicy() {
+      if (billing.getCreditPolicy === undefined) return fallback.getCreditPolicy()
+      try {
+        return await billing.getCreditPolicy()
+      } catch {
+        return null
+      }
+    },
+
+    async saveCreditPolicy(policy, expectedRevision): Promise<AdminWriteResult> {
+      if (billing.saveCreditPolicy === undefined) {
+        return fallback.saveCreditPolicy(policy, expectedRevision)
+      }
+      try {
+        const saved = await billing.saveCreditPolicy(policy, expectedRevision)
+        return writeSuccess('billing.credit_policy', saved.revision)
+      } catch (err) {
+        const { kind, message } = classifyError(err)
+        return writeFailure(kind, message)
+      }
+    },
+
+    async resetCreditPolicy(expectedRevision): Promise<AdminWriteResult> {
+      if (billing.resetCreditPolicy === undefined) {
+        return fallback.resetCreditPolicy(expectedRevision)
+      }
+      try {
+        const reset = await billing.resetCreditPolicy(expectedRevision)
+        return writeSuccess('billing.credit_policy', reset.revision)
       } catch (err) {
         const { kind, message } = classifyError(err)
         return writeFailure(kind, message)

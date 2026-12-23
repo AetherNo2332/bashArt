@@ -8,7 +8,9 @@ import type {
   AccountUserOSSDraft,
   AccountUserOSSProbe,
   AccountUserOSSSettings,
+  FeedbackDraft,
   FeedbackItem,
+  FeedbackStatus,
   MemoryItem,
   ModelDefaultOption,
   PromptTemplate,
@@ -51,7 +53,30 @@ export interface UserOSSPort {
   testUserOSS(): Promise<AccountUserOSSProbe | null>
 }
 
-export interface AccountPorts extends StorageUsagePort, StorageGrantsPort, UserOSSPort {
+/** 本人反馈列表读结果：成功携带分页快照，失败携带分类化 kind 与后端 message。 */
+export type FeedbackListResult =
+  | { ok: true; items: FeedbackItem[]; total: number; page: number; pageSize: number }
+  | { ok: false; kind: string; message: string }
+
+/** 提交反馈写结果：成功携带后端落库条目，失败携带分类化 kind 与后端 message。 */
+export type FeedbackSubmitResult =
+  | { ok: true; item: FeedbackItem }
+  | { ok: false; kind: string; message: string }
+
+/** 本人反馈读写轴：查询本人提交记录与提交新反馈；失败不吞错、不伪造成功。 */
+export interface AccountFeedbackPort {
+  listFeedbacks(
+    query?: { page?: number; pageSize?: number; status?: FeedbackStatus },
+    signal?: AbortSignal,
+  ): Promise<FeedbackListResult>
+  submitFeedback(draft: FeedbackDraft, signal?: AbortSignal): Promise<FeedbackSubmitResult>
+}
+
+export interface AccountPorts
+  extends StorageUsagePort,
+    StorageGrantsPort,
+    UserOSSPort,
+    AccountFeedbackPort {
   /** 功能开关快照（policysettings）。 */
   getFeatureFlags(): Promise<AccountFeatureFlags>
   /** 当前账号资料；未接入返回 null。 */
@@ -73,8 +98,6 @@ export interface AccountPorts extends StorageUsagePort, StorageGrantsPort, UserO
   getPromptTemplates(): Promise<PromptTemplate[]>
   /** Agent 记忆条目；未接入返回空数组。 */
   getAgentMemory(): Promise<MemoryItem[]>
-  /** 我的反馈；未接入返回空数组。 */
-  getFeedbacks(): Promise<FeedbackItem[]>
   /** 钱包余额；未接入返回 null。 */
   getWalletBalance(): Promise<WalletBalance | null>
   /** 钱包流水（按 limit/offset 分页）；未接入返回空数组。 */

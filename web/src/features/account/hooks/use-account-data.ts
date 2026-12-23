@@ -6,7 +6,6 @@ import type {
   AccountProfile,
   AccountStorageGrantEntry,
   AccountStorageUsage,
-  FeedbackItem,
   MemoryItem,
   ModelDefaultOption,
   PromptTemplate,
@@ -25,7 +24,6 @@ export interface AccountData {
   models: ModelDefaultOption[]
   prompts: PromptTemplate[]
   memory: MemoryItem[]
-  feedbacks: FeedbackItem[]
   wallet: WalletBalance | null
   walletEntries: WalletLedgerEntry[]
   storageUsage: AccountStorageUsage | null
@@ -40,7 +38,6 @@ const INITIAL: AccountData = {
   models: [],
   prompts: [],
   memory: [],
-  feedbacks: [],
   wallet: null,
   walletEntries: [],
   storageUsage: null,
@@ -48,7 +45,7 @@ const INITIAL: AccountData = {
 }
 
 /**
- * 设置页数据投影：经端口拉取资料 / 偏好 / 模型 / 模板 / 记忆 / 反馈。
+ * 设置页数据投影：经端口拉取资料 / 偏好 / 模型 / 模板 / 记忆 / 钱包 / 存储。
  * 各来源独立兜底，单项缺失不拖垮整页；端口未接入时整体保持空态外壳。
  */
 export function useAccountData(ports: AccountPorts): AccountData {
@@ -65,7 +62,6 @@ export function useAccountData(ports: AccountPorts): AccountData {
         models,
         prompts,
         memory,
-        feedbacks,
         wallet,
         walletEntries,
         storageUsage,
@@ -77,7 +73,6 @@ export function useAccountData(ports: AccountPorts): AccountData {
         ports.getModelDefaults().catch(() => []),
         ports.getPromptTemplates().catch(() => []),
         ports.getAgentMemory().catch(() => []),
-        ports.getFeedbacks().catch(() => []),
         ports.getWalletBalance().catch(() => null),
         ports.getWalletLedger({ limit: 20, offset: 0 }).catch(() => []),
         ports.getStorageUsage().catch(() => null),
@@ -92,7 +87,6 @@ export function useAccountData(ports: AccountPorts): AccountData {
         models,
         prompts,
         memory,
-        feedbacks,
         wallet,
         walletEntries,
         storageUsage,

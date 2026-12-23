@@ -14,6 +14,9 @@ import type {
   BillingError,
   BillingErrorCode,
   CreateRedeemBatchInput,
+  CreditPolicyDTO,
+  CreditPolicySnapshot,
+  CreditPolicyWire,
   GrantCreditsInput,
   LedgerPage,
   LedgerQuery,
@@ -35,6 +38,7 @@ import type {
 } from './contracts'
 import type {
   BillingAdminAccountsPort,
+  BillingAdminCreditPolicyPort,
   BillingAdminOrderReadPort,
   BillingAdminReadPort,
   BillingAdminWritePort,
@@ -53,6 +57,7 @@ export interface BillingAdapter
     BillingAdminAccountsPort,
     BillingAdminOrderReadPort,
     BillingAdminWritePort,
+    BillingAdminCreditPolicyPort,
     BillingSelfReadPort {}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
@@ -168,6 +173,37 @@ function buildParams(query: object): URLSearchParams {
 function suffix(query: object): string {
   const params = buildParams(query)
   return params.size > 0 ? `?${params.toString()}` : ''
+}
+
+function creditPolicyFromWire(wire: CreditPolicyWire): CreditPolicyDTO {
+  return {
+    signupBonusMicrocredits: wire.signup_bonus_microcredits,
+    checkinBonusMicrocredits: wire.checkin_bonus_microcredits,
+    enabled: wire.enabled === true,
+    dailyCheckinEnabled: wire.daily_checkin_enabled === true,
+  }
+}
+
+function creditPolicyToWire(policy: CreditPolicyDTO): CreditPolicyWire {
+  return {
+    signup_bonus_microcredits: policy.signupBonusMicrocredits,
+    checkin_bonus_microcredits: policy.checkinBonusMicrocredits,
+    enabled: policy.enabled,
+    daily_checkin_enabled: policy.dailyCheckinEnabled,
+  }
+}
+
+function creditPolicySnapshotFromEnvelope(envelope: {
+  policy?: CreditPolicyWire | null
+  revision?: number
+}): CreditPolicySnapshot {
+  if (!envelope.policy || typeof envelope.revision !== 'number' || !Number.isFinite(envelope.revision)) {
+    throw normalize(new Error('billing credit policy envelope missing'))
+  }
+  return {
+    policy: creditPolicyFromWire(envelope.policy),
+    revision: envelope.revision,
+  }
 }
 
 export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
@@ -383,6 +419,55 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     return envelope.account
   }
 
+  async function getCreditPolicy(signal?: AbortSignal): Promise<CreditPolicySnapshot> {
+    const envelope = await requestJson<{ policy?: CreditPolicyWire | null; revision?: number }>(
+      joinUrl(baseUrl, '/billing/admin/credit-policy'),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+    return creditPolicySnapshotFromEnvelope(envelope)
+  }
+
+  async function saveCreditPolicy(
+    policy: CreditPolicyDTO,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<CreditPolicySnapshot> {
+    const envelope = await requestJson<{ policy?: CreditPolicyWire | null; revision?: number }>(
+      joinUrl(baseUrl, '/billing/admin/credit-policy'),
+      {
+        method: 'PUT',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          policy: creditPolicyToWire(policy),
+          expected_revision: expectedRevision,
+        }),
+      },
+      fetchImpl,
+    )
+    return creditPolicySnapshotFromEnvelope(envelope)
+  }
+
+  async function resetCreditPolicy(
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<CreditPolicySnapshot> {
+    const envelope = await requestJson<{ policy?: CreditPolicyWire | null; revision?: number }>(
+      joinUrl(baseUrl, '/billing/admin/credit-policy/reset'),
+      {
+        method: 'POST',
+        credentials: 'include',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expected_revision: expectedRevision }),
+      },
+      fetchImpl,
+    )
+    return creditPolicySnapshotFromEnvelope(envelope)
+  }
+
   const run = <T>(fn: () => Promise<T>): Promise<T> =>
     fn().catch((err) => {
       throw normalize(err)
@@ -401,6 +486,11 @@ export function createBillingAdapter(deps: BillingAdapterDeps): BillingAdapter {
     grantCredits: (input, signal) => run(() => grantCredits(input, signal)),
     disableBatch: (batchId, note, signal) => run(() => disableBatch(batchId, note, signal)),
     disableCode: (codeId, note, signal) => run(() => disableCode(codeId, note, signal)),
+    getCreditPolicy: (signal) => run(() => getCreditPolicy(signal)),
+    saveCreditPolicy: (policy, expectedRevision, signal) =>
+      run(() => saveCreditPolicy(policy, expectedRevision, signal)),
+    resetCreditPolicy: (expectedRevision, signal) =>
+      run(() => resetCreditPolicy(expectedRevision, signal)),
     account: (signal) => run(() => account(signal)),
     ledger: (query, signal) => run(() => ledger(query, signal)),
   }

@@ -1,3 +1,5 @@
+import type { FeedbackCategory, FeedbackDraft } from './types'
+
 /**
  * account 域纯校验规则。返回机器可读的原因码，文案由 UI 经 i18n 映射；
  * 本文件不解析错误字符串、不碰 IO / React。
@@ -60,6 +62,33 @@ export function validateChannelDraft(draft: ChannelDraft): ChannelDraftErrors {
   }
   if (draft.secretKey.trim() === '') errors.secretKey = 'empty'
   if (draft.protocolIds.trim() === '') errors.protocolIds = 'empty'
+  return errors
+}
+
+/** 反馈分类枚举（与后端 `capability/feedback/api` 对齐）。 */
+export const FEEDBACK_CATEGORIES: readonly FeedbackCategory[] = [
+  'bug',
+  'feature',
+  'billing',
+  'other',
+]
+export const FEEDBACK_TITLE_MAX_LENGTH = 120
+export const FEEDBACK_CONTENT_MAX_LENGTH = 4000
+
+export interface FeedbackDraftErrors {
+  title?: 'empty' | 'tooLong'
+  content?: 'empty' | 'tooLong'
+}
+
+/** 按 Unicode 码点校验反馈草稿（对齐后端 `utf8.RuneCountInString`）。 */
+export function validateFeedbackDraft(draft: FeedbackDraft): FeedbackDraftErrors {
+  const errors: FeedbackDraftErrors = {}
+  const titleLen = [...draft.title.trim()].length
+  const contentLen = [...draft.content.trim()].length
+  if (titleLen === 0) errors.title = 'empty'
+  else if (titleLen > FEEDBACK_TITLE_MAX_LENGTH) errors.title = 'tooLong'
+  if (contentLen === 0) errors.content = 'empty'
+  else if (contentLen > FEEDBACK_CONTENT_MAX_LENGTH) errors.content = 'tooLong'
   return errors
 }
 

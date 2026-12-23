@@ -157,10 +157,17 @@ export function ConfigForm(props: {
     if (locked || Object.keys(errors).length > 0) return
     setSaving(true)
     setNotice(null)
+    const payload: AdminRow =
+      record !== null &&
+      typeof record.rawPolicy === 'object' &&
+      record.rawPolicy !== null &&
+      !Array.isArray(record.rawPolicy)
+        ? { ...draft, rawPolicy: record.rawPolicy }
+        : draft
     const result =
       props.config.port === 'getEmailConfig'
-        ? await props.ports.saveEmailConfig(draft)
-        : await props.ports.savePolicySetting(scope, draft, expectedRevision)
+        ? await props.ports.saveEmailConfig(payload)
+        : await props.ports.savePolicySetting(scope, payload, expectedRevision)
     setSaving(false)
     if (result.ok) {
       // 重读后端真实值作为新基线，避免后续保存沿用旧 revision。
