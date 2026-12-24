@@ -396,3 +396,80 @@ func aliyunInput() api.PlatformStorageConfigInput {
 		AccessKeySecret: "aliyun-secret",
 	}
 }
+
+func TestPlatformStorage_S8BaseURLAndEndpointValidation(t *testing.T) {
+	ctx := context.Background()
+	module, _, _ := newModuleWithCodec(t)
+
+	cases := []struct {
+		name string
+		in   api.PlatformStorageConfigInput
+	}{
+		{"local public base url not a URL", api.PlatformStorageConfigInput{
+			Driver: api.DriverLocal, PublicBaseURL: "not a url",
+		}},
+		{"local public base url carries query", api.PlatformStorageConfigInput{
+			Driver: api.DriverLocal, PublicBaseURL: "https://pub.example.com?q=1",
+		}},
+		{"aliyun endpoint ftp scheme", func() api.PlatformStorageConfigInput {
+			v := aliyunInput()
+			v.Endpoint = "ftp://oss.example.com"
+			return v
+		}()},
+		{"tencent endpoint explicit, not derived", api.PlatformStorageConfigInput{
+			Driver: api.DriverTencent, Bucket: "cos-bucket", AccessKeyID: "ak", AccessKeySecret: "sk",
+		}},
+		{"cdn base url carries query", func() api.PlatformStorageConfigInput {
+			v := s3Input("s")
+			v.CDNBaseURL = "https://cdn.example.com?q=1"
+			return v
+		}()},
+		{"public base url carries fragment", func() api.PlatformStorageConfigInput {
+			v := s3Input("s")
+			v.PublicBaseURL = "https://pub.example.com#frag"
+			return v
+		}()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := module.SavePlatformStorageConfig(ctx, "admin-1", tc.in, 0); !errors.Is(err, api.ErrInvalidValue) {
+				t.Fatalf("expected ErrInvalidValue, got %v", err)
+			}
+		})
+	}
+}
+
+func TestPlatformStorage_FreshRemoteRequiresAccessKeyID(t *testing.T) {
+	ctx := context.Background()
+	module, _, _ := newModuleWithCodec(t)
+
+	in := s3Input("s3-secret")
+	in.AccessKeyID = ""
+	if _, err := module.SavePlatformStorageConfig(ctx, "admin-1", in, 0); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("fresh remote blank AKID err = %v, want ErrInvalidValue", err)
+	}
+}
+
+func TestPlatformStorage_VolcenginePathStyleForcedFalse(t *testing.T) {
+	ctx := context.Background()
+	module, _, _ := newModuleWithCodec(t)
+
+	in := api.PlatformStorageConfigInput{
+		Driver:          api.DriverVolcengine,
+		Bucket:          "tos-bucket",
+		Region:          "cn-beijing",
+		AccessKeyID:     "ak",
+		AccessKeySecret: "sk",
+		PathStyle:       true,
+	}
+	if _, err := module.SavePlatformStorageConfig(ctx, "admin-1", in, 0); err != nil {
+		t.Fatalf("save volcengine: %v", err)
+	}
+	runtime, ok, err := module.GetPlatformStorageConfig(ctx)
+	if err != nil || !ok {
+		t.Fatalf("get runtime: ok=%v err=%v", ok, err)
+	}
+	if runtime.PathStyle {
+		t.Fatalf("volcengine runtime PathStyle = true, want forced false: %+v", runtime)
+	}
+}

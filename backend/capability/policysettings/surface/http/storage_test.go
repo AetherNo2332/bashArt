@@ -275,6 +275,28 @@ func TestStorageHandler_PUTReconcileFailureIs503(t *testing.T) {
 	}
 }
 
+func TestStorageHandler_TESTLimiterThrottlesAfterSix(t *testing.T) {
+	module, _ := newStorageModule(t)
+	if _, err := module.SavePlatformStorageConfig(context.Background(), "admin-1", s3Input("probe-secret"), 0); err != nil {
+		t.Fatalf("seed save: %v", err)
+	}
+	probe := &fakeProbe{ok: true, digest: "d", bytes: 1}
+	handler := newStorageHandler(t, module, probe, nil)
+
+	for i := 0; i < testLimitPerWindow; i++ {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, StorageTestRoute, strings.NewReader(s3Wire(""))))
+		if response.Code != http.StatusOK {
+			t.Fatalf("probe %d status = %d body=%s", i+1, response.Code, response.Body.String())
+		}
+	}
+	throttled := httptest.NewRecorder()
+	handler.ServeHTTP(throttled, httptest.NewRequest(http.MethodPost, StorageTestRoute, strings.NewReader(s3Wire(""))))
+	if throttled.Code != http.StatusTooManyRequests {
+		t.Fatalf("throttled probe status = %d body=%s", throttled.Code, throttled.Body.String())
+	}
+}
+
 func TestStorageHandler_TESTSuccessRecordsDigest(t *testing.T) {
 	module, _ := newStorageModule(t)
 	ctx := context.Background()

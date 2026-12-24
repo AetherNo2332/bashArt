@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/foundation/errclass"
@@ -23,6 +24,12 @@ const (
 	StorageRoute = "/admin/settings/storage"
 	// StorageTestRoute is the draft connectivity self-check mount point.
 	StorageTestRoute = "/admin/settings/storage/test"
+
+	// testLimitPerWindow bounds one administrator's storage self-checks per
+	// window. The limiter is in-process only: a clustered rollout needs a
+	// shared KV/Redis counter (DEBT-ADMIN-LIMIT-01).
+	testLimitPerWindow = 6
+	testWindow         = time.Minute
 )
 
 // StorageService is the narrow contract the platform storage admin axis calls.
@@ -81,6 +88,7 @@ type StorageHandler struct {
 	probeBuilder ProbeBuilder
 	reconcile    func(context.Context) error
 	newID        func() (string, error)
+	limiter      *limiter
 
 	// mu serializes saves and self-checks so two concurrent admin writes cannot
 	// race the snapshot reconcile; the row's own revision CAS still rejects a
@@ -102,6 +110,7 @@ func NewStorageHandler(deps StorageDeps) (*StorageHandler, error) {
 		probeBuilder: deps.ProbeBuilder,
 		reconcile:    deps.Reconcile,
 		newID:        deps.NewID,
+		limiter:      newLimiter(),
 	}, nil
 }
 
@@ -178,6 +187,10 @@ func (h *StorageHandler) save(w http.ResponseWriter, r *http.Request, actor stri
 func (h *StorageHandler) test(w http.ResponseWriter, r *http.Request, actor string) {
 	var in api.PlatformStorageConfigInput
 	if err := decodeStorageBody(w, r, &in); err != nil {
+		return
+	}
+	if !h.limiter.allow(actor, time.Now()) {
+		writeError(w, http.StatusTooManyRequests, "policysettings.rate_limited", "too many storage probes, try again later")
 		return
 	}
 
@@ -308,4 +321,36 @@ func (h *StorageHandler) probeKey() (string, error) {
 		return "self-check", nil
 	}
 	return h.newID()
+}
+
+// limiter is the in-process per-actor storage self-check rate guard. It is
+// deliberately single-instance: a clustered rollout needs a shared KV/Redis
+// counter (DEBT-ADMIN-LIMIT-01).
+type limiter struct {
+	mu     sync.Mutex
+	hits   map[string][]time.Time
+	window time.Duration
+}
+
+func newLimiter() *limiter {
+	return &limiter{hits: map[string][]time.Time{}, window: testWindow}
+}
+
+func (l *limiter) allow(actor string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-l.window)
+	kept := l.hits[actor][:0]
+	for _, at := range l.hits[actor] {
+		if at.After(cutoff) {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= testLimitPerWindow {
+		l.hits[actor] = kept
+		return false
+	}
+	kept = append(kept, now)
+	l.hits[actor] = kept
+	return true
 }

@@ -79,9 +79,10 @@ type PublicFeatures struct {
 	EcommerceVideoEnabled        bool `json:"ecommerceVideoEnabled"`
 }
 
-// DrawingEngine selects the default canvas editor engine. The tldraw license
-// key is deliberately not part of this shape: it needs an encryption port
-// that does not exist in the base yet.
+// DrawingEngine selects the default canvas editor engine. The editor is not
+// landed yet, so the tldraw license key is out of this shape: when it arrives
+// it reuses the foundation/credential codec plus a HasXxx projection rather
+// than a plaintext field.
 type DrawingEngine struct {
 	DefaultEngine string `json:"defaultEngine"`
 }

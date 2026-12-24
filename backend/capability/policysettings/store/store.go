@@ -138,6 +138,26 @@ func (s *S) Set(ctx context.Context, setting api.Setting, expectedRevision int64
 	return stored, nil
 }
 
+// Delete removes one row and runs the caller's audit callback in the same
+// transaction. A missing row reports ErrMissingKey; the callback failure rolls
+// the deletion back. The row is gone before the callback runs, matching the
+// Set transaction shape.
+func (s *S) Delete(ctx context.Context, key string, then func(tx.Tx) error) error {
+	return s.db.Atomic(ctx, func(txn tx.Tx) error {
+		affected, err := txn.Exec(ctx, deleteSQL, key)
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return api.ErrMissingKey
+		}
+		if then != nil {
+			return then(txn)
+		}
+		return nil
+	})
+}
+
 // Seed inserts a default row only when the key is absent. An existing row is
 // never updated: an administrator's value always wins over the default. The
 // boolean reports whether a row was inserted.
@@ -205,6 +225,11 @@ const (
 	seedSQL = `INSERT INTO system_settings (key, value_json, updated_by, created_at, updated_at, revision)
 	VALUES (?, ?, ?, ?, ?, 1)
 	ON CONFLICT (key) DO NOTHING`
+
+	// deleteSQL backs the appearance reset axis only: it removes the row so the
+	// typed reader fails closed to the empty appearance instead of reading a
+	// stale default.
+	deleteSQL = `DELETE FROM system_settings WHERE key = ?`
 )
 
 // snapshotSQL builds the multi-key read; the placeholder count is the only thing

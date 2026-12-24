@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/api/contracttest"
 	policypolicy "bashart/backend/capability/policysettings/policy"
@@ -1149,27 +1150,40 @@ func TestSet_LinuxDOConfigSecretRulesFailClosed(t *testing.T) {
 		t.Fatalf("stale write changed the secret to %q", got)
 	}
 
-	// A payload without the required URLs is rejected before the stored secret
-	// is read or merged.
-	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
-		json.RawMessage(`{"client_secret":"new-secret"}`), 2); !errors.Is(err, api.ErrInvalidValue) {
-		t.Fatalf("invalid linuxdo config err = %v, want ErrInvalidValue", err)
+	// With the federated-login switch off, a partial object may save (S3).
+	partial, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+		json.RawMessage(`{"client_secret":"new-secret"}`), 2)
+	if err != nil {
+		t.Fatalf("disabled partial config err = %v, want nil", err)
 	}
-	if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
-		t.Fatalf("invalid write changed the secret to %q", got)
+	if got := linuxdoSecretOf(t, memory); got != "new-secret" {
+		t.Fatalf("disabled partial write replaced the secret with %q", got)
+	}
+
+	// With the switch on, the four URLs are required before the stored secret
+	// is read or merged.
+	if _, err := module.Set(ctx, "admin-1", api.KeyLinuxDOEnabled, json.RawMessage(`true`), 0); err != nil {
+		t.Fatalf("enable linuxdo: %v", err)
+	}
+	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig,
+		json.RawMessage(`{"client_secret":"new-secret"}`), partial.Revision); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("enabled partial config err = %v, want ErrInvalidValue", err)
+	}
+	if got := linuxdoSecretOf(t, memory); got != "new-secret" {
+		t.Fatalf("enabled invalid write changed the secret to %q", got)
 	}
 
 	// A store failure while reading the stored secret must surface instead of
 	// writing the row without its secret.
 	memory.FailGet = errors.New("store unavailable")
-	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig, json.RawMessage(`{`+linuxdoConfigJSON+`}`), 2); !errors.Is(err, api.ErrStoreUnavailable) {
+	if _, err := module.Set(ctx, "admin-2", api.KeyLinuxDOConfig, json.RawMessage(`{`+linuxdoConfigJSON+`}`), partial.Revision); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("store failure err = %v, want ErrStoreUnavailable", err)
 	}
 	memory.FailGet = nil
-	if got := linuxdoSecretOf(t, memory); got != "stored-secret" {
+	if got := linuxdoSecretOf(t, memory); got != "new-secret" {
 		t.Fatalf("failed write changed the secret to %q", got)
 	}
-	if setting, ok := memory.Row(api.KeyLinuxDOConfig); !ok || setting.Revision != 2 {
+	if setting, ok := memory.Row(api.KeyLinuxDOConfig); !ok || setting.Revision != partial.Revision {
 		t.Fatalf("failed write changed the row: %+v (ok=%v)", setting, ok)
 	}
 }
@@ -1277,4 +1291,161 @@ func TestKeyCatalog_DerivesFromFrozenCatalogueWithoutReadingRows(t *testing.T) {
 			t.Fatalf("descriptors are not sorted by key: %q before %q", descriptors[i-1].Key, descriptors[i].Key)
 		}
 	}
+}
+
+// newResetModule builds a module wired to the in-memory double for the reset
+// axis: the Memory implements the RowRemover port alongside Values.
+func newResetModule(t *testing.T) (*Module, *contracttest.Memory) {
+	t.Helper()
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Reset = memory
+	module, err := New(deps)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	return module, memory
+}
+
+func TestResetAppearance_DeletesRowAndAudits(t *testing.T) {
+	ctx := context.Background()
+	module, memory := newResetModule(t)
+	memory.Plant(api.KeySiteAppearance, json.RawMessage(`{"brand_name":"Acme"}`))
+
+	if err := module.ResetAppearance(ctx, "admin-1"); err != nil {
+		t.Fatalf("reset: %v", err)
+	}
+	if _, ok := memory.Row(api.KeySiteAppearance); ok {
+		t.Fatal("appearance row still present after reset")
+	}
+	app, err := module.PublicAppearance(ctx)
+	if err != nil {
+		t.Fatalf("read after reset: %v", err)
+	}
+	if app.BrandName != "" {
+		t.Fatalf("appearance projection is not the empty default: %+v", app)
+	}
+	audited := false
+	for _, entry := range memory.Audit.Entries() {
+		if entry.Action == "policysettings.reset" && entry.TargetID == api.KeySiteAppearance && entry.ActorUserID == "admin-1" {
+			audited = true
+		}
+	}
+	if !audited {
+		t.Fatal("reset did not record a policysettings.reset audit entry")
+	}
+}
+
+func TestResetAppearance_MissingRowNotFound(t *testing.T) {
+	ctx := context.Background()
+	module, _ := newResetModule(t)
+	if err := module.ResetAppearance(ctx, "admin-1"); !errors.Is(err, api.ErrMissingKey) {
+		t.Fatalf("reset missing row err = %v, want ErrMissingKey", err)
+	}
+}
+
+func TestAppearance_PurchaseLinkHTTPSOnly(t *testing.T) {
+	ctx := context.Background()
+
+	cases := []struct {
+		name    string
+		link    string
+		wantErr bool
+	}{
+		{"https accepted", "https://shop.example.com/wallet", false},
+		{"http rejected", "http://shop.example.com/wallet", true},
+		{"empty accepted", "", false},
+		{"not a URL rejected", "shop.example.com", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			module, _ := newModule(t)
+			raw := json.RawMessage(`{"purchase_link":` + jsonString(tc.link) + `}`)
+			_, err := module.Set(ctx, "admin-1", api.KeySiteAppearance, raw, 0)
+			if tc.wantErr && !errors.Is(err, api.ErrInvalidValue) {
+				t.Fatalf("err = %v, want ErrInvalidValue", err)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("err = %v, want nil", err)
+			}
+		})
+	}
+}
+
+func jsonString(value string) string {
+	encoded, _ := json.Marshal(value)
+	return string(encoded)
+}
+
+func TestAgreement_LengthLimits(t *testing.T) {
+	ctx := context.Background()
+	module, _ := newModule(t)
+
+	titleOK := strings.Repeat("a", identityapi.AgreementMaxTitleRunes)
+	if _, err := module.Set(ctx, "admin-1", api.KeyAgreementTitle, json.RawMessage(jsonString(titleOK)), 0); err != nil {
+		t.Fatalf("title at %d runes: %v", identityapi.AgreementMaxTitleRunes, err)
+	}
+	titleTooLong := strings.Repeat("a", identityapi.AgreementMaxTitleRunes+1)
+	if _, err := module.Set(ctx, "admin-1", api.KeyAgreementTitle, json.RawMessage(jsonString(titleTooLong)), 1); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("title %d runes err = %v, want ErrInvalidValue", identityapi.AgreementMaxTitleRunes+1, err)
+	}
+
+	contentOK := strings.Repeat("字", identityapi.AgreementMaxContentRunes)
+	if _, err := module.Set(ctx, "admin-1", api.KeyAgreementContent, json.RawMessage(jsonString(contentOK)), 0); err != nil {
+		t.Fatalf("content at %d runes: %v", identityapi.AgreementMaxContentRunes, err)
+	}
+	contentTooLong := strings.Repeat("字", identityapi.AgreementMaxContentRunes+1)
+	if _, err := module.Set(ctx, "admin-1", api.KeyAgreementContent, json.RawMessage(jsonString(contentTooLong)), 1); !errors.Is(err, api.ErrInvalidValue) {
+		t.Fatalf("content %d runes err = %v, want ErrInvalidValue", identityapi.AgreementMaxContentRunes+1, err)
+	}
+}
+
+// TestStorageEnumMirrorsInfraLiterals pins the policysettings/api enum lists to
+// the literal switches in cmd/server/infra. The infra package cannot be imported
+// from a capability (G2), so the mirrored literals below carry the infra source
+// sites as comments; an infra-side rename must update both sides.
+func TestStorageEnumMirrorsInfraLiterals(t *testing.T) {
+	// infra source sites:
+	//   driver whitelist: cmd/server/infra/config.go:547 (switch cases)
+	//   cdn_auth_mode:    cmd/server/infra/delivery.go:16 (public), cmd/server/infra/qiniu.go:42 (qiniu)
+	//   s3_preset:        cmd/server/infra/s3.go:33-37 (registry keys)
+	infraDrivers := []string{"local", "s3", "aliyun", "tencent", "volcengine", "qiniu"}
+	apiDrivers := []string{
+		api.DriverLocal, api.DriverS3, api.DriverAliyun,
+		api.DriverTencent, api.DriverQiniu, api.DriverVolcengine,
+	}
+	if !sameSet(infraDrivers, apiDrivers) {
+		t.Fatalf("driver enum drifted: api=%v infra-literal=%v", apiDrivers, infraDrivers)
+	}
+
+	infraCDNAuth := []string{"public", "qiniu"}
+	apiCDNAuth := []string{api.CDNAuthPublic, api.CDNAuthQiniu}
+	if !sameSet(infraCDNAuth, apiCDNAuth) {
+		t.Fatalf("cdn_auth_mode enum drifted: api=%v infra-literal=%v", apiCDNAuth, infraCDNAuth)
+	}
+
+	infraPresets := []string{"aws", "r2", "b2", "rustfs", "custom"}
+	apiPresets := []string{
+		api.PresetAWS, api.PresetR2, api.PresetB2, api.PresetRustFS, api.PresetCustom,
+	}
+	if !sameSet(infraPresets, apiPresets) {
+		t.Fatalf("s3_preset enum drifted: api=%v infra-literal=%v", apiPresets, infraPresets)
+	}
+}
+
+func sameSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := make(map[string]int, len(a))
+	for _, v := range a {
+		seen[v]++
+	}
+	for _, v := range b {
+		seen[v]--
+		if seen[v] < 0 {
+			return false
+		}
+	}
+	return true
 }

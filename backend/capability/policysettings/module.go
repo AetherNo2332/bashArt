@@ -11,10 +11,12 @@ import (
 	"strings"
 
 	auditapi "bashart/backend/capability/audit/api"
+	identityapi "bashart/backend/capability/identity/api"
 	"bashart/backend/capability/policysettings/api"
 	"bashart/backend/capability/policysettings/policy"
 	"bashart/backend/capability/policysettings/snapshot"
 	"bashart/backend/foundation/errclass"
+	"bashart/backend/foundation/outbound"
 	"bashart/backend/foundation/tx"
 )
 
@@ -119,8 +121,8 @@ func builtinKeySpecs(p *policy.Policy) []api.KeySpec {
 		{Key: api.KeyRequireEmailOnRegister, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
 		{Key: api.KeyVerificationCodeEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
 		{Key: api.KeyLoginMode, Kind: kindJSON, Default: json.RawMessage(`"modal"`), Validate: validateLoginMode, Owner: "identity"},
-		{Key: api.KeyAgreementTitle, Kind: kindString, Default: json.RawMessage(`""`), Owner: "identity"},
-		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`), Owner: "identity"},
+		{Key: api.KeyAgreementTitle, Kind: kindString, Default: json.RawMessage(`""`), Owner: "identity", Validate: validateAgreementTitle},
+		{Key: api.KeyAgreementContent, Kind: kindString, Default: json.RawMessage(`""`), Owner: "identity", Validate: validateAgreementContent},
 		{Key: api.KeyLinuxDOEnabled, Kind: kindBool, Default: json.RawMessage(`false`), Owner: "identity"},
 		{Key: api.KeyLinuxDOConfig, Kind: kindJSON, Validate: validateLinuxDOConfig, Owner: "identity"},
 		{Key: api.KeySiteAppearance, Kind: kindJSON, Validate: validateAppearance, Owner: "policysettings"},
@@ -321,6 +323,10 @@ func (m *Module) Set(ctx context.Context, actorID, key string, rawJSON json.RawM
 		return api.Setting{}, err
 	}
 	if settingKey == api.KeyLinuxDOConfig {
+		enabled := m.linuxDOEnabled(ctx)
+		if err := validateLinuxDOConfigURLs(value, enabled); err != nil {
+			return api.Setting{}, err
+		}
 		value, err = m.keepStoredLinuxDOSecret(ctx, value)
 		if err != nil {
 			return api.Setting{}, err
@@ -369,6 +375,49 @@ func (m *Module) Set(ctx context.Context, actorID, key string, rawJSON json.RawM
 		return api.Setting{}, storeError(err)
 	}
 	return stored, nil
+}
+
+// ResetAppearance deletes the site_appearance row, restoring the fail-closed
+// empty appearance projection. It never writes a default copy: a missing or
+// bad row already reads as the empty appearance through PublicAppearance. The
+// deletion and its audit entry commit or roll back together; a missing row is
+// ErrMissingKey.
+func (m *Module) ResetAppearance(ctx context.Context, actorID string) error {
+	actor, err := normaliseActor(actorID)
+	if err != nil {
+		return err
+	}
+	if m.deps.Reset == nil {
+		return fmt.Errorf("%w: reset persistence port is not configured", api.ErrStoreUnavailable)
+	}
+	requestID := ""
+	if m.deps.NewID != nil {
+		requestID, err = m.deps.NewID()
+		if err != nil {
+			return fmt.Errorf("%w: mint audit correlation id: %v", api.ErrStoreUnavailable, err)
+		}
+	}
+	then := func(txn tx.Tx) error {
+		return m.deps.Audit.AppendTx(ctx, txn, auditapi.Entry{
+			ActorUserID: actor,
+			Action:      "policysettings.reset",
+			TargetType:  "system_setting",
+			TargetID:    api.KeySiteAppearance,
+			Summary:     "reset appearance to default",
+			RequestID:   requestID,
+			TraceID:     requestID,
+			Metadata: map[string]string{
+				"key": api.KeySiteAppearance,
+			},
+		})
+	}
+	if err := m.deps.Reset.Delete(ctx, api.KeySiteAppearance, then); err != nil {
+		if errors.Is(err, api.ErrMissingKey) {
+			return err
+		}
+		return storeError(err)
+	}
+	return nil
 }
 
 // SeedDefaults inserts one row for every catalogue key that declares a default,
@@ -717,6 +766,31 @@ func validateLoginMode(raw json.RawMessage) error {
 	}
 }
 
+// validateAgreementTitle / validateAgreementContent delegate the rune bounds to
+// the identity/api pure validator (single source of the agreement limits); the
+// identity ErrInvalid is classified into the policysettings invalid sentinel.
+func validateAgreementTitle(raw json.RawMessage) error {
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return errors.New("must be a JSON string")
+	}
+	if err := (identityapi.AgreementLimits{}).Validate(value, ""); err != nil {
+		return fmt.Errorf("%w: %v", api.ErrInvalidValue, err)
+	}
+	return nil
+}
+
+func validateAgreementContent(raw json.RawMessage) error {
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return errors.New("must be a JSON string")
+	}
+	if err := (identityapi.AgreementLimits{}).Validate("", value); err != nil {
+		return fmt.Errorf("%w: %v", api.ErrInvalidValue, err)
+	}
+	return nil
+}
+
 // linuxDOConfigValue is the decoded Linux.do connection row. The client secret
 // is read to decide "configured" but never projected back onto the public snapshot.
 type linuxDOConfigValue struct {
@@ -735,25 +809,17 @@ type linuxDOConfigValue struct {
 	AvatarField      string `json:"avatar_field"`
 }
 
-// validateLinuxDOConfig accepts exactly the Linux.do connection fields assembly
-// can read: the upstream URLs are required, an unknown field is refused, and the
-// secret may be empty until an operator configures it.
+// validateLinuxDOConfig gates the Linux.do connection shape: an unknown field
+// is refused, and client_auth_method is one of the two methods the identity
+// token exchange implements. The four upstream URLs are required only when
+// the federated-login switch is enabled; a disabled integration may save a
+// partial object (S3).
 func validateLinuxDOConfig(raw json.RawMessage) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var value linuxDOConfigValue
 	if err := dec.Decode(&value); err != nil {
 		return fmt.Errorf("must be a Linux.do connection object: %v", err)
-	}
-	for field, name := range map[string]string{
-		"authorization_url": value.AuthorizationURL,
-		"token_url":         value.TokenURL,
-		"user_info_url":     value.UserInfoURL,
-		"redirect_url":      value.RedirectURL,
-	} {
-		if strings.TrimSpace(name) == "" {
-			return fmt.Errorf("%s is required", field)
-		}
 	}
 	// client_auth_method is optional (empty means client_secret_post); when set
 	// it must be one of the two methods the identity token exchange implements.
@@ -763,6 +829,38 @@ func validateLinuxDOConfig(raw json.RawMessage) error {
 		return fmt.Errorf("client_auth_method must be client_secret_post or client_secret_basic")
 	}
 	return nil
+}
+
+// validateLinuxDOConfigURLs enforces the four non-empty upstream URLs only
+// when the Linux.do federated login is enabled. With the switch off a partial
+// object saves; the runtime reader still fails closed on a half-configured
+// enabled connection.
+func validateLinuxDOConfigURLs(raw json.RawMessage, enabled bool) error {
+	if !enabled {
+		return nil
+	}
+	var value linuxDOConfigValue
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return fmt.Errorf("%w: linuxdo_oauth must be a JSON object", api.ErrInvalidValue)
+	}
+	for field, name := range map[string]string{
+		"authorization_url": value.AuthorizationURL,
+		"token_url":         value.TokenURL,
+		"user_info_url":     value.UserInfoURL,
+		"redirect_url":      value.RedirectURL,
+	} {
+		if strings.TrimSpace(name) == "" {
+			return fmt.Errorf("%w: %s is required when linuxdo_enabled is true", api.ErrInvalidValue, field)
+		}
+	}
+	return nil
+}
+
+// linuxDOEnabled reads the federated-login switch fail-closed: a missing or
+// malformed row counts as disabled, so a partial connection may be saved.
+func (m *Module) linuxDOEnabled(ctx context.Context) bool {
+	enabled, err := m.Feature(ctx, api.KeyLinuxDOEnabled)
+	return err == nil && enabled
 }
 
 // keepStoredLinuxDOSecret backs the "never echoed, blank keeps it" contract of
@@ -838,6 +936,12 @@ func validateAppearance(raw json.RawMessage) error {
 	} {
 		if len(text) > maxAppearanceTextLength {
 			return fmt.Errorf("text fields are at most %d characters", maxAppearanceTextLength)
+		}
+	}
+	// purchaseLink is an outbound wallet entry: it must be an https URL (A3).
+	if strings.TrimSpace(value.PurchaseLink) != "" {
+		if _, err := outbound.CheckURL(strings.TrimSpace(value.PurchaseLink), outbound.Policy{AllowPrivate: true}); err != nil {
+			return fmt.Errorf("%w: purchase_link must be an https URL", api.ErrInvalidValue)
 		}
 	}
 	return nil

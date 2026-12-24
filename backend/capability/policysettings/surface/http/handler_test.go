@@ -758,3 +758,64 @@ func TestServeHTTP_CatalogMethodNotAllowed(t *testing.T) {
 		t.Fatalf("flag delete: allow = %q, want GET, PUT", allow)
 	}
 }
+
+func newResetModule(t *testing.T) (*policysettings.Module, *contracttest.Memory) {
+	t.Helper()
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Reset = memory
+	module, err := policysettings.New(deps)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	return module, memory
+}
+
+func TestServeHTTP_DELETEAppearanceResets(t *testing.T) {
+	module, memory := newResetModule(t)
+	memory.Plant(api.KeySiteAppearance, json.RawMessage(`{"brand_name":"Acme"}`))
+	handler := newHandler(t, module)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/admin/settings/"+api.KeySiteAppearance, nil))
+	if response.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if _, ok := memory.Row(api.KeySiteAppearance); ok {
+		t.Fatal("appearance row still present after DELETE")
+	}
+	audited := false
+	for _, entry := range memory.Audit.Entries() {
+		if entry.Action == "policysettings.reset" && entry.TargetID == api.KeySiteAppearance {
+			audited = true
+		}
+	}
+	if !audited {
+		t.Fatal("DELETE reset did not record a reset audit entry")
+	}
+}
+
+func TestServeHTTP_DELETEAppearanceMissingIs404(t *testing.T) {
+	module, _ := newResetModule(t)
+	handler := newHandler(t, module)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/admin/settings/"+api.KeySiteAppearance, nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+}
+
+func TestServeHTTP_DELETEOtherKeyIs405(t *testing.T) {
+	module, _ := newResetModule(t)
+	handler := newHandler(t, module)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, "/admin/settings/"+api.KeyAutoRefundEnabled, nil))
+	if response.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d body=%s", response.Code, response.Body.String())
+	}
+	if allow := response.Header().Get("Allow"); allow != "GET, PUT" {
+		t.Fatalf("allow = %q, want GET, PUT", allow)
+	}
+}
