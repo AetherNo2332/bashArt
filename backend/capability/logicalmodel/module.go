@@ -900,7 +900,10 @@ func (m *Module) UpdateChannels(ctx context.Context, actor, groupID string, chan
 	if err := m.record(ctx, actor, "user_group.update_channels", "user_group", groupID, "replaced explicit channel grants", map[string]string{"channels": fmt.Sprint(len(channelIDs))}); err != nil {
 		return api.UserGroup{}, err
 	}
-	return group, nil
+	// Return the persisted group re-projected from the read-time facts instead
+	// of the pre-update snapshot: ChannelIDs/IsDefault/OverrideCount/UserCount
+	// are read projections, never a stale row.
+	return m.projectGroup(ctx, group)
 }
 
 // GroupChannels lists the explicit channel grants recorded for one group.

@@ -96,6 +96,21 @@ func TestResolve_LegacyModelIDFallback(t *testing.T) {
 	}
 }
 
+func TestPublish_RejectsEmptySpecAndNormalizesEmptyDefaults(t *testing.T) {
+	store := &fakeStore{models: map[string]api.LogicalModel{"m1": {ID: "m1", Code: "video-x", Capability: "video"}}}
+	g, _ := New(Deps{Store: store, Now: time.Now})
+	if _, err := g.Publish(context.Background(), "m1", "", "", "admin"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("empty spec = %v, want ErrInvalid", err)
+	}
+	rev, err := g.Publish(context.Background(), "m1", `{"capability":"video"}`, "", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev.DefaultOptionsJSON != "{}" {
+		t.Fatalf("empty defaults = %q, want normalized \"{}\"", rev.DefaultOptionsJSON)
+	}
+}
+
 func TestValidateRevision_RejectsMalformedJSON(t *testing.T) {
 	g, _ := New(Deps{Store: &fakeStore{models: map[string]api.LogicalModel{}}, Now: time.Now})
 	if err := g.ValidateRevision(`{`, `{}`); !errors.Is(err, api.ErrInvalid) {

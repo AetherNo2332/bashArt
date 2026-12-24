@@ -15,10 +15,12 @@ type fakeDirectory struct {
 	models    []api.LogicalModel
 	revisions map[string]api.Revision
 
-	model    api.LogicalModel
-	modelErr error
-	routes   []api.Route
-	skus     []api.PriceSKU
+	model     api.LogicalModel
+	modelErr  error
+	routes    []api.Route
+	skus      []api.PriceSKU
+	revErr    error
+	routesErr error
 
 	detail    api.AdminModelDetail
 	detailErr error
@@ -95,12 +97,20 @@ func (f *fakeDirectory) AdminModels(context.Context) ([]api.AdminModelView, erro
 	return out, nil
 }
 func (f *fakeDirectory) Revision(_ context.Context, id string) (api.Revision, error) {
+	if f.revErr != nil {
+		return api.Revision{}, f.revErr
+	}
 	if revision, ok := f.revisions[id]; ok {
 		return revision, nil
 	}
 	return api.Revision{ID: "r1", CapabilitySpecJSON: "{}"}, nil
 }
-func (f *fakeDirectory) Routes(context.Context, string) ([]api.Route, error) { return f.routes, nil }
+func (f *fakeDirectory) Routes(context.Context, string) ([]api.Route, error) {
+	if f.routesErr != nil {
+		return nil, f.routesErr
+	}
+	return f.routes, nil
+}
 func (f *fakeDirectory) PriceSKUs(context.Context, string) ([]api.PriceSKU, error) {
 	return f.skus, nil
 }
@@ -219,6 +229,56 @@ func TestPublicModelDetailReadsActiveRevision(t *testing.T) {
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `"code":"video-x"`) || !strings.Contains(body, `"capability_spec_json":"{\"capability\":\"video\"}"`) {
 		t.Fatalf("status=%d body=%s", rec.Code, body)
+	}
+}
+
+func TestPublicModelDetailRevisionReadFailurePropagated(t *testing.T) {
+	dir := &fakeDirectory{
+		models:    []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", ActiveRevisionID: "r1"}},
+		revisions: map[string]api.Revision{},
+		revErr:    api.ErrNotFound,
+	}
+	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "", http.ErrNoCookie
+	}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("revision read failure status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPublicModelDetailRoutesReadFailurePropagated(t *testing.T) {
+	dir := &fakeDirectory{
+		models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", ActiveRevisionID: "r1"}},
+		revisions: map[string]api.Revision{
+			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+		},
+		routesErr: api.ErrNotFound,
+	}
+	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "", http.ErrNoCookie
+	}})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("routes read failure status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminPublishRevisionDoesNotRescueEmptyFields(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Groups: &fakeGroups{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
+	rec := httptest.NewRecorder()
+	// Neither capability_spec_json nor default_options_json is sent: the surface
+	// passes the raw empty strings through instead of rescuing them to "{}".
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/logical-models/m1/revisions", strings.NewReader(`{}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if admin.publishedSpec != "" || admin.publishedDefaults != "" {
+		t.Fatalf("surface rescued empty fields: spec=%q defaults=%q", admin.publishedSpec, admin.publishedDefaults)
 	}
 }
 

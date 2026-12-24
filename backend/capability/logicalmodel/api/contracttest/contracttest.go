@@ -743,8 +743,13 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 			t.Fatal(err)
 		}
 		memory.BindGroupUserCount("vip", 3)
-		if _, err := b.Groups.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1", "ch-2"}); err != nil {
+		updated, err := b.Groups.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1", "ch-2"})
+		if err != nil {
 			t.Fatal(err)
+		}
+		if updated.UserCount != 3 || len(updated.ChannelIDs) != 2 || updated.ChannelIDs[0] != "ch-1" ||
+			updated.ChannelIDs[1] != "ch-2" {
+			t.Fatalf("update channels return = %+v", updated)
 		}
 
 		got, err := b.Groups.Group(ctx, "vip")

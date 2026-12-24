@@ -77,12 +77,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body := map[string]any{"model": model}
 		if model.ActiveRevisionID != "" {
-			if revision, revErr := h.directory.Revision(r.Context(), model.ActiveRevisionID); revErr == nil {
-				body["revision"] = revision
-				if routes, routeErr := h.directory.Routes(r.Context(), revision.ID); routeErr == nil {
-					body["routes"] = routes
-				}
+			revision, err := h.directory.Revision(r.Context(), model.ActiveRevisionID)
+			if err != nil {
+				writeResultStatus(w, http.StatusOK, nil, err)
+				return
 			}
+			body["revision"] = revision
+			routes, err := h.directory.Routes(r.Context(), revision.ID)
+			if err != nil {
+				writeResultStatus(w, http.StatusOK, nil, err)
+				return
+			}
+			body["routes"] = routes
 		}
 		writeResultStatus(w, http.StatusOK, body, nil)
 		return
@@ -219,15 +225,12 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 		if !decode(w, r, &body) {
 			return
 		}
-		spec := string(body.Spec)
-		if spec == "" {
-			spec = "{}"
-		}
-		defaults := string(body.Defaults)
-		if defaults == "" {
-			defaults = "{}"
-		}
-		item, err := h.admin.PublishRevision(r.Context(), actor, id, spec, defaults)
+		// Empty spec/defaults are not rescued here: an empty capability spec is
+		// rejected by catalog validation (ErrInvalid family); an empty options
+		// object is normalized to "{}" on the single catalog publish path, so
+		// the surface keeps no second copy of that normalization.
+		item, err := h.admin.PublishRevision(r.Context(), actor, id,
+			string(body.Spec), string(body.Defaults))
 		writeResult(w, item, err)
 	case strings.HasPrefix(path, "/admin/logical-models/") && (r.Method == http.MethodPut || r.Method == http.MethodDelete):
 		id := strings.TrimPrefix(path, "/admin/logical-models/")

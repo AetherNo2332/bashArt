@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/big"
 	"strings"
 
@@ -44,6 +45,10 @@ func (t *T) Validate(group api.UserGroup) ([]api.GroupOverride, error) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&overrides); err != nil {
 		return nil, fmt.Errorf("%w: model overrides: %v", api.ErrInvalid, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, fmt.Errorf("%w: model overrides: trailing data after override list", api.ErrInvalid)
 	}
 	seen := map[string]bool{}
 	for i := range overrides {

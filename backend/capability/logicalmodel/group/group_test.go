@@ -87,6 +87,17 @@ func TestValidate_NormalizesEmptyOverrideSet(t *testing.T) {
 	}
 }
 
+func TestValidate_RejectsTrailingData(t *testing.T) {
+	g, _ := New(Deps{})
+	base := api.UserGroup{Code: "x", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1}
+	for _, raw := range []string{`[{"model_key":"m"}] ,`, `[{"model_key":"m"}] {"extra":1}`, `[] }`} {
+		base.ModelOverridesJSON = raw
+		if _, err := g.Validate(base); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("trailing payload %q accepted: %v, want ErrInvalid", raw, err)
+		}
+	}
+}
+
 func TestValidate_RejectsLegacyCamelCaseKeys(t *testing.T) {
 	g, _ := New(Deps{})
 	base := api.UserGroup{Code: "x", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1}

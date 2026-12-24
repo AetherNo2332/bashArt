@@ -42,6 +42,20 @@ func newStore(t *testing.T, db *sql.DB) *S {
 	return s
 }
 
+func TestStore_ModelByLegacyIDPropagatesMalformedJSON(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	s := newStore(t, db)
+	if _, err := s.SaveModel(ctx, api.LogicalModel{ID: "m-bad", Code: "a-bad", Name: "Bad", Capability: "video",
+		Enabled: true, LegacyModelIDsJSON: `["legacy-bad",`, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatalf("save bad model: %v", err)
+	}
+	if _, err := s.ModelByLegacyID(ctx, "legacy-bad"); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("malformed legacy JSON = %v, want ErrInvalid", err)
+	}
+}
+
 func TestStore_RevisionPublishRouteJoinAndGroup(t *testing.T) {
 	ctx := context.Background()
 	db := openSQLite(t)

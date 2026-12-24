@@ -148,7 +148,7 @@ func (s *S) ModelByLegacyID(ctx context.Context, legacyID string) (api.LogicalMo
 	for _, model := range models {
 		var ids []string
 		if err := json.Unmarshal([]byte(model.LegacyModelIDsJSON), &ids); err != nil {
-			continue
+			return api.LogicalModel{}, fmt.Errorf("%w: legacy_model_ids_json: %v", api.ErrInvalid, err)
 		}
 		for _, id := range ids {
 			if strings.TrimSpace(id) == legacyID {

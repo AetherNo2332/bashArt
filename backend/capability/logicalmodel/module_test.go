@@ -843,8 +843,13 @@ func TestGroupProjectionComputesReadFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	memory.BindGroupUserCount("vip", 4)
-	if _, err := module.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1"}); err != nil {
+	updated, err := module.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1"})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if updated.IsDefault || updated.OverrideCount != 1 || updated.UserCount != 4 || len(updated.ChannelIDs) != 1 ||
+		updated.ChannelIDs[0] != "ch-1" {
+		t.Fatalf("update channels projection = %+v", updated)
 	}
 
 	got, err := module.Group(ctx, "vip")
@@ -907,6 +912,41 @@ func TestGroupProjectionCountFailurePropagated(t *testing.T) {
 	}
 	if _, err := module.List(ctx); !errors.Is(err, readErr) {
 		t.Fatalf("list count read failure = %v, want propagated error", err)
+	}
+}
+
+func TestUpdateChannelsReturnsProjectedGroupAndFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vip, err := module.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP",
+		RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
+		AllChannels: false, ModelOverridesJSON: "[]"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory.BindGroupUserCount("vip", 2)
+	updated, err := module.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1", "ch-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.UserCount != 2 || len(updated.ChannelIDs) != 2 || updated.ChannelIDs[0] != "ch-1" ||
+		updated.ChannelIDs[1] != "ch-2" {
+		t.Fatalf("update channels return = %+v", updated)
+	}
+
+	readErr := errors.New("identity count read failed")
+	module.groupUsers = failingGroupUsers{err: readErr}
+	if _, err := module.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1"}); !errors.Is(err, readErr) {
+		t.Fatalf("count read failure = %v, want propagated error", err)
+	}
+
+	module.groupUsers = nil
+	if _, err := module.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1"}); !errors.Is(err, api.ErrGroupUserCounterUnavailable) {
+		t.Fatalf("nil count port = %v, want ErrGroupUserCounterUnavailable", err)
 	}
 }
 
