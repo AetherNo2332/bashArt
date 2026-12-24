@@ -101,7 +101,8 @@ Loop Provider（一 run 一次调用；只做循环本体）
 
 ### 4.1 宿主 → provider：一次 run 的输入
 
-- **Run 输入（中性）**：`run_id`（仅日志/关联）、中性 transcript（role = user/assistant/tool，内容为结构化 parts：文本、资产引用、tool_call）、本轮新输入或「无新输入、仅续跑」标记、可用工具声明（name/description/input_schema；不含审批策略）、模型窗口/最大输出/步数上限等服务端冻结上限。
+- **Run 输入（中性）**：`run_id`（仅日志/关联）、中性 transcript（role = user/assistant/tool，内容为结构化 parts：文本、资产引用、tool_call）、本轮新输入或「无新输入、仅续跑」标记、可用工具声明（name/description/input_schema；不含审批策略）、模型窗口/最大输出/步数上限等服务端冻结上限，以及宿主冻结的 `reasoning_level`（规范 Pi ThinkingLevel：`minimal|low|medium|high|xhigh|max`；缺省=off）。
+- **reasoning_level 归宿主**：由 Node 在发送/快照期按模型能力解析并冻结到 Snapshot（非法/不支持值拒绝，不静默 clamp）；宿主 `modelTurn` 据此构造 Go `modelStep` 的 `reasoning`。provider 只可用该规范值配置自身 loop（如 Pi `thinkingLevel`/`model.reasoning`），不得引入 provider 原生词表或覆盖宿主选择；canonical level → provider wire 值的映射仍由 Go `provider/text` 独占（`reasoning_effort` / `reasoning.effort`，off/缺省省略字段）。Pi 原生 `callOptions.reasoning` 只是 provider 内部到中性值的转换，不进入契约。
 - **中止信号**：lease 丢失、取消、drain 截止都通过宿主侧取消信号终止；provider 不发终态请求。
 - **输出 `LoopOutcome`**：`succeeded{finalText}` / `failed{code, message}` / `canceled`。终态、释放与错误归类由宿主写。
 
@@ -109,7 +110,7 @@ Loop Provider（一 run 一次调用；只做循环本体）
 
 | 语义操作 | 输入 | 宿主做什么 | 返回 |
 | --- | --- | --- | --- |
-| `modelTurn` | 中性消息列表（含 assistant tool_calls 与 tool 结果）、工具名列表 | 分配/复用 `step_id`、上下文富化、canonical content 序列化、调 Go `modelStep`、按分类重试、派生 `text_delta`/`tool_call` 事件并入 outbox、换算 usage | 中性 assistant turn：文本/parts、`tool_calls`、`stop_reason`、原始 usage |
+| `modelTurn` | 中性消息列表（含 assistant tool_calls 与 tool 结果）、工具名列表；宿主同时按 run 输入冻结的 `reasoning_level` 调 Go `modelStep`（provider 不另传/不覆盖） | 分配/复用 `step_id`、上下文富化、canonical content 序列化、按宿主冻结的 `reasoning_level` 填 Go `modelStep` 的 `reasoning`、按分类重试、派生 `text_delta`/`tool_call` 事件并入 outbox、换算 usage | 中性 assistant turn：文本/parts、`tool_calls`、`stop_reason`、原始 usage（**不含 thinking**） |
 | `executeTool` | 单个 `{call_id, name, args}`（按模型返回的顺序逐个调用；provider 声明顺序执行） | 由上一轮 `modelTurn` 返回的全部 `tool_calls` 建批；处理 `toolBatch`/`toolAdvance`、审批挂起等待、回执、幂等重放、Go `tools/invoke`/`tools/result`、派生 `tool_result` 事件 | 中性工具结果：内容 parts、`is_error`、可分类错误 |
 | `compact?`（可选能力） | 当前 transcript 与原因 | 阈值判定（轮后）、校验候选、经 `compaction.request` 提交 checkpoint，只有接受才推进；拒绝/stale 即失败 | `{summary, replaces_through_index, tokens_before, tokens_after}` |
 
@@ -119,6 +120,9 @@ Loop Provider（一 run 一次调用；只做循环本体）
 - **工具批对 provider 不可见**：宿主在 `modelTurn` 返回时已拿到全部 `tool_calls`，据此完成批次分类；之后每个 `executeTool` 只是推进该批次的下一项。审批挂起表现为 `executeTool` 的等待（可被取消信号打断），不改变 run 终态（与今天「审批挂起不落终态」一致）。
 - **压缩**：阈值判定、候选校验、checkpoint 提交与确认永远在宿主；Phase 0 为保持行为不变，允许 provider 通过 `compact?` 继续产出与今天一致的候选（摘要生成方式暂留 provider），目标态可把摘要生成也移到宿主单份实现（见 §9 AL-03，待拍板）。
 - **事件**：provider 不需要 `emitEvent` 端口；`text_delta`、`tool_call`、`tool_result`、`status` 由宿主围绕 `modelTurn`/`executeTool` 的输入输出确定性派生，事件 id 与 `confirmed_seq` 仍由宿主 outbox 管理。若未来需要 provider 级进度（非权威），以可选能力扩展。
+- **思考内容不在 v1 契约**：中性 transcript parts 与 assistant turn 不含 thinking / signature；当前 Go `modelStep` 不回传 reasoning blocks，`storedModelStepResult` 也不落库/不展示。provider 不得依赖或私自附带 provider 原生 thinking 字段；未来若要做 thinking 回程，须另立契约（同时改 Go/Node 协议与 `agentloop/v1` part 词表），不进 Phase 0。
+- **权限/审批归宿主与 Go**：run 输入不含 `permission_mode` / approval policy，工具声明不含审批策略；provider 不得判权、放行、或借本进程 hook 当审批权威。审批挂起表现为宿主 `executeTool` 的等待/取消；未来 permission mode（`auto`/`request_approval` 等）的权威判定在 Go 控制/凭证与 Node 宿主工具运行时，provider 只消费中性工具结果。
+- **v1 不提供 run 内 steering**：`LoopProvider` 没有 emit/steer 端口；现行 `mode: 'interject'` 只是宿主队列排序，消息在当前 run 结束后作为下一条 user 消息交付。若未来要 run 内插话，须在契约增加宿主↔provider 的 steering 语义（或明确为取消/重启等价），不得只做在 Pi provider 私有层。
 
 ### 4.3 能力握手（fail-closed）
 
@@ -176,10 +180,10 @@ agent/src/worker/          # 保留：run 生命周期协调（lease keeper、sn
 
 ## 8. 验收口径（若按本文施工）
 
-- **Phase 0（行为不变）**：现有测试全绿、既有契约向量字节一致、无 Go/DB/公共 API 变更、Pi import 仅限 provider 目录、宿主侧循环无关逻辑单份。
+- **Phase 0（行为不变）**：现有测试全绿、既有契约向量字节一致、无 Go/DB/公共 API 变更、Pi import 仅限 provider 目录、宿主侧循环无关逻辑单份；宿主冻结 `reasoning_level` 经 provider→`modelTurn`→Go `modelStep` 保持同一规范值（off/缺省不产生字段，非法/不支持值仍被拒绝）。
 - **Phase 1（边界成立）**：跨进程 provider 与进程内 provider 跑同一套 provider 无关契约用例结果一致；租约丢失/取消/审批挂起/恢复对账语义逐项与现状一致；provider 被杀不写终态、由既有接管路径恢复。
 - **Phase 2（换 loop）**：任何新 provider 只需实现 §4 语义契约 + 声明 §4.3 能力；Go、平台 v1、Agent 表、管理 API、面板契约零改动。
-- **非目标**：不引入 Go↔loop 直连；不让 loop 直调上游/持凭据/写库；不做双 loop 并跑或运行时静默回退；不改变现有冻结协议与账务口径；不在本提案中承诺具体时间表。
+- **非目标**：不引入 Go↔loop 直连；不让 loop 直调上游/持凭据/写库；不做双 loop 并跑或运行时静默回退；不改变现有冻结协议与账务口径；不做 thinking blocks/signature 回程（另立契约）；v1 不做 run 内用户 steering；不在本提案中承诺具体时间表。
 
 ## 9. 待拍板项
 
@@ -192,3 +196,46 @@ agent/src/worker/          # 保留：run 生命周期协调（lease keeper、sn
 | AL-05 | 新契约清单准入 | Phase 0 施工前在 `declaration-ledger.md §2` 登记 `agentloop/v1` 清单并落三件套（或登记债务 + 退出条件）；真源放 `contracts/agentloop/v1/` | 【待拍板】 |
 
 拍板后：本文件状态改为「已裁决」，按 Phase 0 另开施工 PR；若拍板否决，保留本文作被放弃口径的记录。
+
+---
+
+## 10. 补充边界：与 bashArt Agent 已落地工作对齐（2026-12-24）
+
+> 本节由 bashArt agent 工作线根据本工作线已落地（本地提交，待合入 main）的 reasoning P1 与 B1 审批拒绝理由补充，把现有实现中的边界纳入本提案。不改变 §9 AL-01~05 的待拍板状态；其中 §10.1–§10.4 是 Phase 0 契约/验收必须满足的补充条款。
+
+### 10.1 Reasoning（已落地 P1，Phase 0 必须行为保持）
+
+已落地链路：`logicalmodel` revision `capability_spec_json.reasoning`（`{supported, levels, default?}`，规范 Pi 词表）→ `/api/models` 与平台 profile 投影 → web 选择 → `agent_messages.reasoning_level` → `Snapshot.reasoning_level`（宿主冻结）→ Pi provider → Go `modelStepRequestObject.Reasoning` → `provider/text` 映射 OAI 两协议。P1 暂定只做 OpenAI 系请求侧（`chat-completion` 的 `reasoning_effort`、`openai-response` 的 `reasoning.effort`），`claude-api` 不接收非 off reasoning；不做 thinking 回程与 `usage.reasoning` 计费/展示。
+
+| 现有实现 | Phase 0 目标归属 |
+| --- | --- |
+| `agent/src/agentcore/snapshot.ts` 的 `Snapshot.reasoning_level`、`agentcore/profile.ts` 的解析/默认/拒绝、`management/*`、`store/*`、migration `0003`、`frames.ts`、`protocol.ts`、`contracts/agentprotocol` | **host / 协议，不动**；`Snapshot.reasoning_level` 仍是唯一冻结源 |
+| `agent/src/worker/pi-session.ts` 的 `model.reasoning`、`createAgentSession({thinkingLevel})`、`ThinkingLevel` 类型 | **`loop/pi` provider 内部**（允许出现 Pi 类型） |
+| `agent/src/worker/model.ts` 中从 Pi `callOptions.reasoning` 取等级并写入 `ModelRequest.reasoning`、request fingerprint 组装 | **拆分**：Pi `callOptions` → 中性等级的转换归 provider；`ModelRequest.reasoning`、step id、fingerprint、重试、usage 归 host；provider 契约输入用 §4.1 `reasoning_level`，不再靠 Pi callOptions 作为跨边界的等级传递 |
+| `backend/capability/logicalmodel/reasoning`、`assembly/agentworker_catalog.go` 的 reasoning 投影、`capability/provider/text` 的 OAI 映射与 claude 拒绝 | **Go / 能力包，不动**（Go 仍对 loop 实现零知情） |
+
+**Phase 0 新增验收**：
+
+1. run 输入携带冻结的 `reasoning_level`（缺失=off）；同一输入下 Pi provider 与未来任意 provider 传给宿主 `modelTurn` 的规范等级一致；`off`/缺失时 Go `modelStep` 请求不出现 `reasoning` 字段。
+2. 非法或模型不支持的显式等级在宿主发送/快照期即拒绝（`invalid_input`，不 clamp）；模型能力投影来自 `logicalmodel` revision，不在 provider 里重建能力表。
+3. provider 不定义 `reasoning_effort`/`reasoning.effort` 等 wire 词；这些映射仍留在 Go `provider/text`。
+
+### 10.2 Thinking 回程：明确不做
+
+当前 Agent 与 Go `model-step` 均只落 text + tool_calls（`storedModelStepResult` 无 reasoning 字段；Node `partsFromPiContent` 丢弃 thinking）。本方向**不实现** thinking blocks / signature 回程，也不把它作为 Phase 0 的前置：中性 transcript 与 assistant turn 只含 text / asset / tool_call；provider 不得以私有字段或旁路把 thinking 送进宿主。若产品将来要显示/回传思考内容，另立 `agentprotocol + agentloop/v1` 变更并补 provider 能力握手，不混入本次搬家。
+
+### 10.3 Permission mode / 审批边界
+
+审批策略不进入 provider 输入；未来 permission mode 设计落地时，权威只放在 **Go 控制/凭证与 Node 宿主工具运行时**（`tool-runtime.ts` / `ToolTurnCoordinator` 的 host 侧）：
+
+- `LoopProvider` 不接收 `permission_mode`，不知道 `auto`/`request_approval`，不得在 provider hook 中判定或自动放行；
+- `executeTool` 在审批挂起时只表现为等待/可取消，返回中性 tool result/错误；审批记录、回执、幂等仍走宿主 `toolBatch`/`toolAdvance` 与 Go `tools/invoke`；
+- permission mode 的冻结、回读与拒绝全部走宿主/Go，不因换 loop 实现而改变。
+
+### 10.4 用户插话 / steering 边界
+
+当前 B1 实现是 web 把拒绝理由作为一条普通 user 消息（`mode: 'interject'`，固定幂等键）交给宿主队列，等当前 run 结束后才被 claim 为下一条消息；Node worker 没有 run 内 steer 通道。`LoopProvider` v1 不定义 steering/emit 端口，因此该行为保持由宿主队列负责，不放进 provider。若未来要真正在 run 内插话，需新增契约能力（宿主向 provider 注入用户消息或取消/重建语义）并同步恢复账本/事件，属另案，不借 provider 私有实现绕过。
+
+### 10.5 工具与能力包
+
+Go 平台工具（包括后续 `task.task.list` / `assets.asset.list` 等平台 scope 工具）仍由 Go 能力包与 assembly 授权映射提供，经既有平台 v1 进入宿主工具端口；工具声明冻结后传给 provider，provider 只按顺序调用 `executeTool`。工具授权、审批、回执和平台目录均不因 loop provider 化而改变，也不得把业务工具逻辑写进 Pi provider。
