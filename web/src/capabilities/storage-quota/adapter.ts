@@ -185,7 +185,7 @@ function statusFromWire(wire: StorageQuotaStatusWire): StorageQuotaStatus {
   }
 }
 
-/** 管理概览 wire → 前端投影；账本行逐行映射，空集合保持空数组。 */
+/** 管理概览 wire → 前端投影；账本行逐行映射，空集合保持空数组。配额状态字段由后端读路径派生，前端不重算。 */
 function overviewFromWire(wire: StorageQuotaOverviewWire): StorageQuotaOverview {
   return {
     userId: wire.user_id,
@@ -193,6 +193,12 @@ function overviewFromWire(wire: StorageQuotaOverviewWire): StorageQuotaOverview 
     reservedBytes: wire.reserved_bytes,
     effectiveBytes: wire.effective_bytes,
     baseBytes: wire.base_bytes,
+    overLimit: wire.over_limit,
+    overLimitSince: wire.over_limit_since,
+    graceExpired: wire.grace_expired,
+    readOnly: wire.read_only,
+    purchasedBytes: wire.purchased_bytes,
+    nextExpiresAt: wire.next_expires_at,
     grants: (wire.grants ?? []).map(grantFromWire),
   }
 }

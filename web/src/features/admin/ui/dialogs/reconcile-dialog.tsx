@@ -19,6 +19,7 @@ const ERROR_LABEL_KEYS: Record<ExportDayError, MessageKey> = {
 export function ReconcileDialog(props: {
   state: ReconcileDialogState
   onDayChange: (day: string) => void
+  onProviderChange?: (provider: string) => void
   onConfirm: () => void
   onCancel: () => void
 }) {
@@ -57,6 +58,14 @@ export function ReconcileDialog(props: {
             {t(ERROR_LABEL_KEYS[state.dayError])}
           </p>
         ) : null}
+        <label htmlFor="admin-reconcile-provider" className="text-caption font-medium text-muted">
+          {t('admin.column.provider')}
+        </label>
+        <Input
+          id="admin-reconcile-provider"
+          value={state.provider}
+          onChange={(event) => props.onProviderChange?.(event.target.value)}
+        />
         {state.error !== null ? (
           <p role="alert" className="text-caption text-danger">
             {state.error}

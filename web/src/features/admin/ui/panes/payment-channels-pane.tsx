@@ -324,6 +324,7 @@ const EMPTY_PRODUCT: AdminPaymentProduct = {
   active: true,
   storageBytes: 0,
   storageDays: 0,
+  durationMode: 'days',
   perUserLimit: 0,
 }
 
@@ -351,8 +352,23 @@ function draftFromRow(row: AdminRow): AdminPaymentProduct {
     active: row.active === true,
     storageBytes: num(row.storageBytes),
     storageDays: num(row.storageDays),
+    durationMode: text(row.durationMode) === 'permanent' ? 'permanent' : 'days',
     perUserLimit: num(row.perUserLimit),
   }
+}
+
+/**
+ * 商品表单本地校验：规则与后端 `ValidateProduct` 对齐——名称必填；storage 商品容量字节须为正；
+ * 按天（`days`）商品有效期天数须为正；永久（`permanent`）商品有效期天数强制为 0。
+ * 返回空串表示可提交；否则返回对应通用错误文案键。
+ */
+function productInvalidReason(draft: AdminPaymentProduct): MessageKey | '' {
+  if (draft.name.trim() === '') return 'admin.error.empty'
+  if (draft.kind === 'storage') {
+    if (draft.storageBytes <= 0) return 'admin.error.invalid'
+    if (draft.durationMode === 'days' && draft.storageDays <= 0) return 'admin.error.invalid'
+  }
+  return ''
 }
 
 export function PaymentProductsPane(props: { ports: AdminPorts }) {
@@ -409,6 +425,18 @@ export function PaymentProductsPane(props: { ports: AdminPorts }) {
   const patch = <K extends keyof AdminPaymentProduct>(key: K, value: AdminPaymentProduct[K]) =>
     setDraft((current) => ({ ...current, [key]: value }))
 
+  const permanent = draft.durationMode === 'permanent'
+  const invalidReason = productInvalidReason(draft)
+
+  const onDurationModeChange = (next: string) => {
+    const mode: 'days' | 'permanent' = next === 'permanent' ? 'permanent' : 'days'
+    setDraft((current) => ({
+      ...current,
+      durationMode: mode,
+      storageDays: mode === 'permanent' ? 0 : current.storageDays,
+    }))
+  }
+
   const resetDraft = () => {
     setDraft(EMPTY_PRODUCT)
     setActive(true)
@@ -416,6 +444,7 @@ export function PaymentProductsPane(props: { ports: AdminPorts }) {
   }
 
   const submit = async () => {
+    if (invalidReason !== '') return
     setSubmitting(true)
     setToast(null)
     try {
@@ -541,6 +570,7 @@ export function PaymentProductsPane(props: { ports: AdminPorts }) {
       ) : null}
 
       {toast ? <Notice tone={toast.tone}>{toast.text}</Notice> : null}
+      {invalidReason !== '' ? <Notice tone="warning">{t(invalidReason)}</Notice> : null}
       {status === 'unavailable' ? (
         <Notice tone="warning">{t('admin.dialog.paymentChannel.unavailable')}</Notice>
       ) : null}
@@ -672,6 +702,21 @@ export function PaymentProductsPane(props: { ports: AdminPorts }) {
             aria-label={t('admin.dialog.paymentProduct.kind')}
           />
         </FieldRow>
+        <FieldRow
+          label={t('admin.dialog.paymentProduct.durationMode' as MessageKey)}
+          htmlFor="payment-product-duration-mode"
+        >
+          <Select
+            value={draft.durationMode}
+            disabled={submitting}
+            options={[
+              { value: 'days', label: 'days' },
+              { value: 'permanent', label: 'permanent' },
+            ]}
+            onValueChange={onDurationModeChange}
+            aria-label={t('admin.dialog.paymentProduct.durationMode' as MessageKey)}
+          />
+        </FieldRow>
         <FieldRow label={t('admin.dialog.paymentProduct.currency')} htmlFor="payment-product-currency">
           <Input
             id="payment-product-currency"
@@ -728,7 +773,7 @@ export function PaymentProductsPane(props: { ports: AdminPorts }) {
           <InputNumber
             value={draft.storageDays}
             min={0}
-            disabled={submitting}
+            disabled={submitting || permanent}
             onChange={(next) => patch('storageDays', next ?? 0)}
           />
         </FieldRow>
@@ -761,7 +806,7 @@ export function PaymentProductsPane(props: { ports: AdminPorts }) {
         <Button
           variant="default"
           size="sm"
-          disabled={submitting}
+          disabled={submitting || invalidReason !== ''}
           onClick={() => void submit()}
         >
           {t(draft.id.trim() === '' ? 'admin.action.createPaymentProduct' : 'admin.common.save')}

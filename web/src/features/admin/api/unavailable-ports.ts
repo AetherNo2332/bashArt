@@ -155,6 +155,10 @@ export function createUnavailableAdminPorts(): AdminPorts {
     // 推广人联动读轴未接通回退：不伪造推广数据或策略快照。
     getAdminPromoter: async () => null,
     getAffiliateSettings: async () => null,
+    // 注册 / 签到赠送策略未接通回退：读轴 null、写轴 unavailable，不造假默认赠送额度。
+    getAffiliateBonusPolicy: async () => null,
+    saveAffiliateBonusPolicy: async () => UNAVAILABLE_WRITE,
+    resetAffiliateBonusPolicy: async () => UNAVAILABLE_WRITE,
     listUserGroups: emptyPage,
     createUserGroup: async () => UNAVAILABLE_ACTION,
     updateUserGroup: async () => UNAVAILABLE_ACTION,
@@ -166,6 +170,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
     // 反馈收件箱未接通回退：读轴返回 null（不当作空收件箱）、写轴返回 unavailable。
     listFeedbacks: async () => null,
     handleFeedback: async () => UNAVAILABLE_FEEDBACK_HANDLE,
+    deleteFeedback: async () => UNAVAILABLE_FEEDBACK_HANDLE,
     // 系统性能只读轴未接通回退：完整快照分类失败、进程子集 null，不造假指标。
     getSystemPerformance: async () => UNAVAILABLE_PERFORMANCE,
     getSystemPerformanceProcess: nullRow,

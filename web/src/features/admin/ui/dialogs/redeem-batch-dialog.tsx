@@ -35,6 +35,10 @@ export function RedeemBatchDialog(props: {
   const result = state.result
   const codes = result?.ok ? result.codes : []
   const resultExpiresAt = result?.ok ? result.expiresAt : ''
+  const totalPreview =
+    Number.isFinite(microcredits) && Number.isFinite(count) && (microcredits ?? 0) > 0 && (count ?? 0) > 0
+      ? (microcredits ?? 0) * (count ?? 0)
+      : null
 
   const handleSubmit = () => {
     if (microcredits === null || count === null) {
@@ -140,6 +144,11 @@ export function RedeemBatchDialog(props: {
             placeholder={t('admin.dialog.batch.countPlaceholder')}
           />
         </FieldRow>
+        {totalPreview !== null ? (
+          <p className="text-caption text-muted">
+            {t('admin.dialog.batch.totalPreview' as MessageKey, { total: String(totalPreview) })}
+          </p>
+        ) : null}
         <FieldRow label={t('admin.dialog.batch.noteLabel')} htmlFor="batch-note">
           <Input
             id="batch-note"

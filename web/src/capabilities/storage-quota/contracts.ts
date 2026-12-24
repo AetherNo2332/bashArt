@@ -57,6 +57,12 @@ export interface StorageQuotaOverviewWire {
   reserved_bytes: number
   effective_bytes: number
   base_bytes: number
+  over_limit: boolean
+  over_limit_since: string | null
+  grace_expired: boolean
+  read_only: boolean
+  purchased_bytes: number
+  next_expires_at: string | null
   grants: StorageQuotaGrantWire[]
 }
 
@@ -130,13 +136,19 @@ export interface StorageQuotaStatus {
   readOnly: boolean
 }
 
-/** 单用户管理概览投影：用量 / 预留 / 有效 / 基础容量与完整账本。 */
+/** 单用户管理概览投影：用量 / 预留 / 有效 / 基础容量、配额状态与完整账本。 */
 export interface StorageQuotaOverview {
   userId: string
   usedBytes: number
   reservedBytes: number
   effectiveBytes: number
   baseBytes: number
+  overLimit: boolean
+  overLimitSince: string | null
+  graceExpired: boolean
+  readOnly: boolean
+  purchasedBytes: number
+  nextExpiresAt: string | null
   grants: StorageQuotaGrant[]
 }
 

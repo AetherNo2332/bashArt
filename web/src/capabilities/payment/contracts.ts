@@ -92,6 +92,8 @@ export interface PaymentOrder {
   ID: string
   UserID: string
   ProductID: string
+  /** 下单时复制到订单行的商品名（后端 `PaymentOrder.ProductName`）。 */
+  ProductName: string
   Provider: string
   ProviderOrderID: string
   TradeNo: string
@@ -136,12 +138,15 @@ export interface ReconciliationRun {
   Status: string
   Checked: number
   Mismatched: number
+  /** 对账所拉取结算的渠道（后端 `ReconciliationRun.Provider`）。 */
+  Provider: string
   CreatedAt: string
 }
 
 /** 对账批次列表查询参数。 */
 export interface ReconciliationQuery {
   status?: string
+  provider?: string
   from?: string
   to?: string
   page?: number
@@ -194,6 +199,8 @@ export interface ReconcileReport {
   RunID: string
   Checked: number
   Mismatched: number
+  /** 本次对账所拉取结算的渠道（后端 `ReconcileReport.Provider`）。 */
+  Provider: string
   Items: string[] | null
 }
 
@@ -315,6 +322,8 @@ export interface Product {
   Active: boolean
   StorageBytes: number
   StorageDays: number
+  /** 有效期模式：`days` 按 StorageDays 计；`permanent` 永久有效（后端 `DurationMode`）。 */
+  DurationMode: string
   PerUserLimit: number
 }
 

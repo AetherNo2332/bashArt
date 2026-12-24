@@ -6,6 +6,7 @@ import type {
   UserOSSSettingsView,
   UserOSSTestResult,
 } from '@/capabilities/assets'
+import type { FeedbackDTO, FeedbackUserPort } from '@/capabilities/feedback'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
 import type {
   LogicalModelCatalogPort,
@@ -23,6 +24,7 @@ import {
   microcreditsToCredits,
   resolveStorageGrantStatus,
   type AccountFeatureFlags,
+  type AccountFeedbackDraft,
   type AccountPorts,
   type AccountProfile,
   type AccountStorageGrantEntry,
@@ -32,6 +34,7 @@ import {
   type AccountUserOSSProbe,
   type AccountUserOSSSettings,
   type AccountWriteResult,
+  type FeedbackItem,
   type ModelDefaultOption,
   type ModelUnit,
   type WalletBalance,
@@ -78,6 +81,11 @@ export type AccountOssCapability = Partial<
   Pick<UserOSSSettingsPort, 'getSettings' | 'saveSettings' | 'testConnection'>
 >
 
+/** 反馈用户轴：提交一条 + 本人列表；未接通时落空态 / 不可用回执。 */
+export type AccountFeedbackCapability = Partial<
+  Pick<FeedbackUserPort, 'submitFeedback' | 'myFeedbacks'>
+>
+
 /** 后端 wire scope 值（对齐 api.ScopeSystem / api.ScopeUser），不是前端字段清单。 */
 const DEFAULT_SCOPE = { system: 'system', user: 'user' } as const
 /** 后端 billing_mode wire 值；未知或缺失按次计价展示。 */
@@ -102,6 +110,28 @@ function retryAfterSeconds(expiresAt: string, now: () => number): number {
   const expires = Date.parse(expiresAt)
   if (!Number.isFinite(expires)) return 0
   return Math.max(0, Math.ceil((expires - now()) / 1000))
+}
+
+/** RFC3339 时间串 → epoch 毫秒；无法解析归 0（空态展示）。 */
+function epoch(iso: string | null | undefined): number {
+  const parsed = Date.parse(iso ?? '')
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+/** 反馈行 wire DTO → account 域投影；附件只透传资源 id，不复制素材元数据。 */
+function toFeedbackItem(dto: FeedbackDTO): FeedbackItem {
+  return {
+    id: dto.id,
+    kind: dto.kind,
+    status: dto.status as FeedbackItem['status'],
+    title: dto.title,
+    contact: dto.contact ?? '',
+    content: dto.content,
+    reply: dto.reply ?? '',
+    repliedAt: epoch(dto.replied_at),
+    attachmentIds: dto.attachment_resource_ids ?? [],
+    createdAt: epoch(dto.created_at),
+  }
 }
 
 function projectProfile(profile: Awaited<ReturnType<IdentityAdapter['getProfile']>>): AccountProfile {
@@ -220,6 +250,7 @@ export function createAccountCapabilityPorts(
   assets: AccountOssCapability,
   fallback: AccountPorts,
   options: { now?: () => number; redirect?: (url: string) => void } = {},
+  feedback: AccountFeedbackCapability = {},
 ): AccountPorts {
   const now = options.now ?? (() => Date.now())
   const redirect = options.redirect ?? ((url: string) => {
@@ -395,6 +426,32 @@ export function createAccountCapabilityPorts(
         return (await storageQuota.listMyGrants()).map((grant) => toGrantEntry(grant, nowDate))
       } catch {
         return fallback.listStorageGrants()
+      }
+    },
+
+    async getFeedbacks(): Promise<FeedbackItem[]> {
+      if (!feedback.myFeedbacks) return fallback.getFeedbacks()
+      try {
+        const page = await feedback.myFeedbacks({ page: 1, page_size: 100 })
+        return (page.items ?? []).map(toFeedbackItem)
+      } catch {
+        return fallback.getFeedbacks()
+      }
+    },
+
+    async submitFeedback(draft: AccountFeedbackDraft): Promise<AccountWriteResult> {
+      if (!feedback.submitFeedback) return { ok: false, kind: 'unavailable', message: '' }
+      try {
+        await feedback.submitFeedback({
+          title: draft.title,
+          content: draft.content,
+          kind: draft.kind,
+          contact: draft.contact,
+          attachment_resource_ids: draft.attachmentIds,
+        })
+        return { ok: true }
+      } catch (err) {
+        return failure(err)
       }
     },
 

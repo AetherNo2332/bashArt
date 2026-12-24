@@ -1,6 +1,7 @@
 import type { DiagnosticWindow } from './diagnostics'
 import type {
   AccountFeatureFlags,
+  AccountFeedbackDraft,
   AccountPreferences,
   AccountProfile,
   AccountStorageGrantEntry,
@@ -75,6 +76,8 @@ export interface AccountPorts extends StorageUsagePort, StorageGrantsPort, UserO
   getAgentMemory(): Promise<MemoryItem[]>
   /** 我的反馈；未接入返回空数组。 */
   getFeedbacks(): Promise<FeedbackItem[]>
+  /** 提交一条反馈；失败返回分类化 kind 与后端 message，不伪造成功回执。 */
+  submitFeedback(draft: AccountFeedbackDraft): Promise<AccountWriteResult>
   /** 钱包余额；未接入返回 null。 */
   getWalletBalance(): Promise<WalletBalance | null>
   /** 钱包流水（按 limit/offset 分页）；未接入返回空数组。 */

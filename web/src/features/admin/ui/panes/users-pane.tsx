@@ -6,9 +6,16 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Popover } from '@/shared/ui/popover'
 import { Segmented } from '@/shared/ui/segmented'
+import { Select } from '@/shared/ui/select'
 import type { AdminConfigData } from '../../hooks/use-admin-data'
 import type { AdminPorts, AdminActionResult } from '../../model/ports'
-import type { AdminConfig, AdminRow, AdminUserCreditAccountView } from '../../model/types'
+import type {
+  AdminConfig,
+  AdminCurrentActor,
+  AdminRow,
+  AdminUserCreditAccountView,
+} from '../../model/types'
+import { isSelfTarget } from '../../model/user-form-guards'
 import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 import { StatusBadge } from '../controls/status-badge'
@@ -34,11 +41,13 @@ interface NoticeState {
 
 const USERS_PAGE_SIZE = 20
 
-const USER_COLUMN_LABELS: Record<UserColumnKey, MessageKey> = {
+// 列文案 key 沿用 admin.column.* 既有词表；identityProvider 为 U5 新增键（i18n 补丁清单随回报上交）。
+const USER_COLUMN_LABELS: Record<UserColumnKey, string> = {
   name: 'admin.column.name',
   role: 'admin.column.role',
   promoter: 'admin.column.promoter',
   status: 'admin.column.status',
+  provider: 'admin.column.identityProvider',
   group: 'admin.column.group',
   email: 'admin.column.email',
   time: 'admin.column.time',
@@ -56,9 +65,11 @@ export function UsersPane(props: {
   config: AdminConfig
   data: AdminConfigData
   ports: AdminPorts
+  /** 当前会话管理员快照（装配层注入）；缺省视为非自我，不锁自我编辑选项。 */
+  currentActor?: AdminCurrentActor
 }) {
   const t = useT()
-  const { data, ports } = props
+  const { data, ports, currentActor } = props
 
   const [rows, setRows] = useState<AdminRow[]>(data.rows)
   const [loading, setLoading] = useState(false)
@@ -70,6 +81,7 @@ export function UsersPane(props: {
   const [promoterFilter, setPromoterFilter] = useState<'all' | 'yes' | 'no'>('all')
   const [statusFilter, setStatusFilter] = useState('')
   const [groupFilter, setGroupFilter] = useState('')
+  const [groupOptions, setGroupOptions] = useState<AdminRow[]>([])
   const [page, setPage] = useState(1)
   const [total, setTotal] = useState(data.total ?? data.rows.length)
   const [creditAccounts, setCreditAccounts] = useState<Map<string, AdminUserCreditAccountView>>(new Map())
@@ -82,6 +94,22 @@ export function UsersPane(props: {
   const [reloadTick, setReloadTick] = useState(0)
 
   const reload = useCallback(() => setReloadTick((tick) => tick + 1), [])
+
+  // 分组选项来自 listUserGroups（含 default）；读取失败按空选项展示，不伪造分组。
+  useEffect(() => {
+    let cancelled = false
+    void ports
+      .listUserGroups()
+      .then((page) => {
+        if (!cancelled) setGroupOptions(page.rows)
+      })
+      .catch(() => {
+        if (!cancelled) setGroupOptions([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [ports])
 
   useEffect(() => {
     let cancelled = false
@@ -195,6 +223,7 @@ export function UsersPane(props: {
         password: draft.password,
         displayName: draft.displayName.trim(),
         role: draft.role,
+        status: draft.status,
         userGroup: draft.userGroup.trim(),
         isPromoter: draft.isPromoter,
       })
@@ -269,12 +298,16 @@ export function UsersPane(props: {
     }
     setConfirm(null)
     setSelected(new Set())
+    const skippedDetail =
+      result.skipped.length > 0
+        ? ` ${t('admin.users.bulkDisableSkipped' as MessageKey, { ids: result.skipped.join(', ') })}`
+        : ''
     setNotice({
       tone: 'info',
-      text: t('admin.users.bulkDisableSummary', {
+      text: `${t('admin.users.bulkDisableSummary', {
         disabled: result.disabled.length,
         skipped: result.skipped.length,
-      }),
+      })}${skippedDetail}`,
     })
     reload()
   }
@@ -345,14 +378,20 @@ export function UsersPane(props: {
             { value: 'disabled', label: t('admin.filter.status.disabled') },
           ]}
         />
-        <Input
+        <Select
+          aria-label={t('admin.users.filter.group')}
           value={groupFilter}
-          onChange={(event) => {
-            setGroupFilter(event.target.value)
+          onValueChange={(next) => {
+            setGroupFilter(next)
             resetPaging()
           }}
-          placeholder={t('admin.users.filter.groupPlaceholder')}
-          aria-label={t('admin.users.filter.group')}
+          options={[
+            { value: '', label: t('admin.filter.all') },
+            ...groupOptions.map((group) => ({
+              value: String(group.code ?? ''),
+              label: String(group.name ?? group.code ?? ''),
+            })),
+          ]}
           className="max-w-40"
         />
         <div className="flex-1" />
@@ -371,9 +410,9 @@ export function UsersPane(props: {
                   type="checkbox"
                   checked={showColumn(key)}
                   onChange={() => toggleColumn(key)}
-                  aria-label={t(USER_COLUMN_LABELS[key])}
+                  aria-label={t(USER_COLUMN_LABELS[key] as MessageKey)}
                 />
-                {t(USER_COLUMN_LABELS[key])}
+                {t(USER_COLUMN_LABELS[key] as MessageKey)}
               </label>
             ))}
             <Button variant="ghost" size="sm" onClick={resetColumns}>
@@ -433,6 +472,11 @@ export function UsersPane(props: {
                 {showColumn('status') ? (
                   <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.status')}</th>
                 ) : null}
+                {showColumn('provider') ? (
+                  <th className="px-3 py-2 text-left text-caption font-semibold text-muted">
+                    {t(USER_COLUMN_LABELS.provider as MessageKey)}
+                  </th>
+                ) : null}
                 {showColumn('group') ? (
                   <th className="px-3 py-2 text-left text-caption font-semibold text-muted">{t('admin.column.group')}</th>
                 ) : null}
@@ -489,6 +533,9 @@ export function UsersPane(props: {
                       <td className="px-3 py-2">
                         <StatusBadge status={String(row.status ?? '')} />
                       </td>
+                    ) : null}
+                    {showColumn('provider') ? (
+                      <td className="px-3 py-2 text-fg">{String(row.provider ?? '') || '—'}</td>
                     ) : null}
                     {showColumn('group') ? (
                       <td className="px-3 py-2 text-fg">{String(row.group ?? '')}</td>
@@ -577,6 +624,12 @@ export function UsersPane(props: {
         open={editor !== null}
         mode={editor?.mode === 'edit' ? 'edit' : 'create'}
         row={editor?.mode === 'edit' ? editor.row : undefined}
+        selfTarget={
+          editor?.mode === 'edit' &&
+          isSelfTarget(currentActor, String(editor.row.id ?? ''))
+        }
+        currentRole={editor?.mode === 'edit' ? String(editor.row.role ?? '') : ''}
+        groupOptions={groupOptions}
         submitting={submitting}
         onClose={() => setEditor(null)}
         onSubmit={submitForm}
@@ -616,7 +669,12 @@ export function UsersPane(props: {
         }}
       />
 
-      <UserDetailDrawer userId={detailUserId} onClose={() => setDetailUserId(null)} ports={ports} />
+      <UserDetailDrawer
+        userId={detailUserId}
+        currentActor={currentActor}
+        onClose={() => setDetailUserId(null)}
+        ports={ports}
+      />
     </div>
   )
 }

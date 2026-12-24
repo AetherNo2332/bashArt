@@ -12,6 +12,7 @@ export const USER_COLUMN_KEYS = [
   'role',
   'promoter',
   'status',
+  'provider',
   'group',
   'email',
   'time',

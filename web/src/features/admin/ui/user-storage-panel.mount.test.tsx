@@ -84,6 +84,12 @@ const OVERVIEW: AdminStorageOverviewView = {
   reservedBytes: 0,
   effectiveBytes: 12 * BYTES_PER_GB,
   baseBytes: 2 * BYTES_PER_GB,
+  overLimit: false,
+  overLimitSince: '',
+  graceExpired: false,
+  readOnly: false,
+  purchasedBytes: 10 * BYTES_PER_GB,
+  nextExpiresAt: '2026-12-31T00:00:00Z',
   grants: [
     {
       id: 'grant-1',

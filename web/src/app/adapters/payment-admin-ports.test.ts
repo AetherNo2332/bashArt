@@ -20,6 +20,7 @@ const PAYMENT_ORDER = {
   ID: 'order-1',
   UserID: 'u1',
   ProductID: 'credits-100',
+  ProductName: '100 积分',
   Provider: 'testpay',
   ProviderOrderID: 'po-1',
   TradeNo: 'trade-1',
@@ -61,7 +62,7 @@ function makeCapability(overrides: Partial<PaymentAdminCapability> = {}): Paymen
       return { Items: [], Total: 0, Page: 1, PageSize: 20 }
     },
     async runReconciliation(day) {
-      return { Day: day, RunID: 'run-1', Checked: 0, Mismatched: 0, Items: [] }
+      return { Day: day, RunID: 'run-1', Checked: 0, Mismatched: 0, Provider: 'testpay', Items: [] }
     },
     async queryOrder() {
       return PAYMENT_ORDER
@@ -121,6 +122,8 @@ describe('payment → admin 端口读轴 query 透传', () => {
         {
           order: 'order-1',
           user: 'u1',
+          productName: '100 积分',
+          provider: 'testpay',
           amount: '1000 CNY',
           status: 'paid',
           time: '2026-12-18T00:00:00Z',
@@ -160,6 +163,7 @@ describe('payment → admin 端口读轴 query 透传', () => {
                 Status: 'done',
                 Checked: 3,
                 Mismatched: 0,
+                Provider: 'testpay',
                 CreatedAt: '2026-12-18T00:00:00Z',
               },
             ],
@@ -190,6 +194,7 @@ describe('payment → admin 端口读轴 query 透传', () => {
           day: '2026-12-17',
           checked: 3,
           mismatched: 0,
+          provider: 'testpay',
           status: 'done',
           time: '2026-12-18T00:00:00Z',
         },
@@ -337,16 +342,17 @@ describe('payment → admin 导出轴错误分类透传', () => {
 
 describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
   test('runPaymentReconciliation 调真实能力包并对账回执映射为域摘要', async () => {
-    const calls: Array<{ day: string; signal: AbortSignal | undefined }> = []
+    const calls: Array<{ day: string; provider: string | undefined; signal: AbortSignal | undefined }> = []
     const ports = makePorts(
       makeCapability({
-        async runReconciliation(day, signal) {
-          calls.push({ day, signal })
+        async runReconciliation(day, provider, signal) {
+          calls.push({ day, provider, signal })
           return {
             Day: '2026-12-18',
             RunID: 'run-1',
             Checked: 6,
             Mismatched: 1,
+            Provider: 'testpay',
             Items: ['mismatched|order-1|amount diff'],
           }
         },
@@ -355,7 +361,7 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
     const controller = new AbortController()
 
     await expect(
-      ports.runPaymentReconciliation('2026-12-18', controller.signal),
+      ports.runPaymentReconciliation('2026-12-18', undefined, controller.signal),
     ).resolves.toEqual({
       ok: true,
       report: {
@@ -363,24 +369,48 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         runId: 'run-1',
         checked: 6,
         mismatched: 1,
+        provider: 'testpay',
         items: ['mismatched|order-1|amount diff'],
       },
     })
-    expect(calls).toEqual([{ day: '2026-12-18', signal: controller.signal }])
+    expect(calls).toEqual([{ day: '2026-12-18', provider: undefined, signal: controller.signal }])
+  })
+
+  test('runPaymentReconciliation 非空 provider 透传给能力包', async () => {
+    const calls: Array<{ day: string; provider: string | undefined }> = []
+    const ports = makePorts(
+      makeCapability({
+        async runReconciliation(day, provider) {
+          calls.push({ day, provider })
+          return {
+            Day: day,
+            RunID: 'r-9',
+            Checked: 0,
+            Mismatched: 0,
+            Provider: provider ?? '',
+            Items: [],
+          }
+        },
+      }),
+    )
+
+    await ports.runPaymentReconciliation('2026-12-18', 'stripe')
+
+    expect(calls).toEqual([{ day: '2026-12-18', provider: 'stripe' }])
   })
 
   test('runPaymentReconciliation 空 Items（wire null）归一为空数组', async () => {
     const ports = makePorts(
       makeCapability({
         async runReconciliation(day) {
-          return { Day: day, RunID: 'run-2', Checked: 0, Mismatched: 0, Items: null }
+          return { Day: day, RunID: 'run-2', Checked: 0, Mismatched: 0, Provider: '', Items: null }
         },
       }),
     )
 
     await expect(ports.runPaymentReconciliation('2026-12-18')).resolves.toEqual({
       ok: true,
-      report: { day: '2026-12-18', runId: 'run-2', checked: 0, mismatched: 0, items: [] },
+      report: { day: '2026-12-18', runId: 'run-2', checked: 0, mismatched: 0, provider: '', items: [] },
     })
   })
 
@@ -407,6 +437,7 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
         id: 'order-1',
         userId: 'u1',
         productId: 'credits-100',
+        productName: '100 积分',
         provider: 'testpay',
         providerOrderId: 'po-1',
         tradeNo: 'trade-1',
@@ -521,6 +552,7 @@ describe('payment → admin 商品目录读轴', () => {
     Active: true,
     StorageBytes: 0,
     StorageDays: 0,
+    DurationMode: 'days',
     PerUserLimit: 0,
   }
   const STORAGE_PRODUCT = {
@@ -534,6 +566,7 @@ describe('payment → admin 商品目录读轴', () => {
     Active: false,
     StorageBytes: 10 * 1024 ** 3,
     StorageDays: 30,
+    DurationMode: 'days',
     PerUserLimit: 1,
   }
 
@@ -569,6 +602,7 @@ describe('payment → admin 商品目录读轴', () => {
           microcredits: 100000000,
           storageBytes: 0,
           storageDays: 0,
+          durationMode: 'days',
           perUserLimit: 0,
           active: true,
           status: 'active',
@@ -584,6 +618,7 @@ describe('payment → admin 商品目录读轴', () => {
           microcredits: 0,
           storageBytes: 10 * 1024 ** 3,
           storageDays: 30,
+          durationMode: 'days',
           perUserLimit: 1,
           active: false,
           status: 'disabled',

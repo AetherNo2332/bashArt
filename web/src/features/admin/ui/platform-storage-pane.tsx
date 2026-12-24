@@ -9,6 +9,7 @@ import { Switch } from '@/shared/ui/switch'
 import { Tag } from '@/shared/ui/tag'
 import { usePlatformStorage } from '../hooks/use-platform-storage'
 import type { AdminPorts } from '../model/ports'
+import { volcenginePathStyleLocked } from '../model/storage-validation'
 import type { AdminPlatformStorageDraft } from '../model/types'
 
 /** 驱动枚举（对齐后端 `policy.Driver*`）；选项文案经 i18n 渲染期求值。 */
@@ -82,7 +83,11 @@ export function PlatformStoragePane(props: { ports: AdminPorts }) {
               value: option.value,
               label: t(option.labelKey),
             }))}
-            onValueChange={(next) => patch('driver', next)}
+            onValueChange={(next) => {
+              patch('driver', next)
+              // volcengine 锁定 Path Style 为 false（S8）：切到该驱动时强制关闭，不提供开启入口。
+              if (volcenginePathStyleLocked(next)) patch('pathStyle', false)
+            }}
           />
         </FieldRow>
         <FieldRow label={t('admin.platformStorage.bucket')} htmlFor="ps-bucket">

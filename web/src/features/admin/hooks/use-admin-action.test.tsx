@@ -150,6 +150,7 @@ const ORDER_VIEW: AdminPaymentOrderView = {
   id: 'order-1',
   userId: 'u1',
   productId: 'credits-100',
+  productName: '100 积分',
   provider: 'testpay',
   providerOrderId: 'po-1',
   tradeNo: 'trade-1',
@@ -521,6 +522,7 @@ describe('useAdminAction', () => {
       expect(h.api.dialog).toBeNull()
       expect(h.api.reconcileDialog).toEqual({
         day: '2026-12-17',
+        provider: '',
         dayError: null,
         submitting: false,
         error: null,
@@ -538,7 +540,7 @@ describe('useAdminAction', () => {
           calls.push(day)
           return {
             ok: true,
-            report: { day, runId: 'run-1', checked: 0, mismatched: 0, items: [] },
+            report: { day, runId: 'run-1', checked: 0, mismatched: 0, provider: '', items: [] },
           }
         },
       },
@@ -565,7 +567,7 @@ describe('useAdminAction', () => {
     let reloads = 0
     const h = mount(
       {
-        runPaymentReconciliation: async (day, signal) => {
+        runPaymentReconciliation: async (day, _provider, signal) => {
           calls.push({ day, hasSignal: signal !== undefined })
           return {
             ok: true,
@@ -574,6 +576,7 @@ describe('useAdminAction', () => {
               runId: 'run-9',
               checked: 7,
               mismatched: 2,
+              provider: '',
               items: ['mismatched|o1|amount', 'mismatched|o2|missing'],
             },
           }
@@ -593,6 +596,31 @@ describe('useAdminAction', () => {
         params: { day: '2026-12-16', checked: 7, mismatched: 2, items: 2 },
       })
       expect(reloads).toBe(1)
+    } finally {
+      h.dispose()
+    }
+  })
+
+  test('手动对账携带 provider 透传写端口', async () => {
+    const calls: Array<{ day: string; provider?: string }> = []
+    const h = mount(
+      {
+        runPaymentReconciliation: async (day, provider) => {
+          calls.push({ day, provider })
+          return {
+            ok: true,
+            report: { day, runId: 'r', checked: 0, mismatched: 0, provider: provider ?? '', items: [] },
+          }
+        },
+      },
+      { now: FIXED_NOW },
+    )
+    try {
+      act(() => h.api.triggerAction(RECONCILE_ACTION))
+      act(() => h.api.setReconcileDay('2026-12-16'))
+      act(() => h.api.setReconcileProvider('stripe'))
+      await runAction(() => h.api.confirmReconcile())
+      expect(calls).toEqual([{ day: '2026-12-16', provider: 'stripe' }])
     } finally {
       h.dispose()
     }

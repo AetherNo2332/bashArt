@@ -68,3 +68,37 @@ export function clampInt(value: number, min: number, max: number): number {
   if (Number.isNaN(value)) return min
   return Math.min(max, Math.max(min, Math.round(value)))
 }
+
+/** 反馈分类词表（对齐后端 `api.Kind*` 常量，非授权判定）。 */
+export const FEEDBACK_KINDS = ['bug', 'feature', 'improvement', 'other'] as const
+
+const FEEDBACK_TITLE_MAX = 200
+const FEEDBACK_CONTENT_MAX = 20_000
+const FEEDBACK_CONTACT_MAX = 200
+
+export interface FeedbackDraftErrors {
+  title?: 'empty' | 'tooLong'
+  content?: 'tooLong'
+  contact?: 'tooLong'
+  kind?: 'invalid'
+}
+
+export interface FeedbackDraft {
+  title: string
+  kind: string
+  content: string
+  contact: string
+  attachmentIds: string[]
+}
+
+/** 反馈草稿校验：返回机器可读原因码，文案由 UI 经 i18n 映射；不解析错误串、不碰 IO。 */
+export function validateFeedbackDraft(draft: FeedbackDraft): FeedbackDraftErrors {
+  const errors: FeedbackDraftErrors = {}
+  const title = draft.title.trim()
+  if (title === '') errors.title = 'empty'
+  else if (title.length > FEEDBACK_TITLE_MAX) errors.title = 'tooLong'
+  if (draft.content.length > FEEDBACK_CONTENT_MAX) errors.content = 'tooLong'
+  if (draft.contact.trim().length > FEEDBACK_CONTACT_MAX) errors.contact = 'tooLong'
+  if (!FEEDBACK_KINDS.includes(draft.kind as (typeof FEEDBACK_KINDS)[number])) errors.kind = 'invalid'
+  return errors
+}

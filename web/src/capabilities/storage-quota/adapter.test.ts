@@ -132,6 +132,12 @@ describe('capabilities/storage-quota adapter', () => {
         reserved_bytes: 256,
         effective_bytes: 10_737_418_240,
         base_bytes: 21_474_836_480,
+        over_limit: true,
+        over_limit_since: '2026-12-23T08:00:00Z',
+        grace_expired: false,
+        read_only: false,
+        purchased_bytes: 5 * BYTES_PER_GB,
+        next_expires_at: '2027-01-01T00:00:00Z',
         grants: [GRANT_WIRE],
       }),
     )
@@ -145,6 +151,12 @@ describe('capabilities/storage-quota adapter', () => {
       reservedBytes: 256,
       effectiveBytes: 10_737_418_240,
       baseBytes: 21_474_836_480,
+      overLimit: true,
+      overLimitSince: '2026-12-23T08:00:00Z',
+      graceExpired: false,
+      readOnly: false,
+      purchasedBytes: 5 * BYTES_PER_GB,
+      nextExpiresAt: '2027-01-01T00:00:00Z',
     })
     expect(got.grants).toHaveLength(1)
     expect(calls[0]?.input).toBe('/storage-quota/admin/users/u1/storage')

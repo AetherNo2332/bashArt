@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react'
 import { emptyLogQuery } from '../model/log-query'
 import type { AdminPorts } from '../model/ports'
+import type { AdminStorageResourceQuery } from '../model/axes/asset-resource'
 import type {
   AdminConfig,
   AdminDataStatus,
   AdminListPage,
+  AdminLoginLogQuery,
+  AdminPaymentOrderQuery,
+  AdminPaymentProductQuery,
+  AdminPaymentReconciliationQuery,
   AdminRow,
+  AdminUserQuery,
   AnalyticsLogQuery,
   AnalyticsOverview,
 } from '../model/types'
@@ -22,10 +28,15 @@ export interface AdminConfigData {
   record: AdminRow | null
   overview: AnalyticsOverview | null
   page: number
-  /** 当前筛选条件下的真实总数（分页控件据此算总页数；未接通 / 失败为 0）。 */
   total: number
-  /** 手动重拉父列表；写操作成功后调用。回退数据可缺省。 */
+  /** 当前每页条数（分页控件据此算总页数；缺省 20）。 */
+  pageSize?: number
+  /** 当前筛选条件（域草稿键 → 值；空值不下发由适配层裁决）。 */
+  filters?: Record<string, string>
   reload?: () => void
+  setPage?: (page: number) => void
+  setPageSize?: (size: number) => void
+  setFilter?: (key: string, value: string) => void
 }
 
 export type AdminConfigDataController = AdminConfigData & { reload: () => void }
@@ -37,6 +48,8 @@ const INITIAL: AdminConfigData = {
   overview: null,
   page: 1,
   total: 0,
+  pageSize: 20,
+  filters: {},
 }
 
 const DEFAULT_LOG_QUERY: AnalyticsLogQuery = emptyLogQuery()
@@ -46,10 +59,50 @@ type PortResult =
   | { kind: 'record'; row: AdminRow | null }
   | { kind: 'overview'; overview: AnalyticsOverview | null }
 
+type NullablePage = AdminListPage<AdminRow> | null
+
+/**
+ * 列表读轴调用：把分页 / 筛选条件透传到接受查询对象的端口方法。
+ * 端口既有签名保持不变；查询对象按各轴形状做类型安全适配（空值不下发由适配层裁决）。
+ * 不接受查询参数的列表端口走零参回退，签名不扩展。
+ */
+async function invokeList(
+  ports: AdminPorts,
+  port: string,
+  page: number,
+  pageSize: number,
+  filters: Record<string, string>,
+): Promise<NullablePage> {
+  switch (port) {
+    case 'listUsers':
+      return ports.listUsers({ page, pageSize, ...filters } as AdminUserQuery)
+    case 'listLoginLogs':
+      return ports.listLoginLogs({ page, pageSize, ...filters } as AdminLoginLogQuery)
+    case 'listPayments':
+      return ports.listPayments({ page, pageSize, ...filters } as AdminPaymentOrderQuery)
+    case 'listPaymentReconciliations':
+      return ports.listPaymentReconciliations({ page, pageSize, ...filters } as AdminPaymentReconciliationQuery)
+    case 'listStorageResources':
+      return ports.listStorageResources({ page, pageSize, ...filters } as AdminStorageResourceQuery)
+    case 'listPaymentProducts':
+      return ports.listPaymentProducts({ page, pageSize, ...filters } as AdminPaymentProductQuery)
+    default: {
+      const method = ports[port as keyof AdminPorts] as
+        | (() => Promise<NullablePage>)
+        | undefined
+      if (method === undefined) return null
+      return method()
+    }
+  }
+}
+
 async function invokePort(
   config: AdminConfig,
   ports: AdminPorts,
   query: AnalyticsLogQuery,
+  page: number,
+  pageSize: number,
+  filters: Record<string, string>,
 ): Promise<PortResult> {
   switch (config.port) {
     case 'getAnalyticsOverview':
@@ -90,28 +143,21 @@ async function invokePort(
     case 'listPaymentProducts':
       // 商品目录由专用面板（PaymentProductsPane）经自身分页加载；这里不重复取数。
       return { kind: 'list', page: null }
-    case 'listLoginLogs':
-      // 登录日志只用分页 / 结果 / 时间等 audit 支持的筛选；默认 action 限定在适配器层。
-      return {
-        kind: 'list',
-        page: await ports.listLoginLogs({
-          page: query.page,
-          pageSize: query.pageSize,
-          result: query.status ?? undefined,
-          actorUserId: query.user ?? undefined,
-          from: query.from ?? undefined,
-          to: query.to ?? undefined,
-        }),
-      }
-    default: {
-      const method = ports[config.port as keyof AdminPorts] as
-        | (() => Promise<AdminListPage<AdminRow> | null>)
-        | undefined
-      if (method === undefined) return { kind: 'list', page: null }
-      return { kind: 'list', page: await method() }
-    }
+    default:
+      return { kind: 'list', page: await invokeList(ports, config.port, page, pageSize, filters) }
   }
 }
+
+const unavailable = (): AdminConfigData => ({
+  status: 'unavailable',
+  rows: [],
+  record: null,
+  overview: null,
+  page: 1,
+  total: 0,
+  pageSize: INITIAL.pageSize,
+  filters: {},
+})
 
 export function useAdminConfigData(
   config: AdminConfig | undefined,
@@ -120,11 +166,22 @@ export function useAdminConfigData(
 ): AdminConfigDataController {
   const [data, setData] = useState<AdminConfigData>(INITIAL)
   const [reloadKey, setReloadKey] = useState(0)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(config?.defaultPageSize ?? 20)
+  const [filters, setFilters] = useState<Record<string, string>>({})
+
+  // 切换配置对象时重置分页 / 筛选；声明的默认条数作为初始值。
+  // 挂载时若已是默认值则保留原状态引用，避免重建对象身份触发取数 effect 二次请求。
+  useEffect(() => {
+    setPage(1)
+    setPageSize(config?.defaultPageSize ?? 20)
+    setFilters((current) => (Object.keys(current).length === 0 ? current : {}))
+  }, [config?.id])
 
   useEffect(() => {
     let alive = true
     if (config === undefined) {
-      setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1, total: 0 })
+      setData(unavailable())
       return () => {
         alive = false
       }
@@ -134,14 +191,14 @@ export function useAdminConfigData(
     void (async () => {
       let result: PortResult | null
       try {
-        result = await invokePort(config, ports, query)
+        result = await invokePort(config, ports, query, page, pageSize, filters)
       } catch {
         result = null
       }
       if (!alive) return
 
       if (result === null) {
-        setData({ status: 'unavailable', rows: [], record: null, overview: null, page: 1, total: 0 })
+        setData(unavailable())
         return
       }
       if (result.kind === 'list') {
@@ -152,6 +209,8 @@ export function useAdminConfigData(
           overview: null,
           page: result.page?.page ?? 1,
           total: result.page?.total ?? 0,
+          pageSize,
+          filters,
         })
         return
       }
@@ -163,6 +222,8 @@ export function useAdminConfigData(
           overview: null,
           page: 1,
           total: 0,
+          pageSize,
+          filters,
         })
         return
       }
@@ -173,6 +234,8 @@ export function useAdminConfigData(
         overview: result.overview,
         page: 1,
         total: 0,
+        pageSize,
+        filters,
       })
     })()
 
@@ -182,18 +245,26 @@ export function useAdminConfigData(
   }, [
     config,
     ports,
-    query.page,
-    query.pageSize,
-    query.status,
-    query.model,
-    query.user,
-    query.channel,
-    query.capability,
-    query.keyword,
-    query.from,
-    query.to,
+    query,
+    page,
+    pageSize,
+    filters,
     reloadKey,
   ])
 
-  return { ...data, reload: () => setReloadKey((k) => k + 1) }
+  return {
+    ...data,
+    pageSize,
+    filters,
+    reload: () => setReloadKey((k) => k + 1),
+    setPage,
+    setPageSize,
+    setFilter: (key, value) =>
+      setFilters((current) => {
+        const next = { ...current }
+        if (value === '') delete next[key]
+        else next[key] = value
+        return next
+      }),
+  }
 }

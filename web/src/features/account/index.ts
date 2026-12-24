@@ -11,6 +11,7 @@ export { microcreditsToCredits } from './model/format'
 export { resolveStorageGrantStatus } from './model/storage-grant'
 export type {
   AccountFeatureFlags,
+  AccountFeedbackDraft,
   AccountPreferences,
   AccountProfile,
   AccountStorageGrantEntry,

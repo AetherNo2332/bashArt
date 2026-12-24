@@ -12,14 +12,27 @@ import { EmptyState } from '@/shared/ui/empty-state'
 import { Notice } from '@/shared/ui/notice'
 
 /**
- * 推广中心：推广链接 / 推广码复制、返佣比例、四项统计、邀请 / 返佣双 Tab 记录分页。
- * 入口不可见 / 403 由概览 `available=false` 表达，页面渲染不可用空态。
+ * 推广中心：推广链接 / 推广码复制、返佣比例、四项统计、奖励中心（注册赠送 / 每日签到）、
+ * 邀请 / 返佣双 Tab 记录分页。入口不可见 / 403 由概览 `available=false` 表达，页面渲染不可用空态。
  */
 export function ReferralPage({ ports }: { ports?: AffiliatePorts }) {
   const t = useT()
   const resolvedPorts = ports ?? createUnavailableAffiliatePorts()
-  const { overview, records, total, kind, page, pageCount, switchKind, setPage } =
-    useReferral(resolvedPorts)
+  const {
+    overview,
+    records,
+    total,
+    kind,
+    page,
+    pageCount,
+    switchKind,
+    setPage,
+    bonus,
+    checkinPending,
+    lastCheckin,
+    checkinError,
+    checkin,
+  } = useReferral(resolvedPorts)
   const { copied, copy } = useCopyText()
 
   if (overview === null || !overview.available) {
@@ -44,6 +57,12 @@ export function ReferralPage({ ports }: { ports?: AffiliatePorts }) {
     { value: 'invite', label: t('affiliate.referral.tab.invite') },
     { value: 'commission', label: t('affiliate.referral.tab.commission') },
   ]
+
+  const checkinMessage = lastCheckin
+    ? lastCheckin.alreadyClaimed
+      ? t('affiliate.referral.bonus.alreadyClaimed')
+      : t('affiliate.referral.bonus.granted', { amount: formatMoney(lastCheckin.amountCredits) })
+    : null
 
   return (
     <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
@@ -79,6 +98,45 @@ export function ReferralPage({ ports }: { ports?: AffiliatePorts }) {
         {t('affiliate.referral.commissionRate', { rate: formatPercent(overview.commissionRate) })}
       </Notice>
 
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4">
+          <span className="text-ui text-fg">{t('affiliate.referral.bonus.signup')}</span>
+          <p className="text-caption text-muted">
+            {bonus === null
+              ? t('affiliate.referral.bonus.unavailable')
+              : bonus.signupGranted
+                ? t('affiliate.referral.bonus.signupGranted', {
+                    amount: formatMoney(bonus.signupBonusCredits),
+                  })
+                : t('affiliate.referral.bonus.signupPending')}
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 rounded-lg border border-line bg-surface p-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ui text-fg">{t('affiliate.referral.bonus.checkin')}</span>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={checkinPending || bonus?.checkinToday === true}
+              onClick={() => void checkin()}
+            >
+              {bonus?.checkinToday === true
+                ? t('affiliate.referral.bonus.checkinDone')
+                : t('affiliate.referral.bonus.checkinAction')}
+            </Button>
+          </div>
+          <p className="text-caption text-muted">
+            {bonus === null
+              ? t('affiliate.referral.bonus.unavailable')
+              : t('affiliate.referral.bonus.checkinTodayCredits', {
+                  amount: formatMoney(bonus.checkinBonusCredits),
+                })}
+          </p>
+          {checkinError ? <Notice tone="danger" radius="lg">{checkinError}</Notice> : null}
+          {checkinMessage ? <Notice tone="info" radius="lg">{checkinMessage}</Notice> : null}
+        </div>
+      </div>
+
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {stats.map((stat) => (
           <div key={stat.label} className="rounded-lg border border-line bg-surface px-4 py-3">
@@ -108,13 +166,27 @@ export function ReferralPage({ ports }: { ports?: AffiliatePorts }) {
             {records.map((record) => (
               <li
                 key={record.id}
-                className="flex items-center gap-3 rounded-md border border-line-subtle bg-control-surface px-3 py-2"
+                className="flex flex-col gap-1 rounded-md border border-line-subtle bg-control-surface px-3 py-2"
               >
-                <span className="min-w-0 flex-1 truncate text-ui text-fg">{record.description}</span>
-                <span className="shrink-0 text-ui text-muted">{formatMoney(record.amount)}</span>
-                <span className="shrink-0 text-caption text-muted">
-                  {formatRecordTime(record.createdAt)}
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="min-w-0 flex-1 truncate text-ui text-fg">
+                    {t('affiliate.referral.record.referred', { name: record.referredName })}
+                  </span>
+                  <span className="shrink-0 text-ui text-muted">{formatMoney(record.amount)}</span>
+                  <span className="shrink-0 text-caption text-muted">
+                    {formatRecordTime(record.createdAt)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-caption text-muted">
+                  <span className="truncate">{record.description}</span>
+                  {record.kind === 'commission' ? (
+                    <>
+                      <span>{t('affiliate.referral.record.recharge', { cents: formatMoney(record.rechargeCents) })}</span>
+                      <span>{t('affiliate.referral.record.orderCredits', { credits: formatMoney(record.orderCredits) })}</span>
+                      <span>{t('affiliate.referral.record.rate', { rate: formatPercent(record.rateBps / 100) })}</span>
+                    </>
+                  ) : null}
+                </div>
               </li>
             ))}
           </ul>
@@ -145,4 +217,3 @@ export function ReferralPage({ ports }: { ports?: AffiliatePorts }) {
     </div>
   )
 }
-

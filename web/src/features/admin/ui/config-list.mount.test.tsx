@@ -327,6 +327,7 @@ describe('ConfigList 声明驱动动作', () => {
               id: orderId,
               userId: 'u1',
               productId: 'credits-100',
+              productName: '积分包',
               provider: 'testpay',
               providerOrderId: 'po-1',
               tradeNo: 'trade-1',
@@ -399,6 +400,7 @@ describe('ConfigList 声明驱动动作', () => {
               id: orderId,
               userId: 'u1',
               productId: 'credits-100',
+              productName: '积分包',
               provider: 'testpay',
               providerOrderId: 'po-1',
               tradeNo: '',
@@ -515,6 +517,7 @@ describe('ConfigList 声明驱动动作', () => {
               runId: 'run-7',
               checked: 4,
               mismatched: 1,
+              provider: 'testpay',
               items: ['mismatched|o1|amount', 'mismatched|o2|missing'],
             },
           }

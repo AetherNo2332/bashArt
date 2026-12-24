@@ -74,6 +74,7 @@ const PROMOTER: AdminPromoterView = {
   paidInviteeCount: 3,
   commissionCount: 5,
   totalCommissionMicrocredits: 123456,
+  rechargeAmountCents: 0,
 }
 const SETTINGS: AffiliateSettingsView = { enabled: true, mode: 'assigned', rateBps: 1250 }
 

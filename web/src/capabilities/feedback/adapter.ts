@@ -17,8 +17,9 @@ import type {
   FeedbackErrorCode,
   FeedbackHandleInput,
   FeedbackPageDTO,
+  SubmitFeedbackInput,
 } from './contracts'
-import type { FeedbackAdminPort } from './ports'
+import type { FeedbackAdminPort, FeedbackUserPort } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
 export interface FeedbackAdapterDeps {
@@ -110,10 +111,14 @@ function pageQuery(query: AdminFeedbackPageQuery): string {
   params.set('page_size', String(query.page_size))
   if (query.status !== undefined && query.status !== '') params.set('status', query.status)
   if (query.kind !== undefined && query.kind !== '') params.set('kind', query.kind)
+  if (query.keyword !== undefined && query.keyword !== '') params.set('q', query.keyword)
   return `?${params.toString()}`
 }
 
-export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdminPort {
+/** 适配器聚合：管理员处置轴 + 用户侧提交 / 本人列表轴。 */
+export interface FeedbackAdapter extends FeedbackAdminPort, FeedbackUserPort {}
+
+export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdapter {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
 
@@ -139,8 +144,57 @@ export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdminP
             credentials: 'include',
             signal,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: input.status, admin_note: input.admin_note }),
+            body: JSON.stringify({
+              status: input.status,
+              admin_note: input.admin_note,
+              ...(input.reply !== undefined ? { reply: input.reply } : {}),
+            }),
           },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async deleteFeedback(id, signal) {
+      try {
+        await requestJson<null>(
+          joinUrl(baseUrl, `/admin/feedback/${encodeURIComponent(id)}`),
+          { method: 'DELETE', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async submitFeedback(input: SubmitFeedbackInput, signal) {
+      try {
+        return await requestJson<FeedbackDTO>(
+          joinUrl(baseUrl, '/feedback'),
+          {
+            method: 'POST',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(input),
+          },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async myFeedbacks(query, signal) {
+      try {
+        const params = new URLSearchParams()
+        params.set('page', String(query.page))
+        params.set('page_size', String(query.page_size))
+        return await requestJson<FeedbackPageDTO>(
+          joinUrl(baseUrl, `/feedback?${params.toString()}`),
+          { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
       } catch (err) {

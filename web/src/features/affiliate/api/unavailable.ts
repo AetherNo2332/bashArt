@@ -28,6 +28,12 @@ export function createUnavailableAffiliatePorts(): AffiliatePorts {
       async getReferralRecords() {
         return EMPTY_REFERRAL_PAGE
       },
+      async getBonusStatus() {
+        return null
+      },
+      async checkin() {
+        return { ok: false, kind: 'unavailable', message: '' }
+      },
     }
   }
   return instance

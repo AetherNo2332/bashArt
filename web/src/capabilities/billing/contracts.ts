@@ -115,6 +115,10 @@ export interface RedeemBatch {
   CreatedBy: string
   Count: number
   RedeemedCount: number
+  /** 未兑换且未过期的码数（后端 `AvailableCount`）。 */
+  AvailableCount: number
+  /** 未兑换但已过期的码数（后端 `ExpiredCount`）。 */
+  ExpiredCount: number
   Status: string
   Microcredits: number | string
   Note: string
@@ -130,6 +134,7 @@ export interface RedeemBatch {
 /** 兑换码批次列表查询参数。 */
 export interface RedeemBatchQuery {
   status?: string
+  keyword?: string
   page?: number
   page_size?: number
 }
@@ -165,6 +170,7 @@ export interface RedeemCode {
 /** 单批次兑换码查询参数；`BatchID` 由路径段携带。 */
 export interface RedeemCodeQuery {
   status?: string
+  keyword?: string
   page?: number
   page_size?: number
 }

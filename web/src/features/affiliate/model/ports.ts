@@ -1,16 +1,27 @@
-import type { ReferralOverview, ReferralRecordKind, ReferralRecordPage } from './types'
+import type {
+  ReferralBonus,
+  ReferralCheckinResult,
+  ReferralOverview,
+  ReferralRecordKind,
+  ReferralRecordPage,
+} from './types'
 
 /**
  * affiliate 域端口（纯类型声明）。
  *
- * 概览 / 记录两条消费面目前尚无后端端点对齐，端口未接入时返回 null / 空页，
- * 页面渲染不可用空态；真实后端端点到位后由 app 装配层注入适配器替换回退。
- * 绑定 / 设置 / 后台佣金三条已对齐端点属于 `capabilities/affiliate`，经 app
- * 注入 auth-scene 与 admin，不塞进本域端口。
+ * 概览 / 记录 / 奖励 / 签到经能力包适配器注入；未接入时返回 null / 空页 /
+ * 不可用回执，页面渲染空态；不造本地假成功链路。
  */
 export interface AffiliatePorts {
   /** 推广概览；不可用 / 403 时 available=false。 */
   getReferralOverview(): Promise<ReferralOverview | null>
   /** 推广记录分页。 */
   getReferralRecords(kind: ReferralRecordKind, page: number): Promise<ReferralRecordPage>
+  /** 奖励状态；未接入 / 不可用返回 null。 */
+  getBonusStatus(): Promise<ReferralBonus | null>
+  /** 每日签到；同日幂等，失败返回分类化 kind 与后端 message。 */
+  checkin(): Promise<
+    | { ok: true; result: ReferralCheckinResult }
+    | { ok: false; kind: string; message: string }
+  >
 }

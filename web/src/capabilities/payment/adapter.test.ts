@@ -36,6 +36,7 @@ const ORDER_ROW = {
   ID: 'order-1',
   UserID: 'u1',
   ProductID: 'credits-100',
+  ProductName: '100 积分',
   Provider: 'testpay',
   ProviderOrderID: 'po-1',
   TradeNo: 'trade-1',
@@ -239,19 +240,21 @@ describe('capabilities/payment adapter', () => {
         RunID: 'run-1',
         Checked: 5,
         Mismatched: 1,
+        Provider: '',
         Items: ['mismatched|order-1|amount diff'],
       }),
     )
     const adapter = makeAdapter(fetchImpl, '/api')
     const controller = new AbortController()
 
-    const report = await adapter.runReconciliation('2026-12-18', controller.signal)
+    const report = await adapter.runReconciliation('2026-12-18', undefined, controller.signal)
 
     expect(report).toEqual({
       Day: '2026-12-18',
       RunID: 'run-1',
       Checked: 5,
       Mismatched: 1,
+      Provider: '',
       Items: ['mismatched|order-1|amount diff'],
     })
     expect(calls[0]?.input).toBe('/api/payment/admin/reconciliations')
@@ -264,7 +267,7 @@ describe('capabilities/payment adapter', () => {
 
   test('runReconciliation 空 Items 保留 wire null', async () => {
     const { fetchImpl } = fakeFetch(() =>
-      jsonResponse(200, { Day: '2026-12-18', RunID: 'run-2', Checked: 0, Mismatched: 0, Items: null }),
+      jsonResponse(200, { Day: '2026-12-18', RunID: 'run-2', Checked: 0, Mismatched: 0, Provider: '', Items: null }),
     )
     const adapter = makeAdapter(fetchImpl)
 
@@ -273,6 +276,7 @@ describe('capabilities/payment adapter', () => {
       RunID: 'run-2',
       Checked: 0,
       Mismatched: 0,
+      Provider: '',
       Items: null,
     })
   })
@@ -456,6 +460,7 @@ const PRODUCT = {
   Active: true,
   StorageBytes: 0,
   StorageDays: 0,
+  DurationMode: 'days',
   PerUserLimit: 0,
 }
 

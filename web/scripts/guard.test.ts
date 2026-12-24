@@ -105,6 +105,7 @@ describe('架构守卫', () => {
       'G37',
       'G39',
       'G40',
+      'G47',
       'declaration-mirror',
       'no-hardcoded-type',
     ]) {
@@ -1568,6 +1569,152 @@ describe('架构守卫', () => {
       expect(redMapper.status, redMapperOut).toBe(1)
       expect(reportedRuleIds(redMapper).has('G44')).toBe(true)
       expect(redMapperOut).toContain('new_hardcoded_scope')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G47 公告/富文本禁 HTML 裸渲染：innerHTML 赋值 / dangerouslySetInnerHTML 即红，移除即绿', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g47-'))
+    const file = join(dir, 'features', 'beta', 'ui', 'raw.tsx')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(
+        file,
+        [
+          'export function RawHtml() {',
+          '  return (',
+          '    <div',
+          '      dangerouslySetInnerHTML={{ __html: \'<span>raw</span>\' }}',
+          '      ref={(node) => {',
+          '        if (node) node.innerHTML = \'<span>raw</span>\'',
+          '      }}',
+          '    />',
+          '  )',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const red = runGuard(dir)
+      expect(red.status, red.stdout + red.stderr).toBe(1)
+      expect(reportedRuleIds(red).has('G47')).toBe(true)
+
+      writeFileSync(file, 'export function Clean() { return <div>text</div> }\n')
+      const green = runGuard(dir)
+      expect(green.status, green.stdout + green.stderr).toBe(0)
+      expect(reportedRuleIds(green).has('G47')).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G45 列表注册表 filters / 分页档位：越界档位与未消费 filters 观测，合规即消失（advisory）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g45-'))
+    const registry = join(dir, 'features', 'admin', 'model', 'configs', 'registry.ts')
+    const list = join(dir, 'features', 'admin', 'ui', 'config-list.tsx')
+    try {
+      mkdirSync(dirname(registry), { recursive: true })
+      mkdirSync(dirname(list), { recursive: true })
+      writeFileSync(
+        registry,
+        [
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'logs',",
+          "    route: '/admin/logs',",
+          "    kind: 'list',",
+          "    port: 'listLogs',",
+          '    defaultPageSize: 30,',
+          '    filters: [{ key: \'status\', labelKey: \'admin.column.status\', kind: \'text\' }],',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      writeFileSync(list, 'export function ConfigList() { return null }\n')
+      const observed = runGuard(dir)
+      expect(observed.status, observed.stdout + observed.stderr).toBe(0)
+      const observedOut = observed.stdout + observed.stderr
+      expect(observedOut).toContain('G45')
+      expect(observedOut).toContain('30')
+
+      // 合规：档位 20 + config-list 消费 filters 声明 → 观测消失。
+      writeFileSync(
+        registry,
+        [
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'logs',",
+          "    route: '/admin/logs',",
+          "    kind: 'list',",
+          "    port: 'listLogs',",
+          '    defaultPageSize: 20,',
+          '    filters: [{ key: \'status\', labelKey: \'admin.column.status\', kind: \'text\' }],',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      writeFileSync(
+        list,
+        [
+          'export function ConfigList(props: { config: { filters?: unknown[] } }) {',
+          '  const declaredFilters = props.config.filters ?? []',
+          '  return declaredFilters.length',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const clean = runGuard(dir)
+      expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+      expect(clean.stdout + clean.stderr).not.toContain('G45')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G46 表单 dirty 纪律：未落地 dirty 声明跳过；出现声明后缺导出 / 凭证排除即观测（advisory）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g46-'))
+    const form = join(dir, 'features', 'admin', 'ui', 'config-form.tsx')
+    try {
+      mkdirSync(dirname(form), { recursive: true })
+      // 未出现 dirty 声明：规则跳过，不算观测。
+      writeFileSync(form, 'export function ConfigForm() { return null }\n')
+      const skipped = runGuard(dir)
+      expect(skipped.status, skipped.stdout + skipped.stderr).toBe(0)
+      expect(skipped.stdout + skipped.stderr).not.toContain('G46')
+
+      // dirty 已声明，但未导出 dirty 判定 / 未挂 useBlocker，且比较未排除 password 字段。
+      writeFileSync(
+        form,
+        [
+          'export function ConfigForm() {',
+          '  const dirty = false',
+          '  return dirty',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const observed = runGuard(dir)
+      expect(observed.status, observed.stdout + observed.stderr).toBe(0)
+      expect(observed.stdout + observed.stderr).toContain('G46')
+
+      // 合规：离开拦截 hook 调用证据 + 比较函数排除 password 字段 + clean 时保存禁用 → 观测消失。
+      writeFileSync(
+        form,
+        [
+          'export function ConfigForm() {',
+          '  const dirty = false',
+          '  const guard = useLeaveGuard(() => !dirty)',
+          "  const isPassword = (field: { kind: string }) => field.kind === 'password'",
+          '  return guard ?? isPassword ?? !dirty',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const clean = runGuard(dir)
+      expect(clean.status, clean.stdout + clean.stderr).toBe(0)
+      expect(clean.stdout + clean.stderr).not.toContain('G46')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

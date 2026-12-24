@@ -109,6 +109,7 @@ function toOrderQuery(query: AdminPaymentOrderQuery = {}): OrderQuery {
 function toReconciliationQuery(query: AdminPaymentReconciliationQuery = {}): ReconciliationQuery {
   const mapped: ReconciliationQuery = {}
   if (query.status !== undefined) mapped.status = query.status
+  if (query.provider !== undefined) mapped.provider = query.provider
   if (query.from !== undefined) mapped.from = query.from
   if (query.to !== undefined) mapped.to = query.to
   if (query.page !== undefined) mapped.page = query.page
@@ -166,6 +167,7 @@ function orderToView(order: PaymentOrder): AdminPaymentOrderView {
     id: order.ID,
     userId: order.UserID,
     productId: order.ProductID,
+    productName: order.ProductName ?? '',
     provider: order.Provider,
     providerOrderId: order.ProviderOrderID,
     tradeNo: order.TradeNo,
@@ -191,6 +193,7 @@ function reportToView(report: ReconcileReport): AdminPaymentReconcileReport {
     runId: report.RunID,
     checked: report.Checked,
     mismatched: report.Mismatched,
+    provider: report.Provider ?? '',
     items: report.Items ?? [],
   }
 }
@@ -279,6 +282,11 @@ function settingsToWire(write: AdminPaymentSettingsWrite): PaymentSettingsWrite 
   }
 }
 
+/** 后端 DurationMode 缺省空串 = days；仅 'permanent' 显式归一，其余回落 days。 */
+function normalizeDurationMode(raw: string | undefined): 'days' | 'permanent' {
+  return raw === 'permanent' ? 'permanent' : 'days'
+}
+
 function productToView(product: Product): AdminPaymentProduct {
   return {
     id: product.ID,
@@ -291,6 +299,7 @@ function productToView(product: Product): AdminPaymentProduct {
     active: product.Active,
     storageBytes: product.StorageBytes,
     storageDays: product.StorageDays,
+    durationMode: normalizeDurationMode(product.DurationMode),
     perUserLimit: product.PerUserLimit,
   }
 }
@@ -312,6 +321,7 @@ function productToRow(product: Product): AdminRow {
     microcredits: product.Microcredits,
     storageBytes: product.StorageBytes,
     storageDays: product.StorageDays,
+    durationMode: product.DurationMode ?? '',
     perUserLimit: product.PerUserLimit,
     active: product.Active,
     status: product.Active ? 'active' : 'disabled',
@@ -330,6 +340,7 @@ function productToWire(product: AdminPaymentProduct): Product {
     Active: product.active,
     StorageBytes: product.storageBytes,
     StorageDays: product.storageDays,
+    DurationMode: product.durationMode,
     PerUserLimit: product.perUserLimit,
   }
 }
@@ -349,6 +360,8 @@ export function createPaymentAdminPorts(
       const rows: AdminRow[] = orders.map((order) => ({
         order: order.ID,
         user: order.UserID,
+        productName: order.ProductName ?? '',
+        provider: order.Provider,
         amount: `${order.AmountCents} ${order.Currency}`.trim(),
         status: order.Status,
         time: order.CreatedAt,
@@ -366,6 +379,7 @@ export function createPaymentAdminPorts(
         day: run.Day,
         checked: run.Checked,
         mismatched: run.Mismatched,
+        provider: run.Provider ?? '',
         status: run.Status,
         time: run.CreatedAt,
       }))
@@ -407,10 +421,11 @@ export function createPaymentAdminPorts(
 
     async runPaymentReconciliation(
       day: string,
+      provider?: string,
       signal?: AbortSignal,
     ): Promise<AdminPaymentReconcileResult> {
       try {
-        const report = await payment.runReconciliation(day, signal)
+        const report = await payment.runReconciliation(day, provider, signal)
         return { ok: true, report: reportToView(report) }
       } catch (err) {
         return { ok: false, ...toFailure(err) }

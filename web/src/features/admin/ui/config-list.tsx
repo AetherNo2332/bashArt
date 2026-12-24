@@ -3,6 +3,9 @@ import { useT } from '@/i18n/react'
 import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/dialog'
+import { Input } from '@/shared/ui/input'
+import { Select } from '@/shared/ui/select'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { AdminConfigData } from '../hooks/use-admin-data'
 import { useAdminAction } from '../hooks/use-admin-action'
 import { actionDisabled } from '../model/action'
@@ -43,6 +46,9 @@ const CHANNEL_MODEL_ROW_INTENTS: readonly AdminActionIntent[] = [
   // 逻辑模型目录：编辑直接打开编辑器弹窗。
   'editLogicalModel',
 ]
+
+/** 分页档位（固定 20 / 50 / 100；与渠道工作区分页一致）。 */
+const PAGE_SIZES = ['20', '50', '100'] as const
 
 function cellValue(row: AdminRow, columnKey: string): AdminRow[string] {
   return row[columnKey] ?? null
@@ -115,6 +121,19 @@ export function ConfigList(props: {
   // 工具栏只有一个导入动作，用单个 ref 承载隐藏文件选择器。
   const importFileRef = useRef<HTMLInputElement>(null)
   const hasDetail = props.config.detail !== undefined
+
+  // 声明式筛选条：仅在控制器提供回写回调时渲染（夹具 / 只读空态不挂交互控件）。
+  const declaredFilters = props.config.filters ?? []
+  const activeFilters = props.data.filters ?? {}
+  const hasFilterBar = declaredFilters.length > 0 && props.data.setFilter !== undefined
+
+  // 声明式分页器：总条数 > 0 且控制器提供回写回调时渲染。
+  const pageSize = props.data.pageSize ?? 20
+  const total = props.data.total
+  const page = props.data.page ?? 1
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
+  const currentPage = Math.min(page, pageCount)
+  const hasPager = props.data.setPage !== undefined && total > 0
 
   const toolbarActions = (props.config.actions ?? []).map((action) => {
     const disabled = actionDisabled(action, unavailable)
@@ -198,6 +217,49 @@ export function ConfigList(props: {
 
   return (
     <div className="flex flex-col gap-3">
+      {hasFilterBar ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {declaredFilters.map((filter) => {
+            const value = activeFilters[filter.key] ?? ''
+            if (filter.kind === 'select') {
+              return (
+                <Select
+                  key={filter.key}
+                  aria-label={t(filter.labelKey as MessageKey)}
+                  value={value}
+                  options={(filter.options ?? []).map((option) => ({
+                    value: option.value,
+                    label: t(option.labelKey as MessageKey),
+                  }))}
+                  placeholder={t('admin.filter.all')}
+                  onValueChange={(next) => props.data.setFilter?.(filter.key, next)}
+                />
+              )
+            }
+            return (
+              <Input
+                key={filter.key}
+                aria-label={t(filter.labelKey as MessageKey)}
+                value={value}
+                placeholder={filter.placeholderKey ? t(filter.placeholderKey as MessageKey) : undefined}
+                onChange={(event) => props.data.setFilter?.(filter.key, event.target.value)}
+              />
+            )
+          })}
+          {Object.keys(activeFilters).length > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                declaredFilters.forEach((filter) => props.data.setFilter?.(filter.key, ''))
+              }
+            >
+              {t('admin.list.clearFilters')}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
       {toolbarActions.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">{toolbarActions}</div>
       ) : null}
@@ -419,6 +481,44 @@ description={confirmDescription(actionApi.confirmState.intent)}
           </table>
         </div>
       )}
+
+      {hasPager ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2 text-caption text-muted">
+          <span className="tabular-nums">
+            {t('admin.list.pageOf', { page: String(currentPage), total: String(pageCount) })}
+          </span>
+          <div className="flex items-center gap-2">
+            <Select
+              className="w-28"
+              aria-label={t('admin.list.pageSize')}
+              value={String(pageSize)}
+              options={PAGE_SIZES.map((size) => ({ value: size, label: size }))}
+              onValueChange={(next) => {
+                props.data.setPageSize?.(Number(next))
+                props.data.setPage?.(1)
+              }}
+            />
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={currentPage <= 1}
+              aria-label={t('admin.list.pagePrev')}
+              onClick={() => props.data.setPage?.(currentPage - 1)}
+            >
+              <ChevronLeft className="size-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={currentPage >= pageCount}
+              aria-label={t('admin.list.pageNext')}
+              onClick={() => props.data.setPage?.(currentPage + 1)}
+            >
+              <ChevronRight className="size-4" />
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {hasDetail && selected !== null ? (
         <DetailDrawer

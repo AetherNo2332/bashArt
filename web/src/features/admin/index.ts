@@ -87,6 +87,13 @@ export type { AdminConfigData } from './hooks/use-admin-data'
 /** 纯求值：额度账本行状态判定（无 IO / 无外部规则），经门面供装配层映射复用。 */
 export { resolveGrantStatus } from './model/grant-status'
 export { channelFromRow, channelModelFromRow } from './model/channel-workspace'
+/** 推广 / 返佣轴纯投影（wire DTO ↔ 域视图，无 IO），供装配层适配器映射复用。 */
+export {
+  commissionRecordToRow,
+  adminPromoterWireToView,
+  eligibilityWireToView,
+  bonusPolicyWireToSnapshot,
+} from './model/affiliate'
 export type {
   AdminConfig,
   AdminBatchResult,
@@ -95,6 +102,7 @@ export type {
   AdminDataStatus,
   AdminUserQuery,
   AdminLoginLogQuery,
+  AdminEmailLogQuery,
   AdminPaymentOrderQuery,
   AdminPaymentOrderResult,
   AdminPaymentOrderView,
@@ -127,6 +135,10 @@ export type {
   ChannelWriteInput,
   BillingBulkResolveResult,
   BillingResolveDraft,
+  AdminLedgerQuery,
+  AdminRedeemBatchQuery,
+  AdminRedeemCodeQuery,
+  AdminBillingOrderQuery,
   RedeemBatchCreateResult,
   RedeemBatchDraft,
   GapId,
@@ -193,4 +205,8 @@ export type {
   AdminFeedbackQuery,
   AdminFeedbackHandleDraft,
   AdminFeedbackHandleResult,
+  AdminAffiliateEligibility,
+  AdminAffiliateBonusPolicy,
+  AdminAffiliateBonusPolicySnapshot,
+  AdminAffiliateCommissionQuery,
 } from './model/types'

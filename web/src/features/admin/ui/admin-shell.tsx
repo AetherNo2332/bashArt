@@ -6,7 +6,7 @@ import { useAdminConfigData, type AdminConfigData } from '../hooks/use-admin-dat
 import { emptyLogQuery } from '../model/log-query'
 import { configById, type ResolvedRoute } from '../model/route'
 import type { AdminPorts } from '../model/ports'
-import type { AdminConfig, AnalyticsLogQuery } from '../model/types'
+import type { AdminConfig, AdminCurrentActor, AnalyticsLogQuery } from '../model/types'
 import { AdminTopBar } from './admin-top-bar'
 import { ConfigForm } from './config-form'
 import { ConfigList } from './config-list'
@@ -22,6 +22,7 @@ import { ModelDefaultsPane } from './model-defaults-pane'
 import { AssetsPolicyPane } from './assets-policy-pane'
 import { SystemPerformancePane } from './system-performance-pane'
 import { FeedbackInboxPane } from './feedback-inbox-pane'
+import { AffiliatePolicyPane } from './affiliate/affiliate-policy-pane'
 import { ProviderCatalogWizard } from './provider-catalog-wizard'
 import { ResponseInterceptionPane } from './response-interception-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
@@ -42,6 +43,7 @@ function ConfigBody(props: {
   onReload: () => void
   logQuery: AnalyticsLogQuery
   onLogQueryChange: (next: AnalyticsLogQuery) => void
+  currentActor?: AdminCurrentActor
   onNavigate?: (to: string) => void
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
@@ -108,6 +110,9 @@ function ConfigBody(props: {
   if (props.config.kind === 'feedback-inbox') {
     return <FeedbackInboxPane ports={props.ports} />
   }
+  if (props.config.kind === 'affiliate-policy') {
+    return <AffiliatePolicyPane ports={props.ports} />
+  }
   if (props.config.kind === 'provider-catalog') {
     return (
       <ProviderCatalogWizard
@@ -123,7 +128,7 @@ function ConfigBody(props: {
     )
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
-  if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />
+  if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} currentActor={props.currentActor} />
   return <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
 }
 
@@ -131,6 +136,7 @@ export function AdminShell(props: {
   route: ResolvedRoute
   ports?: AdminPorts
   headerAccount?: ReactNode
+  currentActor?: AdminCurrentActor
   onNavigate?: (to: string) => void
 }) {
   const t = useT()
@@ -154,6 +160,7 @@ export function AdminShell(props: {
         onReload={reload}
         logQuery={logQuery}
         onLogQueryChange={setLogQuery}
+        currentActor={props.currentActor}
         onNavigate={props.onNavigate}
       />
     </PageFrame>

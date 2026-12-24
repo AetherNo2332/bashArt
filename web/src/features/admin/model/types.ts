@@ -37,6 +37,7 @@ export type ConfigKind =
   | 'feedback-inbox'
   | 'response-interception'
   | 'provider-catalog'
+  | 'affiliate-policy'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -81,6 +82,26 @@ export interface ConfigColumn {
   labelKey: string
   /** 列值渲染描述符：'badge' 表示按状态徽章渲染。 */
   toneKey?: string
+}
+
+/** 列表筛选项控件种类（声明式渲染：config-list 据此选输入控件）。 */
+export type ConfigFilterKind = 'text' | 'select'
+
+/**
+ * 列表筛选项声明：一条筛选 = 一条查询参数轴。
+ * - `key` 是域内草稿键；透传到端口查询对象的参数名缺省回退 `key`，可由 `paramKey` 覆盖；
+ * - 选项表（select）与字段声明同源，不另写第二份候选枚举；
+ * - 筛选项只声明「筛什么 / 什么控件」，具体失败语义与空值不下发由适配层裁决。
+ */
+export interface ConfigFilter {
+  key: string
+  labelKey: string
+  kind: ConfigFilterKind
+  options?: readonly FieldOption[]
+  /** 透传到端口查询对象的参数名；缺省回退 `key`。 */
+  paramKey?: string
+  /** 文本框占位文案 key（text 控件）。 */
+  placeholderKey?: string
 }
 
 /**
@@ -178,6 +199,10 @@ export interface AdminConfig {
   actions?: readonly ConfigAction[]
   /** 行内动作（按行触发）；与工具栏 `actions` 分开声明。 */
   rowActions?: readonly ConfigRowAction[]
+  /** 声明式筛选项（config-list 据此渲染筛选条）；缺省即无筛选条。 */
+  filters?: readonly ConfigFilter[]
+  /** 默认每页条数；缺省 20。分页档位固定 20 / 50 / 100。 */
+  defaultPageSize?: number
   /** 行次级抽屉（明细 / 单码列表）；缺省即纯列表。 */
   detail?: ConfigDetail
 }
@@ -201,6 +226,9 @@ export interface AdminListPage<T> {
   rows: T[]
   total: number
   page: number
+  pageSize?: number
+  /** 能力包回传的统计快照（如邮件日志 last_24h）；键名由能力包合同定义。 */
+  stats?: Record<string, number>
 }
 
 /** 平台存储连接自检结论（经装配层从资产能力包 DTO 归一为域形状）。 */
@@ -438,6 +466,13 @@ export interface AdminStorageOverviewView {
   effectiveBytes: number
   baseBytes: number
   grants: AdminStorageGrantRow[]
+  /** 配额超额 / 宽限过期 / 只读（后端读路径派生，前端不重算；缺省按未超额）。 */
+  overLimit?: boolean
+  overLimitSince?: string
+  graceExpired?: boolean
+  readOnly?: boolean
+  purchasedBytes?: number
+  nextExpiresAt?: string
 }
 
 /** 发放额度草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
@@ -566,6 +601,8 @@ export interface AdminPromoterView {
   paidInviteeCount: number
   commissionCount: number
   totalCommissionMicrocredits: number
+  /** 被邀请人订单本金聚合（读时投影，分；后端 identity 目录端口已脱敏，前端不造掩码）。 */
+  rechargeAmountCents: number
 }
 
 /** 返佣策略快照（推广人资格联动语义的来源；未接通返回 null）。 */
@@ -575,6 +612,32 @@ export interface AffiliateSettingsView {
   rateBps: number
 }
 
+/** 后台佣金列表查询（1-based；缺省由适配层归一到 1 / 默认页大小）。 */
+export interface AdminAffiliateCommissionQuery {
+  page?: number
+  pageSize?: number
+}
+
+/** 推广资格判定视图（后端 `EligibilityView`；available=false 走既有 unavailable 空态）。 */
+export interface AdminAffiliateEligibility {
+  available: boolean
+  enabled: boolean
+  mode: string
+  rateBps: number
+}
+
+/** 注册赠送 / 每日签到赠送策略快照（金额单位微积分；0 表示该赠送关闭）。 */
+export interface AdminAffiliateBonusPolicy {
+  signupBonusMicrocredits: number
+  checkinBonusMicrocredits: number
+}
+
+/** 赠送策略读轴快照：策略文档 + CAS 修订号（revision=0 表示尚无持久化行）。 */
+export interface AdminAffiliateBonusPolicySnapshot {
+  policy: AdminAffiliateBonusPolicy
+  revision: number
+}
+
 /** 登录日志筛选（复用 audit 台账；method/result 取自 metadata）。 */
 export interface AdminLoginLogQuery {
   actorUserId?: string
@@ -582,6 +645,18 @@ export interface AdminLoginLogQuery {
   method?: string
   result?: string
   ip?: string
+  keyword?: string
+  from?: string
+  to?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 邮件日志筛选（mail 能力包 logQuery；词表 status=sent/failed/skipped、purpose=login/change_email/reset_password/verify_email/test）。 */
+export interface AdminEmailLogQuery {
+  keyword?: string
+  purpose?: string
+  status?: string
   from?: string
   to?: string
   page?: number
@@ -606,6 +681,7 @@ export interface AdminPaymentOrderQuery {
 /** 支付对账批次列表筛选（映射为 payment 能力包 ReconciliationQuery）。 */
 export interface AdminPaymentReconciliationQuery {
   status?: string
+  provider?: string
   from?: string
   to?: string
   page?: number
@@ -623,6 +699,7 @@ export interface AdminPaymentReconciliationItemQuery {
 export interface AdminPaymentReconcileReport {
   day: string
   runId: string
+  provider: string
   checked: number
   mismatched: number
   items: string[]
@@ -633,6 +710,7 @@ export interface AdminPaymentOrderView {
   id: string
   userId: string
   productId: string
+  productName: string
   provider: string
   providerOrderId: string
   tradeNo: string
@@ -691,6 +769,15 @@ export interface AdminUserGroupDraft {
   channelIds?: string[]
 }
 
+/**
+ * 当前会话管理员投影（只读快照）。来源是应用装配层注入的身份会话，
+ * 不新增后端端点；视图据此判定「正在编辑自己」的自我编辑限制（U2）。
+ */
+export interface AdminCurrentActor {
+  userId: string
+  role: string
+}
+
 /** 新建用户草稿（管理员表单；凭据由后台创建，不经过自助注册链路）。 */
 export interface AdminUserDraft {
   username: string
@@ -699,6 +786,7 @@ export interface AdminUserDraft {
   password: string
   displayName: string
   role: string
+  status: string
   userGroup: string
   isPromoter: boolean
 }
@@ -734,6 +822,8 @@ export interface AdminUserDetailView {
   phone: string
   createdAt: string
   lastLoginAt: string
+  /** 主身份 provider（联邦绑定集合的第一来源；未绑定为空串）。 */
+  provider: string
   identities: AdminUserIdentityBinding[]
 }
 
@@ -1339,6 +1429,45 @@ export interface AdminPaymentProduct {
   storageBytes: number
   storageDays: number
   perUserLimit: number
+  durationMode: 'days' | 'permanent'
+}
+
+/** 跨用户账本流水筛选（映射为 billing 能力包 LedgerQuery）。 */
+export interface AdminLedgerQuery {
+  user?: string
+  entryType?: string
+  from?: string
+  to?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 兑换批次列表筛选（映射为 billing 能力包 RedeemBatchQuery）。 */
+export interface AdminRedeemBatchQuery {
+  status?: string
+  keyword?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 兑换单码列表筛选（映射为 billing 能力包 RedeemCodeQuery）。 */
+export interface AdminRedeemCodeQuery {
+  status?: string
+  keyword?: string
+  page?: number
+  pageSize?: number
+}
+
+/** 账单订单列表筛选（映射为 billing 能力包 OrderQuery）。 */
+export interface AdminBillingOrderQuery {
+  user?: string
+  capability?: string
+  status?: string
+  keyword?: string
+  from?: string
+  to?: string
+  page?: number
+  pageSize?: number
 }
 
 /**
@@ -1369,23 +1498,25 @@ export type AdminPerformanceSnapshotResult =
  */
 export type { AdminFeedbackRow, AdminFeedbackPage }
 
-/** 管理端反馈列表筛选；status / kind 为 null 即不过滤（空串同样不下发）。 */
+/** 管理端反馈列表筛选；status / kind / keyword 为 null 即不过滤（空串同样不下发）。keyword 命中 title/content/contact。 */
 export interface AdminFeedbackQuery {
   page: number
   pageSize: number
   status: string | null
   kind: string | null
+  keyword: string | null
 }
 
-/** 反馈处置草稿（管理员表单）：新状态 + 备注；空备注字符串表示显式清空。 */
+/** 反馈处置草稿（管理员表单）：新状态 + 内部备注 + 可见回复；空字符串表示显式清空对应字段。 */
 export interface AdminFeedbackHandleDraft {
   status: string
   note: string
+  reply: string
 }
 
-/** 反馈处置回执：成功携带后端返回的整行；失败保留分类化原因。 */
+/** 反馈处置回执：成功携带后端返回的整行（硬删除 204 无行，可缺省）；失败保留分类化原因。 */
 export type AdminFeedbackHandleResult =
-  | { ok: true; row: AdminFeedbackRow }
+  | { ok: true; row?: AdminFeedbackRow }
   | ({ ok: false } & AdminFailure)
 
 // ---------------------------------------------------------------------------

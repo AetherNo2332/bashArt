@@ -15,6 +15,7 @@ import { StatusBadge } from './controls/status-badge'
 import { StorageJobsSection } from './storage-jobs-section'
 import { formatBytes } from '../model/format'
 import { buildStorageResourceQuery, scopeFilterIncomplete } from '../model/resource-query'
+import { clampBatchSelection, isResourceReady } from '../model/storage-validation'
 import { useAdminAction } from '../hooks/use-admin-action'
 import type { AdminDeleteSummary, AdminPorts } from '../model/ports'
 import type { AdminRow, AdminStorageResourceStats } from '../model/types'
@@ -279,6 +280,10 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   }
 
   const openPreviewRow = async (row: AdminRow) => {
+    if (!isResourceReady(row)) {
+      setNotice({ tone: 'warning', text: t('admin.resources.preview.unavailable') })
+      return
+    }
     const ok = await openPreview(row)
     if (!ok) setNotice({ tone: 'danger', text: t('admin.resources.preview.unavailable') })
   }
@@ -289,14 +294,18 @@ export function StorageResourcesPanel(props: { ports: AdminPorts }) {
   }
 
   const confirmDeleteResources = async () => {
-    const ids = pendingDeleteIds ?? []
-    if (ids.length === 0 || deleting) return
+    const { ids: rawIds, truncated } = clampBatchSelection(pendingDeleteIds ?? [])
+    if (rawIds.length === 0 || deleting) return
     setPendingDeleteIds(null)
     setDeleting(true)
     setNotice(null)
+    if (truncated) {
+      // 批量上限 100（N7）：截断提示文案见共享补丁清单；此处先按上限提交，避免后端 fail-closed 拒绝。
+      setNotice({ tone: 'warning', text: t('admin.resources.delete.confirmDescription', { count: rawIds.length }) })
+    }
     let summary: AdminDeleteSummary
     try {
-      summary = await actionApi.deleteResources(ids)
+      summary = await actionApi.deleteResources(rawIds)
     } catch {
       setDeleting(false)
       // 端口调用失败：所选资源未被移除，保留选择以便重试，不伪造成功。

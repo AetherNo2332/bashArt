@@ -1,4 +1,5 @@
 import type {
+  AffiliateAdminPolicyPort,
   AffiliateAdminPort,
   AffiliateAdminPromoterPort,
   AffiliateSettingsPort,
@@ -90,7 +91,12 @@ import type {
   ProtocolMetadataDTO,
 } from '@/capabilities/protocol'
 import type { WorkbenchAdapter, WorkbenchToolDTO } from '@/capabilities/workbench'
-import { channelFromRow, resolveGrantStatus } from '@/features/admin'
+import {
+  bonusPolicyWireToSnapshot,
+  channelFromRow,
+  commissionRecordToRow,
+  resolveGrantStatus,
+} from '@/features/admin'
 import {
   POLICY_SETTING_SHAPES,
   policyShapeToRow,
@@ -117,6 +123,7 @@ import type {
   AdminPriceTierRecord,
   AdminListPage,
   AdminLoginLogQuery,
+  AdminEmailLogQuery,
   AdminReference,
   AdminPorts,
   UserPorts,
@@ -208,6 +215,9 @@ import type {
   AdminUserDetailView,
   AdminUserDraft,
   AdminUserGroupDraft,
+  AdminAffiliateCommissionQuery,
+  AdminAffiliateBonusPolicy,
+  AdminAffiliateBonusPolicySnapshot,
   AdminUserQuery,
   AdminUserUpdateDraft,
   AdminWriteResult,
@@ -235,6 +245,7 @@ export interface AdminPromoterView {
   paidInviteeCount: number
   commissionCount: number
   totalCommissionMicrocredits: number
+  rechargeAmountCents: number
 }
 
 export interface AdminAffiliateSettingsView {
@@ -1370,8 +1381,24 @@ function feedbackHandleFailure(err: unknown): AdminFeedbackHandleResult {
   }
 }
 
+/** 赠送策略写轴失败 → 分类回执；CAS 冲突（409 / conflict code）归一为 conflict，其余原样上报。 */
+function affiliateWriteFailure(err: unknown): AdminWriteResult {
+  const classified = err as Partial<{ kind: string; message: string; code: string; status: number }>
+  const kind = typeof classified.kind === 'string' && classified.kind !== '' ? classified.kind : 'unknown'
+  const code = typeof classified.code === 'string' ? classified.code : ''
+  const resolved =
+    kind === 'unknown' && (classified.status === 409 || code.includes('conflict')) ? 'conflict' : kind
+  return { ok: false, kind: resolved, message: typeof classified.message === 'string' ? classified.message : '' }
+}
+
 /** 详情 wire → 域投影；绑定提供方 / 用户名 / 头像透传，不补默认值。 */
 function detailFromWire(wire: AdminUserDetailWire): AdminUserDetailView {
+  const identities = (wire.identities ?? []).map((binding) => ({
+    provider: binding.provider,
+    subject: binding.subject,
+    providerUsername: binding.provider_username ?? '',
+    avatarUrl: binding.avatar_url ?? '',
+  }))
   return {
     userId: wire.user_id,
     username: wire.username,
@@ -1385,12 +1412,8 @@ function detailFromWire(wire: AdminUserDetailWire): AdminUserDetailView {
     phone: wire.phone,
     createdAt: wire.created_at,
     lastLoginAt: wire.last_login_at ?? '',
-    identities: (wire.identities ?? []).map((binding) => ({
-      provider: binding.provider,
-      subject: binding.subject,
-      providerUsername: binding.provider_username ?? '',
-      avatarUrl: binding.avatar_url ?? '',
-    })),
+    provider: identities[0]?.provider ?? '',
+    identities,
   }
 }
 
@@ -1442,6 +1465,8 @@ interface AuditFilterBase {
   actorUserId?: string
   result?: string
   ip?: string
+  method?: string
+  keyword?: string
   from?: string
   to?: string
 }
@@ -1724,7 +1749,9 @@ export function createAdminCapabilityPorts(
    * 推广人读轴注入（独立可选参数，与既有 `affiliate` 佣金轴并列，不改动其它端口实现）。
    * 未注入 / 调用失败 / 403 时 getAdminPromoter / getAffiliateSettings 诚实返回 null。
    */
-  affiliatePromoter?: AffiliateAdminPromoterPort & AffiliateSettingsPort,
+  affiliatePromoter?: AffiliateAdminPromoterPort &
+    AffiliateSettingsPort &
+    AffiliateAdminPolicyPort,
   /**
    * 管理端账户余额批量读轴（billing capability）。由主 agent 在 `route-modules.ts`
    * 注入 `billingRuntime.appBillingAdapter`；未注入 / 失败 / 403 时
@@ -1813,6 +1840,7 @@ export function createAdminCapabilityPorts(
           password: req.password,
           display_name: req.displayName.trim(),
           role: req.role,
+          status: req.status || undefined,
           user_group: req.userGroup.trim(),
           is_promoter: req.isPromoter,
         })
@@ -2052,6 +2080,7 @@ export function createAdminCapabilityPorts(
   }
 
   // ── AffiliatePorts 轴实现 ───────────────────────────────────────────
+  const affiliatePolicy: AffiliateAdminPolicyPort | undefined = affiliatePromoter
   const axisAffiliate: AffiliatePorts = {
     async getAdminPromoter(userId: string): Promise<AdminPromoterView | AffiliateUnavailable> {
       if (!affiliatePromoter) return null
@@ -2066,6 +2095,7 @@ export function createAdminCapabilityPorts(
           paidInviteeCount: toFiniteNumber(wire.stats.paid_invitee_count),
           commissionCount: toFiniteNumber(wire.stats.commission_count),
           totalCommissionMicrocredits: toFiniteNumber(wire.stats.total_commission_microcredits),
+          rechargeAmountCents: toFiniteNumber(wire.stats.recharge_amount_cents),
         }
       } catch {
         return null
@@ -2086,16 +2116,54 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async listAffiliateCommissions(): Promise<AdminListPage<AdminRow>> {
-      const result = await affiliate.commissions({ page: 1, page_size: 20 })
+    async listAffiliateCommissions(query?: AdminAffiliateCommissionQuery): Promise<AdminListPage<AdminRow>> {
+      const result = await affiliate.commissions({
+        page: query?.page,
+        page_size: query?.pageSize,
+      })
       const commissions = result.commissions ?? []
-      const rows: AdminRow[] = commissions.map((record) => ({
-        user: `${record.referrer_user_id} → ${record.referred_user_id}`,
-        kind: record.reference_key,
-        amount: toFiniteNumber(record.amount_microcredits),
-        time: record.created_at,
-      }))
+      const rows: AdminRow[] = commissions.map(commissionRecordToRow)
       return { rows, total: result.total, page: result.page }
+    },
+
+    async getAffiliateBonusPolicy(): Promise<AdminAffiliateBonusPolicySnapshot | AffiliateUnavailable> {
+      if (!affiliatePolicy) return null
+      try {
+        const wire = await affiliatePolicy.getBonusPolicy()
+        return bonusPolicyWireToSnapshot(wire)
+      } catch {
+        return null
+      }
+    },
+
+    async saveAffiliateBonusPolicy(
+      policy: AdminAffiliateBonusPolicy,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (!affiliatePolicy) return { ok: false, kind: 'unavailable', message: '' }
+      try {
+        const wire = await affiliatePolicy.saveBonusPolicy({
+          policy: {
+            signup_bonus_microcredits: policy.signupBonusMicrocredits,
+            checkin_bonus_microcredits: policy.checkinBonusMicrocredits,
+            revision: expectedRevision,
+          },
+          expected_revision: expectedRevision,
+        })
+        return { ok: true, key: 'affiliate-policy', revision: wire.revision ?? null }
+      } catch (err) {
+        return affiliateWriteFailure(err)
+      }
+    },
+
+    async resetAffiliateBonusPolicy(expectedRevision: number): Promise<AdminWriteResult> {
+      if (!affiliatePolicy) return { ok: false, kind: 'unavailable', message: '' }
+      try {
+        const wire = await affiliatePolicy.resetBonusPolicy(expectedRevision)
+        return { ok: true, key: 'affiliate-policy', revision: wire.revision ?? null }
+      } catch (err) {
+        return affiliateWriteFailure(err)
+      }
     },
 
   }
@@ -2109,6 +2177,8 @@ export function createAdminCapabilityPorts(
         actorUserId: query?.actorUserId,
         result: query?.result,
         ip: query?.ip,
+        method: query?.method,
+        keyword: query?.keyword,
         from: query?.from,
         to: query?.to,
       }
@@ -2146,6 +2216,7 @@ export function createAdminCapabilityPorts(
           page_size: query.pageSize,
           status: query.status ?? '',
           kind: query.kind ?? '',
+          keyword: query.keyword ?? '',
         })
       } catch {
         // 读轴失败 / 未接通：返回 null，面板展示不可用，不把「读不到」当成空收件箱。
@@ -2164,8 +2235,21 @@ export function createAdminCapabilityPorts(
         const row = await feedbackAdmin.handleFeedback(id, {
           status: draft.status,
           admin_note: draft.note,
+          reply: draft.reply,
         })
         return { ok: true, row }
+      } catch (err) {
+        return feedbackHandleFailure(err)
+      }
+    },
+
+    async deleteFeedback(id: string): Promise<AdminFeedbackHandleResult> {
+      if (feedbackAdmin === undefined || typeof feedbackAdmin.deleteFeedback !== 'function') {
+        return fallback.deleteFeedback?.(id) ?? { ok: false, kind: 'unavailable', message: '' }
+      }
+      try {
+        await feedbackAdmin.deleteFeedback(id)
+        return { ok: true }
       } catch (err) {
         return feedbackHandleFailure(err)
       }
@@ -2255,21 +2339,30 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async listEmailLogs(): Promise<AdminListPage<AdminRow>> {
-      const page = await mail.listLogs({ page: 1, pageSize: 20 })
+    async listEmailLogs(query?: AdminEmailLogQuery): Promise<AdminListPage<AdminRow>> {
+      const page = await mail.listLogs({
+        keyword: query?.keyword ?? '',
+        purpose: query?.purpose ?? '',
+        status: query?.status ?? '',
+        from: query?.from ?? '',
+        to: query?.to ?? '',
+        page: query?.page ?? 1,
+        pageSize: query?.pageSize ?? DEFAULT_PAGE_SIZE,
+      })
       const rows: AdminRow[] = page.logs.map((log) => ({
         id: log.id,
         recipient: log.toAddress,
         kind: log.purpose,
         status: log.status,
         subject: log.subject,
+        reason: log.reason,
         time: log.createdAt,
         error: log.error,
         stage: log.stage,
         durationMs: log.durationMs,
         smtpHost: log.smtpHost,
       }))
-      return { rows, total: page.total, page: page.page }
+      return { rows, total: page.total, page: page.page, pageSize: page.pageSize, stats: page.last24h }
     },
 
   }

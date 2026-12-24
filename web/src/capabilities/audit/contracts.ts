@@ -26,7 +26,10 @@ export interface AuditEntryWire {
   reason: string
   request_id: string
   trace_id: string
-  metadata: Record<string, string>
+  snapshot_username?: string
+  snapshot_display_name?: string
+  snapshot_account?: string
+  metadata?: Record<string, string>
   created_at: string
 }
 
@@ -51,6 +54,10 @@ export interface AuditLogQuery {
   ip?: string
   userAgent?: string
   sessionRef?: string
+  /** 登录方式（metadata.method 等值筛选）。 */
+  method?: string
+  /** 摘要 / 目标 / 快照关键字命中（后端在快照三列 + summary 上匹配）。 */
+  keyword?: string
   from?: string
   to?: string
   limit?: number
@@ -70,12 +77,25 @@ export interface AuditEntry {
   targetId: string
   summary: string
   reason: string
+  /** 追踪标识（后端 `request_id` / `trace_id`），未记录为空串。 */
+  requestId: string
+  traceId: string
+  /** 事件发生时点冻结的用户快照三列（L5），未记录为空串。 */
+  snapshotUsername: string
+  snapshotDisplayName: string
+  snapshotAccount: string
   metadata: Record<string, string>
   createdAt: string
   /** 登录方式（password / email / session / oauth），未记录为空串。 */
   method: string
   /** 结果（success / failure），未记录为空串。 */
   result: string
+  /** 来源 IP（metadata.ip），未记录为空串。 */
+  ip: string
+  /** 客户端 UA（metadata.user_agent），未记录为空串。 */
+  userAgent: string
+  /** 会话引用（metadata.session_ref），未记录为空串。 */
+  sessionRef: string
 }
 
 /** 分页台账结果。 */

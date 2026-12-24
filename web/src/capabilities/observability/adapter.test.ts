@@ -44,6 +44,7 @@ const PROCESS: ProcessSnapshotDTO = {
   build: {
     version: '1.2.3',
     revision: 'abcdef0',
+    build_time: '2026-12-23T08:00:00Z',
     database_driver: 'postgres',
     subsystems: ['identity', 'feedback'],
   },
@@ -53,7 +54,9 @@ describe('capabilities/observability adapter', () => {
   test('getSnapshot 读取完整快照，GET + credentials:include，wire 原样返回', async () => {
     const wire = {
       ...PROCESS,
+      status: 'healthy' as const,
       database: {
+        connected: true,
         ping_latency_ms: 1,
         max_open_connections: 20,
         open_connections: 3,
@@ -65,6 +68,10 @@ describe('capabilities/observability adapter', () => {
         max_lifetime_closed: 0,
       },
       redis: {
+        configured: true,
+        connected: true,
+        keys: 42,
+        pool: { hits: 9, misses: 1, timeouts: 0, total: 10, idle: 2, stale: 0, pending: 0 },
         version: '7.4.0',
         uptime_seconds: 10,
         used_memory_bytes: 1024,

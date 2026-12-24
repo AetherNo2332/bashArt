@@ -7,6 +7,7 @@ import { Input } from '@/shared/ui/input'
 import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import type { AdminRow } from '../../model/types'
+import { lockedRoleOptions, lockedStatusOptions } from '../../model/user-form-guards'
 
 /** 表单统一草稿（新建 / 编辑共用；编辑表单不修改用户名 / 邮箱 / 手机号 / 密码）。 */
 export interface UserFormDraft {
@@ -69,12 +70,18 @@ export function UsersFormDialog(props: {
   open: boolean
   mode: 'create' | 'edit'
   row?: AdminRow
+  /** 当前会话管理员正在编辑自己（U2）：锁停用 / 降级选项。 */
+  selfTarget?: boolean
+  /** 编辑目标当前角色（自我降级判定用）。 */
+  currentRole?: string
+  /** 分组选项（来自 listUserGroups，含 default）。 */
+  groupOptions?: AdminRow[]
   submitting: boolean
   onClose: () => void
   onSubmit: (draft: UserFormDraft) => void
 }) {
   const t = useT()
-  const { open, mode, row, submitting, onClose, onSubmit } = props
+  const { open, mode, row, selfTarget = false, currentRole = '', groupOptions = [], submitting, onClose, onSubmit } = props
   const [draft, setDraft] = useState<UserFormDraft>(() => initialDraft(mode, row))
 
   // 每次打开弹窗时按目标（新建 / 编辑）重置草稿，避免上一次输入残留。
@@ -83,6 +90,9 @@ export function UsersFormDialog(props: {
   }, [open, mode, row])
 
   const patch = (next: Partial<UserFormDraft>) => setDraft((prev) => ({ ...prev, ...next }))
+
+  const lockedStatuses = lockedStatusOptions(selfTarget)
+  const lockedRoles = lockedRoleOptions(selfTarget, currentRole)
 
   const emailRequired = draft.email.trim() === ''
   const usernameRequired = draft.username.trim() === ''
@@ -153,31 +163,48 @@ export function UsersFormDialog(props: {
                   options={ROLE_OPTIONS.map((option) => ({
                     value: option.value,
                     label: t(option.labelKey),
+                    disabled: lockedRoles.has(option.value),
                   }))}
                   value={draft.role}
                   onValueChange={(value) => patch({ role: value })}
                 />
               </label>
 
-              {mode === 'edit' ? (
-                <label className="flex flex-col gap-1.5">
-                  <span className="text-ui text-fg">{t('admin.users.field.status')}</span>
-                  <Select
-                    options={STATUS_OPTIONS}
-                    value={draft.status}
-                    onValueChange={(value) => patch({ status: value })}
-                  />
-                </label>
-              ) : null}
+              <label className="flex flex-col gap-1.5">
+                <span className="text-ui text-fg">{t('admin.users.field.status')}</span>
+                <Select
+                  options={STATUS_OPTIONS.map((option) => ({
+                    value: option.value,
+                    label: option.label,
+                    disabled: lockedStatuses.has(option.value),
+                  }))}
+                  value={draft.status}
+                  onValueChange={(value) => patch({ status: value })}
+                />
+              </label>
 
               <label className="flex flex-col gap-1.5">
                 <span className="text-ui text-fg">{t('admin.users.field.group')}</span>
-                <Input
+                <Select
+                  options={[
+                    ...(draft.userGroup !== '' &&
+                    !groupOptions.some((group) => String(group.code ?? '') === draft.userGroup)
+                      ? [{ value: draft.userGroup, label: draft.userGroup }]
+                      : []),
+                    ...groupOptions.map((group) => ({
+                      value: String(group.code ?? ''),
+                      label: String(group.name ?? group.code ?? ''),
+                    })),
+                  ]}
                   value={draft.userGroup}
-                  onChange={(event) => patch({ userGroup: event.target.value })}
+                  onValueChange={(value) => patch({ userGroup: value })}
                 />
               </label>
             </div>
+
+            {selfTarget ? (
+              <p className="text-caption text-muted">{t('admin.users.field.selfEditHint' as MessageKey)}</p>
+            ) : null}
 
             <div className="flex items-center justify-between gap-4">
               <div className="flex flex-col gap-1">

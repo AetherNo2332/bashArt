@@ -7,6 +7,12 @@ import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
 import { FieldRow } from '@/shared/ui/field-row'
+import {
+  ANNOUNCEMENT_CONTENT_MAX_RUNES,
+  ANNOUNCEMENT_IMAGE_ID_MAX_RUNES,
+  ANNOUNCEMENT_TITLE_MAX_RUNES,
+  validateAnnouncementDraft,
+} from '../../model/announcement-validation'
 import type { AdminRow, AnnouncementWriteInput } from '../../model/types'
 
 /**
@@ -44,8 +50,23 @@ export function AnnouncementDialog(props: {
   if (!props.open) return null
 
   const handleConfirm = () => {
-    if (title.trim() === '' || content.trim() === '') {
+    const errors = validateAnnouncementDraft({
+      title,
+      content,
+      imageResourceId,
+      level,
+    })
+    if (errors.title === 'empty') {
       setError('admin.error.empty')
+      return
+    }
+    if (
+      errors.title === 'too_long' ||
+      errors.content === 'too_long' ||
+      errors.imageResourceId === 'too_long' ||
+      errors.level === 'invalid_level'
+    ) {
+      setError('admin.error.invalid')
       return
     }
     setError(null)
@@ -73,6 +94,7 @@ export function AnnouncementDialog(props: {
           <Input
             id="announcement-title"
             value={title}
+            maxLength={ANNOUNCEMENT_TITLE_MAX_RUNES}
             onChange={(event) => setTitle(event.target.value)}
             placeholder={t('admin.field.title.placeholder')}
           />
@@ -81,6 +103,7 @@ export function AnnouncementDialog(props: {
           <Textarea
             id="announcement-content"
             rows={4}
+            maxLength={ANNOUNCEMENT_CONTENT_MAX_RUNES}
             value={content}
             onChange={(event) => setContent(event.target.value)}
             placeholder={t('admin.field.content.placeholder')}
@@ -90,6 +113,7 @@ export function AnnouncementDialog(props: {
           <Input
             id="announcement-image"
             value={imageResourceId}
+            maxLength={ANNOUNCEMENT_IMAGE_ID_MAX_RUNES}
             onChange={(event) => setImageResourceId(event.target.value)}
             placeholder={t('admin.field.imageResourceId.placeholder')}
           />

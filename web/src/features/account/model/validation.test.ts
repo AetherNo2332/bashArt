@@ -3,6 +3,7 @@ import {
   clampInt,
   validateChannelDraft,
   validateEmail,
+  validateFeedbackDraft,
   validateMemoryItem,
   validatePassword,
 } from './validation'
@@ -59,5 +60,32 @@ describe('资料与渠道校验', () => {
     expect(clampInt(20, 1, 9)).toBe(9)
     expect(clampInt(4.6, 1, 9)).toBe(5)
     expect(clampInt(Number.NaN, 1, 9)).toBe(1)
+  })
+
+  test('反馈草稿：标题必填、类型须在词表、长度上限', () => {
+    expect(
+      validateFeedbackDraft({ title: '', kind: 'bug', content: '', contact: '', attachmentIds: [] }),
+    ).toEqual({ title: 'empty' })
+    expect(
+      validateFeedbackDraft({ title: '标题', kind: 'weird', content: '', contact: '', attachmentIds: [] }),
+    ).toEqual({ kind: 'invalid' })
+    expect(
+      validateFeedbackDraft({
+        title: 't'.repeat(201),
+        kind: 'feature',
+        content: 'x'.repeat(20_001),
+        contact: 'c'.repeat(201),
+        attachmentIds: [],
+      }),
+    ).toEqual({ title: 'tooLong', content: 'tooLong', contact: 'tooLong' })
+    expect(
+      validateFeedbackDraft({
+        title: '标题',
+        kind: 'other',
+        content: '描述',
+        contact: 'alice@example.com',
+        attachmentIds: ['res-1'],
+      }),
+    ).toEqual({})
   })
 })

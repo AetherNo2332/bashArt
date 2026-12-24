@@ -344,6 +344,16 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     kind: 'list',
     port: 'listLoginLogs',
     columns: [COL_USER, COL_STATUS, COL_DEVICE, COL_TIME],
+    defaultPageSize: 20,
+    filters: [
+      {
+        key: 'actorUserId',
+        labelKey: 'admin.column.user',
+        kind: 'text',
+        paramKey: 'actorUserId',
+        placeholderKey: 'admin.users.searchPlaceholder',
+      },
+    ],
   },
   {
     id: 'email-logs',
@@ -479,6 +489,16 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     // 订单读轴、三条导出与查单 / 关单写面均已接通 payment 能力包，不再声明缺口。
     port: 'listPayments',
     columns: [COL_ORDER, COL_USER, COL_AMOUNT, COL_STATUS, COL_TIME],
+    defaultPageSize: 20,
+    filters: [
+      {
+        key: 'keyword',
+        labelKey: 'admin.logs.filter.keyword',
+        kind: 'text',
+        paramKey: 'keyword',
+        placeholderKey: 'admin.logs.filter.keywordPlaceholder',
+      },
+    ],
     rowActions: [
       { key: 'queryOrder', labelKey: 'admin.action.queryOrder', variant: 'outline', intent: 'queryPaymentOrder' },
       { key: 'closeOrder', labelKey: 'admin.action.closeOrder', variant: 'danger', intent: 'closePaymentOrder' },
@@ -926,6 +946,17 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getPolicySetting',
     fields: REFERRAL_SETTINGS_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
+  },
+  {
+    id: 'affiliate-policy',
+    group: 'C',
+    route: '/admin/settings/affiliate-policy',
+    titleKey: 'admin.config.affiliate-policy.title',
+    descriptionKey: 'admin.config.affiliate-policy.description',
+    // 赠送策略（affiliate 能力包）：注册 / 签到赠送额度编辑、CAS 保存与恢复默认，独立面板承载；
+    // 策略键与校验由能力包合同自持，注册表只声明页面形态与取数端口。
+    kind: 'affiliate-policy',
+    port: 'getAffiliateBonusPolicy',
   },
   {
     id: 'system-performance',

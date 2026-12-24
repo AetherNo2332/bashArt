@@ -78,14 +78,31 @@ export interface MemoryItem {
   updatedAt: number
 }
 
-export type FeedbackStatus = 'open' | 'archived'
+/** 反馈生命周期：pending 待处理 / processing 处理中 / resolved 已解决 / closed 已关闭。 */
+export type FeedbackStatus = 'pending' | 'processing' | 'resolved' | 'closed'
 
+/** 一条本人反馈投影（附件只存资源 id，不拉取素材元数据）。 */
 export interface FeedbackItem {
   id: string
-  type: string
+  kind: string
   status: FeedbackStatus
   title: string
+  contact: string
+  content: string
+  /** 管理员可见回复；未回复为空串。 */
+  reply: string
+  repliedAt: number
+  attachmentIds: string[]
   createdAt: number
+}
+
+/** 反馈提交草稿；contact 留空由后端回落快照邮箱 / 用户名。 */
+export interface AccountFeedbackDraft {
+  title: string
+  kind: string
+  content: string
+  contact: string
+  attachmentIds: string[]
 }
 
 /** 钱包余额（积分单位；由后端微积分换算，前端不做金额换算）。 */

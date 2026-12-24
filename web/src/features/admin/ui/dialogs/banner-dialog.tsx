@@ -7,7 +7,21 @@ import { InputNumber } from '@/shared/ui/input-number'
 import { Select } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import { FieldRow } from '@/shared/ui/field-row'
+import {
+  ANNOUNCEMENT_TITLE_MAX_RUNES,
+  BANNER_LINK_MAX_RUNES,
+  validateBannerLink,
+  validateBannerRuns,
+} from '../../model/announcement-validation'
 import type { AdminRow, BannerWriteInput } from '../../model/types'
+
+/** 窗口结束时刻不得早于开始时刻；两边都填才比较，空串表示未设置。 */
+function windowValid(startsAt: string, endsAt: string): boolean {
+  const start = Date.parse(startsAt.trim())
+  const end = Date.parse(endsAt.trim())
+  if (Number.isNaN(start) || Number.isNaN(end)) return true
+  return end >= start
+}
 
 /**
  * 常驻横幅编辑器弹窗（新建 / 编辑共用）。纯展示 + 回调；不直接发 IO，提交态与端口调用由 hook 注入。
@@ -61,8 +75,12 @@ export function BannerDialog(props: {
       setError('admin.error.empty')
       return
     }
-    setError(null)
     const titleRun = { text: title.trim() }
+    if (validateBannerLink(link) !== null || validateBannerRuns([titleRun]) !== null || !windowValid(startsAt, endsAt)) {
+      setError('admin.error.invalid')
+      return
+    }
+    setError(null)
     props.onSubmit({
       title: title.trim(),
       titleRuns: [titleRun],
@@ -90,6 +108,7 @@ export function BannerDialog(props: {
           <Textarea
             id="banner-title"
             rows={2}
+            maxLength={ANNOUNCEMENT_TITLE_MAX_RUNES}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder={t('admin.field.title.placeholder')}
@@ -121,6 +140,7 @@ export function BannerDialog(props: {
           <Input
             id="banner-link"
             value={link}
+            maxLength={BANNER_LINK_MAX_RUNES}
             onChange={(event) => setLink(event.target.value)}
             placeholder={t('admin.field.link.placeholder')}
           />

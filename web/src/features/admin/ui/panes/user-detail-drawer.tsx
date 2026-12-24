@@ -5,7 +5,8 @@ import type { MessageKey } from '@/i18n'
 import { Button } from '@/shared/ui/button'
 import { Notice } from '@/shared/ui/notice'
 import type { AdminPorts } from '../../model/ports'
-import type { AdminUserDetailView } from '../../model/types'
+import type { AdminCurrentActor, AdminUserDetailView } from '../../model/types'
+import { isSelfTarget } from '../../model/user-form-guards'
 import { PromoterHint } from '../promoter/promoter-hint'
 import { UserPromoterTab } from '../promoter/user-promoter-tab'
 import { useUserPromoter } from '../promoter/use-user-promoter'
@@ -44,11 +45,13 @@ interface NoticeState {
  */
 export function UserDetailDrawer(props: {
   userId: string | null
+  /** 当前会话管理员快照（装配层注入）；缺省视为非自我。 */
+  currentActor?: AdminCurrentActor
   onClose: () => void
   ports: AdminPorts
 }) {
   const t = useT()
-  const { userId, onClose, ports } = props
+  const { userId, currentActor, onClose, ports } = props
   const [detail, setDetail] = useState<AdminUserDetailView | null>(null)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -104,12 +107,14 @@ export function UserDetailDrawer(props: {
     [t('admin.users.detail.phone'), detail?.phone ?? ''],
     [t('admin.users.detail.role'), detail?.role ?? ''],
     [t('admin.users.detail.status'), detail?.status ?? ''],
+    [t('admin.users.detail.provider' as MessageKey), detail?.provider ?? ''],
     [t('admin.users.detail.group'), detail?.userGroup ?? ''],
     [t('admin.users.detail.createdAt'), detail?.createdAt ?? ''],
     [t('admin.users.detail.lastLoginAt'), detail?.lastLoginAt ?? ''],
   ]
 
   const isDisabled = detail?.status === 'disabled'
+  const selfTarget = isSelfTarget(currentActor, userId ?? '')
   const targetName = detail?.displayName || detail?.username || userId
 
   const runStatusAction = async () => {
@@ -259,13 +264,16 @@ export function UserDetailDrawer(props: {
                       <Button
                         variant="danger"
                         size="sm"
-                        disabled={actionSubmitting || detail === null}
+                        disabled={actionSubmitting || detail === null || selfTarget}
                         onClick={() => void runStatusAction()}
                       >
                         {t('admin.action.disable')}
                       </Button>
                     )}
                   </div>
+                  {selfTarget ? (
+                    <p className="text-caption text-muted">{t('admin.users.field.selfEditHint' as MessageKey)}</p>
+                  ) : null}
                 </div>
                 {actionNotice ? <Notice tone={actionNotice.tone}>{actionNotice.text}</Notice> : null}
               </section>

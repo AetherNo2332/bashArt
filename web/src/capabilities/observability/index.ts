@@ -5,8 +5,10 @@ export type {
   DatabaseStatsDTO,
   ObservabilityError,
   ObservabilityErrorCode,
+  ObservabilityStatusDTO,
   PerformanceSnapshotDTO,
   ProcessRuntimeDTO,
   ProcessSnapshotDTO,
+  RedisPoolStatsDTO,
   RedisStatsDTO,
 } from './contracts'

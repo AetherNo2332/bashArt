@@ -226,6 +226,7 @@ export interface AdminUserCreateRequest {
   password: string
   display_name: string
   role: string
+  status?: string
   user_group: string
   is_promoter: boolean
 }

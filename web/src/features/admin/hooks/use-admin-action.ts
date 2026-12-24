@@ -78,6 +78,8 @@ export interface ExportReconciliationDialogState {
 /** 手动对账日期对话框态（与 legacy 导出对话框分开：执行对账会写入对账批次）。 */
 export interface ReconcileDialogState {
   day: string
+  // 可选渠道标识；空串 = 后端回退到已启用渠道（P4）。
+  provider: string
   dayError: ExportDayError | null
   submitting: boolean
   error: string | null
@@ -218,6 +220,7 @@ groupDialog: GroupDialogState | null
   setDialogDay: (day: string) => void
   setDialogRecipient: (recipient: string) => void
   setReconcileDay: (day: string) => void
+  setReconcileProvider: (provider: string) => void
   confirmDialog: () => void
   confirmReconcile: () => void
   confirmOrderAction: () => void
@@ -545,6 +548,7 @@ setGroupDialog(null)
           setNotice(null)
           setReconcileDialog({
             day: previousBusinessDay(now()),
+            provider: '',
             dayError: null,
             submitting: false,
             error: null,
@@ -653,6 +657,10 @@ case 'createUserGroup':
     setReconcileDialog((current) =>
       current === null ? current : { ...current, day, dayError: null, error: null },
     )
+  }, [])
+
+  const setReconcileProvider = useCallback((provider: string) => {
+    setReconcileDialog((current) => (current === null ? current : { ...current, provider }))
   }, [])
 
   const cancelDialog = useCallback(() => {
@@ -1141,6 +1149,7 @@ const submitGroup = useCallback(
     if (reconcileDialog === null) return
     const rawDay = reconcileDialog.day
     const day = rawDay.trim()
+    const provider = reconcileDialog.provider.trim()
     const dayError = validateExportDay(day)
     if (dayError !== null) {
       setReconcileDialog((current) =>
@@ -1160,7 +1169,7 @@ const submitGroup = useCallback(
 
     let result: AdminPaymentReconcileResult
     try {
-      result = await ports.runPaymentReconciliation(day)
+      result = await ports.runPaymentReconciliation(day, provider || undefined)
     } catch (err) {
       const notice = writeFailureNotice('admin.reconcile.notice.failed', failureOf(err))
       setReconcileDialog((current) =>
@@ -1582,6 +1591,7 @@ groupDialog,
     setDialogDay,
     setDialogRecipient,
     setReconcileDay,
+    setReconcileProvider,
     confirmDialog,
     confirmReconcile,
     confirmOrderAction,

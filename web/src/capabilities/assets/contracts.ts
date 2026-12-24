@@ -60,6 +60,8 @@ export interface AssetsResource {
   /** `ready` / `uploading` / `blocked`；未知事实为空串。 */
   Status: string
   StorageLocID: string
+  /** 目录端口读时投影的显示名；端口缺失或账号未知时省略，不回落编造。 */
+  UserName?: string
 }
 
 /** 上传预留（后端 `Reservation`）。 */

@@ -2,11 +2,19 @@ import type {
   BillingAdminOrderReadPort,
   BillingAdminReadPort,
   BillingAdminWritePort,
+  LedgerQuery,
+  OrderQuery,
+  RedeemBatchQuery,
+  RedeemCodeQuery,
 } from '@/capabilities/billing'
 import { toFiniteNumber } from '@/foundation/normalize'
 import type {
+  AdminBillingOrderQuery,
+  AdminLedgerQuery,
   AdminListPage,
   AdminPorts,
+  AdminRedeemBatchQuery,
+  AdminRedeemCodeQuery,
   AdminRow,
   AdminWriteResult,
   BillingBulkResolveResult,
@@ -46,6 +54,52 @@ function classifyError(err: unknown): { kind: string; message: string } {
   }
 }
 
+/** 域账本筛选 → 能力包 LedgerQuery（只搬运已声明字段，空值不下发）。 */
+function toLedgerQuery(query: AdminLedgerQuery = {}): LedgerQuery {
+  const mapped: LedgerQuery = {}
+  if (query.user !== undefined) mapped.user_id = query.user
+  if (query.entryType !== undefined) mapped.entry_type = query.entryType
+  if (query.from !== undefined) mapped.from = query.from
+  if (query.to !== undefined) mapped.to = query.to
+  if (query.page !== undefined) mapped.page = query.page
+  if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
+}
+
+/** 域批次筛选 → 能力包 RedeemBatchQuery。 */
+function toBatchQuery(query: AdminRedeemBatchQuery = {}): RedeemBatchQuery {
+  const mapped: RedeemBatchQuery = {}
+  if (query.status !== undefined) mapped.status = query.status
+  if (query.keyword !== undefined) mapped.keyword = query.keyword
+  if (query.page !== undefined) mapped.page = query.page
+  if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
+}
+
+/** 域单码筛选 → 能力包 RedeemCodeQuery。 */
+function toCodeQuery(query: AdminRedeemCodeQuery = {}): RedeemCodeQuery {
+  const mapped: RedeemCodeQuery = {}
+  if (query.status !== undefined) mapped.status = query.status
+  if (query.keyword !== undefined) mapped.keyword = query.keyword
+  if (query.page !== undefined) mapped.page = query.page
+  if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
+}
+
+/** 域账单订单筛选 → 能力包 OrderQuery。 */
+function toOrderQuery(query: AdminBillingOrderQuery = {}): OrderQuery {
+  const mapped: OrderQuery = {}
+  if (query.user !== undefined) mapped.user_id = query.user
+  if (query.capability !== undefined) mapped.capability = query.capability
+  if (query.status !== undefined) mapped.status = query.status
+  if (query.keyword !== undefined) mapped.keyword = query.keyword
+  if (query.from !== undefined) mapped.from = query.from
+  if (query.to !== undefined) mapped.to = query.to
+  if (query.page !== undefined) mapped.page = query.page
+  if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
+}
+
 /**
  * 成功回执：revision 只来自后端真实版本字段。
  * billing 域仅 `Account`（手工调额回执）携带 CAS 版本；订单 / 批次 / 单码实体均无版本列，
@@ -75,8 +129,10 @@ export function createBillingAdminPorts(
   return {
     ...fallback,
 
-    async listCreditOperations(): Promise<AdminListPage<AdminRow>> {
-      const page = await billing.adminLedger()
+    async listCreditOperations(
+      query?: AdminLedgerQuery,
+    ): Promise<AdminListPage<AdminRow>> {
+      const page = await billing.adminLedger(toLedgerQuery(query))
       const entries = page.Entries ?? []
       const rows: AdminRow[] = entries.map((entry) => ({
         user: entry.UserID,
@@ -92,8 +148,10 @@ export function createBillingAdminPorts(
       return { rows, total: page.Total, page: page.Page }
     },
 
-    async listRedemptionCodes(): Promise<AdminListPage<AdminRow>> {
-      const page = await billing.redeemBatches()
+    async listRedemptionCodes(
+      query?: AdminRedeemBatchQuery,
+    ): Promise<AdminListPage<AdminRow>> {
+      const page = await billing.redeemBatches(toBatchQuery(query))
       const batches = page.Batches ?? []
       const rows: AdminRow[] = batches.map((batch) => ({
         code: batch.ID,
@@ -103,14 +161,19 @@ export function createBillingAdminPorts(
         time: batch.CreatedAt,
         count: batch.Count,
         redeemedCount: batch.RedeemedCount,
+        availableCount: batch.AvailableCount ?? 0,
+        expiredCount: batch.ExpiredCount ?? 0,
         disabled: batch.Disabled,
         expiresAt: displayExpiresAt(batch.ExpiresAt),
       }))
       return { rows, total: page.Total, page: page.Page }
     },
 
-    async listRedeemCodes(batchId: string): Promise<AdminListPage<AdminRow>> {
-      const page = await billing.redeemCodes(batchId)
+    async listRedeemCodes(
+      batchId: string,
+      query?: AdminRedeemCodeQuery,
+    ): Promise<AdminListPage<AdminRow>> {
+      const page = await billing.redeemCodes(batchId, toCodeQuery(query))
       const codes = page.Codes ?? []
       const rows: AdminRow[] = codes.map((code) => ({
         id: code.ID,
@@ -127,8 +190,10 @@ export function createBillingAdminPorts(
       return { rows, total: page.Total, page: page.Page }
     },
 
-    async listBillingOrders(): Promise<AdminListPage<AdminRow>> {
-      const page = await billing.listOrders()
+    async listBillingOrders(
+      query?: AdminBillingOrderQuery,
+    ): Promise<AdminListPage<AdminRow>> {
+      const page = await billing.listOrders(toOrderQuery(query))
       const orders = page.Orders ?? []
       const rows: AdminRow[] = orders.map((order) => ({
         order: order.ID,

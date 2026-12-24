@@ -303,8 +303,14 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     )
   }
 
-  async function runReconciliation(day: string, signal?: AbortSignal): Promise<ReconcileReport> {
-    return postJson<ReconcileReport>('/payment/admin/reconciliations', { day }, signal)
+  async function runReconciliation(
+    day: string,
+    provider?: string,
+    signal?: AbortSignal,
+  ): Promise<ReconcileReport> {
+    const trimmedProvider = (provider ?? '').trim()
+    const body = trimmedProvider !== '' ? { day, provider: trimmedProvider } : { day }
+    return postJson<ReconcileReport>('/payment/admin/reconciliations', body, signal)
   }
 
   async function queryOrder(id: string, signal?: AbortSignal): Promise<PaymentOrder> {
@@ -471,7 +477,7 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     listReconciliations: (query, signal) => run(() => listReconciliations(query, signal)),
     listReconciliationItems: (runId, query, signal) =>
       run(() => listReconciliationItems(runId, query, signal)),
-    runReconciliation: (day, signal) => run(() => runReconciliation(day, signal)),
+    runReconciliation: (day, provider, signal) => run(() => runReconciliation(day, provider, signal)),
     queryOrder: (id, signal) => run(() => queryOrder(id, signal)),
     closeOrder: (id, signal) => run(() => closeOrder(id, signal)),
     listChannelCatalog: (signal) => run(() => listChannelCatalog(signal)),

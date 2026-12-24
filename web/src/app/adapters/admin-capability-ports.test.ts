@@ -849,10 +849,18 @@ describe('admin 适配器：login-logs 登录事件过滤与分页', () => {
     targetId: '',
     summary: '',
     reason: '',
+    requestId: '',
+    traceId: '',
+    snapshotUsername: '',
+    snapshotDisplayName: '',
+    snapshotAccount: '',
     metadata: {},
     createdAt,
     method,
     result,
+    ip: '',
+    userAgent: '',
+    sessionRef: '',
   })
 
   const LOGIN_ACTIONS = [
@@ -1327,7 +1335,15 @@ describe('admin 适配器：邮件日志观测字段', () => {
     )
 
     const page = await ports.listEmailLogs()
-    expect(receivedQuery).toEqual({ page: 1, pageSize: 20 })
+    expect(receivedQuery).toEqual({
+      keyword: '',
+      purpose: '',
+      status: '',
+      from: '',
+      to: '',
+      page: 1,
+      pageSize: 20,
+    })
     expect(page).toEqual({
       rows: [
         {
@@ -1336,6 +1352,7 @@ describe('admin 适配器：邮件日志观测字段', () => {
           kind: 'verify_email',
           status: 'failed',
           subject: 'your code',
+          reason: 'smtp: 535',
           time: '2026-12-19T10:00:00Z',
           error: 'smtp: 535',
           stage: 'auth',
@@ -1345,6 +1362,8 @@ describe('admin 适配器：邮件日志观测字段', () => {
       ],
       total: 1,
       page: 1,
+      pageSize: 20,
+      stats: { failed: 1 },
     })
   })
 })
@@ -2788,7 +2807,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(151)
+    expect(Object.keys(ports).length).toBe(155)
     expect(assertAxisCoverage(ports)).toBe(28)
   })
 
@@ -2851,8 +2870,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     await expect(fallback.listSkills()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     await expect(fallback.listAgentLessons()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     // 反馈读轴未接通返回 null（不当作空收件箱）；处置写轴分类 unavailable。
-    await expect(fallback.listFeedbacks({ page: 1, pageSize: 20, status: null, kind: null })).resolves.toBeNull()
-    await expect(fallback.handleFeedback('fb-1', { status: 'resolved', note: '' })).resolves.toEqual({
+    await expect(fallback.listFeedbacks({ page: 1, pageSize: 20, status: null, kind: null, keyword: null })).resolves.toBeNull()
+    await expect(fallback.handleFeedback('fb-1', { status: 'resolved', note: '', reply: '' })).resolves.toEqual({
       ok: false,
       kind: 'unavailable',
       message: '',
@@ -2877,7 +2896,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
         sys_bytes: 3,
         gc_count: 0,
       },
-      build: { version: 'v', revision: 'r', database_driver: 'postgres' },
+      build: { version: 'v', revision: 'r', build_time: '', database_driver: 'postgres' },
     }
     const ports = portsWith({
       observability: {
@@ -2912,8 +2931,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       },
     })
 
-    await expect(ports.listFeedbacks({ page: 1, pageSize: 20, status: 'pending', kind: null })).resolves.toBeNull()
-    await expect(ports.handleFeedback('fb-1', { status: 'closed', note: 'n' })).resolves.toEqual({
+    await expect(ports.listFeedbacks({ page: 1, pageSize: 20, status: 'pending', kind: null, keyword: null })).resolves.toBeNull()
+    await expect(ports.handleFeedback('fb-1', { status: 'closed', note: 'n', reply: '' })).resolves.toEqual({
       ok: false,
       kind: 'forbidden',
       message: 'denied',

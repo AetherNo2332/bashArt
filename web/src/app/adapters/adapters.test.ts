@@ -1957,6 +1957,7 @@ describe('payment → admin 端口翻译', () => {
     ID: 'order-1',
     UserID: 'u1',
     ProductID: 'credits-100',
+    ProductName: '100 积分',
     Provider: 'testpay',
     ProviderOrderID: 'po-1',
     TradeNo: 'trade-1',
@@ -1999,7 +2000,7 @@ describe('payment → admin 端口翻译', () => {
         if (listReconciliationsError) throw listReconciliationsError
         return {
           Runs: [
-            { ID: 'run-1', Day: '2026-12-17', Status: 'done', Checked: 3, Mismatched: 0, CreatedAt: '2026-12-18T00:00:00Z' },
+            { ID: 'run-1', Day: '2026-12-17', Status: 'done', Checked: 3, Mismatched: 0, Provider: 'testpay', CreatedAt: '2026-12-18T00:00:00Z' },
           ],
           Total: 1,
           Page: 1,
@@ -2011,7 +2012,7 @@ describe('payment → admin 端口翻译', () => {
       },
       async runReconciliation(day: string) {
         if (listOrdersError) throw listOrdersError
-        return { Day: day, RunID: 'run-1', Checked: 1, Mismatched: 0, Items: [] }
+        return { Day: day, RunID: 'run-1', Checked: 1, Mismatched: 0, Provider: 'testpay', Items: [] }
       },
       async queryOrder(id: string) {
         if (listOrdersError) throw listOrdersError
@@ -2033,14 +2034,14 @@ describe('payment → admin 端口翻译', () => {
 
     const payments = await ports.listPayments()
     expect(payments).toEqual({
-      rows: [{ order: 'order-1', user: 'u1', amount: '1000 CNY', status: 'paid', time: '2026-12-18T00:00:00Z' }],
+      rows: [{ order: 'order-1', user: 'u1', productName: '100 积分', provider: 'testpay', amount: '1000 CNY', status: 'paid', time: '2026-12-18T00:00:00Z' }],
       total: 1,
       page: 1,
     })
 
     const reconciliations = await ports.listPaymentReconciliations()
     expect(reconciliations).toEqual({
-      rows: [{ id: 'run-1', day: '2026-12-17', checked: 3, mismatched: 0, status: 'done', time: '2026-12-18T00:00:00Z' }],
+      rows: [{ id: 'run-1', day: '2026-12-17', checked: 3, mismatched: 0, provider: 'testpay', status: 'done', time: '2026-12-18T00:00:00Z' }],
       total: 1,
       page: 1,
     })
@@ -2095,6 +2096,8 @@ describe('billing → admin 端口翻译', () => {
               CreatedBy: 'admin-1',
               Count: 2,
               RedeemedCount: 1,
+              AvailableCount: 1,
+              ExpiredCount: 0,
               Status: 'active',
               Microcredits: 500,
               Note: 'campaign',
@@ -2139,7 +2142,7 @@ describe('billing → admin 端口翻译', () => {
       },
       async disableBatch(id: string) {
         return {
-          ID: id, CreatedBy: 'admin-1', Count: 0, RedeemedCount: 0, Status: 'active',
+          ID: id, CreatedBy: 'admin-1', Count: 0, RedeemedCount: 0, AvailableCount: 0, ExpiredCount: 0, Status: 'active',
           Microcredits: 0, Note: '', CreatedAt: '2026-12-18T00:00:00Z',
           Disabled: true, DisabledAt: '2026-12-18T01:00:00Z', DisabledBy: 'admin-1', ExpiresAt: '', Codes: null,
         }
@@ -2153,7 +2156,7 @@ describe('billing → admin 端口翻译', () => {
       },
       async createRedeemBatch(input) {
         return {
-          ID: 'b1', CreatedBy: 'admin-1', Count: input.count, RedeemedCount: 0, Status: 'active',
+          ID: 'b1', CreatedBy: 'admin-1', Count: input.count, RedeemedCount: 0, AvailableCount: input.count, ExpiredCount: 0, Status: 'active',
           Microcredits: input.microcredits, Note: input.note ?? '', CreatedAt: '2026-12-18T00:00:00Z',
           Disabled: false, DisabledAt: '', DisabledBy: '', ExpiresAt: input.expiresAt ?? '',
           Codes: ['CODE-1', 'CODE-2'],
@@ -2218,6 +2221,8 @@ describe('billing → admin 端口翻译', () => {
           time: '2026-12-18T00:00:00Z',
           count: 2,
           redeemedCount: 1,
+          availableCount: 1,
+          expiredCount: 0,
           disabled: false,
           expiresAt: '2027-01-01T00:00:00Z',
         },
@@ -2517,6 +2522,7 @@ describe('identity admin → admin 目录写端口翻译', () => {
       password: 'secret123',
       displayName: ' Bob ',
       role: 'member',
+      status: 'active',
       userGroup: 'vip',
       isPromoter: true,
     })
@@ -2530,6 +2536,7 @@ describe('identity admin → admin 目录写端口翻译', () => {
         password: 'secret123',
         display_name: 'Bob',
         role: 'member',
+        status: 'active',
         user_group: 'vip',
         is_promoter: true,
       },
@@ -2544,7 +2551,7 @@ describe('identity admin → admin 目录写端口翻译', () => {
     await expect(
       failingPorts.createUser({
         username: 'bob', email: 'bob@example.com', phone: '', password: 'x',
-        displayName: '', role: 'member', userGroup: '', isPromoter: false,
+        displayName: '', role: 'member', status: 'active', userGroup: '', isPromoter: false,
       }),
     ).resolves.toEqual({ ok: false, kind: 'conflict', message: 'username taken' })
   })
@@ -2597,6 +2604,7 @@ describe('identity admin → admin 目录写端口翻译', () => {
       phone: '',
       createdAt: '2026-12-17T00:00:00Z',
       lastLoginAt: '',
+      provider: 'linuxdo',
       identities: [
         { provider: 'linuxdo', subject: 'sub-1', providerUsername: 'alice_ld', avatarUrl: '' },
       ],

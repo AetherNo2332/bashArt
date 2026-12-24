@@ -77,9 +77,10 @@ export interface PaymentAdminReadPort {
 export interface PaymentAdminWritePort {
   /**
    * 手动执行指定业务日（`YYYY-MM-DD`）对账：`POST /payment/admin/reconciliations`
-   * body `{day}`；返回后端真实 `ReconcileReport`（day 形如非法由后端判 400）。
+   * body `{day, provider?}`；`provider` 为空时后端回退到已启用渠道；返回后端真实
+   * `ReconcileReport`（day 形如非法由后端判 400）。
    */
-  runReconciliation(day: string, signal?: AbortSignal): Promise<ReconcileReport>
+  runReconciliation(day: string, provider?: string, signal?: AbortSignal): Promise<ReconcileReport>
   /**
    * 查询一笔订单的渠道最新状态：`POST /payment/admin/orders/{id}/query`，无 body。
    * 回执为后端应用凭据后的 `PaymentOrder`（terminal 订单原样返回）。

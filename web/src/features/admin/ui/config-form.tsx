@@ -7,6 +7,7 @@ import { InputNumber } from '@/shared/ui/input-number'
 import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
+import { useLeaveGuard } from '@/shared/hooks/use-leave-guard'
 import type { AdminConfigData } from '../hooks/use-admin-data'
 import { useAdminAction } from '../hooks/use-admin-action'
 import type { AdminPorts } from '../model/ports'
@@ -34,6 +35,23 @@ function initDraft(fields: readonly ConfigField[], record: AdminRow | null): Adm
     draft[field.key] = record?.[field.key] ?? fieldDefault(field)
   }
   return draft
+}
+
+/**
+ * 草稿是否相对基线发生改动。密码 / 凭证字段（kind: 'password'）不参与 dirty 判定：
+ * 凭证留空表示保留既有值，不回显也不应被当成一次真实修改。
+ * 导出供装配层做 SPA 路由离开拦截（`useBlocker` / 路由守卫）复用同一判定。
+ */
+export function hasUnsavedChanges(
+  fields: readonly ConfigField[],
+  draft: AdminRow,
+  baseline: AdminRow,
+): boolean {
+  for (const field of fields) {
+    if (field.kind === 'password') continue
+    if (String(draft[field.key] ?? '') !== String(baseline[field.key] ?? '')) return true
+  }
+  return false
 }
 
 function FieldControl(props: {
@@ -122,6 +140,7 @@ export function ConfigForm(props: {
   const t = useT()
   const fields = props.config.fields ?? []
   const [draft, setDraft] = useState<AdminRow>(() => initDraft(fields, props.data.record))
+  const [baseline, setBaseline] = useState<AdminRow>(() => initDraft(fields, props.data.record))
   const [saving, setSaving] = useState(false)
   const [probing, setProbing] = useState(false)
   const [notice, setNotice] = useState<FormNotice>(null)
@@ -129,6 +148,10 @@ export function ConfigForm(props: {
   const unavailable = props.data.status === 'unavailable'
   const locked = unavailable || saving || probing
   const actionApi = useAdminAction(props.ports)
+
+  const dirty = hasUnsavedChanges(fields, draft, baseline)
+  // 有未提交改动时拦截浏览器关闭 / 刷新；SPA 内路由切换守卫归 app 装配层。
+  useLeaveGuard(dirty)
 
   const scope = props.config.policyKey ?? props.config.id
   const record = props.data.record
@@ -138,13 +161,20 @@ export function ConfigForm(props: {
       ? record.revision
       : (record?.revisionByKey as Record<string, number> | undefined)
 
-  // 记录异步到达后，用后端真实值重置草稿；本地未提交修改不入库、不进导出。
+  // 记录异步到达后，用后端真实值重置草稿与基线；本地未提交修改不入库、不进导出。
   useEffect(() => {
-    setDraft(initDraft(fields, props.data.record))
+    const next = initDraft(fields, props.data.record)
+    setDraft(next)
+    setBaseline(next)
   }, [fields, props.data.record])
 
   const patch = (key: string, value: AdminRow[string]) =>
     setDraft((current) => ({ ...current, [key]: value }))
+
+  const handleReset = () => {
+    if (locked) return
+    setDraft({ ...baseline })
+  }
 
   const errorText = (code: FieldErrorCode): string => {
     if (code === 'empty') return t('admin.error.empty')
@@ -194,7 +224,8 @@ export function ConfigForm(props: {
   const actions: ReactNode = (props.config.actions ?? []).map((action) => {
     const isSave = action.key === 'save'
     const isProbe = action.key === 'probe'
-    const disabled = (action.disabled ?? unavailable) || saving || probing
+    const disabled =
+      (action.disabled ?? unavailable) || saving || probing || (isSave && !dirty)
     const onClick = isSave ? () => void handleSave() : isProbe ? () => void handleProbe() : undefined
     return (
       <Button
@@ -240,6 +271,7 @@ export function ConfigForm(props: {
         })}
       </div>
       {notice ? <Notice tone={notice.tone}>{notice.text}</Notice> : null}
+      {dirty ? <Notice tone="warning">{t('admin.form.dirtyHint')}</Notice> : null}
       {actionApi.notice ? (
         <Notice tone={actionApi.notice.tone}>
           {t(actionApi.notice.messageKey, actionApi.notice.params)}
@@ -253,7 +285,14 @@ export function ConfigForm(props: {
           ) : null}
         </Notice>
       ) : null}
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        {actions}
+        {dirty ? (
+          <Button variant="outline" size="sm" disabled={locked} onClick={handleReset}>
+            {t('admin.form.reset')}
+          </Button>
+        ) : null}
+      </div>
       {actionApi.dialog?.intent === 'sendTestEmail' ? (
         <TestEmailDialog
           recipient={actionApi.dialog.recipient}

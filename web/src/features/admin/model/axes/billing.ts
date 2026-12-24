@@ -13,7 +13,11 @@
  */
 
 import type {
+  AdminBillingOrderQuery,
+  AdminLedgerQuery,
   AdminListPage,
+  AdminRedeemBatchQuery,
+  AdminRedeemCodeQuery,
   AdminRow,
   BillingBulkResolveResult,
   BillingResolveDraft,
@@ -26,10 +30,10 @@ import type {
 
 /** 账单、兑换码与手工调额轴的端口：只含本轴操作，实现由 app 装配层注入。 */
 export interface BillingPorts {
-  listCreditOperations(): Promise<AdminListPage<AdminRow>>
-  listRedemptionCodes(): Promise<AdminListPage<AdminRow>>
-  listRedeemCodes(batchId: string): Promise<AdminListPage<AdminRow>>
-  listBillingOrders(): Promise<AdminListPage<AdminRow>>
+  listCreditOperations(query?: AdminLedgerQuery): Promise<AdminListPage<AdminRow>>
+  listRedemptionCodes(query?: AdminRedeemBatchQuery): Promise<AdminListPage<AdminRow>>
+  listRedeemCodes(batchId: string, query?: AdminRedeemCodeQuery): Promise<AdminListPage<AdminRow>>
+  listBillingOrders(query?: AdminBillingOrderQuery): Promise<AdminListPage<AdminRow>>
   disableRedemptionBatch(id: string, note?: string): Promise<AdminWriteResult>
   disableRedemptionCode(id: string, note?: string): Promise<AdminWriteResult>
   createRedeemBatch(draft: RedeemBatchDraft): Promise<RedeemBatchCreateResult>

@@ -127,6 +127,9 @@
  *      硬编码形状映射做冻结：存量 legacy 清单已清空（5 个存量 key 的形状元数据已下沉到
  *      `capabilities/<pkg>/policy.ts`），出现任何 key→形状映射即判红。静态判定的边界：只认
  *      `mapperFor` 函数体里的 `case '<key>':` 与 `scope === '<key>'` 两种显式分支。
+ *  G47 公告 / 富文本禁 HTML 裸渲染：生产文件（测试 / 生成物除外）不得直接写 `.innerHTML =`
+ *      赋值或裸用 `dangerouslySetInnerHTML`；公告 / 反馈 / 协议正文的 Markdown 渲染统一走
+ *      `shared/ui/Markdown`。「纯文本长正文未走 Markdown」属语义判定，不在本规则静态覆盖面。
  *
  *  端口类规则的扫描范围（G20 / G21 / G22a / G22b / G24 / G24b）：= feature 域的端口声明区——
  *      位置形态由 `PORT_AREA_NAMES` 一处登记派生（单文件形态 `model/ports.ts`、`api/ports.ts`，
@@ -152,6 +155,13 @@
  *  G42  生成镜像 eol 覆盖：核对 web/src 下实际存在的 generated 目录是否都被根
  *      `.gitattributes` 的 eol 规则覆盖（漏配 → Windows 上逐字节陈旧检查误红）。只报告，不改
  *      `.gitattributes`（那是集成者的写域）。
+ *  G45  管理员列表注册表：条目声明的 `filters` 与 `defaultPageSize`（档位 20/50/100）必须由
+ *      config-list 消费渲染。框架面落地中：registry 条目尚未声明这两个字段时规则跳过（不算红）；
+ *      声明一旦出现即按性质观测（档位越界 / 声明未被消费）。声明驱动、不绑定具体实现形状。
+ *  G46  管理员配置表单：clean 时保存按钮禁用、凭证 / password 字段不计入 dirty、dirty 离开拦截。
+ *      行为态：未出现 dirty 声明时规则跳过；出现声明后做宽松文本级观测。离开拦截（路由装配层）
+ *      不可纯静态判定，由 config-form / use-admin-data 单测覆盖，本规则只要求表单导出 dirty 判定
+ *      或提供离开拦截 hook 调用证据。
  *
  * 用法：
  *   node scripts/guard.mjs                 # 扫 src
@@ -218,6 +228,7 @@ const HARD_RULES = new Map([
   ['G41', '顶层目录必须属于已登记的分层清单'],
   ['G43', '管理员配置注册表完整性：registry.ts 的 id 与 route 模板唯一'],
   ['G44', '管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 任意 key 形状分支'],
+  ['G47', '公告 / 富文本禁 HTML 裸渲染：禁 innerHTML 赋值 / dangerouslySetInnerHTML，正文走 shared/ui/Markdown'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
   ['handwritten-limit-mirror', '手写跨端数值清单（真源在后端生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
@@ -236,9 +247,8 @@ const ADVISORY_RULES = new Map([
   ['G40a', 'shared 内疑似端口轴 interface（命名未按端口约定）'],
   ['G41a', '待裁定分层：显式登记的待裁定层（归属未裁决）'],
   ['G42', '生成镜像 eol 覆盖：根 .gitattributes 是否漏配生成镜像'],
-  ['G45', '管理员列表注册表：filters / defaultPageSize 由 config-list 渲染，分页档位 20/50/100'],
-  ['G46', '管理员配置表单：clean 时保存禁用、凭证字段不计 dirty、dirty 离开拦截'],
-  ['G47', '公告 / 富文本渲染必须走 shared/ui/Markdown，禁 innerHTML 裸渲染'],
+  ['G45', '管理员列表注册表：filters / defaultPageSize(20/50/100) 声明须由 config-list 消费（框架面落地中，声明驱动、不绑定实现）'],
+  ['G46', '管理员配置表单：clean 时保存禁用、凭证字段不计 dirty、dirty 离开拦截（行为态；gated 宽松观测，单测覆盖）'],
 ])
 
 if (process.argv.includes('--list-rules')) {
@@ -1296,6 +1306,10 @@ const isPromiseNullUnion = (ret) => /^Promise<[\s\S]*\|\s*null\s*>$/.test(ret) |
 
 /** G43：管理员配置注册表位置（声明单一真源）。 */
 const ADMIN_REGISTRY_REL = 'features/admin/model/configs/registry.ts'
+/** G45：列表分页档位白名单（声明驱动；config-list 从 registry 条目声明消费）。 */
+const ADMIN_LIST_PAGE_SIZES = new Set([20, 50, 100])
+/** G45：列表渲染消费方位置。 */
+const ADMIN_CONFIG_LIST_REL = 'features/admin/ui/config-list.tsx'
 /** G44：策略 key→形状硬编码适配器位置。 */
 const ADMIN_PORTS_REL = 'app/adapters/admin-capability-ports.ts'
 
@@ -1472,6 +1486,8 @@ function parseAdminConfigs(code) {
     const routeProp = parsed.props.get('route')
     const policyKeyProp = parsed.props.get('policyKey')
     const fieldsProp = parsed.props.get('fields')
+    const filtersProp = parsed.props.get('filters')
+    const pageSizeProp = parsed.props.get('defaultPageSize')
     entries.push({
       line: lineOf(code, braceIndex),
       id: idProp ? literalStringValue(idProp.text) : null,
@@ -1482,9 +1498,20 @@ function parseAdminConfigs(code) {
       policyKeyLine: policyKeyProp ? lineOf(code, policyKeyProp.start) : lineOf(code, braceIndex),
       fields: fieldsProp ? resolveFieldsProp(code, fieldsProp, arrayConsts) : null,
       fieldsLine: fieldsProp ? lineOf(code, fieldsProp.start) : lineOf(code, braceIndex),
+      filters: filtersProp !== undefined,
+      filtersLine: filtersProp ? lineOf(code, filtersProp.start) : lineOf(code, braceIndex),
+      defaultPageSize: pageSizeProp ? literalNumberValue(pageSizeProp.text) : null,
+      defaultPageSizeLine: pageSizeProp ? lineOf(code, pageSizeProp.start) : lineOf(code, braceIndex),
     })
   }
   return entries
+}
+
+/** 只接受整数字面量（可靠静态判定；解析不到返回 null）。 */
+function literalNumberValue(text) {
+  const trimmed = text.trim()
+  const match = /^-?\d+$/.exec(trimmed)
+  return match ? Number.parseInt(match[0], 10) : null
 }
 
 for (const file of files) {
@@ -1558,6 +1585,19 @@ for (const file of files) {
         }
       }
     }
+    // G45 registry 侧：defaultPageSize 档位必须 ∈ {20,50,100}（声明一旦出现才观测；框架面落地中）。
+    if (entries !== null) {
+      for (const entry of entries) {
+        if (entry.defaultPageSize !== null && !ADMIN_LIST_PAGE_SIZES.has(entry.defaultPageSize)) {
+          observe(
+            file,
+            entry.defaultPageSizeLine,
+            'G45',
+            `列表分页档位 defaultPageSize=${entry.defaultPageSize} 不在允许档位 ${[...ADMIN_LIST_PAGE_SIZES].join('/')}（档位由 config-list 从声明消费）`,
+          )
+        }
+      }
+    }
   }
 
   // G44 adapter 侧：mapperFor 的 key 分支冻结——legacy 清单已清空，出现任何 key→形状分支即红。
@@ -1585,15 +1625,58 @@ for (const file of files) {
     }
   }
 
-  // G47 公告 / 富文本禁 innerHTML 裸渲染（advisory，X6 面板尚未全量落地）：
-  // 公告与富文本必须经 shared/ui/Markdown 渲染；直接写 innerHTML 或裸用
-  // dangerouslySetInnerHTML 即观测项，不判红。
-  if (/^features\/(admin|announcements)\//.test(rel) && !/\.(test|spec)\./.test(rel)) {
+  // G47 公告 / 富文本禁 HTML 裸渲染（hard）：生产文件（测试 / 生成物除外）不得直接写
+  // innerHTML 赋值或裸用 dangerouslySetInnerHTML；正文 Markdown 渲染走 shared/ui/Markdown。
+  const g47Excluded = /\.(test|spec)\.(ts|tsx)$/.test(rel) || /(?:^|\/)generated\//.test(rel)
+  if (!g47Excluded) {
     for (const m of code.matchAll(/\.innerHTML\s*=/g)) {
-      observe(file, lineOf(code, m.index), 'G47', '公告/富文本不得直接写 innerHTML，必须经 shared/ui/Markdown 渲染')
+      report(file, lineOf(code, m.index), 'G47', '公告/富文本不得直接写 innerHTML，必须经 shared/ui/Markdown 渲染')
     }
     for (const m of code.matchAll(/dangerouslySetInnerHTML/g)) {
-      observe(file, lineOf(code, m.index), 'G47', '公告/富文本不得裸用 dangerouslySetInnerHTML，必须经 shared/ui/Markdown 渲染')
+      report(file, lineOf(code, m.index), 'G47', '公告/富文本不得裸用 dangerouslySetInnerHTML，必须经 shared/ui/Markdown 渲染')
+    }
+  }
+
+  // G46 管理员配置表单 dirty 纪律（advisory，行为态；框架面落地中）：
+  // 仅当 config-form.tsx 出现 dirty 声明（isDirty/hasUnsavedChanges/dirty/离开拦截 hook）后做
+  // 宽松文本级观测；未出现声明即跳过（行为由 config-form / use-admin-data 单测覆盖）。
+  if (rel === 'features/admin/ui/config-form.tsx') {
+    const dirtyDeclared =
+      /\b(?:isDirty|hasUnsavedChanges|dirty)\b/.test(code) ||
+      /\b(?:useBlocker|useLeaveGuard)\b/.test(code)
+    if (dirtyDeclared) {
+      // 离开拦截：表单须导出 dirty 判定（isDirty / hasUnsavedChanges）或提供离开拦截 hook
+      // 调用证据（useBlocker / useLeaveGuard；hook 名由框架面决定，规则不绑定具体实现）。
+      const exposesDirty = /export\s+(?:function|const)\s+(?:isDirty|hasUnsavedChanges)\b/.test(code) ||
+        /\b(?:useBlocker|useLeaveGuard)\s*\(/.test(code)
+      if (!exposesDirty) {
+        observe(
+          file,
+          1,
+          'G46',
+          'dirty 离开拦截须由表单导出 isDirty/hasUnsavedChanges 或提供离开拦截 hook 调用证据（路由装配层不可纯静态判定）',
+        )
+      }
+      // 凭证 / password 字段不计入 dirty：比较草稿与基线的纯比较函数须排除 password 字段。
+      const excludesPassword = /['"]password['"]/.test(code)
+      if (!excludesPassword) {
+        observe(
+          file,
+          1,
+          'G46',
+          'dirty 比较须排除凭证 / password 字段（纯比较函数引用 kind 为 password 的字段）',
+        )
+      }
+      // clean 时保存禁用：保存按钮 disabled 须绑定 dirty 判定（!dirty / !isDirty / !hasUnsavedChanges）。
+      const saveGatedOnClean = /!\s*(?:dirty|isDirty|hasUnsavedChanges)\b/.test(code)
+      if (!saveGatedOnClean) {
+        observe(
+          file,
+          1,
+          'G46',
+          'clean 时保存按钮须禁用：保存动作的 disabled 须绑定 dirty 判定（如 !dirty）',
+        )
+      }
     }
   }
 
@@ -2493,6 +2576,32 @@ function collectGeneratedDirs(srcRoot) {
           `生成镜像未被根 .gitattributes 的 eol=lf 规则覆盖：${uncovered.join('、')}` +
             '（Windows 上逐字节陈旧检查会误红；请在根 .gitattributes 补一条对应规则）',
         )
+      }
+    }
+  }
+}
+
+{
+  // G45 跨文件消费核对（advisory，框架面落地中）：registry 条目声明 filters 后，
+  // config-list 必须消费该声明渲染；registry 未声明 filters 时本块跳过（不算红）。
+  const registryPath = join(scanRoot, ADMIN_REGISTRY_REL)
+  const listPath = join(scanRoot, ADMIN_CONFIG_LIST_REL)
+  if (existsSync(registryPath)) {
+    const registryEntries = parseAdminConfigs(stripComments(readFileSync(registryPath, 'utf8')))
+    const declaresFilters = (registryEntries ?? []).some((entry) => entry.filters)
+    if (declaresFilters) {
+      if (!existsSync(listPath)) {
+        observe(registryPath, 1, 'G45', 'registry 声明了 filters，但 config-list 渲染消费方不存在（筛选声明须由 config-list 消费）')
+      } else {
+        const listCode = stripComments(readFileSync(listPath, 'utf8'))
+        if (!/\b\w*filters?\w*\b/i.test(listCode)) {
+          observe(
+            registryPath,
+            1,
+            'G45',
+            'registry 声明了 filters，但 config-list 未消费该声明（筛选词表 / 列须从注册表派生渲染）',
+          )
+        }
       }
     }
   }

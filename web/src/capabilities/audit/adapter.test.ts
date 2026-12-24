@@ -40,9 +40,12 @@ describe('capabilities/audit adapter', () => {
           target_id: 's1',
           summary: 'login success',
           reason: '',
-          request_id: '',
-          trace_id: '',
-          metadata: { method: 'password', result: 'success' },
+          request_id: 'req-1',
+          trace_id: 'trace-1',
+          snapshot_username: 'alice',
+          snapshot_display_name: 'Alice',
+          snapshot_account: 'alice@example.com',
+          metadata: { method: 'password', result: 'success', ip: '203.0.113.10', user_agent: 'agent/1', session_ref: 'sref-1' },
           created_at: '2026-12-19T01:00:00Z',
         },
       ],
@@ -54,6 +57,8 @@ describe('capabilities/audit adapter', () => {
     const got = await adapter.list({
       action: 'identity.login_success',
       result: 'success',
+      method: 'password',
+      keyword: 'alice',
       ip: '203.0.113.10',
       from: '2026-12-19T00:00:00Z',
       to: '2026-12-19T23:59:59Z',
@@ -62,22 +67,67 @@ describe('capabilities/audit adapter', () => {
     })
 
     expect(got.total).toBe(1)
-    expect(got.entries[0]).toMatchObject({
+    expect(got.entries[0]).toEqual({
       id: 'e1',
       actorUserId: 'u1',
       action: 'identity.login_success',
       targetType: 'identity_session',
       targetId: 's1',
       summary: 'login success',
+      reason: '',
+      requestId: 'req-1',
+      traceId: 'trace-1',
+      snapshotUsername: 'alice',
+      snapshotDisplayName: 'Alice',
+      snapshotAccount: 'alice@example.com',
+      metadata: { method: 'password', result: 'success', ip: '203.0.113.10', user_agent: 'agent/1', session_ref: 'sref-1' },
+      createdAt: '2026-12-19T01:00:00Z',
       method: 'password',
       result: 'success',
-      createdAt: '2026-12-19T01:00:00Z',
+      ip: '203.0.113.10',
+      userAgent: 'agent/1',
+      sessionRef: 'sref-1',
     })
     expect(calls[0]?.input).toBe(
-      '/admin/audit?action=identity.login_success&result=success&ip=203.0.113.10&from=2026-12-19T00%3A00%3A00Z&to=2026-12-19T23%3A59%3A59Z&limit=20&offset=0',
+      '/admin/audit?action=identity.login_success&result=success&ip=203.0.113.10&method=password&keyword=alice&from=2026-12-19T00%3A00%3A00Z&to=2026-12-19T23%3A59%3A59Z&limit=20&offset=0',
     )
     expect(calls[0]?.init.method).toBe('GET')
     expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('空快照 / 空 metadata 兜底空串，缺失字段不抛错', async () => {
+    const wire = {
+      entries: [
+        {
+          id: 'e2',
+          actor_user_id: 'u2',
+          action: 'identity.login_failure',
+          target_type: 'identity_user',
+          target_id: 'u2',
+          summary: 'login failed',
+          reason: 'bad code',
+          request_id: '',
+          trace_id: '',
+          created_at: '2026-12-19T02:00:00Z',
+        },
+      ],
+      total: 1,
+    }
+    const { fetchImpl } = fakeFetch(() => jsonResponse(200, wire))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.list({ keyword: 'u2' })
+    expect(got.entries[0]).toMatchObject({
+      requestId: '',
+      traceId: '',
+      snapshotUsername: '',
+      snapshotDisplayName: '',
+      snapshotAccount: '',
+      ip: '',
+      userAgent: '',
+      sessionRef: '',
+      metadata: {},
+    })
   })
 
   test('空筛选不下发 query；空 metadata 兜底空串', async () => {

@@ -196,6 +196,7 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
     logicalModelRuntime,
     storageQuotaRuntime,
     assetsRuntime,
+    feedbackRuntime,
   ] = await Promise.all([
     import('../adapters/identity-runtime'),
     import('../adapters/billing-runtime'),
@@ -203,6 +204,7 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
     import('../adapters/logicalmodel-runtime'),
     import('../adapters/storage-quota-runtime'),
     import('../adapters/assets-runtime'),
+    import('../adapters/feedback-runtime'),
   ])
   const ports = createAccountCapabilityPorts(
     identityRuntime.appIdentityAdapter,
@@ -212,6 +214,8 @@ export const SettingsPage = componentFrom<'account', Record<string, never>>('acc
     storageQuotaRuntime.appStorageQuotaAdapter,
     assetsRuntime.appAssetsAdapter,
     module.createUnavailableAccountPorts(),
+    {},
+    feedbackRuntime.appFeedbackAdapter,
   )
   return () => createElement(module.SettingsPage, { ports })
 })
@@ -300,7 +304,11 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     feedbackRuntime.appFeedbackAdapter,
     providerCatalogRuntime.appProviderCatalogAdapter,
   )
-  return (props) => createElement(module.AdminPage, { ports, ...props })
+  return (props) => {
+    const { profile, role } = useIdentitySession()
+    const currentActor = { userId: profile?.user_id ?? '', role: role ?? '' }
+    return createElement(module.AdminPage, { ports, currentActor, ...props })
+  }
 })
 
 // agent（全局面板宿主，首屏后挂载）

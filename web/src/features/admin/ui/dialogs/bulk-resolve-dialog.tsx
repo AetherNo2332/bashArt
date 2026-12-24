@@ -48,16 +48,22 @@ export function BulkResolveDialog(props: {
   }
 
   const handleConfirm = () => {
+    const trimmedNote = note.trim()
     const items: BillingResolveDraft[] = rows
       .filter((row) => selected.has(String(row.order ?? '')))
       .map((row) => ({
         orderId: String(row.order ?? ''),
         action,
         amountMicrocredits: deriveAmount(row),
-        note: note.trim() || undefined,
+        note: trimmedNote,
       }))
     if (items.length === 0) {
       setError('admin.dialog.bulk.empty')
+      return
+    }
+    if (trimmedNote === '') {
+      // 批量核对逐条走 AdminResolve，后端要求 note 非空；前端先拦截。
+      setError('admin.error.empty')
       return
     }
     setError(null)

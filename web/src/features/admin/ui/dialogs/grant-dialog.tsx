@@ -33,8 +33,14 @@ export function GrantDialog(props: {
       setError('admin.dialog.grant.error.amount')
       return
     }
+    const trimmedMemo = memo.trim()
+    if (trimmedMemo === '') {
+      // 后端 AdminGrant 要求 memo 非空（module.go:850）；前端先拦截，不发空备注请求。
+      setError('admin.error.empty')
+      return
+    }
     setError(null)
-    props.onSubmit({ userId: trimmedUser, amountMicrocredits: amount, memo: memo.trim() || undefined })
+    props.onSubmit({ userId: trimmedUser, amountMicrocredits: amount, memo: trimmedMemo })
   }
 
   return (
