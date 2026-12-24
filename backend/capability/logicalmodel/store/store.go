@@ -14,6 +14,7 @@ import (
 
 	"bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 )
 
@@ -264,6 +265,34 @@ func (s *S) Revision(ctx context.Context, id string) (api.Revision, error) {
 		return api.Revision{}, api.ErrNotFound
 	}
 	return scanRevision(rows)
+}
+
+// RevisionsByIDs returns the revision rows matching the given ids, keyed by
+// revision id, in one batch read. Missing ids are simply absent from the map;
+// the caller treats a pinned active revision with no matching row as a read
+// failure. An empty input yields an empty map without touching the database.
+func (s *S) RevisionsByIDs(ctx context.Context, ids []string) (map[string]api.Revision, error) {
+	out := make(map[string]api.Revision, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.query(ctx, `SELECT `+revisionColumns+` FROM logical_model_revisions WHERE id IN (`+sqltext.Placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		revision, err := scanRevision(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[revision.ID] = revision
+	}
+	return out, rows.Err()
 }
 
 // PublishRevision atomically appends a new revision and advances the model's

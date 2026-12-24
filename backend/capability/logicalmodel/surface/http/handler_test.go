@@ -53,7 +53,15 @@ func (f *fakeDirectory) Models(context.Context, bool) ([]api.LogicalModel, error
 func (f *fakeDirectory) AdminModels(context.Context) ([]api.AdminModelView, error) {
 	out := make([]api.AdminModelView, 0, len(f.models))
 	for _, m := range f.models {
-		out = append(out, api.AdminModelView{ID: m.ID, Code: m.Code, Name: m.Name, Capability: m.Capability, Enabled: m.Enabled})
+		view := api.AdminModelView{
+			ID: m.ID, Code: m.Code, Name: m.Name, Icon: m.Icon, Description: m.Description,
+			Capability: m.Capability, Enabled: m.Enabled, SortOrder: m.SortOrder,
+			UnitPriceMicrocredits: m.UnitPriceMicrocredits, ActiveRevisionID: m.ActiveRevisionID,
+		}
+		if rev, ok := f.revisions[m.ActiveRevisionID]; ok {
+			view.CapabilitySpecJSON = rev.CapabilitySpecJSON
+		}
+		out = append(out, view)
 	}
 	return out, nil
 }
@@ -182,6 +190,34 @@ func TestPublicModelDetailReadsActiveRevision(t *testing.T) {
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `"code":"video-x"`) || !strings.Contains(body, `"capability_spec_json":"{\"capability\":\"video\"}"`) {
 		t.Fatalf("status=%d body=%s", rec.Code, body)
+	}
+}
+
+func TestAdminListProjectsSpecAndModelFields(t *testing.T) {
+	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Icon: "🎬", Description: "Short drama clip",
+		Capability: "video", Enabled: true, SortOrder: 3, UnitPriceMicrocredits: 42_000, ActiveRevisionID: "r1"}
+	dir := &fakeDirectory{models: []api.LogicalModel{model}, revisions: map[string]api.Revision{
+		"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+	}}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/logical-models", nil))
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, body)
+	}
+	for _, want := range []string{
+		`"icon":"🎬"`, `"description":"Short drama clip"`, `"sort_order":3`,
+		`"unit_price_microcredits":42000`, `"capability_spec_json":"{\"capability\":\"video\"}"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %s in %s", want, body)
+		}
 	}
 }
 

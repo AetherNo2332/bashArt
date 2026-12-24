@@ -17,6 +17,10 @@ type Store interface {
 	SaveModel(ctx context.Context, model LogicalModel) (LogicalModel, error)
 	ArchiveModel(ctx context.Context, id string, now time.Time) error
 	Revision(ctx context.Context, id string) (Revision, error)
+	// RevisionsByIDs returns revisions keyed by revision id in one batch read.
+	// A caller-provided id with no matching row is simply absent from the map;
+	// callers that pin an active revision treat a missing row as a read failure.
+	RevisionsByIDs(ctx context.Context, ids []string) (map[string]Revision, error)
 	Routes(ctx context.Context, revisionID string) ([]Route, error)
 	PriceSKUs(ctx context.Context, revisionID string) ([]PriceSKU, error)
 	PublishRevision(ctx context.Context, modelID, specJSON, defaultsJSON, actor string, now time.Time) (Revision, error)

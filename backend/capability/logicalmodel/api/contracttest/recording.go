@@ -83,10 +83,13 @@ func (s *RecordingStore) ReplaceGroupChannels(ctx context.Context, groupID strin
 // module tests never name api.Store directly (guard G3).
 type FaultStore struct {
 	api.Store
-	WrapModelNotFound bool
-	WrapGroupNotFound bool
-	ModelByCodeErr    error
-	GroupErr          error
+	WrapModelNotFound  bool
+	WrapGroupNotFound  bool
+	ModelByCodeErr     error
+	GroupErr           error
+	RevisionErr        error
+	RevisionsByIDsErr  error
+	PriceSKUsErr       error
 }
 
 func (s FaultStore) ModelByCode(ctx context.Context, code string) (api.LogicalModel, error) {
@@ -109,4 +112,25 @@ func (s FaultStore) Group(ctx context.Context, code string) (api.UserGroup, erro
 		return api.UserGroup{}, fmt.Errorf("store group lookup: %w", err)
 	}
 	return group, err
+}
+
+func (s FaultStore) Revision(ctx context.Context, id string) (api.Revision, error) {
+	if s.RevisionErr != nil {
+		return api.Revision{}, s.RevisionErr
+	}
+	return s.Store.Revision(ctx, id)
+}
+
+func (s FaultStore) RevisionsByIDs(ctx context.Context, ids []string) (map[string]api.Revision, error) {
+	if s.RevisionsByIDsErr != nil {
+		return nil, s.RevisionsByIDsErr
+	}
+	return s.Store.RevisionsByIDs(ctx, ids)
+}
+
+func (s FaultStore) PriceSKUs(ctx context.Context, revisionID string) ([]api.PriceSKU, error) {
+	if s.PriceSKUsErr != nil {
+		return nil, s.PriceSKUsErr
+	}
+	return s.Store.PriceSKUs(ctx, revisionID)
 }

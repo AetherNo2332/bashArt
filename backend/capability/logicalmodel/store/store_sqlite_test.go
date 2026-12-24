@@ -265,3 +265,41 @@ func TestStore_GroupTransactionsRollBackOnFailure(t *testing.T) {
 		t.Fatalf("grants after rolled-back delete = %v, want [ch1]", remaining)
 	}
 }
+
+func TestStore_RevisionsByIDsBatchRead(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	s := newStore(t, db)
+	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video",
+		Enabled: true, LegacyModelIDsJSON: "[]", CreatedAt: now, UpdatedAt: now}
+	if _, err := s.SaveModel(ctx, model); err != nil {
+		t.Fatal(err)
+	}
+	rev1, err := s.PublishRevision(ctx, "m1", `{"capability":"video"}`, `{}`, "admin", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev2, err := s.PublishRevision(ctx, "m1", `{"capability":"video","operations":["reference_to_video"]}`, `{}`, "admin", now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	byIDs, err := s.RevisionsByIDs(ctx, []string{rev1.ID, rev2.ID, "ghost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byIDs) != 2 {
+		t.Fatalf("batch revisions = %d, want 2: %+v", len(byIDs), byIDs)
+	}
+	if byIDs[rev1.ID].CapabilitySpecJSON != rev1.CapabilitySpecJSON || byIDs[rev2.ID].Version != 2 {
+		t.Fatalf("batch revisions = %+v", byIDs)
+	}
+	if _, ok := byIDs["ghost"]; ok {
+		t.Fatal("missing id must stay absent from the batch map")
+	}
+	empty, err := s.RevisionsByIDs(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty batch = %+v err=%v", empty, err)
+	}
+}

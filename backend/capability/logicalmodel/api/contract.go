@@ -281,8 +281,9 @@ type AdminRouteView struct {
 // revision and price SKUs ride along for form prefill; availability facts are
 // projected by the same simulation.Project pass that feeds AdminModelView, so
 // the detail surface never carries a second availability/conflict/reason rule.
-// Revision is nil when the model has no active revision (or the revision read
-// failed), keeping that omission on the wire the way the list projection does.
+// Revision is nil when the model has no active revision; revision and SKU read
+// failures are propagated as explicit errors instead of being silently dropped
+// to empty collections.
 type AdminModelDetail struct {
 	Model                 LogicalModel     `json:"model"`
 	Revision              *Revision        `json:"revision,omitempty"`
@@ -294,18 +295,25 @@ type AdminModelDetail struct {
 }
 
 // AdminModelView is the narrow read projection the admin model directory
-// lists. It omits archived rows and raw internal revision payloads.
+// lists. It omits archived rows. The active revision's capability spec rides
+// along on this projection, so the admin list never re-reads detail rows or
+// keeps a second capability-spec cache.
 type AdminModelView struct {
 	ID                    string           `json:"id"`
 	Code                  string           `json:"code"`
 	Name                  string           `json:"name"`
+	Icon                  string           `json:"icon,omitempty"`
+	Description           string           `json:"description,omitempty"`
 	Capability            string           `json:"capability"`
 	Enabled               bool             `json:"enabled"`
+	SortOrder             int              `json:"sort_order"`
 	RevisionSequence      int64            `json:"revision_sequence"`
 	ActiveRevisionID      string           `json:"active_revision_id,omitempty"`
 	SourceChannelModelID  string           `json:"source_channel_model_id,omitempty"`
 	PricePolicy           string           `json:"price_policy,omitempty"`
 	BillingMode           string           `json:"billing_mode,omitempty"`
+	UnitPriceMicrocredits int64            `json:"unit_price_microcredits"`
+	CapabilitySpecJSON    string           `json:"capability_spec_json,omitempty"`
 	UpdatedAt             time.Time        `json:"updated_at"`
 	RouteAvailable        bool             `json:"route_available"`
 	RouteError            string           `json:"route_error,omitempty"`

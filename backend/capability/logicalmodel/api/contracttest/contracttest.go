@@ -276,6 +276,20 @@ func (m *Memory) Revision(_ context.Context, id string) (api.Revision, error) {
 	return api.Revision{}, api.ErrNotFound
 }
 
+// RevisionsByIDs implements api.Store. Missing ids are absent from the map,
+// matching the SQL store's batch-read semantics.
+func (m *Memory) RevisionsByIDs(_ context.Context, ids []string) (map[string]api.Revision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]api.Revision, len(ids))
+	for _, id := range ids {
+		if revision, ok := m.revisions[id]; ok {
+			out[id] = revision
+		}
+	}
+	return out, nil
+}
+
 // Routes implements api.Store.
 func (m *Memory) Routes(_ context.Context, revisionID string) ([]api.Route, error) {
 	m.mu.Lock()
@@ -689,7 +703,10 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
 			t.Fatal(err)
 		}
-		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
+		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{
+			Code: "video-x", Name: "Video X", Icon: "🎬", Description: "Short drama clip",
+			Capability: "video", Enabled: true, SortOrder: 3, UnitPriceMicrocredits: 42_000,
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -725,6 +742,13 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if view.ID == "" {
 			t.Fatalf("list view missing for %s: %+v", model.ID, views)
 		}
+		if view.Icon != model.Icon || view.Description != model.Description ||
+			view.SortOrder != model.SortOrder || view.UnitPriceMicrocredits != model.UnitPriceMicrocredits {
+			t.Fatalf("list projection lost model fields: %+v", view)
+		}
+		if view.CapabilitySpecJSON != rev.CapabilitySpecJSON {
+			t.Fatalf("list spec = %q, want %q", view.CapabilitySpecJSON, rev.CapabilitySpecJSON)
+		}
 		if detail.RouteAvailable != view.RouteAvailable || detail.RouteError != view.RouteError ||
 			detail.CapabilitySourceError != view.CapabilitySourceError || len(detail.Routes) != len(view.Routes) {
 			t.Fatalf("detail = %+v, list view = %+v", detail, view)
@@ -752,6 +776,19 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if empty.RouteAvailable || empty.RouteError != api.AvailabilityNoRevision ||
 			empty.CapabilitySourceError != api.AvailabilityNoRevision {
 			t.Fatalf("empty projection = %+v", empty)
+		}
+		bareViews, err := b.Directory.AdminModels(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var bareView api.AdminModelView
+		for _, candidate := range bareViews {
+			if candidate.ID == bare.ID {
+				bareView = candidate
+			}
+		}
+		if bareView.ID == "" || bareView.CapabilitySpecJSON != "" {
+			t.Fatalf("bare list view = %+v, want empty spec", bareView)
 		}
 	})
 }

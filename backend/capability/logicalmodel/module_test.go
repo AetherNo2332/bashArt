@@ -499,3 +499,138 @@ func TestAdminModelDetailReusesSharedProjection(t *testing.T) {
 		t.Fatalf("missing model = %v, want ErrNotFound", err)
 	}
 }
+
+func TestAdminModelsProjectsSpecAndModelFields(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.CreateModel(ctx, "admin", api.LogicalModel{
+		Code: "video-x", Name: "Video X", Icon: "🎬", Description: "Short drama clip",
+		Capability: "video", Enabled: true, SortOrder: 3, UnitPriceMicrocredits: 42_000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const spec = `{"capability":"video","operations":["text_to_video"]}`
+	rev, err := module.PublishRevision(ctx, "admin", model.ID, spec, `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	views, err := module.AdminModels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 1 {
+		t.Fatalf("admin models = %+v", views)
+	}
+	view := views[0]
+	if view.Icon != model.Icon || view.Description != model.Description ||
+		view.SortOrder != model.SortOrder || view.UnitPriceMicrocredits != model.UnitPriceMicrocredits {
+		t.Fatalf("list projection lost model fields: %+v", view)
+	}
+	if view.CapabilitySpecJSON != spec {
+		t.Fatalf("list spec = %q, want %q", view.CapabilitySpecJSON, spec)
+	}
+	if rev.ID != view.ActiveRevisionID {
+		t.Fatalf("active revision id = %q, want %q", view.ActiveRevisionID, rev.ID)
+	}
+
+	bare, err := module.CreateModel(ctx, "admin", api.LogicalModel{Code: "bare", Name: "Bare", Capability: "video", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	views, err = module.AdminModels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bareView api.AdminModelView
+	for _, candidate := range views {
+		if candidate.ID == bare.ID {
+			bareView = candidate
+		}
+	}
+	if bareView.ID == "" || bareView.CapabilitySpecJSON != "" {
+		t.Fatalf("bare list view = %+v, want empty spec", bareView)
+	}
+}
+
+func TestAdminModelsPropagatesRevisionBatchReadFailure(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	readErr := errors.New("revision batch read failed")
+	deps := memory.Deps()
+	deps.Store = contracttest.FaultStore{Store: memory, RevisionsByIDsErr: readErr}
+	module, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.AdminModels(ctx); !errors.Is(err, readErr) {
+		t.Fatalf("admin models revision read failure = %v, want propagated error", err)
+	}
+}
+
+func TestAdminModelsFailsClosedWhenActiveRevisionRowMissing(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pin an active revision pointer whose row was never persisted.
+	model.ActiveRevisionID = "missing-revision"
+	if _, err := memory.SaveModel(ctx, model); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.AdminModels(ctx); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing active revision = %v, want ErrNotFound", err)
+	}
+}
+
+func TestAdminModelDetailPropagatesRevisionAndSKUFailures(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.PublishRevision(ctx, "admin", model.ID, `{"capability":"video"}`, `{}`); err != nil {
+		t.Fatal(err)
+	}
+
+	revErr := errors.New("revision read failed")
+	revDeps := memory.Deps()
+	revDeps.Store = contracttest.FaultStore{Store: memory, RevisionErr: revErr}
+	revModule, err := New(revDeps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := revModule.AdminModelDetail(ctx, model.ID); !errors.Is(err, revErr) {
+		t.Fatalf("detail revision read failure = %v, want propagated error", err)
+	}
+
+	skuErr := errors.New("sku read failed")
+	skuDeps := memory.Deps()
+	skuDeps.Store = contracttest.FaultStore{Store: memory, PriceSKUsErr: skuErr}
+	skuModule, err := New(skuDeps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := skuModule.AdminModelDetail(ctx, model.ID); !errors.Is(err, skuErr) {
+		t.Fatalf("detail sku read failure = %v, want propagated error", err)
+	}
+}

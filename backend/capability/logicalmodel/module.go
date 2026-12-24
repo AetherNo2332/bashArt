@@ -418,19 +418,40 @@ func (m *Module) Models(ctx context.Context, includeArchived bool) ([]api.Logica
 // AdminModels projects active models into the narrow admin directory view.
 // It does not change model catalog ownership or expose archived rows. Route
 // availability and capability-source error classifications are derived from
-// the same routing evaluation used by Candidates and Simulate.
+// the same routing evaluation used by Candidates and Simulate. Active
+// revisions are read in one batch; a pinned active revision whose row is
+// missing is a read failure, not an empty spec.
 func (m *Module) AdminModels(ctx context.Context) ([]api.AdminModelView, error) {
 	models, err := m.store.Models(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	revisionIDs := make([]string, 0, len(models))
+	for _, model := range models {
+		if model.ActiveRevisionID != "" {
+			revisionIDs = append(revisionIDs, model.ActiveRevisionID)
+		}
+	}
+	revisions, err := m.store.RevisionsByIDs(ctx, revisionIDs)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]api.AdminModelView, 0, len(models))
 	for _, model := range models {
 		view := api.AdminModelView{
-			ID: model.ID, Code: model.Code, Name: model.Name, Capability: model.Capability,
-			Enabled: model.Enabled, RevisionSequence: model.RevisionSequence,
+			ID: model.ID, Code: model.Code, Name: model.Name, Icon: model.Icon,
+			Description: model.Description, Capability: model.Capability, Enabled: model.Enabled,
+			SortOrder: model.SortOrder, RevisionSequence: model.RevisionSequence,
 			ActiveRevisionID: model.ActiveRevisionID, SourceChannelModelID: model.SourceChannelModelID,
-			PricePolicy: model.PricePolicy, BillingMode: model.BillingMode, UpdatedAt: model.UpdatedAt,
+			PricePolicy: model.PricePolicy, BillingMode: model.BillingMode,
+			UnitPriceMicrocredits: model.UnitPriceMicrocredits, UpdatedAt: model.UpdatedAt,
+		}
+		if model.ActiveRevisionID != "" {
+			revision, ok := revisions[model.ActiveRevisionID]
+			if !ok {
+				return nil, fmt.Errorf("%w: active revision %s of model %s", api.ErrNotFound, model.ActiveRevisionID, model.ID)
+			}
+			view.CapabilitySpecJSON = revision.CapabilitySpecJSON
 		}
 		out = append(out, m.simulation.Project(ctx, model, view))
 	}
@@ -441,8 +462,9 @@ func (m *Module) AdminModels(ctx context.Context) ([]api.AdminModelView, error) 
 // active revision, price SKUs) together with the route availability
 // projection. Availability, conflict and reason facts come from the same
 // simulation.Project pass as AdminModels; there is no second availability
-// rule on the detail surface. Revision and SKU read failures keep the prior
-// silent-drop semantics: the payload still returns with empty collections.
+// rule on the detail surface. Revision and SKU read failures are propagated as
+// explicit errors; only a model with no active revision keeps the empty
+// revision/SKU state.
 func (m *Module) AdminModelDetail(ctx context.Context, id string) (api.AdminModelDetail, error) {
 	model, err := m.store.Model(ctx, id)
 	if err != nil {
@@ -454,18 +476,26 @@ func (m *Module) AdminModelDetail(ctx context.Context, id string) (api.AdminMode
 		Routes:    []api.AdminRouteView{},
 	}
 	if model.ActiveRevisionID != "" {
-		if revision, revErr := m.store.Revision(ctx, model.ActiveRevisionID); revErr == nil {
-			detail.Revision = &revision
-			if skus, skuErr := m.store.PriceSKUs(ctx, revision.ID); skuErr == nil && skus != nil {
-				detail.PriceSKUs = skus
-			}
+		revision, err := m.store.Revision(ctx, model.ActiveRevisionID)
+		if err != nil {
+			return api.AdminModelDetail{}, err
+		}
+		detail.Revision = &revision
+		skus, err := m.store.PriceSKUs(ctx, revision.ID)
+		if err != nil {
+			return api.AdminModelDetail{}, err
+		}
+		if skus != nil {
+			detail.PriceSKUs = skus
 		}
 	}
 	view := api.AdminModelView{
-		ID: model.ID, Code: model.Code, Name: model.Name, Capability: model.Capability,
-		Enabled: model.Enabled, RevisionSequence: model.RevisionSequence,
+		ID: model.ID, Code: model.Code, Name: model.Name, Icon: model.Icon,
+		Description: model.Description, Capability: model.Capability, Enabled: model.Enabled,
+		SortOrder: model.SortOrder, RevisionSequence: model.RevisionSequence,
 		ActiveRevisionID: model.ActiveRevisionID, SourceChannelModelID: model.SourceChannelModelID,
-		PricePolicy: model.PricePolicy, BillingMode: model.BillingMode, UpdatedAt: model.UpdatedAt,
+		PricePolicy: model.PricePolicy, BillingMode: model.BillingMode,
+		UnitPriceMicrocredits: model.UnitPriceMicrocredits, UpdatedAt: model.UpdatedAt,
 	}
 	projected := m.simulation.Project(ctx, model, view)
 	detail.RouteAvailable = projected.RouteAvailable
