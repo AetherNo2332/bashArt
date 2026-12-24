@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"bashart/backend/capability/channeladmin"
@@ -28,6 +29,9 @@ import (
 	"bashart/backend/capability/provider"
 	providerapi "bashart/backend/capability/provider/api"
 	providersurface "bashart/backend/capability/provider/surface/http"
+	"bashart/backend/capability/providercatalog"
+	providercatalogapi "bashart/backend/capability/providercatalog/api"
+	providercatalogsurface "bashart/backend/capability/providercatalog/surface/http"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/capability/task/authorization"
@@ -56,6 +60,12 @@ type WorkbenchDeps struct {
 	// 5m/64 MiB envelope without weakening other outbound traffic.
 	ProviderOutbound            *outbound.Client
 	AllowInsecureChannelBaseURL bool
+	// ProviderCatalogURL is the https URL of the hosted static provider catalog.
+	// Empty (the default) leaves the catalog fail-closed with source=unavailable;
+	// no legacy host is hardcoded here.
+	ProviderCatalogURL string
+	// ProviderCatalogDisabled turns the catalog off explicitly without egress.
+	ProviderCatalogDisabled bool
 	WorkerID                    string
 	WorkerLease                 time.Duration
 	// PollInterval is an explicit override of the capability polling cadence.
@@ -84,6 +94,8 @@ type Workbench struct {
 	ChannelAdmin *channeladmin.Module
 	LogicalModel *logicalmodel.Module
 	Provider     *provider.Module
+	// ProviderCatalog is the hosted provider catalog behind the admin wizard.
+	ProviderCatalog *providercatalog.Module
 	Protocol     *protocol.Module
 	Generation   *generation.Module
 	Task         *task.Module
@@ -248,6 +260,25 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	out.Protocol = protocolModule
+
+	// The hosted catalog is injected as an explicit URL; all other ports are
+	// adapted onto existing capabilities. Missing ports fail closed so the
+	// wizard never fabricates a live catalog or a successful install.
+	providerCatalogModule, err := providercatalog.New(providercatalogapi.Deps{
+		CatalogURL: deps.ProviderCatalogURL,
+		Disabled:   deps.ProviderCatalogDisabled || strings.TrimSpace(deps.ProviderCatalogURL) == "",
+		Catalog:    providerCatalogFetch{client: outboundClient},
+		Upstream:   providerCatalogUpstream{client: outboundClient},
+		Installer:  providerCatalogInstaller{admin: channelModule},
+		Protocols:  providerCatalogProtocols{registry: protocolModule},
+		Installed:  providerCatalogInstalled{directory: channelModule},
+		Now:        now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.ProviderCatalog = providerCatalogModule
+
 	generationModule, err := generation.New(generationapi.Deps{})
 	if err != nil {
 		return nil, err
@@ -318,6 +349,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	logicalHandler, err := logicalsurface.New(logicalsurface.Deps{
 		Directory: logicalModule, Admin: logicalModule, Groups: logicalModule, Authorize: adminHook,
+		Simulator: logicalModule,
 		Defaults: logicalModule.Defaults(),
 		Principal: func(r *http.Request) (string, error) {
 			principal, err := resolveRequestPrincipal(slice1.Identity, r)
@@ -332,6 +364,12 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	protocolHandler, err := protocolsurface.New(protocolsurface.Deps{
 		Registry: protocolModule, Authorize: adminHook, Capabilities: protocolModule,
+	})
+	if err != nil {
+		return nil, err
+	}
+	providerCatalogHandler, err := providercatalogsurface.New(providercatalogsurface.Deps{
+		Catalog: providerCatalogModule, Authorize: adminHook,
 	})
 	if err != nil {
 		return nil, err
@@ -372,6 +410,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/user-groups/", logicalHandler)
 	out.Routes.Handle("/admin/protocols", protocolHandler)
 	out.Routes.Handle("/admin/protocols/", protocolHandler)
+	out.Routes.Handle("/admin/provider-catalog", providerCatalogHandler)
+	out.Routes.Handle("/admin/provider-catalog/", providerCatalogHandler)
 	out.Routes.Handle(providersurface.AdminPolicyRoute, providerPolicyHandler)
 	out.Routes.Handle(providersurface.AdminPolicyResetRoute, providerPolicyHandler)
 	out.Routes.Handle("/admin/tasks", taskHandler)
