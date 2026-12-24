@@ -519,3 +519,121 @@ type AdminTaskQuery struct {
 type AdminUserTaskReader interface {
 	AdminUserTasks(ctx context.Context, userID string, query AdminTaskQuery) (TaskListPage, error)
 }
+
+// Media recovery (administrator manual rescue / re-run) vocabulary. A refunded
+// task is recoverable only through this axis: the request must carry one
+// explicit billing decision and be idempotent. The owner self-service retry gate
+// still refuses a refunded order without a decision.
+const (
+	// MediaRecoveryDecisionRestoreCharge re-charges the refunded amount before
+	// the task is requeued; AmountMicrocredits must be positive.
+	MediaRecoveryDecisionRestoreCharge = "restore_charge"
+	// MediaRecoveryDecisionWaive forgoes the refunded amount and requeues the
+	// task without a new charge.
+	MediaRecoveryDecisionWaive = "waive"
+	// MaxMediaRecoveryBatchSize caps one batch recovery request.
+	MaxMediaRecoveryBatchSize = 50
+)
+
+// Audit vocabulary owned by this capability. foundation/audit keeps the shared
+// result and metadata-key constants; this package declares its own target_type
+// and action strings so no bare literal appears at an audit write site.
+const (
+	AuditTargetTypeTask     = "task"
+	AuditActionMediaRecover = "task.media_recover"
+)
+
+// MediaRecoveryRequest is one administrator recovery action on a single task.
+// Decision must be restore_charge (AmountMicrocredits positive) or waive;
+// Reason is mandatory. IdempotencyKey is caller-supplied; when empty the
+// capability mints one. The task side persists the key and detects replays.
+// The actor never travels in the request body: it comes from the admin gate.
+type MediaRecoveryRequest struct {
+	TaskID             string `json:"task_id"`
+	Decision           string `json:"decision"`
+	AmountMicrocredits int64  `json:"amount_microcredits,omitempty"`
+	Reason             string `json:"reason"`
+	IdempotencyKey     string `json:"idempotency_key,omitempty"`
+}
+
+// MediaRecoveryResult is the classified outcome of one recovery action.
+// Replayed is true when a stored idempotency record answered the call instead
+// of running the decision, salvage and requeue again.
+type MediaRecoveryResult struct {
+	TaskID   string `json:"task_id"`
+	OrderID  string `json:"order_id,omitempty"`
+	Status   string `json:"status"` // recovered | replayed
+	Replayed bool   `json:"replayed"`
+}
+
+// MediaRecoveryBatchRequest carries up to MaxMediaRecoveryBatchSize recovery
+// actions; the batch answers partial success with one receipt per item.
+type MediaRecoveryBatchRequest struct {
+	Items []MediaRecoveryRequest `json:"items"`
+}
+
+// MediaRecoveryReceipt is one per-task receipt in the batch answer. Exactly
+// one of Result and Error is populated: Error holds the classified code when
+// that item failed; the batch itself still returns 200 with partial success.
+type MediaRecoveryReceipt struct {
+	TaskID string               `json:"task_id"`
+	Result *MediaRecoveryResult `json:"result,omitempty"`
+	Error  string               `json:"error,omitempty"`
+}
+
+// MediaRecoveryBatchResult is the partial-success batch answer. Items is never
+// nil (an empty batch is an invalid request, not an empty answer).
+type MediaRecoveryBatchResult struct {
+	Items []MediaRecoveryReceipt `json:"items"`
+}
+
+// SalvageRequest carries the durable task facts the assets salvage seam needs
+// to re-seal the produced media back into object storage. The task capability
+// owns no storage rule; assets validate the kind, size and location. The
+// source mirrors the assets SalvageRequest: SourceURL or Bytes supplies the
+// salvaged payload; ResourceID names the produced asset already on the
+// snapshot, which the assembly adapter resolves through the assets read seam
+// when SourceURL/Bytes are empty.
+type SalvageRequest struct {
+	ResourceID   string
+	SourceURL    string
+	Bytes        []byte
+	OwnerUserID  string
+	Kind         string
+	ReferenceKey string
+}
+
+// SalvageResult reports the salvaged resource facts registered by assets.
+// Existing reports whether the resource was already registered under the
+// reference key (replay) or created by this call.
+type SalvageResult struct {
+	Resource Resource
+	Existing bool
+}
+
+// RecoveryRecord is one persisted administrator recovery request. The key hash
+// is the unique idempotency boundary; the fingerprint guards a key reused with
+// a different decision, amount or reason.
+type RecoveryRecord struct {
+	ID                 string
+	IdempotencyKey     string
+	KeyHash            string
+	Fingerprint        string
+	TaskID             string
+	Actor              string
+	Decision           string
+	AmountMicrocredits int64
+	Reason             string
+	Status             string // pending | recovered | failed
+	ResultJSON         string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+// MediaRecoveryAdmin owns the administrator manual recovery / rescue axis. The
+// actor resolves from the injected admin gate; the request body never names an
+// actor.
+type MediaRecoveryAdmin interface {
+	AdminRecoverMedia(ctx context.Context, actor string, req MediaRecoveryRequest) (MediaRecoveryResult, error)
+	RecoverMediaBatch(ctx context.Context, actor string, req MediaRecoveryBatchRequest) (MediaRecoveryBatchResult, error)
+}

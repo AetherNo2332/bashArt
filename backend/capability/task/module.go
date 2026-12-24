@@ -14,6 +14,7 @@ import (
 	"bashart/backend/capability/task/logs"
 	"bashart/backend/capability/task/policy"
 	"bashart/backend/capability/task/providerquery"
+	"bashart/backend/capability/task/recovery"
 	"bashart/backend/capability/task/renew"
 	"bashart/backend/capability/task/retry"
 	"bashart/backend/capability/task/view"
@@ -34,6 +35,7 @@ type Module struct {
 	provider  *providerquery.T
 	admin     *admin.T
 	policy    *policy.T
+	recovery  *recovery.T
 }
 
 // New is the only constructor of capability/task.
@@ -94,9 +96,16 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	recoverySvc, err := recovery.New(recovery.Deps{
+		Store: deps.Store, Decision: deps.Recovery, Salvage: deps.Salvage, Audit: deps.Audit,
+		Now: deps.Now, NewID: deps.NewID,
+	})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, cancel: cancelSvc,
 		renew: renewSvc, delivery: deliverySvc, view: viewSvc, retry: retrySvc,
-		logs: logsSvc, provider: providerSvc, admin: adminSvc, policy: policySvc}, nil
+		logs: logsSvc, provider: providerSvc, admin: adminSvc, policy: policySvc, recovery: recoverySvc}, nil
 }
 
 // TypeForCapability is the single task-type naming rule.
@@ -254,9 +263,22 @@ func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status s
 	return m.store.TaskFactForOrder(ctx, orderID)
 }
 
+// AdminRecoverMedia runs one administrator recovery action on a terminal task:
+// explicit billing decision, media salvage, requeue and audit. The actor comes
+// from the admin gate; the request body never names an actor.
+func (m *Module) AdminRecoverMedia(ctx context.Context, actor string, req api.MediaRecoveryRequest) (api.MediaRecoveryResult, error) {
+	return m.recovery.AdminRecoverMedia(ctx, actor, req)
+}
+
+// RecoverMediaBatch runs one batch of recovery actions with partial success.
+func (m *Module) RecoverMediaBatch(ctx context.Context, actor string, req api.MediaRecoveryBatchRequest) (api.MediaRecoveryBatchResult, error) {
+	return m.recovery.RecoverMediaBatch(ctx, actor, req)
+}
+
 var _ api.ControlPlane = (*Module)(nil)
 var _ api.AdminUserTaskReader = (*Module)(nil)
 var _ api.PolicyAdmin = (*Module)(nil)
+var _ api.MediaRecoveryAdmin = (*Module)(nil)
 
 // GetTaskPolicy reads the task runtime policy document and its revision. A
 // nil policy store or a load failure answers the built-in default policy at

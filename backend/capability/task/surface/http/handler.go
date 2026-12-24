@@ -51,6 +51,14 @@ const (
 	adminPolicyResetPath = "/admin/policy/reset"
 )
 
+// adminRecoverBatchPath and adminRecoverSegment are the administrator recovery
+// write routes: one terminal task re-run (/admin/tasks/{id}/recover), or a
+// partial-success batch (/admin/tasks/recover-batch).
+const (
+	adminRecoverBatchPath = "/admin/tasks/recover-batch"
+	adminRecoverSegment   = "recover"
+)
+
 // Tasks is the task capability contract the surface projects. *task.Module
 // implements it; the surface never reaches a store or a state rule directly.
 type Tasks interface {
@@ -83,16 +91,20 @@ type Deps struct {
 	// document. A nil port fails closed on the /admin/policy routes instead of
 	// serving a fabricated document.
 	Policy api.PolicyAdmin
+	// Recovery is the administrator manual recovery write axis. A nil port
+	// fails closed on the recovery routes instead of serving a fabricated result.
+	Recovery api.MediaRecoveryAdmin
 }
 
 // Handler serves the user-facing /api/tasks routes and the administrator
-// /admin/tasks read route plus the /admin/policy routes.
+// /admin/tasks read route plus the /admin/policy and recovery routes.
 type Handler struct {
 	tasks       Tasks
 	userID      func(*http.Request) (string, bool)
 	adminReader api.AdminUserTaskReader
 	adminActor  func(*http.Request) (string, error)
 	policy      api.PolicyAdmin
+	recovery    api.MediaRecoveryAdmin
 }
 
 // New validates the surface dependencies.
@@ -110,7 +122,7 @@ func New(deps Deps) (*Handler, error) {
 		return nil, errors.New("task/http: Deps.AdminActor is required")
 	}
 	return &Handler{tasks: deps.Tasks, userID: deps.UserID, adminReader: deps.AdminTasks,
-		adminActor: deps.AdminActor, policy: deps.Policy}, nil
+		adminActor: deps.AdminActor, policy: deps.Policy, recovery: deps.Recovery}, nil
 }
 
 // ServeHTTP routes the user-facing task endpoints. A trailing slash is ignored
@@ -130,6 +142,20 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if path == adminPolicyResetPath {
 		h.adminPolicyReset(w, r)
+		return
+	}
+	if path == adminRecoverBatchPath {
+		h.adminRecoverBatch(w, r)
+		return
+	}
+	if strings.HasPrefix(path, adminTasksPath+"/") {
+		rest := strings.TrimPrefix(path, adminTasksPath+"/")
+		parts := strings.Split(rest, "/")
+		if len(parts) == 2 && parts[1] == adminRecoverSegment {
+			h.adminRecover(w, r, parts[0])
+			return
+		}
+		h.routeNotFound(w)
 		return
 	}
 	if path == BasePath {
@@ -331,6 +357,82 @@ func (h *Handler) policyReady(w http.ResponseWriter) bool {
 		return false
 	}
 	return true
+}
+
+// recoveryReady reports whether the recovery write port is wired. A missing
+// port fails closed as unavailable rather than serving a fabricated result.
+func (h *Handler) recoveryReady(w http.ResponseWriter) bool {
+	if h.recovery == nil {
+		writeClassified(w, api.ErrRecoveryUnavailable)
+		return false
+	}
+	return true
+}
+
+// adminRecover runs one administrator recovery action on a terminal task. The
+// actor resolves from the shared auth-first admin gate; the body never names an
+// actor. The task id comes from the path; the body carries only the decision,
+// optional amount, reason and optional idempotency key.
+func (h *Handler) adminRecover(w http.ResponseWriter, r *http.Request, taskID string) {
+	actor, ok := h.adminPolicyActor(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	if !h.recoveryReady(w) {
+		return
+	}
+	var body struct {
+		Decision           string `json:"decision"`
+		AmountMicrocredits int64  `json:"amount_microcredits"`
+		Reason             string `json:"reason"`
+		IdempotencyKey     string `json:"idempotency_key"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	result, err := h.recovery.AdminRecoverMedia(r.Context(), actor, api.MediaRecoveryRequest{
+		TaskID:             strings.TrimSpace(taskID),
+		Decision:           body.Decision,
+		AmountMicrocredits: body.AmountMicrocredits,
+		Reason:             body.Reason,
+		IdempotencyKey:     body.IdempotencyKey,
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// adminRecoverBatch runs one batch of recovery actions with partial success.
+// The batch answers 200 with one receipt per item; a failing item never aborts
+// the rest.
+func (h *Handler) adminRecoverBatch(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.adminPolicyActor(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	if !h.recoveryReady(w) {
+		return
+	}
+	var body api.MediaRecoveryBatchRequest
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	result, err := h.recovery.RecoverMediaBatch(r.Context(), actor, body)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // adminPolicyWire pins the snake_case envelope the administrator web adapter
@@ -614,7 +716,15 @@ func classify(err error) (int, string, string) {
 	case errors.Is(err, api.ErrRetryCapUnavailable):
 		return http.StatusConflict, "task.retry_cap_unavailable", "retry is not available for this task"
 	case errors.Is(err, api.ErrMediaRecoveryRefunded):
-		return http.StatusConflict, "task.media_recovery_refunded", "refunded media recovery requires a new authorized submission"
+		return http.StatusConflict, "task.media_recovery_refunded", "refunded task must be recovered through the administrator recovery axis with an explicit billing decision"
+	case errors.Is(err, api.ErrRecoveryInvalidRequest):
+		return http.StatusBadRequest, "task.invalid_request", "recovery request is invalid"
+	case errors.Is(err, api.ErrRecoveryStateConflict):
+		return http.StatusConflict, "task.recovery_state_conflict", "task state does not allow recovery"
+	case errors.Is(err, api.ErrRecoveryIdempotencyConflict):
+		return http.StatusConflict, "task.recovery_idempotency_conflict", "recovery idempotency key was used with a different request"
+	case errors.Is(err, api.ErrRecoveryUnavailable):
+		return http.StatusServiceUnavailable, "task.recovery_unavailable", "recovery dependency is unavailable"
 	case errors.Is(err, api.ErrBillingUnavailable):
 		return http.StatusServiceUnavailable, "task.billing_unavailable", "task billing evidence is unavailable"
 	case errors.Is(err, api.ErrInvalidPolicy):

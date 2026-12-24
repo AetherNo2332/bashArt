@@ -92,7 +92,11 @@ func (t *T) ApplyRetryCap(ctx context.Context, userID, taskID, orderID string, r
 	}
 	if order.Status == "refunded" {
 		if mediaRecovery {
-			return 0, fmt.Errorf("%w: refunded task cannot be re-executed for media recovery", api.ErrMediaRecoveryRefunded)
+			// The owner self-service gate carries no billing decision, so it still
+			// refuses a refunded task. Recovery is possible only through the
+			// administrator recovery axis, which runs an explicit restore_charge /
+			// waive decision under a persisted idempotency key.
+			return 0, fmt.Errorf("%w: refunded task must be recovered through the administrator recovery axis with an explicit billing decision", api.ErrMediaRecoveryRefunded)
 		}
 		return 0, fmt.Errorf("%w: refunded billing order is not a valid retry base", api.ErrRetryCapUnavailable)
 	}
@@ -125,9 +129,11 @@ func (t *T) ApplyRetryCap(ctx context.Context, userID, taskID, orderID string, r
 // authorized at submission. A queued/running/succeeded task is ErrConflict; a
 // control lease carries no billing order; only an in-flight billing order
 // (reserved or running) with a recorded cap and positive hold is a valid retry
-// base; refunded, settled and uncertain orders fail closed (refunded media
-// recovery keeps the classified ErrMediaRecoveryRefunded). Nothing is mutated:
-// no task status, epoch, order or money changes in this gate.
+// base; refunded, settled and uncertain orders fail closed (a refunded media
+// recovery keeps the classified ErrMediaRecoveryRefunded: it can be recovered
+// only through the administrator recovery axis with an explicit billing
+// decision and persisted idempotency key). Nothing is mutated: no task status,
+// epoch, order or money changes in this gate.
 func (t *T) Retry(ctx context.Context, principal api.Principal, taskID string) (api.RetryAuthorization, error) {
 	if strings.TrimSpace(principal.UserID) == "" || principal.OwnerKind != "user" {
 		return api.RetryAuthorization{}, fmt.Errorf("%w: an owner user principal is required", api.ErrInvalid)

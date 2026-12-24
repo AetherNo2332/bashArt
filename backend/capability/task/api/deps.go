@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"math/big"
 	"time"
 
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/tx"
 )
 
@@ -44,6 +46,27 @@ type Orders interface {
 	Order(ctx context.Context, orderID string) (Order, error)
 	MarkRunning(ctx context.Context, orderID, providerReqID string) error
 	Settle(ctx context.Context, orderID string, usage Usage) error
+}
+
+// RecoveryDecision is the narrow billing seam the recovery axis consumes: the
+// two administrator decisions on a refunded order. Each call is idempotent on
+// referenceKey; billing remains the single ledger writer and owns the decision
+// boundary. The task side passes the recorded amount only as a decision value,
+// never recomputes a price. The amount uses billing's fixed microcredit caliber
+// (big.Int) so the two sides do not keep a second precision type.
+type RecoveryDecision interface {
+	// RestoreCharge re-charges the refunded amount for an order before the task
+	// is requeued.
+	RestoreCharge(ctx context.Context, orderID, actor string, amountMicrocredits big.Int, reason, referenceKey string) error
+	// Waive forgoes the refunded amount; the order is marked waived.
+	Waive(ctx context.Context, orderID, actor, reason, referenceKey string) error
+}
+
+// MediaSalvage is the narrow assets seam the recovery axis consumes: re-seal
+// the produced media for the task back into object storage and register the
+// resulting resources. Storage location, size and format rules stay in assets.
+type MediaSalvage interface {
+	Salvage(ctx context.Context, req SalvageRequest) (SalvageResult, error)
 }
 
 // wake is the post-commit notification seam. A wake failure never changes the
@@ -109,6 +132,22 @@ type Store interface {
 	ClaimDelivery(ctx context.Context, taskID, workerID string, now time.Time, lease time.Duration) (bool, error)
 	MarkDelivered(ctx context.Context, taskID, workerID string, now time.Time) (bool, error)
 	RecordDeliveryFailure(ctx context.Context, taskID, workerID, state, lastError string, next, now time.Time) (bool, error)
+	// LoadRecoveryRequest returns one persisted recovery request by its key hash.
+	LoadRecoveryRequest(ctx context.Context, keyHash string) (RecoveryRecord, bool, error)
+	// InsertRecoveryPending persists a fresh recovery request as pending.
+	// conflict is true when the unique key hash already existed; the caller
+	// replays or reports a fingerprint conflict instead of duplicating it.
+	InsertRecoveryPending(ctx context.Context, rec RecoveryRecord) (conflict bool, err error)
+	// MarkRecoveryRecovered records the durable recovered outcome and its result.
+	MarkRecoveryRecovered(ctx context.Context, keyHash, resultJSON string, now time.Time) error
+	// MarkRecoveryFailed records the recovery failure so a later retry under the
+	// same idempotency key does not repeat the billing decision.
+	MarkRecoveryFailed(ctx context.Context, keyHash, errText string, now time.Time) error
+	// RequeueForRecovery moves a terminal failed/canceled task back to queued
+	// under a fresh epoch, resets lease and delivery state, and runs then(txn)
+	// inside the same transaction (audit write). moved is false when the task
+	// state was not recoverable.
+	RequeueForRecovery(ctx context.Context, taskID, actor string, now time.Time, then func(tx.Tx) error) (bool, error)
 }
 
 // PolicyStore is the persistence slice for the task runtime policy
@@ -133,6 +172,9 @@ type Deps struct {
 	Billing          Orders
 	Wake             wake
 	Sinks            sinkRouter
+	Recovery         RecoveryDecision
+	Salvage          MediaSalvage
+	Audit            auditmodel.Sink
 	Now              func() time.Time
 	NewID            func() (string, error)
 }

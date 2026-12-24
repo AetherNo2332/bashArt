@@ -1164,3 +1164,146 @@ WHERE id = ? AND delivery_lease_owner = ? AND delivery_state = 'pending'`,
 	}
 	return affected > 0, nil
 }
+
+// LoadRecoveryRequest returns one persisted recovery request by its key hash.
+// found is false when no row exists; an empty result is never a not-found error.
+func (s *S) LoadRecoveryRequest(ctx context.Context, keyHash string) (api.RecoveryRecord, bool, error) {
+	rows, err := s.db.Query(ctx, `SELECT id, idempotency_key, key_hash, fingerprint, task_id, actor,
+ decision, amount_microcredits, reason, status, result_json, created_at, updated_at
+FROM task_recovery_requests WHERE key_hash = ?`, keyHash)
+	if err != nil {
+		return api.RecoveryRecord{}, false, fmt.Errorf("task/store: load recovery request: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return api.RecoveryRecord{}, false, fmt.Errorf("task/store: load recovery request: %w", err)
+		}
+		return api.RecoveryRecord{}, false, nil
+	}
+	var rec api.RecoveryRecord
+	var createdRaw, updatedRaw string
+	if err := rows.Scan(&rec.ID, &rec.IdempotencyKey, &rec.KeyHash, &rec.Fingerprint, &rec.TaskID, &rec.Actor,
+		&rec.Decision, &rec.AmountMicrocredits, &rec.Reason, &rec.Status, &rec.ResultJSON, &createdRaw, &updatedRaw); err != nil {
+		return api.RecoveryRecord{}, false, fmt.Errorf("task/store: scan recovery request: %w", err)
+	}
+	if err := rows.Err(); err != nil {
+		return api.RecoveryRecord{}, false, fmt.Errorf("task/store: load recovery request: %w", err)
+	}
+	if rec.CreatedAt, err = sqldb.ParseTimeText(createdRaw); err != nil {
+		return api.RecoveryRecord{}, false, err
+	}
+	if rec.UpdatedAt, err = sqldb.ParseTimeText(updatedRaw); err != nil {
+		return api.RecoveryRecord{}, false, err
+	}
+	return rec, true, nil
+}
+
+// InsertRecoveryPending persists a fresh recovery request as pending. A unique
+// key-hash conflict answers conflict=true (the caller replays or reports a
+// fingerprint conflict); every other write error is classified unavailable.
+func (s *S) InsertRecoveryPending(ctx context.Context, rec api.RecoveryRecord) (bool, error) {
+	if strings.TrimSpace(rec.ID) == "" || strings.TrimSpace(rec.KeyHash) == "" ||
+		strings.TrimSpace(rec.Fingerprint) == "" || strings.TrimSpace(rec.TaskID) == "" {
+		return false, fmt.Errorf("%w: recovery request id, key hash, fingerprint and task id are required", api.ErrInvalid)
+	}
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		_, err := txn.Exec(ctx, `INSERT INTO task_recovery_requests
+(id, idempotency_key, key_hash, fingerprint, task_id, actor, decision, amount_microcredits, reason,
+ status, result_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			rec.ID, rec.IdempotencyKey, rec.KeyHash, rec.Fingerprint, rec.TaskID, rec.Actor,
+			rec.Decision, rec.AmountMicrocredits, rec.Reason, rec.Status, rec.ResultJSON,
+			sqldb.TimeText(rec.CreatedAt), sqldb.TimeText(rec.UpdatedAt))
+		return err
+	})
+	if err != nil {
+		if sqldb.IsUniqueViolation(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("task/store: insert recovery request: %w", err)
+	}
+	return false, nil
+}
+
+// MarkRecoveryRecovered records the durable recovered outcome and its result JSON.
+func (s *S) MarkRecoveryRecovered(ctx context.Context, keyHash, resultJSON string, now time.Time) error {
+	_, err := s.db.Exec(ctx, `UPDATE task_recovery_requests
+SET status = 'recovered', result_json = ?, updated_at = ? WHERE key_hash = ?`,
+		resultJSON, sqldb.TimeText(now), keyHash)
+	if err != nil {
+		return fmt.Errorf("task/store: mark recovery recovered: %w", err)
+	}
+	return nil
+}
+
+// MarkRecoveryFailed records the recovery failure so a later retry under the
+// same idempotency key does not repeat the billing decision or salvage.
+func (s *S) MarkRecoveryFailed(ctx context.Context, keyHash, errText string, now time.Time) error {
+	_, err := s.db.Exec(ctx, `UPDATE task_recovery_requests
+SET status = 'failed', reason = reason, result_json = ?, updated_at = ? WHERE key_hash = ?`,
+		errText, sqldb.TimeText(now), keyHash)
+	if err != nil {
+		return fmt.Errorf("task/store: mark recovery failed: %w", err)
+	}
+	return nil
+}
+
+// RequeueForRecovery moves a terminal failed/canceled task back to queued under a
+// fresh epoch, resets lease and delivery state, and runs then(txn) inside the
+// same transaction (the audit write). moved is false when the task state was
+// not recoverable; then is skipped in that case. The previous result and
+// media facts are left intact for inspection.
+func (s *S) RequeueForRecovery(ctx context.Context, taskID, actor string, now time.Time, then func(tx.Tx) error) (bool, error) {
+	moved := false
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		affected, err := txn.Exec(ctx, `UPDATE tasks SET
+ status = 'queued', stage = 'recovery', progress = 0, error_text = '', completed_at = NULL,
+ lease_owner = '', lease_expires_at = NULL, control_epoch = control_epoch + 1,
+ cancel_requested_at = '', cancel_reason = '', cancel_requested_by = '', provider_cancel_status = '',
+ delivery_state = 'pending', delivery_attempts = 0, delivery_next_attempt_at = '',
+ delivery_lease_owner = '', delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = '',
+ updated_at = ?
+ WHERE id = ? AND status IN ('failed', 'canceled')`,
+			sqldb.TimeText(now), taskID)
+		if err != nil {
+			return fmt.Errorf("task/store: requeue for recovery: %w", err)
+		}
+		if affected == 0 {
+			return nil
+		}
+		rows, err := txn.Query(ctx, `SELECT control_epoch FROM tasks WHERE id = ?`, taskID)
+		if err != nil {
+			return err
+		}
+		var newEpoch int64
+		if rows.Next() {
+			if err := rows.Scan(&newEpoch); err != nil {
+				_ = rows.Close()
+				return err
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if _, err := txn.Exec(ctx, `UPDATE task_control_bindings SET epoch = ?, updated_at = ? WHERE task_id = ?`,
+			newEpoch, sqldb.TimeText(now), taskID); err != nil {
+			return err
+		}
+		if then != nil {
+			if err := then(txn); err != nil {
+				return err
+			}
+		}
+		moved = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return moved, nil
+}

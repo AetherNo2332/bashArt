@@ -425,6 +425,26 @@ func (s *memoryStore) RecordDeliveryFailure(context.Context, string, string, str
 	return false, nil
 }
 
+func (s *memoryStore) LoadRecoveryRequest(context.Context, string) (api.RecoveryRecord, bool, error) {
+	return api.RecoveryRecord{}, false, nil
+}
+
+func (s *memoryStore) InsertRecoveryPending(context.Context, api.RecoveryRecord) (bool, error) {
+	return false, nil
+}
+
+func (s *memoryStore) MarkRecoveryRecovered(context.Context, string, string, time.Time) error {
+	return nil
+}
+
+func (s *memoryStore) MarkRecoveryFailed(context.Context, string, string, time.Time) error {
+	return nil
+}
+
+func (s *memoryStore) RequeueForRecovery(context.Context, string, string, time.Time, func(tx.Tx) error) (bool, error) {
+	return true, nil
+}
+
 type memorySink struct{ calls int }
 
 func (s *memorySink) Deliver(context.Context, string, string, api.Completion) error {
