@@ -38,9 +38,9 @@ import {
   normalizeCanonicalPart,
   serializeContentParts,
   type CanonicalPart,
-} from "./content.js";
-import type { EventOutbox } from "./events.js";
-import { stepIdFor } from "./model-stream.js";
+} from "../loop/host/content.js";
+import type { EventOutbox } from "../loop/host/events.js";
+import { stepIdFor } from "../loop/host/model-stream.js";
 import type { RunModelContext, RunModelStream, RunModelStreamFactory } from "./model-port.js";
 import { zeroPiUsage } from "./pi-recovery.js";
 import { RunFailure, toTerminalError, type TerminalErrorInfo } from "./run-error.js";

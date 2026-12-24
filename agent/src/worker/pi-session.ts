@@ -22,7 +22,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { BridgeError } from "../bridge.js";
 import type { Lease, Snapshot, Usage as WireUsage } from "../frames.js";
 import { candidateFromPiCompaction, CheckpointGate } from "./checkpoint.js";
-import { EventOutbox } from "./events.js";
+import { EventOutbox } from "../loop/host/events.js";
 import { createModelStream } from "./model.js";
 import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "./model-port.js";
 import {

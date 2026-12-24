@@ -13,9 +13,9 @@
 // ever embedded; asset parts only carry pinned (ref, version, kind) references
 // for Go to authorize and resolve.
 
-import type { RecoveryContentPart } from "../frames.js";
-import { ASSET_KINDS } from "../loop/contract/generated.js";
-import { RunFailure } from "./run-error.js";
+import type { RecoveryContentPart } from "../../frames.js";
+import { ASSET_KINDS } from "../contract/generated.js";
+import { RunFailure } from "../../worker/run-error.js";
 
 export const CANONICAL_CONTENT_PREFIX = "\u0001bashart/content/v1\u0001";
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import type { Lease, Recovery, RecoveryEntry, Snapshot, ToolCall } from "../src/frames.js";
 import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "../src/worker/model-port.js";
-import { stepIdFor } from "../src/worker/model-stream.js";
+import { stepIdFor } from "../src/loop/host/model-stream.js";
 import {
   CONTINUATION_PROMPT,
   PiRunSession,

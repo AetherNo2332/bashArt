@@ -11,8 +11,8 @@ import type {
   ToolCall,
   ToolResult,
 } from "../src/frames.js";
-import { EventOutbox } from "../src/worker/events.js";
-import { stepIdFor } from "../src/worker/model-stream.js";
+import { EventOutbox } from "../src/loop/host/events.js";
+import { stepIdFor } from "../src/loop/host/model-stream.js";
 import { planRecovery } from "../src/worker/pi-recovery.js";
 import {
   appendRecoveredToolResultEntries,

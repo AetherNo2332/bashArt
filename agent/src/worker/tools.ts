@@ -28,10 +28,10 @@ import type {
   ToolDecision,
   ToolResult,
 } from "../frames.js";
-import type { EventOutbox } from "./events.js";
-import { stepIdFor } from "./model-stream.js";
+import type { EventOutbox } from "../loop/host/events.js";
+import { stepIdFor } from "../loop/host/model-stream.js";
 import type { RecoveryPlan } from "./pi-recovery.js";
-import { RecoveryError } from "./recovery.js";
+import { RecoveryError } from "../loop/host/recovery.js";
 import { RunFailure, toTerminalError, type TerminalErrorInfo } from "./run-error.js";
 
 export interface ToolBridge {

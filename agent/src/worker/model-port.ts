@@ -16,7 +16,7 @@ import type {
   ToolCall,
   Usage,
 } from "../frames.js";
-import type { EventOutbox } from "./events.js";
+import type { EventOutbox } from "../loop/host/events.js";
 import type { TerminalErrorInfo } from "./run-error.js";
 
 /** The model-step slice plus the optional R10 event/checkpoint writes. */

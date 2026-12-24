@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import type { AssistantMessage, Message, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import { BridgeError } from "../src/bridge.js";
 import type { BridgeEvent, Lease, ModelRequest, ModelStepResult, Snapshot } from "../src/frames.js";
-import { CANONICAL_CONTENT_PREFIX, decodeCanonicalContent, serializeContentParts } from "../src/worker/content.js";
-import { EventOutbox } from "../src/worker/events.js";
+import { CANONICAL_CONTENT_PREFIX, decodeCanonicalContent, serializeContentParts } from "../src/loop/host/content.js";
+import { EventOutbox } from "../src/loop/host/events.js";
 import { createModelStream, requestFingerprint, toWireMessages } from "../src/worker/model.js";
 import type { ModelStepBridge, RunModelContext } from "../src/worker/model-port.js";
-import { stepIdFor } from "../src/worker/model-stream.js";
+import { stepIdFor } from "../src/loop/host/model-stream.js";
 
 const PROTOCOL = "agentprotocol/v1";
 const lease: Lease = { run_id: "run_01", lease_id: "lease_01", fence: 1 };

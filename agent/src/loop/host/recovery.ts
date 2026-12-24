@@ -2,7 +2,7 @@
 // snapshot.history is a display projection only and must NEVER be used to
 // rebuild a session: a missing recovery ledger stops an executable run.
 
-import type { Recovery, RecoveryEntry, RecoveryToolCall, Snapshot } from "../frames.js";
+import type { Recovery, RecoveryContentPart, RecoveryEntry, RecoveryToolCall, Snapshot } from "../../frames.js";
 
 export class RecoveryError extends Error {
   readonly code: string;
@@ -11,6 +11,19 @@ export class RecoveryError extends Error {
     this.name = "RecoveryError";
     this.code = code;
   }
+}
+
+/**
+ * Plain-text projection (text parts only, joined in order). Shared by the
+ * agentcore snapshot builder and the loop recovery planner so both compare
+ * frozen input text through the same rule.
+ */
+export function recoveryText(content: readonly RecoveryContentPart[]): string {
+  const texts: string[] = [];
+  for (const part of content) {
+    if (part.type === "text" && part.text !== "") texts.push(part.text);
+  }
+  return texts.join("\n");
 }
 
 /**

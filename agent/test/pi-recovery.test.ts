@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Recovery, RecoveryEntry, Snapshot } from "../src/frames.js";
-import { CANONICAL_CONTENT_PREFIX, decodeCanonicalContent } from "../src/worker/content.js";
-import { RecoveryError } from "../src/worker/recovery.js";
+import { CANONICAL_CONTENT_PREFIX, decodeCanonicalContent } from "../src/loop/host/content.js";
+import { RecoveryError } from "../src/loop/host/recovery.js";
 import {
   assistantTurnsOnBranch,
   buildPiRestoreEntries,

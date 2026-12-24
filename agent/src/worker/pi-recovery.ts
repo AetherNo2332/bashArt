@@ -21,14 +21,16 @@ import type {
   SessionMessageEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { RecoveryCheckpoint, RecoveryEntry, RecoveryToolCall, Snapshot } from "../frames.js";
-import { serializeRecoveryContent } from "./content.js";
+import { serializeRecoveryContent } from "../loop/host/content.js";
 import {
   RecoveryError,
   activeRecoveryBranch,
   checkpointUsable,
   injectedMessageIds,
+  recoveryText,
   requireRecovery,
-} from "./recovery.js";
+} from "../loop/host/recovery.js";
+export { recoveryText } from "../loop/host/recovery.js";
 
 /** Provider identity Pi sees for the Go-owned model-step bridge. */
 export const PI_PROVIDER_ID = "bashart-agent";
@@ -60,20 +62,6 @@ export function zeroPiUsage(): Usage {
     totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
   };
-}
-
-/**
- * Plain-text projection (text parts only, joined in order). Used for
- * snapshot.input comparison and final assistant text. Asset references are
- * carried separately by recoveryContent() so they are never dropped or
- * converted into guessed URLs.
- */
-export function recoveryText(content: readonly RecoveryEntry["content"][number][]): string {
-  const parts: string[] = [];
-  for (const part of content) {
-    if (part.type === "text" && part.text !== "") parts.push(part.text);
-  }
-  return parts.join("\n");
 }
 
 /** Ordered canonical content for Pi context / model-step serialization. */
