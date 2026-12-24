@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MessageKey } from '@/i18n'
-import type { ProtocolCapabilitySpecDTO, ProtocolMetadataDTO } from '@/capabilities/protocol'
+import type { ProtocolMetadataDTO } from '@/capabilities/protocol'
 import { useDevice } from '@/shared/device/device-context'
 import {
   exportReconciliationFilename,
@@ -36,10 +36,6 @@ ChannelModelWriteInput,
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
   LogicalModelDraft,
-  LogicalModelDetailView,
-  LogicalPriceSKUDraft,
-  LogicalRevisionDraft,
-  LogicalRouteDraft,
   RedeemBatchCreateResult,
   RedeemBatchDraft,
 } from '../model/types'
@@ -137,41 +133,6 @@ export interface LogicalModelDialogState {
   submitting: boolean
 }
 
-/** 发布逻辑模型修订弹窗态（capability spec + defaults JSON）。 */
-export interface PublishDialogState {
-  modelId: string
-  code: string
-  /** 发布目标渠道模型的协议 id（由 source_channel_model_id 解析）；无来源时省略，能力编辑器走 Textarea 降级。 */
-  protocolId?: string
-  submitting: boolean
-}
-
-/**
- * 纯查表：按协议 id 从目录取能力规格。
- * 不按 id 硬编码分支，找不到 / 无声明一律 undefined（由弹窗降级为 Textarea）。
- */
-export function capabilityOf(
-  protocols: readonly ProtocolMetadataDTO[],
-  protocolId: string | undefined,
-): ProtocolCapabilitySpecDTO | undefined {
-  if (protocolId === undefined || protocolId === '') return undefined
-  return protocols.find((protocol) => protocol.id === protocolId)?.capabilities
-}
-
-/**
- * 逻辑模型路由 / 价格 SKU 详情弹窗态。
- * `revisionId` 来自 detail.revision.id（冻结修订），未发布修订时为 null 并禁止写入。
- */
-export interface LogicDetailDialogState {
-  mode: 'routes' | 'skus'
-  modelId: string
-  code: string
-  revisionId: string | null
-  detail: LogicalModelDetailView | null
-  loading: boolean
-  submitting: boolean
-}
-
 /** 直接行内确认态（关闭公告 / 删除横幅 / 删除用户分组 / 删除渠道或模型 / 归档逻辑模型）。 */
 export interface ConfirmState {
   intent:
@@ -242,12 +203,8 @@ groupDialog: GroupDialogState | null
   channelDialog: ChannelDialogState | null
   channelModelDialog: ChannelModelDialogState | null
   logicalModelDialog: LogicalModelDialogState | null
-  publishDialog: PublishDialogState | null
   /** 按需加载并缓存的协议目录；未加载 / 读取失败为空数组。 */
   protocols: readonly ProtocolMetadataDTO[]
-  /** 当前发布目标协议的能力规格；无协议 id / 无声明时为 undefined。 */
-  publishCapabilitySpec: ProtocolCapabilitySpecDTO | undefined
-  logicDetailDialog: LogicDetailDialogState | null
   confirmState: ConfirmState | null
   createBatchDialog: CreateBatchDialogState | null
   reconcileDialog: ReconcileDialogState | null
@@ -275,15 +232,7 @@ submitGroup: (input: AdminUserGroupDraft) => Promise<void>
   submitChannelModel: (input: ChannelModelWriteInput) => Promise<void>
   /** 新建 / 编辑逻辑模型：按 dialog.intent 调 create / update，成功关弹窗并刷新列表。 */
   submitLogicalModel: (input: LogicalModelDraft) => Promise<void>
-  /** 发布逻辑模型修订：把 capability spec + defaults JSON 写到冻结修订。 */
-  submitLogicalRevision: (input: LogicalRevisionDraft) => Promise<void>
-  /** 打开路由 / SKU 管理详情：拉取 detail，revisionId 取 revision.id（未发布为 null）。 */
-  openLogicDetail: (mode: 'routes' | 'skus', row: AdminRow) => Promise<void>
-  saveLogicRoute: (input: LogicalRouteDraft) => Promise<void>
-  deleteLogicRoute: (id: string) => Promise<void>
-  saveLogicSku: (input: LogicalPriceSKUDraft) => Promise<void>
-  deleteLogicSku: (id: string) => Promise<void>
-  /** 清空逻辑模型相关三个弹窗。 */
+  /** 清空逻辑模型编辑器弹窗。 */
   cancelLogicDialog: () => void
   confirmRowAction: () => Promise<void>
   dismissNotice: () => void
@@ -340,8 +289,6 @@ function doneKeyForIntent(intent: AdminActionIntent): MessageKey {
       return 'admin.logicalModel.notice.created'
     case 'editLogicalModel':
       return 'admin.logicalModel.notice.updated'
-    case 'publishLogicalRevision':
-      return 'admin.logicalModel.notice.published'
     default:
       return ANNOUNCEMENT_DONE_KEY
   }
@@ -389,8 +336,6 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [channelDialog, setChannelDialog] = useState<ChannelDialogState | null>(null)
   const [channelModelDialog, setChannelModelDialog] = useState<ChannelModelDialogState | null>(null)
   const [logicalModelDialog, setLogicalModelDialog] = useState<LogicalModelDialogState | null>(null)
-  const [publishDialog, setPublishDialog] = useState<PublishDialogState | null>(null)
-  const [logicDetailDialog, setLogicDetailDialog] = useState<LogicDetailDialogState | null>(null)
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null)
   const [createBatchDialog, setCreateBatchDialog] = useState<CreateBatchDialogState | null>(null)
   const [reconcileDialog, setReconcileDialog] = useState<ReconcileDialogState | null>(null)
@@ -401,7 +346,7 @@ const [groupDialog, setGroupDialog] = useState<GroupDialogState | null>(null)
   const [notice, setNotice] = useState<AdminActionNotice | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
-  // 协议目录：首次打开渠道模型 / 发布修订弹窗时读一次并缓存；不轮询，失败静默降级为空目录。
+  // 协议目录：首次打开渠道模型弹窗时读一次并缓存；不轮询，失败静默降级为空目录。
   const [protocols, setProtocols] = useState<readonly ProtocolMetadataDTO[]>([])
   const protocolsLoadRef = useRef<Promise<readonly ProtocolMetadataDTO[]> | null>(null)
   const protocolsAliveRef = useRef(true)
@@ -449,8 +394,6 @@ setGroupDialog(null)
     setChannelDialog(null)
     setChannelModelDialog(null)
     setLogicalModelDialog(null)
-    setPublishDialog(null)
-    setLogicDetailDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
     setReconcileDialog(null)
@@ -646,20 +589,6 @@ case 'createUserGroup':
           clearTransient()
           setLogicalModelDialog({ intent, row, submitting: false })
           return
-        case 'publishLogicalRevision': {
-          if (row === null) return
-          clearTransient()
-          void loadProtocols()
-          setPublishDialog({
-            modelId: String(row.id),
-            code: String(row.code ?? row.name ?? ''),
-            // 协议 id 由装配层按 source_channel_model_id 从渠道模型目录解析后随行携带；
-            // 无来源（渠道模型未关联 / 目录不可读）时省略，能力编辑器降级为 Textarea。
-            ...(typeof row.protocolId === 'string' ? { protocolId: row.protocolId } : {}),
-            submitting: false,
-          })
-          return
-        }
         case 'closeAnnouncement':
         case 'deleteBanner':
         case 'deleteUserGroup':
@@ -737,8 +666,6 @@ setGroupDialog(null)
     setChannelDialog(null)
     setChannelModelDialog(null)
     setLogicalModelDialog(null)
-    setPublishDialog(null)
-    setLogicDetailDialog(null)
     setConfirmState(null)
     setCreateBatchDialog(null)
     setReconcileDialog(null)
@@ -851,147 +778,6 @@ setGroupDialog(null)
     [ports],
   )
 
-  // ── 逻辑模型目录：路由 / 价格 SKU 冻结修订保护 ─────────────────────────────
-
-  /**
-   * 取当前详情弹窗的冻结 revision。路由 / SKU 只能挂在已发布修订上；
-   * 未发布（revision 为 null）一律落 noRevision 提示且不发写请求。
-   */
-  const frozenRevisionId = useCallback((): string | null => {
-    const revisionId = logicDetailDialog?.revisionId ?? null
-    if (logicDetailDialog === null || revisionId === null) {
-      setNotice({ tone: 'warning', messageKey: 'admin.logicalModel.notice.noRevision' })
-      return null
-    }
-    return revisionId
-  }, [logicDetailDialog])
-
-  /** 打开路由 / SKU 详情：真实拉取 detail，revisionId 取 revision.id（冻结）。 */
-  const openLogicDetail = useCallback(
-    async (mode: 'routes' | 'skus', row: AdminRow): Promise<void> => {
-      const modelId = String(row.id)
-      const code = String(row.code ?? row.name ?? '')
-      clearTransient()
-      setNotice(null)
-      setLogicDetailDialog({
-        mode,
-        modelId,
-        code,
-        revisionId: null,
-        detail: null,
-        loading: true,
-        submitting: false,
-      })
-      let detail: LogicalModelDetailView | null
-      try {
-        detail = await ports.getLogicalModelDetail(modelId)
-      } catch (err) {
-        setLogicDetailDialog(null)
-        setNotice({
-          tone: 'danger',
-          messageKey: 'admin.action.notice.failed',
-          detail: formatFailure(failureOf(err)),
-        })
-        return
-      }
-      if (detail === null) {
-        setLogicDetailDialog(null)
-        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed' })
-        return
-      }
-      setLogicDetailDialog({
-        mode,
-        modelId,
-        code,
-        revisionId: detail.revision?.id ?? null,
-        detail,
-        loading: false,
-        submitting: false,
-      })
-    },
-    [clearTransient, ports],
-  )
-
-  /**
-   * 路由 / SKU 写动作共用：revisionId 由冻结 revision 覆盖入参，避免视图传入过期 id；
-   * 成功后重读 detail 刷新弹窗（revision 不变），失败保留弹窗 submitting:false。
-   */
-  const runLogicWrite = useCallback(
-    async (
-      fn: (revisionId: string) => Promise<AdminWriteResult>,
-      doneKey: MessageKey,
-    ): Promise<void> => {
-      const revisionId = frozenRevisionId()
-      if (revisionId === null || logicDetailDialog === null) return
-      const current = logicDetailDialog
-      setLogicDetailDialog({ ...current, submitting: true })
-      let result: AdminWriteResult
-      try {
-        result = await fn(revisionId)
-      } catch (err) {
-        setLogicDetailDialog({ ...current, submitting: false })
-        setNotice({
-          tone: 'danger',
-          messageKey: 'admin.action.notice.failed',
-          detail: formatFailure(failureOf(err)),
-        })
-        return
-      }
-      if (!result.ok) {
-        setLogicDetailDialog({ ...current, submitting: false })
-        setNotice({ tone: 'danger', messageKey: 'admin.action.notice.failed', detail: result.message })
-        return
-      }
-      setNotice({ tone: 'info', messageKey: doneKey })
-      let detail: LogicalModelDetailView | null = null
-      try {
-        detail = await ports.getLogicalModelDetail(current.modelId)
-      } catch {
-        // 写已成功；刷新失败保留当前 detail，不伪造新数据。
-      }
-      setLogicDetailDialog({
-        ...current,
-        revisionId: detail === null ? current.revisionId : (detail.revision?.id ?? null),
-        detail: detail ?? current.detail,
-        loading: false,
-        submitting: false,
-      })
-      onReload?.()
-    },
-    [frozenRevisionId, logicDetailDialog, ports, onReload],
-  )
-
-  const saveLogicRoute = useCallback(
-    (input: LogicalRouteDraft) =>
-      runLogicWrite(
-        (revisionId) => ports.saveLogicalRoute({ ...input, logicalModelRevisionId: revisionId }),
-        'admin.logicalModel.notice.saved',
-      ),
-    [ports, runLogicWrite],
-  )
-
-  const deleteLogicRoute = useCallback(
-    (id: string) =>
-      runLogicWrite(() => ports.deleteLogicalRoute(id), 'admin.logicalModel.notice.deleted'),
-    [ports, runLogicWrite],
-  )
-
-  const saveLogicSku = useCallback(
-    (input: LogicalPriceSKUDraft) =>
-      runLogicWrite(
-        (revisionId) =>
-          ports.saveLogicalPriceSKU({ ...input, logicalModelRevisionId: revisionId }),
-        'admin.logicalModel.notice.saved',
-      ),
-    [ports, runLogicWrite],
-  )
-
-  const deleteLogicSku = useCallback(
-    (id: string) =>
-      runLogicWrite(() => ports.deleteLogicalPriceSKU(id), 'admin.logicalModel.notice.deleted'),
-    [ports, runLogicWrite],
-  )
-
   const triggerRowAction = useCallback(
     (action: ConfigAction, row: AdminRow, rows: AdminRow[], target: 'channel' | 'model') => {
       if (('disabled' in action && action.disabled === true) || action.intent === undefined) return
@@ -1017,21 +803,14 @@ case 'editChannel':
         case 'deleteChannelModel':
         case 'editLogicalModel':
         case 'archiveLogicalModel':
-        case 'publishLogicalRevision':
         case 'resolveBillingOrder':
           openIntent(action, row)
-          return
-        case 'manageLogicalRoutes':
-          void openLogicDetail('routes', row)
-          return
-        case 'manageLogicalSkus':
-          void openLogicDetail('skus', row)
           return
         default:
           return
       }
     },
-    [runToggle, runProbe, runReorder, runFetch, openIntent, openLogicDetail],
+    [runToggle, runProbe, runReorder, runFetch, openIntent],
   )
 
   const confirmImport = useCallback(async () => {
@@ -1151,33 +930,8 @@ case 'editChannel':
     [logicalModelDialog, ports, resolveWriteResult],
   )
 
-  const submitLogicalRevision = useCallback(
-    async (input: LogicalRevisionDraft) => {
-      if (publishDialog === null) return
-      const { modelId } = publishDialog
-      setPublishDialog({ ...publishDialog, submitting: true })
-      let result: AdminWriteResult
-      try {
-        result = await ports.publishLogicalRevision(modelId, input)
-      } catch (err) {
-        setPublishDialog({ ...publishDialog, submitting: false })
-        setNotice({
-          tone: 'danger',
-          messageKey: 'admin.action.notice.failed',
-          detail: formatFailure(failureOf(err)),
-        })
-        return
-      }
-      if (!result.ok) setPublishDialog({ ...publishDialog, submitting: false })
-      resolveWriteResult('publishLogicalRevision', result, () => setPublishDialog(null))
-    },
-    [publishDialog, ports, resolveWriteResult],
-  )
-
   const cancelLogicDialog = useCallback(() => {
     setLogicalModelDialog(null)
-    setPublishDialog(null)
-    setLogicDetailDialog(null)
   }, [])
 
   const submitAnnouncement = useCallback(
@@ -1805,9 +1559,6 @@ const submitGroup = useCallback(
     [ports, onReload],
   )
 
-  // 发布目标能力规格纯查表；渲染期求值，无 t() 模块级调用。
-  const publishCapabilitySpec = capabilityOf(protocols, publishDialog?.protocolId)
-
   return {
     dialog,
     importDialog,
@@ -1817,10 +1568,7 @@ groupDialog,
     channelDialog,
     channelModelDialog,
     logicalModelDialog,
-    publishDialog,
     protocols,
-    publishCapabilitySpec,
-    logicDetailDialog,
     confirmState,
     createBatchDialog,
     reconcileDialog,
@@ -1847,12 +1595,6 @@ submitGroup,
     submitChannel,
     submitChannelModel,
     submitLogicalModel,
-    submitLogicalRevision,
-    openLogicDetail,
-    saveLogicRoute,
-    deleteLogicRoute,
-    saveLogicSku,
-    deleteLogicSku,
     cancelLogicDialog,
     confirmRowAction,
     dismissNotice,

@@ -18,8 +18,6 @@ import { AnnouncementDialog } from './dialogs/announcement-dialog'
 import { ChannelDialog } from './dialogs/channel-dialog'
 import { ChannelModelDialog } from './dialogs/channel-model-dialog'
 import { LogicalModelDialog } from './dialogs/logical-model-dialog'
-import { LogicalRevisionDialog } from './dialogs/logical-revision-dialog'
-import { LogicDetailDialog } from './dialogs/logic-detail-dialog'
 import { RedeemBatchDialog } from './dialogs/redeem-batch-dialog'
 import { ResolveDialog } from './dialogs/resolve-dialog'
 import { BulkResolveDialog } from './dialogs/bulk-resolve-dialog'
@@ -42,11 +40,8 @@ const CHANNEL_MODEL_ROW_INTENTS: readonly AdminActionIntent[] = [
   'reorderChannelUp',
   'reorderChannelDown',
   'fetchUpstream',
-  // 逻辑模型目录：编辑 / 发布修订 / 管理路由 / 管理价格档直接打开各自弹窗。
+  // 逻辑模型目录：编辑直接打开编辑器弹窗。
   'editLogicalModel',
-  'publishLogicalRevision',
-  'manageLogicalRoutes',
-  'manageLogicalSkus',
 ]
 
 function cellValue(row: AdminRow, columnKey: string): AdminRow[string] {
@@ -311,25 +306,6 @@ export function ConfigList(props: {
         onSubmit={actionApi.submitLogicalModel}
         onCancel={actionApi.cancelLogicDialog}
       />
-      <LogicalRevisionDialog
-        open={actionApi.publishDialog !== null}
-        modelId={actionApi.publishDialog?.modelId ?? ''}
-        code={actionApi.publishDialog?.code ?? ''}
-        capabilitySpec={actionApi.publishCapabilitySpec}
-        submitting={actionApi.publishDialog?.submitting ?? false}
-        onSubmit={actionApi.submitLogicalRevision}
-        onCancel={actionApi.cancelLogicDialog}
-      />
-      {actionApi.logicDetailDialog ? (
-        <LogicDetailDialog
-          state={actionApi.logicDetailDialog}
-          onSaveRoute={actionApi.saveLogicRoute}
-          onDeleteRoute={actionApi.deleteLogicRoute}
-          onSaveSku={actionApi.saveLogicSku}
-          onDeleteSku={actionApi.deleteLogicSku}
-          onCancel={actionApi.cancelLogicDialog}
-        />
-      ) : null}
 
       {actionApi.createBatchDialog ? (
         <RedeemBatchDialog
