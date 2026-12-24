@@ -432,4 +432,65 @@ describe('AgentHomeConversation 首页整页对话面', () => {
       await page.cleanup()
     }
   })
+
+  test('SSE 非终态中断后点击重试重新订阅：afterSeq 续读且不重复已收文本', async () => {
+    const subscribeCalls: Array<{ afterSeq?: number | null } | undefined> = []
+    let attempts = 0
+    const { calls, ports } = makeTransport({
+      send: async (_sessionId, request) => ({
+        sessionId: 's-home',
+        messageId: 'm-user',
+        runId: 'r1',
+        messages: [userMessage('m-user', request.prompt)],
+        conflicts: [],
+      }),
+      subscribe: async function* (_sessionId, _cursor, _signal, options) {
+        attempts += 1
+        subscribeCalls.push(options)
+        if (attempts === 1) {
+          yield { seq: 0, kind: 'snapshot', run: runSummary('running') }
+          yield { seq: 1, kind: 'text_delta', runId: 'r1', text: '前半段' }
+          throw new Error('socket closed')
+        }
+        yield { seq: 2, kind: 'text_delta', runId: 'r1', text: '后半段' }
+        yield {
+          seq: 3,
+          kind: 'terminal',
+          runId: 'r1',
+          status: 'succeeded',
+          run: runSummary('completed', 3),
+        }
+      },
+      getRun: async (runId) => ({
+        run: { runId, sessionId: 's-home', status: 'running', latestSeq: 1 },
+        approval: null,
+      }),
+    })
+    const page = await mountHomeConversation({
+      ports,
+      start: { prompt: '续读测试', idempotencyKey: 'home-key-7' },
+    })
+    try {
+      await waitFor(() => (page.host.textContent ?? '').includes(zh['agent.error.streamInterrupted']))
+      await waitFor(() => (page.host.textContent ?? '').includes('前半段'))
+
+      const { act } = await import('react')
+      const retryButton = Array.from(page.host.querySelectorAll('button')).find((button) =>
+        (button.textContent ?? '').includes(zh['agent.message.error.retryRound']),
+      ) as HTMLButtonElement | undefined
+      expect(retryButton).not.toBeUndefined()
+      await act(async () => {
+        retryButton?.click()
+      })
+      await waitFor(() => attempts === 2)
+      await waitFor(() => (page.host.textContent ?? '').includes('后半段'))
+      expect(subscribeCalls[1]?.afterSeq).toBe(1)
+      const text = page.host.textContent ?? ''
+      expect(text.split('前半段')).toHaveLength(2)
+      expect(text).not.toContain(zh['agent.error.streamInterrupted'])
+      expect((await import('../../model/store')).useAgentStore.getState().messages).toHaveLength(0)
+    } finally {
+      await page.cleanup()
+    }
+  })
 })

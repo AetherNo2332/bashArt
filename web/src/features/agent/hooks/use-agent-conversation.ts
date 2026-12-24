@@ -74,6 +74,8 @@ export interface AgentConversationActions {
   stopRun: () => void
   send: (mode: SendMode) => void
   startPrompt: (prompt: string, options: { idempotencyKey: string }) => void
+  /** 非终态事件流中断后重新建立订阅，从最后已消费 seq 严格续读。 */
+  retryRun: () => void
 
   runId: string | null
   runStatus: AgentRunStatus | null
@@ -218,8 +220,15 @@ export function useAgentConversation(args: {
   const [queueBusy, setQueueBusy] = useState(false)
   const [queueError, setQueueError] = useState<string | null>(null)
   const [approvalSubmitting, setApprovalSubmitting] = useState(false)
+  const [runRetryNonce, setRunRetryNonce] = useState(0)
 
   const streamRef = useRef<{ runId: string; controller: AbortController } | null>(null)
+  const streamCursorRef = useRef<{ runId: string | null; seq: number; afterTool: boolean }>({
+    runId: null,
+    seq: 0,
+    afterTool: false,
+  })
+  const retryRequestedRef = useRef<string | null>(null)
   const attachRunRef = useRef<string | null>(null)
   const handledRunIdsRef = useRef<Set<string>>(new Set())
   const expectMoreRunsRef = useRef(false)
@@ -433,16 +442,21 @@ export function useAgentConversation(args: {
     })
   }
 
-  const consumeRun = async (targetRunId: string, signal: AbortSignal): Promise<void> => {
+  const consumeRun = async (
+    targetRunId: string,
+    signal: AbortSignal,
+    afterSeq: number | null,
+  ): Promise<void> => {
     const transport = transportRef.current
     const sid = conversationStore.getState().sessionId
-    let afterTool = false
+    const cursor = streamCursorRef.current
+    let afterTool = cursor.runId === targetRunId && afterSeq !== null ? cursor.afterTool : false
     let lastStatus = conversationStore.getState().runStatus
     let sawTerminal = false
     try {
       for await (const event of transport.subscribeEvents(sid, null, signal, {
         runId: targetRunId,
-        afterSeq: null,
+        afterSeq,
       })) {
         if (signal.aborted) return
         const state = conversationStore.getState()
@@ -452,6 +466,13 @@ export function useAgentConversation(args: {
           now: Date.now(),
         })
         afterTool = result.afterTool
+        const previousSeq =
+          streamCursorRef.current.runId === targetRunId ? streamCursorRef.current.seq : 0
+        streamCursorRef.current = {
+          runId: targetRunId,
+          seq: Math.max(previousSeq, Number.isFinite(event.seq) ? event.seq : 0),
+          afterTool: result.afterTool,
+        }
         if (result.runStatus !== null) lastStatus = result.runStatus
         if (result.runStatus !== null && result.runStatus !== state.runStatus) {
           setRunStatus(result.runStatus)
@@ -518,27 +539,43 @@ export function useAgentConversation(args: {
     return false
   }
 
-  // runId 变化（发送后发现 / 打开会话恢复 / terminal 后的下一条 run）即建立订阅；
+  // runId 变化（发送后发现 / 打开会话恢复 / terminal 后的下一条 run）或手动重试重连时建立订阅；
   // unmount、重置或切换 run 时 abort。终态历史 run 不在挂载时自动重放。
   useEffect(() => {
     if (!connected || !runId) return
     const state = conversationStore.getState()
     const attachRequested = attachRunRef.current === runId
     if (attachRequested) attachRunRef.current = null
+    const retryRequested = retryRequestedRef.current === runId
+    if (retryRequested) retryRequestedRef.current = null
     handledRunIdsRef.current.add(runId)
     const hasStreaming = state.messages.some(
       (message) => message.id === runAssistantMessageId(runId) && message.streaming,
     )
-    if (!attachRequested && !hasStreaming && !isActiveRunStatus(state.runStatus)) return
+    if (
+      !attachRequested &&
+      !retryRequested &&
+      !hasStreaming &&
+      !isActiveRunStatus(state.runStatus)
+    ) {
+      return
+    }
+    if (retryRequested) {
+      const current = conversationStore.getState().messages
+      const cleaned = current.filter((message) => message.id !== `run:${runId}:stream-error`)
+      if (cleaned.length !== current.length) setMessages(cleaned)
+    }
+    const cursor = streamCursorRef.current
+    const afterSeq = cursor.runId === runId && cursor.seq > 0 ? cursor.seq : null
     const controller = new AbortController()
     streamRef.current = { runId, controller }
-    void consumeRun(runId, controller.signal)
+    void consumeRun(runId, controller.signal, afterSeq)
     return () => {
       controller.abort()
       if (streamRef.current?.runId === runId) streamRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected, runId])
+  }, [connected, runId, runRetryNonce])
 
   const resetConversation = () => {
     streamRef.current?.controller.abort()
@@ -548,6 +585,8 @@ export function useAgentConversation(args: {
     cancelAbortRef.current?.abort()
     approvalAbortRef.current?.abort()
     handledRunIdsRef.current.clear()
+    streamCursorRef.current = { runId: null, seq: 0, afterTool: false }
+    retryRequestedRef.current = null
     expectMoreRunsRef.current = false
     queueRevisionRef.current = null
     queueLoadedForRef.current = ''
@@ -708,6 +747,14 @@ export function useAgentConversation(args: {
 
   const startPrompt = (prompt: string, options: { idempotencyKey: string }) => {
     submitPrompt('queue', prompt, options.idempotencyKey)
+  }
+
+  const retryRun = () => {
+    const state = conversationStore.getState()
+    const targetRunId = state.runId
+    if (!connected || !targetRunId) return
+    retryRequestedRef.current = targetRunId
+    setRunRetryNonce((value) => value + 1)
   }
 
   const queueAdd = () => {
@@ -1031,6 +1078,7 @@ export function useAgentConversation(args: {
     stopRun,
     send,
     startPrompt,
+    retryRun,
     runId,
     runStatus,
     queue,

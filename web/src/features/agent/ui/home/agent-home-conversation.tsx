@@ -76,7 +76,11 @@ export function AgentHomeConversation({ ports, start, onExit }: AgentHomeConvers
               onToggleReasoning={conversation.toggleReasoning}
               onRetryMessage={(message) => {
                 const retry = message.error?.retryText
-                if (retry !== undefined) conversation.setDraft(retry)
+                if (retry !== undefined) {
+                  conversation.setDraft(retry)
+                  return
+                }
+                if (message.id.endsWith(':stream-error')) conversation.retryRun()
               }}
               connected={conversation.connected}
               onPickOption={appendDraft}
