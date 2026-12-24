@@ -277,8 +277,11 @@ func run() error {
 	go graph.RunAdditionalWorkers(runCtx, time.Second)
 
 	server := &http.Server{
-		Addr:         cfg.HTTPAddr,
-		Handler:      graph.Routes,
+		Addr: cfg.HTTPAddr,
+		// The request-meta middleware is the single HTTP entry point that binds
+		// request/trace ids into the request context; surfaces read them through
+		// foundation/requestmeta, not by parsing headers again.
+		Handler:      assembly.RequestMetaHandler(graph.Routes, randomID),
 		ReadTimeout:  cfg.ReadTimeout,
 		WriteTimeout: cfg.WriteTimeout,
 		IdleTimeout:  cfg.IdleTimeout,

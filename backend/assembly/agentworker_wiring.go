@@ -59,12 +59,12 @@ func AgentWorkerWiringConfigFromEnv(lookup func(string) string) (AgentWorkerWiri
 		ClockSkew:           agentgateway.DefaultClockSkew,
 		DelegationTTL:       agentgateway.DefaultDelegationTTL,
 		ApprovalTTL:         agentgateway.DefaultApprovalTTL,
-		MaxSteps:            12,
-		MaxTokensPerStep:    4096,
-		MaxCostMicrocredits: 50000,
-		ContextWindow:       131072,
-		DefinitionID:        "platform.agent",
-		DefinitionVersion:   1,
+		MaxSteps:            agentWorkerDefaultMaxSteps,
+		MaxTokensPerStep:    agentWorkerDefaultMaxTokensPerStep,
+		MaxCostMicrocredits: agentWorkerDefaultMaxCostMicrocredits,
+		ContextWindow:       agentWorkerDefaultContextWindow,
+		DefinitionID:        agentWorkerDefaultDefinitionID,
+		DefinitionVersion:   agentWorkerDefaultDefinitionVersion,
 		Now:                 time.Now,
 	}
 	var err error
