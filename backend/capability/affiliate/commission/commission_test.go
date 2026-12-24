@@ -131,6 +131,12 @@ func TestCommissionForOrderComputesAndCreditsOnce(t *testing.T) {
 	if len(h.store.records) != 1 || len(h.ledger.requests) != 1 {
 		t.Fatalf("records=%d credits=%d, want 1 each", len(h.store.records), len(h.ledger.requests))
 	}
+	// Write-time snapshot: the stored row pins the order credits and the applied
+	// rate; a later policy change never rewrites an old row's snapshot columns.
+	snapshot := h.store.records[0]
+	if snapshot.OrderCreditsMicrocredits.Int64() != 500 || snapshot.RateBPS != 1500 {
+		t.Fatalf("snapshot = credits=%d bps=%d, want 500/1500", snapshot.OrderCreditsMicrocredits.Int64(), snapshot.RateBPS)
+	}
 	if h.ledger.requests[0].AmountMicrocredits.Int64() != 75 || h.ledger.requests[0].UserID != "referrer-1" {
 		t.Fatalf("credit request = %+v", h.ledger.requests[0])
 	}
@@ -156,6 +162,11 @@ func TestCommissionForOrderUsesPolicyRateWhenProfileHasNoOverride(t *testing.T) 
 	})
 	if err != nil || amount.Microcredits.Int64() != 100 {
 		t.Fatalf("amount = %+v, err %v; want 100", amount, err)
+	}
+	// The policy fallback rate is snapshotted onto the row at write time.
+	rec := h.store.records[0]
+	if rec.RateBPS != 2000 || rec.OrderCreditsMicrocredits.Int64() != 500 {
+		t.Fatalf("fallback snapshot = bps=%d credits=%d, want 2000/500", rec.RateBPS, rec.OrderCreditsMicrocredits.Int64())
 	}
 }
 
@@ -198,6 +209,33 @@ func TestCommissionForOrderAssignedModeApprovedPromoter(t *testing.T) {
 	})
 	if err != nil || amount.Microcredits.Int64() != 75 {
 		t.Fatalf("amount = %+v, err %v; want 75", amount, err)
+	}
+}
+
+func TestEligiblePredicate(t *testing.T) {
+	h := newHarness(t)
+	cases := []struct {
+		name     string
+		settings api.Settings
+		approved bool
+		want     bool
+	}{
+		{"disabled all", api.Settings{Enabled: false, Mode: api.ModeAll, RateBPS: 1000}, true, false},
+		{"disabled assigned", api.Settings{Enabled: false, Mode: api.ModeAssigned}, false, false},
+		{"all mode ignores approved", api.Settings{Enabled: true, Mode: api.ModeAll}, false, true},
+		{"assigned approved", api.Settings{Enabled: true, Mode: api.ModeAssigned}, true, true},
+		{"assigned unapproved", api.Settings{Enabled: true, Mode: api.ModeAssigned}, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := h.inner.Eligible(tc.settings, tc.approved); got != tc.want {
+				t.Fatalf("Eligible = %v, want %v", got, tc.want)
+			}
+			// The predicate is pure: the same input must yield the same verdict.
+			if h.inner.Eligible(tc.settings, tc.approved) != h.inner.Eligible(tc.settings, tc.approved) {
+				t.Fatal("predicate not deterministic")
+			}
+		})
 	}
 }
 

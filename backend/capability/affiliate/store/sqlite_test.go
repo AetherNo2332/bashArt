@@ -105,6 +105,7 @@ func TestSQLite_RecordIsIdempotentAndPages(t *testing.T) {
 	ctx := context.Background()
 	first := api.CommissionRecord{
 		ID: "c1", ReferrerUserID: "promoter-1", ReferredUserID: "u1", OrderID: "order-1",
+		OrderCreditsMicrocredits: *big.NewInt(500), RateBPS: 1500,
 		AmountMicrocredits: *big.NewInt(75), ReferenceKey: "referral_commission:order-1",
 		CreatedAt: time.Date(2026, 12, 18, 1, 0, 0, 0, time.UTC),
 	}
@@ -144,6 +145,79 @@ func TestSQLite_RecordIsIdempotentAndPages(t *testing.T) {
 	second, total, err := s.Page(ctx, api.CommissionQuery{Page: 2, PageSize: 1})
 	if err != nil || total != 2 || len(second) != 1 || second[0].ID != "c1" {
 		t.Fatalf("second page = %+v total %d err %v", second, total, err)
+	}
+	if second[0].OrderCreditsMicrocredits.Int64() != 500 || second[0].RateBPS != 1500 {
+		t.Fatalf("snapshot columns = credits=%d bps=%d", second[0].OrderCreditsMicrocredits.Int64(), second[0].RateBPS)
+	}
+}
+
+// TestSQLite_ProfileAndBonusGrants covers the lazy profile insert, the invitee
+// user ID read and the bonus grant record seam on a real migrated schema.
+func TestSQLite_ProfileAndBonusGrants(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	at := fixedClock()
+
+	inserted, err := s.EnsureProfile(ctx, "u1", "promocode", at)
+	if err != nil || !inserted {
+		t.Fatalf("EnsureProfile = %v %v; want inserted", inserted, err)
+	}
+	// A second insert for the same user is a no-op; the generated code is kept.
+	insertedAgain, err := s.EnsureProfile(ctx, "u1", "othercode", at)
+	if err != nil || insertedAgain {
+		t.Fatalf("repeat EnsureProfile = %v %v; want no-op", insertedAgain, err)
+	}
+	code, bps, err := s.ProfileByUserID(ctx, "u1")
+	if err != nil || code != "promocode" || bps != 0 {
+		t.Fatalf("ProfileByUserID = %q %d %v", code, bps, err)
+	}
+
+	seed(t, db, `INSERT INTO affiliate_bindings (id, referrer_user_id, referred_user_id, created_at) VALUES (?, ?, ?, ?)`,
+		"b1", "u1", "u2", "2026-12-18T01:00:00Z")
+	ids, err := s.InviteeUserIDs(ctx, "u1")
+	if err != nil || len(ids) != 1 || ids[0] != "u2" {
+		t.Fatalf("InviteeUserIDs = %+v %v", ids, err)
+	}
+
+	grant := api.BonusGrantRecord{
+		ID: "g1", UserID: "u1", GrantType: api.GrantTypeSignup, GrantDay: "2026-12-18",
+		ReferenceKey: "signup:u1", AmountMicrocredits: *big.NewInt(100), CreatedAt: at,
+	}
+	insertedGrant, err := s.InsertGrant(ctx, grant)
+	if err != nil || !insertedGrant {
+		t.Fatalf("InsertGrant = %v %v; want inserted", insertedGrant, err)
+	}
+	// Reference-key replay is a no-op.
+	replay, err := s.InsertGrant(ctx, grant)
+	if err != nil || replay {
+		t.Fatalf("replay InsertGrant = %v %v; want no-op", replay, err)
+	}
+	byType, err := s.GrantRecordByType(ctx, "u1", api.GrantTypeSignup)
+	if err != nil || byType.ID != "g1" || byType.AmountMicrocredits.Int64() != 100 {
+		t.Fatalf("GrantRecordByType = %+v %v", byType, err)
+	}
+	missing, err := s.GrantRecordByType(ctx, "u1", api.GrantTypeCheckin)
+	if err != nil || missing.ID != "" {
+		t.Fatalf("missing checkin record = %+v %v", missing, err)
+	}
+
+	checkin := api.BonusGrantRecord{
+		ID: "g2", UserID: "u1", GrantType: api.GrantTypeCheckin, GrantDay: "2026-12-18",
+		ReferenceKey: "checkin:u1:2026-12-18", AmountMicrocredits: *big.NewInt(20), CreatedAt: at,
+	}
+	if _, err := s.InsertGrant(ctx, checkin); err != nil {
+		t.Fatalf("InsertGrant checkin: %v", err)
+	}
+	dayRecord, err := s.CheckinRecord(ctx, "u1", "2026-12-18")
+	if err != nil || dayRecord.ID != "g2" {
+		t.Fatalf("CheckinRecord = %+v %v", dayRecord, err)
+	}
+	otherDay, err := s.CheckinRecord(ctx, "u1", "2026-12-19")
+	if err != nil || otherDay.ID != "" {
+		t.Fatalf("other day record = %+v %v", otherDay, err)
+	}
+	if rows := countRows(t, db, `SELECT COUNT(*) FROM affiliate_bonus_grants`); rows != 2 {
+		t.Fatalf("bonus grant rows = %d, want 2", rows)
 	}
 }
 

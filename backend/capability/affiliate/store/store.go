@@ -1,9 +1,10 @@
 // Package store is the SQL persistence adapter of capability/affiliate. It
-// owns affiliate_profiles, affiliate_bindings and affiliate_commissions and
-// speaks the neutral foundation/tx DB port. It never touches credit_accounts
-// or credit_ledger_entries: commission credits go through billing's public
-// contract. Concurrency safety comes from the schema's unique indexes
-// (affiliate_bindings.referred_user_id, affiliate_commissions.reference_key)
+// owns affiliate_profiles, affiliate_bindings, affiliate_commissions and
+// affiliate_bonus_grants and speaks the neutral foundation/tx DB port. It never
+// touches credit_accounts or credit_ledger_entries: commission and bonus
+// credits go through billing's public contract. Concurrency safety comes from
+// the schema's unique indexes (affiliate_bindings.referred_user_id,
+// affiliate_commissions.reference_key, affiliate_bonus_grants.reference_key)
 // and the transaction of Bind; never from a process mutex.
 package store
 
@@ -159,6 +160,36 @@ func (s *S) ProfileByUserID(ctx context.Context, userID string) (string, int64, 
 	return code, bps, rows.Err()
 }
 
+// EnsureProfile inserts an empty-override profile for userID carrying the
+// generated code. inserted=false means the profile already existed; a code
+// unique-index conflict surfaces as an error for the caller's retry loop.
+func (s *S) EnsureProfile(ctx context.Context, userID, code string, at time.Time) (bool, error) {
+	affected, err := s.db.Exec(ctx, insertProfileSQL, userID, code, sqldb.TimeText(at), sqldb.TimeText(at))
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
+// InviteeUserIDs returns the user IDs bound under referrerID, newest binding
+// first. It backs the principal aggregate projection on the overview stats.
+func (s *S) InviteeUserIDs(ctx context.Context, referrerID string) ([]string, error) {
+	rows, err := s.db.Query(ctx, selectInviteeUserIDsSQL, referrerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]string, 0)
+	for rows.Next() {
+		var userID string
+		if err := rows.Scan(&userID); err != nil {
+			return nil, err
+		}
+		out = append(out, userID)
+	}
+	return out, rows.Err()
+}
+
 // Stats aggregates the referral activity under referrerID: the number of bound
 // invitees, the number of invitees with at least one commission row, the
 // commission row count and the summed commission amount.
@@ -250,12 +281,14 @@ func (s *S) OwnCommissions(ctx context.Context, referrerID string, query api.Com
 		var (
 			record    api.CommissionRecord
 			amount    int64
+			credits   int64
 			createdAt string
 		)
 		if err := rows.Scan(&record.ID, &record.ReferrerUserID, &record.ReferredUserID, &record.OrderID,
-			&amount, &record.ReferenceKey, &createdAt); err != nil {
+			&credits, &record.RateBPS, &amount, &record.ReferenceKey, &createdAt); err != nil {
 			return nil, 0, err
 		}
+		record.OrderCreditsMicrocredits = fromInt64(credits)
 		record.AmountMicrocredits = fromInt64(amount)
 		parsed, err := sqldb.ParseTimeText(createdAt)
 		if err != nil {
@@ -305,19 +338,87 @@ func (s *S) sumOne(ctx context.Context, statement, referrerID string) (int64, er
 }
 
 // Record stores one commission row. The unique reference_key makes the write
-// idempotent: a replay returns recorded=false.
+// idempotent: a replay returns recorded=false. Order credits and the applied
+// rate are write-time snapshots.
 func (s *S) Record(ctx context.Context, record api.CommissionRecord) (bool, error) {
 	amount, err := money(record.AmountMicrocredits)
 	if err != nil {
 		return false, err
 	}
+	credits, err := money(record.OrderCreditsMicrocredits)
+	if err != nil {
+		return false, err
+	}
 	affected, err := s.db.Exec(ctx, insertCommissionSQL,
 		record.ID, record.ReferrerUserID, record.ReferredUserID, record.OrderID,
-		amount, record.ReferenceKey, sqldb.TimeText(record.CreatedAt))
+		credits, record.RateBPS, amount, record.ReferenceKey, sqldb.TimeText(record.CreatedAt))
 	if err != nil {
 		return false, err
 	}
 	return affected > 0, nil
+}
+
+// InsertGrant appends one affiliate bonus grant record. The unique
+// reference_key makes the write idempotent: a replay returns inserted=false.
+func (s *S) InsertGrant(ctx context.Context, record api.BonusGrantRecord) (bool, error) {
+	amount, err := money(record.AmountMicrocredits)
+	if err != nil {
+		return false, err
+	}
+	affected, err := s.db.Exec(ctx, insertGrantSQL,
+		record.ID, record.UserID, record.GrantType, record.GrantDay, record.ReferenceKey,
+		amount, sqldb.TimeText(record.CreatedAt))
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
+// GrantRecordByType reads the most recent grant record of one user and grant
+// type; an absent record is the zero result and no error.
+func (s *S) GrantRecordByType(ctx context.Context, userID, grantType string) (api.BonusGrantRecord, error) {
+	rows, err := s.db.Query(ctx, selectGrantByTypeSQL, userID, grantType)
+	if err != nil {
+		return api.BonusGrantRecord{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return api.BonusGrantRecord{}, rows.Err()
+	}
+	return scanGrant(rows)
+}
+
+// CheckinRecord reads the check-in record of one user on one day; an absent
+// record is the zero result and no error.
+func (s *S) CheckinRecord(ctx context.Context, userID, day string) (api.BonusGrantRecord, error) {
+	rows, err := s.db.Query(ctx, selectCheckinGrantSQL, userID, day)
+	if err != nil {
+		return api.BonusGrantRecord{}, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return api.BonusGrantRecord{}, rows.Err()
+	}
+	return scanGrant(rows)
+}
+
+func scanGrant(rows Rows) (api.BonusGrantRecord, error) {
+	var (
+		record    api.BonusGrantRecord
+		amount    int64
+		createdAt string
+	)
+	if err := rows.Scan(&record.ID, &record.UserID, &record.GrantType, &record.GrantDay,
+		&record.ReferenceKey, &amount, &createdAt); err != nil {
+		return api.BonusGrantRecord{}, err
+	}
+	record.AmountMicrocredits = fromInt64(amount)
+	parsed, err := sqldb.ParseTimeText(createdAt)
+	if err != nil {
+		return api.BonusGrantRecord{}, err
+	}
+	record.CreatedAt = parsed
+	return record, rows.Err()
 }
 
 // Page lists commission rows newest first with the total count. Page is
@@ -359,12 +460,14 @@ func (s *S) Page(ctx context.Context, query api.CommissionQuery) ([]api.Commissi
 		var (
 			record    api.CommissionRecord
 			amount    int64
+			credits   int64
 			createdAt string
 		)
 		if err := rows.Scan(&record.ID, &record.ReferrerUserID, &record.ReferredUserID, &record.OrderID,
-			&amount, &record.ReferenceKey, &createdAt); err != nil {
+			&credits, &record.RateBPS, &amount, &record.ReferenceKey, &createdAt); err != nil {
 			return nil, 0, err
 		}
+		record.OrderCreditsMicrocredits = fromInt64(credits)
 		record.AmountMicrocredits = fromInt64(amount)
 		parsed, err := sqldb.ParseTimeText(createdAt)
 		if err != nil {
@@ -402,6 +505,14 @@ const (
 
 	selectProfileByUserSQL = `SELECT code, commission_bps FROM affiliate_profiles WHERE user_id = ?`
 
+	insertProfileSQL = `INSERT INTO affiliate_profiles (user_id, code, commission_bps, created_at, updated_at)
+	VALUES (?, ?, 0, ?, ?)
+	ON CONFLICT (user_id) DO NOTHING`
+
+	selectInviteeUserIDsSQL = `SELECT referred_user_id FROM affiliate_bindings
+	WHERE referrer_user_id = ?
+	ORDER BY created_at DESC, id DESC`
+
 	countBindingsByReferrerSQL = `SELECT COUNT(*) FROM affiliate_bindings WHERE referrer_user_id = ?`
 
 	countPaidInviteesSQL = `SELECT COUNT(DISTINCT referred_user_id) FROM affiliate_commissions WHERE referrer_user_id = ?`
@@ -418,7 +529,7 @@ const (
 	ORDER BY b.created_at DESC, b.id DESC
 	LIMIT ? OFFSET ?`
 
-	selectCommissionsByReferrerSQL = `SELECT id, referrer_user_id, referred_user_id, order_id, amount_microcredits, reference_key, created_at
+	selectCommissionsByReferrerSQL = `SELECT id, referrer_user_id, referred_user_id, order_id, order_credits_microcredits, rate_bps, amount_microcredits, reference_key, created_at
 	FROM affiliate_commissions
 	WHERE referrer_user_id = ?
 	ORDER BY created_at DESC, id DESC
@@ -434,14 +545,31 @@ const (
 	WHERE b.referred_user_id = ?`
 
 	insertCommissionSQL = `INSERT INTO affiliate_commissions
-	(id, referrer_user_id, referred_user_id, order_id, amount_microcredits, reference_key, created_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?)
+	(id, referrer_user_id, referred_user_id, order_id, order_credits_microcredits, rate_bps, amount_microcredits, reference_key, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT (reference_key) WHERE reference_key <> '' DO NOTHING`
 
 	countCommissionsSQL = `SELECT COUNT(*) FROM affiliate_commissions`
 
-	selectCommissionsSQL = `SELECT id, referrer_user_id, referred_user_id, order_id, amount_microcredits, reference_key, created_at
+	selectCommissionsSQL = `SELECT id, referrer_user_id, referred_user_id, order_id, order_credits_microcredits, rate_bps, amount_microcredits, reference_key, created_at
 	FROM affiliate_commissions
 	ORDER BY created_at DESC, id DESC
 	LIMIT ? OFFSET ?`
+
+	insertGrantSQL = `INSERT INTO affiliate_bonus_grants
+	(id, user_id, grant_type, grant_day, reference_key, amount_microcredits, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT (reference_key) WHERE reference_key <> '' DO NOTHING`
+
+	selectGrantByTypeSQL = `SELECT id, user_id, grant_type, grant_day, reference_key, amount_microcredits, created_at
+	FROM affiliate_bonus_grants
+	WHERE user_id = ? AND grant_type = ?
+	ORDER BY created_at DESC, id DESC
+	LIMIT 1`
+
+	selectCheckinGrantSQL = `SELECT id, user_id, grant_type, grant_day, reference_key, amount_microcredits, created_at
+	FROM affiliate_bonus_grants
+	WHERE user_id = ? AND grant_type = 'checkin' AND grant_day = ?
+	ORDER BY created_at DESC, id DESC
+	LIMIT 1`
 )

@@ -16,6 +16,21 @@ import (
 // same order cannot credit the promoter twice.
 func Reference(orderID string) string { return api.ReferencePrefix + orderID }
 
+// Eligible is the shared eligibility predicate used by both the commission
+// entry axis and the user-side read axes. It is a pure function of the policy
+// snapshot and the approved verdict: the policy must be enabled, and in
+// assigned mode the account must be an approved promoter. ModeAll accepts every
+// account; a nil promoter port resolves to approved=false (fail closed).
+func Eligible(settings api.Settings, approved bool) bool {
+	if !settings.Enabled {
+		return false
+	}
+	if settings.Mode == api.ModeAssigned {
+		return approved
+	}
+	return true
+}
+
 // Commission is floor(base * bps / 10000) in microcredits.
 func Commission(base big.Int, bps int64) (big.Int, error) {
 	if base.Sign() < 0 {

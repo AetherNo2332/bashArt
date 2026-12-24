@@ -35,6 +35,18 @@ type fakeSurface struct {
 	adminSummary  api.AdminPromoterSummary
 	adminErr      error
 	adminLastUser string
+
+	eligibility  api.EligibilityView
+	eligibilityErr error
+	bonusStatus  api.BonusStatus
+	bonusStatusErr error
+	checkin      api.CheckinGrant
+	checkinErr   error
+	bonusPolicy  api.BonusPolicy
+	bonusPolicyErr error
+	savedPolicy  api.BonusPolicy
+	savedRevision int64
+	lastActor    string
 }
 
 func (f *fakeSurface) Bind(_ context.Context, req api.BindRequest) (string, error) {
@@ -74,6 +86,33 @@ func (f *fakeSurface) AdminPromoter(_ context.Context, userID string) (api.Admin
 	return f.adminSummary, f.adminErr
 }
 
+func (f *fakeSurface) Eligibility(_ context.Context, _ string) (api.EligibilityView, error) {
+	return f.eligibility, f.eligibilityErr
+}
+
+func (f *fakeSurface) BonusStatus(_ context.Context, _ string) (api.BonusStatus, error) {
+	return f.bonusStatus, f.bonusStatusErr
+}
+
+func (f *fakeSurface) Checkin(_ context.Context, _ string) (api.CheckinGrant, error) {
+	return f.checkin, f.checkinErr
+}
+
+func (f *fakeSurface) GetBonusPolicy(_ context.Context) (api.BonusPolicy, error) {
+	return f.bonusPolicy, f.bonusPolicyErr
+}
+
+func (f *fakeSurface) SaveBonusPolicy(_ context.Context, actorID string, policy api.BonusPolicy, _ int64) (int64, error) {
+	f.lastActor = actorID
+	f.savedPolicy = policy
+	return f.savedRevision, f.bonusPolicyErr
+}
+
+func (f *fakeSurface) ResetBonusPolicy(_ context.Context, actorID string, _ int64) (int64, error) {
+	f.lastActor = actorID
+	return f.savedRevision, f.bonusPolicyErr
+}
+
 func newHandler(t *testing.T, fake *fakeSurface, caller string, admin bool) *Handler {
 	t.Helper()
 	handler, err := New(Deps{
@@ -82,6 +121,9 @@ func newHandler(t *testing.T, fake *fakeSurface, caller string, admin bool) *Han
 		Commissions:   fake,
 		Overview:      fake,
 		AdminPromoter: fake,
+		Eligibility:   fake,
+		Bonus:         fake,
+		BonusAdmin:    fake,
 		UserID: func(*http.Request) (string, bool) {
 			if caller == "" {
 				return "", false
@@ -347,6 +389,7 @@ func TestAdminPromoterRouteMapsStoreUnavailable(t *testing.T) {
 func TestNewRequiresAdminPromoter(t *testing.T) {
 	_, err := New(Deps{
 		Binder: &fakeSurface{}, Settings: &fakeSurface{}, Commissions: &fakeSurface{}, Overview: &fakeSurface{},
+		Eligibility: &fakeSurface{}, Bonus: &fakeSurface{}, BonusAdmin: &fakeSurface{},
 		UserID: func(*http.Request) (string, bool) { return "u1", true },
 		AdminActor: func(*http.Request) (string, error) {
 			return "admin-1", nil
@@ -354,5 +397,85 @@ func TestNewRequiresAdminPromoter(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("New accepted a nil AdminPromoter")
+	}
+}
+
+func TestEligibilityEndpoint(t *testing.T) {
+	fake := &fakeSurface{eligibility: api.EligibilityView{Available: true, Enabled: true, Mode: api.ModeAll, RateBPS: 1000}}
+	handler := newHandler(t, fake, "u1", false)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/eligibility", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"available":true`) {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	handler = newHandler(t, &fakeSurface{}, "", false)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/eligibility", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d, want 401", rec.Code)
+	}
+}
+
+func TestBonusStatusAndCheckin(t *testing.T) {
+	fake := &fakeSurface{
+		bonusStatus: api.BonusStatus{SignupGranted: true, CheckinToday: false, CheckinClaimed: true},
+		checkin:     api.CheckinGrant{Granted: true, CheckinDate: "2026-12-24"},
+	}
+	handler := newHandler(t, fake, "u1", false)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/bonus", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"signup_granted":true`) {
+		t.Fatalf("bonus status status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/affiliate/checkin", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"granted":true`) {
+		t.Fatalf("checkin status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminPolicyRequiresAdminAndRoundTrips(t *testing.T) {
+	fake := &fakeSurface{bonusPolicy: api.BonusPolicy{SignupBonusMicrocredits: 100, CheckinBonusMicrocredits: 20, Revision: 3}, savedRevision: 4}
+	handler := newHandler(t, fake, "u1", false)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/admin/policy", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin status = %d, want 403", rec.Code)
+	}
+
+	handler = newHandler(t, fake, "admin-1", true)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/affiliate/admin/policy", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"revision":3`) {
+		t.Fatalf("admin policy GET status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/affiliate/admin/policy",
+		strings.NewReader(`{"policy":{"signup_bonus_microcredits":120,"checkin_bonus_microcredits":30},"expected_revision":3}`)))
+	if rec.Code != http.StatusOK || fake.lastActor != "admin-1" {
+		t.Fatalf("PUT status=%d body=%s actor=%q", rec.Code, rec.Body.String(), fake.lastActor)
+	}
+	if fake.savedPolicy.SignupBonusMicrocredits != 120 || fake.savedPolicy.CheckinBonusMicrocredits != 30 {
+		t.Fatalf("saved policy = %+v", fake.savedPolicy)
+	}
+
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/affiliate/admin/policy/reset", strings.NewReader(`{"expected_revision":4}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reset status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestForbiddenMapsTo403(t *testing.T) {
+	for _, route := range []string{"/affiliate/overview", "/affiliate/invitees", "/affiliate/commissions"} {
+		fake := &fakeSurface{overviewErr: api.ErrForbidden, inviteesErr: api.ErrForbidden, ownErr: api.ErrForbidden}
+		handler := newHandler(t, fake, "u1", false)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, route, nil))
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), `"affiliate.forbidden"`) {
+			t.Fatalf("%s status=%d body=%s, want 403 affiliate.forbidden", route, rec.Code, rec.Body.String())
+		}
 	}
 }

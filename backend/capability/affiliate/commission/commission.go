@@ -99,13 +99,15 @@ func (t *T) Commission(ctx context.Context, req api.CommissionRequest) (api.Comm
 		return api.CommissionAmount{}, err
 	}
 	if _, err := t.store.Record(ctx, api.CommissionRecord{
-		ID:                 rowID,
-		ReferrerUserID:     req.ReferrerUserID,
-		ReferredUserID:     req.ReferredUserID,
-		OrderID:            req.OrderID,
-		AmountMicrocredits: value,
-		ReferenceKey:       referenceKey,
-		CreatedAt:          now,
+		ID:                       rowID,
+		ReferrerUserID:           req.ReferrerUserID,
+		ReferredUserID:           req.ReferredUserID,
+		OrderID:                  req.OrderID,
+		OrderCreditsMicrocredits: req.BaseMicrocredits,
+		RateBPS:                  req.CommissionBPS,
+		AmountMicrocredits:       value,
+		ReferenceKey:             referenceKey,
+		CreatedAt:                now,
 	}); err != nil {
 		return api.CommissionAmount{}, internal.StoreError(err)
 	}
@@ -156,17 +158,19 @@ func (t *T) CommissionForOrder(ctx context.Context, req api.CommissionForOrderRe
 	if promoter == "" || promoter == req.ReferredUserID {
 		return api.CommissionAmount{}, nil
 	}
+	approved := true
 	if settings.Mode == api.ModeAssigned {
 		if t.promoters == nil {
-			return api.CommissionAmount{}, nil
+			approved = false
+		} else {
+			approved, err = t.promoters.IsPromoter(ctx, promoter)
+			if err != nil {
+				return api.CommissionAmount{}, internal.StoreError(err)
+			}
 		}
-		approved, err := t.promoters.IsPromoter(ctx, promoter)
-		if err != nil {
-			return api.CommissionAmount{}, internal.StoreError(err)
-		}
-		if !approved {
-			return api.CommissionAmount{}, nil
-		}
+	}
+	if !internal.Eligible(settings, approved) {
+		return api.CommissionAmount{}, nil
 	}
 	rate := bps
 	if rate <= 0 {
@@ -182,4 +186,11 @@ func (t *T) CommissionForOrder(ctx context.Context, req api.CommissionForOrderRe
 		BaseMicrocredits: req.BaseMicrocredits,
 		CommissionBPS:    rate,
 	})
+}
+
+// Eligible forwards the shared eligibility predicate. It lets the capability
+// root apply the same gate to the user-side read axes without a second copy of
+// the rule.
+func (t *T) Eligible(settings api.Settings, approved bool) bool {
+	return internal.Eligible(settings, approved)
 }

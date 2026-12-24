@@ -23,6 +23,7 @@ func TestErrorSentinels_AreClassified(t *testing.T) {
 		{"invalid request", ErrInvalidRequest, errclass.ClassInvalid, "affiliate.invalid"},
 		{"not found", ErrNotFound, errclass.ClassNotFound, "affiliate.not_found"},
 		{"store unavailable", ErrStoreUnavailable, errclass.ClassUnavailable, "affiliate.unavailable"},
+		{"forbidden", ErrForbidden, errclass.ClassDenied, "affiliate.forbidden"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

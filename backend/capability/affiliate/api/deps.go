@@ -21,6 +21,11 @@ type Profiles interface {
 	// promoter's commission basis points. An unbound user is the zero result
 	// and no error.
 	Binding(ctx context.Context, referredUserID string) (promoterUserID string, commissionBPS int64, err error)
+	// EnsureProfile inserts a profile for userID carrying the generated code
+	// when no profile exists yet. inserted=false means the profile already
+	// existed; a code unique-index conflict surfaces as an error for the retry
+	// loop.
+	EnsureProfile(ctx context.Context, userID, code string, at time.Time) (bool, error)
 }
 
 // Commissions is the affiliate commission table seam: idempotent row write by
@@ -45,8 +50,66 @@ type Reader interface {
 	Stats(ctx context.Context, referrerID string) (ReferralStats, error)
 	// Invitees pages the users bound under referrerID, newest binding first.
 	Invitees(ctx context.Context, referrerID string, limit, offset int) ([]ReferralInvitee, int64, error)
+	// InviteeUserIDs returns the user IDs bound under referrerID, without the
+	// per-invitee summary. It backs the principal aggregate projection.
+	InviteeUserIDs(ctx context.Context, referrerID string) ([]string, error)
 	// OwnCommissions pages the commission rows where referrerID is the referrer.
 	OwnCommissions(ctx context.Context, referrerID string, query CommissionQuery) ([]CommissionRecord, int64, error)
+}
+
+// NameProjection is the display-name projection of one account, supplied by the
+// identity read-only directory port. The masking rule (user-face masked,
+// admin full) stays owned by identity; affiliate only projects the result.
+type NameProjection struct {
+	UserName    string
+	DisplayName string
+	Account     string
+}
+
+// DisplayNameReader batches display names for the user IDs appearing on an
+// affiliate listing. An unknown ID has no entry; the read side falls back to
+// the user ID and never fabricates a name.
+type DisplayNameReader interface {
+	DisplayNames(ctx context.Context, ids []string) (map[string]NameProjection, error)
+}
+
+// PrincipalReader is the read-only projection of collected order principal
+// (money actually collected, in cents), owned by payment. Affiliate projects
+// these facts at read time and keeps no principal column of its own. A missing
+// or unpaid order has no entry; the read side leaves zero instead of guessing.
+type PrincipalReader interface {
+	// OrderPrincipalByUserIDs aggregates collected principal grouped by buyer.
+	OrderPrincipalByUserIDs(ctx context.Context, userIDs []string) (map[string]int64, error)
+	// OrderPrincipalByIDs returns collected principal keyed by order id.
+	OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error)
+}
+
+// BonusPolicyStore is the persistence slice for the signup / check-in bonus
+// policy. The adapter is assembled by assembly over the policysettings
+// catalogue; this capability never imports that sibling's implementation.
+type BonusPolicyStore interface {
+	// Load reads the current bonus policy and its revision. An absent row
+	// reports the built-in default at revision 0.
+	Load(ctx context.Context) (BonusPolicy, int64, error)
+	// Save persists one normalized, validated policy under CAS.
+	Save(ctx context.Context, actorID string, policy BonusPolicy, expectedRevision int64) (int64, error)
+	// Reset restores the built-in default policy under CAS.
+	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
+}
+
+// BonusGrantStore persists the affiliate bonus grant records. The billing
+// ledger stays the only credit account writer; this seam records which grant
+// has landed for the idempotent status and signup hook reads.
+type BonusGrantStore interface {
+	// InsertGrant appends one grant record. The unique reference_key makes the
+	// write idempotent (inserted=false on replay).
+	InsertGrant(ctx context.Context, record BonusGrantRecord) (bool, error)
+	// GrantRecordByType reads the signup grant record of one user; an absent
+	// record is the zero result and no error.
+	GrantRecordByType(ctx context.Context, userID, grantType string) (BonusGrantRecord, error)
+	// CheckinRecord reads the check-in record of one user on one day; an absent
+	// record is the zero result and no error.
+	CheckinRecord(ctx context.Context, userID, day string) (BonusGrantRecord, error)
 }
 
 // CreditLedger is the narrow port through which affiliate credits a commission
@@ -72,7 +135,10 @@ type Promoters interface {
 }
 
 // Deps is the complete dependency statement of capability/affiliate. There is
-// no option bag and no post-construction injection.
+// no option bag and no post-construction injection. The projection ports
+// (Principal, Names) and the bonus slice (BonusPolicy, BonusLedger, BonusStore)
+// may be nil: a nil projection port leaves its projection empty, and a nil
+// bonus slice disables the bonus axis rather than failing the whole capability.
 type Deps struct {
 	Profiles    Profiles
 	Commissions Commissions
@@ -82,4 +148,10 @@ type Deps struct {
 	Promoters   Promoters
 	Now         func() time.Time
 	NewID       func() (string, error)
+	NewCode     func() (string, error)
+	Principal   PrincipalReader
+	Names       DisplayNameReader
+	BonusPolicy BonusPolicyStore
+	BonusLedger BonusCreditor
+	BonusStore  BonusGrantStore
 }
