@@ -115,6 +115,18 @@ func (f *fakeAdmin) ImportChannels(_ context.Context, _ string, file api.Channel
 	}
 	return api.ChannelTransferResult{CreatedChannels: []string{}, UpdatedChannels: []string{}, Errors: []string{}}, nil
 }
+func (f *fakeAdmin) DuplicateChannel(context.Context, string, string) (api.Channel, error) {
+	return api.Channel{}, nil
+}
+func (f *fakeAdmin) BatchDeleteChannelModels(context.Context, string, []string) (int, error) {
+	return 0, nil
+}
+func (f *fakeAdmin) BatchRepriceChannelModels(context.Context, string, api.ChannelModelBatchRepriceRequest) (int, error) {
+	return 0, nil
+}
+func (f *fakeAdmin) BatchUpdateChannelModelProtocol(context.Context, string, api.ChannelModelBatchProtocolRequest) (int, error) {
+	return 0, nil
+}
 
 func TestServeHTTPRejectsUnauthorizedBeforeAdmin(t *testing.T) {
 	admin := &fakeAdmin{}
@@ -231,6 +243,18 @@ func (a *actorCheckingAdmin) ExportChannels(ctx context.Context, actor string, i
 }
 func (a *actorCheckingAdmin) ImportChannels(ctx context.Context, actor string, file api.ChannelTransferFile) (api.ChannelTransferResult, error) {
 	return a.inner.ImportChannels(ctx, actor, file)
+}
+func (a *actorCheckingAdmin) DuplicateChannel(ctx context.Context, actor, id string) (api.Channel, error) {
+	return a.inner.DuplicateChannel(ctx, actor, id)
+}
+func (a *actorCheckingAdmin) BatchDeleteChannelModels(ctx context.Context, actor string, ids []string) (int, error) {
+	return a.inner.BatchDeleteChannelModels(ctx, actor, ids)
+}
+func (a *actorCheckingAdmin) BatchRepriceChannelModels(ctx context.Context, actor string, req api.ChannelModelBatchRepriceRequest) (int, error) {
+	return a.inner.BatchRepriceChannelModels(ctx, actor, req)
+}
+func (a *actorCheckingAdmin) BatchUpdateChannelModelProtocol(ctx context.Context, actor string, req api.ChannelModelBatchProtocolRequest) (int, error) {
+	return a.inner.BatchUpdateChannelModelProtocol(ctx, actor, req)
 }
 
 func TestServeHTTPReadDoesNotExposeSecrets(t *testing.T) {

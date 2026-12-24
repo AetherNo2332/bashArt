@@ -521,6 +521,167 @@ func (m *Memory) DeletePriceTier(_ context.Context, id string, _ time.Time) erro
 	return nil
 }
 
+// DuplicateChannel implements api.Store. It copies only non-secret columns and
+// never consults the stored API key, secret key or headers. IDs are allocated
+// outside the double's lock because the test ID generator may use the same Mutex.
+func (m *Memory) DuplicateChannel(_ context.Context, sourceID, newID, name string, now time.Time, nextID func() (string, error)) (api.Channel, error) {
+	if nextID == nil {
+		return api.Channel{}, api.ErrConflict
+	}
+	type sourceModel struct {
+		model api.ChannelModel
+		tiers []api.PriceTier
+	}
+	m.mu.Lock()
+	source, ok := m.channels[sourceID]
+	if !ok {
+		m.mu.Unlock()
+		return api.Channel{}, api.ErrNotFound
+	}
+	if source.Scope != api.ScopeSystem {
+		m.mu.Unlock()
+		return api.Channel{}, api.ErrScopeForbidden
+	}
+	if _, exists := m.channels[newID]; exists {
+		m.mu.Unlock()
+		return api.Channel{}, api.ErrConflict
+	}
+	copyCh := source
+	copyCh.ID, copyCh.Name = newID, name
+	copyCh.APIKey, copyCh.SecretKey, copyCh.HeadersJSON = "", "", "{}"
+	copyCh.Revision, copyCh.CreatedAt, copyCh.UpdatedAt = 1, now, now
+
+	modelIDs := make([]string, 0)
+	for _, model := range m.models {
+		if model.ChannelID == sourceID {
+			modelIDs = append(modelIDs, model.ID)
+		}
+	}
+	for i := 1; i < len(modelIDs); i++ {
+		for j := i; j > 0 && modelIDs[j] < modelIDs[j-1]; j-- {
+			modelIDs[j], modelIDs[j-1] = modelIDs[j-1], modelIDs[j]
+		}
+	}
+	sources := make([]sourceModel, 0, len(modelIDs))
+	for _, oldModelID := range modelIDs {
+		entry := sourceModel{model: m.models[oldModelID]}
+		for _, tier := range m.tiers {
+			if tier.ChannelModelID == oldModelID {
+				entry.tiers = append(entry.tiers, tier)
+			}
+		}
+		sources = append(sources, entry)
+	}
+	m.mu.Unlock()
+
+	newModels := make(map[string]api.ChannelModel, len(sources))
+	newTiers := make(map[string]api.PriceTier)
+	for _, entry := range sources {
+		modelID, err := nextID()
+		if err != nil {
+			return api.Channel{}, err
+		}
+		model := entry.model
+		model.ID, model.ChannelID = modelID, newID
+		model.Revision, model.CreatedAt, model.UpdatedAt = 1, now, now
+		newModels[modelID] = model
+		for _, tier := range entry.tiers {
+			tierID, err := nextID()
+			if err != nil {
+				return api.Channel{}, err
+			}
+			tier.ID, tier.ChannelModelID = tierID, modelID
+			tier.CreatedAt, tier.UpdatedAt = now, now
+			newTiers[tierID] = tier
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.channels[newID] = copyCh
+	for id, model := range newModels {
+		m.models[id] = model
+	}
+	for id, tier := range newTiers {
+		m.tiers[id] = tier
+	}
+	return displayOf(copyCh), nil
+}
+
+// assertLiveModels verifies every id before any in-memory mutation.
+func (m *Memory) assertLiveModels(ids []string) error {
+	for _, id := range ids {
+		model, ok := m.models[id]
+		if !ok {
+			return api.ErrNotFound
+		}
+		ch, ok := m.channels[model.ChannelID]
+		if !ok || ch.Scope != api.ScopeSystem {
+			return api.ErrNotFound
+		}
+	}
+	return nil
+}
+
+// BatchDeleteChannelModels implements api.Store.
+func (m *Memory) BatchDeleteChannelModels(_ context.Context, ids []string, _ time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.assertLiveModels(ids); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		for tierID, tier := range m.tiers {
+			if tier.ChannelModelID == id {
+				delete(m.tiers, tierID)
+			}
+		}
+		delete(m.models, id)
+	}
+	return len(ids), nil
+}
+
+// BatchRepriceChannelModels implements api.Store.
+func (m *Memory) BatchRepriceChannelModels(_ context.Context, ids []string, patch api.ChannelModelPricePatch, now time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.assertLiveModels(ids); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		model := m.models[id]
+		if patch.UnitPriceMicrocredits != nil {
+			model.UnitPriceMicrocredits = *patch.UnitPriceMicrocredits
+		}
+		if patch.InputTokenPriceMicrocredits != nil {
+			model.InputTokenPriceMicrocredits = *patch.InputTokenPriceMicrocredits
+		}
+		if patch.OutputTokenPriceMicrocredits != nil {
+			model.OutputTokenPriceMicrocredits = *patch.OutputTokenPriceMicrocredits
+		}
+		model.Revision++
+		model.UpdatedAt = now
+		m.models[id] = model
+	}
+	return len(ids), nil
+}
+
+// BatchUpdateChannelModelProtocol implements api.Store.
+func (m *Memory) BatchUpdateChannelModelProtocol(_ context.Context, ids []string, proto string, now time.Time) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.assertLiveModels(ids); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		model := m.models[id]
+		model.Protocol = proto
+		model.Revision++
+		model.UpdatedAt = now
+		m.models[id] = model
+	}
+	return len(ids), nil
+}
+
 // InsertCallLog implements api.Store.
 func (m *Memory) InsertCallLog(_ context.Context, log api.ApiCallLog) error {
 	m.mu.Lock()

@@ -419,6 +419,41 @@ type ChannelTransferResult struct {
 	Errors          []string `json:"errors"`
 }
 
+// ---- Cross-channel model batch operations ---------------------------------
+
+// ChannelModelPricePatch carries only the price columns explicitly supplied by
+// an admin batch reprice. A nil pointer means "leave this column untouched";
+// non-nil values must be non-negative integers.
+type ChannelModelPricePatch struct {
+	UnitPriceMicrocredits        *int64 `json:"unit_price_microcredits,omitempty"`
+	InputTokenPriceMicrocredits  *int64 `json:"input_token_price_microcredits,omitempty"`
+	OutputTokenPriceMicrocredits *int64 `json:"output_token_price_microcredits,omitempty"`
+}
+
+// ChannelModelBatchDeleteRequest selects channel models to delete in one batch.
+type ChannelModelBatchDeleteRequest struct {
+	IDs []string `json:"ids"`
+}
+
+// ChannelModelBatchRepriceRequest selects channel models and the price columns
+// to update for every selected model in one batch.
+type ChannelModelBatchRepriceRequest struct {
+	IDs []string `json:"ids"`
+	ChannelModelPricePatch
+}
+
+// ChannelModelBatchProtocolRequest selects channel models and the protocol id
+// from the installed protocol registry to assign to every selected model.
+type ChannelModelBatchProtocolRequest struct {
+	IDs      []string `json:"ids"`
+	Protocol string   `json:"protocol"`
+}
+
+// ChannelModelBatchResult reports how many channel models a batch mutated.
+type ChannelModelBatchResult struct {
+	Updated int `json:"updated"`
+}
+
 // Directory is the read-only system-channel directory.
 type Directory interface {
 	Channel(ctx context.Context, id string) (Channel, error)
@@ -471,6 +506,19 @@ type Admin interface {
 	// ImportChannels upserts channels/models/tiers from a portable envelope.
 	// Format is fail-closed: only the accepted export formats are admitted.
 	ImportChannels(ctx context.Context, actor string, payload ChannelTransferFile) (ChannelTransferResult, error)
+	// DuplicateChannel copies one system channel's configuration, models and
+	// price tiers in a single transaction. Credentials are never read or copied:
+	// the new channel has an empty API key for an admin to fill in later.
+	DuplicateChannel(ctx context.Context, actor, id string) (Channel, error)
+	// BatchDeleteChannelModels soft-deletes the selected models and their tiers
+	// in one transaction; a missing id aborts the whole batch.
+	BatchDeleteChannelModels(ctx context.Context, actor string, ids []string) (int, error)
+	// BatchRepriceChannelModels applies only the explicitly supplied non-negative
+	// price columns to every selected model in one transaction.
+	BatchRepriceChannelModels(ctx context.Context, actor string, req ChannelModelBatchRepriceRequest) (int, error)
+	// BatchUpdateChannelModelProtocol assigns a protocol from the installed
+	// protocol registry to every selected model in one transaction.
+	BatchUpdateChannelModelProtocol(ctx context.Context, actor string, req ChannelModelBatchProtocolRequest) (int, error)
 }
 
 // CallLogger writes the redacted upstream call log.
@@ -552,6 +600,19 @@ type Store interface {
 	CallLogs(ctx context.Context, filter CallLogFilter) ([]ApiCallLog, int64, error)
 	CallLogByID(ctx context.Context, id string) (ApiCallLog, error)
 	CallLogStats(ctx context.Context, filter CallLogFilter) (CallLogStats, error)
+	// DuplicateChannel copies one live system channel's non-secret columns, its
+	// models and their price tiers in one transaction. nextID allocates a fresh
+	// id for every copied model and tier; secrets are never selected or copied.
+	DuplicateChannel(ctx context.Context, sourceID, newID, name string, now time.Time, nextID func() (string, error)) (Channel, error)
+	// BatchDeleteChannelModels soft-deletes every selected model and its tiers
+	// in one transaction; ErrNotFound aborts the batch with no partial writes.
+	BatchDeleteChannelModels(ctx context.Context, ids []string, now time.Time) (int, error)
+	// BatchRepriceChannelModels updates only the non-nil price columns of the
+	// patch across the selected models in one transaction.
+	BatchRepriceChannelModels(ctx context.Context, ids []string, patch ChannelModelPricePatch, now time.Time) (int, error)
+	// BatchUpdateChannelModelProtocol updates the protocol column across the
+	// selected models in one transaction.
+	BatchUpdateChannelModelProtocol(ctx context.Context, ids []string, protocol string, now time.Time) (int, error)
 }
 
 // Audit is the narrow audit sink adapted by assembly to audit.Recorder.

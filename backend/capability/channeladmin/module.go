@@ -11,6 +11,7 @@ import (
 	"bashart/backend/capability/channeladmin/calllog"
 	"bashart/backend/capability/channeladmin/channels"
 	"bashart/backend/capability/channeladmin/pricingtier"
+	"bashart/backend/capability/channeladmin/protocol"
 	"bashart/backend/capability/channeladmin/transfer"
 )
 
@@ -28,6 +29,7 @@ type Module struct {
 	pricing  *pricingtier.T
 	logs     *calllog.T
 	transfer *transfer.T
+	protocol *protocol.T
 }
 
 // New is the only constructor of capability/channeladmin.
@@ -51,8 +53,13 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	proto, err := protocol.New(protocol.Deps{IDs: deps.AllowedProtocols})
+	if err != nil {
+		return nil, err
+	}
 	return &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
-		fetch: deps.Fetch, probe: deps.Probe, media: deps.Media, channels: ch, pricing: pr, logs: cl, transfer: tr}, nil
+		fetch: deps.Fetch, probe: deps.Probe, media: deps.Media, channels: ch, pricing: pr, logs: cl, transfer: tr,
+		protocol: proto}, nil
 }
 
 func (m *Module) stamp() time.Time {
@@ -1051,13 +1058,156 @@ func exportTier(tier api.PriceTier) api.ChannelTransferTier {
 	}
 }
 
+// DuplicateChannel copies one system channel's non-secret configuration, its
+// models and their price tiers in a single transaction. Credentials are never
+// read or copied; the new channel is created with empty API/secret keys.
+func (m *Module) DuplicateChannel(ctx context.Context, actor, id string) (api.Channel, error) {
+	if err := requireActor(actor); err != nil {
+		return api.Channel{}, err
+	}
+	if strings.TrimSpace(id) == "" {
+		return api.Channel{}, fmt.Errorf("%w: id is required", api.ErrInvalidChannel)
+	}
+	source, err := m.store.Channel(ctx, id)
+	if err != nil {
+		return api.Channel{}, err
+	}
+	if source.Scope != api.ScopeSystem {
+		return api.Channel{}, api.ErrScopeForbidden
+	}
+	newID, err := m.newID()
+	if err != nil {
+		return api.Channel{}, err
+	}
+	name := duplicateChannelName(source.Name)
+	created, err := m.store.DuplicateChannel(ctx, id, newID, name, m.stamp(), m.newID)
+	if err != nil {
+		return api.Channel{}, err
+	}
+	if err := m.record(ctx, actor, "channel.duplicate", created.ID, "duplicated system channel",
+		map[string]string{"source_channel_id": id, "name": name}); err != nil {
+		return api.Channel{}, err
+	}
+	return created, nil
+}
+
+// duplicateChannelName derives a short, unique-by-convention display name
+// without exceeding the channel name length limit.
+func duplicateChannelName(source string) string {
+	const suffix = " (copy)"
+	const maxRunes = 160
+	base := strings.TrimSpace(source)
+	if runes := []rune(base); len(runes)+len(suffix) > maxRunes {
+		base = string(runes[:maxRunes-len(suffix)])
+	}
+	return strings.TrimSpace(base) + suffix
+}
+
+// validateBatchIDs rejects empty or blank ids (400) and conflicting duplicate
+// selections (409) before any store write is attempted.
+func validateBatchIDs(ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: ids are required", api.ErrInvalidModel)
+	}
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return nil, fmt.Errorf("%w: id cannot be empty", api.ErrInvalidModel)
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("%w: duplicate channel model id %q", api.ErrConflict, id)
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+// BatchDeleteChannelModels soft-deletes the selected models and their tiers in
+// one transaction; a missing id aborts the whole batch.
+func (m *Module) BatchDeleteChannelModels(ctx context.Context, actor string, ids []string) (int, error) {
+	if err := requireActor(actor); err != nil {
+		return 0, err
+	}
+	cleaned, err := validateBatchIDs(ids)
+	if err != nil {
+		return 0, err
+	}
+	updated, err := m.store.BatchDeleteChannelModels(ctx, cleaned, m.stamp())
+	if err != nil {
+		return 0, err
+	}
+	if err := m.record(ctx, actor, "channel_model.batch_delete", "", "deleted channel models",
+		map[string]string{"count": fmt.Sprint(updated)}); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
+// BatchRepriceChannelModels updates only the explicitly supplied non-negative
+// price columns across the selected models in one transaction.
+func (m *Module) BatchRepriceChannelModels(ctx context.Context, actor string, req api.ChannelModelBatchRepriceRequest) (int, error) {
+	if err := requireActor(actor); err != nil {
+		return 0, err
+	}
+	cleaned, err := validateBatchIDs(req.IDs)
+	if err != nil {
+		return 0, err
+	}
+	patch := req.ChannelModelPricePatch
+	if patch.UnitPriceMicrocredits == nil && patch.InputTokenPriceMicrocredits == nil && patch.OutputTokenPriceMicrocredits == nil {
+		return 0, fmt.Errorf("%w: at least one price field is required", api.ErrInvalidModel)
+	}
+	for _, value := range []*int64{patch.UnitPriceMicrocredits, patch.InputTokenPriceMicrocredits, patch.OutputTokenPriceMicrocredits} {
+		if value != nil && *value < 0 {
+			return 0, fmt.Errorf("%w: prices must be non-negative", api.ErrInvalidModel)
+		}
+	}
+	updated, err := m.store.BatchRepriceChannelModels(ctx, cleaned, patch, m.stamp())
+	if err != nil {
+		return 0, err
+	}
+	if err := m.record(ctx, actor, "channel_model.batch_reprice", "", "repriced channel models",
+		map[string]string{"count": fmt.Sprint(updated)}); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
+// BatchUpdateChannelModelProtocol assigns a protocol from the installed
+// protocol registry to every selected model in one transaction.
+func (m *Module) BatchUpdateChannelModelProtocol(ctx context.Context, actor string, req api.ChannelModelBatchProtocolRequest) (int, error) {
+	if err := requireActor(actor); err != nil {
+		return 0, err
+	}
+	cleaned, err := validateBatchIDs(req.IDs)
+	if err != nil {
+		return 0, err
+	}
+	protocolID := strings.TrimSpace(req.Protocol)
+	if protocolID == "" || !m.protocol.IsSupported(protocolID) {
+		return 0, fmt.Errorf("%w: unsupported protocol %q", api.ErrInvalidModel, req.Protocol)
+	}
+	updated, err := m.store.BatchUpdateChannelModelProtocol(ctx, cleaned, protocolID, m.stamp())
+	if err != nil {
+		return 0, err
+	}
+	if err := m.record(ctx, actor, "channel_model.batch_protocol", "", "changed channel model protocol",
+		map[string]string{"count": fmt.Sprint(updated), "protocol": protocolID}); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
 var (
-	_ api.Directory          = (*Module)(nil)
-	_ api.Admin              = (*Module)(nil)
-	_ api.CallLogger         = (*Module)(nil)
-	_ api.CallLogReader      = (*Module)(nil)
-	_ api.CredentialReader   = (*Module)(nil)
-	_ api.AccessReader       = (*Module)(nil)
-	_ api.CallLogMediaReader = (*Module)(nil)
+	_ api.Directory              = (*Module)(nil)
+	_ api.Admin                  = (*Module)(nil)
+	_ api.CallLogger             = (*Module)(nil)
+	_ api.CallLogReader          = (*Module)(nil)
+	_ api.CredentialReader       = (*Module)(nil)
+	_ api.AccessReader           = (*Module)(nil)
+	_ api.CallLogMediaReader     = (*Module)(nil)
 	_ api.CallLogAnalyticsReader = (*Module)(nil)
 )

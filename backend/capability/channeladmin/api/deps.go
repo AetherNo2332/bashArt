@@ -36,4 +36,8 @@ type Deps struct {
 	// test or run an internal gateway without weakening the default URL policy.
 	AllowInsecureBaseURL bool
 	AllowedProxyHosts    []string
+	// AllowedProtocols optionally overrides the built-in registry-derived
+	// protocol allowlist used by batch protocol updates. When empty the
+	// capability's closed default set applies (fail closed).
+	AllowedProtocols []string
 }
