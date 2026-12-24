@@ -4,13 +4,14 @@ import { access, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import type { Lease, Recovery, RecoveryEntry, Snapshot, ToolCall } from "../src/frames.js";
-import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "../src/loop/pi/model-port.js";
+import type { ModelStepBridge } from "../src/loop/pi/model-port.js";
 import { stepIdFor } from "../src/loop/host/model-stream.js";
 import {
   CONTINUATION_PROMPT,
   PiRunSession,
   type AssistantFinalState,
   type OpenPiSessionInput,
+  type PiModelStreamFactory,
   type PiSessionHandle,
   type PiSessionHost,
 } from "../src/loop/pi/pi-provider.js";
@@ -58,14 +59,13 @@ const unusedBridge: ModelStepBridge = {
     throw new Error("model bridge must not be called by this session test");
   },
 };
-const unusedStream: RunModelStreamFactory = () => {
-  const stream: RunModelStream = {
+const unusedStream: PiModelStreamFactory = () => {
+  return {
     streamSimple: (() => {
       throw new Error("streamSimple must not be called by this session test");
     }) as never,
     failure: () => undefined,
   };
-  return stream;
 };
 
 interface Captured {
@@ -418,31 +418,55 @@ test("a rejected compaction fails the run instead of continuing on an unconfirme
 
 test("an events-capable bridge receives the run's outbox and pending events are flushed after prompt", async () => {
   await withBaseDir(async (base) => {
-    const sent: Array<Array<{ event_id: string; kind: string }>> = [];
+    const sent: Array<Array<{ event_id: string; kind: string; text?: string }>> = [];
     const bridge = {
-      modelStep: unusedBridge.modelStep,
+      async modelStep(_lease: Lease, stepId: string) {
+        return {
+          type: "model-step.result" as const,
+          protocol: "agentprotocol/v1",
+          step_id: stepId,
+          status: "completed" as const,
+          message: { text: "hello event", tool_calls: [] },
+          usage: { input_tokens: 1, output_tokens: 1 },
+          stop_reason: "stop" as const,
+          cost_microcredits: 0,
+        };
+      },
       async events(_lease: unknown, events: Array<{ event_id: string; kind: string }>) {
         sent.push(events);
         return { type: "events.result" as const, protocol: "agentprotocol/v1", accepted: events.length, latest_seq: 2 };
       },
     };
-    const captures: Captured[] = [];
+    const host: PiSessionHost = async (input) => ({
+      async prompt(): Promise<void> {
+        const stream = input.stream.streamSimple(
+          { api: "x", provider: "test", id: "model_a", name: "model_a" } as never,
+          { messages: [{ role: "user", content: "hi", timestamp: 1 }] } as never,
+          {} as never,
+        );
+        for await (const _event of stream as AsyncIterable<unknown>) {
+          // Drain completion stream so host.modelTurn emits the text event.
+        }
+      },
+      async abort(): Promise<void> {},
+      dispose(): void {},
+      finalAssistant(): AssistantFinalState | undefined {
+        return { text: "hello event", stopReason: "stop" };
+      },
+    });
     const session = new PiRunSession({
       snapshot: snapshotOf(freshRecovery),
       bridge,
       lease,
       workRoot: join(base, "work"),
-      host: fakeHost(captures),
-      createModelStream: (context) => {
-        context.events?.add("status:run", 0, { kind: "status", status: "started" });
-        return unusedStream(context);
-      },
+      host,
     });
     const outcome = await session.execute(new AbortController().signal);
     assert.equal(outcome.status, "succeeded");
     assert.equal(sent.length, 1);
     assert.equal(sent[0]?.length, 1);
-    assert.equal(sent[0]?.[0]?.kind, "status");
+    assert.equal(sent[0]?.[0]?.kind, "text_delta");
+    assert.equal(sent[0]?.[0]?.text, "hello event");
     await session.dispose();
   });
 });
@@ -456,7 +480,19 @@ test("frozen tools are registered with Pi and a model tool call completes throug
     const batchIds: string[] = [];
     const advances: number[] = [];
     const bridge: ModelStepBridge = {
-      modelStep: unusedBridge.modelStep,
+      async modelStep(_lease: Lease, stepId: string) {
+        assert.equal(stepId, stepIdFor("run_01", 0));
+        return {
+          type: "model-step.result" as const,
+          protocol: "agentprotocol/v1",
+          step_id: stepId,
+          status: "completed" as const,
+          message: { text: "", tool_calls: calls },
+          usage: { input_tokens: 1, output_tokens: 1 },
+          stop_reason: "tool_use" as const,
+          cost_microcredits: 0,
+        };
+      },
       async toolBatch(_lease: Lease, batchId: string, stepId: string, gotCalls: ToolCall[]) {
         batchIds.push(batchId);
         assert.equal(stepId, stepIdFor("run_01", 0));
@@ -482,6 +518,14 @@ test("frozen tools are registered with Pi and a model tool call completes throug
       captured = input;
       return {
         async prompt(): Promise<void> {
+          const stream = input.stream.streamSimple(
+            { api: "x", provider: "test", id: "model_a", name: "model_a" } as never,
+            { messages: [{ role: "user", content: "hi", timestamp: 1 }] } as never,
+            {} as never,
+          );
+          for await (const _event of stream as AsyncIterable<unknown>) {
+            // Register the model step's ordered tool batch on the host.
+          }
           const definition = input.customTools?.[0];
           assert.ok(definition);
           const result = (await definition.execute("c1", { x: 1 }, undefined, undefined, {} as never)) as {
@@ -503,10 +547,6 @@ test("frozen tools are registered with Pi and a model tool call completes throug
       lease,
       workRoot: join(base, "work"),
       host,
-      createModelStream: (context) => {
-        context.onToolCalls?.(stepIdFor("run_01", 0), 0, calls);
-        return unusedStream(context);
-      },
     });
     const outcome = await session.execute(new AbortController().signal);
     assert.deepEqual(outcome, { status: "succeeded", finalText: "answer" });
@@ -528,7 +568,18 @@ test("a pending approval pauses in the tool call, keeps polling from the first u
     let polls = 0;
     const advances: number[] = [];
     const bridge: ModelStepBridge = {
-      modelStep: unusedBridge.modelStep,
+      async modelStep(_lease: Lease, stepId: string) {
+        return {
+          type: "model-step.result" as const,
+          protocol: "agentprotocol/v1",
+          step_id: stepId,
+          status: "completed" as const,
+          message: { text: "", tool_calls: calls },
+          usage: { input_tokens: 1, output_tokens: 1 },
+          stop_reason: "tool_use" as const,
+          cost_microcredits: 0,
+        };
+      },
       async toolBatch(_lease: Lease, batchId: string) {
         return {
           type: "tool-batch.result",
@@ -569,6 +620,14 @@ test("a pending approval pauses in the tool call, keeps polling from the first u
     const host: PiSessionHost = async (input) => ({
       async prompt(): Promise<void> {
         promptCalls += 1;
+        const stream = input.stream.streamSimple(
+          { api: "x", provider: "test", id: "model_a", name: "model_a" } as never,
+          { messages: [{ role: "user", content: "hi", timestamp: 1 }] } as never,
+          {} as never,
+        );
+        for await (const _event of stream as AsyncIterable<unknown>) {
+          // Register the model step's ordered tool batch on the host.
+        }
         toolResult = (await input.customTools?.[0]?.execute("c1", {}, undefined, undefined, {} as never)) as {
           terminate?: boolean;
           content?: Array<{ text?: string }>;
@@ -588,10 +647,6 @@ test("a pending approval pauses in the tool call, keeps polling from the first u
       workRoot: join(base, "work"),
       host,
       approvalPollMs: 0,
-      createModelStream: (context) => {
-        context.onToolCalls?.(stepIdFor("run_01", 0), 0, calls);
-        return unusedStream(context);
-      },
     });
     const outcome = await session.execute(new AbortController().signal);
     assert.deepEqual(outcome, { status: "succeeded", finalText: "answer" });
@@ -701,7 +756,7 @@ test("runtime systemPrompt flows to OpenPiSessionInput and RunModelContext, whil
       systemPrompt: prompt,
       host: fakeHost(captures),
       createModelStream: (context) => {
-        streamPrompts.push(context.systemPrompt);
+        streamPrompts.push(context.input.system_prompt);
         return unusedStream(context);
       },
     });
@@ -720,7 +775,10 @@ test("runtime systemPrompt flows to OpenPiSessionInput and RunModelContext, whil
       workRoot: join(base, "work-omitted"),
       host: fakeHost(omittedCaptures),
       createModelStream: (context) => {
-        omittedStreamPrompts.push({ present: "systemPrompt" in context, value: context.systemPrompt });
+        omittedStreamPrompts.push({
+          present: "system_prompt" in context.input,
+          value: context.input.system_prompt,
+        });
         return unusedStream(context);
       },
     });
@@ -741,7 +799,7 @@ test("runtime systemPrompt flows to OpenPiSessionInput and RunModelContext, whil
       systemPrompt: "   \n  ",
       host: fakeHost(blankCaptures),
       createModelStream: (context) => {
-        blankStreamPrompts.push(context.systemPrompt);
+        blankStreamPrompts.push(context.input.system_prompt);
         return unusedStream(context);
       },
     });

@@ -141,6 +141,42 @@ test("provider-independent host contract: normal model turn maps neutral input a
   assert.deepEqual(session.usage(), { input_tokens: 3, output_tokens: 4 });
 });
 
+test("provider-independent host contract: proposed max_output_tokens is clamped to the host ceiling", async () => {
+  for (const [proposed, expected] of [
+    [undefined, 100],
+    [40, 40],
+    [200, 100],
+  ] as const) {
+    const seen: number[] = [];
+    const bridge = {
+      async modelStep(_lease: Lease, stepId: string, _stepIndex: number, request: { max_output_tokens?: number }) {
+        seen.push(request.max_output_tokens ?? 0);
+        return {
+          type: "model-step.result" as const,
+          protocol: PROTOCOL,
+          step_id: stepId,
+          status: "completed" as const,
+          message: { text: "ok", tool_calls: [] },
+          usage: { input_tokens: 1, output_tokens: 1 },
+          stop_reason: "stop" as const,
+          cost_microcredits: 0,
+        };
+      },
+    };
+    const provider = providerWith(async (_input, host) => {
+      const turn = await host.modelTurn({
+        messages: [{ role: "user", parts: [{ type: "text", text: "hi" }] }],
+        tools: [],
+        ...(proposed !== undefined ? { max_output_tokens: proposed } : {}),
+      });
+      return { status: "succeeded", final_text: turn.text };
+    });
+    const { outcome } = await withSession(snapshotOf(), bridge, provider);
+    assert.equal(outcome.status, "succeeded");
+    assert.deepEqual(seen, [expected]);
+  }
+});
+
 test("provider-independent host contract: ordered tool call goes through host batches", async () => {
   const calls: ToolCall[] = [{ call_id: "c1", name: "tool.a", args: { x: 1 } }];
   const batchCalls: string[] = [];
@@ -474,18 +510,27 @@ test("provider-independent host contract: recovery resumes pending tool calls be
     seenInput = input;
     assert.equal(input.continue, true);
     const last = input.transcript.at(-1);
-    assert.equal(last?.role, "tool");
-    if (last?.role === "tool") {
-      assert.equal(last.call_id, "c1");
-      assert.equal(last.is_error, false);
-      assert.equal(textOf({ content: last.parts as never }), "first");
-    }
+    assert.equal(last?.role, "assistant");
+    assert.equal(last?.entry_id, "e1");
+    assert.deepEqual(input.recovered_tool_batch, {
+      batch_id: input.recovered_tool_batch?.batch_id,
+      calls: [{ call_id: "c1", name: "tool.a", args: {} }],
+      results: [
+        {
+          index: 0,
+          result: { content: [{ type: "text", text: "first" }], is_error: false },
+        },
+      ],
+      from_index: 0,
+      disposition: "complete",
+    });
+    assert.match(input.recovered_tool_batch?.batch_id ?? "", /^tb_[0-9a-f]{32}$/);
     return { status: "succeeded", final_text: "continued" };
   });
   const { outcome } = await withSession(snapshot, bridge as never, provider);
   assert.deepEqual(outcome, { status: "succeeded", finalText: "continued" });
   assert.deepEqual(advances, [0]);
-  assert.equal(seenInput?.transcript.length, 3);
+  assert.equal(seenInput?.transcript.length, 2);
 });
 
 test("provider-independent host contract: checkpoint accept, reject and stale map to closed outcomes", async () => {
@@ -518,7 +563,7 @@ test("provider-independent host contract: checkpoint accept, reject and stale ma
         replaces_through_index: 1,
         tokens_before: 100,
         tokens_after: 30,
-      });
+      }, { compaction_id: "cmp_conformance", continuity_ref: "e2" });
       return { status: "succeeded", final_text: "done" };
     });
     const { outcome } = await withSession(snapshotOf(), bridge as never, provider);

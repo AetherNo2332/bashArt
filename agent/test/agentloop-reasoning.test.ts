@@ -69,6 +69,7 @@ function fakePiHost(
 async function runWithPi(
   reasoningLevel: string | undefined,
   callOptions: Record<string, unknown> = {},
+  systemPrompt?: string,
 ): Promise<{
   input?: LoopRunInput;
   hostInput?: OpenPiSessionInput;
@@ -113,6 +114,7 @@ async function runWithPi(
     lease,
     workRoot: join(base, "work"),
     provider,
+    ...(systemPrompt !== undefined ? { systemPrompt } : {}),
   });
   let stopCalls = 0;
   try {
@@ -131,13 +133,17 @@ async function runWithPi(
 }
 
 test("agentloop reasoning: frozen level flows run input → Pi provider → host modelTurn → ModelRequest", async () => {
-  const observed = await runWithPi("xhigh", { reasoning: "low" });
+  const prompt = "runtime-only system prompt";
+  const observed = await runWithPi("xhigh", { reasoning: "low" }, prompt);
   assert.equal(observed.outcome.status, "succeeded");
   assert.equal(observed.input?.reasoning_level, "xhigh");
-  assert.equal(observed.input?.model.capabilities.reasoning, true);
+  assert.deepEqual(observed.input?.model, { id: "model_a" });
+  assert.equal(observed.input?.system_prompt, prompt);
   assert.equal(observed.hostInput?.reasoningLevel, "xhigh");
+  assert.equal(observed.hostInput?.systemPrompt, prompt);
   assert.equal(observed.requests.length, 1);
   assert.equal(observed.requests[0]?.reasoning, "xhigh");
+  assert.equal(observed.requests[0]?.system, prompt);
 });
 
 test("agentloop reasoning: off/omitted carries no field and ignores Pi callOptions override", async () => {
@@ -145,9 +151,20 @@ test("agentloop reasoning: off/omitted carries no field and ignores Pi callOptio
   assert.equal(observed.outcome.status, "succeeded");
   assert.equal(observed.input?.reasoning_level, undefined);
   assert.equal("reasoning_level" in (observed.input ?? {}), false);
+  assert.equal("system_prompt" in (observed.input ?? {}), false);
   assert.equal(observed.hostInput?.reasoningLevel, undefined);
   assert.equal(observed.requests.length, 1);
   assert.equal("reasoning" in (observed.requests[0] ?? {}), false);
+});
+
+test("agentloop reasoning: model identity is independent of selected/off reasoning level", async () => {
+  const off = await runWithPi(undefined);
+  const high = await runWithPi("high");
+  assert.deepEqual(off.input?.model, { id: "model_a" });
+  assert.deepEqual(high.input?.model, off.input?.model);
+  assert.equal("capabilities" in (off.input?.model ?? {}), false);
+  assert.equal("reasoning_level" in (off.input ?? {}), false);
+  assert.equal(high.input?.reasoning_level, "high");
 });
 
 test("agentloop reasoning: illegal levels are rejected without clamping or provider invocation", async () => {
@@ -215,4 +232,11 @@ test("agentloop reasoning: Pi provider parser drops thinking blocks from neutral
   assert.deepEqual(toWireMessages(messages as never), [
     { role: "assistant", content: "visible answer" },
   ]);
+});
+
+test("agentloop model limit: Pi callOptions.maxTokens is proposed neutrally and capped by host", async () => {
+  const smaller = await runWithPi(undefined, { maxTokens: 40 });
+  assert.equal(smaller.requests[0]?.max_output_tokens, 40);
+  const larger = await runWithPi(undefined, { maxTokens: 1000 });
+  assert.equal(larger.requests[0]?.max_output_tokens, 100);
 });

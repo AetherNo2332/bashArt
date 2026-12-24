@@ -192,7 +192,76 @@
         "reasoning_level": {
           "$ref": "#/$defs/ReasoningLevel"
         },
+        "recovery_checkpoint": {
+          "additionalProperties": false,
+          "properties": {
+            "confirmed_seq": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "summary": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "through_entry_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["id", "summary", "through_entry_id", "confirmed_seq"],
+          "type": "object"
+        },
+        "recovered_tool_batch": {
+          "additionalProperties": false,
+          "properties": {
+            "batch_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "calls": {
+              "items": {
+                "$ref": "#/$defs/ToolCall"
+              },
+              "type": "array"
+            },
+            "disposition": {
+              "enum": ["complete", "denied", "unknown"],
+              "type": "string"
+            },
+            "from_index": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "results": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "result": {
+                    "$ref": "#/$defs/ToolResult"
+                  }
+                },
+                "required": ["index", "result"],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": ["batch_id", "calls", "results", "from_index", "disposition"],
+          "type": "object"
+        },
         "run_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "system_prompt": {
           "minLength": 1,
           "type": "string"
         },
@@ -227,28 +296,15 @@
       ],
       "type": "object"
     },
-    "ModelCapabilities": {
-      "additionalProperties": false,
-      "properties": {
-        "reasoning": {
-          "type": "boolean"
-        }
-      },
-      "required": ["reasoning"],
-      "type": "object"
-    },
     "ModelRef": {
       "additionalProperties": false,
       "properties": {
-        "capabilities": {
-          "$ref": "#/$defs/ModelCapabilities"
-        },
         "id": {
           "minLength": 1,
           "type": "string"
         }
       },
-      "required": ["id", "capabilities"],
+      "required": ["id"],
       "type": "object"
     },
     "ModelTurnInput": {
@@ -259,6 +315,10 @@
             "$ref": "#/$defs/TranscriptMessage"
           },
           "type": "array"
+        },
+        "max_output_tokens": {
+          "minimum": 1,
+          "type": "integer"
         },
         "tools": {
           "items": {
@@ -403,6 +463,10 @@
         {
           "additionalProperties": false,
           "properties": {
+            "entry_id": {
+              "minLength": 1,
+              "type": "string"
+            },
             "parts": {
               "items": {
                 "$ref": "#/$defs/ContentPart"
@@ -419,6 +483,10 @@
         {
           "additionalProperties": false,
           "properties": {
+            "entry_id": {
+              "minLength": 1,
+              "type": "string"
+            },
             "parts": {
               "items": {
                 "$ref": "#/$defs/TranscriptPart"
@@ -439,6 +507,10 @@
               "minLength": 1,
               "type": "string"
             },
+            "entry_id": {
+              "minLength": 1,
+              "type": "string"
+            },
             "is_error": {
               "type": "boolean"
             },
@@ -453,6 +525,30 @@
             }
           },
           "required": ["role", "call_id", "is_error", "parts"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "entry_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "message_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/ContentPart"
+              },
+              "type": "array"
+            },
+            "role": {
+              "const": "injected"
+            }
+          },
+          "required": ["role", "parts"],
           "type": "object"
         }
       ]

@@ -261,7 +261,94 @@ export const LOOP_SCHEMA = {
         "reasoning_level": {
           "$ref": "#/$defs/ReasoningLevel"
         },
+        "recovered_tool_batch": {
+          "additionalProperties": false,
+          "properties": {
+            "batch_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "calls": {
+              "items": {
+                "$ref": "#/$defs/ToolCall"
+              },
+              "type": "array"
+            },
+            "disposition": {
+              "enum": [
+                "complete",
+                "denied",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            "from_index": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "results": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "index": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "result": {
+                    "$ref": "#/$defs/ToolResult"
+                  }
+                },
+                "required": [
+                  "index",
+                  "result"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "batch_id",
+            "calls",
+            "results",
+            "from_index",
+            "disposition"
+          ],
+          "type": "object"
+        },
+        "recovery_checkpoint": {
+          "additionalProperties": false,
+          "properties": {
+            "confirmed_seq": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "summary": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "through_entry_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "summary",
+            "through_entry_id",
+            "confirmed_seq"
+          ],
+          "type": "object"
+        },
         "run_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "system_prompt": {
           "minLength": 1,
           "type": "string"
         },
@@ -296,38 +383,26 @@ export const LOOP_SCHEMA = {
       ],
       "type": "object"
     },
-    "ModelCapabilities": {
-      "additionalProperties": false,
-      "properties": {
-        "reasoning": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "reasoning"
-      ],
-      "type": "object"
-    },
     "ModelRef": {
       "additionalProperties": false,
       "properties": {
-        "capabilities": {
-          "$ref": "#/$defs/ModelCapabilities"
-        },
         "id": {
           "minLength": 1,
           "type": "string"
         }
       },
       "required": [
-        "id",
-        "capabilities"
+        "id"
       ],
       "type": "object"
     },
     "ModelTurnInput": {
       "additionalProperties": false,
       "properties": {
+        "max_output_tokens": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "messages": {
           "items": {
             "$ref": "#/$defs/TranscriptMessage"
@@ -516,6 +591,10 @@ export const LOOP_SCHEMA = {
         {
           "additionalProperties": false,
           "properties": {
+            "entry_id": {
+              "minLength": 1,
+              "type": "string"
+            },
             "parts": {
               "items": {
                 "$ref": "#/$defs/ContentPart"
@@ -535,6 +614,10 @@ export const LOOP_SCHEMA = {
         {
           "additionalProperties": false,
           "properties": {
+            "entry_id": {
+              "minLength": 1,
+              "type": "string"
+            },
             "parts": {
               "items": {
                 "$ref": "#/$defs/TranscriptPart"
@@ -558,6 +641,10 @@ export const LOOP_SCHEMA = {
               "minLength": 1,
               "type": "string"
             },
+            "entry_id": {
+              "minLength": 1,
+              "type": "string"
+            },
             "is_error": {
               "type": "boolean"
             },
@@ -575,6 +662,33 @@ export const LOOP_SCHEMA = {
             "role",
             "call_id",
             "is_error",
+            "parts"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "entry_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "message_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/ContentPart"
+              },
+              "type": "array"
+            },
+            "role": {
+              "const": "injected"
+            }
+          },
+          "required": [
+            "role",
             "parts"
           ],
           "type": "object"
@@ -627,7 +741,7 @@ export const LOOP_SCHEMA = {
   "type": "object"
 } as const;
 
-export const LOOP_TYPES = ["AssetKind","AssetPart","CompactionCandidate","CompactionReason","ContentPart","ErrorCode","ExecuteToolInput","LoopCapabilities","LoopOutcome","LoopRunInput","ModelCapabilities","ModelRef","ModelTurnInput","ModelTurnResult","ReasoningLevel","StopReason","TextPart","ToolCall","ToolCallPart","ToolDeclaration","ToolResult","TranscriptMessage","TranscriptPart","Usage"] as const;
+export const LOOP_TYPES = ["AssetKind","AssetPart","CompactionCandidate","CompactionReason","ContentPart","ErrorCode","ExecuteToolInput","LoopCapabilities","LoopOutcome","LoopRunInput","ModelRef","ModelTurnInput","ModelTurnResult","ReasoningLevel","StopReason","TextPart","ToolCall","ToolCallPart","ToolDeclaration","ToolResult","TranscriptMessage","TranscriptPart","Usage"] as const;
 export type LoopTypeName = (typeof LOOP_TYPES)[number];
 
 export const ASSET_KINDS = ["image","video","audio","file"] as const;
@@ -705,22 +819,35 @@ export interface LoopRunInput {
   "max_steps": number;
   "model": ModelRef;
   "reasoning_level"?: ReasoningLevel;
+  "recovered_tool_batch"?: {
+    "batch_id": string;
+    "calls": ToolCall[];
+    "disposition": "complete" | "denied" | "unknown";
+    "from_index": number;
+    "results": ({
+        "index": number;
+        "result": ToolResult;
+      })[];
+  };
+  "recovery_checkpoint"?: {
+    "confirmed_seq": number;
+    "id": string;
+    "summary": string;
+    "through_entry_id": string;
+  };
   "run_id": string;
+  "system_prompt"?: string;
   "tools": ToolDeclaration[];
   "transcript": TranscriptMessage[];
   "work_dir": string;
 }
 
-export interface ModelCapabilities {
-  "reasoning": boolean;
-}
-
 export interface ModelRef {
-  "capabilities": ModelCapabilities;
   "id": string;
 }
 
 export interface ModelTurnInput {
+  "max_output_tokens"?: number;
   "messages": TranscriptMessage[];
   "tools": string[];
 }
@@ -764,16 +891,24 @@ export interface ToolResult {
 }
 
 export type TranscriptMessage = {
+    "entry_id"?: string;
     "parts": ContentPart[];
     "role": "user";
   } | {
+    "entry_id"?: string;
     "parts": TranscriptPart[];
     "role": "assistant";
   } | {
     "call_id": string;
+    "entry_id"?: string;
     "is_error": boolean;
     "parts": ContentPart[];
     "role": "tool";
+  } | {
+    "entry_id"?: string;
+    "message_id"?: string;
+    "parts": ContentPart[];
+    "role": "injected";
   };
 
 export type TranscriptPart = TextPart | AssetPart | ToolCallPart;

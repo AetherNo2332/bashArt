@@ -22,11 +22,10 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { BridgeError } from "../../bridge.js";
 import type { Lease, Snapshot, Usage as WireUsage } from "../../frames.js";
 import type { LoopOutcome, LoopRunInput } from "../contract/generated.js";
-import { LOOP_HOST_INTERNAL, type LoopHostInternalHooks } from "../contract/internal-hooks.js";
-import type { LoopHost, LoopProvider } from "../contract/ports.js";
+import type { LoopCompactionRef, LoopHost, LoopProvider } from "../contract/ports.js";
 import { HostLoopSession, type HostLoopSessionOptions } from "../host/run-session.js";
 import { createHostModelStream } from "./model-adapter.js";
-import type { ModelStepBridge, RunModelContext, RunModelStream, RunModelStreamFactory } from "./model-port.js";
+import type { ModelStepBridge, RunModelStream } from "./model-port.js";
 import { candidateFromPiCompaction, neutralCompactionCandidate } from "./pi-compaction.js";
 import {
   PI_API_ID,
@@ -208,9 +207,18 @@ export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput
   return wrapAgentSession(session);
 };
 
+export interface PiModelStreamContext {
+  readonly input: LoopRunInput;
+  readonly host: LoopHost;
+  readonly signal: AbortSignal;
+}
+
+export type PiModelStreamFactory = (context: PiModelStreamContext) => RunModelStream;
+
 export interface PiLoopProviderOptions {
   host?: PiSessionHost;
-  createModelStream?: RunModelStreamFactory;
+  /** Explicit provider-local stream seam; receives only neutral input/host/signal. */
+  createModelStream?: PiModelStreamFactory;
   compactionThresholdPercent?: number;
 }
 
@@ -247,14 +255,9 @@ export class PiLoopProvider implements LoopProvider {
     await mkdir(cwd, { recursive: true, mode: 0o700 });
     await mkdir(agentDir, { recursive: true, mode: 0o700 });
     const restoreEntries = buildPiSessionEntriesFromLoopInput(input);
-    const internal = host as LoopHost & { [LOOP_HOST_INTERNAL]?: LoopHostInternalHooks };
-    const hooks = internal[LOOP_HOST_INTERNAL];
     let modelStream: RunModelStream;
     if (this.options.createModelStream) {
-      if (!hooks?.runModelContext) {
-        throw new RunFailure("internal", "custom model stream requires the in-process host hooks");
-      }
-      modelStream = this.options.createModelStream(hooks.runModelContext as RunModelContext);
+      modelStream = this.options.createModelStream({ input, host, signal });
     } else {
       modelStream = createHostModelStream(input, host);
     }
@@ -269,7 +272,7 @@ export class PiLoopProvider implements LoopProvider {
       agentDir,
       stream: modelStream,
       restoreEntries,
-      ...(hooks?.systemPrompt !== undefined ? { systemPrompt: hooks.systemPrompt } : {}),
+      ...(input.system_prompt !== undefined ? { systemPrompt: input.system_prompt } : {}),
       ...(customTools !== undefined ? { customTools } : {}),
       ...(toolNames.length > 0 ? { toolNames } : {}),
     });
@@ -287,23 +290,28 @@ export class PiLoopProvider implements LoopProvider {
     }
     signal.addEventListener("abort", abortListener, { once: true });
     try {
-      const last = input.transcript.at(-1);
-      if (input.continue && isFinalAssistant(last)) {
-        return { status: "succeeded", final_text: assistantTextOf(last as Exclude<typeof last, { role: "user" | "tool" }>) };
+      let outcome: LoopOutcome;
+      try {
+        const last = input.transcript.at(-1);
+        if (input.continue && isFinalAssistant(last)) {
+          return { status: "succeeded", final_text: assistantTextOf(last as Exclude<typeof last, { role: "user" | "tool" }>) };
+        }
+        await handle.prompt(input.continue ? CONTINUATION_PROMPT : input.input);
+        if (signal.aborted) return { status: "canceled" };
+        outcome = this.outcomeOf(handle, modelStream);
+      } catch (error) {
+        if (signal.aborted || (error instanceof BridgeError && error.code === "canceled")) {
+          return { status: "canceled" };
+        }
+        const streamFailure = modelStream.failure();
+        if (streamFailure) return { status: "failed", code: streamFailure.code as never, message: streamFailure.message };
+        const failure = toTerminalError(error);
+        return { status: "failed", code: failure.code as never, message: failure.message };
       }
-      await handle.prompt(input.continue ? CONTINUATION_PROMPT : input.input);
-      if (signal.aborted) return { status: "canceled" };
-      const outcome = this.outcomeOf(handle, modelStream);
       if (outcome.status !== "succeeded") return outcome;
+      // Host compaction checks (outbox confirmation/tool failure) run inside
+      // host.compact; any rejection propagates to HostLoopSession unchanged.
       return await this.maybeCompact(handle, signal, outcome, input, host, modelStream);
-    } catch (error) {
-      if (signal.aborted || (error instanceof BridgeError && error.code === "canceled")) {
-        return { status: "canceled" };
-      }
-      const streamFailure = modelStream.failure();
-      if (streamFailure) return { status: "failed", code: streamFailure.code as never, message: streamFailure.message };
-      const failure = toTerminalError(error);
-      return { status: "failed", code: failure.code as never, message: failure.message };
     } finally {
       signal.removeEventListener("abort", abortListener);
       try {
@@ -376,7 +384,11 @@ export class PiLoopProvider implements LoopProvider {
       ...(result.estimatedTokensAfter !== undefined ? { tokensAfter: result.estimatedTokensAfter } : {}),
       branchEntryIds,
     });
-    await host.compact(neutralCompactionCandidate(candidate), signal);
+    const ref: LoopCompactionRef = {
+      compaction_id: candidate.compactionId,
+      continuity_ref: candidate.throughEntryId,
+    };
+    await host.compact(neutralCompactionCandidate(candidate), ref, signal);
     return outcome;
   }
 }
@@ -392,7 +404,7 @@ export interface PiRunSessionOptions {
   workRoot: string;
   /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
   systemPrompt?: string;
-  createModelStream?: RunModelStreamFactory;
+  createModelStream?: PiModelStreamFactory;
   host?: PiSessionHost;
   /** Context usage percentage that triggers one confirmed native compaction. */
   compactionThresholdPercent?: number;

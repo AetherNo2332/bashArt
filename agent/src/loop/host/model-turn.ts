@@ -310,7 +310,11 @@ export function createHostModelTurn(
               : context.snapshot.reasoning_level)
           : callReasoning,
       );
-      const maxTokens = Math.max(1, Math.floor(context.snapshot.model.max_output_tokens));
+      const proposedMaxTokens = input.max_output_tokens ?? context.snapshot.model.max_output_tokens;
+      const maxTokens = Math.max(
+        1,
+        Math.floor(Math.min(context.snapshot.model.max_output_tokens, proposedMaxTokens)),
+      );
       const request: ModelRequest = {
         messages,
         max_output_tokens: maxTokens,

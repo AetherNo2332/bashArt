@@ -22,7 +22,7 @@ import { createSnapshotBuilder } from "./agentcore/snapshot.js";
 import { createRecoverySnapshotProvider } from "./agentcore/recovery.js";
 import { createStepContextEnricher } from "./agentcore/context.js";
 import type { LoopProvider } from "./loop/contract/ports.js";
-import { createPiLoopProvider } from "./loop/pi/pi-provider.js";
+import { createLoopProvider } from "./loop/provider-registry.js";
 
 export type { NodeRuntimeWiring };
 
@@ -110,7 +110,7 @@ export async function runWorker(
         timeoutMs: cfg.requestTimeoutMs,
       }));
   const executeRun = options.executeRun ?? executeClaimedRun;
-  const createLoopProvider = options.loopProviderFactory ?? (() => createPiLoopProvider());
+  const providerFactory = options.loopProviderFactory ?? (() => createLoopProvider(config.loopProvider));
 
   try {
     await runLeaseSessions<WorkerBridge>({
@@ -125,7 +125,7 @@ export async function runWorker(
           claim,
           workRoot: config.workRoot,
           stopSignal: hardStop.signal,
-          loopProvider: createLoopProvider(),
+          loopProvider: providerFactory(),
           ...(options.now ? { now: options.now } : {}),
           log: (event, detail) => log(`run ${claim.run_id} ${event}${detailSuffix(detail)}`),
         }),
@@ -215,7 +215,7 @@ export function createNodeRuntimeWiring(env: Record<string, string | undefined>)
   const buildSnapshot = createSnapshotBuilder({ platform });
   const recoverySnapshot = createRecoverySnapshotProvider({ platform });
   const stepContext = createStepContextEnricher({ platform });
-  const loopProvider = createPiLoopProvider();
+  const loopProvider = createLoopProvider(config.loopProvider);
   const modelStepEnricher: ModelStepEnricher = async ({ snapshot, stepId, stepIndex, request, delegation, signal }) => {
     try {
       const enriched = await stepContext.enrich({

@@ -200,6 +200,11 @@ function mapStopReason(reason: ModelTurnResult["stop_reason"]): "stop" | "length
   return "stop";
 }
 
+function proposedMaxTokens(raw: unknown): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
+  return Math.max(1, Math.floor(raw));
+}
+
 /**
  * Pi-facing model stream. It is the only module that knows Pi StreamFn /
  * AssistantMessage field names; all actual model-step work is delegated to the
@@ -231,7 +236,12 @@ export function createModelStream(
       stream.push({ type: "start", partial });
       try {
         const { messages } = piMessagesToNeutral(transcript.messages);
-        const input: ModelTurnInput = { messages, tools };
+        const maxTokens = proposedMaxTokens(callOptions?.maxTokens);
+        const input: ModelTurnInput = {
+          messages,
+          tools,
+          ...(maxTokens !== undefined ? { max_output_tokens: maxTokens } : {}),
+        };
         const result = await hostTurn.modelTurn(
           input,
           callOptions?.signal,
@@ -321,7 +331,11 @@ export function createHostModelStream(input: LoopRunInput, host: LoopHost): RunM
       lastFailure = undefined;
       try {
         const { messages } = piMessagesToNeutral(transcript.messages);
-        const result = await host.modelTurn({ messages, tools }, callOptions?.signal);
+        const maxTokens = proposedMaxTokens(callOptions?.maxTokens);
+        const result = await host.modelTurn(
+          { messages, tools, ...(maxTokens !== undefined ? { max_output_tokens: maxTokens } : {}) },
+          callOptions?.signal,
+        );
         partial.usage = piUsage(result.usage);
         partial.stopReason = mapStopReason(result.stop_reason);
         const text = result.text;

@@ -16,9 +16,21 @@ import type {
   SessionEntry,
   SessionMessageEntry,
 } from "@earendil-works/pi-coding-agent";
-import type { RecoveryCheckpoint, RecoveryEntry, Snapshot, ToolCall, ToolResult } from "../../frames.js";
-import type { ContentPart, LoopRunInput, TranscriptMessage, TranscriptPart } from "../contract/generated.js";
-import { serializeContentParts, type CanonicalPart } from "../host/content.js";
+import type {
+  RecoveryCheckpoint,
+  RecoveryContentPart,
+  RecoveryEntry,
+  Snapshot,
+  ToolCall,
+  ToolResult,
+} from "../../frames.js";
+import type {
+  ContentPart,
+  LoopRunInput,
+  ToolResult as ContractToolResult,
+  TranscriptMessage,
+  TranscriptPart,
+} from "../contract/generated.js";
 import { notExecutedText, toolResultText, type BatchDisposition } from "../host/tools.js";
 import { recoveryContent, RecoveryError, type RecoveryPlan } from "../host/recovery.js";
 import { zeroPiUsage } from "./model-adapter.js";
@@ -35,94 +47,151 @@ function messageTimestamp(index: number): number {
   return BASE_TIMESTAMP_MS + index * 1000;
 }
 
-function canonicalContent(parts: readonly (ContentPart | TranscriptPart)[]): string {
-  const onlyContent = parts.filter((part): part is ContentPart => part.type !== "tool_call");
-  const canonical: CanonicalPart[] = onlyContent.map((part) =>
-    part.type === "text"
-      ? { type: "text", text: part.text }
-      : {
-          type: "asset",
-          ref: part.ref,
-          version: part.version,
-          kind: part.kind,
-          ...(part.mime_type !== undefined ? { mime_type: part.mime_type } : {}),
-          ...(part.alt !== undefined ? { alt: part.alt } : {}),
-        },
-  );
-  return serializeContentParts(canonical);
+function neutralPartToRecovery(part: ContentPart | TranscriptPart): RecoveryContentPart {
+  if (part.type === "text") return { type: "text", text: part.text };
+  if (part.type === "asset") {
+    return {
+      type: "asset",
+      ref: part.ref,
+      version: part.version,
+      kind: part.kind,
+      ...(part.mime_type !== undefined ? { mime_type: part.mime_type } : {}),
+      ...(part.alt !== undefined ? { alt: part.alt } : {}),
+    };
+  }
+  throw new RecoveryError("invalid_value", "tool_call part is not allowed in recovery content");
+}
+
+function neutralMessageToRecoveryEntry(
+  message: TranscriptMessage,
+  index: number,
+  callNames: Map<string, string>,
+): RecoveryEntry {
+  const id = message.entry_id ?? `m_${index + 1}`;
+  if (message.role === "user") {
+    return {
+      id,
+      parent_id: null,
+      run_id: "",
+      role: "user",
+      content: message.parts.map(neutralPartToRecovery),
+    };
+  }
+  if (message.role === "injected") {
+    return {
+      id,
+      parent_id: null,
+      run_id: "",
+      role: "injected",
+      content: message.parts.map(neutralPartToRecovery),
+      ...(message.message_id !== undefined ? { message_id: message.message_id } : {}),
+    };
+  }
+  if (message.role === "assistant") {
+    const content: RecoveryContentPart[] = [];
+    const calls: RecoveryEntry["tool_calls"] = [];
+    for (const part of message.parts) {
+      if (part.type === "tool_call") {
+        callNames.set(part.call_id, part.name);
+        calls.push({ call_id: part.call_id, name: part.name, args: part.args });
+      } else {
+        content.push(neutralPartToRecovery(part));
+      }
+    }
+    return {
+      id,
+      parent_id: null,
+      run_id: "",
+      role: "assistant",
+      content,
+      tool_calls: calls,
+    };
+  }
+  return {
+    id,
+    parent_id: null,
+    run_id: "",
+    role: "tool",
+    content: message.parts.map(neutralPartToRecovery),
+    tool_call_id: message.call_id,
+    name: callNames.get(message.call_id) ?? "",
+    is_error: message.is_error,
+  };
+}
+
+function neutralToolResultToWire(call: ToolCall, contractResult: ContractToolResult): ToolResult {
+  return {
+    call_id: call.call_id,
+    status: contractResult.is_error ? "error" : "ok",
+    content: contractResult.content.map((part) =>
+      part.type === "text"
+        ? { kind: "text", text: part.text }
+        : { kind: "asset", ref: part.ref },
+    ),
+  };
 }
 
 /**
- * Rebuilds Pi session entries from the neutral LoopRunInput transcript. The
- * host has already applied any checkpoint and recovered tool results; this
- * adapter only preserves ordered messages and assistant tool-call blocks.
+ * Rebuilds production Pi session entries from the neutral recovery projection.
+ * The old recovery helpers remain the single authority for Pi entry shapes:
+ * checkpoint -> CompactionEntry, injected -> custom_message, restored ids and
+ * parent chain preserved, resumed tools appended with stable tr_ ids.
  */
 export function buildPiSessionEntriesFromLoopInput(input: LoopRunInput): SessionEntry[] {
-  const entries: SessionEntry[] = [];
-  let previousId: string | null = null;
   const callNames = new Map<string, string>();
-  input.transcript.forEach((message: TranscriptMessage, index: number) => {
-    const timestampMs = messageTimestamp(index);
-    const id = `m_${index + 1}`;
-    const base = { id, parentId: previousId, timestamp: new Date(timestampMs).toISOString() };
-    if (message.role === "user") {
-      const content = canonicalContent(message.parts);
-      if (content === "") throw new RecoveryError("invalid_value", `user transcript message ${id} has no content`);
-      const sessionEntry: SessionMessageEntry = {
-        ...base,
-        type: "message",
-        message: { role: "user", content: [{ type: "text", text: content }], timestamp: timestampMs } as UserMessage,
-      };
-      entries.push(sessionEntry);
-    } else if (message.role === "assistant") {
-      const content = canonicalContent(message.parts);
-      const calls = message.parts.filter((part) => part.type === "tool_call");
-      const blocks: AssistantMessage["content"] = [];
-      if (content !== "") blocks.push({ type: "text", text: content });
-      for (const call of calls) {
-        if (call.type !== "tool_call") continue;
-        callNames.set(call.call_id, call.name);
-        blocks.push({
-          type: "toolCall",
-          id: call.call_id,
-          name: call.name,
-          arguments: call.args as unknown as JsonObject,
-        });
+  const restored: RecoveryEntry[] = input.transcript.map((message, index) =>
+    neutralMessageToRecoveryEntry(message, index, callNames),
+  );
+  const checkpoint: RecoveryCheckpoint | null = input.recovery_checkpoint
+    ? {
+        id: input.recovery_checkpoint.id,
+        summary: input.recovery_checkpoint.summary,
+        through_entry_id: input.recovery_checkpoint.through_entry_id,
+        confirmed_seq: input.recovery_checkpoint.confirmed_seq,
       }
-      const sessionEntry: SessionMessageEntry = {
-        ...base,
-        type: "message",
-        message: {
-          role: "assistant",
-          content: blocks,
-          api: PI_API_ID,
-          provider: PI_PROVIDER_ID,
-          model: input.model.id,
-          usage: zeroPiUsage(),
-          stopReason: calls.length > 0 ? "toolUse" : "stop",
-          timestamp: timestampMs,
-        } as unknown as AssistantMessage,
-      };
-      entries.push(sessionEntry);
-    } else {
-      const content = canonicalContent(message.parts);
-      const toolName = callNames.get(message.call_id) ?? "";
-      const sessionEntry: SessionMessageEntry = {
-        ...base,
-        type: "message",
-        message: {
-          role: "toolResult",
-          toolCallId: message.call_id,
-          toolName,
-          content: content === "" ? [] : [{ type: "text", text: content }],
-          isError: message.is_error,
-          timestamp: timestampMs,
-        } as unknown as ToolResultMessage,
-      };
-      entries.push(sessionEntry);
+    : null;
+  const branch = checkpoint
+    ? [
+        {
+          id: checkpoint.through_entry_id,
+          parent_id: null,
+          run_id: "",
+          role: "user" as const,
+          content: [],
+        },
+        ...restored,
+      ]
+    : restored;
+  const plan: RecoveryPlan = {
+    branch,
+    restored,
+    pendingToolCalls: [],
+    alreadyInjectedInput: input.continue,
+    checkpoint,
+  };
+  const snapshotOnlyModel = { model: { id: input.model.id } } as unknown as Snapshot;
+  const entries = buildPiRestoreEntries(snapshotOnlyModel, plan);
+  const batch = input.recovered_tool_batch;
+  if (batch) {
+    const calls: ToolCall[] = batch.calls;
+    const results: Array<ToolResult | undefined> = new Array(calls.length).fill(undefined);
+    for (const slot of batch.results) {
+      if (!Number.isSafeInteger(slot.index) || slot.index < 0 || slot.index >= calls.length) {
+        throw new RecoveryError("invalid_value", "recovered tool batch result index is out of range");
+      }
+      const call = calls[slot.index];
+      if (!call) throw new RecoveryError("invalid_value", "recovered tool batch result has no call");
+      results[slot.index] = neutralToolResultToWire(call, slot.result);
     }
-    previousId = id;
-  });
+    appendRecoveredToolResultEntries(
+      entries,
+      batch.batch_id,
+      calls,
+      results,
+      batch.from_index,
+      batch.disposition,
+    );
+  }
   return entries;
 }
 

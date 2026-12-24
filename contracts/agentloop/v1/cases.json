@@ -84,14 +84,9 @@
       }
     },
     {
-      "name": "model capabilities",
-      "type": "ModelCapabilities",
-      "value": { "reasoning": true }
-    },
-    {
       "name": "model ref",
       "type": "ModelRef",
-      "value": { "id": "text-a", "capabilities": { "reasoning": true } }
+      "value": { "id": "text-a" }
     },
     {
       "name": "tool declaration has no approval policy",
@@ -193,7 +188,7 @@
         "max_steps": 12,
         "max_output_tokens": 4096,
         "context_window": 131072,
-        "model": { "id": "text-a", "capabilities": { "reasoning": false } }
+        "model": { "id": "text-a" }
       }
     },
     {
@@ -209,8 +204,9 @@
         "max_steps": 4,
         "max_output_tokens": 1024,
         "context_window": 32768,
-        "model": { "id": "text-b", "capabilities": { "reasoning": true } },
-        "reasoning_level": "xhigh"
+        "model": { "id": "text-b" },
+        "reasoning_level": "xhigh",
+        "system_prompt": "runtime-only system prompt"
       }
     },
     {
@@ -220,7 +216,59 @@
         "messages": [
           { "role": "user", "parts": [{ "type": "text", "text": "hi" }] }
         ],
-        "tools": ["canvas.read"]
+        "tools": ["canvas.read"],
+        "max_output_tokens": 512
+      }
+    },
+    {
+      "name": "loop run input carries neutral recovery context and injected marker",
+      "type": "LoopRunInput",
+      "value": {
+        "run_id": "run-3",
+        "work_dir": "/tmp/run-3",
+        "transcript": [
+          {
+            "role": "injected",
+            "entry_id": "e3",
+            "message_id": "msg_context",
+            "parts": [{ "type": "text", "text": "injected context" }]
+          },
+          {
+            "role": "assistant",
+            "entry_id": "e4",
+            "parts": [{ "type": "text", "text": "after checkpoint" }]
+          }
+        ],
+        "input": "hi",
+        "continue": true,
+        "tools": [],
+        "max_steps": 4,
+        "max_output_tokens": 1024,
+        "context_window": 32768,
+        "model": { "id": "text-b" },
+        "recovery_checkpoint": {
+          "id": "ck_old",
+          "summary": "old summary",
+          "through_entry_id": "e2",
+          "confirmed_seq": 1
+        },
+        "recovered_tool_batch": {
+          "batch_id": "tb_1",
+          "calls": [
+            { "call_id": "c1", "name": "canvas.read", "args": { "x": 1 } }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "result": {
+                "content": [{ "type": "text", "text": "first" }],
+                "is_error": false
+              }
+            }
+          ],
+          "from_index": 0,
+          "disposition": "complete"
+        }
       }
     },
     {
@@ -287,7 +335,7 @@
         "max_steps": 1,
         "max_output_tokens": 1,
         "context_window": 1,
-        "model": { "id": "m", "capabilities": { "reasoning": false } },
+        "model": { "id": "m" },
         "permission_mode": "auto"
       }
     },
@@ -305,7 +353,7 @@
         "max_steps": 1,
         "max_output_tokens": 1,
         "context_window": 1,
-        "model": { "id": "m", "capabilities": { "reasoning": false } },
+        "model": { "id": "m" },
         "max_cost_microcredits": 100
       }
     },
@@ -323,7 +371,7 @@
         "max_steps": 1,
         "max_output_tokens": 1,
         "context_window": 1,
-        "model": { "id": "m", "capabilities": { "reasoning": false } },
+        "model": { "id": "m" },
         "steer": ["interject"]
       }
     },
@@ -352,7 +400,7 @@
         "max_steps": 1,
         "max_output_tokens": 1,
         "context_window": 1,
-        "model": { "id": "m", "capabilities": { "reasoning": false } },
+        "model": { "id": "m" },
         "reasoning_level": "off"
       }
     },
@@ -486,6 +534,75 @@
       "type": "ToolResult",
       "reason": "strict object",
       "value": { "content": [], "is_error": false, "approved": true }
+    },
+    {
+      "name": "run input rejects fake model capability block",
+      "type": "LoopRunInput",
+      "reason": "selected reasoning level is not a model capability",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m", "capabilities": { "reasoning": false } }
+      }
+    },
+    {
+      "name": "run input rejects non-string system_prompt",
+      "type": "LoopRunInput",
+      "reason": "runtime-only system_prompt is a validated neutral field",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m" },
+        "system_prompt": 42
+      }
+    },
+    {
+      "name": "run input rejects recovered batch unknown disposition",
+      "type": "LoopRunInput",
+      "reason": "recovered batch disposition is closed",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m" },
+        "recovered_tool_batch": {
+          "batch_id": "tb_1",
+          "calls": [],
+          "results": [],
+          "from_index": 0,
+          "disposition": "pending"
+        }
+      }
+    },
+    {
+      "name": "model turn input rejects non-positive max_output_tokens",
+      "type": "ModelTurnInput",
+      "reason": "proposed max tokens must be a positive integer",
+      "value": {
+        "messages": [],
+        "tools": [],
+        "max_output_tokens": 0
+      }
     }
   ]
 }

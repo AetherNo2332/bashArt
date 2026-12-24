@@ -16,7 +16,21 @@ export interface LoopHost {
   modelTurn(input: ModelTurnInput, signal?: AbortSignal): Promise<ModelTurnResult>;
   executeTool(input: ExecuteToolInput, signal?: AbortSignal): Promise<ToolResult>;
   /** Optional provider compaction candidate submission; confirmation stays host-owned. */
-  compact?(candidate: CompactionCandidate, signal?: AbortSignal): Promise<void>;
+  compact?(
+    candidate: CompactionCandidate,
+    refOrSignal?: LoopCompactionRef | AbortSignal,
+    signal?: AbortSignal,
+  ): Promise<void>;
+}
+
+/**
+ * Provider-supplied opaque compaction identity. The host records both values
+ * without interpreting provider-private continuity data; Pi entry ids never
+ * appear in the public CompactionCandidate DTO.
+ */
+export interface LoopCompactionRef {
+  readonly compaction_id: string;
+  readonly continuity_ref: string;
 }
 
 export interface LoopProvider {

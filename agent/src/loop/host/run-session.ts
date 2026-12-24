@@ -6,7 +6,13 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { BridgeError } from "../../bridge.js";
-import type { Lease, RecoveryContentPart, RecoveryEntry, Snapshot } from "../../frames.js";
+import type {
+  Lease,
+  RecoveryContentPart,
+  RecoveryEntry,
+  Snapshot,
+  ToolResult as WireToolResult,
+} from "../../frames.js";
 import { ERROR_CODES } from "../contract/generated.js";
 import type {
   CompactionCandidate,
@@ -18,11 +24,10 @@ import type {
   TranscriptMessage,
 } from "../contract/generated.js";
 import { assertLoopContract } from "../contract/validate.js";
-import { LOOP_HOST_INTERNAL, type LoopHostInternalHooks } from "../contract/internal-hooks.js";
-import type { LoopHost, LoopProvider } from "../contract/ports.js";
+import type { LoopCompactionRef, LoopHost, LoopProvider } from "../contract/ports.js";
 import { RunFailure, toTerminalError } from "../../worker/run-error.js";
 import type { RunOutcome, RunSession } from "../../worker/run-types.js";
-import { CheckpointGate, compactionIdFor, type CheckpointCandidate } from "./checkpoint.js";
+import { CheckpointGate, type CheckpointCandidate } from "./checkpoint.js";
 import { EventOutbox } from "./events.js";
 import {
   createHostModelTurn,
@@ -36,7 +41,6 @@ import {
   type RecoveryPlan,
 } from "./recovery.js";
 import {
-  notExecutedText,
   pendingBatchInfo,
   ToolTurnCoordinator,
   toolResultText,
@@ -77,12 +81,21 @@ function recoveryContentToNeutral(content: readonly RecoveryContentPart[]): Cont
 }
 
 function recoveryEntryToNeutral(entry: RecoveryEntry): TranscriptMessage {
-  if (entry.role === "user" || entry.role === "injected") {
-    return { role: "user", parts: recoveryContentToNeutral(entry.content) };
+  if (entry.role === "user") {
+    return { role: "user", entry_id: entry.id, parts: recoveryContentToNeutral(entry.content) };
+  }
+  if (entry.role === "injected") {
+    return {
+      role: "injected",
+      entry_id: entry.id,
+      ...(entry.message_id !== undefined ? { message_id: entry.message_id } : {}),
+      parts: recoveryContentToNeutral(entry.content),
+    };
   }
   if (entry.role === "assistant") {
     return {
       role: "assistant",
+      entry_id: entry.id,
       parts: [
         ...recoveryContentToNeutral(entry.content),
         ...(entry.tool_calls ?? []).map((call) => ({
@@ -97,6 +110,7 @@ function recoveryEntryToNeutral(entry: RecoveryEntry): TranscriptMessage {
   if (!entry.tool_call_id) throw new RecoveryError("tool_call_mismatch", "tool recovery entry has no call_id");
   return {
     role: "tool",
+    entry_id: entry.id,
     call_id: entry.tool_call_id,
     is_error: entry.is_error === true,
     parts: recoveryContentToNeutral(entry.content),
@@ -116,13 +130,16 @@ function buildNeutralTranscript(plan: RecoveryPlan): TranscriptMessage[] {
     if (throughIndex < 0) throw new RecoveryError("stale_checkpoint", "checkpoint through_entry_id is not on the active branch");
     const after = new Set(plan.branch.slice(throughIndex + 1).map((entry) => entry.id));
     restored = plan.restored.filter((entry) => after.has(entry.id));
-    transcript.push({
-      role: "user",
-      parts: [{ type: "text", text: plan.checkpoint.summary }],
-    });
   }
   for (const entry of restored) transcript.push(recoveryEntryToNeutral(entry));
   return transcript;
+}
+
+function wireToolResultToNeutral(result: WireToolResult): ContractToolResult {
+  return {
+    content: [{ type: "text", text: toolResultText(result) }],
+    is_error: result.status !== "ok",
+  };
 }
 
 function buildLoopRunInput(
@@ -130,8 +147,9 @@ function buildLoopRunInput(
   plan: RecoveryPlan,
   transcript: TranscriptMessage[],
   workDir: string,
+  systemPrompt: string | undefined,
+  recoveredBatch: LoopRunInput["recovered_tool_batch"] | undefined,
 ): LoopRunInput {
-  const modelCapabilities = { reasoning: snapshot.reasoning_level !== undefined && snapshot.reasoning_level !== "off" };
   const input: LoopRunInput = {
     run_id: snapshot.run_id,
     transcript,
@@ -150,9 +168,21 @@ function buildLoopRunInput(
     max_steps: snapshot.budget.max_steps,
     max_output_tokens: snapshot.model.max_output_tokens,
     context_window: snapshot.model.context_window,
-    model: { id: snapshot.model.id, capabilities: modelCapabilities },
+    model: { id: snapshot.model.id },
     work_dir: workDir,
     ...(snapshot.reasoning_level !== undefined ? { reasoning_level: snapshot.reasoning_level as LoopRunInput["reasoning_level"] } : {}),
+    ...(systemPrompt !== undefined ? { system_prompt: systemPrompt } : {}),
+    ...(plan.checkpoint
+      ? {
+          recovery_checkpoint: {
+            id: plan.checkpoint.id,
+            summary: plan.checkpoint.summary,
+            through_entry_id: plan.checkpoint.through_entry_id,
+            confirmed_seq: plan.checkpoint.confirmed_seq,
+          },
+        }
+      : {}),
+    ...(recoveredBatch !== undefined ? { recovered_tool_batch: recoveredBatch } : {}),
   };
   try {
     assertLoopContract("LoopRunInput", input);
@@ -201,6 +231,7 @@ export class HostLoopSession implements RunSession {
     const { snapshot, bridge, lease } = this.options;
     let plan: RecoveryPlan;
     let transcript: TranscriptMessage[];
+    let recoveredBatch: LoopRunInput["recovered_tool_batch"] | undefined;
     try {
       plan = planRecovery(snapshot);
       transcript = buildNeutralTranscript(plan);
@@ -255,36 +286,23 @@ export class HostLoopSession implements RunSession {
           const failure = this.tools.failure;
           throw new RunFailure(failure.code, failure.message, failure.retryable);
         }
+        const results: NonNullable<NonNullable<LoopRunInput["recovered_tool_batch"]>["results"]> = [];
         for (let index = info.afterIndex; index < info.calls.length; index++) {
           const call = info.calls[index];
           if (!call) continue;
           const result = resumed.results[index];
           if (result) {
-            transcript.push({
-              role: "tool",
-              call_id: call.call_id,
-              is_error: result.status !== "ok",
-              parts: [{ type: "text", text: toolResultText(result) }],
-            });
-          } else {
-            transcript.push({
-              role: "tool",
-              call_id: call.call_id,
-              is_error: true,
-              parts: [{ type: "text", text: notExecutedText(resumed.disposition) }],
-            });
+            results.push({ index, result: wireToolResultToNeutral(result) });
           }
         }
+        recoveredBatch = {
+          batch_id: info.batchId,
+          calls: info.calls.map((call) => ({ call_id: call.call_id, name: call.name, args: call.args })),
+          results,
+          from_index: info.afterIndex,
+          disposition: resumed.disposition ?? "unknown",
+        };
       }
-    } catch (error) {
-      return failedOutcome(error);
-    }
-
-    let loopInput: LoopRunInput;
-    try {
-      await mkdir(this.options.workRoot, { recursive: true, mode: 0o700 });
-      this.workDir = await mkdtemp(join(this.options.workRoot, "run-"));
-      loopInput = buildLoopRunInput(snapshot, plan, transcript, this.workDir);
     } catch (error) {
       return failedOutcome(error);
     }
@@ -293,6 +311,15 @@ export class HostLoopSession implements RunSession {
       typeof this.options.systemPrompt === "string" && this.options.systemPrompt.trim() !== ""
         ? this.options.systemPrompt
         : undefined;
+    let loopInput: LoopRunInput;
+    try {
+      await mkdir(this.options.workRoot, { recursive: true, mode: 0o700 });
+      this.workDir = await mkdtemp(join(this.options.workRoot, "run-"));
+      loopInput = buildLoopRunInput(snapshot, plan, transcript, this.workDir, systemPrompt, recoveredBatch);
+    } catch (error) {
+      return failedOutcome(error);
+    }
+
     const modelTurnHost = createHostModelTurn({
       bridge,
       lease,
@@ -314,26 +341,15 @@ export class HostLoopSession implements RunSession {
     const host: LoopHost = {
       modelTurn: (input, requestSignal) => modelTurnHost.modelTurn(input, requestSignal),
       executeTool: (input, requestSignal) => this.executeTool(input, requestSignal),
-      ...(bridge.compaction ? { compact: (candidate, requestSignal) => this.compact(candidate, requestSignal) } : {}),
-    };
-    const internal = host as LoopHost & { [LOOP_HOST_INTERNAL]?: LoopHostInternalHooks };
-    internal[LOOP_HOST_INTERNAL] = {
-      ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-      runModelContext: {
-        bridge,
-        lease,
-        snapshot,
-        signal: this.sessionSignal!,
-        firstStepIndex: assistantTurnsOnBranch(plan),
-        ...(systemPrompt !== undefined ? { systemPrompt } : {}),
-        ...(this.outbox ? { events: this.outbox } : {}),
-        ...(this.tools
-          ? {
-              onToolCalls: (stepId: string, stepIndex: number, calls: import("../../frames.js").ToolCall[]) =>
-                this.tools?.registerModelToolCalls(stepId, stepIndex, calls),
-            }
-          : {}),
-      },
+      ...(bridge.compaction
+        ? {
+            compact: (
+              candidate: CompactionCandidate,
+              refOrSignal?: LoopCompactionRef | AbortSignal,
+              requestSignal?: AbortSignal,
+            ) => this.compact(candidate, refOrSignal, requestSignal),
+          }
+        : {}),
     };
 
     try {
@@ -397,22 +413,55 @@ export class HostLoopSession implements RunSession {
     };
   }
 
-  private async compact(candidate: CompactionCandidate, signal?: AbortSignal): Promise<void> {
+  private async compact(
+    candidate: CompactionCandidate,
+    refOrSignal?: LoopCompactionRef | AbortSignal,
+    signal?: AbortSignal,
+  ): Promise<void> {
     assertLoopContract("CompactionCandidate", candidate);
+    const isSignal = (value: unknown): value is AbortSignal =>
+      typeof value === "object" && value !== null && typeof (value as { aborted?: unknown }).aborted === "boolean";
+    const ref = refOrSignal !== undefined && !isSignal(refOrSignal) ? refOrSignal : undefined;
+    const effectiveSignal = isSignal(refOrSignal) ? refOrSignal : signal;
+    if (!ref) {
+      throw new RunFailure("invalid_value", "provider compaction identity reference is required");
+    }
+    if (
+      typeof ref.compaction_id !== "string" ||
+      ref.compaction_id.trim() === "" ||
+      typeof ref.continuity_ref !== "string" ||
+      ref.continuity_ref.trim() === ""
+    ) {
+      throw new RunFailure("invalid_value", "compaction identity reference is invalid");
+    }
     const gate = this.checkpointGate;
     const compactionMethod = this.options.bridge.compaction;
     if (!gate || !compactionMethod) throw new RunFailure("internal", "compaction port is not available");
+
+    // Phase 0 ordering: host confirms pending events and checks tool failure
+    // before submitting a checkpoint candidate. Provider-side compaction must
+    // never outrun these authoritative checks.
+    if (this.outbox) {
+      await this.outbox.flush(effectiveSignal ?? this.sessionSignal);
+      if (this.outbox.pendingCount > 0) {
+        throw new RunFailure("unavailable", "events were not confirmed by the server", true);
+      }
+    }
+    if (this.tools?.failure) {
+      const failure = this.tools.failure;
+      throw new RunFailure(failure.code, failure.message, failure.retryable);
+    }
+
     const legacy: CheckpointCandidate = {
-      compactionId: compactionIdFor(
-        this.options.lease.run_id,
-        `${candidate.reason}\u0000${candidate.replaces_through_index}\u0000${candidate.tokens_before}\u0000${candidate.tokens_after}\u0000${candidate.summary}`,
-      ),
+      // Provider is the single compaction identity source. Its opaque
+      // continuity_ref is recorded by the gate without host interpretation.
+      compactionId: ref.compaction_id,
       reason: candidate.reason,
       summary: candidate.summary,
       replacesThroughIndex: candidate.replaces_through_index,
       tokensBefore: candidate.tokens_before,
       tokensAfter: candidate.tokens_after,
-      throughEntryId: "",
+      throughEntryId: ref.continuity_ref,
     };
     await gate.submit(
       {
@@ -422,7 +471,7 @@ export class HostLoopSession implements RunSession {
       this.options.lease,
       legacy,
       this.outbox?.confirmedSeq ?? 0,
-      signal ?? this.sessionSignal,
+      effectiveSignal ?? this.sessionSignal,
     );
   }
 

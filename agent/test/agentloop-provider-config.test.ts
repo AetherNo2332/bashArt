@@ -6,7 +6,9 @@ import {
   isNodeRuntimeConfigured,
   readSchedulerConfig,
 } from "../src/scheduler/index.js";
-import { createNodeRuntimeWiring } from "../src/server.js";
+import { createNodeRuntimeWiring, runWorker } from "../src/server.js";
+import { createLoopProvider } from "../src/loop/provider-registry.js";
+import type { LoopProvider } from "../src/loop/contract/ports.js";
 
 const workerBase = {
   BASHART_AGENT_ENDPOINT: "http://127.0.0.1:18080/",
@@ -62,4 +64,64 @@ test("agentloop provider config: default wiring injects the Pi loop provider fac
     compaction: "external",
     parallel_tool_calls: false,
   });
+});
+
+test("agentloop provider registry: config id selects through one fail-closed switch", () => {
+  const created = createLoopProvider("pi");
+  assert.equal(created.id, "pi");
+  const fake: LoopProvider = {
+    id: "selected-by-registry",
+    capabilities: created.capabilities,
+    async run() {
+      return { status: "succeeded", final_text: "selected" };
+    },
+  };
+  assert.equal(createLoopProvider("pi", { pi: () => fake }), fake);
+  assert.throws(
+    () => createLoopProvider("unknown" as never),
+    /unsupported loop provider/,
+  );
+});
+
+test("agentloop provider config: runWorker passes configured loop provider into the claimed run", async () => {
+  let claims = 0;
+  const bridge = {
+    async claim() {
+      if (claims++ > 0) {
+        return { type: "claim.result", protocol: "agentprotocol/v1", claim: null, retry_after_ms: 1000 };
+      }
+      return {
+        type: "claim.result",
+        protocol: "agentprotocol/v1",
+        claim: {
+          run_id: "run_cfg",
+          lease_id: "lease_cfg",
+          fence: 1,
+          lease_expires_at: new Date(Date.now() + 60_000).toISOString(),
+        },
+        retry_after_ms: 0,
+      };
+    },
+  };
+  const controller = new AbortController();
+  const providerIds: string[] = [];
+  await runWorker(
+    {
+      ...workerBase,
+      BASHART_AGENT_LOOP_PROVIDER: "pi",
+      BASHART_AGENT_CONCURRENCY: "1",
+      BASHART_AGENT_MAX_SESSIONS: "1",
+    },
+    {
+      installSignals: false,
+      signal: controller.signal,
+      createBridge: () => bridge as never,
+      executeRun: async (options) => {
+        providerIds.push(options.loopProvider?.id ?? "");
+        controller.abort();
+      },
+      log: () => {},
+    },
+  );
+  assert.deepEqual(providerIds, ["pi"]);
 });
