@@ -497,3 +497,107 @@ func TestStore_CallLogReadAxis(t *testing.T) {
 		t.Fatalf("escaped wildcard keyword = %+v total=%d err=%v", items, total, err)
 	}
 }
+
+func TestStore_CallLogBillingOrderIDPersisted(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{
+		ID: "bo1", ChannelID: "c1", Model: "model-a", Status: "succeeded",
+		BillingOrderID: "order-1", CreatedAt: base,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.InsertCallLog(ctx, api.ApiCallLog{
+		ID: "bo2", ChannelID: "c1", Model: "model-a", Status: "succeeded", CreatedAt: base.Add(time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	detail, err := s.CallLogByID(ctx, "bo1")
+	if err != nil || detail.BillingOrderID != "order-1" {
+		t.Fatalf("detail = %+v err=%v", detail, err)
+	}
+	listed, total, err := s.CallLogs(ctx, api.CallLogFilter{Page: 1, PageSize: 20})
+	if err != nil || total != 2 {
+		t.Fatalf("list total=%d err=%v", total, err)
+	}
+	byID := map[string]string{}
+	for _, entry := range listed {
+		byID[entry.ID] = entry.BillingOrderID
+	}
+	if byID["bo1"] != "order-1" || byID["bo2"] != "" {
+		t.Fatalf("billing order ids = %+v", byID)
+	}
+}
+
+func TestStore_CallLogOperationFilter(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	base := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	seed := []api.ApiCallLog{
+		{ID: "op1", ChannelID: "c1", Model: "model-a", Operation: "create", Status: "succeeded", CreatedAt: base},
+		{ID: "op2", ChannelID: "c1", Model: "model-b", Operation: "poll", Status: "failed", CreatedAt: base.Add(time.Hour)},
+		{ID: "op3", ChannelID: "c1", Model: "model-a", Operation: "agent", Status: "succeeded", CreatedAt: base.Add(2 * time.Hour)},
+	}
+	for _, entry := range seed {
+		if err := s.InsertCallLog(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	items, total, err := s.CallLogs(ctx, api.CallLogFilter{Operation: "create", Page: 1, PageSize: 20})
+	if err != nil || total != 1 || len(items) != 1 || items[0].ID != "op1" {
+		t.Fatalf("operation=create = %+v total=%d err=%v", items, total, err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Operation: "poll", Page: 1, PageSize: 20})
+	if err != nil || total != 1 || items[0].ID != "op2" {
+		t.Fatalf("operation=poll = %+v total=%d err=%v", items, total, err)
+	}
+	items, total, err = s.CallLogs(ctx, api.CallLogFilter{Operation: "missing", Page: 1, PageSize: 20})
+	if err != nil || total != 0 {
+		t.Fatalf("operation=missing total=%d err=%v", total, err)
+	}
+
+	stats, err := s.CallLogStats(ctx, api.CallLogFilter{Operation: "agent"})
+	if err != nil || stats.Total != 1 || stats.Succeeded != 1 {
+		t.Fatalf("operation stats = %+v err=%v", stats, err)
+	}
+}
+
+func TestStore_ChannelNamesByIDsBatch(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t, openSQLite(t))
+	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://a.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: true, Name: "Backup", BaseURL: "https://b.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c3", Scope: api.ScopeSystem, Enabled: true, Name: "Deleted", BaseURL: "https://d.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteChannel(ctx, "c3", now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	names, err := s.ChannelNamesByIDs(ctx, []string{"c1", "c2", "missing", "c1", "  "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names["c1"] != "Primary" || names["c2"] != "Backup" {
+		t.Fatalf("names = %+v", names)
+	}
+	if _, ok := names["c3"]; ok {
+		t.Fatalf("soft-deleted channel must be omitted: %+v", names)
+	}
+	if _, ok := names["missing"]; ok {
+		t.Fatalf("unknown channel must be omitted: %+v", names)
+	}
+
+	empty, err := s.ChannelNamesByIDs(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty ids = %+v err=%v", empty, err)
+	}
+}

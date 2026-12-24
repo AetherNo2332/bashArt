@@ -161,6 +161,25 @@ type PriceTierSelector struct {
 // The record deliberately never persists request/response bodies: they may
 // carry secrets or personal data. Only metadata and a sanitized error summary
 // are retained (see migrations/00062_channeladmin.sql).
+//
+// Read-time projection matrix (B5/B6/B7/B8; no amount, cost, price or name is
+// copied onto the log row):
+//
+//   - Billing order fields below are projected on demand through the injected
+//     BillingOrderReader. A nil port, an empty order id, a missing order or a
+//     port that returned no row leaves every billing pointer nil — unknown is
+//     never fabricated as 0. When the resolved order has UsageAvailable=false,
+//     actual/token projections stay nil while reserved and billingStatus still
+//     come from the order snapshot; when UsageAvailable=true the whole usage
+//     snapshot projects. CostMicrocredits stays nil in this batch (no billing
+//     cost snapshot source yet; a refund is not a cost) and is filled by the
+//     adapter only after billing exposes one. Amounts are the order snapshot
+//     only; the read axis never re-prices from current config.
+//   - TaskStatus / MediaStage / ProviderStatus / PollCount are detail-only: the
+//     list axis does not backfill them to avoid an N+1 read.
+//   - ChannelName / UserDisplayName project on both list and detail through one
+//     batch read per page; UpstreamBaseURL and the media projection are
+//     detail-only.
 type ApiCallLog struct {
 	ID                string    `json:"id"`
 	UserID            string    `json:"user_id,omitempty"`
@@ -181,6 +200,46 @@ type ApiCallLog struct {
 	ErrorSummary      string    `json:"error_summary,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
 
+	// BillingOrderID links the log to its billing order. Persisted column =
+	// billing_order_id (migrations/00086_channeladmin.sql); the wire key is the
+	// single billingOrderId — there is no second synonym key. Amounts, costs,
+	// prices and order names are never stored on this row.
+	BillingOrderID string `json:"billingOrderId,omitempty"`
+
+	// Billing projection (read-time, never persisted). Pointers are nil when
+	// unknown / no projection. ReservedMicrocredits is the order hold;
+	// ActualMicrocredits and the token snapshot are usage-derived and stay nil
+	// when the order reports UsageAvailable=false.
+	//
+	// CostMicrocredits has no billing cost snapshot source in this batch (the
+	// billing Order exposes only hold / settled actual / refunded; a refund is
+	// not a cost), so it always stays nil. It will be filled by the assembly
+	// adapter only after billing provides a cost snapshot field; do not map
+	// ActualMicrocredits or RefundedMicrocredits onto it here.
+	ReservedMicrocredits *int64  `json:"reserved,omitempty"`
+	ActualMicrocredits   *int64  `json:"actual,omitempty"`
+	CostMicrocredits     *int64  `json:"cost,omitempty"`
+	BillingStatus        *string `json:"billingStatus,omitempty"`
+	UsageAvailable       *bool   `json:"usageAvailable,omitempty"`
+	InputTokens          *int64  `json:"inputTokens,omitempty"`
+	OutputTokens         *int64  `json:"outputTokens,omitempty"`
+	CachedTokens         *int64  `json:"cachedTokens,omitempty"`
+	CacheWriteTokens     *int64  `json:"cacheWriteTokens,omitempty"`
+
+	// Task facts (detail-only read-time projection; nil when unknown).
+	TaskStatus     *string `json:"taskStatus,omitempty"`
+	MediaStage     *string `json:"mediaStage,omitempty"`
+	ProviderStatus *string `json:"providerStatus,omitempty"`
+	PollCount      *int    `json:"pollCount,omitempty"`
+
+	// ChannelName / UserDisplayName project on list and detail through one
+	// batch read per page; empty falls back to the id on the client.
+	ChannelName     string `json:"channel_name,omitempty"`
+	UserDisplayName string `json:"userDisplayName,omitempty"`
+	// UpstreamBaseURL is the desensitized scheme + host (+ path) of the channel
+	// base URL; detail-only. Credentials are never projected.
+	UpstreamBaseURL string `json:"upstreamBaseURL,omitempty"`
+
 	// MediaResourceID / MediaKind / MediaName are read-time projections only.
 	// They are never persisted (see migrations/00062_channeladmin.sql): the
 	// detail read resolves them from the task snapshot and assets on demand.
@@ -198,6 +257,7 @@ type CallLogFilter struct {
 	Model      string
 	Capability string
 	Status     string
+	Operation  string
 	Keyword    string
 	From       time.Time
 	To         time.Time

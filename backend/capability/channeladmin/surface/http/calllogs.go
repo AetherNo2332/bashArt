@@ -23,23 +23,27 @@ const exportCallLogPageSize = 200
 // CallLogDeps is the surface dependency for the upstream call-log read axis.
 // Authorize is supplied by the composition root from identity and must reject
 // non-administrators. Media and Analytics are optional read ports; a nil port
-// fails closed (503) instead of opening a direct lookup.
+// fails closed (503) instead of opening a direct lookup. RecoveryAdmin is the
+// optional recovery/query write seam; a nil seam fails closed through the
+// module's ErrOutboundUnavailable.
 type CallLogDeps struct {
-	Reader    api.CallLogReader
-	Media     api.CallLogMediaReader
-	Analytics api.CallLogAnalyticsReader
-	Authorize func(context.Context, *http.Request) (string, error)
+	Reader        api.CallLogReader
+	Media         api.CallLogMediaReader
+	Analytics     api.CallLogAnalyticsReader
+	RecoveryAdmin api.CallLogRecoveryAdmin
+	Authorize     func(context.Context, *http.Request) (string, error)
 }
 
-// CallLogHandler serves the admin call-log read surface: list, detail, stats,
-// CSV export, the media stream and the analytics aggregate. It is kept in a
-// separate file from the channel directory handler so concurrent channel-admin
-// work can merge without a shared dispatch table.
+// CallLogHandler serves the admin call-log surface: list, detail, stats, CSV
+// export, the media stream, the analytics aggregate and the recovery/query write
+// routes. It is kept in a separate file from the channel directory handler so
+// concurrent channel-admin work can merge without a shared dispatch table.
 type CallLogHandler struct {
-	reader    api.CallLogReader
-	media     api.CallLogMediaReader
-	analytics api.CallLogAnalyticsReader
-	authorize func(context.Context, *http.Request) (string, error)
+	reader        api.CallLogReader
+	media         api.CallLogMediaReader
+	analytics     api.CallLogAnalyticsReader
+	recoveryAdmin api.CallLogRecoveryAdmin
+	authorize     func(context.Context, *http.Request) (string, error)
 }
 
 // NewCallLogHandler validates every dependency.
@@ -47,7 +51,8 @@ func NewCallLogHandler(deps CallLogDeps) (*CallLogHandler, error) {
 	if deps.Reader == nil || deps.Authorize == nil {
 		return nil, errors.New("channeladmin/http: Reader and Authorize are required")
 	}
-	return &CallLogHandler{reader: deps.Reader, media: deps.Media, analytics: deps.Analytics, authorize: deps.Authorize}, nil
+	return &CallLogHandler{reader: deps.Reader, media: deps.Media, analytics: deps.Analytics,
+		recoveryAdmin: deps.RecoveryAdmin, authorize: deps.Authorize}, nil
 }
 
 // ServeHTTP dispatches the read-only call-log surface.
@@ -67,6 +72,20 @@ func (h *CallLogHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.exportCSV(w, r)
 	case path == "/admin/api-logs/analytics" && r.Method == http.MethodGet:
 		h.serveAnalytics(w, r)
+	case path == "/admin/api-logs/recover-batch" && r.Method == http.MethodPost:
+		h.recoverBatch(w, r, actor)
+	case strings.HasPrefix(path, "/admin/api-logs/") && r.Method == http.MethodPost:
+		remainder := strings.TrimPrefix(path, "/admin/api-logs/")
+		parts := strings.Split(remainder, "/")
+		if len(parts) == 2 && parts[0] != "" && parts[1] == "recover-media" {
+			h.recoverMedia(w, r, actor, parts[0])
+			return
+		}
+		if len(parts) == 2 && parts[0] != "" && parts[1] == "query-task" {
+			h.queryTask(w, r, actor, parts[0])
+			return
+		}
+		writeError(w, http.StatusNotFound, "channeladmin.not_found", "not found")
 	case strings.HasPrefix(path, "/admin/api-logs/") && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		remainder := strings.TrimPrefix(path, "/admin/api-logs/")
 		parts := strings.Split(remainder, "/")
@@ -291,6 +310,7 @@ func readCallLogFilter(w http.ResponseWriter, r *http.Request) (api.CallLogFilte
 		Model:      strings.TrimSpace(query.Get("model")),
 		Capability: strings.TrimSpace(query.Get("capability")),
 		Status:     strings.TrimSpace(query.Get("status")),
+		Operation:  strings.TrimSpace(query.Get("operation")),
 		Keyword:    strings.TrimSpace(query.Get("keyword")),
 		Page:       parseIntParam(query.Get("page"), 1),
 		PageSize:   parseIntParam(query.Get("page_size"), 0),

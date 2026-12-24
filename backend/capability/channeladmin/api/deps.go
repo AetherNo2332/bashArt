@@ -31,6 +31,26 @@ type Deps struct {
 	// Media locates and reads the produced media attached to a call log. It may
 	// be nil (fail closed); the capability never opens a direct asset lookup.
 	Media CallLogMediaSource
+	// BillingOrders projects the billing order snapshot onto call logs. It may be
+	// nil: a nil port leaves every billing projection field nil and never blocks
+	// the main log read. A non-nil port that returns an error propagates that
+	// error; the read axis does not silently downgrade to an empty projection.
+	BillingOrders BillingOrderReader
+	// TaskFacts projects the task snapshot onto the call-log detail. It may be
+	// nil: a nil port leaves the task fact fields empty. A non-nil port error
+	// propagates to the caller.
+	TaskFacts TaskFactsReader
+	// UserNames resolves user display names for the list/detail projection. It
+	// may be nil: a nil port leaves UserDisplayName empty and the client falls
+	// back to user_id. A non-nil port error propagates to the caller.
+	UserNames CallLogUserNameReader
+	// MediaRecovery forwards the admin recovery write to the task-owned recovery
+	// axis. It may be nil (fail closed): a nil port returns ErrOutboundUnavailable
+	// (503) on every recovery route instead of opening a direct task/billing call.
+	MediaRecovery CallLogMediaRecoveryAdmin
+	// UpstreamTaskQuery re-checks the upstream task tied to one call log. It may
+	// be nil (fail closed); the upstream query chain is not wired this round.
+	UpstreamTaskQuery UpstreamTaskQuerier
 	// AllowInsecureBaseURL and AllowedProxyHosts are explicit construction-time
 	// policy values (default false/empty). They exist so a composition root can
 	// test or run an internal gateway without weakening the default URL policy.

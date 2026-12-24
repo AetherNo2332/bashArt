@@ -712,6 +712,9 @@ func (m *Memory) CallLogs(_ context.Context, filter api.CallLogFilter) ([]api.Ap
 		if filter.Status != "" && log.Status != filter.Status {
 			continue
 		}
+		if filter.Operation != "" && log.Operation != filter.Operation {
+			continue
+		}
 		matched = append(matched, log)
 	}
 	page, pageSize := filter.Page, filter.PageSize
@@ -765,6 +768,9 @@ func (m *Memory) CallLogStats(_ context.Context, filter api.CallLogFilter) (api.
 			continue
 		}
 		if filter.Status != "" && log.Status != filter.Status {
+			continue
+		}
+		if filter.Operation != "" && log.Operation != filter.Operation {
 			continue
 		}
 		stats.Total++

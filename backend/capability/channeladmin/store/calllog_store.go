@@ -18,7 +18,7 @@ const (
 // touches request or response bodies: those are not persisted.
 const callLogSelect = `SELECT id, user_id, trace_id, request_id, channel_id, task_id,
 	provider_request_id, capability, protocol, model, operation, method, endpoint_path,
-	status, http_status, latency_ms, error_summary, created_at
+	status, http_status, latency_ms, error_summary, billing_order_id, created_at
 	FROM api_call_logs`
 
 // callLogFilter accumulates the WHERE predicates and bound args shared by the
@@ -51,6 +51,9 @@ func buildCallLogFilter(in api.CallLogFilter) callLogFilter {
 	}
 	if strings.TrimSpace(in.Status) != "" {
 		f.add("status = ?", strings.TrimSpace(in.Status))
+	}
+	if strings.TrimSpace(in.Operation) != "" {
+		f.add("operation = ?", strings.TrimSpace(in.Operation))
 	}
 	if !in.From.IsZero() {
 		f.add("created_at >= ?", ts(in.From))
@@ -184,7 +187,7 @@ func scanCallLogs(rows tx.Rows) ([]api.ApiCallLog, error) {
 			&log.ID, &log.UserID, &log.TraceID, &log.RequestID, &log.ChannelID, &log.TaskID,
 			&log.ProviderRequestID, &log.Capability, &log.Protocol, &log.Model, &log.Operation,
 			&log.Method, &log.EndpointPath, &log.Status, &log.HTTPStatus, &log.LatencyMS,
-			&log.ErrorSummary, &createdAt,
+			&log.ErrorSummary, &log.BillingOrderID, &createdAt,
 		); err != nil {
 			return nil, err
 		}

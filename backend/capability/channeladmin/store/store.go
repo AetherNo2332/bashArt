@@ -581,12 +581,52 @@ func (s *S) DeletePriceTier(ctx context.Context, id string, now time.Time) error
 func (s *S) InsertCallLog(ctx context.Context, log api.ApiCallLog) error {
 	_, err := s.exec(ctx, `INSERT INTO api_call_logs
 		(id, user_id, trace_id, request_id, channel_id, task_id, provider_request_id, capability, protocol,
-		 model, operation, method, endpoint_path, status, http_status, latency_ms, error_summary, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 model, operation, method, endpoint_path, status, http_status, latency_ms, error_summary,
+		 billing_order_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		log.ID, log.UserID, log.TraceID, log.RequestID, log.ChannelID, log.TaskID, log.ProviderRequestID,
 		log.Capability, log.Protocol, log.Model, log.Operation, log.Method, log.EndpointPath,
-		log.Status, log.HTTPStatus, log.LatencyMS, log.ErrorSummary, ts(log.CreatedAt))
+		log.Status, log.HTTPStatus, log.LatencyMS, log.ErrorSummary, log.BillingOrderID, ts(log.CreatedAt))
 	return err
+}
+
+// ChannelNamesByIDs resolves local model_channels display names by id in one
+// batch. Unknown ids are omitted from the map; credential columns are never
+// selected. It backs the call-log channel-name projection (B3).
+func (s *S) ChannelNamesByIDs(ctx context.Context, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	seen := map[string]bool{}
+	cleaned := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		cleaned = append(cleaned, id)
+	}
+	if len(cleaned) == 0 {
+		return out, nil
+	}
+	placeholders := strings.Repeat("?,", len(cleaned)-1) + "?"
+	args := make([]any, 0, len(cleaned))
+	for _, id := range cleaned {
+		args = append(args, id)
+	}
+	rows, err := s.query(ctx,
+		`SELECT id, name FROM model_channels WHERE deleted_at IS NULL AND id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
 }
 
 // ChannelModelSnapshot returns the cross-channel aggregate projection. It

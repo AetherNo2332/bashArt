@@ -18,18 +18,23 @@ import (
 // Module is the channeladmin aggregate. All mutable facts live behind the
 // injected Store; the URL policy and pure rule objects are immutable.
 type Module struct {
-	store    api.Store
-	audit    api.Audit
-	now      func() time.Time
-	newID    func() (string, error)
-	fetch    api.UpstreamFetcher
-	probe    api.UpstreamProbe
-	media    api.CallLogMediaSource
-	channels *channels.T
-	pricing  *pricingtier.T
-	logs     *calllog.T
-	transfer *transfer.T
-	protocol *protocol.T
+	store             api.Store
+	audit             api.Audit
+	now               func() time.Time
+	newID             func() (string, error)
+	fetch             api.UpstreamFetcher
+	probe             api.UpstreamProbe
+	media             api.CallLogMediaSource
+	billingOrders     api.BillingOrderReader
+	taskFacts         api.TaskFactsReader
+	userNames         api.CallLogUserNameReader
+	mediaRecovery     api.CallLogMediaRecoveryAdmin
+	upstreamTaskQuery api.UpstreamTaskQuerier
+	channels          *channels.T
+	pricing           *pricingtier.T
+	logs              *calllog.T
+	transfer          *transfer.T
+	protocol          *protocol.T
 }
 
 // New is the only constructor of capability/channeladmin.
@@ -58,8 +63,10 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	return &Module{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID,
-		fetch: deps.Fetch, probe: deps.Probe, media: deps.Media, channels: ch, pricing: pr, logs: cl, transfer: tr,
-		protocol: proto}, nil
+		fetch: deps.Fetch, probe: deps.Probe, media: deps.Media,
+		billingOrders: deps.BillingOrders, taskFacts: deps.TaskFacts, userNames: deps.UserNames,
+		mediaRecovery: deps.MediaRecovery, upstreamTaskQuery: deps.UpstreamTaskQuery,
+		channels: ch, pricing: pr, logs: cl, transfer: tr, protocol: proto}, nil
 }
 
 func (m *Module) stamp() time.Time {
@@ -692,9 +699,20 @@ func (m *Module) Log(ctx context.Context, entry api.ApiCallLog) error {
 	return m.store.InsertCallLog(ctx, sanitized)
 }
 
-// CallLogs returns one filtered page of upstream call logs.
+// CallLogs returns one filtered page of upstream call logs. The shared
+// near-30-day default window and the 366-day upper bound are applied here; the
+// list axis does not project task facts (detail-only).
 func (m *Module) CallLogs(ctx context.Context, filter api.CallLogFilter) (api.CallLogPage, error) {
+	from, to, err := normalizeCallLogWindow(filter.From, filter.To, m.stamp())
+	if err != nil {
+		return api.CallLogPage{}, err
+	}
+	filter.From, filter.To = from, to
 	items, total, err := m.store.CallLogs(ctx, filter)
+	if err != nil {
+		return api.CallLogPage{}, err
+	}
+	items, err = m.projectCallLogs(ctx, items, false)
 	if err != nil {
 		return api.CallLogPage{}, err
 	}
@@ -705,13 +723,22 @@ func (m *Module) CallLogs(ctx context.Context, filter api.CallLogFilter) (api.Ca
 	return api.CallLogPage{Items: items, Total: total, Page: page}, nil
 }
 
-// CallLogByID returns one call log by id. When the media source is wired, the
-// detail read best-effort resolves the attached produced media projection; a
-// locate failure never fails the detail response.
+// CallLogByID returns one call log by id. The detail axis projects the task
+// facts, channel name, user display name, billing snapshot and the desensitized
+// upstream base URL in addition to the produced media. A nil optional port
+// leaves its projection fields empty; a non-nil port error propagates.
 func (m *Module) CallLogByID(ctx context.Context, id string) (api.ApiCallLog, error) {
 	entry, err := m.store.CallLogByID(ctx, id)
 	if err != nil {
 		return entry, err
+	}
+	projected, err := m.projectCallLogs(ctx, []api.ApiCallLog{entry}, true)
+	if err != nil {
+		return api.ApiCallLog{}, err
+	}
+	entry = projected[0]
+	if channel, channelErr := m.store.Channel(ctx, entry.ChannelID); channelErr == nil {
+		entry.UpstreamBaseURL = displayBaseURL(channel.BaseURL)
 	}
 	if m.media != nil {
 		if ref, locateErr := m.media.LocateLogMedia(ctx, entry); locateErr == nil {
@@ -745,34 +772,31 @@ func (m *Module) CallLogMedia(ctx context.Context, id string) (api.CallLogMedia,
 	return api.CallLogMedia{Kind: ref.Kind, Name: ref.Name, MimeType: ref.MimeType, Data: data}, nil
 }
 
-// CallLogStats aggregates the filtered call log.
+// CallLogStats aggregates the filtered call log. The shared near-30-day
+// default window and the 366-day upper bound apply here as well.
 func (m *Module) CallLogStats(ctx context.Context, filter api.CallLogFilter) (api.CallLogStats, error) {
+	from, to, err := normalizeCallLogWindow(filter.From, filter.To, m.stamp())
+	if err != nil {
+		return api.CallLogStats{}, err
+	}
+	filter.From, filter.To = from, to
 	return m.store.CallLogStats(ctx, filter)
 }
 
-// analyticsMaxWindow bounds the analytics time span: a wider window is a
-// caller error (ErrInvalidCallLog, HTTP 400). It is an advisory upper bound on
-// the read window, not a structural split threshold.
-const analyticsMaxWindow = 366 * 24 * time.Hour
-
-// CallLogAnalytics resolves the default time window, validates it and delegates
-// the aggregate read to the analytics store. A store that does not implement
-// the narrow analytics port fails closed with ErrOutboundUnavailable (503).
+// CallLogAnalytics resolves the shared default time window, validates it and
+// delegates the aggregate read to the analytics store. A store that does not
+// implement the narrow analytics port fails closed with ErrOutboundUnavailable
+// (503).
 func (m *Module) CallLogAnalytics(ctx context.Context, filter api.CallLogFilter) (api.CallLogAnalytics, error) {
 	store, ok := m.store.(api.CallLogAnalyticsStore)
 	if !ok {
 		return api.CallLogAnalytics{}, fmt.Errorf("channeladmin: analytics store is not wired: %w", api.ErrOutboundUnavailable)
 	}
-	now := m.stamp()
-	if filter.To.IsZero() {
-		filter.To = now
+	from, to, err := normalizeCallLogWindow(filter.From, filter.To, m.stamp())
+	if err != nil {
+		return api.CallLogAnalytics{}, err
 	}
-	if filter.From.IsZero() {
-		filter.From = filter.To.Add(-30 * 24 * time.Hour)
-	}
-	if filter.From.After(filter.To) || filter.To.Sub(filter.From) > analyticsMaxWindow {
-		return api.CallLogAnalytics{}, fmt.Errorf("%w: analytics time window is invalid", api.ErrInvalidCallLog)
-	}
+	filter.From, filter.To = from, to
 	return store.CallLogAnalytics(ctx, filter)
 }
 
@@ -1210,4 +1234,5 @@ var (
 	_ api.AccessReader           = (*Module)(nil)
 	_ api.CallLogMediaReader     = (*Module)(nil)
 	_ api.CallLogAnalyticsReader = (*Module)(nil)
+	_ api.CallLogRecoveryAdmin   = (*Module)(nil)
 )

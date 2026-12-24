@@ -17,12 +17,13 @@ import (
 )
 
 type fakeCallLogReader struct {
-	items   []api.ApiCallLog
-	stats   api.CallLogStats
-	byID    map[string]api.ApiCallLog
-	listErr error
-	calls   []api.CallLogFilter
-	onCall  func(api.CallLogFilter)
+	items    []api.ApiCallLog
+	stats    api.CallLogStats
+	byID     map[string]api.ApiCallLog
+	listErr  error
+	statsErr error
+	calls    []api.CallLogFilter
+	onCall   func(api.CallLogFilter)
 }
 
 func (f *fakeCallLogReader) CallLogs(_ context.Context, filter api.CallLogFilter) (api.CallLogPage, error) {
@@ -73,6 +74,8 @@ func callLogMatchesFakeFilter(entry api.ApiCallLog, filter api.CallLogFilter) bo
 		return false
 	case filter.Status != "" && entry.Status != filter.Status:
 		return false
+	case filter.Operation != "" && entry.Operation != filter.Operation:
+		return false
 	case !filter.From.IsZero() && entry.CreatedAt.Before(filter.From):
 		return false
 	case !filter.To.IsZero() && entry.CreatedAt.After(filter.To):
@@ -96,6 +99,9 @@ func (f *fakeCallLogReader) CallLogByID(_ context.Context, id string) (api.ApiCa
 	return api.ApiCallLog{}, api.ErrNotFound
 }
 func (f *fakeCallLogReader) CallLogStats(_ context.Context, _ api.CallLogFilter) (api.CallLogStats, error) {
+	if f.statsErr != nil {
+		return api.CallLogStats{}, f.statsErr
+	}
 	return f.stats, nil
 }
 
@@ -194,6 +200,48 @@ func TestCallLogListDetailStatsCSV(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "model-a") {
 		t.Fatalf("csv body=%s", rec.Body.String())
+	}
+}
+
+func TestCallLogOperationFilterParsed(t *testing.T) {
+	entries := []api.ApiCallLog{
+		{ID: "c1", Operation: "create", Status: "succeeded", CreatedAt: time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)},
+		{ID: "p1", Operation: "poll", Status: "failed", CreatedAt: time.Date(2026, 12, 19, 10, 1, 0, 0, time.UTC)},
+	}
+	reader := &fakeCallLogReader{items: entries}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api-logs?operation=create", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(reader.calls) != 1 || reader.calls[0].Operation != "create" {
+		t.Fatalf("filter = %+v", reader.calls)
+	}
+	var page api.CallLogPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != "c1" {
+		t.Fatalf("page = %+v", page.Items)
+	}
+}
+
+func TestCallLogInvalidWindowReturns400(t *testing.T) {
+	reader := &fakeCallLogReader{listErr: api.ErrInvalidCallLog, statsErr: api.ErrInvalidCallLog}
+	h, err := newCallLogTestHandler(reader, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/admin/api-logs", "/admin/api-logs/stats"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
