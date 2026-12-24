@@ -22,11 +22,12 @@ import (
 // Module is the logicalmodel aggregate. All mutable facts live in the injected
 // store; published revision rows are insert-only in that store.
 type Module struct {
-	store    api.Store
-	audit    api.Audit
-	channels api.ChannelDirectory
-	now      func() time.Time
-	newID    func() (string, error)
+	store      api.Store
+	audit      api.Audit
+	channels   api.ChannelDirectory
+	groupUsers api.GroupUserCounter
+	now        func() time.Time
+	newID      func() (string, error)
 	group      *group.T
 	catalog    *catalog.T
 	routing    *routing.T
@@ -52,7 +53,7 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Module{store: deps.Store, audit: deps.Audit, channels: deps.Channels, now: deps.Now, newID: deps.NewID,
+	m := &Module{store: deps.Store, audit: deps.Audit, channels: deps.Channels, groupUsers: deps.GroupUsers, now: deps.Now, newID: deps.NewID,
 		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc, defaults: unavailableDefaults{}}
 	if deps.DefaultStore != nil && deps.ValidateModel != nil {
 		defaultsSvc, err := defaultmodels.New(defaultmodels.Deps{
@@ -669,7 +670,9 @@ func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api
 	return saved, nil
 }
 
-// Delete removes a group unless it is the protected default group.
+// Delete removes a group unless it is the protected default group or still
+// holds accounts. The account count comes from the injected identity port; a
+// missing port or a read failure fails closed and never deletes the group.
 func (m *Module) Delete(ctx context.Context, actor, id string) error {
 	if err := requireActor(actor); err != nil {
 		return err
@@ -680,6 +683,16 @@ func (m *Module) Delete(ctx context.Context, actor, id string) error {
 	}
 	if existing.Code == "default" {
 		return api.ErrDefaultGroupProtected
+	}
+	if m.groupUsers == nil {
+		return api.ErrGroupUserCounterUnavailable
+	}
+	count, err := m.groupUsers.CountUsersByGroupCode(ctx, existing.Code)
+	if err != nil {
+		return fmt.Errorf("logicalmodel: count users in group %q: %w", existing.Code, err)
+	}
+	if count > 0 {
+		return fmt.Errorf("%w: group %q still holds %d account(s)", api.ErrGroupInUse, existing.Code, count)
 	}
 	if err := m.store.DeleteGroup(ctx, id); err != nil {
 		return err

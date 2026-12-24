@@ -36,18 +36,20 @@ type channelModel struct {
 
 // Memory is an in-memory Store + Audit double.
 type Memory struct {
-	mu            sync.Mutex
-	models        map[string]api.LogicalModel
-	revisions     map[string]api.Revision
-	routes        map[string]api.Route
-	skus          map[string]api.PriceSKU
-	groups        map[string]api.UserGroup
-	grants        map[string][]string
-	attempts      map[string]api.RouteAttempt
-	channelModels map[string]channelModel
-	defaults      map[string]api.ModelDefault
-	audits        int
-	seq           int
+	mu              sync.Mutex
+	models          map[string]api.LogicalModel
+	revisions       map[string]api.Revision
+	routes          map[string]api.Route
+	skus            map[string]api.PriceSKU
+	groups          map[string]api.UserGroup
+	grants          map[string][]string
+	attempts        map[string]api.RouteAttempt
+	channelModels   map[string]channelModel
+	defaults        map[string]api.ModelDefault
+	groupUserCounts map[string]int
+	groupUsersErr   error
+	audits          int
+	seq             int
 }
 
 // NewMemory builds an empty double.
@@ -55,10 +57,11 @@ func NewMemory() *Memory {
 	return &Memory{models: map[string]api.LogicalModel{}, revisions: map[string]api.Revision{}, routes: map[string]api.Route{},
 		skus: map[string]api.PriceSKU{}, groups: map[string]api.UserGroup{}, grants: map[string][]string{},
 		attempts: map[string]api.RouteAttempt{}, channelModels: map[string]channelModel{},
-		defaults: map[string]api.ModelDefault{}}
+		defaults: map[string]api.ModelDefault{}, groupUserCounts: map[string]int{}}
 }
 
 var _ api.DefaultStore = (*Memory)(nil)
+var _ api.GroupUserCounter = (*Memory)(nil)
 
 // defaultKey encodes the model-default storage key used by the fake store.
 func defaultKey(scope, scopeID, capability string) string {
@@ -82,7 +85,7 @@ func (m *Memory) BindChannelModel(channelModelID, channelID string, modelEnabled
 // Deps returns the fake dependency bundle.
 func (m *Memory) Deps() api.Deps {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	return api.Deps{Store: m, Audit: m, Channels: m, Now: func() time.Time { return now },
+	return api.Deps{Store: m, Audit: m, Channels: m, GroupUsers: m, Now: func() time.Time { return now },
 		DefaultStore: m, ValidateModel: m.ValidateModel,
 		NewID: func() (string, error) {
 			m.mu.Lock()
@@ -446,6 +449,32 @@ func (m *Memory) ReplaceGroupChannels(_ context.Context, groupID string, channel
 	return nil
 }
 
+// CountUsersByGroupCode implements api.GroupUserCounter. A code with no
+// registered count reads back as zero users; BindGroupUsersErr injects a read
+// failure for the failure-propagation case.
+func (m *Memory) CountUsersByGroupCode(_ context.Context, code string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.groupUsersErr != nil {
+		return 0, m.groupUsersErr
+	}
+	return m.groupUserCounts[code], nil
+}
+
+// BindGroupUserCount registers the account count recorded for one group code.
+func (m *Memory) BindGroupUserCount(code string, count int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.groupUserCounts[code] = count
+}
+
+// BindGroupUsersErr injects a failure returned by CountUsersByGroupCode.
+func (m *Memory) BindGroupUsersErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.groupUsersErr = err
+}
+
 // InsertAttempt implements api.Store.
 func (m *Memory) InsertAttempt(_ context.Context, attempt api.RouteAttempt) (api.RouteAttempt, error) {
 	m.mu.Lock()
@@ -609,6 +638,73 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		}
 		if err := b.Groups.Delete(ctx, "admin", def.ID); !errors.Is(err, api.ErrDefaultGroupProtected) {
 			t.Fatalf("default delete = %v", err)
+		}
+	})
+
+	t.Run("group_delete_refused_when_holding_accounts", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		memory.BindGroupUserCount("vip", 2)
+		err = b.Groups.Delete(ctx, "admin", vip.ID)
+		if !errors.Is(err, api.ErrGroupInUse) {
+			t.Fatalf("delete occupied group = %v, want ErrGroupInUse", err)
+		}
+		if !errors.Is(err, api.ErrConflict) {
+			t.Fatalf("occupied-group error = %v, want ErrConflict classification", err)
+		}
+		got, err := b.Groups.Group(ctx, "vip")
+		if err != nil || got.ID != vip.ID {
+			t.Fatalf("occupied group was deleted: %+v err=%v", got, err)
+		}
+	})
+
+	t.Run("group_delete_succeeds_when_no_accounts", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		memory.BindGroupUserCount("vip", 0)
+		if err := b.Groups.Delete(ctx, "admin", vip.ID); err != nil {
+			t.Fatalf("delete group with zero accounts = %v", err)
+		}
+		if _, err := b.Groups.Group(ctx, "vip"); !errors.Is(err, api.ErrGroupNotFound) {
+			t.Fatalf("group after delete = %v, want ErrGroupNotFound", err)
+		}
+	})
+
+	t.Run("group_delete_propagates_count_read_failure", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		readErr := errors.New("identity count read failed")
+		memory.BindGroupUsersErr(readErr)
+		if err := b.Groups.Delete(ctx, "admin", vip.ID); !errors.Is(err, readErr) {
+			t.Fatalf("count read failure = %v, want propagated error", err)
+		}
+		got, err := b.Groups.Group(ctx, "vip")
+		if err != nil || got.ID != vip.ID {
+			t.Fatalf("group deleted after count read failure: %+v err=%v", got, err)
 		}
 	})
 

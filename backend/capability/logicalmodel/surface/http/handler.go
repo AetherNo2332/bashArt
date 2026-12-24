@@ -415,7 +415,7 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 			code = http.StatusBadRequest
 		case errors.Is(err, api.ErrRouteDispatchUncertain):
 			code = http.StatusConflict
-		case errors.Is(err, api.ErrChannelDirectoryUnavailable):
+		case errors.Is(err, api.ErrChannelDirectoryUnavailable), errors.Is(err, api.ErrGroupUserCounterUnavailable):
 			code = http.StatusServiceUnavailable
 		}
 		writeError(w, code, "logicalmodel.error", err.Error())

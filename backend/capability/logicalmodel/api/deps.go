@@ -52,6 +52,16 @@ type ChannelDirectory interface {
 	ChannelAccess(ctx context.Context, channelModelID string) (ChannelAccess, error)
 }
 
+// GroupUserCounter is the read-only identity port that reports how many
+// accounts hold a user-group code. Group deletion reads it to refuse a group
+// that still holds accounts; logicalmodel never reads the identity account
+// table itself or joins users in SQL. Assembly supplies the identity-backed
+// adapter; a missing account for the code counts as zero users, while any
+// other read failure fails the delete closed rather than releasing the group.
+type GroupUserCounter interface {
+	CountUsersByGroupCode(ctx context.Context, code string) (int, error)
+}
+
 // DefaultStore is the persistence port for the logicalmodel-owned
 // model_defaults table. It is declared here and injected by assembly; no
 // consumer imports the SQL adapter. Keys are the (Scope, ScopeID, Capability)
@@ -79,6 +89,11 @@ type Deps struct {
 	Channels ChannelDirectory
 	Now      func() time.Time
 	NewID    func() (string, error)
+
+	// GroupUsers is the identity account-count port used to protect a group
+	// deletion from removing a group that still holds accounts. When nil, a
+	// delete fails closed instead of proceeding without the occupancy check.
+	GroupUsers GroupUserCounter
 
 	// DefaultStore is the model_defaults persistence port.
 	DefaultStore DefaultStore

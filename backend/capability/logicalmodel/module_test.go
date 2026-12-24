@@ -634,3 +634,84 @@ func TestAdminModelDetailPropagatesRevisionAndSKUFailures(t *testing.T) {
 		t.Fatalf("detail sku read failure = %v, want propagated error", err)
 	}
 }
+
+type failingGroupUsers struct{ err error }
+
+func (f failingGroupUsers) CountUsersByGroupCode(context.Context, string) (int, error) {
+	return 0, f.err
+}
+
+func newGroupDeleteFixture(t *testing.T) (*contracttest.Memory, *Module, api.UserGroup) {
+	t.Helper()
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "vip", Name: "VIP", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
+		AllChannels: true, ModelOverridesJSON: "[]",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return memory, module, group
+}
+
+func TestGroupDeleteNilPortFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	_, module, group := newGroupDeleteFixture(t)
+
+	module.groupUsers = nil
+	if err := module.Delete(ctx, "admin", group.ID); !errors.Is(err, api.ErrGroupUserCounterUnavailable) {
+		t.Fatalf("delete with nil count port = %v, want ErrGroupUserCounterUnavailable", err)
+	}
+	if _, err := module.Group(ctx, "vip"); err != nil {
+		t.Fatalf("group released after nil-port refusal: %v", err)
+	}
+}
+
+func TestGroupDeleteOccupiedGroupRejected(t *testing.T) {
+	ctx := context.Background()
+	memory, module, group := newGroupDeleteFixture(t)
+	memory.BindGroupUserCount("vip", 1)
+
+	err := module.Delete(ctx, "admin", group.ID)
+	if !errors.Is(err, api.ErrGroupInUse) {
+		t.Fatalf("delete occupied group = %v, want ErrGroupInUse", err)
+	}
+	if !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("occupied-group error = %v, want ErrConflict classification", err)
+	}
+	if _, err := module.Group(ctx, "vip"); err != nil {
+		t.Fatalf("occupied group was deleted: %v", err)
+	}
+}
+
+func TestGroupDeleteEmptyGroupAllowed(t *testing.T) {
+	ctx := context.Background()
+	memory, module, group := newGroupDeleteFixture(t)
+	memory.BindGroupUserCount("vip", 0)
+
+	if err := module.Delete(ctx, "admin", group.ID); err != nil {
+		t.Fatalf("delete group with zero accounts = %v", err)
+	}
+	if _, err := module.Group(ctx, "vip"); !errors.Is(err, api.ErrGroupNotFound) {
+		t.Fatalf("group after delete = %v, want ErrGroupNotFound", err)
+	}
+}
+
+func TestGroupDeleteCountReadFailurePropagated(t *testing.T) {
+	ctx := context.Background()
+	_, module, group := newGroupDeleteFixture(t)
+	readErr := errors.New("identity count read failed")
+	module.groupUsers = failingGroupUsers{err: readErr}
+
+	if err := module.Delete(ctx, "admin", group.ID); !errors.Is(err, readErr) {
+		t.Fatalf("count read failure = %v, want propagated error", err)
+	}
+	if _, err := module.Group(ctx, "vip"); err != nil {
+		t.Fatalf("group released after count read failure: %v", err)
+	}
+}
