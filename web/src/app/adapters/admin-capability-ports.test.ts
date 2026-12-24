@@ -2436,7 +2436,7 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
       total: 7,
     })
     expect(queries).toEqual([
-      { targetType: 'user', targetId: 'u1', limit: 20, offset: 20 },
+      { targetType: 'identity_user', targetId: 'u1', limit: 20, offset: 20 },
     ])
   })
 

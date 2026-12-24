@@ -2026,7 +2026,7 @@ export function createAdminCapabilityPorts(
       const page = Math.max(1, query?.page ?? 1)
       try {
         const result = await audit.list({
-          targetType: 'user',
+          targetType: 'identity_user',
           targetId: userId,
           limit: pageSize,
           offset: (page - 1) * pageSize,

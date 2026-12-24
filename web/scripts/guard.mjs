@@ -236,6 +236,9 @@ const ADVISORY_RULES = new Map([
   ['G40a', 'shared 内疑似端口轴 interface（命名未按端口约定）'],
   ['G41a', '待裁定分层：显式登记的待裁定层（归属未裁决）'],
   ['G42', '生成镜像 eol 覆盖：根 .gitattributes 是否漏配生成镜像'],
+  ['G45', '管理员列表注册表：filters / defaultPageSize 由 config-list 渲染，分页档位 20/50/100'],
+  ['G46', '管理员配置表单：clean 时保存禁用、凭证字段不计 dirty、dirty 离开拦截'],
+  ['G47', '公告 / 富文本渲染必须走 shared/ui/Markdown，禁 innerHTML 裸渲染'],
 ])
 
 if (process.argv.includes('--list-rules')) {
@@ -1579,6 +1582,18 @@ for (const file of files) {
           )
         }
       }
+    }
+  }
+
+  // G47 公告 / 富文本禁 innerHTML 裸渲染（advisory，X6 面板尚未全量落地）：
+  // 公告与富文本必须经 shared/ui/Markdown 渲染；直接写 innerHTML 或裸用
+  // dangerouslySetInnerHTML 即观测项，不判红。
+  if (/^features\/(admin|announcements)\//.test(rel) && !/\.(test|spec)\./.test(rel)) {
+    for (const m of code.matchAll(/\.innerHTML\s*=/g)) {
+      observe(file, lineOf(code, m.index), 'G47', '公告/富文本不得直接写 innerHTML，必须经 shared/ui/Markdown 渲染')
+    }
+    for (const m of code.matchAll(/dangerouslySetInnerHTML/g)) {
+      observe(file, lineOf(code, m.index), 'G47', '公告/富文本不得裸用 dangerouslySetInnerHTML，必须经 shared/ui/Markdown 渲染')
     }
   }
 

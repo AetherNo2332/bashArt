@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { EmptyState } from '@/shared/ui/empty-state'
+import { Markdown } from '@/shared/ui/markdown'
 import { Popover } from '@/shared/ui/popover'
 import { useAnnouncementFeed } from '../hooks/use-announcement-feed'
 import type { AnnouncementsFeedPort } from '../model/ports'
@@ -62,9 +63,9 @@ function AnnouncementRow(props: {
         />
       </button>
       {expanded ? (
-        <p className="whitespace-pre-wrap border-t border-line-subtle px-3 py-2 text-caption leading-[var(--lh-body)] text-fg">
-          {item.content}
-        </p>
+        <div className="border-t border-line-subtle px-3 py-2">
+          <Markdown content={item.content} />
+        </div>
       ) : null}
     </article>
   )
