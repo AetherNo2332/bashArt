@@ -16,6 +16,7 @@ import (
 // Deps is the capability root's complete dependency statement.
 type Deps struct {
 	Feedbacks api.FeedbackStore
+	Subjects  api.SubjectReader
 	Now       func() time.Time
 	NewID     func() (string, error)
 }
@@ -37,7 +38,7 @@ var (
 // New validates the ports and wires the three invariant subpackages.
 func New(deps Deps) (*Module, error) {
 	intakeAxis, err := intake.New(intake.Deps{
-		Store: deps.Feedbacks, Now: deps.Now, NewID: deps.NewID,
+		Store: deps.Feedbacks, Subjects: deps.Subjects, Now: deps.Now, NewID: deps.NewID,
 	})
 	if err != nil {
 		return nil, err

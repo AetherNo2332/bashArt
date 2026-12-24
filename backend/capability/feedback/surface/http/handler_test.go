@@ -120,14 +120,15 @@ func decodeErrorCode(t *testing.T, recorder *httptest.ResponseRecorder) string {
 func TestSubmitFeedback_ForwardsTheResolvedCallerAndReturns201(t *testing.T) {
 	at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
 	fake := &fakeFeedback{submitResult: api.Feedback{
-		ID: "fb-1", UserID: "user-1", Title: "导出失败", Content: "点了没反应",
+		ID: "fb-1", UserID: "user-1", UserName: "alice", UserEmail: "alice@example.com",
+		Title: "导出失败", Content: "点了没反应", Contact: "telegram: alice",
 		Kind: api.KindBug, Status: api.StatusPending, CreatedAt: at, UpdatedAt: at,
 		AttachmentResourceIDs: []string{"res-1"},
 	}}
 	handler := newTestHandler(t, fake)
 
 	recorder := serveFeedbackRequest(handler, http.MethodPost, "/api/feedback",
-		`{"title":"导出失败","content":"点了没反应","kind":"bug","attachment_resource_ids":["res-1"]}`)
+		`{"title":"导出失败","content":"点了没反应","kind":"bug","contact":"telegram: alice","attachment_resource_ids":["res-1"]}`)
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201 (body %s)", recorder.Code, recorder.Body.String())
 	}
@@ -135,7 +136,7 @@ func TestSubmitFeedback_ForwardsTheResolvedCallerAndReturns201(t *testing.T) {
 		t.Fatalf("submitter = %q, want the resolved session user", fake.submitter)
 	}
 	if fake.submitted.Title != "导出失败" || fake.submitted.Kind != api.KindBug ||
-		len(fake.submitted.AttachmentResourceIDs) != 1 {
+		fake.submitted.Contact != "telegram: alice" || len(fake.submitted.AttachmentResourceIDs) != 1 {
 		t.Fatalf("forwarded input = %+v", fake.submitted)
 	}
 	var created api.Feedback
@@ -144,6 +145,39 @@ func TestSubmitFeedback_ForwardsTheResolvedCallerAndReturns201(t *testing.T) {
 	}
 	if created.ID != "fb-1" || created.Status != api.StatusPending {
 		t.Fatalf("created = %+v", created)
+	}
+	// The snapshot and contact facts are part of the wire DTO shape.
+	var wire map[string]any
+	if err := json.Unmarshal(recorder.Body.Bytes(), &wire); err != nil {
+		t.Fatalf("decode wire body: %v", err)
+	}
+	for _, key := range []string{"user_name", "user_email", "contact"} {
+		if _, ok := wire[key]; !ok {
+			t.Fatalf("wire DTO is missing %s: %s", key, recorder.Body.String())
+		}
+	}
+	if created.UserName != "alice" || created.UserEmail != "alice@example.com" || created.Contact != "telegram: alice" {
+		t.Fatalf("created snapshot/contact = %+v", created)
+	}
+}
+
+// TestSubmitFeedback_RejectsForgedSnapshotFields pins that the payload can
+// neither carry the owner nor its identity facts: unknown body fields are
+// refused, and the submitter never forwards a client-supplied name/email.
+func TestSubmitFeedback_RejectsForgedSnapshotFields(t *testing.T) {
+	fake := &fakeFeedback{}
+	handler := newTestHandler(t, fake)
+
+	recorder := serveFeedbackRequest(handler, http.MethodPost, "/api/feedback",
+		`{"title":"导出失败","user_name":"attacker","user_email":"attacker@example.com"}`)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("forged snapshot status = %d, want 400 (body %s)", recorder.Code, recorder.Body.String())
+	}
+	if code := decodeErrorCode(t, recorder); code != "feedback.body" {
+		t.Fatalf("code = %q, want feedback.body", code)
+	}
+	if fake.submitCalls != 0 {
+		t.Fatalf("submitCalls = %d, want 0 (forged payload never reaches the submitter)", fake.submitCalls)
 	}
 }
 

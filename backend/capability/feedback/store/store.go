@@ -50,7 +50,8 @@ func (s *S) Create(ctx context.Context, feedback api.Feedback) (api.Feedback, er
 		return api.Feedback{}, err
 	}
 	if _, err := s.db.Exec(ctx, insertFeedbackSQL,
-		feedback.ID, feedback.UserID, feedback.Title, feedback.Content, feedback.Kind,
+		feedback.ID, feedback.UserID, feedback.UserName, feedback.UserEmail,
+		feedback.Title, feedback.Content, feedback.Contact, feedback.Kind,
 		feedback.Status, feedback.AdminNote, feedback.Reply, nilTime(feedback.RepliedAt),
 		feedback.HandledBy, nilTime(feedback.HandledAt),
 		attachments, sqldb.TimeText(feedback.CreatedAt), sqldb.TimeText(feedback.UpdatedAt),
@@ -238,7 +239,8 @@ func scanFeedback(rows tx.Rows) (api.Feedback, error) {
 		createdAt      string
 		updatedAt      string
 	)
-	if err := rows.Scan(&feedback.ID, &feedback.UserID, &feedback.Title, &feedback.Content,
+	if err := rows.Scan(&feedback.ID, &feedback.UserID, &feedback.UserName, &feedback.UserEmail,
+		&feedback.Title, &feedback.Content, &feedback.Contact,
 		&feedback.Kind, &feedback.Status, &feedback.AdminNote, &feedback.Reply, &repliedAtRaw,
 		&feedback.HandledBy, &handledAtRaw, &attachmentsRaw, &createdAt, &updatedAt); err != nil {
 		return api.Feedback{}, err
@@ -267,9 +269,9 @@ func scanFeedback(rows tx.Rows) (api.Feedback, error) {
 // ---------------------------------------------------------------------------
 
 // adminWhere builds the administrator listing predicate. Every filter is
-// optional and they combine with AND. The keyword arm matches title or content
-// through the shared escaped LIKE pattern; both arms carry the same two args so
-// the placeholders stay in lockstep.
+// optional and they combine with AND. The keyword arm matches title, content
+// or contact through the shared escaped LIKE pattern; all three arms carry the
+// same arg so the placeholders stay in lockstep.
 func adminWhere(status, kind, keyword string) (string, []any) {
 	var clauses []string
 	var args []any
@@ -283,8 +285,8 @@ func adminWhere(status, kind, keyword string) (string, []any) {
 	}
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
 		like := "%" + sqldb.EscapeLike(keyword) + "%"
-		clauses = append(clauses, "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')")
-		args = append(args, like, like)
+		clauses = append(clauses, "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR contact LIKE ? ESCAPE '\\')")
+		args = append(args, like, like, like)
 	}
 	if len(clauses) == 0 {
 		return "", args
@@ -299,13 +301,13 @@ func offsetOf(page, pageSize int) int {
 	return (page - 1) * pageSize
 }
 
-const feedbackColumns = `id, user_id, title, content, kind, status, admin_note, reply, replied_at,
-	handled_by, handled_at, attachment_resource_ids, created_at, updated_at`
+const feedbackColumns = `id, user_id, user_name, user_email, title, content, contact, kind, status,
+	admin_note, reply, replied_at, handled_by, handled_at, attachment_resource_ids, created_at, updated_at`
 
 const (
 	insertFeedbackSQL = `INSERT INTO user_feedback
-		(id, user_id, title, content, kind, status, admin_note, reply, replied_at, handled_by, handled_at, attachment_resource_ids, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+		(id, user_id, user_name, user_email, title, content, contact, kind, status, admin_note, reply, replied_at, handled_by, handled_at, attachment_resource_ids, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	getFeedbackSQL = `SELECT ` + feedbackColumns + ` FROM user_feedback WHERE id = ?`
 

@@ -112,14 +112,17 @@ func (h *Handler) submit(w http.ResponseWriter, r *http.Request, caller string) 
 		Title                 string   `json:"title"`
 		Content               string   `json:"content"`
 		Kind                  string   `json:"kind"`
+		Contact               string   `json:"contact"`
 		AttachmentResourceIDs []string `json:"attachment_resource_ids"`
 	}
 	if err := decodeJSON(w, r, &body); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "feedback.body", "request body must be a JSON feedback object")
 		return
 	}
+	// The payload carries no user id, user name or user email: those facts are
+	// snapshotted server-side from the resolved session.
 	created, err := h.submitter.SubmitFeedback(r.Context(), caller, api.SubmitFeedbackInput{
-		Title: body.Title, Content: body.Content, Kind: body.Kind,
+		Title: body.Title, Content: body.Content, Kind: body.Kind, Contact: body.Contact,
 		AttachmentResourceIDs: body.AttachmentResourceIDs,
 	})
 	if err != nil {

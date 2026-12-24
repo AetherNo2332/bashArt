@@ -309,6 +309,54 @@ func TestSQLite_PageFiltersByKeyword(t *testing.T) {
 	}
 }
 
+func TestSQLite_RoundTripKeepsSnapshotAndContact(t *testing.T) {
+	s := openSQLiteStore(t)
+	ctx := context.Background()
+	at := fixedClock()
+	if _, err := s.Create(ctx, api.Feedback{
+		ID: "fb-snap", UserID: "u1", UserName: "alice", UserEmail: "alice@example.com",
+		Title: "导出失败", Content: "点了没反应", Contact: "telegram: alice",
+		Kind: api.KindBug, Status: api.StatusPending, CreatedAt: at, UpdatedAt: at,
+	}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, ok, err := s.Get(ctx, "fb-snap")
+	if err != nil || !ok {
+		t.Fatalf("get = %+v ok=%v err=%v", got, ok, err)
+	}
+	if got.UserName != "alice" || got.UserEmail != "alice@example.com" || got.Contact != "telegram: alice" {
+		t.Fatalf("snapshot/contact round-trip = %q/%q/%q", got.UserName, got.UserEmail, got.Contact)
+	}
+}
+
+func TestSQLite_KeywordMatchesContact(t *testing.T) {
+	s := openSQLiteStore(t)
+	ctx := context.Background()
+	at := fixedClock()
+	seed := func(id, title, content, contact string, minute int) {
+		t.Helper()
+		if _, err := s.Create(ctx, api.Feedback{
+			ID: id, UserID: "u1", Title: title, Content: content, Contact: contact,
+			Kind: api.KindBug, Status: api.StatusPending,
+			CreatedAt: at.Add(time.Duration(minute) * time.Minute),
+			UpdatedAt: at.Add(time.Duration(minute) * time.Minute),
+		}); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+	}
+	seed("fb-1", "导出失败", "点了没反应", "telegram: alice", 1)
+	seed("fb-2", "加载很慢", "导出按钮也慢", " ", 2)
+
+	// A keyword that appears only in the contact still matches the row.
+	matches, total, err := s.Page(ctx, api.AdminFeedbackQuery{Page: 1, PageSize: 10, Keyword: "telegram"})
+	if err != nil {
+		t.Fatalf("page by contact keyword: %v", err)
+	}
+	if total != 1 || len(matches) != 1 || matches[0].ID != "fb-1" {
+		t.Fatalf("keyword=telegram total=%d items=%v, want fb-1", total, idsOf(matches))
+	}
+}
+
 func TestSQLite_UpdateHandlingWritesAndClearsTheReply(t *testing.T) {
 	s := openSQLiteStore(t)
 	ctx := context.Background()

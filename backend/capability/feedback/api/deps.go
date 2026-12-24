@@ -29,10 +29,29 @@ type FeedbackStore interface {
 	ResourceReferenced(ctx context.Context, resourceID string) (bool, error)
 }
 
+// SubjectReader resolves the session subject's identity facts for one account.
+// It is satisfied behind an assembly thin adapter over the identity
+// capability; the feedback domain never imports identity. A nil port (before
+// wiring) leaves the snapshot blank rather than failing submission.
+type SubjectReader interface {
+	Subject(ctx context.Context, userID string) (SubjectSnapshot, error)
+}
+
+// AttachmentLookup projects stored attachment metadata by resource id. Reserved
+// for a later read-projection batch: the current surface lists the attachment
+// count and opaque ids only. The future batch will inject this port; until
+// then no Deps field carries it.
+type AttachmentLookup interface {
+	ByIDs(ctx context.Context, ids []string) (map[string]AttachmentMeta, error)
+}
+
 // Deps is the complete dependency statement of the capability. There is no
 // option bag and no post-construction injection.
 type Deps struct {
 	Feedbacks FeedbackStore
+	// Subjects supplies the submitter's identity snapshot. It may be nil until
+	// the assembly adapter over identity is wired.
+	Subjects SubjectReader
 	// Now is injected so timestamps are deterministic in tests.
 	Now func() time.Time
 	// NewID mints the feedback identity (UUIDv7 in production).

@@ -3,6 +3,7 @@ package intake
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,12 +37,33 @@ func (f *fakeStore) PageByUser(_ context.Context, userID string, page, pageSize 
 	return f.pageItems, f.pageTotal, f.pageErr
 }
 
+type fakeSubjects struct {
+	snapshot api.SubjectSnapshot
+	err      error
+	calls    int
+}
+
+func (f *fakeSubjects) Subject(_ context.Context, _ string) (api.SubjectSnapshot, error) {
+	f.calls++
+	return f.snapshot, f.err
+}
+
 func newTestIntake(t *testing.T, store *fakeStore) *T {
 	t.Helper()
+	return newTestIntakeWithSubjects(t, store, nil)
+}
+
+func newTestIntakeWithSubjects(t *testing.T, store *fakeStore, subjects *fakeSubjects) *T {
+	t.Helper()
+	var subjectPort subjectReader
+	if subjects != nil {
+		subjectPort = subjects
+	}
 	axis, err := New(Deps{
-		Store: store,
-		Now:   fixedClock,
-		NewID: func() (string, error) { return "fb-new", nil },
+		Store:    store,
+		Subjects: subjectPort,
+		Now:      fixedClock,
+		NewID:    func() (string, error) { return "fb-new", nil },
 	})
 	if err != nil {
 		t.Fatalf("new intake: %v", err)
@@ -90,6 +112,83 @@ func TestSubmit_DefaultsAnEmptyKindToOther(t *testing.T) {
 	}
 	if created.Kind != api.KindOther {
 		t.Fatalf("kind = %q, want other", created.Kind)
+	}
+}
+
+func TestSubmit_FreezesTheResolvedSessionSnapshot(t *testing.T) {
+	store := &fakeStore{}
+	subjects := &fakeSubjects{snapshot: api.SubjectSnapshot{
+		UserID: "u1", UserName: "alice", UserEmail: "alice@example.com",
+	}}
+	axis := newTestIntakeWithSubjects(t, store, subjects)
+
+	created, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{Title: "随便说说"})
+	if err != nil {
+		t.Fatalf("submit: %v", err)
+	}
+	if created.UserName != "alice" || created.UserEmail != "alice@example.com" {
+		t.Fatalf("snapshot = %q/%q, want alice/alice@example.com", created.UserName, created.UserEmail)
+	}
+	if store.created.UserName != "alice" || store.created.UserEmail != "alice@example.com" {
+		t.Fatalf("stored snapshot = %+v", store.created)
+	}
+	if subjects.calls != 1 {
+		t.Fatalf("subject lookups = %d, want 1", subjects.calls)
+	}
+}
+
+func TestSubmit_ContactFallsBackToSnapshotFacts(t *testing.T) {
+	cases := []struct {
+		name     string
+		contact  string
+		snapshot api.SubjectSnapshot
+		want     string
+	}{
+		{"blank contact falls back to email", "", api.SubjectSnapshot{UserName: "alice", UserEmail: "alice@example.com"}, "alice@example.com"},
+		{"blank email falls back to username", "", api.SubjectSnapshot{UserName: "alice", UserEmail: ""}, "alice"},
+		{"explicit contact wins", "telegram: alice", api.SubjectSnapshot{UserName: "alice", UserEmail: "alice@example.com"}, "telegram: alice"},
+		{"blank everything stays blank", "", api.SubjectSnapshot{}, ""},
+	}
+	for _, tc := range cases {
+		store := &fakeStore{}
+		subjects := &fakeSubjects{snapshot: tc.snapshot}
+		axis := newTestIntakeWithSubjects(t, store, subjects)
+		created, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{
+			Title: "标题", Contact: tc.contact,
+		})
+		if err != nil {
+			t.Fatalf("%s: submit: %v", tc.name, err)
+		}
+		if created.Contact != tc.want {
+			t.Fatalf("%s: contact = %q, want %q", tc.name, created.Contact, tc.want)
+		}
+	}
+}
+
+func TestSubmit_RejectsAnOverlongContact(t *testing.T) {
+	store := &fakeStore{}
+	axis := newTestIntake(t, store)
+	overlong := strings.Repeat("界", 201)
+	if _, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{
+		Title: "标题", Contact: overlong,
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("overlong contact err = %v, want ErrInvalidRequest", err)
+	}
+	if store.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0", store.createCalls)
+	}
+}
+
+func TestSubmit_ClassifiesASnapshotReadFailure(t *testing.T) {
+	store := &fakeStore{}
+	subjects := &fakeSubjects{err: errors.New("directory unavailable")}
+	axis := newTestIntakeWithSubjects(t, store, subjects)
+
+	if _, err := axis.Submit(context.Background(), "u1", api.SubmitFeedbackInput{Title: "标题"}); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("snapshot failure err = %v, want ErrStoreUnavailable", err)
+	}
+	if store.createCalls != 0 {
+		t.Fatalf("createCalls = %d, want 0", store.createCalls)
 	}
 }
 

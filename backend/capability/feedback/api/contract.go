@@ -41,14 +41,24 @@ const (
 // resource ids only: the capability never stores a payload, a URL or a file
 // name, so an attachment whose resource is gone is detectable by the owner.
 //
+// UserName and UserEmail are the submitter's identity facts frozen at submit
+// time: a point-in-time snapshot redundancy. The read path serves them from
+// this row only and never joins the identity table; the facts are minted
+// server-side from the resolved session, never accepted from the submission
+// payload. Contact is the submitter's own reachability note; a blank contact
+// fell back to the snapshot email, then the snapshot username, at submission.
+//
 // AdminNote is internal: it never reaches the submitter's projection. Reply is
 // the administrator answer the submitter may read, and RepliedAt is the instant
 // that answer was written (nil while Reply is empty).
 type Feedback struct {
 	ID                    string     `json:"id"`
 	UserID                string     `json:"user_id"`
+	UserName              string     `json:"user_name"`
+	UserEmail             string     `json:"user_email"`
 	Title                 string     `json:"title"`
 	Content               string     `json:"content"`
+	Contact               string     `json:"contact"`
 	Kind                  string     `json:"kind"`
 	Status                string     `json:"status"`
 	AdminNote             string     `json:"admin_note,omitempty"`
@@ -78,7 +88,8 @@ type MyFeedbackQuery struct {
 
 // AdminFeedbackQuery pages the administrator listing. Page is 1-based; an
 // empty Status, Kind or Keyword matches every row. Keyword is a free-text
-// substring matched against title and content.
+// substring matched against title, content and contact with an escaped LIKE
+// pattern.
 type AdminFeedbackQuery struct {
 	Page     int
 	PageSize int
@@ -88,11 +99,15 @@ type AdminFeedbackQuery struct {
 }
 
 // SubmitFeedbackInput is the caller's submission payload. The owner is always
-// the resolved session, never a field of this payload.
+// the resolved session, never a field of this payload: the payload carries no
+// user id, no user name and no user email — those facts are snapshotted
+// server-side from the authenticated session. Contact is the optional
+// reachability note; a blank contact falls back to the snapshot facts.
 type SubmitFeedbackInput struct {
 	Title                 string
 	Content               string
 	Kind                  string
+	Contact               string
 	AttachmentResourceIDs []string
 }
 
@@ -119,6 +134,25 @@ type HandlingUpdate struct {
 	HandledBy string
 	HandledAt time.Time
 	UpdatedAt time.Time
+}
+
+// SubjectSnapshot is the resolved authenticated caller's identity facts as
+// minted by the identity capability. Feedback freezes a copy onto the row at
+// submit time; it never re-reads the identity directory on a later read.
+type SubjectSnapshot struct {
+	UserID    string
+	UserName  string
+	UserEmail string
+}
+
+// AttachmentMeta is the read projection of one stored attachment resource
+// owned by capability/assets. Reserved seam: this capability stores only the
+// opaque resource id and never copies name / kind / size / URL onto its row.
+type AttachmentMeta struct {
+	ResourceID string
+	Name       string
+	Kind       string
+	SizeBytes  int64
 }
 
 // FeedbackSubmitter is the authenticated caller's write axis.
