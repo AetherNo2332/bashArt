@@ -124,6 +124,12 @@ type Store interface {
 	// deletion outbox job owns it. A missing/foreign row is ErrNotFound; a row
 	// owned by the deletion outbox is ErrDeletionPending.
 	RestoreResource(ctx context.Context, ownerUserID, resourceID string) error
+	// ListUnreferencedCandidates returns up to limit active (not trashed, not
+	// blocked) resources with an object key, committed at or before cutoff and
+	// carrying no durable reference (ledger binding, scope binding or catalog
+	// reference). It is the unreferenced-upload retention sweep's candidate list;
+	// the deletion arbitration re-checks references inside its own transaction.
+	ListUnreferencedCandidates(ctx context.Context, cutoff time.Time, limit int) ([]Resource, error)
 	// ListReclaimCandidates returns up to limit recycle-bin resources whose trash
 	// seal is at or before cutoff, ordered by trash seal then id ascending. The
 	// cutoff is inclusive. A row a pending/failed deletion outbox job still owns
@@ -259,6 +265,42 @@ type RefChecker interface {
 	Referenced(ctx context.Context, resourceID string) (bool, error)
 }
 
+// UserSummary is the read-only account identity projection the admin resource
+// listing resolves in one batch. A missing account leaves the map entry absent;
+// the caller falls back to the user_id rather than fabricating a display name.
+type UserSummary struct {
+	UserName    string
+	DisplayName string
+	Email       string
+}
+
+// UserDirectory is the read-only account-directory narrow port. assets never
+// reads the account table itself or joins users in SQL: BatchByIDs projects one
+// batch of ids, SearchIDs resolves a free-text admin query to a bounded id
+// list. The port is optional (nil = degrade to user_id only); a directory read
+// failure fails the listing rather than serving a fabricated name.
+type UserDirectory interface {
+	BatchByIDs(ctx context.Context, ids []string) (map[string]UserSummary, error)
+	SearchIDs(ctx context.Context, query string, limit int) ([]string, error)
+}
+
+// RemoteFetcher is the outbound media fetch port the admin salvage path uses
+// to copy an upstream object into the asset store. The injected client owns the
+// SSRF guard, scheme allowlist, body cap and redirect policy; the capability
+// only hands it the source URL and the byte ceiling.
+type RemoteFetcher interface {
+	Fetch(ctx context.Context, sourceURL string, maxBytes int64) ([]byte, error)
+}
+
+// AuditSink is the governance audit seam. AppendTx appends one entry inside the
+// caller's open transaction; Append records one entry outside a transaction
+// (the admin salvage row commit has no open caller tx). capability/audit.Module
+// satisfies both.
+type AuditSink interface {
+	AppendTx(ctx context.Context, txn tx.Tx, entry auditmodel.Entry) error
+	Append(ctx context.Context, entry auditmodel.Entry) error
+}
+
 // Clock is the injected time source.
 type Clock interface {
 	Now() time.Time
@@ -340,6 +382,14 @@ type Deps struct {
 	IDGen        IDGen
 	Local        Local
 
+	// Identity is the optional read-only account directory used to project
+	// display names on the admin resource listing and to resolve a free-text
+	// user query. A nil port degrades to user_id-only projection.
+	Identity UserDirectory
+	// Fetcher is the optional outbound media fetch port for the admin salvage
+	// path. A nil port fails closed when salvage requests an upstream URL.
+	Fetcher RemoteFetcher
+
 	// LocationBackendResolver maps a bound placement snapshot to its live object
 	// driver. It is the one per-location backend seam; the capability never builds
 	// a driver itself.
@@ -370,5 +420,5 @@ type Deps struct {
 	// Audit receives one governance entry for each resource row actually
 	// deleted (including retry sweeps), in the same transaction as the row
 	// deletion and usage reclaim. It is required: New fails when it is nil.
-	Audit auditmodel.Sink
+	Audit AuditSink
 }

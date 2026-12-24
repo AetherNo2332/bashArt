@@ -153,6 +153,23 @@ WHERE status = 'open' AND expires_at > ?`
 	  WHERE j.resource_id = resources.id AND j.status IN ('pending', 'failed'))
 	ORDER BY delete_sealed_at ASC, id ASC LIMIT ?`
 
+	// selectUnreferencedCandidatesSQL lists active resources older than the cutoff
+	// that still carry no durable reference: no ledger or scope binding, no asset
+	// version, no representation, and no pending/failed deletion job. The order
+	// is stable (oldest created first, then id) so a capped batch reclaims the
+	// longest-orphaned rows first. The deletion arbitration re-checks references
+	// inside its own transaction before sealing any of these rows.
+	selectUnreferencedCandidatesSQL = `SELECT ` + resourceColumns + `
+	FROM resources
+	WHERE delete_sealed_at = '' AND object_key <> '' AND created_at <= ?
+	AND COALESCE(status, '') NOT IN ('uploading', 'blocked')
+	AND NOT EXISTS (SELECT 1 FROM asset_references ar WHERE ar.resource_id = resources.id)
+	AND NOT EXISTS (SELECT 1 FROM asset_versions v WHERE v.resource_id = resources.id)
+	AND NOT EXISTS (SELECT 1 FROM asset_representations r WHERE r.resource_id = resources.id)
+	AND NOT EXISTS (SELECT 1 FROM resource_deletion_jobs j
+	  WHERE j.resource_id = resources.id AND j.status IN ('pending', 'failed'))
+	ORDER BY created_at ASC, id ASC LIMIT ?`
+
 	selectProbeCandidatesSQL = `SELECT ` + resourceColumns + `
 	FROM resources
 	WHERE kind IN ('video', 'image') AND probed_at = '' AND object_key <> ''

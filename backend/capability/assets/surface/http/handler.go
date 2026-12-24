@@ -67,6 +67,7 @@ type AdminResources interface {
 	ReadResourceStreamAsAdmin(ctx context.Context, resourceID, mode string, start, length int64) (api.Resource, io.ReadCloser, int64, error)
 	ListOffloadJobs(ctx context.Context, filter api.JobFilter) (api.OffloadJobPage, error)
 	ListDeletionJobs(ctx context.Context, filter api.JobFilter) (api.DeletionJobPage, error)
+	AdminSalvage(ctx context.Context, actor string, req api.SalvageRequest) (api.SalvageResult, error)
 }
 
 // UserOSS is the caller-owned OSS settings port (satisfied by assets.Module).
@@ -330,6 +331,10 @@ func (h *Handler) ServeAdminHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveAdmin(w, r, http.MethodGet, h.adminStorageStats)
 	case path == "/assets/admin/resources/delete":
 		h.serveAdmin(w, r, http.MethodPost, h.adminDeleteResources)
+	case path == "/assets/admin/salvage":
+		h.serveAdmin(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
+			h.adminSalvage(w, r, actor)
+		})
 	case path == "/assets/admin/storage/test":
 		h.serveAdmin(w, r, http.MethodPost, h.adminStorageProbe)
 	case path == "/assets/admin/offload-jobs":
@@ -1320,6 +1325,35 @@ func (h *Handler) adminDeleteResources(w http.ResponseWriter, r *http.Request) {
 		result.References = result.References[:4]
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"result": result})
+}
+
+// adminSalvage re-seals an upstream object into the asset store as the live
+// administrator. The actor comes from the admin gate, never from the body; the
+// capability owns the scheme, size, kind and owner validation and the idempotent
+// reference-key replay.
+func (h *Handler) adminSalvage(w http.ResponseWriter, r *http.Request, actor string) {
+	var body struct {
+		SourceURL    string `json:"source_url"`
+		Bytes        []byte `json:"bytes"`
+		OwnerUserID  string `json:"owner_user_id"`
+		Kind         string `json:"kind"`
+		ReferenceKey string `json:"reference_key"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	result, err := h.admin.AdminSalvage(r.Context(), actor, api.SalvageRequest{
+		SourceURL:    body.SourceURL,
+		Bytes:        body.Bytes,
+		OwnerUserID:  body.OwnerUserID,
+		Kind:         body.Kind,
+		ReferenceKey: body.ReferenceKey,
+	})
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"resource": result.Resource, "existing": result.Existing})
 }
 
 // adminStorageProbe runs the backing-store write → read-back → delete self-check

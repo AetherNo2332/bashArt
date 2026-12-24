@@ -19,6 +19,7 @@ import (
 	"bashart/backend/capability/assets/store/internal/query"
 	"bashart/backend/foundation/id"
 	"bashart/backend/foundation/sqldb"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/tx"
 )
 
@@ -188,13 +189,13 @@ func (s *S) ListResourcesAdmin(ctx context.Context, filter api.AdminResourceFilt
 		return api.AdminResourcePage{}, err
 	}
 	defer rows.Close()
-	items := make([]api.Resource, 0)
+	items := make([]api.AdminResourceItem, 0)
 	for rows.Next() {
 		r, err := scanResource(rows)
 		if err != nil {
 			return api.AdminResourcePage{}, err
 		}
-		items = append(items, r)
+		items = append(items, api.AdminResourceItem{Resource: r})
 	}
 	if err := rows.Err(); err != nil {
 		return api.AdminResourcePage{}, err
@@ -529,9 +530,13 @@ func normalizeAdminPage(page, pageSize int) (int, int) {
 func adminResourceWhere(filter api.AdminResourceFilter) (string, []any, error) {
 	var clauses []string
 	var args []any
-	if filter.UserID != "" {
+	switch {
+	case filter.UserID != "":
 		clauses = append(clauses, "user_id = ?")
 		args = append(args, filter.UserID)
+	case len(filter.UserIDs) > 0:
+		clauses = append(clauses, "user_id IN ("+sqltext.Placeholders(len(filter.UserIDs))+")")
+		args = append(args, anySlice(filter.UserIDs)...)
 	}
 	if filter.Kind != "" {
 		clauses = append(clauses, "kind = ?")
@@ -1075,6 +1080,34 @@ func (s *S) ListReclaimCandidates(ctx context.Context, cutoff time.Time, limit i
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// ListUnreferencedCandidates returns up to limit active, reference-free rows
+// committed at or before cutoff, oldest created first.
+func (s *S) ListUnreferencedCandidates(ctx context.Context, cutoff time.Time, limit int) ([]api.Resource, error) {
+	rows, err := s.rows(ctx, selectUnreferencedCandidatesSQL, query.Timestamp(cutoff), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Resource
+	for rows.Next() {
+		r, err := scanResource(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// anySlice converts a string slice to the []any the statement port accepts.
+func anySlice(in []string) []any {
+	out := make([]any, len(in))
+	for i, v := range in {
+		out[i] = v
+	}
+	return out
 }
 
 // BindResourceScope records one opaque ownership scope binding of an owned,

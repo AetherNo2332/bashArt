@@ -107,6 +107,13 @@ type Fake struct {
 	// the next AppendTx fail (and therefore the caller's row write roll back).
 	AuditEntries []auditmodel.Entry
 	FailAudit    error
+
+	// DirectorySearchIDs / DirectorySummaries are the in-memory account directory
+	// double. The call counters prove the admin list resolves owners in one batch.
+	DirectorySearchIDs   []string
+	DirectorySummaries   map[string]api.UserSummary
+	directorySearchCalls int
+	directoryBatchCalls  int
 }
 
 // fakeTx is the non-nil transaction token the fake hands its audit callback.
@@ -123,6 +130,64 @@ func (f *Fake) AppendTx(_ context.Context, txn tx.Tx, entry auditmodel.Entry) er
 	if txn == nil {
 		return errors.New("assets fake: AppendTx requires an open transaction")
 	}
+	f.auditMu.Lock()
+	defer f.auditMu.Unlock()
+	if f.FailAudit != nil {
+		err := f.FailAudit
+		f.FailAudit = nil
+		return err
+	}
+	f.AuditEntries = append(f.AuditEntries, entry)
+	return nil
+}
+
+// SearchIDs implements the read-only account directory: it returns the stated
+// search id list and records one search call.
+func (f *Fake) SearchIDs(_ context.Context, _ string, _ int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.directorySearchCalls++
+	return f.DirectorySearchIDs, nil
+}
+
+// BatchByIDs implements the read-only account directory: it returns the stated
+// summary map and records one batch call (the admin list resolves owners in one
+// batch, never per row).
+func (f *Fake) BatchByIDs(_ context.Context, _ []string) (map[string]api.UserSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.directoryBatchCalls++
+	return f.DirectorySummaries, nil
+}
+
+// AddDirectorySummary records one account summary under the owner id, so a test
+// double never names the port DTO type from outside api/**.
+func (f *Fake) AddDirectorySummary(userID, displayName, userName, email string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.DirectorySummaries == nil {
+		f.DirectorySummaries = map[string]api.UserSummary{}
+	}
+	f.DirectorySummaries[userID] = api.UserSummary{DisplayName: displayName, UserName: userName, Email: email}
+}
+
+// DirectorySearchCalls / DirectoryBatchCalls expose the directory call counters
+// so a test can prove the listing did not look up owners per row.
+func (f *Fake) DirectorySearchCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.directorySearchCalls
+}
+
+func (f *Fake) DirectoryBatchCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.directoryBatchCalls
+}
+
+// Append mirrors AppendTx for a write that has no open caller transaction
+// (the admin salvage row commit). It records the entry outside a transaction.
+func (f *Fake) Append(_ context.Context, entry auditmodel.Entry) error {
 	f.auditMu.Lock()
 	defer f.auditMu.Unlock()
 	if f.FailAudit != nil {
@@ -192,6 +257,7 @@ func NewFake() (*Fake, api.Deps) {
 		},
 		SealKey: sealKey(),
 		Audit:   f,
+		Identity: f,
 	}
 	return f, deps
 }
@@ -1051,6 +1117,86 @@ func (f *Fake) ListReclaimCandidates(_ context.Context, cutoff time.Time, limit 
 	return rows, nil
 }
 
+// ListUnreferencedCandidates mirrors the store's unreferenced-upload sweep in
+// memory: active rows with an object key, committed at or before cutoff, and
+// no ledger, scope, version or representation reference.
+func (f *Fake) ListUnreferencedCandidates(_ context.Context, cutoff time.Time, limit int) ([]api.Resource, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	type candidate struct {
+		createdAt time.Time
+		resource  api.Resource
+	}
+	var candidates []candidate
+	for _, r := range f.Resources {
+		if r.TrashedAt != (time.Time{}) || r.ObjectKey == "" {
+			continue
+		}
+		if r.Status != "" && r.Status != api.ResourceStatusReady {
+			continue
+		}
+		if r.CreatedAt.After(cutoff) {
+			continue
+		}
+		if len(f.ResourceScopes[r.ID]) > 0 {
+			continue
+		}
+		referenced := false
+		for _, ref := range f.AssetRefs {
+			if ref.ResourceID == r.ID {
+				referenced = true
+				break
+			}
+		}
+		if referenced {
+			continue
+		}
+		hasVersion := false
+		for _, v := range f.Versions {
+			if v.ResourceID == r.ID {
+				hasVersion = true
+				break
+			}
+		}
+		if hasVersion {
+			continue
+		}
+		hasRep := false
+		for _, reps := range f.Reps {
+			for _, rep := range reps {
+				if rep.ResourceID == r.ID {
+					hasRep = true
+					break
+				}
+			}
+			if hasRep {
+				break
+			}
+		}
+		if hasRep {
+			continue
+		}
+		candidates = append(candidates, candidate{createdAt: r.CreatedAt, resource: f.enrichResource(r)})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if !candidates[i].createdAt.Equal(candidates[j].createdAt) {
+			return candidates[i].createdAt.Before(candidates[j].createdAt)
+		}
+		return candidates[i].resource.ID < candidates[j].resource.ID
+	})
+	rows := make([]api.Resource, 0, len(candidates))
+	for _, c := range candidates {
+		rows = append(rows, c.resource)
+	}
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows, nil
+}
+
 // SwitchResourceToObjectStorage switches a local resource that still points at
 // expectedObjectKey to object storage.
 func (f *Fake) SwitchResourceToObjectStorage(_ context.Context, userID, resourceID, expectedObjectKey string, _ time.Time) (bool, error) {
@@ -1126,8 +1272,21 @@ func (f *Fake) ListResourcesAdmin(_ context.Context, filter api.AdminResourceFil
 	matched := make([]api.Resource, 0, len(f.Resources))
 	for _, r := range f.Resources {
 		r = f.enrichResource(r)
-		if filter.UserID != "" && r.UserID != filter.UserID {
-			continue
+		if filter.UserID != "" {
+			if r.UserID != filter.UserID {
+				continue
+			}
+		} else if len(filter.UserIDs) > 0 {
+			matchedOwner := false
+			for _, id := range filter.UserIDs {
+				if r.UserID == id {
+					matchedOwner = true
+					break
+				}
+			}
+			if !matchedOwner {
+				continue
+			}
 		}
 		if filter.Kind != "" && r.Kind != filter.Kind {
 			continue
@@ -1193,8 +1352,10 @@ func (f *Fake) ListResourcesAdmin(_ context.Context, filter api.AdminResourceFil
 	if end > len(matched) {
 		end = len(matched)
 	}
-	items := make([]api.Resource, 0, end-start)
-	items = append(items, matched[start:end]...)
+	items := make([]api.AdminResourceItem, 0, end-start)
+	for _, r := range matched[start:end] {
+		items = append(items, api.AdminResourceItem{Resource: r})
+	}
 	return api.AdminResourcePage{Items: items, Total: total, Page: page, PageSize: pageSize}, nil
 }
 
@@ -2272,7 +2433,7 @@ func Run(t *testing.T, newDomain func(Deps) (Domain, error)) {
 		var r4Row api.Resource
 		for _, item := range pending.Items {
 			if item.ID == r4.ID {
-				r4Row = item
+				r4Row = item.Resource
 			}
 		}
 		if !r4Row.DeletionPending || r4Row.DeletionError != "oss down" {

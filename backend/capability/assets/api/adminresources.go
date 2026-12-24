@@ -49,6 +49,12 @@ type AdminResources interface {
 	// deletion jobs (pending/failed/done). It is the admin operational read
 	// surface for the deletion outbox.
 	ListDeletionJobs(ctx context.Context, filter JobFilter) (DeletionJobPage, error)
+	// AdminSalvage re-seals an upstream object into the asset store and registers
+	// it for OwnerUserID under the idempotency ReferenceKey. The actor is the
+	// live administrator resolved by the admin gate; it never comes from the
+	// request body. Validation fails closed on an insecure scheme, an oversized
+	// object, an unknown kind or an empty owner.
+	AdminSalvage(ctx context.Context, actor string, req SalvageRequest) (SalvageResult, error)
 }
 
 // StorageProbeResult is the admin-facing connection self-check verdict.
@@ -120,11 +126,26 @@ type AdminResourceFilter struct {
 	Sort     string
 	Page     int // default 1
 	PageSize int // default 20, clamp 1..100
+
+	// UserQuery is the free-text account search term. The capability resolves it
+	// through the injected directory port into UserIDs (user_id IN (...)); an
+	// empty query matches every account. UserIDs is the resolved id list the
+	// store filters on; callers only set UserQuery.
+	UserQuery string
+	UserIDs   []string
+}
+
+// AdminResourceItem is one listed resource row plus the read-time display-name
+// projection. UserName is empty when the directory port is absent or the
+// account is unknown; it never falls back to a fabricated name.
+type AdminResourceItem struct {
+	Resource
+	UserName string
 }
 
 // AdminResourcePage is one page of the admin resource listing plus its totals.
 type AdminResourcePage struct {
-	Items    []Resource
+	Items    []AdminResourceItem
 	Total    int64
 	Page     int
 	PageSize int

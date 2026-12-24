@@ -66,4 +66,11 @@ var (
 	// ErrInvalidPolicy rejects an assets runtime policy document that fails
 	// range validation before it is persisted.
 	ErrInvalidPolicy = errclass.NewError(errclass.ClassInvalid, "assets.invalid_policy", "invalid assets policy")
+	// ErrResourceNotReady classifies an admin preview/download against a resource
+	// whose lifecycle status is not ready (still uploading or sealed/blocked).
+	ErrResourceNotReady = errclass.NewError(errclass.ClassConflict, "assets.resource_not_ready", "resource is not ready")
 )
+
+// AdminMaxDeleteBatch caps one administrator delete batch. A larger batch is
+// rejected fail-closed instead of silently truncated.
+const AdminMaxDeleteBatch = 100

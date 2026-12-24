@@ -181,7 +181,7 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 func TestResources_ListPaginatesFiltersAndBindsCaller(t *testing.T) {
 	services := &libraryServices{fakeAdminServices: &fakeAdminServices{}}
 	services.listPage = api.AdminResourcePage{
-		Items:    []api.Resource{{ID: "r1", UserID: "u1"}, {ID: "r2", UserID: "u1"}},
+		Items:    []api.AdminResourceItem{{Resource: api.Resource{ID: "r1", UserID: "u1"}}, {Resource: api.Resource{ID: "r2", UserID: "u1"}}},
 		Total:    7,
 		Page:     2,
 		PageSize: 5,
@@ -646,7 +646,7 @@ func TestStorageProbe_HTTPVerdictsAndErrors(t *testing.T) {
 
 func TestAdminResources_ListAcceptsStateScopeAndSort(t *testing.T) {
 	services := &libraryServices{fakeAdminServices: &fakeAdminServices{}}
-	services.listPage = api.AdminResourcePage{Items: []api.Resource{}, Total: 0, Page: 1, PageSize: 50}
+	services.listPage = api.AdminResourcePage{Items: []api.AdminResourceItem{}, Total: 0, Page: 1, PageSize: 50}
 	handler := newLibraryHandler(t, services)
 
 	rec := httptest.NewRecorder()

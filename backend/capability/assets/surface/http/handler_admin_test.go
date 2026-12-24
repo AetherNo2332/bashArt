@@ -107,6 +107,13 @@ func (f *fakeAdminServices) ReadResourceAsAdmin(_ context.Context, resourceID st
 	return f.fileResource, f.fileData, nil
 }
 
+func (f *fakeAdminServices) AdminSalvage(_ context.Context, _ string, req api.SalvageRequest) (api.SalvageResult, error) {
+	if f.err != nil {
+		return api.SalvageResult{}, f.err
+	}
+	return api.SalvageResult{Resource: f.fileResource}, nil
+}
+
 func (f *fakeAdminServices) ReadResourceStreamAsAdmin(_ context.Context, resourceID, _ string, start, length int64) (api.Resource, io.ReadCloser, int64, error) {
 	if f.err != nil {
 		return api.Resource{}, nil, 0, f.err
@@ -341,7 +348,7 @@ func TestAdmin_RejectsUnauthenticatedAndNonAdmin(t *testing.T) {
 func TestAdmin_ListResourcesForwardsFilterAndPagination(t *testing.T) {
 	services := &fakeAdminServices{
 		page: api.AdminResourcePage{
-			Items: []api.Resource{{ID: "r1", UserID: "u1"}},
+			Items: []api.AdminResourceItem{{Resource: api.Resource{ID: "r1", UserID: "u1"}}},
 			Total: 1, Page: 1, PageSize: 20,
 		},
 	}

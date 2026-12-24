@@ -41,6 +41,10 @@ type rows interface {
 	// or before cutoff, oldest seal first, capped at limit. A row a pending/failed
 	// deletion job still owns is not returned: the retry sweep owns it.
 	ListReclaimCandidates(ctx context.Context, cutoff time.Time, limit int) ([]api.Resource, error)
+	// ListUnreferencedCandidates returns active, reference-free rows committed at
+	// or before cutoff, oldest created first, capped at limit. The deletion
+	// arbitration re-checks references inside its own transaction before sealing.
+	ListUnreferencedCandidates(ctx context.Context, cutoff time.Time, limit int) ([]api.Resource, error)
 }
 
 // objects is the narrow physical-delete port.
@@ -387,6 +391,37 @@ func (t *T) ReclaimTrash(ctx context.Context, cutoff time.Time, limit int) (int,
 		limit = t.batch
 	}
 	candidates, err := t.rows.ListReclaimCandidates(ctx, cutoff, limit)
+	if err != nil {
+		return 0, internal.StoreError(err)
+	}
+	reclaimed := 0
+	var firstErr error
+	for _, candidate := range candidates {
+		result, deleteErr := t.Delete(ctx, candidate.UserID, []string{candidate.ID})
+		if deleteErr != nil {
+			if firstErr == nil {
+				firstErr = deleteErr
+			}
+			continue
+		}
+		if len(result.Deleted) == 1 {
+			reclaimed++
+		}
+	}
+	return reclaimed, firstErr
+}
+
+// ReclaimUnreferenced runs one unreferenced-upload retention sweep: active rows
+// committed at or before cutoff that still carry no durable reference are purged
+// through the existing Delete arbitration. The arbitration re-checks the ledger,
+// version and representation references inside its own transaction, so a row
+// that became referenced after the candidate snapshot survives. A single failing
+// resource never aborts the batch; the first error is reported after the run.
+func (t *T) ReclaimUnreferenced(ctx context.Context, cutoff time.Time, limit int) (int, error) {
+	if limit <= 0 {
+		limit = t.batch
+	}
+	candidates, err := t.rows.ListUnreferencedCandidates(ctx, cutoff, limit)
 	if err != nil {
 		return 0, internal.StoreError(err)
 	}

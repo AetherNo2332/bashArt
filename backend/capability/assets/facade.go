@@ -81,6 +81,15 @@ const (
 // 30-day default, an explicit 0 disables the sweep).
 const ReclaimBatch = 100
 
+// Unreferenced-upload retention sweep: active, reference-free rows older than the
+// orphan grace are purged through the existing deletion arbitration. At most 100
+// candidates per run, oldest created first. The grace window is a fixed caliber
+// here; it is not an assets policy key.
+const (
+	UnreferencedGrace = 7 * 24 * time.Hour
+	UnreferencedBatch = 100
+)
+
 // OSS-offload fallback: a 10 GiB local budget, at least 5 GiB free on disk, a
 // shared 5 minute / 3 failure breaker that opens for 5 minutes, and a 15 minute
 // retention of the local copy after a successful transfer.
