@@ -13,6 +13,7 @@ export type {
   LogicalModelCatalogPort,
   LogicalModelDefaultsAdminPort,
   LogicalModelDefaultsPort,
+  LogicalModelSimulationPort,
 } from './ports'
 export type {
   AdminModelDTO,
@@ -24,6 +25,9 @@ export type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  LogicalModelSimulationIntentDTO,
+  LogicalModelSimulationResultDTO,
+  LogicalModelSimulationCandidateDTO,
   ModelDefaultResolveWire,
   ModelDefaultRowWire,
   ModelDefaultSettingView,

@@ -43,6 +43,9 @@ import type {
   LogicalModelAdminWritePort,
   LogicalModelDefaultsAdminPort,
   LogicalModelDetailDTO,
+  LogicalModelSimulationIntentDTO,
+  LogicalModelSimulationResultDTO,
+  LogicalModelSimulationPort,
   UserGroup,
 } from '@/capabilities/logicalmodel'
 import type { AdminDirectoryPort, AdminUserDetailWire } from '@/capabilities/identity'
@@ -133,6 +136,7 @@ import type {
   ProviderProbeUnavailable,
   ModelCatalogPorts,
   ModelCatalogUnavailable,
+  LogicalSimulationPorts,
   PaymentOrderPorts,
   PaymentChannelPorts,
   BillingPorts,
@@ -303,6 +307,8 @@ type LogicalRevisionDraft = Parameters<AdminPorts['publishLogicalRevision']>[1]
 type LogicalRouteDraft = Parameters<AdminPorts['saveLogicalRoute']>[0]
 type LogicalPriceSKUDraft = Parameters<AdminPorts['saveLogicalPriceSKU']>[0]
 type LogicalModelDetailView = NonNullable<Awaited<ReturnType<AdminPorts['getLogicalModelDetail']>>>
+type LogicalSimulationIntent = Parameters<AdminPorts['simulateLogicalModel']>[1]
+type LogicalSimulationResult = Awaited<ReturnType<AdminPorts['simulateLogicalModel']>>
 
 /** 服务商目录向导域类型：从门面 AdminPorts 签名派生，避免越写域改 features/admin/index.ts。 */
 type ProviderCatalogInstallDraft = Parameters<AdminPorts['installProviderCatalog']>[1]
@@ -1249,9 +1255,20 @@ function logicalDetailFromDto(dto: LogicalModelDetailDTO): LogicalModelDetailVie
       id: dto.model.id,
       code: dto.model.code,
       name: dto.model.name,
+      icon: dto.model.icon ?? '',
+      description: dto.model.description ?? '',
       capability: dto.model.capability,
       enabled: dto.model.enabled,
+      sortOrder: dto.model.sort_order ?? 0,
+      pricePolicy: dto.model.price_policy ?? '',
+      billingMode: dto.model.billing_mode ?? '',
+      unitPriceMicrocredits: dto.model.unit_price_microcredits ?? 0,
+      inputPriceMicrocredits: dto.model.input_price_microcredits ?? 0,
+      outputPriceMicrocredits: dto.model.output_price_microcredits ?? 0,
+      cachedPriceMicrocredits: dto.model.cached_price_microcredits ?? 0,
+      cacheWritePriceMicrocredits: dto.model.cache_write_price_microcredits ?? 0,
       revisionSequence: dto.model.revision_sequence,
+      activeRevisionId: dto.model.active_revision_id ?? '',
       updatedAt: dto.model.updated_at,
     },
     revision:
@@ -1674,7 +1691,8 @@ export function createAdminCapabilityPorts(
   groups: GroupDirectoryAdminPort &
     Pick<LogicalModelAdminPort, 'listModels'> &
     LogicalModelAdminWritePort &
-    LogicalModelAdminDetailPort,
+    LogicalModelAdminDetailPort &
+    LogicalModelSimulationPort,
   /**
    * assets 管理面；同一适配器还承载 assets.policy 策略管理轴（`AssetsPolicyAdminPort`）：
    * 策略方法按需探测（`typeof ... === 'function'`），未实现时沿用 fallback 的诚实不可用回退。
@@ -2591,6 +2609,27 @@ export function createAdminCapabilityPorts(
             code: m.code,
             capability: m.capability,
             status: m.enabled ? 'enabled' : 'disabled',
+            icon: '',
+            description: '',
+            sortOrder: 0,
+            pricePolicy: m.price_policy ?? '',
+            billingMode: m.billing_mode ?? '',
+            activeRevisionId: m.active_revision_id ?? '',
+            routeAvailable: m.route_available ?? false,
+            routeError: m.route_error ?? '',
+            capabilitySourceError: m.capability_source_error ?? '',
+            routeViews: (m.routes ?? []).map((route) => ({
+              routeId: route.route_id,
+              channelModelId: route.channel_model_id,
+              channelId: route.channel_id,
+              enabled: route.enabled,
+              priority: route.priority,
+              weight: route.weight,
+              channelEnabled: route.channel_enabled,
+              channelModelEnabled: route.channel_model_enabled,
+              capabilityConflict: route.capability_conflict ?? false,
+              reason: route.reason ?? '',
+            })),
             revision: m.revision_sequence,
             time: m.updated_at,
             ...(protocolId ? { protocolId } : {}),
@@ -2683,6 +2722,37 @@ export function createAdminCapabilityPorts(
       }
     },
 
+  }
+
+  // ── LogicalSimulationPorts 轴实现 ───────────────────────────────────
+  const axisLogicalSimulation: LogicalSimulationPorts = {
+    async simulateLogicalModel(modelId, intent): Promise<LogicalSimulationResult> {
+      const wire = await groups.simulateModel(modelId, intent satisfies LogicalModelSimulationIntentDTO)
+      return {
+        modelId: wire.model_id,
+        capability: wire.capability,
+        operation: wire.operation,
+        productMatch: wire.product_match,
+        productMatchReasons: wire.product_match_reasons ?? [],
+        selectedRouteId: wire.selected_route_id ?? '',
+        candidates: (wire.candidates ?? []).map((candidate) => ({
+          routeId: candidate.route_id,
+          channelModelId: candidate.channel_model_id,
+          channelId: candidate.channel_id,
+          enabled: candidate.enabled,
+          priority: candidate.priority,
+          weight: candidate.weight,
+          channelEnabled: candidate.channel_enabled,
+          channelModelEnabled: candidate.channel_model_enabled,
+          capabilityConfigJson: candidate.capability_config_json ?? '',
+          inPool: candidate.in_pool,
+          matched: candidate.matched,
+          selected: candidate.selected,
+          reasons: candidate.reasons ?? [],
+        })),
+        errorCategory: wire.error_category ?? '',
+      }
+    },
   }
 
   // ── PaymentOrderPorts 轴实现 ───────────────────────────────────────────
@@ -3390,6 +3460,7 @@ export function createAdminCapabilityPorts(
     ...axisModelBatch,
     ...axisProviderProbe,
     ...axisModelCatalog,
+    ...axisLogicalSimulation,
     ...axisPaymentOrder,
     ...axisPaymentChannel,
     ...axisBilling,

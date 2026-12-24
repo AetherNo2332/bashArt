@@ -258,22 +258,16 @@ describe('admin 配置对象注册表', () => {
     expect(config?.detail?.rowIdKey).toBe('id')
   })
 
-  test('logical-models 声明新建 / 编辑 / 发布修订 / 路由 / SKU / 归档动作', () => {
+  test('logical-models 声明新建与编辑 / 归档行内动作；发布修订 / 线路 / SKU 由面板编辑器闭环承载', () => {
     const config = configById('logical-models')
     expect(config).toBeDefined()
     expect(config?.actions?.map((action) => action.intent)).toEqual(['createLogicalModel'])
     expect(config?.rowActions?.map((action) => action.key)).toEqual([
       'edit',
-      'publish',
-      'routes',
-      'skus',
       'archive',
     ])
     expect(config?.rowActions?.map((action) => action.intent)).toEqual([
       'editLogicalModel',
-      'publishLogicalRevision',
-      'manageLogicalRoutes',
-      'manageLogicalSkus',
       'archiveLogicalModel',
     ])
   })

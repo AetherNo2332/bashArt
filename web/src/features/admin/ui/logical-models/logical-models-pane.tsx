@@ -1,0 +1,134 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { MessageKey } from '@/i18n/generated/registry'
+import { useT } from '@/i18n/react'
+import { FlaskConical, Pencil, Plus, Power, Search, Trash2 } from 'lucide-react'
+import { Button } from '@/shared/ui/button'
+import { Input } from '@/shared/ui/input'
+import { Notice } from '@/shared/ui/notice'
+import { Tag, type TagTone } from '@/shared/ui/tag'
+import { useLogicalModels } from '../../hooks/use-logical-models'
+import {
+  availableRouteCount,
+  filterLogicalModels,
+  logicalModelDraftFromDetail,
+  logicalModelDraftFromRow,
+  logicalModelStatus,
+  pageLogicalModels,
+  simulationIntentFromDetail,
+  type LogicalModelFormDraft,
+  type LogicalModelStatusKey,
+} from '../../model/logical-model-form'
+import type { AdminActionResult, AdminPorts } from '../../model/ports'
+import type { AdminRow, LogicalSimulationIntent } from '../../model/types'
+import { WorkspacePagination } from '../channels/pagination'
+import { ResultFailureNotice, WorkspaceConfirm } from '../channels/dialog'
+import { CapabilityTag, ModelIconBox } from '../channels/shared-cells'
+import { LogicalModelEditor } from './logical-model-editor'
+import { LogicalSimulationDialog } from './logical-simulation-dialog'
+
+const STATUS_LABEL_KEYS: Record<LogicalModelStatusKey, MessageKey> = {
+  disabled: 'admin.logicalModel.status.disabled',
+  capabilitySource: 'admin.logicalModel.status.capabilitySource',
+  routeError: 'admin.logicalModel.status.routeError',
+  noRoute: 'admin.logicalModel.status.noRoute',
+  available: 'admin.logicalModel.status.available',
+}
+
+const STATUS_TONES: Record<LogicalModelStatusKey, TagTone> = {
+  disabled: 'default',
+  capabilitySource: 'warning',
+  routeError: 'warning',
+  noRoute: 'warning',
+  available: 'success',
+}
+
+export function LogicalModelsPane(props: { ports: AdminPorts }) {
+  const t = useT()
+  const ctrl = useLogicalModels(props.ports)
+  const [keyword, setKeyword] = useState('')
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const [editor, setEditor] = useState<{ id: string | null; draft: LogicalModelFormDraft } | null>(null)
+  const [simulation, setSimulation] = useState<{ id: string; intent: LogicalSimulationIntent; specJson: string } | null>(null)
+  const [archiveRow, setArchiveRow] = useState<AdminRow | null>(null)
+  const [notice, setNotice] = useState<AdminActionResult | null>(null)
+  const [opening, setOpening] = useState(false)
+
+  const filtered = useMemo(() => filterLogicalModels(ctrl.rows, keyword), [ctrl.rows, keyword])
+  const visible = pageLogicalModels(filtered, page, pageSize)
+  useEffect(() => { setPage(1) }, [keyword, pageSize])
+  useEffect(() => {
+    const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
+    if (page > pages) setPage(pages)
+  }, [filtered.length, page, pageSize])
+
+  const openEditor = async (row?: AdminRow) => {
+    setOpening(true)
+    const detail = row ? await ctrl.loadDetail(String(row.id)) : null
+    const draft = detail ? logicalModelDraftFromDetail(detail) : logicalModelDraftFromRow(row ?? {})
+    setOpening(false)
+    if (detail || !row) setEditor({ id: row ? String(row.id) : null, draft })
+  }
+  const openCreate = () => setEditor({ id: null, draft: logicalModelDraftFromRow({ sortOrder: ctrl.rows.length }) })
+  const openSimulation = async (row: AdminRow) => {
+    const detail = await ctrl.loadDetail(String(row.id))
+    const intent = detail ? simulationIntentFromDetail(detail) : null
+    if (detail && intent) setSimulation({ id: String(row.id), intent, specJson: detail.revision?.capabilitySpecJson ?? '' })
+  }
+  const toggle = async (row: AdminRow) => {
+    const result = await ctrl.toggle(row)
+    setNotice(result)
+    if (result.ok) await ctrl.reload()
+  }
+  const confirmArchive = async () => {
+    if (!archiveRow) return
+    const result = await ctrl.archive(String(archiveRow.id))
+    setNotice(result)
+    setArchiveRow(null)
+    if (result.ok) await ctrl.reload()
+  }
+
+  return <div className="flex flex-col gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="relative min-w-64 flex-1">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" />
+        <Input className="pl-8" value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder={t('admin.logicalModel.search')} aria-label={t('admin.logicalModel.search')} />
+      </div>
+      <Button onClick={openCreate} disabled={ctrl.busy || opening}><Plus className="size-4" />{t('admin.logicalModel.create')}</Button>
+    </div>
+    {notice && !notice.ok ? <ResultFailureNotice result={notice} /> : null}
+    {ctrl.error ? <Notice tone="danger">{ctrl.error}</Notice> : null}
+    <div className="overflow-x-auto rounded-md border border-line bg-surface">
+      <table className="w-full min-w-[1100px] text-left text-ui">
+        <thead className="border-b border-line bg-raised text-caption text-muted"><tr>
+          {[t('admin.logicalModel.columns.model'), t('admin.logicalModel.columns.capability'), t('admin.logicalModel.columns.creation'), t('admin.logicalModel.columns.routes'), t('admin.logicalModel.columns.price'), t('admin.logicalModel.columns.status'), t('admin.column.actions')].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}
+        </tr></thead>
+        <tbody>{visible.map((row) => {
+          const routes = Array.isArray(row.routeViews) ? (row.routeViews as Record<string, unknown>[]) : []
+          const available = availableRouteCount(row)
+          const statusKey = logicalModelStatus(row, available)
+          const statusReason = String(row.capabilitySourceError ?? '') || String(row.routeError ?? '')
+          return <tr key={String(row.id)} className="border-b border-line last:border-0 hover:bg-raised">
+            <td className="px-3 py-2"><div className="flex items-center gap-2"><ModelIconBox label={String(row.name ?? '')} /><div><div className="font-medium">{String(row.name)}</div><div className="font-mono text-caption text-muted">{String(row.code)}</div></div></div></td>
+            <td className="px-3 py-2"><CapabilityTag capability={String(row.capability)} /></td>
+            <td className="max-w-64 px-3 py-2 text-caption text-muted">{row.activeRevisionId ? t('admin.logicalModel.revisionCount', { count: String(row.revision) }) : t('admin.logicalModel.noRevision')}</td>
+            <td className="px-3 py-2">{t('admin.logicalModel.routeCount', { available: String(available), total: String(routes.length) })}{statusReason ? <div className="text-caption text-danger">{statusReason}</div> : null}</td>
+            <td className="px-3 py-2 text-caption"><div>{String(row.pricePolicy || '--')} / {String(row.billingMode || '--')}</div><div className="text-muted">{row.unitPriceMicrocredits === undefined ? t('admin.logicalModel.priceInDetail') : t('admin.logicalModel.unitPrice', { price: String(row.unitPriceMicrocredits) })}</div></td>
+            <td className="px-3 py-2"><Tag tone={STATUS_TONES[statusKey]}>{t(STATUS_LABEL_KEYS[statusKey])}</Tag></td>
+            <td className="px-3 py-2"><div className="flex flex-wrap gap-1">
+              <Button size="sm" variant="ghost" disabled={ctrl.busy || opening} onClick={() => void openEditor(row)}><Pencil className="size-3.5" />{t('admin.common.edit')}</Button>
+              <Button size="sm" variant="ghost" disabled={ctrl.busy} onClick={() => void openSimulation(row)}><FlaskConical className="size-3.5" />{t('admin.logicalModel.simulate')}</Button>
+              <Button size="sm" variant="ghost" disabled={ctrl.busy} onClick={() => void toggle(row)}><Power className="size-3.5" />{t(statusKey === 'disabled' ? 'admin.channelWorkspace.toggleEnable' : 'admin.channelWorkspace.toggleDisable')}</Button>
+              <Button size="sm" variant="ghost" disabled={ctrl.busy} onClick={() => setArchiveRow(row)}><Trash2 className="size-3.5" />{t('admin.common.delete')}</Button>
+            </div></td>
+          </tr>
+        })}</tbody>
+      </table>
+      {visible.length === 0 ? <p className="p-6 text-center text-caption text-muted">{t(ctrl.loading ? 'admin.channelWorkspace.loading' : 'admin.common.emptyTitle')}</p> : null}
+      <WorkspacePagination page={page} pageSize={pageSize} total={filtered.length} onPageChange={setPage} onPageSizeChange={setPageSize} />
+    </div>
+    {editor ? <LogicalModelEditor id={editor.id} initial={editor.draft} channelModels={ctrl.channelModels} busy={ctrl.busy} onClose={() => setEditor(null)} onSubmit={(draft) => ctrl.save(editor.id, draft)} /> : null}
+    {simulation ? <LogicalSimulationDialog modelId={simulation.id} initialIntent={simulation.intent} specJson={simulation.specJson} busy={ctrl.busy} onClose={() => setSimulation(null)} onSimulate={(intent) => ctrl.simulate(simulation.id, intent)} /> : null}
+    <WorkspaceConfirm open={archiveRow !== null} title={t('admin.logicalModel.archiveTitle')} description={t('admin.logicalModel.archiveBody')} confirmLabel={t('admin.common.delete')} danger busy={ctrl.busy} onCancel={() => setArchiveRow(null)} onConfirm={() => void confirmArchive()} />
+  </div>
+}

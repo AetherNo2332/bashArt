@@ -27,6 +27,7 @@ import { ResponseInterceptionPane } from './response-interception-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
 import { ChannelsWorkspace } from './channels/channels-workspace'
+import { LogicalModelsPane } from './logical-models/logical-models-pane'
 import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
 
 /**
@@ -45,6 +46,7 @@ function ConfigBody(props: {
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
+  if (props.config.id === 'logical-models') return <LogicalModelsPane ports={props.ports} />
   if (props.config.id === 'payment-channels') return <PaymentChannelsPane ports={props.ports} />
   if (props.config.id === 'payment-products') return <PaymentProductsPane ports={props.ports} />
   if (props.config.id === 'payment-settings') return <PaymentSettingsPane ports={props.ports} />

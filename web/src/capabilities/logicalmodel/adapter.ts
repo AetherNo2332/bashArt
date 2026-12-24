@@ -21,6 +21,8 @@ import type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  LogicalModelSimulationIntentDTO,
+  LogicalModelSimulationResultDTO,
   LogicalPriceSKUWriteInput,
   LogicalRevisionPublishInput,
   LogicalRouteWriteInput,
@@ -40,6 +42,7 @@ import type {
   LogicalModelCatalogPort,
   LogicalModelDefaultsAdminPort,
   LogicalModelDefaultsPort,
+  LogicalModelSimulationPort,
 } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
@@ -53,6 +56,7 @@ export interface LogicalModelAdapter
   extends LogicalModelAdminPort,
     LogicalModelAdminWritePort,
     LogicalModelAdminDetailPort,
+    LogicalModelSimulationPort,
     LogicalModelCatalogPort,
     LogicalModelDefaultsPort,
     LogicalModelDefaultsAdminPort,
@@ -189,11 +193,11 @@ function toModelWire(input: LogicalModelWriteInput) {
     sort_order: input.sortOrder,
     price_policy: input.pricePolicy.trim(),
     billing_mode: input.billingMode.trim(),
-    unit_price_microcredits: 0,
-    input_price_microcredits: 0,
-    output_price_microcredits: 0,
-    cached_price_microcredits: 0,
-    cache_write_price_microcredits: 0,
+    unit_price_microcredits: input.unitPriceMicrocredits ?? 0,
+    input_price_microcredits: input.inputPriceMicrocredits ?? 0,
+    output_price_microcredits: input.outputPriceMicrocredits ?? 0,
+    cached_price_microcredits: input.cachedPriceMicrocredits ?? 0,
+    cache_write_price_microcredits: input.cacheWritePriceMicrocredits ?? 0,
   }
 }
 
@@ -399,6 +403,23 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
           routes: wire.routes ?? [],
           price_skus: wire.price_skus ?? [],
         }
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async simulateModel(modelId, intent, signal) {
+      try {
+        return await requestJson<LogicalModelSimulationResultDTO>(
+          joinUrl(baseUrl, `/admin/logical-models/${encodeURIComponent(modelId)}/simulate`),
+          {
+            method: 'POST',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(intent satisfies LogicalModelSimulationIntentDTO),
+          },
+          fetchImpl,
+        )
       } catch (err) {
         throw normalize(err)
       }

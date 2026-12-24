@@ -34,6 +34,7 @@ import type { MailPorts, MailUnavailable } from './axes/mail'
 import type { ProviderPorts, ProviderUnavailable } from './axes/provider'
 import type { ProviderProbePorts, ProviderProbeUnavailable, UpstreamCandidateRow, ProbeRow } from './axes/provider-probe'
 import type { ModelCatalogPorts, ModelCatalogUnavailable } from './axes/model-catalog'
+import type { LogicalSimulationPorts } from './axes/logical-simulation'
 import type { PaymentOrderPorts } from './axes/payment-order'
 import type { PaymentChannelPorts, PaymentChannelUnavailable } from './axes/payment-channel'
 import type { BillingPorts } from './axes/billing'
@@ -66,6 +67,7 @@ export type { MailPorts, MailUnavailable }
 export type { ProviderPorts, ProviderUnavailable }
 export type { ProviderProbePorts, ProviderProbeUnavailable, UpstreamCandidateRow, ProbeRow }
 export type { ModelCatalogPorts, ModelCatalogUnavailable }
+export type { LogicalSimulationPorts } from './axes/logical-simulation'
 export type { PaymentOrderPorts }
 export type { PaymentChannelPorts, PaymentChannelUnavailable }
 export type { BillingPorts }
@@ -105,6 +107,7 @@ export interface AdminPorts extends
   ProviderPorts,
   ProviderProbePorts,
   ModelCatalogPorts,
+  LogicalSimulationPorts,
   PaymentOrderPorts,
   PaymentChannelPorts,
   BillingPorts,

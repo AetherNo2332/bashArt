@@ -184,6 +184,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
     deleteLogicalRoute: async () => UNAVAILABLE_WRITE,
     saveLogicalPriceSKU: async () => UNAVAILABLE_WRITE,
     deleteLogicalPriceSKU: async () => UNAVAILABLE_WRITE,
+    simulateLogicalModel: async () => { throw UNAVAILABLE_FAILURE },
     listChannelHealth: async () => null,
     listChannelModelHealth: async () => null,
     toggleChannelModel: async () => UNAVAILABLE_WRITE,

@@ -424,6 +424,8 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     route: '/admin/logical-models',
     titleKey: 'admin.config.logical-models.title',
     descriptionKey: 'admin.config.logical-models.description',
+    // 逻辑模型目录由 LogicalModelsPane 专有面板承载：模型 / 修订 / 供应线路 / 价格 SKU
+    // 都在面板内的编辑器闭环完成，注册表只保留页面形态与目录读端口，不重复声明被面板覆盖的通用动作。
     kind: 'list',
     port: 'listLogicalModels',
     columns: [
@@ -438,9 +440,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     ],
     rowActions: [
       { key: 'edit', labelKey: 'admin.common.edit', variant: 'outline', intent: 'editLogicalModel' },
-      { key: 'publish', labelKey: 'admin.logicalModel.action.publish', variant: 'outline', intent: 'publishLogicalRevision' },
-      { key: 'routes', labelKey: 'admin.logicalModel.action.routes', variant: 'ghost', intent: 'manageLogicalRoutes' },
-      { key: 'skus', labelKey: 'admin.logicalModel.action.skus', variant: 'ghost', intent: 'manageLogicalSkus' },
       { key: 'archive', labelKey: 'admin.common.delete', variant: 'danger', intent: 'archiveLogicalModel' },
     ],
   },

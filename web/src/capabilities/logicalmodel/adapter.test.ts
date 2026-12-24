@@ -798,3 +798,47 @@ describe('capabilities/logicalmodel 系统默认模型管理端口', () => {
     expect(calls).toHaveLength(0)
   })
 })
+
+describe('capabilities/logicalmodel 线路模拟端口', () => {
+  test('simulateModel POST 模拟端点并透传能力 / 操作 / 输入，回传候选结果', async () => {
+    const result = {
+      model_id: 'lm-1',
+      capability: 'image',
+      operation: 'text_to_image',
+      product_match: true,
+      product_match_reasons: ['pool open'],
+      selected_route_id: 'route-1',
+      candidates: [
+        {
+          route_id: 'route-1',
+          channel_model_id: 'cm-1',
+          channel_id: 'c1',
+          enabled: true,
+          priority: 5,
+          weight: 9,
+          channel_enabled: true,
+          channel_model_enabled: true,
+          in_pool: true,
+          matched: true,
+          selected: true,
+          reasons: ['matched'],
+        },
+      ],
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, result))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.simulateModel('lm-1', { capability: 'image', operation: 'text_to_image', input: { size: 1 } })
+
+    expect(got).toEqual(result)
+    expect(calls[0]?.input).toBe('/admin/logical-models/lm-1/simulate')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ capability: 'image', operation: 'text_to_image', input: { size: 1 } })
+  })
+
+  test('simulateModel 403 归一为 forbidden，不吞成成功', async () => {
+    const { fetchImpl } = fakeFetch(() => jsonResponse(403, { code: 'logicalmodel.forbidden', message: 'denied' }))
+    await expect(makeAdapter(fetchImpl).simulateModel('lm-1', { capability: 'image', operation: 'text_to_image' }))
+      .rejects.toMatchObject({ kind: 'forbidden', status: 403 })
+  })
+})

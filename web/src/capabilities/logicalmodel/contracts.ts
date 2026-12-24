@@ -104,6 +104,21 @@ export interface AdminModelDTO {
   source_channel_model_id?: string
   price_policy?: string
   billing_mode?: string
+  route_available?: boolean
+  route_error?: string
+  capability_source_error?: string
+  routes?: Array<{
+    route_id: string
+    channel_model_id: string
+    channel_id: string
+    enabled: boolean
+    priority: number
+    weight: number
+    channel_enabled: boolean
+    channel_model_enabled: boolean
+    capability_conflict?: boolean
+    reason?: string
+  }>
   updated_at: string
 }
 
@@ -118,6 +133,47 @@ export interface LogicalModelWriteInput {
   sortOrder: number
   pricePolicy: string
   billingMode: string
+  unitPriceMicrocredits?: number
+  inputPriceMicrocredits?: number
+  outputPriceMicrocredits?: number
+  cachedPriceMicrocredits?: number
+  cacheWritePriceMicrocredits?: number
+}
+
+/** 线路模拟意图：后端只接受 capability / operation / input，不接受 options。 */
+export interface LogicalModelSimulationIntentDTO {
+  capability: string
+  operation: string
+  input?: Record<string, number>
+}
+
+export interface LogicalModelSimulationCandidateDTO {
+  route_id: string
+  channel_model_id: string
+  channel_id: string
+  enabled: boolean
+  priority: number
+  weight: number
+  channel_enabled: boolean
+  channel_model_enabled: boolean
+  capability_config_json?: string
+  capability_spec_json?: string
+  in_pool: boolean
+  matched: boolean
+  selected: boolean
+  reasons?: string[]
+}
+
+/** `POST /admin/logical-models/{id}/simulate` 只读诊断结果。 */
+export interface LogicalModelSimulationResultDTO {
+  model_id: string
+  capability: string
+  operation: string
+  product_match: boolean
+  product_match_reasons?: string[]
+  selected_route_id?: string
+  candidates: LogicalModelSimulationCandidateDTO[]
+  error_category?: string
 }
 
 /** 发布修订写输入（空串原样下发，后端补 `{}`）。 */

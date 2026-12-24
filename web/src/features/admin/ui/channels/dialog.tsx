@@ -65,7 +65,7 @@ export function WorkspaceDialog(props: {
 
 /** 分类化失败提示：机器可读 kind 译为主文案，后端 message 原样补充，不吞失败。 */
 export function ResultFailureNotice(props: {
-  result: { ok: false; kind: string; message: string }
+  result: { ok: boolean; kind: string; message: string }
 }) {
   const t = useT()
   const text = [t(failureKey(props.result.kind)), props.result.message].filter(Boolean).join(': ')

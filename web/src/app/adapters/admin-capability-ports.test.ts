@@ -31,6 +31,7 @@ import type {
   FeedbackAdminPorts,
   ProviderCatalogPorts,
   AdminRow,
+  AdminListPage,
   AdminUserGroupDraft,
   LogicalModelDraft,
   LogicalPriceSKUDraft,
@@ -44,6 +45,7 @@ import type {
   LogicalModelAdminPort,
   LogicalModelAdminWritePort,
   LogicalModelDetailDTO,
+  LogicalModelSimulationPort,
   UserGroup,
   UserGroupWriteInput,
 } from '@/capabilities/logicalmodel'
@@ -146,7 +148,8 @@ function groupFromInput(input: UserGroupWriteInput): UserGroup {
 type AdminGroupsPort = GroupDirectoryAdminPort &
   Pick<LogicalModelAdminPort, 'listModels'> &
   LogicalModelAdminWritePort &
-  LogicalModelAdminDetailPort
+  LogicalModelAdminDetailPort &
+  LogicalModelSimulationPort
 
 /** 内存分组目录假端口：记录 create / update / delete 与渠道授权调用，可按需抛分类错误。 */
 function fakeGroups(models: AdminModelDTO[] = []) {
@@ -213,6 +216,16 @@ function fakeGroups(models: AdminModelDTO[] = []) {
     async getAdminModelDetail(id) {
       writeCalls.push({ method: 'getAdminModelDetail', id })
       return detail
+    },
+    async simulateModel(modelId) {
+      writeCalls.push({ method: 'simulateModel', id: modelId })
+      return {
+        model_id: modelId,
+        capability: 'image',
+        operation: 'text_to_image',
+        product_match: true,
+        candidates: [],
+      } as Awaited<ReturnType<LogicalModelSimulationPort['simulateModel']>>
     },
   }
   return {
@@ -1761,7 +1774,25 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
 
   test('listLogicalModels 映射 enabled→status、revision_sequence→revision、updated_at→time，并按 source_channel_model_id 解析 protocolId', async () => {
     const groups = fakeGroups([
-      model({ id: 'lm-1', enabled: true, revision_sequence: 7, updated_at: '2026-12-20T10:00:00Z', source_channel_model_id: 'cm-1' }),
+      model({
+        id: 'lm-1',
+        enabled: true,
+        revision_sequence: 7,
+        updated_at: '2026-12-20T10:00:00Z',
+        source_channel_model_id: 'cm-1',
+        routes: [{
+          route_id: 'rt-1',
+          channel_model_id: 'cm-1',
+          channel_id: 'ch-1',
+          enabled: true,
+          priority: 3,
+          weight: 9,
+          channel_enabled: true,
+          channel_model_enabled: true,
+          capability_conflict: false,
+          reason: '',
+        }],
+      }),
       model({ id: 'lm-2', enabled: false, revision_sequence: 3, updated_at: '2026-12-19T09:00:00Z', source_channel_model_id: 'cm-2' }),
       model({ id: 'lm-3', enabled: false, revision_sequence: 1, updated_at: '2026-12-18T09:00:00Z' }),
     ])
@@ -1778,6 +1809,27 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           code: 'gpt-x',
           capability: 'chat',
           status: 'enabled',
+          icon: '',
+          description: '',
+          sortOrder: 0,
+          pricePolicy: '',
+          billingMode: '',
+          activeRevisionId: 'rev-7',
+          routeAvailable: false,
+          routeError: '',
+          capabilitySourceError: '',
+          routeViews: [{
+            routeId: 'rt-1',
+            channelModelId: 'cm-1',
+            channelId: 'ch-1',
+            enabled: true,
+            priority: 3,
+            weight: 9,
+            channelEnabled: true,
+            channelModelEnabled: true,
+            capabilityConflict: false,
+            reason: '',
+          }],
           revision: 7,
           time: '2026-12-20T10:00:00Z',
           protocolId: 'acme.video.v1',
@@ -1788,6 +1840,16 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           code: 'gpt-x',
           capability: 'chat',
           status: 'disabled',
+          icon: '',
+          description: '',
+          sortOrder: 0,
+          pricePolicy: '',
+          billingMode: '',
+          activeRevisionId: 'rev-7',
+          routeAvailable: false,
+          routeError: '',
+          capabilitySourceError: '',
+          routeViews: [] as Record<string, unknown>[],
           revision: 3,
           time: '2026-12-19T09:00:00Z',
           protocolId: 'openai.v1',
@@ -1798,13 +1860,23 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           code: 'gpt-x',
           capability: 'chat',
           status: 'disabled',
+          icon: '',
+          description: '',
+          sortOrder: 0,
+          pricePolicy: '',
+          billingMode: '',
+          activeRevisionId: 'rev-7',
+          routeAvailable: false,
+          routeError: '',
+          capabilitySourceError: '',
+          routeViews: [] as Record<string, unknown>[],
           revision: 1,
           time: '2026-12-18T09:00:00Z',
         },
       ],
       total: 3,
       page: 1,
-    })
+    } as unknown as AdminListPage<AdminRow>)
     // 只走 groups.listModels 与 channelAdmin.listChannelModels，未触碰分组/用户等其它端口。
     expect(groups.calls).toEqual([])
     expect(groups.channelCalls).toEqual([])
@@ -1901,9 +1973,20 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
         id: 'lm-1',
         code: 'gpt-x',
         name: 'GPT X',
+        icon: '',
+        description: '',
         capability: 'chat',
         enabled: true,
+        sortOrder: 0,
+        pricePolicy: '',
+        billingMode: '',
+        unitPriceMicrocredits: 0,
+        inputPriceMicrocredits: 0,
+        outputPriceMicrocredits: 0,
+        cachedPriceMicrocredits: 0,
+        cacheWritePriceMicrocredits: 0,
         revisionSequence: 4,
+        activeRevisionId: '',
         updatedAt: '2026-12-20T10:00:00Z',
       },
       revision: {
@@ -2683,7 +2766,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(150)
+    expect(Object.keys(ports).length).toBe(151)
     expect(assertAxisCoverage(ports)).toBe(28)
   })
 

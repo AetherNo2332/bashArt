@@ -6,6 +6,8 @@ import type {
   LogicalModelRevisionDTO,
   LogicalModelRouteDTO,
   LogicalModelWriteInput,
+  LogicalModelSimulationIntentDTO,
+  LogicalModelSimulationResultDTO,
   ModelDefaultSettingView,
   ModelDefaultView,
   LogicalPriceSKUWriteInput,
@@ -50,6 +52,15 @@ export interface LogicalModelAdminWritePort {
   savePriceSKU(input: LogicalPriceSKUWriteInput, signal?: AbortSignal): Promise<LogicalModelPriceSKUDTO>
   /** 按 id 删除价格 SKU；成功后返回 void。 */
   deletePriceSKU(id: string, signal?: AbortSignal): Promise<void>
+}
+
+/** 线路匹配模拟读轴：只读诊断，不派发生成请求。 */
+export interface LogicalModelSimulationPort {
+  simulateModel(
+    modelId: string,
+    intent: LogicalModelSimulationIntentDTO,
+    signal?: AbortSignal,
+  ): Promise<LogicalModelSimulationResultDTO>
 }
 
 /** 逻辑模型后台详情读轴：一次取回模型 + 可选 active revision + 路由 + 价格 SKU。 */

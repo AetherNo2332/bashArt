@@ -197,7 +197,7 @@ export interface ConfigDetail {
 }
 
 /** 列表行的宽松值类型：真实 wire 适配后再收窄为具名 DTO。内部映射（如每键 revision 基线）以嵌套对象存放，不进表单草稿字段。 */
-export type AdminRowValue = string | number | boolean | null | Record<string, unknown>
+export type AdminRowValue = string | number | boolean | null | Record<string, unknown> | AdminRowValue[]
 export type AdminRow = Record<string, AdminRowValue>
 
 export interface AdminListPage<T> {
@@ -926,6 +926,44 @@ export interface LogicalModelDraft {
   sortOrder: number
   pricePolicy: string
   billingMode: string
+  unitPriceMicrocredits?: number
+  inputPriceMicrocredits?: number
+  outputPriceMicrocredits?: number
+  cachedPriceMicrocredits?: number
+  cacheWritePriceMicrocredits?: number
+}
+
+export interface LogicalSimulationIntent {
+  capability: string
+  operation: string
+  input: Record<string, number>
+}
+
+export interface LogicalSimulationCandidate {
+  routeId: string
+  channelModelId: string
+  channelId: string
+  enabled: boolean
+  priority: number
+  weight: number
+  channelEnabled: boolean
+  channelModelEnabled: boolean
+  capabilityConfigJson: string
+  inPool: boolean
+  matched: boolean
+  selected: boolean
+  reasons: string[]
+}
+
+export interface LogicalSimulationResult {
+  modelId: string
+  capability: string
+  operation: string
+  productMatch: boolean
+  productMatchReasons: string[]
+  selectedRouteId: string
+  candidates: LogicalSimulationCandidate[]
+  errorCategory: string
 }
 
 /** 发布 revision 草稿（能力/默认选项两份 JSON 以文本编辑，后端按原样持久化）。 */
@@ -970,9 +1008,20 @@ export interface LogicalModelDetailView {
     id: string
     code: string
     name: string
+    icon: string
+    description: string
     capability: string
     enabled: boolean
+    sortOrder: number
+    pricePolicy: string
+    billingMode: string
+    unitPriceMicrocredits: number
+    inputPriceMicrocredits: number
+    outputPriceMicrocredits: number
+    cachedPriceMicrocredits: number
+    cacheWritePriceMicrocredits: number
     revisionSequence: number
+    activeRevisionId: string
     updatedAt: string
   }
   revision?: {

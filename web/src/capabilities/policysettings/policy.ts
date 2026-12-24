@@ -44,7 +44,7 @@ export interface ScalarBoolPolicyShape {
 export type PolicyShape = ObjectPolicyShape | ScalarBoolPolicyShape
 
 /** 表单草稿行可承载的值（与 admin 域 `AdminRow` 的值域相同，避免本包依赖 features 类型）。 */
-export type PolicyShapeValue = string | number | boolean | null | Record<string, unknown>
+export type PolicyShapeValue = string | number | boolean | null | Record<string, unknown> | PolicyShapeValue[]
 
 /** 表单草稿行：行键 → 值，另含 `revision`（写轴 CAS 令牌）。 */
 export type PolicyShapeRow = Record<string, PolicyShapeValue>
