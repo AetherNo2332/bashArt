@@ -3,6 +3,8 @@ import type { AdminActionResult, AdminPorts } from '../model/ports'
 import type { AdminChannelModelRecord, AdminRow, LogicalModelDetailView, LogicalSimulationIntent, LogicalSimulationResult } from '../model/types'
 import { channelModelFromRow } from '../model/channel-workspace'
 import { validateLogicalModelDraft, type LogicalModelFormDraft } from '../model/logical-model-form'
+import { capabilitySpecFromJson } from '../model/logical-capability-view'
+import type { CapabilitySpec } from '../model/capability-specs'
 
 export interface LogicalDefinitionResult {
   ok: boolean
@@ -133,4 +135,54 @@ export function useLogicalModels(ports: AdminPorts) {
   }, [ports, loadDetail, reload])
 
   return { rows, channelModels, loading, busy, error, reload, toggle, archive, loadDetail, simulate, save }
+}
+
+export interface LogicalModelSummaryState {
+  spec: CapabilitySpec | null
+  status: 'loading' | 'ready' | 'error'
+}
+
+/**
+ * 列表行能力规格摘要的惰性读取：列表 API 不携带 `capabilitySpecJson`，按当前可见行
+ * 逐行读详情解析；按 `id#revision` 缓存，避免每渲染重复请求。
+ *
+ * 详情读取失败 / 无修订时降级为空摘要（`spec: null`），不阻塞列表；竞态由序号守卫丢弃。
+ */
+export function useLogicalModelSummaries(ports: AdminPorts, rows: readonly AdminRow[]): Record<string, LogicalModelSummaryState> {
+  const [states, setStates] = useState<Record<string, LogicalModelSummaryState>>({})
+  const cacheRef = useRef(new Map<string, LogicalModelSummaryState>())
+  const sequenceRef = useRef(0)
+
+  useEffect(() => {
+    const current = ++sequenceRef.current
+    let cancelled = false
+    const keys = rows.map((row) => ({ id: String(row.id), revision: String(row.revision ?? '') }))
+    for (const { id, revision } of keys) {
+      const cached = cacheRef.current.get(`${id}#${revision}`)
+      if (cached) setStates((prev) => (prev[id] === cached ? prev : { ...prev, [id]: cached }))
+    }
+    void Promise.all(keys.map(async ({ id, revision }) => {
+      const cacheKey = `${id}#${revision}`
+      if (cacheRef.current.has(cacheKey)) return
+      setStates((prev) => (prev[id] ? prev : { ...prev, [id]: { spec: null, status: 'loading' } }))
+      try {
+        const detail = await ports.getLogicalModelDetail(id)
+        if (cancelled || current !== sequenceRef.current) return
+        const state: LogicalModelSummaryState = {
+          spec: detail ? capabilitySpecFromJson(detail.revision?.capabilitySpecJson) : null,
+          status: 'ready',
+        }
+        cacheRef.current.set(cacheKey, state)
+        setStates((prev) => ({ ...prev, [id]: state }))
+      } catch {
+        if (cancelled || current !== sequenceRef.current) return
+        const state: LogicalModelSummaryState = { spec: null, status: 'error' }
+        cacheRef.current.set(cacheKey, state)
+        setStates((prev) => ({ ...prev, [id]: state }))
+      }
+    }))
+    return () => { cancelled = true }
+  }, [ports, rows])
+
+  return states
 }

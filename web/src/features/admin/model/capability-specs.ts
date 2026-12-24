@@ -38,6 +38,11 @@ function normalizeScalar(value: unknown): unknown {
   return value
 }
 
+/** 展示 / 比较用归一化标量：去掉 `string:` 前缀（保留类型）。 */
+export function normalizeSpecScalar(value: unknown): unknown {
+  return normalizeScalar(value)
+}
+
 function scalarKey(value: unknown): string {
   const normalized = normalizeScalar(value)
   return `${typeof normalized}:${String(normalized)}`

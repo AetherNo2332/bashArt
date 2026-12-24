@@ -6,7 +6,7 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Notice } from '@/shared/ui/notice'
 import { Tag, type TagTone } from '@/shared/ui/tag'
-import { useLogicalModels } from '../../hooks/use-logical-models'
+import { useLogicalModels, useLogicalModelSummaries } from '../../hooks/use-logical-models'
 import {
   availableRouteCount,
   filterLogicalModels,
@@ -25,6 +25,7 @@ import { ResultFailureNotice, WorkspaceConfirm } from '../channels/dialog'
 import { CapabilityTag, ModelIconBox } from '../channels/shared-cells'
 import { LogicalModelEditor } from './logical-model-editor'
 import { LogicalSimulationDialog } from './logical-simulation-dialog'
+import { CapabilitySummary } from './capability-summary'
 
 const STATUS_LABEL_KEYS: Record<LogicalModelStatusKey, MessageKey> = {
   disabled: 'admin.logicalModel.status.disabled',
@@ -55,7 +56,8 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
   const [opening, setOpening] = useState(false)
 
   const filtered = useMemo(() => filterLogicalModels(ctrl.rows, keyword), [ctrl.rows, keyword])
-  const visible = pageLogicalModels(filtered, page, pageSize)
+  const visible = useMemo(() => pageLogicalModels(filtered, page, pageSize), [filtered, page, pageSize])
+  const summaries = useLogicalModelSummaries(props.ports, visible)
   useEffect(() => { setPage(1) }, [keyword, pageSize])
   useEffect(() => {
     const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
@@ -111,7 +113,15 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
           return <tr key={String(row.id)} className="border-b border-line last:border-0 hover:bg-raised">
             <td className="px-3 py-2"><div className="flex items-center gap-2"><ModelIconBox label={String(row.name ?? '')} /><div><div className="font-medium">{String(row.name)}</div><div className="font-mono text-caption text-muted">{String(row.code)}</div></div></div></td>
             <td className="px-3 py-2"><CapabilityTag capability={String(row.capability)} /></td>
-            <td className="max-w-64 px-3 py-2 text-caption text-muted">{row.activeRevisionId ? t('admin.logicalModel.revisionCount', { count: String(row.revision) }) : t('admin.logicalModel.noRevision')}</td>
+            <td className="max-w-64 px-3 py-2">
+              {(() => {
+                const summaryState = summaries[String(row.id)]
+                return summaryState?.status === 'loading'
+                  ? <span className="text-caption text-muted">…</span>
+                  : <CapabilitySummary spec={summaryState?.spec ?? null} />
+              })()}
+              <div className="text-caption text-muted">{row.activeRevisionId ? t('admin.logicalModel.revisionCount', { count: String(row.revision) }) : t('admin.logicalModel.noRevision')}</div>
+            </td>
             <td className="px-3 py-2">{t('admin.logicalModel.routeCount', { available: String(available), total: String(routes.length) })}{statusReason ? <div className="text-caption text-danger">{statusReason}</div> : null}</td>
             <td className="px-3 py-2 text-caption"><div>{String(row.pricePolicy || '--')} / {String(row.billingMode || '--')}</div><div className="text-muted">{row.unitPriceMicrocredits === undefined ? t('admin.logicalModel.priceInDetail') : t('admin.logicalModel.unitPrice', { price: String(row.unitPriceMicrocredits) })}</div></td>
             <td className="px-3 py-2"><Tag tone={STATUS_TONES[statusKey]}>{t(STATUS_LABEL_KEYS[statusKey])}</Tag></td>

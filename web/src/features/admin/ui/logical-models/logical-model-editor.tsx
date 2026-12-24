@@ -11,15 +11,22 @@ import { Switch } from '@/shared/ui/switch'
 import { Textarea } from '@/shared/ui/textarea'
 import type { LogicalDefinitionResult } from '../../hooks/use-logical-models'
 import {
+  capabilitySpecFromChannelModel,
+  sanitizeDefaults,
+} from '../../model/capability-specs'
+import {
   LOGICAL_CAPABILITIES,
   capabilityCoverage,
   emptyCapabilitySpec,
   parseCapabilitySpec,
+  parseJsonObject,
   type LogicalCapability,
   type LogicalModelFormDraft,
 } from '../../model/logical-model-form'
 import type { AdminChannelModelRecord, LogicalPriceSKUDraft } from '../../model/types'
 import { ResultFailureNotice, WorkspaceConfirm, WorkspaceDialog } from '../channels/dialog'
+import { DefaultOptionsEditor } from './default-options-editor'
+import { CapabilityScopeEditor } from './capability-scope-editor'
 
 type Tab = 'basic' | 'routes' | 'capability' | 'pricing'
 
@@ -42,12 +49,6 @@ const CAPABILITY_LABEL_KEYS: Record<LogicalCapability, MessageKey> = {
   video: 'admin.channelWorkspace.capability.video',
   audio: 'admin.channelWorkspace.capability.audio',
 }
-
-const SPEC_SECTION_LABEL_KEYS: Record<string, MessageKey> = {
-  inputs: 'admin.logicalModel.inputs',
-  options: 'admin.logicalModel.options',
-  resolutions: 'admin.logicalModel.resolutions',
-} as const
 
 const PRICE_INPUT_LABEL_KEYS: Record<string, MessageKey> = {
   unit: 'admin.channelWorkspace.modelForm.priceInput.unit',
@@ -85,14 +86,19 @@ export function LogicalModelEditor(props: {
   const [discard, setDiscard] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [result, setResult] = useState<LogicalDefinitionResult | null>(null)
-  const initialSpec = useMemo(() => parseCapabilitySpec(draft.capabilitySpecJson), [])
-  const [specParts, setSpecParts] = useState<Record<string, string>>(() => ({
-    operations: initialSpec?.operations.join(', ') ?? '',
-    inputs: JSON.stringify(initialSpec?.inputs ?? {}, null, 2),
-    options: JSON.stringify(initialSpec?.options ?? {}, null, 2),
-    resolutions: JSON.stringify(initialSpec?.resolutions ?? [], null, 2),
-  }))
+
   const spec = useMemo(() => parseCapabilitySpec(draft.capabilitySpecJson), [draft.capabilitySpecJson])
+  const parsedDefaults = useMemo(() => parseJsonObject(draft.defaultOptionsJson), [draft.defaultOptionsJson])
+
+  /** 渠道模型来源规格：按当前类型过滤；解析失败的来源不进入合并（不在此处伪造范围）。 */
+  const sourceSpecs = useMemo(() => {
+    const candidates = props.channelModels.filter((model) => model.capability === draft.capability)
+    return candidates.flatMap((model) => {
+      const source = capabilitySpecFromChannelModel(model)
+      return source.spec ? [source.spec] : []
+    })
+  }, [props.channelModels, draft.capability])
+
   const candidates = props.channelModels.filter((model) => model.capability === draft.capability)
   const selectedChannelModelIds = useMemo(
     () => new Set(draft.routes.map((route) => route.channelModelId)),
@@ -105,9 +111,11 @@ export function LogicalModelEditor(props: {
     update({ capability, routes: [], priceSkus: [], capabilitySpecJson: JSON.stringify(emptyCapabilitySpec(capability), null, 2), defaultOptionsJson: '{}' })
     setTab('capability')
   }
-  const updateSpec = (patch: Record<string, unknown>) => {
-    if (!spec) return
-    update({ capabilitySpecJson: JSON.stringify({ ...spec, ...patch }, null, 2) })
+  const applySpec = (next: NonNullable<typeof spec>) => {
+    update({ capabilitySpecJson: JSON.stringify(next, null, 2) })
+  }
+  const applyDefaults = (next: Record<string, unknown>) => {
+    update({ defaultOptionsJson: JSON.stringify(next) })
   }
   const addRoute = (channelModelId: string) => {
     if (!channelModelId || selectedChannelModelIds.has(channelModelId)) return
@@ -120,15 +128,11 @@ export function LogicalModelEditor(props: {
   }] })
   const patchSku = (index: number, patch: Partial<LogicalPriceSKUDraft>) => update({ priceSkus: draft.priceSkus.map((sku, i) => i === index ? { ...sku, ...patch } : sku) })
   const submitDraft = (): LogicalModelFormDraft => {
-    const parsed = (['inputs', 'options', 'resolutions'] as const).map((key) => {
-      try { return [key, JSON.parse(specParts[key] ?? '')] as const } catch { return [key, null] as const }
-    })
-    if (parsed.some(([, value]) => value === null)) return { ...draft, capabilitySpecJson: '{' }
-    return { ...draft, capabilitySpecJson: JSON.stringify({
-      version: spec?.version ?? 1, capability: draft.capability,
-      operations: specParts.operations?.split(',').map((value) => value.trim()).filter(Boolean) ?? [],
-      inputs: parsed[0]?.[1], options: parsed[1]?.[1], resolutions: parsed[2]?.[1],
-    }, null, 2) }
+    const parsedSpec = parseCapabilitySpec(draft.capabilitySpecJson)
+    const parsedDefaults = parseJsonObject(draft.defaultOptionsJson)
+    if (!parsedDefaults) return draft
+    const cleanedDefaults = parsedSpec ? sanitizeDefaults(parsedSpec, parsedDefaults) : parsedDefaults
+    return { ...draft, defaultOptionsJson: JSON.stringify(cleanedDefaults) }
   }
   const submit = async () => {
     setSubmitting(true); setResult(await props.onSubmit(submitDraft())); setSubmitting(false)
@@ -179,13 +183,19 @@ export function LogicalModelEditor(props: {
         {coverage.some((item) => !item.covered) ? <Notice tone="warning">{t('admin.logicalModel.coverageWarning')}: {coverage.filter((item) => !item.covered).map((item) => item.reason).join(', ')}</Notice> : null}
       </div> : null}
       {tab === 'capability' ? <div className="flex flex-col gap-3">
-        <Field label={t('admin.logicalModel.operations')}><Input value={specParts.operations ?? ''} onChange={(e) => { setSpecParts({ ...specParts, operations: e.target.value }); updateSpec({ operations: e.target.value.split(',').map((value) => value.trim()).filter(Boolean) }) }} /></Field>
-        {(Object.keys(SPEC_SECTION_LABEL_KEYS) as Array<keyof typeof SPEC_SECTION_LABEL_KEYS>).map((key) => <Field key={key} label={t(SPEC_SECTION_LABEL_KEYS[key]!)}><Textarea className="min-h-28 font-mono" value={specParts[key] ?? ''} onChange={(e) => {
-          setSpecParts({ ...specParts, [key]: e.target.value })
-          try { const value: unknown = JSON.parse(e.target.value); updateSpec({ [key]: value }) } catch { setDirty(true) }
-        }} /></Field>)}
-        <Field label={t('admin.logicalModel.defaultOptions')}><Textarea className="min-h-28 font-mono" value={draft.defaultOptionsJson} onChange={(e) => update({ defaultOptionsJson: e.target.value })} /></Field>
-        <Notice>{t('admin.logicalModel.specHint')}</Notice>
+        {spec === null ? (
+          <>
+            <Notice tone="warning">{t('admin.logicalModel.scope.invalidJson')}</Notice>
+            <Field label={t('admin.logicalModel.scope.title')}><Textarea className="min-h-28 font-mono" value={draft.capabilitySpecJson} onChange={(e) => update({ capabilitySpecJson: e.target.value })} /></Field>
+          </>
+        ) : (
+          <CapabilityScopeEditor capability={draft.capability} sourceSpecs={sourceSpecs} value={spec} onChange={applySpec} />
+        )}
+        {spec === null ? (
+          <Field label={t('admin.logicalModel.defaultOptions.title')}><Textarea className="min-h-28 font-mono" value={draft.defaultOptionsJson} onChange={(e) => update({ defaultOptionsJson: e.target.value })} /></Field>
+        ) : (
+          <DefaultOptionsEditor spec={spec} defaults={parsedDefaults ?? {}} onChange={applyDefaults} />
+        )}
       </div> : null}
       {tab === 'pricing' ? <div className="flex flex-col gap-4">
         <div className="grid gap-3 md:grid-cols-2">
