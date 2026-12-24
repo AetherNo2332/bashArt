@@ -25,6 +25,15 @@ scope.HTMLFormElement = win.HTMLFormElement
 scope.DocumentFragment = win.DocumentFragment
 scope.SVGElement = win.SVGElement
 scope.PointerEvent = win.PointerEvent
+scope.CustomEvent = win.CustomEvent
+scope.NodeFilter = win.NodeFilter
+scope.MutationObserver = win.MutationObserver
+class StubResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+scope.ResizeObserver = StubResizeObserver
 scope.getComputedStyle = win.getComputedStyle.bind(win)
 scope.requestAnimationFrame = (callback: (time: number) => void) =>
   setTimeout(() => callback(Date.now()), 0)
@@ -86,6 +95,10 @@ const MODEL_ROW = {
   status: true,
   sortOrder: 1,
   revision: 1,
+  unitPriceMicrocredits: 1_000_000,
+  inputTokenPriceMicrocredits: 500_000,
+  outputTokenPriceMicrocredits: 2_000_000,
+  priceConfigured: true,
 }
 
 function portsWith(overrides: Partial<AdminPorts>): AdminPorts {
@@ -153,6 +166,53 @@ async function flush() {
   })
 }
 
+async function clickEl(target: unknown) {
+  const element = target as { dispatchEvent(event: Event): boolean } | null | undefined
+  await act(async () => {
+    element?.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
+  })
+}
+
+async function setInputValue(input: HTMLInputElement | null | undefined, value: string) {
+  if (!input) throw new Error('input not found')
+  const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    setter.call(input, value)
+    ;(input as unknown as { dispatchEvent(event: Event): boolean }).dispatchEvent(
+      new win.Event('input', { bubbles: true }) as unknown as Event,
+    )
+  })
+}
+
+interface ButtonQueryRoot {
+  querySelectorAll(selector: string): ArrayLike<{ textContent: string | null }>
+}
+
+function buttonByText(root: ButtonQueryRoot, text: string): HTMLButtonElement | undefined {
+  const found = Array.from(root.querySelectorAll('button')).find(
+    (button) => (button.textContent ?? '').trim() === text,
+  )
+  return found as unknown as HTMLButtonElement | undefined
+}
+
+function buttonContaining(root: ButtonQueryRoot, text: string): HTMLButtonElement | undefined {
+  const found = Array.from(root.querySelectorAll('button')).find((button) =>
+    (button.textContent ?? '').includes(text),
+  )
+  return found as unknown as HTMLButtonElement | undefined
+}
+
+const PROTOCOL = {
+  id: 'openai.responses',
+  name: 'OpenAI Responses',
+  vendor: 'openai',
+  categories: ['text'],
+  scopes: ['admin.system-channel'],
+  enabled: true,
+  version: '1.0.0',
+  description: 'Responses protocol',
+}
+
 describe('ChannelsWorkspace：渠道工作区与全渠道模型面板', () => {
   test('主路径：渲染侧栏渠道与模型管理，可切到全部模型并看到渠道列与结果计数', async () => {
     const zh = (await import('../../messages/zh-CN')).default
@@ -194,5 +254,199 @@ describe('ChannelsWorkspace：渠道工作区与全渠道模型面板', () => {
     expect(text).toContain(zh['admin.channelWorkspace.reloadChannels'])
     expect(text).not.toContain('Primary Channel')
     mounted.unmount()
+  })
+
+  test('批量调价：内置对话框勾选列 → 下发补丁，成功展示真实 updated 数并清空选择', async () => {
+    const zh = (await import('../../messages/zh-CN')).default
+    const calls: Array<{ ids: string[]; patch: Record<string, number> }> = []
+    const mounted = await mount(
+      portsWith({
+        batchRepriceChannelModels: async (ids, patch) => {
+          calls.push({ ids, patch: { ...patch } as Record<string, number> })
+          return { ok: true, updated: ids.length }
+        },
+      }),
+      'models',
+    )
+    try {
+      const rowCheckbox = mounted.host.querySelector('input[type="checkbox"][aria-label="GPT X"]')
+      await clickEl(rowCheckbox)
+      await flush()
+      const openButton = buttonByText(mounted.host, zh['admin.channelWorkspace.batchReprice'])
+      expect(openButton).toBeTruthy()
+      await clickEl(openButton)
+      await flush()
+
+      const dialog = win.document.querySelector('[role="dialog"]')
+      expect(dialog).not.toBeNull()
+      expect(dialog?.textContent).toContain('统一调价 · 1 个模型')
+      expect(dialog?.textContent).toContain('GPT X')
+      expect(dialog?.textContent).toContain('Primary Channel')
+      expect(buttonByText(dialog!, '保存调价（0 个模型）')?.disabled).toBe(true)
+
+      const toggles = dialog!.querySelectorAll('input[type="checkbox"]')
+      expect(toggles.length).toBe(3)
+      await clickEl(toggles[0])
+      const priceInput = dialog!.querySelector(
+        'input[aria-label="按次 / 按秒单价（积分）"]',
+      ) as HTMLInputElement | null
+      await setInputValue(priceInput, '1.5')
+      await flush()
+      const submit = buttonByText(dialog!, '保存调价（1 个模型）')
+      expect(submit?.disabled).toBe(false)
+      await clickEl(submit)
+      await flush()
+      await flush()
+
+      expect(calls).toEqual([{ ids: ['m1'], patch: { unitPriceMicrocredits: 1_500_000 } }])
+      expect(win.document.body.textContent).toContain('已更新 1 个模型的销售价')
+      expect(mounted.host.textContent).not.toContain('已选 1 个模型')
+    } finally {
+      mounted.unmount()
+    }
+  })
+
+  test('批量调价失败：保留分类化原因不关窗，不假成功也不清空选择', async () => {
+    const zh = (await import('../../messages/zh-CN')).default
+    const mounted = await mount(
+      portsWith({
+        batchRepriceChannelModels: async () => ({
+          ok: false,
+          kind: 'conflict',
+          message: 'price stale',
+        }),
+      }),
+      'models',
+    )
+    try {
+      await clickEl(mounted.host.querySelector('input[type="checkbox"][aria-label="GPT X"]'))
+      await flush()
+      await clickEl(buttonByText(mounted.host, zh['admin.channelWorkspace.batchReprice']))
+      await flush()
+      const dialog = win.document.querySelector('[role="dialog"]')
+      expect(dialog).not.toBeNull()
+      await clickEl(dialog!.querySelectorAll('input[type="checkbox"]')[2])
+      await setInputValue(
+        dialog!.querySelector('input[aria-label="输出 Token 价（积分 / 百万 Token）"]') as HTMLInputElement | null,
+        '-1',
+      )
+      await flush()
+      expect(dialog?.textContent).toContain('价格不能为负数')
+      await setInputValue(
+        dialog!.querySelector('input[aria-label="输出 Token 价（积分 / 百万 Token）"]') as HTMLInputElement | null,
+        '9',
+      )
+      await flush()
+      await clickEl(buttonByText(dialog!, '保存调价（1 个模型）'))
+      await flush()
+
+      expect(win.document.body.textContent).toContain(zh['admin.channelWorkspace.error.conflict'])
+      expect(win.document.body.textContent).toContain('price stale')
+      expect(win.document.body.textContent).not.toContain('已更新')
+      expect(win.document.querySelector('[role="dialog"]')?.textContent).toContain('统一调价 · 1 个模型')
+      expect(mounted.host.textContent).toContain('已选 1 个模型')
+    } finally {
+      mounted.unmount()
+    }
+  })
+
+  test('批量修改协议：选择目录协议提交，成功展示 updated 数并清空选择', async () => {
+    const zh = (await import('../../messages/zh-CN')).default
+    const calls: Array<{ ids: string[]; protocol: string }> = []
+    const mounted = await mount(
+      portsWith({
+        listProtocols: async () => [PROTOCOL],
+        batchUpdateChannelModelProtocol: async (ids, protocol) => {
+          calls.push({ ids, protocol })
+          return { ok: true, updated: ids.length }
+        },
+      }),
+      'models',
+    )
+    try {
+      await clickEl(mounted.host.querySelector('input[type="checkbox"][aria-label="GPT X"]'))
+      await flush()
+      await clickEl(buttonByText(mounted.host, zh['admin.channelWorkspace.batchProtocol']))
+      await flush()
+      const dialog = win.document.querySelector('[role="dialog"]')
+      expect(dialog).not.toBeNull()
+      expect(dialog?.textContent).toContain('修改调用协议 · 1 个模型')
+      expect(dialog?.textContent).toContain('Responses protocol')
+      expect(buttonByText(dialog!, '保存协议')?.disabled).toBe(true)
+
+      await clickEl(buttonContaining(dialog!, 'OpenAI Responses'))
+      await flush()
+      const submit = buttonByText(dialog!, '保存协议')
+      expect(submit?.disabled).toBe(false)
+      await clickEl(submit)
+      await flush()
+      await flush()
+
+      expect(calls).toEqual([{ ids: ['m1'], protocol: 'openai.responses' }])
+      expect(win.document.body.textContent).toContain('已修改 1 个模型的调用协议')
+      expect(mounted.host.textContent).not.toContain('已选 1 个模型')
+    } finally {
+      mounted.unmount()
+    }
+  })
+
+  test('批量修改协议失败：保留分类化原因不关窗；协议目录加载失败显示分类提示与重试', async () => {
+    const zh = (await import('../../messages/zh-CN')).default
+    const mounted = await mount(
+      portsWith({
+        listProtocols: async () => [PROTOCOL],
+        batchUpdateChannelModelProtocol: async () => ({
+          ok: false,
+          kind: 'not_found',
+          message: 'protocol removed',
+        }),
+      }),
+      'models',
+    )
+    try {
+      await clickEl(mounted.host.querySelector('input[type="checkbox"][aria-label="GPT X"]'))
+      await flush()
+      await clickEl(buttonByText(mounted.host, zh['admin.channelWorkspace.batchProtocol']))
+      await flush()
+      let dialog = win.document.querySelector('[role="dialog"]')
+      await clickEl(buttonContaining(dialog!, 'OpenAI Responses'))
+      await flush()
+      await clickEl(buttonByText(dialog!, '保存协议'))
+      await flush()
+      expect(win.document.body.textContent).toContain(zh['admin.channelWorkspace.error.not_found'])
+      expect(win.document.body.textContent).toContain('protocol removed')
+      expect(win.document.querySelector('[role="dialog"]')?.textContent).toContain('修改调用协议 · 1 个模型')
+      expect(mounted.host.textContent).toContain('已选 1 个模型')
+    } finally {
+      mounted.unmount()
+    }
+
+    let protocolReads = 0
+    const failing = await mount(
+      portsWith({
+        listProtocols: async () => {
+          protocolReads += 1
+          throw Object.assign(new Error('catalog down'), { kind: 'unavailable' })
+        },
+      }),
+      'models',
+    )
+    try {
+      await clickEl(failing.host.querySelector('input[type="checkbox"][aria-label="GPT X"]'))
+      await flush()
+      await clickEl(buttonByText(failing.host, zh['admin.channelWorkspace.batchProtocol']))
+      await flush()
+      const dialog = win.document.querySelector('[role="dialog"]')
+      expect(dialog?.textContent).toContain(zh['admin.channelWorkspace.protocolPicker.error.unavailable'])
+      expect(dialog?.textContent).toContain('catalog down')
+      const retry = buttonByText(dialog!, zh['admin.channelWorkspace.protocolPicker.retry'])
+      expect(retry).toBeTruthy()
+      const before = protocolReads
+      await clickEl(retry)
+      await flush()
+      expect(protocolReads).toBeGreaterThan(before)
+    } finally {
+      failing.unmount()
+    }
   })
 })

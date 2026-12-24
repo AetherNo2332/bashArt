@@ -12,20 +12,24 @@ import {
   MAX_BATCH_SELECTION,
   selectVisibleModels,
 } from '../../model/channel-workspace'
+import { selectBatchModels } from '../../model/batch-ops'
 import {
   CAPABILITY_FILTER_KEYS,
   MODEL_STATUS_FILTER_KEYS,
 } from '../../model/channel-workspace-labels'
 import type { CapabilityFilter, ModelStatusFilter } from '../../model/channel-workspace'
 import type { AdminChannelModelRecord } from '../../model/types'
+import { BatchProtocolDialog } from './batch-protocol-dialog'
+import { BatchRepriceDialog } from './batch-reprice-dialog'
 import { ResultFailureNotice, WorkspaceConfirm } from './dialog'
 import { ModelTable } from './model-table'
 import { WorkspacePagination } from './pagination'
 
 /**
  * 全渠道模型面板（`/admin/models`）：
- * 跨渠道筛选 / 分页 / 多选与批量条；编辑与批次 2 统一调价、修改协议对话框通过
- * 回调挂载点接入，未注入时隐藏入口，不渲染空壳按钮。
+ * 跨渠道筛选 / 分页 / 多选与批量条；编辑通过回调挂载点接入。
+ * 批量调价 / 修改协议保留外部 `onBatchReprice` / `onBatchProtocol` 优先权；
+ * 未注入时使用内置批量对话框（真实提交、清空选择并刷新列表）。
  */
 export function AllChannelModelsPanel(props: {
   ctrl: ChannelWorkspaceController
@@ -47,6 +51,8 @@ export function AllChannelModelsPanel(props: {
   const [confirmDisable, setConfirmDisable] = useState<AdminChannelModelRecord | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<AdminChannelModelRecord | null>(null)
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false)
+  const [batchRepriceIds, setBatchRepriceIds] = useState<string[] | null>(null)
+  const [batchProtocolIds, setBatchProtocolIds] = useState<string[] | null>(null)
   const [failure, setFailure] = useState<{ ok: false; kind: string; message: string } | null>(null)
 
   const visible = useMemo(
@@ -69,6 +75,30 @@ export function AllChannelModelsPanel(props: {
     [visible],
   )
   const hasFilters = Boolean(keyword || capability !== 'all' || status !== 'all' || channelId !== 'all')
+  const batchRepriceModels = useMemo(
+    () => (batchRepriceIds ? selectBatchModels(ctrl.models, batchRepriceIds) : []),
+    [batchRepriceIds, ctrl.models],
+  )
+  const batchProtocolModels = useMemo(
+    () => (batchProtocolIds ? selectBatchModels(ctrl.models, batchProtocolIds) : []),
+    [batchProtocolIds, ctrl.models],
+  )
+
+  const openBatchReprice = (ids: string[]) => {
+    if (props.onBatchReprice) {
+      props.onBatchReprice(ids)
+      return
+    }
+    setBatchRepriceIds([...ids])
+  }
+
+  const openBatchProtocol = (ids: string[]) => {
+    if (props.onBatchProtocol) {
+      props.onBatchProtocol(ids)
+      return
+    }
+    setBatchProtocolIds([...ids])
+  }
 
   const loadTiers = ctrl.loadTiers
   useEffect(() => {
@@ -228,16 +258,12 @@ export function AllChannelModelsPanel(props: {
       {selected.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-line bg-raised px-3 py-2 text-caption text-fg">
           <span className="tabular-nums">{t('admin.channelWorkspace.batchSelected', { count: String(selected.length) })}</span>
-          {props.onBatchReprice ? (
-            <Button size="sm" disabled={ctrl.busy} onClick={() => props.onBatchReprice?.(selected)}>
-              {t('admin.channelWorkspace.batchReprice')}
-            </Button>
-          ) : null}
-          {props.onBatchProtocol ? (
-            <Button size="sm" disabled={ctrl.busy} onClick={() => props.onBatchProtocol?.(selected)}>
-              {t('admin.channelWorkspace.batchProtocol')}
-            </Button>
-          ) : null}
+          <Button size="sm" disabled={ctrl.busy} onClick={() => openBatchReprice(selected)}>
+            {t('admin.channelWorkspace.batchReprice')}
+          </Button>
+          <Button size="sm" disabled={ctrl.busy} onClick={() => openBatchProtocol(selected)}>
+            {t('admin.channelWorkspace.batchProtocol')}
+          </Button>
           <Button variant="danger" size="sm" disabled={ctrl.busy} onClick={() => setConfirmBatchDelete(true)}>
             <Trash2 className="size-3.5" />
             {t('admin.channelWorkspace.batchDelete')}
@@ -315,6 +341,31 @@ export function AllChannelModelsPanel(props: {
         busy={ctrl.busy}
         onCancel={() => setConfirmBatchDelete(false)}
         onConfirm={() => void confirmAction()}
+      />
+      <BatchRepriceDialog
+        open={batchRepriceIds !== null}
+        models={batchRepriceModels}
+        busy={ctrl.busy}
+        onClose={() => setBatchRepriceIds(null)}
+        onSubmit={(ids, patch) => ctrl.batchRepriceChannelModels(ids, patch)}
+        onSaved={() => {
+          setLimitNotice(false)
+          setSelected([])
+        }}
+      />
+      <BatchProtocolDialog
+        open={batchProtocolIds !== null}
+        models={batchProtocolModels}
+        protocols={ctrl.protocols}
+        protocolsError={ctrl.protocolFailure ?? ctrl.protocolError}
+        onRetryProtocols={() => void ctrl.reload()}
+        busy={ctrl.busy}
+        onClose={() => setBatchProtocolIds(null)}
+        onSubmit={(ids, protocol) => ctrl.batchUpdateChannelModelProtocol(ids, protocol)}
+        onSaved={() => {
+          setLimitNotice(false)
+          setSelected([])
+        }}
       />
     </div>
   )

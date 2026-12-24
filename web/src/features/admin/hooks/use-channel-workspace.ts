@@ -17,6 +17,7 @@ import type {
 import type { AdminPorts } from '../model/ports'
 import type { ProbeRow, UpstreamCandidateRow } from '../model/axes/provider-probe'
 import { channelFromRow, channelModelFromRow, channelModelHealthKey } from '../model/channel-workspace'
+import type { ProtocolCatalogFailure } from '../model/protocol-catalog'
 
 /**
  * 渠道工作区 / 全渠道模型面板的取数与写动作编排。
@@ -46,6 +47,8 @@ export interface ChannelWorkspaceController {
   loadError: string
   healthError: string
   protocolError: string
+  /** 协议目录加载失败分类（kind + message）；成功或未失败为 null。 */
+  protocolFailure: ProtocolCatalogFailure | null
   busy: boolean
   pendingId: string | null
   reload: () => Promise<void>
@@ -117,6 +120,7 @@ export function useChannelWorkspace(
   const [loadError, setLoadError] = useState('')
   const [healthError, setHealthError] = useState('')
   const [protocolError, setProtocolError] = useState('')
+  const [protocolFailure, setProtocolFailure] = useState<ProtocolCatalogFailure | null>(null)
   const [busy, setBusy] = useState(false)
   const [pendingId, setPendingId] = useState<string | null>(null)
   const device = useDevice()
@@ -167,11 +171,13 @@ export function useChannelWorkspace(
         if (current !== sequence.current) return
         setProtocols(list)
         setProtocolError('')
+        setProtocolFailure(null)
       })
       .catch((err) => {
         if (current !== sequence.current) return
         setProtocols([])
         setProtocolError(messageOf(err))
+        setProtocolFailure({ kind: kindOf(err), message: messageOf(err) })
       })
   }, [ports])
 
@@ -364,6 +370,7 @@ export function useChannelWorkspace(
     loadError,
     healthError,
     protocolError,
+    protocolFailure,
     busy,
     pendingId,
     reload,

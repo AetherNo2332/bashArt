@@ -35,7 +35,10 @@ import type {
   ChannelWriteInput,
 } from '../../model/types'
 import { ProviderCatalogWizard } from '../provider-catalog-wizard'
+import { selectBatchModels } from '../../model/batch-ops'
 import { AllChannelModelsPanel } from './all-channel-models-panel'
+import { BatchProtocolDialog } from './batch-protocol-dialog'
+import { BatchRepriceDialog } from './batch-reprice-dialog'
 import { ChannelFormDialog } from './channel-form-dialog'
 import { ChannelModelFormDialog } from './channel-model-form-dialog'
 import { ChannelModelManager } from './channel-model-manager'
@@ -48,8 +51,9 @@ import { ImportConfirmDialog, ImportResultDialog } from './transfer-dialogs'
  *
  * 顶部视图切换保存在组件本地 state，切换时保留选中渠道与筛选状态，不引入路由耦合。
  * 所有取数与写操作经 useChannelWorkspace 注入端口；UI 只呈现与接线，不直接 IO。
- * 批次 2 的批量调价 / 协议对话框与 ChannelModelEditor 可通过 onBatchReprice /
- * onBatchProtocol / onEditModel 挂载点接入，未注入时不渲染空按钮。
+ * 批量调价 / 修改协议：全渠道模型面板使用自身内置对话框；单渠道模型管理由本装配视图
+ * 内置对话框承接（成功后重挂模型管理以清空选择）。外部 onBatchReprice / onBatchProtocol
+ * 仍保留优先权，未注入时使用内置对话框，无需 admin-shell 注入回调。
  */
 export function ChannelsWorkspace(props: {
   ports: AdminPorts
@@ -78,6 +82,9 @@ export function ChannelsWorkspace(props: {
   const [importResult, setImportResult] = useState<ChannelConfigImportResult | null>(null)
   const [confirmChannel, setConfirmChannel] = useState<{ kind: 'toggle' | 'delete'; channel: AdminChannelRecord } | null>(null)
   const [modelEditor, setModelEditor] = useState<AdminChannelModelRecord | null>(null)
+  const [batchRepriceIds, setBatchRepriceIds] = useState<string[] | null>(null)
+  const [batchProtocolIds, setBatchProtocolIds] = useState<string[] | null>(null)
+  const [modelManagerKey, setModelManagerKey] = useState(0)
   const [failure, setFailure] = useState<{ ok: false; kind: string; message: string } | null>(null)
   const importInputRef = useRef<HTMLInputElement>(null)
 
@@ -96,6 +103,28 @@ export function ChannelsWorkspace(props: {
     }
     return counts
   }, [ctrl.models])
+  const batchRepriceModels = useMemo(
+    () => (batchRepriceIds ? selectBatchModels(ctrl.models, batchRepriceIds) : []),
+    [batchRepriceIds, ctrl.models],
+  )
+  const batchProtocolModels = useMemo(
+    () => (batchProtocolIds ? selectBatchModels(ctrl.models, batchProtocolIds) : []),
+    [batchProtocolIds, ctrl.models],
+  )
+  const openBatchReprice = (ids: string[]) => {
+    if (props.onBatchReprice) {
+      props.onBatchReprice(ids)
+      return
+    }
+    setBatchRepriceIds([...ids])
+  }
+  const openBatchProtocol = (ids: string[]) => {
+    if (props.onBatchProtocol) {
+      props.onBatchProtocol(ids)
+      return
+    }
+    setBatchProtocolIds([...ids])
+  }
 
   useEffect(() => {
     if (ctrl.channels.length === 0) return
@@ -439,11 +468,12 @@ export function ChannelsWorkspace(props: {
                 </header>
 
                 <ChannelModelManager
+                  key={modelManagerKey}
                   ctrl={ctrl}
                   channel={selectedChannel}
                   onChanged={() => props.onChanged?.()}
-                  onBatchReprice={props.onBatchReprice}
-                  onBatchProtocol={props.onBatchProtocol}
+                  onBatchReprice={openBatchReprice}
+                  onBatchProtocol={openBatchProtocol}
                 />
               </div>
             ) : (
@@ -570,6 +600,25 @@ export function ChannelsWorkspace(props: {
         onLoadTiers={ctrl.loadTiers}
         onSaveTier={ctrl.savePriceTier}
         onDeleteTier={ctrl.deletePriceTier}
+      />
+      <BatchRepriceDialog
+        open={batchRepriceIds !== null}
+        models={batchRepriceModels}
+        busy={ctrl.busy}
+        onClose={() => setBatchRepriceIds(null)}
+        onSubmit={(ids, patch) => ctrl.batchRepriceChannelModels(ids, patch)}
+        onSaved={() => setModelManagerKey((current) => current + 1)}
+      />
+      <BatchProtocolDialog
+        open={batchProtocolIds !== null}
+        models={batchProtocolModels}
+        protocols={ctrl.protocols}
+        protocolsError={ctrl.protocolFailure ?? ctrl.protocolError}
+        onRetryProtocols={() => void ctrl.reload()}
+        busy={ctrl.busy}
+        onClose={() => setBatchProtocolIds(null)}
+        onSubmit={(ids, protocol) => ctrl.batchUpdateChannelModelProtocol(ids, protocol)}
+        onSaved={() => setModelManagerKey((current) => current + 1)}
       />
     </div>
   )
