@@ -11,7 +11,6 @@ import type {
   AssistantMessage,
   JsonObject,
   ToolResultMessage,
-  Usage,
   UserMessage,
 } from "@earendil-works/pi-ai";
 import type {
@@ -22,6 +21,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { RecoveryCheckpoint, RecoveryEntry, RecoveryToolCall, Snapshot } from "../frames.js";
 import { serializeRecoveryContent } from "../loop/host/content.js";
+import { zeroPiUsage } from "../loop/pi/model-adapter.js";
 import {
   RecoveryError,
   activeRecoveryBranch,
@@ -51,17 +51,6 @@ export interface RecoveryPlan {
   alreadyInjectedInput: boolean;
   /** Server-confirmed usable checkpoint; context before it is replaced by its summary. */
   checkpoint: RecoveryCheckpoint | null;
-}
-
-export function zeroPiUsage(): Usage {
-  return {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    totalTokens: 0,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-  };
 }
 
 /** Ordered canonical content for Pi context / model-step serialization. */

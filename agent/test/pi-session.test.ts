@@ -4,7 +4,7 @@ import { access, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import type { Lease, Recovery, RecoveryEntry, Snapshot, ToolCall } from "../src/frames.js";
-import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "../src/worker/model-port.js";
+import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "../src/loop/pi/model-port.js";
 import { stepIdFor } from "../src/loop/host/model-stream.js";
 import {
   CONTINUATION_PROMPT,

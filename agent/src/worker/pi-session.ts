@@ -23,8 +23,8 @@ import { BridgeError } from "../bridge.js";
 import type { Lease, Snapshot, Usage as WireUsage } from "../frames.js";
 import { candidateFromPiCompaction, CheckpointGate } from "./checkpoint.js";
 import { EventOutbox } from "../loop/host/events.js";
-import { createModelStream } from "./model.js";
-import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "./model-port.js";
+import { createModelStream } from "../loop/pi/model-adapter.js";
+import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "../loop/pi/model-port.js";
 import {
   PI_API_ID,
   PI_BRIDGE_BASE_URL,

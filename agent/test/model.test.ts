@@ -5,8 +5,9 @@ import { BridgeError } from "../src/bridge.js";
 import type { BridgeEvent, Lease, ModelRequest, ModelStepResult, Snapshot } from "../src/frames.js";
 import { CANONICAL_CONTENT_PREFIX, decodeCanonicalContent, serializeContentParts } from "../src/loop/host/content.js";
 import { EventOutbox } from "../src/loop/host/events.js";
-import { createModelStream, requestFingerprint, toWireMessages } from "../src/worker/model.js";
-import type { ModelStepBridge, RunModelContext } from "../src/worker/model-port.js";
+import { createModelStream, toWireMessages } from "../src/loop/pi/model-adapter.js";
+import { requestFingerprint } from "../src/loop/host/model-turn.js";
+import type { ModelStepBridge, RunModelContext } from "../src/loop/pi/model-port.js";
 import { stepIdFor } from "../src/loop/host/model-stream.js";
 
 const PROTOCOL = "agentprotocol/v1";

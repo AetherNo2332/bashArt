@@ -18,7 +18,7 @@ import {
 import type { ModelRequest } from "../src/frames.js";
 import { PROTOCOL, validateRawFrame } from "../src/protocol.js";
 import type { SnapshotBuildRequest } from "../src/scheduler/types.js";
-import { createModelStream } from "../src/worker/model.js";
+import { createModelStream } from "../src/loop/pi/model-adapter.js";
 import { PiRunSession, type OpenPiSessionInput, type PiSessionHost } from "../src/worker/pi-session.js";
 import {
   MESSAGE,
