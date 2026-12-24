@@ -404,4 +404,4 @@ func (a *Adapter) contextProviders() []sdk.Provider {
 - 每个旧入口在替代路径通过对应验收后随调用点删除；禁止保留双写路径或第二份回执实现。
 # R02b 归属变更（2026-12-17，已实施）：Go `capability/agent` 管理/调度/存储与 `/internal-agent` 已退役；Node/Pi Worker 为唯一 Agent 写者，Go 保留公共 `/agent/*` 网关与平台 v1 端口。现行拓扑见 `docs/greenfield/04-r02b-agent-worker-process-migration.md`。
 
-> **Loop 提供方边界（2026-12-24，目标设计提案，【待拍板】，未实施）**：接口分工在 R02b 之上保持不变；agent loop 收为 Node Worker 内可替换 provider（只做循环本体），租约/存储/平台调用/规范内容/事件确认/恢复/压缩确认仍归 Node 宿主，Go 对 loop 实现零知情。详见 `docs/design/gen2/agent-loop-provider-boundary-2026-12-24.md`。
+> **Loop 提供方边界（2026-12-24，AL-01/02-P0/03/05 已按 PR #53 裁决，AL-04 待 Phase 1）**：接口分工在 R02b 之上保持不变；agent loop 收为 Node Worker 内可替换 provider（只做循环本体），租约/存储/平台调用/规范内容/事件确认/恢复/压缩确认仍归 Node 宿主，Go 对 loop 实现零知情。详见 `docs/design/gen2/agent-loop-provider-boundary-2026-12-24.md`。

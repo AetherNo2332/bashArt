@@ -1,7 +1,7 @@
 # Agent Loop 提供方边界（可替换 loop 的预先架构）
 
 - 日期：2026-12-24（Asia/Shanghai）
-- 状态：**【新·目标】设计提案（【待拍板】，未实施）**——本文只定义边界与施工约束，不代表当前代码已经具备该边界
+- 状态：**【新·目标】设计裁决（AL-01 / AL-02 Phase 0 / AL-03 / AL-05 已按 PR #53 落地口径裁决；AL-04 及 Phase 1 跨进程形态待后续）**——本文定义目标边界与施工约束，Phase 0 实现见 PR #53（`agent/loop-provider-phase0`，OPEN）
 - 适用：`agent/` Node Agent Worker 与其内部 agent loop
 - 现行归属（不改）：`docs/greenfield/04-r02b-agent-worker-process-migration.md`（Node/TS Pi Worker 独占调度/管理/12 表存储，Go 保留 `/agent/*` 网关与 `/internal/platform/agent/v1/*`）
 - 关联：`docs/design/gen2/agent-sdk-v2.md`、`docs/design/gen2/declaration-ledger.md`（DEBT-R02B-01）
@@ -185,17 +185,21 @@ agent/src/worker/          # 保留：run 生命周期协调（lease keeper、sn
 - **Phase 2（换 loop）**：任何新 provider 只需实现 §4 语义契约 + 声明 §4.3 能力；Go、平台 v1、Agent 表、管理 API、面板契约零改动。
 - **非目标**：不引入 Go↔loop 直连；不让 loop 直调上游/持凭据/写库；不做双 loop 并跑或运行时静默回退；不改变现有冻结协议与账务口径；不做 thinking blocks/signature 回程（另立契约）；v1 不做 run 内用户 steering；不在本提案中承诺具体时间表。
 
-## 9. 待拍板项
+## 9. 裁决项（依据 PR #53 Phase 0 实现补记，2026-12-24）
 
-| 编号 | 事项 | 建议 | 状态 |
+| 编号 | 事项 | 建议 | 状态与裁决（对照 PR #53） |
 | --- | --- | --- | --- |
-| AL-01 | 边界落点 | loop provider 边界定义在 Node worker 内（推荐）；Go 零知情，禁止 Go 拉起/直连 loop | 【待拍板】 |
-| AL-02 | 进程形态 | Phase 0 进程内；Phase 1 每 run 一个子进程（沿用每 run 独立工作目录与既有崩溃/租约语义），不做常驻 loop 池 | 【待拍板】 |
-| AL-03 | 压缩归属 | 阈值、候选校验、checkpoint 提交与确认永远归宿主；Phase 0 保留 provider 现有摘要生成以保行为不变，目标态可把摘要生成收归宿主单份 prompt | 【待拍板】 |
-| AL-04 | 本地 RPC 传输 | Phase 1 默认用 stdio NDJSON（沿用现有帧校验风格，不开网络端口） | 【待拍板】 |
-| AL-05 | 新契约清单准入 | Phase 0 施工前在 `declaration-ledger.md §2` 登记 `agentloop/v1` 清单并落三件套（或登记债务 + 退出条件）；真源放 `contracts/agentloop/v1/` | 【待拍板】 |
+| AL-01 | 边界落点 | loop provider 边界定义在 Node worker 内（推荐）；Go 零知情，禁止 Go 拉起/直连 loop | **已裁决（按建议）**：边界落在 Node `agent/src/loop/` 内；`provider-selection.ts`（`BASHART_AGENT_LOOP_PROVIDER` 封闭枚举，当前仅 `["pi"]`）、`provider-registry.ts` 与 `HostLoopSession` 已落地，未知 provider 启动即 fail-closed；Go 对 loop 实现零知情。 |
+| AL-02 | 进程形态 | Phase 0 进程内；Phase 1 每 run 一个子进程（沿用每 run 独立工作目录与既有崩溃/租约语义），不做常驻 loop 池 | **部分已裁决（Phase 0 已落地；Phase 1 待启动）**：PR #53 中 `LoopProvider` / `LoopHost`（`agent/src/loop/contract/ports.ts`）为进程内 TS 接口，由 `HostLoopSession` 直接调用 `provider.run(input, host, signal)`；未引入子进程或常驻池。Phase 1 每 run 一子进程方向不变，实施前再复核。 |
+| AL-03 | 压缩归属 | 阈值、候选校验、checkpoint 提交与确认永远归宿主；Phase 0 保留 provider 现有摘要生成以保行为不变，目标态可把摘要生成收归宿主单份 prompt | **已裁决（按建议，补记 Phase 0 接缝）**：确认权归宿主 `CheckpointGate`（`HostLoopSession.compact` 在校验 `CompactionCandidate`、outbox flush 与 `tools.failure` 检查后才调 `bridge.compaction`）；摘要生成保留在 `agent/src/loop/pi/pi-compaction.ts`（`candidateFromPiCompaction` 转中性候选，剥离 Pi entry id）。**接缝记录**：为保留旧确定性 `compaction_id` 与连续性语义，PR #53 在 `ports.ts` 新增 `LoopCompactionRef { compaction_id, continuity_ref }`（provider 提供的不透明身份引用，宿主不解释内部含义但当前必填）；目标态若换语言或将摘要收归宿主，需同步评估收口。 |
+| AL-04 | 本地 RPC 传输 | Phase 1 默认用 stdio NDJSON（沿用现有帧校验风格，不开网络端口） | **【待拍板 / 留待 Phase 1】**：PR #53 仅为 Phase 0（进程内），未实现跨进程 RPC 传输层；stdio NDJSON 仍为 Phase 1 默认建议，进入 Phase 1 施工前最终确认。 |
+| AL-05 | 新契约清单准入 | Phase 0 施工前在 `declaration-ledger.md §2` 登记 `agentloop/v1` 清单并落三件套（或登记债务 + 退出条件）；真源放 `contracts/agentloop/v1/` | **已裁决（已落地）**：PR #53 已新增 `contracts/agentloop/v1/{loop.schema.json,cases.json}`、确定性生成器 `agent/scripts/gen-agentloop-contract.mjs` → `agent/src/loop/contract/generated.ts`（带 `Code generated … DO NOT EDIT.`），接入 `npm run contracts:check`、`agentloop-contract.test.ts` 与禁手写守卫 `agentloop-boundary.test.ts`；并在 `docs/design/gen2/declaration-ledger.md` 登记清单及 **`DEBT-AGENTLOOP-RUST-01`**（Rust 生成链在 Phase 2 引入第二种语言 provider 前补齐）。 |
 
-拍板后：本文件状态改为「已裁决」，按 Phase 0 另开施工 PR；若拍板否决，保留本文作被放弃口径的记录。
+### 9.1 Phase 0 已知接缝（进入 Phase 1 前复核）
+
+- **`LoopCompactionRef`（见 AL-03）**：`HostLoopSession.compact` 当前要求 provider 提供不透明的 `compaction_id` + `continuity_ref`。Phase 1 跨进程化或 Phase 2 换语言前，需决定保留为契约字段还是收回宿主生成。
+- **`recovered_tool_batch` / 恢复字段**：PR #53 说明其目前作为 Phase 0 行为保持边界，Phase 1 前决定是否收口为纯中性 transcript 标记并回写本文。
+- **PR 依赖关系**：本裁决依据 PR #53（`agent/loop-provider-phase0`）的实际实现补记；待 PR #53 合入 `main` 后，若实现细节有调整需同步修订本节。
 
 ---
 

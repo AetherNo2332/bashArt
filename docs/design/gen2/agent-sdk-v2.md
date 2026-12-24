@@ -185,4 +185,4 @@ Worker 身份只允许领取和推进获租的任务。Go 接管运行时从可�
 实现时由架构检查限制 Agent 对业务域的导入，使用消费者编译测试确保业务方不需要内部运行类型。工具 Schema 由同一注册目录导出，同步 `agent/harness` 并验证 Worker 加载结果。每个旧入口在替代路径通过对应验收后随调用点一起删除。
 # R02b 归属变更（2026-12-17，已实施）：Go `capability/agent` 管理/调度/存储与 `/internal-agent` 已退役；Node/Pi Worker 为唯一 Agent 写者，Go 保留公共 `/agent/*` 网关与平台 v1 端口。现行拓扑见 `docs/greenfield/04-r02b-agent-worker-process-migration.md`。
 
-> **Loop 提供方边界（2026-12-24，目标设计提案，【待拍板】，未实施）**：在 R02b 拓扑之上，把 agent loop 定义为 Node Worker 内可替换的 provider——Node 宿主保留租约、12 表存储、平台 v1 调用、canonical 内容、step 幂等、事件确认、恢复与压缩确认、审批回执；loop provider 只做“模型→工具→模型”循环。Go 对 loop 实现零知情，当前 TS Pi SDK 是第一个 provider。详见 `docs/design/gen2/agent-loop-provider-boundary-2026-12-24.md`。
+> **Loop 提供方边界（2026-12-24，AL-01/02-P0/03/05 已按 PR #53 裁决，AL-04 待 Phase 1）**：在 R02b 拓扑之上，把 agent loop 定义为 Node Worker 内可替换的 provider——Node 宿主保留租约、12 表存储、平台 v1 调用、canonical 内容、step 幂等、事件确认、恢复与压缩确认、审批回执；loop provider 只做“模型→工具→模型”循环。Go 对 loop 实现零知情，当前 TS Pi SDK 是第一个 provider。详见 `docs/design/gen2/agent-loop-provider-boundary-2026-12-24.md`。
