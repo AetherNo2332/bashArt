@@ -21,7 +21,7 @@ func TestFeedbackMigration_UserFeedbackSchema(t *testing.T) {
 			embedded[migration.Version] = true
 		}
 	}
-	for _, version := range []string{"00080", "00081"} {
+	for _, version := range []string{"00080", "00081", "00083"} {
 		if !embedded[version] {
 			t.Fatalf("%s_feedback.sql is not embedded", version)
 		}
@@ -36,7 +36,7 @@ func TestFeedbackMigration_UserFeedbackSchema(t *testing.T) {
 
 	cols := billingRedeemColumns(t, ctx, db, "user_feedback")
 	for _, want := range []string{
-		"id", "user_id", "title", "content", "kind", "status", "admin_note",
+		"id", "user_id", "user_name", "user_email", "title", "content", "contact", "kind", "status", "admin_note",
 		"handled_by", "handled_at", "attachment_resource_ids", "created_at", "updated_at",
 		"reply", "replied_at",
 	} {
@@ -72,6 +72,18 @@ func TestFeedbackMigration_UserFeedbackSchema(t *testing.T) {
 	}
 	if repliedAt != nil {
 		t.Fatalf("replied_at default = %v, want NULL", repliedAt)
+	}
+
+	// The snapshot and contact columns default to an empty string: a pre-existing
+	// row carries no identity snapshot and no reachability note.
+	var userName, userEmail, contact string
+	if err := db.QueryRowContext(ctx,
+		`SELECT user_name, user_email, contact FROM user_feedback WHERE id = 'fb-defaults'`).
+		Scan(&userName, &userEmail, &contact); err != nil {
+		t.Fatalf("read snapshot defaults: %v", err)
+	}
+	if userName != "" || userEmail != "" || contact != "" {
+		t.Fatalf("snapshot/contact defaults = %q/%q/%q, want all empty", userName, userEmail, contact)
 	}
 
 	// The reply pair is writable independently of the internal note: an
@@ -120,7 +132,7 @@ func TestFeedbackMigration_UserFeedbackSchema(t *testing.T) {
 
 	// Ledger: 00080 and its 00081 follow-up are recorded exactly once after the
 	// double apply.
-	for _, version := range []string{"00080", "00081"} {
+	for _, version := range []string{"00080", "00081", "00083"} {
 		var ledgerRows int
 		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, version).
 			Scan(&ledgerRows); err != nil || ledgerRows != 1 {

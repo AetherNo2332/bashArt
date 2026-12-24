@@ -41,6 +41,7 @@ redeem_codes billing
 affiliate_profiles affiliate
 affiliate_bindings affiliate
 affiliate_commissions affiliate
+affiliate_bonus_grants affiliate
 
 topup_products payment
 payment_orders payment
@@ -74,6 +75,7 @@ task_control_bindings task
 task_idempotency task
 task_text_deltas task
 task_logs task
+task_recovery_requests task
 
 workbench_tools workbench
 workbench_presets workbench

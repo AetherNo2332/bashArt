@@ -145,7 +145,7 @@ func TestApply_CreatesEveryTableOnSQLite(t *testing.T) {
 		"credit_accounts", "credit_ledger_entries", "billing_orders", "redeem_batches", "redeem_codes",
 		"topup_products", "payment_orders",
 		"payment_notifications", "payment_reconciliation_runs", "payment_reconciliation_items",
-		"affiliate_profiles", "affiliate_bindings", "affiliate_commissions",
+		"affiliate_profiles", "affiliate_bindings", "affiliate_commissions", "affiliate_bonus_grants",
 		"schema_migrations",
 	} {
 		var name string
