@@ -68,6 +68,13 @@ const messages = {
   'agent.welcome.footnote': '仅本会话生效 · 缺失技能将加入技能库 · Agent 按任务调用',
   'agent.empty.messages': '暂无消息',
 
+  'agent.home.title': 'Agent 助手',
+  'agent.home.newConversation': '新建对话',
+  'agent.home.placeholder': '输入消息，和 Agent 一起开始创作…',
+  'agent.home.emptyTitle': '开始一段新对话',
+  'agent.home.emptyHint': '发送第一条消息后，回复会显示在这里。',
+  'agent.home.unavailable': 'Agent 服务暂不可用，请稍后重试。',
+
   'agent.config.platform.title': '平台助手',
   'agent.config.platform.placeholder': '输入消息，@ 引用，/ 选择技能…',
   'agent.config.platform.welcome': '我可以帮你创作、查阅素材或跟进任务。',

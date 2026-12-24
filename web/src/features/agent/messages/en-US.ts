@@ -67,6 +67,13 @@ const messages = {
   'agent.welcome.footnote': 'Session-only · missing skills are added to the library · Agent calls them per task',
   'agent.empty.messages': 'No messages yet',
 
+  'agent.home.title': 'Agent Assistant',
+  'agent.home.newConversation': 'New conversation',
+  'agent.home.placeholder': 'Message the agent to start creating…',
+  'agent.home.emptyTitle': 'Start a new conversation',
+  'agent.home.emptyHint': 'Replies will appear here after you send the first message.',
+  'agent.home.unavailable': 'Agent service is unavailable. Please try again later.',
+
   'agent.config.platform.title': 'Platform assistant',
   'agent.config.platform.placeholder': 'Type a message, @ to reference, / for skills…',
   'agent.config.platform.welcome': 'I can help you create, look up assets, or follow up on tasks.',
