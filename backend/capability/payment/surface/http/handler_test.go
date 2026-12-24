@@ -92,15 +92,17 @@ type fakeAdminWrite struct {
 	order    api.PaymentOrder
 	err      error
 	reconDay string
+	reconProvider string
 	actor    string
 	orderID  string
 	calls    int
 }
 
-func (f *fakeAdminWrite) RunReconciliation(_ context.Context, actorUserID, day string) (api.ReconcileReport, error) {
+func (f *fakeAdminWrite) RunReconciliation(_ context.Context, actorUserID, day, provider string) (api.ReconcileReport, error) {
 	f.calls++
 	f.actor = actorUserID
 	f.reconDay = day
+	f.reconProvider = provider
 	return f.report, f.err
 }
 
@@ -437,14 +439,15 @@ func TestHTTP_AdminReconciliationWriteRequiresAdminAndValidatesBody(t *testing.T
 
 	// The actor in the body is not a field: only the session actor is passed on.
 	req := httptest.NewRequest(http.MethodPost, "/payment/admin/reconciliations",
-		strings.NewReader(`{"day":" 2026-12-17 "}`))
+		strings.NewReader(`{"day":" 2026-12-17 ","provider":" testpay "}`))
 	req.Header.Set("X-Admin-Actor", "attacker")
 	rec := serve(handler, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", rec.Code, rec.Body.String())
 	}
-	if write.actor != "admin-1" || write.reconDay != "2026-12-17" {
-		t.Fatalf("write got actor=%q day=%q, want admin-1 / 2026-12-17", write.actor, write.reconDay)
+	if write.actor != "admin-1" || write.reconDay != "2026-12-17" || write.reconProvider != "testpay" {
+		t.Fatalf("write got actor=%q day=%q provider=%q, want admin-1 / 2026-12-17 / testpay",
+			write.actor, write.reconDay, write.reconProvider)
 	}
 	if !strings.Contains(rec.Body.String(), `"RunID":"run-1"`) {
 		t.Fatalf("body = %s", rec.Body.String())

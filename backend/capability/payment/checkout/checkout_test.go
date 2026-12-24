@@ -724,6 +724,79 @@ func TestHandleNotify_StorageProductGrantsOnceAndReplays(t *testing.T) {
 	}
 }
 
+// TestHandleNotify_StorageProductEarnsNoCommission proves a paid storage
+// entitlement order never reaches the affiliate commission seam: the kind gate
+// sits in checkout, the seam itself stays kind-neutral and receives no Kind
+// field. The paid order still grants its capacity, and a redelivered callback
+// does not commission the order a second time.
+func TestHandleNotify_StorageProductEarnsNoCommission(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedStorageProduct(t, "storage-100gb", 10, true, 100<<30, 30)
+	order := h.seedOrder(t, "order-1", "u1", "storage-100gb", "pending", h.now)
+
+	notify := api.Notification{
+		Provider: "testpay", ProviderOrderID: order.ProviderOrderID,
+		TradeNo: "t-1", PaidCents: 100, Currency: "CNY", Status: "paid",
+	}
+	paid, err := h.t.HandleNotify(ctx, notify)
+	if err != nil {
+		t.Fatalf("handle notify: %v", err)
+	}
+	if paid.Status != "paid" {
+		t.Fatalf("paid = %+v", paid)
+	}
+	if len(h.storage.requests) != 1 {
+		t.Fatalf("grant requests = %d, want 1", len(h.storage.requests))
+	}
+	if len(h.commission.requests) != 0 {
+		t.Fatalf("commission requests = %+v, want none for a storage order", h.commission.requests)
+	}
+
+	// Replay: still no second grant and still no commission.
+	if _, err := h.t.HandleNotify(ctx, notify); err != nil {
+		t.Fatalf("replay notify: %v", err)
+	}
+	if len(h.storage.requests) != 1 {
+		t.Fatalf("grant requests = %d, want 1 on replay", len(h.storage.requests))
+	}
+	if len(h.commission.requests) != 0 {
+		t.Fatalf("commission requests = %+v, want none on replay", h.commission.requests)
+	}
+}
+
+// TestCreateOrder_CopiesProductNameSnapshot proves the order line copies the
+// catalogue name at checkout. A later catalogue rename never rewrites the
+// existing order, which keeps showing the name the buyer saw at the time.
+func TestCreateOrder_CopiesProductNameSnapshot(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.seedProduct(t, "credits-100", 10, true)
+	seed := h.shop.products["credits-100"]
+	seed.Name = "Starter Pack"
+	h.shop.products["credits-100"] = seed
+
+	order, err := h.t.CreateOrder(ctx, "u1", "credits-100", "key-1")
+	if err != nil {
+		t.Fatalf("create order: %v", err)
+	}
+	if order.ProductName != "Starter Pack" {
+		t.Fatalf("ProductName = %q, want the catalogue name copied at checkout", order.ProductName)
+	}
+
+	// The catalogue is renamed after checkout; the stored order keeps the snapshot.
+	renamed := h.shop.products["credits-100"]
+	renamed.Name = "Renamed Pack"
+	h.shop.products["credits-100"] = renamed
+	stored, err := h.payments.FindByID(ctx, order.ID)
+	if err != nil {
+		t.Fatalf("find order: %v", err)
+	}
+	if stored.ProductName != "Starter Pack" {
+		t.Fatalf("stored ProductName = %q, want the old snapshot %q", stored.ProductName, "Starter Pack")
+	}
+}
+
 // TestHandleNotify_StorageGrantFailureKeepsOrderPendingForRetry proves a transient
 // ledger failure leaves the order pending: the callback is retried, and the
 // second healthy call issues the grant exactly once.
@@ -1020,7 +1093,7 @@ func TestAdminWrite_RequiresActorAndTouchesNothing(t *testing.T) {
 	h.seedProduct(t, "credits-100", 10, true)
 	order := h.seedOrder(t, "order-1", "u1", "credits-100", "pending", h.now)
 
-	if _, err := h.t.AdminRunReconciliation(ctx, " ", "2026-12-17"); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := h.t.AdminRunReconciliation(ctx, " ", "2026-12-17", ""); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("reconcile err = %v, want ErrInvalidRequest", err)
 	}
 	if _, err := h.t.AdminQueryOrder(ctx, "", order.ID); !errors.Is(err, api.ErrInvalidRequest) {
@@ -1358,7 +1431,7 @@ func TestAdminRunReconciliation_AuditsInTheRunTransaction(t *testing.T) {
 		{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
 	}
 
-	report, err := h.t.AdminRunReconciliation(ctx, "admin-1", " 2026-12-17 ")
+	report, err := h.t.AdminRunReconciliation(ctx, "admin-1", " 2026-12-17 ", "testpay")
 	if err != nil {
 		t.Fatalf("admin reconcile: %v", err)
 	}
@@ -1379,7 +1452,7 @@ func TestAdminRunReconciliation_AuditsInTheRunTransaction(t *testing.T) {
 	// A failed audit append rolls the run back: nothing is stored and the caller
 	// sees a classified store failure.
 	h.audit.err = errors.New("audit journal down")
-	if _, err := h.t.AdminRunReconciliation(ctx, "admin-1", "2026-12-18"); !errors.Is(err, api.ErrStoreUnavailable) {
+	if _, err := h.t.AdminRunReconciliation(ctx, "admin-1", "2026-12-18", "testpay"); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("reconcile with a failing audit err = %v, want ErrStoreUnavailable", err)
 	}
 	if len(h.patrol.reports) != 1 {

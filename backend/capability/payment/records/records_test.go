@@ -80,6 +80,14 @@ func (f *fakeQueries) ExportReconciliationItems(_ context.Context, query api.Rec
 	return f.itemPage.Items, f.exportErr
 }
 
+func (f *fakeQueries) OrderPrincipalByUserIDs(_ context.Context, _ []string) (map[string]int64, error) {
+	return map[string]int64{}, nil
+}
+
+func (f *fakeQueries) OrderPrincipalByIDs(_ context.Context, _ []string) (map[string]int64, error) {
+	return map[string]int64{}, nil
+}
+
 // fakeProducts is the narrow product-catalogue read seam the records facade
 // projects onto. It records the query it was handed.
 type fakeProducts struct {
@@ -273,7 +281,7 @@ func TestExportOrdersCSV_SanitizesAndFramesBOMCRLF(t *testing.T) {
 		t.Fatalf("export: %v", err)
 	}
 	text := string(out)
-	const header = "\ufeffid,user_id,product_id,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
+	const header = "\ufeffid,user_id,product_id,product_name,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
 	if !strings.HasPrefix(text, header) {
 		t.Fatalf("csv header = %q", text)
 	}
@@ -301,7 +309,7 @@ func TestExportOrdersCSV_EmptyIsHeaderOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty export: %v", err)
 	}
-	want := "\ufeffid,user_id,product_id,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
+	want := "\ufeffid,user_id,product_id,product_name,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
 	if string(out) != want {
 		t.Fatalf("empty orders csv = %q, want header only", out)
 	}
@@ -356,10 +364,10 @@ func TestExportReconciliationsCSV_RendersSanitizedAndRefusesOverCap(t *testing.T
 		t.Fatalf("export runs: %v", err)
 	}
 	text := string(out)
-	if !strings.HasPrefix(text, "\ufeffid,day,status,checked,mismatched,created_at\r\n") {
+	if !strings.HasPrefix(text, "\ufeffid,day,provider,status,checked,mismatched,created_at\r\n") {
 		t.Fatalf("runs csv header = %q", text)
 	}
-	if !strings.Contains(text, "'=run,2026-12-17,done,2,1,2026-12-18T10:00:00Z\r\n") {
+	if !strings.Contains(text, "'=run,2026-12-17,,done,2,1,2026-12-18T10:00:00Z\r\n") {
 		t.Fatalf("runs csv row = %q", text)
 	}
 	if fake.reconQuery.Status != "done" || fake.reconQuery.From != "2026-12-01" || fake.reconQuery.To != "2026-12-18" ||
@@ -370,7 +378,7 @@ func TestExportReconciliationsCSV_RendersSanitizedAndRefusesOverCap(t *testing.T
 	// Empty run list still yields the header document.
 	empty := newRecords(t, &fakeQueries{})
 	out, err = empty.ExportReconciliationsCSV(context.Background(), api.ReconciliationQuery{})
-	if err != nil || string(out) != "\ufeffid,day,status,checked,mismatched,created_at\r\n" {
+	if err != nil || string(out) != "\ufeffid,day,provider,status,checked,mismatched,created_at\r\n" {
 		t.Fatalf("empty runs csv = %q err=%v", out, err)
 	}
 

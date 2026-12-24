@@ -426,6 +426,7 @@ func (h *Handler) listReconciliations(w http.ResponseWriter, r *http.Request) {
 	}
 	pageResult, err := h.admin.ListReconciliations(r.Context(), api.ReconciliationQuery{
 		Status:   query.Get("status"),
+		Provider: query.Get("provider"),
 		From:     query.Get("from"),
 		To:       query.Get("to"),
 		Page:     page,
@@ -470,14 +471,14 @@ func (h *Handler) listItems(w http.ResponseWriter, r *http.Request, runID string
 }
 
 // runReconciliation serves POST /payment/admin/reconciliations. The body names
-// the business day only: the actor comes from the live session, never from the
-// request.
+// the business day and optionally the provider; the actor comes from the live
+// session, never from the request.
 func (h *Handler) runReconciliation(w http.ResponseWriter, r *http.Request, actor string) {
-	day, ok := decodeDayBody(w, r)
+	day, provider, ok := decodeReconciliationBody(w, r)
 	if !ok {
 		return
 	}
-	report, err := h.adminWrite.RunReconciliation(r.Context(), actor, day)
+	report, err := h.adminWrite.RunReconciliation(r.Context(), actor, day, provider)
 	if err != nil {
 		writeClassified(w, err)
 		return
@@ -521,31 +522,33 @@ func (h *Handler) closeOrder(w http.ResponseWriter, r *http.Request, orderID str
 	writeJSON(w, http.StatusOK, &order)
 }
 
-// dayBody is the whole request body of the manual reconciliation.
-type dayBody struct {
-	Day string `json:"day"`
+// reconciliationBody is the whole request body of the manual reconciliation.
+type reconciliationBody struct {
+	Day      string `json:"day"`
+	Provider string `json:"provider"`
 }
 
-// decodeDayBody reads the one business day of a manual reconciliation. An
-// unreadable, oversized, non-JSON, unknown-field or second-value body is
-// refused here; the day's calendar shape is the capability's own check, so a
-// syntactically fine but impossible day still reaches ValidateDay.
-func decodeDayBody(w http.ResponseWriter, r *http.Request) (string, bool) {
-	var body dayBody
+// decodeReconciliationBody reads the business day of a manual reconciliation
+// and its optional provider. An unreadable, oversized, non-JSON, unknown-field
+// or second-value body is refused here; the day's calendar shape is the
+// capability's own check, so a syntactically fine but impossible day still
+// reaches ValidateDay. An empty provider falls back to the configured channel.
+func decodeReconciliationBody(w http.ResponseWriter, r *http.Request) (string, string, bool) {
+	var body reconciliationBody
 	if err := httpx.DecodeJSON(w, r, &body, maxAdminWriteBodyBytes); err != nil {
 		if errors.Is(err, httpx.ErrTrailingData) {
 			writeError(w, http.StatusBadRequest, "payment.body", "body must carry exactly one JSON value")
 		} else {
-			writeError(w, http.StatusBadRequest, "payment.body", `body must be JSON {"day":"YYYY-MM-DD"}`)
+			writeError(w, http.StatusBadRequest, "payment.body", `body must be JSON {"day":"YYYY-MM-DD","provider":""}`)
 		}
-		return "", false
+		return "", "", false
 	}
 	day := strings.TrimSpace(body.Day)
 	if day == "" {
 		writeError(w, http.StatusBadRequest, "payment.body", "day is required")
-		return "", false
+		return "", "", false
 	}
-	return day, true
+	return day, strings.TrimSpace(body.Provider), true
 }
 
 // queryInt parses one optional integer query parameter; absent means 0 (the
@@ -626,9 +629,10 @@ func (h *Handler) exportReconciliations(w http.ResponseWriter, r *http.Request) 
 	}
 	query := r.URL.Query()
 	body, err := h.adminExport.ExportReconciliationsCSV(r.Context(), api.ReconciliationQuery{
-		Status: query.Get("status"),
-		From:   query.Get("from"),
-		To:     query.Get("to"),
+		Status:   query.Get("status"),
+		Provider: query.Get("provider"),
+		From:     query.Get("from"),
+		To:       query.Get("to"),
 	})
 	if err != nil {
 		writeClassified(w, err)

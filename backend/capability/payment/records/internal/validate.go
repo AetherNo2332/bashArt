@@ -100,6 +100,7 @@ func NormalizeReconciliationExport(query api.ReconciliationQuery) (api.Reconcili
 // shared by the paged list and the export.
 func normalizeReconciliationFilters(query api.ReconciliationQuery) (api.ReconciliationQuery, error) {
 	query.Status = strings.TrimSpace(query.Status)
+	query.Provider = strings.TrimSpace(query.Provider)
 	from, to, err := normalizeRange(query.From, query.To)
 	if err != nil {
 		return api.ReconciliationQuery{}, err

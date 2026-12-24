@@ -28,6 +28,12 @@ type queries interface {
 	ExportOrders(ctx context.Context, query api.OrderQuery, limit int) ([]api.PaymentOrder, error)
 	ExportReconciliations(ctx context.Context, query api.ReconciliationQuery, limit int) ([]api.ReconciliationRun, error)
 	ExportReconciliationItems(ctx context.Context, query api.ReconciliationItemQuery, limit int) ([]api.ReconciliationItem, error)
+	// OrderPrincipalByUserIDs aggregates the collected principal of paid orders
+	// grouped by buyer, for the affiliate marketing projection.
+	OrderPrincipalByUserIDs(ctx context.Context, userIDs []string) (map[string]int64, error)
+	// OrderPrincipalByIDs returns the collected principal of paid orders keyed by
+	// order id, for the affiliate marketing projection.
+	OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error)
 }
 
 // products is the narrow product-catalogue read seam the records facade owns:
@@ -182,4 +188,37 @@ func (t *T) ExportReconciliationItemsCSV(ctx context.Context, query api.Reconcil
 // the same CSV builder the three administrator exports use. It performs no IO.
 func (t *T) RenderReportCSV(report api.ReconcileReport) []byte {
 	return internal.ReportCSV(report)
+}
+
+// OrderPrincipalByUserIDs aggregates the collected principal of paid orders,
+// grouped by buyer. The batch size is capped by the Payments seam; an empty
+// batch returns an empty map.
+func (t *T) OrderPrincipalByUserIDs(ctx context.Context, userIDs []string) (map[string]int64, error) {
+	if len(userIDs) == 0 {
+		return map[string]int64{}, nil
+	}
+	principal, err := t.queries.OrderPrincipalByUserIDs(ctx, userIDs)
+	if err != nil {
+		return nil, internal.StoreError(err)
+	}
+	if principal == nil {
+		return map[string]int64{}, nil
+	}
+	return principal, nil
+}
+
+// OrderPrincipalByIDs returns the collected principal of paid orders keyed by
+// order id. An empty batch returns an empty map.
+func (t *T) OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error) {
+	if len(orderIDs) == 0 {
+		return map[string]int64{}, nil
+	}
+	principal, err := t.queries.OrderPrincipalByIDs(ctx, orderIDs)
+	if err != nil {
+		return nil, internal.StoreError(err)
+	}
+	if principal == nil {
+		return map[string]int64{}, nil
+	}
+	return principal, nil
 }

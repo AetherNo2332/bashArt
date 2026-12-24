@@ -24,7 +24,7 @@ func (s *S) CreateProduct(ctx context.Context, product api.Product, then func(tx
 		_, execErr := tx.Exec(ctx, s.sql(insertProductAdminSQL),
 			product.ID, product.Name, credited, product.PriceCents, product.Currency,
 			product.Stock, sqldb.BoolArg(product.Active, sqldb.DialectOf(tx)),
-			product.Kind, product.StorageBytes, product.StorageDays, product.PerUserLimit,
+			product.Kind, product.DurationMode, product.StorageBytes, product.StorageDays, product.PerUserLimit,
 			sqldb.TimeText(s.now()), sqldb.TimeText(s.now()))
 		if execErr != nil {
 			return execErr
@@ -52,7 +52,7 @@ func (s *S) UpdateProduct(ctx context.Context, product api.Product, then func(tx
 		result, execErr := tx.Exec(ctx, s.sql(updateProductAdminSQL),
 			product.Name, credited, product.PriceCents, product.Currency,
 			product.Stock, sqldb.BoolArg(product.Active, sqldb.DialectOf(tx)),
-			product.Kind, product.StorageBytes, product.StorageDays, product.PerUserLimit,
+			product.Kind, product.DurationMode, product.StorageBytes, product.StorageDays, product.PerUserLimit,
 			sqldb.TimeText(s.now()), product.ID)
 		if execErr != nil {
 			return execErr
@@ -122,7 +122,7 @@ func scanProduct(rows tx.Rows) (api.Product, error) {
 	)
 	if err := rows.Scan(&product.ID, &product.Name, &credited, &product.PriceCents,
 		&product.Currency, &product.Stock, &active,
-		&product.Kind, &product.StorageBytes, &product.StorageDays, &product.PerUserLimit); err != nil {
+		&product.Kind, &product.DurationMode, &product.StorageBytes, &product.StorageDays, &product.PerUserLimit); err != nil {
 		return api.Product{}, err
 	}
 	product.Microcredits = query.FromInt64(credited)
@@ -143,12 +143,12 @@ func scanProductRow(rows tx.Rows) (api.Product, error) {
 const (
 	insertProductAdminSQL = `INSERT INTO topup_products
 	(id, name, amount_microcredits, price_cents, currency, stock, active,
-	 kind, storage_bytes, storage_days, per_user_limit, created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	 kind, duration_mode, storage_bytes, storage_days, per_user_limit, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	updateProductAdminSQL = `UPDATE topup_products SET
 	name = ?, amount_microcredits = ?, price_cents = ?, currency = ?, stock = ?, active = ?,
-	kind = ?, storage_bytes = ?, storage_days = ?, per_user_limit = ?, updated_at = ?
+	kind = ?, duration_mode = ?, storage_bytes = ?, storage_days = ?, per_user_limit = ?, updated_at = ?
 	WHERE id = ?`
 
 	setProductActiveSQL = `UPDATE topup_products SET active = ?, updated_at = ? WHERE id = ?`

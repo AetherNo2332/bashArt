@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -955,6 +956,224 @@ func TestSQLite_ExportOrdersProbeWindow(t *testing.T) {
 	}
 	if len(orders) != total {
 		t.Fatalf("default probe export returned %d rows, want %d", len(orders), total)
+	}
+}
+
+// TestSQLite_OrderPrincipalReadsAggregateOnlyPaidOrders proves the D-5 read-only
+// principal projection: by-buyer sums the paid_cents of paid orders, by-order
+// returns each paid order's collected principal; pending/closed rows and
+// unknown ids carry no entry, an empty batch returns an empty map and an
+// over-cap batch is refused.
+func TestSQLite_OrderPrincipalReadsAggregateOnlyPaidOrders(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 20)
+
+	mkPending := func(id, userID string, createdAt time.Time) api.PaymentOrder {
+		t.Helper()
+		order := api.PaymentOrder{
+			ID: id, UserID: userID, ProductID: "credits-100", Provider: "testpay",
+			AmountCents: 100, Currency: "CNY", Status: "pending", StockReserved: true,
+			IdempotencyKey: "key-" + id, CreatedAt: createdAt, UpdatedAt: createdAt,
+		}
+		if _, _, err := s.Create(ctx, order); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		return order
+	}
+	pay := func(order api.PaymentOrder, tradeNo, providerOrderID string, paidCents int64, paidAt time.Time) {
+		t.Helper()
+		paid := order
+		paid.Status = "paid"
+		paid.TradeNo = tradeNo
+		paid.PaidCents = paidCents
+		paid.ProviderOrderID = providerOrderID
+		paid.StockReserved = false
+		paid.UpdatedAt = paidAt
+		paid.PaidAt = paidAt
+		if _, err := s.Advance(ctx, paid, "pending"); err != nil {
+			t.Fatalf("advance %s: %v", order.ID, err)
+		}
+	}
+	closeOrder := func(order api.PaymentOrder, updatedAt time.Time) {
+		t.Helper()
+		closed := order
+		closed.Status = "closed"
+		closed.StockReserved = false
+		closed.UpdatedAt = updatedAt
+		if _, err := s.Advance(ctx, closed, "pending"); err != nil {
+			t.Fatalf("close %s: %v", order.ID, err)
+		}
+	}
+
+	o1 := mkPending("order-1", "u1", fixedClock.Add(-time.Hour))
+	o2 := mkPending("order-2", "u1", fixedClock)
+	o3 := mkPending("order-3", "u2", fixedClock)
+	mkPending("order-4", "u1", fixedClock)
+	o5 := mkPending("order-5", "u3", fixedClock)
+	pay(o1, "t-1", "prov-1", 100, fixedClock.Add(-time.Hour))
+	pay(o2, "t-2", "prov-2", 50, fixedClock)
+	pay(o3, "t-3", "prov-3", 200, fixedClock)
+	closeOrder(o5, fixedClock)
+	// o4 stays pending, o5 closed: neither contributes principal.
+
+	byUser, err := s.OrderPrincipalByUserIDs(ctx, []string{"u1", "u2", "u3", "missing"})
+	if err != nil {
+		t.Fatalf("by user ids: %v", err)
+	}
+	if byUser["u1"] != 150 || byUser["u2"] != 200 {
+		t.Fatalf("by user = %+v, want u1=150 u2=200", byUser)
+	}
+	if _, ok := byUser["u3"]; ok {
+		t.Fatalf("closed buyer u3 must have no entry: %+v", byUser)
+	}
+	if _, ok := byUser["missing"]; ok {
+		t.Fatalf("unknown buyer must have no entry: %+v", byUser)
+	}
+
+	byOrder, err := s.OrderPrincipalByIDs(ctx, []string{"order-1", "order-2", "order-3", "order-4", "order-5", "missing"})
+	if err != nil {
+		t.Fatalf("by order ids: %v", err)
+	}
+	if byOrder["order-1"] != 100 || byOrder["order-2"] != 50 || byOrder["order-3"] != 200 {
+		t.Fatalf("by order = %+v", byOrder)
+	}
+	if _, ok := byOrder["order-4"]; ok {
+		t.Fatalf("pending order must have no entry: %+v", byOrder)
+	}
+	if _, ok := byOrder["order-5"]; ok {
+		t.Fatalf("closed order must have no entry: %+v", byOrder)
+	}
+
+	// Empty batches return an empty map without reading the rows.
+	emptyByUser, err := s.OrderPrincipalByUserIDs(ctx, nil)
+	if err != nil || len(emptyByUser) != 0 {
+		t.Fatalf("empty by user = %+v, err %v", emptyByUser, err)
+	}
+	emptyByOrder, err := s.OrderPrincipalByIDs(ctx, []string{})
+	if err != nil || len(emptyByOrder) != 0 {
+		t.Fatalf("empty by order = %+v, err %v", emptyByOrder, err)
+	}
+
+	// A batch above the cap is refused instead of building an unbounded IN query.
+	oversized := make([]string, api.MaxPrincipalLookupIDs+1)
+	for i := range oversized {
+		oversized[i] = "order-" + strconv.Itoa(i)
+	}
+	if _, err := s.OrderPrincipalByIDs(ctx, oversized); !errors.Is(err, api.ErrLimitExceeded) {
+		t.Fatalf("oversized batch err = %v, want ErrLimitExceeded", err)
+	}
+}
+
+// TestSQLite_OrderProductNameSnapshotRoundTrips proves the P2 order-line name
+// copied at checkout survives insert/read back through the store.
+func TestSQLite_OrderProductNameSnapshotRoundTrips(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	seedProduct(t, db, "credits-100", 10)
+
+	order := api.PaymentOrder{
+		ID:             "order-1",
+		UserID:         "u1",
+		ProductID:      "credits-100",
+		ProductName:    "Starter Pack",
+		Provider:       "testpay",
+		AmountCents:    100,
+		Currency:       "CNY",
+		Status:         "pending",
+		StockReserved:  true,
+		IdempotencyKey: "key-1",
+		CreatedAt:      fixedClock,
+		UpdatedAt:      fixedClock,
+	}
+	if _, _, err := s.Create(ctx, order); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	stored, err := s.FindByID(ctx, "order-1")
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if stored.ProductName != "Starter Pack" {
+		t.Fatalf("ProductName = %q, want snapshot round-trip", stored.ProductName)
+	}
+}
+
+// TestSQLite_ReconciliationRunProviderRoundTrips proves the P4 provider
+// dimension persists on the run header and filters the administrator list.
+func TestSQLite_ReconciliationRunProviderRoundTrips(t *testing.T) {
+	s, _ := openSQLite(t)
+	ctx := context.Background()
+
+	first := api.ReconcileReport{
+		Day: "2026-12-17", RunID: "run-1", Provider: "testpay",
+		Checked: 1, Mismatched: 0, Items: []string{"matched|order-1|100 cents"},
+	}
+	second := api.ReconcileReport{
+		Day: "2026-12-18", RunID: "run-2", Provider: "otherpay",
+		Checked: 1, Mismatched: 0, Items: []string{"matched|order-2|100 cents"},
+	}
+	if err := s.RecordReconciliation(ctx, first); err != nil {
+		t.Fatalf("record first: %v", err)
+	}
+	if err := s.RecordReconciliation(ctx, second); err != nil {
+		t.Fatalf("record second: %v", err)
+	}
+
+	run, err := s.FindReconciliationRun(ctx, "run-1")
+	if err != nil {
+		t.Fatalf("find run: %v", err)
+	}
+	if run.Provider != "testpay" {
+		t.Fatalf("run Provider = %q, want testpay", run.Provider)
+	}
+
+	page, err := s.ListReconciliations(ctx, api.ReconciliationQuery{Provider: "testpay"})
+	if err != nil {
+		t.Fatalf("list filtered: %v", err)
+	}
+	if page.Total != 1 || page.Runs[0].ID != "run-1" {
+		t.Fatalf("filtered runs = %+v, want only run-1", page.Runs)
+	}
+	page, err = s.ListReconciliations(ctx, api.ReconciliationQuery{Provider: "otherpay"})
+	if err != nil {
+		t.Fatalf("list other: %v", err)
+	}
+	if page.Total != 1 || page.Runs[0].ID != "run-2" {
+		t.Fatalf("filtered runs = %+v, want only run-2", page.Runs)
+	}
+}
+
+// TestSQLite_ProductDurationModeRoundTrips proves the P7 duration_mode column
+// reads back as written, and a legacy row without the column value defaults to
+// the days shape.
+func TestSQLite_ProductDurationModeRoundTrips(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	now := fixedClock.Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(ctx,
+		`INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, kind, duration_mode, storage_bytes, storage_days, per_user_limit, created_at, updated_at)
+		 VALUES (?, ?, 0, 100, 'CNY', 5, TRUE, 'storage', ?, 107374182400, 0, 0, ?, ?)`,
+		"storage-permanent", "permanent pack", api.DurationModePermanent, now, now); err != nil {
+		t.Fatalf("seed permanent product: %v", err)
+	}
+
+	permanent, err := s.Product(ctx, "storage-permanent")
+	if err != nil {
+		t.Fatalf("product: %v", err)
+	}
+	if permanent.DurationMode != api.DurationModePermanent {
+		t.Fatalf("DurationMode = %q, want permanent", permanent.DurationMode)
+	}
+
+	// Legacy row: the seed insert omits duration_mode, so the column default
+	// lands as the legacy days shape.
+	seedProduct(t, db, "credits-100", 10)
+	legacy, err := s.Product(ctx, "credits-100")
+	if err != nil {
+		t.Fatalf("legacy product: %v", err)
+	}
+	if legacy.DurationMode != api.DurationModeDays {
+		t.Fatalf("legacy DurationMode = %q, want days", legacy.DurationMode)
 	}
 }
 

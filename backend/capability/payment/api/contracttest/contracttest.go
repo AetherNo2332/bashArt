@@ -665,6 +665,9 @@ func (m *Memory) matchingReconciliations(query api.ReconciliationQuery) ([]api.R
 		if query.Status != "" && run.Status != query.Status {
 			continue
 		}
+		if query.Provider != "" && run.Provider != query.Provider {
+			continue
+		}
 		if (from != "" && run.Day < from) || (to != "" && run.Day > to) {
 			continue
 		}
@@ -839,6 +842,48 @@ func memoryDateRange(from, to string) (string, string, error) {
 	return from, to, nil
 }
 
+// OrderPrincipalByUserIDs aggregates the collected principal of paid orders by
+// buyer, for the affiliate marketing projection.
+func (m *Memory) OrderPrincipalByUserIDs(_ context.Context, userIDs []string) (map[string]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	want := make(map[string]bool, len(userIDs))
+	for _, id := range userIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = true
+		}
+	}
+	out := make(map[string]int64, len(want))
+	for _, order := range m.orders {
+		if order.Status != "paid" || !want[order.UserID] {
+			continue
+		}
+		out[order.UserID] += order.PaidCents
+	}
+	return out, nil
+}
+
+// OrderPrincipalByIDs returns the collected principal of paid orders keyed by
+// order id, for the affiliate marketing projection.
+func (m *Memory) OrderPrincipalByIDs(_ context.Context, orderIDs []string) (map[string]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	want := make(map[string]bool, len(orderIDs))
+	for _, id := range orderIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = true
+		}
+	}
+	out := make(map[string]int64, len(want))
+	for _, order := range m.orders {
+		if order.Status != "paid" || !want[order.ID] {
+			continue
+		}
+		out[order.ID] = order.PaidCents
+	}
+	return out, nil
+}
+
 // ---- api.Patrol ----
 
 func (m *Memory) ActivePayments(_ context.Context, userID string) (int64, error) {
@@ -899,7 +944,7 @@ func (m *Memory) storeReconciliation(report api.ReconcileReport) {
 		delete(m.runItems, previous.ID)
 	}
 	run := api.ReconciliationRun{
-		ID: report.RunID, Day: report.Day, Status: "done",
+		ID: report.RunID, Day: report.Day, Provider: report.Provider, Status: "done",
 		Checked: report.Checked, Mismatched: report.Mismatched, CreatedAt: m.now,
 	}
 	m.runs[report.Day] = run
@@ -1517,7 +1562,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		b.fake.seedProduct("credits-100", 10, true, 1000000)
 		order := b.fake.seedOrder("order-1", "u1", "credits-100", "pending", b.fake.now)
 
-		if _, err := b.write.RunReconciliation(ctx, "   ", "2026-12-17"); !errors.Is(err, api.ErrInvalidRequest) {
+		if _, err := b.write.RunReconciliation(ctx, "   ", "2026-12-17", ""); !errors.Is(err, api.ErrInvalidRequest) {
 			t.Fatalf("reconcile err = %v, want ErrInvalidRequest", err)
 		}
 		if _, err := b.write.QueryOrder(ctx, "", order.ID); !errors.Is(err, api.ErrInvalidRequest) {
@@ -1661,7 +1706,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
 		}
 
-		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("admin reconcile: %v", err)
 		}
@@ -1682,7 +1727,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		// A failing audit append rolls the whole run back: the day keeps its
 		// previously stored run instead of the new one.
 		b.fake.audit.err = errors.New("audit journal down")
-		if _, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17"); !errors.Is(err, api.ErrStoreUnavailable) {
+		if _, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay"); !errors.Is(err, api.ErrStoreUnavailable) {
 			t.Fatalf("reconcile with a failing audit err = %v, want ErrStoreUnavailable", err)
 		}
 		kept, err := b.admin.ListReconciliations(ctx, api.ReconciliationQuery{})
@@ -1713,11 +1758,11 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 		b.fake.gateway.settlements = []api.PaymentOrder{
 			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
 		}
-		first, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		first, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("first reconcile: %v", err)
 		}
-		second, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		second, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("second reconcile: %v", err)
 		}
@@ -1751,7 +1796,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			t.Fatalf("export orders: %v", err)
 		}
 		text := string(out)
-		const orderHeader = "\ufeffid,user_id,product_id,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
+		const orderHeader = "\ufeffid,user_id,product_id,product_name,provider,provider_order_id,trade_no,amount_cents,paid_cents,currency,status,credited_microcredits,created_at,paid_at,credited_at\r\n"
 		if !strings.HasPrefix(text, orderHeader) {
 			t.Fatalf("orders csv header = %q", text)
 		}
@@ -1778,10 +1823,10 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			t.Fatalf("empty orders csv = %q, err %v", emptyOrders, err)
 		}
 		emptyRuns, err := empty.export.ExportReconciliationsCSV(ctx, api.ReconciliationQuery{})
-		if err != nil || string(emptyRuns) != "\ufeffid,day,status,checked,mismatched,created_at\r\n" {
+		if err != nil || string(emptyRuns) != "\ufeffid,day,provider,status,checked,mismatched,created_at\r\n" {
 			t.Fatalf("empty runs csv = %q, err %v", emptyRuns, err)
 		}
-		report, err := empty.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		report, err := empty.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("empty run reconcile: %v", err)
 		}
@@ -1799,7 +1844,7 @@ func Run[T any](t *testing.T, newPayment func(api.Deps) (T, error)) {
 			{Provider: "testpay", ProviderOrderID: order.ProviderOrderID, AmountCents: 100, Currency: "CNY", TradeNo: "", Status: "paid"},
 			{Provider: "testpay", ProviderOrderID: "prov-unknown", AmountCents: 100, Currency: "CNY", Status: "paid"},
 		}
-		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17")
+		report, err := b.write.RunReconciliation(ctx, "admin-1", "2026-12-17", "testpay")
 		if err != nil {
 			t.Fatalf("admin reconcile: %v", err)
 		}

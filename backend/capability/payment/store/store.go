@@ -118,7 +118,7 @@ func (s *S) Product(ctx context.Context, productID string) (api.Product, error) 
 	)
 	if err := rows.Scan(&product.ID, &product.Name, &credited, &product.PriceCents,
 		&product.Currency, &product.Stock, &active,
-		&product.Kind, &product.StorageBytes, &product.StorageDays, &product.PerUserLimit); err != nil {
+		&product.Kind, &product.DurationMode, &product.StorageBytes, &product.StorageDays, &product.PerUserLimit); err != nil {
 		return api.Product{}, err
 	}
 	product.Microcredits = query.FromInt64(credited)
@@ -146,7 +146,7 @@ func (s *S) Create(ctx context.Context, order api.PaymentOrder) (api.PaymentOrde
 			return err
 		}
 		affected, err := tx.Exec(ctx, s.sql(insertPaymentOrderSQL),
-			order.ID, order.UserID, order.ProductID, order.Provider, order.AmountCents,
+			order.ID, order.UserID, order.ProductID, order.ProductName, order.Provider, order.AmountCents,
 			order.Currency, order.Status, credited, sqldb.BoolArg(true, sqldb.DialectOf(s.db)),
 			order.IdempotencyKey, sqldb.TimeText(order.CreatedAt), sqldb.TimeText(order.UpdatedAt),
 			order.TradeNo, order.PaidCents, order.PayURL,
@@ -424,7 +424,7 @@ func (s *S) recordReconciliationTx(ctx context.Context, tx tx.Tx, report api.Rec
 		return err
 	}
 	if _, err := tx.Exec(ctx, s.sql(upsertReconciliationRunSQL),
-		report.RunID, report.Day, "done", report.Checked, report.Mismatched, at); err != nil {
+		report.RunID, report.Day, report.Provider, "done", report.Checked, report.Mismatched, at); err != nil {
 		return err
 	}
 	for i, item := range report.Items {
@@ -476,19 +476,19 @@ func (s *S) lockReconciliationDay(ctx context.Context, tx tx.Tx, day string) err
 // partial for empty keys, so the ON CONFLICT target repeats that predicate.
 const (
 	productColumns = `id, name, amount_microcredits, price_cents, currency, stock, active,
-	kind, storage_bytes, storage_days, per_user_limit`
+	kind, duration_mode, storage_bytes, storage_days, per_user_limit`
 
 	selectProductSQL = `SELECT ` + productColumns + ` FROM topup_products WHERE id = ?`
 
 	selectProductListSQL = `SELECT ` + productColumns + ` FROM topup_products`
 
 	insertPaymentOrderSQL = `INSERT INTO payment_orders
-	(id, user_id, product_id, provider, amount_cents, currency, status, credited_microcredits,
+	(id, user_id, product_id, product_name, provider, amount_cents, currency, status, credited_microcredits,
 	 stock_reserved, idempotency_key, created_at, updated_at, trade_no, paid_cents, pay_url, paid_at, credited_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`
 
-	selectPaymentOrderSQL = `SELECT id, user_id, product_id, provider, provider_order_id, amount_cents,
+	selectPaymentOrderSQL = `SELECT id, user_id, product_id, product_name, provider, provider_order_id, amount_cents,
 	currency, status, credited_microcredits, stock_reserved, idempotency_key, created_at, updated_at,
 	trade_no, paid_cents, pay_url, paid_at, credited_at
 	FROM payment_orders`
@@ -509,9 +509,9 @@ const (
 	deleteReconciliationItemsSQL = `DELETE FROM payment_reconciliation_items
 	WHERE run_id IN (SELECT id FROM payment_reconciliation_runs WHERE day = ?)`
 
-	upsertReconciliationRunSQL = `INSERT INTO payment_reconciliation_runs (id, day, status, checked, mismatched, created_at)
-	VALUES (?, ?, ?, ?, ?, ?)
-	ON CONFLICT (day) DO UPDATE SET id = excluded.id, status = excluded.status,
+	upsertReconciliationRunSQL = `INSERT INTO payment_reconciliation_runs (id, day, provider, status, checked, mismatched, created_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?)
+	ON CONFLICT (day) DO UPDATE SET id = excluded.id, provider = excluded.provider, status = excluded.status,
 	checked = excluded.checked, mismatched = excluded.mismatched, created_at = excluded.created_at`
 
 	insertReconciliationItemSQL = `INSERT INTO payment_reconciliation_items (id, run_id, payment_order_id, kind, detail, created_at)
@@ -542,7 +542,7 @@ func scanPaymentOrderRow(rows Rows) (api.PaymentOrder, error) {
 		paidAt        string
 		creditedAt    string
 	)
-	if err := rows.Scan(&order.ID, &order.UserID, &order.ProductID, &order.Provider,
+	if err := rows.Scan(&order.ID, &order.UserID, &order.ProductID, &order.ProductName, &order.Provider,
 		&order.ProviderOrderID, &order.AmountCents, &order.Currency, &order.Status,
 		&credited, &stockReserved, &order.IdempotencyKey, &created, &up,
 		&order.TradeNo, &order.PaidCents, &order.PayURL, &paidAt, &creditedAt); err != nil {

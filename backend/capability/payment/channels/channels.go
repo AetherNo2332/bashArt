@@ -323,6 +323,7 @@ func (t *T) CreateProduct(ctx context.Context, actorUserID string, p api.Product
 	if err != nil {
 		return api.Product{}, err
 	}
+	normalizeProductDuration(&p)
 	if err := internal.ValidateProduct(p, true); err != nil {
 		return api.Product{}, err
 	}
@@ -350,6 +351,7 @@ func (t *T) UpdateProduct(ctx context.Context, actorUserID string, p api.Product
 	if err != nil {
 		return api.Product{}, err
 	}
+	normalizeProductDuration(&p)
 	if err := internal.ValidateProduct(p, false); err != nil {
 		return api.Product{}, err
 	}
@@ -411,6 +413,15 @@ func productMetadata(p api.Product) map[string]string {
 		"kind":       p.Kind,
 		"currency":   p.Currency,
 		"price":      strconv.FormatInt(p.PriceCents, 10),
+	}
+}
+
+// normalizeProductDuration fills the legacy empty duration mode with the days
+// shape, so a stored row and its read DTO carry the explicit mode.
+func normalizeProductDuration(p *api.Product) {
+	p.DurationMode = strings.TrimSpace(p.DurationMode)
+	if p.DurationMode == "" {
+		p.DurationMode = api.DurationModeDays
 	}
 }
 

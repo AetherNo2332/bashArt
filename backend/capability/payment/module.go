@@ -40,6 +40,7 @@ var (
 	_ api.AdminChannelRead = (*Module)(nil)
 	_ api.AdminChannelWrite = (*Module)(nil)
 	_ api.AdminProductWrite = (*Module)(nil)
+	_ api.PrincipalReader    = (*Module)(nil)
 )
 
 // New is the only constructor of the payment capability. It wires the api.Deps
@@ -221,8 +222,8 @@ func (m *Module) ExportReconciliationItemsCSV(ctx context.Context, query api.Rec
 }
 
 // RunReconciliation is the audited administrator reconciliation of one day.
-func (m *Module) RunReconciliation(ctx context.Context, actorUserID, day string) (api.ReconcileReport, error) {
-	return m.checkout.AdminRunReconciliation(ctx, actorUserID, day)
+func (m *Module) RunReconciliation(ctx context.Context, actorUserID, day, provider string) (api.ReconcileReport, error) {
+	return m.checkout.AdminRunReconciliation(ctx, actorUserID, day, provider)
 }
 
 // QueryOrder asks the provider for one order's current state and applies the
@@ -289,4 +290,16 @@ func (m *Module) UpdateProduct(ctx context.Context, actorUserID string, p api.Pr
 // ActivateProduct flips a product's on-sale flag.
 func (m *Module) ActivateProduct(ctx context.Context, actorUserID, id string, active bool) (api.Product, error) {
 	return m.channels.ActivateProduct(ctx, actorUserID, id, active)
+}
+
+// OrderPrincipalByUserIDs aggregates the collected principal of paid orders,
+// grouped by buyer, for the affiliate marketing projection.
+func (m *Module) OrderPrincipalByUserIDs(ctx context.Context, userIDs []string) (map[string]int64, error) {
+	return m.records.OrderPrincipalByUserIDs(ctx, userIDs)
+}
+
+// OrderPrincipalByIDs returns the collected principal of paid orders keyed by
+// order id, for the affiliate marketing projection.
+func (m *Module) OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error) {
+	return m.records.OrderPrincipalByIDs(ctx, orderIDs)
 }

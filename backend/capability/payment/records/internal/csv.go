@@ -41,13 +41,13 @@ func encodeCSV(rows [][]string) []byte {
 func OrdersCSV(orders []api.PaymentOrder) []byte {
 	rows := make([][]string, 0, len(orders)+1)
 	rows = append(rows, []string{
-		"id", "user_id", "product_id", "provider", "provider_order_id", "trade_no",
+		"id", "user_id", "product_id", "product_name", "provider", "provider_order_id", "trade_no",
 		"amount_cents", "paid_cents", "currency", "status", "credited_microcredits",
 		"created_at", "paid_at", "credited_at",
 	})
 	for _, order := range orders {
 		rows = append(rows, []string{
-			order.ID, order.UserID, order.ProductID, order.Provider, order.ProviderOrderID, order.TradeNo,
+			order.ID, order.UserID, order.ProductID, order.ProductName, order.Provider, order.ProviderOrderID, order.TradeNo,
 			strconv.FormatInt(order.AmountCents, 10), strconv.FormatInt(order.PaidCents, 10), order.Currency,
 			order.Status, order.CreditedMicrocredits.String(),
 			formatCSVTime(order.CreatedAt), formatCSVTime(order.PaidAt), formatCSVTime(order.CreditedAt),
@@ -59,10 +59,10 @@ func OrdersCSV(orders []api.PaymentOrder) []byte {
 // ReconciliationsCSV renders the administrator reconciliation run export.
 func ReconciliationsCSV(runs []api.ReconciliationRun) []byte {
 	rows := make([][]string, 0, len(runs)+1)
-	rows = append(rows, []string{"id", "day", "status", "checked", "mismatched", "created_at"})
+	rows = append(rows, []string{"id", "day", "provider", "status", "checked", "mismatched", "created_at"})
 	for _, run := range runs {
 		rows = append(rows, []string{
-			run.ID, run.Day, run.Status,
+			run.ID, run.Day, run.Provider, run.Status,
 			strconv.FormatInt(run.Checked, 10), strconv.FormatInt(run.Mismatched, 10),
 			formatCSVTime(run.CreatedAt),
 		})

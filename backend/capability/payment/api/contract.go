@@ -95,11 +95,13 @@ type AdminExport interface {
 // construction (day-keyed upsert, payment:<orderID> ledger key, conditional
 // status update).
 type AdminWrite interface {
-	// RunReconciliation compares one day of provider settlements against the
-	// stored orders and replaces the day's stored run. It applies the same
-	// classification and MaxExportRows bound as Pay.Reconcile; the actor is
-	// audited in the same transaction as the run header and its items.
-	RunReconciliation(ctx context.Context, actorUserID, day string) (ReconcileReport, error)
+	// RunReconciliation compares one day of the settlements of one provider
+	// against the stored orders and replaces the day's stored run. The provider
+	// selects which channel's settlements are pulled; an empty provider falls
+	// back to the configured active provider. It applies the same classification
+	// and MaxExportRows bound as Pay.Reconcile; the actor is audited in the same
+	// transaction as the run header and its items.
+	RunReconciliation(ctx context.Context, actorUserID, day, provider string) (ReconcileReport, error)
 	// QueryOrder asks the provider for the current state of one order and
 	// applies the same evidence, credit and close rules as the callback. A
 	// terminal order is returned unchanged without asking the provider. A
@@ -163,6 +165,23 @@ type AdminProductWrite interface {
 	ActivateProduct(ctx context.Context, actorUserID, id string, active bool) (Product, error)
 }
 
+// MaxPrincipalLookupIDs bounds one principal read's IN lookup: a batch above the
+// cap is refused instead of building an unbounded statement.
+const MaxPrincipalLookupIDs = 1000
+
+// PrincipalReader is the read-only projection of collected order principal
+// (money actually collected, in cents) for the affiliate marketing projection.
+// It exposes no write surface and no ledger row; the marketing domain projects
+// these facts at read time and keeps no principal column of its own.
+type PrincipalReader interface {
+	// OrderPrincipalByUserIDs aggregates the collected principal of paid orders,
+	// grouped by buyer. A user with no paid order has no entry.
+	OrderPrincipalByUserIDs(ctx context.Context, userIDs []string) (map[string]int64, error)
+	// OrderPrincipalByIDs returns the collected principal of one paid order
+	// each, keyed by order id. An unknown or unpaid order has no entry.
+	OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error)
+}
+
 // OrderQuery filters the administrator payment orders list. Status and
 // Provider are exact matches; Keyword is a substring match on id, trade_no,
 // provider_order_id or user_id; TimeField selects the timestamp range column
@@ -187,10 +206,11 @@ type OrderPage struct {
 	PageSize int
 }
 
-// ReconciliationQuery filters the reconciliation runs list. Status is an exact
-// match; From and To are inclusive YYYY-MM-DD bounds on the run day.
+// ReconciliationQuery filters the reconciliation runs list. Status and Provider
+// are exact matches; From and To are inclusive YYYY-MM-DD bounds on the run day.
 type ReconciliationQuery struct {
 	Status   string
+	Provider string
 	From     string
 	To       string
 	Page     int
@@ -201,6 +221,7 @@ type ReconciliationQuery struct {
 type ReconciliationRun struct {
 	ID         string
 	Day        string
+	Provider   string
 	Status     string
 	Checked    int64
 	Mismatched int64
@@ -260,6 +281,10 @@ type PaymentOrder struct {
 	ID              string
 	UserID          string
 	ProductID       string
+	// ProductName is the catalogue product name copied onto the order line at
+	// checkout. It is a snapshot: a later catalogue rename never rewrites an
+	// existing order, so the order always shows the name the buyer saw.
+	ProductName     string
 	Provider        string
 	ProviderOrderID string
 	// TradeNo is the provider-side transaction number of a paid top-up. It is
@@ -287,6 +312,17 @@ type PaymentOrder struct {
 	CreditedAt time.Time
 }
 
+// Product entitlement duration modes. The vocabulary lives here so the
+// catalogue, the product write validation and the read DTO share one source.
+const (
+	// DurationModeDays grants the storage entitlement for StorageDays days. It is
+	// the legacy shape: positive bytes and positive days.
+	DurationModeDays = "days"
+	// DurationModePermanent grants the storage entitlement with no expiry:
+	// positive bytes and StorageDays = 0.
+	DurationModePermanent = "permanent"
+)
+
 // Product is one top-up product. Kind is "credits" (empty means credits for
 // rows written before the column existed) or "storage"; storage products carry
 // the entitlement bytes, duration in days and the per-user purchase cap.
@@ -295,6 +331,7 @@ type Product struct {
 	ID           string
 	Name         string
 	Kind         string
+	DurationMode string
 	Microcredits big.Int
 	PriceCents   int64
 	Currency     string
@@ -355,9 +392,11 @@ type Notification struct {
 }
 
 // ReconcileReport is the T+1 result. Items are "kind|payment_order_id|detail"
-// rows, already classified for the operator.
+// rows, already classified for the operator. Provider is the channel the run
+// compared; it is stored on the run header alongside the report.
 type ReconcileReport struct {
 	Day        string
+	Provider   string
 	RunID      string
 	Checked    int64
 	Mismatched int64

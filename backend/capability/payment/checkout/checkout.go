@@ -190,6 +190,7 @@ func (t *T) CreateOrder(ctx context.Context, userID, productID, idempotencyKey s
 		ID:             id,
 		UserID:         userID,
 		ProductID:      productID,
+		ProductName:    product.Name,
 		Provider:       t.provider,
 		AmountCents:    product.PriceCents,
 		Currency:       product.Currency,
@@ -298,7 +299,7 @@ func (t *T) handleNotify(ctx context.Context, notification api.Notification) (ap
 
 // Reconcile compares one day of provider settlements with the stored orders.
 func (t *T) Reconcile(ctx context.Context, day string) (api.ReconcileReport, error) {
-	report, err := t.compare(ctx, day)
+	report, err := t.compare(ctx, day, t.provider)
 	if err != nil {
 		return api.ReconcileReport{}, err
 	}
@@ -311,9 +312,15 @@ func (t *T) Reconcile(ctx context.Context, day string) (api.ReconcileReport, err
 // compare is the classification half of a reconciliation: validate the day,
 // pull the provider settlements, classify them against the local orders and
 // mint the run identity. It writes nothing, so the scheduled Reconcile and the
-// audited administrator run share exactly one set of rules.
-func (t *T) compare(ctx context.Context, day string) (api.ReconcileReport, error) {
+// audited administrator run share exactly one set of rules. provider selects
+// which channel's settlements are pulled; the stored report carries it on the
+// run header.
+func (t *T) compare(ctx context.Context, day, provider string) (api.ReconcileReport, error) {
 	day = strings.TrimSpace(day)
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		provider = t.provider
+	}
 	if err := internal.ValidateDay(day); err != nil {
 		return api.ReconcileReport{}, err
 	}
@@ -329,13 +336,14 @@ func (t *T) compare(ctx context.Context, day string) (api.ReconcileReport, error
 		return api.ReconcileReport{}, err
 	}
 	report := api.ReconcileReport{
-		Day:   day,
-		RunID: runID,
-		Items: make([]string, 0, len(settlements)),
+		Day:      day,
+		Provider: provider,
+		RunID:    runID,
+		Items:    make([]string, 0, len(settlements)),
 	}
 	seenProviderOrders := make(map[string]bool, len(settlements))
 	for _, settlement := range settlements {
-		order, findErr := t.payments.Find(ctx, t.provider, settlement.ProviderOrderID)
+		order, findErr := t.payments.Find(ctx, provider, settlement.ProviderOrderID)
 		if findErr != nil && !errors.Is(findErr, api.ErrNotFound) {
 			// A store failure must abort the run: continuing would mark the
 			// provider row missing_order and also let the local-to-provider
@@ -356,6 +364,9 @@ func (t *T) compare(ctx context.Context, day string) (api.ReconcileReport, error
 		return api.ReconcileReport{}, internal.StoreError(err)
 	}
 	for _, local := range paidLocals {
+		if local.Provider != "" && local.Provider != provider {
+			continue
+		}
 		if seenProviderOrders[strings.TrimSpace(local.ProviderOrderID)] {
 			continue
 		}
@@ -373,12 +384,12 @@ func (t *T) compare(ctx context.Context, day string) (api.ReconcileReport, error
 // failure rolls the whole run back, and a re-run of the same day replaces the
 // day's stored run (there is no second batch and therefore no second audit of
 // the same day beyond the run that replaced the first).
-func (t *T) AdminRunReconciliation(ctx context.Context, actorUserID, day string) (api.ReconcileReport, error) {
+func (t *T) AdminRunReconciliation(ctx context.Context, actorUserID, day, provider string) (api.ReconcileReport, error) {
 	actor, err := internal.ValidateActor(actorUserID)
 	if err != nil {
 		return api.ReconcileReport{}, err
 	}
-	report, err := t.compare(ctx, day)
+	report, err := t.compare(ctx, day, provider)
 	if err != nil {
 		return api.ReconcileReport{}, err
 	}
@@ -389,7 +400,7 @@ func (t *T) AdminRunReconciliation(ctx context.Context, actorUserID, day string)
 			"day":        report.Day,
 			"checked":    strconv.FormatInt(report.Checked, 10),
 			"mismatched": strconv.FormatInt(report.Mismatched, 10),
-			"provider":   t.provider,
+			"provider":   report.Provider,
 		}, t.now(), t.newID)
 	if err != nil {
 		return api.ReconcileReport{}, err
@@ -641,7 +652,11 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 		if order.TradeNo != "" && order.TradeNo != tradeNo {
 			return api.PaymentOrder{}, internal.Invalid("payment: order %s is already paid under trade_no %q, refusing trade_no %q", order.ID, order.TradeNo, tradeNo)
 		}
-		if err := t.commission(ctx, order); err != nil {
+		product, err := t.productForCommission(ctx, order)
+		if err != nil {
+			return api.PaymentOrder{}, err
+		}
+		if err := t.commission(ctx, order, product.Kind); err != nil {
 			return api.PaymentOrder{}, err
 		}
 		return order, nil
@@ -697,8 +712,11 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 		if errors.Is(err, api.ErrIllegalTransition) {
 			current, findErr := t.payments.Find(ctx, updated.Provider, updated.ProviderOrderID)
 			if findErr == nil && current.ID != "" && current.Status == internal.StatusPaid && current.TradeNo == tradeNo {
-				if commissionErr := t.commission(ctx, current); commissionErr != nil {
-					return api.PaymentOrder{}, commissionErr
+				currentProduct, productErr := t.productForCommission(ctx, current)
+				if productErr == nil {
+					if commissionErr := t.commission(ctx, current, currentProduct.Kind); commissionErr != nil {
+						return api.PaymentOrder{}, commissionErr
+					}
 				}
 				return current, nil
 			}
@@ -706,16 +724,33 @@ func (t *T) credit(ctx context.Context, order api.PaymentOrder, parsed api.Notif
 		}
 		return api.PaymentOrder{}, internal.StoreError(err)
 	}
-	if err := t.commission(ctx, stored); err != nil {
+	if err := t.commission(ctx, stored, product.Kind); err != nil {
 		return api.PaymentOrder{}, err
 	}
 	return stored, nil
 }
 
+// productForCommission resolves the catalogue product behind an already-paid
+// order so the commission gate can read its kind. A missing product is reported
+// as the zero Product; the commission caller treats an unknown kind as a
+// non-storage credits order rather than dropping a paid order's replay.
+func (t *T) productForCommission(ctx context.Context, order api.PaymentOrder) (api.Product, error) {
+	product, err := t.shop.Product(ctx, order.ProductID)
+	if err != nil {
+		return api.Product{}, internal.StoreError(err)
+	}
+	return product, nil
+}
+
 // commission hands one paid credits order to the commission seam. It runs after
 // the paid state and the top-up credit are committed, so a commission failure
 // never un-credits the top-up; the callback retry re-runs this idempotent step.
-func (t *T) commission(ctx context.Context, order api.PaymentOrder) error {
+// A storage entitlement product earns no commission, so the call is skipped
+// here; the seam itself stays kind-neutral and receives no Kind field.
+func (t *T) commission(ctx context.Context, order api.PaymentOrder, kind string) error {
+	if kind == internal.ProductKindStorage {
+		return nil
+	}
 	req := api.CommissionRequest{
 		ReferredUserID:   order.UserID,
 		OrderID:          order.ID,

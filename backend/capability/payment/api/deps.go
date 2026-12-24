@@ -92,6 +92,15 @@ type Payments interface {
 	// ExportReconciliationItems returns at most limit matching item rows for CSV
 	// export.
 	ExportReconciliationItems(ctx context.Context, query ReconciliationItemQuery, limit int) ([]ReconciliationItem, error)
+	// OrderPrincipalByUserIDs aggregates the collected principal (paid_cents) of
+	// paid orders, grouped by buyer, for the affiliate marketing projection. An
+	// empty batch returns an empty map; the batch size is capped at
+	// MaxPrincipalLookupIDs.
+	OrderPrincipalByUserIDs(ctx context.Context, userIDs []string) (map[string]int64, error)
+	// OrderPrincipalByIDs returns the collected principal (paid_cents) of paid
+	// orders, keyed by order id. An empty batch returns an empty map; the batch
+	// size is capped at MaxPrincipalLookupIDs.
+	OrderPrincipalByIDs(ctx context.Context, orderIDs []string) (map[string]int64, error)
 }
 
 // ShopProduct reads the top-up product catalogue.
