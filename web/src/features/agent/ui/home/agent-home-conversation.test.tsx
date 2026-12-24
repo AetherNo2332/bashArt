@@ -101,8 +101,9 @@ async function mountHomeConversation(args: {
   ports: AgentPorts
   start: { prompt: string; idempotencyKey: string }
   onExit?: () => void
+  strict?: boolean
 }) {
-  const { act, createElement } = await import('react')
+  const { act, createElement, StrictMode } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { initI18n, changeLocale } = await import('@/i18n')
   const { DeviceProvider } = await import('@/shared/device/device-context')
@@ -116,18 +117,17 @@ async function mountHomeConversation(args: {
   win.document.body.appendChild(host)
   const root = createRoot(host as unknown as HTMLDivElement)
   const render = async () => {
+    const tree = createElement(
+      DeviceProvider,
+      { ports: device },
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(AgentHomeConversation, { ...args, onExit: args.onExit ?? (() => undefined) }),
+      ),
+    )
     await act(async () => {
-      root.render(
-        createElement(
-          DeviceProvider,
-          { ports: device },
-          createElement(
-            TooltipProvider,
-            null,
-            createElement(AgentHomeConversation, { ...args, onExit: args.onExit ?? (() => undefined) }),
-          ),
-        ),
-      )
+      root.render(args.strict ? createElement(StrictMode, null, tree) : tree)
     })
   }
   await render()
@@ -154,12 +154,16 @@ async function waitFor(check: () => boolean, timeoutMs = 2000): Promise<void> {
   }
 }
 
-function sendButton(host: HTMLElement): HTMLButtonElement | null {
-  return host.querySelector(`button[aria-label="${zh['agent.composer.send']}"]`)
+function sendButton(host: unknown): HTMLButtonElement | null {
+  return (host as { querySelector(selector: string): HTMLButtonElement | null }).querySelector(
+    `button[aria-label="${zh['agent.composer.send']}"]`,
+  )
 }
 
-function stopButton(host: HTMLElement): HTMLButtonElement | null {
-  return host.querySelector(`button[aria-label="${zh['agent.composer.stop']}"]`)
+function stopButton(host: unknown): HTMLButtonElement | null {
+  return (host as { querySelector(selector: string): HTMLButtonElement | null }).querySelector(
+    `button[aria-label="${zh['agent.composer.stop']}"]`,
+  )
 }
 
 describe('AgentHomeConversation 首页整页对话面', () => {
@@ -308,6 +312,42 @@ describe('AgentHomeConversation 首页整页对话面', () => {
       })
       expect(exits).toBe(1)
       expect(calls.cancel).toEqual(['r1'])
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('StrictMode 双挂载下仍只发送一次并完成对话', async () => {
+    const { calls, ports } = makeTransport({
+      send: async (_sessionId, request) => ({
+        sessionId: 's-home',
+        messageId: 'm-strict',
+        runId: 'r1',
+        messages: [userMessage('m-strict', request.prompt)],
+        conflicts: [],
+      }),
+      subscribe: async function* () {
+        yield { seq: 0, kind: 'snapshot', run: runSummary('running') }
+        yield { seq: 1, kind: 'text_delta', runId: 'r1', text: 'Strict 回复' }
+        yield {
+          seq: 2,
+          kind: 'terminal',
+          runId: 'r1',
+          status: 'succeeded',
+          run: runSummary('completed', 2),
+        }
+      },
+    })
+    const page = await mountHomeConversation({
+      ports,
+      start: { prompt: 'Strict 首发', idempotencyKey: 'home-key-strict' },
+      strict: true,
+    })
+    try {
+      await waitFor(() => calls.send.length === 1)
+      await waitFor(() => (page.host.textContent ?? '').includes('Strict 回复'))
+      expect(calls.send).toHaveLength(1)
+      expect(page.host.querySelectorAll('[data-agent-enter="user"]')).toHaveLength(1)
     } finally {
       await page.cleanup()
     }

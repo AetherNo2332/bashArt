@@ -30,9 +30,19 @@ export function useHomeAgentConversation(args: {
 
   useEffect(() => {
     if (startedKeyRef.current === args.start.idempotencyKey) return
-    startedKeyRef.current = args.start.idempotencyKey
-    conversation.startPrompt(args.start.prompt, { idempotencyKey: args.start.idempotencyKey })
-    // startPrompt 每次渲染新建函数引用，但同一 start 键由 startedKeyRef 守卫只消费一次。
+    let cancelled = false
+    const key = args.start.idempotencyKey
+    // 等 StrictMode 首次 setup→cleanup→setup 完成后再发起首发：避免首条请求被
+    // 模拟卸载的 cleanup abort，同时真实卸载发生在微任务前时不会误建会话。
+    Promise.resolve().then(() => {
+      if (cancelled || startedKeyRef.current === key) return
+      startedKeyRef.current = key
+      conversation.startPrompt(args.start.prompt, { idempotencyKey: key })
+    })
+    return () => {
+      cancelled = true
+    }
+    // startPrompt 每次渲染新建函数引用；同一 start 键由 startedKeyRef 守卫只消费一次。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [args.start.idempotencyKey, args.start.prompt])
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { win } from '../ui/test-dom.test'
-import type { AgentPorts, AgentRunRequest, AgentTransport } from '../api/ports'
+import type { AgentPorts, AgentTransport } from '../api/ports'
+import type { AgentRunRequest } from '../model/types'
 
 describe('useAgentConversation startPrompt', () => {
   test('以空 sessionId + 显式幂等键发送首发，并把 sessionId/用户消息落入局部 store', async () => {

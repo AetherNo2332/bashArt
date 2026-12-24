@@ -117,8 +117,10 @@ describe('creation 页面外壳（未接入回退）', () => {
       return { host, root, calls }
     }
 
-    const findSend = (host: HTMLElement) =>
-      Array.from(host.querySelectorAll('button')).find((item) => {
+    const findSend = (host: unknown) =>
+      Array.from(
+        (host as { querySelectorAll(selector: string): ArrayLike<Element> }).querySelectorAll('button'),
+      ).find((item) => {
         const label = item.getAttribute('aria-label') ?? ''
         return ['发送', 'Send', 'creation.home.send'].includes(label)
       }) as HTMLButtonElement | undefined
@@ -133,7 +135,7 @@ describe('creation 页面外壳（未接入回退）', () => {
 
     const blocked = await mount(() => false)
     try {
-      const textarea = blocked.host.querySelector('textarea') as HTMLTextAreaElement
+      const textarea = blocked.host.querySelector('textarea') as unknown as HTMLTextAreaElement
       expect(textarea).not.toBeNull()
       expect(findSend(blocked.host)?.disabled).toBe(true)
       await typeInto(textarea, '  保留草稿  ')
@@ -155,7 +157,7 @@ describe('creation 页面外壳（未接入回退）', () => {
 
     const allowed = await mount(async () => true)
     try {
-      const textarea = allowed.host.querySelector('textarea') as HTMLTextAreaElement
+      const textarea = allowed.host.querySelector('textarea') as unknown as HTMLTextAreaElement
       expect(textarea).not.toBeNull()
       await typeInto(textarea, '  写一个故事  ')
       await act(async () => {

@@ -120,21 +120,23 @@ async function mountRoute() {
         { client },
         createElement(
           IdentitySessionProvider,
-          { loadProfile: async () => currentProfile },
-          createElement(
-            DeviceProvider,
-            { ports: createFakeDevicePorts() },
-            createElement(
-              CanvasPortsProvider,
-              { value: canvasPorts },
+          {
+            loadProfile: async () => currentProfile,
+            children: createElement(
+              DeviceProvider,
+              { ports: createFakeDevicePorts() },
               createElement(
-                MemoryRouter,
-                { initialEntries: ['/'] },
-                createElement(LocationProbe),
-                createElement(CreationHomeRoute),
+                CanvasPortsProvider,
+                { value: canvasPorts },
+                createElement(
+                  MemoryRouter,
+                  { initialEntries: ['/'] },
+                  createElement(LocationProbe),
+                  createElement(CreationHomeRoute),
+                ),
               ),
             ),
-          ),
+          },
         ),
       ),
     )
