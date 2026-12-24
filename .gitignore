@@ -1,5 +1,6 @@
 # Local / OS / Secrets
 .workbuddy/
+.mcode-src-probe/
 .env
 .env.*
 !.env.example
