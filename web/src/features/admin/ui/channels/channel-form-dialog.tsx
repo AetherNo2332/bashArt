@@ -1,18 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { MessageKey } from '@/i18n'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Notice } from '@/shared/ui/notice'
-import { Textarea } from '@/shared/ui/textarea'
-import { parseHeadersJson } from '../../model/channel-workspace'
+import {
+  buildChannelHeadersJson,
+  headerIssueKey,
+  validateChannelHeaders,
+  type ChannelHeaderRow,
+} from '../../model/channel-headers'
 import type { AdminActionResult } from '../../model/ports'
 import type { AdminChannelRecord, ChannelWriteInput } from '../../model/types'
+import { ChannelHeadersEditor } from './channel-headers-editor'
 import { ResultFailureNotice, WorkspaceConfirm, WorkspaceDialog } from './dialog'
 
 /**
  * 渠道新增 / 编辑表单。
  *
- * 凭证永不在展示 DTO 回显：编辑时 apiKey / secretKey / headersJson 留空即保留服务端旧值；
+ * 凭证与自定义请求头永不在展示 DTO 回显：编辑时 apiKey / secretKey 留空保留服务端旧值；
+ * 请求头空表不提交 `headersJson`（保留旧值），填写任意有效请求头则整体替换。
  * 未保存离开需二次确认；写失败保留分类化原因，不关闭弹窗、不造假成功。
  */
 export function ChannelFormDialog(props: {
@@ -31,8 +38,8 @@ export function ChannelFormDialog(props: {
   const [proxyUrl, setProxyUrl] = useState('')
   const [concurrencyLimit, setConcurrencyLimit] = useState('8')
   const [enabled, setEnabled] = useState(true)
-  const [headersJson, setHeadersJson] = useState('')
-  const [errorKey, setErrorKey] = useState<string | null>(null)
+  const [headerRows, setHeaderRows] = useState<ChannelHeaderRow[]>([])
+  const [errorKey, setErrorKey] = useState<MessageKey | null>(null)
   const [failure, setFailure] = useState<{ ok: false; kind: string; message: string } | null>(null)
   const [confirmLeave, setConfirmLeave] = useState(false)
 
@@ -47,11 +54,14 @@ export function ChannelFormDialog(props: {
     setProxyUrl(item?.proxyUrl ?? '')
     setConcurrencyLimit(String(item?.concurrencyLimit ?? 8))
     setEnabled(item?.enabled ?? true)
-    setHeadersJson('')
+    setHeaderRows([])
     setErrorKey(null)
     setFailure(null)
     setConfirmLeave(false)
   }, [props.open, props.editing])
+
+  const headersValidation = useMemo(() => validateChannelHeaders(headerRows), [headerRows])
+  const headersDirty = headerRows.some((row) => row.name.trim() !== '' || row.value.trim() !== '')
 
   const dirty =
     name !== (props.editing?.name ?? '') ||
@@ -62,7 +72,7 @@ export function ChannelFormDialog(props: {
     proxyUrl !== (props.editing?.proxyUrl ?? '') ||
     concurrencyLimit !== String(props.editing?.concurrencyLimit ?? 8) ||
     enabled !== (props.editing?.enabled ?? true) ||
-    headersJson !== ''
+    headersDirty
 
   const requestClose = () => {
     if (props.busy) return
@@ -93,9 +103,10 @@ export function ChannelFormDialog(props: {
       setErrorKey('admin.channelWorkspace.form.concurrencyInvalid')
       return
     }
-    const headers = parseHeadersJson(headersJson)
+    const headers = buildChannelHeadersJson(headerRows)
     if (!headers.ok) {
-      setErrorKey('admin.channelWorkspace.form.headersInvalid')
+      const code = headers.formIssue ?? headers.rowIssues[0]?.code
+      setErrorKey(code ? headerIssueKey(code) : 'admin.channelWorkspace.form.headersInvalid')
       return
     }
     const result = await props.onSubmit({
@@ -106,7 +117,7 @@ export function ChannelFormDialog(props: {
       enabled,
       proxyUrl: proxyUrl.trim(),
       modelsJson: '',
-      headersJson: headers.ok ? JSON.stringify(headers.headers) : undefined,
+      headersJson: headers.headersJson,
       apiKey: apiKey.trim(),
       secretKey: secretKey.trim(),
     })
@@ -140,7 +151,7 @@ export function ChannelFormDialog(props: {
           {props.editing ? (
             <Notice tone="info">{t('admin.channelWorkspace.form.credentialHint')}</Notice>
           ) : null}
-          {errorKey ? <Notice tone="danger">{t(errorKey as 'admin.channelWorkspace.form.nameRequired')}</Notice> : null}
+          {errorKey ? <Notice tone="danger">{t(errorKey)}</Notice> : null}
           {failure ? <ResultFailureNotice result={failure} /> : null}
 
           <label className="flex flex-col gap-1">
@@ -205,15 +216,19 @@ export function ChannelFormDialog(props: {
               <span className="text-ui text-fg">{t('admin.channelWorkspace.form.enabled')}</span>
             </label>
           </div>
-          <label className="flex flex-col gap-1">
-            <span className="text-caption text-muted">{t('admin.channelWorkspace.form.headers')}</span>
-            <Textarea
-              rows={3}
-              value={headersJson}
-              placeholder={t('admin.channelWorkspace.form.headersPlaceholder')}
-              onChange={(event) => setHeadersJson(event.target.value)}
-            />
-          </label>
+          <Notice tone="info">
+            {t(
+              props.editing
+                ? 'admin.channelWorkspace.form.headersEditHint'
+                : 'admin.channelWorkspace.form.headersNewHint',
+            )}
+          </Notice>
+          <ChannelHeadersEditor
+            rows={headerRows}
+            validation={headersValidation}
+            disabled={props.busy}
+            onChange={setHeaderRows}
+          />
         </div>
       </WorkspaceDialog>
       <WorkspaceConfirm

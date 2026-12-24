@@ -213,23 +213,9 @@ export function moveOrderItem<T extends { id: string }>(
   return next
 }
 
-/** 上游候选初始勾选：默认勾选已存在模型，新模型由管理员主动勾选。 */
-export function selectExistingImportModels(
-  candidates: string[],
-  existingKeys: string[],
-): string[] {
-  const existing = new Set(existingKeys.map(normalizeFetchModelKey))
-  return candidates.filter((name) => existing.has(normalizeFetchModelKey(name)))
-}
-
-/** 上游模型标识归一：去 `models/` 前缀、忽略大小写与首尾空白。 */
-export function normalizeFetchModelKey(value: string): string {
-  return value.trim().replace(/^models\//, '').toLowerCase()
-}
-
-/** 上游候选按关键字过滤。 */
-export function filterImportModels(models: string[], keyword: string): string[] {
-  const query = keyword.trim().toLowerCase()
-  if (!query) return models
-  return models.filter((name) => name.toLowerCase().includes(query))
-}
+/** 上游候选选择逻辑已归位 `import-selection`（单一真源）；此处仅保留既有出口。 */
+export {
+  filterImportModels,
+  normalizeFetchModelKey,
+  selectExistingImportModels,
+} from './import-selection'

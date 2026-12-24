@@ -3,10 +3,22 @@ import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Notice } from '@/shared/ui/notice'
+import { Select } from '@/shared/ui/select'
+import { capabilityKey } from '../../model/channel-workspace-labels'
 import {
-  filterImportModels,
-  normalizeFetchModelKey,
-} from '../../model/channel-workspace'
+  IMPORT_FILTER_ALL,
+  deselectVisibleModels,
+  existingImportKeys,
+  filterImportCandidates,
+  importCandidateStatus,
+  importFacetOptions,
+  importSelectionSummary,
+  initialImportSelection,
+  invertVisibleSelection,
+  isExistingImportModel,
+  selectVisibleModels,
+  selectedImportCandidates,
+} from '../../model/import-selection'
 import type { ChannelConfigImportResult } from '../../model/types'
 import type { UpstreamCandidateRow } from '../../model/axes/provider-probe'
 import { ResultFailureNotice, WorkspaceDialog } from './dialog'
@@ -126,7 +138,11 @@ export function ImportResultDialog(props: {
   )
 }
 
-/** 上游拉取候选勾选：默认勾选已存在模型，新模型由管理员主动勾选。 */
+/**
+ * 上游拉取候选勾选：默认勾选已存在模型，新模型由管理员主动勾选。
+ * 支持关键词 / 能力 / 协议筛选，全选 / 取消 / 反选都只作用于当前可见候选；
+ * 提交只回传选中的候选（空选择禁用提交）。
+ */
 export function UpstreamImportDialog(props: {
   open: boolean
   busy: boolean
@@ -137,22 +153,33 @@ export function UpstreamImportDialog(props: {
 }) {
   const t = useT()
   const [keyword, setKeyword] = useState('')
-  const [selected, setSelected] = useState<string[]>([])
+  const [capability, setCapability] = useState(IMPORT_FILTER_ALL)
+  const [protocol, setProtocol] = useState(IMPORT_FILTER_ALL)
+  const [selection, setSelection] = useState<string[] | null>(null)
 
   useEffect(() => {
-    if (!props.open) return
     setKeyword('')
-    const existing = new Set(props.existingKeys.map(normalizeFetchModelKey))
-    setSelected(props.candidates.filter((item) => existing.has(normalizeFetchModelKey(item.modelKey))).map((item) => item.modelKey))
-  }, [props.open, props.candidates, props.existingKeys])
+    setCapability(IMPORT_FILTER_ALL)
+    setProtocol(IMPORT_FILTER_ALL)
+    setSelection(null)
+  }, [props.open, props.candidates])
 
-  const visible = filterImportModels(props.candidates.map((item) => item.modelKey), keyword)
-  const visibleSet = new Set(visible)
-  const selectedVisible = visible.filter((key) => selected.includes(key)).length
+  const selected = selection ?? initialImportSelection(props.candidates, props.existingKeys)
+  const updateSelected = (next: string[]) => setSelection(next)
+
+  const visible = filterImportCandidates(props.candidates, { keyword, capability, protocol })
+  const visibleKeys = visible.map((item) => item.modelKey)
+  const facets = importFacetOptions(props.candidates)
+  const status = importCandidateStatus(props.candidates, visible)
+  const summary = importSelectionSummary(visibleKeys, selected)
+  const existing = existingImportKeys(props.existingKeys)
+  const hasFilters = Boolean(keyword.trim() || capability !== IMPORT_FILTER_ALL || protocol !== IMPORT_FILTER_ALL)
+  const capabilityLabel = (value: string) => {
+    const key = capabilityKey(value)
+    return key ? t(key) : value
+  }
   const toggle = (key: string, checked: boolean) => {
-    setSelected((current) =>
-      checked ? Array.from(new Set([...current, key])) : current.filter((item) => item !== key),
-    )
+    updateSelected(checked ? selectVisibleModels(selected, [key]) : deselectVisibleModels(selected, [key]))
   }
 
   return (
@@ -171,10 +198,8 @@ export function UpstreamImportDialog(props: {
           <Button
             variant="default"
             size="sm"
-            disabled={props.busy || selected.length === 0}
-            onClick={() =>
-              props.onImport(props.candidates.filter((item) => selected.includes(item.modelKey)))
-            }
+            disabled={props.busy || !summary.hasSelection}
+            onClick={() => props.onImport(selectedImportCandidates(props.candidates, selected))}
           >
             {t('admin.channelWorkspace.upstream.import')}
           </Button>
@@ -183,60 +208,125 @@ export function UpstreamImportDialog(props: {
     >
       <div className="flex flex-col gap-3">
         <p className="text-caption text-muted">{t('admin.channelWorkspace.upstream.hint')}</p>
-        <Input
-          type="search"
-          value={keyword}
-          placeholder={t('admin.channelWorkspace.upstream.searchPlaceholder')}
-          aria-label={t('admin.channelWorkspace.upstream.searchPlaceholder')}
-          onChange={(event) => setKeyword(event.target.value)}
-        />
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Input
+            type="search"
+            className="min-w-0 flex-1"
+            value={keyword}
+            disabled={props.busy}
+            placeholder={t('admin.channelWorkspace.upstream.searchPlaceholder')}
+            aria-label={t('admin.channelWorkspace.upstream.searchPlaceholder')}
+            onChange={(event) => setKeyword(event.target.value)}
+          />
+          <Select
+            className="sm:w-36"
+            value={capability}
+            disabled={props.busy}
+            aria-label={t('admin.channelWorkspace.upstream.filterCapability')}
+            options={[
+              { value: IMPORT_FILTER_ALL, label: t('admin.channelWorkspace.upstream.allCapabilities') },
+              ...facets.capabilities.map((value) => ({ value, label: capabilityLabel(value) })),
+            ]}
+            onValueChange={setCapability}
+          />
+          <Select
+            className="sm:w-40"
+            value={protocol}
+            disabled={props.busy}
+            aria-label={t('admin.channelWorkspace.upstream.filterProtocol')}
+            options={[
+              { value: IMPORT_FILTER_ALL, label: t('admin.channelWorkspace.upstream.allProtocols') },
+              ...facets.protocols.map((value) => ({ value, label: value })),
+            ]}
+            onValueChange={setProtocol}
+          />
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 py-2 text-caption text-fg">
-          <span>
+          <span aria-live="polite">
             {t('admin.channelWorkspace.upstream.selected', {
-              selected: String(selected.length),
+              selected: String(summary.selectedCount),
               total: String(props.candidates.length),
             })}
+            {hasFilters ? (
+              <span className="ml-2 text-muted">
+                {t('admin.channelWorkspace.upstream.filtered', { count: String(visible.length) })}
+              </span>
+            ) : null}
           </span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
-              disabled={props.busy || visible.length === 0 || selectedVisible === visible.length}
-              onClick={() => setSelected((current) => Array.from(new Set([...current, ...visible])))}
+              disabled={props.busy || visible.length === 0 || summary.allVisibleSelected}
+              onClick={() => updateSelected(selectVisibleModels(selected, visibleKeys))}
             >
               {t('admin.channelWorkspace.upstream.selectVisible')}
             </Button>
             <Button
               size="sm"
-              disabled={props.busy || selectedVisible === 0}
-              onClick={() =>
-                setSelected((current) => current.filter((key) => !visibleSet.has(key)))
-              }
+              disabled={props.busy || summary.selectedVisibleCount === 0}
+              onClick={() => updateSelected(deselectVisibleModels(selected, visibleKeys))}
             >
               {t('admin.channelWorkspace.upstream.deselectVisible')}
             </Button>
+            <Button
+              size="sm"
+              disabled={props.busy || visible.length === 0}
+              onClick={() => updateSelected(invertVisibleSelection(selected, visibleKeys))}
+            >
+              {t('admin.channelWorkspace.upstream.invertVisible')}
+            </Button>
           </div>
         </div>
+        {!summary.hasSelection ? (
+          <p className="text-caption text-muted">{t('admin.channelWorkspace.upstream.emptySelection')}</p>
+        ) : null}
         <div className="flex max-h-[50vh] flex-col gap-2 overflow-y-auto rounded-md border border-line p-2">
-          {visible.length === 0 ? (
+          {status === 'no_candidates' ? (
+            <p className="py-6 text-center text-caption text-muted">
+              {t('admin.channelWorkspace.upstream.noCandidates')}
+            </p>
+          ) : status === 'no_match' ? (
             <p className="py-6 text-center text-caption text-muted">
               {t('admin.channelWorkspace.upstream.noMatch')}
             </p>
           ) : (
-            visible.map((key) => {
-              const candidate = props.candidates.find((item) => item.modelKey === key)
+            visible.map((candidate) => {
+              const key = candidate.modelKey
+              const exists = isExistingImportModel(candidate, existing)
               return (
-                <label key={key} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-ui text-fg hover:bg-raised">
+                <label
+                  key={key}
+                  className="flex flex-wrap items-center gap-2 rounded-md px-2 py-1.5 text-ui text-fg hover:bg-raised"
+                >
                   <input
                     type="checkbox"
                     checked={selected.includes(key)}
                     disabled={props.busy}
                     onChange={(event) => toggle(key, event.target.checked)}
                   />
-                  <span className="min-w-0 flex-1 break-all">{key}</span>
-                  {candidate?.displayName && candidate.displayName !== key ? (
-                    <span className="text-caption text-muted">{candidate.displayName}</span>
-                  ) : null}
-                  {candidate?.capability ? <span className="text-caption text-muted">{candidate.capability}</span> : null}
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-all">{key}</span>
+                    {candidate.displayName && candidate.displayName !== key ? (
+                      <span className="block break-all text-caption text-muted">{candidate.displayName}</span>
+                    ) : null}
+                  </span>
+                  <span className="flex shrink-0 flex-wrap items-center gap-1">
+                    {exists ? (
+                      <span className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption text-muted">
+                        {t('admin.channelWorkspace.upstream.existingBadge')}
+                      </span>
+                    ) : null}
+                    {candidate.capability ? (
+                      <span className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption text-muted">
+                        {capabilityLabel(candidate.capability)}
+                      </span>
+                    ) : null}
+                    {candidate.protocol ? (
+                      <span className="rounded border border-line bg-raised px-1.5 py-0.5 text-caption text-muted">
+                        {candidate.protocol}
+                      </span>
+                    ) : null}
+                  </span>
                 </label>
               )
             })
