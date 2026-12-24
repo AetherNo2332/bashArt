@@ -2850,3 +2850,208 @@ describe('storage-quota → account 用量 / 账本端口翻译', () => {
     await expect(ports.listStorageGrants()).resolves.toEqual([])
   })
 })
+
+describe('providercatalog → admin 端口翻译', () => {
+  const VIEW = {
+    source: 'live',
+    notice: 'ok',
+    updated_at: '2026-12-24T00:00:00Z',
+    fetched_at: '2026-12-24T00:00:01Z',
+    tags: [{ id: 'hot', label: 'Hot', tone: 'success' }],
+    providers: [
+      {
+        id: 'p/1',
+        name: 'Alpha',
+        tags: ['hot'],
+        logo: '',
+        summary: 'demo',
+        website: 'https://alpha.example',
+        starts_at: '2026-12-01T00:00:00Z',
+        ends_at: '2027-01-01T00:00:00Z',
+        permanent: false,
+        base_url: 'https://api.alpha.example/v1',
+        key_guide: { url: '', steps: ['step 1'], key_pattern: '^sk-', promo: '' },
+        models: [
+          {
+            model_key: 'alpha-1',
+            provider_model_key: 'alpha-v1',
+            display_name: 'Alpha 1',
+            capability: 'text',
+            protocol: 'openai',
+            description: '',
+            icon: '',
+            supported: true,
+            unsupported_reason: '',
+            price_tiers: [
+              {
+                selector: { size: '1024x1024' },
+                billing_mode: 'token',
+                cost_unit_microcredits: 0,
+                cost_input_microcredits: 1_000_000,
+                cost_output_microcredits: 2_000_000,
+                cost_cached_microcredits: 0,
+              },
+            ],
+          },
+        ],
+        installed_count: 2,
+      },
+    ],
+  }
+
+  const calls: Array<{ method: string; input: unknown }> = []
+  const adapter = {
+    getCatalog: async () => {
+      calls.push({ method: 'getCatalog', input: undefined })
+      return VIEW
+    },
+    refreshCatalog: async () => {
+      calls.push({ method: 'refreshCatalog', input: undefined })
+      return VIEW
+    },
+    verifyKey: async (providerId: string, apiKey: string) => {
+      calls.push({ method: 'verifyKey', input: [providerId, apiKey] })
+      return { upstream_model_count: 3, available_models: ['alpha-1'], missing_models: ['alpha-2'] }
+    },
+    install: async (providerId: string, input: unknown) => {
+      calls.push({ method: 'install', input: [providerId, input] })
+      return { channel_id: 'ch-1', channel_name: 'Alpha', installed_model_count: 1 }
+    },
+  }
+
+  function portsWith(providerCatalog?: typeof adapter) {
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol,
+      createUnavailableAdminPorts(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      providerCatalog as never,
+    )
+  }
+
+  test('读 / 刷新 / 校验 / 安装均映射到域形状并保留分类化失败', async () => {
+    const ports = portsWith(adapter)
+    const read = await ports.getProviderCatalog()
+    expect(read).toMatchObject({ ok: true })
+    if (read.ok) {
+      expect(read.catalog.source).toBe('live')
+      expect(read.catalog.tags).toEqual([{ id: 'hot', label: 'Hot', tone: 'success' }])
+      expect(read.catalog.providers[0]).toMatchObject({
+        id: 'p/1',
+        baseUrl: 'https://api.alpha.example/v1',
+        installedCount: 2,
+        keyGuide: { steps: ['step 1'], keyPattern: '^sk-' },
+      })
+      expect(read.catalog.providers[0]?.models[0]).toMatchObject({
+        modelKey: 'alpha-1',
+        providerModelKey: 'alpha-v1',
+        priceTiers: [{ billingMode: 'token', costInputMicrocredits: 1_000_000 }],
+      })
+    }
+    expect((await ports.refreshProviderCatalog()).ok).toBe(true)
+    expect(await ports.verifyProviderCatalogKey('p/1', ' sk-test ')).toEqual({
+      ok: true,
+      result: { upstreamModelCount: 3, availableModels: ['alpha-1'], missingModels: ['alpha-2'] },
+    })
+    expect(
+      await ports.installProviderCatalog('p/1', {
+        name: 'Alpha',
+        apiKey: 'sk-test',
+        markupPercent: 30,
+        models: [{ modelKey: 'alpha-1', markupPercent: 45 }],
+        enabled: true,
+      }),
+    ).toEqual({
+      ok: true,
+      receipt: { channelId: 'ch-1', channelName: 'Alpha', installedModelCount: 1 },
+    })
+    expect(calls[3]).toEqual({
+      method: 'install',
+      input: [
+        'p/1',
+        {
+          name: 'Alpha',
+          api_key: 'sk-test',
+          markup_percent: 30,
+          models: [{ model_key: 'alpha-1', markup_percent: 45 }],
+          enabled: true,
+        },
+      ],
+    })
+  })
+
+  test('能力包抛分类化错误时原样保留 kind / code，不伪造通过', async () => {
+    const failing = {
+      ...adapter,
+      verifyKey: async () => {
+        throw {
+          kind: 'invalid_credentials',
+          status: 502,
+          code: 'providercatalog.invalid_credentials',
+          message: 'bad key',
+        }
+      },
+      install: async () => {
+        throw { kind: 'conflict', status: 409, code: 'providercatalog.conflict', message: 'duplicate' }
+      },
+    }
+    const ports = portsWith(failing)
+    expect(await ports.verifyProviderCatalogKey('p/1', 'bad')).toEqual({
+      ok: false,
+      kind: 'invalid_credentials',
+      status: 502,
+      code: 'providercatalog.invalid_credentials',
+      message: 'bad key',
+    })
+    expect(
+      await ports.installProviderCatalog('p/1', {
+        name: 'Alpha',
+        apiKey: 'bad',
+        markupPercent: 30,
+        models: [],
+        enabled: false,
+      }),
+    ).toEqual({
+      ok: false,
+      kind: 'conflict',
+      status: 409,
+      code: 'providercatalog.conflict',
+      message: 'duplicate',
+    })
+  })
+
+  test('未注入能力包时沿用 unavailable 回退，不伪造目录或安装成功', async () => {
+    const ports = portsWith()
+    expect(await ports.getProviderCatalog()).toMatchObject({ ok: false, kind: 'unavailable' })
+    expect(await ports.verifyProviderCatalogKey('p/1', 'sk-test')).toMatchObject({
+      ok: false,
+      kind: 'unavailable',
+    })
+    expect(
+      await ports.installProviderCatalog('p/1', {
+        name: 'Alpha',
+        apiKey: 'sk-test',
+        markupPercent: 30,
+        models: [],
+        enabled: false,
+      }),
+    ).toMatchObject({ ok: false, kind: 'unavailable' })
+  })
+})

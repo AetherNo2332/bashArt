@@ -36,6 +36,7 @@ export type ConfigKind =
   | 'system-performance'
   | 'feedback-inbox'
   | 'response-interception'
+  | 'provider-catalog'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -1228,3 +1229,124 @@ export interface AdminFeedbackHandleDraft {
 export type AdminFeedbackHandleResult =
   | { ok: true; row: AdminFeedbackRow }
   | ({ ok: false } & AdminFailure)
+
+// ---------------------------------------------------------------------------
+// 服务商目录向导（providercatalog 能力包；域 camelCase 投影，由装配层翻译 wire）
+// ---------------------------------------------------------------------------
+
+/** 目录来源：后端 live / cache / unavailable / disabled 原样透传。 */
+export type AdminProviderCatalogSource = 'live' | 'cache' | 'unavailable' | 'disabled'
+
+/** 分类化失败语义（与能力包 ProviderCatalogError.kind 一一对应）。 */
+export type AdminProviderCatalogFailureKind =
+  | 'forbidden'
+  | 'invalid_input'
+  | 'not_found'
+  | 'conflict'
+  | 'unavailable'
+  | 'invalid_credentials'
+  | 'aborted'
+  | 'network'
+  | 'unknown'
+
+export interface AdminProviderCatalogFailure {
+  kind: AdminProviderCatalogFailureKind
+  status: number
+  code: string
+  message: string
+}
+
+export interface AdminProviderCatalogTag {
+  id: string
+  label: string
+  tone: string
+}
+
+export interface AdminProviderCatalogPriceTier {
+  selector: Record<string, unknown> | null
+  billingMode: string
+  costUnitMicrocredits: number
+  costInputMicrocredits: number
+  costOutputMicrocredits: number
+  costCachedMicrocredits: number
+}
+
+export interface AdminProviderCatalogModel {
+  modelKey: string
+  providerModelKey: string
+  displayName: string
+  capability: string
+  protocol: string
+  description: string
+  icon: string
+  supported: boolean
+  unsupportedReason: string
+  priceTiers: AdminProviderCatalogPriceTier[]
+}
+
+export interface AdminProviderCatalogKeyGuide {
+  url: string
+  steps: string[]
+  keyPattern: string
+  promo: string
+}
+
+export interface AdminProviderCatalogProvider {
+  id: string
+  name: string
+  tags: string[]
+  logo: string
+  summary: string
+  website: string
+  startsAt: string
+  endsAt: string
+  permanent: boolean
+  baseUrl: string
+  keyGuide: AdminProviderCatalogKeyGuide
+  models: AdminProviderCatalogModel[]
+  installedCount: number
+}
+
+export interface AdminProviderCatalogView {
+  source: AdminProviderCatalogSource
+  notice: string
+  updatedAt: string
+  fetchedAt: string
+  tags: AdminProviderCatalogTag[]
+  providers: AdminProviderCatalogProvider[]
+}
+
+export interface AdminProviderCatalogVerifyResult {
+  upstreamModelCount: number
+  availableModels: string[]
+  missingModels: string[]
+}
+
+export interface AdminProviderCatalogInstallDraft {
+  name: string
+  apiKey: string
+  markupPercent: number
+  models: Array<{ modelKey: string; markupPercent: number | null }>
+  enabled: boolean
+}
+
+export interface AdminProviderCatalogInstallReceipt {
+  channelId: string
+  channelName: string
+  installedModelCount: number
+}
+
+/** 目录读轴回执：成功携带真实目录视图（含 unavailable / disabled 来源），失败保留分类化原因。 */
+export type AdminProviderCatalogLoadResult =
+  | { ok: true; catalog: AdminProviderCatalogView }
+  | ({ ok: false } & AdminProviderCatalogFailure)
+
+/** Key 校验回执：失败如实分类，不用 null / boolean 含糊表达通过。 */
+export type AdminProviderCatalogVerifyOutcome =
+  | { ok: true; result: AdminProviderCatalogVerifyResult }
+  | ({ ok: false } & AdminProviderCatalogFailure)
+
+/** 一键安装回执：成功携带服务端 channel_id / channel_name / installed_model_count。 */
+export type AdminProviderCatalogInstallOutcome =
+  | { ok: true; receipt: AdminProviderCatalogInstallReceipt }
+  | ({ ok: false } & AdminProviderCatalogFailure)

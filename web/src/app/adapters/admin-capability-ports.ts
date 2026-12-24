@@ -72,6 +72,14 @@ import type { MailAdminPort, MailError } from '@/capabilities/mail'
 import type { ObservabilitySnapshotPort } from '@/capabilities/observability'
 import type { FeedbackAdminPort } from '@/capabilities/feedback'
 import type {
+  ProviderCatalogError,
+  ProviderCatalogInstallInputDTO,
+  ProviderCatalogPort,
+  ProviderCatalogViewDTO,
+  ProviderCatalogVerifyResultDTO,
+  ProviderCatalogInstallResultDTO,
+} from '@/capabilities/providercatalog'
+import type {
   ProtocolCatalogPort,
   ProtocolListQuery,
   ProtocolMetadataDTO,
@@ -286,6 +294,26 @@ type LogicalRevisionDraft = Parameters<AdminPorts['publishLogicalRevision']>[1]
 type LogicalRouteDraft = Parameters<AdminPorts['saveLogicalRoute']>[0]
 type LogicalPriceSKUDraft = Parameters<AdminPorts['saveLogicalPriceSKU']>[0]
 type LogicalModelDetailView = NonNullable<Awaited<ReturnType<AdminPorts['getLogicalModelDetail']>>>
+
+/** 服务商目录向导域类型：从门面 AdminPorts 签名派生，避免越写域改 features/admin/index.ts。 */
+type ProviderCatalogInstallDraft = Parameters<AdminPorts['installProviderCatalog']>[1]
+type ProviderCatalogInstallReceipt = Extract<
+  Awaited<ReturnType<AdminPorts['installProviderCatalog']>>,
+  { ok: true }
+>['receipt']
+type ProviderCatalogFailure = Extract<
+  Awaited<ReturnType<AdminPorts['installProviderCatalog']>>,
+  { ok: false }
+>
+type ProviderCatalogFailureKind = ProviderCatalogFailure['kind']
+type ProviderCatalogView = Extract<
+  Awaited<ReturnType<AdminPorts['getProviderCatalog']>>,
+  { ok: true }
+>['catalog']
+type ProviderCatalogVerifyResult = Extract<
+  Awaited<ReturnType<AdminPorts['verifyProviderCatalogKey']>>,
+  { ok: true }
+>['result']
 
 /**
  * 能力包 → admin 域端口翻译（装配层薄转发）。
@@ -1430,6 +1458,103 @@ function analyticsOverviewFromWire(wire: CallLogAnalytics): AnalyticsOverview {
   }
 }
 
+/** 服务商目录 wire → admin 域投影；只做 snake_case→camelCase 搬运，不重算标签 / 价格。 */
+function providerCatalogViewFromDto(wire: ProviderCatalogViewDTO): ProviderCatalogView {
+  return {
+    source: wire.source,
+    notice: wire.notice ?? '',
+    updatedAt: wire.updated_at ?? '',
+    fetchedAt: wire.fetched_at ?? '',
+    tags: (wire.tags ?? []).map((tag) => ({
+      id: tag.id,
+      label: tag.label,
+      tone: tag.tone,
+    })),
+    providers: (wire.providers ?? []).map((provider) => ({
+      id: provider.id,
+      name: provider.name,
+      tags: provider.tags ?? [],
+      logo: provider.logo ?? '',
+      summary: provider.summary ?? '',
+      website: provider.website ?? '',
+      startsAt: provider.starts_at ?? '',
+      endsAt: provider.ends_at ?? '',
+      permanent: provider.permanent === true,
+      baseUrl: provider.base_url ?? '',
+      keyGuide: {
+        url: provider.key_guide?.url ?? '',
+        steps: provider.key_guide?.steps ?? [],
+        keyPattern: provider.key_guide?.key_pattern ?? '',
+        promo: provider.key_guide?.promo ?? '',
+      },
+      models: (provider.models ?? []).map((model) => ({
+        modelKey: model.model_key,
+        providerModelKey: model.provider_model_key,
+        displayName: model.display_name,
+        capability: model.capability,
+        protocol: model.protocol,
+        description: model.description ?? '',
+        icon: model.icon ?? '',
+        supported: model.supported === true,
+        unsupportedReason: model.unsupported_reason ?? '',
+        priceTiers: (model.price_tiers ?? []).map((tier) => ({
+          selector: tier.selector ?? null,
+          billingMode: tier.billing_mode,
+          costUnitMicrocredits: tier.cost_unit_microcredits,
+          costInputMicrocredits: tier.cost_input_microcredits,
+          costOutputMicrocredits: tier.cost_output_microcredits,
+          costCachedMicrocredits: tier.cost_cached_microcredits,
+        })),
+      })),
+      installedCount: provider.installed_count,
+    })),
+  }
+}
+
+function providerCatalogVerifyFromDto(wire: ProviderCatalogVerifyResultDTO): ProviderCatalogVerifyResult {
+  return {
+    upstreamModelCount: wire.upstream_model_count,
+    availableModels: wire.available_models ?? [],
+    missingModels: wire.missing_models ?? [],
+  }
+}
+
+function providerCatalogInstallReceiptFromDto(wire: ProviderCatalogInstallResultDTO): ProviderCatalogInstallReceipt {
+  return {
+    channelId: wire.channel_id,
+    channelName: wire.channel_name,
+    installedModelCount: wire.installed_model_count,
+  }
+}
+
+/** admin 域安装草稿 → wire snake_case 载荷；适配器不替调用方重算加价或启用状态。 */
+function providerCatalogInstallDraftToWire(
+  draft: ProviderCatalogInstallDraft,
+): ProviderCatalogInstallInputDTO {
+  return {
+    name: draft.name.trim(),
+    api_key: draft.apiKey.trim(),
+    markup_percent: draft.markupPercent,
+    models: draft.models.map((model) => ({
+      model_key: model.modelKey,
+      markup_percent: model.markupPercent,
+    })),
+    enabled: draft.enabled,
+  }
+}
+
+/** 能力包分类化失败 → admin 域失败回执；不解析 message，不吞成假成功。 */
+function providerCatalogFailureFromError(err: unknown): ProviderCatalogFailure {
+  const e = err as Partial<ProviderCatalogError>
+  return {
+    ok: false,
+    kind: typeof e.kind === 'string' ? (e.kind as ProviderCatalogFailureKind) : 'unknown',
+    status: typeof e.status === 'number' ? e.status : 0,
+    code: typeof e.code === 'string' ? e.code : '',
+    message: typeof e.message === 'string' ? e.message : '',
+  }
+}
+
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort & Partial<PlatformStorageAdminPort>,
   /**
@@ -1516,6 +1641,12 @@ export function createAdminCapabilityPorts(
    * 方法按需探测，未注入时读轴返回 null（不当作空收件箱）、写轴返回 unavailable。
    */
   feedbackAdmin?: Partial<FeedbackAdminPort>,
+  /**
+   * 服务商目录向导轴（providercatalog capability）。由主 agent 在 `route-modules.ts`
+   * 注入 `provider-catalog-runtime` 的适配器；未注入时读 / 校验 / 安装均沿用 fallback
+   * 的分类化 unavailable，不伪造目录或安装成功。
+   */
+  providerCatalog?: ProviderCatalogPort,
 ): AdminPorts {
   // ── UserPorts 轴实现 ───────────────────────────────────────────
   const axisUser: UserPorts = {
@@ -2978,6 +3109,58 @@ export function createAdminCapabilityPorts(
 
   }
 
+  // ── ProviderCatalogPorts 轴实现 ────────────────────────────────────────
+  const axisProviderCatalog: Pick<
+    AdminPorts,
+    | 'getProviderCatalog'
+    | 'refreshProviderCatalog'
+    | 'verifyProviderCatalogKey'
+    | 'installProviderCatalog'
+  > = {
+    async getProviderCatalog() {
+      if (providerCatalog === undefined) return fallback.getProviderCatalog()
+      try {
+        return { ok: true, catalog: providerCatalogViewFromDto(await providerCatalog.getCatalog()) }
+      } catch (err) {
+        return providerCatalogFailureFromError(err)
+      }
+    },
+
+    async refreshProviderCatalog() {
+      if (providerCatalog === undefined) return fallback.refreshProviderCatalog()
+      try {
+        return { ok: true, catalog: providerCatalogViewFromDto(await providerCatalog.refreshCatalog()) }
+      } catch (err) {
+        return providerCatalogFailureFromError(err)
+      }
+    },
+
+    async verifyProviderCatalogKey(providerId, apiKey) {
+      if (providerCatalog === undefined) return fallback.verifyProviderCatalogKey(providerId, apiKey)
+      try {
+        return {
+          ok: true,
+          result: providerCatalogVerifyFromDto(await providerCatalog.verifyKey(providerId, apiKey)),
+        }
+      } catch (err) {
+        return providerCatalogFailureFromError(err)
+      }
+    },
+
+    async installProviderCatalog(providerId, draft) {
+      if (providerCatalog === undefined) return fallback.installProviderCatalog(providerId, draft)
+      try {
+        const receipt = await providerCatalog.install(
+          providerId,
+          providerCatalogInstallDraftToWire(draft),
+        )
+        return { ok: true, receipt: providerCatalogInstallReceiptFromDto(receipt) }
+      } catch (err) {
+        return providerCatalogFailureFromError(err)
+      }
+    },
+  }
+
   return {
     ...axisUser,
     ...axisUserGroup,
@@ -3006,5 +3189,6 @@ export function createAdminCapabilityPorts(
     ...axisAnalytics,
     ...axisFeedback,
     ...axisSystemPerformance,
+    ...axisProviderCatalog,
   }
 }

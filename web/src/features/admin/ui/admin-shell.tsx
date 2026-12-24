@@ -22,6 +22,7 @@ import { ModelDefaultsPane } from './model-defaults-pane'
 import { AssetsPolicyPane } from './assets-policy-pane'
 import { SystemPerformancePane } from './system-performance-pane'
 import { FeedbackInboxPane } from './feedback-inbox-pane'
+import { ProviderCatalogWizard } from './provider-catalog-wizard'
 import { ResponseInterceptionPane } from './response-interception-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
@@ -41,6 +42,7 @@ function ConfigBody(props: {
   onReload: () => void
   logQuery: AnalyticsLogQuery
   onLogQueryChange: (next: AnalyticsLogQuery) => void
+  onNavigate?: (to: string) => void
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
@@ -95,6 +97,15 @@ function ConfigBody(props: {
   if (props.config.kind === 'feedback-inbox') {
     return <FeedbackInboxPane ports={props.ports} />
   }
+  if (props.config.kind === 'provider-catalog') {
+    return (
+      <ProviderCatalogWizard
+        ports={props.ports}
+        onInstalled={props.onReload}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
   if (props.config.kind === 'response-interception') {
     return (
       <ResponseInterceptionPane config={props.config} data={props.data} ports={props.ports} />
@@ -132,6 +143,7 @@ export function AdminShell(props: {
         onReload={reload}
         logQuery={logQuery}
         onLogQueryChange={setLogQuery}
+        onNavigate={props.onNavigate}
       />
     </PageFrame>
   ) : (

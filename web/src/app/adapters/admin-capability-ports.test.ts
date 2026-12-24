@@ -29,6 +29,7 @@ import type {
   AnalyticsPorts,
   SystemPerformancePorts,
   FeedbackAdminPorts,
+  ProviderCatalogPorts,
   AdminRow,
   AdminUserGroupDraft,
   LogicalModelDraft,
@@ -2613,10 +2614,11 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       AnalyticsPorts,
       SystemPerformancePorts,
       FeedbackAdminPorts,
+      ProviderCatalogPorts,
     ] = [
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
-      ports, ports, ports, ports, ports,
+      ports, ports, ports, ports, ports, ports,
     ]
     return axes.length
   }
@@ -2648,6 +2650,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       storageQuota?: unknown
       observability?: unknown
       feedback?: unknown
+      providerCatalog?: unknown
     } = {},
   ) {
     return createAdminCapabilityPorts(
@@ -2672,6 +2675,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       undefined,
       parts.observability as never,
       parts.feedback as never,
+      parts.providerCatalog as never,
     )
   }
 
@@ -2679,8 +2683,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(136)
-    expect(assertAxisCoverage(ports)).toBe(27)
+    expect(Object.keys(ports).length).toBe(140)
+    expect(assertAxisCoverage(ports)).toBe(28)
   })
 
   test('列表读轴失败直接抛错，不返回 null：邮件 / 公告 / 分组 / 登录日志 / 分析日志 / 渠道 / 资源目录', async () => {

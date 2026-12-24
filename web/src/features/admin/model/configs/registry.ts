@@ -446,6 +446,18 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
   },
 
   {
+    id: 'provider-catalog',
+    group: 'B',
+    route: '/admin/provider-catalog',
+    titleKey: 'admin.config.provider-catalog.title',
+    descriptionKey: 'admin.config.provider-catalog.description',
+    // 服务商目录向导（providercatalog 能力包）：三步 pick / connect / pricing 由专有面板承载；
+    // 目录读 / 校验 / 安装由该面板自身的 hook 经 ProviderCatalogPorts 调用，壳层不重复取数。
+    // port 指向渠道列表读轴：安装完成后由 onReload 真实刷新渠道列表，再回到向导合适状态。
+    kind: 'provider-catalog',
+    port: 'listChannels',
+  },
+  {
     id: 'model-defaults',
     group: 'B',
     route: '/admin/model-defaults',

@@ -11,6 +11,7 @@ import type {
   AdminPaymentOrderResult,
   AdminPaymentReconcileResult,
   AdminPerformanceSnapshotResult,
+  AdminProviderCatalogFailure,
   AdminPlatformStorageConfig,
   AdminPlatformStorageProbe,
   AdminRow,
@@ -83,6 +84,14 @@ const UNAVAILABLE_RECONCILE: AdminPaymentReconcileResult = {
 
 const UNAVAILABLE_ORDER: AdminPaymentOrderResult = {
   ok: false,
+  kind: 'unavailable',
+  message: '',
+  status: 0,
+  code: '',
+}
+
+/** 服务商目录向导未接通：分类化 unavailable，不返回空目录 / 假校验通过 / 假安装回执。 */
+const UNAVAILABLE_PROVIDER_CATALOG: AdminProviderCatalogFailure = {
   kind: 'unavailable',
   message: '',
   status: 0,
@@ -286,6 +295,11 @@ listAffiliateCommissions: emptyPage,
     getCallLogStats: async (): Promise<AnalyticsLogStats | null> => null,
     readCallLogMedia: nullBlob,
     exportCallLogsCsv: nullBlob,
+    // 服务商目录向导未接通回退：读 / 校验 / 安装均返回分类化 unavailable。
+    getProviderCatalog: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),
+    refreshProviderCatalog: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),
+    verifyProviderCatalogKey: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),
+    installProviderCatalog: async () => ({ ok: false, ...UNAVAILABLE_PROVIDER_CATALOG }),
   }
   return instance
 }
