@@ -319,6 +319,77 @@ func key() string { return fooapi.KeyFoo }
 	wantFinding(t, got, `"capability/ghost"`)
 }
 
+func TestG5AuditVocab_RedsOnBareVocabLiteralAndGoesGreenWhenConstant(t *testing.T) {
+	files := map[string]string{
+		"foundation/audit/audit.go": `package audit
+
+const (
+	TargetTypeIdentityUser = "identity_user"
+	MetadataMethod         = "method"
+)
+
+type Entry struct {
+	Action     string
+	TargetType string
+	Metadata   map[string]string
+}
+`,
+		"capability/foo/api/contract.go": `package api
+
+const ActionFooCreate = "foo.create"
+const TargetTypeFoo = "foo"
+`,
+		"capability/foo/thing/thing.go": `package thing
+
+import (
+	auditmodel "example.test/backend/foundation/audit"
+	fooapi "example.test/backend/capability/foo/api"
+)
+
+func write() auditmodel.Entry {
+	return auditmodel.Entry{
+		Action:     fooapi.ActionFooCreate,
+		TargetType: fooapi.TargetTypeFoo,
+		Metadata: map[string]string{
+			auditmodel.MetadataMethod: "post",
+		},
+	}
+}
+`,
+	}
+	wantClean(t, runRule(t, "G5-AUDIT-VOCAB", files))
+
+	// Bare Action / TargetType literals and a bare metadata key are red.
+	files["capability/foo/thing/thing.go"] = `package thing
+
+import (
+	auditmodel "example.test/backend/foundation/audit"
+)
+
+func write() auditmodel.Entry {
+	return auditmodel.Entry{
+		Action:     "foo.create",
+		TargetType: "foo",
+		Metadata: map[string]string{
+			"channel": "c",
+		},
+	}
+}
+`
+	got := runRule(t, "G5-AUDIT-VOCAB", files)
+	wantFinding(t, got, "foo.create")
+	wantFinding(t, got, `"foo"`)
+	wantFinding(t, got, "channel")
+
+	// Freezing the stock literals in the ledger goes green again.
+	files["scripts/arch/audit-vocab-legacy.txt"] = `# stock
+capability/foo/thing/thing.go Action foo.create
+capability/foo/thing/thing.go TargetType foo
+capability/foo/thing/thing.go Metadata channel
+`
+	wantClean(t, runRule(t, "G5-AUDIT-VOCAB", files))
+}
+
 // newHardRuleFixtures binds every hard rule added after the pre-subpackage
 // guard set to its fixture. The meta test below fails when a new hard rule
 // is registered without one.
@@ -331,6 +402,7 @@ var newHardRuleFixtures = map[string]func(*testing.T){
 	"G5-PS-KEY-SOURCE":     TestG5PSKeySource_RedsOnUnresolvedOrDuplicateKeyAndGoesGreenWhenSingle,
 	"G5-PS-RUNTIME-FREEZE": TestG5PSRuntimeFreeze_RedsOnNewReferenceAndGoesGreenWhenFrozen,
 	"G5-PS-CONSUMER-INDEX": TestG5PSConsumerIndex_RedsOnUndeclaredPairAndGoesGreenWhenFrozen,
+	"G5-AUDIT-VOCAB":       TestG5AuditVocab_RedsOnBareVocabLiteralAndGoesGreenWhenConstant,
 }
 
 // TestHardRules_EveryHardRuleHasFixture is the meta guard of the guard

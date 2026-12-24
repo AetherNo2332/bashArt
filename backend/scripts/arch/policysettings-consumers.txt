@@ -19,8 +19,11 @@
 affiliate.enabled assembly
 affiliate.mode assembly
 affiliate.rate_bps assembly
+affiliate.signup_bonus assembly
+affiliate.checkin_bonus assembly
 assets.policy assembly
 auto_refund_enabled assembly
+allow_user_s3 assembly
 drama.enabled assembly
 email_domain_whitelist assembly
 identity.policy assembly

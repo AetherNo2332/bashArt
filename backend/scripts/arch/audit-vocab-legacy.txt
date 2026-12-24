@@ -1,0 +1,111 @@
+# Freeze ledger for G5-AUDIT-VOCAB (ruling X3, docs/design/gen2/admin-rulings-2026-12-24.md §1).
+#
+# Audit write sites must reference a constant for the closed vocabulary of an
+# audit Entry (Action / TargetType / Result and metadata keys): the
+# foundation/audit constants, or a constant declared in this capability's api/.
+# A bare string literal below is STOCK frozen until the owning capability moves
+# it to a constant; do not add entries — a new bare literal is red.
+#
+# Format: <file> <Field> <literal>      (Field: Action / TargetType / Result)
+#         <file> Metadata <key>         (metadata map key)
+#
+# v1 scope: only audit Entry composite literals are inspected; metadata maps
+# passed to a record helper as a parameter, and non-literal runtime values, are
+# out of reach of this guard.
+
+# --- announcements ---------------------------------------------------------
+capability/announcements/announcement/announcement.go Action announcements.create
+capability/announcements/announcement/announcement.go TargetType announcement
+capability/announcements/announcement/announcement.go Action announcements.update
+capability/announcements/announcement/announcement.go TargetType announcement
+capability/announcements/announcement/announcement.go Action announcements.close
+capability/announcements/announcement/announcement.go TargetType announcement
+
+capability/announcements/banner/banner.go Action banner.create
+capability/announcements/banner/banner.go TargetType banner
+capability/announcements/banner/banner.go Action banner.update
+capability/announcements/banner/banner.go TargetType banner
+capability/announcements/banner/banner.go Action banner.delete
+capability/announcements/banner/banner.go TargetType banner
+
+# --- assets ----------------------------------------------------------------
+capability/assets/deletion/deletion.go Action assets.resource_delete
+capability/assets/deletion/deletion.go TargetType asset_resource
+capability/assets/module.go Metadata resource_id
+capability/assets/module.go Metadata owner_user_id
+capability/assets/module.go Metadata kind
+
+# --- billing ---------------------------------------------------------------
+capability/billing/module.go Action billing.admin_reserve
+capability/billing/module.go TargetType billing_order
+capability/billing/module.go Metadata order_id
+capability/billing/module.go Metadata user_id
+capability/billing/module.go Metadata amount_microcredits
+capability/billing/module.go Metadata billing_mode
+capability/billing/module.go Metadata capability
+
+capability/billing/module.go Action billing.admin_running
+capability/billing/module.go TargetType billing_order
+capability/billing/module.go Metadata provider_req_id
+
+capability/billing/module.go Action billing.admin_usage_settle
+capability/billing/module.go TargetType billing_order
+capability/billing/module.go Metadata usage_input
+capability/billing/module.go Metadata usage_output
+capability/billing/module.go Metadata usage_cached
+capability/billing/module.go Metadata usage_cache_write
+capability/billing/module.go Metadata actual_duration_ms
+
+capability/billing/module.go Action billing.admin_refund
+capability/billing/module.go TargetType billing_order
+
+capability/billing/module.go Action billing.admin_uncertain
+capability/billing/module.go TargetType billing_order
+
+capability/billing/module.go Action billing.admin_restore
+capability/billing/module.go TargetType billing_order
+
+capability/billing/module.go Action billing.admin_resolve
+capability/billing/module.go TargetType billing_order
+capability/billing/module.go Metadata admin_action
+
+capability/billing/module.go Action billing.redeem_batch_create
+capability/billing/module.go TargetType redeem_batch
+capability/billing/module.go Metadata count
+capability/billing/module.go Metadata batch_id
+
+capability/billing/module.go Action billing.admin_grant
+capability/billing/module.go TargetType billing_user
+
+capability/billing/module.go Action billing.redeem_batch_disable
+capability/billing/module.go TargetType redeem_batch
+
+capability/billing/module.go Action billing.redeem_code_disable
+capability/billing/module.go TargetType redeem_code
+capability/billing/module.go Metadata code_id
+
+# --- payment ---------------------------------------------------------------
+capability/payment/settings/settings.go Action payment.settings_update
+capability/payment/settings/settings.go TargetType payment_settings
+capability/payment/settings/settings.go Metadata default_currency
+capability/payment/settings/settings.go Metadata usd_cny_rate
+
+# --- policysettings --------------------------------------------------------
+capability/policysettings/module.go Action policysettings.set
+capability/policysettings/module.go TargetType system_setting
+capability/policysettings/module.go Metadata key
+capability/policysettings/module.go Metadata revision
+
+capability/policysettings/module.go Action policysettings.reset
+capability/policysettings/module.go TargetType system_setting
+
+capability/policysettings/storageconfig.go Action policysettings.set
+capability/policysettings/storageconfig.go TargetType system_setting
+capability/policysettings/storageconfig.go Metadata key
+capability/policysettings/storageconfig.go Metadata revision
+
+capability/policysettings/storageconfig.go Action policysettings.storage_test
+capability/policysettings/storageconfig.go TargetType system_setting
+
+# --- task ------------------------------------------------------------------
+capability/task/recovery/recovery.go Metadata decision

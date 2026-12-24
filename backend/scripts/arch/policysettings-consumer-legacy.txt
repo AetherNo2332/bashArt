@@ -20,6 +20,7 @@ type PlatformStorageConfigInput  # owner: assets/infra; batch: B3
 type PlatformStorageRuntime      # owner: assets/infra; batch: B3
 type ProviderCredentials         # owner: assets/infra; batch: B3
 type PublicAppearance            # owner: policysettings (site_appearance projection); review: B3
+type RowRemover                  # owner: policysettings (appearance reset axis persistence port); review: B3
 type RegistrationPolicy          # owner: identity; batch: B3
 const KeyAutoRefundEnabled           # owner: billing; batch: B3
 const KeyEmailDomainWhitelist        # owner: mail; batch: B3

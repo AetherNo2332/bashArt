@@ -80,6 +80,7 @@ func rules() []Rule {
 		{"G5-PS-KEY-SOURCE", "policysettings-key-source: every assembly KeySpec key has exactly one exported Key*/SettingKey* api constant; stock foreign built-in keys and storage literals are frozen; no bare key literals in consumer code", g5PSKeySource},
 		{"G5-PS-RUNTIME-FREEZE", "runtime-policy-freeze: production .go references to runtime_policy / RuntimePolicy* are frozen to scripts/arch/runtime-policy-allowlist.txt; no new references (OD-2026-12-23-13)", g5PSRuntimeFreeze},
 		{"G5-PS-CONSUMER-INDEX", "policysettings-consumer-index: every (policy key, consumer domain) pair must be declared in scripts/arch/policysettings-consumers.txt; the computed index and the ledger must match in both directions", g5PSConsumerIndex},
+		{"G5-AUDIT-VOCAB", "audit-vocab: audit entry TargetType/Result/Action and metadata keys must reference foundation/audit (or owning api/) constants, not bare literals; stock literals are frozen in scripts/arch/audit-vocab-legacy.txt", g5AuditVocab},
 		{"G5-DECL-STALE", "declaration-staleness: every cross-end declaration list's byte-level stale check is registered and run by --decl (DEBT-DECL-01)", g5DeclStaleReport},
 		{"G6", "migration-ownership: one owner prefix per file, no cross-domain REFERENCES/FOREIGN KEY", g6MigrationOwnership},
 		{"G6-sql-owner", "sql-owner: SQL in a domain's production code may only name tables that domain owns in migrations/ownership.txt", g6SQLOwner},
