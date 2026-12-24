@@ -780,6 +780,55 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		}
 	})
 
+	t.Run("group_badge_style_vocabulary_rejects_unknown_and_normalizes_empty", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		// An unknown badge style fails closed and is not persisted.
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, BadgeStyle: "solid",
+			ModelOverridesJSON: "[]"}); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("create with unknown badge_style = %v, want ErrInvalid", err)
+		}
+		if _, err := memory.Group(ctx, "vip"); !errors.Is(err, api.ErrGroupNotFound) {
+			t.Fatalf("rejected group was persisted: %v", err)
+		}
+		// Empty badge style normalizes to none on create and reads back unchanged.
+		created, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "plain", Name: "Plain", RatioBasisPoints: 10000,
+			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverridesJSON: "[]"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if created.BadgeStyle != api.BadgeStyleNone {
+			t.Fatalf("empty badge_style = %q, want %q", created.BadgeStyle, api.BadgeStyleNone)
+		}
+		got, err := b.Groups.Group(ctx, "plain")
+		if err != nil || got.BadgeStyle != api.BadgeStyleNone {
+			t.Fatalf("read back = %+v err=%v", got, err)
+		}
+		// Unknown badge style on update is rejected; empty normalizes to none.
+		stored, err := b.Groups.Group(ctx, "plain")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad := stored
+		bad.BadgeStyle = "solid"
+		if _, err := b.Groups.Update(ctx, "admin", bad); !errors.Is(err, api.ErrInvalid) {
+			t.Fatalf("update with unknown badge_style = %v, want ErrInvalid", err)
+		}
+		cleared := stored
+		cleared.BadgeStyle = ""
+		updated, err := b.Groups.Update(ctx, "admin", cleared)
+		if err != nil {
+			t.Fatalf("update with empty badge_style: %v", err)
+		}
+		if updated.BadgeStyle != api.BadgeStyleNone {
+			t.Fatalf("updated empty badge_style = %q, want %q", updated.BadgeStyle, api.BadgeStyleNone)
+		}
+	})
+
 	t.Run("group_projection_propagates_count_read_failure", func(t *testing.T) {
 		b, memory := build()
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,

@@ -248,7 +248,7 @@ func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
 	}
 	group, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "vip", Name: "VIP", RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
-		AllChannels: true, BadgeLabel: "VIP", BadgeStyle: "solid", SortOrder: 3,
+		AllChannels: true, BadgeLabel: "VIP", BadgeStyle: api.BadgeStyleVIP, SortOrder: 3,
 		ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`,
 	})
 	if err != nil {
@@ -275,8 +275,8 @@ func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("same-code update: %v", err)
 	}
-	if saved.Code != "vip" || saved.BadgeLabel != "VIP" || saved.SortOrder != 3 ||
-		saved.ModelOverridesJSON != group.ModelOverridesJSON {
+	if saved.Code != "vip" || saved.BadgeLabel != "VIP" || saved.BadgeStyle != api.BadgeStyleVIP ||
+		saved.SortOrder != 3 || saved.ModelOverridesJSON != group.ModelOverridesJSON {
 		t.Fatalf("saved group lost fields: %+v", saved)
 	}
 
@@ -289,6 +289,69 @@ func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
 	}
 	if _, err := module.GroupChannels(ctx, ""); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("empty group id = %v, want api.ErrInvalid", err)
+	}
+}
+
+func TestGroupBadgeStyleVocabulary(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An unknown badge style is rejected and never persisted.
+	_, err = module.Create(ctx, "admin", api.UserGroup{
+		Code: "solid", Name: "Solid", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
+		AllChannels: true, BadgeStyle: "solid", ModelOverridesJSON: "[]",
+	})
+	if !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("create with unknown badge_style = %v, want ErrInvalid", err)
+	}
+	if _, err := memory.Group(ctx, "solid"); !errors.Is(err, api.ErrGroupNotFound) {
+		t.Fatalf("rejected group was persisted: %v", err)
+	}
+
+	// An empty badge style normalizes to none on create.
+	empty, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "plain", Name: "Plain", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
+		AllChannels: true, ModelOverridesJSON: "[]",
+	})
+	if err != nil {
+		t.Fatalf("create with empty badge_style: %v", err)
+	}
+	if empty.BadgeStyle != api.BadgeStyleNone {
+		t.Fatalf("empty badge_style = %q, want %q", empty.BadgeStyle, api.BadgeStyleNone)
+	}
+	got, err := module.Group(ctx, "plain")
+	if err != nil || got.BadgeStyle != api.BadgeStyleNone {
+		t.Fatalf("read back = %+v err=%v", got, err)
+	}
+
+	// An unknown badge style on update is rejected; the stored row keeps its prior style.
+	stored, err := module.Group(ctx, "plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := stored
+	bad.BadgeStyle = "solid"
+	if _, err := module.Update(ctx, "admin", bad); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("update with unknown badge_style = %v, want ErrInvalid", err)
+	}
+	persisted, err := module.Group(ctx, "plain")
+	if err != nil || persisted.BadgeStyle != api.BadgeStyleNone {
+		t.Fatalf("row after rejected update = %+v err=%v", persisted, err)
+	}
+
+	// An empty badge style on update normalizes to none.
+	cleared := stored
+	cleared.BadgeStyle = ""
+	updated, err := module.Update(ctx, "admin", cleared)
+	if err != nil {
+		t.Fatalf("update with empty badge_style: %v", err)
+	}
+	if updated.BadgeStyle != api.BadgeStyleNone {
+		t.Fatalf("updated empty badge_style = %q, want %q", updated.BadgeStyle, api.BadgeStyleNone)
 	}
 }
 

@@ -246,10 +246,33 @@ type GroupOverride struct {
 	PointsPerCNY     int64  `json:"points_per_cny_microcredits,omitempty"`
 }
 
+// BadgeStyle* are the accepted badge-style vocabulary for
+// UserGroup.BadgeStyle. This block is the single source of truth for the
+// badge-style list; the frontend derives its select options from these
+// constants instead of keeping a second string list.
+//
+// Empty-value semantics: an empty BadgeStyle normalizes to BadgeStyleNone on
+// write, matching migration 00016's column DEFAULT 'none'. Any other value
+// outside this list fails closed as ErrInvalid: it is neither persisted nor
+// silently coerced to a default style.
+const (
+	BadgeStyleNone = "none"
+	BadgeStyleVIP  = "vip"
+	BadgeStyleSVIP = "svip"
+)
+
 // UserGroup is an access/pricing group. Code "default" cannot be deleted.
 //
 // ChannelIDs, IsDefault, OverrideCount and UserCount are read-time projection
 // facts, not persisted columns; Group/List compute them when the row is read.
+//
+// Channel visibility (H-CHANNEL-14 / U12): when AllChannels is false the group
+// sees only the channels granted through UpdateChannels. The write path does
+// not require at least one granted channel at create/update time; an
+// AllChannels=false group with no granted channels has no usable model. The
+// frontend surfaces the "group will have no available models" hint; the
+// backend never silently flips AllChannels to true to rescue an empty grant
+// set.
 //
 // Currency (U9): PointsPerUSD and PointsPerCNY are both carried side by side.
 // The legacy either/or derivation (pick USD when PointsPerUSD > 0, else CNY)
@@ -265,12 +288,12 @@ type UserGroup struct {
 	Name               string    `json:"name"`
 	Description        string    `json:"description,omitempty"`
 	BadgeLabel         string    `json:"badge_label,omitempty"`
-	BadgeStyle         string    `json:"badge_style,omitempty"`
+	BadgeStyle         string    `json:"badge_style,omitempty"` // one of BadgeStyleNone / BadgeStyleVIP / BadgeStyleSVIP; empty normalizes to BadgeStyleNone
 	SortOrder          int       `json:"sort_order"`
 	RatioBasisPoints   int64     `json:"ratio_basis_points"`
 	PointsPerUSD       int64     `json:"points_per_usd"`
 	PointsPerCNY       int64     `json:"points_per_cny"`
-	AllChannels        bool      `json:"all_channels"`
+	AllChannels        bool      `json:"all_channels"` // false: only explicitly granted channels are visible
 	ModelOverridesJSON string    `json:"model_overrides_json,omitempty"`
 	ChannelIDs         []string  `json:"channel_ids,omitempty"`
 	IsDefault          bool      `json:"is_default"`

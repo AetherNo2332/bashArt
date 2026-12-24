@@ -601,7 +601,7 @@ func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api
 	} else if !errors.Is(err, api.ErrGroupNotFound) {
 		return api.UserGroup{}, err
 	}
-	if err := m.validateGroup(g); err != nil {
+	if err := m.validateGroup(&g); err != nil {
 		return api.UserGroup{}, err
 	}
 	if strings.TrimSpace(g.ID) == "" {
@@ -623,14 +623,27 @@ func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api
 	return saved, nil
 }
 
-func (m *Module) validateGroup(g api.UserGroup) error {
+func (m *Module) validateGroup(g *api.UserGroup) error {
 	if strings.TrimSpace(g.Name) == "" {
 		return fmt.Errorf("%w: group name is required", api.ErrInvalid)
 	}
 	if strings.TrimSpace(g.ModelOverridesJSON) == "" {
 		g.ModelOverridesJSON = "[]"
 	}
-	if _, err := m.group.Validate(g); err != nil {
+	// BadgeStyle vocabulary: empty normalizes to BadgeStyleNone (migration
+	// 00016 column DEFAULT 'none'); any value outside the three-word list
+	// fails closed as ErrInvalid instead of being persisted or coerced.
+	g.BadgeStyle = strings.TrimSpace(g.BadgeStyle)
+	if g.BadgeStyle == "" {
+		g.BadgeStyle = api.BadgeStyleNone
+	}
+	switch g.BadgeStyle {
+	case api.BadgeStyleNone, api.BadgeStyleVIP, api.BadgeStyleSVIP:
+	default:
+		return fmt.Errorf("%w: badge_style %q is not one of %s/%s/%s",
+			api.ErrInvalid, g.BadgeStyle, api.BadgeStyleNone, api.BadgeStyleVIP, api.BadgeStyleSVIP)
+	}
+	if _, err := m.group.Validate(*g); err != nil {
 		return err
 	}
 	return nil
@@ -651,7 +664,7 @@ func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api
 	if g.Code != existing.Code {
 		return api.UserGroup{}, fmt.Errorf("%w: group code cannot be changed after creation", api.ErrInvalid)
 	}
-	if err := m.validateGroup(g); err != nil {
+	if err := m.validateGroup(&g); err != nil {
 		return api.UserGroup{}, err
 	}
 	g.Code = existing.Code
