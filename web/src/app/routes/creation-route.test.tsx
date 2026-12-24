@@ -243,4 +243,17 @@ describe('CreationHomeRoute 首页 Agent 两态', () => {
       await page.cleanup()
     }
   })
+
+  test('landing 草稿在账号 profile 刷新时保持', async () => {
+    const page = await mountRoute()
+    try {
+      await waitFor(() => page.host.querySelector('textarea') !== null)
+      await page.typePrompt('保留草稿')
+      await page.setProfile('u-2')
+      const textarea = page.host.querySelector('textarea') as HTMLTextAreaElement | null
+      expect(textarea?.value).toBe('保留草稿')
+    } finally {
+      await page.cleanup()
+    }
+  })
 })
