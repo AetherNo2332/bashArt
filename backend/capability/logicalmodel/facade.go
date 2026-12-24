@@ -24,6 +24,7 @@ type (
 	GroupPolicy         = api.GroupPolicy
 	DispatchState       = api.DispatchState
 	AdminModelView      = api.AdminModelView
+	AdminModelDetail    = api.AdminModelDetail
 	AdminRouteView      = api.AdminRouteView
 	RouteEvaluation     = api.RouteEvaluation
 	SimulationIntent    = api.SimulationIntent

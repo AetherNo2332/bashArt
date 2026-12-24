@@ -193,24 +193,12 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 			return
 		}
-		model, err := h.directory.Model(r.Context(), id)
+		detail, err := h.directory.AdminModelDetail(r.Context(), id)
 		if err != nil {
 			writeResult(w, nil, err)
 			return
 		}
-		body := map[string]any{"model": model, "routes": []api.Route{}, "price_skus": []api.PriceSKU{}}
-		if model.ActiveRevisionID != "" {
-			if revision, revErr := h.directory.Revision(r.Context(), model.ActiveRevisionID); revErr == nil {
-				body["revision"] = revision
-				if routes, routeErr := h.directory.Routes(r.Context(), revision.ID); routeErr == nil && routes != nil {
-					body["routes"] = routes
-				}
-				if skus, skuErr := h.directory.PriceSKUs(r.Context(), revision.ID); skuErr == nil && skus != nil {
-					body["price_skus"] = skus
-				}
-			}
-		}
-		writeResult(w, body, nil)
+		writeResult(w, detail, nil)
 	case strings.HasPrefix(path, "/admin/logical-models/") && strings.HasSuffix(path, "/simulate"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/logical-models/"), "/simulate")
 		if id == "" || strings.Contains(id, "/") {

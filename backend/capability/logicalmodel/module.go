@@ -437,6 +437,46 @@ func (m *Module) AdminModels(ctx context.Context) ([]api.AdminModelView, error) 
 	return out, nil
 }
 
+// AdminModelDetail returns one model's editor prefill payload (raw model,
+// active revision, price SKUs) together with the route availability
+// projection. Availability, conflict and reason facts come from the same
+// simulation.Project pass as AdminModels; there is no second availability
+// rule on the detail surface. Revision and SKU read failures keep the prior
+// silent-drop semantics: the payload still returns with empty collections.
+func (m *Module) AdminModelDetail(ctx context.Context, id string) (api.AdminModelDetail, error) {
+	model, err := m.store.Model(ctx, id)
+	if err != nil {
+		return api.AdminModelDetail{}, err
+	}
+	detail := api.AdminModelDetail{
+		Model:     model,
+		PriceSKUs: []api.PriceSKU{},
+		Routes:    []api.AdminRouteView{},
+	}
+	if model.ActiveRevisionID != "" {
+		if revision, revErr := m.store.Revision(ctx, model.ActiveRevisionID); revErr == nil {
+			detail.Revision = &revision
+			if skus, skuErr := m.store.PriceSKUs(ctx, revision.ID); skuErr == nil && skus != nil {
+				detail.PriceSKUs = skus
+			}
+		}
+	}
+	view := api.AdminModelView{
+		ID: model.ID, Code: model.Code, Name: model.Name, Capability: model.Capability,
+		Enabled: model.Enabled, RevisionSequence: model.RevisionSequence,
+		ActiveRevisionID: model.ActiveRevisionID, SourceChannelModelID: model.SourceChannelModelID,
+		PricePolicy: model.PricePolicy, BillingMode: model.BillingMode, UpdatedAt: model.UpdatedAt,
+	}
+	projected := m.simulation.Project(ctx, model, view)
+	detail.RouteAvailable = projected.RouteAvailable
+	detail.RouteError = projected.RouteError
+	detail.CapabilitySourceError = projected.CapabilitySourceError
+	if projected.Routes != nil {
+		detail.Routes = projected.Routes
+	}
+	return detail, nil
+}
+
 // Revision returns one revision snapshot.
 func (m *Module) Revision(ctx context.Context, id string) (api.Revision, error) {
 	return m.store.Revision(ctx, id)

@@ -19,6 +19,9 @@ type fakeDirectory struct {
 	modelErr error
 	routes   []api.Route
 	skus     []api.PriceSKU
+
+	detail    api.AdminModelDetail
+	detailErr error
 }
 
 func (f *fakeDirectory) Model(context.Context, string) (api.LogicalModel, error) {
@@ -29,6 +32,12 @@ func (f *fakeDirectory) Model(context.Context, string) (api.LogicalModel, error)
 		return f.model, nil
 	}
 	return api.LogicalModel{}, api.ErrNotFound
+}
+func (f *fakeDirectory) AdminModelDetail(_ context.Context, _ string) (api.AdminModelDetail, error) {
+	if f.detailErr != nil {
+		return api.AdminModelDetail{}, f.detailErr
+	}
+	return f.detail, nil
 }
 func (f *fakeDirectory) ModelByCode(_ context.Context, code string) (api.LogicalModel, error) {
 	for _, model := range f.models {
@@ -265,12 +274,17 @@ func TestAdminListGroupChannelsEmptyIsAnArrayAndMissingGroupIsNotFound(t *testin
 func TestAdminModelDetail(t *testing.T) {
 	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}
 	revision := api.Revision{ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`}
-	dir := &fakeDirectory{
-		model:     model,
-		revisions: map[string]api.Revision{"r1": revision},
-		routes:    []api.Route{{ID: "route-1", LogicalModelRevisionID: "r1", ChannelModelID: "ch-1", Enabled: true}},
-		skus:      []api.PriceSKU{{ID: "sku-1", LogicalModelRevisionID: "r1", Code: "basic", Enabled: true}},
+	detail := api.AdminModelDetail{
+		Model:    model,
+		Revision: &revision,
+		PriceSKUs: []api.PriceSKU{{ID: "sku-1", LogicalModelRevisionID: "r1", Code: "basic", Enabled: true}},
+		RouteAvailable: true,
+		Routes: []api.AdminRouteView{{
+			RouteID: "route-1", ChannelModelID: "ch-1", ChannelID: "ch-1", Enabled: true,
+			Priority: 10, Weight: 100, ChannelEnabled: true, ChannelModelEnabled: true,
+		}},
 	}
+	dir := &fakeDirectory{model: model, revisions: map[string]api.Revision{"r1": revision}, detail: detail}
 	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{},
 		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
 	if err != nil {
@@ -282,28 +296,40 @@ func TestAdminModelDetail(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	var got struct {
-		Model     api.LogicalModel `json:"model"`
-		Revision  api.Revision     `json:"revision"`
-		Routes    []api.Route      `json:"routes"`
-		PriceSKUs []api.PriceSKU   `json:"price_skus"`
+		Model                 api.LogicalModel     `json:"model"`
+		Revision              *api.Revision        `json:"revision"`
+		Routes                []api.AdminRouteView `json:"routes"`
+		PriceSKUs             []api.PriceSKU       `json:"price_skus"`
+		RouteAvailable        bool                 `json:"route_available"`
+		RouteError            string               `json:"route_error"`
+		CapabilitySourceError string               `json:"capability_source_error"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode body: %v (%s)", err, rec.Body.String())
 	}
-	if got.Model.ID != "m1" || got.Model.Code != "video-x" || got.Revision.ID != "r1" ||
-		got.Revision.CapabilitySpecJSON != revision.CapabilitySpecJSON {
+	if got.Model.ID != "m1" || got.Model.Code != "video-x" || got.Revision == nil ||
+		got.Revision.ID != "r1" || got.Revision.CapabilitySpecJSON != revision.CapabilitySpecJSON {
 		t.Fatalf("model/revision = %+v / %+v", got.Model, got.Revision)
-	}
-	if len(got.Routes) != 1 || got.Routes[0].ChannelModelID != "ch-1" {
-		t.Fatalf("routes = %+v", got.Routes)
 	}
 	if len(got.PriceSKUs) != 1 || got.PriceSKUs[0].Code != "basic" {
 		t.Fatalf("price_skus = %+v", got.PriceSKUs)
 	}
+	if !got.RouteAvailable || got.RouteError != "" || got.CapabilitySourceError != "" {
+		t.Fatalf("projection flags = %+v", got)
+	}
+	if len(got.Routes) != 1 {
+		t.Fatalf("routes = %+v", got.Routes)
+	}
+	route := got.Routes[0]
+	if route.RouteID != "route-1" || route.ChannelModelID != "ch-1" || route.ChannelID != "ch-1" ||
+		!route.Enabled || route.Priority != 10 || route.Weight != 100 ||
+		!route.ChannelEnabled || !route.ChannelModelEnabled {
+		t.Fatalf("projected route = %+v", route)
+	}
 }
 
 func TestAdminModelDetailNotFound(t *testing.T) {
-	dir := &fakeDirectory{modelErr: api.ErrNotFound}
+	dir := &fakeDirectory{detailErr: api.ErrNotFound}
 	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{},
 		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
 	rec := httptest.NewRecorder()
@@ -314,14 +340,21 @@ func TestAdminModelDetailNotFound(t *testing.T) {
 }
 
 func TestAdminModelDetailEmptyCollectionsAreArrays(t *testing.T) {
-	dir := &fakeDirectory{model: api.LogicalModel{ID: "m1", Code: "video-x"}}
+	model := api.LogicalModel{ID: "m1", Code: "video-x"}
+	detail := api.AdminModelDetail{
+		Model:     model,
+		PriceSKUs: []api.PriceSKU{},
+		Routes:   []api.AdminRouteView{},
+	}
+	dir := &fakeDirectory{model: model, detail: detail}
 	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{},
 		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil }})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/logical-models/m1/detail", nil))
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(body, `"routes":[]`) ||
-		!strings.Contains(body, `"price_skus":[]`) || strings.Contains(body, `"revision"`) {
+		!strings.Contains(body, `"price_skus":[]`) || strings.Contains(body, `"revision"`) ||
+		!strings.Contains(body, `"route_available":false`) {
 		t.Fatalf("status=%d body=%s", rec.Code, body)
 	}
 }

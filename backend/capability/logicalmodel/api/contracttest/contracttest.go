@@ -682,4 +682,76 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 			t.Fatalf("recovered = %+v skip=%v err=%v", got, skip, err)
 		}
 	})
+
+	t.Run("admin_detail_projection_shares_list_facts", func(t *testing.T) {
+		b, _ := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		model, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev, err := b.Admin.PublishRevision(ctx, "admin", model.ID, `{"capability":"video"}`, `{}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.SaveRoute(ctx, "admin", api.Route{
+			LogicalModelRevisionID: rev.ID, ChannelModelID: "cm-1", Enabled: true, Priority: 10, Weight: 100,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.SavePriceSKU(ctx, "admin", api.PriceSKU{
+			LogicalModelRevisionID: rev.ID, Code: "basic", Enabled: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		detail, err := b.Directory.AdminModelDetail(ctx, model.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		views, err := b.Directory.AdminModels(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view api.AdminModelView
+		for _, candidate := range views {
+			if candidate.ID == model.ID {
+				view = candidate
+			}
+		}
+		if view.ID == "" {
+			t.Fatalf("list view missing for %s: %+v", model.ID, views)
+		}
+		if detail.RouteAvailable != view.RouteAvailable || detail.RouteError != view.RouteError ||
+			detail.CapabilitySourceError != view.CapabilitySourceError || len(detail.Routes) != len(view.Routes) {
+			t.Fatalf("detail = %+v, list view = %+v", detail, view)
+		}
+		if detail.Revision == nil || detail.Revision.ID != rev.ID ||
+			len(detail.PriceSKUs) != 1 || detail.PriceSKUs[0].Code != "basic" {
+			t.Fatalf("prefill facts = %+v", detail)
+		}
+		if len(detail.Routes) != 1 || detail.Routes[0] != view.Routes[0] {
+			t.Fatalf("routes detail=%+v list=%+v", detail.Routes, view.Routes)
+		}
+
+		bare, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "bare", Name: "Bare", Capability: "video", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		empty, err := b.Directory.AdminModelDetail(ctx, bare.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if empty.Revision != nil || empty.Routes == nil || len(empty.Routes) != 0 ||
+			empty.PriceSKUs == nil || len(empty.PriceSKUs) != 0 {
+			t.Fatalf("empty detail = %+v", empty)
+		}
+		if empty.RouteAvailable || empty.RouteError != api.AvailabilityNoRevision ||
+			empty.CapabilitySourceError != api.AvailabilityNoRevision {
+			t.Fatalf("empty projection = %+v", empty)
+		}
+	})
 }

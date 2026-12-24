@@ -392,3 +392,110 @@ func TestModuleSimulateAndAdminModelsShareRoutingFacts(t *testing.T) {
 		t.Fatalf("expected one capability conflict route, got %d in %+v", conflicts, view.Routes)
 	}
 }
+
+func TestAdminModelDetailReusesSharedProjection(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	channelSpec := `{"version":1,"capability":"video","operations":["text_to_video"]}`
+	memory.BindChannelModel("cm-ok", "ch-1", true, true, channelSpec)
+	memory.BindChannelModel("cm-conflict", "ch-2", true, true, `{"version":1,"capability":"video","operations":["reference_to_video"]}`)
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default",
+		RatioBasisPoints: 10000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
+		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.CreateModel(ctx, "admin", api.LogicalModel{
+		Code: "video-x", Name: "Video X", Capability: "video", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := module.PublishRevision(ctx, "admin", model.ID, channelSpec, `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.SaveRoute(ctx, "admin", api.Route{
+		LogicalModelRevisionID: revision.ID, ChannelModelID: "cm-ok", Enabled: true, Priority: 10, Weight: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Post-publication channel capability shrink: bind the stored row directly so
+	// routing-time capability-source conflict classification is exercised.
+	if _, err := memory.SaveRoute(ctx, api.Route{
+		LogicalModelRevisionID: revision.ID, ChannelModelID: "cm-conflict", Enabled: true, Priority: 5, Weight: 50,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.SavePriceSKU(ctx, "admin", api.PriceSKU{
+		LogicalModelRevisionID: revision.ID, Code: "basic", Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	detail, err := module.AdminModelDetail(ctx, model.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Detail availability facts must match the list projection field-for-field:
+	// both come from the same simulation.Project pass.
+	views, err := module.AdminModels(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view api.AdminModelView
+	for _, candidate := range views {
+		if candidate.ID == model.ID {
+			view = candidate
+		}
+	}
+	if view.ID == "" {
+		t.Fatalf("list view missing for %s: %+v", model.ID, views)
+	}
+	if detail.RouteAvailable != view.RouteAvailable || detail.RouteError != view.RouteError ||
+		detail.CapabilitySourceError != view.CapabilitySourceError || len(detail.Routes) != len(view.Routes) {
+		t.Fatalf("detail = %+v, list view = %+v", detail, view)
+	}
+	for i, route := range detail.Routes {
+		if route != view.Routes[i] {
+			t.Fatalf("route[%d] detail=%+v list=%+v", i, route, view.Routes[i])
+		}
+	}
+
+	// Editor prefill facts survive the projection.
+	if detail.Model.ID != model.ID || detail.Revision == nil || detail.Revision.ID != revision.ID {
+		t.Fatalf("prefill model/revision = %+v", detail)
+	}
+	if len(detail.PriceSKUs) != 1 || detail.PriceSKUs[0].Code != "basic" {
+		t.Fatalf("price skus = %+v", detail.PriceSKUs)
+	}
+
+	// A model without an active revision keeps empty array semantics and the
+	// no-revision classification.
+	bare, err := module.CreateModel(ctx, "admin", api.LogicalModel{
+		Code: "bare", Name: "Bare", Capability: "video", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := module.AdminModelDetail(ctx, bare.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.Revision != nil || empty.Routes == nil || len(empty.Routes) != 0 ||
+		empty.PriceSKUs == nil || len(empty.PriceSKUs) != 0 {
+		t.Fatalf("empty detail = %+v", empty)
+	}
+	if empty.RouteAvailable || empty.RouteError != api.AvailabilityNoRevision ||
+		empty.CapabilitySourceError != api.AvailabilityNoRevision {
+		t.Fatalf("empty projection = %+v", empty)
+	}
+
+	if _, err := module.AdminModelDetail(ctx, "ghost"); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing model = %v, want ErrNotFound", err)
+	}
+}

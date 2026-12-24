@@ -277,6 +277,22 @@ type AdminRouteView struct {
 	Reason              string `json:"reason,omitempty"`
 }
 
+// AdminModelDetail is the admin editor detail payload. The raw model, active
+// revision and price SKUs ride along for form prefill; availability facts are
+// projected by the same simulation.Project pass that feeds AdminModelView, so
+// the detail surface never carries a second availability/conflict/reason rule.
+// Revision is nil when the model has no active revision (or the revision read
+// failed), keeping that omission on the wire the way the list projection does.
+type AdminModelDetail struct {
+	Model                 LogicalModel     `json:"model"`
+	Revision              *Revision        `json:"revision,omitempty"`
+	PriceSKUs             []PriceSKU       `json:"price_skus"`
+	RouteAvailable        bool             `json:"route_available"`
+	RouteError            string           `json:"route_error,omitempty"`
+	CapabilitySourceError string           `json:"capability_source_error,omitempty"`
+	Routes                []AdminRouteView `json:"routes"`
+}
+
 // AdminModelView is the narrow read projection the admin model directory
 // lists. It omits archived rows and raw internal revision payloads.
 type AdminModelView struct {
@@ -351,6 +367,7 @@ type Directory interface {
 	ModelByCode(ctx context.Context, code string) (LogicalModel, error)
 	Models(ctx context.Context, includeArchived bool) ([]LogicalModel, error)
 	AdminModels(ctx context.Context) ([]AdminModelView, error)
+	AdminModelDetail(ctx context.Context, id string) (AdminModelDetail, error)
 	Revision(ctx context.Context, id string) (Revision, error)
 	Routes(ctx context.Context, revisionID string) ([]Route, error)
 	PriceSKUs(ctx context.Context, revisionID string) ([]PriceSKU, error)
