@@ -40,6 +40,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 | **协议能力规格声明**（ratios/resolutions/voices/Control/Kind…） | `capability/protocol/manifests/*.json`（首批 4 协议；值域唯一真源） | `manifests/generated.go` 的 `Documents()` 函数内字面量（`gen` 确定性生成，无包级 var 过 G4） | `generated_test.go` 逐字节比对磁盘 json 与 `Documents()` | 前端不固化值域——运行时随 `/admin/protocols` 下发；前端 `protocol === '<字面量>'` / key→控件映射表由 `guard.mjs` 禁 | **已收敛 2026-12-21**（首批 4 协议）；待补 9 个见 DEBT-PROTO-02，L3 消费侧见 DEBT-PROTO-03（`model-protocol-alignment-2026-12-21.md` §8）；**2026-12-21 裁决**：newapi 全 profile 建模（扩 schema 支持 body DSL + 多候选响应 fallback），见 `debt-rulings-2026-12-21.md` §1 |
 | **支付渠道清单**（channel id / label / icon / 能力与限额声明） | `backend/capability/payment/manifests/*.json` | `backend/capability/payment/manifests/generated.go`（`gen` 确定性生成，包内 `documents()` 由 `manifests.go:17` 的 `Documents()` 转出；无包级 var 过 G4） | `backend/capability/payment/manifests/generated_test.go:20` `TestGeneratedDocumentsMatchDiskDeclarations` 逐字节比对磁盘 json 与生成函数 | 生成物必须带 `// Code generated … DO NOT EDIT.` 标记（`backend/scripts/arch/g5_subpackage_props.go:218`）；前端不镜像该清单（渠道运行时经 `/admin` 下发） | **已收敛，但台账此前漏登记（2026-12-22 补）**；欠账见 §8.2（陈旧检查**已存在**，缺的是**在仓执行者**） |
 | **drama 限额表**（各域限额常量：章节数 / 字数 / 并发 / 提示词上限 等 21 项） | `backend/modules/drama/api/contract.go` 里带 `Limits fixed by the Drama plan` 标记的 const 块（**由文档注释标记圈定，不按常量名硬选**） | `web/src/features/drama/model/generated/drama-limits.json` | `backend/modules/drama/api/declgen_test.go` 的 `TestDramaLimitsArtifactCurrent`（逐字节） | `web/scripts/guard.mjs` 的 `handwritten-limit-mirror`（键名运行时从生成物派生，守卫里不写死键名 / 数值） | **已收敛 2026-12-23**（生成器 `1bce84fc4` / 前端归位改读生成物 `6568f5444` / 禁手写守卫 `8086195f5`） |
+| **Agent Loop Provider 语义契约（`agentloop/v1`）** | `contracts/agentloop/v1/loop.schema.json`（严格封闭字段；向量 `contracts/agentloop/v1/cases.json`） | `agent/src/loop/contract/generated.ts`（schema 常量 + 封闭枚举 + TS 类型） | `agent/scripts/gen-agentloop-contract.mjs --check` / `npm run contracts:check`（逐字节）；`agent/test/agentloop-contract.test.ts` | `agent/test/agentloop-boundary.test.ts`（禁 `src/loop/**` 外手写 DTO / 封闭枚举）；生成物带 `Code generated … DO NOT EDIT.` | **已收敛 2026-12-24（TS）；Rust 类型生成欠账 DEBT-AGENTLOOP-RUST-01**（Phase 2 前补齐，见 §8.4） |
 | **域内自有枚举标签表**（任务状态 / 素材类型 / 短剧阶段等的 key→文案映射） | 各域 `model/labels.ts`（**该域唯一 owner**） | 不生成（域内私有形状，非跨语言合同） | 域内单测 + 形状一致性评审 | 「同一份 key 不得在 `ui/` / `hooks/` / `api/` 各留一份」；`ui/` 不得成为第二个 `model/` | **允许单份**（域内策略表），但 owner 唯一；口径与「跨端声明镜像」的区分见 §8.1 |
 | 跨域 DTO | 各域 `api/dto.go` | 不生成（Go 单语言） | 编译器 | R3 守卫 | 天然收敛 |
 
@@ -146,3 +147,17 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 | --- | --- | --- | --- |
 | **D-CANVAS-09**（前端节点类型联合未生成） | `KnownNodeType` / `KNOWN_TYPES` 仍手写；当前只有 `web/src/features/canvas/model/field-declarations.test.ts` 的**包含关系**断言（`CREATABLE ⊆ 生成物`、`生成物 ⊆ KNOWN_TYPES`），不是逐字节生成 | 前端 + 后端 canvas | 该联合改为从 `node-declarations.json` 的 `types[].type` 派生，并纳入同一条生成命令 |
 | **节点 UI 描述**（`model/registry.ts`） | 图标 / 默认尺寸 / `createFields` / `editableContent` 属**纯 UI 策略**，允许单份且已被测试绑在生成物上；`acceptsSlotKinds` 的槽位接受关系已按 2026-12-17 裁决收回声明表与生成物 v3 的 `ref` 块 | 前端 canvas | 已收敛，无需动作；后续若再出现「按节点类型分派」的映射表，回到 §6 的三条判据处理 |
+
+### 8.4 Agent Loop Provider 契约的 Rust 生成欠账（2026-12-24）
+
+| 字段 | 内容 |
+| --- | --- |
+| **ID** | `DEBT-AGENTLOOP-RUST-01` |
+| **证据路径** | `contracts/agentloop/v1/loop.schema.json` + `agent/src/loop/contract/generated.ts`；仓库尚无 Rust Agent Loop Provider / Rust 类型生成物 |
+| **根因** | Phase 0 只有 TypeScript Pi provider；遵循 `AGENTS.md`「跨端清单三件套」，当前只生成并校验 TypeScript 侧，没有生成第二语言的派生类型 |
+| **归属** | Agent Loop Provider 负责人（Agent/Node）；未来 Rust provider 施工方 |
+| **影响路径** | 若 Phase 2 引入 Rust provider 而未补生成链，Rust 侧可能手写第二份 DTO / 枚举并与 schema 漂移 |
+| **临时方案** | TS 侧由 `npm run contracts:gen` 生成 `generated.ts`、`npm run contracts:check` 逐字节陈旧检查、`agentloop-boundary.test.ts` 禁手写；Phase 0/1 不引入 Rust 实现 |
+| **硬/软门禁** | 当前为**软门禁（登记欠账）**：TS 生成链与禁手写守卫硬判；Rust 侧无生成物 |
+| **退出条件** | Phase 2 引入第二种语言 provider（如 `rpi-agent`）**之前**，从同一 `loop.schema.json` 生成 Rust 类型 / 枚举，接入 Rust 编译与逐字节陈旧检查（`--check` 等价物），并在同一 schema 变更 PR 中同步更新两侧生成物；随后把本债务标记为结项 |
+| **负责人** | Agent Loop Provider 负责人（Agent/Node）与 Rust provider 实现方 |

@@ -14,14 +14,15 @@
 // for Go to authorize and resolve.
 
 import type { RecoveryContentPart } from "../frames.js";
+import { ASSET_KINDS } from "../loop/contract/generated.js";
 import { RunFailure } from "./run-error.js";
 
 export const CANONICAL_CONTENT_PREFIX = "\u0001bashart/content/v1\u0001";
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/;
-const ASSET_KINDS = new Set(["image", "video", "audio", "file"]);
+const VALID_ASSET_KINDS = new Set<string>(ASSET_KINDS);
 
-export type CanonicalAssetKind = "image" | "video" | "audio" | "file";
+export type CanonicalAssetKind = (typeof ASSET_KINDS)[number];
 
 export interface CanonicalTextPart {
   type: "text";
@@ -79,7 +80,7 @@ export function normalizeAssetPart(input: unknown, what = "asset part"): Canonic
   exactKeys(input, ["type", "ref", "version", "kind"], ["mime_type", "alt"], what);
   if (input["type"] !== "asset") invalid(`${what} must have type "asset"`);
   const kind = input["kind"];
-  if (typeof kind !== "string" || !ASSET_KINDS.has(kind)) invalid(`${what} has an unsupported kind`);
+  if (typeof kind !== "string" || !VALID_ASSET_KINDS.has(kind)) invalid(`${what} has an unsupported kind`);
   const part: CanonicalAssetPart = {
     type: "asset",
     ref: validId(input["ref"], `${what}.ref`),
