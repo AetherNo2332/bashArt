@@ -351,6 +351,134 @@
       }
     },
     {
+      "name": "rpc hello frame",
+      "type": "HelloFrame",
+      "value": { "type": "hello", "rpc_id": "host_1", "protocol": "agentloop/v1" }
+    },
+    {
+      "name": "rpc hello_ok frame",
+      "type": "HelloOkFrame",
+      "value": {
+        "type": "hello_ok",
+        "rpc_id": "host_1",
+        "protocol": "agentloop/v1",
+        "provider_id": "pi",
+        "capabilities": {
+          "tool_ordering": "sequential",
+          "durable_session": "none",
+          "resume_from_transcript": true,
+          "compaction": "external",
+          "parallel_tool_calls": false
+        }
+      }
+    },
+    {
+      "name": "rpc run_start frame",
+      "type": "RunStartFrame",
+      "value": {
+        "type": "run_start",
+        "rpc_id": "host_2",
+        "host_compaction_available": true,
+        "input": {
+          "run_id": "run-rpc",
+          "work_dir": "/tmp/run-rpc",
+          "transcript": [],
+          "input": "hi",
+          "continue": false,
+          "tools": [],
+          "max_steps": 4,
+          "max_output_tokens": 100,
+          "context_window": 1000,
+          "model": { "id": "model_a" }
+        }
+      }
+    },
+    {
+      "name": "rpc model_turn frame",
+      "type": "ModelTurnFrame",
+      "value": {
+        "type": "model_turn",
+        "rpc_id": "child_1",
+        "input": {
+          "messages": [{ "role": "user", "parts": [{ "type": "text", "text": "hi" }] }],
+          "tools": []
+        }
+      }
+    },
+    {
+      "name": "rpc execute_tool frame",
+      "type": "ExecuteToolFrame",
+      "value": {
+        "type": "execute_tool",
+        "rpc_id": "child_2",
+        "input": { "call_id": "c1", "name": "tool.a", "args": {} }
+      }
+    },
+    {
+      "name": "rpc compact frame",
+      "type": "CompactFrame",
+      "value": {
+        "type": "compact",
+        "rpc_id": "child_3",
+        "request": {
+          "candidate": {
+            "reason": "budget",
+            "summary": "sum",
+            "replaces_through_index": 1,
+            "tokens_before": 100,
+            "tokens_after": 30
+          },
+          "ref": { "compaction_id": "cmp_1", "continuity_ref": "e1" }
+        }
+      }
+    },
+    {
+      "name": "rpc result model_turn frame",
+      "type": "RpcResultFrame",
+      "value": {
+        "type": "rpc_result",
+        "rpc_id": "child_1",
+        "result": {
+          "kind": "model_turn",
+          "value": {
+            "text": "ok",
+            "parts": [{ "type": "text", "text": "ok" }],
+            "tool_calls": [],
+            "stop_reason": "stop",
+            "usage": { "input_tokens": 1, "output_tokens": 1 }
+          }
+        }
+      }
+    },
+    {
+      "name": "rpc error frame",
+      "type": "RpcErrorFrame",
+      "value": {
+        "type": "rpc_error",
+        "rpc_id": "child_2",
+        "error": { "code": "invalid_value", "message": "bad request" }
+      }
+    },
+    {
+      "name": "rpc abort frame",
+      "type": "AbortFrame",
+      "value": { "type": "abort", "rpc_id": "host_3", "reason": "canceled" }
+    },
+    {
+      "name": "rpc run_outcome frame",
+      "type": "RunOutcomeFrame",
+      "value": {
+        "type": "run_outcome",
+        "rpc_id": "host_2",
+        "outcome": { "status": "succeeded", "final_text": "ok" }
+      }
+    },
+    {
+      "name": "rpc frame union validates hello",
+      "type": "RpcFrame",
+      "value": { "type": "hello", "rpc_id": "host_1", "protocol": "agentloop/v1" }
+    },
+    {
       "name": "loop capabilities handshake",
       "type": "LoopCapabilities",
       "value": {
@@ -735,6 +863,39 @@
         "message": "boom",
         "stack": "trace"
       }
+    },
+    {
+      "name": "rpc frame rejects missing rpc_id",
+      "type": "RpcFrame",
+      "reason": "every frame carries rpc_id",
+      "value": { "type": "hello", "protocol": "agentloop/v1" }
+    },
+    {
+      "name": "rpc frame rejects unknown field",
+      "type": "RpcFrame",
+      "reason": "strict closed frame",
+      "value": {
+        "type": "abort",
+        "rpc_id": "host_3",
+        "reason": "canceled",
+        "signal": "SIGKILL"
+      }
+    },
+    {
+      "name": "rpc result rejects mismatched kind",
+      "type": "RpcResultFrame",
+      "reason": "result kind is closed and must carry its own value shape",
+      "value": {
+        "type": "rpc_result",
+        "rpc_id": "c1",
+        "result": { "kind": "model_turn", "value": { "content": [], "is_error": false } }
+      }
+    },
+    {
+      "name": "hello rejects wrong protocol",
+      "type": "HelloFrame",
+      "reason": "protocol is fixed to agentloop/v1",
+      "value": { "type": "hello", "rpc_id": "h1", "protocol": "agentloop/v2" }
     }
   ]
 }

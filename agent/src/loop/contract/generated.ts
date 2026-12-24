@@ -4,6 +4,26 @@ export const LOOP_SCHEMA_VERSION = "agentloop/v1" as const;
 
 export const LOOP_SCHEMA = {
   "$defs": {
+    "AbortFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "abort"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id"
+      ],
+      "type": "object"
+    },
     "AssetKind": {
       "enum": [
         "image",
@@ -44,6 +64,27 @@ export const LOOP_SCHEMA = {
         "ref",
         "version",
         "kind"
+      ],
+      "type": "object"
+    },
+    "CompactFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/CompactionRequest"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "compact"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id",
+        "request"
       ],
       "type": "object"
     },
@@ -164,6 +205,27 @@ export const LOOP_SCHEMA = {
       ],
       "type": "string"
     },
+    "ExecuteToolFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/ExecuteToolInput"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "execute_tool"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id",
+        "input"
+      ],
+      "type": "object"
+    },
     "ExecuteToolInput": {
       "additionalProperties": false,
       "properties": {
@@ -184,6 +246,57 @@ export const LOOP_SCHEMA = {
         "call_id",
         "name",
         "args"
+      ],
+      "type": "object"
+    },
+    "HelloFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "agentloop/v1"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "hello"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id",
+        "protocol"
+      ],
+      "type": "object"
+    },
+    "HelloOkFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/LoopCapabilities"
+        },
+        "protocol": {
+          "const": "agentloop/v1"
+        },
+        "provider_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "hello_ok"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id",
+        "protocol",
+        "provider_id",
+        "capabilities"
       ],
       "type": "object"
     },
@@ -431,6 +544,27 @@ export const LOOP_SCHEMA = {
       ],
       "type": "object"
     },
+    "ModelTurnFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/ModelTurnInput"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "model_turn"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id",
+        "input"
+      ],
+      "type": "object"
+    },
     "ModelTurnInput": {
       "additionalProperties": false,
       "properties": {
@@ -520,6 +654,176 @@ export const LOOP_SCHEMA = {
       "required": [
         "code",
         "message"
+      ],
+      "type": "object"
+    },
+    "RpcErrorFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/RpcError"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "rpc_error"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id",
+        "error"
+      ],
+      "type": "object"
+    },
+    "RpcFrame": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/HelloFrame"
+        },
+        {
+          "$ref": "#/$defs/HelloOkFrame"
+        },
+        {
+          "$ref": "#/$defs/RunStartFrame"
+        },
+        {
+          "$ref": "#/$defs/ModelTurnFrame"
+        },
+        {
+          "$ref": "#/$defs/ExecuteToolFrame"
+        },
+        {
+          "$ref": "#/$defs/CompactFrame"
+        },
+        {
+          "$ref": "#/$defs/RpcResultFrame"
+        },
+        {
+          "$ref": "#/$defs/RpcErrorFrame"
+        },
+        {
+          "$ref": "#/$defs/AbortFrame"
+        },
+        {
+          "$ref": "#/$defs/RunOutcomeFrame"
+        }
+      ]
+    },
+    "RpcResultFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "model_turn"
+                },
+                "value": {
+                  "$ref": "#/$defs/ModelTurnResult"
+                }
+              },
+              "required": [
+                "kind",
+                "value"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "execute_tool"
+                },
+                "value": {
+                  "$ref": "#/$defs/ToolResult"
+                }
+              },
+              "required": [
+                "kind",
+                "value"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "compact"
+                },
+                "ok": {
+                  "const": true
+                }
+              },
+              "required": [
+                "kind",
+                "ok"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "rpc_result"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id",
+        "result"
+      ],
+      "type": "object"
+    },
+    "RunOutcomeFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/LoopOutcome"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "run_outcome"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "RunStartFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "host_compaction_available": {
+          "type": "boolean"
+        },
+        "input": {
+          "$ref": "#/$defs/LoopRunInput"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "run_start"
+        }
+      },
+      "required": [
+        "type",
+        "rpc_id",
+        "input"
       ],
       "type": "object"
     },
@@ -796,7 +1100,7 @@ export const LOOP_SCHEMA = {
   "type": "object"
 } as const;
 
-export const LOOP_TYPES = ["AssetKind","AssetPart","CompactionCandidate","CompactionIdentityRef","CompactionReason","CompactionRequest","ContentPart","ErrorCode","ExecuteToolInput","LoopCapabilities","LoopOutcome","LoopRunInput","ModelRef","ModelTurnInput","ModelTurnResult","ReasoningLevel","RpcError","StopReason","TextPart","ToolCall","ToolCallPart","ToolDeclaration","ToolResult","TranscriptMessage","TranscriptPart","Usage"] as const;
+export const LOOP_TYPES = ["AbortFrame","AssetKind","AssetPart","CompactFrame","CompactionCandidate","CompactionIdentityRef","CompactionReason","CompactionRequest","ContentPart","ErrorCode","ExecuteToolFrame","ExecuteToolInput","HelloFrame","HelloOkFrame","LoopCapabilities","LoopOutcome","LoopRunInput","ModelRef","ModelTurnFrame","ModelTurnInput","ModelTurnResult","ReasoningLevel","RpcError","RpcErrorFrame","RpcFrame","RpcResultFrame","RunOutcomeFrame","RunStartFrame","StopReason","TextPart","ToolCall","ToolCallPart","ToolDeclaration","ToolResult","TranscriptMessage","TranscriptPart","Usage"] as const;
 export type LoopTypeName = (typeof LOOP_TYPES)[number];
 
 export const ASSET_KINDS = ["image","video","audio","file"] as const;
@@ -822,6 +1126,12 @@ export const LOOP_ENUM_CONSTANTS = {
   StopReason: STOP_REASONS,
 } as const;
 
+export interface AbortFrame {
+  "reason"?: string;
+  "rpc_id": string;
+  "type": "abort";
+}
+
 export interface AssetPart {
   "alt"?: string;
   "kind": AssetKind;
@@ -829,6 +1139,12 @@ export interface AssetPart {
   "ref": string;
   "type": "asset";
   "version": string;
+}
+
+export interface CompactFrame {
+  "request": CompactionRequest;
+  "rpc_id": string;
+  "type": "compact";
 }
 
 export interface CompactionCandidate {
@@ -851,10 +1167,30 @@ export interface CompactionRequest {
 
 export type ContentPart = TextPart | AssetPart;
 
+export interface ExecuteToolFrame {
+  "input": ExecuteToolInput;
+  "rpc_id": string;
+  "type": "execute_tool";
+}
+
 export interface ExecuteToolInput {
   "args": Record<string, unknown>;
   "call_id": string;
   "name": string;
+}
+
+export interface HelloFrame {
+  "protocol": "agentloop/v1";
+  "rpc_id": string;
+  "type": "hello";
+}
+
+export interface HelloOkFrame {
+  "capabilities": LoopCapabilities;
+  "protocol": "agentloop/v1";
+  "provider_id": string;
+  "rpc_id": string;
+  "type": "hello_ok";
 }
 
 export interface LoopCapabilities {
@@ -911,6 +1247,12 @@ export interface ModelRef {
   "id": string;
 }
 
+export interface ModelTurnFrame {
+  "input": ModelTurnInput;
+  "rpc_id": string;
+  "type": "model_turn";
+}
+
 export interface ModelTurnInput {
   "max_output_tokens"?: number;
   "messages": TranscriptMessage[];
@@ -929,6 +1271,42 @@ export interface RpcError {
   "code": ErrorCode;
   "message": string;
   "retryable"?: boolean;
+}
+
+export interface RpcErrorFrame {
+  "error": RpcError;
+  "rpc_id": string;
+  "type": "rpc_error";
+}
+
+export type RpcFrame = HelloFrame | HelloOkFrame | RunStartFrame | ModelTurnFrame | ExecuteToolFrame | CompactFrame | RpcResultFrame | RpcErrorFrame | AbortFrame | RunOutcomeFrame;
+
+export interface RpcResultFrame {
+  "result": {
+      "kind": "model_turn";
+      "value": ModelTurnResult;
+    } | {
+      "kind": "execute_tool";
+      "value": ToolResult;
+    } | {
+      "kind": "compact";
+      "ok": true;
+    };
+  "rpc_id": string;
+  "type": "rpc_result";
+}
+
+export interface RunOutcomeFrame {
+  "outcome": LoopOutcome;
+  "rpc_id": string;
+  "type": "run_outcome";
+}
+
+export interface RunStartFrame {
+  "host_compaction_available"?: boolean;
+  "input": LoopRunInput;
+  "rpc_id": string;
+  "type": "run_start";
 }
 
 export interface TextPart {

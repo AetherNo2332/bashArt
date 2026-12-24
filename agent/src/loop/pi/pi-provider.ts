@@ -173,10 +173,6 @@ export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput
 
   const settingsManager = SettingsManager.create(cwd, agentDir);
   settingsManager.setRetryEnabled(false);
-  // Keep Pi auto-compaction disabled: threshold compaction is driven
-  // explicitly after a turn so the checkpoint can be confirmed through Go
-  // before it becomes authoritative.
-  settingsManager.applyOverrides({ compaction: { enabled: false } });
   const resourceLoader = new DefaultResourceLoader({
     cwd,
     agentDir,
@@ -189,6 +185,11 @@ export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput
     systemPrompt: input.systemPrompt ?? "",
   });
   await resourceLoader.reload();
+  // resourceLoader.reload() reloads SettingsManager from disk, which clears
+  // earlier in-memory overrides. Apply this after reload so Pi auto-compaction
+  // stays disabled; threshold compaction is driven explicitly after a turn so
+  // the checkpoint can be confirmed through Go before it becomes authoritative.
+  settingsManager.applyOverrides({ compaction: { enabled: false } });
 
   const sessionManager = SessionManager.inMemory(cwd, undefined, input.restoreEntries as FileEntry[]);
   const { session } = await createAgentSession({
