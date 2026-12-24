@@ -801,3 +801,16 @@ func TestSettleUsage_PerSecondRequiresPositiveDuration(t *testing.T) {
 		t.Fatalf("one millisecond plan = %+v err=%v, want one billed second 10", plan, err)
 	}
 }
+
+// TestRestoreChargeReference_EmbedsTheRecoveryKey pins the ledger reference of the
+// programmatic restore-charge seam: the caller referenceKey is appended when
+// present, while the audited HTTP entry leaves it empty and keeps the fixed
+// suffix.
+func TestRestoreChargeReference_EmbedsTheRecoveryKey(t *testing.T) {
+	if got := RestoreChargeReference("o1", ""); got != "order:o1:restore-charge" {
+		t.Fatalf("fixed reference = %q", got)
+	}
+	if got := RestoreChargeReference("o1", "rec-1"); got != "order:o1:restore-charge:rec-1" {
+		t.Fatalf("by-reference reference = %q", got)
+	}
+}

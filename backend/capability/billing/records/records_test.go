@@ -26,14 +26,14 @@ func (s *ledgerSpy) EntriesAll(_ context.Context, filter api.LedgerFilter, limit
 }
 
 type shopSpy struct {
-	batchStatus string
+	batchQuery  api.RedeemBatchQuery
 	batchLimit  int
 	batchOffset int
 	batches     []api.RedeemBatch
 	batchTotal  int64
 
 	batchID    string
-	codeStatus string
+	codeQuery  api.RedeemCodeQuery
 	codeLimit  int
 	codeOffset int
 	codes      []api.RedeemCode
@@ -43,15 +43,15 @@ type shopSpy struct {
 	calls int
 }
 
-func (s *shopSpy) ListRedeemBatches(_ context.Context, status string, limit, offset int) ([]api.RedeemBatch, int64, error) {
+func (s *shopSpy) ListRedeemBatches(_ context.Context, query api.RedeemBatchQuery, limit, offset int) ([]api.RedeemBatch, int64, error) {
 	s.calls++
-	s.batchStatus, s.batchLimit, s.batchOffset = status, limit, offset
+	s.batchQuery, s.batchLimit, s.batchOffset = query, limit, offset
 	return s.batches, s.batchTotal, s.err
 }
 
-func (s *shopSpy) ListRedeemCodes(_ context.Context, batchID, status string, limit, offset int) ([]api.RedeemCode, int64, error) {
+func (s *shopSpy) ListRedeemCodes(_ context.Context, batchID string, query api.RedeemCodeQuery, limit, offset int) ([]api.RedeemCode, int64, error) {
 	s.calls++
-	s.batchID, s.codeStatus, s.codeLimit, s.codeOffset = batchID, status, limit, offset
+	s.batchID, s.codeQuery, s.codeLimit, s.codeOffset = batchID, query, limit, offset
 	return s.codes, s.codeTotal, s.err
 }
 
@@ -179,13 +179,13 @@ func TestListRedeemBatches_ForwardsNormalizedQuery(t *testing.T) {
 	if page.Total != 3 || len(page.Batches) != 1 || page.Page != 2 || page.PageSize != 2 {
 		t.Fatalf("page = %+v", page)
 	}
-	if shop.batchStatus != api.RedeemBatchActive || shop.batchLimit != 2 || shop.batchOffset != 2 {
-		t.Fatalf("forwarded status/limit/offset = %q/%d/%d", shop.batchStatus, shop.batchLimit, shop.batchOffset)
+	if shop.batchQuery.Status != api.RedeemBatchActive || shop.batchLimit != 2 || shop.batchOffset != 2 {
+		t.Fatalf("forwarded status/limit/offset = %q/%d/%d", shop.batchQuery.Status, shop.batchLimit, shop.batchOffset)
 	}
 
 	calls := shop.calls
 	for _, query := range []api.RedeemBatchQuery{
-		{Status: "disabled"},
+		{Status: "bogus"},
 		{Page: -1},
 		{PageSize: api.MaxPageSize + 1},
 	} {
@@ -218,8 +218,8 @@ func TestListRedeemCodes_NormalizesBatchIDAndStatus(t *testing.T) {
 	if page.Total != 1 || len(page.Codes) != 1 || page.Page != 3 || page.PageSize != 4 {
 		t.Fatalf("page = %+v", page)
 	}
-	if shop.batchID != "b1" || shop.codeStatus != api.RedeemCodeUnredeemed || shop.codeLimit != 4 || shop.codeOffset != 8 {
-		t.Fatalf("forwarded = batch %q status %q limit %d offset %d", shop.batchID, shop.codeStatus, shop.codeLimit, shop.codeOffset)
+	if shop.batchID != "b1" || shop.codeQuery.Status != api.RedeemCodeUnredeemed || shop.codeLimit != 4 || shop.codeOffset != 8 {
+		t.Fatalf("forwarded = batch %q status %q limit %d offset %d", shop.batchID, shop.codeQuery.Status, shop.codeLimit, shop.codeOffset)
 	}
 
 	// Unknown batch: the store returns total 0 and no rows -> empty page.

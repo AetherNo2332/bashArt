@@ -450,3 +450,56 @@ func TestReferencePrefixes_AreDistinct(t *testing.T) {
 		t.Fatal("clock fixture is zero")
 	}
 }
+
+// TestBonusEntryType_MapsThePrefixes pins the two marketing grant entry types and
+// rejects any other reference-key prefix: the bonus rows must never land as
+// payment_topup or referral_commission.
+func TestBonusEntryType_MapsThePrefixes(t *testing.T) {
+	cases := map[string]string{
+		"signup:u1":    EntryTypeSignupBonus,
+		"checkin:u1:2026-12-24": EntryTypeCheckinBonus,
+	}
+	for ref, want := range cases {
+		got, err := BonusEntryType(ref)
+		if err != nil {
+			t.Fatalf("BonusEntryType(%q): %v", ref, err)
+		}
+		if got != want {
+			t.Fatalf("BonusEntryType(%q) = %q, want %q", ref, got, want)
+		}
+	}
+	for _, bad := range []string{"referral:u1", "payment:u1", "signup-u1", ""} {
+		if _, err := BonusEntryType(bad); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("prefix %q accepted: %v", bad, err)
+		}
+	}
+}
+
+// TestValidateBonusCredit_ChecksFacts pins the bonus grant validation: positive
+// amount, owner, entry id and a bonus prefix reference key.
+func TestValidateBonusCredit_ChecksFacts(t *testing.T) {
+	base := api.BonusCreditRequest{
+		EntryID:            "e1",
+		UserID:             "u1",
+		ReferenceKey:       "signup:u1",
+		AmountMicrocredits: bigOf(100),
+	}
+	if err := ValidateBonusCredit(base); err != nil {
+		t.Fatalf("valid bonus rejected: %v", err)
+	}
+	missing := base
+	missing.EntryID = ""
+	if err := ValidateBonusCredit(missing); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("missing entry id accepted: %v", err)
+	}
+	zero := base
+	zero.AmountMicrocredits = big.Int{}
+	if err := ValidateBonusCredit(zero); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("zero amount accepted: %v", err)
+	}
+	unknownPrefix := base
+	unknownPrefix.ReferenceKey = "referral:u1"
+	if err := ValidateBonusCredit(unknownPrefix); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("unknown prefix accepted: %v", err)
+	}
+}

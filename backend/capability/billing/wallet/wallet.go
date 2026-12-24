@@ -155,6 +155,41 @@ func (t *T) CreditCommission(ctx context.Context, req api.CommissionCreditReques
 	return api.CommissionCreditResult{Applied: applied}, nil
 }
 
+// CreditBonus credits one signup / check-in marketing grant into the ledger
+// under the bonus entry type selected by the reference-key prefix. It is the
+// billing public contract used by capability/affiliate: the ledger landing
+// point stays here, the reference key makes a replay a no-op (Applied=false),
+// and the bonus row is never counted in the payment_topup recharge total.
+func (t *T) CreditBonus(ctx context.Context, req api.BonusCreditRequest) (api.BonusCreditResult, error) {
+	if err := internal.ValidateBonusCredit(req); err != nil {
+		return api.BonusCreditResult{}, err
+	}
+	entryType, err := internal.BonusEntryType(req.ReferenceKey)
+	if err != nil {
+		return api.BonusCreditResult{}, err
+	}
+	now := req.CreatedAt
+	if now.IsZero() {
+		now = t.now().UTC()
+	}
+	entry := api.LedgerEntry{
+		ID:           req.EntryID,
+		UserID:       req.UserID,
+		EntryType:    entryType,
+		ReferenceKey: req.ReferenceKey,
+		ActorUserID:  req.ActorUserID,
+		Memo:         req.Memo,
+		CreatedAt:    now.UTC(),
+	}
+	entry.AmountMicrocredits = req.AmountMicrocredits
+	zero := big.Int{}
+	_, applied, err := t.ledger.Apply(ctx, entry, req.AmountMicrocredits, zero)
+	if err != nil {
+		return api.BonusCreditResult{}, internal.StoreError(err)
+	}
+	return api.BonusCreditResult{Applied: applied}, nil
+}
+
 // Apply runs the wallet's single write path: redeem a code, grant credits or
 // generate a redeem batch. Kind selects the branch; every branch records at
 // most one ledger entry through the same port.

@@ -45,7 +45,7 @@ func TestSQLite_DisableBatchFlagsUnredeemedCodesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("batch Disabled = false, want true")
 	}
 
-	stored, _, err := s.ListRedeemCodes(ctx, "b1", "", 10, 0)
+	stored, _, err := s.ListRedeemCodes(ctx, "b1", api.RedeemCodeQuery{}, 10, 0)
 	if err != nil {
 		t.Fatalf("list codes: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestSQLite_DisableAuditRollsBack(t *testing.T) {
 	if code.Disabled {
 		t.Fatalf("c4 disabled after rolled-back batch disable")
 	}
-	stored, _, err := s.ListRedeemCodes(ctx, "b3", "", 10, 0)
+	stored, _, err := s.ListRedeemCodes(ctx, "b3", api.RedeemCodeQuery{}, 10, 0)
 	if err != nil {
 		t.Fatalf("list codes: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestSQLite_ListBillingOrdersFilters(t *testing.T) {
 // codeID resolves the store's internal row id for a public redeem code.
 func codeID(t *testing.T, s *S, batchID, code string) string {
 	t.Helper()
-	stored, _, err := s.ListRedeemCodes(context.Background(), batchID, "", 100, 0)
+	stored, _, err := s.ListRedeemCodes(context.Background(), batchID, api.RedeemCodeQuery{}, 100, 0)
 	if err != nil {
 		t.Fatalf("list codes: %v", err)
 	}

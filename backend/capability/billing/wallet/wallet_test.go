@@ -406,6 +406,90 @@ func TestLedger_RejectsAnImbalancedChain(t *testing.T) {
 	}
 }
 
+// TestCreditBonus_AppliesOnceAndKeepsTheBonusEntryType pins the marketing grant
+// seam: a replay under the same referenceKey applies no second row, the balance
+// moves once, and the entry type is a bonus type that is never the payment_topup
+// recharge class.
+func TestCreditBonus_AppliesOnceAndKeepsTheBonusEntryType(t *testing.T) {
+	inner, ledger, _ := newWallet(t)
+	ctx := context.Background()
+	req := api.BonusCreditRequest{
+		EntryID:            "e1",
+		UserID:             "u1",
+		ReferenceKey:       "signup:u1",
+		ActorUserID:        "u1",
+		Memo:               "affiliate signup bonus",
+		AmountMicrocredits: bigOf(500),
+	}
+	first, err := inner.CreditBonus(ctx, req)
+	if err != nil {
+		t.Fatalf("first credit: %v", err)
+	}
+	if !first.Applied {
+		t.Fatal("first credit must apply")
+	}
+	second, err := inner.CreditBonus(ctx, req)
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if second.Applied {
+		t.Fatal("replay must not apply a second row")
+	}
+	if len(ledger.entries) != 1 {
+		t.Fatalf("ledger rows = %d, want 1", len(ledger.entries))
+	}
+	entry := ledger.entries[0]
+	if entry.EntryType != api.EntryTypeSignupBonus {
+		t.Fatalf("entry type = %q, want %q", entry.EntryType, api.EntryTypeSignupBonus)
+	}
+	if entry.EntryType == api.EntryTypePaymentTopup {
+		t.Fatal("bonus row must not be counted as a recharge")
+	}
+	account, err := inner.Account(ctx, "u1")
+	if err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	if account.AvailableMicrocredits.Int64() != 500 {
+		t.Fatalf("balance = %s, want 500", account.AvailableMicrocredits.String())
+	}
+
+	// The check-in prefix selects the second bonus entry type and adds once.
+	checkin := req
+	checkin.EntryID = "e2"
+	checkin.ReferenceKey = "checkin:u1:2026-12-24"
+	checkin.AmountMicrocredits = bigOf(100)
+	if _, err := inner.CreditBonus(ctx, checkin); err != nil {
+		t.Fatalf("checkin credit: %v", err)
+	}
+	if got := ledger.entries[1].EntryType; got != api.EntryTypeCheckinBonus {
+		t.Fatalf("checkin entry type = %q, want %q", got, api.EntryTypeCheckinBonus)
+	}
+	account, _ = inner.Account(ctx, "u1")
+	if account.AvailableMicrocredits.Int64() != 600 {
+		t.Fatalf("balance after checkin = %s, want 600", account.AvailableMicrocredits.String())
+	}
+}
+
+// TestCreditBonus_RejectsUnknownPrefixAndNonPositive pins validation before the
+// ledger is touched.
+func TestCreditBonus_RejectsUnknownPrefixAndNonPositive(t *testing.T) {
+	inner, ledger, _ := newWallet(t)
+	ctx := context.Background()
+	base := api.BonusCreditRequest{EntryID: "e1", UserID: "u1", ReferenceKey: "referral:u1", AmountMicrocredits: bigOf(100)}
+	if _, err := inner.CreditBonus(ctx, base); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("unknown prefix accepted: %v", err)
+	}
+	zero := base
+	zero.ReferenceKey = "signup:u1"
+	zero.AmountMicrocredits = big.Int{}
+	if _, err := inner.CreditBonus(ctx, zero); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("zero amount accepted: %v", err)
+	}
+	if len(ledger.entries) != 0 {
+		t.Fatalf("refused bonuses wrote %d ledger rows", len(ledger.entries))
+	}
+}
+
 // TestLedgerPage_Caps are the pagination bounds.
 func TestLedgerPage_Caps(t *testing.T) {
 	inner, _, _ := newWallet(t)

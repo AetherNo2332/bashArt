@@ -19,9 +19,9 @@ const (
 	EntryTypeRedeem             = "redeem"
 	EntryTypeAdminGrant         = "admin_grant"
 	EntryTypeAdminAdjustment    = "admin_adjustment"
-	EntryTypeSignupBonus        = "signup_bonus"
-	EntryTypeCheckinBonus       = "checkin_bonus"
-	EntryTypePaymentTopup       = "payment_topup"
+	EntryTypeSignupBonus        = api.EntryTypeSignupBonus
+	EntryTypeCheckinBonus       = api.EntryTypeCheckinBonus
+	EntryTypePaymentTopup       = api.EntryTypePaymentTopup
 	EntryTypeReferralCommission = "referral_commission"
 	EntryTypeOrderReserve       = "order_reserve"
 	EntryTypeOrderSettle        = "order_settle"
@@ -34,6 +34,8 @@ const (
 	ReferenceRedeem             = "redeem:"
 	ReferenceAdminGrant         = "admin_grant:"
 	ReferenceReferralCommission = "referral_commission:"
+	ReferenceSignupBonus        = "signup:"
+	ReferenceCheckinBonus       = "checkin:"
 )
 
 // IncomeEntryType is the aggregate filter value documented in api.
@@ -238,6 +240,40 @@ func ValidateCommissionCredit(req api.CommissionCreditRequest) error {
 		return Invalid("wallet: commission reference_key must start with %q", ReferenceReferralCommission)
 	case req.AmountMicrocredits.Sign() <= 0:
 		return Invalid("wallet: commission amount must be positive")
+	}
+	return nil
+}
+
+// BonusEntryType resolves the bonus entry type from the reference-key prefix.
+// The two marketing grant types are deliberately split so the U5 recharge
+// total (payment_topup only) can never count them.
+func BonusEntryType(referenceKey string) (string, error) {
+	switch {
+	case strings.HasPrefix(referenceKey, ReferenceSignupBonus):
+		return EntryTypeSignupBonus, nil
+	case strings.HasPrefix(referenceKey, ReferenceCheckinBonus):
+		return EntryTypeCheckinBonus, nil
+	default:
+		return "", Invalid("wallet: bonus reference_key must start with %q or %q", ReferenceSignupBonus, ReferenceCheckinBonus)
+	}
+}
+
+// ValidateBonusCredit checks the bonus grant facts before the entry is built.
+// The amount must be positive and the referenceKey prefix must select one of
+// the two bonus entry types.
+func ValidateBonusCredit(req api.BonusCreditRequest) error {
+	switch {
+	case strings.TrimSpace(req.EntryID) == "":
+		return Invalid("wallet: bonus entry id is required")
+	case strings.TrimSpace(req.UserID) == "":
+		return Invalid("wallet: bonus user_id is required")
+	case strings.TrimSpace(req.ReferenceKey) == "":
+		return Invalid("wallet: bonus reference_key is required")
+	case req.AmountMicrocredits.Sign() <= 0:
+		return Invalid("wallet: bonus amount must be positive")
+	}
+	if _, err := BonusEntryType(req.ReferenceKey); err != nil {
+		return err
 	}
 	return nil
 }

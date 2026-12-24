@@ -85,8 +85,9 @@ type Command struct {
 	OrderID    string
 	UserID     string
 	Capability string
-	// IdempotencyKey is the reserve key for Kind "reserve" and the caller's
-	// whole-refund key for Kind "refund".
+	// IdempotencyKey is the reserve key for Kind "reserve", the caller's
+	// whole-refund key for Kind "refund", and the recovery reference key for
+	// Kind "restore-charge" / "waive".
 	IdempotencyKey                   string
 	Microcredits                     big.Int
 	ChargeLimitSet                   bool
@@ -163,6 +164,10 @@ func (t *T) Apply(ctx context.Context, cmd Command) (api.Order, error) {
 		return t.refund(ctx, cmd)
 	case internal.KindRestore:
 		return t.restore(ctx, cmd)
+	case internal.KindRestoreCharge:
+		return t.restoreCharge(ctx, cmd)
+	case internal.KindWaive:
+		return t.waive(ctx, cmd)
 	case internal.KindUncertain:
 		return t.markUncertain(ctx, cmd)
 	default:
@@ -624,6 +629,115 @@ func (t *T) restore(ctx context.Context, cmd Command) (api.Order, error) {
 	if err != nil {
 		if errors.Is(err, api.ErrIllegalTransition) {
 			if latest, loadErr := t.load(ctx, current.ID); loadErr == nil && latest.Status == internal.StatusSettled {
+				return latest, nil
+			}
+		}
+		return api.Order{}, internal.StoreError(err)
+	}
+	return stored, nil
+}
+
+// restoreCharge is the administrator recovery decision "charge the declared
+// amount after a refund" (D-1). The refund already released the hold to
+// available, so the declared amount is charged directly from available with
+// one order_settle row; the refunded order moves to settled with Actual set to
+// the declared amount and its refund fields cleared. The charge is operator-
+// declared, so the usage snapshot is marked untrusted. A settled order is the
+// idempotent replay handled before the gate; any other state is an illegal
+// transition. A non-empty actor is enforced here as well as at the module
+// boundary.
+func (t *T) restoreCharge(ctx context.Context, cmd Command) (api.Order, error) {
+	actor := strings.TrimSpace(cmd.ActorUserID)
+	if actor == "" {
+		return api.Order{}, internal.Invalid("order: restore-charge requires a non-empty administrator actor")
+	}
+	if cmd.Microcredits.Sign() <= 0 {
+		return api.Order{}, internal.Invalid("order: restore-charge amount must be positive")
+	}
+	current, err := t.load(ctx, cmd.OrderID)
+	if err != nil {
+		return api.Order{}, err
+	}
+	if current.Status == internal.StatusSettled {
+		// A settled order is the idempotent replay of a successful restore-charge.
+		return current, nil
+	}
+	if !internal.CanRestore(current.Status) {
+		return api.Order{}, internal.Illegal("order: restoring %s is only allowed from refunded, not %s", current.ID, current.Status)
+	}
+	amount := cmd.Microcredits
+	// The hold was already returned to available by the refund. Check the
+	// available balance before writing anything so a restore-charge can never
+	// make it negative; the ledger enforces the same invariant inside its
+	// transaction.
+	account, err := t.ledger.Account(ctx, current.UserID)
+	if err != nil {
+		return api.Order{}, internal.StoreError(err)
+	}
+	if account.AvailableMicrocredits.Cmp(&amount) < 0 {
+		return api.Order{}, internal.Insufficient("order: available %s is below the restore-charge %s of %s",
+			account.AvailableMicrocredits.String(), amount.String(), current.ID)
+	}
+	now := t.now().UTC()
+	entry, err := t.entry(current, internal.EntryOrderSettle, amount, now, actor, internal.RestoreChargeReference(current.ID, cmd.IdempotencyKey))
+	if err != nil {
+		return api.Order{}, err
+	}
+	entry.Memo = "admin restore-charge"
+	var available, reserved big.Int
+	available.Neg(&amount)
+	entry.AvailableDeltaMicrocredits = available
+	entry.ReservedDeltaMicrocredits = reserved
+	updated := current
+	updated.Status = internal.StatusSettled
+	updated.ActualMicrocredits = amount
+	updated.SettledAt = now
+	// Keep RefundedMicrocredits as the historical refund record (same as restore);
+	// only the refund markers are cleared.
+	updated.RefundedAt = time.Time{}
+	updated.RefundIdempotencyKey = ""
+	updated.UsageAvailable = false
+	updated.UpdatedAt = now
+	stored, err := t.orders.CommitTransitionThen(ctx, current.Status, updated, []api.LedgerEntry{entry}, cmd.Then)
+	if err != nil {
+		if errors.Is(err, api.ErrIllegalTransition) {
+			if latest, loadErr := t.load(ctx, current.ID); loadErr == nil && latest.Status == internal.StatusSettled {
+				return latest, nil
+			}
+		}
+		return api.Order{}, internal.StoreError(err)
+	}
+	return stored, nil
+}
+
+// waive is the administrator recovery decision "forgive the order" (D-1): the
+// refund stands, no ledger movement is written, and the refunded order moves to
+// the terminal waived status. A waived order is the idempotent replay handled
+// before the gate; any other state is an illegal transition. A non-empty actor
+// is enforced here as well as at the module boundary.
+func (t *T) waive(ctx context.Context, cmd Command) (api.Order, error) {
+	actor := strings.TrimSpace(cmd.ActorUserID)
+	if actor == "" {
+		return api.Order{}, internal.Invalid("order: waive requires a non-empty administrator actor")
+	}
+	current, err := t.load(ctx, cmd.OrderID)
+	if err != nil {
+		return api.Order{}, err
+	}
+	if current.Status == internal.StatusWaived {
+		return current, nil
+	}
+	if !internal.CanWaive(current.Status) {
+		return api.Order{}, internal.Illegal("order: waiving %s is only allowed from refunded, not %s", current.ID, current.Status)
+	}
+	now := t.now().UTC()
+	updated := current
+	updated.Status = internal.StatusWaived
+	updated.UpdatedAt = now
+	stored, err := t.orders.CommitTransitionThen(ctx, current.Status, updated, nil, cmd.Then)
+	if err != nil {
+		if errors.Is(err, api.ErrIllegalTransition) {
+			if latest, loadErr := t.load(ctx, current.ID); loadErr == nil && latest.Status == internal.StatusWaived {
 				return latest, nil
 			}
 		}

@@ -81,13 +81,43 @@ const (
 )
 
 // Derived redeem status vocabulary. A batch is "redeemed" when its redeemed
-// code count equals its total count, "active" otherwise; a code is "redeemed"
-// when a user has claimed it, "unredeemed" otherwise.
+// code count equals its total count; "active" otherwise. "disabled" wins over
+// every other derived status, and "expired" means the batch expiry is at or
+// before now while not every code is redeemed. A code is "redeemed" once a user
+// has claimed it, "unredeemed" otherwise.
 const (
 	RedeemBatchActive    = "active"
 	RedeemBatchRedeemed  = "redeemed"
+	RedeemBatchDisabled  = "disabled"
+	RedeemBatchExpired   = "expired"
 	RedeemCodeRedeemed   = "redeemed"
 	RedeemCodeUnredeemed = "unredeemed"
+)
+
+// Ledger entry-type vocabulary grouped by the administrator recharge /
+// consumption totals (U5). The recharge total sums only declared paid top-ups:
+// signup/checkin bonuses, redeem grants and referral commissions are not
+// user-paid recharge. The consumption total is the settle net of refunds:
+// order_settle magnitudes minus order_refund magnitudes.
+const (
+	EntryTypePaymentTopup = "payment_topup"
+	EntryTypeOrderSettle   = "order_settle"
+	EntryTypeOrderRefund   = "order_refund"
+	// EntryTypeSignupBonus and EntryTypeCheckinBonus are the marketing grant
+	// entry types. They are income for the balance chain but are never counted
+	// in the U5 recharge total, which sums only EntryTypePaymentTopup.
+	EntryTypeSignupBonus  = "signup_bonus"
+	EntryTypeCheckinBonus = "checkin_bonus"
+)
+
+// Audit vocabulary owned by this capability (target_type / action). The
+// foundation/audit package owns the result and metadata-key constants; billing
+// declares its own object and action constants here until the shared audit
+// vocabulary registry lands in a separate integration change.
+const (
+	AuditTargetBillingOrder        = "billing_order"
+	AuditActionAdminRestoreCharge  = "billing.admin_restore_charge"
+	AuditActionAdminWaive          = "billing.admin_waive"
 )
 
 // Quoter is the only pricing implementation in the repository. Business
@@ -216,6 +246,25 @@ type OrderManager interface {
 	// DisableRedeemCode disables one unredeemed code, audited in the same
 	// transaction. A redeemed or already-disabled code is refused / no-op.
 	DisableRedeemCode(ctx context.Context, actorUserID, codeID, note string) (RedeemCode, error)
+	// AdminRestoreCharge is the administrator recovery decision "charge the
+	// declared amount after a refund" (D-1 / B11). The refund already released
+	// the hold to available, so amountMicrocredits is charged directly from
+	// available with one order_settle row referenced
+	// "order:<id>:restore-charge"; the refunded order moves to settled with
+	// Actual=amountMicrocredits and its refund fields cleared. It is an operator-
+	// declared charge, so the usage snapshot is marked untrusted. A replay on an
+	// already settled order returns the stored snapshot idempotently and writes
+	// nothing. actorUserID and reason must be non-empty (ErrInvalidRequest); a
+	// non-positive amount is refused. The audit entry is appended in the same
+	// transaction as the order write and its ledger row.
+	AdminRestoreCharge(ctx context.Context, actorUserID, orderID string, amountMicrocredits big.Int, reason string) (Order, error)
+	// AdminWaive is the administrator recovery decision "forgive the order"
+	// (D-1 / B11): the refund stands, no ledger movement is written, and the
+	// refunded order moves to the terminal "waived" status. A replay on an
+	// already waived order returns the stored snapshot idempotently and writes
+	// nothing. actorUserID and reason must be non-empty (ErrInvalidRequest).
+	// The audit entry is appended in the same transaction as the status update.
+	AdminWaive(ctx context.Context, actorUserID, orderID, reason string) (Order, error)
 }
 
 // Wallet exposes the balance, the ledger and the three credit-granting writes.
@@ -347,9 +396,11 @@ type LedgerPage struct {
 	PageSize int
 }
 
-// RedeemBatchQuery is the administrator redeem batch list query.
+// RedeemBatchQuery is the administrator redeem batch list query. Keyword is a
+// substring match on the batch id, its note or a code suffix.
 type RedeemBatchQuery struct {
 	Status   string
+	Keyword  string
 	Page     int
 	PageSize int
 }
@@ -363,8 +414,10 @@ type RedeemBatchPage struct {
 }
 
 // RedeemCodeQuery is the administrator single-code list query of one batch.
+// Keyword is a substring match on the code display suffix.
 type RedeemCodeQuery struct {
 	Status   string
+	Keyword  string
 	Page     int
 	PageSize int
 }
@@ -433,6 +486,53 @@ type CommissionCreditResult struct {
 // to credit a commission without touching the ledger tables.
 type CommissionCreditor interface {
 	CreditCommission(ctx context.Context, req CommissionCreditRequest) (CommissionCreditResult, error)
+}
+
+// RecoveryDecision is the programmatic seam consumed by capability/task for the
+// two recovery decisions on a refunded order (D-1 / B11). It is the trusted
+// in-process counterpart of the audited OrderManager.AdminRestoreCharge /
+// AdminWaive HTTP entries: the task-owned recovery orchestration supplies the
+// caller's referenceKey, which lands in the ledger restore-charge reference and
+// names the replay boundary. Billing remains the single ledger writer; the task
+// capability owns the persisted idempotency record and its fingerprint. A
+// replay of a settled / waived order returns the stored snapshot without
+// moving money again.
+type RecoveryDecision interface {
+	// RestoreChargeByReference charges the declared amount directly from
+	// available after the refund released the hold; the order moves back to
+	// settled with the declared actual and its refund fields cleared.
+	RestoreChargeByReference(ctx context.Context, actorUserID, orderID string, amountMicrocredits big.Int, reason, referenceKey string) (Order, error)
+	// WaiveByReference forgives the order: the refund stands, no ledger movement
+	// is written, and the order moves to the terminal waived status.
+	WaiveByReference(ctx context.Context, actorUserID, orderID, reason, referenceKey string) (Order, error)
+}
+
+// BonusCreditRequest is one signup / check-in bonus grant submitted through the
+// billing public contract. Billing owns the entry type, the account row and the
+// ledger row; the caller supplies only the credit facts. The referenceKey prefix
+// selects the bonus entry type: "signup:" → EntryTypeSignupBonus, "checkin:" →
+// EntryTypeCheckinBonus. These grants are income for the balance chain but are
+// never part of the U5 recharge total, which sums only payment_topup.
+type BonusCreditRequest struct {
+	EntryID            string
+	UserID             string
+	ReferenceKey       string
+	ActorUserID        string
+	Memo               string
+	AmountMicrocredits big.Int
+	CreatedAt          time.Time
+}
+
+// BonusCreditResult reports whether this call applied a new ledger entry.
+type BonusCreditResult struct {
+	Applied bool
+}
+
+// BonusCreditor is the billing public contract used by capability/affiliate to
+// credit a marketing grant without touching the ledger tables. The port is
+// idempotent on ReferenceKey: a replay returns Applied=false and writes no row.
+type BonusCreditor interface {
+	CreditBonus(ctx context.Context, req BonusCreditRequest) (BonusCreditResult, error)
 }
 
 // QuoteRequest is a fully specified pricing input. The caller resolves model,
@@ -755,16 +855,22 @@ type WalletCommand struct {
 }
 
 // RedeemBatch is one generated batch of redeem codes. On the administrator
-// list read RedeemedCount and Status are filled from the codes table (Status
-// is derived: "redeemed" when RedeemedCount equals Count, "active" otherwise;
-// Codes stays empty there). On creation Codes carries the generated plaintext
-// codes once and Status is "active"; they are not stored and no later read
-// returns them. ExpiresAt is optional; the zero time means no expiry.
+// list read RedeemedCount, AvailableCount and ExpiredCount are filled from the
+// codes table and Status is derived: "disabled" when the batch was explicitly
+// disabled, otherwise "expired" when the expiry is at or before now and not
+// every code is redeemed, otherwise "redeemed" when RedeemedCount equals Count,
+// otherwise "active". AvailableCount is the unredeemed, non-expired code
+// count; ExpiredCount is the unredeemed expired code count. On creation Codes
+// carries the generated plaintext codes once and Status is "active"; they are
+// not stored and no later read returns them. ExpiresAt is optional; the zero
+// time means no expiry.
 type RedeemBatch struct {
 	ID            string
 	CreatedBy     string
 	Count         int
 	RedeemedCount int
+	AvailableCount int
+	ExpiredCount  int
 	Status        string
 	Disabled      bool
 	Microcredits  big.Int
@@ -841,8 +947,23 @@ func (t Thresholds) Normalized() Thresholds {
 	return t
 }
 
-// AdminAccountsReader projects balance snapshots for a bounded set of user IDs.
-// It reads only billing-owned account rows and never reads identity's users table.
+// AdminUserTotals is the administrator recharge / consumption projection for
+// one account. Both totals are computed from the ledger on read: there is no
+// persisted totals table. RechargedMicrocredits sums declared paid top-ups;
+// ConsumedMicrocredits is the settle amount net of refunds.
+type AdminUserTotals struct {
+	RechargedMicrocredits big.Int
+	ConsumedMicrocredits  big.Int
+}
+
+// AdminAccountsReader projects balance snapshots and recharge/consumption
+// totals for a bounded set of user IDs. It reads only billing-owned account
+// rows and never reads identity's users table.
 type AdminAccountsReader interface {
 	AdminAccounts(ctx context.Context, userIDs []string) (map[string]Account, error)
+	// AdminTotalsByUserIDs projects the recharge/consumption totals of the
+	// trimmed, deduplicated, non-empty user IDs, aggregated from the ledger on
+	// read. Missing accounts carry zero totals; an oversized ID list is refused
+	// by the admin facade before any read.
+	AdminTotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]AdminUserTotals, error)
 }

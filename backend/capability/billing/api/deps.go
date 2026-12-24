@@ -45,6 +45,10 @@ type Ledger interface {
 	// types, inclusive created_at day bounds). It is the persistence read behind
 	// the administrator ledger.
 	EntriesAll(ctx context.Context, filter LedgerFilter, limit, offset int) ([]LedgerEntry, int64, error)
+	// TotalsByUserIDs aggregates the recharge / consumption totals of the given
+	// user IDs in one grouped query, computed from the ledger on read. A user
+	// with no ledger rows carries zero totals.
+	TotalsByUserIDs(ctx context.Context, userIDs []string) (map[string]AdminUserTotals, error)
 }
 
 // Orders is the billing_orders persistence seam. State changes are conditional
@@ -135,13 +139,15 @@ type Shop interface {
 	// ErrRedeemCodeExpired. The expiry check is part of the conditional update.
 	ClaimCode(ctx context.Context, code, userID string, at time.Time) (RedeemClaim, error)
 	// ListRedeemBatches pages redeem batches newest first by created_at then
-	// id, with the redeemed code count and derived status filled. status is
-	// "" (all), "active" or "redeemed".
-	ListRedeemBatches(ctx context.Context, status string, limit, offset int) ([]RedeemBatch, int64, error)
+	// id, with the redeemed / available / expired counts and derived status
+	// filled. The normalized query carries the status filter and the keyword
+	// substring (id, note or code suffix).
+	ListRedeemBatches(ctx context.Context, query RedeemBatchQuery, limit, offset int) ([]RedeemBatch, int64, error)
 	// ListRedeemCodes pages the codes of one batch newest first by created_at
-	// then id. status is "" (all), "redeemed" or "unredeemed". An unknown
-	// batch yields an empty page with total 0.
-	ListRedeemCodes(ctx context.Context, batchID, status string, limit, offset int) ([]RedeemCode, int64, error)
+	// then id. The normalized query carries the code status filter and the
+	// keyword substring on the display suffix. An unknown batch yields an empty
+	// page with total 0.
+	ListRedeemCodes(ctx context.Context, batchID string, query RedeemCodeQuery, limit, offset int) ([]RedeemCode, int64, error)
 	// GetRedeemCode reads one code by identity; an unknown id is ErrNotFound.
 	GetRedeemCode(ctx context.Context, codeID string) (RedeemCode, error)
 	// DisableBatchThen flags one unredeemed batch and its unredeemed codes

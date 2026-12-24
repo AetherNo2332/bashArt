@@ -128,7 +128,7 @@ func TestSQLite_RedeemCodesStoreOnlyHashAndSuffix(t *testing.T) {
 	}
 
 	// Admin projections expose only the suffix and the derived row id.
-	codes, total, err := s.ListRedeemCodes(ctx, "b1", "", 10, 0)
+	codes, total, err := s.ListRedeemCodes(ctx, "b1", api.RedeemCodeQuery{}, 10, 0)
 	if err != nil || total != 2 || len(codes) != 2 {
 		t.Fatalf("list codes = %d/%d err %v", len(codes), total, err)
 	}
@@ -206,7 +206,7 @@ func TestSQLite_RedeemCodeExpiryEnforcedAtClaim(t *testing.T) {
 	publish("b-future", base.Add(2*time.Hour), cFuture)
 	publish("b-forever", time.Time{}, cForever)
 
-	batches, total, err := s.ListRedeemBatches(ctx, "", 10, 0)
+	batches, total, err := s.ListRedeemBatches(ctx, api.RedeemBatchQuery{}, 10, 0)
 	if err != nil || total != 3 || len(batches) != 3 {
 		t.Fatalf("list batches = %d/%d err %v", len(batches), total, err)
 	}
@@ -219,7 +219,7 @@ func TestSQLite_RedeemCodeExpiryEnforcedAtClaim(t *testing.T) {
 	}
 	// Every code projection carries the owning batch's effective expiry.
 	for batchID, want := range map[string]time.Time{"b-expired": expiry, "b-future": base.Add(2 * time.Hour), "b-forever": time.Time{}} {
-		codes, _, err := s.ListRedeemCodes(ctx, batchID, "", 10, 0)
+		codes, _, err := s.ListRedeemCodes(ctx, batchID, api.RedeemCodeQuery{}, 10, 0)
 		if err != nil || len(codes) == 0 {
 			t.Fatalf("codes of %s = %v err %v", batchID, codes, err)
 		}
@@ -258,7 +258,7 @@ func TestSQLite_RedeemCodeExpiryEnforcedAtClaim(t *testing.T) {
 
 	// The expired batch's claimed count reflects only the valid claim, and its
 	// expired code can still be disabled by an administrator.
-	batches, _, err = s.ListRedeemBatches(ctx, "", 10, 0)
+	batches, _, err = s.ListRedeemBatches(ctx, api.RedeemBatchQuery{}, 10, 0)
 	if err != nil {
 		t.Fatalf("list batches after claims: %v", err)
 	}

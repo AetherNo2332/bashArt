@@ -21,6 +21,11 @@ const (
 	StatusSettled   = "settled"
 	StatusRefunded  = "refunded"
 	StatusUncertain = "uncertain"
+	// StatusWaived is the terminal administrator recovery decision "forgive":
+	// the refund stands and the order is neither charged nor reopened. It is an
+	// explicit admin edge out of refunded, deliberately not part of
+	// CanTransition (like CanRestore).
+	StatusWaived = "waived"
 )
 
 // Billing modes stored verbatim in billing_orders.billing_mode. They alias the
@@ -35,12 +40,14 @@ const (
 
 // Command kinds accepted by the one transition entry.
 const (
-	KindReserve   = "reserve"
-	KindRunning   = "running"
-	KindSettle    = "settle"
-	KindRefund    = "refund"
-	KindRestore   = "restore"
-	KindUncertain = "uncertain"
+	KindReserve       = "reserve"
+	KindRunning       = "running"
+	KindSettle        = "settle"
+	KindRefund        = "refund"
+	KindRestore       = "restore"
+	KindRestoreCharge = "restore-charge"
+	KindWaive         = "waive"
+	KindUncertain     = "uncertain"
 )
 
 // Ledger entry types written by this package.
@@ -88,6 +95,14 @@ func RequireTransition(from, to string) error {
 // handled before the gate). It is deliberately not part of CanTransition: no
 // ordinary transition leaves refunded.
 func CanRestore(from string) bool {
+	return from == StatusRefunded
+}
+
+// CanWaive is the explicit administrator forgiveness edge: Waive may move only
+// a whole-refunded order to the terminal waived status (a waived order is the
+// idempotent replay handled before the gate). It is deliberately not part of
+// CanTransition: no ordinary transition leaves refunded.
+func CanWaive(from string) bool {
 	return from == StatusRefunded
 }
 
@@ -469,6 +484,20 @@ func RefundReference(orderID, idempotencyKey string) string {
 // both its original restore and its later settlements without colliding.
 func RestoreReference(orderID string) string {
 	return "order:" + orderID + ":restore"
+}
+
+// RestoreChargeReference is the unique ledger reference of an admin restore-
+// charge (D-1). It is distinct from RestoreReference so an order can carry
+// both a usage restore and a declared restore-charge without colliding. The
+// caller-supplied referenceKey is appended when present: the programmatic
+// recovery seam keys the replay boundary on it, while the audited HTTP entry
+// leaves it empty and keeps the fixed suffix.
+func RestoreChargeReference(orderID, referenceKey string) string {
+	base := "order:" + orderID + ":restore-charge"
+	if referenceKey == "" {
+		return base
+	}
+	return base + ":" + referenceKey
 }
 
 // Invalid classifies a caller mistake.

@@ -195,6 +195,16 @@ func (f *fakeOrders) DisableRedeemCode(_ context.Context, actorUserID, codeID, n
 	return api.RedeemCode{}, f.err
 }
 
+func (f *fakeOrders) AdminRestoreCharge(_ context.Context, actorUserID, orderID string, amount big.Int, reason string) (api.Order, error) {
+	f.calls = append(f.calls, orderCall{action: "restore_charge", actor: actorUserID, orderID: orderID, amount: amount, reason: reason})
+	return f.order, f.err
+}
+
+func (f *fakeOrders) AdminWaive(_ context.Context, actorUserID, orderID, reason string) (api.Order, error) {
+	f.calls = append(f.calls, orderCall{action: "waive", actor: actorUserID, orderID: orderID, reason: reason})
+	return f.order, f.err
+}
+
 // fakeAdmin is the administrator read port spy: it records the exact query
 // the handler projected and returns a canned page.
 type fakeAdmin struct {

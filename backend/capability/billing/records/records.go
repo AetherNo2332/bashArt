@@ -23,8 +23,8 @@ type ledgerQueries interface {
 // shopQueries is the redeem batch/code read seam, structurally satisfied by the
 // billing store through the api.Shop port.
 type shopQueries interface {
-	ListRedeemBatches(ctx context.Context, status string, limit, offset int) ([]api.RedeemBatch, int64, error)
-	ListRedeemCodes(ctx context.Context, batchID, status string, limit, offset int) ([]api.RedeemCode, int64, error)
+	ListRedeemBatches(ctx context.Context, query api.RedeemBatchQuery, limit, offset int) ([]api.RedeemBatch, int64, error)
+	ListRedeemCodes(ctx context.Context, batchID string, query api.RedeemCodeQuery, limit, offset int) ([]api.RedeemCode, int64, error)
 	GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCode, error)
 }
 
@@ -96,7 +96,7 @@ func (t *T) ListRedeemBatches(ctx context.Context, query api.RedeemBatchQuery) (
 	if err != nil {
 		return api.RedeemBatchPage{}, err
 	}
-	batches, total, err := t.shop.ListRedeemBatches(ctx, normalized.Status,
+	batches, total, err := t.shop.ListRedeemBatches(ctx, normalized,
 		normalized.PageSize, (normalized.Page-1)*normalized.PageSize)
 	if err != nil {
 		return api.RedeemBatchPage{}, internal.StoreError(err)
@@ -123,7 +123,7 @@ func (t *T) ListRedeemCodes(ctx context.Context, batchID string, query api.Redee
 	if err != nil {
 		return api.RedeemCodePage{}, err
 	}
-	codes, total, err := t.shop.ListRedeemCodes(ctx, id, normalized.Status,
+	codes, total, err := t.shop.ListRedeemCodes(ctx, id, normalized,
 		normalized.PageSize, (normalized.Page-1)*normalized.PageSize)
 	if err != nil {
 		return api.RedeemCodePage{}, internal.StoreError(err)

@@ -28,6 +28,11 @@ func (f *fakeAdminAccounts) AdminAccounts(_ context.Context, userIDs []string) (
 	return f.accounts, f.err
 }
 
+func (f *fakeAdminAccounts) AdminTotalsByUserIDs(_ context.Context, userIDs []string) (map[string]api.AdminUserTotals, error) {
+	f.calls++
+	return make(map[string]api.AdminUserTotals, len(userIDs)), f.err
+}
+
 func accountJSON(userID string, available, reserved int64, version int64) api.Account {
 	var a, r big.Int
 	a.SetInt64(available)

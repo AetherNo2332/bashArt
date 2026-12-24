@@ -315,6 +315,38 @@ func (m *memory) EntriesAll(_ context.Context, filter api.LedgerFilter, limit, o
 	return filtered, total, nil
 }
 
+// TotalsByUserIDs mirrors the store's ledger aggregate: recharge sums
+// payment_topup, consumption nets order_settle against order_refund.
+func (m *memory) TotalsByUserIDs(_ context.Context, userIDs []string) (map[string]api.AdminUserTotals, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	want := make(map[string]struct{}, len(userIDs))
+	for _, id := range userIDs {
+		if id = strings.TrimSpace(id); id != "" {
+			want[id] = struct{}{}
+		}
+	}
+	out := make(map[string]api.AdminUserTotals, len(want))
+	for userID, rows := range m.entries {
+		if _, ok := want[userID]; !ok {
+			continue
+		}
+		totals := out[userID]
+		for _, entry := range rows {
+			switch entry.EntryType {
+			case api.EntryTypePaymentTopup:
+				totals.RechargedMicrocredits.Add(&totals.RechargedMicrocredits, &entry.AmountMicrocredits)
+			case api.EntryTypeOrderSettle:
+				totals.ConsumedMicrocredits.Add(&totals.ConsumedMicrocredits, &entry.AmountMicrocredits)
+			case api.EntryTypeOrderRefund:
+				totals.ConsumedMicrocredits.Sub(&totals.ConsumedMicrocredits, &entry.AmountMicrocredits)
+			}
+		}
+		out[userID] = totals
+	}
+	return out, nil
+}
+
 func (m *memory) snapshot(userID string) api.Account {
 	row := m.account(userID)
 	return api.Account{
@@ -612,28 +644,59 @@ func (m *memory) ClaimCode(_ context.Context, code, userID string, at time.Time)
 	return api.RedeemClaim{AmountMicrocredits: bigOf(row.amount), CodeHash: row.hash, CodeSuffix: row.suffix}, nil
 }
 
-// ListRedeemBatches mirrors the store's batch list: derived status from the
-// redeemed code count, newest first by created_at then id.
-func (m *memory) ListRedeemBatches(_ context.Context, status string, limit, offset int) ([]api.RedeemBatch, int64, error) {
+// ListRedeemBatches mirrors the store's batch list: redeemed / available /
+// expired counts and derived status, newest first by created_at then id. The
+// keyword matches the batch id, note or a code suffix.
+func (m *memory) ListRedeemBatches(_ context.Context, query api.RedeemBatchQuery, limit, offset int) ([]api.RedeemBatch, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	redeemed := make(map[string]int, len(m.batches))
+	type tally struct{ redeemed, expired int }
+	tallies := make(map[string]*tally, len(m.batches))
+	for id, batch := range m.batches {
+		tallies[id] = &tally{}
+		_ = batch
+	}
 	for _, row := range m.codes {
+		t, ok := tallies[row.batchID]
+		if !ok {
+			continue
+		}
 		if row.redeemed != "" {
-			redeemed[row.batchID]++
+			t.redeemed++
+			continue
+		}
+		if expiry := m.batches[row.batchID].ExpiresAt; !expiry.IsZero() && !expiry.After(m.now) {
+			t.expired++
 		}
 	}
+	keyword := strings.TrimSpace(query.Keyword)
 	out := make([]api.RedeemBatch, 0, len(m.batches))
 	for _, batch := range m.batches {
+		t := tallies[batch.ID]
 		derived := batch
 		derived.Codes = nil
-		derived.RedeemedCount = redeemed[batch.ID]
-		derived.Status = api.RedeemBatchActive
-		if derived.RedeemedCount == derived.Count {
-			derived.Status = api.RedeemBatchRedeemed
+		derived.RedeemedCount = t.redeemed
+		derived.ExpiredCount = t.expired
+		available := batch.Count - t.redeemed - t.expired
+		if available < 0 {
+			available = 0
 		}
-		if status != "" && derived.Status != status {
+		derived.AvailableCount = available
+		derived.Status = deriveFakeBatchStatus(derived, m.now)
+		if query.Status != "" && derived.Status != query.Status {
 			continue
+		}
+		if keyword != "" && !strings.Contains(batch.ID, keyword) && !strings.Contains(batch.Note, keyword) {
+			matched := false
+			for _, row := range m.codes {
+				if row.batchID == batch.ID && strings.Contains(row.suffix, keyword) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				continue
+			}
 		}
 		out = append(out, derived)
 	}
@@ -654,11 +717,27 @@ func (m *memory) ListRedeemBatches(_ context.Context, status string, limit, offs
 	return out, total, nil
 }
 
+func deriveFakeBatchStatus(batch api.RedeemBatch, now time.Time) string {
+	if batch.Disabled {
+		return api.RedeemBatchDisabled
+	}
+	expired := !batch.ExpiresAt.IsZero() && !batch.ExpiresAt.After(now)
+	if expired && batch.RedeemedCount < batch.Count {
+		return api.RedeemBatchExpired
+	}
+	if batch.RedeemedCount == batch.Count {
+		return api.RedeemBatchRedeemed
+	}
+	return api.RedeemBatchActive
+}
+
 // ListRedeemCodes mirrors the store's single-code list: batch filter, derived
-// redeemed/unredeemed status, newest first by created_at then id.
-func (m *memory) ListRedeemCodes(_ context.Context, batchID, status string, limit, offset int) ([]api.RedeemCode, int64, error) {
+// redeemed/unredeemed status, keyword on the suffix, newest first by created_at
+// then id.
+func (m *memory) ListRedeemCodes(_ context.Context, batchID string, query api.RedeemCodeQuery, limit, offset int) ([]api.RedeemCode, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	keyword := strings.TrimSpace(query.Keyword)
 	out := make([]api.RedeemCode, 0)
 	for _, row := range m.codes {
 		if row.batchID != batchID {
@@ -668,7 +747,10 @@ func (m *memory) ListRedeemCodes(_ context.Context, batchID, status string, limi
 		if row.redeemed != "" {
 			derived = api.RedeemCodeRedeemed
 		}
-		if status != "" && derived != status {
+		if query.Status != "" && derived != query.Status {
+			continue
+		}
+		if keyword != "" && !strings.Contains(row.suffix, keyword) {
 			continue
 		}
 		item := api.RedeemCode{
@@ -875,11 +957,12 @@ func sortOrders(orders []api.Order) {
 
 // bundle is one wired implementation over one fake.
 type bundle struct {
-	fake   *memory
-	quoter api.Quoter
-	orders api.OrderManager
-	wallet api.Wallet
-	admin  api.AdminRead
+	fake     *memory
+	quoter   api.Quoter
+	orders   api.OrderManager
+	wallet   api.Wallet
+	admin    api.AdminRead
+	accounts api.AdminAccountsReader
 }
 
 // Run exercises every contract with one positive and one decisive negative case.
@@ -910,7 +993,11 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.AdminRead", built)
 		}
-		return &bundle{fake: fake, quoter: quoter, orders: orders, wallet: wallet, admin: admin}
+		accounts, ok := asAny.(api.AdminAccountsReader)
+		if !ok {
+			t.Fatalf("%T does not implement api.AdminAccountsReader", built)
+		}
+		return &bundle{fake: fake, quoter: quoter, orders: orders, wallet: wallet, admin: admin, accounts: accounts}
 	}
 	ctx := context.Background()
 
@@ -1470,6 +1557,98 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		}
 	})
 
+	t.Run("restore_charge_and_waive_are_idempotent_and_balance_conserving", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(1000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		order, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "rc", Microcredits: bigOf(500),
+			ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(500), OutputTokenPriceMicrocredits: bigOf(1),
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if _, err := b.orders.Refund(ctx, order.ID, bigOf(500), "admin", "whole", "k-rc"); err != nil {
+			t.Fatalf("refund: %v", err)
+		}
+
+		// Restore-charge: the declared 300 is charged directly from available.
+		charged, err := b.orders.AdminRestoreCharge(ctx, "admin", order.ID, bigOf(300), "close out")
+		if err != nil {
+			t.Fatalf("restore-charge: %v", err)
+		}
+		if charged.Status != "settled" || charged.ActualMicrocredits.Int64() != 300 || charged.UsageAvailable {
+			t.Fatalf("charged = %+v, want settled 300 / usage untrusted", charged)
+		}
+		account, _ := b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("after charge = %s/%s, want 700/0", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+		entries, _, _ := b.wallet.Ledger(ctx, "u1", "order_settle", 10, 0)
+		if len(entries) != 1 || entries[0].ReferenceKey != "order:"+order.ID+":restore-charge" ||
+			entries[0].AmountMicrocredits.Int64() != 300 {
+			t.Fatalf("restore-charge ledger = %+v, want one settle row at order:<id>:restore-charge", entries)
+		}
+		// Replay returns the stored settled row and moves nothing.
+		if _, err := b.orders.AdminRestoreCharge(ctx, "admin", order.ID, bigOf(300), "close out"); err != nil {
+			t.Fatalf("restore-charge replay: %v", err)
+		}
+		account, _ = b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("restore-charge replay moved the balance: %s/%s", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+
+		// A second refunded order is waived: no ledger movement, terminal waived.
+		order2, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "wv", Microcredits: bigOf(400),
+			ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(400), OutputTokenPriceMicrocredits: bigOf(1),
+		})
+		if err != nil {
+			t.Fatalf("reserve2: %v", err)
+		}
+		if _, err := b.orders.Refund(ctx, order2.ID, bigOf(400), "admin", "whole", "k-wv"); err != nil {
+			t.Fatalf("refund2: %v", err)
+		}
+		waived, err := b.orders.AdminWaive(ctx, "admin", order2.ID, "forgive")
+		if err != nil {
+			t.Fatalf("waive: %v", err)
+		}
+		if waived.Status != "waived" {
+			t.Fatalf("waived = %+v, want terminal waived", waived)
+		}
+		account, _ = b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("after waive = %s/%s, want 700/0", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+		if _, err := b.orders.AdminWaive(ctx, "admin", order2.ID, "forgive"); err != nil {
+			t.Fatalf("waive replay: %v", err)
+		}
+		account, _ = b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("waive replay moved the balance: %s/%s", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+	})
+
+	t.Run("grant_memo_resolve_note_and_recovery_reason_are_required", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(100), "  "); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("blank grant memo = %v, want ErrInvalidRequest", err)
+		}
+		if _, err := b.orders.AdminResolve(ctx, "admin", "missing", "settle", bigOf(100), "  "); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("blank resolve note = %v, want ErrInvalidRequest", err)
+		}
+		if _, err := b.orders.AdminRestoreCharge(ctx, "admin", "missing", bigOf(100), "  "); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("blank restore-charge reason = %v, want ErrInvalidRequest", err)
+		}
+		if _, err := b.orders.AdminWaive(ctx, "admin", "missing", "  "); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("blank waive reason = %v, want ErrInvalidRequest", err)
+		}
+		if _, err := b.orders.AdminRestoreCharge(ctx, "admin", "missing", bigOf(0), "close"); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("non-positive restore-charge amount = %v, want ErrInvalidRequest", err)
+		}
+	})
+
 	t.Run("redeem_is_a_single_use_code", func(t *testing.T) {
 		b := setup(t)
 		batch, err := b.wallet.CreateRedeemBatch(ctx, "admin", bigOf(250), 2, "launch", time.Time{})
@@ -1641,7 +1820,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		// deliberate change to the frozen interface shape (8 -> 12), not a
 		// drift: adding a top-level type or interface is still forbidden by the
 		// api export budget.
-		want := map[string]int{"Quoter": 1, "OrderManager": 15, "Wallet": 5, "AdminRead": 5}
+		want := map[string]int{"Quoter": 1, "OrderManager": 17, "Wallet": 5, "AdminRead": 5}
 		for name, methods := range want {
 			var got int
 			switch name {

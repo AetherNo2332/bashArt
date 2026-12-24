@@ -34,15 +34,17 @@ func NormalizeLedgerQuery(query api.LedgerQuery) (api.LedgerQuery, error) {
 	return query, nil
 }
 
-// NormalizeRedeemBatchQuery validates the derived status filter ("active" or
-// "redeemed", empty means all) and fills the pagination defaults.
+// NormalizeRedeemBatchQuery validates the derived status filter ("active",
+// "redeemed", "disabled" or "expired", empty means all) and trims the keyword
+// substring, then fills the pagination defaults.
 func NormalizeRedeemBatchQuery(query api.RedeemBatchQuery) (api.RedeemBatchQuery, error) {
 	query.Status = strings.TrimSpace(query.Status)
 	switch query.Status {
-	case "", api.RedeemBatchActive, api.RedeemBatchRedeemed:
+	case "", api.RedeemBatchActive, api.RedeemBatchRedeemed, api.RedeemBatchDisabled, api.RedeemBatchExpired:
 	default:
-		return api.RedeemBatchQuery{}, Invalid("billing: status must be active or redeemed")
+		return api.RedeemBatchQuery{}, Invalid("billing: status must be active, redeemed, disabled or expired")
 	}
+	query.Keyword = strings.TrimSpace(query.Keyword)
 	page, pageSize, err := normalizePage(query.Page, query.PageSize)
 	if err != nil {
 		return api.RedeemBatchQuery{}, err
@@ -52,7 +54,8 @@ func NormalizeRedeemBatchQuery(query api.RedeemBatchQuery) (api.RedeemBatchQuery
 }
 
 // NormalizeRedeemCodeQuery validates the code status filter ("redeemed" or
-// "unredeemed", empty means all) and fills the pagination defaults.
+// "unredeemed", empty means all), trims the keyword substring and fills the
+// pagination defaults.
 func NormalizeRedeemCodeQuery(query api.RedeemCodeQuery) (api.RedeemCodeQuery, error) {
 	query.Status = strings.TrimSpace(query.Status)
 	switch query.Status {
@@ -60,6 +63,7 @@ func NormalizeRedeemCodeQuery(query api.RedeemCodeQuery) (api.RedeemCodeQuery, e
 	default:
 		return api.RedeemCodeQuery{}, Invalid("billing: status must be redeemed or unredeemed")
 	}
+	query.Keyword = strings.TrimSpace(query.Keyword)
 	page, pageSize, err := normalizePage(query.Page, query.PageSize)
 	if err != nil {
 		return api.RedeemCodeQuery{}, err

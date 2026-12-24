@@ -29,6 +29,17 @@ func (f *fakeLedger) Account(_ context.Context, userID string) (api.Account, err
 	return f.accounts[userID], nil
 }
 
+func (f *fakeLedger) TotalsByUserIDs(_ context.Context, userIDs []string) (map[string]api.AdminUserTotals, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := make(map[string]api.AdminUserTotals, len(userIDs))
+	for _, id := range userIDs {
+		out[id] = api.AdminUserTotals{}
+	}
+	return out, nil
+}
+
 func accountOf(userID string, available, reserved int64, version int64) api.Account {
 	var a, r big.Int
 	a.SetInt64(available)

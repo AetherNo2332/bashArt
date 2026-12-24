@@ -40,7 +40,7 @@ func TestNormalizeLedgerQuery(t *testing.T) {
 }
 
 func TestNormalizeRedeemQueries(t *testing.T) {
-	for _, status := range []string{"", " active ", "redeemed"} {
+	for _, status := range []string{"", " active ", "redeemed", " disabled ", " expired "} {
 		query, err := NormalizeRedeemBatchQuery(api.RedeemBatchQuery{Status: status})
 		if err != nil {
 			t.Fatalf("batch status %q: %v", status, err)
@@ -58,7 +58,7 @@ func TestNormalizeRedeemQueries(t *testing.T) {
 			t.Fatalf("code defaults = %+v", query)
 		}
 	}
-	if _, err := NormalizeRedeemBatchQuery(api.RedeemBatchQuery{Status: "disabled"}); !errors.Is(err, api.ErrInvalidRequest) {
+	if _, err := NormalizeRedeemBatchQuery(api.RedeemBatchQuery{Status: "bogus"}); !errors.Is(err, api.ErrInvalidRequest) {
 		t.Fatalf("bad batch status error = %v, want ErrInvalidRequest", err)
 	}
 	if _, err := NormalizeRedeemBatchQuery(api.RedeemBatchQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {

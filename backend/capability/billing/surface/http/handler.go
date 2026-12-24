@@ -481,6 +481,7 @@ func (h *Handler) adminRedeemBatches(w http.ResponseWriter, r *http.Request) {
 		}
 		result, err := h.admin.ListRedeemBatches(r.Context(), api.RedeemBatchQuery{
 			Status:   params.Get("status"),
+			Keyword:  params.Get("keyword"),
 			Page:     page,
 			PageSize: pageSize,
 		})
@@ -562,6 +563,7 @@ func (h *Handler) adminRedeemBatchCodes(w http.ResponseWriter, r *http.Request, 
 	}
 	result, err := h.admin.ListRedeemCodes(r.Context(), batchID, api.RedeemCodeQuery{
 		Status:   params.Get("status"),
+		Keyword:  params.Get("keyword"),
 		Page:     page,
 		PageSize: pageSize,
 	})
@@ -814,6 +816,23 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		order, err = h.orders.AdminResolve(r.Context(), actor, body.OrderID, body.AdminAction, amount, body.Note)
+	case "restore-charge":
+		// Restore-charge is the administrator recovery decision to charge the
+		// declared amount after a refund. The actor comes from the live admin
+		// session; the declared amount and reason are the operator inputs.
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		order, err = h.orders.AdminRestoreCharge(r.Context(), actor, body.OrderID, amount, body.Reason)
+	case "waive":
+		// Waive is the administrator recovery decision to forgive the order: the
+		// refund stands, no ledger movement is written, and the order is waived.
+		actor, ok := h.requireAdmin(w, r)
+		if !ok {
+			return
+		}
+		order, err = h.orders.AdminWaive(r.Context(), actor, body.OrderID, body.Reason)
 	default:
 		writeError(w, http.StatusBadRequest, "billing.action", "unknown order action")
 		return
