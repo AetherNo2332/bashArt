@@ -847,6 +847,11 @@ func TestAgentWorkerTools_ControlOwnerScopeAndArgGates(t *testing.T) {
 	t.Run("unknown_scope_type", func(t *testing.T) {
 		expectNoCall(t, "unknown_scope", func(b map[string]any) { b["scope"] = map[string]any{"type": "canvas", "id": "c-1"} }, http.StatusForbidden, "scope_not_enabled")
 	})
+	t.Run("platform_scope_never_enabled", func(t *testing.T) {
+		expectNoCall(t, "platform_scope", func(b map[string]any) {
+			b["scope"] = map[string]any{"type": "platform", "id": "self"}
+		}, http.StatusForbidden, "scope_not_enabled")
+	})
 	t.Run("tool_not_allowed_in_scope", func(t *testing.T) {
 		body := agentWorkerInvokeBody(agentWorkerTestOwner, "op_gate_scope_mismatch", "test.tool.write")
 		body["scope"] = map[string]any{"type": "drama", "id": "work-1"}

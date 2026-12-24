@@ -429,3 +429,25 @@ func TestAgentWorkerContextFetch_RealDramaProvider(t *testing.T) {
 		t.Fatalf("drama fragments = %+v", dramaFragments)
 	}
 }
+
+func TestAgentWorkerContextFetch_PlatformSelfIsIsolated(t *testing.T) {
+	provider := &agentWorkerTestContextProvider{name: "gate.provider", requirement: agentcontextapi.Optional}
+	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{contextProviders: []agentcontextapi.Provider{provider}})
+	path := agentgateway.PlatformBasePath + "/context/fetch"
+
+	wire := env.contextFetch(agentWorkerTestOwner, agentWorkerContextBody(agentWorkerTestOwner, "platform", "self", nil))
+	if len(wire.Providers) != 0 {
+		t.Fatalf("platform/self providers = %+v, want []", wire.Providers)
+	}
+
+	withSelection := agentWorkerContextBody(agentWorkerTestOwner, "platform", "self",
+		[]map[string]any{{"id": "s1", "kind": "asset_image", "ref": "asset-1"}})
+	requireAgentWorkerError(t, env.do(path, env.headers(agentWorkerTestOwner), withSelection), http.StatusBadRequest, "invalid")
+
+	wrongScope := agentWorkerContextBody(agentWorkerTestOwner, "platform", "other", nil)
+	requireAgentWorkerError(t, env.do(path, env.headers(agentWorkerTestOwner), wrongScope), http.StatusForbidden, "scope_not_enabled")
+
+	if calls, _ := provider.snapshot(); calls != 0 {
+		t.Fatalf("platform context leaked into business provider: calls=%d", calls)
+	}
+}
