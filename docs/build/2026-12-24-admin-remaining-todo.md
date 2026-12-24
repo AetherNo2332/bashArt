@@ -46,12 +46,13 @@
   - B audit 补 `GET /admin/audit/{id}` 或登录日志详情投影（跨包：audit + 前端）。
 - 建议：先实读列表响应字段；只有字段不足才走 B。
 
-### R4 · 渠道「服务商目录向导」（pick / connect / pricing 三步）
+### R4 · 渠道「服务商目录向导」（pick / connect / pricing 三步）— **已裁定：迁（B）**
 - 现状：老站 `provider-catalog-wizard`，依赖上游服务商目录 + 试连 + 报价；本仓 `channeladmin` 已有渠道增删改/排序/导入导出/并发上限，**无向导**。
 - 选项：
   - A 不迁（渠道表单手填已能满足当前运维）；
-  - B 新合同：`provider` 出服务商目录读端口（含试连），`channeladmin` 出向导页，属跨包新能力。
-- 建议：A，除非有明确「运营自助接入服务商」需求。
+  - B 新合同：新建 `capability/providercatalog` 提供目录浏览/刷新/Key 校验/一键安装四端点，前端复刻三步向导。
+- **用户裁定（2026-12-24）**：R4 需要迁移；且 **channel 与 model 相关前端一并按老项目复刻**。
+- 执行约束：按老仓功能/交互复刻，落到本仓既有能力包与目录规范（不照搬老仓目录结构、不复制老代码、不迁老仓兼容语义）。老仓只读参照 `F:\Trae projects\open-ai-canvas-pr3\web\src\pages\admin\channels\`、`logical-models\`、`components\channel-*.tsx`。
 
 ---
 
@@ -85,12 +86,12 @@
 
 | 项 | 裁定 | 日期 | 备注 / 理由 |
 | --- | --- | --- | --- |
-| R1 缓存清理 | 待填 | | |
-| R2 logoFrameEnabled | 待填 | | |
-| R3 登录日志详情 | 待填 | | |
-| R4 服务商目录向导 | 待填 | | |
-| T1 是否本批派前端 | 待填 | | |
-| T2/T3/T4 是否本批 | 待填 | | |
+| R1 缓存清理 | **A 不迁** | 2026-12-24 | `observability` 只读；本仓无可清理运行时缓存层，补端点即假动作；登记 gen2 §7.1 |
+| R2 logoFrameEnabled | **B 不迁** | 2026-12-24 | 全仓 grep `web/src` 无 `logoFrameEnabled` / `brand-logo-frame` / `data-logo-frame-enabled` 等渲染点；同 `brandSlug` 零消费删除 |
+| R3 登录日志详情 | **A 纯前端抽屉** | 2026-12-24 | `GET /admin/audit` 列表 payload 已含 `summary/reason/metadata(ip,user_agent,session_ref,method,result)/request_id/trace_id`，无需新增后端端点 |
+| R4 服务商目录向导 | **B 迁** | 2026-12-24 | 用户裁定需要；且 channel/model 前端按老项目复刻。新建 `capability/providercatalog` + 前端三步向导 |
+| T1 是否本批派前端 | 待填 | | 建议本批派（单前端写域串行） |
+| T2/T3/T4 是否本批 | 待填 | | T2 需 PG DSN、T3 随 push 观察、T4 暂缓 |
 
 ---
 
