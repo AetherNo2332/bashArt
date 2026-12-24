@@ -21,6 +21,7 @@ export interface AgentSendRequest {
   skill_ids?: string[]
   budget_microcredits?: number
   queue_mode?: string
+  reasoning_level?: string
 }
 
 export interface AgentSendResultDTO {
@@ -48,6 +49,12 @@ export interface AgentPublicModelDTO {
   revision_sequence?: number
   active_revision_id?: string
   archived_at?: string | null
+  /** Protocol-neutral reasoning declaration projected from the active revision capability spec. */
+  reasoning?: {
+    supported: boolean
+    levels?: string[]
+    default?: string
+  }
 }
 
 export interface AgentApprovalViewDTO {

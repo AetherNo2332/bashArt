@@ -18,6 +18,7 @@ import type {
   ResolvedSkillsSnapshotDTO,
   SaveSkillFilesRequest,
   SaveSkillFilesResultDTO,
+  SetLibraryCategoryRequest,
   SkillCategoryCreateRequest,
   SkillDetailDTO,
   SkillLibraryCategoryDTO,
@@ -75,6 +76,12 @@ export interface SkillsLibraryPort {
   addSkill(skillId: string, signal?: AbortSignal): Promise<UserSkillStateDTO>
   /** `DELETE /skills/{id}/add` */
   removeSkill(skillId: string, signal?: AbortSignal): Promise<UserSkillStateDTO>
+  /** `PUT /skills/{id}/library-category` */
+  setLibraryCategory(
+    skillId: string,
+    input: SetLibraryCategoryRequest,
+    signal?: AbortSignal,
+  ): Promise<UserSkillStateDTO>
   /** `GET /skills/categories` */
   listCategories(signal?: AbortSignal): Promise<SkillLibraryCategoryDTO[]>
   /** `POST /skills/categories` */

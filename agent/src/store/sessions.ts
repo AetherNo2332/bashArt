@@ -250,9 +250,9 @@ export class SessionsStore {
         const skillIds = input.skillIdsJson && input.skillIdsJson.trim() !== '' ? input.skillIdsJson : '[]';
         await tx.run(
           `INSERT INTO agent_messages
-           (id, session_id, user_id, text, selections_json, model_id, skill_ids_json, budget_microcredits,
+           (id, session_id, user_id, text, selections_json, model_id, reasoning_level, skill_ids_json, budget_microcredits,
             status, mode, revision, promoted, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
           [
             messageId,
             sessionId,
@@ -260,6 +260,7 @@ export class SessionsStore {
             input.text,
             selections,
             input.modelId ?? '',
+            input.reasoningLevel ?? '',
             skillIds,
             input.budgetMicrocredits ?? 0,
             'queued',

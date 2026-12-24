@@ -4,7 +4,7 @@ import type { MessageKey } from '@/i18n'
 import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { Select } from '@/shared/ui/select'
 import { controlEnabled } from '../model/panel-config'
-import { REASONING_LEVEL_OPTIONS } from '../model/reasoning-options'
+import { reasoningOptionsForModel } from '../model/reasoning-options'
 import type {
   AgentPanelConfig,
   AgentPermissionMode,
@@ -63,6 +63,11 @@ export function AgentControls(props: AgentControlsProps) {
     props.config ? controlEnabled(props.config, key) : false
 
   const modelOptions = props.models.map((model) => ({ value: model.id, label: model.label }))
+  const selectedModel = props.models.find((model) => model.id === props.modelId)
+  const reasoningOptions = reasoningOptionsForModel(selectedModel?.reasoning).map((option) => ({
+    value: option.value,
+    label: t(option.labelKey),
+  }))
   const availablePermissions = PERMISSION_OPTIONS.filter((option) =>
     props.capabilities.permissionModes.includes(option.value),
   )
@@ -93,10 +98,7 @@ export function AgentControls(props: AgentControlsProps) {
       {enabled('reasoning') ? (
         <Select
           value={props.reasoningLevel}
-          options={REASONING_LEVEL_OPTIONS.map((option) => ({
-            value: option.value,
-            label: t(option.labelKey),
-          }))}
+          options={reasoningOptions}
           onValueChange={props.onReasoningChange}
           aria-label={t('agent.control.reasoning')}
           // 新项目裁决：推理强度固定为下拉选项（对齐老 `.agent-thinking-trigger` 的 28px 胶囊外观，不搬滑杆）。

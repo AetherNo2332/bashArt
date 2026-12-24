@@ -42,6 +42,7 @@ export function SkillsPage(props: SkillsPageProps) {
   const install = useSkillInstall(ports)
   const editor = useSkillEditorDrawer(ports)
   const [manageOpen, setManageOpen] = useState(false)
+  const [categoryError, setCategoryError] = useState<string | null>(null)
 
   const toggleAdded = useCallback(
     (skill: SkillItem) => {
@@ -56,6 +57,19 @@ export function SkillsPage(props: SkillsPageProps) {
     },
     [ports],
   )
+
+  const setLibraryCategory = useCallback(
+    (skill: SkillItem, categoryId: string) => {
+      setCategoryError(null)
+      void ports
+        .setLibraryCategory(skill.id, categoryId)
+        .then(() => library.reload())
+        .catch(() => setCategoryError(t('skills.card.libraryCategoryUpdateFailed')))
+    },
+    [ports, library.reload, t],
+  )
+
+  const personalCategories = library.categories.filter((category) => category.scope === 'personal')
 
   const openWorkbench = useCallback((_skill: SkillItem) => {
     // 工作台路由由 app 装配层接线；本页只保留入口外壳。
@@ -123,6 +137,12 @@ export function SkillsPage(props: SkillsPageProps) {
             </Button>
           </div>
 
+          {categoryError ? (
+            <p role="alert" className="text-caption text-danger">
+              {categoryError}
+            </p>
+          ) : null}
+
           {library.status === 'error' ? (
             <EmptyState
               title={t('skills.common.unavailable')}
@@ -146,6 +166,8 @@ export function SkillsPage(props: SkillsPageProps) {
                   onToggleFavorite={toggleFavorite}
                   onEdit={editor.openEditor}
                   onOpenWorkbench={openWorkbench}
+                  personalCategories={personalCategories}
+                  onSetLibraryCategory={setLibraryCategory}
                 />
               ))}
             </div>

@@ -74,10 +74,17 @@ export interface PlatformScope {
   id: string;
 }
 
+export interface PlatformProfileReasoning {
+  supported: boolean;
+  levels?: string[];
+  default?: string;
+}
+
 export interface PlatformProfileModel {
   id: string;
   capability: string;
   context_window: number;
+  reasoning?: PlatformProfileReasoning;
 }
 
 export interface PlatformProfileLimits {
@@ -519,10 +526,27 @@ export class PlatformClient implements PlatformPort {
     };
     const models = requireArray(obj, "models").map((item) => {
       const m = requireObject(item, "models[]");
+      const rawReasoning = m["reasoning"];
+      let reasoning: PlatformProfileReasoning | undefined;
+      if (rawReasoning !== undefined && rawReasoning !== null) {
+        const r = requireObject(rawReasoning, "models[].reasoning");
+        const supported = requireBool(r, "supported");
+        const levels = Array.isArray(r["levels"])
+          ? r["levels"].filter((value): value is string => typeof value === "string")
+          : [];
+        const rawDefault = r["default"];
+        const levelDefault = typeof rawDefault === "string" && rawDefault !== "" ? rawDefault : undefined;
+        reasoning = {
+          supported,
+          ...(levels.length > 0 ? { levels } : {}),
+          ...(levelDefault !== undefined ? { default: levelDefault } : {}),
+        };
+      }
       return {
         id: requireTrimmed(m, "id"),
         capability: requireTrimmed(m, "capability"),
         context_window: requireInt(m, "context_window", 1),
+        ...(reasoning !== undefined ? { reasoning } : {}),
       };
     });
     const tools = requireArray(obj, "tools").map((item) => {

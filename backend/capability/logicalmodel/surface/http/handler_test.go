@@ -325,3 +325,36 @@ func TestAdminModelDetailEmptyCollectionsAreArrays(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, body)
 	}
 }
+
+func TestPublicModelsProjectReasoningCapability(t *testing.T) {
+	models := []api.LogicalModel{
+		{ID: "m1", Code: "text-x", Name: "Text X", Capability: "text", Enabled: true, ActiveRevisionID: "r1"},
+		{ID: "m2", Code: "text-plain", Name: "Text Plain", Capability: "text", Enabled: true, ActiveRevisionID: "r2"},
+	}
+	dir := &fakeDirectory{models: models, revisions: map[string]api.Revision{
+		"r1": {ID: "r1", LogicalModelID: "m1", CapabilitySpecJSON: `{"reasoning":{"supported":true,"levels":["low","high"],"default":"low"}}`},
+		"r2": {ID: "r2", LogicalModelID: "m2", CapabilitySpecJSON: `{"capability":"text"}`},
+	}}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "", http.ErrNoCookie
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var got []api.LogicalModel
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(got) != 2 || got[0].Reasoning == nil || got[0].Reasoning.Default != "low" ||
+		len(got[0].Reasoning.Levels) != 2 || got[0].Reasoning.Levels[0] != "low" {
+		t.Fatalf("projected reasoning = %+v", got)
+	}
+	if got[1].Reasoning != nil {
+		t.Fatalf("model without reasoning block must omit projection: %+v", got[1].Reasoning)
+	}
+}

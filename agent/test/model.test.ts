@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import type { AssistantMessage, Message, ToolResultMessage, UserMessage } from "@earendil-works/pi-ai";
 import { BridgeError } from "../src/bridge.js";
 import type { BridgeEvent, Lease, ModelRequest, ModelStepResult, Snapshot } from "../src/frames.js";
-import { CANONICAL_CONTENT_PREFIX, decodeCanonicalContent, serializeContentParts } from "../src/worker/content.js";
-import { EventOutbox } from "../src/worker/events.js";
-import { createModelStream, requestFingerprint, toWireMessages } from "../src/worker/model.js";
-import type { ModelStepBridge, RunModelContext } from "../src/worker/model-port.js";
-import { stepIdFor } from "../src/worker/model-stream.js";
+import { CANONICAL_CONTENT_PREFIX, decodeCanonicalContent, serializeContentParts } from "../src/loop/host/content.js";
+import { EventOutbox } from "../src/loop/host/events.js";
+import { createModelStream, toWireMessages } from "../src/loop/pi/model-adapter.js";
+import { requestFingerprint } from "../src/loop/host/model-turn.js";
+import type { ModelStepBridge, RunModelContext } from "../src/loop/pi/model-port.js";
+import { stepIdFor } from "../src/loop/host/model-stream.js";
 
 const PROTOCOL = "agentprotocol/v1";
 const lease: Lease = { run_id: "run_01", lease_id: "lease_01", fence: 1 };
@@ -519,4 +520,22 @@ test("runtime systemPrompt is sent as request.system while transcript system mes
   const withoutSys: ModelRequest = { messages: [{ role: "user", content: "hi" }], max_output_tokens: 10 };
   const withSys: ModelRequest = { ...withoutSys, system: prompt };
   assert.notEqual(requestFingerprint("run_01", stepId, 0, withoutSys), requestFingerprint("run_01", stepId, 0, withSys));
+});
+
+test("stream forwards callOptions.reasoning into the frozen ModelRequest only when set", async () => {
+  const requests: ModelRequest[] = [];
+  const bridge: ModelStepBridge = {
+    async modelStep(_lease, stepId, _stepIndex, request) {
+      requests.push(request);
+      return resultOf(stepId);
+    },
+  };
+  const stream = createModelStream(contextWith(bridge));
+  await run(stream, { messages: [userMessage("hello")] }, { reasoning: "high" });
+  assert.equal(requests[0]?.reasoning, "high");
+
+  const plainStream = createModelStream(contextWith(bridge));
+  await run(plainStream, { messages: [userMessage("hello")] }, {});
+  assert.equal(requests[1]?.reasoning, undefined);
+  assert.equal("reasoning" in (requests[1] as unknown as Record<string, unknown>), false);
 });

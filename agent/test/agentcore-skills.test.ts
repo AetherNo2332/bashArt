@@ -18,8 +18,7 @@ import {
 import type { ModelRequest } from "../src/frames.js";
 import { PROTOCOL, validateRawFrame } from "../src/protocol.js";
 import type { SnapshotBuildRequest } from "../src/scheduler/types.js";
-import { createModelStream } from "../src/worker/model.js";
-import { PiRunSession, type OpenPiSessionInput, type PiSessionHost } from "../src/worker/pi-session.js";
+import { PiRunSession, type OpenPiSessionInput, type PiSessionHost } from "../src/loop/pi/pi-provider.js";
 import {
   MESSAGE,
   OWNER,
@@ -277,7 +276,6 @@ test("skills: BuiltSnapshotWithPrompt.systemPrompt flows into PiRunSession and m
       lease: { run_id: built.snapshot.run_id, lease_id: "lease_01", fence: 1 },
       workRoot: join(base, "work"),
       host,
-      createModelStream,
     });
     const outcome = await session.execute(new AbortController().signal);
     assert.deepEqual(outcome, { status: "succeeded", finalText: "ok" });

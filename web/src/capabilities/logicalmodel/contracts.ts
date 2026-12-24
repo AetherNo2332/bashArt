@@ -33,6 +33,12 @@ export interface LogicalModelDTO {
   archived_at?: string
   created_at: string
   updated_at: string
+  /** Protocol-neutral reasoning declaration from the active revision capability spec. */
+  reasoning?: {
+    supported: boolean
+    levels?: string[]
+    default?: string
+  }
 }
 
 /** 公共模型详情内嵌的 revision（`GET /api/models/{code}` → `revision`）。 */

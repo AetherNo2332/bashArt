@@ -242,6 +242,7 @@ type modelStepRequestObject struct {
 	} `json:"messages"`
 	Tools           []string `json:"tools"`
 	MaxOutputTokens int64    `json:"max_output_tokens"`
+	Reasoning       string   `json:"reasoning"`
 }
 
 type modelStepPlanObject struct {
@@ -285,6 +286,9 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 	if plan.Capability != "agent.model_step" || strings.TrimSpace(plan.Protocol) == "" || strings.TrimSpace(plan.Model) == "" ||
 		len(request.Messages) == 0 || request.MaxOutputTokens < 1 {
 		return r.failMalformedModelStep(ctx, lease, "frozen model-step plan is incomplete")
+	}
+	if !agentModelStepReasoningCanonical(request.Reasoning) {
+		return r.failMalformedModelStep(ctx, lease, "frozen model-step reasoning level is invalid")
 	}
 	adapter, ok := r.protocol.Resolve(plan.Protocol)
 	if !ok {
@@ -524,6 +528,19 @@ func (r *agentModelStepRunner) executeClaimedModelStep(ctx context.Context, prin
 		}
 	}
 	return r.failUnpersistedModelStep(ctx, principal, lease, lastErr)
+}
+
+// agentModelStepReasoningCanonical is the closed canonical reasoning vocabulary
+// accepted at the Go model-step boundary ("off" and empty both mean no
+// reasoning). The per-model supported subset is validated by the Node snapshot
+// against the published revision capability; the protocol adapter further
+// rejects a canonical level its wire format cannot express.
+func agentModelStepReasoningCanonical(level string) bool {
+	switch level {
+	case "", "off", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	}
+	return false
 }
 
 func (r *agentModelStepRunner) completeModelStep(ctx context.Context, lease taskapi.Lease, completion taskapi.Completion) error {

@@ -11,14 +11,7 @@
 // The client never invents operation ids or approval decisions.
 
 import { createHash } from "node:crypto";
-import { Unsafe, type TSchema } from "typebox";
-import type { ToolResultMessage } from "@earendil-works/pi-ai";
-import type {
-  SessionEntry,
-  SessionMessageEntry,
-  ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
-import { BridgeError } from "../bridge.js";
+import { BridgeError } from "../../bridge.js";
 import type {
   Lease,
   Snapshot,
@@ -27,12 +20,12 @@ import type {
   ToolCall,
   ToolDecision,
   ToolResult,
-} from "../frames.js";
+} from "../../frames.js";
 import type { EventOutbox } from "./events.js";
 import { stepIdFor } from "./model-stream.js";
-import type { RecoveryPlan } from "./pi-recovery.js";
+import type { RecoveryPlan } from "./recovery.js";
 import { RecoveryError } from "./recovery.js";
-import { RunFailure, toTerminalError, type TerminalErrorInfo } from "./run-error.js";
+import { RunFailure, toTerminalError, type TerminalErrorInfo } from "../../worker/run-error.js";
 
 export interface ToolBridge {
   toolBatch(lease: Lease, batchId: string, stepId: string, calls: ToolCall[], signal?: AbortSignal): Promise<ToolBatchResult>;
@@ -142,14 +135,6 @@ export function notExecutedText(status: string | undefined): string {
     return "Tool call was not executed because an earlier tool call has an unknown outcome.";
   }
   return "Tool call was not executed.";
-}
-
-function placeholderResult(call: ToolCall, message: string, status: "denied" | "error" = "error"): ToolResult {
-  return {
-    call_id: call.call_id,
-    status,
-    error: { class: status === "denied" ? "denied" : "internal", message },
-  };
 }
 
 /**
@@ -563,90 +548,5 @@ export class ToolTurnCoordinator {
       return { text: `Tool call failed: ${info.message}`, status: "error", terminate: true, details: { code: info.code } };
     }
     return { text: "Tool call was aborted.", status: "canceled", terminate: true, details: { code: "canceled" } };
-  }
-}
-
-/**
- * Builds Pi tool definitions from the frozen snapshot. The definitions only
- * validate/route; Go revalidates schema, authorization and approval for every
- * call. All tools are sequential so the batch order equals the model order.
- */
-export function buildPiToolDefinitions(snapshot: Snapshot, coordinator: ToolTurnCoordinator): ToolDefinition[] {
-  const definitions: ToolDefinition[] = [];
-  for (const spec of snapshot.tools) {
-    if (!isRecord(spec.input_schema)) {
-      throw new RunFailure("invalid_value", `tool ${spec.name} has no object input_schema`);
-    }
-    definitions.push({
-      name: spec.name,
-      label: spec.name,
-      description: spec.description ?? "",
-      parameters: Unsafe<TSchema>(spec.input_schema as TSchema),
-      executionMode: "sequential",
-      execute: async (toolCallId: string, _params: unknown, signal?: AbortSignal) => {
-        const execution = await coordinator.executeToolCall(toolCallId, spec.name);
-        if (signal?.aborted) {
-          return { content: [{ type: "text" as const, text: "Tool call was aborted." }], details: { status: "canceled" }, terminate: true };
-        }
-        return {
-          content: [{ type: "text" as const, text: execution.text }],
-          details: execution.details,
-          ...(execution.terminate ? { terminate: true } : {}),
-        };
-      },
-    } as unknown as ToolDefinition);
-  }
-  return definitions;
-}
-
-function toolResultEntryId(batchId: string, callId: string): string {
-  const digest = createHash("sha256").update(`tool-result\u0000${batchId}\u0000${callId}`).digest("hex").slice(0, 32);
-  return `tr_${digest}`;
-}
-
-/**
- * Appends Pi toolResult session entries for a resumed batch, starting at
- * fromIndex. Already-completed prefix results are left untouched. Calls Go did
- * not execute (denied/unknown stop) receive an honest error result, not fake
- * success.
- */
-export function appendRecoveredToolResultEntries(
-  entries: SessionEntry[],
-  batchId: string,
-  calls: readonly ToolCall[],
-  results: ReadonlyArray<ToolResult | undefined>,
-  fromIndex: number,
-  disposition: BatchDisposition | undefined,
-): void {
-  let previousId: string | null = entries.at(-1)?.id ?? null;
-  const lastTimestamp = entries.at(-1)?.timestamp;
-  const parsedLast = lastTimestamp ? Date.parse(lastTimestamp) : Number.NaN;
-  let timestampMs = Number.isFinite(parsedLast) ? parsedLast + 1000 : Date.UTC(2026, 0, 1);
-  for (let index = fromIndex; index < calls.length; index++) {
-    const call = calls[index];
-    if (!call) continue;
-    const result =
-      results[index] ??
-      placeholderResult(call, notExecutedText(disposition), disposition === "denied" ? "denied" : "error");
-    const text = toolResultText(result);
-    const id = toolResultEntryId(batchId, call.call_id);
-    const message = {
-      role: "toolResult",
-      toolCallId: call.call_id,
-      toolName: call.name,
-      content: [{ type: "text", text }],
-      isError: result.status !== "ok",
-      timestamp: timestampMs,
-    } as unknown as ToolResultMessage;
-    const entry: SessionMessageEntry = {
-      type: "message",
-      id,
-      parentId: previousId,
-      timestamp: new Date(timestampMs).toISOString(),
-      message,
-    };
-    entries.push(entry);
-    previousId = id;
-    timestampMs += 1000;
   }
 }

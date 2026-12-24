@@ -30,6 +30,7 @@ type store interface {
 	ReadSkillFiles(ctx context.Context, skillID, versionID string) ([]api.SkillPackageFile, error)
 	SaveSkillFiles(ctx context.Context, skillID, baseVersionID string, version api.SkillVersion, files []api.SkillPackageFile, updatedAt time.Time, then func(tx.Tx) error) (api.SaveSkillFilesResult, error)
 	UpsertUserState(ctx context.Context, userID, skillID string, favorite, added *bool, updatedAt time.Time) (api.UserSkillState, error)
+	AssignLibraryCategory(ctx context.Context, userID, skillID, categoryID string, updatedAt time.Time) (api.UserSkillState, error)
 	ListCategories(ctx context.Context, userID string) ([]api.SkillLibraryCategory, error)
 	CreateCategory(ctx context.Context, cat api.SkillLibraryCategory) (api.SkillLibraryCategory, error)
 	DeleteCategory(ctx context.Context, userID, id string) error
@@ -377,6 +378,25 @@ func (t *T) ListCategories(ctx context.Context, principal identity.Principal) ([
 		cats = []api.SkillLibraryCategory{}
 	}
 	return cats, nil
+}
+
+// AssignLibraryCategory assigns the caller's personal library category for one
+// visible skill; an empty categoryID clears it. The skill must be visible to
+// the caller (same rule as favorite/added) and the category must belong to the
+// caller (checked atomically by the store).
+func (t *T) AssignLibraryCategory(ctx context.Context, principal identity.Principal, id string, categoryID string) (api.UserSkillState, error) {
+	if err := t.authorizeSelf(ctx, principal, identity.CapWrite, id); err != nil {
+		return api.UserSkillState{}, err
+	}
+	existing, ok, err := t.store.GetSkillSummary(ctx, strings.TrimSpace(id))
+	if err != nil {
+		return api.UserSkillState{}, mapStoreErr(err)
+	}
+	if !ok || !internal.IsVisibleToCaller(existing, principal.UserID) {
+		return api.UserSkillState{}, api.ErrNotFound
+	}
+	state, err := t.store.AssignLibraryCategory(ctx, principal.UserID, existing.ID, strings.TrimSpace(categoryID), t.nowUTC())
+	return state, mapStoreErr(err)
 }
 
 // CreateCategory adds one personal library category owned by principal.

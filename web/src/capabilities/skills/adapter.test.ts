@@ -209,6 +209,17 @@ describe('capabilities/skills adapter', () => {
           updated_at: '2026-12-22T01:00:00Z',
         })
       }
+      if (input.endsWith('/library-category')) {
+        const body = JSON.parse(String(init.body)) as { library_category_id: string }
+        return jsonResponse(200, {
+          user_id: 'u-1',
+          skill_id: 'sk-1',
+          is_favorite: true,
+          is_added: false,
+          library_category_id: body.library_category_id,
+          updated_at: '2026-12-22T01:00:00Z',
+        })
+      }
       if (input === '/api/skills/categories') {
         if (init.method === 'GET') {
           return jsonResponse(200, {
@@ -259,6 +270,13 @@ describe('capabilities/skills adapter', () => {
     expect((await adapter.addSkill('sk-1')).isAdded).toBe(true)
     expect((await adapter.removeSkill('sk-1')).isAdded).toBe(false)
 
+    const assigned = await adapter.setLibraryCategory('sk-1', { libraryCategoryId: 'c1' })
+    expect(assigned.libraryCategoryId).toBe('c1')
+    const assignCall = calls.find((call) => call.input.endsWith('/library-category'))
+    expect(assignCall?.input).toBe('/api/skills/sk-1/library-category')
+    expect(assignCall?.init.method).toBe('PUT')
+    expect(JSON.parse(String(assignCall?.init.body))).toEqual({ library_category_id: 'c1' })
+
     const cats = await adapter.listCategories()
     expect(cats[0]?.name).toBe('Drama')
     expect((await adapter.createCategory({ name: 'Mine', sortOrder: 2 })).id).toBe('c2')
@@ -271,7 +289,7 @@ describe('capabilities/skills adapter', () => {
       files: [{ path: 'SKILL.md', content: '# Alpha' }],
     })
     expect(saved.revision).toBe(3)
-    expect(JSON.parse(String(calls[12]?.init.body))).toEqual({
+    expect(JSON.parse(String(calls[13]?.init.body))).toEqual({
       base_version_id: 'ver-1',
       files: [{ path: 'SKILL.md', content: '# Alpha' }],
     })

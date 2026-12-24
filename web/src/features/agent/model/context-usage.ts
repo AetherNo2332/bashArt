@@ -69,7 +69,7 @@ export function emptyContextUsage(): AgentContextUsage {
   }
 }
 
-/** 模型需求默认值：文本对话，不强制工具调用 / 视觉。 */
+/** 模型需求默认值：只声明文本对话；工具调用 / 视觉等没有数据源，不声明（不是 false）。 */
 export function baseModelRequirements(): ModelRequirements {
-  return { text: true, toolCalling: false, streamOutput: true, vision: false }
+  return { text: true }
 }

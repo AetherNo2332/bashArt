@@ -16,6 +16,7 @@ export type {
   SkillInstallDraft,
   SkillInstallMode,
   SkillItem,
+  SkillLibraryAssignment,
   SkillLibraryCategory,
   SkillPackageFile,
   SkillScope,

@@ -64,7 +64,7 @@ export function mapQueue(row: Row): Queue {
   };
 }
 
-export const MESSAGE_COLUMNS = `id, session_id, user_id, text, selections_json, model_id, skill_ids_json,
+export const MESSAGE_COLUMNS = `id, session_id, user_id, text, selections_json, model_id, reasoning_level, skill_ids_json,
   budget_microcredits, status, mode, revision, promoted, created_at, updated_at,
   claimed_at, completed_at, withdrawn_at`;
 
@@ -76,6 +76,7 @@ export function mapMessage(row: Row): Message {
     text: toText(row['text']),
     selectionsJson: toText(row['selections_json']),
     modelId: toText(row['model_id']),
+    reasoningLevel: toText(row['reasoning_level']),
     skillIdsJson: toText(row['skill_ids_json']),
     budgetMicrocredits: toInt(row['budget_microcredits']),
     status: toText(row['status']),

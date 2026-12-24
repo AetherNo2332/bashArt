@@ -348,3 +348,77 @@ func TestTextAgentsRefuseUnauthorizedOrMalformedAssetsWithoutLeakingURL(t *testi
 type testResolverError struct{ message string }
 
 func (e *testResolverError) Error() string { return e.message }
+
+func reasoningAgentRequest(level string) map[string]any {
+	req := map[string]any{
+		"max_output_tokens": 128,
+		"messages":          []any{map[string]any{"role": "user", "content": "hello"}},
+	}
+	if level != "" {
+		req["reasoning"] = level
+	}
+	return req
+}
+
+func TestAgentAdaptersOpenAIReasoningWireShapes(t *testing.T) {
+	for _, tc := range []struct {
+		kind  string
+		level string
+		key   string
+	}{
+		{"chat-completion", "high", "reasoning_effort"},
+		{"openai-response", "medium", "reasoning"},
+	} {
+		aa := newAdapter(t, tc.kind).(api.AgentAdapter)
+		spec, err := aa.BuildAgent(context.Background(), api.AgentRequestContext{
+			BaseURL: "http://127.0.0.1", Model: "m", Request: reasoningAgentRequest(tc.level),
+		})
+		if err != nil {
+			t.Fatalf("%s BuildAgent: %v", tc.kind, err)
+		}
+		body, _ := json.Marshal(spec.Body)
+		if !strings.Contains(string(body), `"`+tc.key+`"`) || !strings.Contains(string(body), tc.level) {
+			t.Fatalf("%s body lacks %s=%s: %s", tc.kind, tc.key, tc.level, body)
+		}
+		if tc.kind == "openai-response" && !strings.Contains(string(body), `{"effort":"medium"}`) {
+			t.Fatalf("openai-response reasoning shape = %s, want reasoning:{effort}", body)
+		}
+
+		// off and absent omit the provider field entirely.
+		for _, off := range []string{"", "off"} {
+			spec, err := aa.BuildAgent(context.Background(), api.AgentRequestContext{
+				BaseURL: "http://127.0.0.1", Model: "m", Request: reasoningAgentRequest(off),
+			})
+			if err != nil {
+				t.Fatalf("%s off BuildAgent: %v", tc.kind, err)
+			}
+			body, _ := json.Marshal(spec.Body)
+			if strings.Contains(string(body), tc.key) {
+				t.Fatalf("%s off body must omit %s: %s", tc.kind, tc.key, body)
+			}
+		}
+
+		// Canonical levels outside the P1 OpenAI subset fail closed (no clamp).
+		for _, bad := range []string{"xhigh", "max", "balanced", "bogus"} {
+			if _, err := aa.BuildAgent(context.Background(), api.AgentRequestContext{
+				BaseURL: "http://127.0.0.1", Model: "m", Request: reasoningAgentRequest(bad),
+			}); err == nil {
+				t.Fatalf("%s accepted unsupported reasoning level %q", tc.kind, bad)
+			}
+		}
+	}
+}
+
+func TestAgentAdapterClaudeRejectsReasoningWithoutRoundTrip(t *testing.T) {
+	aa := newAdapter(t, "claude-api").(api.AgentAdapter)
+	if _, err := aa.BuildAgent(context.Background(), api.AgentRequestContext{
+		BaseURL: "http://127.0.0.1", Model: "m", Request: reasoningAgentRequest("low"),
+	}); err == nil {
+		t.Fatal("claude-api must reject a reasoning level until thinking round-trip exists")
+	}
+	if _, err := aa.BuildAgent(context.Background(), api.AgentRequestContext{
+		BaseURL: "http://127.0.0.1", Model: "m", Request: reasoningAgentRequest("off"),
+	}); err != nil {
+		t.Fatalf("claude-api must still accept off/absent reasoning: %v", err)
+	}
+}

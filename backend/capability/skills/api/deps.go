@@ -23,6 +23,7 @@ type SkillStore interface {
 	ReadSkillFiles(ctx context.Context, skillID, versionID string) ([]SkillPackageFile, error)
 	SaveSkillFiles(ctx context.Context, skillID, baseVersionID string, version SkillVersion, files []SkillPackageFile, updatedAt time.Time, then func(tx.Tx) error) (SaveSkillFilesResult, error)
 	UpsertUserState(ctx context.Context, userID, skillID string, favorite, added *bool, updatedAt time.Time) (UserSkillState, error)
+	AssignLibraryCategory(ctx context.Context, userID, skillID, categoryID string, updatedAt time.Time) (UserSkillState, error)
 	ListCategories(ctx context.Context, userID string) ([]SkillLibraryCategory, error)
 	CreateCategory(ctx context.Context, cat SkillLibraryCategory) (SkillLibraryCategory, error)
 	DeleteCategory(ctx context.Context, userID, id string) error

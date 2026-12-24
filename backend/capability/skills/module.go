@@ -106,6 +106,12 @@ func (m *Module) ListCategories(ctx context.Context, principal identity.Principa
 	return m.skill.ListCategories(ctx, principal)
 }
 
+// AssignLibraryCategory assigns the caller's personal library category for one
+// visible skill (empty category id clears it).
+func (m *Module) AssignLibraryCategory(ctx context.Context, principal identity.Principal, id string, categoryID string) (api.UserSkillState, error) {
+	return m.skill.AssignLibraryCategory(ctx, principal, id, categoryID)
+}
+
 // CreateCategory creates a personal library category for the caller.
 func (m *Module) CreateCategory(ctx context.Context, principal identity.Principal, in api.CreateCategoryInput) (api.SkillLibraryCategory, error) {
 	return m.skill.CreateCategory(ctx, principal, in)

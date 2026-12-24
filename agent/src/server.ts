@@ -21,6 +21,8 @@ import { contextErrorToBridge } from "./agentcore/errors.js";
 import { createSnapshotBuilder } from "./agentcore/snapshot.js";
 import { createRecoverySnapshotProvider } from "./agentcore/recovery.js";
 import { createStepContextEnricher } from "./agentcore/context.js";
+import type { LoopProvider } from "./loop/contract/ports.js";
+import { createLoopProvider } from "./loop/provider-registry.js";
 
 export type { NodeRuntimeWiring };
 
@@ -36,6 +38,7 @@ export interface WorkerRuntimeOptions {
   signal?: AbortSignal;
   log?: (line: string) => void;
   now?: () => number;
+  loopProviderFactory?: () => LoopProvider;
 }
 
 function detailSuffix(detail: Record<string, string | number | boolean | undefined> | undefined): string {
@@ -107,6 +110,7 @@ export async function runWorker(
         timeoutMs: cfg.requestTimeoutMs,
       }));
   const executeRun = options.executeRun ?? executeClaimedRun;
+  const providerFactory = options.loopProviderFactory ?? (() => createLoopProvider(config.loopProvider));
 
   try {
     await runLeaseSessions<WorkerBridge>({
@@ -121,6 +125,7 @@ export async function runWorker(
           claim,
           workRoot: config.workRoot,
           stopSignal: hardStop.signal,
+          loopProvider: providerFactory(),
           ...(options.now ? { now: options.now } : {}),
           log: (event, detail) => log(`run ${claim.run_id} ${event}${detailSuffix(detail)}`),
         }),
@@ -210,6 +215,7 @@ export function createNodeRuntimeWiring(env: Record<string, string | undefined>)
   const buildSnapshot = createSnapshotBuilder({ platform });
   const recoverySnapshot = createRecoverySnapshotProvider({ platform });
   const stepContext = createStepContextEnricher({ platform });
+  const loopProvider = createLoopProvider(config.loopProvider);
   const modelStepEnricher: ModelStepEnricher = async ({ snapshot, stepId, stepIndex, request, delegation, signal }) => {
     try {
       const enriched = await stepContext.enrich({
@@ -226,7 +232,7 @@ export function createNodeRuntimeWiring(env: Record<string, string | undefined>)
       throw new BridgeError(mapped.code, mapped.message, mapped.retryable, mapped.retryAfterMs);
     }
   };
-  return { platform, buildSnapshot, recoverySnapshot, modelStepEnricher };
+  return { platform, buildSnapshot, recoverySnapshot, modelStepEnricher, loopProvider };
 }
 
 async function runCliMain(env: Record<string, string | undefined>): Promise<number> {

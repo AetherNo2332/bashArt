@@ -8,9 +8,9 @@
 // backwards). Pending events stay queued until the server accepts them.
 
 import { createHash } from "node:crypto";
-import { BridgeError } from "../bridge.js";
-import type { BridgeEvent, EventsResult, Lease } from "../frames.js";
-import { RunFailure } from "./run-error.js";
+import { BridgeError } from "../../bridge.js";
+import type { BridgeEvent, EventsResult, Lease } from "../../frames.js";
+import { RunFailure } from "../../worker/run-error.js";
 
 export interface EventsBridge {
   events(lease: Lease, events: BridgeEvent[], signal?: AbortSignal): Promise<EventsResult>;

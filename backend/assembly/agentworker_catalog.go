@@ -16,6 +16,7 @@ import (
 	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/capability/logicalmodel/reasoning"
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
 	agentcontextapi "bashart/backend/foundation/turncontext"
@@ -53,6 +54,7 @@ const (
 // the profile endpoint. *logicalmodel.Module satisfies it.
 type AgentWorkerModelCatalog interface {
 	Models(ctx context.Context, includeArchived bool) ([]logicalmodelapi.LogicalModel, error)
+	Revision(ctx context.Context, id string) (logicalmodelapi.Revision, error)
 }
 
 // AgentWorkerOwnerDirectory is the trusted Identity seam used by the platform
@@ -257,6 +259,9 @@ type agentWorkerModelView struct {
 	ID            string `json:"id"`
 	Capability    string `json:"capability"`
 	ContextWindow int    `json:"context_window"`
+	// Reasoning is the active revision's protocol-neutral reasoning
+	// declaration; absent when the revision does not declare one.
+	Reasoning *logicalmodelapi.ReasoningCapability `json:"reasoning,omitempty"`
 }
 
 // agentWorkerToolView projects a live catalog spec into the profile response.
@@ -455,6 +460,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 		seenCodes[model.Code] = true
 		models = append(models, agentWorkerModelView{
 			ID: model.Code, Capability: "text", ContextWindow: h.limits.ContextWindow,
+			Reasoning: h.agentWorkerModelReasoning(r.Context(), model),
 		})
 	}
 
@@ -478,6 +484,24 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 		OwnerActive: true, ScopeEnabled: scopeEnabled, Models: models,
 		Limits: h.limits, Tools: tools,
 	})
+}
+
+// agentWorkerModelReasoning reads the active revision's reasoning declaration
+// for a model view. A missing declaration is simply absent; the block shape is
+// already validated when the immutable revision is published.
+func (h *AgentWorkerPlatform) agentWorkerModelReasoning(ctx context.Context, model logicalmodelapi.LogicalModel) *logicalmodelapi.ReasoningCapability {
+	if h.models == nil || model.ActiveRevisionID == "" {
+		return nil
+	}
+	revision, err := h.models.Revision(ctx, model.ActiveRevisionID)
+	if err != nil {
+		return nil
+	}
+	capability, present, err := reasoning.Parse(revision.CapabilitySpecJSON)
+	if err != nil || !present {
+		return nil
+	}
+	return &capability
 }
 
 func (h *AgentWorkerPlatform) agentWorkerInactiveProfile() agentWorkerProfileResponse {

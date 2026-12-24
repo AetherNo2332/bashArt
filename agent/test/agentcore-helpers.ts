@@ -137,6 +137,7 @@ export function makeMessage(overrides: Partial<Message> = {}): Message {
     text: "please review the selected asset",
     selectionsJson: "[]",
     modelId: "",
+    reasoningLevel: "",
     skillIdsJson: "[]",
     budgetMicrocredits: 0,
     status: "claimed",

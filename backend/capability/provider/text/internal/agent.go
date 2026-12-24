@@ -67,7 +67,8 @@ type agentRequest struct {
 		Description string          `json:"description"`
 		InputSchema json.RawMessage `json:"input_schema"`
 	} `json:"resolved_tools"`
-	MaxOutputTokens int `json:"max_output_tokens"`
+	MaxOutputTokens int    `json:"max_output_tokens"`
+	Reasoning       string `json:"reasoning"`
 }
 
 func decodeAgentRequest(request map[string]any) (agentRequest, error) {
@@ -83,6 +84,18 @@ func decodeAgentRequest(request map[string]any) (agentRequest, error) {
 		return agentRequest{}, fmt.Errorf("%w: agent request requires messages", api.ErrInvalidRequest)
 	}
 	return out, nil
+}
+
+// openAIReasoningEffort maps one canonical Pi reasoning level onto the OpenAI
+// wire vocabulary for the two supported text protocols. P1 accepts only the
+// reasoning_effort subset (minimal/low/medium/high); "off"/absent omit the
+// field at the call site. Anything else fails closed — never silently clamped.
+func openAIReasoningEffort(kind, level string) (string, error) {
+	switch level {
+	case "minimal", "low", "medium", "high":
+		return level, nil
+	}
+	return "", fmt.Errorf("%w: reasoning level %q is not supported by the %s protocol", api.ErrInvalidRequest, level, kind)
 }
 
 // validCanonicalID mirrors the TS ID_RE: an ASCII identifier, never a URL, a
@@ -344,6 +357,7 @@ func (a *Adapter) buildAgent(ctx context.Context, c api.AgentRequestContext, res
 		return api.RequestSpec{}, fmt.Errorf("%w: model is required", api.ErrInvalidRequest)
 	}
 	spec := api.RequestSpec{Method: "POST", ContentType: "application/json", Headers: map[string]string{}}
+	reasoning := strings.TrimSpace(req.Reasoning)
 	switch a.kind {
 	case "chat-completion":
 		spec.Path = "/v1/chat/completions"
@@ -408,6 +422,13 @@ func (a *Adapter) buildAgent(ctx context.Context, c api.AgentRequestContext, res
 		if tools := chatTools(req); len(tools) > 0 {
 			body["tools"] = tools
 		}
+		if reasoning != "" && reasoning != "off" {
+			effort, err := openAIReasoningEffort(a.kind, reasoning)
+			if err != nil {
+				return api.RequestSpec{}, err
+			}
+			body["reasoning_effort"] = effort
+		}
 		spec.Body = body
 	case "openai-response":
 		spec.Path = "/v1/responses"
@@ -455,8 +476,21 @@ func (a *Adapter) buildAgent(ctx context.Context, c api.AgentRequestContext, res
 		if len(tools) > 0 {
 			body["tools"] = tools
 		}
+		if reasoning != "" && reasoning != "off" {
+			effort, err := openAIReasoningEffort(a.kind, reasoning)
+			if err != nil {
+				return api.RequestSpec{}, err
+			}
+			body["reasoning"] = map[string]any{"effort": effort}
+		}
 		spec.Body = body
 	case "claude-api":
+		// Claude extended thinking needs the thinking block and its signature
+		// to round-trip through the transcript; this slice has no thinking
+		// round-trip, so a reasoning level is refused rather than dropped.
+		if reasoning != "" && reasoning != "off" {
+			return api.RequestSpec{}, fmt.Errorf("%w: claude-api reasoning requires thinking round-trip support and is not enabled", api.ErrInvalidRequest)
+		}
 		spec.Path = "/v1/messages"
 		spec.Headers["anthropic-version"] = "2023-06-01"
 		body := map[string]any{"model": c.Model, "max_tokens": 4096}

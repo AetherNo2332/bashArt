@@ -18,8 +18,8 @@ import (
 	"bashart/backend/capability/agentgateway/operations"
 	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
-	"bashart/backend/foundation/sqldb"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
 	agentcontextapi "bashart/backend/foundation/turncontext"
@@ -110,9 +110,10 @@ func (o *agentWorkerTestOwners) authorizedCalls() []identityapi.AccessRequest {
 }
 
 type agentWorkerTestModels struct {
-	mu    sync.Mutex
-	items []logicalmodelapi.LogicalModel
-	err   error
+	mu        sync.Mutex
+	items     []logicalmodelapi.LogicalModel
+	revisions map[string]logicalmodelapi.Revision
+	err       error
 }
 
 func (m *agentWorkerTestModels) Models(context.Context, bool) ([]logicalmodelapi.LogicalModel, error) {
@@ -122,6 +123,19 @@ func (m *agentWorkerTestModels) Models(context.Context, bool) ([]logicalmodelapi
 		return nil, m.err
 	}
 	return append([]logicalmodelapi.LogicalModel(nil), m.items...), nil
+}
+
+func (m *agentWorkerTestModels) Revision(_ context.Context, id string) (logicalmodelapi.Revision, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return logicalmodelapi.Revision{}, m.err
+	}
+	revision, ok := m.revisions[id]
+	if !ok {
+		return logicalmodelapi.Revision{}, logicalmodelapi.ErrNotFound
+	}
+	return revision, nil
 }
 
 func agentWorkerTestDefaultModels() []logicalmodelapi.LogicalModel {

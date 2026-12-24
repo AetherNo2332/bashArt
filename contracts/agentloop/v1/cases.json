@@ -1,0 +1,608 @@
+{
+  "contract": "agentloop/v1",
+  "valid": [
+    {
+      "name": "reasoning_level minimal",
+      "type": "ReasoningLevel",
+      "value": "minimal"
+    },
+    {
+      "name": "stop_reason tool_use",
+      "type": "StopReason",
+      "value": "tool_use"
+    },
+    {
+      "name": "error code stale_checkpoint",
+      "type": "ErrorCode",
+      "value": "stale_checkpoint"
+    },
+    {
+      "name": "compaction reason overflow",
+      "type": "CompactionReason",
+      "value": "overflow"
+    },
+    {
+      "name": "asset kind image",
+      "type": "AssetKind",
+      "value": "image"
+    },
+    {
+      "name": "text part",
+      "type": "TextPart",
+      "value": { "type": "text", "text": "hello" }
+    },
+    {
+      "name": "asset part with optional metadata",
+      "type": "AssetPart",
+      "value": {
+        "type": "asset",
+        "ref": "asset-1",
+        "version": "v3",
+        "kind": "image",
+        "mime_type": "image/png",
+        "alt": "storyboard frame"
+      }
+    },
+    {
+      "name": "tool call part",
+      "type": "ToolCallPart",
+      "value": {
+        "type": "tool_call",
+        "call_id": "call-1",
+        "name": "canvas.read",
+        "args": { "id": "node-1" }
+      }
+    },
+    {
+      "name": "content part is text or asset only",
+      "type": "ContentPart",
+      "value": { "type": "text", "text": "ok" }
+    },
+    {
+      "name": "transcript part supports tool_call",
+      "type": "TranscriptPart",
+      "value": {
+        "type": "tool_call",
+        "call_id": "call-1",
+        "name": "canvas.read",
+        "args": {}
+      }
+    },
+    {
+      "name": "tool call",
+      "type": "ToolCall",
+      "value": { "call_id": "call-1", "name": "canvas.read", "args": {} }
+    },
+    {
+      "name": "usage includes optional cache counters",
+      "type": "Usage",
+      "value": {
+        "input_tokens": 120,
+        "output_tokens": 30,
+        "cached_tokens": 20,
+        "cache_write_tokens": 10
+      }
+    },
+    {
+      "name": "model ref",
+      "type": "ModelRef",
+      "value": { "id": "text-a" }
+    },
+    {
+      "name": "tool declaration has no approval policy",
+      "type": "ToolDeclaration",
+      "value": {
+        "name": "canvas.read",
+        "description": "Read a canvas node",
+        "input_schema": { "type": "object", "properties": { "id": { "type": "string" } } }
+      }
+    },
+    {
+      "name": "user transcript message",
+      "type": "TranscriptMessage",
+      "value": { "role": "user", "parts": [{ "type": "text", "text": "make a shot" }] }
+    },
+    {
+      "name": "assistant transcript message with tool call",
+      "type": "TranscriptMessage",
+      "value": {
+        "role": "assistant",
+        "parts": [
+          { "type": "text", "text": "checking" },
+          {
+            "type": "tool_call",
+            "call_id": "call-1",
+            "name": "canvas.read",
+            "args": { "id": "node-1" }
+          }
+        ]
+      }
+    },
+    {
+      "name": "tool transcript message carries call_id is_error and parts",
+      "type": "TranscriptMessage",
+      "value": {
+        "role": "tool",
+        "call_id": "call-1",
+        "is_error": false,
+        "parts": [{ "type": "text", "text": "node content" }]
+      }
+    },
+    {
+      "name": "execute tool input",
+      "type": "ExecuteToolInput",
+      "value": { "call_id": "call-1", "name": "canvas.read", "args": { "id": "node-1" } }
+    },
+    {
+      "name": "tool result success",
+      "type": "ToolResult",
+      "value": { "content": [{ "type": "text", "text": "done" }], "is_error": false }
+    },
+    {
+      "name": "tool result classified error without cost",
+      "type": "ToolResult",
+      "value": {
+        "content": [{ "type": "text", "text": "lease lost" }],
+        "is_error": true,
+        "code": "lease_lost"
+      }
+    },
+    {
+      "name": "loop run input off reasoning omits field",
+      "type": "LoopRunInput",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [
+          {
+            "role": "user",
+            "parts": [{ "type": "text", "text": "continue" }]
+          },
+          {
+            "role": "assistant",
+            "parts": [
+              {
+                "type": "tool_call",
+                "call_id": "call-1",
+                "name": "canvas.read",
+                "args": { "id": "node-1" }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "call_id": "call-1",
+            "is_error": false,
+            "parts": [{ "type": "text", "text": "ok" }]
+          }
+        ],
+        "input": "next",
+        "continue": false,
+        "tools": [
+          {
+            "name": "canvas.read",
+            "description": "Read a canvas node",
+            "input_schema": { "type": "object" }
+          }
+        ],
+        "max_steps": 12,
+        "max_output_tokens": 4096,
+        "context_window": 131072,
+        "model": { "id": "text-a" }
+      }
+    },
+    {
+      "name": "loop run input with frozen reasoning level",
+      "type": "LoopRunInput",
+      "value": {
+        "run_id": "run-2",
+        "work_dir": "/tmp/run-2",
+        "transcript": [],
+        "input": "solve it",
+        "continue": true,
+        "tools": [],
+        "max_steps": 4,
+        "max_output_tokens": 1024,
+        "context_window": 32768,
+        "model": { "id": "text-b" },
+        "reasoning_level": "xhigh",
+        "system_prompt": "runtime-only system prompt"
+      }
+    },
+    {
+      "name": "model turn input",
+      "type": "ModelTurnInput",
+      "value": {
+        "messages": [
+          { "role": "user", "parts": [{ "type": "text", "text": "hi" }] }
+        ],
+        "tools": ["canvas.read"],
+        "max_output_tokens": 512
+      }
+    },
+    {
+      "name": "loop run input carries neutral recovery context and injected marker",
+      "type": "LoopRunInput",
+      "value": {
+        "run_id": "run-3",
+        "work_dir": "/tmp/run-3",
+        "transcript": [
+          {
+            "role": "injected",
+            "entry_id": "e3",
+            "message_id": "msg_context",
+            "parts": [{ "type": "text", "text": "injected context" }]
+          },
+          {
+            "role": "assistant",
+            "entry_id": "e4",
+            "parts": [{ "type": "text", "text": "after checkpoint" }]
+          }
+        ],
+        "input": "hi",
+        "continue": true,
+        "tools": [],
+        "max_steps": 4,
+        "max_output_tokens": 1024,
+        "context_window": 32768,
+        "model": { "id": "text-b" },
+        "recovery_checkpoint": {
+          "id": "ck_old",
+          "summary": "old summary",
+          "through_entry_id": "e2",
+          "confirmed_seq": 1
+        },
+        "recovered_tool_batch": {
+          "batch_id": "tb_1",
+          "calls": [
+            { "call_id": "c1", "name": "canvas.read", "args": { "x": 1 } }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "result": {
+                "content": [{ "type": "text", "text": "first" }],
+                "is_error": false
+              }
+            }
+          ],
+          "from_index": 0,
+          "disposition": "complete"
+        }
+      }
+    },
+    {
+      "name": "model turn result without thinking",
+      "type": "ModelTurnResult",
+      "value": {
+        "text": "done",
+        "parts": [{ "type": "text", "text": "done" }],
+        "tool_calls": [],
+        "stop_reason": "stop",
+        "usage": { "input_tokens": 10, "output_tokens": 4 }
+      }
+    },
+    {
+      "name": "loop outcome succeeded",
+      "type": "LoopOutcome",
+      "value": { "status": "succeeded", "final_text": "done" }
+    },
+    {
+      "name": "loop outcome failed closed code",
+      "type": "LoopOutcome",
+      "value": { "status": "failed", "code": "budget_exhausted", "message": "budget exhausted" }
+    },
+    {
+      "name": "loop outcome canceled",
+      "type": "LoopOutcome",
+      "value": { "status": "canceled" }
+    },
+    {
+      "name": "compaction candidate with neutral index",
+      "type": "CompactionCandidate",
+      "value": {
+        "reason": "budget",
+        "summary": "earlier steps summarized",
+        "replaces_through_index": 2,
+        "tokens_before": 90000,
+        "tokens_after": 12000
+      }
+    },
+    {
+      "name": "loop capabilities handshake",
+      "type": "LoopCapabilities",
+      "value": {
+        "tool_ordering": "sequential",
+        "durable_session": "none",
+        "resume_from_transcript": true,
+        "compaction": "external",
+        "parallel_tool_calls": false
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "run input rejects permission_mode",
+      "type": "LoopRunInput",
+      "reason": "permission policy belongs to host/Go, not loop input",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m" },
+        "permission_mode": "auto"
+      }
+    },
+    {
+      "name": "run input rejects max_cost_microcredits",
+      "type": "LoopRunInput",
+      "reason": "cost budget is owned by host/Go",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m" },
+        "max_cost_microcredits": 100
+      }
+    },
+    {
+      "name": "run input rejects run steering",
+      "type": "LoopRunInput",
+      "reason": "v1 has no steering port",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m" },
+        "steer": ["interject"]
+      }
+    },
+    {
+      "name": "tool declaration rejects approval policy",
+      "type": "ToolDeclaration",
+      "reason": "tools are neutral declarations; approval is host/Go only",
+      "value": {
+        "name": "canvas.write",
+        "description": "write",
+        "input_schema": { "type": "object" },
+        "approval": "always"
+      }
+    },
+    {
+      "name": "run input rejects provider native reasoning level",
+      "type": "LoopRunInput",
+      "reason": "canonical vocabulary only; no clamp or provider token",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m" },
+        "reasoning_level": "off"
+      }
+    },
+    {
+      "name": "assistant transcript rejects thinking part",
+      "type": "TranscriptMessage",
+      "reason": "thinking blocks are not part of v1",
+      "value": {
+        "role": "assistant",
+        "parts": [{ "type": "thinking", "thinking": "secret thought", "signature": "sig" }]
+      }
+    },
+    {
+      "name": "model turn result rejects thinking field",
+      "type": "ModelTurnResult",
+      "reason": "thinking is not returned across the provider boundary",
+      "value": {
+        "text": "done",
+        "parts": [{ "type": "text", "text": "done" }],
+        "tool_calls": [],
+        "stop_reason": "stop",
+        "usage": { "input_tokens": 1, "output_tokens": 1 },
+        "thinking": "hidden"
+      }
+    },
+    {
+      "name": "model turn result rejects unknown stop reason",
+      "type": "ModelTurnResult",
+      "reason": "stop_reason is the closed frames.ts vocabulary",
+      "value": {
+        "text": "done",
+        "parts": [],
+        "tool_calls": [],
+        "stop_reason": "aborted",
+        "usage": { "input_tokens": 1, "output_tokens": 1 }
+      }
+    },
+    {
+      "name": "usage rejects cost field",
+      "type": "Usage",
+      "reason": "cost is owned by host/Go",
+      "value": { "input_tokens": 1, "output_tokens": 1, "cost": 3 }
+    },
+    {
+      "name": "tool transcript requires call_id",
+      "type": "TranscriptMessage",
+      "reason": "tool message must round-trip call_id",
+      "value": {
+        "role": "tool",
+        "is_error": false,
+        "parts": [{ "type": "text", "text": "result" }]
+      }
+    },
+    {
+      "name": "tool transcript requires is_error",
+      "type": "TranscriptMessage",
+      "reason": "tool message must round-trip is_error",
+      "value": {
+        "role": "tool",
+        "call_id": "call-1",
+        "parts": [{ "type": "text", "text": "result" }]
+      }
+    },
+    {
+      "name": "tool transcript rejects thinking part",
+      "type": "TranscriptMessage",
+      "reason": "thinking is closed out of tool content",
+      "value": {
+        "role": "tool",
+        "call_id": "call-1",
+        "is_error": false,
+        "parts": [{ "type": "thinking", "text": "hidden" }]
+      }
+    },
+    {
+      "name": "tool result rejects unknown code",
+      "type": "ToolResult",
+      "reason": "failed code is the closed ErrorCode vocabulary",
+      "value": { "content": [], "is_error": true, "code": "made_up_code" }
+    },
+    {
+      "name": "loop outcome rejects unknown failure code",
+      "type": "LoopOutcome",
+      "reason": "failed code must align with RunFailure/toTerminalError",
+      "value": { "status": "failed", "code": "steer_denied", "message": "no" }
+    },
+    {
+      "name": "compaction candidate rejects Pi entry id",
+      "type": "CompactionCandidate",
+      "reason": "Pi entry ids stay inside loop/pi; neutral index only",
+      "value": {
+        "reason": "budget",
+        "summary": "sum",
+        "replaces_through_index": 1,
+        "tokens_before": 10,
+        "tokens_after": 5,
+        "through_entry_id": "pi-entry-id"
+      }
+    },
+    {
+      "name": "compaction candidate rejects missing reason",
+      "type": "CompactionCandidate",
+      "reason": "candidate must carry neutral reason",
+      "value": {
+        "summary": "sum",
+        "replaces_through_index": 1,
+        "tokens_before": 10,
+        "tokens_after": 5
+      }
+    },
+    {
+      "name": "loop capabilities are closed and fixed",
+      "type": "LoopCapabilities",
+      "reason": "host capability handshake is fail-closed",
+      "value": {
+        "tool_ordering": "parallel",
+        "durable_session": "none",
+        "resume_from_transcript": true,
+        "compaction": "external",
+        "parallel_tool_calls": false
+      }
+    },
+    {
+      "name": "unknown field rejected on execute tool input",
+      "type": "ExecuteToolInput",
+      "reason": "strict object",
+      "value": { "call_id": "c1", "name": "n", "args": {}, "approval": "allow" }
+    },
+    {
+      "name": "unknown field rejected on tool result",
+      "type": "ToolResult",
+      "reason": "strict object",
+      "value": { "content": [], "is_error": false, "approved": true }
+    },
+    {
+      "name": "run input rejects fake model capability block",
+      "type": "LoopRunInput",
+      "reason": "selected reasoning level is not a model capability",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m", "capabilities": { "reasoning": false } }
+      }
+    },
+    {
+      "name": "run input rejects non-string system_prompt",
+      "type": "LoopRunInput",
+      "reason": "runtime-only system_prompt is a validated neutral field",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m" },
+        "system_prompt": 42
+      }
+    },
+    {
+      "name": "run input rejects recovered batch unknown disposition",
+      "type": "LoopRunInput",
+      "reason": "recovered batch disposition is closed",
+      "value": {
+        "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
+        "transcript": [],
+        "input": "hi",
+        "continue": false,
+        "tools": [],
+        "max_steps": 1,
+        "max_output_tokens": 1,
+        "context_window": 1,
+        "model": { "id": "m" },
+        "recovered_tool_batch": {
+          "batch_id": "tb_1",
+          "calls": [],
+          "results": [],
+          "from_index": 0,
+          "disposition": "pending"
+        }
+      }
+    },
+    {
+      "name": "model turn input rejects non-positive max_output_tokens",
+      "type": "ModelTurnInput",
+      "reason": "proposed max tokens must be a positive integer",
+      "value": {
+        "messages": [],
+        "tools": [],
+        "max_output_tokens": 0
+      }
+    }
+  ]
+}

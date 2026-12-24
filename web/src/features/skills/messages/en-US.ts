@@ -51,6 +51,9 @@ const messages = {
   'skills.card.menu.remove': 'Remove',
   'skills.card.menu.delete': 'Delete',
   'skills.card.summaryEmpty': 'No summary',
+  'skills.card.libraryCategory': 'Personal category',
+  'skills.card.libraryCategory.none': 'Uncategorized',
+  'skills.card.libraryCategoryUpdateFailed': 'Failed to update personal category. Please retry.',
 
   'skills.detail.files': 'Files',
   'skills.detail.view.markdown': 'Markdown',

@@ -14,6 +14,7 @@ import (
 	"bashart/backend/capability/logicalmodel/catalog"
 	"bashart/backend/capability/logicalmodel/defaultmodels"
 	"bashart/backend/capability/logicalmodel/group"
+	"bashart/backend/capability/logicalmodel/reasoning"
 	"bashart/backend/capability/logicalmodel/routing"
 	"bashart/backend/foundation/tx"
 )
@@ -260,6 +261,11 @@ func (m *Module) ArchiveModel(ctx context.Context, actor, id string) error {
 // PublishRevision atomically creates the next immutable revision.
 func (m *Module) PublishRevision(ctx context.Context, actor, modelID, capabilitySpecJSON, defaultOptionsJSON string) (api.Revision, error) {
 	if err := requireActor(actor); err != nil {
+		return api.Revision{}, err
+	}
+	// The reasoning declaration is part of the revision's capability promise;
+	// validate its shape before the immutable row is written.
+	if err := reasoning.Validate(capabilitySpecJSON); err != nil {
 		return api.Revision{}, err
 	}
 	revision, err := m.catalog.Publish(ctx, modelID, capabilitySpecJSON, defaultOptionsJSON, actor)

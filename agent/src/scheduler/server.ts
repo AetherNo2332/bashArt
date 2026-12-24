@@ -32,6 +32,7 @@ import type {
   RunSessionFactory,
 } from "./types.js";
 import type { ToolRuntimeFactory } from "./tool-runtime.js";
+import type { LoopProvider } from "../loop/contract/ports.js";
 
 export interface PrivateServerInfo {
   server: Server;
@@ -150,6 +151,7 @@ export interface NodeRuntimeOptions {
   toolRuntimeFactory?: ToolRuntimeFactory;
   executeRun?: ExecuteRun;
   createSession?: RunSessionFactory;
+  loopProvider?: LoopProvider;
   approvalPollMs?: number;
   /** Injections for tests/main; otherwise constructed from env + Go platform. */
   store?: AgentStore;
@@ -184,6 +186,7 @@ export interface NodeRuntimeWiring {
   toolRuntimeFactory?: ToolRuntimeFactory;
   executeRun?: ExecuteRun;
   createSession?: RunSessionFactory;
+  loopProvider?: LoopProvider;
   approvalPollMs?: number;
   store?: AgentStore;
   platform?: PlatformPort;
@@ -302,6 +305,7 @@ export async function runNodeRuntime(
       ...(options.toolRuntimeFactory ? { toolRuntimeFactory: options.toolRuntimeFactory } : {}),
       ...(options.executeRun ? { executeRun: options.executeRun } : {}),
       ...(options.createSession ? { createSession: options.createSession } : {}),
+      ...(options.loopProvider ? { loopProvider: options.loopProvider } : {}),
       ...(options.approvalPollMs !== undefined ? { approvalPollMs: options.approvalPollMs } : {}),
       pollIntervalMs: config.pollIntervalMs,
       claimRetryMs: config.claimRetryMs,

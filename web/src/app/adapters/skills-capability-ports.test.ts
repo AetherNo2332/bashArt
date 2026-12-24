@@ -29,7 +29,6 @@ function makeSummary(overrides: Partial<SkillSummaryDTO> = {}): SkillSummaryDTO 
     isFavorite: true,
     isAdded: false,
     libraryCategoryId: 'lib-1',
-    agentMode: '',
     createdAt: '2026-12-20T00:00:00Z',
     updatedAt: '2026-12-21T12:30:00Z',
     ...overrides,
@@ -96,6 +95,7 @@ function makeAdapter(overrides: Partial<SkillsAdapter> = {}): SkillsAdapter {
     unfavoriteSkill: unused,
     addSkill: unused,
     removeSkill: unused,
+    setLibraryCategory: unused,
     listCategories: unused,
     createCategory: unused,
     deleteCategory: unused,
@@ -162,6 +162,7 @@ describe('createSkillsCapabilityPorts', () => {
         name: 'Writer',
         author: 'user-1',
         category: 'cat-1',
+        libraryCategoryId: 'lib-1',
         summary: 'Draft scenes',
         description: 'Draft scenes',
         kind: 'user',
@@ -180,6 +181,7 @@ describe('createSkillsCapabilityPorts', () => {
         name: 'Writer',
         author: 'user-2',
         category: 'lib-9',
+        libraryCategoryId: 'lib-9',
         summary: 'Draft scenes',
         description: 'Draft scenes',
         kind: 'marketplace',
@@ -324,7 +326,6 @@ describe('createSkillsCapabilityPorts', () => {
           isFavorite: true,
           isAdded: false,
           libraryCategoryId: '',
-          agentMode: '',
           updatedAt: '2026-12-21T00:00:00Z',
         }
       },
@@ -335,7 +336,6 @@ describe('createSkillsCapabilityPorts', () => {
           isFavorite: false,
           isAdded: false,
           libraryCategoryId: '',
-          agentMode: '',
           updatedAt: '2026-12-21T00:00:00Z',
         }
       },
@@ -346,7 +346,6 @@ describe('createSkillsCapabilityPorts', () => {
           isFavorite: false,
           isAdded: true,
           libraryCategoryId: '',
-          agentMode: '',
           updatedAt: '2026-12-21T00:00:00Z',
         }
       },
@@ -357,7 +356,6 @@ describe('createSkillsCapabilityPorts', () => {
           isFavorite: false,
           isAdded: false,
           libraryCategoryId: '',
-          agentMode: '',
           updatedAt: '2026-12-21T00:00:00Z',
         }
       },
@@ -380,6 +378,30 @@ describe('createSkillsCapabilityPorts', () => {
     expect(await ports.toggleFavorite('skill-1', false)).toBe(false)
     expect(await ports.toggleAdded('skill-1', true)).toBe(true)
     expect(await ports.toggleAdded('skill-1', false)).toBe(false)
+  })
+
+  test('setLibraryCategory 真实转发并返回服务端分类归属', async () => {
+    const calls: Array<{ skillId: string; input: { libraryCategoryId: string } }> = []
+    const adapter = makeAdapter({
+      async setLibraryCategory(skillId, input) {
+        calls.push({ skillId, input })
+        return {
+          userId: 'user-1',
+          skillId,
+          isFavorite: true,
+          isAdded: false,
+          libraryCategoryId: input.libraryCategoryId,
+          updatedAt: '2026-12-24T00:00:00Z',
+        }
+      },
+    })
+    const ports = createSkillsCapabilityPorts(adapter, { accountScope: 'user-1' })
+    expect(await ports.setLibraryCategory('skill-1', 'cat-9')).toEqual({ libraryCategoryId: 'cat-9' })
+    expect(await ports.setLibraryCategory('skill-1', '')).toEqual({ libraryCategoryId: '' })
+    expect(calls).toEqual([
+      { skillId: 'skill-1', input: { libraryCategoryId: 'cat-9' } },
+      { skillId: 'skill-1', input: { libraryCategoryId: '' } },
+    ])
   })
 
   test('listCategories 按 public 取平台策划分类、其余范围取个人分类', async () => {
@@ -538,6 +560,7 @@ describe('createSkillsCapabilityPorts', () => {
       updateSkill: async () => false,
       toggleFavorite: async (_id, fav) => fav,
       toggleAdded: async (_id, added) => added,
+      setLibraryCategory: async (_skillId, categoryId) => ({ libraryCategoryId: categoryId }),
       listCategories: async () => [],
       readSkillFiles: async () => [],
       saveSkillFiles: async () => null,

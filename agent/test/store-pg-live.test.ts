@@ -104,12 +104,12 @@ test('PG live: migrations, concurrency, FOR UPDATE takeover fencing, events, cle
     const migrationDb = createPgDb({ connectionString: DSN, schema });
     try {
       const first = await applyMigrations(migrationDb);
-      assert.deepEqual(first.applied, ['0001', '0002']);
+      assert.deepEqual(first.applied, ['0001', '0002', '0003']);
       const second = await applyMigrations(migrationDb);
       assert.deepEqual(second.applied, []);
-      assert.deepEqual(second.skipped, ['0001', '0002']);
+      assert.deepEqual(second.skipped, ['0001', '0002', '0003']);
       const status = await schemaStatus(migrationDb);
-      assert.equal(status.currentVersion, '0002');
+      assert.equal(status.currentVersion, '0003');
       assert.deepEqual(status.pending, []);
       assert.deepEqual(status.checksumMismatches, []);
       const tables = await migrationDb.query<{ table_name: string }>(

@@ -34,14 +34,14 @@ test('migrations: 12 tables + Node tables, ledger, idempotent repeat, status and
     try {
       const before = await schemaStatus(db);
       assert.equal(before.currentVersion, null);
-      assert.deepEqual(before.pending, ['0001', '0002']);
+      assert.deepEqual(before.pending, ['0001', '0002', '0003']);
       await expectCode(assertSchemaCurrent(db), 'invalid');
       await expectCode(createAgentStore({ db, ownerGate: () => true, runOccupancy: () => false }), 'invalid');
 
       const first = await applyMigrations(db);
-      assert.deepEqual(first.applied, ['0001', '0002']);
+      assert.deepEqual(first.applied, ['0001', '0002', '0003']);
       assert.deepEqual(first.skipped, []);
-      assert.equal(first.currentVersion, '0002');
+      assert.equal(first.currentVersion, '0003');
       const tables = await db.query<{ name: string }>(`SELECT name FROM sqlite_master WHERE type='table' ORDER BY name`);
       const names = tables.map((row) => row.name);
       for (const table of [
@@ -70,19 +70,19 @@ test('migrations: 12 tables + Node tables, ledger, idempotent repeat, status and
 
       const second = await applyMigrations(db);
       assert.deepEqual(second.applied, []);
-      assert.deepEqual(second.skipped, ['0001', '0002']);
-      assert.equal(second.currentVersion, '0002');
+      assert.deepEqual(second.skipped, ['0001', '0002', '0003']);
+      assert.equal(second.currentVersion, '0003');
 
       const status = await schemaStatus(db);
-      assert.equal(status.currentVersion, '0002');
-      assert.equal(status.latestVersion, '0002');
+      assert.equal(status.currentVersion, '0003');
+      assert.equal(status.latestVersion, '0003');
       assert.deepEqual(status.pending, []);
       assert.deepEqual(status.checksumMismatches, []);
-      assert.equal(status.applied.length, 2);
+      assert.equal(status.applied.length, 3);
       assert.equal(status.applied[0]!.source, 'node');
-      assert.equal(await assertSchemaCurrent(db).then((s) => s.currentVersion), '0002');
+      assert.equal(await assertSchemaCurrent(db).then((s) => s.currentVersion), '0003');
       const meta = await db.query<{ key: string; value: string }>(`SELECT key, value FROM agent_meta ORDER BY key`);
-      assert.equal(meta.find((m) => m.key === 'schema_version')?.value, '0002');
+      assert.equal(meta.find((m) => m.key === 'schema_version')?.value, '0003');
       assert.equal(meta.find((m) => m.key === 'schema_source')?.value, 'node');
     } finally {
       await db.close();
@@ -339,15 +339,15 @@ test('migration CLI: up twice, status, export/import and runtime-credential refu
     let result = runCli(['up'], { ...envBase, BASHART_AGENT_MIGRATION_SQLITE_PATH: path });
     assert.equal(result.status, 0, result.stderr);
     const first = JSON.parse(result.stdout.trim()) as { applied: string[]; currentVersion: string };
-    assert.deepEqual(first.applied, ['0001', '0002']);
-    assert.equal(first.currentVersion, '0002');
+    assert.deepEqual(first.applied, ['0001', '0002', '0003']);
+    assert.equal(first.currentVersion, '0003');
     result = runCli(['up'], { ...envBase, BASHART_AGENT_MIGRATION_SQLITE_PATH: path });
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual((JSON.parse(result.stdout.trim()) as { applied: string[] }).applied, []);
     result = runCli(['status'], { ...envBase, BASHART_AGENT_MIGRATION_SQLITE_PATH: path });
     assert.equal(result.status, 0, result.stderr);
     const status = JSON.parse(result.stdout.trim()) as { currentVersion: string; pending: string[] };
-    assert.equal(status.currentVersion, '0002');
+    assert.equal(status.currentVersion, '0003');
     assert.deepEqual(status.pending, []);
 
     // Seed a session through the library, then export via the CLI.

@@ -5,6 +5,7 @@
 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { parseLoopProviderId, type LoopProviderId } from "../loop/provider-selection.js";
 
 export interface WorkerConfig {
   endpoint: string;
@@ -19,6 +20,8 @@ export interface WorkerConfig {
   workRoot: string;
   /** Time active runs may keep going after shutdown before local work is aborted. */
   drainGraceMs: number;
+  /** Closed loop provider selection; unknown values are a startup error. */
+  loopProvider: LoopProviderId;
 }
 
 export class WorkerConfigError extends Error {
@@ -72,6 +75,9 @@ export function readWorkerConfig(env: Record<string, string | undefined>): Worke
   const rawWorkRoot = (env["BASHART_AGENT_WORK_ROOT"] ?? "").trim();
   if (rawWorkRoot.includes("\0")) throw new WorkerConfigError("BASHART_AGENT_WORK_ROOT is not a valid path");
   const workRoot = rawWorkRoot ? resolve(rawWorkRoot) : join(tmpdir(), "bashart-agent-worker");
+  const loopProvider = parseLoopProviderId(env["BASHART_AGENT_LOOP_PROVIDER"], (message) => {
+    throw new WorkerConfigError(message);
+  });
 
   return {
     endpoint: url.toString().replace(/\/+$/, ""),
@@ -84,5 +90,6 @@ export function readWorkerConfig(env: Record<string, string | undefined>): Worke
     requestTimeoutMs,
     workRoot,
     drainGraceMs,
+    loopProvider,
   };
 }

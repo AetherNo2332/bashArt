@@ -1,11 +1,17 @@
-import { Check, Heart, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
+import { Check, FolderOpen, Heart, MoreHorizontal, Plus, Sparkles } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { Dropdown, DropdownItem, DropdownSeparator } from '@/shared/ui/dropdown'
+import { Select } from '@/shared/ui/select'
 import { Tag } from '@/shared/ui/tag'
 import { cn } from '@/shared/ui/cn'
 import { formatCompactCount } from '../model/catalog'
-import type { SkillItem } from '../model/types'
+import {
+  UNASSIGNED_LIBRARY_CATEGORY,
+  libraryCategoryIdFromSelectValue,
+  libraryCategorySelectValue,
+} from '../model/library-category'
+import type { SkillItem, SkillLibraryCategory } from '../model/types'
 
 export interface SkillCardProps {
   skill: SkillItem
@@ -15,12 +21,16 @@ export interface SkillCardProps {
   onToggleFavorite: (skill: SkillItem) => void
   onEdit: (skill: SkillItem) => void
   onOpenWorkbench: (skill: SkillItem) => void
+  /** 当前账号的个人库分类（仅个人库范围非空）；用于给技能归属个人分类。 */
+  personalCategories?: readonly SkillLibraryCategory[]
+  onSetLibraryCategory?: (skill: SkillItem, categoryId: string) => void
 }
 
-/** 技能卡：字形 tile + 名称 / 作者 / 分类 / 简介，底部收藏与加入计数，右上加入开关与更多菜单。 */
+/** 技能卡：字形 tile + 名称 / 作者 / 分类 / 简介，底部个人分类选择、收藏与加入计数，右上加入开关与更多菜单。 */
 export function SkillCard(props: SkillCardProps) {
   const t = useT()
   const { skill, available } = props
+  const personalCategories = props.personalCategories ?? []
 
   return (
     <article
@@ -76,6 +86,25 @@ export function SkillCard(props: SkillCardProps) {
       <p className="line-clamp-2 text-caption leading-[var(--lh-body)] text-muted">
         {skill.summary || t('skills.card.summaryEmpty')}
       </p>
+
+      {personalCategories.length > 0 && props.onSetLibraryCategory ? (
+        <div className="flex min-w-0 items-center gap-1.5 text-caption text-muted">
+          <FolderOpen className="size-3.5 shrink-0" />
+          <Select
+            className="h-7! min-w-0! flex-1! border-0! bg-transparent! px-1! text-caption!"
+            value={libraryCategorySelectValue(skill.libraryCategoryId)}
+            options={[
+              { value: UNASSIGNED_LIBRARY_CATEGORY, label: t('skills.card.libraryCategory.none') },
+              ...personalCategories.map((category) => ({ value: category.id, label: category.name })),
+            ]}
+            disabled={!available}
+            onValueChange={(value) =>
+              props.onSetLibraryCategory?.(skill, libraryCategoryIdFromSelectValue(value))
+            }
+            aria-label={t('skills.card.libraryCategory')}
+          />
+        </div>
+      ) : null}
 
       <div className="mt-auto flex items-center gap-3 pt-1">
         <button

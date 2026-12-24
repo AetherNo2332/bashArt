@@ -73,6 +73,21 @@ type LogicalModel struct {
 	ArchivedAt                  time.Time `json:"archived_at,omitempty"`
 	CreatedAt                   time.Time `json:"created_at"`
 	UpdatedAt                   time.Time `json:"updated_at"`
+	// Reasoning is a read-side projection of the active revision's
+	// capability_spec_json "reasoning" block. It is never persisted on the
+	// model row; the public catalog handler fills it for /api/models.
+	Reasoning *ReasoningCapability `json:"reasoning,omitempty"`
+}
+
+// ReasoningCapability is the protocol-neutral reasoning declaration of one
+// logical-model revision (capability_spec_json.reasoning). Levels are the Pi
+// canonical ThinkingLevel vocabulary; "off" means no reasoning and is never
+// listed in Levels. Provider wire values (reasoning_effort etc.) are owned by
+// the text protocol adapters, not by this declaration.
+type ReasoningCapability struct {
+	Supported bool     `json:"supported"`
+	Levels    []string `json:"levels,omitempty"`
+	Default   string   `json:"default,omitempty"`
 }
 
 // ModelDefault is one system/user default pointer to a logical model. It holds

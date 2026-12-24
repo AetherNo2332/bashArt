@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { AgentBridge } from "../src/bridge.js";
 import type { RunnerBridge } from "../src/worker/runner-contract.js";
 import { FrozenVersionMismatchError, activeBranch, assertFrozenVersion } from "../src/worker/history.js";
-import { TextDeltaAccumulator, stepIdFor } from "../src/worker/model-stream.js";
+import { TextDeltaAccumulator, stepIdFor } from "../src/loop/host/model-stream.js";
 
 type BridgeConforms = AgentBridge extends RunnerBridge ? true : false;
 const bridgeConforms: BridgeConforms = true;

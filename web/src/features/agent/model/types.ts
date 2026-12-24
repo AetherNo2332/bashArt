@@ -50,11 +50,15 @@ export interface AgentPanelConfig {
 }
 
 /** 模型能力需求（文本 / 工具调用 / 流式 / 视觉）。 */
+/**
+ * 模型能力需求。字段缺省 = 未声明（未知），只有显式 true 才作为硬需求；
+ * toolCalling / vision 没有可信数据源时不伪造 false。
+ */
 export interface ModelRequirements {
-  text: boolean
-  toolCalling: boolean
-  streamOutput: boolean
-  vision: boolean
+  text?: boolean
+  toolCalling?: boolean
+  streamOutput?: boolean
+  vision?: boolean
 }
 
 /** 能力探测结果（B-06 缺口：本次只带空态外壳）。 */
@@ -323,6 +327,8 @@ export interface AgentRunRequest {
   requirements: ModelRequirements
   /** 用户在模型选择器里选中的模型 code；缺省时由后端 profile 解析默认模型。 */
   modelId?: string
+  /** 规范 Pi thinking level（off 或模型声明的等级）；缺省由服务端按模型 default 解析。 */
+  reasoningLevel?: string
   /** 调用方自持的提交幂等键；缺省时由 app 适配器按同一次提交复用并成功后轮换。 */
   idempotencyKey?: string
 }
@@ -447,11 +453,19 @@ export type AgentEvent =
   | AgentTerminalEvent
   | AgentApprovalEvent
 
+/** 模型声明的 reasoning 能力（协议中立的 Pi ThinkingLevel 词表）。 */
+export interface ModelReasoning {
+  supported: boolean
+  levels: readonly string[]
+  default?: string
+}
+
 /** 模型选项（目录缺口 B-03）。 */
 export interface ModelOption {
   id: string
   label: string
   requirements: ModelRequirements
+  reasoning?: ModelReasoning
 }
 
 /** 技能摘要（目录缺口 B-05）。 */

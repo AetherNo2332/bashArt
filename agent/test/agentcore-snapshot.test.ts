@@ -392,28 +392,59 @@ test("resolveSendDefaults: fills model/budget/skills without raising the profile
     modelId: "agent-text",
     budgetMicrocredits: 50000,
     skillIds: [],
+    reasoningLevel: "off",
   });
   assert.deepEqual(resolveSendDefaults(profile, { modelId: "agent-alt", budgetMicrocredits: 10, skillIds: [] }), {
     modelId: "agent-alt",
     budgetMicrocredits: 10,
     skillIds: [],
+    reasoningLevel: "off",
   });
   assert.deepEqual(
     resolveSendDefaults(profile, { skillIds: ["s2"] }, { staticProfile: { skills: ["s1", "s2"] } }),
-    { modelId: "agent-text", budgetMicrocredits: 50000, skillIds: ["s2"] },
+    { modelId: "agent-text", budgetMicrocredits: 50000, skillIds: ["s2"], reasoningLevel: "off" },
   );
   // Empty skill request means the full admitted set.
   assert.deepEqual(resolveSendWireDefaults(profile, { model_id: "", budget_microcredits: 0, skill_ids: [] }), {
     model_id: "agent-text",
     budget_microcredits: 50000,
     skill_ids: [],
+    reasoning_level: "off",
   });
   assert.deepEqual(
     resolveSendWireDefaults(profile, { model_id: "agent-alt", budget_microcredits: 25 }, { staticProfile: { skills: ["s1"] } }),
-    { model_id: "agent-alt", budget_microcredits: 25, skill_ids: ["s1"] },
+    { model_id: "agent-alt", budget_microcredits: 25, skill_ids: ["s1"], reasoning_level: "off" },
   );
   expectCode(() => resolveSendDefaults(profile, { modelId: "nope" }), "model_not_allowed");
   expectCode(() => resolveSendDefaults(profile, { budgetMicrocredits: 50001 }), "budget_exceeded");
   expectCode(() => resolveSendDefaults(profile, { skillIds: ["s1"] }), "skill_not_allowed");
   expectCode(() => resolveSendDefaults(makeProfile({ owner_active: false }), {}), "owner_inactive");
+});
+
+test("snapshot: reasoning level is frozen from message and validated against model capability", async () => {
+  const profile = makeProfile({
+    models: [
+      { id: "agent-text", capability: "text", context_window: 131072, reasoning: { supported: true, levels: ["low", "high"], default: "low" } },
+      { id: "agent-alt", capability: "text", context_window: 65536 },
+    ],
+  });
+  const fake = makePlatform(profile);
+  const built = await buildInitialSnapshot(buildInput(fake.platform, { message: { reasoningLevel: "high" } }));
+  assert.equal(built.snapshot.reasoning_level, "high");
+
+  await expectCodeAsync(
+    () => buildInitialSnapshot(buildInput(fake.platform, { message: { reasoningLevel: "medium" } })),
+    "invalid_input",
+  );
+
+  const dflt = await buildInitialSnapshot(buildInput(fake.platform, { message: {} }));
+  assert.equal(dflt.snapshot.reasoning_level, "low");
+
+  const off = await buildInitialSnapshot(buildInput(fake.platform, { message: { reasoningLevel: "off" } }));
+  assert.equal("reasoning_level" in off.snapshot, false);
+
+  await expectCodeAsync(
+    () => buildInitialSnapshot(buildInput(fake.platform, { message: { modelId: "agent-alt", reasoningLevel: "high" } })),
+    "invalid_input",
+  );
 });

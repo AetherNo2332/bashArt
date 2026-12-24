@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"bashart/backend/capability/logicalmodel/api"
+	"bashart/backend/capability/logicalmodel/reasoning"
 	"bashart/backend/foundation/httpx"
 )
 
@@ -57,6 +58,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	if path == "/api/models" && r.Method == http.MethodGet {
 		models, err := h.directory.Models(r.Context(), false)
+		if err == nil {
+			for i := range models {
+				models[i] = h.modelWithReasoning(r.Context(), models[i])
+			}
+		}
 		writeResultStatus(w, http.StatusOK, models, err)
 		return
 	}
@@ -71,7 +77,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeResultStatus(w, http.StatusOK, nil, err)
 			return
 		}
-		body := map[string]any{"model": model}
+		body := map[string]any{"model": h.modelWithReasoning(r.Context(), model)}
 		if model.ActiveRevisionID != "" {
 			if revision, revErr := h.directory.Revision(r.Context(), model.ActiveRevisionID); revErr == nil {
 				body["revision"] = revision
@@ -97,6 +103,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.adminRequest(w, r, path, actor)
+}
+
+// modelWithReasoning projects the active revision's protocol-neutral reasoning
+// block onto the public catalog row. The block is an optional capability
+// declaration: absent or unreadable specs simply omit the projection.
+func (h *Handler) modelWithReasoning(ctx context.Context, model api.LogicalModel) api.LogicalModel {
+	if model.ActiveRevisionID == "" {
+		return model
+	}
+	revision, err := h.directory.Revision(ctx, model.ActiveRevisionID)
+	if err != nil {
+		return model
+	}
+	capability, present, err := reasoning.Parse(revision.CapabilitySpecJSON)
+	if err != nil || !present {
+		return model
+	}
+	model.Reasoning = &capability
+	return model
 }
 
 // defaultResolveDTO is the wire shape of a resolved default. An unset default
