@@ -17,6 +17,7 @@ type auditPageWire struct {
 		ActorUserID string            `json:"actor_user_id"`
 		Action      string            `json:"action"`
 		TargetID    string            `json:"target_id"`
+		Reason      string            `json:"reason"`
 		Metadata    map[string]string `json:"metadata"`
 	} `json:"entries"`
 	Total int64 `json:"total"`
@@ -99,7 +100,7 @@ func TestIdentityLoginEvents_AuditFiltersByIP(t *testing.T) {
 		t.Fatalf("unknown-account audit filter total=%d entries=%d", page.Total, len(page.Entries))
 	}
 	entry = page.Entries[0]
-	if entry.ActorUserID != "anonymous" || entry.Metadata["reason"] != "unknown_account" ||
+	if entry.ActorUserID != "anonymous" || entry.Reason != "unknown_account" ||
 		entry.Metadata["user_agent"] != "AssemblyProbe/ghost" || entry.Metadata["result"] != "failure" {
 		t.Fatalf("unknown-account audit entry = %+v", entry)
 	}

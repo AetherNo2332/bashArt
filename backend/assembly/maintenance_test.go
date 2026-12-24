@@ -594,6 +594,7 @@ func TestMaintenanceRuntime_JobSchedule(t *testing.T) {
 		"mail_sweep":             {time.Hour, 5 * time.Minute, 6 * time.Minute, 10 * time.Second, "bashart:maintenance:mail_sweep"},
 		"assets_retry_deletions": {15 * time.Second, 30 * time.Second, time.Minute, 5 * time.Second, "bashart:maintenance:assets_retry_deletions"},
 		"assets_reclaim_trash":   {time.Hour, 5 * time.Minute, 6 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_reclaim_trash"},
+		"assets_reclaim_unreferenced": {time.Hour, 5 * time.Minute, 6 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_reclaim_unreferenced"},
 		"assets_drain_offloads":  {30 * time.Second, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:assets_drain_offloads"},
 		"assets_drain_migrations": {30 * time.Second, time.Minute, 2 * time.Minute, 10 * time.Second, "bashart:maintenance:assets_drain_migrations"},
 		"assets_backfill_probe":  {6 * time.Hour, 10 * time.Minute, 15 * time.Minute, 30 * time.Second, "bashart:maintenance:assets_backfill_probe"},

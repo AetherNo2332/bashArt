@@ -1,6 +1,7 @@
 package assembly
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -12,6 +13,28 @@ import (
 	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/sqldb"
 )
+
+// feedbackSubjects projects identity's Profile onto the feedback subject
+// snapshot. The feedback capability never imports identity; this thin adapter
+// copies only the submitter's user name and email facts.
+type feedbackSubjects struct {
+	identity *identity.Module
+}
+
+func (s feedbackSubjects) Subject(ctx context.Context, userID string) (feedbackapi.SubjectSnapshot, error) {
+	if s.identity == nil {
+		return feedbackapi.SubjectSnapshot{UserID: userID}, nil
+	}
+	profile, err := s.identity.Profile(ctx, userID)
+	if err != nil {
+		return feedbackapi.SubjectSnapshot{}, err
+	}
+	return feedbackapi.SubjectSnapshot{
+		UserID:    profile.UserID,
+		UserName:  profile.Username,
+		UserEmail: profile.Email,
+	}, nil
+}
 
 // Compile-time contract bindings between capability/feedback and the
 // composition root's adapters.
@@ -38,6 +61,7 @@ func wireFeedback(
 	}
 	module, err := feedback.New(feedback.Deps{
 		Feedbacks: store,
+		Subjects:  feedbackSubjects{identity: auth},
 		Now:       now,
 		NewID:     newID,
 	})

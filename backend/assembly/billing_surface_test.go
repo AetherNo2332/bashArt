@@ -314,7 +314,7 @@ func TestBillingSurfaces_OrderCommandsEnforceAdminPolicy(t *testing.T) {
 	}
 
 	// Non-admin settle is refused; admin settle is accepted (bearer transport).
-	settleBody := fmt.Sprintf(`{"action":"settle","order_id":%q,"microcredits":100000}`, first.ID)
+	settleBody := fmt.Sprintf(`{"action":"settle","order_id":%q,"microcredits":100000,"reason":"admin settle"}`, first.ID)
 	rec = serveSlice1(g.graph, cookieRequest(http.MethodPost, "/billing/orders", settleBody, &g.user))
 	requireForbidden(t, rec, "billing.forbidden")
 	if got := billingOrderStatus(t, g.db, first.ID); got != "running" {

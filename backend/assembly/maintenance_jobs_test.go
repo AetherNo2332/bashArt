@@ -292,9 +292,9 @@ func maintenancePNG(t *testing.T, width, height int) []byte {
 }
 
 // TestMaintenance_JobTableIsTheElevenScheduledSweeps: the runtime exposes exactly
-// the eleven real sweeps, sorted, including the durable notification retry job,
+// the twelve real sweeps, sorted, including the durable notification retry job,
 // the storage migration drain sweep and the recycle-bin retention sweep.
-func TestMaintenance_JobTableIsTheElevenScheduledSweeps(t *testing.T) {
+func TestMaintenance_JobTableIsTheTwelveScheduledSweeps(t *testing.T) {
 	g := newMaintenanceGraph(t)
 	runtime := g.newRuntime(t, time.UTC)
 	want := []string{
@@ -302,6 +302,7 @@ func TestMaintenance_JobTableIsTheElevenScheduledSweeps(t *testing.T) {
 		"assets_drain_migrations",
 		"assets_drain_offloads",
 		"assets_reclaim_trash",
+		"assets_reclaim_unreferenced",
 		"assets_retry_deletions",
 		"billing_auto_refund",
 		"billing_close_expired",

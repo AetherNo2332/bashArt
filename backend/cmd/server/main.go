@@ -29,6 +29,15 @@ import (
 	"bashart/backend/migrations"
 )
 
+// Build metadata is stamped at link time through -X ldflags; the BASHART_* env
+// vars are the bootstrap fallback. Empty strings surface as "unknown" in the
+// administrator runtime surface rather than a fabricated version.
+var (
+	buildVersion   = ""
+	buildRevision  = ""
+	buildBuildTime = ""
+)
+
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
 	if err := run(); err != nil {
@@ -87,10 +96,11 @@ func run() error {
 	log.Printf("server: redis driver=%s", cfg.Redis.Driver)
 	var cmd infra.Commander
 	var closeRedis func() error
-	// Redis INFO is the read-only diagnostic axis of the administrator
-	// performance surface. Only the RESP driver can answer it; the in-process
-	// memory commander has no such command, so that axis stays unwired.
+	// Redis INFO / DBSIZE are the read-only diagnostic axes of the administrator
+	// performance surface. Only the RESP driver can answer them; the in-process
+	// memory commander has no such command, so those axes stay unwired.
 	var redisInfo func(context.Context) (string, error)
+	var redisDBSize func(context.Context) (int64, error)
 	switch cfg.Redis.Driver {
 	case "memory":
 		memoryCmd := infra.NewMemoryCommander()
@@ -104,6 +114,7 @@ func run() error {
 		cmd = redisClient
 		closeRedis = redisClient.Close
 		redisInfo = redisClient.Info
+		redisDBSize = redisClient.DBSize
 	}
 	defer func() {
 		if err := closeRedis(); err != nil {
@@ -215,8 +226,12 @@ func run() error {
 				// the RESP driver is active (the memory driver has no INFO, so that
 				// axis fails closed instead of reporting zeros).
 				Observability: assembly.ObservabilityDeps{
-					RedisInfo: redisInfo,
-					StartedAt: startedAt,
+					RedisInfo:   redisInfo,
+					RedisDBSize: redisDBSize,
+					Version:     strings.TrimSpace(valueOr(os.Getenv("BASHART_VERSION"), buildVersion)),
+					Revision:    strings.TrimSpace(valueOr(os.Getenv("BASHART_REVISION"), buildRevision)),
+					BuildTime:   strings.TrimSpace(valueOr(os.Getenv("BASHART_BUILD_TIME"), buildBuildTime)),
+					StartedAt:   startedAt,
 				},
 			},
 			ProviderOutbound:            providerOutbound,

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"bashart/backend/capability/assets"
 	assetsapi "bashart/backend/capability/assets/api"
 	auditapi "bashart/backend/capability/audit/api"
 	"bashart/backend/capability/billing"
@@ -282,6 +283,77 @@ func (a *taskBillingAdapter) Settle(ctx context.Context, orderID string, usage t
 		return fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, err)
 	}
 	return nil
+}
+
+// taskRecoveryActor is the system actor recorded by the assets salvage write on
+// the task recovery axis. The recovery request itself carries no caller actor.
+const taskRecoveryActor = "system:task-recovery"
+
+// taskRecoveryDecision projects billing's two reference-based recovery decisions
+// onto the task RecoveryDecision port. Billing stays the single ledger writer;
+// task only supplies the recorded amount and the replay reference key.
+type taskRecoveryDecision struct {
+	billing *billing.Module
+}
+
+func (a *taskRecoveryDecision) RestoreCharge(ctx context.Context, orderID, actor string, amountMicrocredits big.Int, reason, referenceKey string) error {
+	if a.billing == nil {
+		return fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, errors.New("billing recovery port is not wired"))
+	}
+	if _, err := a.billing.RestoreChargeByReference(ctx, actor, orderID, amountMicrocredits, reason, referenceKey); err != nil {
+		return fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, err)
+	}
+	return nil
+}
+
+func (a *taskRecoveryDecision) Waive(ctx context.Context, orderID, actor, reason, referenceKey string) error {
+	if a.billing == nil {
+		return fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, errors.New("billing recovery port is not wired"))
+	}
+	if _, err := a.billing.WaiveByReference(ctx, actor, orderID, reason, referenceKey); err != nil {
+		return fmt.Errorf("%w: %w", taskapi.ErrBillingUnavailable, err)
+	}
+	return nil
+}
+
+// taskSalvage projects assets' admin salvage onto the task MediaSalvage port.
+// The assets module is resolved through a closure so the recovery adapter has no
+// construction cycle with the workbench graph. When the task snapshot names an
+// existing resource but supplies neither bytes nor a source URL, the adapter
+// reads the resource back through the assets admin read face to backfill the
+// salvaged object before handing it over.
+type taskSalvage struct {
+	assets func() *assets.Module
+}
+
+func (a *taskSalvage) Salvage(ctx context.Context, req taskapi.SalvageRequest) (taskapi.SalvageResult, error) {
+	module := a.assets()
+	if module == nil {
+		return taskapi.SalvageResult{}, fmt.Errorf("%w: assets salvage port is not wired", taskapi.ErrRecoveryUnavailable)
+	}
+	assetsReq := assetsapi.SalvageRequest{
+		SourceURL:   req.SourceURL,
+		Bytes:       req.Bytes,
+		OwnerUserID: req.OwnerUserID,
+		Kind:        req.Kind,
+		ReferenceKey: req.ReferenceKey,
+	}
+	if len(req.Bytes) == 0 && strings.TrimSpace(req.SourceURL) == "" && strings.TrimSpace(req.ResourceID) != "" {
+		resource, bytes, err := module.ReadResourceAsAdmin(ctx, req.ResourceID)
+		if err != nil {
+			return taskapi.SalvageResult{}, err
+		}
+		assetsReq.Bytes = bytes
+		assetsReq.SourceURL = resource.PublicURL
+	}
+	result, err := module.AdminSalvage(ctx, taskRecoveryActor, assetsReq)
+	if err != nil {
+		return taskapi.SalvageResult{}, err
+	}
+	return taskapi.SalvageResult{
+		Resource: taskapi.Resource{ID: result.Resource.ID, Kind: result.Resource.Kind},
+		Existing: result.Existing,
+	}, nil
 }
 
 func bigToInt64(value big.Int) (int64, error) {

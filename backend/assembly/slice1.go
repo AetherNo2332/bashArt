@@ -286,6 +286,13 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// closure over the per-process module pointer: every request resolves the
 	// live session and role through identity instead of trusting a header.
 	var identityModule *identity.Module
+	// assets and payment are wired later in this slice. The closures handed to
+	// announcements and affiliate resolve these pointers at call time, so the
+	// modules construct without a wiring cycle.
+	var (
+		assetsModule  *assets.Module
+		paymentModule *payment.Module
+	)
 	authorizeAdmin := func(ctx context.Context, r *http.Request) (string, error) {
 		return adminActor(identityModule)(ctx, r)
 	}
@@ -352,7 +359,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/settings/email/test", mailHandler)
 	out.Routes.Handle("/admin/email-logs", mailHandler)
 
-	announcementsModule, announcementsHandler, err := wireAnnouncements(handle, now, newID, identityModule, auditModule)
+	announcementsModule, announcementsHandler, err := wireAnnouncements(handle, now, newID, identityModule, auditModule, func() *assets.Module { return assetsModule })
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +425,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Billing = billingModule
 	out.Routes.Handle("/billing/", billingHandler)
 
-	affiliateModule, affiliateHandler, err := wireAffiliate(handle, now, newID, identityModule, policyModule, billingModule)
+	affiliateModule, affiliateHandler, err := wireAffiliate(handle, now, newID, identityModule, policyModule, billingModule, func() *payment.Module { return paymentModule })
 	if err != nil {
 		return nil, err
 	}
@@ -450,7 +457,6 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// pointer, so the two modules construct without a wiring cycle.
 	var (
 		quotaModule   *storagequota.Module
-		assetsModule  *assets.Module
 		assetsHandler *assetssurface.Handler
 		assetsGuard   *assetssurface.Guard
 	)
@@ -543,7 +549,8 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	// it directly instead of wrapping it in an adapter.
 	var _ policysurface.StorageService = (*policysettings.Module)(nil)
 
-	paymentModule, paymentHandler, err := wirePayment(deps, handle, now, newID, identityModule, billingModule, affiliateModule, auditModule, quotaModule)
+	var paymentHandler http.Handler
+	paymentModule, paymentHandler, err = wirePayment(deps, handle, now, newID, identityModule, billingModule, affiliateModule, auditModule, quotaModule)
 	if err != nil {
 		return nil, err
 	}
@@ -603,6 +610,7 @@ func wirePolicysettings(handle *sqldb.DB, now func() time.Time, newID func() (st
 	}
 	module, err := policysettings.New(policysettingsapi.Deps{
 		Values: store, Now: now, NewID: newID, Audit: audit, CredentialCodec: codec,
+		Reset: store,
 		Keys: append(append(s2SettingSpecs(), affiliateSettingSpecs()...), capabilityPolicySettingSpecs()...),
 	})
 	if err != nil {
@@ -706,7 +714,7 @@ func seedMailBootstrap(store mailapi.Store, module *mail.Module, bootstrap *Mail
 
 // wireIdentity adapts the identity store, the shared KV, the mail capability
 // and the optional affiliate registration binder.
-func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auditModule *audit.Module, mailModule *mail.Module, promoterBinder identityapi.PromoterBinder) (*identity.Module, http.Handler, error) {
+func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auditModule *audit.Module, mailModule *mail.Module, promoterBinder *affiliateRegistrationBinder) (*identity.Module, http.Handler, error) {
 	if deps.Identity.Outbound == nil {
 		return nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.identity", "IdentityDeps.Outbound is required (foundation/outbound client)")
 	}
@@ -733,6 +741,7 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 		KV:                  identityKV{kv: deps.KV},
 		Mail:                mailModule,
 		PromoterBinder:      promoterBinder,
+		SignupHook:          promoterBinder,
 		Policy:              policySource{policy: policy},
 		RatePolicy:          &identityPolicyStore{policy: policy},
 		Audit:               auditModule,
@@ -810,6 +819,11 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 		Local:                   local,
 		Audit:                   audit,
 		CredentialCodec:         codec,
+		Identity:                assetsDirectory{identity: auth},
+		Fetcher:                 assetsFetcher{client: deps.Identity.Outbound},
+		AllowUserS3: func(ctx context.Context) (bool, error) {
+			return policy.Feature(ctx, policysettingsapi.KeyAllowUserS3)
+		},
 		StorageSetting:          lookupFromPolicy(policy, "storage.setting."),
 		SystemStorageSetting:    systemLookup(policy),
 		Policy:                  &assetsPolicyStore{policy: policy},

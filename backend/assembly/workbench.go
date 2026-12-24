@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"bashart/backend/capability/assets"
 	"bashart/backend/capability/channeladmin"
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	channeladminstore "bashart/backend/capability/channeladmin/store"
@@ -304,7 +305,10 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
 		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
 		Sinks: taskSinks, Policy: &taskPolicyStore{policy: slice1.Policy},
-		Now: now, NewID: newID,
+		Recovery: &taskRecoveryDecision{billing: slice1.Billing},
+		Salvage:  &taskSalvage{assets: func() *assets.Module { return slice1.Assets }},
+		Audit:    slice1.Audit,
+		Now:      now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
@@ -386,7 +390,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		AdminActor: func(r *http.Request) (string, error) {
 			return adminActor(slice1.Identity)(r.Context(), r)
 		},
-		Policy: taskModule,
+		Policy:   taskModule,
+		Recovery: taskModule,
 	})
 	if err != nil {
 		return nil, err
@@ -415,6 +420,10 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle(providersurface.AdminPolicyRoute, providerPolicyHandler)
 	out.Routes.Handle(providersurface.AdminPolicyResetRoute, providerPolicyHandler)
 	out.Routes.Handle("/admin/tasks", taskHandler)
+	// The recovery write routes live under the /admin/tasks subtree
+	// (/admin/tasks/{id}/recover, /admin/tasks/recover-batch); the same handler
+	// matches them verbatim inside ServeHTTP.
+	out.Routes.Handle("/admin/tasks/", taskHandler)
 	// The task policy routes are exact paths served by the same handler; the
 	// handler matches them verbatim inside ServeHTTP (capability/task/surface/http
 	// adminPolicyPath / adminPolicyResetPath).

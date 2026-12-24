@@ -334,7 +334,7 @@ func TestBilling_AdminReadHTTPRoutes(t *testing.T) {
 		t.Fatalf("redeemed batches status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	for _, target := range []string{
-		"/billing/admin/redeem-batches?status=disabled",
+		"/billing/admin/redeem-batches?status=unknown",
 		"/billing/admin/redeem-batches?page=abc",
 		"/billing/admin/redeem-batches?page_size=abc",
 	} {

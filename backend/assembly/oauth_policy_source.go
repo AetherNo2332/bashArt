@@ -64,6 +64,11 @@ func linuxDOProviderFromConnection(connection policysettingsapi.LinuxDOConnectio
 		ClientSecret:     connection.ClientSecret,
 		ClientAuthMethod: strings.TrimSpace(connection.ClientAuthMethod),
 		Scopes:           strings.TrimSpace(connection.Scopes),
+		SubjectField:     strings.TrimSpace(connection.SubjectField),
+		UsernameField:    strings.TrimSpace(connection.UsernameField),
+		DisplayNameField: strings.TrimSpace(connection.DisplayNameField),
+		EmailField:       strings.TrimSpace(connection.EmailField),
+		AvatarField:      strings.TrimSpace(connection.AvatarField),
 	}
 }
 
