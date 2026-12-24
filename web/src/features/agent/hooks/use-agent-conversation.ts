@@ -73,6 +73,7 @@ export interface AgentConversationActions {
   canStop: boolean
   stopRun: () => void
   send: (mode: SendMode) => void
+  startPrompt: (prompt: string, options: { idempotencyKey: string }) => void
 
   runId: string | null
   runStatus: AgentRunStatus | null
@@ -644,23 +645,27 @@ export function useAgentConversation(args: {
     }
   }
 
-  const send = (mode: SendMode) => {
+  const submitPrompt = (mode: SendMode, promptOverride?: string, explicitIdempotencyKey?: string) => {
     if (!connected || sendingRef.current) return
     const state = conversationStore.getState()
-    if (!canSubmitText(state.draft)) return
+    const prompt = promptOverride !== undefined ? promptOverride.trim() : state.draft
+    if (!canSubmitText(prompt)) return
     const adapter = adapterRef.current
     if (!adapter) return
     const selection: AgentSelection = {
       mode,
       refs: [],
-      prompt: state.draft,
+      prompt,
       scopeId: args.scopeId ?? declarationRef.current?.scope.id,
       modelId: state.modelId,
       reasoningLevel: state.reasoningLevel,
     }
-    const request = adapter.buildRequest(selection, state.capabilities)
-    if (!request) return
-    const prompt = state.draft
+    const built = adapter.buildRequest(selection, state.capabilities)
+    if (!built) return
+    const request =
+      explicitIdempotencyKey !== undefined && explicitIdempotencyKey !== ''
+        ? { ...built, idempotencyKey: explicitIdempotencyKey }
+        : built
     sendingRef.current = true
     setSending(true)
     setDraft('')
@@ -695,6 +700,14 @@ export function useAgentConversation(args: {
       }
     }
     void runSend()
+  }
+
+  const send = (mode: SendMode) => {
+    submitPrompt(mode)
+  }
+
+  const startPrompt = (prompt: string, options: { idempotencyKey: string }) => {
+    submitPrompt('queue', prompt, options.idempotencyKey)
   }
 
   const queueAdd = () => {
@@ -1017,6 +1030,7 @@ export function useAgentConversation(args: {
     canStop,
     stopRun,
     send,
+    startPrompt,
     runId,
     runStatus,
     queue,

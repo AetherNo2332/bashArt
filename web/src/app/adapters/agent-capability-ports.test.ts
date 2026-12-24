@@ -776,6 +776,44 @@ describe('createAgentCapabilityPorts', () => {
     expect(calls[5]).toMatchObject({ reasoning_level: 'high', model_id: 'text-a' })
   })
 
+  test('显式首发幂等键失败后同内容重试仍沿用（重试未显式传键）', async () => {
+    const calls: Array<Record<string, unknown>> = []
+    let failNext = true
+    const management = makeManagement({
+      async sendMessage(req) {
+        calls.push(req as unknown as Record<string, unknown>)
+        if (failNext) {
+          failNext = false
+          throw { kind: 'network', status: 0, code: '', message: 'lost response' }
+        }
+        return {
+          session_id: 's-first',
+          message_id: 'm-first',
+          revision: 1,
+          replayed: false,
+        }
+      },
+    })
+    let auto = 0
+    const ports = createAgentCapabilityPorts(management, {
+      accountScope: 'u1',
+      newId: () => `auto-${++auto}`,
+    })
+
+    await expect(
+      ports.transport.sendMessage('', {
+        ...request,
+        prompt: 'first home prompt',
+        idempotencyKey: 'home-fixed',
+      }),
+    ).rejects.toMatchObject({ kind: 'network' })
+    await ports.transport.sendMessage('', { ...request, prompt: 'first home prompt' })
+
+    expect(calls).toHaveLength(2)
+    expect(calls[0]?.idempotency_key).toBe('home-fixed')
+    expect(calls[1]?.idempotency_key).toBe('home-fixed')
+  })
+
   test('listModels 经公共目录映射文本候选：仅 enabled/text、按 code 去重；失败/空诚实处理', async () => {
     const publicModels: AgentPublicModelDTO[] = [
       {
