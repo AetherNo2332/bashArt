@@ -20,6 +20,7 @@ import (
 	"bashart/backend/capability/identity/session"
 	"bashart/backend/capability/identity/verification"
 	"bashart/backend/capability/identity/workergrant"
+	auditmodel "bashart/backend/foundation/audit"
 	"bashart/backend/foundation/errclass"
 )
 
@@ -27,8 +28,10 @@ import (
 // strings, a status is "active" or it is not.
 const (
 	roleAdmin    = "admin"
+	roleMember   = "member"
 	roleUser     = "user"
 	statusActive = "active"
+	statusDisabled = "disabled"
 	avatarPreset = "preset"
 	avatarUpload = "upload"
 	userGroup    = "default"
@@ -91,6 +94,7 @@ var (
 	_ api.TargetAuthorizer   = (*Module)(nil)
 	_ api.WorkerGrantManager = (*Module)(nil)
 	_ api.PolicyAdmin        = (*Module)(nil)
+	_ api.DirectoryReader    = (*Module)(nil)
 )
 
 // New is the only constructor of the identity capability. Every port and every
@@ -283,6 +287,7 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 			return api.Session{}, writeError(err)
 		}
 	}
+	m.signupHookBestEffort(ctx, user)
 	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
 }
 
@@ -389,12 +394,14 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		}
 		if created {
 			m.bindPromoterBestEffort(ctx, user.ID, referralCode)
+			m.signupHookBestEffort(ctx, user)
 			account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
 			if err != nil {
 				return api.Session{}, err
 			}
-			m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
-				map[string]string{"method": "password", "result": "success"}, withSessionRef(fingerprint, account.ID))
+			m.recordEvent(ctx, user.ID, api.ActionRegister, auditmodel.TargetTypeIdentityUser, user.ID, "account registered",
+				accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
+				map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultSuccess})
 			return account, nil
 		}
 		// Another instance created the first account between the count and the
@@ -421,12 +428,14 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 		return api.Session{}, writeError(err)
 	}
 	m.bindPromoterBestEffort(ctx, user.ID, referralCode)
+	m.signupHookBestEffort(ctx, user)
 	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
 	if err != nil {
 		return api.Session{}, err
 	}
-	m.recordEvent(ctx, user.ID, "identity.register", "identity_user", user.ID, "account registered",
-		map[string]string{"method": "password", "result": "success"}, withSessionRef(fingerprint, account.ID))
+	m.recordEvent(ctx, user.ID, api.ActionRegister, auditmodel.TargetTypeIdentityUser, user.ID, "account registered",
+		accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
+		map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultSuccess})
 	return account, nil
 }
 
@@ -509,26 +518,30 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 	if err != nil {
 		if errors.Is(err, api.ErrUnauthenticated) {
 			_ = m.passwords.Verify(dummyPasswordHash, password)
-			m.recordEvent(ctx, anonymousActor, "identity.login_failure", "identity_session", "", "login failed: unknown account",
-				map[string]string{"method": "password", "result": "failure", "reason": "unknown_account"}, fingerprint)
+			m.recordEvent(ctx, anonymousActor, api.ActionLoginFailure, auditmodel.TargetTypeIdentitySession, "", "login failed: unknown account",
+				login, nil, fingerprint, "unknown_account",
+				map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultFailure})
 			return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 		}
 		return api.Session{}, fmt.Errorf("%w: account lookup failed", api.ErrUnavailable)
 	}
 	if user.PasswordHash == "" {
 		_ = m.passwords.Verify(dummyPasswordHash, password)
-		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: passwordless account",
-			map[string]string{"method": "password", "result": "failure", "reason": "passwordless"}, fingerprint)
+		m.recordEvent(ctx, user.ID, api.ActionLoginFailure, auditmodel.TargetTypeIdentitySession, "", "login failed: passwordless account",
+			accountSnapshot(user), &user, fingerprint, "passwordless",
+			map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultFailure})
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if err := m.passwords.Verify(user.PasswordHash, password); err != nil {
-		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: bad credentials",
-			map[string]string{"method": "password", "result": "failure", "reason": "bad_credentials"}, fingerprint)
+		m.recordEvent(ctx, user.ID, api.ActionLoginFailure, auditmodel.TargetTypeIdentitySession, "", "login failed: bad credentials",
+			accountSnapshot(user), &user, fingerprint, "bad_credentials",
+			map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultFailure})
 		return api.Session{}, fmt.Errorf("%w: invalid credentials", api.ErrUnauthenticated)
 	}
 	if user.Status != statusActive {
-		m.recordEvent(ctx, user.ID, "identity.login_failure", "identity_session", "", "login failed: account suspended",
-			map[string]string{"method": "password", "result": "failure", "reason": "suspended"}, fingerprint)
+		m.recordEvent(ctx, user.ID, api.ActionLoginFailure, auditmodel.TargetTypeIdentitySession, "", "login failed: account suspended",
+			accountSnapshot(user), &user, fingerprint, "suspended",
+			map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultFailure})
 		return api.Session{}, fmt.Errorf("%w: account status %q", api.ErrDenied, user.Status)
 	}
 	// The account row read above is the credential snapshot this login proved.
@@ -551,8 +564,9 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 		}
 		return api.Session{}, err
 	}
-	m.recordEvent(ctx, user.ID, "identity.login_success", "identity_session", account.ID, "login success",
-		map[string]string{"method": "password", "result": "success"}, withSessionRef(fingerprint, account.ID))
+	m.recordEvent(ctx, user.ID, api.ActionLoginSuccess, auditmodel.TargetTypeIdentitySession, account.ID, "login success",
+		accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
+		map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultSuccess})
 	return account, nil
 }
 
@@ -710,8 +724,9 @@ func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string
 	if err != nil {
 		return api.Session{}, err
 	}
-	m.recordEvent(ctx, user.ID, "identity.login_success", "identity_session", account.ID, "login success",
-		map[string]string{"method": channel, "result": "success"}, withSessionRef(fingerprint, account.ID))
+	m.recordEvent(ctx, user.ID, api.ActionLoginSuccess, auditmodel.TargetTypeIdentitySession, account.ID, "login success",
+		accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
+		map[string]string{auditmodel.MetadataMethod: channel, auditmodel.MetadataResult: auditmodel.ResultSuccess})
 	return account, nil
 }
 
@@ -953,8 +968,9 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 		if err != nil {
 			return api.Session{}, err
 		}
-		m.recordEvent(ctx, user.ID, "identity.oauth_login", "identity_session", account.ID, "OAuth login success",
-			map[string]string{"method": result.Provider, "result": "success"}, withSessionRef(request.Fingerprint, account.ID))
+		m.recordEvent(ctx, user.ID, api.ActionOAuthLogin, auditmodel.TargetTypeIdentitySession, account.ID, "OAuth login success",
+			accountSnapshot(user), &user, withSessionRef(request.Fingerprint, account.ID), "",
+			map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
 		return account, nil
 	}
 	created, err := m.createFederatedAccount(ctx, result)
@@ -965,8 +981,9 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 	if err != nil {
 		return api.Session{}, err
 	}
-	m.recordEvent(ctx, created.ID, "identity.oauth_login", "identity_user", created.ID, "OAuth account registered",
-		map[string]string{"method": result.Provider, "result": "success"}, withSessionRef(request.Fingerprint, account.ID))
+	m.recordEvent(ctx, created.ID, api.ActionOAuthLogin, auditmodel.TargetTypeIdentityUser, created.ID, "OAuth account registered",
+		accountSnapshot(created), &created, withSessionRef(request.Fingerprint, account.ID), "",
+		map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
 	return account, nil
 }
 
@@ -1041,7 +1058,7 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 		ID:          userID,
 		Username:    federatedUsername(result.Provider, result.Subject, result.Username),
 		Email:       email,
-		DisplayName: displayNameOf(result.Username, result.Provider),
+		DisplayName: displayNameOf(result.DisplayName, result.Username),
 		AvatarMode:  avatarPreset,
 		Role:        roleUser,
 		Status:      statusActive,
@@ -1055,6 +1072,7 @@ func (m *Module) createFederatedAccount(ctx context.Context, result oauth.Result
 	if err := m.deps.Registrar.Create(ctx, user); err != nil {
 		return api.User{}, writeError(err)
 	}
+	m.signupHookBestEffort(ctx, user)
 	identityID, err := m.deps.NewID()
 	if err != nil {
 		return api.User{}, fmt.Errorf("%w: identity id: %v", api.ErrUnavailable, err)
@@ -1213,8 +1231,9 @@ func (m *Module) UpdateAvatar(ctx context.Context, userID string, data []byte) (
 
 // Logout revokes every session of the account.
 func (m *Module) Logout(ctx context.Context, userID string, fingerprint api.RequestFingerprint) error {
-	m.recordEvent(ctx, userID, "identity.logout", "identity_session", "", "logout",
-		map[string]string{"method": "session", "result": "success"}, fingerprint)
+	m.recordEvent(ctx, userID, api.ActionLogout, auditmodel.TargetTypeIdentitySession, "", "logout",
+		userID, nil, fingerprint, "",
+		map[string]string{auditmodel.MetadataMethod: "session", auditmodel.MetadataResult: auditmodel.ResultSuccess})
 	return m.sessions.RevokeAll(ctx, userID, "logout")
 }
 

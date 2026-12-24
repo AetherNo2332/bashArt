@@ -106,6 +106,11 @@ func TestIdentityEvents_CarryFingerprint(t *testing.T) {
 	if entry.Metadata["method"] != "password" {
 		t.Fatalf("register method = %q", entry.Metadata["method"])
 	}
+	if entry.SnapshotUsername != "root" || entry.SnapshotDisplayName != "Root" ||
+		entry.SnapshotAccount != "root@example.com" {
+		t.Fatalf("register snapshot = username %q display %q account %q",
+			entry.SnapshotUsername, entry.SnapshotDisplayName, entry.SnapshotAccount)
+	}
 	if countAuditEntriesWithIP(h, "198.51.100.99") != 0 || countAuditEntriesWithIP(h, "198.51.100.98") != 0 {
 		t.Fatalf("a spoofed forwarding IP was recorded: %+v", h.audit.entries)
 	}
@@ -130,9 +135,12 @@ func TestIdentityEvents_CarryFingerprint(t *testing.T) {
 	}, "203.0.113.30:41003", "BashartTest/login-bad", nil)
 	expectErrorCode(t, rec, http.StatusUnauthorized, "identity.unauthenticated")
 	entry = requireAuditEntry(t, h, "identity.login_failure", "203.0.113.30", "failure")
-	if entry.ActorUserID != rootID || entry.Metadata["reason"] != "bad_credentials" ||
+	if entry.ActorUserID != rootID || entry.Reason != "bad_credentials" ||
 		entry.Metadata["user_agent"] != "BashartTest/login-bad" || entry.Metadata["method"] != "password" {
-		t.Fatalf("bad-credentials event = actor %q metadata %v", entry.ActorUserID, entry.Metadata)
+		t.Fatalf("bad-credentials event = actor %q reason %q metadata %v", entry.ActorUserID, entry.Reason, entry.Metadata)
+	}
+	if _, leaked := entry.Metadata["reason"]; leaked {
+		t.Fatalf("reason must not be repeated in metadata: %v", entry.Metadata)
 	}
 
 	// Password login failure for an account that does not exist: the event must
@@ -142,9 +150,12 @@ func TestIdentityEvents_CarryFingerprint(t *testing.T) {
 	}, "203.0.113.31:41004", "BashartTest/login-ghost", nil)
 	expectErrorCode(t, rec, http.StatusUnauthorized, "identity.unauthenticated")
 	entry = requireAuditEntry(t, h, "identity.login_failure", "203.0.113.31", "failure")
-	if entry.ActorUserID != "anonymous" || entry.Metadata["reason"] != "unknown_account" ||
+	if entry.ActorUserID != "anonymous" || entry.Reason != "unknown_account" ||
 		entry.Metadata["user_agent"] != "BashartTest/login-ghost" || entry.Metadata["ip"] != "203.0.113.31" {
-		t.Fatalf("unknown-account event = actor %q metadata %v", entry.ActorUserID, entry.Metadata)
+		t.Fatalf("unknown-account event = actor %q reason %q metadata %v", entry.ActorUserID, entry.Reason, entry.Metadata)
+	}
+	if _, leaked := entry.Metadata["reason"]; leaked {
+		t.Fatalf("reason must not be repeated in metadata: %v", entry.Metadata)
 	}
 
 	// Logout: the session that requested it is the session ref.

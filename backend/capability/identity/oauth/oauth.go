@@ -48,6 +48,7 @@ type Result struct {
 	Provider      string
 	Subject       string
 	Username      string
+	DisplayName   string
 	Email         string
 	EmailVerified bool
 	// EmailVerifiedAttested is true only when EmailVerified came from a
@@ -263,6 +264,7 @@ func (t *T) Exchange(ctx context.Context, request ExchangeRequest) (Result, erro
 			Provider:              provider.Name,
 			Subject:               claims.Subject,
 			Username:              claims.Username,
+			DisplayName:           claims.DisplayName,
 			Email:                 claims.Email,
 			EmailVerified:         claims.EmailVerified,
 			EmailVerifiedAttested: true,
@@ -286,6 +288,7 @@ func (t *T) Exchange(ctx context.Context, request ExchangeRequest) (Result, erro
 		Provider:        provider.Name,
 		Subject:         profile.Subject,
 		Username:        profile.Username,
+		DisplayName:     profile.DisplayName,
 		Email:           profile.Email,
 		EmailVerified:   profile.EmailVerified,
 		AvatarURL:       profile.AvatarURL,

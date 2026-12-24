@@ -22,6 +22,14 @@ type Directory interface {
 	UserByLogin(ctx context.Context, login string) (User, error)
 	HasAdmin(ctx context.Context) (bool, error)
 	UserCount(ctx context.Context) (int, error)
+	// CountActiveAdminsExcluding reports how many active administrators exist,
+	// excluding one account id. The last-administrator protection reads it before
+	// a role demotion, a disable or a bulk disable: zero means the excluded
+	// account is the last admin and the action must be refused.
+	CountActiveAdminsExcluding(ctx context.Context, excludeID string) (int, error)
+	// CountUsersByGroupCode reports how many accounts hold the given user-group
+	// code. It backs the group-side "in use" count owned by the group domain.
+	CountUsersByGroupCode(ctx context.Context, code string) (int, error)
 }
 
 // Registrar is the write side of the account table. Update is deliberately one
@@ -128,6 +136,11 @@ type AuditRecorder interface {
 type AdminStore interface {
 	List(ctx context.Context, query AdminUserQuery) (AdminUserPage, error)
 	ApplyStatus(ctx context.Context, userID, status string, updatedAt time.Time) (bool, error)
+	// BatchByIDs resolves summaries by id, omitting unknown ids. It backs the
+	// read-only directory reader BatchByIDs.
+	BatchByIDs(ctx context.Context, ids []string) ([]AdminUserSummary, error)
+	// SearchIDs returns account ids matching the query, bounded by limit.
+	SearchIDs(ctx context.Context, query string, limit int) ([]string, error)
 }
 
 // PromoterBinder forwards the affiliate code a registration carried to the
@@ -136,6 +149,21 @@ type AdminStore interface {
 // best-effort: a binding failure must never fail the registration.
 type PromoterBinder interface {
 	BindReferral(ctx context.Context, userID, code string) error
+}
+
+// SignupHook is the post-registration callback the affiliate bonus axis plugs
+// into. It is optional (nil = no hook) and best-effort: a hook failure must
+// never fail or roll back the registration, which has already committed. The
+// hook owner is responsible for its own idempotency (reference_key signup:<id>).
+type SignupHook interface {
+	OnRegistered(ctx context.Context, userID string) error
+}
+
+// GroupCatalog answers whether a user-group code exists. The group definition
+// lives outside identity; the port is optional (nil = the existence check is
+// skipped) and fail-closed on a read failure once injected.
+type GroupCatalog interface {
+	GroupExists(ctx context.Context, code string) (bool, error)
 }
 
 // PolicySource reads the access registration facts owned by policysettings. The
@@ -177,6 +205,14 @@ type Deps struct {
 	// PromoterBinder binds a newly registered account to the affiliate code the
 	// registration carried. Optional; failure never fails registration.
 	PromoterBinder PromoterBinder
+
+	// SignupHook fires after the account has committed (password registration
+	// and OAuth first registration). Optional; failure never fails registration.
+	SignupHook SignupHook
+
+	// Groups resolves the existence of a user-group code. Optional; when nil
+	// the group-code existence check is skipped.
+	Groups GroupCatalog
 
 	// Policy is the registration/login policy source. Required: a missing policy
 	// source fails closed at construction instead of admitting a registration or

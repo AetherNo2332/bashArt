@@ -32,6 +32,14 @@ func (d failingCountDirectory) UserCount(context.Context) (int, error) {
 	return 0, errors.New("directory read failed")
 }
 
+func (d failingCountDirectory) CountActiveAdminsExcluding(_ context.Context, excludeID string) (int, error) {
+	return d.inner.CountActiveAdminsExcluding(context.Background(), excludeID)
+}
+
+func (d failingCountDirectory) CountUsersByGroupCode(_ context.Context, code string) (int, error) {
+	return d.inner.CountUsersByGroupCode(context.Background(), code)
+}
+
 func newSettingsModule(t *testing.T, mutate func(*contracttest.Deps)) (*Module, *memoryBackend) {
 	t.Helper()
 	backend := newBackend()

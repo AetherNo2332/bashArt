@@ -101,6 +101,51 @@ func (s *S) UserCount(ctx context.Context) (int, error) {
 	return int(count), nil
 }
 
+// CountActiveAdminsExcluding reports active administrators except the account
+// with the given id. An empty excludeID counts every active administrator.
+func (s *S) CountActiveAdminsExcluding(ctx context.Context, excludeID string) (int, error) {
+	statement := "SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active'"
+	args := []any{}
+	if excludeID != "" {
+		statement += " AND id <> ?"
+		args = append(args, excludeID)
+	}
+	rows, err := s.query(ctx, statement, args...)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	count := int64(0)
+	if rows.Next() {
+		if err := rows.Scan(&count); err != nil {
+			return 0, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	return int(count), nil
+}
+
+// CountUsersByGroupCode reports how many accounts hold the given group code.
+func (s *S) CountUsersByGroupCode(ctx context.Context, code string) (int, error) {
+	rows, err := s.query(ctx, "SELECT COUNT(*) FROM users WHERE user_group = ?", code)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	count := int64(0)
+	if rows.Next() {
+		if err := rows.Scan(&count); err != nil {
+			return 0, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	return int(count), nil
+}
+
 // Create inserts one account. A uniqueness violation is reported as
 // api.ErrConflict and any other failure as api.ErrUnavailable, so the capability
 // can answer 409 vs 503 without reading driver text.

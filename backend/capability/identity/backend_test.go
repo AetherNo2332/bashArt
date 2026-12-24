@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -239,6 +240,67 @@ func (m *memoryBackend) UserCount(_ context.Context) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.users), nil
+}
+
+func (m *memoryBackend) CountActiveAdminsExcluding(_ context.Context, excludeID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	count := 0
+	for _, user := range m.users {
+		if user.Role == "admin" && user.Status == "active" && user.ID != excludeID {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (m *memoryBackend) CountUsersByGroupCode(_ context.Context, code string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	count := 0
+	for _, user := range m.users {
+		if user.UserGroup == code {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (m *memoryBackend) BatchByIDs(_ context.Context, ids []string) ([]api.AdminUserSummary, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []api.AdminUserSummary{}
+	for _, id := range ids {
+		if user, ok := m.users[id]; ok {
+			out = append(out, api.AdminUserSummary{
+				UserID: user.ID, Username: user.Username, Email: user.Email,
+				DisplayName: user.DisplayName, Role: user.Role, Status: user.Status,
+				UserGroup: user.UserGroup, IsPromoter: user.IsPromoter,
+				EmailVerified: !user.EmailVerifiedAt.IsZero(),
+				CreatedAt:     user.CreatedAt, LastLoginAt: user.LastLoginAt,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (m *memoryBackend) SearchIDs(_ context.Context, query string, limit int) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if query == "" || limit <= 0 {
+		return []string{}, nil
+	}
+	out := []string{}
+	for _, user := range m.users {
+		if strings.Contains(user.Username, query) || strings.Contains(user.Email, query) ||
+			strings.Contains(user.Phone, query) || strings.Contains(user.DisplayName, query) {
+			out = append(out, user.ID)
+		}
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (m *memoryBackend) Create(_ context.Context, user api.User) error {

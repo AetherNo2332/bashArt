@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,7 @@ type Bundle struct {
 	Principals api.PrincipalIssuer
 	Authorizer api.TargetAuthorizer
 	Grants     api.WorkerGrantManager
+	Directory  api.DirectoryReader
 }
 
 // Run exercises every contract method with one positive and one decisive
@@ -247,6 +249,66 @@ func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
 			t.Fatalf("bound projection = %+v", bound)
 		}
 	})
+
+	t.Run("directory_reader_projects_accounts", func(t *testing.T) {
+		bundle, _ := newModule(t, newBundle)
+		if bundle.Directory == nil {
+			t.Skip("directory reader contract not wired")
+		}
+		first, err := bundle.Accounts.Register(ctx, "alice", "alice@example.com", "correct-horse", "Alice")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		second, err := bundle.Accounts.Register(ctx, "bob", "bob@example.com", "correct-horse", "Bob")
+		if err != nil {
+			t.Fatalf("register: %v", err)
+		}
+
+		summaries, err := bundle.Directory.BatchByIDs(ctx, []string{second.UserID, first.UserID, "ghost"})
+		if err != nil {
+			t.Fatalf("batch by ids: %v", err)
+		}
+		if len(summaries) != 2 {
+			t.Fatalf("batch = %+v, want 2 (unknown id omitted)", summaries)
+		}
+		if summaries[0].UserID != second.UserID || summaries[1].UserID != first.UserID {
+			t.Fatalf("batch order = %+v, want input order preserved", summaries)
+		}
+		byID := map[string]api.AdminUserSummary{}
+		for _, summary := range summaries {
+			byID[summary.UserID] = summary
+		}
+		if byID[first.UserID].Username != "alice" || byID[first.UserID].DisplayName != "Alice" {
+			t.Fatalf("alice summary = %+v", byID[first.UserID])
+		}
+		if byID[second.UserID].Username != "bob" || byID[second.UserID].Email != "bob@example.com" {
+			t.Fatalf("bob summary = %+v", byID[second.UserID])
+		}
+
+		ids, err := bundle.Directory.SearchIDs(ctx, "bob", 10)
+		if err != nil {
+			t.Fatalf("search: %v", err)
+		}
+		if len(ids) != 1 || ids[0] != second.UserID {
+			t.Fatalf("search ids = %v, want [%s]", ids, second.UserID)
+		}
+
+		names, err := bundle.Directory.DisplayNames(ctx, []string{first.UserID, second.UserID})
+		if err != nil {
+			t.Fatalf("display names: %v", err)
+		}
+		alice, ok := names[first.UserID]
+		if !ok {
+			t.Fatalf("names = %v, missing alice", names)
+		}
+		if alice.UserName != "alice" || alice.DisplayName != "Alice" || alice.Account != "alice@example.com" {
+			t.Fatalf("alice projection = %+v", alice)
+		}
+		masked := alice.Masked()
+		if masked.UserName != "a**" || masked.DisplayName != "A**" || masked.Account != "a**" {
+			t.Fatalf("masked = %+v, want first char redacted", masked)
+		}
+	})
 }
 
 func newModule(t *testing.T, newBundle func(Deps) (Bundle, error)) (Bundle, *fixture) {
@@ -371,6 +433,67 @@ func (f *fixture) UserCount(_ context.Context) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.users), nil
+}
+
+func (f *fixture) CountActiveAdminsExcluding(_ context.Context, excludeID string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for _, user := range f.users {
+		if user.Role == "admin" && user.Status == "active" && user.ID != excludeID {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (f *fixture) CountUsersByGroupCode(_ context.Context, code string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for _, user := range f.users {
+		if user.UserGroup == code {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func (f *fixture) BatchByIDs(_ context.Context, ids []string) ([]api.AdminUserSummary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []api.AdminUserSummary{}
+	for _, id := range ids {
+		if user, ok := f.users[id]; ok {
+			out = append(out, api.AdminUserSummary{
+				UserID: user.ID, Username: user.Username, Email: user.Email,
+				DisplayName: user.DisplayName, Role: user.Role, Status: user.Status,
+				UserGroup: user.UserGroup, IsPromoter: user.IsPromoter,
+				EmailVerified: !user.EmailVerifiedAt.IsZero(),
+				CreatedAt:     user.CreatedAt, LastLoginAt: user.LastLoginAt,
+			})
+		}
+	}
+	return out, nil
+}
+
+func (f *fixture) SearchIDs(_ context.Context, query string, limit int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if query == "" || limit <= 0 {
+		return []string{}, nil
+	}
+	out := []string{}
+	for _, user := range f.users {
+		if strings.Contains(user.Username, query) || strings.Contains(user.Email, query) ||
+			strings.Contains(user.Phone, query) || strings.Contains(user.DisplayName, query) {
+			out = append(out, user.ID)
+		}
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 // RegistrationPolicy is the test policy source: contract tests project the zero

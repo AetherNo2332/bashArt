@@ -18,8 +18,11 @@ type AdminUserSummary struct {
 	UserGroup     string    `json:"user_group"`
 	IsPromoter    bool      `json:"is_promoter"`
 	EmailVerified bool      `json:"email_verified"`
-	CreatedAt     time.Time `json:"created_at"`
-	LastLoginAt   time.Time `json:"last_login_at"`
+	// Provider is the primary (first / oldest) federated binding's provider,
+	// empty when the account has no federated binding.
+	Provider    string    `json:"provider,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	LastLoginAt time.Time `json:"last_login_at"`
 }
 
 // AdminUserQuery filters the directory. An empty Search matches every account;
@@ -52,7 +55,9 @@ type AdminUserDetail struct {
 	Identities []Identity
 }
 
-// AdminUserCreateRequest creates a managed account.
+// AdminUserCreateRequest creates a managed account. Status is optional: a nil
+// or empty value defaults to active; an explicit value must be "active" or
+// "disabled".
 type AdminUserCreateRequest struct {
 	Username    string
 	Email       string
@@ -60,6 +65,7 @@ type AdminUserCreateRequest struct {
 	Password    string
 	DisplayName string
 	Role        string
+	Status      *string
 	UserGroup   string
 	IsPromoter  bool
 }

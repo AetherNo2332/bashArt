@@ -45,6 +45,15 @@ type Provider struct {
 	// unexpectedly carries one.
 	Issuer  string `json:"issuer"`
 	JWKSURL string `json:"jwks_url"`
+
+	// Claim field paths (ruling S1) select the profile fields from the provider
+	// claims / userinfo JSON. A path supports dot-separated nesting; an empty
+	// field falls back to the provider's conventional claim keys.
+	SubjectField       string `json:"subject_field,omitempty"`
+	UsernameField      string `json:"username_field,omitempty"`
+	DisplayNameField   string `json:"display_name_field,omitempty"`
+	EmailField         string `json:"email_field,omitempty"`
+	AvatarField        string `json:"avatar_field,omitempty"`
 }
 
 // OAuthBegin starts a federated login.
