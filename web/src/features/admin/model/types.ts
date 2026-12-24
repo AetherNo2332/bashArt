@@ -782,9 +782,94 @@ export interface ChannelWriteInput {
   enabled: boolean
   proxyUrl: string
   modelsJson: string
+  headersJson?: string
   apiKey: string
   secretKey: string
 }
+
+/**
+ * 渠道工作区行（admin 域自有投影，全部来自 `listChannels` 的 AdminRow）。
+ * 凭证永不回显；`catalogProviderId` 为空表示手工新建。
+ */
+export interface AdminChannelRecord {
+  id: string
+  name: string
+  baseUrl: string
+  apiFormat: string
+  concurrencyLimit: number
+  proxyUrl: string
+  catalogProviderId: string
+  enabled: boolean
+  sortOrder: number
+  revision: number
+  updatedAt: string
+}
+
+/**
+ * 渠道模型工作区行（admin 域自有投影，来自 `listModels` / `listChannelModelsByChannel` 的 AdminRow）。
+ * 价格档由 `listPriceTiers` 按模型另行读取，不在本行伪造。
+ */
+export interface AdminChannelModelRecord {
+  id: string
+  channelId: string
+  channelName: string
+  channelEnabled: boolean
+  modelKey: string
+  providerModelKey: string
+  displayName: string
+  channelLabel: string
+  tagsJson: string
+  description: string
+  icon: string
+  capability: string
+  protocol: string
+  billingMode: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  cacheWriteTokenPriceMicrocredits: number
+  priceConfigured: boolean
+  capabilityConfigJson: string
+  enabled: boolean
+  sortOrder: number
+  revision: number
+  updatedAt: string
+}
+
+/** 规格价格档（admin 域自有投影；`selector` 为 JSON 字符串，由后端声明）。 */
+export interface AdminPriceTierRecord {
+  id: string
+  channelModelId: string
+  selector: string
+  resolution: string
+  videoSeconds: number
+  providerModelKey: string
+  billingMode: string
+  unitPriceMicrocredits: number
+  inputTokenPriceMicrocredits: number
+  outputTokenPriceMicrocredits: number
+  cachedTokenPriceMicrocredits: number
+  cacheWriteTokenPriceMicrocredits: number
+  tokenPriceRulesEnabled: boolean
+  tokenPriceRules: string
+  priceConfigured: boolean
+  enabled: boolean
+  priceVersion: number
+}
+
+/** 批量改价补丁：只下发显式提供的价格列。 */
+export interface AdminChannelPricePatch {
+  unitPriceMicrocredits?: number
+  inputTokenPriceMicrocredits?: number
+  outputTokenPriceMicrocredits?: number
+}
+
+/** 批量写操作回执：成功携带真实受影响行数，失败携带机器可读 kind。 */
+export type AdminBatchResult =
+  | { ok: true; updated: number }
+  | { ok: false; kind: string; message: string }
+
 
 /** 渠道模型写表单提交（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
 export interface ChannelModelWriteInput {

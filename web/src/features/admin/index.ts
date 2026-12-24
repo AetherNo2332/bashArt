@@ -49,6 +49,8 @@ AnalyticsPorts,
   SystemPerformancePorts,
   FeedbackAdminPorts,
   ProviderCatalogPorts,
+  PriceTierPorts,
+  ModelBatchPorts,
   UserUnavailable,
 UserGroupUnavailable,
 UserInspectionUnavailable,
@@ -83,8 +85,10 @@ export type {
 export type { AdminConfigData } from './hooks/use-admin-data'
 /** 纯求值：额度账本行状态判定（无 IO / 无外部规则），经门面供装配层映射复用。 */
 export { resolveGrantStatus } from './model/grant-status'
+export { channelFromRow, channelModelFromRow } from './model/channel-workspace'
 export type {
   AdminConfig,
+  AdminBatchResult,
   AdminRow,
   AdminListPage,
   AdminDataStatus,
@@ -154,6 +158,10 @@ ChannelModelWriteInput,
   AdminChannelHealth,
   AdminChannelModelHealth,
   AdminChannelRecentFailure,
+  AdminChannelRecord,
+  AdminChannelModelRecord,
+  AdminPriceTierRecord,
+  AdminChannelPricePatch,
   AdminReference,
   AdminResourceStat,
   AnalyticsFailureStat,

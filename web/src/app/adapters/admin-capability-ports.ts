@@ -48,6 +48,7 @@ import type {
 import type { AdminDirectoryPort, AdminUserDetailWire } from '@/capabilities/identity'
 import type {
   ChannelAdminPort,
+  ChannelAdminWorkspacePort,
   ChannelAdminError,
   CallLogAdminReadPort,
   CallLogAnalytics,
@@ -62,6 +63,7 @@ import type {
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
+  AdminPriceTierDTO,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
   ChannelTransferFileDTO,
@@ -85,7 +87,7 @@ import type {
   ProtocolMetadataDTO,
 } from '@/capabilities/protocol'
 import type { WorkbenchAdapter, WorkbenchToolDTO } from '@/capabilities/workbench'
-import { resolveGrantStatus } from '@/features/admin'
+import { channelFromRow, resolveGrantStatus } from '@/features/admin'
 import {
   POLICY_SETTING_SHAPES,
   policyShapeToRow,
@@ -101,10 +103,15 @@ import {
 } from '@/capabilities/policysettings'
 import type {
   AdminActionResult,
+  AdminBatchResult,
   AdminBulkDisableResult,
   AdminChannelHealth,
   AdminChannelModelHealth,
+  AdminChannelPricePatch,
+  AdminChannelRecord,
+  AdminChannelModelRecord,
   AdminDeleteSummary,
+  AdminPriceTierRecord,
   AdminListPage,
   AdminLoginLogQuery,
   AdminReference,
@@ -148,6 +155,8 @@ import type {
   IdentityPolicyUnavailable,
   ModelDefaultsPorts,
   ModelDefaultsUnavailable,
+  ModelBatchPorts,
+  PriceTierPorts,
   AssetsPolicyPorts,
   AssetsPolicyUnavailable,
   AnnouncementPorts,
@@ -754,6 +763,8 @@ function channelToRow(item: AdminChannelDTO): AdminRow {
     concurrencyLimit: item.concurrency_limit,
     proxyUrl: item.proxy_url ?? '',
     modelsJson: item.models_json ?? '',
+    catalogProviderId: item.catalog_provider_id ?? '',
+    sortOrder: item.sort_order,
     revision: item.revision,
   }
 }
@@ -764,6 +775,8 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
   return {
     id: item.channel_model_id,
     channelId: item.channel_id,
+    channelName: item.channel_name,
+    channelEnabled: item.channel_enabled,
     name: item.display_name || item.model_key,
     protocol: item.protocol,
     scope: item.capability,
@@ -783,6 +796,8 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
     cacheWriteTokenPriceMicrocredits: item.cache_write_token_price_microcredits,
     priceConfigured: item.price_configured,
     capabilityConfigJson: item.capability_config_json ?? '',
+    priceVersion: item.price_version ?? 0,
+    priceCurrency: item.price_currency ?? '',
     sortOrder: item.sort_order,
     revision: item.revision,
   }
@@ -878,6 +893,7 @@ function channelInputToDto(input: ChannelWriteInput): ChannelWriteDTO {
     enabled: input.enabled,
     proxy_url: input.proxyUrl.trim() || undefined,
     models_json: input.modelsJson.trim() || undefined,
+    headers_json: input.headersJson?.trim() || undefined,
     api_key: input.apiKey || undefined,
     secret_key: input.secretKey || undefined,
   }
@@ -909,6 +925,10 @@ function channelModelInputToDto(input: ChannelModelWriteInput): ChannelModelWrit
   }
 }
 
+const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', message: '' }
+const UNAVAILABLE_ADMIN_ACTION: AdminActionResult = { ok: false, kind: 'unavailable', message: '' }
+const UNAVAILABLE_ADMIN_BATCH: AdminBatchResult = { ok: false, kind: 'unavailable', message: '' }
+
 /** 分类化适配器错误 → 写操作结果；不解析字符串判断成败。 */
 function writeResultFromError(err: unknown): AdminWriteResult {
   const e = err as Partial<ChannelAdminError>
@@ -926,6 +946,73 @@ function configImportFailure(err: unknown): ChannelConfigImportResult {
     ok: false,
     kind: typeof e.kind === 'string' ? e.kind : 'unknown',
     message: typeof e.message === 'string' ? e.message : '',
+  }
+}
+
+/** 分类化适配器错误 → 动作写结果（无 revision 的动作轴）。 */
+function actionResultFromError(err: unknown): AdminActionResult {
+  const e = err as Partial<ChannelAdminError>
+  return {
+    ok: false,
+    kind: typeof e.kind === 'string' ? e.kind : 'unknown',
+    message: typeof e.message === 'string' ? e.message : '',
+  }
+}
+
+/** 分类化适配器错误 → 批量写结果（不伪造 affected 行数）。 */
+function batchResultFromError(err: unknown): AdminBatchResult {
+  const e = err as Partial<ChannelAdminError>
+  return {
+    ok: false,
+    kind: typeof e.kind === 'string' ? e.kind : 'unknown',
+    message: typeof e.message === 'string' ? e.message : '',
+  }
+}
+
+/** 规格价格档 wire DTO → admin 域投影；字段一一搬运。 */
+function priceTierToRecord(item: AdminPriceTierDTO): AdminPriceTierRecord {
+  return {
+    id: item.id,
+    channelModelId: item.channel_model_id,
+    selector: item.selector_json || '',
+    resolution: item.resolution ?? '',
+    videoSeconds: item.video_seconds ?? 0,
+    providerModelKey: item.provider_model_key ?? '',
+    billingMode: item.billing_mode ?? '',
+    unitPriceMicrocredits: item.unit_price_microcredits,
+    inputTokenPriceMicrocredits: item.input_token_price_microcredits,
+    outputTokenPriceMicrocredits: item.output_token_price_microcredits,
+    cachedTokenPriceMicrocredits: item.cached_token_price_microcredits,
+    cacheWriteTokenPriceMicrocredits: item.cache_write_token_price_microcredits,
+    tokenPriceRulesEnabled: item.token_price_rules_enabled,
+    tokenPriceRules: item.token_price_rules_json ?? '',
+    priceConfigured: item.price_configured,
+    enabled: item.enabled,
+    priceVersion: item.price_version,
+  }
+}
+
+/** admin 域规格价格档 → wire DTO。 */
+function priceTierFromRecord(tier: AdminPriceTierRecord): AdminPriceTierDTO {
+  return {
+    id: tier.id,
+    channel_model_id: tier.channelModelId,
+    selector_key: 'default',
+    selector_json: tier.selector,
+    resolution: tier.resolution || undefined,
+    video_seconds: tier.videoSeconds || undefined,
+    provider_model_key: tier.providerModelKey || undefined,
+    billing_mode: tier.billingMode || undefined,
+    unit_price_microcredits: tier.unitPriceMicrocredits,
+    input_token_price_microcredits: tier.inputTokenPriceMicrocredits,
+    output_token_price_microcredits: tier.outputTokenPriceMicrocredits,
+    cached_token_price_microcredits: tier.cachedTokenPriceMicrocredits,
+    cache_write_token_price_microcredits: tier.cacheWriteTokenPriceMicrocredits,
+    token_price_rules_enabled: tier.tokenPriceRulesEnabled,
+    token_price_rules_json: tier.tokenPriceRules || undefined,
+    price_configured: tier.priceConfigured,
+    enabled: tier.enabled,
+    price_version: tier.priceVersion,
   }
 }
 
@@ -1584,6 +1671,7 @@ export function createAdminCapabilityPorts(
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
   channelAdmin: ChannelAdminPort &
+    Partial<ChannelAdminWorkspacePort> &
     Pick<
       CallLogAdminReadPort,
       'listLogs' | 'logDetail' | 'logStats' | 'logMedia' | 'logAnalytics' | 'exportLogsCsv'
@@ -2246,10 +2334,10 @@ export function createAdminCapabilityPorts(
       }
     },
 
-    async exportChannelsConfig(): Promise<Blob | ProviderUnavailable> {
+    async exportChannelsConfig(ids?: string[]): Promise<Blob | ProviderUnavailable> {
       try {
-        // 不传 ids：导出系统全部渠道配置（凭证无关信封）。
-        const file: ChannelTransferFileDTO = await channelAdmin.exportChannels()
+        // ids 为空导出全部；传入单 id 导出单渠道（凭证无关信封）。
+        const file: ChannelTransferFileDTO = await channelAdmin.exportChannels(ids)
         const text = JSON.stringify(file, null, 2)
         return new Blob([text], { type: 'application/json;charset=utf-8' })
       } catch {
@@ -2283,6 +2371,123 @@ export function createAdminCapabilityPorts(
       }
     },
 
+    async duplicateChannel(id: string): Promise<AdminWriteResult> {
+      if (!channelAdmin.duplicateChannel) return UNAVAILABLE_WRITE
+      try {
+        const channel = await channelAdmin.duplicateChannel(id)
+        return { ok: true, key: channel.id, revision: channel.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async updateConcurrencyLimit(id: string, limit: number): Promise<AdminWriteResult> {
+      if (!channelAdmin.updateConcurrencyLimit) return UNAVAILABLE_WRITE
+      try {
+        const channel = await channelAdmin.updateConcurrencyLimit(id, limit)
+        return { ok: true, key: channel.id, revision: channel.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async toggleChannel(id: string, enabled: boolean): Promise<AdminWriteResult> {
+      try {
+        const list = await channelAdmin.listChannels()
+        const current = list.find((item) => item.id === id)
+        if (!current) return { ok: false, kind: 'not_found', message: '' }
+        const record = channelFromRow(channelToRow(current))
+        const input: ChannelWriteInput = {
+          name: record.name,
+          baseUrl: record.baseUrl,
+          apiFormat: record.apiFormat,
+          concurrencyLimit: record.concurrencyLimit,
+          enabled,
+          proxyUrl: record.proxyUrl,
+          modelsJson: '',
+          apiKey: '',
+          secretKey: '',
+        }
+        const channel = await channelAdmin.updateChannel(id, channelInputToDto(input))
+        return { ok: true, key: channel.id, revision: channel.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+    async listChannelModelsByChannel(channelId: string): Promise<AdminRow[]> {
+      if (!channelAdmin.listChannelModelsByChannel) {
+        const all = await channelAdmin.listChannelModels()
+        return all.filter((item) => item.channel_id === channelId).map(channelModelToRow)
+      }
+      const items = await channelAdmin.listChannelModelsByChannel(channelId)
+      return items.map(channelModelToRow)
+    },
+
+  }
+
+  // ── PriceTierPorts / ModelBatchPorts 轴实现 ────────────────────────────
+  const axisPriceTier: PriceTierPorts = {
+    async listPriceTiers(channelModelId: string): Promise<AdminPriceTierRecord[]> {
+      if (!channelAdmin.listPriceTiers) throw new Error('unavailable')
+      const items = await channelAdmin.listPriceTiers(channelModelId)
+      return items.map(priceTierToRecord)
+    },
+    async savePriceTier(tier: AdminPriceTierRecord): Promise<AdminActionResult> {
+      if (!channelAdmin.savePriceTier) return UNAVAILABLE_ADMIN_ACTION
+      try {
+        await channelAdmin.savePriceTier(priceTierFromRecord(tier))
+        return { ok: true }
+      } catch (err) {
+        return actionResultFromError(err)
+      }
+    },
+    async deletePriceTier(id: string): Promise<AdminActionResult> {
+      if (!channelAdmin.deletePriceTier) return UNAVAILABLE_ADMIN_ACTION
+      try {
+        await channelAdmin.deletePriceTier(id)
+        return { ok: true }
+      } catch (err) {
+        return actionResultFromError(err)
+      }
+    },
+  }
+
+  const axisModelBatch: ModelBatchPorts = {
+    async batchDeleteChannelModels(ids: string[]): Promise<AdminBatchResult> {
+      if (!channelAdmin.batchDeleteChannelModels) return UNAVAILABLE_ADMIN_BATCH
+      try {
+        const result = await channelAdmin.batchDeleteChannelModels(ids)
+        return { ok: true, updated: result.updated }
+      } catch (err) {
+        return batchResultFromError(err)
+      }
+    },
+    async batchRepriceChannelModels(
+      ids: string[],
+      patch: AdminChannelPricePatch,
+    ): Promise<AdminBatchResult> {
+      if (!channelAdmin.batchRepriceChannelModels) return UNAVAILABLE_ADMIN_BATCH
+      try {
+        const result = await channelAdmin.batchRepriceChannelModels(ids, {
+          unit_price_microcredits: patch.unitPriceMicrocredits,
+          input_token_price_microcredits: patch.inputTokenPriceMicrocredits,
+          output_token_price_microcredits: patch.outputTokenPriceMicrocredits,
+        })
+        return { ok: true, updated: result.updated }
+      } catch (err) {
+        return batchResultFromError(err)
+      }
+    },
+    async batchUpdateChannelModelProtocol(ids: string[], protocol: string): Promise<AdminBatchResult> {
+      if (!channelAdmin.batchUpdateChannelModelProtocol) return UNAVAILABLE_ADMIN_BATCH
+      try {
+        const result = await channelAdmin.batchUpdateChannelModelProtocol(ids, protocol)
+        return { ok: true, updated: result.updated }
+      } catch (err) {
+        return batchResultFromError(err)
+      }
+    },
   }
 
   // ── ProviderProbePorts 轴实现 ───────────────────────────────────────────
@@ -3169,6 +3374,8 @@ export function createAdminCapabilityPorts(
     ...axisAudit,
     ...axisMail,
     ...axisProvider,
+    ...axisPriceTier,
+    ...axisModelBatch,
     ...axisProviderProbe,
     ...axisModelCatalog,
     ...axisPaymentOrder,

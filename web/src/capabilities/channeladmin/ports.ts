@@ -3,11 +3,14 @@ import type {
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
+  AdminPriceTierDTO,
   CallLogAnalytics,
   CallLogPage,
   CallLogQuery,
   CallLogRecord,
   CallLogStats,
+  ChannelModelBatchResultDTO,
+  ChannelModelPricePatchDTO,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
   ChannelTransferFileDTO,
@@ -65,6 +68,37 @@ export interface ChannelAdminPort {
   exportChannels(ids?: string[]): Promise<ChannelTransferFileDTO>
   /** 导入配置文件信封；format 门禁由后端 fail-closed。 */
   importChannels(file: ChannelTransferFileDTO): Promise<ChannelTransferResultDTO>
+}
+
+/**
+ * 渠道工作区扩展轴（渠道复制 / 并发 / 按渠道模型 / 规格价格档 / 批量写）。
+ * 与基础 `ChannelAdminPort` 分开声明，方便装配层按方法存在性逐条探测。
+ */
+export interface ChannelAdminWorkspacePort {
+  /** 复制一个渠道（配置、模型与价格档；不复制凭证）。 */
+  duplicateChannel(id: string): Promise<AdminChannelDTO>
+  /** 单独更新渠道并发上限。 */
+  updateConcurrencyLimit(id: string, limit: number): Promise<AdminChannelDTO>
+  /** 读取单个渠道下的全部模型记录。 */
+  listChannelModelsByChannel(channelId: string): Promise<AdminChannelModelDTO[]>
+  /** 读取一个渠道模型的全部规格价格档。 */
+  listPriceTiers(channelModelId: string): Promise<AdminPriceTierDTO[]>
+  /** 创建或更新一个规格价格档。 */
+  savePriceTier(tier: AdminPriceTierDTO): Promise<AdminPriceTierDTO>
+  /** 删除一个规格价格档。 */
+  deletePriceTier(id: string): Promise<void>
+  /** 批量软删除渠道模型。 */
+  batchDeleteChannelModels(ids: string[]): Promise<ChannelModelBatchResultDTO>
+  /** 批量更新所选模型的指定价格列。 */
+  batchRepriceChannelModels(
+    ids: string[],
+    patch: ChannelModelPricePatchDTO,
+  ): Promise<ChannelModelBatchResultDTO>
+  /** 批量更新所选模型的请求协议。 */
+  batchUpdateChannelModelProtocol(
+    ids: string[],
+    protocol: string,
+  ): Promise<ChannelModelBatchResultDTO>
 }
 
 /** 调用日志管理员读轴：分页列表、详情、聚合统计、媒体与 CSV 导出（非管理员 403）。 */

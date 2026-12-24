@@ -54,10 +54,53 @@ export interface AdminChannelModelDTO {
   cache_write_token_price_microcredits: number
   price_configured: boolean
   capability_config_json?: string
+  price_version?: number
+  price_currency?: string
+  catalog_model_key?: string
+  reference_video_billing?: string
+  capability_version?: number
   enabled: boolean
   sort_order: number
   revision: number
   updated_at: string
+}
+
+/** 声明式规格价格档（`GET /admin/price-tiers?channel_model_id=...`）。 */
+export interface AdminPriceTierDTO {
+  id: string
+  channel_model_id: string
+  selector_key: string
+  selector_json: string
+  resolution?: string
+  video_seconds?: number
+  provider_model_key?: string
+  billing_mode?: string
+  unit_price_microcredits: number
+  input_token_price_microcredits: number
+  output_token_price_microcredits: number
+  cached_token_price_microcredits: number
+  cache_write_token_price_microcredits: number
+  token_price_rules_enabled: boolean
+  token_price_rules_json?: string
+  reference_video_unit_price_microcredits?: number
+  reference_video_output_token_price_microcredits?: number
+  price_configured: boolean
+  enabled: boolean
+  price_version: number
+  created_at?: string
+  updated_at?: string
+}
+
+/** 批量改价补丁：仅显式下发的列被更新，其余列保持不变（后端 nil 语义）。 */
+export interface ChannelModelPricePatchDTO {
+  unit_price_microcredits?: number
+  input_token_price_microcredits?: number
+  output_token_price_microcredits?: number
+}
+
+/** 批量操作回执：真实受影响行数。 */
+export interface ChannelModelBatchResultDTO {
+  updated: number
 }
 
 /**
@@ -73,6 +116,7 @@ export interface ChannelWriteDTO {
   enabled: boolean
   proxy_url?: string
   models_json?: string
+  headers_json?: string
   api_key?: string
   secret_key?: string
 }

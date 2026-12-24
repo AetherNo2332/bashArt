@@ -26,8 +26,7 @@ import { ProviderCatalogWizard } from './provider-catalog-wizard'
 import { ResponseInterceptionPane } from './response-interception-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
-import { ChannelHealthSummary } from './channel-health-summary'
-import { ChannelModelHealthSummary } from './channel-model-health-summary'
+import { ChannelsWorkspace } from './channels/channels-workspace'
 import { PaymentChannelsPane, PaymentProductsPane, PaymentSettingsPane } from './panes/payment-channels-pane'
 
 /**
@@ -50,13 +49,23 @@ function ConfigBody(props: {
   if (props.config.id === 'payment-products') return <PaymentProductsPane ports={props.ports} />
   if (props.config.id === 'payment-settings') return <PaymentSettingsPane ports={props.ports} />
   if (props.config.id === 'channels') {
-    // 渠道页顶部并列挂渠道级 / 模型级只读健康摘要（读时聚合，进入页面读一次，不轮询）。
     return (
-      <div className="flex flex-col gap-4">
-        <ChannelHealthSummary ports={props.ports} />
-        <ChannelModelHealthSummary ports={props.ports} />
-        <ConfigList config={props.config} data={props.data} ports={props.ports} onReload={props.onReload} />
-      </div>
+      <ChannelsWorkspace
+        ports={props.ports}
+        initialView="channels"
+        onChanged={props.onReload}
+        onNavigate={props.onNavigate}
+      />
+    )
+  }
+  if (props.config.id === 'models') {
+    return (
+      <ChannelsWorkspace
+        ports={props.ports}
+        initialView="models"
+        onChanged={props.onReload}
+        onNavigate={props.onNavigate}
+      />
     )
   }
   if (props.config.kind === 'overview') {

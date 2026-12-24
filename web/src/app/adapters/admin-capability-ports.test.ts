@@ -2683,7 +2683,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(140)
+    expect(Object.keys(ports).length).toBe(150)
     expect(assertAxisCoverage(ports)).toBe(28)
   })
 
@@ -2812,6 +2812,182 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       ok: false,
       kind: 'forbidden',
       message: 'denied',
+    })
+  })
+
+  test('渠道工作区新增端口：DTO 翻译与分类化失败如实回传', async () => {
+    const channelDto = {
+      id: 'c2',
+      scope: 'system',
+      enabled: true,
+      name: 'Copy',
+      sort_order: 2,
+      base_url: 'https://api.example.com',
+      api_format: 'openai',
+      concurrency_limit: 7,
+      catalog_provider_id: 'cat-1',
+      revision: 4,
+      created_at: '2026-12-24T00:00:00Z',
+      updated_at: '2026-12-24T00:00:00Z',
+    }
+    const tierDto = {
+      id: 't1',
+      channel_model_id: 'm1',
+      selector_key: 'default',
+      selector_json: '{"resolution":"720p"}',
+      resolution: '720p',
+      unit_price_microcredits: 500,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
+      token_price_rules_enabled: false,
+      price_configured: true,
+      enabled: true,
+      price_version: 1,
+    }
+    const modelDto = {
+      channel_id: 'c1',
+      channel_name: 'Primary',
+      channel_enabled: true,
+      channel_model_id: 'm1',
+      model_key: 'mk',
+      display_name: 'Model',
+      capability: 'image',
+      protocol: 'openai',
+      unit_price_microcredits: 10,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      price_configured: true,
+      enabled: true,
+      sort_order: 0,
+      revision: 1,
+      updated_at: '2026-12-24T00:00:00Z',
+    }
+    const ports = portsWith({
+      channel: {
+        listChannels: async () => [channelDto],
+        updateChannel: async () => ({ ...channelDto, enabled: false }),
+        listChannelModels: async () => [modelDto],
+        duplicateChannel: async () => channelDto,
+        updateConcurrencyLimit: async () => ({ ...channelDto, concurrency_limit: 12 }),
+        listChannelModelsByChannel: async () => [modelDto],
+        listPriceTiers: async () => [tierDto],
+        savePriceTier: async () => tierDto,
+        deletePriceTier: async () => ({ status: 'deleted' }),
+        batchDeleteChannelModels: async () => ({ updated: 2 }),
+        batchRepriceChannelModels: async () => ({ updated: 3 }),
+        batchUpdateChannelModelProtocol: async () => ({ updated: 4 }),
+      },
+    })
+
+    await expect(ports.duplicateChannel('c1')).resolves.toEqual({
+      ok: true,
+      key: 'c2',
+      revision: 4,
+    })
+    await expect(ports.updateConcurrencyLimit('c2', 12)).resolves.toEqual({
+      ok: true,
+      key: 'c2',
+      revision: 4,
+    })
+    await expect(ports.toggleChannel('c2', false)).resolves.toEqual({
+      ok: true,
+      key: 'c2',
+      revision: 4,
+    })
+    const rows = await ports.listChannelModelsByChannel('c1')
+    expect(rows[0]?.channelName).toBe('Primary')
+    expect(rows[0]?.channelEnabled).toBe(true)
+    const tiers = await ports.listPriceTiers('m1')
+    expect(tiers[0]).toMatchObject({
+      id: 't1',
+      channelModelId: 'm1',
+      selector: '{"resolution":"720p"}',
+      resolution: '720p',
+      unitPriceMicrocredits: 500,
+    })
+    await expect(ports.savePriceTier(tiers[0]!)).resolves.toEqual({ ok: true })
+    await expect(ports.deletePriceTier('t1')).resolves.toEqual({ ok: true })
+    await expect(ports.batchDeleteChannelModels(['m1', 'm2'])).resolves.toEqual({
+      ok: true,
+      updated: 2,
+    })
+    await expect(
+      ports.batchRepriceChannelModels(['m1'], { unitPriceMicrocredits: 99 }),
+    ).resolves.toEqual({ ok: true, updated: 3 })
+    await expect(ports.batchUpdateChannelModelProtocol(['m1'], 'openai')).resolves.toEqual({
+      ok: true,
+      updated: 4,
+    })
+  })
+
+  test('渠道工作区新增端口失败保留分类化 kind，不伪造成功', async () => {
+    const err = { kind: 'conflict', status: 409, code: 'channeladmin.error', message: 'in use' }
+    const ports = portsWith({
+      channel: {
+        batchDeleteChannelModels: async () => {
+          throw err
+        },
+        batchRepriceChannelModels: async () => {
+          throw err
+        },
+        batchUpdateChannelModelProtocol: async () => {
+          throw err
+        },
+        savePriceTier: async () => {
+          throw err
+        },
+        duplicateChannel: async () => {
+          throw err
+        },
+      },
+    })
+
+    await expect(ports.batchDeleteChannelModels(['m1'])).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'in use',
+    })
+    await expect(ports.batchRepriceChannelModels(['m1'], {})).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'in use',
+    })
+    await expect(ports.batchUpdateChannelModelProtocol(['m1'], 'x')).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'in use',
+    })
+    await expect(ports.duplicateChannel('c1')).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'in use',
+    })
+    const tier = {
+      id: 't1',
+      channelModelId: 'm1',
+      selector: '{}',
+      resolution: '',
+      videoSeconds: 0,
+      providerModelKey: '',
+      billingMode: '',
+      unitPriceMicrocredits: 0,
+      inputTokenPriceMicrocredits: 0,
+      outputTokenPriceMicrocredits: 0,
+      cachedTokenPriceMicrocredits: 0,
+      cacheWriteTokenPriceMicrocredits: 0,
+      tokenPriceRulesEnabled: false,
+      tokenPriceRules: '',
+      priceConfigured: false,
+      enabled: true,
+      priceVersion: 0,
+    }
+    await expect(ports.savePriceTier(tier)).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'in use',
     })
   })
 })

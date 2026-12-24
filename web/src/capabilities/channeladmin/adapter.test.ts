@@ -480,4 +480,73 @@ describe('capabilities/channeladmin adapter', () => {
     expect(calls[0]?.init.credentials).toBe('include')
     expect(calls[0]?.input).toBe('/api/admin/api-logs/analytics?model=m1&status=succeeded')
   })
+
+  test('新增端点投递正确的方法、路径与请求体', async () => {
+    const tier = {
+      id: 't1',
+      channel_model_id: 'm1',
+      selector_key: 'default',
+      selector_json: '{}',
+      unit_price_microcredits: 100,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
+      token_price_rules_enabled: false,
+      price_configured: true,
+      enabled: true,
+      price_version: 1,
+    }
+    const { fetchImpl, calls } = fakeFetch((input) => {
+      if (input.startsWith('/admin/price-tiers?')) return jsonResponse(200, [tier])
+      if (input.includes('/batch-')) return jsonResponse(200, { updated: 2 })
+      if (input.endsWith('/models')) return jsonResponse(200, [])
+      return jsonResponse(200, { id: 'c1', scope: 'system', enabled: true, name: 'Dup' })
+    })
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    await adapter.duplicateChannel('c1')
+    await adapter.updateConcurrencyLimit('c1', 12)
+    await adapter.listChannelModelsByChannel('c1')
+    await adapter.listPriceTiers('m1')
+    await adapter.savePriceTier(tier)
+    await adapter.deletePriceTier('t1')
+    await adapter.batchDeleteChannelModels(['m1', 'm2'])
+    await adapter.batchRepriceChannelModels(['m1', 'm2'], { unit_price_microcredits: 200 })
+    await adapter.batchUpdateChannelModelProtocol(['m1', 'm2'], 'openai')
+
+    expect(calls.map((call) => [call.init.method, call.input])).toEqual([
+      ['POST', '/admin/channels/c1/duplicate'],
+      ['PUT', '/admin/channels/c1/concurrency'],
+      ['GET', '/admin/channels/c1/models'],
+      ['GET', '/admin/price-tiers?channel_model_id=m1'],
+      ['POST', '/admin/price-tiers'],
+      ['DELETE', '/admin/price-tiers/t1'],
+      ['POST', '/admin/channel-models/batch-delete'],
+      ['POST', '/admin/channel-models/batch-reprice'],
+      ['POST', '/admin/channel-models/batch-protocol'],
+    ])
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ limit: 12 })
+    expect(JSON.parse(String(calls[7]?.init.body))).toEqual({
+      ids: ['m1', 'm2'],
+      unit_price_microcredits: 200,
+    })
+    expect(JSON.parse(String(calls[8]?.init.body))).toEqual({
+      ids: ['m1', 'm2'],
+      protocol: 'openai',
+    })
+  })
+
+  test('新增写端点失败时保留分类化错误，不返回假成功', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(400, { code: 'channeladmin.error', message: 'invalid ids' }),
+    )
+    const adapter = createChannelAdminAdapter({ fetchImpl })
+
+    const err = await adapter.batchDeleteChannelModels(['missing']).catch((e) => e)
+    expect(err.kind).toBe('invalid')
+    expect(err.status).toBe(400)
+    expect(err.code).toBe('channeladmin.error')
+    expect(err.message).toBe('invalid ids')
+  })
 })

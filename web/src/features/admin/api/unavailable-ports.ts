@@ -18,6 +18,7 @@ import type {
   AdminStorageJobRow,
   AdminStorageProbe,
   AdminStorageResourceStats,
+  AdminBatchResult,
   AnalyticsLogStats,
   BillingBulkResolveResult,
   ChannelConfigImportResult,
@@ -49,6 +50,9 @@ const UNAVAILABLE_WRITE: AdminWriteResult = { ok: false, kind: 'unavailable', me
 
 /** 未接通动作结果：明确分类为 unavailable，不造假成功回执。 */
 const UNAVAILABLE_ACTION: AdminActionResult = { ok: false, kind: 'unavailable', message: '' }
+
+/** 未接通批量写结果：不伪造受影响行数。 */
+const UNAVAILABLE_BATCH: AdminBatchResult = { ok: false, kind: 'unavailable', message: '' }
 
 /** 系统性能完整快照未接通：分类化失败（code 为空），不返回零值快照冒充健康。 */
 const UNAVAILABLE_PERFORMANCE: AdminPerformanceSnapshotResult = {
@@ -196,6 +200,19 @@ export function createUnavailableAdminPorts(): AdminPorts {
     deleteChannelModel: async () => UNAVAILABLE_WRITE,
     exportChannelsConfig: async () => null,
     importChannelsConfig: async () => UNAVAILABLE_CHANNEL_CONFIG_IMPORT,
+    duplicateChannel: async () => UNAVAILABLE_WRITE,
+    updateConcurrencyLimit: async () => UNAVAILABLE_WRITE,
+    toggleChannel: async () => UNAVAILABLE_WRITE,
+    listChannelModelsByChannel: async () => [],
+    // 规格价格档与批量写轴未接通回退：读轴抛错，写轴分类化 unavailable，不造假价格或行数。
+    listPriceTiers: async () => {
+      throw new Error('unavailable')
+    },
+    savePriceTier: async () => UNAVAILABLE_ACTION,
+    deletePriceTier: async () => UNAVAILABLE_ACTION,
+    batchDeleteChannelModels: async () => UNAVAILABLE_BATCH,
+    batchRepriceChannelModels: async () => UNAVAILABLE_BATCH,
+    batchUpdateChannelModelProtocol: async () => UNAVAILABLE_BATCH,
 
     listPayments: emptyPage,
     listCreditOperations: emptyPage,

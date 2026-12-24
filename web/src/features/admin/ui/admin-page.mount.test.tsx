@@ -195,7 +195,25 @@ describe('admin 页面外壳（未接入回退）', () => {
     let healthCalls = 0
     const channelsPorts = {
       ...createUnavailableAdminPorts(),
-      listChannels: async () => ({ rows: [], total: 0, page: 1 }),
+      listChannels: async () => ({
+        rows: [
+          {
+            id: 'c1',
+            name: 'Primary',
+            baseUrl: 'https://example.test',
+            apiFormat: 'openai',
+            concurrencyLimit: 8,
+            proxyUrl: '',
+            catalogProviderId: '',
+            enabled: true,
+            sortOrder: 1,
+            revision: 1,
+            time: '2026-12-20T10:00:00Z',
+          },
+        ],
+        total: 1,
+        page: 1,
+      }),
       listChannelHealth: async () => {
         healthCalls += 1
         return [
@@ -237,9 +255,9 @@ describe('admin 页面外壳（未接入回退）', () => {
     })
     const channelsText = win.document.body.textContent ?? ''
     expect(channelsText).toContain(zh['admin.config.channels.title'])
-    expect(channelsText).toContain(zh['admin.channelHealth.title'])
+    expect(channelsText).toContain(zh['admin.channelWorkspace.addChannel'])
     expect(channelsText).toContain('Primary')
-    expect(channelsText).toContain('2026-12-20T10:00:00Z')
+    expect(channelsText).toContain(zh['admin.channelWorkspace.modelManageTitle'])
     expect(healthCalls).toBe(1)
     root.unmount()
     host.remove()

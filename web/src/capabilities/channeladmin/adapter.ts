@@ -15,8 +15,11 @@ import type {
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
+  AdminPriceTierDTO,
   ChannelAdminError,
   ChannelAdminErrorCode,
+  ChannelModelBatchResultDTO,
+  ChannelModelPricePatchDTO,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
   ChannelTransferFileDTO,
@@ -29,7 +32,7 @@ import type {
   ProbeResultDTO,
   UpstreamCandidateDTO,
 } from './contracts'
-import type { CallLogAdminReadPort, ChannelAdminPort } from './ports'
+import type { CallLogAdminReadPort, ChannelAdminPort, ChannelAdminWorkspacePort } from './ports'
 
 /** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
 export interface ChannelAdminAdapterDeps {
@@ -38,7 +41,10 @@ export interface ChannelAdminAdapterDeps {
 }
 
 /** 适配器聚合渠道 / 模型写轴与调用日志读轴；app 可按需取其中任一轴注入。 */
-export interface ChannelAdminAdapter extends ChannelAdminPort, CallLogAdminReadPort {}
+export interface ChannelAdminAdapter
+  extends ChannelAdminPort,
+    Partial<ChannelAdminWorkspacePort>,
+    CallLogAdminReadPort {}
 
 function classify(code: string, status: number, message: string): ChannelAdminError {
   let kind: ChannelAdminErrorCode
@@ -136,7 +142,9 @@ function suffix(query: CallLogQuery): string {
   return params.size > 0 ? `?${params.toString()}` : ''
 }
 
-export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): ChannelAdminAdapter {
+export function createChannelAdminAdapter(
+  deps: ChannelAdminAdapterDeps,
+): ChannelAdminPort & ChannelAdminWorkspacePort & CallLogAdminReadPort {
   const fetchImpl = deps.fetchImpl
   const baseUrl = deps.baseUrl ?? ''
 
@@ -263,6 +271,57 @@ export function createChannelAdminAdapter(deps: ChannelAdminAdapterDeps): Channe
     },
     async importChannels(file) {
       return run(() => postJson<ChannelTransferResultDTO>('/admin/channels/import', file))
+    },
+    async duplicateChannel(id) {
+      return run(() =>
+        postJson<AdminChannelDTO>(`/admin/channels/${encodeURIComponent(id)}/duplicate`, {}),
+      )
+    },
+    async updateConcurrencyLimit(id, limit) {
+      return run(() =>
+        putJson<AdminChannelDTO>(`/admin/channels/${encodeURIComponent(id)}/concurrency`, { limit }),
+      )
+    },
+    async listChannelModelsByChannel(channelId) {
+      return run(() =>
+        getJson<AdminChannelModelDTO[]>(`/admin/channels/${encodeURIComponent(channelId)}/models`),
+      )
+    },
+    async listPriceTiers(channelModelId) {
+      return run(() =>
+        getJson<AdminPriceTierDTO[]>(
+          `/admin/price-tiers?channel_model_id=${encodeURIComponent(channelModelId)}`,
+        ),
+      )
+    },
+    async savePriceTier(tier) {
+      return run(() => postJson<AdminPriceTierDTO>('/admin/price-tiers', tier))
+    },
+    async deletePriceTier(id) {
+      await run(() =>
+        deleteJson<{ status: string }>(`/admin/price-tiers/${encodeURIComponent(id)}`),
+      )
+    },
+    async batchDeleteChannelModels(ids) {
+      return run(() =>
+        postJson<ChannelModelBatchResultDTO>('/admin/channel-models/batch-delete', { ids }),
+      )
+    },
+    async batchRepriceChannelModels(ids, patch) {
+      return run(() =>
+        postJson<ChannelModelBatchResultDTO>('/admin/channel-models/batch-reprice', {
+          ids,
+          ...patch,
+        }),
+      )
+    },
+    async batchUpdateChannelModelProtocol(ids, protocol) {
+      return run(() =>
+        postJson<ChannelModelBatchResultDTO>('/admin/channel-models/batch-protocol', {
+          ids,
+          protocol,
+        }),
+      )
     },
 
     async listLogs(query, signal) {

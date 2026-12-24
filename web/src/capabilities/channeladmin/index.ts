@@ -3,13 +3,16 @@ export {
   type ChannelAdminAdapter,
   type ChannelAdminAdapterDeps,
 } from './adapter'
-export type { ChannelAdminPort, CallLogAdminReadPort } from './ports'
+export type { ChannelAdminPort, ChannelAdminWorkspacePort, CallLogAdminReadPort } from './ports'
 export type {
   AdminChannelDTO,
   AdminChannelHealthDTO,
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
+  AdminPriceTierDTO,
   AdminRecentFailureDTO,
+  ChannelModelBatchResultDTO,
+  ChannelModelPricePatchDTO,
   CallLogAnalytics,
   CallLogAnalyticsFailureStat,
   CallLogAnalyticsKpi,
