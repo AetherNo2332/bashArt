@@ -277,13 +277,17 @@ func g5PSKeySource(p *Project) []Finding {
 
 	// 3. capability/** and modules/** production code may not use bare string
 	// literals of a known policy key; the owning api/ constant is the one source.
+	// The policysettings self package is in scope too: its own builtin catalogue
+	// references the owning api/ constants; only the frozen stock storage keys
+	// survive as literals, covered by the ledger lanes.
 	known := psKnownPolicyKeys(p, apiKeys, uses)
-	out = append(out, psConsumerLiteralFindings(p, known)...)
+	out = append(out, psConsumerLiteralFindings(p, known, legacy)...)
 
-	// 4. assembly is a consumer too: a bare literal of a known policy key is red
-	// wherever it appears (KeySpec Key, comparison, map key, read path), and the
-	// stock storage literals are the only frozen ones.
-	out = append(out, psAssemblyBareKeyFindings(p, known, legacy)...)
+	// 4. The composition roots (assembly/, cmd/) are consumers too: a bare
+	// literal of a known policy key is red wherever it appears (KeySpec Key,
+	// comparison, map key, read path), and the stock storage literals are the
+	// only frozen ones.
+	out = append(out, psCompositionRootBareKeyFindings(p, known, legacy)...)
 	return out
 }
 
@@ -583,14 +587,11 @@ func psSkipLiteralPositions(sf *SourceFile, isAPI bool) map[token.Pos]bool {
 	return skip
 }
 
-func psConsumerLiteralFindings(p *Project, known map[string]bool) []Finding {
+func psConsumerLiteralFindings(p *Project, known map[string]bool, legacy psKeyLegacy) []Finding {
 	var out []Finding
 	for _, pkg := range p.Packages {
 		cl := ClassOf(pkg.Rel)
 		if cl != ClassCapability && cl != ClassModules {
-			continue
-		}
-		if strings.HasPrefix(pkg.Rel, "capability/policysettings") {
 			continue
 		}
 		isAPI := psIsAPIDir(pkg.Rel)
@@ -608,6 +609,9 @@ func psConsumerLiteralFindings(p *Project, known map[string]bool) []Finding {
 				if !known[v] && !strings.HasPrefix(v, "storage.setting.") {
 					return true
 				}
+				if legacy.builtinKeys[v] || legacy.customKeys[v] {
+					return true
+				}
 				out = append(out, Finding{Rule: rulePSKeySource, Path: sf.Rel, Line: lineOf(sf, lit),
 					Detail: fmtStr(detailPSBareConsumerLiteral, v)})
 				return true
@@ -617,17 +621,18 @@ func psConsumerLiteralFindings(p *Project, known map[string]bool) []Finding {
 	return out
 }
 
-// psAssemblyBareKeyFindings reports bare policy-key literals anywhere under
-// assembly/. The composition root is a consumer like any other: a KeySpec Key,
-// a key comparison, a map key or a read path all have to name the owning api/
-// constant, otherwise the literal is a second hand-written copy of the key value
-// that keeps working after the constant is renamed. Stock storage literals are
-// the frozen exception (ledger lane "literal <file> <value>"), and that lane
-// only shrinks.
-func psAssemblyBareKeyFindings(p *Project, known map[string]bool, legacy psKeyLegacy) []Finding {
+// psCompositionRootBareKeyFindings reports bare policy-key literals anywhere under
+// the composition roots (assembly/, cmd/). The composition root is a consumer
+// like any other: a KeySpec Key, a key comparison, a map key or a read path all
+// have to name the owning api/ constant, otherwise the literal is a second
+// hand-written copy of the key value that keeps working after the constant is
+// renamed. Stock storage literals and the frozen builtin/custom keys are the
+// exceptions (ledger lanes builtin/custom/literal), and those lanes only shrink.
+func psCompositionRootBareKeyFindings(p *Project, known map[string]bool, legacy psKeyLegacy) []Finding {
 	var out []Finding
 	for _, pkg := range p.Packages {
-		if pkg.Rel != "assembly" && !strings.HasPrefix(pkg.Rel, "assembly/") {
+		cl := ClassOf(pkg.Rel)
+		if cl != ClassAssembly && cl != ClassCmd {
 			continue
 		}
 		for _, sf := range pkg.Files {
@@ -638,7 +643,7 @@ func psAssemblyBareKeyFindings(p *Project, known map[string]bool, legacy psKeyLe
 					return true
 				}
 				v, ok := unquoteGoString(lit.Value)
-				if !ok || legacy.literals[sf.Rel+" "+v] {
+				if !ok || legacy.literals[sf.Rel+" "+v] || legacy.builtinKeys[v] || legacy.customKeys[v] {
 					return true
 				}
 				switch {

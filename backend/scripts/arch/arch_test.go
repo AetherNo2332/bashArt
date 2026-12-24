@@ -613,6 +613,23 @@ func TestG4_RejectsDependencyInContext(t *testing.T) {
 	wantFinding(t, got, "context.WithValue")
 }
 
+func TestG4_RequestMetaCarrierMayBindContext(t *testing.T) {
+	// The neutral requestmeta carrier is the only package allowed to bind
+	// per-request observation metadata into context; services still arrive via
+	// New(Deps), and every other package still fails the WithValue gate.
+	got := runRule(t, "G4", map[string]string{
+		"foundation/requestmeta/requestmeta.go": "package requestmeta\n\nimport \"context\"\n\nfunc Bind(ctx context.Context, req, trace string) context.Context {\n\treturn context.WithValue(ctx, \"k\", req)\n}\n",
+	})
+	wantClean(t, got)
+}
+
+func TestG4_OtherFoundationCtxCarryStillFails(t *testing.T) {
+	got := runRule(t, "G4", map[string]string{
+		"foundation/audit/entry.go": "package audit\n\nimport \"context\"\n\nfunc carry(ctx context.Context, v any) context.Context {\n\treturn context.WithValue(ctx, \"k\", v)\n}\n",
+	})
+	wantFinding(t, got, "context.WithValue")
+}
+
 func TestG5_RejectsBlacklistedDirectory(t *testing.T) {
 	for _, dir := range []string{"shared", "common", "pkg", "utils", "domain", "application", "adapters", "ports"} {
 		got := runRule(t, "G5", map[string]string{

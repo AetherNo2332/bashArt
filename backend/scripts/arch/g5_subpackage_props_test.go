@@ -260,6 +260,48 @@ func TestG5PSKeySource_RedsOnAssemblyBareKeyLiteralAnywhere(t *testing.T) {
 	wantClean(t, runRule(t, "G5-PS-KEY-SOURCE", files))
 }
 
+// The composition-root sweep covers cmd/ alongside assembly/, and the
+// policysettings self package is scanned too. A bare key literal there is a
+// second hand-written copy like anywhere else; only the frozen ledger lanes
+// stay green.
+func TestG5PSKeySource_ScansCmdRootAndPolicysettingsSelf(t *testing.T) {
+	files := psKeySourceFixture()
+	wantClean(t, runRule(t, "G5-PS-KEY-SOURCE", files))
+
+	// cmd/ is a composition root: a bare foo.key literal there is red.
+	files["cmd/server/main.go"] = "package main\n\nconst x = \"foo.key\"\n"
+	got := runRule(t, "G5-PS-KEY-SOURCE", files)
+	wantFinding(t, got, "foo.key")
+	if !hasFindingPath(got, "cmd/server/main.go") {
+		t.Fatalf("cmd/server/main.go must be named in a finding, got %v", got)
+	}
+
+	// Freezing the stock cmd literal in the ledger lane keeps it green.
+	files = psKeySourceFixture()
+	files["cmd/server/main.go"] = "package main\n\nconst x = \"foo.key\"\n"
+	files["scripts/arch/policysettings-key-legacy.txt"] += "literal cmd/server/main.go foo.key # legacy\n"
+	wantClean(t, runRule(t, "G5-PS-KEY-SOURCE", files))
+
+	// The policysettings self package is scanned: a bare foreign key literal
+	// outside its builtin catalogue is red.
+	files = psKeySourceFixture()
+	files["capability/policysettings/module.go"] += "\nconst x = \"foo.key\"\n"
+	got = runRule(t, "G5-PS-KEY-SOURCE", files)
+	wantFinding(t, got, "foo.key")
+	if !hasFindingPath(got, "capability/policysettings/module.go") {
+		t.Fatalf("capability/policysettings/module.go must be named in a finding, got %v", got)
+	}
+}
+
+func hasFindingPath(got []Finding, path string) bool {
+	for _, f := range got {
+		if f.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
 func TestG5PSRuntimeFreeze_RedsOnNewReferenceAndGoesGreenWhenFrozen(t *testing.T) {
 	files := map[string]string{
 		"scripts/arch/runtime-policy-allowlist.txt": "capability/policysettings/module.go\n",
