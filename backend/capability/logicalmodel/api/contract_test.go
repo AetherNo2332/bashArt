@@ -65,6 +65,52 @@ func TestChannelAccessJSONOmitsEmptyCapabilityFact(t *testing.T) {
 	}
 }
 
+// TestGroupOverrideWireKeysAreSnakeCase proves override entries ride the wire
+// with snake_case keys only: marshaling emits the snake_case names, no legacy
+// camelCase key appears, and the serialized form round-trips back to the same
+// values.
+func TestGroupOverrideWireKeysAreSnakeCase(t *testing.T) {
+	in := []GroupOverride{{
+		ModelKey:         "video-x",
+		RatioBasisPoints: 20000,
+		PointsPerUSD:     8_000_000,
+		PointsPerCNY:     1_000_000,
+	}}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decodedArr []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &decodedArr); err != nil {
+		t.Fatal(err)
+	}
+	if len(decodedArr) != 1 {
+		t.Fatalf("GroupOverride JSON = %s, want one element", raw)
+	}
+	decoded := decodedArr[0]
+	want := []string{"model_key", "ratio_basis_points", "points_per_usd_microcredits", "points_per_cny_microcredits"}
+	if len(decoded) != len(want) {
+		t.Fatalf("GroupOverride JSON keys = %s, want exactly %v", raw, want)
+	}
+	for _, key := range want {
+		if _, ok := decoded[key]; !ok {
+			t.Fatalf("GroupOverride JSON missing %q: %s", key, raw)
+		}
+	}
+	for _, legacy := range []string{"modelKey", "ratioBasisPoints", "pointsPerUsdMicrocredits", "pointsPerCnyMicrocredits"} {
+		if _, ok := decoded[legacy]; ok {
+			t.Fatalf("GroupOverride JSON leaked legacy camelCase key %q: %s", legacy, raw)
+		}
+	}
+	var back []GroupOverride
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if len(back) != 1 || back[0] != in[0] {
+		t.Fatalf("round trip = %+v, want %+v", back, in)
+	}
+}
+
 // TestErrCapabilityMismatchIsRecognized proves the sentinel survives wrapping
 // so module.go can classify a coverage failure and surface can map it.
 func TestErrCapabilityMismatchIsRecognized(t *testing.T) {

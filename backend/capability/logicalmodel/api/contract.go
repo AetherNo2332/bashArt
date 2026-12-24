@@ -225,12 +225,25 @@ type ResolvedRoute struct {
 	CapabilitySpecJSON string       `json:"capability_spec_json"`
 }
 
-// GroupOverride is one model-specific ratio/currency override.
+// GroupOverride is one model-specific ratio/currency override. It rides inside
+// UserGroup.ModelOverridesJSON as one entry of a serialized GroupOverride[].
+//
+// Wire contract (U11 / H-CHANNEL-13) — single source of truth:
+//
+//   - The only accepted and emitted JSON keys are the snake_case names below.
+//     The legacy camelCase keys (modelKey, ratioBasisPoints,
+//     pointsPerUsdMicrocredits, pointsPerCnyMicrocredits) are not accepted:
+//     a camelCase key fails closed as an invalid input instead of being
+//     silently dropped onto a zero/default override.
+//   - An empty override set serializes as "[]". The ModelOverridesJSON column
+//     holds a serialized GroupOverride[]; an empty or whitespace-only input
+//     normalizes to "[]" through the existing group write-path normalization —
+//     never to "null", "{}" or an omitted array.
 type GroupOverride struct {
-	ModelKey         string `json:"modelKey"`
-	RatioBasisPoints int64  `json:"ratioBasisPoints,omitempty"`
-	PointsPerUSD     int64  `json:"pointsPerUsdMicrocredits,omitempty"`
-	PointsPerCNY     int64  `json:"pointsPerCnyMicrocredits,omitempty"`
+	ModelKey         string `json:"model_key"`
+	RatioBasisPoints int64  `json:"ratio_basis_points,omitempty"`
+	PointsPerUSD     int64  `json:"points_per_usd_microcredits,omitempty"`
+	PointsPerCNY     int64  `json:"points_per_cny_microcredits,omitempty"`
 }
 
 // UserGroup is an access/pricing group. Code "default" cannot be deleted.

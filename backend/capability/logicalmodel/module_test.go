@@ -249,7 +249,7 @@ func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
 	group, err := module.Create(ctx, "admin", api.UserGroup{
 		Code: "vip", Name: "VIP", RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
 		AllChannels: true, BadgeLabel: "VIP", BadgeStyle: "solid", SortOrder: 3,
-		ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`,
+		ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`,
 	})
 	if err != nil {
 		t.Fatalf("create group: %v", err)
@@ -734,7 +734,7 @@ func TestGroupProjectionComputesReadFacts(t *testing.T) {
 	}
 	vip, err := module.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP",
 		RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
-		AllChannels: false, ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`})
+		AllChannels: false, ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`})
 	if err != nil {
 		t.Fatal(err)
 	}

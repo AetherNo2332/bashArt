@@ -622,7 +622,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		}
 		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
 			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true,
-			ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`}); err != nil {
+			ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`}); err != nil {
 			t.Fatal(err)
 		}
 		got, err := b.Groups.EffectiveMultiplier(ctx, "vip", "video-x")
@@ -718,7 +718,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		}
 		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
 			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: false,
-			ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`})
+			ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`})
 		if err != nil {
 			t.Fatal(err)
 		}

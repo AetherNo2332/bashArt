@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -24,7 +25,9 @@ type T struct{}
 // New builds the calculator.
 func New(deps Deps) (*T, error) { return &T{}, nil }
 
-// Validate parses overrides and checks the full numeric contract.
+// Validate parses overrides and checks the full numeric contract. The decoder
+// refuses unknown fields: a stale camelCase key fails closed as ErrInvalid
+// instead of being silently dropped onto a zero/default override.
 func (t *T) Validate(group api.UserGroup) ([]api.GroupOverride, error) {
 	if group.RatioBasisPoints <= 0 || group.RatioBasisPoints > api.MaxUserGroupRatioBPS {
 		return nil, fmt.Errorf("%w: ratioBasisPoints=%d", api.ErrGroupRatioOutOfRange, group.RatioBasisPoints)
@@ -37,7 +40,9 @@ func (t *T) Validate(group api.UserGroup) ([]api.GroupOverride, error) {
 		raw = "[]"
 	}
 	var overrides []api.GroupOverride
-	if err := json.Unmarshal([]byte(raw), &overrides); err != nil {
+	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&overrides); err != nil {
 		return nil, fmt.Errorf("%w: model overrides: %v", api.ErrInvalid, err)
 	}
 	seen := map[string]bool{}
