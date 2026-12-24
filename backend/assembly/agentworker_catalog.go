@@ -464,9 +464,15 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 		})
 	}
 
-	scopeEnabled := agentWorkerScopeEnabled(scope.Type)
+	scopeEnabled := false
+	switch scope.Type {
+	case "platform":
+		scopeEnabled = scope.ID == "self"
+	default:
+		scopeEnabled = agentWorkerScopeEnabled(scope.Type)
+	}
 	tools := make([]agentWorkerToolView, 0)
-	if scopeEnabled && h.catalog != nil {
+	if scopeEnabled && scope.Type != "platform" && h.catalog != nil {
 		for _, spec := range h.catalog.Catalog() {
 			if !agentWorkerToolScopeMatches(spec.Scopes, scope.Type) {
 				continue
