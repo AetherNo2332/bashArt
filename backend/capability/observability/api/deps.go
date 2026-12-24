@@ -26,9 +26,23 @@ type RedisProbe interface {
 	RedisInfo(ctx context.Context) (string, error)
 }
 
+// RedisRuntimeStats is the optional richer read port of the Redis axis. It is
+// the extension of RedisProbe over the RESP client: the adapter supplies the
+// DBSize read and the client pool counters, while the capability never imports
+// the driver or its pool type. A probe that implements no such read leaves the
+// key count and pool counters at zero; it never fabricates them.
+type RedisRuntimeStats interface {
+	// RedisKeys returns the number of keys in the configured logical database
+	// (DBSize).
+	RedisKeys(ctx context.Context) (int64, error)
+	// RedisPool returns the cumulative client pool counters.
+	RedisPool(ctx context.Context) (RedisPoolStats, error)
+}
+
 // Deps is the complete dependency statement of the observability capability:
-// the two read-only probes, the static build summary, the process start instant
-// and the clock. There is no option bag and no post-construction injection.
+// the two read-only probes, the optional Redis runtime read, the static build
+// summary, the process start instant and the clock. There is no option bag and no
+// post-construction injection.
 //
 // Both probes are optional: a nil probe means that axis is not wired, and the
 // snapshot answers with the classified ErrUnavailable instead of reporting
@@ -36,6 +50,9 @@ type RedisProbe interface {
 type Deps struct {
 	Database DatabaseProbe
 	Redis    RedisProbe
+	// RedisRuntime is the optional pool/DBSize read over the Redis axis. Nil
+	// means the adapter exposes no such read; the counters stay zero.
+	RedisRuntime RedisRuntimeStats
 	// Build is the static build and wiring summary.
 	Build BuildSummary
 	// StartedAt is the process start instant used for the uptime. A zero value

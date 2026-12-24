@@ -47,6 +47,17 @@ func uptimeSeconds(startedAt, collectedAt time.Time) int64 {
 	return int64(age.Seconds())
 }
 
+// deriveStatus projects the three axis health facts into one aggregate status.
+// It is a pure derivation: the snapshot is healthy only when the database ping
+// succeeded, Redis is configured and connected, and the runtime axis is valid.
+// Every other combination degrades. No axis is probed again here.
+func deriveStatus(dbConnected, redisConfigured, redisConnected, runtimeValid bool) api.Status {
+	if dbConnected && redisConfigured && redisConnected && runtimeValid {
+		return api.StatusHealthy
+	}
+	return api.StatusDegraded
+}
+
 // projectRedis projects one INFO reply onto the Redis axis. A counter the reply
 // does not carry stays zero instead of being invented.
 func projectRedis(info string) api.RedisStats {

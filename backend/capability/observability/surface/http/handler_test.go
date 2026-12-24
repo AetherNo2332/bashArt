@@ -35,10 +35,14 @@ func sampleSnapshot() api.Snapshot {
 		ProcessSnapshot: api.ProcessSnapshot{
 			CollectedAt: collected,
 			Process:     api.ProcessRuntime{UptimeSeconds: 3600, GoVersion: "go1.26", Goroutines: 12},
-			Build:       api.BuildSummary{Version: "v1", DatabaseDriver: "sqlite"},
+			Build:       api.BuildSummary{Version: "v1", Revision: "abc", BuildTime: "2026-12-24T09:00:00Z", DatabaseDriver: "sqlite"},
 		},
-		Database: api.DatabaseStats{MaxOpenConnections: 20, InUse: 3},
-		Redis:    api.RedisStats{Version: "7.2.4", HitRatePercent: 75},
+		Status:   api.StatusHealthy,
+		Database: api.DatabaseStats{Connected: true, MaxOpenConnections: 20, InUse: 3},
+		Redis: api.RedisStats{
+			Configured: true, Connected: true, Keys: 42, Version: "7.2.4", HitRatePercent: 75,
+			Pool: api.RedisPoolStats{Hits: 30, Misses: 10, Timeouts: 2, Total: 8, Idle: 5, Stale: 1, Pending: 0},
+		},
 	}
 }
 
@@ -76,10 +80,25 @@ func TestSnapshotRoute_ServesEveryAxis(t *testing.T) {
 		t.Fatalf("status = %d, want 200 (body %s)", recorder.Code, recorder.Body.String())
 	}
 	body := decodeBody(t, recorder)
-	for _, axis := range []string{"collected_at", "process", "build", "database", "redis"} {
+	for _, axis := range []string{"collected_at", "process", "build", "status", "database", "redis"} {
 		if _, ok := body[axis]; !ok {
 			t.Fatalf("body %v lacks the %q axis", body, axis)
 		}
+	}
+	if body["status"] != "healthy" {
+		t.Fatalf("status = %v, want healthy", body["status"])
+	}
+	database, _ := body["database"].(map[string]any)
+	if database["connected"] != true {
+		t.Fatalf("database.connected = %v, want true", database["connected"])
+	}
+	redis, _ := body["redis"].(map[string]any)
+	if redis["configured"] != true || redis["connected"] != true || redis["keys"] != float64(42) {
+		t.Fatalf("redis = %+v, want configured/connected/keys", redis)
+	}
+	pool, _ := redis["pool"].(map[string]any)
+	if pool["hits"] != float64(30) || pool["misses"] != float64(10) || pool["pending"] != float64(0) {
+		t.Fatalf("redis.pool = %+v, want the pool projection", pool)
 	}
 	if reader.calls != 1 {
 		t.Fatalf("snapshot reads = %d, want 1", reader.calls)
@@ -132,6 +151,10 @@ func TestProcessRoute_ServesTheRuntimeWithoutAnyPort(t *testing.T) {
 	}
 	if process["goroutines"] != float64(12) {
 		t.Fatalf("goroutines = %v, want 12", process["goroutines"])
+	}
+	build, _ := decodeBody(t, recorder)["build"].(map[string]any)
+	if build["build_time"] != "2026-12-24T09:00:00Z" {
+		t.Fatalf("build.build_time = %v, want the injected build time", build["build_time"])
 	}
 	if reader.calls != 0 {
 		t.Fatalf("the process route must not read the ports, reads = %d", reader.calls)

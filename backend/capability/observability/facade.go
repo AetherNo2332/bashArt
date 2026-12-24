@@ -13,4 +13,6 @@ type (
 	BuildSummary    = api.BuildSummary
 	DatabaseStats   = api.DatabaseStats
 	RedisStats      = api.RedisStats
+	RedisPoolStats  = api.RedisPoolStats
+	Status          = api.Status
 )
