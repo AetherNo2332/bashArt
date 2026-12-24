@@ -234,6 +234,18 @@ type GroupOverride struct {
 }
 
 // UserGroup is an access/pricing group. Code "default" cannot be deleted.
+//
+// ChannelIDs, IsDefault, OverrideCount and UserCount are read-time projection
+// facts, not persisted columns; Group/List compute them when the row is read.
+//
+// Currency (U9): PointsPerUSD and PointsPerCNY are both carried side by side.
+// The legacy either/or derivation (pick USD when PointsPerUSD > 0, else CNY)
+// is not reproduced here; the caller renders whichever rate is configured.
+//
+// Units (U10): the backend keeps the raw stored units unchanged — ratio in
+// basis points (10000 = 100%), currency rates in microcredits (1e6). Decimal
+// formatting and any microcredit-to-display conversion live in the form /
+// adapter display layer; the backend does not convert.
 type UserGroup struct {
 	ID                 string    `json:"id"`
 	Code               string    `json:"code"`
@@ -247,6 +259,10 @@ type UserGroup struct {
 	PointsPerCNY       int64     `json:"points_per_cny"`
 	AllChannels        bool      `json:"all_channels"`
 	ModelOverridesJSON string    `json:"model_overrides_json,omitempty"`
+	ChannelIDs         []string  `json:"channel_ids,omitempty"`
+	IsDefault          bool      `json:"is_default"`
+	OverrideCount      int       `json:"override_count"`
+	UserCount          int       `json:"user_count"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
 }

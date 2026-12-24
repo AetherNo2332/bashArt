@@ -700,17 +700,77 @@ func (m *Module) Delete(ctx context.Context, actor, id string) error {
 	return m.record(ctx, actor, "user_group.delete", "user_group", id, "deleted user group", nil)
 }
 
-// Group returns one group by code.
+// Group returns one group by code, projected with the read-time facts.
 func (m *Module) Group(ctx context.Context, code string) (api.UserGroup, error) {
 	if code == "" {
 		code = "default"
 	}
-	return m.store.Group(ctx, code)
+	g, err := m.store.Group(ctx, code)
+	if err != nil {
+		return api.UserGroup{}, err
+	}
+	return m.projectGroup(ctx, g)
 }
 
-// List returns all groups.
+// List returns all groups, each projected with the read-time facts.
 func (m *Module) List(ctx context.Context) ([]api.UserGroup, error) {
-	return m.store.Groups(ctx)
+	groups, err := m.store.Groups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.UserGroup, 0, len(groups))
+	for _, g := range groups {
+		projected, err := m.projectGroup(ctx, g)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, projected)
+	}
+	return out, nil
+}
+
+// projectGroup assembles the admin read projection for one stored group. The
+// four added fields are computed values; no new column is persisted. Channel
+// grants follow the Policy read path: explicit grants are listed only when the
+// group is not all-channels, and the store already returns them sorted and
+// deduplicated. OverrideCount reuses the group.Validate parse, so the override
+// JSON is parsed here through the single existing parser instead of a second
+// hand-rolled decode. UserCount reads the injected identity port; a missing
+// port or a read failure fails closed (same occupancy semantics as Delete)
+// instead of reporting a zero count or swallowing the error.
+func (m *Module) projectGroup(ctx context.Context, g api.UserGroup) (api.UserGroup, error) {
+	overrides, err := m.group.Validate(g)
+	if err != nil {
+		return api.UserGroup{}, err
+	}
+	projected := g
+	if !g.AllChannels {
+		channels, err := m.store.GroupChannels(ctx, g.ID)
+		if err != nil {
+			return api.UserGroup{}, err
+		}
+		projected.ChannelIDs = channels
+	}
+	projected.IsDefault = g.Code == "default"
+	projected.OverrideCount = len(overrides)
+	if m.groupUsers == nil {
+		return api.UserGroup{}, api.ErrGroupUserCounterUnavailable
+	}
+	userCount, err := m.groupUsers.CountUsersByGroupCode(ctx, g.Code)
+	if err != nil {
+		return api.UserGroup{}, fmt.Errorf("logicalmodel: count users in group %q: %w", g.Code, err)
+	}
+	projected.UserCount = userCount
+	return projected, nil
+}
+
+// groupByCode reads the stored group row without the admin read projection.
+// Code "" normalizes to "default", matching Policy.
+func (m *Module) groupByCode(ctx context.Context, code string) (api.UserGroup, error) {
+	if code == "" {
+		code = "default"
+	}
+	return m.store.Group(ctx, code)
 }
 
 // Policy projects one group into the storage-free routing policy.
@@ -743,7 +803,7 @@ func (m *Module) Policy(ctx context.Context, code string) (api.GroupPolicy, erro
 
 // EffectiveMultiplier returns the combined group/model multiplier.
 func (m *Module) EffectiveMultiplier(ctx context.Context, code, modelKey string) (int64, error) {
-	g, err := m.Group(ctx, code)
+	g, err := m.groupByCode(ctx, code)
 	if err != nil {
 		return 0, err
 	}
@@ -752,7 +812,7 @@ func (m *Module) EffectiveMultiplier(ctx context.Context, code, modelKey string)
 
 // ConvertPrice applies the group multiplier and currency rate.
 func (m *Module) ConvertPrice(ctx context.Context, code string, priceMicrocredits int64, currency, modelKey string) (int64, error) {
-	g, err := m.Group(ctx, code)
+	g, err := m.groupByCode(ctx, code)
 	if err != nil {
 		return 0, err
 	}

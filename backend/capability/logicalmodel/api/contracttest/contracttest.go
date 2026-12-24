@@ -702,9 +702,97 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		if err := b.Groups.Delete(ctx, "admin", vip.ID); !errors.Is(err, readErr) {
 			t.Fatalf("count read failure = %v, want propagated error", err)
 		}
-		got, err := b.Groups.Group(ctx, "vip")
+		// The public Group endpoint now fails closed through the same count port;
+		// verify the store row itself was not released through the memory double.
+		got, err := memory.Group(ctx, "vip")
 		if err != nil || got.ID != vip.ID {
 			t.Fatalf("group deleted after count read failure: %+v err=%v", got, err)
+		}
+	})
+
+	t.Run("group_projection_exposes_channel_default_override_and_user_facts", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		vip, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP", RatioBasisPoints: 15000,
+			PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: false,
+			ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`})
+		if err != nil {
+			t.Fatal(err)
+		}
+		memory.BindGroupUserCount("vip", 3)
+		if _, err := b.Groups.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1", "ch-2"}); err != nil {
+			t.Fatal(err)
+		}
+
+		got, err := b.Groups.Group(ctx, "vip")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.IsDefault {
+			t.Fatalf("vip IsDefault = true, want false")
+		}
+		if got.OverrideCount != 1 {
+			t.Fatalf("vip override count = %d, want 1", got.OverrideCount)
+		}
+		if got.UserCount != 3 {
+			t.Fatalf("vip user count = %d, want 3", got.UserCount)
+		}
+		if len(got.ChannelIDs) != 2 || got.ChannelIDs[0] != "ch-1" || got.ChannelIDs[1] != "ch-2" {
+			t.Fatalf("vip channel ids = %v", got.ChannelIDs)
+		}
+		// Currency rates ride side by side; there is no either/or derivation.
+		if got.PointsPerUSD != 7_000_000 || got.PointsPerCNY != 1_000_000 {
+			t.Fatalf("currency rates = %d/%d, want 7000000/1000000", got.PointsPerUSD, got.PointsPerCNY)
+		}
+
+		def, err := b.Groups.Group(ctx, "default")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !def.IsDefault {
+			t.Fatalf("default IsDefault = false, want true")
+		}
+		if def.UserCount != 0 || def.OverrideCount != 0 || len(def.ChannelIDs) != 0 {
+			t.Fatalf("default projection = %+v", def)
+		}
+
+		list, err := b.Groups.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list) != 2 {
+			t.Fatalf("list = %+v", list)
+		}
+		for _, item := range list {
+			switch item.Code {
+			case "vip":
+				if item.IsDefault || item.UserCount != 3 || item.OverrideCount != 1 || len(item.ChannelIDs) != 2 {
+					t.Fatalf("list vip projection = %+v", item)
+				}
+			case "default":
+				if !item.IsDefault || item.UserCount != 0 || item.OverrideCount != 0 {
+					t.Fatalf("list default projection = %+v", item)
+				}
+			}
+		}
+	})
+
+	t.Run("group_projection_propagates_count_read_failure", func(t *testing.T) {
+		b, memory := build()
+		if _, err := b.Groups.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default", RatioBasisPoints: 10000,
+			PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+			t.Fatal(err)
+		}
+		readErr := errors.New("identity count read failed")
+		memory.BindGroupUsersErr(readErr)
+		if _, err := b.Groups.Group(ctx, "default"); !errors.Is(err, readErr) {
+			t.Fatalf("group count read failure = %v, want propagated error", err)
+		}
+		if _, err := b.Groups.List(ctx); !errors.Is(err, readErr) {
+			t.Fatalf("list count read failure = %v, want propagated error", err)
 		}
 	})
 

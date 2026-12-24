@@ -661,13 +661,15 @@ func newGroupDeleteFixture(t *testing.T) (*contracttest.Memory, *Module, api.Use
 
 func TestGroupDeleteNilPortFailsClosed(t *testing.T) {
 	ctx := context.Background()
-	_, module, group := newGroupDeleteFixture(t)
+	memory, module, group := newGroupDeleteFixture(t)
 
 	module.groupUsers = nil
 	if err := module.Delete(ctx, "admin", group.ID); !errors.Is(err, api.ErrGroupUserCounterUnavailable) {
 		t.Fatalf("delete with nil count port = %v, want ErrGroupUserCounterUnavailable", err)
 	}
-	if _, err := module.Group(ctx, "vip"); err != nil {
+	// The public Group endpoint fails closed through the same nil count port;
+	// verify the store row itself was not released through the memory double.
+	if _, err := memory.Group(ctx, "vip"); err != nil {
 		t.Fatalf("group released after nil-port refusal: %v", err)
 	}
 }
@@ -704,14 +706,124 @@ func TestGroupDeleteEmptyGroupAllowed(t *testing.T) {
 
 func TestGroupDeleteCountReadFailurePropagated(t *testing.T) {
 	ctx := context.Background()
-	_, module, group := newGroupDeleteFixture(t)
+	memory, module, group := newGroupDeleteFixture(t)
 	readErr := errors.New("identity count read failed")
 	module.groupUsers = failingGroupUsers{err: readErr}
 
 	if err := module.Delete(ctx, "admin", group.ID); !errors.Is(err, readErr) {
 		t.Fatalf("count read failure = %v, want propagated error", err)
 	}
-	if _, err := module.Group(ctx, "vip"); err != nil {
+	// The public Group endpoint fails closed through the same failing count port;
+	// verify the store row itself was not released through the memory double.
+	if _, err := memory.Group(ctx, "vip"); err != nil {
 		t.Fatalf("group released after count read failure: %v", err)
+	}
+}
+
+func TestGroupProjectionComputesReadFacts(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default",
+		RatioBasisPoints: 10000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
+		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		t.Fatal(err)
+	}
+	vip, err := module.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP",
+		RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
+		AllChannels: false, ModelOverridesJSON: `[{"modelKey":"video-x","ratioBasisPoints":20000}]`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory.BindGroupUserCount("vip", 4)
+	if _, err := module.UpdateChannels(ctx, "admin", vip.ID, []string{"ch-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := module.Group(ctx, "vip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IsDefault || got.OverrideCount != 1 || got.UserCount != 4 || len(got.ChannelIDs) != 1 {
+		t.Fatalf("vip projection = %+v", got)
+	}
+	if got.ChannelIDs[0] != "ch-1" {
+		t.Fatalf("channel ids = %v", got.ChannelIDs)
+	}
+	// Dual currency rates ride side by side; the backend does not convert.
+	if got.PointsPerUSD != 7_000_000 || got.PointsPerCNY != 1_000_000 {
+		t.Fatalf("currency rates = %d/%d", got.PointsPerUSD, got.PointsPerCNY)
+	}
+
+	def, err := module.Group(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !def.IsDefault || def.UserCount != 0 || def.OverrideCount != 0 {
+		t.Fatalf("default projection = %+v", def)
+	}
+
+	list, err := module.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("list = %+v", list)
+	}
+	for _, item := range list {
+		if item.Code == "vip" && (item.IsDefault || item.UserCount != 4 || item.OverrideCount != 1) {
+			t.Fatalf("list vip projection = %+v", item)
+		}
+		if item.Code == "default" && !item.IsDefault {
+			t.Fatalf("list default projection = %+v", item)
+		}
+	}
+}
+
+func TestGroupProjectionCountFailurePropagated(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP",
+		RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
+		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		t.Fatal(err)
+	}
+	readErr := errors.New("identity count read failed")
+	module.groupUsers = failingGroupUsers{err: readErr}
+
+	if _, err := module.Group(ctx, "vip"); !errors.Is(err, readErr) {
+		t.Fatalf("group count read failure = %v, want propagated error", err)
+	}
+	if _, err := module.List(ctx); !errors.Is(err, readErr) {
+		t.Fatalf("list count read failure = %v, want propagated error", err)
+	}
+}
+
+func TestGroupProjectionNilCountPortFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "vip", Name: "VIP",
+		RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
+		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		t.Fatal(err)
+	}
+	module.groupUsers = nil
+
+	if _, err := module.Group(ctx, "vip"); !errors.Is(err, api.ErrGroupUserCounterUnavailable) {
+		t.Fatalf("group with nil count port = %v, want ErrGroupUserCounterUnavailable", err)
+	}
+	if _, err := module.List(ctx); !errors.Is(err, api.ErrGroupUserCounterUnavailable) {
+		t.Fatalf("list with nil count port = %v, want ErrGroupUserCounterUnavailable", err)
 	}
 }
