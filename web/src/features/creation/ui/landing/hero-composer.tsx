@@ -3,20 +3,8 @@ import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import { InputBezel, PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
-import { Select } from '@/shared/ui/select'
 import { SpotlightSurface } from '@/shared/ui/spotlight-surface'
-import type { ComposerState } from '../../hooks/use-composer'
-import type { CreationSessionApi } from '../../hooks/use-creation-session'
-import type { CreationPorts } from '../../model/ports'
-import { canSubmitDraft } from '../../model/session'
-import type { CreationMode } from '../../model/types'
-
-const MODE_OPTIONS: { value: CreationMode; labelKey: Parameters<ReturnType<typeof useT>>[0] }[] = [
-  { value: 'image', labelKey: 'creation.mode.image' },
-  { value: 'video', labelKey: 'creation.mode.video' },
-  { value: 'text', labelKey: 'creation.mode.text' },
-  { value: 'agent', labelKey: 'creation.mode.agent' },
-]
+import type { HomeAgentEntry } from '../../hooks/use-home-agent-entry'
 
 const WEEKDAY_KEYS = [
   'creation.home.weekday.0',
@@ -66,18 +54,14 @@ function greetingKeyForNow(now: Date) {
 }
 
 /**
- * 着陆主输入区：极简双层倒角质感框（外层柔和发丝槽 + 内层微高光雾面）+ 紧凑工具栏。
- * 视图只收 hooks 投影与端口结果；提交与取数规则不在本文件。
+ * 着陆主输入区：极简双层倒角质感框（外层柔和发丝槽 + 内层微高光雾面）。
+ * 视图只收 hooks 投影与入口回调；提交与登录门禁规则不在本文件。
  */
 export function LandingHero({
-  ports,
-  session,
-  composer,
+  entry,
   greetingName,
 }: {
-  ports: CreationPorts
-  session: CreationSessionApi
-  composer: ComposerState
+  entry: HomeAgentEntry
   greetingName?: string
 }) {
   const t = useT()
@@ -85,8 +69,6 @@ export function LandingHero({
   const weekdayKey = WEEKDAY_KEYS[now.getDay()] ?? 'creation.home.weekday.0'
   const greetingKey = greetingKeyForNow(now)
   const trimmedName = greetingName?.trim() ?? ''
-  // 发送按钮只由草稿决定是否可点；端口不可用时的拒绝由 use-creation-session.submit 负责。
-  const canSend = canSubmitDraft(session.draft)
 
   return (
     <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-6 pt-12 sm:pt-16">
@@ -103,10 +85,10 @@ export function LandingHero({
       <SpotlightSurface className="w-full rounded-shell">
         <InputBezel>
           <PromptInput
-            value={session.draft}
-            onValueChange={session.setDraft}
+            value={entry.draft}
+            onValueChange={entry.setDraft}
             onSubmit={() => {
-              if (canSend) void session.submit()
+              if (entry.canSend) void entry.submit()
             }}
             className="w-full p-4"
           >
@@ -117,64 +99,27 @@ export function LandingHero({
               className="min-h-16 px-1.5 py-1 text-heading leading-relaxed text-fg placeholder:text-faint"
             />
 
-            <PromptInputActions className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex flex-wrap items-center gap-1">
-                {composer.modes.length > 0 ? (
-                  <span data-hero-mode>
-                    <Select
-                      className="h-7 w-auto border-0 bg-transparent px-2 text-caption font-medium text-muted shadow-none hover:bg-surface-hover hover:text-fg"
-                      value={composer.mode}
-                      onValueChange={(value) => composer.setMode(value as CreationMode)}
-                      options={MODE_OPTIONS.filter((option) => composer.modes.includes(option.value)).map((option) => ({
-                        value: option.value,
-                        label: t(option.labelKey),
-                      }))}
-                      aria-label={t('creation.composer.mode')}
-                    />
-                  </span>
-                ) : null}
-                {composer.models.length > 0 ? (
-                  <span data-hero-model>
-                    <Select
-                      className="h-7 w-auto border-0 bg-transparent px-2 text-caption text-faint shadow-none"
-                      value={composer.modelId ?? undefined}
-                      onValueChange={(value) => composer.setModelId(value)}
-                      placeholder={t('creation.model.placeholder')}
-                      options={composer.models.map((model) => ({ value: model.id, label: model.label }))}
-                      aria-label={t('creation.model.placeholder')}
-                    />
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant={canSend ? 'default' : 'outline'}
-                  size="icon-sm"
-                  disabled={!canSend}
-                  aria-label={t('creation.action.send')}
-                  title={t('creation.action.send')}
-                  className={cn(
-                    'size-8 rounded-lg transition-colors',
-                    canSend ? 'bg-accent text-accent-fg' : 'border-line bg-sunken text-muted',
-                  )}
-                  onClick={() => {
-                    void session.submit()
-                  }}
-                >
-                  <ArrowUp className="size-3.5" />
-                </Button>
-              </div>
+            <PromptInputActions className="mt-2 flex flex-wrap items-center justify-end gap-2 pt-1">
+              <Button
+                variant={entry.canSend ? 'default' : 'outline'}
+                size="icon-sm"
+                disabled={!entry.canSend}
+                aria-label={t('creation.home.send')}
+                title={t('creation.home.send')}
+                className={cn(
+                  'size-8 rounded-lg transition-colors',
+                  entry.canSend ? 'bg-accent text-accent-fg' : 'border-line bg-sunken text-muted',
+                )}
+                onClick={() => {
+                  void entry.submit()
+                }}
+              >
+                <ArrowUp className="size-3.5" />
+              </Button>
             </PromptInputActions>
           </PromptInput>
         </InputBezel>
       </SpotlightSurface>
-
-      {!ports.available ? (
-        <p className="mt-3 max-w-xl text-center text-caption leading-[var(--lh-body)] text-faint">
-          {t('creation.generation.unavailableHint')}
-        </p>
-      ) : null}
     </section>
   )
 }

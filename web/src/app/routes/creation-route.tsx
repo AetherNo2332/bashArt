@@ -1,12 +1,22 @@
-import { Suspense, useCallback } from 'react'
+import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useCanvasPorts } from '@/features/canvas'
 import { useAuthDialogStore } from '../auth-scene'
 import { RouteLoadingFallback } from '../layout/route-loading-fallback'
-import { useIdentitySessionGate } from '../providers/identity-session'
+import { useIdentitySession, useIdentitySessionGate } from '../providers/identity-session'
 import { usePublicAppearance } from '../providers/public-settings-provider'
+import {
+  createHomeAgentStart,
+  isHomeAgentStartCurrent,
+  type PendingStart,
+} from './home-agent-route'
 import { RequireFeature } from './route-guards'
-import { CreationHomePage, CreationSessionPage, WelcomePage } from './route-modules'
+import {
+  AgentHomeConversation,
+  CreationHomePage,
+  CreationSessionPage,
+  WelcomePage,
+} from './route-modules'
 
 /** creation 路由：只经 `@/features/creation` 门面懒加载。 */
 
@@ -33,15 +43,38 @@ export function CreationHomeRoute() {
   const appearance = usePublicAppearance()
   const navigate = useNavigate()
   const canvasPorts = useCanvasPorts()
+  const { profile } = useIdentitySession()
+  const accountScope = profile?.user_id ?? ''
+  const [pending, setPending] = useState<PendingStart | null>(null)
+
+  useEffect(() => {
+    if (pending && !isHomeAgentStartCurrent(pending, accountScope)) setPending(null)
+  }, [accountScope, pending])
+
+  const onStartAgentConversation = useCallback(
+    (prompt: string) => {
+      setPending(createHomeAgentStart(prompt, accountScope))
+    },
+    [accountScope],
+  )
+
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
-      <CreationHomePage
-        onRequireAuth={onRequireAuth}
-        appearance={appearance}
-        canvasLibrary={canvasPorts.library}
-        onOpenCanvas={(canvasId) => navigate(`/canvas/${encodeURIComponent(canvasId)}`)}
-        onBrowseCanvases={() => navigate('/canvas')}
-      />
+      {pending ? (
+        <AgentHomeConversation
+          start={{ prompt: pending.prompt, idempotencyKey: pending.idempotencyKey }}
+          onExit={() => setPending(null)}
+        />
+      ) : (
+        <CreationHomePage
+          onRequireAuth={onRequireAuth}
+          onStartAgentConversation={onStartAgentConversation}
+          appearance={appearance}
+          canvasLibrary={canvasPorts.library}
+          onOpenCanvas={(canvasId) => navigate(`/canvas/${encodeURIComponent(canvasId)}`)}
+          onBrowseCanvases={() => navigate('/canvas')}
+        />
+      )}
     </Suspense>
   )
 }

@@ -26,6 +26,7 @@ const messages = {
   'creation.home.weekday.6': '周六',
   'creation.home.subtitle': '图片、视频与文本创作，从一句提示词开始。',
   'creation.home.inputPlaceholder': '描述你想生成的画面、故事或文案…',
+  'creation.home.send': '发送',
 
   'creation.mode.image': '图片',
   'creation.mode.video': '视频',
@@ -142,7 +143,6 @@ const messages = {
   'creation.welcome.backToCreate': '返回创作',
 
   'creation.generation.unavailable': '生成能力尚未接入',
-  'creation.generation.unavailableHint': '模型目录、任务提交与结果订阅依赖 generation / task / eventbus 能力包，当前仅展示外壳与占位。',
 }
 
 export default messages
