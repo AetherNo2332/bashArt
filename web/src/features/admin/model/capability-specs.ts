@@ -1,6 +1,6 @@
 /**
  * 能力规格纯逻辑：从渠道模型 `capability_config_json` 推导规格、多来源合并、
- * 按来源归一 / 修复历史通配（`*`）范围、覆盖度校验、来源错误分类、默认参数清理。
+ * 按来源归一 / 修复历史通配（`*`）范围、覆盖度校验、来源错误分类、option 控件归类。
  *
  * 无 IO、无 React、无译文；错误一律返回分类码，文案由渲染层按码取 i18n。
  * 类型 / 空规格 / JSON 解析规则复用 `logical-model-form` 与 `channel-model-form`，
@@ -464,29 +464,16 @@ export function capabilitySourceError(
 }
 
 // ---------------------------------------------------------------------------
-// 默认参数清理
+// Option 控件归类
 // ---------------------------------------------------------------------------
 
-/**
- * 清理默认参数：去掉规格未声明 / 约束不含的值；`*` 是能力匹配通配符，
- * 不可发送给模型，替换为值域首个具体值；其余标量按类型归一化并保留类型。
- */
-export function sanitizeDefaults(
-  spec: CapabilitySpec,
-  defaults: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
-  for (const [name, rawValue] of Object.entries(defaults ?? {})) {
-    const constraint = spec.options?.[name]
-    if (!constraint) continue
-    // `*` 是能力匹配通配符，不可发送给模型；优先替换为值域首个具体值。
-    if (normalizeScalar(rawValue) === '*') {
-      const concrete = constraint.values?.find((item) => normalizeScalar(item) !== '*')
-      if (concrete !== undefined) result[name] = normalizeScalar(concrete)
-      continue
-    }
-    if (!constraintIncludes(constraint, rawValue)) continue
-    result[name] = normalizeScalar(rawValue)
-  }
-  return result
+/** values 非空且全部为 boolean 即布尔型 option（创作端可选能力用 Select 单选，不用 chips）。 */
+export function isBooleanOptionConstraint(constraint: OptionConstraint | undefined): boolean {
+  const values = Array.isArray(constraint?.values) ? constraint!.values : []
+  return values.length > 0 && values.every((value) => typeof value === 'boolean')
+}
+
+/** 具体可选值：过滤通配符 `*`；控件不向创作端提供通配选择。 */
+export function concreteOptionValues(constraint: OptionConstraint | undefined): unknown[] {
+  return (constraint?.values ?? []).filter((value) => normalizeScalar(value) !== '*')
 }

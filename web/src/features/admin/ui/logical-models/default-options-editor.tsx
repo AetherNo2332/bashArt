@@ -3,7 +3,7 @@ import { useT } from '@/i18n/react'
 import { InputNumber } from '@/shared/ui/input-number'
 import { Notice } from '@/shared/ui/notice'
 import { Select } from '@/shared/ui/select'
-import { normalizeSpecScalar, type CapabilitySpec, type OptionConstraint } from '../../model/capability-specs'
+import { concreteOptionValues, normalizeSpecScalar, type CapabilitySpec, type OptionConstraint } from '../../model/capability-specs'
 import { labelKeyForOption, scalarKey, scalarLabelKey } from './capability-labels'
 
 /** OptionConstraint 的 min/max/step 可空；InputNumber 只接受 number | undefined。 */
@@ -14,8 +14,8 @@ function num(value: number | null | undefined): number | undefined {
 /**
  * 默认参数编辑器：按当前能力规格的 options 派生控件。
  *
- * 留空即清除该项；`*` 通配与非法值不在此直接放行，提交前由 `sanitizeDefaults`
- * 按规格清理不可发送项（见编辑器提交校验）。
+ * 留空即清除该项；通配 `*` 不进入选项。未声明 / 非法默认值由提交前显式校验拒绝，
+ * 不在此静默清理或替换。
  */
 export function DefaultOptionsEditor(props: {
   spec: CapabilitySpec
@@ -46,6 +46,7 @@ export function DefaultOptionsEditor(props: {
   const renderControl = (name: string, constraint: OptionConstraint) => {
     const currentValue = defaults[name]
     if (Array.isArray(constraint.values)) {
+      const concrete = concreteOptionValues(constraint)
       const currentKey = currentValue !== undefined ? scalarKey(currentValue) : ''
       return (
         <Select
@@ -53,11 +54,11 @@ export function DefaultOptionsEditor(props: {
           value={currentKey}
           options={[
             { value: '', label: t('admin.logicalModel.defaultOptions.clear') },
-            ...constraint.values.map((item) => ({ value: scalarKey(item), label: scalarText(item) })),
+            ...concrete.map((item) => ({ value: scalarKey(item), label: scalarText(item) })),
           ]}
           onValueChange={(key) => {
             if (key === '') return commit(name, undefined)
-            const found = constraint.values!.find((item) => scalarKey(item) === key)
+            const found = concrete.find((item) => scalarKey(item) === key)
             commit(name, found)
           }}
         />

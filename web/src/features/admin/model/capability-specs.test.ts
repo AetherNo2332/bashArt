@@ -2,9 +2,10 @@ import { describe, expect, test } from 'bun:test'
 import {
   capabilitySpecFromChannelModel,
   capabilitySourceError,
+  concreteOptionValues,
+  isBooleanOptionConstraint,
   mergeCapabilitySpecs,
   normalizeCapabilitySpecForSources,
-  sanitizeDefaults,
   type CapabilitySourceError,
   type CapabilitySpec,
 } from './capability-specs'
@@ -289,36 +290,20 @@ describe('capabilitySourceError：来源覆盖校验', () => {
   })
 })
 
-describe('sanitizeDefaults：默认参数清理', () => {
-  const current = spec({
-    options: {
-      size: { values: ['1K', '2K'] },
-      count: { min: 1, max: 4, step: 1 },
-      enabled: { values: [false, true] },
-    },
+describe('option 控件归类', () => {
+  test('全部 boolean 的 values 判定为布尔 option', () => {
+    expect(isBooleanOptionConstraint({ values: [false, true] })).toBe(true)
   })
 
-  test('`*` 替换为值域首个具体值', () => {
-    expect(sanitizeDefaults(current, { size: '*' })).toEqual({ size: '1K' })
+  test('字符串枚举 / 数值范围 / 空值不是布尔 option', () => {
+    expect(isBooleanOptionConstraint({ values: ['1K', '2K'] })).toBe(false)
+    expect(isBooleanOptionConstraint({ min: 1, max: 4 })).toBe(false)
+    expect(isBooleanOptionConstraint(undefined)).toBe(false)
   })
 
-  test('约束不含的值被丢弃；未知选项被丢弃', () => {
-    expect(sanitizeDefaults(current, { size: '4K', unknown: 'x' })).toEqual({})
-  })
-
-  test('非法类型不进入数值约束', () => {
-    expect(sanitizeDefaults(current, { count: 'many' })).toEqual({})
-  })
-
-  test('合法字符串 / 数字 / 布尔保留类型', () => {
-    expect(sanitizeDefaults(current, { size: '2K', count: 2, enabled: true })).toEqual({
-      size: '2K',
-      count: 2,
-      enabled: true,
-    })
-  })
-
-  test('defaults 缺省返回空对象', () => {
-    expect(sanitizeDefaults(current, undefined)).toEqual({})
+  test('concreteOptionValues 过滤通配符并保留具体值与类型', () => {
+    expect(concreteOptionValues({ values: ['*', '1K', '2K'] })).toEqual(['1K', '2K'])
+    expect(concreteOptionValues({ values: [false, true] })).toEqual([false, true])
+    expect(concreteOptionValues(undefined)).toEqual([])
   })
 })

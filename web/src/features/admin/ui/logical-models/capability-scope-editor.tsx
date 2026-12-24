@@ -6,9 +6,12 @@ import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { InputNumber } from '@/shared/ui/input-number'
 import { Notice } from '@/shared/ui/notice'
+import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
 import {
   capabilitySourceError,
+  concreteOptionValues,
+  isBooleanOptionConstraint,
   mergeCapabilitySpecs,
   normalizeCapabilitySpecForSources,
   normalizeSpecScalar,
@@ -257,11 +260,24 @@ export function CapabilityScopeEditor(props: {
           <div className="flex flex-col gap-2">
             {optionEntries.map(([name, constraint]) => {
               const selected = current.options?.[name]
+              const booleanOption = isBooleanOptionConstraint(constraint)
               const unitKey = unitKeyForOption(name)
               const unit = unitKey ? t(unitKey) : ''
               const sourceRange = Array.isArray(constraint.values)
-                ? constraint.values.map(scalarText).join('/')
+                ? concreteOptionValues(constraint).map(scalarText).join('/')
                 : `${constraint.min ?? '-'}${unit ? `-${constraint.max ?? '-'}` : ''}${unit}`
+              const switchOption = (enabled: boolean) => {
+                if (!enabled) {
+                  updateOption(name, undefined)
+                  return
+                }
+                if (booleanOption) {
+                  const initial = concreteOptionValues(constraint)[0]
+                  updateOption(name, { ...constraint, values: [initial] })
+                } else {
+                  updateOption(name, constraint)
+                }
+              }
               return (
                 <div key={name} className="grid gap-3 rounded-md border border-line bg-raised/40 p-3 sm:grid-cols-12 sm:items-center">
                   <div className="sm:col-span-4">
@@ -274,12 +290,22 @@ export function CapabilityScopeEditor(props: {
                     <Switch
                       size="sm"
                       checked={Boolean(selected)}
-                      onCheckedChange={(enabled) => updateOption(name, enabled ? constraint : undefined)}
+                      onCheckedChange={switchOption}
                       aria-label={labelText(labelKeyForOption(name), name)}
                     />
                   </div>
                   <div className="sm:col-span-6">
-                    {Array.isArray(constraint.values) ? (
+                    {booleanOption ? (
+                      <Select
+                        aria-label={labelText(labelKeyForOption(name), name)}
+                        value={selected?.values?.[0] !== undefined ? scalarKey(selected.values[0]) : ''}
+                        options={concreteOptionValues(constraint).map((item) => ({ value: scalarKey(item), label: scalarText(item) }))}
+                        onValueChange={(key) => {
+                          const found = concreteOptionValues(constraint).find((item) => scalarKey(item) === key)
+                          if (found !== undefined) updateOption(name, { ...constraint, values: [found] })
+                        }}
+                      />
+                    ) : Array.isArray(constraint.values) ? (
                       <div className="flex flex-wrap gap-1">
                         {constraint.values.map((item) => {
                           const active = (selected?.values ?? []).some((value) => scalarKey(value) === scalarKey(item))

@@ -19,8 +19,9 @@ import {
   type LogicalModelStatusKey,
 } from '../../model/logical-model-form'
 import { capabilitySpecFromJson } from '../../model/logical-capability-view'
+import { availabilityReasonLabelKey } from '../../model/logical-model-labels'
 import type { AdminActionResult, AdminPorts } from '../../model/ports'
-import type { AdminRow, LogicalSimulationIntent } from '../../model/types'
+import type { AdminRow, LogicalModelDetailView, LogicalSimulationIntent } from '../../model/types'
 import { WorkspacePagination } from '../channels/pagination'
 import { ResultFailureNotice, WorkspaceConfirm } from '../channels/dialog'
 import { CapabilityTag, ModelIconBox } from '../channels/shared-cells'
@@ -50,7 +51,7 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
   const [keyword, setKeyword] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
-  const [editor, setEditor] = useState<{ id: string | null; draft: LogicalModelFormDraft } | null>(null)
+  const [editor, setEditor] = useState<{ id: string | null; draft: LogicalModelFormDraft; routeFacts: LogicalModelDetailView['routes'] } | null>(null)
   const [simulation, setSimulation] = useState<{ id: string; intent: LogicalSimulationIntent; specJson: string } | null>(null)
   const [archiveRow, setArchiveRow] = useState<AdminRow | null>(null)
   const [notice, setNotice] = useState<AdminActionResult | null>(null)
@@ -70,14 +71,14 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
     const detail = row ? await ctrl.loadDetail(String(row.id)) : null
     setOpening(false)
     if (!row) {
-      setEditor({ id: null, draft: newLogicalModelDraft(ctrl.rows.length) })
+      setEditor({ id: null, draft: newLogicalModelDraft(ctrl.rows.length), routeFacts: [] })
       return
     }
     // 旧详情读取失败时 ctrl.error 已落显式错误态；不用行数据伪造草稿，也不静默假装成功。
     if (!detail) return
-    setEditor({ id: String(row.id), draft: logicalModelDraftFromDetail(detail) })
+    setEditor({ id: String(row.id), draft: logicalModelDraftFromDetail(detail), routeFacts: detail.routes })
   }
-  const openCreate = () => setEditor({ id: null, draft: newLogicalModelDraft(ctrl.rows.length) })
+  const openCreate = () => setEditor({ id: null, draft: newLogicalModelDraft(ctrl.rows.length), routeFacts: [] })
   const openSimulation = async (row: AdminRow) => {
     setSimulationUnavailable(false)
     const detail = await ctrl.loadDetail(String(row.id))
@@ -124,6 +125,7 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
           const available = availableRouteCount(row)
           const statusKey = logicalModelStatus(row, available)
           const statusReason = String(row.capabilitySourceError ?? '') || String(row.routeError ?? '')
+          const statusReasonLabel = availabilityReasonLabelKey(statusReason)
           const activeRevisionId = String(row.activeRevisionId ?? '')
           const spec = activeRevisionId ? capabilitySpecFromJson(String(row.capabilitySpecJson ?? '')) : null
           const specInvalid = activeRevisionId !== '' && spec === null
@@ -134,7 +136,7 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
               <CapabilitySummary spec={spec} invalid={specInvalid} />
               <div className="text-caption text-muted">{row.activeRevisionId ? t('admin.logicalModel.revisionCount', { count: String(row.revision) }) : t('admin.logicalModel.noRevision')}</div>
             </td>
-            <td className="px-3 py-2">{t('admin.logicalModel.routeCount', { available: String(available), total: String(routes.length) })}{statusReason ? <div className="text-caption text-danger">{statusReason}</div> : null}</td>
+            <td className="px-3 py-2">{t('admin.logicalModel.routeCount', { available: String(available), total: String(routes.length) })}{statusReason ? <div className="text-caption text-danger">{statusReasonLabel ? t(statusReasonLabel) : statusReason}</div> : null}</td>
             <td className="px-3 py-2 text-caption"><div>{String(row.pricePolicy || '--')} / {String(row.billingMode || '--')}</div><div className="text-muted">{t('admin.logicalModel.unitPrice', { price: String(row.unitPriceMicrocredits) })}</div></td>
             <td className="px-3 py-2"><Tag tone={STATUS_TONES[statusKey]}>{t(STATUS_LABEL_KEYS[statusKey])}</Tag></td>
             <td className="px-3 py-2"><div className="flex flex-wrap gap-1">
@@ -149,7 +151,7 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
       {visible.length === 0 ? <p className="p-6 text-center text-caption text-muted">{t(ctrl.loading ? 'admin.channelWorkspace.loading' : 'admin.common.emptyTitle')}</p> : null}
       <WorkspacePagination page={page} pageSize={pageSize} total={filtered.length} onPageChange={setPage} onPageSizeChange={setPageSize} />
     </div>
-    {editor ? <LogicalModelEditor id={editor.id} initial={editor.draft} channelModels={ctrl.channelModels} busy={ctrl.busy} onClose={() => setEditor(null)} onSubmit={(draft) => ctrl.save(editor.id, draft)} /> : null}
+    {editor ? <LogicalModelEditor id={editor.id} initial={editor.draft} channelModels={ctrl.channelModels} routeFacts={editor.routeFacts} busy={ctrl.busy} onClose={() => setEditor(null)} onSubmit={(draft) => ctrl.save(editor.id, draft)} /> : null}
     {simulation ? <LogicalSimulationDialog modelId={simulation.id} initialIntent={simulation.intent} specJson={simulation.specJson} busy={ctrl.busy} onClose={() => setSimulation(null)} onSimulate={(intent) => ctrl.simulate(simulation.id, intent)} /> : null}
     <WorkspaceConfirm open={archiveRow !== null} title={t('admin.logicalModel.archiveTitle')} description={t('admin.logicalModel.archiveBody')} confirmLabel={t('admin.common.delete')} danger busy={ctrl.busy} onCancel={() => setArchiveRow(null)} onConfirm={() => void confirmArchive()} />
   </div>

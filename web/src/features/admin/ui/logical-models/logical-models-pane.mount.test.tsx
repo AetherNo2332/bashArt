@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { ReactElement } from 'react'
 import type { AdminPorts } from '../../model/ports'
-import type { LogicalSimulationResult } from '../../model/types'
+import type { AdminRow, LogicalSimulationResult } from '../../model/types'
 
 /**
  * 逻辑模型列表挂载回归：
@@ -120,8 +120,8 @@ function detail(specJson: string = SPEC_JSON) {
         weight: 1,
         channelEnabled: true,
         channelModelEnabled: true,
-        capabilityConflict: false,
-        reason: '',
+        capabilityConflict: true,
+        reason: 'intent_not_covered',
       },
     ],
     priceSkus: [],
@@ -141,6 +141,96 @@ function result(): LogicalSimulationResult {
   }
 }
 
+const ROWS: AdminRow[] = [
+  {
+    id: 'lm-1',
+    name: 'Image Hero',
+    code: 'image-hero',
+    capability: 'image',
+    status: 'enabled',
+    icon: 'sparkles',
+    description: '封面模型',
+    sortOrder: 2,
+    pricePolicy: 'channel',
+    billingMode: 'fixed_request',
+    unitPriceMicrocredits: 120,
+    activeRevisionId: 'rev-1',
+    capabilitySpecJson: SPEC_JSON,
+    capabilitySourceError: 'channel_read_failed',
+    routeError: '',
+    routeViews: [{
+      routeId: 'route-1',
+      channelModelId: 'cm-1',
+      channelId: 'ch-1',
+      enabled: true,
+      priority: 0,
+      weight: 1,
+      channelEnabled: true,
+      channelModelEnabled: true,
+      capabilityConflict: false,
+      reason: '',
+    }],
+    revision: 1,
+  },
+  {
+    id: 'lm-2',
+    name: 'Broken Hero',
+    code: 'broken-hero',
+    capability: 'image',
+    status: 'disabled',
+    icon: '',
+    description: '',
+    sortOrder: 0,
+    pricePolicy: 'channel',
+    billingMode: 'fixed_request',
+    unitPriceMicrocredits: 30,
+    activeRevisionId: 'rev-2',
+    capabilitySpecJson: BAD_SPEC_JSON,
+    capabilitySourceError: '',
+    routeError: '',
+    routeViews: [],
+    revision: 1,
+  },
+  {
+    id: 'lm-3',
+    name: 'No Revision',
+    code: 'no-revision',
+    capability: 'image',
+    status: 'disabled',
+    icon: '',
+    description: '',
+    sortOrder: 0,
+    pricePolicy: '',
+    billingMode: '',
+    unitPriceMicrocredits: 0,
+    activeRevisionId: '',
+    capabilitySpecJson: '',
+    capabilitySourceError: '',
+    routeError: '',
+    routeViews: [],
+    revision: 0,
+  },
+  {
+    id: 'lm-4',
+    name: 'Bad Intent',
+    code: 'bad-intent',
+    capability: 'image',
+    status: 'disabled',
+    icon: '',
+    description: '',
+    sortOrder: 0,
+    pricePolicy: 'channel',
+    billingMode: 'fixed_request',
+    unitPriceMicrocredits: 50,
+    activeRevisionId: 'rev-4',
+    capabilitySpecJson: BAD_SPEC_JSON,
+    capabilitySourceError: '',
+    routeError: '',
+    routeViews: [],
+    revision: 1,
+  },
+]
+
 type DetailBehavior = 'ok' | 'throw' | 'null'
 
 interface Mounted {
@@ -157,87 +247,7 @@ async function mount(behaviors: Record<string, DetailBehavior> = {}) {
   const ports: AdminPorts = {
     ...createUnavailableAdminPorts(),
     listModels: async () => ({ rows: [], total: 0, page: 1 }),
-    listLogicalModels: async () => ({ rows: [
-      {
-        id: 'lm-1',
-        name: 'Image Hero',
-        code: 'image-hero',
-        capability: 'image',
-        status: 'enabled',
-        icon: 'sparkles',
-        description: '封面模型',
-        sortOrder: 2,
-        pricePolicy: 'channel',
-        billingMode: 'fixed_request',
-        unitPriceMicrocredits: 120,
-        activeRevisionId: 'rev-1',
-        capabilitySpecJson: SPEC_JSON,
-        routeViews: [{
-          routeId: 'route-1',
-          channelModelId: 'cm-1',
-          channelId: 'ch-1',
-          enabled: true,
-          priority: 0,
-          weight: 1,
-          channelEnabled: true,
-          channelModelEnabled: true,
-          capabilityConflict: false,
-          reason: '',
-        }],
-        revision: 1,
-      },
-      {
-        id: 'lm-2',
-        name: 'Broken Hero',
-        code: 'broken-hero',
-        capability: 'image',
-        status: 'disabled',
-        icon: '',
-        description: '',
-        sortOrder: 0,
-        pricePolicy: 'channel',
-        billingMode: 'fixed_request',
-        unitPriceMicrocredits: 30,
-        activeRevisionId: 'rev-2',
-        capabilitySpecJson: BAD_SPEC_JSON,
-        routeViews: [],
-        revision: 1,
-      },
-      {
-        id: 'lm-3',
-        name: 'No Revision',
-        code: 'no-revision',
-        capability: 'image',
-        status: 'disabled',
-        icon: '',
-        description: '',
-        sortOrder: 0,
-        pricePolicy: '',
-        billingMode: '',
-        unitPriceMicrocredits: 0,
-        activeRevisionId: '',
-        capabilitySpecJson: '',
-        routeViews: [],
-        revision: 0,
-      },
-      {
-        id: 'lm-4',
-        name: 'Bad Intent',
-        code: 'bad-intent',
-        capability: 'image',
-        status: 'disabled',
-        icon: '',
-        description: '',
-        sortOrder: 0,
-        pricePolicy: 'channel',
-        billingMode: 'fixed_request',
-        unitPriceMicrocredits: 50,
-        activeRevisionId: 'rev-4',
-        capabilitySpecJson: BAD_SPEC_JSON,
-        routeViews: [],
-        revision: 1,
-      },
-    ], total: 4, page: 1 }),
+    listLogicalModels: async () => ({ rows: ROWS, total: 4, page: 1 }),
     getLogicalModelDetail: async (id: string) => {
       detailCalls.push(id)
       const mode = behaviors[id] ?? 'null'
@@ -350,6 +360,43 @@ describe('LogicalModelsPane 挂载', () => {
       await view.click(view.row('Bad Intent'), '模拟')
       expect(win.document.body.textContent ?? '').toContain(zh['admin.logicalModel.simulationUnavailable'])
       expect(view.dialog()).toBeNull()
+    } finally {
+      await _act(async () => view.root.unmount())
+      view.host.remove()
+    }
+  })
+
+  test('状态列错误 token 显示本地化文案，不裸露机器 token', async () => {
+    const view = await mount({ 'lm-1': 'ok' })
+    const zh = (await import('../../messages/zh-CN')).default
+    try {
+      const body = win.document.body.textContent ?? ''
+      expect(body).toContain(zh['admin.logicalModel.reason.channelReadFailed'])
+      expect(body).not.toContain('channel_read_failed')
+    } finally {
+      await _act(async () => view.root.unmount())
+      view.host.remove()
+    }
+  })
+
+  test('打开编辑传入后端线路事实，冲突原因显示在供应线路页签', async () => {
+    const view = await mount({ 'lm-1': 'ok' })
+    const zh = (await import('../../messages/zh-CN')).default
+    try {
+      await view.click(view.row('Image Hero'), '编辑')
+      const dialog = view.dialog()
+      expect(dialog).not.toBeNull()
+      const tab = Array.from(dialog!.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes(zh['admin.logicalModel.tabs.routes']),
+      )
+      expect(tab).not.toBeUndefined()
+      await _act(async () => {
+        tab!.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
+      })
+      await _act(async () => {
+        for (let i = 0; i < 8; i += 1) await Promise.resolve()
+      })
+      expect(view.dialog()?.textContent).toContain(zh['admin.logicalModel.reason.intentNotCovered'])
     } finally {
       await _act(async () => view.root.unmount())
       view.host.remove()

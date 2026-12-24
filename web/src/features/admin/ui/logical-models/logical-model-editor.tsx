@@ -8,32 +8,29 @@ import { Notice } from '@/shared/ui/notice'
 import { Segmented } from '@/shared/ui/segmented'
 import { Select } from '@/shared/ui/select'
 import { Switch } from '@/shared/ui/switch'
+import { Tag } from '@/shared/ui/tag'
 import { Textarea } from '@/shared/ui/textarea'
 import type { LogicalDefinitionResult } from '../../hooks/use-logical-models'
-import {
-  capabilitySpecFromChannelModel,
-  sanitizeDefaults,
-} from '../../model/capability-specs'
+import { capabilitySpecFromChannelModel } from '../../model/capability-specs'
 import {
   LOGICAL_CAPABILITIES,
-  capabilityCoverage,
   emptyCapabilitySpec,
   parseCapabilitySpec,
   parseJsonObject,
   type LogicalCapability,
   type LogicalModelFormDraft,
 } from '../../model/logical-model-form'
-import type { AdminChannelModelRecord, LogicalPriceSKUDraft } from '../../model/types'
+import { routeReasonLabelKey, splitReasonTokens } from '../../model/logical-model-labels'
+import type { AdminChannelModelRecord, LogicalModelDetailView, LogicalPriceSKUDraft } from '../../model/types'
 import { ResultFailureNotice, WorkspaceConfirm, WorkspaceDialog } from '../channels/dialog'
 import { DefaultOptionsEditor } from './default-options-editor'
 import { CapabilityScopeEditor } from './capability-scope-editor'
 
 type Tab = 'basic' | 'routes' | 'capability' | 'pricing'
 
-const FALLBACK_STEP_KEY: MessageKey = 'admin.logicalModel.steps.unknown'
-
-const STEP_KEYS: Record<string, MessageKey> = {
+const STEP_KEYS = {
   validate: 'admin.logicalModel.steps.validate',
+  load: 'admin.logicalModel.steps.load',
   model: 'admin.logicalModel.steps.model',
   revision: 'admin.logicalModel.steps.revision',
   routes: 'admin.logicalModel.steps.routes',
@@ -41,7 +38,7 @@ const STEP_KEYS: Record<string, MessageKey> = {
   cleanup: 'admin.logicalModel.steps.cleanup',
   enable: 'admin.logicalModel.steps.enable',
   enabled: 'admin.logicalModel.steps.enabled',
-} as const
+} satisfies Record<string, MessageKey>
 
 const CAPABILITY_LABEL_KEYS: Record<LogicalCapability, MessageKey> = {
   text: 'admin.channelWorkspace.capability.text',
@@ -75,6 +72,8 @@ export function LogicalModelEditor(props: {
   id: string | null
   initial: LogicalModelFormDraft
   channelModels: AdminChannelModelRecord[]
+  /** 既有线路的后端事实（冲突 / 原因）；新建线路无事实，不得伪造。 */
+  routeFacts: LogicalModelDetailView['routes']
   busy: boolean
   onClose: () => void
   onSubmit: (draft: LogicalModelFormDraft) => Promise<LogicalDefinitionResult>
@@ -127,20 +126,16 @@ export function LogicalModelEditor(props: {
     outputTokenPriceMicrocredits: 0, cachedTokenPriceMicrocredits: 0, priority: draft.priceSkus.length, enabled: true,
   }] })
   const patchSku = (index: number, patch: Partial<LogicalPriceSKUDraft>) => update({ priceSkus: draft.priceSkus.map((sku, i) => i === index ? { ...sku, ...patch } : sku) })
-  const submitDraft = (): LogicalModelFormDraft => {
-    const parsedSpec = parseCapabilitySpec(draft.capabilitySpecJson)
-    const parsedDefaults = parseJsonObject(draft.defaultOptionsJson)
-    if (!parsedDefaults) return draft
-    const cleanedDefaults = parsedSpec ? sanitizeDefaults(parsedSpec, parsedDefaults) : parsedDefaults
-    return { ...draft, defaultOptionsJson: JSON.stringify(cleanedDefaults) }
-  }
   const submit = async () => {
-    setSubmitting(true); setResult(await props.onSubmit(submitDraft())); setSubmitting(false)
+    setSubmitting(true); setResult(await props.onSubmit(draft)); setSubmitting(false)
   }
-  const coverage = draft.routes.map((route) => {
-    const model = candidates.find((item) => item.id === route.channelModelId)
-    return model ? capabilityCoverage(model.capabilityConfigJson, draft.capabilitySpecJson) : null
-  }).filter((item): item is { covered: boolean; reason: string } => item !== null)
+  const stepLabel = (step: string): string => {
+    const direct = STEP_KEYS[step as keyof typeof STEP_KEYS]
+    if (direct) return t(direct)
+    if (step.startsWith('route.') || step.startsWith('deleteRoute.')) return t(STEP_KEYS.routes)
+    if (step.startsWith('sku.') || step.startsWith('deleteSku.')) return t(STEP_KEYS.priceSkus)
+    return step
+  }
   const routeOptions = candidates.map((model) => {
     const unavailable = !(model.enabled && model.channelEnabled)
     return {
@@ -157,7 +152,7 @@ export function LogicalModelEditor(props: {
         { value: 'basic', label: t('admin.logicalModel.tabs.basic') }, { value: 'routes', label: t('admin.logicalModel.tabs.routes') },
         { value: 'capability', label: t('admin.logicalModel.tabs.capability') }, { value: 'pricing', label: t('admin.logicalModel.tabs.pricing') },
       ]} />
-      {result && !result.ok ? <div className="flex flex-col gap-1"><ResultFailureNotice result={result} /><Notice tone="warning">{t('admin.logicalModel.partial', { step: t(STEP_KEYS[result.failedStep] ?? FALLBACK_STEP_KEY), completed: result.completed.map((step) => t(STEP_KEYS[step] ?? FALLBACK_STEP_KEY)).join(', ') })}</Notice></div> : null}
+      {result && !result.ok ? <div className="flex flex-col gap-1"><ResultFailureNotice result={result} /><Notice tone="warning">{t('admin.logicalModel.partial', { step: stepLabel(result.failedStep), completed: result.completed.map(stepLabel).join(', ') })}</Notice></div> : null}
       {tab === 'basic' ? <div className="grid gap-3 md:grid-cols-2">
         <Field label={t('admin.logicalModel.fields.name')}><Input value={draft.name} onChange={(e) => update({ name: e.target.value })} /></Field>
         <Field label={t('admin.logicalModel.fields.code')}><Input value={draft.code} disabled={props.id !== null} onChange={(e) => update({ code: e.target.value })} /></Field>
@@ -172,15 +167,27 @@ export function LogicalModelEditor(props: {
         <div className="flex items-center gap-2"><Select value="" options={routeOptions} onValueChange={addRoute} aria-label={t('admin.logicalModel.addRoute')} /><span className="text-caption text-muted">{t('admin.logicalModel.addRoute')}</span></div>
         {draft.routes.map((route, index) => {
           const model = candidates.find((item) => item.id === route.channelModelId)
+          const fact = route.id ? props.routeFacts.find((item) => item.id === route.id) : undefined
+          const reasons = fact ? splitReasonTokens(fact.reason) : []
           return <div key={`${route.channelModelId}-${index}`} className="grid gap-2 rounded-md border border-line p-3 md:grid-cols-[minmax(0,1fr)_80px_80px_auto_auto]">
-            <div className="min-w-0"><div className="truncate font-medium">{model?.displayName || model?.modelKey || route.channelModelId}</div><div className="truncate text-caption text-muted">{model?.channelName} / {model?.modelKey}</div>{model && (!model.enabled || !model.channelEnabled) ? <div className="text-caption text-warning">{t('admin.logicalModel.routeUnavailable')}</div> : null}</div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <div className="truncate font-medium">{model?.displayName || model?.modelKey || route.channelModelId}</div>
+                {fact?.capabilityConflict === true ? <Tag tone="warning">{t('admin.logicalModel.routeConflict')}</Tag> : null}
+              </div>
+              <div className="truncate text-caption text-muted">{model?.channelName} / {model?.modelKey}</div>
+              {model && (!model.enabled || !model.channelEnabled) ? <div className="text-caption text-warning">{t('admin.logicalModel.routeUnavailable')}</div> : null}
+              {reasons.map((token) => {
+                const reasonKey = routeReasonLabelKey(token)
+                return <div key={token} className="text-caption text-warning">{reasonKey ? t(reasonKey) : token}</div>
+              })}
+            </div>
             <Input aria-label={t('admin.logicalModel.priority')} type="number" min={0} value={String(route.priority)} onChange={(e) => update({ routes: draft.routes.map((item, i) => i === index ? { ...item, priority: numberValue(e.target.value) } : item) })} />
             <Input aria-label={t('admin.logicalModel.weight')} type="number" min={1} value={String(route.weight)} onChange={(e) => update({ routes: draft.routes.map((item, i) => i === index ? { ...item, weight: numberValue(e.target.value, 1) } : item) })} />
             <Switch checked={route.enabled} onCheckedChange={(enabled) => update({ routes: draft.routes.map((item, i) => i === index ? { ...item, enabled } : item) })} aria-label={t('admin.logicalModel.routeEnabled')} />
             <Button variant="ghost" size="icon-sm" aria-label={t('admin.common.delete')} onClick={() => update({ routes: draft.routes.filter((_, i) => i !== index) })}><Trash2 className="size-4" /></Button>
           </div>
         })}
-        {coverage.some((item) => !item.covered) ? <Notice tone="warning">{t('admin.logicalModel.coverageWarning')}: {coverage.filter((item) => !item.covered).map((item) => item.reason).join(', ')}</Notice> : null}
       </div> : null}
       {tab === 'capability' ? <div className="flex flex-col gap-3">
         {spec === null ? (

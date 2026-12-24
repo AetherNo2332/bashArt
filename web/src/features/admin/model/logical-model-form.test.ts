@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import {
-  capabilityCoverage, emptyCapabilitySpec, filterLogicalModels, logicalModelDraftFromDetail,
+  emptyCapabilitySpec, filterLogicalModels, logicalModelDraftFromDetail,
   newLogicalModelDraft, pageLogicalModels, parseCapabilitySpec, parseJsonObject,
   simulationIntentFromDetail, simulationInputRows, validateLogicalModelDraft, validateSimulationIntent,
 } from './logical-model-form'
@@ -51,9 +51,6 @@ describe('logical model form', () => {
   test('invalid default JSON is rejected', () => {
     expect(validateLogicalModelDraft({ ...newLogicalModelDraft(), enabled: false, defaultOptionsJson: '[]' }).some((e) => e.field === 'defaultOptionsJson')).toBe(true)
   })
-  test('unsupported option default is rejected', () => {
-    expect(validateLogicalModelDraft({ ...newLogicalModelDraft(), enabled: false, capabilitySpecJson: specJson(), defaultOptionsJson: '{"size":"4K"}' }).some((e) => e.reason === 'unsupported_default')).toBe(true)
-  })
   test('valid populated draft passes', () => {
     expect(validateLogicalModelDraft({ ...newLogicalModelDraft(), name: 'N', code: 'n', capabilitySpecJson: specJson(), defaultOptionsJson: '{"size":"1K"}', routes: [{ logicalModelRevisionId: 'r', channelModelId: 'cm', enabled: true, priority: 0, weight: 1 }] })).toEqual([])
   })
@@ -71,10 +68,18 @@ describe('logical model form', () => {
     expect(d.routes[0]?.logicalModelRevisionId).toBe('r')
     expect(d.priceSkus[0]?.unitPriceMicrocredits).toBe(10)
   })
-  test('coverage accepts a covered spec', () => expect(capabilityCoverage(specJson(), specJson()).covered).toBe(true))
-  test('coverage rejects missing operation', () => expect(capabilityCoverage(specJson('other'), specJson()).covered).toBe(false))
-  test('coverage rejects input outside range', () => expect(capabilityCoverage(specJson(), JSON.stringify({ ...emptyCapabilitySpec('image'), inputs: { image: { min: 0, max: 3 } } })).covered).toBe(false))
-  test('empty channel facts are wildcard', () => expect(capabilityCoverage('', specJson()).covered).toBe(true))
+  test('undeclared default option key is rejected', () => {
+    expect(validateLogicalModelDraft({ ...newLogicalModelDraft(), enabled: false, capabilitySpecJson: specJson(), defaultOptionsJson: '{"unknown":"x"}' }).some((e) => e.reason === 'unsupported_default')).toBe(true)
+  })
+  test('wildcard default is rejected', () => {
+    expect(validateLogicalModelDraft({ ...newLogicalModelDraft(), enabled: false, capabilitySpecJson: specJson(), defaultOptionsJson: '{"size":"*"}' }).some((e) => e.reason === 'unsupported_default')).toBe(true)
+  })
+  test('declared option outside allowed values is rejected', () => {
+    expect(validateLogicalModelDraft({ ...newLogicalModelDraft(), enabled: false, capabilitySpecJson: specJson(), defaultOptionsJson: '{"size":"4K"}' }).some((e) => e.reason === 'unsupported_default')).toBe(true)
+  })
+  test('declared option with an allowed value passes', () => {
+    expect(validateLogicalModelDraft({ ...newLogicalModelDraft(), enabled: false, capabilitySpecJson: specJson(), defaultOptionsJson: '{"size":"2K"}' }).some((e) => e.reason === 'unsupported_default')).toBe(false)
+  })
   test('simulation intent initializes first operation and minimum inputs', () => {
     expect(simulationIntentFromDetail(detail())).toEqual({ capability: 'image', operation: 'text_to_image', input: { image: 0 } })
   })

@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { Window } from 'happy-dom'
 import type { ReactElement } from 'react'
-import { newLogicalModelDraft } from '../../model/logical-model-form'
+import { newLogicalModelDraft, type LogicalModelFormDraft } from '../../model/logical-model-form'
+import type { AdminChannelModelRecord, LogicalModelDetailView } from '../../model/types'
 
 /**
  * 逻辑模型编辑器挂载回归：
@@ -74,14 +75,19 @@ interface Mounted {
   tabButton: (label: string) => HTMLButtonElement | undefined
 }
 
-async function mount() {
+async function mount(overrides: {
+  initial?: LogicalModelFormDraft
+  channelModels?: AdminChannelModelRecord[]
+  routeFacts?: LogicalModelDetailView['routes']
+} = {}) {
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const root = _createRoot(host as unknown as HTMLDivElement)
   const element: ReactElement = _createElement(LogicalModelEditor, {
     id: null,
-    initial: newLogicalModelDraft(),
-    channelModels: [],
+    initial: overrides.initial ?? newLogicalModelDraft(),
+    channelModels: overrides.channelModels ?? [],
+    routeFacts: overrides.routeFacts ?? [],
     busy: false,
     onClose: () => undefined,
     onSubmit: async () => ({
@@ -132,6 +138,32 @@ describe('LogicalModelEditor 挂载', () => {
       // 无渠道模型来源时，范围编辑器与默认参数编辑器各自落地空态提示，确认两块组件已挂载。
       expect(body).toContain(zh['admin.logicalModel.scope.noSource'])
       expect(body).toContain(zh['admin.logicalModel.defaultOptions.empty'])
+    } finally {
+      await _act(async () => view.root.unmount())
+      view.host.remove()
+    }
+  })
+
+  test('既有线路的后端冲突与原因显示在路由卡片；无本地覆盖提示', async () => {
+    const zh = (await import('../../messages/zh-CN')).default
+    const initial: LogicalModelFormDraft = {
+      ...newLogicalModelDraft(),
+      routes: [{ id: 'route-1', logicalModelRevisionId: 'r', channelModelId: 'cm-1', enabled: true, priority: 0, weight: 1 }],
+    }
+    const routeFacts: LogicalModelDetailView['routes'] = [{
+      id: 'route-1', revisionId: 'r', channelModelId: 'cm-1', channelId: 'ch', enabled: true,
+      priority: 0, weight: 1, channelEnabled: true, channelModelEnabled: true,
+      capabilityConflict: true, reason: 'capability_spec_source_conflict,channel_disabled',
+    }]
+    const view = await mount({ initial, routeFacts })
+    try {
+      await click(view.tabButton(zh['admin.logicalModel.tabs.routes'])!)
+      const body = view.dialog()?.textContent ?? ''
+      expect(body).toContain(zh['admin.logicalModel.routeConflict'])
+      expect(body).toContain(zh['admin.logicalModel.reason.capabilitySpecSourceConflict'])
+      expect(body).toContain(zh['admin.logicalModel.reason.channelDisabled'])
+      // 本地 coverage 重算已删除：旧 key 与旧提示文案不再出现。
+      expect(body).not.toContain('coverageWarning')
     } finally {
       await _act(async () => view.root.unmount())
       view.host.remove()

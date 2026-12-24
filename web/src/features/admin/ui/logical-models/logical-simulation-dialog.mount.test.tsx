@@ -98,18 +98,19 @@ interface Mounted {
   input: () => HTMLInputElement | null
 }
 
-async function mount() {
+async function mount(initialIntentOverride?: LogicalSimulationIntent) {
   const simulateCalls: LogicalSimulationIntent[] = []
   const onSimulate = async (intent: LogicalSimulationIntent): Promise<LogicalSimulationResult> => {
     simulateCalls.push(intent)
     return result()
   }
+  const initialIntent = initialIntentOverride ?? { capability: 'image', operation: 'text_to_image', input: { image: 1 } }
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const root = _createRoot(host as unknown as HTMLDivElement)
   const element: ReactElement = _createElement(LogicalSimulationDialog, {
     modelId: 'lm-1',
-    initialIntent: { capability: 'image', operation: 'text_to_image', input: { image: 1 } },
+    initialIntent,
     specJson: SPEC_JSON,
     busy: false,
     onClose: () => undefined,
@@ -178,6 +179,33 @@ describe('LogicalSimulationDialog 挂载', () => {
       const zh = (await import('../../messages/zh-CN')).default
       expect(view.dialog()?.textContent).toContain(zh['admin.logicalModel.simulationInvalid'])
       expect(view.simulateCalls).toHaveLength(0)
+    } finally {
+      await _act(async () => view.root.unmount())
+      view.host.remove()
+    }
+  })
+
+  test('越界输入映射为本地化说明，不裸露 input.<name> 机器码', async () => {
+    const view = await mount()
+    try {
+      await setInputValue(view.input()!, '3')
+      const zh = (await import('../../messages/zh-CN')).default
+      const text = view.dialog()?.textContent ?? ''
+      expect(text).toContain(zh['admin.logicalModel.validation.invalidInput'].replace('{name}', zh['admin.logicalModel.label.input.image']))
+      expect(text).not.toContain('input.image')
+    } finally {
+      await _act(async () => view.root.unmount())
+      view.host.remove()
+    }
+  })
+
+  test('非法生成方式映射为本地化说明，不裸露 operation 机器码', async () => {
+    const view = await mount({ capability: 'image', operation: 'unknown_op', input: { image: 1 } })
+    try {
+      const zh = (await import('../../messages/zh-CN')).default
+      const text = view.dialog()?.textContent ?? ''
+      expect(text).toContain(zh['admin.logicalModel.validation.invalidOperation'])
+      expect(text).not.toContain('operation:')
     } finally {
       await _act(async () => view.root.unmount())
       view.host.remove()

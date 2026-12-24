@@ -75,15 +75,6 @@ export function parseCapabilitySpec(raw: string): CapabilitySpec | null {
   return value as unknown as CapabilitySpec
 }
 
-export function defaultOptionsFromSpec(spec: CapabilitySpec): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
-  for (const [key, option] of Object.entries(spec.options ?? {})) {
-    if (option.values && option.values.length > 0) result[key] = option.values[0]
-    else if (typeof option.min === 'number') result[key] = option.min
-  }
-  return result
-}
-
 function nonNegativeInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
@@ -112,11 +103,23 @@ export function validateLogicalModelDraft(draft: LogicalModelFormDraft): Logical
   const defaults = parseJsonObject(draft.defaultOptionsJson)
   if (!defaults) errors.push({ field: 'defaultOptionsJson', reason: 'invalid_json' })
   else if (spec) {
-    for (const [key, option] of Object.entries(spec.options ?? {})) {
-      if (!(key in defaults)) continue
-      const value = defaults[key]
-      if (option.values && !option.values.some((allowed) => allowed === value)) errors.push({ field: `defaults.${key}`, reason: 'unsupported_default' })
-      if (typeof value === 'number' && (typeof option.min === 'number' && value < option.min || typeof option.max === 'number' && value > option.max)) {
+    const declaredOptions = spec.options ?? {}
+    for (const [key, value] of Object.entries(defaults)) {
+      const constraint = declaredOptions[key]
+      if (!constraint) {
+        errors.push({ field: `defaults.${key}`, reason: 'unsupported_default' })
+        continue
+      }
+      // `*` 是能力匹配通配符，不可作为默认参数发送给模型；显式拒绝，不静默替换。
+      const normalized = typeof value === 'string' && value.startsWith('string:') ? value.slice('string:'.length) : value
+      if (normalized === '*') {
+        errors.push({ field: `defaults.${key}`, reason: 'unsupported_default' })
+        continue
+      }
+      if (Array.isArray(constraint.values) && !constraint.values.some((allowed) => allowed === value)) {
+        errors.push({ field: `defaults.${key}`, reason: 'unsupported_default' })
+      }
+      if (typeof value === 'number' && (typeof constraint.min === 'number' && value < constraint.min || typeof constraint.max === 'number' && value > constraint.max)) {
         errors.push({ field: `defaults.${key}`, reason: 'invalid_range' })
       }
     }
@@ -132,34 +135,6 @@ export function validateLogicalModelDraft(draft: LogicalModelFormDraft): Logical
     }
   }
   return errors
-}
-
-/** 与后端 coversSpec 同语义的前端提示；仅作编辑提示，不替代服务端校验。 */
-export function capabilityCoverage(actualRaw: string, promisedRaw: string): { covered: boolean; reason: string } {
-  if (!actualRaw.trim() || !promisedRaw.trim()) return { covered: true, reason: '' }
-  const actual = parseCapabilitySpec(actualRaw)
-  const promised = parseCapabilitySpec(promisedRaw)
-  if (!actual || !promised) return { covered: true, reason: '' }
-  if (promised.capability && actual.capability && promised.capability !== actual.capability) return { covered: false, reason: 'capability' }
-  if (actual.operations.length > 0 && promised.operations.some((operation) => !actual.operations.includes(operation))) return { covered: false, reason: 'operations' }
-  for (const [name, expected] of Object.entries(promised.inputs ?? {})) {
-    if (expected.min > expected.max) continue
-    const got = actual.inputs?.[name] ?? { min: 0, max: 0 }
-    if (expected.min < got.min || expected.max > got.max) return { covered: false, reason: `inputs.${name}` }
-  }
-  for (const [name, expected] of Object.entries(promised.options ?? {})) {
-    const got = actual.options?.[name]
-    if (!got) return { covered: false, reason: `options.${name}` }
-    if (got.values?.includes('*')) continue
-    if (expected.values && expected.values.some((value) => !got.values?.includes(value))) return { covered: false, reason: `options.${name}` }
-    if (!expected.values && typeof expected.min === 'number' && typeof expected.max === 'number') {
-      if (typeof got.min !== 'number' || typeof got.max !== 'number' || got.min > expected.min || got.max < expected.max) return { covered: false, reason: `options.${name}` }
-    }
-  }
-  for (const expected of promised.resolutions ?? []) {
-    if (!(actual.resolutions ?? []).some((got) => got.name === expected.name && got.width === expected.width && got.height === expected.height)) return { covered: false, reason: `resolutions.${expected.name}` }
-  }
-  return { covered: true, reason: '' }
 }
 
 export function logicalModelDraftFromDetail(detail: LogicalModelDetailView): LogicalModelFormDraft {
