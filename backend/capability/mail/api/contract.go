@@ -8,6 +8,7 @@ import (
 	"time"
 
 	mailmodel "bashart/backend/foundation/mail"
+	vf "bashart/backend/foundation/verification"
 )
 
 // Delivery is one outbound message handed to the mail capability. It is the
@@ -15,8 +16,30 @@ import (
 // contract can name the same type without importing this package (G2).
 type Delivery = mailmodel.Delivery
 
-// EmailLog is one row of the delivery log. Status is "sent", "failed" or
-// "skipped"; Reason keeps the redacted transport error text of a failed send.
+// Delivery status vocabulary recorded on a log row. A row records one
+// delivery attempt's outcome. The failed-stage names are the foundation/mail
+// Stage* constants and are not duplicated here.
+const (
+	StatusSent    = "sent"
+	StatusFailed  = "failed"
+	StatusSkipped = "skipped"
+)
+
+// Delivery purpose vocabulary recorded on a log row. The verification-code
+// message kinds are the closed set owned by foundation/verification, aliased
+// here so the mail contract names the full set it can record; PurposeTest is
+// the admin test mail owned by this capability.
+const (
+	PurposeLogin         = vf.PurposeLogin
+	PurposeChangeEmail   = vf.PurposeChangeEmail
+	PurposeResetPassword = vf.PurposeResetPassword
+	PurposeVerifyEmail   = vf.PurposeVerifyEmail
+	PurposeTest          = "test"
+)
+
+// EmailLog is one row of the delivery log. Status is one of StatusSent /
+// StatusFailed / StatusSkipped; Purpose is one of the Purpose* constants.
+// Reason keeps the redacted transport error text of a failed send.
 type EmailLog struct {
 	ID         string
 	UserID     string
@@ -83,9 +106,10 @@ type AdminConfigRequest struct {
 	FromName   string
 }
 
-// EmailLogQuery filters the delivery-log admin read axis. From/To are zero when
-// the caller did not bound the window. Page is 1-based; PageSize is clamped by
-// the store.
+// EmailLogQuery filters the delivery-log admin read axis. Purpose and Status
+// are empty (match every row) or one of the Purpose* / Status* constants; an
+// unknown value is rejected as a bad request. From/To are zero when the caller
+// did not bound the window. Page is 1-based; PageSize is clamped by the store.
 type EmailLogQuery struct {
 	Keyword  string
 	Purpose  string
@@ -111,6 +135,12 @@ type EmailLogPage struct {
 // narrow port with the same method shapes is satisfied by it with zero adapter.
 type Mail interface {
 	Deliver(ctx context.Context, delivery Delivery) error
+	// EmailAllowed reports whether email may receive a message. The recipient
+	// domain matches a whitelist entry by exact equality or parent-domain
+	// suffix; both sides are normalized before matching (lowercase, "@"
+	// removed, trailing dots removed, empty and duplicate entries dropped). An
+	// explicit empty whitelist means no restriction; a source failure fails
+	// closed (never allow-all).
 	EmailAllowed(ctx context.Context, email string) (bool, error)
 	GetAdminConfig(ctx context.Context) (AdminConfig, error)
 	UpdateAdminConfig(ctx context.Context, actorID string, req AdminConfigRequest) (AdminConfig, error)

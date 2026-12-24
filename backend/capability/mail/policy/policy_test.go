@@ -50,6 +50,35 @@ func TestAllowed_MatchesExactDomainAndParentSuffix(t *testing.T) {
 	}
 }
 
+func TestAllowed_NormalizesWhitelistAndAddress(t *testing.T) {
+	// Entries are normalized before matching: lowercase, "@" removed, trailing
+	// dots removed, whitespace trimmed, duplicates and empties dropped.
+	p := newPolicy(t, []string{" @EXAMPLE.COM. ", "example.com", "", "  ", "mail.example.com."}, nil)
+	cases := []struct {
+		email string
+		want  bool
+	}{
+		// Exact match against a normalized entry.
+		{"alice@example.com", true},
+		{"alice@EXAMPLE.COM", true},
+		{"alice@example.com.", true},
+		{"alice@EXAMPLE.COM.", true},
+		// Parent-domain suffix against a normalized entry.
+		{"alice@mail.example.com", true},
+		{"alice@Mail.Example.COM", true},
+		{"alice@deep.mail.example.com", true},
+		// Near-match domains are still rejected.
+		{"alice@notexample.com", false},
+		{"alice@example.com.evil.test", false},
+	}
+	for _, tc := range cases {
+		allowed, err := p.Allowed(context.Background(), tc.email)
+		if err != nil || allowed != tc.want {
+			t.Errorf("Allowed(%q) = %v, %v; want %v", tc.email, allowed, err, tc.want)
+		}
+	}
+}
+
 func TestAllowed_SourceFailureFailsClosed(t *testing.T) {
 	p := newPolicy(t, nil, errors.New("settings down"))
 	allowed, err := p.Allowed(context.Background(), "alice@example.com")

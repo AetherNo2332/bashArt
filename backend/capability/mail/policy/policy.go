@@ -2,8 +2,10 @@
 
 // Package policy enforces the email-domain admission invariant: a recipient is
 // allowed by exact domain or parent-domain suffix against the configured
-// whitelist; an explicit empty whitelist means no restriction, and an
-// unreadable source fails closed (never allow-all).
+// whitelist. Both sides are normalized before matching (lowercase, "@" removed,
+// trailing dots removed, empty and duplicate entries dropped); an explicit
+// empty whitelist means no restriction, and an unreadable source fails closed
+// (never allow-all).
 package policy
 
 import (
@@ -47,15 +49,32 @@ func (t *T) Allowed(ctx context.Context, email string) (bool, error) {
 	if at < 0 || at == len(email)-1 {
 		return false, nil
 	}
-	domain := strings.ToLower(email[at+1:])
-	for _, allowed := range domains {
-		allowed = strings.ToLower(strings.TrimSpace(allowed))
-		if allowed == "" {
+	domain := normalizeDomain(email[at+1:])
+	if domain == "" {
+		return false, nil
+	}
+	seen := make(map[string]bool, len(domains))
+	for _, raw := range domains {
+		allowed := normalizeDomain(raw)
+		if allowed == "" || seen[allowed] {
 			continue
 		}
+		seen[allowed] = true
 		if domain == allowed || strings.HasSuffix(domain, "."+allowed) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// normalizeDomain canonicalizes one domain entry before matching: trim spaces,
+// lowercase, drop a leading "@" (an email-formatted entry), and strip trailing
+// dots. It returns "" for an empty entry.
+func normalizeDomain(raw string) string {
+	d := strings.TrimSpace(strings.ToLower(raw))
+	if at := strings.LastIndexByte(d, '@'); at >= 0 {
+		d = d[at+1:]
+	}
+	d = strings.Trim(d, ".")
+	return strings.TrimSpace(d)
 }

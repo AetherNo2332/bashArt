@@ -191,7 +191,7 @@ func (f *Fixture) Deps() Deps {
 func Delivery() api.Delivery {
 	return api.Delivery{
 		UserID: "u1", Channel: "email", To: "alice@example.com",
-		Template: "verify_email", Subject: "your code", Body: "code 123456",
+		Template: api.PurposeVerifyEmail, Subject: "your code", Body: "code 123456",
 	}
 }
 
@@ -233,8 +233,8 @@ func Run(t *testing.T, newMail func(Deps) (api.Mail, error)) {
 		}
 		entry := fixture.Store.Logs[0]
 		if entry.ID != "log-1" || entry.UserID != "u1" || entry.ToAddress != "alice@example.com" ||
-			entry.Template != "verify_email" || entry.Subject != "your code" ||
-			entry.Status != "sent" || entry.Error != "" || !entry.CreatedAt.Equal(fixture.Now) {
+			entry.Template != api.PurposeVerifyEmail || entry.Subject != "your code" ||
+			entry.Status != api.StatusSent || entry.Error != "" || !entry.CreatedAt.Equal(fixture.Now) {
 			t.Fatalf("log entry = %+v", entry)
 		}
 		if entry.Stage != mailmodel.StageComplete || entry.SMTPHost != "smtp.example.com" {
@@ -256,7 +256,7 @@ func Run(t *testing.T, newMail func(Deps) (api.Mail, error)) {
 		if fixture.Sender.Calls != 1 || len(fixture.Store.Logs) != 1 {
 			t.Fatalf("send calls = %d, logs = %d; want 1 and 1", fixture.Sender.Calls, len(fixture.Store.Logs))
 		}
-		if fixture.Store.Logs[0].Status != "failed" || fixture.Store.Logs[0].Error != "smtp: 451" {
+		if fixture.Store.Logs[0].Status != api.StatusFailed || fixture.Store.Logs[0].Error != "smtp: 451" {
 			t.Fatalf("failed log entry = %+v", fixture.Store.Logs[0])
 		}
 		if fixture.Store.Logs[0].Stage != mailmodel.StageAuth {

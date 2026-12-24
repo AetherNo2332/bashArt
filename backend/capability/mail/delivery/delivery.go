@@ -69,10 +69,10 @@ func (t *T) Deliver(ctx context.Context, sender Sender, smtpHost string, deliver
 	if elapsed < 0 {
 		elapsed = 0
 	}
-	status := "sent"
+	status := api.StatusSent
 	stage := mailmodel.StageComplete
 	if sendErr != nil {
-		status = "failed"
+		status = api.StatusFailed
 		stage = mailmodel.StageOf(sendErr)
 		if stage == "" {
 			stage = mailmodel.StageSend

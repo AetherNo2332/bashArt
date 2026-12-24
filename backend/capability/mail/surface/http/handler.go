@@ -165,6 +165,12 @@ func logQuery(r *http.Request) (api.EmailLogQuery, error) {
 		Page:     httpx.ParseIntDefault(q.Get("page"), 1),
 		PageSize: httpx.ParseIntDefault(q.Get("page_size"), 20),
 	}
+	if !isKnownStatus(query.Status) {
+		return query, errors.New("status must be one of sent, failed, skipped")
+	}
+	if !isKnownPurpose(query.Purpose) {
+		return query, errors.New("purpose must be one of login, change_email, reset_password, verify_email, test")
+	}
 	if raw := strings.TrimSpace(q.Get("from")); raw != "" {
 		parsed, err := time.Parse(time.RFC3339, raw)
 		if err != nil {
@@ -180,6 +186,26 @@ func logQuery(r *http.Request) (api.EmailLogQuery, error) {
 		query.To = parsed
 	}
 	return query, nil
+}
+
+// isKnownStatus reports whether status is empty (match all) or one of the closed
+// delivery-status constants.
+func isKnownStatus(status string) bool {
+	switch status {
+	case "", api.StatusSent, api.StatusFailed, api.StatusSkipped:
+		return true
+	}
+	return false
+}
+
+// isKnownPurpose reports whether purpose is empty (match all) or one of the
+// closed delivery-purpose constants.
+func isKnownPurpose(purpose string) bool {
+	switch purpose {
+	case "", api.PurposeLogin, api.PurposeChangeEmail, api.PurposeResetPassword, api.PurposeVerifyEmail, api.PurposeTest:
+		return true
+	}
+	return false
 }
 
 func configWire(config api.AdminConfig) map[string]any {
