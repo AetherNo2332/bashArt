@@ -5,12 +5,12 @@ import { CANONICAL_CONTENT_PREFIX, decodeCanonicalContent } from "../src/loop/ho
 import { RecoveryError } from "../src/loop/host/recovery.js";
 import {
   assistantTurnsOnBranch,
-  buildPiRestoreEntries,
   planRecovery,
   pendingCallsOnBranch,
   recoveryContent,
   recoveryText,
-} from "../src/worker/pi-recovery.js";
+} from "../src/loop/host/recovery.js";
+import { buildPiRestoreEntries } from "../src/loop/pi/pi-recovery.js";
 
 function entry(overrides: Partial<RecoveryEntry> & Pick<RecoveryEntry, "id" | "role">): RecoveryEntry {
   return {

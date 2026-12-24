@@ -6,8 +6,8 @@
 // authoritative.
 
 import { createHash } from "node:crypto";
-import type { CompactionResult, Lease, RecoveryCheckpoint } from "../frames.js";
-import { RunFailure } from "./run-error.js";
+import type { CompactionResult, Lease, RecoveryCheckpoint } from "../../frames.js";
+import { RunFailure } from "../../worker/run-error.js";
 
 export interface CompactionBridge {
   compaction(
@@ -43,49 +43,6 @@ export function compactionIdFor(runId: string, discriminator: string): string {
     .digest("hex")
     .slice(0, 32);
   return `cmp_${digest}`;
-}
-
-/**
- * Builds a candidate from Pi's native compaction result. `replacesThroughIndex`
- * is a 0-based inclusive index into the Pi branch that existed before
- * compaction; protocol-level Go must agree on this index basis.
- */
-export function candidateFromPiCompaction(input: {
-  runId: string;
-  summary: string;
-  firstKeptEntryId: string;
-  tokensBefore: number;
-  tokensAfter?: number;
-  branchEntryIds: readonly string[];
-  reason?: "budget" | "overflow" | "manual";
-}): CheckpointCandidate {
-  if (input.summary.trim() === "") throw new RunFailure("invalid_value", "Pi compaction returned an empty summary");
-  if (!Number.isSafeInteger(input.tokensBefore) || input.tokensBefore < 0) {
-    throw new RunFailure("invalid_frame", "Pi compaction returned invalid tokensBefore");
-  }
-  const tokensAfter = input.tokensAfter ?? input.tokensBefore;
-  if (!Number.isSafeInteger(tokensAfter) || tokensAfter < 0) {
-    throw new RunFailure("invalid_frame", "Pi compaction returned invalid tokensAfter");
-  }
-  if (input.branchEntryIds.length === 0) {
-    throw new RunFailure("invalid_frame", "Pi compaction has no branch entries to replace");
-  }
-  const firstKeptIndex = input.branchEntryIds.indexOf(input.firstKeptEntryId);
-  if (firstKeptIndex < 0) {
-    throw new RunFailure("invalid_frame", "Pi compaction firstKeptEntryId is not on the active branch");
-  }
-  const lastReplacedIndex = firstKeptIndex > 0 ? firstKeptIndex - 1 : 0;
-  const throughEntryId = input.branchEntryIds[lastReplacedIndex];
-  if (!throughEntryId) throw new RunFailure("invalid_frame", "Pi compaction has no replaced entry");
-  return {
-    compactionId: compactionIdFor(input.runId, `${input.firstKeptEntryId}\u0000${input.tokensBefore}`),
-    reason: input.reason ?? "budget",
-    summary: input.summary,
-    replacesThroughIndex: lastReplacedIndex,
-    tokensBefore: input.tokensBefore,
-    tokensAfter,
-    throughEntryId,
-  };
 }
 
 export class CheckpointGate {

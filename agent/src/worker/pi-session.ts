@@ -21,7 +21,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { BridgeError } from "../bridge.js";
 import type { Lease, Snapshot, Usage as WireUsage } from "../frames.js";
-import { candidateFromPiCompaction, CheckpointGate } from "./checkpoint.js";
+import { CheckpointGate } from "../loop/host/checkpoint.js";
 import { EventOutbox } from "../loop/host/events.js";
 import { createModelStream } from "../loop/pi/model-adapter.js";
 import type { ModelStepBridge, RunModelStream, RunModelStreamFactory } from "../loop/pi/model-port.js";
@@ -29,20 +29,15 @@ import {
   PI_API_ID,
   PI_BRIDGE_BASE_URL,
   PI_PROVIDER_ID,
-  assistantTurnsOnBranch,
   buildPiRestoreEntries,
-  planRecovery,
-  recoveryText,
-  type RecoveryPlan,
-} from "./pi-recovery.js";
+  appendRecoveredToolResultEntries,
+} from "../loop/pi/pi-recovery.js";
+import { assistantTurnsOnBranch, planRecovery, recoveryText, type RecoveryPlan } from "../loop/host/recovery.js";
+import { candidateFromPiCompaction } from "../loop/pi/pi-compaction.js";
+import { buildPiToolDefinitions } from "../loop/pi/pi-tools.js";
 import { RunFailure, toTerminalError } from "./run-error.js";
 import type { RunOutcome, RunSession } from "./run-types.js";
-import {
-  appendRecoveredToolResultEntries,
-  buildPiToolDefinitions,
-  pendingBatchInfo,
-  ToolTurnCoordinator,
-} from "./tools.js";
+import { pendingBatchInfo, ToolTurnCoordinator } from "../loop/host/tools.js";
 
 /** Same recovery-only continuation input the earlier Pi runner used. */
 export const CONTINUATION_PROMPT = "请继续（恢复上次中断的步骤）。";

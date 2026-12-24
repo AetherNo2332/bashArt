@@ -13,16 +13,18 @@ import type {
 } from "../src/frames.js";
 import { EventOutbox } from "../src/loop/host/events.js";
 import { stepIdFor } from "../src/loop/host/model-stream.js";
-import { planRecovery } from "../src/worker/pi-recovery.js";
+import { planRecovery } from "../src/loop/host/recovery.js";
 import {
-  appendRecoveredToolResultEntries,
-  buildPiToolDefinitions,
   pendingBatchInfo,
   toolBatchIdFor,
   ToolTurnCoordinator,
   type PendingBatchInfo,
   type ToolBridge,
-} from "../src/worker/tools.js";
+} from "../src/loop/host/tools.js";
+import {
+  appendRecoveredToolResultEntries,
+  buildPiToolDefinitions,
+} from "../src/loop/pi/pi-tools.js";
 
 const PROTOCOL = "agentprotocol/v1";
 const lease: Lease = { run_id: "run_01", lease_id: "lease_01", fence: 1 };
