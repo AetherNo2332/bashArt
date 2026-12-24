@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useStore } from 'zustand'
 import { useT } from '@/i18n/react'
 import { isUnavailableTransport } from '../api/unavailable-ports'
 import type { ApprovalDecision, AgentPorts } from '../api/ports'
@@ -18,7 +19,7 @@ import {
   runAssistantMessageId,
 } from '../model/run-stream'
 import { canSubmitText } from '../model/send-mode'
-import { useAgentStore } from '../model/store'
+import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type {
   AgentEvent,
   AgentMessage,
@@ -153,45 +154,48 @@ export function useAgentConversation(args: {
   declaration: AgentPanelDeclaration | null
   /** 业务域目标对象 id；缺省时回落到声明的 scope.id（例如画布路由的 canvasId）。 */
   scopeId?: string
+  /** 注入独立 store（首页页面面）；缺省沿用全局单例（悬浮面板）。 */
+  store?: AgentStoreApi
 }): AgentConversationActions {
   const t = useT()
-  const activeView = useAgentStore((state) => state.activeView)
-  const messages = useAgentStore((state) => state.messages)
-  const expandedReasoning = useAgentStore((state) => state.expandedReasoning)
-  const draft = useAgentStore((state) => state.draft)
-  const sendMode = useAgentStore((state) => state.sendMode)
-  const queue = useAgentStore((state) => state.queue)
-  const queuePaused = useAgentStore((state) => state.queuePaused)
-  const approval = useAgentStore((state) => state.approval)
-  const sessionId = useAgentStore((state) => state.sessionId)
-  const runId = useAgentStore((state) => state.runId)
-  const runStatus = useAgentStore((state) => state.runStatus)
-  const modelId = useAgentStore((state) => state.modelId)
-  const reasoningLevel = useAgentStore((state) => state.reasoningLevel)
-  const permissionMode = useAgentStore((state) => state.permissionMode)
-  const skillIds = useAgentStore((state) => state.skillIds)
-  const capabilities = useAgentStore((state) => state.capabilities)
-  const models = useAgentStore((state) => state.models)
+  const conversationStore = args.store ?? useAgentStore
+  const activeView = useStore(conversationStore, (state) => state.activeView)
+  const messages = useStore(conversationStore, (state) => state.messages)
+  const expandedReasoning = useStore(conversationStore, (state) => state.expandedReasoning)
+  const draft = useStore(conversationStore, (state) => state.draft)
+  const sendMode = useStore(conversationStore, (state) => state.sendMode)
+  const queue = useStore(conversationStore, (state) => state.queue)
+  const queuePaused = useStore(conversationStore, (state) => state.queuePaused)
+  const approval = useStore(conversationStore, (state) => state.approval)
+  const sessionId = useStore(conversationStore, (state) => state.sessionId)
+  const runId = useStore(conversationStore, (state) => state.runId)
+  const runStatus = useStore(conversationStore, (state) => state.runStatus)
+  const modelId = useStore(conversationStore, (state) => state.modelId)
+  const reasoningLevel = useStore(conversationStore, (state) => state.reasoningLevel)
+  const permissionMode = useStore(conversationStore, (state) => state.permissionMode)
+  const skillIds = useStore(conversationStore, (state) => state.skillIds)
+  const capabilities = useStore(conversationStore, (state) => state.capabilities)
+  const models = useStore(conversationStore, (state) => state.models)
 
-  const setActiveView = useAgentStore((state) => state.setActiveView)
-  const setDraft = useAgentStore((state) => state.setDraft)
-  const setSendMode = useAgentStore((state) => state.setSendMode)
-  const setMessages = useAgentStore((state) => state.setMessages)
-  const addMessage = useAgentStore((state) => state.addMessage)
-  const setQueue = useAgentStore((state) => state.setQueue)
-  const setQueuePaused = useAgentStore((state) => state.setQueuePaused)
-  const setApproval = useAgentStore((state) => state.setApproval)
-  const toggleQueuePausedLocal = useAgentStore((state) => state.toggleQueuePaused)
-  const toggleReasoning = useAgentStore((state) => state.toggleReasoning)
-  const resetConversationStore = useAgentStore((state) => state.resetConversation)
-  const setSessionId = useAgentStore((state) => state.setSessionId)
-  const setRun = useAgentStore((state) => state.setRun)
-  const setRunStatus = useAgentStore((state) => state.setRunStatus)
-  const setModelId = useAgentStore((state) => state.setModelId)
-  const setReasoningLevel = useAgentStore((state) => state.setReasoningLevel)
-  const setPermissionMode = useAgentStore((state) => state.setPermissionMode)
-  const toggleSkill = useAgentStore((state) => state.toggleSkill)
-  const setSessions = useAgentStore((state) => state.setSessions)
+  const setActiveView = useStore(conversationStore, (state) => state.setActiveView)
+  const setDraft = useStore(conversationStore, (state) => state.setDraft)
+  const setSendMode = useStore(conversationStore, (state) => state.setSendMode)
+  const setMessages = useStore(conversationStore, (state) => state.setMessages)
+  const addMessage = useStore(conversationStore, (state) => state.addMessage)
+  const setQueue = useStore(conversationStore, (state) => state.setQueue)
+  const setQueuePaused = useStore(conversationStore, (state) => state.setQueuePaused)
+  const setApproval = useStore(conversationStore, (state) => state.setApproval)
+  const toggleQueuePausedLocal = useStore(conversationStore, (state) => state.toggleQueuePaused)
+  const toggleReasoning = useStore(conversationStore, (state) => state.toggleReasoning)
+  const resetConversationStore = useStore(conversationStore, (state) => state.resetConversation)
+  const setSessionId = useStore(conversationStore, (state) => state.setSessionId)
+  const setRun = useStore(conversationStore, (state) => state.setRun)
+  const setRunStatus = useStore(conversationStore, (state) => state.setRunStatus)
+  const setModelId = useStore(conversationStore, (state) => state.setModelId)
+  const setReasoningLevel = useStore(conversationStore, (state) => state.setReasoningLevel)
+  const setPermissionMode = useStore(conversationStore, (state) => state.setPermissionMode)
+  const toggleSkill = useStore(conversationStore, (state) => state.toggleSkill)
+  const setSessions = useStore(conversationStore, (state) => state.setSessions)
 
   const connected = !isUnavailableTransport(args.ports.transport)
 
@@ -293,7 +297,7 @@ export function useAgentConversation(args: {
 
   const applyQueueView = (view: AgentQueueView) => {
     queueRevisionRef.current = view.revision
-    queueLoadedForRef.current = useAgentStore.getState().sessionId
+    queueLoadedForRef.current = conversationStore.getState().sessionId
     setQueue(view.items)
     setQueuePaused(view.paused)
     if (view.items.length > 0) expectMoreRunsRef.current = true
@@ -302,7 +306,7 @@ export function useAgentConversation(args: {
 
   const showError = (id: string, message: string, error: Omit<MessageError, 'message'> = {}) => {
     if (!mountedRef.current) return
-    const current = useAgentStore.getState().messages
+    const current = conversationStore.getState().messages
     const next: AgentMessage[] = current.filter((item) => item.id !== id)
     next.push({
       id,
@@ -368,7 +372,7 @@ export function useAgentConversation(args: {
       run: detail.run,
       at: Date.now(),
     }
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     const result = applyRunEvent(state.messages, event, {
       afterTool: currentAfterTool,
       runStatus: state.runStatus,
@@ -382,7 +386,7 @@ export function useAgentConversation(args: {
 
   const handleRunFinished = (finishedRunId: string): void => {
     if (!mountedRef.current) return
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     if (state.runStatus === 'failed') {
       const hasError = state.messages.some(
         (message) =>
@@ -417,7 +421,7 @@ export function useAgentConversation(args: {
       handleRunFinished(targetRunId)
       return
     }
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     const status = state.runStatus ?? 'failed'
     setMessages(finalizeRunMessages(state.messages, targetRunId, status))
     const diagnostic = error === undefined ? 'stream_closed' : errorDetail(error) || 'stream_error'
@@ -430,9 +434,9 @@ export function useAgentConversation(args: {
 
   const consumeRun = async (targetRunId: string, signal: AbortSignal): Promise<void> => {
     const transport = transportRef.current
-    const sid = useAgentStore.getState().sessionId
+    const sid = conversationStore.getState().sessionId
     let afterTool = false
-    let lastStatus = useAgentStore.getState().runStatus
+    let lastStatus = conversationStore.getState().runStatus
     let sawTerminal = false
     try {
       for await (const event of transport.subscribeEvents(sid, null, signal, {
@@ -440,7 +444,7 @@ export function useAgentConversation(args: {
         afterSeq: null,
       })) {
         if (signal.aborted) return
-        const state = useAgentStore.getState()
+        const state = conversationStore.getState()
         const result = applyRunEvent(state.messages, event, {
           afterTool,
           runStatus: lastStatus,
@@ -517,7 +521,7 @@ export function useAgentConversation(args: {
   // unmount、重置或切换 run 时 abort。终态历史 run 不在挂载时自动重放。
   useEffect(() => {
     if (!connected || !runId) return
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     const attachRequested = attachRunRef.current === runId
     if (attachRequested) attachRunRef.current = null
     handledRunIdsRef.current.add(runId)
@@ -561,7 +565,7 @@ export function useAgentConversation(args: {
 
   const stopRun = () => {
     const transport = transportRef.current
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     const targetRunId = state.runId
     if (!connected || stoppingRef.current) return
     if (!targetRunId) return
@@ -583,7 +587,7 @@ export function useAgentConversation(args: {
         if (controller.signal.aborted || !mountedRef.current) return
         setRunStatus(result.status)
         if (isTerminalRunStatus(result.status)) {
-          const current = useAgentStore.getState().messages
+          const current = conversationStore.getState().messages
           const next = finalizeRunMessages(current, targetRunId, result.status)
           if (next !== current) setMessages(next)
         }
@@ -622,7 +626,7 @@ export function useAgentConversation(args: {
       setSessionId(receipt.sessionId)
     }
     for (const message of receipt.messages) {
-      const current = useAgentStore.getState().messages
+      const current = conversationStore.getState().messages
       if (!current.some((item) => item.id === message.id)) addMessage(message)
     }
     const sid = receipt.sessionId || state.sessionId
@@ -642,7 +646,7 @@ export function useAgentConversation(args: {
 
   const send = (mode: SendMode) => {
     if (!connected || sendingRef.current) return
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     if (!canSubmitText(state.draft)) return
     const adapter = adapterRef.current
     if (!adapter) return
@@ -661,8 +665,8 @@ export function useAgentConversation(args: {
     setSending(true)
     setDraft('')
     // 清掉上一次发送失败的提示，避免旧错误与新提交混淆。
-    const withoutSendError = useAgentStore.getState().messages.filter((message) => message.id !== 'send:error')
-    if (withoutSendError.length !== useAgentStore.getState().messages.length) setMessages(withoutSendError)
+    const withoutSendError = conversationStore.getState().messages.filter((message) => message.id !== 'send:error')
+    if (withoutSendError.length !== conversationStore.getState().messages.length) setMessages(withoutSendError)
     const controller = new AbortController()
     sendAbortRef.current = controller
     const activeAtSend = state.runId !== null && isActiveRunStatus(state.runStatus)
@@ -684,7 +688,7 @@ export function useAgentConversation(args: {
           ...(detail !== '' ? { diagnostic: detail } : {}),
         })
         // 失败后若用户没有输入新内容，恢复草稿以便重试；同内容重试会复用同一幂等键。
-        if (useAgentStore.getState().draft === '') setDraft(prompt)
+        if (conversationStore.getState().draft === '') setDraft(prompt)
       } finally {
         sendingRef.current = false
         if (mountedRef.current) setSending(false)
@@ -723,11 +727,11 @@ export function useAgentConversation(args: {
   const queueEdit = (id: string, text: string) => {
     if (!connected) return
     if (localQueueFallback()) {
-      setQueue(editQueueEntry(useAgentStore.getState().queue, id, text))
+      setQueue(editQueueEntry(conversationStore.getState().queue, id, text))
       return
     }
     const transport = transportRef.current
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     const sid = state.sessionId
     const rev = queueRevisionRef.current
     if (!sid || rev === null || typeof transport.editQueuedMessage !== 'function') {
@@ -743,7 +747,7 @@ export function useAgentConversation(args: {
       .then((result) => {
         if (controller.signal.aborted || !mountedRef.current) return
         queueRevisionRef.current = result.revision
-        const latest = useAgentStore.getState().queue
+        const latest = conversationStore.getState().queue
         setQueue(
           latest.map((entry) =>
             entry.id === id ? { ...entry, text: result.entry.text, mode: result.entry.mode } : entry,
@@ -763,11 +767,11 @@ export function useAgentConversation(args: {
   const queuePromote = (id: string) => {
     if (!connected) return
     if (localQueueFallback()) {
-      setQueue(promoteQueueEntry(useAgentStore.getState().queue, id))
+      setQueue(promoteQueueEntry(conversationStore.getState().queue, id))
       return
     }
     const transport = transportRef.current
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     const sid = state.sessionId
     const rev = queueRevisionRef.current
     if (!sid || rev === null || typeof transport.updateQueue !== 'function') {
@@ -796,11 +800,11 @@ export function useAgentConversation(args: {
   const queueRemove = (id: string) => {
     if (!connected) return
     if (localQueueFallback()) {
-      setQueue(removeQueueEntry(useAgentStore.getState().queue, id))
+      setQueue(removeQueueEntry(conversationStore.getState().queue, id))
       return
     }
     const transport = transportRef.current
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     const sid = state.sessionId
     const rev = queueRevisionRef.current
     if (!sid || rev === null || typeof transport.removeQueuedMessage !== 'function') {
@@ -827,7 +831,7 @@ export function useAgentConversation(args: {
   }
 
   const queueRetry = (id: string) => {
-    setQueue(retryQueueEntry(useAgentStore.getState().queue, id))
+    setQueue(retryQueueEntry(conversationStore.getState().queue, id))
   }
 
   const toggleQueuePaused = () => {
@@ -837,7 +841,7 @@ export function useAgentConversation(args: {
       return
     }
     const transport = transportRef.current
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     const sid = state.sessionId
     if (!sid || typeof transport.getQueue !== 'function' || typeof transport.updateQueue !== 'function') {
       setQueueError(tRef.current('agent.error.queueSyncFailed'))
@@ -888,7 +892,7 @@ export function useAgentConversation(args: {
       retryText: reasonText,
       ...(detail !== '' ? { diagnostic: detail } : {}),
     })
-    if (useAgentStore.getState().draft === '') setDraft(reasonText)
+    if (conversationStore.getState().draft === '') setDraft(reasonText)
   }
 
   const sendApprovalReason = (approvalId: string, reasonText: string): void => {
@@ -897,7 +901,7 @@ export function useAgentConversation(args: {
       reportApprovalReasonFailure(approvalId, reasonText, 'adapter_unavailable')
       return
     }
-    const state = useAgentStore.getState()
+    const state = conversationStore.getState()
     const selection: AgentSelection = {
       mode: 'interject',
       refs: [],
@@ -969,7 +973,7 @@ export function useAgentConversation(args: {
       .then((result) => {
         if (controller.signal.aborted || !mountedRef.current) return
         if (result.deleted) {
-          const state = useAgentStore.getState()
+          const state = conversationStore.getState()
           setSessions(state.sessions.filter((session) => session.sessionId !== targetSessionId))
           if (state.sessionId === targetSessionId) resetConversation()
           refreshSessions(declarationRef.current?.scope)
