@@ -514,6 +514,7 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 ## 9. Agent SDK 2.0 边界
 
 - **业务方只注册工具和上下文提供器。** Agent 团队维护 Go 门面、每轮执行规则与 TypeScript Worker。接入新业务的验收标准是：只增加业务侧注册与实现，Agent 内核与 Worker 均无需修改。
+- **Loop 提供方边界（2026-12-24 目标设计提案，【待拍板】）**：agent loop 是 Node Worker 内可替换的 provider；Node 宿主独占租约、12 表存储、平台 v1 调用、canonical 内容、step 幂等、事件确认、恢复与压缩确认、审批回执，loop provider 只做“模型→工具→模型”循环。**Go 对 loop 实现零知情**：不新增 Go→loop 通道，loop 不直连 Go、不写库、不持凭据。当前 TS Pi SDK 是唯一 provider；换 loop（如 Rust `rpi-agent`）只换 provider，不改平台契约/Agent 表/协议帧。详见 `docs/design/gen2/agent-loop-provider-boundary-2026-12-24.md`。
 - **Agent 内核不得 import 具体业务域**，不得按业务名、工具名或对象字段选择实现。业务侧依赖 `agent/sdk` 与自身域服务。
 - **Runtime 禁止接回 `bootstrap.Host`**：`cmd/server` 只在启动时装配；禁方法值、闭包、全局查找或新的聚合对象间接取回 Host。
 - **会话定位**：`Owner + ScopeType + ScopeID + DefinitionID`，同集合多个 `SessionID`，每个会话多个 `Run`；定义版本与工具目录在每次运行开始时**冻结**，恢复时找不到匹配版本即停止执行。
@@ -682,6 +683,7 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 | `consumer-capability-alignment-2026-12-17.md` | 消费包与能力包对齐裁决：消费端优先对齐能力包、能力不够扩能力包、能力包 DTO 不下沉 foundation、零适配器直注 / 薄转发端口 / 反向消费、assets scope 查询要求、模型目录归 logicalmodel、advisory 对齐守卫口径 |
 | `agent-sdk-v2.md` | Agent 门面、谁维护什么、会话规则、每轮执行规则、授权审批 |
 | `agent-sdk-v2-interfaces.md` | 包边界、工具/上下文合同、面板管理 API、`sdkapp` 生产桥、守卫 |
+| `agent-loop-provider-boundary-2026-12-24.md` | Agent loop 提供方边界（【待拍板】目标设计）：Node 宿主保留租约/存储/平台调用/规范内容/事件/恢复/压缩确认，loop provider 只做循环本体；Go 零知情；Phase 0 边界显式化（行为不变）→ Phase 1 跨进程 → Phase 2 换 loop；待拍板 AL-01~05 |
 | `2026-12-14-agent-session-management.md` | 面板协议冻结、会话持久化、M0–M6 施工排程 |
 | `creationplatform-decommission-decision-2026-12-12.md` | 消费方清单、A/B/C 判定、能力包补口、不投入清单 |
 | `creationplatform-external-facade-decision-2026-12-12.md` | 薄层门面边界、迁移顺序、防回涨守卫 |
