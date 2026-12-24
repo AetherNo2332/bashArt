@@ -1,0 +1,92 @@
+# 管理员面移交专项清单（2026-12-24）
+
+> **文档维护 owner**：账本文档面控 agent；**状态词**沿用 `admin-rulings-2026-12-24.md` 词表（`已裁定` / `已落盘待接线` / `已落盘待前端` / `已落盘待集成` / `移交 channel 专项` / `移交 logicalmodel·channel 专项` / `待用户（PG DSN / push）` / `维持默认`）。
+> 口径：本清单只登记「本批不能直接实施」的事项；每条给移交对象、现状、需求内容、证据、验收 / 退出条件、状态。证据取不到文件:行的写「见 rulings §2.x」，**不编造行号**。
+> 上游依据：总裁定表 `docs/design/gen2/admin-rulings-2026-12-24.md`（下称「rulings」）；开放决策 `open-decisions-2026-12-23.md`；剩余待办 `docs/build/2026-12-24-admin-remaining-todo.md`。
+> **移交纪律（2026-12-24 复盘收口）**：移交事项必须落档成表（对象 / 现状 / 需求 / 证据 / 验收·退出条件 / 状态），不得在裁定表口头悬置；本文件是移交项唯一载体，不另建第二份清单；状态由账本文档面控维护、随收口逐项销项更新，不把「移交」写成「关闭」。
+
+---
+
+## H-CHANNEL · 移交 channel 专项会话（channeladmin / logicalmodel / provider-catalog / model-defaults / 概览分析日志整面）
+
+| 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| H-CHANNEL-01 | channel 专项会话（channeladmin） | 本轮 task 恢复写面已落盘待集成（`AdminRecoverMedia` / `RecoverMediaBatch`，迁移 `00088_task.sql`）；channeladmin 侧恢复端点未做 | api-logs 手动恢复三端点：单条恢复 / 批量恢复 / 重查上游；对齐老仓形态，fail-closed 管理门控 + 写审计 | rulings §2.9 B11、§6.1；`backend/capability/task/api/contract.go` | 三端点 + 批量按老仓形态落 channeladmin，审计与门控齐备，回归绿 | 移交 channel 专项 |
+| H-CHANNEL-02 | channel 专项会话（前端 api-logs 面板） | 前端 api-logs 面板与恢复动作 UI 未排期 | 批量恢复 UI、恢复动作入口、日志详情抽屉动作；随专项会话前端落地 | rulings §6.1、§2.9 B11 | 恢复动作可从面板 / 抽屉发起，错误态有回执 | 移交 channel 专项 |
+| H-CHANNEL-03 | channel 专项会话（channeladmin 读面） | 列表 / 详情投影未扩 | api-logs 投影与查询：`CallLogFilter` 透传、详情抽屉字段投影（任务状态 / 阶段 / 上游状态 / 计费摘要 / 显示名 / 渠道名 / 上游渠道 URL 脱敏） | rulings §2.9 B6/B8、§6.1 | 列表与详情字段齐备，不跨域直读别域表 | 移交 channel 专项 |
+| H-CHANNEL-04 | channel 专项会话（跨端三件套） | Operation 词表未落 | Operation 常量单一真源落 `channeladmin/api`；跨端三件套（真源 → 生成 → 陈旧检查 + 禁手写守卫）；前端选项派生，禁第二份字符串 | rulings §2.9 B1/B5、§6.1 | 三件套齐备；裸字面量进审计 / 日志调用即红 | 移交 channel 专项 |
+| H-CHANNEL-05 | channel 专项会话（channeladmin 聚合） | 未做 | 模型耗时 P50 / P95 序列 | rulings §2.9 O4 | 模型表耗时分位可用，口径与样本窗口写明 | 移交 channel 专项 |
+| H-CHANNEL-06 | channel 专项会话（channeladmin 聚合） | 未做 | `errorType` 派生分类（timeout / other），单一声明在 channeladmin 聚合层，只用于分组筛选、不改写 `error_summary` | rulings §2.9 O6 | 异常分组按 (model, capability, errorType, errorSummary) 可筛 | 移交 channel 专项 |
+| H-CHANNEL-07 | channel 专项会话（channeladmin 聚合） | 未做 | 按用户 top 模型（常用模型） | rulings §2.9 O5 | 用户活动表常用模型列可出 | 移交 channel 专项 |
+| H-CHANNEL-08 | channel 专项会话（含迁移 `00086`） | 迁移未建（`backend/migrations/` 无 00086） | `api_call_logs.billing_order_id` 写入 + 读投影；DTO 可空投影 `billingOrderId` / `reserved` / `actual` / `cost` / `billingStatus` / `usageAvailable`；按订单 ID 批量调 billing 只读投影，禁 calllog 冗余金额 / 成本 | rulings §2.9 B6、§4 迁移表 | 迁移落前缀登记；订单关联可投影，`usageAvailable=false` 出空值不造 0 | 移交 channel 专项 |
+| H-CHANNEL-09 | channel 专项会话（channeladmin） | 未做 | 渠道名批量读 `ListByIDs`；DTO 可空缺省回退 ID，不加名称冗余列 | rulings §2.9 B3、§6.1 | 渠道名读时批量投影，不回写日志行 | 移交 channel 专项 |
+| H-CHANNEL-10 | channel 专项会话（channeladmin 校验） | 未做 | filter 日期上限 366 天校验，分类化 BadRequest；UTC 日桶默认近 30 天 | rulings §2.9 B10 | 超上限请求被分类化拒绝，UTC 口径可复核 | 移交 channel 专项 |
+| H-CHANNEL-11 | channel / 上游专项会话 | 未做 | 「重查上游任务（query-task）」 | rulings §2.9 B11、§6.1 | 上游重查链路可触发并回执 | 移交 channel 专项 |
+| H-CHANNEL-12 | logicalmodel·channel 专项 | 后端 logicalmodel 侧未动 | U9：currency 口径 USD/CNY 两值并列（取消二选一）；`UserGroup` 投影补 `ChannelIDs` / `IsDefault` / `OverrideCount` / `UserCount`；前端列随专项 | rulings §2.2 U9 | 双值与渠道覆盖字段可投影，前端列可渲染 | 移交 logicalmodel·channel 专项 |
+| H-CHANNEL-13 | logicalmodel·channel 专项 | 合同未定 | U11：`modelOverrides` 结构化行编辑合同（组装 `GroupOverride[]` 再序列化 JSON，空 `[]`）；wire 键名 camelCase / snake_case 统一 snake_case 并注释钉死 | rulings §2.2 U11 | 合同先于实现，键名口径有测试钉死 | 移交 logicalmodel·channel 专项 |
+| H-CHANNEL-14 | logicalmodel·channel 专项 | 后端词表校验未落 | U12：`badgeStyle` 词表常量校验；新建分组 allChannels Switch + 渠道多选，false 且未选提示「分组将无可用模型」 | rulings §2.2 U12 | 非法 badgeStyle 被拒绝；分组渠道选择有前端校验 | 移交 logicalmodel·channel 专项 |
+| H-CHANNEL-15 | logicalmodel·channel 专项 | identity 侧 `CountUsersByGroupCode` 端口已落；logicalmodel 侧未接 | U13：logicalmodel `api/deps.go` 声明 `GroupUserCounter` 端口，assembly 薄转发；删除分组计数 >0 → ErrConflict 同族 | rulings §2.2 U13 | 分组删除有计数保护，冲突错误分类化 | 移交 logicalmodel·channel 专项 |
+| H-CHANNEL-16 | channel 专项会话（billing / 订单模型名解析） | 未做 | P8：账单订单模型名 / 场景快照解析（模型名待 logicalmodel 专项口径） | rulings §2.3 P8 | 账单订单可展示模型 / 场景，不反查现价 | 移交 channel 专项 |
+| H-CHANNEL-17 | channel 专项会话（task 快照带出） | 未做 | B5：`providerStatus` 经 task 快照带出；pollCount 由 task 轮次记录 | rulings §2.9 B5 | 详情抽屉上游状态可由 task 快照读出 | 移交 channel 专项 |
+| H-CHANNEL-18 | channel 专项会话（概览读扩口） | 本轮仅做恢复写面，概览读扩口未做 | 概览 O1–O9 / B1–B10 只读扩口。建议形状（billing 面控回传，待专项合同定稿）：billing `AdminOverviewTotals(ctx) (RechargedMicrocredits, ConsumedMicrocredits, OutstandingMicrocredits big.Int, error)`、`AdminOrderAnalytics(ctx, query OrderAnalyticsQuery) ([]OrderAnalyticsRow, error)`；task `AdminTaskCounts` / `AdminQueuedCount` / `AdminTaskSnapshot`；assets 按 UserID 资源计数 | rulings §2.9 O2/O3/O4/O5、§1 X1 | 各 owner 包只读方法落 `api/`，前端聚合行集；不新建 `capability/analytics` | 移交 channel 专项 |
+| H-CHANNEL-19 | logicalmodel·channel 专项 | 口径未定 | A7：`frontendModelsEnabled` 的渠道 / 模型来源口径 | rulings §2.6 A7 | 开关依赖的模型 / 渠道来源有单一真源 | 移交 logicalmodel·channel 专项 |
+
+---
+
+## H-ACCOUNT · account 面项
+
+| 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| H-ACCOUNT-01 | account 面（前端 + 反馈表单） | 后端 `contact` 列已落（`00083_feedback.sql`）；提交表单未做 | feedback 提交表单：contact 采集、`environment` 裁剪（不采集不建列）、附件上传入口 | rulings §6.2、§2.5 F5 | 表单可提交 contact；不出现 environment 采集项 | 待 account 面排期 |
+| H-ACCOUNT-02 | account 面（前端清理） | archived 分段残留仍在 | 清理 `feedbacks-pane` 的 open / archived 分段残留；归档由 `closed` 状态承担，不做独立归档 | `web/src/features/account/ui/panes/feedbacks-pane.tsx:18-30`（:18 open 状态、:23-24 archived 选项、:30 Segmented）；rulings §2.5 F4 | 面板无 archived 页签 / 筛选 / 文案；closed 状态可表达归档 | 待 account 面排期 |
+| H-ACCOUNT-03 | account 面（营销用户侧前端） | 后端签到 / 奖励 / 佣金投影已落盘待集成；account 面入口未排期 | 营销用户侧入口：`POST /affiliate/checkin`、`GET /affiliate/bonus`、佣金 / 充值金额展示随 account 面 | rulings §2.4 R1/R3/R6；`open-decisions-2026-12-23.md` OD-17 / OD-18 | 签到 / 奖励 / 佣金列在 account 面可呈现，口径与后端投影一致 | 待 account 面排期（前端） |
+
+---
+
+## H-GATEWAY · gateway / 中间件
+
+| 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| H-GATEWAY-01 | 中间件 / gateway 专项（DEBT-ADMIN-REQID-01） | identity 请求链无 request-id / trace-id 中间件；审计写侧 `RequestID` / `TraceID` 留空（journal 兜底为 entry id） | 立项 request-id / trace-id 中间件切面，贯穿 HTTP → 写线回填审计字段；有上下文则该填就填（billing / payment / policysettings 既有惯例） | rulings §1 X4、§7 DEBT-ADMIN-REQID-01 | 中间件落地并贯穿请求链；写线可读到 RequestID / TraceID，债务退出 | 保持待办（待中间件立项） |
+
+---
+
+## H-USER · 待用户 / 外部环境
+
+| 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| H-USER-01 | 用户（PG DSN） | 未在有 PG 的机器跑过 feedback / 迁移 PG live | 提供 `BASHART_TEST_PG_DSN`，跑 `go test ./capability/feedback/... ./migrations/... -count=1`（00080 / 00081 / 00083 的 `ALTER TABLE`、关键字 `LIKE ... ESCAPE`） | `docs/build/2026-12-24-admin-remaining-todo.md` §4 T2 | PG live 绿，无方言分支遗留 | 待用户（PG DSN） |
+| H-USER-02 | 用户（push） | 未推远端，Actions 未首跑 | push 后确认 `guards.yml` 的 `arch --decl` 能拿到 node / bun 并首跑绿 | `docs/build/2026-12-24-admin-remaining-todo.md` §4 T3；`.github/workflows/guards.yml` | Actions 首跑绿；红则按日志调整 workflow | 待用户（push） |
+| H-USER-03 | 专项集成 agent 会同 billing 面控（待裁定） | billing orders 既有 `idempotency_key` 列（迁移 00005 / 00006）；恢复决策幂等现状由 task 指纹（00088 `key_hash` + `fingerprint`）+ billing 状态门 + 账本唯一索引兜底 | 评估是否需为恢复决策补订单行幂等键列（`00089` 迁移）；若无需列则维持兜底口径并登记 | rulings §2.9 B11、§4 迁移表；`backend/capability/billing/api/contract.go:186-199` | 裁定结论落文档；需列则补迁移，无需列则债务关闭 | 待裁定 |
+
+---
+
+## H-EXCL · 排除面清单（不碰）
+
+| 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| H-EXCL-01 | 外部协作方 | 未开工 | `agent` / `skills` / `skill-edit` / `skill-curation` / `agent-lessons` 族一律不碰 | rulings §0 范围硬约束① | 本仓不出现上述写域改动 | 排除不碰 |
+| H-EXCL-02 | 另一专项会话 | 并行批次在写 | `model` / `logicalmodel` / `channel` / `provider-catalog` / `model-defaults` 整块（含 channeladmin 写域）不碰 | rulings §0 范围硬约束② | 本批不改上述包与 api-logs / analytics 写域 | 排除不碰 |
+| H-EXCL-03 | 暂缓（待重设计） | 未开工 | `workbench`、`drama`、`ecommerce` 待产品形态重设计后再开发 | rulings §3 排除项；remaining-todo §3 | 本批不派写面 | 排除不碰 |
+| H-EXCL-04 | 单独立项 | 未开工 | `ark-private-assets`（4 表 + 26 端点 + 上游控制面）不塞 assets | rulings §0 范围硬约束④ | 不进 assets 能力包 | 排除不碰 |
+| H-EXCL-05 | 已清理勿复活 | 已退场 | plugins / pose-library / prompt-templates / system-update / LibTV / inspirations 六不迁项 | rulings §0 范围硬约束④ | 前端占位与后端键不复活 | 排除不碰 |
+| H-EXCL-06 | 集成面（专项集成 agent） | 子 agent 不得改 | 前端 `web/scripts/guard*.mjs` 与 `guard.test.ts` 归集成面 | rulings §5 派工架构；`web/scripts/guard.mjs`、`web/scripts/guard.test.ts` | 守卫脚本只由集成面改动 | 排除不碰（归集成面） |
+| H-EXCL-07 | 集成面（专项集成 agent） | 五组清单后端契约 / 常量已落，三件套未建 | DEBT-ADMIN-DECL-01 声明三件套欠账（audit 词表 / 公告枚举与长度 / 存储驱动枚举 / 策略三段 / 营销策略键）归集成面收口 | rulings §7 DEBT-ADMIN-DECL-01；`declaration-ledger.md` §2 | 五组三件套齐备或债务按口径退出 | 排除不碰（归集成面） |
+| H-EXCL-08 | channel 专项 | 面板主体未排期 | 概览 / 分析日志面板主体移交 channel 专项，集成面与 admin 前端不重复施工 | rulings §2.9、§6.1 | 面板实现归专项会话 | 排除不碰（移交专项） |
+
+---
+
+## H-INTEG · 移交专项集成 agent（本日在办）
+
+| 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- |
+| H-INTEG-01 | 专项集成 agent | 各包端口 / 策略键已声明，assembly 未注入 | assembly 全部接线：S1 oauth 透传 `oauth_policy_source.go:56-68`；S2 `AllowUserS3`；X2 目录端口注入 affiliate / assets；announcements←assets 窄端口；profile 随机源；observability BuildSummary 注入；policy reset 路由挂载；audit Recorder 快照透传；feedback 会话快照端口；identity `SignupHook` → affiliate；affiliate ← payment 本金只读端口；task ← billing 决策 / assets salvage；bonus 策略 KeySpec 注册 | rulings §5「集成者收口」 | `go test ./assembly/... -count=1` 绿；无未注入的已声明端口 | 已移交专项集成 agent（在办） |
+| H-INTEG-02 | 专项集成 agent | 守卫待落地 | 后端 `G5-AUDIT-VOCAB`、`G5-PS-WIRED-PORT`、`G5-PROJECTION-WIRE`(advisory)；前端 G45 / G46 / G26b 建议落地；评估 `cmd/**` 纳入 `G5-PS-KEY-SOURCE` 裸键扫描 | rulings §1 C5、§5 波次 2 守卫行 | 守卫进 `rule.go:59` 注册表；本地窄跑 + 流水线可执行 | 已移交专项集成 agent（在办） |
+| H-INTEG-03 | 专项集成 agent | 三件套未建 | DEBT-ADMIN-DECL-01 五组声明三件套收口（真源 → 生成 → 陈旧检查 + 禁手写守卫），台账同步 `declaration-ledger.md` §2 | rulings §7 DEBT-ADMIN-DECL-01 | 五组清单陈旧检查可执行；禁手写守卫生效 | 已移交专项集成 agent（在办） |
+| H-INTEG-04 | 专项集成 agent | 子 agent 禁 git 写 | 按包显式路径分批 git 提交；总控监督确认 | rulings §5 派工架构；remaining-todo §5 | 每包提交路径清晰，无跨包混提 | 已移交专项集成 agent（在办） |
+| H-INTEG-05 | 专项集成 agent | 收口未验 | 跨包收口验收（`go test ./assembly/... -count=1`）；通知总控唤醒前端面控（波次 2 唯一串行 agent） | rulings §5 验收口径 | assembly 测试绿；前端面控按序唤醒 | 已移交专项集成 agent（在办） |
+| H-INTEG-06 | 专项集成 agent | 前置项已落盘待验收 | `foundation/audit` 词表与快照字段验收；00082–00088 迁移文件头与 `migrations/ownership.txt` 前缀登记验收 | rulings §5「集成者前置」、§4 迁移表 | 词表 / 快照字段被写线引用；迁移前缀登记齐备 | 已移交专项集成 agent（在办） |
+
+---
+
+> **文档维护 owner**：账本文档面控 agent；状态词沿用 `admin-rulings-2026-12-24.md` 词表。本清单随专项收口逐项销项，销项记录回写本表「状态」列与 rulings §7 债务表。

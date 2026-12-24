@@ -2,6 +2,7 @@
 
 > 用途：本文只登记「还剩什么 + 需要先裁定什么 + 派工约束 + 可读材料」，供裁定 agent 讨论拍板后按包派工。**不复制已完成批次明细**（明细见 `docs/build/2026-12-23-admin-settings-handoff.md` §10–§13）。
 > 基线：HEAD `74f94b07c`，工作区干净（仅未跟踪 `.codegraph/`、`.mcode-src-probe/`）。文中行号以该基线实读为准，漂移即失效需重核。
+> **状态基准（2026-12-24 回填）**：后端波次 1 共 13 包已落盘（未提交）待集成；前端波次 2 待派；channel 专项（channeladmin / logicalmodel / provider / model-defaults / 概览与分析日志整面）待交接；PG DSN 与 push 属外部环境，待用户提供 / 触发。移交专项明细与状态见 `docs/design/gen2/admin-handoff-2026-12-24.md`（H-CHANNEL / H-ACCOUNT / H-GATEWAY / H-USER / H-EXCL / H-INTEG）。
 
 ---
 
@@ -61,9 +62,9 @@
 | ID | 事项 | 依赖 | 施工面 | 验收 |
 | --- | --- | --- | --- | --- |
 | T1 | **feedback 前端消费新能力**：`reply` / `replied_at`（用户可见，与内部 `admin_note` 分层展示）、`q` 关键字查询、`DELETE /admin/feedback/{id}` → 204 | 后端已就绪（提交 `7c2f7592f`、迁移 `00081_feedback.sql`） | 单前端包（`web/src/capabilities/feedback` + `features/admin` 反馈面板/hook） | `cd web && bun run i18n:gen && bun run verify && bun test scripts/guard.test.ts` |
-| T2 | **feedback 迁移 PG live 验证**（00080 / 00081 的 `ALTER TABLE`、关键字 `LIKE ... ESCAPE`） | 需要 `BASHART_TEST_PG_DSN` 环境 | 仅测试环境 | 在有 DSN 的机器上跑 `go test ./capability/feedback/... ./migrations/... -count=1` |
-| T3 | **CI 首次运行确认**：push 后确认 `guards.yml` 的 `arch --decl` 能拿到 node/bun（依赖安装顺序已处理） | 需推到 GitHub 远端 | 无代码 | Actions 首跑绿；若红，按日志调整 workflow |
-| T4（可选） | 守卫前瞻：把 `cmd/**` 纳入 `G5-PS-KEY-SOURCE` 裸键扫描；`policysettings` 自身包（`module.go:34,36` 的 storage 键裸声明）是否纳入 | 无（当前全仓 0 违规） | `backend/scripts/arch/**` | `go test ./scripts/arch/... -count=1 && go run ./scripts/arch --quiet` |
+| T2 | **feedback 迁移 PG live 验证**（00080 / 00081 的 `ALTER TABLE`、关键字 `LIKE ... ESCAPE`） | 需要 `BASHART_TEST_PG_DSN` 环境 | 仅测试环境 | 在有 DSN 的机器上跑 `go test ./capability/feedback/... ./migrations/... -count=1`；移交清单 H-USER-01 |
+| T3 | **CI 首次运行确认**：push 后确认 `guards.yml` 的 `arch --decl` 能拿到 node/bun（依赖安装顺序已处理） | 需推到 GitHub 远端 | 无代码 | Actions 首跑绿；若红，按日志调整 workflow；移交清单 H-USER-02 |
+| T4（可选） | 守卫前瞻：把 `cmd/**` 纳入 `G5-PS-KEY-SOURCE` 裸键扫描；`policysettings` 自身包（`module.go:34,36` 的 storage 键裸声明）是否纳入 | 无（当前全仓 0 违规） | `backend/scripts/arch/**` | `go test ./scripts/arch/... -count=1 && go run ./scripts/arch --quiet`；移交清单 H-INTEG-02 |
 
 ---
 
@@ -86,16 +87,20 @@
 
 | 项 | 裁定 | 日期 | 备注 / 理由 |
 | --- | --- | --- | --- |
-| R1 缓存清理 | **A 不迁** | 2026-12-24 | `observability` 只读；本仓无可清理运行时缓存层，补端点即假动作；登记 gen2 §7.1 |
-| R2 logoFrameEnabled | **B 不迁** | 2026-12-24 | 全仓 grep `web/src` 无 `logoFrameEnabled` / `brand-logo-frame` / `data-logo-frame-enabled` 等渲染点；同 `brandSlug` 零消费删除 |
-| R3 登录日志详情 | **A 纯前端抽屉** | 2026-12-24 | `GET /admin/audit` 列表 payload 已含 `summary/reason/metadata(ip,user_agent,session_ref,method,result)/request_id/trace_id`，无需新增后端端点 |
-| R4 服务商目录向导 | **B 迁** | 2026-12-24 | 用户裁定需要；且 channel/model 前端按老项目复刻。新建 `capability/providercatalog` + 前端三步向导 |
-| T1 是否本批派前端 | 待填 | | 建议本批派（单前端写域串行） |
-| T2/T3/T4 是否本批 | 待填 | | T2 需 PG DSN、T3 随 push 观察、T4 暂缓 |
+| R1 缓存清理 | **A 不迁** | 2026-12-24 | **已裁定（不迁）**，无代码；`observability` 只读；本仓无可清理运行时缓存层，补端点即假动作；登记 gen2 §7.1 |
+| R2 logoFrameEnabled | **B 不迁** | 2026-12-24 | **已裁定（不迁）**，无字段；全仓 grep `web/src` 无 `logoFrameEnabled` / `brand-logo-frame` / `data-logo-frame-enabled` 等渲染点；同 `brandSlug` 零消费删除 |
+| R3 登录日志详情 | **A 纯前端抽屉** | 2026-12-24 | **已落盘待前端**：`GET /admin/audit` 列表 payload 已含 `summary/reason/metadata(ip,user_agent,session_ref,method,result)/request_id/trace_id`，无需新增后端端点；抽屉随波次 2 前端落地 |
+| R4 服务商目录向导 | **B 迁** | 2026-12-24 | **移交 channel 专项**：用户裁定需要；channel/model 前端按老项目复刻。新建 `capability/providercatalog`（目录浏览 / 刷新 / Key 校验 / 一键安装）+ 前端三步向导，随 channel/logicalmodel 专项会话落地，本批不派；移交清单 H-CHANNEL 组（providercatalog 向导随专项会话另立条目） |
+| T1 是否本批派前端 | **派（并入阶段二唯一前端串行 agent）** | 2026-12-24 | **已落盘待前端**：feedback 后端新能力（`reply`/`replied_at` 用户可见、`q` 关键字、`DELETE /admin/feedback/{id}` → 204、00083 `contact` 列）已落；与 X6「通用前端框架面」一次做齐，须待并行批次（channel/logicalmodel）提交 `web/src/features/admin/**` 后再派 |
+| T2/T3/T4 是否本批 | **T2 待 PG DSN；T3 随 push 观察；T4 并入守卫波次** | 2026-12-24 | T2 **待用户（PG DSN）**：00080/00081/00083 的 `ALTER TABLE` 与 `LIKE ... ESCAPE` 需在有 `BASHART_TEST_PG_DSN` 的机器跑 `go test ./capability/feedback/... ./migrations/... -count=1`（H-USER-01）；T3 **待用户（push）**：随远端 Actions 首跑观察 `guards.yml` 的 `arch --decl`（H-USER-02）；T4 **移交守卫专项**：`cmd/**` 纳入 `G5-PS-KEY-SOURCE` 裸键扫描与裁定新增守卫 `G5-AUDIT-VOCAB` / `G5-PS-WIRED-PORT` 同批由集成者 / 守卫面控做（H-INTEG-02）；`g5_policysettings.go` 裸键扫描是否含 `policysettings` 自身包一并评 |
+| **阶段一分面裁定总裁定表** | **已收口（9 裁定）** | 2026-12-24 | 见 `docs/design/gen2/admin-rulings-2026-12-24.md`（逐面裁定 / 隐式不变量显式化 / 迁移编号 00082–00089 / 阶段二波次 / 用户拍板 5 项）；gen2 主文档新增 §7.2 指向 |
+| **2026-12-24 用户裁定（覆盖默认口径）** | D-1 做（对齐老项目：task 退款重跑 + 管理员手动恢复三端点/批量/媒体恢复，channeladmin 侧移交 channel 专项会话）；D-2 做（注册/签到赠送归营销 `capability/affiliate/bonus/`）；D-5 做（推广本金归营销，经 payment 只读端口投影）；D-3 / D-4 维持默认；**范围硬约束**：agent/skills 系列不碰，model/logicalmodel/channel/provider-catalog/model-defaults 整块不碰，概览与分析日志面整体移交 channel 专项会话 | 2026-12-24 | 详见总裁定表 §3、§5、§6 |
 
 ---
 
 ## 5. 派工约束（写进每个子 agent 的 prompt）
+
+> **纪律引用**：三层派工（总控 → 面控 agent → 施工子 agent）、集成专项化与复盘教训见 `AGENTS.md`「协作与施工纪律（三层派工）」新节（总控维护）与 `admin-rulings-2026-12-24.md`「派工架构」小节；移交项唯一载体见 `docs/design/gen2/admin-handoff-2026-12-24.md`。
 
 1. **写域以包为界**：一个子 agent 只改一个能力包/模块；共享文件（`backend/assembly/**`、`backend/cmd/**`、`docs/**`、`go.mod`、`AGENTS.md`、`backend/scripts/arch/**`、`web/scripts/**`）只由集成者改，子 agent 需要时只在汇报里写「接线点（文件:行）」。
 2. **禁止 git 写操作**：不 `add/commit/rebase/reset/checkout/stash`；提交由集成者按包显式路径分批做。
@@ -113,10 +118,11 @@
 
 1. `AGENTS.md` — 全局判据、边界、能力包纪律。
 2. `backend/ARCHITECTURE.md` — 实现契约与 G1–G8 守卫口径（与 AGENTS.md 冲突时守卫口径以它为准）。
-3. `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md` — 权威裁定：§2 五条裁定、§3 字段 owner 映射、§4 缺口表、§4.6 B5 归属、§7.1 本轮待裁定、§8 关联提交。
+3. `docs/design/gen2/admin-settings-capability-policy-2026-12-23.md` — 权威裁定：§2 五条裁定、§3 字段 owner 映射、§4 缺口表、§4.6 B5 归属、§7.1/§7.2 裁定收口与落盘状态、§8 关联提交。
 4. `docs/build/2026-12-23-admin-settings-handoff.md` — §0 状态、§10–§13 四轮批次明细与残余风险。
 5. `docs/design/gen2/declaration-ledger.md` — DEBT-DECL-01 与跨端清单三件套。
-6. 本文 — 剩余待办与裁定入口。
+6. `docs/design/gen2/admin-handoff-2026-12-24.md` — 移交专项清单（H-CHANNEL / H-ACCOUNT / H-GATEWAY / H-USER / H-EXCL / H-INTEG，逐条现状 / 证据 / 验收 / 状态）。
+7. 本文 — 剩余待办与裁定入口。
 
 ---
 

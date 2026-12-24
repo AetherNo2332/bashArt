@@ -8,7 +8,7 @@
 ## 0. 本清单的读法
 
 - **编号**：`OD-2026-12-23-nn`。`OD` = open decision；日期固定为本轮盘点日，编号不复用、不回收。
-- **状态词**：**待裁定** = 缺陷/缺口已坐实，修法或归属需责任人先拍板；**已结项** = 实现与文档口径均已落地，本条不再跟踪；**待施工** = 口径已定、施工未开始；**观察项** = 已登记的形态事实，**不单方面裁定**，仅供后续评审取用。（原「已落地·守卫侧未清理」一词随 OD-2026-12-23-02 结项而**不再有使用者**，按「无使用者即移除」的约定已从本词表删除；该形态若再次出现，须在新增使用者时一并补回该词。）
+- **状态词**：**待裁定** = 缺陷/缺口已坐实，修法或归属需责任人先拍板；**已结项** = 实现与文档口径均已落地，本条不再跟踪；**待施工** = 口径已定、施工未开始；**观察项** = 已登记的形态事实，**不单方面裁定**，仅供后续评审取用。（原「已落地·守卫侧未清理」一词随 OD-2026-12-23-02 结项而**不再有使用者**，按「无使用者即移除」的约定已从本词表删除；该形态若再次出现，须在新增使用者时一并补回该词。）**2026-12-24 回填词**：**已落盘待接线** = 后端实现 / 契约已落盘，assembly 接线、前端消费或回归待收口；**已落盘待前端** = 后端已落、前端波次待派；**移交 channel 专项** = 归属 channel / 上游专项会话，本批不派写；**维持默认** = 经用户确认沿用集成者默认口径，不再上抛。
 - **证据纪律**：每条证据都带 `文件:行`，**逐条实读核对**（2026-12-23 核对）；行号以核对时的仓库状态为准，行号漂移即失效，需重新核对。
 - **不按数量判**：条目只描述**性质**（两份清单 / 归属散居 / 守卫缺位 / 形态事实），不描述行数、文件数、符号数。
 
@@ -648,6 +648,67 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - 前端 assets 策略页：`c06daab68` — `feat(admin-web): assets.policy 管理员策略页`。
 - 前端测试去竞态：`cf26062f4` — `test(drama): 消除全量并发下 use-drama-studio 用例的固定 sleep 竞态`。
 - B5/B6 施工提交：待完成后回填。
+
+---
+
+## OD-2026-12-23-14 · 管理员手动恢复 / 救援媒体写轴是否上线前必须——已落盘待接线；api-logs 部分移交 channel 专项（2026-12-24）
+
+- **事项**：老仓日志台账提供「补扣 / 免除后重新保存媒体 + 重查上游任务」的管理员救援动作；本仓是否需要在重新上线前具备同等能力。
+- **现象 / 证据**：本仓 `task` 不变量：退款后的媒体恢复任务不可重跑（`backend/capability/task/api/errors.go` `ErrMediaRecoveryRefunded`、`task/retry/retry.go:126`）；greenfield 未上线、无存量待救；`channeladmin` 只持只读日志台账（`channeladmin/api/analytics.go:63-74`）。恢复写涉及 task 重入队 + billing 补扣 / 免除 + assets 重新登记 + provider 重查四件事。
+- **裁定（2026-12-24）**：**要做，对齐老项目**（不关闭）。三端点手动恢复 + 批量恢复 + 媒体恢复与老项目产品形态对齐。
+- **落地范围**：落在 `channeladmin`（api-logs 路由 / 投影 / 查询 / UI）的部分移交 channel 专项会话；本轮做——
+  - `task`：退款任务重跑语义改为「可重跑但必须带 billing 决策（补扣 / 免除）且幂等」，并提供 `AdminRecoverMedia` / 批量恢复 admin 写面；
+  - `billing`：`AdminRestoreCharge` 补扣 / `AdminWaive` 免除，账本唯一写者仍在 billing；
+  - `assets`：管理员媒体救援 `AdminSalvage`（转存 / 重新封存 + 登记 + 幂等）。
+  - `generation` / `provider` / `channel` / `logicalmodel` / `model-defaults` 不动；「重查上游任务」移交 channel / 上游专项会话。
+- **2026-12-24 状态回填**：后端写面已落盘待集成（task `AdminRecoverMedia` / `RecoverMediaBatch`、billing `AdminRestoreCharge` / `AdminWaive`、assets `AdminSalvage`，迁移 `00088_task.sql`；`00089` 复用既有列未建）；assembly 接线 + 回归后结项。channeladmin 侧（api-logs 路由 / 投影 / 查询 / 恢复动作 UI / 日志详情抽屉动作 / Operation 词表）与「重查上游任务」**移交 channel 专项**会话收口。
+- **移交指针（2026-12-24）**：api-logs 侧移交条目逐条现状 / 证据 / 验收 / 状态见 `docs/design/gen2/admin-handoff-2026-12-24.md` H-CHANNEL 组。
+- **结项条件**：后端写面 assembly 接线并回归；专项会话收口 api-logs 侧。
+
+## OD-2026-12-23-15 · 活动类 KPI（DAU/WAU/MAU、活跃天数、Agent 消息数、画布活跃天数）事实源归属——维持默认（2026-12-24）
+
+- **事项**：greenfield 无活动事件台账；`identity` 仅落 `last_login_at`。概览 / 用户活动表的活跃类指标是否要建、归谁建。
+- **现象 / 证据**：`migrations/00003_identity.sql` 无按日 / 事件表；`channeladmin` 只有 `api_call_logs`；用 calllog 按日 distinct 冒充「登录活跃」属假值。
+- **裁定（2026-12-24）**：**维持默认口径（2026-12-24 用户确认）**：本批不补、登记缺口，活动类 KPI 不渲染。仍可另立项。
+- **2026-12-24 状态回填**：**维持默认**，已确认；无后端 / 前端施工。退出：活动事件台账另立项建设后回填。
+- **结项条件**：维持默认，已确认。
+
+## OD-2026-12-23-16 · 外观品牌素材是否开放「本仓上传 + 匿名公开投递边」——维持默认（2026-12-24）
+
+- **事项**：`site_appearance` 的 logo / 登录视频 / 封面当前只有 URL 字符串；是否要同老仓那样支持本仓上传并由 assets 提供公开投递。
+- **现象 / 证据**：`policysettings` 无上传 / 投递端点；`assets` 全部 auth-first（匿名 401 有既有测试锁定），无匿名公开投递边；老仓可上传。
+- **裁定（2026-12-24）**：**维持默认口径（2026-12-24 用户确认）**：维持 URL 字符串模型，不建匿名公开投递边。
+- **2026-12-24 状态回填**：**维持默认**，已确认；无后端 / 前端施工。若将来开放上传与匿名投递边，另立 OD 裁定。
+- **结项条件**：维持默认，已确认。
+
+## OD-2026-12-23-17 · 注册赠送 / 签到赠送激励是否要做——已落盘待接线（2026-12-24）
+
+- **事项**：老仓有注册赠送积分、签到赠送积分与倍率表；本仓是否补。
+- **现象 / 证据**：gen2 无注册 / 签到赠送定稿；`identity` 注册链路无 grant seam；`billing` ledger 词汇保留 `signup_bonus` / `checkin_bonus` 枚举但无写入入口；旧「全局默认倍率 + 模型独立倍率表」已被 `logicalmodel` 用户组 `RatioBasisPoints` + `ModelOverridesJSON` 取代（明确不迁）。
+- **裁定（2026-12-24）**：**要做，归营销。**
+  - 唯一写域 = 营销能力包 `backend/capability/affiliate/**`（不新建第二个营销包）；新不变量子包 `affiliate/bonus/`（注册赠送 + 每日签到赠送）。
+  - 策略键 `affiliate.signup_bonus` / `affiliate.checkin_bonus`：affiliate 自持 `api/policy.go` + policy 子包，admin `GET/PUT /affiliate/admin/policy` + reset。
+  - 用户侧：`POST /affiliate/checkin`（同日幂等，唯一约束 user_id+date）+ `GET /affiliate/bonus`。
+  - 注册赠送经 identity 注册链路的 `SignupHook` 窄端口触发（assembly 注入 affiliate，失败不阻塞注册，幂等 reference_key `signup:<userId>`）。
+  - 账本写入一律经 billing（affiliate 不算钱、不写账本表）；迁移 `00087_affiliate.sql`。
+  - 旧「全局默认倍率表 + 模型独立倍率表不迁」口径保留。
+- **2026-12-24 状态回填**：**已落盘待接线**——affiliate/bonus 后端（`bonus/` 子包、两策略键、签到 / 注册赠送、迁移 `00087_affiliate.sql`）已落盘；`SignupHook` 与 billing 账本端口待 assembly 接线；前端消费待波次 2。
+- **结项条件**：assembly 接线（`SignupHook` / 账本端口 / KeySpec 注册）+ 前端波次 2 落地并回归。
+
+## OD-2026-12-23-18 · 推广中心「邀请充值金额 / 后台充值金额列」是否展示——已落盘待接线（2026-12-24）
+
+- **事项**：概览「邀请充值金额」卡片与后台佣金列表「充值金额」列是否要；当前 `rechargeAmount` 为硬编码 0 假值。
+- **现象 / 证据**：本金是 `payment` / `billing` 事实，`affiliate` 只持返佣事实（`affiliate/api/referral.go:14-15` 注释口径）；当前硬编码 0（`features/affiliate/model/types.ts:14`、`affiliate-feature-ports.ts:37-38`）。
+- **裁定（2026-12-24）**：**要做，归营销。**
+  - 本金事实仍归 payment/billing，affiliate 不落本金账本列。
+  - payment/billing 暴露只读按 referrer 聚合端口（如 `TotalsByReferrer(userID) (cents)` 与 `OrderPrincipalByIDs(orderIDs) map[orderID]cents`）；affiliate `api/deps.go` 声明窄端口、assembly 注入。
+  - 组合投影到用户概览 stats（`recharge_amount_cents`）与后台佣金行（`recharge_cents`，读时批量，不落库）。
+  - 到账积分 `order_credits_microcredits` 与比例 `rate_bps` 仍落 affiliate 行快照（`00082_affiliate.sql`）。
+  - 脱敏名称沿用 identity 只读目录端口（用户面 `首字符+**`，后台全名）。
+- **2026-12-24 状态回填**：**已落盘待接线**——payment 只读按 referrer 聚合端口（`OrderPrincipalByIDs` / `OrderPrincipalByUserIDs`）与 affiliate 读时投影后端已落盘；待 assembly 注入 + 前端波次 2 投影列落地。
+- **结项条件**：assembly 接线 + 前端波次 2 展示列落地并回归。
+
+> **范围硬约束（OD-14 ~ OD-18 共同）**：agent/skills 系列不碰；model/logicalmodel/channel/provider-catalog/model-defaults 及 channeladmin、api-logs/analytics 写域整块移交 channel 专项会话；总裁定表见 `docs/design/gen2/admin-rulings-2026-12-24.md`。
 
 ---
 
