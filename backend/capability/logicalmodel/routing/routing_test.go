@@ -192,3 +192,42 @@ func TestNew_RejectsMissingChannelsPort(t *testing.T) {
 		t.Fatal("nil Channels port accepted")
 	}
 }
+
+func TestEvaluate_ReportsExclusionReasonsAndDerivesCandidates(t *testing.T) {
+	ok := candidate("ok", "ch-ok", 10, 100)
+	disabled := candidate("off", "ch-off", 20, 100)
+	disabled.Route.Enabled = false
+	missing := candidate("missing", "ch-missing", 15, 100)
+	disabledChannel := candidate("ch-down", "ch-down", 5, 100)
+	channels := channelsFor(ok, disabledChannel)
+	channels["cm-ch-down"] = api.ChannelAccess{ChannelID: "ch-down", ChannelEnabled: false, ChannelModelEnabled: true}
+	g, err := New(Deps{Source: fixedSource{candidates: []api.RouteCandidate{ok, disabled, missing, disabledChannel}},
+		Channels: channels,
+		Policy:   func(context.Context, string) (api.GroupPolicy, error) { return api.GroupPolicy{AllChannels: true}, nil },
+		Covers:   capabilityguard.Covers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	evaluations, err := g.Evaluate(context.Background(), "lm", "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(evaluations) != 4 || evaluations[0].Candidate.Route.ID != "off" ||
+		evaluations[1].Candidate.Route.ID != "missing" || evaluations[2].Candidate.Route.ID != "ok" ||
+		!evaluations[2].InPool {
+		t.Fatalf("evaluations = %+v", evaluations)
+	}
+	reasons := map[string][]string{}
+	for _, ev := range evaluations {
+		reasons[ev.Candidate.Route.ID] = ev.Reasons
+	}
+	if len(reasons["off"]) != 1 || reasons["off"][0] != api.RouteReasonRouteDisabled ||
+		len(reasons["missing"]) != 1 || reasons["missing"][0] != api.RouteReasonChannelModelMissing ||
+		len(reasons["ch-down"]) != 1 || reasons["ch-down"][0] != api.RouteReasonChannelDisabled {
+		t.Fatalf("reasons = %+v", reasons)
+	}
+	candidates, err := g.Candidates(context.Background(), "lm", "default")
+	if err != nil || len(candidates) != 1 || candidates[0].Route.ID != "ok" {
+		t.Fatalf("candidates = %+v err=%v", candidates, err)
+	}
+}

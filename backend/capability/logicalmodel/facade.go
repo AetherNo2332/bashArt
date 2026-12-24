@@ -21,8 +21,15 @@ type (
 	ResolvedRoute  = api.ResolvedRoute
 	GroupOverride  = api.GroupOverride
 	UserGroup      = api.UserGroup
-	GroupPolicy    = api.GroupPolicy
-	DispatchState  = api.DispatchState
+	GroupPolicy         = api.GroupPolicy
+	DispatchState       = api.DispatchState
+	AdminModelView      = api.AdminModelView
+	AdminRouteView      = api.AdminRouteView
+	RouteEvaluation     = api.RouteEvaluation
+	SimulationIntent    = api.SimulationIntent
+	SimulationResult    = api.SimulationResult
+	SimulationCandidate = api.SimulationCandidate
+	Simulator           = api.Simulator
 )
 
 const (
@@ -44,4 +51,12 @@ const (
 	DispatchSubmissionUnknown = api.DispatchSubmissionUnknown
 	DispatchAccepted          = api.DispatchAccepted
 	DispatchRejectedNoJob     = api.DispatchRejectedNoJob
+
+	AvailabilityNoRoute           = api.AvailabilityNoRoute
+	AvailabilityCapabilityConflict = api.AvailabilityCapabilityConflict
+	AvailabilityNoRevision        = api.AvailabilityNoRevision
+	AvailabilityModelDisabled     = api.AvailabilityModelDisabled
+	AvailabilityChannelReadFailed = api.AvailabilityChannelReadFailed
+	AvailabilityGroupUnavailable  = api.AvailabilityGroupUnavailable
+	AvailabilityIntentUnsupported = api.AvailabilityIntentUnsupported
 )

@@ -16,6 +16,31 @@ const (
 	MaxMultiplierBPS int64 = 1 << 40
 )
 
+// Machine-readable route evaluation reasons. Routing is the single source of
+// both pool membership and these diagnostics (routing.Evaluate).
+const (
+	RouteReasonRouteDisabled        = "route_disabled"
+	RouteReasonWeightInvalid        = "route_weight_invalid"
+	RouteReasonChannelModelMissing  = "channel_model_unavailable"
+	RouteReasonChannelDisabled      = "channel_disabled"
+	RouteReasonChannelModelDisabled = "channel_model_disabled"
+	RouteReasonGroupChannelDenied   = "group_channel_denied"
+	RouteReasonCapabilityConflict   = "capability_spec_source_conflict"
+	RouteReasonIntentNotCovered     = "intent_not_covered"
+)
+
+// Machine-readable availability / configuration error classifications used by
+// the admin model projection and by route simulation.
+const (
+	AvailabilityNoRoute           = "no_available_route"
+	AvailabilityCapabilityConflict = "capability_spec_source_conflict"
+	AvailabilityNoRevision        = "no_published_revision"
+	AvailabilityModelDisabled     = "model_disabled"
+	AvailabilityChannelReadFailed = "channel_read_failed"
+	AvailabilityGroupUnavailable  = "group_policy_unavailable"
+	AvailabilityIntentUnsupported = "intent_not_supported"
+)
+
 const (
 	CurrencyCredits = "credits"
 	CurrencyUSD     = "USD"
@@ -153,15 +178,27 @@ type RouteAttempt struct {
 }
 
 // RouteCandidate is an enabled route with its channel access facts.
+// CapabilityConfigJSON is the read-only channel capability fact snapshot; it
+// carries no channel configuration or credentials.
 type RouteCandidate struct {
-	Route               Route        `json:"route"`
-	LogicalModel        LogicalModel `json:"logical_model"`
-	Revision            Revision     `json:"revision"`
-	ChannelModelID      string       `json:"channel_model_id"`
-	ChannelID           string       `json:"channel_id"`
-	ChannelEnabled      bool         `json:"channel_enabled"`
-	ChannelModelEnabled bool         `json:"channel_model_enabled"`
-	CapabilitySpecJSON  string       `json:"capability_spec_json"`
+	Route                Route        `json:"route"`
+	LogicalModel         LogicalModel `json:"logical_model"`
+	Revision             Revision     `json:"revision"`
+	ChannelModelID       string       `json:"channel_model_id"`
+	ChannelID            string       `json:"channel_id"`
+	ChannelEnabled       bool         `json:"channel_enabled"`
+	ChannelModelEnabled  bool         `json:"channel_model_enabled"`
+	CapabilitySpecJSON   string       `json:"capability_spec_json"`
+	CapabilityConfigJSON string       `json:"capability_config_json,omitempty"`
+}
+
+// RouteEvaluation is one configured route's routing facts together with the
+// reason codes that keep it out of the permitted pool. Candidates derives from
+// Evaluate, so routing has exactly one implementation.
+type RouteEvaluation struct {
+	Candidate RouteCandidate `json:"candidate"`
+	InPool    bool           `json:"in_pool"`
+	Reasons   []string       `json:"reasons,omitempty"`
 }
 
 // ChannelAccess is the channel-side access fact of one channel model used by
@@ -225,20 +262,87 @@ type GroupPolicy struct {
 	Overrides        []GroupOverride `json:"overrides,omitempty"`
 }
 
+// AdminRouteView is the per-route availability fact carried by AdminModelView.
+// It contains channel-side capability facts only: no keys or credentials.
+type AdminRouteView struct {
+	RouteID             string `json:"route_id"`
+	ChannelModelID      string `json:"channel_model_id"`
+	ChannelID           string `json:"channel_id"`
+	Enabled             bool   `json:"enabled"`
+	Priority            int    `json:"priority"`
+	Weight              int    `json:"weight"`
+	ChannelEnabled      bool   `json:"channel_enabled"`
+	ChannelModelEnabled bool   `json:"channel_model_enabled"`
+	CapabilityConflict  bool   `json:"capability_conflict"`
+	Reason              string `json:"reason,omitempty"`
+}
+
 // AdminModelView is the narrow read projection the admin model directory
 // lists. It omits archived rows and raw internal revision payloads.
 type AdminModelView struct {
-	ID                   string    `json:"id"`
-	Code                 string    `json:"code"`
-	Name                 string    `json:"name"`
-	Capability           string    `json:"capability"`
-	Enabled              bool      `json:"enabled"`
-	RevisionSequence     int64     `json:"revision_sequence"`
-	ActiveRevisionID     string    `json:"active_revision_id,omitempty"`
-	SourceChannelModelID string    `json:"source_channel_model_id,omitempty"`
-	PricePolicy          string    `json:"price_policy,omitempty"`
-	BillingMode          string    `json:"billing_mode,omitempty"`
-	UpdatedAt            time.Time `json:"updated_at"`
+	ID                    string           `json:"id"`
+	Code                  string           `json:"code"`
+	Name                  string           `json:"name"`
+	Capability            string           `json:"capability"`
+	Enabled               bool             `json:"enabled"`
+	RevisionSequence      int64            `json:"revision_sequence"`
+	ActiveRevisionID      string           `json:"active_revision_id,omitempty"`
+	SourceChannelModelID  string           `json:"source_channel_model_id,omitempty"`
+	PricePolicy           string           `json:"price_policy,omitempty"`
+	BillingMode           string           `json:"billing_mode,omitempty"`
+	UpdatedAt             time.Time        `json:"updated_at"`
+	RouteAvailable        bool             `json:"route_available"`
+	RouteError            string           `json:"route_error,omitempty"`
+	CapabilitySourceError string           `json:"capability_source_error,omitempty"`
+	Routes                []AdminRouteView `json:"routes,omitempty"`
+}
+
+// SimulationIntent is an admin route-simulation request. Capability is one of
+// CapabilityText/Image/Video/Audio, operation is non-empty, and input is an
+// optional object of non-negative reference-input counts (or null).
+type SimulationIntent struct {
+	Capability string         `json:"capability"`
+	Operation  string         `json:"operation"`
+	Input      map[string]any `json:"input,omitempty"`
+}
+
+// SimulationCandidate is the diagnostic view of one configured route. It
+// carries channel model capability facts and priority/weight only; channel
+// keys, credentials and configuration are never part of this DTO.
+type SimulationCandidate struct {
+	RouteID              string   `json:"route_id"`
+	ChannelModelID       string   `json:"channel_model_id"`
+	ChannelID            string   `json:"channel_id"`
+	Enabled              bool     `json:"enabled"`
+	Priority             int      `json:"priority"`
+	Weight               int      `json:"weight"`
+	ChannelEnabled       bool     `json:"channel_enabled"`
+	ChannelModelEnabled  bool     `json:"channel_model_enabled"`
+	CapabilityConfigJSON string   `json:"capability_config_json,omitempty"`
+	CapabilitySpecJSON   string   `json:"capability_spec_json,omitempty"`
+	InPool               bool     `json:"in_pool"`
+	Matched              bool     `json:"matched"`
+	Selected             bool     `json:"selected"`
+	Reasons              []string `json:"reasons,omitempty"`
+}
+
+// SimulationResult is the read-only diagnostic outcome of one simulated
+// intent. ErrorCategory is empty when at least one route can serve the intent.
+type SimulationResult struct {
+	ModelID             string                `json:"model_id"`
+	Capability          string                `json:"capability"`
+	Operation           string                `json:"operation"`
+	ProductMatch        bool                  `json:"product_match"`
+	ProductMatchReasons []string              `json:"product_match_reasons,omitempty"`
+	SelectedRouteID     string                `json:"selected_route_id,omitempty"`
+	Candidates          []SimulationCandidate `json:"candidates"`
+	ErrorCategory       string                `json:"error_category,omitempty"`
+}
+
+// Simulator is the admin read-only route simulation port. It reuses the
+// routing pool and capability specification checks; it never dispatches.
+type Simulator interface {
+	Simulate(ctx context.Context, actor, modelID string, intent SimulationIntent) (SimulationResult, error)
 }
 
 // Directory is the read-side catalog.
@@ -265,8 +369,11 @@ type Admin interface {
 }
 
 // Router resolves a group-scoped, weighted candidate from a published revision.
+// Evaluate is the diagnostic counterpart of Candidates: both derive from the
+// same single routing pass over all configured routes.
 type Router interface {
 	Candidates(ctx context.Context, modelID, groupCode string) ([]RouteCandidate, error)
+	Evaluate(ctx context.Context, modelID, groupCode string) ([]RouteEvaluation, error)
 	Select(ctx context.Context, modelID, groupCode string, seed int64) (RouteCandidate, error)
 	Resolve(ctx context.Context, modelID, groupCode string, seed int64) (ResolvedRoute, error)
 }

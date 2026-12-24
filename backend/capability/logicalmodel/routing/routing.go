@@ -50,6 +50,12 @@ func (t *T) Candidates(ctx context.Context, modelID, groupCode string) ([]api.Ro
 	return t.inner.Candidates(ctx, modelID, groupCode)
 }
 
+// Evaluate returns every configured route with its channel facts and exclusion
+// reasons. Candidates derives from the same pass.
+func (t *T) Evaluate(ctx context.Context, modelID, groupCode string) ([]api.RouteEvaluation, error) {
+	return t.inner.Evaluate(ctx, modelID, groupCode)
+}
+
 // Select deterministically picks one weighted candidate inside the top priority.
 func (t *T) Select(candidates []api.RouteCandidate, seed int64) (api.RouteCandidate, error) {
 	return t.inner.Select(candidates, seed)

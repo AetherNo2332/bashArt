@@ -15,6 +15,9 @@ var (
 	ErrRevisionImmutable      = errors.New("logicalmodel: published revision is immutable")
 	ErrCapabilityMismatch     = errors.New("logicalmodel: revision capability spec is not covered by channel capability")
 	ErrInvalidState           = errors.New("logicalmodel: illegal dispatch state transition")
+	// ErrChannelDirectoryUnavailable is returned when the channel read surface
+	// needed for route diagnostics has not been injected. Callers fail closed.
+	ErrChannelDirectoryUnavailable = errors.New("logicalmodel: channel read surface is not configured")
 
 	// ErrDefaultNotFound is returned by a point lookup (Get) with no row.
 	ErrDefaultNotFound = errors.New("logicalmodel: model default not found")

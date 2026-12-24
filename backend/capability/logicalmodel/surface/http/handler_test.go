@@ -325,3 +325,123 @@ func TestAdminModelDetailEmptyCollectionsAreArrays(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, body)
 	}
 }
+
+type fakeSimulator struct {
+	calls  int
+	actor  string
+	model  string
+	intent api.SimulationIntent
+	result api.SimulationResult
+	err    error
+}
+
+func (f *fakeSimulator) Simulate(_ context.Context, actor, modelID string, intent api.SimulationIntent) (api.SimulationResult, error) {
+	f.calls++
+	f.actor, f.model, f.intent = actor, modelID, intent
+	return f.result, f.err
+}
+
+func simulateHandler(sim api.Simulator, authorize func(context.Context, *http.Request) (string, error)) *Handler {
+	h, err := New(Deps{Directory: &fakeDirectory{}, Admin: &fakeAdmin{}, Groups: &fakeGroups{},
+		Authorize: authorize, Simulator: sim})
+	if err != nil {
+		panic(err)
+	}
+	return h
+}
+
+func TestAdminSimulateAuthorizesBeforeMethodAndBody(t *testing.T) {
+	sim := &fakeSimulator{}
+	h := simulateHandler(sim, func(context.Context, *http.Request) (string, error) {
+		return "", http.ErrNoCookie
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/logical-models/m1/simulate", strings.NewReader(`{bad json`)))
+	if rec.Code != http.StatusForbidden || sim.calls != 0 {
+		t.Fatalf("status=%d calls=%d body=%s", rec.Code, sim.calls, rec.Body.String())
+	}
+}
+
+func TestAdminSimulateResponseShapeAndValidation(t *testing.T) {
+	sim := &fakeSimulator{result: api.SimulationResult{
+		ModelID: "m1", Capability: "video", Operation: "text_to_video", ProductMatch: true,
+		SelectedRouteID: "r1",
+		Candidates: []api.SimulationCandidate{{
+			RouteID: "r1", ChannelModelID: "cm1", ChannelID: "ch1", Enabled: true,
+			Priority: 10, Weight: 100, ChannelEnabled: true, ChannelModelEnabled: true,
+			CapabilityConfigJSON: `{"capability":"video"}`, InPool: true, Matched: true, Selected: true,
+		}},
+	}}
+	h := simulateHandler(sim, func(context.Context, *http.Request) (string, error) { return "admin-1", nil })
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/logical-models/m1/simulate",
+		strings.NewReader(`{"capability":"video","operation":"text_to_video","input":{"image":1}}`)))
+	if rec.Code != http.StatusOK || sim.calls != 1 || sim.actor != "admin-1" || sim.model != "m1" ||
+		sim.intent.Capability != "video" || sim.intent.Operation != "text_to_video" {
+		t.Fatalf("status=%d sim=%+v body=%s", rec.Code, sim, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"selected_route_id":"r1"`, `"capability_config_json"`, `"priority":10`, `"weight":100`, `"in_pool":true`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %s in %s", want, body)
+		}
+	}
+	for _, forbidden := range []string{"api_key", "secret", "credential"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("simulate response leaked %q: %s", forbidden, body)
+		}
+	}
+
+	badRequests := []string{
+		`{bad`,
+		`{"capability":"video","operation":"text_to_video","input":[]}`,
+	}
+	for _, payload := range badRequests {
+		bad := httptest.NewRecorder()
+		h.ServeHTTP(bad, httptest.NewRequest(http.MethodPost, "/admin/logical-models/m1/simulate", strings.NewReader(payload)))
+		if bad.Code != http.StatusBadRequest {
+			t.Fatalf("payload %s status=%d body=%s", payload, bad.Code, bad.Body.String())
+		}
+	}
+	invalid := simulateHandler(&fakeSimulator{err: api.ErrInvalid}, func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	})
+	rec = httptest.NewRecorder()
+	invalid.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/logical-models/m1/simulate",
+		strings.NewReader(`{"capability":"other","operation":"text_to_video"}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid intent status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	method := httptest.NewRecorder()
+	h.ServeHTTP(method, httptest.NewRequest(http.MethodGet, "/admin/logical-models/m1/simulate", nil))
+	if method.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET simulate status=%d want 405", method.Code)
+	}
+}
+
+func TestAdminSimulateNotFoundAndFailClosed(t *testing.T) {
+	authorize := func(context.Context, *http.Request) (string, error) { return "admin-1", nil }
+	payload := `{"capability":"video","operation":"text_to_video"}`
+
+	notFound := simulateHandler(&fakeSimulator{err: api.ErrNotFound}, authorize)
+	rec := httptest.NewRecorder()
+	notFound.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/logical-models/ghost/simulate", strings.NewReader(payload)))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("not found status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	unavailable := simulateHandler(&fakeSimulator{err: api.ErrChannelDirectoryUnavailable}, authorize)
+	rec = httptest.NewRecorder()
+	unavailable.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/logical-models/m1/simulate", strings.NewReader(payload)))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("channel read surface missing status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	unwired := simulateHandler(nil, authorize)
+	rec = httptest.NewRecorder()
+	unwired.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/logical-models/m1/simulate", strings.NewReader(payload)))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unwired simulator status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"bashart/backend/capability/logicalmodel/defaultmodels"
 	"bashart/backend/capability/logicalmodel/group"
 	"bashart/backend/capability/logicalmodel/routing"
+	"bashart/backend/capability/logicalmodel/simulation"
 	"bashart/backend/foundation/tx"
 )
 
@@ -26,11 +27,12 @@ type Module struct {
 	channels api.ChannelDirectory
 	now      func() time.Time
 	newID    func() (string, error)
-	group    *group.T
-	catalog  *catalog.T
-	routing  *routing.T
-	attempts *attempts.T
-	defaults api.Defaults
+	group      *group.T
+	catalog    *catalog.T
+	routing    *routing.T
+	simulation *simulation.T
+	attempts   *attempts.T
+	defaults   api.Defaults
 }
 
 // New is the only constructor of capability/logicalmodel.
@@ -71,6 +73,15 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, err
 	}
 	m.routing = routingSvc
+	simulationSvc, err := simulation.New(simulation.Deps{
+		Evaluate: m.routing.Evaluate,
+		Select:   m.routing.Select,
+		Covers:   capabilityguard.Covers,
+	})
+	if err != nil {
+		return nil, err
+	}
+	m.simulation = simulationSvc
 	return m, nil
 }
 
@@ -405,7 +416,9 @@ func (m *Module) Models(ctx context.Context, includeArchived bool) ([]api.Logica
 }
 
 // AdminModels projects active models into the narrow admin directory view.
-// It does not change model catalog ownership or expose archived rows.
+// It does not change model catalog ownership or expose archived rows. Route
+// availability and capability-source error classifications are derived from
+// the same routing evaluation used by Candidates and Simulate.
 func (m *Module) AdminModels(ctx context.Context) ([]api.AdminModelView, error) {
 	models, err := m.store.Models(ctx, false)
 	if err != nil {
@@ -413,12 +426,13 @@ func (m *Module) AdminModels(ctx context.Context) ([]api.AdminModelView, error) 
 	}
 	out := make([]api.AdminModelView, 0, len(models))
 	for _, model := range models {
-		out = append(out, api.AdminModelView{
+		view := api.AdminModelView{
 			ID: model.ID, Code: model.Code, Name: model.Name, Capability: model.Capability,
 			Enabled: model.Enabled, RevisionSequence: model.RevisionSequence,
 			ActiveRevisionID: model.ActiveRevisionID, SourceChannelModelID: model.SourceChannelModelID,
 			PricePolicy: model.PricePolicy, BillingMode: model.BillingMode, UpdatedAt: model.UpdatedAt,
-		})
+		}
+		out = append(out, m.simulation.Project(ctx, model, view))
 	}
 	return out, nil
 }
@@ -441,6 +455,51 @@ func (m *Module) PriceSKUs(ctx context.Context, revisionID string) ([]api.PriceS
 // Candidates returns group-visible candidates in priority order.
 func (m *Module) Candidates(ctx context.Context, modelID, groupCode string) ([]api.RouteCandidate, error) {
 	return m.routing.Candidates(ctx, modelID, groupCode)
+}
+
+// Evaluate returns every configured route with its routing facts and exclusion
+// reasons, from the same pass that produces Candidates.
+func (m *Module) Evaluate(ctx context.Context, modelID, groupCode string) ([]api.RouteEvaluation, error) {
+	return m.routing.Evaluate(ctx, modelID, groupCode)
+}
+
+// Simulate is the admin read-only route-simulation operation. It validates the
+// intent before any lookup, checks model existence, reuses the routing and
+// capability-coverage rules, and records the logical_model.simulate audit.
+func (m *Module) Simulate(ctx context.Context, actor, modelID string, intent api.SimulationIntent) (api.SimulationResult, error) {
+	if err := requireActor(actor); err != nil {
+		return api.SimulationResult{}, err
+	}
+	intent, err := m.simulation.Validate(intent)
+	if err != nil {
+		return api.SimulationResult{}, err
+	}
+	if m.channels == nil {
+		return api.SimulationResult{}, api.ErrChannelDirectoryUnavailable
+	}
+	model, err := m.store.Model(ctx, modelID)
+	if err != nil {
+		return api.SimulationResult{}, err
+	}
+	if !model.ArchivedAt.IsZero() {
+		return api.SimulationResult{}, api.ErrNotFound
+	}
+	revision := api.Revision{}
+	if model.ActiveRevisionID != "" {
+		revision, err = m.store.Revision(ctx, model.ActiveRevisionID)
+		if err != nil {
+			return api.SimulationResult{}, err
+		}
+	}
+	result, err := m.simulation.Simulate(ctx, model, revision, intent)
+	if err != nil {
+		return api.SimulationResult{}, err
+	}
+	if err := m.record(ctx, actor, "logical_model.simulate", "logical_model", modelID,
+		"simulated logical model route", map[string]string{"capability": intent.Capability, "operation": intent.Operation}); err != nil {
+		return api.SimulationResult{}, err
+	}
+	return result, nil
 }
 
 // Select chooses a weighted candidate inside the top priority.
@@ -667,4 +726,5 @@ var (
 	_ api.Router    = (*Module)(nil)
 	_ api.Groups    = (*Module)(nil)
 	_ api.Attempts  = (*Module)(nil)
+	_ api.Simulator = (*Module)(nil)
 )

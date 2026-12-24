@@ -291,3 +291,104 @@ func TestGroupCodeIsImmutableAfterCreate(t *testing.T) {
 		t.Fatalf("empty group id = %v, want api.ErrInvalid", err)
 	}
 }
+
+func TestModuleSimulateAndAdminModelsShareRoutingFacts(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	channelSpec := `{"version":1,"capability":"video","operations":["text_to_video"]}`
+	memory.BindChannelModel("cm-ok", "ch-1", true, true, channelSpec)
+	memory.BindChannelModel("cm-conflict", "ch-2", true, true, `{"version":1,"capability":"video","operations":["reference_to_video"]}`)
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.Create(ctx, "admin", api.UserGroup{Code: "default", Name: "Default",
+		RatioBasisPoints: 10000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
+		AllChannels: true, ModelOverridesJSON: "[]"}); err != nil {
+		t.Fatal(err)
+	}
+	model, err := module.CreateModel(ctx, "admin", api.LogicalModel{
+		Code: "video-x", Name: "Video X", Capability: "video", Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := module.PublishRevision(ctx, "admin", model.ID, channelSpec, `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.SaveRoute(ctx, "admin", api.Route{
+		LogicalModelRevisionID: revision.ID, ChannelModelID: "cm-ok", Enabled: true, Priority: 10, Weight: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Post-publication channel capability shrink: the publish-time guard cannot
+	// bind this route, so write the stored row directly to exercise routing-time
+	// capability-source conflict classification.
+	if _, err := memory.SaveRoute(ctx, api.Route{
+		LogicalModelRevisionID: revision.ID, ChannelModelID: "cm-conflict", Enabled: true, Priority: 5, Weight: 50,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	auditsBefore := memory.Audits()
+	result, err := module.Simulate(ctx, "admin", model.ID, api.SimulationIntent{
+		Capability: "video", Operation: "text_to_video", Input: map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.ProductMatch || result.SelectedRouteID == "" || result.ErrorCategory != "" || len(result.Candidates) != 2 {
+		t.Fatalf("simulate result = %+v", result)
+	}
+	if memory.Audits() != auditsBefore+1 {
+		t.Fatalf("audit count = %d, want %d", memory.Audits(), auditsBefore+1)
+	}
+
+	miss, err := module.Simulate(ctx, "admin", model.ID, api.SimulationIntent{
+		Capability: "video", Operation: "reference_to_video",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if miss.ErrorCategory != api.AvailabilityIntentUnsupported || miss.SelectedRouteID != "" {
+		t.Fatalf("miss simulation = %+v", miss)
+	}
+
+	if _, err := module.Simulate(ctx, "admin", "ghost", api.SimulationIntent{
+		Capability: "video", Operation: "text_to_video",
+	}); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("missing model = %v, want ErrNotFound", err)
+	}
+	if _, err := module.Simulate(ctx, "", model.ID, api.SimulationIntent{
+		Capability: "video", Operation: "text_to_video",
+	}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("empty actor = %v, want ErrInvalid", err)
+	}
+	if _, err := module.Simulate(ctx, "admin", model.ID, api.SimulationIntent{
+		Capability: "unknown", Operation: "text_to_video",
+	}); !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("invalid capability = %v, want ErrInvalid", err)
+	}
+
+	views, err := module.AdminModels(ctx)
+	if err != nil || len(views) != 1 {
+		t.Fatalf("admin models = %+v err=%v", views, err)
+	}
+	view := views[0]
+	if !view.RouteAvailable || view.RouteError != "" || len(view.Routes) != 2 {
+		t.Fatalf("admin projection = %+v", view)
+	}
+	if view.Code != "video-x" || view.Name != "Video X" || !view.Enabled {
+		t.Fatalf("projection lost base fields: %+v", view)
+	}
+	conflicts := 0
+	for _, r := range view.Routes {
+		if r.CapabilityConflict {
+			conflicts++
+		}
+	}
+	if conflicts != 1 {
+		t.Fatalf("expected one capability conflict route, got %d in %+v", conflicts, view.Routes)
+	}
+}

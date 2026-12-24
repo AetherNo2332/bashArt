@@ -28,6 +28,9 @@ type Deps struct {
 	// Principal resolves the signed-in user id for /api/model-defaults. It is
 	// nil-safe at construction: the user endpoints fail closed when absent.
 	Principal func(r *http.Request) (userID string, err error)
+	// Simulator is the admin route-simulation port. It is nil-safe at
+	// construction: /simulate fails closed with 503 when not wired.
+	Simulator api.Simulator
 }
 
 // Handler serves the public catalog, the user model defaults and the admin
@@ -39,17 +42,18 @@ type Handler struct {
 	authorize func(context.Context, *http.Request) (string, error)
 	defaults  api.Defaults
 	principal func(r *http.Request) (userID string, err error)
+	simulator api.Simulator
 }
 
-// New validates every dependency. Defaults and Principal are optional: the
-// catalog/admin routes stay usable when they are not wired, while the model
-// defaults routes fail closed instead of panicking.
+// New validates every dependency. Defaults, Principal and Simulator are
+// optional: the catalog/admin routes stay usable when they are not wired,
+// while the corresponding routes fail closed instead of panicking.
 func New(deps Deps) (*Handler, error) {
 	if deps.Directory == nil || deps.Admin == nil || deps.Groups == nil || deps.Authorize == nil {
 		return nil, errors.New("logicalmodel/http: Directory, Admin, Groups and Authorize are required")
 	}
 	return &Handler{directory: deps.Directory, admin: deps.Admin, groups: deps.Groups,
-		authorize: deps.Authorize, defaults: deps.Defaults, principal: deps.Principal}, nil
+		authorize: deps.Authorize, defaults: deps.Defaults, principal: deps.Principal, simulator: deps.Simulator}, nil
 }
 
 // ServeHTTP dispatches public reads and authorized admin writes.
@@ -207,6 +211,17 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 			}
 		}
 		writeResult(w, body, nil)
+	case strings.HasPrefix(path, "/admin/logical-models/") && strings.HasSuffix(path, "/simulate"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/logical-models/"), "/simulate")
+		if id == "" || strings.Contains(id, "/") {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeError(w, http.StatusMethodNotAllowed, "logicalmodel.method", "method not allowed")
+			return
+		}
+		h.simulate(w, r, actor, id)
 	case strings.HasPrefix(path, "/admin/logical-models/") && strings.HasSuffix(path, "/revisions") && r.Method == http.MethodPost:
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/admin/logical-models/"), "/revisions")
 		var body struct {
@@ -365,6 +380,21 @@ func (h *Handler) adminRequest(w http.ResponseWriter, r *http.Request, path, act
 	}
 }
 
+// simulate is the admin read-only route-simulation endpoint. Authorization has
+// already been enforced in ServeHTTP before method or body handling.
+func (h *Handler) simulate(w http.ResponseWriter, r *http.Request, actor, id string) {
+	if h.simulator == nil {
+		writeError(w, http.StatusServiceUnavailable, "logicalmodel.unavailable", "route simulation is not configured")
+		return
+	}
+	var body api.SimulationIntent
+	if !decode(w, r, &body) {
+		return
+	}
+	result, err := h.simulator.Simulate(r.Context(), actor, id, body)
+	writeResult(w, result, err)
+}
+
 func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 	if err := httpx.DecodeJSON(w, r, target, maxBody); err != nil {
 		if httpx.IsTooLarge(err) {
@@ -397,6 +427,8 @@ func writeResultStatus(w http.ResponseWriter, status int, value any, err error) 
 			code = http.StatusBadRequest
 		case errors.Is(err, api.ErrRouteDispatchUncertain):
 			code = http.StatusConflict
+		case errors.Is(err, api.ErrChannelDirectoryUnavailable):
+			code = http.StatusServiceUnavailable
 		}
 		writeError(w, code, "logicalmodel.error", err.Error())
 		return
