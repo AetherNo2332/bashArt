@@ -126,18 +126,28 @@ export interface LogicalModelDetailDTO {
   price_skus: LogicalModelPriceSKUDTO[]
 }
 
-/** 后台模型投影行（`GET /admin/logical-models`），不含归档行与原始 revision 载荷。 */
+/**
+ * 后台模型投影行（`GET /admin/logical-models`），不含归档行。
+ * active revision 的原始 capability spec 随本行透传（`capability_spec_json`）；
+ * 无 active revision 时后端省略该键。适配器只做原样透传，不解析 spec、
+ * 不逐行二次读详情、不做会话内 spec 缓存或降级。
+ */
 export interface AdminModelDTO {
   id: string
   code: string
   name: string
+  icon?: string
+  description?: string
   capability: string
   enabled: boolean
+  sort_order: number
   revision_sequence: number
   active_revision_id?: string
   source_channel_model_id?: string
   price_policy?: string
   billing_mode?: string
+  unit_price_microcredits: number
+  capability_spec_json?: string
   route_available?: boolean
   route_error?: string
   capability_source_error?: string

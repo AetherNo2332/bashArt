@@ -1745,8 +1745,10 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
     name: 'GPT X',
     capability: 'chat',
     enabled: true,
+    sort_order: 0,
     revision_sequence: 7,
     active_revision_id: 'rev-7',
+    unit_price_microcredits: 0,
     updated_at: '2026-12-20T10:00:00Z',
     ...overrides,
   })
@@ -2628,7 +2630,9 @@ describe('admin 适配器：model-defaults 轴（系统默认模型）', () => {
         name: 'Image A',
         capability: 'image',
         enabled: true,
+        sort_order: 0,
         revision_sequence: 1,
+        unit_price_microcredits: 0,
         updated_at: '2026-12-23T00:00:00Z',
       },
     ])

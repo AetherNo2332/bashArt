@@ -245,14 +245,19 @@ describe('capabilities/logicalmodel adapter', () => {
     })
   })
 
-  test('listModels 读取后台模型投影并保留 wire 字段', async () => {
+  test('listModels 读取后台模型投影：GET /admin/logical-models 并透传完整 wire 行', async () => {
     const model: AdminModelDTO = {
       id: 'lm1',
       code: 'hero-video',
       name: 'Hero Video',
+      icon: 'sparkles',
+      description: 'cinematic video model',
       capability: 'video',
       enabled: true,
+      sort_order: 2,
       revision_sequence: 3,
+      unit_price_microcredits: 120000,
+      capability_spec_json: '{"capability":"video","operations":["text_to_video"]}',
       updated_at: '2026-12-14T12:00:00Z',
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [model]))
@@ -263,6 +268,68 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls[0]?.init.method).toBe('GET')
     expect(calls[0]?.init.credentials).toBe('include')
     expect(calls[0]?.input).toBe('/admin/logical-models')
+  })
+
+  test('listModels 原样透传 icon/description/sort_order/unit_price_microcredits/capability_spec_json，不解析 spec、不补降级值', async () => {
+    const specJson = '{"capability":"video","operations":["text_to_video"]}'
+    const withSpec: AdminModelDTO = {
+      id: 'lm1',
+      code: 'hero-video',
+      name: 'Hero Video',
+      icon: 'sparkles',
+      description: 'cinematic video model',
+      capability: 'video',
+      enabled: true,
+      sort_order: 2,
+      revision_sequence: 3,
+      unit_price_microcredits: 120000,
+      capability_spec_json: specJson,
+      updated_at: '2026-12-14T12:00:00Z',
+    }
+    // 无 active revision：wire 省略 capability_spec_json 键；适配器不得注入空 spec 或兜底摘要。
+    const noSpecKey: AdminModelDTO = {
+      id: 'lm2',
+      code: 'img-model',
+      name: 'Image Model',
+      capability: 'image',
+      enabled: false,
+      sort_order: 5,
+      revision_sequence: 0,
+      unit_price_microcredits: 0,
+      updated_at: '2026-12-14T12:30:00Z',
+    }
+    // 空串 spec 形态：原样透传空串，不解析、不替换。
+    const emptySpec: AdminModelDTO = {
+      ...noSpecKey,
+      id: 'lm3',
+      code: 'audio-model',
+      capability: 'audio',
+      sort_order: 9,
+      capability_spec_json: '',
+    }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, [withSpec, noSpecKey, emptySpec]))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.listModels()
+
+    expect(got).toHaveLength(3)
+    expect(got[0]).toMatchObject({
+      icon: 'sparkles',
+      description: 'cinematic video model',
+      sort_order: 2,
+      unit_price_microcredits: 120000,
+      capability_spec_json: specJson,
+    })
+    expect(got[1]?.icon).toBeUndefined()
+    expect(got[1]?.description).toBeUndefined()
+    expect(got[1]?.sort_order).toBe(5)
+    expect(got[1]?.unit_price_microcredits).toBe(0)
+    expect(got[1]?.capability_spec_json).toBeUndefined()
+    expect(got[2]?.sort_order).toBe(9)
+    expect(got[2]?.unit_price_microcredits).toBe(0)
+    expect(got[2]?.capability_spec_json).toBe('')
+    expect(calls[0]?.input).toBe('/admin/logical-models')
+    expect(calls[0]?.init.method).toBe('GET')
   })
 
   test('listGroups 请求 /admin/user-groups 并把 wire 投影为 camelCase 分组', async () => {
