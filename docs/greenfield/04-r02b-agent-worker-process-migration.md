@@ -67,3 +67,7 @@ V2 关键事实：两个独立 Go Platform（共享真实 PG17 + Redis）、两�
 - 双副本抢发瞬间另一副本可能看到“已 claim 未建 run”并触发 continuation `recovery_inconsistent` 后安全跳过/不写；单写仍由 store/lease 保证，已记边界。
 - 2026-12-18 方案 A：当前树已删除旧 `00034–00038_agent.sql` 与空壳 `capability/agent/doc.go`；旧可部署版本 `9349844` 仍保留它们用于回退恢复（见 06 清单）。生产旧数据删除/生产 DB 操作未执行且需另行授权。D09 未裁定项仍单列；未推送到远端，PR #23 仍 DRAFT，CI 未因未授权推送而运行。
 - S5 可部署旧版本（`9349844`，最后含 legacy 模式与旧 Go Agent 运行时）与回退/恢复清单见 [06-r02b-s5-recovery-checklist.md](06-r02b-s5-recovery-checklist.md)。
+
+## 6. 后续目标态：loop 提供方边界（2026-12-24，Phase 0 见 PR #53）
+
+本文记录的是已实施的 R02b 归属（Node/TS Pi Worker 独占调度/管理/12 表存储，Go 保留网关与平台 v1）。后续目标设计把其中的 **agent loop 本体** 显式收为 Node Worker 内可替换的 provider：Node 宿主保留租约、存储、平台调用、canonical 内容、step 幂等、事件确认、恢复与压缩确认、审批回执，loop provider 只做“模型→工具→模型”循环；Go 对 loop 实现零知情。当前 TS Pi SDK 是该边界的第一个 provider；换 loop（如 Rust `rpi-agent`）只换 provider，不改本文的平台契约/表/协议帧。见 `docs/design/gen2/agent-loop-provider-boundary-2026-12-24.md`（AL-01/02-P0/03/05 已按 PR #53 裁决，AL-04 待 Phase 1）。
