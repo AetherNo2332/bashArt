@@ -5,22 +5,15 @@ package announcements
 
 import (
 	"context"
-	"time"
 
 	"bashart/backend/capability/announcements/announcement"
 	"bashart/backend/capability/announcements/api"
 	"bashart/backend/capability/announcements/banner"
-	"bashart/backend/foundation/audit"
 )
 
-// Deps is the capability root's complete dependency statement.
-type Deps struct {
-	Announcements api.AnnouncementStore
-	Banners       api.BannerStore
-	Audit         audit.Sink
-	Now           func() time.Time
-	NewID         func() (string, error)
-}
+// Deps aliases the capability's dependency statement declared in api/deps.go;
+// the root holds no second equivalent declaration.
+type Deps = api.Deps
 
 // Module is the composition root of the announcements capability.
 type Module struct {
@@ -38,7 +31,8 @@ var (
 // New validates the ports and wires the two invariant subpackages.
 func New(deps Deps) (*Module, error) {
 	ann, err := announcement.New(announcement.Deps{
-		Store: deps.Announcements, Audit: deps.Audit, Now: deps.Now, NewID: deps.NewID,
+		Store: deps.Announcements, Audit: deps.Audit, References: deps.References,
+		Now: deps.Now, NewID: deps.NewID,
 	})
 	if err != nil {
 		return nil, err

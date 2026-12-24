@@ -3,6 +3,7 @@ package announcement
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,19 +107,57 @@ func (s *fakeAnnStore) GetAnnouncement(_ context.Context, id string) (api.Announ
 }
 
 func newTestFacade(t *testing.T, store *fakeAnnStore) (*T, *fakeSink) {
+	return newTestFacadeWithRefs(t, store, nil)
+}
+
+func newTestFacadeWithRefs(t *testing.T, store *fakeAnnStore, refs references) (*T, *fakeSink) {
 	t.Helper()
 	sink := &fakeSink{}
 	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 	f, err := New(Deps{
-		Store: store,
-		Audit: sink,
-		Now:   func() time.Time { return now },
-		NewID: func() (string, error) { return "ann-id-1", nil },
+		Store:      store,
+		Audit:      sink,
+		References: refs,
+		Now:        func() time.Time { return now },
+		NewID:      func() (string, error) { return "ann-id-1", nil },
 	})
 	if err != nil {
 		t.Fatalf("new facade: %v", err)
 	}
 	return f, sink
+}
+
+type fakeReferences struct {
+	resources map[string]api.ImageResource
+	acquired  []acquireCall
+	released  []string
+	details   map[string][]api.ImageReference
+}
+
+type acquireCall struct {
+	owner, ref, resourceID, kind string
+}
+
+func (f *fakeReferences) ResourceByID(_ context.Context, id string) (api.ImageResource, error) {
+	res, ok := f.resources[id]
+	if !ok {
+		return api.ImageResource{}, api.ErrNotFound
+	}
+	return res, nil
+}
+
+func (f *fakeReferences) AcquireReference(_ context.Context, owner, ref, resourceID, kind string) error {
+	f.acquired = append(f.acquired, acquireCall{owner: owner, ref: ref, resourceID: resourceID, kind: kind})
+	return nil
+}
+
+func (f *fakeReferences) ReleaseReference(_ context.Context, owner, ref string) error {
+	f.released = append(f.released, ref)
+	return nil
+}
+
+func (f *fakeReferences) ReferenceDetails(_ context.Context, id string) ([]api.ImageReference, error) {
+	return f.details[id], nil
 }
 
 func TestCreateAnnouncementPersistsAndAudits(t *testing.T) {
@@ -286,6 +325,161 @@ func TestMarkReadDedupesIds(t *testing.T) {
 	reads := store.reads["user-1"]
 	if len(reads) != 2 {
 		t.Fatalf("reads = %v; want 2", reads)
+	}
+}
+
+func TestCreateRejectsUnknownLevel(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeAnnStore())
+	_, err := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{
+		Title: "公告", Level: "urgent",
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func TestCreateRejectsOverlongFields(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeAnnStore())
+	longTitle := strings.Repeat("字", api.MaxTitleRunes+1)
+	longContent := strings.Repeat("字", api.MaxContentRunes+1)
+	longImageID := strings.Repeat("x", api.MaxImageIDRunes+1)
+
+	if _, err := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: longTitle}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("title err = %v; want ErrInvalidRequest", err)
+	}
+	if _, err := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: "公告", Content: longContent}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("content err = %v; want ErrInvalidRequest", err)
+	}
+	if _, err := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: "公告", ImageResourceID: longImageID}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("image id err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func readyImage(id string) api.ImageResource {
+	return api.ImageResource{ID: id, Kind: api.AssetKindImage, Status: api.AssetStatusReady}
+}
+
+func TestCreateAcquiresImageReference(t *testing.T) {
+	refs := &fakeReferences{resources: map[string]api.ImageResource{"img-1": readyImage("img-1")}}
+	f, _ := newTestFacadeWithRefs(t, newFakeAnnStore(), refs)
+
+	ann, err := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{
+		Title: "公告", ImageResourceID: "img-1",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if len(refs.acquired) != 1 {
+		t.Fatalf("acquired = %+v", refs.acquired)
+	}
+	got := refs.acquired[0]
+	if got.owner != api.AssetOwnerAnnouncement || got.ref != ann.ID || got.resourceID != "img-1" || got.kind != api.AssetReferenceKindAnnouncement {
+		t.Fatalf("acquired = %+v", got)
+	}
+}
+
+func TestCreateRejectsNonImageOrNotReady(t *testing.T) {
+	cases := map[string]api.ImageResource{
+		"video":  {ID: "v", Kind: "video", Status: api.AssetStatusReady},
+		"upload": {ID: "u", Kind: api.AssetKindImage, Status: "uploading"},
+	}
+	for name, res := range cases {
+		t.Run(name, func(t *testing.T) {
+			refs := &fakeReferences{resources: map[string]api.ImageResource{res.ID: res}}
+			f, _ := newTestFacadeWithRefs(t, newFakeAnnStore(), refs)
+			_, err := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{
+				Title: "公告", ImageResourceID: res.ID,
+			})
+			if !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("err = %v; want ErrInvalidRequest", err)
+			}
+		})
+	}
+}
+
+func TestCreateRejectsMissingResource(t *testing.T) {
+	refs := &fakeReferences{resources: map[string]api.ImageResource{}}
+	f, _ := newTestFacadeWithRefs(t, newFakeAnnStore(), refs)
+	_, err := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{
+		Title: "公告", ImageResourceID: "missing",
+	})
+	if !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("err = %v; want ErrNotFound", err)
+	}
+}
+
+func TestUpdateReleasesOldImageAndAcquiresNew(t *testing.T) {
+	refs := &fakeReferences{resources: map[string]api.ImageResource{
+		"img-a": readyImage("img-a"), "img-b": readyImage("img-b"),
+	}}
+	store := newFakeAnnStore()
+	f, _ := newTestFacadeWithRefs(t, store, refs)
+	created, err := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{
+		Title: "公告", ImageResourceID: "img-a",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	updated, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateAnnouncementInput{
+		ImageResourceID:  strPtr("img-b"),
+		ExpectedRevision: created.Revision,
+	})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if len(refs.released) != 1 || refs.released[0] != created.ID {
+		t.Fatalf("released = %+v", refs.released)
+	}
+	if len(refs.acquired) != 2 || refs.acquired[1].resourceID != "img-b" || refs.acquired[1].ref != updated.ID {
+		t.Fatalf("acquired = %+v", refs.acquired)
+	}
+}
+
+func TestRepublishReopensClosedAnnouncement(t *testing.T) {
+	store := newFakeAnnStore()
+	f, _ := newTestFacade(t, store)
+	created, _ := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: "公告"})
+	closed, err := f.Close(context.Background(), "admin-1", created.ID, created.Revision)
+	if err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if closed.Status != api.StatusClosed || closed.ClosedAt == nil {
+		t.Fatalf("closed = %+v", closed)
+	}
+
+	updated, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateAnnouncementInput{
+		Title:            strPtr("重发公告"),
+		ExpectedRevision: closed.Revision,
+	})
+	if err != nil {
+		t.Fatalf("republish: %v", err)
+	}
+	if updated.Status != api.StatusActive || updated.ClosedAt != nil {
+		t.Fatalf("republished = %+v", updated)
+	}
+}
+
+func TestUpdateRejectsUnknownLevel(t *testing.T) {
+	store := newFakeAnnStore()
+	f, _ := newTestFacade(t, store)
+	created, _ := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{Title: "公告"})
+	_, err := f.Update(context.Background(), "admin-1", created.ID, api.UpdateAnnouncementInput{
+		Level:            strPtr("urgent"),
+		ExpectedRevision: created.Revision,
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func TestCreateRejectsImageWithoutLedger(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeAnnStore())
+	_, err := f.Create(context.Background(), "admin-1", api.CreateAnnouncementInput{
+		Title: "公告", ImageResourceID: "img-1",
+	})
+	if !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("err = %v; want ErrStoreUnavailable", err)
 	}
 }
 

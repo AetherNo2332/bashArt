@@ -1,5 +1,5 @@
 // Package internal owns the announcement invariant rules: input validation,
-// level normalization and the field ceilings. It holds no port, no clock and
+// level vocabulary and the field ceilings. It holds no port, no clock and
 // no IO.
 package internal
 
@@ -7,23 +7,28 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"bashart/backend/capability/announcements/api"
 )
 
-// maxTextLength bounds a title or content field.
-const maxTextLength = 10_000
-
 // ValidateCreate checks a publish payload before it reaches the store.
 func ValidateCreate(in api.CreateAnnouncementInput) error {
-	if strings.TrimSpace(in.Title) == "" {
+	title := strings.TrimSpace(in.Title)
+	if title == "" {
 		return invalid("title is required")
 	}
-	if len(in.Content) > maxTextLength {
+	if utf8.RuneCountInString(title) > api.MaxTitleRunes {
+		return invalid("title is too long")
+	}
+	if utf8.RuneCountInString(in.Content) > api.MaxContentRunes {
 		return invalid("content is too long")
 	}
-	if strings.TrimSpace(in.ImageResourceID) != "" && len(in.ImageResourceID) > 200 {
+	if id := strings.TrimSpace(in.ImageResourceID); id != "" && utf8.RuneCountInString(id) > api.MaxImageIDRunes {
 		return invalid("image resource id is too long")
+	}
+	if _, err := ValidateLevel(in.Level); err != nil {
+		return err
 	}
 	return nil
 }
@@ -36,11 +41,21 @@ func ValidateUpdate(in api.UpdateAnnouncementInput) error {
 	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
 		return invalid("title must not be empty")
 	}
-	if in.Content != nil && len(*in.Content) > maxTextLength {
+	if in.Title != nil && utf8.RuneCountInString(strings.TrimSpace(*in.Title)) > api.MaxTitleRunes {
+		return invalid("title is too long")
+	}
+	if in.Content != nil && utf8.RuneCountInString(*in.Content) > api.MaxContentRunes {
 		return invalid("content is too long")
 	}
-	if in.ImageResourceID != nil && len(*in.ImageResourceID) > 200 {
-		return invalid("image resource id is too long")
+	if in.ImageResourceID != nil {
+		if id := strings.TrimSpace(*in.ImageResourceID); id != "" && utf8.RuneCountInString(id) > api.MaxImageIDRunes {
+			return invalid("image resource id is too long")
+		}
+	}
+	if in.Level != nil {
+		if _, err := ValidateLevel(*in.Level); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -54,17 +69,19 @@ func ValidateExpectedRevision(expectedRevision int64) error {
 	return nil
 }
 
-// NormalizeLevel maps an explicit level onto the vocabulary; anything unknown
-// falls back to info.
-func NormalizeLevel(level string) string {
+// ValidateLevel maps an explicit level onto the vocabulary. An unknown or
+// empty level fails closed: the caller receives a classified invalid request
+// rather than a silently defaulted level.
+func ValidateLevel(level string) (string, error) {
 	level = strings.TrimSpace(strings.ToLower(level))
-	known := map[string]bool{
-		api.LevelInfo: true, api.LevelSuccess: true, api.LevelWarning: true, api.LevelCritical: true,
+	if level == "" {
+		return api.LevelInfo, nil
 	}
-	if known[level] {
-		return level
+	switch level {
+	case api.LevelInfo, api.LevelSuccess, api.LevelWarning, api.LevelCritical:
+		return level, nil
 	}
-	return api.LevelInfo
+	return "", invalid("unknown announcement level")
 }
 
 // Invalid classifies a caller mistake.

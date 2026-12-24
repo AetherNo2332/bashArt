@@ -16,8 +16,19 @@ import (
 	"bashart/backend/capability/announcements/announcement/internal"
 	"bashart/backend/capability/announcements/api"
 	"bashart/backend/foundation/audit"
+	"bashart/backend/foundation/errclass"
 	"bashart/backend/foundation/tx"
 )
+
+// references is the announcement subpackage's own narrow ledger port. It
+// mirrors the capability-level api.AssetReferences contract; the assembly
+// injects the assets Module.
+type references interface {
+	ResourceByID(ctx context.Context, resourceID string) (api.ImageResource, error)
+	AcquireReference(ctx context.Context, ownerUserID, refID, resourceID, kind string) error
+	ReleaseReference(ctx context.Context, ownerUserID, refID string) error
+	ReferenceDetails(ctx context.Context, resourceID string) ([]api.ImageReference, error)
+}
 
 // store is the announcement subpackage's own narrow persistence port.
 type store interface {
@@ -32,22 +43,26 @@ type store interface {
 
 // Deps is the announcement invariant's dependency statement.
 type Deps struct {
-	Store store
-	Audit audit.Sink
-	Now   func() time.Time
-	NewID func() (string, error)
+	Store      store
+	Audit      audit.Sink
+	References references
+	Now        func() time.Time
+	NewID      func() (string, error)
 }
 
 // T is the announcement facade. All fields are immutable references, so every
 // method is safe for concurrent use.
 type T struct {
-	store store
-	audit audit.Sink
-	now   func() time.Time
-	newID func() (string, error)
+	store      store
+	audit      audit.Sink
+	references references
+	now        func() time.Time
+	newID      func() (string, error)
 }
 
-// New validates the ports and freezes them.
+// New validates the ports and freezes them. The reference ledger may be nil
+// only while no announcement attaches an image; an image id on a nil ledger
+// fails closed.
 func New(deps Deps) (*T, error) {
 	switch {
 	case deps.Store == nil:
@@ -57,12 +72,23 @@ func New(deps Deps) (*T, error) {
 	case deps.Now == nil || deps.NewID == nil:
 		return nil, internal.Invalid("announcement: Deps.Now and Deps.NewID are required")
 	}
-	return &T{store: deps.Store, audit: deps.Audit, now: deps.Now, newID: deps.NewID}, nil
+	return &T{
+		store: deps.Store, audit: deps.Audit, references: deps.References,
+		now: deps.Now, newID: deps.NewID,
+	}, nil
 }
 
 // Create publishes one announcement under the administrator actor.
 func (t *T) Create(ctx context.Context, actor string, in api.CreateAnnouncementInput) (api.Announcement, error) {
 	if err := internal.ValidateCreate(in); err != nil {
+		return api.Announcement{}, err
+	}
+	level, err := internal.ValidateLevel(in.Level)
+	if err != nil {
+		return api.Announcement{}, err
+	}
+	imageID := strings.TrimSpace(in.ImageResourceID)
+	if err := t.validateImage(ctx, imageID); err != nil {
 		return api.Announcement{}, err
 	}
 	id, err := t.newID()
@@ -74,8 +100,8 @@ func (t *T) Create(ctx context.Context, actor string, in api.CreateAnnouncementI
 		ID:              id,
 		Title:           strings.TrimSpace(in.Title),
 		Content:         strings.TrimSpace(in.Content),
-		ImageResourceID: strings.TrimSpace(in.ImageResourceID),
-		Level:           internal.NormalizeLevel(in.Level),
+		ImageResourceID: imageID,
+		Level:           level,
 		Pinned:          in.Pinned,
 		Status:          api.StatusActive,
 		CreatedBy:       actor,
@@ -97,11 +123,21 @@ func (t *T) Create(ctx context.Context, actor string, in api.CreateAnnouncementI
 	if err != nil {
 		return api.Announcement{}, storeErr(err)
 	}
+	if imageID != "" {
+		if err := t.references.AcquireReference(
+			ctx, api.AssetOwnerAnnouncement, created.ID, imageID, api.AssetReferenceKindAnnouncement,
+		); err != nil {
+			return api.Announcement{}, classifyAssetErr(err)
+		}
+	}
 	return created, nil
 }
 
-// Update merges a partial update onto the existing announcement. The write is
-// a compare-and-swap on the stored revision: a stale expected revision returns
+// Update merges a partial update onto the existing announcement and re-publishes
+// it: the row returns to the active axis, the close marker clears, the publish
+// timestamp refreshes and every prior read mark is deleted inside the write
+// transaction, so the announcement reads as unread again. The write is a
+// compare-and-swap on the stored revision: a stale expected revision returns
 // ErrRevisionConflict and never overwrites the winner.
 func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateAnnouncementInput) (api.Announcement, error) {
 	if err := internal.ValidateUpdate(in); err != nil {
@@ -117,22 +153,37 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateAnnouncem
 	if existing.Revision != in.ExpectedRevision {
 		return api.Announcement{}, api.ErrRevisionConflict
 	}
+	oldImage := existing.ImageResourceID
+	newImage := oldImage
+	if in.ImageResourceID != nil {
+		newImage = strings.TrimSpace(*in.ImageResourceID)
+	}
+	if err := t.validateImage(ctx, newImage); err != nil {
+		return api.Announcement{}, err
+	}
 	if in.Title != nil {
 		existing.Title = strings.TrimSpace(*in.Title)
 	}
 	if in.Content != nil {
 		existing.Content = strings.TrimSpace(*in.Content)
 	}
-	if in.ImageResourceID != nil {
-		existing.ImageResourceID = strings.TrimSpace(*in.ImageResourceID)
-	}
+	existing.ImageResourceID = newImage
 	if in.Level != nil {
-		existing.Level = internal.NormalizeLevel(*in.Level)
+		level, lvlErr := internal.ValidateLevel(*in.Level)
+		if lvlErr != nil {
+			return api.Announcement{}, lvlErr
+		}
+		existing.Level = level
 	}
 	if in.Pinned != nil {
 		existing.Pinned = *in.Pinned
 	}
-	existing.UpdatedAt = t.now().UTC()
+	now := t.now().UTC()
+	// Re-publish: active again, no close marker, refreshed publish time.
+	existing.Status = api.StatusActive
+	existing.ClosedAt = nil
+	existing.PublishedAt = now
+	existing.UpdatedAt = now
 	existing.Revision = nextRevision(in.ExpectedRevision)
 	then := func(txn tx.Tx) error {
 		return t.audit.AppendTx(ctx, txn, audit.Entry{
@@ -140,14 +191,80 @@ func (t *T) Update(ctx context.Context, actor, id string, in api.UpdateAnnouncem
 			Action:      "announcements.update",
 			TargetType:  "announcement",
 			TargetID:    existing.ID,
-			Summary:     "update announcement",
+			Summary:     "republish announcement",
 		})
 	}
 	updated, err := t.store.Update(ctx, existing, in.ExpectedRevision, then)
 	if err != nil {
 		return api.Announcement{}, storeErr(err)
 	}
+	if oldImage != newImage {
+		if oldImage != "" {
+			if err := t.releaseImage(ctx, updated.ID, oldImage); err != nil {
+				return api.Announcement{}, err
+			}
+		}
+		if newImage != "" {
+			if err := t.references.AcquireReference(
+				ctx, api.AssetOwnerAnnouncement, updated.ID, newImage, api.AssetReferenceKindAnnouncement,
+			); err != nil {
+				return api.Announcement{}, classifyAssetErr(err)
+			}
+		}
+	}
 	return updated, nil
+}
+
+// validateImage resolves the attached image through the assets ledger and
+// rejects anything missing, not ready or not an image. A nil ledger fails
+// closed when an id is supplied.
+func (t *T) validateImage(ctx context.Context, imageID string) error {
+	if imageID == "" {
+		return nil
+	}
+	if t.references == nil {
+		return fmt.Errorf("%w: assets reference ledger is not wired", api.ErrStoreUnavailable)
+	}
+	res, err := t.references.ResourceByID(ctx, imageID)
+	if err != nil {
+		return classifyAssetErr(err)
+	}
+	if res.Kind != api.AssetKindImage {
+		return fmt.Errorf("%w: attached resource is not an image", api.ErrInvalidRequest)
+	}
+	if res.Status != api.AssetStatusReady {
+		return fmt.Errorf("%w: attached resource is not ready", api.ErrInvalidRequest)
+	}
+	return nil
+}
+
+// releaseImage arbitrates the old image binding against the assets ledger and
+// releases only this announcement's own row; another owner's binding and the
+// resource itself stay intact.
+func (t *T) releaseImage(ctx context.Context, annID, imageID string) error {
+	if t.references == nil {
+		return nil
+	}
+	if _, err := t.references.ReferenceDetails(ctx, imageID); err != nil {
+		return classifyAssetErr(err)
+	}
+	if err := t.references.ReleaseReference(ctx, api.AssetOwnerAnnouncement, annID); err != nil {
+		return classifyAssetErr(err)
+	}
+	return nil
+}
+
+// classifyAssetErr maps a reference-ledger error onto the capability's own
+// classified sentinels; an unclassified failure wraps as store unavailable.
+func classifyAssetErr(err error) error {
+	switch {
+	case errors.Is(err, api.ErrNotFound), errclass.ClassOf(err) == errclass.ClassNotFound:
+		return api.ErrNotFound
+	case errors.Is(err, api.ErrInvalidRequest), errclass.ClassOf(err) == errclass.ClassInvalid:
+		return api.ErrInvalidRequest
+	default:
+		return fmt.Errorf("%w: %v", api.ErrStoreUnavailable, err)
+	}
 }
 
 // Close marks an active announcement closed. A closed announcement stays in

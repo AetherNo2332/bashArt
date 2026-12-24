@@ -46,6 +46,82 @@ const (
 	MaxPageSize     = 100
 )
 
+// Length ceilings (measured in runes, not bytes). These constants are the
+// single source of truth; the frontend mirrors them through the declaration
+// ledger three-piece chain (backend api constant → generated artifact →
+// byte-stale check; see docs/design/gen2/declaration-ledger.md §2,
+// DEBT-ADMIN-DECL-01). Do not add a second ceiling table in the domain or in
+// the frontend.
+const (
+	// MaxTitleRunes bounds the announcement title and the banner plain title.
+	MaxTitleRunes = 120
+	// MaxContentRunes bounds the announcement Markdown body.
+	MaxContentRunes = 4000
+	// MaxImageIDRunes bounds the announcement image resource id pointer.
+	MaxImageIDRunes = 64
+)
+
+// Banner title-run style whitelist. Unknown sizes, weights, families or
+// colors are rejected fail-closed rather than defaulted; the vocabulary below
+// is the one source of truth, mirrored by the frontend through the declaration
+// ledger chain.
+const (
+	// BannerFontSizeMin/Max bound one title-run font size.
+	BannerFontSizeMin = 10
+	BannerFontSizeMax = 20
+	// MaxBannerTitleRuns bounds the number of styled segments in one banner.
+	MaxBannerTitleRuns = 60
+	// MaxBannerLinkRunes bounds one banner link.
+	MaxBannerLinkRunes = 500
+)
+
+// Banner font-weight vocabulary.
+const (
+	BannerWeightNormal   = "400"
+	BannerWeightMedium  = "500"
+	BannerWeightSemiBold = "600"
+	BannerWeightBold    = "700"
+)
+
+// Banner font-family vocabulary.
+const (
+	BannerFamilySans  = "sans"
+	BannerFamilySerif = "serif"
+	BannerFamilyMono  = "mono"
+)
+
+// Announcement image fact vocabulary. The lifecycle facts themselves are
+// owned by capability/assets; this package only states the gate it enforces.
+const (
+	// AssetKindImage is the only resource kind an announcement may attach.
+	AssetKindImage = "image"
+	// AssetStatusReady is the only resource status eligible for attachment.
+	AssetStatusReady = "ready"
+)
+
+// AssetReferenceKindAnnouncement is the ledger Kind attached to every
+// announcement-owned durable asset reference.
+const AssetReferenceKindAnnouncement = "公告"
+
+// AssetOwnerAnnouncement is the system owner recorded on announcement-owned
+// durable asset references.
+const AssetOwnerAnnouncement = "announcement"
+
+// ImageResource is the narrow read projection of one assets resource used by
+// the announcement image gate. It carries only the facts the gate needs; the
+// assets capability owns the resource row, the bytes and any URL signing.
+type ImageResource struct {
+	ID     string
+	Kind   string
+	Status string
+}
+
+// ImageReference is the narrow projection of one assets ledger binding.
+type ImageReference struct {
+	Kind string
+	ID   string
+}
+
 // Announcement is one system announcement row.
 type Announcement struct {
 	ID              string     `json:"id"`

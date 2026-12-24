@@ -3,6 +3,7 @@ package banner
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -208,4 +209,130 @@ func TestUpdateBannerRequiresExpectedRevision(t *testing.T) {
 	}
 }
 
-func strPtr(v string) *string { return &v }
+func TestCreateRejectsUnknownNoticeType(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeBannerStore())
+	_, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+		Title: "横幅", NoticeType: "broadcast",
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func TestCreateRejectsUnknownStatus(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeBannerStore())
+	_, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+		Title: "横幅", Status: "scheduled",
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func TestRunStyleWhitelist(t *testing.T) {
+	valid := api.BannerTitleRun{
+		Text: "上新", FontSize: 16, FontWeight: api.BannerWeightMedium,
+		FontFamily: api.BannerFamilySans, Color: "#1a2b3c",
+	}
+	f, _ := newTestFacade(t, newFakeBannerStore())
+	if _, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+		Title: "横幅", TitleRuns: []api.BannerTitleRun{valid},
+	}); err != nil {
+		t.Fatalf("valid run rejected: %v", err)
+	}
+
+	cases := map[string]api.BannerTitleRun{
+		"weight":  {Text: "x", FontWeight: "bold"},
+		"family":  {Text: "x", FontFamily: "fantasy"},
+		"color":   {Text: "x", Color: "#12"},
+		"size-low":  {Text: "x", FontSize: 9},
+		"size-high": {Text: "x", FontSize: 21},
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, _ := newTestFacade(t, newFakeBannerStore())
+			_, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+				Title: "横幅", TitleRuns: []api.BannerTitleRun{run},
+			})
+			if !errors.Is(err, api.ErrInvalidRequest) {
+				t.Fatalf("err = %v; want ErrInvalidRequest", err)
+			}
+		})
+	}
+
+	tooMany := make([]api.BannerTitleRun, api.MaxBannerTitleRuns+1)
+	for i := range tooMany {
+		tooMany[i] = api.BannerTitleRun{Text: "x"}
+	}
+	f, _ = newTestFacade(t, newFakeBannerStore())
+	if _, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+		Title: "横幅", TitleRuns: tooMany,
+	}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("too many runs err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func TestCreateAcceptsInternalPathAndHTTPLink(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeBannerStore())
+	for _, link := range []string{"/promo/launch", "https://example.com/promo"} {
+		if _, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+			Title: "横幅", Link: link,
+		}); err != nil {
+			t.Fatalf("link %q rejected: %v", link, err)
+		}
+	}
+}
+
+func TestCreateRejectsOverlongLink(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeBannerStore())
+	_, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+		Title: "横幅", Link: "https://example.com/" + strings.Repeat("x", api.MaxBannerLinkRunes),
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func TestCreateRejectsWindowEndBeforeStart(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeBannerStore())
+	start := time.Now()
+	end := start.Add(-time.Hour)
+	_, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+		Title: "横幅", StartsAt: &start, EndsAt: &end,
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func TestUpdateRejectsWindowEndBeforeStart(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeBannerStore())
+	start := time.Now()
+	created, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+		Title: "横幅", StartsAt: &start, EndsAt: ptrTime(start.Add(time.Hour)),
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	end := start.Add(-time.Hour)
+	_, err = f.Update(context.Background(), "admin-1", created.ID, api.UpdateBannerInput{
+		StartsAt: &start, EndsAt: &end, ExpectedRevision: created.Revision,
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func TestRunStyleWhitelistOverlongStyledTitle(t *testing.T) {
+	f, _ := newTestFacade(t, newFakeBannerStore())
+	run := api.BannerTitleRun{Text: strings.Repeat("字", api.MaxTitleRunes+1)}
+	_, err := f.Create(context.Background(), "admin-1", api.CreateBannerInput{
+		Title: "横幅", TitleRuns: []api.BannerTitleRun{run},
+	})
+	if !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("err = %v; want ErrInvalidRequest", err)
+	}
+}
+
+func strPtr(v string) *string  { return &v }
+func ptrTime(v time.Time) *time.Time { return &v }
