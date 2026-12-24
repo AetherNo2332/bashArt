@@ -86,6 +86,7 @@ func TestInsert_UsesPortableSQLAndAllColumns(t *testing.T) {
 		ID: "id-1", ActorUserID: "admin", Action: "user.suspend",
 		TargetType: "user", TargetID: "u9", Summary: "s",
 		Reason: "operator note", RequestID: "req-1", TraceID: "trace-1",
+		SnapshotUsername: "alice", SnapshotDisplayName: "Alice A", SnapshotAccount: "alice@example.com",
 		Metadata: map[string]string{"request_id": "r1"}, CreatedAt: at,
 	})
 	if err != nil {
@@ -98,11 +99,11 @@ func TestInsert_UsesPortableSQLAndAllColumns(t *testing.T) {
 	if strings.Contains(statement, "$") || !strings.Contains(statement, "?") {
 		t.Fatalf("statement should keep portable '?': %s", statement)
 	}
-	if got := strings.Count(statement, "?"); got != 11 {
-		t.Fatalf("placeholder count = %d, want 11: %s", got, statement)
+	if got := strings.Count(statement, "?"); got != 14 {
+		t.Fatalf("placeholder count = %d, want 14: %s", got, statement)
 	}
 	args := db.execArgs[0]
-	if len(args) != 11 {
+	if len(args) != 14 {
 		t.Fatalf("args = %d", len(args))
 	}
 	if args[0] != "id-1" || args[1] != "admin" || args[3] != "user" || args[7] != "2026-12-14T10:00:00.000000000Z" {
@@ -112,7 +113,10 @@ func TestInsert_UsesPortableSQLAndAllColumns(t *testing.T) {
 		t.Fatalf("metadata = %v", args[6])
 	}
 	if args[8] != "operator note" || args[9] != "req-1" || args[10] != "trace-1" {
-		t.Fatalf("correlation args = %#v", args[8:])
+		t.Fatalf("correlation args = %#v", args[8:11])
+	}
+	if args[11] != "alice" || args[12] != "Alice A" || args[13] != "alice@example.com" {
+		t.Fatalf("snapshot args = %#v", args[11:14])
 	}
 }
 
@@ -133,7 +137,7 @@ func TestPage_ReturnsEntriesAndTotal(t *testing.T) {
 		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(2)}}}, nil },
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{
-				{"id-1", "admin", "user.suspend", "user", "u9", "s", `{"request_id":"r1"}`, at.Format(time.RFC3339Nano), "why", "req-1", "trace-1"},
+				{"id-1", "admin", "user.suspend", "user", "u9", "s", `{"request_id":"r1"}`, at.Format(time.RFC3339Nano), "why", "req-1", "trace-1", "alice", "Alice A", "alice@example.com"},
 			}}, nil
 		},
 	}}
@@ -151,6 +155,10 @@ func TestPage_ReturnsEntriesAndTotal(t *testing.T) {
 	if entries[0].Reason != "why" || entries[0].RequestID != "req-1" || entries[0].TraceID != "trace-1" {
 		t.Fatalf("correlation columns not scanned: %+v", entries[0])
 	}
+	if entries[0].SnapshotUsername != "alice" || entries[0].SnapshotDisplayName != "Alice A" ||
+		entries[0].SnapshotAccount != "alice@example.com" {
+		t.Fatalf("snapshot columns not scanned: %+v", entries[0])
+	}
 	if strings.Contains(db.queries[1], "$") {
 		t.Fatalf("sqlite statement rebound: %s", db.queries[1])
 	}
@@ -166,7 +174,7 @@ func TestPage_PropagatesScanAndQueryErrors(t *testing.T) {
 	db := &fakeDB{script: []func() (Rows, error){
 		func() (Rows, error) { return &fakeRows{data: [][]any{{int64(1)}}}, nil },
 		func() (Rows, error) {
-			return &fakeRows{data: [][]any{{"id", "a", "x", "user", "", "", "{bad", time.Now().UTC().Format(time.RFC3339Nano), "", "", ""}}}, nil
+			return &fakeRows{data: [][]any{{"id", "a", "x", "user", "", "", "{bad", time.Now().UTC().Format(time.RFC3339Nano), "", "", "", "", "", ""}}}, nil
 		},
 	}}
 	s, _ := New(Deps{DB: db})

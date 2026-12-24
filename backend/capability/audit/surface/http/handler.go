@@ -74,6 +74,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		IP:          query.Get("ip"),
 		UserAgent:   query.Get("user_agent"),
 		SessionRef:  query.Get("session_ref"),
+		Method:      query.Get("method"),
+		Keyword:     query.Get("keyword"),
 	}
 	if raw := query.Get("from"); raw != "" {
 		from, err := time.Parse(time.RFC3339Nano, raw)

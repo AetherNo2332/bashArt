@@ -725,3 +725,116 @@ func TestAuditStore_InsertTxCommitsAndRollsBackWithCaller(t *testing.T) {
 	}
 	assertIDs(t, entries, "tx-committed")
 }
+
+// TestAuditEntry_SnapshotColumnsRoundTrip pins the append-time snapshot columns
+// (ruling L5): what Insert writes is exactly what Page reads back, and the raw
+// row carries the three columns with empty-string defaults when unset.
+func TestAuditEntry_SnapshotColumnsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s, db := openLedger(t)
+	want := api.Entry{
+		ID:                  "evt-snapshot",
+		ActorUserID:         "admin-9",
+		Action:              "identity.user_login",
+		TargetType:          api.TargetTypeIdentityUser,
+		TargetID:            "u-7",
+		Summary:             "admin-9 signed in",
+		SnapshotUsername:    "alice",
+		SnapshotDisplayName: "Alice Walker",
+		SnapshotAccount:     "alice@example.com",
+		Metadata:            map[string]string{api.MetadataMethod: "POST"},
+		CreatedAt:           ledgerBase,
+	}
+	if err := s.Insert(ctx, want); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	var (
+		username, displayName, account string
+	)
+	if err := db.QueryRowContext(ctx, `SELECT snapshot_username, snapshot_display_name, snapshot_account
+		FROM admin_audit_events WHERE id = ?`, want.ID).
+		Scan(&username, &displayName, &account); err != nil {
+		t.Fatalf("read raw snapshot row: %v", err)
+	}
+	if username != want.SnapshotUsername || displayName != want.SnapshotDisplayName || account != want.SnapshotAccount {
+		t.Fatalf("raw snapshot columns = %q %q %q", username, displayName, account)
+	}
+
+	entries, total := mustPage(t, s, api.Filter{Limit: 10})
+	if total != 1 || len(entries) != 1 {
+		t.Fatalf("total = %d, entries = %d", total, len(entries))
+	}
+	got := entries[0]
+	if got.SnapshotUsername != want.SnapshotUsername || got.SnapshotDisplayName != want.SnapshotDisplayName ||
+		got.SnapshotAccount != want.SnapshotAccount {
+		t.Fatalf("snapshot round trip lost fields: %+v", got)
+	}
+
+	// A row without snapshots keeps empty-string columns, not NULL.
+	mustInsert(t, s, api.Entry{ID: "evt-no-snapshot", ActorUserID: "admin", Action: "x",
+		TargetType: "user", CreatedAt: ledgerBase.Add(time.Second)})
+	var emptyUser, emptyName, emptyAccount string
+	if err := db.QueryRowContext(ctx, `SELECT snapshot_username, snapshot_display_name, snapshot_account
+		FROM admin_audit_events WHERE id = 'evt-no-snapshot'`).
+		Scan(&emptyUser, &emptyName, &emptyAccount); err != nil {
+		t.Fatalf("read defaults: %v", err)
+	}
+	if emptyUser != "" || emptyName != "" || emptyAccount != "" {
+		t.Fatalf("snapshot defaults = %q %q %q, want empty strings", emptyUser, emptyName, emptyAccount)
+	}
+}
+
+// TestPage_FiltersByMethodAndKeyword exercises the two new read arms against a
+// real database: method matches the metadata value exactly; keyword is a
+// substring match over the snapshot columns and the summary.
+func TestPage_FiltersByMethodAndKeyword(t *testing.T) {
+	s, _ := openLedger(t)
+	mustInsert(t, s,
+		api.Entry{ID: "k1", ActorUserID: "admin", Action: "identity.user_login", TargetType: "user",
+			Summary: "alice signed in", SnapshotUsername: "alice", SnapshotDisplayName: "Alice Walker",
+			SnapshotAccount: "alice@example.com", Metadata: map[string]string{api.MetadataMethod: "POST"}, CreatedAt: ledgerBase},
+		api.Entry{ID: "k2", ActorUserID: "admin", Action: "identity.user_logout", TargetType: "user",
+			Summary: "bob signed out", SnapshotUsername: "bob", SnapshotDisplayName: "Bob Brown",
+			SnapshotAccount: "bob@example.com", Metadata: map[string]string{api.MetadataMethod: "GET"}, CreatedAt: ledgerBase.Add(time.Second)},
+		api.Entry{ID: "k3", ActorUserID: "admin", Action: "identity.user_login", TargetType: "user",
+			Summary: "carol signed in", SnapshotUsername: "carol", SnapshotDisplayName: "Carol Clark",
+			SnapshotAccount: "carol@example.com", Metadata: map[string]string{api.MetadataMethod: "POST"}, CreatedAt: ledgerBase.Add(2 * time.Second)},
+	)
+
+	cases := []struct {
+		name   string
+		filter api.Filter
+		want   []string
+	}{
+		{"method exact match", api.Filter{Method: "POST", Limit: 10}, []string{"k3", "k1"}},
+		{"method no match", api.Filter{Method: "DELETE", Limit: 10}, nil},
+		{"keyword matches snapshot username", api.Filter{Keyword: "alice", Limit: 10}, []string{"k1"}},
+		{"keyword matches snapshot display name", api.Filter{Keyword: "Walker", Limit: 10}, []string{"k1"}},
+		{"keyword matches snapshot account", api.Filter{Keyword: "bob@example", Limit: 10}, []string{"k2"}},
+		{"keyword matches summary", api.Filter{Keyword: "signed out", Limit: 10}, []string{"k2"}},
+		{"keyword no match", api.Filter{Keyword: "zzz", Limit: 10}, nil},
+		{"method and keyword combined", api.Filter{Method: "POST", Keyword: "carol", Limit: 10}, []string{"k3"}},
+	}
+	for _, tc := range cases {
+		entries, total := mustPage(t, s, tc.filter)
+		assertIDs(t, entries, tc.want...)
+		if total != int64(len(tc.want)) {
+			t.Fatalf("%s: total = %d, want %d", tc.name, total, len(tc.want))
+		}
+	}
+}
+
+// TestPage_MethodFilterMatchesStoredMetadataValue pins the method arm to the
+// metadata value: a method filter never matches the HTTP method of this read
+// request itself, and a wildcard in the filter matches literally.
+func TestPage_MethodFilterMatchesStoredMetadataValue(t *testing.T) {
+	s, _ := openLedger(t)
+	mustInsert(t, s, api.Entry{ID: "m1", ActorUserID: "admin", Action: "x", TargetType: "user",
+		Metadata: map[string]string{api.MetadataMethod: "POST"}, CreatedAt: ledgerBase})
+
+	entries, total := mustPage(t, s, api.Filter{Method: "POS%", Limit: 10})
+	if total != 0 || len(entries) != 0 {
+		t.Fatalf("wildcard method should match nothing: total=%d entries=%d", total, len(entries))
+	}
+}

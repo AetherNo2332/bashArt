@@ -14,11 +14,12 @@ import (
 )
 
 type fakeRecorder struct {
-	appended  []api.Entry
-	entries   []api.Entry
-	total     int64
-	appendErr error
-	queryErr  error
+	appended   []api.Entry
+	entries    []api.Entry
+	total      int64
+	appendErr  error
+	queryErr   error
+	lastFilter api.Filter
 }
 
 func (f *fakeRecorder) Append(_ context.Context, entry api.Entry) error {
@@ -33,7 +34,8 @@ func (f *fakeRecorder) AppendTx(_ context.Context, _ tx.Tx, entry api.Entry) err
 	return f.Append(context.Background(), entry)
 }
 
-func (f *fakeRecorder) Query(_ context.Context, _ api.Filter) ([]api.Entry, int64, error) {
+func (f *fakeRecorder) Query(_ context.Context, filter api.Filter) ([]api.Entry, int64, error) {
+	f.lastFilter = filter
 	if f.queryErr != nil {
 		return nil, 0, f.queryErr
 	}
@@ -119,6 +121,20 @@ func TestServeHTTP_ListsEntries(t *testing.T) {
 	}
 	if ct := resp.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		t.Fatalf("content-type = %q", ct)
+	}
+}
+
+func TestServeHTTP_PassesMethodAndKeywordToQuery(t *testing.T) {
+	rec := &fakeRecorder{entries: []api.Entry{{ID: "id-1"}}, total: 1}
+	h := newHandler(t, rec)
+	req := httptest.NewRequest(http.MethodGet, "/admin/audit?method=POST&keyword=alice", nil)
+	resp := httptest.NewRecorder()
+	h.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", resp.Code, resp.Body.String())
+	}
+	if rec.lastFilter.Method != "POST" || rec.lastFilter.Keyword != "alice" {
+		t.Fatalf("filter = %+v, want Method=POST Keyword=alice", rec.lastFilter)
 	}
 }
 

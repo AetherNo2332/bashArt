@@ -94,6 +94,8 @@ func NormalizeFilter(filter api.Filter) (api.Filter, error) {
 	filter.Action = strings.TrimSpace(filter.Action)
 	filter.TargetType = strings.TrimSpace(filter.TargetType)
 	filter.TargetID = strings.TrimSpace(filter.TargetID)
+	filter.Method = strings.TrimSpace(filter.Method)
+	filter.Keyword = strings.TrimSpace(filter.Keyword)
 
 	switch {
 	case filter.Limit < 0:
