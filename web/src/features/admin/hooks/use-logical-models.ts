@@ -3,8 +3,6 @@ import type { AdminActionResult, AdminPorts } from '../model/ports'
 import type { AdminChannelModelRecord, AdminRow, LogicalModelDetailView, LogicalSimulationIntent, LogicalSimulationResult } from '../model/types'
 import { channelModelFromRow } from '../model/channel-workspace'
 import { validateLogicalModelDraft, type LogicalModelFormDraft } from '../model/logical-model-form'
-import { capabilitySpecFromJson } from '../model/logical-capability-view'
-import type { CapabilitySpec } from '../model/capability-specs'
 
 export interface LogicalDefinitionResult {
   ok: boolean
@@ -15,7 +13,10 @@ export interface LogicalDefinitionResult {
   modelId: string
 }
 
-function failure(err: unknown): { kind: string; message: string } {
+/** 分类化失败状态：kind 供 i18n 翻译主文案，message 为后端原始明细；空 message 不补空白文案。 */
+export interface LogicalModelFailure { kind: string; message: string }
+
+function failure(err: unknown): LogicalModelFailure {
   const value = err as { kind?: string; message?: string }
   return { kind: value?.kind ?? 'unknown', message: value?.message ?? '' }
 }
@@ -25,19 +26,24 @@ export function useLogicalModels(ports: AdminPorts) {
   const [channelModels, setChannelModels] = useState<AdminChannelModelRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<LogicalModelFailure | null>(null)
   const sequence = useRef(0)
 
   const reload = useCallback(async () => {
     const current = ++sequence.current
-    setLoading(true); setError('')
+    setLoading(true); setError(null)
     try {
       const [models, channels] = await Promise.all([ports.listLogicalModels(), ports.listModels()])
       if (current !== sequence.current) return
-      setRows(models?.rows ?? [])
+      // 目录未接通（null）不是空目录：落显式 unavailable 错误态，不静默渲染空列表。
+      if (models === null) {
+        setError({ kind: 'unavailable', message: '' })
+        return
+      }
+      setRows(models.rows)
       setChannelModels(channels.rows.map(channelModelFromRow))
     } catch (err) {
-      if (current === sequence.current) setError(failure(err).message)
+      if (current === sequence.current) setError(failure(err))
     } finally { if (current === sequence.current) setLoading(false) }
   }, [ports])
 
@@ -50,7 +56,14 @@ export function useLogicalModels(ports: AdminPorts) {
 
   const toggle = useCallback(async (row: AdminRow) => run(async () => {
     const id = String(row.id)
-    const detail = await ports.getLogicalModelDetail(id)
+    let detail: LogicalModelDetailView | null
+    try {
+      detail = await ports.getLogicalModelDetail(id)
+    } catch (err) {
+      // 读详情失败：分类化回执交给上层 Notice，不允许异常穿透成未处理 rejection。
+      const failed = failure(err)
+      return { ok: false, kind: failed.kind, message: failed.message }
+    }
     if (!detail) return { ok: false, kind: 'unavailable', message: '' }
     const base = detail.model
     return ports.updateLogicalModel(id, {
@@ -66,7 +79,7 @@ export function useLogicalModels(ports: AdminPorts) {
   const archive = useCallback(async (id: string) => run(() => ports.archiveLogicalModel(id)), [ports, run])
 
   const loadDetail = useCallback(async (id: string): Promise<LogicalModelDetailView | null> => {
-    try { return await ports.getLogicalModelDetail(id) } catch (err) { setError(failure(err).message); return null }
+    try { return await ports.getLogicalModelDetail(id) } catch (err) { setError(failure(err)); return null }
   }, [ports])
 
   const simulate = useCallback(async (modelId: string, intent: LogicalSimulationIntent): Promise<LogicalSimulationResult> => {
@@ -84,6 +97,10 @@ export function useLogicalModels(ports: AdminPorts) {
     let modelId = id ?? ''
     try {
       const previous = id ? await loadDetail(id) : null
+      // 编辑既有模型时旧详情读取失败必须显式中止：不能把"读不到旧配置"当成"无旧配置"继续发布。
+      if (id && !previous) {
+        return { ok: false, kind: 'unavailable', message: '', completed, failedStep: 'load', modelId }
+      }
       const base = {
         code: draft.code.trim(), name: draft.name.trim(), icon: draft.icon.trim(), description: draft.description.trim(),
         capability: draft.capability, enabled: draft.enabled, sortOrder: draft.sortOrder,
@@ -135,54 +152,4 @@ export function useLogicalModels(ports: AdminPorts) {
   }, [ports, loadDetail, reload])
 
   return { rows, channelModels, loading, busy, error, reload, toggle, archive, loadDetail, simulate, save }
-}
-
-export interface LogicalModelSummaryState {
-  spec: CapabilitySpec | null
-  status: 'loading' | 'ready' | 'error'
-}
-
-/**
- * 列表行能力规格摘要的惰性读取：列表 API 不携带 `capabilitySpecJson`，按当前可见行
- * 逐行读详情解析；按 `id#revision` 缓存，避免每渲染重复请求。
- *
- * 详情读取失败 / 无修订时降级为空摘要（`spec: null`），不阻塞列表；竞态由序号守卫丢弃。
- */
-export function useLogicalModelSummaries(ports: AdminPorts, rows: readonly AdminRow[]): Record<string, LogicalModelSummaryState> {
-  const [states, setStates] = useState<Record<string, LogicalModelSummaryState>>({})
-  const cacheRef = useRef(new Map<string, LogicalModelSummaryState>())
-  const sequenceRef = useRef(0)
-
-  useEffect(() => {
-    const current = ++sequenceRef.current
-    let cancelled = false
-    const keys = rows.map((row) => ({ id: String(row.id), revision: String(row.revision ?? '') }))
-    for (const { id, revision } of keys) {
-      const cached = cacheRef.current.get(`${id}#${revision}`)
-      if (cached) setStates((prev) => (prev[id] === cached ? prev : { ...prev, [id]: cached }))
-    }
-    void Promise.all(keys.map(async ({ id, revision }) => {
-      const cacheKey = `${id}#${revision}`
-      if (cacheRef.current.has(cacheKey)) return
-      setStates((prev) => (prev[id] ? prev : { ...prev, [id]: { spec: null, status: 'loading' } }))
-      try {
-        const detail = await ports.getLogicalModelDetail(id)
-        if (cancelled || current !== sequenceRef.current) return
-        const state: LogicalModelSummaryState = {
-          spec: detail ? capabilitySpecFromJson(detail.revision?.capabilitySpecJson) : null,
-          status: 'ready',
-        }
-        cacheRef.current.set(cacheKey, state)
-        setStates((prev) => ({ ...prev, [id]: state }))
-      } catch {
-        if (cancelled || current !== sequenceRef.current) return
-        const state: LogicalModelSummaryState = { spec: null, status: 'error' }
-        cacheRef.current.set(cacheKey, state)
-        setStates((prev) => ({ ...prev, [id]: state }))
-      }
-    }))
-    return () => { cancelled = true }
-  }, [ports, rows])
-
-  return states
 }

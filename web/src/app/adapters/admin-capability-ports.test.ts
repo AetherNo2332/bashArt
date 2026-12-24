@@ -1752,36 +1752,38 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
     updated_at: '2026-12-20T10:00:00Z',
     ...overrides,
   })
-  const channelModel = (overrides: Partial<AdminChannelModelDTO> = {}): AdminChannelModelDTO => ({
-    channel_id: 'c1',
-    channel_name: 'Primary',
-    channel_enabled: true,
-    channel_model_id: 'cm-1',
-    model_key: 'model-key',
-    display_name: 'Model 1',
-    capability: 'chat',
-    protocol: 'acme.video.v1',
-    enabled: true,
-    sort_order: 0,
-    unit_price_microcredits: 0,
-    input_token_price_microcredits: 0,
-    output_token_price_microcredits: 0,
-    cached_token_price_microcredits: 0,
-    cache_write_token_price_microcredits: 0,
-    price_configured: false,
-    revision: 1,
-    updated_at: '2026-12-20T10:00:00Z',
-    ...overrides,
-  })
 
-  test('listLogicalModels 映射 enabled→status、revision_sequence→revision、updated_at→time，并按 source_channel_model_id 解析 protocolId', async () => {
+  /** 渠道目录 stub：本轴列表不再读取渠道目录；计数器用于断言「未二次读详情 / 目录」。 */
+  function portsWithChannelStub(groups: AdminGroupsPort, channelStub: { listChannelModels: () => unknown }) {
+    const fallback = {} as AdminPorts
+    return createAdminCapabilityPorts(
+      fakePolicySettings(new Map()).port,
+      {} as never,
+      {} as never,
+      groups,
+      {} as never,
+      {} as never,
+      {} as never,
+      channelStub as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol,
+      fallback,
+    )
+  }
+
+  test('listLogicalModels 透传 wire 真实字段，不二次读渠道目录、不产出 protocolId', async () => {
     const groups = fakeGroups([
       model({
         id: 'lm-1',
         enabled: true,
         revision_sequence: 7,
         updated_at: '2026-12-20T10:00:00Z',
-        source_channel_model_id: 'cm-1',
+        icon: 'sparkles',
+        description: '旗舰对话模型',
+        sort_order: 2,
+        unit_price_microcredits: 120,
+        capability_spec_json: '{"operations":["chat"]}',
         routes: [{
           route_id: 'rt-1',
           channel_model_id: 'cm-1',
@@ -1795,13 +1797,11 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           reason: '',
         }],
       }),
-      model({ id: 'lm-2', enabled: false, revision_sequence: 3, updated_at: '2026-12-19T09:00:00Z', source_channel_model_id: 'cm-2' }),
-      model({ id: 'lm-3', enabled: false, revision_sequence: 1, updated_at: '2026-12-18T09:00:00Z' }),
+      model({ id: 'lm-2', enabled: false, revision_sequence: 3, updated_at: '2026-12-19T09:00:00Z' }),
+      model({ id: 'lm-3', enabled: false, revision_sequence: 1, updated_at: '2026-12-18T09:00:00Z', active_revision_id: undefined, capability_spec_json: undefined }),
     ])
-    const ports = makePorts(fakePolicySettings(new Map()).port, groups.port, [
-      channelModel({ channel_model_id: 'cm-1', protocol: 'acme.video.v1' }),
-      channelModel({ channel_model_id: 'cm-2', protocol: 'openai.v1' }),
-    ])
+    let channelCalls = 0
+    const ports = portsWithChannelStub(groups.port, { listChannelModels: async () => { channelCalls += 1; return [] } })
 
     await expect(ports.listLogicalModels()).resolves.toEqual({
       rows: [
@@ -1811,12 +1811,14 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           code: 'gpt-x',
           capability: 'chat',
           status: 'enabled',
-          icon: '',
-          description: '',
-          sortOrder: 0,
+          icon: 'sparkles',
+          description: '旗舰对话模型',
+          sortOrder: 2,
           pricePolicy: '',
           billingMode: '',
+          unitPriceMicrocredits: 120,
           activeRevisionId: 'rev-7',
+          capabilitySpecJson: '{"operations":["chat"]}',
           routeAvailable: false,
           routeError: '',
           capabilitySourceError: '',
@@ -1834,7 +1836,6 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           }],
           revision: 7,
           time: '2026-12-20T10:00:00Z',
-          protocolId: 'acme.video.v1',
         },
         {
           id: 'lm-2',
@@ -1847,14 +1848,15 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           sortOrder: 0,
           pricePolicy: '',
           billingMode: '',
+          unitPriceMicrocredits: 0,
           activeRevisionId: 'rev-7',
+          capabilitySpecJson: '',
           routeAvailable: false,
           routeError: '',
           capabilitySourceError: '',
           routeViews: [] as Record<string, unknown>[],
           revision: 3,
           time: '2026-12-19T09:00:00Z',
-          protocolId: 'openai.v1',
         },
         {
           id: 'lm-3',
@@ -1867,7 +1869,9 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           sortOrder: 0,
           pricePolicy: '',
           billingMode: '',
-          activeRevisionId: 'rev-7',
+          unitPriceMicrocredits: 0,
+          activeRevisionId: '',
+          capabilitySpecJson: '',
           routeAvailable: false,
           routeError: '',
           capabilitySourceError: '',
@@ -1879,30 +1883,15 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
       total: 3,
       page: 1,
     } as unknown as AdminListPage<AdminRow>)
-    // 只走 groups.listModels 与 channelAdmin.listChannelModels，未触碰分组/用户等其它端口。
+    // 列表只走 groups.listModels：渠道目录 stub 未被调用，且不产出 protocolId。
+    expect(channelCalls).toBe(0)
     expect(groups.calls).toEqual([])
     expect(groups.channelCalls).toEqual([])
   })
 
-  test('listLogicalModels 在渠道目录不可读时不伪造协议 id，模型目录仍可用', async () => {
-    const groups = fakeGroups([
-      model({ id: 'lm-1', source_channel_model_id: 'cm-1' }),
-    ])
-    const fallback = {} as AdminPorts
-    const ports = createAdminCapabilityPorts(
-      fakePolicySettings(new Map()).port,
-      {} as never,
-      {} as never,
-      groups.port,
-      {} as never,
-      {} as never,
-      {} as never,
-      { listChannelModels: async () => { throw { kind: 'unavailable', message: 'down' } } } as never,
-      {} as never,
-      unusedWorkbench,
-      fakeProtocol,
-      fallback,
-    )
+  test('listLogicalModels 不依赖渠道目录：渠道 stub 抛错时模型目录仍原样返回', async () => {
+    const groups = fakeGroups([model({ id: 'lm-1' })])
+    const ports = portsWithChannelStub(groups.port, { listChannelModels: async () => { throw { kind: 'unavailable', message: 'down' } } })
 
     const page = await ports.listLogicalModels()
     expect(page?.rows[0]).not.toHaveProperty('protocolId')
@@ -1928,7 +1917,14 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
       name: 'GPT X',
       capability: 'chat',
       enabled: true,
+      sort_order: 2,
       revision_sequence: 4,
+      active_revision_id: 'rev-4',
+      unit_price_microcredits: 100,
+      input_price_microcredits: 200,
+      output_price_microcredits: 300,
+      cached_price_microcredits: 40,
+      cache_write_price_microcredits: 20,
       updated_at: '2026-12-20T10:00:00Z',
     },
     revision: {
@@ -1986,16 +1982,16 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
         description: '',
         capability: 'chat',
         enabled: true,
-        sortOrder: 0,
+        sortOrder: 2,
         pricePolicy: '',
         billingMode: '',
-        unitPriceMicrocredits: 0,
-        inputPriceMicrocredits: 0,
-        outputPriceMicrocredits: 0,
-        cachedPriceMicrocredits: 0,
-        cacheWritePriceMicrocredits: 0,
+        unitPriceMicrocredits: 100,
+        inputPriceMicrocredits: 200,
+        outputPriceMicrocredits: 300,
+        cachedPriceMicrocredits: 40,
+        cacheWritePriceMicrocredits: 20,
         revisionSequence: 4,
-        activeRevisionId: '',
+        activeRevisionId: 'rev-4',
         updatedAt: '2026-12-20T10:00:00Z',
       },
       revision: {
@@ -2051,7 +2047,14 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
         name: 'Bare',
         capability: 'text',
         enabled: false,
+        sort_order: 0,
         revision_sequence: 0,
+        active_revision_id: '',
+        unit_price_microcredits: 0,
+        input_price_microcredits: 0,
+        output_price_microcredits: 0,
+        cached_price_microcredits: 0,
+        cache_write_price_microcredits: 0,
         updated_at: '2026-12-19T00:00:00Z',
       },
     } as unknown as AdminLogicalModelDetailDTO)

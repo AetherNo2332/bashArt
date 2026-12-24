@@ -69,11 +69,11 @@ function spec(partial: Partial<CapabilitySpec>): CapabilitySpec {
   return { version: 1, capability: 'image', operations: [], inputs: {}, options: {}, resolutions: [], ...partial }
 }
 
-async function mount(value: CapabilitySpec | null) {
+async function mount(value: CapabilitySpec | null, invalid = false) {
   const host = win.document.createElement('div')
   win.document.body.appendChild(host)
   const root = _createRoot(host as unknown as HTMLDivElement)
-  const element: ReactElement = _createElement(CapabilitySummary, { spec: value })
+  const element: ReactElement = _createElement(CapabilitySummary, { spec: value, invalid })
   await _act(async () => {
     root.render(element)
   })
@@ -108,6 +108,18 @@ describe('CapabilitySummary 创作端能力摘要', () => {
       expect(blank.host.textContent).toContain(zh['admin.logicalModel.summary.basic'])
     } finally {
       await blank.cleanup()
+    }
+  })
+
+  test('invalid 显式显示「规格不可用」，即使 spec=null 也不回退基础能力', async () => {
+    const zh = (await import('../../messages/zh-CN')).default
+    const view = await mount(null, true)
+    try {
+      expect(view.host.textContent).toContain(zh['admin.logicalModel.summary.invalid'])
+      expect(view.host.textContent).not.toContain(zh['admin.logicalModel.summary.basic'])
+      expect(view.host.querySelectorAll('span.inline-flex')).toHaveLength(0)
+    } finally {
+      await view.cleanup()
     }
   })
 

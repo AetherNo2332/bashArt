@@ -51,9 +51,17 @@ function tokenKey(token: SummaryToken): string {
   return `${token.kind}:${token.name}`
 }
 
-/** 列表「创作端能力」摘要：operations + 参考素材区间 + 参数值域 / 范围；空规格展示基础能力。 */
-export function CapabilitySummary(props: { spec: CapabilitySpec | null | undefined }) {
+/**
+ * 列表「创作端能力」摘要：operations + 参考素材区间 + 参数值域 / 范围。
+ * - 无规格载荷（无 active revision）→ 基础能力；
+ * - 有 active revision 但规格载荷非法 / 形状不符（`invalid`）→ 显式「规格不可用」，不回退基础能力；
+ * - 有效规格 → 派生标签（空 tokens 仍展示基础能力）。
+ */
+export function CapabilitySummary(props: { spec: CapabilitySpec | null | undefined; invalid?: boolean }) {
   const t = useT()
+  if (props.invalid) {
+    return <span className="text-caption text-danger">{t('admin.logicalModel.summary.invalid')}</span>
+  }
   const tokens = summarizeCapabilitySpec(props.spec)
   if (tokens.length === 0) {
     return <span className="text-caption text-muted">{t('admin.logicalModel.summary.basic')}</span>

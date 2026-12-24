@@ -6,9 +6,11 @@ import type { LogicalSimulationResult } from '../../model/types'
 
 /**
  * 逻辑模型列表挂载回归：
- * - 列表渲染行（名称 / code / 能力标签 / 启用状态）；
- * - 点击「模拟线路」打开模拟对话框，操作与派生输入控件随详情规格出现；
- * - 不接真实后端，端口经注入 fake 覆盖。
+ * - 列表摘要由行内 capabilitySpecJson 派生，不逐行读详情、不做缓存 / 降级；
+ * - 有 active revision 但规格非法时显式「规格不可用」；
+ * - 详情读取失败时点击编辑 / 模拟只落错误 Notice，不打开编辑器 / 模拟框；
+ * - 规格无法派生模拟意图时显式 Notice；价格单元由行内单价直接展示。
+ * 不接真实后端，端口经注入 fake 覆盖。
  */
 
 const win = new Window({ url: 'http://localhost:5274/admin/logical-models' })
@@ -79,7 +81,9 @@ const SPEC_JSON = JSON.stringify({
   resolutions: [],
 })
 
-function detail() {
+const BAD_SPEC_JSON = '{bad json'
+
+function detail(specJson: string = SPEC_JSON) {
   return {
     model: {
       id: 'lm-1',
@@ -101,7 +105,7 @@ function detail() {
       activeRevisionId: 'rev-1',
       updatedAt: '',
     },
-    revision: { id: 'rev-1', version: 1, capabilitySpecJson: SPEC_JSON, defaultOptionsJson: '{}' },
+    revision: { id: 'rev-1', version: 1, capabilitySpecJson: specJson, defaultOptionsJson: '{}' },
     routeAvailable: true,
     routeError: '',
     capabilitySourceError: '',
@@ -137,15 +141,19 @@ function result(): LogicalSimulationResult {
   }
 }
 
+type DetailBehavior = 'ok' | 'throw' | 'null'
+
 interface Mounted {
   host: HTMLDivElement
   root: { unmount: () => void }
   dialog: () => HTMLElement | null
-  simulateButton: () => HTMLButtonElement | undefined
+  row: (name: string) => HTMLTableRowElement
+  click: (row: HTMLTableRowElement, text: string) => Promise<void>
+  detailCalls: string[]
 }
 
-async function mount() {
-  const detailView = detail()
+async function mount(behaviors: Record<string, DetailBehavior> = {}) {
+  const detailCalls: string[] = []
   const ports: AdminPorts = {
     ...createUnavailableAdminPorts(),
     listModels: async () => ({ rows: [], total: 0, page: 1 }),
@@ -156,7 +164,14 @@ async function mount() {
         code: 'image-hero',
         capability: 'image',
         status: 'enabled',
+        icon: 'sparkles',
+        description: '封面模型',
+        sortOrder: 2,
+        pricePolicy: 'channel',
+        billingMode: 'fixed_request',
+        unitPriceMicrocredits: 120,
         activeRevisionId: 'rev-1',
+        capabilitySpecJson: SPEC_JSON,
         routeViews: [{
           routeId: 'route-1',
           channelModelId: 'cm-1',
@@ -169,9 +184,67 @@ async function mount() {
           capabilityConflict: false,
           reason: '',
         }],
+        revision: 1,
       },
-    ], total: 1, page: 1 }),
-    getLogicalModelDetail: async () => detailView,
+      {
+        id: 'lm-2',
+        name: 'Broken Hero',
+        code: 'broken-hero',
+        capability: 'image',
+        status: 'disabled',
+        icon: '',
+        description: '',
+        sortOrder: 0,
+        pricePolicy: 'channel',
+        billingMode: 'fixed_request',
+        unitPriceMicrocredits: 30,
+        activeRevisionId: 'rev-2',
+        capabilitySpecJson: BAD_SPEC_JSON,
+        routeViews: [],
+        revision: 1,
+      },
+      {
+        id: 'lm-3',
+        name: 'No Revision',
+        code: 'no-revision',
+        capability: 'image',
+        status: 'disabled',
+        icon: '',
+        description: '',
+        sortOrder: 0,
+        pricePolicy: '',
+        billingMode: '',
+        unitPriceMicrocredits: 0,
+        activeRevisionId: '',
+        capabilitySpecJson: '',
+        routeViews: [],
+        revision: 0,
+      },
+      {
+        id: 'lm-4',
+        name: 'Bad Intent',
+        code: 'bad-intent',
+        capability: 'image',
+        status: 'disabled',
+        icon: '',
+        description: '',
+        sortOrder: 0,
+        pricePolicy: 'channel',
+        billingMode: 'fixed_request',
+        unitPriceMicrocredits: 50,
+        activeRevisionId: 'rev-4',
+        capabilitySpecJson: BAD_SPEC_JSON,
+        routeViews: [],
+        revision: 1,
+      },
+    ], total: 4, page: 1 }),
+    getLogicalModelDetail: async (id: string) => {
+      detailCalls.push(id)
+      const mode = behaviors[id] ?? 'null'
+      if (mode === 'throw') throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
+      if (mode === 'ok') return detail(id === 'lm-4' ? BAD_SPEC_JSON : SPEC_JSON)
+      return null
+    },
     simulateLogicalModel: async () => result(),
   }
   const host = win.document.createElement('div')
@@ -185,37 +258,98 @@ async function mount() {
     for (let i = 0; i < 8; i += 1) await Promise.resolve()
   })
   const dialog = () => win.document.querySelector('[role="dialog"]') as HTMLElement | null
-  const simulateButton = () =>
-    Array.from(win.document.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('模拟线路'),
-    ) as HTMLButtonElement | undefined
-  return { host, root, dialog, simulateButton }
-}
-
-async function click(target: HTMLElement) {
-  await _act(async () => {
-    target.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
-  })
-  await _act(async () => {
-    for (let i = 0; i < 8; i += 1) await Promise.resolve()
-  })
+  const row = (name: string) =>
+    Array.from(win.document.querySelectorAll('tr')).find((r) => r.textContent?.includes(name)) as unknown as HTMLTableRowElement
+  const click = async (targetRow: HTMLTableRowElement, text: string) => {
+    const button = Array.from(targetRow.querySelectorAll('button')).find((b) => b.textContent?.includes(text)) as HTMLButtonElement
+    await _act(async () => {
+      button.dispatchEvent(new win.MouseEvent('click', { bubbles: true }) as unknown as Event)
+    })
+    await _act(async () => {
+      for (let i = 0; i < 8; i += 1) await Promise.resolve()
+    })
+  }
+  return { host, root, dialog, row, click, detailCalls }
 }
 
 describe('LogicalModelsPane 挂载', () => {
-  test('列表渲染行名称 / code / 能力与启用状态，点击模拟线路打开对话框', async () => {
-    const view = await mount()
+  test('行内摘要由 capabilitySpecJson 派生，挂载时不读详情；价格直接展示，无降级文案', async () => {
+    const view = await mount({ 'lm-1': 'ok' })
+    const zh = (await import('../../messages/zh-CN')).default
     try {
       const body = win.document.body.textContent ?? ''
       expect(body).toContain('Image Hero')
       expect(body).toContain('image-hero')
-      const zh = (await import('../../messages/zh-CN')).default
-      expect(body).toContain(zh['admin.logicalModel.status.available'])
+      // 摘要标签来自行内 SPEC_JSON，未二次读详情。
+      expect(body).toContain(zh['admin.logicalModel.operation.text_to_image'])
+      expect(view.detailCalls).toHaveLength(0)
+      // 价格单元直接展示行内单价。
+      expect(body).toContain('120')
+      expect(body).not.toContain('价格明细见编辑详情')
+      // 无 active revision → 基础能力。
+      expect(body).toContain(zh['admin.logicalModel.summary.basic'])
+      // 有 active revision 但规格非法 → 显式规格不可用。
+      expect(body).toContain(zh['admin.logicalModel.summary.invalid'])
+    } finally {
+      await _act(async () => view.root.unmount())
+      view.host.remove()
+    }
+  })
 
-      await click(view.simulateButton()!)
+  test('点击模拟线路：有效规格打开模拟对话框', async () => {
+    const view = await mount({ 'lm-1': 'ok' })
+    const zh = (await import('../../messages/zh-CN')).default
+    try {
+      await view.click(view.row('Image Hero'), '模拟')
       const dialog = view.dialog()
       expect(dialog).not.toBeNull()
       expect(dialog?.textContent).toContain(zh['admin.logicalModel.operation'])
       expect(dialog?.textContent).toContain('image')
+    } finally {
+      await _act(async () => view.root.unmount())
+      view.host.remove()
+    }
+  })
+
+  test('详情读取失败：点击编辑 / 模拟只落错误 Notice，不打开编辑器或模拟框', async () => {
+    const view = await mount({ 'lm-2': 'throw' })
+    const zh = (await import('../../messages/zh-CN')).default
+    try {
+      await view.click(view.row('Broken Hero'), '编辑')
+      let body = win.document.body.textContent ?? ''
+      expect(body).toContain('denied')
+      expect(body).not.toContain(zh['admin.logicalModel.edit'])
+      expect(view.dialog()).toBeNull()
+
+      await view.click(view.row('Broken Hero'), '模拟')
+      body = win.document.body.textContent ?? ''
+      expect(view.dialog()).toBeNull()
+    } finally {
+      await _act(async () => view.root.unmount())
+      view.host.remove()
+    }
+  })
+
+  test('详情返回 null：点击编辑不打开编辑器', async () => {
+    const view = await mount({ 'lm-3': 'null' })
+    const zh = (await import('../../messages/zh-CN')).default
+    try {
+      await view.click(view.row('No Revision'), '编辑')
+      expect(win.document.body.textContent ?? '').not.toContain(zh['admin.logicalModel.edit'])
+      expect(view.dialog()).toBeNull()
+    } finally {
+      await _act(async () => view.root.unmount())
+      view.host.remove()
+    }
+  })
+
+  test('规格无法派生模拟意图时显示显式 Notice，不打开模拟框', async () => {
+    const view = await mount({ 'lm-4': 'ok' })
+    const zh = (await import('../../messages/zh-CN')).default
+    try {
+      await view.click(view.row('Bad Intent'), '模拟')
+      expect(win.document.body.textContent ?? '').toContain(zh['admin.logicalModel.simulationUnavailable'])
+      expect(view.dialog()).toBeNull()
     } finally {
       await _act(async () => view.root.unmount())
       view.host.remove()

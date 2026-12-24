@@ -193,25 +193,6 @@ export function logicalModelDraftFromDetail(detail: LogicalModelDetailView): Log
   }
 }
 
-export function logicalModelDraftFromRow(row: AdminRow): LogicalModelFormDraft {
-  const capability = String(row.capability ?? 'image')
-  const draft = newLogicalModelDraft(Number(row.sortOrder ?? 0))
-  return {
-    ...draft,
-    code: String(row.code ?? ''),
-    name: String(row.name ?? ''),
-    icon: String(row.icon ?? ''),
-    description: String(row.description ?? ''),
-    capability,
-    enabled: row.status !== 'disabled',
-    pricePolicy: String(row.pricePolicy ?? draft.pricePolicy),
-    billingMode: String(row.billingMode ?? draft.billingMode),
-    capabilitySpecJson: capability === draft.capability
-      ? draft.capabilitySpecJson
-      : JSON.stringify(emptyCapabilitySpec(capability), null, 2),
-  }
-}
-
 export function simulationIntentFromDetail(detail: LogicalModelDetailView): LogicalSimulationIntent | null {
   const spec = parseCapabilitySpec(detail.revision?.capabilitySpecJson ?? '')
   if (!spec) return null

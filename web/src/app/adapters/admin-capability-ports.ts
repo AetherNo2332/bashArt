@@ -1246,9 +1246,9 @@ function groupToRow(group: UserGroup): AdminRow {
 
 /**
  * logicalmodel 后台详情 wire → admin 域编辑视图。
- * 仅做 snake_case→camelCase 形状搬运：路由 revision id、SKU 价格字段逐项归一；
- * 可用性投影字段（routeAvailable / routeError / capabilitySourceError）原样透传。
- * 缺省 revision 保持 undefined，缺集合按空数组（UI 不必判空）。
+ * 仅做 snake_case→camelCase 形状搬运：必填的模型字段（排序 / 单价五项 / active revision）
+ * 直取不兜底；wire omitempty 的文本字段（icon / description / pricePolicy / billingMode /
+ * 可用性错误）与缺集合按空串 / 空数组归一。可用性投影字段原样透传。
  */
 function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDetailView {
   return {
@@ -1260,16 +1260,16 @@ function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDeta
       description: dto.model.description ?? '',
       capability: dto.model.capability,
       enabled: dto.model.enabled,
-      sortOrder: dto.model.sort_order ?? 0,
+      sortOrder: dto.model.sort_order,
       pricePolicy: dto.model.price_policy ?? '',
       billingMode: dto.model.billing_mode ?? '',
-      unitPriceMicrocredits: dto.model.unit_price_microcredits ?? 0,
-      inputPriceMicrocredits: dto.model.input_price_microcredits ?? 0,
-      outputPriceMicrocredits: dto.model.output_price_microcredits ?? 0,
-      cachedPriceMicrocredits: dto.model.cached_price_microcredits ?? 0,
-      cacheWritePriceMicrocredits: dto.model.cache_write_price_microcredits ?? 0,
+      unitPriceMicrocredits: dto.model.unit_price_microcredits,
+      inputPriceMicrocredits: dto.model.input_price_microcredits,
+      outputPriceMicrocredits: dto.model.output_price_microcredits,
+      cachedPriceMicrocredits: dto.model.cached_price_microcredits,
+      cacheWritePriceMicrocredits: dto.model.cache_write_price_microcredits,
       revisionSequence: dto.model.revision_sequence,
-      activeRevisionId: dto.model.active_revision_id ?? '',
+      activeRevisionId: dto.model.active_revision_id,
       updatedAt: dto.model.updated_at,
     },
     revision:
@@ -2596,54 +2596,41 @@ export function createAdminCapabilityPorts(
 
     async listLogicalModels(): Promise<AdminListPage<AdminRow> | ModelCatalogUnavailable> {
       const items = await groups.listModels()
-      // 能力事实归渠道：逻辑模型投影只带 source_channel_model_id，协议 id 由渠道模型目录按 id 查得。
-      // 渠道目录读取失败时不伪造协议来源，发布弹窗据缺省的 protocolId 降级为 Textarea。
-      let protocolByChannelModel = new Map<string, string>()
-      try {
-        const channelModels = await channelAdmin.listChannelModels()
-        protocolByChannelModel = new Map(
-          channelModels.map((model) => [model.channel_model_id, model.protocol]),
-        )
-      } catch {
-        // 非致命：渠道目录不可用时保留模型目录，仅不携带协议 id。
-      }
+      // 列表行只做 wire 投影：规格载荷随 active revision 随行透传（capability_spec_json），
+      // 不二次读详情、不按 id#revision 缓存、不做失败降级；协议来源不在本轴伪造。
       return {
-        rows: items.map((m) => {
-          const protocolId = m.source_channel_model_id
-            ? protocolByChannelModel.get(m.source_channel_model_id)
-            : undefined
-          return {
-            id: m.id,
-            name: m.name,
-            code: m.code,
-            capability: m.capability,
-            status: m.enabled ? 'enabled' : 'disabled',
-            icon: '',
-            description: '',
-            sortOrder: 0,
-            pricePolicy: m.price_policy ?? '',
-            billingMode: m.billing_mode ?? '',
-            activeRevisionId: m.active_revision_id ?? '',
-            routeAvailable: m.route_available ?? false,
-            routeError: m.route_error ?? '',
-            capabilitySourceError: m.capability_source_error ?? '',
-            routeViews: (m.routes ?? []).map((route) => ({
-              routeId: route.route_id,
-              channelModelId: route.channel_model_id,
-              channelId: route.channel_id,
-              enabled: route.enabled,
-              priority: route.priority,
-              weight: route.weight,
-              channelEnabled: route.channel_enabled,
-              channelModelEnabled: route.channel_model_enabled,
-              capabilityConflict: route.capability_conflict ?? false,
-              reason: route.reason ?? '',
-            })),
-            revision: m.revision_sequence,
-            time: m.updated_at,
-            ...(protocolId ? { protocolId } : {}),
-          }
-        }),
+        rows: items.map((m) => ({
+          id: m.id,
+          name: m.name,
+          code: m.code,
+          capability: m.capability,
+          status: m.enabled ? 'enabled' : 'disabled',
+          icon: m.icon ?? '',
+          description: m.description ?? '',
+          sortOrder: m.sort_order,
+          pricePolicy: m.price_policy ?? '',
+          billingMode: m.billing_mode ?? '',
+          unitPriceMicrocredits: m.unit_price_microcredits,
+          activeRevisionId: m.active_revision_id ?? '',
+          capabilitySpecJson: m.capability_spec_json ?? '',
+          routeAvailable: m.route_available ?? false,
+          routeError: m.route_error ?? '',
+          capabilitySourceError: m.capability_source_error ?? '',
+          routeViews: (m.routes ?? []).map((route) => ({
+            routeId: route.route_id,
+            channelModelId: route.channel_model_id,
+            channelId: route.channel_id,
+            enabled: route.enabled,
+            priority: route.priority,
+            weight: route.weight,
+            channelEnabled: route.channel_enabled,
+            channelModelEnabled: route.channel_model_enabled,
+            capabilityConflict: route.capability_conflict ?? false,
+            reason: route.reason ?? '',
+          })),
+          revision: m.revision_sequence,
+          time: m.updated_at,
+        })),
         total: items.length,
         page: 1,
       }
