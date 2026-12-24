@@ -696,3 +696,18 @@ task         :  只存 ref1..N + 冻结 settings + fingerprint
 | `2026-12-14-agent-session-management.md` | 面板协议冻结、会话持久化、M0–M6 施工排程 |
 | `creationplatform-decommission-decision-2026-12-12.md` | 消费方清单、A/B/C 判定、能力包补口、不投入清单 |
 | `creationplatform-external-facade-decision-2026-12-12.md` | 薄层门面边界、迁移顺序、防回涨守卫 |
+
+---
+
+## 协作与施工纪律（三层派工 / 多 agent 施工，2026-12-24 硬约束）
+
+适用：任何由总控 agent 派发的多面/多波次施工。与 §10 写域纪律并行生效。
+
+1. **三层派工**：任何面、任何波次一律「**总控 → 面控 agent → 施工子 agent**」。总控先任命面控主 agent，由面控接该面裁定、把该面拆成窄写域施工子 agent（同一文件只归一个子 agent）、盯进度、处理卡点、汇总并复跑本面验收；**总控不直派施工子 agent**。
+2. **集成专项化**：集成者工作单设「**专项集成 agent**」统一 owner——`assembly/**`、`cmd/**`、`scripts/arch/**` 与守卫、`web/scripts/guard*.mjs`、声明三件套、根配置，以及按包显式路径的 git 提交；总控只任命与监督确认。
+3. **移交落档**：需移交专项会话 / 外部环境 / 排除面的事项必须落进**专项移交文档**（`admin-handoff-*.md` 类：对象、现状、需求、证据、验收·退出条件、状态），不得在裁定表里口头悬置；裁定表与待办表只留指针。
+4. **先合同后并行**：跨包接口形状（金额类型、`referenceKey` 入参、DTO 字段、端口方法集）必须在裁定/合同阶段钉死再并行施工；否则必出事后「跨包端口对齐」返工。
+5. **上下文纪律**：施工子 agent 只带本面裁定行 + 相关文件清单 + 验收命令，不重复灌全量背景文档；文档状态只在**单一总账**更新一次；子 agent 验收按包跑（`go test ./capability/<pkg>/...` + `arch --scope`），全量 `go build ./...` / `arch` 只在跨包集成时跑一次。
+6. **写域纪律**（引用 §10 与 §2）：共享文件单 owner、子 agent 禁 git 写（不 add/commit/rebase/reset/checkout/stash）、不新建 `*.md`、不碰排除面（agent/skills 族、model/logicalmodel/channel/provider-catalog/model-defaults、channeladmin 写域、workbench/drama/ecommerce 等）；无兼容层/双读/deprecated/过渡开关。
+7. **面控 checkpoint**：面过宽或久未产出可验证交付时，总控要求面控/施工立刻 checkpoint（保留工作区改动、停扩展、按模板回报已完成项+未完成项+拆分建议），再由面控拆窄重派，不硬扛。
+8. **文档 owner**：账本/移交类文档由总控指定的「账本文档面控」统一维护（唯一写域 `docs/**`），其他 agent 只回报不改。
