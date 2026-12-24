@@ -33,9 +33,38 @@
       "required": ["reason", "summary", "replaces_through_index", "tokens_before", "tokens_after"],
       "type": "object"
     },
+    "CompactionIdentityRef": {
+      "additionalProperties": false,
+      "description": "Opaque provider-supplied compaction identity values; the host records them without parsing or interpreting provider-private continuity data.",
+      "properties": {
+        "compaction_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "continuity_ref": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": ["compaction_id", "continuity_ref"],
+      "type": "object"
+    },
     "CompactionReason": {
       "enum": ["budget", "overflow", "manual"],
       "type": "string"
+    },
+    "CompactionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "$ref": "#/$defs/CompactionCandidate"
+        },
+        "ref": {
+          "$ref": "#/$defs/CompactionIdentityRef"
+        }
+      },
+      "required": ["candidate", "ref"],
+      "type": "object"
     },
     "ContentPart": {
       "oneOf": [
@@ -362,6 +391,23 @@
     "ReasoningLevel": {
       "enum": ["minimal", "low", "medium", "high", "xhigh", "max"],
       "type": "string"
+    },
+    "RpcError": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": ["code", "message"],
+      "type": "object"
     },
     "StopReason": {
       "enum": ["stop", "tool_use", "length"],

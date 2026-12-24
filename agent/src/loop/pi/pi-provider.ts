@@ -21,8 +21,8 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { BridgeError } from "../../bridge.js";
 import type { Lease, Snapshot, Usage as WireUsage } from "../../frames.js";
-import type { LoopOutcome, LoopRunInput } from "../contract/generated.js";
-import type { LoopCompactionRef, LoopHost, LoopProvider } from "../contract/ports.js";
+import type { CompactionIdentityRef, LoopOutcome, LoopRunInput } from "../contract/generated.js";
+import type { LoopHost, LoopProvider } from "../contract/ports.js";
 import { HostLoopSession, type HostLoopSessionOptions } from "../host/run-session.js";
 import { createHostModelStream } from "./model-adapter.js";
 import type { ModelStepBridge, RunModelStream } from "./model-port.js";
@@ -384,11 +384,11 @@ export class PiLoopProvider implements LoopProvider {
       ...(result.estimatedTokensAfter !== undefined ? { tokensAfter: result.estimatedTokensAfter } : {}),
       branchEntryIds,
     });
-    const ref: LoopCompactionRef = {
+    const ref: CompactionIdentityRef = {
       compaction_id: candidate.compactionId,
       continuity_ref: candidate.throughEntryId,
     };
-    await host.compact(neutralCompactionCandidate(candidate), ref, signal);
+    await host.compact({ candidate: neutralCompactionCandidate(candidate), ref }, signal);
     return outcome;
   }
 }

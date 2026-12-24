@@ -112,16 +112,16 @@ test("host compaction preserves provider identity, throughEntryId and confirmed_
       messages: [{ role: "user", parts: [{ type: "text", text: "hi" }] }],
       tools: [],
     });
-    await host.compact?.(
-      {
+    await host.compact?.({
+      candidate: {
         reason: "budget",
         summary: "sum",
         replaces_through_index: 1,
         tokens_before: 900,
         tokens_after: 100,
       },
-      { compaction_id: "cmp_exact_identity", continuity_ref: "e2" },
-    );
+      ref: { compaction_id: "cmp_exact_identity", continuity_ref: "e2" },
+    });
     return { status: "succeeded", final_text: turn.text };
   });
   const session = new HostLoopSession({
@@ -262,16 +262,16 @@ test("tool coordinator failure blocks compaction before the bridge is called", a
     const execution = await host.executeTool({ call_id: "missing", name: "tool.a", args: {} });
     assert.equal(execution.is_error, true);
     try {
-      await host.compact?.(
-        {
+      await host.compact?.({
+        candidate: {
           reason: "budget",
           summary: "must not send",
           replaces_through_index: 0,
           tokens_before: 100,
           tokens_after: 10,
         },
-        { compaction_id: "cmp_should_not_send", continuity_ref: "e1" },
-      );
+        ref: { compaction_id: "cmp_should_not_send", continuity_ref: "e1" },
+      });
     } catch (error) {
       rejectReason = error instanceof Error ? error.message : String(error);
     }
@@ -319,16 +319,16 @@ test("unconfirmed outbox event blocks compaction submission", async () => {
     const outbox = (sessionRef as unknown as { outbox?: EventOutbox }).outbox;
     outbox?.add("review:outbox", 0, { kind: "status", status: "started" });
     try {
-      await host.compact?.(
-        {
+      await host.compact?.({
+        candidate: {
           reason: "budget",
           summary: "must not send",
           replaces_through_index: 0,
           tokens_before: 100,
           tokens_after: 10,
         },
-        { compaction_id: "cmp_should_not_send", continuity_ref: "e1" },
-      );
+        ref: { compaction_id: "cmp_should_not_send", continuity_ref: "e1" },
+      });
     } catch (error) {
       rejected = error instanceof Error && /not confirmed/i.test(error.message);
     }
@@ -366,12 +366,14 @@ test("host compaction requires provider identity and never invents a fallback co
   const provider = providerWith(async (_input, host) => {
     try {
       await host.compact?.({
-        reason: "budget",
-        summary: "no identity",
-        replaces_through_index: 0,
-        tokens_before: 100,
-        tokens_after: 10,
-      });
+        candidate: {
+          reason: "budget",
+          summary: "no identity",
+          replaces_through_index: 0,
+          tokens_before: 100,
+          tokens_after: 10,
+        },
+      } as never);
     } catch (error) {
       rejectedMessage = error instanceof Error ? error.message : String(error);
     }
@@ -387,7 +389,7 @@ test("host compaction requires provider identity and never invents a fallback co
   try {
     const outcome = await session.execute(new AbortController().signal);
     assert.equal(compactionCalls, 0);
-    assert.match(rejectedMessage, /identity reference is required/i);
+    assert.match(rejectedMessage, /\$\.ref: is required/);
     assert.equal(outcome.status, "failed");
     if (outcome.status === "failed") assert.equal(outcome.error.code, "invalid_value");
   } finally {

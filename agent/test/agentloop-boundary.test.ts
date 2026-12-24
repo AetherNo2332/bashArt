@@ -89,7 +89,6 @@ test("agentloop boundary guard catches hand-written DTO and enum fixtures inside
 });
 
 test("Pi imports and Pi SDK type names stay inside loop/pi", () => {
-  const guardedDirs = ["worker", "loop/host", "scheduler", "agentcore"];
   const piTypeNames = [
     "AssistantMessage",
     "SessionEntry",
@@ -109,18 +108,17 @@ test("Pi imports and Pi SDK type names stay inside loop/pi", () => {
   const piImport = /from\s+["']@earendil-works\//;
   const piType = new RegExp(`\\b(${piTypeNames.join("|")})\\b`);
   const violations: string[] = [];
-  for (const dir of guardedDirs) {
-    for (const file of walk(join(srcRoot, ...dir.split("/")))) {
-      const rel = relative(srcRoot, file).split(sep).join("/");
-      const text = readFileSync(file, "utf8");
-      for (const [label, pattern] of [
-        ["Pi import", piImport],
-        ["Pi SDK type", piType],
-      ] as const) {
-        for (const match of text.matchAll(new RegExp(pattern.source, "g"))) {
-          const line = text.slice(0, match.index).split("\n").length;
-          violations.push(`${rel}:${line}: ${label} ${match[0]}`);
-        }
+  for (const file of walk(srcRoot)) {
+    const rel = relative(srcRoot, file).split(sep).join("/");
+    if (rel.startsWith("loop/pi/")) continue;
+    const text = readFileSync(file, "utf8");
+    for (const [label, pattern] of [
+      ["Pi import", piImport],
+      ["Pi SDK type", piType],
+    ] as const) {
+      for (const match of text.matchAll(new RegExp(pattern.source, "g"))) {
+        const line = text.slice(0, match.index).split("\n").length;
+        violations.push(`${rel}:${line}: ${label} ${match[0]}`);
       }
     }
   }

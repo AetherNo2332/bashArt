@@ -15,7 +15,7 @@ import type {
 } from "../../frames.js";
 import { ERROR_CODES } from "../contract/generated.js";
 import type {
-  CompactionCandidate,
+  CompactionRequest,
   ContentPart,
   ExecuteToolInput,
   LoopOutcome,
@@ -24,7 +24,7 @@ import type {
   TranscriptMessage,
 } from "../contract/generated.js";
 import { assertLoopContract } from "../contract/validate.js";
-import type { LoopCompactionRef, LoopHost, LoopProvider } from "../contract/ports.js";
+import type { LoopHost, LoopProvider } from "../contract/ports.js";
 import { RunFailure, toTerminalError } from "../../worker/run-error.js";
 import type { RunOutcome, RunSession } from "../../worker/run-types.js";
 import { CheckpointGate, type CheckpointCandidate } from "./checkpoint.js";
@@ -343,11 +343,8 @@ export class HostLoopSession implements RunSession {
       executeTool: (input, requestSignal) => this.executeTool(input, requestSignal),
       ...(bridge.compaction
         ? {
-            compact: (
-              candidate: CompactionCandidate,
-              refOrSignal?: LoopCompactionRef | AbortSignal,
-              requestSignal?: AbortSignal,
-            ) => this.compact(candidate, refOrSignal, requestSignal),
+            compact: (request: CompactionRequest, requestSignal?: AbortSignal) =>
+              this.compact(request, requestSignal),
           }
         : {}),
     };
@@ -413,25 +410,10 @@ export class HostLoopSession implements RunSession {
     };
   }
 
-  private async compact(
-    candidate: CompactionCandidate,
-    refOrSignal?: LoopCompactionRef | AbortSignal,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    assertLoopContract("CompactionCandidate", candidate);
-    const isSignal = (value: unknown): value is AbortSignal =>
-      typeof value === "object" && value !== null && typeof (value as { aborted?: unknown }).aborted === "boolean";
-    const ref = refOrSignal !== undefined && !isSignal(refOrSignal) ? refOrSignal : undefined;
-    const effectiveSignal = isSignal(refOrSignal) ? refOrSignal : signal;
-    if (!ref) {
-      throw new RunFailure("invalid_value", "provider compaction identity reference is required");
-    }
-    if (
-      typeof ref.compaction_id !== "string" ||
-      ref.compaction_id.trim() === "" ||
-      typeof ref.continuity_ref !== "string" ||
-      ref.continuity_ref.trim() === ""
-    ) {
+  private async compact(request: CompactionRequest, signal?: AbortSignal): Promise<void> {
+    assertLoopContract("CompactionRequest", request);
+    const { candidate, ref } = request;
+    if (ref.compaction_id.trim() === "" || ref.continuity_ref.trim() === "") {
       throw new RunFailure("invalid_value", "compaction identity reference is invalid");
     }
     const gate = this.checkpointGate;
@@ -442,7 +424,7 @@ export class HostLoopSession implements RunSession {
     // before submitting a checkpoint candidate. Provider-side compaction must
     // never outrun these authoritative checks.
     if (this.outbox) {
-      await this.outbox.flush(effectiveSignal ?? this.sessionSignal);
+      await this.outbox.flush(signal ?? this.sessionSignal);
       if (this.outbox.pendingCount > 0) {
         throw new RunFailure("unavailable", "events were not confirmed by the server", true);
       }
@@ -471,7 +453,7 @@ export class HostLoopSession implements RunSession {
       this.options.lease,
       legacy,
       this.outbox?.confirmedSeq ?? 0,
-      effectiveSignal ?? this.sessionSignal,
+      signal ?? this.sessionSignal,
     );
   }
 

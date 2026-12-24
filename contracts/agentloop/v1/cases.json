@@ -309,6 +309,48 @@
       }
     },
     {
+      "name": "compaction identity ref carries opaque provider values",
+      "type": "CompactionIdentityRef",
+      "value": {
+        "compaction_id": "cmp_01",
+        "continuity_ref": "opaque-ref-1"
+      }
+    },
+    {
+      "name": "compaction request pairs candidate and identity ref",
+      "type": "CompactionRequest",
+      "value": {
+        "candidate": {
+          "reason": "budget",
+          "summary": "earlier steps summarized",
+          "replaces_through_index": 2,
+          "tokens_before": 90000,
+          "tokens_after": 12000
+        },
+        "ref": {
+          "compaction_id": "cmp_01",
+          "continuity_ref": "opaque-ref-1"
+        }
+      }
+    },
+    {
+      "name": "rpc error without optional retryable",
+      "type": "RpcError",
+      "value": {
+        "code": "invalid_value",
+        "message": "bad request"
+      }
+    },
+    {
+      "name": "rpc error with retryable",
+      "type": "RpcError",
+      "value": {
+        "code": "unavailable",
+        "message": "temporary outage",
+        "retryable": true
+      }
+    },
+    {
       "name": "loop capabilities handshake",
       "type": "LoopCapabilities",
       "value": {
@@ -602,6 +644,96 @@
         "messages": [],
         "tools": [],
         "max_output_tokens": 0
+      }
+    },
+    {
+      "name": "compaction identity ref rejects empty compaction_id",
+      "type": "CompactionIdentityRef",
+      "reason": "compaction_id must be non-empty",
+      "value": {
+        "compaction_id": "",
+        "continuity_ref": "opaque-ref-1"
+      }
+    },
+    {
+      "name": "compaction identity ref rejects unknown field",
+      "type": "CompactionIdentityRef",
+      "reason": "strict object",
+      "value": {
+        "compaction_id": "cmp_01",
+        "continuity_ref": "opaque-ref-1",
+        "extra": true
+      }
+    },
+    {
+      "name": "compaction request rejects missing ref",
+      "type": "CompactionRequest",
+      "reason": "provider identity ref is required",
+      "value": {
+        "candidate": {
+          "reason": "budget",
+          "summary": "sum",
+          "replaces_through_index": 0,
+          "tokens_before": 10,
+          "tokens_after": 5
+        }
+      }
+    },
+    {
+      "name": "compaction request rejects unknown field",
+      "type": "CompactionRequest",
+      "reason": "strict object",
+      "value": {
+        "candidate": {
+          "reason": "budget",
+          "summary": "sum",
+          "replaces_through_index": 0,
+          "tokens_before": 10,
+          "tokens_after": 5
+        },
+        "ref": {
+          "compaction_id": "cmp_01",
+          "continuity_ref": "opaque-ref-1"
+        },
+        "extra": true
+      }
+    },
+    {
+      "name": "rpc error rejects unknown code",
+      "type": "RpcError",
+      "reason": "code must be a member of closed ErrorCode enum",
+      "value": {
+        "code": "made_up_error",
+        "message": "bad"
+      }
+    },
+    {
+      "name": "rpc error rejects empty message",
+      "type": "RpcError",
+      "reason": "message must be non-empty",
+      "value": {
+        "code": "internal",
+        "message": ""
+      }
+    },
+    {
+      "name": "rpc error rejects non-boolean retryable",
+      "type": "RpcError",
+      "reason": "retryable must be a boolean",
+      "value": {
+        "code": "unavailable",
+        "message": "down",
+        "retryable": "yes"
+      }
+    },
+    {
+      "name": "rpc error rejects unknown field",
+      "type": "RpcError",
+      "reason": "strict object",
+      "value": {
+        "code": "internal",
+        "message": "boom",
+        "stack": "trace"
       }
     }
   ]
