@@ -1582,6 +1582,7 @@ export const MESSAGE_KEYS = [
   'admin.logicalModel.fields.name',
   'admin.logicalModel.fields.sortOrder',
   'admin.logicalModel.iconHint',
+  'admin.logicalModel.inputRange',
   'admin.logicalModel.label.input.audio',
   'admin.logicalModel.label.input.image',
   'admin.logicalModel.label.input.mask',

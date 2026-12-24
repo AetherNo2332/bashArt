@@ -42,7 +42,7 @@ import type {
   LogicalModelAdminPort,
   LogicalModelAdminWritePort,
   LogicalModelDefaultsAdminPort,
-  LogicalModelDetailDTO,
+  AdminLogicalModelDetailDTO,
   LogicalModelSimulationIntentDTO,
   LogicalModelSimulationResultDTO,
   LogicalModelSimulationPort,
@@ -1247,9 +1247,10 @@ function groupToRow(group: UserGroup): AdminRow {
 /**
  * logicalmodel 后台详情 wire → admin 域编辑视图。
  * 仅做 snake_case→camelCase 形状搬运：路由 revision id、SKU 价格字段逐项归一；
+ * 可用性投影字段（routeAvailable / routeError / capabilitySourceError）原样透传。
  * 缺省 revision 保持 undefined，缺集合按空数组（UI 不必判空）。
  */
-function logicalDetailFromDto(dto: LogicalModelDetailDTO): LogicalModelDetailView {
+function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDetailView {
   return {
     model: {
       id: dto.model.id,
@@ -1280,13 +1281,21 @@ function logicalDetailFromDto(dto: LogicalModelDetailDTO): LogicalModelDetailVie
             capabilitySpecJson: dto.revision.capability_spec_json,
             defaultOptionsJson: dto.revision.default_options_json,
           },
+    routeAvailable: dto.route_available ?? false,
+    routeError: dto.route_error ?? '',
+    capabilitySourceError: dto.capability_source_error ?? '',
     routes: (dto.routes ?? []).map((route) => ({
-      id: route.id,
-      revisionId: route.logical_model_revision_id,
+      id: route.route_id,
+      revisionId: dto.revision?.id ?? '',
       channelModelId: route.channel_model_id,
+      channelId: route.channel_id,
       enabled: route.enabled,
       priority: route.priority,
       weight: route.weight,
+      channelEnabled: route.channel_enabled,
+      channelModelEnabled: route.channel_model_enabled,
+      capabilityConflict: route.capability_conflict ?? false,
+      reason: route.reason ?? '',
     })),
     priceSkus: (dto.price_skus ?? []).map((sku) => ({
       id: sku.id,

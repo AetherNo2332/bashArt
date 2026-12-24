@@ -2180,6 +2180,7 @@ const messages = {
   'admin.logicalModel.runSimulation': '运行模拟',
   'admin.logicalModel.simulationInvalid': '模拟意图无效',
   'admin.logicalModel.operation': '操作',
+  'admin.logicalModel.inputRange': '数量范围 {min}–{max}',
   'admin.logicalModel.productMatch': '产品匹配',
   'admin.logicalModel.noProductMatch': '无产品匹配',
   'admin.logicalModel.sim.route': '线路 ID',

@@ -999,6 +999,8 @@ export interface LogicalPriceSKUDraft {
 /**
  * 逻辑模型后台详情视图（装配层从 wire snake_case DTO 翻译，供编辑表单预填）。
  * `revision` 缺省表示模型尚无已发布版本；routes / priceSkus 恒为数组不需要可选判空。
+ * 可用性投影字段（routeAvailable / routeError / capabilitySourceError）来自后端同一遍投影，
+ * 装配层原样搬运，不二次判定。
  */
 export interface LogicalModelDetailView {
   model: {
@@ -1027,13 +1029,21 @@ export interface LogicalModelDetailView {
     capabilitySpecJson: string
     defaultOptionsJson: string
   }
+  routeAvailable: boolean
+  routeError: string
+  capabilitySourceError: string
   routes: Array<{
     id: string
     revisionId: string
     channelModelId: string
+    channelId: string
     enabled: boolean
     priority: number
     weight: number
+    channelEnabled: boolean
+    channelModelEnabled: boolean
+    capabilityConflict: boolean
+    reason: string
   }>
   priceSkus: Array<{
     id: string

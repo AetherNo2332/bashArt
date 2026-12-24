@@ -1,5 +1,6 @@
 import type {
   AdminModelDTO,
+  AdminLogicalModelDetailDTO,
   LogicalModelDTO,
   LogicalModelDetailDTO,
   LogicalModelPriceSKUDTO,
@@ -63,10 +64,10 @@ export interface LogicalModelSimulationPort {
   ): Promise<LogicalModelSimulationResultDTO>
 }
 
-/** 逻辑模型后台详情读轴：一次取回模型 + 可选 active revision + 路由 + 价格 SKU。 */
+/** 逻辑模型后台详情读轴：一次取回模型 + 可选 active revision + 路由 + 价格 SKU + 可用性投影。 */
 export interface LogicalModelAdminDetailPort {
   /** 按 id 读取后台详情；routes / price_skus 缺字段或 null 归一化为 `[]`。 */
-  getAdminModelDetail(id: string, signal?: AbortSignal): Promise<LogicalModelDetailDTO>
+  getAdminModelDetail(id: string, signal?: AbortSignal): Promise<AdminLogicalModelDetailDTO>
 }
 
 /**

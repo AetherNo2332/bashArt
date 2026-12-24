@@ -6,7 +6,7 @@ import { Notice } from '@/shared/ui/notice'
 import { Select } from '@/shared/ui/select'
 import { Tag } from '@/shared/ui/tag'
 import type { LogicalSimulationIntent, LogicalSimulationResult } from '../../model/types'
-import { parseCapabilitySpec, validateSimulationIntent } from '../../model/logical-model-form'
+import { parseCapabilitySpec, simulationInputRows, validateSimulationIntent } from '../../model/logical-model-form'
 import { ResultFailureNotice, WorkspaceDialog } from '../channels/dialog'
 
 export function LogicalSimulationDialog(props: {
@@ -18,11 +18,18 @@ export function LogicalSimulationDialog(props: {
   onSimulate: (intent: LogicalSimulationIntent) => Promise<LogicalSimulationResult>
 }) {
   const t = useT()
-  const [intent, setIntent] = useState(props.initialIntent)
+  const spec = parseCapabilitySpec(props.specJson)
+  const [intent, setIntent] = useState<LogicalSimulationIntent>(() => {
+    if (!spec) return props.initialIntent
+    const input = { ...props.initialIntent.input }
+    for (const row of simulationInputRows(spec)) {
+      if (!(row.name in input)) input[row.name] = row.defaultValue
+    }
+    return { ...props.initialIntent, input }
+  })
   const [result, setResult] = useState<LogicalSimulationResult | null>(null)
   const [error, setError] = useState<{ kind: string; message: string } | null>(null)
   const [running, setRunning] = useState(false)
-  const spec = parseCapabilitySpec(props.specJson)
   const validation = spec ? validateSimulationIntent(spec, intent) : 'spec'
   const run = async () => {
     setRunning(true); setError(null)
@@ -34,7 +41,14 @@ export function LogicalSimulationDialog(props: {
     <div className="flex flex-col gap-3">
       <div className="grid gap-3 md:grid-cols-2">
         <label className="flex flex-col gap-1 text-caption text-muted"><span>{t('admin.logicalModel.operation')}</span><Select value={intent.operation} options={(spec?.operations ?? []).map((value) => ({ value, label: value }))} onValueChange={(operation) => setIntent({ ...intent, operation })} /></label>
-        {Object.entries(intent.input).map(([name, count]) => <label key={name} className="flex flex-col gap-1 text-caption text-muted"><span>{name}</span><Input type="number" min={0} value={String(count)} onChange={(e) => setIntent({ ...intent, input: { ...intent.input, [name]: Number(e.target.value) } })} /></label>)}
+        {(spec ? simulationInputRows(spec) : []).map((row) => {
+          const count = intent.input[row.name] ?? row.defaultValue
+          return <label key={row.name} className="flex flex-col gap-1 text-caption text-muted">
+            <span>{row.name}</span>
+            <Input type="number" min={row.min} max={row.max} step={row.step} value={String(count)} onChange={(e) => setIntent({ ...intent, input: { ...intent.input, [row.name]: Number(e.target.value) } })} />
+            <span className="text-muted">{t('admin.logicalModel.inputRange', { min: String(row.min), max: String(row.max) })}</span>
+          </label>
+        })}
       </div>
       {validation ? <Notice tone="warning">{t('admin.logicalModel.simulationInvalid')}: {validation}</Notice> : null}
       {error ? <ResultFailureNotice result={{ ok: false, ...error }} /> : null}

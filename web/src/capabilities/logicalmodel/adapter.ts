@@ -13,6 +13,7 @@ import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/ht
 import { MODEL_DEFAULT_SCOPE } from './contracts'
 import type {
   AdminModelDTO,
+  AdminLogicalModelDetailDTO,
   LogicalModelError,
   LogicalModelErrorCode,
   LogicalModelDTO,
@@ -390,8 +391,11 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
         const wire = await requestJson<{
           model: LogicalModelDTO
           revision?: LogicalModelRevisionDTO
-          routes?: LogicalModelRouteDTO[] | null
+          routes?: AdminLogicalModelDetailDTO['routes'] | null
           price_skus?: LogicalModelPriceSKUDTO[] | null
+          route_available?: boolean
+          route_error?: string
+          capability_source_error?: string
         }>(
           joinUrl(baseUrl, `/admin/logical-models/${encodeURIComponent(id)}/detail`),
           { method: 'GET', credentials: 'include', signal },
@@ -402,6 +406,9 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
           revision: wire.revision,
           routes: wire.routes ?? [],
           price_skus: wire.price_skus ?? [],
+          route_available: wire.route_available,
+          route_error: wire.route_error,
+          capability_source_error: wire.capability_source_error,
         }
       } catch (err) {
         throw normalize(err)

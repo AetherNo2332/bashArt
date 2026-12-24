@@ -58,6 +58,39 @@ export interface LogicalModelRouteDTO {
   updated_at: string
 }
 
+/**
+ * 后台详情 / 目录投影里的单条线路可用性事实（后端 `api.AdminRouteView`）。
+ * 与公共路由 `LogicalModelRouteDTO` 不同：不带 revision id / 时间戳，
+ * 携带渠道与渠道模型启用态、能力冲突与原因。
+ */
+export interface AdminLogicalModelRouteDTO {
+  route_id: string
+  channel_model_id: string
+  channel_id: string
+  enabled: boolean
+  priority: number
+  weight: number
+  channel_enabled: boolean
+  channel_model_enabled: boolean
+  capability_conflict?: boolean
+  reason?: string
+}
+
+/**
+ * 后台模型详情投影（`GET /admin/logical-models/{id}/detail`）。
+ * 可用性事实（route_available / route_error / capability_source_error / routes）
+ * 由后端 simulation.Project 同一遍投影给出；适配器只做数组归一与原样透传。
+ */
+export interface AdminLogicalModelDetailDTO {
+  model: LogicalModelDTO
+  revision?: LogicalModelRevisionDTO
+  price_skus: LogicalModelPriceSKUDTO[]
+  route_available?: boolean
+  route_error?: string
+  capability_source_error?: string
+  routes: AdminLogicalModelRouteDTO[]
+}
+
 /** 后台价格 SKU wire（后端 `api.PriceSKU`，price_skus 行）。 */
 export interface LogicalModelPriceSKUDTO {
   id: string
@@ -79,11 +112,12 @@ export interface LogicalModelPriceSKUDTO {
 }
 
 /**
- * 模型详情：公共详情（`GET /api/models/{code}`）与后台详情（`GET /admin/logical-models/{id}/detail`）共用。
+ * 模型详情：公共详情（`GET /api/models/{code}`）专用。
  *
  * - 公共详情：后端仅在有 active revision 且 revision / routes 可读时附带 `revision` / `routes`；
  *   公共端点不下发 `price_skus`，消费方按空数组处理。
- * - 后台详情：`routes` / `price_skus` 由适配器归一化为数组（后端给 null 时补 `[]`），`revision` 可选原样。
+ * - 后台详情（`GET /admin/logical-models/{id}/detail`）见 `AdminLogicalModelDetailDTO`，
+ *   线路形状与可用性投影字段与公共详情不同，二者不混用。
  */
 export interface LogicalModelDetailDTO {
   model: LogicalModelDTO
@@ -107,18 +141,7 @@ export interface AdminModelDTO {
   route_available?: boolean
   route_error?: string
   capability_source_error?: string
-  routes?: Array<{
-    route_id: string
-    channel_model_id: string
-    channel_id: string
-    enabled: boolean
-    priority: number
-    weight: number
-    channel_enabled: boolean
-    channel_model_enabled: boolean
-    capability_conflict?: boolean
-    reason?: string
-  }>
+  routes?: AdminLogicalModelRouteDTO[]
   updated_at: string
 }
 

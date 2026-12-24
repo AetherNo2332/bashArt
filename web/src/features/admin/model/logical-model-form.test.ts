@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   capabilityCoverage, emptyCapabilitySpec, filterLogicalModels, logicalModelDraftFromDetail,
   newLogicalModelDraft, pageLogicalModels, parseCapabilitySpec, parseJsonObject,
-  simulationIntentFromDetail, validateLogicalModelDraft, validateSimulationIntent,
+  simulationIntentFromDetail, simulationInputRows, validateLogicalModelDraft, validateSimulationIntent,
 } from './logical-model-form'
 import type { LogicalModelDetailView } from './types'
 
@@ -12,7 +12,10 @@ function detail(): LogicalModelDetailView {
   return {
     model: { id: 'm', code: 'image', name: 'Image', icon: '', description: '', capability: 'image', enabled: true, sortOrder: 0, pricePolicy: 'channel', billingMode: 'fixed_request', unitPriceMicrocredits: 10, inputPriceMicrocredits: 0, outputPriceMicrocredits: 0, cachedPriceMicrocredits: 0, cacheWritePriceMicrocredits: 0, revisionSequence: 1, activeRevisionId: 'r', updatedAt: '' },
     revision: { id: 'r', version: 1, capabilitySpecJson: specJson(), defaultOptionsJson: '{"size":"1K"}' },
-    routes: [{ id: 'route', revisionId: 'r', channelModelId: 'cm', enabled: true, priority: 0, weight: 1 }],
+    routeAvailable: true,
+    routeError: '',
+    capabilitySourceError: '',
+    routes: [{ id: 'route', revisionId: 'r', channelModelId: 'cm', channelId: 'ch', enabled: true, priority: 0, weight: 1, channelEnabled: true, channelModelEnabled: true, capabilityConflict: false, reason: '' }],
     priceSkus: [{ id: 's', code: 'std', name: 'Std', selectorKey: '', selectorJson: '{}', billingMode: 'fixed_request', unitPrice: 10, inputPrice: 0, outputPrice: 0, cachedPrice: 0, priority: 0, enabled: true }],
   }
 }
@@ -81,6 +84,14 @@ describe('logical model form', () => {
   })
   test('simulation rejects unknown operation', () => expect(validateSimulationIntent(parseCapabilitySpec(specJson())!, { capability: 'image', operation: 'x', input: {} })).toBe('operation'))
   test('simulation rejects negative input', () => expect(validateSimulationIntent(parseCapabilitySpec(specJson())!, { capability: 'image', operation: 'text_to_image', input: { image: -1 } })).toBe('input.image'))
+  test('simulation rejects missing declared input', () => expect(validateSimulationIntent(parseCapabilitySpec(specJson())!, { capability: 'image', operation: 'text_to_image', input: {} })).toBe('input.image'))
+  test('simulation rejects undeclared input key', () => expect(validateSimulationIntent(parseCapabilitySpec(specJson())!, { capability: 'image', operation: 'text_to_image', input: { image: 1, other: 0 } })).toBe('input.other'))
+  test('simulation rejects non-integer input', () => expect(validateSimulationIntent(parseCapabilitySpec(specJson())!, { capability: 'image', operation: 'text_to_image', input: { image: 1.5 } })).toBe('input.image'))
+  test('simulation rejects out-of-range input', () => expect(validateSimulationIntent(parseCapabilitySpec(specJson())!, { capability: 'image', operation: 'text_to_image', input: { image: 3 } })).toBe('input.image'))
+  test('simulation input rows derive min/max and default from spec declaration', () => {
+    const spec = parseCapabilitySpec(specJson())!
+    expect(simulationInputRows(spec)).toEqual([{ name: 'image', min: 0, max: 2, step: 1, defaultValue: 0 }])
+  })
   test('search matches name, code and capability case-insensitively', () => {
     const rows = [{ name: 'Hero', code: 'h1', capability: 'video' }, { name: 'Other', code: 'x', capability: 'image' }]
     expect(filterLogicalModels(rows, 'HERO')).toHaveLength(1)

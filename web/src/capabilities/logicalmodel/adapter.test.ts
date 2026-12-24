@@ -3,6 +3,7 @@ import type { FetchLike } from '@/foundation/http'
 import { createLogicalModelAdapter, type LogicalModelAdapter } from './adapter'
 import type {
   AdminModelDTO,
+  AdminLogicalModelDetailDTO,
   LogicalModelError,
   LogicalModelDTO,
   LogicalModelDetailDTO,
@@ -121,6 +122,19 @@ const PRICE_SKU: LogicalModelPriceSKUDTO = {
   version: 1,
   created_at: '2026-12-14T12:31:00Z',
   updated_at: '2026-12-14T12:31:00Z',
+}
+
+const ADMIN_ROUTE: AdminLogicalModelDetailDTO['routes'][number] = {
+  route_id: 'route-1',
+  channel_model_id: 'channel-model-1',
+  channel_id: 'channel-1',
+  enabled: true,
+  priority: 10,
+  weight: 100,
+  channel_enabled: true,
+  channel_model_enabled: true,
+  capability_conflict: false,
+  reason: '',
 }
 
 const MODEL_INPUT: LogicalModelWriteInput = {
@@ -575,12 +589,15 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls.every((c) => c.init.credentials === 'include')).toBe(true)
   })
 
-  test('getAdminModelDetail GET .../detail，routes/price_skus 归一化且 revision 可选', async () => {
-    const full: LogicalModelDetailDTO = {
+  test('getAdminModelDetail GET .../detail，routes/price_skus 归一化、投影字段透传且 revision 可选', async () => {
+    const full: AdminLogicalModelDetailDTO = {
       model: PUBLIC_MODEL,
       revision: PUBLIC_REVISION,
-      routes: [PUBLIC_ROUTE],
+      routes: [ADMIN_ROUTE],
       price_skus: [PRICE_SKU],
+      route_available: true,
+      route_error: '',
+      capability_source_error: '',
     }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, full))
     const adapter = makeAdapter(fetchImpl, '/api')
@@ -595,12 +612,22 @@ describe('capabilities/logicalmodel adapter', () => {
     expect(calls[0]?.init.signal).toBe(controller.signal)
 
     const nullFetch = fakeFetch(() =>
-      jsonResponse(200, { model: PUBLIC_MODEL, routes: null, price_skus: null }),
+      jsonResponse(200, {
+        model: PUBLIC_MODEL,
+        routes: null,
+        price_skus: null,
+        route_available: false,
+        route_error: 'no route',
+        capability_source_error: 'no source',
+      }),
     )
     const normalized = await makeAdapter(nullFetch.fetchImpl).getAdminModelDetail('lm1')
     expect(normalized.routes).toEqual([])
     expect(normalized.price_skus).toEqual([])
     expect(normalized.revision).toBeUndefined()
+    expect(normalized.route_available).toBe(false)
+    expect(normalized.route_error).toBe('no route')
+    expect(normalized.capability_source_error).toBe('no source')
   })
 
   test('写端点 409 分类为 conflict，不吞错、不假成功', async () => {

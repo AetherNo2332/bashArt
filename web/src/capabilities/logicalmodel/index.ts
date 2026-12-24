@@ -17,6 +17,8 @@ export type {
 } from './ports'
 export type {
   AdminModelDTO,
+  AdminLogicalModelDetailDTO,
+  AdminLogicalModelRouteDTO,
   LogicalModelError,
   LogicalModelErrorCode,
   LogicalModelDTO,

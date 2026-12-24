@@ -216,16 +216,43 @@ export function simulationIntentFromDetail(detail: LogicalModelDetailView): Logi
   const spec = parseCapabilitySpec(detail.revision?.capabilitySpecJson ?? '')
   if (!spec) return null
   const input: Record<string, number> = {}
-  for (const [name, constraint] of Object.entries(spec.inputs ?? {})) input[name] = constraint.min
+  for (const row of simulationInputRows(spec)) input[row.name] = row.defaultValue
   return { capability: spec.capability || detail.model.capability, operation: spec.operations[0] ?? '', input }
+}
+
+/** 模拟对话框按规格 `inputs` 声明派生的一条计数输入行（不生成 options 输入）。 */
+export interface SimulationInputRow {
+  name: string
+  min: number
+  max: number
+  step: number
+  /** 默认值取约束 min。 */
+  defaultValue: number
+}
+
+/** 从规格 `inputs` 声明派生模拟计数输入行；顺序按规格声明顺序，未声明的键不出现。 */
+export function simulationInputRows(spec: CapabilitySpec): SimulationInputRow[] {
+  return Object.entries(spec.inputs ?? {}).map(([name, constraint]) => ({
+    name,
+    min: constraint.min,
+    max: constraint.max,
+    step: 1,
+    defaultValue: constraint.min,
+  }))
 }
 
 export function validateSimulationIntent(spec: CapabilitySpec, intent: LogicalSimulationIntent): string {
   if (!intent.operation || !spec.operations.includes(intent.operation)) return 'operation'
+  const declared = spec.inputs ?? {}
+  // 未在规格声明里的旧 input 键不得悄悄放过；声明的每个 input 都必须给出非负整数且落在区间内。
   for (const [name, count] of Object.entries(intent.input)) {
-    const range = spec.inputs?.[name]
+    const range = declared[name]
+    if (!range) return `input.${name}`
     if (!nonNegativeInteger(count)) return `input.${name}`
-    if (range && (count < range.min || count > range.max)) return `input.${name}`
+    if (count < range.min || count > range.max) return `input.${name}`
+  }
+  for (const name of Object.keys(declared)) {
+    if (!(name in intent.input)) return `input.${name}`
   }
   return ''
 }

@@ -2180,6 +2180,7 @@ const messages = {
   'admin.logicalModel.runSimulation': 'Run simulation',
   'admin.logicalModel.simulationInvalid': 'Invalid simulation intent',
   'admin.logicalModel.operation': 'Operation',
+  'admin.logicalModel.inputRange': 'Count range {min}–{max}',
   'admin.logicalModel.productMatch': 'Product match',
   'admin.logicalModel.noProductMatch': 'No product match',
   'admin.logicalModel.sim.route': 'Route ID',

@@ -44,7 +44,7 @@ import type {
   LogicalModelAdminDetailPort,
   LogicalModelAdminPort,
   LogicalModelAdminWritePort,
-  LogicalModelDetailDTO,
+  AdminLogicalModelDetailDTO,
   LogicalModelSimulationPort,
   UserGroup,
   UserGroupWriteInput,
@@ -157,7 +157,7 @@ function fakeGroups(models: AdminModelDTO[] = []) {
   const channelCalls: Array<{ method: 'list' | 'replace'; id: string; channelIds?: string[] }> = []
   const writeCalls: Array<{ method: string; id?: string; input?: unknown }> = []
   const grants = new Map<string, string[]>()
-  let detail: LogicalModelDetailDTO = { model: {} } as LogicalModelDetailDTO
+  let detail: AdminLogicalModelDetailDTO = { model: {} } as AdminLogicalModelDetailDTO
   const port: AdminGroupsPort = {
     async listGroups() {
       return []
@@ -234,7 +234,7 @@ function fakeGroups(models: AdminModelDTO[] = []) {
     channelCalls,
     writeCalls,
     grants,
-    setDetail(next: LogicalModelDetailDTO) {
+    setDetail(next: AdminLogicalModelDetailDTO) {
       detail = next
     },
   }
@@ -1937,14 +1937,21 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
     },
     routes: [
       {
-        id: 'route-1',
-        logical_model_revision_id: 'rev-4',
+        route_id: 'route-1',
         channel_model_id: 'cm-1',
+        channel_id: 'ch-1',
         enabled: true,
         priority: 5,
         weight: 9,
+        channel_enabled: true,
+        channel_model_enabled: true,
+        capability_conflict: false,
+        reason: '',
       },
     ],
+    route_available: true,
+    route_error: '',
+    capability_source_error: '',
     price_skus: [
       {
         id: 'sku-1',
@@ -1961,7 +1968,7 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
         enabled: true,
       },
     ],
-  } as unknown as LogicalModelDetailDTO
+  } as unknown as AdminLogicalModelDetailDTO
 
   test('getLogicalModelDetail 把 snake_case 翻译为域形状（revision / routes / priceSkus）', async () => {
     const groups = fakeGroups()
@@ -1995,14 +2002,22 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
         capabilitySpecJson: '{"maxTokens":8192}',
         defaultOptionsJson: '{"temperature":0.7}',
       },
+      routeAvailable: true,
+      routeError: '',
+      capabilitySourceError: '',
       routes: [
         {
           id: 'route-1',
           revisionId: 'rev-4',
           channelModelId: 'cm-1',
+          channelId: 'ch-1',
           enabled: true,
           priority: 5,
           weight: 9,
+          channelEnabled: true,
+          channelModelEnabled: true,
+          capabilityConflict: false,
+          reason: '',
         },
       ],
       priceSkus: [
@@ -2037,7 +2052,7 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
         revision_sequence: 0,
         updated_at: '2026-12-19T00:00:00Z',
       },
-    } as unknown as LogicalModelDetailDTO)
+    } as unknown as AdminLogicalModelDetailDTO)
     const ports = makePorts(fakePolicySettings(new Map()).port, groups.port)
 
     const view = await ports.getLogicalModelDetail('lm-2')
