@@ -263,6 +263,9 @@ func (h *Handler) userSkillByID(w http.ResponseWriter, r *http.Request) {
 		case "add":
 			h.userAdd(w, r, principal, id)
 			return
+		case "library-category":
+			h.userLibraryCategory(w, r, principal, id)
+			return
 		case "files":
 			h.userSkillFiles(w, r, principal, id)
 			return
@@ -353,6 +356,28 @@ func (h *Handler) userAdd(w http.ResponseWriter, r *http.Request, principal iden
 		return
 	}
 	state, err := h.catalog.MarkAdded(r.Context(), principal, id, added)
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, state)
+}
+
+// userLibraryCategory assigns the caller's personal library category for one
+// visible skill. An empty library_category_id clears the assignment.
+func (h *Handler) userLibraryCategory(w http.ResponseWriter, r *http.Request, principal identity.Principal, id string) {
+	if r.Method != http.MethodPut {
+		methodNotAllowed(w, "PUT")
+		return
+	}
+	var body struct {
+		LibraryCategoryID string `json:"library_category_id"`
+	}
+	if err := httpx.DecodeJSON(w, r, &body, maxJSONBody); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	state, err := h.catalog.AssignLibraryCategory(r.Context(), principal, id, body.LibraryCategoryID)
 	if err != nil {
 		writeClassified(w, err)
 		return

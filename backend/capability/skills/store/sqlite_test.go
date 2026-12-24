@@ -12,7 +12,8 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// skillsTestDDL mirrors the exact SQL DDL proposed for backend/migrations/00082_skills.sql.
+// skillsTestDDL mirrors backend/migrations/00082_skills.sql followed by the
+// 00083_skills.sql column drop.
 const skillsTestDDL = `
 CREATE TABLE IF NOT EXISTS skills (
   id                 TEXT PRIMARY KEY,
@@ -73,7 +74,6 @@ CREATE TABLE IF NOT EXISTS user_skill_states (
   is_favorite         INTEGER NOT NULL DEFAULT 0,
   is_added            INTEGER NOT NULL DEFAULT 0,
   library_category_id TEXT NOT NULL DEFAULT '',
-  agent_mode          TEXT NOT NULL DEFAULT '',
   updated_at          TEXT NOT NULL,
   PRIMARY KEY (user_id, skill_id)
 );
@@ -324,5 +324,77 @@ func TestSQLite_AgentDefaultsCASAndDanglingReference(t *testing.T) {
 		if !it.Dangling {
 			t.Fatalf("expected dangling=true for %+v", it)
 		}
+	}
+}
+
+func TestSQLite_AssignLibraryCategoryUpsertsPreservesFlagsAndClears(t *testing.T) {
+	s := openSQLite(t)
+	ctx := context.Background()
+	now := fixedTime()
+	own := seedSkill(t, s, "s-own", "own-skill", "user-1", api.SkillScopeUser, api.StatusDraft, "v-own-1", "# Own")
+	other := seedSkill(t, s, "s-other", "other-skill", "user-2", api.SkillScopeUser, api.StatusDraft, "v-other-1", "# Other")
+
+	cat, err := s.CreateCategory(ctx, api.SkillLibraryCategory{ID: "cat-u1", UserID: "user-1", Name: "Scripts", SortOrder: 1, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatalf("create category: %v", err)
+	}
+	foreignCat, err := s.CreateCategory(ctx, api.SkillLibraryCategory{ID: "cat-u2", UserID: "user-2", Name: "Foreign", SortOrder: 1, CreatedAt: now, UpdatedAt: now})
+	if err != nil {
+		t.Fatalf("create foreign category: %v", err)
+	}
+
+	// No user_skill_states row yet: must insert with favorite/added false.
+	state, err := s.AssignLibraryCategory(ctx, "user-1", own.ID, cat.ID, now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("set category (insert): %v", err)
+	}
+	if state.LibraryCategoryID != cat.ID || state.IsFavorite || state.IsAdded || !state.UpdatedAt.Equal(now.Add(time.Minute)) {
+		t.Fatalf("insert state = %+v", state)
+	}
+	detail, ok, err := s.GetSkill(ctx, own.ID, "user-1")
+	if err != nil || !ok || detail.LibraryCategoryID != cat.ID {
+		t.Fatalf("get skill after insert = %+v ok=%v err=%v", detail, ok, err)
+	}
+
+	// Favorite/added flags survive a category assignment.
+	yes := true
+	if _, err := s.UpsertUserState(ctx, "user-1", own.ID, &yes, &yes, now); err != nil {
+		t.Fatalf("upsert favorite/added: %v", err)
+	}
+	state, err = s.AssignLibraryCategory(ctx, "user-1", own.ID, cat.ID, now.Add(2*time.Minute))
+	if err != nil || !state.IsFavorite || !state.IsAdded || state.LibraryCategoryID != cat.ID {
+		t.Fatalf("state after category update = %+v err=%v", state, err)
+	}
+
+	// A category owned by another user is rejected and leaves the assignment intact.
+	if _, err := s.AssignLibraryCategory(ctx, "user-1", own.ID, foreignCat.ID, now); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("foreign category err = %v, want ErrInvalidRequest", err)
+	}
+	detail, _, _ = s.GetSkill(ctx, own.ID, "user-1")
+	if detail.LibraryCategoryID != cat.ID {
+		t.Fatalf("rejected foreign category changed assignment to %q", detail.LibraryCategoryID)
+	}
+
+	// Foreign user's skill state stays separate (store is keyed by user+skill).
+	if _, err := s.AssignLibraryCategory(ctx, "user-2", other.ID, cat.ID, now); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("cross-user category err = %v, want ErrInvalidRequest", err)
+	}
+
+	// Clearing with an empty id updates the existing row and keeps flags.
+	cleared, err := s.AssignLibraryCategory(ctx, "user-1", own.ID, "", now.Add(3*time.Minute))
+	if err != nil || cleared.LibraryCategoryID != "" || !cleared.IsFavorite || !cleared.IsAdded {
+		t.Fatalf("cleared state = %+v err=%v", cleared, err)
+	}
+
+	// Re-assigning and then deleting the category clears the state column.
+	if _, err := s.AssignLibraryCategory(ctx, "user-1", own.ID, cat.ID, now.Add(4*time.Minute)); err != nil {
+		t.Fatalf("reassign category: %v", err)
+	}
+	if err := s.DeleteCategory(ctx, "user-1", cat.ID); err != nil {
+		t.Fatalf("delete category: %v", err)
+	}
+	detail, _, _ = s.GetSkill(ctx, own.ID, "user-1")
+	if detail.LibraryCategoryID != "" {
+		t.Fatalf("library category after delete = %q, want empty", detail.LibraryCategoryID)
 	}
 }

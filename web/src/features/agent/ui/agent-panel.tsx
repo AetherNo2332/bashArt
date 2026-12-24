@@ -221,6 +221,7 @@ export function AgentPanel(props: AgentPanelProps) {
                       footer={
                         conversation.approval ? (
                           <AgentApprovalCard
+                            key={conversation.approval.approvalId}
                             approval={conversation.approval}
                             connected={conversation.connected}
                             submitting={conversation.approvalSubmitting}

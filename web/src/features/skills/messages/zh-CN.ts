@@ -51,6 +51,9 @@ const messages = {
   'skills.card.menu.remove': '移除',
   'skills.card.menu.delete': '删除',
   'skills.card.summaryEmpty': '暂无简介',
+  'skills.card.libraryCategory': '个人分类',
+  'skills.card.libraryCategory.none': '未分类',
+  'skills.card.libraryCategoryUpdateFailed': '个人分类更新失败，请重试',
 
   'skills.detail.files': '文件',
   'skills.detail.view.markdown': 'Markdown',

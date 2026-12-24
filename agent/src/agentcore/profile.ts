@@ -160,10 +160,20 @@ export function resolveStaticProfile(override?: StaticAgentProfileInput): Static
   return out;
 }
 
+/** Canonical Pi ThinkingLevel values (excluding "off"). */
+const CANONICAL_REASONING_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
+export interface NormalizedProfileReasoning {
+  supported: boolean;
+  levels: string[];
+  default?: string;
+}
+
 export interface NormalizedProfileModel {
   id: string;
   capability: "text";
   contextWindow: number;
+  reasoning?: NormalizedProfileReasoning;
 }
 
 export interface NormalizedProfileLimits {
@@ -245,6 +255,45 @@ function normalizeTool(raw: unknown, index: number): NormalizedProfileTool {
   };
 }
 
+function normalizeReasoning(raw: unknown, index: number): NormalizedProfileReasoning {
+  if (!isPlainObject(raw)) throw invalidProfile(`models[${index}].reasoning must be an object`);
+  const value = raw as { supported?: unknown; levels?: unknown; default?: unknown };
+  if (typeof value.supported !== "boolean") {
+    throw invalidProfile(`models[${index}].reasoning.supported must be a boolean`);
+  }
+  if (value.levels !== undefined && !Array.isArray(value.levels)) {
+    throw invalidProfile(`models[${index}].reasoning.levels must be an array`);
+  }
+  const levels: string[] = [];
+  for (const level of (value.levels as unknown[] | undefined) ?? []) {
+    if (typeof level !== "string" || !CANONICAL_REASONING_LEVELS.has(level)) {
+      throw invalidProfile(`models[${index}].reasoning.levels contains a non-canonical level`);
+    }
+    if (levels.includes(level)) throw invalidProfile(`models[${index}].reasoning.levels contains a duplicate level`);
+    levels.push(level);
+  }
+  if (value.default !== undefined && typeof value.default !== "string") {
+    throw invalidProfile(`models[${index}].reasoning.default must be a string`);
+  }
+  const fallback = typeof value.default === "string" ? value.default : "";
+  if (value.supported) {
+    if (levels.length === 0) throw invalidProfile(`models[${index}].reasoning.levels is required when supported`);
+    if (fallback !== "" && fallback !== "off" && !levels.includes(fallback)) {
+      throw invalidProfile(`models[${index}].reasoning.default is not a supported level`);
+    }
+  } else {
+    if (levels.length > 0) throw invalidProfile(`models[${index}].reasoning.levels must be empty when unsupported`);
+    if (fallback !== "" && fallback !== "off") {
+      throw invalidProfile(`models[${index}].reasoning.default must be empty or off when unsupported`);
+    }
+  }
+  return {
+    supported: value.supported,
+    levels,
+    ...(fallback !== "" ? { default: fallback } : {}),
+  };
+}
+
 /**
  * Validate the platform profile response and produce a normalized view.
  * `owner_active=false` and `scope_enabled=false` are typed failures; malformed
@@ -282,7 +331,10 @@ export function normalizeProfile(profile: PlatformProfileResponse): NormalizedPr
     const contextWindow = requireInt(raw.context_window, `models[${index}].context_window`, 1);
     if (seenModels.has(id)) throw invalidProfile(`duplicate allowed model ${JSON.stringify(id)}`);
     seenModels.add(id);
-    models.push({ id, capability: "text", contextWindow });
+    const reasoning = raw.reasoning !== undefined && raw.reasoning !== null
+      ? normalizeReasoning(raw.reasoning, index)
+      : undefined;
+    models.push({ id, capability: "text", contextWindow, ...(reasoning !== undefined ? { reasoning } : {}) });
   }
 
   if (!Array.isArray(profile.tools)) throw invalidProfile("tools must be an array");
@@ -302,6 +354,7 @@ export interface SelectedModel {
   id: string;
   contextWindow: number;
   maxOutputTokens: number;
+  reasoning?: NormalizedProfileReasoning;
 }
 
 /**
@@ -330,7 +383,23 @@ export function selectProfileModel(normalized: NormalizedProfile, requestedModel
   if (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1) {
     throw invalidProfile("model max output tokens is invalid");
   }
-  return { id: chosen.id, contextWindow, maxOutputTokens };
+  return { id: chosen.id, contextWindow, maxOutputTokens, ...(chosen.reasoning !== undefined ? { reasoning: chosen.reasoning } : {}) };
+}
+
+/**
+ * Resolve the effective canonical reasoning level: an absent request uses the
+ * declared model default (else "off"); an explicit value must be "off" or a
+ * level the model declares, otherwise it is rejected (never silently clamped).
+ */
+export function resolveReasoningLevel(
+  reasoning: NormalizedProfileReasoning | undefined,
+  requested: string | undefined,
+): string {
+  const level = typeof requested === "string" ? requested.trim() : "";
+  if (level === "") return reasoning?.default ?? "off";
+  if (level === "off") return "off";
+  if (reasoning?.supported === true && reasoning.levels.includes(level)) return level;
+  throw new AgentCoreError("invalid_input", `reasoning level ${JSON.stringify(level)} is not supported by the selected model`);
 }
 
 /**
@@ -534,24 +603,28 @@ export interface SendDefaultsInput {
   modelId?: string;
   budgetMicrocredits?: number;
   skillIds?: readonly string[];
+  reasoningLevel?: string;
 }
 
 export interface ResolvedSendDefaults {
   modelId: string;
   budgetMicrocredits: number;
   skillIds: string[];
+  reasoningLevel: string;
 }
 
 export interface SendWireDefaultsInput {
   model_id?: string;
   budget_microcredits?: number;
   skill_ids?: readonly string[];
+  reasoning_level?: string;
 }
 
 export interface ResolvedSendWireDefaults {
   model_id: string;
   budget_microcredits: number;
   skill_ids: string[];
+  reasoning_level: string;
 }
 
 export interface ResolveSendDefaultsOptions {
@@ -592,7 +665,8 @@ export function resolveSendDefaults(
   const budgetMicrocredits = resolveBudgetMicrocredits(normalized, input.budgetMicrocredits);
   const requestedSkills = checkSkillInput(input.skillIds);
   const skillIds = resolveSkills(staticProfile, requestedSkills);
-  return { modelId: model.id, budgetMicrocredits, skillIds };
+  const reasoningLevel = resolveReasoningLevel(model.reasoning, input.reasoningLevel);
+  return { modelId: model.id, budgetMicrocredits, skillIds, reasoningLevel };
 }
 
 /** Snake-case wire variant for B07's send body (`model_id`, `budget_microcredits`, `skill_ids`). */
@@ -607,6 +681,7 @@ export function resolveSendWireDefaults(
       ...(input.model_id !== undefined ? { modelId: input.model_id } : {}),
       ...(input.budget_microcredits !== undefined ? { budgetMicrocredits: input.budget_microcredits } : {}),
       ...(input.skill_ids !== undefined ? { skillIds: input.skill_ids } : {}),
+      ...(input.reasoning_level !== undefined ? { reasoningLevel: input.reasoning_level } : {}),
     },
     options,
   );
@@ -614,5 +689,6 @@ export function resolveSendWireDefaults(
     model_id: resolved.modelId,
     budget_microcredits: resolved.budgetMicrocredits,
     skill_ids: resolved.skillIds,
+    reasoning_level: resolved.reasoningLevel,
   };
 }

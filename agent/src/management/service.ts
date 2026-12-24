@@ -74,6 +74,7 @@ export interface SendManagementInput {
   text: string;
   selections: readonly { id: string; kind: string; ref: string }[];
   modelId: string;
+  reasoningLevel?: string;
   skillIds: readonly string[];
   budgetMicrocredits: number;
   queueMode: string;
@@ -147,6 +148,7 @@ export class ManagementService {
       text: input.text,
       selections: input.selections,
       modelId: input.modelId,
+      reasoningLevel: input.reasoningLevel,
       skillIds: input.skillIds,
       budgetMicrocredits: input.budgetMicrocredits,
       queueMode: input.queueMode,
@@ -185,6 +187,7 @@ export class ManagementService {
     // The idempotency fingerprint above stays over the raw wire request, while
     // the committed message/session carry the effective frozen defaults.
     let modelId = input.modelId;
+    let reasoningLevel = input.reasoningLevel ?? "";
     let skillIds = input.skillIds;
     let budgetMicrocredits = input.budgetMicrocredits;
     if (this.platform) {
@@ -199,10 +202,12 @@ export class ManagementService {
       try {
         const resolved = resolveSendWireDefaults(profile, {
           model_id: input.modelId,
+          reasoning_level: input.reasoningLevel,
           budget_microcredits: input.budgetMicrocredits,
           skill_ids: input.skillIds,
         });
         modelId = resolved.model_id;
+        reasoningLevel = resolved.reasoning_level;
         skillIds = resolved.skill_ids;
         budgetMicrocredits = resolved.budget_microcredits;
       } catch (error) {
@@ -227,6 +232,7 @@ export class ManagementService {
         input.selections.map((selection) => ({ id: selection.id, kind: selection.kind, ref: selection.ref })),
       ),
       modelId,
+      reasoningLevel,
       skillIdsJson: JSON.stringify(skillIds),
       budgetMicrocredits,
       mode: input.queueMode === '' ? 'queue' : input.queueMode,

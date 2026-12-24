@@ -14,6 +14,7 @@ import (
 	"bashart/backend/capability/agentgateway"
 	"bashart/backend/capability/agentgateway/operations"
 	identityapi "bashart/backend/capability/identity/api"
+	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
 	agentcontextapi "bashart/backend/foundation/turncontext"
@@ -55,6 +56,11 @@ type agentWorkerProfileWire struct {
 		ID            string `json:"id"`
 		Capability    string `json:"capability"`
 		ContextWindow int    `json:"context_window"`
+		Reasoning     *struct {
+			Supported bool     `json:"supported"`
+			Levels    []string `json:"levels"`
+			Default   string   `json:"default"`
+		} `json:"reasoning"`
 	} `json:"models"`
 	Limits AgentWorkerLimits `json:"limits"`
 	Tools  []struct {
@@ -69,6 +75,34 @@ type agentWorkerProfileWire struct {
 		Surfaces     []string         `json:"surfaces"`
 		Scopes       []string         `json:"scopes"`
 	} `json:"tools"`
+}
+
+func TestAgentWorkerProfile_ProjectsModelReasoningCapability(t *testing.T) {
+	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{
+		models: []logicalmodelapi.LogicalModel{
+			{ID: "lm-a", Code: "model-a", Capability: "text", Enabled: true, ActiveRevisionID: "rev-a"},
+			{ID: "lm-plain", Code: "model-plain", Capability: "text", Enabled: true},
+		},
+	})
+	env.models.revisions = map[string]logicalmodelapi.Revision{
+		"rev-a": {ID: "rev-a", CapabilitySpecJSON: `{"reasoning":{"supported":true,"levels":["low","medium","high"],"default":"medium"}}`},
+	}
+	wire := env.profile(agentWorkerTestOwner, "drama", "work-1")
+	if len(wire.Models) != 2 {
+		t.Fatalf("models = %+v", wire.Models)
+	}
+	byID := map[string]int{}
+	for i, m := range wire.Models {
+		byID[m.ID] = i
+	}
+	reasoning := wire.Models[byID["model-a"]].Reasoning
+	if reasoning == nil || !reasoning.Supported || reasoning.Default != "medium" ||
+		!reflect.DeepEqual(reasoning.Levels, []string{"low", "medium", "high"}) {
+		t.Fatalf("model-a reasoning = %+v", reasoning)
+	}
+	if wire.Models[byID["model-plain"]].Reasoning != nil {
+		t.Fatalf("model-plain unexpectedly carries reasoning: %+v", wire.Models[byID["model-plain"]].Reasoning)
+	}
 }
 
 func (e *agentWorkerTestEnv) profile(owner string, scopeType, scopeID string) *agentWorkerProfileWire {

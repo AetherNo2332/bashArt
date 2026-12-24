@@ -8,6 +8,7 @@ function skill(over: Partial<SkillItem>): SkillItem {
     name: '',
     author: '',
     category: '',
+    libraryCategoryId: '',
     summary: '',
     description: '',
     kind: 'text',
@@ -60,6 +61,14 @@ describe('技能目录过滤', () => {
   test('按分类过滤', () => {
     const items = [skill({ id: 'a', category: 'text' }), skill({ id: 'b', category: 'image' })]
     expect(filterSkills(items, { categoryId: 'image', keyword: '' })).toHaveLength(1)
+  })
+
+  test('个人库分类归属也参与分类过滤', () => {
+    const items = [
+      skill({ id: 'a', category: 'text', libraryCategoryId: 'lib-1' }),
+      skill({ id: 'b', category: 'image', libraryCategoryId: '' }),
+    ]
+    expect(filterSkills(items, { categoryId: 'lib-1', keyword: '' }).map((item) => item.id)).toEqual(['a'])
   })
 })
 

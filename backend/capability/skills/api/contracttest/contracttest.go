@@ -55,8 +55,8 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
-func verKey(skillID, versionID string) string  { return skillID + "|" + versionID }
-func stateKey(userID, skillID string) string   { return userID + "|" + skillID }
+func verKey(skillID, versionID string) string { return skillID + "|" + versionID }
+func stateKey(userID, skillID string) string  { return userID + "|" + skillID }
 func isVisible(s api.SkillSummary, uid string) bool {
 	return s.OwnerUserID == uid || ((s.Scope == api.SkillScopeSystem || s.Scope == api.SkillScopeMarketplace) && s.Status == api.StatusPublished)
 }
@@ -87,7 +87,6 @@ func (m *MemoryStore) GetSkill(_ context.Context, id, callerUserID string) (api.
 		sk.IsFavorite = st.IsFavorite
 		sk.IsAdded = st.IsAdded
 		sk.LibraryCategoryID = st.LibraryCategoryID
-		sk.AgentMode = st.AgentMode
 	}
 	return api.SkillDetail{
 		SkillSummary: sk,
@@ -292,6 +291,23 @@ func (m *MemoryStore) ListCategories(_ context.Context, userID string) ([]api.Sk
 	return out, nil
 }
 
+func (m *MemoryStore) AssignLibraryCategory(_ context.Context, userID, skillID, categoryID string, updatedAt time.Time) (api.UserSkillState, error) {
+	if categoryID != "" {
+		c, ok := m.categories[categoryID]
+		if !ok || c.UserID != userID {
+			return api.UserSkillState{}, fmt.Errorf("%w: library category does not exist or is not owned by the caller", api.ErrInvalidRequest)
+		}
+	}
+	k := stateKey(userID, skillID)
+	st := m.states[k]
+	st.UserID = userID
+	st.SkillID = skillID
+	st.LibraryCategoryID = categoryID
+	st.UpdatedAt = updatedAt
+	m.states[k] = st
+	return st, nil
+}
+
 func (m *MemoryStore) CreateCategory(_ context.Context, cat api.SkillLibraryCategory) (api.SkillLibraryCategory, error) {
 	m.categories[cat.ID] = cat
 	return cat, nil
@@ -303,6 +319,12 @@ func (m *MemoryStore) DeleteCategory(_ context.Context, userID, id string) error
 		return api.ErrNotFound
 	}
 	delete(m.categories, id)
+	for k, st := range m.states {
+		if st.UserID == userID && st.LibraryCategoryID == id {
+			st.LibraryCategoryID = ""
+			m.states[k] = st
+		}
+	}
 	return nil
 }
 
@@ -525,6 +547,45 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 		})
 		if err != nil || def.DanglingCount != 1 {
 			t.Fatalf("defaults = %+v err=%v", def, err)
+		}
+	})
+
+	t.Run("library_category_assignment_and_clearing", func(t *testing.T) {
+		mod := setup()
+		detail, err := mod.InstallSkill(ctx, user, api.InstallSkillInput{
+			Source:  api.InstallSourceMarkdown,
+			Content: "---\nname: Category Helper\n---\n# Category Helper\n",
+		})
+		if err != nil {
+			t.Fatalf("install: %v", err)
+		}
+		cat, err := mod.CreateCategory(ctx, user, api.CreateCategoryInput{Name: "Scripts"})
+		if err != nil {
+			t.Fatalf("create category: %v", err)
+		}
+		otherCat, err := mod.CreateCategory(ctx, other, api.CreateCategoryInput{Name: "Other"})
+		if err != nil {
+			t.Fatalf("create other category: %v", err)
+		}
+		// A category owned by another user is rejected.
+		if _, err := mod.AssignLibraryCategory(ctx, user, detail.ID, otherCat.ID); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("foreign category err = %v, want ErrInvalidRequest", err)
+		}
+		state, err := mod.AssignLibraryCategory(ctx, user, detail.ID, cat.ID)
+		if err != nil || state.LibraryCategoryID != cat.ID {
+			t.Fatalf("set category = %+v err=%v", state, err)
+		}
+		read, err := mod.GetSkill(ctx, user, detail.ID)
+		if err != nil || read.LibraryCategoryID != cat.ID {
+			t.Fatalf("get skill = %+v err=%v", read, err)
+		}
+		// A different user cannot see or classify the private skill.
+		if _, err := mod.AssignLibraryCategory(ctx, other, detail.ID, otherCat.ID); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("foreign skill err = %v, want ErrNotFound", err)
+		}
+		cleared, err := mod.AssignLibraryCategory(ctx, user, detail.ID, "")
+		if err != nil || cleared.LibraryCategoryID != "" {
+			t.Fatalf("clear category = %+v err=%v", cleared, err)
 		}
 	})
 }

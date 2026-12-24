@@ -14,7 +14,11 @@ import {
 import type { AgentApprovalSnapshot, ApprovalObject } from '../model/types'
 
 /**
- * 审批卡：标题 / 徽标 / 对象清单（逐项允许或跳过）/ 拒绝理由折叠 / 同意或暂不执行。
+ * 审批卡：标题 / 徽标 / 对象清单（逐项允许或跳过）/ 拒绝理由（可选）/ 同意或暂不执行。
+ *
+ * 拒绝理由不进入审批合同：拒绝成功后由对话 hook 以用户消息发给 Agent（见
+ * use-agent-conversation 的 decideApproval）。审批链本身（gateway → Node → store）
+ * 保持只认 decision + idempotency_key。
  * 审批合同缺口 B-06：未接入时操作 disabled，仅展示示例 / 空态。
  * 外观对齐老 AgentApprovalCard：raised 表面卡、30px 图标块、10px 圆角对象卡、116px 主按钮。
  */
@@ -148,7 +152,9 @@ export function AgentApprovalCard({
   onFocusNode,
 }: AgentApprovalCardProps) {
   const t = useT()
-  const [reason, setReason] = useState(approval.reason)
+  // 拒绝理由是用户输入，不能用服务端审批原因（approval.reason）预填；否则不展开
+  // 直接跳过也会把 Agent 的"为什么需要审批"当作用户消息发给模型。
+  const [reason, setReason] = useState('')
   const [reasonOpen, setReasonOpen] = useState(false)
   const decidedCount = approvalDecidedCount(approval.objects)
   const canApprove = approvalCanApprove(approval.objects, connected, submitting)
@@ -180,7 +186,7 @@ export function AgentApprovalCard({
             key={object.opId}
             object={object}
             disabled={!connected}
-            onAllow={() => onDecide('allow', reasonText)}
+            onAllow={() => onDecide('allow', '')}
             onSkip={() => onDecide('skip', reasonText)}
             onFocusNode={onFocusNode}
           />
@@ -198,14 +204,18 @@ export function AgentApprovalCard({
       </button>
 
       {reasonOpen ? (
-        <textarea
-          value={reason}
-          maxLength={REASON_MAX_LENGTH}
-          disabled={!connected}
-          onChange={(event) => setReason(event.target.value)}
-          placeholder={t('agent.approval.reasonPlaceholder')}
-          className="mt-1.5 w-full resize-none rounded-md border border-line bg-surface px-2.5 py-2 text-ui leading-relaxed text-fg placeholder:text-faint focus:shadow-none focus-visible:outline-none! disabled:bg-control-surface-disabled disabled:text-muted"
-        />
+        <>
+          <textarea
+            value={reason}
+            maxLength={REASON_MAX_LENGTH}
+            disabled={!connected}
+            onChange={(event) => setReason(event.target.value)}
+            placeholder={t('agent.approval.reasonPlaceholder')}
+            aria-label={t('agent.approval.reasonLabel')}
+            className="mt-1.5 w-full resize-none rounded-md border border-line bg-surface px-2.5 py-2 text-ui leading-relaxed text-fg placeholder:text-faint focus:shadow-none focus-visible:outline-none! disabled:bg-control-surface-disabled disabled:text-muted"
+          />
+          <p className="text-caption leading-5 text-muted">{t('agent.approval.reasonHint')}</p>
+        </>
       ) : null}
 
       <div className="mt-3 flex items-center justify-end gap-2">
@@ -217,7 +227,7 @@ export function AgentApprovalCard({
           size="md"
           className="min-h-9 rounded-md px-3.5 text-ui font-semibold"
           disabled={!connected}
-          onClick={() => onDecide('defer', reasonText)}
+          onClick={() => onDecide('defer', '')}
         >
           {t('agent.approval.defer')}
         </Button>
@@ -226,7 +236,7 @@ export function AgentApprovalCard({
           size="md"
           className="min-h-9 min-w-[116px] rounded-md px-3.5 text-ui font-semibold"
           disabled={!canApprove}
-          onClick={() => onDecide('allow', reasonText)}
+          onClick={() => onDecide('allow', '')}
         >
           {submitting ? <LoaderCircle className="size-3.5 animate-spin" /> : null}
           {submitting ? t('agent.approval.submitting') : allowAllLabel}

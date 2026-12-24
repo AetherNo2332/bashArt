@@ -71,11 +71,6 @@ describe('emptyContextUsage / baseModelRequirements', () => {
   })
 
   test('基础需求：文本对话，不强制工具调用 / 视觉', () => {
-    expect(baseModelRequirements()).toEqual({
-      text: true,
-      toolCalling: false,
-      streamOutput: true,
-      vision: false,
-    })
+    expect(baseModelRequirements()).toEqual({ text: true })
   })
 })

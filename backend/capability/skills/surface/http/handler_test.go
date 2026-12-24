@@ -256,3 +256,96 @@ func TestHTTP_CurationAndDefaultsCAS(t *testing.T) {
 		t.Fatalf("unexpected defaults snap: %+v", snap)
 	}
 }
+
+func TestHTTP_LibraryCategoryAssignment(t *testing.T) {
+	h := newTestHandler(t)
+	// u1 installs a visible skill and creates a personal category.
+	rec := doReq(h, http.MethodPost, "/skills/install", "u1", "user",
+		`{"source":"markdown","content":"---\nname: Library Skill\n---\n# Library Skill\n"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("install = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var skill api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &skill); err != nil {
+		t.Fatal(err)
+	}
+	rec = doReq(h, http.MethodPost, "/skills/categories", "u1", "user", `{"name":"Scripts"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create category = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var cat api.SkillLibraryCategory
+	if err := json.Unmarshal(rec.Body.Bytes(), &cat); err != nil {
+		t.Fatal(err)
+	}
+	// u2's category cannot be assigned to u1's skill.
+	rec = doReq(h, http.MethodPost, "/skills/categories", "u2", "user", `{"name":"Foreign"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create foreign category = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var foreignCat api.SkillLibraryCategory
+	if err := json.Unmarshal(rec.Body.Bytes(), &foreignCat); err != nil {
+		t.Fatal(err)
+	}
+	rec = doReq(h, http.MethodPut, "/skills/"+skill.ID+"/library-category", "u1", "user",
+		fmt.Sprintf(`{"library_category_id":%q}`, foreignCat.ID))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("foreign library category = %d, want 400 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Assigning writes the state and the skill read projects it back.
+	rec = doReq(h, http.MethodPut, "/skills/"+skill.ID+"/library-category", "u1", "user",
+		fmt.Sprintf(`{"library_category_id":%q}`, cat.ID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("assign = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var state api.UserSkillState
+	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.LibraryCategoryID != cat.ID || state.UserID != "u1" || state.SkillID != skill.ID {
+		t.Fatalf("assigned state = %+v", state)
+	}
+	rec = doReq(h, http.MethodGet, "/skills/"+skill.ID, "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get skill = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var detail api.SkillDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.LibraryCategoryID != cat.ID {
+		t.Fatalf("skill library_category_id = %q, want %q", detail.LibraryCategoryID, cat.ID)
+	}
+
+	// Empty id clears; a later delete of the category also clears the assignment.
+	rec = doReq(h, http.MethodPut, "/skills/"+skill.ID+"/library-category", "u1", "user", `{"library_category_id":""}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear = %d body=%s", rec.Code, rec.Body.String())
+	}
+	state = api.UserSkillState{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil || state.LibraryCategoryID != "" {
+		t.Fatalf("cleared state = %+v err=%v", state, err)
+	}
+	rec = doReq(h, http.MethodPut, "/skills/"+skill.ID+"/library-category", "u1", "user",
+		fmt.Sprintf(`{"library_category_id":%q}`, cat.ID))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reassign = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(h, http.MethodDelete, "/skills/categories/"+cat.ID, "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("delete category = %d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = doReq(h, http.MethodGet, "/skills/"+skill.ID, "u1", "user", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get skill after delete = %d", rec.Code)
+	}
+	detail = api.SkillDetail{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil || detail.LibraryCategoryID != "" {
+		t.Fatalf("library category after category delete = %q err=%v", detail.LibraryCategoryID, err)
+	}
+
+	// Only PUT is accepted on the route.
+	if rec := doReq(h, http.MethodPost, "/skills/"+skill.ID+"/library-category", "u1", "user", `{}`); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST library-category = %d, want 405", rec.Code)
+	}
+}

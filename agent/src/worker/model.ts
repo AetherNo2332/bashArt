@@ -313,7 +313,12 @@ export function createModelStream(
         );
         const stepIndex = nextStepIndex++;
         const stepId = stepIdFor(context.lease.run_id, stepIndex);
-        const request: ModelRequest = { messages, max_output_tokens: maxTokens };
+        const reasoning = typeof callOptions?.reasoning === "string" ? callOptions.reasoning.trim() : "";
+        const request: ModelRequest = {
+          messages,
+          max_output_tokens: maxTokens,
+          ...(reasoning !== "" && reasoning !== "off" ? { reasoning } : {}),
+        };
         const toolNames = context.snapshot.tools.map((tool) => tool.name);
         if (toolNames.length > 0) request.tools = toolNames;
         if (systemPrompt !== undefined) request.system = systemPrompt;

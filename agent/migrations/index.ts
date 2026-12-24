@@ -9,6 +9,7 @@ import type { Dialect } from '../src/store/types.js';
 import type { SqlTx } from '../src/store/sql.js';
 import { baselineMigration } from './0001_baseline.js';
 import { controlLeaseMigration } from './0002_control_lease_and_credentials.js';
+import { reasoningLevelMigration } from './0003_reasoning_level.js';
 
 /** One `ALTER TABLE ... ADD COLUMN` that is applied only when the column is missing. */
 export interface MigrationColumn {
@@ -36,7 +37,7 @@ export interface Migration {
   data?: (ctx: MigrationDataContext) => Promise<void>;
 }
 
-export const MIGRATIONS: readonly Migration[] = [baselineMigration, controlLeaseMigration].sort(
+export const MIGRATIONS: readonly Migration[] = [baselineMigration, controlLeaseMigration, reasoningLevelMigration].sort(
   (a, b) => a.version.localeCompare(b.version),
 );
 

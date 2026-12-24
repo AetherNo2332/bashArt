@@ -85,7 +85,6 @@ type SkillSummary struct {
 	IsFavorite        bool      `json:"is_favorite"`
 	IsAdded           bool      `json:"is_added"`
 	LibraryCategoryID string    `json:"library_category_id,omitempty"`
-	AgentMode         string    `json:"agent_mode,omitempty"`
 	CreatedAt         time.Time `json:"created_at"`
 	UpdatedAt         time.Time `json:"updated_at"`
 }
@@ -262,7 +261,6 @@ type UserSkillState struct {
 	IsFavorite        bool      `json:"is_favorite"`
 	IsAdded           bool      `json:"is_added"`
 	LibraryCategoryID string    `json:"library_category_id,omitempty"`
-	AgentMode         string    `json:"agent_mode,omitempty"`
 	UpdatedAt         time.Time `json:"updated_at"`
 }
 
@@ -409,6 +407,7 @@ type SkillCatalog interface {
 	InstallSkill(ctx context.Context, principal identity.Principal, in InstallSkillInput) (SkillDetail, error)
 	MarkFavorite(ctx context.Context, principal identity.Principal, id string, favorite bool) (UserSkillState, error)
 	MarkAdded(ctx context.Context, principal identity.Principal, id string, added bool) (UserSkillState, error)
+	AssignLibraryCategory(ctx context.Context, principal identity.Principal, id string, categoryID string) (UserSkillState, error)
 	ListCategories(ctx context.Context, principal identity.Principal) ([]SkillLibraryCategory, error)
 	CreateCategory(ctx context.Context, principal identity.Principal, in CreateCategoryInput) (SkillLibraryCategory, error)
 	DeleteCategory(ctx context.Context, principal identity.Principal, id string) error

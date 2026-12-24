@@ -6,7 +6,7 @@ import { Tag } from '@/shared/ui/tag'
 import { Button } from '@/shared/ui/button'
 import { cn } from '@/shared/ui/cn'
 import { controlEnabled } from '../model/panel-config'
-import { REASONING_LEVEL_OPTIONS } from '../model/reasoning-options'
+import { reasoningOptionsForModel } from '../model/reasoning-options'
 import type {
   AgentCapabilities,
   AgentPanelBindings,
@@ -70,6 +70,11 @@ export interface AgentPanelSettingsProps {
 
 export function AgentPanelSettings(props: AgentPanelSettingsProps) {
   const t = useT()
+  const selectedModel = props.models.find((model) => model.id === props.modelId)
+  const reasoningOptions = reasoningOptionsForModel(selectedModel?.reasoning).map((option) => ({
+    value: option.value,
+    label: t(option.labelKey),
+  }))
   const enabledControls = (Object.keys(CONTROL_LABEL_KEY) as (keyof PanelControls)[]).filter((key) =>
     props.config ? controlEnabled(props.config, key) : false,
   )
@@ -126,10 +131,7 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
           <div className="rounded-xl bg-sunken px-2 py-1.5">
             <Select
               value={props.reasoningLevel}
-              options={REASONING_LEVEL_OPTIONS.map((option) => ({
-                value: option.value,
-                label: t(option.labelKey),
-              }))}
+              options={reasoningOptions}
               onValueChange={props.onReasoningChange}
               aria-label={t('agent.control.reasoning')}
               className="h-8! bg-transparent!"

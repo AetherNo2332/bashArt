@@ -159,6 +159,7 @@ function mapSkillDto(
     author: dto.ownerUserId,
     // 优先使用技能自身 categoryId（与 UpdateSkillRequest 对齐），缺失时回退个人 libraryCategoryId。
     category: dto.categoryId || dto.libraryCategoryId || '',
+    libraryCategoryId: dto.libraryCategoryId,
     summary: dto.summary,
     description: entry ? entry.content : dto.summary,
     kind: dto.scope,
@@ -287,6 +288,19 @@ export function createSkillsCapabilityPorts(
         ? await adapter.addSkill(skillId, signal)
         : await adapter.removeSkill(skillId, signal)
       return state.isAdded
+    },
+
+    async setLibraryCategory(
+      skillId: string,
+      categoryId: string,
+      signal?: AbortSignal,
+    ): Promise<{ libraryCategoryId: string }> {
+      const state = await adapter.setLibraryCategory(
+        skillId,
+        { libraryCategoryId: categoryId },
+        signal,
+      )
+      return { libraryCategoryId: state.libraryCategoryId }
     },
 
     async listCategories(

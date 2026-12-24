@@ -21,6 +21,7 @@ export function buildDramaRequest(
     budget: 20,
     requirements: baseModelRequirements(),
     ...(selection.modelId ? { modelId: selection.modelId } : {}),
+    ...(selection.reasoningLevel ? { reasoningLevel: selection.reasoningLevel } : {}),
   }
 }
 

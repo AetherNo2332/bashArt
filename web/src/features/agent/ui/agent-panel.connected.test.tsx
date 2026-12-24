@@ -100,6 +100,7 @@ interface FakeControl {
     queueEdit: unknown[]
     queueRemove: unknown[]
     deleteSession: string[]
+    decideApproval: Array<{ sessionId: string; approvalId: string; decision: string; reason: string }>
   }
   resolveGate: () => void
 }
@@ -119,6 +120,7 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
     queueEdit: [],
     queueRemove: [],
     deleteSession: [],
+    decideApproval: [],
   }
   let queueState: AgentQueueView | undefined = config.queue
   let sendFailures = config.sendFailures ?? 0
@@ -180,7 +182,9 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
         yield event
       }
     },
-    async decideApproval() {},
+    async decideApproval(sessionId, approvalId, decision, reason) {
+      calls.decideApproval.push({ sessionId, approvalId, decision, reason })
+    },
     async listModels() {
       return config.models ?? []
     },
@@ -831,6 +835,279 @@ describe('AgentPanel 真实端口接线', () => {
       expect(useAgentStore.getState().sessionId).toBe('')
     } finally {
       await page.cleanup()
+    }
+  })
+
+  test('审批拒绝理由：skip 成功后作为 user 消息发送，审批决定本身不带 reason', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel({ models: [MODEL_A], run: runSummary() })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      const pendingApproval = {
+        approvalId: 'ap-1',
+        title: 'canvas.write',
+        objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+        reason: 'needs approval',
+        decided: false,
+      }
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval(pendingApproval)
+      })
+      const toggle = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      await click(toggle as unknown as Element)
+      const textarea = page.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      expect(textarea).not.toBeNull()
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(textarea, '这个节点还没准备好')
+        textarea!.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      const skipButton = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('跳过此项'),
+      )
+      await click(skipButton as unknown as Element)
+      await waitFor(() => page.fake.calls.decideApproval.length === 1 && page.fake.calls.send.length === 1)
+      // 审批合同只认 decision + 幂等键，reason 不进入审批决定。
+      expect(page.fake.calls.decideApproval[0]).toMatchObject({
+        approvalId: 'ap-1',
+        decision: 'skip',
+        reason: '',
+      })
+      expect(page.fake.calls.send[0]?.request).toMatchObject({
+        mode: 'interject',
+        prompt: '已拒绝该操作。原因：这个节点还没准备好',
+        idempotencyKey: 'agent-approval-reason:ap-1',
+      })
+      expect(useAgentStore.getState().approval).toBeNull()
+      expect(
+        useAgentStore.getState().messages.some((message) => message.text === '已拒绝该操作。原因：这个节点还没准备好'),
+      ).toBe(true)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('审批拒绝理由：不填写理由直接 skip 不发送 user 消息，也不把 approval.reason 当作用户理由', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel({ models: [MODEL_A], run: runSummary() })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval({
+          approvalId: 'ap-0',
+          title: 'canvas.write',
+          objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+          reason: 'needs approval',
+          decided: false,
+        })
+      })
+      // 不展开拒绝理由折叠区，直接跳过：审批原因不能被当作用户拒绝理由发送。
+      const skipButton = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('跳过此项'),
+      )
+      await click(skipButton as unknown as Element)
+      await waitFor(() => page.fake.calls.decideApproval.length === 1)
+      expect(page.fake.calls.decideApproval[0]).toMatchObject({
+        approvalId: 'ap-0',
+        decision: 'skip',
+        reason: '',
+      })
+      expect(page.fake.calls.send.length).toBe(0)
+      expect(useAgentStore.getState().approval).toBeNull()
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('审批拒绝理由：换一张审批卡时理由输入状态重置，不复用上一张卡的草稿', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel({ models: [MODEL_A], run: runSummary() })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval({
+          approvalId: 'ap-11',
+          title: 'canvas.write',
+          objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+          reason: 'needs approval',
+          decided: false,
+        })
+      })
+      const toggle = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      await click(toggle as unknown as Element)
+      const textarea = page.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(textarea, '上一张卡的理由')
+        textarea!.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      await act(async () => {
+        useAgentStore.getState().setApproval({
+          approvalId: 'ap-12',
+          title: 'canvas.write',
+          objects: [{ opId: 'op-2', label: 'Update node', decision: 'pending' as const }],
+          reason: 'needs approval',
+          decided: false,
+        })
+      })
+      const nextToggle = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      expect(nextToggle).not.toBeUndefined()
+      await click(nextToggle as unknown as Element)
+      const nextTextarea = page.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      expect(nextTextarea?.value ?? '').toBe('')
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  test('审批拒绝理由：发送失败时仍关闭审批卡并回填草稿；allow 不会发送理由消息', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const failing = await mountPanel({
+      models: [MODEL_A],
+      run: runSummary(),
+      sendError: { kind: 'network', status: 0, code: '', message: 'send down' },
+    })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      const pendingApproval = {
+        approvalId: 'ap-2',
+        title: 'canvas.write',
+        objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+        reason: 'needs approval',
+        decided: false,
+      }
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval(pendingApproval)
+      })
+      const toggle = Array.from(failing.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      await click(toggle as unknown as Element)
+      const textarea = failing.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(textarea, '先别建这个节点')
+        textarea!.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      const skipButton = Array.from(failing.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('跳过此项'),
+      )
+      await click(skipButton as unknown as Element)
+      await waitFor(
+        () =>
+          failing.fake.calls.decideApproval.length === 1 &&
+          useAgentStore.getState().draft === '已拒绝该操作。原因：先别建这个节点',
+      )
+      expect(useAgentStore.getState().approval).toBeNull()
+      expect(
+        useAgentStore.getState().messages.some((message) => message.id === 'approval:ap-2:reason-error'),
+      ).toBe(true)
+    } finally {
+      await failing.cleanup()
+    }
+
+    const allowing = await mountPanel({ models: [MODEL_A], run: runSummary() })
+    try {
+      await waitFor(() => useAgentStore.getState().models.length === 1)
+      const { act } = await import('react')
+      await act(async () => {
+        useAgentStore.getState().setMessages([
+          {
+            id: 'u-1',
+            kind: 'user',
+            author: 'user',
+            text: 'hi',
+            reasoning: [],
+            toolCalls: [],
+            attachments: [],
+            createdAt: 1,
+          },
+        ])
+        useAgentStore.getState().setApproval({
+          approvalId: 'ap-3',
+          title: 'canvas.write',
+          objects: [{ opId: 'op-1', label: 'Create node', decision: 'pending' as const }],
+          reason: 'needs approval',
+          decided: false,
+        })
+      })
+      const toggle = Array.from(allowing.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('填写拒绝理由'),
+      )
+      await click(toggle as unknown as Element)
+      const textarea = allowing.panel.querySelector('textarea[aria-label="拒绝理由"]') as HTMLTextAreaElement | null
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(textarea, '允许但顺手说一句')
+        textarea!.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+      const allowButton = Array.from(allowing.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('允许此项'),
+      )
+      await click(allowButton as unknown as Element)
+      await waitFor(() => allowing.fake.calls.decideApproval.length === 1)
+      expect(allowing.fake.calls.decideApproval[0]).toMatchObject({ approvalId: 'ap-3', decision: 'allow', reason: '' })
+      expect(allowing.fake.calls.send.length).toBe(0)
+    } finally {
+      await allowing.cleanup()
     }
   })
 })

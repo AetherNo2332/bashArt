@@ -11,6 +11,7 @@ import {
   retryQueueEntry,
 } from '../model/queue'
 import { isActiveRunStatus, isTerminalRunStatus } from '../model/run-status'
+import { reasoningLevelsForModel } from '../model/reasoning-options'
 import {
   applyRunEvent,
   finalizeRunMessages,
@@ -24,6 +25,7 @@ import type {
   AgentPanelDeclaration,
   AgentQueueView,
   AgentRunDetail,
+  AgentRunRequest,
   AgentRunStatus,
   AgentRunSummary,
   AgentSelection,
@@ -169,6 +171,7 @@ export function useAgentConversation(args: {
   const permissionMode = useAgentStore((state) => state.permissionMode)
   const skillIds = useAgentStore((state) => state.skillIds)
   const capabilities = useAgentStore((state) => state.capabilities)
+  const models = useAgentStore((state) => state.models)
 
   const setActiveView = useAgentStore((state) => state.setActiveView)
   const setDraft = useAgentStore((state) => state.setDraft)
@@ -249,6 +252,17 @@ export function useAgentConversation(args: {
       approvalAbortRef.current?.abort()
     }
   }, [])
+
+  // 模型能力决定可用的 reasoning 等级：切模型后若当前等级不再受支持，
+  // 回落到该模型声明的 default（或无 default 时 off），不把非法值发给服务端。
+  useEffect(() => {
+    if (models.length === 0) return
+    const model = models.find((item) => item.id === modelId) ?? models[0]
+    const allowed = reasoningLevelsForModel(model?.reasoning) as string[]
+    if (allowed.includes(reasoningLevel)) return
+    const preferred = model?.reasoning?.default
+    setReasoningLevel(typeof preferred === 'string' && allowed.includes(preferred) ? preferred : 'off')
+  }, [models, modelId, reasoningLevel, setReasoningLevel])
 
   // 会话 / 声明范围变化：真实队列可用时读取服务端队列；旧队列读取随 effect 作废。
   useEffect(() => {
@@ -589,6 +603,43 @@ export function useAgentConversation(args: {
       })
   }
 
+  /**
+   * 发送一条用户消息并落地回执：加入用户气泡、刷新队列/会话、挂接或发现 run。
+   * 普通发送与「审批拒绝理由」共用，保证两条入口的回执语义一致。
+   */
+  const deliverRequest = async (
+    state: ReturnType<typeof useAgentStore.getState>,
+    request: AgentRunRequest,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const transport = transportRef.current
+    const receipt = await transport.sendMessage(state.sessionId, request, signal)
+    if (signal.aborted || !mountedRef.current) return
+    if (receipt.sessionId && receipt.sessionId !== state.sessionId) {
+      handledRunIdsRef.current.clear()
+      queueRevisionRef.current = null
+      queueLoadedForRef.current = ''
+      setSessionId(receipt.sessionId)
+    }
+    for (const message of receipt.messages) {
+      const current = useAgentStore.getState().messages
+      if (!current.some((item) => item.id === message.id)) addMessage(message)
+    }
+    const sid = receipt.sessionId || state.sessionId
+    if (sid !== '') void refreshQueue(sid)
+    refreshSessions(declarationRef.current?.scope)
+    if (receipt.runId) {
+      attachRun({
+        runId: receipt.runId,
+        sessionId: sid,
+        status: 'queued',
+        latestSeq: 0,
+      })
+    } else if (sid !== '') {
+      await discoverAndAttach(sid, signal)
+    }
+  }
+
   const send = (mode: SendMode) => {
     if (!connected || sendingRef.current) return
     const state = useAgentStore.getState()
@@ -620,35 +671,10 @@ export function useAgentConversation(args: {
       setRun(null, null)
     }
     if (activeAtSend) expectMoreRunsRef.current = true
-    const transport = transportRef.current
 
     const runSend = async () => {
       try {
-        const receipt = await transport.sendMessage(state.sessionId, request, controller.signal)
-        if (controller.signal.aborted || !mountedRef.current) return
-        if (receipt.sessionId && receipt.sessionId !== state.sessionId) {
-          handledRunIdsRef.current.clear()
-          queueRevisionRef.current = null
-          queueLoadedForRef.current = ''
-          setSessionId(receipt.sessionId)
-        }
-        for (const message of receipt.messages) {
-          const current = useAgentStore.getState().messages
-          if (!current.some((item) => item.id === message.id)) addMessage(message)
-        }
-        const sid = receipt.sessionId || state.sessionId
-        if (sid !== '') void refreshQueue(sid)
-        refreshSessions(declarationRef.current?.scope)
-        if (receipt.runId) {
-          attachRun({
-            runId: receipt.runId,
-            sessionId: sid,
-            status: 'queued',
-            latestSeq: 0,
-          })
-        } else if (sid !== '') {
-          await discoverAndAttach(sid, controller.signal)
-        }
+        await deliverRequest(state, request, controller.signal)
       } catch (error) {
         if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
         const detail = errorDetail(error)
@@ -847,16 +873,76 @@ export function useAgentConversation(args: {
     void mutate()
   }
 
+  /**
+   * 把拒绝理由作为一条普通用户消息发给 Agent。审批决定本身只发 decision +
+   * idempotency_key；reason 不进审批合同，也绝不改变授权。
+   *
+   * mode 用 interject（现有语义为“当前 run 结束后优先被 claim 的下一条消息”，
+   * 不是 run 内 steer）。固定幂等键保证同一审批的自动重试 / 重放不重复落库。
+   * 若发送失败：审批已经生效，不保留审批卡；把文案填回输入框让用户手动重发。
+   */
+  const reportApprovalReasonFailure = (approvalId: string, reasonText: string, detail = ''): void => {
+    if (!mountedRef.current) return
+    showError(`approval:${approvalId}:reason-error`, tRef.current('agent.error.approvalReasonSendFailed'), {
+      severity: 'error',
+      retryText: reasonText,
+      ...(detail !== '' ? { diagnostic: detail } : {}),
+    })
+    if (useAgentStore.getState().draft === '') setDraft(reasonText)
+  }
+
+  const sendApprovalReason = (approvalId: string, reasonText: string): void => {
+    const adapter = adapterRef.current
+    if (!adapter) {
+      reportApprovalReasonFailure(approvalId, reasonText, 'adapter_unavailable')
+      return
+    }
+    const state = useAgentStore.getState()
+    const selection: AgentSelection = {
+      mode: 'interject',
+      refs: [],
+      prompt: reasonText,
+      scopeId: args.scopeId ?? declarationRef.current?.scope.id,
+      modelId: state.modelId,
+      reasoningLevel: state.reasoningLevel,
+    }
+    const built = adapter.buildRequest(selection, state.capabilities)
+    if (!built) {
+      reportApprovalReasonFailure(approvalId, reasonText, 'request_unavailable')
+      return
+    }
+    const request: AgentRunRequest = { ...built, idempotencyKey: `agent-approval-reason:${approvalId}` }
+    const controller = new AbortController()
+    approvalAbortRef.current = controller
+    void deliverRequest(state, request, controller.signal).catch((error) => {
+      if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return
+      const detail = errorDetail(error)
+      reportApprovalReasonFailure(approvalId, reasonText, detail)
+    })
+  }
+
   const decideApproval = (decision: ApprovalDecision, reason: string) => {
     if (!connected || !approval || approvalSubmitting) return
     const target = approval
+    const reasonText = reason.trim()
     setApprovalSubmitting(true)
     const controller = new AbortController()
     approvalAbortRef.current = controller
     void args.ports.transport
-      .decideApproval(sessionId, target.approvalId, decision, reason)
+      // reason 不进入审批决定：审批链只认 decision + 幂等键；拒绝理由单独作为用户消息发送。
+      .decideApproval(sessionId, target.approvalId, decision, '')
       .then(() => {
-        if (!controller.signal.aborted && mountedRef.current) setApproval(null)
+        // 后端暂不支持 defer，保留审批卡避免误清未处理审批。
+        if (!controller.signal.aborted && mountedRef.current && decision !== 'defer') {
+          setApproval(null)
+        }
+        // 拒绝成功且填写了理由：以用户消息发给 Agent（不进审批决定）。
+        if (decision === 'skip' && reasonText !== '') {
+          sendApprovalReason(
+            target.approvalId,
+            tRef.current('agent.approval.reasonMessage', { reason: reasonText }),
+          )
+        }
       })
       .catch((error) => {
         if (controller.signal.aborted || isAbortLike(error) || !mountedRef.current) return

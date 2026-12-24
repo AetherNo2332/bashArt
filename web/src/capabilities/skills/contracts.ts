@@ -44,7 +44,6 @@ export interface SkillSummaryWire {
   is_favorite: boolean
   is_added: boolean
   library_category_id?: string
-  agent_mode?: string
   created_at: string
   updated_at: string
 }
@@ -110,7 +109,6 @@ export interface UserSkillStateWire {
   is_favorite: boolean
   is_added: boolean
   library_category_id?: string
-  agent_mode?: string
   updated_at: string
 }
 
@@ -250,7 +248,6 @@ export interface SkillSummaryDTO {
   isFavorite: boolean
   isAdded: boolean
   libraryCategoryId: string
-  agentMode: string
   createdAt: string
   updatedAt: string
 }
@@ -316,7 +313,6 @@ export interface UserSkillStateDTO {
   isFavorite: boolean
   isAdded: boolean
   libraryCategoryId: string
-  agentMode: string
   updatedAt: string
 }
 
@@ -490,6 +486,11 @@ export interface InstallSkillRequest {
 export interface SkillCategoryCreateRequest {
   name: string
   sortOrder?: number
+}
+
+export interface SetLibraryCategoryRequest {
+  /** Personal library category id; empty string clears the assignment. */
+  libraryCategoryId: string
 }
 
 export interface SaveSkillFilesRequest {

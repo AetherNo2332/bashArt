@@ -51,6 +51,8 @@ export interface ModelRequest {
   system?: string;
   tools?: string[];
   max_output_tokens?: number;
+  /** Canonical Pi thinking level; omitted when reasoning is off. */
+  reasoning?: string;
   messages: ModelMessage[];
 }
 
@@ -136,6 +138,8 @@ export interface Snapshot {
   history: Array<{ role: "user" | "assistant" | "tool"; content: string }>;
   tools: ToolSpec[];
   budget: { max_steps: number; max_cost_microcredits: number };
+  /** Canonical Pi thinking level frozen for this run; omitted means off. */
+  reasoning_level?: string;
   cancel_requested: boolean;
   recovery?: Recovery;
 }

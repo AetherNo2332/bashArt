@@ -465,7 +465,7 @@ function validateFrameObject(m: Obj): void {
       verifyKeys(
         s,
         ["run_id", "session_id", "definition_id", "definition_version", "scope", "owner_user_id", "status", "model", "input", "history", "tools", "budget", "cancel_requested"],
-        ["recovery"],
+        ["recovery", "reasoning_level"],
       );
       for (const k of ["run_id", "session_id", "owner_user_id", "definition_id"]) id(s, k);
       int(s, "definition_version", 1);
@@ -500,6 +500,9 @@ function validateFrameObject(m: Obj): void {
       verifyKeys(budget, ["max_steps", "max_cost_microcredits"]);
       int(budget, "max_steps", 1, 2 ** 20);
       int(budget, "max_cost_microcredits", 0, 2 ** 50);
+      if ("reasoning_level" in s) {
+        enumOf(s, "reasoning_level", ["minimal", "low", "medium", "high", "xhigh", "max"]);
+      }
       bool(s, "cancel_requested");
       if ("recovery" in s) validateRecovery(s["recovery"]);
       return;
@@ -510,9 +513,12 @@ function validateFrameObject(m: Obj): void {
       id(m, "step_id");
       int(m, "step_index", 0);
       const req = obj(m, "request");
-      verifyKeys(req, ["messages"], ["system", "tools", "max_output_tokens"]);
+      verifyKeys(req, ["messages"], ["system", "tools", "max_output_tokens", "reasoning"]);
       optStr(req, "system");
       optInt(req, "max_output_tokens", 1);
+      if ("reasoning" in req) {
+        enumOf(req, "reasoning", ["minimal", "low", "medium", "high", "xhigh", "max"]);
+      }
       if ("tools" in req) {
         if (!Array.isArray(req["tools"])) fail("invalid_type", "tools must be an array");
         for (const t of req["tools"] as unknown[]) {

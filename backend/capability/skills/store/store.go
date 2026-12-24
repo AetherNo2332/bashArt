@@ -432,16 +432,15 @@ func (s *S) UpsertUserState(ctx context.Context, userID, skillID string, favorit
 			return err
 		}
 		var (
-			exists  bool
-			favInt  int64
-			addInt  int64
-			catID   string
-			mode    string
-			stamp   string
+			exists bool
+			favInt int64
+			addInt int64
+			catID  string
+			stamp  string
 		)
 		if rows.Next() {
 			exists = true
-			if err := rows.Scan(&favInt, &addInt, &catID, &mode, &stamp); err != nil {
+			if err := rows.Scan(&favInt, &addInt, &catID, &stamp); err != nil {
 				_ = rows.Close()
 				return err
 			}
@@ -468,7 +467,7 @@ func (s *S) UpsertUserState(ctx context.Context, userID, skillID string, favorit
 			}
 		} else {
 			if _, err := txn.Exec(ctx, insertUserStateSQL,
-				userID, skillID, boolInt(isFav), boolInt(isAdd), "", "", sqldb.TimeText(updatedAt),
+				userID, skillID, boolInt(isFav), boolInt(isAdd), "", sqldb.TimeText(updatedAt),
 			); err != nil {
 				return err
 			}
@@ -479,7 +478,91 @@ func (s *S) UpsertUserState(ctx context.Context, userID, skillID string, favorit
 			IsFavorite:        isFav,
 			IsAdded:           isAdd,
 			LibraryCategoryID: catID,
-			AgentMode:         mode,
+			UpdatedAt:         updatedAt,
+		}
+		return nil
+	})
+	if err != nil {
+		return api.UserSkillState{}, err
+	}
+	return state, nil
+}
+
+// AssignLibraryCategory assigns (or clears, when categoryID is empty) the personal
+// library category of one skill in the user's state row, creating the row when
+// it does not exist yet (favorite/added default to false). A non-empty category
+// must exist and belong to userID. SQLite serialises writers; on PostgreSQL the
+// ownership probe takes the category row lock (SELECT ... FOR UPDATE via
+// LockRow), so a concurrent DeleteCategory either commits before the probe
+// (rejected as not owned) or waits for this transaction and then clears the
+// newly assigned state in its own UPDATE; no dangling id remains.
+//
+// Favorite/added flags are preserved when the row already exists.
+func (s *S) AssignLibraryCategory(ctx context.Context, userID, skillID, categoryID string, updatedAt time.Time) (api.UserSkillState, error) {
+	categoryID = strings.TrimSpace(categoryID)
+	var state api.UserSkillState
+	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
+		if categoryID != "" {
+			stmt := selectOwnedCategorySQL + sqldb.LockRow(selectOwnedCategorySQL, sqldb.DialectOf(txn))
+			rows, err := txn.Query(ctx, stmt, categoryID, userID)
+			if err != nil {
+				return err
+			}
+			found := rows.Next()
+			if err := rows.Err(); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			_ = rows.Close()
+			if !found {
+				return fmt.Errorf("%w: library category %q does not exist or is not owned by the caller", api.ErrInvalidRequest, categoryID)
+			}
+		}
+
+		rows, err := txn.Query(ctx, selectUserStateSQL, userID, skillID)
+		if err != nil {
+			return err
+		}
+		var (
+			exists bool
+			favInt int64
+			addInt int64
+			catID  string
+			stamp  string
+		)
+		if rows.Next() {
+			exists = true
+			if err := rows.Scan(&favInt, &addInt, &catID, &stamp); err != nil {
+				_ = rows.Close()
+				return err
+			}
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_ = rows.Close()
+
+		if exists {
+			if _, err := txn.Exec(ctx, updateUserStateCategorySQL,
+				categoryID, sqldb.TimeText(updatedAt), userID, skillID,
+			); err != nil {
+				return err
+			}
+		} else {
+			favInt, addInt = 0, 0
+			if _, err := txn.Exec(ctx, insertUserStateSQL,
+				userID, skillID, 0, 0, categoryID, sqldb.TimeText(updatedAt),
+			); err != nil {
+				return err
+			}
+		}
+		state = api.UserSkillState{
+			UserID:            userID,
+			SkillID:           skillID,
+			IsFavorite:        favInt != 0,
+			IsAdded:           addInt != 0,
+			LibraryCategoryID: categoryID,
 			UpdatedAt:         updatedAt,
 		}
 		return nil
@@ -1083,7 +1166,7 @@ func scanSkillSummaryWithState(rows tx.Rows) (api.SkillSummary, error) {
 		&sk.Status, &tagsRaw, &sk.IconResourceID, &sk.CategoryID,
 		&sk.CurrentVersionID, &sk.VersionLabel, &sk.FileCount, &sk.TotalBytes,
 		&sk.Revision, &createdAt, &updatedAt,
-		&favInt, &addInt, &sk.LibraryCategoryID, &sk.AgentMode,
+		&favInt, &addInt, &sk.LibraryCategoryID,
 	); err != nil {
 		return api.SkillSummary{}, err
 	}
@@ -1207,7 +1290,7 @@ const (
 	selectSkillsWithStateBaseSQL = `SELECT s.id, s.slug, s.owner_user_id, s.scope, s.name, s.summary, s.status, s.tags_json,
 		s.icon_resource_id, s.category_id, s.current_version_id, s.version_label, s.file_count, s.total_bytes,
 		s.revision, s.created_at, s.updated_at,
-		COALESCE(u.is_favorite, 0), COALESCE(u.is_added, 0), COALESCE(u.library_category_id, ''), COALESCE(u.agent_mode, '')
+		COALESCE(u.is_favorite, 0), COALESCE(u.is_added, 0), COALESCE(u.library_category_id, '')
 		FROM skills s
 		LEFT JOIN user_skill_states u ON u.skill_id = s.id AND u.user_id = ?`
 
@@ -1219,16 +1302,22 @@ const (
 	selectFilesByVersionSQL = `SELECT id, skill_id, version_id, path, content, mime_type, size_bytes, created_at, updated_at
 		FROM skill_files WHERE skill_id = ? AND version_id = ? ORDER BY path ASC`
 
-	selectUserStateSQL = `SELECT is_favorite, is_added, library_category_id, agent_mode, updated_at
+	selectUserStateSQL = `SELECT is_favorite, is_added, library_category_id, updated_at
 		FROM user_skill_states WHERE user_id = ? AND skill_id = ?`
 
 	insertUserStateSQL = `INSERT INTO user_skill_states
-		(user_id, skill_id, is_favorite, is_added, library_category_id, agent_mode, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`
+		(user_id, skill_id, is_favorite, is_added, library_category_id, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)`
 
 	updateUserStateSQL = `UPDATE user_skill_states
 		SET is_favorite = ?, is_added = ?, updated_at = ?
 		WHERE user_id = ? AND skill_id = ?`
+
+	updateUserStateCategorySQL = `UPDATE user_skill_states
+		SET library_category_id = ?, updated_at = ?
+		WHERE user_id = ? AND skill_id = ?`
+
+	selectOwnedCategorySQL = `SELECT 1 FROM skill_library_categories WHERE id = ? AND user_id = ?`
 
 	selectCategoriesSQL = `SELECT id, user_id, name, sort_order, created_at, updated_at
 		FROM skill_library_categories WHERE user_id = ? ORDER BY sort_order ASC, name ASC, id ASC`

@@ -71,6 +71,7 @@ export interface Message {
   text: string;
   selectionsJson: string;
   modelId: string;
+  reasoningLevel: string;
   skillIdsJson: string;
   budgetMicrocredits: number;
   status: string;
@@ -99,6 +100,7 @@ export interface SendInput {
   title?: string;
   selectionsJson?: string;
   modelId?: string;
+  reasoningLevel?: string;
   skillIdsJson?: string;
   budgetMicrocredits?: number;
   mode?: string;

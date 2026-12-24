@@ -42,6 +42,7 @@ export function createUnavailableSkillsPorts(): SkillsPorts {
     updateSkill: (_skillId: string, _draft: SkillEditorDraft) => rejectUnavailable('updateSkill'),
     toggleFavorite: (_skillId: string, favorite: boolean) => Promise.resolve(favorite),
     toggleAdded: (_skillId: string, added: boolean) => Promise.resolve(added),
+    setLibraryCategory: () => rejectUnavailable('setLibraryCategory'),
     listCategories: emptyCategories,
     readSkillFiles: emptyFiles,
     saveSkillFiles: () => rejectUnavailable('saveSkillFiles'),

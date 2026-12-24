@@ -13,7 +13,12 @@ export function matchesKeyword(skill: SkillItem, keyword: string): boolean {
 /** 按分类与关键词过滤技能目录。 */
 export function filterSkills(skills: readonly SkillItem[], filter: SkillFilter): SkillItem[] {
   return skills.filter((skill) => {
-    if (filter.categoryId !== null && skill.category !== filter.categoryId) return false
+    if (
+      filter.categoryId !== null &&
+      skill.category !== filter.categoryId &&
+      skill.libraryCategoryId !== filter.categoryId
+    )
+      return false
     if (!matchesKeyword(skill, filter.keyword)) return false
     return true
   })

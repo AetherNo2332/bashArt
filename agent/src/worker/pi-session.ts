@@ -18,6 +18,7 @@ import {
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { BridgeError } from "../bridge.js";
 import type { Lease, Snapshot, Usage as WireUsage } from "../frames.js";
 import { candidateFromPiCompaction, CheckpointGate } from "./checkpoint.js";
@@ -148,6 +149,7 @@ function wrapAgentSession(session: AgentSession): PiSessionHandle {
 export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput): Promise<PiSessionHandle> => {
   const { snapshot, cwd, agentDir, stream } = input;
   const modelId = snapshot.model.id;
+  const reasoningLevel = snapshot.reasoning_level;
   const runtime = await ModelRuntime.create({
     modelsPath: null,
     refreshOnCreate: false,
@@ -163,7 +165,7 @@ export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput
         id: modelId,
         name: modelId,
         api: PI_API_ID,
-        reasoning: false,
+        reasoning: reasoningLevel !== undefined,
         input: ["text"],
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
         contextWindow: snapshot.model.context_window,
@@ -213,6 +215,7 @@ export const openRealPiSession: PiSessionHost = async (input: OpenPiSessionInput
     noTools: "all",
     tools: input.toolNames ?? [],
     customTools: input.customTools ?? [],
+    ...(reasoningLevel !== undefined ? { thinkingLevel: reasoningLevel as ThinkingLevel } : {}),
   });
   return wrapAgentSession(session);
 };

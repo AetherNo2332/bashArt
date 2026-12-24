@@ -520,3 +520,21 @@ test("runtime systemPrompt is sent as request.system while transcript system mes
   const withSys: ModelRequest = { ...withoutSys, system: prompt };
   assert.notEqual(requestFingerprint("run_01", stepId, 0, withoutSys), requestFingerprint("run_01", stepId, 0, withSys));
 });
+
+test("stream forwards callOptions.reasoning into the frozen ModelRequest only when set", async () => {
+  const requests: ModelRequest[] = [];
+  const bridge: ModelStepBridge = {
+    async modelStep(_lease, stepId, _stepIndex, request) {
+      requests.push(request);
+      return resultOf(stepId);
+    },
+  };
+  const stream = createModelStream(contextWith(bridge));
+  await run(stream, { messages: [userMessage("hello")] }, { reasoning: "high" });
+  assert.equal(requests[0]?.reasoning, "high");
+
+  const plainStream = createModelStream(contextWith(bridge));
+  await run(plainStream, { messages: [userMessage("hello")] }, {});
+  assert.equal(requests[1]?.reasoning, undefined);
+  assert.equal("reasoning" in (requests[1] as unknown as Record<string, unknown>), false);
+});

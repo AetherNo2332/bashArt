@@ -16,6 +16,7 @@ export type {
   PluginStatus,
   SkillItem,
   SkillInstallMode,
+  SkillLibraryAssignment,
   SkillLibraryCategory,
   SkillPackageFile,
   SkillScope,

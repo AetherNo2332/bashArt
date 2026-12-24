@@ -267,6 +267,7 @@ interface SendWire {
   text: string;
   selections: JsonSelection[];
   modelId: string;
+  reasoningLevel: string;
   skillIds: string[];
   budgetMicrocredits: number;
   queueMode: string;
@@ -298,6 +299,7 @@ async function handleSend(ctx: HandlerContext, req: IncomingMessage, res: Server
       text: readStringField(obj, 'text'),
       selections: readSelectionsField(obj, 'selections'),
       modelId: readStringField(obj, 'model_id'),
+      reasoningLevel: readStringField(obj, 'reasoning_level'),
       skillIds: readStringArrayField(obj, 'skill_ids'),
       budgetMicrocredits: readOptionalInt64Field(obj, 'budget_microcredits') ?? 0,
       queueMode: readStringField(obj, 'queue_mode'),
@@ -319,6 +321,7 @@ async function handleSend(ctx: HandlerContext, req: IncomingMessage, res: Server
       text: wire.text,
       selections: wire.selections,
       modelId: wire.modelId,
+      reasoningLevel: wire.reasoningLevel,
       skillIds: wire.skillIds,
       budgetMicrocredits: wire.budgetMicrocredits,
       queueMode: wire.queueMode,

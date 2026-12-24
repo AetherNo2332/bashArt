@@ -39,6 +39,7 @@ import type {
   SaveSkillFilesRequest,
   SaveSkillFilesResultDTO,
   SaveSkillFilesResultWire,
+  SetLibraryCategoryRequest,
   SkillCategoryCreateRequest,
   SkillCategoryListWire,
   SkillCountsDTO,
@@ -193,7 +194,6 @@ function summaryFromWire(wire: SkillSummaryWire): SkillSummaryDTO {
     isFavorite: wire.is_favorite === true,
     isAdded: wire.is_added === true,
     libraryCategoryId: wire.library_category_id ?? '',
-    agentMode: wire.agent_mode ?? '',
     createdAt: wire.created_at,
     updatedAt: wire.updated_at,
   }
@@ -255,7 +255,6 @@ function stateFromWire(wire: UserSkillStateWire): UserSkillStateDTO {
     isFavorite: wire.is_favorite === true,
     isAdded: wire.is_added === true,
     libraryCategoryId: wire.library_category_id ?? '',
-    agentMode: wire.agent_mode ?? '',
     updatedAt: wire.updated_at,
   }
 }
@@ -639,6 +638,22 @@ export function createSkillsAdapter(deps: SkillsAdapterDeps): SkillsAdapter {
       return run(async () => {
         const wire = await deleteJson<UserSkillStateWire>(
           `/skills/${encodeURIComponent(skillId)}/add`,
+          signal,
+        )
+        return stateFromWire(wire)
+      })
+    },
+
+    setLibraryCategory(
+      skillId: string,
+      input: SetLibraryCategoryRequest,
+      signal?: AbortSignal,
+    ): Promise<UserSkillStateDTO> {
+      return run(async () => {
+        const wire = await sendJson<UserSkillStateWire>(
+          'PUT',
+          `/skills/${encodeURIComponent(skillId)}/library-category`,
+          { library_category_id: input.libraryCategoryId },
           signal,
         )
         return stateFromWire(wire)

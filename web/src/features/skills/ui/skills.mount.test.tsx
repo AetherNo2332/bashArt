@@ -144,3 +144,78 @@ describe('skills 页面外壳（未接入回退）', () => {
     }
   })
 })
+
+describe('SkillCard 个人库分类选择', () => {
+  test('仅传入个人分类时渲染选择器并显示未分类/当前归属', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { initI18n, changeLocale } = await import('@/i18n')
+    const { TooltipProvider } = await import('@/shared/ui/tooltip')
+    const { SkillCard } = await import('./skill-card')
+    const en = (await import('../messages/en-US')).default
+    await initI18n()
+    await changeLocale('en-US')
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    const base = {
+      id: 's1',
+      name: 'Demo',
+      author: 'u1',
+      category: '',
+      libraryCategoryId: 'c1',
+      summary: '',
+      description: '',
+      kind: 'user',
+      isPrivate: false,
+      isAdded: false,
+      isFavorite: false,
+      likeCount: 0,
+      addedCount: 0,
+      isOwner: true,
+      createdAt: 0,
+      updatedAt: 0,
+      files: [],
+    }
+    const noop = () => undefined
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(SkillCard, {
+              skill: base,
+              available: true,
+              onDetail: noop,
+              onToggleAdded: noop,
+              onToggleFavorite: noop,
+              onEdit: noop,
+              onOpenWorkbench: noop,
+              personalCategories: [{ id: 'c1', name: 'Scripts', scope: 'personal', count: 0 }],
+              onSetLibraryCategory: noop,
+            }),
+            createElement(SkillCard, {
+              skill: { ...base, id: 's2', libraryCategoryId: '' },
+              available: true,
+              onDetail: noop,
+              onToggleAdded: noop,
+              onToggleFavorite: noop,
+              onEdit: noop,
+              onOpenWorkbench: noop,
+            }),
+          ),
+        )
+      })
+      expect(en['skills.card.libraryCategory']).toBe('Personal category')
+      const triggers = host.querySelectorAll('button[aria-label="Personal category"]')
+      expect(triggers.length).toBe(1)
+      expect(en['skills.card.libraryCategory.none']).toBe('Uncategorized')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+})

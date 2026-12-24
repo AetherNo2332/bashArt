@@ -142,6 +142,10 @@ func (s *fakeStore) UpsertUserState(_ context.Context, userID, skillID string, f
 	return st, nil
 }
 
+func (s *fakeStore) AssignLibraryCategory(_ context.Context, userID, skillID, categoryID string, now time.Time) (api.UserSkillState, error) {
+	return api.UserSkillState{UserID: userID, SkillID: skillID, LibraryCategoryID: categoryID, UpdatedAt: now}, nil
+}
+
 func (s *fakeStore) ListCategories(_ context.Context, _ string) ([]api.SkillLibraryCategory, error) {
 	return nil, nil
 }

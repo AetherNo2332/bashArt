@@ -71,3 +71,16 @@ func TestStoredModelStepResult_HasNoReasoningField(t *testing.T) {
 		t.Fatalf("legacy model-step output = %+v", legacyOut)
 	}
 }
+
+func TestAgentModelStepReasoningCanonicalVocabulary(t *testing.T) {
+	for _, valid := range []string{"", "off", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		if !agentModelStepReasoningCanonical(valid) {
+			t.Errorf("canonical reasoning level %q rejected", valid)
+		}
+	}
+	for _, invalid := range []string{"balanced", "HIGH", "none", "on", "auto"} {
+		if agentModelStepReasoningCanonical(invalid) {
+			t.Errorf("non-canonical reasoning level %q accepted", invalid)
+		}
+	}
+}

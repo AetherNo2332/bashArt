@@ -98,7 +98,7 @@ const request: AgentRunRequest = {
     { kind: 'node', refId: 'node-1', label: 'Node one' },
   ],
   budget: 20,
-  requirements: { text: true, toolCalling: false, streamOutput: true, vision: false },
+  requirements: { text: true },
 }
 
 describe('createAgentCapabilityPorts', () => {
@@ -764,11 +764,29 @@ describe('createAgentCapabilityPorts', () => {
       idempotency_key: 'caller-fixed-key',
       model_id: 'text-a',
     })
+    expect(calls[4]?.reasoning_level).toBeUndefined()
+
+    const withReasoning: AgentRunRequest = {
+      ...withModel,
+      prompt: 'with reasoning',
+      reasoningLevel: 'high',
+      idempotencyKey: 'caller-reasoning-key',
+    }
+    await ports.transport.sendMessage('s-new', withReasoning)
+    expect(calls[5]).toMatchObject({ reasoning_level: 'high', model_id: 'text-a' })
   })
 
   test('listModels 经公共目录映射文本候选：仅 enabled/text、按 code 去重；失败/空诚实处理', async () => {
     const publicModels: AgentPublicModelDTO[] = [
-      { id: 'lm1', code: 'text-a', name: 'Text A', capability: 'text', enabled: true, sort_order: 1 },
+      {
+        id: 'lm1',
+        code: 'text-a',
+        name: 'Text A',
+        capability: 'text',
+        enabled: true,
+        sort_order: 1,
+        reasoning: { supported: true, levels: ['low', 'high'], default: 'low' },
+      },
       { id: 'lm2', code: 'text-off', name: 'Off', capability: 'text', enabled: false, sort_order: 2 },
       { id: 'lm3', code: 'image-a', name: 'Image', capability: 'image', enabled: true, sort_order: 3 },
       { id: 'lm4', code: 'text-a', name: 'Text A duplicate', capability: 'text', enabled: true, sort_order: 4 },
@@ -787,12 +805,13 @@ describe('createAgentCapabilityPorts', () => {
       {
         id: 'text-a',
         label: 'Text A',
-        requirements: { text: true, toolCalling: false, streamOutput: true, vision: false },
+        requirements: { text: true },
+        reasoning: { supported: true, levels: ['low', 'high'], default: 'low' },
       },
       {
         id: 'text-b',
         label: 'text-b',
-        requirements: { text: true, toolCalling: false, streamOutput: true, vision: false },
+        requirements: { text: true },
       },
     ])
 

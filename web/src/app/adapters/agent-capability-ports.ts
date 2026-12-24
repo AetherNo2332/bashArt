@@ -411,10 +411,21 @@ function toModelOptions(dtos: readonly AgentPublicModelDTO[]): ModelOption[] {
     const code = typeof dto.code === 'string' ? dto.code.trim() : ''
     if (code === '' || seen.has(code)) continue
     seen.add(code)
+    const reasoning = dto.reasoning
     options.push({
       id: code,
       label: (typeof dto.name === 'string' && dto.name.trim() !== '' ? dto.name.trim() : code),
-      requirements: { text: true, toolCalling: false, streamOutput: true, vision: false },
+      // toolCalling / vision 在公共模型目录里没有可信数据源：不声明，不伪造 false。
+      requirements: { text: true },
+      ...(reasoning
+        ? {
+            reasoning: {
+              supported: reasoning.supported === true,
+              levels: Array.isArray(reasoning.levels) ? [...reasoning.levels] : [],
+              ...(typeof reasoning.default === 'string' && reasoning.default !== '' ? { default: reasoning.default } : {}),
+            },
+          }
+        : {}),
     })
   }
   return options
@@ -631,6 +642,7 @@ export function createAgentCapabilityPorts(
     const skillIds = request.refs.filter((ref) => ref.kind === 'skill').map((ref) => ref.refId)
     const queueMode = request.mode
     const modelId = request.modelId?.trim() ?? ''
+    const reasoningLevel = request.reasoningLevel?.trim() ?? ''
     const fingerprint = JSON.stringify([
       sessionId,
       scope.type,
@@ -638,6 +650,7 @@ export function createAgentCapabilityPorts(
       request.prompt,
       selections.map((selection) => [selection.id, selection.kind, selection.ref]),
       modelId,
+      reasoningLevel,
       skillIds,
       queueMode,
     ])
@@ -655,6 +668,7 @@ export function createAgentCapabilityPorts(
         text: request.prompt,
         selections,
         ...(modelId !== '' ? { model_id: modelId } : {}),
+        ...(reasoningLevel !== '' ? { reasoning_level: reasoningLevel } : {}),
         skill_ids: skillIds,
         queue_mode: queueMode,
       },

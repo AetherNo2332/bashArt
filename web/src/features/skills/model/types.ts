@@ -35,6 +35,8 @@ export interface SkillItem {
   name: string
   author: string
   category: string
+  /** 当前账号的个人库分类归属（user_skill_states.library_category_id）；空串=未分类。 */
+  libraryCategoryId: string
   summary: string
   description: string
   kind: string
@@ -55,6 +57,11 @@ export interface SkillLibraryCategory {
   name: string
   scope: 'personal' | 'platform'
   count: number
+}
+
+/** 个人库分类归属写入回执（服务端返回的有效 category id；空串表示清除）。 */
+export interface SkillLibraryAssignment {
+  libraryCategoryId: string
 }
 
 export type PluginStatus = 'enabled' | 'disabled'

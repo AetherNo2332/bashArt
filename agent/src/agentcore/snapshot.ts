@@ -20,6 +20,7 @@ import {
   normalizeProfile,
   parseSkillIdsJson,
   resolveBudgetMicrocredits,
+  resolveReasoningLevel,
   resolveSelectedSkills,
   resolveStaticProfile,
   selectProfileModel,
@@ -189,6 +190,7 @@ export async function buildInitialSnapshot(
   const normalized = normalizeProfile(profile);
 
   const model = selectProfileModel(normalized, input.message.modelId);
+  const reasoningLevel = resolveReasoningLevel(model.reasoning, input.message.reasoningLevel);
   const budget = resolveBudgetMicrocredits(normalized, input.message.budgetMicrocredits);
   const selections = parseSelectionsJson(input.message.selectionsJson);
   const requestedSkills = parseSkillIdsJson(input.message.skillIdsJson);
@@ -259,6 +261,7 @@ export async function buildInitialSnapshot(
     history: [],
     tools,
     budget: { max_steps: normalized.limits.maxSteps, max_cost_microcredits: budget },
+    ...(reasoningLevel !== "off" ? { reasoning_level: reasoningLevel } : {}),
     cancel_requested: false,
     recovery,
   };

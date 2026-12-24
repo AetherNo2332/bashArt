@@ -4,6 +4,7 @@ import type {
   SkillEditorDraft,
   SkillItem,
   SkillInstallDraft,
+  SkillLibraryAssignment,
   SkillLibraryCategory,
   SkillPackageFile,
   SkillScope,
@@ -42,6 +43,11 @@ export interface SkillsPorts {
   toggleFavorite(skillId: string, favorite: boolean, signal?: AbortSignal): Promise<boolean>
   /** 加入 / 移除技能；未接入返回当前态不变。 */
   toggleAdded(skillId: string, added: boolean, signal?: AbortSignal): Promise<boolean>
+  /**
+   * 设置 / 清除个人库分类归属（categoryId 为空串即清除）。
+   * 成功后返回服务端回执；失败抛出分类化错误（不伪造成成功）。
+   */
+  setLibraryCategory(skillId: string, categoryId: string, signal?: AbortSignal): Promise<SkillLibraryAssignment>
   /** 个人 / 平台分类清单。 */
   listCategories(scope: SkillScope, signal?: AbortSignal): Promise<SkillLibraryCategory[]>
 
