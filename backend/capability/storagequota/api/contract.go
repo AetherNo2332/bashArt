@@ -135,14 +135,35 @@ type IssueGrantRequest struct {
 }
 
 // AdminStorageOverview is the per-user admin storage read model: usage,
-// reserved bytes, effective and base capacity and the full grant ledger.
+// reserved bytes, effective and base capacity, the derived quota state and the
+// full grant ledger. The OverLimit/OverLimitSince/GraceExpired/ReadOnly facts
+// are copied from the quota Status: state computation is owned by this
+// capability alone and the read side must not recompute them.
 type AdminStorageOverview struct {
 	UserID         string
 	UsedBytes      int64
 	ReservedBytes  int64
 	EffectiveBytes int64
 	BaseBytes      int64
-	Grants         []Grant
+
+	// OverLimit reports whether the account is over its effective grant.
+	OverLimit bool
+	// OverLimitSince is when the over-limit clock started; zero when it has
+	// never started.
+	OverLimitSince time.Time
+	// GraceExpired reports whether the over-limit grace window has run out.
+	GraceExpired bool
+	// ReadOnly follows the grace-expired verdict of the clock.
+	ReadOnly bool
+
+	// PurchasedBytes is the sum of bytes of every active grant: revoked_at
+	// NULL, starts_at has passed, expires_at NULL or in the future.
+	PurchasedBytes int64
+	// NextExpiresAt is the earliest ExpiresAt among active grants that expire;
+	// zero when there is no expiring active grant.
+	NextExpiresAt time.Time
+
+	Grants []Grant
 }
 
 // PlanCapacity is one plan tier in the capacity policy: the plan code maps to

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/storagequota/api"
+	"bashart/backend/capability/storagequota/grant"
 	"bashart/backend/capability/storagequota/policy"
 	"bashart/backend/capability/storagequota/quota"
 	"bashart/backend/foundation/id"
@@ -23,6 +24,7 @@ type Module struct {
 	quota  *quota.T
 	store  api.Store
 	policy *policy.T
+	grant  *grant.T
 	now    func() time.Time
 	newID  func() (string, error)
 }
@@ -48,6 +50,10 @@ func New(deps api.Deps) (*Module, error) {
 		Store:        deps.Policy,
 		PlanResolver: deps.PlanResolver,
 	})
+	if err != nil {
+		return nil, err
+	}
+	gt, err := grant.New(grant.Deps{})
 	if err != nil {
 		return nil, err
 	}
@@ -77,6 +83,7 @@ func New(deps api.Deps) (*Module, error) {
 		quota:  q,
 		store:  deps.Store,
 		policy: pf,
+		grant:  gt,
 		now:    deps.Now,
 		newID:  newID,
 	}, nil
@@ -112,12 +119,19 @@ func (m *Module) StorageOverview(ctx context.Context, userID string) (api.AdminS
 	if err != nil {
 		return api.AdminStorageOverview{}, err
 	}
+	purchasedBytes, nextExpiresAt := m.grant.Summary(grants, m.now())
 	return api.AdminStorageOverview{
 		UserID:         userID,
 		UsedBytes:      status.UsedBytes,
 		ReservedBytes:  status.ReservedBytes,
 		EffectiveBytes: status.EffectiveBytes,
 		BaseBytes:      status.BaseBytes,
+		OverLimit:      status.OverLimit,
+		OverLimitSince: status.OverLimitSince,
+		GraceExpired:   status.GraceExpired,
+		ReadOnly:       status.ReadOnly,
+		PurchasedBytes: purchasedBytes,
+		NextExpiresAt:  nextExpiresAt,
 		Grants:         grants,
 	}, nil
 }

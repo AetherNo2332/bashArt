@@ -42,6 +42,13 @@ func NewMemoryStore() *MemoryStore {
 	}
 }
 
+// fakeExclusion is the in-memory UsageExclusion test double.
+type fakeExclusion struct{ bytes int64 }
+
+func (f fakeExclusion) UserScopeBoundBytes(context.Context, string) (int64, error) {
+	return f.bytes, nil
+}
+
 func key(userID, uploadKey string) string { return userID + "|" + uploadKey }
 
 func (m *MemoryStore) activeGrantBytes(userID string, now time.Time) int64 {
@@ -271,6 +278,122 @@ func Run(t *testing.T, newModule func(Deps) (Contract, error)) {
 		}
 		if status.EffectiveBytes != api.DefaultBaseBytes {
 			t.Fatalf("effective = %d, want base %d", status.EffectiveBytes, api.DefaultBaseBytes)
+		}
+	})
+
+	t.Run("overview_projects_status_and_active_grant_summary", func(t *testing.T) {
+		store, mod := fixture()
+		// Permanent active grant: 5 GiB.
+		if _, err := mod.IssueGrant(ctx, api.IssueGrantRequest{
+			UserID: "u1", Bytes: 5 << 30, DurationDays: 0, CreatedBy: "admin",
+		}); err != nil {
+			t.Fatalf("issue permanent grant: %v", err)
+		}
+		// Expiring active grant: 3 GiB, 30 days.
+		expiring, err := mod.IssueGrant(ctx, api.IssueGrantRequest{
+			UserID: "u1", Bytes: 3 << 30, DurationDays: 30, CreatedBy: "admin",
+		})
+		if err != nil {
+			t.Fatalf("issue expiring grant: %v", err)
+		}
+		// Excluded rows: expired and not-yet-started, plus a revoked row.
+		store.Grants = append(store.Grants,
+			api.Grant{ID: "g-exp", UserID: "u1", Bytes: 9 << 30,
+				StartsAt: now.Add(-48 * time.Hour), ExpiresAt: now.Add(-time.Hour), CreatedAt: now},
+			api.Grant{ID: "g-fut", UserID: "u1", Bytes: 9 << 30,
+				StartsAt: now.Add(time.Hour), CreatedAt: now},
+			api.Grant{ID: "g-rev", UserID: "u1", Bytes: 9 << 30,
+				StartsAt: now.Add(-time.Hour), RevokedAt: now, CreatedAt: now},
+		)
+
+		ov, err := mod.StorageOverview(ctx, "u1")
+		if err != nil {
+			t.Fatalf("overview: %v", err)
+		}
+		if want := int64(5<<30) + int64(3<<30); ov.PurchasedBytes != want {
+			t.Fatalf("purchased bytes = %d, want %d", ov.PurchasedBytes, want)
+		}
+		if !ov.NextExpiresAt.Equal(expiring.ExpiresAt) {
+			t.Fatalf("next expiry = %v, want %v", ov.NextExpiresAt, expiring.ExpiresAt)
+		}
+		// Healthy account: the clock-derived facts stay at their zero value.
+		if ov.OverLimit || ov.GraceExpired || ov.ReadOnly || !ov.OverLimitSince.IsZero() {
+			t.Fatalf("overview status = %+v, want healthy", ov)
+		}
+		if len(ov.Grants) != 5 {
+			t.Fatalf("grants = %d, want 5 retained rows", len(ov.Grants))
+		}
+	})
+
+	t.Run("grant_four_states_count_only_active", func(t *testing.T) {
+		store, mod := fixture()
+		// Active expiring grant: the only row counted toward the summary and the
+		// effective capacity.
+		active := api.Grant{ID: "g-active", UserID: "u1", Bytes: 4 << 30,
+			StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(20 * 24 * time.Hour), CreatedAt: now}
+		expired := api.Grant{ID: "g-exp", UserID: "u1", Bytes: 8 << 30,
+			StartsAt: now.Add(-48 * time.Hour), ExpiresAt: now.Add(-time.Hour), CreatedAt: now}
+		future := api.Grant{ID: "g-fut", UserID: "u1", Bytes: 8 << 30,
+			StartsAt: now.Add(time.Hour), CreatedAt: now}
+		revoked := api.Grant{ID: "g-rev", UserID: "u1", Bytes: 8 << 30,
+			StartsAt: now.Add(-time.Hour), RevokedAt: now, CreatedAt: now}
+		store.Grants = append(store.Grants, active, expired, future, revoked)
+
+		st, err := mod.Status(ctx, "u1")
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if want := api.DefaultBaseBytes + 4<<30; st.EffectiveBytes != want {
+			t.Fatalf("effective = %d, want %d (active row only)", st.EffectiveBytes, want)
+		}
+
+		ov, err := mod.StorageOverview(ctx, "u1")
+		if err != nil {
+			t.Fatalf("overview: %v", err)
+		}
+		if ov.PurchasedBytes != 4<<30 {
+			t.Fatalf("purchased = %d, want 4 GiB active only", ov.PurchasedBytes)
+		}
+		if !ov.NextExpiresAt.Equal(active.ExpiresAt) {
+			t.Fatalf("next expiry = %v, want %v", ov.NextExpiresAt, active.ExpiresAt)
+		}
+	})
+
+	t.Run("overview_over_limit_state_follows_status", func(t *testing.T) {
+		store, mod := fixture()
+		// Seed an over-limit state past the built-in 7-day grace window.
+		store.Used["u1"] = api.DefaultBaseBytes + 1<<30
+		store.OverSince["u1"] = store.Now.Add(-api.StorageOverLimitGracePeriod).Add(-time.Minute)
+
+		ov, err := mod.StorageOverview(ctx, "u1")
+		if err != nil {
+			t.Fatalf("overview: %v", err)
+		}
+		if !ov.OverLimit || !ov.GraceExpired || !ov.ReadOnly {
+			t.Fatalf("overview = %+v, want over-limit read-only", ov)
+		}
+		if ov.OverLimitSince.IsZero() {
+			t.Fatal("over_limit_since should be projected")
+		}
+	})
+
+	t.Run("used_bytes_net_of_user_scope_bound_exclusion", func(t *testing.T) {
+		store := NewMemoryStore()
+		store.Used["u1"] = 1000 // gross committed
+		mod, err := newModule(Deps{
+			Store:     store,
+			Now:       func() time.Time { return store.Now },
+			Exclusion: fakeExclusion{bytes: 300}, // ready bytes bound to a user-scope OSS location
+		})
+		if err != nil {
+			t.Fatalf("new module: %v", err)
+		}
+		st, err := mod.Status(ctx, "u1")
+		if err != nil {
+			t.Fatalf("status: %v", err)
+		}
+		if st.UsedBytes != 700 {
+			t.Fatalf("net used = %d, want 700 (gross 1000 minus excluded 300)", st.UsedBytes)
 		}
 	})
 

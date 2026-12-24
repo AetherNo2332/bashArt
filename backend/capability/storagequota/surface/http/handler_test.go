@@ -181,8 +181,12 @@ func TestOverview_RequiresAdmin(t *testing.T) {
 }
 
 func TestOverview_ProjectsUsageAndGrants(t *testing.T) {
+	expiry := time.Date(2027, 1, 21, 12, 0, 0, 0, time.UTC)
+	since := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	ports := &fakePorts{overview: api.AdminStorageOverview{
 		UserID: "u1", UsedBytes: 10, ReservedBytes: 2, EffectiveBytes: 100, BaseBytes: 20,
+		OverLimit: true, OverLimitSince: since, GraceExpired: true, ReadOnly: true,
+		PurchasedBytes: 80, NextExpiresAt: expiry,
 		Grants: []api.Grant{{ID: "g1", Bytes: 80, Source: api.GrantSourcePayment}},
 	}}
 	h := newTestHandler(t, ports, allowUser, allowAdmin)
@@ -198,6 +202,18 @@ func TestOverview_ProjectsUsageAndGrants(t *testing.T) {
 	}
 	if body["used_bytes"].(float64) != 10 || body["effective_bytes"].(float64) != 100 {
 		t.Fatalf("overview body = %+v", body)
+	}
+	if body["over_limit"] != true || body["grace_expired"] != true || body["read_only"] != true {
+		t.Fatalf("state flags = %+v", body)
+	}
+	if body["over_limit_since"] != since.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("over_limit_since = %v", body["over_limit_since"])
+	}
+	if body["purchased_bytes"].(float64) != 80 {
+		t.Fatalf("purchased_bytes = %v", body["purchased_bytes"])
+	}
+	if body["next_expires_at"] != expiry.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("next_expires_at = %v", body["next_expires_at"])
 	}
 }
 

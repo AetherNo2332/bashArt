@@ -342,12 +342,18 @@ func statusWire(st api.QuotaStatus) map[string]any {
 
 func overviewWire(o api.AdminStorageOverview) map[string]any {
 	return map[string]any{
-		"user_id":         o.UserID,
-		"used_bytes":      o.UsedBytes,
-		"reserved_bytes":  o.ReservedBytes,
-		"effective_bytes": o.EffectiveBytes,
-		"base_bytes":      o.BaseBytes,
-		"grants":          grantsWire(o.Grants),
+		"user_id":          o.UserID,
+		"used_bytes":       o.UsedBytes,
+		"reserved_bytes":   o.ReservedBytes,
+		"effective_bytes":  o.EffectiveBytes,
+		"base_bytes":       o.BaseBytes,
+		"over_limit":       o.OverLimit,
+		"over_limit_since": formatTime(o.OverLimitSince),
+		"grace_expired":    o.GraceExpired,
+		"read_only":        o.ReadOnly,
+		"purchased_bytes":  o.PurchasedBytes,
+		"next_expires_at":  formatTime(o.NextExpiresAt),
+		"grants":           grantsWire(o.Grants),
 	}
 }
 
