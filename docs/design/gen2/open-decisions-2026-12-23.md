@@ -222,6 +222,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 无（纯口径项，尚未施工）。
 
+- **状态（2026-12-24 回填）**：暂缓（不动 drama / workbench 面；`stores/` 归属随同批前端判据收口），本轮不施工，随 drama / workbench 面重设计批次再裁定。
+
 ---
 
 ## OD-2026-12-23-05 · 前端 `capabilities/{drama,project,workbench}` 三个包无后端 capability 对应物——待裁定
@@ -268,6 +270,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 ### 关联提交
 
 无（纯口径项，尚未施工）。
+
+- **状态（2026-12-24 回填）**：暂缓（不动 drama / workbench 面），本轮不施工；随 drama / workbench 面重设计批次再裁定。
 
 ---
 
@@ -342,6 +346,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 无（纯口径项，尚未施工）。
 
+- **状态（2026-12-24 回填）**：暂缓（不动 drama / workbench 面），本轮不施工；随 drama / workbench 面重设计批次再裁定。
+
 ---
 
 ## OD-2026-12-23-07 · `capabilities/drama/ports.ts` 的 `DramaApiPort` 全仓无引用——待裁定
@@ -379,6 +385,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 ### 关联提交
 
 无（纯口径项，尚未施工）。
+
+- **状态（2026-12-24 回填）**：暂缓（不动 drama / workbench 面），本轮不施工；随 drama / workbench 面重设计批次再裁定。
 
 ---
 
@@ -421,6 +429,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 ### 关联提交
 
 - `21ff52d41` — `fix(gitattributes): 跨端声明镜像 - 固定生成物行尾为 LF，使逐字节陈旧检查在全新 Windows clone 上恒绿`（其注释记录了「闸门只在作者机器上绿」的风险）。
+
+- **状态（2026-12-24 回填）**：按既有 `guards.yml` 销项——CI 已落地，两侧陈旧检查经 `.github/workflows/guards.yml` 执行；本 OD 不再待裁定。
 
 ---
 
@@ -651,7 +661,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 
 ---
 
-## OD-2026-12-23-14 · 管理员手动恢复 / 救援媒体写轴是否上线前必须——已落盘待接线；api-logs 部分移交 channel 专项（2026-12-24）
+## OD-2026-12-23-14 · 管理员手动恢复 / 救援媒体写轴是否上线前必须——后端已提交·assembly 已收口；api-logs 部分移交 channel 专项（2026-12-24 二次回填）
 
 - **事项**：老仓日志台账提供「补扣 / 免除后重新保存媒体 + 重查上游任务」的管理员救援动作；本仓是否需要在重新上线前具备同等能力。
 - **现象 / 证据**：本仓 `task` 不变量：退款后的媒体恢复任务不可重跑（`backend/capability/task/api/errors.go` `ErrMediaRecoveryRefunded`、`task/retry/retry.go:126`）；greenfield 未上线、无存量待救；`channeladmin` 只持只读日志台账（`channeladmin/api/analytics.go:63-74`）。恢复写涉及 task 重入队 + billing 补扣 / 免除 + assets 重新登记 + provider 重查四件事。
@@ -661,9 +671,9 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
   - `billing`：`AdminRestoreCharge` 补扣 / `AdminWaive` 免除，账本唯一写者仍在 billing；
   - `assets`：管理员媒体救援 `AdminSalvage`（转存 / 重新封存 + 登记 + 幂等）。
   - `generation` / `provider` / `channel` / `logicalmodel` / `model-defaults` 不动；「重查上游任务」移交 channel / 上游专项会话。
-- **2026-12-24 状态回填**：后端写面已落盘待集成（task `AdminRecoverMedia` / `RecoverMediaBatch`、billing `AdminRestoreCharge` / `AdminWaive`、assets `AdminSalvage`，迁移 `00088_task.sql`；`00089` 复用既有列未建）；assembly 接线 + 回归后结项。channeladmin 侧（api-logs 路由 / 投影 / 查询 / 恢复动作 UI / 日志详情抽屉动作 / Operation 词表）与「重查上游任务」**移交 channel 专项**会话收口。
+- **2026-12-24 状态回填（二次回填）**：后端写面已落盘·已提交（波次 1；task `AdminRecoverMedia` / `RecoverMediaBatch`、billing `AdminRestoreCharge` / `AdminWaive`、assets `AdminSalvage`，迁移 `00088_task.sql`；`00089` 复用既有列未建）；assembly 接线随 `5f8a87513` 收口，回归验收由集成者完成。channeladmin 侧（api-logs 路由 / 投影 / 查询 / 恢复动作 UI / 日志详情抽屉动作 / Operation 词表）与「重查上游任务」**移交 channel 专项**会话收口。
 - **移交指针（2026-12-24）**：api-logs 侧移交条目逐条现状 / 证据 / 验收 / 状态见 `docs/design/gen2/admin-handoff-2026-12-24.md` H-CHANNEL 组。
-- **结项条件**：后端写面 assembly 接线并回归；专项会话收口 api-logs 侧。
+- **结项条件**：后端写面回归验收（assembly 接线已收口）；专项会话收口 api-logs 侧。
 
 ## OD-2026-12-23-15 · 活动类 KPI（DAU/WAU/MAU、活跃天数、Agent 消息数、画布活跃天数）事实源归属——维持默认（2026-12-24）
 
@@ -681,7 +691,7 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
 - **2026-12-24 状态回填**：**维持默认**，已确认；无后端 / 前端施工。若将来开放上传与匿名投递边，另立 OD 裁定。
 - **结项条件**：维持默认，已确认。
 
-## OD-2026-12-23-17 · 注册赠送 / 签到赠送激励是否要做——已落盘待接线（2026-12-24）
+## OD-2026-12-23-17 · 注册赠送 / 签到赠送激励是否要做——后端已提交·assembly 已收口；前端波次 2 施工中（2026-12-24 二次回填）
 
 - **事项**：老仓有注册赠送积分、签到赠送积分与倍率表；本仓是否补。
 - **现象 / 证据**：gen2 无注册 / 签到赠送定稿；`identity` 注册链路无 grant seam；`billing` ledger 词汇保留 `signup_bonus` / `checkin_bonus` 枚举但无写入入口；旧「全局默认倍率 + 模型独立倍率表」已被 `logicalmodel` 用户组 `RatioBasisPoints` + `ModelOverridesJSON` 取代（明确不迁）。
@@ -692,10 +702,10 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
   - 注册赠送经 identity 注册链路的 `SignupHook` 窄端口触发（assembly 注入 affiliate，失败不阻塞注册，幂等 reference_key `signup:<userId>`）。
   - 账本写入一律经 billing（affiliate 不算钱、不写账本表）；迁移 `00087_affiliate.sql`。
   - 旧「全局默认倍率表 + 模型独立倍率表不迁」口径保留。
-- **2026-12-24 状态回填**：**已落盘待接线**——affiliate/bonus 后端（`bonus/` 子包、两策略键、签到 / 注册赠送、迁移 `00087_affiliate.sql`）已落盘；`SignupHook` 与 billing 账本端口待 assembly 接线；前端消费待波次 2。
-- **结项条件**：assembly 接线（`SignupHook` / 账本端口 / KeySpec 注册）+ 前端波次 2 落地并回归。
+- **2026-12-24 状态回填（二次回填）**：**后端已落盘·已提交（波次 1）**——affiliate/bonus（`bonus/` 子包、两策略键、签到 / 注册赠送、迁移 `00087_affiliate.sql`）已落盘；`SignupHook` 与 billing 账本端口、bonus KeySpec 已随 assembly 接线收口（`5f8a87513`）；前端消费波次 2 施工中（营销面 / 用户与分组面；用户侧签到 / 奖励入口归 account 面，见 handoff H-ACCOUNT-03）。
+- **结项条件**：前端波次 2 落地并回归；专项会话收口 channeladmin 侧（本条不阻塞）。
 
-## OD-2026-12-23-18 · 推广中心「邀请充值金额 / 后台充值金额列」是否展示——已落盘待接线（2026-12-24）
+## OD-2026-12-23-18 · 推广中心「邀请充值金额 / 后台充值金额列」是否展示——后端已提交；前端波次 2 施工中（2026-12-24 二次回填）
 
 - **事项**：概览「邀请充值金额」卡片与后台佣金列表「充值金额」列是否要；当前 `rechargeAmount` 为硬编码 0 假值。
 - **现象 / 证据**：本金是 `payment` / `billing` 事实，`affiliate` 只持返佣事实（`affiliate/api/referral.go:14-15` 注释口径）；当前硬编码 0（`features/affiliate/model/types.ts:14`、`affiliate-feature-ports.ts:37-38`）。
@@ -705,8 +715,8 @@ AGENTS.md §6 该条目与 §10.1 / §10.3 的相关实证路径引用全部订�
   - 组合投影到用户概览 stats（`recharge_amount_cents`）与后台佣金行（`recharge_cents`，读时批量，不落库）。
   - 到账积分 `order_credits_microcredits` 与比例 `rate_bps` 仍落 affiliate 行快照（`00082_affiliate.sql`）。
   - 脱敏名称沿用 identity 只读目录端口（用户面 `首字符+**`，后台全名）。
-- **2026-12-24 状态回填**：**已落盘待接线**——payment 只读按 referrer 聚合端口（`OrderPrincipalByIDs` / `OrderPrincipalByUserIDs`）与 affiliate 读时投影后端已落盘；待 assembly 注入 + 前端波次 2 投影列落地。
-- **结项条件**：assembly 接线 + 前端波次 2 展示列落地并回归。
+- **2026-12-24 状态回填（二次回填）**：**后端已落盘·已提交（波次 1）**——payment 只读按 referrer 聚合端口（`OrderPrincipalByIDs` / `OrderPrincipalByUserIDs`）与 affiliate 读时投影后端已落盘，assembly 注入已收口；前端波次 2 投影列随营销面施工中。
+- **结项条件**：前端波次 2 展示列落地并回归（assembly 接线已收口）。
 
 > **范围硬约束（OD-14 ~ OD-18 共同）**：agent/skills 系列不碰；model/logicalmodel/channel/provider-catalog/model-defaults 及 channeladmin、api-logs/analytics 写域整块移交 channel 专项会话；总裁定表见 `docs/design/gen2/admin-rulings-2026-12-24.md`。
 

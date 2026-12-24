@@ -234,16 +234,16 @@ func buildMaintenanceWiringGraph(t *testing.T) (*assembly.Slice1, *sql.DB, *main
 }
 
 // TestStartMaintenance_TriggersJobAfterGraphBuild: after BuildSlice1 the process
-// shell's startMaintenance helper launches the eleven jobs; the mail sweep
+// shell's startMaintenance helper launches the twelve jobs; the mail sweep
 // runs immediately and deletes an old email-log row from the real SQLite file.
 // stop then cancels every job goroutine and waits for Run to return.
 func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
 	graph, db, kv := buildMaintenanceWiringGraph(t)
 	ctx := context.Background()
 
-	// The runtime exposes all eleven real jobs, including the durable
-	// notification retry sweep, the storage migration drain sweep and the
-	// recycle-bin reclaim sweep.
+	// The runtime exposes all twelve real jobs, including the durable
+	// notification retry sweep, the storage migration drain sweep, the
+	// recycle-bin reclaim sweep and the unreferenced-asset reclaim sweep.
 	inspect, err := assembly.NewMaintenance(graph, assembly.MaintenanceDeps{
 		KV: kv, Now: time.Now, Location: time.UTC,
 		NewID: func() (string, error) { return "wiring-inspect", nil },
@@ -251,17 +251,20 @@ func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new maintenance for inspection: %v", err)
 	}
-	if got := len(inspect.Jobs()); got != 11 {
-		t.Fatalf("Jobs() count = %d, want 11", got)
+	if got := len(inspect.Jobs()); got != 12 {
+		t.Fatalf("Jobs() count = %d, want 12", got)
 	}
 	foundNotifyRetry := false
 	foundReclaimTrash := false
+	foundReclaimUnreferenced := false
 	for _, name := range inspect.Jobs() {
 		switch name {
 		case "billing_notify_retry":
 			foundNotifyRetry = true
 		case "assets_reclaim_trash":
 			foundReclaimTrash = true
+		case "assets_reclaim_unreferenced":
+			foundReclaimUnreferenced = true
 		}
 	}
 	if !foundNotifyRetry {
@@ -269,6 +272,9 @@ func TestStartMaintenance_TriggersJobAfterGraphBuild(t *testing.T) {
 	}
 	if !foundReclaimTrash {
 		t.Fatal("assets_reclaim_trash is not registered")
+	}
+	if !foundReclaimUnreferenced {
+		t.Fatal("assets_reclaim_unreferenced is not registered")
 	}
 
 	old := time.Now().UTC().Add(-100 * 24 * time.Hour).Format("2006-01-02T15:04:05.000Z")

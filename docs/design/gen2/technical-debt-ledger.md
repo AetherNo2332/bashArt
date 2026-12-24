@@ -370,3 +370,4 @@ outputs 字段写入是 LWW 整体覆盖；CAS 只覆盖指针 currentOutputId�
 - DEBT-CANVAS-AX-05 与 `D-TIGHT-05`（`docs/design/gen2/subpackage-discipline-tightening-2026-12-22.md:226`）、`AGENTS.md:216` 是**同一议题的不同侧面**：D-TIGHT-05 记「双份邻接表」，本条记「本轮新增生产边无处登记」这一具体落点——两者**已同批结项**（提交 `538cf6c85`）。
 - DEBT-CANVAS-AX-02 已裁定并落地（词表真源归 `node`，新增同域边 `slot → node`，已登记）；DEBT-CANVAS-AX-03 已结项（@mention 属引用归一轴，不作为独立能力轴；落地为 `refs` **包内文件级拆分**，**未**新建独立子包——提交 `a7d39686f`；导出面零变化、同域边无变化）。两者与 AX-05 同属「登记真源与边集合」的同一批收口。
 - **跨域未决项不在本台账**：本台账范围声明见本文第 4 行（只收 canvas 跨子包轴散居分析挖出的条目），故 drama / 前端 / admin / stores 等跨域未决项另立唯一清单载体 `docs/design/gen2/open-decisions-2026-12-23.md`（编号 `OD-2026-12-23-01` ~ `OD-2026-12-23-12`，每条含现象与证据、候选口径、倾向、阻塞批次、结项条件、关联提交）。两本的分工：本文 = canvas 域内已定位缺陷；该文件 = 本轮跨域口径未决项。
+- **管理员面债务不进本台账（2026-12-24 确认）**：`DEBT-ADMIN-*` 条目（审计词表 / 投影往返 / 接线 / 声明三件套 / 限额 / sweep / 活动台账 / 引用计数等）统一登记在 `docs/design/gen2/admin-rulings-2026-12-24.md` §7 债务表；本台账范围仅限 canvas 跨子包轴，不为 admin 面开条目。

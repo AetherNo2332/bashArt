@@ -2,7 +2,7 @@
 
 > 用途：本文只登记「还剩什么 + 需要先裁定什么 + 派工约束 + 可读材料」，供裁定 agent 讨论拍板后按包派工。**不复制已完成批次明细**（明细见 `docs/build/2026-12-23-admin-settings-handoff.md` §10–§13）。
 > 基线：HEAD `74f94b07c`，工作区干净（仅未跟踪 `.codegraph/`、`.mcode-src-probe/`）。文中行号以该基线实读为准，漂移即失效需重核。
-> **状态基准（2026-12-24 回填）**：后端波次 1 共 13 包已落盘（未提交）待集成；前端波次 2 待派；channel 专项（channeladmin / logicalmodel / provider / model-defaults / 概览与分析日志整面）待交接；PG DSN 与 push 属外部环境，待用户提供 / 触发。移交专项明细与状态见 `docs/design/gen2/admin-handoff-2026-12-24.md`（H-CHANNEL / H-ACCOUNT / H-GATEWAY / H-USER / H-EXCL / H-INTEG）。
+> **状态基准（2026-12-24 二次回填）**：后端波次 1 共 13 包已落盘·已提交（含迁移 `00082/83/84/85/87/88`、assembly 接线、`G5-AUDIT-VOCAB`；施工笔次见 handoff H-INTEG-04）；前端波次 2 七面控并行施工中（框架 / 守卫与声明 / 用户与分组 / 交易 / 营销 / 日志与反馈 / 站点设置公告资源）；channel 专项（channeladmin / logicalmodel / provider / model-defaults / 概览与分析日志整面）待交接；PG DSN 与 push 属外部环境，待用户提供 / 触发。**channel 口径对齐（2026-12-24）**：U9–U12 分组管理前端归我方用户与分组面（等 channel 后端合同接线，不改 `logicalmodel` 后端）；Operation 词表三件套落点归集成面；其余 channel 后端与面板前端仍移交专项。移交专项明细与状态见 `docs/design/gen2/admin-handoff-2026-12-24.md`（H-CHANNEL / H-ACCOUNT / H-GATEWAY / H-USER / H-EXCL / H-INTEG）。
 
 ---
 
@@ -61,10 +61,10 @@
 
 | ID | 事项 | 依赖 | 施工面 | 验收 |
 | --- | --- | --- | --- | --- |
-| T1 | **feedback 前端消费新能力**：`reply` / `replied_at`（用户可见，与内部 `admin_note` 分层展示）、`q` 关键字查询、`DELETE /admin/feedback/{id}` → 204 | 后端已就绪（提交 `7c2f7592f`、迁移 `00081_feedback.sql`） | 单前端包（`web/src/capabilities/feedback` + `features/admin` 反馈面板/hook） | `cd web && bun run i18n:gen && bun run verify && bun test scripts/guard.test.ts` |
-| T2 | **feedback 迁移 PG live 验证**（00080 / 00081 的 `ALTER TABLE`、关键字 `LIKE ... ESCAPE`） | 需要 `BASHART_TEST_PG_DSN` 环境 | 仅测试环境 | 在有 DSN 的机器上跑 `go test ./capability/feedback/... ./migrations/... -count=1`；移交清单 H-USER-01 |
+| T1 | **feedback 前端消费新能力**：`reply` / `replied_at`（用户可见，与内部 `admin_note` 分层展示）、`q` 关键字查询、`DELETE /admin/feedback/{id}` → 204 | 后端已随波次 1 提交（迁移 `00083_feedback.sql`）；前端波次 2 施工中 | 波次 2 日志与反馈面（`web/src/capabilities/feedback` + `features/admin` 反馈面板/hook） | `cd web && bun run i18n:gen && bun run verify && bun test scripts/guard.test.ts` |
+| T2 | **feedback 迁移 PG live 验证**（00080 / 00081 / 00083 的 `ALTER TABLE`、关键字 `LIKE ... ESCAPE`） | 需要 `BASHART_TEST_PG_DSN` 环境 | 仅测试环境 | 在有 DSN 的机器上跑 `go test ./capability/feedback/... ./migrations/... -count=1`；移交清单 H-USER-01 |
 | T3 | **CI 首次运行确认**：push 后确认 `guards.yml` 的 `arch --decl` 能拿到 node/bun（依赖安装顺序已处理） | 需推到 GitHub 远端 | 无代码 | Actions 首跑绿；若红，按日志调整 workflow；移交清单 H-USER-02 |
-| T4（可选） | 守卫前瞻：把 `cmd/**` 纳入 `G5-PS-KEY-SOURCE` 裸键扫描；`policysettings` 自身包（`module.go:34,36` 的 storage 键裸声明）是否纳入 | 无（当前全仓 0 违规） | `backend/scripts/arch/**` | `go test ./scripts/arch/... -count=1 && go run ./scripts/arch --quiet`；移交清单 H-INTEG-02 |
+| T4（可选） | 守卫前瞻：把 `cmd/**` 纳入 `G5-PS-KEY-SOURCE` 裸键扫描；`policysettings` 自身包（`module.go:34,36` 的 storage 键裸声明）是否纳入；`G5-PS-WIRED-PORT` / `G5-PROJECTION-WIRE` 收口 | 无（当前全仓 0 违规） | 波次 2 守卫与声明面（`backend/scripts/arch/**`、`web/scripts/guard.mjs`） | `go test ./scripts/arch/... -count=1 && go run ./scripts/arch --quiet`；移交清单 H-INTEG-02 |
 
 ---
 
@@ -87,12 +87,12 @@
 
 | 项 | 裁定 | 日期 | 备注 / 理由 |
 | --- | --- | --- | --- |
-| R1 缓存清理 | **A 不迁** | 2026-12-24 | **已裁定（不迁）**，无代码；`observability` 只读；本仓无可清理运行时缓存层，补端点即假动作；登记 gen2 §7.1 |
-| R2 logoFrameEnabled | **B 不迁** | 2026-12-24 | **已裁定（不迁）**，无字段；全仓 grep `web/src` 无 `logoFrameEnabled` / `brand-logo-frame` / `data-logo-frame-enabled` 等渲染点；同 `brandSlug` 零消费删除 |
-| R3 登录日志详情 | **A 纯前端抽屉** | 2026-12-24 | **已落盘待前端**：`GET /admin/audit` 列表 payload 已含 `summary/reason/metadata(ip,user_agent,session_ref,method,result)/request_id/trace_id`，无需新增后端端点；抽屉随波次 2 前端落地 |
-| R4 服务商目录向导 | **B 迁** | 2026-12-24 | **移交 channel 专项**：用户裁定需要；channel/model 前端按老项目复刻。新建 `capability/providercatalog`（目录浏览 / 刷新 / Key 校验 / 一键安装）+ 前端三步向导，随 channel/logicalmodel 专项会话落地，本批不派；移交清单 H-CHANNEL 组（providercatalog 向导随专项会话另立条目） |
-| T1 是否本批派前端 | **派（并入阶段二唯一前端串行 agent）** | 2026-12-24 | **已落盘待前端**：feedback 后端新能力（`reply`/`replied_at` 用户可见、`q` 关键字、`DELETE /admin/feedback/{id}` → 204、00083 `contact` 列）已落；与 X6「通用前端框架面」一次做齐，须待并行批次（channel/logicalmodel）提交 `web/src/features/admin/**` 后再派 |
-| T2/T3/T4 是否本批 | **T2 待 PG DSN；T3 随 push 观察；T4 并入守卫波次** | 2026-12-24 | T2 **待用户（PG DSN）**：00080/00081/00083 的 `ALTER TABLE` 与 `LIKE ... ESCAPE` 需在有 `BASHART_TEST_PG_DSN` 的机器跑 `go test ./capability/feedback/... ./migrations/... -count=1`（H-USER-01）；T3 **待用户（push）**：随远端 Actions 首跑观察 `guards.yml` 的 `arch --decl`（H-USER-02）；T4 **移交守卫专项**：`cmd/**` 纳入 `G5-PS-KEY-SOURCE` 裸键扫描与裁定新增守卫 `G5-AUDIT-VOCAB` / `G5-PS-WIRED-PORT` 同批由集成者 / 守卫面控做（H-INTEG-02）；`g5_policysettings.go` 裸键扫描是否含 `policysettings` 自身包一并评 |
+| R1 缓存清理 | **A 不迁** | 2026-12-24 | **已裁定（不迁），已落文档**，无代码；`observability` 只读；本仓无可清理运行时缓存层，补端点即假动作；登记 gen2 §7.1 |
+| R2 logoFrameEnabled | **B 不迁** | 2026-12-24 | **已裁定（不迁），已落文档**，无字段；全仓 grep `web/src` 无 `logoFrameEnabled` / `brand-logo-frame` / `data-logo-frame-enabled` 等渲染点；同 `brandSlug` 零消费删除 |
+| R3 登录日志详情 | **A 纯前端抽屉** | 2026-12-24 | **波次 2 施工中**：`GET /admin/audit` 列表 payload 已含 `summary/reason/metadata(ip,user_agent,session_ref,method,result)/request_id/trace_id`，无需新增后端端点；抽屉随波次 2 日志与反馈面落地 |
+| R4 服务商目录向导 | **B 迁** | 2026-12-24 | **移交 channel 专项**：用户裁定需要；channel/model 前端按老项目复刻。新建 `capability/providercatalog`（目录浏览 / 刷新 / Key 校验 / 一键安装）+ 前端三步向导，随 channel/logicalmodel 专项会话落地，本批不派；移交清单 H-CHANNEL 组（providercatalog 向导随专项会话另立条目）。**口径对齐**：providercatalog 向导前后端随 channel 专项；logicalmodel 分组管理前端（U9–U12）不属 R4，归我方用户与分组面（handoff H-CHANNEL-12~14） |
+| T1 是否本批派前端 | **派（并入阶段二唯一前端串行 agent）** | 2026-12-24 | **波次 2 施工中**：feedback 后端新能力（`reply`/`replied_at` 用户可见、`q` 关键字、`DELETE /admin/feedback/{id}` → 204、00083 `contact` 列）已随波次 1 提交；前端随波次 2 日志与反馈面落地 |
+| T2/T3/T4 是否本批 | **T2 待 PG DSN（环境债不阻塞）；T3 待用户授权；T4 进行中·专项集成 agent** | 2026-12-24 | T2 **待用户提供 `BASHART_TEST_PG_DSN`**（本机检查：未设置环境变量，无本地 PG 服务；保留环境债，不阻塞）：00080/00081/00083 的 `ALTER TABLE` 与 `LIKE ... ESCAPE` 需在有 PG DSN 的机器跑 `go test ./capability/feedback/... ./migrations/... -count=1`（H-USER-01）；T3 **待用户（需本人执行或明确授权）**：随远端 Actions 首跑观察 `guards.yml` 的 `arch --decl`（H-USER-02）；T4 **进行中·专项集成 agent**：`G5-AUDIT-VOCAB` 已随波次 1 落地（`e5b435e7b`）；`G5-PS-KEY-SOURCE` 纳入 `cmd/**` 与 policysettings 自身包裸键扫描 + 夹具已派；`G5-PS-WIRED-PORT`、`G5-PROJECTION-WIRE` 待波次 2 守卫与声明面收口（H-INTEG-02） |
 | **阶段一分面裁定总裁定表** | **已收口（9 裁定）** | 2026-12-24 | 见 `docs/design/gen2/admin-rulings-2026-12-24.md`（逐面裁定 / 隐式不变量显式化 / 迁移编号 00082–00089 / 阶段二波次 / 用户拍板 5 项）；gen2 主文档新增 §7.2 指向 |
 | **2026-12-24 用户裁定（覆盖默认口径）** | D-1 做（对齐老项目：task 退款重跑 + 管理员手动恢复三端点/批量/媒体恢复，channeladmin 侧移交 channel 专项会话）；D-2 做（注册/签到赠送归营销 `capability/affiliate/bonus/`）；D-5 做（推广本金归营销，经 payment 只读端口投影）；D-3 / D-4 维持默认；**范围硬约束**：agent/skills 系列不碰，model/logicalmodel/channel/provider-catalog/model-defaults 整块不碰，概览与分析日志面整体移交 channel 专项会话 | 2026-12-24 | 详见总裁定表 §3、§5、§6 |
 

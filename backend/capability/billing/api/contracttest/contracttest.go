@@ -960,6 +960,7 @@ type bundle struct {
 	fake     *memory
 	quoter   api.Quoter
 	orders   api.OrderManager
+	recovery api.RecoveryDecision
 	wallet   api.Wallet
 	admin    api.AdminRead
 	accounts api.AdminAccountsReader
@@ -985,6 +986,10 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.OrderManager", built)
 		}
+		recovery, ok := asAny.(api.RecoveryDecision)
+		if !ok {
+			t.Fatalf("%T does not implement api.RecoveryDecision", built)
+		}
 		wallet, ok := asAny.(api.Wallet)
 		if !ok {
 			t.Fatalf("%T does not implement api.Wallet", built)
@@ -997,7 +1002,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		if !ok {
 			t.Fatalf("%T does not implement api.AdminAccountsReader", built)
 		}
-		return &bundle{fake: fake, quoter: quoter, orders: orders, wallet: wallet, admin: admin, accounts: accounts}
+		return &bundle{fake: fake, quoter: quoter, orders: orders, recovery: recovery, wallet: wallet, admin: admin, accounts: accounts}
 	}
 	ctx := context.Background()
 
@@ -1627,6 +1632,135 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		account, _ = b.wallet.Account(ctx, "u1")
 		if account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 0 {
 			t.Fatalf("waive replay moved the balance: %s/%s", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+	})
+
+	t.Run("recovery_decision_by_reference_is_idempotent_and_status_gated", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(1000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+
+		// restore-charge path: a refunded order is charged directly from available.
+		rc, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "rc-ref", Microcredits: bigOf(500),
+			ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(500), OutputTokenPriceMicrocredits: bigOf(1),
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if _, err := b.orders.Refund(ctx, rc.ID, bigOf(500), "admin", "whole", "k-rc-ref"); err != nil {
+			t.Fatalf("refund: %v", err)
+		}
+
+		charged, err := b.recovery.RestoreChargeByReference(ctx, "admin", rc.ID, bigOf(300), "close out", "rec-rc")
+		if err != nil {
+			t.Fatalf("restore-charge: %v", err)
+		}
+		if charged.Status != "settled" || charged.ActualMicrocredits.Int64() != 300 || charged.UsageAvailable {
+			t.Fatalf("charged = %+v, want settled 300 / usage untrusted", charged)
+		}
+		account, _ := b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("after charge = %s/%s, want 700/0", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+		entries, _, _ := b.wallet.Ledger(ctx, "u1", "order_settle", 10, 0)
+		if len(entries) != 1 || entries[0].ReferenceKey != "order:"+rc.ID+":restore-charge:rec-rc" ||
+			entries[0].AmountMicrocredits.Int64() != 300 {
+			t.Fatalf("restore-charge ledger = %+v, want one settle row at order:<id>:restore-charge:rec-rc", entries)
+		}
+
+		// ① Same referenceKey replay: returns the stored settled snapshot, no second
+		//   row, balance unchanged.
+		replay, err := b.recovery.RestoreChargeByReference(ctx, "admin", rc.ID, bigOf(300), "close out", "rec-rc")
+		if err != nil {
+			t.Fatalf("restore-charge replay: %v", err)
+		}
+		if replay.Status != "settled" || replay.ActualMicrocredits.Int64() != 300 {
+			t.Fatalf("replay = %+v, want the stored settled snapshot", replay)
+		}
+		entries, _, _ = b.wallet.Ledger(ctx, "u1", "order_settle", 10, 0)
+		account, _ = b.wallet.Account(ctx, "u1")
+		if len(entries) != 1 || account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("same-key replay moved ledger/balance: rows=%d balance=%s/%s",
+				len(entries), account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+
+		// ② A different referenceKey on the already-settled order: the order status gate
+		//   returns the stored snapshot again. Billing does not persist the decision key
+		//   (H-USER-03 keeps 00089 as no new column), so reusing a recovered decision
+		//   fingerprint is owned by the task recovery record; the status gate plus the
+		//   ledger unique reference are the billing-side backstop. No second row, balance
+		//   conserved.
+		if _, err := b.recovery.RestoreChargeByReference(ctx, "admin", rc.ID, bigOf(300), "close out", "rec-rc-other"); err != nil {
+			t.Fatalf("restore-charge different-key replay: %v", err)
+		}
+		entries, _, _ = b.wallet.Ledger(ctx, "u1", "order_settle", 10, 0)
+		account, _ = b.wallet.Account(ctx, "u1")
+		if len(entries) != 1 || account.AvailableMicrocredits.Int64() != 700 {
+			t.Fatalf("different-key replay moved ledger/balance: rows=%d balance=%s",
+				len(entries), account.AvailableMicrocredits.String())
+		}
+
+		// waive path: a refunded order moves to the terminal waived status, no ledger row.
+		wv, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "wv-ref", Microcredits: bigOf(400),
+			ChargeLimitSet: true, ChargeLimitMicrocredits: bigOf(400), OutputTokenPriceMicrocredits: bigOf(1),
+		})
+		if err != nil {
+			t.Fatalf("reserve2: %v", err)
+		}
+		if _, err := b.orders.Refund(ctx, wv.ID, bigOf(400), "admin", "whole", "k-wv-ref"); err != nil {
+			t.Fatalf("refund2: %v", err)
+		}
+		waived, err := b.recovery.WaiveByReference(ctx, "admin", wv.ID, "forgive", "rec-wv")
+		if err != nil {
+			t.Fatalf("waive: %v", err)
+		}
+		if waived.Status != "waived" {
+			t.Fatalf("waived = %+v, want terminal waived", waived)
+		}
+		account, _ = b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("after waive = %s/%s, want 700/0", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+
+		// ① Same referenceKey replay: idempotent, still no ledger movement.
+		if _, err := b.recovery.WaiveByReference(ctx, "admin", wv.ID, "forgive", "rec-wv"); err != nil {
+			t.Fatalf("waive replay: %v", err)
+		}
+		account, _ = b.wallet.Account(ctx, "u1")
+		if account.AvailableMicrocredits.Int64() != 700 || account.ReservedMicrocredits.Int64() != 0 {
+			t.Fatalf("waive replay moved the balance: %s/%s", account.AvailableMicrocredits.String(), account.ReservedMicrocredits.String())
+		}
+		// ② Different key on the already-waived order: the status gate returns the stored snapshot.
+		if _, err := b.recovery.WaiveByReference(ctx, "admin", wv.ID, "forgive", "rec-wv-other"); err != nil {
+			t.Fatalf("waive different-key replay: %v", err)
+		}
+
+		// ③ Status gate: a decision on a non-refunded order is refused with
+		//    ErrIllegalTransition. The restored order is settled and cannot be waived;
+		//    the waived order cannot be restore-charged. The status gate and the ledger
+		//    unique key live inside billing; the task seam only passes the referenceKey.
+		if _, err := b.recovery.WaiveByReference(ctx, "admin", rc.ID, "forgive", "rec-wv-2"); !errors.Is(err, api.ErrIllegalTransition) {
+			t.Fatalf("waive settled order = %v, want ErrIllegalTransition", err)
+		}
+		if _, err := b.recovery.RestoreChargeByReference(ctx, "admin", wv.ID, bigOf(100), "close", "rec-rc-2"); !errors.Is(err, api.ErrIllegalTransition) {
+			t.Fatalf("restore-charge waived order = %v, want ErrIllegalTransition", err)
+		}
+
+		// Validation before the state gate: blank reason / referenceKey are ErrInvalidRequest.
+		if _, err := b.recovery.RestoreChargeByReference(ctx, "admin", wv.ID, bigOf(100), "  ", "rec-x"); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("blank restore reason = %v, want ErrInvalidRequest", err)
+		}
+		if _, err := b.recovery.RestoreChargeByReference(ctx, "admin", wv.ID, bigOf(100), "close", "  "); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("blank restore referenceKey = %v, want ErrInvalidRequest", err)
+		}
+		if _, err := b.recovery.WaiveByReference(ctx, "admin", wv.ID, "  ", "rec-x"); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("blank waive reason = %v, want ErrInvalidRequest", err)
+		}
+		if _, err := b.recovery.WaiveByReference(ctx, "admin", wv.ID, "forgive", "  "); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("blank waive referenceKey = %v, want ErrInvalidRequest", err)
 		}
 	})
 
