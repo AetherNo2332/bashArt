@@ -142,6 +142,10 @@ export interface ChannelModelWriteDTO {
   cache_write_token_price_microcredits: number
   price_configured: boolean
   capability_config_json?: string
+  price_currency?: string
+  capability_version?: number
+  catalog_model_key?: string
+  reference_video_billing?: string
   enabled: boolean
 }
 

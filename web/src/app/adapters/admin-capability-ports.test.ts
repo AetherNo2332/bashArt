@@ -2923,6 +2923,96 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     })
   })
 
+  test('渠道模型写合同补齐币种 / 能力规格版本 / 目录模型标识 / 参考视频计费，并在快照投影中回读', async () => {
+    const dtoCalls: Array<Record<string, unknown>> = []
+    const modelDto = {
+      channel_id: 'c1',
+      channel_name: 'Primary',
+      channel_enabled: true,
+      channel_model_id: 'm9',
+      model_key: 'mk2',
+      display_name: 'Model 2',
+      capability: 'video',
+      protocol: 'seedance',
+      unit_price_microcredits: 0,
+      input_token_price_microcredits: 0,
+      output_token_price_microcredits: 0,
+      cached_token_price_microcredits: 0,
+      cache_write_token_price_microcredits: 0,
+      price_configured: false,
+      enabled: true,
+      sort_order: 2,
+      revision: 5,
+      price_version: 3,
+      price_currency: 'credits',
+      capability_version: 2,
+      catalog_model_key: 'vendor/model-2',
+      reference_video_billing: 'true',
+      updated_at: '2026-12-24T00:00:00Z',
+    }
+    const ports = portsWith({
+      channel: {
+        createChannelModel: async (dto: Record<string, unknown>) => {
+          dtoCalls.push(dto)
+          return modelDto
+        },
+        updateChannelModel: async (_id: string, dto: Record<string, unknown>) => {
+          dtoCalls.push(dto)
+          return modelDto
+        },
+        listChannelModelsByChannel: async () => [modelDto],
+      },
+    })
+    const input = {
+      channelId: 'c1',
+      modelKey: 'mk2',
+      providerModelKey: 'up',
+      displayName: 'Model 2',
+      channelLabel: '',
+      tagsJson: '[]',
+      description: '',
+      sortOrder: 2,
+      icon: '',
+      capability: 'video',
+      protocol: 'seedance',
+      billingMode: 'per_second',
+      unitPriceMicrocredits: 1000000,
+      inputTokenPriceMicrocredits: 0,
+      outputTokenPriceMicrocredits: 0,
+      cachedTokenPriceMicrocredits: 0,
+      cacheWriteTokenPriceMicrocredits: 0,
+      priceConfigured: true,
+      capabilityConfigJson: '{"version":1}',
+      enabled: true,
+      priceCurrency: 'credits',
+      capabilityVersion: 2,
+      catalogModelKey: 'vendor/model-2',
+      referenceVideoBilling: 'true',
+    }
+    await expect(ports.createChannelModel(input)).resolves.toMatchObject({ ok: true, revision: 5 })
+    expect(dtoCalls[0]).toMatchObject({
+      price_currency: 'credits',
+      capability_version: 2,
+      catalog_model_key: 'vendor/model-2',
+      reference_video_billing: 'true',
+    })
+    await expect(ports.updateChannelModel('m9', input)).resolves.toMatchObject({ ok: true })
+    expect(dtoCalls[1]).toMatchObject({
+      price_currency: 'credits',
+      capability_version: 2,
+      catalog_model_key: 'vendor/model-2',
+      reference_video_billing: 'true',
+    })
+    const rows = await ports.listChannelModelsByChannel('c1')
+    expect(rows[0]).toMatchObject({
+      priceVersion: 3,
+      priceCurrency: 'credits',
+      capabilityVersion: 2,
+      catalogModelKey: 'vendor/model-2',
+      referenceVideoBilling: 'true',
+    })
+  })
+
   test('渠道工作区新增端口失败保留分类化 kind，不伪造成功', async () => {
     const err = { kind: 'conflict', status: 409, code: 'channeladmin.error', message: 'in use' }
     const ports = portsWith({

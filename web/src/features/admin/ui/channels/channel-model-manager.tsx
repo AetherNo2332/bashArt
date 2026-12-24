@@ -395,9 +395,15 @@ export function ChannelModelManager(props: {
         initial={modelDialog?.item ?? null}
         channels={ctrl.channels}
         protocols={ctrl.protocols}
+        protocolsError={ctrl.protocolError}
+        onRetryProtocols={() => void ctrl.reload()}
         busy={ctrl.busy}
         onClose={() => setModelDialog(null)}
         onSubmit={async (input, id) => afterWrite(await ctrl.saveChannelModel(input, id))}
+        tiers={modelDialog?.item?.id ? ctrl.tiersByModel[modelDialog.item.id] : undefined}
+        onLoadTiers={ctrl.loadTiers}
+        onSaveTier={ctrl.savePriceTier}
+        onDeleteTier={ctrl.deletePriceTier}
       />
       <ChannelOrderDialog
         open={orderOpen}

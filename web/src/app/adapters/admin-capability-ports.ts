@@ -798,6 +798,9 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
     capabilityConfigJson: item.capability_config_json ?? '',
     priceVersion: item.price_version ?? 0,
     priceCurrency: item.price_currency ?? '',
+    capabilityVersion: item.capability_version ?? 0,
+    catalogModelKey: item.catalog_model_key ?? '',
+    referenceVideoBilling: item.reference_video_billing ?? '',
     sortOrder: item.sort_order,
     revision: item.revision,
   }
@@ -921,6 +924,10 @@ function channelModelInputToDto(input: ChannelModelWriteInput): ChannelModelWrit
     cache_write_token_price_microcredits: input.cacheWriteTokenPriceMicrocredits,
     price_configured: input.priceConfigured,
     capability_config_json: input.capabilityConfigJson.trim() || undefined,
+    price_currency: input.priceCurrency?.trim() || undefined,
+    capability_version: input.capabilityVersion,
+    catalog_model_key: input.catalogModelKey?.trim() || undefined,
+    reference_video_billing: input.referenceVideoBilling?.trim() || undefined,
     enabled: input.enabled,
   }
 }

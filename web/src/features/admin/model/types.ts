@@ -831,6 +831,12 @@ export interface AdminChannelModelRecord {
   cacheWriteTokenPriceMicrocredits: number
   priceConfigured: boolean
   capabilityConfigJson: string
+  /** 以下字段来自快照投影扩列；旧后端投影未携带时缺省，不伪造默认事实。 */
+  priceVersion?: number
+  priceCurrency?: string
+  capabilityVersion?: number
+  catalogModelKey?: string
+  referenceVideoBilling?: string
   enabled: boolean
   sortOrder: number
   revision: number
@@ -896,6 +902,14 @@ export interface ChannelModelWriteInput {
   priceConfigured: boolean
   capabilityConfigJson: string
   enabled: boolean
+  /** 售价币种；缺省由后端按 `credits` 落库，旧表单可不传。 */
+  priceCurrency?: string
+  /** 能力规格版本；0 表示跟随能力规格自身 version。 */
+  capabilityVersion?: number
+  /** 目录模型标识（目录同步来源），手工新建为空。 */
+  catalogModelKey?: string
+  /** 参考视频计费标记（wire 字符串：`'true'` 开启，空串关闭）。 */
+  referenceVideoBilling?: string
 }
 
 /**

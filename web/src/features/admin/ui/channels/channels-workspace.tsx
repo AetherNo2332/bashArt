@@ -561,9 +561,15 @@ export function ChannelsWorkspace(props: {
         initial={modelEditor}
         channels={ctrl.channels}
         protocols={ctrl.protocols}
+        protocolsError={ctrl.protocolError}
+        onRetryProtocols={() => void ctrl.reload()}
         busy={ctrl.busy}
         onClose={() => setModelEditor(null)}
         onSubmit={async (input, id) => afterChannelWrite(await ctrl.saveChannelModel(input, id))}
+        tiers={modelEditor ? ctrl.tiersByModel[modelEditor.id] : undefined}
+        onLoadTiers={ctrl.loadTiers}
+        onSaveTier={ctrl.savePriceTier}
+        onDeleteTier={ctrl.deletePriceTier}
       />
     </div>
   )
