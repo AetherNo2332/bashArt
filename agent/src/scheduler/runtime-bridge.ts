@@ -1,5 +1,5 @@
-// Local-process RunBridge: the adapter the existing Pi worker loop
-// (worker/run.ts -> pi-session/model/tools/events/checkpoint) speaks to, backed
+// Local-process RunBridge: the adapter the host loop runner
+// (worker/run.ts -> loop/host -> LoopProvider) speaks to, backed
 // by the Node Agent store plus the Go platform v1 client instead of the legacy
 // `/internal-agent/*` frames server.
 //

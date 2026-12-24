@@ -276,6 +276,10 @@ export const LOOP_SCHEMA = {
             "$ref": "#/$defs/TranscriptMessage"
           },
           "type": "array"
+        },
+        "work_dir": {
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
@@ -287,7 +291,8 @@ export const LOOP_SCHEMA = {
         "max_steps",
         "max_output_tokens",
         "context_window",
-        "model"
+        "model",
+        "work_dir"
       ],
       "type": "object"
     },
@@ -703,6 +708,7 @@ export interface LoopRunInput {
   "run_id": string;
   "tools": ToolDeclaration[];
   "transcript": TranscriptMessage[];
+  "work_dir": string;
 }
 
 export interface ModelCapabilities {

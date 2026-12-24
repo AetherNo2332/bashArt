@@ -8,7 +8,8 @@ import type { Claim, Lease, Snapshot, TerminalResult } from "../frames.js";
 import { classOf } from "../protocol.js";
 import type { RunnerBridge } from "./runner-contract.js";
 import { LeaseKeeper, type LeaseTimers } from "./lease.js";
-import { createPiRunSession } from "./pi-session.js";
+import type { LoopProvider } from "../loop/contract/ports.js";
+import { HostLoopSession } from "../loop/host/run-session.js";
 import { RunFailure, clipMessage, toTerminalError } from "./run-error.js";
 import type { RunOutcome, RunSession } from "./run-types.js";
 
@@ -40,8 +41,12 @@ export interface ExecuteClaimedRunOptions {
    * local work: the run stays recoverable (no terminal/cancel write).
    */
   stopSignal?: AbortSignal;
-  /** Test seams. Production uses the Pi session and bridge model stream. */
+  /** Test seams. Production uses the injected loop provider and HostLoopSession. */
   createSession?: RunSessionFactory;
+  /** Injected loop provider for the default HostLoopSession factory. */
+  loopProvider?: LoopProvider;
+  /** Approval poll interval for the default HostLoopSession tool coordinator. */
+  approvalPollMs?: number;
   now?: () => number;
   timers?: LeaseTimers;
   renewEveryMs?: number;
@@ -53,12 +58,19 @@ export interface ExecuteClaimedRunOptions {
 
 type StopKind = "canceled" | "lease_lost" | "shutdown" | undefined;
 
-function defaultSessionFactory(input: RunSessionFactoryInput): RunSession {
-  return createPiRunSession({
+function defaultSessionFactory(
+  input: RunSessionFactoryInput,
+  provider: LoopProvider | undefined,
+  approvalPollMs: number | undefined,
+): RunSession {
+  if (!provider) throw new RunFailure("internal", "loop provider is not configured");
+  return new HostLoopSession({
     snapshot: input.snapshot,
     bridge: input.bridge,
     lease: input.lease,
     workRoot: input.workRoot,
+    provider,
+    ...(approvalPollMs !== undefined ? { approvalPollMs } : {}),
     ...(input.systemPrompt !== undefined ? { systemPrompt: input.systemPrompt } : {}),
   });
 }
@@ -117,7 +129,9 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
     if (stopKind() !== undefined) return;
     if (snapshot.cancel_requested) return;
 
-    const factory = options.createSession ?? defaultSessionFactory;
+    const factory =
+      options.createSession ??
+      ((input: RunSessionFactoryInput) => defaultSessionFactory(input, options.loopProvider, options.approvalPollMs));
     session = factory({
       bridge,
       lease,

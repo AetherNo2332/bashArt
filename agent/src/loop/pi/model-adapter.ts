@@ -10,8 +10,7 @@ import {
   type Usage,
 } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
-import { BridgeError } from "../../bridge.js";
-import type { ModelMessage, ModelRequest, ModelStepResult } from "../../frames.js";
+import type { ModelMessage } from "../../frames.js";
 import {
   decodeCanonicalContent,
   normalizeCanonicalPart,
@@ -20,12 +19,13 @@ import {
 import {
   createHostModelTurn,
   toWireMessages as neutralToWireMessages,
-  type HostModelTurnContext,
   type ModelTurnOptions,
 } from "../host/model-turn.js";
-import { RunFailure } from "../../worker/run-error.js";
+import { RunFailure, toTerminalError, type TerminalErrorInfo } from "../../worker/run-error.js";
+import type { LoopHost } from "../contract/ports.js";
 import type {
   ContentPart,
+  LoopRunInput,
   ModelTurnInput,
   ModelTurnResult,
   ToolCall as ContractToolCall,
@@ -200,19 +200,6 @@ function mapStopReason(reason: ModelTurnResult["stop_reason"]): "stop" | "length
   return "stop";
 }
 
-function resultFromPiTurn(result: ModelTurnResult): AssistantMessage {
-  return {
-    role: "assistant",
-    content: [],
-    api: "bashart-agent-bridge" as never,
-    provider: "bashart-agent" as never,
-    model: "",
-    usage: piUsage(result.usage),
-    stopReason: mapStopReason(result.stop_reason),
-    timestamp: Date.now(),
-  };
-}
-
 /**
  * Pi-facing model stream. It is the only module that knows Pi StreamFn /
  * AssistantMessage field names; all actual model-step work is delegated to the
@@ -308,3 +295,73 @@ export function createModelStream(
 }
 
 export const createPiModelStream: RunModelStreamFactory = (context) => createModelStream(context);
+
+/**
+ * Phase 0 provider-side Pi StreamFn over the neutral LoopHost.modelTurn port.
+ * Unlike the legacy helper above it never reads callOptions.reasoning; the
+ * host binds the run-frozen reasoning level itself.
+ */
+export function createHostModelStream(input: LoopRunInput, host: LoopHost): RunModelStream {
+  let lastFailure: TerminalErrorInfo | undefined;
+  const tools = input.tools.map((tool) => tool.name);
+  const streamSimple: StreamFn = (model, transcript, callOptions) => {
+    const stream = createAssistantMessageEventStream();
+    const partial: AssistantMessage = {
+      role: "assistant",
+      content: [],
+      api: model.api,
+      provider: model.provider,
+      model: model.id,
+      usage: zeroPiUsage(),
+      stopReason: "pending",
+      timestamp: Date.now(),
+    };
+    void (async () => {
+      stream.push({ type: "start", partial });
+      lastFailure = undefined;
+      try {
+        const { messages } = piMessagesToNeutral(transcript.messages);
+        const result = await host.modelTurn({ messages, tools }, callOptions?.signal);
+        partial.usage = piUsage(result.usage);
+        partial.stopReason = mapStopReason(result.stop_reason);
+        const text = result.text;
+        if (text !== "") {
+          partial.content.push({ type: "text", text });
+          stream.push({ type: "text_start", contentIndex: 0, partial });
+          stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial });
+          stream.push({ type: "text_end", contentIndex: 0, content: text, partial });
+        }
+        let contentIndex = partial.content.length;
+        for (const call of result.tool_calls as readonly ContractToolCall[]) {
+          const toolCall: PiToolCall = {
+            type: "toolCall",
+            id: call.call_id,
+            name: call.name,
+            arguments: call.args as PiToolCall["arguments"],
+          };
+          partial.content.push({ ...toolCall, arguments: {} });
+          stream.push({ type: "toolcall_start", contentIndex, partial });
+          stream.push({ type: "toolcall_delta", contentIndex, delta: JSON.stringify(call.args), partial });
+          partial.content[contentIndex] = toolCall;
+          stream.push({ type: "toolcall_end", contentIndex, toolCall, partial });
+          contentIndex += 1;
+        }
+        stream.push({ type: "done", reason: partial.stopReason, message: partial });
+        stream.end(partial);
+      } catch (error) {
+        const failure = toTerminalError(error);
+        lastFailure = failure;
+        partial.stopReason = failure.code === "canceled" ? "aborted" : "error";
+        partial.errorMessage = failure.message;
+        stream.push({
+          type: "error",
+          reason: partial.stopReason === "aborted" ? "aborted" : "error",
+          error: partial,
+        });
+        stream.end(partial);
+      }
+    })();
+    return stream;
+  };
+  return { streamSimple, failure: () => lastFailure };
+}

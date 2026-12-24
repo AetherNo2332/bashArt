@@ -29,7 +29,7 @@ import { PlatformError } from "../platform/index.js";
 import type { PlatformClaim, PlatformPort } from "../platform/index.js";
 import type { Claim } from "../frames.js";
 import { executeClaimedRun, type ExecuteClaimedRunOptions, type RunSessionFactory } from "../worker/run.js";
-import { createPiRunSession } from "../worker/pi-session.js";
+import type { LoopProvider } from "../loop/contract/ports.js";
 import { createControlReleasePort, createRuntimeBridge } from "./runtime-bridge.js";
 import type { ToolRuntimeFactory } from "./tool-runtime.js";
 import type {
@@ -52,9 +52,11 @@ export interface NodeSchedulerOptions {
   recoverySnapshot?: RecoverySnapshotProvider;
   modelStepEnricher?: ModelStepEnricher;
   toolRuntimeFactory?: ToolRuntimeFactory;
-  /** Test/integration seam; default worker/run.ts executeClaimedRun (Pi session loop). */
+  /** Test/integration seam; default worker/run.ts executeClaimedRun (HostLoopSession). */
   executeRun?: ExecuteRun;
   createSession?: RunSessionFactory;
+  /** Injected loop provider; run.ts default factory builds HostLoopSession. */
+  loopProvider?: LoopProvider;
   pollIntervalMs?: number;
   claimRetryMs?: number;
   maintenanceIntervalMs?: number;
@@ -109,6 +111,8 @@ export class NodeScheduler {
   private readonly toolRuntimeFactory: ToolRuntimeFactory | undefined;
   private readonly executeRun: ExecuteRun;
   private readonly createSession: RunSessionFactory | undefined;
+  private readonly loopProvider: LoopProvider | undefined;
+  private readonly approvalPollMs: number | undefined;
   private readonly pollIntervalMs: number;
   private readonly claimRetryMs: number;
   private readonly maintenanceIntervalMs: number;
@@ -147,19 +151,9 @@ export class NodeScheduler {
     this.modelStepEnricher = options.modelStepEnricher;
     this.toolRuntimeFactory = options.toolRuntimeFactory;
     this.executeRun = options.executeRun ?? executeClaimedRun;
-    this.createSession =
-      options.createSession ??
-      (options.approvalPollMs !== undefined
-        ? (input) =>
-            createPiRunSession({
-              snapshot: input.snapshot,
-              bridge: input.bridge,
-              lease: input.lease,
-              workRoot: input.workRoot,
-              ...(input.systemPrompt !== undefined ? { systemPrompt: input.systemPrompt } : {}),
-              approvalPollMs: options.approvalPollMs,
-            })
-        : undefined);
+    this.createSession = options.createSession;
+    this.loopProvider = options.loopProvider;
+    this.approvalPollMs = options.approvalPollMs;
     this.pollIntervalMs = options.pollIntervalMs ?? 2000;
     this.claimRetryMs = options.claimRetryMs ?? 1000;
     this.maintenanceIntervalMs = options.maintenanceIntervalMs ?? 30_000;
@@ -689,6 +683,8 @@ export class NodeScheduler {
       ...(systemPrompt !== undefined ? { systemPrompt } : {}),
       ...(this.leaseRenewMs !== undefined ? { renewEveryMs: this.leaseRenewMs } : {}),
       ...(this.createSession ? { createSession: this.createSession } : {}),
+      ...(this.loopProvider ? { loopProvider: this.loopProvider } : {}),
+      ...(this.approvalPollMs !== undefined ? { approvalPollMs: this.approvalPollMs } : {}),
       log: (event: string, detail?: Record<string, string | number | boolean | undefined>) => {
         const suffix =
           detail === undefined

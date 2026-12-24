@@ -207,6 +207,10 @@
             "$ref": "#/$defs/TranscriptMessage"
           },
           "type": "array"
+        },
+        "work_dir": {
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [
@@ -218,7 +222,8 @@
         "max_steps",
         "max_output_tokens",
         "context_window",
-        "model"
+        "model",
+        "work_dir"
       ],
       "type": "object"
     },

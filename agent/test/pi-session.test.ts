@@ -13,7 +13,7 @@ import {
   type OpenPiSessionInput,
   type PiSessionHandle,
   type PiSessionHost,
-} from "../src/worker/pi-session.js";
+} from "../src/loop/pi/pi-provider.js";
 import { toolBatchIdFor } from "../src/loop/host/tools.js";
 
 const lease = { run_id: "run_01", lease_id: "lease_01", fence: 1 };

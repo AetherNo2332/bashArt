@@ -61,3 +61,54 @@ test("agentloop contract types and closed enum tables are not hand-written outsi
   }
   assert.deepEqual(violations, []);
 });
+
+test("Pi imports and Pi SDK type names stay inside loop/pi", () => {
+  const guardedDirs = ["worker", "loop/host", "scheduler", "agentcore"];
+  const piTypeNames = [
+    "AssistantMessage",
+    "SessionEntry",
+    "SessionMessageEntry",
+    "CompactionEntry",
+    "FileEntry",
+    "ToolResultMessage",
+    "ThinkingLevel",
+    "AgentSession",
+    "ModelRuntime",
+    "SessionManager",
+    "SettingsManager",
+    "DefaultResourceLoader",
+    "ToolDefinition",
+    "StreamFn",
+  ];
+  const piImport = /from\s+["']@earendil-works\//;
+  const piType = new RegExp(`\\b(${piTypeNames.join("|")})\\b`);
+  const violations: string[] = [];
+  for (const dir of guardedDirs) {
+    for (const file of walk(join(srcRoot, ...dir.split("/")))) {
+      const rel = relative(srcRoot, file).split(sep).join("/");
+      const text = readFileSync(file, "utf8");
+      for (const [label, pattern] of [
+        ["Pi import", piImport],
+        ["Pi SDK type", piType],
+      ] as const) {
+        for (const match of text.matchAll(new RegExp(pattern.source, "g"))) {
+          const line = text.slice(0, match.index).split("\n").length;
+          violations.push(`${rel}:${line}: ${label} ${match[0]}`);
+        }
+      }
+    }
+  }
+  // typebox is allowed only in the Pi tool-definition adapter.
+  for (const file of walk(srcRoot)) {
+    const rel = relative(srcRoot, file).split(sep).join("/");
+    if (rel === "loop/pi/pi-tools.ts") continue;
+    const text = readFileSync(file, "utf8");
+    if (/from\s+["']typebox["']/.test(text)) violations.push(`${rel}: typebox import outside loop/pi/pi-tools.ts`);
+  }
+  assert.deepEqual(violations, []);
+});
+
+test("agentloop ports do not expose steering or permission policy", () => {
+  const ports = readFileSync(join(srcRoot, "loop", "contract", "ports.ts"), "utf8");
+  assert.equal(/\b(steer|steering|permission_mode|approval)\b/.test(ports), false);
+});

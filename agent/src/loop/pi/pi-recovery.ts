@@ -17,6 +17,8 @@ import type {
   SessionMessageEntry,
 } from "@earendil-works/pi-coding-agent";
 import type { RecoveryCheckpoint, RecoveryEntry, Snapshot, ToolCall, ToolResult } from "../../frames.js";
+import type { ContentPart, LoopRunInput, TranscriptMessage, TranscriptPart } from "../contract/generated.js";
+import { serializeContentParts, type CanonicalPart } from "../host/content.js";
 import { notExecutedText, toolResultText, type BatchDisposition } from "../host/tools.js";
 import { recoveryContent, RecoveryError, type RecoveryPlan } from "../host/recovery.js";
 import { zeroPiUsage } from "./model-adapter.js";
@@ -31,6 +33,97 @@ const BASE_TIMESTAMP_MS = Date.UTC(2026, 0, 1);
 
 function messageTimestamp(index: number): number {
   return BASE_TIMESTAMP_MS + index * 1000;
+}
+
+function canonicalContent(parts: readonly (ContentPart | TranscriptPart)[]): string {
+  const onlyContent = parts.filter((part): part is ContentPart => part.type !== "tool_call");
+  const canonical: CanonicalPart[] = onlyContent.map((part) =>
+    part.type === "text"
+      ? { type: "text", text: part.text }
+      : {
+          type: "asset",
+          ref: part.ref,
+          version: part.version,
+          kind: part.kind,
+          ...(part.mime_type !== undefined ? { mime_type: part.mime_type } : {}),
+          ...(part.alt !== undefined ? { alt: part.alt } : {}),
+        },
+  );
+  return serializeContentParts(canonical);
+}
+
+/**
+ * Rebuilds Pi session entries from the neutral LoopRunInput transcript. The
+ * host has already applied any checkpoint and recovered tool results; this
+ * adapter only preserves ordered messages and assistant tool-call blocks.
+ */
+export function buildPiSessionEntriesFromLoopInput(input: LoopRunInput): SessionEntry[] {
+  const entries: SessionEntry[] = [];
+  let previousId: string | null = null;
+  const callNames = new Map<string, string>();
+  input.transcript.forEach((message: TranscriptMessage, index: number) => {
+    const timestampMs = messageTimestamp(index);
+    const id = `m_${index + 1}`;
+    const base = { id, parentId: previousId, timestamp: new Date(timestampMs).toISOString() };
+    if (message.role === "user") {
+      const content = canonicalContent(message.parts);
+      if (content === "") throw new RecoveryError("invalid_value", `user transcript message ${id} has no content`);
+      const sessionEntry: SessionMessageEntry = {
+        ...base,
+        type: "message",
+        message: { role: "user", content: [{ type: "text", text: content }], timestamp: timestampMs } as UserMessage,
+      };
+      entries.push(sessionEntry);
+    } else if (message.role === "assistant") {
+      const content = canonicalContent(message.parts);
+      const calls = message.parts.filter((part) => part.type === "tool_call");
+      const blocks: AssistantMessage["content"] = [];
+      if (content !== "") blocks.push({ type: "text", text: content });
+      for (const call of calls) {
+        if (call.type !== "tool_call") continue;
+        callNames.set(call.call_id, call.name);
+        blocks.push({
+          type: "toolCall",
+          id: call.call_id,
+          name: call.name,
+          arguments: call.args as unknown as JsonObject,
+        });
+      }
+      const sessionEntry: SessionMessageEntry = {
+        ...base,
+        type: "message",
+        message: {
+          role: "assistant",
+          content: blocks,
+          api: PI_API_ID,
+          provider: PI_PROVIDER_ID,
+          model: input.model.id,
+          usage: zeroPiUsage(),
+          stopReason: calls.length > 0 ? "toolUse" : "stop",
+          timestamp: timestampMs,
+        } as unknown as AssistantMessage,
+      };
+      entries.push(sessionEntry);
+    } else {
+      const content = canonicalContent(message.parts);
+      const toolName = callNames.get(message.call_id) ?? "";
+      const sessionEntry: SessionMessageEntry = {
+        ...base,
+        type: "message",
+        message: {
+          role: "toolResult",
+          toolCallId: message.call_id,
+          toolName,
+          content: content === "" ? [] : [{ type: "text", text: content }],
+          isError: message.is_error,
+          timestamp: timestampMs,
+        } as unknown as ToolResultMessage,
+      };
+      entries.push(sessionEntry);
+    }
+    previousId = id;
+  });
+  return entries;
 }
 
 function checkpointEntryId(checkpoint: RecoveryCheckpoint): string {

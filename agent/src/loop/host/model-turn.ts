@@ -25,7 +25,7 @@ import type {
 import type { ModelTurnInput, ModelTurnResult, ContentPart, TranscriptMessage, Usage } from "../contract/generated.js";
 import { REASONING_LEVELS } from "../contract/generated.js";
 import { assertLoopContract } from "../contract/validate.js";
-import { decodeCanonicalContent, normalizeCanonicalPart, serializeContentParts, type CanonicalPart } from "./content.js";
+import { normalizeCanonicalPart, serializeContentParts, type CanonicalPart } from "./content.js";
 import type { EventOutbox } from "./events.js";
 import { stepIdFor } from "./model-stream.js";
 import { RunFailure, toTerminalError, type TerminalErrorInfo } from "../../worker/run-error.js";
@@ -91,10 +91,6 @@ export interface HostModelTurn {
   usage(): WireUsage | undefined;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function waitUnlessAborted(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0 || signal?.aborted) return Promise.resolve();
   return new Promise<void>((resolve) => {
@@ -122,7 +118,7 @@ function wireContent(parts: readonly CanonicalPart[], role: "user" | "assistant"
   return content;
 }
 
-function toCanonicalParts(parts: readonly ContentPart[] | readonly TranscriptMessage["parts"][number][]): CanonicalPart[] {
+function toCanonicalParts(parts: readonly unknown[]): CanonicalPart[] {
   return parts.map((part) => normalizeCanonicalPart(part));
 }
 

@@ -160,7 +160,7 @@ export function resolveStaticProfile(override?: StaticAgentProfileInput): Static
   return out;
 }
 
-/** Canonical Pi ThinkingLevel values (excluding "off"). */
+/** Canonical Pi reasoning levels (excluding "off"). */
 const CANONICAL_REASONING_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
 
 export interface NormalizedProfileReasoning {

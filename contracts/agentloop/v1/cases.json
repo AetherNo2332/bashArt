@@ -157,6 +157,7 @@
       "type": "LoopRunInput",
       "value": {
         "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
         "transcript": [
           {
             "role": "user",
@@ -200,6 +201,7 @@
       "type": "LoopRunInput",
       "value": {
         "run_id": "run-2",
+        "work_dir": "/tmp/run-2",
         "transcript": [],
         "input": "solve it",
         "continue": true,
@@ -277,6 +279,7 @@
       "reason": "permission policy belongs to host/Go, not loop input",
       "value": {
         "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
         "transcript": [],
         "input": "hi",
         "continue": false,
@@ -294,6 +297,7 @@
       "reason": "cost budget is owned by host/Go",
       "value": {
         "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
         "transcript": [],
         "input": "hi",
         "continue": false,
@@ -311,6 +315,7 @@
       "reason": "v1 has no steering port",
       "value": {
         "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
         "transcript": [],
         "input": "hi",
         "continue": false,
@@ -339,6 +344,7 @@
       "reason": "canonical vocabulary only; no clamp or provider token",
       "value": {
         "run_id": "run-1",
+        "work_dir": "/tmp/run-1",
         "transcript": [],
         "input": "hi",
         "continue": false,
