@@ -303,3 +303,45 @@ func TestStore_RevisionsByIDsBatchRead(t *testing.T) {
 		t.Fatalf("empty batch = %+v err=%v", empty, err)
 	}
 }
+
+func TestStore_ModelsByIDsBatchRead(t *testing.T) {
+	ctx := context.Background()
+	db := openSQLite(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	s := newStore(t, db)
+	first := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video",
+		Enabled: true, LegacyModelIDsJSON: "[]", CreatedAt: now, UpdatedAt: now}
+	second := api.LogicalModel{ID: "m2", Code: "image-y", Name: "Image Y", Capability: "image",
+		Enabled: true, LegacyModelIDsJSON: "[]", CreatedAt: now, UpdatedAt: now}
+	if _, err := s.SaveModel(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveModel(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ArchiveModel(ctx, "m2", now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	byIDs, err := s.ModelsByIDs(ctx, []string{"m1", "m2", "ghost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(byIDs) != 2 {
+		t.Fatalf("batch models = %d, want 2: %+v", len(byIDs), byIDs)
+	}
+	seen := map[string]bool{}
+	for _, model := range byIDs {
+		seen[model.ID] = true
+		if model.ID == "m2" && model.Name != "Image Y" {
+			t.Fatalf("archived row projection lost name: %+v", model)
+		}
+	}
+	if !seen["m1"] || !seen["m2"] || seen["ghost"] {
+		t.Fatalf("batch ids = %v, want m1+m2 only", seen)
+	}
+	empty, err := s.ModelsByIDs(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty batch = %+v err=%v", empty, err)
+	}
+}

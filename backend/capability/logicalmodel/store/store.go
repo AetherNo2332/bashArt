@@ -182,6 +182,33 @@ func (s *S) Models(ctx context.Context, includeArchived bool) ([]api.LogicalMode
 	return out, rows.Err()
 }
 
+// ModelsByIDs returns every model row matching the given ids, including
+// archived rows. Missing ids stay absent from the result; an empty input
+// short-circuits to an empty slice without touching the database.
+func (s *S) ModelsByIDs(ctx context.Context, ids []string) ([]api.LogicalModel, error) {
+	out := []api.LogicalModel{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.query(ctx, `SELECT `+modelColumns+` FROM logical_models WHERE id IN (`+sqltext.Placeholders(len(ids))+`) ORDER BY sort_order, code, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		model, err := scanModel(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, model)
+	}
+	return out, rows.Err()
+}
+
 // SaveModel inserts or updates one logical model without touching revision
 // pointers on update.
 func (s *S) SaveModel(ctx context.Context, model api.LogicalModel) (api.LogicalModel, error) {

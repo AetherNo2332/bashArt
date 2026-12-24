@@ -639,6 +639,47 @@ func TestAdminModelsPropagatesRevisionBatchReadFailure(t *testing.T) {
 	}
 }
 
+func TestModelNamesByIDsPropagatesBatchReadFailure(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	readErr := errors.New("model batch read failed")
+	deps := memory.Deps()
+	deps.Store = contracttest.FaultStore{Store: memory, ModelsByIDsErr: readErr}
+	module, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.ModelNamesByIDs(ctx, []string{"m1"}); !errors.Is(err, readErr) {
+		t.Fatalf("name projection read failure = %v, want propagated error", err)
+	}
+}
+
+func TestFrontendModelsPropagatesCatalogAndRevisionReadFailure(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	modelsErr := errors.New("catalog read failed")
+	deps := memory.Deps()
+	deps.Store = contracttest.FaultStore{Store: memory, ModelsErr: modelsErr}
+	module, err := New(deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.FrontendModels(ctx); !errors.Is(err, modelsErr) {
+		t.Fatalf("catalog read failure = %v, want propagated error", err)
+	}
+
+	revErr := errors.New("revision batch read failed")
+	revDeps := memory.Deps()
+	revDeps.Store = contracttest.FaultStore{Store: memory, RevisionsByIDsErr: revErr}
+	revModule, err := New(revDeps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := revModule.FrontendModels(ctx); !errors.Is(err, revErr) {
+		t.Fatalf("revision read failure = %v, want propagated error", err)
+	}
+}
+
 func TestAdminModelsFailsClosedWhenActiveRevisionRowMissing(t *testing.T) {
 	ctx := context.Background()
 	memory := contracttest.NewMemory()

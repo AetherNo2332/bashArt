@@ -32,13 +32,13 @@ const (
 // Machine-readable availability / configuration error classifications used by
 // the admin model projection and by route simulation.
 const (
-	AvailabilityNoRoute           = "no_available_route"
+	AvailabilityNoRoute            = "no_available_route"
 	AvailabilityCapabilityConflict = "capability_spec_source_conflict"
-	AvailabilityNoRevision        = "no_published_revision"
-	AvailabilityModelDisabled     = "model_disabled"
-	AvailabilityChannelReadFailed = "channel_read_failed"
-	AvailabilityGroupUnavailable  = "group_policy_unavailable"
-	AvailabilityIntentUnsupported = "intent_not_supported"
+	AvailabilityNoRevision         = "no_published_revision"
+	AvailabilityModelDisabled      = "model_disabled"
+	AvailabilityChannelReadFailed  = "channel_read_failed"
+	AvailabilityGroupUnavailable   = "group_policy_unavailable"
+	AvailabilityIntentUnsupported  = "intent_not_supported"
 )
 
 const (
@@ -98,6 +98,18 @@ type LogicalModel struct {
 	ArchivedAt                  time.Time `json:"archived_at,omitempty"`
 	CreatedAt                   time.Time `json:"created_at"`
 	UpdatedAt                   time.Time `json:"updated_at"`
+}
+
+// ModelNameProjection is the read-time name snapshot an order or API log
+// projects from the catalog (H-CHANNEL-16 / P8). It carries only the stable
+// catalog facts id/code/name; no price fact rides along. Order/api-log rows
+// persist the model key alone and resolve this projection at read time: no
+// redundant name column is stored, the current price is never re-looked up
+// here, and a missing model id is never projected as a fabricated name.
+type ModelNameProjection struct {
+	ID   string `json:"id"`
+	Code string `json:"code"`
+	Name string `json:"name"`
 }
 
 // ModelDefault is one system/user default pointer to a logical model. It holds
@@ -373,6 +385,23 @@ type AdminModelView struct {
 	Routes                []AdminRouteView `json:"routes,omitempty"`
 }
 
+// FrontendModelSummary is the narrow catalog projection backing the
+// frontendModelsEnabled switch (H-CHANNEL-19 / A7). The logicalmodel catalog
+// is the single source of truth for "this model is a frontend model": a row
+// qualifies only when Enabled == true and its ActiveRevisionID points at an
+// existing revision row. Archived rows, disabled models, models without an
+// active revision, and models whose active revision row is missing do not
+// qualify. Channel / upstream models are not consulted and do not participate
+// in this switch; no second model list or enabled-source may be kept outside
+// this contract.
+type FrontendModelSummary struct {
+	ID         string `json:"id"`
+	Code       string `json:"code"`
+	Name       string `json:"name"`
+	Capability string `json:"capability"`
+	SortOrder  int    `json:"sort_order"`
+}
+
 // SimulationIntent is an admin route-simulation request. Capability is one of
 // CapabilityText/Image/Video/Audio, operation is non-empty, and input is an
 // optional object of non-negative reference-input counts (or null).
@@ -426,8 +455,22 @@ type Directory interface {
 	Model(ctx context.Context, id string) (LogicalModel, error)
 	ModelByCode(ctx context.Context, code string) (LogicalModel, error)
 	Models(ctx context.Context, includeArchived bool) ([]LogicalModel, error)
+	// ModelNamesByIDs resolves the catalog code/name facts for a batch of model
+	// ids (H-CHANNEL-16 / P8). Every matching row is returned, including archived
+	// rows, mirroring the point read Model: a historical order or log still shows
+	// the model name resolved at read time. An id with no matching row is simply
+	// absent from the result; no name is fabricated for a missing id, and no
+	// price fact rides along. Result order is not guaranteed; consumers key on ID.
+	ModelNamesByIDs(ctx context.Context, ids []string) ([]ModelNameProjection, error)
 	AdminModels(ctx context.Context) ([]AdminModelView, error)
 	AdminModelDetail(ctx context.Context, id string) (AdminModelDetail, error)
+	// FrontendModels returns the catalog models eligible for the frontend model
+	// switch (H-CHANNEL-19 / A7; see FrontendModelSummary for the single-source
+	// filter). It reads only the logicalmodel catalog; channel/upstream tables
+	// are never consulted. A models or revision read failure propagates
+	// explicitly; an active revision whose row is missing fails closed instead
+	// of being projected as usable.
+	FrontendModels(ctx context.Context) ([]FrontendModelSummary, error)
 	Revision(ctx context.Context, id string) (Revision, error)
 	Routes(ctx context.Context, revisionID string) ([]Route, error)
 	PriceSKUs(ctx context.Context, revisionID string) ([]PriceSKU, error)

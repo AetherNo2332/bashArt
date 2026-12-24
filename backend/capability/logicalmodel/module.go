@@ -416,6 +416,59 @@ func (m *Module) Models(ctx context.Context, includeArchived bool) ([]api.Logica
 	return m.store.Models(ctx, includeArchived)
 }
 
+// ModelNamesByIDs resolves catalog code/name facts for a batch of model keys
+// (H-CHANNEL-16 / P8). It reuses the catalog batch read; there is no second
+// model list or name cache. Missing ids are absent from the projection and no
+// name is fabricated; prices are never projected here.
+func (m *Module) ModelNamesByIDs(ctx context.Context, ids []string) ([]api.ModelNameProjection, error) {
+	models, err := m.store.ModelsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.ModelNameProjection, 0, len(models))
+	for _, model := range models {
+		out = append(out, api.ModelNameProjection{ID: model.ID, Code: model.Code, Name: model.Name})
+	}
+	return out, nil
+}
+
+// FrontendModels projects the catalog models eligible for the frontend model
+// switch (H-CHANNEL-19 / A7). The catalog is the single source: enabled models
+// whose active revision row is present. Archived/disabled/revision-less models
+// and channel/upstream models are excluded; the revision batch read and a
+// missing active revision row fail closed rather than being projected as
+// usable.
+func (m *Module) FrontendModels(ctx context.Context) ([]api.FrontendModelSummary, error) {
+	models, err := m.store.Models(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	revisionIDs := make([]string, 0, len(models))
+	for _, model := range models {
+		if model.Enabled && model.ActiveRevisionID != "" {
+			revisionIDs = append(revisionIDs, model.ActiveRevisionID)
+		}
+	}
+	revisions, err := m.store.RevisionsByIDs(ctx, revisionIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.FrontendModelSummary, 0, len(models))
+	for _, model := range models {
+		if !model.Enabled || model.ActiveRevisionID == "" {
+			continue
+		}
+		if _, ok := revisions[model.ActiveRevisionID]; !ok {
+			return nil, fmt.Errorf("%w: active revision %s of model %s", api.ErrNotFound, model.ActiveRevisionID, model.ID)
+		}
+		out = append(out, api.FrontendModelSummary{
+			ID: model.ID, Code: model.Code, Name: model.Name,
+			Capability: model.Capability, SortOrder: model.SortOrder,
+		})
+	}
+	return out, nil
+}
+
 // AdminModels projects active models into the narrow admin directory view.
 // It does not change model catalog ownership or expose archived rows. Route
 // availability and capability-source error classifications are derived from

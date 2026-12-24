@@ -50,6 +50,35 @@ func (f *fakeDirectory) ModelByCode(_ context.Context, code string) (api.Logical
 func (f *fakeDirectory) Models(context.Context, bool) ([]api.LogicalModel, error) {
 	return f.models, nil
 }
+func (f *fakeDirectory) ModelNamesByIDs(_ context.Context, ids []string) ([]api.ModelNameProjection, error) {
+	byID := map[string]api.LogicalModel{}
+	for _, model := range f.models {
+		byID[model.ID] = model
+	}
+	out := make([]api.ModelNameProjection, 0, len(ids))
+	for _, id := range ids {
+		if model, ok := byID[id]; ok {
+			out = append(out, api.ModelNameProjection{ID: model.ID, Code: model.Code, Name: model.Name})
+		}
+	}
+	return out, nil
+}
+func (f *fakeDirectory) FrontendModels(context.Context) ([]api.FrontendModelSummary, error) {
+	out := make([]api.FrontendModelSummary, 0, len(f.models))
+	for _, model := range f.models {
+		if !model.Enabled || model.ActiveRevisionID == "" {
+			continue
+		}
+		if _, ok := f.revisions[model.ActiveRevisionID]; !ok {
+			continue
+		}
+		out = append(out, api.FrontendModelSummary{
+			ID: model.ID, Code: model.Code, Name: model.Name,
+			Capability: model.Capability, SortOrder: model.SortOrder,
+		})
+	}
+	return out, nil
+}
 func (f *fakeDirectory) AdminModels(context.Context) ([]api.AdminModelView, error) {
 	out := make([]api.AdminModelView, 0, len(f.models))
 	for _, m := range f.models {
@@ -311,9 +340,9 @@ func TestAdminModelDetail(t *testing.T) {
 	model := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}
 	revision := api.Revision{ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`}
 	detail := api.AdminModelDetail{
-		Model:    model,
-		Revision: &revision,
-		PriceSKUs: []api.PriceSKU{{ID: "sku-1", LogicalModelRevisionID: "r1", Code: "basic", Enabled: true}},
+		Model:          model,
+		Revision:       &revision,
+		PriceSKUs:      []api.PriceSKU{{ID: "sku-1", LogicalModelRevisionID: "r1", Code: "basic", Enabled: true}},
 		RouteAvailable: true,
 		Routes: []api.AdminRouteView{{
 			RouteID: "route-1", ChannelModelID: "ch-1", ChannelID: "ch-1", Enabled: true,
@@ -380,7 +409,7 @@ func TestAdminModelDetailEmptyCollectionsAreArrays(t *testing.T) {
 	detail := api.AdminModelDetail{
 		Model:     model,
 		PriceSKUs: []api.PriceSKU{},
-		Routes:   []api.AdminRouteView{},
+		Routes:    []api.AdminRouteView{},
 	}
 	dir := &fakeDirectory{model: model, detail: detail}
 	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{},

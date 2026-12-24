@@ -248,6 +248,26 @@ func (m *Memory) Models(_ context.Context, includeArchived bool) ([]api.LogicalM
 	return out, nil
 }
 
+// ModelsByIDs implements api.Store. Archived rows are included, matching the
+// SQL batch read; missing ids are absent from the result.
+func (m *Memory) ModelsByIDs(_ context.Context, ids []string) ([]api.LogicalModel, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.LogicalModel, 0, len(ids))
+	for _, id := range ids {
+		if model, ok := m.models[id]; ok {
+			out = append(out, model)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Code != out[j].Code {
+			return out[i].Code < out[j].Code
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
 // SaveModel implements api.Store.
 func (m *Memory) SaveModel(_ context.Context, model api.LogicalModel) (api.LogicalModel, error) {
 	m.mu.Lock()
@@ -1022,6 +1042,111 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		}
 		if bareView.ID == "" || bareView.CapabilitySpecJSON != "" {
 			t.Fatalf("bare list view = %+v, want empty spec", bareView)
+		}
+	})
+
+	t.Run("model_name_projection_resolves_batch_and_keeps_archived_names", func(t *testing.T) {
+		b, memory := build()
+		first, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "video-x", Name: "Video X", Capability: "video", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "image-y", Name: "Image Y", Capability: "image", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The archived model still resolves its name at read time (P8 read-time
+		// projection): archived rows are included, names are not snapshotted
+		// into the order/log row.
+		if err := b.Admin.ArchiveModel(ctx, "admin", second.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		projections, err := b.Directory.ModelNamesByIDs(ctx, []string{first.ID, second.ID, "ghost"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(projections) != 2 {
+			t.Fatalf("name projections = %d, want 2: %+v", len(projections), projections)
+		}
+		byID := map[string]api.ModelNameProjection{}
+		for _, p := range projections {
+			byID[p.ID] = p
+		}
+		if byID[first.ID].Code != "video-x" || byID[first.ID].Name != "Video X" {
+			t.Fatalf("first projection = %+v", byID[first.ID])
+		}
+		if byID[second.ID].Code != "image-y" || byID[second.ID].Name != "Image Y" {
+			t.Fatalf("archived projection = %+v", byID[second.ID])
+		}
+		if _, ok := byID["ghost"]; ok {
+			t.Fatal("missing id must stay absent; no fabricated name")
+		}
+		empty, err := b.Directory.ModelNamesByIDs(ctx, nil)
+		if err != nil || len(empty) != 0 {
+			t.Fatalf("empty batch = %+v err=%v", empty, err)
+		}
+		// The store-level batch read still sees the archived row through Memory.
+		rows, err := memory.ModelsByIDs(ctx, []string{second.ID})
+		if err != nil || len(rows) != 1 || rows[0].ID != second.ID {
+			t.Fatalf("store batch read = %+v err=%v", rows, err)
+		}
+	})
+
+	t.Run("frontend_models_filter_enabled_active_revision_and_fails_closed", func(t *testing.T) {
+		b, memory := build()
+		live, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "live", Name: "Live", Capability: "video", Enabled: true, SortOrder: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.PublishRevision(ctx, "admin", live.ID, `{"capability":"video"}`, `{}`); err != nil {
+			t.Fatal(err)
+		}
+		disabled, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "disabled", Name: "Disabled", Capability: "video", Enabled: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.PublishRevision(ctx, "admin", disabled.ID, `{"capability":"video"}`, `{}`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "bare", Name: "Bare", Capability: "image", Enabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		archived, err := b.Admin.CreateModel(ctx, "admin", api.LogicalModel{Code: "archived", Name: "Archived", Capability: "image", Enabled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Admin.PublishRevision(ctx, "admin", archived.ID, `{"capability":"image"}`, `{}`); err != nil {
+			t.Fatal(err)
+		}
+		if err := b.Admin.ArchiveModel(ctx, "admin", archived.ID); err != nil {
+			t.Fatal(err)
+		}
+
+		frontend, err := b.Directory.FrontendModels(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(frontend) != 1 || frontend[0].ID != live.ID {
+			t.Fatalf("frontend models = %+v, want only live", frontend)
+		}
+		if frontend[0].Code != "live" || frontend[0].Name != "Live" ||
+			frontend[0].Capability != "video" || frontend[0].SortOrder != 2 {
+			t.Fatalf("frontend summary = %+v", frontend[0])
+		}
+
+		// A pinned active revision whose row is missing fails closed instead of
+		// being projected as a usable frontend model.
+		stored, err := memory.Model(ctx, live.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored.ActiveRevisionID = "missing-revision"
+		if _, err := memory.SaveModel(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.Directory.FrontendModels(ctx); !errors.Is(err, api.ErrNotFound) {
+			t.Fatalf("missing active revision = %v, want ErrNotFound", err)
 		}
 	})
 }

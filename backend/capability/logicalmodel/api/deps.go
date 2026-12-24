@@ -14,6 +14,12 @@ type Store interface {
 	ModelByCode(ctx context.Context, code string) (LogicalModel, error)
 	ModelByLegacyID(ctx context.Context, legacyID string) (LogicalModel, error)
 	Models(ctx context.Context, includeArchived bool) ([]LogicalModel, error)
+	// ModelsByIDs returns the catalog rows matching the given ids in one batch
+	// read. Archived rows are included, mirroring the point read Model. A caller
+	// id with no matching row is simply absent from the slice; the caller never
+	// treats a missing id as ErrNotFound unless its own rule requires that. An
+	// empty input returns an empty slice without touching the database.
+	ModelsByIDs(ctx context.Context, ids []string) ([]LogicalModel, error)
 	SaveModel(ctx context.Context, model LogicalModel) (LogicalModel, error)
 	ArchiveModel(ctx context.Context, id string, now time.Time) error
 	Revision(ctx context.Context, id string) (Revision, error)
