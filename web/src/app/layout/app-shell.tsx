@@ -8,7 +8,7 @@ import { AppTopNav } from './app-top-nav'
 const PLATFORM_DECLARATION: AgentPanelDeclaration = {
   configId: 'platform',
   businessType: 'platform',
-  definitionId: 'platform.default',
+  definitionId: 'platform.agent',
   scope: { kind: 'platform', id: 'self' },
   enabled: true,
 }

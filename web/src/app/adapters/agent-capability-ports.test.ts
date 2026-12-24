@@ -89,7 +89,7 @@ function makeManagement(
 }
 
 const request: AgentRunRequest = {
-  definitionId: 'platform.default',
+  definitionId: 'platform.agent',
   scope: { kind: 'platform', id: 'self' },
   mode: 'queue',
   prompt: 'hello agent',
@@ -186,7 +186,7 @@ describe('createAgentCapabilityPorts', () => {
     const snapshot = await ports.transport.openSession({
       configId: 'platform',
       businessType: 'platform',
-      definitionId: 'platform.default',
+      definitionId: 'platform.agent',
       scope: { kind: 'platform', id: 'self' },
       enabled: true,
     })
@@ -212,7 +212,7 @@ describe('createAgentCapabilityPorts', () => {
     const blank = await empty.transport.openSession({
       configId: 'platform',
       businessType: 'platform',
-      definitionId: 'platform.default',
+      definitionId: 'platform.agent',
       scope: { kind: 'platform', id: 'self' },
       enabled: true,
     })
@@ -234,7 +234,7 @@ describe('createAgentCapabilityPorts', () => {
     const opened = await failing.transport.openSession({
       configId: 'platform',
       businessType: 'platform',
-      definitionId: 'platform.default',
+      definitionId: 'platform.agent',
       scope: { kind: 'platform', id: 'self' },
       enabled: true,
     })
@@ -479,7 +479,7 @@ describe('createAgentCapabilityPorts', () => {
     const snapshot = await ports.transport.openSession({
       configId: 'platform',
       businessType: 'platform',
-      definitionId: 'platform.default',
+      definitionId: 'platform.agent',
       scope: { kind: 'platform', id: 'self' },
       enabled: true,
     })
@@ -662,7 +662,7 @@ describe('createAgentCapabilityPorts', () => {
     const snapshot = await ports.transport.openSession({
       configId: 'platform',
       businessType: 'platform',
-      definitionId: 'platform.default',
+      definitionId: 'platform.agent',
       scope: { kind: 'platform', id: 'self' },
       enabled: true,
     })
@@ -699,7 +699,7 @@ describe('createAgentCapabilityPorts', () => {
     const snapshot = await ports.transport.openSession({
       configId: 'platform',
       businessType: 'platform',
-      definitionId: 'platform.default',
+      definitionId: 'platform.agent',
       scope: { kind: 'platform', id: 'self' },
       enabled: true,
     })

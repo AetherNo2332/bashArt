@@ -12,7 +12,7 @@ export function buildPlatformRequest(
   _capabilities: AgentCapabilities,
 ): AgentRunRequest {
   return {
-    definitionId: 'platform.default',
+    definitionId: 'platform.agent',
     scope: { kind: 'platform', id: 'self' },
     mode: selection.mode,
     prompt: selection.prompt,
