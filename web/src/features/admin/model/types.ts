@@ -837,10 +837,11 @@ export interface AdminChannelModelRecord {
   updatedAt: string
 }
 
-/** 规格价格档（admin 域自有投影；`selector` 为 JSON 字符串，由后端声明）。 */
+/** 规格价格档（admin 域自有投影；`selector` 为后端声明的选择器 JSON，`selectorKey` 为后端归一化键）。 */
 export interface AdminPriceTierRecord {
   id: string
   channelModelId: string
+  selectorKey: string
   selector: string
   resolution: string
   videoSeconds: number
@@ -853,6 +854,8 @@ export interface AdminPriceTierRecord {
   cacheWriteTokenPriceMicrocredits: number
   tokenPriceRulesEnabled: boolean
   tokenPriceRules: string
+  referenceVideoUnitPriceMicrocredits: number
+  referenceVideoOutputTokenPriceMicrocredits: number
   priceConfigured: boolean
   enabled: boolean
   priceVersion: number

@@ -974,6 +974,7 @@ function priceTierToRecord(item: AdminPriceTierDTO): AdminPriceTierRecord {
   return {
     id: item.id,
     channelModelId: item.channel_model_id,
+    selectorKey: item.selector_key,
     selector: item.selector_json || '',
     resolution: item.resolution ?? '',
     videoSeconds: item.video_seconds ?? 0,
@@ -986,18 +987,20 @@ function priceTierToRecord(item: AdminPriceTierDTO): AdminPriceTierRecord {
     cacheWriteTokenPriceMicrocredits: item.cache_write_token_price_microcredits,
     tokenPriceRulesEnabled: item.token_price_rules_enabled,
     tokenPriceRules: item.token_price_rules_json ?? '',
+    referenceVideoUnitPriceMicrocredits: item.reference_video_unit_price_microcredits ?? 0,
+    referenceVideoOutputTokenPriceMicrocredits: item.reference_video_output_token_price_microcredits ?? 0,
     priceConfigured: item.price_configured,
     enabled: item.enabled,
     priceVersion: item.price_version,
   }
 }
 
-/** admin 域规格价格档 → wire DTO。 */
+/** admin 域规格价格档 → wire DTO；`selector_key` 原样透传，归一化归后端。 */
 function priceTierFromRecord(tier: AdminPriceTierRecord): AdminPriceTierDTO {
   return {
     id: tier.id,
     channel_model_id: tier.channelModelId,
-    selector_key: 'default',
+    selector_key: tier.selectorKey,
     selector_json: tier.selector,
     resolution: tier.resolution || undefined,
     video_seconds: tier.videoSeconds || undefined,
@@ -1010,6 +1013,8 @@ function priceTierFromRecord(tier: AdminPriceTierRecord): AdminPriceTierDTO {
     cache_write_token_price_microcredits: tier.cacheWriteTokenPriceMicrocredits,
     token_price_rules_enabled: tier.tokenPriceRulesEnabled,
     token_price_rules_json: tier.tokenPriceRules || undefined,
+    reference_video_unit_price_microcredits: tier.referenceVideoUnitPriceMicrocredits,
+    reference_video_output_token_price_microcredits: tier.referenceVideoOutputTokenPriceMicrocredits,
     price_configured: tier.priceConfigured,
     enabled: tier.enabled,
     price_version: tier.priceVersion,

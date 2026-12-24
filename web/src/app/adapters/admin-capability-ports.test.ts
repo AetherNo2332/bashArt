@@ -2968,6 +2968,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const tier = {
       id: 't1',
       channelModelId: 'm1',
+      selectorKey: '',
       selector: '{}',
       resolution: '',
       videoSeconds: 0,
@@ -2980,6 +2981,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       cacheWriteTokenPriceMicrocredits: 0,
       tokenPriceRulesEnabled: false,
       tokenPriceRules: '',
+      referenceVideoUnitPriceMicrocredits: 0,
+      referenceVideoOutputTokenPriceMicrocredits: 0,
       priceConfigured: false,
       enabled: true,
       priceVersion: 0,

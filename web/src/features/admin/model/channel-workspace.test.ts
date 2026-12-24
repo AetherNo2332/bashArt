@@ -147,6 +147,7 @@ describe('channel-workspace 纯求值', () => {
     const tier: AdminPriceTierRecord = {
       id: 't1',
       channelModelId: 'm1',
+      selectorKey: '{"resolution":"720p","videoSeconds":5}',
       selector: '{"resolution":"720p","videoSeconds":5}',
       resolution: '',
       videoSeconds: 0,
@@ -159,6 +160,8 @@ describe('channel-workspace 纯求值', () => {
       cacheWriteTokenPriceMicrocredits: 0,
       tokenPriceRulesEnabled: false,
       tokenPriceRules: '',
+      referenceVideoUnitPriceMicrocredits: 0,
+      referenceVideoOutputTokenPriceMicrocredits: 0,
       priceConfigured: true,
       enabled: true,
       priceVersion: 1,

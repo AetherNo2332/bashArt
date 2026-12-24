@@ -10,9 +10,11 @@ import type {
   AdminChannelModelHealth,
   AdminChannelModelRecord,
   AdminChannelRecord,
-  AdminPriceTierRecord,
   AdminRow,
 } from './types'
+
+/** 规格价格档标签实现已归位 `channel-pricing`（单一真源）；此处仅保留既有出口。 */
+export { tierSpecLabel } from './channel-pricing'
 
 export type ChannelWorkspaceView = 'channels' | 'models'
 export type ChannelStatusFilter = 'all' | 'enabled' | 'disabled'
@@ -162,33 +164,6 @@ export function selectVisibleModels(
     }
     return true
   })
-}
-
-/** 描述价格档规格（selector JSON 与扁平字段的只读投影）。空 spec 由调用方补默认规格文案。 */
-export function tierSpecLabel(tier: AdminPriceTierRecord): string {
-  let selector: Record<string, unknown> = {}
-  if (tier.selector) {
-    try {
-      const parsed: unknown = JSON.parse(tier.selector)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        selector = parsed as Record<string, unknown>
-      }
-    } catch {
-      selector = {}
-    }
-  }
-  const specific = (value: unknown): string => {
-    const text = typeof value === 'string' || typeof value === 'number' ? String(value).trim() : ''
-    return text && text !== '*' ? text : ''
-  }
-  const parts = [
-    specific(selector.operation),
-    specific(selector.quality),
-    specific(selector.resolution) || tier.resolution,
-    specific(selector.size),
-    specific(selector.videoSeconds) || (tier.videoSeconds ? String(tier.videoSeconds) : ''),
-  ].filter(Boolean)
-  return parts.join(' / ')
 }
 
 /** 自定义请求头 JSON 文本 → 键值表；非法结构返回错误消息 token，不静默吞掉。 */
