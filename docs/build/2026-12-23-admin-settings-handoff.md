@@ -259,3 +259,5 @@
 - 待裁定：性能缓存清理写面、`appearance.logoFrameEnabled`、登录日志详情抽屉、服务商目录向导。
 - workbench / drama / ecommerce 随用户裁定挂起，重设计后另立批次。
 - feedback 迁移 00080/00081 的 PG live 仍需 `BASHART_TEST_PG_DSN` 环境补验。
+
+> **剩余待办的唯一入口**：`docs/build/2026-12-24-admin-remaining-todo.md`（R1–R4 待裁定项、T1–T4 可直接派工、§3 挂起清单、§5 派工约束与验收口径、§7 关键事实锚点）。本文只保留已完成批次的事实记录，新的裁定结论请回填该文 §4 后再派工。
