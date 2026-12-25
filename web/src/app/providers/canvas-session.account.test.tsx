@@ -102,8 +102,16 @@ const fakeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 }) as unknown as typeof fetch
 globalThis.fetch = fakeFetch
 
+const originalCanvasBackend = (import.meta.env as Record<string, unknown>).VITE_CANVAS_BACKEND
+;(import.meta.env as Record<string, unknown>).VITE_CANVAS_BACKEND = 'http'
+
 afterAll(() => {
   globalThis.fetch = originalFetch
+  if (originalCanvasBackend === undefined) {
+    delete (import.meta.env as Record<string, unknown>).VITE_CANVAS_BACKEND
+  } else {
+    ;(import.meta.env as Record<string, unknown>).VITE_CANVAS_BACKEND = originalCanvasBackend
+  }
 })
 
 beforeEach(() => {
