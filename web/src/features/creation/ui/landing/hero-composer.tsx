@@ -1,22 +1,11 @@
-import { ArrowUp } from 'lucide-react'
+import { ArrowUp, FolderOpen, ImagePlus, Plus } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
-import { cn } from '@/shared/ui/cn'
+import { Dropdown, DropdownItem } from '@/shared/ui/dropdown'
 import { InputBezel, PromptInput, PromptInputActions, PromptInputTextarea } from '@/shared/ui/prompt-input'
 import { Select } from '@/shared/ui/select'
 import { SpotlightSurface } from '@/shared/ui/spotlight-surface'
-import type { ComposerState } from '../../hooks/use-composer'
-import type { CreationSessionApi } from '../../hooks/use-creation-session'
-import type { CreationPorts } from '../../model/ports'
-import { canSubmitDraft } from '../../model/session'
-import type { CreationMode } from '../../model/types'
-
-const MODE_OPTIONS: { value: CreationMode; labelKey: Parameters<ReturnType<typeof useT>>[0] }[] = [
-  { value: 'image', labelKey: 'creation.mode.image' },
-  { value: 'video', labelKey: 'creation.mode.video' },
-  { value: 'text', labelKey: 'creation.mode.text' },
-  { value: 'agent', labelKey: 'creation.mode.agent' },
-]
+import type { HomeAgentEntry } from '../../hooks/use-home-agent-entry'
 
 const WEEKDAY_KEYS = [
   'creation.home.weekday.0',
@@ -66,18 +55,14 @@ function greetingKeyForNow(now: Date) {
 }
 
 /**
- * 着陆主输入区：极简双层倒角质感框（外层柔和发丝槽 + 内层微高光雾面）+ 紧凑工具栏。
- * 视图只收 hooks 投影与端口结果；提交与取数规则不在本文件。
+ * 着陆主输入区：极简双层倒角质感框（外层柔和发丝槽 + 内层微高光雾面）。
+ * 视图只收 hooks 投影与入口回调；提交与登录门禁规则不在本文件。
  */
 export function LandingHero({
-  ports,
-  session,
-  composer,
+  entry,
   greetingName,
 }: {
-  ports: CreationPorts
-  session: CreationSessionApi
-  composer: ComposerState
+  entry: HomeAgentEntry
   greetingName?: string
 }) {
   const t = useT()
@@ -85,8 +70,6 @@ export function LandingHero({
   const weekdayKey = WEEKDAY_KEYS[now.getDay()] ?? 'creation.home.weekday.0'
   const greetingKey = greetingKeyForNow(now)
   const trimmedName = greetingName?.trim() ?? ''
-  // 发送按钮只由草稿决定是否可点；端口不可用时的拒绝由 use-creation-session.submit 负责。
-  const canSend = canSubmitDraft(session.draft)
 
   return (
     <section className="mx-auto flex w-full max-w-[720px] flex-col items-center px-4 pb-6 pt-12 sm:pt-16">
@@ -103,12 +86,12 @@ export function LandingHero({
       <SpotlightSurface className="w-full rounded-shell">
         <InputBezel>
           <PromptInput
-            value={session.draft}
-            onValueChange={session.setDraft}
+            value={entry.draft}
+            onValueChange={entry.setDraft}
             onSubmit={() => {
-              if (canSend) void session.submit()
+              if (entry.canSend) void entry.submit()
             }}
-            className="w-full p-4"
+            className="w-full p-4 pb-3"
           >
             <PromptInputTextarea
               placeholder={t('creation.home.inputPlaceholder')}
@@ -117,64 +100,84 @@ export function LandingHero({
               className="min-h-16 px-1.5 py-1 text-heading leading-relaxed text-fg placeholder:text-faint"
             />
 
-            <PromptInputActions className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex flex-wrap items-center gap-1">
-                {composer.modes.length > 0 ? (
-                  <span data-hero-mode>
-                    <Select
-                      className="h-7 w-auto border-0 bg-transparent px-2 text-caption font-medium text-muted shadow-none hover:bg-surface-hover hover:text-fg"
-                      value={composer.mode}
-                      onValueChange={(value) => composer.setMode(value as CreationMode)}
-                      options={MODE_OPTIONS.filter((option) => composer.modes.includes(option.value)).map((option) => ({
-                        value: option.value,
-                        label: t(option.labelKey),
-                      }))}
-                      aria-label={t('creation.composer.mode')}
-                    />
-                  </span>
-                ) : null}
-                {composer.models.length > 0 ? (
-                  <span data-hero-model>
-                    <Select
-                      className="h-7 w-auto border-0 bg-transparent px-2 text-caption text-faint shadow-none"
-                      value={composer.modelId ?? undefined}
-                      onValueChange={(value) => composer.setModelId(value)}
-                      placeholder={t('creation.model.placeholder')}
-                      options={composer.models.map((model) => ({ value: model.id, label: model.label }))}
-                      aria-label={t('creation.model.placeholder')}
-                    />
-                  </span>
-                ) : null}
+            <PromptInputActions
+              className="mt-2 flex min-w-0 items-center gap-2 pt-1"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex min-w-0 flex-1 flex-nowrap items-center gap-1.5">
+                <Dropdown
+                  side="top"
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={t('creation.home.add')}
+                      title={t('creation.home.add')}
+                      className="grid size-7 shrink-0 place-items-center rounded-full border-0 bg-control-surface p-0 text-muted transition-colors duration-[var(--motion-dur-fast)] ease-out hover:bg-control-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)]"
+                    >
+                      <Plus className="size-4" aria-hidden="true" />
+                    </button>
+                  }
+                >
+                  <DropdownItem disabled>
+                    <span className="inline-flex items-center gap-2">
+                      <ImagePlus className="size-3.5" aria-hidden="true" />
+                      {t('creation.home.menu.upload')}
+                    </span>
+                  </DropdownItem>
+                  <DropdownItem disabled>
+                    <span className="inline-flex items-center gap-2">
+                      <FolderOpen className="size-3.5" aria-hidden="true" />
+                      {t('creation.home.menu.assets')}
+                    </span>
+                  </DropdownItem>
+                </Dropdown>
+
+                <Select
+                  value={entry.modelId}
+                  options={entry.models.map((model) => ({ value: model.id, label: model.label }))}
+                  disabled={entry.models.length === 0}
+                  placeholder={
+                    entry.models.length === 0
+                      ? t('creation.home.modelUnavailable')
+                      : t('creation.home.modelPlaceholder')
+                  }
+                  onValueChange={entry.setModelId}
+                  aria-label={t('creation.home.model')}
+                  className="h-7! w-auto! min-w-0! max-w-56! gap-1! rounded-full! border-0! bg-transparent! px-2! text-caption! font-medium! shadow-none! hover:bg-control-surface-hover! [&>svg]:size-3.5!"
+                />
+
+                <Select
+                  value={entry.reasoningLevel}
+                  options={entry.reasoningOptions.map((option) => ({
+                    value: option.value,
+                    label: t(option.labelKey),
+                  }))}
+                  disabled={entry.models.length === 0}
+                  onValueChange={entry.setReasoningLevel}
+                  aria-label={t('creation.home.reasoning')}
+                  className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2.5! text-label! text-muted! shadow-none! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
+                />
               </div>
 
-              <div className="flex items-center gap-1.5">
+              <div className="flex shrink-0 items-center justify-end gap-2">
                 <Button
-                  variant={canSend ? 'default' : 'outline'}
+                  variant="default"
                   size="icon-sm"
-                  disabled={!canSend}
-                  aria-label={t('creation.action.send')}
-                  title={t('creation.action.send')}
-                  className={cn(
-                    'size-8 rounded-lg transition-colors',
-                    canSend ? 'bg-accent text-accent-fg' : 'border-line bg-sunken text-muted',
-                  )}
+                  disabled={!entry.canSend}
+                  aria-label={t('creation.home.send')}
+                  title={t('creation.home.send')}
+                  className="size-8 shrink-0 rounded-full"
                   onClick={() => {
-                    void session.submit()
+                    void entry.submit()
                   }}
                 >
-                  <ArrowUp className="size-3.5" />
+                  <ArrowUp className="size-4" aria-hidden="true" />
                 </Button>
               </div>
             </PromptInputActions>
           </PromptInput>
         </InputBezel>
       </SpotlightSurface>
-
-      {!ports.available ? (
-        <p className="mt-3 max-w-xl text-center text-caption leading-[var(--lh-body)] text-faint">
-          {t('creation.generation.unavailableHint')}
-        </p>
-      ) : null}
     </section>
   )
 }

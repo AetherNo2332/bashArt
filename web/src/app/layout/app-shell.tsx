@@ -8,7 +8,7 @@ import { AppTopNav } from './app-top-nav'
 const PLATFORM_DECLARATION: AgentPanelDeclaration = {
   configId: 'platform',
   businessType: 'platform',
-  definitionId: 'platform.default',
+  definitionId: 'platform.agent',
   scope: { kind: 'platform', id: 'self' },
   enabled: true,
 }
@@ -33,8 +33,10 @@ function canvasDeclaration(canvasId: string): AgentPanelDeclaration {
  */
 export function AppShell() {
   const canvasMatch = useMatch('/canvas/:canvasId')
+  const skillIdeMatch = useMatch('/skills/:skillId/edit')
   const { pathname } = useLocation()
   const isCanvas = canvasMatch !== null
+  const isSkillIde = skillIdeMatch !== null
   const declaration = canvasMatch ? canvasDeclaration(canvasMatch.params.canvasId ?? '') : PLATFORM_DECLARATION
   const [scrolled, setScrolled] = useState(false)
 
@@ -46,6 +48,18 @@ export function AppShell() {
           declaration={declaration}
           bindings={{ scopeId: canvasMatch.params.canvasId ?? '', extensions: [] }}
         />
+      </div>
+    )
+  }
+
+  // /agent/* 为独立整页 Agent 工作区：保留公共顶栏、固定视口高度，内容与顶栏 1280px 安全区对齐，不挂载第二个 platform/self 浮窗。
+  if (pathname === '/agent' || pathname.startsWith('/agent/')) {
+    return (
+      <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-app text-fg">
+        <AppTopNav scrolled={false} />
+        <main className="mx-auto flex min-h-0 w-full max-w-[1280px] flex-1 overflow-hidden px-6">
+          <Outlet />
+        </main>
       </div>
     )
   }
@@ -62,6 +76,9 @@ export function AppShell() {
     )
   }
 
+  // 首页与短剧列表页自带 max-w-[1280px] px-6（首页 footer 需要满幅顶边）；Skill IDE 为满幅编辑器。
+  const isFullBleedMain = pathname === '/' || pathname === '/projects' || isSkillIde
+
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     const next = event.currentTarget.scrollTop > 0
     setScrolled((current) => (current === next ? current : next))
@@ -73,7 +90,13 @@ export function AppShell() {
       onScroll={handleScroll}
     >
       <AppTopNav scrolled={scrolled} />
-      <main className="relative min-w-0 flex-1 shrink-0">
+      <main
+        className={
+          isFullBleedMain
+            ? 'relative min-w-0 flex-1 shrink-0'
+            : 'relative mx-auto w-full min-w-0 max-w-[1280px] flex-1 shrink-0 px-2'
+        }
+      >
         <Outlet />
       </main>
       <AgentPanelMount declaration={declaration} />

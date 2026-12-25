@@ -26,6 +26,21 @@ const messages = {
   'creation.home.weekday.6': 'Saturday',
   'creation.home.subtitle': 'Images, video and text creation — start from a single prompt.',
   'creation.home.inputPlaceholder': 'Describe the scene, story or copy you want to generate…',
+  'creation.home.send': 'Send',
+  'creation.home.add': 'Add images or assets',
+  'creation.home.menu.upload': 'Upload image (not yet connected)',
+  'creation.home.menu.assets': 'Choose from assets (not yet connected)',
+  'creation.home.model': 'Model',
+  'creation.home.modelPlaceholder': 'Select text model',
+  'creation.home.modelUnavailable': 'Model catalog unavailable',
+  'creation.home.reasoning': 'Reasoning level',
+  'creation.home.reasoning.off': 'Off',
+  'creation.home.reasoning.minimal': 'Minimal',
+  'creation.home.reasoning.low': 'Low',
+  'creation.home.reasoning.medium': 'Medium',
+  'creation.home.reasoning.high': 'High',
+  'creation.home.reasoning.xhigh': 'XHigh',
+  'creation.home.reasoning.max': 'Max',
 
   'creation.mode.image': 'Image',
   'creation.mode.video': 'Video',
@@ -142,7 +157,6 @@ const messages = {
   'creation.welcome.backToCreate': 'Back to creation',
 
   'creation.generation.unavailable': 'Generation is not connected yet',
-  'creation.generation.unavailableHint': 'Model catalog, task submission and result subscription depend on the generation / task / eventbus capabilities; only shells and placeholders are rendered now.',
 }
 
 export default messages

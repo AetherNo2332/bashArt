@@ -8,6 +8,7 @@ const messages = {
   'app.nav.creation': '创作',
   'app.nav.canvas': '画布',
   'app.nav.assets': '资产',
+  'app.nav.agent': '会话',
   'app.nav.tasks': '任务',
   'app.nav.workbench': '工作台',
   'app.nav.drama': '短剧',

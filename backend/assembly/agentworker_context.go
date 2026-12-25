@@ -87,7 +87,7 @@ func (h *AgentWorkerPlatform) serveAgentWorkerContextFetch(w http.ResponseWriter
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "scope is invalid", false))
 		return
 	}
-	if !agentWorkerScopeEnabled(scope.Type) {
+	if scope.Type != "platform" && !agentWorkerScopeEnabled(scope.Type) {
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "scope_not_enabled", "scope type is not enabled for context", false))
 		return
 	}
@@ -129,6 +129,19 @@ func (h *AgentWorkerPlatform) serveAgentWorkerContextFetch(w http.ResponseWriter
 	}
 	if principal.Status != "active" || principal.UserID != owner {
 		agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "owner_inactive", "owner is not active", false))
+		return
+	}
+
+	if scope.Type == "platform" {
+		if scope.ID != "self" {
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusForbidden, "scope_not_enabled", "scope type is not enabled for context", false))
+			return
+		}
+		if len(selections) > 0 {
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusBadRequest, "invalid", "platform scope does not accept selections", false))
+			return
+		}
+		agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerContextFetchResponse{Providers: []agentWorkerContextProviderView{}})
 		return
 	}
 

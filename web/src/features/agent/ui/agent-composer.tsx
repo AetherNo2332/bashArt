@@ -55,6 +55,10 @@ export interface AgentComposerProps {
   controls?: ReactNode
   /** 提交按钮左侧的附属控件（上下文用量环），对齐老 `submitAccessory` 插槽。 */
   submitAccessory?: ReactNode
+  /** 整页模式下约束输入卡片最大宽度。 */
+  innerClassName?: string
+  /** 挂载时自动聚焦输入框。 */
+  autoFocus?: boolean
 }
 
 export function AgentComposer(props: AgentComposerProps) {
@@ -137,11 +141,11 @@ export function AgentComposer(props: AgentComposerProps) {
     <div
       data-agent-composer
       onWheelCapture={(event) => event.stopPropagation()}
-      className="min-w-0 shrink-0 px-3 pb-3 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
+      className="min-w-0 shrink-0 px-4 pb-5 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
     >
-      {/* 有队列条时外壳托住托盘与输入卡片，形成一张整卡；无队列时外壳透明。 */}
+      {/* 有队列条时外壳托住托盘与双层倒角输入卡，形成一张整卡；无队列时外壳透明。 */}
       <div
-        className={cn('relative rounded-xl', hasTray && 'bg-sunken/60')}
+        className={cn('relative rounded-shell', hasTray && 'bg-sunken/60', props.innerClassName)}
         data-has-footer={hasTray ? '' : undefined}
       >
         {hasTray ? (
@@ -165,7 +169,8 @@ export function AgentComposer(props: AgentComposerProps) {
           </div>
         ) : null}
 
-        <div className="relative flex flex-col gap-2 rounded-xl bg-raised p-3 pb-2">
+        <div className="bc-bezel-shell">
+        <div className="bc-bezel-core relative flex flex-col gap-2 p-3 pb-2.5">
           <div className="relative">
             {candidates.open ? (
               <div className="absolute bottom-full left-0 z-modal mb-2 flex max-h-40 w-full max-w-xs flex-col overflow-y-auto rounded-2xl bg-raised p-2 shadow-2xl">
@@ -215,6 +220,7 @@ export function AgentComposer(props: AgentComposerProps) {
 
             <textarea
               ref={ref}
+              autoFocus={props.autoFocus}
               value={conversation.draft}
               onChange={(event) => {
                 conversation.setDraft(event.target.value)
@@ -311,40 +317,37 @@ export function AgentComposer(props: AgentComposerProps) {
 
               {props.submitAccessory}
 
-              <span className="grid size-7 shrink-0 place-items-center">
-                {conversation.running ? (
-                  <button
-                    type="button"
-                    disabled={conversation.stopping || !conversation.canStop}
-                    onClick={conversation.stopRun}
-                    aria-label={t('agent.composer.stop')}
-                    title={t('agent.composer.stopTitle')}
-                    className="grid size-7 shrink-0 place-items-center rounded-full border border-line-subtle bg-transparent p-0 text-danger transition-colors duration-[var(--motion-dur-fast)] ease-out hover:border-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)] disabled:cursor-not-allowed disabled:text-muted disabled:hover:border-line-subtle disabled:hover:bg-transparent"
-                  >
-                    {conversation.stopping ? (
-                      <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Square className="size-3" fill="currentColor" aria-hidden="true" />
-                    )}
-                  </button>
-                ) : null}
-              </span>
+              {conversation.running ? (
+                <button
+                  type="button"
+                  disabled={conversation.stopping || !conversation.canStop}
+                  onClick={conversation.stopRun}
+                  aria-label={t('agent.composer.stop')}
+                  title={t('agent.composer.stopTitle')}
+                  className="grid size-7 shrink-0 place-items-center rounded-full border border-line-subtle bg-transparent p-0 text-danger transition-colors duration-[var(--motion-dur-fast)] ease-out hover:border-danger hover:bg-danger-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--bc-focus)] disabled:cursor-not-allowed disabled:text-muted disabled:hover:border-line-subtle disabled:hover:bg-transparent"
+                >
+                  {conversation.stopping ? (
+                    <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Square className="size-3" fill="currentColor" aria-hidden="true" />
+                  )}
+                </button>
+              ) : null}
 
               <button
                 type="button"
                 disabled={submitDisabled}
                 aria-busy={button.busy}
                 aria-label={t(button.labelKey as MessageKey)}
+                title={t(button.labelKey as MessageKey)}
                 onClick={() => conversation.send(conversation.sendMode)}
-                className="inline-grid h-7 w-16 shrink-0 place-items-center rounded-full border-0 bg-accent p-0 text-label font-medium text-accent-fg shadow-button-primary outline-none transition-[background-color,color] duration-[var(--motion-dur-fast)] ease-out hover:bg-accent-hover active:bg-accent-active active:shadow-button-primary-active focus-visible:ring-2 focus-visible:ring-current/35 disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled"
+                className="grid size-8 shrink-0 place-items-center rounded-full border-0 bg-accent p-0 text-accent-fg shadow-button-primary outline-none transition-[background-color,color] duration-[var(--motion-dur-fast)] ease-out hover:bg-accent-hover active:bg-accent-active active:shadow-button-primary-active focus-visible:ring-2 focus-visible:ring-current/35 disabled:cursor-not-allowed disabled:bg-control-surface-disabled disabled:text-muted disabled:shadow-none disabled:hover:bg-control-surface-disabled disabled:active:bg-control-surface-disabled"
               >
-                <span className="pointer-events-none inline-flex items-center justify-center gap-1 whitespace-nowrap">
-                  <ButtonIcon className="size-3.5" aria-hidden="true" />
-                  <span>{t(button.labelKey as MessageKey)}</span>
-                </span>
+                <ButtonIcon className={cn('size-4', button.busy && 'animate-spin')} aria-hidden="true" />
               </button>
             </div>
           </div>
+        </div>
         </div>
       </div>
     </div>

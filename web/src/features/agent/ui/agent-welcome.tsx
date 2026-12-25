@@ -24,9 +24,11 @@ const PROMPTS: readonly WelcomePrompt[] = [
 export interface AgentWelcomeProps {
   descriptionKey: string
   onPick: (text: string) => void
+  /** 技能能力启用时才提示「缺失技能将加入技能库」。 */
+  showFootnote?: boolean
 }
 
-export function AgentWelcome({ descriptionKey, onPick }: AgentWelcomeProps) {
+export function AgentWelcome({ descriptionKey, onPick, showFootnote = true }: AgentWelcomeProps) {
   const t = useT()
 
   return (
@@ -62,7 +64,7 @@ export function AgentWelcome({ descriptionKey, onPick }: AgentWelcomeProps) {
         })}
       </div>
 
-      <p className="mt-6 text-label text-muted">{t('agent.welcome.footnote')}</p>
+      {showFootnote ? <p className="mt-6 text-label text-muted">{t('agent.welcome.footnote')}</p> : null}
     </section>
   )
 }

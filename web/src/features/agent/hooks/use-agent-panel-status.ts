@@ -1,4 +1,5 @@
-import { useAgentStore } from '../model/store'
+import { useStore } from 'zustand'
+import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { AgentRunStatus } from '../model/types'
 
 /**
@@ -44,10 +45,10 @@ const STATUS_LABEL_KEY: Record<AgentRunStatus, string> = {
   compacting: 'agent.status.compacting',
 }
 
-export function useAgentPanelStatus(): AgentStatus {
-  const approval = useAgentStore((state) => state.approval)
-  const messages = useAgentStore((state) => state.messages)
-  const runStatus = useAgentStore((state) => state.runStatus)
+export function useAgentPanelStatus(store: AgentStoreApi = useAgentStore): AgentStatus {
+  const approval = useStore(store, (state) => state.approval)
+  const messages = useStore(store, (state) => state.messages)
+  const runStatus = useStore(store, (state) => state.runStatus)
 
   if (approval) {
     return { status: 'waiting_approval', labelKey: STATUS_LABEL_KEY.waiting_approval, tone: 'warning' }

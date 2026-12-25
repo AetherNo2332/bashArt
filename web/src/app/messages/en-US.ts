@@ -4,6 +4,7 @@ const messages = {
   'app.nav.creation': 'Create',
   'app.nav.canvas': 'Canvas',
   'app.nav.assets': 'Assets',
+  'app.nav.agent': 'Sessions',
   'app.nav.tasks': 'Tasks',
   'app.nav.workbench': 'Workbench',
   'app.nav.drama': 'Drama',

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
+import { useStore } from 'zustand'
 import type { ViewportSize } from '@/foundation/device'
 import { useDevice } from '@/shared/device/device-context'
 import {
@@ -12,7 +13,7 @@ import {
   shouldInlineSidebar,
   type PanelLayoutKind,
 } from '../model/layout'
-import { useAgentStore } from '../model/store'
+import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { PanelDocking } from '../model/types'
 
 /**
@@ -48,16 +49,20 @@ export interface AgentPanelLayout {
 
 const INTERACTIVE_TARGET = 'button, input, textarea, a, [role=button]'
 
-export function useAgentPanelLayout(args: { docking: PanelDocking }): AgentPanelLayout {
-  const open = useAgentStore((state) => state.open)
-  const dockMode = useAgentStore((state) => state.dockMode)
-  const panelWidth = useAgentStore((state) => state.panelWidth)
-  const panelHeight = useAgentStore((state) => state.panelHeight)
-  const floating = useAgentStore((state) => state.floating)
-  const setDockMode = useAgentStore((state) => state.setDockMode)
-  const setPanelWidth = useAgentStore((state) => state.setPanelWidth)
-  const setPanelHeight = useAgentStore((state) => state.setPanelHeight)
-  const setFloating = useAgentStore((state) => state.setFloating)
+export function useAgentPanelLayout(args: {
+  docking: PanelDocking
+  store?: AgentStoreApi
+}): AgentPanelLayout {
+  const layoutStore = args.store ?? useAgentStore
+  const open = useStore(layoutStore, (state) => state.open)
+  const dockMode = useStore(layoutStore, (state) => state.dockMode)
+  const panelWidth = useStore(layoutStore, (state) => state.panelWidth)
+  const panelHeight = useStore(layoutStore, (state) => state.panelHeight)
+  const floating = useStore(layoutStore, (state) => state.floating)
+  const setDockMode = useStore(layoutStore, (state) => state.setDockMode)
+  const setPanelWidth = useStore(layoutStore, (state) => state.setPanelWidth)
+  const setPanelHeight = useStore(layoutStore, (state) => state.setPanelHeight)
+  const setFloating = useStore(layoutStore, (state) => state.setFloating)
 
   const device = useDevice()
   const [viewport, setViewport] = useState<ViewportSize>({ width: 0, height: 0 })

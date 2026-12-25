@@ -23,7 +23,7 @@ import type {
 const PLATFORM_DECLARATION: AgentPanelDeclaration = {
   configId: 'platform',
   businessType: 'platform',
-  definitionId: 'platform.default',
+  definitionId: 'platform.agent',
   scope: { kind: 'platform', id: 'self' },
   enabled: true,
 }
@@ -74,6 +74,7 @@ interface FakeConfig {
   sessions?: AgentSessionSummary[]
   run?: AgentRunSummary
   openRun?: AgentRunSummary
+  loadSessions?: Record<string, AgentSessionSnapshot>
   /** 依次返回的 listRuns 结果（缺省为 `[run]` 或 `[]`）。 */
   listRunsResponses?: AgentRunSummary[][]
   queue?: AgentQueueView
@@ -100,6 +101,9 @@ interface FakeControl {
     queueEdit: unknown[]
     queueRemove: unknown[]
     deleteSession: string[]
+    loadSession: string[]
+    renameSession: Array<{ sessionId: string; title: string }>
+    archiveSession: string[]
     decideApproval: Array<{ sessionId: string; approvalId: string; decision: string; reason: string }>
   }
   resolveGate: () => void
@@ -120,6 +124,9 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
     queueEdit: [],
     queueRemove: [],
     deleteSession: [],
+    loadSession: [],
+    renameSession: [],
+    archiveSession: [],
     decideApproval: [],
   }
   let queueState: AgentQueueView | undefined = config.queue
@@ -139,6 +146,10 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
   const transport: AgentTransport = {
     async openSession(): Promise<AgentSessionSnapshot> {
       return snapshot(config.openRun ? { run: config.openRun } : {})
+    },
+    async loadSession(sessionId): Promise<AgentSessionSnapshot> {
+      calls.loadSession.push(sessionId)
+      return config.loadSessions?.[sessionId] ?? snapshot({ sessionId })
     },
     async sendMessage(sessionId, request) {
       calls.send.push({ sessionId, request })
@@ -212,6 +223,15 @@ function createFakeTransport(config: FakeConfig = {}): FakeControl {
       calls.deleteSession.push(sessionId)
       deletedSessions.add(sessionId)
       return { sessionId, deleted: true, cleanupPending: false }
+    },
+    async renameSession(sessionId, title) {
+      calls.renameSession.push({ sessionId, title })
+      return { sessionId, title, pinned: false, updatedAt: 2, preview: '' }
+    },
+    async archiveSession(sessionId) {
+      calls.archiveSession.push(sessionId)
+      deletedSessions.add(sessionId)
+      return { sessionId, title: 'Archived', pinned: false, updatedAt: 3, preview: '' }
     },
   }
 
@@ -1108,6 +1128,52 @@ describe('AgentPanel 真实端口接线', () => {
       expect(allowing.fake.calls.send.length).toBe(0)
     } finally {
       await allowing.cleanup()
+    }
+  })
+
+  test('浮窗历史侧栏点击条目真正调用 loadSession 切换会话，且不渲染假置顶按钮', async () => {
+    const { useAgentStore } = await import('../model/store')
+    const page = await mountPanel({
+      models: [MODEL_A],
+      sessions: [
+        { sessionId: 's1', title: 'Session One', pinned: false, updatedAt: 1, preview: '' },
+        { sessionId: 's2', title: 'Session Two', pinned: false, updatedAt: 2, preview: '' },
+      ],
+      loadSessions: {
+        s2: snapshot({
+          sessionId: 's2',
+          messages: [
+            {
+              id: 'm-s2',
+              kind: 'user',
+              author: 'user',
+              text: 'from session two',
+              reasoning: [],
+              toolCalls: [],
+              attachments: [],
+              createdAt: 2,
+            },
+          ],
+        }),
+      },
+    })
+    try {
+      await waitFor(() => useAgentStore.getState().sessions.length === 2)
+      const { act } = await import('react')
+      await act(async () => {
+        useAgentStore.getState().setActiveView('history')
+      })
+      // 无 onPin 传入，不应渲染置顶假按钮。
+      expect(page.panel.querySelector('[aria-label^="置顶"]')).toBeNull()
+      const target = Array.from(page.panel.querySelectorAll('button')).find((button) =>
+        button.textContent?.includes('Session Two'),
+      )
+      await click(target as unknown as Element)
+      await waitFor(() => page.fake.calls.loadSession.includes('s2'))
+      await waitFor(() => useAgentStore.getState().sessionId === 's2')
+      expect(page.panel.textContent).toContain('from session two')
+    } finally {
+      await page.cleanup()
     }
   })
 })

@@ -28,8 +28,15 @@ scope.DocumentFragment = win.DocumentFragment
 scope.Element = win.Element
 scope.Node = win.Node
 scope.Event = win.Event
+scope.CustomEvent = win.CustomEvent
+scope.EventTarget = win.EventTarget
+scope.FocusEvent = win.FocusEvent
+scope.PointerEvent = win.PointerEvent ?? win.MouseEvent
 scope.MouseEvent = win.MouseEvent
 scope.KeyboardEvent = win.KeyboardEvent
+scope.SVGElement = win.SVGElement
+scope.NodeFilter = win.NodeFilter
+scope.MutationObserver = win.MutationObserver
 scope.getComputedStyle = win.getComputedStyle.bind(win)
 scope.requestAnimationFrame = (callback: (time: number) => void) =>
   setTimeout(() => callback(Date.now()), 0)
@@ -69,44 +76,208 @@ describe('creation 页面外壳（未接入回退）', () => {
     host.remove()
   })
 
-  test('首页 V2：无真实能力不显示模型/附件/语音/Agent 假交互；候选只来自 listModels', async () => {
+  test('首页 Hero：+ 禁用菜单、模型/推理选择来自 props、无上下文环/权限盾/语音按钮/旧占位提示', async () => {
     const { act, createElement } = await import('react')
-    const { changeLocale } = await import('@/i18n')
+    const { createRoot } = await import('react-dom/client')
+    const { MemoryRouter } = await import('react-router-dom')
+    const { initI18n, changeLocale } = await import('@/i18n')
     const { HomePage } = await import('./home-page')
-    const zh = (await import('../messages/zh-CN')).default
+    await initI18n()
     await changeLocale('zh-CN')
 
     const emptyHost = await renderPage(HomePage)
-    const controlLabels = Array.from(emptyHost.querySelectorAll('button, [role="combobox"]')).map(
-      (element) => element.getAttribute('aria-label') ?? '',
-    )
-    for (const key of ['creation.action.attachments', 'creation.action.voice'] as const) {
-      expect(controlLabels).not.toContain(zh[key])
-      expect(controlLabels).not.toContain(key)
+    try {
+      expect(emptyHost.querySelector('textarea')).not.toBeNull()
+      expect(emptyHost.querySelector('[data-hero-mode]')).toBeNull()
+      expect(emptyHost.querySelector('[data-hero-model]')).toBeNull()
+      expect(emptyHost.querySelector('[data-agent-context-ring]')).toBeNull()
+      expect(emptyHost.querySelector('[aria-label^="执行权限"]')).toBeNull()
+      expect(emptyHost.querySelector('[aria-label="语音输入"], [aria-label="Voice input"]')).toBeNull()
+      expect(emptyHost.querySelector('button[aria-label="添加图片或素材"]')).not.toBeNull()
+      const emptyModel = emptyHost.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      expect(emptyModel).not.toBeNull()
+      expect(emptyModel?.disabled).toBe(true)
+      expect(emptyModel?.textContent).toContain('模型目录未就绪')
+      const emptyReasoning = emptyHost.querySelector('[aria-label="推理强度"]') as HTMLButtonElement | null
+      expect(emptyReasoning).not.toBeNull()
+      expect(emptyReasoning?.disabled).toBe(true)
+      const text = emptyHost.textContent ?? ''
+      expect(text).not.toContain('模型目录、任务提交与结果订阅')
+      expect(text).not.toContain('creation.generation.unavailableHint')
+      expect(text).not.toContain('generation / task / eventbus')
+      expect(emptyHost.querySelector('button[aria-label="发送"], button[aria-label="Send"]')).not.toBeNull()
+    } finally {
+      emptyHost.remove()
     }
-    expect(emptyHost.querySelector('[data-hero-mode]')).toBeNull()
-    expect(emptyHost.querySelector('[data-hero-model]')).toBeNull()
-    expect(emptyHost.textContent).not.toContain(zh['creation.agentEntry.title'])
-    expect(emptyHost.textContent).not.toContain('creation.agentEntry.title')
-    emptyHost.remove()
 
-    const ports: CreationPorts = {
-      ...createUnavailableCreationPorts(),
-      available: true,
-      listModels: async (mode) =>
-        mode === 'image' ? [{ id: 'img-1', label: '图像模型', capability: 'image' }] : [],
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    try {
+      await act(async () => {
+        root.render(
+          createElement(
+            MemoryRouter,
+            null,
+            createElement(HomePage, {
+              modelOptions: [
+                {
+                  id: 'text-a',
+                  label: 'Text A',
+                  reasoning: { supported: true, levels: ['low', 'high'], default: 'low' },
+                },
+                {
+                  id: 'text-b',
+                  label: 'Text B',
+                  reasoning: { supported: false, levels: [] },
+                },
+              ],
+            }),
+          ),
+        )
+      })
+      const modelTrigger = host.querySelector('[aria-label="对话模型"]') as HTMLButtonElement | null
+      expect(modelTrigger?.disabled).toBe(false)
+      expect(modelTrigger?.textContent).toContain('Text A')
+      const reasoningTrigger = host.querySelector('[aria-label="推理强度"]') as HTMLButtonElement | null
+      expect(reasoningTrigger?.disabled).toBe(false)
+      expect(reasoningTrigger?.textContent).toContain('关闭')
+
+      // 打开 + 菜单，确认两项未接通操作均诚实禁用（无假上传）。
+      const addTrigger = host.querySelector('button[aria-label="添加图片或素材"]') as HTMLButtonElement | null
+      expect(addTrigger).not.toBeNull()
+      await act(async () => {
+        addTrigger?.dispatchEvent(
+          new win.PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }) as unknown as Event,
+        )
+        addTrigger?.click()
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      const menuItems = Array.from(win.document.body.querySelectorAll('[role="menuitem"]'))
+      expect(menuItems.length).toBe(2)
+      expect(menuItems.every((item) => item.getAttribute('aria-disabled') === 'true' || item.hasAttribute('data-disabled'))).toBe(true)
+      expect(win.document.body.textContent).toContain('上传图片（暂未接通）')
+      expect(win.document.body.textContent).toContain('从素材库选择（暂未接通）')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
     }
-    const WithPorts = () => createElement(HomePage, { ports })
-    const host = await renderPage(WithPorts)
-    await act(async () => {
-      await new Promise<void>((resolve) => setTimeout(resolve, 0))
-    })
-    expect(host.querySelector('[data-hero-mode]')).not.toBeNull()
-    expect(host.querySelector('[data-hero-model]')).not.toBeNull()
-    expect(host.textContent).toContain('图像模型')
-    expect(host.textContent).not.toContain(zh['creation.mode.agent'])
-    expect(host.querySelector('[data-suggestions-refresh]')).toBeNull()
-    host.remove()
+  })
+
+  test('首页 Agent 入口：登录门禁 false 保留草稿不回调；true 透传 trim prompt 与 { modelId, reasoningLevel }', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { MemoryRouter } = await import('react-router-dom')
+    const { initI18n } = await import('@/i18n')
+    const { HomePage } = await import('./home-page')
+    await initI18n()
+
+    const mount = async (
+      onRequireAuth: () => boolean | Promise<boolean>,
+      modelOptions?: Array<{
+        id: string
+        label: string
+        reasoning?: { supported: boolean; levels?: string[]; default?: string }
+      }>,
+    ) => {
+      const calls: Array<{ prompt: string; options?: { modelId?: string; reasoningLevel?: string } }> = []
+      const host = win.document.createElement('div')
+      win.document.body.appendChild(host)
+      const root = createRoot(host as unknown as HTMLDivElement)
+      await act(async () => {
+        root.render(
+          createElement(
+            MemoryRouter,
+            null,
+            createElement(HomePage, {
+              modelOptions,
+              onRequireAuth,
+              onStartAgentConversation: (
+                prompt: string,
+                options?: { modelId?: string; reasoningLevel?: string },
+              ) => {
+                calls.push({ prompt, ...(options ? { options } : {}) })
+              },
+            }),
+          ),
+        )
+      })
+      return { host, root, calls }
+    }
+
+    const findSend = (host: unknown) =>
+      Array.from(
+        (host as { querySelectorAll(selector: string): ArrayLike<Element> }).querySelectorAll('button'),
+      ).find((item) => {
+        const label = item.getAttribute('aria-label') ?? ''
+        return ['发送', 'Send', 'creation.home.send'].includes(label)
+      }) as HTMLButtonElement | undefined
+
+    const typeInto = async (textarea: HTMLTextAreaElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, 'value')!.set!
+      await act(async () => {
+        setter.call(textarea, value)
+        textarea.dispatchEvent(new win.Event('input', { bubbles: true }) as unknown as Event)
+      })
+    }
+
+    const blocked = await mount(() => false)
+    try {
+      const textarea = blocked.host.querySelector('textarea') as unknown as HTMLTextAreaElement
+      expect(textarea).not.toBeNull()
+      expect(findSend(blocked.host)?.disabled).toBe(true)
+      await typeInto(textarea, '  保留草稿  ')
+      expect(findSend(blocked.host)?.disabled).toBe(false)
+      await act(async () => {
+        findSend(blocked.host)?.click()
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(blocked.calls).toEqual([])
+      expect(textarea.value).toBe('  保留草稿  ')
+    } finally {
+      await act(async () => {
+        blocked.root.unmount()
+      })
+      blocked.host.remove()
+    }
+
+    const allowed = await mount(async () => true, [
+      {
+        id: 'text-a',
+        label: 'Text A',
+        reasoning: { supported: true, levels: ['low', 'high'], default: 'low' },
+      },
+      {
+        id: 'text-b',
+        label: 'Text B',
+        reasoning: { supported: false, levels: [] },
+      },
+    ])
+    try {
+      const textarea = allowed.host.querySelector('textarea') as unknown as HTMLTextAreaElement
+      expect(textarea).not.toBeNull()
+      await typeInto(textarea, '  写一个故事  ')
+      await act(async () => {
+        findSend(allowed.host)?.click()
+      })
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(allowed.calls).toEqual([
+        { prompt: '写一个故事', options: { modelId: 'text-a', reasoningLevel: 'off' } },
+      ])
+    } finally {
+      await act(async () => {
+        allowed.root.unmount()
+      })
+      allowed.host.remove()
+    }
   })
 
   test('CreatePage 渲染工具条 / 消息空态 / composer', async () => {

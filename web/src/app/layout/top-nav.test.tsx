@@ -472,9 +472,10 @@ describe('workspace top-nav feature flags + appearance', () => {
       expect(menuTexts().some((text) => text.includes('视频工作台'))).toBe(false)
       expect(menuTexts().some((text) => text.includes('电商'))).toBe(true)
 
-      // 任务中心启用：历史组入口可见。
+      // 任务中心启用：历史组同时显示未门控的会话入口与受门控的任务入口。
       await view.click(navTrigger(view.container, '历史'))
       await view.waitFor(() => menuTexts().some((text) => text.includes('任务')), 'history menu')
+      expect(menuTexts().some((text) => text.includes('会话'))).toBe(true)
       expect(menuTexts().some((text) => text.includes('任务'))).toBe(true)
     } finally {
       await view.cleanup()
@@ -494,7 +495,9 @@ describe('workspace top-nav feature flags + appearance', () => {
     })
     try {
       await loadingView.flush()
-      expect(navTrigger(loadingView.container, '历史')).toBeUndefined()
+      await loadingView.click(navTrigger(loadingView.container, '历史'))
+      await loadingView.waitFor(() => menuTexts().some((text) => text.includes('会话')), 'loading history menu')
+      expect(menuTexts().some((text) => text.includes('任务'))).toBe(false)
       await loadingView.click(navTrigger(loadingView.container, '创作'))
       await loadingView.waitFor(() => menuTexts().some((text) => text.includes('画布')), 'loading create menu')
       expect(menuTexts().some((text) => text.includes('短剧'))).toBe(false)
@@ -522,7 +525,9 @@ describe('workspace top-nav feature flags + appearance', () => {
         () => (unconfiguredView.container.querySelector('.studio-navigation-brand')?.textContent ?? '').includes('Unconfigured Brand'),
         'unconfigured snapshot loaded',
       )
-      expect(navTrigger(unconfiguredView.container, '历史')).toBeUndefined()
+      await unconfiguredView.click(navTrigger(unconfiguredView.container, '历史'))
+      await unconfiguredView.waitFor(() => menuTexts().some((text) => text.includes('会话')), 'unconfigured history menu')
+      expect(menuTexts().some((text) => text.includes('任务'))).toBe(false)
       await unconfiguredView.click(navTrigger(unconfiguredView.container, '创作'))
       await unconfiguredView.waitFor(() => menuTexts().some((text) => text.includes('画布')), 'unconfigured create menu')
       expect(menuTexts().some((text) => text.includes('短剧'))).toBe(false)

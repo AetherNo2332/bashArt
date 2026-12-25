@@ -91,7 +91,7 @@ export function AgentControls(props: AgentControlsProps) {
           }
           onValueChange={props.onModelChange}
           aria-label={t('agent.control.model')}
-          className="h-8! min-w-0! max-w-52! flex-1! border-0! bg-transparent! px-1.5!"
+          className="h-7! w-auto! min-w-0! max-w-56! flex-none! gap-1! rounded-full! border-0! bg-transparent! px-2! text-caption! font-medium! shadow-none! hover:bg-control-surface-hover! [&>svg]:size-3.5!"
         />
       ) : null}
 
@@ -102,11 +102,11 @@ export function AgentControls(props: AgentControlsProps) {
           onValueChange={props.onReasoningChange}
           aria-label={t('agent.control.reasoning')}
           // 新项目裁决：推理强度固定为下拉选项（对齐老 `.agent-thinking-trigger` 的 28px 胶囊外观，不搬滑杆）。
-          className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2! text-label! text-muted! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
+          className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2.5! text-label! text-muted! shadow-none! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
         />
       ) : null}
 
-      {enabled('permissions') ? (
+      {enabled('permissions') && availablePermissions.length > 0 ? (
         <Dropdown
           align="end"
           trigger={

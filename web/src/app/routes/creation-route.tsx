@@ -1,12 +1,18 @@
 import { Suspense, useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useCanvasPorts } from '@/features/canvas'
+import type { HomeAgentStartOptions } from '@/features/creation'
 import { useAuthDialogStore } from '../auth-scene'
 import { RouteLoadingFallback } from '../layout/route-loading-fallback'
-import { useIdentitySessionGate } from '../providers/identity-session'
+import { useIdentitySession, useIdentitySessionGate } from '../providers/identity-session'
 import { usePublicAppearance } from '../providers/public-settings-provider'
+import { createAgentStart } from './agent-start-state'
 import { RequireFeature } from './route-guards'
-import { CreationHomePage, CreationSessionPage, WelcomePage } from './route-modules'
+import {
+  CreationHomePage,
+  CreationSessionPage,
+  WelcomePage,
+} from './route-modules'
 
 /** creation 路由：只经 `@/features/creation` 门面懒加载。 */
 
@@ -33,10 +39,23 @@ export function CreationHomeRoute() {
   const appearance = usePublicAppearance()
   const navigate = useNavigate()
   const canvasPorts = useCanvasPorts()
+  const { profile } = useIdentitySession()
+  const accountScope = profile?.user_id ?? ''
+
+  const onStartAgentConversation = useCallback(
+    (prompt: string, options?: HomeAgentStartOptions) => {
+      navigate('/agent/new', {
+        state: createAgentStart(prompt, accountScope, undefined, options),
+      })
+    },
+    [navigate, accountScope],
+  )
+
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
       <CreationHomePage
         onRequireAuth={onRequireAuth}
+        onStartAgentConversation={onStartAgentConversation}
         appearance={appearance}
         canvasLibrary={canvasPorts.library}
         onOpenCanvas={(canvasId) => navigate(`/canvas/${encodeURIComponent(canvasId)}`)}

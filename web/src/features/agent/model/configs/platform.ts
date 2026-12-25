@@ -5,7 +5,7 @@ import type { AgentPanelConfig, AgentPanelDeclaration } from '../types'
 export const platformPanelDeclaration: AgentPanelDeclaration = {
   configId: 'platform',
   businessType: 'platform',
-  definitionId: 'platform.default',
+  definitionId: 'platform.agent',
   scope: { kind: 'platform', id: 'self' },
   enabled: true,
 }
@@ -14,7 +14,7 @@ export const platformPanelDeclaration: AgentPanelDeclaration = {
 export const platformPanelConfig: AgentPanelConfig = {
   id: 'platform',
   businessType: 'platform',
-  agentDefinitionId: 'platform.default',
+  agentDefinitionId: 'platform.agent',
   titleKey: 'agent.config.platform.title',
   placeholderKey: 'agent.config.platform.placeholder',
   welcomeKey: 'agent.config.platform.welcome',

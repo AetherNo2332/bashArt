@@ -4,6 +4,7 @@ import {
   History,
   Image,
   Images,
+  MessageSquare,
   PencilRuler,
   ShoppingBag,
   Sparkles,
@@ -71,7 +72,10 @@ export const TOP_NAV_GROUPS: readonly TopNavGroup[] = [
   {
     id: 'history',
     labelKey: 'app.nav.group.history',
-    items: [{ to: '/tasks', labelKey: 'app.nav.tasks', icon: History }],
+    items: [
+      { to: '/agent', labelKey: 'app.nav.agent', icon: MessageSquare },
+      { to: '/tasks', labelKey: 'app.nav.tasks', icon: History },
+    ],
   },
 ]
 

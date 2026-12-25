@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react'
+import { useStore } from 'zustand'
 import { createUnavailableAgentPorts } from '../api/unavailable-ports'
 import type { AgentPorts } from '../api/ports'
 import { useAgentPanelConfig } from '../hooks/use-agent-panel-config'
@@ -9,7 +10,7 @@ import type { AgentPanelAdapter } from '../model/run-request/contract'
 import { getAgentPanelAdapter } from '../model/run-request/registry'
 import { registerBuiltinAgentPanelConfigs, platformPanelDeclaration } from '../model/configs'
 import { describeConfigStatus } from '../model/panel-config'
-import { useAgentStore } from '../model/store'
+import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { AgentPanelBindings, AgentPanelDeclaration } from '../model/types'
 import { AgentPanel } from './agent-panel'
 
@@ -23,9 +24,11 @@ export interface AgentPanelHostProps {
   declaration?: AgentPanelDeclaration | null
   ports?: AgentPorts
   bindings?: AgentPanelBindings
+  store?: AgentStoreApi
 }
 
 export function AgentPanelHost(props: AgentPanelHostProps) {
+  const panelStore = props.store ?? useAgentStore
   const ports = useMemo(() => props.ports ?? createUnavailableAgentPorts(), [props.ports])
   const declaration = props.declaration ?? platformPanelDeclaration
   const bindings = props.bindings ?? { extensions: [] }
@@ -35,11 +38,11 @@ export function AgentPanelHost(props: AgentPanelHostProps) {
     registerBuiltinAgentPanelAdapters()
   }, [])
 
-  const surface = useAgentPanelSurface({ accountScope: ports.accountScope })
-  useAgentData({ ports, declaration })
+  const surface = useAgentPanelSurface({ accountScope: ports.accountScope, store: panelStore })
+  useAgentData({ ports, declaration, store: panelStore })
 
-  const setDraft = useAgentStore((state) => state.setDraft)
-  const setPrefill = useAgentStore((state) => state.setPrefill)
+  const setDraft = useStore(panelStore, (state) => state.setDraft)
+  const setPrefill = useStore(panelStore, (state) => state.setPrefill)
 
   // 业务页一次性投递草稿：落入草稿态后清空投递缓存。
   useEffect(() => {
@@ -48,7 +51,7 @@ export function AgentPanelHost(props: AgentPanelHostProps) {
     setPrefill(bindings.prefill)
   }, [bindings.prefill, setDraft, setPrefill])
 
-  const config = useAgentPanelConfig(declaration)
+  const config = useAgentPanelConfig(declaration, panelStore)
 
   const adapter: AgentPanelAdapter | null = config ? getAgentPanelAdapter(config.id) : null
   const status = describeConfigStatus(declaration.configId)
@@ -62,6 +65,7 @@ export function AgentPanelHost(props: AgentPanelHostProps) {
       bindings={bindings}
       status={status}
       onClose={surface.close}
+      store={panelStore}
     />
   )
 }

@@ -12,6 +12,13 @@ export { createUnavailableCreationPorts, UnavailablePortError } from './api/unav
 export type { CreationPorts } from './model/ports'
 
 export type {
+  HomeAgentModelOption,
+  HomeAgentModelReasoning,
+  HomeAgentReasoningLevel,
+  HomeAgentStartOptions,
+} from './model/home-agent-model'
+
+export type {
   CanvasHandoff,
   ConversationSummary,
   CreationMessage,

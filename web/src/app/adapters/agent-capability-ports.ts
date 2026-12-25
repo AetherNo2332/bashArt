@@ -402,7 +402,7 @@ function toQueueView(dto: AgentQueueDTO): AgentQueueView {
  * - 公共列表不含 revision 能力规格；不在这里推导工具 / 视觉能力，仅保留文本对话基线；
  * - 同一 code 多行去重（与后端 profile 的 allowed 列表一致）。
  */
-function toModelOptions(dtos: readonly AgentPublicModelDTO[]): ModelOption[] {
+export function toAgentPublicModelOptions(dtos: readonly AgentPublicModelDTO[]): ModelOption[] {
   const seen = new Set<string>()
   const options: ModelOption[] = []
   for (const dto of dtos) {
@@ -562,22 +562,14 @@ export function createAgentCapabilityPorts(
   // 成功回执后删除映射，下一次相同文本是新的提交，拿新键（避免重放旧回执）。
   const pendingSendKeys = new Map<string, string>()
 
-  const openSession: AgentTransport['openSession'] = async (declaration, signal) => {
-    const page = await management.listSessions(
-      {
-        scope_type: declaration.scope.kind,
-        scope_id: declaration.scope.id,
-        limit: 10,
-      },
-      signal,
-    )
-    const session = page.sessions.find((item) => item.status !== 'archived') ?? page.sessions[0]
-    if (!session) return emptySnapshot('')
-
+  const loadSessionSnapshot = async (
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<AgentSessionSnapshot> => {
     let approval: AgentApprovalSnapshot | null = null
     let run: AgentRunSummary | undefined
     try {
-      const history = await management.sessionHistory(session.id, { limit: 1 }, signal)
+      const history = await management.sessionHistory(sessionId, { limit: 1 }, signal)
       const latest = history.runs[0]
       if (latest) {
         run = toRunSummary(latest)
@@ -598,26 +590,26 @@ export function createAgentCapabilityPorts(
     // 三个只读投影各自独立降级：任一读轴失败不拖空其他真实数据。
     let messages: AgentMessage[] = []
     try {
-      messages = await loadSessionMessages(management, session.id, signal)
+      messages = await loadSessionMessages(management, sessionId, signal)
     } catch (error) {
       if (signal?.aborted) throw error
     }
     let context: AgentContextUsage = { ...EMPTY_CONTEXT, breakdown: [] }
     try {
-      context = toContextUsage(await management.getSessionContext(session.id, signal))
+      context = toContextUsage(await management.getSessionContext(sessionId, signal))
     } catch (error) {
       if (signal?.aborted) throw error
     }
     let trace = emptyTrace()
     try {
-      trace = toSessionTrace(await management.getSessionTrace(session.id, signal))
+      trace = toSessionTrace(await management.getSessionTrace(sessionId, signal))
     } catch (error) {
       if (signal?.aborted) throw error
     }
 
     // 只有仍在进行中的 run 才需要面板挂载后继续订阅 SSE；终态 run 不自动订阅。
     return {
-      sessionId: session.id,
+      sessionId,
       messages,
       approval,
       context,
@@ -627,6 +619,29 @@ export function createAgentCapabilityPorts(
       ...(run && !isTerminalRunStatus(run.status) ? { run } : {}),
     }
   }
+
+  const openSession: AgentTransport['openSession'] = async (declaration, signal) => {
+    const page = await management.listSessions(
+      {
+        scope_type: declaration.scope.kind,
+        scope_id: declaration.scope.id,
+        limit: 10,
+      },
+      signal,
+    )
+    const session = page.sessions.find((item) => item.status !== 'archived') ?? page.sessions[0]
+    if (!session) return emptySnapshot('')
+    return loadSessionSnapshot(session.id, signal)
+  }
+
+  const loadSession: NonNullable<AgentTransport['loadSession']> = async (sessionId, signal) => {
+    // 主读轴校验会话存在与访问权限：404/403 直接抛错，不伪造空会话。
+    await management.getSession(sessionId, signal)
+    return loadSessionSnapshot(sessionId, signal)
+  }
+
+  const getTrace: NonNullable<AgentTransport['getTrace']> = async (sessionId, signal) =>
+    toSessionTrace(await management.getSessionTrace(sessionId, signal))
 
   const sendMessage: AgentTransport['sendMessage'] = async (
     sessionId: string,
@@ -702,7 +717,8 @@ export function createAgentCapabilityPorts(
       { scope_type: scope.kind, scope_id: scope.id, limit: 100 },
       signal,
     )
-    return page.sessions.map(toSessionSummary)
+    // 后端列表接口默认含 archived 会话；侧栏只展示未归档的活跃会话，避免归档后刷新回弹。
+    return page.sessions.filter((item) => item.status !== 'archived').map(toSessionSummary)
   }
 
   const listModels: AgentTransport['listModels'] = async (scope, signal) => {
@@ -710,7 +726,7 @@ export function createAgentCapabilityPorts(
       return fallbackTransport.listModels(scope, signal)
     }
     const models = await management.listModels(signal)
-    return toModelOptions(models)
+    return toAgentPublicModelOptions(models)
   }
 
   const subscribeEvents: AgentTransport['subscribeEvents'] = (
@@ -832,6 +848,8 @@ export function createAgentCapabilityPorts(
     // 不能对象展开 fallbackTransport：它带 unavailable 标记 symbol，展开会把
     // 真实端口误标成不可用。只有后端确实没有端点的轴逐个转发 fallback 的空实现。
     openSession,
+    loadSession,
+    getTrace,
     sendMessage,
     subscribeEvents,
     decideApproval,

@@ -408,3 +408,38 @@ func TestNewAgentWorkerPlatform_ValidatesDeps(t *testing.T) {
 	var _ = identityapi.Principal{}
 	var _ = operations.StatusIntent
 }
+
+func TestAgentWorkerProfile_PlatformSelfHasNoBusinessTools(t *testing.T) {
+	crossScope := toolapi.Spec{
+		Name: "test.tool.cross", Version: 1, Surfaces: []string{"agent"},
+		InputSchema: agentWorkerTestInputSchema(), Write: false,
+		Approval: toolapi.ApprovalNone, Cost: toolapi.CostHint{Unit: "none"},
+	}
+	env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{toolSpecs: []toolapi.Spec{crossScope}})
+
+	wire := env.profile(agentWorkerTestOwner, "platform", "self")
+	if !wire.OwnerActive || !wire.ScopeEnabled {
+		t.Fatalf("platform/self owner_active=%v scope_enabled=%v, want true/true", wire.OwnerActive, wire.ScopeEnabled)
+	}
+	if len(wire.Tools) != 0 {
+		t.Fatalf("platform/self returned business tools: %+v", wire.Tools)
+	}
+	if len(wire.Models) != 2 {
+		t.Fatalf("platform/self models = %+v, want 2 text models", wire.Models)
+	}
+
+	rec := env.do(agentgateway.PlatformBasePath+"/profile", env.headers(agentWorkerTestOwner),
+		map[string]any{"owner_user_id": agentWorkerTestOwner, "scope": map[string]any{"type": "platform", "id": "self"}})
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if string(raw["tools"]) != "[]" {
+		t.Fatalf("platform/self tools JSON = %s, want []", raw["tools"])
+	}
+
+	wrong := env.profile(agentWorkerTestOwner, "platform", "other")
+	if !wrong.OwnerActive || wrong.ScopeEnabled || len(wrong.Tools) != 0 {
+		t.Fatalf("platform/other owner_active=%v scope_enabled=%v tools=%d, want true/false/0", wrong.OwnerActive, wrong.ScopeEnabled, len(wrong.Tools))
+	}
+}

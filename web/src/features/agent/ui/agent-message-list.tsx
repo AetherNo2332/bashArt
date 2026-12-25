@@ -73,12 +73,12 @@ interface MessageBubbleProps {
 function MessageBubble({ message, expanded, onToggleReasoning, onRetry, canRetry, onFocusNode, onPickOption }: MessageBubbleProps) {
   if (message.kind === 'user') {
     return (
-      <div className="group/message flex justify-end animate-agent-slide-in" data-agent-enter="user">
-        <div className="flex max-w-[82%] flex-col gap-1 rounded-2xl rounded-bl-md bg-control-surface px-4 py-3 text-fg">
+      <div className="group/message flex flex-col items-end gap-1 animate-agent-slide-in" data-agent-enter="user">
+        <div className="max-w-[82%] rounded-2xl rounded-br-sm bg-control-surface px-4 py-2.5 text-fg">
           <p className="whitespace-pre-wrap text-body leading-6 [overflow-wrap:anywhere]">{message.text}</p>
-          <div className="flex justify-end">
-            <CopyButton text={message.text} />
-          </div>
+        </div>
+        <div className="opacity-0 transition-opacity duration-[var(--motion-dur-fast)] group-hover/message:opacity-100 focus-within:opacity-100">
+          <CopyButton text={message.text} />
         </div>
       </div>
     )
@@ -186,8 +186,8 @@ export function AgentMessageList(props: AgentMessageListProps) {
   return (
     // 滚动由外层会话区（[data-agent-conversation]）承担；本组件只负责消息列排版，
     // 不做第二个滚动容器（避免嵌套滚动与高度塌陷）。
-    <div className="flex min-w-0 flex-col px-5 pt-3 pb-5">
-      <div className="mx-auto flex min-w-0 max-w-[60ch] flex-col gap-4">
+    <div className="flex min-w-0 flex-col px-4 pt-6 pb-4">
+      <div className="mx-auto flex w-full min-w-0 max-w-[760px] flex-col gap-5">
         {props.messages.map((message) => (
           <MessageBubble
             key={message.id}
