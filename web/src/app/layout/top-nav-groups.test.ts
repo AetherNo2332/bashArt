@@ -75,6 +75,7 @@ describe('公共顶栏入口声明', () => {
         ['create', ['/canvas']],
         ['tools', ['/ecommerce']],
         ['resources', ['/skills', '/plugins', '/assets']],
+        ['history', ['/agent']],
       ])
     }
   })
@@ -93,7 +94,7 @@ describe('公共顶栏入口声明', () => {
       ['create', ['/canvas', '/projects']],
       ['tools', ['/ecommerce', '/toolbox/image']],
       ['resources', ['/skills', '/plugins', '/assets']],
-      ['history', ['/tasks']],
+      ['history', ['/agent', '/tasks']],
     ])
     expect(activeTopNavGroupId('/projects', groups)).toBe('create')
     expect(activeTopNavGroupId('/tasks', groups)).toBe('history')
@@ -103,6 +104,7 @@ describe('公共顶栏入口声明', () => {
       ['create', ['/canvas']],
       ['tools', ['/ecommerce']],
       ['resources', ['/skills', '/plugins', '/assets']],
+      ['history', ['/agent']],
     ])
     expect(activeTopNavGroupId('/tasks', withoutTasks)).toBeNull()
   })

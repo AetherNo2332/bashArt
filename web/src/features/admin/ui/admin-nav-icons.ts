@@ -101,6 +101,11 @@ export const CONFIG_ICONS: Readonly<Record<string, LucideIcon>> = {
   'payment-products': ShoppingBag,
   'payment-settings': SlidersHorizontal,
   'user-storage': HardDrive,
+  'model-defaults': Sparkles,
+  'storage-quota': Database,
+  'task-policy': SlidersHorizontal,
+  'identity-policy': Shield,
+  'assets-policy': Archive,
 }
 
 const GROUP_ICONS: Readonly<Record<GroupId, LucideIcon>> = {

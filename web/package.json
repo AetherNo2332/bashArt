@@ -13,7 +13,7 @@
     "i18n:gen": "node scripts/gen-i18n.mjs",
     "i18n:check": "node scripts/gen-i18n.mjs --check",
     "size": "node scripts/bundle-guard.mjs",
-    "verify": "bun run i18n:check && bun run typecheck && bun run test && bun run build && bun run guard && bun run size"
+    "verify": "bun run i18n:check && bun run typecheck && bun run build && bun run test && bun run guard && bun run size"
   },
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",

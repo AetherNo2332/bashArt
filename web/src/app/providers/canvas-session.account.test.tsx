@@ -18,7 +18,17 @@ Object.assign(scope, {
   document: win.document,
   navigator: win.navigator,
   HTMLElement: win.HTMLElement,
+  HTMLButtonElement: win.HTMLButtonElement,
+  HTMLFormElement: win.HTMLFormElement,
   HTMLInputElement: win.HTMLInputElement,
+  HTMLTextAreaElement: win.HTMLTextAreaElement,
+  SVGElement: win.SVGElement,
+  DocumentFragment: win.DocumentFragment,
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
   Element: win.Element,
   Node: win.Node,
   Event: win.Event,
@@ -107,6 +117,7 @@ beforeEach(() => {
 async function mountCanvasSession(loadProfile: ProfileLoader) {
   const { act, createElement } = await import('react')
   const { createRoot } = await import('react-dom/client')
+  const { MemoryRouter } = await import('react-router-dom')
   const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query')
   const { DeviceProvider } = await import('@/shared/device/device-context')
   const { createFakeDevicePorts } = await import('@/foundation/device')
@@ -133,18 +144,22 @@ async function mountCanvasSession(loadProfile: ProfileLoader) {
   await act(async () => {
     root.render(
       createElement(
-        QueryClientProvider,
-        { client },
+        MemoryRouter,
+        null,
         createElement(
-          IdentitySessionProvider,
-          {
-            loadProfile,
-            children: createElement(
-              DeviceProvider,
-              { ports: device },
-              createElement(CanvasSessionProvider, null, createElement(Probe)),
-            ),
-          },
+          QueryClientProvider,
+          { client },
+          createElement(
+            IdentitySessionProvider,
+            {
+              loadProfile,
+              children: createElement(
+                DeviceProvider,
+                { ports: device },
+                createElement(CanvasSessionProvider, null, createElement(Probe)),
+              ),
+            },
+          ),
         ),
       ),
     )

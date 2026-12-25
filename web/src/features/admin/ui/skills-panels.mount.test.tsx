@@ -14,6 +14,7 @@ scope.document = win.document
 scope.navigator = win.navigator
 scope.HTMLElement = win.HTMLElement
 scope.HTMLButtonElement = win.HTMLButtonElement
+scope.HTMLFormElement = win.HTMLFormElement
 scope.HTMLInputElement = win.HTMLInputElement
 scope.HTMLTextAreaElement = win.HTMLTextAreaElement
 scope.SVGElement = win.SVGElement
