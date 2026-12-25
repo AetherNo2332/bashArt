@@ -170,7 +170,7 @@
  *   node scripts/guard.mjs --list-rules    # 打印硬判 / advisory 规则注册表（JSON；守卫自测由此派生规则清单）
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { auditStyles, undeclaredTokenRefs, undeclaredRuntimeVars, RUNTIME_STYLE_VARS } from './design-tokens.mjs'
 import { buildVisibilityPalette, checkBaseCascade, checkVisibility } from './visibility-guard.mjs'
@@ -249,6 +249,8 @@ const ADVISORY_RULES = new Map([
   ['G42', '生成镜像 eol 覆盖：根 .gitattributes 是否漏配生成镜像'],
   ['G45', '管理员列表注册表：filters / defaultPageSize(20/50/100) 声明须由 config-list 消费（框架面落地中，声明驱动、不绑定实现）'],
   ['G46', '管理员配置表单：clean 时保存禁用、凭证字段不计 dirty、dirty 离开拦截（行为态；gated 宽松观测，单测覆盖）'],
+  ['G48', '生产文件超 800 行观测：web/src 手写生产文件 + 仓库脚本（生成物 / 测试 / spec 文件除外），只报告不判红'],
+  ['G49', 'AGENTS.md 体积 / 历史标记观测：超 15KB 字节、40 位提交哈希、「旧·病灶」残留只报告不判红'],
 ])
 
 if (process.argv.includes('--list-rules')) {
@@ -267,6 +269,21 @@ const warnings = []
 const observations = []
 /** G16 规模统计（纯报告项：始终打印 top-10，>400 行点名解释）。 */
 const fileSizes = []
+
+/** G48 行数观测线：手写生产文件超过即观测（advisory，不判红）；生成物 / 测试文件除外。阈值只在这一处声明。 */
+const SIZE_OBSERVE_LINES = 800
+/** G49 AGENTS.md 体积观测线：15KB（15*1024 字节）。阈值只在这一处声明。 */
+const AGENTS_MD_SIZE_LIMIT = 15 * 1024
+/** 40 位十六进制提交哈希（G49 历史标记观测）。 */
+const AGENTS_MD_HASH_RE = /[0-9a-fA-F]{40}/
+/** AGENTS.md 里禁止残留的历史病灶标记字样（G49）。 */
+const AGENTS_MD_LEGACY_MARK = '旧·病灶'
+/** 仓库脚本扩展名（G48 脚本桶）。 */
+const SCRIPT_EXTENSIONS = new Set(['.mjs', '.js', '.ts', '.sh', '.py'])
+
+/** G48 体积扫描排除：测试 / spec 夹具与生成物镜像（generated/**）。 */
+const sizeScanExcluded = (rel) =>
+  /\.(test|spec)\.(ts|tsx|mjs|js)$/.test(rel) || /(?:^|\/)generated\//.test(rel)
 /** 未在规则注册表登记的规则 id：收尾时报出来，避免规则清单与实现漂移。 */
 const unregisteredRuleIds = new Set()
 const report = (file, line, rule, message) => {
@@ -2297,6 +2314,16 @@ for (const file of files) {
 
   // G16 规模：只记账，循环结束后统一出报告（不判红）
   fileSizes.push({ file, rel, lines: rawLines.length, bytes: Buffer.byteLength(source, 'utf8') })
+
+  // G48 生产文件行数观测（advisory，不判红）：生成物 / 测试 / spec 夹具除外。
+  if (!sizeScanExcluded(rel) && rawLines.length > SIZE_OBSERVE_LINES) {
+    observe(
+      file,
+      0,
+      'G48',
+      `手写生产文件 ${rawLines.length} 行，超过 ${SIZE_OBSERVE_LINES} 行观测线（advisory，不判红）：评审解释承担了几条不变量 / 能力轴，必要时按轴拆分`,
+    )
+  }
 }
 
 /**
@@ -2578,6 +2605,83 @@ function collectGeneratedDirs(srcRoot) {
         )
       }
     }
+  }
+}
+
+/** 收集一个脚本目录下的仓库脚本（递归）；测试 / spec 夹具与生成物除外。 */
+function collectScriptFiles(dir) {
+  const out = []
+  if (!existsSync(dir)) return out
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name)
+    const stat = statSync(full)
+    if (stat.isDirectory()) {
+      out.push(...collectScriptFiles(full))
+      continue
+    }
+    if (sizeScanExcluded(name) || !SCRIPT_EXTENSIONS.has(extname(name))) continue
+    out.push(full)
+  }
+  return out
+}
+
+{
+  // G48 仓库脚本行数观测（advisory，不判红）：web/scripts/ 与仓库根 scripts/ 下的脚本，
+  // 生成物 / 测试 / spec 夹具除外。Go 脚本由后端 arch 守卫的同一观测线覆盖。
+  const scriptDirs = [join(webRoot, 'scripts')]
+  const sizeRepoRoot = findRepoRoot(webRoot)
+  if (sizeRepoRoot) scriptDirs.push(join(sizeRepoRoot, 'scripts'))
+  for (const dir of scriptDirs) {
+    for (const full of collectScriptFiles(dir)) {
+      const body = readFileSync(full, 'utf8')
+      const lines = body.split(/\r?\n/).length
+      if (lines > SIZE_OBSERVE_LINES) {
+        observe(
+          full,
+          0,
+          'G48',
+          `仓库脚本 ${lines} 行，超过 ${SIZE_OBSERVE_LINES} 行观测线（advisory，不判红）：评审解释承担了几条职责，必要时按轴拆分`,
+        )
+      }
+    }
+  }
+}
+
+{
+  // G49 AGENTS.md 体积 / 历史标记观测（advisory，不判红）。路径默认取仓库根 AGENTS.md；
+  // GUARD_AGENTS_MD 仅守卫自测注入夹具路径用。
+  const docRepoRoot = findRepoRoot(webRoot)
+  const agentsMdPath = process.env.GUARD_AGENTS_MD ?? (docRepoRoot ? join(docRepoRoot, 'AGENTS.md') : null)
+  if (agentsMdPath && existsSync(agentsMdPath)) {
+    const body = readFileSync(agentsMdPath, 'utf8')
+    const bytes = Buffer.byteLength(body, 'utf8')
+    if (bytes > AGENTS_MD_SIZE_LIMIT) {
+      observe(
+        agentsMdPath,
+        0,
+        'G49',
+        `AGENTS.md 体积 ${bytes} 字节，超过 ${AGENTS_MD_SIZE_LIMIT} 字节（15KB）观测线（advisory，不判红）：施工摘要应收敛到设计定稿，历史快照留在归档`,
+      )
+    }
+    body.split(/\r?\n/).forEach((line, index) => {
+      const hash = AGENTS_MD_HASH_RE.exec(line)
+      if (hash) {
+        observe(
+          agentsMdPath,
+          index + 1,
+          'G49',
+          `第 ${index + 1} 行残留 40 位提交哈希 ${hash[0]}：施工摘要只留设计定稿，不带历史病灶快照`,
+        )
+      }
+      if (line.includes(AGENTS_MD_LEGACY_MARK)) {
+        observe(
+          agentsMdPath,
+          index + 1,
+          'G49',
+          `第 ${index + 1} 行残留「旧·病灶」历史标记：历史病灶事实应留在归档，不写进施工摘要`,
+        )
+      }
+    })
   }
 }
 

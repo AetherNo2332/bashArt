@@ -15,6 +15,29 @@ function runGuard(root?: string) {
   })
 }
 
+/** 守卫自测：带额外环境变量跑（G49 注入 AGENTS.md 夹具路径）。 */
+function runGuardEnv(root: string | undefined, extraEnv: Record<string, string>) {
+  const args = ['scripts/guard.mjs']
+  if (root) args.push('--root', root)
+  return spawnSync('node', args, {
+    cwd: webRoot,
+    encoding: 'utf8',
+    env: { ...process.env, ...extraEnv },
+  })
+}
+
+/** 生成 n 行的占位生产代码（G48 行数观测夹具）。 */
+function placeholderLines(n: number): string {
+  return Array.from({ length: n }, (_, i) => `export const v${i} = ${i}`).join('\n')
+}
+
+/** 从守卫输出里抽出指定规则的观测行（`- [Gxx] file:line message`）。 */
+function observeLines(output: string, rule: string): string[] {
+  return output
+    .split(/\r?\n/)
+    .filter((line) => line.includes(`[${rule}]`))
+}
+
 /** 守卫自测：换一份 styles.css 扫（默认唯一真源是 src/styles.css）。 */
 function runGuardWithStyles(root: string, styles: string) {
   return spawnSync('node', ['scripts/guard.mjs', '--root', root, '--styles', styles], {
@@ -1733,5 +1756,92 @@ describe('架构守卫', () => {
     // 反向检查：夹具报出的规则 id 必须已登记，避免规则清单与实现漂移。
     const unregistered = [...fixtureIds].filter((id) => !hardIds.includes(id))
     expect(unregistered, `夹具报出未登记的规则 id：${unregistered.join(', ')}`).toEqual([])
+  }, 15000)
+
+  test('G48 生产文件行数观测：超长手写文件命中，生成物 / 测试 / spec 不命中，且不判红', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-size-'))
+    const big = join(dir, 'features', 'alpha', 'ui', 'big-panel.tsx')
+    const generated = join(dir, 'features', 'alpha', 'model', 'generated', 'registry.ts')
+    const testFile = join(dir, 'features', 'alpha', 'ui', 'big-panel.test.ts')
+    try {
+      mkdirSync(dirname(big), { recursive: true })
+      mkdirSync(dirname(generated), { recursive: true })
+      mkdirSync(dirname(testFile), { recursive: true })
+      writeFileSync(big, placeholderLines(801))
+      writeFileSync(generated, placeholderLines(801))
+      writeFileSync(testFile, placeholderLines(801))
+
+      const result = runGuard(dir)
+      const output = result.stdout + result.stderr
+      expect(result.status, output).toBe(0)
+
+      const g48 = observeLines(output, 'G48')
+      expect(g48.some((line) => line.includes('big-panel.tsx') && line.includes('801'))).toBe(true)
+      // 生成物镜像与测试夹具不进 G48 观测。
+      expect(g48.some((line) => line.includes('generated/registry.ts'))).toBe(false)
+      expect(g48.some((line) => line.includes('big-panel.test.ts'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 15000)
+
+  test('G48 仓库脚本观测：超长脚本命中（scripts/guard.mjs），测试脚本不命中', () => {
+    const result = runGuard()
+    const output = result.stdout + result.stderr
+    expect(result.status, output).toBe(0)
+    const g48 = observeLines(output, 'G48')
+    expect(g48.some((line) => line.includes('scripts/guard.mjs'))).toBe(true)
+    expect(g48.some((line) => line.includes('guard.test.ts'))).toBe(false)
+  }, 15000)
+
+  test('G49 AGENTS.md 体积观测：超 15KB 字节即报告，未超线静默', () => {
+    const big = join(tmpdir(), 'bashcanvas-agents-big.md')
+    const clean = join(tmpdir(), 'bashcanvas-agents-clean.md')
+    try {
+      writeFileSync(big, '# summary\n' + 'x'.repeat(15360))
+      writeFileSync(clean, '# design summary\n')
+      const bigOut = runGuardEnv(undefined, { GUARD_AGENTS_MD: big })
+      expect(bigOut.status, bigOut.stdout + bigOut.stderr).toBe(0)
+      expect(observeLines(bigOut.stdout + bigOut.stderr, 'G49').some((line) => line.includes('字节'))).toBe(true)
+
+      const cleanOut = runGuardEnv(undefined, { GUARD_AGENTS_MD: clean })
+      expect(cleanOut.status, cleanOut.stdout + cleanOut.stderr).toBe(0)
+      expect(observeLines(cleanOut.stdout + cleanOut.stderr, 'G49')).toEqual([])
+    } finally {
+      rmSync(big, { force: true })
+      rmSync(clean, { force: true })
+    }
+  }, 15000)
+
+  test('G49 历史标记观测：40 位提交哈希与「旧·病灶」残留按行报告，缺失文件静默', () => {
+    const hash = '0123456789abcdef0123456789abcdef01234567'
+    const cases = ['hash', 'legacy'] as const
+    const dirs = new Map<string, string>()
+    const files = new Map<string, string>()
+    for (const name of cases) {
+      const dir = mkdtempSync(join(tmpdir(), `bashcanvas-g49-${name}-`))
+      dirs.set(name, dir)
+      files.set(name, join(dir, 'AGENTS.md'))
+    }
+    const missing = join(dirs.get('hash')!, 'does-not-exist.md')
+    try {
+      writeFileSync(files.get('hash')!, `# summary\nsee commit ${hash} above\n`)
+      writeFileSync(files.get('legacy')!, '# summary\n【旧·病灶】historical snapshot\n')
+
+      const hashOut = runGuardEnv(dirs.get('hash')!, { GUARD_AGENTS_MD: files.get('hash')! })
+      expect(hashOut.status, hashOut.stdout + hashOut.stderr).toBe(0)
+      const hashNotes = observeLines(hashOut.stdout + hashOut.stderr, 'G49')
+      expect(hashNotes.some((line) => line.includes(hash))).toBe(true)
+
+      const legacyOut = runGuardEnv(dirs.get('legacy')!, { GUARD_AGENTS_MD: files.get('legacy')! })
+      expect(legacyOut.status, legacyOut.stdout + legacyOut.stderr).toBe(0)
+      expect(observeLines(legacyOut.stdout + legacyOut.stderr, 'G49').some((line) => line.includes('旧·病灶'))).toBe(true)
+
+      const missingOut = runGuardEnv(dirs.get('hash')!, { GUARD_AGENTS_MD: missing })
+      expect(missingOut.status, missingOut.stdout + missingOut.stderr).toBe(0)
+      expect(observeLines(missingOut.stdout + missingOut.stderr, 'G49')).toEqual([])
+    } finally {
+      for (const dir of dirs.values()) rmSync(dir, { recursive: true, force: true })
+    }
   }, 15000)
 })

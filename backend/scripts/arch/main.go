@@ -72,6 +72,7 @@ func main() {
 		runSubpackageObserveAdvisory(p, *scope)
 		runAxisDeclarationAdvisory(p, *scope)
 		runRouteAuthAdvisory(p, *scope)
+		runBigFileAdvisory(p, *scope)
 	}
 
 	if *isolated {
