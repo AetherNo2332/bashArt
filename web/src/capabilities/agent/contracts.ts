@@ -255,6 +255,7 @@ export interface AgentQueueDTO {
   paused: boolean
   revision: number
   active_run_id?: string
+  active_run_message_id?: string
   items: AgentQueuedMessageDTO[]
 }
 

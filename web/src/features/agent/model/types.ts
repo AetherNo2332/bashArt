@@ -358,6 +358,7 @@ export interface AgentQueueView {
   revision: number
   items: AgentQueueEntry[]
   activeRunId?: string
+  activeRunMessageId?: string
 }
 
 export interface AgentQueueUpdate {

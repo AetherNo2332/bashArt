@@ -410,6 +410,7 @@ function toQueueView(dto: AgentQueueDTO): AgentQueueView {
     revision: dto.revision,
     items,
     ...(dto.active_run_id ? { activeRunId: dto.active_run_id } : {}),
+    ...(dto.active_run_message_id ? { activeRunMessageId: dto.active_run_message_id } : {}),
   }
 }
 
