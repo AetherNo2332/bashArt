@@ -110,23 +110,14 @@ func (h *Handler) myFeedbacks(w http.ResponseWriter, r *http.Request, caller str
 }
 
 func (h *Handler) submit(w http.ResponseWriter, r *http.Request, caller string) {
-	var body struct {
-		Title                 string   `json:"title"`
-		Content               string   `json:"content"`
-		Kind                  string   `json:"kind"`
-		Contact               string   `json:"contact"`
-		AttachmentResourceIDs []string `json:"attachment_resource_ids"`
-	}
+	var body api.SubmitFeedbackInput
 	if err := decodeJSON(w, r, &body); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "feedback.body", "request body must be a JSON feedback object")
 		return
 	}
 	// The payload carries no user id, user name or user email: those facts are
 	// snapshotted server-side from the resolved session.
-	created, err := h.submitter.SubmitFeedback(r.Context(), caller, api.SubmitFeedbackInput{
-		Title: body.Title, Content: body.Content, Kind: body.Kind, Contact: body.Contact,
-		AttachmentResourceIDs: body.AttachmentResourceIDs,
-	})
+	created, err := h.submitter.SubmitFeedback(r.Context(), caller, body)
 	if err != nil {
 		writeClassified(w, err)
 		return
@@ -193,18 +184,12 @@ func (h *Handler) adminFeedbackByID(w http.ResponseWriter, r *http.Request) {
 // handleByID applies one triage decision. The optional reply is the
 // user-visible answer: nil leaves it unchanged, an empty string clears it.
 func (h *Handler) handleByID(w http.ResponseWriter, r *http.Request, actor, id string) {
-	var body struct {
-		Status    string  `json:"status"`
-		AdminNote *string `json:"admin_note"`
-		Reply     *string `json:"reply"`
-	}
+	var body api.HandleFeedbackInput
 	if err := decodeJSON(w, r, &body); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, "feedback.body", "request body must be a JSON feedback handling object")
 		return
 	}
-	updated, err := h.admin.HandleFeedback(r.Context(), actor, id, api.HandleFeedbackInput{
-		Status: body.Status, AdminNote: body.AdminNote, Reply: body.Reply,
-	})
+	updated, err := h.admin.HandleFeedback(r.Context(), actor, id, body)
 	if err != nil {
 		writeClassified(w, err)
 		return

@@ -82,20 +82,21 @@ type FeedbackPage struct {
 // MyFeedbackQuery pages the authenticated caller's own listing. Page is
 // 1-based.
 type MyFeedbackQuery struct {
-	Page     int
-	PageSize int
+	Page     int `json:"page,omitempty"`
+	PageSize int `json:"page_size,omitempty"`
 }
 
 // AdminFeedbackQuery pages the administrator listing. Page is 1-based; an
 // empty Status, Kind or Keyword matches every row. Keyword is a free-text
 // substring matched against title, content and contact with an escaped LIKE
-// pattern.
+// pattern. Its wire query key is `q` (the handler reads params.Get("q")), not
+// `keyword`.
 type AdminFeedbackQuery struct {
-	Page     int
-	PageSize int
-	Status   string
-	Kind     string
-	Keyword  string
+	Page     int    `json:"page,omitempty"`
+	PageSize int    `json:"page_size,omitempty"`
+	Status   string `json:"status,omitempty"`
+	Kind     string `json:"kind,omitempty"`
+	Keyword  string `json:"q,omitempty"`
 }
 
 // SubmitFeedbackInput is the caller's submission payload. The owner is always
@@ -104,11 +105,11 @@ type AdminFeedbackQuery struct {
 // server-side from the authenticated session. Contact is the optional
 // reachability note; a blank contact falls back to the snapshot facts.
 type SubmitFeedbackInput struct {
-	Title                 string
-	Content               string
-	Kind                  string
-	Contact               string
-	AttachmentResourceIDs []string
+	Title                 string   `json:"title"`
+	Content               string   `json:"content"`
+	Kind                  string   `json:"kind"`
+	Contact               string   `json:"contact"`
+	AttachmentResourceIDs []string `json:"attachment_resource_ids"`
 }
 
 // HandleFeedbackInput is the administrator's triage payload: the new status
@@ -116,9 +117,9 @@ type SubmitFeedbackInput struct {
 // unchanged; a nil Reply leaves the stored answer unchanged, while a non-nil
 // empty Reply clears both the answer and its stamp.
 type HandleFeedbackInput struct {
-	Status    string
-	AdminNote *string
-	Reply     *string
+	Status    string  `json:"status"`
+	AdminNote *string `json:"admin_note"`
+	Reply     *string `json:"reply"`
 }
 
 // HandlingUpdate is the triage write: the administrator's decision plus the

@@ -62,6 +62,7 @@ var declarationStaleChecks = []declarationStaleCheck{
 	{Name: "canvas node declarations", Pkg: "modules/canvas/node", Test: "TestDeclarationArtifactCurrent"},
 	{Name: "drama limit table", Pkg: "modules/drama/api", Test: "TestDramaLimitsArtifactCurrent"},
 	{Name: "audit capability DTO contracts", Pkg: "capability/audit/api", Test: "TestAuditContractsArtifactCurrent"},
+	{Name: "feedback capability DTO contracts", Pkg: "capability/feedback/api", Test: "TestFeedbackContractsArtifactCurrent"},
 	{Name: "protocol manifests", Pkg: "capability/protocol/manifests", Test: "TestGeneratedDocumentsMatchDiskDeclarations"},
 	{Name: "payment channel manifests", Pkg: "capability/payment/manifests", Test: "TestGeneratedDocumentsMatchDiskDeclarations"},
 	{Name: "provider contract mirror", Pkg: "capability/provider", Test: "TestProviderContractMirrorsProtocolAPI"},
