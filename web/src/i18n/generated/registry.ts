@@ -2269,6 +2269,7 @@ export const MESSAGE_KEYS = [
   'app.loading.workspace.label',
   'app.loading.workspaceErrorTitle',
   'app.nav.admin',
+  'app.nav.agent',
   'app.nav.assets',
   'app.nav.canvas',
   'app.nav.creation',
