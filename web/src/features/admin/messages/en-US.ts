@@ -451,6 +451,17 @@ const messages = {
   'admin.feedback.notice.updated': 'Feedback updated.',
   'admin.feedback.notice.failed': 'Failed to update feedback, please retry later.',
   'admin.feedback.notice.forbidden': 'This session is not allowed to triage the feedback.',
+  'admin.feedback.search': 'Search',
+  'admin.feedback.delete': 'Delete',
+  'admin.feedback.filter.keyword': 'Keyword',
+  'admin.feedback.filter.keywordPlaceholder': 'Search title or content',
+  'admin.feedback.field.reply': 'Reply to submitter',
+  'admin.feedback.field.replyPlaceholder': 'Visible to the submitter (leaving it empty clears the reply)',
+  'admin.feedback.meta.replied': 'Last replied at {time}',
+  'admin.feedback.deleteConfirm.title': 'Delete feedback',
+  'admin.feedback.deleteConfirm.body': 'This cannot be undone: {title}',
+  'admin.feedback.notice.deleted': 'Feedback deleted.',
+  'admin.feedback.notice.deleteFailed': 'Failed to delete feedback, please retry later.',
 
   // ── Config: B Channels & models ─────────────────────────────────────────
   'admin.config.channels.title': 'Channels',

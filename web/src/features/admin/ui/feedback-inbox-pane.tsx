@@ -1,6 +1,8 @@
+import * as Dialog from '@radix-ui/react-dialog'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
 import { EmptyState } from '@/shared/ui/empty-state'
+import { Input } from '@/shared/ui/input'
 import { Notice } from '@/shared/ui/notice'
 import { Select } from '@/shared/ui/select'
 import { Tag } from '@/shared/ui/tag'
@@ -25,11 +27,11 @@ import { FeedbackHandleDialog } from './dialogs/feedback-handle-dialog'
 export function FeedbackInboxPane(props: { ports: AdminPorts }) {
   const t = useT()
   const ctrl = useFeedbackInbox(props.ports)
-  const { status, rows, total, page, pageSize, statusFilter, kindFilter } = ctrl
+  const { status, rows, total, page, pageSize, statusFilter, kindFilter, keywordFilter } = ctrl
 
   const loading = status === 'loading'
   const unavailable = status === 'unavailable'
-  const filtered = statusFilter !== '' || kindFilter !== ''
+  const filtered = statusFilter !== '' || kindFilter !== '' || keywordFilter !== ''
   const totalPages = Math.max(1, Math.ceil(Math.max(0, total) / Math.max(1, pageSize)))
 
   return (
@@ -69,6 +71,26 @@ export function FeedbackInboxPane(props: { ports: AdminPorts }) {
             className="w-40"
           />
         </label>
+        <label className="flex flex-col gap-1.5">
+          <span className="text-caption text-muted">{t('admin.feedback.filter.keyword')}</span>
+          <Input
+            aria-label={t('admin.feedback.filter.keyword')}
+            value={ctrl.keywordInput}
+            disabled={loading}
+            placeholder={t('admin.feedback.filter.keywordPlaceholder')}
+            onChange={(event) => ctrl.setKeywordInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                ctrl.applyKeyword()
+              }
+            }}
+            className="w-56"
+          />
+        </label>
+        <Button variant="outline" size="sm" disabled={loading} onClick={ctrl.applyKeyword}>
+          {t('admin.feedback.search')}
+        </Button>
         <Button variant="ghost" size="sm" disabled={loading} onClick={ctrl.reload}>
           {t('admin.feedback.refresh')}
         </Button>
@@ -140,9 +162,14 @@ export function FeedbackInboxPane(props: { ports: AdminPorts }) {
                       {formatStorageDate(row.created_at)}
                     </td>
                     <td className="px-3 py-2 text-right">
-                      <Button variant="outline" size="sm" onClick={() => ctrl.openHandle(row)}>
-                        {t('admin.feedback.handle')}
-                      </Button>
+                      <div className="inline-flex items-center gap-2">
+                        <Button variant="outline" size="sm" onClick={() => ctrl.openHandle(row)}>
+                          {t('admin.feedback.handle')}
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={() => ctrl.openDelete(row)}>
+                          {t('admin.feedback.delete')}
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 )
@@ -185,12 +212,48 @@ export function FeedbackInboxPane(props: { ports: AdminPorts }) {
         row={ctrl.selected}
         draftStatus={ctrl.draftStatus}
         draftNote={ctrl.draftNote}
+        draftReply={ctrl.draftReply}
         submitting={ctrl.submitting}
         onStatusChange={ctrl.setDraftStatus}
         onNoteChange={ctrl.setDraftNote}
+        onReplyChange={ctrl.setDraftReply}
         onSubmit={ctrl.submit}
         onCancel={ctrl.closeHandle}
       />
+
+      <Dialog.Root
+        open={ctrl.deleteTarget !== null}
+        onOpenChange={(next) => {
+          if (!next) ctrl.closeDelete()
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-overlay bg-overlay" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-modal flex w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-2xl border border-line bg-elevated p-5 shadow-xl">
+            <Dialog.Title className="text-heading font-semibold text-fg">
+              {t('admin.feedback.deleteConfirm.title')}
+            </Dialog.Title>
+            <Dialog.Description className="text-ui text-muted">
+              {t('admin.feedback.deleteConfirm.body', {
+                title: ctrl.deleteTarget?.title ?? '',
+              })}
+            </Dialog.Description>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" disabled={ctrl.deleting} onClick={ctrl.closeDelete}>
+                {t('admin.common.cancel')}
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={ctrl.deleting}
+                onClick={ctrl.confirmDelete}
+              >
+                {ctrl.deleting ? t('admin.common.saving') : t('admin.feedback.delete')}
+              </Button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   )
 }

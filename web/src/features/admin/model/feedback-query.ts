@@ -51,7 +51,7 @@ export function feedbackKindOption(kind: string): FeedbackTagOption | null {
 
 /** 初始查询：第一页、无筛选。 */
 export function emptyFeedbackQuery(page = 1): AdminFeedbackQuery {
-  return { page, pageSize: FEEDBACK_PAGE_SIZE, status: null, kind: null }
+  return { page, pageSize: FEEDBACK_PAGE_SIZE, status: null, kind: null, keyword: '' }
 }
 
 /** 把筛选下拉的原始值（'' = 全部）归一为 query 字段。 */

@@ -190,6 +190,8 @@ export class ManagementService {
     let reasoningLevel = input.reasoningLevel ?? "";
     let skillIds = input.skillIds;
     let budgetMicrocredits = input.budgetMicrocredits;
+    let maxQueuePerSession: number | undefined;
+    let maxQueuePerUser: number | undefined;
     if (this.platform) {
       let profile;
       try {
@@ -199,6 +201,8 @@ export class ManagementService {
       }
       if (!profile.owner_active) throw new AgentStoreError('owner_inactive', 'owner is not active');
       if (!profile.scope_enabled) throw new AgentStoreError('invalid', 'scope is not enabled for the agent');
+      maxQueuePerSession = profile.limits.max_queue_per_session;
+      maxQueuePerUser = profile.limits.max_queue_per_user;
       try {
         const resolved = resolveSendWireDefaults(profile, {
           model_id: input.modelId,
@@ -236,6 +240,8 @@ export class ManagementService {
       skillIdsJson: JSON.stringify(skillIds),
       budgetMicrocredits,
       mode: input.queueMode === '' ? 'queue' : input.queueMode,
+      ...(maxQueuePerSession !== undefined ? { maxQueuePerSession } : {}),
+      ...(maxQueuePerUser !== undefined ? { maxQueuePerUser } : {}),
     });
     await this.saveDelegationBestEffort(owner, stored.sessionId, input.delegation, input.delegationClaims);
     return sendResultDTO(stored);

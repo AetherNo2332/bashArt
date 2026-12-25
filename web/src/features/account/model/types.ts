@@ -78,8 +78,8 @@ export interface MemoryItem {
   updatedAt: number
 }
 
-export type FeedbackCategory = 'bug' | 'feature' | 'billing' | 'other'
-export type FeedbackStatus = 'open' | 'in_progress' | 'resolved' | 'archived'
+export type FeedbackCategory = 'bug' | 'feature' | 'improvement' | 'other'
+export type FeedbackStatus = 'pending' | 'processing' | 'resolved' | 'closed'
 
 export interface FeedbackDraft {
   category: FeedbackCategory
@@ -93,10 +93,8 @@ export interface FeedbackItem {
   title: string
   content: string
   status: FeedbackStatus
-  adminReply: string
+  reply: string
   repliedAt: number | null
-  archivedAt: number | null
-  revision: number
   createdAt: number
   updatedAt: number
 }

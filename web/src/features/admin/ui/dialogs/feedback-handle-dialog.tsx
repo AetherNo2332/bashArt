@@ -13,7 +13,7 @@ import { formatStorageDate } from '../../model/format'
 import type { AdminFeedbackRow } from '../../model/types'
 
 /**
- * 反馈处置抽屉：只做「改状态 + 写管理员备注」这一条处置不变量。
+ * 反馈处置抽屉：改状态 + 写内部备注 + 写用户可见答复。
  *
  * 正文 / 类型 / 提交人 / 时间 / 附件均为只读事实：提交人只展示后端给的 user_id，
  * 附件只展示资源 id（不拉取素材 URL、不做下载）。保存后的刷新由 hook 负责。
@@ -23,9 +23,11 @@ export function FeedbackHandleDialog(props: {
   row: AdminFeedbackRow | null
   draftStatus: string
   draftNote: string
+  draftReply: string
   submitting: boolean
   onStatusChange: (next: string) => void
   onNoteChange: (next: string) => void
+  onReplyChange: (next: string) => void
   onSubmit: () => void
   onCancel: () => void
 }) {
@@ -125,6 +127,27 @@ export function FeedbackHandleDialog(props: {
                   }))}
                   className="w-48"
                 />
+              </label>
+
+              <label className="flex flex-col gap-1.5">
+                <span className="text-caption font-semibold text-muted">
+                  {t('admin.feedback.field.reply')}
+                </span>
+                <Textarea
+                  aria-label={t('admin.feedback.field.reply')}
+                  value={props.draftReply}
+                  rows={4}
+                  disabled={props.submitting}
+                  placeholder={t('admin.feedback.field.replyPlaceholder')}
+                  onChange={(event) => props.onReplyChange(event.target.value)}
+                />
+                {row.replied_at ? (
+                  <span className="text-caption text-muted">
+                    {t('admin.feedback.meta.replied', {
+                      time: formatStorageDate(row.replied_at),
+                    })}
+                  </span>
+                ) : null}
               </label>
 
               <label className="flex flex-col gap-1.5">

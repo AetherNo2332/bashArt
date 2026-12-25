@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/agentgateway"
+	agentgatewayapi "bashart/backend/capability/agentgateway/api"
 	"bashart/backend/capability/agentgateway/operations"
 	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
@@ -72,6 +73,9 @@ type AgentWorkerLimits struct {
 	MaxTokensPerStep    int   `json:"max_tokens_per_step"`
 	MaxCostMicrocredits int64 `json:"max_cost_microcredits"`
 	ContextWindow       int   `json:"context_window"`
+	MaxToolCallsPerStep int   `json:"max_tool_calls_per_step,omitempty"`
+	MaxQueuePerSession  int   `json:"max_queue_per_session,omitempty"`
+	MaxQueuePerUser     int   `json:"max_queue_per_user,omitempty"`
 }
 
 // AgentWorkerPlatformDeps is the closed dependency statement of the v1
@@ -96,6 +100,9 @@ type AgentWorkerPlatformDeps struct {
 	VerifyControl    AgentWorkerVerifyControl
 
 	Limits            AgentWorkerLimits
+	// Policy optionally supplies live agent.policy overrides per /profile call.
+	// Zero fields fall back to Limits / built-in defaults.
+	Policy            func(context.Context) agentgatewayapi.AgentPolicy
 	DefinitionID      string
 	DefinitionVersion int
 }
@@ -116,6 +123,7 @@ type AgentWorkerPlatform struct {
 	journal           *operations.T
 	verifyControl     AgentWorkerVerifyControl
 	limits            AgentWorkerLimits
+	policy            func(context.Context) agentgatewayapi.AgentPolicy
 	definitionID      string
 	definitionVersion int
 }
@@ -169,6 +177,15 @@ func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform,
 	if limits.ContextWindow <= 0 {
 		limits.ContextWindow = agentWorkerDefaultContextWindow
 	}
+	if limits.MaxToolCallsPerStep <= 0 {
+		limits.MaxToolCallsPerStep = agentgatewayapi.DefaultMaxToolCallsPerStep
+	}
+	if limits.MaxQueuePerSession <= 0 {
+		limits.MaxQueuePerSession = agentgatewayapi.DefaultMaxQueuePerSession
+	}
+	if limits.MaxQueuePerUser <= 0 {
+		limits.MaxQueuePerUser = agentgatewayapi.DefaultMaxQueuePerUser
+	}
 	definitionID := strings.TrimSpace(deps.DefinitionID)
 	if definitionID == "" {
 		definitionID = agentWorkerDefaultDefinitionID
@@ -189,6 +206,7 @@ func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform,
 		journal:           deps.Journal,
 		verifyControl:     deps.VerifyControl,
 		limits:            limits,
+		policy:            deps.Policy,
 		definitionID:      definitionID,
 		definitionVersion: definitionVersion,
 	}, nil
@@ -486,10 +504,32 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 			return tools[i].Version < tools[j].Version
 		})
 	}
+	effectiveLimits := h.effectiveLimits(r.Context())
 	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerProfileResponse{
 		OwnerActive: true, ScopeEnabled: scopeEnabled, Models: models,
-		Limits: h.limits, Tools: tools,
+		Limits: effectiveLimits, Tools: tools,
 	})
+}
+
+func (h *AgentWorkerPlatform) effectiveLimits(ctx context.Context) AgentWorkerLimits {
+	limits := h.limits
+	if h.policy == nil {
+		return limits
+	}
+	pol := h.policy(ctx)
+	if pol.MaxStepsPerTurn >= agentgatewayapi.MinMaxStepsPerTurn && pol.MaxStepsPerTurn <= agentgatewayapi.MaxMaxStepsPerTurn {
+		limits.MaxSteps = pol.MaxStepsPerTurn
+	}
+	if pol.MaxToolCallsPerStep >= agentgatewayapi.MinMaxToolCallsPerStep && pol.MaxToolCallsPerStep <= agentgatewayapi.MaxMaxToolCallsPerStep {
+		limits.MaxToolCallsPerStep = pol.MaxToolCallsPerStep
+	}
+	if pol.MaxQueuePerSession >= agentgatewayapi.MinMaxQueuePerSession && pol.MaxQueuePerSession <= agentgatewayapi.MaxMaxQueuePerSession {
+		limits.MaxQueuePerSession = pol.MaxQueuePerSession
+	}
+	if pol.MaxQueuePerUser >= agentgatewayapi.MinMaxQueuePerUser && pol.MaxQueuePerUser <= agentgatewayapi.MaxMaxQueuePerUser {
+		limits.MaxQueuePerUser = pol.MaxQueuePerUser
+	}
+	return limits
 }
 
 // agentWorkerModelReasoning reads the active revision's reasoning declaration

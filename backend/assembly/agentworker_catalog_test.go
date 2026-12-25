@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"bashart/backend/capability/agentgateway"
+	agentgatewayapi "bashart/backend/capability/agentgateway/api"
 	"bashart/backend/capability/agentgateway/operations"
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
@@ -264,7 +265,7 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 		if !wire.OwnerActive || !wire.ScopeEnabled {
 			t.Fatalf("owner_active=%v scope_enabled=%v", wire.OwnerActive, wire.ScopeEnabled)
 		}
-		if want := (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072}); wire.Limits != want {
+		if want := (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20}); wire.Limits != want {
 			t.Fatalf("default limits = %+v, want %+v", wire.Limits, want)
 		}
 		if len(wire.Models) != 2 || wire.Models[0].ID != "model-a" || wire.Models[1].ID != "model-b" {
@@ -281,11 +282,30 @@ func TestAgentWorkerProfile_ModelsLimitsAndOwnerState(t *testing.T) {
 			MaxSteps: 5, MaxTokensPerStep: 512, MaxCostMicrocredits: 999, ContextWindow: 8192,
 		}})
 		wire := env.profile(agentWorkerTestOwner, "drama", "work-1")
-		if want := (AgentWorkerLimits{MaxSteps: 5, MaxTokensPerStep: 512, MaxCostMicrocredits: 999, ContextWindow: 8192}); wire.Limits != want {
+		if want := (AgentWorkerLimits{MaxSteps: 5, MaxTokensPerStep: 512, MaxCostMicrocredits: 999, ContextWindow: 8192, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20}); wire.Limits != want {
 			t.Fatalf("configured limits = %+v, want %+v", wire.Limits, want)
 		}
 		if wire.Models[0].ContextWindow != 8192 {
 			t.Fatalf("model context_window = %d, want 8192", wire.Models[0].ContextWindow)
+		}
+	})
+	t.Run("agent_policy_overrides_effective_limits", func(t *testing.T) {
+		env := newAgentWorkerTestEnv(t, agentWorkerTestConfig{})
+		env.handler.policy = func(context.Context) agentgatewayapi.AgentPolicy {
+			return agentgatewayapi.AgentPolicy{
+				MaxStepsPerTurn:     20,
+				MaxToolCallsPerStep: 4,
+				MaxQueuePerSession:  3,
+				MaxQueuePerUser:     7,
+			}
+		}
+		wire := env.profile(agentWorkerTestOwner, "asset", "asset-1")
+		want := AgentWorkerLimits{
+			MaxSteps: 20, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072,
+			MaxToolCallsPerStep: 4, MaxQueuePerSession: 3, MaxQueuePerUser: 7,
+		}
+		if wire.Limits != want {
+			t.Fatalf("policy-overridden limits = %+v, want %+v", wire.Limits, want)
 		}
 	})
 	t.Run("unknown_scope_type_returns_scope_disabled_and_no_tools", func(t *testing.T) {
@@ -396,7 +416,7 @@ func TestNewAgentWorkerPlatform_ValidatesDeps(t *testing.T) {
 	if err != nil || handler == nil {
 		t.Fatalf("NewAgentWorkerPlatform valid: handler=%v err=%v", handler, err)
 	}
-	if handler.limits != (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072}) {
+	if handler.limits != (AgentWorkerLimits{MaxSteps: 12, MaxTokensPerStep: 4096, MaxCostMicrocredits: 50000, ContextWindow: 131072, MaxToolCallsPerStep: 8, MaxQueuePerSession: 10, MaxQueuePerUser: 20}) {
 		t.Fatalf("default limits = %+v", handler.limits)
 	}
 	if handler.definitionID != "platform.agent" || handler.definitionVersion != 1 {

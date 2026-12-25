@@ -155,6 +155,7 @@ export function createUnavailableAdminPorts(): AdminPorts {
     // 反馈收件箱未接通回退：读轴返回 null（不当作空收件箱）、写轴返回 unavailable。
     listFeedbacks: async () => null,
     handleFeedback: async () => UNAVAILABLE_FEEDBACK_HANDLE,
+    deleteFeedback: async () => UNAVAILABLE_ACTION,
     // 系统性能只读轴未接通回退：完整快照分类失败、进程子集 null，不造假指标。
     getSystemPerformance: async () => UNAVAILABLE_PERFORMANCE,
     getSystemPerformanceProcess: nullRow,

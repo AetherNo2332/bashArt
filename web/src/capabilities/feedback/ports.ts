@@ -27,6 +27,8 @@ export interface FeedbackUserPort {
 export interface FeedbackAdminPort {
   /** 分页读取全部反馈；status / kind 空串即不过滤，未知取值由后端 400。 */
   pageFeedbacks(query: AdminFeedbackPageQuery, signal?: AbortSignal): Promise<FeedbackPageDTO>
-  /** 处置单行（改状态 + 写备注），返回更新后的整行；失败抛分类化 `FeedbackError`。 */
+  /** 处置单行（改状态 + 写备注 / 答复），返回更新后的整行；失败抛分类化 `FeedbackError`。 */
   handleFeedback(id: string, input: FeedbackHandleInput, signal?: AbortSignal): Promise<FeedbackDTO>
+  /** 硬删除单行（`DELETE /admin/feedback/{id}`，204）；失败抛分类化 `FeedbackError`。 */
+  deleteFeedback(id: string, signal?: AbortSignal): Promise<void>
 }

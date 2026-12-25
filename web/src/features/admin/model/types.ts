@@ -1210,23 +1210,30 @@ export type AdminPerformanceSnapshotResult =
  */
 export type { AdminFeedbackRow, AdminFeedbackPage }
 
-/** 管理端反馈列表筛选；status / kind 为 null 即不过滤（空串同样不下发）。 */
+/** 管理端反馈列表筛选；status / kind 为 null 即不过滤（空串同样不下发），keyword 为空串不过滤。 */
 export interface AdminFeedbackQuery {
   page: number
   pageSize: number
   status: string | null
   kind: string | null
+  keyword: string
 }
 
-/** 反馈处置草稿（管理员表单）：新状态 + 备注；空备注字符串表示显式清空。 */
+/** 反馈处置草稿（管理员表单）：新状态 + 内部备注 + 用户可见答复；空串表示显式清空。 */
 export interface AdminFeedbackHandleDraft {
   status: string
   note: string
+  reply: string
 }
 
 /** 反馈处置回执：成功携带后端返回的整行；失败保留分类化原因。 */
 export type AdminFeedbackHandleResult =
   | { ok: true; row: AdminFeedbackRow }
+  | ({ ok: false } & AdminFailure)
+
+/** 反馈删除回执。 */
+export type AdminFeedbackDeleteResult =
+  | { ok: true }
   | ({ ok: false } & AdminFailure)
 
 // ── 技能管理面类型 ──────────────────────────────────────────────────────────

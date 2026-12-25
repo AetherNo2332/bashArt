@@ -104,6 +104,10 @@ export interface SendInput {
   skillIdsJson?: string;
   budgetMicrocredits?: number;
   mode?: string;
+  /** Optional per-session queued+claimed message cap enforced inside the send transaction. */
+  maxQueuePerSession?: number;
+  /** Optional per-user queued+claimed message cap across sessions enforced inside the send transaction. */
+  maxQueuePerUser?: number;
   /**
    * Per-call trusted owner answer. When omitted the injected `OwnerGate` is
    * consulted. `false` refuses new sends but a committed replay still returns

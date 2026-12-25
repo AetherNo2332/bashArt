@@ -215,6 +215,23 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 			MaxTokensPerStep:    cfg.MaxTokensPerStep,
 			MaxCostMicrocredits: cfg.MaxCostMicrocredits,
 			ContextWindow:       cfg.ContextWindow,
+			MaxToolCallsPerStep: agentgatewayapi.DefaultMaxToolCallsPerStep,
+			MaxQueuePerSession:  agentgatewayapi.DefaultMaxQueuePerSession,
+			MaxQueuePerUser:     agentgatewayapi.DefaultMaxQueuePerUser,
+		},
+		Policy: func(ctx context.Context) agentgatewayapi.AgentPolicy {
+			if p.Workbench.Slice1.Policy == nil {
+				return agentgatewayapi.AgentPolicy{}
+			}
+			setting, ok, err := p.Workbench.Slice1.Policy.Get(ctx, agentgatewayapi.KeyAgentPolicy)
+			if err != nil || !ok || len(setting.Value) == 0 {
+				return agentgatewayapi.AgentPolicy{}
+			}
+			var doc agentgatewayapi.AgentPolicy
+			if err := json.Unmarshal(setting.Value, &doc); err != nil {
+				return agentgatewayapi.AgentPolicy{}
+			}
+			return doc
 		},
 		DefinitionID:      cfg.DefinitionID,
 		DefinitionVersion: cfg.DefinitionVersion,

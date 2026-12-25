@@ -102,6 +102,7 @@ import type {
   AdminChannelModelHealth,
   AdminDeleteSummary,
   AdminFailure,
+  AdminFeedbackDeleteResult,
   AdminListPage,
   AdminLoginLogQuery,
   AdminReference,
@@ -2027,6 +2028,7 @@ export function createAdminCapabilityPorts(
           page_size: query.pageSize,
           status: query.status ?? '',
           kind: query.kind ?? '',
+          q: query.keyword,
         })
       } catch {
         // 读轴失败 / 未接通：返回 null，面板展示不可用，不把「读不到」当成空收件箱。
@@ -2045,10 +2047,23 @@ export function createAdminCapabilityPorts(
         const row = await feedbackAdmin.handleFeedback(id, {
           status: draft.status,
           admin_note: draft.note,
+          reply: draft.reply,
         })
         return { ok: true, row }
       } catch (err) {
         return feedbackHandleFailure(err)
+      }
+    },
+
+    async deleteFeedback(id: string): Promise<AdminFeedbackDeleteResult> {
+      if (feedbackAdmin === undefined || typeof feedbackAdmin.deleteFeedback !== 'function') {
+        return fallback.deleteFeedback(id)
+      }
+      try {
+        await feedbackAdmin.deleteFeedback(id)
+        return { ok: true }
+      } catch (err) {
+        return classifiedAction(err)
       }
     },
 
