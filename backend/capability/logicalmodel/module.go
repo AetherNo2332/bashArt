@@ -22,18 +22,19 @@ import (
 // Module is the logicalmodel aggregate. All mutable facts live in the injected
 // store; published revision rows are insert-only in that store.
 type Module struct {
-	store      api.Store
-	audit      api.Audit
-	channels   api.ChannelDirectory
-	groupUsers api.GroupUserCounter
-	now        func() time.Time
-	newID      func() (string, error)
-	group      *group.T
-	catalog    *catalog.T
-	routing    *routing.T
-	simulation *simulation.T
-	attempts   *attempts.T
-	defaults   api.Defaults
+	store        api.Store
+	audit        api.Audit
+	channels     api.ChannelDirectory
+	groupUsers   api.GroupUserCounter
+	frontendGate api.FrontendModelsGate
+	now          func() time.Time
+	newID        func() (string, error)
+	group        *group.T
+	catalog      *catalog.T
+	routing      *routing.T
+	simulation   *simulation.T
+	attempts     *attempts.T
+	defaults     api.Defaults
 }
 
 // New is the only constructor of capability/logicalmodel.
@@ -53,7 +54,8 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Module{store: deps.Store, audit: deps.Audit, channels: deps.Channels, groupUsers: deps.GroupUsers, now: deps.Now, newID: deps.NewID,
+	m := &Module{store: deps.Store, audit: deps.Audit, channels: deps.Channels, groupUsers: deps.GroupUsers,
+		frontendGate: deps.FrontendModelsGate, now: deps.Now, newID: deps.NewID,
 		group: groupSvc, catalog: catalogSvc, attempts: attemptSvc, defaults: unavailableDefaults{}}
 	if deps.DefaultStore != nil && deps.ValidateModel != nil {
 		defaultsSvc, err := defaultmodels.New(defaultmodels.Deps{
@@ -469,6 +471,18 @@ func (m *Module) FrontendModels(ctx context.Context) ([]api.FrontendModelSummary
 	return out, nil
 }
 
+// FrontendModelsEnabled reports the site-level switch gating the public
+// /api/models catalog. A nil injected port fails closed (false, nil); a
+// non-nil port delegates, and any read error propagates unchanged. The
+// qualified model set itself is still FrontendModels; this method only
+// resolves the on/off switch.
+func (m *Module) FrontendModelsEnabled(ctx context.Context) (bool, error) {
+	if m.frontendGate == nil {
+		return false, nil
+	}
+	return m.frontendGate.FrontendModelsEnabled(ctx)
+}
+
 // AdminModels projects active models into the narrow admin directory view.
 // It does not change model catalog ownership or expose archived rows. Route
 // availability and capability-source error classifications are derived from
@@ -640,7 +654,11 @@ func (m *Module) Resolve(ctx context.Context, modelID, groupCode string, seed in
 	return m.routing.Resolve(ctx, modelID, groupCode, seed)
 }
 
-// Create adds a validated user group.
+// Create adds a validated user group. The persisted row is returned through the
+// same read projection as Group/List/UpdateChannels: ChannelIDs/IsDefault/
+// OverrideCount/UserCount are computed facts, never a zeroed write payload. A
+// missing identity count port or a count read failure fails closed through the
+// same ErrGroupUserCounterUnavailable semantics as the read paths.
 func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api.UserGroup, error) {
 	if err := requireActor(actor); err != nil {
 		return api.UserGroup{}, err
@@ -673,7 +691,7 @@ func (m *Module) Create(ctx context.Context, actor string, g api.UserGroup) (api
 	if err := m.record(ctx, actor, "user_group.create", "user_group", saved.ID, "created user group", map[string]string{"code": saved.Code}); err != nil {
 		return api.UserGroup{}, err
 	}
-	return saved, nil
+	return m.projectGroup(ctx, saved)
 }
 
 func (m *Module) validateGroup(g *api.UserGroup) error {
@@ -702,7 +720,9 @@ func (m *Module) validateGroup(g *api.UserGroup) error {
 	return nil
 }
 
-// Update changes an existing group while protecting the default code.
+// Update changes an existing group while protecting the default code. The
+// persisted row is returned through the same read projection as Group/List/
+// UpdateChannels; see Create for the fail-closed count-port semantics.
 func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api.UserGroup, error) {
 	if err := requireActor(actor); err != nil {
 		return api.UserGroup{}, err
@@ -733,7 +753,7 @@ func (m *Module) Update(ctx context.Context, actor string, g api.UserGroup) (api
 	if err := m.record(ctx, actor, "user_group.update", "user_group", saved.ID, "updated user group", nil); err != nil {
 		return api.UserGroup{}, err
 	}
-	return saved, nil
+	return m.projectGroup(ctx, saved)
 }
 
 // Delete removes a group unless it is the protected default group or still
@@ -803,7 +823,9 @@ func (m *Module) List(ctx context.Context) ([]api.UserGroup, error) {
 // JSON is parsed here through the single existing parser instead of a second
 // hand-rolled decode. UserCount reads the injected identity port; a missing
 // port or a read failure fails closed (same occupancy semantics as Delete)
-// instead of reporting a zero count or swallowing the error.
+// instead of reporting a zero count or swallowing the error. Group, List and
+// UpdateChannels share this projection; Create and Update return through it too,
+// so a write response carries the same facts as the matching read response.
 func (m *Module) projectGroup(ctx context.Context, g api.UserGroup) (api.UserGroup, error) {
 	overrides, err := m.group.Validate(g)
 	if err != nil {
@@ -933,10 +955,11 @@ func (m *Module) Recover(ctx context.Context, taskID string, routeRun, attempts 
 }
 
 var (
-	_ api.Directory = (*Module)(nil)
-	_ api.Admin     = (*Module)(nil)
-	_ api.Router    = (*Module)(nil)
-	_ api.Groups    = (*Module)(nil)
-	_ api.Attempts  = (*Module)(nil)
-	_ api.Simulator = (*Module)(nil)
+	_ api.Directory          = (*Module)(nil)
+	_ api.Admin              = (*Module)(nil)
+	_ api.Router             = (*Module)(nil)
+	_ api.Groups             = (*Module)(nil)
+	_ api.Attempts           = (*Module)(nil)
+	_ api.Simulator          = (*Module)(nil)
+	_ api.FrontendModelsGate = (*Module)(nil)
 )

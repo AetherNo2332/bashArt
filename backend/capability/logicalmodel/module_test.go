@@ -3,6 +3,7 @@ package logicalmodel
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"bashart/backend/capability/logicalmodel/api"
@@ -680,6 +681,60 @@ func TestFrontendModelsPropagatesCatalogAndRevisionReadFailure(t *testing.T) {
 	}
 }
 
+type fakeFrontendModelsGate struct {
+	enabled bool
+	err     error
+}
+
+func (f fakeFrontendModelsGate) FrontendModelsEnabled(context.Context) (bool, error) {
+	return f.enabled, f.err
+}
+
+func TestModuleFrontendModelsEnabled(t *testing.T) {
+	ctx := context.Background()
+
+	// Nil gate fails closed: false, nil, no read failure.
+	nilModule, err := New(contracttest.NewMemory().Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled, err := nilModule.FrontendModelsEnabled(ctx)
+	if err != nil || enabled {
+		t.Fatalf("nil gate = enabled=%v err=%v, want false, nil", enabled, err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		err     error
+		want    bool
+		wantErr bool
+	}{
+		{name: "open", enabled: true, want: true},
+		{name: "closed", enabled: false, want: false},
+		{name: "read failure", err: errors.New("feature switch read failed"), wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := contracttest.NewMemory().Deps()
+			deps.FrontendModelsGate = fakeFrontendModelsGate{enabled: tc.enabled, err: tc.err}
+			module, err := New(deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			enabled, err := module.FrontendModelsEnabled(ctx)
+			if tc.wantErr {
+				if !errors.Is(err, tc.err) {
+					t.Fatalf("gate error = %v, want propagated %v", err, tc.err)
+				}
+				return
+			}
+			if err != nil || enabled != tc.want {
+				t.Fatalf("gate = enabled=%v err=%v, want %v nil", enabled, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestAdminModelsFailsClosedWhenActiveRevisionRowMissing(t *testing.T) {
 	ctx := context.Background()
 	memory := contracttest.NewMemory()
@@ -889,6 +944,134 @@ func TestGroupProjectionComputesReadFacts(t *testing.T) {
 		if item.Code == "default" && !item.IsDefault {
 			t.Fatalf("list default projection = %+v", item)
 		}
+	}
+}
+
+// TestCreateAndUpdateReturnProjectedGroupPinsWriteReadShape proves the Create
+// and Update responses carry the same read-time projection as Group/List/
+// UpdateChannels: channel_ids, is_default, override_count, user_count and the
+// USD/CNY dual rates, and each write response matches the immediately
+// following Group read field-for-field.
+func TestCreateAndUpdateReturnProjectedGroupPinsWriteReadShape(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	memory.BindGroupUserCount("vip", 4)
+	created, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "vip", Name: "VIP",
+		RatioBasisPoints: 15000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
+		AllChannels:        false,
+		ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000}]`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.IsDefault || created.OverrideCount != 1 || created.UserCount != 4 || len(created.ChannelIDs) != 0 {
+		t.Fatalf("create projection = %+v", created)
+	}
+	if created.PointsPerUSD != 7_000_000 || created.PointsPerCNY != 1_000_000 {
+		t.Fatalf("create dual currency rates = %d/%d, want 7000000/1000000", created.PointsPerUSD, created.PointsPerCNY)
+	}
+
+	readBack, err := module.Group(ctx, "vip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(created, readBack) {
+		t.Fatalf("create response differs from Group read: create=%+v read=%+v", created, readBack)
+	}
+
+	// Update keeps the same projection after the row is rewritten.
+	updated, err := module.Update(ctx, "admin", api.UserGroup{
+		ID: created.ID, Code: "vip", Name: "VIP Plus",
+		RatioBasisPoints: 16000, PointsPerUSD: 8_000_000, PointsPerCNY: 2_000_000,
+		AllChannels:        false,
+		ModelOverridesJSON: `[{"model_key":"video-x","ratio_basis_points":20000},{"model_key":"image-y","ratio_basis_points":18000}]`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.OverrideCount != 2 || updated.UserCount != 4 || updated.Name != "VIP Plus" || len(updated.ChannelIDs) != 0 {
+		t.Fatalf("update projection = %+v", updated)
+	}
+	if updated.PointsPerUSD != 8_000_000 || updated.PointsPerCNY != 2_000_000 {
+		t.Fatalf("update dual currency rates = %d/%d, want 8000000/2000000", updated.PointsPerUSD, updated.PointsPerCNY)
+	}
+	readAfterUpdate, err := module.Group(ctx, "vip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(updated, readAfterUpdate) {
+		t.Fatalf("update response differs from Group read: update=%+v read=%+v", updated, readAfterUpdate)
+	}
+
+	// The protected default group projects IsDefault=true with zero facts.
+	def, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "default", Name: "Default", RatioBasisPoints: 10000,
+		PointsPerUSD: 1, PointsPerCNY: 1, AllChannels: true, ModelOverridesJSON: "[]",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !def.IsDefault || def.UserCount != 0 || def.OverrideCount != 0 || len(def.ChannelIDs) != 0 {
+		t.Fatalf("default create projection = %+v", def)
+	}
+	defRead, err := module.Group(ctx, "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(def, defRead) {
+		t.Fatalf("default create differs from Group read: %+v vs %+v", def, defRead)
+	}
+}
+
+// TestCreateAndUpdateFailClosedWhenCountPortMissingOrFailing proves the write
+// paths reuse the read-path fail-closed semantics: a nil identity count port
+// returns ErrGroupUserCounterUnavailable, and a count read failure propagates
+// instead of reporting a zero count.
+func TestCreateAndUpdateFailClosedWhenCountPortMissingOrFailing(t *testing.T) {
+	ctx := context.Background()
+	memory := contracttest.NewMemory()
+	module, err := New(memory.Deps())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "vip", Name: "VIP", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
+		AllChannels: true, ModelOverridesJSON: "[]",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := memory.Group(ctx, "vip")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	module.groupUsers = nil
+	if _, err := module.Update(ctx, "admin", stored); !errors.Is(err, api.ErrGroupUserCounterUnavailable) {
+		t.Fatalf("update with nil count port = %v, want ErrGroupUserCounterUnavailable", err)
+	}
+	if _, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "ghost", Name: "Ghost", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
+		AllChannels: true, ModelOverridesJSON: "[]",
+	}); !errors.Is(err, api.ErrGroupUserCounterUnavailable) {
+		t.Fatalf("create with nil count port = %v, want ErrGroupUserCounterUnavailable", err)
+	}
+
+	readErr := errors.New("identity count read failed")
+	module.groupUsers = failingGroupUsers{err: readErr}
+	if _, err := module.Update(ctx, "admin", stored); !errors.Is(err, readErr) {
+		t.Fatalf("update count read failure = %v, want propagated error", err)
+	}
+	if _, err := module.Create(ctx, "admin", api.UserGroup{
+		Code: "ghost2", Name: "Ghost", RatioBasisPoints: 10000, PointsPerUSD: 1, PointsPerCNY: 1,
+		AllChannels: true, ModelOverridesJSON: "[]",
+	}); !errors.Is(err, readErr) {
+		t.Fatalf("create count read failure = %v, want propagated error", err)
 	}
 }
 

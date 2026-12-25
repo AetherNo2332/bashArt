@@ -101,6 +101,11 @@ type Deps struct {
 	// delete fails closed instead of proceeding without the occupancy check.
 	GroupUsers GroupUserCounter
 
+	// FrontendModelsGate is the site-level switch gating the public /api/models
+	// catalog. When nil the public read fails closed (disabled); any read
+	// failure propagates instead of being downgraded to the full model list.
+	FrontendModelsGate FrontendModelsGate
+
 	// DefaultStore is the model_defaults persistence port.
 	DefaultStore DefaultStore
 	// ValidateModel is the injected pure existence/enabled/capability predicate

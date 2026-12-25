@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,6 +25,10 @@ type fakeDirectory struct {
 
 	detail    api.AdminModelDetail
 	detailErr error
+
+	frontendOverride []api.FrontendModelSummary
+	modelsCalls      int
+	frontendCalls    int
 }
 
 func (f *fakeDirectory) Model(context.Context, string) (api.LogicalModel, error) {
@@ -50,6 +55,7 @@ func (f *fakeDirectory) ModelByCode(_ context.Context, code string) (api.Logical
 	return api.LogicalModel{}, api.ErrNotFound
 }
 func (f *fakeDirectory) Models(context.Context, bool) ([]api.LogicalModel, error) {
+	f.modelsCalls++
 	return f.models, nil
 }
 func (f *fakeDirectory) ModelNamesByIDs(_ context.Context, ids []string) ([]api.ModelNameProjection, error) {
@@ -66,6 +72,10 @@ func (f *fakeDirectory) ModelNamesByIDs(_ context.Context, ids []string) ([]api.
 	return out, nil
 }
 func (f *fakeDirectory) FrontendModels(context.Context) ([]api.FrontendModelSummary, error) {
+	f.frontendCalls++
+	if f.frontendOverride != nil {
+		return f.frontendOverride, nil
+	}
 	out := make([]api.FrontendModelSummary, 0, len(f.models))
 	for _, model := range f.models {
 		if !model.Enabled || model.ActiveRevisionID == "" {
@@ -184,9 +194,20 @@ func (f *fakeGroups) GroupChannels(_ context.Context, groupID string) ([]string,
 	return f.channelIDs, nil
 }
 
+type fakeFrontendGate struct {
+	enabled bool
+	err     error
+}
+
+func (f fakeFrontendGate) FrontendModelsEnabled(context.Context) (bool, error) {
+	return f.enabled, f.err
+}
+
 func TestPublicModelsReadNeedsNoAdmin(t *testing.T) {
-	h, err := New(Deps{Directory: &fakeDirectory{models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true}}},
-		Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
+	dir := &fakeDirectory{models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}},
+		revisions: map[string]api.Revision{"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`}}}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
+		Authorize: func(context.Context, *http.Request) (string, error) {
 			return "", http.ErrNoCookie
 		}})
 	if err != nil {
@@ -196,6 +217,135 @@ func TestPublicModelsReadNeedsNoAdmin(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "video-x") {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// The open list reads the qualified FrontendModels set, not the full Models catalog.
+	if dir.frontendCalls != 1 || dir.modelsCalls != 0 {
+		t.Fatalf("calls = frontend=%d models=%d, want 1/0", dir.frontendCalls, dir.modelsCalls)
+	}
+}
+
+func TestPublicModelsGateClosedReturnsEmptyArrayAndDetailNotFound(t *testing.T) {
+	dir := &fakeDirectory{models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}},
+		revisions: map[string]api.Revision{"r1": {ID: "r1", LogicalModelID: "m1", Version: 1}}}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: false},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "", http.ErrNoCookie }})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list := httptest.NewRecorder()
+	h.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/api/models", nil))
+	if list.Code != http.StatusOK || strings.TrimSpace(list.Body.String()) != "[]" {
+		t.Fatalf("closed list status=%d body=%s, want 200 []", list.Code, list.Body.String())
+	}
+	if dir.frontendCalls != 0 {
+		t.Fatalf("closed list consulted qualified set %d times", dir.frontendCalls)
+	}
+
+	detail := httptest.NewRecorder()
+	h.ServeHTTP(detail, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
+	if detail.Code != http.StatusNotFound {
+		t.Fatalf("closed detail status=%d body=%s, want 404", detail.Code, detail.Body.String())
+	}
+}
+
+func TestPublicModelsGateNilFailsClosed(t *testing.T) {
+	dir := &fakeDirectory{models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}},
+		revisions: map[string]api.Revision{"r1": {ID: "r1", LogicalModelID: "m1", Version: 1}}}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "", http.ErrNoCookie }})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list := httptest.NewRecorder()
+	h.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/api/models", nil))
+	if list.Code != http.StatusOK || strings.TrimSpace(list.Body.String()) != "[]" {
+		t.Fatalf("nil-gate list status=%d body=%s, want 200 []", list.Code, list.Body.String())
+	}
+
+	detail := httptest.NewRecorder()
+	h.ServeHTTP(detail, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
+	if detail.Code != http.StatusNotFound {
+		t.Fatalf("nil-gate detail status=%d body=%s, want 404", detail.Code, detail.Body.String())
+	}
+}
+
+func TestPublicModelsGateErrorPropagated(t *testing.T) {
+	gateErr := errors.New("feature switch read failed")
+	dir := &fakeDirectory{models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true}}}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{err: gateErr},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "", http.ErrNoCookie }})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list := httptest.NewRecorder()
+	h.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/api/models", nil))
+	if list.Code != http.StatusInternalServerError {
+		t.Fatalf("gate-error list status=%d body=%s, want 500", list.Code, list.Body.String())
+	}
+
+	detail := httptest.NewRecorder()
+	h.ServeHTTP(detail, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
+	if detail.Code != http.StatusInternalServerError {
+		t.Fatalf("gate-error detail status=%d body=%s, want 500", detail.Code, detail.Body.String())
+	}
+	if dir.frontendCalls != 0 {
+		t.Fatalf("gate error consulted qualified set %d times", dir.frontendCalls)
+	}
+}
+
+func TestPublicModelsGateOpenReturnsQualifiedSetOnly(t *testing.T) {
+	qualified := api.LogicalModel{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}
+	excluded := api.LogicalModel{ID: "m2", Code: "off-x", Name: "Off X", Enabled: false}
+	dir := &fakeDirectory{
+		models: []api.LogicalModel{qualified, excluded},
+		revisions: map[string]api.Revision{
+			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+		},
+	}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "", http.ErrNoCookie }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "video-x") || strings.Contains(rec.Body.String(), "off-x") {
+		t.Fatalf("qualified set leaked excluded model: %s", rec.Body.String())
+	}
+	if dir.frontendCalls != 1 || dir.modelsCalls != 0 {
+		t.Fatalf("calls = frontend=%d models=%d, want 1/0", dir.frontendCalls, dir.modelsCalls)
+	}
+}
+
+func TestPublicModelDetailOpenRequiresQualifiedCode(t *testing.T) {
+	dir := &fakeDirectory{
+		models: []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", Enabled: true, ActiveRevisionID: "r1"}},
+		revisions: map[string]api.Revision{
+			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
+		},
+	}
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "", http.ErrNoCookie }})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missing := httptest.NewRecorder()
+	h.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/api/models/ghost", nil))
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("unqualified detail status=%d body=%s, want 404", missing.Code, missing.Body.String())
+	}
+
+	qualified := httptest.NewRecorder()
+	h.ServeHTTP(qualified, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
+	if qualified.Code != http.StatusOK || !strings.Contains(qualified.Body.String(), `"code":"video-x"`) {
+		t.Fatalf("qualified detail status=%d body=%s", qualified.Code, qualified.Body.String())
 	}
 }
 
@@ -218,9 +368,10 @@ func TestPublicModelDetailReadsActiveRevision(t *testing.T) {
 	dir := &fakeDirectory{models: []api.LogicalModel{model}, revisions: map[string]api.Revision{
 		"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
 	}}
-	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
-		return "", http.ErrNoCookie
-	}})
+	h, err := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
+		Authorize: func(context.Context, *http.Request) (string, error) {
+			return "", http.ErrNoCookie
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,13 +385,15 @@ func TestPublicModelDetailReadsActiveRevision(t *testing.T) {
 
 func TestPublicModelDetailRevisionReadFailurePropagated(t *testing.T) {
 	dir := &fakeDirectory{
-		models:    []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", ActiveRevisionID: "r1"}},
-		revisions: map[string]api.Revision{},
-		revErr:    api.ErrNotFound,
+		models:           []api.LogicalModel{{ID: "m1", Code: "video-x", Name: "Video X", ActiveRevisionID: "r1"}},
+		revisions:        map[string]api.Revision{},
+		revErr:           api.ErrNotFound,
+		frontendOverride: []api.FrontendModelSummary{{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video"}},
 	}
-	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
-		return "", http.ErrNoCookie
-	}})
+	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
+		Authorize: func(context.Context, *http.Request) (string, error) {
+			return "", http.ErrNoCookie
+		}})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
 	if rec.Code != http.StatusNotFound {
@@ -254,11 +407,13 @@ func TestPublicModelDetailRoutesReadFailurePropagated(t *testing.T) {
 		revisions: map[string]api.Revision{
 			"r1": {ID: "r1", LogicalModelID: "m1", Version: 1, CapabilitySpecJSON: `{"capability":"video"}`},
 		},
-		routesErr: api.ErrNotFound,
+		routesErr:        api.ErrNotFound,
+		frontendOverride: []api.FrontendModelSummary{{ID: "m1", Code: "video-x", Name: "Video X", Capability: "video"}},
 	}
-	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, Authorize: func(context.Context, *http.Request) (string, error) {
-		return "", http.ErrNoCookie
-	}})
+	h, _ := New(Deps{Directory: dir, Admin: &fakeAdmin{}, Groups: &fakeGroups{}, FrontendGate: fakeFrontendGate{enabled: true},
+		Authorize: func(context.Context, *http.Request) (string, error) {
+			return "", http.ErrNoCookie
+		}})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/models/video-x", nil))
 	if rec.Code != http.StatusNotFound {

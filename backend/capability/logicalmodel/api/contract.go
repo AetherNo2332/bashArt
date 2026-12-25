@@ -450,6 +450,16 @@ type Simulator interface {
 	Simulate(ctx context.Context, actor, modelID string, intent SimulationIntent) (SimulationResult, error)
 }
 
+// FrontendModelsGate is the narrow port through which the public /api/models
+// read surface observes the site-level frontendModelsEnabled switch. The
+// switch itself lives in policysettings; logicalmodel reads no setting table
+// and imports no policysettings contract. Assembly supplies the adapter. A
+// nil port fails closed: the public catalog reads as disabled instead of
+// being widened to the full model list.
+type FrontendModelsGate interface {
+	FrontendModelsEnabled(ctx context.Context) (bool, error)
+}
+
 // Directory is the read-side catalog.
 type Directory interface {
 	Model(ctx context.Context, id string) (LogicalModel, error)

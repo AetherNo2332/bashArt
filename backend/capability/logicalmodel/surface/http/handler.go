@@ -31,18 +31,24 @@ type Deps struct {
 	// Simulator is the admin route-simulation port. It is nil-safe at
 	// construction: /simulate fails closed with 503 when not wired.
 	Simulator api.Simulator
+	// FrontendGate gates the public /api/models catalog on the site-level
+	// frontendModelsEnabled switch. A nil gate fails closed (catalog read as
+	// disabled); a gate read failure is propagated instead of widening the
+	// public list. /admin/* paths do not consult this gate.
+	FrontendGate api.FrontendModelsGate
 }
 
 // Handler serves the public catalog, the user model defaults and the admin
 // routing/configuration surface.
 type Handler struct {
-	directory api.Directory
-	admin     api.Admin
-	groups    api.Groups
-	authorize func(context.Context, *http.Request) (string, error)
-	defaults  api.Defaults
-	principal func(r *http.Request) (userID string, err error)
-	simulator api.Simulator
+	directory    api.Directory
+	admin        api.Admin
+	groups       api.Groups
+	authorize    func(context.Context, *http.Request) (string, error)
+	defaults     api.Defaults
+	principal    func(r *http.Request) (userID string, err error)
+	simulator    api.Simulator
+	frontendGate api.FrontendModelsGate
 }
 
 // New validates every dependency. Defaults, Principal and Simulator are
@@ -53,20 +59,55 @@ func New(deps Deps) (*Handler, error) {
 		return nil, errors.New("logicalmodel/http: Directory, Admin, Groups and Authorize are required")
 	}
 	return &Handler{directory: deps.Directory, admin: deps.Admin, groups: deps.Groups,
-		authorize: deps.Authorize, defaults: deps.Defaults, principal: deps.Principal, simulator: deps.Simulator}, nil
+		authorize: deps.Authorize, defaults: deps.Defaults, principal: deps.Principal,
+		simulator: deps.Simulator, frontendGate: deps.FrontendGate}, nil
 }
 
 // ServeHTTP dispatches public reads and authorized admin writes.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	if path == "/api/models" && r.Method == http.MethodGet {
-		models, err := h.directory.Models(r.Context(), false)
+		enabled, err := h.frontendEnabled(r.Context())
+		if err != nil {
+			writeResultStatus(w, http.StatusOK, nil, err)
+			return
+		}
+		if !enabled {
+			writeResultStatus(w, http.StatusOK, []api.FrontendModelSummary{}, nil)
+			return
+		}
+		models, err := h.directory.FrontendModels(r.Context())
 		writeResultStatus(w, http.StatusOK, models, err)
 		return
 	}
 	if strings.HasPrefix(path, "/api/models/") && r.Method == http.MethodGet {
 		code := strings.TrimPrefix(path, "/api/models/")
 		if code == "" || strings.Contains(code, "/") {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
+		}
+		enabled, err := h.frontendEnabled(r.Context())
+		if err != nil {
+			writeResultStatus(w, http.StatusOK, nil, err)
+			return
+		}
+		if !enabled {
+			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
+			return
+		}
+		summaries, err := h.directory.FrontendModels(r.Context())
+		if err != nil {
+			writeResultStatus(w, http.StatusOK, nil, err)
+			return
+		}
+		qualified := false
+		for _, summary := range summaries {
+			if summary.Code == code {
+				qualified = true
+				break
+			}
+		}
+		if !qualified {
 			writeError(w, http.StatusNotFound, "logicalmodel.not_found", "not found")
 			return
 		}
@@ -107,6 +148,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.adminRequest(w, r, path, actor)
+}
+
+// frontendEnabled resolves the public catalog switch. A nil gate fails closed
+// (false, nil); a gate read error propagates unchanged so the surface never
+// downgrades to the full model list or fabricates data.
+func (h *Handler) frontendEnabled(ctx context.Context) (bool, error) {
+	if h.frontendGate == nil {
+		return false, nil
+	}
+	return h.frontendGate.FrontendModelsEnabled(ctx)
 }
 
 // defaultResolveDTO is the wire shape of a resolved default. An unset default
