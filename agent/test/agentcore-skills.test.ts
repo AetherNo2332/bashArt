@@ -337,6 +337,26 @@ test("skills (Option B): empty request freezes only default-source skills from p
   assert.deepEqual(resolveSendWireDefaults(userOnlyProfile, { skill_ids: [] }).skill_ids, []);
 });
 
+test("skills (regression): createSnapshotBuilder({ platform }) without staticProfile inherits live profile skills", async () => {
+  const profileSkills: ResolvedSkill[] = [
+    { id: "def-1", name: "Default One", source: "default", instructions: "End with [DEF-1]." },
+    { id: "usr-1", name: "User One", source: "user", instructions: "Start with [USR-1]." },
+  ];
+  const fake = makePlatform(makeProfile({ skills: profileSkills }));
+  const builder = createSnapshotBuilder({ platform: fake.platform });
+
+  const builtDefault = await builder(buildInput(fake.platform, { message: { skillIdsJson: '["def-1"]' } }));
+  const defPrompt = (builtDefault as { systemPrompt?: string }).systemPrompt ?? "";
+  assert.ok(defPrompt.includes("End with [DEF-1]."));
+  assert.equal(defPrompt.includes("Start with [USR-1]."), false);
+  assert.equal(builtDefault.snapshotJson.includes("[DEF-1]"), false);
+
+  const builtUser = await builder(buildInput(fake.platform, { message: { skillIdsJson: '["usr-1"]' } }));
+  const usrPrompt = (builtUser as { systemPrompt?: string }).systemPrompt ?? "";
+  assert.ok(usrPrompt.includes("Start with [USR-1]."));
+  assert.equal(usrPrompt.includes("End with [DEF-1]."), false);
+});
+
 test("skills (recovery): revoked skill fails closed cleanly inside executeClaimedRun via invalid_value", async () => {
   const { BridgeError } = await import("../src/bridge.js");
   const { executeClaimedRun } = await import("../src/worker/run.js");

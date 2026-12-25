@@ -294,7 +294,10 @@ export function createSnapshotBuilder(options: SnapshotBuilderOptions = {}): Bui
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw new AgentCoreError("invalid_input", "snapshot builder options must be an object");
   }
-  const staticProfile = resolveStaticProfile(options.staticProfile);
+  // Validate overrides eagerly at construction, but forward the raw override so
+  // omitted `skills` / `resolvedSkills` still inherit live skills from profile().
+  resolveStaticProfile(options.staticProfile);
+  const rawStaticProfile = options.staticProfile;
   const platform = options.platform;
   if (platform !== undefined && (typeof platform !== "object" || platform === null || typeof platform.profile !== "function")) {
     throw new AgentCoreError("invalid_input", "snapshot builder platform must expose profile()");
@@ -302,7 +305,7 @@ export function createSnapshotBuilder(options: SnapshotBuilderOptions = {}): Bui
   return async (input: SnapshotBuildRequest): Promise<BuiltSnapshot> => {
     return buildInitialSnapshot(input, {
       ...(platform !== undefined ? { platform } : {}),
-      staticProfile,
+      ...(rawStaticProfile !== undefined ? { staticProfile: rawStaticProfile } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
     });
   };
