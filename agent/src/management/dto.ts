@@ -177,6 +177,9 @@ export interface SessionMessageDTO {
   created_at: string;
   /** User messages: stored message status (`queued` | `claimed` | `completed`). */
   status?: string;
+  /** User messages: model and reasoning level submitted with this message, when recorded. */
+  model_id?: string;
+  reasoning_level?: string;
   /** Assistant messages: owning run id and raw run status. */
   run_id?: string;
   run_status?: string;

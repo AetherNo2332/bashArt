@@ -61,7 +61,7 @@ export interface AgentConversationActions {
   messages: Store['messages']
   expandedReasoning: Store['expandedReasoning']
   toggleReasoning: (id: string) => void
-  resetConversation: () => void
+  resetConversation: (options?: { clearPreferences?: boolean }) => void
 
   draft: string
   setDraft: (text: string) => void
@@ -100,7 +100,7 @@ export interface AgentConversationActions {
   modelId: string | undefined
   setModelId: (id: string | undefined) => void
   reasoningLevel: string
-  setReasoningLevel: (level: string) => void
+  setReasoningLevel: (level: string, options?: { explicit?: boolean }) => void
   permissionMode: Store['permissionMode']
   setPermissionMode: (mode: Store['permissionMode']) => void
   skillIds: Store['skillIds']
@@ -328,7 +328,9 @@ export function useAgentConversation(args: {
     const allowed = reasoningLevelsForModel(model?.reasoning) as string[]
     if (allowed.includes(reasoningLevel)) return
     const preferred = model?.reasoning?.default
-    setReasoningLevel(typeof preferred === 'string' && allowed.includes(preferred) ? preferred : 'off')
+    setReasoningLevel(typeof preferred === 'string' && allowed.includes(preferred) ? preferred : 'off', {
+      explicit: false,
+    })
   }, [models, modelId, reasoningLevel, setReasoningLevel])
 
   // 会话 / 声明范围变化：真实队列可用时读取服务端队列；旧队列读取随 effect 作废。
@@ -632,11 +634,11 @@ export function useAgentConversation(args: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [connected, runId, runRetryNonce])
 
-  const resetConversation = () => {
+  const resetConversation = (options?: { clearPreferences?: boolean }) => {
     abortSessionRequests()
     setDataLoading(false)
     setDataError(null)
-    resetConversationStore()
+    resetConversationStore(options)
   }
 
   const switchSession = (targetSessionId: string) => {
@@ -670,6 +672,8 @@ export function useAgentConversation(args: {
         setDataLoading(false)
         setDataError(null)
         setSessionId(snapshot.sessionId)
+        if (snapshot.modelId) setModelId(snapshot.modelId)
+        if (snapshot.reasoningLevel) setReasoningLevel(snapshot.reasoningLevel, { explicit: true })
         setMessages(snapshot.messages)
         setApproval(snapshot.approval)
         setContext(snapshot.context)

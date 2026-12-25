@@ -487,7 +487,7 @@ describe('AgentPageHost 整页工作区', () => {
       expect(calls.send[0]?.request).toMatchObject({
         mode: 'interject',
         modelId: 'text-a',
-        reasoningLevel: 'off',
+        reasoningLevel: 'low',
       })
 
       // 整页头部不露技能按钮；设置视图隐藏假权限段、技能段与头部技能启用计数。

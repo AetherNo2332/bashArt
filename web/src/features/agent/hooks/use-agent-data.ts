@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { useStore } from 'zustand'
 import { isUnavailableTransport } from '../api/unavailable-ports'
 import type { AgentPorts } from '../api/ports'
+import { reasoningLevelsForModel } from '../model/reasoning-options'
 import { useAgentStore, type AgentStoreApi } from '../model/store'
 import type { AgentPanelDeclaration } from '../model/types'
 
@@ -50,6 +51,7 @@ export function useAgentData(args: {
   const setSessionId = useStore(dataStore, (state) => state.setSessionId)
   const setRun = useStore(dataStore, (state) => state.setRun)
   const setModelId = useStore(dataStore, (state) => state.setModelId)
+  const setReasoningLevel = useStore(dataStore, (state) => state.setReasoningLevel)
   const setMessages = useStore(dataStore, (state) => state.setMessages)
   const setApproval = useStore(dataStore, (state) => state.setApproval)
   const setContext = useStore(dataStore, (state) => state.setContext)
@@ -71,11 +73,20 @@ export function useAgentData(args: {
       .then((list) => {
         if (cancelled) return
         setModels(list)
-        const current = dataStore.getState().modelId
+        const state = dataStore.getState()
+        const current = state.modelId
         if (list.length === 0) {
           if (current !== undefined) setModelId(undefined)
-        } else if (current === undefined || !list.some((model) => model.id === current)) {
-          setModelId(list[0]?.id)
+          return
+        }
+        const resolved =
+          current !== undefined ? list.find((model) => model.id === current) ?? list[0] : list[0]
+        if (resolved && resolved.id !== current) setModelId(resolved.id)
+        if (!state.reasoningExplicit && resolved) {
+          const allowed = reasoningLevelsForModel(resolved.reasoning) as string[]
+          const preferred = resolved.reasoning?.default
+          const next = typeof preferred === 'string' && allowed.includes(preferred) ? preferred : 'off'
+          if (next !== state.reasoningLevel) setReasoningLevel(next, { explicit: false })
         }
       })
       .catch(() => {
@@ -114,6 +125,7 @@ export function useAgentData(args: {
     dataStore,
     shouldLoadSkills,
     setModelId,
+    setReasoningLevel,
     setModels,
     setSkills,
     setSessions,
@@ -145,6 +157,8 @@ export function useAgentData(args: {
           setSessionId(snapshot.sessionId)
           if (snapshot.run) setRun(snapshot.run.runId, snapshot.run.status)
           else setRun(null, null)
+          if (snapshot.modelId) setModelId(snapshot.modelId)
+          if (snapshot.reasoningLevel) setReasoningLevel(snapshot.reasoningLevel, { explicit: true })
           setMessages(snapshot.messages)
           setApproval(snapshot.approval)
           setContext(snapshot.context)
@@ -177,6 +191,8 @@ export function useAgentData(args: {
         setDataLoading(false)
         setSessionId(snapshot.sessionId)
         if (snapshot.run) setRun(snapshot.run.runId, snapshot.run.status)
+        if (snapshot.modelId) setModelId(snapshot.modelId)
+        if (snapshot.reasoningLevel) setReasoningLevel(snapshot.reasoningLevel, { explicit: true })
         setMessages(snapshot.messages)
         setApproval(snapshot.approval)
         setContext(snapshot.context)

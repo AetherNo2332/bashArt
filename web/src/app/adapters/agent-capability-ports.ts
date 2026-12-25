@@ -312,13 +312,17 @@ function toSessionTrace(dto: AgentSessionTraceDTO): { stats: AgentTraceStats; ro
  * Load the full stored transcript page by page. Partial assistant turns of
  * non-terminal runs are deliberately left out: after mount the existing live
  * path replays that run's SSE events from seq 0 and rebuilds the same turn.
+ * Also extracts the model/reasoning selection from the newest user message
+ * that recorded either field so switching sessions restores it.
  */
 async function loadSessionMessages(
   management: AgentManagementPort,
   sessionId: string,
   signal?: AbortSignal,
-): Promise<AgentMessage[]> {
+): Promise<{ messages: AgentMessage[]; modelId?: string; reasoningLevel?: string }> {
   const messages: AgentMessage[] = []
+  let lastModelId: string | undefined
+  let lastReasoningLevel: string | undefined
   let cursor: string | undefined
   for (let pageIndex = 0; pageIndex < MAX_MESSAGE_PAGES; pageIndex += 1) {
     const page = await management.sessionMessages(
@@ -327,6 +331,15 @@ async function loadSessionMessages(
       signal,
     )
     for (const dto of page.messages) {
+      if (dto.kind === 'user') {
+        const modelId = typeof dto.model_id === 'string' ? dto.model_id.trim() : ''
+        const reasoningLevel =
+          typeof dto.reasoning_level === 'string' ? dto.reasoning_level.trim() : ''
+        if (modelId !== '' || reasoningLevel !== '') {
+          lastModelId = modelId !== '' ? modelId : undefined
+          lastReasoningLevel = reasoningLevel !== '' ? reasoningLevel : undefined
+        }
+      }
       if (dto.kind === 'assistant') {
         const status = dto.run_status !== undefined ? toRunStatus(dto.run_status) : 'running'
         if (!isTerminalRunStatus(status)) continue
@@ -336,7 +349,11 @@ async function loadSessionMessages(
     if (!page.next_cursor || page.next_cursor === cursor) break
     cursor = page.next_cursor
   }
-  return messages
+  return {
+    messages,
+    ...(lastModelId !== undefined ? { modelId: lastModelId } : {}),
+    ...(lastReasoningLevel !== undefined ? { reasoningLevel: lastReasoningLevel } : {}),
+  }
 }
 
 function pendingApproval(approvals: readonly AgentApprovalViewDTO[]): AgentApprovalSnapshot | null {
@@ -589,8 +606,13 @@ export function createAgentCapabilityPorts(
 
     // 三个只读投影各自独立降级：任一读轴失败不拖空其他真实数据。
     let messages: AgentMessage[] = []
+    let lastModelId: string | undefined
+    let lastReasoningLevel: string | undefined
     try {
-      messages = await loadSessionMessages(management, sessionId, signal)
+      const loaded = await loadSessionMessages(management, sessionId, signal)
+      messages = loaded.messages
+      lastModelId = loaded.modelId
+      lastReasoningLevel = loaded.reasoningLevel
     } catch (error) {
       if (signal?.aborted) throw error
     }
@@ -617,6 +639,8 @@ export function createAgentCapabilityPorts(
       capabilities: { available: false, permissionModes: [], skills: [], writeTools: [] },
       trace,
       ...(run && !isTerminalRunStatus(run.status) ? { run } : {}),
+      ...(lastModelId !== undefined ? { modelId: lastModelId } : {}),
+      ...(lastReasoningLevel !== undefined ? { reasoningLevel: lastReasoningLevel } : {}),
     }
   }
 

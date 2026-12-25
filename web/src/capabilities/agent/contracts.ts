@@ -134,6 +134,8 @@ export interface AgentSessionMessageDTO {
   text: string
   created_at: string
   status?: string
+  model_id?: string
+  reasoning_level?: string
   run_id?: string
   run_status?: string
   error?: AgentRunErrorDTO

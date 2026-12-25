@@ -1332,4 +1332,42 @@ describe('createAgentCapabilityPorts', () => {
       ],
     })
   })
+
+  test('loadSession 从最新记录了选择的用户消息恢复 modelId 与 reasoningLevel', async () => {
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        getSession: async () => session({ id: 's-pref' }),
+        sessionMessages: async () => ({
+          messages: [
+            {
+              id: 'm1',
+              session_id: 's-pref',
+              kind: 'user',
+              author: 'user',
+              text: 'first',
+              created_at: '2026-12-20T00:00:00Z',
+              status: 'completed',
+              model_id: 'deepseek-flash',
+              reasoning_level: 'low',
+            },
+            {
+              id: 'm2',
+              session_id: 's-pref',
+              kind: 'user',
+              author: 'user',
+              text: 'second',
+              created_at: '2026-12-20T00:01:00Z',
+              status: 'completed',
+              model_id: 'qwen4-35b-a3b',
+              reasoning_level: 'high',
+            },
+          ],
+        }),
+      }),
+      { accountScope: 'u1' },
+    )
+    const snapshot = await ports.transport.loadSession?.('s-pref')
+    expect(snapshot?.modelId).toBe('qwen4-35b-a3b')
+    expect(snapshot?.reasoningLevel).toBe('high')
+  })
 })

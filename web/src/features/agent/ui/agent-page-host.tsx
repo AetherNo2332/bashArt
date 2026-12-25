@@ -97,7 +97,7 @@ export function AgentPageHost(props: AgentPageHostProps) {
     scopeRef.current = props.ports.accountScope
     startedKeyRef.current = null
     createdSessionIdRef.current = ''
-    conversation.resetConversation()
+    conversation.resetConversation({ clearPreferences: true })
     onExitHomeRef.current?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.ports.accountScope])
