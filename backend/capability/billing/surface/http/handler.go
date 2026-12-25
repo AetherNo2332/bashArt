@@ -35,6 +35,11 @@ type Deps struct {
 	// AdminAccounts projects billing-owned account snapshots for a bounded
 	// set of user IDs. It is required: a nil port fails closed in New.
 	AdminAccounts api.AdminAccountsReader
+	// MetricsReader aggregates the administrator cost/profit overview from
+	// the frozen order and cost snapshots. It is an optional port: a nil
+	// value means the overview is not yet wired. Only the metrics route
+	// fails closed (503) when the port is missing; New still constructs.
+	MetricsReader api.AdminOrderMetricsReader
 	// UserID resolves the authenticated caller from the request (session
 	// cookie or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -50,6 +55,7 @@ type Handler struct {
 	orders              api.OrderManager
 	admin               api.AdminRead
 	adminAccountsReader api.AdminAccountsReader
+	metricsReader       api.AdminOrderMetricsReader
 	userID              func(*http.Request) (string, bool)
 	adminActor          func(*http.Request) (string, error)
 }
@@ -76,6 +82,7 @@ func New(deps Deps) (*Handler, error) {
 		orders:              deps.Orders,
 		admin:               deps.Admin,
 		adminAccountsReader: deps.AdminAccounts,
+		metricsReader:       deps.MetricsReader,
 		userID:              deps.UserID,
 		adminActor:          deps.AdminActor,
 	}, nil
@@ -100,6 +107,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.adminAccounts(w, r)
 	case "/billing/admin/orders":
 		h.adminOrders(w, r)
+	case "/billing/admin/orders/metrics":
+		h.adminOrderMetrics(w, r)
 	case "/billing/admin/orders/resolve-batch":
 		h.adminResolveBatch(w, r)
 	case "/billing/orders":
@@ -158,7 +167,238 @@ func (h *Handler) adminOrders(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, &result)
+	wire := orderWirePage{
+		Total:    result.Total,
+		Page:     result.Page,
+		PageSize: result.PageSize,
+	}
+	for _, order := range result.Orders {
+		wire.Orders = append(wire.Orders, orderWireFrom(order))
+	}
+	writeJSON(w, http.StatusOK, &wire)
+}
+
+// orderWireOrder is the administrator order-list HTTP projection. Every legacy
+// field keeps its historical PascalCase wire key (the admin adapter already
+// consumes those names); only the model facts are projected to snake_case
+// (model_key / model_code / model_name). The internal routing ids (logical
+// model id, channel id, channel model id) are persisted but are not exposed on
+// this wire.
+type orderWireOrder struct {
+	ID                                   string    `json:"ID"`
+	UserID                               string    `json:"UserID"`
+	Capability                           string    `json:"Capability"`
+	Status                               string    `json:"Status"`
+	BillingMode                          string    `json:"BillingMode"`
+	UsageAvailable                       bool      `json:"UsageAvailable"`
+	ReservedMicrocredits                 big.Int   `json:"ReservedMicrocredits"`
+	ActualMicrocredits                   big.Int   `json:"ActualMicrocredits"`
+	RefundedMicrocredits                 big.Int   `json:"RefundedMicrocredits"`
+	ChargeLimitSet                       bool      `json:"ChargeLimitSet"`
+	ChargeLimitMicrocredits              big.Int   `json:"ChargeLimitMicrocredits"`
+	MultiplierBPS                        int64     `json:"MultiplierBPS"`
+	ProviderReqID                        string    `json:"ProviderReqID"`
+	IdempotencyKey                       string    `json:"IdempotencyKey"`
+	UncertainReason                      string    `json:"UncertainReason"`
+	RefundIdempotencyKey                 string    `json:"RefundIdempotencyKey"`
+	PriceTierID                          string    `json:"PriceTierID"`
+	PriceTierVersion                     int64     `json:"PriceTierVersion"`
+	UserGroup                            string    `json:"UserGroup"`
+	PriceCurrency                        string    `json:"PriceCurrency"`
+	CurrencyRateMicrocredits             big.Int   `json:"CurrencyRateMicrocredits"`
+	VideoFormulaTokens                   int64     `json:"VideoFormulaTokens"`
+	ReferenceVideoDurationMillis         int64     `json:"ReferenceVideoDurationMillis"`
+	ReferenceVideoPixels                 int64     `json:"ReferenceVideoPixels"`
+	InputTokenPriceMicrocredits          big.Int   `json:"InputTokenPriceMicrocredits"`
+	OutputTokenPriceMicrocredits         big.Int   `json:"OutputTokenPriceMicrocredits"`
+	CachedTokenPriceMicrocredits         big.Int   `json:"CachedTokenPriceMicrocredits"`
+	CacheWriteTokenPriceMicrocredits     big.Int   `json:"CacheWriteTokenPriceMicrocredits"`
+	UnitPriceMicrocredits                big.Int   `json:"UnitPriceMicrocredits"`
+	CostInputTokenPriceMicrocredits      *big.Int  `json:"CostInputTokenPriceMicrocredits"`
+	CostOutputTokenPriceMicrocredits     *big.Int  `json:"CostOutputTokenPriceMicrocredits"`
+	CostCachedTokenPriceMicrocredits     *big.Int  `json:"CostCachedTokenPriceMicrocredits"`
+	CostCacheWriteTokenPriceMicrocredits *big.Int  `json:"CostCacheWriteTokenPriceMicrocredits"`
+	CostUnitPriceMicrocredits            *big.Int  `json:"CostUnitPriceMicrocredits"`
+	CostCurrency                         string    `json:"CostCurrency"`
+	CostCurrencyRateMicrocredits         *big.Int  `json:"CostCurrencyRateMicrocredits"`
+	InputTokens                          int64     `json:"InputTokens"`
+	OutputTokens                         int64     `json:"OutputTokens"`
+	CachedTokens                         int64     `json:"CachedTokens"`
+	CacheWriteTokens                     int64     `json:"CacheWriteTokens"`
+	ActualDurationMillis                 int64     `json:"ActualDurationMillis"`
+	StartedAt                            time.Time `json:"StartedAt"`
+	SettledAt                            time.Time `json:"SettledAt"`
+	RefundedAt                           time.Time `json:"RefundedAt"`
+	CreatedAt                            time.Time `json:"CreatedAt"`
+	UpdatedAt                            time.Time `json:"UpdatedAt"`
+	ModelKey                             string    `json:"model_key"`
+	ModelCode                            string    `json:"model_code"`
+	ModelName                            string    `json:"model_name"`
+	// CostMicrocredits is the read-time per-order cost projection; nil encodes
+	// explicit null (unknown), not zero.
+	CostMicrocredits *big.Int `json:"cost_microcredits"`
+}
+
+type orderWirePage struct {
+	Orders   []orderWireOrder `json:"Orders"`
+	Total    int64            `json:"Total"`
+	Page     int              `json:"Page"`
+	PageSize int              `json:"PageSize"`
+}
+
+func orderWireFrom(order api.Order) orderWireOrder {
+	return orderWireOrder{
+		ID:                                   order.ID,
+		UserID:                               order.UserID,
+		Capability:                           order.Capability,
+		Status:                               order.Status,
+		BillingMode:                          order.BillingMode,
+		UsageAvailable:                       order.UsageAvailable,
+		ReservedMicrocredits:                 order.ReservedMicrocredits,
+		ActualMicrocredits:                   order.ActualMicrocredits,
+		RefundedMicrocredits:                 order.RefundedMicrocredits,
+		ChargeLimitSet:                       order.ChargeLimitSet,
+		ChargeLimitMicrocredits:              order.ChargeLimitMicrocredits,
+		MultiplierBPS:                        order.MultiplierBPS,
+		ProviderReqID:                        order.ProviderReqID,
+		IdempotencyKey:                       order.IdempotencyKey,
+		UncertainReason:                      order.UncertainReason,
+		RefundIdempotencyKey:                 order.RefundIdempotencyKey,
+		PriceTierID:                          order.PriceTierID,
+		PriceTierVersion:                     order.PriceTierVersion,
+		UserGroup:                            order.UserGroup,
+		PriceCurrency:                        order.PriceCurrency,
+		CurrencyRateMicrocredits:             order.CurrencyRateMicrocredits,
+		VideoFormulaTokens:                   order.VideoFormulaTokens,
+		ReferenceVideoDurationMillis:         order.ReferenceVideoDurationMillis,
+		ReferenceVideoPixels:                 order.ReferenceVideoPixels,
+		InputTokenPriceMicrocredits:          order.InputTokenPriceMicrocredits,
+		OutputTokenPriceMicrocredits:         order.OutputTokenPriceMicrocredits,
+		CachedTokenPriceMicrocredits:         order.CachedTokenPriceMicrocredits,
+		CacheWriteTokenPriceMicrocredits:     order.CacheWriteTokenPriceMicrocredits,
+		UnitPriceMicrocredits:                order.UnitPriceMicrocredits,
+		CostInputTokenPriceMicrocredits:      order.CostInputTokenPriceMicrocredits,
+		CostOutputTokenPriceMicrocredits:     order.CostOutputTokenPriceMicrocredits,
+		CostCachedTokenPriceMicrocredits:     order.CostCachedTokenPriceMicrocredits,
+		CostCacheWriteTokenPriceMicrocredits: order.CostCacheWriteTokenPriceMicrocredits,
+		CostUnitPriceMicrocredits:            order.CostUnitPriceMicrocredits,
+		CostCurrency:                         order.CostCurrency,
+		CostCurrencyRateMicrocredits:         order.CostCurrencyRateMicrocredits,
+		InputTokens:                          order.InputTokens,
+		OutputTokens:                         order.OutputTokens,
+		CachedTokens:                         order.CachedTokens,
+		CacheWriteTokens:                     order.CacheWriteTokens,
+		ActualDurationMillis:                 order.ActualDurationMillis,
+		StartedAt:                            order.StartedAt,
+		SettledAt:                            order.SettledAt,
+		RefundedAt:                           order.RefundedAt,
+		CreatedAt:                            order.CreatedAt,
+		UpdatedAt:                            order.UpdatedAt,
+		ModelKey:                             order.ModelKey,
+		ModelCode:                            order.ModelCode,
+		ModelName:                            order.ModelName,
+		CostMicrocredits:                     order.CostMicrocredits,
+	}
+}
+
+// metricsWireBucket is the read-only HTTP projection of one metrics bucket. The
+// capability layer keeps the money totals in big.Int; the surface projects them
+// to int64 microcredits for the wire (a settled order's total is several orders
+// of magnitude below int64 range). BPS figures are already whole int64 values.
+type metricsWireBucket struct {
+	Orders              int64    `json:"orders"`
+	SettledOrders       int64    `json:"settled_orders"`
+	RevenueMicrocredits int64    `json:"revenue_microcredits"`
+	KnownCostOrders     int64    `json:"known_cost_orders"`
+	UnknownCostOrders   int64    `json:"unknown_cost_orders"`
+	CostMicrocredits    int64    `json:"cost_microcredits"`
+	ProfitMicrocredits  int64    `json:"profit_microcredits"`
+	ProfitMarginBPS     int64    `json:"profit_margin_bps"`
+	CostCoverageBPS     int64    `json:"cost_coverage_bps"`
+	CostCurrencies      []string `json:"cost_currencies"`
+	MixedCurrencies     bool     `json:"mixed_currencies"`
+}
+
+type metricsWireGroup struct {
+	Capability string `json:"capability"`
+	metricsWireBucket
+}
+
+type metricsWireModelGroup struct {
+	ModelKey  string `json:"model_key"`
+	ModelCode string `json:"model_code"`
+	ModelName string `json:"model_name"`
+	metricsWireBucket
+}
+
+type metricsWireResult struct {
+	Total       metricsWireBucket       `json:"total"`
+	Groups      []metricsWireGroup      `json:"groups"`
+	ModelGroups []metricsWireModelGroup `json:"model_groups"`
+}
+
+// metricsWireBucket projects one capability-layer bucket onto the wire shape.
+func metricsWireBucketFrom(b api.OrderMetricsBucket) metricsWireBucket {
+	return metricsWireBucket{
+		Orders:              b.Orders,
+		SettledOrders:       b.SettledOrders,
+		RevenueMicrocredits: b.RevenueMicrocredits.Int64(),
+		KnownCostOrders:     b.KnownCostOrders,
+		UnknownCostOrders:   b.UnknownCostOrders,
+		CostMicrocredits:    b.CostMicrocredits.Int64(),
+		ProfitMicrocredits:  b.ProfitMicrocredits.Int64(),
+		ProfitMarginBPS:     b.ProfitMarginBPS,
+		CostCoverageBPS:     b.CostCoverageBPS,
+		CostCurrencies:      b.CostCurrencies,
+		MixedCurrencies:     b.MixedCurrencies,
+	}
+}
+
+// adminOrderMetrics aggregates the read-only administrator cost/profit overview
+// over the frozen order and cost snapshots. It is administrator-gated and
+// read-only: no catalog, current price or persisted totals table is consulted.
+// The from/to dates and the capability filter are validated by the reader; an
+// invalid range maps to ErrInvalidRequest (400).
+func (h *Handler) adminOrderMetrics(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.requireAdmin(w, r); !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, "GET")
+		return
+	}
+	if h.metricsReader == nil {
+		// Optional port not yet wired: fail closed on this route only, never
+		// touching a store or another port.
+		writeClassified(w, api.ErrStoreUnavailable)
+		return
+	}
+	params := r.URL.Query()
+	result, err := h.metricsReader.OrderMetrics(r.Context(), api.OrderMetricsQuery{
+		Capability: params.Get("capability"),
+		From:       params.Get("from"),
+		To:         params.Get("to"),
+	})
+	if err != nil {
+		writeClassified(w, err)
+		return
+	}
+	wire := metricsWireResult{Total: metricsWireBucketFrom(result.Total)}
+	for _, group := range result.Groups {
+		wire.Groups = append(wire.Groups, metricsWireGroup{
+			Capability:        group.Capability,
+			metricsWireBucket: metricsWireBucketFrom(group.OrderMetricsBucket),
+		})
+	}
+	for _, group := range result.ModelGroups {
+		wire.ModelGroups = append(wire.ModelGroups, metricsWireModelGroup{
+			ModelKey:          group.ModelKey,
+			ModelCode:         group.ModelCode,
+			ModelName:         group.ModelName,
+			metricsWireBucket: metricsWireBucketFrom(group.OrderMetricsBucket),
+		})
+	}
+	writeJSON(w, http.StatusOK, &wire)
 }
 
 // adminAccounts projects balance snapshots for a comma-separated set of user

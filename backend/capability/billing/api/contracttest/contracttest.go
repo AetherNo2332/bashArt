@@ -45,6 +45,9 @@ type memory struct {
 	backoff  map[string]backoffRow
 	facts    map[string]api.Incident
 	audit    *auditRecorder
+	cost     *api.CostSnapshot
+	costErr  error
+	costSource api.CostSource
 }
 
 // auditRecorder is the zero-IO audit sink: it records what the governance hooks
@@ -166,6 +169,7 @@ func (m *memory) deps() api.Deps {
 		Thresholds: func(string) api.Thresholds { return api.Thresholds{} },
 		Facts:      func(_ context.Context, ids []string) ([]api.Incident, error) { return m.incidents(ids), nil },
 		Audit:      m.audit,
+		CostSource: m.costSource,
 	}
 }
 
@@ -916,12 +920,46 @@ func (m *memory) ListOrders(_ context.Context, filter api.OrderFilter, limit, of
 	return out, total, nil
 }
 
+// CostSnapshot is the zero-IO injected cost source for the contract tests.
+// A nil fake cost leaves every cost line unknown (nil); costErr aborts the
+// reserve with a classified unavailable failure.
+func (m *memory) CostSnapshot(_ context.Context, _ api.CostSnapshotRequest) (api.CostSnapshot, error) {
+	if m.costErr != nil {
+		return api.CostSnapshot{}, m.costErr
+	}
+	if m.cost == nil {
+		return api.CostSnapshot{}, nil
+	}
+	return *m.cost, nil
+}
+
+// GetByIDs mirrors the store's batch read: existing orders only, aligned to
+// the requested normalized ids; unknown ids are omitted.
+func (m *memory) GetByIDs(_ context.Context, ids []string) ([]api.Order, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]api.Order, 0, len(ids))
+	for _, id := range ids {
+		if order, ok := m.orders[id]; ok {
+			out = append(out, order)
+		}
+	}
+	return out, nil
+}
+
 // ---- helpers ----
 
 func bigOf(value int64) big.Int {
 	var out big.Int
 	out.SetInt64(value)
 	return out
+}
+
+// bigPtr returns a non-nil pointer to a microcredit amount, for the nullable
+// cost snapshot fields.
+func bigPtr(value int64) *big.Int {
+	out := bigOf(value)
+	return &out
 }
 
 // assertQuoteLinesSumToTotal checks the breakdown invariant of every quote:
@@ -1944,6 +1982,135 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		}
 	})
 
+	t.Run("orders_by_ids_returns_only_existing_orders", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(10_000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		first, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "byid-1", Microcredits: bigOf(100),
+		})
+		if err != nil {
+			t.Fatalf("reserve first: %v", err)
+		}
+		second, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "byid-2", Microcredits: bigOf(100),
+		})
+		if err != nil {
+			t.Fatalf("reserve second: %v", err)
+		}
+
+		got, err := b.admin.OrdersByIDs(ctx, []string{first.ID, "missing-id", first.ID, "   ", second.ID})
+		if err != nil {
+			t.Fatalf("orders by ids: %v", err)
+		}
+		if len(got) != 2 {
+			t.Fatalf("got %d orders, want 2 (existing only): %+v", len(got), got)
+		}
+		if got[0].ID != first.ID || got[1].ID != second.ID {
+			t.Fatalf("alignment = %s/%s, want %s/%s", got[0].ID, got[1].ID, first.ID, second.ID)
+		}
+		// An unknown-only / blank-only list returns an empty slice, never
+		// fabricated zero-value rows.
+		none, err := b.admin.OrdersByIDs(ctx, []string{"", "  ", "missing-id"})
+		if err != nil || len(none) != 0 {
+			t.Fatalf("unknown-only = %+v err %v", none, err)
+		}
+	})
+
+	t.Run("reserve_freezes_the_cost_snapshot", func(t *testing.T) {
+		fake := newMemory()
+		fake.cost = &api.CostSnapshot{
+			InputTokenPriceMicrocredits:      bigPtr(4),
+			OutputTokenPriceMicrocredits:     bigPtr(12),
+			CachedTokenPriceMicrocredits:     bigPtr(2),
+			CacheWriteTokenPriceMicrocredits: bigPtr(5),
+			UnitPriceMicrocredits:            bigPtr(6),
+			Currency:                         "USD",
+			CurrencyRateMicrocredits:         bigPtr(700_000),
+		}
+		fake.costSource = fake
+		built, err := newBilling(fake.deps())
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		asAny := any(built)
+		wallet := asAny.(api.Wallet)
+		orders := asAny.(api.OrderManager)
+		if _, err := wallet.AdminGrant(ctx, "admin", "u1", bigOf(10_000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		order, err := orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "video", IdempotencyKey: "cost-freeze",
+			Microcredits: bigOf(400), BillingMode: "token",
+			OutputTokenPriceMicrocredits: bigOf(30),
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if order.CostInputTokenPriceMicrocredits.Int64() != 4 ||
+			order.CostOutputTokenPriceMicrocredits.Int64() != 12 ||
+			order.CostCachedTokenPriceMicrocredits.Int64() != 2 ||
+			order.CostCacheWriteTokenPriceMicrocredits.Int64() != 5 ||
+			order.CostUnitPriceMicrocredits.Int64() != 6 {
+			t.Fatalf("cost snapshot prices = %+v", order)
+		}
+		if order.CostCurrency != "USD" || order.CostCurrencyRateMicrocredits.Int64() != 700_000 {
+			t.Fatalf("cost currency = %q/%s", order.CostCurrency, order.CostCurrencyRateMicrocredits)
+		}
+		// Settlement carries the frozen cost snapshot over unchanged.
+		settled, err := orders.Settle(ctx, api.SettleRequest{OrderID: order.ID, OutputTokens: 10})
+		if err != nil {
+			t.Fatalf("settle: %v", err)
+		}
+		if settled.CostOutputTokenPriceMicrocredits.Int64() != 12 || settled.CostCurrency != "USD" {
+			t.Fatalf("settle rewrote the cost snapshot: %+v", settled)
+		}
+	})
+
+	t.Run("reserve_leaves_cost_unknown_without_a_cost_source", func(t *testing.T) {
+		b := setup(t)
+		if _, err := b.wallet.AdminGrant(ctx, "admin", "u1", bigOf(10_000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		order, err := b.orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "cost-unknown", Microcredits: bigOf(100),
+		})
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if order.CostInputTokenPriceMicrocredits != nil || order.CostOutputTokenPriceMicrocredits != nil ||
+			order.CostCachedTokenPriceMicrocredits != nil || order.CostCacheWriteTokenPriceMicrocredits != nil ||
+			order.CostUnitPriceMicrocredits != nil || order.CostCurrencyRateMicrocredits != nil {
+			t.Fatalf("unknown cost leaked a non-nil amount: %+v", order)
+		}
+		if order.CostCurrency != "" {
+			t.Fatalf("unknown cost currency = %q, want empty", order.CostCurrency)
+		}
+	})
+
+	t.Run("cost_source_failure_aborts_the_reserve", func(t *testing.T) {
+		fake := newMemory()
+		fake.costErr = errors.New("channel catalog unavailable")
+		fake.costSource = fake
+		built, err := newBilling(fake.deps())
+		if err != nil {
+			t.Fatalf("new: %v", err)
+		}
+		asAny := any(built)
+		wallet := asAny.(api.Wallet)
+		orders := asAny.(api.OrderManager)
+		if _, err := wallet.AdminGrant(ctx, "admin", "u1", bigOf(10_000), "seed"); err != nil {
+			t.Fatalf("grant: %v", err)
+		}
+		_, err = orders.Reserve(ctx, api.ReserveRequest{
+			UserID: "u1", Capability: "text", IdempotencyKey: "cost-down", Microcredits: bigOf(100),
+		})
+		if !errors.Is(err, api.ErrStoreUnavailable) {
+			t.Fatalf("want ErrStoreUnavailable, got %v", err)
+		}
+	})
+
 	t.Run("contract_shape_is_stable", func(t *testing.T) {
 		// AUDIT-1 explicit contract extension: OrderManager gained four audited
 		// administrator order writes (AdminReserve, AdminMarkRunning,
@@ -1954,7 +2121,7 @@ func Run[T any](t *testing.T, newBilling func(api.Deps) (T, error)) {
 		// deliberate change to the frozen interface shape (8 -> 12), not a
 		// drift: adding a top-level type or interface is still forbidden by the
 		// api export budget.
-		want := map[string]int{"Quoter": 1, "OrderManager": 17, "Wallet": 5, "AdminRead": 5}
+		want := map[string]int{"Quoter": 1, "OrderManager": 17, "Wallet": 5, "AdminRead": 6}
 		for name, methods := range want {
 			var got int
 			switch name {

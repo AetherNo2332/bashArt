@@ -29,6 +29,31 @@ func FromInt64(value int64) big.Int {
 	return out
 }
 
+// MoneyPtr encodes a nullable microcredit amount for a BIGINT NULL column. A
+// nil amount means the line is unknown (not configured) and binds NULL; a
+// non-nil amount that does not fit BIGINT is a programming error rather than a
+// silent truncation.
+func MoneyPtr(amount *big.Int) (*int64, error) {
+	if amount == nil {
+		return nil, nil
+	}
+	if !amount.IsInt64() {
+		return nil, fmt.Errorf("billing/store: amount %s does not fit in BIGINT", amount.String())
+	}
+	value := amount.Int64()
+	return &value, nil
+}
+
+// FromInt64Ptr decodes a nullable stored amount. A nil stored pointer means
+// the line is unknown and maps to a nil *big.Int, never to a zero amount.
+func FromInt64Ptr(value *int64) *big.Int {
+	if value == nil {
+		return nil
+	}
+	out := new(big.Int).SetInt64(*value)
+	return out
+}
+
 // In builds an `IN (?, ?, ...)` clause. An empty list yields a clause that
 // matches nothing, which is the safe reading of "filter on these types".
 func In(column string, count int) (string, []any) {

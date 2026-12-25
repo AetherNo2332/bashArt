@@ -311,8 +311,25 @@ func sortByUpdated(rows []api.Order) {
 	}
 }
 
+// costSpy records every CostSnapshotRequest the reserve hands to the injected
+// cost source, and returns the canned snapshot.
+type costSpy struct {
+	reqs []api.CostSnapshotRequest
+	snap api.CostSnapshot
+}
+
+func (c *costSpy) CostSnapshot(_ context.Context, req api.CostSnapshotRequest) (api.CostSnapshot, error) {
+	c.reqs = append(c.reqs, req)
+	return c.snap, nil
+}
+
 // newOrder wires the facade over one fake with a fixed clock.
 func newOrder(t *testing.T, thresholds func(string) api.Thresholds) (*T, *fake) {
+	t.Helper()
+	return newOrderWithCost(t, thresholds, nil)
+}
+
+func newOrderWithCost(t *testing.T, thresholds func(string) api.Thresholds, costSource costSource) (*T, *fake) {
 	t.Helper()
 	f := newFake()
 	f.available = 1_000_000
@@ -320,6 +337,7 @@ func newOrder(t *testing.T, thresholds func(string) api.Thresholds) (*T, *fake) 
 		Orders:     f,
 		Ledger:     f,
 		Inspector:  f,
+		CostSource: costSource,
 		Now:        func() time.Time { return f.now },
 		NewID:      f.nextID,
 		Thresholds: thresholds,
@@ -1405,5 +1423,61 @@ func TestRestore_PerSecondNeedsDurationAndFixedUsesHold(t *testing.T) {
 	}
 	if available, reserved := f.balances(); available != 1_000_000-30-400 || reserved != 0 {
 		t.Fatalf("balances after fixed restore = %d/%d, want %d/0", available, reserved, 1_000_000-30-400)
+	}
+}
+
+// TestReserve_PersistsModelRouteFactsAndSendsThemToCostSource pins that the four
+// frozen model/route facts are persisted on the draft and handed through to the
+// cost snapshot request, and that a replay returns the stored row without losing
+// the facts.
+func TestReserve_PersistsModelRouteFactsAndSendsThemToCostSource(t *testing.T) {
+	ctx := context.Background()
+	cost := &costSpy{}
+	inner, _ := newOrderWithCost(t, nil, cost)
+
+	order, err := inner.Apply(ctx, Command{
+		Kind:                         "reserve",
+		UserID:                       "u1",
+		Capability:                   "text",
+		IdempotencyKey:               "k-model-facts",
+		Microcredits:                 bigOf(500),
+		ModelKey:                     "mk-1",
+		LogicalModelID:               "lm-1",
+		ChannelID:                    "ch-1",
+		ChannelModelID:               "cm-1",
+		OutputTokenPriceMicrocredits: bigOf(1),
+	})
+	if err != nil {
+		t.Fatalf("reserve: %v", err)
+	}
+	if order.ModelKey != "mk-1" || order.LogicalModelID != "lm-1" ||
+		order.ChannelID != "ch-1" || order.ChannelModelID != "cm-1" {
+		t.Fatalf("persisted facts = %+v", order)
+	}
+
+	if len(cost.reqs) != 1 {
+		t.Fatalf("cost requests = %d, want 1", len(cost.reqs))
+	}
+	req := cost.reqs[0]
+	if req.ModelKey != "mk-1" || req.LogicalModelID != "lm-1" ||
+		req.ChannelID != "ch-1" || req.ChannelModelID != "cm-1" {
+		t.Fatalf("cost snapshot request facts = %+v", req)
+	}
+
+	// Replay of the same hold returns the stored row; facts must survive.
+	replay, err := inner.Apply(ctx, Command{
+		Kind:                         "reserve",
+		UserID:                       "u1",
+		Capability:                   "text",
+		IdempotencyKey:               "k-model-facts",
+		Microcredits:                 bigOf(500),
+		OutputTokenPriceMicrocredits: bigOf(1),
+	})
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if replay.ModelKey != "mk-1" || replay.LogicalModelID != "lm-1" ||
+		replay.ChannelID != "ch-1" || replay.ChannelModelID != "cm-1" {
+		t.Fatalf("replay lost facts: %+v", replay)
 	}
 }

@@ -1,0 +1,368 @@
+package internal
+
+import (
+	"math/big"
+	"reflect"
+	"testing"
+
+	"bashart/backend/capability/billing/api"
+)
+
+func bi(v int64) *big.Int { return big.NewInt(v) }
+
+func settledOrder() api.Order {
+	return api.Order{
+		Status:         "settled",
+		UsageAvailable: true,
+	}
+}
+
+// knownCostCurrency is the currency/rate fixture shared by orders that are
+// expected to clear the cost currency gate.
+func knownCostCurrency(o *api.Order) {
+	o.CostCurrency = "USD"
+	o.CostCurrencyRateMicrocredits = bi(720_000)
+}
+
+// TestAggregateMetrics_MixedKnownAndUnknown pins the income convention, the
+// unknown-cost exclusion, the BPS denominators and the per-capability split.
+func TestAggregateMetrics_MixedKnownAndUnknown(t *testing.T) {
+	// A: settled text token, fully priced, cost = 100*2 + 20*8 = 360.
+	a := settledOrder()
+	a.Capability = "text"
+	a.BillingMode = "token"
+	a.ActualMicrocredits = *bi(1000)
+	a.InputTokens, a.OutputTokens = 100, 20
+	a.CostInputTokenPriceMicrocredits = bi(2)
+	a.CostOutputTokenPriceMicrocredits = bi(8)
+	knownCostCurrency(&a)
+
+	// B: settled text token, output price missing -> unknown cost.
+	b := settledOrder()
+	b.Capability = "text"
+	b.BillingMode = "token"
+	b.ActualMicrocredits = *bi(2000)
+	b.OutputTokens = 50
+	b.CostOutputTokenPriceMicrocredits = nil
+
+	// C: settled video per_second, 1500 ms -> 2 billed seconds, cost = 2*100.
+	c := settledOrder()
+	c.Capability = "video"
+	c.BillingMode = "per_second"
+	c.ActualMicrocredits = *bi(1500)
+	c.ActualDurationMillis = 1500
+	c.CostUnitPriceMicrocredits = bi(100)
+	knownCostCurrency(&c)
+
+	// D/E/F: non-settled orders carry no revenue regardless of actual charge.
+	d := settledOrder()
+	d.Capability, d.Status = "text", "refunded"
+	d.ActualMicrocredits = *bi(500)
+	e := settledOrder()
+	e.Capability, e.Status = "text", "waived"
+	e.ActualMicrocredits = *bi(500)
+	f := settledOrder()
+	f.Capability, f.Status = "text", "running"
+	f.ActualMicrocredits = *big.NewInt(0)
+
+	result := AggregateMetrics([]api.Order{a, b, c, d, e, f})
+
+	total := result.Total
+	if total.Orders != 6 || total.SettledOrders != 3 {
+		t.Fatalf("orders/settled = %d/%d, want 6/3", total.Orders, total.SettledOrders)
+	}
+	if total.RevenueMicrocredits.Cmp(bi(4500)) != 0 {
+		t.Fatalf("revenue = %s, want 4500", &total.RevenueMicrocredits)
+	}
+	if total.KnownCostOrders != 2 || total.UnknownCostOrders != 1 {
+		t.Fatalf("known/unknown = %d/%d, want 2/1", total.KnownCostOrders, total.UnknownCostOrders)
+	}
+	if total.CostMicrocredits.Cmp(bi(560)) != 0 {
+		t.Fatalf("cost = %s, want 560", &total.CostMicrocredits)
+	}
+	if total.ProfitMicrocredits.Cmp(bi(1940)) != 0 {
+		t.Fatalf("profit = %s, want 1940", &total.ProfitMicrocredits)
+	}
+	// margin = 1940*10000/2500 = 7760; coverage = 2*10000/3 = 6666.
+	if total.ProfitMarginBPS != 7760 {
+		t.Fatalf("margin bps = %d, want 7760", total.ProfitMarginBPS)
+	}
+	if total.CostCoverageBPS != 6666 {
+		t.Fatalf("coverage bps = %d, want 6666", total.CostCoverageBPS)
+	}
+
+	if len(result.Groups) != 2 {
+		t.Fatalf("groups = %d, want 2", len(result.Groups))
+	}
+	if result.Groups[0].Capability != "text" || result.Groups[1].Capability != "video" {
+		t.Fatalf("group order = %v, want text then video", []string{result.Groups[0].Capability, result.Groups[1].Capability})
+	}
+	text := result.Groups[0].OrderMetricsBucket
+	if text.Orders != 5 || text.SettledOrders != 2 || text.RevenueMicrocredits.Cmp(bi(3000)) != 0 {
+		t.Fatalf("text group = %+v", text)
+	}
+	if text.KnownCostOrders != 1 || text.UnknownCostOrders != 1 || text.CostMicrocredits.Cmp(bi(360)) != 0 {
+		t.Fatalf("text cost split = %+v", text)
+	}
+	if text.ProfitMicrocredits.Cmp(bi(640)) != 0 || text.ProfitMarginBPS != 6400 {
+		t.Fatalf("text profit/margin = %s/%d", &text.ProfitMicrocredits, text.ProfitMarginBPS)
+	}
+	video := result.Groups[1].OrderMetricsBucket
+	if video.ProfitMicrocredits.Cmp(bi(1300)) != 0 || video.CostCoverageBPS != 10000 {
+		t.Fatalf("video group = %+v", video)
+	}
+}
+
+// TestAggregateMetrics_EmptyWindow returns a zero total and an empty group list
+// without panicking.
+func TestAggregateMetrics_EmptyWindow(t *testing.T) {
+	result := AggregateMetrics(nil)
+	zero := api.OrderMetricsBucket{}
+	if !reflect.DeepEqual(result.Total, zero) {
+		t.Fatalf("empty total = %+v, want zero", result.Total)
+	}
+	if result.Groups != nil && len(result.Groups) != 0 {
+		t.Fatalf("empty groups = %+v", result.Groups)
+	}
+}
+
+// TestAggregateMetrics_AllUnknownCost keeps profit/cost at zero, counts the
+// unknown orders, and leaves the zero-denominator BPS figures at 0.
+func TestAggregateMetrics_AllUnknownCost(t *testing.T) {
+	o := settledOrder()
+	o.Capability = "text"
+	o.BillingMode = "token"
+	o.ActualMicrocredits = *bi(900)
+	o.OutputTokens = 5
+	// output price nil -> unknown.
+
+	result := AggregateMetrics([]api.Order{o})
+	total := result.Total
+	if total.Orders != 1 || total.SettledOrders != 1 {
+		t.Fatalf("orders/settled = %d/%d", total.Orders, total.SettledOrders)
+	}
+	if total.KnownCostOrders != 0 || total.UnknownCostOrders != 1 {
+		t.Fatalf("known/unknown = %d/%d", total.KnownCostOrders, total.UnknownCostOrders)
+	}
+	if total.CostMicrocredits.Sign() != 0 || total.ProfitMicrocredits.Sign() != 0 {
+		t.Fatalf("cost/profit = %s/%s, want zero", &total.CostMicrocredits, &total.ProfitMicrocredits)
+	}
+	if total.ProfitMarginBPS != 0 || total.CostCoverageBPS != 0 {
+		t.Fatalf("bps = %d/%d, want 0/0", total.ProfitMarginBPS, total.CostCoverageBPS)
+	}
+}
+
+// TestTokenCost_RequiresUsageAvailable pins that a declared settlement marks
+// its usage snapshot untrusted, so its token/per-second cost is unknown.
+func TestTokenCost_RequiresUsageAvailable(t *testing.T) {
+	o := settledOrder()
+	o.UsageAvailable = false
+	o.BillingMode = "token"
+	o.InputTokens, o.OutputTokens = 10, 10
+	o.CostInputTokenPriceMicrocredits = bi(1)
+	o.CostOutputTokenPriceMicrocredits = bi(1)
+
+	if cost, known := tokenCost(o); known || cost != nil {
+		t.Fatalf("usage-unavailable token cost = %v/%v, want unknown", cost, known)
+	}
+}
+
+// TestFixedCost_ImageIsUnknown pins that an image fixed order with no persisted
+// image count (Quantity 0, legacy or unknown) stays unknown rather than being
+// priced from the sale amount or filled with a default 1.
+func TestFixedCost_ImageIsUnknown(t *testing.T) {
+	o := settledOrder()
+	o.Capability = "image"
+	o.BillingMode = "fixed"
+	o.CostUnitPriceMicrocredits = bi(300)
+
+	if cost, known := fixedCost(o); known || cost != nil {
+		t.Fatalf("image fixed cost = %v/%v, want unknown", cost, known)
+	}
+
+	o.Capability = "text"
+	if cost, known := fixedCost(o); !known || cost.Cmp(bi(300)) != 0 {
+		t.Fatalf("text fixed cost = %v/%v, want 300", cost, known)
+	}
+}
+
+// TestFixedCost_ImageKnownUsesQuantity pins that an image fixed order bills the
+// persisted image count: unit price × Quantity, not a default one.
+func TestFixedCost_ImageKnownUsesQuantity(t *testing.T) {
+	o := settledOrder()
+	o.Capability = "image"
+	o.BillingMode = "fixed"
+	o.Quantity = 3
+	o.CostUnitPriceMicrocredits = bi(300)
+
+	cost, known := fixedCost(o)
+	if !known {
+		t.Fatalf("image fixed cost unknown, want known")
+	}
+	if cost.Cmp(bi(900)) != 0 {
+		t.Fatalf("image fixed cost = %s, want 900", cost)
+	}
+}
+
+// TestCostFacts_RequiresCurrencyAndRate pins the per-order currency gate: a
+// known-cost order needs a non-empty currency and a positive non-nil rate.
+func TestCostFacts_RequiresCurrencyAndRate(t *testing.T) {
+	make := func() api.Order {
+		o := settledOrder()
+		o.Capability = "text"
+		o.BillingMode = "token"
+		o.InputTokens, o.OutputTokens = 10, 10
+		o.CostInputTokenPriceMicrocredits = bi(1)
+		o.CostOutputTokenPriceMicrocredits = bi(1)
+		return o
+	}
+
+	// No currency at all.
+	if _, known, _ := costFacts(make()); known {
+		t.Fatal("missing currency counted as known-cost")
+	}
+	// Currency present but rate nil.
+	o := make()
+	o.CostCurrency = "USD"
+	if _, known, _ := costFacts(o); known {
+		t.Fatal("nil rate counted as known-cost")
+	}
+	// Currency present but rate non-positive.
+	o.CostCurrencyRateMicrocredits = bi(0)
+	if _, known, _ := costFacts(o); known {
+		t.Fatal("zero rate counted as known-cost")
+	}
+	// Valid currency and positive rate.
+	o.CostCurrencyRateMicrocredits = bi(720_000)
+	if cost, known, currency := costFacts(o); !known || currency != "USD" {
+		t.Fatalf("valid currency cost = %v/%v/%q, want known/USD", cost, known, currency)
+	}
+}
+
+// TestAggregateMetrics_MixedCurrencyIsNotMixed pins that orders in a second
+// currency are kept out of the cost/profit totals instead of being silently
+// summed; the observed currencies are still reported.
+func TestAggregateMetrics_MixedCurrencyIsNotMixed(t *testing.T) {
+	// Two USD orders: costs 100 and 200.
+	a := settledOrder()
+	a.Capability = "text"
+	a.BillingMode = "fixed"
+	a.ActualMicrocredits = *bi(1000)
+	a.CostUnitPriceMicrocredits = bi(100)
+	knownCostCurrency(&a)
+
+	b := settledOrder()
+	b.Capability = "text"
+	b.BillingMode = "fixed"
+	b.ActualMicrocredits = *bi(2000)
+	b.CostUnitPriceMicrocredits = bi(200)
+	knownCostCurrency(&b)
+
+	// One EUR order that would otherwise be known: kept out of USD totals.
+	c := settledOrder()
+	c.Capability = "text"
+	c.BillingMode = "fixed"
+	c.ActualMicrocredits = *bi(500)
+	c.CostUnitPriceMicrocredits = bi(300)
+	c.CostCurrency = "EUR"
+	c.CostCurrencyRateMicrocredits = bi(900_000)
+
+	result := AggregateMetrics([]api.Order{a, b, c})
+	total := result.Total
+	if total.KnownCostOrders != 2 || total.UnknownCostOrders != 1 {
+		t.Fatalf("known/unknown = %d/%d, want 2/1", total.KnownCostOrders, total.UnknownCostOrders)
+	}
+	if total.CostMicrocredits.Cmp(bi(300)) != 0 {
+		t.Fatalf("cost = %s, want 300 (USD only)", &total.CostMicrocredits)
+	}
+	// Profit = USD revenue 3000 - cost 300; the EUR settled revenue 500 still
+	// counts in total revenue but not in knownCostRevenue.
+	if total.ProfitMicrocredits.Cmp(bi(2700)) != 0 {
+		t.Fatalf("profit = %s, want 2700", &total.ProfitMicrocredits)
+	}
+	if !total.MixedCurrencies {
+		t.Fatal("mixed flag not set")
+	}
+	wantCurrencies := []string{"EUR", "USD"}
+	if len(total.CostCurrencies) != 2 || total.CostCurrencies[0] != wantCurrencies[0] || total.CostCurrencies[1] != wantCurrencies[1] {
+		t.Fatalf("currencies = %v, want %v", total.CostCurrencies, wantCurrencies)
+	}
+}
+
+// TestAggregateMetrics_ModelGroups pins the per-model breakdown: grouping by
+// model_key, stable ascending order, the empty-key group, and the carried
+// code/name projections.
+func TestAggregateMetrics_ModelGroups(t *testing.T) {
+	mk := func(modelKey, code, name string) api.Order {
+		o := settledOrder()
+		o.ModelKey = modelKey
+		o.ModelCode = code
+		o.ModelName = name
+		o.ActualMicrocredits = *bi(500)
+		return o
+	}
+	a := mk("mk-b", "code-b", "Model B")
+	b := mk("mk-a", "code-a", "Model A")
+	c := mk("", "", "") // no model fact forms its own empty-key group
+
+	result := AggregateMetrics([]api.Order{a, b, c})
+	if len(result.ModelGroups) != 3 {
+		t.Fatalf("model groups = %d, want 3: %+v", len(result.ModelGroups), result.ModelGroups)
+	}
+	// Sorted by model_key ascending; empty string sorts first.
+	if result.ModelGroups[0].ModelKey != "" {
+		t.Fatalf("first model key = %q, want empty", result.ModelGroups[0].ModelKey)
+	}
+	if result.ModelGroups[1].ModelKey != "mk-a" || result.ModelGroups[1].ModelCode != "code-a" || result.ModelGroups[1].ModelName != "Model A" {
+		t.Fatalf("mk-a group = %+v", result.ModelGroups[1])
+	}
+	if result.ModelGroups[2].ModelKey != "mk-b" {
+		t.Fatalf("mk-b group = %+v", result.ModelGroups[2])
+	}
+	for _, group := range result.ModelGroups {
+		if group.Orders != 1 {
+			t.Fatalf("group %q orders = %d, want 1", group.ModelKey, group.Orders)
+		}
+	}
+}
+
+// TestAggregateMetrics_NegativeProfitAndZeroDenominator pins the profit and
+// BPS rules when cost exceeds revenue and when denominators are zero.
+func TestAggregateMetrics_NegativeProfitAndZeroDenominator(t *testing.T) {
+	// Known order whose cost exceeds revenue: profit is negative.
+	a := settledOrder()
+	a.Capability = "text"
+	a.BillingMode = "fixed"
+	a.ActualMicrocredits = *bi(100)
+	a.CostUnitPriceMicrocredits = bi(400)
+	knownCostCurrency(&a)
+
+	// A settled but unknown-cost order: revenue counts, BPS denominators guarded.
+	b := settledOrder()
+	b.Capability = "text"
+	b.BillingMode = "token"
+	b.ActualMicrocredits = *bi(900)
+
+	result := AggregateMetrics([]api.Order{a, b})
+	total := result.Total
+	if total.KnownCostOrders != 1 || total.UnknownCostOrders != 1 {
+		t.Fatalf("known/unknown = %d/%d", total.KnownCostOrders, total.UnknownCostOrders)
+	}
+	if total.ProfitMicrocredits.Cmp(bi(-300)) != 0 {
+		t.Fatalf("profit = %s, want -300", &total.ProfitMicrocredits)
+	}
+	// Known-cost revenue = 100, profit = -300; margin must not panic or invert.
+	if total.ProfitMarginBPS != -30000 {
+		t.Fatalf("margin bps = %d, want -30000", total.ProfitMarginBPS)
+	}
+	// Coverage = 1 known / 2 settled.
+	if total.CostCoverageBPS != 5000 {
+		t.Fatalf("coverage bps = %d, want 5000", total.CostCoverageBPS)
+	}
+
+	// An all-empty window leaves BPS at zero with no panic.
+	empty := AggregateMetrics(nil)
+	if empty.Total.ProfitMarginBPS != 0 || empty.Total.CostCoverageBPS != 0 || len(empty.ModelGroups) != 0 {
+		t.Fatalf("empty result = %+v", empty.Total)
+	}
+}

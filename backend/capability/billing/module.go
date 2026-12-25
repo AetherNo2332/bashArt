@@ -51,10 +51,11 @@ type Module struct {
 // The administrator read contracts are implemented by forwarding to records
 // and to the dedicated admin account-snapshot subpackage.
 var (
-	_ api.AdminRead           = (*Module)(nil)
-	_ api.AdminAccountsReader = (*Module)(nil)
-	_ api.RecoveryDecision    = (*Module)(nil)
-	_ api.BonusCreditor       = (*Module)(nil)
+	_ api.AdminRead               = (*Module)(nil)
+	_ api.AdminAccountsReader     = (*Module)(nil)
+	_ api.AdminOrderMetricsReader = (*Module)(nil)
+	_ api.RecoveryDecision        = (*Module)(nil)
+	_ api.BonusCreditor           = (*Module)(nil)
 )
 
 // New is the only constructor of the billing capability.
@@ -79,6 +80,7 @@ func New(deps api.Deps) (*Module, error) {
 		Orders:     deps.Orders,
 		Ledger:     deps.Ledger,
 		Inspector:  deps.Patrol,
+		CostSource: deps.CostSource,
 		Now:        deps.Now,
 		NewID:      deps.NewID,
 		Thresholds: deps.Thresholds,
@@ -102,6 +104,7 @@ func New(deps api.Deps) (*Module, error) {
 		Ledger:        deps.Ledger,
 		Shop:          deps.Shop,
 		Orders:        deps.Orders,
+		ModelNames:    deps.ModelNames,
 		ResolveFilter: wallet.ResolveEntryFilter,
 	})
 	if err != nil {
@@ -187,6 +190,11 @@ func reserveCommand(req api.ReserveRequest) order.Command {
 		OrderID:                      req.OrderID,
 		UserID:                       req.UserID,
 		Capability:                   req.Capability,
+		ModelKey:                     req.ModelKey,
+		LogicalModelID:               req.LogicalModelID,
+		ChannelID:                    req.ChannelID,
+		ChannelModelID:               req.ChannelModelID,
+		Quantity:                     req.Quantity,
 		IdempotencyKey:               req.IdempotencyKey,
 		Microcredits:                 req.Microcredits,
 		ChargeLimitSet:               req.ChargeLimitSet,
@@ -579,12 +587,12 @@ func (m *Module) AdminRestoreCharge(ctx context.Context, actorUserID, orderID st
 		},
 	}
 	return m.orders.Apply(ctx, order.Command{
-		Kind:          "restore-charge",
-		OrderID:       orderID,
+		Kind:         "restore-charge",
+		OrderID:      orderID,
 		Microcredits: amountMicrocredits,
 		ActorUserID:  actor,
-		Reason:        reason,
-		Then:          m.auditThen(ctx, entry),
+		Reason:       reason,
+		Then:         m.auditThen(ctx, entry),
 	})
 }
 
@@ -621,11 +629,11 @@ func (m *Module) AdminWaive(ctx context.Context, actorUserID, orderID, reason st
 		},
 	}
 	return m.orders.Apply(ctx, order.Command{
-		Kind:         "waive",
-		OrderID:      orderID,
+		Kind:        "waive",
+		OrderID:     orderID,
 		ActorUserID: actor,
-		Reason:       reason,
-		Then:         m.auditThen(ctx, entry),
+		Reason:      reason,
+		Then:        m.auditThen(ctx, entry),
 	})
 }
 
@@ -985,6 +993,18 @@ func (m *Module) GetRedeemCode(ctx context.Context, codeID string) (api.RedeemCo
 // ListBillingOrders pages the administrator billing order list.
 func (m *Module) ListBillingOrders(ctx context.Context, query api.OrderQuery) (api.OrderPage, error) {
 	return m.records.ListBillingOrders(ctx, query)
+}
+
+// OrdersByIDs reads the orders for the normalized IDs in one batch. Unknown
+// IDs are omitted; the caller aligns the returned rows to the requested IDs.
+func (m *Module) OrdersByIDs(ctx context.Context, ids []string) ([]api.Order, error) {
+	return m.records.OrdersByIDs(ctx, ids)
+}
+
+// OrderMetrics aggregates the administrator cost/profit overview from the frozen
+// order and cost snapshots; it reads no catalog and builds no totals table.
+func (m *Module) OrderMetrics(ctx context.Context, query api.OrderMetricsQuery) (api.OrderMetricsResult, error) {
+	return m.records.OrderMetrics(ctx, query)
 }
 
 // AdminAccounts projects balance snapshots for a bounded set of user IDs from

@@ -15,6 +15,9 @@ import (
 
 const dateLayout = "2006-01-02"
 
+// maxOrderIDs is the hard cap on normalized order IDs in one batch read.
+const maxOrderIDs = 100
+
 // NormalizeLedgerQuery trims the filters, validates the inclusive from/to day
 // range and fills the pagination defaults. Every invalid combination is
 // api.ErrInvalidRequest.
@@ -99,6 +102,41 @@ func NormalizeOrderQuery(query api.OrderQuery) (api.OrderQuery, error) {
 	}
 	query.Page, query.PageSize = page, pageSize
 	return query, nil
+}
+
+// NormalizeMetricsQuery trims the capability filter and validates the inclusive
+// from/to day range. The metrics overview has no pagination: it aggregates the
+// matched rows on read.
+func NormalizeMetricsQuery(query api.OrderMetricsQuery) (api.OrderMetricsQuery, error) {
+	query.Capability = strings.TrimSpace(query.Capability)
+	from, to, err := normalizeRange(query.From, query.To)
+	if err != nil {
+		return api.OrderMetricsQuery{}, err
+	}
+	query.From, query.To = from, to
+	return query, nil
+}
+
+// NormalizeOrderIDs trims the order IDs, drops blanks, deduplicates and caps
+// them before the batch read. An oversized list is an ErrInvalidRequest.
+func NormalizeOrderIDs(ids []string) ([]string, error) {
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if len(out) > maxOrderIDs {
+		return nil, Invalid("billing: too many order IDs (max %d)", maxOrderIDs)
+	}
+	return out, nil
 }
 
 func normalizePage(page, pageSize int) (int, int, error) {

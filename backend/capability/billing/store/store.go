@@ -357,8 +357,33 @@ func (s *S) insertOrder(ctx context.Context, db tx.Tx, order api.Order) (int64, 
 	if err != nil {
 		return 0, err
 	}
+	costInput, err := query.MoneyPtr(order.CostInputTokenPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costOutput, err := query.MoneyPtr(order.CostOutputTokenPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costCached, err := query.MoneyPtr(order.CostCachedTokenPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costCacheWrite, err := query.MoneyPtr(order.CostCacheWriteTokenPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costUnit, err := query.MoneyPtr(order.CostUnitPriceMicrocredits)
+	if err != nil {
+		return 0, err
+	}
+	costRate, err := query.MoneyPtr(order.CostCurrencyRateMicrocredits)
+	if err != nil {
+		return 0, err
+	}
 	return db.Exec(ctx, s.sql(insertOrderSQL),
-		order.ID, order.UserID, order.Capability, order.Status,
+		order.ID, order.UserID, order.Capability, order.ModelKey, order.LogicalModelID,
+		order.ChannelID, order.ChannelModelID, order.Quantity, order.Status,
 		order.BillingMode, sqldb.BoolArg(order.UsageAvailable, sqldb.DialectOf(s.db)),
 		order.MultiplierBPS,
 		sqldb.BoolArg(order.ChargeLimitSet, sqldb.DialectOf(s.db)), limit, reserved,
@@ -367,6 +392,7 @@ func (s *S) insertOrder(ctx context.Context, db tx.Tx, order api.Order) (int64, 
 		order.PriceTierID, order.PriceTierVersion, order.UserGroup, order.PriceCurrency, currencyRate,
 		order.VideoFormulaTokens, order.ReferenceVideoDurationMillis, order.ReferenceVideoPixels,
 		inputPrice, outputPrice, cachedPrice, cacheWritePrice, unitPrice,
+		costInput, costOutput, costCached, costCacheWrite, costUnit, order.CostCurrency, costRate,
 		order.InputTokens, order.OutputTokens, order.CachedTokens, order.CacheWriteTokens, order.ActualDurationMillis,
 		sqldb.TimeText(order.CreatedAt), sqldb.TimeText(order.UpdatedAt),
 	)
@@ -394,6 +420,29 @@ func (s *S) orderByIdempotency(ctx context.Context, db tx.Tx, userID, key string
 		return api.Order{}, err
 	}
 	return scanOrder(rows)
+}
+
+// GetByIDs reads the orders for the normalized ids in one batch. Unknown ids
+// are omitted; the caller aligns the returned rows to the requested ids.
+func (s *S) GetByIDs(ctx context.Context, ids []string) ([]api.Order, error) {
+	if len(ids) == 0 {
+		return []api.Order{}, nil
+	}
+	clause, _ := query.In("id", len(ids))
+	rows, err := s.db.Query(ctx, s.sql(selectOrderSQL+" WHERE "+clause+" ORDER BY created_at DESC, id DESC"), query.AnyArgs(ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []api.Order
+	for rows.Next() {
+		order, err := scanOrderRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, order)
+	}
+	return out, rows.Err()
 }
 
 // Update writes one order if its status is still expectedStatus.
@@ -785,10 +834,14 @@ func scanOrderRow(rows Rows) (api.Order, error) {
 		usageAvailable, chargeLimitSet            bool
 		currencyRate, inputPrice, outputPrice     int64
 		cachedPrice, cacheWritePrice, unitPrice   int64
+		costInput, costOutput, costCached         *int64
+		costCacheWrite, costUnit, costRate        *int64
+		costCurrency                              string
 		started, settled, refundedAt, created, up string
 	)
 	if err := rows.Scan(
-		&order.ID, &order.UserID, &order.Capability, &order.Status,
+		&order.ID, &order.UserID, &order.Capability, &order.ModelKey, &order.LogicalModelID,
+		&order.ChannelID, &order.ChannelModelID, &order.Quantity, &order.Status,
 		&order.BillingMode, &usageAvailable, &order.MultiplierBPS,
 		&chargeLimitSet, &limit, &reserved, &actual, &refunded,
 		&order.InputTokens, &order.OutputTokens, &order.CachedTokens, &order.CacheWriteTokens, &order.ActualDurationMillis,
@@ -796,6 +849,7 @@ func scanOrderRow(rows Rows) (api.Order, error) {
 		&order.PriceTierID, &order.PriceTierVersion, &order.UserGroup, &order.PriceCurrency, &currencyRate,
 		&order.VideoFormulaTokens, &order.ReferenceVideoDurationMillis, &order.ReferenceVideoPixels,
 		&inputPrice, &outputPrice, &cachedPrice, &cacheWritePrice, &unitPrice,
+		&costInput, &costOutput, &costCached, &costCacheWrite, &costUnit, &costCurrency, &costRate,
 		&started, &settled, &refundedAt, &created, &up,
 	); err != nil {
 		return api.Order{}, err
@@ -812,6 +866,13 @@ func scanOrderRow(rows Rows) (api.Order, error) {
 	order.CachedTokenPriceMicrocredits = query.FromInt64(cachedPrice)
 	order.CacheWriteTokenPriceMicrocredits = query.FromInt64(cacheWritePrice)
 	order.UnitPriceMicrocredits = query.FromInt64(unitPrice)
+	order.CostInputTokenPriceMicrocredits = query.FromInt64Ptr(costInput)
+	order.CostOutputTokenPriceMicrocredits = query.FromInt64Ptr(costOutput)
+	order.CostCachedTokenPriceMicrocredits = query.FromInt64Ptr(costCached)
+	order.CostCacheWriteTokenPriceMicrocredits = query.FromInt64Ptr(costCacheWrite)
+	order.CostUnitPriceMicrocredits = query.FromInt64Ptr(costUnit)
+	order.CostCurrency = costCurrency
+	order.CostCurrencyRateMicrocredits = query.FromInt64Ptr(costRate)
 	var err error
 	if order.StartedAt, err = sqldb.ParseTimeText(started); err != nil {
 		return api.Order{}, err
@@ -870,19 +931,21 @@ const (
 	available_delta_microcredits, reserved_delta_microcredits FROM credit_ledger_entries`
 
 	insertOrderSQL = `INSERT INTO billing_orders
-	(id, user_id, capability, status, billing_mode, usage_available, multiplier_basis_points,
+	(id, user_id, capability, model_key, logical_model_id, channel_id, channel_model_id, quantity, status, billing_mode, usage_available, multiplier_basis_points,
 	 charge_limit_set, charge_limit_microcredits, reserved_microcredits,
 	 provider_req_id, idempotency_key, uncertain_reason, refund_idempotency_key,
 	 price_tier_id, price_tier_version, user_group, price_currency, currency_rate_microcredits,
 	 video_formula_tokens, reference_video_duration_ms, reference_video_pixels,
 	 input_token_price_microcredits, output_token_price_microcredits, cached_token_price_microcredits,
 	 cache_write_token_price_microcredits, unit_price_microcredits,
+	 cost_input_token_price_microcredits, cost_output_token_price_microcredits, cost_cached_token_price_microcredits,
+	 cost_cache_write_token_price_microcredits, cost_unit_price_microcredits, cost_currency, cost_currency_rate_microcredits,
 	 input_tokens, output_tokens, cached_tokens, cache_write_tokens, actual_duration_ms,
 	 created_at, updated_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	ON CONFLICT (user_id, idempotency_key) WHERE idempotency_key <> '' DO NOTHING`
 
-	selectOrderSQL = `SELECT id, user_id, capability, status, billing_mode, usage_available,
+	selectOrderSQL = `SELECT id, user_id, capability, model_key, logical_model_id, channel_id, channel_model_id, quantity, status, billing_mode, usage_available,
 	multiplier_basis_points, charge_limit_set, charge_limit_microcredits, reserved_microcredits,
 	actual_microcredits, refunded_microcredits,
 	input_tokens, output_tokens, cached_tokens, cache_write_tokens, actual_duration_ms,
@@ -891,6 +954,8 @@ const (
 	video_formula_tokens, reference_video_duration_ms, reference_video_pixels,
 	input_token_price_microcredits, output_token_price_microcredits, cached_token_price_microcredits,
 	cache_write_token_price_microcredits, unit_price_microcredits,
+	cost_input_token_price_microcredits, cost_output_token_price_microcredits, cost_cached_token_price_microcredits,
+	cost_cache_write_token_price_microcredits, cost_unit_price_microcredits, cost_currency, cost_currency_rate_microcredits,
 	COALESCE(started_at, ''), COALESCE(settled_at, ''), COALESCE(refunded_at, ''),
 	created_at, updated_at FROM billing_orders`
 

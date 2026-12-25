@@ -29,6 +29,13 @@ func (f *fakeRows) Scan(dest ...any) error {
 			*target = row[i].(int64)
 		case *bool:
 			*target = row[i].(bool)
+		case **int64:
+			if row[i] == nil {
+				*target = nil
+			} else {
+				v := row[i].(int64)
+				*target = &v
+			}
 		default:
 			return errors.New("unexpected scan target")
 		}
@@ -92,6 +99,13 @@ func bigOf(value int64) big.Int {
 	var out big.Int
 	out.SetInt64(value)
 	return out
+}
+
+// bigPtr returns a non-nil pointer to a microcredit amount, for the nullable
+// cost snapshot fields.
+func bigPtr(value int64) *big.Int {
+	out := bigOf(value)
+	return &out
 }
 
 // fixedAt is the instant the injected clock reports. Every timestamp the store
@@ -306,13 +320,14 @@ func TestInsert_ReplayLoadsTheStoredOrder(t *testing.T) {
 	db.queryRes = []func() (Rows, error){
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{{
-				"o1", "u1", "text", "reserved", "token", true, int64(10000), true, int64(0),
+				"o1", "u1", "text", "", "", "", "", int64(0), "reserved", "token", true, int64(10000), true, int64(0),
 				int64(300), int64(0), int64(0),
 				int64(0), int64(0), int64(0), int64(0), int64(0),
 				"", "k1", "", "",
 				"", int64(0), "default", "CNY", int64(0),
 				int64(0), int64(0), int64(0),
 				int64(0), int64(0), int64(0), int64(0), int64(0),
+				nil, nil, nil, nil, nil, "", nil,
 				"", "", "", "2026-12-14T12:00:00Z", "2026-12-14T12:00:00Z",
 			}}}, nil
 		},
@@ -445,13 +460,14 @@ func TestCommitNew_ReplayAppliesNoLedgerEntry(t *testing.T) {
 	db.queryRes = []func() (Rows, error){
 		func() (Rows, error) {
 			return &fakeRows{data: [][]any{{
-				"o1", "u1", "text", "reserved", "token", true, int64(10000), true, int64(0),
+				"o1", "u1", "text", "", "", "", "", int64(0), "reserved", "token", true, int64(10000), true, int64(0),
 				int64(300), int64(0), int64(0),
 				int64(0), int64(0), int64(0), int64(0), int64(0),
 				"", "k1", "", "",
 				"", int64(0), "default", "CNY", int64(0),
 				int64(0), int64(0), int64(0),
 				int64(0), int64(0), int64(0), int64(0), int64(0),
+				nil, nil, nil, nil, nil, "", nil,
 				"", "", "", "2026-12-14T12:00:00Z", "2026-12-14T12:00:00Z",
 			}}}, nil
 		},

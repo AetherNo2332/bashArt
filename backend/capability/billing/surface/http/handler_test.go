@@ -215,6 +215,7 @@ type fakeAdmin struct {
 	ledgerPage  api.LedgerPage
 	batchPage   api.RedeemBatchPage
 	codePage    api.RedeemCodePage
+	ordersPage  api.OrderPage
 	err         error
 	calls       int
 }
@@ -247,7 +248,27 @@ func (f *fakeAdmin) GetRedeemCode(_ context.Context, codeID string) (api.RedeemC
 func (f *fakeAdmin) ListBillingOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
 	f.calls++
 	_ = query
-	return api.OrderPage{}, f.err
+	return f.ordersPage, f.err
+}
+
+func (f *fakeAdmin) OrdersByIDs(_ context.Context, _ []string) ([]api.Order, error) {
+	f.calls++
+	return nil, f.err
+}
+
+// fakeMetrics is the administrator metrics read port spy: it records the query
+// and returns a canned result or classified error.
+type fakeMetrics struct {
+	result    api.OrderMetricsResult
+	err       error
+	lastQuery api.OrderMetricsQuery
+	calls     int
+}
+
+func (f *fakeMetrics) OrderMetrics(_ context.Context, query api.OrderMetricsQuery) (api.OrderMetricsResult, error) {
+	f.calls++
+	f.lastQuery = query
+	return f.result, f.err
 }
 
 func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handler {
@@ -257,6 +278,7 @@ func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handl
 		Orders:        orders,
 		Admin:         &fakeAdmin{},
 		AdminAccounts: &fakeAdminAccounts{},
+		MetricsReader: &fakeMetrics{},
 		UserID: func(r *http.Request) (string, bool) {
 			id, _ := r.Context().Value(callerKey{}).(string)
 			return id, id != ""
@@ -280,7 +302,7 @@ func newHandler(t *testing.T, wallet api.Wallet, orders api.OrderManager) *Handl
 func newHandlerWithPorts(t *testing.T, wallet api.Wallet, orders api.OrderManager,
 	userID func(*http.Request) (string, bool), adminActor func(*http.Request) (string, error)) *Handler {
 	t.Helper()
-	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, UserID: userID, AdminActor: adminActor})
+	handler, err := New(Deps{Wallet: wallet, Orders: orders, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, MetricsReader: &fakeMetrics{}, UserID: userID, AdminActor: adminActor})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -306,7 +328,7 @@ func TestBillingHTTP_NewRequiresAuthPorts(t *testing.T) {
 	allowUser := func(*http.Request) (string, bool) { return userOneID, true }
 	allowAdmin := func(*http.Request) (string, error) { return adminUserID, nil }
 	valid := func() Deps {
-		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, UserID: allowUser, AdminActor: allowAdmin}
+		return Deps{Wallet: &fakeWallet{}, Orders: &fakeOrders{}, Admin: &fakeAdmin{}, AdminAccounts: &fakeAdminAccounts{}, MetricsReader: &fakeMetrics{}, UserID: allowUser, AdminActor: allowAdmin}
 	}
 	cases := []struct {
 		name    string
@@ -1347,5 +1369,87 @@ func TestBillingHTTP_ReserveForwardsPriceSnapshot(t *testing.T) {
 		reserve.CachedTokenPriceMicrocredits.Int64() != 1 || reserve.CacheWriteTokenPriceMicrocredits.Int64() != 3 ||
 		reserve.UnitPriceMicrocredits.Int64() != 5 {
 		t.Fatalf("reserve snapshot was not forwarded: %+v", reserve)
+	}
+}
+
+// TestBillingHTTP_AdminOrdersWiresModelProjection pins the administrator order
+// list wire: legacy PascalCase keys are unchanged, the model facts are emitted
+// as snake_case model_key/model_code/model_name, an order without a projection
+// sends explicit empty code/name, and the internal routing ids never leak.
+func TestBillingHTTP_AdminOrdersWiresModelProjectionSnakeCase(t *testing.T) {
+	admin := &fakeAdmin{ordersPage: api.OrderPage{
+		Total: 2, Page: 1, PageSize: 20,
+		Orders: []api.Order{
+			{ID: "o1", UserID: "u1", Capability: "text", Status: "reserved",
+				ModelKey: "mk-1", ModelCode: "gpt-4o", ModelName: "GPT-4o",
+				ReservedMicrocredits: *big.NewInt(300), CostMicrocredits: big.NewInt(300)},
+			{ID: "o2", UserID: "u2", Capability: "text", Status: "running", ModelKey: "mk-2"},
+		},
+	}}
+	allowUser := func(*http.Request) (string, bool) { return userOneID, true }
+	allowAdmin := func(*http.Request) (string, error) { return adminUserID, nil }
+	handler, err := New(Deps{
+		Wallet:        &fakeWallet{},
+		Orders:        &fakeOrders{},
+		Admin:         admin,
+		AdminAccounts: &fakeAdminAccounts{},
+		MetricsReader: &fakeMetrics{},
+		UserID:        allowUser,
+		AdminActor:    allowAdmin,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+
+	rec := serve(handler, adminRequest(http.MethodGet, "/billing/admin/orders", ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+
+	// Legacy PascalCase wire keys the admin adapter already consumes.
+	for _, key := range []string{`"Orders"`, `"ID"`, `"UserID"`, `"Capability"`, `"Status"`, `"ReservedMicrocredits"`} {
+		if !strings.Contains(body, key) {
+			t.Fatalf("body missing legacy key %s: %s", key, body)
+		}
+	}
+
+	// Snake_case model projection for the projected order.
+	if !strings.Contains(body, `"model_key":"mk-1"`) {
+		t.Fatalf("body missing model_key: %s", body)
+	}
+	if !strings.Contains(body, `"model_code":"gpt-4o"`) {
+		t.Fatalf("body missing model_code: %s", body)
+	}
+	if !strings.Contains(body, `"model_name":"GPT-4o"`) {
+		t.Fatalf("body missing model_name: %s", body)
+	}
+
+	// The unprojected order keeps its persisted model_key but sends explicit
+	// empty code/name.
+	if !strings.Contains(body, `"model_key":"mk-2"`) {
+		t.Fatalf("body missing second model_key: %s", body)
+	}
+	if !strings.Contains(body, `"model_code":""`) {
+		t.Fatalf("body missing empty model_code: %s", body)
+	}
+	if !strings.Contains(body, `"model_name":""`) {
+		t.Fatalf("body missing empty model_name: %s", body)
+	}
+
+	// Per-order cost projection: a known cost encodes the number, unknown
+	// encodes explicit null (not a zero).
+	if !strings.Contains(body, `"cost_microcredits":300`) {
+		t.Fatalf("body missing cost_microcredits: %s", body)
+	}
+	if !strings.Contains(body, `"cost_microcredits":null`) {
+		t.Fatalf("body missing null cost_microcredits: %s", body)
+	}
+
+	// Internal routing ids are persisted but not exposed on this wire.
+	for _, leak := range []string{`"logical_model_id"`, `"channel_id"`, `"channel_model_id"`} {
+		if strings.Contains(body, leak) {
+			t.Fatalf("internal routing id leaked on wire: %s in %s", leak, body)
+		}
 	}
 }

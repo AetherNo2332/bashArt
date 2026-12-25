@@ -90,6 +90,10 @@ type Orders interface {
 	// ListOrders pages orders matching the normalized administrator filter,
 	// newest first by created_at then id.
 	ListOrders(ctx context.Context, filter OrderFilter, limit, offset int) ([]Order, int64, error)
+	// GetByIDs reads the orders for the normalized non-empty ids in one batch.
+	// Unknown ids are omitted; the caller aligns the returned rows to the
+	// requested ids.
+	GetByIDs(ctx context.Context, ids []string) ([]Order, error)
 }
 
 // Patrol is the operational reporting seam: the patrol and refund scans read
@@ -160,6 +164,14 @@ type Shop interface {
 	DisableCodeThen(ctx context.Context, codeID, actor, note string, at time.Time, then func(tx.Tx) error) (RedeemCode, error)
 }
 
+// CostSource resolves the channel / catalog upstream cost prices for one
+// reserve. It is injected by assembly: billing never reads a channel price
+// table directly and keeps no second pricing table of its own. The request and
+// answer shapes are the CostSnapshotRequest / CostSnapshot DTOs in contract.go.
+type CostSource interface {
+	CostSnapshot(ctx context.Context, req CostSnapshotRequest) (CostSnapshot, error)
+}
+
 // Deps is the complete dependency statement of the billing capability: the
 // ledger, order, patrol, backoff and redeem-code shop ports plus the injected
 // pure functions. There is no option bag and no post-construction injection.
@@ -171,6 +183,17 @@ type Deps struct {
 	Patrol  Patrol
 	Backoff Backoff
 	Shop    Shop
+
+	// CostSource resolves the channel / catalog upstream cost prices frozen at
+	// reserve. It may be nil: a nil port leaves every cost snapshot field
+	// unknown (nil), so an order can be reserved without a wired cost source.
+	CostSource CostSource
+
+	// ModelNames resolves the catalog code/name projection for admin order
+	// reads. It may be nil: a nil port (or an id with no projection) leaves the
+	// Order ModelCode/ModelName fields explicitly empty; billing never fabricates
+	// a code or name.
+	ModelNames ModelNameReader
 
 	// Now is injected so every timestamp is deterministic in tests.
 	Now func() time.Time

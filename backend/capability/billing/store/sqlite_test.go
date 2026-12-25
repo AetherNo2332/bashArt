@@ -93,6 +93,20 @@ func intValue(t *testing.T, db *sql.DB, statement string, args ...any) int64 {
 	return value
 }
 
+// nullableIntValue reads one nullable integer column; NULL decodes to nil.
+func nullableIntValue(t *testing.T, db *sql.DB, statement string, args ...any) *int64 {
+	t.Helper()
+	var value sql.NullInt64
+	if err := db.QueryRowContext(context.Background(), statement, args...).Scan(&value); err != nil {
+		t.Fatalf("read nullable int %q: %v", statement, err)
+	}
+	if !value.Valid {
+		return nil
+	}
+	out := value.Int64
+	return &out
+}
+
 // TestSQLite_LedgerApplyMovesTheAccountOncePerReferenceKey is the ledger
 // idempotency proof on a real database: the second Apply of the same
 // reference_key writes no row, moves no balance and reports applied=false with
@@ -406,6 +420,86 @@ func TestSQLite_OrdersInsertIsIdempotentOnUserKey(t *testing.T) {
 	}
 }
 
+// TestSQLite_OrderModelRouteFactsRoundTrip pins that the four persisted
+// model/route facts round-trip through insert/get and the raw columns, and that
+// a legacy row seeded without the new columns reads back as empty strings.
+func TestSQLite_OrderModelRouteFactsRoundTrip(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+	order := api.Order{
+		ID: "o1", UserID: "u1", Capability: "text", Status: "reserved",
+		ModelKey:       "mk-1", LogicalModelID: "lm-1", ChannelID: "ch-1", ChannelModelID: "cm-1",
+		Quantity:              3,
+		ReservedMicrocredits: bigOf(300), ActualMicrocredits: bigOf(0),
+		IdempotencyKey: "k1", CreatedAt: fixedAt, UpdatedAt: fixedAt,
+	}
+	stored, created, err := s.Insert(ctx, order)
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if !created {
+		t.Fatal("insert was not created")
+	}
+	if stored.ModelKey != "mk-1" || stored.LogicalModelID != "lm-1" ||
+		stored.ChannelID != "ch-1" || stored.ChannelModelID != "cm-1" {
+		t.Fatalf("inserted facts = %+v", stored)
+	}
+	if stored.Quantity != 3 {
+		t.Fatalf("inserted quantity = %d, want 3", stored.Quantity)
+	}
+
+	loaded, err := s.Get(ctx, "o1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if loaded.ModelKey != "mk-1" || loaded.LogicalModelID != "lm-1" ||
+		loaded.ChannelID != "ch-1" || loaded.ChannelModelID != "cm-1" {
+		t.Fatalf("loaded facts = %+v", loaded)
+	}
+	if loaded.Quantity != 3 {
+		t.Fatalf("loaded quantity = %d, want 3", loaded.Quantity)
+	}
+	for col, want := range map[string]string{
+		"model_key": "mk-1", "logical_model_id": "lm-1",
+		"channel_id": "ch-1", "channel_model_id": "cm-1",
+	} {
+		if got := textValue(t, db, "SELECT "+col+" FROM billing_orders WHERE id = ?", "o1"); got != want {
+			t.Fatalf("raw "+col+" = %q, want %q", got, want)
+		}
+	}
+	if got := intValue(t, db, "SELECT quantity FROM billing_orders WHERE id = ?", "o1"); got != 3 {
+		t.Fatalf("raw quantity = %d, want 3", got)
+	}
+
+	// GetByIDs shares the same select and must carry the facts too.
+	byIDs, err := s.GetByIDs(ctx, []string{"o1"})
+	if err != nil {
+		t.Fatalf("get by ids: %v", err)
+	}
+	if len(byIDs) != 1 || byIDs[0].ModelKey != "mk-1" || byIDs[0].ChannelModelID != "cm-1" {
+		t.Fatalf("get-by-ids facts = %+v", byIDs)
+	}
+
+	// A legacy row seeded without the new columns defaults to empty strings.
+	seed(t, db, `INSERT INTO billing_orders
+		(id, user_id, capability, status, multiplier_basis_points, charge_limit_set,
+		 charge_limit_microcredits, reserved_microcredits, actual_microcredits, refunded_microcredits,
+		 created_at, updated_at)
+		VALUES ('legacy-model','u1','text','reserved',10000,FALSE,0,500,0,0,?,?)`,
+		queryTime(fixedAt), queryTime(fixedAt))
+	legacy, err := s.Get(ctx, "legacy-model")
+	if err != nil {
+		t.Fatalf("get legacy: %v", err)
+	}
+	if legacy.ModelKey != "" || legacy.LogicalModelID != "" ||
+		legacy.ChannelID != "" || legacy.ChannelModelID != "" {
+		t.Fatalf("legacy facts default = %+v, want empty strings", legacy)
+	}
+	if legacy.Quantity != 0 {
+		t.Fatalf("legacy quantity = %d, want 0 default", legacy.Quantity)
+	}
+}
+
 // TestSQLite_OrdersUpdateIsStatusGuarded is the conditional update: a stale
 // expectation is ErrIllegalTransition and leaves the row byte-identical.
 func TestSQLite_OrdersUpdateIsStatusGuarded(t *testing.T) {
@@ -628,6 +722,14 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 	draft.CachedTokenPriceMicrocredits = bigOf(1)
 	draft.CacheWriteTokenPriceMicrocredits = bigOf(3)
 	draft.UnitPriceMicrocredits = bigOf(9)
+	// Cost snapshot: CacheWrite is left nil to prove an unknown (unconfigured)
+	// cost stays NULL instead of being coerced to 0.
+	draft.CostInputTokenPriceMicrocredits = bigPtr(4)
+	draft.CostOutputTokenPriceMicrocredits = bigPtr(12)
+	draft.CostCachedTokenPriceMicrocredits = bigPtr(2)
+	draft.CostUnitPriceMicrocredits = bigPtr(6)
+	draft.CostCurrency = "USD"
+	draft.CostCurrencyRateMicrocredits = bigPtr(700_000)
 
 	stored, created, err := s.Insert(ctx, draft)
 	if err != nil {
@@ -667,6 +769,17 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 			loaded.CachedTokenPriceMicrocredits.Int64(), loaded.CacheWriteTokenPriceMicrocredits.Int64(),
 			loaded.UnitPriceMicrocredits.Int64())
 	}
+	if loaded.CostInputTokenPriceMicrocredits.Int64() != 4 || loaded.CostOutputTokenPriceMicrocredits.Int64() != 12 ||
+		loaded.CostCachedTokenPriceMicrocredits.Int64() != 2 || loaded.CostUnitPriceMicrocredits.Int64() != 6 {
+		t.Fatalf("cost snapshot prices = %d/%d/%d/%d",
+			loaded.CostInputTokenPriceMicrocredits.Int64(), loaded.CostOutputTokenPriceMicrocredits.Int64(),
+			loaded.CostCachedTokenPriceMicrocredits.Int64(), loaded.CostUnitPriceMicrocredits.Int64())
+	}
+	if loaded.CostCacheWriteTokenPriceMicrocredits != nil || loaded.CostCurrency != "USD" ||
+		loaded.CostCurrencyRateMicrocredits.Int64() != 700_000 {
+		t.Fatalf("cost unknown/currency = %v/%q/%s",
+			loaded.CostCacheWriteTokenPriceMicrocredits, loaded.CostCurrency, loaded.CostCurrencyRateMicrocredits)
+	}
 	if loaded.ReservedMicrocredits.Int64() != 4000 || loaded.ChargeLimitMicrocredits.Int64() != 3000 ||
 		!loaded.ChargeLimitSet || loaded.MultiplierBPS != 12000 {
 		t.Fatalf("legacy snapshot = reserved %s limit %s set=%v bps=%d",
@@ -692,6 +805,27 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 	if got := intValue(t, db, `SELECT reference_video_pixels FROM billing_orders WHERE id = ?`, draft.ID); got != 921600 {
 		t.Fatalf("stored reference_video_pixels = %d", got)
 	}
+	if got := intValue(t, db, `SELECT cost_input_token_price_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != 4 {
+		t.Fatalf("stored cost_input = %d", got)
+	}
+	if got := intValue(t, db, `SELECT cost_output_token_price_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != 12 {
+		t.Fatalf("stored cost_output = %d", got)
+	}
+	if got := intValue(t, db, `SELECT cost_cached_token_price_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != 2 {
+		t.Fatalf("stored cost_cached = %d", got)
+	}
+	if got := nullableIntValue(t, db, `SELECT cost_cache_write_token_price_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != nil {
+		t.Fatalf("stored cost_cache_write = %v, want NULL", got)
+	}
+	if got := intValue(t, db, `SELECT cost_unit_price_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != 6 {
+		t.Fatalf("stored cost_unit = %d", got)
+	}
+	if got := textValue(t, db, `SELECT cost_currency FROM billing_orders WHERE id = ?`, draft.ID); got != "USD" {
+		t.Fatalf("stored cost_currency = %q", got)
+	}
+	if got := intValue(t, db, `SELECT cost_currency_rate_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != 700_000 {
+		t.Fatalf("stored cost_currency_rate = %d", got)
+	}
 
 	// Update changes every new column; the row must read back with the new
 	// values, not the insert defaults.
@@ -713,6 +847,9 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 	updated.CachedTokenPriceMicrocredits = bigOf(2)
 	updated.CacheWriteTokenPriceMicrocredits = bigOf(6)
 	updated.UnitPriceMicrocredits = bigOf(13)
+	// The update path must not rewrite the frozen cost snapshot: a changed
+	// cost value on the struct is ignored by the status-guarded UPDATE.
+	updated.CostOutputTokenPriceMicrocredits = bigPtr(99)
 	updated.ActualMicrocredits = bigOf(777)
 	updated.RefundedMicrocredits = bigOf(111)
 	updated.SettledAt = fixedAt.Add(time.Minute)
@@ -753,6 +890,15 @@ func TestQuoteSnapshot_RoundTrips(t *testing.T) {
 			reloaded.InputTokenPriceMicrocredits.Int64(), reloaded.OutputTokenPriceMicrocredits.Int64(),
 			reloaded.CachedTokenPriceMicrocredits.Int64(), reloaded.CacheWriteTokenPriceMicrocredits.Int64(),
 			reloaded.UnitPriceMicrocredits.Int64())
+	}
+	if reloaded.CostOutputTokenPriceMicrocredits.Int64() != 12 || reloaded.CostCurrency != "USD" ||
+		reloaded.CostCurrencyRateMicrocredits.Int64() != 700_000 || reloaded.CostCacheWriteTokenPriceMicrocredits != nil {
+		t.Fatalf("frozen cost snapshot after update = %v/%q/%v/%v",
+			reloaded.CostOutputTokenPriceMicrocredits, reloaded.CostCurrency,
+			reloaded.CostCurrencyRateMicrocredits, reloaded.CostCacheWriteTokenPriceMicrocredits)
+	}
+	if got := intValue(t, db, `SELECT cost_output_token_price_microcredits FROM billing_orders WHERE id = ?`, draft.ID); got != 12 {
+		t.Fatalf("frozen raw cost_output = %d, want 12", got)
 	}
 	if reloaded.ActualMicrocredits.Int64() != 777 || reloaded.RefundedMicrocredits.Int64() != 111 {
 		t.Fatalf("updated actual/refunded = %s/%s", reloaded.ActualMicrocredits.String(), reloaded.RefundedMicrocredits.String())

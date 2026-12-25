@@ -8,11 +8,12 @@ import "bashart/backend/capability/billing/api"
 
 // Public aliases only: no logic, no state, no branches (facade.go discipline).
 type (
-	Quoter              = api.Quoter
-	OrderManager        = api.OrderManager
-	Wallet              = api.Wallet
-	AdminRead           = api.AdminRead
-	AdminAccountsReader = api.AdminAccountsReader
+	Quoter                  = api.Quoter
+	OrderManager            = api.OrderManager
+	Wallet                  = api.Wallet
+	AdminRead               = api.AdminRead
+	AdminAccountsReader     = api.AdminAccountsReader
+	AdminOrderMetricsReader = api.AdminOrderMetricsReader
 
 	Quote        = api.Quote
 	QuoteLine    = api.QuoteLine
@@ -30,6 +31,12 @@ type (
 	RedeemCode       = api.RedeemCode
 	RedeemCodeQuery  = api.RedeemCodeQuery
 	RedeemCodePage   = api.RedeemCodePage
+
+	OrderMetricsQuery      = api.OrderMetricsQuery
+	OrderMetricsResult     = api.OrderMetricsResult
+	OrderMetricsBucket     = api.OrderMetricsBucket
+	OrderMetricsGroup      = api.OrderMetricsGroup
+	OrderMetricsModelGroup = api.OrderMetricsModelGroup
 )
 
 const (

@@ -101,8 +101,8 @@ const (
 // order_settle magnitudes minus order_refund magnitudes.
 const (
 	EntryTypePaymentTopup = "payment_topup"
-	EntryTypeOrderSettle   = "order_settle"
-	EntryTypeOrderRefund   = "order_refund"
+	EntryTypeOrderSettle  = "order_settle"
+	EntryTypeOrderRefund  = "order_refund"
 	// EntryTypeSignupBonus and EntryTypeCheckinBonus are the marketing grant
 	// entry types. They are income for the balance chain but are never counted
 	// in the U5 recharge total, which sums only EntryTypePaymentTopup.
@@ -115,9 +115,9 @@ const (
 // declares its own object and action constants here until the shared audit
 // vocabulary registry lands in a separate integration change.
 const (
-	AuditTargetBillingOrder        = "billing_order"
-	AuditActionAdminRestoreCharge  = "billing.admin_restore_charge"
-	AuditActionAdminWaive          = "billing.admin_waive"
+	AuditTargetBillingOrder       = "billing_order"
+	AuditActionAdminRestoreCharge = "billing.admin_restore_charge"
+	AuditActionAdminWaive         = "billing.admin_waive"
 )
 
 // Quoter is the only pricing implementation in the repository. Business
@@ -305,6 +305,118 @@ type AdminRead interface {
 	// Capability and UserID are exact matches; Keyword is a substring match on
 	// id or idempotency_key; From/To are inclusive YYYY-MM-DD created_at bounds.
 	ListBillingOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
+	// OrdersByIDs reads the orders for the requested IDs in one batch. The IDs
+	// are trimmed, blank entries dropped and duplicates removed before the read.
+	// Unknown IDs are omitted from the result: no zero-value row is fabricated
+	// and no missing ID is silently padded; the caller aligns the returned rows
+	// to the requested IDs. The read model is the same Order returned by
+	// ListBillingOrders.
+	OrdersByIDs(ctx context.Context, ids []string) ([]Order, error)
+}
+
+// AdminOrderMetricsReader is the administrator cost/profit overview read axis.
+// It aggregates the frozen order snapshots on read: every figure comes from the
+// billing_orders sale snapshot and the WS3 cost snapshot already on the row; the
+// reader never looks up the current catalog price, never re-prices and never
+// builds a second analytics table. It is a separate narrow interface from
+// AdminRead so the frozen AdminRead shape stays untouched.
+type AdminOrderMetricsReader interface {
+	// OrderMetrics aggregates the cost/profit metrics over the orders matching
+	// the query. The result carries a total bucket plus one bucket per
+	// capability present in the window.
+	OrderMetrics(ctx context.Context, query OrderMetricsQuery) (OrderMetricsResult, error)
+}
+
+// OrderMetricsQuery filters the metrics overview. From/To are inclusive
+// YYYY-MM-DD created_at day bounds (empty means unbounded), the same column and
+// half-open day-range convention as the order list; Capability is an exact
+// match, empty means every capability. The query carries no model filter; the
+// result breaks the matched orders down by the persisted model_key fact.
+type OrderMetricsQuery struct {
+	Capability string
+	From       string
+	To         string
+}
+
+// OrderMetricsBucket is one cost/profit aggregate over a selected set of orders
+// (the total or one capability group). Every money amount is an integer number
+// of microcredits in math/big.Int; BPS figures are whole basis points (×10000).
+//
+// Income convention: only status="settled" orders contribute ActualMicrocredits
+// to revenue. Refunded, waived, reserved, running and uncertain orders are
+// counted in Orders but contribute no revenue.
+//
+// Cost convention: an order is a known-cost order only when its frozen cost
+// snapshot carries every price line its billing mode needs and the order still
+// holds the usage fact required to recompute the upstream cost. A missing cost
+// line or a missing usage fact makes the order unknown-cost: it is counted in
+// UnknownCostOrders, excluded from the cost and profit totals, and never
+// substituted by a zero cost line.
+//
+// Cost currency convention (mixed CostCurrency): the frozen cost prices are
+// already final microcredits, so CostCurrencyRateMicrocredits is not applied to
+// convert a second time. A known-cost order additionally requires a non-empty
+// CostCurrency and a non-nil CostCurrencyRateMicrocredits that is > 0; an empty
+// currency or a missing/non-positive rate leaves the cost unit unverifiable, so
+// the order is unknown-cost (no zero-rate stand-in). The aggregate never
+// sums orders whose CostCurrency differs: CostCurrencies collects the sorted,
+// deducted currencies of the orders that cleared the per-order cost check;
+// when more than one currency appears, the non-base-currency orders are kept
+// out of the cost/profit totals and counted in UnknownCostOrders rather than
+// being silently mixed. The aggregate never re-reads the current price.
+//
+// ProfitMicrocredits = (revenue of known-cost settled orders) − (their cost).
+// ProfitMarginBPS divides by that same known-cost revenue; CostCoverageBPS
+// divides by SettledOrders. A zero denominator yields BPS 0; the aggregate
+// never panics on an empty window.
+type OrderMetricsBucket struct {
+	Orders              int64   `json:"orders"`
+	SettledOrders       int64   `json:"settled_orders"`
+	RevenueMicrocredits big.Int `json:"revenue_microcredits"`
+	KnownCostOrders     int64   `json:"known_cost_orders"`
+	UnknownCostOrders   int64   `json:"unknown_cost_orders"`
+	CostMicrocredits    big.Int `json:"cost_microcredits"`
+	ProfitMicrocredits  big.Int `json:"profit_microcredits"`
+	ProfitMarginBPS     int64   `json:"profit_margin_bps"`
+	CostCoverageBPS     int64   `json:"cost_coverage_bps"`
+	// CostCurrencies is the sorted, deduplicated set of CostCurrency values on
+	// the orders that cleared the per-order cost check. It is empty when no
+	// order carries a verifiable cost currency.
+	CostCurrencies []string `json:"cost_currencies"`
+	// MixedCurrencies reports whether more than one distinct CostCurrency was
+	// observed (CostCurrencies has length > 1); mixed-currency orders are kept
+	// out of the cost and profit totals.
+	MixedCurrencies bool `json:"mixed_currencies"`
+}
+
+// OrderMetricsGroup is one capability group of the metrics overview: the
+// capability name plus the bucket aggregated over its orders only.
+type OrderMetricsGroup struct {
+	Capability string `json:"capability"`
+	OrderMetricsBucket
+}
+
+// OrderMetricsModelGroup is one model group of the metrics overview: the
+// persisted model_key (empty string when the order row carries no model fact),
+// the read-time model_code/model_name projections, and the bucket aggregated
+// over that model's orders only. ModelKey carries key/id only; the projections
+// are empty when the port is missing or the id has no catalog entry.
+type OrderMetricsModelGroup struct {
+	ModelKey  string `json:"model_key"`
+	ModelCode string `json:"model_code"`
+	ModelName string `json:"model_name"`
+	OrderMetricsBucket
+}
+
+// OrderMetricsResult is the metrics overview: the total bucket over every
+// matching order, the per-capability breakdown and the per-model breakdown.
+// Groups are sorted by capability name; ModelGroups are sorted by model_key
+// (an empty model_key forms its own group). An empty window returns a zero
+// total and empty breakdown lists.
+type OrderMetricsResult struct {
+	Total       OrderMetricsBucket       `json:"total"`
+	Groups      []OrderMetricsGroup      `json:"groups"`
+	ModelGroups []OrderMetricsModelGroup `json:"model_groups"`
 }
 
 // OrderQuery filters the administrator billing order list.
@@ -678,11 +790,83 @@ type QuoteLine struct {
 	Microcredits     big.Int
 }
 
+// CostSnapshotRequest is the reserve facts the injected cost source resolves
+// its frozen upstream cost prices for. Billing owns no second pricing table:
+// the cost source looks up the channel / catalog cost, never the sale prices
+// echoed here for selector matching.
+type CostSnapshotRequest struct {
+	Capability       string
+	BillingMode      string
+	PriceTierID      string
+	PriceTierVersion int64
+	UserGroup        string
+	MultiplierBPS    int64
+	// ModelKey/LogicalModelID/ChannelID/ChannelModelID are the frozen model/route
+	// facts the cost source uses to select the channel/catalog cost. They carry
+	// key/id only, no display name.
+	ModelKey       string
+	LogicalModelID string
+	ChannelID      string
+	ChannelModelID string
+}
+
+// CostSnapshot is the frozen upstream cost price answer for one reserve.
+// Every nil amount means that cost line is unknown (not configured): a nil
+// must never be read as a free zero cost (B8 zero-value semantics). Empty
+// Currency means the cost currency is unknown as well.
+type CostSnapshot struct {
+	InputTokenPriceMicrocredits      *big.Int
+	OutputTokenPriceMicrocredits     *big.Int
+	CachedTokenPriceMicrocredits     *big.Int
+	CacheWriteTokenPriceMicrocredits *big.Int
+	UnitPriceMicrocredits            *big.Int
+	Currency                         string
+	CurrencyRateMicrocredits         *big.Int
+}
+
+// ModelNameProjection is the read-time catalog code/name snapshot billing
+// resolves for one logical model id. It mirrors the logicalmodel directory
+// projection without importing that capability: assembly maps the injected
+// directory answer onto this DTO.
+type ModelNameProjection struct {
+	ID   string
+	Code string
+	Name string
+}
+
+// ModelNameReader resolves catalog code/name facts for a batch of logical model
+// ids on an admin read. It is injected by assembly over the logicalmodel
+// directory; billing keeps no second model catalog. The ids passed in are the
+// Order.LogicalModelID values (aligned with logicalmodel's Directory.
+// ModelNamesByIDs semantics). A nil port leaves the Order ModelCode/ModelName
+// projections explicitly empty.
+type ModelNameReader interface {
+	ModelNamesByIDs(ctx context.Context, ids []string) ([]ModelNameProjection, error)
+}
+
 // Order is one billing order with its full price snapshot.
 type Order struct {
-	ID                               string
-	UserID                           string
-	Capability                       string
+	ID         string
+	UserID     string
+	Capability string
+	// ModelKey is the persisted provider/model key (key/id only, no display
+	// name). LogicalModelID/ChannelID/ChannelModelID are the persisted frozen
+	// routing ids; none stores a display name.
+	ModelKey       string
+	LogicalModelID string
+	ChannelID      string
+	ChannelModelID string
+	// Quantity is the persisted billable usage count the order froze at reserve:
+	// the image count for a fixed image order, otherwise 0. 0 means not provided
+	// / unknown and must never be filled with a default 1 to stand in for the
+	// missing fact; per_second bills from ActualDurationMillis, token from the
+	// token lines, so Quantity is not their usage fact.
+	Quantity int64
+	// ModelCode and ModelName are read-time projections, NOT persisted. They
+	// are filled from the injected ModelNameReader on an admin read; both stay
+	// explicitly empty when the port is missing or the id has no projection.
+	ModelCode                        string
+	ModelName                        string
 	Status                           string
 	BillingMode                      string
 	UsageAvailable                   bool
@@ -709,16 +893,35 @@ type Order struct {
 	CachedTokenPriceMicrocredits     big.Int
 	CacheWriteTokenPriceMicrocredits big.Int
 	UnitPriceMicrocredits            big.Int
-	InputTokens                      int64
-	OutputTokens                     int64
-	CachedTokens                     int64
-	CacheWriteTokens                 int64
-	ActualDurationMillis             int64
-	StartedAt                        time.Time
-	SettledAt                        time.Time
-	RefundedAt                       time.Time
-	CreatedAt                        time.Time
-	UpdatedAt                        time.Time
+	// Cost snapshot (O2/O4/B6): the upstream cost prices frozen at reserve,
+	// kept next to the sale snapshot. Settlement, refund and restore never
+	// rewrite these fields. Every nil amount means that cost line is unknown
+	// (not configured): a nil must never be read as a free zero cost (B8
+	// zero-value semantics); empty CostCurrency means the cost currency is
+	// unknown as well.
+	CostInputTokenPriceMicrocredits      *big.Int
+	CostOutputTokenPriceMicrocredits     *big.Int
+	CostCachedTokenPriceMicrocredits     *big.Int
+	CostCacheWriteTokenPriceMicrocredits *big.Int
+	CostUnitPriceMicrocredits            *big.Int
+	CostCurrency                         string
+	CostCurrencyRateMicrocredits         *big.Int
+	InputTokens                          int64
+	OutputTokens                         int64
+	CachedTokens                         int64
+	CacheWriteTokens                     int64
+	ActualDurationMillis                 int64
+	StartedAt                            time.Time
+	SettledAt                            time.Time
+	RefundedAt                           time.Time
+	CreatedAt                            time.Time
+	UpdatedAt                            time.Time
+	// CostMicrocredits is a read-time projection (NOT persisted), derived from
+	// the frozen cost snapshot and usage facts using the same per-order rules as
+	// OrderMetrics. nil = unknown (missing currency/rate, cost line or usage
+	// fact); it never stands in for 0 and never re-prices from the current
+	// catalog.
+	CostMicrocredits *big.Int
 }
 
 // ReserveRequest places a hold. IdempotencyKey makes the reserve replay-safe
@@ -744,6 +947,16 @@ type ReserveRequest struct {
 	ChargeLimitSet          bool
 	ChargeLimitMicrocredits big.Int
 	MultiplierBPS           int64
+	// ModelKey/LogicalModelID/ChannelID/ChannelModelID are the frozen model/route
+	// facts persisted on the order. They carry key/id only, no display name.
+	ModelKey       string
+	LogicalModelID string
+	ChannelID      string
+	ChannelModelID string
+	// Quantity is the explicit billable usage count (image count for fixed
+	// image). 0 means not provided / unknown; the reserve path must not default
+	// it to 1 to stand in for a missing fact.
+	Quantity int64
 	// BillingMode is "token" (empty means token), "per_second" or "fixed".
 	BillingMode                      string
 	PriceTierID                      string
@@ -865,21 +1078,21 @@ type WalletCommand struct {
 // not stored and no later read returns them. ExpiresAt is optional; the zero
 // time means no expiry.
 type RedeemBatch struct {
-	ID            string
-	CreatedBy     string
-	Count         int
-	RedeemedCount int
+	ID             string
+	CreatedBy      string
+	Count          int
+	RedeemedCount  int
 	AvailableCount int
-	ExpiredCount  int
-	Status        string
-	Disabled      bool
-	Microcredits  big.Int
-	Note          string
-	CreatedAt     time.Time
-	DisabledAt    time.Time
-	DisabledBy    string
-	ExpiresAt     time.Time
-	Codes         []string
+	ExpiredCount   int
+	Status         string
+	Disabled       bool
+	Microcredits   big.Int
+	Note           string
+	CreatedAt      time.Time
+	DisabledAt     time.Time
+	DisabledBy     string
+	ExpiresAt      time.Time
+	Codes          []string
 }
 
 // Incident is injected evidence about the work an order paid for. Billing owns

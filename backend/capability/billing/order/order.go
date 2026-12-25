@@ -54,11 +54,19 @@ type inspector interface {
 	Scan(ctx context.Context, statuses []string, updatedBefore time.Time, limit int) ([]api.Order, error)
 }
 
+// costSource is the injected channel / catalog cost price seam (G3: the order
+// package declares its own structurally identical local interface instead of
+// importing api/deps.go).
+type costSource interface {
+	CostSnapshot(ctx context.Context, req api.CostSnapshotRequest) (api.CostSnapshot, error)
+}
+
 // Deps is the order's own dependency statement.
 type Deps struct {
 	Orders     orders
 	Ledger     ledger
 	Inspector  inspector
+	CostSource costSource
 	Now        func() time.Time
 	NewID      func() (string, error)
 	Thresholds func(capability string) api.Thresholds
@@ -69,6 +77,7 @@ type T struct {
 	orders     orders
 	ledger     ledger
 	inspector  inspector
+	costSource costSource
 	now        func() time.Time
 	newID      func() (string, error)
 	thresholds func(capability string) api.Thresholds
@@ -85,6 +94,15 @@ type Command struct {
 	OrderID    string
 	UserID     string
 	Capability string
+	// ModelKey/LogicalModelID/ChannelID/ChannelModelID are the frozen model/route
+	// facts persisted on the order (key/id only, no display name).
+	ModelKey       string
+	LogicalModelID string
+	ChannelID      string
+	ChannelModelID string
+	// Quantity is the persisted billable usage count (image count for fixed
+	// image); 0 means unknown and is not defaulted to 1.
+	Quantity int64
 	// IdempotencyKey is the reserve key for Kind "reserve", the caller's
 	// whole-refund key for Kind "refund", and the recovery reference key for
 	// Kind "restore-charge" / "waive".
@@ -144,6 +162,7 @@ func New(deps Deps) (*T, error) {
 		orders:     deps.Orders,
 		ledger:     deps.Ledger,
 		inspector:  deps.Inspector,
+		costSource: deps.CostSource,
 		now:        deps.Now,
 		newID:      deps.NewID,
 		thresholds: deps.Thresholds,
@@ -252,6 +271,11 @@ func (t *T) reserve(ctx context.Context, cmd Command) (api.Order, error) {
 		ID:                           id,
 		UserID:                       cmd.UserID,
 		Capability:                   cmd.Capability,
+		ModelKey:                     cmd.ModelKey,
+		LogicalModelID:               cmd.LogicalModelID,
+		ChannelID:                    cmd.ChannelID,
+		ChannelModelID:               cmd.ChannelModelID,
+		Quantity:                     cmd.Quantity,
 		Status:                       internal.StatusReserved,
 		BillingMode:                  mode,
 		UsageAvailable:               true,
@@ -280,6 +304,30 @@ func (t *T) reserve(ctx context.Context, cmd Command) (api.Order, error) {
 	// order would be reserved and could never settle (PlanSettle would refuse it).
 	if err := internal.ValidateSnapshot(draft); err != nil {
 		return api.Order{}, err
+	}
+	// Freeze the upstream cost snapshot at reserve. A nil cost source leaves
+	// every cost line unknown (nil); a source failure is classified as a store
+	// / service unavailable and aborts the reserve instead of writing an
+	// unknown cost. The cost fields are carried by later transitions unchanged.
+	if t.costSource != nil {
+		cost, err := t.costSource.CostSnapshot(ctx, api.CostSnapshotRequest{
+			Capability:       cmd.Capability,
+			BillingMode:      mode,
+			PriceTierID:      cmd.PriceTierID,
+			PriceTierVersion: cmd.PriceTierVersion,
+			UserGroup:        cmd.UserGroup,
+			MultiplierBPS:    bps,
+			ModelKey:         cmd.ModelKey,
+			LogicalModelID:   cmd.LogicalModelID,
+			ChannelID:        cmd.ChannelID,
+			ChannelModelID:   cmd.ChannelModelID,
+		})
+		if err != nil {
+			return api.Order{}, internal.StoreError(err)
+		}
+		if err := applyCostSnapshot(&draft, cost); err != nil {
+			return api.Order{}, err
+		}
 	}
 	entry, err := t.entry(draft, internal.EntryOrderReserve, draft.ReservedMicrocredits, now, cmd.ActorUserID, "")
 	if err != nil {
@@ -794,6 +842,31 @@ func (t *T) entry(order api.Order, entryType string, amount big.Int, now time.Ti
 	}
 	entry.AmountMicrocredits = amount
 	return entry, nil
+}
+
+// applyCostSnapshot maps the injected cost answer onto the draft's frozen
+// cost snapshot. A nil amount stays nil (unknown, never a free zero cost); a
+// non-nil negative cost is an invalid snapshot rather than a silent zero.
+func applyCostSnapshot(draft *api.Order, cost api.CostSnapshot) error {
+	pairs := []struct {
+		target **big.Int
+		value  *big.Int
+	}{
+		{&draft.CostInputTokenPriceMicrocredits, cost.InputTokenPriceMicrocredits},
+		{&draft.CostOutputTokenPriceMicrocredits, cost.OutputTokenPriceMicrocredits},
+		{&draft.CostCachedTokenPriceMicrocredits, cost.CachedTokenPriceMicrocredits},
+		{&draft.CostCacheWriteTokenPriceMicrocredits, cost.CacheWriteTokenPriceMicrocredits},
+		{&draft.CostUnitPriceMicrocredits, cost.UnitPriceMicrocredits},
+	}
+	for _, pair := range pairs {
+		if pair.value != nil && pair.value.Sign() < 0 {
+			return internal.Invalid("order: cost snapshot contains a negative value")
+		}
+		*pair.target = pair.value
+	}
+	draft.CostCurrency = strings.TrimSpace(cost.Currency)
+	draft.CostCurrencyRateMicrocredits = cost.CurrencyRateMicrocredits
+	return nil
 }
 
 // orDefault keeps the schema defaults of the snapshot columns when a caller
