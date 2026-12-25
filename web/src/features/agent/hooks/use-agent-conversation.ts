@@ -33,7 +33,9 @@ import type {
   AgentRunSummary,
   AgentSelection,
   MessageError,
+  RefSelection,
   SendMode,
+  SkillSummary,
 } from '../model/types'
 
 /**
@@ -112,6 +114,23 @@ export interface AgentConversationActions {
   archiveSession: (sessionId: string) => void
   refreshTrace: () => void
   traceLoading: boolean
+}
+
+function buildSkillRefs(
+  skillIds: readonly string[],
+  skills: readonly SkillSummary[],
+): RefSelection[] {
+  if (skillIds.length === 0) return []
+  const byId = new Map(skills.map((skill) => [skill.id, skill.label]))
+  const seen = new Set<string>()
+  const out: RefSelection[] = []
+  for (const rawId of skillIds) {
+    const id = rawId.trim()
+    if (id === '' || seen.has(id)) continue
+    seen.add(id)
+    out.push({ kind: 'skill', refId: id, label: byId.get(id) ?? id })
+  }
+  return out
 }
 
 function errorDetail(error: unknown): string {
@@ -822,7 +841,7 @@ export function useAgentConversation(args: {
     if (!adapter) return
     const selection: AgentSelection = {
       mode,
-      refs: [],
+      refs: buildSkillRefs(state.skillIds, state.skills),
       prompt,
       scopeId: args.scopeId ?? declarationRef.current?.scope.id,
       modelId: state.modelId,
@@ -1094,7 +1113,7 @@ export function useAgentConversation(args: {
     const state = conversationStore.getState()
     const selection: AgentSelection = {
       mode: 'interject',
-      refs: [],
+      refs: buildSkillRefs(state.skillIds, state.skills),
       prompt: reasonText,
       scopeId: args.scopeId ?? declarationRef.current?.scope.id,
       modelId: state.modelId,

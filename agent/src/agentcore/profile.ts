@@ -37,6 +37,7 @@ export interface ResolvedSkill {
   id: string;
   name: string;
   version?: string;
+  source?: "default" | "user";
   instructions: string;
 }
 
@@ -109,12 +110,26 @@ function normalizeResolvedSkills(value: unknown): ResolvedSkill[] | undefined {
       throw invalidProfile(`resolvedSkills[${index}].version must be a string`);
     }
     const version = typeof rawVersion === "string" ? rawVersion.trim() : "";
+    const rawSource = raw["source"];
+    let source: "default" | "user" | undefined;
+    if (rawSource !== undefined && rawSource !== null && rawSource !== "") {
+      if (rawSource !== "default" && rawSource !== "user") {
+        throw invalidProfile(`resolvedSkills[${index}].source must be default or user`);
+      }
+      source = rawSource;
+    }
     const instructions = raw["instructions"];
     if (typeof instructions !== "string") {
       throw invalidProfile(`resolvedSkills[${index}].instructions must be a string`);
     }
     seen.add(id);
-    out.push(version !== "" ? { id, name, version, instructions } : { id, name, instructions });
+    out.push({
+      id,
+      name,
+      ...(version !== "" ? { version } : {}),
+      ...(source !== undefined ? { source } : {}),
+      instructions,
+    });
   }
   return out;
 }
@@ -456,13 +471,59 @@ export function parseSkillIdsJson(json: string | undefined): string[] {
 }
 
 /**
- * Validate requested skills against the static profile's admitted set. An
- * empty request means the full admitted set. Requested skills must be a subset.
+ * Merge live resolved skills from the Go platform profile into the effective
+ * static profile. An explicit `staticProfile.skills` list still acts as a
+ * narrowing ceiling (never widens).
+ */
+export function mergeProfileSkills(
+  profile: PlatformProfileResponse,
+  staticProfileInput?: StaticAgentProfileInput,
+): StaticAgentProfile {
+  const base = resolveStaticProfile(staticProfileInput);
+  if (staticProfileInput?.resolvedSkills !== undefined || !Array.isArray(profile.skills)) {
+    return base;
+  }
+  const resolvedSkills = normalizeResolvedSkills(profile.skills) ?? [];
+  const skills =
+    staticProfileInput?.skills !== undefined
+      ? base.skills
+      : resolvedSkills.map((skill) => skill.id);
+  return {
+    ...base,
+    skills,
+    resolvedSkills,
+  };
+}
+
+/**
+ * Validate requested skills against the static profile's admitted set.
+ * When `requested` is empty:
+ *  - if `resolvedSkills` carry `source` metadata (`default` / `user`), return
+ *    only the admitted `default` skills (Option B: user skills require explicit
+ *    selection and are frozen into `run.skill_ids_json` on send);
+ *  - otherwise return the full admitted set (static-only definitions without
+ *    source metadata).
+ * Requested non-empty skill lists must be a subset of the admitted set.
  */
 export function resolveSkills(staticProfile: StaticAgentProfile, requested: readonly string[]): string[] {
   const allowed = staticProfile.skills;
   const allowedSet = new Set(allowed);
-  if (requested.length === 0) return [...allowed];
+  if (requested.length === 0) {
+    const resolved = staticProfile.resolvedSkills;
+    if (resolved !== undefined && resolved.some((skill) => skill.source !== undefined)) {
+      const defaults: string[] = [];
+      const seen = new Set<string>();
+      for (const skill of resolved) {
+        const id = trimmed(skill.id);
+        if (id === "" || skill.source !== "default" || !allowedSet.has(id) || seen.has(id)) continue;
+        seen.add(id);
+        defaults.push(id);
+      }
+      defaults.sort(compareLex);
+      return defaults;
+    }
+    return [...allowed];
+  }
   const out: string[] = [];
   for (const skill of requested) {
     const id = trimmed(skill);
@@ -472,6 +533,24 @@ export function resolveSkills(staticProfile: StaticAgentProfile, requested: read
     out.push(id);
   }
   return out;
+}
+
+/**
+ * Rebuild the runtime-only system prompt for a run from the live platform
+ * profile and the run's frozen `requestedSkillIds`. Returns `undefined` when
+ * no resolved skills produce a prompt section.
+ */
+export function buildSkillsSystemPrompt(
+  profile: PlatformProfileResponse,
+  requestedSkillIds: readonly string[],
+  staticProfileInput?: StaticAgentProfileInput,
+): string | undefined {
+  const effectiveStatic = mergeProfileSkills(profile, staticProfileInput);
+  const selectedSkills = resolveSelectedSkills(effectiveStatic, requestedSkillIds);
+  const skillsSection = formatSkillsPromptSection(selectedSkills);
+  if (skillsSection === "") return undefined;
+  const basePrompt = effectiveStatic.systemPrompt;
+  return basePrompt.trim() !== "" ? `${basePrompt}\n\n${skillsSection}` : skillsSection;
 }
 
 function compareLex(a: string, b: string): number {
@@ -673,7 +752,7 @@ export function resolveSendDefaults(
     throw new AgentCoreError("invalid_input", "send defaults input must be an object");
   }
   const normalized = normalizeProfile(profile);
-  const staticProfile = resolveStaticProfile(options.staticProfile);
+  const staticProfile = mergeProfileSkills(profile, options.staticProfile);
   const model = selectProfileModel(normalized, input.modelId);
   const budgetMicrocredits = resolveBudgetMicrocredits(normalized, input.budgetMicrocredits);
   const requestedSkills = checkSkillInput(input.skillIds);

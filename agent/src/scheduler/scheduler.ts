@@ -25,12 +25,18 @@ import {
   type Run,
   type TerminalRunStatus,
 } from "../store/index.js";
+import { BridgeError } from "../bridge.js";
 import { PlatformError } from "../platform/index.js";
 import type { PlatformClaim, PlatformPort } from "../platform/index.js";
 import type { Claim } from "../frames.js";
+import {
+  buildSkillsSystemPrompt,
+  isAgentCoreError,
+  parseSkillIdsJson,
+} from "../agentcore/index.js";
 import { executeClaimedRun, type ExecuteClaimedRunOptions, type RunSessionFactory } from "../worker/run.js";
 import type { LoopProvider } from "../loop/contract/ports.js";
-import { createControlReleasePort, createRuntimeBridge } from "./runtime-bridge.js";
+import { bridgeErrorFromPlatform, createControlReleasePort, createRuntimeBridge } from "./runtime-bridge.js";
 import type { ToolRuntimeFactory } from "./tool-runtime.js";
 import type {
   BuildSnapshot,
@@ -389,6 +395,15 @@ export class NodeScheduler {
           platform: this.platform,
         });
       } catch (error) {
+        if (isAgentCoreError(error) && error.code === "skill_not_allowed") {
+          try {
+            await this.store.sessions.failDispatchMessage(item.ownerUserId, item.sessionId, item.messageId);
+          } catch (failErr) {
+            this.logLimited(`failed to terminate rejected message ${item.messageId}: ${errorLabel(failErr)}`, `fail-msg:${item.messageId}`);
+          }
+          this.logLimited(`snapshot build rejected message ${item.messageId} (skill_not_allowed): ${errorLabel(error)}`, `snapshot:${item.messageId}`);
+          return;
+        }
         this.logLimited(`snapshot build skipped message ${item.messageId}: ${errorLabel(error)}`, `snapshot:${item.messageId}`);
         return;
       }
@@ -674,6 +689,47 @@ export class NodeScheduler {
       lease_expires_at: writeExpiresAt,
     };
     const systemPrompt = this.runSystemPrompts.get(run.id);
+    const resolveSystemPrompt: ExecuteClaimedRunOptions["resolveSystemPrompt"] =
+      systemPrompt !== undefined
+        ? undefined
+        : async ({ snapshot, signal }) => {
+            try {
+              const requestedSkills = parseSkillIdsJson(run.skillIdsJson);
+              // Frozen contract (Option B): default skills are already expanded
+              // into `run.skillIdsJson` at send time. An empty list means this
+              // run has no skills to rebuild, so recovery neither calls /profile
+              // nor pulls in defaults added after submission.
+              if (requestedSkills.length === 0) return undefined;
+              const delegation = await this.store.delegations.getValidSessionDelegation(run.ownerUserId, run.sessionId);
+              if (!delegation || delegation.delegation === "") {
+                const error = new BridgeError("forbidden", "user delegation is missing or expired", false);
+                if (!stop.signal.aborted) stop.abort(error);
+                throw error;
+              }
+              const profile = await this.platform.profile({
+                ownerUserId: run.ownerUserId,
+                scope: { type: snapshot.scope.type, id: snapshot.scope.id },
+                delegation: delegation.delegation,
+                ...(signal ? { signal } : {}),
+              });
+              const rebuilt = buildSkillsSystemPrompt(profile, requestedSkills);
+              if (rebuilt !== undefined) {
+                this.setRunSystemPrompt(run.id, rebuilt);
+              }
+              return rebuilt;
+            } catch (error) {
+              if (error instanceof BridgeError) throw error;
+              if (isAgentCoreError(error)) {
+                throw new BridgeError(error.bridgeCode, error.message, error.retryable);
+              }
+              if (error instanceof PlatformError) {
+                const mapped = bridgeErrorFromPlatform(error, "recovery profile");
+                if (mapped.stop && !stop.signal.aborted) stop.abort(mapped.error);
+                throw mapped.error;
+              }
+              throw error;
+            }
+          };
     const options: ExecuteClaimedRunOptions = {
       bridge,
       claim: claimFrames,
@@ -681,6 +737,7 @@ export class NodeScheduler {
       stopSignal,
       now: this.now,
       ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+      ...(resolveSystemPrompt !== undefined ? { resolveSystemPrompt } : {}),
       ...(this.leaseRenewMs !== undefined ? { renewEveryMs: this.leaseRenewMs } : {}),
       ...(this.createSession ? { createSession: this.createSession } : {}),
       ...(this.loopProvider ? { loopProvider: this.loopProvider } : {}),

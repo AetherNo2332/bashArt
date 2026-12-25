@@ -110,12 +110,21 @@ export interface PlatformProfileTool {
   scopes: string[];
 }
 
+export interface PlatformProfileSkill {
+  id: string;
+  name: string;
+  version?: string;
+  source?: "default" | "user";
+  instructions: string;
+}
+
 export interface PlatformProfileResponse {
   owner_active: boolean;
   scope_enabled: boolean;
   models: PlatformProfileModel[];
   limits: PlatformProfileLimits;
   tools: PlatformProfileTool[];
+  skills?: PlatformProfileSkill[];
 }
 
 export interface PlatformClaim {
@@ -581,7 +590,41 @@ export class PlatformClient implements PlatformPort {
         scopes,
       };
     });
-    return { owner_active: ownerActive, scope_enabled: scopeEnabled, models, limits, tools };
+    const rawSkills = obj["skills"];
+    const skills: PlatformProfileSkill[] = rawSkills === undefined || rawSkills === null
+      ? []
+      : requireArray(obj, "skills").map((item) => {
+          const s = requireObject(item, "skills[]");
+          const rawVersion = s["version"];
+          const version = typeof rawVersion === "string" && rawVersion.trim() !== "" ? rawVersion.trim() : undefined;
+          const rawSource = s["source"];
+          let source: "default" | "user" | undefined;
+          if (rawSource !== undefined && rawSource !== null && rawSource !== "") {
+            if (rawSource !== "default" && rawSource !== "user") {
+              throw invalidResponse("skills[].source must be default or user");
+            }
+            source = rawSource;
+          }
+          const instructions = s["instructions"];
+          if (typeof instructions !== "string") {
+            throw invalidResponse("skills[].instructions must be a string");
+          }
+          return {
+            id: requireTrimmed(s, "id"),
+            name: requireTrimmed(s, "name"),
+            ...(version !== undefined ? { version } : {}),
+            ...(source !== undefined ? { source } : {}),
+            instructions,
+          };
+        });
+    return {
+      owner_active: ownerActive,
+      scope_enabled: scopeEnabled,
+      models,
+      limits,
+      tools,
+      ...(rawSkills !== undefined && rawSkills !== null ? { skills } : {}),
+    };
   }
 
   async controlSubmit(input: PlatformControlSubmitInput): Promise<PlatformSubmitResponse> {

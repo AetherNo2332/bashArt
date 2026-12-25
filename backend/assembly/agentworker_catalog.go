@@ -18,6 +18,7 @@ import (
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
 	"bashart/backend/capability/logicalmodel/reasoning"
+	skillsapi "bashart/backend/capability/skills/api"
 	"bashart/backend/foundation/toolapi"
 	route "bashart/backend/foundation/toolcatalog"
 	agentcontextapi "bashart/backend/foundation/turncontext"
@@ -66,6 +67,12 @@ type AgentWorkerOwnerDirectory interface {
 	Authorize(ctx context.Context, principal identityapi.Principal, request identityapi.AccessRequest) error
 }
 
+// AgentWorkerSkillResolver is the optional read-only skill resolution seam used
+// by the platform profile endpoint. *skills.Module satisfies it.
+type AgentWorkerSkillResolver interface {
+	ResolveSkills(ctx context.Context, principal identityapi.Principal, scope string) (skillsapi.ResolvedSkillsSnapshot, error)
+}
+
 // AgentWorkerLimits are the policy ceilings returned in the platform profile.
 // Node owns its static default profile; it can only narrow these limits.
 type AgentWorkerLimits struct {
@@ -95,6 +102,7 @@ type AgentWorkerPlatformDeps struct {
 	Catalog          *route.T
 	Models           AgentWorkerModelCatalog
 	Owners           AgentWorkerOwnerDirectory
+	Skills           AgentWorkerSkillResolver
 	ContextProviders []agentcontextapi.Provider
 	Journal          *operations.T
 	VerifyControl    AgentWorkerVerifyControl
@@ -119,6 +127,7 @@ type AgentWorkerPlatform struct {
 	catalog           *route.T
 	models            AgentWorkerModelCatalog
 	owners            AgentWorkerOwnerDirectory
+	skills            AgentWorkerSkillResolver
 	contextProviders  []agentcontextapi.Provider
 	journal           *operations.T
 	verifyControl     AgentWorkerVerifyControl
@@ -202,6 +211,7 @@ func NewAgentWorkerPlatform(deps AgentWorkerPlatformDeps) (*AgentWorkerPlatform,
 		catalog:           deps.Catalog,
 		models:            deps.Models,
 		owners:            deps.Owners,
+		skills:            deps.Skills,
 		contextProviders:  append([]agentcontextapi.Provider(nil), deps.ContextProviders...),
 		journal:           deps.Journal,
 		verifyControl:     deps.VerifyControl,
@@ -298,12 +308,38 @@ type agentWorkerToolView struct {
 	Scopes       []string         `json:"scopes"`
 }
 
+// agentWorkerSkillView projects one resolved skill into the internal platform
+// profile response consumed by the Node worker.
+type agentWorkerSkillView struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Version      string `json:"version,omitempty"`
+	Source       string `json:"source"`
+	Instructions string `json:"instructions"`
+}
+
 type agentWorkerProfileResponse struct {
 	OwnerActive  bool                   `json:"owner_active"`
 	ScopeEnabled bool                   `json:"scope_enabled"`
 	Models       []agentWorkerModelView `json:"models"`
 	Limits       AgentWorkerLimits      `json:"limits"`
 	Tools        []agentWorkerToolView  `json:"tools"`
+	Skills       []agentWorkerSkillView `json:"skills"`
+}
+
+// agentWorkerSkillScope maps a runtime scope type onto the skills capability's
+// default scope vocabulary without aliasing platform onto global.
+func agentWorkerSkillScope(scopeType string) string {
+	switch scopeType {
+	case "platform":
+		return skillsapi.DefaultScopePlatform
+	case "canvas":
+		return skillsapi.DefaultScopeCanvas
+	case "drama", "drama_episode":
+		return skillsapi.DefaultScopeDrama
+	default:
+		return skillsapi.DefaultScopeGlobal
+	}
 }
 
 type agentWorkerProfileRequest struct {
@@ -504,10 +540,39 @@ func (h *AgentWorkerPlatform) serveAgentWorkerProfile(w http.ResponseWriter, r *
 			return tools[i].Version < tools[j].Version
 		})
 	}
+	skills := make([]agentWorkerSkillView, 0)
+	if scopeEnabled && h.skills != nil {
+		resolved, err := h.skills.ResolveSkills(r.Context(), principal, agentWorkerSkillScope(scope.Type))
+		if err != nil {
+			if r.Context().Err() != nil {
+				return
+			}
+			agentgatewayhttp.WritePlatformError(w, agentgatewayhttp.NewPlatformError(http.StatusServiceUnavailable, "unavailable", "skill catalog is unavailable", true))
+			return
+		}
+		skills = make([]agentWorkerSkillView, 0, len(resolved.Items))
+		for _, item := range resolved.Items {
+			id := strings.TrimSpace(item.SkillID)
+			if id == "" {
+				continue
+			}
+			name := strings.TrimSpace(item.Name)
+			if name == "" {
+				name = id
+			}
+			skills = append(skills, agentWorkerSkillView{
+				ID:           id,
+				Name:         name,
+				Version:      strings.TrimSpace(item.VersionLabel),
+				Source:       strings.TrimSpace(item.Source),
+				Instructions: item.Instructions,
+			})
+		}
+	}
 	effectiveLimits := h.effectiveLimits(r.Context())
 	agentgatewayhttp.WritePlatformJSON(w, http.StatusOK, agentWorkerProfileResponse{
 		OwnerActive: true, ScopeEnabled: scopeEnabled, Models: models,
-		Limits: effectiveLimits, Tools: tools,
+		Limits: effectiveLimits, Tools: tools, Skills: skills,
 	})
 }
 
@@ -554,6 +619,7 @@ func (h *AgentWorkerPlatform) agentWorkerInactiveProfile() agentWorkerProfileRes
 	return agentWorkerProfileResponse{
 		OwnerActive: false, ScopeEnabled: false,
 		Models: []agentWorkerModelView{}, Limits: h.limits, Tools: []agentWorkerToolView{},
+		Skills: []agentWorkerSkillView{},
 	}
 }
 

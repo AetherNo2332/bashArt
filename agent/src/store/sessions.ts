@@ -695,6 +695,39 @@ export class SessionsStore {
   }
 
   /**
+   * Mark a queued/claimed message permanently failed when dispatch rejects it
+   * with a non-retryable validation error (e.g. `skill_not_allowed`), preventing
+   * head-of-line starvation of `nextDispatchableMessages`.
+   */
+  async failDispatchMessage(
+    ownerUserId: string,
+    sessionId: string,
+    messageId: string,
+  ): Promise<boolean> {
+    requireText(ownerUserId, 'ownerUserId');
+    requireText(sessionId, 'sessionId');
+    requireText(messageId, 'messageId');
+    const ctx = this.ctx;
+    return ctx.db.transaction(async (tx) => {
+      const queue = await loadQueue(tx, ctx, ownerUserId, sessionId);
+      const nowStr = stamp(ctx.now());
+      const newRevision = queue.revision + 1;
+      const updated = await tx.run(
+        `UPDATE agent_messages SET status='failed', completed_at=?, updated_at=?, revision=?
+         WHERE id=? AND user_id=? AND session_id=? AND status IN ('queued','claimed')`,
+        [nowStr, nowStr, newRevision, messageId, ownerUserId, sessionId],
+      );
+      if (updated.changes !== 1) return false;
+      await tx.run(
+        `UPDATE agent_session_queues SET revision=?, updated_at=?
+         WHERE session_id=? AND user_id=?`,
+        [newRevision, nowStr, sessionId, ownerUserId],
+      );
+      return true;
+    });
+  }
+
+  /**
    * Oldest ready queued messages across all owners for the scheduler. The
    * caller still claims each via `claimQueuedMessage`/`startRunForMessage`,
    * which re-check CAS and the owner gate.

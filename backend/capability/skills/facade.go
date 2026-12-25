@@ -54,6 +54,7 @@ const (
 	DefaultScopeGlobal    = api.DefaultScopeGlobal
 	DefaultScopeCanvas    = api.DefaultScopeCanvas
 	DefaultScopeDrama     = api.DefaultScopeDrama
+	DefaultScopePlatform  = api.DefaultScopePlatform
 	InstallSourceMarkdown = api.InstallSourceMarkdown
 	InstallSourceBlank    = api.InstallSourceBlank
 	InstallSourceGitHub   = api.InstallSourceGitHub

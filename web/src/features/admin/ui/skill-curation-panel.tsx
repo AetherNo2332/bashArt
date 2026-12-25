@@ -28,6 +28,7 @@ export function SkillCurationPanel(props: { ports: AdminPorts }) {
 
   const scopeOptions = [
     { value: 'global' as const, label: t('admin.skillCuration.defaults.scope.global') },
+    { value: 'platform' as const, label: t('admin.skillCuration.defaults.scope.platform') },
     { value: 'canvas' as const, label: t('admin.skillCuration.defaults.scope.canvas') },
     { value: 'drama' as const, label: t('admin.skillCuration.defaults.scope.drama') },
   ]

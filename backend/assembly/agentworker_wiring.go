@@ -14,6 +14,7 @@ import (
 	agentgatewayapi "bashart/backend/capability/agentgateway/api"
 	agentgatewayhttp "bashart/backend/capability/agentgateway/surface/http"
 	identityapi "bashart/backend/capability/identity/api"
+	"bashart/backend/capability/skills"
 	taskapi "bashart/backend/capability/task/api"
 )
 
@@ -198,6 +199,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 		return nil, fmt.Errorf("assembly: agent platform operation journal: %w", err)
 	}
 	verifyControl := newAgentWorkerVerifyControl(p)
+	var _ AgentWorkerSkillResolver = (*skills.Module)(nil)
 	platformHandler, err := NewAgentWorkerPlatform(AgentWorkerPlatformDeps{
 		ServiceToken:     cfg.PlatformToken,
 		DelegationKey:    cfg.DelegationKey,
@@ -207,6 +209,7 @@ func AttachAgentWorker(p *Platform, deps PlatformDeps, cfg AgentWorkerWiringConf
 		Catalog:          p.AgentToolCatalog(),
 		Models:           p.Workbench.LogicalModel,
 		Owners:           p.Workbench.Slice1.Identity,
+		Skills:           p.Workbench.Slice1.Skills,
 		ContextProviders: p.AgentContextProviders(),
 		Journal:          journal,
 		VerifyControl:    verifyControl,

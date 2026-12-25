@@ -18,7 +18,7 @@ export type SkillScope = 'system' | 'marketplace' | 'user'
 export type SkillQueryScope = 'marketplace' | 'mine' | 'created' | 'favorites' | 'added'
 export type SkillStatus = 'draft' | 'published' | 'disabled'
 export type SkillInstallSource = 'markdown' | 'blank' | 'github' | 'zip'
-export type SkillDefaultScope = 'global' | 'canvas' | 'drama'
+export type SkillDefaultScope = 'global' | 'canvas' | 'drama' | 'platform'
 export type SkillResolvedSource = 'default' | 'user'
 
 // ---------------------------------------------------------------------------

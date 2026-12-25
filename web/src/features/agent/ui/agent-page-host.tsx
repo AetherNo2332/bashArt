@@ -36,7 +36,7 @@ export interface AgentPageHostProps {
 /**
  * 整页宿主（/agent、/agent/new、/agent/:sessionId）：
  * - 每次挂载新建独立 createAgentStore()，与全局悬浮面板 useAgentStore 完全隔离；
- * - 固定 platform/self，skillsEnabled={false} 且不调 listSkills；
+ * - 固定 platform/self，启用 skills（经 `/api/skills/resolved?scope=platform` 拉取并随发送体携带 `skill_ids`）；
  * - 新建首发拿到 sessionId 回执后触发 onSessionCreated(sid)；随后同一实例接收相同 sessionId prop 时
  *   直接跳过 loadSession，保护活跃 SSE 流式输出不被中断。
  */
@@ -62,7 +62,7 @@ export function AgentPageHost(props: AgentPageHostProps) {
     declaration: platformPanelDeclaration,
     store,
     mode: 'blank',
-    loadSkills: false,
+    loadSkills: true,
   })
 
   const config = useAgentPanelConfig(platformPanelDeclaration, store)
@@ -204,7 +204,7 @@ export function AgentPageHost(props: AgentPageHostProps) {
       config={config}
       bindings={bindings}
       status={status}
-      skillsEnabled={false}
+      skillsEnabled={true}
       pendingStartMessage={pendingStartMessage}
       autoFocusComposer={Boolean(props.start && targetSessionId === '')}
       onSelectSession={handleSelectSession}

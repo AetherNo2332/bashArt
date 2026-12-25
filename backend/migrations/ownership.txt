@@ -124,3 +124,5 @@ skill_curation_roots skills
 skill_curation_categories skills
 skill_curation_assignments skills
 skill_agent_defaults skills
+# Transient rebuild table created and renamed to skill_agent_defaults in 00084_skills.sql.
+skill_agent_defaults_new skills
