@@ -12,8 +12,8 @@ import {
   channelModelPayloadFromDraft,
   channelModelSubmitId,
   modelTagsError,
-  modelTagsFromJson,
-  modelTagsToJson,
+  modelTagsFromList,
+  modelTagsToList,
   modelTagsWithColor,
   modelTagsWithTag,
   modelTagsWithoutIndex,
@@ -36,7 +36,10 @@ const RECORD: AdminChannelModelRecord = {
   providerModelKey: 'sora-2-upstream',
   displayName: 'Sora 2',
   channelLabel: 'Official',
-  tagsJson: '[{"text":"video","color":"purple"},{"text":"fast","color":"green"}]',
+  tags: [
+    { text: 'video', color: 'purple' },
+    { text: 'fast', color: 'green' },
+  ],
   description: 'video model',
   icon: 'video',
   capability: 'video',
@@ -48,7 +51,7 @@ const RECORD: AdminChannelModelRecord = {
   cachedTokenPriceMicrocredits: 0,
   cacheWriteTokenPriceMicrocredits: 0,
   priceConfigured: true,
-  capabilityConfigJson: '{"version":1,"capability":"video","operations":["text_to_video","image_to_video"]}',
+  capabilityConfig: { version: 1, capability: 'video', operations: ['text_to_video', 'image_to_video'] },
   priceVersion: 4,
   priceCurrency: 'credits',
   capabilityVersion: 2,
@@ -150,7 +153,7 @@ describe('渠道模型草稿：新建 / 编辑 / 复制', () => {
     expect(copied.providerModelKey).toBe('')
     expect(copied.channelId).toBe('c1')
     expect(copied.displayName).toBe('Sora 2')
-    expect(copied.capabilityConfigJson).toBe(RECORD.capabilityConfigJson)
+    expect(copied.capabilityConfigJson).toBe(JSON.stringify(RECORD.capabilityConfig, null, 2))
     expect(copied.tags).toHaveLength(2)
     expect(channelModelSubmitId('copy', RECORD)).toBeUndefined()
     expect(channelModelSubmitId('create', null)).toBeUndefined()
@@ -181,14 +184,17 @@ describe('草稿 → payload', () => {
       providerModelKey: 'sora-2-upstream',
       displayName: 'Sora 2',
       channelLabel: 'Official',
-      tagsJson: '[{"text":"video","color":"purple"},{"text":"fast","color":"green"}]',
+      tags: [
+        { text: 'video', color: 'purple' },
+        { text: 'fast', color: 'green' },
+      ],
       capability: 'video',
       protocol: 'seedance',
       billingMode: 'per_second',
       unitPriceMicrocredits: 1_500_000,
       outputTokenPriceMicrocredits: 2_000_000,
       priceConfigured: true,
-      capabilityConfigJson: RECORD.capabilityConfigJson,
+      capabilityConfig: RECORD.capabilityConfig,
       enabled: true,
       sortOrder: 3,
       priceCurrency: 'credits',
@@ -304,33 +310,31 @@ describe('草稿 → payload', () => {
     expect(byField.get('description')).toBe('description_too_long')
   })
 
-  test('空排序值按 0 落库；空能力配置按空串提交（后端回退 {}）', () => {
+  test('空排序值按 0 落库；空能力配置按空对象提交（后端回退 {}）', () => {
     const result = channelModelPayloadFromDraft(draftOf({ sortOrder: '', capabilityConfigJson: '   ' }))
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.input.sortOrder).toBe(0)
-    expect(result.input.capabilityConfigJson).toBe('')
+    expect(result.input.capabilityConfig).toEqual({})
   })
 })
 
 describe('标签校验与去重', () => {
-  test('读取既有 tags_json：过滤非法条目、按文本去重、颜色非法回退蓝色、超上限截断', () => {
-    const tags = modelTagsFromJson(
-      JSON.stringify([
-        { text: 'a', color: 'purple' },
-        { text: 'a', color: 'green' },
-        { text: '', color: 'blue' },
-        { text: 'b', color: 'not-a-color' },
-        { text: 'x'.repeat(MAX_MODEL_TAG_LENGTH + 1), color: 'blue' },
-        'oops',
-      ]),
-    )
+  test('读取既有 tags 列表：过滤非法条目、按文本去重、颜色非法回退蓝色、超上限截断', () => {
+    const tags = modelTagsFromList([
+      { text: 'a', color: 'purple' },
+      { text: 'a', color: 'green' },
+      { text: '', color: 'blue' },
+      { text: 'b', color: 'not-a-color' },
+      { text: 'x'.repeat(MAX_MODEL_TAG_LENGTH + 1), color: 'blue' },
+      'oops' as unknown as { text?: unknown; color?: unknown },
+    ])
     expect(tags).toEqual([
       { text: 'a', color: 'purple' },
       { text: 'b', color: 'blue' },
     ])
-    expect(modelTagsFromJson('not-json')).toEqual([])
-    expect(modelTagsFromJson('{"text":"a"}')).toEqual([])
+    expect(modelTagsFromList('not-json' as unknown as undefined)).toEqual([])
+    expect(modelTagsFromList({ text: 'a' } as unknown as undefined)).toEqual([])
   })
 
   test('追加标签拒绝重复 / 超长 / 空文本 / 超出数量上限', () => {
@@ -363,9 +367,9 @@ describe('标签校验与去重', () => {
       color: 'blue' as const,
     }))
     expect(modelTagsError(six)?.reason).toBe('too_many')
-    expect(modelTagsToJson([{ text: ' a ', color: 'blue' }, { text: 'a', color: 'green' }])).toBe(
-      '[{"text":"a","color":"blue"}]',
-    )
+    expect(modelTagsToList([{ text: ' a ', color: 'blue' }, { text: 'a', color: 'green' }])).toEqual([
+      { text: 'a', color: 'blue' },
+    ])
   })
 
   test('移除 / 改色返回新数组，不改动入参', () => {

@@ -83,7 +83,7 @@ function GroupDialogBody(props: {
   const [pointsPerCnyMicro, setPointsPerCnyMicro] = useState(() => rowNumber(props.initial, 'pointsPerCny'))
   const [allChannels, setAllChannels] = useState(() => rowBoolean(props.initial, 'allChannels'))
   const [rows, setRows] = useState<GroupOverrideRow[]>(
-    () => parseOverrideRows(rowString(props.initial, 'modelOverridesJson')) ?? [],
+    () => parseOverrideRows(props.initial?.modelOverrides) ?? [],
   )
   const [channels, setChannels] = useState<AdminRow[]>([])
   const [selectedChannels, setSelectedChannels] = useState<string[]>([])
@@ -165,7 +165,7 @@ function GroupDialogBody(props: {
       pointsPerUsd: pointsPerUsdMicro,
       pointsPerCny: pointsPerCnyMicro,
       allChannels,
-      modelOverridesJson: serializeOverrideRows(kept),
+      modelOverrides: serializeOverrideRows(kept),
     }
     // 仅成功读到现有授权时才把 channelIds 交给写轴；读取失败 / 仍在加载时不改写。
     if (editing && grantState === 'ready') {

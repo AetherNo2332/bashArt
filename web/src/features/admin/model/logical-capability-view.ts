@@ -5,7 +5,7 @@
  * 文案与控件分派留在视图层，不在此复制第二份字段清单。
  */
 
-import { parseCapabilitySpec, type CapabilitySpec } from './logical-model-form'
+import { parseCapabilitySpecValue, type CapabilitySpec } from './logical-model-form'
 
 /** 摘要令牌：一条对应列表里的一枚标签。 */
 export type SummaryToken =
@@ -14,9 +14,9 @@ export type SummaryToken =
   | { kind: 'optionValues'; name: string; values: unknown[] }
   | { kind: 'optionRange'; name: string; min: number; max: number; step?: number }
 
-/** 解析修订携带的能力规格 JSON；非法 JSON / 形状不符返回 null（视图降级为空摘要，不伪造）。 */
-export function capabilitySpecFromJson(raw: string | undefined): CapabilitySpec | null {
-  return parseCapabilitySpec(raw ?? '')
+/** 解析修订携带的能力规格对象；非对象 / 形状不符返回 null（视图降级为空摘要，不伪造）。 */
+export function capabilitySpecFromValue(value: unknown): CapabilitySpec | null {
+  return parseCapabilitySpecValue(value)
 }
 
 /**

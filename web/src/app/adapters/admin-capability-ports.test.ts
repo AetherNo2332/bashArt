@@ -144,7 +144,7 @@ function groupFromInput(input: UserGroupWriteInput): UserGroup {
     pointsPerUsd: input.pointsPerUsd,
     pointsPerCny: input.pointsPerCny,
     allChannels: input.allChannels,
-    modelOverridesJson: input.modelOverridesJson,
+    modelOverrides: input.modelOverrides,
     createdAt: '',
     updatedAt: '',
   }
@@ -258,8 +258,8 @@ const LOGICAL_DRAFT: LogicalModelDraft = {
 }
 
 const REVISION_DRAFT: LogicalRevisionDraft = {
-  capabilitySpecJson: '{"maxTokens":8192}',
-  defaultOptionsJson: '{"temperature":0.7}',
+  capabilitySpec: { maxTokens: 8192 },
+  defaultOptions: { temperature: 0.7 },
 }
 
 const ROUTE_DRAFT: LogicalRouteDraft = {
@@ -275,7 +275,7 @@ const SKU_DRAFT: LogicalPriceSKUDraft = {
   code: 'base',
   name: '基础档',
   selectorKey: 'plan',
-  selectorJson: '{"plan":"free"}',
+  selector: { plan: 'free' },
   billingMode: 'per_call',
   unitPriceMicrocredits: 100,
   inputTokenPriceMicrocredits: 200,
@@ -343,7 +343,7 @@ const GROUP_DRAFT: AdminUserGroupDraft = {
   pointsPerUsd: 2,
   pointsPerCny: 200,
   allChannels: false,
-  modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+  modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
 }
 
 describe('admin 适配器：access 多键投影', () => {
@@ -781,7 +781,7 @@ describe('admin 适配器：用户分组真实字段回传与渠道授权', () =
         pointsPerUsd: 2,
         pointsPerCny: 200,
         allChannels: false,
-        modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+        modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
         createdAt: '',
         updatedAt: '',
       },
@@ -796,7 +796,7 @@ describe('admin 适配器：用户分组真实字段回传与渠道授权', () =
       badgeStyle: 'solid',
       sortOrder: 3,
       allChannels: false,
-      modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+      modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
     })
 
     const updated = await ports.updateUserGroup('g1', GROUP_DRAFT)
@@ -807,7 +807,7 @@ describe('admin 适配器：用户分组真实字段回传与渠道授权', () =
       badgeLabel: 'VIP',
       badgeStyle: 'solid',
       sortOrder: 3,
-      modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+      modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
       allChannels: false,
     })
   })
@@ -1934,7 +1934,7 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
         description: '旗舰对话模型',
         sort_order: 2,
         unit_price_microcredits: 120,
-        capability_spec_json: '{"operations":["chat"]}',
+        capability_spec: { operations: ['chat'] },
         routes: [{
           route_id: 'rt-1',
           channel_model_id: 'cm-1',
@@ -1949,7 +1949,7 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
         }],
       }),
       model({ id: 'lm-2', enabled: false, revision_sequence: 3, route_available: false, updated_at: '2026-12-19T09:00:00Z' }),
-      model({ id: 'lm-3', enabled: false, revision_sequence: 1, route_available: false, updated_at: '2026-12-18T09:00:00Z', active_revision_id: undefined, capability_spec_json: undefined }),
+      model({ id: 'lm-3', enabled: false, revision_sequence: 1, route_available: false, updated_at: '2026-12-18T09:00:00Z', active_revision_id: undefined, capability_spec: undefined }),
     ])
     let channelCalls = 0
     const ports = portsWithChannelStub(groups.port, { listChannelModels: async () => { channelCalls += 1; return [] } })
@@ -1969,7 +1969,7 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           billingMode: '',
           unitPriceMicrocredits: 120,
           activeRevisionId: 'rev-7',
-          capabilitySpecJson: '{"operations":["chat"]}',
+          capabilitySpec: { operations: ['chat'] },
           routeAvailable: false,
           routeError: '',
           capabilitySourceError: '',
@@ -2001,7 +2001,7 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           billingMode: '',
           unitPriceMicrocredits: 0,
           activeRevisionId: 'rev-7',
-          capabilitySpecJson: '',
+          capabilitySpec: null,
           routeAvailable: false,
           routeError: '',
           capabilitySourceError: '',
@@ -2022,7 +2022,7 @@ describe('admin 适配器：逻辑模型目录只读投影', () => {
           billingMode: '',
           unitPriceMicrocredits: 0,
           activeRevisionId: '',
-          capabilitySpecJson: '',
+          capabilitySpec: null,
           routeAvailable: false,
           routeError: '',
           capabilitySourceError: '',
@@ -2072,17 +2072,17 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
       revision_sequence: 4,
       active_revision_id: 'rev-4',
       unit_price_microcredits: 100,
-      input_price_microcredits: 200,
-      output_price_microcredits: 300,
-      cached_price_microcredits: 40,
-      cache_write_price_microcredits: 20,
+      input_token_price_microcredits: 200,
+      output_token_price_microcredits: 300,
+      cached_token_price_microcredits: 40,
+      cache_write_token_price_microcredits: 20,
       updated_at: '2026-12-20T10:00:00Z',
     },
     revision: {
       id: 'rev-4',
       version: 4,
-      capability_spec_json: '{"maxTokens":8192}',
-      default_options_json: '{"temperature":0.7}',
+      capability_spec: { maxTokens: 8192 },
+      default_options: { temperature: 0.7 },
     },
     routes: [
       {
@@ -2107,7 +2107,7 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
         code: 'base',
         name: '基础档',
         selector_key: 'plan',
-        selector_json: '{"plan":"free"}',
+        selector: { plan: 'free' },
         billing_mode: 'per_call',
         unit_price_microcredits: 100,
         input_token_price_microcredits: 200,
@@ -2137,10 +2137,10 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
         pricePolicy: '',
         billingMode: '',
         unitPriceMicrocredits: 100,
-        inputPriceMicrocredits: 200,
-        outputPriceMicrocredits: 300,
-        cachedPriceMicrocredits: 40,
-        cacheWritePriceMicrocredits: 20,
+        inputTokenPriceMicrocredits: 200,
+        outputTokenPriceMicrocredits: 300,
+        cachedTokenPriceMicrocredits: 40,
+        cacheWriteTokenPriceMicrocredits: 20,
         revisionSequence: 4,
         activeRevisionId: 'rev-4',
         updatedAt: '2026-12-20T10:00:00Z',
@@ -2148,8 +2148,8 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
       revision: {
         id: 'rev-4',
         version: 4,
-        capabilitySpecJson: '{"maxTokens":8192}',
-        defaultOptionsJson: '{"temperature":0.7}',
+        capabilitySpec: { maxTokens: 8192 },
+        defaultOptions: { temperature: 0.7 },
       },
       routeAvailable: true,
       routeError: '',
@@ -2175,7 +2175,7 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
           code: 'base',
           name: '基础档',
           selectorKey: 'plan',
-          selectorJson: '{"plan":"free"}',
+          selector: { plan: 'free' },
           billingMode: 'per_call',
           unitPrice: 100,
           inputPrice: 200,
@@ -2202,10 +2202,10 @@ describe('admin 适配器：逻辑模型写轴与详情读轴', () => {
         revision_sequence: 0,
         active_revision_id: '',
         unit_price_microcredits: 0,
-        input_price_microcredits: 0,
-        output_price_microcredits: 0,
-        cached_price_microcredits: 0,
-        cache_write_price_microcredits: 0,
+        input_token_price_microcredits: 0,
+        output_token_price_microcredits: 0,
+        cached_token_price_microcredits: 0,
+        cache_write_token_price_microcredits: 0,
         updated_at: '2026-12-19T00:00:00Z',
       },
     } as unknown as AdminLogicalModelDetailDTO)
@@ -3189,7 +3189,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       id: 't1',
       channel_model_id: 'm1',
       selector_key: 'default',
-      selector_json: '{"resolution":"720p"}',
+      selector: { resolution: '720p' },
       resolution: '720p',
       unit_price_microcredits: 500,
       input_token_price_microcredits: 0,
@@ -3259,7 +3259,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     expect(tiers[0]).toMatchObject({
       id: 't1',
       channelModelId: 'm1',
-      selector: '{"resolution":"720p"}',
+      selector: { resolution: '720p' },
       resolution: '720p',
       unitPriceMicrocredits: 500,
     })
@@ -3324,7 +3324,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       providerModelKey: 'up',
       displayName: 'Model 2',
       channelLabel: '',
-      tagsJson: '[]',
+      tags: [],
       description: '',
       sortOrder: 2,
       icon: '',
@@ -3337,7 +3337,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       cachedTokenPriceMicrocredits: 0,
       cacheWriteTokenPriceMicrocredits: 0,
       priceConfigured: true,
-      capabilityConfigJson: '{"version":1}',
+      capabilityConfig: { version: 1 },
       enabled: true,
       priceCurrency: 'credits',
       capabilityVersion: 2,
@@ -3414,7 +3414,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       id: 't1',
       channelModelId: 'm1',
       selectorKey: '',
-      selector: '{}',
+      selector: {},
       resolution: '',
       videoSeconds: 0,
       providerModelKey: '',
@@ -3425,7 +3425,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       cachedTokenPriceMicrocredits: 0,
       cacheWriteTokenPriceMicrocredits: 0,
       tokenPriceRulesEnabled: false,
-      tokenPriceRules: '',
+      tokenPriceRules: null,
       referenceVideoUnitPriceMicrocredits: 0,
       referenceVideoOutputTokenPriceMicrocredits: 0,
       priceConfigured: false,

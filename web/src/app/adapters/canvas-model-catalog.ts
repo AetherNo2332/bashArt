@@ -14,7 +14,7 @@ import type {
  * logicalmodel 公共目录 → canvas 模型目录 / 模型能力端口（装配层翻译）。
  *
  * 只读外部能力包事实：模型候选 = `/api/models` 行；能力候选 = 模型 active revision 的
- * `capability_spec_json`（options / resolutions）与 `default_options_json` 默认值。
+ * `capability_spec`（options / resolutions）与 `default_options` 默认值。
  * 不缓存模型能力规则、不补造候选：解析失败 / 无修订一律抛错（调用方转 unavailable）。
  */
 
@@ -53,14 +53,9 @@ function numberValue(value: unknown): number | undefined {
   return undefined
 }
 
-function objectValue(raw: string, label: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>
-    }
-  } catch {
-    // fallthrough to throw below
+function objectValue(raw: unknown, label: string): Record<string, unknown> {
+  if (typeof raw === 'object' && raw !== null && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>
   }
   throw new Error(`canvas model catalog: ${label} is not a JSON object`)
 }
@@ -71,14 +66,16 @@ function objectValue(raw: string, label: string): Record<string, unknown> {
 export function parseCanvasModelCapability(
   modelRef: string,
   modelCapability: string,
-  revision: Pick<LogicalModelRevisionDTO, 'capability_spec_json' | 'default_options_json'>,
+  revision: Pick<LogicalModelRevisionDTO, 'capability_spec' | 'default_options'>,
 ): CanvasModelCapability {
-  const specRaw = revision.capability_spec_json?.trim() ?? ''
-  if (specRaw === '') throw new Error(`canvas model catalog: ${modelRef} has no capability spec`)
-  const spec = objectValue(specRaw, 'capability_spec_json') as RawCapabilitySpec
-  const defaultsRaw = revision.default_options_json?.trim() ?? ''
+  if (revision.capability_spec === null || revision.capability_spec === undefined) {
+    throw new Error(`canvas model catalog: ${modelRef} has no capability spec`)
+  }
+  const spec = objectValue(revision.capability_spec, 'capability_spec') as RawCapabilitySpec
   const defaults =
-    defaultsRaw === '' || defaultsRaw === 'null' ? {} : objectValue(defaultsRaw, 'default_options_json')
+    revision.default_options === null || revision.default_options === undefined
+      ? {}
+      : objectValue(revision.default_options, 'default_options')
 
   const options: Record<string, CanvasModelCapabilityOption> = {}
   const optionMap = typeof spec.options === 'object' && spec.options !== null ? spec.options : {}

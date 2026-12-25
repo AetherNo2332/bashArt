@@ -281,27 +281,17 @@ function specificSpecValue(value: unknown): string {
 }
 
 /**
- * 定价档规格摘要片段（选择器 JSON 与扁平列的只读投影）。
- * 选择器 JSON 无法解析时退回扁平列；未知字段值原样展示，不猜测语义。
+ * 定价档规格摘要片段（选择器对象与扁平列的只读投影）。
+ * 未知字段值原样展示，不猜测语义。
  */
 export function tierSpecParts(tier: AdminPriceTierRecord): string[] {
-  let selector: Record<string, unknown> = {}
-  if (tier.selector) {
-    try {
-      const parsed: unknown = JSON.parse(tier.selector)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        selector = parsed as Record<string, unknown>
-      }
-    } catch {
-      selector = {}
-    }
-  }
+  const selector = tier.selector ?? {}
   const parts = [
     specificSpecValue(selector.resolution) || specificSpecValue(tier.resolution),
-    specificSpecValue(selector.videoSeconds) || (tier.videoSeconds > 0 ? String(tier.videoSeconds) : ''),
-    specificSpecValue(selector.providerModelKey) || specificSpecValue(tier.providerModelKey),
-    specificSpecValue(selector.billingMode) || specificSpecValue(tier.billingMode),
-    specificSpecValue(selector.referenceSeconds),
+    specificSpecValue(selector.video_seconds) || (tier.videoSeconds > 0 ? String(tier.videoSeconds) : ''),
+    specificSpecValue(selector.provider_model_key) || specificSpecValue(tier.providerModelKey),
+    specificSpecValue(selector.billing_mode) || specificSpecValue(tier.billingMode),
+    specificSpecValue(selector.reference_seconds),
   ].filter(Boolean)
   const attributes = selector.attributes
   if (attributes && typeof attributes === 'object' && !Array.isArray(attributes)) {

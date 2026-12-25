@@ -2,11 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import {
   CHANNEL_HEADER_ISSUE_KEYS,
   MAX_CHANNEL_HEADERS,
-  buildChannelHeadersJson,
+  buildChannelHeaders,
   headerIssueKey,
   isSensitiveHeaderName,
   maskHeaderValue,
-  parseChannelHeadersJson,
+  parseChannelHeaders,
   validateChannelHeaders,
   type ChannelHeaderIssueCode,
   type ChannelHeaderRow,
@@ -30,20 +30,18 @@ describe('channel-headers 纯逻辑', () => {
     })
   })
 
-  test('规范 headers_json：按名称小写字典序稳定排序，空草稿 / 空白行不提交', () => {
-    const built = buildChannelHeadersJson([row('x-b', '2'), row('X-Api-Key', 'k')])
+  test('规范 headers：按名称小写字典序稳定排序，空草稿 / 空白行不提交', () => {
+    const built = buildChannelHeaders([row('x-b', '2'), row('X-Api-Key', 'k')])
     expect(built).toEqual({
       ok: true,
       headers: { 'X-Api-Key': 'k', 'x-b': '2' },
-      headersJson: '{"X-Api-Key":"k","x-b":"2"}',
       sensitiveCount: 1,
     })
-    const empty = buildChannelHeadersJson([row('', ''), row('   ', '   ')])
-    expect(empty).toEqual({ ok: true, headers: {}, headersJson: undefined, sensitiveCount: 0 })
-    expect(buildChannelHeadersJson([])).toEqual({
+    const empty = buildChannelHeaders([row('', ''), row('   ', '   ')])
+    expect(empty).toEqual({ ok: true, headers: {}, sensitiveCount: 0 })
+    expect(buildChannelHeaders([])).toEqual({
       ok: true,
       headers: {},
-      headersJson: undefined,
       sensitiveCount: 0,
     })
   })
@@ -97,7 +95,7 @@ describe('channel-headers 纯逻辑', () => {
       rowIssues: [{ rowIndex: 0, code: 'invalid_value' }],
       formIssue: null,
     })
-    expect(parseChannelHeadersJson('{"X-Test":42}')).toEqual({ ok: false, code: 'invalid_value' })
+    expect(parseChannelHeaders({ 'X-Test': 42 })).toEqual({ ok: false, code: 'invalid_value' })
   })
 
   test('值内容：控制字符与换行报 control_char', () => {
@@ -145,19 +143,18 @@ describe('channel-headers 纯逻辑', () => {
     expect(maskHeaderValue('')).toBe('')
   })
 
-  test('headers_json 解析：合法回填、空串空行、非法 JSON / 形状 / 头名分类拒绝', () => {
-    expect(parseChannelHeadersJson('')).toEqual({ ok: true, rows: [], headers: {}, sensitiveCount: 0 })
-    expect(parseChannelHeadersJson('{"Authorization":"Bearer x","X-A":"1"}')).toEqual({
+  test('headers 对象解析：合法回填、空对象、非对象 / 头名 / 值类型分类拒绝', () => {
+    expect(parseChannelHeaders({})).toEqual({ ok: true, rows: [], headers: {}, sensitiveCount: 0 })
+    expect(parseChannelHeaders({ Authorization: 'Bearer x', 'X-A': '1' })).toEqual({
       ok: true,
       rows: [row('Authorization', 'Bearer x'), row('X-A', '1')],
       headers: { Authorization: 'Bearer x', 'X-A': '1' },
       sensitiveCount: 1,
     })
-    expect(parseChannelHeadersJson('{bad')).toEqual({ ok: false, code: 'invalid_json' })
-    expect(parseChannelHeadersJson('[]')).toEqual({ ok: false, code: 'invalid_shape' })
-    expect(parseChannelHeadersJson('"text"')).toEqual({ ok: false, code: 'invalid_shape' })
-    expect(parseChannelHeadersJson('{"Bad Key":"1"}')).toEqual({ ok: false, code: 'invalid_name' })
-    expect(parseChannelHeadersJson('null')).toEqual({ ok: false, code: 'invalid_shape' })
+    expect(parseChannelHeaders([])).toEqual({ ok: false, code: 'invalid_shape' })
+    expect(parseChannelHeaders('text')).toEqual({ ok: false, code: 'invalid_shape' })
+    expect(parseChannelHeaders({ 'Bad Key': '1' })).toEqual({ ok: false, code: 'invalid_name' })
+    expect(parseChannelHeaders(null)).toEqual({ ok: false, code: 'invalid_shape' })
   })
 
   test('分类化错误码映射到 i18n key（无缺失）', () => {
@@ -178,20 +175,4 @@ describe('channel-headers 纯逻辑', () => {
     }
   })
 
-  test('序列化失败：JSON.stringify 抛错时返回 serialize_failed，不假成功', () => {
-    const json = JSON as unknown as { stringify: typeof JSON.stringify }
-    const original = json.stringify
-    try {
-      json.stringify = (() => {
-        throw new Error('boom')
-      }) as typeof JSON.stringify
-      expect(buildChannelHeadersJson([row('X-A', '1')])).toEqual({
-        ok: false,
-        rowIssues: [],
-        formIssue: 'serialize_failed',
-      })
-    } finally {
-      json.stringify = original
-    }
   })
-})

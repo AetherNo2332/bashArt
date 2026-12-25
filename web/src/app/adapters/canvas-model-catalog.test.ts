@@ -17,10 +17,10 @@ const IMAGE_MODEL: LogicalModelDTO = {
   revision_sequence: 1,
   active_revision_id: 'rev-1',
   unit_price_microcredits: 0,
-  input_price_microcredits: 0,
-  output_price_microcredits: 0,
-  cached_price_microcredits: 0,
-  cache_write_price_microcredits: 0,
+  input_token_price_microcredits: 0,
+  output_token_price_microcredits: 0,
+  cached_token_price_microcredits: 0,
+  cache_write_token_price_microcredits: 0,
   created_at: '2026-12-01T00:00:00Z',
   updated_at: '2026-12-01T00:00:00Z',
 }
@@ -40,7 +40,7 @@ const DETAIL: LogicalModelDetailDTO = {
     id: 'rev-1',
     logical_model_id: 'lm-image',
     version: 1,
-    capability_spec_json: JSON.stringify({
+    capability_spec: {
       version: 1,
       capability: 'image',
       operations: ['text_to_image'],
@@ -50,8 +50,8 @@ const DETAIL: LogicalModelDetailDTO = {
         quality: { values: ['low', 'high'] },
       },
       resolutions: [{ name: '720p', width: 1280, height: 720 }],
-    }),
-    default_options_json: JSON.stringify({ ratio: '16:9', quality: 'high' }),
+    },
+    default_options: { ratio: '16:9', quality: 'high' },
     created_by: 'admin',
     created_at: '2026-12-01T00:00:00Z',
   },
@@ -158,25 +158,25 @@ describe('canvas model catalog adapter', () => {
 
   test('无显式 resolution options 时回退 resolutions presets；无 options 解析失败', async () => {
     const capability = parseCanvasModelCapability('ref', 'video', {
-      capability_spec_json: JSON.stringify({
+      capability_spec: {
         version: 1,
         capability: 'video',
         resolutions: [{ name: '720p', width: 1280, height: 720 }, { width: 1024, height: 1024 }],
-      }),
-      default_options_json: JSON.stringify({ resolution: '720p' }),
+      },
+      default_options: { resolution: '720p' },
     })
     expect(capability.options['resolution']).toEqual({ values: ['720p', '1024x1024'], default: '720p' })
 
     expect(() =>
       parseCanvasModelCapability('ref', 'image', {
-        capability_spec_json: '{"version":1,"capability":"image"}',
-        default_options_json: '{}',
+        capability_spec: { version: 1, capability: 'image' },
+        default_options: {},
       }),
     ).toThrow()
     expect(() =>
       parseCanvasModelCapability('ref', 'image', {
-        capability_spec_json: '{bad',
-        default_options_json: '{}',
+        capability_spec: null,
+        default_options: {},
       }),
     ).toThrow()
   })

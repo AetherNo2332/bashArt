@@ -1,17 +1,17 @@
 import { describe, expect, test } from 'bun:test'
-import { capabilitySpecFromJson, summarizeCapabilitySpec } from './logical-capability-view'
+import { capabilitySpecFromValue, summarizeCapabilitySpec } from './logical-capability-view'
 import type { CapabilitySpec } from './capability-specs'
 
 function spec(partial: Partial<CapabilitySpec>): CapabilitySpec {
   return { version: 1, capability: 'image', operations: [], inputs: {}, options: {}, resolutions: [], ...partial }
 }
 
-describe('capabilitySpecFromJson', () => {
-  test('空串 / 非法 JSON / 非规格对象返回 null，不伪造来源', () => {
-    expect(capabilitySpecFromJson('')).toBeNull()
-    expect(capabilitySpecFromJson('{not-json')).toBeNull()
-    expect(capabilitySpecFromJson('{"operations":"no"}')).toBeNull()
-    expect(capabilitySpecFromJson('{"capability":"image","operations":["text_to_image"]}')).not.toBeNull()
+describe('capabilitySpecFromValue', () => {
+  test('非对象 / 形状不符返回 null，不伪造来源', () => {
+    expect(capabilitySpecFromValue(null)).toBeNull()
+    expect(capabilitySpecFromValue('{not-json')).toBeNull()
+    expect(capabilitySpecFromValue({ operations: 'no' })).toBeNull()
+    expect(capabilitySpecFromValue({ capability: 'image', operations: ['text_to_image'] })).not.toBeNull()
   })
 })
 

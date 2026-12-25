@@ -158,7 +158,7 @@ describe('useChannelWorkspace：加载与写动作', () => {
         concurrencyLimit: 4,
         enabled: true,
         proxyUrl: '',
-        modelsJson: '',
+        models: [],
         apiKey: 'sk-test',
         secretKey: '',
       })
@@ -196,7 +196,7 @@ describe('useChannelWorkspace：加载与写动作', () => {
         concurrencyLimit: 1,
         enabled: true,
         proxyUrl: '',
-        modelsJson: '',
+        models: [],
         apiKey: 'sk-test',
         secretKey: '',
       })

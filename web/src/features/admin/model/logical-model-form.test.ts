@@ -10,13 +10,13 @@ const specJson = (operation = 'text_to_image') => JSON.stringify({ version: 1, c
 
 function detail(): LogicalModelDetailView {
   return {
-    model: { id: 'm', code: 'image', name: 'Image', icon: '', description: '', capability: 'image', enabled: true, sortOrder: 0, pricePolicy: 'channel', billingMode: 'fixed_request', unitPriceMicrocredits: 10, inputPriceMicrocredits: 0, outputPriceMicrocredits: 0, cachedPriceMicrocredits: 0, cacheWritePriceMicrocredits: 0, revisionSequence: 1, activeRevisionId: 'r', updatedAt: '' },
-    revision: { id: 'r', version: 1, capabilitySpecJson: specJson(), defaultOptionsJson: '{"size":"1K"}' },
+    model: { id: 'm', code: 'image', name: 'Image', icon: '', description: '', capability: 'image', enabled: true, sortOrder: 0, pricePolicy: 'channel', billingMode: 'fixed_request', unitPriceMicrocredits: 10, inputTokenPriceMicrocredits: 0, outputTokenPriceMicrocredits: 0, cachedTokenPriceMicrocredits: 0, cacheWriteTokenPriceMicrocredits: 0, revisionSequence: 1, activeRevisionId: 'r', updatedAt: '' },
+    revision: { id: 'r', version: 1, capabilitySpec: { version: 1, capability: 'image', operations: ['text_to_image'], inputs: { image: { min: 0, max: 2 } }, options: { size: { values: ['1K', '2K'] } } }, defaultOptions: { size: '1K' } },
     routeAvailable: true,
     routeError: '',
     capabilitySourceError: '',
     routes: [{ id: 'route', revisionId: 'r', channelModelId: 'cm', channelId: 'ch', enabled: true, priority: 0, weight: 1, channelEnabled: true, channelModelEnabled: true, capabilityConflict: false, reason: '' }],
-    priceSkus: [{ id: 's', code: 'std', name: 'Std', selectorKey: '', selectorJson: '{}', billingMode: 'fixed_request', unitPrice: 10, inputPrice: 0, outputPrice: 0, cachedPrice: 0, priority: 0, enabled: true }],
+    priceSkus: [{ id: 's', code: 'std', name: 'Std', selectorKey: '', selector: {}, billingMode: 'fixed_request', unitPrice: 10, inputPrice: 0, outputPrice: 0, cachedPrice: 0, priority: 0, enabled: true }],
   }
 }
 

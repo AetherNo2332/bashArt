@@ -17,14 +17,14 @@ import {
   type TierPriceField,
 } from './channel-pricing'
 
-/** 后端 `PriceTierSelector` 接受的顶层字段（`mergePriceTierSelector` 白名单）。 */
+/** 后端 `PriceTierSelector` 接受的顶层字段（`mergePriceTierSelector` 白名单，snake_case）。 */
 export const PRICE_TIER_SELECTOR_FIELDS = [
   'resolution',
-  'videoSeconds',
-  'providerModelKey',
-  'billingMode',
-  'referenceVideo',
-  'referenceSeconds',
+  'video_seconds',
+  'provider_model_key',
+  'billing_mode',
+  'reference_video',
+  'reference_seconds',
   'attributes',
 ] as const
 
@@ -164,34 +164,25 @@ export function newPriceTierDraft(
   }
 }
 
-/** 已有定价档 → 草稿；选择器 JSON 严格校验字段白名单与类型，失败给出分类原因。 */
+/** 已有定价档 → 草稿；选择器对象严格校验字段白名单（snake_case）与类型，失败给出分类原因。 */
 export function priceTierDraftFromRecord(record: AdminPriceTierRecord): PriceTierDraftResult {
-  let selector: Record<string, unknown> = {}
-  const raw = record.selector.trim()
-  if (raw !== '' && raw !== 'null') {
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch {
-      return { ok: false, reason: 'selector_invalid_json' }
-    }
-    if (!isPlainObject(parsed)) return { ok: false, reason: 'selector_invalid_shape' }
-    for (const fieldName of Object.keys(parsed)) {
-      if (!isSelectorField(fieldName)) return { ok: false, reason: 'selector_unknown_field', field: fieldName }
-    }
-    for (const [fieldName, value] of Object.entries(parsed)) {
-      const valid =
-        fieldName === 'resolution' || fieldName === 'providerModelKey' || fieldName === 'billingMode'
-          ? typeof value === 'string'
-          : fieldName === 'referenceVideo'
-            ? typeof value === 'boolean'
-            : fieldName === 'videoSeconds' || fieldName === 'referenceSeconds'
-              ? isSelectorSeconds(value)
-              : isPlainObject(value)
-      if (!valid) return { ok: false, reason: 'selector_invalid_field', field: fieldName }
-    }
-    selector = parsed
+  const raw: unknown = record.selector ?? {}
+  if (!isPlainObject(raw)) return { ok: false, reason: 'selector_invalid_shape' }
+  for (const fieldName of Object.keys(raw)) {
+    if (!isSelectorField(fieldName)) return { ok: false, reason: 'selector_unknown_field', field: fieldName }
   }
+  for (const [fieldName, value] of Object.entries(raw)) {
+    const valid =
+      fieldName === 'resolution' || fieldName === 'provider_model_key' || fieldName === 'billing_mode'
+        ? typeof value === 'string'
+        : fieldName === 'reference_video'
+          ? typeof value === 'boolean'
+          : fieldName === 'video_seconds' || fieldName === 'reference_seconds'
+            ? isSelectorSeconds(value)
+            : isPlainObject(value)
+    if (!valid) return { ok: false, reason: 'selector_invalid_field', field: fieldName }
+  }
+  const selector = raw
   const selectorText = (key: string): string => {
     const value = selector[key]
     return typeof value === 'string' ? value : ''
@@ -209,13 +200,13 @@ export function priceTierDraftFromRecord(record: AdminPriceTierRecord): PriceTie
       selectorKey: record.selectorKey,
       resolution: selectorText('resolution') || record.resolution,
       videoSeconds: (() => {
-        const seconds = selectorInteger('videoSeconds') || record.videoSeconds
+        const seconds = selectorInteger('video_seconds') || record.videoSeconds
         return seconds > 0 ? String(seconds) : ''
       })(),
-      providerModelKey: selectorText('providerModelKey') || record.providerModelKey,
-      billingMode: record.billingMode || selectorText('billingMode'),
+      providerModelKey: selectorText('provider_model_key') || record.providerModelKey,
+      billingMode: record.billingMode || selectorText('billing_mode'),
       referenceSeconds: (() => {
-        const seconds = selectorInteger('referenceSeconds')
+        const seconds = selectorInteger('reference_seconds')
         return seconds > 0 ? String(seconds) : ''
       })(),
       attributesJson: isPlainObject(attributes) ? JSON.stringify(attributes) : '',
@@ -229,7 +220,7 @@ export function priceTierDraftFromRecord(record: AdminPriceTierRecord): PriceTie
         record.referenceVideoOutputTokenPriceMicrocredits,
       ),
       tokenPriceRulesEnabled: record.tokenPriceRulesEnabled,
-      tokenPriceRulesJson: record.tokenPriceRules,
+      tokenPriceRulesJson: record.tokenPriceRules ? JSON.stringify(record.tokenPriceRules) : '',
       priceConfigured: record.priceConfigured,
       enabled: record.enabled,
       priceVersion: record.priceVersion,
@@ -268,9 +259,9 @@ function parseAttributes(raw: string): { ok: true; attributes: Record<string, un
   return { ok: true, attributes }
 }
 
-function parseTokenRules(raw: string): { ok: true; text: string } | { ok: false; reason: PriceTierErrorReason } {
+function parseTokenRules(raw: string): { ok: true; rules: Record<string, unknown> | null } | { ok: false; reason: PriceTierErrorReason } {
   const text = raw.trim()
-  if (text === '') return { ok: true, text: '' }
+  if (text === '') return { ok: true, rules: null }
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -278,7 +269,7 @@ function parseTokenRules(raw: string): { ok: true; text: string } | { ok: false;
     return { ok: false, reason: 'token_rules_invalid_json' }
   }
   if (!isPlainObject(parsed)) return { ok: false, reason: 'token_rules_invalid_shape' }
-  return { ok: true, text }
+  return { ok: true, rules: parsed }
 }
 
 function priceReasonFromInput(reason: PriceInputReason): PriceTierErrorReason {
@@ -386,14 +377,14 @@ export function priceTierFromDraft(draft: PriceTierDraft, modelId: string): Pric
   const referenceUnit = prices.get('referenceVideoUnitPriceMicrocredits') ?? 0
   const referenceOutput = prices.get('referenceVideoOutputTokenPriceMicrocredits') ?? 0
 
-  const selector: Record<string, unknown> = {}
+  const selector: AdminPriceTierRecord['selector'] = {}
   if (attributes.ok && Object.keys(attributes.attributes).length > 0) selector.attributes = attributes.attributes
-  if (billingMode !== '') selector.billingMode = billingMode
-  if (providerModelKey !== '') selector.providerModelKey = providerModelKey
-  if (reference > 0) selector.referenceSeconds = reference
-  if (referenceUnit > 0 || referenceOutput > 0 || reference > 0) selector.referenceVideo = true
+  if (billingMode !== '') selector.billing_mode = billingMode
+  if (providerModelKey !== '') selector.provider_model_key = providerModelKey
+  if (reference > 0) selector.reference_seconds = reference
+  if (referenceUnit > 0 || referenceOutput > 0 || reference > 0) selector.reference_video = true
   if (resolution !== '') selector.resolution = resolution
-  if (video > 0) selector.videoSeconds = video
+  if (video > 0) selector.video_seconds = video
 
   return {
     ok: true,
@@ -401,7 +392,7 @@ export function priceTierFromDraft(draft: PriceTierDraft, modelId: string): Pric
       id: draft.id.trim(),
       channelModelId: modelId,
       selectorKey: draft.selectorKey,
-      selector: JSON.stringify(selector),
+      selector,
       resolution,
       videoSeconds: video,
       providerModelKey,
@@ -412,7 +403,7 @@ export function priceTierFromDraft(draft: PriceTierDraft, modelId: string): Pric
       cachedTokenPriceMicrocredits: prices.get('cachedTokenPriceMicrocredits') ?? 0,
       cacheWriteTokenPriceMicrocredits: prices.get('cacheWriteTokenPriceMicrocredits') ?? 0,
       tokenPriceRulesEnabled: draft.tokenPriceRulesEnabled,
-      tokenPriceRules: tokenRules.ok ? tokenRules.text : '',
+      tokenPriceRules: tokenRules.ok ? tokenRules.rules : null,
       referenceVideoUnitPriceMicrocredits: referenceUnit,
       referenceVideoOutputTokenPriceMicrocredits: referenceOutput,
       priceConfigured: draft.priceConfigured,

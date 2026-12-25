@@ -27,11 +27,16 @@ export interface CapabilitySpec {
   resolutions?: ResolutionPreset[]
 }
 
+/** 表单内 SKU 草稿：选择器以 JSON 文本编辑，提交前再解析为对象；结构仍与 `LogicalPriceSKUDraft` 对齐。 */
+export interface LogicalPriceSKUFormDraft extends Omit<LogicalPriceSKUDraft, 'selector'> {
+  selectorJson: string
+}
+
 export interface LogicalModelFormDraft extends LogicalModelDraft {
   capabilitySpecJson: string
   defaultOptionsJson: string
   routes: LogicalRouteDraft[]
-  priceSkus: LogicalPriceSKUDraft[]
+  priceSkus: LogicalPriceSKUFormDraft[]
 }
 
 export type LogicalFormErrorReason =
@@ -54,8 +59,8 @@ export function newLogicalModelDraft(sortOrder = 0): LogicalModelFormDraft {
   return {
     code: '', name: '', icon: '', description: '', capability: 'image', enabled: true,
     sortOrder, pricePolicy: 'channel', billingMode: 'fixed_request',
-    unitPriceMicrocredits: 0, inputPriceMicrocredits: 0, outputPriceMicrocredits: 0,
-    cachedPriceMicrocredits: 0, cacheWritePriceMicrocredits: 0,
+    unitPriceMicrocredits: 0, inputTokenPriceMicrocredits: 0, outputTokenPriceMicrocredits: 0,
+    cachedTokenPriceMicrocredits: 0, cacheWriteTokenPriceMicrocredits: 0,
     capabilitySpecJson: JSON.stringify(emptyCapabilitySpec('image'), null, 2),
     defaultOptionsJson: '{}', routes: [], priceSkus: [],
   }
@@ -68,11 +73,17 @@ export function parseJsonObject(raw: string): Record<string, unknown> | null {
   } catch { return null }
 }
 
+export function parseCapabilitySpecValue(value: unknown): CapabilitySpec | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const spec = value as Record<string, unknown>
+  if (typeof spec.capability !== 'string' || !Array.isArray(spec.operations)) return null
+  if (!spec.operations.every((item) => typeof item === 'string' && item.trim() !== '')) return null
+  return value as CapabilitySpec
+}
+
 export function parseCapabilitySpec(raw: string): CapabilitySpec | null {
   const value = parseJsonObject(raw)
-  if (!value || typeof value.capability !== 'string' || !Array.isArray(value.operations)) return null
-  if (!value.operations.every((item) => typeof item === 'string' && item.trim() !== '')) return null
-  return value as unknown as CapabilitySpec
+  return parseCapabilitySpecValue(value)
 }
 
 function nonNegativeInteger(value: unknown): value is number {
@@ -144,12 +155,12 @@ export function logicalModelDraftFromDetail(detail: LogicalModelDetailView): Log
     capability: model.capability, enabled: model.enabled, sortOrder: model.sortOrder,
     pricePolicy: model.pricePolicy, billingMode: model.billingMode,
     unitPriceMicrocredits: model.unitPriceMicrocredits,
-    inputPriceMicrocredits: model.inputPriceMicrocredits,
-    outputPriceMicrocredits: model.outputPriceMicrocredits,
-    cachedPriceMicrocredits: model.cachedPriceMicrocredits,
-    cacheWritePriceMicrocredits: model.cacheWritePriceMicrocredits,
-    capabilitySpecJson: detail.revision?.capabilitySpecJson || JSON.stringify(emptyCapabilitySpec(model.capability), null, 2),
-    defaultOptionsJson: detail.revision?.defaultOptionsJson || '{}',
+    inputTokenPriceMicrocredits: model.inputTokenPriceMicrocredits,
+    outputTokenPriceMicrocredits: model.outputTokenPriceMicrocredits,
+    cachedTokenPriceMicrocredits: model.cachedTokenPriceMicrocredits,
+    cacheWriteTokenPriceMicrocredits: model.cacheWriteTokenPriceMicrocredits,
+    capabilitySpecJson: JSON.stringify(detail.revision?.capabilitySpec ?? emptyCapabilitySpec(model.capability), null, 2),
+    defaultOptionsJson: JSON.stringify(detail.revision?.defaultOptions ?? {}, null, 2),
     routes: detail.routes.map((route) => ({
       id: route.id,
       logicalModelRevisionId: route.revisionId ?? '',
@@ -160,7 +171,7 @@ export function logicalModelDraftFromDetail(detail: LogicalModelDetailView): Log
     })),
     priceSkus: detail.priceSkus.map((sku) => ({
       id: sku.id, logicalModelRevisionId: detail.revision?.id ?? '', code: sku.code, name: sku.name,
-      selectorKey: sku.selectorKey, selectorJson: sku.selectorJson, billingMode: sku.billingMode,
+      selectorKey: sku.selectorKey, selectorJson: JSON.stringify(sku.selector ?? {}), billingMode: sku.billingMode,
       unitPriceMicrocredits: sku.unitPrice, inputTokenPriceMicrocredits: sku.inputPrice,
       outputTokenPriceMicrocredits: sku.outputPrice, cachedTokenPriceMicrocredits: sku.cachedPrice,
       priority: sku.priority, enabled: sku.enabled,
@@ -169,7 +180,7 @@ export function logicalModelDraftFromDetail(detail: LogicalModelDetailView): Log
 }
 
 export function simulationIntentFromDetail(detail: LogicalModelDetailView): LogicalSimulationIntent | null {
-  const spec = parseCapabilitySpec(detail.revision?.capabilitySpecJson ?? '')
+  const spec = parseCapabilitySpecValue(detail.revision?.capabilitySpec)
   if (!spec) return null
   const input: Record<string, number> = {}
   for (const row of simulationInputRows(spec)) input[row.name] = row.defaultValue

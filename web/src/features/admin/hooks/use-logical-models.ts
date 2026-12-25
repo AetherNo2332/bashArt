@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AdminActionResult, AdminPorts } from '../model/ports'
 import type { AdminChannelModelRecord, AdminRow, LogicalModelDetailView, LogicalSimulationIntent, LogicalSimulationResult } from '../model/types'
 import { channelModelFromRow } from '../model/channel-workspace'
-import { validateLogicalModelDraft, type LogicalModelFormDraft } from '../model/logical-model-form'
+import { parseCapabilitySpec, parseJsonObject, validateLogicalModelDraft, type LogicalModelFormDraft } from '../model/logical-model-form'
 
 export interface LogicalDefinitionResult {
   ok: boolean
@@ -70,9 +70,11 @@ export function useLogicalModels(ports: AdminPorts) {
       code: base.code, name: base.name, icon: base.icon, description: base.description,
       capability: base.capability, enabled: !base.enabled, sortOrder: base.sortOrder,
       pricePolicy: base.pricePolicy, billingMode: base.billingMode,
-      unitPriceMicrocredits: base.unitPriceMicrocredits, inputPriceMicrocredits: base.inputPriceMicrocredits,
-      outputPriceMicrocredits: base.outputPriceMicrocredits, cachedPriceMicrocredits: base.cachedPriceMicrocredits,
-      cacheWritePriceMicrocredits: base.cacheWritePriceMicrocredits,
+      unitPriceMicrocredits: base.unitPriceMicrocredits,
+      inputTokenPriceMicrocredits: base.inputTokenPriceMicrocredits,
+      outputTokenPriceMicrocredits: base.outputTokenPriceMicrocredits,
+      cachedTokenPriceMicrocredits: base.cachedTokenPriceMicrocredits,
+      cacheWriteTokenPriceMicrocredits: base.cacheWriteTokenPriceMicrocredits,
     })
   }), [ports, run])
 
@@ -105,9 +107,11 @@ export function useLogicalModels(ports: AdminPorts) {
         code: draft.code.trim(), name: draft.name.trim(), icon: draft.icon.trim(), description: draft.description.trim(),
         capability: draft.capability, enabled: draft.enabled, sortOrder: draft.sortOrder,
         pricePolicy: draft.pricePolicy, billingMode: draft.billingMode,
-        unitPriceMicrocredits: draft.unitPriceMicrocredits, inputPriceMicrocredits: draft.inputPriceMicrocredits,
-        outputPriceMicrocredits: draft.outputPriceMicrocredits, cachedPriceMicrocredits: draft.cachedPriceMicrocredits,
-        cacheWritePriceMicrocredits: draft.cacheWritePriceMicrocredits,
+        unitPriceMicrocredits: draft.unitPriceMicrocredits,
+        inputTokenPriceMicrocredits: draft.inputTokenPriceMicrocredits,
+        outputTokenPriceMicrocredits: draft.outputTokenPriceMicrocredits,
+        cachedTokenPriceMicrocredits: draft.cachedTokenPriceMicrocredits,
+        cacheWriteTokenPriceMicrocredits: draft.cacheWriteTokenPriceMicrocredits,
       }
       const modelResult = await (id
         ? ports.updateLogicalModel(id, base)
@@ -116,7 +120,12 @@ export function useLogicalModels(ports: AdminPorts) {
       if (!id) modelId = modelResult.key ?? ''
       completed.push('model')
 
-      const revision = await ports.publishLogicalRevision(modelId, { capabilitySpecJson: draft.capabilitySpecJson, defaultOptionsJson: draft.defaultOptionsJson })
+      const capabilitySpec = parseCapabilitySpec(draft.capabilitySpecJson)
+      const defaultOptions = parseJsonObject(draft.defaultOptionsJson)
+      const revision = await ports.publishLogicalRevision(modelId, {
+        capabilitySpec: capabilitySpec as unknown,
+        defaultOptions: defaultOptions ?? {},
+      })
       if (!revision.ok) return fail('revision', revision, modelId)
       const revisionId = revision.key ?? ''
       completed.push('revision')
@@ -127,7 +136,17 @@ export function useLogicalModels(ports: AdminPorts) {
       }
       completed.push('routes')
       for (const [index, sku] of draft.priceSkus.entries()) {
-        const result = await ports.saveLogicalPriceSKU({ ...sku, id: undefined, logicalModelRevisionId: revisionId })
+        const parsedSelector = parseJsonObject(sku.selectorJson) ?? {}
+        const skuFields = {
+          id: sku.id, code: sku.code, name: sku.name, selectorKey: sku.selectorKey,
+          selector: parsedSelector, billingMode: sku.billingMode,
+          unitPriceMicrocredits: sku.unitPriceMicrocredits,
+          inputTokenPriceMicrocredits: sku.inputTokenPriceMicrocredits,
+          outputTokenPriceMicrocredits: sku.outputTokenPriceMicrocredits,
+          cachedTokenPriceMicrocredits: sku.cachedTokenPriceMicrocredits,
+          priority: sku.priority, enabled: sku.enabled,
+        }
+        const result = await ports.saveLogicalPriceSKU({ ...skuFields, id: undefined, logicalModelRevisionId: revisionId })
         if (!result.ok) return fail(`sku.${index}`, result, modelId)
       }
       completed.push('priceSkus')

@@ -50,6 +50,24 @@ export function channelFromRow(row: AdminRow): AdminChannelRecord {
   }
 }
 
+function tagsFromRow(value: AdminRow[string] | undefined): AdminChannelModelRecord['tags'] {
+  if (!Array.isArray(value)) return []
+  const tags: AdminChannelModelRecord['tags'] = []
+  for (const item of value) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
+    const record = item as Record<string, unknown>
+    if (typeof record.text !== 'string' || typeof record.color !== 'string') continue
+    tags.push({ text: record.text, color: record.color })
+  }
+  return tags
+}
+
+function capabilityConfigFromRow(value: AdminRow[string] | undefined): AdminChannelModelRecord['capabilityConfig'] {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
 /** AdminRow → 渠道模型工作区强类型投影。 */
 export function channelModelFromRow(row: AdminRow): AdminChannelModelRecord {
   return {
@@ -61,7 +79,7 @@ export function channelModelFromRow(row: AdminRow): AdminChannelModelRecord {
     providerModelKey: String(row.providerModelKey ?? ''),
     displayName: String(row.name ?? ''),
     channelLabel: String(row.channelLabel ?? ''),
-    tagsJson: String(row.tagsJson ?? ''),
+    tags: tagsFromRow(row.tags),
     description: String(row.description ?? ''),
     icon: String(row.icon ?? ''),
     capability: String(row.scope ?? ''),
@@ -73,7 +91,7 @@ export function channelModelFromRow(row: AdminRow): AdminChannelModelRecord {
     cachedTokenPriceMicrocredits: Number(row.cachedTokenPriceMicrocredits ?? 0),
     cacheWriteTokenPriceMicrocredits: Number(row.cacheWriteTokenPriceMicrocredits ?? 0),
     priceConfigured: row.priceConfigured === true,
-    capabilityConfigJson: String(row.capabilityConfigJson ?? ''),
+    capabilityConfig: capabilityConfigFromRow(row.capabilityConfig),
     priceVersion: Number(row.priceVersion ?? 0),
     priceCurrency: String(row.priceCurrency ?? ''),
     capabilityVersion: Number(row.capabilityVersion ?? 0),
@@ -169,32 +187,6 @@ export function selectVisibleModels(
     }
     return true
   })
-}
-
-/** 自定义请求头 JSON 文本 → 键值表；非法结构返回错误消息 token，不静默吞掉。 */
-export function parseHeadersJson(
-  raw: string,
-): { ok: true; headers: Record<string, string> } | { ok: false; reason: 'invalid_json' | 'invalid_shape' | 'invalid_name' } {
-  const text = raw.trim()
-  if (!text) return { ok: true, headers: {} }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return { ok: false, reason: 'invalid_json' }
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ok: false, reason: 'invalid_shape' }
-  }
-  const headers: Record<string, string> = {}
-  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-    if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(key)) {
-      return { ok: false, reason: 'invalid_name' }
-    }
-    if (typeof value !== 'string') return { ok: false, reason: 'invalid_shape' }
-    headers[key] = value
-  }
-  return { ok: true, headers }
 }
 
 /** 排序列表移动：把 id 移到目标下标，越界 / 无变化返回原数组。 */

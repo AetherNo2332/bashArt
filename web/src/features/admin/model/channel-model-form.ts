@@ -52,43 +52,34 @@ export function isModelTagColor(value: string): value is ModelTagColor {
 
 export type ModelTagErrorReason = 'too_many' | 'text_empty' | 'text_too_long' | 'duplicate' | 'color_invalid'
 
-/** 读取既有 tags_json：只收录合法条目，按文本去重并截断到上限；非法 JSON 视为空标签。 */
-export function modelTagsFromJson(tagsJson: string | undefined): ModelTagDraft[] {
-  const raw = (tagsJson ?? '').trim()
-  if (raw === '') return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    return []
-  }
-  if (!Array.isArray(parsed)) return []
+/** 读取既有标签数组：只收录合法条目，按文本去重并截断到上限；非法条目不进入草稿。 */
+export function modelTagsFromList(tags: readonly { text?: unknown; color?: unknown }[] | undefined): ModelTagDraft[] {
+  if (!Array.isArray(tags)) return []
   const seen = new Set<string>()
-  const tags: ModelTagDraft[] = []
-  for (const item of parsed) {
-    if (tags.length >= MAX_MODEL_TAGS) break
-    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue
-    const record = item as Record<string, unknown>
-    const text = typeof record.text === 'string' ? record.text.trim() : ''
+  const result: ModelTagDraft[] = []
+  for (const item of tags) {
+    if (result.length >= MAX_MODEL_TAGS) break
+    if (typeof item !== 'object' || item === null) continue
+    const text = typeof item.text === 'string' ? item.text.trim() : ''
     if (text === '' || text.length > MAX_MODEL_TAG_LENGTH || seen.has(text)) continue
-    const color = typeof record.color === 'string' && isModelTagColor(record.color) ? record.color : 'blue'
+    const color = typeof item.color === 'string' && isModelTagColor(item.color) ? item.color : 'blue'
     seen.add(text)
-    tags.push({ text, color })
+    result.push({ text, color })
   }
-  return tags
+  return result
 }
 
-/** 草稿标签 → tags_json：裁剪首尾空白、丢弃空文本、按文本去重（保留首次出现）。 */
-export function modelTagsToJson(tags: readonly ModelTagDraft[]): string {
+/** 草稿标签 → 结构化标签列表：裁剪首尾空白、丢弃空文本、按文本去重（保留首次出现）。 */
+export function modelTagsToList(tags: readonly ModelTagDraft[]): Array<{ text: string; color: ModelTagColor }> {
   const seen = new Set<string>()
-  const cleaned: ModelTagDraft[] = []
+  const cleaned: Array<{ text: string; color: ModelTagColor }> = []
   for (const tag of tags) {
     const text = tag.text.trim()
     if (text === '' || seen.has(text)) continue
     seen.add(text)
     cleaned.push({ text, color: isModelTagColor(tag.color) ? tag.color : 'blue' })
   }
-  return JSON.stringify(cleaned)
+  return cleaned
 }
 
 /** 标签列表校验：返回首个问题的下标与原因；无问题返回 null。 */
@@ -258,9 +249,18 @@ function validateCapabilitySpecEntries(spec: Record<string, unknown>): string | 
 }
 
 /**
- * 解析 capability_config_json：空串视为 `{}`（后端同口径）；
- * 非法 JSON / 非对象 / 字段形状不符分别分类报错，合法时保留全部未知字段。
+ * 解析结构化能力配置对象（后端 `capability_config`）：结构与字段形状校验，
+ * 非对象 / 字段不符分别分类报错，合法时保留全部未知字段。
  */
+export function parseCapabilitySpecValue(value: unknown): CapabilitySpecParseResult {
+  if (value === null || value === undefined) return { ok: true, spec: {} }
+  if (!isPlainObject(value)) return { ok: false, reason: 'invalid_shape' }
+  const invalidField = validateCapabilitySpecEntries(value)
+  if (invalidField !== null) return { ok: false, reason: 'invalid_field', field: invalidField }
+  return { ok: true, spec: value as CapabilitySpecValue }
+}
+
+/** 解析能力配置 JSON 文本：空串视为 `{}`（后端同口径）；其余复用对象校验。 */
 export function parseCapabilitySpecJson(raw: string | undefined): CapabilitySpecParseResult {
   const text = (raw ?? '').trim()
   if (text === '') return { ok: true, spec: {} }
@@ -270,10 +270,7 @@ export function parseCapabilitySpecJson(raw: string | undefined): CapabilitySpec
   } catch {
     return { ok: false, reason: 'invalid_json' }
   }
-  if (!isPlainObject(parsed)) return { ok: false, reason: 'invalid_shape' }
-  const invalidField = validateCapabilitySpecEntries(parsed)
-  if (invalidField !== null) return { ok: false, reason: 'invalid_field', field: invalidField }
-  return { ok: true, spec: parsed as CapabilitySpecValue }
+  return parseCapabilitySpecValue(parsed)
 }
 
 /** 能力规格对象 → 规范 JSON 文本（2 空格缩进，保留未知字段）。 */
@@ -437,7 +434,7 @@ export function channelModelDraftFromRecord(record: AdminChannelModelRecord): Ch
     channelLabel: record.channelLabel,
     description: record.description,
     icon: record.icon,
-    tags: modelTagsFromJson(record.tagsJson),
+    tags: modelTagsFromList(record.tags),
     capability: record.capability,
     protocol: record.protocol,
     billingMode: isBillingMode(billingMode) ? billingMode : DEFAULT_BILLING_MODE,
@@ -451,7 +448,10 @@ export function channelModelDraftFromRecord(record: AdminChannelModelRecord): Ch
     priceCurrency: record.priceCurrency?.trim() || DEFAULT_PRICE_CURRENCY,
     capabilityVersion: record.capabilityVersion ?? 0,
     catalogModelKey: record.catalogModelKey ?? '',
-    capabilityConfigJson: record.capabilityConfigJson,
+    capabilityConfigJson:
+      record.capabilityConfig && Object.keys(record.capabilityConfig).length > 0
+        ? JSON.stringify(record.capabilityConfig, null, 2)
+        : '',
     enabled: record.enabled,
     sortOrder: String(record.sortOrder),
   }
@@ -676,7 +676,7 @@ export function channelModelPayloadFromDraft(
 
   if (errors.length > 0) return { ok: false, errors }
 
-  const configText = draft.capabilityConfigJson.trim()
+  const capabilityConfig = configParsed.ok ? (configParsed.spec as Record<string, unknown>) : {}
   const referenceVideoBilling =
     capability === 'video' && draft.referenceVideoBilling ? referenceVideoBillingToWire(true) : ''
 
@@ -688,7 +688,7 @@ export function channelModelPayloadFromDraft(
       providerModelKey: draft.providerModelKey.trim(),
       displayName,
       channelLabel,
-      tagsJson: modelTagsToJson(draft.tags),
+      tags: modelTagsToList(draft.tags),
       description,
       sortOrder,
       icon: draft.icon.trim(),
@@ -701,7 +701,7 @@ export function channelModelPayloadFromDraft(
       cachedTokenPriceMicrocredits: prices.get('cachedTokenPriceMicrocredits') ?? 0,
       cacheWriteTokenPriceMicrocredits: prices.get('cacheWriteTokenPriceMicrocredits') ?? 0,
       priceConfigured: draft.priceConfigured,
-      capabilityConfigJson: configText,
+      capabilityConfig,
       enabled: draft.enabled,
       priceCurrency: draft.priceCurrency.trim() || DEFAULT_PRICE_CURRENCY,
       capabilityVersion: Number.isSafeInteger(draft.capabilityVersion) && draft.capabilityVersion >= 0

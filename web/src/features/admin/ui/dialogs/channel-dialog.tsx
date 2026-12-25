@@ -18,6 +18,24 @@ function rowString(row: AdminRow | null, key: string): string {
   return typeof value === 'string' ? value : ''
 }
 
+function rowModelsText(row: AdminRow | null): string {
+  const value = row?.models
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').join('\n') : ''
+}
+
+/** 多行 / 逗号分隔模型清单 → 去空去重的字符串数组。 */
+function parseModelsText(raw: string): string[] {
+  const seen = new Set<string>()
+  const models: string[] = []
+  for (const part of raw.split(/[\n,]/)) {
+    const model = part.trim()
+    if (model === '' || seen.has(model)) continue
+    seen.add(model)
+    models.push(model)
+  }
+  return models
+}
+
 function rowNumber(row: AdminRow | null, key: string, fallback: number): number {
   const value = row?.[key]
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback
@@ -38,7 +56,7 @@ export function ChannelDialog(props: {
   const [concurrencyLimit, setConcurrencyLimit] = useState(() => rowNumber(props.initial, 'concurrencyLimit', 8))
   const [enabled, setEnabled] = useState(() => props.initial?.status === true)
   const [proxyUrl, setProxyUrl] = useState(() => rowString(props.initial, 'proxyUrl'))
-  const [modelsJson, setModelsJson] = useState(() => rowString(props.initial, 'modelsJson'))
+  const [modelsText, setModelsText] = useState(() => rowModelsText(props.initial))
   const [apiKey, setApiKey] = useState('')
   const [secretKey, setSecretKey] = useState('')
   const [error, setError] = useState<MessageKey | null>(null)
@@ -67,7 +85,7 @@ export function ChannelDialog(props: {
       concurrencyLimit,
       enabled,
       proxyUrl: proxyUrl.trim(),
-      modelsJson: modelsJson.trim(),
+      models: parseModelsText(modelsText),
       apiKey: apiKey.trim(),
       secretKey: secretKey.trim(),
     })
@@ -126,13 +144,13 @@ export function ChannelDialog(props: {
             placeholder={t('admin.field.proxyUrl.placeholder')}
           />
         </FieldRow>
-        <FieldRow label={t('admin.field.modelsJson')} htmlFor="channel-models-json">
+        <FieldRow label={t('admin.field.models')} htmlFor="channel-models">
           <Textarea
-            id="channel-models-json"
+            id="channel-models"
             rows={2}
-            value={modelsJson}
-            onChange={(event) => setModelsJson(event.target.value)}
-            placeholder={t('admin.field.modelsJson.placeholder')}
+            value={modelsText}
+            onChange={(event) => setModelsText(event.target.value)}
+            placeholder={t('admin.field.models.placeholder')}
           />
         </FieldRow>
         <div className="grid grid-cols-2 gap-3">

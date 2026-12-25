@@ -15,9 +15,14 @@ import type { AdminPriceTierRecord } from './types'
 const RECORD: AdminPriceTierRecord = {
   id: 't1',
   channelModelId: 'm1',
-  selectorKey: '{"attributes":{"quality":"hd"},"billingMode":"token","providerModelKey":"up-1","resolution":"1080p","videoSeconds":8}',
-  selector:
-    '{"attributes":{"quality":"hd"},"billingMode":"token","providerModelKey":"up-1","resolution":"1080p","videoSeconds":8}',
+  selectorKey: 'token-1080p-8s',
+  selector: {
+    attributes: { quality: 'hd' },
+    billing_mode: 'token',
+    provider_model_key: 'up-1',
+    resolution: '1080p',
+    video_seconds: 8,
+  },
   resolution: '1080p',
   videoSeconds: 8,
   providerModelKey: 'up-1',
@@ -28,7 +33,7 @@ const RECORD: AdminPriceTierRecord = {
   cachedTokenPriceMicrocredits: 500_000,
   cacheWriteTokenPriceMicrocredits: 250_000,
   tokenPriceRulesEnabled: true,
-  tokenPriceRules: '{"rules":[]}',
+  tokenPriceRules: { rules: [] },
   referenceVideoUnitPriceMicrocredits: 0,
   referenceVideoOutputTokenPriceMicrocredits: 0,
   priceConfigured: true,
@@ -111,15 +116,15 @@ describe('price-tier-form：草稿 ↔ 记录', () => {
     expect(record.unitPriceMicrocredits).toBe(500_000)
     expect(record.referenceVideoUnitPriceMicrocredits).toBe(1_000_000)
     expect(record.referenceVideoOutputTokenPriceMicrocredits).toBe(0)
-    const selector = JSON.parse(record.selector) as Record<string, unknown>
+    const selector = record.selector
     expect(selector).toEqual({
       attributes: { fps: '24' },
-      billingMode: 'fixed_request',
-      providerModelKey: 'up-2',
-      referenceSeconds: 4,
-      referenceVideo: true,
+      billing_mode: 'fixed_request',
+      provider_model_key: 'up-2',
+      reference_seconds: 4,
+      reference_video: true,
       resolution: '720p',
-      videoSeconds: 8,
+      video_seconds: 8,
     })
     for (const key of Object.keys(selector)) {
       expect((PRICE_TIER_SELECTOR_FIELDS as readonly string[]).includes(key)).toBe(true)
@@ -133,35 +138,36 @@ describe('price-tier-form：草稿 ↔ 记录', () => {
     )
     expect(built.ok).toBe(true)
     if (!built.ok) return
-    expect(JSON.parse(built.record.selector)).toEqual({ billingMode: 'token', referenceVideo: true })
+    expect(built.record.selector).toEqual({ billing_mode: 'token', reference_video: true })
     expect(built.record.referenceVideoOutputTokenPriceMicrocredits).toBe(3_000_000)
   })
 
-  test('草稿解析失败分类：非法 JSON / 非对象 / 未知字段 / 字段类型非法', () => {
-    expect(priceTierDraftFromRecord({ ...RECORD, selector: '{bad' })).toEqual({
-      ok: false,
-      reason: 'selector_invalid_json',
-    })
-    expect(priceTierDraftFromRecord({ ...RECORD, selector: '[]' })).toEqual({
+  test('草稿解析失败分类：非对象 / 未知字段 / camelCase 旧键 / 字段类型非法', () => {
+    expect(priceTierDraftFromRecord({ ...RECORD, selector: [] as unknown as AdminPriceTierRecord['selector'] })).toEqual({
       ok: false,
       reason: 'selector_invalid_shape',
     })
-    expect(priceTierDraftFromRecord({ ...RECORD, selector: '{"quality":"hd"}' })).toEqual({
+    expect(priceTierDraftFromRecord({ ...RECORD, selector: { resolution: '1080p', quality: 'hd' } as unknown as AdminPriceTierRecord['selector'] })).toEqual({
       ok: false,
       reason: 'selector_unknown_field',
       field: 'quality',
     })
-    expect(priceTierDraftFromRecord({ ...RECORD, selector: '{"videoSeconds":"8"}' })).toEqual({
+    expect(priceTierDraftFromRecord({ ...RECORD, selector: { videoSeconds: 8 } as unknown as AdminPriceTierRecord['selector'] })).toEqual({
       ok: false,
-      reason: 'selector_invalid_field',
+      reason: 'selector_unknown_field',
       field: 'videoSeconds',
     })
-    expect(priceTierDraftFromRecord({ ...RECORD, selector: '{"videoSeconds":-1}' })).toEqual({
+    expect(priceTierDraftFromRecord({ ...RECORD, selector: { video_seconds: '8' } as unknown as AdminPriceTierRecord['selector'] })).toEqual({
       ok: false,
       reason: 'selector_invalid_field',
-      field: 'videoSeconds',
+      field: 'video_seconds',
     })
-    expect(priceTierDraftFromRecord({ ...RECORD, selector: '' }).ok).toBe(true)
+    expect(priceTierDraftFromRecord({ ...RECORD, selector: { video_seconds: -1 } })).toEqual({
+      ok: false,
+      reason: 'selector_invalid_field',
+      field: 'video_seconds',
+    })
+    expect(priceTierDraftFromRecord({ ...RECORD, selector: {} }).ok).toBe(true)
   })
 })
 
@@ -220,10 +226,10 @@ describe('price-tier-form：校验失败分类', () => {
     }
     const emptyRules = priceTierFromDraft(draftOf({ tokenPriceRulesJson: '' }), 'm1')
     expect(emptyRules.ok).toBe(true)
-    if (emptyRules.ok) expect(emptyRules.record.tokenPriceRules).toBe('')
+    if (emptyRules.ok) expect(emptyRules.record.tokenPriceRules).toBeNull()
     const objectRules = priceTierFromDraft(draftOf({ tokenPriceRulesJson: ' {"rules":[1]} ' }), 'm1')
     expect(objectRules.ok).toBe(true)
-    if (objectRules.ok) expect(objectRules.record.tokenPriceRules).toBe('{"rules":[1]}')
+    if (objectRules.ok) expect(objectRules.record.tokenPriceRules).toEqual({ rules: [1] })
 
     const attrsJson = priceTierFromDraft(draftOf({ attributesJson: '{bad' }), 'm1')
     expect(attrsJson.ok).toBe(false)

@@ -6,10 +6,12 @@
  * - 兑换积分：microcredits，1_000_000 micro = 1 积分。
  * - 表单录入走小数 / 积分展示值，提交时 ×10000 / ×1e6 换算；展示 ÷10000 / ÷1e6。
  *
- * 覆盖行 wire 键名当前与后端 camelCase 对齐（`modelKey` / `ratioBasisPoints` /
- * `pointsPerUsdMicrocredits` / `pointsPerCnyMicrocredits`）；snake_case 统一由
- * logicalmodel 专项会话协调后端后，再随适配器一起改名。
+ * 覆盖行 wire 键名为后端 snake_case（`model_key` / `ratio_basis_points` /
+ * `points_per_usd_microcredits` / `points_per_cny_microcredits`）；解析对未知键（含
+ * camelCase 旧键）与错类型 fail-closed，返回 `null` 交视图报错，不静默丢弃。
  */
+
+import type { GroupOverrideWire } from '@/capabilities/logicalmodel'
 
 export const MAX_GROUP_RATIO_BPS = 100 * 10_000
 export const CREDIT_SCALE = 1_000_000
@@ -51,49 +53,56 @@ export function microToCredits(micro: number): number {
   return micro / CREDIT_SCALE
 }
 
-function toNumber(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+const OVERRIDE_WIRE_KEYS = new Set([
+  'model_key',
+  'ratio_basis_points',
+  'points_per_usd_microcredits',
+  'points_per_cny_microcredits',
+])
+
+function optionalNumber(record: Record<string, unknown>, key: string): number | null {
+  const value = record[key]
+  if (value === undefined) return 0
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 /**
- * 解析覆盖 JSON：空串 / 空白 → 空数组；非法 JSON 或非数组 → `null`（交视图报错）。
- * 记录里缺字段回落 0，不抛错。
+ * 解析分组行携带的覆盖数组（`GroupOverrideWire[]`）：
+ * 非数组 / 条目非对象 / 含未知键（含 camelCase 旧键）/ 字段类型不符 → `null`（交视图报错）。
+ * 缺省数值字段回落 0，不抛错。
  */
-export function parseOverrideRows(json: string): GroupOverrideRow[] | null {
-  const raw = json.trim()
-  if (raw === '') return []
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    return null
-  }
-  if (!Array.isArray(parsed)) return null
-  const rows: Array<GroupOverrideRow | null> = parsed.map((item) => {
-    if (typeof item !== 'object' || item === null) return null
+export function parseOverrideRows(value: unknown): GroupOverrideRow[] | null {
+  if (!Array.isArray(value)) return null
+  const rows: Array<GroupOverrideRow | null> = value.map((item) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) return null
     const record = item as Record<string, unknown>
+    if (Object.keys(record).some((key) => !OVERRIDE_WIRE_KEYS.has(key))) return null
+    if (typeof record.model_key !== 'string') return null
+    const ratioBasisPoints = optionalNumber(record, 'ratio_basis_points')
+    const pointsPerUsdMicro = optionalNumber(record, 'points_per_usd_microcredits')
+    const pointsPerCnyMicro = optionalNumber(record, 'points_per_cny_microcredits')
+    if (ratioBasisPoints === null || pointsPerUsdMicro === null || pointsPerCnyMicro === null) return null
     return {
-      modelKey: typeof record.modelKey === 'string' ? record.modelKey.trim() : '',
-      ratioBasisPoints: toNumber(record.ratioBasisPoints),
-      pointsPerUsdMicro: toNumber(record.pointsPerUsdMicrocredits),
-      pointsPerCnyMicro: toNumber(record.pointsPerCnyMicrocredits),
+      modelKey: record.model_key.trim(),
+      ratioBasisPoints,
+      pointsPerUsdMicro,
+      pointsPerCnyMicro,
     }
   })
   if (rows.some((row) => row === null)) return null
   return rows as GroupOverrideRow[]
 }
 
-/** 序列化覆盖行：空模型标识的行丢弃；空列表落 `[]`。 */
-export function serializeOverrideRows(rows: GroupOverrideRow[]): string {
-  const kept = rows
+/** 覆盖行 → wire 数组：空模型标识的行丢弃；空列表落 `[]`。 */
+export function serializeOverrideRows(rows: GroupOverrideRow[]): GroupOverrideWire[] {
+  return rows
     .filter((row) => row.modelKey !== '')
     .map((row) => ({
-      modelKey: row.modelKey,
-      ratioBasisPoints: row.ratioBasisPoints,
-      pointsPerUsdMicrocredits: row.pointsPerUsdMicro,
-      pointsPerCnyMicrocredits: row.pointsPerCnyMicro,
+      model_key: row.modelKey,
+      ratio_basis_points: row.ratioBasisPoints,
+      points_per_usd_microcredits: row.pointsPerUsdMicro,
+      points_per_cny_microcredits: row.pointsPerCnyMicro,
     }))
-  return JSON.stringify(kept)
 }
 
 /** 分组关闭全渠道且未勾选任何渠道时，提示「将无可用模型」。 */

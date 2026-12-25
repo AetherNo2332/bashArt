@@ -21,7 +21,7 @@ function record(overrides: Partial<AdminChannelModelRecord> = {}): AdminChannelM
     providerModelKey: 'provider-key',
     displayName: 'Model',
     channelLabel: 'Channel',
-    tagsJson: '[]',
+    tags: [],
     description: '',
     icon: '',
     capability: 'image',
@@ -33,7 +33,7 @@ function record(overrides: Partial<AdminChannelModelRecord> = {}): AdminChannelM
     cachedTokenPriceMicrocredits: 0,
     cacheWriteTokenPriceMicrocredits: 0,
     priceConfigured: false,
-    capabilityConfigJson: '',
+    capabilityConfig: {},
     enabled: true,
     sortOrder: 0,
     revision: 0,
@@ -59,12 +59,12 @@ describe('capabilitySpecFromChannelModel：渠道来源推导', () => {
     const source = capabilitySpecFromChannelModel(
       record({
         capability: 'text',
-        capabilityConfigJson: JSON.stringify({
+        capabilityConfig: {
           version: 1,
           capability: 'text',
           operations: ['text'],
           inputs: { image: { min: 0, max: 2 } },
-        }),
+        },
       }),
     )
     expect(source.error).toBeNull()
@@ -77,13 +77,13 @@ describe('capabilitySpecFromChannelModel：渠道来源推导', () => {
     const source = capabilitySpecFromChannelModel(
       record({
         capability: 'image',
-        capabilityConfigJson: JSON.stringify({
+        capabilityConfig: {
           version: 1,
           capability: 'image',
           operations: ['text_to_image'],
           options: { size: { values: ['1K', '2K'] } },
           resolutions: [{ name: '1024x1024', width: 1024, height: 1024 }],
-        }),
+        },
       }),
     )
     expect(source.error).toBeNull()
@@ -95,12 +95,12 @@ describe('capabilitySpecFromChannelModel：渠道来源推导', () => {
     const source = capabilitySpecFromChannelModel(
       record({
         capability: 'video',
-        capabilityConfigJson: JSON.stringify({
+        capabilityConfig: {
           version: 1,
           capability: 'video',
           operations: ['text_to_video', 'image_to_video'],
           inputs: { image: { min: 0, max: 4 }, video: { min: 0, max: 1 }, audio: { min: 0, max: 1 } },
-        }),
+        },
       }),
     )
     expect(source.error).toBeNull()
@@ -109,28 +109,24 @@ describe('capabilitySpecFromChannelModel：渠道来源推导', () => {
   })
 
   test('audio 空规格保留空 operations（后端通配语义）并按记录能力归一', () => {
-    const source = capabilitySpecFromChannelModel(record({ capability: 'audio', capabilityConfigJson: '{}' }))
+    const source = capabilitySpecFromChannelModel(record({ capability: 'audio', capabilityConfig: {} }))
     expect(source.error).toBeNull()
     expect(source.spec?.capability).toBe('audio')
     expect(source.spec?.operations).toEqual([])
     expect(capabilitySourceError('audio', [source.spec!], spec({ capability: 'audio', operations: ['any_operation'] }))).toBeUndefined()
   })
 
-  test('非法 JSON 返回 invalid_json，不伪造规格', () => {
-    const source = capabilitySpecFromChannelModel(record({ capabilityConfigJson: '{' }))
-    expect(source.spec).toBeNull()
-    expect(source.error?.reason).toBe('invalid_json')
-  })
-
-  test('非对象返回 invalid_shape', () => {
-    const source = capabilitySpecFromChannelModel(record({ capabilityConfigJson: '[]' }))
+  test('非对象返回 invalid_shape，不伪造规格', () => {
+    const source = capabilitySpecFromChannelModel(
+      record({ capabilityConfig: [] as unknown as Record<string, unknown> }),
+    )
     expect(source.spec).toBeNull()
     expect(source.error?.reason).toBe('invalid_shape')
   })
 
   test('字段形状不符返回 invalid_field 与定位字段', () => {
     const source = capabilitySpecFromChannelModel(
-      record({ capabilityConfigJson: JSON.stringify({ operations: ['ok', 42] }) }),
+      record({ capabilityConfig: { operations: ['ok', 42] } }),
     )
     expect(source.spec).toBeNull()
     expect(source.error?.reason).toBe('invalid_field')

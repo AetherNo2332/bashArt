@@ -38,6 +38,7 @@ import type {
   BannerDTO,
 } from '@/capabilities/announcements'
 import type {
+  GroupOverrideWire,
   GroupDirectoryAdminPort,
   LogicalModelAdminDetailPort,
   LogicalModelAdminPort,
@@ -85,10 +86,12 @@ import type {
   AdminChannelModelDTO,
   AdminChannelModelHealthDTO,
   AdminPriceTierDTO,
+  ChannelModelTagDTO,
   ChannelModelWriteDTO,
   ChannelWriteDTO,
   ChannelTransferFileDTO,
   ChannelTransferResultDTO,
+  PriceTierSelectorDTO,
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
@@ -810,7 +813,7 @@ function channelToRow(item: AdminChannelDTO): AdminRow {
     baseUrl: item.base_url,
     concurrencyLimit: item.concurrency_limit,
     proxyUrl: item.proxy_url ?? '',
-    modelsJson: item.models_json ?? '',
+    models: item.models ?? [],
     catalogProviderId: item.catalog_provider_id ?? '',
     sortOrder: item.sort_order,
     revision: item.revision,
@@ -833,7 +836,7 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
     modelKey: item.model_key,
     providerModelKey: item.provider_model_key ?? '',
     channelLabel: item.channel_label ?? '',
-    tagsJson: item.tags_json ?? '',
+    tags: (item.tags ?? []).map((tag) => ({ text: tag.text, color: tag.color })),
     description: item.description ?? '',
     icon: item.icon ?? '',
     billingMode: item.billing_mode ?? '',
@@ -843,7 +846,7 @@ function channelModelToRow(item: AdminChannelModelDTO): AdminRow {
     cachedTokenPriceMicrocredits: item.cached_token_price_microcredits,
     cacheWriteTokenPriceMicrocredits: item.cache_write_token_price_microcredits,
     priceConfigured: item.price_configured,
-    capabilityConfigJson: item.capability_config_json ?? '',
+    capabilityConfig: item.capability_config ?? {},
     priceVersion: item.price_version ?? 0,
     priceCurrency: item.price_currency ?? '',
     capabilityVersion: item.capability_version ?? 0,
@@ -943,8 +946,8 @@ function channelInputToDto(input: ChannelWriteInput): ChannelWriteDTO {
     concurrency_limit: input.concurrencyLimit,
     enabled: input.enabled,
     proxy_url: input.proxyUrl.trim() || undefined,
-    models_json: input.modelsJson.trim() || undefined,
-    headers_json: input.headersJson?.trim() || undefined,
+    models: input.models && input.models.length > 0 ? input.models : undefined,
+    headers: input.headers && Object.keys(input.headers).length > 0 ? input.headers : undefined,
     api_key: input.apiKey || undefined,
     secret_key: input.secretKey || undefined,
   }
@@ -958,7 +961,7 @@ function channelModelInputToDto(input: ChannelModelWriteInput): ChannelModelWrit
     provider_model_key: input.providerModelKey.trim() || undefined,
     display_name: input.displayName.trim(),
     channel_label: input.channelLabel.trim() || undefined,
-    tags_json: input.tagsJson.trim() || undefined,
+    tags: input.tags.length > 0 ? input.tags : undefined,
     description: input.description.trim() || undefined,
     sort_order: input.sortOrder,
     icon: input.icon.trim() || undefined,
@@ -971,7 +974,7 @@ function channelModelInputToDto(input: ChannelModelWriteInput): ChannelModelWrit
     cached_token_price_microcredits: input.cachedTokenPriceMicrocredits,
     cache_write_token_price_microcredits: input.cacheWriteTokenPriceMicrocredits,
     price_configured: input.priceConfigured,
-    capability_config_json: input.capabilityConfigJson.trim() || undefined,
+    capability_config: Object.keys(input.capabilityConfig).length > 0 ? input.capabilityConfig : undefined,
     price_currency: input.priceCurrency?.trim() || undefined,
     capability_version: input.capabilityVersion,
     catalog_model_key: input.catalogModelKey?.trim() || undefined,
@@ -1030,7 +1033,7 @@ function priceTierToRecord(item: AdminPriceTierDTO): AdminPriceTierRecord {
     id: item.id,
     channelModelId: item.channel_model_id,
     selectorKey: item.selector_key,
-    selector: item.selector_json || '',
+    selector: item.selector ?? {},
     resolution: item.resolution ?? '',
     videoSeconds: item.video_seconds ?? 0,
     providerModelKey: item.provider_model_key ?? '',
@@ -1041,7 +1044,7 @@ function priceTierToRecord(item: AdminPriceTierDTO): AdminPriceTierRecord {
     cachedTokenPriceMicrocredits: item.cached_token_price_microcredits,
     cacheWriteTokenPriceMicrocredits: item.cache_write_token_price_microcredits,
     tokenPriceRulesEnabled: item.token_price_rules_enabled,
-    tokenPriceRules: item.token_price_rules_json ?? '',
+    tokenPriceRules: item.token_price_rules ?? null,
     referenceVideoUnitPriceMicrocredits: item.reference_video_unit_price_microcredits ?? 0,
     referenceVideoOutputTokenPriceMicrocredits: item.reference_video_output_token_price_microcredits ?? 0,
     priceConfigured: item.price_configured,
@@ -1056,7 +1059,7 @@ function priceTierFromRecord(tier: AdminPriceTierRecord): AdminPriceTierDTO {
     id: tier.id,
     channel_model_id: tier.channelModelId,
     selector_key: tier.selectorKey,
-    selector_json: tier.selector,
+    selector: tier.selector as PriceTierSelectorDTO,
     resolution: tier.resolution || undefined,
     video_seconds: tier.videoSeconds || undefined,
     provider_model_key: tier.providerModelKey || undefined,
@@ -1067,7 +1070,7 @@ function priceTierFromRecord(tier: AdminPriceTierRecord): AdminPriceTierDTO {
     cached_token_price_microcredits: tier.cachedTokenPriceMicrocredits,
     cache_write_token_price_microcredits: tier.cacheWriteTokenPriceMicrocredits,
     token_price_rules_enabled: tier.tokenPriceRulesEnabled,
-    token_price_rules_json: tier.tokenPriceRules || undefined,
+    token_price_rules: tier.tokenPriceRules ?? undefined,
     reference_video_unit_price_microcredits: tier.referenceVideoUnitPriceMicrocredits,
     reference_video_output_token_price_microcredits: tier.referenceVideoOutputTokenPriceMicrocredits,
     price_configured: tier.priceConfigured,
@@ -1281,7 +1284,7 @@ function groupToRow(group: UserGroup): AdminRow {
     pointsPerUsd: group.pointsPerUsd,
     pointsPerCny: group.pointsPerCny,
     allChannels: group.allChannels,
-    modelOverridesJson: group.modelOverridesJson,
+    modelOverrides: group.modelOverrides.map((override) => ({ ...override })),
     currency: group.pointsPerUsd > 0 ? 'USD' : 'CNY',
   }
 }
@@ -1292,6 +1295,12 @@ function groupToRow(group: UserGroup): AdminRow {
  * 直取不兜底；wire omitempty 的文本字段（icon / description / pricePolicy / billingMode /
  * 可用性错误）与缺集合按空串 / 空数组归一。可用性投影字段原样透传。
  */
+function jsonObjectOrNull(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
 function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDetailView {
   return {
     model: {
@@ -1306,10 +1315,10 @@ function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDeta
       pricePolicy: dto.model.price_policy ?? '',
       billingMode: dto.model.billing_mode ?? '',
       unitPriceMicrocredits: dto.model.unit_price_microcredits,
-      inputPriceMicrocredits: dto.model.input_price_microcredits,
-      outputPriceMicrocredits: dto.model.output_price_microcredits,
-      cachedPriceMicrocredits: dto.model.cached_price_microcredits,
-      cacheWritePriceMicrocredits: dto.model.cache_write_price_microcredits,
+      inputTokenPriceMicrocredits: dto.model.input_token_price_microcredits,
+      outputTokenPriceMicrocredits: dto.model.output_token_price_microcredits,
+      cachedTokenPriceMicrocredits: dto.model.cached_token_price_microcredits,
+      cacheWriteTokenPriceMicrocredits: dto.model.cache_write_token_price_microcredits,
       revisionSequence: dto.model.revision_sequence,
       activeRevisionId: dto.model.active_revision_id,
       updatedAt: dto.model.updated_at,
@@ -1320,8 +1329,8 @@ function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDeta
         : {
             id: dto.revision.id,
             version: dto.revision.version,
-            capabilitySpecJson: dto.revision.capability_spec_json,
-            defaultOptionsJson: dto.revision.default_options_json,
+            capabilitySpec: dto.revision.capability_spec,
+            defaultOptions: dto.revision.default_options,
           },
     routeAvailable: dto.route_available,
     routeError: dto.route_error ?? '',
@@ -1344,7 +1353,7 @@ function logicalDetailFromDto(dto: AdminLogicalModelDetailDTO): LogicalModelDeta
       code: sku.code,
       name: sku.name,
       selectorKey: sku.selector_key,
-      selectorJson: sku.selector_json,
+      selector: sku.selector,
       billingMode: sku.billing_mode,
       unitPrice: sku.unit_price_microcredits,
       inputPrice: sku.input_token_price_microcredits,
@@ -2103,7 +2112,7 @@ export function createAdminCapabilityPorts(
           pointsPerUsd: input.pointsPerUsd,
           pointsPerCny: input.pointsPerCny,
           allChannels: input.allChannels,
-          modelOverridesJson: input.modelOverridesJson,
+          modelOverrides: input.modelOverrides,
         })
         return { ok: true }
       } catch (err) {
@@ -2124,7 +2133,7 @@ export function createAdminCapabilityPorts(
           pointsPerUsd: input.pointsPerUsd,
           pointsPerCny: input.pointsPerCny,
           allChannels: input.allChannels,
-          modelOverridesJson: input.modelOverridesJson,
+          modelOverrides: input.modelOverrides,
         })
         return { ok: true }
       } catch (err) {
@@ -2694,10 +2703,10 @@ export function createAdminCapabilityPorts(
         const result: ChannelTransferResultDTO = await channelAdmin.importChannels(parsed)
         return {
           ok: true,
-          created: result.createdChannels,
-          updated: result.updatedChannels,
-          savedModels: result.savedModels,
-          savedTiers: result.savedTiers,
+          created: result.created_channels,
+          updated: result.updated_channels,
+          savedModels: result.saved_models,
+          savedTiers: result.saved_tiers,
           errors: result.errors,
         }
       } catch (err) {
@@ -2738,7 +2747,6 @@ export function createAdminCapabilityPorts(
           concurrencyLimit: record.concurrencyLimit,
           enabled,
           proxyUrl: record.proxyUrl,
-          modelsJson: '',
           apiKey: '',
           secretKey: '',
         }
@@ -2891,7 +2899,7 @@ export function createAdminCapabilityPorts(
 
     async listLogicalModels(): Promise<AdminListPage<AdminRow> | ModelCatalogUnavailable> {
       const items = await groups.listModels()
-      // 列表行只做 wire 投影：规格载荷随 active revision 随行透传（capability_spec_json），
+      // 列表行只做 wire 投影：规格载荷随 active revision 随行透传（capability_spec），
       // 不二次读详情、不按 id#revision 缓存、不做失败降级；协议来源不在本轴伪造。
       return {
         rows: items.map((m) => ({
@@ -2907,7 +2915,7 @@ export function createAdminCapabilityPorts(
           billingMode: m.billing_mode ?? '',
           unitPriceMicrocredits: m.unit_price_microcredits,
           activeRevisionId: m.active_revision_id ?? '',
-          capabilitySpecJson: m.capability_spec_json ?? '',
+          capabilitySpec: jsonObjectOrNull(m.capability_spec),
           routeAvailable: m.route_available,
           routeError: m.route_error ?? '',
           capabilitySourceError: m.capability_source_error ?? '',
@@ -3035,7 +3043,7 @@ export function createAdminCapabilityPorts(
           weight: candidate.weight,
           channelEnabled: candidate.channel_enabled,
           channelModelEnabled: candidate.channel_model_enabled,
-          capabilityConfigJson: candidate.capability_config_json ?? '',
+          capabilityConfig: candidate.capability_config ?? null,
           inPool: candidate.in_pool,
           matched: candidate.matched,
           selected: candidate.selected,

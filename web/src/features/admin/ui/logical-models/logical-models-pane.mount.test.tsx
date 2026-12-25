@@ -6,7 +6,7 @@ import type { AdminRow, LogicalSimulationResult } from '../../model/types'
 
 /**
  * 逻辑模型列表挂载回归：
- * - 列表摘要由行内 capabilitySpecJson 派生，不逐行读详情、不做缓存 / 降级；
+ * - 列表摘要由行内 capabilitySpec 对象派生，不逐行读详情、不做缓存 / 降级；
  * - 有 active revision 但规格非法时显式「规格不可用」；
  * - 详情读取失败时点击编辑 / 模拟只落错误 Notice，不打开编辑器 / 模拟框；
  * - 规格无法派生模拟意图时显式 Notice；价格单元由行内单价直接展示。
@@ -72,18 +72,18 @@ beforeAll(async () => {
   ;({ LogicalModelsPane } = await import('./logical-models-pane'))
 })
 
-const SPEC_JSON = JSON.stringify({
+const SPEC = {
   version: 1,
   capability: 'image',
   operations: ['text_to_image'],
   inputs: { image: { min: 0, max: 2 } },
   options: {},
   resolutions: [],
-})
+}
 
-const BAD_SPEC_JSON = '{bad json'
+const BAD_SPEC = {}
 
-function detail(specJson: string = SPEC_JSON) {
+function detail(spec: unknown = SPEC) {
   return {
     model: {
       id: 'lm-1',
@@ -97,15 +97,15 @@ function detail(specJson: string = SPEC_JSON) {
       pricePolicy: 'channel',
       billingMode: 'fixed_request',
       unitPriceMicrocredits: 0,
-      inputPriceMicrocredits: 0,
-      outputPriceMicrocredits: 0,
-      cachedPriceMicrocredits: 0,
-      cacheWritePriceMicrocredits: 0,
+      inputTokenPriceMicrocredits: 0,
+      outputTokenPriceMicrocredits: 0,
+      cachedTokenPriceMicrocredits: 0,
+      cacheWriteTokenPriceMicrocredits: 0,
       revisionSequence: 1,
       activeRevisionId: 'rev-1',
       updatedAt: '',
     },
-    revision: { id: 'rev-1', version: 1, capabilitySpecJson: specJson, defaultOptionsJson: '{}' },
+    revision: { id: 'rev-1', version: 1, capabilitySpec: spec, defaultOptions: {} },
     routeAvailable: true,
     routeError: '',
     capabilitySourceError: '',
@@ -155,7 +155,7 @@ const ROWS: AdminRow[] = [
     billingMode: 'fixed_request',
     unitPriceMicrocredits: 120,
     activeRevisionId: 'rev-1',
-    capabilitySpecJson: SPEC_JSON,
+    capabilitySpec: SPEC,
     capabilitySourceError: 'channel_read_failed',
     routeError: '',
     routeViews: [{
@@ -185,7 +185,7 @@ const ROWS: AdminRow[] = [
     billingMode: 'fixed_request',
     unitPriceMicrocredits: 30,
     activeRevisionId: 'rev-2',
-    capabilitySpecJson: BAD_SPEC_JSON,
+    capabilitySpec: BAD_SPEC,
     capabilitySourceError: '',
     routeError: '',
     routeViews: [],
@@ -204,7 +204,7 @@ const ROWS: AdminRow[] = [
     billingMode: '',
     unitPriceMicrocredits: 0,
     activeRevisionId: '',
-    capabilitySpecJson: '',
+    capabilitySpec: null,
     capabilitySourceError: '',
     routeError: '',
     routeViews: [],
@@ -223,7 +223,7 @@ const ROWS: AdminRow[] = [
     billingMode: 'fixed_request',
     unitPriceMicrocredits: 50,
     activeRevisionId: 'rev-4',
-    capabilitySpecJson: BAD_SPEC_JSON,
+    capabilitySpec: BAD_SPEC,
     capabilitySourceError: '',
     routeError: '',
     routeViews: [],
@@ -252,7 +252,7 @@ async function mount(behaviors: Record<string, DetailBehavior> = {}) {
       detailCalls.push(id)
       const mode = behaviors[id] ?? 'null'
       if (mode === 'throw') throw { kind: 'forbidden', status: 403, code: 'logicalmodel.forbidden', message: 'denied' }
-      if (mode === 'ok') return detail(id === 'lm-4' ? BAD_SPEC_JSON : SPEC_JSON)
+      if (mode === 'ok') return detail(id === 'lm-4' ? BAD_SPEC : SPEC)
       return null
     },
     simulateLogicalModel: async () => result(),
@@ -283,14 +283,14 @@ async function mount(behaviors: Record<string, DetailBehavior> = {}) {
 }
 
 describe('LogicalModelsPane 挂载', () => {
-  test('行内摘要由 capabilitySpecJson 派生，挂载时不读详情；价格直接展示，无降级文案', async () => {
+  test('行内摘要由 capabilitySpec 派生，挂载时不读详情；价格直接展示，无降级文案', async () => {
     const view = await mount({ 'lm-1': 'ok' })
     const zh = (await import('../../messages/zh-CN')).default
     try {
       const body = win.document.body.textContent ?? ''
       expect(body).toContain('Image Hero')
       expect(body).toContain('image-hero')
-      // 摘要标签来自行内 SPEC_JSON，未二次读详情。
+      // 摘要标签来自行内 SPEC 对象，未二次读详情。
       expect(body).toContain(zh['admin.logicalModel.operation.text_to_image'])
       expect(view.detailCalls).toHaveLength(0)
       // 价格单元直接展示行内单价。

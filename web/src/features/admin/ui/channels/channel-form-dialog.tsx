@@ -5,7 +5,7 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Notice } from '@/shared/ui/notice'
 import {
-  buildChannelHeadersJson,
+  buildChannelHeaders,
   headerIssueKey,
   validateChannelHeaders,
   type ChannelHeaderRow,
@@ -19,7 +19,7 @@ import { ResultFailureNotice, WorkspaceConfirm, WorkspaceDialog } from './dialog
  * 渠道新增 / 编辑表单。
  *
  * 凭证与自定义请求头永不在展示 DTO 回显：编辑时 apiKey / secretKey 留空保留服务端旧值；
- * 请求头空表不提交 `headersJson`（保留旧值），填写任意有效请求头则整体替换。
+ * 请求头空表不提交 `headers`（保留旧值），填写任意有效请求头则整体替换。
  * 未保存离开需二次确认；写失败保留分类化原因，不关闭弹窗、不造假成功。
  */
 export function ChannelFormDialog(props: {
@@ -103,7 +103,7 @@ export function ChannelFormDialog(props: {
       setErrorKey('admin.channelWorkspace.form.concurrencyInvalid')
       return
     }
-    const headers = buildChannelHeadersJson(headerRows)
+    const headers = buildChannelHeaders(headerRows)
     if (!headers.ok) {
       const code = headers.formIssue ?? headers.rowIssues[0]?.code
       setErrorKey(code ? headerIssueKey(code) : 'admin.channelWorkspace.form.headersInvalid')
@@ -116,8 +116,7 @@ export function ChannelFormDialog(props: {
       concurrencyLimit: limit,
       enabled,
       proxyUrl: proxyUrl.trim(),
-      modelsJson: '',
-      headersJson: headers.headersJson,
+      headers: headers.headers,
       apiKey: apiKey.trim(),
       secretKey: secretKey.trim(),
     })

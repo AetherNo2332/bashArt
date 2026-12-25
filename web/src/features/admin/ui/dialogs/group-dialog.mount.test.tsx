@@ -88,7 +88,7 @@ const ROW_A: AdminRow = {
   pointsPerUsd: 2,
   pointsPerCny: 200,
   allChannels: false,
-  modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000}]',
+  modelOverrides: [{ model_key: 'video-x', ratio_basis_points: 20000 }],
   rate: 12000,
   currency: 'USD',
 }
@@ -105,7 +105,7 @@ const ROW_B: AdminRow = {
   pointsPerUsd: 1,
   pointsPerCny: 10,
   allChannels: true,
-  modelOverridesJson: '[]',
+  modelOverrides: [],
   rate: 10000,
   currency: 'USD',
 }
@@ -266,7 +266,14 @@ describe('GroupDialog：编辑态真实字段与重置', () => {
         pointsPerUsd: 2,
         pointsPerCny: 200,
         allChannels: false,
-        modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000,"pointsPerUsdMicrocredits":0,"pointsPerCnyMicrocredits":0}]',
+        modelOverrides: [
+          {
+            model_key: 'video-x',
+            ratio_basis_points: 20000,
+            points_per_usd_microcredits: 0,
+            points_per_cny_microcredits: 0,
+          },
+        ],
         channelIds: ['ch-1', 'ch-2'],
       })
     } finally {
@@ -310,9 +317,14 @@ describe('GroupDialog：编辑态真实字段与重置', () => {
       await view.save()
 
       expect(view.submits).toHaveLength(1)
-      expect(view.submits[0]!.modelOverridesJson).toBe(
-        '[{"modelKey":"model-y","ratioBasisPoints":0,"pointsPerUsdMicrocredits":0,"pointsPerCnyMicrocredits":0}]',
-      )
+      expect(view.submits[0]!.modelOverrides).toEqual([
+        {
+          model_key: 'model-y',
+          ratio_basis_points: 0,
+          points_per_usd_microcredits: 0,
+          points_per_cny_microcredits: 0,
+        },
+      ])
     } finally {
       await view.cleanup()
     }
@@ -345,7 +357,12 @@ describe('GroupDialog：渠道授权读取失败的安全行为', () => {
         badgeLabel: 'VIP',
         badgeStyle: 'none',
         sortOrder: 7,
-        modelOverridesJson: '[{"modelKey":"video-x","ratioBasisPoints":20000,"pointsPerUsdMicrocredits":0,"pointsPerCnyMicrocredits":0}]',
+        modelOverrides: [{
+          model_key: 'video-x',
+          ratio_basis_points: 20000,
+          points_per_usd_microcredits: 0,
+          points_per_cny_microcredits: 0,
+        }],
       })
     } finally {
       await view.cleanup()

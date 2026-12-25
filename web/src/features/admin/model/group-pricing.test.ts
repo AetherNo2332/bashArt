@@ -37,15 +37,18 @@ describe('group-pricing：单位换算', () => {
 })
 
 describe('group-pricing：覆盖行解析 / 序列化', () => {
-  test('空串回落空数组；非法 JSON / 非数组返回 null', () => {
-    expect(parseOverrideRows('')).toEqual([])
-    expect(parseOverrideRows('[]')).toEqual([])
-    expect(parseOverrideRows('{"modelKey":"x"}')).toBeNull()
-    expect(parseOverrideRows('{')).toBeNull()
+  test('空数组回落空行；非数组 / 含未知键或旧 camelCase 键 fail-closed 返回 null', () => {
+    expect(parseOverrideRows([])).toEqual([])
+    expect(parseOverrideRows([{ model_key: 'video-x' }])).toEqual([
+      { modelKey: 'video-x', ratioBasisPoints: 0, pointsPerUsdMicro: 0, pointsPerCnyMicro: 0 },
+    ])
+    expect(parseOverrideRows([{ modelKey: 'video-x' }])).toBeNull()
+    expect(parseOverrideRows({ model_key: 'x' })).toBeNull()
+    expect(parseOverrideRows(undefined)).toBeNull()
   })
 
   test('记录字段缺省回落 0，模型标识 trim', () => {
-    expect(parseOverrideRows('[{"modelKey":"  video-x  "}]')).toEqual([
+    expect(parseOverrideRows([{ model_key: '  video-x  ' }])).toEqual([
       { modelKey: 'video-x', ratioBasisPoints: 0, pointsPerUsdMicro: 0, pointsPerCnyMicro: 0 },
     ])
   })
@@ -56,8 +59,8 @@ describe('group-pricing：覆盖行解析 / 序列化', () => {
         { modelKey: 'video-x', ratioBasisPoints: 20000, pointsPerUsdMicro: 0, pointsPerCnyMicro: 0 },
         { modelKey: '', ratioBasisPoints: 0, pointsPerUsdMicro: 0, pointsPerCnyMicro: 0 },
       ]),
-    ).toBe('[{"modelKey":"video-x","ratioBasisPoints":20000,"pointsPerUsdMicrocredits":0,"pointsPerCnyMicrocredits":0}]')
-    expect(serializeOverrideRows([{ modelKey: '', ratioBasisPoints: 0, pointsPerUsdMicro: 0, pointsPerCnyMicro: 0 }])).toBe('[]')
+    ).toEqual([{ model_key: 'video-x', ratio_basis_points: 20000, points_per_usd_microcredits: 0, points_per_cny_microcredits: 0 }])
+    expect(serializeOverrideRows([{ modelKey: '', ratioBasisPoints: 0, pointsPerUsdMicro: 0, pointsPerCnyMicro: 0 }])).toEqual([])
   })
 })
 

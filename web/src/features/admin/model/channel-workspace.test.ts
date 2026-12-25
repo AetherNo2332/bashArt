@@ -6,7 +6,6 @@ import {
   formatRate,
   healthTone,
   moveOrderItem,
-  parseHeadersJson,
   selectExistingImportModels,
   selectVisibleChannels,
   selectVisibleModels,
@@ -47,7 +46,7 @@ function model(partial: Partial<AdminChannelModelRecord>): AdminChannelModelReco
     providerModelKey: 'gpt-image-1',
     displayName: 'GPT Image',
     channelLabel: 'Official',
-    tagsJson: '',
+    tags: [],
     description: '',
     icon: '',
     capability: 'image',
@@ -59,7 +58,7 @@ function model(partial: Partial<AdminChannelModelRecord>): AdminChannelModelReco
     cachedTokenPriceMicrocredits: 0,
     cacheWriteTokenPriceMicrocredits: 0,
     priceConfigured: true,
-    capabilityConfigJson: '',
+    capabilityConfig: {},
     enabled: true,
     sortOrder: 0,
     revision: 1,
@@ -143,12 +142,12 @@ describe('channel-workspace 纯求值', () => {
     expect(formatRate(0.9123)).toBe('91.2%')
   })
 
-  test('价格档规格与自定义请求头求值：合法透传、非法分类', () => {
+  test('价格档规格求值：对象选择器只读投影，未知字段原样拼接', () => {
     const tier: AdminPriceTierRecord = {
       id: 't1',
       channelModelId: 'm1',
-      selectorKey: '{"resolution":"720p","videoSeconds":5}',
-      selector: '{"resolution":"720p","videoSeconds":5}',
+      selectorKey: 'video-720p-5s',
+      selector: { resolution: '720p', video_seconds: 5 },
       resolution: '',
       videoSeconds: 0,
       providerModelKey: '',
@@ -159,7 +158,7 @@ describe('channel-workspace 纯求值', () => {
       cachedTokenPriceMicrocredits: 0,
       cacheWriteTokenPriceMicrocredits: 0,
       tokenPriceRulesEnabled: false,
-      tokenPriceRules: '',
+      tokenPriceRules: null,
       referenceVideoUnitPriceMicrocredits: 0,
       referenceVideoOutputTokenPriceMicrocredits: 0,
       priceConfigured: true,
@@ -167,12 +166,7 @@ describe('channel-workspace 纯求值', () => {
       priceVersion: 1,
     }
     expect(tierSpecLabel(tier)).toBe('720p / 5')
-    expect(tierSpecLabel({ ...tier, selector: '{bad' })).toBe('')
-    expect(parseHeadersJson('{"X-A":"1"}')).toEqual({ ok: true, headers: { 'X-A': '1' } })
-    expect(parseHeadersJson('')).toEqual({ ok: true, headers: {} })
-    expect(parseHeadersJson('[]')).toEqual({ ok: false, reason: 'invalid_shape' })
-    expect(parseHeadersJson('{bad')).toEqual({ ok: false, reason: 'invalid_json' })
-    expect(parseHeadersJson('{"Bad Key":"1"}')).toEqual({ ok: false, reason: 'invalid_name' })
+    expect(tierSpecLabel({ ...tier, selector: {} })).toBe('')
   })
 
   test('排序移动与上游候选勾选规则', () => {

@@ -67,14 +67,14 @@ beforeAll(async () => {
   ;({ LogicalSimulationDialog } = await import('./logical-simulation-dialog'))
 })
 
-const SPEC_JSON = JSON.stringify({
+const SPEC = {
   version: 1,
   capability: 'image',
   operations: ['text_to_image'],
   inputs: { image: { min: 0, max: 2 } },
   options: {},
   resolutions: [],
-})
+}
 
 function result(): LogicalSimulationResult {
   return {
@@ -111,7 +111,7 @@ async function mount(initialIntentOverride?: LogicalSimulationIntent) {
   const element: ReactElement = _createElement(LogicalSimulationDialog, {
     modelId: 'lm-1',
     initialIntent,
-    specJson: SPEC_JSON,
+    spec: SPEC,
     busy: false,
     onClose: () => undefined,
     onSimulate,

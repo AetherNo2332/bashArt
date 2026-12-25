@@ -17,6 +17,7 @@ import type {
   ProcessSnapshotDTO as AdminProcessSnapshot,
   RedisStatsDTO as AdminRedisStats,
 } from '@/capabilities/observability'
+import type { GroupOverrideWire } from '@/capabilities/logicalmodel'
 
 /** 七个配置对象组（侦察报告 §1 分组 A–H，E 电商配置已退役）。 */
 export type GroupId = 'A' | 'B' | 'C' | 'D' | 'F' | 'G' | 'H'
@@ -861,7 +862,7 @@ export interface AdminUserGroupDraft {
   pointsPerUsd: number
   pointsPerCny: number
   allChannels: boolean
-  modelOverridesJson: string
+  modelOverrides: GroupOverrideWire[]
   channelIds?: string[]
 }
 
@@ -964,8 +965,8 @@ export interface ChannelWriteInput {
   concurrencyLimit: number
   enabled: boolean
   proxyUrl: string
-  modelsJson: string
-  headersJson?: string
+  models?: string[]
+  headers?: Record<string, string>
   apiKey: string
   secretKey: string
 }
@@ -988,6 +989,12 @@ export interface AdminChannelRecord {
   updatedAt: string
 }
 
+/** 渠道模型展示标签（与 channeladmin wire `ModelTag` 同形）。 */
+export interface ChannelModelTag {
+  text: string
+  color: string
+}
+
 /**
  * 渠道模型工作区行（admin 域自有投影，来自 `listModels` / `listChannelModelsByChannel` 的 AdminRow）。
  * 价格档由 `listPriceTiers` 按模型另行读取，不在本行伪造。
@@ -1001,7 +1008,7 @@ export interface AdminChannelModelRecord {
   providerModelKey: string
   displayName: string
   channelLabel: string
-  tagsJson: string
+  tags: ChannelModelTag[]
   description: string
   icon: string
   capability: string
@@ -1013,7 +1020,7 @@ export interface AdminChannelModelRecord {
   cachedTokenPriceMicrocredits: number
   cacheWriteTokenPriceMicrocredits: number
   priceConfigured: boolean
-  capabilityConfigJson: string
+  capabilityConfig: Record<string, unknown>
   /** 以下字段来自快照投影扩列；旧后端投影未携带时缺省，不伪造默认事实。 */
   priceVersion?: number
   priceCurrency?: string
@@ -1026,12 +1033,23 @@ export interface AdminChannelModelRecord {
   updatedAt: string
 }
 
-/** 规格价格档（admin 域自有投影；`selector` 为后端声明的选择器 JSON，`selectorKey` 为后端归一化键）。 */
+/** 价格档选择器（与后端 `PriceTierSelector` 同形，键为 snake_case）。 */
+export interface AdminPriceTierSelector {
+  resolution?: string
+  video_seconds?: number
+  provider_model_key?: string
+  billing_mode?: string
+  reference_video?: boolean
+  reference_seconds?: number
+  attributes?: Record<string, unknown>
+}
+
+/** 规格价格档（admin 域自有投影；`selector` 为后端声明的选择器对象，`selectorKey` 为后端归一化键）。 */
 export interface AdminPriceTierRecord {
   id: string
   channelModelId: string
   selectorKey: string
-  selector: string
+  selector: AdminPriceTierSelector
   resolution: string
   videoSeconds: number
   providerModelKey: string
@@ -1042,7 +1060,7 @@ export interface AdminPriceTierRecord {
   cachedTokenPriceMicrocredits: number
   cacheWriteTokenPriceMicrocredits: number
   tokenPriceRulesEnabled: boolean
-  tokenPriceRules: string
+  tokenPriceRules: Record<string, unknown> | null
   referenceVideoUnitPriceMicrocredits: number
   referenceVideoOutputTokenPriceMicrocredits: number
   priceConfigured: boolean
@@ -1070,7 +1088,7 @@ export interface ChannelModelWriteInput {
   providerModelKey: string
   displayName: string
   channelLabel: string
-  tagsJson: string
+  tags: ChannelModelTag[]
   description: string
   sortOrder: number
   icon: string
@@ -1083,7 +1101,7 @@ export interface ChannelModelWriteInput {
   cachedTokenPriceMicrocredits: number
   cacheWriteTokenPriceMicrocredits: number
   priceConfigured: boolean
-  capabilityConfigJson: string
+  capabilityConfig: Record<string, unknown>
   enabled: boolean
   /** 售价币种；缺省由后端按 `credits` 落库，旧表单可不传。 */
   priceCurrency?: string
@@ -1110,10 +1128,10 @@ export interface LogicalModelDraft {
   pricePolicy: string
   billingMode: string
   unitPriceMicrocredits?: number
-  inputPriceMicrocredits?: number
-  outputPriceMicrocredits?: number
-  cachedPriceMicrocredits?: number
-  cacheWritePriceMicrocredits?: number
+  inputTokenPriceMicrocredits?: number
+  outputTokenPriceMicrocredits?: number
+  cachedTokenPriceMicrocredits?: number
+  cacheWriteTokenPriceMicrocredits?: number
 }
 
 export interface LogicalSimulationIntent {
@@ -1131,7 +1149,7 @@ export interface LogicalSimulationCandidate {
   weight: number
   channelEnabled: boolean
   channelModelEnabled: boolean
-  capabilityConfigJson: string
+  capabilityConfig: unknown
   inPool: boolean
   matched: boolean
   selected: boolean
@@ -1149,10 +1167,10 @@ export interface LogicalSimulationResult {
   errorCategory: string
 }
 
-/** 发布 revision 草稿（能力/默认选项两份 JSON 以文本编辑，后端按原样持久化）。 */
+/** 发布 revision 草稿（能力规格 / 默认选项为结构化 JSON 对象，提交时不二次字符串化）。 */
 export interface LogicalRevisionDraft {
-  capabilitySpecJson: string
-  defaultOptionsJson: string
+  capabilitySpec: unknown
+  defaultOptions: unknown
 }
 
 /** 逻辑模型路由写草稿；id 缺省即新建。 */
@@ -1172,7 +1190,7 @@ export interface LogicalPriceSKUDraft {
   code: string
   name: string
   selectorKey: string
-  selectorJson: string
+  selector: Record<string, unknown>
   billingMode: string
   unitPriceMicrocredits: number
   inputTokenPriceMicrocredits: number
@@ -1201,10 +1219,10 @@ export interface LogicalModelDetailView {
     pricePolicy: string
     billingMode: string
     unitPriceMicrocredits: number
-    inputPriceMicrocredits: number
-    outputPriceMicrocredits: number
-    cachedPriceMicrocredits: number
-    cacheWritePriceMicrocredits: number
+    inputTokenPriceMicrocredits: number
+    outputTokenPriceMicrocredits: number
+    cachedTokenPriceMicrocredits: number
+    cacheWriteTokenPriceMicrocredits: number
     revisionSequence: number
     activeRevisionId: string
     updatedAt: string
@@ -1212,8 +1230,8 @@ export interface LogicalModelDetailView {
   revision?: {
     id: string
     version: number
-    capabilitySpecJson: string
-    defaultOptionsJson: string
+    capabilitySpec: unknown
+    defaultOptions: unknown
   }
   routeAvailable: boolean
   routeError: string
@@ -1236,7 +1254,7 @@ export interface LogicalModelDetailView {
     code: string
     name: string
     selectorKey: string
-    selectorJson: string
+    selector: unknown
     billingMode: string
     unitPrice: number
     inputPrice: number

@@ -19,10 +19,11 @@ import {
   parseJsonObject,
   type LogicalCapability,
   type LogicalModelFormDraft,
+  type LogicalPriceSKUFormDraft,
 } from '../../model/logical-model-form'
 import { routeReasonLabelKey, splitReasonTokens } from '../../model/logical-model-labels'
 import { modelIconOptions } from '../../model/icon-registry'
-import type { AdminChannelModelRecord, LogicalModelDetailView, LogicalPriceSKUDraft } from '../../model/types'
+import type { AdminChannelModelRecord, LogicalModelDetailView } from '../../model/types'
 import { ResultFailureNotice, WorkspaceConfirm, WorkspaceDialog } from '../channels/dialog'
 import { DefaultOptionsEditor } from './default-options-editor'
 import { CapabilityScopeEditor } from './capability-scope-editor'
@@ -126,7 +127,7 @@ export function LogicalModelEditor(props: {
     billingMode: draft.billingMode, unitPriceMicrocredits: 0, inputTokenPriceMicrocredits: 0,
     outputTokenPriceMicrocredits: 0, cachedTokenPriceMicrocredits: 0, priority: draft.priceSkus.length, enabled: true,
   }] })
-  const patchSku = (index: number, patch: Partial<LogicalPriceSKUDraft>) => update({ priceSkus: draft.priceSkus.map((sku, i) => i === index ? { ...sku, ...patch } : sku) })
+  const patchSku = (index: number, patch: Partial<LogicalPriceSKUFormDraft>) => update({ priceSkus: draft.priceSkus.map((sku, i) => i === index ? { ...sku, ...patch } : sku) })
   const submit = async () => {
     setSubmitting(true); setResult(await props.onSubmit(draft)); setSubmitting(false)
   }
@@ -210,17 +211,17 @@ export function LogicalModelEditor(props: {
           <Field label={t('admin.logicalModel.pricePolicy')}><Input value={draft.pricePolicy} onChange={(e) => update({ pricePolicy: e.target.value })} /></Field>
           <Field label={t('admin.logicalModel.billingMode')}><Input value={draft.billingMode} onChange={(e) => update({ billingMode: e.target.value })} /></Field>
           {(Object.keys(PRICE_INPUT_LABEL_KEYS) as Array<keyof typeof PRICE_INPUT_LABEL_KEYS>).map((label) => {
-            const field = { unit: 'unitPriceMicrocredits', input: 'inputPriceMicrocredits', output: 'outputPriceMicrocredits', cached: 'cachedPriceMicrocredits', cacheWrite: 'cacheWritePriceMicrocredits' }[label] as keyof LogicalModelFormDraft
+            const field = { unit: 'unitPriceMicrocredits', input: 'inputTokenPriceMicrocredits', output: 'outputTokenPriceMicrocredits', cached: 'cachedTokenPriceMicrocredits', cacheWrite: 'cacheWriteTokenPriceMicrocredits' }[label] as keyof LogicalModelFormDraft
             return <Field key={label} label={t(PRICE_INPUT_LABEL_KEYS[label]!)}><Input type="number" min={0} value={String(draft[field] ?? 0)} onChange={(e) => update({ [field]: numberValue(e.target.value) })} /></Field>
           })}
         </div>
         <div className="flex items-center justify-between"><h3 className="font-medium">{t('admin.logicalModel.skus')}</h3><Button size="sm" variant="outline" onClick={addSku}><Plus className="size-3.5" />{t('admin.logicalModel.addSku')}</Button></div>
         {draft.priceSkus.map((sku, index) => <div key={`${sku.id ?? 'new'}-${index}`} className="grid gap-2 rounded-md border border-line p-3 md:grid-cols-2">
           {([['code', 'admin.logicalModel.skuCode'], ['name', 'admin.logicalModel.skuName'], ['selectorKey', 'admin.logicalModel.selectorKey']] as const).map(([field, label]) => <Field key={field} label={t(label)}><Input value={sku[field]} onChange={(e) => patchSku(index, { [field]: e.target.value })} /></Field>)}
-          <Field label={t('admin.logicalModel.selectorJson')}><Textarea value={sku.selectorJson} onChange={(e) => patchSku(index, { selectorJson: e.target.value })} /></Field>
+          <Field label={t('admin.logicalModel.selector')}><Textarea value={sku.selectorJson} onChange={(e) => patchSku(index, { selectorJson: e.target.value })} /></Field>
           <Field label={t('admin.logicalModel.billingMode')}><Input value={sku.billingMode} onChange={(e) => patchSku(index, { billingMode: e.target.value })} /></Field>
           {(Object.keys(SKU_PRICE_INPUT_LABEL_KEYS) as Array<keyof typeof SKU_PRICE_INPUT_LABEL_KEYS>).map((label) => {
-            const field = { unit: 'unitPriceMicrocredits', input: 'inputTokenPriceMicrocredits', output: 'outputTokenPriceMicrocredits', cached: 'cachedTokenPriceMicrocredits' }[label] as keyof LogicalPriceSKUDraft
+            const field = { unit: 'unitPriceMicrocredits', input: 'inputTokenPriceMicrocredits', output: 'outputTokenPriceMicrocredits', cached: 'cachedTokenPriceMicrocredits' }[label] as keyof LogicalPriceSKUFormDraft
             return <Field key={label} label={t(SKU_PRICE_INPUT_LABEL_KEYS[label]!)}><Input type="number" min={0} value={String(sku[field])} onChange={(e) => patchSku(index, { [field]: numberValue(e.target.value) })} /></Field>
           })}
           <Field label={t('admin.logicalModel.priority')}><Input type="number" min={0} value={String(sku.priority)} onChange={(e) => patchSku(index, { priority: numberValue(e.target.value) })} /></Field>

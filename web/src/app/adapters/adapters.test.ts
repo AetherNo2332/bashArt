@@ -913,8 +913,8 @@ describe('policysettings / assets → admin 域端口翻译', () => {
     createChannelModel: async () => channelModel,
     updateChannelModel: async () => channelModel,
     deleteChannelModel: async () => undefined,
-    exportChannels: async () => ({ format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [] }),
-    importChannels: async () => ({ createdChannels: [], updatedChannels: [], savedModels: 0, savedTiers: 0, errors: [] }),
+    exportChannels: async () => ({ format: 'bashart.system-channels', version: 1, exported_at: '', channels: [] }),
+    importChannels: async () => ({ created_channels: [], updated_channels: [], saved_models: 0, saved_tiers: 0, errors: [] }),
     probeChannelModel: async () => ({ ok: true, detail: '', probed_at: '2026-12-19T00:00:00Z' }),
     async listLogs() {
       throw new Error('unused')
@@ -1872,8 +1872,8 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
         async createChannelModel() { throw new Error('unused') },
         async updateChannelModel() { throw new Error('unused') },
         async deleteChannelModel() { throw new Error('unused') },
-        async exportChannels() { return { format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [] } },
-        async importChannels() { return { createdChannels: [], updatedChannels: [], savedModels: 0, savedTiers: 0, errors: [] } },
+        async exportChannels() { return { format: 'bashart.system-channels', version: 1, exported_at: '', channels: [] } },
+        async importChannels() { return { created_channels: [], updated_channels: [], saved_models: 0, saved_tiers: 0, errors: [] } },
         async listLogs() { throw new Error('unused') },
         async logDetail() { throw new Error('unused') },
         async logStats() { throw new Error('unused') },
@@ -1893,11 +1893,11 @@ describe('mail / announcements 写回执真实化：实体版本来自服务端�
     expect(blob).toBeInstanceOf(Blob)
     expect(blob?.type).toContain('application/json')
     expect(JSON.parse(await blob!.text())).toEqual({
-      format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [],
+      format: 'bashart.system-channels', version: 1, exported_at: '', channels: [],
     })
 
     const configFile = new File(
-      [JSON.stringify({ format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [] })],
+      [JSON.stringify({ format: 'bashart.system-channels', version: 1, exported_at: '', channels: [] })],
       'channels.json',
       { type: 'application/json' },
     )
@@ -2490,8 +2490,8 @@ describe('identity admin → admin 目录写端口翻译', () => {
         async updateChannelModel() { throw new Error('unused') },
         async deleteChannelModel() { throw new Error('unused') },
         async probeChannelModel() { throw new Error('unused') },
-        async exportChannels() { return { format: 'bashart.system-channels', version: 1, exportedAt: '', channels: [] } },
-        async importChannels() { return { createdChannels: [], updatedChannels: [], savedModels: 0, savedTiers: 0, errors: [] } },
+        async exportChannels() { return { format: 'bashart.system-channels', version: 1, exported_at: '', channels: [] } },
+        async importChannels() { return { created_channels: [], updated_channels: [], saved_models: 0, saved_tiers: 0, errors: [] } },
         async listLogs() { throw new Error('unused') },
         async logDetail() { throw new Error('unused') },
         async logStats() { throw new Error('unused') },

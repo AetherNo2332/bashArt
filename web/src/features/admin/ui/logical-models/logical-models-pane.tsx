@@ -18,7 +18,7 @@ import {
   type LogicalModelFormDraft,
   type LogicalModelStatusKey,
 } from '../../model/logical-model-form'
-import { capabilitySpecFromJson } from '../../model/logical-capability-view'
+import { capabilitySpecFromValue } from '../../model/logical-capability-view'
 import { availabilityReasonLabelKey } from '../../model/logical-model-labels'
 import type { AdminActionResult, AdminPorts } from '../../model/ports'
 import type { AdminRow, LogicalModelDetailView, LogicalSimulationIntent } from '../../model/types'
@@ -52,7 +52,7 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [editor, setEditor] = useState<{ id: string | null; draft: LogicalModelFormDraft; routeFacts: LogicalModelDetailView['routes'] } | null>(null)
-  const [simulation, setSimulation] = useState<{ id: string; intent: LogicalSimulationIntent; specJson: string } | null>(null)
+  const [simulation, setSimulation] = useState<{ id: string; intent: LogicalSimulationIntent; spec: unknown } | null>(null)
   const [archiveRow, setArchiveRow] = useState<AdminRow | null>(null)
   const [notice, setNotice] = useState<AdminActionResult | null>(null)
   const [simulationUnavailable, setSimulationUnavailable] = useState(false)
@@ -89,7 +89,7 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
       setSimulationUnavailable(true)
       return
     }
-    setSimulation({ id: String(row.id), intent, specJson: detail.revision!.capabilitySpecJson })
+    setSimulation({ id: String(row.id), intent, spec: detail.revision?.capabilitySpec ?? null })
   }
   const toggle = async (row: AdminRow) => {
     const result = await ctrl.toggle(row)
@@ -127,7 +127,7 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
           const statusReason = String(row.capabilitySourceError ?? '') || String(row.routeError ?? '')
           const statusReasonLabel = availabilityReasonLabelKey(statusReason)
           const activeRevisionId = String(row.activeRevisionId ?? '')
-          const spec = activeRevisionId ? capabilitySpecFromJson(String(row.capabilitySpecJson ?? '')) : null
+          const spec = activeRevisionId ? capabilitySpecFromValue(row.capabilitySpec) : null
           const specInvalid = activeRevisionId !== '' && spec === null
           return <tr key={String(row.id)} className="border-b border-line last:border-0 hover:bg-raised">
             <td className="px-3 py-2"><div className="flex items-center gap-2"><ModelIconBox token={String(row.icon ?? '')} label={String(row.name ?? '')} /><div><div className="font-medium">{String(row.name)}</div><div className="font-mono text-caption text-muted">{String(row.code)}</div></div></div></td>
@@ -152,7 +152,7 @@ export function LogicalModelsPane(props: { ports: AdminPorts }) {
       <WorkspacePagination page={page} pageSize={pageSize} total={filtered.length} onPageChange={setPage} onPageSizeChange={setPageSize} />
     </div>
     {editor ? <LogicalModelEditor id={editor.id} initial={editor.draft} channelModels={ctrl.channelModels} routeFacts={editor.routeFacts} busy={ctrl.busy} onClose={() => setEditor(null)} onSubmit={(draft) => ctrl.save(editor.id, draft)} /> : null}
-    {simulation ? <LogicalSimulationDialog modelId={simulation.id} initialIntent={simulation.intent} specJson={simulation.specJson} busy={ctrl.busy} onClose={() => setSimulation(null)} onSimulate={(intent) => ctrl.simulate(simulation.id, intent)} /> : null}
+    {simulation ? <LogicalSimulationDialog modelId={simulation.id} initialIntent={simulation.intent} spec={simulation.spec} busy={ctrl.busy} onClose={() => setSimulation(null)} onSimulate={(intent) => ctrl.simulate(simulation.id, intent)} /> : null}
     <WorkspaceConfirm open={archiveRow !== null} title={t('admin.logicalModel.archiveTitle')} description={t('admin.logicalModel.archiveBody')} confirmLabel={t('admin.common.delete')} danger busy={ctrl.busy} onCancel={() => setArchiveRow(null)} onConfirm={() => void confirmArchive()} />
   </div>
 }

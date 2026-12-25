@@ -9,7 +9,7 @@
 
 import type { AdminChannelModelRecord } from './types'
 import {
-  parseCapabilitySpecJson,
+  parseCapabilitySpecValue,
   type CapabilitySpecErrorReason,
   type CapabilitySpecOptionConstraint,
   type CapabilitySpecValue,
@@ -145,13 +145,13 @@ function normalizeSpec(value: CapabilitySpecValue, fallbackCapability: string): 
 }
 
 /**
- * 从渠道模型记录推导能力规格：解析复用 `parseCapabilitySpecJson`，
- * 空串按空规格处理；非法 JSON / 形状不符返回分类错误，不伪造规格。
+ * 从渠道模型记录推导能力规格：解析复用 `parseCapabilitySpecValue`，
+ * 空对象按空规格处理；非对象 / 字段形状不符返回分类错误，不伪造规格。
  */
 export function capabilitySpecFromChannelModel(
   record: AdminChannelModelRecord,
 ): ChannelModelCapabilitySource {
-  const parsed = parseCapabilitySpecJson(record.capabilityConfigJson)
+  const parsed = parseCapabilitySpecValue(record.capabilityConfig)
   if (!parsed.ok) {
     return {
       spec: null,

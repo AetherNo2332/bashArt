@@ -59,14 +59,14 @@ export type ChannelHeadersValidation =
   | { ok: false; rowIssues: ChannelHeaderRowIssue[]; formIssue: ChannelHeaderIssueCode | null }
 
 export type ChannelHeadersBuildResult =
-  | { ok: true; headers: Record<string, string>; headersJson: string | undefined; sensitiveCount: number }
+  | { ok: true; headers: Record<string, string>; sensitiveCount: number }
   | { ok: false; rowIssues: ChannelHeaderRowIssue[]; formIssue: ChannelHeaderIssueCode | null }
 
-export type ChannelHeadersJsonErrorCode = 'invalid_json' | 'invalid_shape' | 'invalid_name' | 'invalid_value'
+export type ChannelHeadersParseErrorCode = 'invalid_shape' | 'invalid_name' | 'invalid_value'
 
 export type ChannelHeadersParseResult =
   | { ok: true; rows: ChannelHeaderRow[]; headers: Record<string, string>; sensitiveCount: number }
-  | { ok: false; code: ChannelHeadersJsonErrorCode }
+  | { ok: false; code: ChannelHeadersParseErrorCode }
 
 export const CHANNEL_HEADER_ISSUE_KEYS: Record<ChannelHeaderIssueCode, MessageKey> = {
   too_many: 'admin.channelWorkspace.headers.error.tooMany',
@@ -166,16 +166,16 @@ export function validateChannelHeaders(rows: readonly ChannelHeaderRow[]): Chann
 }
 
 /**
- * 行草稿 → 规范 `headers_json`：
- * - 空表（或全部为空白行）返回 `headersJson: undefined`，调用方不提交该键（后端保留旧值）；
+ * 行草稿 → 规范请求头表：
+ * - 空表（或全部为空白行）返回空表，调用方不提交 `headers` 键（后端保留旧值）；
  * - 非空按名称小写字典序稳定排序，保证同一份草稿序列化字节稳定。
  */
-export function buildChannelHeadersJson(rows: readonly ChannelHeaderRow[]): ChannelHeadersBuildResult {
+export function buildChannelHeaders(rows: readonly ChannelHeaderRow[]): ChannelHeadersBuildResult {
   const validation = validateChannelHeaders(rows)
   if (!validation.ok) return validation
   const entries = Object.entries(validation.headers)
   if (entries.length === 0) {
-    return { ok: true, headers: {}, headersJson: undefined, sensitiveCount: 0 }
+    return { ok: true, headers: {}, sensitiveCount: 0 }
   }
   entries.sort(([left], [right]) => {
     const a = left.toLowerCase()
@@ -185,39 +185,21 @@ export function buildChannelHeadersJson(rows: readonly ChannelHeaderRow[]): Chan
   })
   const canonical: Record<string, string> = {}
   for (const [name, value] of entries) canonical[name] = value
-  try {
-    const headersJson = JSON.stringify(canonical)
-    return {
-      ok: true,
-      headers: canonical,
-      headersJson: headersJson === '{}' ? undefined : headersJson,
-      sensitiveCount: validation.sensitiveCount,
-    }
-  } catch {
-    return { ok: false, rowIssues: [], formIssue: 'serialize_failed' }
-  }
+  return { ok: true, headers: canonical, sensitiveCount: validation.sensitiveCount }
 }
 
 /**
- * 反向归一：`headers_json` → 行草稿（供未来回显 / 粘贴导入复用）。
- * 非法 JSON、非对象、非法头名与非字符串值均分类拒绝，不静默丢字段。
+ * 反向归一：`headers` 对象 → 行草稿（供回显 / 粘贴导入复用）。
+ * 非对象、非法头名与非字符串值均分类拒绝，不静默丢字段。
  */
-export function parseChannelHeadersJson(raw: string): ChannelHeadersParseResult {
-  const text = raw.trim()
-  if (!text) return { ok: true, rows: [], headers: {}, sensitiveCount: 0 }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return { ok: false, code: 'invalid_json' }
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+export function parseChannelHeaders(raw: unknown): ChannelHeadersParseResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, code: 'invalid_shape' }
   }
   const rows: ChannelHeaderRow[] = []
   const headers: Record<string, string> = {}
   let sensitiveCount = 0
-  for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!HEADER_NAME_PATTERN.test(name)) return { ok: false, code: 'invalid_name' }
     if (typeof value !== 'string') return { ok: false, code: 'invalid_value' }
     rows.push({ name, value })

@@ -18,8 +18,8 @@ import type { AdminPriceTierRecord } from './types'
 const TIER: AdminPriceTierRecord = {
   id: 't1',
   channelModelId: 'm1',
-  selectorKey: '{}',
-  selector: '{}',
+  selectorKey: 'default',
+  selector: {},
   resolution: '',
   videoSeconds: 0,
   providerModelKey: '',
@@ -30,7 +30,7 @@ const TIER: AdminPriceTierRecord = {
   cachedTokenPriceMicrocredits: 100_000,
   cacheWriteTokenPriceMicrocredits: 250_000,
   tokenPriceRulesEnabled: false,
-  tokenPriceRules: '',
+  tokenPriceRules: null,
   referenceVideoUnitPriceMicrocredits: 0,
   referenceVideoOutputTokenPriceMicrocredits: 0,
   priceConfigured: true,
@@ -196,18 +196,24 @@ describe('channel-pricing：规格摘要', () => {
   test('选择器字段与扁平列投影为规格摘要，含上游键 / 计费模式 / 扩展属性', () => {
     const tier: AdminPriceTierRecord = {
       ...TIER,
-      selector:
-        '{"resolution":"1080p","videoSeconds":8,"providerModelKey":"up-1","billingMode":"per_second","referenceSeconds":4,"attributes":{"b":2,"a":"x"}}',
+      selector: {
+        resolution: '1080p',
+        video_seconds: 8,
+        provider_model_key: 'up-1',
+        billing_mode: 'per_second',
+        reference_seconds: 4,
+        attributes: { b: 2, a: 'x' },
+      },
     }
     expect(tierSpecParts(tier)).toEqual(['1080p', '8', 'up-1', 'per_second', '4', 'a=x', 'b=2'])
     expect(tierSpecLabel(tier)).toBe('1080p / 8 / up-1 / per_second / 4 / a=x / b=2')
   })
 
-  test('通配符忽略、非法 JSON 退回扁平列、空规格返回空串', () => {
+  test('通配符忽略、空选择器退回扁平列、空规格返回空串', () => {
     const bare: AdminPriceTierRecord = { ...TIER, billingMode: '' }
-    expect(tierSpecLabel({ ...bare, selector: '{"resolution":"*"}', resolution: '720p' })).toBe('720p')
-    expect(tierSpecLabel({ ...bare, selector: '{bad', resolution: '720p', videoSeconds: 5 })).toBe('720p / 5')
-    expect(tierSpecLabel({ ...bare, selector: '[]' })).toBe('')
+    expect(tierSpecLabel({ ...bare, selector: { resolution: '*' }, resolution: '720p' })).toBe('720p')
+    expect(tierSpecLabel({ ...bare, selector: {}, resolution: '720p', videoSeconds: 5 })).toBe('720p / 5')
+    expect(tierSpecLabel({ ...bare, selector: {} })).toBe('')
     expect(tierSpecLabel(bare)).toBe('')
     expect(tierSpecLabel(TIER)).toBe('fixed_request')
   })
