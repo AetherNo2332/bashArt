@@ -268,7 +268,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 	// System channel + protocols (channeladmin) and logical routes (logicalmodel).
 	channel, err := graph.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
 		Name: "Mock W1 Upstream", BaseURL: strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1), APIKey: "test-key", Enabled: true,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Models: []string{}, RetiredModels: []string{},
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
@@ -296,7 +296,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 	}
 	if _, err := graph.LogicalModel.Create(ctx, adminID, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7000000,
-		PointsPerCNY: 1000000, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerCNY: 1000000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create logical model %s: %v", code, err)
 		}
-		revision, err := graph.LogicalModel.PublishRevision(ctx, adminID, model.ID, string(spec), "{}")
+		revision, err := graph.LogicalModel.PublishRevision(ctx, adminID, model.ID, json.RawMessage(spec), json.RawMessage(`{}`))
 		if err != nil {
 			t.Fatalf("publish revision %s: %v", code, err)
 		}
@@ -329,7 +329,7 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 		}
 		if _, err := graph.LogicalModel.SavePriceSKU(ctx, adminID, logicalmodelapi.PriceSKU{
 			LogicalModelRevisionID: revision.ID, Code: code + "-default", Name: "default",
-			SelectorKey: "{}", SelectorJSON: "{}", BillingMode: billingMode, UnitPriceMicrocredits: unit,
+			SelectorKey: "{}", Selector: json.RawMessage(`{}`), BillingMode: billingMode, UnitPriceMicrocredits: unit,
 			OutputTokenPriceMicrocredits: outputToken, Enabled: true,
 		}); err != nil {
 			t.Fatalf("save price sku %s: %v", code, err)

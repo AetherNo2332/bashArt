@@ -82,8 +82,8 @@ func TestCanvasModelCatalog_MapsPublishedCapabilities(t *testing.T) {
 	catalog := &canvasModelCatalog{models: catalogTestReader{
 		models: map[string]logicalmodelapi.LogicalModel{"lm-image": model},
 		revisions: map[string]logicalmodelapi.Revision{"rev-1": {
-			ID: "rev-1", LogicalModelID: "lm-image", CapabilitySpecJSON: string(spec),
-			DefaultOptionsJSON: `{"ratio":"1:1","quality":"high","resolution":"2k"}`,
+			ID: "rev-1", LogicalModelID: "lm-image", CapabilitySpec: json.RawMessage(spec),
+			DefaultOptions: json.RawMessage(`{"ratio":"1:1","quality":"high","resolution":"2k"}`),
 		}},
 	}}
 
@@ -126,7 +126,7 @@ func TestCanvasModelCatalog_MapsResolutionPresetsWhenOptionAbsent(t *testing.T) 
 			ID: "lm-video", Code: "canvas-video", Capability: "video", Enabled: true, ActiveRevisionID: "rev-v",
 		}},
 		revisions: map[string]logicalmodelapi.Revision{"rev-v": {
-			ID: "rev-v", CapabilitySpecJSON: spec, DefaultOptionsJSON: `{"resolution":"720p"}`,
+			ID: "rev-v", CapabilitySpec: json.RawMessage(spec), DefaultOptions: json.RawMessage(`{"resolution":"720p"}`),
 		}},
 	}}
 	mc, err := catalog.Capabilities(context.Background(), "lm-video")
@@ -142,7 +142,7 @@ func TestCanvasModelCatalog_MapsResolutionPresetsWhenOptionAbsent(t *testing.T) 
 func TestCanvasModelCatalog_FailsClosed(t *testing.T) {
 	ctx := context.Background()
 	spec := `{"version":1,"capability":"image","options":{"ratio":{"values":["1:1"]}}}`
-	badSpec := `{not-json`
+	badSpec := json.RawMessage(`{not-json`)
 	cases := []struct {
 		name   string
 		reader catalogTestReader
@@ -169,7 +169,7 @@ func TestCanvasModelCatalog_FailsClosed(t *testing.T) {
 			reader: catalogTestReader{
 				models: map[string]logicalmodelapi.LogicalModel{"m": {ID: "m", Code: "m", Capability: "image", Enabled: true, ActiveRevisionID: "r"}},
 				revisions: map[string]logicalmodelapi.Revision{"r": {
-					ID: "r", CapabilitySpecJSON: badSpec,
+					ID: "r", CapabilitySpec: badSpec,
 				}},
 			},
 			ref: "m",
@@ -179,7 +179,7 @@ func TestCanvasModelCatalog_FailsClosed(t *testing.T) {
 			reader: catalogTestReader{
 				models: map[string]logicalmodelapi.LogicalModel{"m": {ID: "m", Code: "m", Capability: "image", Enabled: true, ActiveRevisionID: "r"}},
 				revisions: map[string]logicalmodelapi.Revision{"r": {
-					ID: "r", CapabilitySpecJSON: `{"version":1,"capability":"image"}`,
+					ID: "r", CapabilitySpec: json.RawMessage(`{"version":1,"capability":"image"}`),
 				}},
 			},
 			ref: "m",
@@ -246,7 +246,7 @@ func catalogTestWriteCore(t *testing.T, specJSON, defaultsJSON string) (*write.A
 		t.Fatalf("save model: %v", err)
 	}
 	if specJSON != "" {
-		if _, err := lmStore.PublishRevision(ctx, model.ID, specJSON, defaultsJSON, "admin", now); err != nil {
+		if _, err := lmStore.PublishRevision(ctx, model.ID, json.RawMessage(specJSON), json.RawMessage(defaultsJSON), "admin", now); err != nil {
 			t.Fatalf("publish revision: %v", err)
 		}
 	}

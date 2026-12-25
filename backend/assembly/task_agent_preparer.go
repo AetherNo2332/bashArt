@@ -153,7 +153,7 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 		return taskapi.Prepared{}, fmt.Errorf("%w: routed channel model is disabled or incomplete for text", taskapi.ErrInvalid)
 	}
 	var spec generationapi.CapabilitySpec
-	if err := json.Unmarshal([]byte(resolved.CapabilitySpecJSON), &spec); err != nil {
+	if err := json.Unmarshal(resolved.CapabilitySpec, &spec); err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: text capability profile is malformed", taskapi.ErrInvalid)
 	}
 	if !strings.EqualFold(spec.Capability, "text") {
@@ -195,10 +195,10 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 	if sku != nil {
 		skuInput, skuOutput, skuCached = sku.InputTokenPriceMicrocredits, sku.OutputTokenPriceMicrocredits, sku.CachedTokenPriceMicrocredits
 	}
-	inputPrice := firstPositivePrice(skuInput, model.InputPriceMicrocredits, model.UnitPriceMicrocredits)
-	outputPrice := firstPositivePrice(skuOutput, model.OutputPriceMicrocredits)
-	cachedPrice := firstPositivePrice(skuCached, model.CachedPriceMicrocredits)
-	cacheWritePrice := model.CacheWritePriceMicrocredits
+	inputPrice := firstPositivePrice(skuInput, model.InputTokenPriceMicrocredits, model.UnitPriceMicrocredits)
+	outputPrice := firstPositivePrice(skuOutput, model.OutputTokenPriceMicrocredits)
+	cachedPrice := firstPositivePrice(skuCached, model.CachedTokenPriceMicrocredits)
+	cacheWritePrice := model.CacheWriteTokenPriceMicrocredits
 	if inputPrice <= 0 || outputPrice <= 0 {
 		return taskapi.Prepared{}, fmt.Errorf("%w: text model has no frozen input/output token price", taskapi.ErrInvalid)
 	}

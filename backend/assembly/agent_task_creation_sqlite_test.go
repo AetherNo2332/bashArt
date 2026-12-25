@@ -106,7 +106,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	}
 	channel, err := graph.ChannelAdmin.CreateChannel(ctx, userID, channeladminapi.ChannelWrite{
 		Name: "Agent Text Upstream", BaseURL: "https://agent.example.invalid", APIKey: "test-key", Enabled: true,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Models: []string{}, RetiredModels: []string{},
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
@@ -114,7 +114,7 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	groups := graph.LogicalModel
 	if _, err := groups.Create(ctx, userID, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7000000,
-		PointsPerCNY: 1000000, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerCNY: 1000000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
@@ -130,18 +130,18 @@ func TestAgentTaskCreation_SQLite(t *testing.T) {
 	})
 	textModel, err := graph.LogicalModel.CreateModel(ctx, userID, logicalmodelapi.LogicalModel{
 		Code: "text-logical", Name: "Text Logical", Capability: "text", Enabled: true,
-		BillingMode: "token", CacheWritePriceMicrocredits: 7,
+		BillingMode: "token", CacheWriteTokenPriceMicrocredits: 7,
 	})
 	if err != nil {
 		t.Fatalf("create text logical model: %v", err)
 	}
-	revision, err := graph.LogicalModel.PublishRevision(ctx, userID, textModel.ID, string(textSpec), "{}")
+	revision, err := graph.LogicalModel.PublishRevision(ctx, userID, textModel.ID, json.RawMessage(textSpec), json.RawMessage("{}"))
 	if err != nil {
 		t.Fatalf("publish text revision: %v", err)
 	}
 	if _, err := graph.LogicalModel.SavePriceSKU(ctx, userID, logicalmodelapi.PriceSKU{
 		LogicalModelRevisionID: revision.ID, Code: "text-default", Name: "default",
-		SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "token", Enabled: true,
+		SelectorKey: "{}", Selector: json.RawMessage("{}"), BillingMode: "token", Enabled: true,
 		InputTokenPriceMicrocredits: 10, OutputTokenPriceMicrocredits: 30, CachedTokenPriceMicrocredits: 3,
 	}); err != nil {
 		t.Fatalf("save text price sku: %v", err)

@@ -562,14 +562,14 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 
 	channel, err := graphA.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{
 		Name: "V2 Agent Text Upstream", BaseURL: strings.Replace(upstream.URL, "127.0.0.1", "localhost", 1), APIKey: "test-key", Enabled: true,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Models: []string{}, RetiredModels: []string{},
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
 	if _, err := graphA.LogicalModel.Create(ctx, adminID, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7000000,
-		PointsPerCNY: 1000000, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerCNY: 1000000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
@@ -583,18 +583,18 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	textSpec, _ := json.Marshal(map[string]any{"version": 1, "capability": "text", "operations": []string{"text"}})
 	textModel, err := graphA.LogicalModel.CreateModel(ctx, adminID, logicalmodelapi.LogicalModel{
 		Code: "agent-text", Name: "V2 Agent Text", Capability: "text", Enabled: true,
-		BillingMode: "token", CacheWritePriceMicrocredits: 1,
+		BillingMode: "token", CacheWriteTokenPriceMicrocredits: 1,
 	})
 	if err != nil {
 		t.Fatalf("create text model: %v", err)
 	}
-	revision, err := graphA.LogicalModel.PublishRevision(ctx, adminID, textModel.ID, string(textSpec), "{}")
+	revision, err := graphA.LogicalModel.PublishRevision(ctx, adminID, textModel.ID, json.RawMessage(textSpec), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("publish text revision: %v", err)
 	}
 	if _, err := graphA.LogicalModel.SavePriceSKU(ctx, adminID, logicalmodelapi.PriceSKU{
 		LogicalModelRevisionID: revision.ID, Code: "v2-agent-default", Name: "default",
-		SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "token", Enabled: true,
+		SelectorKey: "{}", Selector: json.RawMessage(`{}`), BillingMode: "token", Enabled: true,
 		InputTokenPriceMicrocredits: 1, OutputTokenPriceMicrocredits: 1, CachedTokenPriceMicrocredits: 1,
 	}); err != nil {
 		t.Fatalf("save text SKU: %v", err)

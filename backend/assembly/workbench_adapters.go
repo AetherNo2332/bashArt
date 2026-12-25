@@ -132,11 +132,7 @@ func (f channelUpstreamFetch) FetchModelList(ctx context.Context, creds channela
 	if strings.TrimSpace(creds.APIKey) != "" {
 		httpRequest.Header.Set("Authorization", "Bearer "+strings.TrimSpace(creds.APIKey))
 	}
-	var headers map[string]string
-	if strings.TrimSpace(creds.HeadersJSON) != "" {
-		_ = json.Unmarshal([]byte(creds.HeadersJSON), &headers)
-	}
-	for key, value := range headers {
+	for key, value := range creds.Headers {
 		httpRequest.Header.Set(key, value)
 	}
 	response, err := f.client.Do(ctx, httpRequest)

@@ -26,14 +26,14 @@ func TestPlatform_CanvasSubmitAndWritebackSQLite(t *testing.T) {
 	// canvas image node always emits (count + ratio), fixed price.
 	channel, err := g.graph.ChannelAdmin.CreateChannel(g.ctx, adminID, channeladminapi.ChannelWrite{
 		Name: "Canvas Image Upstream", BaseURL: "https://upstream.example.com", APIKey: "test-key", Enabled: true,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Models: []string{}, RetiredModels: []string{},
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
 	}
 	if _, err := g.graph.LogicalModel.Create(g.ctx, adminID, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7000000,
-		PointsPerCNY: 1000000, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerCNY: 1000000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
@@ -58,13 +58,13 @@ func TestPlatform_CanvasSubmitAndWritebackSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create image model: %v", err)
 	}
-	revision, err := g.graph.LogicalModel.PublishRevision(g.ctx, adminID, model.ID, string(spec), "{}")
+	revision, err := g.graph.LogicalModel.PublishRevision(g.ctx, adminID, model.ID, json.RawMessage(spec), json.RawMessage("{}"))
 	if err != nil {
 		t.Fatalf("publish image revision: %v", err)
 	}
 	if _, err := g.graph.LogicalModel.SavePriceSKU(g.ctx, adminID, logicalmodelapi.PriceSKU{
 		LogicalModelRevisionID: revision.ID, Code: "canvas-image-fixed", Name: "default",
-		SelectorKey: "{}", SelectorJSON: "{}", BillingMode: "fixed", Enabled: true, UnitPriceMicrocredits: 100,
+		SelectorKey: "{}", Selector: json.RawMessage("{}"), BillingMode: "fixed", Enabled: true, UnitPriceMicrocredits: 100,
 	}); err != nil {
 		t.Fatalf("save image SKU: %v", err)
 	}

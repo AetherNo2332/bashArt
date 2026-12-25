@@ -125,7 +125,7 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 		return taskapi.Prepared{}, fmt.Errorf("%w: routed channel model is disabled or incomplete", taskapi.ErrInvalid)
 	}
 	var spec generationapi.CapabilitySpec
-	if err := json.Unmarshal([]byte(resolved.CapabilitySpecJSON), &spec); err != nil {
+	if err := json.Unmarshal(resolved.CapabilitySpec, &spec); err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: capability profile is malformed", taskapi.ErrInvalid)
 	}
 	if !strings.EqualFold(spec.Capability, capability) {
@@ -354,8 +354,8 @@ func selectPriceSKU(skus []logicalmodelapi.PriceSKU, resolution string, seconds 
 			continue
 		}
 		var selector map[string]any
-		if strings.TrimSpace(sku.SelectorJSON) != "" {
-			if err := json.Unmarshal([]byte(sku.SelectorJSON), &selector); err != nil {
+		if raw := strings.TrimSpace(string(sku.Selector)); raw != "" && raw != "null" {
+			if err := json.Unmarshal(sku.Selector, &selector); err != nil {
 				continue
 			}
 		}
@@ -411,7 +411,7 @@ func unitPrice(capability string, model *logicalmodelapi.LogicalModel, sku *logi
 				return price
 			}
 		}
-		return firstPositive(model.UnitPriceMicrocredits, model.OutputPriceMicrocredits, model.InputPriceMicrocredits)
+		return firstPositive(model.UnitPriceMicrocredits, model.OutputTokenPriceMicrocredits, model.InputTokenPriceMicrocredits)
 	}
 	if capability == "video" {
 		if sku != nil {
@@ -419,7 +419,7 @@ func unitPrice(capability string, model *logicalmodelapi.LogicalModel, sku *logi
 				return price
 			}
 		}
-		return firstPositive(model.OutputPriceMicrocredits, model.UnitPriceMicrocredits, model.InputPriceMicrocredits)
+		return firstPositive(model.OutputTokenPriceMicrocredits, model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits)
 	}
 	if capability == "text" {
 		if sku != nil {
@@ -427,12 +427,12 @@ func unitPrice(capability string, model *logicalmodelapi.LogicalModel, sku *logi
 				return price
 			}
 		}
-		return firstPositive(model.InputPriceMicrocredits, model.UnitPriceMicrocredits)
+		return firstPositive(model.InputTokenPriceMicrocredits, model.UnitPriceMicrocredits)
 	}
 	if sku != nil {
 		return firstPositive(sku.UnitPriceMicrocredits, sku.OutputTokenPriceMicrocredits)
 	}
-	return firstPositive(model.UnitPriceMicrocredits, model.OutputPriceMicrocredits)
+	return firstPositive(model.UnitPriceMicrocredits, model.OutputTokenPriceMicrocredits)
 }
 
 // effectiveBillingMode picks the declarative mode the admin configured for the
@@ -511,14 +511,14 @@ func priceForMode(mode, capability string, model *logicalmodelapi.LogicalModel, 
 	}
 	switch mode {
 	case "fixed":
-		return firstPositivePrice(model.UnitPriceMicrocredits, model.OutputPriceMicrocredits, model.InputPriceMicrocredits)
+		return firstPositivePrice(model.UnitPriceMicrocredits, model.OutputTokenPriceMicrocredits, model.InputTokenPriceMicrocredits)
 	case "per_second":
 		return firstPositivePrice(model.UnitPriceMicrocredits)
 	case "token":
 		if capability == "video" {
-			return firstPositivePrice(model.OutputPriceMicrocredits, model.UnitPriceMicrocredits, model.InputPriceMicrocredits)
+			return firstPositivePrice(model.OutputTokenPriceMicrocredits, model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits)
 		}
-		return firstPositivePrice(model.InputPriceMicrocredits, model.UnitPriceMicrocredits, model.OutputPriceMicrocredits)
+		return firstPositivePrice(model.InputTokenPriceMicrocredits, model.UnitPriceMicrocredits, model.OutputTokenPriceMicrocredits)
 	}
 	return 0
 }

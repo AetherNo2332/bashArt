@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -42,9 +43,9 @@ func TestNewLogicalModelChannelAccess_TranslatesPortAndFailsClosed(t *testing.T)
 	}
 	const caps = `{"ratios":{"control":"select","kind":"ratio","values":["16:9","1:1"]}}`
 	access, err := assembly.NewLogicalModelChannelAccess(stubAccessReader{access: channeladminapi.ChannelModelAccess{
-		ChannelID: "ch-1", ChannelModelEnabled: true, ChannelEnabled: true, CapabilityConfigJSON: caps,
+		ChannelID: "ch-1", ChannelModelEnabled: true, ChannelEnabled: true, CapabilityConfig: json.RawMessage(caps),
 	}}).ChannelAccess(ctx, "cm-1")
-	if err != nil || access.ChannelID != "ch-1" || !access.ChannelModelEnabled || !access.ChannelEnabled || access.CapabilityConfigJSON != caps {
+	if err != nil || access.ChannelID != "ch-1" || !access.ChannelModelEnabled || !access.ChannelEnabled || string(access.CapabilityConfig) != caps {
 		t.Fatalf("translated access = %+v err=%v", access, err)
 	}
 }
@@ -103,7 +104,7 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 
 	channel, err := graph.ChannelAdmin.CreateChannel(ctx, actor, channeladminapi.ChannelWrite{
 		Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k",
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", Enabled: true,
+		Models: []string{}, RetiredModels: []string{}, Enabled: true,
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
@@ -117,7 +118,7 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 	}
 	if _, err := graph.LogicalModel.Create(ctx, actor, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000,
-		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverridesJSON: "[]",
+		PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000, AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
@@ -127,7 +128,7 @@ func TestLogicalModelChannelAccess_WiringPreservesRouting(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create logical model: %v", err)
 	}
-	revision, err := graph.LogicalModel.PublishRevision(ctx, actor, model.ID, `{"capability":"video"}`, `{}`)
+	revision, err := graph.LogicalModel.PublishRevision(ctx, actor, model.ID, json.RawMessage(`{"capability":"video"}`), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("publish revision: %v", err)
 	}

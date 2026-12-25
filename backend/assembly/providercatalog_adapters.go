@@ -74,8 +74,12 @@ func (a providerCatalogUpstream) ValidateKey(ctx context.Context, baseURL, apiKe
 		return nil, fmt.Errorf("%w: upstream status %d", providercatalogapi.ErrUpstreamUnavailable, resp.Status)
 	}
 	var payload struct {
-		Data   []struct{ ID string `json:"id"` }   `json:"data"`
-		Models []struct{ ID string `json:"id"` }   `json:"models"`
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		Models []struct {
+			ID string `json:"id"`
+		} `json:"models"`
 	}
 	if err := json.Unmarshal(resp.Body, &payload); err != nil {
 		return nil, fmt.Errorf("%w: invalid upstream model listing", providercatalogapi.ErrUpstreamUnavailable)
@@ -130,24 +134,16 @@ func (a providerCatalogInstaller) Install(ctx context.Context, req providercatal
 			return providercatalogapi.ChannelInstallResult{}, err
 		}
 		for _, tier := range model.PriceTiers {
-			selector := tier.Selector
-			if selector == nil {
-				selector = map[string]any{}
-			}
-			encoded, err := json.Marshal(selector)
-			if err != nil {
-				return providercatalogapi.ChannelInstallResult{}, err
-			}
 			_, err = a.admin.SavePriceTier(ctx, req.Actor, channeladminapi.PriceTier{
-				ChannelModelID:              saved.ID,
-				SelectorJSON:                string(encoded),
-				BillingMode:                 tier.BillingMode,
-				UnitPriceMicrocredits:       tier.Sale.Unit,
-				InputTokenPriceMicrocredits: tier.Sale.Input,
+				ChannelModelID:               saved.ID,
+				Selector:                     priceTierSelectorFromMap(tier.Selector),
+				BillingMode:                  tier.BillingMode,
+				UnitPriceMicrocredits:        tier.Sale.Unit,
+				InputTokenPriceMicrocredits:  tier.Sale.Input,
 				OutputTokenPriceMicrocredits: tier.Sale.Output,
 				CachedTokenPriceMicrocredits: tier.Sale.Cached,
-				PriceConfigured:             tier.PriceConfigured,
-				Enabled:                     tier.Enabled,
+				PriceConfigured:              tier.PriceConfigured,
+				Enabled:                      tier.Enabled,
 			})
 			if err != nil {
 				return providercatalogapi.ChannelInstallResult{}, err
@@ -196,4 +192,80 @@ func (a providerCatalogInstalled) Counts(ctx context.Context, providerIDs []stri
 		}
 	}
 	return counts, nil
+}
+
+// priceTierSelectorFromMap projects the provider catalog's neutral selector
+// map onto channeladmin's typed selector. Known selector keys are copied into
+// their explicit fields; every unrecognized key is preserved under Attributes
+// rather than silently dropped.
+func priceTierSelectorFromMap(raw map[string]any) channeladminapi.PriceTierSelector {
+	selector := channeladminapi.PriceTierSelector{}
+	for key, value := range raw {
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "resolution":
+			selector.Resolution = selectorString(value)
+		case "video_seconds", "videoseconds":
+			selector.VideoSeconds = selectorInt(value)
+		case "provider_model_key", "providermodelkey":
+			selector.ProviderModelKey = selectorString(value)
+		case "billing_mode", "billingmode":
+			selector.BillingMode = selectorString(value)
+		case "reference_video", "referencevideo":
+			selector.ReferenceVideo = selectorBool(value)
+		case "reference_seconds", "referenceseconds":
+			selector.ReferenceSeconds = selectorInt(value)
+		case "attributes":
+			if attributes, ok := value.(map[string]any); ok {
+				if selector.Attributes == nil {
+					selector.Attributes = map[string]any{}
+				}
+				for attrKey, attrValue := range attributes {
+					selector.Attributes[attrKey] = attrValue
+				}
+			}
+		default:
+			if selector.Attributes == nil {
+				selector.Attributes = map[string]any{}
+			}
+			selector.Attributes[key] = value
+		}
+	}
+	return selector
+}
+
+func selectorString(value any) string {
+	if value == nil {
+		return ""
+	}
+	if text, ok := value.(string); ok {
+		return strings.TrimSpace(text)
+	}
+	return strings.TrimSpace(fmt.Sprint(value))
+}
+
+func selectorInt(value any) int {
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	case json.Number:
+		parsed, _ := typed.Int64()
+		return int(parsed)
+	default:
+		return 0
+	}
+}
+
+func selectorBool(value any) bool {
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case string:
+		return strings.EqualFold(strings.TrimSpace(typed), "true")
+	default:
+		return false
+	}
 }

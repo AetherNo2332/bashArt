@@ -257,7 +257,7 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	// channeladmin -> logicalmodel: one system channel with an explicit model.
 	channel, err := channelMod.CreateChannel(ctx, session.UserID, channeladminapi.ChannelWrite{
 		Name: "Mock Ark", BaseURL: strings.Replace(server.URL, "127.0.0.1", "localhost", 1), APIKey: "test-secret", Enabled: true,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]",
+		Models: []string{}, RetiredModels: []string{},
 	})
 	if err != nil {
 		t.Fatalf("create channel: %v", err)
@@ -297,19 +297,19 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 		Resolutions: []generationapi.ResolutionPreset{{Name: "1080p", Width: 1920, Height: 1080}, {Name: "720p", Width: 1280, Height: 720}},
 	}
 	specJSON, _ := json.Marshal(spec)
-	revision, err := logicalMod.PublishRevision(ctx, session.UserID, model.ID, string(specJSON), "{}")
+	revision, err := logicalMod.PublishRevision(ctx, session.UserID, model.ID, json.RawMessage(specJSON), json.RawMessage(`{}`))
 	if err != nil {
 		t.Fatalf("publish revision: %v", err)
 	}
 	if _, err := logicalMod.SavePriceSKU(ctx, session.UserID, logicalmodelapi.PriceSKU{
 		LogicalModelRevisionID: revision.ID, Code: "video-1080p", Name: "1080p", SelectorKey: `{"resolution":"1080p"}`,
-		SelectorJSON: `{"resolution":"1080p"}`, BillingMode: "unit", UnitPriceMicrocredits: 1000, Enabled: true,
+		Selector: json.RawMessage(`{"resolution":"1080p"}`), BillingMode: "unit", UnitPriceMicrocredits: 1000, Enabled: true,
 	}); err != nil {
 		t.Fatalf("save price sku: %v", err)
 	}
 	if _, err := logicalMod.Create(ctx, session.UserID, logicalmodelapi.UserGroup{
 		Code: "default", Name: "Default", RatioBasisPoints: 10000, PointsPerUSD: 7_000_000, PointsPerCNY: 1_000_000,
-		AllChannels: true, ModelOverridesJSON: "[]",
+		AllChannels: true, ModelOverrides: []logicalmodelapi.GroupOverride{},
 	}); err != nil {
 		t.Fatalf("create default group: %v", err)
 	}
