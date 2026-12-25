@@ -143,7 +143,7 @@ export function LandingHero({
                   }
                   onValueChange={entry.setModelId}
                   aria-label={t('creation.home.model')}
-                  className="h-7! w-auto! min-w-0! max-w-56! border-0! bg-transparent! px-2! text-caption! font-medium!"
+                  className="h-7! w-auto! min-w-0! max-w-56! gap-1! rounded-full! border-0! bg-transparent! px-2! text-caption! font-medium! shadow-none! hover:bg-control-surface-hover! [&>svg]:size-3.5!"
                 />
 
                 <Select
@@ -155,7 +155,7 @@ export function LandingHero({
                   disabled={entry.models.length === 0}
                   onValueChange={entry.setReasoningLevel}
                   aria-label={t('creation.home.reasoning')}
-                  className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2.5! text-label! text-muted! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
+                  className="h-7! w-auto! min-w-0! shrink-0! gap-1! whitespace-nowrap rounded-full! border-0! bg-control-surface! px-2.5! text-label! text-muted! shadow-none! hover:bg-control-surface-hover! hover:text-fg! [&>svg]:size-3!"
                 />
               </div>
 

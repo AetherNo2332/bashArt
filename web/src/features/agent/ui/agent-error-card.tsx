@@ -51,7 +51,7 @@ export function AgentErrorCard({ error, canRetry, onRetry }: AgentErrorCardProps
       }
 
   return (
-    <div className={`flex flex-col gap-2 rounded-lg border px-3 py-3 ${tone.shell}`}>
+    <div className={`flex w-full max-w-[560px] flex-col gap-2 rounded-xl border px-4 py-3.5 ${tone.shell}`}>
       <div className="flex items-center gap-2">
         <span className={`grid size-6 place-items-center rounded-md ${tone.iconShell} ${tone.icon}`}>
           <CircleAlert className="size-3.5" />

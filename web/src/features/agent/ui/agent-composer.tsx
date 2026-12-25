@@ -141,7 +141,7 @@ export function AgentComposer(props: AgentComposerProps) {
     <div
       data-agent-composer
       onWheelCapture={(event) => event.stopPropagation()}
-      className="min-w-0 shrink-0 px-3 pb-3 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
+      className="min-w-0 shrink-0 px-4 pb-5 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
     >
       {/* 有队列条时外壳托住托盘与双层倒角输入卡，形成一张整卡；无队列时外壳透明。 */}
       <div

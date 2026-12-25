@@ -76,30 +76,28 @@ export function AgentContextRing({ usage, onOpenTrace }: AgentContextRingProps) 
         <button
           type="button"
           aria-label={ariaLabel}
+          title={ariaLabel}
           data-phase={phase}
           data-agent-context-ring
-          className="inline-flex h-[30px] min-w-16 flex-none items-center gap-1.5 rounded-full border-0 bg-control-surface py-0.5 pl-[3px] pr-[7px] text-caption text-muted transition-colors duration-[160ms] ease-out hover:bg-control-surface-hover hover:text-fg data-[state=open]:bg-control-surface-hover data-[state=open]:text-fg @max-[400px]:min-w-8! @max-[400px]:gap-0! @max-[400px]:pr-1!"
+          className="inline-flex h-7 flex-none items-center gap-1.5 rounded-full border-0 bg-control-surface px-1.5 text-caption leading-none text-muted transition-colors duration-[160ms] ease-out hover:bg-control-surface-hover hover:text-fg data-[state=open]:bg-control-surface-hover data-[state=open]:text-fg @max-[400px]:gap-0! @max-[400px]:px-1!"
         >
           <span
             className={cn(
-              'relative block size-[26px] shrink-0 overflow-hidden rounded-full',
+              'relative block size-[18px] shrink-0 overflow-hidden rounded-full',
               compacting ? 'animate-agent-ring-spin' : '',
               dimmed ? 'opacity-[0.72]' : '',
             )}
             style={{
-              background: `conic-gradient(from -90deg, ${ringVar} ${deg}deg, color-mix(in srgb, var(--bc-fg) 11%, transparent) ${deg}deg)`,
+              background: `conic-gradient(from -90deg, ${ringVar} ${deg}deg, color-mix(in srgb, var(--bc-fg) 14%, transparent) ${deg}deg)`,
             }}
           >
-            <span className="absolute inset-[5px] rounded-full bg-raised" />
+            <span className="absolute inset-[3px] rounded-full bg-raised" />
           </span>
-          <span className="@max-[400px]:hidden grid min-w-0 text-left leading-none">
-            <span className="text-label font-bold tabular-nums text-fg">
-              {percent === null ? '–' : `${percent}%`}
+          {percent !== null ? (
+            <span className="@max-[400px]:hidden whitespace-nowrap pr-0.5 text-label font-medium tabular-nums text-fg">
+              {percent}%
             </span>
-            <span className="mt-0.5 whitespace-nowrap text-label text-muted">
-              {t('agent.ring.meterSuffix')}
-            </span>
-          </span>
+          ) : null}
         </button>
       }
       className="max-w-[calc(100vw-32px)] p-[14px_15px_12px]"

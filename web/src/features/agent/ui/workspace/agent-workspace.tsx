@@ -245,7 +245,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                     />
                   </div>
                 ) : (
-                  <div className={cn(isPage && 'mx-auto w-full max-w-[760px]')}>
+                  <div className={cn(isPage && 'w-full')}>
                     <AgentMessageList
                       messages={displayMessages}
                       expandedReasoning={conversation.expandedReasoning}
