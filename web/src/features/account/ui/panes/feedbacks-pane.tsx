@@ -26,23 +26,23 @@ import { SettingsCard } from '../controls/settings-card'
 import type { PaneProps } from './shared'
 
 const STATUS_LABEL_KEY: Record<FeedbackStatus, MessageKey> = {
-  open: 'account.feedback.status.open',
-  in_progress: 'account.feedback.status.in_progress',
+  pending: 'account.feedback.status.pending',
+  processing: 'account.feedback.status.processing',
   resolved: 'account.feedback.status.resolved',
-  archived: 'account.feedback.status.archived',
+  closed: 'account.feedback.status.closed',
 }
 
 const STATUS_TONE: Record<FeedbackStatus, TagTone> = {
-  open: 'info',
-  in_progress: 'warning',
+  pending: 'info',
+  processing: 'warning',
   resolved: 'success',
-  archived: 'default',
+  closed: 'default',
 }
 
 const CATEGORY_LABEL_KEY: Record<FeedbackCategory, MessageKey> = {
   bug: 'account.feedback.category.bug',
   feature: 'account.feedback.category.feature',
-  billing: 'account.feedback.category.billing',
+  improvement: 'account.feedback.category.improvement',
   other: 'account.feedback.category.other',
 }
 
@@ -67,10 +67,10 @@ export function FeedbacksPane({ ports }: PaneProps) {
 
   const filterOptions: ReadonlyArray<{ value: FeedbackFilter; label: string }> = [
     { value: 'all', label: t('account.feedback.status.all') },
-    { value: 'open', label: t('account.feedback.status.open') },
-    { value: 'in_progress', label: t('account.feedback.status.in_progress') },
+    { value: 'pending', label: t('account.feedback.status.pending') },
+    { value: 'processing', label: t('account.feedback.status.processing') },
     { value: 'resolved', label: t('account.feedback.status.resolved') },
-    { value: 'archived', label: t('account.feedback.status.archived') },
+    { value: 'closed', label: t('account.feedback.status.closed') },
   ]
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -219,7 +219,7 @@ export function FeedbacksPane({ ports }: PaneProps) {
                   <p className="whitespace-pre-wrap break-words text-ui leading-[var(--lh-body)] text-muted">
                     {item.content}
                   </p>
-                  {item.adminReply.trim().length > 0 ? (
+                  {item.reply.trim().length > 0 ? (
                     <div className="flex flex-col gap-1 rounded-md border border-line-subtle bg-sunken px-3 py-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-caption font-medium text-fg">
@@ -230,7 +230,7 @@ export function FeedbacksPane({ ports }: PaneProps) {
                         ) : null}
                       </div>
                       <p className="whitespace-pre-wrap break-words text-ui leading-[var(--lh-body)] text-fg">
-                        {item.adminReply}
+                        {item.reply}
                       </p>
                     </div>
                   ) : null}

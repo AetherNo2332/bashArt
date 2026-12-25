@@ -181,6 +181,9 @@ export interface NormalizedProfileLimits {
   maxTokensPerStep: number;
   maxCostMicrocredits: number;
   contextWindow: number;
+  maxToolCallsPerStep?: number;
+  maxQueuePerSession?: number;
+  maxQueuePerUser?: number;
 }
 
 export interface NormalizedProfileTool {
@@ -311,11 +314,21 @@ export function normalizeProfile(profile: PlatformProfileResponse): NormalizedPr
   }
   if (!isPlainObject(profile.limits)) throw invalidProfile("limits must be an object");
   const rawLimits = profile.limits as PlatformProfileLimits;
+  const optionalPositiveInt = (value: unknown, field: string): number | undefined => {
+    if (value === undefined || value === null) return undefined;
+    return requireInt(value, field, 1);
+  };
+  const maxToolCallsPerStep = optionalPositiveInt(rawLimits.max_tool_calls_per_step, "limits.max_tool_calls_per_step");
+  const maxQueuePerSession = optionalPositiveInt(rawLimits.max_queue_per_session, "limits.max_queue_per_session");
+  const maxQueuePerUser = optionalPositiveInt(rawLimits.max_queue_per_user, "limits.max_queue_per_user");
   const limits: NormalizedProfileLimits = {
     maxSteps: requireInt(rawLimits.max_steps, "limits.max_steps", 1),
     maxTokensPerStep: requireInt(rawLimits.max_tokens_per_step, "limits.max_tokens_per_step", 1),
     maxCostMicrocredits: requireInt(rawLimits.max_cost_microcredits, "limits.max_cost_microcredits", 0),
     contextWindow: requireInt(rawLimits.context_window, "limits.context_window", 1),
+    ...(maxToolCallsPerStep !== undefined ? { maxToolCallsPerStep } : {}),
+    ...(maxQueuePerSession !== undefined ? { maxQueuePerSession } : {}),
+    ...(maxQueuePerUser !== undefined ? { maxQueuePerUser } : {}),
   };
 
   if (!Array.isArray(profile.models)) throw invalidProfile("models must be an array");

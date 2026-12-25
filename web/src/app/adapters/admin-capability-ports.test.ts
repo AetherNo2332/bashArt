@@ -2679,7 +2679,7 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(Object.keys(ports).length).toBe(149)
+    expect(Object.keys(ports).length).toBe(150)
     expect(assertAxisCoverage(ports)).toBe(27)
   })
 
@@ -2742,8 +2742,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     await expect(fallback.listSkills()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     await expect(fallback.listAgentLessons()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     // 反馈读轴未接通返回 null（不当作空收件箱）；处置写轴分类 unavailable。
-    await expect(fallback.listFeedbacks({ page: 1, pageSize: 20, status: null, kind: null })).resolves.toBeNull()
-    await expect(fallback.handleFeedback('fb-1', { status: 'resolved', note: '' })).resolves.toEqual({
+    await expect(fallback.listFeedbacks({ page: 1, pageSize: 20, status: null, kind: null, keyword: '' })).resolves.toBeNull()
+    await expect(fallback.handleFeedback('fb-1', { status: 'resolved', note: '', reply: '' })).resolves.toEqual({
       ok: false,
       kind: 'unavailable',
       message: '',
@@ -2803,8 +2803,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       },
     })
 
-    await expect(ports.listFeedbacks({ page: 1, pageSize: 20, status: 'pending', kind: null })).resolves.toBeNull()
-    await expect(ports.handleFeedback('fb-1', { status: 'closed', note: 'n' })).resolves.toEqual({
+    await expect(ports.listFeedbacks({ page: 1, pageSize: 20, status: 'pending', kind: null, keyword: '' })).resolves.toBeNull()
+    await expect(ports.handleFeedback('fb-1', { status: 'closed', note: 'n', reply: '' })).resolves.toEqual({
       ok: false,
       kind: 'forbidden',
       message: 'denied',

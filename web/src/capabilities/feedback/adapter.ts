@@ -112,6 +112,7 @@ function pageQuery(query: AdminFeedbackPageQuery): string {
   params.set('page_size', String(query.page_size))
   if (query.status !== undefined && query.status !== '') params.set('status', query.status)
   if (query.kind !== undefined && query.kind !== '') params.set('kind', query.kind)
+  if (query.q !== undefined && query.q.trim() !== '') params.set('q', query.q.trim())
   return `?${params.toString()}`
 }
 
@@ -179,10 +180,38 @@ export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdminP
             credentials: 'include',
             signal,
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: input.status, admin_note: input.admin_note }),
+            body: JSON.stringify({
+              status: input.status,
+              admin_note: input.admin_note,
+              ...(input.reply !== undefined ? { reply: input.reply } : {}),
+            }),
           },
           fetchImpl,
         )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async deleteFeedback(id, signal) {
+      try {
+        const response = await fetchImpl(
+          joinUrl(baseUrl, `/admin/feedback/${encodeURIComponent(id)}`),
+          { method: 'DELETE', credentials: 'include', signal },
+        )
+        if (response.ok) return
+        let code = ''
+        let message = response.statusText || 'feedback delete failed'
+        try {
+          const payload = (await response.json()) as { code?: unknown; message?: unknown; error?: { code?: unknown; message?: unknown } }
+          if (typeof payload.code === 'string') code = payload.code
+          else if (typeof payload.error?.code === 'string') code = payload.error.code
+          if (typeof payload.message === 'string' && payload.message !== '') message = payload.message
+          else if (typeof payload.error?.message === 'string' && payload.error.message !== '') message = payload.error.message
+        } catch {
+          // non-JSON error body
+        }
+        throw classify(code, response.status, message)
       } catch (err) {
         throw normalize(err)
       }

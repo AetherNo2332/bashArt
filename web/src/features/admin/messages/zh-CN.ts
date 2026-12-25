@@ -451,6 +451,17 @@ const messages = {
   'admin.feedback.notice.updated': '反馈已更新。',
   'admin.feedback.notice.failed': '反馈更新失败，请稍后重试。',
   'admin.feedback.notice.forbidden': '当前会话无权处置该反馈。',
+  'admin.feedback.search': '搜索',
+  'admin.feedback.delete': '删除',
+  'admin.feedback.filter.keyword': '关键字',
+  'admin.feedback.filter.keywordPlaceholder': '搜索标题或正文',
+  'admin.feedback.field.reply': '用户可见答复',
+  'admin.feedback.field.replyPlaceholder': '填写对提交人可见的答复（留空即清空答复）',
+  'admin.feedback.meta.replied': '最近答复于 {time}',
+  'admin.feedback.deleteConfirm.title': '确认删除反馈',
+  'admin.feedback.deleteConfirm.body': '删除后无法恢复：{title}',
+  'admin.feedback.notice.deleted': '反馈已删除。',
+  'admin.feedback.notice.deleteFailed': '反馈删除失败，请稍后重试。',
 
   // ── 配置对象：B 渠道 / 模型 ─────────────────────────────────────────────
   'admin.config.channels.title': '渠道管理',

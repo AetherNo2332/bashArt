@@ -227,31 +227,16 @@ function toEpochMs(iso: string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
-function feedbackStatusToDomain(status: string): FeedbackStatus {
-  switch (status) {
-    case 'processing':
-      return 'in_progress'
-    case 'resolved':
-      return 'resolved'
-    case 'closed':
-      return 'archived'
-    default:
-      return 'open'
-  }
-}
-
-/** feedback 能力包投影 → account 域反馈条目；时间字段统一转 epoch ms。 */
+/** feedback 能力包投影 → account 域反馈条目（词表已直接对齐，仅时间转 epoch ms）。 */
 function feedbackToDomain(item: CapabilityFeedbackDTO): FeedbackItem {
   return {
     id: item.id,
-    category: item.kind === 'improvement' ? 'other' : item.kind,
+    category: item.kind,
     title: item.title,
     content: item.content,
-    status: feedbackStatusToDomain(item.status),
-    adminReply: item.reply ?? '',
+    status: item.status as FeedbackStatus,
+    reply: item.reply ?? '',
     repliedAt: toEpochMs(item.replied_at),
-    archivedAt: item.status === 'closed' ? toEpochMs(item.updated_at) : null,
-    revision: 0,
     createdAt: toEpochMs(item.created_at) ?? 0,
     updatedAt: toEpochMs(item.updated_at) ?? 0,
   }
@@ -505,10 +490,9 @@ export function createAccountCapabilityPorts(
     ): Promise<FeedbackSubmitResult> {
       if (!feedback) return fallback.submitFeedback(draft, signal)
       try {
-        const kind = draft.category === 'billing' ? 'other' : draft.category
         const created = await feedback.submitFeedback(
           {
-            kind,
+            kind: draft.category,
             title: draft.title,
             content: draft.content,
           },

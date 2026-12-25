@@ -36,11 +36,9 @@ const SAMPLE_ITEMS: FeedbackItem[] = [
     category: 'bug',
     title: 'Export freezes on large canvas',
     content: 'Clicking export stalls at 90%.',
-    status: 'in_progress',
-    adminReply: 'Reproduced and working on a fix.',
+    status: 'processing',
+    reply: 'Reproduced and working on a fix.',
     repliedAt: Date.parse('2026-12-22T10:30:00Z'),
-    archivedAt: null,
-    revision: 2,
     createdAt: Date.parse('2026-12-22T09:00:00Z'),
     updatedAt: Date.parse('2026-12-22T10:30:00Z'),
   },
@@ -50,10 +48,8 @@ const SAMPLE_ITEMS: FeedbackItem[] = [
     title: 'Batch rename nodes',
     content: 'Please allow renaming selected nodes together.',
     status: 'resolved',
-    adminReply: '',
+    reply: '',
     repliedAt: null,
-    archivedAt: null,
-    revision: 3,
     createdAt: Date.parse('2026-12-21T08:00:00Z'),
     updatedAt: Date.parse('2026-12-21T12:00:00Z'),
   },
@@ -161,7 +157,7 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
     })
 
     expect(host.textContent).toContain('Export freezes on large canvas')
-    expect(host.textContent).toContain(zh['account.feedback.status.in_progress'])
+    expect(host.textContent).toContain(zh['account.feedback.status.processing'])
     expect(host.textContent).toContain(zh['account.feedback.adminReply'])
     expect(host.textContent).toContain('Reproduced and working on a fix.')
     expect(host.textContent).toContain(formatRecordTime(SAMPLE_ITEMS[0]!.createdAt))
@@ -294,11 +290,9 @@ describe('FeedbacksPane 反馈提交与自助列表', () => {
           category: draft.category,
           title: draft.title,
           content: draft.content,
-          status: 'open',
-          adminReply: '',
+          status: 'pending',
+          reply: '',
           repliedAt: null,
-          archivedAt: null,
-          revision: 1,
           createdAt: Date.parse('2026-12-23T01:00:00Z'),
           updatedAt: Date.parse('2026-12-23T01:00:00Z'),
         }

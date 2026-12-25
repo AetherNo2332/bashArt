@@ -42,9 +42,15 @@ describe('capabilities/feedback adapter', () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, wire))
     const adapter = createFeedbackAdapter({ baseUrl: '/api', fetchImpl })
 
-    const got = await adapter.pageFeedbacks({ page: 2, page_size: 20, status: 'pending', kind: 'bug' })
+    const got = await adapter.pageFeedbacks({
+      page: 2,
+      page_size: 20,
+      status: 'pending',
+      kind: 'bug',
+      q: ' 导出 ',
+    })
     expect(got).toEqual(wire)
-    expect(calls[0]?.input).toBe('/api/admin/feedback?page=2&page_size=20&status=pending&kind=bug')
+    expect(calls[0]?.input).toBe('/api/admin/feedback?page=2&page_size=20&status=pending&kind=bug&q=%E5%AF%BC%E5%87%BA')
     expect(calls[0]?.init.method).toBe('GET')
     expect(calls[0]?.init.credentials).toBe('include')
   })
@@ -55,23 +61,40 @@ describe('capabilities/feedback adapter', () => {
     )
     const adapter = createFeedbackAdapter({ fetchImpl })
 
-    await adapter.pageFeedbacks({ page: 1, page_size: 20, status: '', kind: '' })
+    await adapter.pageFeedbacks({ page: 1, page_size: 20, status: '', kind: '', q: '   ' })
     expect(calls[0]?.input).toBe('/admin/feedback?page=1&page_size=20')
   })
 
-  test('handleFeedback 发 PATCH，body 为 status + admin_note，返回整行', async () => {
-    const updated: FeedbackDTO = { ...ROW, status: 'resolved', admin_note: '已修复' }
+  test('handleFeedback 发 PATCH，body 为 status + admin_note (+ reply)，返回整行', async () => {
+    const updated: FeedbackDTO = { ...ROW, status: 'resolved', admin_note: '已修复', reply: '下一版上线' }
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, updated))
     const adapter = createFeedbackAdapter({ fetchImpl })
 
-    const got = await adapter.handleFeedback('fb-1', { status: 'resolved', admin_note: '已修复' })
+    const got = await adapter.handleFeedback('fb-1', {
+      status: 'resolved',
+      admin_note: '已修复',
+      reply: '下一版上线',
+    })
     expect(got).toEqual(updated)
     expect(calls[0]?.input).toBe('/admin/feedback/fb-1')
     expect(calls[0]?.init.method).toBe('PATCH')
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
       status: 'resolved',
       admin_note: '已修复',
+      reply: '下一版上线',
     })
+  })
+
+  test('deleteFeedback 发 DELETE /admin/feedback/{id}，204 成功，404 分类', async () => {
+    const okFetch = fakeFetch(() => new Response(null, { status: 204 }))
+    await createFeedbackAdapter({ fetchImpl: okFetch.fetchImpl }).deleteFeedback('fb/1')
+    expect(okFetch.calls[0]?.input).toBe('/admin/feedback/fb%2F1')
+    expect(okFetch.calls[0]?.init.method).toBe('DELETE')
+
+    const errFetch = fakeFetch(() => jsonResponse(404, { code: 'feedback.not_found', message: 'missing' }))
+    await expect(
+      createFeedbackAdapter({ fetchImpl: errFetch.fetchImpl }).deleteFeedback('fb-404'),
+    ).rejects.toMatchObject({ kind: 'not_found', status: 404, code: 'feedback.not_found' } satisfies Partial<FeedbackError>)
   })
 
   test('未知状态 400 / 非管理员 403 / 不存在 404 / 库不可用 503 分别分类', async () => {

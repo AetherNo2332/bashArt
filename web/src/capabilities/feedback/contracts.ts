@@ -46,6 +46,7 @@ export interface AdminFeedbackPageQuery {
   page_size: number
   status?: string
   kind?: string
+  q?: string
 }
 
 /** 用户本人列表查询（wire snake_case）。 */
@@ -71,6 +72,7 @@ export interface SubmitFeedbackInput {
 export interface FeedbackHandleInput {
   status: string
   admin_note: string
+  reply?: string
 }
 
 export type FeedbackErrorCode =

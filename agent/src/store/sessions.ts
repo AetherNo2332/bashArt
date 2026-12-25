@@ -242,8 +242,26 @@ export class SessionsStore {
           }
         }
 
-        // 2. Queue revision CAS + message insert.
+        // 2. Queue limits + revision CAS + message insert.
         const queue = await loadQueue(tx, ctx, owner, sessionId);
+        if (input.maxQueuePerSession !== undefined && input.maxQueuePerSession > 0) {
+          const sessionCountRows = await tx.query<Record<string, unknown>>(
+            `SELECT COUNT(*) AS n FROM agent_messages WHERE session_id=? AND user_id=? AND status IN ('queued','claimed')`,
+            [sessionId, owner],
+          );
+          if (toInt(sessionCountRows[0]?.["n"]) >= input.maxQueuePerSession) {
+            throw new AgentStoreError('conflict', `session queue limit reached (${input.maxQueuePerSession})`);
+          }
+        }
+        if (input.maxQueuePerUser !== undefined && input.maxQueuePerUser > 0) {
+          const userCountRows = await tx.query<Record<string, unknown>>(
+            `SELECT COUNT(*) AS n FROM agent_messages WHERE user_id=? AND status IN ('queued','claimed')`,
+            [owner],
+          );
+          if (toInt(userCountRows[0]?.["n"]) >= input.maxQueuePerUser) {
+            throw new AgentStoreError('conflict', `user queue limit reached (${input.maxQueuePerUser})`);
+          }
+        }
         const newRevision = queue.revision + 1;
         const messageId = await ctx.newId();
         const selections = input.selectionsJson && input.selectionsJson.trim() !== '' ? input.selectionsJson : '[]';

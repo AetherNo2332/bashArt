@@ -81,7 +81,7 @@ describe('资料与渠道校验', () => {
     })
     expect(
       validateFeedbackDraft({
-        category: 'billing',
+        category: 'improvement',
         title: '😀'.repeat(FEEDBACK_TITLE_MAX_LENGTH),
         content: 'ok',
       }),

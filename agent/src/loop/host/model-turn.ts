@@ -82,6 +82,7 @@ export interface HostModelTurnContext {
 export interface ModelTurnOptions {
   maxAttempts?: number;
   retryBaseDelayMs?: number;
+  maxToolCallsPerStep?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
@@ -356,6 +357,16 @@ export function createHostModelTurn(
       }
       if (!result || result.step_id !== stepId) {
         throw new RunFailure("invalid_frame", "model-step response does not match the requested step_id");
+      }
+      if (
+        options.maxToolCallsPerStep !== undefined &&
+        options.maxToolCallsPerStep > 0 &&
+        result.message.tool_calls.length > options.maxToolCallsPerStep
+      ) {
+        throw new RunFailure(
+          "invalid_value",
+          `model step ${stepId} emitted ${result.message.tool_calls.length} tool calls (limit ${options.maxToolCallsPerStep})`,
+        );
       }
 
       await flushStepEvents(context.events, result, stepId, context.signal, emitOptions);

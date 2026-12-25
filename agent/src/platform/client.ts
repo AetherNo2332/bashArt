@@ -92,6 +92,9 @@ export interface PlatformProfileLimits {
   max_tokens_per_step: number;
   max_cost_microcredits: number;
   context_window: number;
+  max_tool_calls_per_step?: number;
+  max_queue_per_session?: number;
+  max_queue_per_user?: number;
 }
 
 export interface PlatformProfileTool {
@@ -518,11 +521,22 @@ export class PlatformClient implements PlatformPort {
     const ownerActive = requireBool(obj, "owner_active");
     const scopeEnabled = requireBool(obj, "scope_enabled");
     const limitsObj = requireObject(obj["limits"], "limits");
+    const optionalPositiveInt = (field: string): number | undefined => {
+      const value = limitsObj[field];
+      if (value === undefined || value === null) return undefined;
+      return requireInt(limitsObj, field, 1);
+    };
+    const maxToolCallsPerStep = optionalPositiveInt("max_tool_calls_per_step");
+    const maxQueuePerSession = optionalPositiveInt("max_queue_per_session");
+    const maxQueuePerUser = optionalPositiveInt("max_queue_per_user");
     const limits: PlatformProfileLimits = {
       max_steps: requireInt(limitsObj, "max_steps", 1),
       max_tokens_per_step: requireInt(limitsObj, "max_tokens_per_step", 1),
       max_cost_microcredits: requireInt(limitsObj, "max_cost_microcredits", 0),
       context_window: requireInt(limitsObj, "context_window", 1),
+      ...(maxToolCallsPerStep !== undefined ? { max_tool_calls_per_step: maxToolCallsPerStep } : {}),
+      ...(maxQueuePerSession !== undefined ? { max_queue_per_session: maxQueuePerSession } : {}),
+      ...(maxQueuePerUser !== undefined ? { max_queue_per_user: maxQueuePerUser } : {}),
     };
     const models = requireArray(obj, "models").map((item) => {
       const m = requireObject(item, "models[]");

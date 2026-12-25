@@ -69,7 +69,7 @@ export function validateChannelDraft(draft: ChannelDraft): ChannelDraftErrors {
 export const FEEDBACK_CATEGORIES: readonly FeedbackCategory[] = [
   'bug',
   'feature',
-  'billing',
+  'improvement',
   'other',
 ]
 export const FEEDBACK_TITLE_MAX_LENGTH = 120
