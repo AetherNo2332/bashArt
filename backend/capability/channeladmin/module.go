@@ -2,7 +2,6 @@ package channeladmin
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -114,15 +113,6 @@ func (m *Module) CreateChannel(ctx context.Context, actor string, channel api.Ch
 	}
 	now := m.stamp()
 	channel.CreatedAt, channel.UpdatedAt = now, now
-	if channel.ModelsJSON == "" {
-		channel.ModelsJSON = "[]"
-	}
-	if channel.RetiredModelsJSON == "" {
-		channel.RetiredModelsJSON = "[]"
-	}
-	if channel.HeadersJSON == "" {
-		channel.HeadersJSON = "{}"
-	}
 	created, err := m.store.CreateChannel(ctx, channel)
 	if err != nil {
 		return api.Channel{}, err
@@ -238,12 +228,6 @@ func (m *Module) SaveChannelModel(ctx context.Context, actor string, model api.C
 	model.CreatedAt, model.UpdatedAt = now, now
 	if model.PriceCurrency == "" {
 		model.PriceCurrency = "credits"
-	}
-	if model.CapabilityConfigJSON == "" {
-		model.CapabilityConfigJSON = "{}"
-	}
-	if model.TagsJSON == "" {
-		model.TagsJSON = "[]"
 	}
 	saved, err := m.store.SaveChannelModel(ctx, model)
 	if err != nil {
@@ -385,7 +369,7 @@ func (m *Module) ImportUpstreamModels(ctx context.Context, actor, channelID stri
 		model := api.ChannelModel{
 			ID: id, ChannelID: channelID, ModelKey: candidate.ModelKey,
 			DisplayName: candidate.DisplayName, Capability: capability, Protocol: protocol,
-			Enabled: true, PriceCurrency: "credits", CapabilityConfigJSON: "{}", TagsJSON: "[]",
+			Enabled: true, PriceCurrency: "credits",
 			CreatedAt: now, UpdatedAt: now,
 		}
 		stored, err := m.store.SaveChannelModel(ctx, model)
@@ -457,11 +441,7 @@ func (m *Module) SavePriceTier(ctx context.Context, actor string, tier api.Price
 		return api.PriceTier{}, err
 	}
 	tier.SelectorKey = key
-	encoded, marshalErr := json.Marshal(selector)
-	if marshalErr != nil {
-		return api.PriceTier{}, fmt.Errorf("%w: %v", api.ErrInvalidPriceTier, marshalErr)
-	}
-	tier.SelectorJSON = string(encoded)
+	tier.Selector = selector
 	if err := m.pricing.Validate(tier); err != nil {
 		return api.PriceTier{}, err
 	}
@@ -474,9 +454,6 @@ func (m *Module) SavePriceTier(ctx context.Context, actor string, tier api.Price
 	}
 	now := m.stamp()
 	tier.CreatedAt, tier.UpdatedAt = now, now
-	if tier.TokenPriceRulesJSON == "" {
-		tier.TokenPriceRulesJSON = "{}"
-	}
 	saved, err := m.store.SavePriceTier(ctx, tier)
 	if err != nil {
 		return api.PriceTier{}, err
@@ -501,63 +478,12 @@ func (m *Module) DeletePriceTier(ctx context.Context, actor, id string) error {
 	return m.record(ctx, actor, "price_tier.delete", id, "deleted price tier", nil)
 }
 
-// mergePriceTierSelector decodes SelectorJSON explicitly (including attributes
-// and reference-video seconds), overlays the non-zero top-level columns and
-// rejects unknown/conflicting selector fields instead of silently dropping them.
+// mergePriceTierSelector overlays the non-zero top-level tier columns onto the
+// typed selector and validates selector attributes and seconds. Unknown keys
+// are rejected by the strict JSON decoder at the HTTP boundary; this function
+// only guards the selector shape.
 func mergePriceTierSelector(tier api.PriceTier) (api.PriceTierSelector, error) {
-	selector := api.PriceTierSelector{
-		Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds,
-		ProviderModelKey: tier.ProviderModelKey, BillingMode: tier.BillingMode,
-		ReferenceVideo: tier.ReferenceVideoUnitPriceMicrocredits > 0 || tier.ReferenceVideoOutputTokenPriceMicrocredits > 0,
-	}
-	raw := strings.TrimSpace(tier.SelectorJSON)
-	if raw != "" && raw != "null" {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(raw), &fields); err != nil || fields == nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector_json must be a JSON object", api.ErrInvalidPriceTier)
-		}
-		decode := func(dst any, keys ...string) (bool, error) {
-			for _, key := range keys {
-				value, ok := fields[key]
-				if !ok {
-					continue
-				}
-				delete(fields, key)
-				if err := json.Unmarshal(value, dst); err != nil {
-					return false, err
-				}
-				return true, nil
-			}
-			return false, nil
-		}
-		var err error
-		if _, err = decode(&selector.Resolution, "resolution"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector resolution: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.VideoSeconds, "videoSeconds", "video_seconds"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector videoSeconds: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.ProviderModelKey, "providerModelKey", "provider_model_key"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector providerModelKey: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.BillingMode, "billingMode", "billing_mode"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector billingMode: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.ReferenceVideo, "referenceVideo", "reference_video"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector referenceVideo: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.ReferenceSeconds, "referenceSeconds", "reference_seconds"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector referenceSeconds: %v", api.ErrInvalidPriceTier, err)
-		}
-		if _, err = decode(&selector.Attributes, "attributes"); err != nil {
-			return api.PriceTierSelector{}, fmt.Errorf("%w: selector attributes: %v", api.ErrInvalidPriceTier, err)
-		}
-		if len(fields) > 0 {
-			for key := range fields {
-				return api.PriceTierSelector{}, fmt.Errorf("%w: unknown selector field %q", api.ErrInvalidPriceTier, key)
-			}
-		}
-	}
+	selector := tier.Selector
 	if strings.TrimSpace(tier.Resolution) != "" {
 		selector.Resolution = tier.Resolution
 	}
@@ -628,7 +554,7 @@ func (m *Module) ChannelModelAccess(ctx context.Context, channelModelID string) 
 	}
 	return api.ChannelModelAccess{
 		ChannelID: channel.ID, ChannelModelEnabled: model.Enabled, ChannelEnabled: channel.Enabled,
-		CapabilityConfigJSON: model.CapabilityConfigJSON,
+		CapabilityConfig: model.CapabilityConfig,
 	}, nil
 }
 
@@ -922,7 +848,6 @@ func (m *Module) importOneChannel(ctx context.Context, name string, imported api
 		Scope: api.ScopeSystem, Enabled: imported.Enabled, Name: name,
 		SortOrder: imported.SortOrder, BaseURL: imported.BaseURL, APIFormat: imported.APIFormat,
 		ConcurrencyLimit: imported.ConcurrencyLimit, ProxyURL: imported.ProxyURL,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}",
 		CatalogProviderID: imported.CatalogProviderID,
 	}
 	// Reuse URL/name validation without the secret requirement: the envelope is
@@ -959,14 +884,6 @@ func (m *Module) importOneModel(ctx context.Context, channelID string, imported 
 		return api.ChannelModel{}, err
 	}
 	now := m.stamp()
-	tags := imported.TagsJSON
-	if tags == "" {
-		tags = "[]"
-	}
-	caps := imported.CapabilityConfigJSON
-	if caps == "" {
-		caps = "{}"
-	}
 	currency := imported.PriceCurrency
 	if currency == "" {
 		currency = "credits"
@@ -974,23 +891,20 @@ func (m *Module) importOneModel(ctx context.Context, channelID string, imported 
 	model := api.ChannelModel{
 		ID: id, ChannelID: channelID, ModelKey: strings.TrimPrefix(strings.TrimSpace(imported.ModelKey), "models/"),
 		ProviderModelKey: imported.ProviderModelKey, DisplayName: imported.DisplayName, ChannelLabel: imported.ChannelLabel,
-		TagsJSON: tags, Description: imported.Description, Icon: imported.Icon, SortOrder: imported.SortOrder,
+		Tags: imported.Tags, Description: imported.Description, Icon: imported.Icon, SortOrder: imported.SortOrder,
 		Capability: imported.Capability, Protocol: imported.Protocol, BillingMode: imported.BillingMode,
 		UnitPriceMicrocredits: imported.UnitPriceMicrocredits, InputTokenPriceMicrocredits: imported.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: imported.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: imported.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: imported.CacheWriteTokenPriceMicrocredits,
 		PriceConfigured:                  imported.PriceConfigured, Enabled: imported.Enabled, PriceCurrency: currency,
-		CapabilityConfigJSON: caps, ReferenceVideoBilling: imported.ReferenceVideoBilling,
+		CapabilityConfig: imported.CapabilityConfig, ReferenceVideoBilling: imported.ReferenceVideoBilling,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	return m.store.SaveChannelModel(ctx, model)
 }
 
 func (m *Module) importOneTier(ctx context.Context, channelModelID string, imported api.ChannelTransferTier) error {
-	selector, err := decodeTransferSelector(imported.SelectorJSON)
-	if err != nil {
-		return err
-	}
+	selector := imported.Selector
 	if imported.Resolution != "" {
 		selector.Resolution = imported.Resolution
 	}
@@ -1007,10 +921,6 @@ func (m *Module) importOneTier(ctx context.Context, channelModelID string, impor
 	if err != nil {
 		return err
 	}
-	rules := imported.TokenPriceRulesJSON
-	if rules == "" {
-		rules = "{}"
-	}
 	now := m.stamp()
 	id, err := m.newID()
 	if err != nil {
@@ -1018,12 +928,12 @@ func (m *Module) importOneTier(ctx context.Context, channelModelID string, impor
 	}
 	tier := api.PriceTier{
 		ID: id, ChannelModelID: channelModelID, SelectorKey: key,
-		SelectorJSON: imported.SelectorJSON, Resolution: selector.Resolution, VideoSeconds: selector.VideoSeconds,
+		Selector: selector, Resolution: selector.Resolution, VideoSeconds: selector.VideoSeconds,
 		ProviderModelKey: selector.ProviderModelKey, BillingMode: selector.BillingMode,
 		UnitPriceMicrocredits: imported.UnitPriceMicrocredits, InputTokenPriceMicrocredits: imported.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: imported.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: imported.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: imported.CacheWriteTokenPriceMicrocredits,
-		TokenPriceRulesEnabled:           imported.TokenPriceRulesEnabled, TokenPriceRulesJSON: rules,
+		TokenPriceRulesEnabled:           imported.TokenPriceRulesEnabled, TokenPriceRules: imported.TokenPriceRules,
 		ReferenceVideoUnitPriceMicrocredits:        imported.ReferenceVideoUnitPriceMicrocredits,
 		ReferenceVideoOutputTokenPriceMicrocredits: imported.ReferenceVideoOutputTokenPriceMicrocredits,
 		PriceConfigured: imported.PriceConfigured, Enabled: imported.Enabled, PriceVersion: imported.PriceVersion,
@@ -1034,18 +944,6 @@ func (m *Module) importOneTier(ctx context.Context, channelModelID string, impor
 	}
 	_, err = m.store.SavePriceTier(ctx, tier)
 	return err
-}
-
-func decodeTransferSelector(raw string) (api.PriceTierSelector, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "null" || trimmed == "{}" {
-		return api.PriceTierSelector{}, nil
-	}
-	var selector api.PriceTierSelector
-	if err := json.Unmarshal([]byte(trimmed), &selector); err != nil {
-		return api.PriceTierSelector{}, fmt.Errorf("%w: selector: %v", api.ErrInvalidTransfer, err)
-	}
-	return selector, nil
 }
 
 func exportChannel(channel api.Channel) api.ChannelTransferChannel {
@@ -1059,24 +957,24 @@ func exportChannel(channel api.Channel) api.ChannelTransferChannel {
 func exportModel(model api.ChannelModel) api.ChannelTransferModel {
 	return api.ChannelTransferModel{
 		ModelKey: model.ModelKey, ProviderModelKey: model.ProviderModelKey, DisplayName: model.DisplayName,
-		ChannelLabel: model.ChannelLabel, TagsJSON: model.TagsJSON, Description: model.Description, Icon: model.Icon,
+		ChannelLabel: model.ChannelLabel, Tags: model.Tags, Description: model.Description, Icon: model.Icon,
 		SortOrder: model.SortOrder, Capability: model.Capability, Protocol: model.Protocol, BillingMode: model.BillingMode,
 		UnitPriceMicrocredits: model.UnitPriceMicrocredits, InputTokenPriceMicrocredits: model.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: model.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: model.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: model.CacheWriteTokenPriceMicrocredits,
 		PriceConfigured:                  model.PriceConfigured, Enabled: model.Enabled, PriceCurrency: model.PriceCurrency,
-		CapabilityConfigJSON: model.CapabilityConfigJSON, ReferenceVideoBilling: model.ReferenceVideoBilling,
+		CapabilityConfig: model.CapabilityConfig, ReferenceVideoBilling: model.ReferenceVideoBilling,
 	}
 }
 
 func exportTier(tier api.PriceTier) api.ChannelTransferTier {
 	return api.ChannelTransferTier{
-		SelectorJSON: tier.SelectorJSON, Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds,
+		Selector: tier.Selector, Resolution: tier.Resolution, VideoSeconds: tier.VideoSeconds,
 		ProviderModelKey: tier.ProviderModelKey, BillingMode: tier.BillingMode,
 		UnitPriceMicrocredits: tier.UnitPriceMicrocredits, InputTokenPriceMicrocredits: tier.InputTokenPriceMicrocredits,
 		OutputTokenPriceMicrocredits: tier.OutputTokenPriceMicrocredits, CachedTokenPriceMicrocredits: tier.CachedTokenPriceMicrocredits,
 		CacheWriteTokenPriceMicrocredits: tier.CacheWriteTokenPriceMicrocredits,
-		TokenPriceRulesEnabled:           tier.TokenPriceRulesEnabled, TokenPriceRulesJSON: tier.TokenPriceRulesJSON,
+		TokenPriceRulesEnabled:           tier.TokenPriceRulesEnabled, TokenPriceRules: tier.TokenPriceRules,
 		ReferenceVideoUnitPriceMicrocredits:        tier.ReferenceVideoUnitPriceMicrocredits,
 		ReferenceVideoOutputTokenPriceMicrocredits: tier.ReferenceVideoOutputTokenPriceMicrocredits,
 		PriceConfigured: tier.PriceConfigured, Enabled: tier.Enabled, PriceVersion: tier.PriceVersion,

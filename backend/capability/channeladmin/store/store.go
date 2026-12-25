@@ -78,7 +78,7 @@ func (s *S) CreateChannel(ctx context.Context, ch api.ChannelWrite) (api.Channel
 		 revision, created_at, updated_at, deleted_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 		ch.ID, ch.UserID, ch.Scope, ch.Enabled, ch.Name, ch.SortOrder, ch.BaseURL, ch.APIKey, ch.SecretKey,
-		ch.APIFormat, ch.ConcurrencyLimit, ch.ProxyURL, ch.ModelsJSON, ch.RetiredModelsJSON, ch.HeadersJSON,
+		ch.APIFormat, ch.ConcurrencyLimit, ch.ProxyURL, encodeStringSlice(ch.Models), encodeStringSlice(ch.RetiredModels), encodeStringMap(ch.Headers),
 		ch.CatalogProviderID, int64(1), ts(ch.CreatedAt), ts(ch.UpdatedAt))
 	if err != nil {
 		return api.Channel{}, err
@@ -106,8 +106,8 @@ func (s *S) UpdateChannel(ctx context.Context, ch api.ChannelWrite) (api.Channel
 	if ch.SecretKey == "" {
 		ch.SecretKey = creds.SecretKey
 	}
-	if ch.HeadersJSON == "" {
-		ch.HeadersJSON = creds.HeadersJSON
+	if len(ch.Headers) == 0 {
+		ch.Headers = creds.Headers
 	}
 	if ch.CreatedAt.IsZero() {
 		ch.CreatedAt = old.CreatedAt
@@ -125,7 +125,7 @@ func (s *S) UpdateChannel(ctx context.Context, ch api.ChannelWrite) (api.Channel
 		catalog_provider_id=?, revision=?, created_at=?, updated_at=?
 		WHERE id=? AND deleted_at IS NULL`,
 		ch.UserID, ch.Enabled, ch.Name, ch.SortOrder, ch.BaseURL, ch.APIKey, ch.SecretKey, ch.APIFormat,
-		ch.ConcurrencyLimit, ch.ProxyURL, ch.ModelsJSON, ch.RetiredModelsJSON, ch.HeadersJSON,
+		ch.ConcurrencyLimit, ch.ProxyURL, encodeStringSlice(ch.Models), encodeStringSlice(ch.RetiredModels), encodeStringMap(ch.Headers),
 		ch.CatalogProviderID, ch.Revision, ts(ch.CreatedAt), ts(ch.UpdatedAt), ch.ID)
 	if err != nil {
 		return api.Channel{}, err
@@ -219,10 +219,18 @@ func scanChannels(rows tx.Rows) ([]api.Channel, error) {
 			created    string
 			upd        string
 			enabledRaw any
+			modelsRaw  string
+			retiredRaw string
 			err        error
 		)
 		if err := rows.Scan(&c.ID, &c.UserID, &c.Scope, &enabledRaw, &c.Name, &c.SortOrder, &c.BaseURL, &c.APIFormat,
-			&c.ConcurrencyLimit, &c.ProxyURL, &c.ModelsJSON, &c.RetiredModelsJSON, &c.CatalogProviderID, &c.Revision, &created, &upd); err != nil {
+			&c.ConcurrencyLimit, &c.ProxyURL, &modelsRaw, &retiredRaw, &c.CatalogProviderID, &c.Revision, &created, &upd); err != nil {
+			return nil, err
+		}
+		if c.Models, err = decodeStringSlice(modelsRaw); err != nil {
+			return nil, err
+		}
+		if c.RetiredModels, err = decodeStringSlice(retiredRaw); err != nil {
 			return nil, err
 		}
 		if c.Enabled, err = sqldb.BoolDecode(enabledRaw); err != nil {
@@ -272,7 +280,11 @@ func (s *S) Credentials(ctx context.Context, id string) (api.ChannelCredentials,
 		return api.ChannelCredentials{}, api.ErrNotFound
 	}
 	var c api.ChannelCredentials
-	if err := rows.Scan(&c.APIKey, &c.SecretKey, &c.BaseURL, &c.APIFormat, &c.ProxyURL, &c.HeadersJSON); err != nil {
+	var headersRaw string
+	if err := rows.Scan(&c.APIKey, &c.SecretKey, &c.BaseURL, &c.APIFormat, &c.ProxyURL, &headersRaw); err != nil {
+		return api.ChannelCredentials{}, err
+	}
+	if c.Headers, err = decodeStringMap(headersRaw); err != nil {
 		return api.ChannelCredentials{}, err
 	}
 	return c, nil
@@ -312,11 +324,11 @@ func (s *S) SaveChannelModel(ctx context.Context, model api.ChannelModel) (api.C
 			price_configured=?, enabled=?, price_version=?, price_currency=?, capability_config_json=?,
 			capability_version=?, catalog_model_key=?, reference_video_billing=?, revision=?, updated_at=?
 			WHERE id=? AND deleted_at IS NULL`,
-			model.ProviderModelKey, model.DisplayName, model.ChannelLabel, model.TagsJSON, model.Description, model.SortOrder,
+			model.ProviderModelKey, model.DisplayName, model.ChannelLabel, encodeTags(model.Tags), model.Description, model.SortOrder,
 			model.Icon, model.Capability, model.Protocol, model.BillingMode, model.UnitPriceMicrocredits,
 			model.InputTokenPriceMicrocredits, model.OutputTokenPriceMicrocredits, model.CachedTokenPriceMicrocredits,
 			model.CacheWriteTokenPriceMicrocredits, s.boolArg(model.PriceConfigured), s.boolArg(model.Enabled), model.PriceVersion,
-			model.PriceCurrency, model.CapabilityConfigJSON, model.CapabilityVersion, model.CatalogModelKey,
+			model.PriceCurrency, encodeRawMessage(model.CapabilityConfig), model.CapabilityVersion, model.CatalogModelKey,
 			model.ReferenceVideoBilling, model.Revision, ts(model.UpdatedAt), model.ID)
 	} else {
 		_, err = s.exec(ctx, `INSERT INTO channel_models
@@ -327,10 +339,10 @@ func (s *S) SaveChannelModel(ctx context.Context, model api.ChannelModel) (api.C
 			 catalog_model_key, reference_video_billing, revision, created_at, updated_at, deleted_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
 			model.ID, model.ChannelID, model.ModelKey, model.ProviderModelKey, model.DisplayName, model.ChannelLabel,
-			model.TagsJSON, model.Description, model.SortOrder, model.Icon, model.Capability, model.Protocol,
+			encodeTags(model.Tags), model.Description, model.SortOrder, model.Icon, model.Capability, model.Protocol,
 			model.BillingMode, model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits,
 			model.OutputTokenPriceMicrocredits, model.CachedTokenPriceMicrocredits, model.CacheWriteTokenPriceMicrocredits,
-			s.boolArg(model.PriceConfigured), s.boolArg(model.Enabled), model.PriceVersion, model.PriceCurrency, model.CapabilityConfigJSON,
+			s.boolArg(model.PriceConfigured), s.boolArg(model.Enabled), model.PriceVersion, model.PriceCurrency, encodeRawMessage(model.CapabilityConfig),
 			model.CapabilityVersion, model.CatalogModelKey, model.ReferenceVideoBilling, model.Revision, ts(model.CreatedAt), ts(model.UpdatedAt))
 	}
 	if err != nil {
@@ -393,14 +405,21 @@ func scanChannelModels(rows tx.Rows) ([]api.ChannelModel, error) {
 	for rows.Next() {
 		var m api.ChannelModel
 		var created, updated string
+		var tagsRaw, capsRaw string
 		var priceConfiguredRaw, enabledRaw any
 		var err error
 		if err := rows.Scan(&m.ID, &m.ChannelID, &m.ModelKey, &m.ProviderModelKey, &m.DisplayName, &m.ChannelLabel,
-			&m.TagsJSON, &m.Description, &m.SortOrder, &m.Icon, &m.Capability, &m.Protocol, &m.BillingMode,
+			&tagsRaw, &m.Description, &m.SortOrder, &m.Icon, &m.Capability, &m.Protocol, &m.BillingMode,
 			&m.UnitPriceMicrocredits, &m.InputTokenPriceMicrocredits, &m.OutputTokenPriceMicrocredits,
 			&m.CachedTokenPriceMicrocredits, &m.CacheWriteTokenPriceMicrocredits, &priceConfiguredRaw, &enabledRaw,
-			&m.PriceVersion, &m.PriceCurrency, &m.CapabilityConfigJSON, &m.CapabilityVersion,
+			&m.PriceVersion, &m.PriceCurrency, &capsRaw, &m.CapabilityVersion,
 			&m.CatalogModelKey, &m.ReferenceVideoBilling, &m.Revision, &created, &updated); err != nil {
+			return nil, err
+		}
+		if m.Tags, err = decodeTags(tagsRaw); err != nil {
+			return nil, err
+		}
+		if m.CapabilityConfig, err = decodeRawMessage(capsRaw); err != nil {
 			return nil, err
 		}
 		if m.PriceConfigured, err = sqldb.BoolDecode(priceConfiguredRaw); err != nil {
@@ -474,10 +493,10 @@ func (s *S) SavePriceTier(ctx context.Context, tier api.PriceTier) (api.PriceTie
 			token_price_rules_json=?, reference_video_unit_price_microcredits=?,
 			reference_video_output_token_price_microcredits=?, price_configured=?, enabled=?, price_version=?, updated_at=?
 			WHERE id=? AND deleted_at IS NULL`,
-			tier.SelectorJSON, tier.Resolution, tier.VideoSeconds, tier.ProviderModelKey, tier.BillingMode,
+			encodeSelector(tier.Selector), tier.Resolution, tier.VideoSeconds, tier.ProviderModelKey, tier.BillingMode,
 			tier.UnitPriceMicrocredits, tier.InputTokenPriceMicrocredits, tier.OutputTokenPriceMicrocredits,
 			tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits, s.boolArg(tier.TokenPriceRulesEnabled),
-			tier.TokenPriceRulesJSON, tier.ReferenceVideoUnitPriceMicrocredits,
+			encodeRawMessage(tier.TokenPriceRules), tier.ReferenceVideoUnitPriceMicrocredits,
 			tier.ReferenceVideoOutputTokenPriceMicrocredits, s.boolArg(tier.PriceConfigured), s.boolArg(tier.Enabled), tier.PriceVersion,
 			ts(tier.UpdatedAt), tier.ID)
 	} else {
@@ -489,10 +508,10 @@ func (s *S) SavePriceTier(ctx context.Context, tier api.PriceTier) (api.PriceTie
 			 reference_video_output_token_price_microcredits, price_configured, enabled, price_version,
 			 created_at, updated_at, deleted_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-			tier.ID, tier.ChannelModelID, tier.SelectorKey, tier.SelectorJSON, tier.Resolution, tier.VideoSeconds,
+			tier.ID, tier.ChannelModelID, tier.SelectorKey, encodeSelector(tier.Selector), tier.Resolution, tier.VideoSeconds,
 			tier.ProviderModelKey, tier.BillingMode, tier.UnitPriceMicrocredits, tier.InputTokenPriceMicrocredits,
 			tier.OutputTokenPriceMicrocredits, tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits,
-			s.boolArg(tier.TokenPriceRulesEnabled), tier.TokenPriceRulesJSON, tier.ReferenceVideoUnitPriceMicrocredits,
+			s.boolArg(tier.TokenPriceRulesEnabled), encodeRawMessage(tier.TokenPriceRules), tier.ReferenceVideoUnitPriceMicrocredits,
 			tier.ReferenceVideoOutputTokenPriceMicrocredits, s.boolArg(tier.PriceConfigured), s.boolArg(tier.Enabled), tier.PriceVersion,
 			ts(tier.CreatedAt), ts(tier.UpdatedAt))
 	}
@@ -540,14 +559,21 @@ func scanPriceTiers(rows tx.Rows) ([]api.PriceTier, error) {
 	for rows.Next() {
 		var t api.PriceTier
 		var created, updated string
+		var selectorRaw, rulesRaw string
 		var tokenRulesEnabledRaw, priceConfiguredRaw, enabledRaw any
 		var err error
-		if err := rows.Scan(&t.ID, &t.ChannelModelID, &t.SelectorKey, &t.SelectorJSON, &t.Resolution, &t.VideoSeconds,
+		if err := rows.Scan(&t.ID, &t.ChannelModelID, &t.SelectorKey, &selectorRaw, &t.Resolution, &t.VideoSeconds,
 			&t.ProviderModelKey, &t.BillingMode, &t.UnitPriceMicrocredits, &t.InputTokenPriceMicrocredits,
 			&t.OutputTokenPriceMicrocredits, &t.CachedTokenPriceMicrocredits, &t.CacheWriteTokenPriceMicrocredits,
-			&tokenRulesEnabledRaw, &t.TokenPriceRulesJSON, &t.ReferenceVideoUnitPriceMicrocredits,
+			&tokenRulesEnabledRaw, &rulesRaw, &t.ReferenceVideoUnitPriceMicrocredits,
 			&t.ReferenceVideoOutputTokenPriceMicrocredits, &priceConfiguredRaw, &enabledRaw, &t.PriceVersion,
 			&created, &updated); err != nil {
+			return nil, err
+		}
+		if t.Selector, err = decodeSelector(selectorRaw); err != nil {
+			return nil, err
+		}
+		if t.TokenPriceRules, err = decodeRawMessage(rulesRaw); err != nil {
 			return nil, err
 		}
 		if t.TokenPriceRulesEnabled, err = sqldb.BoolDecode(tokenRulesEnabledRaw); err != nil {
@@ -655,14 +681,21 @@ func (s *S) ChannelModelSnapshot(ctx context.Context, includeDisabled bool) ([]a
 	for rows.Next() {
 		var row api.ChannelModelRow
 		var updated string
+		var tagsRaw, capsRaw string
 		var channelEnabledRaw, enabledRaw, priceConfiguredRaw any
 		var err error
 		if err := rows.Scan(&row.ChannelID, &row.ChannelName, &channelEnabledRaw, &row.ChannelModelID,
-			&row.ModelKey, &row.ProviderModelKey, &row.DisplayName, &row.ChannelLabel, &row.TagsJSON, &row.Description,
+			&row.ModelKey, &row.ProviderModelKey, &row.DisplayName, &row.ChannelLabel, &tagsRaw, &row.Description,
 			&row.Icon, &row.Capability, &row.Protocol, &row.BillingMode, &row.UnitPriceMicrocredits,
 			&row.InputTokenPriceMicrocredits, &row.OutputTokenPriceMicrocredits, &row.CachedTokenPriceMicrocredits,
-			&row.CacheWriteTokenPriceMicrocredits, &priceConfiguredRaw, &row.CapabilityConfigJSON, &enabledRaw,
+			&row.CacheWriteTokenPriceMicrocredits, &priceConfiguredRaw, &capsRaw, &enabledRaw,
 			&row.SortOrder, &row.Revision, &updated); err != nil {
+			return nil, err
+		}
+		if row.Tags, err = decodeTags(tagsRaw); err != nil {
+			return nil, err
+		}
+		if row.CapabilityConfig, err = decodeRawMessage(capsRaw); err != nil {
 			return nil, err
 		}
 		if row.ChannelEnabled, err = sqldb.BoolDecode(channelEnabledRaw); err != nil {

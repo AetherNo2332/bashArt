@@ -99,7 +99,7 @@ func TestWriteActorIsCheckedBeforeStore(t *testing.T) {
 	}
 }
 
-func TestSavePriceTierMergesSelectorJSONAttributesAndReferenceSeconds(t *testing.T) {
+func TestSavePriceTierMergesSelectorAttributesAndReferenceSeconds(t *testing.T) {
 	memory := contracttest.NewMemory()
 	module, err := New(memory.Deps())
 	if err != nil {
@@ -116,18 +116,18 @@ func TestSavePriceTierMergesSelectorJSONAttributesAndReferenceSeconds(t *testing
 	}
 	tier, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
 		ChannelModelID: model.ID, Resolution: "1080p", VideoSeconds: 8, BillingMode: "unit",
-		SelectorJSON: `{"attributes":{"voice":"nova","lang":"zh"},"reference_seconds":5}`,
+		Selector: api.PriceTierSelector{
+			Attributes:       map[string]any{"voice": "nova", "lang": "zh"},
+			ReferenceSeconds: 5,
+		},
 		Enabled:      true, PriceConfigured: true,
 	})
 	if err != nil {
 		t.Fatalf("save tier: %v", err)
 	}
-	for _, want := range []string{`"attributes":{"lang":"zh","voice":"nova"}`, `"referenceSeconds":5`, `"referenceVideo":true`} {
+	for _, want := range []string{`"attributes":{"lang":"zh","voice":"nova"}`, `"reference_seconds":5`, `"reference_video":true`} {
 		if !strings.Contains(tier.SelectorKey, want) {
-			t.Fatalf("selector key ignored SelectorJSON content: missing %s in %s", want, tier.SelectorKey)
-		}
-		if !strings.Contains(tier.SelectorJSON, want) {
-			t.Fatalf("canonical selector JSON missing %s: %s", want, tier.SelectorJSON)
+			t.Fatalf("selector key ignored selector content: missing %s in %s", want, tier.SelectorKey)
 		}
 	}
 	selected, err := module.MatchPriceTier(ctx, model.ID, api.PriceTierSelector{
@@ -139,9 +139,9 @@ func TestSavePriceTierMergesSelectorJSONAttributesAndReferenceSeconds(t *testing
 		t.Fatalf("matching selector = %+v err=%v", selected, err)
 	}
 	if _, err := module.SavePriceTier(ctx, "admin", api.PriceTier{
-		ChannelModelID: model.ID, SelectorJSON: `{"unknownField":1}`, Enabled: true,
+		ChannelModelID: model.ID, Selector: api.PriceTierSelector{ReferenceSeconds: -1}, Enabled: true,
 	}); !errors.Is(err, api.ErrInvalidPriceTier) {
-		t.Fatalf("unknown selector field = %v", err)
+		t.Fatalf("negative reference seconds = %v", err)
 	}
 }
 
@@ -173,7 +173,7 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 	const fact = `{"video":{"aspect_ratio":{"values":["16:9"]}}}`
 	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
 		ChannelID: channel.ID, ModelKey: "video-1", Capability: "video", Protocol: "video.ark",
-		CapabilityConfigJSON: fact, Enabled: true,
+		CapabilityConfig: json.RawMessage(fact), Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -182,8 +182,8 @@ func TestChannelModelAccess_ProjectsLiveSystemEnablement(t *testing.T) {
 	if err != nil || access.ChannelID != channel.ID || !access.ChannelEnabled || !access.ChannelModelEnabled {
 		t.Fatalf("access = %+v err=%v", access, err)
 	}
-	if access.CapabilityConfigJSON != fact {
-		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfigJSON, fact)
+	if string(access.CapabilityConfig) != fact {
+		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfig, fact)
 	}
 	if _, err := module.UpdateChannelEnabled(ctx, "admin", channel.ID, false); err != nil {
 		t.Fatal(err)
@@ -231,7 +231,7 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 	// Reflection guard: the projection DTO must stay restricted to non-secret
 	// access facts. Fail loudly if a credential-like field is ever added.
 	want := map[string]bool{
-		"ChannelID": true, "ChannelModelEnabled": true, "ChannelEnabled": true, "CapabilityConfigJSON": true,
+		"ChannelID": true, "ChannelModelEnabled": true, "ChannelEnabled": true, "CapabilityConfig": true,
 	}
 	typ := reflect.TypeOf(api.ChannelModelAccess{})
 	if typ.NumField() != len(want) {
@@ -251,8 +251,8 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 			}
 		}
 	}
-	if f, ok := typ.FieldByName("CapabilityConfigJSON"); !ok || f.Tag.Get("json") != "capability_config_json,omitempty" {
-		t.Fatalf("CapabilityConfigJSON json tag = %q, want capability_config_json,omitempty", f.Tag.Get("json"))
+	if f, ok := typ.FieldByName("CapabilityConfig"); !ok || f.Tag.Get("json") != "capability_config,omitempty" {
+		t.Fatalf("CapabilityConfig json tag = %q, want capability_config,omitempty", f.Tag.Get("json"))
 	}
 
 	const fact = `{"video":{"aspect_ratio":{"values":["16:9","4:3"]}}}`
@@ -263,14 +263,14 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 	}
 	channel, err := module.CreateChannel(ctx, "admin", api.ChannelWrite{
 		Name: "Primary", BaseURL: "https://api.example.com", APIKey: "must-never-leak",
-		SecretKey: "must-never-leak", HeadersJSON: `{"Authorization":"must-never-leak"}`, Enabled: true,
+		SecretKey: "must-never-leak", Headers: map[string]string{"Authorization": "must-never-leak"}, Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	model, err := module.SaveChannelModel(ctx, "admin", api.ChannelModel{
 		ChannelID: channel.ID, ModelKey: "video-fact", Capability: "video", Protocol: "video.ark",
-		CapabilityConfigJSON: fact, Enabled: true,
+		CapabilityConfig: json.RawMessage(fact), Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -279,14 +279,14 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if access.CapabilityConfigJSON != fact {
-		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfigJSON, fact)
+	if string(access.CapabilityConfig) != fact {
+		t.Fatalf("capability fact = %q, want %q", access.CapabilityConfig, fact)
 	}
 	raw, err := json.Marshal(access)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, leaked := range []string{"must-never-leak", "api_key", "secret_key", "headers_json", "authorization"} {
+	for _, leaked := range []string{"must-never-leak", "api_key", "secret_key", "headers", "authorization"} {
 		if strings.Contains(string(raw), leaked) {
 			t.Fatalf("access JSON leaks %q: %s", leaked, raw)
 		}
@@ -295,7 +295,7 @@ func TestChannelModelAccess_ProjectsCapabilityFactWithoutCredentials(t *testing.
 	// Fail-closed: a non-system scope is never projected, even with a valid fact.
 	if _, err := memory.SaveChannelModel(ctx, api.ChannelModel{
 		ID: "cm-outside", ChannelID: "outside-channel", ModelKey: "outside", Capability: "video", Protocol: "video.ark",
-		CapabilityConfigJSON: fact, Enabled: true,
+		CapabilityConfig: json.RawMessage(fact), Enabled: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestImportChannelsCollectsLocatablePartialErrors(t *testing.T) {
 				Models: []api.ChannelTransferModel{{
 					ModelKey: "m1", Capability: "text", Protocol: "p",
 					Tiers: []api.ChannelTransferTier{
-						{SelectorJSON: "{bad", UnitPriceMicrocredits: 1},
+						{Selector: api.PriceTierSelector{ReferenceSeconds: -1}, UnitPriceMicrocredits: 1},
 						{UnitPriceMicrocredits: -1},
 						{UnitPriceMicrocredits: 10, Enabled: true},
 					},

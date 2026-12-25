@@ -16,7 +16,7 @@ func seedBatchSQLite(t *testing.T, s *S, now time.Time) (map[string]api.ChannelM
 		_, err := s.CreateChannel(ctx, api.ChannelWrite{
 			ID: id, Scope: api.ScopeSystem, Enabled: true, Name: "Channel " + id,
 			BaseURL: "https://api.example.com", APIKey: "secret-" + id, SecretKey: "secret-key-" + id,
-			HeadersJSON: `{"Authorization":"Bearer secret"}`, CreatedAt: now, UpdatedAt: now,
+			Headers: map[string]string{"Authorization": "Bearer secret"}, CreatedAt: now, UpdatedAt: now,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -38,7 +38,7 @@ func seedBatchSQLite(t *testing.T, s *S, now time.Time) (map[string]api.ChannelM
 		}
 		models[spec.id] = model
 		tier, err := s.SavePriceTier(ctx, api.PriceTier{
-			ID: "tier-" + spec.id, ChannelModelID: spec.id, SelectorKey: "{}", SelectorJSON: "{}",
+			ID: "tier-" + spec.id, ChannelModelID: spec.id, SelectorKey: "{}", Selector: api.PriceTierSelector{},
 			Enabled: true, UnitPriceMicrocredits: 99, CreatedAt: now, UpdatedAt: now,
 		})
 		if err != nil {
@@ -71,7 +71,7 @@ func TestStoreDuplicateChannelIsCredentialFreeAndTransactional(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if creds.APIKey != "" || creds.SecretKey != "" || creds.HeadersJSON != "{}" || creds.BaseURL != "https://api.example.com" {
+	if creds.APIKey != "" || creds.SecretKey != "" || len(creds.Headers) != 0 || creds.BaseURL != "https://api.example.com" {
 		t.Fatalf("duplicate exposed credentials: %+v", creds)
 	}
 	models, err := s.ChannelModels(ctx, "c-copy", true)

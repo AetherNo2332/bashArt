@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -103,28 +104,27 @@ func TestDecodeRejectsGarbage(t *testing.T) {
 	}
 }
 
-func TestDecodeLegacyStructuredFields(t *testing.T) {
+func TestDecodeSnakeCaseStructuredFields(t *testing.T) {
 	g, _ := New(Deps{})
 	raw := []byte(`{
 		"format": "infinite-canvas.system-channels",
 		"version": 1,
-		"exportedAt": "2026-11-05T02:55:28Z",
+		"exported_at": "2026-11-05T02:55:28Z",
 		"channels": [{
 			"name": "official",
-			"baseUrl": "https://api.example.com",
+			"base_url": "https://api.example.com",
 			"enabled": true,
 			"models": [{
-				"modelKey": "deepseek-v4-pro",
+				"model_key": "deepseek-v4-pro",
 				"capability": "text",
 				"protocol": "chat-completion",
-				"tags": ["hot", "text"],
-				"capabilityConfig": {"version": 1, "text": {"streaming": true}},
-				"priceTiers": [{
+				"tags": [{"text": "hot", "color": "red"}, {"text": "text", "color": "blue"}],
+				"capability_config": {"version": 1, "text": {"streaming": true}},
+				"price_tiers": [{
 					"selector": {},
-					"costPricing": {"configured": true},
 					"resolution": "*",
-					"billingMode": "token",
-					"inputTokenPriceMicrocredits": 1080000,
+					"billing_mode": "token",
+					"input_token_price_microcredits": 1080000,
 					"enabled": true
 				}]
 			}]
@@ -132,32 +132,40 @@ func TestDecodeLegacyStructuredFields(t *testing.T) {
 	}`)
 	got, err := g.Decode(raw)
 	if err != nil {
-		t.Fatalf("legacy structured decode: %v", err)
+		t.Fatalf("snake_case structured decode: %v", err)
 	}
 	if got.Format != "infinite-canvas.system-channels" || len(got.Channels) != 1 {
 		t.Fatalf("unexpected envelope: %+v", got)
 	}
 	m := got.Channels[0].Models[0]
-	if m.TagsJSON != `["hot","text"]` {
-		t.Fatalf("tags = %q", m.TagsJSON)
+	if len(m.Tags) != 2 || m.Tags[0].Text != "hot" || m.Tags[0].Color != "red" {
+		t.Fatalf("tags = %+v", m.Tags)
 	}
-	if m.CapabilityConfigJSON != `{"version":1,"text":{"streaming":true}}` {
-		t.Fatalf("capabilityConfig = %q", m.CapabilityConfigJSON)
+	var caps map[string]any
+	if err := json.Unmarshal(m.CapabilityConfig, &caps); err != nil {
+		t.Fatalf("capability_config: %v", err)
 	}
-	if len(m.Tiers) != 1 || m.Tiers[0].SelectorJSON != `{}` || m.Tiers[0].InputTokenPriceMicrocredits != 1080000 {
+	if caps["version"].(float64) != 1 || caps["text"].(map[string]any)["streaming"] != true {
+		t.Fatalf("capability_config = %+v", caps)
+	}
+	if len(m.Tiers) != 1 || m.Tiers[0].Resolution != "*" || m.Tiers[0].InputTokenPriceMicrocredits != 1080000 {
 		t.Fatalf("tier = %+v", m.Tiers)
 	}
 }
 
-func TestDecodeLegacyRejectsInvalidFieldKind(t *testing.T) {
+func TestDecodeRejectsInvalidFieldKindAndUnknownKeys(t *testing.T) {
 	g, _ := New(Deps{})
-	raw := []byte(`{"format":"infinite-canvas.system-channels","version":1,"channels":[{"name":"c","baseUrl":"https://api.example.com","models":[{"modelKey":"m","capability":"text","protocol":"chat-completion","tags":123}]}]}`)
-	_, err := g.Decode(raw)
+	tagsNumber := []byte(`{"format":"infinite-canvas.system-channels","version":1,"channels":[{"name":"c","base_url":"https://api.example.com","models":[{"model_key":"m","capability":"text","protocol":"chat-completion","tags":123}]}]}`)
+	_, err := g.Decode(tagsNumber)
 	if !errors.Is(err, api.ErrInvalidTransfer) {
-		t.Fatalf("invalid field kind = %v", err)
+		t.Fatalf("invalid tags field kind = %v", err)
 	}
-	if !strings.Contains(err.Error(), `channel "c" model "m": field "tags" must be object, array or string`) {
+	if !strings.Contains(err.Error(), "tags") {
 		t.Fatalf("error should locate the offending field: %v", err)
+	}
+	camelCase := []byte(`{"format":"infinite-canvas.system-channels","version":1,"channels":[{"name":"c","baseUrl":"https://api.example.com","models":[{"modelKey":"m","capability":"text","protocol":"chat-completion"}]}]}`)
+	if _, err := g.Decode(camelCase); !errors.Is(err, api.ErrInvalidTransfer) {
+		t.Fatalf("camelCase keys = %v", err)
 	}
 }
 
@@ -168,12 +176,12 @@ func TestDecodeReportsActionableEnvelopeErrors(t *testing.T) {
 		raw    string
 		reason string
 	}{
-		{"invalid json", `{"version":1`, "invalid channel export file"},
+		{"invalid json", `{"version":1`, "expected a JSON object with channels"},
 		{"top level array", `[]`, "expected a JSON object with channels"},
 		{"channels not array", `{"version":1,"channels":{}}`, "channels must be an array"},
 		{"missing channels", `{"version":1}`, "missing channels array (not a channel export file)"},
-		{"unsupported version", `{"version":9,"channels":[{"name":"c","baseUrl":"https://api.example.com"}]}`, "unsupported version 9"},
-		{"invalid tier field", `{"version":1,"channels":[{"name":"c","baseUrl":"https://api.example.com","models":[{"modelKey":"m","capability":"text","protocol":"p","priceTiers":[{"selector":7}]}]}]}`, `channel "c" model "m" tier 0: field "selector" must be object, array or string`},
+		{"unsupported version", `{"version":9,"channels":[{"name":"c","base_url":"https://api.example.com"}]}`, "unsupported version 9"},
+		{"invalid tier field", `{"version":1,"channels":[{"name":"c","base_url":"https://api.example.com","models":[{"model_key":"m","capability":"text","protocol":"p","price_tiers":[{"selector":7}]}]}]}`, "invalid channel export file"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

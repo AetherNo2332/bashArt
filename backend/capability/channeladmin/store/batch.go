@@ -45,7 +45,7 @@ func (s *S) DuplicateChannel(ctx context.Context, sourceID, newID, name string, 
 			VALUES (?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, '{}', ?, 1, ?, ?, NULL)`,
 			newID, source.UserID, source.Scope, sqldb.BoolArg(source.Enabled, dialect), name,
 			source.SortOrder, source.BaseURL, source.APIFormat, source.ConcurrencyLimit,
-			source.ProxyURL, source.ModelsJSON, source.RetiredModelsJSON,
+			source.ProxyURL, encodeStringSlice(source.Models), encodeStringSlice(source.RetiredModels),
 			source.CatalogProviderID, stamp, stamp)
 		if err != nil {
 			if sqldb.IsUniqueViolation(err) {
@@ -79,12 +79,12 @@ func (s *S) DuplicateChannel(ctx context.Context, sourceID, newID, name string, 
 				 catalog_model_key, reference_video_billing, revision, created_at, updated_at, deleted_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NULL)`,
 				modelID, newID, model.ModelKey, model.ProviderModelKey, model.DisplayName, model.ChannelLabel,
-				model.TagsJSON, model.Description, model.SortOrder, model.Icon, model.Capability, model.Protocol,
+				encodeTags(model.Tags), model.Description, model.SortOrder, model.Icon, model.Capability, model.Protocol,
 				model.BillingMode, model.UnitPriceMicrocredits, model.InputTokenPriceMicrocredits,
 				model.OutputTokenPriceMicrocredits, model.CachedTokenPriceMicrocredits,
 				model.CacheWriteTokenPriceMicrocredits, sqldb.BoolArg(model.PriceConfigured, dialect),
 				sqldb.BoolArg(model.Enabled, dialect), model.PriceVersion, model.PriceCurrency,
-				model.CapabilityConfigJSON, model.CapabilityVersion, model.CatalogModelKey,
+				encodeRawMessage(model.CapabilityConfig), model.CapabilityVersion, model.CatalogModelKey,
 				model.ReferenceVideoBilling, stamp, stamp)
 			if err != nil {
 				if sqldb.IsUniqueViolation(err) {
@@ -118,11 +118,11 @@ func (s *S) DuplicateChannel(ctx context.Context, sourceID, newID, name string, 
 					 reference_video_output_token_price_microcredits, price_configured, enabled, price_version,
 					 created_at, updated_at, deleted_at)
 					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-					tierID, modelID, tier.SelectorKey, tier.SelectorJSON, tier.Resolution, tier.VideoSeconds,
+					tierID, modelID, tier.SelectorKey, encodeSelector(tier.Selector), tier.Resolution, tier.VideoSeconds,
 					tier.ProviderModelKey, tier.BillingMode, tier.UnitPriceMicrocredits,
 					tier.InputTokenPriceMicrocredits, tier.OutputTokenPriceMicrocredits,
 					tier.CachedTokenPriceMicrocredits, tier.CacheWriteTokenPriceMicrocredits,
-					sqldb.BoolArg(tier.TokenPriceRulesEnabled, dialect), tier.TokenPriceRulesJSON,
+					sqldb.BoolArg(tier.TokenPriceRulesEnabled, dialect), encodeRawMessage(tier.TokenPriceRules),
 					tier.ReferenceVideoUnitPriceMicrocredits, tier.ReferenceVideoOutputTokenPriceMicrocredits,
 					sqldb.BoolArg(tier.PriceConfigured, dialect), sqldb.BoolArg(tier.Enabled, dialect),
 					tier.PriceVersion, stamp, stamp)

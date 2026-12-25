@@ -52,14 +52,17 @@ func (f *fakeDirectory) ChannelModelHealth(context.Context, string) ([]api.Chann
 }
 
 type fakeAdmin struct {
-	createCalls   int
-	toggleActor   string
-	toggleID      string
-	toggleEnabled bool
-	importedFile  api.ChannelTransferFile
-	importResult  api.ChannelTransferResult
-	importErr     error
-	exportIDs     []string
+	createCalls    int
+	toggleActor    string
+	toggleID       string
+	toggleEnabled  bool
+	importedFile   api.ChannelTransferFile
+	importResult   api.ChannelTransferResult
+	importErr      error
+	exportIDs      []string
+	saveTierCalls  int
+	lastTier       api.PriceTier
+	saveModelCalls int
 }
 
 func (f *fakeAdmin) CreateChannel(context.Context, string, api.ChannelWrite) (api.Channel, error) {
@@ -77,10 +80,13 @@ func (f *fakeAdmin) UpdateConcurrencyLimit(context.Context, string, string, int)
 	return api.Channel{}, nil
 }
 func (f *fakeAdmin) SaveChannelModel(context.Context, string, api.ChannelModel) (api.ChannelModel, error) {
+	f.saveModelCalls++
 	return api.ChannelModel{}, nil
 }
 func (f *fakeAdmin) DeleteChannelModel(context.Context, string, string) error { return nil }
-func (f *fakeAdmin) SavePriceTier(context.Context, string, api.PriceTier) (api.PriceTier, error) {
+func (f *fakeAdmin) SavePriceTier(_ context.Context, _ string, tier api.PriceTier) (api.PriceTier, error) {
+	f.saveTierCalls++
+	f.lastTier = tier
 	return api.PriceTier{}, nil
 }
 func (f *fakeAdmin) DeletePriceTier(context.Context, string, string) error { return nil }
@@ -269,7 +275,7 @@ func TestServeHTTPReadDoesNotExposeSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := rec.Body.String()
-	for _, key := range []string{"api_key", "secret_key", "headers_json"} {
+	for _, key := range []string{"api_key", "secret_key", "headers"} {
 		if strings.Contains(body, key) {
 			t.Fatalf("display JSON contains %q: %s", key, body)
 		}
@@ -337,7 +343,7 @@ func TestServeHTTPImportChannels(t *testing.T) {
 	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
 		return "admin-1", nil
 	}})
-	body := `{"format":"yingce.system-channels","version":1,"channels":[{"name":"legacy","baseUrl":"https://api.example.com","models":[]}]}`
+	body := `{"format":"yingce.system-channels","version":1,"channels":[{"name":"legacy","base_url":"https://api.example.com","models":[]}]}`
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channels/import", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
@@ -359,23 +365,23 @@ func TestServeHTTPImportWrongMethod(t *testing.T) {
 	}
 }
 
-func TestServeHTTPImportNormalizesLegacyStructuredFields(t *testing.T) {
+func TestServeHTTPImportAcceptsSnakeCaseStructuredFields(t *testing.T) {
 	admin := &fakeAdmin{}
 	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
 		return "admin-1", nil
 	}})
-	body := `{"format":"infinite-canvas.system-channels","version":1,"exportedAt":"2026-11-05T02:55:28Z","channels":[{"name":"official","baseUrl":"https://api.example.com","models":[{"modelKey":"m1","capability":"text","protocol":"chat-completion","tags":["hot"],"capabilityConfig":{"version":1},"priceTiers":[{"selector":{},"tokenPriceRules":{},"unitPriceMicrocredits":10}]}]}]}`
+	body := `{"format":"infinite-canvas.system-channels","version":1,"exported_at":"2026-11-05T02:55:28Z","channels":[{"name":"official","base_url":"https://api.example.com","models":[{"model_key":"m1","capability":"text","protocol":"chat-completion","tags":[{"text":"hot","color":"red"}],"capability_config":{"version":1},"price_tiers":[{"selector":{},"token_price_rules":{},"unit_price_microcredits":10}]}]}]}`
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channels/import", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	model := admin.importedFile.Channels[0].Models[0]
-	if model.TagsJSON != `["hot"]` || model.CapabilityConfigJSON != `{"version":1}` {
-		t.Fatalf("legacy fields were not normalized: %+v", model)
+	if len(model.Tags) != 1 || model.Tags[0].Text != "hot" || string(model.CapabilityConfig) != `{"version":1}` {
+		t.Fatalf("structured fields were not decoded: %+v", model)
 	}
-	if len(model.Tiers) != 1 || model.Tiers[0].SelectorJSON != `{}` || model.Tiers[0].TokenPriceRulesJSON != `{}` {
-		t.Fatalf("legacy tier fields were not normalized: %+v", model.Tiers)
+	if len(model.Tiers) != 1 || model.Tiers[0].Selector.Resolution != "" || string(model.Tiers[0].TokenPriceRules) != `{}` {
+		t.Fatalf("structured tier fields were not decoded: %+v", model.Tiers)
 	}
 }
 
@@ -386,12 +392,12 @@ func TestServeHTTPImportReportsConcreteDecodeReasons(t *testing.T) {
 		status int
 		reason string
 	}{
-		{"invalid json", `{"version":1`, http.StatusBadRequest, "invalid channel export file"},
+		{"invalid json", `{"version":1`, http.StatusBadRequest, "expected a JSON object with channels"},
 		{"top level array", `[]`, http.StatusBadRequest, "expected a JSON object with channels"},
 		{"channels not array", `{"version":1,"channels":{}}`, http.StatusBadRequest, "channels must be an array"},
 		{"not a channel export", `{"hello":"world"}`, http.StatusBadRequest, "missing channels array (not a channel export file)"},
-		{"unsupported version", `{"version":2,"channels":[{"name":"c","baseUrl":"https://api.example.com"}]}`, http.StatusBadRequest, "unsupported version 2"},
-		{"invalid legacy field kind", `{"version":1,"channels":[{"name":"c","baseUrl":"https://api.example.com","models":[{"modelKey":"m","capability":"text","protocol":"p","tags":123}]}]}`, http.StatusBadRequest, `channel "c" model "m": field "tags" must be object, array or string`},
+		{"unsupported version", `{"version":2,"channels":[{"name":"c","base_url":"https://api.example.com"}]}`, http.StatusBadRequest, "unsupported version 2"},
+		{"invalid field kind", `{"version":1,"channels":[{"name":"c","base_url":"https://api.example.com","models":[{"model_key":"m","capability":"text","protocol":"p","tags":123}]}]}`, http.StatusBadRequest, "invalid channel export file"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -437,7 +443,7 @@ func TestServeHTTPImportPreservesPartialErrors(t *testing.T) {
 	h, _ := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
 		return "admin-1", nil
 	}})
-	body := `{"format":"bashart.system-channels","version":1,"channels":[{"name":"good","baseUrl":"https://api.example.com","models":[{"modelKey":"m1","capability":"text","protocol":"p"}]}]}`
+	body := `{"format":"bashart.system-channels","version":1,"channels":[{"name":"good","base_url":"https://api.example.com","models":[{"model_key":"m1","capability":"text","protocol":"p"}]}]}`
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channels/import", strings.NewReader(body)))
 	if rec.Code != http.StatusOK {
@@ -449,5 +455,62 @@ func TestServeHTTPImportPreservesPartialErrors(t *testing.T) {
 	}
 	if len(result.Errors) != 2 || result.Errors[0] != admin.importResult.Errors[0] || result.Errors[1] != admin.importResult.Errors[1] {
 		t.Fatalf("partial errors lost: %+v", result.Errors)
+	}
+}
+
+// TestServeHTTPPriceTierRejectsUnknownAndLegacyFields pins the strict JSON
+// decoder at the HTTP boundary: snake_case structured selector fields decode
+// into the typed DTO, while camelCase unknown keys and the legacy *_json wire
+// names are rejected with 400 before the admin is invoked.
+func TestServeHTTPPriceTierRejectsUnknownAndLegacyFields(t *testing.T) {
+	admin := &fakeAdmin{}
+	h, err := New(Deps{Directory: &fakeDirectory{}, Admin: admin, Authorize: func(context.Context, *http.Request) (string, error) {
+		return "admin-1", nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Happy path: the new snake_case structured selector decodes and reaches
+	// the admin.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/price-tiers", strings.NewReader(
+		`{"channel_model_id":"m1","selector":{"video_seconds":8,"resolution":"1080p"},"unit_price_microcredits":10}`)))
+	if rec.Code != http.StatusOK || admin.saveTierCalls != 1 {
+		t.Fatalf("happy status=%d calls=%d body=%s", rec.Code, admin.saveTierCalls, rec.Body.String())
+	}
+	if admin.lastTier.ChannelModelID != "m1" || admin.lastTier.Selector.VideoSeconds != 8 || admin.lastTier.Selector.Resolution != "1080p" {
+		t.Fatalf("decoded tier=%+v", admin.lastTier)
+	}
+
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"camelCase selector key", `{"channel_model_id":"m1","selector":{"videoSeconds":8},"unit_price_microcredits":10}`},
+		{"legacy selector_json field", `{"channel_model_id":"m1","selector_json":"{}","unit_price_microcredits":10}`},
+		{"legacy token_price_rules_json field", `{"channel_model_id":"m1","selector":{},"token_price_rules_json":"{}","unit_price_microcredits":10}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := admin.saveTierCalls
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/price-tiers", strings.NewReader(tc.body)))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if admin.saveTierCalls != before {
+				t.Fatalf("admin called on rejected body: calls=%d", admin.saveTierCalls)
+			}
+		})
+	}
+
+	// Channel model write: legacy tags_json / capability_config_json unknown
+	// fields are rejected at the same strict decoder boundary.
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/channel-models", strings.NewReader(
+		`{"channel_id":"c1","model_key":"m1","tags_json":"[]","capability_config_json":"{}"}`)))
+	if rec.Code != http.StatusBadRequest || admin.saveModelCalls != 0 {
+		t.Fatalf("legacy model fields status=%d calls=%d body=%s", rec.Code, admin.saveModelCalls, rec.Body.String())
 	}
 }

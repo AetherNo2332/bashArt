@@ -28,19 +28,19 @@ func (t *T) Normalize(selector api.PriceTierSelector) (string, error) {
 		payload["resolution"] = value
 	}
 	if selector.VideoSeconds > 0 {
-		payload["videoSeconds"] = selector.VideoSeconds
+		payload["video_seconds"] = selector.VideoSeconds
 	}
 	if value := strings.TrimSpace(selector.ProviderModelKey); value != "" {
-		payload["providerModelKey"] = value
+		payload["provider_model_key"] = value
 	}
 	if value := strings.ToLower(strings.TrimSpace(selector.BillingMode)); value != "" {
-		payload["billingMode"] = value
+		payload["billing_mode"] = value
 	}
 	if selector.ReferenceVideo {
-		payload["referenceVideo"] = true
+		payload["reference_video"] = true
 	}
 	if selector.ReferenceSeconds > 0 {
-		payload["referenceSeconds"] = selector.ReferenceSeconds
+		payload["reference_seconds"] = selector.ReferenceSeconds
 	}
 	if len(selector.Attributes) > 0 {
 		payload["attributes"] = canonicalMap(selector.Attributes)

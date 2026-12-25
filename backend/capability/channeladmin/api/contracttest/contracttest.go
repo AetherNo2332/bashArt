@@ -86,7 +86,7 @@ func (m *Memory) CreateChannel(_ context.Context, ch api.ChannelWrite) (api.Chan
 func displayOf(ch api.ChannelWrite) api.Channel {
 	return api.Channel{ID: ch.ID, UserID: ch.UserID, Scope: ch.Scope, Enabled: ch.Enabled, Name: ch.Name,
 		SortOrder: ch.SortOrder, BaseURL: ch.BaseURL, APIFormat: ch.APIFormat, ConcurrencyLimit: ch.ConcurrencyLimit,
-		ProxyURL: ch.ProxyURL, ModelsJSON: ch.ModelsJSON, RetiredModelsJSON: ch.RetiredModelsJSON,
+		ProxyURL: ch.ProxyURL, Models: ch.Models, RetiredModels: ch.RetiredModels,
 		CatalogProviderID: ch.CatalogProviderID, Revision: ch.Revision, CreatedAt: ch.CreatedAt, UpdatedAt: ch.UpdatedAt}
 }
 
@@ -104,8 +104,8 @@ func (m *Memory) UpdateChannel(_ context.Context, ch api.ChannelWrite) (api.Chan
 	if ch.SecretKey == "" {
 		ch.SecretKey = old.SecretKey
 	}
-	if ch.HeadersJSON == "" {
-		ch.HeadersJSON = old.HeadersJSON
+	if len(ch.Headers) == 0 {
+		ch.Headers = old.Headers
 	}
 	ch.Revision = old.Revision + 1
 	if ch.Revision < 1 {
@@ -196,7 +196,7 @@ func (m *Memory) Credentials(_ context.Context, id string) (api.ChannelCredentia
 		return api.ChannelCredentials{}, api.ErrNotFound
 	}
 	return api.ChannelCredentials{APIKey: ch.APIKey, SecretKey: ch.SecretKey, BaseURL: ch.BaseURL,
-		APIFormat: ch.APIFormat, ProxyURL: ch.ProxyURL, HeadersJSON: ch.HeadersJSON}, nil
+		APIFormat: ch.APIFormat, ProxyURL: ch.ProxyURL, Headers: ch.Headers}, nil
 }
 
 // SaveChannelModel implements api.Store.
@@ -254,7 +254,7 @@ func (m *Memory) ChannelModelAccess(_ context.Context, channelModelID string) (a
 	}
 	return api.ChannelModelAccess{
 		ChannelID: channel.ID, ChannelModelEnabled: model.Enabled, ChannelEnabled: channel.Enabled,
-		CapabilityConfigJSON: model.CapabilityConfigJSON,
+		CapabilityConfig: model.CapabilityConfig,
 	}, nil
 }
 
@@ -287,12 +287,12 @@ func (m *Memory) ChannelModelSnapshot(_ context.Context, includeDisabled bool) (
 		out = append(out, api.ChannelModelRow{
 			ChannelID: channel.ID, ChannelName: channel.Name, ChannelEnabled: channel.Enabled,
 			ChannelModelID: model.ID, ModelKey: model.ModelKey, ProviderModelKey: model.ProviderModelKey,
-			DisplayName: model.DisplayName, ChannelLabel: model.ChannelLabel, TagsJSON: model.TagsJSON,
+			DisplayName: model.DisplayName, ChannelLabel: model.ChannelLabel, Tags: model.Tags,
 			Description: model.Description, Icon: model.Icon, Capability: model.Capability, Protocol: model.Protocol,
 			BillingMode: model.BillingMode, UnitPriceMicrocredits: model.UnitPriceMicrocredits,
 			InputTokenPriceMicrocredits: model.InputTokenPriceMicrocredits, OutputTokenPriceMicrocredits: model.OutputTokenPriceMicrocredits,
 			CachedTokenPriceMicrocredits: model.CachedTokenPriceMicrocredits, CacheWriteTokenPriceMicrocredits: model.CacheWriteTokenPriceMicrocredits,
-			PriceConfigured: model.PriceConfigured, CapabilityConfigJSON: model.CapabilityConfigJSON,
+			PriceConfigured: model.PriceConfigured, CapabilityConfig: model.CapabilityConfig,
 			Enabled: model.Enabled, SortOrder: model.SortOrder, Revision: model.Revision, UpdatedAt: model.UpdatedAt,
 		})
 	}
@@ -548,7 +548,7 @@ func (m *Memory) DuplicateChannel(_ context.Context, sourceID, newID, name strin
 	}
 	copyCh := source
 	copyCh.ID, copyCh.Name = newID, name
-	copyCh.APIKey, copyCh.SecretKey, copyCh.HeadersJSON = "", "", "{}"
+	copyCh.APIKey, copyCh.SecretKey, copyCh.Headers = "", "", nil
 	copyCh.Revision, copyCh.CreatedAt, copyCh.UpdatedAt = 1, now, now
 
 	modelIDs := make([]string, 0)
@@ -813,7 +813,7 @@ func Run[T any](t *testing.T, newModule func(api.Deps) (T, error), adapt func(T)
 		b, memory := build()
 		created, err := b.Admin.CreateChannel(ctx, "admin-1", api.ChannelWrite{
 			Name: "Primary", BaseURL: "https://api.example.com", APIKey: "sk-live-secret", SecretKey: "signing-secret",
-			HeadersJSON: `{"Authorization":"Bearer secret"}`, Enabled: true,
+			Headers: map[string]string{"Authorization": "Bearer secret"}, Enabled: true,
 		})
 		if err != nil {
 			t.Fatalf("create: %v", err)

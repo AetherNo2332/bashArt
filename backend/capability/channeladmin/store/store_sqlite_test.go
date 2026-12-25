@@ -47,10 +47,10 @@ func TestStore_ChannelModelHealthAggregate(t *testing.T) {
 	db := openSQLite(t)
 	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://a.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://a.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: true, Name: "Backup", BaseURL: "https://b.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: true, Name: "Backup", BaseURL: "https://b.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	logs := []api.ApiCallLog{
@@ -128,8 +128,8 @@ func TestStore_ChannelCRUDAndSecretIsolation(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	created, err := s.CreateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com",
-		APIKey: "sk-live", SecretKey: "sign-secret", HeadersJSON: `{"Authorization":"Bearer x"}`,
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", CreatedAt: now, UpdatedAt: now,
+		APIKey: "sk-live", SecretKey: "sign-secret", Headers: map[string]string{"Authorization": "Bearer x"},
+		Models: []string{}, RetiredModels: []string{}, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -147,7 +147,7 @@ func TestStore_ChannelCRUDAndSecretIsolation(t *testing.T) {
 	// An admin update without secrets keeps the old protected values.
 	updated, err := s.UpdateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Renamed", BaseURL: "https://api.example.com",
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", UpdatedAt: now.Add(time.Hour),
+		Models: []string{}, RetiredModels: []string{}, UpdatedAt: now.Add(time.Hour),
 	})
 	if err != nil || updated.Name != "Renamed" {
 		t.Fatalf("update = %+v err=%v", updated, err)
@@ -179,7 +179,7 @@ func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing
 	db := openSQLite(t)
 	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "P", BaseURL: "https://api.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "P", BaseURL: "https://api.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	model := api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1", Capability: "video", Protocol: "acme", Enabled: true, CreatedAt: now, UpdatedAt: now}
@@ -214,7 +214,7 @@ func TestStore_ActivePartialUniqueIndexesAllowRecreateAfterSoftDelete(t *testing
 	if _, err := s.SaveChannelModel(ctx, model); err != nil {
 		t.Fatalf("recreate after soft-delete: %v", err)
 	}
-	tier := api.PriceTier{ID: "t1", ChannelModelID: saved.ID, SelectorKey: `{"resolution":"1080p"}`, SelectorJSON: `{}`, Enabled: true, PriceVersion: 1, CreatedAt: now, UpdatedAt: now}
+	tier := api.PriceTier{ID: "t1", ChannelModelID: saved.ID, SelectorKey: `{"resolution":"1080p"}`, Selector: api.PriceTierSelector{}, Enabled: true, PriceVersion: 1, CreatedAt: now, UpdatedAt: now}
 	savedTier, err := s.SavePriceTier(ctx, tier)
 	if err != nil {
 		t.Fatal(err)
@@ -235,10 +235,10 @@ func TestStore_SnapshotHealthToggleAndReorder(t *testing.T) {
 	db := openSQLite(t)
 	s := newStore(t, db)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: false, Name: "Backup", BaseURL: "https://backup.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: false, Name: "Backup", BaseURL: "https://backup.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	m1, err := s.SaveChannelModel(ctx, api.ChannelModel{ID: "m1", ChannelID: "c1", ModelKey: "video-1", Capability: "video", Protocol: "acme.video.v1", Enabled: true, CreatedAt: now, UpdatedAt: now})
@@ -326,7 +326,7 @@ func TestStore_ChannelAndModelRevisionProgression(t *testing.T) {
 	// 渠道：创建 revision=1，更新 / 启停 / 改并发各递增一次。
 	created, err := s.CreateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://api.example.com",
-		APIKey: "sk-live", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now,
+		APIKey: "sk-live", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now,
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -336,7 +336,7 @@ func TestStore_ChannelAndModelRevisionProgression(t *testing.T) {
 	}
 	updated, err := s.UpdateChannel(ctx, api.ChannelWrite{
 		ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Renamed", BaseURL: "https://api.example.com",
-		ModelsJSON: "[]", RetiredModelsJSON: "[]", UpdatedAt: now.Add(time.Hour),
+		Models: []string{}, RetiredModels: []string{}, UpdatedAt: now.Add(time.Hour),
 	})
 	if err != nil || updated.Revision != 2 {
 		t.Fatalf("update = %+v err=%v", updated, err)
@@ -569,13 +569,13 @@ func TestStore_ChannelNamesByIDsBatch(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t, openSQLite(t))
 	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://a.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c1", Scope: api.ScopeSystem, Enabled: true, Name: "Primary", BaseURL: "https://a.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: true, Name: "Backup", BaseURL: "https://b.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c2", Scope: api.ScopeSystem, Enabled: true, Name: "Backup", BaseURL: "https://b.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c3", Scope: api.ScopeSystem, Enabled: true, Name: "Deleted", BaseURL: "https://d.example.com", APIKey: "k", ModelsJSON: "[]", RetiredModelsJSON: "[]", HeadersJSON: "{}", CreatedAt: now, UpdatedAt: now}); err != nil {
+	if _, err := s.CreateChannel(ctx, api.ChannelWrite{ID: "c3", Scope: api.ScopeSystem, Enabled: true, Name: "Deleted", BaseURL: "https://d.example.com", APIKey: "k", Models: []string{}, RetiredModels: []string{}, Headers: map[string]string{}, CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteChannel(ctx, "c3", now.Add(time.Hour)); err != nil {

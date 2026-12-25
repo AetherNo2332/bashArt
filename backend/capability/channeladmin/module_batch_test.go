@@ -36,7 +36,7 @@ func seedChannelWithModelsAndTiers(t *testing.T, m *Module, memory *contracttest
 	ctx := context.Background()
 	ch, err := m.CreateChannel(ctx, "admin-1", api.ChannelWrite{
 		Scope: api.ScopeSystem, Name: "Primary", BaseURL: "https://api.example.com",
-		APIKey: "super-secret-key", SecretKey: "super-secret-secret", HeadersJSON: `{"Authorization":"Bearer secret"}`,
+		APIKey: "super-secret-key", SecretKey: "super-secret-secret", Headers: map[string]string{"Authorization": "Bearer secret"},
 		Enabled: true,
 	})
 	if err != nil {
@@ -53,7 +53,7 @@ func seedChannelWithModelsAndTiers(t *testing.T, m *Module, memory *contracttest
 		}
 		modelIDs = append(modelIDs, model.ID)
 		tier, err := m.SavePriceTier(ctx, "admin-1", api.PriceTier{
-			ChannelModelID: model.ID, SelectorJSON: `{"resolution":"720p"}`,
+			ChannelModelID: model.ID, Selector: api.PriceTierSelector{Resolution: "720p"},
 			Resolution: "720p", Enabled: true, UnitPriceMicrocredits: 25,
 		})
 		if err != nil {
@@ -80,7 +80,7 @@ func TestDuplicateChannelCopiesConfigModelsAndTiersWithoutSecrets(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if creds.APIKey != "" || creds.SecretKey != "" || creds.HeadersJSON != "{}" || creds.BaseURL != "https://api.example.com" {
+	if creds.APIKey != "" || creds.SecretKey != "" || len(creds.Headers) != 0 || creds.BaseURL != "https://api.example.com" {
 		t.Fatalf("duplicate leaked credentials or lost config: %+v", creds)
 	}
 	models, err := m.ChannelModels(ctx, created.ID, true)
