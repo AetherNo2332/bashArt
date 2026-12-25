@@ -21,8 +21,8 @@ func TestValidateBaseURL_AllowsPublicHTTPAndHTTPS(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := validateBaseURL(tc.raw, tc.allowInsecure); err != nil {
-				t.Fatalf("validateBaseURL(%q, %v) = %v, want nil", tc.raw, tc.allowInsecure, err)
+			if err := validateBaseURL(tc.raw, tc.allowInsecure, false); err != nil {
+				t.Fatalf("validateBaseURL(%q, %v, false) = %v, want nil", tc.raw, tc.allowInsecure, err)
 			}
 		})
 	}
@@ -61,11 +61,23 @@ func TestValidateBaseURL_RejectsUnsafeDestinationsAndShapes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateBaseURL(tc.raw, tc.allowInsecure)
+			err := validateBaseURL(tc.raw, tc.allowInsecure, false)
 			if !errors.Is(err, api.ErrUnsafeURL) {
-				t.Fatalf("validateBaseURL(%q, %v) = %v, want ErrUnsafeURL", tc.raw, tc.allowInsecure, err)
+				t.Fatalf("validateBaseURL(%q, %v, false) = %v, want ErrUnsafeURL", tc.raw, tc.allowInsecure, err)
 			}
 		})
+	}
+}
+
+func TestValidateBaseURL_AllowsPrivateOnlyWhenOptedIn(t *testing.T) {
+	if err := validateBaseURL("http://127.0.0.1:3425", true, true); err != nil {
+		t.Fatalf("expected loopback HTTP allowed with allowInsecure+allowPrivate, got %v", err)
+	}
+	if err := validateBaseURL("http://127.0.0.1:3425", false, true); !errors.Is(err, api.ErrUnsafeURL) {
+		t.Fatalf("expected loopback HTTP rejected without allowInsecure, got %v", err)
+	}
+	if err := validateBaseURL("https://127.0.0.1:3425", false, false); !errors.Is(err, api.ErrUnsafeURL) {
+		t.Fatalf("expected loopback HTTPS rejected without allowPrivate, got %v", err)
 	}
 }
 

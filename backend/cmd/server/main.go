@@ -132,7 +132,8 @@ func run() error {
 		return err
 	}
 	allowInsecureChannels := valueOr(os.Getenv("BASHART_ALLOW_INSECURE_CHANNEL_BASE_URL"), "false") == "true"
-	providerOutbound, err := assembly.NewProviderOutbound(allowInsecureChannels)
+	allowPrivateChannels := valueOr(os.Getenv("BASHART_ALLOW_PRIVATE_CHANNEL_BASE_URL"), "false") == "true"
+	providerOutbound, err := assembly.NewProviderOutbound(allowInsecureChannels, allowPrivateChannels)
 	if err != nil {
 		return err
 	}
@@ -221,6 +222,7 @@ func run() error {
 			},
 			ProviderOutbound:            providerOutbound,
 			AllowInsecureChannelBaseURL: allowInsecureChannels,
+			AllowPrivateChannelBaseURL:  allowPrivateChannels,
 		},
 		DramaFFmpeg: strings.TrimSpace(valueOr(os.Getenv("BASHART_DRAMA_FFMPEG"), "ffmpeg")),
 	}

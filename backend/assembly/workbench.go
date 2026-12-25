@@ -56,6 +56,7 @@ type WorkbenchDeps struct {
 	// 5m/64 MiB envelope without weakening other outbound traffic.
 	ProviderOutbound            *outbound.Client
 	AllowInsecureChannelBaseURL bool
+	AllowPrivateChannelBaseURL  bool
 	WorkerID                    string
 	WorkerLease                 time.Duration
 	// PollInterval is an explicit override of the capability polling cadence.
@@ -102,12 +103,13 @@ func ApplyMigrations(ctx context.Context, db *sql.DB) error {
 
 // NewProviderOutbound builds the provider egress client with the transport's
 // documented 5m timeout and 64 MiB response bound. Channel URL validation and
-// actual egress share the same AllowInsecure setting.
-func NewProviderOutbound(allowInsecure bool) (*outbound.Client, error) {
+// actual egress share the same AllowInsecure and AllowPrivate settings.
+func NewProviderOutbound(allowInsecure, allowPrivate bool) (*outbound.Client, error) {
 	return outbound.New(outbound.Deps{Policy: outbound.Policy{
 		Timeout:       5 * time.Minute,
 		MaxBodyBytes:  64 << 20,
 		AllowInsecure: allowInsecure,
+		AllowPrivate:  allowPrivate,
 	}})
 }
 
@@ -189,6 +191,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		Fetch:                channelUpstreamFetch{client: outboundClient},
 		Media:                callLogMedia,
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
+		AllowPrivateBaseURL:  deps.AllowPrivateChannelBaseURL,
 	})
 	if err != nil {
 		return nil, err
