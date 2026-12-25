@@ -649,11 +649,13 @@ export function createAgentCapabilityPorts(
     signal?: AbortSignal,
   ): Promise<AgentReceipt> => {
     const scope = wireScope(request.scope)
-    const selections = request.refs.map((ref) => ({
-      id: selectionId(ref),
-      kind: ref.kind,
-      ref: ref.refId,
-    }))
+    const selections = request.refs
+      .filter((ref) => ref.kind !== 'skill')
+      .map((ref) => ({
+        id: selectionId(ref),
+        kind: ref.kind,
+        ref: ref.refId,
+      }))
     const skillIds = request.refs.filter((ref) => ref.kind === 'skill').map((ref) => ref.refId)
     const queueMode = request.mode
     const modelId = request.modelId?.trim() ?? ''

@@ -277,7 +277,6 @@ describe('createAgentCapabilityPorts', () => {
       idempotency_key: 'idem-1',
       text: 'hello agent',
       selections: [
-        { id: 'skill:skill-1', kind: 'skill', ref: 'skill-1' },
         { id: 'node:node-1', kind: 'node', ref: 'node-1' },
       ],
       skill_ids: ['skill-1'],
@@ -1332,4 +1331,32 @@ describe('createAgentCapabilityPorts', () => {
       ],
     })
   })
+
+  test('sendMessage 仅把 skill ref 映射进 skill_ids，不混入 selections（platform scope 拒收 selections）', async () => {
+    const sent: unknown[] = []
+    const ports = createAgentCapabilityPorts(
+      makeManagement({
+        sendMessage: async (body) => {
+          sent.push(body)
+          return { session_id: 's-1', message_id: 'm-1', revision: 1, replayed: false }
+        },
+      }),
+      { accountScope: 'u1', newId: () => 'key-1' },
+    )
+    await ports.transport.sendMessage('', {
+      definitionId: 'platform.agent',
+      scope: { kind: 'platform', id: 'self' },
+      mode: 'queue',
+      prompt: 'hi',
+      refs: [{ kind: 'skill', refId: 'sk-user-1', label: 'User Skill' }],
+      budget: 20,
+      requirements: { text: true, vision: false, toolCalling: false, streamOutput: true },
+    })
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({
+      skill_ids: ['sk-user-1'],
+      selections: [],
+    })
+  })
+>>>>>>> 5d28ffe32 (fix(web): exclude skill refs from selections payload so platform scope accepts skill_ids)
 })
