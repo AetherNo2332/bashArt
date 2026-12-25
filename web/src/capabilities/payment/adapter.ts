@@ -28,6 +28,8 @@ import type {
   PaymentSettings,
   PaymentSettingsWrite,
   Product,
+  ProductPage,
+  ProductQuery,
   ReconcileReport,
   ReconciliationItemPage,
   ReconciliationItemQuery,
@@ -40,6 +42,7 @@ import type {
   PaymentAdminWritePort,
   PaymentChannelCatalogPort,
   PaymentChannelWritePort,
+  PaymentProductAdminPort,
   PaymentProductWritePort,
   PaymentReconciliationPort,
   PaymentSettingsPort,
@@ -60,6 +63,7 @@ export interface PaymentAdapter
     PaymentChannelCatalogPort,
     PaymentChannelWritePort,
     PaymentSettingsPort,
+    PaymentProductAdminPort,
     PaymentProductWritePort {}
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
@@ -414,7 +418,20 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     return putJson<PaymentSettings>('/payment/admin/settings', write, signal)
   }
 
-  // ── 管理面商品写轴（后端无商品列表 GET）──────────────────────────────────
+  // ── 管理面商品读轴：分页目录（GET /payment/admin/products）────────────────
+
+  async function listProducts(
+    query: ProductQuery = {},
+    signal?: AbortSignal,
+  ): Promise<ProductPage> {
+    return requestJson<ProductPage>(
+      joinUrl(baseUrl, `/payment/admin/products${suffix(query)}`),
+      { method: 'GET', credentials: 'include', signal },
+      fetchImpl,
+    )
+  }
+
+  // ── 管理面商品写轴 ───────────────────────────────────────────────────────
 
   async function createProduct(product: Product, signal?: AbortSignal): Promise<Product> {
     return postJson<Product>('/payment/admin/products', product, signal)
@@ -467,6 +484,7 @@ export function createPaymentAdapter(deps: PaymentAdapterDeps): PaymentAdapter {
     probeChannel: (channelId, signal) => run(() => probeChannel(channelId, signal)),
     getSettings: (signal) => run(() => getSettings(signal)),
     updateSettings: (write, signal) => run(() => updateSettings(write, signal)),
+    listProducts: (query, signal) => run(() => listProducts(query, signal)),
     createProduct: (product, signal) => run(() => createProduct(product, signal)),
     updateProduct: (id, product, signal) => run(() => updateProduct(id, product, signal)),
     activateProduct: (id, active, signal) => run(() => activateProduct(id, active, signal)),

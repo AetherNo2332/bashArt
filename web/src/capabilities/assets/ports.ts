@@ -2,13 +2,15 @@
  * assets 能力包客户端端口（按能力轴拆分，不打包依赖袋）。
  *
  * - 一条能力轴一个接口；消费方只注入自己需要的端口；
- * - 端口参数 / 返回值只收本包自有类型（`contracts.ts`），不引用 features / app /
+ * - 端口参数 / 返回值只收本包自有类型（`contracts.ts` / `policy.ts`），不引用 features / app /
  *   其它能力包类型；
  * - 端口只声明形状，不含 IO 实现；真实 HTTP 适配在 `adapter.ts`。
  *
- * 管理面分两条链路：
+ * 管理面分三条链路：
  * - 后台资源管理轴（§3.3：`/assets/admin/resources` 列表 / 统计 / 删除）已纳入
  *   客户端端口 `AssetAdminPort`，由 admin 域经装配注入；
+ * - 管理员策略轴（`assets.policy`：`/assets/admin/policy*` 读取 / CAS 保存 / 恢复默认）
+ *   纳入 `AssetsPolicyAdminPort`；
  * - 额度授予（`/grants`）、卸载 / 探测回填等受信运维链路不在前端暴露。
  */
 
@@ -51,6 +53,7 @@ import type {
   UserOSSSettingsView,
   UserOSSTestResult,
 } from './contracts'
+import type { AssetsPolicy, AssetsPolicySnapshot } from './policy'
 
 /**
  * 资源访问轴：签出稳定读 URL、回读密封描述符、删除资源、取消未完成上传。
@@ -169,6 +172,23 @@ export interface AssetAdminPort {
   listOffloadJobs(query?: AdminJobFilter, signal?: AbortSignal): Promise<AdminOffloadJobPage>
   /** `GET /assets/admin/deletion-jobs`：删除 outbox 作业分页（status 空串匹配全部）。 */
   listDeletionJobs(query?: AdminJobFilter, signal?: AbortSignal): Promise<AdminDeletionJobPage>
+}
+
+/**
+ * 策略管理轴：`assets.policy` 文档的读取 / CAS 保存 / 恢复默认。
+ * 非管理员 403 `assets.forbidden`；策略端口未注入 503 `assets.unavailable`。
+ */
+export interface AssetsPolicyAdminPort {
+  /** `GET /assets/admin/policy`：读取归一化策略文档与 revision。 */
+  getPolicy(signal?: AbortSignal): Promise<AssetsPolicySnapshot>
+  /** `PUT /assets/admin/policy`：按 expected_revision 做 CAS 保存，返回新快照。 */
+  savePolicy(
+    draft: AssetsPolicy,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<AssetsPolicySnapshot>
+  /** `POST /assets/admin/policy/reset`：按 expected_revision 恢复内置默认策略，返回新快照。 */
+  resetPolicy(expectedRevision: number, signal?: AbortSignal): Promise<AssetsPolicySnapshot>
 }
 
 /**

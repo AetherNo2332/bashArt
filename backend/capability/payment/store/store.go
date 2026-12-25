@@ -475,9 +475,12 @@ func (s *S) lockReconciliationDay(ctx context.Context, tx tx.Tx, day string) err
 // by lock(), never written into a constant. Every idempotency index here is
 // partial for empty keys, so the ON CONFLICT target repeats that predicate.
 const (
-	selectProductSQL = `SELECT id, name, amount_microcredits, price_cents, currency, stock, active,
-	kind, storage_bytes, storage_days, per_user_limit
-	FROM topup_products WHERE id = ?`
+	productColumns = `id, name, amount_microcredits, price_cents, currency, stock, active,
+	kind, storage_bytes, storage_days, per_user_limit`
+
+	selectProductSQL = `SELECT ` + productColumns + ` FROM topup_products WHERE id = ?`
+
+	selectProductListSQL = `SELECT ` + productColumns + ` FROM topup_products`
 
 	insertPaymentOrderSQL = `INSERT INTO payment_orders
 	(id, user_id, product_id, provider, amount_cents, currency, status, credited_microcredits,

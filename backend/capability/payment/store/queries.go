@@ -132,6 +132,57 @@ func (s *S) ordersWhere(q api.OrderQuery) ([]string, []any, error) {
 	return where, args, nil
 }
 
+// productsWhere builds the product filter shared by the paged list: an exact
+// active flag when the caller set one and a literal substring over id / name.
+func (s *S) productsWhere(q api.ProductQuery) ([]string, []any) {
+	where := make([]string, 0, 2)
+	args := make([]any, 0, 3)
+	if q.Active != nil {
+		where = append(where, "active = ?")
+		args = append(args, sqldb.BoolArg(*q.Active, sqldb.DialectOf(s.db)))
+	}
+	if keyword := strings.TrimSpace(q.Keyword); keyword != "" {
+		pattern := "%" + sqldb.EscapeLike(keyword) + "%"
+		where = append(where, `(id LIKE ? ESCAPE '\' OR name LIKE ? ESCAPE '\')`)
+		args = append(args, pattern, pattern)
+	}
+	return where, args
+}
+
+// ListProducts returns one page of the stored top-up products in a stable
+// name-then-id order, with the filtered row count. The list reads the same
+// column set and Product DTO as the single-product read and the write routes.
+func (s *S) ListProducts(ctx context.Context, q api.ProductQuery) (api.ProductPage, error) {
+	page, pageSize, err := pagination(q.Page, q.PageSize)
+	if err != nil {
+		return api.ProductPage{}, err
+	}
+	where, args := s.productsWhere(q)
+	total, err := s.count(ctx, s.sql("SELECT COUNT(*) FROM topup_products"+whereClause(where)), args)
+	if err != nil {
+		return api.ProductPage{}, err
+	}
+	offset := (page - 1) * pageSize
+	dataArgs := append(append([]any{}, args...), pageSize, offset)
+	rows, err := s.db.Query(ctx, s.sql(selectProductListSQL+whereClause(where)+" ORDER BY name ASC, id ASC LIMIT ? OFFSET ?"), dataArgs...)
+	if err != nil {
+		return api.ProductPage{}, err
+	}
+	defer rows.Close()
+	products := make([]api.Product, 0, pageSize)
+	for rows.Next() {
+		product, scanErr := scanProduct(rows)
+		if scanErr != nil {
+			return api.ProductPage{}, scanErr
+		}
+		products = append(products, product)
+	}
+	if err := rows.Err(); err != nil {
+		return api.ProductPage{}, err
+	}
+	return api.ProductPage{Products: products, Total: total, Page: page, PageSize: pageSize}, nil
+}
+
 // exportLimit bounds one export query. A non-positive limit asks for the
 // probe window (MaxExportRows+1): the extra row lets the records facade refuse
 // an over-cap export instead of silently truncating it.

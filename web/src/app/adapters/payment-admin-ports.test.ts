@@ -509,6 +509,142 @@ describe('payment → admin 写轴：手动对账 / 查单 / 关单', () => {
   })
 })
 
+describe('payment → admin 商品目录读轴', () => {
+  const PRODUCT = {
+    ID: 'credits-100',
+    Name: '100 积分',
+    Kind: 'credits',
+    Microcredits: 100000000,
+    PriceCents: 1000,
+    Currency: 'CNY',
+    Stock: 100,
+    Active: true,
+    StorageBytes: 0,
+    StorageDays: 0,
+    PerUserLimit: 0,
+  }
+  const STORAGE_PRODUCT = {
+    ID: 'storage-10g',
+    Name: '10GB 存储',
+    Kind: 'storage',
+    Microcredits: 0,
+    PriceCents: 500,
+    Currency: 'CNY',
+    Stock: 0,
+    Active: false,
+    StorageBytes: 10 * 1024 ** 3,
+    StorageDays: 30,
+    PerUserLimit: 1,
+  }
+
+  test('listPaymentProducts 映射 page/pageSize/keyword/active 并投影商品行', async () => {
+    const calls: unknown[] = []
+    const ports = makePorts(
+      makeCapability({
+        async listProducts(query) {
+          calls.push(query)
+          return { Products: [PRODUCT, STORAGE_PRODUCT], Total: 2, Page: 3, PageSize: 20 }
+        },
+      }),
+    )
+
+    const page = await ports.listPaymentProducts({
+      keyword: 'credits',
+      active: true,
+      page: 3,
+      pageSize: 20,
+    })
+
+    expect(calls).toEqual([{ keyword: 'credits', active: true, page: 3, page_size: 20 }])
+    expect(page).toEqual({
+      rows: [
+        {
+          id: 'credits-100',
+          name: '100 积分',
+          kind: 'credits',
+          price: '1000 CNY',
+          priceCents: 1000,
+          currency: 'CNY',
+          stock: 100,
+          microcredits: 100000000,
+          storageBytes: 0,
+          storageDays: 0,
+          perUserLimit: 0,
+          active: true,
+          status: 'active',
+        },
+        {
+          id: 'storage-10g',
+          name: '10GB 存储',
+          kind: 'storage',
+          price: '500 CNY',
+          priceCents: 500,
+          currency: 'CNY',
+          stock: 0,
+          microcredits: 0,
+          storageBytes: 10 * 1024 ** 3,
+          storageDays: 30,
+          perUserLimit: 1,
+          active: false,
+          status: 'disabled',
+        },
+      ],
+      total: 2,
+      page: 3,
+    })
+    // 后端无商品时间字段，行投影不得出现 time 列数据。
+    expect(Object.keys((page as { rows: Array<Record<string, unknown>> }).rows[0]!)).not.toContain(
+      'time',
+    )
+  })
+
+  test('listPaymentProducts 保留 active=false 精确过滤；空查询不下发筛选；null Products 归一为空行', async () => {
+    const queries: unknown[] = []
+    const ports = makePorts(
+      makeCapability({
+        async listProducts(query) {
+          queries.push(query)
+          return { Products: null, Total: 0, Page: 1, PageSize: 30 }
+        },
+      }),
+    )
+
+    await expect(ports.listPaymentProducts({ active: false })).resolves.toEqual({
+      rows: [],
+      total: 0,
+      page: 1,
+    })
+    expect(queries).toEqual([{ active: false }])
+
+    await ports.listPaymentProducts()
+    expect(queries).toEqual([{ active: false }, {}])
+  })
+
+  test('能力轴未注入时读轴返回 null（诚实缺口），不伪造空目录为成功页', async () => {
+    const ports = makePorts(makeCapability())
+
+    await expect(ports.listPaymentProducts()).resolves.toBeNull()
+  })
+
+  test('读轴分类化失败原样上抛（forbidden），不吞成 null', async () => {
+    const failure = {
+      kind: 'forbidden',
+      status: 403,
+      code: 'payment.forbidden',
+      message: 'administrator authorization is required',
+    }
+    const ports = makePorts(
+      makeCapability({
+        async listProducts() {
+          throw failure
+        },
+      }),
+    )
+
+    await expect(ports.listPaymentProducts()).rejects.toEqual(failure)
+  })
+})
+
 describe('payment → admin 未接通 fallback', () => {
   test('未接通回退：导出抛 unavailable 分类失败，写轴返回 unavailable 回执，不造假文件 / 假订单', async () => {
     const ports = createUnavailableAdminPorts()

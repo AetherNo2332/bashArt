@@ -2,36 +2,31 @@ package feedback
 
 import "bashart/backend/capability/feedback/api"
 
-// Facade aliases the capability's public types, contracts and vocabulary.
-// The facade holds no logic, state or branching; all methods live on Module.
+// Facade aliases the capability's public types and vocabulary. The capability
+// root exposes only this file; assembly and other domains depend on the api
+// contract, never on the subpackage or store packages.
 
 type (
-	Feedback           = api.Feedback
-	SubmitRequest      = api.SubmitRequest
-	ListMineQuery      = api.ListMineQuery
-	AdminListQuery     = api.AdminListQuery
-	FeedbackPage       = api.FeedbackPage
-	AdminUpdateRequest = api.AdminUpdateRequest
-	UserFeedback       = api.UserFeedback
-	AdminFeedback      = api.AdminFeedback
+	Feedback            = api.Feedback
+	FeedbackPage        = api.FeedbackPage
+	MyFeedbackQuery     = api.MyFeedbackQuery
+	AdminFeedbackQuery  = api.AdminFeedbackQuery
+	SubmitFeedbackInput = api.SubmitFeedbackInput
+	HandleFeedbackInput = api.HandleFeedbackInput
 )
 
+// Feedback kind vocabulary.
 const (
-	CategoryBug     = api.CategoryBug
-	CategoryFeature = api.CategoryFeature
-	CategoryBilling = api.CategoryBilling
-	CategoryOther   = api.CategoryOther
+	KindBug         = api.KindBug
+	KindFeature     = api.KindFeature
+	KindImprovement = api.KindImprovement
+	KindOther       = api.KindOther
+)
 
-	StatusOpen       = api.StatusOpen
-	StatusInProgress = api.StatusInProgress
+// Feedback lifecycle vocabulary.
+const (
+	StatusPending    = api.StatusPending
+	StatusProcessing = api.StatusProcessing
 	StatusResolved   = api.StatusResolved
-	StatusArchived   = api.StatusArchived
-
-	MinTitleRunes     = api.MinTitleRunes
-	MaxTitleRunes     = api.MaxTitleRunes
-	MinContentRunes   = api.MinContentRunes
-	MaxContentRunes   = api.MaxContentRunes
-	MaxAdminReplyRune = api.MaxAdminReplyRune
-	DefaultPageSize   = api.DefaultPageSize
-	MaxPageSize       = api.MaxPageSize
+	StatusClosed     = api.StatusClosed
 )

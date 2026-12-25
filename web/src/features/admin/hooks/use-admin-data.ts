@@ -63,8 +63,6 @@ async function invokePort(
   switch (config.port) {
     case 'getAnalyticsOverview':
       return { kind: 'overview', overview: await ports.getAnalyticsOverview() }
-    case 'getEcommerceAgentConfig':
-      return { kind: 'record', row: await ports.getEcommerceAgentConfig() }
     case 'getPolicySetting':
       return { kind: 'record', row: await ports.getPolicySetting(config.policyKey ?? config.id) }
     case 'getEmailConfig':
@@ -76,6 +74,30 @@ async function invokePort(
       return { kind: 'list', page: null }
     case 'getPlatformStorageConfig':
       // 平台存储配置由专用面板（PlatformStoragePane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
+    case 'getStorageQuotaPolicy':
+      // 存储配额策略由专用面板（StorageQuotaPolicyPane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
+    case 'getTaskPolicy':
+      // 任务运行策略由专用面板（TaskPolicyPane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
+    case 'getIdentityPolicy':
+      // 身份运行策略由专用面板（IdentityPolicyPane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
+    case 'getAssetsPolicy':
+      // 资产运行策略由专用面板（AssetsPolicyPane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
+    case 'getModelDefaults':
+      // 系统默认模型由专用面板（ModelDefaultsPane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
+    case 'getSystemPerformance':
+      // 系统性能由专用面板（SystemPerformancePane）经自身 hook 加载；这里不重复取数。
+      return { kind: 'list', page: null }
+    case 'listFeedbacks':
+      // 反馈收件箱由专用面板（FeedbackInboxPane）经自身 hook 分页加载；这里不重复取数。
+      return { kind: 'list', page: null }
+    case 'listPaymentProducts':
+      // 商品目录由专用面板（PaymentProductsPane）经自身分页加载；这里不重复取数。
       return { kind: 'list', page: null }
     case 'listLoginLogs':
       // 登录日志只用分页 / 结果 / 时间等 audit 支持的筛选；默认 action 限定在适配器层。

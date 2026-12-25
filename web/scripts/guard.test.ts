@@ -1394,6 +1394,186 @@ describe('架构守卫', () => {
     }
   })
 
+  test('G43 管理员配置注册表完整性：重复 id / route 模板即红，唯一声明即绿', () => {
+    const fixture = runGuard('scripts/fixtures/violations/src')
+    const fixtureOut = fixture.stdout + fixture.stderr
+    expect(reportedRuleIds(fixture).has('G43')).toBe(true)
+    expect(fixtureOut).toContain('管理员配置对象 id 重复')
+    expect(fixtureOut).toContain('管理员配置对象 route 模板重复')
+
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g43-'))
+    const file = join(dir, 'features', 'admin', 'model', 'configs', 'registry.ts')
+    try {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(
+        file,
+        [
+          'export const ADMIN_CONFIGS = [',
+          "  { id: 'alpha', route: '/admin/alpha' },",
+          "  { id: 'alpha', route: '/admin/alpha' },",
+          ']',
+          '',
+        ].join('\n'),
+      )
+      const red = runGuard(dir)
+      const redOut = red.stdout + red.stderr
+      expect(red.status, redOut).toBe(1)
+      expect(reportedRuleIds(red).has('G43')).toBe(true)
+
+      writeFileSync(
+        file,
+        [
+          'export const ADMIN_CONFIGS = [',
+          "  { id: 'alpha', route: '/admin/alpha' },",
+          "  { id: 'beta', route: '/admin/beta' },",
+          ']',
+          '',
+        ].join('\n'),
+      )
+      const green = runGuard(dir)
+      expect(green.status, green.stdout + green.stderr).toBe(0)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('G44 管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 任意 key 分支即红（legacy 已空）', () => {
+    const fixture = runGuard('scripts/fixtures/violations/src')
+    const fixtureOut = fixture.stdout + fixture.stderr
+    expect(reportedRuleIds(fixture).has('G44')).toBe(true)
+    expect(fixtureOut).toContain('新增管理员配置条目使用 runtime_policy 聚合键')
+    expect(fixtureOut).toContain("单个 kind: 'json' 文本域承载复合策略")
+    expect(fixtureOut).toContain('mapperFor 新增策略 key→形状分支：new_hardcoded_scope')
+
+    const dir = mkdtempSync(join(tmpdir(), 'bashcanvas-g44-'))
+    const registry = join(dir, 'features', 'admin', 'model', 'configs', 'registry.ts')
+    const ports = join(dir, 'app', 'adapters', 'admin-capability-ports.ts')
+    try {
+      mkdirSync(dirname(registry), { recursive: true })
+      mkdirSync(dirname(ports), { recursive: true })
+
+      const jsonFields = [
+        'const PAYLOAD_FIELDS = [',
+        "  { key: 'payload', labelKey: 'admin.field.payload', kind: 'json' },",
+        ']',
+        '',
+      ].join('\n')
+
+      writeFileSync(
+        registry,
+        [
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'appearance',",
+          "    route: '/admin/settings/appearance',",
+          "    policyKey: 'site_appearance',",
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+
+      // 适配器不再有 key→形状分支（形状元数据已下沉到能力包）：mapperFor 只剩 default 即绿。
+      writeFileSync(
+        ports,
+        [
+          'function mapperFor(scope: string) {',
+          '  switch (scope) {',
+          '    default:',
+          '      return PASSTHROUGH_MAPPER',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const migrated = runGuard(dir)
+      expect(migrated.status, migrated.stdout + migrated.stderr).toBe(0)
+
+      // legacy 清单已清空：原存量 key（site_appearance 等）的分支同样判红。
+      writeFileSync(
+        ports,
+        [
+          'function mapperFor(scope: string) {',
+          '  switch (scope) {',
+          "    case 'site_appearance':",
+          '      return APPEARANCE_MAPPER',
+          '    default:',
+          '      return PASSTHROUGH_MAPPER',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const redLegacy = runGuard(dir)
+      const redLegacyOut = redLegacy.stdout + redLegacy.stderr
+      expect(redLegacy.status, redLegacyOut).toBe(1)
+      expect(reportedRuleIds(redLegacy).has('G44')).toBe(true)
+      expect(redLegacyOut).toContain('site_appearance')
+
+      // runtime_policy 聚合键已退场：原存量 id 也不在 legacy 里，出现即红。
+      writeFileSync(
+        registry,
+        [
+          jsonFields,
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'runtime-policy',",
+          "    route: '/admin/settings/runtime-policy',",
+          "    policyKey: 'runtime_policy',",
+          '    fields: PAYLOAD_FIELDS,',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      const redPolicy = runGuard(dir)
+      expect(redPolicy.status, redPolicy.stdout + redPolicy.stderr).toBe(1)
+      expect(reportedRuleIds(redPolicy).has('G44')).toBe(true)
+
+      // 单个 kind: 'json' 文本域承载复合策略即红。
+      writeFileSync(
+        registry,
+        [
+          jsonFields,
+          'export const ADMIN_CONFIGS = [',
+          '  {',
+          "    id: 'composite-v2',",
+          "    route: '/admin/settings/composite-v2',",
+          '    fields: PAYLOAD_FIELDS,',
+          '  },',
+          ']',
+          '',
+        ].join('\n'),
+      )
+      const redJson = runGuard(dir)
+      expect(redJson.status, redJson.stdout + redJson.stderr).toBe(1)
+      expect(reportedRuleIds(redJson).has('G44')).toBe(true)
+
+      // 适配器新增 key→形状分支即红（清单外 key 与已迁移 key 同一口径）。
+      writeFileSync(
+        ports,
+        [
+          'function mapperFor(scope: string) {',
+          '  switch (scope) {',
+          "    case 'new_hardcoded_scope':",
+          '      return NEW_MAPPER',
+          '    default:',
+          '      return PASSTHROUGH_MAPPER',
+          '  }',
+          '}',
+          '',
+        ].join('\n'),
+      )
+      const redMapper = runGuard(dir)
+      const redMapperOut = redMapper.stdout + redMapper.stderr
+      expect(redMapper.status, redMapperOut).toBe(1)
+      expect(reportedRuleIds(redMapper).has('G44')).toBe(true)
+      expect(redMapperOut).toContain('new_hardcoded_scope')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('元测试：每条硬判规则都有夹具覆盖（新增硬判规则缺夹具即红）', () => {
     const listed = runGuardList()
     const hardIds = listed.hard.map((rule) => rule.id)

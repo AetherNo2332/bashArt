@@ -65,6 +65,13 @@ func sealKey() []byte {
 	return key
 }
 
+// fixedTTL is a lifetime resolver that answers the same value on every call: the
+// tests that exercise the signing window pin the lifetime instead of reading the
+// assets policy.
+func fixedTTL(ttl time.Duration) func(context.Context) time.Duration {
+	return func(context.Context) time.Duration { return ttl }
+}
+
 func newAccess(t *testing.T, res *fakeResources, set *fakeSettings, now time.Time) *T {
 	t.Helper()
 	inner, err := New(Deps{
@@ -74,7 +81,7 @@ func newAccess(t *testing.T, res *fakeResources, set *fakeSettings, now time.Tim
 		System:         set.System,
 		Now:            func() time.Time { return now },
 		SealKey:        sealKey(),
-		TTL:            time.Hour,
+		TTL:            fixedTTL(time.Hour),
 		Divisor:        4,
 	})
 	if err != nil {
@@ -153,6 +160,128 @@ func TestSign_IsStableInsideOneWindowAndChangesAcrossWindows(t *testing.T) {
 	}
 	if !c.ExpiresAt.Equal(windowStart.Add(15*time.Minute + time.Hour)) {
 		t.Fatalf("expiry = %v", c.ExpiresAt)
+	}
+}
+
+// The browser read URL and the provider read URL are two audiences with two
+// lifetimes: Sign follows the access resolver, SignForProvider the provider
+// resolver, and both keep the ttl/divisor signing window.
+func TestSign_AudienceLifetimesComeFromTheirOwnResolver(t *testing.T) {
+	windowStart := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1"},
+	}}
+	set := &fakeSettings{system: level{bucket: "b", endpoint: "https://oss.example.com", ok: true}}
+	inner, err := New(Deps{
+		Resources:      res,
+		Resolver:       &fakeResolver{backend: api.LocationBackend{Legacy: true}},
+		StorageSetting: set.StorageSetting,
+		System:         set.System,
+		Now:            func() time.Time { return windowStart },
+		SealKey:        sealKey(),
+		TTL:            fixedTTL(time.Hour),
+		ProviderTTL:    fixedTTL(2 * time.Hour),
+		Divisor:        4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	browser, err := inner.Sign(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	provider, err := inner.SignForProvider(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign for provider: %v", err)
+	}
+	if !browser.ExpiresAt.Equal(windowStart.Add(time.Hour)) {
+		t.Fatalf("browser expiry = %v, want the access lifetime", browser.ExpiresAt)
+	}
+	if !provider.ExpiresAt.Equal(windowStart.Add(2 * time.Hour)) {
+		t.Fatalf("provider expiry = %v, want the provider lifetime", provider.ExpiresAt)
+	}
+	if browser.URL == provider.URL {
+		t.Fatal("both audiences share one signed URL despite different lifetimes")
+	}
+}
+
+// An unwired lifetime resolver keeps the assets policy defaults taken from api,
+// never a third hand-written caliber.
+func TestSign_UnwiredLifetimesKeepThePolicyDefaults(t *testing.T) {
+	windowStart := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1"},
+	}}
+	set := &fakeSettings{system: level{bucket: "b", endpoint: "https://oss.example.com", ok: true}}
+	inner, err := New(Deps{
+		Resources:      res,
+		Resolver:       &fakeResolver{backend: api.LocationBackend{Legacy: true}},
+		StorageSetting: set.StorageSetting,
+		System:         set.System,
+		Now:            func() time.Time { return windowStart },
+		SealKey:        sealKey(),
+		Divisor:        4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	browser, err := inner.Sign(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	provider, err := inner.SignForProvider(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign for provider: %v", err)
+	}
+	wantBrowser := windowStart.Add(time.Duration(api.DefaultAccessURLTTLSeconds) * time.Second)
+	if !browser.ExpiresAt.Equal(wantBrowser) {
+		t.Fatalf("browser expiry = %v, want %v", browser.ExpiresAt, wantBrowser)
+	}
+	wantProvider := windowStart.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second)
+	if !provider.ExpiresAt.Equal(wantProvider) {
+		t.Fatalf("provider expiry = %v, want %v", provider.ExpiresAt, wantProvider)
+	}
+}
+
+// A resolver that answers a non-positive lifetime (the shape of a failed policy
+// read surfaced as zero) keeps the default instead of minting an already
+// expired URL.
+func TestSign_NonPositiveLifetimeFallsBackToTheDefault(t *testing.T) {
+	windowStart := time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+	res := &fakeResources{rows: map[string]api.Resource{
+		"r1": {ID: "r1", UserID: "u1", ObjectKey: "objects/u1/k1"},
+	}}
+	set := &fakeSettings{system: level{bucket: "b", endpoint: "https://oss.example.com", ok: true}}
+	inner, err := New(Deps{
+		Resources:      res,
+		Resolver:       &fakeResolver{backend: api.LocationBackend{Legacy: true}},
+		StorageSetting: set.StorageSetting,
+		System:         set.System,
+		Now:            func() time.Time { return windowStart },
+		SealKey:        sealKey(),
+		TTL:            fixedTTL(0),
+		ProviderTTL:    fixedTTL(-time.Second),
+		Divisor:        4,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	ctx := context.Background()
+	browser, err := inner.Sign(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	provider, err := inner.SignForProvider(ctx, "u1", "r1", "file")
+	if err != nil {
+		t.Fatalf("sign for provider: %v", err)
+	}
+	if !browser.ExpiresAt.Equal(windowStart.Add(time.Duration(api.DefaultAccessURLTTLSeconds) * time.Second)) {
+		t.Fatalf("browser expiry = %v, want the access default", browser.ExpiresAt)
+	}
+	if !provider.ExpiresAt.Equal(windowStart.Add(time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second)) {
+		t.Fatalf("provider expiry = %v, want the provider default", provider.ExpiresAt)
 	}
 }
 
@@ -314,7 +443,7 @@ func TestSign_StorageProfileLookupIsNotKeyedByUserID(t *testing.T) {
 		System:         system,
 		Now:            func() time.Time { return windowStart },
 		SealKey:        sealKey(),
-		TTL:            time.Hour,
+		TTL:            fixedTTL(time.Hour),
 		Divisor:        4,
 	})
 	if err != nil {
@@ -375,7 +504,7 @@ func TestSign_BoundBackendSignsWithItsOwnPlacement(t *testing.T) {
 		System:         set.System,
 		Now:            func() time.Time { return now },
 		SealKey:        sealKey(),
-		TTL:            time.Hour,
+		TTL:            fixedTTL(time.Hour),
 		Divisor:        4,
 	})
 	if err != nil {
@@ -405,7 +534,7 @@ func TestSign_FailsClosedWhenLocationResolutionFails(t *testing.T) {
 		System:         set.System,
 		Now:            func() time.Time { return now },
 		SealKey:        sealKey(),
-		TTL:            time.Hour,
+		TTL:            fixedTTL(time.Hour),
 		Divisor:        4,
 	})
 	if err != nil {
@@ -448,7 +577,7 @@ func TestReadStream_OpensBackendStream(t *testing.T) {
 		},
 		Now:     func() time.Time { return now },
 		SealKey: sealKey(),
-		TTL:     time.Hour,
+		TTL:     fixedTTL(time.Hour),
 		Divisor: 4,
 	})
 	if err != nil {
@@ -487,7 +616,7 @@ func TestReadStreamRange_ForwardsResolvedBounds(t *testing.T) {
 		},
 		Now:     func() time.Time { return now },
 		SealKey: sealKey(),
-		TTL:     time.Hour,
+		TTL:     fixedTTL(time.Hour),
 		Divisor: 4,
 	})
 	if err != nil {
@@ -519,7 +648,7 @@ func TestReadStream_FailsClosedWhenBackendCannotStream(t *testing.T) {
 		},
 		Now:     func() time.Time { return now },
 		SealKey: sealKey(),
-		TTL:     time.Hour,
+		TTL:     fixedTTL(time.Hour),
 		Divisor: 4,
 	})
 	if err != nil {
@@ -547,7 +676,7 @@ func TestSign_RequireCDNRefusesOriginFallback(t *testing.T) {
 		},
 		Now:     time.Now,
 		SealKey: sealKey(),
-		TTL:     time.Hour,
+		TTL:     fixedTTL(time.Hour),
 		Divisor: 4,
 	})
 	if err != nil {
@@ -575,7 +704,7 @@ func TestSign_QiniuModeRejectedOnOtherProvider(t *testing.T) {
 		},
 		Now:     time.Now,
 		SealKey: sealKey(),
-		TTL:     time.Hour,
+		TTL:     fixedTTL(time.Hour),
 		Divisor: 4,
 	})
 	if err != nil {

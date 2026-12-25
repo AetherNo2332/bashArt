@@ -27,6 +27,7 @@ type memoryBackend struct {
 	states        map[string]api.OAuthState
 	nonces        map[string]bool
 	counters      map[string]int64
+	counterExpiry map[string]time.Time
 	rememberTTLs  map[string]time.Duration
 	deliveries    []api.Delivery
 	revokeUpdates int
@@ -73,6 +74,7 @@ func newBackend() *memoryBackend {
 		states:       map[string]api.OAuthState{},
 		nonces:       map[string]bool{},
 		counters:     map[string]int64{},
+		counterExpiry: map[string]time.Time{},
 		rememberTTLs: map[string]time.Duration{},
 		now:          time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
 	}
@@ -451,9 +453,20 @@ func (m *memoryBackend) ConsumeState(_ context.Context, stateHash string, usedAt
 	return state, true, nil
 }
 
-func (m *memoryBackend) Increment(_ context.Context, key string, _ time.Duration) (int64, error) {
+// Increment models the shared KV counter: the wall clock is this backend's
+// injected now, and the TTL starts on the first increment of a key (a fixed
+// window), so a test can advance the clock past a window and watch the budget
+// reset.
+func (m *memoryBackend) Increment(_ context.Context, key string, ttl time.Duration) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if expiry, ok := m.counterExpiry[key]; ok && !m.now.Before(expiry) {
+		delete(m.counters, key)
+		delete(m.counterExpiry, key)
+	}
+	if _, ok := m.counters[key]; !ok {
+		m.counterExpiry[key] = m.now.Add(ttl)
+	}
 	m.counters[key]++
 	return m.counters[key], nil
 }

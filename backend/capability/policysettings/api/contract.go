@@ -68,6 +68,10 @@ type KeySpec struct {
 	// Kind selects the built-in value validator: "bool", "strings", "int",
 	// "json" or "storage".
 	Kind string
+	// Owner names the capability or module the key belongs to. Optional: an
+	// empty value means no owner was declared. It is read-only metadata for the
+	// admin key catalogue and never affects validation.
+	Owner string
 	// Default, when non-nil, is seeded by SeedDefaults and must itself pass the
 	// spec's validation. nil means "no default; do not seed".
 	Default json.RawMessage
@@ -101,20 +105,6 @@ const (
 	// supplied through Deps.Keys by the composition root, not built into the
 	// capability; a missing or malformed row fails closed in the consumer.
 	KeyWorkbenchVideoEnabled = "workbench.video.enabled"
-	// KeyTaskExecutionTimeoutSeconds bounds one task execution. It is supplied
-	// through Deps.Keys by the composition root, not built into the capability;
-	// the consumer owns its value and fails closed when the row is absent.
-	KeyTaskExecutionTimeoutSeconds = "task.execution_timeout_seconds"
-	// KeyTaskMaxConcurrency caps concurrent task execution. It is supplied
-	// through Deps.Keys by the composition root, not built into the capability;
-	// the consumer fails closed when the row is absent or malformed.
-	KeyTaskMaxConcurrency = "task.max_concurrency"
-	// KeyRuntimePolicy is the composite runtime budget policy (resource /
-	// storage / task / request groups). It is a built-in catalogue key: the
-	// row is seeded with the four empty groups so the admin form always reads
-	// and saves a structurally valid value; consumers still fall back to their
-	// own defaults for absent or corrupt rows.
-	KeyRuntimePolicy = "runtime_policy"
 	// KeyFeatureAvailability is the composite set of user-facing surface
 	// switches. The public read axis projects only its availability booleans.
 	KeyFeatureAvailability = "feature_availability"
@@ -149,11 +139,6 @@ const (
 	// axis projects only the safe public fields; no internal-only setting lives
 	// in this key.
 	KeySiteAppearance = "site_appearance"
-	// KeyStorageQuotaPolicy holds the capacity policy document: base capacity,
-	// grace window, daily/upload limits, plan tiers and per-user overrides. The
-	// typed reader serves the built-in default when the row is absent; the
-	// document is range/identifier/uniqueness validated before it is persisted.
-	KeyStorageQuotaPolicy = "storage.quota_policy"
 )
 
 // LoginMode constants accepted by the KeyLoginMode key.
@@ -353,36 +338,3 @@ type PublicAppearance struct {
 	PurchaseLink     string `json:"purchase_link,omitempty"`
 }
 
-// QuotaPlanCapacity is one plan tier in the capacity policy: the plan code
-// maps to a base capacity for accounts whose resolved plan matches.
-type QuotaPlanCapacity struct {
-	PlanCode  string `json:"plan_code"`
-	BaseBytes int64  `json:"base_bytes"`
-}
-
-// QuotaUserOverride is a per-account capacity override. BaseBytes replaces the
-// plan/default base when set; MaxBytes tightens the effective ceiling when set.
-// Both are optional pointers so an unset field can be told apart from a
-// deliberate zero.
-type QuotaUserOverride struct {
-	UserID    string `json:"user_id"`
-	BaseBytes *int64 `json:"base_bytes,omitempty"`
-	MaxBytes  *int64 `json:"max_bytes,omitempty"`
-}
-
-// StorageQuotaPolicy is the administrator-configurable capacity policy document.
-// Resolution order for one account's base capacity is: per-user override →
-// plan tier → DefaultBaseBytes. Effective capacity is min(MaxUserBytes, base +
-// Σ active grants, per-user MaxBytes override). Zero/negative leaves are filled
-// from the built-in defaults on read; the document is validated before it is
-// persisted. This DTO mirrors the storagequota policy contract one field to
-// one; assembly maps between the two (the capability does not import its peer).
-type StorageQuotaPolicy struct {
-	DefaultBaseBytes int64               `json:"default_base_bytes"`
-	GracePeriodDays  int                 `json:"grace_period_days"`
-	DailyUploadBytes int64               `json:"daily_upload_bytes"`
-	MaxUploadBytes   int64               `json:"max_upload_bytes"`
-	MaxUserBytes     int64               `json:"max_user_bytes"`
-	Plans            []QuotaPlanCapacity `json:"plans,omitempty"`
-	Overrides        []QuotaUserOverride `json:"overrides,omitempty"`
-}

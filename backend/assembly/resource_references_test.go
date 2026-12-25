@@ -106,11 +106,11 @@ func TestPlatform_ResourceDeletionHonorsCanvasAndDramaReferences(t *testing.T) {
 	}
 
 	// ---------- drama: bindings (reversible) and cuts/manifests (retained) ----------
-	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.FeatureDramaEnabled)
+	setting, ok, err := g.graph.Slice1.Policy.Get(ctx, dramaapi.KeyDramaEnabled)
 	if err != nil || !ok {
 		t.Fatalf("drama.enabled policy: ok=%v err=%v", ok, err)
 	}
-	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.FeatureDramaEnabled,
+	if _, err := g.graph.Slice1.Policy.Set(ctx, g.admin.UserID, dramaapi.KeyDramaEnabled,
 		json.RawMessage(`true`), setting.Revision); err != nil {
 		t.Fatalf("enable drama: %v", err)
 	}

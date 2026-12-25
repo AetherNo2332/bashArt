@@ -14,6 +14,7 @@ import (
 	"bashart/backend/capability/identity/avatar"
 	"bashart/backend/capability/identity/credentials"
 	"bashart/backend/capability/identity/oauth"
+	"bashart/backend/capability/identity/policy"
 	"bashart/backend/capability/identity/principal"
 	"bashart/backend/capability/identity/scopeauthz"
 	"bashart/backend/capability/identity/session"
@@ -48,15 +49,20 @@ const profileReauthenticationTTL = 5 * time.Minute
 // caller presented (never by whether an account exists), so every instance
 // enforces the same budget and the limit itself cannot enumerate accounts.
 // A counter is bumped on entry; a count above the limit is api.ErrRateLimited.
+// The register, email-code and login budgets read their limit from the identity
+// rate-limit policy (its defaults mirror the legacy runtime_policy request
+// group); the password and reset budgets stay local to this capability.
+// The email-code and login budgets are additionally keyed by the requesting
+// peer address (policy email_code_per_hour / login_ip_per_ten_minutes), which is
+// the dimension the legacy surface enforced per client IP.
 const (
-	loginAttemptLimit     int64 = 10
-	loginAttemptWindow          = 15 * time.Minute
-	registerAttemptLimit  int64 = 10
-	registerAttemptWindow       = time.Hour
-	passwordAttemptLimit  int64 = 10
-	passwordAttemptWindow       = 15 * time.Minute
-	resetAttemptLimit     int64 = 5
-	resetAttemptWindow          = 15 * time.Minute
+	loginAttemptWindow     = 10 * time.Minute
+	registerAttemptWindow  = time.Hour
+	emailCodeAttemptWindow = time.Hour
+	passwordAttemptLimit   int64 = 10
+	passwordAttemptWindow        = 15 * time.Minute
+	resetAttemptLimit      int64 = 5
+	resetAttemptWindow           = 15 * time.Minute
 )
 
 // dummyPasswordHash is a real bcrypt hash of a password nobody knows. It is used
@@ -68,6 +74,7 @@ const dummyPasswordHash = "$2a$10$HYKSq7pzJ.XP5tPCxQ7Ya.drYy3Qc9sx6/IdeYpc6XtFra
 // composes the invariant subpackages. It holds only immutable references.
 type Module struct {
 	deps       api.Deps
+	rates      *policy.T
 	avatar     *avatar.T
 	grants     *workergrant.T
 	principals *principal.Factory
@@ -83,6 +90,7 @@ var (
 	_ api.PrincipalIssuer    = (*Module)(nil)
 	_ api.TargetAuthorizer   = (*Module)(nil)
 	_ api.WorkerGrantManager = (*Module)(nil)
+	_ api.PolicyAdmin        = (*Module)(nil)
 )
 
 // New is the only constructor of the identity capability. Every port and every
@@ -99,6 +107,9 @@ func New(deps api.Deps) (*Module, error) {
 	now := deps.Now
 	module := &Module{deps: deps}
 	var err error
+	if module.rates, err = policy.New(policy.Deps{Store: deps.RatePolicy}); err != nil {
+		return nil, wiringError(err)
+	}
 	if module.passwords, err = credentials.New(credentials.Deps{}); err != nil {
 		return nil, wiringError(err)
 	}
@@ -327,7 +338,11 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 	if subject == "" {
 		subject = username
 	}
-	if err := m.allowAttempt(ctx, "register", subject, registerAttemptLimit, registerAttemptWindow); err != nil {
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Session{}, err
+	}
+	if err := m.allowAttempt(ctx, "register", subject, limits.RegisterPerHour, registerAttemptWindow); err != nil {
 		return api.Session{}, err
 	}
 	hash, err := m.passwords.Hash(password)
@@ -480,7 +495,14 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 	if strings.Contains(login, "@") {
 		login = normalizeEmail(login)
 	}
-	if err := m.allowAttempt(ctx, "login", strings.ToLower(login), loginAttemptLimit, loginAttemptWindow); err != nil {
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Session{}, err
+	}
+	if err := m.allowPeerAttempt(ctx, "login_ip", fingerprint.IP, limits.LoginIPPerTenMinutes, loginAttemptWindow); err != nil {
+		return api.Session{}, err
+	}
+	if err := m.allowAttempt(ctx, "login", strings.ToLower(login), limits.LoginAccountPerTenMinutes, loginAttemptWindow); err != nil {
 		return api.Session{}, err
 	}
 	user, err := m.deps.Directory.UserByLogin(ctx, login)
@@ -543,7 +565,16 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 // same challenge-shaped answer and the same shared throttle as a real one, but
 // nothing is stored and no message leaves the process. "verify_email" is the
 // pre-registration code and follows the registration switch and address rules.
-func (m *Module) RequestCode(ctx context.Context, target, channel, purpose string) (api.Challenge, error) {
+// Every purpose is charged to the requesting peer's email_code_per_hour budget
+// before it is dispatched, so no send path is reachable without paying it.
+func (m *Module) RequestCode(ctx context.Context, target, channel, purpose string, fingerprint api.RequestFingerprint) (api.Challenge, error) {
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Challenge{}, err
+	}
+	if err := m.allowPeerAttempt(ctx, "email_code", fingerprint.IP, limits.EmailCodePerHour, emailCodeAttemptWindow); err != nil {
+		return api.Challenge{}, err
+	}
 	switch purpose {
 	case verification.PurposeChangeEmail:
 		return api.Challenge{}, fmt.Errorf("%w: change-email codes require an authenticated request", api.ErrUnauthenticated)
@@ -569,8 +600,16 @@ func (m *Module) RequestCode(ctx context.Context, target, channel, purpose strin
 // "verify_email" verifies the account's own unverified address and needs no
 // second factor. The generated row copies the user id, session id and the
 // credential snapshot (hash of the stored password hash), and Redeem refuses it
-// unless the caller presents the very same binding.
-func (m *Module) RequestAccountCode(ctx context.Context, userID, sessionID, target, channel, purpose, currentPassword string) (api.Challenge, error) {
+// unless the caller presents the very same binding. The send is charged to the
+// caller's peer email_code_per_hour budget, like every anonymous send path.
+func (m *Module) RequestAccountCode(ctx context.Context, userID, sessionID, target, channel, purpose, currentPassword string, fingerprint api.RequestFingerprint) (api.Challenge, error) {
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Challenge{}, err
+	}
+	if err := m.allowPeerAttempt(ctx, "email_code", fingerprint.IP, limits.EmailCodePerHour, emailCodeAttemptWindow); err != nil {
+		return api.Challenge{}, err
+	}
 	user, current, err := m.accountSession(ctx, userID, sessionID)
 	if err != nil {
 		return api.Challenge{}, err
@@ -634,13 +673,23 @@ func (m *Module) RequestAccountCode(ctx context.Context, userID, sessionID, targ
 	}
 }
 
-// LoginWithCode redeems a login code and issues a session.
+// LoginWithCode redeems a login code and issues a session. The peer address is
+// charged to the login_ip_per_ten_minutes budget first, so a single address
+// cannot walk the code space of many accounts; a spent budget is the same
+// ErrRateLimited the password login returns.
 func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string, fingerprint api.RequestFingerprint) (api.Session, error) {
 	target = strings.TrimSpace(target)
 	// Email login targets are canonicalized the same way registration stores and
 	// RequestCode binds them; an SMS phone target keeps its literal value.
 	if channel == verification.ChannelEmail {
 		target = normalizeEmail(target)
+	}
+	limits, err := m.ratePolicy(ctx)
+	if err != nil {
+		return api.Session{}, err
+	}
+	if err := m.allowPeerAttempt(ctx, "login_ip", fingerprint.IP, limits.LoginIPPerTenMinutes, loginAttemptWindow); err != nil {
+		return api.Session{}, err
 	}
 	if err := m.codes.Redeem(ctx, verification.Request{
 		Target: target, Channel: channel, Purpose: verification.PurposeLogin, Code: code,
@@ -1363,6 +1412,32 @@ func credentialHash(passwordHash string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// ratePolicy resolves the identity rate-limit policy. A missing or failing
+// store falls back to the built-in legacy defaults inside the policy facade.
+func (m *Module) ratePolicy(ctx context.Context) (api.IdentityPolicy, error) {
+	limits, _, err := m.rates.Policy(ctx)
+	if err != nil {
+		return api.IdentityPolicy{}, fmt.Errorf("%w: rate policy unavailable", api.ErrUnavailable)
+	}
+	return limits, nil
+}
+
+// GetPolicy reads the current identity rate-limit policy and its revision.
+func (m *Module) GetPolicy(ctx context.Context) (api.IdentityPolicy, int64, error) {
+	return m.rates.Policy(ctx)
+}
+
+// SavePolicy validates, normalizes and persists one identity rate-limit policy
+// document under CAS, returning the new revision.
+func (m *Module) SavePolicy(ctx context.Context, actorID string, limits api.IdentityPolicy, expectedRevision int64) (int64, error) {
+	return m.rates.SavePolicy(ctx, actorID, limits, expectedRevision)
+}
+
+// ResetPolicy restores the built-in default identity rate-limit policy under CAS.
+func (m *Module) ResetPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return m.rates.ResetPolicy(ctx, actorID, expectedRevision)
+}
+
 // allowAttempt bumps the shared KV attempt counter of one scope+subject and
 // refuses the request once the budget is spent. It fails closed when the counter
 // is unavailable. The subject is always the value the caller presented (never
@@ -1376,6 +1451,21 @@ func (m *Module) allowAttempt(ctx context.Context, scope, subject string, limit 
 		return fmt.Errorf("%w: too many attempts", api.ErrRateLimited)
 	}
 	return nil
+}
+
+// allowPeerAttempt applies one per-peer-address budget. An empty address means
+// the caller had no transport request (an in-process caller, or a surface that
+// recorded no peer): the dimension is skipped rather than collapsed into one
+// shared "unknown" bucket that every process-local caller would drain. HTTP
+// callers always carry a peer address (RemoteAddr), so the budget is real on
+// the wire; the account- or target-scoped budgets still apply to in-process
+// callers.
+func (m *Module) allowPeerAttempt(ctx context.Context, scope, ip string, limit int64, window time.Duration) error {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return nil
+	}
+	return m.allowAttempt(ctx, scope, ip, limit, window)
 }
 
 // requireDeps validates the whole dependency statement before anything is built.

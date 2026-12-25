@@ -105,10 +105,10 @@ func TestIdentity_LoginWithCodeNormalizesEmailAndPreservesUnavailable(t *testing
 	if _, err := module.Register(ctx, "bob", "bob@example.com", "bob-password-1", "Bob"); err != nil {
 		t.Fatalf("register bob: %v", err)
 	}
-	if _, err := module.RequestCode(ctx, "Alice@Example.COM", "email", "login"); err != nil {
+	if _, err := module.RequestCode(ctx, "Alice@Example.COM", "email", "login", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request login code: %v", err)
 	}
-	if _, err := module.RequestCode(ctx, "bob@example.com", "email", "login"); err != nil {
+	if _, err := module.RequestCode(ctx, "bob@example.com", "email", "login", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request bob login code: %v", err)
 	}
 	backend.userByLoginErr = errors.New("sql: connection refused")
@@ -129,7 +129,7 @@ func TestIdentity_LoginWithCodeNormalizesEmailAndPreservesUnavailable(t *testing
 		t.Fatalf("LoginWithCode session user = %q, want %q", session.UserID, account.UserID)
 	}
 
-	if _, err := module.RequestCode(ctx, "ghost@example.com", "email", "login"); err != nil {
+	if _, err := module.RequestCode(ctx, "ghost@example.com", "email", "login", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request code for unknown address: %v", err)
 	}
 	ghostCode := codeFor(t, backend, "ghost@example.com", "login")

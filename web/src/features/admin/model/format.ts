@@ -37,3 +37,23 @@ export function formatStorageDate(value: string): string {
     minute: '2-digit',
   })
 }
+
+/**
+ * 把秒数格式化为「Xd Xh Xm Xs」；零按 `0s` 展示，负值 / 非法值占位为 `—`。
+ * 只做单位换算，不推断进程健康。
+ */
+export function formatUptime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '—'
+  const total = Math.floor(seconds)
+  if (total === 0) return '0s'
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const rest = total % 60
+  const parts: string[] = []
+  if (days > 0) parts.push(`${days}d`)
+  if (hours > 0) parts.push(`${hours}h`)
+  if (minutes > 0) parts.push(`${minutes}m`)
+  if (rest > 0) parts.push(`${rest}s`)
+  return parts.join(' ')
+}

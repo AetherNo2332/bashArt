@@ -60,4 +60,10 @@ var (
 	// enabled but missing required placement facts or credentials. The write
 	// fails closed instead of silently falling back to local.
 	ErrPlatformOSSIncomplete = errclass.NewError(errclass.ClassUnavailable, "assets.platform_oss_incomplete", "platform OSS configuration is incomplete")
+	// ErrRevisionConflict classifies a policy write whose expected revision does
+	// not match the current row: a stale concurrent edit, not a value error.
+	ErrRevisionConflict = errclass.NewError(errclass.ClassConflict, "assets.revision_conflict", "policy revision conflict")
+	// ErrInvalidPolicy rejects an assets runtime policy document that fails
+	// range validation before it is persisted.
+	ErrInvalidPolicy = errclass.NewError(errclass.ClassInvalid, "assets.invalid_policy", "invalid assets policy")
 )

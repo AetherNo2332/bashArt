@@ -9,7 +9,7 @@ describe('admin 配置对象注册表', () => {
     expect(routeTemplatesUnique()).toBe(true)
   })
 
-  test('每条配置对象的组都在 A–H 内', () => {
+  test('每条配置对象的组都在已登记分组内（A–H 不含已退役 E）', () => {
     expect(allGroupsKnown()).toBe(true)
   })
 
@@ -19,7 +19,7 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('A–H 每组都有配置对象', () => {
+  test('已登记每组都有配置对象', () => {
     for (const group of GROUP_IDS) {
       expect(configsByGroup(group).length).toBeGreaterThan(0)
     }
@@ -107,13 +107,13 @@ describe('admin 配置对象注册表', () => {
       'logical-models',
       'payments',
       'payment-reconciliations',
+      'payment-products',
       'credit-operations',
       'redemption-codes',
       'referral',
       'overview',
       'appearance',
       'drawing-engine',
-      'runtime-policy',
       'features',
       'access',
       'email',
@@ -131,6 +131,8 @@ describe('admin 配置对象注册表', () => {
       'skill-edit',
       'skill-curation',
       'overview',
+      'feedbacks',
+      'system-performance',
     ]
     for (const id of wired) {
       const config = configById(id)
@@ -140,17 +142,8 @@ describe('admin 配置对象注册表', () => {
     }
 
     const missing: Array<[string, GapId, string]> = [
-      ['plugins', 'B-05', 'admin.gap.B-05'],
-      ['pose-library', 'B-06', 'admin.gap.B-06'],
-      ['prompt-templates', 'B-05', 'admin.gap.B-05'],
-      ['ecommerce-agent', 'B-06', 'admin.gap.B-06'],
-      ['ecommerce-library', 'B-06', 'admin.gap.B-06'],
-      ['library-skills', 'B-06', 'admin.gap.B-06'],
-      ['library-categories', 'B-06', 'admin.gap.B-06'],
       ['agent', 'B-05', 'admin.gap.B-05'],
       ['ark-private-assets', 'B-06', 'admin.gap.B-06'],
-      ['system-update', 'B-06', 'admin.gap.B-06'],
-      ['system-performance', 'B-06', 'admin.gap.B-06'],
       ['agent-lessons', 'B-06', 'admin.gap.B-06'],
     ]
     for (const [id, gap, labelKey] of missing) {
@@ -161,20 +154,41 @@ describe('admin 配置对象注册表', () => {
     }
   })
 
-  test('真缺后端的 6 个 disabled:true 动作保持不变', () => {
+  test('真缺后端的 2 个 disabled:true 动作保持不变', () => {
     const disabled = ADMIN_CONFIGS.flatMap((config) =>
       (config.actions ?? [])
         .filter((action) => action.disabled === true)
         .map((action) => `${config.id}:${action.key}`),
     )
     expect(disabled).toEqual([
-      'ecommerce-agent:save',
       'agent:save',
       'ark-private-assets:save',
-      'system-update:check',
-      'system-update:rollback',
-      'system-performance:clearCache',
     ])
+  })
+
+  test('system-performance 改为只读专用面板：无缺口 / 无字段 / 无动作', () => {
+    const config = configById('system-performance')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.kind).toBe('system-performance')
+    expect(config?.port).toBe('getSystemPerformance')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    // 后端没有写端点与缓存清理端点，故不声明字段与动作。
+    expect(config?.fields).toBeUndefined()
+    expect(config?.actions).toBeUndefined()
+  })
+
+  test('feedbacks 改为专用收件箱面板：无缺口 / 列表读端口 / 唯一路由', () => {
+    const config = configById('feedbacks')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('A')
+    expect(config?.kind).toBe('feedback-inbox')
+    expect(config?.port).toBe('listFeedbacks')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/feedbacks')).toHaveLength(1)
+    expect(ADMIN_CONFIGS.filter((item) => item.id === 'feedbacks')).toHaveLength(1)
   })
 
   test('access 表单用「使用验证码」总开关，不出现旧的 requireVerification 字段', () => {
@@ -211,28 +225,6 @@ describe('admin 配置对象注册表', () => {
         'icpNumber',
       ]),
     )
-  })
-
-  test('runtime-policy 已接通：无 capability 缺口，8 个强类型数字字段对齐 policy.go', () => {
-    const config = configById('runtime-policy')
-    expect(config?.gap).toBeUndefined()
-    expect(config?.gapLabelKey).toBeUndefined()
-    expect(config?.fields?.map((field) => ({
-      key: field.key,
-      policyKey: field.policyKey,
-      kind: field.kind,
-      min: field.min,
-      max: field.max,
-    }))).toEqual([
-      { key: 'upstreamRequestTimeoutSeconds', policyKey: 'request.upstream_request_timeout_seconds', kind: 'number', min: 10, max: 600 },
-      { key: 'requestMaxErrorBodyKB', policyKey: 'request.max_error_body_kb', kind: 'number', min: 4, max: 1024 },
-      { key: 'taskExecutionTimeoutSeconds', policyKey: 'task.execution_timeout_seconds', kind: 'number', min: 10, max: 3600 },
-      { key: 'taskMaxConcurrency', policyKey: 'task.max_concurrency', kind: 'number', min: 1, max: 999 },
-      { key: 'agentMaxStepsPerTurn', policyKey: 'task.agent_max_steps_per_turn', kind: 'number', min: 1, max: 100 },
-      { key: 'agentMaxToolCallsPerStep', policyKey: 'task.agent_max_tool_calls_per_step', kind: 'number', min: 1, max: 64 },
-      { key: 'agentMaxQueuePerSession', policyKey: 'task.agent_max_queue_per_session', kind: 'number', min: 1, max: 100 },
-      { key: 'agentMaxQueuePerUser', policyKey: 'task.agent_max_queue_per_user', kind: 'number', min: 1, max: 200 },
-    ])
   })
 
   test('access 表单含密码型 Client Secret 字段：留空保持不变，只在输入时下发', () => {
@@ -389,7 +381,7 @@ describe('admin 配置对象注册表', () => {
         route: '/admin/payment-products',
         kind: 'list',
         port: 'listPaymentProducts',
-        gap: 'B-06',
+        gap: undefined,
       },
       {
         id: 'payment-settings',
@@ -427,7 +419,14 @@ describe('admin 配置对象注册表', () => {
     expect(configById('payment-channels')?.actions?.map((action) => action.intent)).toEqual([
       'refreshPaymentChannelCatalog',
     ])
-    expect(configById('payment-products')?.gapLabelKey).toBe('admin.gap.paymentProductsRead')
+    expect(configById('payment-products')?.gapLabelKey).toBeUndefined()
+    expect(configById('payment-products')?.columns?.map((column) => column.key)).toEqual([
+      'name',
+      'kind',
+      'price',
+      'stock',
+      'status',
+    ])
     expect(configById('payment-settings')?.fields?.map((field) => field.key)).toEqual([
       'defaultCurrency',
       'usdCnyRateMicros',
@@ -435,5 +434,71 @@ describe('admin 配置对象注册表', () => {
     expect(configById('payment-settings')?.actions).toEqual([
       { key: 'save', labelKey: 'admin.action.updatePaymentSettings', variant: 'default', intent: 'updatePaymentSettings' },
     ])
+  })
+
+  test('payment-products 已接通商品目录读面：无时间列，写面动作保留', () => {
+    const config = configById('payment-products')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(config?.port).toBe('listPaymentProducts')
+    // 后端 Product 没有时间字段，列必须是 price / stock / status 等有数据来源的字段。
+    expect(config?.columns?.map((column) => column.key)).toEqual([
+      'name',
+      'kind',
+      'price',
+      'stock',
+      'status',
+    ])
+    expect(config?.actions?.map((action) => action.intent)).toEqual(['createPaymentProduct'])
+    expect(config?.rowActions?.map((action) => action.intent)).toEqual([
+      'updatePaymentProduct',
+      'activatePaymentProduct',
+    ])
+    expect(config?.actions?.some((action) => action.disabled === true)).toBe(false)
+  })
+
+  test('storage-quota 配置对象：F 组 / 专用策略面板 / 策略端口 / 无过时缺口', () => {
+    const config = configById('storage-quota')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.route).toBe('/admin/settings/storage-quota')
+    expect(config?.titleKey).toBe('admin.config.storage-quota.title')
+    expect(config?.descriptionKey).toBe('admin.config.storage-quota.description')
+    expect(config?.kind).toBe('storage-quota-policy')
+    expect(config?.port).toBe('getStorageQuotaPolicy')
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+  })
+
+  test('response-interception 改为专用面板：行内规则表 + 本地预览，不再声明原始 JSON 字段', () => {
+    const config = configById('response-interception')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('F')
+    expect(config?.route).toBe('/admin/settings/response-interception')
+    expect(config?.kind).toBe('response-interception')
+    expect(config?.port).toBe('getPolicySetting')
+    expect(config?.policyKey).toBe('response_interception')
+    expect(config?.gap).toBeUndefined()
+    // 规则字段形状归能力包 `RESPONSE_INTERCEPTION_SHAPE`，注册表不再用 kind: 'json' 文本框承载规则。
+    expect(config?.fields).toBeUndefined()
+    expect(config?.actions).toBeUndefined()
+    expect(
+      ADMIN_CONFIGS.filter((item) => item.route === '/admin/settings/response-interception'),
+    ).toHaveLength(1)
+  })
+  test('model-defaults 配置对象：B 组 / 系统默认模型面板 / 唯一路由与端口 / 无过时缺口', () => {
+    const config = configById('model-defaults')
+    expect(config).toBeDefined()
+    expect(config?.group).toBe('B')
+    expect(config?.route).toBe('/admin/model-defaults')
+    expect(config?.titleKey).toBe('admin.config.model-defaults.title')
+    expect(config?.descriptionKey).toBe('admin.config.model-defaults.description')
+    expect(config?.kind).toBe('model-defaults')
+    expect(config?.port).toBe('getModelDefaults')
+    // `/admin/model-defaults` 已由 logicalmodel 能力包后端端点接通，不再声明缺口占位。
+    expect(config?.gap).toBeUndefined()
+    expect(config?.gapLabelKey).toBeUndefined()
+    expect(ADMIN_CONFIGS.filter((item) => item.route === '/admin/model-defaults')).toHaveLength(1)
+    expect(ADMIN_CONFIGS.filter((item) => item.id === 'model-defaults')).toHaveLength(1)
   })
 })

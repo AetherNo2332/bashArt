@@ -1,42 +1,40 @@
 /**
- * feedback 能力包真实 HTTP 适配器（与后端 `capability/feedback/surface/http` 逐字对齐）。
+ * feedback 能力包 HTTP 适配器（管理员处置轴）。
  *
  * 职责边界：
- * - 调后端 `/feedbacks`、`/feedbacks/mine` 与 `/admin/feedbacks/*` 端点，
- *   做 wire DTO ↔ 端口类型与错误分类映射；
- * - 默认 `baseUrl = '/api'`；所有请求 `credentials: 'include'`；
- * - CAS 冲突（409）保留 `kind: 'conflict'`、HTTP 状态与原始 wire code；
- * - `AbortSignal` 原样透传给注入的 `fetchImpl`；零 React / feature 依赖。
+ * - 调后端 `/admin/feedback`（GET 分页）与 `/admin/feedback/{id}`（PATCH 处置），
+ *   做 wire DTO ↔ 端口类型翻译与错误分类；
+ * - 不判权限、不校验状态机、不拼附件 URL、不写第二份备注语义；
+ * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
+ * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
  */
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
 import type {
-  CreateFeedbackRequest,
+  AdminFeedbackPageQuery,
+  FeedbackDTO,
   FeedbackError,
   FeedbackErrorCode,
-  FeedbackItem,
-  FeedbackItemWire,
-  FeedbackPage,
-  FeedbackPageWire,
-  ListAdminFeedbacksQuery,
-  ListMyFeedbacksQuery,
-  UpdateFeedbackRequest,
+  FeedbackHandleInput,
+  FeedbackPageDTO,
+  MyFeedbackPageQuery,
+  SubmitFeedbackInput,
 } from './contracts'
 import type { FeedbackAdminPort, FeedbackUserPort } from './ports'
 
+/** 适配器装配依赖：baseUrl 由 app 注入，fetch 实现可伪造。 */
 export interface FeedbackAdapterDeps {
   baseUrl?: string
   fetchImpl: FetchLike
 }
 
-export interface FeedbackAdapter extends FeedbackUserPort, FeedbackAdminPort {}
-
+/** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
 function classify(code: string, status: number, message: string): FeedbackError {
   let kind: FeedbackErrorCode
   switch (code) {
     case 'feedback.invalid':
     case 'feedback.body':
-    case 'feedback.revision':
+    case 'feedback.pagination':
       kind = 'invalid'
       break
     case 'feedback.unauthenticated':
@@ -46,11 +44,10 @@ function classify(code: string, status: number, message: string): FeedbackError 
       kind = 'forbidden'
       break
     case 'feedback.not_found':
-    case 'feedback.route':
       kind = 'not_found'
       break
-    case 'feedback.conflict':
-      kind = 'conflict'
+    case 'feedback.route':
+      kind = 'route'
       break
     case 'feedback.method':
       kind = 'method'
@@ -61,7 +58,6 @@ function classify(code: string, status: number, message: string): FeedbackError 
     default:
       switch (status) {
         case 400:
-        case 413:
           kind = 'invalid'
           break
         case 401:
@@ -75,9 +71,6 @@ function classify(code: string, status: number, message: string): FeedbackError 
           break
         case 405:
           kind = 'method'
-          break
-        case 409:
-          kind = 'conflict'
           break
         case 503:
           kind = 'unavailable'
@@ -99,6 +92,7 @@ function isFeedbackError(err: unknown): err is FeedbackError {
   )
 }
 
+/** 把底层错误归一为分类化 FeedbackError；网络失败 / abort 分别保留语义。 */
 function normalize(err: unknown): FeedbackError {
   if (isFeedbackError(err)) return err
   if (err instanceof HttpError) {
@@ -111,189 +105,87 @@ function normalize(err: unknown): FeedbackError {
   return { kind: 'network', status: 0, code: '', message }
 }
 
-function feedbackFromWire(wire: FeedbackItemWire): FeedbackItem {
-  return {
-    id: wire.id,
-    userId: wire.user_id,
-    category: wire.category,
-    title: wire.title,
-    content: wire.content,
-    status: wire.status,
-    adminReply: wire.admin_reply ?? '',
-    repliedBy: wire.replied_by ?? '',
-    repliedAt: wire.replied_at ?? null,
-    archivedAt: wire.archived_at ?? null,
-    revision: wire.revision,
-    createdAt: wire.created_at,
-    updatedAt: wire.updated_at,
-  }
-}
-
-function pageFromWire(
-  wire: FeedbackPageWire,
-  fallbackPage?: number,
-  fallbackPageSize?: number,
-): FeedbackPage {
-  const items = (wire.items ?? []).map(feedbackFromWire)
-  return {
-    items,
-    total: wire.total ?? items.length,
-    page: wire.page ?? fallbackPage ?? 1,
-    pageSize: wire.page_size ?? fallbackPageSize ?? items.length,
-  }
-}
-
-function buildQuery(entries: Record<string, string | number | null | undefined>): string {
+/** 管理端列表 query：只下发后端认识的参数，空筛选不下发（后端空串即不过滤）。 */
+function pageQuery(query: AdminFeedbackPageQuery): string {
   const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(entries)) {
-    if (value === undefined || value === null || value === '') continue
-    params.set(key, String(value))
-  }
-  return params.size > 0 ? `?${params.toString()}` : ''
+  params.set('page', String(query.page))
+  params.set('page_size', String(query.page_size))
+  if (query.status !== undefined && query.status !== '') params.set('status', query.status)
+  if (query.kind !== undefined && query.kind !== '') params.set('kind', query.kind)
+  return `?${params.toString()}`
 }
 
-function updateBody(input: UpdateFeedbackRequest, expectedRevision: number): Record<string, unknown> {
-  const body: Record<string, unknown> = {
-    expected_revision: expectedRevision,
-  }
-  if (input.status !== undefined) body.status = input.status
-  if (input.adminReply !== undefined) body.admin_reply = input.adminReply
-  return body
+function myPageQuery(query?: MyFeedbackPageQuery): string {
+  const params = new URLSearchParams()
+  if (query?.page !== undefined) params.set('page', String(query.page))
+  if (query?.page_size !== undefined) params.set('page_size', String(query.page_size))
+  const encoded = params.toString()
+  return encoded ? `?${encoded}` : ''
 }
 
-export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdapter {
+export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdminPort & FeedbackUserPort {
   const fetchImpl = deps.fetchImpl
-  const baseUrl = deps.baseUrl ?? '/api'
-
-  async function run<T>(fn: () => Promise<T>): Promise<T> {
-    try {
-      return await fn()
-    } catch (err) {
-      throw normalize(err)
-    }
-  }
-
-  async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-    return requestJson<T>(
-      joinUrl(baseUrl, path),
-      { method: 'GET', credentials: 'include', signal },
-      fetchImpl,
-    )
-  }
-
-  async function sendJson<T>(
-    method: 'POST' | 'PATCH',
-    path: string,
-    body: unknown,
-    signal?: AbortSignal,
-  ): Promise<T> {
-    return requestJson<T>(
-      joinUrl(baseUrl, path),
-      {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify(body),
-        signal,
-      },
-      fetchImpl,
-    )
-  }
+  const baseUrl = deps.baseUrl ?? ''
 
   return {
-    createFeedback(input: CreateFeedbackRequest, signal?: AbortSignal): Promise<FeedbackItem> {
-      return run(async () => {
-        const wire = await sendJson<FeedbackItemWire>(
-          'POST',
-          '/feedbacks',
-          { category: input.category, title: input.title, content: input.content },
-          signal,
-        )
-        return feedbackFromWire(wire)
-      })
-    },
-
-    listMyFeedbacks(query?: ListMyFeedbacksQuery, signal?: AbortSignal): Promise<FeedbackPage> {
-      const qs = buildQuery({
-        page: query?.page,
-        page_size: query?.pageSize,
-        status: query?.status,
-      })
-      return run(async () => {
-        const wire = await getJson<FeedbackPageWire>(`/feedbacks/mine${qs}`, signal)
-        return pageFromWire(wire, query?.page, query?.pageSize)
-      })
-    },
-
-    listAdminFeedbacks(
-      query?: ListAdminFeedbacksQuery,
-      signal?: AbortSignal,
-    ): Promise<FeedbackPage> {
-      const qs = buildQuery({
-        page: query?.page,
-        page_size: query?.pageSize,
-        status: query?.status,
-        category: query?.category,
-        user_id: query?.userId,
-        keyword: query?.keyword,
-      })
-      return run(async () => {
-        const wire = await getJson<FeedbackPageWire>(`/admin/feedbacks${qs}`, signal)
-        return pageFromWire(wire, query?.page, query?.pageSize)
-      })
-    },
-
-    getFeedback(feedbackId: string, signal?: AbortSignal): Promise<FeedbackItem> {
-      return run(async () => {
-        const wire = await getJson<FeedbackItemWire>(
-          `/admin/feedbacks/${encodeURIComponent(feedbackId)}`,
-          signal,
-        )
-        return feedbackFromWire(wire)
-      })
-    },
-
-    updateFeedback(
-      feedbackId: string,
-      input: UpdateFeedbackRequest,
-      expectedRevision: number,
-      signal?: AbortSignal,
-    ): Promise<FeedbackItem> {
-      return run(async () => {
-        const wire = await sendJson<FeedbackItemWire>(
-          'PATCH',
-          `/admin/feedbacks/${encodeURIComponent(feedbackId)}`,
-          updateBody(input, expectedRevision),
-          signal,
-        )
-        return feedbackFromWire(wire)
-      })
-    },
-
-    archiveFeedback(
-      feedbackId: string,
-      expectedRevision: number,
-      signal?: AbortSignal,
-    ): Promise<FeedbackItem> {
-      return run(async () => {
-        const wire = await sendJson<FeedbackItemWire>(
-          'POST',
-          `/admin/feedbacks/${encodeURIComponent(feedbackId)}/archive`,
-          { expected_revision: expectedRevision },
-          signal,
-        )
-        return feedbackFromWire(wire)
-      })
-    },
-
-    deleteFeedback(feedbackId: string, signal?: AbortSignal): Promise<void> {
-      return run(async () => {
-        await requestJson<unknown>(
-          joinUrl(baseUrl, `/admin/feedbacks/${encodeURIComponent(feedbackId)}`),
-          { method: 'DELETE', credentials: 'include', signal },
+    async myFeedbacks(query, signal) {
+      try {
+        return await requestJson<FeedbackPageDTO>(
+          joinUrl(baseUrl, `/api/feedback${myPageQuery(query)}`),
+          { method: 'GET', credentials: 'include', signal },
           fetchImpl,
         )
-      })
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async submitFeedback(input: SubmitFeedbackInput, signal) {
+      try {
+        return await requestJson<FeedbackDTO>(
+          joinUrl(baseUrl, '/api/feedback'),
+          {
+            method: 'POST',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(input),
+          },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async pageFeedbacks(query, signal) {
+      try {
+        return await requestJson<FeedbackPageDTO>(
+          joinUrl(baseUrl, `/admin/feedback${pageQuery(query)}`),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+
+    async handleFeedback(id, input: FeedbackHandleInput, signal) {
+      try {
+        return await requestJson<FeedbackDTO>(
+          joinUrl(baseUrl, `/admin/feedback/${encodeURIComponent(id)}`),
+          {
+            method: 'PATCH',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ status: input.status, admin_note: input.admin_note }),
+          },
+          fetchImpl,
+        )
+      } catch (err) {
+        throw normalize(err)
+      }
     },
   }
 }

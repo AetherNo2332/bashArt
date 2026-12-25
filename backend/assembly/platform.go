@@ -246,7 +246,7 @@ func newConsumerWorker(base *WorkerRuntime, consumerKind, workerID string) *Work
 		billing: base.billing, outbound: base.outbound, now: base.now,
 		workerID: workerID, consumerKind: consumerKind, lease: base.lease,
 		pollInterval: base.pollInterval, pollTimeout: base.pollTimeout,
-		policy: base.policy, interceptor: base.interceptor,
+		interceptor: base.interceptor,
 		Limiter: base.Limiter, ChannelLimit: base.ChannelLimit,
 		Report: base.Report,
 	}

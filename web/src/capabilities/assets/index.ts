@@ -7,5 +7,14 @@
  */
 
 export * from './contracts'
+export {
+  ASSETS_POLICY_FIELDS,
+  type AssetsPolicy,
+  type AssetsPolicyEnvelopeWire,
+  type AssetsPolicyFieldKey,
+  type AssetsPolicyFieldSpec,
+  type AssetsPolicySnapshot,
+  type AssetsPolicyWire,
+} from './policy'
 export * from './ports'
 export { createAssetsAdapter, type AssetsAdapter, type AssetsAdapterDeps } from './adapter'

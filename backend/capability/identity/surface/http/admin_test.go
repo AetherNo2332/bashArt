@@ -76,7 +76,7 @@ func newAdminTestHandler(t *testing.T, admin api.AdminDirectory, authorize func(
 	handler, err := New(Deps{
 		Auth: &fakeAuth{}, Issuer: fakeIssuer{}, Avatars: newFakeAvatars(),
 		PublicSettings: &fakeSettings{settings: defaultPublicSettings()},
-		Admin:          admin, Authorize: authorize,
+		Admin:          admin, Policy: fakePolicyAdmin{}, Authorize: authorize,
 	})
 	if err != nil {
 		t.Fatalf("new admin handler: %v", err)

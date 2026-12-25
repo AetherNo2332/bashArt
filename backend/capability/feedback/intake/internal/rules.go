@@ -1,0 +1,96 @@
+// Package internal owns the feedback submission rules: the field ceilings, the
+// kind vocabulary and attachment-id normalization. It holds no port, no clock
+// and no IO.
+package internal
+
+import (
+	"fmt"
+	"strings"
+
+	"bashart/backend/capability/feedback/api"
+)
+
+const (
+	// maxTitleLength bounds the one-line subject.
+	maxTitleLength = 200
+	// maxContentLength bounds the free-form body.
+	maxContentLength = 20_000
+	// maxAttachmentCount bounds one submission's attachment list.
+	maxAttachmentCount = 9
+	// maxAttachmentIDLength bounds one opaque resource id.
+	maxAttachmentIDLength = 200
+)
+
+// ValidateOwner rejects a submission whose owner was not resolved.
+func ValidateOwner(userID string) error {
+	if strings.TrimSpace(userID) == "" {
+		return invalid("the caller account is required")
+	}
+	return nil
+}
+
+// ValidateSubmit checks a submission payload before it reaches the store.
+func ValidateSubmit(in api.SubmitFeedbackInput) error {
+	title := strings.TrimSpace(in.Title)
+	switch {
+	case title == "":
+		return invalid("title is required")
+	case len(title) > maxTitleLength:
+		return invalid("title is too long")
+	}
+	if len(in.Content) > maxContentLength {
+		return invalid("content is too long")
+	}
+	attachments, err := NormalizeAttachments(in.AttachmentResourceIDs)
+	if err != nil {
+		return err
+	}
+	if len(attachments) > maxAttachmentCount {
+		return invalid("too many attachments")
+	}
+	return nil
+}
+
+// NormalizeKind maps an explicit kind onto the vocabulary. An empty kind is
+// other; anything outside the vocabulary is refused instead of silently
+// becoming other, so a typo stays visible to the submitter.
+func NormalizeKind(kind string) (string, error) {
+	kind = strings.TrimSpace(strings.ToLower(kind))
+	if kind == "" {
+		return api.KindOther, nil
+	}
+	switch kind {
+	case api.KindBug, api.KindFeature, api.KindImprovement, api.KindOther:
+		return kind, nil
+	}
+	return "", invalid("kind must be one of bug, feature, improvement, other")
+}
+
+// NormalizeAttachments trims the attachment ids, drops blanks and duplicates,
+// and keeps the submitted order. It never mints, resolves or validates that a
+// resource exists: the ids are opaque and existence stays with capability/assets.
+func NormalizeAttachments(ids []string) ([]string, error) {
+	seen := make(map[string]bool, len(ids))
+	cleaned := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		if len(id) > maxAttachmentIDLength {
+			return nil, invalid("an attachment resource id is too long")
+		}
+		seen[id] = true
+		cleaned = append(cleaned, id)
+	}
+	return cleaned, nil
+}
+
+// Invalid classifies a caller mistake on the submission axis.
+func Invalid(format string, args ...any) error {
+	return invalid(format, args...)
+}
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", api.ErrInvalidRequest, fmt.Sprintf(format, args...))
+}

@@ -31,18 +31,25 @@ type Authenticator interface {
 	// fingerprint is the request evidence recorded on the registration event.
 	RegisterVerifiedWithReferral(ctx context.Context, username, email, password, displayName, code string, acceptedTerms bool, referralCode string, fingerprint RequestFingerprint) (Session, error)
 	// Login checks a password. Failures are uniform (no account enumeration).
-	// fingerprint is the request evidence recorded on the login event.
+	// fingerprint is the request evidence recorded on the login event; its IP
+	// also carries the identity policy's login_ip_per_ten_minutes budget.
 	Login(ctx context.Context, login, password string, fingerprint RequestFingerprint) (Session, error)
-	// RequestCode sends a one-shot verification code for target/purpose.
-	RequestCode(ctx context.Context, target, channel, purpose string) (Challenge, error)
+	// RequestCode sends a one-shot verification code for target/purpose. The
+	// identity policy's email_code_per_hour budget is charged to the requesting
+	// peer before any purpose is dispatched; fingerprint carries that peer
+	// address, and an empty IP (an in-process caller with no transport request)
+	// skips the per-IP dimension.
+	RequestCode(ctx context.Context, target, channel, purpose string, fingerprint RequestFingerprint) (Challenge, error)
 	// RequestAccountCode sends a code bound to the signed-in account and its
 	// current session/credential snapshot. Only "change_email" (re-authenticated
 	// with the current password or a session re-authenticated within five
 	// minutes) and "verify_email" (for the account's own unverified address) are
-	// accepted; the anonymous RequestCode never mints either binding.
-	RequestAccountCode(ctx context.Context, userID, sessionID, target, channel, purpose, currentPassword string) (Challenge, error)
+	// accepted; the anonymous RequestCode never mints either binding. It charges
+	// the same per-peer email_code_per_hour budget as RequestCode.
+	RequestAccountCode(ctx context.Context, userID, sessionID, target, channel, purpose, currentPassword string, fingerprint RequestFingerprint) (Challenge, error)
 	// LoginWithCode redeems a code issued for purpose "login". fingerprint is the
-	// request evidence recorded on the login event.
+	// request evidence recorded on the login event; its IP also carries the
+	// identity policy's login_ip_per_ten_minutes budget.
 	LoginWithCode(ctx context.Context, target, channel, code string, fingerprint RequestFingerprint) (Session, error)
 	// ChangePassword rotates the password and atomically revokes every existing
 	// session of the account; it returns a fresh session for this device.

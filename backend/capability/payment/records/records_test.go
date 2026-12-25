@@ -80,9 +80,29 @@ func (f *fakeQueries) ExportReconciliationItems(_ context.Context, query api.Rec
 	return f.itemPage.Items, f.exportErr
 }
 
+// fakeProducts is the narrow product-catalogue read seam the records facade
+// projects onto. It records the query it was handed.
+type fakeProducts struct {
+	page  api.ProductPage
+	query api.ProductQuery
+	calls int
+	err   error
+}
+
+func (f *fakeProducts) ListProducts(_ context.Context, query api.ProductQuery) (api.ProductPage, error) {
+	f.calls++
+	f.query = query
+	return f.page, f.err
+}
+
 func newRecords(t *testing.T, fake *fakeQueries) *T {
 	t.Helper()
-	records, err := New(Deps{Queries: fake})
+	return newRecordsWithProducts(t, fake, &fakeProducts{})
+}
+
+func newRecordsWithProducts(t *testing.T, fake *fakeQueries, products *fakeProducts) *T {
+	t.Helper()
+	records, err := New(Deps{Queries: fake, Products: products})
 	if err != nil {
 		t.Fatalf("new: %v", err)
 	}
@@ -92,6 +112,62 @@ func newRecords(t *testing.T, fake *fakeQueries) *T {
 func TestNew_RequiresQueries(t *testing.T) {
 	if _, err := New(Deps{}); err == nil {
 		t.Fatal("New accepted a nil query seam")
+	}
+}
+
+func TestNew_RequiresProducts(t *testing.T) {
+	if _, err := New(Deps{Queries: &fakeQueries{}}); err == nil {
+		t.Fatal("New accepted a nil product seam")
+	}
+}
+
+func TestListProducts_NormalizesAndForwards(t *testing.T) {
+	active := false
+	products := &fakeProducts{page: api.ProductPage{Total: 1}}
+	records := newRecordsWithProducts(t, &fakeQueries{}, products)
+	page, err := records.ListProducts(context.Background(), api.ProductQuery{
+		Keyword: " credits ", Active: &active, Page: 2, PageSize: 5,
+	})
+	if err != nil {
+		t.Fatalf("list products: %v", err)
+	}
+	if page.Total != 1 || products.calls != 1 {
+		t.Fatalf("page = %+v calls=%d", page, products.calls)
+	}
+	if products.query.Keyword != "credits" || products.query.Page != 2 || products.query.PageSize != 5 {
+		t.Fatalf("query not normalized: %+v", products.query)
+	}
+	if products.query.Active == nil || *products.query.Active {
+		t.Fatalf("active filter lost: %+v", products.query)
+	}
+
+	if _, err := records.ListProducts(context.Background(), api.ProductQuery{}); err != nil {
+		t.Fatalf("list products with defaults: %v", err)
+	}
+	if products.query.Page != 1 || products.query.PageSize != api.DefaultPageSize || products.query.Active != nil {
+		t.Fatalf("defaults not applied: %+v", products.query)
+	}
+}
+
+func TestListProducts_RejectsInvalidParameters(t *testing.T) {
+	products := &fakeProducts{}
+	records := newRecordsWithProducts(t, &fakeQueries{}, products)
+	for name, query := range map[string]api.ProductQuery{
+		"page negative": {Page: -1},
+		"size negative": {PageSize: -1},
+		"size too big":  {PageSize: api.MaxPageSize + 1},
+	} {
+		if _, err := records.ListProducts(context.Background(), query); !errors.Is(err, api.ErrInvalidRequest) {
+			t.Fatalf("%s err = %v, want ErrInvalidRequest", name, err)
+		}
+	}
+	if products.calls != 0 {
+		t.Fatalf("invalid queries reached the store %d times", products.calls)
+	}
+
+	records = newRecordsWithProducts(t, &fakeQueries{}, &fakeProducts{err: errors.New("connection refused")})
+	if _, err := records.ListProducts(context.Background(), api.ProductQuery{}); !errors.Is(err, api.ErrStoreUnavailable) {
+		t.Fatalf("raw store error = %v, want ErrStoreUnavailable", err)
 	}
 }
 

@@ -16,11 +16,20 @@ import (
 	_ "modernc.org/sqlite"
 
 	assets "bashart/backend/capability/assets"
+	"bashart/backend/capability/assets/api"
 	"bashart/backend/capability/assets/api/contracttest"
 	assetstore "bashart/backend/capability/assets/store"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 )
+
+// policyPort is the injected assets-policy persistence slice a test may supply.
+// The declaration is local so this package never names the api port (G3).
+type policyPort interface {
+	Load(ctx context.Context) (api.AssetsPolicy, int64, error)
+	Save(ctx context.Context, actorID string, policy api.AssetsPolicy, expectedRevision int64) (int64, error)
+	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
+}
 
 // sqliteFixture wires the real Module to the real store; the fake supplies the
 // non-DB ports (objects, KV, clock, ids, refs, storage settings).
@@ -34,7 +43,14 @@ type sqliteFixture struct {
 
 func newSQLiteFixture(t *testing.T) *sqliteFixture {
 	t.Helper()
-	return buildFixture(t, nil)
+	return buildFixture(t, nil, nil)
+}
+
+// newSQLiteFixtureWithPolicy is newSQLiteFixture with one injected assets-policy
+// document, so a policy-driven sweep reads its caliber from the store.
+func newSQLiteFixtureWithPolicy(t *testing.T, policy policyPort) *sqliteFixture {
+	t.Helper()
+	return buildFixture(t, nil, policy)
 }
 
 // newSQLiteFixtureWithLocal is newSQLiteFixture with the real-filesystem Local
@@ -43,10 +59,10 @@ func newSQLiteFixture(t *testing.T) *sqliteFixture {
 // of non-assembly/non-module code.)
 func newSQLiteFixtureWithLocal(t *testing.T, local *diskLocal) *sqliteFixture {
 	t.Helper()
-	return buildFixture(t, local)
+	return buildFixture(t, local, nil)
 }
 
-func buildFixture(t *testing.T, local *diskLocal) *sqliteFixture {
+func buildFixture(t *testing.T, local *diskLocal, policy policyPort) *sqliteFixture {
 	t.Helper()
 	ctx := context.Background()
 	db, err := sql.Open("sqlite", ":memory:")
@@ -70,6 +86,9 @@ func buildFixture(t *testing.T, local *diskLocal) *sqliteFixture {
 	deps.Store = st
 	if local != nil {
 		deps.Local = local
+	}
+	if policy != nil {
+		deps.Policy = policy
 	}
 	module, err := assets.New(deps)
 	if err != nil {

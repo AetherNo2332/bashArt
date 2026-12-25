@@ -58,9 +58,27 @@ type Deps struct {
 	System         func(ctx context.Context) (bucket, endpoint, cdn string, ok bool, err error)
 	Now            func() time.Time
 	SealKey        []byte
-	TTL            time.Duration
-	Divisor        int
+	// TTL resolves the lifetime of a browser-facing signed read URL. It is a
+	// resolver, not a value: the assets policy may change between two sign
+	// calls and a URL must honour the policy in force when it is issued. A nil
+	// resolver, or a non-positive result, keeps the built-in policy default.
+	TTL func(ctx context.Context) time.Duration
+	// ProviderTTL resolves the lifetime of a read URL handed to an external
+	// provider (generation/model input). It never borrows the browser lifetime:
+	// a provider reads the object on its own schedule. A nil resolver, or a
+	// non-positive result, keeps the built-in provider default.
+	ProviderTTL func(ctx context.Context) time.Duration
+	Divisor     int
 }
+
+// Signed-URL lifetimes without an injected policy resolver. They mirror the
+// assets policy document defaults (api.DefaultAccessURLTTLSeconds /
+// api.DefaultProviderAccessURLTTLSeconds) so the unwired fallback and the
+// unpinned policy agree on one caliber.
+const (
+	defaultAccessURLTTL   = time.Duration(api.DefaultAccessURLTTLSeconds) * time.Second
+	defaultProviderURLTTL = time.Duration(api.DefaultProviderAccessURLTTLSeconds) * time.Second
+)
 
 // T is the access facade. Its fields are frozen at construction.
 type T struct {
@@ -70,7 +88,8 @@ type T struct {
 	system         func(ctx context.Context) (bucket, endpoint, cdn string, ok bool, err error)
 	now            func() time.Time
 	sealKey        []byte
-	ttl            time.Duration
+	ttl            func(ctx context.Context) time.Duration
+	providerTTL    func(ctx context.Context) time.Duration
 	divisor        int
 }
 
@@ -91,10 +110,8 @@ func New(deps Deps) (*T, error) {
 	if len(deps.SealKey) != internal.KeySize {
 		return nil, fmt.Errorf("%w: access needs a %d byte seal key", api.ErrInvalidInput, internal.KeySize)
 	}
-	ttl := deps.TTL
-	if ttl <= 0 {
-		ttl = time.Hour
-	}
+	ttl := ttlResolver(deps.TTL, defaultAccessURLTTL)
+	providerTTL := ttlResolver(deps.ProviderTTL, defaultProviderURLTTL)
 	divisor := deps.Divisor
 	if divisor <= 0 {
 		divisor = 4
@@ -107,14 +124,49 @@ func New(deps Deps) (*T, error) {
 		now:            deps.Now,
 		sealKey:        append([]byte{}, deps.SealKey...),
 		ttl:            ttl,
+		providerTTL:    providerTTL,
 		divisor:        divisor,
 	}, nil
 }
 
-// Sign issues the read URL of one resource and mode. Every call inside the same
-// signing window returns a byte-identical URL, so a CDN or client cache never
-// sees two URLs for one object.
+// ttlResolver returns the lifetime resolver, substituting fallback for a nil
+// resolver and for a non-positive result. A policy read failure or a missing
+// document therefore keeps signing at the default caliber instead of minting a
+// URL with no (or a negative) lifetime.
+func ttlResolver(resolver func(ctx context.Context) time.Duration, fallback time.Duration) func(ctx context.Context) time.Duration {
+	if resolver == nil {
+		return func(context.Context) time.Duration { return fallback }
+	}
+	return func(ctx context.Context) time.Duration {
+		if ttl := resolver(ctx); ttl > 0 {
+			return ttl
+		}
+		return fallback
+	}
+}
+
+// Sign issues the read URL of one resource and mode for the browser. Every call
+// inside the same signing window returns a byte-identical URL, so a CDN or
+// client cache never sees two URLs for one object. The lifetime is the one the
+// injected resolver reports at call time (the assets access_url_ttl_seconds
+// policy leaf).
 func (t *T) Sign(ctx context.Context, userID, resourceID, mode string) (api.ResolvedURL, error) {
+	return t.sign(ctx, t.ttl(ctx), userID, resourceID, mode)
+}
+
+// SignForProvider issues the read URL handed to an external provider
+// (generation input, model asset input). It shares the signing-window
+// discipline with Sign but uses the provider lifetime (the assets
+// provider_access_url_ttl_seconds policy leaf): a provider downloads the object
+// on its own schedule, never through the browser.
+func (t *T) SignForProvider(ctx context.Context, userID, resourceID, mode string) (api.ResolvedURL, error) {
+	return t.sign(ctx, t.providerTTL(ctx), userID, resourceID, mode)
+}
+
+// sign seals the descriptor of one resource for the given lifetime. The signing
+// window stays ttl / divisor, so a longer lifetime never widens the window
+// beyond that ratio: URLs of one window remain byte-identical and cacheable.
+func (t *T) sign(ctx context.Context, ttl time.Duration, userID, resourceID, mode string) (api.ResolvedURL, error) {
 	if userID == "" || resourceID == "" {
 		return api.ResolvedURL{}, fmt.Errorf("%w: user_id and resource_id are required", api.ErrInvalidInput)
 	}
@@ -146,7 +198,7 @@ func (t *T) Sign(ctx context.Context, userID, resourceID, mode string) (api.Reso
 	if err != nil {
 		return api.ResolvedURL{}, err
 	}
-	_, expiresAt := internal.Window(t.now(), t.ttl, t.divisor)
+	_, expiresAt := internal.Window(t.now(), ttl, t.divisor)
 	descriptor := internal.Descriptor{
 		ResourceID: resource.ID,
 		UserID:     userID,

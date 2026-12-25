@@ -1,0 +1,49 @@
+name: guards
+
+# Repository guard pipeline. It runs the same entry points a developer runs
+# locally, so a green local run and a green CI run mean the same thing:
+#   - backend/scripts/arch            static architecture sweep (G1-G8 + family)
+#   - backend/scripts/arch --decl     declaration staleness checks (G5-DECL-STALE, DEBT-DECL-01)
+#   - web `bun run verify`            i18n:check + typecheck + tests(--isolate) + build + guard + size
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # The declaration staleness registry shells out to the frontend checks
+      # (`node scripts/gen-i18n.mjs --check`, `bun test scripts/guard.test.ts`),
+      # so the web dependencies must exist before `arch --decl` runs.
+      - name: Install frontend dependencies
+        working-directory: web
+        run: bun install --frozen-lockfile
+
+      - name: Backend build
+        working-directory: backend
+        run: go build ./...
+
+      - name: Architecture guards
+        working-directory: backend
+        run: go run ./scripts/arch --quiet
+
+      - name: Declaration staleness checks
+        working-directory: backend
+        run: go run ./scripts/arch --decl
+
+      - name: Frontend verification
+        working-directory: web
+        run: bun run verify

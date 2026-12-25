@@ -65,12 +65,12 @@ var _ api.ResourceReferenceCheck = (*dramaModule)(nil)
 func isNotFound(err error) bool { return errors.Is(err, api.ErrNotFound) }
 
 func (m *dramaModule) requireFeature(ctx context.Context) error {
-	enabled, err := m.features.Enabled(ctx, api.FeatureDramaEnabled)
+	enabled, err := m.features.Enabled(ctx, api.KeyDramaEnabled)
 	if err != nil {
-		return fmt.Errorf("%w: feature switch %s: %w", api.ErrUnavailable, api.FeatureDramaEnabled, err)
+		return fmt.Errorf("%w: feature switch %s: %w", api.ErrUnavailable, api.KeyDramaEnabled, err)
 	}
 	if !enabled {
-		return fmt.Errorf("%w: %s", api.ErrFeatureDisabled, api.FeatureDramaEnabled)
+		return fmt.Errorf("%w: %s", api.ErrFeatureDisabled, api.KeyDramaEnabled)
 	}
 	return nil
 }

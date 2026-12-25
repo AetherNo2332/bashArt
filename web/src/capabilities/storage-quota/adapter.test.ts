@@ -48,6 +48,21 @@ const GRANT_WIRE = {
   created_at: '2026-12-22T00:01:00Z',
 }
 
+const BYTES_PER_GB = 1024 ** 3
+
+const POLICY_WIRE = {
+  default_base_bytes: 2 * BYTES_PER_GB,
+  grace_period_days: 7,
+  daily_upload_bytes: 10 * BYTES_PER_GB,
+  max_upload_bytes: 1 * BYTES_PER_GB,
+  max_user_bytes: 100 * BYTES_PER_GB,
+  plans: [{ plan_code: 'pro', base_bytes: 20 * BYTES_PER_GB }],
+  overrides: [
+    { user_id: 'u1', base_bytes: 5 * BYTES_PER_GB },
+    { user_id: 'u2', max_bytes: 50 * BYTES_PER_GB },
+  ],
+}
+
 const STATUS_WIRE = {
   user_id: 'u1',
   used_bytes: 1024,
@@ -176,6 +191,8 @@ describe('capabilities/storage-quota adapter', () => {
       [403, 'storagequota.forbidden', 'forbidden'],
       [404, 'storagequota.not_found', 'not_found'],
       [409, 'storagequota.grant_reference_key_taken', 'conflict'],
+      [400, 'storagequota.invalid_policy', 'invalid'],
+      [409, 'storagequota.revision_conflict', 'conflict'],
       [402, 'storagequota.quota_exceeded', 'over_limit'],
       [503, 'storagequota.unavailable', 'unavailable'],
       [405, 'storagequota.method', 'method'],
@@ -213,5 +230,79 @@ describe('capabilities/storage-quota adapter', () => {
     }) as unknown as FetchLike
     const abortedAdapter = makeAdapter(abortFetch)
     await expect(abortedAdapter.status(controller.signal)).rejects.toMatchObject({ kind: 'aborted' })
+  })
+
+  test('getPolicy 读取策略信封 {policy, revision}，snake_case 投影为 camelCase，缺省覆盖容量归一为 null', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { policy: POLICY_WIRE, revision: 4 }))
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.getPolicy()
+
+    expect(got).toEqual({
+      policy: {
+        defaultBaseBytes: 2 * BYTES_PER_GB,
+        gracePeriodDays: 7,
+        dailyUploadBytes: 10 * BYTES_PER_GB,
+        maxUploadBytes: 1 * BYTES_PER_GB,
+        maxUserBytes: 100 * BYTES_PER_GB,
+        plans: [{ planCode: 'pro', baseBytes: 20 * BYTES_PER_GB }],
+        overrides: [
+          { userId: 'u1', baseBytes: 5 * BYTES_PER_GB, maxBytes: null },
+          { userId: 'u2', baseBytes: null, maxBytes: 50 * BYTES_PER_GB },
+        ],
+      },
+      revision: 4,
+    })
+    expect(calls[0]?.input).toBe('/storage-quota/admin/policy')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('savePolicy 按 expected_revision 做 CAS PUT，未设置的覆盖容量字段不下发', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { policy: POLICY_WIRE, revision: 5 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.savePolicy(
+      {
+        defaultBaseBytes: 2 * BYTES_PER_GB,
+        gracePeriodDays: 7,
+        dailyUploadBytes: 10 * BYTES_PER_GB,
+        maxUploadBytes: 1 * BYTES_PER_GB,
+        maxUserBytes: 100 * BYTES_PER_GB,
+        plans: [{ planCode: 'pro', baseBytes: 20 * BYTES_PER_GB }],
+        overrides: [
+          { userId: 'u1', baseBytes: 5 * BYTES_PER_GB, maxBytes: null },
+          { userId: 'u2', baseBytes: null, maxBytes: 50 * BYTES_PER_GB },
+        ],
+      },
+      4,
+    )
+
+    expect(got.revision).toBe(5)
+    expect(calls[0]?.input).toBe('/storage-quota/admin/policy')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.init.credentials).toBe('include')
+    const body = JSON.parse(String(calls[0]?.init.body))
+    expect(body.expected_revision).toBe(4)
+    expect(body.policy).toEqual(POLICY_WIRE)
+    expect(Object.keys(body.policy.overrides[0]).sort()).toEqual(['base_bytes', 'user_id'])
+    expect(Object.keys(body.policy.overrides[1]).sort()).toEqual(['max_bytes', 'user_id'])
+  })
+
+  test('resetPolicy 调重置路由并携带 expected_revision，返回新快照', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { policy: POLICY_WIRE, revision: 6 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const got = await adapter.resetPolicy(5)
+
+    expect(got.revision).toBe(6)
+    expect(got.policy.plans).toHaveLength(1)
+    expect(calls[0]?.input).toBe('/storage-quota/admin/policy/reset')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ expected_revision: 5 })
   })
 })

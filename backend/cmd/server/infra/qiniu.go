@@ -26,17 +26,14 @@ import (
 // this sentinel so callers classify with errors.Is.
 var ErrQiniuKodo = errors.New("infra: qiniu kodo object storage")
 
-// qiniuErrorBodyLimit caps the bytes read from a non-2xx Kodo error body so a
-// hostile endpoint cannot stream an unbounded body into the driver.
+// qiniuErrorBodyLimit is the internal fallback for the bytes read from a
+// non-2xx Kodo error body so a hostile endpoint cannot stream an unbounded body
+// into the driver. StorageTuning.MaxErrorBodyBytes overrides it.
 const qiniuErrorBodyLimit = 64 * 1024
 
 // qiniuUploadTokenTTL mirrors the old repo PutPolicy Expires=3600s upload-token
 // window.
 const qiniuUploadTokenTTL = 3600 * time.Second
-
-// qiniuDefaultPresignTTL is the S3-compatible presigned URL window used when
-// the store signs an origin URL directly (old provider access-URL TTL, 4h).
-const qiniuDefaultPresignTTL = 4 * time.Hour
 
 // CDNAuthModeQiniu is the Kodo-only CDN private-auth mode. Per the old repo's
 // delivery rule this mode applies only to the Kodo provider; the CDN signing
@@ -149,22 +146,30 @@ func (e *qiniuStatusError) Unwrap() error { return ErrQiniuKodo }
 // existing minio client, so no second SigV4 implementation is copied. It holds
 // only immutable configuration, so one instance is safe for concurrent use.
 type QiniuStore struct {
-	upHost   string
-	bucket   string
-	ak       string
-	sk       string
-	zoneKey  string
-	s3Region string
-	cdnBase  string
-	client   *minio.Client
-	httpc    *http.Client
+	upHost         string
+	bucket         string
+	ak             string
+	sk             string
+	zoneKey        string
+	s3Region       string
+	cdnBase        string
+	client         *minio.Client
+	httpc          *http.Client
+	errorBodyLimit int64
 }
 
-// NewQiniuStore validates the Kodo block and freezes the configuration. No
-// network call is made here; endpoint/credential problems surface on the first
-// IO call. The constructor receives an explicit config struct and never reads
-// the process environment.
+// NewQiniuStore validates the Kodo block and freezes the configuration with the
+// default tuning (no transfer timeout, 64 KiB error body ceiling). No network
+// call is made here; endpoint/credential problems surface on the first IO call.
+// The constructor receives an explicit config struct and never reads the
+// process environment.
 func NewQiniuStore(cfg QiniuConfig) (*QiniuStore, error) {
+	return newQiniuStore(cfg, StorageTuning{})
+}
+
+// newQiniuStore is the tuning-aware constructor used by NewStorage. Tuning is
+// frozen at construction: there is deliberately no post-construction setter.
+func newQiniuStore(cfg QiniuConfig, tuning StorageTuning) (*QiniuStore, error) {
 	switch {
 	case strings.TrimSpace(cfg.AccessKeyID) == "":
 		return nil, fmt.Errorf("%w: Qiniu.AccessKeyID is required", ErrInvalidConfig)
@@ -204,15 +209,16 @@ func NewQiniuStore(cfg QiniuConfig) (*QiniuStore, error) {
 	}
 
 	return &QiniuStore{
-		upHost:   upHost,
-		bucket:   strings.TrimSpace(cfg.Bucket),
-		ak:       strings.TrimSpace(cfg.AccessKeyID),
-		sk:       cfg.SecretAccessKey,
-		zoneKey:  entry.zoneKey,
-		s3Region: entry.s3Region,
-		cdnBase:  strings.TrimRight(strings.TrimSpace(cfg.CDNBaseURL), "/"),
-		client:   client,
-		httpc:    &http.Client{},
+		upHost:         upHost,
+		bucket:         strings.TrimSpace(cfg.Bucket),
+		ak:             strings.TrimSpace(cfg.AccessKeyID),
+		sk:             cfg.SecretAccessKey,
+		zoneKey:        entry.zoneKey,
+		s3Region:       entry.s3Region,
+		cdnBase:        strings.TrimRight(strings.TrimSpace(cfg.CDNBaseURL), "/"),
+		client:         client,
+		httpc:          tuning.transferHTTPClient(),
+		errorBodyLimit: tuning.errorBodyLimit(qiniuErrorBodyLimit),
 	}, nil
 }
 
@@ -276,7 +282,7 @@ func (s *QiniuStore) Put(ctx context.Context, key string, data []byte) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, qiniuErrorBodyLimit))
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, s.errorBodyLimit))
 		return &qiniuStatusError{statusCode: resp.StatusCode, detail: strings.TrimSpace(string(detail))}
 	}
 	return nil

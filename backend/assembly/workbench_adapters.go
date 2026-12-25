@@ -349,7 +349,7 @@ func mapTaskToWorkbenchError(err error) error {
 		return fmt.Errorf("%w: %w", workbenchapi.ErrDenied, err)
 	case errors.Is(err, taskapi.ErrNotFound):
 		return fmt.Errorf("%w: %w", workbenchapi.ErrNotFound, err)
-	case errors.Is(err, taskapi.ErrConflict):
+	case errors.Is(err, taskapi.ErrConflict), errors.Is(err, taskapi.ErrActiveTaskLimitExceeded):
 		return fmt.Errorf("%w: %w", workbenchapi.ErrConflict, err)
 	case errors.Is(err, taskapi.ErrInvalid), errors.Is(err, taskapi.ErrRetryCapUnavailable),
 		errors.Is(err, taskapi.ErrMediaRecoveryRefunded):

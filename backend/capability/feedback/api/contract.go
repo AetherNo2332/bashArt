@@ -1,7 +1,10 @@
-// Package api is the only public surface of capability/feedback: user
-// feedback submission and self-service listing, plus administrator triage,
-// reply, archive and delete with optimistic revision control. It exports no
-// entities, no store types and no functions.
+// axis: feedback.api.contract | root: Feedback
+
+// Package api is the only public surface of capability/feedback: the user
+// submission axis (submit one item, page the caller's own items), the
+// administrator triage axis (page every item, handle one item) and the
+// delete-arbitration read projection over attachment resource ids. It exports
+// no entities, no store types and no functions.
 package api
 
 import (
@@ -9,76 +12,56 @@ import (
 	"time"
 )
 
-// Feedback category vocabulary.
+// Feedback kind vocabulary. A kind is a triage category, never an
+// authorization decision.
 const (
-	CategoryBug     = "bug"
-	CategoryFeature = "feature"
-	CategoryBilling = "billing"
-	CategoryOther   = "other"
+	KindBug         = "bug"
+	KindFeature     = "feature"
+	KindImprovement = "improvement"
+	KindOther       = "other"
 )
 
-// Feedback lifecycle vocabulary.
+// Feedback lifecycle vocabulary. pending is the row's initial state, resolved
+// is the terminal "acted on" state and closed is the terminal "won't act"
+// state; processing is the intermediate "under review" state.
 const (
-	StatusOpen       = "open"
-	StatusInProgress = "in_progress"
+	StatusPending    = "pending"
+	StatusProcessing = "processing"
 	StatusResolved   = "resolved"
-	StatusArchived   = "archived"
+	StatusClosed     = "closed"
 )
 
-// Validation and pagination bounds shared across domain rules and HTTP parsing.
+// Pagination bounds shared by both listings.
 const (
-	MinTitleRunes     = 1
-	MaxTitleRunes     = 120
-	MinContentRunes   = 1
-	MaxContentRunes   = 4000
-	MaxAdminReplyRune = 2000
-
 	DefaultPageSize = 20
 	MaxPageSize     = 100
 )
 
-// Feedback is one user feedback item.
+// Feedback is one user feedback row. AttachmentResourceIDs holds stored asset
+// resource ids only: the capability never stores a payload, a URL or a file
+// name, so an attachment whose resource is gone is detectable by the owner.
+//
+// AdminNote is internal: it never reaches the submitter's projection. Reply is
+// the administrator answer the submitter may read, and RepliedAt is the instant
+// that answer was written (nil while Reply is empty).
 type Feedback struct {
-	ID         string     `json:"id"`
-	UserID     string     `json:"user_id"`
-	Category   string     `json:"category"`
-	Title      string     `json:"title"`
-	Content    string     `json:"content"`
-	Status     string     `json:"status"`
-	AdminReply string     `json:"admin_reply"`
-	RepliedBy  string     `json:"replied_by,omitempty"`
-	RepliedAt  *time.Time `json:"replied_at,omitempty"`
-	ArchivedAt *time.Time `json:"archived_at,omitempty"`
-	Revision   int64      `json:"revision"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	ID                    string     `json:"id"`
+	UserID                string     `json:"user_id"`
+	Title                 string     `json:"title"`
+	Content               string     `json:"content"`
+	Kind                  string     `json:"kind"`
+	Status                string     `json:"status"`
+	AdminNote             string     `json:"admin_note,omitempty"`
+	Reply                 string     `json:"reply,omitempty"`
+	RepliedAt             *time.Time `json:"replied_at,omitempty"`
+	HandledBy             string     `json:"handled_by,omitempty"`
+	HandledAt             *time.Time `json:"handled_at,omitempty"`
+	AttachmentResourceIDs []string   `json:"attachment_resource_ids"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
-// SubmitRequest is the authenticated user's feedback submission payload.
-type SubmitRequest struct {
-	Category string `json:"category"`
-	Title    string `json:"title"`
-	Content  string `json:"content"`
-}
-
-// ListMineQuery pages and optionally filters the authenticated user's own items.
-type ListMineQuery struct {
-	Page     int
-	PageSize int
-	Status   string
-}
-
-// AdminListQuery pages and filters the administrator feedback inbox.
-type AdminListQuery struct {
-	Page     int
-	PageSize int
-	Status   string
-	Category string
-	UserID   string
-	Keyword  string
-}
-
-// FeedbackPage is one paged list of feedback items.
+// FeedbackPage is one page of feedback rows plus the total matching count.
 type FeedbackPage struct {
 	Items    []Feedback `json:"items"`
 	Total    int64      `json:"total"`
@@ -86,26 +69,85 @@ type FeedbackPage struct {
 	PageSize int        `json:"page_size"`
 }
 
-// AdminUpdateRequest is the administrator's partial triage/reply update.
-// A nil pointer leaves that field unchanged. ExpectedRevision must match the
-// stored revision; a stale value is rejected with ErrConflict.
-type AdminUpdateRequest struct {
-	Status           *string `json:"status,omitempty"`
-	AdminReply       *string `json:"admin_reply,omitempty"`
-	ExpectedRevision int64   `json:"expected_revision"`
+// MyFeedbackQuery pages the authenticated caller's own listing. Page is
+// 1-based.
+type MyFeedbackQuery struct {
+	Page     int
+	PageSize int
 }
 
-// UserFeedback is the authenticated user's feedback axis.
-type UserFeedback interface {
-	Submit(ctx context.Context, actor string, req SubmitRequest) (Feedback, error)
-	ListMine(ctx context.Context, userID string, query ListMineQuery) (FeedbackPage, error)
+// AdminFeedbackQuery pages the administrator listing. Page is 1-based; an
+// empty Status, Kind or Keyword matches every row. Keyword is a free-text
+// substring matched against title and content.
+type AdminFeedbackQuery struct {
+	Page     int
+	PageSize int
+	Status   string
+	Kind     string
+	Keyword  string
 }
 
-// AdminFeedback is the administrator's feedback triage axis.
-type AdminFeedback interface {
-	AdminList(ctx context.Context, query AdminListQuery) (FeedbackPage, error)
-	AdminGet(ctx context.Context, id string) (Feedback, error)
-	AdminUpdate(ctx context.Context, actor, id string, req AdminUpdateRequest) (Feedback, error)
-	AdminArchive(ctx context.Context, actor, id string, expectedRevision int64) (Feedback, error)
-	AdminDelete(ctx context.Context, actor, id string) error
+// SubmitFeedbackInput is the caller's submission payload. The owner is always
+// the resolved session, never a field of this payload.
+type SubmitFeedbackInput struct {
+	Title                 string
+	Content               string
+	Kind                  string
+	AttachmentResourceIDs []string
+}
+
+// HandleFeedbackInput is the administrator's triage payload: the new status
+// plus optional note and reply. A nil AdminNote leaves the stored internal note
+// unchanged; a nil Reply leaves the stored answer unchanged, while a non-nil
+// empty Reply clears both the answer and its stamp.
+type HandleFeedbackInput struct {
+	Status    string
+	AdminNote *string
+	Reply     *string
+}
+
+// HandlingUpdate is the triage write: the administrator's decision plus the
+// handling stamp. Only the mutable triage columns are carried; the submitted
+// title, content, kind and attachment ids are never rewritten here. RepliedAt is
+// nil exactly when Reply is empty.
+type HandlingUpdate struct {
+	ID        string
+	Status    string
+	AdminNote string
+	Reply     string
+	RepliedAt *time.Time
+	HandledBy string
+	HandledAt time.Time
+	UpdatedAt time.Time
+}
+
+// FeedbackSubmitter is the authenticated caller's write axis.
+type FeedbackSubmitter interface {
+	SubmitFeedback(ctx context.Context, userID string, in SubmitFeedbackInput) (Feedback, error)
+}
+
+// FeedbackReader is the authenticated caller's own read axis.
+type FeedbackReader interface {
+	MyFeedbacks(ctx context.Context, userID string, query MyFeedbackQuery) (FeedbackPage, error)
+}
+
+// FeedbackAdmin is the administrator's triage axis.
+type FeedbackAdmin interface {
+	PageFeedbacks(ctx context.Context, query AdminFeedbackQuery) (FeedbackPage, error)
+	HandleFeedback(ctx context.Context, actor, id string, in HandleFeedbackInput) (Feedback, error)
+	// DeleteFeedback hard-deletes one row. Nothing is archived: closed is the
+	// terminal lifecycle state and an explicit delete is final. The row's
+	// attachment ids stop being referenced, so capability/assets delete
+	// arbitration no longer sees them.
+	DeleteFeedback(ctx context.Context, actor, id string) error
+}
+
+// ResourceReferenceCheck is the delete-arbitration read projection: whether any
+// feedback row still names one stored resource as an attachment. It is a
+// system-level existence check, not a caller-facing read: it takes no caller,
+// returns no content and grants nothing. capability/assets has already verified
+// ownership and only uses the answer to decide whether physical deletion is
+// safe, so any read error fails closed.
+type ResourceReferenceCheck interface {
+	ResourceReferenced(ctx context.Context, resourceID string) (bool, error)
 }

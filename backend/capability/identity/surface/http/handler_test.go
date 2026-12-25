@@ -67,14 +67,16 @@ func (f *fakeAuth) Login(_ context.Context, _, _ string, fingerprint api.Request
 	return f.session("u1"), nil
 }
 
-func (f *fakeAuth) RequestCode(_ context.Context, target, channel, purpose string) (api.Challenge, error) {
+func (f *fakeAuth) RequestCode(_ context.Context, target, channel, purpose string, fingerprint api.RequestFingerprint) (api.Challenge, error) {
+	f.lastFingerprint = fingerprint
 	return api.Challenge{ID: "c1", Target: target, Channel: channel, Purpose: purpose}, nil
 }
 
-func (f *fakeAuth) RequestAccountCode(_ context.Context, userID, sessionID, target, channel, purpose, currentPassword string) (api.Challenge, error) {
+func (f *fakeAuth) RequestAccountCode(_ context.Context, userID, sessionID, target, channel, purpose, currentPassword string, fingerprint api.RequestFingerprint) (api.Challenge, error) {
 	f.lastUserID = userID
 	f.lastSessionID = sessionID
 	f.lastCurrentPass = currentPassword
+	f.lastFingerprint = fingerprint
 	return api.Challenge{ID: "c2", Target: target, Channel: channel, Purpose: purpose}, nil
 }
 
@@ -213,7 +215,8 @@ func newHandlerWithSettings(t *testing.T, auth api.Authenticator, issuer api.Pri
 	t.Helper()
 	handler, err := New(Deps{
 		Auth: auth, Issuer: issuer, Avatars: avatars, PublicSettings: settings,
-		Admin: fakeAdmin{}, Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
+		Admin: fakeAdmin{}, Policy: fakePolicyAdmin{},
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
 	})
 	if err != nil {
 		t.Fatalf("new: %v", err)
@@ -269,6 +272,20 @@ func (fakeAdmin) Update(context.Context, string, string, api.AdminUserUpdateRequ
 func (fakeAdmin) Disable(context.Context, string, string) error { return nil }
 func (fakeAdmin) BulkDisable(context.Context, string, []string) (api.BulkDisableResult, error) {
 	return api.BulkDisableResult{}, nil
+}
+
+// fakePolicyAdmin is the no-op administrator policy port used by the surface
+// tests that do not exercise the /identity/admin/policy routes.
+type fakePolicyAdmin struct{}
+
+func (fakePolicyAdmin) GetPolicy(context.Context) (api.IdentityPolicy, int64, error) {
+	return api.IdentityPolicy{}, 0, nil
+}
+func (fakePolicyAdmin) SavePolicy(context.Context, string, api.IdentityPolicy, int64) (int64, error) {
+	return 0, nil
+}
+func (fakePolicyAdmin) ResetPolicy(context.Context, string, int64) (int64, error) {
+	return 0, nil
 }
 
 func TestRegister_SetsTheExportedCookiePolicy(t *testing.T) {
@@ -642,6 +659,18 @@ func TestAuthEvents_CarryPeerFingerprintNotForwardedHeaders(t *testing.T) {
 	}
 	if auth.lastFingerprint.IP != "203.0.113.12" || auth.lastFingerprint.UserAgent != "BashartTest/4.0" {
 		t.Fatalf("code login fingerprint = %+v", auth.lastFingerprint)
+	}
+
+	// The code-send endpoint carries the same peer evidence: the capability
+	// charges the per-IP email_code_per_hour budget from it.
+	rec = requestWithClient(t, handler, http.MethodPost, "/identity/codes",
+		`{"target":"alice@example.com","channel":"email","purpose":"login"}`,
+		"203.0.113.14:1234", "BashartTest/6.0", spoofed)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("code send status = %d body=%s", rec.Code, rec.Body)
+	}
+	if auth.lastFingerprint.IP != "203.0.113.14" || auth.lastFingerprint.UserAgent != "BashartTest/6.0" {
+		t.Fatalf("code send fingerprint = %+v", auth.lastFingerprint)
 	}
 
 	stateCookie := &http.Cookie{

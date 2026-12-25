@@ -57,7 +57,8 @@ var s3PresetRegistry = map[string]s3PresetSpec{
 
 // DefaultS3MaxBufferedUploadSize bounds how much a non-seekable reader is
 // buffered in memory for upload. Above it the write fails instead of letting
-// an unbounded body flow through the signed hash path.
+// an unbounded body flow through the signed hash path. It is the fallback:
+// StorageTuning.MaxBufferedUploadBytes overrides it.
 const DefaultS3MaxBufferedUploadSize int64 = 64 << 20
 
 // S3Store adapts an S3-compatible endpoint (minio-go v7.4.1) to the assets
@@ -68,8 +69,9 @@ const DefaultS3MaxBufferedUploadSize int64 = 64 << 20
 // offload fallback stays with LocalStore; this driver deliberately does not
 // implement an empty FreeBytes stub.
 type S3Store struct {
-	client *minio.Client
-	bucket string
+	client            *minio.Client
+	bucket            string
+	maxBufferedUpload int64
 }
 
 // resolveS3Config trims the block, applies preset defaults and resolves the
@@ -204,9 +206,17 @@ func validateS3EndpointLocation(cfg S3Config) error {
 	return nil
 }
 
-// NewS3Store validates the S3 block and builds the minio client. No network
-// call is made here; endpoint/credential problems surface on the first IO call.
+// NewS3Store validates the S3 block and builds the minio client with the
+// default tuning (DefaultS3MaxBufferedUploadSize for non-seekable uploads). No
+// network call is made here; endpoint/credential problems surface on the first
+// IO call.
 func NewS3Store(cfg S3Config) (*S3Store, error) {
+	return newS3Store(cfg, StorageTuning{})
+}
+
+// newS3Store is the tuning-aware constructor used by NewStorage. Tuning is
+// frozen at construction: there is deliberately no post-construction setter.
+func newS3Store(cfg S3Config, tuning StorageTuning) (*S3Store, error) {
 	cfg, err := resolveS3Config(cfg)
 	if err != nil {
 		return nil, err
@@ -237,7 +247,7 @@ func NewS3Store(cfg S3Config) (*S3Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: build S3 client: %v", ErrObjectStorage, err)
 	}
-	return &S3Store{client: client, bucket: cfg.Bucket}, nil
+	return &S3Store{client: client, bucket: cfg.Bucket, maxBufferedUpload: tuning.bufferedUploadLimit()}, nil
 }
 
 // Put writes one object.
@@ -254,8 +264,9 @@ func (s *S3Store) Put(ctx context.Context, key string, data []byte) error {
 // readBoundedBody reads a non-seekable reader into memory, capped at max bytes.
 // A declared size that matches the body tightens the cap; more body than the
 // cap, or a declared length mismatch, fails closed. max is the buffered upload
-// ceiling (DefaultS3MaxBufferedUploadSize); the split keeps the bound testable
-// without holding a 64 MiB fixture.
+// ceiling (StorageTuning.MaxBufferedUploadBytes, defaulting to
+// DefaultS3MaxBufferedUploadSize); the split keeps the bound testable without
+// holding a 64 MiB fixture.
 func readBoundedBody(body io.Reader, size int64, max int64) ([]byte, error) {
 	limit := max + 1
 	if size >= 0 && size < limit {
@@ -276,9 +287,9 @@ func readBoundedBody(body io.Reader, size int64, max int64) ([]byte, error) {
 
 // putObject uploads body through the SigV4 path. A seekable reader is streamed
 // straight through with its known length; a non-seekable reader is bounded-read
-// into memory up to DefaultS3MaxBufferedUploadSize, and a declared length
-// mismatch fails closed. The ObjectStore port stays []byte; this internal helper
-// exists so reader shapes can be tightened without changing the port.
+// into memory up to the configured ceiling, and a declared length mismatch
+// fails closed. The ObjectStore port stays []byte; this internal helper exists
+// so reader shapes can be tightened without changing the port.
 func (s *S3Store) putObject(ctx context.Context, key string, body io.Reader, size int64) error {
 	const contentType = "application/octet-stream"
 	if seeker, ok := body.(io.ReadSeeker); ok {
@@ -289,7 +300,7 @@ func (s *S3Store) putObject(ctx context.Context, key string, body io.Reader, siz
 		return nil
 	}
 
-	data, err := readBoundedBody(body, size, DefaultS3MaxBufferedUploadSize)
+	data, err := readBoundedBody(body, size, s.maxBufferedUpload)
 	if err != nil {
 		return fmt.Errorf("%w: read body for %q: %v", ErrObjectStorage, key, err)
 	}

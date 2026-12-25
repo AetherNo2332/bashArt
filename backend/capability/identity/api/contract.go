@@ -29,6 +29,7 @@
 //	oauth.go               federated login axis
 //	publicauth.go          public login projection axis
 //	registration.go        registration admission policy axis
+//	policy.go              rate-limit policy axis
 //	admindirectory.go      administrator user directory axis
 //	outbound.go            egress request axis
 //	profile.go             self-service profile axis

@@ -12,7 +12,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -265,21 +264,6 @@ func TestWorkbench_RealHTTP_SQLite_EndToEnd(t *testing.T) {
 	enableSetting(policysettingsapi.KeyWorkbenchImageEnabled)
 	enableSetting(policysettingsapi.KeyWorkbenchVideoEnabled)
 	enableSetting(policysettingsapi.KeyAutoRefundEnabled)
-	setIntSetting := func(key string, value int64) {
-		t.Helper()
-		setting, ok, err := graph.Slice1.Policy.Get(ctx, key)
-		if err != nil {
-			t.Fatalf("read setting %s: %v", key, err)
-		}
-		revision := int64(0)
-		if ok {
-			revision = setting.Revision
-		}
-		if _, err := graph.Slice1.Policy.Set(ctx, adminID, key, json.RawMessage(strconv.FormatInt(value, 10)), revision); err != nil {
-			t.Fatalf("set setting %s: %v", key, err)
-		}
-	}
-	setIntSetting(policysettingsapi.KeyTaskExecutionTimeoutSeconds, 300)
 
 	// System channel + protocols (channeladmin) and logical routes (logicalmodel).
 	channel, err := graph.ChannelAdmin.CreateChannel(ctx, adminID, channeladminapi.ChannelWrite{

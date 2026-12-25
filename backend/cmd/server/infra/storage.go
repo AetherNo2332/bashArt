@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 )
 
@@ -50,6 +51,37 @@ type Storage struct {
 	Delivery Delivery
 }
 
+// transferHTTPClient builds the HTTP client every hand-signed driver uses. A
+// zero TransferTimeout keeps today's timeout-free client; any positive value
+// becomes http.Client.Timeout, which bounds one whole round-trip (connect,
+// headers, body).
+func (t StorageTuning) transferHTTPClient() *http.Client {
+	if t.TransferTimeout > 0 {
+		return &http.Client{Timeout: t.TransferTimeout}
+	}
+	return &http.Client{}
+}
+
+// errorBodyLimit resolves the non-2xx error body ceiling: a positive setting
+// wins, a zero (or negative) setting falls back to the driver's internal
+// constant.
+func (t StorageTuning) errorBodyLimit(fallback int64) int64 {
+	if t.MaxErrorBodyBytes > 0 {
+		return t.MaxErrorBodyBytes
+	}
+	return fallback
+}
+
+// bufferedUploadLimit resolves the non-seekable S3 upload buffering ceiling: a
+// positive setting wins, a zero (or negative) setting falls back to
+// DefaultS3MaxBufferedUploadSize.
+func (t StorageTuning) bufferedUploadLimit() int64 {
+	if t.MaxBufferedUploadBytes > 0 {
+		return t.MaxBufferedUploadBytes
+	}
+	return DefaultS3MaxBufferedUploadSize
+}
+
 // NewStorage builds the local staging volume and the configured object backend.
 // driver=local shares the same *LocalStore as both Objects and Local; driver=s3
 // and driver=aliyun pair their remote driver with the local staging volume. The
@@ -67,23 +99,24 @@ func NewStorage(cfg StorageConfig, localRoot string, freeBudgetBytes int64) (*St
 		return nil, err
 	}
 	delivery := cfg.Delivery
+	tuning := cfg.Tuning
 	switch driver {
 	case "local":
 		return &Storage{Objects: local, Local: local, Delivery: delivery}, nil
 	case "s3":
-		s3Store, err := NewS3Store(cfg.S3)
+		s3Store, err := newS3Store(cfg.S3, tuning)
 		if err != nil {
 			return nil, err
 		}
 		return &Storage{Objects: s3Store, Local: local, Delivery: delivery}, nil
 	case "aliyun":
-		aliyunStore, err := NewAliyunStore(cfg.Aliyun)
+		aliyunStore, err := newAliyunStore(cfg.Aliyun, tuning)
 		if err != nil {
 			return nil, err
 		}
 		return &Storage{Objects: aliyunStore, Local: local, Delivery: delivery}, nil
 	case "tencent":
-		tencentStore, err := NewTencentStore(cfg.Tencent)
+		tencentStore, err := newTencentStore(cfg.Tencent, tuning)
 		if err != nil {
 			return nil, err
 		}
@@ -95,7 +128,7 @@ func NewStorage(cfg StorageConfig, localRoot string, freeBudgetBytes int64) (*St
 		}
 		return &Storage{Objects: volcStore, Local: local, Delivery: delivery}, nil
 	case "qiniu":
-		qiniuStore, err := NewQiniuStore(cfg.Qiniu)
+		qiniuStore, err := newQiniuStore(cfg.Qiniu, tuning)
 		if err != nil {
 			return nil, err
 		}

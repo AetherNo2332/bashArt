@@ -2,11 +2,13 @@ package provider
 
 import (
 	"context"
+	"time"
 
 	protocolapi "bashart/backend/capability/protocol/api"
 	"bashart/backend/capability/provider/api"
 	"bashart/backend/capability/provider/audio"
 	"bashart/backend/capability/provider/image"
+	"bashart/backend/capability/provider/policy"
 	"bashart/backend/capability/provider/text"
 	"bashart/backend/capability/provider/transport"
 	"bashart/backend/capability/provider/video"
@@ -17,11 +19,16 @@ import (
 type Module struct {
 	adapters  []protocolapi.Adapter
 	transport *transport.T
+	policy    *policy.T
 }
 
 // New is the only constructor of capability/provider.
 func New(deps api.Deps) (*Module, error) {
 	exec, err := transport.New(transport.Deps{Fetch: deps.Fetch, Timeout: deps.RequestTimeout})
+	if err != nil {
+		return nil, err
+	}
+	policySvc, err := policy.New(policy.Deps{Store: deps.Policy})
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +61,7 @@ func New(deps api.Deps) (*Module, error) {
 		}
 		adapters = append(adapters, adapter)
 	}
-	return &Module{adapters: adapters, transport: exec}, nil
+	return &Module{adapters: adapters, transport: exec, policy: policySvc}, nil
 }
 
 // Adapters returns a fresh slice of the explicit built-in adapter table.
@@ -125,3 +132,55 @@ func protocolRequestFiles(files []protocolapi.RequestFilePart) []api.RequestFile
 }
 
 var _ api.Executor = (*Module)(nil)
+var _ api.PolicyAdmin = (*Module)(nil)
+
+// GetProviderPolicy reads the provider outbound policy document and its
+// revision. A nil policy store or a load failure answers the built-in default
+// policy at revision 0.
+func (m *Module) GetProviderPolicy(ctx context.Context) (api.ProviderPolicy, int64, error) {
+	return m.policy.Policy(ctx)
+}
+
+// SaveProviderPolicy validates, normalizes and persists one provider outbound
+// policy document under CAS, returning the new revision.
+func (m *Module) SaveProviderPolicy(ctx context.Context, actorID string, policy api.ProviderPolicy, expectedRevision int64) (int64, error) {
+	return m.policy.SavePolicy(ctx, actorID, policy, expectedRevision)
+}
+
+// ResetProviderPolicy restores the built-in provider outbound policy under CAS.
+func (m *Module) ResetProviderPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return m.policy.ResetPolicy(ctx, actorID, expectedRevision)
+}
+
+// GetPolicy reads the current provider outbound policy document and its
+// revision (api.PolicyAdmin).
+func (m *Module) GetPolicy(ctx context.Context) (api.ProviderPolicy, int64, error) {
+	return m.GetProviderPolicy(ctx)
+}
+
+// SavePolicy validates, normalizes and persists one provider outbound policy
+// document under CAS (api.PolicyAdmin).
+func (m *Module) SavePolicy(ctx context.Context, actorID string, policy api.ProviderPolicy, expectedRevision int64) (int64, error) {
+	return m.SaveProviderPolicy(ctx, actorID, policy, expectedRevision)
+}
+
+// ResetPolicy restores the built-in provider outbound policy under CAS
+// (api.PolicyAdmin).
+func (m *Module) ResetPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return m.ResetProviderPolicy(ctx, actorID, expectedRevision)
+}
+
+// UpstreamRequestTimeout resolves the effective per-upstream-request timeout
+// from the provider outbound policy. A nil store, a load failure or an
+// out-of-range stored value fails closed to the built-in 300 second default;
+// it never panics.
+func (m *Module) UpstreamRequestTimeout(ctx context.Context) (time.Duration, error) {
+	if m == nil || m.policy == nil {
+		return time.Duration(api.DefaultUpstreamRequestTimeoutSeconds) * time.Second, nil
+	}
+	timeout, err := m.policy.UpstreamRequestTimeout(ctx)
+	if err != nil || timeout <= 0 {
+		return time.Duration(api.DefaultUpstreamRequestTimeoutSeconds) * time.Second, nil
+	}
+	return timeout, nil
+}

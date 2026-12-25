@@ -26,7 +26,6 @@ import (
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
-	policysettingsapi "bashart/backend/capability/policysettings/api"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
@@ -119,25 +118,6 @@ func freeWorkerPort(t *testing.T) int {
 	port := ln.Addr().(*net.TCPAddr).Port
 	_ = ln.Close()
 	return port
-}
-
-func (g *workerPlatformGraph) setIntPolicy(t *testing.T, key string, value int64) {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	setting, ok, err := g.graph.Slice1.Policy.Get(g.ctx, key)
-	if err != nil {
-		t.Fatalf("policy get %s: %v", key, err)
-	}
-	expected := int64(0)
-	if ok {
-		expected = setting.Revision
-	}
-	if _, err := g.graph.Slice1.Policy.Set(g.ctx, g.admin.UserID, key, raw, expected); err != nil {
-		t.Fatalf("policy set %s=%d revision=%d: %v", key, value, expected, err)
-	}
 }
 
 func waitTCP(t *testing.T, addr string, timeout time.Duration) {
@@ -316,8 +296,6 @@ func TestAgentWorkerBoundaryApprovedToolContinuation(t *testing.T) {
 	if _, err := g.graph.Slice1.Billing.AdminGrant(ctx, adminID, userID, *big.NewInt(100_000_000), "V1 agent run"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
-	g.setIntPolicy(t, policysettingsapi.KeyTaskExecutionTimeoutSeconds, 30)
-
 	imageBytes := miniPNG(t)
 	resource, err := g.graph.Slice1.Assets.PutBytes(ctx, assetsapi.UploadRequest{
 		UserID: userID, UploadKey: "v1-agent-scope-image", TotalSize: int64(len(imageBytes)), Kind: "image",

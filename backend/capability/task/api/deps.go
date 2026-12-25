@@ -91,6 +91,13 @@ type Store interface {
 	// non-empty slice is occupied, and any error is unknown (callers must not
 	// treat an error as clear).
 	ListInFlightByTarget(ctx context.Context, userID, targetKind, targetID string) ([]TaskSnapshot, error)
+	// ActiveCount returns how many of one owner's tasks are non-terminal
+	// (queued or running). It is the only occupancy read of the per-account
+	// submission ceiling (active_task_limit). Unbilled control-lease tasks are
+	// excluded: agent.run control work is limited by the agent scheduler, never
+	// by the per-account generation ceiling. An error is unknown and the caller
+	// must not treat it as zero.
+	ActiveCount(ctx context.Context, userID string) (int, error)
 	// ListTasks returns one page of one owner's tasks matching the normalized
 	// query plus the total match count for that owner. The store scopes every
 	// row by userID, never trusts an owner from the query and returns an empty,
@@ -117,10 +124,22 @@ type Store interface {
 	RecordDeliveryFailure(ctx context.Context, taskID, workerID, state, lastError string, next, now time.Time) (bool, error)
 }
 
+// PolicyStore is the persistence slice for the task runtime policy
+// document (api.KeyTaskPolicy). The adapter is assembled by assembly over the
+// policysettings typed settings key; this capability never imports that
+// sibling implementation (R2). A nil store, or a load failure, falls back to
+// the built-in default policy.
+type PolicyStore interface {
+	Load(ctx context.Context) (TaskPolicy, int64, error)
+	Save(ctx context.Context, actorID string, policy TaskPolicy, expectedRevision int64) (int64, error)
+	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
+}
+
 // Deps is the complete dependency statement of capability/task. The clock and
 // id generator are the only function fields; the rest are narrow ports.
 type Deps struct {
 	Store            Store
+	Policy           PolicyStore
 	Authorizer       authorizer
 	CancelAuthorizer cancelAuthorizer
 	Preparer         preparer

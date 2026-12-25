@@ -537,6 +537,72 @@ describe('capabilities/payment 管理面四轴', () => {
     })
   })
 
+  test('PaymentProductAdminPort 分页读取商品目录：GET /payment/admin/products 解码 PascalCase 商品页', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { Products: [PRODUCT], Total: 7, Page: 2, PageSize: 5 }),
+    )
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const page = await adapter.listProducts({ keyword: 'credits', active: true, page: 2, page_size: 5 })
+
+    expect(page.Total).toBe(7)
+    expect(page.Page).toBe(2)
+    expect(page.PageSize).toBe(5)
+    expect(page.Products?.[0]?.ID).toBe('credits-100')
+    expect(page.Products?.[0]?.Active).toBe(true)
+    expect(calls[0]?.input).toBe(
+      '/api/payment/admin/products?keyword=credits&active=true&page=2&page_size=5',
+    )
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+  })
+
+  test('listProducts 保留 active=false 精确过滤，空查询不下发任何参数', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { Products: [], Total: 0, Page: 1, PageSize: 30 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    await adapter.listProducts({ active: false })
+    expect(calls[0]?.input).toBe('/payment/admin/products?active=false')
+
+    await adapter.listProducts()
+    expect(calls[1]?.input).toBe('/payment/admin/products')
+  })
+
+  test('listProducts 空 Products（wire null）原样保留，不伪造空目录为成功页', async () => {
+    const { fetchImpl } = fakeFetch(() =>
+      jsonResponse(200, { Products: null, Total: 0, Page: 1, PageSize: 30 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    await expect(adapter.listProducts()).resolves.toEqual({
+      Products: null,
+      Total: 0,
+      Page: 1,
+      PageSize: 30,
+    })
+  })
+
+  test('listProducts 失败分类化：非法查询 400 invalid、越权 403、未接线 503 unavailable', async () => {
+    const cases: Array<{ status: number; code: string; kind: PaymentErrorCode }> = [
+      { status: 400, code: 'payment.query', kind: 'invalid' },
+      { status: 403, code: 'payment.forbidden', kind: 'forbidden' },
+      { status: 503, code: 'payment.unavailable', kind: 'unavailable' },
+    ]
+    for (const entry of cases) {
+      const { fetchImpl } = fakeFetch(() =>
+        jsonResponse(entry.status, { code: entry.code, message: 'denied' }),
+      )
+      await expect(makeAdapter(fetchImpl).listProducts({ page: 1 })).rejects.toMatchObject({
+        kind: entry.kind,
+        status: entry.status,
+        code: entry.code,
+        message: 'denied',
+      } satisfies Partial<PaymentError>)
+    }
+  })
+
   test('PaymentProductWritePort 新建 / 更新 / 启停的 PascalCase body 与路径', async () => {
     const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, PRODUCT))
     const adapter = makeAdapter(fetchImpl)

@@ -10,6 +10,7 @@
  */
 
 import { HttpError, joinUrl, requestJson, type FetchLike } from '@/foundation/http'
+import { MODEL_DEFAULT_SCOPE } from './contracts'
 import type {
   AdminModelDTO,
   LogicalModelError,
@@ -25,6 +26,7 @@ import type {
   LogicalRouteWriteInput,
   ModelDefaultResolveWire,
   ModelDefaultRowWire,
+  ModelDefaultSettingView,
   ModelDefaultView,
   UserGroup,
   UserGroupWire,
@@ -36,6 +38,7 @@ import type {
   LogicalModelAdminPort,
   LogicalModelAdminWritePort,
   LogicalModelCatalogPort,
+  LogicalModelDefaultsAdminPort,
   LogicalModelDefaultsPort,
 } from './ports'
 
@@ -45,13 +48,14 @@ export interface LogicalModelAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合公共目录读轴、后台读/写轴、后台详情轴与分组目录轴；app 可按需取其中任一轴注入。 */
+/** 适配器聚合公共目录读轴、后台读/写轴、后台详情轴、默认模型轴与分组目录轴；app 可按需取其中任一轴注入。 */
 export interface LogicalModelAdapter
   extends LogicalModelAdminPort,
     LogicalModelAdminWritePort,
     LogicalModelAdminDetailPort,
     LogicalModelCatalogPort,
     LogicalModelDefaultsPort,
+    LogicalModelDefaultsAdminPort,
     GroupDirectoryAdminPort {}
 
 /** wire code + HTTP status → 分类 kind；未知归 unknown，原始 code 保留。 */
@@ -224,6 +228,17 @@ function toPriceSKUWire(input: LogicalPriceSKUWriteInput): Record<string, unknow
   }
   if (input.id) wire.id = input.id
   return wire
+}
+
+/** 系统默认行 wire（`defaultRowDTO`）→ 端口投影；scope / scope_id 原样保留，不做作用域判定。 */
+function fromDefaultRow(wire: ModelDefaultRowWire): ModelDefaultSettingView {
+  return {
+    modelId: wire.model_id,
+    scope: wire.scope,
+    scopeId: wire.scope_id,
+    capability: wire.capability,
+    revision: wire.revision,
+  }
 }
 
 export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): LogicalModelAdapter {
@@ -482,6 +497,53 @@ export function createLogicalModelAdapter(deps: LogicalModelAdapterDeps): Logica
         }
         revisionByCapability.set(normalizedCapability, wire.revision)
         return view
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async listSystemDefaults(signal) {
+      try {
+        const wire = await requestJson<ModelDefaultRowWire[] | null>(
+          joinUrl(baseUrl, '/admin/model-defaults?scope=' + MODEL_DEFAULT_SCOPE.system),
+          { method: 'GET', credentials: 'include', signal },
+          fetchImpl,
+        )
+        return (wire ?? []).map(fromDefaultRow)
+      } catch (err) {
+        throw normalize(err)
+      }
+    },
+    async setSystemDefault(capability, modelId, expectedRevision, signal) {
+      const normalizedCapability = capability.trim()
+      const normalizedModelId = modelId.trim()
+      if (normalizedCapability === '' || normalizedModelId === '') {
+        throw {
+          kind: 'invalid',
+          status: 0,
+          code: '',
+          message: 'capability and model_id are required',
+        } satisfies LogicalModelError
+      }
+      try {
+        const wire = await requestJson<ModelDefaultRowWire>(
+          joinUrl(baseUrl, '/admin/model-defaults'),
+          {
+            method: 'PUT',
+            credentials: 'include',
+            signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              // system 行的 scope_id 由后端归一为空串；这里显式下发，避免依赖缺省值。
+              scope: MODEL_DEFAULT_SCOPE.system,
+              scope_id: '',
+              capability: normalizedCapability,
+              model_id: normalizedModelId,
+              expected_revision: expectedRevision,
+            }),
+          },
+          fetchImpl,
+        )
+        return fromDefaultRow(wire)
       } catch (err) {
         throw normalize(err)
       }

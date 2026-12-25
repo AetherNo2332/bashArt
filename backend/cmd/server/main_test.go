@@ -504,7 +504,7 @@ func TestPlatformSnapshotToStorageConfigCarriesDelivery(t *testing.T) {
 		S3Preset:          "r2",
 		PathStyle:         true,
 	}
-	cfg := platformSnapshotToStorageConfig(snap)
+	cfg := platformSnapshotToStorageConfig(snap, assembly.StorageTuning{})
 
 	wantDelivery := infra.Delivery{
 		Provider:          "s3",
@@ -537,7 +537,7 @@ func TestPlatformSnapshotToStorageConfigCarriesDelivery(t *testing.T) {
 		AccessKeyID:       "ak",
 		AccessKeySecret:   "sk",
 	}
-	pcfg := placementToStorageConfig(placement)
+	pcfg := placementToStorageConfig(placement, assembly.StorageTuning{})
 	if pcfg.Delivery.Provider != "qiniu" || pcfg.Delivery.CDNAuthMode != "qiniu" ||
 		!pcfg.Delivery.RequireCDN || pcfg.Delivery.PathPrefix != "assets" {
 		t.Fatalf("placement Delivery = %+v", pcfg.Delivery)

@@ -103,7 +103,7 @@ func TestRegister_RequiresEmailCodeAndTerms(t *testing.T) {
 	if _, err := module.Register(ctx, "root", "root@example.com", "root-password-1", "Root"); err != nil {
 		t.Fatalf("seed admin: %v", err)
 	}
-	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); err != nil {
+	if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request registration code: %v", err)
 	}
 	code := codeFor(t, backend, "alice@example.com", "verify_email")
@@ -175,12 +175,12 @@ func TestRegister_VerifyEmailSetsTimestamp(t *testing.T) {
 		t.Fatal("bootstrap admin without a code was marked verified")
 	}
 	// A verify_email code is only ever issued for the account's own address.
-	if _, err := module.RequestAccountCode(ctx, admin.UserID, admin.ID, "someone-else@example.com", "email", "verify_email", ""); !errors.Is(err, api.ErrInvalid) {
+	if _, err := module.RequestAccountCode(ctx, admin.UserID, admin.ID, "someone-else@example.com", "email", "verify_email", "", api.RequestFingerprint{}); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("verify_email request for a foreign address = %v, want ErrInvalid", err)
 	}
 
 	// Signed-in verification: request a code bound to the admin's own session.
-	if _, err := module.RequestAccountCode(ctx, admin.UserID, admin.ID, "", "email", "verify_email", ""); err != nil {
+	if _, err := module.RequestAccountCode(ctx, admin.UserID, admin.ID, "", "email", "verify_email", "", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request verify_email code: %v", err)
 	}
 	code := codeFor(t, backend, "root@example.com", "verify_email")
@@ -209,7 +209,7 @@ func TestRegister_VerifyEmailSetsTimestamp(t *testing.T) {
 	if err := module.VerifyEmail(ctx, admin.UserID, admin.ID, code); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("replayed VerifyEmail code = %v, want ErrInvalid", err)
 	}
-	if _, err := module.RequestAccountCode(ctx, admin.UserID, admin.ID, "", "email", "verify_email", ""); !errors.Is(err, api.ErrInvalid) {
+	if _, err := module.RequestAccountCode(ctx, admin.UserID, admin.ID, "", "email", "verify_email", "", api.RequestFingerprint{}); !errors.Is(err, api.ErrInvalid) {
 		t.Fatalf("verify_email request on an already verified address = %v, want ErrInvalid", err)
 	}
 
@@ -217,7 +217,7 @@ func TestRegister_VerifyEmailSetsTimestamp(t *testing.T) {
 	// registration verify_email code is only issued while the effective policy
 	// requires verification, so turn the switch on for this leg.
 	backend.policy = api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}
-	if _, err := module.RequestCode(ctx, "bob@example.com", "email", "verify_email"); err != nil {
+	if _, err := module.RequestCode(ctx, "bob@example.com", "email", "verify_email", api.RequestFingerprint{}); err != nil {
 		t.Fatalf("request registration code: %v", err)
 	}
 	bobCode := codeFor(t, backend, "bob@example.com", "verify_email")
@@ -241,7 +241,7 @@ func TestRegister_VerifyEmailSetsTimestamp(t *testing.T) {
 			RequireEmail:        true,
 			RequireVerification: true,
 		})
-		if _, err := fresh.RequestCode(ctx, "root@example.com", "email", "verify_email"); err != nil {
+		if _, err := fresh.RequestCode(ctx, "root@example.com", "email", "verify_email", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("bootstrap code request: %v", err)
 		}
 		bootstrapCode := codeFor(t, freshBackend, "root@example.com", "verify_email")
@@ -273,7 +273,7 @@ func TestRegister_RespectsRegistrationSwitch(t *testing.T) {
 		if _, err := module.RegisterVerified(ctx, "root", "root@example.com", "root-password-1", "Root", "", true); err != nil {
 			t.Fatalf("bootstrap with the switch off: %v", err)
 		}
-		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); !errors.Is(err, api.ErrDenied) {
+		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email", api.RequestFingerprint{}); !errors.Is(err, api.ErrDenied) {
 			t.Fatalf("registration code with the switch off = %v, want ErrDenied", err)
 		}
 		if deliveryCount(backend) != 0 {
@@ -301,7 +301,7 @@ func TestRegister_RespectsRegistrationSwitch(t *testing.T) {
 		if _, err := module.RegisterVerified(ctx, "root", "root@example.com", "root-password-1", "Root", "", true); err != nil {
 			t.Fatalf("bootstrap without a gate: %v", err)
 		}
-		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); !errors.Is(err, api.ErrDenied) {
+		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email", api.RequestFingerprint{}); !errors.Is(err, api.ErrDenied) {
 			t.Fatalf("registration code without a gate = %v, want ErrDenied", err)
 		}
 		if _, err := module.RegisterVerified(ctx, "alice", "alice@example.com", "alice-password-1", "Alice", "123456", true); !errors.Is(err, api.ErrDenied) {
@@ -320,7 +320,7 @@ func TestRegister_RespectsRegistrationSwitch(t *testing.T) {
 		if _, err := module.Register(ctx, "root", "root@example.com", "root-password-1", "Root"); err != nil {
 			t.Fatalf("seed admin: %v", err)
 		}
-		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); !errors.Is(err, api.ErrUnavailable) {
+		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email", api.RequestFingerprint{}); !errors.Is(err, api.ErrUnavailable) {
 			t.Fatalf("registration code with a failing gate = %v, want ErrUnavailable", err)
 		}
 		if _, err := module.RegisterVerified(ctx, "alice", "alice@example.com", "alice-password-1", "Alice", "123456", true); !errors.Is(err, api.ErrUnavailable) {
@@ -336,7 +336,7 @@ func TestRegister_RespectsRegistrationSwitch(t *testing.T) {
 		}
 		enabled = true
 		backend.policy = api.RegistrationPolicy{RequireEmail: true, RequireVerification: true}
-		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email"); err != nil {
+		if _, err := module.RequestCode(ctx, "alice@example.com", "email", "verify_email", api.RequestFingerprint{}); err != nil {
 			t.Fatalf("registration code after opening the switch: %v", err)
 		}
 		code := codeFor(t, backend, "alice@example.com", "verify_email")
@@ -352,7 +352,7 @@ func TestRegister_RespectsRegistrationSwitch(t *testing.T) {
 			t.Fatalf("bootstrap: %v", err)
 		}
 		before := deliveryCount(backend)
-		if _, err := module.RequestCode(ctx, "root@example.com", "email", "verify_email"); !errors.Is(err, api.ErrConflict) {
+		if _, err := module.RequestCode(ctx, "root@example.com", "email", "verify_email", api.RequestFingerprint{}); !errors.Is(err, api.ErrConflict) {
 			t.Fatalf("registration code for a taken address = %v, want ErrConflict", err)
 		}
 		if deliveryCount(backend) != before {

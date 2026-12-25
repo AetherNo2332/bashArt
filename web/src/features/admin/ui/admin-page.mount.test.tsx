@@ -130,7 +130,6 @@ describe('admin 页面外壳（未接入回退）', () => {
       '/admin/settings/access',
       '/admin/settings/appearance',
       '/admin/settings/email',
-      '/admin/settings/runtime-policy',
       '/admin/announcements',
     ]
     const gapTexts = [
@@ -301,7 +300,7 @@ describe('admin 页面外壳（未接入回退）', () => {
 
     const cases: Array<[string, string, string | null]> = [
       ['/admin/payment-channels', zh['admin.config.payment-channels.title'], null],
-      ['/admin/payment-products', zh['admin.config.payment-products.title'], zh['admin.gap.paymentProductsRead']],
+      ['/admin/payment-products', zh['admin.config.payment-products.title'], null],
       ['/admin/payment-settings', zh['admin.config.payment-settings.title'], null],
     ]
     const ports = createUnavailableAdminPorts()
@@ -325,8 +324,84 @@ describe('admin 页面外壳（未接入回退）', () => {
       const text = win.document.body.textContent ?? ''
       expect(text).toContain(title)
       if (gapText !== null) expect(text).toContain(gapText)
+      // 商品目录读面已接通：B-06 缺口提示不再出现（端口不可用由面板自身提示）。
+      if (path === '/admin/payment-products') expect(text).not.toContain(zh['admin.gap.B-06'])
       root.unmount()
       host.remove()
     }
+  })
+
+  test('/admin/settings/storage-quota 渲染存储配额策略面板（fake 端口返回策略快照）', async () => {
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { MemoryRouter } = await import('react-router-dom')
+    const { initI18n, changeLocale } = await import('@/i18n')
+    const { DeviceProvider } = await import('@/shared/device/device-context')
+    const { createFakeDevicePorts } = await import('@/foundation/device')
+    const { createUnavailableAdminPorts } = await import('../api/unavailable-ports')
+    const { AdminPage } = await import('./admin-page')
+    const zh = (await import('../messages/zh-CN')).default
+
+    await initI18n()
+    await changeLocale('zh-CN')
+
+    const BYTES_PER_GB = 1024 ** 3
+    const ports = {
+      ...createUnavailableAdminPorts(),
+      getStorageQuotaPolicy: async () => ({
+        policy: {
+          defaultBaseBytes: 2 * BYTES_PER_GB,
+          gracePeriodDays: 7,
+          dailyUploadBytes: 10 * BYTES_PER_GB,
+          maxUploadBytes: 1 * BYTES_PER_GB,
+          maxUserBytes: 100 * BYTES_PER_GB,
+          plans: [{ planCode: 'pro', baseBytes: 20 * BYTES_PER_GB }],
+          overrides: [{ userId: 'u1', baseBytes: 5 * BYTES_PER_GB, maxBytes: null }],
+        },
+        revision: 4,
+      }),
+    }
+    const host = win.document.createElement('div')
+    win.document.body.appendChild(host)
+    const root = createRoot(host as unknown as HTMLDivElement)
+    await act(async () => {
+      root.render(
+        createElement(
+          DeviceProvider,
+          { ports: createFakeDevicePorts() },
+          createElement(
+            MemoryRouter,
+            { initialEntries: ['/admin/settings/storage-quota'] },
+            createElement(AdminPage, { ports }),
+          ),
+        ),
+      )
+    })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const text = host.textContent ?? ''
+    expect(text).toContain(zh['admin.config.storage-quota.title'])
+    expect(text).toContain(zh['admin.storageQuotaPolicy.revision'].replace('{revision}', '4'))
+    expect(text).toContain(zh['admin.storageQuotaPolicy.section.scalars'])
+    expect(text).toContain(zh['admin.storageQuotaPolicy.section.plans'])
+    expect(text).toContain(zh['admin.storageQuotaPolicy.section.overrides'])
+    expect(text).toContain(zh['admin.storageQuotaPolicy.defaultBaseGb'])
+    expect(text).not.toContain(zh['admin.gap.B-06'])
+    const defaultBase = host.querySelector('#sqp-default-base') as HTMLInputElement | null
+    expect(defaultBase?.value).toBe('2')
+    const graceDays = host.querySelector('#sqp-grace-days') as HTMLInputElement | null
+    expect(graceDays?.value).toBe('7')
+    const planCode = host.querySelector(
+      `input[aria-label="${zh['admin.storageQuotaPolicy.planCode']}"]`,
+    ) as HTMLInputElement | null
+    expect(planCode?.value).toBe('pro')
+    const overrideUser = host.querySelector(
+      `input[aria-label="${zh['admin.storageQuotaPolicy.overrideUserId']}"]`,
+    ) as HTMLInputElement | null
+    expect(overrideUser?.value).toBe('u1')
+    root.unmount()
+    host.remove()
   })
 })

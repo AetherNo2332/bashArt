@@ -10,13 +10,15 @@ import type {
   TaskRetryAuthorizationDTO,
   TaskSnapshotDTO,
 } from './contracts'
+import type { TaskPolicy, TaskPolicySnapshot } from './policy'
 
 /**
  * task 能力包端口：按能力轴切分，不打包依赖袋。
  *
  * - 读轴：所有者作用域任务列表（分页 / 精确筛选）与统一任务快照；
  * - 诊断读轴：所有者作用域运行日志（分页，最新在前）与只读本地上游事实；
- * - 写轴：已授权取消（幂等回执）与重试授权门禁（只判授权，不重排队）。
+ * - 写轴：已授权取消（幂等回执）与重试授权门禁（只判授权，不重排队）；
+ * - 策略管理轴：task.policy 文档读取 / CAS 保存 / 恢复默认（不重写归一与区间规则）。
  *
  * 参数与返回值只使用能力包自有 DTO；`signal` 透传到注入的 fetch 实现。
  */
@@ -61,4 +63,18 @@ export interface TaskCancelPort {
 /** 重试授权门禁轴：`POST /api/tasks/{id}/retry`（无 body；不改变任务状态）。 */
 export interface TaskRetryGatePort {
   retry(taskId: string, signal?: AbortSignal): Promise<TaskRetryAuthorizationDTO>
+}
+
+/** 策略管理轴：`task.policy` 文档的读取 / CAS 保存 / 恢复默认。 */
+export interface TaskPolicyAdminPort {
+  /** `GET /admin/policy`：读取归一化策略文档与 revision。 */
+  getPolicy(signal?: AbortSignal): Promise<TaskPolicySnapshot>
+  /** `PUT /admin/policy`：按 expected_revision 做 CAS 保存，返回新快照。 */
+  savePolicy(
+    draft: TaskPolicy,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<TaskPolicySnapshot>
+  /** `POST /admin/policy/reset`：按 expected_revision 恢复内置默认策略，返回新快照。 */
+  resetPolicy(expectedRevision: number, signal?: AbortSignal): Promise<TaskPolicySnapshot>
 }

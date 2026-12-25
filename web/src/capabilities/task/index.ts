@@ -19,10 +19,21 @@ export type {
   TaskSnapshotDTO,
   TaskWireStatus,
 } from './contracts'
+export {
+  TASK_POLICY_FIELDS,
+  type TaskPolicy,
+  type TaskPolicyEnvelopeWire,
+  type TaskPolicyFieldKey,
+  type TaskPolicyFieldSpec,
+  type TaskPolicySnapshot,
+  type TaskPolicyWire,
+} from './policy'
 export type {
+  TaskAdminReadPort,
   TaskCancelPort,
   TaskListReadPort,
   TaskLogsReadPort,
+  TaskPolicyAdminPort,
   TaskProviderQueryPort,
   TaskRetryGatePort,
   TaskSnapshotReadPort,

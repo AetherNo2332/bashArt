@@ -5,11 +5,37 @@
  * 不在 UI 里另写一份 section → 文案 / 控件映射。
  */
 
-/** 八个配置对象组（侦察报告 §1 分组 A–H）。 */
-export type GroupId = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H'
+import type {
+  FeedbackDTO as AdminFeedbackRow,
+  FeedbackPageDTO as AdminFeedbackPage,
+} from '@/capabilities/feedback'
+import type {
+  BuildSummaryDTO as AdminBuildSummary,
+  DatabaseStatsDTO as AdminDatabaseStats,
+  PerformanceSnapshotDTO as AdminPerformanceSnapshot,
+  ProcessRuntimeDTO as AdminProcessRuntime,
+  ProcessSnapshotDTO as AdminProcessSnapshot,
+  RedisStatsDTO as AdminRedisStats,
+} from '@/capabilities/observability'
 
-/** 配置对象页面形态：总览 / 日志 / 列表 / 表单。 */
-export type ConfigKind = 'overview' | 'logs' | 'list' | 'form' | 'platform-storage'
+/** 七个配置对象组（侦察报告 §1 分组 A–H，E 电商配置已退役）。 */
+export type GroupId = 'A' | 'B' | 'C' | 'D' | 'F' | 'G' | 'H'
+
+/** 配置对象页面形态：总览 / 日志 / 列表 / 表单 / 专用面板。 */
+export type ConfigKind =
+  | 'overview'
+  | 'logs'
+  | 'list'
+  | 'form'
+  | 'platform-storage'
+  | 'storage-quota-policy'
+  | 'task-policy'
+  | 'identity-policy'
+  | 'assets-policy'
+  | 'model-defaults'
+  | 'system-performance'
+  | 'feedback-inbox'
+  | 'response-interception'
 
 /** 表单字段控件种类。 */
 export type FieldKind =
@@ -876,8 +902,38 @@ export interface LogicalModelDetailView {
   }>
 }
 
-export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'
+/**
+ * 系统默认模型槽位（logicalmodel `/admin/model-defaults?scope=system` 行的域投影）。
+ * `modelId` 为空串表示该槽位未设置任何默认；`revision` 是该行的 CAS 水位（未设置过为 0）。
+ */
+export interface AdminModelDefaultSlot {
+  capability: string
+  modelId: string
+  revision: number
+}
 
+/**
+ * 可指派给默认槽位的模型候选（logicalmodel 后台模型投影的域投影）。
+ * `enabled` 由视图层过滤：停用模型不出现在可选列表，但仍用于回显已有默认的名字。
+ */
+export interface AdminModelDefaultOption {
+  id: string
+  code: string
+  name: string
+  capability: string
+  enabled: boolean
+}
+
+/**
+ * 系统默认模型读轴结果：已存默认行 + 后台模型候选。
+ * 槽位轴（哪些 capability 需要展示）由 model 层从两者派生，适配器只做 wire 翻译、不另写槽位清单。
+ */
+export interface AdminModelDefaultsView {
+  defaults: AdminModelDefaultSlot[]
+  options: AdminModelDefaultOption[]
+}
+
+export type AdminDataStatus = 'loading' | 'ready' | 'unavailable'
 /** 单订单核对草稿（admin 域 camelCase；适配器翻译成 wire snake_case）。 */
 export interface BillingResolveDraft {
   orderId: string
@@ -930,6 +986,48 @@ export type {
   ProtocolListQuery,
   ProtocolMetadataDTO,
 } from '@/capabilities/protocol'
+
+/**
+ * 存储配额策略类型：复用 `@/capabilities/storage-quota` 合同形状（仅 type，不引入实现）。
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  StorageQuotaPolicy as AdminStorageQuotaPolicy,
+  StorageQuotaPolicyOverride as AdminStorageQuotaPolicyOverride,
+  StorageQuotaPolicyPlan as AdminStorageQuotaPolicyPlan,
+  StorageQuotaPolicySnapshot as AdminStorageQuotaPolicySnapshot,
+} from '@/capabilities/storage-quota'
+
+/**
+ * 任务运行策略类型：复用 `@/capabilities/task` 的 `task.policy` 合同形状（仅 type，不引入实现）。
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  TaskPolicy as AdminTaskPolicy,
+  TaskPolicyFieldKey as AdminTaskPolicyFieldKey,
+  TaskPolicySnapshot as AdminTaskPolicySnapshot,
+} from '@/capabilities/task'
+
+/**
+ * 身份运行策略类型：复用 `@/capabilities/identity` 的 `identity.policy` 合同形状（仅 type，不引入实现）。
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  IdentityPolicy as AdminIdentityPolicy,
+  IdentityPolicyFieldKey as AdminIdentityPolicyFieldKey,
+  IdentityPolicySnapshot as AdminIdentityPolicySnapshot,
+} from '@/capabilities/identity'
+
+/**
+ * 资产运行策略类型：复用 `@/capabilities/assets` 的 `assets.policy` 合同形状（仅 type，不引入实现）。
+ * `recycleBinRetentionDays` 为 `number | null`（null = 不下发该叶子，后端按默认填充）；
+ * 域端口与 UI 只消费这些形状；真实 IO 由 app 装配层注入的适配器提供。
+ */
+export type {
+  AssetsPolicy as AdminAssetsPolicy,
+  AssetsPolicyFieldKey as AdminAssetsPolicyFieldKey,
+  AssetsPolicySnapshot as AdminAssetsPolicySnapshot,
+} from '@/capabilities/assets'
 
 export interface AdminUserCreditAccountView {
   userId: string
@@ -1061,7 +1159,15 @@ export interface AdminPaymentSettingsWrite {
   usdCnyRateMicros: number
 }
 
-/** 充值商品（后端无商品读接口，只有写回执投影）。 */
+/** 充值商品目录筛选（映射为 payment 能力包 ProductQuery；`active` 缺省不过滤上下架）。 */
+export interface AdminPaymentProductQuery {
+  keyword?: string
+  active?: boolean
+  page?: number
+  pageSize?: number
+}
+
+/** 充值商品（后端读写共用同一 DTO；域投影由装配层字段改名）。 */
 export interface AdminPaymentProduct {
   id: string
   name: string
@@ -1076,42 +1182,51 @@ export interface AdminPaymentProduct {
   perUserLimit: number
 }
 
-// ── 反馈管理面类型 ──────────────────────────────────────────────────────────
-
-export type AdminFeedbackStatus = 'open' | 'in_progress' | 'resolved' | 'archived'
-
-export interface AdminFeedbackItem {
-  id: string
-  userId: string
-  category: string
-  title: string
-  content: string
-  status: AdminFeedbackStatus
-  adminReply: string
-  repliedBy: string
-  repliedAt: string | null
-  archivedAt: string | null
-  revision: number
-  createdAt: string
-  updatedAt: string
+/**
+ * 系统性能快照类型：复用 `@/capabilities/observability` 合同形状（仅 type，不引入实现）。
+ * 快照字段的唯一真源是后端 `capability/observability/api`，域内不再复制一份字段元数据。
+ */
+export type {
+  AdminBuildSummary,
+  AdminDatabaseStats,
+  AdminPerformanceSnapshot,
+  AdminProcessRuntime,
+  AdminProcessSnapshot,
+  AdminRedisStats,
 }
 
+/**
+ * 系统性能完整快照读取回执：503 时携带后端 wire code（如
+ * `observability.database.unavailable`）供页面说明哪条上游不可用，
+ * 不用零值快照冒充健康。
+ */
+export type AdminPerformanceSnapshotResult =
+  | { ok: true; snapshot: AdminPerformanceSnapshot }
+  | ({ ok: false } & AdminFailure)
+
+/**
+ * 反馈类型：复用 `@/capabilities/feedback` 合同形状（仅 type，不引入实现）。
+ * 行字段唯一真源是后端 `capability/feedback/api`。
+ */
+export type { AdminFeedbackRow, AdminFeedbackPage }
+
+/** 管理端反馈列表筛选；status / kind 为 null 即不过滤（空串同样不下发）。 */
 export interface AdminFeedbackQuery {
-  status?: AdminFeedbackStatus
-  category?: string
-  keyword?: string
-  userId?: string
-  page?: number
-  pageSize?: number
+  page: number
+  pageSize: number
+  status: string | null
+  kind: string | null
 }
 
-export interface AdminFeedbackUpdateDraft {
-  status?: AdminFeedbackStatus
-  adminReply?: string
+/** 反馈处置草稿（管理员表单）：新状态 + 备注；空备注字符串表示显式清空。 */
+export interface AdminFeedbackHandleDraft {
+  status: string
+  note: string
 }
 
-export type AdminFeedbackMutationResult =
-  | { ok: true; item: AdminFeedbackItem }
+/** 反馈处置回执：成功携带后端返回的整行；失败保留分类化原因。 */
+export type AdminFeedbackHandleResult =
+  | { ok: true; row: AdminFeedbackRow }
   | ({ ok: false } & AdminFailure)
 
 // ── 技能管理面类型 ──────────────────────────────────────────────────────────

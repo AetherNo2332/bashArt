@@ -335,6 +335,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     storageQuotaRuntime,
     capabilityRuntime,
     taskCapability,
+    observabilityRuntime,
     feedbackRuntime,
     skillsRuntime,
   ] = await Promise.all([
@@ -354,6 +355,7 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     import('../adapters/storage-quota-runtime'),
     import('../adapters/capability-runtime'),
     import('@/capabilities/task'),
+    import('../adapters/observability-runtime'),
     import('../adapters/feedback-runtime'),
     import('../adapters/skills-runtime'),
   ])
@@ -383,6 +385,8 @@ export const AdminPage = componentFrom<'admin', AdminPageProps>('admin', async (
     taskAdapter,
     billingPorts,
     billingRuntime.appBillingAdapter,
+    logicalModelRuntime.appLogicalModelAdapter,
+    observabilityRuntime.appObservabilityAdapter,
     feedbackRuntime.appFeedbackAdapter,
     skillsRuntime.appSkillsAdapter,
   )

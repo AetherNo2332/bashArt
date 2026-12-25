@@ -29,7 +29,6 @@ import (
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	identityapi "bashart/backend/capability/identity/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
-	policysettingsapi "bashart/backend/capability/policysettings/api"
 	"bashart/backend/foundation/outbound"
 	"bashart/backend/migrations"
 
@@ -608,20 +607,6 @@ func TestAgentWorkerV2TwoInstancesTakeoverAndFaults(t *testing.T) {
 	if _, err := graphA.Slice1.Billing.AdminGrant(ctx, adminID, userID, *big.NewInt(100_000_000), "V2 agent run"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
-	// Set the timeout policy through the real policy module shared by both graphs.
-	rawPolicy, _ := json.Marshal(int64(30))
-	setting, ok, err := graphA.Slice1.Policy.Get(ctx, policysettingsapi.KeyTaskExecutionTimeoutSeconds)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expected := int64(0)
-	if ok {
-		expected = setting.Revision
-	}
-	if _, err := graphA.Slice1.Policy.Set(ctx, adminID, policysettingsapi.KeyTaskExecutionTimeoutSeconds, rawPolicy, expected); err != nil {
-		t.Fatalf("set task timeout policy: %v", err)
-	}
-
 	imageBytes := miniPNG(t)
 	resource, err := graphA.Slice1.Assets.PutBytes(ctx, assetsapi.UploadRequest{
 		UserID: userID, UploadKey: "v2-agent-scope-image", TotalSize: int64(len(imageBytes)), Kind: "image",

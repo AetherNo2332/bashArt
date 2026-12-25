@@ -21,9 +21,21 @@ import (
 const (
 	// route is the mount point of the surface.
 	route = "/admin/settings"
+	// catalogPath is the read-only key catalogue endpoint under the mount point.
+	catalogPath = route + "/catalog"
+	// catalogKey is the setting key that would collide with catalogPath. A real
+	// key with this name takes priority over the catalogue endpoint.
+	catalogKey = "catalog"
 	// maxRequestBody caps one value: a setting is JSON, not an upload.
 	maxRequestBody = 1 << 20
 )
+
+// CatalogReader is the optional read-only key catalogue port. The capability's
+// Module satisfies it; a Store that does not simply has no catalogue endpoint
+// and GET /admin/settings/catalog falls through to a plain key read.
+type CatalogReader interface {
+	KeyCatalog() []api.KeyDescriptor
+}
 
 // Deps is the surface's complete dependency statement.
 type Deps struct {
@@ -35,6 +47,7 @@ type Deps struct {
 type Handler struct {
 	store     api.Store
 	authorize func(context.Context, *http.Request) (string, error)
+	catalog   CatalogReader
 }
 
 // New validates the ports.
@@ -45,7 +58,10 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Authorize == nil {
 		return nil, errors.New("policysettings/http: Deps.Authorize is required")
 	}
-	return &Handler{store: deps.Store, authorize: deps.Authorize}, nil
+	// The capability Module implements CatalogReader; wiring needs no extra
+	// dependency for the read-only catalogue endpoint.
+	catalog, _ := deps.Store.(CatalogReader)
+	return &Handler{store: deps.Store, authorize: deps.Authorize, catalog: catalog}, nil
 }
 
 // ServeHTTP routes the two supported verbs.
@@ -62,14 +78,45 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		h.write(w, r, actor)
 	default:
-		w.Header().Set("Allow", "GET, PUT")
+		w.Header().Set("Allow", h.allowFor(r.URL.Path))
 		writeError(w, http.StatusMethodNotAllowed, "policysettings.method", "method not allowed")
 	}
 }
 
+// allowFor reports the verbs the path accepts: the catalogue endpoint is
+// read-only, every other path keeps the GET, PUT surface.
+func (h *Handler) allowFor(path string) string {
+	if h.catalogActive(path) {
+		return "GET"
+	}
+	return "GET, PUT"
+}
+
+// catalogActive reports whether the path addresses the read-only key catalogue
+// endpoint. A registered key named "catalog" takes priority: the path stays an
+// ordinary key read/write and the catalogue is not served on it, so reading a
+// real key via GET /admin/settings/{key} never degrades.
+func (h *Handler) catalogActive(path string) bool {
+	if h.catalog == nil || strings.TrimSuffix(path, "/") != catalogPath {
+		return false
+	}
+	for _, descriptor := range h.catalog.KeyCatalog() {
+		if !descriptor.Prefix && descriptor.Key == catalogKey {
+			return false
+		}
+	}
+	return true
+}
+
 // read serves GET /admin/settings?key=... (the key may also sit in the path).
+// GET /admin/settings/catalog serves the read-only key catalogue unless a real
+// key named "catalog" is registered.
 func (h *Handler) read(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.URL.Query().Get("key"))
+	if key == "" && h.catalogActive(r.URL.Path) {
+		writeJSON(w, http.StatusOK, map[string]any{"keys": h.catalog.KeyCatalog()})
+		return
+	}
 	if key == "" {
 		key = keyFromPath(r.URL.Path)
 	}
@@ -91,6 +138,11 @@ func (h *Handler) read(w http.ResponseWriter, r *http.Request) {
 
 // write serves PUT /admin/settings/{key}; the body is the raw JSON value.
 func (h *Handler) write(w http.ResponseWriter, r *http.Request, actor string) {
+	if h.catalogActive(r.URL.Path) {
+		w.Header().Set("Allow", "GET")
+		writeError(w, http.StatusMethodNotAllowed, "policysettings.method", "method not allowed")
+		return
+	}
 	key := keyFromPath(r.URL.Path)
 	if key == "" {
 		writeError(w, http.StatusBadRequest, "policysettings.key", "the path must be "+route+"/{key}")

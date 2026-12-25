@@ -2,10 +2,11 @@
  * admin 域端口（纯类型声明）。IO 一律经此注入，业务组件不直接访问 services / 持久化。
  *
  * 形状：一条能力轴一个文件、一个窄接口；本文件只做聚合与再导出，不再声明方法。
- * 21 条轴：user / user-group / user-inspection / affiliate /
- * audit / mail / provider / provider-probe / model-catalog / payment-order /
- * payment-channel / billing / skill-tool / ecommerce / policy-setting / asset-resource /
- * asset-job / platform-storage / storage-quota / announcement / analytics。
+ * 27 条轴：user / user-group / user-inspection / affiliate /
+ * audit / mail / provider / provider-probe / model-catalog / model-default / payment-order /
+ * payment-channel / billing / skill-tool / policy-setting / asset-resource /
+ * asset-job / platform-storage / storage-quota / storage-quota-policy / task-policy /
+ * identity-policy / assets-policy / announcement / analytics / system-performance / feedback。
  * 每条轴的端口契约声明在 ./axes/ 下的同名文件（目录 = 能力轴声明面：一个文件一条轴）。
  *
  * 后端合同未对齐的能力，端口按各轴自己的形状表达「未接通」（读轴用本轴具名的
@@ -36,14 +37,20 @@ import type { PaymentOrderPorts } from './axes/payment-order'
 import type { PaymentChannelPorts, PaymentChannelUnavailable } from './axes/payment-channel'
 import type { BillingPorts } from './axes/billing'
 import type { SkillToolPorts } from './axes/skill-tool'
-import type { EcommercePorts, EcommerceUnavailable } from './axes/ecommerce'
 import type { PolicySettingPorts, PolicySettingUnavailable } from './axes/policy-setting'
 import type { AssetResourcePorts, AssetResourceUnavailable, AdminDeleteSummary, AdminStorageResourceQuery } from './axes/asset-resource'
 import type { AssetJobPorts, AssetJobUnavailable } from './axes/asset-job'
 import type { PlatformStoragePorts, PlatformStorageUnavailable } from './axes/platform-storage'
 import type { StorageQuotaPorts, StorageQuotaUnavailable } from './axes/storage-quota'
+import type { StorageQuotaPolicyPorts, StorageQuotaPolicyUnavailable } from './axes/storage-quota-policy'
+import type { TaskPolicyPorts, TaskPolicyUnavailable } from './axes/task-policy'
+import type { IdentityPolicyPorts, IdentityPolicyUnavailable } from './axes/identity-policy'
+import type { ModelDefaultsPorts, ModelDefaultsUnavailable } from './axes/model-default'
+import type { AssetsPolicyPorts, AssetsPolicyUnavailable } from './axes/assets-policy'
 import type { AnnouncementPorts } from './axes/announcement'
 import type { AnalyticsPorts, AnalyticsUnavailable } from './axes/analytics'
+import type { SystemPerformancePorts, SystemPerformanceUnavailable } from './axes/system-performance'
+import type { FeedbackAdminPorts, FeedbackUnavailable } from './axes/feedback'
 
 export type { AdminActionResult, AdminWriteResult }
 export type { UserPorts, UserUnavailable }
@@ -59,14 +66,20 @@ export type { PaymentOrderPorts }
 export type { PaymentChannelPorts, PaymentChannelUnavailable }
 export type { BillingPorts }
 export type { SkillToolPorts }
-export type { EcommercePorts, EcommerceUnavailable }
 export type { PolicySettingPorts, PolicySettingUnavailable }
 export type { AssetResourcePorts, AssetResourceUnavailable, AdminDeleteSummary, AdminStorageResourceQuery }
 export type { AssetJobPorts, AssetJobUnavailable }
 export type { PlatformStoragePorts, PlatformStorageUnavailable }
 export type { StorageQuotaPorts, StorageQuotaUnavailable }
+export type { StorageQuotaPolicyPorts, StorageQuotaPolicyUnavailable }
+export type { TaskPolicyPorts, TaskPolicyUnavailable }
+export type { IdentityPolicyPorts, IdentityPolicyUnavailable }
+export type { ModelDefaultsPorts, ModelDefaultsUnavailable }
+export type { AssetsPolicyPorts, AssetsPolicyUnavailable }
 export type { AnnouncementPorts }
 export type { AnalyticsPorts, AnalyticsUnavailable }
+export type { SystemPerformancePorts, SystemPerformanceUnavailable }
+export type { FeedbackAdminPorts, FeedbackUnavailable }
 
 /**
  * admin 域端口聚合体：各能力轴窄接口的交集。
@@ -89,11 +102,17 @@ export interface AdminPorts extends
   PaymentChannelPorts,
   BillingPorts,
   SkillToolPorts,
-  EcommercePorts,
   PolicySettingPorts,
   AssetResourcePorts,
   AssetJobPorts,
   PlatformStoragePorts,
   StorageQuotaPorts,
+  StorageQuotaPolicyPorts,
+  TaskPolicyPorts,
+  IdentityPolicyPorts,
+  ModelDefaultsPorts,
+  AssetsPolicyPorts,
   AnnouncementPorts,
-  AnalyticsPorts {}
+  AnalyticsPorts,
+  SystemPerformancePorts,
+  FeedbackAdminPorts {}

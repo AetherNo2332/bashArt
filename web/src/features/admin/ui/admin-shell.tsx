@@ -17,9 +17,16 @@ import { OverviewPane } from './panes/overview-pane'
 import { UsersPane } from './panes/users-pane'
 import { PageFrame } from './page-frame'
 import { PlatformStoragePane } from './platform-storage-pane'
+import { StorageQuotaPolicyPane } from './storage-quota-policy-pane'
+import { TaskPolicyPane } from './task-policy-pane'
+import { IdentityPolicyPane } from './identity-policy-pane'
+import { ModelDefaultsPane } from './model-defaults-pane'
+import { AssetsPolicyPane } from './assets-policy-pane'
+import { SystemPerformancePane } from './system-performance-pane'
+import { FeedbackInboxPane } from './feedback-inbox-pane'
+import { ResponseInterceptionPane } from './response-interception-pane'
 import { StorageResourcesPanel } from './storage-resources-panel'
 import { UserStoragePanel } from './user-storage-panel'
-import { FeedbacksPanel } from './feedbacks-panel'
 import { SkillsAdminPanel } from './skills-admin-panel'
 import { SkillEditPanel } from './skill-edit-panel'
 import { SkillCurationPanel } from './skill-curation-panel'
@@ -45,7 +52,6 @@ function ConfigBody(props: {
 }) {
   if (props.config.id === 'resources') return <StorageResourcesPanel ports={props.ports} />
   if (props.config.id === 'user-storage') return <UserStoragePanel ports={props.ports} />
-  if (props.config.id === 'feedbacks') return <FeedbacksPanel ports={props.ports} />
   if (props.config.id === 'skills') {
     return <SkillsAdminPanel ports={props.ports} onNavigate={props.onNavigate} />
   }
@@ -96,6 +102,32 @@ function ConfigBody(props: {
   }
   if (props.config.kind === 'platform-storage') {
     return <PlatformStoragePane ports={props.ports} />
+  }
+  if (props.config.kind === 'storage-quota-policy') {
+    return <StorageQuotaPolicyPane ports={props.ports} />
+  }
+  if (props.config.kind === 'task-policy') {
+    return <TaskPolicyPane ports={props.ports} />
+  }
+  if (props.config.kind === 'identity-policy') {
+    return <IdentityPolicyPane ports={props.ports} />
+  }
+  if (props.config.kind === 'assets-policy') {
+    return <AssetsPolicyPane ports={props.ports} />
+  }
+  if (props.config.kind === 'model-defaults') {
+    return <ModelDefaultsPane ports={props.ports} />
+  }
+  if (props.config.kind === 'system-performance') {
+    return <SystemPerformancePane ports={props.ports} />
+  }
+  if (props.config.kind === 'feedback-inbox') {
+    return <FeedbackInboxPane ports={props.ports} />
+  }
+  if (props.config.kind === 'response-interception') {
+    return (
+      <ResponseInterceptionPane config={props.config} data={props.data} ports={props.ports} />
+    )
   }
   if (props.config.kind === 'form') return <ConfigForm config={props.config} data={props.data} ports={props.ports} />
   if (props.config.id === 'users') return <UsersPane config={props.config} data={props.data} ports={props.ports} />

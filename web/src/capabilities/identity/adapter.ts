@@ -2,7 +2,8 @@
  * identity 能力包真实 HTTP 适配器。
  *
  * 职责边界：
- * - 调后端 `/identity/*` 端点，做 wire DTO ↔ 端口类型、错误分类翻译；
+ * - 调后端 `/identity/*` 端点与管理面 `/identity/admin/*`（含 identity.policy 策略面），
+ *   做 wire DTO ↔ 端口类型、错误分类翻译；
  * - 不在包内重写后端业务规则：不判权限、不算额度、不造资源 URL 签名、不做幂等键；
  * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
  * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
@@ -42,10 +43,18 @@ import type {
   ResetPasswordRequest,
   VerifyEmailRequest,
 } from './contracts'
+import {
+  IDENTITY_POLICY_FIELDS,
+  type IdentityPolicy,
+  type IdentityPolicyEnvelopeWire,
+  type IdentityPolicySnapshot,
+  type IdentityPolicyWire,
+} from './policy'
 import type {
   AccountSessionPort,
   AdminDirectoryPort,
   CredentialPort,
+  IdentityPolicyAdminPort,
   OAuthPort,
   ProfilePort,
   PublicSettingsPort,
@@ -57,14 +66,15 @@ export interface IdentityAdapterDeps {
   fetchImpl: FetchLike
 }
 
-/** 适配器聚合六条轴端口；app 可按需取其中任一轴注入。 */
+/** 适配器聚合七条轴端口；app 可按需取其中任一轴注入。 */
 export interface IdentityAdapter
   extends AccountSessionPort,
     CredentialPort,
     ProfilePort,
     OAuthPort,
     PublicSettingsPort,
-    AdminDirectoryPort {}
+    AdminDirectoryPort,
+    IdentityPolicyAdminPort {}
 
 /** 登录方式白名单：后端下发非法值一律过滤，空集兜底 password。 */
 const LOGIN_METHOD_WHITELIST: readonly string[] = ['password', 'sms', 'email', 'dual']
@@ -102,6 +112,25 @@ function translatePublicSettings(wire: PublicAuthSettingsWire): PublicAuthSettin
     oidcProviders,
     linuxDoEnabled: wire.linux_do_enabled,
   }
+}
+
+/** 策略文档 wire → 能力包投影；字段清单来自 `IDENTITY_POLICY_FIELDS`（不另写一份映射）。 */
+function policyFromWire(wire: IdentityPolicyWire): IdentityPolicy {
+  const policy = {} as IdentityPolicy
+  for (const field of IDENTITY_POLICY_FIELDS) policy[field.key] = wire[field.wireKey]
+  return policy
+}
+
+/** 策略文档投影 → wire snake_case 体；`0` 原样下发，缺省填充由后端负责。 */
+function policyToWire(policy: IdentityPolicy): IdentityPolicyWire {
+  const wire = {} as IdentityPolicyWire
+  for (const field of IDENTITY_POLICY_FIELDS) wire[field.wireKey] = policy[field.key]
+  return wire
+}
+
+/** 策略信封 wire（`{ policy, revision }`）→ 快照投影。 */
+function policySnapshotFromWire(wire: IdentityPolicyEnvelopeWire): IdentityPolicySnapshot {
+  return { policy: policyFromWire(wire.policy), revision: wire.revision }
 }
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
@@ -232,6 +261,20 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
     )
   }
 
+  async function putJson<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+    return requestJson<T>(
+      joinUrl(baseUrl, path),
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+        signal,
+      },
+      fetchImpl,
+    )
+  }
+
   /** 204 / 无正文 POST：统一检查状态，不解析响应体。 */
   async function postNoContent(path: string, body: unknown, signal?: AbortSignal): Promise<void> {
     const response = await fetchImpl(joinUrl(baseUrl, path), {
@@ -350,6 +393,27 @@ export function createIdentityAdapter(deps: IdentityAdapterDeps): IdentityAdapte
       writeNoContent('POST', `/admin/users/${encodeURIComponent(userId)}/disable`, {}, signal),
     bulkDisableUsers: (userIds, signal) =>
       postJson<BulkDisableResultWire>('/admin/users/bulk-disable', { user_ids: userIds }, signal),
+
+    async getPolicy(signal) {
+      const wire = await getJson<IdentityPolicyEnvelopeWire>('/identity/admin/policy', signal)
+      return policySnapshotFromWire(wire)
+    },
+    async savePolicy(draft, expectedRevision, signal) {
+      const wire = await putJson<IdentityPolicyEnvelopeWire>(
+        '/identity/admin/policy',
+        { policy: policyToWire(draft), expected_revision: expectedRevision },
+        signal,
+      )
+      return policySnapshotFromWire(wire)
+    },
+    async resetPolicy(expectedRevision, signal) {
+      const wire = await postJson<IdentityPolicyEnvelopeWire>(
+        '/identity/admin/policy/reset',
+        { expected_revision: expectedRevision },
+        signal,
+      )
+      return policySnapshotFromWire(wire)
+    },
   }
 
   async function readBinary(path: string, signal?: AbortSignal): Promise<ArrayBuffer> {
@@ -397,5 +461,10 @@ function wrap(adapter: IdentityAdapter): IdentityAdapter {
     updateUser: (userId, req, signal) => run(() => adapter.updateUser(userId, req, signal)),
     disableUser: (userId, signal) => run(() => adapter.disableUser(userId, signal)),
     bulkDisableUsers: (userIds, signal) => run(() => adapter.bulkDisableUsers(userIds, signal)),
+    getPolicy: (signal) => run(() => adapter.getPolicy(signal)),
+    savePolicy: (draft, expectedRevision, signal) =>
+      run(() => adapter.savePolicy(draft, expectedRevision, signal)),
+    resetPolicy: (expectedRevision, signal) =>
+      run(() => adapter.resetPolicy(expectedRevision, signal)),
   }
 }

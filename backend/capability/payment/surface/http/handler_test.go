@@ -2,9 +2,11 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -41,18 +43,21 @@ func (f *fakePay) ExportCSV(_ context.Context, _ string) ([]byte, error) {
 
 // fakeAdmin is the narrow AdminRead seam the admin list routes project onto.
 type fakeAdmin struct {
-	orderPage api.OrderPage
-	reconPage api.ReconciliationPage
-	itemPage  api.ReconciliationItemPage
+	orderPage   api.OrderPage
+	reconPage   api.ReconciliationPage
+	itemPage    api.ReconciliationItemPage
+	productPage api.ProductPage
 
-	orderQuery api.OrderQuery
-	reconQuery api.ReconciliationQuery
-	itemQuery  api.ReconciliationItemQuery
+	orderQuery   api.OrderQuery
+	reconQuery   api.ReconciliationQuery
+	itemQuery    api.ReconciliationItemQuery
+	productQuery api.ProductQuery
 
-	orderCalls int
-	reconCalls int
-	itemCalls  int
-	err        error
+	orderCalls   int
+	reconCalls   int
+	itemCalls    int
+	productCalls int
+	err          error
 }
 
 func (f *fakeAdmin) ListOrders(_ context.Context, query api.OrderQuery) (api.OrderPage, error) {
@@ -71,6 +76,12 @@ func (f *fakeAdmin) ListReconciliationItems(_ context.Context, query api.Reconci
 	f.itemCalls++
 	f.itemQuery = query
 	return f.itemPage, f.err
+}
+
+func (f *fakeAdmin) ListProducts(_ context.Context, query api.ProductQuery) (api.ProductPage, error) {
+	f.productCalls++
+	f.productQuery = query
+	return f.productPage, f.err
 }
 
 // fakeAdminWrite is the narrow AdminWrite seam the write routes project onto.
@@ -644,3 +655,222 @@ func TestHTTP_AdminExportErrorsStayClassifiedJSON(t *testing.T) {
 		})
 	}
 }
+
+// fakeProductWrite is the narrow AdminProductWrite seam the product routes
+// project onto. It records the actor and the product it was handed.
+type fakeProductWrite struct {
+	product api.Product
+	err     error
+	actor   string
+	calls   int
+}
+
+func (f *fakeProductWrite) CreateProduct(_ context.Context, actorUserID string, p api.Product) (api.Product, error) {
+	f.calls++
+	f.actor = actorUserID
+	if p.ID == "" {
+		p.ID = "p-created"
+	}
+	f.product = p
+	return p, f.err
+}
+
+func (f *fakeProductWrite) UpdateProduct(_ context.Context, actorUserID string, p api.Product) (api.Product, error) {
+	f.calls++
+	f.actor = actorUserID
+	f.product = p
+	return p, f.err
+}
+
+func (f *fakeProductWrite) ActivateProduct(_ context.Context, actorUserID, id string, active bool) (api.Product, error) {
+	f.calls++
+	f.actor = actorUserID
+	f.product.ID = id
+	f.product.Active = active
+	return f.product, f.err
+}
+
+// newProductHandler builds a handler whose product read comes from admin and
+// whose product write comes from write.
+func newProductHandler(t *testing.T, admin api.AdminRead, write api.AdminProductWrite) *Handler {
+	t.Helper()
+	handler, err := New(Deps{
+		Pay:               &fakePay{},
+		Admin:             admin,
+		AdminWrite:        &fakeAdminWrite{},
+		AdminExport:       &fakeAdminExport{},
+		AdminProductWrite: write,
+		UserID:            func(*http.Request) (string, bool) { return "u1", true },
+		AdminActor:        adminAllowed,
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	return handler
+}
+
+// TestHTTP_AdminProductsListPassesFiltersAndPaging proves GET
+// /payment/admin/products projects the paging and the two filters onto the read
+// port and returns the paged envelope.
+func TestHTTP_AdminProductsListPassesFiltersAndPaging(t *testing.T) {
+	admin := &fakeAdmin{productPage: api.ProductPage{
+		Products: []api.Product{{ID: "p-1", Name: "credits", Active: true}},
+		Total:    1, Page: 2, PageSize: 5,
+	}}
+	handler := newProductHandler(t, admin, &fakeProductWrite{})
+
+	rec := serve(handler, httptest.NewRequest(http.MethodGet,
+		"/payment/admin/products?page=2&page_size=5&active=false&keyword=cre", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if admin.productCalls != 1 {
+		t.Fatalf("list calls = %d, want 1", admin.productCalls)
+	}
+	got := admin.productQuery
+	if got.Page != 2 || got.PageSize != 5 || got.Keyword != "cre" {
+		t.Fatalf("query = %+v", got)
+	}
+	if got.Active == nil || *got.Active {
+		t.Fatalf("active filter = %+v, want false", got.Active)
+	}
+	var page api.ProductPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("decode page: %v (body=%s)", err, rec.Body.String())
+	}
+	if page.Total != 1 || page.Page != 2 || page.PageSize != 5 || len(page.Products) != 1 || page.Products[0].ID != "p-1" {
+		t.Fatalf("page = %+v", page)
+	}
+}
+
+// TestHTTP_AdminProductsListEmptyIsAnArray proves an empty catalogue is still a
+// paged envelope whose Products is an array, never a missing key.
+func TestHTTP_AdminProductsListEmptyIsAnArray(t *testing.T) {
+	admin := &fakeAdmin{productPage: api.ProductPage{
+		Products: []api.Product{}, Total: 0, Page: 1, PageSize: api.DefaultPageSize,
+	}}
+	handler := newProductHandler(t, admin, &fakeProductWrite{})
+
+	rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/products", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"Products":[]`) || !strings.Contains(body, `"Total":0`) {
+		t.Fatalf("empty body = %s", body)
+	}
+	if admin.productQuery.Page != 0 || admin.productQuery.PageSize != 0 || admin.productQuery.Active != nil {
+		t.Fatalf("unfiltered query = %+v", admin.productQuery)
+	}
+}
+
+// TestHTTP_AdminProductsListMatchesTheWriteDTO proves the list returns the same
+// Product DTO (same field set and values) the create route answers with.
+func TestHTTP_AdminProductsListMatchesTheWriteDTO(t *testing.T) {
+	admin := &fakeAdmin{}
+	write := &fakeProductWrite{}
+	handler := newProductHandler(t, admin, write)
+
+	created := serve(handler, httptest.NewRequest(http.MethodPost, "/payment/admin/products",
+		strings.NewReader(`{"Name":"credits 100","Kind":"credits","PriceCents":100,"Currency":"CNY","Stock":5,"Active":true}`)))
+	if created.Code != http.StatusOK {
+		t.Fatalf("create status = %d, want 200 (body=%s)", created.Code, created.Body.String())
+	}
+	if write.actor != "admin-1" {
+		t.Fatalf("create actor = %q, want the session actor", write.actor)
+	}
+
+	admin.productPage = api.ProductPage{
+		Products: []api.Product{write.product}, Total: 1, Page: 1, PageSize: api.DefaultPageSize,
+	}
+	listed := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/products", nil))
+	if listed.Code != http.StatusOK {
+		t.Fatalf("list status = %d, want 200 (body=%s)", listed.Code, listed.Body.String())
+	}
+
+	var createdRow map[string]any
+	if err := json.Unmarshal(created.Body.Bytes(), &createdRow); err != nil {
+		t.Fatalf("decode created: %v", err)
+	}
+	var listedPage struct {
+		Products []map[string]any
+	}
+	if err := json.Unmarshal(listed.Body.Bytes(), &listedPage); err != nil {
+		t.Fatalf("decode listed: %v", err)
+	}
+	if len(listedPage.Products) != 1 {
+		t.Fatalf("listed products = %d, want 1", len(listedPage.Products))
+	}
+	listedRow := listedPage.Products[0]
+	if len(listedRow) != len(createdRow) {
+		t.Fatalf("listed keys = %v, created keys = %v", listedRow, createdRow)
+	}
+	for key, want := range createdRow {
+		got, ok := listedRow[key]
+		if !ok {
+			t.Fatalf("listed product is missing %q: %v", key, listedRow)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("listed %q = %#v, created %q = %#v", key, got, key, want)
+		}
+	}
+}
+
+// TestHTTP_AdminProductsWriteRouteStaysPostOnly proves the product write route
+// keeps its method contract now that the same path also serves GET.
+func TestHTTP_AdminProductsWriteRouteStaysPostOnly(t *testing.T) {
+	handler := newProductHandler(t, &fakeAdmin{}, &fakeProductWrite{})
+	rec := serve(handler, httptest.NewRequest(http.MethodPut, "/payment/admin/products", nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Allow"); got != "GET, POST" {
+		t.Fatalf("Allow = %q, want GET, POST", got)
+	}
+}
+
+// TestHTTP_AdminProductsListRejectsBadActiveAndAnonymous proves the active
+// filter is validated before the read port is asked, and that the route needs a
+// live administrator session.
+func TestHTTP_AdminProductsListRejectsBadActiveAndAnonymous(t *testing.T) {
+	admin := &fakeAdmin{}
+	handler := newProductHandler(t, admin, &fakeProductWrite{})
+	rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/products?active=maybe", nil))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"payment.query"`) {
+		t.Fatalf("bad active = %d %s", rec.Code, rec.Body.String())
+	}
+	if admin.productCalls != 0 {
+		t.Fatalf("invalid filter reached the read port %d times", admin.productCalls)
+	}
+
+	anonymous, err := New(Deps{
+		Pay:               &fakePay{},
+		Admin:             admin,
+		AdminWrite:        &fakeAdminWrite{},
+		AdminExport:       &fakeAdminExport{},
+		AdminProductWrite: &fakeProductWrite{},
+		UserID:            func(*http.Request) (string, bool) { return "", false },
+		AdminActor:        func(*http.Request) (string, error) { return "", errors.New("no session") },
+	})
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	rec = serve(anonymous, httptest.NewRequest(http.MethodGet, "/payment/admin/products", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("anonymous status = %d, want 403 (body=%s)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestHTTP_AdminProductsListMapsStoreErrors proves a read failure stays a
+// classified JSON error.
+func TestHTTP_AdminProductsListMapsStoreErrors(t *testing.T) {
+	handler := newProductHandler(t, &fakeAdmin{err: api.ErrStoreUnavailable}, &fakeProductWrite{})
+	rec := serve(handler, httptest.NewRequest(http.MethodGet, "/payment/admin/products", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"payment.unavailable"`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+

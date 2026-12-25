@@ -2,7 +2,6 @@ package policysettings
 
 import (
 	"encoding/json"
-	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -28,32 +27,6 @@ func externallyInjectedKeySpecs() []api.KeySpec {
 	return []api.KeySpec{
 		{Key: api.KeyWorkbenchImageEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
 		{Key: api.KeyWorkbenchVideoEnabled, Kind: kindBool, Default: json.RawMessage(`false`)},
-		{
-			Key: api.KeyTaskExecutionTimeoutSeconds, Kind: kindInt,
-			Validate: func(raw json.RawMessage) error {
-				var n int64
-				if err := json.Unmarshal(raw, &n); err != nil {
-					return err
-				}
-				if n <= 0 {
-					return errors.New("task.execution_timeout_seconds must be positive")
-				}
-				return nil
-			},
-		},
-		{
-			Key: api.KeyTaskMaxConcurrency, Kind: kindInt, Default: json.RawMessage(`8`),
-			Validate: func(raw json.RawMessage) error {
-				var n int64
-				if err := json.Unmarshal(raw, &n); err != nil {
-					return err
-				}
-				if n < 1 || n > 999 {
-					return errors.New("task.max_concurrency must be in [1, 999]")
-				}
-				return nil
-			},
-		},
 	}
 }
 

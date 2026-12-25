@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	feedbackapi "bashart/backend/capability/feedback/api"
 	canvasapi "bashart/backend/modules/canvas/api"
 	dramaapi "bashart/backend/modules/drama/api"
 )
@@ -20,7 +21,9 @@ import (
 //   - canvas: live node runtime.outputs[] (a produced resource is recorded in
 //     Output.AssetID by the task-result writeback);
 //   - drama: reference bindings, cuts, job pinned refs, export artifacts and
-//     package manifests (source/zip resource ids).
+//     package manifests (source/zip resource ids);
+//   - feedback: attachment resource ids of every submitted item (the capability
+//     stores ids only, never a payload).
 //
 // The checker only answers "is it referenced". Ownership and delete
 // authorization stay in capability/assets, which resolves the resource under
@@ -33,8 +36,9 @@ import (
 // drama module exists. attachDrama runs synchronously during construction,
 // before the graph serves requests, and the field is read-only afterwards.
 type resourceReferences struct {
-	canvas canvasapi.ResourceReferenceCheck
-	drama  dramaapi.ResourceReferenceCheck
+	canvas   canvasapi.ResourceReferenceCheck
+	drama    dramaapi.ResourceReferenceCheck
+	feedback feedbackapi.ResourceReferenceCheck
 }
 
 // newResourceReferences builds the default checker for a graph that has canvas
@@ -57,6 +61,14 @@ func (r *resourceReferences) attachDrama(drama dramaapi.ResourceReferenceCheck) 
 	}
 }
 
+// attachFeedback adds the feedback projection. The feedback module is built
+// before assets, so BuildSlice1 attaches it synchronously.
+func (r *resourceReferences) attachFeedback(feedback feedbackapi.ResourceReferenceCheck) {
+	if r != nil {
+		r.feedback = feedback
+	}
+}
+
 // Referenced reports whether any assembled consumer document still names the
 // resource. Source errors are returned as-is and are never turned into false.
 func (r *resourceReferences) Referenced(ctx context.Context, resourceID string) (bool, error) {
@@ -74,6 +86,16 @@ func (r *resourceReferences) Referenced(ctx context.Context, resourceID string) 
 		return false, nil
 	}
 	referenced, err = r.drama.ResourceReferenced(ctx, resourceID)
+	if err != nil {
+		return false, err
+	}
+	if referenced {
+		return true, nil
+	}
+	if r.feedback == nil {
+		return false, nil
+	}
+	referenced, err = r.feedback.ResourceReferenced(ctx, resourceID)
 	if err != nil {
 		return false, err
 	}

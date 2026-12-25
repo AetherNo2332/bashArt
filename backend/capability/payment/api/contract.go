@@ -52,13 +52,17 @@ type Pay interface {
 }
 
 // AdminRead is the administrator read model of the payment capability: the
-// paginated order list, the reconciliation run list and the item rows of one
-// run. It is a separate capability axis from Pay (which owns the write and
-// callback path); the module root implements both.
+// paginated order list, the reconciliation run list, the item rows of one run
+// and the paginated top-up product catalogue. It is a separate capability axis
+// from Pay (which owns the write and callback path); the module root implements
+// both.
 type AdminRead interface {
 	ListOrders(ctx context.Context, query OrderQuery) (OrderPage, error)
 	ListReconciliations(ctx context.Context, query ReconciliationQuery) (ReconciliationPage, error)
 	ListReconciliationItems(ctx context.Context, query ReconciliationItemQuery) (ReconciliationItemPage, error)
+	// ListProducts returns one page of the stored top-up products. It is the
+	// read counterpart of AdminProductWrite and returns the same Product DTO.
+	ListProducts(ctx context.Context, query ProductQuery) (ProductPage, error)
 }
 
 // AdminExport is the administrator CSV export axis: the unpaged order, run and
@@ -299,6 +303,25 @@ type Product struct {
 	StorageBytes int64
 	StorageDays  int64
 	PerUserLimit int64
+}
+
+// ProductQuery filters the administrator product list. Keyword is a literal
+// substring match on id or name; Active is an exact flag match when set and nil
+// means both the active and the inactive products. Page and PageSize follow the
+// shared admin pagination bounds.
+type ProductQuery struct {
+	Keyword  string
+	Active   *bool
+	Page     int
+	PageSize int
+}
+
+// ProductPage is one page of top-up products.
+type ProductPage struct {
+	Products []Product
+	Total    int64
+	Page     int
+	PageSize int
 }
 
 // Notification is a provider callback. Raw is the untouched body; Signature is

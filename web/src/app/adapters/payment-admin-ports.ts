@@ -10,12 +10,14 @@ import type {
   PaymentChannelCatalogPort,
   PaymentChannelWritePort,
   PaymentOrder,
+  PaymentProductAdminPort,
   PaymentProductWritePort,
   PaymentReconciliationPort,
   PaymentSettings,
   PaymentSettingsPort,
   PaymentSettingsWrite,
   Product,
+  ProductQuery,
   ReconcileReport,
   ReconciliationItemQuery,
   ReconciliationQuery,
@@ -26,6 +28,7 @@ import type {
   AdminPaymentOrderQuery,
   AdminPaymentOrderResult,
   AdminPaymentOrderView,
+  AdminPaymentProductQuery,
   AdminPaymentReconcileReport,
   AdminPaymentReconcileResult,
   AdminPaymentReconciliationItemQuery,
@@ -58,8 +61,9 @@ type AdminPaymentChannelCapabilities = AdminPaymentChannelCatalog['capabilities'
  *
  * 仅映射后端真实存在且可被浏览器消费的轴：
  * - 读轴：`GET /payment/admin/orders`、`GET /payment/admin/reconciliations`、
- *   `GET /payment/admin/reconciliations/{run_id}/items`；域 query 映射为后端真实筛选项
- *   （含 `page` / `page_size`），空值不下发，不伪造后端没有的筛选；
+ *   `GET /payment/admin/reconciliations/{run_id}/items`、`GET /payment/admin/products`；
+ *   域 query 映射为后端真实筛选项（含 `page` / `page_size`），空值不下发，
+ *   不伪造后端没有的筛选；
  * - 导出轴：按日对账 CSV（legacy `export?day=`）与三条 `export.csv`；
  * - 写轴：`POST /payment/admin/reconciliations`（手动对账）、
  *   `POST /payment/admin/orders/{id}/query|close`（查单 / 关单）。
@@ -83,6 +87,7 @@ export type PaymentAdminCapability = Pick<PaymentReconciliationPort, 'exportCsv'
     PaymentChannelCatalogPort &
       PaymentChannelWritePort &
       PaymentSettingsPort &
+      PaymentProductAdminPort &
       PaymentProductWritePort
   >
 
@@ -115,6 +120,16 @@ function toReconciliationQuery(query: AdminPaymentReconciliationQuery = {}): Rec
 function toItemQuery(query: AdminPaymentReconciliationItemQuery = {}): ReconciliationItemQuery {
   const mapped: ReconciliationItemQuery = {}
   if (query.result !== undefined) mapped.result = query.result
+  if (query.page !== undefined) mapped.page = query.page
+  if (query.pageSize !== undefined) mapped.page_size = query.pageSize
+  return mapped
+}
+
+/** 域查询 → 能力包 ProductQuery（active 缺省不下发，避免把「不过滤」误发成 false）。 */
+function toProductQuery(query: AdminPaymentProductQuery = {}): ProductQuery {
+  const mapped: ProductQuery = {}
+  if (query.keyword !== undefined) mapped.keyword = query.keyword
+  if (query.active !== undefined) mapped.active = query.active
   if (query.page !== undefined) mapped.page = query.page
   if (query.pageSize !== undefined) mapped.page_size = query.pageSize
   return mapped
@@ -277,6 +292,29 @@ function productToView(product: Product): AdminPaymentProduct {
     storageBytes: product.StorageBytes,
     storageDays: product.StorageDays,
     perUserLimit: product.PerUserLimit,
+  }
+}
+
+/**
+ * 后端 `Product` → 域列表行。
+ * 列取 name / kind / price / stock / status（后端无时间字段，故不产生 time 列）；
+ * 其余字段随行携带，供面板「编辑」回填草稿，不在前端重算价格。
+ */
+function productToRow(product: Product): AdminRow {
+  return {
+    id: product.ID,
+    name: product.Name,
+    kind: product.Kind,
+    price: `${product.PriceCents} ${product.Currency}`.trim(),
+    priceCents: product.PriceCents,
+    currency: product.Currency,
+    stock: product.Stock,
+    microcredits: product.Microcredits,
+    storageBytes: product.StorageBytes,
+    storageDays: product.StorageDays,
+    perUserLimit: product.PerUserLimit,
+    active: product.Active,
+    status: product.Active ? 'active' : 'disabled',
   }
 }
 
@@ -476,9 +514,14 @@ export function createPaymentAdminPorts(
       }
     },
 
-    // 后端无 GET /payment/admin/products，列表读轴恒定返回 null（诚实缺口，不造假数据）。
-    async listPaymentProducts(): Promise<AdminListPage<AdminRow> | PaymentChannelUnavailable> {
-      return null
+    // 商品目录读轴：GET /payment/admin/products 分页；未提供能力轴时返回 null（诚实缺口）。
+    async listPaymentProducts(
+      query?: AdminPaymentProductQuery,
+    ): Promise<AdminListPage<AdminRow> | PaymentChannelUnavailable> {
+      if (payment.listProducts === undefined) return null
+      const page = await payment.listProducts(toProductQuery(query))
+      const products = page.Products ?? []
+      return { rows: products.map(productToRow), total: page.Total, page: page.Page }
     },
 
     async createPaymentProduct(product: AdminPaymentProduct): Promise<AdminWriteResult> {

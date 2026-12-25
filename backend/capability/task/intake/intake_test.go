@@ -29,6 +29,9 @@ type fakeStore struct {
 	lastDraft      api.Draft
 	lastTxn        tx.Tx
 	insertErr      error
+	activeCount    int
+	activeErr      error
+	activeCalls    int
 }
 
 func (s *fakeStore) CheckIdempotency(context.Context, string, string) (api.Handle, bool, error) {
@@ -61,6 +64,26 @@ func (s *fakeStore) InsertControlTask(_ context.Context, draft api.Draft) error 
 		return s.insertErr
 	}
 	return nil
+}
+
+func (s *fakeStore) ActiveCount(context.Context, string) (int, error) {
+	s.activeCalls++
+	return s.activeCount, s.activeErr
+}
+
+// fakeLimits is the active task ceiling source (task policy active_task_limit).
+type fakeLimits struct {
+	limit int
+	err   error
+	calls int
+}
+
+func (l *fakeLimits) ActiveTaskLimit(context.Context) (int, error) {
+	l.calls++
+	if l.err != nil {
+		return 0, l.err
+	}
+	return l.limit, nil
 }
 
 type fakeAuthorizer struct {
@@ -191,6 +214,7 @@ type intakeFakes struct {
 	prep    *fakePreparer
 	billing *fakeBilling
 	wake    *fakeWake
+	limits  *fakeLimits
 	now     time.Time
 }
 
@@ -202,16 +226,18 @@ func intakeFixture(t *testing.T) *intakeFakes {
 	prep := &fakePreparer{}
 	billing := &fakeBilling{}
 	wake := &fakeWake{}
+	limits := &fakeLimits{limit: api.DefaultActiveTaskLimit}
 	seq := 0
 	svc, err := New(Deps{
-		Store: store, Authorizer: auth, Preparer: prep, Billing: billing, Wake: wake,
+		Store: store, Authorizer: auth, Preparer: prep, Billing: billing, Wake: wake, Limits: limits,
 		Now:   func() time.Time { return now },
 		NewID: func() (string, error) { seq++; return "id-" + string(rune('0'+seq)), nil },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &intakeFakes{svc: svc, store: store, auth: auth, prep: prep, billing: billing, wake: wake, now: now}
+	return &intakeFakes{svc: svc, store: store, auth: auth, prep: prep, billing: billing, wake: wake,
+		limits: limits, now: now}
 }
 
 func intakePrincipal() api.Principal {
@@ -342,6 +368,138 @@ func TestSubmit_ReplayIsAnsweredAfterAuthorizationBeforePricing(t *testing.T) {
 		f.store.inserts != 0 || f.wake.calls != 0 {
 		t.Fatalf("calls auth=%d check=%d prep=%d reserve=%d inserts=%d wake=%d",
 			f.auth.calls, f.store.checkCalls, f.prep.calls, f.billing.reserveCalls, f.store.inserts, f.wake.calls)
+	}
+}
+
+// A submission is refused while the owner already holds active_task_limit
+// queued or running tasks. The refusal happens before preflight, so no route is
+// resolved, no price is quoted, no credit is reserved and no task row is
+// written.
+func TestSubmit_ActiveTaskLimitRefusesBeforePreflightAndBilling(t *testing.T) {
+	f := intakeFixture(t)
+	f.limits.limit = 5
+	f.store.activeCount = 5
+	_, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission())
+	if !errors.Is(err, api.ErrActiveTaskLimitExceeded) {
+		t.Fatalf("want ErrActiveTaskLimitExceeded, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "5") {
+		t.Fatalf("refusal does not carry the limit and current count: %v", err)
+	}
+	if f.limits.calls != 1 || f.store.activeCalls != 1 {
+		t.Fatalf("limit=%d count=%d, want each read once", f.limits.calls, f.store.activeCalls)
+	}
+	if f.prep.calls != 0 || f.billing.reserveCalls != 0 || f.store.inserts != 0 || f.wake.calls != 0 {
+		t.Fatalf("refused submission reached preflight=%d reserve=%d insert=%d wake=%d",
+			f.prep.calls, f.billing.reserveCalls, f.store.inserts, f.wake.calls)
+	}
+}
+
+func TestSubmit_ActiveTaskLimitMessageCarriesLimitAndCurrent(t *testing.T) {
+	f := intakeFixture(t)
+	f.limits.limit = 3
+	f.store.activeCount = 4
+	_, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission())
+	if !errors.Is(err, api.ErrActiveTaskLimitExceeded) {
+		t.Fatalf("want ErrActiveTaskLimitExceeded, got %v", err)
+	}
+	for _, want := range []string{"4", "3"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal %q does not mention %q", err, want)
+		}
+	}
+}
+
+// A queued or running task occupies a slot until it is terminal: once it
+// reaches a terminal state the same owner may submit again.
+func TestSubmit_TerminalTaskReleasesTheActiveSlot(t *testing.T) {
+	f := intakeFixture(t)
+	f.limits.limit = 2
+	f.store.activeCount = 2
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); !errors.Is(err, api.ErrActiveTaskLimitExceeded) {
+		t.Fatalf("at-limit submission err=%v", err)
+	}
+	f.store.activeCount = 1
+	handle, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission())
+	if err != nil || handle.TaskID == "" || handle.Replayed {
+		t.Fatalf("submission after a terminal task = %+v err=%v", handle, err)
+	}
+	if f.billing.reserveCalls != 1 || f.store.inserts != 1 || f.wake.calls != 1 {
+		t.Fatalf("released slot did not commit: reserve=%d inserts=%d wake=%d",
+			f.billing.reserveCalls, f.store.inserts, f.wake.calls)
+	}
+}
+
+// An idempotent replay answers the already committed task: the replay must not
+// be refused by the occupancy its own task contributes to.
+func TestSubmit_ReplayIsNotBlockedByTheActiveTaskLimit(t *testing.T) {
+	f := intakeFixture(t)
+	f.limits.limit = 5
+	f.store.activeCount = 5
+	f.store.found = true
+	f.store.existing = api.Handle{TaskID: "original", OrderID: "order-old", Status: "queued"}
+	handle, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission())
+	if err != nil || !handle.Replayed || handle.TaskID != "original" {
+		t.Fatalf("replay handle=%+v err=%v", handle, err)
+	}
+	if f.store.activeCalls != 0 || f.store.inserts != 0 || f.billing.reserveCalls != 0 {
+		t.Fatalf("replay read the count=%d, inserted=%d or reserved=%d",
+			f.store.activeCalls, f.store.inserts, f.billing.reserveCalls)
+	}
+}
+
+// An unreadable ceiling or occupancy fails closed instead of admitting the
+// submission as if the account were free.
+func TestSubmit_ActiveLimitReadsFailClosed(t *testing.T) {
+	boom := errors.New("task count unavailable")
+	f := intakeFixture(t)
+	f.store.activeErr = boom
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); !errors.Is(err, boom) {
+		t.Fatalf("count error = %v", err)
+	}
+	if f.prep.calls != 0 || f.billing.reserveCalls != 0 || f.store.inserts != 0 {
+		t.Fatal("unreadable count reached preflight, billing or insert")
+	}
+
+	limitBoom := errors.New("task policy unavailable")
+	f = intakeFixture(t)
+	f.limits.err = limitBoom
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); !errors.Is(err, limitBoom) {
+		t.Fatalf("limit error = %v", err)
+	}
+	if f.store.activeCalls != 0 || f.prep.calls != 0 || f.billing.reserveCalls != 0 || f.store.inserts != 0 {
+		t.Fatal("unreadable limit reached the count, preflight, billing or insert")
+	}
+}
+
+// The unbilled control lease path is the agent.run control submission. It is
+// limited by the agent scheduler, so it neither reads nor consumes the
+// per-account active task ceiling.
+func TestSubmitControlLease_IgnoresTheActiveTaskLimit(t *testing.T) {
+	f := intakeFixture(t)
+	f.limits.limit = 1
+	f.store.activeCount = 9
+	f.prep.out = controlPrepared()
+	handle, err := f.svc.SubmitControlLease(context.Background(), intakePrincipal(), controlSubmission())
+	if err != nil || handle.TaskID == "" {
+		t.Fatalf("control lease handle=%+v err=%v", handle, err)
+	}
+	if f.store.activeCalls != 0 || f.limits.calls != 0 {
+		t.Fatalf("control lease read the active ceiling: count=%d limit=%d", f.store.activeCalls, f.limits.calls)
+	}
+	if f.store.inserts != 1 {
+		t.Fatalf("control lease inserts = %d", f.store.inserts)
+	}
+}
+
+func TestNew_RequiresLimits(t *testing.T) {
+	_, err := New(Deps{
+		Store: &fakeStore{}, Authorizer: &fakeAuthorizer{}, Preparer: &fakePreparer{},
+		Billing: &fakeBilling{}, Wake: &fakeWake{},
+		Now: func() time.Time { return time.Time{} }, NewID: func() (string, error) { return "id", nil },
+	})
+	if !errors.Is(err, api.ErrInvalid) {
+		t.Fatalf("missing Limits err = %v", err)
 	}
 }
 

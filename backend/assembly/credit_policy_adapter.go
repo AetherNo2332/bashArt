@@ -12,16 +12,12 @@ import (
 	"bashart/backend/foundation/tx"
 )
 
-// keyBillingCreditPolicy is the policysettings key storing billing's
-// CreditPolicy JSON document. Registered in the composition root so neither
-// policysettings nor billing hardcodes the other package's key catalogue.
-const keyBillingCreditPolicy = "billing.credit_policy"
-
 func creditPolicySettingSpecs() []policysettingsapi.KeySpec {
 	return []policysettingsapi.KeySpec{
 		{
-			Key:     keyBillingCreditPolicy,
+			Key:     billingapi.KeyCreditPolicy,
 			Kind:    "json",
+			Owner:   "billing",
 			Default: json.RawMessage(`{"signup_bonus_microcredits":0,"checkin_bonus_microcredits":0,"enabled":true,"daily_checkin_enabled":false}`),
 			Validate: func(raw json.RawMessage) error {
 				var doc billingapi.CreditPolicy
@@ -46,7 +42,7 @@ type creditPolicyStore struct {
 var _ billingapi.CreditPolicyStore = (*creditPolicyStore)(nil)
 
 func (s *creditPolicyStore) Load(ctx context.Context) (billingapi.CreditPolicy, int64, error) {
-	setting, ok, err := s.policy.Get(ctx, keyBillingCreditPolicy)
+	setting, ok, err := s.policy.Get(ctx, billingapi.KeyCreditPolicy)
 	if err != nil {
 		return billingapi.CreditPolicy{}, 0, err
 	}
@@ -65,7 +61,7 @@ func (s *creditPolicyStore) Save(ctx context.Context, actorID string, policy bil
 	if err != nil {
 		return 0, err
 	}
-	stored, err := s.policy.Set(ctx, actorID, keyBillingCreditPolicy, raw, expectedRevision)
+	stored, err := s.policy.Set(ctx, actorID, billingapi.KeyCreditPolicy, raw, expectedRevision)
 	if err != nil {
 		return 0, err
 	}

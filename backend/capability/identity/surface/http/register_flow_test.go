@@ -167,7 +167,8 @@ func (h *flowHarness) wire(t *testing.T, provider api.Provider) {
 	h.module = module
 	handler, err := identityhttp.New(identityhttp.Deps{
 		Auth: module, Issuer: module, PublicSettings: module, Now: h.clock,
-		Admin: module, Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
+		Admin: module, Policy: module,
+		Authorize: func(context.Context, *http.Request) (string, error) { return "admin-1", nil },
 	})
 	if err != nil {
 		t.Fatalf("new surface: %v", err)

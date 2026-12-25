@@ -43,4 +43,5 @@ type (
 	Usage               = api.Usage
 	AdminTaskQuery      = api.AdminTaskQuery
 	AdminUserTaskReader = api.AdminUserTaskReader
+	TaskPolicy          = api.TaskPolicy
 )

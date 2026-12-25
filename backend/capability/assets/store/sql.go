@@ -140,6 +140,19 @@ WHERE status = 'open' AND expires_at > ?`
 	deletionJobPendingSQL = `SELECT COUNT(*) FROM resource_deletion_jobs
 	WHERE resource_id = ? AND status IN ('pending', 'failed')`
 
+	// selectReclaimCandidatesSQL lists the recycle-bin rows whose trash seal is at
+	// or before the cutoff (an inclusive boundary: a row sealed exactly at the
+	// cutoff is reclaimed). Rows a pending/failed deletion job still owns are
+	// excluded: the deletion outbox retries those under its lease, so a retention
+	// sweep never races it. The order is stable (oldest trash seal first, then id)
+	// so a capped batch always reclaims the oldest trash first.
+	selectReclaimCandidatesSQL = `SELECT ` + resourceColumns + `
+	FROM resources
+	WHERE delete_sealed_at <> '' AND delete_sealed_at <= ?
+	AND NOT EXISTS (SELECT 1 FROM resource_deletion_jobs j
+	  WHERE j.resource_id = resources.id AND j.status IN ('pending', 'failed'))
+	ORDER BY delete_sealed_at ASC, id ASC LIMIT ?`
+
 	selectProbeCandidatesSQL = `SELECT ` + resourceColumns + `
 	FROM resources
 	WHERE kind IN ('video', 'image') AND probed_at = '' AND object_key <> ''

@@ -360,6 +360,24 @@ func TestListRouteErrorClassification(t *testing.T) {
 	}
 }
 
+// The per-account active task ceiling is a client-visible refusal, not an
+// internal failure: it maps into the same 409 family as the charge ceiling and
+// its generic message never leaks the current count or the limit value.
+func TestActiveTaskLimitExceededClassification(t *testing.T) {
+	fake := &fakeTasks{listErr: api.ErrActiveTaskLimitExceeded}
+	rec := serve(newTestHandler(t, fake, "user-1"), http.MethodGet, "/api/tasks", "")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", rec.Code)
+	}
+	env := decodeError(t, rec)
+	if env.Code != "task.active_task_limit_exceeded" {
+		t.Fatalf("code = %q", env.Code)
+	}
+	if strings.Contains(env.Message, "limit of") {
+		t.Fatalf("internal limit detail leaked to the wire: %q", env.Message)
+	}
+}
+
 func TestDetailRouteReturnsOwnerSnapshot(t *testing.T) {
 	fake := &fakeTasks{snapshot: api.TaskSnapshot{
 		ID: "task-1", UserID: "user-1", Type: "canvas_image",

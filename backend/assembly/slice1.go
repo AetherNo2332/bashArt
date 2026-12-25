@@ -29,6 +29,7 @@ import (
 	"bashart/backend/capability/announcements"
 	"bashart/backend/capability/assets"
 	assetsapi "bashart/backend/capability/assets/api"
+	assetspolicy "bashart/backend/capability/assets/policy"
 	assetstore "bashart/backend/capability/assets/store"
 	assetssurface "bashart/backend/capability/assets/surface/http"
 	"bashart/backend/capability/audit"
@@ -110,19 +111,31 @@ type AssetsDeps struct {
 
 	// ActiveStorageBuilder builds the active object backend from the persisted
 	// platform storage runtime (storage.system). It is the shell's infra seam:
-	// assembly owns the persisted-vs-env bootstrap decision, the shell owns the
-	// driver construction. A nil builder leaves the injected Objects/Local
-	// adapters in place; a persisted row without a builder fails closed rather
-	// than silently keeping the env bootstrap backend.
-	ActiveStorageBuilder func(PlatformStorageSnapshot) (Objects, Local, error)
+	// assembly owns the persisted-vs-env bootstrap decision and the policy
+	// tuning, the shell owns the driver construction. A nil builder leaves the
+	// injected Objects/Local adapters in place; a persisted row without a
+	// builder fails closed rather than silently keeping the env bootstrap
+	// backend.
+	ActiveStorageBuilder func(PlatformStorageSnapshot, StorageTuning) (Objects, Local, error)
 
 	// LocationDriverBuilder builds one object driver from already-decoded
-	// placement facts. The per-location resolver opens the sealed credential
-	// copy, classifies the failures and hands this builder a plaintext fact
-	// set; assembly never imports a driver package. A nil builder fails closed
-	// with ErrLocationUnavailable. The factory must never fall back to the
-	// current active provider.
-	LocationDriverBuilder func(PlacementDriverConfig) (Objects, error)
+	// placement facts plus the assets.policy tuning. The per-location resolver
+	// opens the sealed credential copy, classifies the failures and hands this
+	// builder a plaintext fact set; assembly never imports a driver package. A
+	// nil builder fails closed with ErrLocationUnavailable. The factory must
+	// never fall back to the current active provider.
+	LocationDriverBuilder func(PlacementDriverConfig, StorageTuning) (Objects, error)
+}
+
+// StorageTuning is the assets.policy-derived object-storage driver tuning the
+// composition root hands to the shell's driver builders: the transfer timeout,
+// the error-body ceiling and the non-seekable upload buffer. It is plain data
+// so the driver package never reads a policy; the capability keeps the
+// semantics, defaults and range checks.
+type StorageTuning struct {
+	TransferTimeout        time.Duration
+	MaxErrorBodyBytes      int64
+	MaxBufferedUploadBytes int64
 }
 
 // IdentityDeps are the process adapters identity needs: the federated provider
@@ -186,6 +199,9 @@ type Slice1Deps struct {
 	Identity      IdentityDeps
 	Billing       BillingDeps
 	Mail          MailDeps
+	// Observability carries the process-owned probes of the administrator
+	// performance surface (see ObservabilityDeps).
+	Observability ObservabilityDeps
 }
 
 // BillingDeps is the operational configuration of billing: the active payment
@@ -366,15 +382,26 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	out.Routes.Handle("/admin/users", identityHandler)
 	out.Routes.Handle("/admin/users/", identityHandler)
 
-	feedbackModule, feedbackHandler, err := wireFeedback(handle, now, newID, identityModule, auditModule)
+	// feedback owns user_feedback and the caller's submission axis; the
+	// delete-arbitration projection is attached to the assets reference checker
+	// below, so an attachment's bytes survive while a feedback row still names it.
+	feedbackModule, feedbackHandler, err := wireFeedback(handle, now, newID, identityModule)
 	if err != nil {
 		return nil, err
 	}
-	out.Feedback = feedbackModule
-	out.Routes.Handle("/feedbacks", feedbackHandler)
-	out.Routes.Handle("/feedbacks/", feedbackHandler)
-	out.Routes.Handle("/admin/feedbacks", feedbackHandler)
-	out.Routes.Handle("/admin/feedbacks/", feedbackHandler)
+	out.Routes.Handle("/api/feedback", feedbackHandler)
+	out.Routes.Handle("/admin/feedback", feedbackHandler)
+	out.Routes.Handle("/admin/feedback/", feedbackHandler)
+
+	// The performance surface is read-only: process runtime, database pool and
+	// Redis INFO. A deployment without a Redis INFO source still serves the
+	// process subset and answers 503 on the full snapshot.
+	observabilityHandler, err := wireObservability(deps, now, identityModule)
+	if err != nil {
+		return nil, err
+	}
+	out.Routes.Handle("/admin/system/performance", observabilityHandler)
+	out.Routes.Handle("/admin/system/performance/", observabilityHandler)
 
 	skillsModule, skillsHandler, err := wireSkills(handle, now, newID, identityModule, auditModule)
 	if err != nil {
@@ -428,6 +455,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 		if refsErr != nil {
 			return nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.refs", "assets reference checker wiring failed", refsErr)
 		}
+		resourceRefs.attachFeedback(feedbackModule)
 		refs = resourceRefs
 		out.resourceRefs = resourceRefs
 	}
@@ -454,7 +482,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 		Exclusion: quotaExclusion,
 		Now:       now,
 		NewID:     newID,
-		Policy:    &quotaPolicyStore{policy: policyModule},
+		Policy:    &storageQuotaPolicyStore{policy: policyModule},
 	})
 	if err != nil {
 		return nil, errclass.Wrap(errclass.ClassInternal, "assembly.storagequota", "storagequota module wiring failed", err)
@@ -471,7 +499,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 	}
 	out.Routes.Handle("/storage-quota/", quotaHandler)
 
-	assetsModule, assetsHandler, assetsGuard, err = wireAssets(deps, handle, now, newID, policyModule, identityModule, auditModule, refs, out.codec, platformSnap, platformFound, quotaAdapter)
+	assetsModule, assetsHandler, assetsGuard, err = wireAssets(deps, handle, now, newID, policyModule, identityModule, auditModule, refs, out.codec, platformSnap, platformFound, resolveStorageTuning(policyModule), quotaAdapter)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +533,7 @@ func BuildSlice1(deps Slice1Deps) (*Slice1, error) {
 		if deps.Assets.ActiveStorageBuilder == nil {
 			return nil, errclass.NewError(errclass.ClassUnavailable, "assembly.assets", "active storage builder is not wired")
 		}
-		objects, _, err := deps.Assets.ActiveStorageBuilder(projectPlatformRuntime(rt))
+		objects, _, err := deps.Assets.ActiveStorageBuilder(projectPlatformRuntime(rt), resolveStorageTuning(policyModule))
 		if err != nil {
 			return nil, err
 		}
@@ -591,7 +619,7 @@ func wirePolicysettings(handle *sqldb.DB, now func() time.Time, newID func() (st
 	}
 	module, err := policysettings.New(policysettingsapi.Deps{
 		Values: store, Now: now, NewID: newID, Audit: audit, CredentialCodec: codec,
-		Keys: append(append(s2SettingSpecs(), affiliateSettingSpecs()...), creditPolicySettingSpecs()...),
+		Keys: append(append(append(s2SettingSpecs(), affiliateSettingSpecs()...), creditPolicySettingSpecs()...), capabilityPolicySettingSpecs()...),
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)
@@ -722,6 +750,7 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 		Mail:                mailModule,
 		PromoterBinder:      promoterBinder,
 		Policy:              policySource{policy: policy},
+		RatePolicy:          &identityPolicyStore{policy: policy},
 		Audit:               auditModule,
 		Admin:               store,
 		Now:                 now,
@@ -747,7 +776,7 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 	avatars := avatarStore{objects: deps.Assets.Objects, profile: module.Profile}
 	handler, err := identitysurface.New(identitysurface.Deps{
 		Auth: module, Issuer: module, Avatars: avatars, PublicSettings: module,
-		Admin: module, Authorize: adminActor(module),
+		Admin: module, Authorize: adminActor(module), Policy: module,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity.surface", "identity http wiring failed", err)
@@ -758,7 +787,7 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 // wireAssets adapts the assets store, the injected storage adapters and the
 // bucket lookups, whose top level is the policysettings module, then builds the
 // assets HTTP surface and its write guard over the same module.
-func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module, refs assetsapi.RefChecker, codec *storageCodec, snap PlatformStorageSnapshot, snapFound bool, quota assetsapi.StorageQuota) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
+func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID func() (string, error), policy *policysettings.Module, auth *identity.Module, audit *audit.Module, refs assetsapi.RefChecker, codec *storageCodec, snap PlatformStorageSnapshot, snapFound bool, tuning StorageTuning, quota assetsapi.StorageQuota) (*assets.Module, *assetssurface.Handler, *assetssurface.Guard, error) {
 	if refs == nil {
 		return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "assets reference checker is required (fail-closed)")
 	}
@@ -770,7 +799,7 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 		if deps.Assets.ActiveStorageBuilder == nil {
 			return nil, nil, nil, errclass.NewError(errclass.ClassInternal, "assembly.assets", "persisted storage.system requires an ActiveStorageBuilder")
 		}
-		builtObjects, builtLocal, err := deps.Assets.ActiveStorageBuilder(snap)
+		builtObjects, builtLocal, err := deps.Assets.ActiveStorageBuilder(snap, tuning)
 		if err != nil {
 			return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets", "build persisted platform storage backend failed", err)
 		}
@@ -799,8 +828,9 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 		CredentialCodec:         codec,
 		StorageSetting:          lookupFromPolicy(policy, "storage.setting."),
 		SystemStorageSetting:    systemLookup(policy),
+		Policy:                  &assetsPolicyStore{policy: policy},
 		SealKey:                 deps.Assets.SealKey,
-		LocationBackendResolver: newLocationBackendResolver(codec, deps.Assets.LocationDriverBuilder),
+		LocationBackendResolver: newLocationBackendResolver(codec, locationDriverBuilder(deps.Assets.LocationDriverBuilder, policy)),
 	})
 	if err != nil {
 		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets", "assets module wiring failed", err)
@@ -814,6 +844,7 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 		Maintenance: module,
 		ReadTokens:  module,
 		Migration:   module,
+		Policy:      module,
 		UserID:      userID,
 		AdminActor: func(r *http.Request) (string, error) {
 			return adminActor(auth)(r.Context(), r)
@@ -827,6 +858,44 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.surface", "assets guard wiring failed", err)
 	}
 	return module, handler, guard, nil
+}
+
+// resolveStorageTuning projects the assets.policy document onto the plain
+// driver tuning the shell's builders consume. The capability facade owns the
+// defaults, normalization and range checks; a nil policy module or an unreadable
+// document degrades to the built-in defaults, matching the capability's own
+// fail-safe read path.
+func resolveStorageTuning(policy policyDocumentSettings) StorageTuning {
+	if policy == nil {
+		return StorageTuning{}
+	}
+	facade, err := assetspolicy.New(assetspolicy.Deps{Store: &assetsPolicyStore{policy: policy}})
+	if err != nil {
+		return StorageTuning{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	doc, _, err := facade.Policy(ctx)
+	if err != nil {
+		return StorageTuning{}
+	}
+	return StorageTuning{
+		TransferTimeout:        facade.TransferTimeout(doc),
+		MaxErrorBodyBytes:      facade.ErrorBodyBytes(doc),
+		MaxBufferedUploadBytes: facade.NonSeekableBufferBytes(doc),
+	}
+}
+
+// locationDriverBuilder narrows the shell's tuning-aware per-location builder to
+// the placement-only shape the resolver consumes, re-resolving the tuning on
+// every build so an administrator's policy change applies without a restart.
+func locationDriverBuilder(builder func(PlacementDriverConfig, StorageTuning) (Objects, error), policy policyDocumentSettings) func(PlacementDriverConfig) (Objects, error) {
+	if builder == nil {
+		return nil
+	}
+	return func(cfg PlacementDriverConfig) (Objects, error) {
+		return builder(cfg, resolveStorageTuning(policy))
+	}
 }
 
 // knownPlacementProviders are the drivers a placement snapshot may bind to.
