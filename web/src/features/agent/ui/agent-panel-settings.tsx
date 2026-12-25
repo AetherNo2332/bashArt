@@ -102,8 +102,8 @@ export function AgentPanelSettings(props: AgentPanelSettingsProps) {
         trailing={showSkills ? <Tag tone="default">{t('agent.settings.enabledCount', { n: props.skillIds.length })}</Tag> : undefined}
       />
 
-      <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-4 py-6">
-        <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6">
+      <div className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-6 lg:px-10">
+        <div className="mx-auto flex w-full max-w-[960px] flex-col gap-6">
           <section>
             <SectionLabel label={t('agent.settings.defaultSendMode')} hint={t('agent.settings.sendModeHint')} />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

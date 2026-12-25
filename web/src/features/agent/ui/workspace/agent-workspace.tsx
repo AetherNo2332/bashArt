@@ -82,10 +82,9 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const undeclared = props.status !== 'declared'
   const showChat = conversation.activeView === 'chat' || conversation.activeView === 'history'
 
-  const showInlineSidebar =
-    props.layout === 'page'
-      ? props.sidebarMode === 'inline' && props.sidebarOpen !== false
-      : props.sidebarMode === 'inline'
+  const inlineOpen = props.sidebarOpen !== false
+  const renderPageInlineSidebar = props.layout === 'page' && props.sidebarMode === 'inline'
+  const showInlineSidebar = renderPageInlineSidebar || (props.layout !== 'page' && props.sidebarMode === 'inline')
   const showDrawerSidebar =
     props.layout === 'page'
       ? props.sidebarMode === 'drawer' && props.sidebarOpen === true
@@ -155,21 +154,41 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
   const isPage = props.layout === 'page'
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1">
+    <div className={cn('relative flex min-h-0 min-w-0 flex-1', isPage && 'gap-3 p-3 pt-1')}>
       {showInlineSidebar ? (
         <aside
           data-agent-sidebar="inline"
+          data-state={renderPageInlineSidebar ? (inlineOpen ? 'open' : 'closed') : 'open'}
+          aria-hidden={renderPageInlineSidebar ? !inlineOpen : undefined}
           className={cn(
-            'flex min-h-0 shrink-0 flex-col border-r border-line-subtle bg-raised',
-            isPage ? 'w-64' : 'w-48',
+            'flex min-h-0 shrink-0 flex-col overflow-hidden bg-surface',
+            renderPageInlineSidebar
+              ? cn(
+                  'rounded-2xl border transition-[width,opacity,margin-right,border-color,visibility] duration-[var(--motion-dur-slow)] ease-out-soft motion-reduce:transition-none',
+                  inlineOpen
+                    ? 'visible mr-0 w-72 border-line-subtle opacity-100'
+                    : 'pointer-events-none invisible -mr-3 w-0 border-transparent opacity-0',
+                )
+              : 'w-48 border-r border-line-subtle',
           )}
         >
-          <AgentSessionSidebar {...sidebarProps} />
+          <div className={cn('flex h-full min-h-0 flex-col', renderPageInlineSidebar && 'w-72 shrink-0')}>
+            <AgentSessionSidebar {...sidebarProps} />
+          </div>
         </aside>
       ) : null}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {conversation.activeView === 'settings' ? (
+      <div
+        className={cn(
+          'flex min-h-0 min-w-0 flex-1 flex-col',
+          isPage && 'overflow-hidden rounded-2xl border border-line-subtle bg-surface/50',
+        )}
+      >
+        <div
+          key={conversation.activeView === 'history' ? 'chat' : conversation.activeView}
+          className="bc-pane-enter flex min-h-0 flex-1 flex-col"
+        >
+          {conversation.activeView === 'settings' ? (
           <AgentPanelSettings
             config={props.config}
             capabilities={capabilities}
@@ -217,7 +236,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                 {showLoadErrorCard ? (
                   <div
                     role="alert"
-                    className="mx-auto flex min-h-full w-full max-w-[760px] flex-col items-center justify-center gap-3 px-6 py-8 text-center"
+                    className="mx-auto flex min-h-full w-full max-w-[960px] flex-col items-center justify-center gap-3 px-6 py-8 text-center"
                   >
                     <span className="text-title font-medium text-fg">{t('agent.page.loadErrorTitle')}</span>
                     <span className="text-body text-muted">{t(loadErrorKey(dataError))}</span>
@@ -228,16 +247,16 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
                 ) : !conversation.connected && isPage ? (
                   <div
                     role="alert"
-                    className="mx-auto flex min-h-full w-full max-w-[760px] flex-col items-center justify-center gap-2 px-6 py-8 text-center text-body text-danger"
+                    className="mx-auto flex min-h-full w-full max-w-[960px] flex-col items-center justify-center gap-2 px-6 py-8 text-center text-body text-danger"
                   >
                     {t('agent.page.unavailable')}
                   </div>
                 ) : dataLoading && isPage && displayMessages.length === 0 ? (
-                  <div className="mx-auto flex min-h-full w-full max-w-[760px] items-center justify-center px-6 py-8 text-body text-muted">
+                  <div className="mx-auto flex min-h-full w-full max-w-[960px] items-center justify-center px-6 py-8 text-body text-muted">
                     {t('agent.host.loading')}
                   </div>
                 ) : displayMessages.length === 0 ? (
-                  <div className={cn('flex min-h-full flex-col', isPage && 'mx-auto w-full max-w-[760px]')}>
+                  <div className={cn('flex min-h-full flex-col', isPage && 'mx-auto w-full max-w-[960px]')}>
                     <AgentWelcome
                       descriptionKey={props.config?.welcomeKey ?? 'agent.welcome.empty'}
                       onPick={appendDraft}
@@ -283,7 +302,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
               models={models}
               skills={skillsEnabled ? skills : []}
               autoFocus={props.autoFocusComposer}
-              innerClassName={isPage ? 'mx-auto w-full max-w-[760px]' : undefined}
+              innerClassName={isPage ? 'mx-auto w-full max-w-[960px]' : undefined}
               controls={
                 <AgentControls
                   config={props.config}
@@ -303,6 +322,7 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
             />
           </>
         ) : null}
+        </div>
       </div>
 
       {showDrawerSidebar ? (
@@ -312,14 +332,14 @@ export function AgentWorkspace(props: AgentWorkspaceProps) {
               type="button"
               aria-label={t('agent.session.close')}
               onClick={props.onCloseSidebar ?? (() => conversation.setActiveView('chat'))}
-              className="absolute inset-0 z-10 border-0 bg-overlay/40 p-0"
+              className="absolute inset-0 z-10 border-0 bg-overlay/40 p-0 animate-in fade-in duration-200"
             />
           ) : null}
           <aside
             data-agent-sidebar="drawer"
             className={cn(
-              'absolute bottom-0 left-0 top-0 flex w-[280px] flex-col border-r border-line-subtle bg-raised shadow-xl',
-              isPage ? 'z-20' : 'z-10',
+              'absolute bottom-0 left-0 top-0 flex w-[288px] flex-col border-r border-line-subtle bg-surface shadow-xl animate-in fade-in slide-in-from-left-4 duration-200',
+              isPage ? 'z-20 rounded-r-2xl' : 'z-10',
             )}
           >
             <AgentSessionSidebar

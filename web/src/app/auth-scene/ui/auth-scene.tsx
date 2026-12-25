@@ -3,7 +3,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { useT } from '@/i18n/react'
 import { Button } from '@/shared/ui/button'
+import { cn } from '@/shared/ui/cn'
 import { useRefreshIdentitySession } from '../../providers/identity-session'
+import { usePublicAppearance } from '../../providers/public-settings-provider'
 import type { AuthPorts } from '../api/ports'
 import { resolveSafeNext } from '../model/safe-next'
 import type { AuthSession, AuthView } from '../model/types'
@@ -28,17 +30,19 @@ export interface AuthSceneProps {
 }
 
 /**
- * 双栏认证场景：左品牌影片区 + 右表单区（max-w 460）；lg 以下纵向堆叠。
- * 配置快照经端口读取；读取失败给 amber + 重新读取；无验证码方式 / 首用户走对应通知。
- * 默认导航在登录 / 注册 / 找回密码间切换并保留 `next`；外部注入 onNavigate 时优先外部。
+ * 认证独立页场景：
+ * - 默认采用 OpenCode 式全屏极简留白 + 居中窄列（无噪点 ASCII 装饰）；
+ * - 若站点外观显式配置了登录影片或海报，则自动切换为双栏媒体展示。
  */
 export function AuthScene({ view, ports, onSuccess, onNavigate }: AuthSceneProps) {
   const t = useT()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const refreshIdentitySession = useRefreshIdentitySession()
+  const appearance = usePublicAppearance()
   const { status, settings, error, reload } = useAuthSettings(ports)
   const safeNext = resolveSafeNext(searchParams.get('next'))
+  const hasCustomMedia = Boolean(appearance.loginVideo || appearance.loginPoster)
 
   // URL 上的 ?ref= 会话级记住，登录 / 注册切换不丢；注册成功后由表单清除。
   useReferralEntry(searchParams.get('ref'))
@@ -68,22 +72,33 @@ export function AuthScene({ view, ports, onSuccess, onNavigate }: AuthSceneProps
   )
 
   return (
-    <div className="grid h-dvh lg:grid-cols-[minmax(0,1.32fr)_minmax(520px,1fr)]">
-      <div className="hidden h-full lg:block">
-        <BrandStage variant="scene" />
-      </div>
+    <div
+      className={cn(
+        'min-h-dvh bg-app',
+        hasCustomMedia && 'grid h-dvh lg:grid-cols-[minmax(0,1.32fr)_minmax(520px,1fr)]',
+      )}
+    >
+      {hasCustomMedia ? (
+        <div className="hidden h-full lg:block">
+          <BrandStage variant="scene" />
+        </div>
+      ) : null}
 
-      <div className="flex min-h-0 flex-col bg-app">
-        <header className="flex items-center justify-between gap-2 px-4 py-3 lg:px-8">
-          <Button variant="ghost" size="sm" onClick={() => navigate('/')}>
+      <div className="flex min-h-dvh flex-col bg-app">
+        <header className="flex items-center justify-between gap-2 px-5 py-4 lg:px-8">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => navigate('/')}
+            className="text-faint hover:text-fg"
+          >
             <ArrowLeft className="size-4" />
             {t('auth.common.backHome')}
           </Button>
           <LanguageMenu />
         </header>
 
-        <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-5 px-4 py-6 lg:px-8">
-          <SettingsNotices status={status} settings={settings} error={error} reload={reload} />
+        <main className="bc-page-enter mx-auto flex w-full max-w-[360px] flex-1 flex-col justify-center gap-5 px-5 pb-12 pt-4">
           <AuthPanel
             view={view}
             ports={ports}
@@ -94,9 +109,13 @@ export function AuthScene({ view, ports, onSuccess, onNavigate }: AuthSceneProps
           />
         </main>
 
-        <footer className="px-4 py-3 text-caption leading-[var(--lh-body)] text-muted lg:px-8">
-          {t('auth.common.footerPrefix')}
-        </footer>
+        <SettingsNotices status={status} settings={settings} error={error} reload={reload} />
+
+        {hasCustomMedia ? (
+          <footer className="px-5 py-4 text-center text-caption text-faint lg:px-8">
+            {t('auth.common.footerPrefix')}
+          </footer>
+        ) : null}
       </div>
     </div>
   )

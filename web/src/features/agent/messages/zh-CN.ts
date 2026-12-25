@@ -401,6 +401,9 @@ const messages = {
   'agent.session.renameCancel': '取消重命名',
   'agent.session.archive': '归档',
   'agent.session.archiveLabel': '归档 {title}',
+  'agent.session.searchPlaceholder': '搜索会话…',
+  'agent.session.searchEmpty': '没有匹配的会话',
+  'agent.session.newAction': '新建对话',
 
   'agent.skills.title': '技能库',
   'agent.skills.empty': '技能目录未就绪',

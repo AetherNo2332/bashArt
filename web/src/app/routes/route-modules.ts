@@ -20,6 +20,7 @@ import type {
   CreationPorts,
   HomeAgentModelOption,
   HomeAgentStartOptions,
+  InspirationPorts,
 } from '@/features/creation'
 import type { SkillIdePageProps, SkillsPageProps } from '@/features/skills'
 import type { TasksPageProps } from '@/features/tasks'
@@ -52,6 +53,8 @@ type CreationPageProps = {
   canvasLibrary?: CanvasLibraryPorts
   onOpenCanvas?: (canvasId: string) => void
   onBrowseCanvases?: () => void
+  inspirations?: InspirationPorts
+  onNotify?: (notice: { tone: 'success' | 'warning'; title: string }) => void
   greetingName?: string
 }
 

@@ -141,7 +141,7 @@ export function AgentComposer(props: AgentComposerProps) {
     <div
       data-agent-composer
       onWheelCapture={(event) => event.stopPropagation()}
-      className="min-w-0 shrink-0 px-4 pb-5 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
+      className="min-w-0 shrink-0 px-4 pb-6 pt-2 max-sm:pb-[max(var(--space-4),env(safe-area-inset-bottom))]"
     >
       {/* 有队列条时外壳托住托盘与双层倒角输入卡，形成一张整卡；无队列时外壳透明。 */}
       <div
@@ -215,7 +215,7 @@ export function AgentComposer(props: AgentComposerProps) {
               onKeyDown={onResizeKey}
               className="group grid h-3 w-full cursor-ns-resize touch-none place-items-center rounded-none border-0 bg-transparent p-0 focus-visible:outline-none"
             >
-              <span className="h-[3px] w-[34px] rounded-full bg-fg/20 transition-[width,background-color] duration-150 group-hover:w-[46px] group-hover:bg-fg/50 group-focus-visible:w-[46px] group-focus-visible:bg-fg/50 group-active:w-[46px] group-active:bg-fg/50" />
+              <span className="h-[3px] w-[30px] rounded-full bg-fg/10 transition-[width,background-color] duration-150 group-hover:w-[44px] group-hover:bg-fg/40 group-focus-visible:w-[44px] group-focus-visible:bg-fg/40 group-active:w-[44px] group-active:bg-fg/40" />
             </button>
 
             <textarea
@@ -236,7 +236,7 @@ export function AgentComposer(props: AgentComposerProps) {
               aria-label={t('agent.composer.input')}
               style={{ height }}
               rows={1}
-              className="max-h-[min(240px,34vh)] min-h-[60px] w-full resize-none overflow-x-hidden overflow-y-auto scrollbar-gutter-stable border-0 bg-transparent px-1 py-1 text-body leading-5 text-fg transition-[height] duration-[180ms] ease-out placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
+              className="thin-scrollbar max-h-[min(240px,34vh)] min-h-[60px] w-full resize-none overflow-x-hidden overflow-y-auto border-0 bg-transparent px-1 py-1 text-body leading-5 text-fg transition-[height] duration-[180ms] ease-out placeholder:text-faint focus:shadow-none focus-visible:outline-none!"
             />
           </div>
 

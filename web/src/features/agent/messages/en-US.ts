@@ -400,6 +400,9 @@ const messages = {
   'agent.session.renameCancel': 'Cancel rename',
   'agent.session.archive': 'Archive',
   'agent.session.archiveLabel': 'Archive {title}',
+  'agent.session.searchPlaceholder': 'Search sessions…',
+  'agent.session.searchEmpty': 'No matching sessions',
+  'agent.session.newAction': 'New session',
 
   'agent.skills.title': 'Skill library',
   'agent.skills.empty': 'Skill catalog unavailable',
