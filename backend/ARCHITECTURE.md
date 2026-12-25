@@ -63,7 +63,7 @@ go test -race -count=1 ./...                               # 全量（含真实 
 | G7 `isolated-build` | 逐个 `foundation/*`、`capability/*`、`modules/*` 独立 `go build` + `go test -race`；**只在 `--isolated` 下真跑**，默认扫描表印 `SKIPPED (--isolated runs it)` 而非 `0`（`backend/scripts/arch/rule.go:107`） |
 | G8 `no-polling` | `capability/`、`modules/` 非测试文件禁 `time.NewTicker` / `time.Tick` / `time.After` / `time.NewTimer` / `time.AfterFunc` 定时轮询循环——进度/状态变化经 `eventbus` 发布/订阅（SSE 推送），不靠定时拉取；唯一 roster：`capability/generation/polling/`（上游 provider 状态轮询机，见 `docs/greenfield/04-slice2-w1bc-spec.md §1.4`）。`foundation/`（`foundation/clock` 原语）、`assembly/`（进程级维护调度）、`migrations/`、`*_test.go`（测试超时）不在范围内 |
 
-## G1–G8 之外的同族硬判（2026-12-22 登记）
+## G1–G8 之外的同族硬判（2026-12-22 登记；2026-12-23 追加 policysettings / runtime_policy 三条，同日再追加跨包消费索引一条）
 
 「八条守卫」表列的是 **G1–G8 八个主规则**；注册表里还有**同族硬判**——它们**已实现、命中即红**，此前**零文档记载**（agent 按本文施工会撞红却查不到依据）。**id 与判据的唯一真源是 `backend/scripts/arch/rule.go:59` 的 `rules()`**；下表**只按行为描述**（让施工者知道自己会撞什么），**本文不维护第二份 id 清单**——规则增删只改注册表：
 
@@ -71,16 +71,22 @@ go test -race -count=1 ./...                               # 全量（含真实 
 | --- | --- | --- |
 | **出站 URL 校验必须走 `foundation/outbound`**：手写 `url.Parse` 并取 `.Scheme` / `.User` / `.Hostname()` 做校验的函数即红（`surface/http` 除外——它解析的是**入站**请求 URL，不是出站目标） | capability / modules 生产代码 | 注册表条目 `rule.go:63`；实现 `backend/scripts/arch/g2_import_graph.go:201`（`g2Outbound`） |
 | **脱敏词表只有一份**：`regexp.Compile` / `regexp.MustCompile` 的**字面量**里不得自带第二份凭据词表（应走 `foundation/redact`） | capability / modules 生产代码 | 注册表条目 `rule.go:64`；实现 `backend/scripts/arch/g2_import_graph.go:411`（`g2Redact`） |
-| **域生产代码的 SQL 只许命名本域拥有的表**：SQL 里出现的表名必须登记在 `migrations/ownership.txt` 且 owner 与该域一致 | capability / modules 生产代码 | 注册表条目 `rule.go:80`；实现 `backend/scripts/arch/g6_migration_ownership.go:213`（`g6SQLOwner`） |
-| **错误卫生**：禁对 `*.Error()` 做字符串匹配、禁直接 `err ==/!= Err*` 判哨兵；调 `errclass.Code` 的域（capability 与 modules 的 surface 一视同仁），其 `api/errors.go` 的 `Err*` 哨兵必须由 `errclass.*` 构造（裸 `errors.New` 会让 `errclass.Code` 返回空串） | capability / modules 生产代码 | 注册表条目 `rule.go:81`；实现 `backend/scripts/arch/g8_error_hygiene.go:34`（`g8ErrorHygiene`） |
+| **域生产代码的 SQL 只许命名本域拥有的表**：SQL 里出现的表名必须登记在 `migrations/ownership.txt` 且 owner 与该域一致 | capability / modules 生产代码 | 注册表条目 `rule.go:83`；实现 `backend/scripts/arch/g6_migration_ownership.go:213`（`g6SQLOwner`） |
+| **错误卫生**：禁对 `*.Error()` 做字符串匹配、禁直接 `err ==/!= Err*` 判哨兵；调 `errclass.Code` 的域（capability 与 modules 的 surface 一视同仁），其 `api/errors.go` 的 `Err*` 哨兵必须由 `errclass.*` 构造（裸 `errors.New` 会让 `errclass.Code` 返回空串） | capability / modules 生产代码 | 注册表条目 `rule.go:84`；实现 `backend/scripts/arch/g8_error_hygiene.go:34`（`g8ErrorHygiene`） |
+| **policysettings 消费方契约冻结**（hard · 存量冻结）：`capability/policysettings/api` 只允许导出通用 KV / 持久化端口 / key 目录词汇（`Deps` / `Store` / `Values` / `Snapshot` / `CredentialCodec` / `KeySpec` / `Setting` / `KeyDescriptor` 与常量 `MaxSnapshotKeys`，`g5_policysettings.go:46-60`）；其它导出类型/常量未登记在 `scripts/arch/policysettings-consumer-legacy.txt` 即红；与其它 `capability/*/api` / `modules/*/api` 同名导出类型直接红并点名冲突包（`g5_policysettings.go:145-147`） | `capability/policysettings/api` 导出面 | 注册表条目 `rule.go:79`；实现 `backend/scripts/arch/g5_policysettings.go:126`（`g5PSAPIFreeze`）；冻结台账 `backend/scripts/arch/policysettings-consumer-legacy.txt`（`type` / `const` 逐条注 owner / batch）；夹具 `backend/scripts/arch/g5_subpackage_props_test.go:160` |
+| **自定义策略 key 单一真源**（hard · 存量冻结）：`assembly/**` 里每个 `KeySpec{Key: ...}` 的 key 必须解析为某 `capability/*/api` 或 `modules/*/api` 中**唯一一个**导出的 `Key*` / `SettingKey*` 字符串常量；policysettings 外来内置键（`Owner` 非 policysettings）、存量自定义 key、`assembly/**` 的 `storage.system` / `storage.setting.*` 字面量只允许台账存量；`capability/**` / `modules/**` 生产代码（policysettings 自身除外）禁裸字符串读写已知策略 key（`g5_policysettings.go:243-282`） | `assembly/**` 的 `KeySpec`、policysettings `builtinKeySpecs`、`capability/**` / `modules/**` 生产代码 | 注册表条目 `rule.go:80`；实现 `backend/scripts/arch/g5_policysettings.go:243`（`g5PSKeySource`，字面量扫描 `:578` / `:612`）；冻结台账 `backend/scripts/arch/policysettings-key-legacy.txt`（`builtin` / `custom` / `literal`）；夹具 `backend/scripts/arch/g5_subpackage_props_test.go:192` |
+| **`runtime_policy` 引用冻结不增长**（hard · 存量冻结，退场中）：非 `scripts/` 包的生产 `.go`（测试文件不在扫描面）出现含 `RuntimePolicy` 的标识符或含 `runtime_policy` 的字符串字面量即红，除非文件已登记 allowlist；`runtime_policy` 按 OD-2026-12-23-13 退场，先迁后删、不得新增引用 | `capability/**`、`modules/**`、`assembly/**` 等非 `scripts/` 包的生产文件 | 注册表条目 `rule.go:81`；实现 `backend/scripts/arch/g5_policysettings.go:646`（`g5PSRuntimeFreeze`）；冻结 allowlist `backend/scripts/arch/runtime-policy-allowlist.txt`（4 个文件：`assembly/workbench.go`、`capability/policysettings/api/contract.go`、`capability/policysettings/module.go`、`capability/policysettings/policy/policy.go`）；夹具 `backend/scripts/arch/g5_subpackage_props_test.go:228` |
+| **策略 key 的跨包消费关系冻结**（hard · 存量冻结，台账双向校验）：由于 key 只能由属主 `api/` 常量引用（见上一条），`(key, 消费域)` 边可从 AST 计算——消费包对属主 `api/` 包的 selector 引用即一条边；算出的边未登记在台账即红（新增跨包消费必须显式改台账，即一次 review 门），台账里有但已无代码引用的行同样红（不得留死账）。属主自消费不算跨包关系、`_test.go` 不在扫描面、`scripts/` 包豁免 | `capability/**`、`modules/**`、`assembly/**`、`cmd/**` 的生产文件的 selector 引用 | 注册表条目 `rule.go:82`；实现 `backend/scripts/arch/g5_policysettings.go:753`（`g5PSConsumerIndex`）；冻结台账 `backend/scripts/arch/policysettings-consumers.txt`（`<key> <consumer-domain>` 逐条）；夹具 `backend/scripts/arch/g5_subpackage_props_test.go:255` |
 
-> 这四条与 G1–G8 走**同一条注册表**、同一套元测试夹具纪律（新增硬判规则缺「写错即红、删掉即绿」夹具即元测试红，见下节）。**它们不是可选检查**：命中即红，退出码非零。
+> 上述规则（其中 2026-12-23 追加的三条提交 `c26d158fa`，消费索引一条同日随后追加）与 G1–G8 走**同一条注册表**、同一套元测试夹具纪律（新增硬判规则缺「写错即红、删掉即绿」夹具即元测试红，见下节）。**它们不是可选检查**：命中即红，退出码非零。
+
+> **G2 已覆盖 policysettings 跨能力 import，不重复设规则**：`capability/policysettings` 引用其它能力包只能走 → 对方 `api/`（跨域边判定 `backend/scripts/arch/g2_import_graph.go:139-145`；注册表条目 `rule.go:62`）。上述四条只冻结 policysettings 导出契约、策略 key 来源、`runtime_policy` 引用与跨包消费索引，均为 hard · 存量冻结规则，台账只减不增。
 
 ## 元测试纪律（2026-12-22）
 
 **新增硬判规则必须自带「写错即红、删掉即绿」夹具，违反即元测试红。**
 
-- **后端**：注册在 `backend/scripts/arch/rule.go:59` 的 `rules()` 里、且**不在** `backend/scripts/arch/rule.go:92` 的 `preSubpackageRuleIDs` 白名单里的硬判规则，**必须**有夹具；否则 `backend/scripts/arch/g5_subpackage_props_test.go:172` 的 `TestHardRules_EveryHardRuleHasFixture` 失败。该测试同时反向检查「有夹具但没注册的规则 id」，防止注册表与实现漂移。
+- **后端**：注册在 `backend/scripts/arch/rule.go:59` 的 `rules()` 里、且**不在** `backend/scripts/arch/rule.go:95` 的 `preSubpackageRuleIDs` 白名单里的硬判规则，**必须**有夹具；否则 `backend/scripts/arch/g5_subpackage_props_test.go:272` 的 `TestHardRules_EveryHardRuleHasFixture` 失败。该测试同时反向检查「有夹具但没注册的规则 id」，防止注册表与实现漂移。
 - **前端**：规则清单从 `web/scripts/guard.mjs` 的 `HARD_RULES` / `ADVISORY_RULES`（**唯一真源**）派生（`--list-rules` 输出 JSON）；`web/scripts/guard.test.ts` 的元测试要求**每条硬判规则都有夹具或用例覆盖**，并反向检查夹具报出的规则 id 必须已登记。
 - **规则清单只从注册表派生**——文档、注释与测试里都不许手写第二份规则 id 清单（那会立刻变成第二份真源并漂移）。守卫的 `report()` / `observe()` 遇到未登记的 id 会在收尾时报出来。
 

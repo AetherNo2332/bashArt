@@ -12,6 +12,7 @@ import (
 	"bashart/backend/capability/task/execution"
 	"bashart/backend/capability/task/intake"
 	"bashart/backend/capability/task/logs"
+	"bashart/backend/capability/task/policy"
 	"bashart/backend/capability/task/providerquery"
 	"bashart/backend/capability/task/renew"
 	"bashart/backend/capability/task/retry"
@@ -32,6 +33,7 @@ type Module struct {
 	logs      *logs.T
 	provider  *providerquery.T
 	admin     *admin.T
+	policy    *policy.T
 }
 
 // New is the only constructor of capability/task.
@@ -43,9 +45,13 @@ func New(deps api.Deps) (*Module, error) {
 	if deps.Now == nil || deps.NewID == nil {
 		return nil, fmt.Errorf("%w: task Now and NewID are required", api.ErrInvalid)
 	}
+	policySvc, err := policy.New(policy.Deps{Store: deps.Policy})
+	if err != nil {
+		return nil, err
+	}
 	intakeSvc, err := intake.New(intake.Deps{
 		Store: deps.Store, Authorizer: deps.Authorizer, Preparer: deps.Preparer,
-		Billing: deps.Billing, Wake: deps.Wake, Now: deps.Now, NewID: deps.NewID,
+		Billing: deps.Billing, Wake: deps.Wake, Limits: policySvc, Now: deps.Now, NewID: deps.NewID,
 	})
 	if err != nil {
 		return nil, err
@@ -91,7 +97,7 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	return &Module{store: deps.Store, intake: intakeSvc, execution: executionSvc, cancel: cancelSvc,
 		renew: renewSvc, delivery: deliverySvc, view: viewSvc, retry: retrySvc,
-		logs: logsSvc, provider: providerSvc, admin: adminSvc}, nil
+		logs: logsSvc, provider: providerSvc, admin: adminSvc, policy: policySvc}, nil
 }
 
 // TypeForCapability is the single task-type naming rule.
@@ -266,3 +272,38 @@ func (m *Module) TaskFactForOrder(ctx context.Context, orderID string) (status s
 var _ api.ControlPlane = (*Module)(nil)
 var _ api.AdminUserTaskReader = (*Module)(nil)
 var _ api.RetryRequeuer = (*Module)(nil)
+var _ api.PolicyAdmin = (*Module)(nil)
+
+// GetTaskPolicy reads the task runtime policy document and its revision. A
+// nil policy store or a load failure answers the built-in default policy at
+// revision 0.
+func (m *Module) GetTaskPolicy(ctx context.Context) (api.TaskPolicy, int64, error) {
+	return m.policy.Policy(ctx)
+}
+
+// SaveTaskPolicy validates, normalizes and persists one task policy document
+// under CAS, returning the new revision.
+func (m *Module) SaveTaskPolicy(ctx context.Context, actorID string, policy api.TaskPolicy, expectedRevision int64) (int64, error) {
+	return m.policy.SavePolicy(ctx, actorID, policy, expectedRevision)
+}
+
+// ResetTaskPolicy restores the built-in task policy under CAS.
+func (m *Module) ResetTaskPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return m.policy.ResetPolicy(ctx, actorID, expectedRevision)
+}
+
+// WorkerConcurrency resolves the effective worker claim-loop concurrency
+// from the task policy.
+func (m *Module) WorkerConcurrency(ctx context.Context) (int, error) {
+	return m.policy.WorkerConcurrency(ctx)
+}
+
+// ActiveTaskLimit resolves the per-account queued plus running task ceiling.
+func (m *Module) ActiveTaskLimit(ctx context.Context) (int, error) {
+	return m.policy.ActiveTaskLimit(ctx)
+}
+
+// ExecutionTimeout resolves one task execution wall clock by task type.
+func (m *Module) ExecutionTimeout(ctx context.Context, taskType string) (time.Duration, error) {
+	return m.policy.ExecutionTimeout(ctx, taskType)
+}

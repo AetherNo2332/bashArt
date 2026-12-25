@@ -51,6 +51,7 @@ const COL_MISMATCHED: ConfigColumn = { key: 'mismatched', labelKey: 'admin.colum
 const COL_PAYMENT_METHODS: ConfigColumn = { key: 'paymentMethods', labelKey: 'admin.column.paymentMethods' }
 const COL_VERSION: ConfigColumn = { key: 'version', labelKey: 'admin.column.version' }
 const COL_STOCK: ConfigColumn = { key: 'stock', labelKey: 'admin.column.stock' }
+const COL_PRICE: ConfigColumn = { key: 'price', labelKey: 'admin.column.price' }
 
 const PAYMENT_SETTINGS_FIELDS: readonly ConfigField[] = [
   { key: 'defaultCurrency', labelKey: 'admin.field.defaultCurrency', kind: 'text', required: true },
@@ -71,11 +72,6 @@ const SKILL_EDIT_FIELDS: readonly ConfigField[] = [
   { key: 'summary', labelKey: 'admin.field.summary', kind: 'textarea', placeholderKey: 'admin.field.summary.placeholder' },
   { key: 'category', labelKey: 'admin.field.category', kind: 'select', options: [] },
   { key: 'instructions', labelKey: 'admin.field.instructions', kind: 'textarea', placeholderKey: 'admin.field.instructions.placeholder' },
-]
-
-const ECOMMERCE_AGENT_FIELDS: readonly ConfigField[] = [
-  { key: 'stageModel', labelKey: 'admin.field.stageModel', kind: 'select', options: [] },
-  { key: 'checklist', labelKey: 'admin.field.checklist', kind: 'textarea', placeholderKey: 'admin.field.checklist.placeholder' },
 ]
 
 /**
@@ -109,81 +105,6 @@ const DRAWING_ENGINE_FIELDS: readonly ConfigField[] = [
       { value: 'excalidraw', labelKey: 'admin.field.engine.excalidraw' },
       { value: 'tldraw', labelKey: 'admin.field.engine.tldraw' },
     ],
-  },
-]
-
-const RUNTIME_POLICY_FIELDS: readonly ConfigField[] = [
-  {
-    key: 'upstreamRequestTimeoutSeconds',
-    policyKey: 'request.upstream_request_timeout_seconds',
-    labelKey: 'admin.field.runtimePolicy.upstreamRequestTimeoutSeconds',
-    hintKey: 'admin.field.runtimePolicy.upstreamRequestTimeoutSeconds.hint',
-    kind: 'number',
-    min: 10,
-    max: 600,
-  },
-  {
-    key: 'requestMaxErrorBodyKB',
-    policyKey: 'request.max_error_body_kb',
-    labelKey: 'admin.field.runtimePolicy.requestMaxErrorBodyKB',
-    hintKey: 'admin.field.runtimePolicy.requestMaxErrorBodyKB.hint',
-    kind: 'number',
-    min: 4,
-    max: 1024,
-  },
-  {
-    key: 'taskExecutionTimeoutSeconds',
-    policyKey: 'task.execution_timeout_seconds',
-    labelKey: 'admin.field.runtimePolicy.taskExecutionTimeoutSeconds',
-    hintKey: 'admin.field.runtimePolicy.taskExecutionTimeoutSeconds.hint',
-    kind: 'number',
-    min: 10,
-    max: 3600,
-  },
-  {
-    key: 'taskMaxConcurrency',
-    policyKey: 'task.max_concurrency',
-    labelKey: 'admin.field.runtimePolicy.taskMaxConcurrency',
-    hintKey: 'admin.field.runtimePolicy.taskMaxConcurrency.hint',
-    kind: 'number',
-    min: 1,
-    max: 999,
-  },
-  {
-    key: 'agentMaxStepsPerTurn',
-    policyKey: 'task.agent_max_steps_per_turn',
-    labelKey: 'admin.field.runtimePolicy.agentMaxStepsPerTurn',
-    hintKey: 'admin.field.runtimePolicy.agentMaxStepsPerTurn.hint',
-    kind: 'number',
-    min: 1,
-    max: 100,
-  },
-  {
-    key: 'agentMaxToolCallsPerStep',
-    policyKey: 'task.agent_max_tool_calls_per_step',
-    labelKey: 'admin.field.runtimePolicy.agentMaxToolCallsPerStep',
-    hintKey: 'admin.field.runtimePolicy.agentMaxToolCallsPerStep.hint',
-    kind: 'number',
-    min: 1,
-    max: 64,
-  },
-  {
-    key: 'agentMaxQueuePerSession',
-    policyKey: 'task.agent_max_queue_per_session',
-    labelKey: 'admin.field.runtimePolicy.agentMaxQueuePerSession',
-    hintKey: 'admin.field.runtimePolicy.agentMaxQueuePerSession.hint',
-    kind: 'number',
-    min: 1,
-    max: 100,
-  },
-  {
-    key: 'agentMaxQueuePerUser',
-    policyKey: 'task.agent_max_queue_per_user',
-    labelKey: 'admin.field.runtimePolicy.agentMaxQueuePerUser',
-    hintKey: 'admin.field.runtimePolicy.agentMaxQueuePerUser.hint',
-    kind: 'number',
-    min: 1,
-    max: 200,
   },
 ]
 
@@ -355,22 +276,7 @@ const ARK_FIELDS: readonly ConfigField[] = [
   { key: 'grantEnabled', labelKey: 'admin.field.grantEnabled', kind: 'switch' },
 ]
 
-const INTERCEPTION_FIELDS: readonly ConfigField[] = [
-  { key: 'interceptEnabled', labelKey: 'admin.field.interceptEnabled', kind: 'switch' },
-  { key: 'rules', labelKey: 'admin.field.rules', kind: 'json', placeholderKey: 'admin.field.rules.placeholder' },
-]
-
-const SYSTEM_UPDATE_FIELDS: readonly ConfigField[] = [
-  { key: 'updateChannel', labelKey: 'admin.field.updateChannel', kind: 'select', options: [] },
-  { key: 'autoUpdate', labelKey: 'admin.field.autoUpdate', kind: 'switch' },
-]
-
-const SYSTEM_PERFORMANCE_FIELDS: readonly ConfigField[] = [
-  { key: 'cpuLimit', labelKey: 'admin.field.cpuLimit', kind: 'number', min: 0, max: 100 },
-  { key: 'memoryLimit', labelKey: 'admin.field.memoryLimit', kind: 'number', min: 0, max: 100 },
-  { key: 'cacheEnabled', labelKey: 'admin.field.cacheEnabled', kind: 'switch' },
-  { key: 'queueLimit', labelKey: 'admin.field.queueLimit', kind: 'number', min: 0, max: 10000 },
-]
+// 系统性能没有配置字段：observability 能力包只提供只读快照（无写端点、无缓存清理端点）。
 
 // ── 配置对象注册表 ──────────────────────────────────────────────────────────
 
@@ -463,9 +369,10 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     route: '/admin/feedbacks',
     titleKey: 'admin.config.feedbacks.title',
     descriptionKey: 'admin.config.feedbacks.description',
-    kind: 'list',
+    // 反馈收件箱（feedback 能力包）：管理端分页读 + 行内处置（改状态 / 写备注），独立面板承载；
+    // 筛选词表与列由面板与能力包投影派生，注册表只声明页面形态与取数端口。
+    kind: 'feedback-inbox',
     port: 'listFeedbacks',
-    columns: [COL_TITLE, COL_KIND, COL_STATUS, COL_TIME],
   },
 
   // ── B 渠道 / 模型 ──────────────────────────────────────────────────────────
@@ -536,6 +443,18 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
       { key: 'skus', labelKey: 'admin.logicalModel.action.skus', variant: 'ghost', intent: 'manageLogicalSkus' },
       { key: 'archive', labelKey: 'admin.common.delete', variant: 'danger', intent: 'archiveLogicalModel' },
     ],
+  },
+
+  {
+    id: 'model-defaults',
+    group: 'B',
+    route: '/admin/model-defaults',
+    titleKey: 'admin.config.model-defaults.title',
+    descriptionKey: 'admin.config.model-defaults.description',
+    // 系统默认模型（logicalmodel 能力包）：`/admin/model-defaults` 的 system 作用域读 / 按槽位 CAS 写，
+    // 独立面板承载槽位表单；槽位轴与模型候选由能力包投影派生，注册表只声明页面形态与取数端口。
+    kind: 'model-defaults',
+    port: 'getModelDefaults',
   },
 
   // ── C 支付 / 额度 ─────────────────────────────────────────────────────────
@@ -651,12 +570,11 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     titleKey: 'admin.config.payment-products.title',
     descriptionKey: 'admin.config.payment-products.description',
     kind: 'list',
-    // 后端仅提供商品写路由（POST /products、PUT /products/{id}、POST /products/{id}/active），
-    // 无商品列表 GET；读轴诚实标记为缺口，不伪造商品目录。
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.paymentProductsRead',
+    // 商品目录读面已接通（GET /payment/admin/products，分页 + active / keyword 筛选）；
+    // 后端 Product 无 CreatedAt / UpdatedAt，故不声明时间列，改列价格 / 库存 / 上下架状态。
+    // 写面（新建 / 更新 / 启停）按后端既有路由保持可用。
     port: 'listPaymentProducts',
-    columns: [COL_NAME, COL_KIND, COL_AMOUNT, COL_CURRENCY, COL_STOCK, COL_STATUS, COL_TIME],
+    columns: [COL_NAME, COL_KIND, COL_PRICE, COL_STOCK, COL_STATUS],
     actions: [
       {
         key: 'new',
@@ -756,18 +674,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
 
   // ── D 技能 / 扩展 ─────────────────────────────────────────────────────────
   {
-    id: 'plugins',
-    group: 'D',
-    route: '/admin/plugins',
-    titleKey: 'admin.config.plugins.title',
-    descriptionKey: 'admin.config.plugins.description',
-    kind: 'list',
-    gap: 'B-05',
-    gapLabelKey: 'admin.gap.B-05',
-    port: 'listPlugins',
-    columns: [COL_NAME, COL_KIND, COL_STATUS, COL_TIME],
-  },
-  {
     id: 'workbench-tools',
     group: 'D',
     route: '/admin/workbench-tools',
@@ -777,18 +683,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     // 管理员全量工具目录（含 disabled）经 workbench 能力包 `/api/workbench/admin/tools` 接通。
     port: 'listWorkbenchTools',
     columns: [COL_NAME, COL_KIND, COL_STATUS],
-  },
-  {
-    id: 'pose-library',
-    group: 'D',
-    route: '/admin/pose-library',
-    titleKey: 'admin.config.pose-library.title',
-    descriptionKey: 'admin.config.pose-library.description',
-    kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'listPoseLibrary',
-    columns: [COL_NAME, COL_STATUS, COL_TIME],
   },
   {
     id: 'skills',
@@ -824,69 +718,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'listSkillCategories',
     columns: [COL_NAME, COL_KIND, COL_DESC],
   },
-  {
-    id: 'prompt-templates',
-    group: 'D',
-    route: '/admin/prompt-templates',
-    titleKey: 'admin.config.prompt-templates.title',
-    descriptionKey: 'admin.config.prompt-templates.description',
-    kind: 'list',
-    gap: 'B-05',
-    gapLabelKey: 'admin.gap.B-05',
-    port: 'listPromptTemplates',
-    columns: [COL_TITLE, COL_KIND, COL_TIME],
-  },
-
-  // ── E 电商配置 ─────────────────────────────────────────────────────────────
-  {
-    id: 'ecommerce-agent',
-    group: 'E',
-    route: '/admin/ecommerce/agent',
-    titleKey: 'admin.config.ecommerce-agent.title',
-    descriptionKey: 'admin.config.ecommerce-agent.description',
-    kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'getEcommerceAgentConfig',
-    fields: ECOMMERCE_AGENT_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default', disabled: true }],
-  },
-  {
-    id: 'ecommerce-library',
-    group: 'E',
-    route: '/admin/ecommerce/library',
-    titleKey: 'admin.config.ecommerce-library.title',
-    descriptionKey: 'admin.config.ecommerce-library.description',
-    kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'listEcommerceKnowledge',
-    columns: [COL_TITLE, COL_KIND, COL_STATUS, COL_TIME],
-  },
-  {
-    id: 'library-skills',
-    group: 'E',
-    route: '/admin/library/skills',
-    titleKey: 'admin.config.library-skills.title',
-    descriptionKey: 'admin.config.library-skills.description',
-    kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'listEcommerceSkills',
-    columns: [COL_NAME, COL_KIND, COL_STATUS],
-  },
-  {
-    id: 'library-categories',
-    group: 'E',
-    route: '/admin/library/categories',
-    titleKey: 'admin.config.library-categories.title',
-    descriptionKey: 'admin.config.library-categories.description',
-    kind: 'list',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'listEcommerceCategories',
-    columns: [COL_NAME, COL_KIND, COL_DESC],
-  },
 
   // ── F 系统设置 ────────────────────────────────────────────────────────────
   {
@@ -911,19 +742,6 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getPolicySetting',
     policyKey: 'drawing_engine',
     fields: DRAWING_ENGINE_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
-  },
-  {
-    id: 'runtime-policy',
-    group: 'F',
-    route: '/admin/settings/runtime-policy',
-    titleKey: 'admin.config.runtime-policy.title',
-    descriptionKey: 'admin.config.runtime-policy.description',
-    kind: 'form',
-    // 后端 SeedDefaults 已写入四组空对象的合法默认行；表单读到即可编辑保存。
-    port: 'getPolicySetting',
-    policyKey: 'runtime_policy',
-    fields: RUNTIME_POLICY_FIELDS,
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
@@ -988,6 +806,49 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     port: 'getPlatformStorageConfig',
   },
   {
+    id: 'storage-quota',
+    group: 'F',
+    route: '/admin/settings/storage-quota',
+    titleKey: 'admin.config.storage-quota.title',
+    descriptionKey: 'admin.config.storage-quota.description',
+    // 存储配额策略（storagequota 能力包）：策略文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单。
+    kind: 'storage-quota-policy',
+    port: 'getStorageQuotaPolicy',
+  },
+  {
+    id: 'task-policy',
+    group: 'F',
+    route: '/admin/settings/task-policy',
+    titleKey: 'admin.config.task-policy.title',
+    descriptionKey: 'admin.config.task-policy.description',
+    // 任务运行策略（task 能力包）：task.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
+    // 字段清单与区间 / 默认值由能力包元数据声明，注册表只声明页面形态与取数端口。
+    kind: 'task-policy',
+    port: 'getTaskPolicy',
+  },
+  {
+    id: 'identity-policy',
+    group: 'F',
+    route: '/admin/settings/identity-policy',
+    titleKey: 'admin.config.identity-policy.title',
+    descriptionKey: 'admin.config.identity-policy.description',
+    // 身份运行策略（identity 能力包）：identity.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
+    // 字段清单与区间 / 默认值由能力包元数据声明，注册表只声明页面形态与取数端口。
+    kind: 'identity-policy',
+    port: 'getIdentityPolicy',
+  },
+  {
+    id: 'assets-policy',
+    group: 'F',
+    route: '/admin/settings/assets-policy',
+    titleKey: 'admin.config.assets-policy.title',
+    descriptionKey: 'admin.config.assets-policy.description',
+    // 资产运行策略（assets 能力包）：assets.policy 文档读取 / CAS 保存 / 恢复默认，独立面板承载专用表单；
+    // 字段清单与区间 / 默认值 / 可空性由能力包元数据声明，注册表只声明页面形态与取数端口。
+    kind: 'assets-policy',
+    port: 'getAssetsPolicy',
+  },
+  {
     id: 'storage-access',
     group: 'F',
     route: '/admin/settings/storage-access',
@@ -1018,11 +879,12 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     route: '/admin/settings/response-interception',
     titleKey: 'admin.config.response-interception.title',
     descriptionKey: 'admin.config.response-interception.description',
-    kind: 'form',
+    // 响应拦截（policysettings `response_interception` 键）：开关 + 有序规则数组的读 /
+    // CAS 写由策略端点承载，独立面板渲染行内规则表与本地预览；字段形状归能力包
+    // `capabilities/policysettings/policy.ts`，注册表只声明页面形态与取数端口。
+    kind: 'response-interception',
     port: 'getPolicySetting',
     policyKey: 'response_interception',
-    fields: INTERCEPTION_FIELDS,
-    actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
     id: 'billing-auto-refund',
@@ -1049,33 +911,15 @@ export const ADMIN_CONFIGS: readonly AdminConfig[] = [
     actions: [{ key: 'save', labelKey: 'admin.common.save', variant: 'default' }],
   },
   {
-    id: 'system-update',
-    group: 'F',
-    route: '/admin/settings/system-update',
-    titleKey: 'admin.config.system-update.title',
-    descriptionKey: 'admin.config.system-update.description',
-    kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'getPolicySetting',
-    fields: SYSTEM_UPDATE_FIELDS,
-    actions: [
-      { key: 'check', labelKey: 'admin.action.checkUpdate', variant: 'outline', disabled: true },
-      { key: 'rollback', labelKey: 'admin.action.rollback', variant: 'ghost', disabled: true },
-    ],
-  },
-  {
     id: 'system-performance',
     group: 'F',
     route: '/admin/settings/system-performance',
     titleKey: 'admin.config.system-performance.title',
     descriptionKey: 'admin.config.system-performance.description',
-    kind: 'form',
-    gap: 'B-06',
-    gapLabelKey: 'admin.gap.B-06',
-    port: 'getPolicySetting',
-    fields: SYSTEM_PERFORMANCE_FIELDS,
-    actions: [{ key: 'clearCache', labelKey: 'admin.action.clearCache', variant: 'outline', disabled: true }],
+    // 系统性能（observability 能力包）：只读快照（进程 / 装配摘要 / 数据库连接池 / Redis），
+    // 独立面板承载；后端没有写端点与缓存清理端点，故不声明字段与动作。
+    kind: 'system-performance',
+    port: 'getSystemPerformance',
   },
 
   // ── G 公告 / 资源 / 记忆 ──────────────────────────────────────────────────

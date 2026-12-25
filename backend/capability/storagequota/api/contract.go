@@ -162,6 +162,12 @@ type UserCapacityOverride struct {
 	MaxBytes  *int64  `json:"max_bytes,omitempty"`
 }
 
+// KeyStorageQuotaPolicy is the single storagequota-owned persistence key of the
+// capacity policy document. The composition root registers it as one generic
+// JSON document in policysettings' catalogue; defaults, normalization and
+// range/identifier validation stay in capability/storagequota/policy.
+const KeyStorageQuotaPolicy = "storage.quota_policy"
+
 // StorageQuotaPolicy is the administrator-configurable capacity policy document.
 // Resolution order for one account's base capacity is: per-user override →
 // plan tier → DefaultBaseBytes. Effective capacity is min(MaxUserBytes, base +

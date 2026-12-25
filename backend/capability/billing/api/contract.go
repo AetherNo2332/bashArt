@@ -64,6 +64,10 @@ import (
 	"bashart/backend/foundation/tx"
 )
 
+// KeyCreditPolicy is the billing-owned policysettings key storing the
+// CreditPolicy JSON document.
+const KeyCreditPolicy = "billing.credit_policy"
+
 // BillingReviewStaleAfter is the default age at which an in-flight order shows
 // up on the operations patrol. It is an alarm clock, not a refund rule.
 const BillingReviewStaleAfter = 15 * time.Minute

@@ -1,0 +1,59 @@
+# Freeze ledger for G5-PS-API-FREEZE (2026-12-23).
+#
+# Ruling: docs/design/gen2/admin-settings-capability-policy-2026-12-23.md
+# (OD-2026-12-23-13). Policy definitions (keys, DTOs, validation, defaults)
+# belong to the capability that owns the policy; capability/policysettings/api
+# is generic KV persistence + key-catalogue vocabulary only. Every entry below
+# is STOCK consumer-specific surface frozen until its owner moves it out in
+# migration batch B3. Do not add entries: a new exported type or constant in
+# capability/policysettings/api outside the generic vocabulary is red.
+#
+# Format: <kind> <name>   # owner: <capability>; batch: <batch>
+# Generic infrastructure types excluded by the guard itself (never listed):
+#   Deps / Store / Values / Snapshot / CredentialCodec / KeySpec / Setting /
+#   KeyDescriptor  (and the MaxSnapshotKeys constant).
+type LinuxDOConfig               # owner: identity; batch: B3
+type LinuxDOConnection           # owner: identity; batch: B3
+type MaskedPlatformStorageConfig # owner: assets/infra; batch: B3
+type PlatformStorageConfig       # owner: assets/infra; batch: B3
+type PlatformStorageConfigInput  # owner: assets/infra; batch: B3
+type PlatformStorageRuntime      # owner: assets/infra; batch: B3
+type ProviderCredentials         # owner: assets/infra; batch: B3
+type PublicAppearance            # owner: policysettings (site_appearance projection); review: B3
+type RegistrationPolicy          # owner: identity; batch: B3
+const KeyAutoRefundEnabled           # owner: billing; batch: B3
+const KeyEmailDomainWhitelist        # owner: mail; batch: B3
+const KeyAllowUserS3                 # owner: assets; batch: B3
+const KeySMSEmailRegistration        # owner: identity; batch: B3
+const KeyWorkbenchEnabled            # owner: workbench; batch: B3
+const KeyWorkbenchImageEnabled       # owner: workbench; batch: B3
+const KeyWorkbenchVideoEnabled       # owner: workbench; batch: B3
+const KeyFeatureAvailability         # owner: policysettings (retained)
+const KeyDrawingEngine               # owner: policysettings (retained)
+const KeyResponseInterception        # owner: policysettings (retained)
+const KeyRequireEmailOnRegister      # owner: identity; batch: B3
+const KeyVerificationCodeEnabled     # owner: identity; batch: B3
+const KeyLoginMode                   # owner: identity; batch: B3
+const KeyAgreementTitle              # owner: identity; batch: B3
+const KeyAgreementContent            # owner: identity; batch: B3
+const KeyLinuxDOEnabled              # owner: identity; batch: B3
+const KeyLinuxDOConfig               # owner: identity; batch: B3
+const KeySiteAppearance              # owner: policysettings (retained)
+const LoginModeModal                 # owner: identity; batch: B3
+const LoginModePage                  # owner: identity; batch: B3
+const DriverLocal                    # owner: assets/infra; batch: B3
+const DriverAliyun                   # owner: assets/infra; batch: B3
+const DriverTencent                  # owner: assets/infra; batch: B3
+const DriverQiniu                    # owner: assets/infra; batch: B3
+const DriverVolcengine               # owner: assets/infra; batch: B3
+const DriverS3                       # owner: assets/infra; batch: B3
+const CDNAuthPublic                  # owner: assets/infra; batch: B3
+const CDNAuthQiniu                   # owner: assets/infra; batch: B3
+const PresetAWS                      # owner: assets/infra; batch: B3
+const PresetR2                       # owner: assets/infra; batch: B3
+const PresetB2                       # owner: assets/infra; batch: B3
+const PresetRustFS                   # owner: assets/infra; batch: B3
+const PresetCustom                   # owner: assets/infra; batch: B3
+const StorageProbeOK                 # owner: assets/infra; batch: B3
+const StorageProbeReadBackMismatch   # owner: assets/infra; batch: B3
+const StorageProbeSkipped            # owner: assets/infra; batch: B3

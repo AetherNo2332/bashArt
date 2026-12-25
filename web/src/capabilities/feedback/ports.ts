@@ -1,43 +1,32 @@
 /**
- * feedback 能力包客户端端口（按能力轴拆分：用户轴 / 管理轴）。
+ * feedback 能力包客户端端口（管理员处置轴）。
+ *
+ * 一条能力轴一个接口：管理端分页读取与单行处置同属「管理员处置」这条轴，
+ * 共用同一份失败分类（非管理员 403 / 未知筛选 400 / 库不可用 503）。
+ * 用户侧提交与「我的反馈」轴当前没有前端消费方，本包不声明空端口。
  */
 
 import type {
-  CreateFeedbackRequest,
-  FeedbackItem,
-  FeedbackPage,
-  ListAdminFeedbacksQuery,
-  ListMyFeedbacksQuery,
-  UpdateFeedbackRequest,
+  AdminFeedbackPageQuery,
+  FeedbackDTO,
+  FeedbackHandleInput,
+  FeedbackPageDTO,
+  MyFeedbackPageQuery,
+  SubmitFeedbackInput,
 } from './contracts'
 
-/** 用户反馈轴：提交新反馈与查询本人记录。 */
+/** 用户侧提交与「我的反馈」轴：真实 HTTP 适配在 `adapter.ts`。 */
 export interface FeedbackUserPort {
-  /** `POST /feedbacks` */
-  createFeedback(input: CreateFeedbackRequest, signal?: AbortSignal): Promise<FeedbackItem>
-  /** `GET /feedbacks/mine` */
-  listMyFeedbacks(query?: ListMyFeedbacksQuery, signal?: AbortSignal): Promise<FeedbackPage>
+  /** 分页读取当前登录用户本人的反馈列表（`GET /api/feedback`）。 */
+  myFeedbacks(query?: MyFeedbackPageQuery, signal?: AbortSignal): Promise<FeedbackPageDTO>
+  /** 提交一条反馈（`POST /api/feedback`），返回创建后的用户可见投影。 */
+  submitFeedback(input: SubmitFeedbackInput, signal?: AbortSignal): Promise<FeedbackDTO>
 }
 
-/** 管理面反馈轴：列表、详情、CAS 更新、归档与删除。 */
+/** 管理员处置轴：真实 HTTP 适配在 `adapter.ts`，实现由 app 装配层注入。 */
 export interface FeedbackAdminPort {
-  /** `GET /admin/feedbacks` */
-  listAdminFeedbacks(query?: ListAdminFeedbacksQuery, signal?: AbortSignal): Promise<FeedbackPage>
-  /** `GET /admin/feedbacks/{id}` */
-  getFeedback(feedbackId: string, signal?: AbortSignal): Promise<FeedbackItem>
-  /** `PATCH /admin/feedbacks/{id}`（携带 `expected_revision` CAS 校验） */
-  updateFeedback(
-    feedbackId: string,
-    input: UpdateFeedbackRequest,
-    expectedRevision: number,
-    signal?: AbortSignal,
-  ): Promise<FeedbackItem>
-  /** `POST /admin/feedbacks/{id}/archive`（携带 `expected_revision` CAS 校验） */
-  archiveFeedback(
-    feedbackId: string,
-    expectedRevision: number,
-    signal?: AbortSignal,
-  ): Promise<FeedbackItem>
-  /** `DELETE /admin/feedbacks/{id}` */
-  deleteFeedback(feedbackId: string, signal?: AbortSignal): Promise<void>
+  /** 分页读取全部反馈；status / kind 空串即不过滤，未知取值由后端 400。 */
+  pageFeedbacks(query: AdminFeedbackPageQuery, signal?: AbortSignal): Promise<FeedbackPageDTO>
+  /** 处置单行（改状态 + 写备注），返回更新后的整行；失败抛分类化 `FeedbackError`。 */
+  handleFeedback(id: string, input: FeedbackHandleInput, signal?: AbortSignal): Promise<FeedbackDTO>
 }

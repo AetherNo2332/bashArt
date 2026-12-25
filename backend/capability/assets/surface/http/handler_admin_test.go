@@ -40,6 +40,29 @@ type fakeAdminServices struct {
 	retryCalls         []string
 	backfillTarget     string
 	backfillLimit      int
+
+	policy    api.AssetsPolicy
+	policyRev int64
+	policyErr error
+	saveRev   int64
+	saveErr   error
+	resetRev  int64
+	resetErr  error
+	lastSave  policySaveCall
+	lastReset policyResetCall
+}
+
+// policySaveCall / policyResetCall record the actor, document and expected
+// revision the admin policy routes forward to the capability.
+type policySaveCall struct {
+	actor    string
+	policy   api.AssetsPolicy
+	expected int64
+}
+
+type policyResetCall struct {
+	actor    string
+	expected int64
 }
 
 // AdminResources.
@@ -131,6 +154,31 @@ func (f *fakeAdminServices) ListDeletionJobs(_ context.Context, filter api.JobFi
 		return api.DeletionJobPage{}, f.err
 	}
 	return f.deletionJobs, nil
+}
+
+// PolicyAdmin.
+
+func (f *fakeAdminServices) GetPolicy(_ context.Context) (api.AssetsPolicy, int64, error) {
+	if f.policyErr != nil {
+		return api.AssetsPolicy{}, 0, f.policyErr
+	}
+	return f.policy, f.policyRev, nil
+}
+
+func (f *fakeAdminServices) SavePolicy(_ context.Context, actor string, policy api.AssetsPolicy, expected int64) (int64, error) {
+	f.lastSave = policySaveCall{actor: actor, policy: policy, expected: expected}
+	if f.saveErr != nil {
+		return 0, f.saveErr
+	}
+	return f.saveRev, nil
+}
+
+func (f *fakeAdminServices) ResetPolicy(_ context.Context, actor string, expected int64) (int64, error) {
+	f.lastReset = policyResetCall{actor: actor, expected: expected}
+	if f.resetErr != nil {
+		return 0, f.resetErr
+	}
+	return f.resetRev, nil
 }
 
 // ResourceManager (zero stubs; the admin routes never call these).
@@ -238,6 +286,7 @@ func newAdminHandler(t *testing.T, services *fakeAdminServices) *Handler {
 		ReadTokens:  services,
 		Admin:       services,
 		Migration:   services,
+		Policy:      services,
 		UserID: func(r *http.Request) (string, bool) {
 			user := r.Header.Get("X-User-ID")
 			return user, user != ""

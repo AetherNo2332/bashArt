@@ -109,6 +109,10 @@ func WriteClassified(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "assets.referenced", "resource is still referenced")
 	case errors.Is(err, api.ErrDeletionPending):
 		writeError(w, http.StatusConflict, "assets.deletion_pending", "resource has a pending deletion retry")
+	case errors.Is(err, api.ErrRevisionConflict):
+		writeError(w, http.StatusConflict, assetCode(err, "assets.revision_conflict"), "policy revision conflict")
+	case errors.Is(err, api.ErrInvalidPolicy):
+		writeError(w, http.StatusBadRequest, assetCode(err, "assets.invalid_policy"), err.Error())
 	case errclass.Is(err, errclass.ClassQuotaExceeded):
 		// Storagequota admission failures (grant / daily budget / over limit) and
 		// the local offload budget refusal both land on the 507 status, matching

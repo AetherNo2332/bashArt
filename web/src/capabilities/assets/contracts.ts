@@ -593,6 +593,8 @@ export interface BindResourceScopeRequest {
  * | 缺失资源 / 资产 / 版本 / 会话 | 404 | assets.not_found | not_found |
  * | 未知路由 | 404 | assets.route | route |
  * | 资源仍被引用 | 409 | assets.referenced | referenced |
+ * | 策略版本冲突 | 409 | assets.revision_conflict | conflict |
+ * | 策略文档越界 / 非法 | 400 | assets.invalid_policy | invalid |
  * | 分片会话超限 | 429 | assets.too_many_sessions | too_many_sessions |
  * | 额度 / 日预算 / 宽限过期 | 507 | assets.over_limit | over_limit |
  * | 持久化 / 存储不可用 | 503 | assets.unavailable | unavailable |
@@ -606,6 +608,7 @@ export type AssetsErrorCode =
   | 'not_found'
   | 'route'
   | 'referenced'
+  | 'conflict'
   | 'too_many_sessions'
   | 'over_limit'
   | 'unavailable'

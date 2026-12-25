@@ -1,0 +1,37 @@
+# Freeze ledger for G5-PS-CONSUMER-INDEX (2026-12-23).
+#
+# Ruling: docs/design/gen2/admin-settings-capability-policy-2026-12-23.md
+# (OD-2026-12-23-13). A policy key is declared by exactly one owning api/
+# constant (G5-PS-KEY-SOURCE), so every consumer may only reference that
+# constant; the (key, consumer domain) relation is therefore computable from
+# the AST. This ledger freezes the reviewed cross-package consumer index: a
+# computed pair missing here is red until it is written into this file
+# (changing this file is the review gate), and a line no code backs is red as
+# stale and must be removed. Both directions are enforced.
+#
+# Format: <key> <consumer-domain>
+#   key              the policy key value, i.e. the owning api/ constant value
+#   consumer-domain  capability/<pkg> or modules/<domain>; a consumer outside
+#                    both is named by the first path segment (assembly, cmd)
+#
+# Self-consumption (the owning domain reading its own key) is not a
+# cross-package relation and is never listed. Test files are not scanned.
+affiliate.enabled assembly
+affiliate.mode assembly
+affiliate.rate_bps assembly
+agent.policy assembly
+assets.policy assembly
+auto_refund_enabled assembly
+billing.credit_policy assembly
+drama.enabled assembly
+email_domain_whitelist assembly
+identity.policy assembly
+provider.policy assembly
+sms_email_registration assembly
+storage.quota_policy assembly
+task.policy assembly
+workbench.enabled modules/workbench
+workbench.image.enabled assembly
+workbench.image.enabled modules/workbench
+workbench.video.enabled assembly
+workbench.video.enabled modules/workbench

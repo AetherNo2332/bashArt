@@ -26,6 +26,14 @@ type fakeRows struct {
 	restorePending map[string]bool
 	// reclaimed records the bytes the deleted rows reported to the quota port.
 	reclaimed map[string]int64
+	// reclaimCandidates is the explicit candidate list the retention sweep sees.
+	// A test states the candidates it wants instead of re-implementing the cutoff
+	// filter the store owns. reclaimCutoff/reclaimLimit record what the sweep
+	// asked for.
+	reclaimCandidates []api.Resource
+	reclaimCutoff     time.Time
+	reclaimLimit      int
+	reclaimErr        error
 }
 
 func (f *fakeRows) Resource(_ context.Context, userID, resourceID string) (api.Resource, error) {
@@ -95,6 +103,23 @@ func (f *fakeRows) RestoreResource(_ context.Context, ownerUserID, resourceID st
 	row.TrashedAt = time.Time{}
 	f.resources[resourceID] = row
 	return nil
+}
+
+// ListReclaimCandidates is the narrow recycle-bin candidate port of the
+// retention sweep: the test states the candidates, the cutoff filter itself is
+// the store's contract.
+func (f *fakeRows) ListReclaimCandidates(_ context.Context, cutoff time.Time, limit int) ([]api.Resource, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reclaimCutoff = cutoff
+	f.reclaimLimit = limit
+	if f.reclaimErr != nil {
+		return nil, f.reclaimErr
+	}
+	if limit <= 0 || len(f.reclaimCandidates) <= limit {
+		return f.reclaimCandidates, nil
+	}
+	return f.reclaimCandidates[:limit], nil
 }
 
 // ReclaimUsed is the injected storagequota reclaim port: it records the bytes

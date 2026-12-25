@@ -240,6 +240,18 @@ export interface ModelDefaultView {
   revision: number
 }
 
+/**
+ * 系统级默认模型行投影（`GET/PUT /admin/model-defaults` 的 `defaultRowDTO`）。
+ * scope 恒为 `system`、scope_id 为空串；`revision` 是该行的 CAS 水位。
+ */
+export interface ModelDefaultSettingView {
+  modelId: string
+  scope: string
+  scopeId: string
+  capability: string
+  revision: number
+}
+
 /** 后端 wire scope 值（对齐 api.ScopeSystem / api.ScopeUser），不是前端字段清单。 */
 export const MODEL_DEFAULT_SCOPE = {
   system: 'system',

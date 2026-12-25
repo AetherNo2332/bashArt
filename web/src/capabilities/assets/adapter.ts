@@ -2,9 +2,11 @@
  * assets 能力包真实 HTTP 适配器。
  *
  * 职责边界：
- * - 调后端 `/assets/*` 端点，做 wire DTO ↔ 端口类型、错误分类翻译；
+ * - 调后端 `/assets/*` 端点（含管理员策略面 `/assets/admin/policy*`），做 wire DTO ↔ 端口类型、
+ *   错误分类翻译；
  * - 不在包内重写后端业务规则：不判权限、不算额度、不造资源 URL 签名、不做幂等键、
- *   不复制后端探测 / 目录规则；
+ *   不复制后端探测 / 目录规则、不重写策略默认值与区间归一（`recycle_bin_retention_days`
+ *   缺失/NULL 由后端按默认填充）；
  * - 会话 Cookie 由 HttpOnly 头维持，所有请求 `credentials: 'include'`；
  * - AbortSignal 原样透传给注入的 fetch 实现，取消语义保留。
  *
@@ -64,8 +66,15 @@ import type {
   AssetResourceListPort,
   AssetResourcePort,
   AssetScopePort,
+  AssetsPolicyAdminPort,
   UserOSSSettingsPort,
 } from './ports'
+import type {
+  AssetsPolicy,
+  AssetsPolicyEnvelopeWire,
+  AssetsPolicySnapshot,
+  AssetsPolicyWire,
+} from './policy'
 
 /** 适配器装配依赖：baseUrl 由 app 注入（如 `VITE_API_BASE ?? '/api'`），fetch 实现可伪造。 */
 export interface AssetsAdapterDeps {
@@ -84,6 +93,7 @@ export interface AssetsAdapter
     AssetCatalogPort,
     AssetProbePort,
     AssetAdminPort,
+    AssetsPolicyAdminPort,
     UserOSSSettingsPort {}
 
 /** 读取失败响应体的 `{code,message}`；非 JSON 时退化为空 code。 */
@@ -124,6 +134,12 @@ function classify(code: string, status: number, message: string): AssetsError {
       break
     case 'assets.referenced':
       kind = 'referenced'
+      break
+    case 'assets.revision_conflict':
+      kind = 'conflict'
+      break
+    case 'assets.invalid_policy':
+      kind = 'invalid'
       break
     case 'assets.too_many_sessions':
       kind = 'too_many_sessions'
@@ -209,6 +225,43 @@ function query(params: Record<string, string>): string {
 /** 客户端可判定的非法过滤组合（后端 query 槽位无法表达）；不静默丢条件。 */
 function invalidFilter(message: string): AssetsError {
   return { kind: 'invalid', status: 400, code: 'assets.invalid_input', message }
+}
+
+/**
+ * 策略文档 wire → 能力包投影。
+ * 可空叶子 `recycle_bin_retention_days` 缺失（后端 `omitempty`）/ `null` 都归一为 `null`，
+ * 表示「不下发该叶子，由后端按内置默认值填充」；显式 `0` 原样保留。
+ */
+function policyFromWire(wire: AssetsPolicyWire): AssetsPolicy {
+  return {
+    transferTimeoutSeconds: wire.transfer_timeout_seconds,
+    accessUrlTtlSeconds: wire.access_url_ttl_seconds,
+    providerAccessUrlTtlSeconds: wire.provider_access_url_ttl_seconds,
+    nonSeekableBufferMb: wire.non_seekable_buffer_mb,
+    errorBodyKb: wire.error_body_kb,
+    recycleBinRetentionDays: wire.recycle_bin_retention_days ?? null,
+  }
+}
+
+/**
+ * 策略投影 → wire snake_case 体。
+ * 可空叶子以 `null` 显式下发：后端 `*int` 把它解码为 nil，与省略该键同义（用内置默认），
+ * 显式 `0` 原样保留（后端语义「永不清理」）；五个数值叶子不做前端归一。
+ */
+function policyToWire(policy: AssetsPolicy): AssetsPolicyWire {
+  return {
+    transfer_timeout_seconds: policy.transferTimeoutSeconds,
+    access_url_ttl_seconds: policy.accessUrlTtlSeconds,
+    provider_access_url_ttl_seconds: policy.providerAccessUrlTtlSeconds,
+    non_seekable_buffer_mb: policy.nonSeekableBufferMb,
+    error_body_kb: policy.errorBodyKb,
+    recycle_bin_retention_days: policy.recycleBinRetentionDays,
+  }
+}
+
+/** 策略信封 wire（`{ policy, revision }`）→ 快照投影。 */
+function policySnapshotFromWire(wire: AssetsPolicyEnvelopeWire): AssetsPolicySnapshot {
+  return { policy: policyFromWire(wire.policy), revision: wire.revision }
 }
 
 /**
@@ -604,6 +657,29 @@ export function createAssetsAdapter(deps: AssetsAdapterDeps): AssetsAdapter {
       return getJson<AdminDeletionJobPage>(`/assets/admin/deletion-jobs${q}`, signal)
     },
 
+    async getPolicy(signal) {
+      const wire = await getJson<AssetsPolicyEnvelopeWire>('/assets/admin/policy', signal)
+      return policySnapshotFromWire(wire)
+    },
+
+    async savePolicy(draft, expectedRevision, signal) {
+      const wire = await putJson<AssetsPolicyEnvelopeWire>(
+        '/assets/admin/policy',
+        { policy: policyToWire(draft), expected_revision: expectedRevision },
+        signal,
+      )
+      return policySnapshotFromWire(wire)
+    },
+
+    async resetPolicy(expectedRevision, signal) {
+      const wire = await postJson<AssetsPolicyEnvelopeWire>(
+        '/assets/admin/policy/reset',
+        { expected_revision: expectedRevision },
+        signal,
+      )
+      return policySnapshotFromWire(wire)
+    },
+
     async getSettings(signal) {
       const body = await getJson<{ settings: UserOSSSettingsView }>(
         '/assets/settings/oss',
@@ -678,6 +754,11 @@ function wrap(adapter: AssetsAdapter): AssetsAdapter {
     readResourceFile: (resourceId, signal) => run(() => adapter.readResourceFile(resourceId, signal)),
     listOffloadJobs: (filter, signal) => run(() => adapter.listOffloadJobs(filter, signal)),
     listDeletionJobs: (filter, signal) => run(() => adapter.listDeletionJobs(filter, signal)),
+    getPolicy: (signal) => run(() => adapter.getPolicy(signal)),
+    savePolicy: (draft, expectedRevision, signal) =>
+      run(() => adapter.savePolicy(draft, expectedRevision, signal)),
+    resetPolicy: (expectedRevision, signal) =>
+      run(() => adapter.resetPolicy(expectedRevision, signal)),
     getSettings: (signal) => run(() => adapter.getSettings(signal)),
     saveSettings: (req, signal) => run(() => adapter.saveSettings(req, signal)),
     testConnection: (signal) => run(() => adapter.testConnection(signal)),

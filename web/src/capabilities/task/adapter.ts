@@ -4,10 +4,12 @@
  * 负责：
  * - 调 `/tasks`、`/tasks/{id}`、`/tasks/{id}/logs`、`/tasks/{id}/provider-query`、
  *   `/tasks/{id}/cancel`、`/tasks/{id}/retry`；
+ * - 调管理员策略面 `/admin/policy`、`/admin/policy/reset`（GET / PUT / POST + CAS）；
  * - 序列化查询串 / 可选取消原因，透传 AbortSignal 与 Cookie（credentials: include）；
  * - 把 HTTP 失败按 `{code,message}` 分类成 `TaskError`（kind + status + 原始 code）。
  *
- * 不负责：所有者判定、状态机、重试上限、计费证据；这些规则全在后端能力包。
+ * 不负责：所有者判定、状态机、重试上限、计费证据、策略默认值与区间归一
+ * （`0` 表示缺省由后端填充）；这些规则全在后端能力包。
  * 重试路由只返回 `RetryAuthorization`（授权结果），适配器不把它改写成“已重跑”回执。
  */
 
@@ -26,11 +28,19 @@ import type {
   TaskRetryAuthorizationDTO,
   TaskSnapshotDTO,
 } from './contracts'
+import {
+  TASK_POLICY_FIELDS,
+  type TaskPolicy,
+  type TaskPolicyEnvelopeWire,
+  type TaskPolicySnapshot,
+  type TaskPolicyWire,
+} from './policy'
 import type {
   TaskAdminReadPort,
   TaskCancelPort,
   TaskListReadPort,
   TaskLogsReadPort,
+  TaskPolicyAdminPort,
   TaskProviderQueryPort,
   TaskRetryGatePort,
   TaskSnapshotReadPort,
@@ -48,7 +58,8 @@ export interface TaskAdapter
     TaskLogsReadPort,
     TaskProviderQueryPort,
     TaskCancelPort,
-    TaskRetryGatePort {}
+    TaskRetryGatePort,
+    TaskPolicyAdminPort {}
 
 function isTaskError(value: unknown): value is TaskError {
   return (
@@ -79,9 +90,11 @@ function classify(code: string, status: number, message: string): TaskError {
     case 'task.charge_limit_exceeded':
     case 'task.retry_cap_unavailable':
     case 'task.media_recovery_refunded':
+    case 'task.revision_conflict':
       kind = 'conflict'
       break
     case 'task.invalid':
+    case 'task.invalid_policy':
     case 'task.page':
     case 'task.page_size':
     case 'task.body':
@@ -92,6 +105,7 @@ function classify(code: string, status: number, message: string): TaskError {
       kind = 'method'
       break
     case 'task.billing_unavailable':
+    case 'task.unavailable':
       kind = 'unavailable'
       break
     case 'task.internal':
@@ -147,6 +161,25 @@ function invalid(message: string): TaskError {
   return { kind: 'invalid', status: 0, code: 'task.invalid', message }
 }
 
+/** 策略文档 wire → 能力包投影；字段清单来自 `TASK_POLICY_FIELDS`（不另写一份映射）。 */
+function policyFromWire(wire: TaskPolicyWire): TaskPolicy {
+  const policy = {} as TaskPolicy
+  for (const field of TASK_POLICY_FIELDS) policy[field.key] = wire[field.wireKey]
+  return policy
+}
+
+/** 策略文档投影 → wire snake_case 体；`0` 原样下发，缺省填充由后端负责。 */
+function policyToWire(policy: TaskPolicy): TaskPolicyWire {
+  const wire = {} as TaskPolicyWire
+  for (const field of TASK_POLICY_FIELDS) wire[field.wireKey] = policy[field.key]
+  return wire
+}
+
+/** 策略信封 wire（`{ policy, revision }`）→ 快照投影。 */
+function policySnapshotFromWire(wire: TaskPolicyEnvelopeWire): TaskPolicySnapshot {
+  return { policy: policyFromWire(wire.policy), revision: wire.revision }
+}
+
 function listQueryString(query: TaskListQueryDTO): string {
   const qs = new URLSearchParams()
   const appendText = (key: string, value: string | undefined): void => {
@@ -199,7 +232,7 @@ export function createTaskAdapter(deps: TaskAdapterDeps): TaskAdapter {
   }
 
   const send = <T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     body: unknown,
     signal?: AbortSignal,
@@ -261,6 +294,31 @@ export function createTaskAdapter(deps: TaskAdapterDeps): TaskAdapter {
     retry(taskId, signal) {
       // 重试门禁无 body：上限从任务耐久授权额推导，调用方不能通过请求抬高上限。
       return run(() => send<TaskRetryAuthorizationDTO>('POST', taskPath(taskId, '/retry'), undefined, signal))
+    },
+    getPolicy(signal) {
+      return run(() =>
+        send<TaskPolicyEnvelopeWire>('GET', '/admin/policy', undefined, signal).then(policySnapshotFromWire),
+      )
+    },
+    savePolicy(draft, expectedRevision, signal) {
+      return run(() =>
+        send<TaskPolicyEnvelopeWire>(
+          'PUT',
+          '/admin/policy',
+          { policy: policyToWire(draft), expected_revision: expectedRevision },
+          signal,
+        ).then(policySnapshotFromWire),
+      )
+    },
+    resetPolicy(expectedRevision, signal) {
+      return run(() =>
+        send<TaskPolicyEnvelopeWire>(
+          'POST',
+          '/admin/policy/reset',
+          { expected_revision: expectedRevision },
+          signal,
+        ).then(policySnapshotFromWire),
+      )
     },
   }
 }

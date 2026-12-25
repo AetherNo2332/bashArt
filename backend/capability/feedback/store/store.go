@@ -1,10 +1,11 @@
 // Package store is the SQL persistence adapter of capability/feedback. It owns
-// the user_feedbacks table. Drivers are registered by cmd/, never here; the
-// dialect is frozen by foundation/sqldb.Open on the injected tx.DB handle.
+// user_feedback. Drivers are registered by cmd/, never here: this package never
+// opens a connection.
 package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -19,15 +20,16 @@ type Deps struct {
 	DB tx.DB
 }
 
-// S is the feedback SQL store.
+// S is the feedback store.
 type S struct {
 	db tx.DB
 }
 
-// ErrMissingDB is returned when the store is built without a database handle.
+// ErrMissingDB is returned when the store is built without a database port.
 var ErrMissingDB = errors.New("feedback/store: Deps.DB is required")
 
-// New validates Deps.DB and returns the store adapter.
+// New validates the port. The dialect is frozen by sqldb.Open on the injected
+// handle; the store carries no dialect of its own.
 func New(deps Deps) (*S, error) {
 	if deps.DB == nil {
 		return nil, ErrMissingDB
@@ -35,192 +37,156 @@ func New(deps Deps) (*S, error) {
 	return &S{db: deps.DB}, nil
 }
 
-// Create inserts one feedback row and invokes then inside the same transaction.
-func (s *S) Create(ctx context.Context, fb api.Feedback, then func(tx.Tx) error) (api.Feedback, error) {
-	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		_, err := txn.Exec(ctx, insertFeedbackSQL,
-			fb.ID, fb.UserID, fb.Category, fb.Title, fb.Content, fb.Status,
-			fb.AdminReply, fb.RepliedBy, nilTimePtr(fb.RepliedAt), nilTimePtr(fb.ArchivedAt),
-			fb.Revision, sqldb.TimeText(fb.CreatedAt), sqldb.TimeText(fb.UpdatedAt),
-		)
-		if err != nil {
-			if sqldb.IsUniqueViolation(err) {
-				return api.ErrConflict
-			}
-			return err
-		}
-		if then != nil {
-			return then(txn)
-		}
-		return nil
-	})
+// querier is the shared read shape of tx.DB and tx.Tx, so one scan helper works
+// both outside and inside a transaction.
+type querier interface {
+	Query(ctx context.Context, statement string, args ...any) (tx.Rows, error)
+}
+
+// Create inserts one feedback row.
+func (s *S) Create(ctx context.Context, feedback api.Feedback) (api.Feedback, error) {
+	attachments, err := encodeAttachments(feedback.AttachmentResourceIDs)
 	if err != nil {
 		return api.Feedback{}, err
 	}
-	return fb, nil
+	if _, err := s.db.Exec(ctx, insertFeedbackSQL,
+		feedback.ID, feedback.UserID, feedback.Title, feedback.Content, feedback.Kind,
+		feedback.Status, feedback.AdminNote, feedback.Reply, nilTime(feedback.RepliedAt),
+		feedback.HandledBy, nilTime(feedback.HandledAt),
+		attachments, sqldb.TimeText(feedback.CreatedAt), sqldb.TimeText(feedback.UpdatedAt),
+	); err != nil {
+		return api.Feedback{}, err
+	}
+	return feedback, nil
 }
 
-// Get reads one feedback row by id. ok=false means no row exists.
+// Get reads one feedback row. ok=false means no row exists.
 func (s *S) Get(ctx context.Context, id string) (api.Feedback, bool, error) {
-	rows, err := s.db.Query(ctx, getFeedbackSQL, id)
+	return readOne(ctx, s.db, id)
+}
+
+// PageByUser returns one owner's page plus the total number of rows that owner
+// wrote, newest first.
+func (s *S) PageByUser(ctx context.Context, userID string, page, pageSize int) ([]api.Feedback, int64, error) {
+	total, err := count(ctx, s.db, countByUserSQL, userID)
 	if err != nil {
-		return api.Feedback{}, false, err
+		return nil, 0, err
 	}
-	defer rows.Close()
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return api.Feedback{}, false, err
-		}
-		return api.Feedback{}, false, nil
-	}
-	fb, err := scanFeedback(rows)
+	rows, err := s.db.Query(ctx, selectByUserSQL, userID, pageSize, offsetOf(page, pageSize))
 	if err != nil {
-		return api.Feedback{}, false, err
+		return nil, 0, err
 	}
-	return fb, true, nil
+	items, err := scanAll(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
 }
 
-// ListMine returns one page of feedback rows owned by userID.
-func (s *S) ListMine(ctx context.Context, userID string, query api.ListMineQuery) ([]api.Feedback, int64, error) {
-	where, args := buildWhere("", query.Status, "", userID)
-	return s.pageQuery(ctx, where, args, query.Page, query.PageSize)
+// Page returns one administrator page plus the total number of matching rows,
+// newest first. Status, kind and the free-text keyword are optional filters.
+func (s *S) Page(ctx context.Context, query api.AdminFeedbackQuery) ([]api.Feedback, int64, error) {
+	where, args := adminWhere(query.Status, query.Kind, query.Keyword)
+	total, err := count(ctx, s.db, countFeedbackSQL+where, args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	listArgs := append(append([]any{}, args...), query.PageSize, offsetOf(query.Page, query.PageSize))
+	rows, err := s.db.Query(ctx, selectFeedbackSQL+where+` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`, listArgs...)
+	if err != nil {
+		return nil, 0, err
+	}
+	items, err := scanAll(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
 }
 
-// AdminList returns one filtered page of all feedback rows.
-func (s *S) AdminList(ctx context.Context, query api.AdminListQuery) ([]api.Feedback, int64, error) {
-	where, args := buildWhere(query.Keyword, query.Status, query.Category, query.UserID)
-	return s.pageQuery(ctx, where, args, query.Page, query.PageSize)
-}
-
-// Update persists mutable feedback triage fields only when revision matches
-// expectedRevision, then invokes then inside the same transaction.
-func (s *S) Update(ctx context.Context, fb api.Feedback, expectedRevision int64, then func(tx.Tx) error) (api.Feedback, error) {
+// UpdateHandling overwrites the mutable triage columns of one row and returns
+// the stored row. A missing row is ErrNotFound.
+func (s *S) UpdateHandling(ctx context.Context, update api.HandlingUpdate) (api.Feedback, error) {
+	var stored api.Feedback
 	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, updateFeedbackSQL,
-			fb.Status, fb.AdminReply, fb.RepliedBy, nilTimePtr(fb.RepliedAt), nilTimePtr(fb.ArchivedAt),
-			fb.Revision, sqldb.TimeText(fb.UpdatedAt), fb.ID, expectedRevision,
+		affected, err := txn.Exec(ctx, updateHandlingSQL,
+			update.Status, update.AdminNote, update.Reply, nilTime(update.RepliedAt),
+			update.HandledBy, nilTime(&update.HandledAt), sqldb.TimeText(update.UpdatedAt), update.ID,
 		)
 		if err != nil {
 			return err
 		}
 		if affected == 0 {
-			return classifyZeroRowWrite(ctx, txn, fb.ID, expectedRevision)
+			return api.ErrNotFound
 		}
-		if then != nil {
-			return then(txn)
-		}
-		return nil
-	})
-	if err != nil {
-		return api.Feedback{}, err
-	}
-	return fb, nil
-}
-
-// Archive transitions a feedback row to archived when it is not yet archived
-// and its stored revision matches expectedRevision. A row already archived at
-// expectedRevision is returned unchanged without invoking then.
-func (s *S) Archive(ctx context.Context, id string, archivedAt time.Time, expectedRevision int64, then func(tx.Tx) error) (api.Feedback, error) {
-	var archived api.Feedback
-	stamp := sqldb.TimeText(archivedAt)
-	err := s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, archiveFeedbackSQL, stamp, stamp, id, expectedRevision)
-		if err != nil {
-			return err
-		}
-		if affected == 0 {
-			current, ok, err := getInTx(ctx, txn, id)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return api.ErrNotFound
-			}
-			if current.Revision != expectedRevision {
-				return api.ErrConflict
-			}
-			if current.Status == api.StatusArchived {
-				archived = current
-				return nil
-			}
-			return api.ErrConflict
-		}
-		current, ok, err := getInTx(ctx, txn, id)
+		row, ok, err := readOne(ctx, txn, update.ID)
 		if err != nil {
 			return err
 		}
 		if !ok {
 			return api.ErrNotFound
 		}
-		archived = current
-		if then != nil {
-			return then(txn)
-		}
+		stored = row
 		return nil
 	})
 	if err != nil {
 		return api.Feedback{}, err
 	}
-	return archived, nil
+	return stored, nil
 }
 
-// Delete removes one feedback row and invokes then inside the same transaction.
-func (s *S) Delete(ctx context.Context, id string, then func(tx.Tx) error) error {
-	return s.db.Atomic(ctx, func(txn tx.Tx) error {
-		affected, err := txn.Exec(ctx, deleteFeedbackSQL, id)
-		if err != nil {
-			return err
-		}
-		if affected == 0 {
-			return api.ErrNotFound
-		}
-		if then != nil {
-			return then(txn)
-		}
-		return nil
-	})
+// Delete hard-deletes one row. A missing row is ErrNotFound. The row's
+// attachment ids stop being referenced, so the delete arbitration in
+// capability/assets no longer sees them; that is the intended semantics of an
+// explicit administrator delete.
+func (s *S) Delete(ctx context.Context, id string) error {
+	affected, err := s.db.Exec(ctx, deleteFeedbackSQL, id)
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return api.ErrNotFound
+	}
+	return nil
 }
 
-func (s *S) pageQuery(ctx context.Context, where string, args []any, page, pageSize int) ([]api.Feedback, int64, error) {
-	countRows, err := s.db.Query(ctx, countFeedbacksSQL+where, args...)
+// ResourceReferenced reports whether any feedback row still lists resourceID as
+// an attachment. The LIKE probe is a prefilter only: the JSON array is decoded
+// and compared exactly, so a partial id match is never reported as a reference.
+// A corrupt attachment column is an error, never "not referenced".
+func (s *S) ResourceReferenced(ctx context.Context, resourceID string) (bool, error) {
+	resourceID = strings.TrimSpace(resourceID)
+	if resourceID == "" {
+		return false, nil
+	}
+	rows, err := s.db.Query(ctx, selectAttachmentIDsSQL, "%"+sqldb.EscapeLike(resourceID)+"%")
 	if err != nil {
-		return nil, 0, err
-	}
-	var total int64
-	if countRows.Next() {
-		if err := countRows.Scan(&total); err != nil {
-			_ = countRows.Close()
-			return nil, 0, err
-		}
-	}
-	if err := countRows.Err(); err != nil {
-		_ = countRows.Close()
-		return nil, 0, err
-	}
-	_ = countRows.Close()
-
-	offset := (page - 1) * pageSize
-	listSQL := selectFeedbacksSQL + where + ` ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
-	listArgs := append(append([]any{}, args...), pageSize, offset)
-	rows, err := s.db.Query(ctx, listSQL, listArgs...)
-	if err != nil {
-		return nil, 0, err
+		return false, err
 	}
 	defer rows.Close()
-
-	items := []api.Feedback{}
 	for rows.Next() {
-		fb, err := scanFeedback(rows)
-		if err != nil {
-			return nil, 0, err
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
 		}
-		items = append(items, fb)
+		ids, err := decodeAttachments(raw)
+		if err != nil {
+			return false, err
+		}
+		for _, id := range ids {
+			if id == resourceID {
+				return true, nil
+			}
+		}
 	}
-	return items, total, rows.Err()
+	return false, rows.Err()
 }
 
-func getInTx(ctx context.Context, txn tx.Tx, id string) (api.Feedback, bool, error) {
-	rows, err := txn.Query(ctx, getFeedbackSQL, id)
+// ---------------------------------------------------------------------------
+// Read helpers
+// ---------------------------------------------------------------------------
+
+func readOne(ctx context.Context, q querier, id string) (api.Feedback, bool, error) {
+	rows, err := q.Query(ctx, getFeedbackSQL, id)
 	if err != nil {
 		return api.Feedback{}, false, err
 	}
@@ -231,91 +197,94 @@ func getInTx(ctx context.Context, txn tx.Tx, id string) (api.Feedback, bool, err
 		}
 		return api.Feedback{}, false, nil
 	}
-	fb, err := scanFeedback(rows)
-	if err != nil {
-		return api.Feedback{}, false, err
-	}
-	return fb, true, nil
+	row, err := scanFeedback(rows)
+	return row, err == nil, err
 }
 
-func classifyZeroRowWrite(ctx context.Context, txn tx.Tx, id string, expectedRevision int64) error {
-	rows, err := txn.Query(ctx, `SELECT revision FROM user_feedbacks WHERE id = ?`, id)
+func scanAll(rows tx.Rows) ([]api.Feedback, error) {
+	defer rows.Close()
+	var items []api.Feedback
+	for rows.Next() {
+		row, err := scanFeedback(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, row)
+	}
+	return items, rows.Err()
+}
+
+func count(ctx context.Context, q querier, statement string, args ...any) (int64, error) {
+	rows, err := q.Query(ctx, statement, args...)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer rows.Close()
-	if !rows.Next() {
-		if err := rows.Err(); err != nil {
-			return err
+	var total int64
+	if rows.Next() {
+		if err := rows.Scan(&total); err != nil {
+			return 0, err
 		}
-		return api.ErrNotFound
 	}
-	var current int64
-	if err := rows.Scan(&current); err != nil {
-		return err
-	}
-	_ = expectedRevision
-	return api.ErrConflict
+	return total, rows.Err()
 }
 
 func scanFeedback(rows tx.Rows) (api.Feedback, error) {
 	var (
-		fb            api.Feedback
-		repliedAtRaw  sqldb.NullString
-		archivedAtRaw sqldb.NullString
-		createdAtRaw  string
-		updatedAtRaw  string
+		feedback       api.Feedback
+		repliedAtRaw   sqldb.NullString
+		handledAtRaw   sqldb.NullString
+		attachmentsRaw string
+		createdAt      string
+		updatedAt      string
 	)
-	if err := rows.Scan(
-		&fb.ID, &fb.UserID, &fb.Category, &fb.Title, &fb.Content, &fb.Status,
-		&fb.AdminReply, &fb.RepliedBy, &repliedAtRaw, &archivedAtRaw,
-		&fb.Revision, &createdAtRaw, &updatedAtRaw,
-	); err != nil {
+	if err := rows.Scan(&feedback.ID, &feedback.UserID, &feedback.Title, &feedback.Content,
+		&feedback.Kind, &feedback.Status, &feedback.AdminNote, &feedback.Reply, &repliedAtRaw,
+		&feedback.HandledBy, &handledAtRaw, &attachmentsRaw, &createdAt, &updatedAt); err != nil {
 		return api.Feedback{}, err
 	}
 	var err error
-	if fb.CreatedAt, err = sqldb.ParseTimeText(createdAtRaw); err != nil {
+	if feedback.CreatedAt, err = sqldb.ParseTimeText(createdAt); err != nil {
 		return api.Feedback{}, err
 	}
-	if fb.UpdatedAt, err = sqldb.ParseTimeText(updatedAtRaw); err != nil {
+	if feedback.UpdatedAt, err = sqldb.ParseTimeText(updatedAt); err != nil {
 		return api.Feedback{}, err
 	}
-	if repliedAtRaw.Valid && repliedAtRaw.String != "" {
-		t, err := sqldb.ParseTimeText(repliedAtRaw.String)
-		if err != nil {
-			return api.Feedback{}, err
-		}
-		fb.RepliedAt = &t
+	if feedback.RepliedAt, err = nullableTimeText(repliedAtRaw); err != nil {
+		return api.Feedback{}, err
 	}
-	if archivedAtRaw.Valid && archivedAtRaw.String != "" {
-		t, err := sqldb.ParseTimeText(archivedAtRaw.String)
-		if err != nil {
-			return api.Feedback{}, err
-		}
-		fb.ArchivedAt = &t
+	if feedback.HandledAt, err = nullableTimeText(handledAtRaw); err != nil {
+		return api.Feedback{}, err
 	}
-	return fb, nil
+	if feedback.AttachmentResourceIDs, err = decodeAttachments(attachmentsRaw); err != nil {
+		return api.Feedback{}, err
+	}
+	return feedback, nil
 }
 
-func buildWhere(keyword, status, category, userID string) (string, []any) {
+// ---------------------------------------------------------------------------
+// Query builders and statements
+// ---------------------------------------------------------------------------
+
+// adminWhere builds the administrator listing predicate. Every filter is
+// optional and they combine with AND. The keyword arm matches title or content
+// through the shared escaped LIKE pattern; both arms carry the same two args so
+// the placeholders stay in lockstep.
+func adminWhere(status, kind, keyword string) (string, []any) {
 	var clauses []string
 	var args []any
 	if status = strings.TrimSpace(status); status != "" {
 		clauses = append(clauses, "status = ?")
 		args = append(args, status)
 	}
-	if category = strings.TrimSpace(category); category != "" {
-		clauses = append(clauses, "category = ?")
-		args = append(args, category)
-	}
-	if userID = strings.TrimSpace(userID); userID != "" {
-		clauses = append(clauses, "user_id = ?")
-		args = append(args, userID)
+	if kind = strings.TrimSpace(kind); kind != "" {
+		clauses = append(clauses, "kind = ?")
+		args = append(args, kind)
 	}
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
-		pattern := "%" + sqldb.EscapeLike(keyword) + "%"
+		like := "%" + sqldb.EscapeLike(keyword) + "%"
 		clauses = append(clauses, "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\')")
-		args = append(args, pattern, pattern)
+		args = append(args, like, like)
 	}
 	if len(clauses) == 0 {
 		return "", args
@@ -323,33 +292,92 @@ func buildWhere(keyword, status, category, userID string) (string, []any) {
 	return " WHERE " + strings.Join(clauses, " AND "), args
 }
 
-func nilTimePtr(t *time.Time) any {
+func offsetOf(page, pageSize int) int {
+	if page < 1 {
+		page = 1
+	}
+	return (page - 1) * pageSize
+}
+
+const feedbackColumns = `id, user_id, title, content, kind, status, admin_note, reply, replied_at,
+	handled_by, handled_at, attachment_resource_ids, created_at, updated_at`
+
+const (
+	insertFeedbackSQL = `INSERT INTO user_feedback
+		(id, user_id, title, content, kind, status, admin_note, reply, replied_at, handled_by, handled_at, attachment_resource_ids, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+	getFeedbackSQL = `SELECT ` + feedbackColumns + ` FROM user_feedback WHERE id = ?`
+
+	selectByUserSQL = `SELECT ` + feedbackColumns + ` FROM user_feedback
+		WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+
+	countByUserSQL = `SELECT COUNT(*) FROM user_feedback WHERE user_id = ?`
+
+	selectFeedbackSQL = `SELECT ` + feedbackColumns + ` FROM user_feedback`
+
+	countFeedbackSQL = `SELECT COUNT(*) FROM user_feedback`
+
+	updateHandlingSQL = `UPDATE user_feedback
+		SET status = ?, admin_note = ?, reply = ?, replied_at = ?, handled_by = ?, handled_at = ?, updated_at = ?
+		WHERE id = ?`
+
+	deleteFeedbackSQL = `DELETE FROM user_feedback WHERE id = ?`
+
+	selectAttachmentIDsSQL = `SELECT attachment_resource_ids FROM user_feedback
+		WHERE attachment_resource_ids LIKE ? ESCAPE '\'`
+)
+
+// ---------------------------------------------------------------------------
+// Value helpers
+// ---------------------------------------------------------------------------
+
+// encodeAttachments renders the attachment ids for the JSON text column. An
+// empty list is stored as "[]" rather than SQL NULL, so the column's shape is
+// constant.
+func encodeAttachments(ids []string) (string, error) {
+	if len(ids) == 0 {
+		return "[]", nil
+	}
+	body, err := json.Marshal(ids)
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
+
+// decodeAttachments reads the JSON text column back. An empty body and the
+// literal "null" both mean "no attachment".
+func decodeAttachments(raw string) ([]string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || raw == "null" {
+		return nil, nil
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// nilTime binds a nullable timestamp: nil stays SQL NULL; otherwise the text
+// layout owned by sqldb.TimeText.
+func nilTime(t *time.Time) any {
 	if t == nil {
 		return nil
 	}
-	return sqldb.NullableTime(*t)
+	return sqldb.TimeText(*t)
 }
 
-const (
-	insertFeedbackSQL = `INSERT INTO user_feedbacks
-		(id, user_id, category, title, content, status, admin_reply, replied_by, replied_at, archived_at, revision, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-
-	getFeedbackSQL = `SELECT id, user_id, category, title, content, status, admin_reply, replied_by, replied_at, archived_at,
-		revision, created_at, updated_at FROM user_feedbacks WHERE id = ?`
-
-	selectFeedbacksSQL = `SELECT id, user_id, category, title, content, status, admin_reply, replied_by, replied_at, archived_at,
-		revision, created_at, updated_at FROM user_feedbacks`
-
-	countFeedbacksSQL = `SELECT COUNT(*) FROM user_feedbacks`
-
-	updateFeedbackSQL = `UPDATE user_feedbacks
-		SET status = ?, admin_reply = ?, replied_by = ?, replied_at = ?, archived_at = ?, revision = ?, updated_at = ?
-		WHERE id = ? AND revision = ?`
-
-	archiveFeedbackSQL = `UPDATE user_feedbacks
-		SET status = 'archived', archived_at = ?, updated_at = ?, revision = revision + 1
-		WHERE id = ? AND status <> 'archived' AND revision = ?`
-
-	deleteFeedbackSQL = `DELETE FROM user_feedbacks WHERE id = ?`
-)
+// nullableTimeText reads a nullable timestamp column back. A NULL column and an
+// empty string both mean "no instant".
+func nullableTimeText(raw sqldb.NullString) (*time.Time, error) {
+	if !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil, nil
+	}
+	parsed, err := sqldb.ParseTimeText(raw.String)
+	if err != nil {
+		return nil, err
+	}
+	return &parsed, nil
+}

@@ -131,7 +131,8 @@ func writeTaskFailure(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "canvas.invalid_command", string(api.ReasonInvalidCommand), err.Error())
 	case errors.Is(err, taskapi.ErrDenied):
 		writeError(w, http.StatusForbidden, "canvas.unauthorized", string(api.ReasonUnauthorized), "task submission denied")
-	case errors.Is(err, taskapi.ErrFingerprintMismatch), errors.Is(err, taskapi.ErrConflict), errors.Is(err, taskapi.ErrChargeLimitExceeded):
+	case errors.Is(err, taskapi.ErrFingerprintMismatch), errors.Is(err, taskapi.ErrConflict),
+		errors.Is(err, taskapi.ErrChargeLimitExceeded), errors.Is(err, taskapi.ErrActiveTaskLimitExceeded):
 		writeError(w, http.StatusConflict, "canvas.conflict", string(api.ReasonConflict), err.Error())
 	default:
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{

@@ -27,6 +27,7 @@ import (
 	protocolsurface "bashart/backend/capability/protocol/surface/http"
 	"bashart/backend/capability/provider"
 	providerapi "bashart/backend/capability/provider/api"
+	providersurface "bashart/backend/capability/provider/surface/http"
 	"bashart/backend/capability/task"
 	taskapi "bashart/backend/capability/task/api"
 	"bashart/backend/capability/task/authorization"
@@ -185,8 +186,8 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	// Fetch lists upstream models through the hardened outbound client.
 	channelModule, err := channeladmin.New(channeladminapi.Deps{
 		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
-		Fetch: channelUpstreamFetch{client: outboundClient},
-		Media: callLogMedia,
+		Fetch:                channelUpstreamFetch{client: outboundClient},
+		Media:                callLogMedia,
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
 	})
 	if err != nil {
@@ -208,22 +209,40 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	out.LogicalModel = logicalModule
 
-	// Upstream request timeout is policy-driven through the runtime_policy reader:
-	// a missing/corrupt row or a reader failure lets the transport fall back to
-	// its own fail-closed default. The resolver runs per Execute call, so an
-	// operator change takes effect without a process restart.
+	// Upstream request timeout is provider-owned (provider.policy): a missing
+	// document or a load failure fails closed to the built-in 300 second
+	// default inside UpstreamRequestTimeout. The resolver runs per Execute call,
+	// so an operator change takes effect without a process restart.
+	var providerModule *provider.Module
 	providerRequestTimeout := func() time.Duration {
-		view, err := slice1.Policy.RuntimePolicy(context.Background())
+		timeout, err := providerModule.UpstreamRequestTimeout(context.Background())
 		if err != nil {
 			return 0
 		}
-		return view.UpstreamRequestTimeout()
+		return timeout
 	}
-	providerModule, err := provider.New(providerapi.Deps{Fetch: providerFetch{client: outboundClient}, RequestTimeout: providerRequestTimeout})
+	providerModule, err = provider.New(providerapi.Deps{
+		Fetch:          providerFetch{client: outboundClient},
+		Policy:         &providerPolicyStore{policy: slice1.Policy},
+		RequestTimeout: providerRequestTimeout,
+	})
 	if err != nil {
 		return nil, err
 	}
 	out.Provider = providerModule
+	// The provider outbound policy document has exactly one administrator read /
+	// write surface: the upstream request timeout. The capability module is the
+	// port, so no adapter is needed; the actor gate is the shared administrator
+	// resolver.
+	providerPolicyHandler, err := providersurface.New(providersurface.Deps{
+		Policy: providerModule,
+		AdminActor: func(r *http.Request) (string, error) {
+			return adminActor(slice1.Identity)(r.Context(), r)
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
 	protocolModule, err := protocol.New(protocolapi.Deps{Adapters: providerModule.Adapters()})
 	if err != nil {
 		return nil, err
@@ -256,6 +275,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		RetryPreparer: taskRetryPreparerAdapter{billing: slice1.Billing, now: now},
 		Wake:          taskWake{kv: deps.Slice1.KV},
 		Sinks:         taskSinks,
+		Policy:        &taskPolicyStore{policy: slice1.Policy},
 		Now:           now, NewID: newID,
 	})
 	if err != nil {
@@ -331,6 +351,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		AdminActor: func(r *http.Request) (string, error) {
 			return adminActor(slice1.Identity)(r.Context(), r)
 		},
+		Policy: taskModule,
 	})
 	if err != nil {
 		return nil, err
@@ -354,7 +375,14 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Routes.Handle("/admin/user-groups/", logicalHandler)
 	out.Routes.Handle("/admin/protocols", protocolHandler)
 	out.Routes.Handle("/admin/protocols/", protocolHandler)
+	out.Routes.Handle(providersurface.AdminPolicyRoute, providerPolicyHandler)
+	out.Routes.Handle(providersurface.AdminPolicyResetRoute, providerPolicyHandler)
 	out.Routes.Handle("/admin/tasks", taskHandler)
+	// The task policy routes are exact paths served by the same handler; the
+	// handler matches them verbatim inside ServeHTTP (capability/task/surface/http
+	// adminPolicyPath / adminPolicyResetPath).
+	out.Routes.Handle("/admin/policy", taskHandler)
+	out.Routes.Handle("/admin/policy/reset", taskHandler)
 	out.Routes.Handle("/api/models", logicalHandler)
 	out.Routes.Handle("/api/models/", logicalHandler)
 	out.Routes.Handle("/api/model-defaults", logicalHandler)
@@ -397,7 +425,6 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		// task row or a provider response. This worker class only ever sees
 		// the workbench consumer queue.
 		consumerKind: "workbench",
-		policy:       slice1.Policy,
 		interceptor:  policyInterceptor,
 		Limiter:      channelLimiter,
 		ChannelLimit: func(ctx context.Context, channelID string) (int, error) {

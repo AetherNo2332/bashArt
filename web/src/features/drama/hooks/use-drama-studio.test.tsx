@@ -109,11 +109,22 @@ test('writes invalidate only the current work, selected episode and user list', 
     studio = useStudio(input, 'w', 'e')
     return null
   }
+  const settle = async (done: () => boolean) => {
+    for (let i = 0; i < 200 && !done(); i++) {
+      await act(async () => {
+        await Bun.sleep(10)
+      })
+    }
+  }
   const root = createRoot(win.document.createElement('div') as unknown as HTMLDivElement)
   try {
     await act(async () =>
       root.render(createElement(QueryClientProvider, { client }, createElement(Probe))),
     )
+    // The suite runs test files concurrently: a fixed sleep can elapse before
+    // the workspace context resolves, which leaves confirm/advance undefined.
+    // Wait for the derived gates instead of racing the clock.
+    await settle(() => Boolean(studio.confirm && studio.advance))
     for (const command of ['confirm', 'advance'] as const) {
       await act(async () => {
         await Bun.sleep(20)

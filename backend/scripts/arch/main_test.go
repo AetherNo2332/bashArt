@@ -29,22 +29,36 @@ func TestListRulesLines_MatchesTheRegistry(t *testing.T) {
 // "0 findings" when the isolated build did not run: the build spawns a build
 // and a race test per package, which a static sweep must not do.
 func TestRuleStatus_G7IsSkippedWithoutTheIsolatedRun(t *testing.T) {
-	status := ruleStatus(ruleIsolatedBuild, 0, false)
+	status := ruleStatus(ruleIsolatedBuild, 0, false, false)
 	if !strings.Contains(status, "SKIPPED") {
 		t.Errorf("G7 must be reported as SKIPPED when the isolated build did not run, got %q", status)
 	}
-	if status := ruleStatus(ruleIsolatedBuild, 0, true); strings.Contains(status, "SKIPPED") {
+	if status := ruleStatus(ruleIsolatedBuild, 0, true, false); strings.Contains(status, "SKIPPED") {
 		t.Errorf("G7 must not be reported as SKIPPED when the isolated build ran, got %q", status)
+	}
+}
+
+// TestRuleStatus_DeclStaleIsSkippedWithoutTheDeclRun proves the declaration
+// staleness checks never read as "0 findings" when --decl did not run: those
+// checks are test runs, and DEBT-DECL-01 is exactly the damage of treating an
+// unexecuted check as a passing one.
+func TestRuleStatus_DeclStaleIsSkippedWithoutTheDeclRun(t *testing.T) {
+	status := ruleStatus(ruleDeclStale, 0, false, false)
+	if !strings.Contains(status, "SKIPPED") || !strings.Contains(status, "--decl") {
+		t.Errorf("G5-DECL-STALE must be reported as SKIPPED without --decl, got %q", status)
+	}
+	if status := ruleStatus(ruleDeclStale, 0, false, true); strings.Contains(status, "SKIPPED") {
+		t.Errorf("G5-DECL-STALE must not be reported as SKIPPED when --decl ran, got %q", status)
 	}
 }
 
 // TestRuleStatus_ReportsTheFindingCount proves the ordinary rules keep their
 // count.
 func TestRuleStatus_ReportsTheFindingCount(t *testing.T) {
-	if status := ruleStatus("G1", 0, false); status != "0" {
+	if status := ruleStatus("G1", 0, false, false); status != "0" {
 		t.Errorf("expected \"0\", got %q", status)
 	}
-	if status := ruleStatus("G1", 2, false); !strings.Contains(status, "FINDING") {
+	if status := ruleStatus("G1", 2, false, false); !strings.Contains(status, "FINDING") {
 		t.Errorf("expected the finding count, got %q", status)
 	}
 }

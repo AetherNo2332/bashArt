@@ -8,7 +8,6 @@ import (
 
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	logicalmodelapi "bashart/backend/capability/logicalmodel/api"
-	policysettingsapi "bashart/backend/capability/policysettings/api"
 	taskapi "bashart/backend/capability/task/api"
 )
 
@@ -77,8 +76,6 @@ func TestPlatform_CanvasSubmitAndWritebackSQLite(t *testing.T) {
 	if _, err := g.graph.Slice1.Billing.AdminGrant(g.ctx, adminID, userID, *big.NewInt(100_000_000), "canvas flow"); err != nil {
 		t.Fatalf("grant credits: %v", err)
 	}
-	g.setIntPolicy(t, policysettingsapi.KeyTaskExecutionTimeoutSeconds, 30)
-
 	// 1) Create a canvas and an image node through the real HTTP surface.
 	rec := g.request(http.MethodPost, "/api/canvases", g.user.Token, `{"title":"Canvas Flow"}`)
 	if rec.Code != http.StatusCreated {

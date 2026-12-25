@@ -353,18 +353,18 @@ func TestSettings_CustomKeyDefinitionAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 15 {
-		t.Fatalf("seeded %d rows, want the fifteen built-in defaults (upload_limit already exists)", inserted)
+	if inserted != 14 {
+		t.Fatalf("seeded %d rows, want the fourteen built-in defaults (upload_limit already exists)", inserted)
 	}
 	if _, ok, _ := module.Get(ctx, "workbench.concurrency"); ok {
 		t.Fatal("custom key without a default was seeded")
 	}
 }
 
-// TestSettings_S2CustomKeyDefinitionsAccepted: the four S2 key constants are
-// not part of the built-in seven-entry catalogue; assembly supplies their
-// definitions through Deps.Keys, where the built-in kind validators and the
-// per-key validators accept the documented values and refuse the rest.
+// TestSettings_S2CustomKeyDefinitionsAccepted: the two S2 workbench switch
+// constants are not part of the built-in seven-entry catalogue; assembly
+// supplies their definitions through Deps.Keys, where the built-in kind
+// validators accept the documented values and refuse the rest.
 func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	ctx := context.Background()
 	wantKeys := []struct {
@@ -373,8 +373,6 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	}{
 		{api.KeyWorkbenchImageEnabled, "workbench.image.enabled"},
 		{api.KeyWorkbenchVideoEnabled, "workbench.video.enabled"},
-		{api.KeyTaskExecutionTimeoutSeconds, "task.execution_timeout_seconds"},
-		{api.KeyTaskMaxConcurrency, "task.max_concurrency"},
 	}
 
 	// The constants are the agreed names, and none of them is a built-in key:
@@ -402,30 +400,19 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 		}
 	}
 
-	// Seeding fills the two switches (false) and the concurrency limit (8); the
-	// timeout key has no default and must stay absent until an admin sets it.
+	// Seeding fills the two switches (false).
 	inserted, err := module.SeedDefaults(ctx)
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if inserted != 18 {
-		t.Fatalf("seeded %d rows, want the fifteen built-in defaults plus three S2 defaults", inserted)
+	if inserted != 16 {
+		t.Fatalf("seeded %d rows, want the fourteen built-in defaults plus two S2 defaults", inserted)
 	}
 	for _, key := range []string{api.KeyWorkbenchImageEnabled, api.KeyWorkbenchVideoEnabled} {
 		enabled, err := module.Feature(ctx, key)
 		if err != nil || enabled {
 			t.Fatalf("%s seeded = %v, %v; want false", key, enabled, err)
 		}
-	}
-	concurrency, err := module.Limit(ctx, api.KeyTaskMaxConcurrency)
-	if err != nil || concurrency != 8 {
-		t.Fatalf("seeded max concurrency = %d, %v; want 8", concurrency, err)
-	}
-	if _, ok, err := module.Get(ctx, api.KeyTaskExecutionTimeoutSeconds); err != nil || ok {
-		t.Fatalf("timeout key was seeded: ok=%v err=%v", ok, err)
-	}
-	if _, err := module.Limit(ctx, api.KeyTaskExecutionTimeoutSeconds); !errors.Is(err, api.ErrMissingKey) {
-		t.Fatalf("missing timeout limit = %v, want ErrMissingKey", err)
 	}
 
 	// The public Set and typed readers accept the documented values.
@@ -449,25 +436,8 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	if enabled, err := module.Feature(ctx, api.KeyWorkbenchVideoEnabled); err != nil || !enabled {
 		t.Fatalf("video switch = %v, %v; want true", enabled, err)
 	}
-	if _, err := module.Set(ctx, "admin-1", api.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`30`), 0); err != nil {
-		t.Fatalf("set execution timeout: %v", err)
-	}
-	if timeout, err := module.Limit(ctx, api.KeyTaskExecutionTimeoutSeconds); err != nil || timeout != 30 {
-		t.Fatalf("execution timeout = %d, %v; want 30", timeout, err)
-	}
-	limit, ok, err := module.Get(ctx, api.KeyTaskMaxConcurrency)
-	if err != nil || !ok {
-		t.Fatalf("read max concurrency: ok=%v err=%v", ok, err)
-	}
-	if _, err := module.Set(ctx, "admin-1", api.KeyTaskMaxConcurrency, json.RawMessage(`999`), limit.Revision); err != nil {
-		t.Fatalf("set max concurrency: %v", err)
-	}
-	if concurrency, err := module.Limit(ctx, api.KeyTaskMaxConcurrency); err != nil || concurrency != 999 {
-		t.Fatalf("max concurrency = %d, %v; want 999", concurrency, err)
-	}
-
-	// Both the built-in kind validator and the per-key validator reject invalid
-	// values before the revision check, and nothing is stored.
+	// The built-in kind validator rejects invalid values before the revision
+	// check, and nothing is stored.
 	invalid := []struct {
 		name  string
 		key   string
@@ -475,12 +445,6 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	}{
 		{"image wrong type", api.KeyWorkbenchImageEnabled, json.RawMessage(`"true"`)},
 		{"video wrong type", api.KeyWorkbenchVideoEnabled, json.RawMessage(`1`)},
-		{"timeout zero", api.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`0`)},
-		{"timeout negative", api.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`-5`)},
-		{"timeout wrong type", api.KeyTaskExecutionTimeoutSeconds, json.RawMessage(`"30"`)},
-		{"concurrency zero", api.KeyTaskMaxConcurrency, json.RawMessage(`0`)},
-		{"concurrency above 999", api.KeyTaskMaxConcurrency, json.RawMessage(`1000`)},
-		{"concurrency wrong type", api.KeyTaskMaxConcurrency, json.RawMessage(`"8"`)},
 	}
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
@@ -494,12 +458,6 @@ func TestSettings_S2CustomKeyDefinitionsAccepted(t *testing.T) {
 	}
 	if enabled, err := module.Feature(ctx, api.KeyWorkbenchVideoEnabled); err != nil || !enabled {
 		t.Fatalf("video switch changed by an invalid set: %v, %v", enabled, err)
-	}
-	if timeout, err := module.Limit(ctx, api.KeyTaskExecutionTimeoutSeconds); err != nil || timeout != 30 {
-		t.Fatalf("timeout changed by an invalid set: %d, %v", timeout, err)
-	}
-	if concurrency, err := module.Limit(ctx, api.KeyTaskMaxConcurrency); err != nil || concurrency != 999 {
-		t.Fatalf("max concurrency changed by an invalid set: %d, %v", concurrency, err)
 	}
 }
 
@@ -899,8 +857,8 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed defaults: %v", err)
 	}
-	if inserted != 15 {
-		t.Fatalf("inserted = %d, want 15", inserted)
+	if inserted != 14 {
+		t.Fatalf("inserted = %d, want 14", inserted)
 	}
 	for key, want := range map[string]string{
 		api.KeyAutoRefundEnabled:       `false`,
@@ -914,7 +872,6 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		api.KeyAgreementTitle:          `""`,
 		api.KeyAgreementContent:        `""`,
 		api.KeyLinuxDOEnabled:          `false`,
-		api.KeyRuntimePolicy:           `{"resource":{},"storage":{},"task":{},"request":{}}`,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {
@@ -925,10 +882,10 @@ func TestSeedDefaults_SeedsOnlyCatalogDefaults(t *testing.T) {
 		}
 	}
 	// The composite policy rows carry a seed default too: feature availability,
-	// drawing engine, response interception and the four-group runtime policy.
+	// drawing engine and response interception.
 	for _, key := range []string{
 		api.KeyFeatureAvailability, api.KeyDrawingEngine,
-		api.KeyResponseInterception, api.KeyRuntimePolicy,
+		api.KeyResponseInterception,
 	} {
 		got, ok := memory.Row(key)
 		if !ok {
@@ -1051,39 +1008,6 @@ func TestInterception_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
 
 	memory.FailGet = errors.New("store unavailable")
 	if _, err := module.Interception(ctx); !errors.Is(err, api.ErrStoreUnavailable) {
-		t.Fatalf("store failure = %v, want ErrStoreUnavailable", err)
-	}
-}
-
-func TestRuntimePolicy_FailsClosedOnMissingAndCorruptRows(t *testing.T) {
-	module, memory := newModule(t)
-	ctx := context.Background()
-
-	view, err := module.RuntimePolicy(ctx)
-	if err != nil {
-		t.Fatalf("missing row: %v", err)
-	}
-	if view.UpstreamRequestTimeoutSeconds != policypolicy.DefaultUpstreamRequestTimeoutSeconds {
-		t.Fatalf("default timeout = %d, want %d", view.UpstreamRequestTimeoutSeconds, policypolicy.DefaultUpstreamRequestTimeoutSeconds)
-	}
-
-	memory.Plant(api.KeyRuntimePolicy, json.RawMessage(`"yes"`))
-	view, err = module.RuntimePolicy(ctx)
-	if err != nil {
-		t.Fatalf("corrupt row: %v", err)
-	}
-	if view.UpstreamRequestTimeoutSeconds != policypolicy.DefaultUpstreamRequestTimeoutSeconds {
-		t.Fatalf("corrupt fallback = %d, want default %d", view.UpstreamRequestTimeoutSeconds, policypolicy.DefaultUpstreamRequestTimeoutSeconds)
-	}
-
-	memory.Plant(api.KeyRuntimePolicy, json.RawMessage(`{"request":{"upstream_request_timeout_seconds":90}}`))
-	view, err = module.RuntimePolicy(ctx)
-	if err != nil || view.UpstreamRequestTimeoutSeconds != 90 {
-		t.Fatalf("configured row = %+v, %v", view, err)
-	}
-
-	memory.FailGet = errors.New("store unavailable")
-	if _, err := module.RuntimePolicy(ctx); !errors.Is(err, api.ErrStoreUnavailable) {
 		t.Fatalf("store failure = %v, want ErrStoreUnavailable", err)
 	}
 }
@@ -1250,56 +1174,6 @@ func TestSet_LinuxDOConfigSecretRulesFailClosed(t *testing.T) {
 	}
 }
 
-// TestSeedDefaults_RuntimePolicyIsWritableFromTheAdminForm covers A13: the
-// seeded runtime_policy row is a complete four-group object, an administrator
-// can save a real policy over it with the seeded revision, and the old empty
-// draft ({}) is still rejected rather than silently stored.
-func TestSeedDefaults_RuntimePolicyIsWritableFromTheAdminForm(t *testing.T) {
-	module, memory := newModule(t)
-	ctx := context.Background()
-	if _, err := module.SeedDefaults(ctx); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-
-	seeded, ok, err := module.Get(ctx, api.KeyRuntimePolicy)
-	if err != nil || !ok {
-		t.Fatalf("seeded runtime_policy: ok=%v err=%v", ok, err)
-	}
-	if string(seeded.Value) != `{"resource":{},"storage":{},"task":{},"request":{}}` {
-		t.Fatalf("seeded runtime_policy = %s, want four empty groups", seeded.Value)
-	}
-	if seeded.Revision != 1 || seeded.UpdatedBy != "system:seed" {
-		t.Fatalf("seeded runtime_policy row = %+v", seeded)
-	}
-
-	// The admin form's first save reads the seeded row and sends its revision.
-	saved, err := module.Set(ctx, "admin-1", api.KeyRuntimePolicy, json.RawMessage(`{
-		"resource":{"uploadMB":20},
-		"storage":{},
-		"task":{"concurrency":8},
-		"request":{"upstream_request_timeout_seconds":120}
-	}`), seeded.Revision)
-	if err != nil || saved.Revision != 2 {
-		t.Fatalf("first admin save = (%+v, %v), want revision 2", saved, err)
-	}
-	view, err := module.RuntimePolicy(ctx)
-	if err != nil || view.UpstreamRequestTimeoutSeconds != 120 {
-		t.Fatalf("typed view after save = (%+v, %v), want timeout 120", view, err)
-	}
-
-	// An empty object (or any object missing a group) is still refused by the
-	// validator, and the stored row stays intact.
-	for _, raw := range []string{`{}`, `{"resource":{},"storage":{},"task":{}}`} {
-		if _, err := module.Set(ctx, "admin-1", api.KeyRuntimePolicy, json.RawMessage(raw), saved.Revision); !errors.Is(err, api.ErrInvalidValue) {
-			t.Fatalf("Set(%s) err = %v, want ErrInvalidValue", raw, err)
-		}
-	}
-	after, ok := memory.Row(api.KeyRuntimePolicy)
-	if !ok || after.Revision != 2 || string(after.Value) != string(saved.Value) {
-		t.Fatalf("rejected saves changed runtime_policy: %+v (ok=%v)", after, ok)
-	}
-}
-
 // TestLinuxDOConnection_RuntimeViewCarriesSecretAndFailsClosed covers the
 // runtime reader identity consumes to build the Linux.do provider: it carries
 // the stored secret (never via JSON) and the mapped fields, while missing,
@@ -1363,5 +1237,44 @@ func TestSet_LinuxDOConfigRejectsUnknownClientAuthMethod(t *testing.T) {
 	}
 	if _, ok := memory.Row(api.KeyLinuxDOConfig); ok {
 		t.Fatal("rejected client_auth_method reached the table")
+	}
+}
+
+// TestKeyCatalog_DerivesFromFrozenCatalogueWithoutReadingRows: the read-only
+// catalogue is a pure projection of the construction-time key catalogue. It
+// lists built-in and Deps.Keys-injected keys with their metadata and still
+// succeeds when the store is unavailable, proving it never calls Values.Get.
+func TestKeyCatalog_DerivesFromFrozenCatalogueWithoutReadingRows(t *testing.T) {
+	memory := contracttest.NewMemory()
+	deps := memory.Deps()
+	deps.Keys = []api.KeySpec{
+		{Key: "custom.flag", Kind: "bool", Default: json.RawMessage(`true`), Owner: "task"},
+	}
+	module, err := New(deps)
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	memory.FailGet = errors.New("store must not be read by the catalogue")
+	descriptors := module.KeyCatalog()
+	byKey := make(map[string]api.KeyDescriptor, len(descriptors))
+	for _, descriptor := range descriptors {
+		if _, dup := byKey[descriptor.Key]; dup {
+			t.Fatalf("key %q listed more than once", descriptor.Key)
+		}
+		byKey[descriptor.Key] = descriptor
+	}
+	if descriptor, ok := byKey[api.KeyAutoRefundEnabled]; !ok || !descriptor.Builtin || descriptor.Kind != "bool" || descriptor.Owner != "billing" || string(descriptor.Default) != `false` {
+		t.Fatalf("built-in descriptor = %+v (ok=%v)", descriptor, ok)
+	}
+	if descriptor, ok := byKey["storage.setting."]; !ok || !descriptor.Builtin || !descriptor.Prefix || descriptor.Kind != "storage" || descriptor.Default != nil {
+		t.Fatalf("prefix descriptor = %+v (ok=%v)", descriptor, ok)
+	}
+	if descriptor, ok := byKey["custom.flag"]; !ok || descriptor.Builtin || descriptor.Owner != "task" || string(descriptor.Default) != `true` {
+		t.Fatalf("injected descriptor = %+v (ok=%v)", descriptor, ok)
+	}
+	for i := 1; i < len(descriptors); i++ {
+		if descriptors[i-1].Key > descriptors[i].Key {
+			t.Fatalf("descriptors are not sorted by key: %q before %q", descriptors[i-1].Key, descriptors[i].Key)
+		}
 	}
 }

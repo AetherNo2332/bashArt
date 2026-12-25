@@ -361,6 +361,45 @@ func (m *Memory) Product(_ context.Context, productID string) (api.Product, erro
 	return m.products[productID], nil
 }
 
+// ListProducts mirrors the store's paged catalogue read: a literal keyword
+// substring over id / name, an exact active flag when set, and a stable
+// name-then-id order.
+func (m *Memory) ListProducts(_ context.Context, query api.ProductQuery) (api.ProductPage, error) {
+	page, pageSize, err := memoryPagination(query.Page, query.PageSize)
+	if err != nil {
+		return api.ProductPage{}, err
+	}
+	keyword := strings.TrimSpace(query.Keyword)
+	m.mu.Lock()
+	matched := make([]api.Product, 0, len(m.products))
+	for _, product := range m.products {
+		if query.Active != nil && product.Active != *query.Active {
+			continue
+		}
+		if keyword != "" && !strings.Contains(product.ID, keyword) && !strings.Contains(product.Name, keyword) {
+			continue
+		}
+		matched = append(matched, product)
+	}
+	m.mu.Unlock()
+	sort.Slice(matched, func(i, j int) bool {
+		if matched[i].Name == matched[j].Name {
+			return matched[i].ID < matched[j].ID
+		}
+		return matched[i].Name < matched[j].Name
+	})
+	total := int64(len(matched))
+	start := (page - 1) * pageSize
+	if start > len(matched) {
+		start = len(matched)
+	}
+	end := start + pageSize
+	if end > len(matched) {
+		end = len(matched)
+	}
+	return api.ProductPage{Products: append([]api.Product(nil), matched[start:end]...), Total: total, Page: page, PageSize: pageSize}, nil
+}
+
 // ---- api.Payments ----
 
 func (m *Memory) Create(_ context.Context, order api.PaymentOrder) (api.PaymentOrder, bool, error) {

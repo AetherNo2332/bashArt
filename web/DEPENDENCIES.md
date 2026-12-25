@@ -148,3 +148,10 @@
 - `package.json` 精确版本 `ascii.rest: 0.4.0`；`bun.lock` 已登记（resolved + integrity）；`THIRD_PARTY_NOTICES.md` 收录 MIT 全文并逐项列出五个作品与作者。
 - 接入遵守既有限制：只在无登录视频/海报且非 reduced-motion 时启用；`useReducedMotion` 为真或任一路加载失败时渲染静态点阵占位，不阻断登录表单；`aria-hidden=true`（装饰动画）；rAF/ResizeObserver 在卸载时清理；无 setInterval/自递归 setTimeout（G37 不触发）。
 - 体积基线（`bun run build` 后 gzip level 9，2026-12-21，branch `preview/pr44-pr45`）：JS+CSS 合计 **745,101 B**（JS **639,215 B** / CSS **105,886 B**），字体 208 files / 10,680,504 B 不变。相对 `size-baseline.json` 上一版记录的 699,246 B 为 **+45,855 B**（JS +44,838 / CSS +1,017）；覆盖 PR #44 首页/登录弹窗视觉、PR #45 admin 接线与本次五段字符动画，并非单一依赖增量；轮换相对单 galaxy 版（739,530 B）增 **+5,571 B**（五个作品 chunk 共 6,276 B 减去被合并/共享的 galaxy 等与 auth-scene 代码变化，整体以实测为准）。
+
+## 2026-12-23 · 管理员设置面 B3 / 前端守卫 · 本轮无新增依赖
+
+依据：`docs/design/gen2/open-decisions-2026-12-23.md` 的 OD-2026-12-23-13；`docs/design/gen2/admin-settings-capability-policy-2026-12-23.md`。本轮**没有新增任何依赖**（`package.json` / `bun.lock` 未变）。
+
+- **前端守卫验证（2026-12-23 实测）**：`node scripts/guard.mjs` 通过（1077 文件）；`bun test scripts/guard.test.ts` 44 pass / 0 fail。新增硬判规则 G43 / G44（管理员配置注册表完整性、管理员策略入口冻结）已登记并带夹具（提交 `bc5a02517`；该提交同时混入 10 个 `backend/capability/identity/**` 文件，见 OD-2026-12-23-13 关联提交）。
+- **关联**：OD-2026-12-23-13 / B4。B4（提交 `a0bc94c7a`）删除 `runtime_policy` 页/键与 `mapperFor` 的 `runtime_policy` 分支后，`web/scripts/guard.mjs` 的 `ADMIN_POLICY_ENTRY_LEGACY` 已为 `new Set()`；`ADMIN_POLICY_MAPPER_LEGACY` 曾余 5 个 key（`storage.system`、`allow_user_s3`、`auto_refund_enabled`、`response_interception`、`site_appearance`），这些 key 的形状元数据已下沉到能力包（`src/capabilities/policysettings/policy.ts` 四个键、`src/capabilities/billing/policy.ts` 的 `auto_refund_enabled`），`mapperFor` 与其 5 个 mapper 常量随之删除，`ADMIN_POLICY_MAPPER_LEGACY` 现为 `new Set()`——`mapperFor` 里出现任何 key→形状分支即红。

@@ -25,8 +25,9 @@ import (
 // failure wraps this sentinel so callers classify with errors.Is.
 var ErrAliyunOSS = errors.New("infra: aliyun object storage")
 
-// ossErrorBodyLimit caps the bytes read from a non-2xx OSS error body so a
-// hostile endpoint cannot stream an unbounded body into the driver.
+// ossErrorBodyLimit is the internal fallback for the bytes read from a non-2xx
+// OSS error body so a hostile endpoint cannot stream an unbounded body into the
+// driver. StorageTuning.MaxErrorBodyBytes overrides it.
 const ossErrorBodyLimit = 64 * 1024
 
 // AliyunStore adapts Alibaba Cloud OSS to the ObjectStore port using the native
@@ -35,19 +36,27 @@ const ossErrorBodyLimit = 64 * 1024
 // It holds only immutable configuration, so one instance is safe for concurrent
 // use.
 type AliyunStore struct {
-	endpoint string
-	bucket   string
-	ak       string
-	sk       string
-	cdnBase  string
-	httpc    *http.Client
+	endpoint       string
+	bucket         string
+	ak             string
+	sk             string
+	cdnBase        string
+	httpc          *http.Client
+	errorBodyLimit int64
 }
 
-// NewAliyunStore validates the Aliyun OSS block and freezes the configuration.
-// No network call is made here; endpoint/credential problems surface on the
-// first IO call. The constructor receives an explicit config struct and never
-// reads the process environment.
+// NewAliyunStore validates the Aliyun OSS block and freezes the configuration
+// with the default tuning (no transfer timeout, 64 KiB error body ceiling). No
+// network call is made here; endpoint/credential problems surface on the first
+// IO call. The constructor receives an explicit config struct and never reads
+// the process environment.
 func NewAliyunStore(cfg AliyunConfig) (*AliyunStore, error) {
+	return newAliyunStore(cfg, StorageTuning{})
+}
+
+// newAliyunStore is the tuning-aware constructor used by NewStorage. Tuning is
+// frozen at construction: there is deliberately no post-construction setter.
+func newAliyunStore(cfg AliyunConfig, tuning StorageTuning) (*AliyunStore, error) {
 	switch {
 	case strings.TrimSpace(cfg.Endpoint) == "":
 		return nil, fmt.Errorf("%w: Aliyun.Endpoint is required", ErrInvalidConfig)
@@ -59,12 +68,13 @@ func NewAliyunStore(cfg AliyunConfig) (*AliyunStore, error) {
 		return nil, fmt.Errorf("%w: Aliyun.SecretAccessKey is required", ErrInvalidConfig)
 	}
 	return &AliyunStore{
-		endpoint: strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/"),
-		bucket:   strings.TrimSpace(cfg.Bucket),
-		ak:       strings.TrimSpace(cfg.AccessKeyID),
-		sk:       cfg.SecretAccessKey,
-		cdnBase:  strings.TrimRight(strings.TrimSpace(cfg.CDNBaseURL), "/"),
-		httpc:    &http.Client{},
+		endpoint:       strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/"),
+		bucket:         strings.TrimSpace(cfg.Bucket),
+		ak:             strings.TrimSpace(cfg.AccessKeyID),
+		sk:             cfg.SecretAccessKey,
+		cdnBase:        strings.TrimRight(strings.TrimSpace(cfg.CDNBaseURL), "/"),
+		httpc:          tuning.transferHTTPClient(),
+		errorBodyLimit: tuning.errorBodyLimit(ossErrorBodyLimit),
 	}, nil
 }
 
@@ -174,7 +184,7 @@ func (s *AliyunStore) do(req *http.Request, allow404 bool) (*http.Response, erro
 	if allow404 && resp.StatusCode == http.StatusNotFound {
 		return resp, nil
 	}
-	detail, _ := io.ReadAll(io.LimitReader(resp.Body, ossErrorBodyLimit))
+	detail, _ := io.ReadAll(io.LimitReader(resp.Body, s.errorBodyLimit))
 	_ = resp.Body.Close()
 	return nil, &ossStatusError{
 		statusCode: resp.StatusCode,

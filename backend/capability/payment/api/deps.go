@@ -98,6 +98,9 @@ type Payments interface {
 type ShopProduct interface {
 	// Product returns one top-up product. A missing row is reported as the zero Product.
 	Product(ctx context.Context, productID string) (Product, error)
+	// ListProducts returns one page of the stored catalogue for the
+	// administrator read: the same Product DTO the write routes return.
+	ListProducts(ctx context.Context, query ProductQuery) (ProductPage, error)
 }
 
 // ShopProductWrite is the administrator write seam of the top-up product

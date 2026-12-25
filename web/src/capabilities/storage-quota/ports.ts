@@ -9,13 +9,16 @@
  * 轴划分（对齐后端 `api/contract.go`）：
  * - 用户读轴：本人用量 / 额度 / 只读态与本人账本；
  * - 管理读轴：单用户用量概览与完整账本；
- * - 管理写轴：发放 / 撤销额度（不重算单价与账本规则，只透传后端分类结果）。
+ * - 管理写轴：发放 / 撤销额度（不重算单价与账本规则，只透传后端分类结果）；
+ * - 策略管理轴：容量策略文档读取 / CAS 保存 / 恢复默认（不重写校验与归一规则）。
  */
 
 import type {
   IssueGrantRequest,
   StorageQuotaGrant,
   StorageQuotaOverview,
+  StorageQuotaPolicy,
+  StorageQuotaPolicySnapshot,
   StorageQuotaStatus,
 } from './contracts'
 
@@ -48,4 +51,18 @@ export interface StorageQuotaAdminWritePort {
     reason: string,
     signal?: AbortSignal,
   ): Promise<void>
+}
+
+/** 策略管理轴：存储配额策略文档的读取 / CAS 保存 / 恢复默认。 */
+export interface StorageQuotaPolicyAdminPort {
+  /** `GET /storage-quota/admin/policy`：读取策略文档与 revision。 */
+  getPolicy(signal?: AbortSignal): Promise<StorageQuotaPolicySnapshot>
+  /** `PUT /storage-quota/admin/policy`：按 expected_revision 做 CAS 保存，返回新快照。 */
+  savePolicy(
+    draft: StorageQuotaPolicy,
+    expectedRevision: number,
+    signal?: AbortSignal,
+  ): Promise<StorageQuotaPolicySnapshot>
+  /** `POST /storage-quota/admin/policy/reset`：按 expected_revision 恢复内置默认策略，返回新快照。 */
+  resetPolicy(expectedRevision: number, signal?: AbortSignal): Promise<StorageQuotaPolicySnapshot>
 }

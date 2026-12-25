@@ -3,7 +3,6 @@ import type {
   AffiliateAdminPromoterPort,
   AffiliateSettingsPort,
 } from '@/capabilities/affiliate'
-import type { FeedbackAdminPort } from '@/capabilities/feedback'
 import type { SkillsAdminConfigPort, SkillsAdminPort } from '@/capabilities/skills'
 import { toFiniteNumber } from '@/foundation/normalize'
 import type {
@@ -15,16 +14,23 @@ import type {
   AdminStorageProbe,
   AdminStorageStats,
   AssetAdminPort,
+  AssetsPolicyAdminPort,
 } from '@/capabilities/assets'
 import type {
   StorageQuotaAdminReadPort,
   StorageQuotaAdminWritePort,
   StorageQuotaGrant,
   StorageQuotaOverview,
+  StorageQuotaPolicyAdminPort,
 } from '@/capabilities/storage-quota'
 import type { AuditEntry, AuditLogPort } from '@/capabilities/audit'
-import type { BillingAdminAccountsPort, BillingAdminReadPort } from '@/capabilities/billing'
-import type { TaskAdminReadPort } from '@/capabilities/task/ports'
+import {
+  BILLING_POLICY_SHAPES,
+  type BillingAdminAccountsPort,
+  type BillingAdminReadPort,
+} from '@/capabilities/billing'
+import type { TaskAdminReadPort, TaskPolicyAdminPort } from '@/capabilities/task/ports'
+import type { IdentityPolicyAdminPort } from '@/capabilities/identity/ports'
 import type {
   AnnouncementDTO,
   AnnouncementsAdminPort,
@@ -36,6 +42,7 @@ import type {
   LogicalModelAdminDetailPort,
   LogicalModelAdminPort,
   LogicalModelAdminWritePort,
+  LogicalModelDefaultsAdminPort,
   LogicalModelDetailDTO,
   UserGroup,
 } from '@/capabilities/logicalmodel'
@@ -63,6 +70,8 @@ import type {
   UpstreamCandidateDTO,
 } from '@/capabilities/channeladmin'
 import type { MailAdminPort, MailError } from '@/capabilities/mail'
+import type { ObservabilitySnapshotPort } from '@/capabilities/observability'
+import type { FeedbackAdminPort } from '@/capabilities/feedback'
 import type {
   ProtocolCatalogPort,
   ProtocolListQuery,
@@ -70,14 +79,18 @@ import type {
 } from '@/capabilities/protocol'
 import type { WorkbenchAdapter, WorkbenchToolDTO } from '@/capabilities/workbench'
 import { resolveGrantStatus } from '@/features/admin'
-import type {
-  MaskedPlatformStorageConfig,
-  PlatformStorageAdminPort,
-  PlatformStorageConfigInput,
-  PlatformStorageProbeVerdict,
-  PolicySetting,
-  PolicySettingsAdminPort,
-  PolicySettingsError,
+import {
+  POLICY_SETTING_SHAPES,
+  policyShapeToRow,
+  policyShapeToValue,
+  type MaskedPlatformStorageConfig,
+  type PlatformStorageAdminPort,
+  type PlatformStorageConfigInput,
+  type PlatformStorageProbeVerdict,
+  type PolicySetting,
+  type PolicySettingsAdminPort,
+  type PolicySettingsError,
+  type PolicyShape,
 } from '@/capabilities/policysettings'
 import type {
   AdminActionResult,
@@ -89,10 +102,6 @@ import type {
   AdminChannelModelHealth,
   AdminDeleteSummary,
   AdminFailure,
-  AdminFeedbackItem,
-  AdminFeedbackMutationResult,
-  AdminFeedbackQuery,
-  AdminFeedbackUpdateDraft,
   AdminListPage,
   AdminLoginLogQuery,
   AdminReference,
@@ -118,7 +127,6 @@ import type {
   PaymentChannelPorts,
   BillingPorts,
   SkillToolPorts,
-  EcommercePorts,
   PolicySettingPorts,
   PolicySettingUnavailable,
   AssetResourcePorts,
@@ -129,9 +137,23 @@ import type {
   PlatformStorageUnavailable,
   StorageQuotaPorts,
   StorageQuotaUnavailable,
+  StorageQuotaPolicyPorts,
+  StorageQuotaPolicyUnavailable,
+  TaskPolicyPorts,
+  TaskPolicyUnavailable,
+  IdentityPolicyPorts,
+  IdentityPolicyUnavailable,
+  ModelDefaultsPorts,
+  ModelDefaultsUnavailable,
+  AssetsPolicyPorts,
+  AssetsPolicyUnavailable,
   AnnouncementPorts,
   AnalyticsPorts,
   AnalyticsUnavailable,
+  SystemPerformancePorts,
+  SystemPerformanceUnavailable,
+  FeedbackAdminPorts,
+  FeedbackUnavailable,
   AdminPlatformStorageConfig,
   AdminPlatformStorageDraft,
   AdminPlatformStorageProbe,
@@ -152,6 +174,21 @@ import type {
   AdminSkillUpdateDraft,
   AdminStorageGrantDraft,
   AdminStorageGrantRow,
+  AdminStorageQuotaPolicy,
+  AdminStorageQuotaPolicySnapshot,
+  AdminTaskPolicy,
+  AdminTaskPolicySnapshot,
+  AdminIdentityPolicy,
+  AdminIdentityPolicySnapshot,
+  AdminModelDefaultsView,
+  AdminAssetsPolicy,
+  AdminAssetsPolicySnapshot,
+  AdminPerformanceSnapshotResult,
+  AdminProcessSnapshot,
+  AdminFeedbackQuery,
+  AdminFeedbackPage,
+  AdminFeedbackHandleDraft,
+  AdminFeedbackHandleResult,
   AdminStorageJobQuery,
   AdminStorageJobRow,
   AdminStorageOverviewView,
@@ -282,7 +319,8 @@ type LogicalModelDetailView = NonNullable<Awaited<ReturnType<AdminPorts['getLogi
  *   与详情读轴 ← logicalmodel 管理面（草稿与写 input 同形薄转发，详情 snake_case→域形状）；
  * - `listLoginLogs` ← audit 台账 `/admin/audit`（登录 / 登出 / 注册 / OAuth 事件复用）；
  * - `getPolicySetting` / `savePolicySetting` ← `/admin/settings`（访问设置与推广返佣多键投影、
- *   storage.system / allow_user_s3 / auto_refund_enabled 与 policy-runtime 复合键）；
+ *   以及各能力包自持形状的策略键：`storage.system` / `allow_user_s3` / `response_interception` /
+ *   `site_appearance` 归 policysettings，`auto_refund_enabled` 归 billing）；
  * - `listStorageResources` / `deleteStorageResources` ← `/assets/admin/resources`；
  * - `listAffiliateCommissions` ← `/affiliate/admin/commissions`；
  * - `getEmailConfig` / `saveEmailConfig` / `sendTestEmail` / `listEmailLogs` ← mail 能力包；
@@ -572,14 +610,16 @@ async function saveReferralSettings(
   }
 }
 
-// ── 单键复合键翻译器 ───────────────────────────────────────────────────────────
+// ── 策略键形状表（形状元数据归各能力包，装配层只查表） ─────────────────────────
 
-/** 一个 policyKey 的行 ↔ wire 值翻译器；适配器只做形状搬运，不写后端规则。 */
-interface PolicyMapper {
-  toRow(setting: PolicySetting): AdminRow
-  /** 后端值可以是对象也可以是标量（如 `allow_user_s3` 的 bool）；形状由对应后端键决定。 */
-  toValue(draft: AdminRow): unknown
-}
+/**
+ * scope → 策略键形状：条目全部由能力包自持（`policysettings` 的
+ * `POLICY_SETTING_SHAPES` 与 `billing` 的 `BILLING_POLICY_SHAPES`），装配层只做合并，
+ * 不写 key → 形状分支（守卫 G44）。
+ */
+const POLICY_SHAPE_BY_SCOPE: ReadonlyMap<string, PolicyShape> = new Map(
+  [...POLICY_SETTING_SHAPES, ...BILLING_POLICY_SHAPES].map((shape) => [shape.scope, shape]),
+)
 
 function recordOf(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -596,220 +636,9 @@ function stripRevision(draft: AdminRow): Record<string, unknown> {
   return value
 }
 
-/** 扁平布尔 / 字符串复合键：wire 字段与草稿行同名，逐键搬运。 */
-const PASSTHROUGH_MAPPER: PolicyMapper = {
-  toRow: (setting) => ({ ...recordOf(setting.value), revision: setting.revision }),
-  toValue: (draft) => stripRevision(draft),
-}
-
-/** storage.system `{bucket, endpoint?, cdn_base_url?}` ↔ 表单草稿行。 */
-const STORAGE_MAPPER: PolicyMapper = {
-  toRow: (setting) => {
-    const raw = recordOf(setting.value)
-    return {
-      bucket: typeof raw.bucket === 'string' ? raw.bucket : '',
-      endpoint: typeof raw.endpoint === 'string' ? raw.endpoint : '',
-      cdnBaseUrl: typeof raw.cdn_base_url === 'string' ? raw.cdn_base_url : '',
-      revision: setting.revision,
-    }
-  },
-  toValue: (draft) => {
-    const value: Record<string, string> = {}
-    const bucket = typeof draft.bucket === 'string' ? draft.bucket.trim() : ''
-    const endpoint = typeof draft.endpoint === 'string' ? draft.endpoint.trim() : ''
-    const cdnBaseUrl = typeof draft.cdnBaseUrl === 'string' ? draft.cdnBaseUrl.trim() : ''
-    if (bucket) value.bucket = bucket
-    if (endpoint) value.endpoint = endpoint
-    if (cdnBaseUrl) value.cdn_base_url = cdnBaseUrl
-    return value
-  },
-}
-
-/** 表单草稿行键 ↔ 后端 site_appearance JSON 键（camelCase ↔ snake_case；字段形状分字符串 / 布尔）。 */
-const APPEARANCE_FIELDS: ReadonlyArray<{
-  rowKey: string
-  wireKey: string
-  kind: 'string' | 'bool'
-}> = [
-  { rowKey: 'brandName', wireKey: 'brand_name', kind: 'string' },
-  { rowKey: 'loginTitle', wireKey: 'login_title', kind: 'string' },
-  { rowKey: 'loginDescription', wireKey: 'login_description', kind: 'string' },
-  { rowKey: 'logoLight', wireKey: 'logo_light', kind: 'string' },
-  { rowKey: 'logoDark', wireKey: 'logo_dark', kind: 'string' },
-  { rowKey: 'loginVideo', wireKey: 'login_video', kind: 'string' },
-  { rowKey: 'loginPoster', wireKey: 'login_poster', kind: 'string' },
-  { rowKey: 'loginAutoplay', wireKey: 'login_autoplay', kind: 'bool' },
-  { rowKey: 'seoTitle', wireKey: 'seo_title', kind: 'string' },
-  { rowKey: 'seoDescription', wireKey: 'seo_description', kind: 'string' },
-  { rowKey: 'seoKeywords', wireKey: 'seo_keywords', kind: 'string' },
-  { rowKey: 'footerCopyright', wireKey: 'footer_copyright', kind: 'string' },
-  { rowKey: 'icpEnabled', wireKey: 'icp_enabled', kind: 'bool' },
-  { rowKey: 'icpNumber', wireKey: 'icp_number', kind: 'string' },
-  { rowKey: 'purchaseLink', wireKey: 'purchase_link', kind: 'string' },
-]
-
-/** `site_appearance` 整包：品牌文案 / 引用 / SEO 投影；空字符串不下发，布尔原样投影。 */
-const APPEARANCE_MAPPER: PolicyMapper = {
-  toRow: (setting) => {
-    const raw = recordOf(setting.value)
-    const row: AdminRow = { revision: setting.revision }
-    for (const field of APPEARANCE_FIELDS) {
-      if (field.kind === 'bool') {
-        row[field.rowKey] = raw[field.wireKey] === true
-      } else {
-        row[field.rowKey] =
-          typeof raw[field.wireKey] === 'string' ? (raw[field.wireKey] as string) : ''
-      }
-    }
-    return row
-  },
-  toValue: (draft) => {
-    const value: Record<string, unknown> = {}
-    for (const field of APPEARANCE_FIELDS) {
-      if (field.kind === 'bool') {
-        value[field.wireKey] = draft[field.rowKey] === true
-      } else {
-        const v = typeof draft[field.rowKey] === 'string' ? (draft[field.rowKey] as string).trim() : ''
-        if (v) value[field.wireKey] = v
-      }
-    }
-    return value
-  },
-}
-
-/** `allow_user_s3` 内置键在 policysettings 中是标量 bool，与 `storage.system` 对象形状分开。 */
-const ALLOW_USER_S3_MAPPER: PolicyMapper = {
-  toRow: (setting) => ({ allowUserS3: setting.value === true, revision: setting.revision }),
-  // 后端 `KeyAllowUserS3` 是 kindBool：只接受 JSON boolean 标量，不能包成对象。
-  toValue: (draft) => draft.allowUserS3 === true,
-}
-
-/** `auto_refund_enabled` 内置键是标量 bool；表单单字段 `autoRefundEnabled` ↔ wire 布尔。 */
-const AUTO_REFUND_MAPPER: PolicyMapper = {
-  toRow: (setting) => ({ autoRefundEnabled: setting.value === true, revision: setting.revision }),
-  toValue: (draft) => draft.autoRefundEnabled === true,
-}
-
-function parseRuleList(text: unknown): unknown[] {
-  if (typeof text !== 'string' || text.trim() === '') return []
-  try {
-    const parsed: unknown = JSON.parse(text)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
-  }
-}
-
-/** response_interception：开关 + 规则数组；规则在表单里以 JSON 文本编辑。 */
-const INTERCEPTION_MAPPER: PolicyMapper = {
-  toRow: (setting) => {
-    const raw = recordOf(setting.value)
-    const rules = Array.isArray(raw.rules) ? raw.rules : []
-    return {
-      interceptEnabled: raw.enabled === true,
-      rules: JSON.stringify(rules),
-      revision: setting.revision,
-    }
-  },
-  toValue: (draft) => ({
-    enabled: draft.interceptEnabled === true,
-    rules: parseRuleList(draft.rules),
-  }),
-}
-
-/** runtime_policy 原始快照行键（与 `revisionByKey` 同模式，不进表单控件，保存时合并保留未知叶）。 */
-const RUNTIME_POLICY_RAW_KEY = 'rawPolicy'
-
-const RUNTIME_POLICY_GROUPS = ['resource', 'storage', 'task', 'request'] as const
-
-interface RuntimePolicyFieldSpec {
-  rowKey: string
-  group: 'request' | 'task'
-  wireKey: string
-  defaultValue: number
-}
-
-/**
- * 与 `backend/capability/policysettings/policy/policy.go` 的 `runtimeIntSpecs()` 逐字对齐：
- * 仅覆盖非存储运行限额；storage 与 resource 分组及全部未知叶在保存时原样保留。
- */
-const RUNTIME_POLICY_SPECS: readonly RuntimePolicyFieldSpec[] = [
-  { rowKey: 'upstreamRequestTimeoutSeconds', group: 'request', wireKey: 'upstream_request_timeout_seconds', defaultValue: 300 },
-  { rowKey: 'requestMaxErrorBodyKB', group: 'request', wireKey: 'max_error_body_kb', defaultValue: 64 },
-  { rowKey: 'taskExecutionTimeoutSeconds', group: 'task', wireKey: 'execution_timeout_seconds', defaultValue: 300 },
-  { rowKey: 'taskMaxConcurrency', group: 'task', wireKey: 'max_concurrency', defaultValue: 8 },
-  { rowKey: 'agentMaxStepsPerTurn', group: 'task', wireKey: 'agent_max_steps_per_turn', defaultValue: 12 },
-  { rowKey: 'agentMaxToolCallsPerStep', group: 'task', wireKey: 'agent_max_tool_calls_per_step', defaultValue: 8 },
-  { rowKey: 'agentMaxQueuePerSession', group: 'task', wireKey: 'agent_max_queue_per_session', defaultValue: 10 },
-  { rowKey: 'agentMaxQueuePerUser', group: 'task', wireKey: 'agent_max_queue_per_user', defaultValue: 20 },
-]
-
-function cloneJsonValue(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(cloneJsonValue)
-  if (typeof value === 'object' && value !== null) {
-    const out: Record<string, unknown> = {}
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = cloneJsonValue(entry)
-    }
-    return out
-  }
-  return value
-}
-
-function cloneRecord(value: Record<string, unknown>): Record<string, unknown> {
-  return cloneJsonValue(value) as Record<string, unknown>
-}
-
-/** runtime_policy：8 个强类型非存储数字字段 ↔ 复合对象；保留全部未知叶与 storage/resource 分组。 */
-const RUNTIME_POLICY_MAPPER: PolicyMapper = {
-  toRow: (setting) => {
-    const raw = recordOf(setting.value)
-    const row: AdminRow = {
-      revision: setting.revision,
-      [RUNTIME_POLICY_RAW_KEY]: cloneRecord(raw),
-    }
-    for (const spec of RUNTIME_POLICY_SPECS) {
-      const group = recordOf(raw[spec.group])
-      const leaf = group[spec.wireKey]
-      row[spec.rowKey] =
-        typeof leaf === 'number' && Number.isFinite(leaf) ? leaf : spec.defaultValue
-    }
-    return row
-  },
-  toValue: (draft) => {
-    const out = cloneRecord(recordOf(draft[RUNTIME_POLICY_RAW_KEY]))
-    for (const groupName of RUNTIME_POLICY_GROUPS) {
-      out[groupName] = recordOf(out[groupName])
-    }
-    for (const spec of RUNTIME_POLICY_SPECS) {
-      const value = draft[spec.rowKey]
-      if (typeof value === 'number' && Number.isFinite(value)) {
-        const group = recordOf(out[spec.group])
-        group[spec.wireKey] = value
-        out[spec.group] = group
-      }
-    }
-    return out
-  },
-}
-
-function mapperFor(scope: string): PolicyMapper {
-  switch (scope) {
-    case 'storage.system':
-      return STORAGE_MAPPER
-    case 'allow_user_s3':
-      return ALLOW_USER_S3_MAPPER
-    case 'auto_refund_enabled':
-      return AUTO_REFUND_MAPPER
-    case 'response_interception':
-      return INTERCEPTION_MAPPER
-    case 'runtime_policy':
-      return RUNTIME_POLICY_MAPPER
-    case 'site_appearance':
-      return APPEARANCE_MAPPER
-    default:
-      return PASSTHROUGH_MAPPER
-  }
+/** 未登记形状的扁平键：wire 字段与草稿行同名，原样摊入草稿行。 */
+function passthroughRow(setting: PolicySetting): AdminRow {
+  return { ...recordOf(setting.value), revision: setting.revision }
 }
 
 /** 管理面资源行 → AdminRow；列键与注册表声明一一对应。 */
@@ -1386,38 +1215,6 @@ function classifiedFailure(err: unknown): AdminFailure {
 }
 
 /** 反馈 DTO → admin 域自有形状。 */
-function feedbackToAdmin(item: {
-  id: string
-  userId: string
-  category: string
-  title: string
-  content: string
-  status: AdminFeedbackItem['status']
-  adminReply: string
-  repliedBy: string
-  repliedAt: string | null
-  archivedAt: string | null
-  revision: number
-  createdAt: string
-  updatedAt: string
-}): AdminFeedbackItem {
-  return {
-    id: item.id,
-    userId: item.userId,
-    category: item.category,
-    title: item.title,
-    content: item.content,
-    status: item.status,
-    adminReply: item.adminReply,
-    repliedBy: item.repliedBy,
-    repliedAt: item.repliedAt,
-    archivedAt: item.archivedAt,
-    revision: item.revision,
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
-  }
-}
-
 function skillSummaryToAdmin(item: {
   id: string
   slug: string
@@ -1507,6 +1304,30 @@ function defaultsToAdmin(snap: AdminAgentSkillDefaultsSnapshot): AdminAgentSkill
 
 /** 能力包分类化错误归一为域动作结果；不吞成假成功。 */
 function classifiedAction(err: unknown): AdminActionResult {
+  const classified = err as Partial<{ kind: string; message: string }>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
+  }
+}
+
+/**
+ * 系统性能完整快照读取失败 → 分类回执（保留 wire code 供页面说明哪条上游不可用）。
+ * 不返回零值快照：503 是「某项后端不可用」的事实，不是健康。
+ */
+function performanceFailure(err: unknown): AdminPerformanceSnapshotResult {
+  const classified = err as Partial<{ kind: string; message: string; code: string }>
+  return {
+    ok: false,
+    kind: typeof classified.kind === 'string' ? classified.kind : 'unknown',
+    message: typeof classified.message === 'string' ? classified.message : '',
+    code: typeof classified.code === 'string' ? classified.code : '',
+  }
+}
+
+/** 反馈处置失败 → 分类回执；不伪造更新后的行。 */
+function feedbackHandleFailure(err: unknown): AdminFeedbackHandleResult {
   const classified = err as Partial<{ kind: string; message: string }>
   return {
     ok: false,
@@ -1730,6 +1551,10 @@ function analyticsOverviewFromWire(wire: CallLogAnalytics): AnalyticsOverview {
 
 export function createAdminCapabilityPorts(
   policySettings: PolicySettingsAdminPort & Partial<PlatformStorageAdminPort>,
+  /**
+   * identity 管理目录轴；同一适配器还承载 identity.policy 策略管理轴（`IdentityPolicyAdminPort`）：
+   * 策略方法按需探测（`typeof ... === 'function'`），未实现时沿用 fallback 的诚实不可用回退。
+   */
   identityAdmin: Pick<
     AdminDirectoryPort,
     | 'listUsers'
@@ -1738,13 +1563,18 @@ export function createAdminCapabilityPorts(
     | 'updateUser'
     | 'disableUser'
     | 'bulkDisableUsers'
-  >,
+  > &
+    Partial<IdentityPolicyAdminPort>,
   audit: Pick<AuditLogPort, 'list'>,
   groups: GroupDirectoryAdminPort &
     Pick<LogicalModelAdminPort, 'listModels'> &
     LogicalModelAdminWritePort &
     LogicalModelAdminDetailPort,
-  assetsAdmin: AssetAdminPort,
+  /**
+   * assets 管理面；同一适配器还承载 assets.policy 策略管理轴（`AssetsPolicyAdminPort`）：
+   * 策略方法按需探测（`typeof ... === 'function'`），未实现时沿用 fallback 的诚实不可用回退。
+   */
+  assetsAdmin: AssetAdminPort & Partial<AssetsPolicyAdminPort>,
   affiliate: Pick<AffiliateAdminPort, 'commissions'>,
   mail: Pick<MailAdminPort, 'getConfig' | 'saveConfig' | 'sendTestEmail' | 'listLogs'>,
   channelAdmin: ChannelAdminPort &
@@ -1756,7 +1586,7 @@ export function createAdminCapabilityPorts(
   workbench: Pick<WorkbenchAdapter, 'listAdminTools'>,
   protocol: ProtocolCatalogPort,
   fallback: AdminPorts,
-  storageQuota?: StorageQuotaAdminReadPort & StorageQuotaAdminWritePort,
+  storageQuota?: StorageQuotaAdminReadPort & StorageQuotaAdminWritePort & StorageQuotaPolicyAdminPort,
   /**
    * 推广人读轴注入（独立可选参数，与既有 `affiliate` 佣金轴并列，不改动其它端口实现）。
    * 未注入 / 调用失败 / 403 时 getAdminPromoter / getAffiliateSettings 诚实返回 null。
@@ -1772,8 +1602,11 @@ export function createAdminCapabilityPorts(
    * 管理端跨用户任务读轴（task capability）。由主 agent 在 `route-modules.ts`
    * 注入 `taskCapability.createTaskAdapter(runtime)` 的返回；未注入 / 失败 / 403
    * 时 `getUserTasks` 返回 null。
+   *
+   * 同一适配器还承载 task.policy 策略管理轴（`TaskPolicyAdminPort`）：策略方法按需探测
+   * （`typeof ... === 'function'`），未实现时沿用 fallback 的诚实不可用回退。
    */
-  taskAdmin?: TaskAdminReadPort,
+  taskAdmin?: TaskAdminReadPort & Partial<TaskPolicyAdminPort>,
   /**
    * 手工调额写轴透传：由主 agent 注入 `createBillingAdminPorts(...)` 返回的
    * `billingPorts`（已含真实 `grantCredits`）；未注入时保留 fallback 的诚实不可用实现。
@@ -1788,10 +1621,23 @@ export function createAdminCapabilityPorts(
    * `getUserLedger` 返回 null。
    */
   billingRead?: BillingAdminReadPort,
-  feedbackAdmin?: Pick<
-    FeedbackAdminPort,
-    'listAdminFeedbacks' | 'getFeedback' | 'updateFeedback' | 'archiveFeedback' | 'deleteFeedback'
-  >,
+  /**
+   * 系统默认模型轴（logicalmodel capability）。由主 agent 在 `route-modules.ts`
+   * 注入 `logicalModelRuntime.appLogicalModelAdapter`；方法按需探测
+   * （`typeof ... === 'function'`），未注入时沿用 fallback 的诚实不可用回退。
+   */
+  modelDefaults?: Partial<LogicalModelDefaultsAdminPort>,
+  /**
+   * 系统性能只读快照轴（observability capability）。由主 agent 在 `route-modules.ts`
+   * 注入该能力包的真实适配器；方法按需探测（`typeof ... === 'function'`），
+   * 未注入时沿用 fallback 的诚实不可用回退（快照分类失败、进程子集 null）。
+   */
+  observability?: Partial<ObservabilitySnapshotPort>,
+  /**
+   * 反馈处置轴（feedback capability 管理端面）。由主 agent 在 `route-modules.ts` 注入真实适配器；
+   * 方法按需探测，未注入时读轴返回 null（不当作空收件箱）、写轴返回 unavailable。
+   */
+  feedbackAdmin?: Partial<FeedbackAdminPort>,
   skillsAdmin?: Pick<
     SkillsAdminPort,
     | 'listAdminSkills'
@@ -1809,7 +1655,8 @@ export function createAdminCapabilityPorts(
       | 'getAgentSkillDefaults'
       | 'updateAgentSkillDefaults'
     >,
-): AdminPorts {  // ── UserPorts 轴实现 ───────────────────────────────────────────
+): AdminPorts {
+  // ── UserPorts 轴实现 ───────────────────────────────────────────
   const axisUser: UserPorts = {
     async listUsers(query?: AdminUserQuery): Promise<AdminListPage<AdminRow>> {
       const page = await identityAdmin.listUsers(query)
@@ -2166,85 +2013,76 @@ export function createAdminCapabilityPorts(
       return listMergedLoginLogs(audit, LOGIN_AUDIT_ACTIONS, filter, page, pageSize)
     },
 
-    async listFeedbacks(query?: AdminFeedbackQuery): Promise<AdminListPage<AdminRow>> {
-      if (feedbackAdmin === undefined) return fallback.listFeedbacks(query)
-      const page = await feedbackAdmin.listAdminFeedbacks({
-        page: query?.page ?? 1,
-        pageSize: query?.pageSize ?? 50,
-        status: query?.status,
-        category: query?.category,
-        userId: query?.userId,
-        keyword: query?.keyword,
-      })
-      return {
-        rows: page.items.map((item) => ({
-          id: item.id,
-          title: item.title,
-          kind: item.category,
-          status: item.status,
-          time: item.createdAt,
-          userId: item.userId,
-          content: item.content,
-          adminReply: item.adminReply,
-          repliedBy: item.repliedBy,
-          repliedAt: item.repliedAt,
-          archivedAt: item.archivedAt,
-          updatedAt: item.updatedAt,
-          revision: item.revision,
-        })),
-        total: page.total,
-        page: page.page,
-      }
-    },
+  }
 
-    async getFeedback(id: string): Promise<AdminFeedbackItem | null> {
-      if (feedbackAdmin === undefined) return fallback.getFeedback(id)
+  // ── FeedbackAdminPorts 轴实现 ──────────────────────────────────────────
+  const axisFeedback: FeedbackAdminPorts = {
+    async listFeedbacks(query: AdminFeedbackQuery): Promise<AdminFeedbackPage | FeedbackUnavailable> {
+      if (feedbackAdmin === undefined || typeof feedbackAdmin.pageFeedbacks !== 'function') {
+        return fallback.listFeedbacks(query)
+      }
       try {
-        const item = await feedbackAdmin.getFeedback(id)
-        return feedbackToAdmin(item)
+        return await feedbackAdmin.pageFeedbacks({
+          page: query.page,
+          page_size: query.pageSize,
+          status: query.status ?? '',
+          kind: query.kind ?? '',
+        })
       } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不把「读不到」当成空收件箱。
         return null
       }
     },
 
-    async updateFeedback(
+    async handleFeedback(
       id: string,
-      draft: AdminFeedbackUpdateDraft,
-      expectedRevision: number,
-    ): Promise<AdminFeedbackMutationResult> {
-      if (feedbackAdmin === undefined) {
-        return fallback.updateFeedback(id, draft, expectedRevision)
+      draft: AdminFeedbackHandleDraft,
+    ): Promise<AdminFeedbackHandleResult> {
+      if (feedbackAdmin === undefined || typeof feedbackAdmin.handleFeedback !== 'function') {
+        return fallback.handleFeedback(id, draft)
       }
       try {
-        const item = await feedbackAdmin.updateFeedback(id, draft, expectedRevision)
-        return { ok: true, item: feedbackToAdmin(item) }
+        const row = await feedbackAdmin.handleFeedback(id, {
+          status: draft.status,
+          admin_note: draft.note,
+        })
+        return { ok: true, row }
       } catch (err) {
-        return { ok: false, ...classifiedFailure(err) }
+        return feedbackHandleFailure(err)
       }
     },
 
-    async archiveFeedback(
-      id: string,
-      expectedRevision: number,
-    ): Promise<AdminFeedbackMutationResult> {
-      if (feedbackAdmin === undefined) return fallback.archiveFeedback(id, expectedRevision)
+  }
+
+  // ── SystemPerformancePorts 轴实现 ──────────────────────────────────────
+  const axisSystemPerformance: SystemPerformancePorts = {
+    async getSystemPerformance(): Promise<AdminPerformanceSnapshotResult> {
+      if (observability === undefined || typeof observability.getSnapshot !== 'function') {
+        return fallback.getSystemPerformance()
+      }
       try {
-        const item = await feedbackAdmin.archiveFeedback(id, expectedRevision)
-        return { ok: true, item: feedbackToAdmin(item) }
+        return { ok: true, snapshot: await observability.getSnapshot() }
       } catch (err) {
-        return { ok: false, ...classifiedFailure(err) }
+        // 503 / 403 分类回执原样上报（含 wire code），不返回零值快照冒充健康。
+        return performanceFailure(err)
       }
     },
 
-    async deleteFeedback(id: string): Promise<AdminActionResult> {
-      if (feedbackAdmin === undefined) return fallback.deleteFeedback(id)
+    async getSystemPerformanceProcess(): Promise<AdminProcessSnapshot | SystemPerformanceUnavailable> {
+      if (
+        observability === undefined ||
+        typeof observability.getProcessSnapshot !== 'function'
+      ) {
+        return fallback.getSystemPerformanceProcess()
+      }
       try {
-        await feedbackAdmin.deleteFeedback(id)
-        return { ok: true }
-      } catch (err) {
-        return classifiedAction(err)
+        return await observability.getProcessSnapshot()
+      } catch {
+        // 进程子集也读不到：null（面板落不可用空态），不造进程指标。
+        return null
       }
     },
+
   }
 
   // ── MailPorts 轴实现 ───────────────────────────────────────────
@@ -2698,14 +2536,12 @@ export function createAdminCapabilityPorts(
 
   // ── SkillToolPorts 轴实现 ───────────────────────────────────────────
   const axisSkillTool: SkillToolPorts = {
-    listPlugins: fallback.listPlugins,
     async listWorkbenchTools(): Promise<AdminListPage<AdminRow>> {
       // 管理员全量目录（含 disabled）；失败分类错误原样抛出，由取数 hook 落 unavailable 空态。
       const tools = await workbench.listAdminTools()
       return { rows: tools.map(workbenchToolToRow), total: tools.length, page: 1 }
     },
 
-    listPoseLibrary: fallback.listPoseLibrary,
     async listSkills(query?: AdminSkillQuery): Promise<AdminListPage<AdminRow>> {
       if (skillsAdmin === undefined) return fallback.listSkills(query)
       const page = await skillsAdmin.listAdminSkills({
@@ -2855,16 +2691,7 @@ export function createAdminCapabilityPorts(
       }))
       return { rows, total: rows.length, page: 1 }
     },
-    listPromptTemplates: fallback.listPromptTemplates,
     listAgentLessons: fallback.listAgentLessons,
-  }
-
-  // ── EcommercePorts 轴实现 ───────────────────────────────────────────
-  const axisEcommerce: EcommercePorts = {
-    getEcommerceAgentConfig: fallback.getEcommerceAgentConfig,
-    listEcommerceKnowledge: fallback.listEcommerceKnowledge,
-    listEcommerceSkills: fallback.listEcommerceSkills,
-    listEcommerceCategories: fallback.listEcommerceCategories,
   }
 
   // ── PolicySettingPorts 轴实现 ───────────────────────────────────────────
@@ -2873,7 +2700,11 @@ export function createAdminCapabilityPorts(
       if (scope === 'access') return readAccess(policySettings)
       if (scope === REFERRAL_SETTINGS_SCOPE) return readReferralSettings(policySettings)
       const setting = await policySettings.get(scope)
-      return setting === null ? null : mapperFor(scope).toRow(setting)
+      if (setting === null) return null
+      const shape = POLICY_SHAPE_BY_SCOPE.get(scope)
+      return shape === undefined
+        ? passthroughRow(setting)
+        : policyShapeToRow(shape, setting.value, setting.revision)
     },
 
     async savePolicySetting(
@@ -2893,7 +2724,9 @@ export function createAdminCapabilityPorts(
       }
       try {
         const expected = typeof expectedRevision === 'number' ? expectedRevision : undefined
-        const stored = await policySettings.set(scope, mapperFor(scope).toValue(draft), expected)
+        const shape = POLICY_SHAPE_BY_SCOPE.get(scope)
+        const value = shape === undefined ? stripRevision(draft) : policyShapeToValue(shape, draft)
+        const stored = await policySettings.set(scope, value, expected)
         return { ok: true, key: stored.key, revision: stored.revision }
       } catch (err) {
         const classified = err as Partial<PolicySettingsError>
@@ -3078,6 +2911,228 @@ export function createAdminCapabilityPorts(
 
   }
 
+  // ── StorageQuotaPolicyPorts 轴实现 ─────────────────────────────────────
+  const axisStorageQuotaPolicy: StorageQuotaPolicyPorts = {
+    async getStorageQuotaPolicy(): Promise<AdminStorageQuotaPolicySnapshot | StorageQuotaPolicyUnavailable> {
+      if (storageQuota === undefined || typeof storageQuota.getPolicy !== 'function') {
+        return fallback.getStorageQuotaPolicy()
+      }
+      try {
+        return await storageQuota.getPolicy()
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假默认策略。
+        return null
+      }
+    },
+
+    async saveStorageQuotaPolicy(
+      policy: AdminStorageQuotaPolicy,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (storageQuota === undefined || typeof storageQuota.savePolicy !== 'function') {
+        return fallback.saveStorageQuotaPolicy(policy, expectedRevision)
+      }
+      try {
+        const snapshot = await storageQuota.savePolicy(policy, expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async resetStorageQuotaPolicy(expectedRevision: number): Promise<AdminWriteResult> {
+      if (storageQuota === undefined || typeof storageQuota.resetPolicy !== 'function') {
+        return fallback.resetStorageQuotaPolicy(expectedRevision)
+      }
+      try {
+        const snapshot = await storageQuota.resetPolicy(expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+  }
+
+  // ── TaskPolicyPorts 轴实现 ─────────────────────────────────────────────
+  const axisTaskPolicy: TaskPolicyPorts = {
+    async getTaskPolicy(): Promise<AdminTaskPolicySnapshot | TaskPolicyUnavailable> {
+      if (taskAdmin === undefined || typeof taskAdmin.getPolicy !== 'function') {
+        return fallback.getTaskPolicy()
+      }
+      try {
+        return await taskAdmin.getPolicy()
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假默认策略。
+        return null
+      }
+    },
+
+    async saveTaskPolicy(
+      policy: AdminTaskPolicy,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (taskAdmin === undefined || typeof taskAdmin.savePolicy !== 'function') {
+        return fallback.saveTaskPolicy(policy, expectedRevision)
+      }
+      try {
+        const snapshot = await taskAdmin.savePolicy(policy, expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async resetTaskPolicy(expectedRevision: number): Promise<AdminWriteResult> {
+      if (taskAdmin === undefined || typeof taskAdmin.resetPolicy !== 'function') {
+        return fallback.resetTaskPolicy(expectedRevision)
+      }
+      try {
+        const snapshot = await taskAdmin.resetPolicy(expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+  }
+
+  // ── IdentityPolicyPorts 轴实现 ─────────────────────────────────────────
+  const axisIdentityPolicy: IdentityPolicyPorts = {
+    async getIdentityPolicy(): Promise<AdminIdentityPolicySnapshot | IdentityPolicyUnavailable> {
+      if (typeof identityAdmin.getPolicy !== 'function') {
+        return fallback.getIdentityPolicy()
+      }
+      try {
+        return await identityAdmin.getPolicy()
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假默认策略。
+        return null
+      }
+    },
+
+    async saveIdentityPolicy(
+      policy: AdminIdentityPolicy,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (typeof identityAdmin.savePolicy !== 'function') {
+        return fallback.saveIdentityPolicy(policy, expectedRevision)
+      }
+      try {
+        const snapshot = await identityAdmin.savePolicy(policy, expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async resetIdentityPolicy(expectedRevision: number): Promise<AdminWriteResult> {
+      if (typeof identityAdmin.resetPolicy !== 'function') {
+        return fallback.resetIdentityPolicy(expectedRevision)
+      }
+      try {
+        const snapshot = await identityAdmin.resetPolicy(expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+  }
+
+  // ── ModelDefaultsPorts 轴实现 ─────────────────────────────────────────
+  const axisModelDefaults: ModelDefaultsPorts = {
+    async getModelDefaults(): Promise<AdminModelDefaultsView | ModelDefaultsUnavailable> {
+      if (modelDefaults === undefined || typeof modelDefaults.listSystemDefaults !== 'function') {
+        return fallback.getModelDefaults()
+      }
+      try {
+        // 默认行与模型候选并行读；任一失败即整轴不可用（不拿半份数据造槽位）。
+        const [defaults, models] = await Promise.all([
+          modelDefaults.listSystemDefaults(),
+          groups.listModels(),
+        ])
+        return {
+          defaults: defaults.map((row) => ({
+            capability: row.capability,
+            modelId: row.modelId,
+            revision: row.revision,
+          })),
+          options: models.map((model) => ({
+            id: model.id,
+            code: model.code,
+            name: model.name,
+            capability: model.capability,
+            enabled: model.enabled,
+          })),
+        }
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不把「读不到」当成「全部未设置」。
+        return null
+      }
+    },
+
+    async saveModelDefault(
+      capability: string,
+      modelId: string,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (modelDefaults === undefined || typeof modelDefaults.setSystemDefault !== 'function') {
+        return fallback.saveModelDefault(capability, modelId, expectedRevision)
+      }
+      try {
+        const row = await modelDefaults.setSystemDefault(capability, modelId, expectedRevision)
+        return { ok: true, key: row.capability, revision: row.revision }
+      } catch (err) {
+        return writeResultFromError(err)
+      }
+    },
+
+  }
+
+  // ── AssetsPolicyPorts 轴实现 ───────────────────────────────────────────
+  const axisAssetsPolicy: AssetsPolicyPorts = {
+    async getAssetsPolicy(): Promise<AdminAssetsPolicySnapshot | AssetsPolicyUnavailable> {
+      if (typeof assetsAdmin.getPolicy !== 'function') {
+        return fallback.getAssetsPolicy()
+      }
+      try {
+        return await assetsAdmin.getPolicy()
+      } catch {
+        // 读轴失败 / 未接通：返回 null，面板展示不可用，不造假默认策略。
+        return null
+      }
+    },
+
+    async saveAssetsPolicy(
+      policy: AdminAssetsPolicy,
+      expectedRevision: number,
+    ): Promise<AdminWriteResult> {
+      if (typeof assetsAdmin.savePolicy !== 'function') {
+        return fallback.saveAssetsPolicy(policy, expectedRevision)
+      }
+      try {
+        const snapshot = await assetsAdmin.savePolicy(policy, expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+    async resetAssetsPolicy(expectedRevision: number): Promise<AdminWriteResult> {
+      if (typeof assetsAdmin.resetPolicy !== 'function') {
+        return fallback.resetAssetsPolicy(expectedRevision)
+      }
+      try {
+        const snapshot = await assetsAdmin.resetPolicy(expectedRevision)
+        return { ok: true, key: 'policy', revision: snapshot.revision }
+      } catch (err) {
+        return assetsGrantErrorToResult(err)
+      }
+    },
+
+  }
+
   // ── AnnouncementPorts 轴实现 ───────────────────────────────────────────
   const axisAnnouncement: AnnouncementPorts = {
     async listAnnouncements(): Promise<AdminListPage<AdminRow>> {
@@ -3233,13 +3288,19 @@ export function createAdminCapabilityPorts(
     ...axisPaymentChannel,
     ...axisBilling,
     ...axisSkillTool,
-    ...axisEcommerce,
     ...axisPolicySetting,
     ...axisAssetResource,
     ...axisAssetJob,
     ...axisPlatformStorage,
     ...axisStorageQuota,
+    ...axisStorageQuotaPolicy,
+    ...axisTaskPolicy,
+    ...axisIdentityPolicy,
+    ...axisModelDefaults,
+    ...axisAssetsPolicy,
     ...axisAnnouncement,
     ...axisAnalytics,
+    ...axisFeedback,
+    ...axisSystemPerformance,
   }
 }

@@ -19,6 +19,7 @@ import (
 	"bashart/backend/capability/assets/migrate"
 	"bashart/backend/capability/assets/offload"
 	"bashart/backend/capability/assets/oss"
+	"bashart/backend/capability/assets/policy"
 	"bashart/backend/capability/assets/probe"
 	"bashart/backend/foundation/errclass"
 )
@@ -38,6 +39,7 @@ type Module struct {
 	location *location.T
 	oss      *oss.Module
 	migrate  *migrate.T
+	policy   *policy.T
 
 	// quota is the injected storagequota capability contract (QuotaReader +
 	// ReservationBooker). assets owns no second quota rule, grant ledger or used
@@ -56,6 +58,9 @@ type Module struct {
 	// store. The probe rate limit is a sliding window over the KV port.
 	probeMu sync.Mutex
 }
+
+// Compile-time contract assertion for the assets runtime policy read/write face.
+var _ api.PolicyAdmin = (*Module)(nil)
 
 // New is the only constructor of the assets capability. It validates every port
 // and builds the subpackages; a wiring mistake fails here, not at first use.
@@ -89,6 +94,10 @@ func New(deps api.Deps) (*Module, error) {
 		return nil, wiring("api.Deps.Audit is required")
 	}
 
+	policyT, err := policy.New(policy.Deps{Store: deps.Policy})
+	if err != nil {
+		return nil, err
+	}
 	locationT, err := location.New(location.Deps{
 		Snapshots: deps.Locations,
 		Backends:  deps.LocationBackendResolver,
@@ -113,6 +122,20 @@ func New(deps api.Deps) (*Module, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Signed-URL lifetimes are read from the assets runtime policy on every sign
+	// call, so an administrator change applies to the next URL without a restart
+	// and no second caliber is cached here. policy.T.Policy answers the built-in
+	// default document when the policy store is absent or its load fails, so
+	// signing stays at the api default lifetime (fail-open) instead of failing
+	// the read because the policy store is unavailable.
+	accessURLTTL := func(ctx context.Context) time.Duration {
+		doc, _, _ := policyT.Policy(ctx)
+		return policyT.AccessURLTTL(doc)
+	}
+	providerAccessURLTTL := func(ctx context.Context) time.Duration {
+		doc, _, _ := policyT.Policy(ctx)
+		return policyT.ProviderAccessURLTTL(doc)
+	}
 	accessT, err := access.New(access.Deps{
 		Resources:      deps.Store,
 		Resolver:       locationT,
@@ -120,7 +143,8 @@ func New(deps api.Deps) (*Module, error) {
 		System:         deps.SystemStorageSetting,
 		Now:            deps.Clock.Now,
 		SealKey:        deps.SealKey,
-		TTL:            SignedURLTTL,
+		TTL:            accessURLTTL,
+		ProviderTTL:    providerAccessURLTTL,
 		Divisor:        SigningWindowDivisor,
 	})
 	if err != nil {
@@ -235,6 +259,7 @@ func New(deps api.Deps) (*Module, error) {
 		location:  locationT,
 		oss:       ossT,
 		migrate:   migrateT,
+		policy:    policyT,
 		quota:     deps.StorageQuota,
 		store:     deps.Store,
 		locations: deps.Locations,
@@ -948,9 +973,19 @@ func (m *Module) ReleaseAssetReference(ctx context.Context, ownerUserID, refID s
 	return m.store.ReleaseAssetReference(ctx, ownerUserID, refID)
 }
 
-// ResolveURL signs one stable read URL.
+// ResolveURL signs one stable read URL for the browser. The lifetime is the
+// assets access_url_ttl_seconds policy leaf.
 func (m *Module) ResolveURL(ctx context.Context, userID, resourceID, mode string) (api.ResolvedURL, error) {
 	return m.access.Sign(ctx, userID, resourceID, mode)
+}
+
+// ResolveProviderURL signs one stable read URL for an external provider
+// (generation input, model asset input): the caller hands the URL to an upstream
+// service, never to the browser. The lifetime is the assets
+// provider_access_url_ttl_seconds policy leaf. Ownership, the signing window and
+// the sealed descriptor are the same rules ResolveURL applies.
+func (m *Module) ResolveProviderURL(ctx context.Context, userID, resourceID, mode string) (api.ResolvedURL, error) {
+	return m.access.SignForProvider(ctx, userID, resourceID, mode)
 }
 
 // DecodeReadToken authenticates a sealed read descriptor (the `?d=` parameter
@@ -1188,6 +1223,27 @@ func (m *Module) BackfillProbe(ctx context.Context, owner string) (int, error) {
 	return m.probe.Backfill(ctx, owner)
 }
 
+// ReclaimTrash runs one recycle-bin retention sweep and returns the number of
+// resources that were permanently deleted. The retention window comes from the
+// assets runtime policy read at call time: an absent (nil) or negative
+// recycle_bin_retention_days resolves to the 30-day default, and an explicit 0
+// means "never clean up", which skips the sweep entirely. A policy store that
+// cannot be read keeps the default caliber (the policy facade never fails a read
+// closed), so an unreachable settings store does not stop trash from expiring.
+//
+// Each candidate is purged through the existing deletion path (object first,
+// then row), so a failed physical delete becomes a retryable outbox job and one
+// failing resource never aborts the batch.
+func (m *Module) ReclaimTrash(ctx context.Context, limit int) (int, error) {
+	doc, _, _ := m.policy.Policy(ctx)
+	days := m.policy.RecycleBinRetentionDays(doc)
+	if days <= 0 {
+		return 0, nil
+	}
+	cutoff := m.now().Add(-time.Duration(days) * 24 * time.Hour)
+	return m.deletion.ReclaimTrash(ctx, cutoff, limit)
+}
+
 // ListMigrationJobs returns one ordered page of storage migration jobs.
 func (m *Module) ListMigrationJobs(ctx context.Context, filter api.MigrationFilter) (api.MigrationPage, error) {
 	if m.migrate == nil {
@@ -1240,6 +1296,23 @@ func (m *Module) DrainMigrations(ctx context.Context, owner string, limit int) (
 		return 0, fmt.Errorf("%w: storage migration is not wired", api.ErrStoreUnavailable)
 	}
 	return m.migrate.Drain(ctx, owner, limit)
+}
+
+// GetPolicy reads the current assets runtime policy document and its revision.
+// An absent row or a store failure serves the built-in default at revision 0.
+func (m *Module) GetPolicy(ctx context.Context) (api.AssetsPolicy, int64, error) {
+	return m.policy.Policy(ctx)
+}
+
+// SavePolicy validates, normalizes and persists one assets runtime policy
+// document under CAS, returning the new revision.
+func (m *Module) SavePolicy(ctx context.Context, actorID string, doc api.AssetsPolicy, expectedRevision int64) (int64, error) {
+	return m.policy.SavePolicy(ctx, actorID, doc, expectedRevision)
+}
+
+// ResetPolicy restores the built-in default assets runtime policy under CAS.
+func (m *Module) ResetPolicy(ctx context.Context, actorID string, expectedRevision int64) (int64, error) {
+	return m.policy.ResetPolicy(ctx, actorID, expectedRevision)
 }
 
 // migrationJobsStore is the persistence seam the migration outbox consumes. It

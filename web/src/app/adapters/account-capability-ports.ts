@@ -7,8 +7,7 @@ import type {
   UserOSSTestResult,
 } from '@/capabilities/assets'
 import type {
-  FeedbackItem as CapabilityFeedbackItem,
-  FeedbackStatus,
+  FeedbackDTO as CapabilityFeedbackDTO,
   FeedbackUserPort,
 } from '@/capabilities/feedback'
 import type { IdentityAdapter, IdentityError } from '@/capabilities/identity'
@@ -40,6 +39,7 @@ import {
   type FeedbackDraft,
   type FeedbackItem,
   type FeedbackListResult,
+  type FeedbackStatus,
   type FeedbackSubmitResult,
   type ModelDefaultOption,
   type ModelUnit,
@@ -227,20 +227,33 @@ function toEpochMs(iso: string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
+function feedbackStatusToDomain(status: string): FeedbackStatus {
+  switch (status) {
+    case 'processing':
+      return 'in_progress'
+    case 'resolved':
+      return 'resolved'
+    case 'closed':
+      return 'archived'
+    default:
+      return 'open'
+  }
+}
+
 /** feedback 能力包投影 → account 域反馈条目；时间字段统一转 epoch ms。 */
-function feedbackToDomain(item: CapabilityFeedbackItem): FeedbackItem {
+function feedbackToDomain(item: CapabilityFeedbackDTO): FeedbackItem {
   return {
     id: item.id,
-    category: item.category,
+    category: item.kind === 'improvement' ? 'other' : item.kind,
     title: item.title,
     content: item.content,
-    status: item.status,
-    adminReply: item.adminReply ?? '',
-    repliedAt: toEpochMs(item.repliedAt),
-    archivedAt: toEpochMs(item.archivedAt),
-    revision: item.revision,
-    createdAt: toEpochMs(item.createdAt) ?? 0,
-    updatedAt: toEpochMs(item.updatedAt) ?? 0,
+    status: feedbackStatusToDomain(item.status),
+    adminReply: item.reply ?? '',
+    repliedAt: toEpochMs(item.replied_at),
+    archivedAt: item.status === 'closed' ? toEpochMs(item.updated_at) : null,
+    revision: 0,
+    createdAt: toEpochMs(item.created_at) ?? 0,
+    updatedAt: toEpochMs(item.updated_at) ?? 0,
   }
 }
 
@@ -466,13 +479,20 @@ export function createAccountCapabilityPorts(
     ): Promise<FeedbackListResult> {
       if (!feedback) return fallback.listFeedbacks(query, signal)
       try {
-        const page = await feedback.listMyFeedbacks(query, signal)
+        const page = await feedback.myFeedbacks(
+          { page: query?.page, page_size: query?.pageSize },
+          signal,
+        )
+        const mapped = page.items.map(feedbackToDomain)
+        const items = query?.status
+          ? mapped.filter((item) => item.status === query.status)
+          : mapped
         return {
           ok: true,
-          items: page.items.map(feedbackToDomain),
-          total: page.total,
+          items,
+          total: query?.status ? items.length : page.total,
           page: page.page,
-          pageSize: page.pageSize,
+          pageSize: page.page_size,
         }
       } catch (err) {
         return failure(err)
@@ -485,9 +505,10 @@ export function createAccountCapabilityPorts(
     ): Promise<FeedbackSubmitResult> {
       if (!feedback) return fallback.submitFeedback(draft, signal)
       try {
-        const created = await feedback.createFeedback(
+        const kind = draft.category === 'billing' ? 'other' : draft.category
+        const created = await feedback.submitFeedback(
           {
-            category: draft.category,
+            kind,
             title: draft.title,
             content: draft.content,
           },

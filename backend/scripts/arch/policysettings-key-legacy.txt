@@ -1,0 +1,27 @@
+# Freeze ledger for G5-PS-KEY-SOURCE (2026-12-23).
+#
+# Ruling: OD-2026-12-23-13. A policy key has exactly one owning api/ constant.
+# This ledger freezes only STOCK exceptions; do not add entries.
+#
+# builtin <key>                  a policysettings built-in key owned by another
+#                                capability (frozen until batch B3 moves it)
+# custom <key>                   a stock assembly custom key frozen as-is
+# literal <file> <literal>       a stock bare storage key literal in assembly
+#
+# Format: <kind> <value...>   # owner: <capability>; batch: <batch>
+builtin auto_refund_enabled      # owner: billing; batch: B3
+builtin email_domain_whitelist   # owner: mail; batch: B3
+builtin allow_user_s3            # owner: assets; batch: B3
+builtin sms_email_registration   # owner: identity; batch: B3
+builtin workbench.enabled        # owner: workbench; batch: B3
+builtin require_email_on_register # owner: identity; batch: B3
+builtin verification_code_enabled # owner: identity; batch: B3
+builtin login_mode               # owner: identity; batch: B3
+builtin agreement_title          # owner: identity; batch: B3
+builtin agreement_content        # owner: identity; batch: B3
+builtin linuxdo_enabled          # owner: identity; batch: B3
+builtin linuxdo_oauth            # owner: identity; batch: B3
+builtin storage.system           # owner: assets/infra; batch: B3
+builtin storage.setting.         # owner: assets/infra; batch: B3
+literal assembly/slice1.go storage.system     # legacy storage lookup
+literal assembly/slice1.go storage.setting.   # legacy storage profile prefix

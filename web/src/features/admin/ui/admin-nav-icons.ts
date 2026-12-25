@@ -109,7 +109,6 @@ const GROUP_ICONS: Readonly<Record<GroupId, LucideIcon>> = {
   C: CreditCard,
   B: Network,
   D: Puzzle,
-  E: ShoppingBag,
   G: Megaphone,
   F: UserCog,
 }

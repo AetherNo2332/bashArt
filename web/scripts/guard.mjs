@@ -115,6 +115,18 @@
  *      或成员全是「同文件端口 interface」引用的端口轴聚合类型；命名 / 文件语义为 `*Port(s)`
  *      结尾或落在 `ports.ts`。React 上下文（`extends` 外部类型 / `createContext<X>` 实参 /
  *      `*Context*` 命名）不算端口轴。
+ *  G43 管理员配置注册表完整性：扫 `features/admin/model/configs/registry.ts` 的导出表
+ *      `ADMIN_CONFIGS`，每条声明的 `id` 与 `route` 模板必须各自全局唯一（可靠静态判定）。
+ *      疑似重复对（logs/overview、login-logs/email-logs、access/email、storage/storage-access、
+ *      workbench-tools/pose-library）实读均为不同路径，不是别名 / 重定向；注册表不维护老地址
+ *      重定向，因此按 route 模板字面值判唯一、不同路径一律允许。
+ *  G44 管理员策略入口冻结（OD-2026-12-23-13，B4 已退场 runtime_policy）：扫 registry.ts 条目——
+ *      出现 `policyKey === 'runtime_policy'`（该聚合键已退场，出现即红），或 `fields` 仅含单个
+ *      `kind: 'json'` 文本域承载复合策略 → 判红；存量条目 legacy 清单已清空，任何条目均按新增判。
+ *      同时对 `app/adapters/admin-capability-ports.ts` 的 `mapperFor` 按策略 key 分支的
+ *      硬编码形状映射做冻结：存量 legacy 清单已清空（5 个存量 key 的形状元数据已下沉到
+ *      `capabilities/<pkg>/policy.ts`），出现任何 key→形状映射即判红。静态判定的边界：只认
+ *      `mapperFor` 函数体里的 `case '<key>':` 与 `scope === '<key>'` 两种显式分支。
  *
  *  端口类规则的扫描范围（G20 / G21 / G22a / G22b / G24 / G24b）：= feature 域的端口声明区——
  *      位置形态由 `PORT_AREA_NAMES` 一处登记派生（单文件形态 `model/ports.ts`、`api/ports.ts`，
@@ -204,6 +216,8 @@ const HARD_RULES = new Map([
   ['G39', '深路径引用：feature 内部路径只经 feature 门面出口'],
   ['G40', 'shared/ 不得声明端口轴'],
   ['G41', '顶层目录必须属于已登记的分层清单'],
+  ['G43', '管理员配置注册表完整性：registry.ts 的 id 与 route 模板唯一'],
+  ['G44', '管理员策略入口冻结：runtime_policy（已退场）/ 单 json 文本域 / mapperFor 任意 key 形状分支'],
   ['declaration-mirror', '字段清单唯一真源（后端声明生成物）'],
   ['handwritten-limit-mirror', '手写跨端数值清单（真源在后端生成物）'],
   ['no-hardcoded-type', '硬编码排版（字号 / 行高）'],
@@ -1279,6 +1293,201 @@ function returnTypeOf(sig) {
 const isPromiseBoolean = (ret) => /^Promise<\s*boolean\s*>$/.test(ret)
 const isPromiseNullUnion = (ret) => /^Promise<[\s\S]*\|\s*null\s*>$/.test(ret) || /^Promise<null>$/.test(ret)
 
+/* ---------- G43 / G44：管理员配置注册表完整性 + 策略入口冻结（OD-2026-12-23-13） ---------- */
+
+/** G43：管理员配置注册表位置（声明单一真源）。 */
+const ADMIN_REGISTRY_REL = 'features/admin/model/configs/registry.ts'
+/** G44：策略 key→形状硬编码适配器位置。 */
+const ADMIN_PORTS_REL = 'app/adapters/admin-capability-ports.ts'
+
+/**
+ * G43 疑似重复对判据（2026-12-23 实读确认）：
+ * logs/overview、login-logs/email-logs、access/email、storage/storage-access、
+ * workbench-tools/pose-library 五对的 route 均不同（如 /admin vs /admin/logs、
+ * /admin/settings/storage vs /admin/settings/storage-access），不是别名 / 重定向；
+ * 注册表不维护老地址重定向，故规则只按 route 模板字面值判唯一，不同路径一律允许。
+ */
+
+/**
+ * G44 存量 legacy：runtime_policy 聚合键已退场（B4），入口清单清空——任何条目命中
+ * runtime_policy / 单 json 复合域即判红。
+ */
+const ADMIN_POLICY_ENTRY_LEGACY = new Set()
+/**
+ * G44 存量 legacy：mapperFor 里既有的 key→形状分支。runtime_policy 已随 B4 退场删除，
+ * 其余 5 个存量 key（storage.system / allow_user_s3 / auto_refund_enabled /
+ * response_interception / site_appearance）已把形状元数据下沉到能力包
+ * （`capabilities/policysettings/policy.ts`、`capabilities/billing/policy.ts`），
+ * 适配器不再有 key→形状分支，清单随之清空：mapperFor 里出现任何 key 分支即判红。
+ */
+const ADMIN_POLICY_MAPPER_LEGACY = new Set()
+
+/** 跳过字符串字面量，返回闭合引号后的下标（未闭合返回源码末尾）。 */
+function skipQuoted(code, index) {
+  const quote = code[index]
+  let i = index + 1
+  while (i < code.length) {
+    if (code[i] === '\\') {
+      i += 2
+      continue
+    }
+    if (code[i] === quote) return i + 1
+    i += 1
+  }
+  return code.length
+}
+
+/** 从 openIndex 处的开括号起按配对找闭合位置（跳过字符串）；找不到返回 -1。 */
+function findBalancedEnd(code, openIndex, open, close) {
+  let depth = 0
+  for (let i = openIndex; i < code.length; i += 1) {
+    const ch = code[i]
+    if (ch === "'" || ch === '"' || ch === '`') {
+      i = skipQuoted(code, i) - 1
+      continue
+    }
+    if (ch === open) depth += 1
+    else if (ch === close) {
+      depth -= 1
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
+
+/** 按顶层分隔符切分（跳过字符串与嵌套括号），返回 [{ text, start }]。 */
+function splitTopLevel(code, start, end, delimiter = ',') {
+  const parts = []
+  let depth = 0
+  let partStart = start
+  for (let i = start; i < end; i += 1) {
+    const ch = code[i]
+    if (ch === "'" || ch === '"' || ch === '`') {
+      i = skipQuoted(code, i) - 1
+      continue
+    }
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1
+    else if (ch === ')' || ch === ']' || ch === '}') depth -= 1
+    else if (ch === delimiter && depth === 0) {
+      parts.push({ text: code.slice(partStart, i), start: partStart })
+      partStart = i + 1
+    }
+  }
+  if (code.slice(partStart, end).trim() !== '') parts.push({ text: code.slice(partStart, end), start: partStart })
+  return parts
+}
+
+/** 解析对象字面量的顶层属性：name → { text, start }（start 为属性值在 code 里的下标）。 */
+function parseObjectProps(code, openIndex) {
+  const end = findBalancedEnd(code, openIndex, '{', '}')
+  if (end === -1) return null
+  const props = new Map()
+  for (const part of splitTopLevel(code, openIndex + 1, end)) {
+    const match = /^\s*([A-Za-z_$][\w$]*)\s*:/.exec(part.text)
+    if (!match) continue
+    const colon = part.text.indexOf(':')
+    let valueStart = colon + 1
+    while (valueStart < part.text.length && /\s/.test(part.text[valueStart])) valueStart += 1
+    const valueText = part.text.slice(valueStart).trimEnd()
+    if (valueText === '') continue
+    props.set(match[1], { text: valueText, start: part.start + valueStart })
+  }
+  return { end, props }
+}
+
+/** 只接受完整字符串字面量（可靠静态判定；解析不到返回 null）。 */
+function literalStringValue(text) {
+  const trimmed = text.trim()
+  if (trimmed.length < 2) return null
+  const quote = trimmed[0]
+  if (quote !== "'" && quote !== '"') return null
+  const end = skipQuoted(trimmed, 0)
+  if (end !== trimmed.length) return null
+  return trimmed.slice(1, -1)
+}
+
+/** 收集文件里的顶层数组常量（用于解析 fields: FOO_FIELDS 这类引用）。 */
+function collectArrayConstants(code) {
+  const arrays = new Map()
+  const re = /\bconst\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*\[/g
+  let match
+  while ((match = re.exec(code))) {
+    const open = code.indexOf('[', match.index + match[0].length - 1)
+    const end = findBalancedEnd(code, open, '[', ']')
+    if (end === -1) continue
+    arrays.set(match[1], { open, end })
+  }
+  return arrays
+}
+
+/** 解析字段数组字面量里的每个字段对象（取 kind 字面量）。 */
+function parseFieldEntries(code, open) {
+  const end = findBalancedEnd(code, open, '[', ']')
+  if (end === -1) return null
+  const fields = []
+  for (const part of splitTopLevel(code, open + 1, end)) {
+    const brace = part.text.indexOf('{')
+    if (brace === -1) continue
+    const braceIndex = part.start + brace
+    const parsed = parseObjectProps(code, braceIndex)
+    if (parsed === null) continue
+    const kindProp = parsed.props.get('kind')
+    fields.push({
+      kind: kindProp ? literalStringValue(kindProp.text) : null,
+      line: lineOf(code, braceIndex),
+    })
+  }
+  return fields
+}
+
+/** 解析条目的 fields 属性：内联数组或同文件 const 数组引用。 */
+function resolveFieldsProp(code, fieldsProp, arrayConsts) {
+  if (fieldsProp.text.startsWith('[')) {
+    const open = fieldsProp.start + fieldsProp.text.indexOf('[')
+    return parseFieldEntries(code, open)
+  }
+  const ident = fieldsProp.text.match(/^([A-Za-z_$][\w$]*)$/)
+  if (ident && arrayConsts.has(ident[1])) {
+    const entry = arrayConsts.get(ident[1])
+    return parseFieldEntries(code, entry.open)
+  }
+  return null
+}
+
+/** 解析 registry.ts 的 ADMIN_CONFIGS 数组条目（只认字符串字面量属性，解析不到留 null）。 */
+function parseAdminConfigs(code) {
+  const match = /\bexport\s+const\s+ADMIN_CONFIGS\b[^=]*=\s*\[/.exec(code)
+  if (!match) return null
+  const open = code.indexOf('[', match.index + match[0].length - 1)
+  const end = findBalancedEnd(code, open, '[', ']')
+  if (end === -1) return null
+  const arrayConsts = collectArrayConstants(code)
+  const entries = []
+  for (const part of splitTopLevel(code, open + 1, end)) {
+    const brace = part.text.indexOf('{')
+    if (brace === -1) continue
+    const braceIndex = part.start + brace
+    const parsed = parseObjectProps(code, braceIndex)
+    if (parsed === null) continue
+    const idProp = parsed.props.get('id')
+    const routeProp = parsed.props.get('route')
+    const policyKeyProp = parsed.props.get('policyKey')
+    const fieldsProp = parsed.props.get('fields')
+    entries.push({
+      line: lineOf(code, braceIndex),
+      id: idProp ? literalStringValue(idProp.text) : null,
+      idLine: idProp ? lineOf(code, idProp.start) : lineOf(code, braceIndex),
+      route: routeProp ? literalStringValue(routeProp.text) : null,
+      routeLine: routeProp ? lineOf(code, routeProp.start) : lineOf(code, braceIndex),
+      policyKey: policyKeyProp ? literalStringValue(policyKeyProp.text) : null,
+      policyKeyLine: policyKeyProp ? lineOf(code, policyKeyProp.start) : lineOf(code, braceIndex),
+      fields: fieldsProp ? resolveFieldsProp(code, fieldsProp, arrayConsts) : null,
+      fieldsLine: fieldsProp ? lineOf(code, fieldsProp.start) : lineOf(code, braceIndex),
+    })
+  }
+  return entries
+}
+
 for (const file of files) {
   const rel = relative(scanRoot, file).split(sep).join('/')
   const source = readFileSync(file, 'utf8')
@@ -1292,6 +1501,90 @@ for (const file of files) {
   const isMessages = /^(?:features\/[^/]+\/messages|app\/messages|app\/auth-scene\/messages)\//.test(rel)
   const isFacade = /^features\/[^/]+\/index\.ts$/.test(rel)
   const submodule = rel.match(/^features\/[^/]+\/([^/]+)\//)?.[1]
+
+  // G43 管理员配置注册表完整性：id 与 route 模板各自全局唯一（可靠静态判定，只认字符串字面量）。
+  if (rel === ADMIN_REGISTRY_REL) {
+    const entries = parseAdminConfigs(code)
+    if (entries !== null) {
+      const seenIds = new Map()
+      const seenRoutes = new Map()
+      for (const entry of entries) {
+        if (entry.id !== null) {
+          if (seenIds.has(entry.id)) {
+            report(
+              file,
+              entry.idLine,
+              'G43',
+              `管理员配置对象 id 重复：${entry.id}（首次声明在 ${seenIds.get(entry.id)} 行；id 必须全局唯一）`,
+            )
+          } else seenIds.set(entry.id, entry.idLine)
+        }
+        if (entry.route !== null) {
+          if (seenRoutes.has(entry.route)) {
+            report(
+              file,
+              entry.routeLine,
+              'G43',
+              `管理员配置对象 route 模板重复：${entry.route}（首次声明在 ${seenRoutes.get(entry.route)} 行；route 模板必须全局唯一）`,
+            )
+          } else seenRoutes.set(entry.route, entry.routeLine)
+        }
+      }
+    }
+    // G44 registry 侧：条目使用已退场的 runtime_policy 聚合键，或 fields 仅含单个 kind: 'json' 文本域即红。
+    if (entries !== null) {
+      for (const entry of entries) {
+        const legacy = entry.id !== null && ADMIN_POLICY_ENTRY_LEGACY.has(entry.id)
+        if (legacy) continue
+        const label = entry.id ?? '<未识别 id>'
+        if (entry.policyKey === 'runtime_policy') {
+          report(
+            file,
+            entry.policyKeyLine,
+            'G44',
+            `新增管理员配置条目使用 runtime_policy 聚合键：${label}（该聚合键已退场，不得出现入口）`,
+          )
+        }
+        if (
+          entry.fields !== null &&
+          entry.fields.length === 1 &&
+          entry.fields[0].kind === 'json'
+        ) {
+          report(
+            file,
+            entry.fieldsLine,
+            'G44',
+            `新增管理员配置条目用单个 kind: 'json' 文本域承载复合策略：${label}（字段按能力包声明组织，不得新增整包 JSON 入口）`,
+          )
+        }
+      }
+    }
+  }
+
+  // G44 adapter 侧：mapperFor 的 key 分支冻结——legacy 清单已清空，出现任何 key→形状分支即红。
+  if (rel === ADMIN_PORTS_REL) {
+    const fnMatch = /\bfunction\s+mapperFor\s*\(/.exec(code)
+    if (fnMatch) {
+      const openParen = code.indexOf('(', fnMatch.index + fnMatch[0].length - 1)
+      const braceIndex = openParen === -1 ? -1 : code.indexOf('{', openParen)
+      const fnEnd = braceIndex === -1 ? -1 : findBalancedEnd(code, braceIndex, '{', '}')
+      if (fnEnd !== -1) {
+        const body = code.slice(braceIndex, fnEnd + 1)
+        const caseRe = /\bcase\s+(['"])([^'"]+)\1\s*:/g
+        let matched
+        while ((matched = caseRe.exec(body))) {
+          const key = matched[2]
+          if (ADMIN_POLICY_MAPPER_LEGACY.has(key)) continue
+          report(
+            file,
+            lineOf(code, braceIndex + matched.index),
+            'G44',
+            `mapperFor 新增策略 key→形状分支：${key}（legacy 清单已清空；策略形状归能力包 policy.ts，不得在适配器写硬编码映射）`,
+          )
+        }
+      }
+    }
+  }
 
   // G1 深层 import
   const isGeneratedRegistry = rel.startsWith('i18n/generated/')

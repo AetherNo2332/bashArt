@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"bashart/backend/capability/payment/api"
+	"bashart/backend/foundation/sqltext"
 	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 
@@ -84,6 +85,105 @@ func TestSQLite_ProductReadsTheCatalogueRow(t *testing.T) {
 	}
 	if missing.ID != "" {
 		t.Fatalf("missing product echoed id: %+v", missing)
+	}
+}
+
+// TestSQLite_ListProductsFiltersPaginates proves the administrator catalogue
+// read: an empty table is an empty page, the keyword and the active filter both
+// apply, the page window is bounded by the filtered count and an out-of-range
+// pagination is refused.
+func TestSQLite_ListProductsFiltersPaginates(t *testing.T) {
+	s, db := openSQLite(t)
+	ctx := context.Background()
+
+	empty, err := s.ListProducts(ctx, api.ProductQuery{})
+	if err != nil {
+		t.Fatalf("empty list: %v", err)
+	}
+	if empty.Total != 0 || len(empty.Products) != 0 || empty.Page != 1 || empty.PageSize != api.DefaultPageSize {
+		t.Fatalf("empty page = %+v", empty)
+	}
+
+	seed := func(id, name string, active bool) {
+		t.Helper()
+		now := fixedClock.Format(time.RFC3339Nano)
+		if _, err := db.ExecContext(ctx,
+			`INSERT INTO topup_products (id, name, amount_microcredits, price_cents, currency, stock, active, kind, storage_bytes, storage_days, per_user_limit, created_at, updated_at)
+			 VALUES (?, ?, 1000000, 100, 'CNY', 5, ?, 'credits', 0, 0, 0, ?, ?)`,
+			id, name, sqldb.BoolArg(active, sqltext.SQLite), now, now); err != nil {
+			t.Fatalf("seed product %s: %v", id, err)
+		}
+	}
+	seed("p-alpha", "Alpha credits", true)
+	seed("p-beta", "Beta credits", false)
+	seed("p-gamma", "Gamma credits", true)
+
+	all, err := s.ListProducts(ctx, api.ProductQuery{})
+	if err != nil {
+		t.Fatalf("list all: %v", err)
+	}
+	if all.Total != 3 || len(all.Products) != 3 {
+		t.Fatalf("all page = %+v", all)
+	}
+	if all.Products[0].ID != "p-alpha" || all.Products[2].ID != "p-gamma" {
+		t.Fatalf("order = %+v", all.Products)
+	}
+
+	activeOnly := true
+	active, err := s.ListProducts(ctx, api.ProductQuery{Active: &activeOnly})
+	if err != nil {
+		t.Fatalf("list active: %v", err)
+	}
+	if active.Total != 2 || len(active.Products) != 2 {
+		t.Fatalf("active page = %+v", active)
+	}
+	for _, product := range active.Products {
+		if !product.Active {
+			t.Fatalf("inactive product in active page: %+v", product)
+		}
+	}
+
+	inactiveOnly := false
+	inactive, err := s.ListProducts(ctx, api.ProductQuery{Active: &inactiveOnly})
+	if err != nil {
+		t.Fatalf("list inactive: %v", err)
+	}
+	if inactive.Total != 1 || len(inactive.Products) != 1 || inactive.Products[0].ID != "p-beta" {
+		t.Fatalf("inactive page = %+v", inactive)
+	}
+
+	keyword, err := s.ListProducts(ctx, api.ProductQuery{Keyword: "amma"})
+	if err != nil {
+		t.Fatalf("list keyword: %v", err)
+	}
+	if keyword.Total != 1 || len(keyword.Products) != 1 || keyword.Products[0].ID != "p-gamma" {
+		t.Fatalf("keyword page = %+v", keyword)
+	}
+
+	second, err := s.ListProducts(ctx, api.ProductQuery{Page: 2, PageSize: 2})
+	if err != nil {
+		t.Fatalf("list page 2: %v", err)
+	}
+	if second.Total != 3 || len(second.Products) != 1 || second.Page != 2 || second.PageSize != 2 {
+		t.Fatalf("page 2 = %+v", second)
+	}
+	if second.Products[0].ID != "p-gamma" {
+		t.Fatalf("page 2 row = %+v", second.Products)
+	}
+
+	beyond, err := s.ListProducts(ctx, api.ProductQuery{Page: 9, PageSize: 2})
+	if err != nil {
+		t.Fatalf("list beyond last page: %v", err)
+	}
+	if beyond.Total != 3 || len(beyond.Products) != 0 {
+		t.Fatalf("beyond page = %+v", beyond)
+	}
+
+	if _, err := s.ListProducts(ctx, api.ProductQuery{PageSize: api.MaxPageSize + 1}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("oversized page_size err = %v, want ErrInvalidRequest", err)
+	}
+	if _, err := s.ListProducts(ctx, api.ProductQuery{Page: -1}); !errors.Is(err, api.ErrInvalidRequest) {
+		t.Fatalf("negative page err = %v, want ErrInvalidRequest", err)
 	}
 }
 

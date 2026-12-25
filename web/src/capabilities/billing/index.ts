@@ -8,4 +8,5 @@
 
 export * from './contracts'
 export * from './ports'
+export { AUTO_REFUND_SHAPE, BILLING_POLICY_SHAPES } from './policy'
 export { createBillingAdapter, type BillingAdapter, type BillingAdapterDeps } from './adapter'

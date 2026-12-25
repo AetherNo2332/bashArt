@@ -399,3 +399,82 @@ describe('capabilities/task adapter：错误分类', () => {
     ).rejects.toMatchObject({ kind: 'network', status: 0, code: '', message: 'Failed to fetch' })
   })
 })
+
+const samplePolicyWire = {
+  worker_concurrency: 8,
+  active_task_limit: 5,
+  image_timeout_minutes: 8,
+  text_timeout_minutes: 8,
+  audio_timeout_minutes: 8,
+  video_timeout_minutes: 60,
+  default_timeout_minutes: 10,
+}
+
+const samplePolicy = {
+  workerConcurrency: 8,
+  activeTaskLimit: 5,
+  imageTimeoutMinutes: 8,
+  textTimeoutMinutes: 8,
+  audioTimeoutMinutes: 8,
+  videoTimeoutMinutes: 60,
+  defaultTimeoutMinutes: 10,
+}
+
+describe('task.policy 管理员策略轴', () => {
+  test('getPolicy 调 GET /admin/policy 并把 {policy, revision} 投影为 camelCase 快照', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = makeFetch(() =>
+      jsonResponse({ policy: samplePolicyWire, revision: 4 }),
+    )
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+
+    const snapshot = await adapter.getPolicy(signal)
+    expect(snapshot).toEqual({ policy: samplePolicy, revision: 4 })
+    expect(calls[0]?.url).toBe('/api/admin/policy')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(signal)
+  })
+
+  test('savePolicy 用 PUT 下发 snake_case 文档 + expected_revision，0 原样保留', async () => {
+    const { fetchImpl, calls } = makeFetch(() =>
+      jsonResponse({ policy: { ...samplePolicyWire, worker_concurrency: 12 }, revision: 5 }),
+    )
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+
+    const snapshot = await adapter.savePolicy({ ...samplePolicy, activeTaskLimit: 0 }, 4)
+    expect(calls[0]?.url).toBe('/api/admin/policy')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.init.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      policy: { ...samplePolicyWire, active_task_limit: 0 },
+      expected_revision: 4,
+    })
+    expect(snapshot.revision).toBe(5)
+    expect(snapshot.policy.workerConcurrency).toBe(12)
+  })
+
+  test('resetPolicy 用 POST /admin/policy/reset 携带 expected_revision', async () => {
+    const { fetchImpl, calls } = makeFetch(() => jsonResponse({ policy: samplePolicyWire, revision: 6 }))
+    const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+
+    const snapshot = await adapter.resetPolicy(5)
+    expect(calls[0]?.url).toBe('/api/admin/policy/reset')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ expected_revision: 5 })
+    expect(snapshot.revision).toBe(6)
+  })
+
+  test('策略面错误分类：invalid_policy → invalid、revision_conflict → conflict、unavailable → unavailable', async () => {
+    const cases: Array<[string, number, string]> = [
+      ['task.invalid_policy', 400, 'invalid'],
+      ['task.revision_conflict', 409, 'conflict'],
+      ['task.unavailable', 503, 'unavailable'],
+    ]
+    for (const [code, status, kind] of cases) {
+      const { fetchImpl } = makeFetch(() => jsonResponse({ code, message: code }, status))
+      const adapter = createTaskAdapter({ baseUrl: '/api', fetchImpl })
+      await expect(adapter.getPolicy()).rejects.toMatchObject({ kind, status, code })
+    }
+  })
+})

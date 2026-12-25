@@ -112,7 +112,7 @@ announcements announcements
 user_announcement_reads announcements
 banner_announcements announcements
 
-user_feedbacks feedback
+user_feedback feedback
 
 skills skills
 skill_versions skills

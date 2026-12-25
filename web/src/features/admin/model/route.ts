@@ -110,8 +110,8 @@ export function routeTemplatesUnique(): boolean {
   return true
 }
 
-/** 每条配置对象的组是否在 A–H 内。 */
+/** 每条配置对象的组是否在已登记分组内（A–H 去掉已退役的 E）。 */
 export function allGroupsKnown(): boolean {
-  const known: readonly string[] = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+  const known: readonly string[] = ['A', 'B', 'C', 'D', 'F', 'G', 'H']
   return ADMIN_CONFIGS.every((config) => known.includes(config.group))
 }

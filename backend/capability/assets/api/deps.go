@@ -124,6 +124,11 @@ type Store interface {
 	// deletion outbox job owns it. A missing/foreign row is ErrNotFound; a row
 	// owned by the deletion outbox is ErrDeletionPending.
 	RestoreResource(ctx context.Context, ownerUserID, resourceID string) error
+	// ListReclaimCandidates returns up to limit recycle-bin resources whose trash
+	// seal is at or before cutoff, ordered by trash seal then id ascending. The
+	// cutoff is inclusive. A row a pending/failed deletion outbox job still owns
+	// is not returned: the outbox retry sweep owns it.
+	ListReclaimCandidates(ctx context.Context, cutoff time.Time, limit int) ([]Resource, error)
 	// CommitResource inserts the resource row. The used-counter move and the
 	// reservation consumption belong to the injected storagequota capability,
 	// called after the row lands. A unique (user_id, upload_key) conflict leaves
@@ -297,6 +302,21 @@ type CredentialCodec interface {
 	Open(association, token string) (string, error)
 }
 
+// PolicyStore is the persistence slice for the assets runtime policy document
+// (key assets.policy). The adapter is assembled by assembly over the
+// policysettings typed settings key; this capability never imports that
+// sibling's implementation. A nil store, or a load failure, falls back to the
+// built-in default policy.
+type PolicyStore interface {
+	// Load reads the current policy document and its revision. An absent row
+	// reports the built-in default at revision 0.
+	Load(ctx context.Context) (AssetsPolicy, int64, error)
+	// Save persists one normalized, validated policy under CAS.
+	Save(ctx context.Context, actorID string, policy AssetsPolicy, expectedRevision int64) (int64, error)
+	// Reset restores the built-in default policy under CAS.
+	Reset(ctx context.Context, actorID string, expectedRevision int64) (int64, error)
+}
+
 // Deps is the complete dependency statement of the assets capability: the row
 // ports plus the object-storage setting lookups, no option bag, no
 // post-construction injection. Every mutable fact the capability needs (quota
@@ -337,6 +357,12 @@ type Deps struct {
 
 	StorageSetting       func(ctx context.Context, id string) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
 	SystemStorageSetting func(ctx context.Context) (bucket, endpoint, cdnBaseURL string, ok bool, err error)
+
+	// Policy is the injected policy persistence port (key assets.policy). A nil
+	// store, or a load failure, falls back to the built-in default policy rather
+	// than failing closed: the capability keeps serving a usable runtime caliber
+	// while policies are not injected.
+	Policy PolicyStore
 
 	// SealKey is the AES-256 key of the signed-URL descriptor (32 bytes). It is
 	// a value, not a port: it is injected once and never rotated in place.

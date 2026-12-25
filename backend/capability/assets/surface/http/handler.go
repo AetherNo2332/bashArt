@@ -97,6 +97,10 @@ type Deps struct {
 	Admin       AdminResources
 	Migration   MigrationAdmin
 	UserOSS     UserOSS
+	// Policy is the assets runtime policy read/write port (satisfied by
+	// assets.Module). A nil port fails closed on the policy routes instead of
+	// serving a fabricated document.
+	Policy api.PolicyAdmin
 	// UserID resolves the authenticated caller from the request (session cookie
 	// or bearer token). It is required: a nil port fails closed in New.
 	UserID func(*http.Request) (string, bool)
@@ -115,6 +119,7 @@ type Handler struct {
 	admin       AdminResources
 	migration   MigrationAdmin
 	userOSS     UserOSS
+	policy      api.PolicyAdmin
 	userID      func(*http.Request) (string, bool)
 	adminActor  func(*http.Request) (string, error)
 }
@@ -144,6 +149,7 @@ func New(deps Deps) (*Handler, error) {
 		admin:       deps.Admin,
 		migration:   deps.Migration,
 		userOSS:     deps.UserOSS,
+		policy:      deps.Policy,
 		userID:      deps.UserID,
 		adminActor:  deps.AdminActor,
 	}, nil
@@ -334,6 +340,12 @@ func (h *Handler) ServeAdminHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveAdmin(w, r, http.MethodGet, h.adminListMigrations)
 	case path == "/assets/admin/migrations/backfill":
 		h.serveAdmin(w, r, http.MethodPost, h.adminBackfillMigrations)
+	case path == "/assets/admin/policy":
+		h.serveAdminPolicy(w, r, actor)
+	case path == "/assets/admin/policy/reset":
+		h.serveAdmin(w, r, http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
+			h.resetAdminPolicy(w, r, actor)
+		})
 	case strings.HasPrefix(path, "/assets/admin/migrations/"):
 		h.serveAdminMigrationRetry(w, r)
 	case strings.HasPrefix(path, "/assets/admin/resources/"):
@@ -341,6 +353,96 @@ func (h *Handler) ServeAdminHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		h.routeNotFound(w)
 	}
+}
+
+// serveAdminPolicy dispatches GET (read the normalized policy document) and PUT
+// (CAS save) on /assets/admin/policy. The caller is already authenticated and
+// authorized as an administrator by ServeAdminHTTP.
+func (h *Handler) serveAdminPolicy(w http.ResponseWriter, r *http.Request, actor string) {
+	switch r.Method {
+	case http.MethodGet:
+		h.getAdminPolicy(w, r)
+	case http.MethodPut:
+		h.putAdminPolicy(w, r, actor)
+	default:
+		methodNotAllowed(w, "GET, PUT")
+	}
+}
+
+// getAdminPolicy returns the normalized policy document plus its revision. A
+// missing row is the built-in default at revision 0, never a 404.
+func (h *Handler) getAdminPolicy(w http.ResponseWriter, r *http.Request) {
+	if !h.policyReady(w) {
+		return
+	}
+	doc, revision, err := h.policy.GetPolicy(r.Context())
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"policy": doc, "revision": revision})
+}
+
+// putAdminPolicy saves one policy document under CAS as the live
+// administrator. Validation failures are 400 and a stale expected_revision is
+// 409; the response projects the stored document with the new revision.
+func (h *Handler) putAdminPolicy(w http.ResponseWriter, r *http.Request, actor string) {
+	if !h.policyReady(w) {
+		return
+	}
+	var body struct {
+		Policy           api.AssetsPolicy `json:"policy"`
+		ExpectedRevision int64            `json:"expected_revision"`
+	}
+	if !decodeJSON(w, r, &body) {
+		return
+	}
+	revision, err := h.policy.SavePolicy(r.Context(), actor, body.Policy, body.ExpectedRevision)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	doc, _, err := h.policy.GetPolicy(r.Context())
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"policy": doc, "revision": revision})
+}
+
+// resetAdminPolicy restores the built-in default policy under CAS as the live
+// administrator. The body is optional; an absent expected_revision is 0.
+func (h *Handler) resetAdminPolicy(w http.ResponseWriter, r *http.Request, actor string) {
+	if !h.policyReady(w) {
+		return
+	}
+	var body struct {
+		ExpectedRevision int64 `json:"expected_revision"`
+	}
+	if !decodeOptionalJSON(w, r, &body) {
+		return
+	}
+	revision, err := h.policy.ResetPolicy(r.Context(), actor, body.ExpectedRevision)
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	doc, _, err := h.policy.GetPolicy(r.Context())
+	if err != nil {
+		WriteClassified(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"policy": doc, "revision": revision})
+}
+
+// policyReady reports whether the policy port is wired. A missing port fails
+// closed as unavailable rather than serving a fabricated policy.
+func (h *Handler) policyReady(w http.ResponseWriter) bool {
+	if h.policy == nil {
+		WriteClassified(w, api.ErrStoreUnavailable)
+		return false
+	}
+	return true
 }
 
 // serveCaller authenticates first, then checks the method, then runs the route.

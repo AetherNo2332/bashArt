@@ -66,6 +66,10 @@ type Deps struct {
 	// Admin is the administrator directory port. Required for the /admin/users
 	// routes; a missing port fails wiring.
 	Admin api.AdminDirectory
+	// Policy is the administrator read/write port of the identity rate-limit
+	// policy document. Required for the /identity/admin/policy routes; a missing
+	// port fails wiring.
+	Policy api.PolicyAdmin
 	// Authorize resolves the live session behind the admin gate and releases the
 	// acting account id. It is injected by assembly; a request field can never name
 	// the actor.
@@ -83,6 +87,7 @@ type Handler struct {
 	avatars        AvatarStore
 	settingsSource PublicSettingsSource
 	admin          api.AdminDirectory
+	policy         api.PolicyAdmin
 	authorize      func(ctx context.Context, r *http.Request) (string, error)
 	now            func() time.Time
 }
@@ -95,12 +100,16 @@ func New(deps Deps) (*Handler, error) {
 	if deps.Admin == nil || deps.Authorize == nil {
 		return nil, errors.New("identity/http: Deps.Admin and Deps.Authorize are required for the admin directory")
 	}
+	if deps.Policy == nil {
+		return nil, errors.New("identity/http: Deps.Policy is required for the admin policy endpoints")
+	}
 	now := deps.Now
 	if now == nil {
 		now = time.Now
 	}
 	return &Handler{auth: deps.Auth, issuer: deps.Issuer, avatars: deps.Avatars,
-		settingsSource: deps.PublicSettings, admin: deps.Admin, authorize: deps.Authorize, now: now}, nil
+		settingsSource: deps.PublicSettings, admin: deps.Admin, policy: deps.Policy,
+		authorize: deps.Authorize, now: now}, nil
 }
 
 // ServeHTTP routes one identity request.
@@ -141,6 +150,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.post(w, r, h.beginOAuth)
 	case "/identity/oauth/complete":
 		h.post(w, r, h.completeOAuth)
+	case "/identity/admin/policy", "/identity/admin/policy/reset":
+		h.adminPolicyRoutes(w, r)
 	default:
 		if strings.HasPrefix(r.URL.Path, adminUsersPrefix) {
 			h.adminRoutes(w, r)
@@ -323,14 +334,14 @@ func (h *Handler) requestCode(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		challenge, err := h.auth.RequestAccountCode(r.Context(), principal.UserID, principal.SessionID,
-			body.Target, body.Channel, body.Purpose, body.CurrentPassword)
+			body.Target, body.Channel, body.Purpose, body.CurrentPassword, clientFingerprint(r))
 		if err != nil {
 			return err
 		}
 		writeJSON(w, http.StatusAccepted, challenge)
 		return nil
 	}
-	challenge, err := h.auth.RequestCode(r.Context(), body.Target, body.Channel, body.Purpose)
+	challenge, err := h.auth.RequestCode(r.Context(), body.Target, body.Channel, body.Purpose, clientFingerprint(r))
 	if err != nil {
 		return err
 	}

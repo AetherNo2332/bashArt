@@ -15,14 +15,20 @@ import type {
   PaymentChannelPorts,
   BillingPorts,
   SkillToolPorts,
-  EcommercePorts,
   PolicySettingPorts,
   AssetResourcePorts,
   AssetJobPorts,
   PlatformStoragePorts,
   StorageQuotaPorts,
+  StorageQuotaPolicyPorts,
+  TaskPolicyPorts,
+  IdentityPolicyPorts,
+  AssetsPolicyPorts,
+  ModelDefaultsPorts,
   AnnouncementPorts,
   AnalyticsPorts,
+  SystemPerformancePorts,
+  FeedbackAdminPorts,
   AdminRow,
   AdminUserGroupDraft,
   LogicalModelDraft,
@@ -1533,31 +1539,6 @@ describe('admin 适配器：渠道健康读轴', () => {
     })
     await expect(ports.listChannelHealth()).resolves.toBeNull()
   })
-
-  test('空渠道目录（后端空切片的 null JSON）归一为空列表，不当作不可用', async () => {
-    const channelAdmin = {
-      listChannels: async () => null,
-      listChannelModels: async () => null,
-      listChannelHealth: async () => null,
-    } as unknown as Parameters<typeof createAdminCapabilityPorts>[7]
-    const ports = createAdminCapabilityPorts(
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      {} as never,
-      channelAdmin,
-      {} as never,
-      unusedWorkbench,
-      {} as never,
-      {} as AdminPorts,
-    )
-    await expect(ports.listChannels()).resolves.toEqual({ rows: [], total: 0, page: 1 })
-    await expect(ports.listModels()).resolves.toEqual({ rows: [], total: 0, page: 1 })
-    await expect(ports.listChannelHealth()).resolves.toEqual([])
-  })
 })
 
 describe('admin 适配器：逐模型健康读轴', () => {
@@ -2386,6 +2367,221 @@ describe('admin 适配器：用户维度能力读轴投影与写轴透传', () =
   })
 })
 
+describe('admin 适配器：assets.policy 策略轴（资产运行策略）', () => {
+  const POLICY = {
+    transferTimeoutSeconds: 120,
+    accessUrlTtlSeconds: 14_400,
+    providerAccessUrlTtlSeconds: 14_400,
+    nonSeekableBufferMb: 64,
+    errorBodyKb: 1,
+    recycleBinRetentionDays: null,
+  }
+
+  function makeAssetsPorts(
+    assetsAdmin: Parameters<typeof createAdminCapabilityPorts>[4],
+    fallback: AdminPorts,
+  ): AdminPorts {
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups().port,
+      assetsAdmin,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol,
+      fallback,
+    )
+  }
+
+  test('注入策略方法时读轴透传快照、写轴回传新 revision；可空叶子 null 原样传参', async () => {
+    const saved: Array<[unknown, number]> = []
+    const reset: number[] = []
+    const assetsAdmin = {
+      async getPolicy() {
+        return { policy: POLICY, revision: 4 }
+      },
+      async savePolicy(policy: unknown, expectedRevision: number) {
+        saved.push([policy, expectedRevision])
+        return { policy: { ...POLICY, transferTimeoutSeconds: 300 }, revision: 5 }
+      },
+      async resetPolicy(expectedRevision: number) {
+        reset.push(expectedRevision)
+        return { policy: POLICY, revision: 6 }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[4]
+    const ports = makeAssetsPorts(assetsAdmin, {} as AdminPorts)
+
+    await expect(ports.getAssetsPolicy()).resolves.toEqual({ policy: POLICY, revision: 4 })
+    await expect(
+      ports.saveAssetsPolicy({ ...POLICY, transferTimeoutSeconds: 300 }, 4),
+    ).resolves.toEqual({ ok: true, key: 'policy', revision: 5 })
+    expect(saved).toEqual([[{ ...POLICY, transferTimeoutSeconds: 300 }, 4]])
+    await expect(ports.resetAssetsPolicy(5)).resolves.toEqual({
+      ok: true,
+      key: 'policy',
+      revision: 6,
+    })
+    expect(reset).toEqual([5])
+  })
+
+  test('未注入策略方法时沿用 fallback 的诚实不可用：读轴 null、写轴 unavailable', async () => {
+    const ports = makeAssetsPorts(
+      { listResources: async () => ({ items: [], total: 0, page: 1, page_size: 20 }) } as never,
+      {
+        ...createUnavailableAdminPorts(),
+      } as AdminPorts,
+    )
+
+    await expect(ports.getAssetsPolicy()).resolves.toBeNull()
+    await expect(ports.saveAssetsPolicy(POLICY, 1)).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: '',
+    })
+    await expect(ports.resetAssetsPolicy(1)).resolves.toMatchObject({ ok: false, kind: 'unavailable' })
+  })
+
+  test('读轴抛错时归一为 null（不造假默认策略）；写轴 409 冲突保留 conflict kind 与后端原因', async () => {
+    const conflict = { kind: 'conflict', status: 409, code: 'assets.revision_conflict', message: 'policy revision conflict' }
+    const assetsAdmin = {
+      async getPolicy() {
+        throw new Error('assets.unavailable')
+      },
+      async savePolicy() {
+        throw conflict
+      },
+      async resetPolicy() {
+        throw conflict
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[4]
+    const ports = makeAssetsPorts(assetsAdmin, {} as AdminPorts)
+
+    await expect(ports.getAssetsPolicy()).resolves.toBeNull()
+    await expect(ports.saveAssetsPolicy(POLICY, 1)).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'policy revision conflict',
+    })
+    await expect(ports.resetAssetsPolicy(1)).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'policy revision conflict',
+    })
+  })
+})
+
+describe('admin 适配器：model-defaults 轴（系统默认模型）', () => {
+  function makeModelDefaultsPorts(
+    modelDefaults: Parameters<typeof createAdminCapabilityPorts>[18],
+    fallback: AdminPorts,
+    models: AdminModelDTO[] = [],
+  ): AdminPorts {
+    return createAdminCapabilityPorts(
+      {} as never,
+      {} as never,
+      {} as never,
+      fakeGroups(models).port,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      unusedWorkbench,
+      fakeProtocol,
+      fallback,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      modelDefaults,
+    )
+  }
+
+  test('注入能力包轴时读轴合并已存默认与模型候选，写轴透传槽位与 CAS 版本', async () => {
+    const saved: Array<[string, string, number]> = []
+    const modelDefaults = {
+      async listSystemDefaults() {
+        return [
+          { modelId: 'lm-video', scope: 'system', scopeId: '', capability: 'video', revision: 2 },
+        ]
+      },
+      async setSystemDefault(capability: string, modelId: string, expectedRevision: number) {
+        saved.push([capability, modelId, expectedRevision])
+        return {
+          modelId,
+          scope: 'system',
+          scopeId: '',
+          capability,
+          revision: expectedRevision + 1,
+        }
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[18]
+    const ports = makeModelDefaultsPorts(modelDefaults, createUnavailableAdminPorts(), [
+      {
+        id: 'lm-image',
+        code: 'img-a',
+        name: 'Image A',
+        capability: 'image',
+        enabled: true,
+        revision_sequence: 1,
+        updated_at: '2026-12-23T00:00:00Z',
+      },
+    ])
+
+    const view = await ports.getModelDefaults()
+    expect(view?.defaults).toEqual([
+      { capability: 'video', modelId: 'lm-video', revision: 2 },
+    ])
+    expect(view?.options).toEqual([
+      { id: 'lm-image', code: 'img-a', name: 'Image A', capability: 'image', enabled: true },
+    ])
+
+    await expect(ports.saveModelDefault('image', 'lm-image', 0)).resolves.toEqual({
+      ok: true,
+      key: 'image',
+      revision: 1,
+    })
+    expect(saved).toEqual([['image', 'lm-image', 0]])
+  })
+
+  test('读轴失败归一为 null（不把“读不到”当成全部未设置）；写轴 409 保留 conflict', async () => {
+    const conflict = { kind: 'conflict', status: 409, code: 'logicalmodel.error', message: 'revision conflict' }
+    const modelDefaults = {
+      async listSystemDefaults() {
+        throw new Error('logicalmodel.unavailable')
+      },
+      async setSystemDefault() {
+        throw conflict
+      },
+    } as unknown as Parameters<typeof createAdminCapabilityPorts>[18]
+    const ports = makeModelDefaultsPorts(modelDefaults, createUnavailableAdminPorts())
+
+    await expect(ports.getModelDefaults()).resolves.toBeNull()
+    await expect(ports.saveModelDefault('image', 'lm-image', 1)).resolves.toEqual({
+      ok: false,
+      kind: 'conflict',
+      message: 'revision conflict',
+    })
+  })
+
+  test('未注入轴时沿用 fallback 的诚实不可用：读轴 null、写轴 unavailable', async () => {
+    const ports = makeModelDefaultsPorts(undefined, createUnavailableAdminPorts())
+
+    await expect(ports.getModelDefaults()).resolves.toBeNull()
+    await expect(ports.saveModelDefault('image', 'lm-image', 0)).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: '',
+    })
+  })
+})
+
 describe('admin 适配器：按能力轴拆分后的端口面与失败语义', () => {
   /** 编译期断言：适配器返回值同时满足每条能力轴的窄接口（拆轴后没有轴掉队）。 */
   function assertAxisCoverage(ports: AdminPorts): number {
@@ -2403,17 +2599,24 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       PaymentChannelPorts,
       BillingPorts,
       SkillToolPorts,
-      EcommercePorts,
       PolicySettingPorts,
       AssetResourcePorts,
       AssetJobPorts,
       PlatformStoragePorts,
       StorageQuotaPorts,
+      StorageQuotaPolicyPorts,
+      TaskPolicyPorts,
+      IdentityPolicyPorts,
+      AssetsPolicyPorts,
+      ModelDefaultsPorts,
       AnnouncementPorts,
       AnalyticsPorts,
+      SystemPerformancePorts,
+      FeedbackAdminPorts,
     ] = [
       ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
-      ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
+      ports, ports, ports, ports, ports, ports, ports, ports, ports, ports, ports,
+      ports, ports, ports, ports, ports,
     ]
     return axes.length
   }
@@ -2443,6 +2646,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       channel?: unknown
       announcements?: unknown
       storageQuota?: unknown
+      observability?: unknown
+      feedback?: unknown
     } = {},
   ) {
     return createAdminCapabilityPorts(
@@ -2464,6 +2669,9 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
       undefined,
       undefined,
       undefined,
+      undefined,
+      parts.observability as never,
+      parts.feedback as never,
     )
   }
 
@@ -2471,7 +2679,8 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     const ports = portsWith()
     const fallback = createUnavailableAdminPorts()
     expect(Object.keys(ports).sort()).toEqual(Object.keys(fallback).sort())
-    expect(assertAxisCoverage(ports)).toBe(21)
+    expect(Object.keys(ports).length).toBe(149)
+    expect(assertAxisCoverage(ports)).toBe(27)
   })
 
   test('列表读轴失败直接抛错，不返回 null：邮件 / 公告 / 分组 / 登录日志 / 分析日志 / 渠道 / 资源目录', async () => {
@@ -2528,12 +2737,77 @@ describe('admin 适配器：按能力轴拆分后的端口面与失败语义', (
     ).resolves.toEqual({ ok: false, kind: 'forbidden', message: 'denied' })
   })
 
-  test('未接通轴由回退给出诚实空态：不伪造技能 / 电商 / 反馈数据', async () => {
+  test('未接通轴由回退给出诚实空态：不伪造技能 / 反馈数据', async () => {
     const fallback = createUnavailableAdminPorts()
-    await expect(fallback.listPlugins()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     await expect(fallback.listSkills()).resolves.toEqual({ rows: [], total: 0, page: 1 })
     await expect(fallback.listAgentLessons()).resolves.toEqual({ rows: [], total: 0, page: 1 })
-    await expect(fallback.listFeedbacks()).resolves.toEqual({ rows: [], total: 0, page: 1 })
-    await expect(fallback.getEcommerceAgentConfig()).resolves.toBeNull()
+    // 反馈读轴未接通返回 null（不当作空收件箱）；处置写轴分类 unavailable。
+    await expect(fallback.listFeedbacks({ page: 1, pageSize: 20, status: null, kind: null })).resolves.toBeNull()
+    await expect(fallback.handleFeedback('fb-1', { status: 'resolved', note: '' })).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: '',
+    })
+  })
+
+  test('系统性能：完整快照 503 保留 wire code，进程子集仍可独立读取', async () => {
+    const unavailable = { kind: 'unavailable', status: 503, code: 'observability.redis.unavailable', message: 'redis down' }
+    const process = {
+      collected_at: '2026-12-23T00:00:00Z',
+      process: {
+        uptime_seconds: 1,
+        go_version: 'go1.26.0',
+        os: 'linux',
+        arch: 'amd64',
+        num_cpu: 2,
+        gomaxprocs: 2,
+        goroutines: 7,
+        heap_alloc_bytes: 1,
+        heap_sys_bytes: 2,
+        heap_objects: 1,
+        sys_bytes: 3,
+        gc_count: 0,
+      },
+      build: { version: 'v', revision: 'r', database_driver: 'postgres' },
+    }
+    const ports = portsWith({
+      observability: {
+        async getSnapshot() {
+          throw unavailable
+        },
+        async getProcessSnapshot() {
+          return process
+        },
+      },
+    })
+
+    await expect(ports.getSystemPerformance()).resolves.toEqual({
+      ok: false,
+      kind: 'unavailable',
+      message: 'redis down',
+      code: 'observability.redis.unavailable',
+    })
+    await expect(ports.getSystemPerformanceProcess()).resolves.toEqual(process)
+  })
+
+  test('反馈：读轴失败归一为 null（不当作空收件箱），处置失败保留分类 kind', async () => {
+    const forbidden = { kind: 'forbidden', status: 403, code: 'feedback.forbidden', message: 'denied' }
+    const ports = portsWith({
+      feedback: {
+        async pageFeedbacks() {
+          throw new Error('feedback.unavailable')
+        },
+        async handleFeedback() {
+          throw forbidden
+        },
+      },
+    })
+
+    await expect(ports.listFeedbacks({ page: 1, pageSize: 20, status: 'pending', kind: null })).resolves.toBeNull()
+    await expect(ports.handleFeedback('fb-1', { status: 'closed', note: 'n' })).resolves.toEqual({
+      ok: false,
+      kind: 'forbidden',
+      message: 'denied',
+    })
   })
 })

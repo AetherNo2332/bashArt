@@ -37,6 +37,8 @@ type (
 	MigrationJob        = api.MigrationJob
 	MigrationFilter     = api.MigrationFilter
 	MigrationPage       = api.MigrationPage
+	PolicyAdmin         = api.PolicyAdmin
+	AssetsPolicy        = api.AssetsPolicy
 )
 
 // Ingest modes. One value per registration path so a resource row always states
@@ -73,6 +75,12 @@ const (
 	DeletionBackoffMaxShift = 8
 )
 
+// Recycle-bin retention sweep: at most 100 candidates per run, oldest trash seal
+// first. The retention window itself is not a constant — it comes from the
+// assets runtime policy (recycle_bin_retention_days: absent or negative means the
+// 30-day default, an explicit 0 disables the sweep).
+const ReclaimBatch = 100
+
 // OSS-offload fallback: a 10 GiB local budget, at least 5 GiB free on disk, a
 // shared 5 minute / 3 failure breaker that opens for 5 minutes, and a 15 minute
 // retention of the local copy after a successful transfer.
@@ -87,13 +95,14 @@ const (
 	OffloadLease             = 2 * time.Minute
 )
 
-// Signed read URLs: one signing window per quarter of the URL lifetime, so every
-// call inside the same window yields byte-identical URLs (cacheable) and the
-// descriptor is a deterministic AES-256-GCM seal.
-const (
-	SignedURLTTL         = time.Hour
-	SigningWindowDivisor = 4
-)
+// Signed read URLs: the lifetime is not a constant. It comes from the assets
+// runtime policy — access_url_ttl_seconds for a browser read, and
+// provider_access_url_ttl_seconds for a URL handed to an external provider — and
+// is resolved on every sign call. One signing window per quarter of the URL
+// lifetime, so every call inside the same window yields byte-identical URLs
+// (cacheable) and the descriptor is a deterministic AES-256-GCM seal. A longer
+// URL lifetime scales the window with it; the ratio never changes.
+const SigningWindowDivisor = 4
 
 // Media probe limits: 20 s budget, 16384 px maximum dimension, a 128 MiB moov
 // ceiling, a 32 MiB image ceiling and an 8 MiB head for object-storage rows.

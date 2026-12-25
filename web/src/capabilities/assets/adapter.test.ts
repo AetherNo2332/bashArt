@@ -737,3 +737,118 @@ describe('capabilities/assets PR#40 资源列表 / 回收站 / 文件夹 / scope
     expect(calls[0]?.input).toBe('/assets/settings/oss/test')
   })
 })
+
+const POLICY_WIRE = {
+  transfer_timeout_seconds: 120,
+  access_url_ttl_seconds: 14_400,
+  provider_access_url_ttl_seconds: 14_400,
+  non_seekable_buffer_mb: 64,
+  error_body_kb: 1,
+  recycle_bin_retention_days: 30,
+}
+
+const POLICY = {
+  transferTimeoutSeconds: 120,
+  accessUrlTtlSeconds: 14_400,
+  providerAccessUrlTtlSeconds: 14_400,
+  nonSeekableBufferMb: 64,
+  errorBodyKb: 1,
+  recycleBinRetentionDays: 30,
+}
+
+describe('assets.policy 管理员策略轴', () => {
+  test('getPolicy 调 GET /assets/admin/policy 并把 {policy, revision} 投影为 camelCase 快照', async () => {
+    const signal = new AbortController().signal
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { policy: POLICY_WIRE, revision: 3 }))
+    const adapter = makeAdapter(fetchImpl, '/api')
+
+    const snapshot = await adapter.getPolicy(signal)
+    expect(snapshot).toEqual({ policy: POLICY, revision: 3 })
+    expect(calls[0]?.input).toBe('/api/assets/admin/policy')
+    expect(calls[0]?.init.method).toBe('GET')
+    expect(calls[0]?.init.credentials).toBe('include')
+    expect(calls[0]?.init.signal).toBe(signal)
+  })
+
+  test('getPolicy 把缺失（omitempty）/ null 的可空叶子回收站保留期归一为 null', async () => {
+    const absent = fakeFetch(() =>
+      jsonResponse(200, {
+        policy: {
+          transfer_timeout_seconds: 120,
+          access_url_ttl_seconds: 14_400,
+          provider_access_url_ttl_seconds: 14_400,
+          non_seekable_buffer_mb: 64,
+          error_body_kb: 1,
+        },
+        revision: 0,
+      }),
+    )
+    expect((await makeAdapter(absent.fetchImpl).getPolicy()).policy.recycleBinRetentionDays).toBeNull()
+
+    const explicitNull = fakeFetch(() =>
+      jsonResponse(200, { policy: { ...POLICY_WIRE, recycle_bin_retention_days: null }, revision: 1 }),
+    )
+    expect(
+      (await makeAdapter(explicitNull.fetchImpl).getPolicy()).policy.recycleBinRetentionDays,
+    ).toBeNull()
+
+    const explicitZero = fakeFetch(() =>
+      jsonResponse(200, { policy: { ...POLICY_WIRE, recycle_bin_retention_days: 0 }, revision: 1 }),
+    )
+    expect(
+      (await makeAdapter(explicitZero.fetchImpl).getPolicy()).policy.recycleBinRetentionDays,
+    ).toBe(0)
+  })
+
+  test('savePolicy 用 PUT 下发 snake_case 文档 + expected_revision；留空叶子以 null 下发，显式 0 原样保留', async () => {
+    const { fetchImpl, calls } = fakeFetch(() =>
+      jsonResponse(200, { policy: { ...POLICY_WIRE, recycle_bin_retention_days: 0 }, revision: 4 }),
+    )
+    const adapter = makeAdapter(fetchImpl)
+
+    const snapshot = await adapter.savePolicy(
+      { ...POLICY, transferTimeoutSeconds: 300, recycleBinRetentionDays: null },
+      3,
+    )
+    expect(calls[0]?.input).toBe('/assets/admin/policy')
+    expect(calls[0]?.init.method).toBe('PUT')
+    expect(calls[0]?.init.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      policy: { ...POLICY_WIRE, transfer_timeout_seconds: 300, recycle_bin_retention_days: null },
+      expected_revision: 3,
+    })
+    expect(snapshot.revision).toBe(4)
+    expect(snapshot.policy.recycleBinRetentionDays).toBe(0)
+
+    await adapter.savePolicy({ ...POLICY, recycleBinRetentionDays: 0 }, 4)
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({
+      policy: { ...POLICY_WIRE, recycle_bin_retention_days: 0 },
+      expected_revision: 4,
+    })
+  })
+
+  test('resetPolicy 用 POST /assets/admin/policy/reset 携带 expected_revision', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, { policy: POLICY_WIRE, revision: 5 }))
+    const adapter = makeAdapter(fetchImpl)
+
+    const snapshot = await adapter.resetPolicy(4)
+    expect(calls[0]?.input).toBe('/assets/admin/policy/reset')
+    expect(calls[0]?.init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ expected_revision: 4 })
+    expect(snapshot.revision).toBe(5)
+  })
+
+  test('策略面错误分类：invalid_policy → invalid、revision_conflict → conflict、unavailable / forbidden 如实保留', async () => {
+    const cases: Array<[string, number, string]> = [
+      ['assets.invalid_policy', 400, 'invalid'],
+      ['assets.revision_conflict', 409, 'conflict'],
+      ['assets.unavailable', 503, 'unavailable'],
+      ['assets.forbidden', 403, 'forbidden'],
+    ]
+    for (const [code, status, kind] of cases) {
+      const { fetchImpl } = fakeFetch(() => jsonResponse(status, { code, message: code }))
+      const adapter = makeAdapter(fetchImpl)
+      await expect(adapter.getPolicy()).rejects.toMatchObject({ kind, status, code })
+    }
+  })
+})

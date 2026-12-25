@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"bashart/backend/capability/policysettings/api"
 )
@@ -83,43 +82,17 @@ func TestValidateInterception(t *testing.T) {
 	}
 }
 
-func TestValidateRuntimePolicy(t *testing.T) {
-	p := newPolicy(t)
-	valid := json.RawMessage(`{
-		"resource":{"uploadMB":10,"assetCount":5},
-		"storage":{"ttlSeconds":3600},
-		"task":{"concurrency":8},
-		"request":{"ratePerMinute":60}
-	}`)
-	if err := p.ValidateRuntimePolicy(valid); err != nil {
-		t.Fatalf("valid runtime policy rejected: %v", err)
-	}
-	bad := []string{
-		`{"resource":{},"storage":{},"task":{},"request":null}`,
-		`{"resource":{"uploadMB":-1},"storage":{},"task":{},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{},"request":{},"surprise":{}}`,
-		`["resource"]`,
-	}
-	for _, raw := range bad {
-		if err := p.ValidateRuntimePolicy(json.RawMessage(raw)); !errors.Is(err, api.ErrInvalidValue) {
-			t.Fatalf("%q: want ErrInvalidValue, got %v", raw, err)
-		}
-	}
-}
-
 func TestDefaultsPassTheirOwnValidator(t *testing.T) {
 	p := newPolicy(t)
 	defaults := map[string]json.RawMessage{
 		api.KeyFeatureAvailability:  p.DefaultFeatureAvailability(),
 		api.KeyDrawingEngine:        p.DefaultDrawingEngine(),
 		api.KeyResponseInterception: p.DefaultInterception(),
-		api.KeyRuntimePolicy:        p.DefaultRuntimePolicy(),
 	}
 	validators := map[string]func(json.RawMessage) error{
 		api.KeyFeatureAvailability:  p.ValidateFeatureAvailability,
 		api.KeyDrawingEngine:        p.ValidateDrawingEngine,
 		api.KeyResponseInterception: p.ValidateInterception,
-		api.KeyRuntimePolicy:        p.ValidateRuntimePolicy,
 	}
 	for key, raw := range defaults {
 		if err := validators[key](raw); err != nil {
@@ -136,12 +109,6 @@ func TestDefaultsPassTheirOwnValidator(t *testing.T) {
 	}
 	if !feat.WelcomeEnabled {
 		t.Fatal("welcome surface must default to open")
-	}
-	if string(defaults[api.KeyRuntimePolicy]) != `{"resource":{},"storage":{},"task":{},"request":{}}` {
-		t.Fatalf("runtime policy default = %s, want four empty groups", defaults[api.KeyRuntimePolicy])
-	}
-	if view, err := p.DecodeRuntimePolicy(defaults[api.KeyRuntimePolicy]); err != nil || view != DefaultRuntimePolicyView() {
-		t.Fatalf("runtime policy default decodes to (%+v, %v), want %+v", view, err, DefaultRuntimePolicyView())
 	}
 }
 
@@ -193,202 +160,3 @@ func TestApplyInterception_FirstMatchWinsCaseInsensitiveWholeReplacement(t *test
 	}
 }
 
-func TestDecodeRuntimePolicy_ClampsAndDefaults(t *testing.T) {
-	p := newPolicy(t)
-
-	// Out-of-bound low value falls back to the minimum.
-	view, err := p.DecodeRuntimePolicy(json.RawMessage(`{"request":{"upstream_request_timeout_seconds":2}}`))
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if view.UpstreamRequestTimeoutSeconds != MinUpstreamRequestTimeoutSeconds {
-		t.Fatalf("floored timeout = %d, want %d", view.UpstreamRequestTimeoutSeconds, MinUpstreamRequestTimeoutSeconds)
-	}
-
-	// Out-of-bound high value falls back to the maximum.
-	view, err = p.DecodeRuntimePolicy(json.RawMessage(`{"request":{"upstream_request_timeout_seconds":99999}}`))
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if view.UpstreamRequestTimeoutSeconds != MaxUpstreamRequestTimeoutSeconds {
-		t.Fatalf("capped timeout = %d, want %d", view.UpstreamRequestTimeoutSeconds, MaxUpstreamRequestTimeoutSeconds)
-	}
-
-	// In-bound value translates to a duration.
-	view, err = p.DecodeRuntimePolicy(json.RawMessage(`{"request":{"upstream_request_timeout_seconds":120}}`))
-	if err != nil {
-		t.Fatalf("decode: %v", err)
-	}
-	if view.UpstreamRequestTimeout() != 120*time.Second {
-		t.Fatalf("duration = %s, want 120s", view.UpstreamRequestTimeout())
-	}
-
-	// Corrupt shape fails closed as ErrInvalidValue.
-	if _, err := p.DecodeRuntimePolicy(json.RawMessage(`"yes"`)); !errors.Is(err, api.ErrInvalidValue) {
-		t.Fatalf("corrupt = %v, want ErrInvalidValue", err)
-	}
-}
-
-func TestRuntimePolicy_TypedFieldsValidateAndClamp(t *testing.T) {
-	p := newPolicy(t)
-
-	// DefaultRuntimePolicyView matches the expected operational defaults.
-	wantDefault := RuntimePolicyView{
-		UpstreamRequestTimeoutSeconds: 300,
-		RequestMaxErrorBodyKB:         64,
-		TaskExecutionTimeoutSeconds:   300,
-		TaskMaxConcurrency:            8,
-		AgentMaxStepsPerTurn:          12,
-		AgentMaxToolCallsPerStep:      8,
-		AgentMaxQueuePerSession:       10,
-		AgentMaxQueuePerUser:          20,
-	}
-	if got := DefaultRuntimePolicyView(); got != wantDefault {
-		t.Fatalf("DefaultRuntimePolicyView() = %+v, want %+v", got, wantDefault)
-	}
-
-	// Valid in-bound payload passes validation and decodes all typed fields while
-	// leaving unknown leaves (including storage leaves owned elsewhere) allowed.
-	valid := json.RawMessage(`{
-		"resource":{"uploadMB":10},
-		"storage":{"custom_flag":true},
-		"task":{
-			"concurrency":4,
-			"execution_timeout_seconds":600,
-			"max_concurrency":32,
-			"agent_max_steps_per_turn":24,
-			"agent_max_tool_calls_per_step":16,
-			"agent_max_queue_per_session":25,
-			"agent_max_queue_per_user":50
-		},
-		"request":{
-			"upstream_request_timeout_seconds":180,
-			"max_error_body_kb":128
-		}
-	}`)
-	if err := p.ValidateRuntimePolicy(valid); err != nil {
-		t.Fatalf("valid typed runtime policy rejected: %v", err)
-	}
-	view, err := p.DecodeRuntimePolicy(valid)
-	if err != nil {
-		t.Fatalf("decode valid typed runtime policy: %v", err)
-	}
-	wantDecoded := RuntimePolicyView{
-		UpstreamRequestTimeoutSeconds: 180,
-		RequestMaxErrorBodyKB:         128,
-		TaskExecutionTimeoutSeconds:   600,
-		TaskMaxConcurrency:            32,
-		AgentMaxStepsPerTurn:          24,
-		AgentMaxToolCallsPerStep:      16,
-		AgentMaxQueuePerSession:       25,
-		AgentMaxQueuePerUser:          50,
-	}
-	if view != wantDecoded {
-		t.Fatalf("decoded view = %+v, want %+v", view, wantDecoded)
-	}
-	if view.TaskExecutionTimeout() != 600*time.Second {
-		t.Fatalf("TaskExecutionTimeout() = %s, want 600s", view.TaskExecutionTimeout())
-	}
-
-	// Low out-of-bound values clamp to minimums on decode and fail validation.
-	low := json.RawMessage(`{
-		"resource":{},
-		"storage":{},
-		"task":{
-			"execution_timeout_seconds":0,
-			"max_concurrency":0,
-			"agent_max_steps_per_turn":0,
-			"agent_max_tool_calls_per_step":0,
-			"agent_max_queue_per_session":0,
-			"agent_max_queue_per_user":0
-		},
-		"request":{
-			"upstream_request_timeout_seconds":0,
-			"max_error_body_kb":0
-		}
-	}`)
-	gotLow, err := p.DecodeRuntimePolicy(low)
-	if err != nil {
-		t.Fatalf("decode low: %v", err)
-	}
-	wantMin := RuntimePolicyView{
-		UpstreamRequestTimeoutSeconds: MinUpstreamRequestTimeoutSeconds,
-		RequestMaxErrorBodyKB:         MinRequestMaxErrorBodyKB,
-		TaskExecutionTimeoutSeconds:   MinTaskExecutionTimeoutSeconds,
-		TaskMaxConcurrency:            MinTaskMaxConcurrency,
-		AgentMaxStepsPerTurn:          MinAgentMaxStepsPerTurn,
-		AgentMaxToolCallsPerStep:      MinAgentMaxToolCallsPerStep,
-		AgentMaxQueuePerSession:       MinAgentMaxQueuePerSession,
-		AgentMaxQueuePerUser:          MinAgentMaxQueuePerUser,
-	}
-	if gotLow != wantMin {
-		t.Fatalf("low clamped view = %+v, want %+v", gotLow, wantMin)
-	}
-	if gotLow.TaskExecutionTimeout() != time.Duration(MinTaskExecutionTimeoutSeconds)*time.Second {
-		t.Fatalf("low TaskExecutionTimeout() = %s", gotLow.TaskExecutionTimeout())
-	}
-
-	// High out-of-bound values (including overflow-sized float64) clamp to maximums.
-	high := json.RawMessage(`{
-		"resource":{},
-		"storage":{},
-		"task":{
-			"execution_timeout_seconds":1e30,
-			"max_concurrency":99999,
-			"agent_max_steps_per_turn":999,
-			"agent_max_tool_calls_per_step":999,
-			"agent_max_queue_per_session":999,
-			"agent_max_queue_per_user":999
-		},
-		"request":{
-			"upstream_request_timeout_seconds":99999,
-			"max_error_body_kb":99999
-		}
-	}`)
-	gotHigh, err := p.DecodeRuntimePolicy(high)
-	if err != nil {
-		t.Fatalf("decode high: %v", err)
-	}
-	wantMax := RuntimePolicyView{
-		UpstreamRequestTimeoutSeconds: MaxUpstreamRequestTimeoutSeconds,
-		RequestMaxErrorBodyKB:         MaxRequestMaxErrorBodyKB,
-		TaskExecutionTimeoutSeconds:   MaxTaskExecutionTimeoutSeconds,
-		TaskMaxConcurrency:            MaxTaskMaxConcurrency,
-		AgentMaxStepsPerTurn:          MaxAgentMaxStepsPerTurn,
-		AgentMaxToolCallsPerStep:      MaxAgentMaxToolCallsPerStep,
-		AgentMaxQueuePerSession:       MaxAgentMaxQueuePerSession,
-		AgentMaxQueuePerUser:          MaxAgentMaxQueuePerUser,
-	}
-	if gotHigh != wantMax {
-		t.Fatalf("high clamped view = %+v, want %+v", gotHigh, wantMax)
-	}
-
-	// Non-numeric, fractional, or out-of-range typed leaves fail validation.
-	invalid := []string{
-		`{"resource":{},"storage":{},"task":{},"request":{"upstream_request_timeout_seconds":9}}`,
-		`{"resource":{},"storage":{},"task":{},"request":{"upstream_request_timeout_seconds":601}}`,
-		`{"resource":{},"storage":{},"task":{},"request":{"max_error_body_kb":3}}`,
-		`{"resource":{},"storage":{},"task":{},"request":{"max_error_body_kb":1025}}`,
-		`{"resource":{},"storage":{},"task":{"execution_timeout_seconds":9},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"execution_timeout_seconds":3601},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"max_concurrency":0},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"max_concurrency":1000},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"agent_max_steps_per_turn":0},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"agent_max_steps_per_turn":101},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"agent_max_tool_calls_per_step":0},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"agent_max_tool_calls_per_step":65},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"agent_max_queue_per_session":0},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"agent_max_queue_per_session":101},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"agent_max_queue_per_user":0},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"agent_max_queue_per_user":201},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"max_concurrency":2.5},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"max_concurrency":"8"},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{"max_concurrency":null},"request":{}}`,
-		`{"resource":{},"storage":{},"task":{},"request":{"max_error_body_kb":true}}`,
-	}
-	for _, raw := range invalid {
-		if err := p.ValidateRuntimePolicy(json.RawMessage(raw)); !errors.Is(err, api.ErrInvalidValue) {
-			t.Fatalf("ValidateRuntimePolicy(%s) = %v, want ErrInvalidValue", raw, err)
-		}
-	}
-}

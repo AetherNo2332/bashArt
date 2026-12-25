@@ -66,3 +66,8 @@ func Run[T api.Executor](t *testing.T, newService func(api.Deps) (T, error)) {
 
 // DepsWithFetch keeps api/deps.go names out of capability tests (G3).
 func DepsWithFetch(fetch api.Fetch) api.Deps { return api.Deps{Fetch: fetch} }
+
+// DepsWithPolicy keeps api/deps.go names out of capability tests (G3) while injecting a policy store for module-level policy tests.
+func DepsWithPolicy(fetch api.Fetch, store api.PolicyStore) api.Deps {
+	return api.Deps{Fetch: fetch, Policy: store}
+}
