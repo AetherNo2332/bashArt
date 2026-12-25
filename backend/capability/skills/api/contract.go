@@ -39,9 +39,10 @@ const (
 
 // Agent skill default scopes.
 const (
-	DefaultScopeGlobal = "global"
-	DefaultScopeCanvas = "canvas"
-	DefaultScopeDrama  = "drama"
+	DefaultScopeGlobal   = "global"
+	DefaultScopeCanvas   = "canvas"
+	DefaultScopeDrama    = "drama"
+	DefaultScopePlatform = "platform"
 )
 
 // Install source vocabulary.

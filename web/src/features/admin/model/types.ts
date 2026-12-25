@@ -1240,7 +1240,7 @@ export type AdminFeedbackDeleteResult =
 
 export type AdminSkillScope = 'system' | 'marketplace' | 'user'
 export type AdminSkillStatus = 'draft' | 'published' | 'disabled'
-export type AdminSkillDefaultScope = 'global' | 'canvas' | 'drama'
+export type AdminSkillDefaultScope = 'global' | 'canvas' | 'drama' | 'platform'
 
 export interface AdminSkillQuery {
   keyword?: string

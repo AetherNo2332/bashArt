@@ -1619,6 +1619,7 @@ const messages = {
   'admin.skillCuration.notice.conflict': '配置已被他人更新（409 冲突），请刷新后重试。',
   'admin.skillCuration.defaults.scopeLabel': '默认技能作用域',
   'admin.skillCuration.defaults.scope.global': '全局（global）',
+  'admin.skillCuration.defaults.scope.platform': '平台（platform）',
   'admin.skillCuration.defaults.scope.canvas': '画布（canvas）',
   'admin.skillCuration.defaults.scope.drama': '短剧（drama）',
   'admin.skillCuration.defaults.loadFailed': '读取默认技能配置失败。',

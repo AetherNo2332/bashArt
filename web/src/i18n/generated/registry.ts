@@ -1539,6 +1539,7 @@ export const MESSAGE_KEYS = [
   'admin.skillCuration.defaults.scope.canvas',
   'admin.skillCuration.defaults.scope.drama',
   'admin.skillCuration.defaults.scope.global',
+  'admin.skillCuration.defaults.scope.platform',
   'admin.skillCuration.defaults.scopeLabel',
   'admin.skillCuration.defaults.stats.bytes',
   'admin.skillCuration.defaults.stats.dangling',

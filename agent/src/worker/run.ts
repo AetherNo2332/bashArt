@@ -24,6 +24,13 @@ export interface RunSessionFactoryInput {
   workRoot: string;
   /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
   systemPrompt?: string;
+  /**
+   * Optional async recovery resolver invoked only when `systemPrompt` is absent
+   * (e.g. worker restart / takeover / cache eviction). Running inside
+   * `executeClaimedRun` ensures non-retryable failures such as
+   * `skill_not_allowed` settle cleanly to terminal `failed` instead of looping.
+   */
+  resolveSystemPrompt?: (input: { snapshot: Snapshot; lease: Lease; signal?: AbortSignal }) => Promise<string | undefined>;
 }
 
 export type RunSessionFactory = (input: RunSessionFactoryInput) => RunSession;
@@ -36,6 +43,13 @@ export interface ExecuteClaimedRunOptions {
   workRoot: string;
   /** Optional runtime-only system prompt; never part of the frozen wire snapshot. */
   systemPrompt?: string;
+  /**
+   * Optional async recovery resolver invoked only when `systemPrompt` is absent
+   * (e.g. worker restart / takeover / cache eviction). Running inside
+   * `executeClaimedRun` ensures non-retryable failures such as
+   * `skill_not_allowed` settle cleanly to terminal `failed` instead of looping.
+   */
+  resolveSystemPrompt?: (input: { snapshot: Snapshot; lease: Lease; signal?: AbortSignal }) => Promise<string | undefined>;
   /**
    * Hard-stop signal fired once the drain grace has elapsed. It only aborts
    * local work: the run stays recoverable (no terminal/cancel write).
@@ -129,6 +143,12 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
     if (stopKind() !== undefined) return;
     if (snapshot.cancel_requested) return;
 
+    let effectiveSystemPrompt = options.systemPrompt;
+    if (effectiveSystemPrompt === undefined && options.resolveSystemPrompt) {
+      effectiveSystemPrompt = await options.resolveSystemPrompt({ snapshot, lease, signal: requestSignal });
+      if (stopKind() !== undefined) return;
+    }
+
     const factory =
       options.createSession ??
       ((input: RunSessionFactoryInput) => defaultSessionFactory(input, options.loopProvider, options.approvalPollMs));
@@ -137,7 +157,7 @@ export async function executeClaimedRun(options: ExecuteClaimedRunOptions): Prom
       lease,
       snapshot,
       workRoot,
-      ...(options.systemPrompt !== undefined ? { systemPrompt: options.systemPrompt } : {}),
+      ...(effectiveSystemPrompt !== undefined ? { systemPrompt: effectiveSystemPrompt } : {}),
     });
     outcome = await session.execute(requestSignal);
   } catch (error) {

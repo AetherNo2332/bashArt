@@ -294,7 +294,7 @@ describe('AgentPageHost 整页工作区', () => {
       await waitFor(() => created.includes('s-created'))
       await waitFor(() => (page.host.textContent ?? '').includes('第一段'))
       expect(calls.openSession).toBe(0)
-      expect(calls.listSkills).toBe(0)
+      expect(calls.listSkills).toBeGreaterThanOrEqual(1)
       expect(calls.send[0]).toMatchObject({
         sessionId: '',
         request: { prompt: '开始创作', idempotencyKey: 'page-start-1' },
@@ -369,7 +369,7 @@ describe('AgentPageHost 整页工作区', () => {
       expect(calls.send).toHaveLength(0)
       expect(calls.openSession).toBe(0)
       expect(calls.loadSession).toHaveLength(0)
-      expect(calls.listSkills).toBe(0)
+      expect(calls.listSkills).toBe(1)
       expect(page.host.querySelector('[role="alert"]')).toBeNull()
     } finally {
       await page.cleanup()
@@ -490,13 +490,12 @@ describe('AgentPageHost 整页工作区', () => {
         reasoningLevel: 'off',
       })
 
-      // 整页头部不露技能按钮；设置视图隐藏假权限段、技能段与头部技能启用计数。
+      // 整页头部仍保持精简不露技能按钮；设置视图已接入真实 Skills 技能段，但仍隐藏假权限段。
       expect(page.host.querySelector(`[aria-label="${zh['agent.header.skills']}"]`)).toBeNull()
       await click(page.host.querySelector(`[aria-label="${zh['agent.header.settings']}"]`))
       await waitFor(() => (page.host.textContent ?? '').includes(zh['agent.settings.title']))
-      expect(page.host.textContent).not.toContain(zh['agent.settings.openLibrary'])
+      expect(page.host.textContent).toContain(zh['agent.settings.openLibrary'])
       expect(page.host.textContent).not.toContain(zh['agent.settings.permissionHint'])
-      expect(page.host.textContent).not.toContain('已启用')
 
       // 返回对话 → 进入轨迹视图，按需单次刷新且不污染全局 useAgentStore。
       await click(page.host.querySelector(`[aria-label="${zh['agent.header.back']}"]`))

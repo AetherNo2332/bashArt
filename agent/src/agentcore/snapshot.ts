@@ -17,6 +17,7 @@ import type { Message, Session } from "../store/index.js";
 import { AgentCoreError } from "./errors.js";
 import {
   formatSkillsPromptSection,
+  mergeProfileSkills,
   normalizeProfile,
   parseSkillIdsJson,
   resolveBudgetMicrocredits,
@@ -188,18 +189,19 @@ export async function buildInitialSnapshot(
     delegation: input.delegation,
   });
   const normalized = normalizeProfile(profile);
+  const effectiveStatic = mergeProfileSkills(profile, options.staticProfile);
 
   const model = selectProfileModel(normalized, input.message.modelId);
   const reasoningLevel = resolveReasoningLevel(model.reasoning, input.message.reasoningLevel);
   const budget = resolveBudgetMicrocredits(normalized, input.message.budgetMicrocredits);
   const selections = parseSelectionsJson(input.message.selectionsJson);
   const requestedSkills = parseSkillIdsJson(input.message.skillIdsJson);
-  // Fail-closed validation against the static profile. The frozen wire Snapshot
-  // schema has no skills/prompt field, so formatted instructions for selected
-  // resolved skills are attached only to the runtime-only `systemPrompt` field.
-  const selectedSkills = resolveSelectedSkills(staticProfile, requestedSkills);
+  // Fail-closed validation against the live effective profile. The frozen wire
+  // Snapshot schema has no skills/prompt field, so formatted instructions for
+  // selected resolved skills are attached only to the runtime-only `systemPrompt`.
+  const selectedSkills = resolveSelectedSkills(effectiveStatic, requestedSkills);
   const skillsSection = formatSkillsPromptSection(selectedSkills);
-  const tools: ToolSpec[] = selectProfileTools(normalized, { scopeType, staticProfile });
+  const tools: ToolSpec[] = selectProfileTools(normalized, { scopeType, staticProfile: effectiveStatic });
 
   // Continuation recovery (prior terminal runs of this session), if any.
   let continuation: Awaited<ReturnType<typeof buildContinuationRecovery>> = null;

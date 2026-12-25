@@ -79,7 +79,7 @@ export function AgentPage(props: AgentPageProps) {
         sidebarMode={sidebarMode}
         sidebarOpen={sidebarOpen}
         onCloseSidebar={() => setSidebarOpen(false)}
-        skillsEnabled={props.skillsEnabled ?? false}
+        skillsEnabled={props.skillsEnabled ?? true}
         pendingStartMessage={props.pendingStartMessage}
         autoFocusComposer={props.autoFocusComposer}
         onSelectSession={handleSelectSession}

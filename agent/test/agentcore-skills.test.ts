@@ -9,8 +9,11 @@ import {
   SKILLS_BLOCK_CLOSE,
   SKILLS_BLOCK_OPEN,
   buildInitialSnapshot,
+  buildSkillsSystemPrompt,
+  contextErrorToBridge,
   createSnapshotBuilder,
   formatSkillsPromptSection,
+  resolveSendWireDefaults,
   resolveStaticProfile,
   type AgentCoreErrorCode,
   type ResolvedSkill,
@@ -26,6 +29,7 @@ import {
   SESSION,
   makeMessage,
   makePlatform,
+  makeProfile,
   makeSession,
   makeStore,
 } from "./agentcore-helpers.js";
@@ -286,4 +290,120 @@ test("skills: BuiltSnapshotWithPrompt.systemPrompt flows into PiRunSession and m
   } finally {
     await rm(base, { recursive: true, force: true });
   }
+});
+
+test("skills (Option B): empty request freezes only default-source skills from platform profile", async () => {
+  const profileSkills: ResolvedSkill[] = [
+    { id: "def-b", name: "Default B", source: "default", instructions: "Default rule B." },
+    { id: "user-x", name: "User X", source: "user", instructions: "User rule X." },
+    { id: "def-a", name: "Default A", version: "1", source: "default", instructions: "Default rule A." },
+  ];
+  const fake = makePlatform(makeProfile({ skills: profileSkills }));
+  const profile = await fake.platform.profile({
+    ownerUserId: OWNER,
+    scope: { type: "platform", id: "self" },
+    delegation: "delegation.token",
+  });
+
+  // Empty selection freezes ONLY default-source skills in deterministic order.
+  const defaultsOnly = resolveSendWireDefaults(profile, { skill_ids: [] });
+  assert.deepEqual(defaultsOnly.skill_ids, ["def-a", "def-b"]);
+
+  // Explicit user skill selection is accepted.
+  const explicit = resolveSendWireDefaults(profile, { skill_ids: ["user-x"] });
+  assert.deepEqual(explicit.skill_ids, ["user-x"]);
+
+  // Unknown skill fails closed and maps to non-retryable invalid_value (not internal).
+  let caught: unknown;
+  try {
+    resolveSendWireDefaults(profile, { skill_ids: ["missing"] });
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof AgentCoreError && caught.code === "skill_not_allowed");
+  assert.deepEqual(contextErrorToBridge(caught), {
+    code: "invalid_value",
+    message: caught.message,
+    retryable: false,
+  });
+
+  // Runtime prompt built from frozen list injects only the requested skills.
+  const rebuilt = buildSkillsSystemPrompt(profile, ["user-x"]);
+  assert.ok(rebuilt?.includes("User rule X."));
+  assert.equal(rebuilt?.includes("Default rule A."), false);
+  // Empty frozen list when profile has ONLY user skills yields undefined.
+  const userOnlyProfile = { ...profile, skills: [profileSkills[1]!] };
+  assert.equal(buildSkillsSystemPrompt(userOnlyProfile, []), undefined);
+  assert.deepEqual(resolveSendWireDefaults(userOnlyProfile, { skill_ids: [] }).skill_ids, []);
+});
+
+test("skills (recovery): revoked skill fails closed cleanly inside executeClaimedRun via invalid_value", async () => {
+  const { BridgeError } = await import("../src/bridge.js");
+  const { executeClaimedRun } = await import("../src/worker/run.js");
+  const fake = makePlatform(makeProfile({
+    skills: [{ id: "def-a", name: "Default A", source: "default", instructions: "A." }],
+  }));
+  const built = await buildInitialSnapshot(buildInput(fake.platform));
+  const terminals: unknown[] = [];
+  await executeClaimedRun({
+    claim: {
+      run_id: built.snapshot.run_id,
+      lease_id: "lease_1",
+      fence: 1,
+      lease_expires_at: new Date(Date.now() + 60_000).toISOString(),
+    },
+    workRoot: tmpdir(),
+    bridge: {
+      snapshot: async () => built.snapshot,
+      renew: async () => ({
+        type: "renew.result",
+        protocol: PROTOCOL,
+        lease_expires_at: new Date(Date.now() + 60_000).toISOString(),
+        cancel_requested: false,
+      }),
+      modelStep: async () => {
+        throw new Error("must not execute model step");
+      },
+      toolBatch: async () => {
+        throw new Error("must not execute tool batch");
+      },
+      toolAdvance: async () => {
+        throw new Error("must not execute tool advance");
+      },
+      events: async () => ({
+        type: "events.result",
+        protocol: PROTOCOL,
+        accepted: 0,
+        latest_seq: 0,
+        confirmed_seq: 0,
+      }),
+      compaction: async () => {
+        throw new Error("must not execute compaction");
+      },
+      cancel: async () => ({
+        type: "cancel.result",
+        protocol: PROTOCOL,
+        status: "canceled",
+        already: false,
+      }),
+      terminal: async (_lease, input) => {
+        terminals.push(input);
+        return {
+          type: "terminal.result",
+          protocol: PROTOCOL,
+          status: input.status,
+          already: false,
+          duplicate: false,
+        };
+      },
+    },
+    resolveSystemPrompt: async () => {
+      throw new BridgeError("invalid_value", 'skill "revoked" is not admitted', false);
+    },
+  });
+  assert.equal(terminals.length, 1);
+  assert.deepEqual(terminals[0], {
+    status: "failed",
+    error: { code: "invalid_value", message: 'skill "revoked" is not admitted', retryable: false },
+  });
 });

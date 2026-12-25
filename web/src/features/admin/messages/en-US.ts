@@ -1619,6 +1619,7 @@ const messages = {
   'admin.skillCuration.notice.conflict': 'Conflict (409): configuration was updated elsewhere. Refresh and retry.',
   'admin.skillCuration.defaults.scopeLabel': 'Defaults scope',
   'admin.skillCuration.defaults.scope.global': 'Global',
+  'admin.skillCuration.defaults.scope.platform': 'Platform',
   'admin.skillCuration.defaults.scope.canvas': 'Canvas',
   'admin.skillCuration.defaults.scope.drama': 'Drama',
   'admin.skillCuration.defaults.loadFailed': 'Failed to load agent skill defaults.',
