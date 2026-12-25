@@ -180,7 +180,7 @@ func (t *T) Submit(ctx context.Context, principal api.Principal, submission api.
 		Prepared: prepared, Grant: grant, KeyHash: keyHash, Fingerprint: fingerprint,
 		Now: t.now().UTC(),
 	}
-	request := reserveRequestOf(principal.UserID, taskID, orderID, prepared.Reserve)
+	request := reserveRequestOf(principal.UserID, taskID, orderID, prepared)
 
 	wroteLocally := false
 	reservedOrderID, billingWrote, reserveErr := t.billing.Reserve(ctx, request, func(txn tx.Tx) error {
@@ -417,6 +417,17 @@ func normalizePrepared(prepared *api.Prepared, capability string) error {
 		prepared.TaskType = TypeForCapability(prepared.Capability)
 	}
 	prepared.Reserve.Capability = prepared.Capability
+	// The model/route facts are copied from the Prepared top-level facts. The
+	// Prepared top-level is authoritative: if the pre-filled Reserve already
+	// carried a non-empty fact that disagrees with Prepared, the Prepared value
+	// overwrites it. These carry key/id only; no display name is projected here.
+	prepared.Reserve.Model = prepared.Model
+	prepared.Reserve.LogicalModelID = prepared.LogicalModelID
+	prepared.Reserve.ChannelID = prepared.ChannelID
+	prepared.Reserve.ChannelModelID = prepared.ChannelModelID
+	// Quantity is a usage count fact carried from Prepared.Reserve unchanged:
+	// normalizePrepared does not default or backfill it, and a 0 stays 0. The
+	// non-image fixed quantity=1 rule belongs to the billing side, not intake.
 	if prepared.Reserve.Microcredits <= 0 && prepared.ChargeMicrocredits > 0 {
 		prepared.Reserve.Microcredits = prepared.ChargeMicrocredits
 	}
@@ -438,10 +449,20 @@ func normalizePrepared(prepared *api.Prepared, capability string) error {
 	return nil
 }
 
-func reserveRequestOf(userID, taskID, orderID string, snapshot api.ReserveSnapshot) api.ReserveRequest {
+func reserveRequestOf(userID, taskID, orderID string, prepared api.Prepared) api.ReserveRequest {
+	snapshot := prepared.Reserve
 	return api.ReserveRequest{
 		UserID: userID, OrderID: orderID, IdempotencyKey: "task:" + taskID,
 		Capability: snapshot.Capability, BillingMode: snapshot.BillingMode,
+		// Model/route facts were copied from the Prepared top-level by
+		// normalizePrepared; they carry key/id only, no display name.
+		Model:          snapshot.Model,
+		LogicalModelID: snapshot.LogicalModelID,
+		ChannelID:      snapshot.ChannelID,
+		ChannelModelID: snapshot.ChannelModelID,
+		// Quantity is a usage count fact carried through unchanged; intake does
+		// not default or rewrite it (0 stays 0).
+		Quantity:     snapshot.Quantity,
 		Microcredits: snapshot.Microcredits, ChargeLimitSet: snapshot.ChargeLimitSet,
 		ChargeLimitMicrocredits: snapshot.ChargeLimitMicrocredits, MultiplierBPS: snapshot.MultiplierBPS,
 		PriceTierID: snapshot.PriceTierID, PriceTierVersion: snapshot.PriceTierVersion,

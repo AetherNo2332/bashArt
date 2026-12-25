@@ -445,6 +445,31 @@ func (s *memoryStore) RequeueForRecovery(context.Context, string, string, time.T
 	return true, nil
 }
 
+func (s *memoryStore) CompleteRecovered(_ context.Context, taskID, _ string, resource api.Resource, _ time.Time, then func(tx.Tx) error) (bool, error) {
+	if then != nil {
+		if err := then(memoryTx{}); err != nil {
+			return false, err
+		}
+	}
+	snap, ok := s.tasks[taskID]
+	if !ok {
+		return false, nil
+	}
+	snap.Execution.Status = "succeeded"
+	snap.Execution.Stage = "completed"
+	snap.Resources = []api.Resource{resource}
+	s.tasks[taskID] = snap
+	return true, nil
+}
+
+func (s *memoryStore) ClaimRecovery(context.Context, string, string, time.Time, time.Duration) (bool, error) {
+	return true, nil
+}
+
+func (s *memoryStore) ReleaseRecoveryLease(context.Context, string, string) error {
+	return nil
+}
+
 type memorySink struct{ calls int }
 
 func (s *memorySink) Deliver(context.Context, string, string, api.Completion) error {
@@ -541,6 +566,7 @@ func defaultPrepared() api.Prepared {
 		ChargeMicrocredits: 1000, MultiplierBPS: 10000,
 		Reserve: api.ReserveSnapshot{
 			Capability: "image", BillingMode: "fixed", Microcredits: 1000,
+			Model: "mock-image", LogicalModelID: "model-1", ChannelID: "channel-1", ChannelModelID: "cm-1",
 			ChargeLimitSet: true, ChargeLimitMicrocredits: 1000, MultiplierBPS: 10000,
 			PriceTierID: "tier-1", PriceTierVersion: 3, UserGroup: "default", PriceCurrency: "CNY",
 			CurrencyRateMicrocredits: 10000, VideoFormulaTokens: 7, ReferenceVideoDurationMillis: 5000,
@@ -767,6 +793,8 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 		}
 		snapshot := api.ReserveSnapshot{
 			Capability: request.Capability, BillingMode: request.BillingMode, Microcredits: request.Microcredits,
+			Model: request.Model, LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID,
+			ChannelModelID: request.ChannelModelID, Quantity: request.Quantity,
 			ChargeLimitSet: request.ChargeLimitSet, ChargeLimitMicrocredits: request.ChargeLimitMicrocredits,
 			MultiplierBPS: request.MultiplierBPS, PriceTierID: request.PriceTierID, PriceTierVersion: request.PriceTierVersion,
 			UserGroup: request.UserGroup, PriceCurrency: request.PriceCurrency,
@@ -996,6 +1024,13 @@ func Run[T controlPlane](t *testing.T, newModule func(api.Deps) (T, error)) {
 			snap.Billing.Refunded != 50 || snap.Resources == nil || snap.Actions == nil ||
 			snap.Execution.Status != "queued" {
 			t.Fatalf("snapshot incomplete: %+v", snap)
+		}
+		// The read-only provider projection fields pass through the snapshot
+		// join untouched. The seeded fake records no upstream status and no poll
+		// observation count, so both stay at their zero values; the real
+		// attempts->poll_count derivation is covered by the store sqlite test.
+		if snap.Execution.PollCount != 0 || snap.Execution.ProviderStatus != "" {
+			t.Fatalf("unexpected provider projection: %+v", snap.Execution)
 		}
 		other := principal()
 		other.UserID = "user-2"

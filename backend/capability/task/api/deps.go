@@ -69,6 +69,15 @@ type MediaSalvage interface {
 	Salvage(ctx context.Context, req SalvageRequest) (SalvageResult, error)
 }
 
+// UpstreamQuery is the narrow provider read seam the administrator
+// query-upstream axis consumes: it looks up one upstream job by the frozen
+// task identity. The task capability never opens an upstream HTTP connection
+// itself. A nil port fails closed with ErrRecoveryUnavailable. The request /
+// result DTOs live in contract.go.
+type UpstreamQuery interface {
+	QueryTask(ctx context.Context, req UpstreamQueryRequest) (UpstreamQueryResult, error)
+}
+
 // wake is the post-commit notification seam. A wake failure never changes the
 // durable outcome; the worker still polls the durable task table. It is
 // reachable through Deps.Wake.
@@ -81,6 +90,15 @@ type wake interface {
 // Deps.Sinks.
 type sinkRouter interface {
 	Deliver(ctx context.Context, consumer, taskID string, completion Completion) error
+}
+
+// AuditSink is the governance audit seam. AppendTx appends one entry inside the
+// caller's open transaction; Append records one entry outside a transaction
+// (the recover-by-URL failure path has no open caller tx). capability/audit.Module
+// satisfies both.
+type AuditSink interface {
+	AppendTx(ctx context.Context, txn tx.Tx, entry auditmodel.Entry) error
+	Append(ctx context.Context, entry auditmodel.Entry) error
 }
 
 // Store is the persistence port the task module freezes into its composition.
@@ -148,6 +166,22 @@ type Store interface {
 	// inside the same transaction (audit write). moved is false when the task
 	// state was not recoverable.
 	RequeueForRecovery(ctx context.Context, taskID, actor string, now time.Time, then func(tx.Tx) error) (bool, error)
+	// CompleteRecovered seals a terminal failed/canceled task as succeeded with
+	// the registered salvaged resource. The guarded UPDATE migrates only
+	// failed/canceled rows; moved is false when a concurrent recovery or worker
+	// claimed the task first. then runs inside the same transaction (audit
+	// write).
+	CompleteRecovered(ctx context.Context, taskID, actor string, resource Resource, now time.Time, then func(tx.Tx) error) (bool, error)
+	// ClaimRecovery takes the administrator query-upstream recovery lease on a
+	// failed task. The guarded UPDATE migrates only failed rows whose previous
+	// recovery lease is free or expired; claimed is false when a concurrent
+	// recovery holds the lease or the task moved out of failed. It reuses the
+	// existing worker lease columns; the worker claim only touches queued/running
+	// rows, so the two leases never collide.
+	ClaimRecovery(ctx context.Context, taskID, owner string, now time.Time, lease time.Duration) (bool, error)
+	// ReleaseRecoveryLease clears the recovery lease only while owner still
+	// holds it; a stale or foreign owner leaves the lease untouched.
+	ReleaseRecoveryLease(ctx context.Context, taskID, owner string) error
 }
 
 // PolicyStore is the persistence slice for the task runtime policy
@@ -174,7 +208,8 @@ type Deps struct {
 	Sinks            sinkRouter
 	Recovery         RecoveryDecision
 	Salvage          MediaSalvage
-	Audit            auditmodel.Sink
+	Audit            AuditSink
+	UpstreamQuery    UpstreamQuery
 	Now              func() time.Time
 	NewID            func() (string, error)
 }

@@ -98,6 +98,7 @@ func New(deps api.Deps) (*Module, error) {
 	}
 	recoverySvc, err := recovery.New(recovery.Deps{
 		Store: deps.Store, Decision: deps.Recovery, Salvage: deps.Salvage, Audit: deps.Audit,
+		UpstreamQuery: deps.UpstreamQuery, Order: deps.Billing,
 		Now: deps.Now, NewID: deps.NewID,
 	})
 	if err != nil {
@@ -273,6 +274,23 @@ func (m *Module) AdminRecoverMedia(ctx context.Context, actor string, req api.Me
 // RecoverMediaBatch runs one batch of recovery actions with partial success.
 func (m *Module) RecoverMediaBatch(ctx context.Context, actor string, req api.MediaRecoveryBatchRequest) (api.MediaRecoveryBatchResult, error) {
 	return m.recovery.RecoverMediaBatch(ctx, actor, req)
+}
+
+// AdminRecoverMediaByURL runs one recover-by-URL action: the pasted upstream
+// media URL is ingested through the assets salvage seam, the refunded order is
+// closed by the explicit billing decision, and the task seals succeeded with
+// the registered resource. The actor comes from the admin gate.
+func (m *Module) AdminRecoverMediaByURL(ctx context.Context, actor string, req api.MediaRecoverByURLRequest) (api.MediaRecoverURLResult, error) {
+	return m.recovery.AdminRecoverMediaByURL(ctx, actor, req)
+}
+
+// AdminQueryUpstreamTask runs one administrator query-upstream action on a
+// failed video task: the frozen identity is looked up on the injected provider
+// seam; an upstream success is salvaged back into object storage and sealed
+// succeeded, other upstream states are reported as explicit non-recovered
+// results. The actor comes from the admin gate.
+func (m *Module) AdminQueryUpstreamTask(ctx context.Context, actor string, req api.MediaQueryUpstreamRequest) (api.MediaQueryUpstreamResult, error) {
+	return m.recovery.AdminQueryUpstreamTask(ctx, actor, req)
 }
 
 var _ api.ControlPlane = (*Module)(nil)

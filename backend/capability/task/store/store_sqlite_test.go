@@ -276,6 +276,18 @@ func TestSQLite_InsertReplayConflictAndClaimFence(t *testing.T) {
 	if err != nil || !ok || claim.Lease.Epoch != 2 || claim.Task.LeaseOwner != "worker-1" {
 		t.Fatalf("claim = %+v ok=%v err=%v", claim, ok, err)
 	}
+	// PollCount projects the persisted attempts counter after one claim; the
+	// task row has no upstream status fact, so ProviderStatus stays empty.
+	afterClaim, err := s.ReadTask(ctx, "task-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterClaim.Execution.PollCount != 1 {
+		t.Fatalf("poll_count = %d, want 1 (attempts)", afterClaim.Execution.PollCount)
+	}
+	if afterClaim.Execution.ProviderStatus != "" {
+		t.Fatalf("provider_status = %q, want empty (no upstream status fact source)", afterClaim.Execution.ProviderStatus)
+	}
 	if _, ok, err := s.ClaimNext(ctx, "workbench", "", "", "worker-2", now, time.Minute); err != nil || ok {
 		t.Fatalf("second claim before expiry: ok=%v err=%v", ok, err)
 	}

@@ -229,6 +229,11 @@ FROM tasks WHERE id = ?`, taskID)
 	}
 	snap.Execution.Progress = progress
 	snap.Execution.Attempts = attempts
+	// PollCount projects the only attempt counter persisted on the task row;
+	// ProviderStatus has no persisted upstream status fact on this row and
+	// stays "" (unknown) rather than being derived from provider_succeeded or
+	// the task stage.
+	snap.Execution.PollCount = attempts
 	snap.Execution.ProviderRequestID = providerRequestID
 	snap.Execution.Error = errText
 	snap.Execution.Unbilled = billingKind == "none"
@@ -1245,6 +1250,82 @@ SET status = 'failed', reason = reason, result_json = ?, updated_at = ? WHERE ke
 		errText, sqldb.TimeText(now), keyHash)
 	if err != nil {
 		return fmt.Errorf("task/store: mark recovery failed: %w", err)
+	}
+	return nil
+}
+
+// CompleteRecovered seals a failed task as succeeded with the salvaged resource
+// registered by the assets seam. The guarded UPDATE migrates only failed rows; a
+// canceled, running or otherwise moved task leaves moved=false and skips then.
+// The previous error text is cleared and the delivery state is reset for the
+// consumer sinks.
+func (s *S) CompleteRecovered(ctx context.Context, taskID, actor string, resource api.Resource, now time.Time, then func(tx.Tx) error) (bool, error) {
+	resultJSON, err := json.Marshal(struct {
+		Resources []api.Resource `json:"resources"`
+	}{Resources: []api.Resource{resource}})
+	if err != nil {
+		return false, err
+	}
+	moved := false
+	err = s.db.Atomic(ctx, func(txn tx.Tx) error {
+		affected, err := txn.Exec(ctx, `UPDATE tasks SET
+ status = 'succeeded', stage = 'completed', progress = 100, result_json = ?,
+ error_text = '', completed_at = ?, lease_owner = '', lease_expires_at = NULL,
+ provider_succeeded = 1, result_persist_failed = 0,
+ delivery_state = 'pending', delivery_attempts = 0, delivery_next_attempt_at = ?,
+ delivery_lease_owner = '', delivery_lease_expires_at = NULL, delivery_last_error = '', delivered_at = '',
+ updated_at = ?
+ WHERE id = ? AND status = 'failed'`,
+			string(resultJSON), sqldb.TimeText(now), sqldb.TimeText(now), sqldb.TimeText(now), taskID)
+		if err != nil {
+			return fmt.Errorf("task/store: complete recovered: %w", err)
+		}
+		if affected == 0 {
+			return nil
+		}
+		if then != nil {
+			if err := then(txn); err != nil {
+				return err
+			}
+		}
+		moved = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return moved, nil
+}
+
+// ClaimRecovery takes the administrator query-upstream recovery lease on a
+// failed task. The guarded UPDATE migrates only failed rows whose previous
+// recovery lease is free or expired; claimed is false when a concurrent
+// recovery holds the lease or the task moved out of failed. It reuses the
+// existing worker lease columns; the worker claim only touches queued/running
+// rows, so the two leases never collide.
+func (s *S) ClaimRecovery(ctx context.Context, taskID, owner string, now time.Time, lease time.Duration) (bool, error) {
+	if strings.TrimSpace(taskID) == "" || strings.TrimSpace(owner) == "" {
+		return false, fmt.Errorf("%w: recovery claim requires task id and owner", api.ErrInvalid)
+	}
+	dialect := sqldb.DialectOf(s.db)
+	nowStamp := sqldb.TimeText(now)
+	affected, err := s.db.Exec(ctx, `UPDATE tasks SET lease_owner = ?, lease_expires_at = ?, updated_at = ?
+WHERE id = ? AND status = 'failed'
+  AND (lease_owner = '' OR lease_expires_at IS NULL OR lease_expires_at = '' OR `+sqldb.TimeBefore("lease_expires_at", dialect)+`)`,
+		owner, sqldb.TimeText(now.Add(lease)), nowStamp, taskID, nowStamp)
+	if err != nil {
+		return false, fmt.Errorf("task/store: claim recovery: %w", err)
+	}
+	return affected > 0, nil
+}
+
+// ReleaseRecoveryLease clears the recovery lease only while owner still holds
+// it; a stale or foreign owner leaves the lease untouched.
+func (s *S) ReleaseRecoveryLease(ctx context.Context, taskID, owner string) error {
+	_, err := s.db.Exec(ctx, `UPDATE tasks SET lease_owner = '', lease_expires_at = NULL, updated_at = ?
+WHERE id = ? AND lease_owner = ?`, sqldb.TimeText(s.now().UTC()), taskID, owner)
+	if err != nil {
+		return fmt.Errorf("task/store: release recovery lease: %w", err)
 	}
 	return nil
 }

@@ -143,9 +143,29 @@ type PrepareRequest struct {
 // validated at billing's big.Int boundary; Capability/BillingMode/UserGroup/
 // PriceTier*/PriceCurrency are the rest of billing.ReserveRequest's price
 // snapshot.
+//
+// The four model/route facts below store key/id only, never a display name:
+// Model is the provider/model key, LogicalModelID/ChannelID/ChannelModelID are
+// the frozen routing ids. They are copied from the Prepared top-level facts so
+// billing can persist and project them without interpreting the submission.
 type ReserveSnapshot struct {
-	Capability                       string `json:"capability"`
-	BillingMode                      string `json:"billing_mode"`
+	Capability  string `json:"capability"`
+	BillingMode string `json:"billing_mode"`
+	// Model is the provider/model key (Prepared.Model); key/id only, no display
+	// name.
+	Model string `json:"model,omitempty"`
+	// LogicalModelID is the frozen logical model id; key/id only.
+	LogicalModelID string `json:"logical_model_id,omitempty"`
+	// ChannelID is the frozen channel id; key/id only.
+	ChannelID string `json:"channel_id,omitempty"`
+	// ChannelModelID is the frozen channel model id; key/id only.
+	ChannelModelID string `json:"channel_model_id,omitempty"`
+	// Quantity is the persisted billable usage fact (image count for a fixed
+	// image order). 0 means not provided / unknown and must never be defaulted
+	// to 1; non-image callers may leave 0 (the non-image fixed quantity=1 rule
+	// lives on the billing side, this DTO fabricates no count). It carries a
+	// count fact only, never a display label.
+	Quantity                         int64  `json:"quantity,omitempty"`
 	Microcredits                     int64  `json:"microcredits"`
 	ChargeLimitSet                   bool   `json:"charge_limit_set"`
 	ChargeLimitMicrocredits          int64  `json:"charge_limit_microcredits"`
@@ -170,11 +190,23 @@ type ReserveSnapshot struct {
 // callers can build the request with an ordinary struct literal; the Orders
 // port receives the Then callback as a separate argument, never in this DTO.
 type ReserveRequest struct {
-	UserID                           string `json:"user_id"`
-	OrderID                          string `json:"order_id"`
-	IdempotencyKey                   string `json:"idempotency_key"`
-	Capability                       string `json:"capability"`
-	BillingMode                      string `json:"billing_mode"`
+	UserID         string `json:"user_id"`
+	OrderID        string `json:"order_id"`
+	IdempotencyKey string `json:"idempotency_key"`
+	Capability     string `json:"capability"`
+	BillingMode    string `json:"billing_mode"`
+	// Model is the provider/model key carried from Prepared.Model; key/id only,
+	// no display name.
+	Model string `json:"model,omitempty"`
+	// LogicalModelID/ChannelID/ChannelModelID are the frozen routing ids carried
+	// from Prepared; key/id only, no display name.
+	LogicalModelID string `json:"logical_model_id,omitempty"`
+	ChannelID      string `json:"channel_id,omitempty"`
+	ChannelModelID string `json:"channel_model_id,omitempty"`
+	// Quantity duplicates the ReserveSnapshot count fact: billable usage count
+	// (image count for fixed image). 0 = not provided / unknown, never defaulted
+	// to 1; non-image fixed quantity=1 is decided on the billing side.
+	Quantity                         int64  `json:"quantity,omitempty"`
 	Microcredits                     int64  `json:"microcredits"`
 	ChargeLimitSet                   bool   `json:"charge_limit_set"`
 	ChargeLimitMicrocredits          int64  `json:"charge_limit_microcredits"`
@@ -281,6 +313,19 @@ type Execution struct {
 	DeliveryState        string    `json:"delivery_state,omitempty"`
 	DeliveryAttempts     int       `json:"delivery_attempts,omitempty"`
 	DeliveryLastError    string    `json:"delivery_last_error,omitempty"`
+	// ProviderStatus is the upstream provider job status recorded by the worker
+	// (e.g. pending/processing/succeeded/failed). The task row persists no such
+	// upstream status fact yet: tasks.poll_state_json is a dormant column and
+	// generation's PollState.Status is held in memory only. It therefore stays ""
+	// ("unknown") and is never derived from provider_succeeded or the task stage;
+	// the upstream status fact source has to be added by the worker/generation
+	// side before this field can project a real value.
+	ProviderStatus string `json:"provider_status,omitempty"`
+	// PollCount projects the persisted tasks.attempts counter (worker claim /
+	// reclaim rounds). The task row has no separate upstream-poll observation
+	// counter, so this is the available attempt fact, not a count of upstream
+	// observations.
+	PollCount int `json:"poll_count,omitempty"`
 }
 
 // Billing is the order projection joined into the task snapshot.
@@ -539,8 +584,26 @@ const (
 // result and metadata-key constants; this package declares its own target_type
 // and action strings so no bare literal appears at an audit write site.
 const (
-	AuditTargetTypeTask     = "task"
-	AuditActionMediaRecover = "task.media_recover"
+	AuditTargetTypeTask           = "task"
+	AuditActionMediaRecover       = "task.media_recover"
+	AuditActionMediaRecoverURL    = "task.media_recover_url"
+	AuditActionMediaQueryUpstream = "task.media_query_upstream"
+
+	// MetadataRecoverySourceURL and MetadataRecoveryError are the capability-owned
+	// audit metadata keys for the recover-by-URL axis: the redacted source URL
+	// (scheme/host/path only, no userinfo/query/fragment) and the classified
+	// failure code.
+	MetadataRecoverySourceURL = "source_url"
+	MetadataRecoveryError     = "error"
+
+	// MetadataQueryUpstreamProviderStatus, Stage and ProviderRequestID are the
+	// capability-owned audit metadata keys for the query-upstream axis: the
+	// normalized upstream job status, the upstream stage, and the frozen
+	// provider request identity. The raw upstream body, media URL query string
+	// and credentials never reach the ledger.
+	MetadataQueryUpstreamProviderStatus    = "provider_status"
+	MetadataQueryUpstreamProviderStage     = "provider_stage"
+	MetadataQueryUpstreamProviderRequestID = "provider_request_id"
 )
 
 // MediaRecoveryRequest is one administrator recovery action on a single task.
@@ -572,6 +635,30 @@ type MediaRecoveryBatchRequest struct {
 	Items []MediaRecoveryRequest `json:"items"`
 }
 
+// Stable receipt codes for the recovery/query-upstream batch answer. These are
+// the fixed vocabulary carried in MediaRecoveryReceipt.Error and mirrored by
+// downstream admin surfaces; do not rewrite the literal values. The audit and
+// receipt layer maps the classified error sentinels onto these codes; callers
+// branch on the sentinel, not on the code string.
+const (
+	// RecoveryErrorCodeIdempotencyConflict marks a reused idempotency key with a
+	// mismatched fingerprint.
+	RecoveryErrorCodeIdempotencyConflict = "task.recovery_idempotency_conflict"
+	// RecoveryErrorCodeStateConflict marks a task whose state does not allow the
+	// recovery action.
+	RecoveryErrorCodeStateConflict = "task.recovery_state_conflict"
+	// RecoveryErrorCodeNotFound marks the referenced task/order not found.
+	RecoveryErrorCodeNotFound = "task.not_found"
+	// RecoveryErrorCodeInvalid marks an invalid request (missing/illegal
+	// decision, amount, reason or missing required fact, including the refunded
+	// decision required case).
+	RecoveryErrorCodeInvalid = "task.invalid"
+	// RecoveryErrorCodeUnavailable marks a dependency or port being unavailable.
+	RecoveryErrorCodeUnavailable = "task.recovery_unavailable"
+	// RecoveryErrorCodeInternal is the fallback for any unmapped failure.
+	RecoveryErrorCodeInternal = "task.internal"
+)
+
 // MediaRecoveryReceipt is one per-task receipt in the batch answer. Exactly
 // one of Result and Error is populated: Error holds the classified code when
 // that item failed; the batch itself still returns 200 with partial success.
@@ -585,6 +672,98 @@ type MediaRecoveryReceipt struct {
 // nil (an empty batch is an invalid request, not an empty answer).
 type MediaRecoveryBatchResult struct {
 	Items []MediaRecoveryReceipt `json:"items"`
+}
+
+// MediaRecoverByURLRequest is one administrator recover-by-URL action: the
+// pasted upstream media URL is copied into object storage through the injected
+// assets salvage seam, the refunded order is closed by the explicit billing
+// decision, and the terminal task is sealed succeeded with the registered
+// resource. The task capability never opens an upstream HTTP connection itself;
+// the URL is only validated here and handed to the salvage port.
+type MediaRecoverByURLRequest struct {
+	TaskID             string `json:"task_id"`
+	SourceURL          string `json:"source_url"`
+	Decision           string `json:"decision"`
+	AmountMicrocredits int64  `json:"amount_microcredits,omitempty"`
+	Reason             string `json:"reason"`
+	IdempotencyKey     string `json:"idempotency_key,omitempty"`
+}
+
+// MediaRecoverURLResult is the classified outcome of one recover-by-URL action.
+// Replayed is true when a stored idempotency record or an already succeeded
+// task answered the call without a second decision, salvage or task write.
+type MediaRecoverURLResult struct {
+	TaskID   string   `json:"task_id"`
+	OrderID  string   `json:"order_id,omitempty"`
+	Status   string   `json:"status"` // recovered | replayed
+	Replayed bool     `json:"replayed"`
+	Resource Resource `json:"resource,omitempty"`
+}
+
+// MediaQueryUpstreamRequest is one administrator query-upstream action: the
+// frozen task is looked up on the upstream provider, and when the upstream
+// job already succeeded its media is salvaged back into object storage and the
+// terminal task is sealed succeeded. Decision, AmountMicrocredits and Reason
+// are only carried when the task's billing order was refunded; a non-refunded
+// task refuses any decision. The actor never travels in the request body.
+type MediaQueryUpstreamRequest struct {
+	TaskID             string `json:"task_id"`
+	Decision           string `json:"decision,omitempty"`
+	AmountMicrocredits int64  `json:"amount_microcredits,omitempty"`
+	Reason             string `json:"reason,omitempty"`
+	IdempotencyKey     string `json:"idempotency_key,omitempty"`
+}
+
+// MediaQueryUpstreamResult is the classified outcome of one query-upstream
+// action. UpstreamStatus is the normalized upstream job status
+// (pending/processing/succeeded/failed/cancelled/not_found); not_found means
+// the upstream record no longer exists — an explicit query conclusion, not a
+// dependency failure. TaskStatus is the durable task status. Recovered is true
+// when the task was sealed succeeded by this call; Replayed is true when a
+// stored idempotency record or an already succeeded task answered without a
+// second query, salvage or task write.
+type MediaQueryUpstreamResult struct {
+	TaskID         string    `json:"task_id"`
+	OrderID        string    `json:"order_id,omitempty"`
+	UpstreamStatus string    `json:"upstream_status"`
+	TaskStatus     string    `json:"task_status"`
+	Recovered      bool      `json:"recovered"`
+	Replayed       bool      `json:"replayed"`
+	Resource       *Resource `json:"resource,omitempty"`
+}
+
+// UpstreamQueryRequest is the frozen task identity the injected provider query
+// seam needs to look up the upstream job. The task capability owns no upstream
+// route or protocol fact; these values are the frozen submission facts.
+type UpstreamQueryRequest struct {
+	ChannelID         string
+	Model             string
+	Protocol          string
+	Capability        string
+	TaskType          string
+	Operation         string
+	ProviderRequestID string
+}
+
+// UpstreamQueryMedia is one media entry returned by the upstream job lookup.
+// URL is the upstream fetch address; the task side never opens it itself.
+type UpstreamQueryMedia struct {
+	URL      string
+	Kind     string
+	Role     string
+	MIMEType string
+	Name     string
+	Order    int
+}
+
+// UpstreamQueryResult is the upstream job facts returned by the query seam.
+// Status is normalized by the task axis to its own vocabulary; Media carries
+// the produced upstream entries.
+type UpstreamQueryResult struct {
+	Status  string
+	Stage   string
+	Message string
+	Media   []UpstreamQueryMedia
 }
 
 // SalvageRequest carries the durable task facts the assets salvage seam needs
@@ -636,4 +815,6 @@ type RecoveryRecord struct {
 type MediaRecoveryAdmin interface {
 	AdminRecoverMedia(ctx context.Context, actor string, req MediaRecoveryRequest) (MediaRecoveryResult, error)
 	RecoverMediaBatch(ctx context.Context, actor string, req MediaRecoveryBatchRequest) (MediaRecoveryBatchResult, error)
+	AdminRecoverMediaByURL(ctx context.Context, actor string, req MediaRecoverByURLRequest) (MediaRecoverURLResult, error)
+	AdminQueryUpstreamTask(ctx context.Context, actor string, req MediaQueryUpstreamRequest) (MediaQueryUpstreamResult, error)
 }

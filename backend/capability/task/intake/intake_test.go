@@ -117,6 +117,7 @@ type fakePreparer struct {
 func fullReserve() api.ReserveSnapshot {
 	return api.ReserveSnapshot{
 		Capability: "image", BillingMode: "fixed", Microcredits: 1000,
+		Model: "mock-image", LogicalModelID: "model-1", ChannelID: "channel-1", ChannelModelID: "cm-1",
 		ChargeLimitSet: true, ChargeLimitMicrocredits: 1000, MultiplierBPS: 10000,
 		PriceTierID: "tier-1", PriceTierVersion: 3, UserGroup: "default", PriceCurrency: "CNY",
 		CurrencyRateMicrocredits: 10000, VideoFormulaTokens: 7, ReferenceVideoDurationMillis: 5000,
@@ -254,6 +255,8 @@ func intakeSubmission() api.Submission {
 func reserveRequestSnapshot(request api.ReserveRequest) api.ReserveSnapshot {
 	return api.ReserveSnapshot{
 		Capability: request.Capability, BillingMode: request.BillingMode, Microcredits: request.Microcredits,
+		Model: request.Model, LogicalModelID: request.LogicalModelID, ChannelID: request.ChannelID,
+		ChannelModelID: request.ChannelModelID, Quantity: request.Quantity,
 		ChargeLimitSet: request.ChargeLimitSet, ChargeLimitMicrocredits: request.ChargeLimitMicrocredits,
 		MultiplierBPS: request.MultiplierBPS, PriceTierID: request.PriceTierID, PriceTierVersion: request.PriceTierVersion,
 		UserGroup: request.UserGroup, PriceCurrency: request.PriceCurrency,
@@ -315,6 +318,85 @@ func TestSubmit_CommitsInsideReserveCallbackAndProtectsSecrets(t *testing.T) {
 	if draft.Prepared.Reserve != fullReserve() || draft.Prepared.ChargeMicrocredits != 1000 ||
 		draft.Prepared.MultiplierBPS != 10000 {
 		t.Fatalf("draft prepared snapshot = %+v", draft.Prepared)
+	}
+}
+
+// The reserve request carries the Prepared top-level model/route facts, and the
+// Prepared top-level wins over any disagreeing fact pre-filled on the snapshot.
+func TestSubmit_ReserveRequestCarriesPreparedModelRouteFacts(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	// Pre-fill disagreeing facts on the snapshot; the Prepared top-level must
+	// overwrite them when the snapshot is normalized.
+	prepared.Reserve.Model = "stale-snapshot-model"
+	prepared.Reserve.ChannelModelID = "stale-cm"
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Model != "mock-image" || req.LogicalModelID != "model-1" ||
+		req.ChannelID != "channel-1" || req.ChannelModelID != "cm-1" {
+		t.Fatalf("reserve request facts = %+v", req)
+	}
+}
+
+// The reserve request carries the Prepared.Reserve Quantity count fact unchanged:
+// a non-zero image count reaches the billing seam, and the draft keeps it too.
+func TestSubmit_ReserveRequestCarriesQuantity(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	prepared.Reserve.Quantity = 3
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Quantity != 3 {
+		t.Fatalf("reserve request quantity = %d, want 3", req.Quantity)
+	}
+	if draft := f.store.lastDraft; draft.Prepared.Reserve.Quantity != 3 {
+		t.Fatalf("draft reserve quantity = %d, want 3", draft.Prepared.Reserve.Quantity)
+	}
+}
+
+// Quantity 0 (not provided / unknown) is carried through as 0: intake does not
+// default or backfill a 1.
+func TestSubmit_ReserveRequestKeepsQuantityZeroWhenUnknown(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := fakePrepared()
+	prepared.Reserve.Quantity = 0
+	f.prep.out = prepared
+	if _, err := f.svc.Submit(context.Background(), intakePrincipal(), intakeSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	req := f.billing.lastRequest
+	if req.Quantity != 0 {
+		t.Fatalf("reserve request quantity = %d, want 0", req.Quantity)
+	}
+}
+
+// The unbilled control lease path must clear the whole Reserve snapshot, model
+// facts included, and never reach billing.
+func TestSubmitControlLease_ClearsReserveModelFacts(t *testing.T) {
+	f := intakeFixture(t)
+	prepared := controlPrepared()
+	prepared.Model = "control-model"
+	prepared.LogicalModelID = "control-logical"
+	prepared.ChannelID = "control-channel"
+	prepared.ChannelModelID = "control-cm"
+	f.prep.out = prepared
+	if _, err := f.svc.SubmitControlLease(context.Background(), intakePrincipal(), controlSubmission()); err != nil {
+		t.Fatal(err)
+	}
+	draft := f.store.lastDraft
+	if draft.Prepared.Reserve.Model != "" || draft.Prepared.Reserve.LogicalModelID != "" ||
+		draft.Prepared.Reserve.ChannelID != "" || draft.Prepared.Reserve.ChannelModelID != "" ||
+		draft.Prepared.Reserve.Quantity != 0 {
+		t.Fatalf("control lease reserve facts = %+v", draft.Prepared.Reserve)
+	}
+	if f.billing.reserveCalls != 0 {
+		t.Fatalf("control lease reached billing: reserve=%d", f.billing.reserveCalls)
 	}
 }
 

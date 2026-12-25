@@ -44,6 +44,10 @@ type (
 	MediaRecoveryBatchResult  = api.MediaRecoveryBatchResult
 	MediaRecoveryReceipt      = api.MediaRecoveryReceipt
 	MediaRecoveryAdmin        = api.MediaRecoveryAdmin
+	MediaRecoverByURLRequest  = api.MediaRecoverByURLRequest
+	MediaRecoverURLResult     = api.MediaRecoverURLResult
+	MediaQueryUpstreamRequest = api.MediaQueryUpstreamRequest
+	MediaQueryUpstreamResult  = api.MediaQueryUpstreamResult
 	SalvageRequest            = api.SalvageRequest
 	SalvageResult             = api.SalvageResult
 )

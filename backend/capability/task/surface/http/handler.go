@@ -55,8 +55,10 @@ const (
 // write routes: one terminal task re-run (/admin/tasks/{id}/recover), or a
 // partial-success batch (/admin/tasks/recover-batch).
 const (
-	adminRecoverBatchPath = "/admin/tasks/recover-batch"
-	adminRecoverSegment   = "recover"
+	adminRecoverBatchPath     = "/admin/tasks/recover-batch"
+	adminRecoverSegment       = "recover"
+	adminRecoverURLSegment    = "recover-url"
+	adminQueryUpstreamSegment = "query-upstream"
 )
 
 // Tasks is the task capability contract the surface projects. *task.Module
@@ -151,8 +153,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(path, adminTasksPath+"/") {
 		rest := strings.TrimPrefix(path, adminTasksPath+"/")
 		parts := strings.Split(rest, "/")
-		if len(parts) == 2 && parts[1] == adminRecoverSegment {
-			h.adminRecover(w, r, parts[0])
+		if len(parts) == 2 && (parts[1] == adminRecoverSegment || parts[1] == adminRecoverURLSegment || parts[1] == adminQueryUpstreamSegment) {
+			h.adminRecover(w, r, parts[0], parts[1])
 			return
 		}
 		h.routeNotFound(w)
@@ -372,8 +374,9 @@ func (h *Handler) recoveryReady(w http.ResponseWriter) bool {
 // adminRecover runs one administrator recovery action on a terminal task. The
 // actor resolves from the shared auth-first admin gate; the body never names an
 // actor. The task id comes from the path; the body carries only the decision,
-// optional amount, reason and optional idempotency key.
-func (h *Handler) adminRecover(w http.ResponseWriter, r *http.Request, taskID string) {
+// optional amount, reason and optional idempotency key. The recover-url segment
+// additionally carries the pasted upstream source URL.
+func (h *Handler) adminRecover(w http.ResponseWriter, r *http.Request, taskID, segment string) {
 	actor, ok := h.adminPolicyActor(w, r)
 	if !ok {
 		return
@@ -385,27 +388,54 @@ func (h *Handler) adminRecover(w http.ResponseWriter, r *http.Request, taskID st
 	if !h.recoveryReady(w) {
 		return
 	}
-	var body struct {
-		Decision           string `json:"decision"`
-		AmountMicrocredits int64  `json:"amount_microcredits"`
-		Reason             string `json:"reason"`
-		IdempotencyKey     string `json:"idempotency_key"`
+	switch segment {
+	case adminRecoverURLSegment:
+		var body api.MediaRecoverByURLRequest
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		body.TaskID = strings.TrimSpace(taskID)
+		result, err := h.recovery.AdminRecoverMediaByURL(r.Context(), actor, body)
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	case adminQueryUpstreamSegment:
+		var body api.MediaQueryUpstreamRequest
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		body.TaskID = strings.TrimSpace(taskID)
+		result, err := h.recovery.AdminQueryUpstreamTask(r.Context(), actor, body)
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
+	default:
+		var body struct {
+			Decision           string `json:"decision"`
+			AmountMicrocredits int64  `json:"amount_microcredits"`
+			Reason             string `json:"reason"`
+			IdempotencyKey     string `json:"idempotency_key"`
+		}
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		result, err := h.recovery.AdminRecoverMedia(r.Context(), actor, api.MediaRecoveryRequest{
+			TaskID:             strings.TrimSpace(taskID),
+			Decision:           body.Decision,
+			AmountMicrocredits: body.AmountMicrocredits,
+			Reason:             body.Reason,
+			IdempotencyKey:     body.IdempotencyKey,
+		})
+		if err != nil {
+			writeClassified(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	}
-	if !decodeJSON(w, r, &body) {
-		return
-	}
-	result, err := h.recovery.AdminRecoverMedia(r.Context(), actor, api.MediaRecoveryRequest{
-		TaskID:             strings.TrimSpace(taskID),
-		Decision:           body.Decision,
-		AmountMicrocredits: body.AmountMicrocredits,
-		Reason:             body.Reason,
-		IdempotencyKey:     body.IdempotencyKey,
-	})
-	if err != nil {
-		writeClassified(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
 }
 
 // adminRecoverBatch runs one batch of recovery actions with partial success.
