@@ -635,6 +635,240 @@
       "required": ["input_tokens", "output_tokens"],
       "type": "object"
     },
+    "HelloFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "agentloop/v1"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "hello"
+        }
+      },
+      "required": ["type", "rpc_id", "protocol"],
+      "type": "object"
+    },
+    "HelloOkFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/LoopCapabilities"
+        },
+        "protocol": {
+          "const": "agentloop/v1"
+        },
+        "provider_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "hello_ok"
+        }
+      },
+      "required": ["type", "rpc_id", "protocol", "provider_id", "capabilities"],
+      "type": "object"
+    },
+    "RunStartFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "host_compaction_available": {
+          "type": "boolean"
+        },
+        "input": {
+          "$ref": "#/$defs/LoopRunInput"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "run_start"
+        }
+      },
+      "required": ["type", "rpc_id", "input"],
+      "type": "object"
+    },
+    "ModelTurnFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/ModelTurnInput"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "model_turn"
+        }
+      },
+      "required": ["type", "rpc_id", "input"],
+      "type": "object"
+    },
+    "ExecuteToolFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/ExecuteToolInput"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "execute_tool"
+        }
+      },
+      "required": ["type", "rpc_id", "input"],
+      "type": "object"
+    },
+    "CompactFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/CompactionRequest"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "compact"
+        }
+      },
+      "required": ["type", "rpc_id", "request"],
+      "type": "object"
+    },
+    "RpcResultFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "model_turn"
+                },
+                "value": {
+                  "$ref": "#/$defs/ModelTurnResult"
+                }
+              },
+              "required": ["kind", "value"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "execute_tool"
+                },
+                "value": {
+                  "$ref": "#/$defs/ToolResult"
+                }
+              },
+              "required": ["kind", "value"],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "const": "compact"
+                },
+                "ok": {
+                  "const": true
+                }
+              },
+              "required": ["kind", "ok"],
+              "type": "object"
+            }
+          ]
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "rpc_result"
+        }
+      },
+      "required": ["type", "rpc_id", "result"],
+      "type": "object"
+    },
+    "RpcErrorFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/RpcError"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "rpc_error"
+        }
+      },
+      "required": ["type", "rpc_id", "error"],
+      "type": "object"
+    },
+    "AbortFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "abort"
+        }
+      },
+      "required": ["type", "rpc_id"],
+      "type": "object"
+    },
+    "RunOutcomeFrame": {
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/LoopOutcome"
+        },
+        "rpc_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "type": {
+          "const": "run_outcome"
+        }
+      },
+      "required": ["type", "rpc_id", "outcome"],
+      "type": "object"
+    },
+    "RpcFrame": {
+      "oneOf": [
+        { "$ref": "#/$defs/HelloFrame" },
+        { "$ref": "#/$defs/HelloOkFrame" },
+        { "$ref": "#/$defs/RunStartFrame" },
+        { "$ref": "#/$defs/ModelTurnFrame" },
+        { "$ref": "#/$defs/ExecuteToolFrame" },
+        { "$ref": "#/$defs/CompactFrame" },
+        { "$ref": "#/$defs/RpcResultFrame" },
+        { "$ref": "#/$defs/RpcErrorFrame" },
+        { "$ref": "#/$defs/AbortFrame" },
+        { "$ref": "#/$defs/RunOutcomeFrame" }
+      ]
+    },
     "AssetPart": {
       "additionalProperties": false,
       "properties": {

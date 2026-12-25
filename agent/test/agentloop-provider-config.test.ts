@@ -21,11 +21,12 @@ const runtimeBase = {
   BASHART_AGENT_WORKER_ID: "node-worker-1",
 };
 
-test("agentloop provider config: worker defaults to pi and rejects unknown ids", () => {
+test("agentloop provider config: worker defaults to pi-process and rejects unknown ids", () => {
   const config = readWorkerConfig(workerBase);
   assert.ok(config);
-  assert.equal(config.loopProvider, "pi");
+  assert.equal(config.loopProvider, "pi-process");
   assert.equal(readWorkerConfig({ ...workerBase, BASHART_AGENT_LOOP_PROVIDER: "pi" })?.loopProvider, "pi");
+  assert.equal(readWorkerConfig({ ...workerBase, BASHART_AGENT_LOOP_PROVIDER: "pi-process" })?.loopProvider, "pi-process");
   assert.throws(
     () => readWorkerConfig({ ...workerBase, BASHART_AGENT_LOOP_PROVIDER: "not-a-provider" }),
     (error: unknown) =>
@@ -35,11 +36,12 @@ test("agentloop provider config: worker defaults to pi and rejects unknown ids",
   );
 });
 
-test("agentloop provider config: scheduler defaults to pi and rejects unknown ids", () => {
+test("agentloop provider config: scheduler defaults to pi-process and rejects unknown ids", () => {
   const config = readSchedulerConfig(runtimeBase);
   assert.ok(config);
-  assert.equal(config.loopProvider, "pi");
+  assert.equal(config.loopProvider, "pi-process");
   assert.equal(readSchedulerConfig({ ...runtimeBase, BASHART_AGENT_LOOP_PROVIDER: "pi" })?.loopProvider, "pi");
+  assert.equal(readSchedulerConfig({ ...runtimeBase, BASHART_AGENT_LOOP_PROVIDER: "pi-process" })?.loopProvider, "pi-process");
   assert.equal(isNodeRuntimeConfigured({ BASHART_AGENT_LOOP_PROVIDER: "pi" }), true);
   assert.throws(
     () => readSchedulerConfig({ ...runtimeBase, BASHART_AGENT_LOOP_PROVIDER: "not-a-provider" }),
@@ -50,13 +52,13 @@ test("agentloop provider config: scheduler defaults to pi and rejects unknown id
   );
 });
 
-test("agentloop provider config: default wiring injects the Pi loop provider factory result", () => {
+test("agentloop provider config: default wiring injects the process Pi loop provider factory result", () => {
   const wiring = createNodeRuntimeWiring({
     ...runtimeBase,
     BASHART_AGENT_PRIVATE_PORT: "18081",
   });
   assert.ok(wiring.loopProvider);
-  assert.equal(wiring.loopProvider.id, "pi");
+  assert.equal(wiring.loopProvider.id, "pi-process");
   assert.deepEqual(wiring.loopProvider.capabilities, {
     tool_ordering: "sequential",
     durable_session: "none",
@@ -69,6 +71,8 @@ test("agentloop provider config: default wiring injects the Pi loop provider fac
 test("agentloop provider registry: config id selects through one fail-closed switch", () => {
   const created = createLoopProvider("pi");
   assert.equal(created.id, "pi");
+  const processProvider = createLoopProvider("pi-process");
+  assert.equal(processProvider.id, "pi-process");
   const fake: LoopProvider = {
     id: "selected-by-registry",
     capabilities: created.capabilities,
@@ -77,6 +81,7 @@ test("agentloop provider registry: config id selects through one fail-closed swi
     },
   };
   assert.equal(createLoopProvider("pi", { pi: () => fake }), fake);
+  assert.equal(createLoopProvider("pi-process", { "pi-process": () => fake }), fake);
   assert.throws(
     () => createLoopProvider("unknown" as never),
     /unsupported loop provider/,

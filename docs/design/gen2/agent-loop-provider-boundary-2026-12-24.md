@@ -1,7 +1,7 @@
 # Agent Loop 提供方边界（可替换 loop 的预先架构）
 
 - 日期：2026-12-24（Asia/Shanghai）
-- 状态：**【新·目标】设计裁决（AL-01 / AL-02 Phase 0 / AL-03 / AL-05 已按 PR #53 落地口径裁决；AL-04 及 Phase 1 跨进程形态待后续）**——本文定义目标边界与施工约束，Phase 0 实现见 PR #53（`agent/loop-provider-phase0`，OPEN）
+- 状态：**【新·目标】设计裁决（AL-01~05 已裁决；Phase 0 / Phase 0.5 / Phase 1 已落地）**——本文定义目标边界与施工约束，Phase 0 见 PR #53，Phase 0.5 见 PR #54，Phase 1 跨进程 provider 见 `agent/loop-provider-phase1`（默认 `pi-process` over stdio NDJSON；显式 `pi` 保留进程内模式）
 - 适用：`agent/` Node Agent Worker 与其内部 agent loop
 - 现行归属（不改）：`docs/greenfield/04-r02b-agent-worker-process-migration.md`（Node/TS Pi Worker 独占调度/管理/12 表存储，Go 保留 `/agent/*` 网关与 `/internal/platform/agent/v1/*`）
 - 关联：`docs/design/gen2/agent-sdk-v2.md`、`docs/design/gen2/declaration-ledger.md`（DEBT-R02B-01）
@@ -173,7 +173,7 @@ agent/src/worker/          # 保留：run 生命周期协调（lease keeper、sn
 | 阶段 | 内容 | 行为变化 | 退出条件 |
 | --- | --- | --- | --- |
 | **Phase 0（本文对应的首个施工）** | 中性契约类型 + 宿主侧搬家 + `LoopProvider` 接口 + 现有 Pi 以 in-process provider 接入 + import 隔离守卫 + provider 无关契约测试 | **无**（不换 loop、不跨进程、不改 Go/协议/表） | 现有 `agent/test/**` 全绿且断言未放宽；两份既有 `cases.json` 字节不变；无 Go/DB/公共 API 改动；Pi import 隔离守卫绿；`go run ./scripts/arch` 无新增（本阶段不碰后端） |
-| **Phase 1** | provider 跨进程化：Node 宿主经本地 RPC（建议 stdio NDJSON）驱动同一 TS Pi provider；每 run 一个子进程，沿用每 run 独立 workdir | 无（仅进程边界；崩溃/中止沿用现有 lease/recovery 行为） | Phase 0 验收 + 现有 V1/V2（接管、审批、取消、回执间隙对账、SSE 续读）以跨进程 provider 复跑通过；kill provider 进程后与今天 worker 崩溃同结果 |
+| **Phase 1（已落地）** | provider 跨进程化：Node 宿主经本地 RPC（裁决为 stdio NDJSON）驱动同一 TS Pi provider；每 run 一个子进程，沿用每 run 独立 workdir | 无（仅进程边界；崩溃/中止沿用现有 lease/recovery 行为） | Phase 0 验收 + 现有 V1/V2（接管、审批、取消、回执间隙对账、SSE 续读）以跨进程 provider 复跑通过；kill provider 进程后与今天 worker 崩溃同结果 |
 | **Phase 2（可选，另案）** | 第二种 provider（如 Rust `rpi-agent` 薄宿主）实现同一语义契约；同一 conformance + V1/V2；切换后按「不留兼容层」规则删除 TS provider | 换 loop 实现 | 单一默认 provider，不双写、不长期并存两套路径；不改变 Go/表/平台契约；回滚只切 Node 配置 |
 
 本 PR 只包含设计文档，不授权/不预做 Phase 0 代码。
@@ -189,10 +189,10 @@ agent/src/worker/          # 保留：run 生命周期协调（lease keeper、sn
 
 | 编号 | 事项 | 建议 | 状态与裁决（对照 PR #53） |
 | --- | --- | --- | --- |
-| AL-01 | 边界落点 | loop provider 边界定义在 Node worker 内（推荐）；Go 零知情，禁止 Go 拉起/直连 loop | **已裁决（按建议）**：边界落在 Node `agent/src/loop/` 内；`provider-selection.ts`（`BASHART_AGENT_LOOP_PROVIDER` 封闭枚举，当前仅 `["pi"]`）、`provider-registry.ts` 与 `HostLoopSession` 已落地，未知 provider 启动即 fail-closed；Go 对 loop 实现零知情。 |
-| AL-02 | 进程形态 | Phase 0 进程内；Phase 1 每 run 一个子进程（沿用每 run 独立工作目录与既有崩溃/租约语义），不做常驻 loop 池 | **部分已裁决（Phase 0 已落地；Phase 1 待启动）**：PR #53 中 `LoopProvider` / `LoopHost`（`agent/src/loop/contract/ports.ts`）为进程内 TS 接口，由 `HostLoopSession` 直接调用 `provider.run(input, host, signal)`；未引入子进程或常驻池。Phase 1 每 run 一子进程方向不变，实施前再复核。 |
-| AL-03 | 压缩归属 | 阈值、候选校验、checkpoint 提交与确认永远归宿主；Phase 0 保留 provider 现有摘要生成以保行为不变，目标态可把摘要生成收归宿主单份 prompt | **已裁决（按建议，补记 Phase 0 接缝）**：确认权归宿主 `CheckpointGate`（`HostLoopSession.compact` 在校验 `CompactionCandidate`、outbox flush 与 `tools.failure` 检查后才调 `bridge.compaction`）；摘要生成保留在 `agent/src/loop/pi/pi-compaction.ts`（`candidateFromPiCompaction` 转中性候选，剥离 Pi entry id）。**接缝记录**：为保留旧确定性 `compaction_id` 与连续性语义，PR #53 在 `ports.ts` 新增 `LoopCompactionRef { compaction_id, continuity_ref }`（provider 提供的不透明身份引用，宿主不解释内部含义但当前必填）；目标态若换语言或将摘要收归宿主，需同步评估收口。 |
-| AL-04 | 本地 RPC 传输 | Phase 1 默认用 stdio NDJSON（沿用现有帧校验风格，不开网络端口） | **【待拍板 / 留待 Phase 1】**：PR #53 仅为 Phase 0（进程内），未实现跨进程 RPC 传输层；stdio NDJSON 仍为 Phase 1 默认建议，进入 Phase 1 施工前最终确认。 |
+| AL-01 | 边界落点 | loop provider 边界定义在 Node worker 内（推荐）；Go 零知情，禁止 Go 拉起/直连 loop | **已裁决（按建议）**：边界落在 Node `agent/src/loop/` 内；`provider-selection.ts`（`BASHART_AGENT_LOOP_PROVIDER` 封闭枚举 `["pi", "pi-process"]`，默认 `pi-process`）、`provider-registry.ts` 与 `HostLoopSession` 已落地，未知 provider 启动即 fail-closed；Go 对 loop 实现零知情。 |
+| AL-02 | 进程形态 | Phase 0 进程内；Phase 1 每 run 一个子进程（沿用每 run 独立工作目录与既有崩溃/租约语义），不做常驻 loop 池 | **已裁决并落地（Phase 0 / Phase 1）**：`LoopProvider` / `LoopHost`（`agent/src/loop/contract/ports.ts`）保持原边界；Phase 1 默认 `pi-process` 每 run `spawn` 一个 `loop/pi/worker-entry.ts`，不做池；显式 `pi` 保留 in-process 模式供双模契约测试。 |
+| AL-03 | 压缩归属 | 阈值、候选校验、checkpoint 提交与确认永远归宿主；Phase 0 保留 provider 现有摘要生成以保行为不变，目标态可把摘要生成收归宿主单份 prompt | **已裁决（按建议，补记 Phase 0.5 接缝）**：确认权归宿主 `CheckpointGate`（`HostLoopSession.compact` 先 outbox flush、再查 `tools.failure`，通过后才提交）；摘要生成保留在 `agent/src/loop/pi/pi-compaction.ts`。PR #54 已将 compaction 身份收成生成的 `CompactionIdentityRef` / `CompactionRequest`，`LoopHost.compact?` 直接收 `CompactionRequest`（无手写 ref/重载）；跨进程经 `compact` 帧传同一请求到宿主，确认不越过宿主。 |
+| AL-04 | 本地 RPC 传输 | Phase 1 默认用 stdio NDJSON（沿用现有帧校验风格，不开网络端口） | **已裁决（Phase 1 已落地）**：跨进程唯一传输为本地 stdio NDJSON，不开网络端口；帧定义、严格解码、`rpc_id` 1:1 匹配、握手 fail-closed、宽限取消与关闭回收均已落地，详见 §9.2 与 `agent/src/loop/rpc/`、`agent/src/loop/process/`。 |
 | AL-05 | 新契约清单准入 | Phase 0 施工前在 `declaration-ledger.md §2` 登记 `agentloop/v1` 清单并落三件套（或登记债务 + 退出条件）；真源放 `contracts/agentloop/v1/` | **已裁决（已落地）**：PR #53 已新增 `contracts/agentloop/v1/{loop.schema.json,cases.json}`、确定性生成器 `agent/scripts/gen-agentloop-contract.mjs` → `agent/src/loop/contract/generated.ts`（带 `Code generated … DO NOT EDIT.`），接入 `npm run contracts:check`、`agentloop-contract.test.ts` 与禁手写守卫 `agentloop-boundary.test.ts`；并在 `docs/design/gen2/declaration-ledger.md` 登记清单及 **`DEBT-AGENTLOOP-RUST-01`**（Rust 生成链在 Phase 2 引入第二种语言 provider 前补齐）。 |
 
 ### 9.1 Phase 0 已知接缝（进入 Phase 1 前复核）
@@ -200,6 +200,15 @@ agent/src/worker/          # 保留：run 生命周期协调（lease keeper、sn
 - **`LoopCompactionRef`（见 AL-03）**：`HostLoopSession.compact` 当前要求 provider 提供不透明的 `compaction_id` + `continuity_ref`。Phase 1 跨进程化或 Phase 2 换语言前，需决定保留为契约字段还是收回宿主生成。
 - **`recovered_tool_batch` / 恢复字段**：PR #53 说明其目前作为 Phase 0 行为保持边界，Phase 1 前决定是否收口为纯中性 transcript 标记并回写本文。
 - **PR 依赖关系**：本裁决依据 PR #53（`agent/loop-provider-phase0`）的实际实现补记；待 PR #53 合入 `main` 后，若实现细节有调整需同步修订本节。
+
+### 9.2 Phase 1 跨进程实现（已落地）
+
+- **契约**：`contracts/agentloop/v1/loop.schema.json` + `cases.json` 新增严格封闭的 `HelloFrame` / `HelloOkFrame` / `RunStartFrame` / `ModelTurnFrame` / `ExecuteToolFrame` / `CompactFrame` / `RpcResultFrame` / `RpcErrorFrame`（复用 `RpcError`）/ `AbortFrame` / `RunOutcomeFrame` 与 `RpcFrame` 联合；所有帧带必填 `rpc_id`，`rpc_result` 用 `kind` 区分 `model_turn` / `execute_tool` / `compact` 结果，`rpc_error` 只走生成错误 DTO。生成物由 `npm run contracts:gen` 更新、`contracts:check` 守卫。
+- **RPC（零 Pi 依赖）**：`agent/src/loop/rpc/` 实现 NDJSON 编解码（默认 4 MiB 行上限、UTF-8 严格解码、粘包/半包处理、EOF 半行拒绝、空行/畸形帧拒绝）、`RpcChannel` 的 `rpc_id` 1:1 请求/响应匹配（未知/重复/错 kind 立即协议致命）、方向帧白名单、断管/输入关闭拒绝待决请求；`serve.ts` 提供单 run provider 侧通用循环。
+- **子进程入口**：`agent/src/loop/pi/worker-entry.ts` 是生产 Pi 子进程唯一入口（动态调用 `createPiLoopProvider()`）；启动先把 raw stdout 与 `console.*` 非协议输出重定向到 stderr，再用保存的原始 stdout writer 写 NDJSON，防止 Pi 库/导入期输出污染协议。
+- **宿主 ProcessLoopProvider**：`agent/src/loop/process/process-provider.ts` 每 run `spawn` 一个 Node 子进程（无池），`cwd = input.work_dir`；环境变量只从 `CHILD_ENV_KEYS` 白名单传入（排除 DB/平台凭据/`NODE_OPTIONS`）；`hello_ok` 严格核对 protocol / provider_id / 固定 capabilities，失败即关闭子进程；`AbortSignal` 时发 `abort` 帧 → `abortGraceMs` 后 `SIGKILL` → 等 `close` 返回后才交给 `HostLoopSession.dispose()` 删 work_dir；子进程退出、断管、畸形帧只映射为 failed 结果，绝不伪造 succeeded。
+- **配置与双模**：默认 `BASHART_AGENT_LOOP_PROVIDER=pi-process`；显式 `pi` 保留 in-process 路径。`agentloop-host-contract.test.ts` 用同一套真实 Pi 场景对 in-process / process 双模复跑：reasoning_level、工具调用、审批挂起、checkpoint+injected+pending 恢复、阈值 compaction、外部取消；另有 `agentloop-rpc.test.ts` / `agentloop-process-provider.test.ts` / `agentloop-worker-entry.test.ts` 覆盖编解码异常、断管、stdout 污染、env/cwd、abort 回收与失败不伪造。
+- **范围**：仅 `agent/` + `contracts/agentloop/v1` + 文档；未改 Go/backend、DB 迁移、web、PR #51。
 
 ---
 
