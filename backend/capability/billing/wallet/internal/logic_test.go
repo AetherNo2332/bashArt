@@ -3,6 +3,7 @@ package internal
 import (
 	"errors"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,23 +17,37 @@ func bigOf(value int64) big.Int {
 	return out
 }
 
-// TestIncomeTypes_IsTheSevenTypeAggregate is the documented income definition.
-func TestIncomeTypes_IsTheSevenTypeAggregate(t *testing.T) {
-	want := []string{
-		EntryTypeRedeem, EntryTypeAdminGrant, EntryTypeAdminAdjustment,
-		EntryTypeSignupBonus, EntryTypeCheckinBonus, EntryTypePaymentTopup,
-		EntryTypeReferralCommission,
+// TestIncomeTypes_IsTheIncomeAggregate is the documented income definition:
+// the aggregate holds exactly the declared income entry types and never leaks
+// an expense type. This pins the type set as a data fact; it does not fix a
+// hard-coded count that would force a rename when the vocabulary grows.
+func TestIncomeTypes_IsTheIncomeAggregate(t *testing.T) {
+	want := map[string]bool{
+		EntryTypeRedeem:             true,
+		EntryTypeAdminGrant:         true,
+		EntryTypeAdminAdjustment:    true,
+		EntryTypeSignupBonus:        true,
+		EntryTypeCheckinBonus:       true,
+		EntryTypePaymentTopup:       true,
+		EntryTypeReferralCommission: true,
 	}
 	got := IncomeTypes()
-	if len(got) != len(want) {
-		t.Fatalf("income types = %v", got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("income[%d] = %q, want %q", i, got[i], want[i])
+	seen := make(map[string]bool, len(got))
+	for _, name := range got {
+		if seen[name] {
+			t.Fatalf("income type %q declared more than once", name)
 		}
-		if !IsIncome(want[i]) {
-			t.Fatalf("%q is not income", want[i])
+		seen[name] = true
+		if !want[name] {
+			t.Fatalf("unexpected income type %q", name)
+		}
+		if !IsIncome(name) {
+			t.Fatalf("%q is not classified as income", name)
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Fatalf("income type %q missing from the aggregate", name)
 		}
 	}
 	for _, expense := range []string{EntryTypeOrderReserve, EntryTypeOrderSettle, EntryTypeOrderRefund, "mystery"} {
@@ -47,8 +62,8 @@ func TestResolveFilter_MapsTheThreeShapes(t *testing.T) {
 	if got := ResolveFilter(""); got != nil {
 		t.Fatalf("empty filter = %v, want nil (all types)", got)
 	}
-	if got := ResolveFilter("income"); len(got) != 7 {
-		t.Fatalf("income filter = %v", got)
+	if got := ResolveFilter("income"); !slices.Equal(got, IncomeTypes()) {
+		t.Fatalf("income filter = %v, want the income aggregate %v", got, IncomeTypes())
 	}
 	if got := ResolveFilter(" payment_topup "); len(got) != 1 || got[0] != "payment_topup" {
 		t.Fatalf("exact filter = %v", got)
@@ -456,7 +471,7 @@ func TestReferencePrefixes_AreDistinct(t *testing.T) {
 // payment_topup or referral_commission.
 func TestBonusEntryType_MapsThePrefixes(t *testing.T) {
 	cases := map[string]string{
-		"signup:u1":    EntryTypeSignupBonus,
+		"signup:u1":             EntryTypeSignupBonus,
 		"checkin:u1:2026-12-24": EntryTypeCheckinBonus,
 	}
 	for ref, want := range cases {

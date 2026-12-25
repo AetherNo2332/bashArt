@@ -1,6 +1,6 @@
 package assembly_test
 
-// Real-graph maintenance tests: the nine scheduled sweeps are driven through
+// Real-graph maintenance tests: the scheduled sweeps are driven through
 // NewMaintenance / RunOnce over a real Slice1 graph, a migrated SQLite file and
 // the production stores. Only the payment gateway and the task evidence source
 // are scripted where a top-up checkout or a failed-task incident is needed.
@@ -291,28 +291,56 @@ func maintenancePNG(t *testing.T, width, height int) []byte {
 	return buf.Bytes()
 }
 
-// TestMaintenance_JobTableIsTheElevenScheduledSweeps: the runtime exposes exactly
-// the twelve real sweeps, sorted, including the durable notification retry job,
-// the storage migration drain sweep and the recycle-bin retention sweep.
-func TestMaintenance_JobTableIsTheTwelveScheduledSweeps(t *testing.T) {
+// TestMaintenance_JobTableMatchesRegisteredSweepNames locks the registered
+// sweep name set and the per-job wiring invariants the runtime exposes through
+// Jobs(): every job has a non-empty unique name, the names are sorted, and the
+// registered list matches the production schedule table on both sides. This
+// pins a data fact (the job list), not sweep behavior: what each sweep does,
+// and its per-job interval / timeout / lease key / TTL / backoff base, are
+// covered by the internal TestMaintenanceRuntime_JobSchedule.
+func TestMaintenance_JobTableMatchesRegisteredSweepNames(t *testing.T) {
 	g := newMaintenanceGraph(t)
 	runtime := g.newRuntime(t, time.UTC)
-	want := []string{
-		"assets_backfill_probe",
-		"assets_drain_migrations",
-		"assets_drain_offloads",
-		"assets_reclaim_trash",
-		"assets_reclaim_unreferenced",
-		"assets_retry_deletions",
-		"billing_auto_refund",
-		"billing_close_expired",
-		"billing_notify_retry",
-		"billing_patrol",
-		"billing_reconcile",
-		"mail_sweep",
+	// Registered sweep names are a data fact of the production schedule table;
+	// the set below is updated when the schedule table gains or loses a sweep.
+	want := map[string]bool{
+		"assets_backfill_probe":       true,
+		"assets_drain_migrations":     true,
+		"assets_drain_offloads":       true,
+		"assets_reclaim_trash":        true,
+		"assets_reclaim_unreferenced": true,
+		"assets_retry_deletions":      true,
+		"billing_auto_refund":         true,
+		"billing_close_expired":       true,
+		"billing_notify_retry":        true,
+		"billing_patrol":              true,
+		"billing_reconcile":           true,
+		"mail_sweep":                  true,
 	}
-	if got := runtime.Jobs(); !slices.Equal(got, want) {
-		t.Fatalf("Jobs() = %v, want %v", got, want)
+	got := runtime.Jobs()
+	if len(got) == 0 {
+		t.Fatal("runtime registered no maintenance jobs")
+	}
+	seen := make(map[string]bool, len(got))
+	for i, name := range got {
+		if strings.TrimSpace(name) == "" {
+			t.Fatalf("job %d has an empty name", i)
+		}
+		if seen[name] {
+			t.Fatalf("duplicate maintenance job name %q", name)
+		}
+		seen[name] = true
+		if !want[name] {
+			t.Fatalf("unregistered sweep %q in the runtime job table", name)
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Fatalf("registered sweep %q missing from the runtime job table", name)
+		}
+	}
+	if !slices.IsSorted(got) {
+		t.Fatalf("Jobs() = %v, want names sorted ascending", got)
 	}
 }
 
