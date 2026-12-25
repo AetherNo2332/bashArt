@@ -143,6 +143,23 @@ type AdminStore interface {
 	SearchIDs(ctx context.Context, query string, limit int) ([]string, error)
 }
 
+// ActivityLedger is the persistence port of the identity login-activity daily
+// ledger. It is optional (nil = the login path records no activity and the
+// metrics reader serves an empty projection); the store behind it owns only
+// the user_activity_days table and reads no other domain's rows.
+//
+// RecordLogin is an idempotent upsert keyed by (userID, day): the same day
+// accumulates login_count, and first/last_active_at bracket that day's logins.
+// CountActiveUsersInWindow returns COUNT(DISTINCT user_id) for the inclusive
+// [startDay, endDay] day range. DailyActivity returns one row per calendar day
+// present in the range, grouped by day; missing days are zero-filled by the
+// module, never by the store.
+type ActivityLedger interface {
+	RecordLogin(ctx context.Context, userID, day string, now time.Time) error
+	CountActiveUsersInWindow(ctx context.Context, startDay, endDay string) (int, error)
+	DailyActivity(ctx context.Context, startDay, endDay string) ([]ActivityTrendDay, error)
+}
+
 // PromoterBinder forwards the affiliate code a registration carried to the
 // affiliate capability. Identity never imports affiliate: assembly injects a
 // narrow adapter. The port is optional (nil = no registration-time binding) and
@@ -231,6 +248,11 @@ type Deps struct {
 
 	// Admin is the administrator directory persistence port.
 	Admin AdminStore
+
+	// Activity is the login-activity daily ledger persistence port. Optional:
+	// when nil, successful logins record no activity and the metrics reader
+	// serves an empty projection; a wiring gap never fails authentication.
+	Activity ActivityLedger
 
 	// Now is injected so every timestamp decision is deterministic in tests.
 	Now func() time.Time

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -64,6 +65,21 @@ type memoryBackend struct {
 	policy    api.RegistrationPolicy
 	policyErr error
 	auditEntries    []auditmodel.Entry
+
+	// activity models the login-activity daily ledger. activityErr fails the
+	// next ledger port call so error propagation can be exercised without a
+	// swapped backend.
+	activity    map[string]activityRow
+	activityErr error
+}
+
+// activityRow is one in-memory (user, day) login fact.
+type activityRow struct {
+	userID string
+	day    string
+	logins int
+	first  time.Time
+	last   time.Time
 }
 
 func newBackend() *memoryBackend {
@@ -78,6 +94,7 @@ func newBackend() *memoryBackend {
 		counterExpiry: map[string]time.Time{},
 		rememberTTLs: map[string]time.Duration{},
 		now:          time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
+		activity:     map[string]activityRow{},
 	}
 }
 
@@ -94,6 +111,7 @@ func (m *memoryBackend) deps() contracttest.Deps {
 		Policy:     m,
 		Audit:      m,
 		Admin:      m,
+		Activity:   m,
 		Now:        func() time.Time { return m.now },
 		NewID:      m.id,
 		Fetch: func(context.Context, api.OutboundRequest) (*outbound.Response, error) {
@@ -574,6 +592,78 @@ func (m *memoryBackend) Deliver(_ context.Context, delivery api.Delivery) error 
 }
 
 func (m *memoryBackend) EmailAllowed(_ context.Context, _ string) (bool, error) { return true, nil }
+
+// RecordLogin models the idempotent (user, day) upsert of the ledger port.
+func (m *memoryBackend) RecordLogin(_ context.Context, userID, day string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activityErr != nil {
+		return m.activityErr
+	}
+	key := userID + "|" + day
+	row, ok := m.activity[key]
+	if !ok {
+		m.activity[key] = activityRow{userID: userID, day: day, logins: 1, first: now, last: now}
+		return nil
+	}
+	row.logins++
+	row.last = now
+	m.activity[key] = row
+	return nil
+}
+
+// CountActiveUsersInWindow models the distinct-user count over the inclusive day range.
+func (m *memoryBackend) CountActiveUsersInWindow(_ context.Context, start, end string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activityErr != nil {
+		return 0, m.activityErr
+	}
+	seen := map[string]bool{}
+	for _, r := range m.activity {
+		if r.day >= start && r.day <= end {
+			seen[r.userID] = true
+		}
+	}
+	return len(seen), nil
+}
+
+// DailyActivity models the per-day distinct users and summed login count.
+func (m *memoryBackend) DailyActivity(_ context.Context, start, end string) ([]api.ActivityTrendDay, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activityErr != nil {
+		return nil, m.activityErr
+	}
+	type agg struct {
+		users  map[string]bool
+		logins int
+	}
+	byDay := map[string]*agg{}
+	for _, r := range m.activity {
+		if r.day < start || r.day > end {
+			continue
+		}
+		a, ok := byDay[r.day]
+		if !ok {
+			a = &agg{users: map[string]bool{}}
+			byDay[r.day] = a
+		}
+		a.users[r.userID] = true
+		a.logins += r.logins
+	}
+	days := make([]string, 0, len(byDay))
+	for d := range byDay {
+		days = append(days, d)
+	}
+	sort.Strings(days)
+	out := make([]api.ActivityTrendDay, 0, len(days))
+	for _, d := range days {
+		a := byDay[d]
+		out = append(out, api.ActivityTrendDay{Day: d, ActiveUsers: len(a.users), Logins: a.logins})
+	}
+	return out, nil
+}
 
 // sequenceReader yields different bytes on every read so consecutive tokens and
 // codes never collide.

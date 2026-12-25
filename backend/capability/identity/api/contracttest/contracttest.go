@@ -23,13 +23,14 @@ import (
 // this alias instead.
 type Deps = api.Deps
 
-// Bundle is the surface a consumer tests: the four contracts of the capability.
+// Bundle is the surface a consumer tests: the exposed contracts of the capability.
 type Bundle struct {
 	Accounts   api.Authenticator
 	Principals api.PrincipalIssuer
 	Authorizer api.TargetAuthorizer
 	Grants     api.WorkerGrantManager
 	Directory  api.DirectoryReader
+	Activity   api.ActivityMetricsReader
 }
 
 // Run exercises every contract method with one positive and one decisive
@@ -309,6 +310,43 @@ func Run(t *testing.T, newBundle func(Deps) (Bundle, error)) {
 			t.Fatalf("masked = %+v, want first char redacted", masked)
 		}
 	})
+
+	t.Run("login_activity_metrics_projects", func(t *testing.T) {
+		bundle, fixture := newModule(t, newBundle)
+		if bundle.Activity == nil {
+			t.Skip("activity reader contract not wired")
+		}
+		if _, err := bundle.Accounts.Register(ctx, "alice", "alice@example.com", "correct-horse", "Alice"); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		if _, err := bundle.Accounts.Register(ctx, "bob", "bob@example.com", "correct-horse", "Bob"); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		if _, err := bundle.Accounts.Login(ctx, "bob", "correct-horse", api.RequestFingerprint{}); err != nil {
+			t.Fatalf("login: %v", err)
+		}
+
+		result, err := bundle.Activity.UserActivityMetrics(ctx, api.UserActivityQuery{TrendDays: 7})
+		if err != nil {
+			t.Fatalf("metrics: %v", err)
+		}
+		if result.Scope != api.ActivityScopeLoginActive {
+			t.Fatalf("scope = %q, want %q", result.Scope, api.ActivityScopeLoginActive)
+		}
+		if result.AsOf != fixture.day() {
+			t.Fatalf("as_of = %q, want %q", result.AsOf, fixture.day())
+		}
+		if result.DAU.Current != 2 {
+			t.Fatalf("DAU current = %d, want 2", result.DAU.Current)
+		}
+		if len(result.Trend) != 7 {
+			t.Fatalf("trend length = %d, want 7", len(result.Trend))
+		}
+		last := result.Trend[len(result.Trend)-1]
+		if last.Day != fixture.day() || last.ActiveUsers != 2 || last.Logins != 3 {
+			t.Fatalf("today trend day = %+v", last)
+		}
+	})
 }
 
 func newModule(t *testing.T, newBundle func(Deps) (Bundle, error)) (Bundle, *fixture) {
@@ -336,8 +374,18 @@ type fixture struct {
 	counters     map[string]int64
 	deliveries   []api.Delivery
 	auditEntries []auditmodel.Entry
+	activity     map[string]activityFixtureRow
 	now          time.Time
 	nextID       int
+}
+
+// activityFixtureRow is one in-memory (user, day) login fact behind the ledger port.
+type activityFixtureRow struct {
+	userID string
+	day    string
+	logins int
+	first  time.Time
+	last   time.Time
 }
 
 func newFixture() *fixture {
@@ -349,9 +397,12 @@ func newFixture() *fixture {
 		states:     map[string]api.OAuthState{},
 		nonces:     map[string]bool{},
 		counters:   map[string]int64{},
+		activity:   map[string]activityFixtureRow{},
 		now:        time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC),
 	}
 }
+
+func (f *fixture) day() string { return f.now.UTC().Format("2006-01-02") }
 
 func (f *fixture) deps() api.Deps {
 	return api.Deps{
@@ -366,6 +417,7 @@ func (f *fixture) deps() api.Deps {
 		Policy:     f,
 		Audit:      f,
 		Admin:      f,
+		Activity:   f,
 		Now:        func() time.Time { return f.now },
 		NewID:      f.id,
 		Fetch: func(context.Context, api.OutboundRequest) (*outbound.Response, error) {
@@ -763,6 +815,58 @@ func (f *fixture) Deliver(_ context.Context, delivery api.Delivery) error {
 }
 
 func (f *fixture) EmailAllowed(_ context.Context, _ string) (bool, error) { return true, nil }
+
+// RecordLogin models the idempotent (user, day) ledger upsert.
+func (f *fixture) RecordLogin(_ context.Context, userID, day string, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := userID + "|" + day
+	row, ok := f.activity[key]
+	if !ok {
+		f.activity[key] = activityFixtureRow{userID: userID, day: day, logins: 1, first: now, last: now}
+		return nil
+	}
+	row.logins++
+	row.last = now
+	f.activity[key] = row
+	return nil
+}
+
+// CountActiveUsersInWindow models the inclusive distinct-user count.
+func (f *fixture) CountActiveUsersInWindow(_ context.Context, start, end string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	seen := map[string]bool{}
+	for _, r := range f.activity {
+		if r.day >= start && r.day <= end {
+			seen[r.userID] = true
+		}
+	}
+	return len(seen), nil
+}
+
+// DailyActivity models the per-day distinct users and summed login count.
+func (f *fixture) DailyActivity(_ context.Context, start, end string) ([]api.ActivityTrendDay, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	users := map[string]map[string]bool{}
+	logins := map[string]int{}
+	for _, r := range f.activity {
+		if r.day < start || r.day > end {
+			continue
+		}
+		if users[r.day] == nil {
+			users[r.day] = map[string]bool{}
+		}
+		users[r.day][r.userID] = true
+		logins[r.day] += r.logins
+	}
+	out := make([]api.ActivityTrendDay, 0, len(users))
+	for day := range users {
+		out = append(out, api.ActivityTrendDay{Day: day, ActiveUsers: len(users[day]), Logins: logins[day]})
+	}
+	return out, nil
+}
 
 // sequenceReader yields a different byte on every read so consecutive tokens and
 // codes never collide.

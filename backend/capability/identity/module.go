@@ -89,12 +89,13 @@ type Module struct {
 }
 
 var (
-	_ api.Authenticator      = (*Module)(nil)
-	_ api.PrincipalIssuer    = (*Module)(nil)
-	_ api.TargetAuthorizer   = (*Module)(nil)
-	_ api.WorkerGrantManager = (*Module)(nil)
-	_ api.PolicyAdmin        = (*Module)(nil)
-	_ api.DirectoryReader    = (*Module)(nil)
+	_ api.Authenticator         = (*Module)(nil)
+	_ api.PrincipalIssuer       = (*Module)(nil)
+	_ api.TargetAuthorizer      = (*Module)(nil)
+	_ api.WorkerGrantManager    = (*Module)(nil)
+	_ api.PolicyAdmin           = (*Module)(nil)
+	_ api.DirectoryReader       = (*Module)(nil)
+	_ api.ActivityMetricsReader = (*Module)(nil)
 )
 
 // New is the only constructor of the identity capability. Every port and every
@@ -288,7 +289,12 @@ func (m *Module) Register(ctx context.Context, username, email, password, displa
 		}
 	}
 	m.signupHookBestEffort(ctx, user)
-	return m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	account, err := m.sessions.Issue(ctx, session.IssueRequest{UserID: user.ID, Snapshot: user})
+	if err != nil {
+		return api.Session{}, err
+	}
+	m.recordLoginActivity(ctx, user.ID)
+	return account, nil
 }
 
 // RegisterVerified is self-service registration: the terms agreement is always
@@ -402,6 +408,7 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 			m.recordEvent(ctx, user.ID, api.ActionRegister, auditmodel.TargetTypeIdentityUser, user.ID, "account registered",
 				accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
 				map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultSuccess})
+			m.recordLoginActivity(ctx, user.ID)
 			return account, nil
 		}
 		// Another instance created the first account between the count and the
@@ -436,6 +443,7 @@ func (m *Module) registerVerified(ctx context.Context, username, email, password
 	m.recordEvent(ctx, user.ID, api.ActionRegister, auditmodel.TargetTypeIdentityUser, user.ID, "account registered",
 		accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
 		map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	m.recordLoginActivity(ctx, user.ID)
 	return account, nil
 }
 
@@ -567,6 +575,7 @@ func (m *Module) Login(ctx context.Context, login, password string, fingerprint 
 	m.recordEvent(ctx, user.ID, api.ActionLoginSuccess, auditmodel.TargetTypeIdentitySession, account.ID, "login success",
 		accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
 		map[string]string{auditmodel.MetadataMethod: "password", auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	m.recordLoginActivity(ctx, user.ID)
 	return account, nil
 }
 
@@ -727,6 +736,7 @@ func (m *Module) LoginWithCode(ctx context.Context, target, channel, code string
 	m.recordEvent(ctx, user.ID, api.ActionLoginSuccess, auditmodel.TargetTypeIdentitySession, account.ID, "login success",
 		accountSnapshot(user), &user, withSessionRef(fingerprint, account.ID), "",
 		map[string]string{auditmodel.MetadataMethod: channel, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	m.recordLoginActivity(ctx, user.ID)
 	return account, nil
 }
 
@@ -971,6 +981,7 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 		m.recordEvent(ctx, user.ID, api.ActionOAuthLogin, auditmodel.TargetTypeIdentitySession, account.ID, "OAuth login success",
 			accountSnapshot(user), &user, withSessionRef(request.Fingerprint, account.ID), "",
 			map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+		m.recordLoginActivity(ctx, user.ID)
 		return account, nil
 	}
 	created, err := m.createFederatedAccount(ctx, result)
@@ -984,6 +995,7 @@ func (m *Module) CompleteOAuth(ctx context.Context, request api.OAuthComplete) (
 	m.recordEvent(ctx, created.ID, api.ActionOAuthLogin, auditmodel.TargetTypeIdentityUser, created.ID, "OAuth account registered",
 		accountSnapshot(created), &created, withSessionRef(request.Fingerprint, account.ID), "",
 		map[string]string{auditmodel.MetadataMethod: result.Provider, auditmodel.MetadataResult: auditmodel.ResultSuccess})
+	m.recordLoginActivity(ctx, created.ID)
 	return account, nil
 }
 

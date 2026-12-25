@@ -850,6 +850,96 @@ func TestSQLite_CredentialSnapshotCASGuardsUpdateAndIssue(t *testing.T) {
 	}
 }
 
+// TestSQLite_ActivityLedgerUpsertWindowsAndTrend exercises the login-activity
+// ledger against the real schema: same-day upsert accumulates the count and
+// keeps first_active_at, windows count distinct users inclusively, and the
+// daily aggregation groups by day with summed logins.
+func TestSQLite_ActivityLedgerUpsertWindowsAndTrend(t *testing.T) {
+	s := sqliteStore(t)
+	ctx := context.Background()
+	today := sqliteNow.UTC()
+	yesterday := today.AddDate(0, 0, -1)
+	dayBefore := today.AddDate(0, 0, -2)
+	dayStr := func(ts time.Time) string { return ts.Format("2006-01-02") }
+
+	records := []struct {
+		user string
+		day  time.Time
+	}{
+		{"u1", today}, {"u1", today}, {"u1", yesterday},
+		{"u2", today}, {"u3", yesterday},
+	}
+	for _, r := range records {
+		if err := s.RecordLogin(ctx, r.user, dayStr(r.day), r.day); err != nil {
+			t.Fatalf("record %s %s: %v", r.user, dayStr(r.day), err)
+		}
+	}
+
+	// One row per (user, day): the two u1/today logins share a single row.
+	if count := sqliteCount(t, s, "SELECT COUNT(*) FROM user_activity_days"); count != 4 {
+		t.Fatalf("ledger rows = %d, want 4", count)
+	}
+
+	var logins int64
+	var firstActive, lastActive string
+	rows, err := s.db.Query(ctx,
+		"SELECT login_count, first_active_at, last_active_at FROM user_activity_days WHERE user_id = ? AND day = ?",
+		"u1", dayStr(today))
+	if err != nil {
+		t.Fatalf("query u1/today: %v", err)
+	}
+	if rows.Next() {
+		if err := rows.Scan(&logins, &firstActive, &lastActive); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+	}
+	rows.Close()
+	if logins != 2 {
+		t.Fatalf("u1/today login_count = %d, want 2", logins)
+	}
+	if firstActive == "" || lastActive == "" {
+		t.Fatalf("active stamps empty: first=%q last=%q", firstActive, lastActive)
+	}
+
+	// Inclusive distinct-user windows.
+	if got, err := s.CountActiveUsersInWindow(ctx, dayStr(today), dayStr(today)); err != nil || got != 2 {
+		t.Fatalf("today distinct = %d, %v, want 2", got, err)
+	}
+	if got, err := s.CountActiveUsersInWindow(ctx, dayStr(yesterday), dayStr(today)); err != nil || got != 3 {
+		t.Fatalf("yesterday..today distinct = %d, %v, want 3", got, err)
+	}
+	if got, err := s.CountActiveUsersInWindow(ctx, dayStr(dayBefore), dayStr(dayBefore)); err != nil || got != 0 {
+		t.Fatalf("day-before distinct = %d, %v, want 0", got, err)
+	}
+
+	daily, err := s.DailyActivity(ctx, dayStr(yesterday), dayStr(today))
+	if err != nil {
+		t.Fatalf("daily activity: %v", err)
+	}
+	if len(daily) != 2 {
+		t.Fatalf("daily rows = %d, want 2", len(daily))
+	}
+	if daily[0].Day != dayStr(yesterday) || daily[0].ActiveUsers != 2 || daily[0].Logins != 2 {
+		t.Fatalf("yesterday bucket = %+v", daily[0])
+	}
+	if daily[1].Day != dayStr(today) || daily[1].ActiveUsers != 2 || daily[1].Logins != 3 {
+		t.Fatalf("today bucket = %+v", daily[1])
+	}
+}
+
+// TestSQLite_ActivityLedgerClosedConnectionIsUnavailable pins the failure
+// classification: a dead pool on the upsert is unavailable, not a conflict.
+func TestSQLite_ActivityLedgerClosedConnectionIsUnavailable(t *testing.T) {
+	s := closedStore(t)
+	err := s.RecordLogin(context.Background(), "u1", "2026-12-14", sqliteNow)
+	if !errors.Is(err, api.ErrUnavailable) {
+		t.Fatalf("closed pool = %v, want unavailable", err)
+	}
+	if errors.Is(err, api.ErrConflict) {
+		t.Fatalf("dead pool classified as conflict: %v", err)
+	}
+}
+
 // TestSQLite_IdentitySubjectIsPostgresSafeRoundTrip pins the C1 fix at the
 // persistence layer: the normalized OIDC subject uses 0x1f + base64url(sub),
 // contains no NUL byte (PostgreSQL TEXT rejects 0x00) and round-trips through

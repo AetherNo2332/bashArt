@@ -70,6 +70,10 @@ type Deps struct {
 	// policy document. Required for the /identity/admin/policy routes; a missing
 	// port fails wiring.
 	Policy api.PolicyAdmin
+	// Activity is the administrator read-only login-activity metrics port.
+	// Optional for wiring: when nil the /identity/admin/activity endpoint
+	// answers 503 rather than fabricating an empty projection.
+	Activity api.ActivityMetricsReader
 	// Authorize resolves the live session behind the admin gate and releases the
 	// acting account id. It is injected by assembly; a request field can never name
 	// the actor.
@@ -88,6 +92,7 @@ type Handler struct {
 	settingsSource PublicSettingsSource
 	admin          api.AdminDirectory
 	policy         api.PolicyAdmin
+	activity       api.ActivityMetricsReader
 	authorize      func(ctx context.Context, r *http.Request) (string, error)
 	now            func() time.Time
 }
@@ -109,6 +114,7 @@ func New(deps Deps) (*Handler, error) {
 	}
 	return &Handler{auth: deps.Auth, issuer: deps.Issuer, avatars: deps.Avatars,
 		settingsSource: deps.PublicSettings, admin: deps.Admin, policy: deps.Policy,
+		activity:  deps.Activity,
 		authorize: deps.Authorize, now: now}, nil
 }
 
@@ -152,6 +158,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.post(w, r, h.completeOAuth)
 	case "/identity/admin/policy", "/identity/admin/policy/reset":
 		h.adminPolicyRoutes(w, r)
+	case "/identity/admin/activity":
+		h.adminActivityRoutes(w, r)
 	default:
 		if strings.HasPrefix(r.URL.Path, adminUsersPrefix) {
 			h.adminRoutes(w, r)
