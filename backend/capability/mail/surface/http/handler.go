@@ -85,39 +85,20 @@ func (h *Handler) readConfig(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, configWire(config))
+	writeJSON(w, http.StatusOK, projectConfig(config))
 }
 
 func (h *Handler) updateConfig(w http.ResponseWriter, r *http.Request, actor string) {
-	var body struct {
-		Enabled    *bool   `json:"enabled"`
-		Host       *string `json:"host"`
-		Port       *int    `json:"port"`
-		Username   *string `json:"username"`
-		Password   *string `json:"password"`
-		Encryption *string `json:"encryption"`
-		FromEmail  *string `json:"from_email"`
-		FromName  *string `json:"from_name"`
-	}
-	if !decode(w, r, &body) {
+	var req api.AdminConfigRequest
+	if !decode(w, r, &req) {
 		return
-	}
-	req := api.AdminConfigRequest{
-		Enabled:    derefBool(body.Enabled),
-		Host:       derefString(body.Host),
-		Port:       derefInt(body.Port),
-		Username:   derefString(body.Username),
-		Password:   derefString(body.Password),
-		Encryption: derefString(body.Encryption),
-		FromEmail:  derefString(body.FromEmail),
-		FromName:   derefString(body.FromName),
 	}
 	updated, err := h.ports.UpdateAdminConfig(r.Context(), actor, req)
 	if err != nil {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, configWire(updated))
+	writeJSON(w, http.StatusOK, projectConfig(updated))
 }
 
 func (h *Handler) sendTest(w http.ResponseWriter, r *http.Request, actor string) {
@@ -153,7 +134,7 @@ func (h *Handler) listLogs(w http.ResponseWriter, r *http.Request) {
 		writeClassified(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, logsWire(page))
+	writeJSON(w, http.StatusOK, projectLogs(page))
 }
 
 func logQuery(r *http.Request) (api.EmailLogQuery, error) {
@@ -208,49 +189,26 @@ func isKnownPurpose(purpose string) bool {
 	return false
 }
 
-func configWire(config api.AdminConfig) map[string]any {
-	return map[string]any{
-		"enabled":    config.Enabled,
-		"host":       config.Host,
-		"port":       config.Port,
-		"username":   config.Username,
-		"encryption": config.Encryption,
-		"from_email": config.FromEmail,
-		"from_name":  config.FromName,
-		"has_password": config.HasPassword,
-		"updated_by": config.UpdatedBy,
-		"revision":   config.Revision,
-		"created_at": config.CreatedAt.UTC().Format(time.RFC3339Nano),
-		"updated_at": config.UpdatedAt.UTC().Format(time.RFC3339Nano),
-	}
+// projectConfig normalizes the projection's audit timestamps to UTC before the
+// surface encodes it: the wire reports RFC3339Nano UTC instants, the same shape
+// the previous hand-written projection emitted.
+func projectConfig(config api.AdminConfig) api.AdminConfig {
+	config.CreatedAt = config.CreatedAt.UTC()
+	config.UpdatedAt = config.UpdatedAt.UTC()
+	return config
 }
 
-func logsWire(page api.EmailLogPage) map[string]any {
-	logs := make([]map[string]any, 0, len(page.Logs))
-	for _, entry := range page.Logs {
-		logs = append(logs, map[string]any{
-			"id":          entry.ID,
-			"user_id":     entry.UserID,
-			"to_address":  entry.ToAddress,
-			"template":    entry.Template,
-			"purpose":     entry.Purpose,
-			"subject":     entry.Subject,
-			"status":      entry.Status,
-			"error":       entry.Error,
-			"stage":       entry.Stage,
-			"reason":      entry.Reason,
-			"duration_ms": entry.DurationMS,
-			"smtp_host":   entry.SMTPHost,
-			"created_at":  entry.CreatedAt.UTC().Format(time.RFC3339Nano),
-		})
+// projectLogs normalizes log row timestamps to UTC and keeps the logs slice
+// non-nil so the page encodes as a JSON array. Last24h is carried verbatim
+// (nil encodes as null, matching the previous projection).
+func projectLogs(page api.EmailLogPage) api.EmailLogPage {
+	if page.Logs == nil {
+		page.Logs = []api.EmailLog{}
 	}
-	return map[string]any{
-		"logs":      logs,
-		"total":     page.Total,
-		"page":      page.Page,
-		"page_size": page.PageSize,
-		"last_24h":  page.Last24h,
+	for i := range page.Logs {
+		page.Logs[i].CreatedAt = page.Logs[i].CreatedAt.UTC()
 	}
+	return page
 }
 
 func writeClassified(w http.ResponseWriter, err error) {
@@ -274,27 +232,6 @@ func decode(w http.ResponseWriter, r *http.Request, target any) bool {
 		return false
 	}
 	return true
-}
-
-func derefBool(value *bool) bool {
-	if value == nil {
-		return false
-	}
-	return *value
-}
-
-func derefString(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
-}
-
-func derefInt(value *int) int {
-	if value == nil {
-		return 0
-	}
-	return *value
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
