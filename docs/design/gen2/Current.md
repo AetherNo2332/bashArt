@@ -47,6 +47,7 @@
 | --- | --- | --- | --- |
 | H-USER-01 | PostgreSQL live 验证（feedback / 迁移 `00080`/`00081`/`00083`；`BASHART_TEST_PG_DSN` 未设置） | 待用户提供 DSN | handoff §H-USER；remaining-todo T2 |
 | H-USER-02 | push 远端 + GitHub Actions `guards.yml` 首跑（`arch --decl` 取 node / bun） | 待用户执行或授权 | handoff §H-USER；remaining-todo T3 |
+| OP-ADAPTER-01 | 适配器减薄 / 契约对齐批次（Stage 0 契约裁决待启动；观测守卫已先落，见文档 §5 债务表） | 待裁定 / 派工 | `adapter-contract-alignment-2026-12-25.md`；`declaration-ledger.md` DEBT-DECL-HTTP-01 |
 | 工作区 | 存在大量未提交改动（约 143 文件：`backend/capability/assets`、`billing`、`channeladmin`、`identity` 等），属在办施工面 | 无关任务**不得**提交 / 回退 / checkout 这些文件；提交只按显式路径带自己写域 | `git status --short` |
 
 **排除面（不碰）**：`agent` / `skills` 族（外部协作者）；`workbench` / `drama` / `ecommerce`（暂缓，待产品形态重设计）；`ark-private-assets`（单独立项）；六个不迁项（plugins / pose-library / prompt-templates / system-update / LibTV / inspirations）；`model` / `logicalmodel` / `channel` / `provider-catalog` / `model-defaults` 整块（channel 专项，除已移交我方前端切片）。见 `admin-rulings-2026-12-24.md` §0 / §3、`admin-handoff-2026-12-24.md` §H-EXCL。

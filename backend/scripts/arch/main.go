@@ -73,6 +73,7 @@ func main() {
 		runAxisDeclarationAdvisory(p, *scope)
 		runRouteAuthAdvisory(p, *scope)
 		runBigFileAdvisory(p, *scope)
+		runContractShapeAdvisory(p, *scope)
 	}
 
 	if *isolated {

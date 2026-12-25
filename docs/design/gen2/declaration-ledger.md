@@ -48,6 +48,7 @@ canvas 节点字段表曾经有两份：后端 `modules/canvas/node` 的 `declar
 | **策略三段一致性**（Appearance / FeatureAvailability / InterceptionSetting 后端 DTO ↔ 前端 `capabilities/policysettings` policy ↔ registry 表单字段） | 后端 `capability/policysettings`（api DTO + policy 纯值 / 校验 / 默认值） | 未生成 | 未建（先靠后端契约测试 + 前端 `contracts.test`/`registry.test` 集合绑定） | 前端 `G46` 策略字段一致性（已登记 advisory，待波次 2 收口） | **挂中期债（DEBT-ADMIN-DECL-01；Owner：专项集成 agent）**：不现在手写；等前端消费方落地后统一补生成链（真源→生成→陈旧检查→禁手写守卫）；后端 DTO / policy 纯值已随波次 1 提交（B1）；前端镜像 + 生成命令 + 陈旧检查留中期；`G46` 待收口。**退出条件**：三段集合绑定测试进仓执行，三件套齐备后退出 |
 | **营销策略键 / 奖励配置**（`affiliate.signup_bonus` / `affiliate.checkin_bonus`；营销域 = `capability/affiliate` 含 `profile/` 与 `bonus/` 子包） | 后端 `capability/affiliate/api/policy.go` 常量 + `policy` 子包（默认值 / 校验唯一真源）；`policysettings` 只持 `KeySpec{Key,Kind,Owner}`；前端读 catalog | 不生成 | 未建（先靠 `G5-PS-KEY-SOURCE` + 窄测） | 同策略三段行 | **挂中期债（DEBT-ADMIN-DECL-01；Owner：专项集成 agent）**：不现在手写；等前端消费方落地后统一补生成链（真源→生成→陈旧检查→禁手写守卫）；后端策略键 / 奖励配置契约已随波次 1 提交；前端读 catalog，前端镜像 + 生成命令 + 陈旧检查未建。**退出条件**：策略键三段（api 常量 / policy 子包 / assembly KeySpec）一致性测试进仓执行，三件套齐备后退出 |
 | 跨域 DTO | 各域 `api/dto.go` | 不生成（Go 单语言） | 编译器 | R3 守卫 | 天然收敛 |
+| **跨端 HTTP DTO 契约**（后端 `capability/*/api`、`modules/*/api` 的 wire struct ↔ 前端 `web/src/capabilities/*/contracts.ts`） | 后端 `api` struct（显式 snake_case `json` tag 为 wire 形状唯一真源） | 未生成 | 未建 | 未建（现为手写镜像） | **欠（DEBT-DECL-HTTP-01，2026-12-25 登记；Owner：专项集成 agent）**：按契约演进顺序（字段集合裁决 → DTO 真源 → 守卫固化 → 实现重构）先补生成链，再清存量并升硬判；观测入口见 `adapter-contract-alignment-2026-12-25.md` §5；**退出条件**：三件套齐备 + 手写镜像清零 |
 
 ## 3. 新增一条清单时怎么走
 

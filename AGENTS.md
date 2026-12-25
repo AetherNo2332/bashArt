@@ -6,7 +6,7 @@ bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/de
 1. 老仓库 `open-ai-canvas-pr3` 只读侦察：不修改、不迁移、不兼容、不双写、不复制其目录与 baseline。
 2. 未上线 cutover、无存量：不写 legacy 兼容层、不双读、不加 `deprecated`、不留过渡开关；直接改真实实现并同批更新调用方 / 类型 / 测试。
 3. 不做 E2E / RUM / SSR / 预渲染正文：加载时序用 Network / Performance API 取证；功能用窄测试 + 契约测试。
-4. 不复刻 canvas1 / 老站形态：每项都要回答「它属于本域哪条不变量」。
+4. 不复刻 canvas1 / 老站形态：每项都要回答「它属于本域哪条不变量」。对齐老项目（含管理面功能缺口）只对齐可观察行为与能力，不复刻老仓表结构 / wire 命名 / 字段搬运；缺口以契约裁决进入，不预建无消费字段。
 
 ## 2. 仓库形状与判据总则
 `cmd/server/` 组装根 · `assembly/` 跨域装配 · `modules/<域>/` 业务域 · `capability/<x>/` 能力包（见 `backend/ARCHITECTURE.md`）· `foundation/` 无业务语义（identity、errors、tx、sqltext、sqldb、httpx 等）· `web/` 前端 · `docs/design/gen2/` 定稿。
@@ -40,7 +40,8 @@ bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/de
 
 **3.1 薄厚原则**：能力包提供泛化单次能力 + 自身单价 / 计价 / 扣减 / 退款与账本；业务域只做语义映射与编排。**顺序与补偿是本分，单价与账本是越界。** 三判据：第二个域也需要 → 回能力包；域内算钱 / 判权限 / 拼 URL / 做幂等键 / 推模型能力 → 违规；`deps.go` 与能力包同义接口 → 别名或删。`policysettings` 只做通用 KV（revision CAS + 同事务审计）+ 站点级只读 key 目录，**策略设定归各能力包自身**；包边界见 `backend/ARCHITECTURE.md`。
 **3.2 持久化**：唯一方言执行面 `foundation/sqldb`（自动 Rebind）；store 只声明 `Deps{DB tx.DB}`，写 `?`，多语句只用 `Atomic`；无本地 `WrapSQL` / `Rebind` / 方言分支（D4 注解除外）；DB 句柄只在装配根打开。细则 `store-adapter-onboarding-2026-12-16.md`。
-**3.3 对齐能力包**：消费端对齐能力包契约（不够先扩能力包 `api/`）→ 零适配器直注 + 编译期断言 → 薄转发端口（DTO 留能力包 `api/`）→ 反向消费。禁同义等价类型、`assembly/` 另造翻译 / 缓存、业务能力包 DTO 下沉 `foundation/`。
+**3.3 对齐能力包**：消费端对齐能力包契约（不够先扩能力包 `api/`）→ 零适配器直注 + 编译期断言 → 薄转发端口（DTO 留能力包 `api/`）→ 反向消费。禁同义等价类型、`assembly/` 另造翻译 / 缓存、业务能力包 DTO 下沉 `foundation/`。跨能力纯值形状单一真源在 `foundation/`（如 `foundation/identity.Principal`），能力包不得重定义同形 DTO；消费端口直接引用提供方 `api` DTO。只做同形字段搬运的投影 / 适配层不算适配器（必须有语义映射或错误映射）。
+**3.4 契约演进顺序**：字段集合裁决 → 单一真源 DTO / 声明 → 守卫固化 → 实现重构（迁移 / store / 适配器）。未完成字段集合裁决不得先写搬运层；对外 HTTP DTO 字段必须有显式 snake_case `json` tag（旧导出信封例外须登记）；JSON 列在领域层解析，`api` 不出 `*JSON string`；金额口径裁决后统一，不扩大分裂；跨端 `contracts` 由后端声明生成，禁前端手写镜像（登记 `declaration-ledger.md`）。契约缺口与现状见 `adapter-contract-alignment-2026-12-25.md`。
 
 ## 4. 子包级 S1–S6 与目录形状
 域内不分 `domain/` / `application/` / `adapters/`，平铺子包。域根只允许：`api/`、`facade.go`、`module.go`、不变量子包 `<sub>/`（门面 `<sub>.go` + `internal/**`）、`store/`、`surface/<消费者>/`。
@@ -83,6 +84,7 @@ bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/de
 
 ## 10. 施工与验证纪律
 - **三层派工**：总控 → 面控 agent → 施工子 agent（总控不直派）；**集成专项化**：共享文件（`assembly/**`、`cmd/**`、`scripts/arch/**`、守卫、声明三件套、根配置）与 git 提交归专项集成 agent，只 `git add -- <路径>`（禁 `git add -A`）；**写域纪律**：同文件只归一个子 agent，不碰别人写域与未提交改动，不顺手跨模块改，完成即提交自己写域；**移交落档** `admin-handoff-*.md`、**先合同后并行**、**面控 checkpoint**、**文档 owner** 归账本 owner。
+- **契约缺口回报**：施工中发现字段 / 命名 / 类型 / 表结构不对齐，不得在消费端私自补字段、搬运或兼容；立即在汇报与台账登记（缺口、owner、影响面、建议裁决），由总控 / 账本 owner 裁决后再改。**按类派工**：纯改名按写域整组；表结构变更按「表 + 全部消费方」一个纵向 owner；其他按写域切片；共享文件与生成物串行。
 - **只跑窄测试**（单文件 / 单包 / `-run`）；禁 `go test ./...`；跨包收口只由集成者跑一次；三次同类失败停手并记录。
 - **验证纪律（测试写法）**：
   - **新测试默认外部测试包**（`package <x>_test`）+ 只经**公开接口**（`api/` 契约、门面、HTTP / surface 边界）；测**私有状态**必须在断言旁**注明所守不变量**（哪条、为何公开面覆盖不到）。
@@ -95,4 +97,4 @@ bashArt greenfield 重写的**稳定判据摘要 + 指针**。真相源 `docs/de
 - **提交信息**：`<type>(<scope>): <业务模块> - <变更摘要>`。**文档纪律**：本文件保持 10–20KB；当前状态进 `docs/design/gen2/Current.md`；历史时态记录（旧判据、口径出入、提交哈希）进 `Archive/` 或既有台账。
 
 ## 11. 索引（`docs/design/gen2/`）
-`Current.md`（热档）· `domain-package-discipline-2026-12-14.md` · `frontend-greenfield-construction-standard-2026-12-14.md` · `subpackage-discipline-tightening-2026-12-22.md` · `declaration-ledger.md` · `technical-debt-ledger.md` · `open-decisions-2026-12-23.md` · `admin-rulings-2026-12-24.md` / `admin-handoff-2026-12-24.md` · `opt-ledger-2026-12-25/README.md` · `canvas2/` · `canvas-reference-constraint-module-2026-12-17.md` · `agent-sdk-v2*.md` · `Archive/`（历史存档）。
+`Current.md`（热档）· `adapter-contract-alignment-2026-12-25.md` · `domain-package-discipline-2026-12-14.md` · `frontend-greenfield-construction-standard-2026-12-14.md` · `subpackage-discipline-tightening-2026-12-22.md` · `declaration-ledger.md` · `technical-debt-ledger.md` · `open-decisions-2026-12-23.md` · `admin-rulings-2026-12-24.md` / `admin-handoff-2026-12-24.md` · `opt-ledger-2026-12-25/README.md` · `canvas2/` · `canvas-reference-constraint-module-2026-12-17.md` · `agent-sdk-v2*.md` · `Archive/`（历史存档）。

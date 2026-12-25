@@ -251,6 +251,7 @@ const ADVISORY_RULES = new Map([
   ['G46', '管理员配置表单：clean 时保存禁用、凭证字段不计 dirty、dirty 离开拦截（行为态；gated 宽松观测，单测覆盖）'],
   ['G48', '生产文件超 800 行观测：web/src 手写生产文件 + 仓库脚本（生成物 / 测试 / spec 文件除外），只报告不判红'],
   ['G49', 'AGENTS.md 体积 / 历史标记观测：超 20KB 字节、40 位提交哈希、「旧·病灶」残留只报告不判红'],
+  ['G50', '契约形状观测：能力包 adapter 本地重复错误分类（classify/readErrorBody）、contracts.ts 缺生成标记（手写 wire 镜像），只报告不判红'],
 ])
 
 if (process.argv.includes('--list-rules')) {
@@ -1651,6 +1652,33 @@ for (const file of files) {
     }
     for (const m of code.matchAll(/dangerouslySetInnerHTML/g)) {
       report(file, lineOf(code, m.index), 'G47', '公告/富文本不得裸用 dangerouslySetInnerHTML，必须经 shared/ui/Markdown 渲染')
+    }
+  }
+
+  // G50 契约形状观测（advisory，不判红）：能力包 adapter 不得各自重复错误分类实现；
+  // 跨端 contracts.ts 必须是生成物（手写镜像即第二份清单，见 AGENTS §2.1 / §3.4）。
+  const capAdapterMatch = /^capabilities\/([^/]+)\/adapter\.ts$/.exec(rel)
+  if (capAdapterMatch) {
+    const localErrorHelper = /\bfunction\s+(?:classify|readErrorBody)\b|\bconst\s+(?:classify|readErrorBody)\s*=/.test(code)
+    if (localErrorHelper) {
+      observe(
+        file,
+        0,
+        'G50',
+        `能力包 ${capAdapterMatch[1]} 的 adapter.ts 本地定义了 classify/readErrorBody：错误分类应收敛到共享层，adapter 只做能力语义与错误映射`,
+      )
+    }
+  }
+  const capContractsMatch = /^capabilities\/([^/]+)\/contracts\.ts$/.exec(rel)
+  if (capContractsMatch) {
+    const generatedMark = /Code generated|@generated/.test(source.slice(0, 400))
+    if (!generatedMark) {
+      observe(
+        file,
+        0,
+        'G50',
+        `能力包 ${capContractsMatch[1]} 的 contracts.ts 不是生成物（缺 Code generated 标记）：跨端 wire 契约须由后端声明生成，禁手写镜像`,
+      )
     }
   }
 
