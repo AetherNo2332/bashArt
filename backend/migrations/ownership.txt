@@ -12,6 +12,7 @@ auth_sessions identity
 user_identities identity
 oauth_states identity
 verification_codes identity
+user_activity_days identity
 
 email_logs mail
 mail_config mail
