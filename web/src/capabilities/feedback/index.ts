@@ -2,10 +2,12 @@ export { createFeedbackAdapter, type FeedbackAdapter, type FeedbackAdapterDeps }
 export type { FeedbackAdminPort, FeedbackUserPort } from './ports'
 export type {
   AdminFeedbackPageQuery,
+  AdminFeedbackQuery,
   FeedbackDTO,
   FeedbackError,
   FeedbackErrorCode,
-  FeedbackHandleInput,
   FeedbackPageDTO,
+  HandleFeedbackInput,
+  MyFeedbackQuery,
   SubmitFeedbackInput,
 } from './contracts'

@@ -88,6 +88,24 @@ describe('capabilities/feedback adapter', () => {
     })
   })
 
+  test('handleFeedback 传 reply: null 时 body 下发 JSON null（nil = 后端不改动既有回复）', async () => {
+    const updated: FeedbackDTO = { ...ROW, status: 'processing', admin_note: '跟进中' }
+    const { fetchImpl, calls } = fakeFetch(() => jsonResponse(200, updated))
+    const adapter = createFeedbackAdapter({ fetchImpl })
+
+    await adapter.handleFeedback('fb-1', {
+      status: 'processing',
+      admin_note: '跟进中',
+      reply: null,
+    })
+    expect(calls[0]?.init.method).toBe('PATCH')
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      status: 'processing',
+      admin_note: '跟进中',
+      reply: null,
+    })
+  })
+
   test('deleteFeedback 发 DELETE，204 无 body 即成功', async () => {
     const { fetchImpl, calls } = fakeFetch(() =>
       new Response(null, { status: 204, headers: { 'Content-Type': 'application/json' } }),

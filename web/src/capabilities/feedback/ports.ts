@@ -9,8 +9,8 @@
 import type {
   AdminFeedbackPageQuery,
   FeedbackDTO,
-  FeedbackHandleInput,
   FeedbackPageDTO,
+  HandleFeedbackInput,
   SubmitFeedbackInput,
 } from './contracts'
 
@@ -19,7 +19,7 @@ export interface FeedbackAdminPort {
   /** 分页读取全部反馈；status / kind / keyword 空串即不过滤，未知取值由后端 400。 */
   pageFeedbacks(query: AdminFeedbackPageQuery, signal?: AbortSignal): Promise<FeedbackPageDTO>
   /** 处置单行（改状态 + 内部备注 + 可见回复），返回更新后的整行；失败抛分类化 `FeedbackError`。 */
-  handleFeedback(id: string, input: FeedbackHandleInput, signal?: AbortSignal): Promise<FeedbackDTO>
+  handleFeedback(id: string, input: HandleFeedbackInput, signal?: AbortSignal): Promise<FeedbackDTO>
   /** 硬删除单行（终态之后的显式删除，不可归档）；成功返回 204，失败抛分类化 `FeedbackError`。 */
   deleteFeedback(id: string, signal?: AbortSignal): Promise<void>
 }

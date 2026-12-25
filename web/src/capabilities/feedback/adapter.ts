@@ -15,8 +15,8 @@ import type {
   FeedbackDTO,
   FeedbackError,
   FeedbackErrorCode,
-  FeedbackHandleInput,
   FeedbackPageDTO,
+  HandleFeedbackInput,
   SubmitFeedbackInput,
 } from './contracts'
 import type { FeedbackAdminPort, FeedbackUserPort } from './ports'
@@ -135,8 +135,10 @@ export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdapte
       }
     },
 
-    async handleFeedback(id, input: FeedbackHandleInput, signal) {
+    async handleFeedback(id, input: HandleFeedbackInput, signal) {
       try {
+        // 后端 AdminNote / Reply 是 *string：JSON null（nil）表示「不改动既有值」，空串表示显式清空；
+        // 适配器原样透传，不替调用方猜省略语义。
         return await requestJson<FeedbackDTO>(
           joinUrl(baseUrl, `/admin/feedback/${encodeURIComponent(id)}`),
           {
@@ -147,7 +149,7 @@ export function createFeedbackAdapter(deps: FeedbackAdapterDeps): FeedbackAdapte
             body: JSON.stringify({
               status: input.status,
               admin_note: input.admin_note,
-              ...(input.reply !== undefined ? { reply: input.reply } : {}),
+              reply: input.reply,
             }),
           },
           fetchImpl,
