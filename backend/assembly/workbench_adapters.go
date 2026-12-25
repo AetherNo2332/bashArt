@@ -192,6 +192,8 @@ func firstString(entry map[string]any, keys ...string) string {
 // taskBillingAdapter projects the billing capability into task's narrow billing port.
 type taskBillingAdapter struct{ billing *billing.Module }
 
+// bigFromInt64 is the single int64→big.Int microcredit helper; its inverse is
+// bigToInt64 below.
 func bigFromInt64(value int64) big.Int {
 	var out big.Int
 	out.SetInt64(value)

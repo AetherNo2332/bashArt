@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"strings"
 
 	billingapi "bashart/backend/capability/billing/api"
@@ -214,10 +213,10 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 	quote, err := p.media.billing.Quote(ctx, billingapi.QuoteRequest{
 		Capability: "text", BillingMode: "token", Text: promptText.String(), MaxOutputTokens: maxOutputTokens,
 		MultiplierBPS: multiplier, PriceCurrency: currency,
-		InputTokenPriceMicrocredits:      bigOfInt64(inputPrice),
-		OutputTokenPriceMicrocredits:     bigOfInt64(outputPrice),
-		CachedTokenPriceMicrocredits:     bigOfInt64(cachedPrice),
-		CacheWriteTokenPriceMicrocredits: bigOfInt64(cacheWritePrice),
+		InputTokenPriceMicrocredits:      bigFromInt64(inputPrice),
+		OutputTokenPriceMicrocredits:     bigFromInt64(outputPrice),
+		CachedTokenPriceMicrocredits:     bigFromInt64(cachedPrice),
+		CacheWriteTokenPriceMicrocredits: bigFromInt64(cacheWritePrice),
 	})
 	if err != nil {
 		return taskapi.Prepared{}, fmt.Errorf("%w: billing quote failed: %v", taskapi.ErrInvalid, err)
@@ -279,10 +278,4 @@ func (p *capabilityTaskPreparer) prepareModelStep(ctx context.Context, request t
 		InputJSON: string(inputJSON), PlanJSON: string(planJSON),
 		ChargeMicrocredits: amount, MultiplierBPS: quote.MultiplierBPS, Reserve: snapshot,
 	}, nil
-}
-
-func bigOfInt64(value int64) big.Int {
-	var out big.Int
-	out.SetInt64(value)
-	return out
 }
