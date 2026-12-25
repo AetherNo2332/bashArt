@@ -7,6 +7,7 @@ import (
 
 	"bashart/backend/capability/identity/api"
 	auditmodel "bashart/backend/foundation/audit"
+	"bashart/backend/foundation/requestmeta"
 )
 
 // Administrator role and status values the directory writes.
@@ -349,6 +350,7 @@ func (m *Module) recordAdmin(ctx context.Context, actorID, action string, target
 		entry.SnapshotDisplayName = target.DisplayName
 		entry.SnapshotAccount = accountSnapshot(target)
 	}
+	attachRequestMeta(ctx, &entry)
 	return m.deps.Audit.Append(ctx, entry)
 }
 
@@ -382,6 +384,7 @@ func (m *Module) recordEvent(ctx context.Context, actorID, action, targetType, t
 	case account != "":
 		entry.SnapshotAccount = account
 	}
+	attachRequestMeta(ctx, &entry)
 	_ = m.deps.Audit.Append(ctx, entry)
 }
 
@@ -406,6 +409,21 @@ func (m *Module) signupHookBestEffort(ctx context.Context, user api.User) {
 // two administrator directory values and the plain self-registered user role.
 func validAdminRole(role string) bool {
 	return role == roleAdmin || role == roleMember || role == roleUser
+}
+
+// attachRequestMeta copies the request/trace id bound to the request context
+// onto the audit entry. requestmeta is the single source for inbound
+// correlation ids: identity never parses headers or mints an id here. A
+// non-empty value already on the entry wins; an unbound context leaves both
+// fields empty.
+func attachRequestMeta(ctx context.Context, entry *auditmodel.Entry) {
+	requestID, traceID := requestmeta.From(ctx)
+	if entry.RequestID == "" {
+		entry.RequestID = requestID
+	}
+	if entry.TraceID == "" {
+		entry.TraceID = traceID
+	}
 }
 
 // eventMetadata merges the event's own metadata with the non-empty request
