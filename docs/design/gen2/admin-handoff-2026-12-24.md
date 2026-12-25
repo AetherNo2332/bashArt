@@ -11,7 +11,7 @@
 
 | 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| H-CHANNEL-01 | channel 专项会话（channeladmin） | 本轮 task 恢复写面已落盘·已提交（波次 1；`AdminRecoverMedia` / `RecoverMediaBatch`，迁移 `00088_task.sql`）；channeladmin 侧恢复端点未做 | api-logs 手动恢复三端点：单条恢复 / 批量恢复 / 重查上游；对齐老仓形态，fail-closed 管理门控 + 写审计 | rulings §2.9 B11、§6.1；`backend/capability/task/api/contract.go` | 三端点 + 批量按老仓形态落 channeladmin，审计与门控齐备，回归绿 | 移交 channel 专项 |
+| H-CHANNEL-01 | channel 专项会话（channeladmin） | 本轮 task 恢复写面已落盘·已提交（波次 1；`AdminRecoverMedia` / `RecoverMediaBatch`，迁移 `00088_task.sql`）；channeladmin 侧恢复端点未做 | api-logs 手动恢复三端点：单条恢复 / 批量恢复 / 重查上游；对齐老仓形态，fail-closed 管理门控 + 写审计 | rulings §2.9 B11、§6.1；`backend/capability/task/api/contract.go` | 三端点 + 批量按老仓形态落 channeladmin，审计与门控齐备，回归绿；审计 correlation 已由 requestmeta 收口（H-GATEWAY-01 已销） | 移交 channel 专项 |
 | H-CHANNEL-02 | channel 专项会话（前端 api-logs 面板） | 前端 api-logs 面板与恢复动作 UI 未排期 | 批量恢复 UI、恢复动作入口、日志详情抽屉动作；随专项会话前端落地 | rulings §6.1、§2.9 B11 | 恢复动作可从面板 / 抽屉发起，错误态有回执 | 移交 channel 专项 |
 | H-CHANNEL-03 | channel 专项会话（channeladmin 读面） | 列表 / 详情投影未扩 | api-logs 投影与查询：`CallLogFilter` 透传、详情抽屉字段投影（任务状态 / 阶段 / 上游状态 / 计费摘要 / 显示名 / 渠道名 / 上游渠道 URL 脱敏） | rulings §2.9 B6/B8、§6.1 | 列表与详情字段齐备，不跨域直读别域表 | 移交 channel 专项 |
 | H-CHANNEL-04 | channel 专项（常量与清单需求）；我方集成面（三件套落点） | Operation 词表未落；channel 侧只交常量与清单需求 | 常量单一真源落 `backend/capability/channeladmin/api`；**跨端三件套（生成物 / 陈旧检查 / 禁手写守卫）与 `web/scripts`、`backend/scripts/arch` 落点归我方集成面**；前端选项派生，禁第二份字符串 | rulings §2.9 B1/B5、§6.1 | 三件套齐备；裸字面量进审计 / 日志调用即红 | 移交 channel 专项（常量）+ 我方集成面（三件套） |
@@ -42,7 +42,7 @@
 
 | 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| H-ACCOUNT-01 | account 面控（前端 + 反馈表单，施工中） | 后端 `contact` 列已落（`00083_feedback.sql`）；提交表单未做 | feedback 提交表单：contact 采集 + 附件上传入口；`environment` 裁剪（不采集不建列） | rulings §6.2、§2.5 F5 | 表单可提交 contact；不出现 environment 采集项；附件入口可上传 | **已派面控·account 面控施工中** |
+| H-ACCOUNT-01 | account 面控（前端入口接线）；门禁推迟项 + 路由家族归集成面 | 后端 `contact` 列已落（`00083_feedback.sql`）；侦察后裁定不改代码：用户侧上传链已存在（assets `/assets/uploads/reserve|chunk|complete`、`/assets/register`、`/assets/probe`，guard 后 `serveCaller` 会话绑定 `UserID=caller`，他人资源 `ErrNotFound`）；feedback 提交已有校验（归属会话解析、空 owner 拒、附件 ≤9、id ≤200、trim 去重） | 三项缺口：① **前端入口接线**——附件按钮占位与上传入口接线点 `web/src/features/account/model/ports.ts:80`、`web/src/app/adapters/account-capability-ports.ts:250,442-456`、`web/src/app/routes/route-modules.ts:215,218`（集成面）；② **资源存在性 / 归属 / 类型门禁**未校验，属设计推迟项（rulings F5 / W1-feedback），预留缝 `feedback/api/deps.go:44-46 AttachmentLookup.ByIDs` 未挂 Deps；③ **dev 路由家族**——已按方案 A 收口（2026-12-25 集成面裁定）：对齐 identity/assets 根路径家族，后端用户轴改挂 `/feedback`（`assembly/slice1.go:395`、`feedback/surface/http/handler.go:20` `userRoute`）；前端 runtime 仍发 `/api/feedback`，dev 代理剥 `/api`（`web/vite.config.ts:104-107`）→ `/feedback` 命中；管理轴 `/admin/feedback` 不变。选 A 理由：feedback 是标准能力包适配器（`createFeedbackAdapter(runtime)`，裸根路径），与 identity/assets/announcements/billing 等同族；前端零改动 | rulings §6.2、§2.5 F5；`assets/surface/http/handler.go:167-176`、`assembly/slice1.go:515`、`assets/api/resourcemanager.go:37-41`、`feedback/api/deps.go:44-46` | 前端入口可上传；门禁缝按推迟口径登记；路由家族用户轴 / 管理轴一致命中 | **已派面控·account 面控施工中**（前端入口）；门禁推迟项保留；路由家族已收口 |
 | H-ACCOUNT-02 | account 面控（前端清理，施工中） | archived 分段残留仍在 | 清理 `feedbacks-pane` 的 open / archived 分段残留；归档由 `closed` 状态承担，不做独立归档 | `web/src/features/account/ui/panes/feedbacks-pane.tsx:18-30`（:18 open 状态、:23-24 archived 选项、:30 Segmented）；rulings §2.5 F4 | 面板无 archived 页签 / 筛选 / 文案；closed 状态可表达归档 | **已派面控·account 面控施工中** |
 | H-ACCOUNT-03 | account 面控（营销用户侧前端，施工中） | 后端签到 / 奖励 / 佣金投影已落盘·已提交（波次 1）；account 面入口未排期 | account 侧营销入口：签到 `POST /affiliate/checkin`、奖励 `GET /affiliate/bonus`、佣金 / 充值金额展示；写域文件零重叠；用户侧签到 / 奖励归 account 面，管理端营销面板归前端营销面 | rulings §2.4 R1/R3/R6；`open-decisions-2026-12-23.md` OD-17 / OD-18 | 签到 / 奖励 / 佣金列在 account 面可呈现，口径与后端投影一致；与营销管理端面写域零重叠 | **已派面控·account 面控施工中** |
 
@@ -54,7 +54,7 @@
 
 | 编号 | 移交对象 | 现状 | 需求内容 | 证据（文件:行） | 验收 / 退出条件 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| H-GATEWAY-01 | 专项集成 agent（DEBT-ADMIN-REQID-01；落地中） | identity 请求链无 request-id / trace-id 中间件；审计写侧 `RequestID` / `TraceID` 留空（journal 兜底为 entry id） | HTTP 入口单点中间件（assembly / cmd 生成 / 清洗 / 透传 + 响应头回写）→ `backend/foundation/` 新纯包（唯一 context key + 唯一读取函数，缺失统一空串语义）→ 写线 / 审计统一从它读；禁各包自造 header / ID / 第二中间件；有上下文则该填就填（billing / payment / policysettings 既有惯例）。DEBT-ADMIN-REQID-01 待本项落地后销 | rulings §1 X4、§7 DEBT-ADMIN-REQID-01 | 单点中间件贯穿 HTTP → 写线回填审计 `RequestID`/`TraceID`；foundation 纯包无第二 context key / 读取函数；窄测钉「有上下文必填、无上下文留空」；债务退出 | **进行中·专项集成 agent 落地中** |
+| H-GATEWAY-01 | 已销（pg_live 断言已随集成面收口） | requestmeta 读取点收尾已落地：identity `recordAdmin`/`recordEvent`、audit `Append`/`AppendTx` 从 ctx 读 `foundation/requestmeta.From(ctx)` 补齐 RequestID/TraceID；journal 旧兜底（RequestID 空→entry id、TraceID 空→抄 RequestID）已退役；pg_live harness 已在 ctx 绑定固定 `pg-live-req`/`pg-live-trace` 并断言落库值等于绑定值 | 方案已落地：HTTP 入口单点中间件（assembly / cmd 生成 / 清洗 / 透传 + 响应头回写）→ `foundation/requestmeta` 纯包（唯一 context key + 唯一读取函数，缺失空串语义）→ 写线 / 审计统一从它读；禁各包自造 header / ID / 第二中间件 | rulings §1 X4、§7 DEBT-ADMIN-REQID-01；`identity/admin.go:333/363/420`、`audit/module.go:40/47/59`、`audit/journal/internal/logic.go:56-58`、`assembly/pg_live_governance_test.go:71-100` | 写线从 requestmeta 读 correlation；窄测钉有 ctx→写入、无 ctx→空串；pg_live 测试断言已按新口径更新 | **已关闭·已销** |
 
 ---
 
