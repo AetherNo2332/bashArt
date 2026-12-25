@@ -59,9 +59,10 @@
 
 施工中发现字段 / 命名 / 类型 / 表结构不对齐：① 不在消费端私自补字段、搬运或兼容；② 汇报写明缺口、owner、影响面、建议裁决并登记台账；③ 由总控 / 账本 owner 裁决后再改；④ 裁决结果进入 DTO / 迁移同批更新，并补守卫或窄测试。
 
-## 7. 裁决草案（待用户确认）
+## 7. 已裁定（2026-12-25，用户拍板 7.1–7.6 全 A + 三处口径订正）
 
-> **性质**：Stage 0 产出，只写文档、未改任何代码；6 项各给「选项 / 建议 / 影响面 / 证据」。证据取样于 2026-12-25 当前工作区（只读 grep / 定点读，未全仓扫描），行号以工作区为准，数量均为正则取样信号而非守卫口径。确认后由账本 owner 回填 §1–§6，并把结论写进 §4 Stage 1 的派工约束。
+> **状态**：**已裁定**（2026-12-25 用户拍板：7.1–7.6 全部取建议 A，7.6 的三处口径订正一并确认）。**前置**：§8「预留能力与未消费判别」完成前，7.2–7.6 涉及的删改项不得进入施工——仓库处于「对齐补齐老项目 `open-ai-canvas-pr3`（只读）能力缺口」的施工中间态，部分列 / 字段 / DTO 是给后续能力预留的，判别结论以 §8 为准；保留/延后项只冻结，删除项才进 Stage 3。
+> **性质**：Stage 0 产出，只写文档、未改任何代码；6 项各给「选项 / 建议 / 影响面 / 证据」。证据取样于 2026-12-25 当前工作区（只读 grep / 定点读，未全仓扫描），行号以工作区为准，数量均为正则取样信号而非守卫口径。由账本 owner 回填 §1–§6，并把结论写进 §4 Stage 1 的派工约束。
 
 ### 7.1 wire 命名统一 snake_case
 
@@ -210,15 +211,104 @@
 - **影响面**：仅文档与台账订正（`adapter-contract-alignment` §3 例子、`2026-12-23-admin-settings-handoff.md:127,258`、`policysettings-consumer-legacy.txt:22`）；`providercatalog` / task D-1 的 DTO 出生随各自写域，不在本批。零代码。
 - **证据**：表中各 `file:line`。
 
-### 7.7 待用户拍板（6 项请逐项选 A / B / C）
+### 7.7 拍板结果（2026-12-25：7.1–7.6 全 A；三处口径订正一并确认）
 
-| 项 | 决策要点 | 建议 |
-| --- | --- | --- |
-| 7.1 | wire 命名是否全量 snake_case（含生成前端 contracts） | **A** 全量 snake_case |
-| 7.2 | 金额口径是否全仓统一 `int64` microcredits | **A** `int64` |
-| 7.3 | 对外 DTO 是否禁止 `*JSON string`（强类型 / `json.RawMessage`） | **A** 禁止 |
-| 7.4 | assets `resources` 保留列集合（删哪几列） | **A** 删 `public_url` / `provider` / `bucket`，留 27 列 |
-| 7.5 | logicalmodel 价格列统一为 `*_token_price_microcredits` | **A** 带 `token` 后缀 |
-| 7.6 | 未消费字段清单 + 三处过时口径订正 | **A** 按表落 + 订正 |
+| 项 | 决策要点 | 裁定 | 裁定日期 |
+| --- | --- | --- | --- |
+| 7.1 | wire 命名是否全量 snake_case（含生成前端 contracts） | **A** 全量 snake_case | 2026-12-25 |
+| 7.2 | 金额口径是否全仓统一 `int64` microcredits | **A** `int64` | 2026-12-25 |
+| 7.3 | 对外 DTO 是否禁止 `*JSON string`（强类型 / `json.RawMessage`） | **A** 禁止 | 2026-12-25 |
+| 7.4 | assets `resources` 保留列集合（删哪几列） | **A** 删 `public_url` / `provider` / `bucket`，留 27 列 | 2026-12-25 |
+| 7.5 | logicalmodel 价格列统一为 `*_token_price_microcredits` | **A** 带 `token` 后缀 | 2026-12-25 |
+| 7.6 | 未消费字段清单 + 三处过时口径订正 | **A** 按表落 + 订正 | 2026-12-25 |
 
-拍板后：账本 owner 回填 §1–§6 与相关台账，按 §4 Stage 1 拆「后端两片 DTO 真源 + 前端 contracts 生成」同批派工（7.1 / 7.2 / 7.3 不得跨批），Stage 2 守卫升硬判，Stage 3 按写域并行实现重构（7.4 / 7.5 走「表 + 全部消费方」纵向 owner）。
+**裁定范围注记**：7.2–7.6 涉及删列 / 删字段 / 改名 / DTO 去留的条目，裁定的是**方向**；逐项「保留 / 删除 / 延后」以 §8「预留能力与未消费判别」为准——被判别为「预留 / 延后」的项在本批不动，只冻结并登记 owner + 里程碑。
+
+后续：账本 owner 回填 §1–§6 与相关台账；按 §4 Stage 1 拆「后端两片 DTO 真源 + 前端 contracts 生成」同批派工（7.1 / 7.2 / 7.3 不得跨批），Stage 2 守卫升硬判，Stage 3 按写域并行实现重构（7.4 / 7.5 走「表 + 全部消费方」纵向 owner；以 §8 判别结论先删减施工清单）。
+
+## 8. 预留能力与未消费判别（2026-12-25）
+
+> **背景**：本仓处于「对齐补齐老项目 `open-ai-canvas-pr3`（只读）能力缺口」施工中间态；部分列 / 字段 / DTO 是预留给后续能力或后续里程碑的，不能只凭「当前无消费方」判删。本节对 §7.2–7.6 计划涉及的删改项逐项判别，判别列只用 `保留` / `删除` / `延后` 三值；证据为 2026-12-25 定点 grep / 定点读取样（后端 api / assembly / migrations / 前端 contracts / admin adapter + 测试），老项目全程只读侦察。
+
+### 8.1 判别口径（先读）
+
+- **保留**：有当前消费方，或已裁定做；按 §7.1–7.5 方向随 Stage 1/3 落地（改名 / 改类型 / 收敛 DTO 均属此类，字段本身不删）。
+- **删除**：真无消费方、无预留、无裁定（或已裁定不迁）；可进 Stage 3 删除清单。
+- **延后**：预留给后续里程碑 / channel 专项 / 暂缓重设计模块 / 待裁定读投影；本批冻结不动，只登记 owner + 里程碑，不进本批删改。
+- **预留归类**：① channel 专项写域（H-EXCL-02，`2026-12-24-admin-remaining-todo.md:97`）；② 暂缓重设计模块（H-EXCL-03，`2026-12-24-admin-remaining-todo.md:75-77`）；③ 已裁定迁但未落地的里程碑（如 R4 providercatalog）；④ 未裁定、留待后续批次的读投影（feedback 附件门禁）。
+- **与 §7 的关系**：§7.7 注记——§7.1–7.6 裁定的是方向；本节逐项冻结 / 保留，延后项本批不动，删除项才进 Stage 3，保留项按 §7 方向落地。
+- **冲突标记**：§7 建议删、而老项目有对应功能，或现有消费方 / 后续里程碑仍依赖的行，在「理由与证据」中标「**与 §7 建议冲突，需用户再拍板**」，汇总见 8.8。
+
+### 8.2 assets `resources` 列（对照 §7.4）
+
+| 项 | 形态 | 判别 | 理由与证据 | 预留 owner/里程碑 |
+| --- | --- | --- | --- | --- |
+| `resources.public_url`（`api.Resource.PublicURL`） | 派生事实列（location 公网基址派生） | 延后 | **与 §7 建议冲突，需用户再拍板**。老项目：`model.Resource.PublicURL` 持久化（`open-ai-canvas-pr3/backend/internal/model/models_project.go:50`），前端直链兜底消费（`web/src/services/file-storage.ts:97`、`image-storage.ts:54,76`）。本仓：写点 `assets/ingest/ingest.go:493`（`placement.PublicBaseURL` 派生）；后端读路径零消费（access 层自行签发 URL）；前端仅 `web/src/app/adapters/admin-capability-ports.ts:722` 映射进 AdminRow，资源面板无 publicUrl 渲染列；测试 `ingest/ingest_test.go:605,620`、`store/facts_and_jobs_sqlite_test.go:25,54,62`。§7.4 A 建议删；是否删除取决于签发 URL 是否覆盖老站直链可观察行为，见 8.8。 | 待拍板后归 assets schema lane；B7b2 接入收口复评 |
+| `resources.provider`（`api.Resource.Provider`） | 位置事实列 | 延后 | **与 §7 建议冲突，需用户再拍板**。老项目：`models_project.go:44`，存储匹配 `oss.go:121`（`StorageLocationMatches(setting, resource.Provider, resource.Endpoint, resource.Bucket)`）。本仓仍有消费方：未绑定 legacy 反查 `assets/location/location.go:118-127`（读 `resource.Provider`）；管理统计 ByProvider `assets/api/adminresources.go:161-172`、`store/sql.go:60-65`；前端筛选 + 列 `features/admin/ui/storage-resources-panel.tsx:530,624,669`、`capabilities/assets/contracts.ts:294`、`admin-capability-ports.ts:720`；测试 `facts_and_jobs_sqlite_test.go:25,54`。§7.4 A 建议删（由 `storage_location_id` → location 解析）；删列前须先把 legacy 反查与 ByProvider/UI 切到 location 派生，见 8.8。 | assets schema lane；B7b2 legacy 反查找口收口后复评 |
+| `resources.bucket`（`api.Resource.Bucket`） | 位置事实列 | 延后 | **与 §7 建议冲突，需用户再拍板**。老项目：`models_project.go:46`，同上存储匹配。本仓消费方：`location.go:124` legacy 反查；`assets/migrate/migrate.go:358`；前端筛选 + 列 `panel.tsx:537,627,670`、`contracts.ts:295`、`admin-capability-ports.ts:721`；测试 `store/migration_jobs_sqlite_test.go:67`、`store/storage_locations_sqlite_test.go:115,280`。§7.4 风险提示：删列前须先给 `storage_locations` 补可读 bucket 列（`00076_assets.sql:45-57` bucket 在 `value_json` 内），见 8.8。 | assets schema lane；同上 |
+| `resources.size_bytes` 与 `resources.stored_bytes` 并存 | 两列并存、写点不同 | 保留 | 老项目对应 `Size` / `StoredBytes` 并存（`models_project.go:52,54`）。本仓：`size_bytes` 为可见大小（LogicalBytes，`adminresources.go:155-160`、`store/sql.go:45`）；`stored_bytes` 为计费 / 物理占用（PhysicalBytes、配额、回收站口径）。§7.4 A 保留并存、各自唯一写点；不删任一列。 | — |
+| `resources.storage_location`（offload 状态） | 状态列（`local` ↔ `object_storage`） | 保留 | 本仓：`store/sql.go:46-47,51-52` 按它分组 / 切本地远端；`location/location.go:74` local 判定；§7.4 A 保留为 offload 状态列，不再当位置事实读。 | — |
+
+### 8.3 logicalmodel 价格列改名（对照 §7.5）
+
+| 项 | 形态 | 判别 | 理由与证据 | 预留 owner/里程碑 |
+| --- | --- | --- | --- | --- |
+| `logical_models` 四列 `input/output/cached/cache_write_price_microcredits` → `*_token_price_microcredits` | DB 列 + api DTO + wire 改名（`unit_price_microcredits` 不改） | 保留 | 老项目 LogicalModel 同为短名（`models_logical_model.go:31-34`）；渠道 tier / 账单订单已是 `*_token_price_microcredits`（`internal/model/credit_cost.go:8-11`）。本仓消费：迁移 `00016_logicalmodel.sql:20-23`；`logicalmodel/api/contract.go:93-96`；`logicalmodel/store/store.go:86-87,226-227,243-244`；前端 `capabilities/logicalmodel/contracts.ts:28-31`、`admin-capability-ports.ts:1309`。§7.5 A 带 `token` 后缀。改名落地时点对齐 channel 专项（见预留列）。 | channel 专项会话（H-EXCL-02；`todo:93,97`）；Stage 3 纵向 owner |
+
+### 8.4 `*JSON string` 字段边界（对照 §7.3）
+
+| 项 | 形态 | 判别 | 理由与证据 | 预留 owner/里程碑 |
+| --- | --- | --- | --- | --- |
+| channeladmin `*JSON string`（`models_json` / `retired_models_json` / `headers_json` / `tags_json` / `capability_config_json` / `selector_json` / `token_price_rules_json` 等 17 处） | 上游快照 / 本域配置混合 | 延后 | 本仓 `channeladmin/api/contract.go:28-29,55-57,83,99,118,126,137,303,315,436,453,460,471`（§7.3 已列行号）。channeladmin 整块归 channel 专项写域（H-EXCL-02；`todo:97`），本批不动；类型边界按 §7.3 A：本域解释走强类型、上游快照走 `json.RawMessage`。 | channel 专项会话 |
+| logicalmodel `*JSON string`（`legacy_model_ids_json` / `capability_spec_json` / `default_options_json` / `selector_json` / `model_overrides_json` 等 13 处） | 本域解释为主 | 延后 | 本仓 `logicalmodel/api/contract.go:97,133-134,158,203-204,227,237,309,380,426-427,494`（§7.3 已列行号）。logicalmodel 整块归 channel 专项（H-CHANNEL-12~15；`todo:93,97`），本批不动。 | channel 专项会话 |
+| task `*JSON string`（`input_json` / `plan_json` / `capabilities_json` / `result_json` 等 8 处 + `deps.go:160`） | 本域解释快照 | 保留 | 本仓 `task/api/contract.go:255-256,454-455,466,508,807`、`task/api/deps.go:160`（§7.3 已列行号）。task 为活动域；按 §7.3 A 在 Stage 1/3 改强类型或 `json.RawMessage`，wire 不出字符串。 | — |
+| generation `CachedProfile.SpecJSON`（`spec_json`） | 本域 profile 快照 | 保留 | 本仓 `generation/api/contract.go:122`。按 §7.3 A 强类型 / `RawMessage`；无凭证字段。 | — |
+| assets location `UpsertLocationRequest.ValueJSON` | 上游凭证原样快照 | 保留 | 本仓 `assets/api/location.go:55`。属 §7.3 A 第 2 类：`json.RawMessage` 透传；凭证类不进公开读模型。 | — |
+
+### 8.5 金额 `big.Int` → `int64`（对照 §7.2）
+
+| 项 | 形态 | 判别 | 理由与证据 | 预留 owner/里程碑 |
+| --- | --- | --- | --- | --- |
+| billing api `big.Int` 金额字段 | 金额字段类型 | 保留 | 本仓 `billing/api/contract.go:8,375-379,458,469`（73 处 `big.Int` 引用，§7.2 已列）；store / order / pricing / wallet / records 转换点见 §7.2 影响面。老项目模型侧即 `int64`（`credit_cost.go:8-11`）。§7.2 A：Stage 1 统一 `int64` microcredits，DB `BIGINT` 不动，删 `big.Int` 与转换 helper。 | — |
+| affiliate api `big.Int`（bonus / commission / commissionlisting / credit / referral） | 金额字段类型 | 保留 | 本仓 `affiliate/api/bonus.go:49,62,83`、`commission.go:34,43,49`、`commissionlisting.go:22,24`、`credit.go:23`、`referral.go:20,46`。seam 消费中；随 §7.2 A 统一 `int64`。 | — |
+| payment api `big.Int` | 金额字段类型 | 保留 | 本仓 `payment/api/contract.go:300,335,417,424,435`。seam 消费中；随 §7.2 A 统一 `int64`。 | — |
+| task api `big.Int` | 金额字段类型 | 保留 | 本仓 `task/api/contract.go`（2 处）、`task/api/deps.go:60`（`RestoreCharge` 金额入参）。随 §7.2 A 统一 `int64`。 | — |
+
+### 8.6 跨能力同形 DTO 收敛（对照 §2 证据 + §3.3）
+
+| 项 | 形态 | 判别 | 理由与证据 | 预留 owner/里程碑 |
+| --- | --- | --- | --- | --- |
+| `Principal`：task / project 副本 | seam 主体副本 | 保留 | 真源 `foundation/identity/identity.go:36`。副本：`task/api/contract.go:32`（assembly seam `agentworker_execution.go:81,87,433` 消费）、`modules/project/api/contract.go:67`（`assembly/platform.go:111`、`platform_drama.go:58-60` 消费）。按 §3.3 收敛为端口直引 `identity.Principal`，Stage 1/3 落地。 | — |
+| `Principal`：workbench 副本 | seam 主体副本 | 延后 | 副本 `modules/workbench/api/contract.go:29`。workbench 整体暂缓待产品形态重设计（H-EXCL-03；`todo:75`），本批不动；重设计批次再随 identity 真源收敛。 | workbench 重设计批次 |
+| `QuotaStatus`：assets 副本 ↔ storagequota | 读模型镜像 | 保留 | `assets/api/quota.go:15-27` 镜像 `storagequota/api/contract.go:73-85`；assets seam 消费中。按 §3.3 端口直引 storagequota DTO，删同形副本。 | — |
+| `ReserveRequest` / `Reservation`：assets ↔ storagequota | 上传预约镜像 | 保留 | `assets/api/resourcemanager.go:126-134`（`Reservation`）、`quota.go:30-34`（`ReserveRequest`）镜像 `storagequota/api/contract.go:212-227`。同上收敛。 | — |
+| `ReserveRequest`：billing / task 计费 seam | 计费 seam 形状（价格快照 / `Then` 回调） | 保留 | `billing/api/contract.go:936-996`（含冻结价格快照 + `Then func(tx.Tx) error`）；`task/api/contract.go:192-217`（平摊价格事实，回调另作参数）。两形都不是纯值形状，不能并表；先按 §3.4 做字段集合裁决，再定共享中性形状，不强行合并。 | — |
+| `SettleRequest` / `Order`：billing；task `Order` 投影 | 计费 seam + 读投影 | 保留 | `billing/api/contract.go:1002-1009`（`SettleRequest`）、`:848`（`Order`）；`task/api/contract.go:542-553`（task 侧订单证据投影）。task 投影端口直引 billing DTO 或裁决共享投影形状。 | — |
+| `StorageGrantRequest`：payment ↔ storagequota `IssueGrantRequest` | 发放 seam 镜像 | 保留 | `payment/api/contract.go:445-456` 注释明示镜像 storagequota 发放合同；assembly seam 映射。收敛后直引 storagequota DTO。 | — |
+| `CommissionRequest`：affiliate / payment | 佣金 seam 镜像 | 保留 | `affiliate/api/commission.go:30-36`；`payment/api/contract.go:432-436`。字段集合有差异（affiliate 带 `ReferrerUserID` / `CommissionBPS`）；裁决后定共享面，不先并表。 | — |
+| `PlatformStorage`：policysettings runtime → assembly 两份投影 → 前端 camelCase | 三份结构（含接线侧投影） | 保留 | 源 `policysettingsapi.PlatformStorageRuntime`；assembly `PlatformStorageSnapshot`（`assembly/storage_snapshot.go:18-34`）、`PlacementDriverConfig`（`:39-55`）；前端 `policysettings/contracts.ts:117-119,140-142` + `adapter.ts:234-236,282-284,307-309`。assembly 两份是实现边接线投影（明文密钥只在接线侧，不出现在公开读模型），保留接线适配；非密事实的单一真源随 Stage 1/3 裁决，密钥形状不下沉 `foundation/`。 | — |
+
+### 8.7 策略 / 能力字段（对照 §7.6 清单）
+
+| 项 | 形态 | 判别 | 理由与证据 | 预留 owner/里程碑 |
+| --- | --- | --- | --- | --- |
+| `allow_user_s3`（policysettings 键） | 用户自带 S3 门控 | 保留 | 已接线消费：`assembly/slice1.go:837-838` → `assets/api/deps.go:403-407` → `assets/oss/oss.go:260-261`、`oss/internal/logic.go:80`；测试 `oss/oss_test.go:129`。老项目对应 `platform.AllowUserS3`（`oss.go:30`、`storage/settingsapp/write.go:74,100,111`）。已裁定做、已落地，保留既有 DTO。 | — |
+| assets 调优三键 `transfer_timeout_seconds` / `error_body_kb` / `non_seekable_buffer_mb` | 驱动调优策略键 | 保留 | 已接线消费：`assembly/slice1.go:879-897` → `cmd/server/infra/storage.go:59-79` → `cmd/server/main.go:377-379`；测试 `infra/storage_tuning_test.go:31,65-72,79-80,97,131,201-202`。老项目对应 `runtime_policy.go:88,91-92,203-207,460,469,472`。已裁定做、已落地，保留。 | — |
+| feedback `AttachmentLookup.ByIDs` | 未挂缝的附件读投影端口 | 延后 | 缝未接 Deps：`feedback/api/deps.go:40-46`（接口声明，`Deps` 字段 `:50-59` 不含它）；老项目反馈附件为上传链 + JSON 附件清单（`internal/feedback/service.go:20,78-85,128`），无 ByIDs 元数据读投影。裁定状态：未裁定（`todo:64,94`；设计推迟项）。fail-closed：裁定前不注入、不进公开 DTO；预留后续读投影批次。 | feedback 读投影批次（待用户裁定） |
+| `runtime_policy` 遗留聚合键 | 已退场策略键 | 删除 | 生产代码零引用：后端 grep 仅余注释里的历史口径（如 `task/policy/internal/logic.go:17`、`assets/api/policy.go:15`、`provider/api/policy.go:8,14`、`identity/policy/internal/logic.go:13`）；`web/src` 零引用。键 / 类型 / 视图 / 默认 / 校验已退场（提交 `7ce653664`；守卫 G5-PS-RUNTIME-FREEZE 拦新增）。无字段 / DTO 保留。 | — |
+| R2 `appearance.logoFrameEnabled` | 老站 Logo 外框开关 | 删除 | 已裁定 B 不迁（`todo:91`；rulings A0，`admin-rulings-2026-12-24.md:141`）。本仓零字段、零渲染点（grep `web/src` / 后端无 `logoFrameEnabled` / `brand-logo-frame` / `data-logo-frame-enabled`）。老项目确有该开关（`web/test/appearance-bootstrap.test.ts:59,63,68,100,107`、`styles/globals.css:1885`、`admin-ui.css:127` 起），但对齐裁决已排除，不补字段。 | — |
+| R4 `providercatalog` 目录向导（浏览 / 刷新 / Key 校验 / 一键安装） | 后续能力（四端点 + 三步向导） | 延后 | 已裁定迁 B（`todo:50-56,93`；H-CHANNEL 组）。本仓已有骨架：`backend/capability/providercatalog/api/contract.go`、`assembly/providercatalog_adapters.go`、前端 `features/admin/ui/provider-catalog-wizard.tsx`（`channels-workspace.tsx:37,524`）。归 channel 专项里程碑；本批不扩字段、不预建无消费合同，新 DTO 按 §3.4 随专项出生。 | channel 专项会话 |
+
+### 8.8 三项删列：已拍板延后冻结（2026-12-25）
+
+以下三项与 §7.4 A 的删列建议冲突，§8 判 `延后`；**用户 2026-12-25 拍板：按建议延后冻结，本批不删列**，待下列前提满足后另裁再进 Stage 3：
+
+1. **`resources.provider` 删列**：§7.4 A 建议删；本仓仍有 legacy 反查（`location.go:118-127`）、ByProvider 分组（`adminresources.go:161-172`、`store/sql.go:60-65`）与前端列 / 筛选（`panel.tsx:530,624,669`、`contracts.ts:294`）消费；老项目持久化并用于存储匹配（`models_project.go:44`、`oss.go:121`）。拍板点：是否先把 legacy 反查与 ByProvider / UI 切到 location 派生，再删事实列。
+2. **`resources.bucket` 删列**：同上；另须先给 `storage_locations` 补可读 bucket 列（`00076_assets.sql:45-57`，bucket 当前在 `value_json` 内），否则读路径要解密快照文档。
+3. **`resources.public_url` 删列**：§7.4 A 建议删；后端读路径与前端渲染零消费（仅 `admin-capability-ports.ts:722` 行映射），但老项目以 `publicUrl` 作直链兜底（`file-storage.ts:97`、`image-storage.ts:54,76`）。拍板点：确认 greenfield access 层签发 URL 已覆盖该可观察行为后再删。
+
+### 8.9 判别补充说明
+
+- **已清理项（非预留）**：`qiniuDefaultPresignTTL` 死常量（§7.6 #11）本仓已无引用，随 infra 批次清理，不属字段预留。
+- **未在本节重复裁定的项**：§7.6 #3 `PublicAppearance`、#6 task 恢复写面（D-1）、#7 logicalmodel 分组前端 U9–U12 等已在 §7.6 表登记 owner / 里程碑，本节不重复；其 DTO 随各自里程碑按 §3.4 出生。
+- **取样限制**：本节为定点 grep / 定点读，未全仓扫描；行号以 2026-12-25 工作区为准；老项目全程只读，未修改、未复制目录、未迁代码。
