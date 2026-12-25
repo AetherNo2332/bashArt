@@ -154,8 +154,8 @@ func (f channelUpstreamFetch) FetchModelList(ctx context.Context, creds channela
 // a neutral candidate. Unknown entries are skipped rather than guessed.
 func parseUpstreamModelCandidates(body []byte, protocol string) []channeladminapi.UpstreamModelCandidate {
 	var envelope struct {
-		Data    []map[string]any `json:"data"`
-		Models  []map[string]any `json:"models"`
+		Data   []map[string]any `json:"data"`
+		Models []map[string]any `json:"models"`
 	}
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil
@@ -209,6 +209,9 @@ func (a *taskBillingAdapter) Reserve(ctx context.Context, request taskapi.Reserv
 		IdempotencyKey: request.IdempotencyKey, Microcredits: bigFromInt64(request.Microcredits),
 		ChargeLimitSet: request.ChargeLimitSet, ChargeLimitMicrocredits: bigFromInt64(request.ChargeLimitMicrocredits),
 		MultiplierBPS: request.MultiplierBPS, BillingMode: request.BillingMode,
+		ModelKey: request.Model, LogicalModelID: request.LogicalModelID,
+		ChannelID: request.ChannelID, ChannelModelID: request.ChannelModelID,
+		Quantity:    request.Quantity,
 		PriceTierID: request.PriceTierID, PriceTierVersion: request.PriceTierVersion, UserGroup: request.UserGroup,
 		PriceCurrency: request.PriceCurrency, CurrencyRateMicrocredits: bigFromInt64(request.CurrencyRateMicrocredits),
 		VideoFormulaTokens:               request.VideoFormulaTokens,
@@ -332,10 +335,10 @@ func (a *taskSalvage) Salvage(ctx context.Context, req taskapi.SalvageRequest) (
 		return taskapi.SalvageResult{}, fmt.Errorf("%w: assets salvage port is not wired", taskapi.ErrRecoveryUnavailable)
 	}
 	assetsReq := assetsapi.SalvageRequest{
-		SourceURL:   req.SourceURL,
-		Bytes:       req.Bytes,
-		OwnerUserID: req.OwnerUserID,
-		Kind:        req.Kind,
+		SourceURL:    req.SourceURL,
+		Bytes:        req.Bytes,
+		OwnerUserID:  req.OwnerUserID,
+		Kind:         req.Kind,
 		ReferenceKey: req.ReferenceKey,
 	}
 	if len(req.Bytes) == 0 && strings.TrimSpace(req.SourceURL) == "" && strings.TrimSpace(req.ResourceID) != "" {

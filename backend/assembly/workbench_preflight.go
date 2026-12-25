@@ -156,12 +156,19 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 		return taskapi.Prepared{}, fmt.Errorf("%w: %w", taskapi.ErrInvalid, err)
 	}
 	imageCount := 1
+	explicitImageCount := int64(0)
 	if raw, ok := options["count"]; ok {
 		n, valid := numericInt64(raw)
 		if !valid || n < 1 || n > 20 {
 			return taskapi.Prepared{}, fmt.Errorf("%w: count must be 1..20", taskapi.ErrInvalid)
 		}
 		imageCount = int(n)
+		// Only an explicit image count is a persisted billing quantity fact.
+		// The default 1 above still drives the image quote/worker plan, but a
+		// missing count must not be fabricated into the order snapshot.
+		if capability == "image" {
+			explicitImageCount = n
+		}
 	}
 	seconds := 0.0
 	if raw, ok := options["videoSeconds"]; ok {
@@ -235,8 +242,15 @@ func (p *taskPreparer) Prepare(ctx context.Context, request taskapi.PrepareReque
 	usage := usageForQuote(capability, quote)
 	snapshot := taskapi.ReserveSnapshot{
 		Capability: capability, BillingMode: quote.BillingMode,
-		Microcredits: amount, ChargeLimitSet: true, ChargeLimitMicrocredits: amount,
-		MultiplierBPS: quote.MultiplierBPS, UserGroup: "default", PriceCurrency: currency,
+		Model:                   providerModelKey,
+		LogicalModelID:          resolved.LogicalModel.ID,
+		ChannelID:               resolved.ChannelID,
+		ChannelModelID:          resolved.ChannelModelID,
+		Quantity:                explicitImageCount,
+		Microcredits:            amount,
+		ChargeLimitSet:          true,
+		ChargeLimitMicrocredits: amount,
+		MultiplierBPS:           quote.MultiplierBPS, UserGroup: "default", PriceCurrency: currency,
 		ReferenceVideoDurationMillis: durationMillis, ReferenceVideoPixels: pixels,
 	}
 	if sku != nil {

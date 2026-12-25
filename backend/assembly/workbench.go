@@ -67,8 +67,8 @@ type WorkbenchDeps struct {
 	ProviderCatalogURL string
 	// ProviderCatalogDisabled turns the catalog off explicitly without egress.
 	ProviderCatalogDisabled bool
-	WorkerID                    string
-	WorkerLease                 time.Duration
+	WorkerID                string
+	WorkerLease             time.Duration
 	// PollInterval is an explicit override of the capability polling cadence.
 	// Zero (the production default) follows the polling state machine's
 	// Interval/NextPollAt, which the adapter's real declarative execution fact
@@ -97,13 +97,13 @@ type Workbench struct {
 	Provider     *provider.Module
 	// ProviderCatalog is the hosted provider catalog behind the admin wizard.
 	ProviderCatalog *providercatalog.Module
-	Protocol     *protocol.Module
-	Generation   *generation.Module
-	Task         *task.Module
-	TaskSinks    *delivery.Router
-	Workbench    *workbench.Module
-	Worker       *WorkerRuntime
-	Routes       *http.ServeMux
+	Protocol        *protocol.Module
+	Generation      *generation.Module
+	Task            *task.Module
+	TaskSinks       *delivery.Router
+	Workbench       *workbench.Module
+	Worker          *WorkerRuntime
+	Routes          *http.ServeMux
 }
 
 // ApplyMigrations is the process-shell migration entry. cmd/ cannot import the
@@ -162,6 +162,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	// package-level state and no post-construction dependency injection.
 	facts := &taskFactSource{upstream: deps.Slice1.Billing.Facts}
 	deps.Slice1.Billing.Facts = facts.Facts
+	// Billing constructs inside BuildSlice1 before the logicalmodel catalog
+	// exists; the model-name holder resolves the catalog at read time once the
+	// workbench graph assigns it below.
+	logicalNames := &logicalModelNameHolder{}
+	deps.Slice1.Billing.ModelNames = billingModelNames{holder: logicalNames}
 	slice1, err := BuildSlice1(deps.Slice1)
 	if err != nil {
 		return nil, err
@@ -192,6 +197,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	// channeladmin capability never imports another capability's implementation.
 	callLogMedia := callLogMediaSource{tasks: taskSQL, assets: slice1.Assets}
 
+	// taskRecoveryPort breaks the channeladmin -> task construction order: the
+	// channeladmin module is built before task.New, so its recovery port reads
+	// this local pointer assigned once the task capability exists.
+	taskRecoveryPort := &taskRecoveryHolder{}
+
 	// Probe stays unwired this round: the upstream probe reuses the neutral
 	// provider/protocol execution transport and is registered as follow-up debt.
 	// POST /admin/channel-models/{id}/probe therefore fails closed with
@@ -201,6 +211,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		Store: channelStore, Audit: auditSink, Now: now, NewID: newID,
 		Fetch:                channelUpstreamFetch{client: outboundClient},
 		Media:                callLogMedia,
+		BillingOrders:        billingOrderProjectionReader{billing: slice1.Billing},
+		TaskFacts:            callLogTaskFacts{tasks: taskSQL},
+		UserNames:            callLogUserNames{identity: slice1.Identity},
+		ModelNames:           callLogModelNames{holder: logicalNames},
+		MediaRecovery:        callLogMediaRecovery{holder: taskRecoveryPort},
 		AllowInsecureBaseURL: deps.AllowInsecureChannelBaseURL,
 	})
 	if err != nil {
@@ -214,13 +229,16 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	}
 	logicalModule, err := logicalmodel.New(logicalmodelapi.Deps{
 		Store: logicalStore, Audit: auditSink, Channels: NewLogicalModelChannelAccess(channelModule), Now: now, NewID: newID,
-		DefaultStore:  logicalStore,
-		ValidateModel: logicalModelDefaultValidator(logicalStore),
+		GroupUsers:         slice1.Identity,
+		DefaultStore:       logicalStore,
+		ValidateModel:      logicalModelDefaultValidator(logicalStore),
+		FrontendModelsGate: newFrontendModelsGate(slice1.Policy),
 	})
 	if err != nil {
 		return nil, err
 	}
 	out.LogicalModel = logicalModule
+	logicalNames.logical = logicalModule
 
 	// Upstream request timeout is provider-owned (provider.policy): a missing
 	// document or a load failure fails closed to the built-in 300 second
@@ -305,10 +323,11 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		Store: taskSQL, Authorizer: authorizer, CancelAuthorizer: authorizer, Preparer: preparer,
 		Billing: &taskBillingAdapter{billing: slice1.Billing}, Wake: taskWake{kv: deps.Slice1.KV},
 		Sinks: taskSinks, Policy: &taskPolicyStore{policy: slice1.Policy},
-		Recovery: &taskRecoveryDecision{billing: slice1.Billing},
-		Salvage:  &taskSalvage{assets: func() *assets.Module { return slice1.Assets }},
-		Audit:    slice1.Audit,
-		Now:      now, NewID: newID,
+		Recovery:      &taskRecoveryDecision{billing: slice1.Billing},
+		Salvage:       &taskSalvage{assets: func() *assets.Module { return slice1.Assets }},
+		UpstreamQuery: taskUpstreamQuery{channels: channelModule, provider: providerModule},
+		Audit:         slice1.Audit,
+		Now:           now, NewID: newID,
 	})
 	if err != nil {
 		return nil, err
@@ -316,6 +335,7 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 	out.Task = taskModule
 	out.TaskSinks = taskSinks
 	facts.task = taskModule
+	taskRecoveryPort.target = taskModule
 
 	workbenchSQL, err := workbenchstore.New(workbenchstore.Deps{
 		DB: handle, Now: now, NewID: newID,
@@ -346,15 +366,17 @@ func BuildWorkbench(deps WorkbenchDeps) (*Workbench, error) {
 		return nil, err
 	}
 	callLogHandler, err := channelsurface.NewCallLogHandler(channelsurface.CallLogDeps{
-		Reader: channelModule, Media: channelModule, Analytics: channelModule, Authorize: adminHook,
+		Reader: channelModule, Media: channelModule, Analytics: channelModule,
+		RecoveryAdmin: channelModule, Authorize: adminHook,
 	})
 	if err != nil {
 		return nil, err
 	}
 	logicalHandler, err := logicalsurface.New(logicalsurface.Deps{
 		Directory: logicalModule, Admin: logicalModule, Groups: logicalModule, Authorize: adminHook,
-		Simulator: logicalModule,
-		Defaults: logicalModule.Defaults(),
+		Simulator:    logicalModule,
+		Defaults:     logicalModule.Defaults(),
+		FrontendGate: logicalModule,
 		Principal: func(r *http.Request) (string, error) {
 			principal, err := resolveRequestPrincipal(slice1.Identity, r)
 			if err != nil {

@@ -23,7 +23,6 @@ import (
 	channeladminapi "bashart/backend/capability/channeladmin/api"
 	channeladmincontract "bashart/backend/capability/channeladmin/api/contracttest"
 	channeladminstore "bashart/backend/capability/channeladmin/store"
-	"bashart/backend/foundation/sqldb"
 	"bashart/backend/capability/generation"
 	generationapi "bashart/backend/capability/generation/api"
 	generationcontract "bashart/backend/capability/generation/api/contracttest"
@@ -38,6 +37,7 @@ import (
 	providerapi "bashart/backend/capability/provider/api"
 	providercontract "bashart/backend/capability/provider/api/contracttest"
 	"bashart/backend/foundation/outbound"
+	"bashart/backend/foundation/sqldb"
 	"bashart/backend/migrations"
 
 	_ "modernc.org/sqlite"
@@ -234,6 +234,7 @@ func TestSlice2A_EndToEndWiringWithSlice1(t *testing.T) {
 	logicalMod, err := logicalmodel.New(logicalmodelapi.Deps{
 		Store: logicalStore, Audit: auditSink, Channels: assembly.NewLogicalModelChannelAccess(channelMod),
 		Now: func() time.Time { return fixedNow }, NewID: newID,
+		GroupUsers:    slice2AGroupUserCounter{},
 		DefaultStore:  logicalStore,
 		ValidateModel: func(context.Context, string, string) (bool, error) { return true, nil },
 	})
@@ -481,3 +482,11 @@ func billingQuoteRequest(tokenMicrocredits *big.Int) billingapi.QuoteRequest {
 }
 
 func float64Pointer(value float64) *float64 { return &value }
+
+// slice2AGroupUserCounter reports no accounts in any user group so the wiring
+// test can exercise the manual default group without an identity store.
+type slice2AGroupUserCounter struct{}
+
+func (slice2AGroupUserCounter) CountUsersByGroupCode(context.Context, string) (int, error) {
+	return 0, nil
+}

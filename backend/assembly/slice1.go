@@ -216,6 +216,10 @@ type BillingDeps struct {
 	// workbench graph injects its task fact source here, since billing does
 	// not own task state.
 	Facts func(ctx context.Context, orderIDs []string) ([]billingapi.Incident, error)
+	// ModelNames projects the catalog code/name onto admin order reads. It is
+	// a stable holder injected here because billing constructs before the
+	// logicalmodel catalog in BuildWorkbench; nil keeps the projections empty.
+	ModelNames billingapi.ModelNameReader
 }
 
 // Slice1 is the wired Day-0 graph. Every field is an aggregate whose own
@@ -611,7 +615,7 @@ func wirePolicysettings(handle *sqldb.DB, now func() time.Time, newID func() (st
 	module, err := policysettings.New(policysettingsapi.Deps{
 		Values: store, Now: now, NewID: newID, Audit: audit, CredentialCodec: codec,
 		Reset: store,
-		Keys: append(append(s2SettingSpecs(), affiliateSettingSpecs()...), capabilityPolicySettingSpecs()...),
+		Keys:  append(append(s2SettingSpecs(), affiliateSettingSpecs()...), capabilityPolicySettingSpecs()...),
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.policysettings", "settings module wiring failed", err)
@@ -746,6 +750,7 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 		RatePolicy:          &identityPolicyStore{policy: policy},
 		Audit:               auditModule,
 		Admin:               store,
+		Activity:            store,
 		Now:                 now,
 		NewID:               newID,
 		Fetch:               identityFetch(deps.Identity.Outbound),
@@ -769,7 +774,7 @@ func wireIdentity(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID
 	avatars := avatarStore{objects: deps.Assets.Objects, profile: module.Profile}
 	handler, err := identitysurface.New(identitysurface.Deps{
 		Auth: module, Issuer: module, Avatars: avatars, PublicSettings: module,
-		Admin: module, Authorize: adminActor(module), Policy: module,
+		Admin: module, Activity: module, Authorize: adminActor(module), Policy: module,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.identity.surface", "identity http wiring failed", err)
@@ -807,20 +812,28 @@ func wireAssets(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID f
 	if err != nil {
 		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.store", "assets store wiring failed", err)
 	}
+	// Salvage fetches upstream media URLs, which may legitimately be plain
+	// http; a dedicated outbound client allows that scheme while keeping the
+	// private/loopback/link-local guard and the default body/timeout bounds.
+	// The process-wide Identity.Outbound client stays strict HTTPS.
+	salvageClient, err := outbound.New(outbound.Deps{Policy: outbound.Policy{AllowInsecure: true}})
+	if err != nil {
+		return nil, nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.assets.fetcher", "assets salvage outbound client wiring failed", err)
+	}
 	module, err := assets.New(assetsapi.Deps{
-		Objects:                 objects,
-		KV:                      assetsKV{kv: deps.KV},
-		StorageQuota:            quota,
-		Store:                   store,
-		Locations:               store,
-		Refs:                    refs,
-		Clock:                   clockAdapter{now: now},
-		IDGen:                   idAdapter{newID: newID},
-		Local:                   local,
-		Audit:                   audit,
-		CredentialCodec:         codec,
-		Identity:                assetsDirectory{identity: auth},
-		Fetcher:                 assetsFetcher{client: deps.Identity.Outbound},
+		Objects:         objects,
+		KV:              assetsKV{kv: deps.KV},
+		StorageQuota:    quota,
+		Store:           store,
+		Locations:       store,
+		Refs:            refs,
+		Clock:           clockAdapter{now: now},
+		IDGen:           idAdapter{newID: newID},
+		Local:           local,
+		Audit:           audit,
+		CredentialCodec: codec,
+		Identity:        assetsDirectory{identity: auth},
+		Fetcher:         assetsFetcher{client: salvageClient},
 		AllowUserS3: func(ctx context.Context) (bool, error) {
 			return policy.Feature(ctx, policysettingsapi.KeyAllowUserS3)
 		},
@@ -1223,6 +1236,7 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		NewID:      newID,
 		Thresholds: billingThresholds(policy, deps.Billing.Thresholds),
 		Facts:      facts,
+		ModelNames: deps.Billing.ModelNames,
 	})
 	if err != nil {
 		return nil, nil, errclass.Wrap(errclass.ClassInternal, "assembly.billing", "billing module wiring failed", err)
@@ -1233,6 +1247,7 @@ func wireBilling(deps Slice1Deps, handle *sqldb.DB, now func() time.Time, newID 
 		Orders:        module,
 		Admin:         module,
 		AdminAccounts: module,
+		MetricsReader: module,
 		UserID:        sessionUserID(auth),
 		AdminActor: func(r *http.Request) (string, error) {
 			return authorizeAdmin(r.Context(), r)
